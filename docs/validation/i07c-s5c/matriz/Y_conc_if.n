@@ -1,0 +1,1 @@
+fn Main(){let p=true;let r=[1];let a0=(if p then r else (if p then 1 else true));}

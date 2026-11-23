@@ -1,0 +1,1 @@
+fn Main(){let x=1;let p=true;let ar=[1];let br=[true];let aar=[[1]];var r=[];var q=[];let a0=(if (if p then {value: br;} else {value: (if true then {return;} else {return;});})[1] then r else (if p then aar else [r]));let a1=(if (if br[x] then (if p then true else false) else q) then {value: (if (x < x) then q[1] else (x + x));} else {value: (x + 1);});r=[x];q=ar;}

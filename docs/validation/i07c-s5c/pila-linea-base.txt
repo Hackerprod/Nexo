@@ -1,0 +1,26 @@
+Linea base de pila de I07c-S5c (medida en B1-S0 sobre `origin/main` 1e2e393, sin cambios en `src/`).
+rustc 1.99.1 (58cf8f9c3 2026-10-13), perfil de test por defecto con debuginfo, `cargo test --lib --no-run --locked --offline`
+con `RUSTFLAGS=-C link-arg=/MAP:<fichero>` como unica bandera, `python -B scripts/f5-frame-sizes.py <exe> <map> --dumpbin <dumpbin.exe>`
+(MSVC 14.44.35207). Son reservas de prologo, no picos de hilo. La linea base es la de esta medida (pareja 60.616 B, margen +5.944 B
+ante 66.560 B), no los 60.920 B citados en AGENTS.md.
+
+executable_sha256=1415b959651a3cc1a10bb57136e00f08e045295f6525a553808ba311a773c3a4 map_sha256=9676a6155b3effaf7fc403d1ebc0d8a80cf8d7e6bce1b6a13be0f4d1bf230351
+drive	27536	_RNvMs4_NtNtCsd3Stkrgkk6U_4nexo5check5typesNtB5_7Checker5drive
+resume_non_match	33080	_RNvNvMs4_NtNtCsd3Stkrgkk6U_4nexo5check5typesNtB7_7Checker5drive16resume_non_match
+expr_inner	12720	_RNvMs4_NtNtCsd3Stkrgkk6U_4nexo5check5typesNtB5_7Checker10expr_inner
+match_advance	3096	_RNvMs4_NtNtCsd3Stkrgkk6U_4nexo5check5typesNtB5_7Checker13match_advance
+selection_type	2656	_RNvMs4_NtNtCsd3Stkrgkk6U_4nexo5check5typesNtB5_7Checker14selection_type
+check_against_context_one	6784	_RNvMs4_NtNtCsd3Stkrgkk6U_4nexo5check5typesNtB5_7Checker25check_against_context_one
+enter_assignment	496	_RNvNvMs4_NtNtCsd3Stkrgkk6U_4nexo5check5typesNtB7_7Checker5drive16enter_assignment
+enter_neg_not	848	_RNvNvMs4_NtNtCsd3Stkrgkk6U_4nexo5check5typesNtB7_7Checker5drive13enter_neg_not
+enter_binary	1904	_RNvNvMs4_NtNtCsd3Stkrgkk6U_4nexo5check5typesNtB7_7Checker5drive12enter_binary
+for_range_error	104	_RNvNvMs4_NtNtCsd3Stkrgkk6U_4nexo5check5typesNtB7_7Checker5drive15for_range_error
+index_range_error	120	_RNvNvMs4_NtNtCsd3Stkrgkk6U_4nexo5check5typesNtB7_7Checker5drive17index_range_error
+binary_range_error	184	_RNvNvMs4_NtNtCsd3Stkrgkk6U_4nexo5check5typesNtB7_7Checker5drive18binary_range_error
+resume_statement_match	1776	_RNvNvMs4_NtNtCsd3Stkrgkk6U_4nexo5check5typesNtB7_7Checker5drive22resume_statement_match
+resume_expression_match	3152	_RNvNvMs4_NtNtCsd3Stkrgkk6U_4nexo5check5typesNtB7_7Checker5drive23resume_expression_match
+pair=60616 margin=5944
+drive->resume_expression_match->match_advance->selection_type=36440
+drive->resume_statement_match->selection_type=31968
+drive->resume_expression_match->check_against_context_one->expr_inner=50192
+drive->resume_non_match->check_against_context_one->expr_inner=80120

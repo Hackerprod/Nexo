@@ -390,3 +390,12 @@ los incumplimientos de núcleo y para los documentos de diseño del Flujo A.
 
 **Reversibilidad.** Decisión de proceso; no modifica `docs/baseline/` ni la semántica de ningún ADR. El
 propietario puede revertirla o ajustar el presupuesto de rondas en esta misma sección.
+
+**Nota 2026-11-22: desvío por presupuesto en I07c-S5c (implementador).** Sin crédito de API ni de
+Codex, el bloque B1 de I07c-S5c lo implementa un agente Sonnet de la sesión del coordinador, no un
+implementador Codex. Es un desvío de proceso registrado, no una relajación de requisitos: el plan
+(`docs/correcciones/I07c-S5c-plan.md`) y el diseño siguen siendo los mismos; los validadores D y D' y
+los autores del plan, del oráculo y de las revisiones son agentes distintos del implementador; la
+puerta completa y la mutación inversa por regla no cambian; la mutación de las regiones tocadas es
+obligatoria. El corte es re-validable con Codex a partir del 2026-11-24 y hasta entonces no se declara
+cerrado definitivamente. El propietario puede revertir este desvío.

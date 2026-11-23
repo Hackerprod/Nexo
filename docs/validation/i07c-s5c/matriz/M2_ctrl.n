@@ -1,0 +1,1 @@
+fn Main(){let aar=[[1]];var r=[];let a=(if true then r[0] else (if true then r else aar));r=[[[3]]];}
