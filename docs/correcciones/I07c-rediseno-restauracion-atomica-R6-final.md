@@ -42,6 +42,14 @@ tres E0102 donde exige E1303 `[68,71)`. Los dos discriminadores contienen
 condicionaba la vista provisional precisamente a que el siguiente operando
 fuera un `if`, y `f5b12b1` continuaba sus ramas. Esa dependencia sitúa la
 corrección en C3, no en el `ReadContext` aislado de C2.
+Como control ejecutado, `c2_min_if_operand_counterfactual.py` sustituyó cada
+`if` operando por su rama `then` en las tres filas propias y los dos casos de
+discriminador en ambos perfiles. Sus siete fuentes/perfiles de control (14
+ejecuciones `check`/`run`) coinciden exactamente entre `main` y C2 mínimo;
+`c2-min-if-counterfactual-v15f.json` fija fuentes, sustituciones, salidas y
+SHA. El informe original de ámbito enlaza los tres fallos de fila y las ocho
+invocaciones del discriminador con sus esperados normativos. No queda entre
+esas once obligaciones un fallo de `ReadContext` puro que se deba portar a C2.
 En el sondeo D12 de 5.000 fuentes únicas, el binario mínimo de release dio
 4.993 firmas iguales a `main` y siete mejoras estrictas; A, defecto completo,
 conservación exigida sin cumplir, fallo duro y divergencia debug/release = 0.
@@ -63,7 +71,31 @@ clases idénticos por fila: 62.755 OK, 71.753 U, 16.678 C y dos H históricos.
 resultados y sus hashes en R9. El runner de cuatro trabajadores usa el
 clasificador congelado; su prueba de equivalencia de 200 filas con el runner
 secuencial está en `c2-min-parallel-equivalence-v15f.json` y no sustituye la
-ejecución íntegra. La medición `/MAP` y los fuzz grandes siguen pendientes.
+ejecución íntegra.
+
+El fuzz D12 variado ejecutó 60.100 casos y 60.087 fuentes únicas: 60.005
+salidas iguales a `main`, 95 mejoras estrictas y cero defectos, fallos duros o
+divergencias debug/release. El fuzz B usó las 9.000 fuentes de los tres corpus
+`b-projections` congelados y una variante por renombrado alfa de cada una:
+18.000 invocaciones, 17.850 fuentes únicas, todas iguales a `main`, sin fallo
+de invariancia alfa ni de D12. `c2-min-varied-60100-v15f.json` y
+`c2-min-b-18000-v15f.json` fijan universos, salidas y binarios. El gate
+`c2_min_cross_gate.py` enlaza esos informes con el sondeo, los dos diferenciales
+completos y la reenumeración histórica: 20 corpus, 151.188 filas, cero fallos
+y cero miembros heredados (`c2-min-cross-gate-v15f.json`). Los SHA del
+clasificador D12 y de los dos runners están congelados en R9.
+
+Las filas propias C2 8/0/2 y los 34 discriminadores pasaron también con el
+binario debug (`c2-min-owned-c2-debug-v15f.json`,
+`c2-min-discriminators-debug-v15f.json`), además de release. Con rustc 1.99.1,
+perfil test con debuginfo y `/MAP`, `drive` reserva 27.584 B y
+`resume_non_match` 32.936 B: pareja 60.520 B, margen 6.040 B ante 66.560 B,
+por encima del mínimo de 1.000 B. `c2-min-frame-v15f.txt` fija los SHA del
+ejecutable y mapa. El programa de 4.000 pares (116.681 B) midió medianas
+C2/`main` de 1,102× en `check` y 1,085× en `run`; ambos bajo ~3×
+(`c2-min-perf-v15f.json`). `verify_r9_contract.py` comprueba los hashes,
+recuentos y relaciones entre informes de v15f. La revisión B r27 sigue
+pendiente; estas puertas no declaran PASS de revisor.
 
 La lista de verificación para C3 conserva las cinco familias de los 62 defectos
 D12 de la rama anterior. `c2-min-d12-reductions-v15f.json` guarda un testigo
@@ -84,8 +116,7 @@ se congelan en `c2-commit-bisect-v1.json` y `c2-fuzz-5000-pd6.json`. C3
 repite originales y reducciones al recuperar `if` operando. Un caso sin
 oráculo completo conserva `main`; un caso con oráculo completo cumple D12.
 Las cinco familias históricas de mejoras (64 miembros) son un inventario
-distinto y se reenumeran para el binario mínimo antes de congelar el
-clasificador final.
+distinto del censo D12 de defectos de la rama larga.
 La reenumeración completa de las 120 fuentes históricas en
 `c2-min-iteration-v15f.json` encontró **cero miembros** que sigan cambiando
 frente a `main` (46 C y 74 U); el conjunto de 64 es solo historia de la rama

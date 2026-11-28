@@ -2,6 +2,7 @@
 """Check R6 ownership, C1 reference, D7 checker and immutable v11 blobs."""
 
 import hashlib
+import gzip
 import importlib.util
 import json
 import statistics
@@ -562,6 +563,24 @@ assert scope_min["complete"] and not scope_min["failures"]
 assert set(scope_min["owned"]) == {"RC1_read_context_variable",
                                    "ST1_equivalent", "RC1_read_context_variable:frozen"}
 assert len(scope_min["discriminators"]) == 4
+if_control = data("c2-min-if-counterfactual-v15f.json")
+assert if_control["complete"] and not if_control["failures"]
+assert len(if_control["rows"]) == minimum["if_operand_counterfactual_source_profile_rows"] == 7
+assert sum(len(row["observed"]) for row in if_control["rows"].values()) == minimum[
+    "if_operand_counterfactual_check_run_controls"] == 14
+assert if_control["scope_sha256"] == minimum["report_sha256"]["c2-min-scope-v15f.json"]
+assert if_control["main_sha256"] == minimum["main_release_sha256"]
+assert if_control["candidate_sha256"] == minimum["candidate_release_sha256"]
+assert if_control["runner_sha256"] == minimum["if_operand_counterfactual_runner_sha256"]
+assert hashlib.sha256((HERE / "c2_min_if_operand_counterfactual.py").read_bytes()).hexdigest() == minimum[
+    "if_operand_counterfactual_runner_sha256"]
+for key, row in if_control["rows"].items():
+    section, ident = key.split(":", 1)
+    assert row["source_sha256"] == scope_min[section][ident]["source_sha256"]
+    assert "if " not in row["control"]
+    assert hashlib.sha256(row["control"].encode("ascii")).hexdigest() == row["control_sha256"]
+    assert all(item["same_as_main"] and item["main"] == item["candidate"]
+               for item in row["observed"].values())
 survey_min = data("c2-min-survey-5000-v15f.json")
 assert survey_min["complete"] and survey_min["survey"]
 assert survey_min["unique_sources"] == 5000 and survey_min["counts"] == {
@@ -589,6 +608,68 @@ for name, cross, commit in (("C1", cross_c1, "C1"), ("C2", cross_c2, "C2")):
 assert cross_c2["candidate_sha256"] == minimum["candidate_release_sha256"]
 assert cross_c1["class_by_row"] == cross_c2["class_by_row"]
 assert minimum["cross_class_by_row_equal_C1_C2"]
+for script, field in (("candidate_gate_parallel.py", "parallel_runner_sha256"),
+                      ("c2_min_fuzz.py", "d12_classifier_sha256"),
+                      ("c2_min_b_fuzz.py", "d12_b_runner_sha256"),
+                      ("c2_min_cross_gate.py", "d12_cross_gate_sha256"),
+                      ("c2_min_perf.py", "perf_runner_sha256")):
+    assert hashlib.sha256((HERE / script).read_bytes()).hexdigest() == minimum[field], script
+varied_min = data("c2-min-varied-60100-v15f.json")
+assert varied_min["complete"] and not varied_min["survey"]
+assert varied_min["programs"] == minimum["d12_varied_programs"] == 60100
+assert varied_min["unique_sources"] == minimum["d12_varied_unique_sources"] == 60087
+assert varied_min["counts"] == minimum["d12_varied_counts"] == {
+    "same": 60005, "improvement": 95}
+assert not varied_min["hard_failures"] and varied_min["runner_sha256"] == minimum[
+    "d12_classifier_sha256"]
+b_min = data("c2-min-b-18000-v15f.json")
+assert b_min["complete"] and not b_min["hard_failures"]
+assert b_min["profile_cases"] == minimum["d12_b_profile_cases"] == 18000
+assert b_min["unique_sources"] == minimum["d12_b_unique_sources"] == 17850
+assert b_min["counts"] == minimum["d12_b_counts"] == {"same": 18000}
+assert b_min["runner_sha256"] == minimum["d12_b_runner_sha256"]
+for fuzz in (survey_min, varied_min, b_min):
+    assert fuzz["main_sha256"] == minimum["main_release_sha256"]
+    assert fuzz["candidate_sha256"] == minimum["candidate_release_sha256"]
+    assert fuzz["candidate_debug_sha256"] == minimum["candidate_debug_sha256"]
+cross_min = data("c2-min-cross-gate-v15f.json")
+assert cross_min["complete"] and not cross_min["failures"]
+assert cross_min["rows"] == 151188 and cross_min["corpora"] == 20
+assert cross_min["historical_members"] == 0 and cross_min["classes"] == minimum["cross_classes"]
+assert cross_min["cross_runner_sha256"] == minimum["d12_cross_gate_sha256"]
+assert cross_min["parallel_runner_sha256"] == minimum["parallel_runner_sha256"]
+assert cross_min["d12_classifier_sha256"] == minimum["d12_classifier_sha256"]
+assert cross_min["b_runner_sha256"] == minimum["d12_b_runner_sha256"]
+for field, filename in (("survey", "c2-min-survey-5000-v15f.json"),
+                        ("varied", "c2-min-varied-60100-v15f.json"),
+                        ("b_fuzz", "c2-min-b-18000-v15f.json")):
+    assert cross_min["d12_report_sha256"][field] == minimum["report_sha256"][filename]
+owned_debug_min = data("c2-min-owned-c2-debug-v15f.json")
+assert owned_debug_min["complete"] and not owned_debug_min["failures"]
+assert owned_debug_min["candidate_sha256"] == minimum["candidate_debug_sha256"]
+assert owned_debug_min["main_sha256"] == minimum["main_release_sha256"]
+assert owned_debug_min["commit"] == "C2" and owned_debug_min["f06_class"] == "main"
+assert [owned_debug_min["counts"][family] for family, _ in owned.FAMILIES] == [8, 0, 2]
+disc_debug_min = data("c2-min-discriminators-debug-v15f.json")
+assert disc_debug_min["complete"] and not disc_debug_min["failures"]
+assert disc_debug_min["candidate_sha256"] == minimum["candidate_debug_sha256"]
+assert disc_debug_min["commit"] == "C2" and len(disc_debug_min["cases"]) == 34
+assert disc_debug_min["script_sha256"] == gates["c2_discriminator_gate_sha256"]
+frame_min = (HERE / "c2-min-frame-v15f.txt").read_text(encoding="utf-8")
+assert frame_min.splitlines()[0] == (f"executable_sha256={minimum['frame_exe_sha256']} "
+                                    f"map_sha256={minimum['frame_map_sha256']}")
+assert minimum["frame_drive_bytes"] + minimum["frame_resume_non_match_bytes"] == minimum[
+    "frame_pair_bytes"] == 60520
+assert 66560 - minimum["frame_pair_bytes"] == minimum["frame_margin_bytes"] == 6040
+assert f"pair={minimum['frame_pair_bytes']} margin={minimum['frame_margin_bytes']}" in frame_min
+perf_min = data("c2-min-perf-v15f.json")
+assert perf_min["complete"] and perf_min["pairs"] == 4000
+assert perf_min["source_bytes"] == 116681
+assert perf_min["binary_sha256"] == {"main": minimum["main_release_sha256"],
+                                    "C2": minimum["candidate_release_sha256"]}
+assert perf_min["runner_sha256"] == minimum["perf_runner_sha256"]
+assert perf_min["median_ratio"] == minimum["perf_median_ratio"]
+assert all(value <= 3 for value in perf_min["median_ratio"].values())
 validate_min = data("c2-min-validate-v15f.json")
 assert validate_min["code_commit"] == minimum_commit and validate_min["clean_clone"]
 assert validate_min["tree"] == minimum["tree"] and validate_min["types_blob"] == minimum["types_blob"]
@@ -597,4 +678,7 @@ assert validate_min["debug"] == {"run": 2227, "passed": 2227, "skipped": 73}
 assert validate_min["release"] == {"run": 2229, "passed": 2229, "skipped": 74}
 assert validate_min["stack65"] == {"option_match126": "5/5", "result_match126": "5/5"}
 assert validate_min["log_sha256"] == minimum["validate_log_sha256"]
+log_gz = (HERE / "c2-min-validate-v15f.log.gz").read_bytes()
+assert hashlib.sha256(log_gz).hexdigest() == validate_min["log_gz_sha256"]
+assert hashlib.sha256(gzip.decompress(log_gz)).hexdigest() == minimum["validate_log_sha256"]
 print("R6 contract structure OK")
