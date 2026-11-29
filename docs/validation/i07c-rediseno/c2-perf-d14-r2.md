@@ -106,4 +106,21 @@ causas hasta el final. Se detuvo solo su PID propio. La repetición aislada de
 los pares 60.000–70.000 dio 10.000/10.000 iguales; la primera pasada queda
 **inconclusa**, no se contabiliza como evidencia verde. El arnés ahora
 imprime cada fallo con sus filas inmediatamente. Una segunda pasada completa,
-sin puerta concurrente, está en curso.
+sin puerta concurrente, terminó **151.188/151.188 filas y 145.049/145.049
+pares únicos, cero diferencias** de exit, stdout o stderr frente al binario
+release C2 de Luna SHA-256 `5152b0db`. Informe:
+`c2-perf-d14-r2-identity-corpus.json`. El SHA-256 del transcript de esa
+pasada es `723ee266`; difiere del transcript anterior de PERF-3 porque el
+arnés incorpora el ID de hilo al nombre temporal de fuente, y el campo
+`file` de cada span imprime ese nombre. Se comprobó con dos rutas para la
+misma fuente. Los dos informes usan el mismo binario de Luna, el mismo
+universo congelado y cero diferencias por par.
+
+`c2_perf_transfer.py` dejó el manifiesto
+`c2-perf-d14-r2-derivation.json` y los reportes
+`c2-perf-d14-r2-cross.json.gz` y `c2-perf-d14-r2-iteration.json.gz`,
+derivados de los reportes PERF-3 por esa identidad completa. La
+iteración histórica se ejecutó también directamente sobre PERF-5:
+120 filas, cero miembros, C=46/U=74; el reporte directo comprimido
+`c2-perf-d14-r2-iteration-direct.json.gz` tiene el mismo objeto JSON
+que el derivado (serialización distinta).

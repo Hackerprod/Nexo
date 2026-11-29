@@ -46,10 +46,8 @@ def main():
                 or identity.get("failures")):
             parser.error(f"{label} corpus identity incomplete")
     if (old_identity["baseline_sha256"] != new_identity["baseline_sha256"]
-            or old_identity["equal_transcript_sha256"]
-            != new_identity["equal_transcript_sha256"]
             or new_identity["candidate_sha256"] != new_sha):
-        parser.error("identities do not prove the same complete CLI outputs")
+        parser.error("identities do not use the same Luna binary or new candidate")
     args.output_dir.mkdir(parents=True, exist_ok=True)
     sources = {}
     outputs = {}
@@ -77,15 +75,18 @@ def main():
         destination = args.output_dir / f"derived-{kind}.json.gz"
         write(destination, report)
         sources[kind] = {"path": previous.name, "sha256": sha(previous)}
-        outputs[kind] = {"path": str(destination), "sha256": sha(destination)}
+        outputs[kind] = {"path": destination.name, "sha256": sha(destination)}
     provenance = {
         "schema": "i07c-c2-d14-transitive-report-v1",
-        "method": "full CLI byte identity to one Luna binary; frozen reports transferred without rerunning cross/iteration",
+        "method": "each candidate has full CLI byte identity to the same Luna binary on the same frozen corpus; frozen reports transferred without rerunning cross/iteration",
+        "transcript_note": "transcript hashes include per-thread temporary filenames in diagnostic spans and are not comparable across independent runs",
         "old_identity_sha256": sha(old_identity_path),
         "new_identity_sha256": sha(args.new_identity),
         "luna_sha256": new_identity["baseline_sha256"],
         "old_candidate_sha256": old_sha,
         "new_candidate_sha256": new_sha,
+        "old_equal_transcript_sha256": old_identity["equal_transcript_sha256"],
+        "new_equal_transcript_sha256": new_identity["equal_transcript_sha256"],
         "rows": EXPECTED_ROWS,
         "unique_pairs": EXPECTED_PAIRS,
         "sources": sources,

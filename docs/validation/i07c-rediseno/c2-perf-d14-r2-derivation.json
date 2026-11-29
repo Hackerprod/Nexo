@@ -1,0 +1,34 @@
+{
+  "schema": "i07c-c2-d14-transitive-report-v1",
+  "method": "each candidate has full CLI byte identity to the same Luna binary on the same frozen corpus; frozen reports transferred without rerunning cross/iteration",
+  "transcript_note": "transcript hashes include per-thread temporary filenames in diagnostic spans and are not comparable across independent runs",
+  "old_identity_sha256": "7191055c9b9b31d2c5e2af90c60b4fd05b325a183e5e4e55651ce3c7bb5ef3ae",
+  "new_identity_sha256": "15714d01c58da50d1d298915c348cb875a56fdf7cac6ea338fe71cb29361c31b",
+  "luna_sha256": "5152b0dbffd583a5cb1415d47a2bad4f7285c7d1c188cae542ae5334425025ed",
+  "old_candidate_sha256": "f3bc1270a4dd0b5652af9fc2e22b002152c50c68a63cb3ef0385b1b787186701",
+  "new_candidate_sha256": "a08eeae22d7ba380ed87017e85e1ab0ba84e74078ab300458b23f4ceef9d0396",
+  "old_equal_transcript_sha256": "fbfe11690bf459a2c196981e7749bd7209113d9c40c19cf61113fad389e88763",
+  "new_equal_transcript_sha256": "723ee266a0d6199f0909057cd7039665ab635b130969cab6c754dce7983b7be5",
+  "rows": 151188,
+  "unique_pairs": 145049,
+  "sources": {
+    "cross": {
+      "path": "c2-perf-d14-cross.json.gz",
+      "sha256": "b3169e45b24acb093ed6aa1ff71ff84377f3ef22f5a05928358dfe94f894898c"
+    },
+    "iteration": {
+      "path": "c2-perf-d14-iteration.json.gz",
+      "sha256": "6b7bd57a22798a29345b35e1e9aed38643435e88ef2fc6a3a6c699787ff1fbe6"
+    }
+  },
+  "outputs": {
+    "cross": {
+      "path": "derived-cross.json.gz",
+      "sha256": "0ac3b2e65eb922417ecf3113b510b1414f749f4c669bb62e79414cdbb9846d23"
+    },
+    "iteration": {
+      "path": "derived-iteration.json.gz",
+      "sha256": "6be5ad19e6e48c597b2676f242fa1895812fbdf189b0c7b643d0b20a082d8b4e"
+    }
+  }
+}
