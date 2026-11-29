@@ -1,0 +1,1020 @@
+{
+  "schema": "i07c-c3-b-r28-v1",
+  "candidate_sha256": "52d88b6a0d6fa6284eab93690420d635d9fa9b21637dafdfdf7e2061a5e8051a",
+  "cases_sha256": "379dc192c3bd404cf8a4c2c1773b72ec5e363adcc05ce9a937799447a06ab709",
+  "results": [
+    {
+      "key": "E1_alias:f0-0002-b-v2:check",
+      "got": [
+        [
+          "NX-E1303",
+          [
+            60,
+            64
+          ]
+        ]
+      ],
+      "subcauses": [
+        null
+      ],
+      "types": [
+        [
+          "I64",
+          "Bool"
+        ]
+      ],
+      "origins": [
+        [
+          53,
+          54
+        ]
+      ],
+      "ok": true
+    },
+    {
+      "key": "E1_alias:f0-0002-b-v2:run",
+      "got": [
+        [
+          "NX-E1303",
+          [
+            60,
+            64
+          ]
+        ]
+      ],
+      "subcauses": [
+        null
+      ],
+      "types": [
+        [
+          "I64",
+          "Bool"
+        ]
+      ],
+      "origins": [
+        [
+          53,
+          54
+        ]
+      ],
+      "ok": true
+    },
+    {
+      "key": "E1_alias:f0-0003-b-v1:check",
+      "got": [
+        [
+          "NX-E1303",
+          [
+            60,
+            64
+          ]
+        ]
+      ],
+      "subcauses": [
+        null
+      ],
+      "types": [
+        [
+          "I64",
+          "Bool"
+        ]
+      ],
+      "origins": [
+        [
+          53,
+          54
+        ]
+      ],
+      "ok": true
+    },
+    {
+      "key": "E1_alias:f0-0003-b-v1:run",
+      "got": [
+        [
+          "NX-E1303",
+          [
+            60,
+            64
+          ]
+        ]
+      ],
+      "subcauses": [
+        null
+      ],
+      "types": [
+        [
+          "I64",
+          "Bool"
+        ]
+      ],
+      "origins": [
+        [
+          53,
+          54
+        ]
+      ],
+      "ok": true
+    },
+    {
+      "key": "E1_alias_array:f0-0002-b-v2:check",
+      "got": [
+        [
+          "NX-E1303",
+          [
+            60,
+            64
+          ]
+        ]
+      ],
+      "subcauses": [
+        null
+      ],
+      "types": [
+        [
+          "I64",
+          "Bool"
+        ]
+      ],
+      "origins": [
+        [
+          53,
+          54
+        ]
+      ],
+      "ok": true
+    },
+    {
+      "key": "E1_alias_array:f0-0002-b-v2:run",
+      "got": [
+        [
+          "NX-E1303",
+          [
+            60,
+            64
+          ]
+        ]
+      ],
+      "subcauses": [
+        null
+      ],
+      "types": [
+        [
+          "I64",
+          "Bool"
+        ]
+      ],
+      "origins": [
+        [
+          53,
+          54
+        ]
+      ],
+      "ok": true
+    },
+    {
+      "key": "E1_alias_array:f0-0003-b-v1:check",
+      "got": [
+        [
+          "NX-E1303",
+          [
+            60,
+            64
+          ]
+        ]
+      ],
+      "subcauses": [
+        null
+      ],
+      "types": [
+        [
+          "I64",
+          "Bool"
+        ]
+      ],
+      "origins": [
+        [
+          53,
+          54
+        ]
+      ],
+      "ok": true
+    },
+    {
+      "key": "E1_alias_array:f0-0003-b-v1:run",
+      "got": [
+        [
+          "NX-E1303",
+          [
+            60,
+            64
+          ]
+        ]
+      ],
+      "subcauses": [
+        null
+      ],
+      "types": [
+        [
+          "I64",
+          "Bool"
+        ]
+      ],
+      "origins": [
+        [
+          53,
+          54
+        ]
+      ],
+      "ok": true
+    },
+    {
+      "key": "E2_if_witness:f0-0002-b-v2:check",
+      "got": [
+        [
+          "NX-E1303",
+          [
+            77,
+            81
+          ]
+        ]
+      ],
+      "subcauses": [
+        null
+      ],
+      "types": [
+        [
+          "I64",
+          "Bool"
+        ]
+      ],
+      "origins": [
+        [
+          70,
+          71
+        ]
+      ],
+      "ok": true
+    },
+    {
+      "key": "E2_if_witness:f0-0002-b-v2:run",
+      "got": [
+        [
+          "NX-E1303",
+          [
+            77,
+            81
+          ]
+        ]
+      ],
+      "subcauses": [
+        null
+      ],
+      "types": [
+        [
+          "I64",
+          "Bool"
+        ]
+      ],
+      "origins": [
+        [
+          70,
+          71
+        ]
+      ],
+      "ok": true
+    },
+    {
+      "key": "E2_if_witness:f0-0003-b-v1:check",
+      "got": [
+        [
+          "NX-E1303",
+          [
+            77,
+            81
+          ]
+        ]
+      ],
+      "subcauses": [
+        null
+      ],
+      "types": [
+        [
+          "I64",
+          "Bool"
+        ]
+      ],
+      "origins": [
+        [
+          70,
+          71
+        ]
+      ],
+      "ok": true
+    },
+    {
+      "key": "E2_if_witness:f0-0003-b-v1:run",
+      "got": [
+        [
+          "NX-E1303",
+          [
+            77,
+            81
+          ]
+        ]
+      ],
+      "subcauses": [
+        null
+      ],
+      "types": [
+        [
+          "I64",
+          "Bool"
+        ]
+      ],
+      "origins": [
+        [
+          70,
+          71
+        ]
+      ],
+      "ok": true
+    },
+    {
+      "key": "E3_prior_sibling:f0-0002-b-v2:check",
+      "got": [
+        [
+          "NX-E0102",
+          [
+            54,
+            58
+          ]
+        ]
+      ],
+      "subcauses": [
+        "type_mismatch"
+      ],
+      "types": [
+        [
+          "I64",
+          "Bool"
+        ]
+      ],
+      "origins": [
+        [
+          26,
+          30
+        ]
+      ],
+      "ok": true
+    },
+    {
+      "key": "E3_prior_sibling:f0-0002-b-v2:run",
+      "got": [
+        [
+          "NX-E0102",
+          [
+            54,
+            58
+          ]
+        ]
+      ],
+      "subcauses": [
+        "type_mismatch"
+      ],
+      "types": [
+        [
+          "I64",
+          "Bool"
+        ]
+      ],
+      "origins": [
+        [
+          26,
+          30
+        ]
+      ],
+      "ok": true
+    },
+    {
+      "key": "E3_prior_sibling:f0-0003-b-v1:check",
+      "got": [
+        [
+          "NX-E0102",
+          [
+            54,
+            58
+          ]
+        ]
+      ],
+      "subcauses": [
+        "type_mismatch"
+      ],
+      "types": [
+        [
+          "I64",
+          "Bool"
+        ]
+      ],
+      "origins": [
+        [
+          26,
+          30
+        ]
+      ],
+      "ok": true
+    },
+    {
+      "key": "E3_prior_sibling:f0-0003-b-v1:run",
+      "got": [
+        [
+          "NX-E0102",
+          [
+            54,
+            58
+          ]
+        ]
+      ],
+      "subcauses": [
+        "type_mismatch"
+      ],
+      "types": [
+        [
+          "I64",
+          "Bool"
+        ]
+      ],
+      "origins": [
+        [
+          26,
+          30
+        ]
+      ],
+      "ok": true
+    },
+    {
+      "key": "E4_known_root_pending_child:f0-0002-b-v2:check",
+      "got": [
+        [
+          "NX-E0102",
+          [
+            57,
+            61
+          ]
+        ]
+      ],
+      "subcauses": [
+        "type_mismatch"
+      ],
+      "types": [
+        [
+          "I64",
+          "Bool"
+        ]
+      ],
+      "origins": [
+        [
+          26,
+          32
+        ]
+      ],
+      "ok": true
+    },
+    {
+      "key": "E4_known_root_pending_child:f0-0002-b-v2:run",
+      "got": [
+        [
+          "NX-E0102",
+          [
+            57,
+            61
+          ]
+        ]
+      ],
+      "subcauses": [
+        "type_mismatch"
+      ],
+      "types": [
+        [
+          "I64",
+          "Bool"
+        ]
+      ],
+      "origins": [
+        [
+          26,
+          32
+        ]
+      ],
+      "ok": true
+    },
+    {
+      "key": "E4_known_root_pending_child:f0-0003-b-v1:check",
+      "got": [
+        [
+          "NX-E0102",
+          [
+            57,
+            61
+          ]
+        ]
+      ],
+      "subcauses": [
+        "type_mismatch"
+      ],
+      "types": [
+        [
+          "I64",
+          "Bool"
+        ]
+      ],
+      "origins": [
+        [
+          26,
+          32
+        ]
+      ],
+      "ok": true
+    },
+    {
+      "key": "E4_known_root_pending_child:f0-0003-b-v1:run",
+      "got": [
+        [
+          "NX-E0102",
+          [
+            57,
+            61
+          ]
+        ]
+      ],
+      "subcauses": [
+        "type_mismatch"
+      ],
+      "types": [
+        [
+          "I64",
+          "Bool"
+        ]
+      ],
+      "origins": [
+        [
+          26,
+          32
+        ]
+      ],
+      "ok": true
+    },
+    {
+      "key": "E5_partial_inner:f0-0002-b-v2:check",
+      "got": [
+        [
+          "NX-E1303",
+          [
+            66,
+            70
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            77,
+            81
+          ]
+        ]
+      ],
+      "subcauses": [
+        null,
+        null
+      ],
+      "types": [
+        [
+          "I64",
+          "Bool"
+        ],
+        [
+          "I64",
+          "Bool"
+        ]
+      ],
+      "origins": [
+        [
+          59,
+          60
+        ],
+        [
+          46,
+          70
+        ]
+      ],
+      "ok": true
+    },
+    {
+      "key": "E5_partial_inner:f0-0002-b-v2:run",
+      "got": [
+        [
+          "NX-E1303",
+          [
+            66,
+            70
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            77,
+            81
+          ]
+        ]
+      ],
+      "subcauses": [
+        null,
+        null
+      ],
+      "types": [
+        [
+          "I64",
+          "Bool"
+        ],
+        [
+          "I64",
+          "Bool"
+        ]
+      ],
+      "origins": [
+        [
+          59,
+          60
+        ],
+        [
+          46,
+          70
+        ]
+      ],
+      "ok": true
+    },
+    {
+      "key": "E5_partial_inner:f0-0003-b-v1:check",
+      "got": [
+        [
+          "NX-E1303",
+          [
+            66,
+            70
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            77,
+            81
+          ]
+        ]
+      ],
+      "subcauses": [
+        null,
+        null
+      ],
+      "types": [
+        [
+          "I64",
+          "Bool"
+        ],
+        [
+          "I64",
+          "Bool"
+        ]
+      ],
+      "origins": [
+        [
+          59,
+          60
+        ],
+        [
+          46,
+          70
+        ]
+      ],
+      "ok": true
+    },
+    {
+      "key": "E5_partial_inner:f0-0003-b-v1:run",
+      "got": [
+        [
+          "NX-E1303",
+          [
+            66,
+            70
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            77,
+            81
+          ]
+        ]
+      ],
+      "subcauses": [
+        null,
+        null
+      ],
+      "types": [
+        [
+          "I64",
+          "Bool"
+        ],
+        [
+          "I64",
+          "Bool"
+        ]
+      ],
+      "origins": [
+        [
+          59,
+          60
+        ],
+        [
+          46,
+          70
+        ]
+      ],
+      "ok": true
+    },
+    {
+      "key": "E6_separate_consumers:f0-0002-b-v2:check",
+      "got": [
+        [
+          "NX-E1303",
+          [
+            52,
+            56
+          ]
+        ]
+      ],
+      "subcauses": [
+        null
+      ],
+      "types": [
+        [
+          "I64",
+          "Bool"
+        ]
+      ],
+      "origins": [
+        [
+          45,
+          46
+        ]
+      ],
+      "ok": true
+    },
+    {
+      "key": "E6_separate_consumers:f0-0002-b-v2:run",
+      "got": [
+        [
+          "NX-E1303",
+          [
+            52,
+            56
+          ]
+        ]
+      ],
+      "subcauses": [
+        null
+      ],
+      "types": [
+        [
+          "I64",
+          "Bool"
+        ]
+      ],
+      "origins": [
+        [
+          45,
+          46
+        ]
+      ],
+      "ok": true
+    },
+    {
+      "key": "E6_separate_consumers:f0-0003-b-v1:check",
+      "got": [
+        [
+          "NX-E1303",
+          [
+            52,
+            56
+          ]
+        ]
+      ],
+      "subcauses": [
+        null
+      ],
+      "types": [
+        [
+          "I64",
+          "Bool"
+        ]
+      ],
+      "origins": [
+        [
+          45,
+          46
+        ]
+      ],
+      "ok": true
+    },
+    {
+      "key": "E6_separate_consumers:f0-0003-b-v1:run",
+      "got": [
+        [
+          "NX-E1303",
+          [
+            52,
+            56
+          ]
+        ]
+      ],
+      "subcauses": [
+        null
+      ],
+      "types": [
+        [
+          "I64",
+          "Bool"
+        ]
+      ],
+      "origins": [
+        [
+          45,
+          46
+        ]
+      ],
+      "ok": true
+    },
+    {
+      "key": "E7_bad_condition:f0-0002-b-v2:check",
+      "got": [
+        [
+          "NX-E0102",
+          [
+            35,
+            36
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            49,
+            53
+          ]
+        ]
+      ],
+      "subcauses": [
+        "type_mismatch",
+        null
+      ],
+      "types": [
+        [
+          "Bool",
+          "I64"
+        ],
+        [
+          "I64",
+          "Bool"
+        ]
+      ],
+      "origins": [
+        null,
+        [
+          42,
+          43
+        ]
+      ],
+      "ok": true
+    },
+    {
+      "key": "E7_bad_condition:f0-0002-b-v2:run",
+      "got": [
+        [
+          "NX-E0102",
+          [
+            35,
+            36
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            49,
+            53
+          ]
+        ]
+      ],
+      "subcauses": [
+        "type_mismatch",
+        null
+      ],
+      "types": [
+        [
+          "Bool",
+          "I64"
+        ],
+        [
+          "I64",
+          "Bool"
+        ]
+      ],
+      "origins": [
+        null,
+        [
+          42,
+          43
+        ]
+      ],
+      "ok": true
+    },
+    {
+      "key": "E7_bad_condition:f0-0003-b-v1:check",
+      "got": [
+        [
+          "NX-E0102",
+          [
+            35,
+            36
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            49,
+            53
+          ]
+        ]
+      ],
+      "subcauses": [
+        "type_mismatch",
+        null
+      ],
+      "types": [
+        [
+          "Bool",
+          "I64"
+        ],
+        [
+          "I64",
+          "Bool"
+        ]
+      ],
+      "origins": [
+        null,
+        [
+          42,
+          43
+        ]
+      ],
+      "ok": true
+    },
+    {
+      "key": "E7_bad_condition:f0-0003-b-v1:run",
+      "got": [
+        [
+          "NX-E0102",
+          [
+            35,
+            36
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            49,
+            53
+          ]
+        ]
+      ],
+      "subcauses": [
+        "type_mismatch",
+        null
+      ],
+      "types": [
+        [
+          "Bool",
+          "I64"
+        ],
+        [
+          "I64",
+          "Bool"
+        ]
+      ],
+      "origins": [
+        null,
+        [
+          42,
+          43
+        ]
+      ],
+      "ok": true
+    }
+  ],
+  "failures": []
+}
