@@ -1,0 +1,1543 @@
+{
+  "schema": "i07c-c2-min-if-operand-counterfactual-v1",
+  "complete": true,
+  "scope_sha256": "bae517aa0e6197a07620b1e1414a4e4825859b5a5c4782e241b0c7e30ffbd38e",
+  "main_sha256": "585880cdec018073f72a93b32945b64c2daee6d759e789d0d04c8890aa6ea680",
+  "candidate_sha256": "76c692e53fde9878fe6da5744c60919ae3ec736eac0ed7d9f00ec1d68797e497",
+  "runner_sha256": "73cd22e5520d3551ed944e7dd621c7f4fbc09c836519e697a813119487924a6b",
+  "rows": {
+    "owned:RC1_read_context_variable": {
+      "source_sha256": "638eb888f111ff356adec48f499270f67fa8f177052bcf16c3c7fd072c82e03b",
+      "control": "fn Main(){var s=[];let a=[s[0],1];s=[1];}",
+      "control_sha256": "8de16cf2dca1376771dbae8a5ecd0d5b73254083e52799a79c067902a0250b53",
+      "profile": "f0-0002-b-v2",
+      "replaced_operand_if": "(if true then 1 else true)",
+      "replacement_then_branch": "1",
+      "observed": {
+        "check": {
+          "main": {
+            "exit": 0,
+            "json": {
+              "schema_version": 1,
+              "profile_id": "f0-0002-b-v2",
+              "outcome": {
+                "kind": "checked"
+              },
+              "stdout": [],
+              "events": [],
+              "observations": [],
+              "observation_bytes": 0,
+              "reserved_observation_bytes": 0,
+              "diagnostics": []
+            }
+          },
+          "candidate": {
+            "exit": 0,
+            "json": {
+              "schema_version": 1,
+              "profile_id": "f0-0002-b-v2",
+              "outcome": {
+                "kind": "checked"
+              },
+              "stdout": [],
+              "events": [],
+              "observations": [],
+              "observation_bytes": 0,
+              "reserved_observation_bytes": 0,
+              "diagnostics": []
+            }
+          },
+          "same_as_main": true
+        },
+        "run": {
+          "main": {
+            "exit": 1,
+            "json": {
+              "schema_version": 1,
+              "profile_id": "f0-0002-b-v2",
+              "outcome": {
+                "kind": "simulator_fault"
+              },
+              "stdout": [],
+              "events": [],
+              "observations": [],
+              "observation_bytes": 0,
+              "reserved_observation_bytes": 0,
+              "diagnostics": [
+                {
+                  "schema_version": 1,
+                  "diagnostic_namespace": "F0-0002-sim",
+                  "profile_id": "f0-0002-b-v2",
+                  "code": "R0102",
+                  "subcause": null,
+                  "rule": "R0102",
+                  "explanation_id": null,
+                  "severity": "error",
+                  "stage": "runtime",
+                  "message": "Fallo del simulador.",
+                  "operation": "value.index",
+                  "primary_span": {
+                    "file": "<SOURCE>",
+                    "start": 27,
+                    "end": 30
+                  },
+                  "related_spans": [
+                    {
+                      "role": "context",
+                      "span": {
+                        "file": "<SOURCE>",
+                        "start": 26,
+                        "end": 30
+                      }
+                    }
+                  ],
+                  "cause_chain": [],
+                  "feature_id": null,
+                  "unexpected_token": null,
+                  "expected_tokens": [],
+                  "expected_tokens_kind": null,
+                  "parser_context": null,
+                  "recognized_prefix": null,
+                  "repair": [],
+                  "data": {}
+                }
+              ]
+            }
+          },
+          "candidate": {
+            "exit": 1,
+            "json": {
+              "schema_version": 1,
+              "profile_id": "f0-0002-b-v2",
+              "outcome": {
+                "kind": "simulator_fault"
+              },
+              "stdout": [],
+              "events": [],
+              "observations": [],
+              "observation_bytes": 0,
+              "reserved_observation_bytes": 0,
+              "diagnostics": [
+                {
+                  "schema_version": 1,
+                  "diagnostic_namespace": "F0-0002-sim",
+                  "profile_id": "f0-0002-b-v2",
+                  "code": "R0102",
+                  "subcause": null,
+                  "rule": "R0102",
+                  "explanation_id": null,
+                  "severity": "error",
+                  "stage": "runtime",
+                  "message": "Fallo del simulador.",
+                  "operation": "value.index",
+                  "primary_span": {
+                    "file": "<SOURCE>",
+                    "start": 27,
+                    "end": 30
+                  },
+                  "related_spans": [
+                    {
+                      "role": "context",
+                      "span": {
+                        "file": "<SOURCE>",
+                        "start": 26,
+                        "end": 30
+                      }
+                    }
+                  ],
+                  "cause_chain": [],
+                  "feature_id": null,
+                  "unexpected_token": null,
+                  "expected_tokens": [],
+                  "expected_tokens_kind": null,
+                  "parser_context": null,
+                  "recognized_prefix": null,
+                  "repair": [],
+                  "data": {}
+                }
+              ]
+            }
+          },
+          "same_as_main": true
+        }
+      }
+    },
+    "owned:ST1_equivalent": {
+      "source_sha256": "7c7189a366fc11363cb10732cddc6fe4f0429b34538aa866d6a6eec83a49e53e",
+      "control": "fn Main(){var q=[];let a=[q[0],[q]];q=[1];}",
+      "control_sha256": "ef2fe6410bd96da8e2b80bfb85b0930877c87bad57252c150c7009e1f39827b4",
+      "profile": "f0-0002-b-v2",
+      "replaced_operand_if": "(if true then [q] else (if true then [1] else q))",
+      "replacement_then_branch": "[q]",
+      "observed": {
+        "check": {
+          "main": {
+            "exit": 1,
+            "json": {
+              "schema_version": 1,
+              "profile_id": "f0-0002-b-v2",
+              "outcome": {
+                "kind": "rejected"
+              },
+              "stdout": [],
+              "events": [],
+              "observations": [],
+              "observation_bytes": 0,
+              "reserved_observation_bytes": 0,
+              "diagnostics": [
+                {
+                  "schema_version": 1,
+                  "diagnostic_namespace": "Nexo-proposed-v1",
+                  "profile_id": "f0-0002-b-v2",
+                  "code": "NX-E0102",
+                  "subcause": "type_mismatch",
+                  "rule": "NX-E0102/type_mismatch",
+                  "explanation_id": "NX-E0102/type_mismatch",
+                  "severity": "error",
+                  "stage": "types",
+                  "message": "Invalid name, call or type in the proposed profile.",
+                  "operation": "types.check",
+                  "primary_span": {
+                    "file": "<SOURCE>",
+                    "start": 31,
+                    "end": 34
+                  },
+                  "related_spans": [
+                    {
+                      "role": "expected_type",
+                      "span": {
+                        "file": "<SOURCE>",
+                        "start": 26,
+                        "end": 30
+                      }
+                    },
+                    {
+                      "role": "found_type",
+                      "span": {
+                        "file": "<SOURCE>",
+                        "start": 31,
+                        "end": 34
+                      }
+                    }
+                  ],
+                  "cause_chain": [],
+                  "feature_id": null,
+                  "unexpected_token": null,
+                  "expected_tokens": [],
+                  "expected_tokens_kind": null,
+                  "parser_context": null,
+                  "recognized_prefix": null,
+                  "repair": [],
+                  "data": {
+                    "expected_type": "I64",
+                    "found_type": "Array<Array<I64>>"
+                  }
+                }
+              ]
+            }
+          },
+          "candidate": {
+            "exit": 1,
+            "json": {
+              "schema_version": 1,
+              "profile_id": "f0-0002-b-v2",
+              "outcome": {
+                "kind": "rejected"
+              },
+              "stdout": [],
+              "events": [],
+              "observations": [],
+              "observation_bytes": 0,
+              "reserved_observation_bytes": 0,
+              "diagnostics": [
+                {
+                  "schema_version": 1,
+                  "diagnostic_namespace": "Nexo-proposed-v1",
+                  "profile_id": "f0-0002-b-v2",
+                  "code": "NX-E0102",
+                  "subcause": "type_mismatch",
+                  "rule": "NX-E0102/type_mismatch",
+                  "explanation_id": "NX-E0102/type_mismatch",
+                  "severity": "error",
+                  "stage": "types",
+                  "message": "Invalid name, call or type in the proposed profile.",
+                  "operation": "types.check",
+                  "primary_span": {
+                    "file": "<SOURCE>",
+                    "start": 31,
+                    "end": 34
+                  },
+                  "related_spans": [
+                    {
+                      "role": "expected_type",
+                      "span": {
+                        "file": "<SOURCE>",
+                        "start": 26,
+                        "end": 30
+                      }
+                    },
+                    {
+                      "role": "found_type",
+                      "span": {
+                        "file": "<SOURCE>",
+                        "start": 31,
+                        "end": 34
+                      }
+                    }
+                  ],
+                  "cause_chain": [],
+                  "feature_id": null,
+                  "unexpected_token": null,
+                  "expected_tokens": [],
+                  "expected_tokens_kind": null,
+                  "parser_context": null,
+                  "recognized_prefix": null,
+                  "repair": [],
+                  "data": {
+                    "expected_type": "I64",
+                    "found_type": "Array<Array<I64>>"
+                  }
+                }
+              ]
+            }
+          },
+          "same_as_main": true
+        },
+        "run": {
+          "main": {
+            "exit": 1,
+            "json": {
+              "schema_version": 1,
+              "profile_id": "f0-0002-b-v2",
+              "outcome": {
+                "kind": "rejected"
+              },
+              "stdout": [],
+              "events": [],
+              "observations": [],
+              "observation_bytes": 0,
+              "reserved_observation_bytes": 0,
+              "diagnostics": [
+                {
+                  "schema_version": 1,
+                  "diagnostic_namespace": "Nexo-proposed-v1",
+                  "profile_id": "f0-0002-b-v2",
+                  "code": "NX-E0102",
+                  "subcause": "type_mismatch",
+                  "rule": "NX-E0102/type_mismatch",
+                  "explanation_id": "NX-E0102/type_mismatch",
+                  "severity": "error",
+                  "stage": "types",
+                  "message": "Invalid name, call or type in the proposed profile.",
+                  "operation": "types.check",
+                  "primary_span": {
+                    "file": "<SOURCE>",
+                    "start": 31,
+                    "end": 34
+                  },
+                  "related_spans": [
+                    {
+                      "role": "expected_type",
+                      "span": {
+                        "file": "<SOURCE>",
+                        "start": 26,
+                        "end": 30
+                      }
+                    },
+                    {
+                      "role": "found_type",
+                      "span": {
+                        "file": "<SOURCE>",
+                        "start": 31,
+                        "end": 34
+                      }
+                    }
+                  ],
+                  "cause_chain": [],
+                  "feature_id": null,
+                  "unexpected_token": null,
+                  "expected_tokens": [],
+                  "expected_tokens_kind": null,
+                  "parser_context": null,
+                  "recognized_prefix": null,
+                  "repair": [],
+                  "data": {
+                    "expected_type": "I64",
+                    "found_type": "Array<Array<I64>>"
+                  }
+                }
+              ]
+            }
+          },
+          "candidate": {
+            "exit": 1,
+            "json": {
+              "schema_version": 1,
+              "profile_id": "f0-0002-b-v2",
+              "outcome": {
+                "kind": "rejected"
+              },
+              "stdout": [],
+              "events": [],
+              "observations": [],
+              "observation_bytes": 0,
+              "reserved_observation_bytes": 0,
+              "diagnostics": [
+                {
+                  "schema_version": 1,
+                  "diagnostic_namespace": "Nexo-proposed-v1",
+                  "profile_id": "f0-0002-b-v2",
+                  "code": "NX-E0102",
+                  "subcause": "type_mismatch",
+                  "rule": "NX-E0102/type_mismatch",
+                  "explanation_id": "NX-E0102/type_mismatch",
+                  "severity": "error",
+                  "stage": "types",
+                  "message": "Invalid name, call or type in the proposed profile.",
+                  "operation": "types.check",
+                  "primary_span": {
+                    "file": "<SOURCE>",
+                    "start": 31,
+                    "end": 34
+                  },
+                  "related_spans": [
+                    {
+                      "role": "expected_type",
+                      "span": {
+                        "file": "<SOURCE>",
+                        "start": 26,
+                        "end": 30
+                      }
+                    },
+                    {
+                      "role": "found_type",
+                      "span": {
+                        "file": "<SOURCE>",
+                        "start": 31,
+                        "end": 34
+                      }
+                    }
+                  ],
+                  "cause_chain": [],
+                  "feature_id": null,
+                  "unexpected_token": null,
+                  "expected_tokens": [],
+                  "expected_tokens_kind": null,
+                  "parser_context": null,
+                  "recognized_prefix": null,
+                  "repair": [],
+                  "data": {
+                    "expected_type": "I64",
+                    "found_type": "Array<Array<I64>>"
+                  }
+                }
+              ]
+            }
+          },
+          "same_as_main": true
+        }
+      }
+    },
+    "owned:RC1_read_context_variable:frozen": {
+      "source_sha256": "638eb888f111ff356adec48f499270f67fa8f177052bcf16c3c7fd072c82e03b",
+      "control": "fn Main(){var s=[];let a=[s[0],1];s=[1];}",
+      "control_sha256": "8de16cf2dca1376771dbae8a5ecd0d5b73254083e52799a79c067902a0250b53",
+      "profile": "f0-0002-b-v2",
+      "replaced_operand_if": "(if true then 1 else true)",
+      "replacement_then_branch": "1",
+      "observed": {
+        "check": {
+          "main": {
+            "exit": 0,
+            "json": {
+              "schema_version": 1,
+              "profile_id": "f0-0002-b-v2",
+              "outcome": {
+                "kind": "checked"
+              },
+              "stdout": [],
+              "events": [],
+              "observations": [],
+              "observation_bytes": 0,
+              "reserved_observation_bytes": 0,
+              "diagnostics": []
+            }
+          },
+          "candidate": {
+            "exit": 0,
+            "json": {
+              "schema_version": 1,
+              "profile_id": "f0-0002-b-v2",
+              "outcome": {
+                "kind": "checked"
+              },
+              "stdout": [],
+              "events": [],
+              "observations": [],
+              "observation_bytes": 0,
+              "reserved_observation_bytes": 0,
+              "diagnostics": []
+            }
+          },
+          "same_as_main": true
+        },
+        "run": {
+          "main": {
+            "exit": 1,
+            "json": {
+              "schema_version": 1,
+              "profile_id": "f0-0002-b-v2",
+              "outcome": {
+                "kind": "simulator_fault"
+              },
+              "stdout": [],
+              "events": [],
+              "observations": [],
+              "observation_bytes": 0,
+              "reserved_observation_bytes": 0,
+              "diagnostics": [
+                {
+                  "schema_version": 1,
+                  "diagnostic_namespace": "F0-0002-sim",
+                  "profile_id": "f0-0002-b-v2",
+                  "code": "R0102",
+                  "subcause": null,
+                  "rule": "R0102",
+                  "explanation_id": null,
+                  "severity": "error",
+                  "stage": "runtime",
+                  "message": "Fallo del simulador.",
+                  "operation": "value.index",
+                  "primary_span": {
+                    "file": "<SOURCE>",
+                    "start": 27,
+                    "end": 30
+                  },
+                  "related_spans": [
+                    {
+                      "role": "context",
+                      "span": {
+                        "file": "<SOURCE>",
+                        "start": 26,
+                        "end": 30
+                      }
+                    }
+                  ],
+                  "cause_chain": [],
+                  "feature_id": null,
+                  "unexpected_token": null,
+                  "expected_tokens": [],
+                  "expected_tokens_kind": null,
+                  "parser_context": null,
+                  "recognized_prefix": null,
+                  "repair": [],
+                  "data": {}
+                }
+              ]
+            }
+          },
+          "candidate": {
+            "exit": 1,
+            "json": {
+              "schema_version": 1,
+              "profile_id": "f0-0002-b-v2",
+              "outcome": {
+                "kind": "simulator_fault"
+              },
+              "stdout": [],
+              "events": [],
+              "observations": [],
+              "observation_bytes": 0,
+              "reserved_observation_bytes": 0,
+              "diagnostics": [
+                {
+                  "schema_version": 1,
+                  "diagnostic_namespace": "F0-0002-sim",
+                  "profile_id": "f0-0002-b-v2",
+                  "code": "R0102",
+                  "subcause": null,
+                  "rule": "R0102",
+                  "explanation_id": null,
+                  "severity": "error",
+                  "stage": "runtime",
+                  "message": "Fallo del simulador.",
+                  "operation": "value.index",
+                  "primary_span": {
+                    "file": "<SOURCE>",
+                    "start": 27,
+                    "end": 30
+                  },
+                  "related_spans": [
+                    {
+                      "role": "context",
+                      "span": {
+                        "file": "<SOURCE>",
+                        "start": 26,
+                        "end": 30
+                      }
+                    }
+                  ],
+                  "cause_chain": [],
+                  "feature_id": null,
+                  "unexpected_token": null,
+                  "expected_tokens": [],
+                  "expected_tokens_kind": null,
+                  "parser_context": null,
+                  "recognized_prefix": null,
+                  "repair": [],
+                  "data": {}
+                }
+              ]
+            }
+          },
+          "same_as_main": true
+        }
+      }
+    },
+    "discriminators:f0-0002-b-v2:deferred_operand_origin_before_assignment": {
+      "source_sha256": "7c521f1e11a534733c0003967d367ac08f11b513b57ac19d9895c92c330db10e",
+      "control": "fn Main(){var s=[];let a=[s[0],s];s=[1];}",
+      "control_sha256": "14a0515c8ec5f215845a881630926aa3caeb34df085b9826f95b921257ebb002",
+      "profile": "f0-0002-b-v2",
+      "replaced_operand_if": "(if true then s else s)",
+      "replacement_then_branch": "s",
+      "observed": {
+        "check": {
+          "main": {
+            "exit": 1,
+            "json": {
+              "schema_version": 1,
+              "profile_id": "f0-0002-b-v2",
+              "outcome": {
+                "kind": "rejected"
+              },
+              "stdout": [],
+              "events": [],
+              "observations": [],
+              "observation_bytes": 0,
+              "reserved_observation_bytes": 0,
+              "diagnostics": [
+                {
+                  "schema_version": 1,
+                  "diagnostic_namespace": "Nexo-proposed-v1",
+                  "profile_id": "f0-0002-b-v2",
+                  "code": "NX-E0102",
+                  "subcause": "type_mismatch",
+                  "rule": "NX-E0102/type_mismatch",
+                  "explanation_id": "NX-E0102/type_mismatch",
+                  "severity": "error",
+                  "stage": "types",
+                  "message": "Invalid name, call or type in the proposed profile.",
+                  "operation": "types.check",
+                  "primary_span": {
+                    "file": "<SOURCE>",
+                    "start": 31,
+                    "end": 32
+                  },
+                  "related_spans": [
+                    {
+                      "role": "expected_type",
+                      "span": {
+                        "file": "<SOURCE>",
+                        "start": 26,
+                        "end": 30
+                      }
+                    },
+                    {
+                      "role": "found_type",
+                      "span": {
+                        "file": "<SOURCE>",
+                        "start": 31,
+                        "end": 32
+                      }
+                    }
+                  ],
+                  "cause_chain": [],
+                  "feature_id": null,
+                  "unexpected_token": null,
+                  "expected_tokens": [],
+                  "expected_tokens_kind": null,
+                  "parser_context": null,
+                  "recognized_prefix": null,
+                  "repair": [],
+                  "data": {
+                    "expected_type": "I64",
+                    "found_type": "Array<I64>"
+                  }
+                }
+              ]
+            }
+          },
+          "candidate": {
+            "exit": 1,
+            "json": {
+              "schema_version": 1,
+              "profile_id": "f0-0002-b-v2",
+              "outcome": {
+                "kind": "rejected"
+              },
+              "stdout": [],
+              "events": [],
+              "observations": [],
+              "observation_bytes": 0,
+              "reserved_observation_bytes": 0,
+              "diagnostics": [
+                {
+                  "schema_version": 1,
+                  "diagnostic_namespace": "Nexo-proposed-v1",
+                  "profile_id": "f0-0002-b-v2",
+                  "code": "NX-E0102",
+                  "subcause": "type_mismatch",
+                  "rule": "NX-E0102/type_mismatch",
+                  "explanation_id": "NX-E0102/type_mismatch",
+                  "severity": "error",
+                  "stage": "types",
+                  "message": "Invalid name, call or type in the proposed profile.",
+                  "operation": "types.check",
+                  "primary_span": {
+                    "file": "<SOURCE>",
+                    "start": 31,
+                    "end": 32
+                  },
+                  "related_spans": [
+                    {
+                      "role": "expected_type",
+                      "span": {
+                        "file": "<SOURCE>",
+                        "start": 26,
+                        "end": 30
+                      }
+                    },
+                    {
+                      "role": "found_type",
+                      "span": {
+                        "file": "<SOURCE>",
+                        "start": 31,
+                        "end": 32
+                      }
+                    }
+                  ],
+                  "cause_chain": [],
+                  "feature_id": null,
+                  "unexpected_token": null,
+                  "expected_tokens": [],
+                  "expected_tokens_kind": null,
+                  "parser_context": null,
+                  "recognized_prefix": null,
+                  "repair": [],
+                  "data": {
+                    "expected_type": "I64",
+                    "found_type": "Array<I64>"
+                  }
+                }
+              ]
+            }
+          },
+          "same_as_main": true
+        },
+        "run": {
+          "main": {
+            "exit": 1,
+            "json": {
+              "schema_version": 1,
+              "profile_id": "f0-0002-b-v2",
+              "outcome": {
+                "kind": "rejected"
+              },
+              "stdout": [],
+              "events": [],
+              "observations": [],
+              "observation_bytes": 0,
+              "reserved_observation_bytes": 0,
+              "diagnostics": [
+                {
+                  "schema_version": 1,
+                  "diagnostic_namespace": "Nexo-proposed-v1",
+                  "profile_id": "f0-0002-b-v2",
+                  "code": "NX-E0102",
+                  "subcause": "type_mismatch",
+                  "rule": "NX-E0102/type_mismatch",
+                  "explanation_id": "NX-E0102/type_mismatch",
+                  "severity": "error",
+                  "stage": "types",
+                  "message": "Invalid name, call or type in the proposed profile.",
+                  "operation": "types.check",
+                  "primary_span": {
+                    "file": "<SOURCE>",
+                    "start": 31,
+                    "end": 32
+                  },
+                  "related_spans": [
+                    {
+                      "role": "expected_type",
+                      "span": {
+                        "file": "<SOURCE>",
+                        "start": 26,
+                        "end": 30
+                      }
+                    },
+                    {
+                      "role": "found_type",
+                      "span": {
+                        "file": "<SOURCE>",
+                        "start": 31,
+                        "end": 32
+                      }
+                    }
+                  ],
+                  "cause_chain": [],
+                  "feature_id": null,
+                  "unexpected_token": null,
+                  "expected_tokens": [],
+                  "expected_tokens_kind": null,
+                  "parser_context": null,
+                  "recognized_prefix": null,
+                  "repair": [],
+                  "data": {
+                    "expected_type": "I64",
+                    "found_type": "Array<I64>"
+                  }
+                }
+              ]
+            }
+          },
+          "candidate": {
+            "exit": 1,
+            "json": {
+              "schema_version": 1,
+              "profile_id": "f0-0002-b-v2",
+              "outcome": {
+                "kind": "rejected"
+              },
+              "stdout": [],
+              "events": [],
+              "observations": [],
+              "observation_bytes": 0,
+              "reserved_observation_bytes": 0,
+              "diagnostics": [
+                {
+                  "schema_version": 1,
+                  "diagnostic_namespace": "Nexo-proposed-v1",
+                  "profile_id": "f0-0002-b-v2",
+                  "code": "NX-E0102",
+                  "subcause": "type_mismatch",
+                  "rule": "NX-E0102/type_mismatch",
+                  "explanation_id": "NX-E0102/type_mismatch",
+                  "severity": "error",
+                  "stage": "types",
+                  "message": "Invalid name, call or type in the proposed profile.",
+                  "operation": "types.check",
+                  "primary_span": {
+                    "file": "<SOURCE>",
+                    "start": 31,
+                    "end": 32
+                  },
+                  "related_spans": [
+                    {
+                      "role": "expected_type",
+                      "span": {
+                        "file": "<SOURCE>",
+                        "start": 26,
+                        "end": 30
+                      }
+                    },
+                    {
+                      "role": "found_type",
+                      "span": {
+                        "file": "<SOURCE>",
+                        "start": 31,
+                        "end": 32
+                      }
+                    }
+                  ],
+                  "cause_chain": [],
+                  "feature_id": null,
+                  "unexpected_token": null,
+                  "expected_tokens": [],
+                  "expected_tokens_kind": null,
+                  "parser_context": null,
+                  "recognized_prefix": null,
+                  "repair": [],
+                  "data": {
+                    "expected_type": "I64",
+                    "found_type": "Array<I64>"
+                  }
+                }
+              ]
+            }
+          },
+          "same_as_main": true
+        }
+      }
+    },
+    "discriminators:f0-0003-b-v1:deferred_operand_origin_before_assignment": {
+      "source_sha256": "7c521f1e11a534733c0003967d367ac08f11b513b57ac19d9895c92c330db10e",
+      "control": "fn Main(){var s=[];let a=[s[0],s];s=[1];}",
+      "control_sha256": "14a0515c8ec5f215845a881630926aa3caeb34df085b9826f95b921257ebb002",
+      "profile": "f0-0003-b-v1",
+      "replaced_operand_if": "(if true then s else s)",
+      "replacement_then_branch": "s",
+      "observed": {
+        "check": {
+          "main": {
+            "exit": 1,
+            "json": {
+              "schema_version": 1,
+              "profile_id": "f0-0003-b-v1",
+              "outcome": {
+                "kind": "rejected"
+              },
+              "stdout": [],
+              "events": [],
+              "observations": [],
+              "observation_bytes": 0,
+              "reserved_observation_bytes": 0,
+              "diagnostics": [
+                {
+                  "schema_version": 1,
+                  "diagnostic_namespace": "Nexo-proposed-v1",
+                  "profile_id": "f0-0003-b-v1",
+                  "code": "NX-E0102",
+                  "subcause": "type_mismatch",
+                  "rule": "NX-E0102/type_mismatch",
+                  "explanation_id": "NX-E0102/type_mismatch",
+                  "severity": "error",
+                  "stage": "types",
+                  "message": "Invalid name, call or type in the proposed profile.",
+                  "operation": "types.check",
+                  "primary_span": {
+                    "file": "<SOURCE>",
+                    "start": 31,
+                    "end": 32
+                  },
+                  "related_spans": [
+                    {
+                      "role": "expected_type",
+                      "span": {
+                        "file": "<SOURCE>",
+                        "start": 26,
+                        "end": 30
+                      }
+                    },
+                    {
+                      "role": "found_type",
+                      "span": {
+                        "file": "<SOURCE>",
+                        "start": 31,
+                        "end": 32
+                      }
+                    }
+                  ],
+                  "cause_chain": [],
+                  "feature_id": null,
+                  "unexpected_token": null,
+                  "expected_tokens": [],
+                  "expected_tokens_kind": null,
+                  "parser_context": null,
+                  "recognized_prefix": null,
+                  "repair": [],
+                  "data": {
+                    "expected_type": "I64",
+                    "found_type": "Array<I64>"
+                  }
+                }
+              ]
+            }
+          },
+          "candidate": {
+            "exit": 1,
+            "json": {
+              "schema_version": 1,
+              "profile_id": "f0-0003-b-v1",
+              "outcome": {
+                "kind": "rejected"
+              },
+              "stdout": [],
+              "events": [],
+              "observations": [],
+              "observation_bytes": 0,
+              "reserved_observation_bytes": 0,
+              "diagnostics": [
+                {
+                  "schema_version": 1,
+                  "diagnostic_namespace": "Nexo-proposed-v1",
+                  "profile_id": "f0-0003-b-v1",
+                  "code": "NX-E0102",
+                  "subcause": "type_mismatch",
+                  "rule": "NX-E0102/type_mismatch",
+                  "explanation_id": "NX-E0102/type_mismatch",
+                  "severity": "error",
+                  "stage": "types",
+                  "message": "Invalid name, call or type in the proposed profile.",
+                  "operation": "types.check",
+                  "primary_span": {
+                    "file": "<SOURCE>",
+                    "start": 31,
+                    "end": 32
+                  },
+                  "related_spans": [
+                    {
+                      "role": "expected_type",
+                      "span": {
+                        "file": "<SOURCE>",
+                        "start": 26,
+                        "end": 30
+                      }
+                    },
+                    {
+                      "role": "found_type",
+                      "span": {
+                        "file": "<SOURCE>",
+                        "start": 31,
+                        "end": 32
+                      }
+                    }
+                  ],
+                  "cause_chain": [],
+                  "feature_id": null,
+                  "unexpected_token": null,
+                  "expected_tokens": [],
+                  "expected_tokens_kind": null,
+                  "parser_context": null,
+                  "recognized_prefix": null,
+                  "repair": [],
+                  "data": {
+                    "expected_type": "I64",
+                    "found_type": "Array<I64>"
+                  }
+                }
+              ]
+            }
+          },
+          "same_as_main": true
+        },
+        "run": {
+          "main": {
+            "exit": 1,
+            "json": {
+              "schema_version": 1,
+              "profile_id": "f0-0003-b-v1",
+              "outcome": {
+                "kind": "rejected"
+              },
+              "stdout": [],
+              "events": [],
+              "observations": [],
+              "observation_bytes": 0,
+              "reserved_observation_bytes": 0,
+              "diagnostics": [
+                {
+                  "schema_version": 1,
+                  "diagnostic_namespace": "Nexo-proposed-v1",
+                  "profile_id": "f0-0003-b-v1",
+                  "code": "NX-E0102",
+                  "subcause": "type_mismatch",
+                  "rule": "NX-E0102/type_mismatch",
+                  "explanation_id": "NX-E0102/type_mismatch",
+                  "severity": "error",
+                  "stage": "types",
+                  "message": "Invalid name, call or type in the proposed profile.",
+                  "operation": "types.check",
+                  "primary_span": {
+                    "file": "<SOURCE>",
+                    "start": 31,
+                    "end": 32
+                  },
+                  "related_spans": [
+                    {
+                      "role": "expected_type",
+                      "span": {
+                        "file": "<SOURCE>",
+                        "start": 26,
+                        "end": 30
+                      }
+                    },
+                    {
+                      "role": "found_type",
+                      "span": {
+                        "file": "<SOURCE>",
+                        "start": 31,
+                        "end": 32
+                      }
+                    }
+                  ],
+                  "cause_chain": [],
+                  "feature_id": null,
+                  "unexpected_token": null,
+                  "expected_tokens": [],
+                  "expected_tokens_kind": null,
+                  "parser_context": null,
+                  "recognized_prefix": null,
+                  "repair": [],
+                  "data": {
+                    "expected_type": "I64",
+                    "found_type": "Array<I64>"
+                  }
+                }
+              ]
+            }
+          },
+          "candidate": {
+            "exit": 1,
+            "json": {
+              "schema_version": 1,
+              "profile_id": "f0-0003-b-v1",
+              "outcome": {
+                "kind": "rejected"
+              },
+              "stdout": [],
+              "events": [],
+              "observations": [],
+              "observation_bytes": 0,
+              "reserved_observation_bytes": 0,
+              "diagnostics": [
+                {
+                  "schema_version": 1,
+                  "diagnostic_namespace": "Nexo-proposed-v1",
+                  "profile_id": "f0-0003-b-v1",
+                  "code": "NX-E0102",
+                  "subcause": "type_mismatch",
+                  "rule": "NX-E0102/type_mismatch",
+                  "explanation_id": "NX-E0102/type_mismatch",
+                  "severity": "error",
+                  "stage": "types",
+                  "message": "Invalid name, call or type in the proposed profile.",
+                  "operation": "types.check",
+                  "primary_span": {
+                    "file": "<SOURCE>",
+                    "start": 31,
+                    "end": 32
+                  },
+                  "related_spans": [
+                    {
+                      "role": "expected_type",
+                      "span": {
+                        "file": "<SOURCE>",
+                        "start": 26,
+                        "end": 30
+                      }
+                    },
+                    {
+                      "role": "found_type",
+                      "span": {
+                        "file": "<SOURCE>",
+                        "start": 31,
+                        "end": 32
+                      }
+                    }
+                  ],
+                  "cause_chain": [],
+                  "feature_id": null,
+                  "unexpected_token": null,
+                  "expected_tokens": [],
+                  "expected_tokens_kind": null,
+                  "parser_context": null,
+                  "recognized_prefix": null,
+                  "repair": [],
+                  "data": {
+                    "expected_type": "I64",
+                    "found_type": "Array<I64>"
+                  }
+                }
+              ]
+            }
+          },
+          "same_as_main": true
+        }
+      }
+    },
+    "discriminators:f0-0002-b-v2:failed_nested_if_no_retroactive_index": {
+      "source_sha256": "3b8ac71814b39a059b95a25434e0be498e13309b8ce351cb09547155f8c0f236",
+      "control": "fn Main(){let x=1;var q=[];var r=[];let a0=[r[0],q[x][0]];r=[1];}",
+      "control_sha256": "ba56074709765c090dd3870187013dce1d9c50d35b025d9bc3349ccb9bfeb084",
+      "profile": "f0-0002-b-v2",
+      "replaced_operand_if": "(if true then q[x][0] else (if r then [1] else q))",
+      "replacement_then_branch": "q[x][0]",
+      "observed": {
+        "check": {
+          "main": {
+            "exit": 1,
+            "json": {
+              "schema_version": 1,
+              "profile_id": "f0-0002-b-v2",
+              "outcome": {
+                "kind": "rejected"
+              },
+              "stdout": [],
+              "events": [],
+              "observations": [],
+              "observation_bytes": 0,
+              "reserved_observation_bytes": 0,
+              "diagnostics": [
+                {
+                  "schema_version": 1,
+                  "diagnostic_namespace": "Nexo-proposed-v1",
+                  "profile_id": "f0-0002-b-v2",
+                  "code": "NX-E0103",
+                  "subcause": null,
+                  "rule": "NX-E0103",
+                  "explanation_id": "NX-E0103",
+                  "severity": "error",
+                  "stage": "types",
+                  "message": "Invalid name, call or type in the proposed profile.",
+                  "operation": "types.infer",
+                  "primary_span": {
+                    "file": "<SOURCE>",
+                    "start": 24,
+                    "end": 26
+                  },
+                  "related_spans": [],
+                  "cause_chain": [],
+                  "feature_id": null,
+                  "unexpected_token": null,
+                  "expected_tokens": [],
+                  "expected_tokens_kind": null,
+                  "parser_context": null,
+                  "recognized_prefix": null,
+                  "repair": [],
+                  "data": {}
+                }
+              ]
+            }
+          },
+          "candidate": {
+            "exit": 1,
+            "json": {
+              "schema_version": 1,
+              "profile_id": "f0-0002-b-v2",
+              "outcome": {
+                "kind": "rejected"
+              },
+              "stdout": [],
+              "events": [],
+              "observations": [],
+              "observation_bytes": 0,
+              "reserved_observation_bytes": 0,
+              "diagnostics": [
+                {
+                  "schema_version": 1,
+                  "diagnostic_namespace": "Nexo-proposed-v1",
+                  "profile_id": "f0-0002-b-v2",
+                  "code": "NX-E0103",
+                  "subcause": null,
+                  "rule": "NX-E0103",
+                  "explanation_id": "NX-E0103",
+                  "severity": "error",
+                  "stage": "types",
+                  "message": "Invalid name, call or type in the proposed profile.",
+                  "operation": "types.infer",
+                  "primary_span": {
+                    "file": "<SOURCE>",
+                    "start": 24,
+                    "end": 26
+                  },
+                  "related_spans": [],
+                  "cause_chain": [],
+                  "feature_id": null,
+                  "unexpected_token": null,
+                  "expected_tokens": [],
+                  "expected_tokens_kind": null,
+                  "parser_context": null,
+                  "recognized_prefix": null,
+                  "repair": [],
+                  "data": {}
+                }
+              ]
+            }
+          },
+          "same_as_main": true
+        },
+        "run": {
+          "main": {
+            "exit": 1,
+            "json": {
+              "schema_version": 1,
+              "profile_id": "f0-0002-b-v2",
+              "outcome": {
+                "kind": "rejected"
+              },
+              "stdout": [],
+              "events": [],
+              "observations": [],
+              "observation_bytes": 0,
+              "reserved_observation_bytes": 0,
+              "diagnostics": [
+                {
+                  "schema_version": 1,
+                  "diagnostic_namespace": "Nexo-proposed-v1",
+                  "profile_id": "f0-0002-b-v2",
+                  "code": "NX-E0103",
+                  "subcause": null,
+                  "rule": "NX-E0103",
+                  "explanation_id": "NX-E0103",
+                  "severity": "error",
+                  "stage": "types",
+                  "message": "Invalid name, call or type in the proposed profile.",
+                  "operation": "types.infer",
+                  "primary_span": {
+                    "file": "<SOURCE>",
+                    "start": 24,
+                    "end": 26
+                  },
+                  "related_spans": [],
+                  "cause_chain": [],
+                  "feature_id": null,
+                  "unexpected_token": null,
+                  "expected_tokens": [],
+                  "expected_tokens_kind": null,
+                  "parser_context": null,
+                  "recognized_prefix": null,
+                  "repair": [],
+                  "data": {}
+                }
+              ]
+            }
+          },
+          "candidate": {
+            "exit": 1,
+            "json": {
+              "schema_version": 1,
+              "profile_id": "f0-0002-b-v2",
+              "outcome": {
+                "kind": "rejected"
+              },
+              "stdout": [],
+              "events": [],
+              "observations": [],
+              "observation_bytes": 0,
+              "reserved_observation_bytes": 0,
+              "diagnostics": [
+                {
+                  "schema_version": 1,
+                  "diagnostic_namespace": "Nexo-proposed-v1",
+                  "profile_id": "f0-0002-b-v2",
+                  "code": "NX-E0103",
+                  "subcause": null,
+                  "rule": "NX-E0103",
+                  "explanation_id": "NX-E0103",
+                  "severity": "error",
+                  "stage": "types",
+                  "message": "Invalid name, call or type in the proposed profile.",
+                  "operation": "types.infer",
+                  "primary_span": {
+                    "file": "<SOURCE>",
+                    "start": 24,
+                    "end": 26
+                  },
+                  "related_spans": [],
+                  "cause_chain": [],
+                  "feature_id": null,
+                  "unexpected_token": null,
+                  "expected_tokens": [],
+                  "expected_tokens_kind": null,
+                  "parser_context": null,
+                  "recognized_prefix": null,
+                  "repair": [],
+                  "data": {}
+                }
+              ]
+            }
+          },
+          "same_as_main": true
+        }
+      }
+    },
+    "discriminators:f0-0003-b-v1:failed_nested_if_no_retroactive_index": {
+      "source_sha256": "3b8ac71814b39a059b95a25434e0be498e13309b8ce351cb09547155f8c0f236",
+      "control": "fn Main(){let x=1;var q=[];var r=[];let a0=[r[0],q[x][0]];r=[1];}",
+      "control_sha256": "ba56074709765c090dd3870187013dce1d9c50d35b025d9bc3349ccb9bfeb084",
+      "profile": "f0-0003-b-v1",
+      "replaced_operand_if": "(if true then q[x][0] else (if r then [1] else q))",
+      "replacement_then_branch": "q[x][0]",
+      "observed": {
+        "check": {
+          "main": {
+            "exit": 1,
+            "json": {
+              "schema_version": 1,
+              "profile_id": "f0-0003-b-v1",
+              "outcome": {
+                "kind": "rejected"
+              },
+              "stdout": [],
+              "events": [],
+              "observations": [],
+              "observation_bytes": 0,
+              "reserved_observation_bytes": 0,
+              "diagnostics": [
+                {
+                  "schema_version": 1,
+                  "diagnostic_namespace": "Nexo-proposed-v1",
+                  "profile_id": "f0-0003-b-v1",
+                  "code": "NX-E0103",
+                  "subcause": null,
+                  "rule": "NX-E0103",
+                  "explanation_id": "NX-E0103",
+                  "severity": "error",
+                  "stage": "types",
+                  "message": "Invalid name, call or type in the proposed profile.",
+                  "operation": "types.infer",
+                  "primary_span": {
+                    "file": "<SOURCE>",
+                    "start": 24,
+                    "end": 26
+                  },
+                  "related_spans": [],
+                  "cause_chain": [],
+                  "feature_id": null,
+                  "unexpected_token": null,
+                  "expected_tokens": [],
+                  "expected_tokens_kind": null,
+                  "parser_context": null,
+                  "recognized_prefix": null,
+                  "repair": [],
+                  "data": {}
+                }
+              ]
+            }
+          },
+          "candidate": {
+            "exit": 1,
+            "json": {
+              "schema_version": 1,
+              "profile_id": "f0-0003-b-v1",
+              "outcome": {
+                "kind": "rejected"
+              },
+              "stdout": [],
+              "events": [],
+              "observations": [],
+              "observation_bytes": 0,
+              "reserved_observation_bytes": 0,
+              "diagnostics": [
+                {
+                  "schema_version": 1,
+                  "diagnostic_namespace": "Nexo-proposed-v1",
+                  "profile_id": "f0-0003-b-v1",
+                  "code": "NX-E0103",
+                  "subcause": null,
+                  "rule": "NX-E0103",
+                  "explanation_id": "NX-E0103",
+                  "severity": "error",
+                  "stage": "types",
+                  "message": "Invalid name, call or type in the proposed profile.",
+                  "operation": "types.infer",
+                  "primary_span": {
+                    "file": "<SOURCE>",
+                    "start": 24,
+                    "end": 26
+                  },
+                  "related_spans": [],
+                  "cause_chain": [],
+                  "feature_id": null,
+                  "unexpected_token": null,
+                  "expected_tokens": [],
+                  "expected_tokens_kind": null,
+                  "parser_context": null,
+                  "recognized_prefix": null,
+                  "repair": [],
+                  "data": {}
+                }
+              ]
+            }
+          },
+          "same_as_main": true
+        },
+        "run": {
+          "main": {
+            "exit": 1,
+            "json": {
+              "schema_version": 1,
+              "profile_id": "f0-0003-b-v1",
+              "outcome": {
+                "kind": "rejected"
+              },
+              "stdout": [],
+              "events": [],
+              "observations": [],
+              "observation_bytes": 0,
+              "reserved_observation_bytes": 0,
+              "diagnostics": [
+                {
+                  "schema_version": 1,
+                  "diagnostic_namespace": "Nexo-proposed-v1",
+                  "profile_id": "f0-0003-b-v1",
+                  "code": "NX-E0103",
+                  "subcause": null,
+                  "rule": "NX-E0103",
+                  "explanation_id": "NX-E0103",
+                  "severity": "error",
+                  "stage": "types",
+                  "message": "Invalid name, call or type in the proposed profile.",
+                  "operation": "types.infer",
+                  "primary_span": {
+                    "file": "<SOURCE>",
+                    "start": 24,
+                    "end": 26
+                  },
+                  "related_spans": [],
+                  "cause_chain": [],
+                  "feature_id": null,
+                  "unexpected_token": null,
+                  "expected_tokens": [],
+                  "expected_tokens_kind": null,
+                  "parser_context": null,
+                  "recognized_prefix": null,
+                  "repair": [],
+                  "data": {}
+                }
+              ]
+            }
+          },
+          "candidate": {
+            "exit": 1,
+            "json": {
+              "schema_version": 1,
+              "profile_id": "f0-0003-b-v1",
+              "outcome": {
+                "kind": "rejected"
+              },
+              "stdout": [],
+              "events": [],
+              "observations": [],
+              "observation_bytes": 0,
+              "reserved_observation_bytes": 0,
+              "diagnostics": [
+                {
+                  "schema_version": 1,
+                  "diagnostic_namespace": "Nexo-proposed-v1",
+                  "profile_id": "f0-0003-b-v1",
+                  "code": "NX-E0103",
+                  "subcause": null,
+                  "rule": "NX-E0103",
+                  "explanation_id": "NX-E0103",
+                  "severity": "error",
+                  "stage": "types",
+                  "message": "Invalid name, call or type in the proposed profile.",
+                  "operation": "types.infer",
+                  "primary_span": {
+                    "file": "<SOURCE>",
+                    "start": 24,
+                    "end": 26
+                  },
+                  "related_spans": [],
+                  "cause_chain": [],
+                  "feature_id": null,
+                  "unexpected_token": null,
+                  "expected_tokens": [],
+                  "expected_tokens_kind": null,
+                  "parser_context": null,
+                  "recognized_prefix": null,
+                  "repair": [],
+                  "data": {}
+                }
+              ]
+            }
+          },
+          "same_as_main": true
+        }
+      }
+    }
+  },
+  "failures": []
+}
