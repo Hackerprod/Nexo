@@ -121,7 +121,8 @@ S5 queda descartado. RC1 y ST1 coinciden en todos los campos del oráculo,
 pero las 1.000 fuentes dan 812 `same`, 92 `improvement`, **64
 `complete_defect`** y **32 `conserve_main`**; 28 aserciones de discriminador
 fallan. De los 63 defectos de P3a, 25 reaparecen y nacen 39 semillas
-defectuosas distintas. `c3-s5-rejected.patch` reproduce el ensayo sobre el
+defectuosas distintas. `c3-s5-rejected.patch.gz` contiene el diff exacto y
+reproduce el ensayo sobre el
 blob P2a; `c3-s5-{short,owned,disc,audit,rc-st-full}-v16.json` conserva
 salidas y SHA. El código volvió al blob P2a antes de publicar estos resultados.
 
