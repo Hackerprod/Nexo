@@ -5377,6 +5377,41 @@ impl Checker<'_> {
         (current.0 != *captured).then(|| captured.clone())
     }
 
+    // Resolve a projected leaf from the graph captured at this read's entry.
+    // The result remains private to the caller until its equality is owned.
+    #[inline(never)]
+    fn entry_projection_leaf(&mut self, expression: &Expr) -> Option<u64> {
+        let mut source = expression;
+        let mut depth = 0;
+        loop {
+            match source {
+                Expr::Group(inner, _) => source = inner,
+                Expr::Index { target, .. } => {
+                    depth += 1;
+                    source = target;
+                }
+                _ => break,
+            }
+        }
+        if depth == 0 {
+            return None;
+        }
+        let id = self.binding_variable_at_source(source)?;
+        let context = self
+            .graph
+            .read_contexts
+            .get(&self.frame_occurrence_id(source))?;
+        let mut leaf = id;
+        for _ in 0..depth {
+            leaf = context.components.get(&leaf)?.array_element?;
+        }
+        let unresolved_at_entry = context.components.get(&leaf)?.concrete.is_none();
+        if !unresolved_at_entry || self.concrete(leaf).is_none() {
+            return None;
+        }
+        Some(leaf)
+    }
+
     fn require_array(&mut self, id: u64, origin: &Span) -> Result<u64, Box<Diagnostic>> {
         self.charge_solver(origin)?;
         let root = self.root(id);
