@@ -220,6 +220,17 @@ autorización a generar esperados desde el código candidato. B r32 debe
 señalar cualquier fila concreta que contradiga la transición; no se le
 presenta como una salida ya certificada.
 
+Se probó documentalmente la hipótesis más simple para cerrar esa laguna:
+reemplazar el `match` de dos brazos por un `if` exterior y trasladar sus
+spans (`derive_ifjoinrecord_r5_match_analogue.py`). **Solo 6/14 D6 no
+ambiguas** reproducen el esperado completo congelado: 57, 62, 65, 69, 71
+y 72. Falla, entre otras, en 5/7/37 por añadir una E1303 del segundo brazo
+que D5 suprime, y en 78 por elegir otro brazo y sitio. La analogía no es
+un oráculo para las ocho D18; sus predicciones se imprimen solo como
+contraejemplos de diseño. Por ello las ocho salidas completas siguen
+INCONCLUSAS aunque sus `if` aislados estén derivados. Ninguna se etiqueta
+«acierta» a partir de esa analogía.
+
 ## IDs, cuota y commits verificables
 
 Cada sitio lógico `(owner, ordinal, epoch)` recibe `EqualityId` y un cargo
