@@ -40,19 +40,28 @@ def main():
                         got = [[d["code"], [d["primary_span"]["start"],
                                               d["primary_span"]["end"]]]
                                for d in output["diagnostics"]]
+                        subcauses = [d["subcause"] for d in output["diagnostics"]]
+                        types = [[d["data"].get("expected_type"),
+                                  d["data"].get("found_type")]
+                                 for d in output["diagnostics"]]
                         origins = [next(([
                             rel["span"]["start"], rel["span"]["end"]]
                             for rel in d["related_spans"]
                             if rel["role"] == "expected_type"), None)
                                    for d in output["diagnostics"]]
-                        expected_origins = case.get("expected_origins")
-                        if expected_origins is None and "expected_origin" in case:
-                            expected_origins = [case["expected_origin"]]
+                        expected_origins = case["expected_origins"]
+                        expected_subcauses = [
+                            "type_mismatch" if code == "NX-E0102" else None
+                            for code, _ in case["expected_code_primary"]]
                         ok = (result.returncode == 1 and
                               output["outcome"]["kind"] == "rejected" and
                               got == case["expected_code_primary"] and
-                              (expected_origins is None or origins == expected_origins))
+                              subcauses == expected_subcauses and
+                              types == case["expected_types"] and
+                              origins == expected_origins)
                         report["results"].append({"key": key, "got": got,
+                                                  "subcauses": subcauses,
+                                                  "types": types,
                                                   "origins": origins, "ok": ok})
                         if not ok:
                             report["failures"].append(key)

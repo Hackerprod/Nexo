@@ -1,10 +1,10 @@
 [
-  {"id":"E1_alias","source":"fn Main(){var s=[];let t=s[0];let a=[t,(if true then 1 else true)];s=[1];}","expected_code_primary":[["NX-E1303",[60,64]]]},
-  {"id":"E1_alias_array","source":"fn Main(){var s=[];var t=s;let a=[t[0],(if true then 1 else true)];s=[1];}","expected_code_primary":[["NX-E1303",[60,64]]]},
-  {"id":"E2_if_witness","source":"fn Main(){var s=[];let a=[(if true then s[0] else s[0]),(if true then 1 else true)];s=[1];}","expected_code_primary":[["NX-E1303",[77,81]]]},
-  {"id":"E3_prior_sibling","source":"fn Main(){var s=[];let a=[s[0],1,(if true then 1 else true)];s=[1];}","expected_code_primary":[["NX-E0102",[54,58]]],"expected_origin":[26,30]},
-  {"id":"E4_known_root_pending_child","source":"fn Main(){var s=[];let a=[[s[0]],(if true then [1] else [true])];s=[1];}","expected_code_primary":[["NX-E0102",[57,61]]],"expected_origin":[26,32]},
-  {"id":"E5_partial_inner","source":"fn Main(){var s=[];let a=[s[0],(if true then (if true then 1 else true) else true)];s=[1];}","expected_code_primary":[["NX-E1303",[66,70]],["NX-E1303",[77,81]]],"expected_origins":[[59,60],[46,70]]},
-  {"id":"E6_separate_consumers","source":"fn Main(){var s=[];let a=[s[0],(if true then 1 else true)];let b=[s[0],(if true then 2 else 3)];s=[1];}","expected_code_primary":[["NX-E1303",[52,56]]]},
-  {"id":"E7_bad_condition","source":"fn Main(){var s=[];let a=[s[0],(if 1 then 1 else true)];s=[1];}","expected_code_primary":[["NX-E0102",[35,36]],["NX-E1303",[49,53]]]}
+  {"id":"E1_alias","source":"fn Main(){var s=[];let t=s[0];let a=[t,(if true then 1 else true)];s=[1];}","expected_code_primary":[["NX-E1303",[60,64]]],"expected_types":[["I64","Bool"]],"expected_origins":[[53,54]]},
+  {"id":"E1_alias_array","source":"fn Main(){var s=[];var t=s;let a=[t[0],(if true then 1 else true)];s=[1];}","expected_code_primary":[["NX-E1303",[60,64]]],"expected_types":[["I64","Bool"]],"expected_origins":[[53,54]]},
+  {"id":"E2_if_witness","source":"fn Main(){var s=[];let a=[(if true then s[0] else s[0]),(if true then 1 else true)];s=[1];}","expected_code_primary":[["NX-E1303",[77,81]]],"expected_types":[["I64","Bool"]],"expected_origins":[[70,71]]},
+  {"id":"E3_prior_sibling","source":"fn Main(){var s=[];let a=[s[0],1,(if true then 1 else true)];s=[1];}","expected_code_primary":[["NX-E0102",[54,58]]],"expected_types":[["I64","Bool"]],"expected_origins":[[26,30]]},
+  {"id":"E4_known_root_pending_child","source":"fn Main(){var s=[];let a=[[s[0]],(if true then [1] else [true])];s=[1];}","expected_code_primary":[["NX-E0102",[57,61]]],"expected_types":[["I64","Bool"]],"expected_origins":[[26,32]]},
+  {"id":"E5_partial_inner","source":"fn Main(){var s=[];let a=[s[0],(if true then (if true then 1 else true) else true)];s=[1];}","expected_code_primary":[["NX-E1303",[66,70]],["NX-E1303",[77,81]]],"expected_types":[["I64","Bool"],["I64","Bool"]],"expected_origins":[[59,60],[46,70]]},
+  {"id":"E6_separate_consumers","source":"fn Main(){var s=[];let a=[s[0],(if true then 1 else true)];let b=[s[0],(if true then 2 else 3)];s=[1];}","expected_code_primary":[["NX-E1303",[52,56]]],"expected_types":[["I64","Bool"]],"expected_origins":[[45,46]]},
+  {"id":"E7_bad_condition","source":"fn Main(){var s=[];let a=[s[0],(if 1 then 1 else true)];s=[1];}","expected_code_primary":[["NX-E0102",[35,36]],["NX-E1303",[49,53]]],"expected_types":[["Bool","I64"],["I64","Bool"]],"expected_origins":[null,[42,43]]}
 ]
