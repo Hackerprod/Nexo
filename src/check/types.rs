@@ -15038,17 +15038,8 @@ impl Checker<'_> {
                 }
                 self.record_error(error);
             }
-            let first_completed = if !first_failed && second_failed && first.is_none() {
-                first_for_anchor
-                    .as_ref()
-                    .and_then(|witness| self.resolved_join_side(witness.clone()))
-            } else {
-                None
-            };
             return Ok((
-                if let Some(complete) = first_completed {
-                    Some(complete)
-                } else if first_failed && !first_partial {
+                if first_failed && !first_partial {
                     second
                         .or_else(|| {
                             (!second_failed)

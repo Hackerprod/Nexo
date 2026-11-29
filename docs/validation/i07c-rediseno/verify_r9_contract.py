@@ -229,24 +229,6 @@ assert baseline["classifier_sha256"] == gates["frozen_v11_sha256"]["docs/validat
 import owned_rows_gate as owned  # noqa: E402
 assert hashlib.sha256((HERE / "owned_rows_gate.py").read_bytes()).hexdigest() == gates[
     "owned_rows_gate_sha256"]
-assert hashlib.sha256((HERE / "c3-w1-full-v16.json").read_bytes()).hexdigest() == gates[
-    "c3_w1_full_sha256"]
-full_w1 = data("c3-w1-full-v16.json")["rows"]
-assert set(full_w1) == {"W1_atomic_compound", "W1a_without_later_assignment"}
-directed_w1 = {row["id"]: row for row in data("r8-directed74.json")["rows"]}
-for ident, entry in full_w1.items():
-    assert entry["source_sha256"] == directed_w1[ident]["source_sha256"]
-    assert [[d[0], *d[2]] for d in entry["expected"][1]] == directed_w1[ident]["expected_code_primary"]
-assert full_w1["W1a_without_later_assignment"]["expected"][1] == (
-    full_w1["W1_atomic_compound"]["expected"][1][:-1])
-normative_w1 = next(row for row in data("r9-witness-discriminator.json")["rows"]
-                    if row["id"] == "W1_atomic_compound")["expected_normative"]["diagnosticos"]
-assert full_w1["W1_atomic_compound"]["expected"][1] == [
-    [diag["code"], diag["subcause"], diag["primary"], diag["expected_type"],
-     diag["found_type"], next((rel["span"] for rel in diag["relations"]
-                                if rel["role"] == "expected_type"), None),
-     next((rel["span"] for rel in diag["relations"]
-           if rel["role"] == "found_type"), None)] for diag in normative_w1]
 assert tuple(name for name, _ in owned.FAMILIES) == (
     "directed74_normative_ids", "matrix45_normative_ids", "frozen13_normative_ids")
 for family, filename in owned.FAMILIES:

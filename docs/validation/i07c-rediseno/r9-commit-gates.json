@@ -2997,7 +2997,7 @@
   "d7_classifier_sha256": "4579a2a6719e7504a35369fba35d7fbcd7f207602a7eb14e93b6191295e5845f",
   "d7_cross_gate_sha256": "72d58973b53a665c707364e25778c91c31c2a553433968e6f023e433ce360c01",
   "c2_discriminator_gate_sha256": "3699ff1385f02de5ceee82d5a7f9e28b41d3c01187f5643b9fe56fd8fd63dc2f",
-  "owned_rows_gate_sha256": "01177ffdda1885aac21d5cc7c00863b5094c5556963ccb879aeb29fedec68739",
+  "owned_rows_gate_sha256": "a713447e035e3abdcf5a9a8388c0e9c6de596d5123ecc819cce82bd30fc06c5f",
   "c2_reference_evidence_v15d": {
     "base_commit": "af19a34eb295fdd4834bdbc4594e442fbc2b42ec",
     "tree": "c843f4022d3cc6f19d5cf9b04f4a62e59f985868",
@@ -3174,6 +3174,5 @@
   "v15f_c3_operand_if_discriminators": [
     "deferred_operand_origin_before_assignment",
     "failed_nested_if_no_retroactive_index"
-  ],
-  "c3_w1_full_sha256": "750f36ddbec316516955a750b794cde8ac02df2169ff7df04ba4d50f3909c561"
+  ]
 }
