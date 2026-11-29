@@ -58,6 +58,8 @@ def main():
     args = parser.parse_args()
     gates = read("r9-commit-gates.json")
     assert gates["contract_revision"] == "v16-D15"
+    full_normative = read("c3-w1-full-v16.json")["rows"]
+    assert sha(HERE / "c3-w1-full-v16.json") == gates["c3_w1_full_sha256"]
     rows = {name: {row["id"]: row for row in read(filename)["rows"]}
             for name, filename in FAMILIES}
     counts = {}
@@ -101,7 +103,11 @@ def main():
                     expected = row["expected_code_primary"]
                     ok = (output["outcome"]["kind"] == ("rejected" if expected else "checked")
                           and direct_signature(output) == expected)
-                    if ok:
+                    if ok and ident in full_normative:
+                        full = full_normative[ident]
+                        assert row["source_sha256"] == full["source_sha256"]
+                        ok = signature(output) == full["expected"]
+                    elif ok:
                         # Fields absent from the directed fixture remain fixed to main
                         # wherever the corresponding diagnostic already exists there.
                         main_diagnostics = project_main(run(args.main_exe, row))

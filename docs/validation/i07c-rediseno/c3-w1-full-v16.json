@@ -1,0 +1,24 @@
+{
+  "schema": "i07c-c3-w1-full-v16",
+  "rows": {
+    "W1_atomic_compound": {
+      "source_sha256": "f047fb6dda3f49a187818428f18203ddd2f888c2ecaf122d83adb265b258d900",
+      "expected": ["rejected", [
+        ["NX-E0102", "type_mismatch", [99, 100], "Bool", "I64", null, [99, 100]],
+        ["NX-E1303", null, [147, 148], "Array<Array<Array<Array<I64>>>>", "Array<Array<Array<Array<Array<I64>>>>>" , [137, 141], [147, 148]],
+        ["NX-E1303", null, [199, 200], "Array<Array<Array<Array<I64>>>>", "Array<Array<Array<I64>>>", [85, 149], [199, 200]],
+        ["NX-E1303", null, [209, 212], "Array<Array<Array<Array<I64>>>>", "Array<Array<I64>>", [74, 202], [209, 212]],
+        ["NX-E0102", "type_mismatch", [216, 219], "Array<Array<Array<Array<Array<I64>>>>>", "Array<Array<I64>>", [170, 171], [216, 219]]
+      ]]
+    },
+    "W1a_without_later_assignment": {
+      "source_sha256": "cfde3b87cb290f372468389476e786f5a0e46a0e1fa45f9103eddcdc373133da",
+      "expected": ["rejected", [
+        ["NX-E0102", "type_mismatch", [99, 100], "Bool", "I64", null, [99, 100]],
+        ["NX-E1303", null, [147, 148], "Array<Array<Array<Array<I64>>>>", "Array<Array<Array<Array<Array<I64>>>>>" , [137, 141], [147, 148]],
+        ["NX-E1303", null, [199, 200], "Array<Array<Array<Array<I64>>>>", "Array<Array<Array<I64>>>", [85, 149], [199, 200]],
+        ["NX-E1303", null, [209, 212], "Array<Array<Array<Array<I64>>>>", "Array<Array<I64>>", [74, 202], [209, 212]]
+      ]]
+    }
+  }
+}
