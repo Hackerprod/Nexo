@@ -1,0 +1,25 @@
+{
+  "schema": "i07c-c2-min-b-d12-fuzz-v1",
+  "complete": true,
+  "profile_cases": 18000,
+  "unique_sources": 17850,
+  "corpus_sha256": {
+    "b-projections-2026112401.json": "7094da96764a6c47bea4178aebb66f7276a3ca1c673df003b5ec07f75312d2d8",
+    "b-projections-t5-2026112402.json": "eee0155cdaa9549113cc346a480a0ae6b9d8d7f0f9690a55d436a3521e075fc6",
+    "b-projections-2026112403.json": "cf3049333b04b0bbce64d540ca283a3fe0398791d50789c1aa8e42f398be6714"
+  },
+  "profile": "f0-0002-b-v2",
+  "variants": [
+    "original",
+    "alpha_renamed"
+  ],
+  "main_sha256": "585880cdec018073f72a93b32945b64c2daee6d759e789d0d04c8890aa6ea680",
+  "candidate_sha256": "f3bc1270a4dd0b5652af9fc2e22b002152c50c68a63cb3ef0385b1b787186701",
+  "candidate_debug_sha256": "9d778bd579b1faf56a5916aa2dd07ed1bc46864511950052cf652e6072e6abcf",
+  "runner_sha256": "529565797aafb7c1ac8da8a7c4bf2fe7c4b241606b4a462fdc3c6fbd8de2f622",
+  "counts": {
+    "same": 18000
+  },
+  "deltas": [],
+  "hard_failures": []
+}
