@@ -2486,6 +2486,7 @@ struct IfProgress<'a> {
     pending_before_if: usize,
     parent_fact: FactId,
     pending_before_condition: usize,
+    condition_contaminated: bool,
     stage: IfStage,
     branch: Option<BranchProgress<'a>>,
     first: Option<Type>,
@@ -2557,6 +2558,7 @@ enum PrecomputedType {
     IfComplete {
         result: IfResult,
         pending_before: usize,
+        condition_contaminated: bool,
     },
 }
 
@@ -11689,6 +11691,7 @@ impl Checker<'_> {
                                 Some(PrecomputedType::IfComplete {
                                     result: outcome,
                                     pending_before: progress.pending_before_if,
+                                    condition_contaminated: progress.condition_contaminated,
                                 }),
                             );
                         }
@@ -12478,6 +12481,7 @@ impl Checker<'_> {
                                 pending_before_if,
                                 parent_fact: visit,
                                 pending_before_condition,
+                                condition_contaminated: false,
                                 stage: IfStage::Condition,
                                 branch: None,
                                 first: None,
@@ -12794,7 +12798,15 @@ impl Checker<'_> {
                 Some(PrecomputedType::IfComplete {
                     result,
                     pending_before,
-                }) => (None, None, None, None, Some((result, pending_before)), None),
+                    condition_contaminated,
+                }) => (
+                    None,
+                    None,
+                    None,
+                    None,
+                    Some((result, pending_before, condition_contaminated)),
+                    None,
+                ),
                 Some(PrecomputedType::Whole(result)) => {
                     (Some(result), None, None, None, None, None)
                 }
@@ -13044,7 +13056,7 @@ impl Checker<'_> {
         binary_right: Option<(Type, Result<Type, Box<Diagnostic>>, usize)>,
         unary_operand: Option<Result<Type, Box<Diagnostic>>>,
         index_target: Option<IndexPrepared>,
-        if_result: Option<(IfResult, usize)>,
+        if_result: Option<(IfResult, usize, bool)>,
         call_target: Option<Result<Type, Box<Diagnostic>>>,
     ) -> Result<Type, Box<Diagnostic>> {
         let CheckContext {
@@ -13700,9 +13712,14 @@ impl Checker<'_> {
                 } else {
                     ContextUse::Propagated
                 };
-                let (result, pending_before_if) =
+                let (result, pending_before_if, condition_contaminated) =
                     if_result.expect("if expression is prepared by check_against_context");
                 let (normal, value_failed, join_failed) = result?;
+                if condition_contaminated {
+                    // Preserve all branch-local equalities and diagnostics
+                    // already visited, but lend no result to the parent.
+                    return Ok(Type::Tainted);
+                }
                 if join_failed
                     || expected.is_some() && self.pending_join_count() > pending_before_if
                 {
@@ -13738,7 +13755,11 @@ impl Checker<'_> {
                 if value_failed {
                     self.graph.fact_mut(visit).tainted = true;
                 }
-                if self.graph.fact_mut(visit).tainted && normal.is_some() {
+                if self.graph.fact_mut(visit).tainted
+                    && normal.as_ref().is_some_and(|ty| {
+                        !matches!(internal_state(ty), Some(Type::Tainted | Type::Never))
+                    })
+                {
                     // §13.9: a clean continuation contributes a constraint
                     // even when another reachable child taints this if.
                     self.graph
@@ -15058,6 +15079,8 @@ impl Checker<'_> {
                         });
                     let condition_tainted =
                         self.graph.fact(*visit).tainted || pending_shape_failure;
+                    progress.condition_contaminated =
+                        condition_tainted || condition_result.is_err();
                     self.graph.merge_child(progress.parent_fact, *visit, false);
                     *visit = progress.parent_fact;
                     self.graph.fact_mut(*visit).tainted |=

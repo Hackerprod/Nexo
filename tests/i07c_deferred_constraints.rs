@@ -5,6 +5,39 @@ use nexo::ir::{CompileError, check_scalar, compile_scalar};
 const DV: &str = "(if true then {return;} else {return;})";
 
 #[test]
+fn invalid_if_condition_does_not_lend_branch_type_to_outer_union() {
+    // F0-0002 §4.1.2.5: the inner if is contaminated as a whole. Its
+    // condition error remains, while the outer union has no valid witness
+    // from that branch to compare with its independent `2` continuation.
+    let source = "fn Main(){let a=(if true then (if 1 then true else false) else 2);}";
+    let errors = check_proposed("condition.n", source, false).unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let mut error = errors.into_iter().next().unwrap();
+    error.publish("condition.n", source).unwrap();
+    assert_eq!(error.code, "NX-E0102");
+    assert_eq!(error.subcause.as_deref(), Some("type_mismatch"));
+    let primary = error.primary_span.unwrap();
+    assert_eq!((primary.start, primary.end), (34, 35));
+    assert_eq!(&source[primary.start as usize..primary.end as usize], "1");
+    assert_eq!(
+        error.data.get("expected_type"),
+        Some(&DataValue::String("Bool".into()))
+    );
+    assert_eq!(
+        error.data.get("found_type"),
+        Some(&DataValue::String("I64".into()))
+    );
+    assert!(
+        check_proposed(
+            "condition.n",
+            "fn Main(){let a=(if true then (if true then 2 else 3) else 2);}",
+            false,
+        )
+        .is_ok()
+    );
+}
+
+#[test]
 fn independent_numeric_causes_survive_a_contaminated_binding() {
     // F0-0002 §4.1.2: each source occurrence owns its C; reading x adds none.
     let source = "fn main(){let x=true+1;let y=x;let z=false+1;}";
