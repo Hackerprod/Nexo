@@ -114,3 +114,41 @@ Enmienda R9 necesaria si cambia propietario: el verificador actual compara las
 actuales y fija [24,5,9] para el reporte v15d. Al reasignar filas, estas
 aserciones deben distinguir la versión histórica v15d de la propiedad v16;
 no se reescribe el manifiesto histórico ni se silencia una discrepancia.
+
+## Resultado S5 y decisión con la traza disponible
+
+S5 queda descartado. RC1 y ST1 coinciden en todos los campos del oráculo,
+pero las 1.000 fuentes dan 812 `same`, 92 `improvement`, **64
+`complete_defect`** y **32 `conserve_main`**; 28 aserciones de discriminador
+fallan. De los 63 defectos de P3a, 25 reaparecen y nacen 39 semillas
+defectuosas distintas. `c3-s5-rejected.patch` reproduce el ensayo sobre el
+blob P2a; `c3-s5-{short,owned,disc,audit,rc-st-full}-v16.json` conserva
+salidas y SHA. El código volvió al blob P2a antes de publicar estos resultados.
+
+`c3-p3a-dependency-v16.json` ejecuta cuatro binarios (main, P2a, S4a y S4b)
+en ocho variantes. Con la asignación posterior, RC1 cambia de E0102 en P2a
+a E1303 en S4a/S4b; ST1 cambia de tres E0102 a un E1303. Sin la asignación
+o al moverla antes de la lectura, la firma es distinta. En W1a, sin ninguna
+asignación posterior, P2a y S4a/S4b conservan el mismo error de tipo y origen
+de E1303 `[199,200)` y `[209,212)`. M2 conserva sus E0103 prematuros en
+todos los prefijos.
+
+La traza instrumental reproducible está en `c3-p3a-trace-v16.json`, con el
+parche exacto `c3-p3a-trace-instrument-v16.patch` aplicado temporalmente a
+P2a; sus seis salidas JSON son idénticas a P2a sin instrumentar. RC1 registra
+**0** `Completion`; ST1 registra **2**, ambas durante planificación y antes
+de la última visita `planning=false`. M2 y W1a registran **0**. Esto **no
+prueba** que RC1/ST1 requieran replay C5: RC1 ni siquiera activa
+`Completion`, y ST1 llega a la comprobación final después de completar en
+planificación. Tampoco asigna M2/W1a a C5. La causa de S4a está en abrir la
+ruta de pendiente del Array sin una igualdad y un deber de constructor del
+mismo propietario; S5 prueba que retirar toda distribución provisional no
+resuelve el aislamiento.
+
+Con esta evidencia, las cinco filas únicas aún fallidas y las ocho
+invocaciones de discriminador siguen **sin reasignación**. La obligación C3
+de `JoinRecord` con `EqualityId`, primer testigo e incompatibilidad y
+procedencia por consumidor requiere un diseño que no publique a otro
+constructor ni pierda su origen. B debe decidir si se diseña ese mecanismo
+en C3 o si un repro adicional prueba dependencia estricta de C4/C5; una
+reasignación por la mera presencia de una asignación posterior sería falsa.

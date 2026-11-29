@@ -1,5 +1,30 @@
 # I07c R6 final v15f — contrato causal y cierre de tipos
 
+## Continuación 62 — C3 P3a dividido, referencia todavía no cerrada
+
+La bisección ejecutable de `c3-p3a-bisect-v16.md` separó cinco operaciones
+S1/S2/S3/S4a/S4b sobre P2a. S1–S3 no cambian ninguna de las 1.000 fuentes
+D12 ni las filas propias; S4a arregla RC1/ST1 completos, pero introduce 59
+defectos completos, 20 diferencias sin oráculo completo y 12 invocaciones
+`internal_error` entre sus discriminadores; S4b reproduce los 63/20 defectos
+de P3a. Una alternativa causal que deja el primer testigo proyectado sin
+distribuir el esperado (S5) también arregla RC1/ST1, pero introduce 64/32
+defectos/diferencias. Todos estos cambios se retiraron; el blob de producto
+vigente en `i07c-rediseno-c3-ref` vuelve a P2a `8f8fd32`.
+
+La traza de `Completion` sobre RC1, ST1, M2 y W1a no autoriza trasladarlos
+en bloque a C5: RC1, M2 y W1a no activan ninguna `Completion`; ST1 activa dos
+durante planificación, antes de la comprobación final. W1a falla aun sin
+asignación posterior. La propiedad de R9 **no cambia** con esta tanda:
+reclasificar por la mera presencia de una asignación posterior ocultaría un
+defecto de C3. Quedan cinco IDs propios únicos y ocho invocaciones de
+discriminador sin cumplir. El candidato C3 mínimo es un punto de control
+sin regresiones D12 cortas, **no** una referencia C3 ni un PASS. Se requiere
+que B examine un diseño de `JoinRecord`/igualdad por consumidor que conserve
+la primera incompatibilidad, el origen y el deber del mismo constructor antes
+de volver a construir. Las puertas completas C3, v16 y el cierre están NO
+EVALUADOS.
+
 ## Continuación 58 — D13: C2 mínimo, `if` operando en C3
 
 La referencia de código C2 es `i07c-rediseno-c2-min` (`4116b2a`, base
