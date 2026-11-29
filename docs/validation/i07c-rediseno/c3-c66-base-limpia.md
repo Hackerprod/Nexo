@@ -47,3 +47,16 @@ entrada del inventario incluye fuente ASCII, SHA-256, perfil e índice de
 fila. `c3_delta_subset.py` vuelve a ejecutar esos 509 miembros tras cada
 edición; el gate completo sigue siendo el árbitro del cierre. El sondeo
 corto de 1.000 fuentes no observó ninguno de estos cambios.
+
+La retirada publicada en `2b1bf2742db34b6a2689251e62b462deb521fa8d`
+deja `src/check/types.rs` con el blob exacto de C2 `39b2af8fc3ed9902e2c5accc578067324724fac3`.
+La puerta propia v16-D16 da **18/5/4, cero fallos** y
+`verify_r9_contract.py` confirma propiedad única. `sh scripts/validate.sh`
+en worktree limpio de ese commit terminó con exit 0: fmt, clippy
+`-D warnings`, nextest default debug 2.229/2.229 y release 2.231/2.231,
+`option_match126` y `result_match126` 5/5 cada uno a 65 KiB. El log
+`c3-c66-validate.log` tiene SHA-256
+`3da9bcc7637d3a721ee6797ab7355444fab3e4cf8c9a455357245bd7a21a093d`.
+RS1 sigue como test ignorado con motivo y dueño C4. Esta puerta mecánica
+verde no constituye el gate cruzado C3: la base C2 aún falla las 15 D6
+que C3 debe cumplir por ADR.
