@@ -2496,6 +2496,9 @@ struct IfProgress<'a> {
 // steps attach the equality ordinals and source occurrences to this record.
 struct JoinRecord {
     owner: ConsumerId,
+    // The first source of an enclosing union can be absent as a type while
+    // still owning the origin of the next composite comparison.
+    inherited_origin: Option<Span>,
     first: Option<Type>,
     first_failed: bool,
     first_anchored: bool,
@@ -2722,6 +2725,7 @@ struct InferenceGraph {
     published_concrete_roots: HashSet<u64>,
     // First planning visit owns the immutable prefix read by this occurrence.
     read_contexts: HashMap<OccurrenceId, std::sync::Arc<ReadContext>>,
+    if_inherited_origins: HashMap<ConsumerId, Span>,
     active_equality: Option<EqualityId>,
     node_journals: Vec<NodeJournal>,
     active_facts: HashMap<FactId, VisitFact>,
@@ -12492,6 +12496,9 @@ impl Checker<'_> {
                                         ConsumerClass::IfContinuation,
                                         0,
                                     ),
+                                    inherited_origin: self.graph.if_inherited_origins.get(
+                                        &ConsumerId::new(self.frame_occurrence_id(inner), ConsumerClass::IfContinuation, 0)
+                                    ).cloned(),
                                     first: None,
                                     first_failed: false,
                                     first_anchored: false,
@@ -15167,6 +15174,41 @@ impl Checker<'_> {
                             if let Err(error) = self.if_after_first(progress) {
                                 return IfAction::Done(Err(error));
                             }
+                            // An absent first continuation has no type to
+                            // distribute, but its source still precedes the
+                            // next composite witness. Capture that origin in
+                            // the planning visit for the second if consumer.
+                            if self.planning
+                                && progress.join.first_failed
+                                && progress.join.first_for_anchor.is_none()
+                                && let Some(origin) = progress.join.first_span.as_ref()
+                            {
+                                let mut first = branch_value_expr(progress.then_block);
+                                while let Some(Expr::Group(inner, _)) = first {
+                                    first = Some(inner);
+                                }
+                                let mut next = match progress.otherwise {
+                                    Some(Else::Block(block)) => branch_value_expr(block),
+                                    Some(Else::If(expr)) => Some(expr.as_ref()),
+                                    None => None,
+                                };
+                                while let Some(Expr::Group(inner, _)) = next {
+                                    next = Some(inner);
+                                }
+                                if matches!(first, Some(Expr::If { .. }))
+                                    && let Some(expr @ Expr::If { .. }) = next
+                                {
+                                    let consumer = ConsumerId::new(
+                                        self.frame_occurrence_id(expr),
+                                        ConsumerClass::IfContinuation,
+                                        0,
+                                    );
+                                    self.graph
+                                        .if_inherited_origins
+                                        .entry(consumer)
+                                        .or_insert_with(|| origin.clone());
+                                }
+                            }
                             if let Some(Else::Block(block)) = progress.otherwise {
                                 progress.next_child_index = 1;
                                 progress.branch = Some(BranchProgress {
@@ -15333,7 +15375,16 @@ impl Checker<'_> {
                         .first_for_anchor
                         .as_ref()
                         .zip(progress.join.first_span.as_ref())
-                        .map(|(ty, span)| (ty.clone(), span.clone()))
+                        .map(|(ty, span)| {
+                            (
+                                ty.clone(),
+                                progress
+                                    .join
+                                    .inherited_origin
+                                    .clone()
+                                    .unwrap_or_else(|| span.clone()),
+                            )
+                        })
                 })
                 .flatten()
         });
@@ -16604,6 +16655,7 @@ pub(crate) fn check_with_partial_limit(
             published_members: HashMap::new(),
             published_concrete_roots: HashSet::new(),
             read_contexts: HashMap::new(),
+            if_inherited_origins: HashMap::new(),
             active_equality: None,
             node_journals: Vec::new(),
             active_facts: HashMap::new(),
@@ -16652,6 +16704,7 @@ pub(crate) fn check_with_partial_limit(
         checker.current_passes = 0;
         checker.current_planning_calls = 0;
         checker.graph.read_contexts.clear();
+        checker.graph.if_inherited_origins.clear();
         checker.planning = true;
         for _ in 0..=128 {
             checker.analysis_exhausted = false;
@@ -18217,6 +18270,7 @@ mod quota_tests {
                 published_members: HashMap::new(),
                 published_concrete_roots: HashSet::new(),
                 read_contexts: HashMap::new(),
+                if_inherited_origins: HashMap::new(),
                 active_equality: None,
                 node_journals: Vec::new(),
                 active_facts: HashMap::new(),
