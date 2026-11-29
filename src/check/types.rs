@@ -14003,7 +14003,7 @@ impl Checker<'_> {
                 .graph
                 .has(&span_key(item.span()), OccurrenceFlag::Deferred)
         {
-            if let Some(id) = self.expression_variable(item) {
+            if let Some(id) = entry_leaf.or_else(|| self.expression_variable(item)) {
                 self.require_copyable(id, &Self::primary_span(item), false)?;
                 if let Some(expected_item) = item_type.as_ref() {
                     // item_type is assigned only from a
