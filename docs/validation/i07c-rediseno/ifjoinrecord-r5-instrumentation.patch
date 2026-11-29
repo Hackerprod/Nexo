@@ -1,0 +1,25 @@
+--- a/src/check/types.rs
++++ b/src/check/types.rs
+@@ -15461,6 +15461,22 @@
+         nested_anchor: bool,
+         outcome: Result<Type, Box<Diagnostic>>,
+     ) -> Result<(), Box<Diagnostic>> {
++        if true {
++            let k = span_key(expr.span());
++            eprintln!("SOL71|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{:?}",
++                k.0, k.1,
++                self.graph.has(&k, OccurrenceFlag::FailedJoin) as u8,
++                self.graph.has(&k, OccurrenceFlag::PartialNormal) as u8,
++                self.graph.has(&k, OccurrenceFlag::Deferred) as u8,
++                self.graph.has(&k, OccurrenceFlag::Divergent) as u8,
++                self.graph.has(&k, OccurrenceFlag::PendingDomain) as u8,
++                self.graph.fact(*visit).tainted as u8,
++                self.planning as u8,
++                progress.context.expected.is_some() as u8,
++                progress.value_failed as u8,
++                outcome.is_err() as u8,
++                outcome.as_ref().ok());
++        }
+         let tainted = self.graph.fact(*visit).tainted;
+         self.graph.merge_child(parent_fact, *visit, true);
+         *visit = parent_fact;
