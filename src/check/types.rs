@@ -1101,6 +1101,7 @@ struct Completion {
 struct ReadComponent {
     root: u64,
     concrete: Option<Type>,
+    array_element: Option<u64>,
 }
 
 #[derive(Clone, Debug)]
@@ -2801,6 +2802,7 @@ impl InferenceGraph {
                 ReadComponent {
                     root,
                     concrete: node.concrete.as_ref().map(|(ty, _)| ty.clone()),
+                    array_element: node.array_child,
                 },
             );
             if let Some(child) = node.array_child {
