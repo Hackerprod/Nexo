@@ -35,6 +35,15 @@ en dos intentos; se trasladan a C4 con el testigo W1-origin, sin cambiar
 el esperado ADR. Los demás IDs C3 que ya pasaban sobre C2 permanecen
 propios y se medirán con la puerta completa antes de fijar la referencia.
 
-Esta bisección dirigida no sustituye el gate de 20 corpus. El censo corto
-de 1.000 fuentes no observó estos tres cambios; el cierre usará el gate
-completo y registrará toda fila donde P2a difiera de C2.
+El inventario exhaustivo `c3-c66-full-delta.json` (SHA-256
+`afe04e4283038213c88c4279fb0c59069c2a7f72c82f01a74492615f9c453a7f`)
+compara la salida completa de C2 y P2a en 20 corpus, 151.188 filas y
+145.049 pares fuente/perfil únicos. Hay **509 diferencias**, una por fila,
+todas en `b-projections-t5-2026112402`: C→B 279, C→D 196,
+U→A-unmodeled 26 y OK→A 8. Por tanto, la base P2a tiene **230**
+bloqueantes D12 en ese corpus, no tres: los tres mínimos anteriores son
+testigos de las clases D y A-unmodeled, no un censo de miembros. Cada
+entrada del inventario incluye fuente ASCII, SHA-256, perfil e índice de
+fila. `c3_delta_subset.py` vuelve a ejecutar esos 509 miembros tras cada
+edición; el gate completo sigue siendo el árbitro del cierre. El sondeo
+corto de 1.000 fuentes no observó ninguno de estos cambios.

@@ -1,8 +1,35 @@
 # I07c R6 final v16 — contrato causal y cierre de tipos
 
-## D15 — C3a y transferencia a C6 (v16, reversible)
+## D16 — base C3 y reasignacion D13 (continuacion 66; sin PASS)
 
-C3a comprende P2a y W1/W1a (origen aplanado y atomicidad compuesta). M2 pasa a C4 por la adjudicación D13 de la continuación 65: su bloqueo reproducible es el deber de constructor recursivo. No incorpora agenda lógica, `Suspended`, ni un `ConstructorDuty` ajeno. Si hace falta capturar contexto, se usa `ConsumerId` más ordinal en la primera visita, sin reutilizar `EqualityId`.
+El inventario completo C2/P2a recorre 20 corpus, 151.188 filas y 145.049
+pares fuente/perfil. P2a difiere de C2 en 509 filas del segundo corpus:
+279 B, 196 D, 26 A-unmodeled y 8 A. Los 230 bloqueantes son anteriores
+a W1; la biseccion de tres testigos reducidos atribuye su primera diferencia
+a P1a, no al refactor P2a. La variante de conservar el tipo normal y omitir
+`PartialNormal` ante una condicion contaminada reduce 230→121 bloqueantes
+en esas 509 filas, pero no deja una base limpia; queda descartada.
+Fuentes, perfiles, indices y salidas estan en `c3-c66-full-delta.json`;
+la biseccion y el intento en `c3-c66-baseline-bisect.json` y
+`c3-c66-variant1-subset.json`.
+
+Se retiran P1a y P2a del codigo C3. RS1 (dirigida y congelada) pasa a C4:
+su unico arreglo en P1a contamina el deber de constructor y la continuacion
+anidada. W1/W1a (dirigidas y congeladas) pasan a C4 tras dos intentos que
+fallaron D12; el origen `[199,200)` debe usar `[85,149)` sin cambiar el
+esperado ADR. Propiedad acumulada C3: **18/74, 5/45, 4/13**; C4 permanece
+30/74, 13/45, 10/13; C6 74/45/13. El test de RS1 queda marcado para C4
+y debe reactivarse en ese corte. Los tres IDs conservan sus programas y SHA.
+
+Esta adjudicacion limpia solo la base de codigo. C3 conserva la obligacion
+de 15 filas D6 por ADR, m1_2 y cinco T5-array, ademas de las restantes
+puertas de cierre. C2 falla las 15 D6 en `candidate_gate.match_gate`;
+por eso identidad con C2 no es un PASS de C3. No se declara referencia ni
+se anticipa el cierre de estas obligaciones.
+
+## D15 — C3a y transferencia a C6 (v16, historico tras D16)
+
+D15 propuso P2a y W1/W1a (origen aplanado y atomicidad compuesta) para C3a; D16 retira ambos. M2 pasa a C4 por la adjudicación D13 de la continuación 65: su bloqueo reproducible es el deber de constructor recursivo. No incorpora agenda lógica, `Suspended`, ni un `ConstructorDuty` ajeno. Si hace falta capturar contexto, se usa `ConsumerId` más ordinal en la primera visita, sin reutilizar `EqualityId`.
 
 C6 retira el camino X de completación retroactiva de la hoja `Deferred`: `expr_vars`, `pending`, `concrete(hoja).origin` y los planes `assignment_type_plan/read_plan`. C6 cumple RC1, ST1, la copia congelada de RC1 y las ocho invocaciones (debug/release × dos perfiles × `check`/`run`) de `deferred_operand_origin_before_assignment`. La otra fuente `failed_nested_if_no_retroactive_index` conserva la salida de `main` por D9 en sus ocho invocaciones; no es propia de C3.
 
@@ -10,7 +37,7 @@ La transferencia se apoya en S4a/S4b/S5/P3b4/P3b6 (59/63/64/17/21 defectos D12),
 
 Checklist nominal D12: P3b4 semillas 206, 261, 310, 375, 388, 443, 452, 520, 530, 548, 555, 693, 694, 736, 755, 899, 937; P3b6 semillas 53, 66, 219, 261, 306, 375, 388, 443, 452, 470, 520, 548, 555, 563, 693, 694, 755, 770, 899, 910, 937. Las fuentes ASCII y SHA de cada semilla están en los dos JSON `c3-p3b*-short-v16.json`. Los mínimos reducidos de 130 B (E0103 falso sobre `a=[]`) y 198 B (origen de `expected_type`) tienen fuente ASCII y SHA en `c3_s4_regression_gate.py`, y salidas en `c3-p3b6-s4-debug-v16.json`. **Las otras semillas aún no tienen reducciones individuales**: C4/C5/C6 deben producirlas y adjudicarlas antes de cerrar su tramo. El auditor S4b conserva las 63 semillas defectuosas y 20 de conservación D9.
 
-Propiedad acumulada v16 (dirigidas/matriz/congeladas): C2 8/0/2; C3 21/5/7; C4 30/13/10; C5 72/45/12; C6 74/45/13. Cada fila tiene un dueño único en `r9-commit-gates.json`. Las asignaciones y cifras v15f que siguen son historia y no redefinen D15.
+Propiedad acumulada D15, historica tras D16 (dirigidas/matriz/congeladas): C2 8/0/2; C3 21/5/7; C4 30/13/10; C5 72/45/12; C6 74/45/13. Cada fila tiene un dueño único en `r9-commit-gates.json`; D16 fija la propiedad vigente. Las asignaciones y cifras v15f que siguen son historia y no redefinen D16.
 
 ### D15.1 — adjudicación M2 por D13 (continuación 65)
 
@@ -654,7 +681,7 @@ En C0–C5, «idéntico a `main`» **incluye reproducir exactamente estas dos H*
 | C0 | Prepasada `OccurrenceId`/`ConsumerId`, índices en `Frame` y contador de pasadas solo de prueba; `src/check/types.rs`. Portar auditor G3 en `tests/i07c_structural_invariants.rs`. Los 240 `span_key` se clasifican por dominio. | 0/74, 0/45, 0/13 normativos; **20/20 corpus/perfiles idénticos a `main`, incluidas las dos filas H históricas** en salida completa; 103/103 `match` idénticos; 200/200 pila. |
 | C1 | Referencia de dos commits sobre `96d5644`: producción `36ddf3f` (`EqualityId`/`EqualityRecord` mínimo, `NodeJournal`, reversión de igualdad rechazada, origen del deber previo único y arreglo del pánico de profundidad); prueba `42cb63f` (solo dos expectativas del test existente: `resource_array_write` I y `resource_projection` N, más regresión de tres variantes). La aserción E3 de `src/ir/i07c_tests.rs` está en el commit de producción y tenía aprobación G3. Luna porta ambos commits separados. | **3/74, 0/45, 0/13**: `recursive_69`, `recursive_78_equivalent`, `recursive_127_equivalent`; F06=`main`. Referencia: `validate.sh` verde, gate cruzado completo debug y release 20/20 corpus, 151.188 filas, A/D/A-unmodeled 0/0/0 y H nuevas 0; mapas por fila idénticos. Luna repite `validate.sh` y sus propias puertas en el port. |
 | C2 | Referencia mínima `4116b2a` sobre `af19a34`: P1 y `ReadContext` por entrada/epoch; journal y hechos de origen ya presentes. No incluye la publicación provisional de la proyección cuando el siguiente operando es `if` ni la continuidad de ramas de `f5b12b1`. | IDs contractuales acumulados **8/74, 0/45, 2/13**; F06 bajo puerta cruzada `main` u oráculo completo; 34 pares de discriminadores propios. Censo D12 y puerta completa de la referencia mínima: en validación. |
-| C3 | C3a: P2a, W1/W1a (origen aplanado y atomicidad compuesta), más el adaptador de `match`. RC1/ST1 y el operando diferido pertenecen a C6; M2 a C4. | **21/74, 5/45, 7/13**; W1/W1a completos, 29 sondas, 88 `match` de `main` y 15 D6 ADR; cinco T5-array. Puerta completa pendiente. |
+| C3 | Base C2 limpia tras D16; RS1 y W1/W1a pasan a C4, RC1/ST1 y el operando diferido a C6. El adaptador de `match` sigue pendiente. | **18/74, 5/45, 4/13**; 29 sondas, 88 `match` de `main` y 15 D6 ADR; cinco T5-array. Puerta completa pendiente. |
 | C4 | `ConstructorDuty` y reservas C/D/V hasta punto fijo; W0, `atomic_78`, F06, M2 dirigido/congelado/matriz y D7. | **30/74, 13/45, 10/13**; puerta completa pendiente. |
 | C5 | `Waiting`/`Suspended`, activación privada, replay por ordinal, cierre y cuota real. | **72/74, 45/45, 12/13**; 35/35 B3; puerta completa pendiente. |
 | C6 | Retirar el camino X y las rutas obsoletas; cumplir RC1, ST1, RC1 congelada y las ocho invocaciones de `deferred_operand_origin_before_assignment`; conservar `failed_nested_if_no_retroactive_index` como `main` por D9. Auditar el checklist D12 de D15. | **74/74, 45/45, 13/13**, 88/88 `match`, 15/15 D6 ADR, siete exteriores, 152 RD y 54 aceptación; puerta completa, fuzz, medidor y pila pendientes. |

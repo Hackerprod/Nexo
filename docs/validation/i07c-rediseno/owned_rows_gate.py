@@ -57,7 +57,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     gates = read("r9-commit-gates.json")
-    assert gates["contract_revision"] == "v16-D15"
+    assert gates["contract_revision"] == "v16-D16"
     rows = {name: {row["id"]: row for row in read(filename)["rows"]}
             for name, filename in FAMILIES}
     counts = {}
