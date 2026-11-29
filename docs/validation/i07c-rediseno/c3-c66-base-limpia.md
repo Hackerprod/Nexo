@@ -2,7 +2,7 @@
 
 La fuente, perfil `f0-0002-b-v2`, SHA y salida proyectada de cada testigo
 están en `c3-c66-baseline-bisect.json` (SHA-256
-`7322f57abca22527de1e084b7a84f5b12c6d4ce882a697f7822ff2f290a53b80`).
+`82cdaf5e6e83405fee89cd9b8880fe8584a27f6459ed18efc2f346813972216a`, blob Git).
 El runner `c3_baseline_bisect.py` ejecuta los cuatro binarios release, deriva
 el oráculo D9 y clasifica con D12 sin filtrar por patrón de fuente.
 
@@ -36,7 +36,7 @@ el esperado ADR. Los demás IDs C3 que ya pasaban sobre C2 permanecen
 propios y se medirán con la puerta completa antes de fijar la referencia.
 
 El inventario exhaustivo `c3-c66-full-delta.json` (SHA-256
-`afe04e4283038213c88c4279fb0c59069c2a7f72c82f01a74492615f9c453a7f`)
+`12fcd7e4065f3e90e49b78798df22f4d941055472f95a1daa7ad63ae15905f58`, blob Git)
 compara la salida completa de C2 y P2a en 20 corpus, 151.188 filas y
 145.049 pares fuente/perfil únicos. Hay **509 diferencias**, una por fila,
 todas en `b-projections-t5-2026112402`: C→B 279, C→D 196,
