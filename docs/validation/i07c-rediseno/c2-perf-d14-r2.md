@@ -135,3 +135,19 @@ El sondeo D12 directo de 5.000 fuentes únicas dio 4.993 iguales y siete
 mejoras, cero fallos duros y cero diferencias debug/release; su objeto JSON
 coincide con v15f salvo los SHA-256 de los dos binarios candidatos. Informe
 `c2-perf-d14-r2-survey.json`. Los fuzz grandes D12 siguen en curso.
+
+El fuzz variado D12 directo terminó: 60.100 filas, 60.087 únicas,
+60.005 iguales, 95 mejoras, cero fallos duros y cero diferencias
+debug/release. El objeto JSON completo coincide con v15f salvo los SHA-256
+de los binarios candidatos; informe `c2-perf-d14-r2-varied.json`.
+La batería B D12 directa terminó con 18.000 casos, 17.850 fuentes únicas,
+18.000 `same`, cero fallos duros y cero diferencias debug/release; informe
+`c2-perf-d14-r2-b.json`. Ambos informes completos coinciden con v15f salvo
+los SHA-256 de los candidatos.
+
+`c2_perf_cross_gate.py` pasó con 151.188 filas/20 corpus, cero fallos,
+clases OK 62.755/C 16.678/U 71.753/H 2 y A/D/A-unmodeled cero,
+tomando cross transferido por identidad completa, iteración directa y
+sondeo, variado y B ejecutados directamente. Informe
+`c2-perf-d14-r2-cross-gate.json`. La transferencia se limita a cross;
+el historial y los fuzz tienen reproducción directa adicional.
