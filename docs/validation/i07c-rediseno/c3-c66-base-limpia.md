@@ -60,3 +60,18 @@ en worktree limpio de ese commit terminó con exit 0: fmt, clippy
 RS1 sigue como test ignorado con motivo y dueño C4. Esta puerta mecánica
 verde no constituye el gate cruzado C3: la base C2 aún falla las 15 D6
 que C3 debe cumplir por ADR.
+Los índices D6 reproducidos por `candidate_gate.match_gate` son
+5, 7, 37, 57, 59, 62, 65, 67, 68, 69, 71, 72, 78, 79 y 102;
+las 88 filas restantes conservan `main` en la base C2. La comparación
+de siete exteriores también queda a cargo del gate cruzado completo.
+
+La pasada secuencial completa se detuvo tras cinco corpus/33.060 filas:
+no había ninguna clase dura, pero el runner tardó más de media hora y no
+había empezado a informar `c2`. Solo se terminó el PID propio del
+clasificador; `heavy-lock.py` salió y liberó el cerrojo sin huérfano.
+`c3_candidate_gate_parallel.py` conserva la lógica del runner paralelo
+aceptado para C1/C2; su diff solo admite C3 con previo C2 y usa las
+puertas `match_gate`/`f2_ne_gate` intactas. La nueva pasada completa
+comprobará que los cinco recuentos ya observados coinciden antes de
+aceptar cualquier informe final. La pasada secuencial parcial no es
+evidencia de éxito.
