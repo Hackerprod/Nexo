@@ -100,6 +100,8 @@ def main():
                 checked += 1
                 if failure:
                     failures.append(failure)
+                    print(args.mode, "failure", json.dumps(failure, ensure_ascii=True),
+                          flush=True)
                 else:
                     transcript.update(bytes.fromhex(digest))
                 if checked % 10000 == 0:

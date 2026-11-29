@@ -22,6 +22,13 @@ Los tiempos del binario
 instrumentado fueron 0,493/1,899/7,729/33,523 s: exponente observado
 aproximado 2,0. El binario PERF-3 sin instrumentar tardó 28,502 s para
 N=4.000 frente a 1,943 s de main en la medición de Luna.
+Una segunda pasada con el PERF-3 sin instrumentar, bajo la carga de la
+comparación masiva, midió 0,588/2,303/7,811/36,909 s para
+N=500/1.000/2.000/4.000 (main 0,142/0,281/0,854/1,734 s).
+El exponente PERF-3 entre extremos es 1,99, frente a 1,20 de main
+en esa pasada; todas las salidas son byte a byte iguales. Registro:
+`c2-perf-d14-r2-perf3.json`. La carga compartida cambia los tiempos
+absolutos, no la fuente ni el binario medido.
 
 Los contadores de escaneo de `Waiting` y de componentes de sus
 `ReadContext` quedaron en cero para los cuatro tamaños: se construía
@@ -77,5 +84,26 @@ PERF-5 está publicado en `i07c-rediseno-c2-perf`, remoto verificado.
 Owned C2 (8/74, 0/45, 2/13; F06=main) y 34 discriminadores pasaron en
 release y debug. La primera ejecución de `validate.sh` no llegó a los
 tests: Windows negó reemplazar el ejecutable release mientras lo usaba la
-comparación de 151.188 filas; se repetirá tras ella. La identidad completa,
-el fuzz y el gate cruzado D12 siguen en curso. No se declara PASS.
+comparación de 151.188 filas; se repitió en un target aislado. La puerta
+completa del commit `ea21d03` en worktree limpio terminó con 2.229/2.229
+tests debug y 2.231/2.231 release, fmt, clippy `-D warnings` y las sondas
+TYPES `option_match126`/`result_match126` a 65 KiB 5/5 cada una.
+La identidad completa, el fuzz y el gate cruzado D12 siguen en curso.
+No se declara PASS.
+
+La conformidad RD del debug optimizado dio 152/152 pares `check`/`run`;
+`verify_r9_contract.py` confirmó la estructura R6/R9. La medición aislada
+`/MAP` del perfil test por defecto con debuginfo y rustc 1.99.1 dio
+`drive` 27.584 B y `resume_non_match` 32.936 B: suma 60.520 B y margen
++6.040 B ante 66.560 B. SHA-256 del ejecutable/mapa:
+`264978498433cf5aa8553f76efad65d56419e09e929280608aa132457540f11a` /
+`d5388de6eb55d2fc74f9ad32859430324da2b82cffba70542ebdf587ec409de4`.
+El worktree limpio y su target aislado evitaron la colisión de Windows.
+
+La primera pasada de identidad de corpus compartió CPU con la puerta y el
+arnés informó tres fallos al llegar a 70.000 pares, sin imprimir IDs ni
+causas hasta el final. Se detuvo solo su PID propio. La repetición aislada de
+los pares 60.000–70.000 dio 10.000/10.000 iguales; la primera pasada queda
+**inconclusa**, no se contabiliza como evidencia verde. El arnés ahora
+imprime cada fallo con sus filas inmediatamente. Una segunda pasada completa,
+sin puerta concurrente, está en curso.
