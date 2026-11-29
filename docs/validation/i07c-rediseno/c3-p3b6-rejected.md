@@ -2,7 +2,7 @@
 
 Estado: **rechazado, sin PASS**. El código volvió exactamente al blob P2a
 `8f8fd32b7bb751d288adbe5cfce4528c272dfd46` de `types.rs`. El diff
-reproducible de la última variante está en `c3-p3b6-rejected.patch`; ninguna
+reproducible de la última variante está en `c3-p3b6-rejected.patch.gz`; ninguna
 de estas variantes se entrega como referencia C3.
 
 | Variante | Discriminadores B r28 | Mínimos S4 130/198 B | Owned C3 | D12 corto 1.000 únicas |
