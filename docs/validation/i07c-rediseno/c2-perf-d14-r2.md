@@ -46,6 +46,30 @@ testigo no materializa el cierre. La regresión crea 64 alias sin concreto,
 comprueba cero visitas y luego comprueba que un `I64` despierta al lector
 pendiente. El test dirigido pasó con `nextest --profile default`.
 
+Una instrumentación temporal adicional sobre PERF-5 contó las rutas que
+quedaban sin medir. Se compiló en un worktree descartable; ninguna marca
+`PERF` quedó en el commit de producto. En los siete programas instrumentados,
+el SHA-256 de stdout fue idéntico al binario PERF-5 normal; stderr contiene
+solo las marcas de medición. Registro íntegro:
+`c2-perf-d14-r2-counters.json`.
+
+| Fuente | Capturas / nodos | Entradas de journal | Conexiones publicadas | Pico de registros | Visitas de cierre / `AtomicEnd` / replay `Waiting` / comparaciones de contexto / reactivaciones |
+|---|---:|---:|---:|---:|---:|
+| Some/[] ×500 | 4.501 / 14.966 | 11.958 | 13.455 | 500 | 0 / 0 / 0 / 0 / 0 |
+| Some/[] ×1.000 | 9.001 / 29.966 | 23.958 | 26.955 | 1.000 | 0 / 0 / 0 / 0 / 0 |
+| Some/[] ×2.000 | 18.001 / 59.966 | 47.958 | 53.955 | 2.000 | 0 / 0 / 0 / 0 / 0 |
+| Some/[] ×4.000 | 36.001 / 119.966 | 95.958 | 107.955 | 4.000 | 0 / 0 / 0 / 0 / 0 |
+| q/r ×800 | 10.200 / 33.665 | 23.265 | 28.001 | 800 | 0 / 0 / 0 / 0 / 0 |
+| q/r ×1.600 | 20.400 / 67.333 | 46.533 | 56.003 | 1.600 | 0 / 0 / 0 / 0 / 0 |
+| q/r ×3.200 | 40.800 / 134.665 | 93.065 | 112.001 | 3.200 | 0 / 0 / 0 / 0 / 0 |
+
+Las capturas, entradas de journal, conexiones y registros de pico duplican
+aproximadamente al duplicar el tamaño de fuente. `AtomicEnd` no se ejecuta
+en estos programas; por ello su recorrido de journal es cero. El journal
+contabilizado pertenece a las igualdades ordinarias. El índice de PERF-5
+evita las visitas de cierre en estos componentes sin testigo, mientras que
+PERF-3 hacía ~320 millones para Some/[] ×4.000.
+
 ## Medición release
 
 Una pasada en la máquina compartida, `check --profile f0-0003-b-v1
