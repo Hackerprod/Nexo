@@ -38,6 +38,48 @@ código no autoriza todavía a reasignar filas a C4.
 Esta tabla es el protocolo previo a la medición; no declara PASS ni referencia
 C3 terminada.
 
+## Medición de los prefijos sobre P2a
+
+Cada prefijo se compiló en release desde su commit, con `CARGO_TARGET_DIR`
+propio en D:, cuatro workers y `heavy-lock.py`. `owned_rows_gate.py` ejecutó
+24/5/9 filas, `c2_discriminator_gate.py` los 38 pares y
+`c3_short_census.py` las mismas 1.000 fuentes únicas (200 condiciones `if`
+inválidas). La columna «D12» enumera `same / improvement /
+complete_defect / conserve_main` respecto de C2; un `complete_defect` o
+`conserve_main` nuevo impide integrar el prefijo.
+
+| Prefijo / commit | Owned conforme (dirigidas / matriz / congeladas) | Discriminadores fallidos | D12 (1.000) | Miembros defectuosos de P3a que reaparecen |
+|---|---:|---:|---:|---:|
+| P2a `7efead9` | 19/24 · 5/5 · 5/9 | 8/38 | 1000 / 0 / 0 / 0 | 0 |
+| S1 `c4e1bea` | 19/24 · 5/5 · 5/9 | 8/38 | 1000 / 0 / 0 / 0 | 0 |
+| S2 `cb0fab4` | 19/24 · 5/5 · 5/9 | 8/38 | 1000 / 0 / 0 / 0 | 0 |
+| S3 `7f3a587` | 19/24 · 5/5 · 5/9 | 8/38 | 1000 / 0 / 0 / 0 | 0 |
+| S4a `02ea6d9` | 21/24 · 5/5 · 6/9 | 44/38 aserciones | 874 / 47 / 59 / 20 | 45/63, y 14 nuevos |
+| S4b `d89670a` | 21/24 · 5/5 · 6/9 | 36/38 aserciones | 877 / 40 / 63 / 20 | 63/63 |
+
+Los fallos de discriminador son **aserciones**, no pares distintos: una
+invocación puede fallar por diagnóstico y relación a la vez. S4a incluye 12
+invocaciones con exit 2 / `driver_error.internal_error`; S4b no las conserva.
+S4a y S4b igualan el oráculo completo de RC1 y ST1, incluidos tipos y
+relaciones. Los otros tres IDs únicos que aún fallan son
+`M2_partial_witness_chain`, `W1_atomic_compound` y
+`W1a_without_later_assignment`. S4a introduce 59 defectos completos aunque
+arregle RC1/ST1; S4b reproduce byte por byte las 123 filas cambiadas y las
+listas de fallos del P3a rechazado. Por tanto, la primera operación insegura
+es **abrir la ruta de pendiente** de `array_accept` (S4a); sustituir el ID
+modifica las familias, pero no las origina.
+
+Los reportes completos versionados `c3-p3a-s{1,2,3,4a,4b}-{short,owned,disc,audit}-v16.json`
+contienen SHA-256 de cada ejecutable y del runner. Las dos firmas RC1/ST1
+completas están en `c3-p3a-s4{a,b}-rc-st-full-v16.json`. El censo original
+de P3a está en `c3-p3a-rejected-short-v16.json`, idéntico al SHA-256
+`0c0dcf9936e254d77cad241738e668f91523f3e9d1000f4da706f9a1a6e73fae`
+del informe de parada. El C3 mínimo vuelve en `03939b3` al blob de código
+P2a `8f8fd32b7bb751d288adbe5cfce4528c272dfd46`: 0 defectos en D12
+corto y ningún cambio de los miembros de las 63/20 familias. La igualdad
+del blob demuestra que las mediciones P2a son aplicables al código mínimo;
+las puertas finales y las reasignaciones permanecen sin evaluar.
+
 El informe corto de P3a clasifica 63/63 defectos completos por nuevos falsos
 positivos frente al oráculo (38 con uno, 25 con dos); 17 de esos 63 tenían
 distancia cero en `main` y pasan a distancia 2 o 4. Este dato obliga a

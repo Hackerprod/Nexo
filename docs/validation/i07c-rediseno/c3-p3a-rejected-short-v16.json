@@ -1,0 +1,1393 @@
+{
+  "schema": "i07c-c3-short-d12-v1",
+  "scope": "iteration only; not a complete D12 census or PASS",
+  "programs": 1000,
+  "unique_sources": 1000,
+  "invalid_conditions": 200,
+  "profile": "f0-0003-b-v1",
+  "main_sha256": "585880cdec018073f72a93b32945b64c2daee6d759e789d0d04c8890aa6ea680",
+  "previous_sha256": "a08eeae22d7ba380ed87017e85e1ab0ba84e74078ab300458b23f4ceef9d0396",
+  "candidate_sha256": "1e11faec51dcf8bd7fbda07a94c350da2ef7ea1212a7f22328394443fc770fd9",
+  "generator_sha256": "bbafdd097916124b5737b8f0c4d9881d1e124e2156a77c6624131c52a702c912",
+  "runner_sha256": "3a64bdc544d0d6e47ccc012d669621d2fa6e05e16c897a3948a0dbd773cfb948",
+  "transitions": [
+    {
+      "previous": "same",
+      "candidate": "complete_defect",
+      "count": 63
+    },
+    {
+      "previous": "same",
+      "candidate": "conserve_main",
+      "count": 20
+    },
+    {
+      "previous": "same",
+      "candidate": "improvement",
+      "count": 40
+    },
+    {
+      "previous": "same",
+      "candidate": "same",
+      "count": 877
+    }
+  ],
+  "changed": [
+    {
+      "seed": 9,
+      "source": "fn Main(){let x=1;var alpha=[];var beta=[];var gamma=[];let a0=[gamma[0],(if true then beta[x] else gamma[1])];let a1=[beta[x],(if false then beta[1] else (if true then gamma else alpha[0])),(if true then beta[x] else gamma[1])];let a2=[alpha[0],(if false then beta[1] else (if true then gamma else alpha[0]))];gamma=[true];}",
+      "source_sha256": "4c8830080747566cd3c12c2992158b34aec6e21dc9a4a2d244b164d3f396f4b0",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 4,
+        "distance_candidate": 1,
+        "new_false_positives": 1
+      }
+    },
+    {
+      "seed": 14,
+      "source": "fn Main(){let x=1;var left=[];var right=[];var tail=[];let a0=[right,(if false then left[0] else tail)];let a1=[left[0],1,(if true then (if false then left[x] else tail) else right[1])];let a2=[tail[1],(if false then [left] else right)];tail=[1];}",
+      "source_sha256": "3c87a0e94c63f3d7f647541f38442d4150e8c294daf3d1a04b4a0063f28d7248",
+      "previous": "same",
+      "candidate": "improvement",
+      "detail": {
+        "distance_main": 3,
+        "distance_candidate": 0
+      }
+    },
+    {
+      "seed": 19,
+      "source": "fn Main(){let x=1;var alpha=[];var beta=[];var gamma=[];let a0=[[alpha[x]],1];let a1=[gamma[1],(if false then beta[1] else (if true then gamma else alpha[0])),beta];let a2=[gamma[1],[alpha[x]]];gamma=[true];}",
+      "source_sha256": "b8490c135dce7d6a4606e7bc79e3219d9ad75c170e0c76d90e61ce84adc5f40c",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 2,
+        "distance_candidate": 4,
+        "new_false_positives": 2
+      }
+    },
+    {
+      "seed": 32,
+      "source": "fn Main(){let x=1;var s=[];var t=[];var u=[];let a0=[1,u];let a1=[u[1],(if false then s[0] else u),(if 1 then (if false then s[x] else u) else t[1])];u=[1];}",
+      "source_sha256": "517272b1db637e4d174cd2585b615a0b4fa88747fdc5efbbadd3ed1c5d3ad5fe",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 3,
+        "distance_candidate": 2,
+        "new_false_positives": 1
+      }
+    },
+    {
+      "seed": 34,
+      "source": "fn Main(){let x=1;var alpha=[];var beta=[];var gamma=[];let a0=[gamma[0],beta];let a1=[beta[1],(if true then (if false then alpha[x] else gamma) else beta[1]),alpha[x]];let a2=[beta[x],beta[1]];beta=[1];}",
+      "source_sha256": "54f9823857f3c9b8ffe5c0e3c8dafb8c0ac1a55a2142b3a2761142c60a3b854e",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 3,
+        "distance_candidate": 2,
+        "new_false_positives": 1
+      }
+    },
+    {
+      "seed": 39,
+      "source": "fn Main(){let x=1;var left=[];var right=[];var tail=[];let a0=[left[0],tail[1]];let a1=[tail[1],(if false then left[0] else tail),[left[x]]];tail=[1];}",
+      "source_sha256": "15a382d1041c821582bfa5ee9f6730fdee3cec6af897631583111b2c920b6686",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 2,
+        "distance_candidate": 2,
+        "new_false_positives": 1
+      }
+    },
+    {
+      "seed": 51,
+      "source": "fn Main(){let x=1;var left=[];var right=[];var tail=[];let a0=[(if false then right[1] else (if true then tail else left[0])),true];let a1=[left[x],(if false then [left] else right),tail];let a2=[tail[1],(if true then right[x] else tail[1])];tail=[1];}",
+      "source_sha256": "edaa2adaebe7c76c53dd8292794262a452c6455e04b4e3e2433d3f596347f056",
+      "previous": "same",
+      "candidate": "conserve_main",
+      "detail": null
+    },
+    {
+      "seed": 71,
+      "source": "fn Main(){let x=1;var s=[];var t=[];var u=[];let a0=[u[1],(if true then (if false then s[x] else u) else t[1])];let a1=[u[1],u[0],s[x]];let a2=[s[0],(if true then t[x] else u[1])];u=[true];}",
+      "source_sha256": "81a730be55def55f0322236f6e73dbf87e31c3d804fde82263187708a207a713",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 4,
+        "distance_candidate": 4,
+        "new_false_positives": 2
+      }
+    },
+    {
+      "seed": 87,
+      "source": "fn Main(){let x=1;var alpha=[];var beta=[];var gamma=[];let a0=[[alpha[x]],[alpha[x]]];let a1=[gamma[1],beta[x],alpha[x]];let a2=[beta[x],(if false then beta[1] else (if true then gamma else alpha[0]))];alpha=[true];}",
+      "source_sha256": "60c4ce8e5c370bc15dfb1e269060fc551ce8107907740c9a81f1a8d967715f4a",
+      "previous": "same",
+      "candidate": "improvement",
+      "detail": {
+        "distance_main": 2,
+        "distance_candidate": 0
+      }
+    },
+    {
+      "seed": 91,
+      "source": "fn Main(){let x=1;var left=[];var right=[];var tail=[];let a0=[right[x],true];let a1=[tail[0],(if true then right[x] else tail[1]),(if false then [left] else right)];let a2=[right[x],(if true then (if false then left[x] else tail) else right[1])];tail=[true];}",
+      "source_sha256": "1c1f5fca857018ad473183e913bc5bb769349747b95b39494d757dbdf82c9e8c",
+      "previous": "same",
+      "candidate": "conserve_main",
+      "detail": null
+    },
+    {
+      "seed": 93,
+      "source": "fn Main(){let x=1;var alpha=[];var beta=[];var gamma=[];let a0=[(if true then beta[x] else gamma[1]),gamma];let a1=[alpha[0],[gamma],[alpha[x]]];let a2=[alpha[x],(if false then beta[1] else (if true then gamma else alpha[0]))];beta=[1];}",
+      "source_sha256": "fb172303652639d0ce7f49f9a33673ad6ec418daaa475e2c0730bed8d33e2506",
+      "previous": "same",
+      "candidate": "conserve_main",
+      "detail": null
+    },
+    {
+      "seed": 104,
+      "source": "fn Main(){let x=1;var v1=[];var v2=[];var v3=[];let a0=[(if false then [v1] else v2),v3[1]];let a1=[v3[1],(if 1 then v2[x] else v3[1]),1];v1=[1];v3=[true];}",
+      "source_sha256": "78b1b1a6f0dbbd4de1cc4a0eea40df9a6d5da303f8135f762e7c2e2b7e1e68cd",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 0,
+        "distance_candidate": 4,
+        "new_false_positives": 2
+      }
+    },
+    {
+      "seed": 121,
+      "source": "fn Main(){let x=1;var s=[];var t=[];var u=[];let a0=[s[x],t[1]];let a1=[s[x],(if false then [s] else t),u[0]];let a2=[u[0],(if true then t[x] else u[1])];s=[true];}",
+      "source_sha256": "4d78b97476de538e6cf096ee87520e6bf5c1d599d6a2a5d55af4370b810fb5ed",
+      "previous": "same",
+      "candidate": "improvement",
+      "detail": {
+        "distance_main": 3,
+        "distance_candidate": 0
+      }
+    },
+    {
+      "seed": 139,
+      "source": "fn Main(){let x=1;var alpha=[];var beta=[];var gamma=[];let a0=[gamma[1],[gamma]];let a1=[alpha[0],beta,[gamma]];let a2=[alpha[x],(if false then [alpha] else beta)];alpha=[1];gamma=[true];}",
+      "source_sha256": "0ee73c76174c40c0ae71e8eda18af4b6a825462bd70c8e6ec5cdf0f0acd54eef",
+      "previous": "same",
+      "candidate": "conserve_main",
+      "detail": null
+    },
+    {
+      "seed": 143,
+      "source": "fn Main(){let x=1;var s=[];var t=[];var u=[];let a0=[u,t[x]];let a1=[u[0],t[1],u[0]];let a2=[u[0],(if false then [s] else t)];u=[1];}",
+      "source_sha256": "5c9f40c4b5d02241b1c2ebbb5fb15766f7b79bc2752845e238fa2ef3cda4ace6",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 3,
+        "distance_candidate": 2,
+        "new_false_positives": 1
+      }
+    },
+    {
+      "seed": 153,
+      "source": "fn Main(){let x=1;var alpha=[];var beta=[];var gamma=[];let a0=[gamma,beta[1]];let a1=[beta[x],(if true then (if false then alpha[x] else gamma) else beta[1]),[gamma]];gamma=[1];}",
+      "source_sha256": "831c432eaf398b7db5b5301c96ddbe2dfce087c45882c2aaa3a79d3d9568c5ae",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 0,
+        "distance_candidate": 2,
+        "new_false_positives": 1
+      }
+    },
+    {
+      "seed": 157,
+      "source": "fn Main(){let x=1;var alpha=[];var beta=[];var gamma=[];let a0=[[alpha[x]],beta];let a1=[gamma[1],(if false then beta[1] else (if true then gamma else alpha[0])),gamma];let a2=[alpha[0],[alpha[x]]];gamma=[1];}",
+      "source_sha256": "ea9ddc2c49bf3463adaa2770db97c0b126a1954ca9418e83417c26ee5a73484e",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 4,
+        "distance_candidate": 4,
+        "new_false_positives": 2
+      }
+    },
+    {
+      "seed": 158,
+      "source": "fn Main(){let x=1;var s=[];var t=[];var u=[];let a0=[t[1],(if false then [s] else t)];let a1=[s[x],(if true then t[x] else u[1]),1];let a2=[t[x],(if false then s[0] else u)];s=[1];u=[true];}",
+      "source_sha256": "696dffd365b8e882d808a4b26e6db0f880b96c963cc75be54ca85bf2812c163e",
+      "previous": "same",
+      "candidate": "conserve_main",
+      "detail": null
+    },
+    {
+      "seed": 160,
+      "source": "fn Main(){let x=1;var s=[];var t=[];var u=[];let a0=[u[1],(if false then t[1] else (if 1 then u else s[0]))];let a1=[s[x],(if false then s[0] else u),t];u=[1];}",
+      "source_sha256": "0d43ca897eed60e1e742adbd2c87a3b550dbc348f9f8e574cf2d14463365dc40",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 3,
+        "distance_candidate": 1,
+        "new_false_positives": 1
+      }
+    },
+    {
+      "seed": 165,
+      "source": "fn Main(){let x=1;var alpha=[];var beta=[];var gamma=[];let a0=[beta[x],gamma[1]];let a1=[gamma[0],(if false then alpha[0] else gamma),gamma];gamma=[true];}",
+      "source_sha256": "53da9cb6dceb8372187b88245b043db5220887917fab13085745a220819d2180",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 2,
+        "distance_candidate": 4,
+        "new_false_positives": 2
+      }
+    },
+    {
+      "seed": 177,
+      "source": "fn Main(){let x=1;var v1=[];var v2=[];var v3=[];let a0=[v2[x],true];let a1=[v3[1],(if false then v2[1] else (if true then v3 else v1[0])),v1[x]];let a2=[v2[x],(if false then v2[1] else (if true then v3 else v1[0]))];v1=[1];v3=[true];}",
+      "source_sha256": "de8c1c91874b42b058c43d10a85a03eb60c65fd70e2c1abfc36452dfba1e9e38",
+      "previous": "same",
+      "candidate": "improvement",
+      "detail": {
+        "distance_main": 4,
+        "distance_candidate": 2
+      }
+    },
+    {
+      "seed": 185,
+      "source": "fn Main(){let x=1;var s=[];var t=[];var u=[];let a0=[s[x],[s[x]]];let a1=[u[1],(if false then [s] else t),(if false then s[0] else u)];let a2=[u[1],(if false then t[1] else (if true then u else s[0]))];s=[true];}",
+      "source_sha256": "f7596459c8721b745bb71f8fb792debc9708e4f5aebba21a60bf67ebdcf3c98e",
+      "previous": "same",
+      "candidate": "conserve_main",
+      "detail": null
+    },
+    {
+      "seed": 187,
+      "source": "fn Main(){let x=1;var alpha=[];var beta=[];var gamma=[];let a0=[(if true then beta[x] else gamma[1]),gamma[0]];let a1=[alpha[0],(if true then beta[x] else gamma[1]),alpha[x]];let a2=[gamma[0],(if true then (if false then alpha[x] else gamma) else beta[1])];gamma=[true];}",
+      "source_sha256": "8dbbdb6aa3e3123c8876b8ff3fa2ae545cf277179b987c010c6c87707c1b823a",
+      "previous": "same",
+      "candidate": "improvement",
+      "detail": {
+        "distance_main": 2,
+        "distance_candidate": 0
+      }
+    },
+    {
+      "seed": 200,
+      "source": "fn Main(){let x=1;var s=[];var t=[];var u=[];let a0=[s[0],t[1]];let a1=[s[x],(if 1 then (if false then s[x] else u) else t[1]),s[x]];let a2=[u[1],(if false then t[1] else (if true then u else s[0]))];u=[true];}",
+      "source_sha256": "e28a9da6d4c14ebb7696811ebfa60e5cbbf068aed2d5d7bf77a38376e086105c",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 4,
+        "distance_candidate": 2,
+        "new_false_positives": 1
+      }
+    },
+    {
+      "seed": 204,
+      "source": "fn Main(){let x=1;var v1=[];var v2=[];var v3=[];let a0=[(if 1 then v2[x] else v3[1]),v2[1]];let a1=[v2[1],(if false then v2[1] else (if true then v3 else v1[0])),(if false then v1[0] else v3)];let a2=[v2[x],v1[0]];v2=[1];}",
+      "source_sha256": "631d1d5b19ead0da5acaedbb195499665f12bcbf49df6fd7789790736b0a44b5",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 4,
+        "distance_candidate": 3,
+        "new_false_positives": 2
+      }
+    },
+    {
+      "seed": 212,
+      "source": "fn Main(){let x=1;var s=[];var t=[];var u=[];let a0=[(if 1 then t[x] else u[1]),t[1]];let a1=[t[1],s[x],(if false then [s] else t)];let a2=[u[0],(if false then [s] else t)];u=[1];}",
+      "source_sha256": "afbd889f41e450bf0c88d3fa30b56dd9bcd368efe029361be61e0ea8c9ba0b2f",
+      "previous": "same",
+      "candidate": "improvement",
+      "detail": {
+        "distance_main": 6,
+        "distance_candidate": 3
+      }
+    },
+    {
+      "seed": 221,
+      "source": "fn Main(){let x=1;var s=[];var t=[];var u=[];let a0=[u[1],(if true then t[x] else u[1])];let a1=[u[1],(if false then s[0] else u),(if false then [s] else t)];let a2=[s[0],(if false then [s] else t)];u=[1];}",
+      "source_sha256": "035c49a4c007969b3e02d6a4ee34b1773e5fb011975061e5d45d48ebb66ca800",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 8,
+        "distance_candidate": 4,
+        "new_false_positives": 2
+      }
+    },
+    {
+      "seed": 233,
+      "source": "fn Main(){let x=1;var s=[];var t=[];var u=[];let a0=[u[0],(if true then (if false then s[x] else u) else t[1])];let a1=[u[0],t,[s[x]]];u=[true];}",
+      "source_sha256": "281be2d799e06e0cb423256900407c2927e7995ca3007e9add19423dcc90db62",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 2,
+        "distance_candidate": 2,
+        "new_false_positives": 1
+      }
+    },
+    {
+      "seed": 239,
+      "source": "fn Main(){let x=1;var alpha=[];var beta=[];var gamma=[];let a0=[alpha,1];let a1=[gamma[1],(if false then beta[1] else (if true then gamma else alpha[0])),gamma[1]];let a2=[gamma[1],(if false then alpha[0] else gamma)];gamma=[true];}",
+      "source_sha256": "6f218bd06c491d188974988c43910e3bfc4607af4829d33fe614017347b49a88",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 4,
+        "distance_candidate": 4,
+        "new_false_positives": 2
+      }
+    },
+    {
+      "seed": 241,
+      "source": "fn Main(){let x=1;var left=[];var right=[];var tail=[];let a0=[right[x],(if true then right[x] else tail[1])];let a1=[right[1],1,(if false then [left] else right)];let a2=[left[x],(if true then (if false then left[x] else tail) else right[1])];left=[1];tail=[true];}",
+      "source_sha256": "220f32d8036ecb986e8e709b04c4118b965010a689dd2c45578d625fbe5fe3e3",
+      "previous": "same",
+      "candidate": "conserve_main",
+      "detail": null
+    },
+    {
+      "seed": 250,
+      "source": "fn Main(){let x=1;var s=[];var t=[];var u=[];let a0=[[s[x]],t];let a1=[s[x],u[1],(if false then [s] else t)];u=[true];}",
+      "source_sha256": "df04551ef56bbca4fd747cd222878e009aa0dc643443581a44619d8806b05ffa",
+      "previous": "same",
+      "candidate": "improvement",
+      "detail": {
+        "distance_main": 3,
+        "distance_candidate": 0
+      }
+    },
+    {
+      "seed": 263,
+      "source": "fn Main(){let x=1;var s=[];var t=[];var u=[];let a0=[(if false then [s] else t),(if false then s[0] else u)];let a1=[u[0],(if false then [s] else t),(if false then s[0] else u)];let a2=[t[x],(if true then t[x] else u[1])];s=[1];u=[true];}",
+      "source_sha256": "a6a1ed7664029b1c25af9f88f1273d25f8947c2eb79b54cc7d272a61a4189937",
+      "previous": "same",
+      "candidate": "conserve_main",
+      "detail": null
+    },
+    {
+      "seed": 278,
+      "source": "fn Main(){let x=1;var alpha=[];var beta=[];var gamma=[];let a0=[gamma[0],beta[1]];let a1=[beta[1],(if false then alpha[0] else gamma),(if true then beta[x] else gamma[1])];let a2=[gamma[1],alpha[x]];gamma=[true];}",
+      "source_sha256": "3e30fe3eb619c4f8107373fb71e1df302a6be7e3a7fd7a733820ce7619a93de0",
+      "previous": "same",
+      "candidate": "improvement",
+      "detail": {
+        "distance_main": 3,
+        "distance_candidate": 0
+      }
+    },
+    {
+      "seed": 280,
+      "source": "fn Main(){let x=1;var v1=[];var v2=[];var v3=[];let a0=[(if false then [v1] else v2),[v3]];let a1=[v3[0],(if 1 then v2[x] else v3[1]),v1[x]];v1=[1];v3=[true];}",
+      "source_sha256": "93dbbebb2cdcd9c6a72584476c7198ee334db5fca93afe71a0d4a15102c8af12",
+      "previous": "same",
+      "candidate": "conserve_main",
+      "detail": null
+    },
+    {
+      "seed": 282,
+      "source": "fn Main(){let x=1;var s=[];var t=[];var u=[];let a0=[[s[x]],(if false then t[1] else (if true then u else s[0]))];let a1=[s[0],(if true then (if false then s[x] else u) else t[1]),t[1]];let a2=[t[x],[u]];s=[1];u=[true];}",
+      "source_sha256": "29de0fd3a78754b4711a8f64d2016f84dbce31bf756076e1a7e6605faeaa2efe",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 6,
+        "distance_candidate": 4,
+        "new_false_positives": 1
+      }
+    },
+    {
+      "seed": 283,
+      "source": "fn Main(){let x=1;var v1=[];var v2=[];var v3=[];let a0=[1,v2[1]];let a1=[v2[1],(if false then [v1] else v2),v3[0]];let a2=[v1[x],(if false then [v1] else v2)];v1=[1];v3=[true];}",
+      "source_sha256": "4561a9a1a0204139fc9e1276693c97211c45aab88e2b2d4dd47d02ff9368bfde",
+      "previous": "same",
+      "candidate": "conserve_main",
+      "detail": null
+    },
+    {
+      "seed": 290,
+      "source": "fn Main(){let x=1;var left=[];var right=[];var tail=[];let a0=[[tail],tail[0]];let a1=[right[x],tail[0],(if false then left[0] else tail)];let a2=[tail[0],left];tail=[true];}",
+      "source_sha256": "3ce8a46551c333f45cd442d97c56aaf03b9d114aa8e06a120f1710e4dad2e8bb",
+      "previous": "same",
+      "candidate": "improvement",
+      "detail": {
+        "distance_main": 2,
+        "distance_candidate": 0
+      }
+    },
+    {
+      "seed": 293,
+      "source": "fn Main(){let x=1;var alpha=[];var beta=[];var gamma=[];let a0=[true,gamma];let a1=[beta[1],(if false then [alpha] else beta),gamma];let a2=[alpha[0],(if false then alpha[0] else gamma)];gamma=[true];}",
+      "source_sha256": "072dc042904216caaadc4be0b4ce4c2cce887be0743ccaa65ca5c85df0456da4",
+      "previous": "same",
+      "candidate": "improvement",
+      "detail": {
+        "distance_main": 2,
+        "distance_candidate": 0
+      }
+    },
+    {
+      "seed": 306,
+      "source": "fn Main(){let x=1;var left=[];var right=[];var tail=[];let a0=[tail[0],(if false then left[0] else tail)];let a1=[right[1],(if false then left[0] else tail),right];let a2=[tail[1],[tail]];tail=[1];}",
+      "source_sha256": "3fe4f6127faf543f18e09076e68c9ed5c1932e925f795852a6b6d2a80662ac19",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 6,
+        "distance_candidate": 4,
+        "new_false_positives": 2
+      }
+    },
+    {
+      "seed": 312,
+      "source": "fn Main(){let x=1;var alpha=[];var beta=[];var gamma=[];let a0=[(if 1 then (if false then alpha[x] else gamma) else beta[1]),beta[x]];let a1=[beta[1],(if true then (if false then alpha[x] else gamma) else beta[1]),(if true then beta[x] else gamma[1])];let a2=[gamma[0],beta];gamma=[true];}",
+      "source_sha256": "9e83aa68f83cff270584152d8cd9176892c063e024c646ec503ce7de7c4e228d",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 0,
+        "distance_candidate": 2,
+        "new_false_positives": 1
+      }
+    },
+    {
+      "seed": 314,
+      "source": "fn Main(){let x=1;var alpha=[];var beta=[];var gamma=[];let a0=[alpha[0],(if true then beta[x] else gamma[1])];let a1=[alpha[x],alpha[x],[gamma]];let a2=[alpha[x],(if false then [alpha] else beta)];beta=[1];}",
+      "source_sha256": "320503f91da8bffd819fa7ce27ee056b2d301ea4aa283679001efb6edbad9287",
+      "previous": "same",
+      "candidate": "improvement",
+      "detail": {
+        "distance_main": 3,
+        "distance_candidate": 0
+      }
+    },
+    {
+      "seed": 319,
+      "source": "fn Main(){let x=1;var left=[];var right=[];var tail=[];let a0=[true,right[1]];let a1=[right[x],(if false then [left] else right),(if false then [left] else right)];let a2=[tail[1],(if false then [left] else right)];left=[1];tail=[true];}",
+      "source_sha256": "bea27ff52072ba9a678c9aabff50534a4d23991eed60d4beb0c76d7a41d47dfb",
+      "previous": "same",
+      "candidate": "conserve_main",
+      "detail": null
+    },
+    {
+      "seed": 341,
+      "source": "fn Main(){let x=1;var v1=[];var v2=[];var v3=[];let a0=[v1,(if true then (if false then v1[x] else v3) else v2[1])];let a1=[v3[0],(if true then v2[x] else v3[1]),v1];let a2=[v3[1],(if true then v2[x] else v3[1])];v3=[1];}",
+      "source_sha256": "bec7191005ee9cdee81f6ba7a841cfb678dd5a76f12a559824287dc0343cea3f",
+      "previous": "same",
+      "candidate": "improvement",
+      "detail": {
+        "distance_main": 4,
+        "distance_candidate": 0
+      }
+    },
+    {
+      "seed": 345,
+      "source": "fn Main(){let x=1;var v1=[];var v2=[];var v3=[];let a0=[(if true then (if false then v1[x] else v3) else v2[1]),v2[1]];let a1=[v1[0],(if false then v1[0] else v3),true];v1=[1];v3=[true];}",
+      "source_sha256": "d4caf9d83d32be3e5e3d27fb4d910ddcc6d6158147b834e3316b2f7f45847a9f",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 0,
+        "distance_candidate": 2,
+        "new_false_positives": 1
+      }
+    },
+    {
+      "seed": 348,
+      "source": "fn Main(){let x=1;var alpha=[];var beta=[];var gamma=[];let a0=[gamma[1],beta[x]];let a1=[beta[1],(if 1 then alpha[0] else gamma),beta[1]];let a2=[beta[1],[gamma]];beta=[1];}",
+      "source_sha256": "e3948d49ab56904f857f3302fe9a815feff29ed9bb828673185a9cb6928af93a",
+      "previous": "same",
+      "candidate": "improvement",
+      "detail": {
+        "distance_main": 1,
+        "distance_candidate": 0
+      }
+    },
+    {
+      "seed": 353,
+      "source": "fn Main(){let x=1;var v1=[];var v2=[];var v3=[];let a0=[(if false then [v1] else v2),v3];let a1=[v1[0],true,(if true then v2[x] else v3[1])];let a2=[v2[x],(if false then [v1] else v2)];v1=[true];}",
+      "source_sha256": "0c97c8e67647b3fee158755f606e160fd3eae221068ab9271a52418077f4104f",
+      "previous": "same",
+      "candidate": "conserve_main",
+      "detail": null
+    },
+    {
+      "seed": 354,
+      "source": "fn Main(){let x=1;var alpha=[];var beta=[];var gamma=[];let a0=[true,(if false then beta[1] else (if true then gamma else alpha[0]))];let a1=[gamma[1],[alpha[x]],beta[x]];let a2=[gamma[1],(if false then alpha[0] else gamma)];gamma=[true];}",
+      "source_sha256": "4cb6e9083af29f5ab9a44a25f02c09a0918391152dc2ffc0bec5094436f430ca",
+      "previous": "same",
+      "candidate": "conserve_main",
+      "detail": null
+    },
+    {
+      "seed": 361,
+      "source": "fn Main(){let x=1;var s=[];var t=[];var u=[];let a0=[t[x],u[1]];let a1=[s[0],t[x],(if true then t[x] else u[1])];let a2=[u[1],(if false then [s] else t)];u=[1];}",
+      "source_sha256": "a90e6f3cce4139d5bf28a00a2e7de9923b1917331928e5056f1d5fa0d03589cf",
+      "previous": "same",
+      "candidate": "improvement",
+      "detail": {
+        "distance_main": 3,
+        "distance_candidate": 0
+      }
+    },
+    {
+      "seed": 373,
+      "source": "fn Main(){let x=1;var alpha=[];var beta=[];var gamma=[];let a0=[beta[1],beta];let a1=[gamma[1],(if false then beta[1] else (if true then gamma else alpha[0])),beta[x]];let a2=[alpha[0],true];gamma=[true];}",
+      "source_sha256": "f261e15903371df06ef6b8f2ddffe220592c262ff79bde8855cad13e15266c9e",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 4,
+        "distance_candidate": 4,
+        "new_false_positives": 2
+      }
+    },
+    {
+      "seed": 374,
+      "source": "fn Main(){let x=1;var v1=[];var v2=[];var v3=[];let a0=[(if false then v2[1] else (if true then v3 else v1[0])),1];let a1=[v3[0],(if false then [v1] else v2),v1];let a2=[v3[1],(if true then v2[x] else v3[1])];v3=[true];}",
+      "source_sha256": "4cb57b746fbdddaae69abd04b8a7c3009d1befa41a7ebd5681294b6a8d9c663a",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 5,
+        "distance_candidate": 2,
+        "new_false_positives": 1
+      }
+    },
+    {
+      "seed": 375,
+      "source": "fn Main(){let x=1;var v1=[];var v2=[];var v3=[];let a0=[v1[x],v2[1]];let a1=[v2[x],(if false then [v1] else v2),v1];let a2=[v1[0],(if true then v2[x] else v3[1])];v1=[1];v3=[true];}",
+      "source_sha256": "6da9fffd535ff075f4e1cd0dc612dcb41363a842a23778b7cc402cf413790a05",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 5,
+        "distance_candidate": 2,
+        "new_false_positives": 1
+      }
+    },
+    {
+      "seed": 380,
+      "source": "fn Main(){let x=1;var alpha=[];var beta=[];var gamma=[];let a0=[beta[x],gamma];let a1=[alpha[0],gamma[1],(if 1 then beta[x] else gamma[1])];gamma=[true];}",
+      "source_sha256": "b6b559fd728711fe0cbb310041237c9ec714fed25c145d58048b57a47b4a95d5",
+      "previous": "same",
+      "candidate": "improvement",
+      "detail": {
+        "distance_main": 2,
+        "distance_candidate": 0
+      }
+    },
+    {
+      "seed": 411,
+      "source": "fn Main(){let x=1;var v1=[];var v2=[];var v3=[];let a0=[[v3],v1[x]];let a1=[v1[x],(if true then v2[x] else v3[1]),(if true then (if false then v1[x] else v3) else v2[1])];v3=[true];}",
+      "source_sha256": "ba3416978ea30e3401539ca1a4ab9ac346a2d297af0e26267136f352dc8e4437",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 0,
+        "distance_candidate": 4,
+        "new_false_positives": 2
+      }
+    },
+    {
+      "seed": 413,
+      "source": "fn Main(){let x=1;var alpha=[];var beta=[];var gamma=[];let a0=[(if true then (if false then alpha[x] else gamma) else beta[1]),gamma[1]];let a1=[gamma[0],(if false then beta[1] else (if true then gamma else alpha[0])),(if false then beta[1] else (if true then gamma else alpha[0]))];let a2=[gamma[0],[alpha[x]]];gamma=[true];}",
+      "source_sha256": "87bbfcd8abfcb0f51448acfe9460c1b32447d6adb76a429b77ff6a5253ed00ed",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 8,
+        "distance_candidate": 4,
+        "new_false_positives": 2
+      }
+    },
+    {
+      "seed": 423,
+      "source": "fn Main(){let x=1;var s=[];var t=[];var u=[];let a0=[t,s[x]];let a1=[t[1],(if false then s[0] else u),[u]];t=[1];}",
+      "source_sha256": "f953b258f845825b9994f099a72d592d6f39be86049e4760ad43df4382e35789",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 4,
+        "distance_candidate": 4,
+        "new_false_positives": 2
+      }
+    },
+    {
+      "seed": 429,
+      "source": "fn Main(){let x=1;var alpha=[];var beta=[];var gamma=[];let a0=[true,true];let a1=[alpha[x],gamma[0],(if true then beta[x] else gamma[1])];let a2=[beta[x],(if false then beta[1] else (if true then gamma else alpha[0]))];alpha=[true];}",
+      "source_sha256": "5a7951191e170a9360536683bcdb7b5bcda53f448d07b624bb3f096bd5248ed1",
+      "previous": "same",
+      "candidate": "improvement",
+      "detail": {
+        "distance_main": 2,
+        "distance_candidate": 0
+      }
+    },
+    {
+      "seed": 443,
+      "source": "fn Main(){let x=1;var alpha=[];var beta=[];var gamma=[];let a0=[alpha,beta[x]];let a1=[gamma[0],(if false then beta[1] else (if true then gamma else alpha[0])),true];alpha=[1];gamma=[true];}",
+      "source_sha256": "44e03c041318a8ec6a3c6073936ae1075d8d4075a1881189d8d1df16c5eab724",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 5,
+        "distance_candidate": 2,
+        "new_false_positives": 1
+      }
+    },
+    {
+      "seed": 452,
+      "source": "fn Main(){let x=1;var s=[];var t=[];var u=[];let a0=[s[x],(if false then [s] else t)];let a1=[u[0],(if false then s[0] else u),(if false then t[1] else (if 1 then u else s[0]))];let a2=[u[1],t[1]];u=[1];}",
+      "source_sha256": "dbadfdc2f6f4eabe90bddcc5d9ab446aad88adf4d5aec73afb04545de44cff57",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 4,
+        "distance_candidate": 3,
+        "new_false_positives": 2
+      }
+    },
+    {
+      "seed": 461,
+      "source": "fn Main(){let x=1;var alpha=[];var beta=[];var gamma=[];let a0=[beta[x],(if false then [alpha] else beta)];let a1=[beta[1],(if false then beta[1] else (if true then gamma else alpha[0])),true];let a2=[alpha[0],(if true then beta[x] else gamma[1])];alpha=[1];gamma=[true];}",
+      "source_sha256": "7c8de5174289d0a2d288752bb5230bb5882dbb007e0ae6e63fca3971420891ea",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 4,
+        "distance_candidate": 2,
+        "new_false_positives": 1
+      }
+    },
+    {
+      "seed": 478,
+      "source": "fn Main(){let x=1;var alpha=[];var beta=[];var gamma=[];let a0=[(if true then beta[x] else gamma[1]),alpha[x]];let a1=[beta[1],(if false then beta[1] else (if true then gamma else alpha[0])),true];let a2=[alpha[x],true];gamma=[true];}",
+      "source_sha256": "c63cdc764d25ca31e62ccae6048e0a3cbb97b151b7a3d7067cd69b522c3be1e3",
+      "previous": "same",
+      "candidate": "improvement",
+      "detail": {
+        "distance_main": 2,
+        "distance_candidate": 0
+      }
+    },
+    {
+      "seed": 485,
+      "source": "fn Main(){let x=1;var alpha=[];var beta=[];var gamma=[];let a0=[(if true then beta[x] else gamma[1]),[alpha[x]]];let a1=[alpha[x],(if false then [alpha] else beta),[alpha[x]]];alpha=[1];gamma=[true];}",
+      "source_sha256": "cf1c2088879296257d22965ef22801dfaa39d8bdd5494f2527ae560afe3cbeb6",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 5,
+        "distance_candidate": 6,
+        "new_false_positives": 2
+      }
+    },
+    {
+      "seed": 492,
+      "source": "fn Main(){let x=1;var v1=[];var v2=[];var v3=[];let a0=[(if 1 then v2[x] else v3[1]),v1];let a1=[v3[0],v1[x],v1];let a2=[v2[x],(if true then (if false then v1[x] else v3) else v2[1])];v3=[1];}",
+      "source_sha256": "7d77b243f8ea683d037821d30b3070528f00b9ae381c6287d7bc58e8d1be5419",
+      "previous": "same",
+      "candidate": "improvement",
+      "detail": {
+        "distance_main": 2,
+        "distance_candidate": 0
+      }
+    },
+    {
+      "seed": 497,
+      "source": "fn Main(){let x=1;var left=[];var right=[];var tail=[];let a0=[tail[0],(if false then right[1] else (if true then tail else left[0]))];let a1=[tail[1],(if true then (if false then left[x] else tail) else right[1]),1];let a2=[tail[1],left[x]];tail=[1];}",
+      "source_sha256": "c3986c58d54ff2492af26fd6435543319d06ca22e6da6db358bf7baff8c5c1fb",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 5,
+        "distance_candidate": 4,
+        "new_false_positives": 2
+      }
+    },
+    {
+      "seed": 514,
+      "source": "fn Main(){let x=1;var alpha=[];var beta=[];var gamma=[];let a0=[[gamma],beta[1]];let a1=[gamma[1],(if false then [alpha] else beta),gamma[0]];let a2=[beta[1],(if false then beta[1] else (if true then gamma else alpha[0]))];gamma=[true];}",
+      "source_sha256": "58ab3a4fd727634d50788501c375304a9a47b38b86a8da82335a6c1f881fe3fe",
+      "previous": "same",
+      "candidate": "conserve_main",
+      "detail": null
+    },
+    {
+      "seed": 519,
+      "source": "fn Main(){let x=1;var s=[];var t=[];var u=[];let a0=[(if false then s[0] else u),u[0]];let a1=[u[1],(if false then [s] else t),t];u=[true];}",
+      "source_sha256": "22c852d32083316c5f00173c8a1fd56757f11d6a1c7b2e229a51e9193bc27277",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 4,
+        "distance_candidate": 4,
+        "new_false_positives": 2
+      }
+    },
+    {
+      "seed": 520,
+      "source": "fn Main(){let x=1;var v1=[];var v2=[];var v3=[];let a0=[1,(if false then v1[0] else v3)];let a1=[v3[1],v2[1],(if false then v2[1] else (if 1 then v3 else v1[0]))];let a2=[v3[1],(if false then v2[1] else (if true then v3 else v1[0]))];v3=[true];}",
+      "source_sha256": "91deb5eb6b5ebe2fb22e34f32f94c4c8128e62b5be22f116f6eef024d70eeeaa",
+      "previous": "same",
+      "candidate": "improvement",
+      "detail": {
+        "distance_main": 7,
+        "distance_candidate": 4
+      }
+    },
+    {
+      "seed": 529,
+      "source": "fn Main(){let x=1;var v1=[];var v2=[];var v3=[];let a0=[v1[0],[v1[x]]];let a1=[v2[x],[v3],(if false then v1[0] else v3)];let a2=[v1[x],(if false then v1[0] else v3)];v1=[1];v3=[true];}",
+      "source_sha256": "b9b8df1f2561e2973149ca6b1e64a03460a88f1e517412d8ff958ca8fd10d349",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 6,
+        "distance_candidate": 8,
+        "new_false_positives": 1
+      }
+    },
+    {
+      "seed": 531,
+      "source": "fn Main(){let x=1;var s=[];var t=[];var u=[];let a0=[u[1],s];let a1=[s[x],t,u];let a2=[s[0],(if true then t[x] else u[1])];t=[1];}",
+      "source_sha256": "8b0945d1c02992daf6defcdb1cd918ab32f44c1d014ee677555fca30db145f32",
+      "previous": "same",
+      "candidate": "conserve_main",
+      "detail": null
+    },
+    {
+      "seed": 539,
+      "source": "fn Main(){let x=1;var alpha=[];var beta=[];var gamma=[];let a0=[alpha[x],gamma[0]];let a1=[alpha[0],(if true then (if false then alpha[x] else gamma) else beta[1]),(if false then [alpha] else beta)];let a2=[beta[x],(if false then [alpha] else beta)];gamma=[true];}",
+      "source_sha256": "f67c9cce3a630ce77733f2267f6f52a1c384cd658763d73f6003ce49666de59e",
+      "previous": "same",
+      "candidate": "improvement",
+      "detail": {
+        "distance_main": 8,
+        "distance_candidate": 0
+      }
+    },
+    {
+      "seed": 541,
+      "source": "fn Main(){let x=1;var s=[];var t=[];var u=[];let a0=[true,u];let a1=[u[0],(if true then (if false then s[x] else u) else t[1]),(if false then [s] else t)];u=[true];}",
+      "source_sha256": "64b13fe9ec7c6324133c338e13491b8b0560aa44aa25aee027a2e18c5ebb347f",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 5,
+        "distance_candidate": 2,
+        "new_false_positives": 1
+      }
+    },
+    {
+      "seed": 548,
+      "source": "fn Main(){let x=1;var alpha=[];var beta=[];var gamma=[];let a0=[beta,gamma[1]];let a1=[beta[1],gamma[1],(if 1 then [alpha] else beta)];let a2=[alpha[0],(if false then alpha[0] else gamma)];alpha=[1];gamma=[true];}",
+      "source_sha256": "947b34bc62f248d351542b36e01bed5ac29130c2db05de7ce085aa3abf458feb",
+      "previous": "same",
+      "candidate": "improvement",
+      "detail": {
+        "distance_main": 5,
+        "distance_candidate": 3
+      }
+    },
+    {
+      "seed": 553,
+      "source": "fn Main(){let x=1;var v1=[];var v2=[];var v3=[];let a0=[v1[x],v2[x]];let a1=[v3[0],v2[x],v3[0]];let a2=[v2[1],(if false then v1[0] else v3)];v2=[1];}",
+      "source_sha256": "b1020455cad4cc90a7e6fa69e5bcbe48a441b28d2271f4229dc5dd2cee482836",
+      "previous": "same",
+      "candidate": "improvement",
+      "detail": {
+        "distance_main": 2,
+        "distance_candidate": 0
+      }
+    },
+    {
+      "seed": 560,
+      "source": "fn Main(){let x=1;var s=[];var t=[];var u=[];let a0=[s[0],u[1]];let a1=[s[0],(if 1 then (if false then s[x] else u) else t[1]),(if true then t[x] else u[1])];let a2=[s[0],u[1]];u=[true];}",
+      "source_sha256": "e634a9ba7ba6713f0aac3a3bc71ae6942fa50ed2ae8228dc1f1ce7622bda9501",
+      "previous": "same",
+      "candidate": "improvement",
+      "detail": {
+        "distance_main": 2,
+        "distance_candidate": 0
+      }
+    },
+    {
+      "seed": 561,
+      "source": "fn Main(){let x=1;var alpha=[];var beta=[];var gamma=[];let a0=[(if true then beta[x] else gamma[1]),(if false then alpha[0] else gamma)];let a1=[alpha[x],(if true then beta[x] else gamma[1]),beta[x]];let a2=[beta[1],(if false then alpha[0] else gamma)];gamma=[1];}",
+      "source_sha256": "1b321461d0853b3ce77e74dce08491d8213d88c9d17fbe897880e87234792a75",
+      "previous": "same",
+      "candidate": "conserve_main",
+      "detail": null
+    },
+    {
+      "seed": 563,
+      "source": "fn Main(){let x=1;var s=[];var t=[];var u=[];let a0=[s[0],(if true then t[x] else u[1])];let a1=[s[x],s[0],t[1]];let a2=[u[1],(if false then s[0] else u)];s=[1];u=[true];}",
+      "source_sha256": "b5e1254557e20636d283b5bd235084e70f3affb5e79bbd6ca8cba8c5bb74da45",
+      "previous": "same",
+      "candidate": "improvement",
+      "detail": {
+        "distance_main": 4,
+        "distance_candidate": 0
+      }
+    },
+    {
+      "seed": 573,
+      "source": "fn Main(){let x=1;var alpha=[];var beta=[];var gamma=[];let a0=[beta[x],alpha];let a1=[gamma[1],(if true then (if false then alpha[x] else gamma) else beta[1]),beta];let a2=[alpha[x],beta];gamma=[true];}",
+      "source_sha256": "43bdaf3e7090816a68e8aba179ac75f69f0c7250ed9feb0be3a416b281fb9200",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 3,
+        "distance_candidate": 2,
+        "new_false_positives": 1
+      }
+    },
+    {
+      "seed": 578,
+      "source": "fn Main(){let x=1;var v1=[];var v2=[];var v3=[];let a0=[v1[0],(if false then [v1] else v2)];let a1=[v3[1],[v1[x]],(if false then v1[0] else v3)];v1=[true];}",
+      "source_sha256": "3fc3619eabdf604c6d0f2b2bd88fe898954269030275b12655abdb8e41f134a7",
+      "previous": "same",
+      "candidate": "conserve_main",
+      "detail": null
+    },
+    {
+      "seed": 579,
+      "source": "fn Main(){let x=1;var v1=[];var v2=[];var v3=[];let a0=[(if true then (if false then v1[x] else v3) else v2[1]),v1];let a1=[v3[1],v1[x],v2];let a2=[v1[0],(if true then v2[x] else v3[1])];v1=[1];v3=[true];}",
+      "source_sha256": "7171867c91219511e8f856a10bca38c0b14bc11b32afaf4e4e3a26e8e17fabcc",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 0,
+        "distance_candidate": 2,
+        "new_false_positives": 1
+      }
+    },
+    {
+      "seed": 594,
+      "source": "fn Main(){let x=1;var left=[];var right=[];var tail=[];let a0=[(if false then left[0] else tail),left[0]];let a1=[right[x],tail,(if false then right[1] else (if true then tail else left[0]))];let a2=[tail[1],(if true then right[x] else tail[1])];tail=[1];}",
+      "source_sha256": "b8f4fa1dd41fa3921ce60e5594ff3b48c5e26fc60bb2b023f460e3bde5c6ee0b",
+      "previous": "same",
+      "candidate": "improvement",
+      "detail": {
+        "distance_main": 2,
+        "distance_candidate": 0
+      }
+    },
+    {
+      "seed": 598,
+      "source": "fn Main(){let x=1;var alpha=[];var beta=[];var gamma=[];let a0=[(if true then beta[x] else gamma[1]),alpha[x]];let a1=[gamma[1],beta,(if false then beta[1] else (if true then gamma else alpha[0]))];let a2=[beta[1],(if false then alpha[0] else gamma)];beta=[1];}",
+      "source_sha256": "86d7ffff0e4c24b29a01e737698f8284e9385cbe9bbff94d1632516fd4567446",
+      "previous": "same",
+      "candidate": "improvement",
+      "detail": {
+        "distance_main": 4,
+        "distance_candidate": 2
+      }
+    },
+    {
+      "seed": 600,
+      "source": "fn Main(){let x=1;var left=[];var right=[];var tail=[];let a0=[(if false then right[1] else (if 1 then tail else left[0])),(if false then right[1] else (if true then tail else left[0]))];let a1=[left[0],(if true then (if false then left[x] else tail) else right[1]),(if true then right[x] else tail[1])];let a2=[left[0],true];tail=[true];}",
+      "source_sha256": "eae9009739d882087789533114a8093b7fbf068aefb160034c8038910b16a307",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 0,
+        "distance_candidate": 2,
+        "new_false_positives": 1
+      }
+    },
+    {
+      "seed": 613,
+      "source": "fn Main(){let x=1;var v1=[];var v2=[];var v3=[];let a0=[v3[0],v2];let a1=[v2[1],v1[0],(if false then v1[0] else v3)];let a2=[v1[x],v1[x]];v1=[1];v3=[true];}",
+      "source_sha256": "57c4f5cb1896cd1b588c4a2111a312a9629eb0ea01f9bdf8b4b3b58420e75243",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 4,
+        "distance_candidate": 2,
+        "new_false_positives": 1
+      }
+    },
+    {
+      "seed": 629,
+      "source": "fn Main(){let x=1;var v1=[];var v2=[];var v3=[];let a0=[v3[0],v3[1]];let a1=[v1[x],v3[1],(if true then (if false then v1[x] else v3) else v2[1])];v3=[true];}",
+      "source_sha256": "51ca7485db2c1072d0af3280deb480768ea8853a9cd978e9121001c4893a3ca7",
+      "previous": "same",
+      "candidate": "improvement",
+      "detail": {
+        "distance_main": 2,
+        "distance_candidate": 0
+      }
+    },
+    {
+      "seed": 670,
+      "source": "fn Main(){let x=1;var left=[];var right=[];var tail=[];let a0=[right[x],(if false then left[0] else tail)];let a1=[right[x],(if true then right[x] else tail[1]),left[x]];let a2=[right[x],right];tail=[true];}",
+      "source_sha256": "4990e8d5ecd24432fa89c4ea6a27ffbaa5331550a0dfcc174f15dab4e1fbe90c",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 0,
+        "distance_candidate": 2,
+        "new_false_positives": 1
+      }
+    },
+    {
+      "seed": 684,
+      "source": "fn Main(){let x=1;var left=[];var right=[];var tail=[];let a0=[[tail],right[1]];let a1=[right[1],(if false then right[1] else (if 1 then tail else left[0])),tail[1]];let a2=[right[1],left[x]];tail=[true];}",
+      "source_sha256": "36004e418ce19f6f758b5c14c6e64ce0457304952079e2f9478851c64b1e40a9",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 0,
+        "distance_candidate": 4,
+        "new_false_positives": 2
+      }
+    },
+    {
+      "seed": 691,
+      "source": "fn Main(){let x=1;var s=[];var t=[];var u=[];let a0=[true,u[0]];let a1=[s[x],(if false then t[1] else (if true then u else s[0])),true];let a2=[u[0],u];s=[1];u=[true];}",
+      "source_sha256": "53de4eec0098da3c1a8d29ca43b6c9fe192c1b9678570e5c28adfcc911fa39d5",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 0,
+        "distance_candidate": 2,
+        "new_false_positives": 1
+      }
+    },
+    {
+      "seed": 702,
+      "source": "fn Main(){let x=1;var v1=[];var v2=[];var v3=[];let a0=[(if true then (if false then v1[x] else v3) else v2[1]),v3[0]];let a1=[v3[0],(if false then v1[0] else v3),[v3]];let a2=[v3[1],v1[x]];v3=[1];}",
+      "source_sha256": "baf7343ef8df94a1757cd34466036fccfd52c317e1162388f509bbdd2497a30b",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 3,
+        "distance_candidate": 4,
+        "new_false_positives": 2
+      }
+    },
+    {
+      "seed": 709,
+      "source": "fn Main(){let x=1;var alpha=[];var beta=[];var gamma=[];let a0=[(if false then alpha[0] else gamma),alpha];let a1=[beta[x],[alpha[x]],true];let a2=[gamma[0],(if true then (if false then alpha[x] else gamma) else beta[1])];gamma=[1];}",
+      "source_sha256": "81d0fe91daee766c0ab98a621adda45167242f42590b14daf7b50c96138a1280",
+      "previous": "same",
+      "candidate": "improvement",
+      "detail": {
+        "distance_main": 6,
+        "distance_candidate": 2
+      }
+    },
+    {
+      "seed": 711,
+      "source": "fn Main(){let x=1;var v1=[];var v2=[];var v3=[];let a0=[v3[0],[v1[x]]];let a1=[v2[x],v1,[v1[x]]];let a2=[v1[x],(if false then v2[1] else (if true then v3 else v1[0]))];v1=[1];v3=[true];}",
+      "source_sha256": "a65db4a317518d281e1a3801c523aaf3d0ce1d8000780dde4bb646cd87ea1ece",
+      "previous": "same",
+      "candidate": "improvement",
+      "detail": {
+        "distance_main": 5,
+        "distance_candidate": 2
+      }
+    },
+    {
+      "seed": 718,
+      "source": "fn Main(){let x=1;var s=[];var t=[];var u=[];let a0=[u,(if false then t[1] else (if true then u else s[0]))];let a1=[s[0],(if true then (if false then s[x] else u) else t[1]),t];let a2=[u[0],t[x]];u=[1];}",
+      "source_sha256": "87a088b50e483b7e68f4b1477dfe68e20f17a04b6b68b484c0ecca905a49d951",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 0,
+        "distance_candidate": 2,
+        "new_false_positives": 1
+      }
+    },
+    {
+      "seed": 726,
+      "source": "fn Main(){let x=1;var v1=[];var v2=[];var v3=[];let a0=[v2[1],v2[x]];let a1=[v2[x],v1[x],[v3]];let a2=[v1[x],(if false then [v1] else v2)];v3=[true];}",
+      "source_sha256": "33af37ff12f4642466fdf743ab9e45050da8260a48c7f927db917527128bcccc",
+      "previous": "same",
+      "candidate": "conserve_main",
+      "detail": null
+    },
+    {
+      "seed": 741,
+      "source": "fn Main(){let x=1;var s=[];var t=[];var u=[];let a0=[(if false then s[0] else u),s];let a1=[u[0],(if false then [s] else t),(if false then s[0] else u)];u=[1];}",
+      "source_sha256": "23dc3f546705b30c75263f556091138065b67310a403071f7f2766ada160f099",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 6,
+        "distance_candidate": 4,
+        "new_false_positives": 2
+      }
+    },
+    {
+      "seed": 766,
+      "source": "fn Main(){let x=1;var v1=[];var v2=[];var v3=[];let a0=[v3[1],v2];let a1=[v1[0],v1[x],v2];let a2=[v2[1],(if true then v2[x] else v3[1])];v3=[];v2=[true];}",
+      "source_sha256": "f5a9c9a4f17d60bd1f292104582737e86968f29e479a30129388db7613f78a62",
+      "previous": "same",
+      "candidate": "improvement",
+      "detail": {
+        "distance_main": 2,
+        "distance_candidate": 0
+      }
+    },
+    {
+      "seed": 770,
+      "source": "fn Main(){let x=1;var v1=[];var v2=[];var v3=[];let a0=[v2[1],v1[0]];let a1=[v2[1],v3,v2[x]];let a2=[v3[1],(if false then v1[0] else v3)];v3=[1];}",
+      "source_sha256": "9fbd8c35c00a9a261b799f60cb4b302f4b1c837c4a00200f9c969e78e2ab45db",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 3,
+        "distance_candidate": 2,
+        "new_false_positives": 1
+      }
+    },
+    {
+      "seed": 774,
+      "source": "fn Main(){let x=1;var s=[];var t=[];var u=[];let a0=[s,(if false then [s] else t)];let a1=[u[0],(if false then [s] else t),t[1]];let a2=[t[x],(if false then [s] else t)];u=[true];}",
+      "source_sha256": "de7a6582fd845ae4f6556c7dd406d4abe595298dc444c14038fdd347f0ea8d53",
+      "previous": "same",
+      "candidate": "improvement",
+      "detail": {
+        "distance_main": 6,
+        "distance_candidate": 0
+      }
+    },
+    {
+      "seed": 783,
+      "source": "fn Main(){let x=1;var s=[];var t=[];var u=[];let a0=[s[0],t[1]];let a1=[u[0],s[x],(if false then s[0] else u)];u=[];t=[true];}",
+      "source_sha256": "29398f586af45a89a79a5cf0c15b602bf75591e1b1410289b66e5ce13f8768ca",
+      "previous": "same",
+      "candidate": "improvement",
+      "detail": {
+        "distance_main": 2,
+        "distance_candidate": 0
+      }
+    },
+    {
+      "seed": 795,
+      "source": "fn Main(){let x=1;var s=[];var t=[];var u=[];let a0=[(if false then t[1] else (if true then u else s[0])),t[1]];let a1=[s[0],(if false then t[1] else (if true then u else s[0])),s];let a2=[u[1],t[1]];s=[1];u=[true];}",
+      "source_sha256": "770d8f7abee9d5a6b0df3a323469f17d37e1b0332c68d2f14c1ecbcea2abe62d",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 2,
+        "distance_candidate": 4,
+        "new_false_positives": 1
+      }
+    },
+    {
+      "seed": 806,
+      "source": "fn Main(){let x=1;var s=[];var t=[];var u=[];let a0=[(if false then [s] else t),t[1]];let a1=[t[x],(if true then t[x] else u[1]),t];let a2=[t[x],[u]];s=[true];}",
+      "source_sha256": "c61370cca7ba5df1f936afc8679f6d7668fdc32a6d61b63b58df94b39bfe506c",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 0,
+        "distance_candidate": 2,
+        "new_false_positives": 1
+      }
+    },
+    {
+      "seed": 808,
+      "source": "fn Main(){let x=1;var s=[];var t=[];var u=[];let a0=[t[x],u[1]];let a1=[s[x],t[x],s];let a2=[u[1],(if 1 then (if false then s[x] else u) else t[1])];s=[true];}",
+      "source_sha256": "336b217475936d0c5e167a548d7335b5bd8858d1f34d089925f76b470e323152",
+      "previous": "same",
+      "candidate": "improvement",
+      "detail": {
+        "distance_main": 2,
+        "distance_candidate": 0
+      }
+    },
+    {
+      "seed": 811,
+      "source": "fn Main(){let x=1;var v1=[];var v2=[];var v3=[];let a0=[(if false then [v1] else v2),(if true then v2[x] else v3[1])];let a1=[v2[x],1,[v3]];let a2=[v3[0],(if true then v2[x] else v3[1])];v1=[true];}",
+      "source_sha256": "ce25f1821333bc1bfcd76fa7d196655a884fd0be57101c5a8533f712572c6a27",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 0,
+        "distance_candidate": 2,
+        "new_false_positives": 1
+      }
+    },
+    {
+      "seed": 819,
+      "source": "fn Main(){let x=1;var s=[];var t=[];var u=[];let a0=[[s[x]],(if false then [s] else t)];let a1=[u[1],(if true then (if false then s[x] else u) else t[1]),[u]];let a2=[s[x],u[0]];u=[true];}",
+      "source_sha256": "765d43952d711b54be1bd755d74e43b0768f5f4f2783699c93d08e4fa49a8a3b",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 3,
+        "distance_candidate": 4,
+        "new_false_positives": 2
+      }
+    },
+    {
+      "seed": 827,
+      "source": "fn Main(){let x=1;var left=[];var right=[];var tail=[];let a0=[right,(if true then (if false then left[x] else tail) else right[1])];let a1=[left[x],(if false then [left] else right),right[x]];tail=[true];}",
+      "source_sha256": "58526145baeb2c52632ed2946c44beb08355563fd08596d9e97bca34db33519e",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 0,
+        "distance_candidate": 2,
+        "new_false_positives": 1
+      }
+    },
+    {
+      "seed": 835,
+      "source": "fn Main(){let x=1;var s=[];var t=[];var u=[];let a0=[s[x],(if true then (if false then s[x] else u) else t[1])];let a1=[t[x],u[0],1];let a2=[u[1],(if false then s[0] else u)];u=[1];}",
+      "source_sha256": "cbc932c5e2691c3c8d5b9de7f2cc436813da19f4668f907431cfcdd329532fa0",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 3,
+        "distance_candidate": 2,
+        "new_false_positives": 1
+      }
+    },
+    {
+      "seed": 842,
+      "source": "fn Main(){let x=1;var v1=[];var v2=[];var v3=[];let a0=[(if false then v1[0] else v3),(if false then v1[0] else v3)];let a1=[v3[0],(if true then (if false then v1[x] else v3) else v2[1]),(if false then v2[1] else (if true then v3 else v1[0]))];let a2=[v3[0],(if true then v2[x] else v3[1])];v3=[1];}",
+      "source_sha256": "a92354de2920c76cf5ecd592302d4e2d0e5bf5cc7490cb65ecd783f1eb0dcd05",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 7,
+        "distance_candidate": 4,
+        "new_false_positives": 2
+      }
+    },
+    {
+      "seed": 843,
+      "source": "fn Main(){let x=1;var left=[];var right=[];var tail=[];let a0=[right[1],(if true then right[x] else tail[1])];let a1=[tail[1],(if false then left[0] else tail),left[0]];right=[1];}",
+      "source_sha256": "7d5b6b09231c8b53373e17ef4cd9aafc18f9c2243d6403578e348b2069078ce5",
+      "previous": "same",
+      "candidate": "improvement",
+      "detail": {
+        "distance_main": 3,
+        "distance_candidate": 0
+      }
+    },
+    {
+      "seed": 850,
+      "source": "fn Main(){let x=1;var v1=[];var v2=[];var v3=[];let a0=[true,[v1[x]]];let a1=[v3[0],(if false then v2[1] else (if true then v3 else v1[0])),(if false then [v1] else v2)];v3=[1];}",
+      "source_sha256": "1921c935343c582b0af5e90883b6468887ff0fd22e9a84493ce95588e4677942",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 5,
+        "distance_candidate": 2,
+        "new_false_positives": 1
+      }
+    },
+    {
+      "seed": 854,
+      "source": "fn Main(){let x=1;var alpha=[];var beta=[];var gamma=[];let a0=[[gamma],(if false then beta[1] else (if true then gamma else alpha[0]))];let a1=[gamma[1],alpha[0],alpha];let a2=[beta[x],(if false then alpha[0] else gamma)];gamma=[1];}",
+      "source_sha256": "7b6ee3630ae838d7c0d3c4231e45b2593d7cbc11c4a2a1abb04139c3529616f7",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 0,
+        "distance_candidate": 2,
+        "new_false_positives": 1
+      }
+    },
+    {
+      "seed": 872,
+      "source": "fn Main(){let x=1;var alpha=[];var beta=[];var gamma=[];let a0=[(if false then [alpha] else beta),gamma[0]];let a1=[beta[x],alpha,(if 1 then (if false then alpha[x] else gamma) else beta[1])];let a2=[gamma[0],(if true then beta[x] else gamma[1])];alpha=[1];gamma=[true];}",
+      "source_sha256": "3cd37bda367160ea7252669b9d33ea1e96b063e41ec620d4cb7979d7487d70cd",
+      "previous": "same",
+      "candidate": "conserve_main",
+      "detail": null
+    },
+    {
+      "seed": 873,
+      "source": "fn Main(){let x=1;var left=[];var right=[];var tail=[];let a0=[left[0],(if false then left[0] else tail)];let a1=[tail[0],(if false then [left] else right),right];tail=[true];}",
+      "source_sha256": "7af276bd126a9708a41b1e8c2d26f354023c91307effaf991bafca458ff0e889",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 4,
+        "distance_candidate": 4,
+        "new_false_positives": 2
+      }
+    },
+    {
+      "seed": 884,
+      "source": "fn Main(){let x=1;var v1=[];var v2=[];var v3=[];let a0=[[v1[x]],v1[x]];let a1=[v3[0],(if 1 then (if false then v1[x] else v3) else v2[1]),(if true then (if false then v1[x] else v3) else v2[1])];let a2=[v3[1],v2[x]];v3=[1];}",
+      "source_sha256": "6e241e796e5393a1395f03009e7b7ac4b152b24c7f7511577baa45917ba8573b",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 4,
+        "distance_candidate": 2,
+        "new_false_positives": 1
+      }
+    },
+    {
+      "seed": 893,
+      "source": "fn Main(){let x=1;var alpha=[];var beta=[];var gamma=[];let a0=[alpha,gamma];let a1=[beta[x],[alpha[x]],gamma[0]];let a2=[beta[x],(if false then alpha[0] else gamma)];gamma=[true];}",
+      "source_sha256": "f07c3645d59aa5ed3c3150c371b51bb5dc7175e7e361b2cea75442c5863d20df",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 2,
+        "distance_candidate": 4,
+        "new_false_positives": 1
+      }
+    },
+    {
+      "seed": 907,
+      "source": "fn Main(){let x=1;var s=[];var t=[];var u=[];let a0=[(if false then s[0] else u),(if true then (if false then s[x] else u) else t[1])];let a1=[t[x],(if true then (if false then s[x] else u) else t[1]),u[1]];let a2=[u[0],u];u=[true];}",
+      "source_sha256": "4b6b00a32307cb075c83adbf634805ff60b226bae8c9a818e8313734caa148b0",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 0,
+        "distance_candidate": 2,
+        "new_false_positives": 1
+      }
+    },
+    {
+      "seed": 910,
+      "source": "fn Main(){let x=1;var left=[];var right=[];var tail=[];let a0=[left[x],(if true then right[x] else tail[1])];let a1=[left[0],(if false then left[0] else tail),(if false then right[1] else (if true then tail else left[0]))];left=[true];}",
+      "source_sha256": "894f49f3a27e05a1e11d95e43315bf036b665a29bfefa43ac4e4ce5f27e59661",
+      "previous": "same",
+      "candidate": "improvement",
+      "detail": {
+        "distance_main": 4,
+        "distance_candidate": 0
+      }
+    },
+    {
+      "seed": 920,
+      "source": "fn Main(){let x=1;var left=[];var right=[];var tail=[];let a0=[[tail],tail[1]];let a1=[right[1],(if 1 then (if false then left[x] else tail) else right[1]),left[x]];let a2=[tail[1],(if false then left[0] else tail)];tail=[1];}",
+      "source_sha256": "99d4f7f5151473581178e21e3a31e2f5acf99fc37dea182bcc17f00e0d1e4401",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 3,
+        "distance_candidate": 2,
+        "new_false_positives": 1
+      }
+    },
+    {
+      "seed": 932,
+      "source": "fn Main(){let x=1;var left=[];var right=[];var tail=[];let a0=[(if false then right[1] else (if 1 then tail else left[0])),left[x]];let a1=[right[x],left,(if false then right[1] else (if true then tail else left[0]))];let a2=[tail[1],(if true then (if false then left[x] else tail) else right[1])];tail=[1];}",
+      "source_sha256": "a8c8a7803da09272116874d32ac3bdde32b13c369ec42bbdf2fdfbc4e9227af2",
+      "previous": "same",
+      "candidate": "conserve_main",
+      "detail": null
+    },
+    {
+      "seed": 936,
+      "source": "fn Main(){let x=1;var s=[];var t=[];var u=[];let a0=[u[1],s[x]];let a1=[t[1],s[0],(if 1 then (if false then s[x] else u) else t[1])];let a2=[t[1],s[0]];u=[1];}",
+      "source_sha256": "e4e05bd0ec70d8ee1d2b56e037821706064fd8a0a51f11029786168352f6e926",
+      "previous": "same",
+      "candidate": "improvement",
+      "detail": {
+        "distance_main": 2,
+        "distance_candidate": 0
+      }
+    },
+    {
+      "seed": 939,
+      "source": "fn Main(){let x=1;var alpha=[];var beta=[];var gamma=[];let a0=[alpha[0],(if true then beta[x] else gamma[1])];let a1=[gamma[0],(if true then beta[x] else gamma[1]),gamma[0]];let a2=[alpha[x],(if false then beta[1] else (if true then gamma else alpha[0]))];beta=[1];}",
+      "source_sha256": "6280be1ceabffd0d99a15517b88175859f7e35c1a7631f8777e9bf15fa219721",
+      "previous": "same",
+      "candidate": "improvement",
+      "detail": {
+        "distance_main": 2,
+        "distance_candidate": 0
+      }
+    },
+    {
+      "seed": 945,
+      "source": "fn Main(){let x=1;var v1=[];var v2=[];var v3=[];let a0=[(if true then (if false then v1[x] else v3) else v2[1]),1];let a1=[v3[0],(if false then [v1] else v2),(if false then v2[1] else (if true then v3 else v1[0]))];let a2=[v1[x],v1[x]];v3=[true];}",
+      "source_sha256": "e48607aea35e9c4c88a26b3977af91b3b5b5afb178efd8d9077e6e0efd054f79",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 7,
+        "distance_candidate": 2,
+        "new_false_positives": 1
+      }
+    },
+    {
+      "seed": 946,
+      "source": "fn Main(){let x=1;var alpha=[];var beta=[];var gamma=[];let a0=[(if true then beta[x] else gamma[1]),gamma[1]];let a1=[beta[x],(if false then beta[1] else (if true then gamma else alpha[0])),alpha[0]];let a2=[alpha[x],[alpha[x]]];beta=[1];}",
+      "source_sha256": "696fc6a74a5873f521677fe7111eb6681fd891e96c680e6248e5565e1bf44afd",
+      "previous": "same",
+      "candidate": "improvement",
+      "detail": {
+        "distance_main": 2,
+        "distance_candidate": 0
+      }
+    },
+    {
+      "seed": 950,
+      "source": "fn Main(){let x=1;var v1=[];var v2=[];var v3=[];let a0=[v1[x],v2[1]];let a1=[v2[x],(if true then v2[x] else v3[1]),(if false then [v1] else v2)];let a2=[v3[1],(if false then v1[0] else v3)];v2=[1];}",
+      "source_sha256": "72bf265b615554947b57041e7f2d7be9f19aff417579099de8d4d22bae4dcdb0",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 5,
+        "distance_candidate": 3,
+        "new_false_positives": 2
+      }
+    },
+    {
+      "seed": 957,
+      "source": "fn Main(){let x=1;var alpha=[];var beta=[];var gamma=[];let a0=[1,beta[x]];let a1=[alpha[0],(if false then beta[1] else (if true then gamma else alpha[0])),beta[1]];let a2=[beta[1],true];alpha=[1];gamma=[true];}",
+      "source_sha256": "391761b210bf2dc3f598b611628776df4d5e4d26f6fad12987c768489690c122",
+      "previous": "same",
+      "candidate": "improvement",
+      "detail": {
+        "distance_main": 2,
+        "distance_candidate": 0
+      }
+    },
+    {
+      "seed": 976,
+      "source": "fn Main(){let x=1;var v1=[];var v2=[];var v3=[];let a0=[v3[0],v2[x]];let a1=[v1[0],v2[x],(if false then [v1] else v2)];let a2=[v1[0],(if 1 then v2[x] else v3[1])];v3=[1];}",
+      "source_sha256": "3bf2d23fecfbd621daae73ccf8283bbbb8f5123a36756747fbbfab3b7f6c5730",
+      "previous": "same",
+      "candidate": "improvement",
+      "detail": {
+        "distance_main": 3,
+        "distance_candidate": 0
+      }
+    },
+    {
+      "seed": 997,
+      "source": "fn Main(){let x=1;var s=[];var t=[];var u=[];let a0=[[u],t[x]];let a1=[t[1],(if true then (if false then s[x] else u) else t[1]),t];let a2=[s[0],u[1]];u=[1];}",
+      "source_sha256": "3220763667f37a57e6892ea76b7a0e2cb749d1c4177ac3165e23cec7523f0bb3",
+      "previous": "same",
+      "candidate": "complete_defect",
+      "detail": {
+        "distance_main": 0,
+        "distance_candidate": 4,
+        "new_false_positives": 2
+      }
+    }
+  ]
+}

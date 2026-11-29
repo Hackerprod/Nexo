@@ -1,0 +1,21 @@
+{
+  "schema": "i07c-c3-short-d12-v1",
+  "scope": "iteration only; not a complete D12 census or PASS",
+  "programs": 1000,
+  "unique_sources": 1000,
+  "invalid_conditions": 200,
+  "profile": "f0-0003-b-v1",
+  "main_sha256": "585880cdec018073f72a93b32945b64c2daee6d759e789d0d04c8890aa6ea680",
+  "previous_sha256": "a08eeae22d7ba380ed87017e85e1ab0ba84e74078ab300458b23f4ceef9d0396",
+  "candidate_sha256": "8e58a0ff81636ab6a8324bcfd95014351796c1d1d6cd41e3ba41070df3cc61fe",
+  "generator_sha256": "bbafdd097916124b5737b8f0c4d9881d1e124e2156a77c6624131c52a702c912",
+  "runner_sha256": "3a64bdc544d0d6e47ccc012d669621d2fa6e05e16c897a3948a0dbd773cfb948",
+  "transitions": [
+    {
+      "previous": "same",
+      "candidate": "same",
+      "count": 1000
+    }
+  ],
+  "changed": []
+}

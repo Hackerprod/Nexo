@@ -1,0 +1,104 @@
+{
+  "schema": "c3-rc-st-full-v1",
+  "exe_sha256": "d82e3aeeeac87ec85e6979ec34c21938c8e3b94eae030a90990a640cb8d43ad1",
+  "rows": {
+    "RC1_read_context_variable": {
+      "expected": [
+        "rejected",
+        [
+          [
+            "NX-E1303",
+            null,
+            [
+              52,
+              56
+            ],
+            "I64",
+            "Bool",
+            [
+              45,
+              46
+            ],
+            [
+              52,
+              56
+            ]
+          ]
+        ]
+      ],
+      "actual": [
+        "rejected",
+        [
+          [
+            "NX-E1303",
+            null,
+            [
+              52,
+              56
+            ],
+            "I64",
+            "Bool",
+            [
+              45,
+              46
+            ],
+            [
+              52,
+              56
+            ]
+          ]
+        ]
+      ],
+      "equal": true
+    },
+    "ST1_equivalent": {
+      "expected": [
+        "rejected",
+        [
+          [
+            "NX-E1303",
+            null,
+            [
+              68,
+              71
+            ],
+            "Array<Array<I64>>",
+            "Array<I64>",
+            [
+              45,
+              48
+            ],
+            [
+              68,
+              71
+            ]
+          ]
+        ]
+      ],
+      "actual": [
+        "rejected",
+        [
+          [
+            "NX-E1303",
+            null,
+            [
+              68,
+              71
+            ],
+            "Array<Array<I64>>",
+            "Array<I64>",
+            [
+              45,
+              48
+            ],
+            [
+              68,
+              71
+            ]
+          ]
+        ]
+      ],
+      "equal": true
+    }
+  }
+}
