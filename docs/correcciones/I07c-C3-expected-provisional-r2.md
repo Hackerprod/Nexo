@@ -17,9 +17,10 @@ exterior cuando aquella es su primera continuación; la cláusula 4 lo dice
 expresamente.
 
 `failed_nested_if_no_retroactive_index` tiene `q[x][0]` como primera
-continuación. Antes de `q=[…]`, la base `q` aún no acredita el constructor
-Array para el acceso anidado. El ADR permite mantener el predicado
-`domain:array` en `q` y no determina, con los hechos dados, una única
+continuación. `q=[]` acredita la raíz Array de `q`, pero no la raíz Array
+del **elemento** `q[x]` (bytes `[57,61)`) que sirve de base al segundo
+selector. El ADR permite mantener el predicado `domain:array` en ese
+operando y no determina, con los hechos dados, una única
 relación de tipo para el `if` exterior. B r28 tampoco derivó la salida
 congelada. Por D9, las cuatro invocaciones (debug/release × check/run)
 conservarán la salida `main`; no son filas propias de C3 hasta que un
