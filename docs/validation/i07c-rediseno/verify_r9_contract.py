@@ -48,7 +48,8 @@ assert set(gates["v15f_c3_operand_if_discriminators"]) == (
 assert all(gates["owner_directed"][name] == "C6"
            for name in ("RC1_read_context_variable", "ST1_equivalent"))
 assert gates["owner_frozen13"]["RC1_read_context_variable"] == "C6"
-assert gates["owner_directed"]["M2_partial_witness_chain"] == "C3"
+assert gates["owner_directed"]["M2_partial_witness_chain"] == "C4"
+assert gates["owner_frozen13"]["M2_partial_witness_chain"] == "C4"
 assert all(gates["owner_directed"][name] == "C3" for name in
            ("W1_atomic_compound", "W1a_without_later_assignment"))
 assert gates["frozen_v11_commit"] == "fcf62d5e43c6a29981abe478dd039db51b3cb524"
@@ -160,14 +161,14 @@ assert [len(gates["commits"][f"C{i}"]["matrix45_normative_ids"]) for i in range(
     0, 0, 0, 5, 13, 45, 45,
 ]
 assert [len(gates["commits"][f"C{i}"]["directed74_normative_ids"]) for i in range(7)] == [
-    0, 3, 8, 22, 30, 72, 74,
+    0, 3, 8, 21, 30, 72, 74,
 ]
 assert [len(gates["commits"][f"C{i}"]["frozen13_normative_ids"]) for i in range(7)] == [
-    0, 0, 2, 8, 10, 12, 13,
+    0, 0, 2, 7, 10, 12, 13,
 ]
 contract = (HERE.parents[1] / "correcciones/I07c-rediseno-restauracion-atomica-R6-final.md").read_text(encoding="utf-8")
 c3_row = next(line for line in contract.splitlines() if line.startswith("| C3 |"))
-assert "**22/74, 5/45, 8/13**" in c3_row
+assert "**21/74, 5/45, 7/13**" in c3_row
 assert all(name not in c3_row for name in ("atomic_78", "F06", "W0/"))
 readme = (HERE / "README.md").read_text(encoding="utf-8")
 assert "F06 pertenece a C4" in readme and "F06 pertenece a C3" not in readme

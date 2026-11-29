@@ -31,7 +31,7 @@
     "ST1_equivalent": "C6",
     "W1_atomic_compound": "C3",
     "W1a_without_later_assignment": "C3",
-    "M2_partial_witness_chain": "C3",
+    "M2_partial_witness_chain": "C4",
     "RC1_read_context_variable": "C6",
     "RC2_read_context_committed": "C2",
     "RC3_read_context_no_retroactive": "C2",
@@ -139,7 +139,7 @@
     "CD2_independent_error_and_duties": "C4",
     "W1_atomic_compound": "C3",
     "W1a_without_later_assignment": "C3",
-    "M2_partial_witness_chain": "C3"
+    "M2_partial_witness_chain": "C4"
   },
   "commits": {
     "C0": {
@@ -232,7 +232,6 @@
       "directed74_normative_ids": [
         "B_M1",
         "B_M2",
-        "M2_partial_witness_chain",
         "RC2_read_context_committed",
         "RC3_read_context_no_retroactive",
         "RS1_condition_contaminated",
@@ -261,7 +260,6 @@
         "W0nounion"
       ],
       "frozen13_normative_ids": [
-        "M2_partial_witness_chain",
         "RC2_read_context_committed",
         "RC3_read_context_no_retroactive",
         "RS1_condition_contaminated",
@@ -1158,7 +1156,6 @@
       "directed74": [
         "B_M1",
         "B_M2",
-        "M2_partial_witness_chain",
         "RC2_read_context_committed",
         "RC3_read_context_no_retroactive",
         "RS1_condition_contaminated",
@@ -1187,7 +1184,6 @@
         "W0nounion"
       ],
       "frozen13": [
-        "M2_partial_witness_chain",
         "RC2_read_context_committed",
         "RC3_read_context_no_retroactive",
         "RS1_condition_contaminated",
