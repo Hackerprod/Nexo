@@ -108,5 +108,9 @@ exigen las causas independientes, prohíben los nuevos falsos positivos
 y preservan el primario de `main` mientras D9 marca T1 `no_fijado`.
 La batería dirigida `cargo test --test suite i07c_deferred_constraints`
 terminó 14 pasadas, 1 ignorada (RS1 transferida a C4), 0 fallos.
-La puerta completa del árbol que añade estas tres regresiones sigue
-pendiente; el registro verde anterior corresponde al commit de retirada.
+La puerta completa del árbol `98450fe` con esas tres regresiones terminó
+con exit 0 en clon limpio: fmt, clippy `-D warnings`, 2.232/2.232 pruebas
+debug, 2.234/2.234 release y sondas Option/Result 5/5 a 65 KiB.
+El registro `c3-c66-regress-validate.log` tiene SHA-256
+`457d2204a14762554728faffc6916f11c5b9779c2a1237fa3ae306818b518506`.
+Esta puerta mecánica no cambia el FAIL de D6/T5 del contrato C3.
