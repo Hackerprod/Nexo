@@ -124,3 +124,14 @@ iteración histórica se ejecutó también directamente sobre PERF-5:
 120 filas, cero miembros, C=46/U=74; el reporte directo comprimido
 `c2-perf-d14-r2-iteration-direct.json.gz` tiene el mismo objeto JSON
 que el derivado (serialización distinta).
+
+La identidad release del fuzz variado terminó con 60.100 filas,
+60.087 pares únicos y cero diferencias byte a byte frente a Luna:
+`c2-perf-d14-r2-identity-varied.json`. B terminó con 18.000 filas,
+17.850 pares únicos y también cero diferencias:
+`c2-perf-d14-r2-identity-b.json`.
+
+El sondeo D12 directo de 5.000 fuentes únicas dio 4.993 iguales y siete
+mejoras, cero fallos duros y cero diferencias debug/release; su objeto JSON
+coincide con v15f salvo los SHA-256 de los dos binarios candidatos. Informe
+`c2-perf-d14-r2-survey.json`. Los fuzz grandes D12 siguen en curso.
