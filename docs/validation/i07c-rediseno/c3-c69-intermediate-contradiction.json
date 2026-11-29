@@ -1,0 +1,477 @@
+{
+  "schema": "i07c-c3-c69-intermediate-contradiction-v1",
+  "base_commit": "3a3ae26",
+  "main_sha256": "585880cdec018073f72a93b32945b64c2daee6d759e789d0d04c8890aa6ea680",
+  "c2_sha256": "883328a6d7b9e87f8af453c71b30642b06f6f425af95e3c0b12432c9354d399f",
+  "oracle_sha256": "afc2459da8f539b5958223f6f972e46c4aeef8b6fd266803b7079fbbeb137967",
+  "scopes": {
+    "g1": {
+      "candidate_sha256": "23b6ef2d33b6c6a03e70a1334ec2688bf589708d61b93b161c6a0f767724c1cd",
+      "d6_match_adr": 2,
+      "d6_isolated_adr": 2,
+      "match_88_equal_main": 88,
+      "match_changed": [],
+      "exterior_7_equal_main": 7
+    },
+    "g2": {
+      "candidate_sha256": "998c5171cc13aa5bd6c6c0e4382d384a146940eeec44f1f19d2c03f1c6a2fbb8",
+      "d6_match_adr": 7,
+      "d6_isolated_adr": 7,
+      "match_88_equal_main": 84,
+      "match_changed": [
+        58,
+        66,
+        75,
+        76
+      ],
+      "exterior_7_equal_main": 7
+    }
+  },
+  "counterexamples": {
+    "29": {
+      "row": "b-projections-2026112401:29",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];let a0=(if p then (if p then r[0] else [q,r]) else (if p then q else q));q=ar;r=q;}",
+      "source_sha256": "5046a5350fe5b15aab35595d79046ff2bb26f9a0eb1a44222802b0541ebbc008",
+      "bytes": 156,
+      "profile": "f0-0002-b-v2",
+      "main": [
+        "rejected",
+        [
+          [
+            "NX-E0103",
+            null,
+            [
+              70,
+              72
+            ],
+            "",
+            "",
+            null,
+            null
+          ],
+          [
+            "NX-E1303",
+            null,
+            [
+              112,
+              117
+            ],
+            "I64",
+            "Array<Array<I64>>",
+            [
+              102,
+              106
+            ],
+            [
+              112,
+              117
+            ]
+          ],
+          [
+            "NX-E1303",
+            null,
+            [
+              135,
+              136
+            ],
+            "I64",
+            "Array<I64>",
+            [
+              92,
+              117
+            ],
+            [
+              135,
+              136
+            ]
+          ]
+        ]
+      ],
+      "c2": [
+        "rejected",
+        [
+          [
+            "NX-E0103",
+            null,
+            [
+              70,
+              72
+            ],
+            "",
+            "",
+            null,
+            null
+          ],
+          [
+            "NX-E1303",
+            null,
+            [
+              112,
+              117
+            ],
+            "I64",
+            "Array<Array<I64>>",
+            [
+              102,
+              106
+            ],
+            [
+              112,
+              117
+            ]
+          ],
+          [
+            "NX-E1303",
+            null,
+            [
+              135,
+              136
+            ],
+            "I64",
+            "Array<I64>",
+            [
+              92,
+              117
+            ],
+            [
+              135,
+              136
+            ]
+          ]
+        ]
+      ],
+      "g1_g2": [
+        "rejected",
+        [
+          [
+            "NX-E0103",
+            null,
+            [
+              70,
+              72
+            ],
+            "",
+            "",
+            null,
+            null
+          ],
+          [
+            "NX-E1303",
+            null,
+            [
+              112,
+              117
+            ],
+            "I64",
+            "Array<Array<I64>>",
+            [
+              102,
+              106
+            ],
+            [
+              112,
+              117
+            ]
+          ],
+          [
+            "NX-E1303",
+            null,
+            [
+              135,
+              136
+            ],
+            "I64",
+            "Array<I64>",
+            [
+              92,
+              117
+            ],
+            [
+              135,
+              136
+            ]
+          ],
+          [
+            "NX-E1303",
+            null,
+            [
+              142,
+              143
+            ],
+            "I64",
+            "Array<I64>",
+            [
+              92,
+              117
+            ],
+            [
+              142,
+              143
+            ]
+          ]
+        ]
+      ],
+      "oracle": [
+        "rejected",
+        [
+          [
+            "NX-E0103",
+            null,
+            [
+              70,
+              72
+            ],
+            "",
+            "",
+            null,
+            null
+          ],
+          [
+            "NX-E1303",
+            null,
+            [
+              112,
+              117
+            ],
+            "I64",
+            "Array<Array<I64>>",
+            [
+              102,
+              106
+            ],
+            [
+              112,
+              117
+            ]
+          ],
+          [
+            "NX-E1303",
+            null,
+            [
+              135,
+              136
+            ],
+            "I64",
+            "Array<I64>",
+            [
+              92,
+              117
+            ],
+            [
+              135,
+              136
+            ]
+          ]
+        ]
+      ],
+      "oracle_completeness": {
+        "error": null,
+        "unmodeled": [],
+        "no_fijado": [],
+        "d_optional": []
+      }
+    },
+    "46": {
+      "row": "b-projections-2026112401:46",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];let a0=[[r]];let a1=(if p then (if p then r else s) else (if p then r[0] else aar));q=[1];s=[[true]];}",
+      "source_sha256": "cf381d5a9726f48780ad8c0d19a2a27963cbbff21827c2729f6b692520d95269",
+      "bytes": 175,
+      "profile": "f0-0002-b-v2",
+      "main": [
+        "rejected",
+        [
+          [
+            "NX-E1303",
+            null,
+            [
+              141,
+              145
+            ],
+            "Array<Array<I64>>",
+            "Array<I64>",
+            [
+              105,
+              123
+            ],
+            [
+              141,
+              145
+            ]
+          ],
+          [
+            "NX-E0102",
+            "type_mismatch",
+            [
+              167,
+              171
+            ],
+            "I64",
+            "Bool",
+            [
+              151,
+              154
+            ],
+            [
+              167,
+              171
+            ]
+          ]
+        ]
+      ],
+      "c2": [
+        "rejected",
+        [
+          [
+            "NX-E1303",
+            null,
+            [
+              141,
+              145
+            ],
+            "Array<Array<I64>>",
+            "Array<I64>",
+            [
+              105,
+              123
+            ],
+            [
+              141,
+              145
+            ]
+          ],
+          [
+            "NX-E0102",
+            "type_mismatch",
+            [
+              167,
+              171
+            ],
+            "I64",
+            "Bool",
+            [
+              151,
+              154
+            ],
+            [
+              167,
+              171
+            ]
+          ]
+        ]
+      ],
+      "g1_g2": [
+        "rejected",
+        [
+          [
+            "NX-E1303",
+            null,
+            [
+              141,
+              145
+            ],
+            "Array<Array<I64>>",
+            "Array<I64>",
+            [
+              105,
+              123
+            ],
+            [
+              141,
+              145
+            ]
+          ],
+          [
+            "NX-E0102",
+            "type_mismatch",
+            [
+              167,
+              171
+            ],
+            "I64",
+            "Bool",
+            [
+              151,
+              154
+            ],
+            [
+              167,
+              171
+            ]
+          ]
+        ]
+      ],
+      "oracle": [
+        "rejected",
+        [
+          [
+            "NX-E1303",
+            null,
+            [
+              141,
+              145
+            ],
+            "Array<Array<I64>>",
+            "Array<I64>",
+            [
+              105,
+              123
+            ],
+            [
+              141,
+              145
+            ]
+          ],
+          [
+            "NX-E0102",
+            "type_mismatch",
+            [
+              167,
+              171
+            ],
+            "I64",
+            "Bool",
+            [
+              151,
+              154
+            ],
+            [
+              167,
+              171
+            ]
+          ]
+        ]
+      ],
+      "oracle_completeness": {
+        "error": null,
+        "unmodeled": [],
+        "no_fijado": [],
+        "d_optional": []
+      },
+      "g1": [
+        "rejected",
+        [
+          [
+            "NX-E1303",
+            null,
+            [
+              141,
+              145
+            ],
+            "Array<Array<Bool>>",
+            "Array<Bool>",
+            [
+              105,
+              123
+            ],
+            [
+              141,
+              145
+            ]
+          ]
+        ]
+      ]
+    }
+  },
+  "full_gate": "NO EVALUADO; intermediate fails D17 and D5 before full gate",
+  "code_status": "rejected experiment; product source restored to HEAD"
+}

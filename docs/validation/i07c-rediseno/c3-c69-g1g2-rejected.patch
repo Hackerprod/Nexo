@@ -1,0 +1,402 @@
+diff --git a/src/check/types.rs b/src/check/types.rs
+index 39b2af8..fa35165 100644
+--- a/src/check/types.rs
++++ b/src/check/types.rs
+@@ -2391,6 +2391,15 @@ struct OwnedCheckContext {
+     outer_compare: bool,
+     related_expected: bool,
+     deferred_element: bool,
++    if_join: Option<std::rc::Rc<std::cell::RefCell<IfJoinRecord>>>,
++}
++
++// One record belongs to the entire else-if chain, including nested value ifs.
++// The reference is the first valid continuation and consumption is shared.
++#[derive(Default)]
++struct IfJoinRecord {
++    reference: Option<(Type, Span)>,
++    consumed: bool,
+ }
+ 
+ impl OwnedCheckContext {
+@@ -2403,6 +2412,7 @@ impl OwnedCheckContext {
+             outer_compare: context.outer_compare,
+             related_expected: context.related_expected,
+             deferred_element: context.deferred_element,
++            if_join: None,
+         }
+     }
+ 
+@@ -2497,6 +2507,7 @@ struct IfProgress<'a> {
+     anchor_error: Option<Box<Diagnostic>>,
+     anchor_pending: bool,
+     anchor: Option<(Type, Span)>,
++    join: std::rc::Rc<std::cell::RefCell<IfJoinRecord>>,
+ }
+ 
+ enum IfStage {
+@@ -9575,6 +9586,7 @@ impl Checker<'_> {
+                     anchor: None,
+                     outer_compare: false,
+                     deferred_element: false,
++                    if_join: None,
+                 },
+                 concrete,
+                 expected,
+@@ -9590,6 +9602,7 @@ impl Checker<'_> {
+                     outer_compare: false,
+                     related_expected: true,
+                     deferred_element: false,
++                    if_join: None,
+                 },
+                 None,
+                 None,
+@@ -10076,6 +10089,7 @@ impl Checker<'_> {
+                     outer_compare: false,
+                     related_expected: false,
+                     deferred_element: false,
++                    if_join: None,
+                 },
+                 visit,
+             }
+@@ -10102,6 +10116,7 @@ impl Checker<'_> {
+                     outer_compare: false,
+                     related_expected: false,
+                     deferred_element: false,
++                    if_join: None,
+                 },
+                 visit,
+             }
+@@ -10128,6 +10143,7 @@ impl Checker<'_> {
+                         outer_compare: false,
+                         related_expected: false,
+                         deferred_element: false,
++                        if_join: None,
+                     },
+                     visit,
+                 };
+@@ -10157,6 +10173,7 @@ impl Checker<'_> {
+                     outer_compare: false,
+                     related_expected: false,
+                     deferred_element: false,
++                    if_join: None,
+                 },
+                 visit: child_visit,
+             }
+@@ -10291,6 +10308,7 @@ impl Checker<'_> {
+                             outer_compare: false,
+                             related_expected: arm.guard_span.is_some(),
+                             deferred_element: false,
++                            if_join: None,
+                         };
+                         frames.push(Frame::StatementMatch {
+                             selection,
+@@ -10440,6 +10458,7 @@ impl Checker<'_> {
+                 outer_compare: false,
+                 related_expected: false,
+                 deferred_element: false,
++                if_join: None,
+             };
+             let selector_fact = checker.graph.child_fact(
+                 visit,
+@@ -10880,6 +10899,7 @@ impl Checker<'_> {
+                                 outer_compare: false,
+                                 related_expected: false,
+                                 deferred_element: false,
++                                if_join: None,
+                             };
+                             visit = checker.graph.child_fact(
+                                 visit,
+@@ -10962,6 +10982,7 @@ impl Checker<'_> {
+                             outer_compare: false,
+                             related_expected: false,
+                             deferred_element: false,
++                            if_join: None,
+                         };
+                         visit = checker.graph.child_fact(
+                             visit,
+@@ -11044,6 +11065,7 @@ impl Checker<'_> {
+                                 outer_compare: false,
+                                 related_expected: false,
+                                 deferred_element: false,
++                                if_join: None,
+                             };
+                             visit = checker.graph.child_fact(
+                                 visit,
+@@ -11086,6 +11108,7 @@ impl Checker<'_> {
+                             outer_compare: false,
+                             related_expected: false,
+                             deferred_element: false,
++                            if_join: None,
+                         };
+                         visit = checker.graph.child_fact(
+                             visit,
+@@ -11130,6 +11153,7 @@ impl Checker<'_> {
+                                 outer_compare: !numeric,
+                                 related_expected: !numeric,
+                                 deferred_element: false,
++                                if_join: None,
+                             };
+                             let pending_before = checker.pending_join_count();
+                             frames.push(Frame::BinaryRight(Box::new(BinaryRightProgress {
+@@ -11775,6 +11799,7 @@ impl Checker<'_> {
+                     outer_compare: false,
+                     related_expected: false,
+                     deferred_element: false,
++                    if_join: None,
+                 },
+                 Some(Task::Block(block)),
+             ),
+@@ -11789,6 +11814,7 @@ impl Checker<'_> {
+                     outer_compare: false,
+                     related_expected: false,
+                     deferred_element: false,
++                    if_join: None,
+                 },
+                 Some(Task::StatementSite(statement)),
+             ),
+@@ -11838,6 +11864,7 @@ impl Checker<'_> {
+                                     outer_compare: false,
+                                     related_expected: prepared.annotation_span.is_some(),
+                                     deferred_element: false,
++                                    if_join: None,
+                                 };
+                                 frames.push(Frame::StatementLet(statement, Box::new(prepared)));
+                                 inner = value;
+@@ -11872,6 +11899,7 @@ impl Checker<'_> {
+                                 outer_compare: false,
+                                 related_expected: false,
+                                 deferred_element: false,
++                                if_join: None,
+                             };
+                             continue 'evaluate;
+                         }
+@@ -11889,6 +11917,7 @@ impl Checker<'_> {
+                                 outer_compare: false,
+                                 related_expected: self.graph.result_span.is_some(),
+                                 deferred_element: false,
++                                if_join: None,
+                             };
+                             continue 'evaluate;
+                         }
+@@ -11921,6 +11950,7 @@ impl Checker<'_> {
+                                         && !guarded
+                                         && self.graph.result_span.is_some(),
+                                     deferred_element: false,
++                                    if_join: None,
+                                 };
+                                 continue 'evaluate;
+                             }
+@@ -11950,6 +11980,7 @@ impl Checker<'_> {
+                                 outer_compare: false,
+                                 related_expected: false,
+                                 deferred_element: false,
++                                if_join: None,
+                             };
+                             continue 'evaluate;
+                         }
+@@ -11968,6 +11999,7 @@ impl Checker<'_> {
+                                 outer_compare: false,
+                                 related_expected: false,
+                                 deferred_element: false,
++                                if_join: None,
+                             };
+                             continue 'evaluate;
+                         }
+@@ -11982,6 +12014,7 @@ impl Checker<'_> {
+                                 outer_compare: false,
+                                 related_expected: false,
+                                 deferred_element: false,
++                                if_join: None,
+                             };
+                             continue 'evaluate;
+                         }
+@@ -12143,7 +12176,8 @@ impl Checker<'_> {
+                                 outer_compare: false,
+                                 related_expected: false,
+                                 deferred_element: false,
+-                            };
++                                                            if_join: None,
++};
+                             visit = self.graph.child_fact(
+                                 visit,
+                                 span_key(inner.span()),
+@@ -12296,7 +12330,8 @@ impl Checker<'_> {
+                                 outer_compare: false,
+                                 related_expected: inner_context.expected_span.is_some(),
+                                 deferred_element: false,
+-                            };
++                                                            if_join: None,
++};
+                             frames.push(Frame::UnionCall(Box::new(UnionCallProgress {
+                                 expr: inner,
+                                 context: inner_context,
+@@ -12404,7 +12439,8 @@ impl Checker<'_> {
+                                 outer_compare: false,
+                                 related_expected: false,
+                                 deferred_element: false,
+-                            };
++                                                            if_join: None,
++};
+                             visit = self.graph.child_fact(
+                                 visit,
+                                 span_key(inner.span()),
+@@ -12448,6 +12484,12 @@ impl Checker<'_> {
+                             let pending_before_if = self.pending_join_count();
+                             let previous_if = self.active_if_span.replace(inner.span().clone());
+                             let pending_before_condition = self.graph.obligations.len();
++                            let join = inner_context.if_join.clone().unwrap_or_else(|| {
++                                std::rc::Rc::new(std::cell::RefCell::new(IfJoinRecord {
++                                    reference: inner_context.anchor.clone(),
++                                    consumed: false,
++                                }))
++                            });
+                             let branch_context = OwnedCheckContext {
+                                 expected: inner_context
+                                     .expected
+@@ -12459,6 +12501,7 @@ impl Checker<'_> {
+                                     .as_ref()
+                                     .filter(|_| !inner_context.outer_compare)
+                                     .cloned(),
++                                if_join: Some(join.clone()),
+                                 ..inner_context.clone()
+                             };
+                             frames.push(Frame::If(Box::new(IfProgress {
+@@ -12489,6 +12532,7 @@ impl Checker<'_> {
+                                 anchor_error: None,
+                                 anchor_pending: false,
+                                 anchor: None,
++                                join,
+                             })));
+                             inner = condition;
+                             inner_context = OwnedCheckContext::new(CheckContext {
+@@ -13818,6 +13862,7 @@ impl Checker<'_> {
+                 outer_compare: false,
+                 related_expected: origin.is_some(),
+                 deferred_element: state.element_expected.is_some() || pending_shape.is_some(),
++                if_join: None,
+             },
+         )
+     }
+@@ -15150,6 +15195,7 @@ impl Checker<'_> {
+                                         outer_compare: false,
+                                         related_expected: progress.branch_context.related_expected,
+                                         deferred_element: progress.branch_context.deferred_element,
++                                        if_join: None,
+                                     },
+                                     next: 0,
+                                     result: None,
+@@ -15189,16 +15235,24 @@ impl Checker<'_> {
+                             return IfAction::Value(expr, context);
+                         }
+                         BranchAction::Done(second, failed, anchored) => {
++                            let second_for_join =
++                                second.clone().or_else(|| match progress.otherwise {
++                                    Some(Else::Block(block)) => branch_value_expr(block)
++                                        .and_then(|expr| self.expression_variable(expr))
++                                        .map(Type::Deferred),
++                                    _ => None,
++                                });
+                             if let Some(Else::Block(block)) = progress.otherwise
+                                 && progress.branch_context.expected.is_none()
+-                                && progress.anchor_error.is_none()
+                                 && !failed
+                                 && !anchored
+                                 && let (Some((base, base_span)), Some(found)) =
+-                                    (progress.anchor.as_ref(), second.as_ref())
++                                    (progress.anchor.as_ref(), second_for_join.as_ref())
+                             {
+                                 let found_span =
+                                     branch_value_span(block).unwrap_or_else(|| block.span.clone());
++                                let silent = progress.join.borrow().consumed;
++                                let pending_before = self.pending_join_count();
+                                 match self.unify(
+                                     *visit,
+                                     base.clone(),
+@@ -15211,7 +15265,13 @@ impl Checker<'_> {
+                                     Err(error) if error.operation == Operation::AnalysisLimit => {
+                                         return IfAction::Done(Err(error));
+                                     }
+-                                    Err(error) => progress.anchor_error = Some(error),
++                                    Err(_) if silent => {
++                                        self.truncate_pending_joins(pending_before);
++                                    }
++                                    Err(error) => {
++                                        progress.join.borrow_mut().consumed = true;
++                                        progress.anchor_error = Some(error);
++                                    }
+                                     Ok(_) => {}
+                                 }
+                             }
+@@ -15264,6 +15324,12 @@ impl Checker<'_> {
+                 .and_then(|expr| self.expression_variable(expr))
+                 .map(Type::Deferred)
+         });
++        if progress.join.borrow().reference.is_none() {
++            progress.join.borrow_mut().reference = progress
++                .first_for_anchor
++                .clone()
++                .zip(progress.first_span.clone());
++        }
+         if progress.branch_context.expected.is_none()
+             && (!progress.first_failed || progress.first_partial)
+             && !progress.first_anchored
+@@ -15286,10 +15352,16 @@ impl Checker<'_> {
+                 true,
+             ) {
+                 Err(error) if error.operation == Operation::AnalysisLimit => return Err(error),
+-                Err(error) => progress.anchor_error = Some(error),
++                Err(error) => {
++                    progress.join.borrow_mut().consumed = true;
++                    progress.anchor_error = Some(error);
++                }
+                 Ok(_) => {}
+             }
+             progress.anchor_pending = self.pending_join_count() > pending_before_anchor;
++            if progress.anchor_pending {
++                progress.join.borrow_mut().consumed = true;
++            }
+         }
+         progress.anchor = progress.branch_context.anchor.clone().or_else(|| {
+             ((!progress.first_failed || progress.first_partial) && !progress.first_anchored)
+@@ -15343,6 +15415,7 @@ impl Checker<'_> {
+             outer_compare: false,
+             related_expected: progress.branch_context.related_expected,
+             deferred_element: progress.branch_context.deferred_element,
++            if_join: Some(progress.join.clone()),
+         }
+     }
+ 
+@@ -15433,6 +15506,9 @@ impl Checker<'_> {
+                     outer_compare: false,
+                     related_expected: progress.context.related_expected,
+                     deferred_element: progress.context.deferred_element,
++                    if_join: nested_anchor
++                        .then(|| progress.context.if_join.clone())
++                        .flatten(),
+                 };
+                 return BranchAction::Value {
+                     expr,
+@@ -15605,6 +15681,7 @@ impl Checker<'_> {
+                         outer_compare: false,
+                         related_expected: progress.context.expected.is_some(),
+                         deferred_element: false,
++                        if_join: None,
+                     },
+                     next: 0,
+                     result: None,
+@@ -20550,6 +20627,7 @@ mod quota_tests {
+             outer_compare: false,
+             related_expected: false,
+             deferred_element: false,
++            if_join: None,
+         };
+         let progress = checker.closure_begin(closure, context).unwrap();
+         checker.closure_finish(progress, Ok(())).unwrap();
+@@ -20579,6 +20657,7 @@ mod quota_tests {
+             outer_compare: false,
+             related_expected: false,
+             deferred_element: false,
++            if_join: None,
+         };
+         let mut progress = checker.closure_begin(closure, context).unwrap();
+         progress.next = closure.body.statements.len();
