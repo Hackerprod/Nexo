@@ -1,0 +1,2135 @@
+{
+  "schema": "i07c-c3-p3a-dependency-probe-v1",
+  "scope": "targeted executable probe; not a complete C3 gate or PASS",
+  "exe_sha256": {
+    "main": "585880cdec018073f72a93b32945b64c2daee6d759e789d0d04c8890aa6ea680",
+    "p2a": "d51d3818e8bada002bd60f29e661ab693950921fe5dc2f95f0f9a3d436e476c9",
+    "s4a": "c8ab93b764dcb5f2d7d05c0649e47b6c2c57c2b149dc6bbd333ad80543c22933",
+    "s4b": "d82e3aeeeac87ec85e6979ec34c21938c8e3b94eae030a90990a640cb8d43ad1"
+  },
+  "runner_sha256": "0cb80f5c66665aaadcb916947a2e634608514215581775a823175aa3fe0429b2",
+  "rows": [
+    {
+      "id": "RC1_read_context_variable",
+      "variant": "original",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){var s=[];let a=[s[0],(if true then 1 else true)];s=[1];}",
+      "source_sha256": "638eb888f111ff356adec48f499270f67fa8f177052bcf16c3c7fd072c82e03b",
+      "oracle_complete": true,
+      "oracle": [
+        "rejected",
+        [
+          [
+            "NX-E1303",
+            null,
+            [
+              52,
+              56
+            ],
+            "I64",
+            "Bool",
+            [
+              45,
+              46
+            ],
+            [
+              52,
+              56
+            ]
+          ]
+        ]
+      ],
+      "observed": {
+        "main": {
+          "outcome": "rejected",
+          "diagnosticos": [
+            {
+              "code": "NX-E0102",
+              "subcause": "type_mismatch",
+              "primary": [
+                52,
+                56
+              ],
+              "expected_type": "I64",
+              "found_type": "Bool",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    26,
+                    30
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    52,
+                    56
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "p2a": {
+          "outcome": "rejected",
+          "diagnosticos": [
+            {
+              "code": "NX-E0102",
+              "subcause": "type_mismatch",
+              "primary": [
+                52,
+                56
+              ],
+              "expected_type": "I64",
+              "found_type": "Bool",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    26,
+                    30
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    52,
+                    56
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "s4a": {
+          "outcome": "rejected",
+          "diagnosticos": [
+            {
+              "code": "NX-E1303",
+              "subcause": null,
+              "primary": [
+                52,
+                56
+              ],
+              "expected_type": "I64",
+              "found_type": "Bool",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    45,
+                    46
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    52,
+                    56
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "s4b": {
+          "outcome": "rejected",
+          "diagnosticos": [
+            {
+              "code": "NX-E1303",
+              "subcause": null,
+              "primary": [
+                52,
+                56
+              ],
+              "expected_type": "I64",
+              "found_type": "Bool",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    45,
+                    46
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    52,
+                    56
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "RC1_read_context_variable",
+      "variant": "without_later_assignment",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){var s=[];let a=[s[0],(if true then 1 else true)];}",
+      "source_sha256": "c3d57a9848ba5c97c0854a6495abc7e4b52f7f03ffaba744a2f856e7675a0e19",
+      "oracle_complete": true,
+      "oracle": [
+        "rejected",
+        [
+          [
+            "NX-E0103",
+            null,
+            [
+              16,
+              18
+            ],
+            "",
+            "",
+            null,
+            null
+          ],
+          [
+            "NX-E0103",
+            null,
+            [
+              25,
+              58
+            ],
+            "",
+            "",
+            null,
+            null
+          ],
+          [
+            "NX-E1303",
+            null,
+            [
+              52,
+              56
+            ],
+            "I64",
+            "Bool",
+            [
+              45,
+              46
+            ],
+            [
+              52,
+              56
+            ]
+          ]
+        ]
+      ],
+      "observed": {
+        "main": {
+          "outcome": "rejected",
+          "diagnosticos": [
+            {
+              "code": "NX-E0103",
+              "subcause": null,
+              "primary": [
+                16,
+                18
+              ],
+              "expected_type": null,
+              "found_type": null,
+              "relations": []
+            },
+            {
+              "code": "NX-E1303",
+              "subcause": null,
+              "primary": [
+                52,
+                56
+              ],
+              "expected_type": "I64",
+              "found_type": "Bool",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    45,
+                    46
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    52,
+                    56
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "p2a": {
+          "outcome": "rejected",
+          "diagnosticos": [
+            {
+              "code": "NX-E0103",
+              "subcause": null,
+              "primary": [
+                16,
+                18
+              ],
+              "expected_type": null,
+              "found_type": null,
+              "relations": []
+            },
+            {
+              "code": "NX-E1303",
+              "subcause": null,
+              "primary": [
+                52,
+                56
+              ],
+              "expected_type": "I64",
+              "found_type": "Bool",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    45,
+                    46
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    52,
+                    56
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "s4a": {
+          "outcome": "rejected",
+          "diagnosticos": [
+            {
+              "code": "NX-E0103",
+              "subcause": null,
+              "primary": [
+                16,
+                18
+              ],
+              "expected_type": null,
+              "found_type": null,
+              "relations": []
+            },
+            {
+              "code": "NX-E1303",
+              "subcause": null,
+              "primary": [
+                52,
+                56
+              ],
+              "expected_type": "I64",
+              "found_type": "Bool",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    45,
+                    46
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    52,
+                    56
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "s4b": {
+          "outcome": "rejected",
+          "diagnosticos": [
+            {
+              "code": "NX-E0103",
+              "subcause": null,
+              "primary": [
+                16,
+                18
+              ],
+              "expected_type": null,
+              "found_type": null,
+              "relations": []
+            },
+            {
+              "code": "NX-E1303",
+              "subcause": null,
+              "primary": [
+                52,
+                56
+              ],
+              "expected_type": "I64",
+              "found_type": "Bool",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    45,
+                    46
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    52,
+                    56
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "RC1_read_context_variable",
+      "variant": "assignment_before_read",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){var s=[];s=[1];let a=[s[0],(if true then 1 else true)];}",
+      "source_sha256": "c68c5409594b64b6ef902988340b06bab31acba93ceab1562d353c7c8dcf7d5c",
+      "oracle_complete": true,
+      "oracle": [
+        "rejected",
+        [
+          [
+            "NX-E0102",
+            "type_mismatch",
+            [
+              58,
+              62
+            ],
+            "I64",
+            "Bool",
+            [
+              32,
+              36
+            ],
+            [
+              58,
+              62
+            ]
+          ]
+        ]
+      ],
+      "observed": {
+        "main": {
+          "outcome": "rejected",
+          "diagnosticos": [
+            {
+              "code": "NX-E0102",
+              "subcause": "type_mismatch",
+              "primary": [
+                58,
+                62
+              ],
+              "expected_type": "I64",
+              "found_type": "Bool",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    32,
+                    36
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    58,
+                    62
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "p2a": {
+          "outcome": "rejected",
+          "diagnosticos": [
+            {
+              "code": "NX-E0102",
+              "subcause": "type_mismatch",
+              "primary": [
+                58,
+                62
+              ],
+              "expected_type": "I64",
+              "found_type": "Bool",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    32,
+                    36
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    58,
+                    62
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "s4a": {
+          "outcome": "rejected",
+          "diagnosticos": [
+            {
+              "code": "NX-E0102",
+              "subcause": "type_mismatch",
+              "primary": [
+                58,
+                62
+              ],
+              "expected_type": "I64",
+              "found_type": "Bool",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    32,
+                    36
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    58,
+                    62
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "s4b": {
+          "outcome": "rejected",
+          "diagnosticos": [
+            {
+              "code": "NX-E0102",
+              "subcause": "type_mismatch",
+              "primary": [
+                58,
+                62
+              ],
+              "expected_type": "I64",
+              "found_type": "Bool",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    32,
+                    36
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    58,
+                    62
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "ST1_equivalent",
+      "variant": "original",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){var q=[];let a=[q[0],(if true then [q] else (if true then [1] else q))];q=[1];}",
+      "source_sha256": "7c7189a366fc11363cb10732cddc6fe4f0429b34538aa866d6a6eec83a49e53e",
+      "oracle_complete": true,
+      "oracle": [
+        "rejected",
+        [
+          [
+            "NX-E1303",
+            null,
+            [
+              68,
+              71
+            ],
+            "Array<Array<I64>>",
+            "Array<I64>",
+            [
+              45,
+              48
+            ],
+            [
+              68,
+              71
+            ]
+          ]
+        ]
+      ],
+      "observed": {
+        "main": {
+          "outcome": "rejected",
+          "diagnosticos": [
+            {
+              "code": "NX-E0102",
+              "subcause": "type_mismatch",
+              "primary": [
+                45,
+                48
+              ],
+              "expected_type": "I64",
+              "found_type": "Array<Array<I64>>",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    26,
+                    30
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    45,
+                    48
+                  ]
+                }
+              ]
+            },
+            {
+              "code": "NX-E0102",
+              "subcause": "type_mismatch",
+              "primary": [
+                68,
+                71
+              ],
+              "expected_type": "I64",
+              "found_type": "Array<I64>",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    26,
+                    30
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    68,
+                    71
+                  ]
+                }
+              ]
+            },
+            {
+              "code": "NX-E0102",
+              "subcause": "type_mismatch",
+              "primary": [
+                77,
+                78
+              ],
+              "expected_type": "I64",
+              "found_type": "Array<I64>",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    26,
+                    30
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    77,
+                    78
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "p2a": {
+          "outcome": "rejected",
+          "diagnosticos": [
+            {
+              "code": "NX-E0102",
+              "subcause": "type_mismatch",
+              "primary": [
+                45,
+                48
+              ],
+              "expected_type": "I64",
+              "found_type": "Array<Array<I64>>",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    26,
+                    30
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    45,
+                    48
+                  ]
+                }
+              ]
+            },
+            {
+              "code": "NX-E0102",
+              "subcause": "type_mismatch",
+              "primary": [
+                68,
+                71
+              ],
+              "expected_type": "I64",
+              "found_type": "Array<I64>",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    26,
+                    30
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    68,
+                    71
+                  ]
+                }
+              ]
+            },
+            {
+              "code": "NX-E0102",
+              "subcause": "type_mismatch",
+              "primary": [
+                77,
+                78
+              ],
+              "expected_type": "I64",
+              "found_type": "Array<I64>",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    26,
+                    30
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    77,
+                    78
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "s4a": {
+          "outcome": "rejected",
+          "diagnosticos": [
+            {
+              "code": "NX-E1303",
+              "subcause": null,
+              "primary": [
+                68,
+                71
+              ],
+              "expected_type": "Array<Array<I64>>",
+              "found_type": "Array<I64>",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    45,
+                    48
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    68,
+                    71
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "s4b": {
+          "outcome": "rejected",
+          "diagnosticos": [
+            {
+              "code": "NX-E1303",
+              "subcause": null,
+              "primary": [
+                68,
+                71
+              ],
+              "expected_type": "Array<Array<I64>>",
+              "found_type": "Array<I64>",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    45,
+                    48
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    68,
+                    71
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "ST1_equivalent",
+      "variant": "without_later_assignment",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){var q=[];let a=[q[0],(if true then [q] else (if true then [1] else q))];}",
+      "source_sha256": "27836aee49158e29a5e9ee8574ff25ad75d4943ea78b32161afa4f265049a484",
+      "oracle_complete": true,
+      "oracle": [
+        "rejected",
+        [
+          [
+            "NX-E0103",
+            null,
+            [
+              16,
+              18
+            ],
+            "",
+            "",
+            null,
+            null
+          ],
+          [
+            "NX-E0103",
+            null,
+            [
+              25,
+              81
+            ],
+            "",
+            "",
+            null,
+            null
+          ]
+        ]
+      ],
+      "observed": {
+        "main": {
+          "outcome": "rejected",
+          "diagnosticos": [
+            {
+              "code": "NX-E0103",
+              "subcause": null,
+              "primary": [
+                16,
+                18
+              ],
+              "expected_type": null,
+              "found_type": null,
+              "relations": []
+            }
+          ]
+        },
+        "p2a": {
+          "outcome": "rejected",
+          "diagnosticos": [
+            {
+              "code": "NX-E0103",
+              "subcause": null,
+              "primary": [
+                16,
+                18
+              ],
+              "expected_type": null,
+              "found_type": null,
+              "relations": []
+            }
+          ]
+        },
+        "s4a": {
+          "outcome": "rejected",
+          "diagnosticos": [
+            {
+              "code": "NX-E0103",
+              "subcause": null,
+              "primary": [
+                16,
+                18
+              ],
+              "expected_type": null,
+              "found_type": null,
+              "relations": []
+            }
+          ]
+        },
+        "s4b": {
+          "outcome": "rejected",
+          "diagnosticos": [
+            {
+              "code": "NX-E0103",
+              "subcause": null,
+              "primary": [
+                16,
+                18
+              ],
+              "expected_type": null,
+              "found_type": null,
+              "relations": []
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "ST1_equivalent",
+      "variant": "assignment_before_read",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){var q=[];q=[1];let a=[q[0],(if true then [q] else (if true then [1] else q))];}",
+      "source_sha256": "ee549a78de462fc242e2fc4ee38717a47c5d18e7508bea342e8062d2f494c92d",
+      "oracle_complete": false,
+      "oracle": null,
+      "observed": {
+        "main": {
+          "outcome": "rejected",
+          "diagnosticos": [
+            {
+              "code": "NX-E0102",
+              "subcause": "type_mismatch",
+              "primary": [
+                51,
+                54
+              ],
+              "expected_type": "I64",
+              "found_type": "Array<Array<I64>>",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    32,
+                    36
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    51,
+                    54
+                  ]
+                }
+              ]
+            },
+            {
+              "code": "NX-E0102",
+              "subcause": "type_mismatch",
+              "primary": [
+                74,
+                77
+              ],
+              "expected_type": "I64",
+              "found_type": "Array<I64>",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    32,
+                    36
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    74,
+                    77
+                  ]
+                }
+              ]
+            },
+            {
+              "code": "NX-E0102",
+              "subcause": "type_mismatch",
+              "primary": [
+                83,
+                84
+              ],
+              "expected_type": "I64",
+              "found_type": "Array<I64>",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    32,
+                    36
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    83,
+                    84
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "p2a": {
+          "outcome": "rejected",
+          "diagnosticos": [
+            {
+              "code": "NX-E0102",
+              "subcause": "type_mismatch",
+              "primary": [
+                51,
+                54
+              ],
+              "expected_type": "I64",
+              "found_type": "Array<Array<I64>>",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    32,
+                    36
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    51,
+                    54
+                  ]
+                }
+              ]
+            },
+            {
+              "code": "NX-E0102",
+              "subcause": "type_mismatch",
+              "primary": [
+                74,
+                77
+              ],
+              "expected_type": "I64",
+              "found_type": "Array<I64>",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    32,
+                    36
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    74,
+                    77
+                  ]
+                }
+              ]
+            },
+            {
+              "code": "NX-E0102",
+              "subcause": "type_mismatch",
+              "primary": [
+                83,
+                84
+              ],
+              "expected_type": "I64",
+              "found_type": "Array<I64>",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    32,
+                    36
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    83,
+                    84
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "s4a": {
+          "outcome": "rejected",
+          "diagnosticos": [
+            {
+              "code": "NX-E0102",
+              "subcause": "type_mismatch",
+              "primary": [
+                51,
+                54
+              ],
+              "expected_type": "I64",
+              "found_type": "Array<Array<I64>>",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    32,
+                    36
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    51,
+                    54
+                  ]
+                }
+              ]
+            },
+            {
+              "code": "NX-E0102",
+              "subcause": "type_mismatch",
+              "primary": [
+                74,
+                77
+              ],
+              "expected_type": "I64",
+              "found_type": "Array<I64>",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    32,
+                    36
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    74,
+                    77
+                  ]
+                }
+              ]
+            },
+            {
+              "code": "NX-E0102",
+              "subcause": "type_mismatch",
+              "primary": [
+                83,
+                84
+              ],
+              "expected_type": "I64",
+              "found_type": "Array<I64>",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    32,
+                    36
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    83,
+                    84
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "s4b": {
+          "outcome": "rejected",
+          "diagnosticos": [
+            {
+              "code": "NX-E0102",
+              "subcause": "type_mismatch",
+              "primary": [
+                51,
+                54
+              ],
+              "expected_type": "I64",
+              "found_type": "Array<Array<I64>>",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    32,
+                    36
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    51,
+                    54
+                  ]
+                }
+              ]
+            },
+            {
+              "code": "NX-E0102",
+              "subcause": "type_mismatch",
+              "primary": [
+                74,
+                77
+              ],
+              "expected_type": "I64",
+              "found_type": "Array<I64>",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    32,
+                    36
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    74,
+                    77
+                  ]
+                }
+              ]
+            },
+            {
+              "code": "NX-E0102",
+              "subcause": "type_mismatch",
+              "primary": [
+                83,
+                84
+              ],
+              "expected_type": "I64",
+              "found_type": "Array<I64>",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    32,
+                    36
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    83,
+                    84
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "M2_partial_witness_chain",
+      "variant": "original",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=true;let aar=[[1]];var q=[];(if p then (if p then (if p then (if 1 then true else false) else (if p then q[0] else q)) else [[true]]) else aar);}",
+      "source_sha256": "49b5ec47e8219f59703376fde934eb92a9fbc9c1cc74344459697dbe6d48d280",
+      "oracle_complete": true,
+      "oracle": [
+        "rejected",
+        [
+          [
+            "NX-E0102",
+            "type_mismatch",
+            [
+              81,
+              82
+            ],
+            "Bool",
+            "I64",
+            null,
+            [
+              81,
+              82
+            ]
+          ],
+          [
+            "NX-E1303",
+            null,
+            [
+              131,
+              132
+            ],
+            "Array<Array<Bool>>",
+            "Array<Array<Array<Bool>>>",
+            [
+              121,
+              125
+            ],
+            [
+              131,
+              132
+            ]
+          ],
+          [
+            "NX-E1303",
+            null,
+            [
+              155,
+              158
+            ],
+            "Array<Array<Bool>>",
+            "Array<Array<I64>>",
+            [
+              56,
+              148
+            ],
+            [
+              155,
+              158
+            ]
+          ]
+        ]
+      ],
+      "observed": {
+        "main": {
+          "outcome": "rejected",
+          "diagnosticos": [
+            {
+              "code": "NX-E0102",
+              "subcause": "type_mismatch",
+              "primary": [
+                81,
+                82
+              ],
+              "expected_type": "Bool",
+              "found_type": "I64",
+              "relations": [
+                {
+                  "role": "found_type",
+                  "span": [
+                    81,
+                    82
+                  ]
+                }
+              ]
+            },
+            {
+              "code": "NX-E1303",
+              "subcause": null,
+              "primary": [
+                131,
+                132
+              ],
+              "expected_type": "Bool",
+              "found_type": "Array<Bool>",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    78,
+                    103
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    131,
+                    132
+                  ]
+                }
+              ]
+            },
+            {
+              "code": "NX-E1303",
+              "subcause": null,
+              "primary": [
+                140,
+                148
+              ],
+              "expected_type": "Bool",
+              "found_type": "Array<Array<Bool>>",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    67,
+                    133
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    140,
+                    148
+                  ]
+                }
+              ]
+            },
+            {
+              "code": "NX-E1303",
+              "subcause": null,
+              "primary": [
+                155,
+                158
+              ],
+              "expected_type": "Bool",
+              "found_type": "Array<Array<I64>>",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    56,
+                    148
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    155,
+                    158
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "p2a": {
+          "outcome": "rejected",
+          "diagnosticos": [
+            {
+              "code": "NX-E0103",
+              "subcause": null,
+              "primary": [
+                41,
+                43
+              ],
+              "expected_type": null,
+              "found_type": null,
+              "relations": []
+            },
+            {
+              "code": "NX-E0102",
+              "subcause": "type_mismatch",
+              "primary": [
+                81,
+                82
+              ],
+              "expected_type": "Bool",
+              "found_type": "I64",
+              "relations": [
+                {
+                  "role": "found_type",
+                  "span": [
+                    81,
+                    82
+                  ]
+                }
+              ]
+            },
+            {
+              "code": "NX-E0103",
+              "subcause": null,
+              "primary": [
+                131,
+                132
+              ],
+              "expected_type": null,
+              "found_type": null,
+              "relations": []
+            },
+            {
+              "code": "NX-E1303",
+              "subcause": null,
+              "primary": [
+                155,
+                158
+              ],
+              "expected_type": "Array<Array<Bool>>",
+              "found_type": "Array<Array<I64>>",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    56,
+                    148
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    155,
+                    158
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "s4a": {
+          "outcome": "rejected",
+          "diagnosticos": [
+            {
+              "code": "NX-E0103",
+              "subcause": null,
+              "primary": [
+                41,
+                43
+              ],
+              "expected_type": null,
+              "found_type": null,
+              "relations": []
+            },
+            {
+              "code": "NX-E0102",
+              "subcause": "type_mismatch",
+              "primary": [
+                81,
+                82
+              ],
+              "expected_type": "Bool",
+              "found_type": "I64",
+              "relations": [
+                {
+                  "role": "found_type",
+                  "span": [
+                    81,
+                    82
+                  ]
+                }
+              ]
+            },
+            {
+              "code": "NX-E0103",
+              "subcause": null,
+              "primary": [
+                131,
+                132
+              ],
+              "expected_type": null,
+              "found_type": null,
+              "relations": []
+            },
+            {
+              "code": "NX-E1303",
+              "subcause": null,
+              "primary": [
+                155,
+                158
+              ],
+              "expected_type": "Array<Array<Bool>>",
+              "found_type": "Array<Array<I64>>",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    56,
+                    148
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    155,
+                    158
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "s4b": {
+          "outcome": "rejected",
+          "diagnosticos": [
+            {
+              "code": "NX-E0103",
+              "subcause": null,
+              "primary": [
+                41,
+                43
+              ],
+              "expected_type": null,
+              "found_type": null,
+              "relations": []
+            },
+            {
+              "code": "NX-E0102",
+              "subcause": "type_mismatch",
+              "primary": [
+                81,
+                82
+              ],
+              "expected_type": "Bool",
+              "found_type": "I64",
+              "relations": [
+                {
+                  "role": "found_type",
+                  "span": [
+                    81,
+                    82
+                  ]
+                }
+              ]
+            },
+            {
+              "code": "NX-E0103",
+              "subcause": null,
+              "primary": [
+                131,
+                132
+              ],
+              "expected_type": null,
+              "found_type": null,
+              "relations": []
+            },
+            {
+              "code": "NX-E1303",
+              "subcause": null,
+              "primary": [
+                155,
+                158
+              ],
+              "expected_type": "Array<Array<Bool>>",
+              "found_type": "Array<Array<I64>>",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    56,
+                    148
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    155,
+                    158
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "W1a_without_later_assignment",
+      "variant": "original",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=true;let aar=[[1]];var q=[];var r=[];var s=[];(if p then (if p then (if p then (if 1 then aar else s[0]) else (if p then q[0] else q)) else (if p then [r,s] else (if p then q[0] else r))) else aar);}",
+      "source_sha256": "cfde3b87cb290f372468389476e786f5a0e46a0e1fa45f9103eddcdc373133da",
+      "oracle_complete": true,
+      "oracle": [
+        "rejected",
+        [
+          [
+            "NX-E0102",
+            "type_mismatch",
+            [
+              99,
+              100
+            ],
+            "Bool",
+            "I64",
+            null,
+            [
+              99,
+              100
+            ]
+          ],
+          [
+            "NX-E1303",
+            null,
+            [
+              147,
+              148
+            ],
+            "Array<Array<Array<Array<I64>>>>",
+            "Array<Array<Array<Array<Array<I64>>>>>",
+            [
+              137,
+              141
+            ],
+            [
+              147,
+              148
+            ]
+          ],
+          [
+            "NX-E1303",
+            null,
+            [
+              199,
+              200
+            ],
+            "Array<Array<Array<Array<I64>>>>",
+            "Array<Array<Array<I64>>>",
+            [
+              85,
+              149
+            ],
+            [
+              199,
+              200
+            ]
+          ],
+          [
+            "NX-E1303",
+            null,
+            [
+              209,
+              212
+            ],
+            "Array<Array<Array<Array<I64>>>>",
+            "Array<Array<I64>>",
+            [
+              74,
+              202
+            ],
+            [
+              209,
+              212
+            ]
+          ]
+        ]
+      ],
+      "observed": {
+        "main": {
+          "outcome": "rejected",
+          "diagnosticos": [
+            {
+              "code": "NX-E0102",
+              "subcause": "type_mismatch",
+              "primary": [
+                99,
+                100
+              ],
+              "expected_type": "Bool",
+              "found_type": "I64",
+              "relations": [
+                {
+                  "role": "found_type",
+                  "span": [
+                    99,
+                    100
+                  ]
+                }
+              ]
+            },
+            {
+              "code": "NX-E1303",
+              "subcause": null,
+              "primary": [
+                147,
+                148
+              ],
+              "expected_type": "Array<Array<I64>>",
+              "found_type": "Array<Array<Array<I64>>>",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    96,
+                    119
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    147,
+                    148
+                  ]
+                }
+              ]
+            },
+            {
+              "code": "NX-E1303",
+              "subcause": null,
+              "primary": [
+                167,
+                172
+              ],
+              "expected_type": "Array<Array<I64>>",
+              "found_type": "Array<Array<Array<Array<I64>>>>",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    85,
+                    149
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    167,
+                    172
+                  ]
+                }
+              ]
+            },
+            {
+              "code": "NX-E1303",
+              "subcause": null,
+              "primary": [
+                199,
+                200
+              ],
+              "expected_type": "Array<Array<I64>>",
+              "found_type": "Array<Array<Array<I64>>>",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    85,
+                    149
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    199,
+                    200
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "p2a": {
+          "outcome": "rejected",
+          "diagnosticos": [
+            {
+              "code": "NX-E0102",
+              "subcause": "type_mismatch",
+              "primary": [
+                99,
+                100
+              ],
+              "expected_type": "Bool",
+              "found_type": "I64",
+              "relations": [
+                {
+                  "role": "found_type",
+                  "span": [
+                    99,
+                    100
+                  ]
+                }
+              ]
+            },
+            {
+              "code": "NX-E1303",
+              "subcause": null,
+              "primary": [
+                147,
+                148
+              ],
+              "expected_type": "Array<Array<Array<Array<I64>>>>",
+              "found_type": "Array<Array<Array<Array<Array<I64>>>>>",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    137,
+                    141
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    147,
+                    148
+                  ]
+                }
+              ]
+            },
+            {
+              "code": "NX-E1303",
+              "subcause": null,
+              "primary": [
+                199,
+                200
+              ],
+              "expected_type": "Array<Array<Array<Array<I64>>>>",
+              "found_type": "Array<Array<Array<I64>>>",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    167,
+                    172
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    199,
+                    200
+                  ]
+                }
+              ]
+            },
+            {
+              "code": "NX-E1303",
+              "subcause": null,
+              "primary": [
+                209,
+                212
+              ],
+              "expected_type": "Array<Array<Array<I64>>>",
+              "found_type": "Array<Array<I64>>",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    74,
+                    202
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    209,
+                    212
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "s4a": {
+          "outcome": "rejected",
+          "diagnosticos": [
+            {
+              "code": "NX-E0102",
+              "subcause": "type_mismatch",
+              "primary": [
+                99,
+                100
+              ],
+              "expected_type": "Bool",
+              "found_type": "I64",
+              "relations": [
+                {
+                  "role": "found_type",
+                  "span": [
+                    99,
+                    100
+                  ]
+                }
+              ]
+            },
+            {
+              "code": "NX-E1303",
+              "subcause": null,
+              "primary": [
+                147,
+                148
+              ],
+              "expected_type": "Array<Array<Array<Array<I64>>>>",
+              "found_type": "Array<Array<Array<Array<Array<I64>>>>>",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    137,
+                    141
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    147,
+                    148
+                  ]
+                }
+              ]
+            },
+            {
+              "code": "NX-E1303",
+              "subcause": null,
+              "primary": [
+                199,
+                200
+              ],
+              "expected_type": "Array<Array<Array<Array<I64>>>>",
+              "found_type": "Array<Array<Array<I64>>>",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    167,
+                    172
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    199,
+                    200
+                  ]
+                }
+              ]
+            },
+            {
+              "code": "NX-E1303",
+              "subcause": null,
+              "primary": [
+                209,
+                212
+              ],
+              "expected_type": "Array<Array<Array<I64>>>",
+              "found_type": "Array<Array<I64>>",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    74,
+                    202
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    209,
+                    212
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        "s4b": {
+          "outcome": "rejected",
+          "diagnosticos": [
+            {
+              "code": "NX-E0102",
+              "subcause": "type_mismatch",
+              "primary": [
+                99,
+                100
+              ],
+              "expected_type": "Bool",
+              "found_type": "I64",
+              "relations": [
+                {
+                  "role": "found_type",
+                  "span": [
+                    99,
+                    100
+                  ]
+                }
+              ]
+            },
+            {
+              "code": "NX-E1303",
+              "subcause": null,
+              "primary": [
+                147,
+                148
+              ],
+              "expected_type": "Array<Array<Array<Array<I64>>>>",
+              "found_type": "Array<Array<Array<Array<Array<I64>>>>>",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    137,
+                    141
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    147,
+                    148
+                  ]
+                }
+              ]
+            },
+            {
+              "code": "NX-E1303",
+              "subcause": null,
+              "primary": [
+                199,
+                200
+              ],
+              "expected_type": "Array<Array<Array<Array<I64>>>>",
+              "found_type": "Array<Array<Array<I64>>>",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    167,
+                    172
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    199,
+                    200
+                  ]
+                }
+              ]
+            },
+            {
+              "code": "NX-E1303",
+              "subcause": null,
+              "primary": [
+                209,
+                212
+              ],
+              "expected_type": "Array<Array<Array<I64>>>",
+              "found_type": "Array<Array<I64>>",
+              "relations": [
+                {
+                  "role": "expected_type",
+                  "span": [
+                    74,
+                    202
+                  ]
+                },
+                {
+                  "role": "found_type",
+                  "span": [
+                    209,
+                    212
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  ]
+}

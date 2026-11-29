@@ -1,0 +1,63 @@
+diff --git a/src/check/types.rs b/src/check/types.rs
+index 8f8fd32..055f559 100644
+--- a/src/check/types.rs
++++ b/src/check/types.rs
+@@ -2995,6 +2995,12 @@ impl InferenceGraph {
+         };
+         let keep_record = matches!(record.state, EqualityState::Waiting);
+         let changed = self.finish_node_journal(publish);
++        if std::env::var_os("NEXO_C3_TRACE").is_some() {
++            eprintln!(
++                "C3TRACE finish equality={} publish={} waiting={} changed={:?}",
++                id.0, publish, waiting, changed
++            );
++        }
+         if publish {
+             // The outer journal alone publishes edges. Rejected/nested writes
+             // must never become a dependency or wake an earlier reader.
+@@ -3068,6 +3074,12 @@ impl InferenceGraph {
+                             .get(&root)
+                             .and_then(|node| node.concrete.as_ref())
+                         {
++                            if std::env::var_os("NEXO_C3_TRACE").is_some() {
++                                eprintln!(
++                                    "C3TRACE completion earlier={} later={} component={} solution={:?}",
++                                    earlier.id.0, id.0, component, ty
++                                );
++                            }
+                             earlier.completion.solutions.insert(*component, ty.clone());
+                             filled = true;
+                         }
+@@ -13873,6 +13885,16 @@ impl Checker<'_> {
+             ..
+         } = state;
+         let item = &items[*next];
++        if std::env::var_os("NEXO_C3_TRACE").is_some() {
++            eprintln!(
++                "C3TRACE array_accept span={:?} item={:?} planning={} pending={} item_type={:?}",
++                span_key(e.span()),
++                span_key(item.span()),
++                self.planning,
++                pending.len(),
++                item_type
++            );
++        }
+         let item_expected = current_expected.as_ref();
+         let origin = current_origin.as_ref();
+         let item_tainted = self.graph.fact_mut(visit).tainted
+@@ -14896,6 +14918,15 @@ impl Checker<'_> {
+         second_anchored: bool,
+     ) -> Result<(Option<Type>, bool, bool), Box<Diagnostic>> {
+         let condition = progress.condition;
++        if std::env::var_os("NEXO_C3_TRACE").is_some() {
++            eprintln!(
++                "C3TRACE if_finish condition={:?} planning={} first={:?} second={:?}",
++                span_key(condition.span()),
++                self.planning,
++                progress.join.first,
++                second
++            );
++        }
+         let then_block = progress.then_block;
+         let otherwise = progress.otherwise;
+         let expected = progress.branch_context.expected.as_ref();

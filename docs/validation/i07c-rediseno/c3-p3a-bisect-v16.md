@@ -82,6 +82,19 @@ corto y ningún cambio de los miembros de las 63/20 familias. La igualdad
 del blob demuestra que las mediciones P2a son aplicables al código mínimo;
 las puertas finales y las reasignaciones permanecen sin evaluar.
 
+## Hipótesis S5: expectativa solo de testigo estable al entrar
+
+S4a reabre `pending` para el primer elemento proyectado y crea obligaciones
+de constructor ajenas. S5 conserva S1/S2 como consulta privada, pero deja
+`array_accept` intacto. Al construir el contexto de un operando posterior de
+un mismo Array, no distribuye como `expected` el tipo de un primer testigo
+proyectado que estaba libre en su `ReadContext` de entrada y solo se concretó
+después. El operando posterior resuelve su propia unión y el Array compara el
+resultado solamente si esa unión queda válida. La guarda se basa en el estado
+capturado del testigo, no en la forma sintáctica del operando posterior. Debe
+probar RC1/ST1 completos, M2/W1/W1a, 38 pares, las 63/20 semillas y 1.000
+fuentes. Un defecto nuevo descarta S5; no se añade una excepción por fuente.
+
 El informe corto de P3a clasifica 63/63 defectos completos por nuevos falsos
 positivos frente al oráculo (38 con uno, 25 con dos); 17 de esos 63 tenían
 distancia cero en `main` y pasan a distancia 2 o 4. Este dato obliga a
