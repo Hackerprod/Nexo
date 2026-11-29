@@ -1,5 +1,7 @@
 # C3 referencia ejecutable: pasos de construcción (propuesta A, sin PASS)
 
+**D15 (2026-11-29): esta secuencia P1–P5 es histórica y queda sustituida.** C3a se limita a P2a + M2 + W1/W1a; RC1, ST1 y el operando diferido pasan a C6. `failed_nested_if_no_retroactive_index` conserva `main` por D9. Propiedad v16: 22/74, 5/45, 8/13. El código continúa en P2a; la puerta de C3a no está cerrada. Véase R6-final §D15.
+
 Base de código: `origin/i07c-rediseno-c2-perf` `3ec6f89`; contrato: R6-final v15f §3–§7, `r9-commit-gates.json` C3 y la corrección `docs/correcciones/I07c-C3-expected-provisional-r2.md` tras B r28. Rama exclusiva `i07c-rediseno-c3-ref`. El JSON ajeno `c2-r25-trace-3.json` no pertenece a esta rama. Se ejecuta `owned_rows_gate.py --commit C3` completo tras cada paso; los grupos de abajo identifican qué fallos debe retirar cada commit. Los IDs ya conformes en C2 permanecen conformes. La fila ambigua `failed_nested_if_no_retroactive_index` conserva `main` por D9 hasta que el ADR cierre su relación; no pasa a C4/C5.
 
 | Paso | Cambio causal único y filas nuevas que debe resolver | Controles que no debe alterar |

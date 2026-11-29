@@ -8,6 +8,8 @@ C6 retira el camino X de completación retroactiva de la hoja `Deferred`: `expr_
 
 La transferencia se apoya en S4a/S4b/S5/P3b4/P3b6 (59/63/64/17/21 defectos D12), la bisección S1–S4 y N1 de B r29: una asignación posterior cambia el sitio de un error de una hoja ya visitada. Diez de los 21 defectos de P3b6 son uniones de forma compuesta. C4/C5/C6 deben adjudicar las fuentes y reducciones de `c3-p3b6-rejected.md`, `c3-p3b6-s4-debug-v16.json`, `c3-p3b4-short-v16.json`, `c3-p3a-s4b-audit-v16.json` y `c2-min-d12-reductions-v15f.json` como checklist D12; ningún caso señalado queda diferido indefinidamente.
 
+Checklist nominal D12: P3b4 semillas 206, 261, 310, 375, 388, 443, 452, 520, 530, 548, 555, 693, 694, 736, 755, 899, 937; P3b6 semillas 53, 66, 219, 261, 306, 375, 388, 443, 452, 470, 520, 548, 555, 563, 693, 694, 755, 770, 899, 910, 937. Las fuentes ASCII y SHA de cada semilla están en los dos JSON `c3-p3b*-short-v16.json`. Los mínimos reducidos de 130 B (E0103 falso sobre `a=[]`) y 198 B (origen de `expected_type`) tienen fuente ASCII y SHA en `c3_s4_regression_gate.py`, y salidas en `c3-p3b6-s4-debug-v16.json`. **Las otras semillas aún no tienen reducciones individuales**: C4/C5/C6 deben producirlas y adjudicarlas antes de cerrar su tramo. El auditor S4b conserva las 63 semillas defectuosas y 20 de conservación D9.
+
 Propiedad acumulada v16 (dirigidas/matriz/congeladas): C2 8/0/2; C3 22/5/8; C4 30/13/10; C5 72/45/12; C6 74/45/13. Cada fila tiene un dueño único en `r9-commit-gates.json`. Las asignaciones y cifras v15f que siguen son historia y no redefinen D15.
 
 ## Continuación 62 — C3 P3a dividido, referencia todavía no cerrada
