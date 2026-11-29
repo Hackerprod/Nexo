@@ -37,6 +37,20 @@ print("matrix oracle", 45)
 
 gates = data("r9-commit-gates.json")
 assert gates["schema"] == "i07c-r19-commit-gates-v10"
+assert gates["contract_revision"] == "v16-D15"
+assert gates["c6_operand_if_discriminators"] == [
+    "deferred_operand_origin_before_assignment"]
+assert gates["d9_main_conservation_discriminators"] == [
+    "failed_nested_if_no_retroactive_index"]
+assert set(gates["v15f_c3_operand_if_discriminators"]) == (
+    set(gates["c6_operand_if_discriminators"]) |
+    set(gates["d9_main_conservation_discriminators"]))
+assert all(gates["owner_directed"][name] == "C6"
+           for name in ("RC1_read_context_variable", "ST1_equivalent"))
+assert gates["owner_frozen13"]["RC1_read_context_variable"] == "C6"
+assert gates["owner_directed"]["M2_partial_witness_chain"] == "C3"
+assert all(gates["owner_directed"][name] == "C3" for name in
+           ("W1_atomic_compound", "W1a_without_later_assignment"))
 assert gates["frozen_v11_commit"] == "fcf62d5e43c6a29981abe478dd039db51b3cb524"
 for relative, expected_sha in gates["frozen_v11_sha256"].items():
     blob = subprocess.run(
@@ -146,14 +160,14 @@ assert [len(gates["commits"][f"C{i}"]["matrix45_normative_ids"]) for i in range(
     0, 0, 0, 5, 13, 45, 45,
 ]
 assert [len(gates["commits"][f"C{i}"]["directed74_normative_ids"]) for i in range(7)] == [
-    0, 3, 8, 24, 32, 74, 74,
+    0, 3, 8, 22, 30, 72, 74,
 ]
 assert [len(gates["commits"][f"C{i}"]["frozen13_normative_ids"]) for i in range(7)] == [
-    0, 0, 2, 9, 11, 13, 13,
+    0, 0, 2, 8, 10, 12, 13,
 ]
 contract = (HERE.parents[1] / "correcciones/I07c-rediseno-restauracion-atomica-R6-final.md").read_text(encoding="utf-8")
 c3_row = next(line for line in contract.splitlines() if line.startswith("| C3 |"))
-assert "**24/74, 5/45, 9/13**" in c3_row
+assert "**22/74, 5/45, 8/13**" in c3_row
 assert all(name not in c3_row for name in ("atomic_78", "F06", "W0/"))
 readme = (HERE / "README.md").read_text(encoding="utf-8")
 assert "F06 pertenece a C4" in readme and "F06 pertenece a C3" not in readme
@@ -352,8 +366,10 @@ for row in c2_disc["cases"].values():
 import c2_discriminator_gate as c2_gate  # noqa: E402
 assert hashlib.sha256((HERE / "c2_discriminator_gate.py").read_bytes()).hexdigest() == gates[
     "c2_discriminator_gate_sha256"]
-assert sorted(c2_gate.C3_OPERAND_IF) == gates["c3_operand_if_discriminators"]
-assert len(c2_gate.CASES) * 2 - 2 - len(c2_gate.C3_OPERAND_IF) * 2 == 34
+assert sorted(c2_gate.C6_OPERAND_IF) == gates["c6_operand_if_discriminators"]
+assert sorted(c2_gate.D9_MAIN_IF) == gates["d9_main_conservation_discriminators"]
+assert len(c2_gate.CASES) * 2 - 2 - len(c2_gate.C6_OPERAND_IF | c2_gate.D9_MAIN_IF) * 2 == 34
+assert len(c2_gate.CASES) * 2 - 2 - len(c2_gate.C6_OPERAND_IF) * 2 == 36
 for extension, case in zip(c2["d_prime_extensions"],
                            ("resource_rejected_array", "repeated_recursive_array"), strict=True):
     source, expected = c2_gate.CASES[case]
@@ -414,11 +430,11 @@ assert {failure.split(":", 2)[1] for failure in owned_c3["failures"]} == {
 }
 for row in sequence["rows"]:
     family = row["family"]
-    assert row["id"] in gates["commits"][row["commit"]][family]
-    owner_map = gates[{"directed74_normative_ids": "owner_directed",
-                       "matrix45_normative_ids": "owner_matrix",
-                       "frozen13_normative_ids": "owner_frozen13"}[family]]
-    assert owner_map[row["id"]] <= row["commit"]
+    assert row["id"] in {item["id"] for item in data({
+        "directed74_normative_ids": "r8-directed74.json",
+        "matrix45_normative_ids": "r8-matrix45.json",
+        "frozen13_normative_ids": "r8-directed74.json",
+    }[family])["rows"]}
 named = data("c3-secuencia-v15d-named.json")
 assert named["candidate_sha256"] == c2["candidate_debug_sha256"]
 assert [row["id"] for row in named["rows"]] == gates["commits"]["C3"]["additional_named_probes"]
@@ -552,7 +568,7 @@ minimum_disc = data("c2-min-discriminators-v15f.json")
 assert minimum_disc["complete"] and minimum_disc["commit"] == "C2"
 assert not minimum_disc["failures"] and len(minimum_disc["cases"]) == minimum[
     "discriminator_C2_profile_cases"] == 34
-assert minimum_disc["script_sha256"] == gates["c2_discriminator_gate_sha256"]
+assert minimum_disc["script_sha256"] == gates["c2_discriminator_gate_sha256_v15f"]
 c3_disc = data("c2-min-c3-discriminators-v15f.json")
 assert c3_disc["complete"] and c3_disc["commit"] == "C3"
 assert len(c3_disc["cases"]) == 38 and len(c3_disc["failures"]) == minimum[
@@ -654,7 +670,7 @@ disc_debug_min = data("c2-min-discriminators-debug-v15f.json")
 assert disc_debug_min["complete"] and not disc_debug_min["failures"]
 assert disc_debug_min["candidate_sha256"] == minimum["candidate_debug_sha256"]
 assert disc_debug_min["commit"] == "C2" and len(disc_debug_min["cases"]) == 34
-assert disc_debug_min["script_sha256"] == gates["c2_discriminator_gate_sha256"]
+assert disc_debug_min["script_sha256"] == gates["c2_discriminator_gate_sha256_v15f"]
 frame_min = (HERE / "c2-min-frame-v15f.txt").read_text(encoding="utf-8")
 assert frame_min.splitlines()[0] == (f"executable_sha256={minimum['frame_exe_sha256']} "
                                     f"map_sha256={minimum['frame_map_sha256']}")

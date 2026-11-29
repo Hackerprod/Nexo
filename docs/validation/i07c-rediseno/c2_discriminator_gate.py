@@ -110,13 +110,10 @@ EXPECTED_REL = {
     "later_union_deferred_conflicts_report_first_only": {0: (56, 58), 1: (151, 156)},
 }
 
-# D13: these two sources require ResultStatus/JoinRecord for an if used as
-# a literal operand. Each is exercised in two profiles and by check/run:
-# eight invocations move together to C3.
-C3_OPERAND_IF = frozenset({
-    "deferred_operand_origin_before_assignment",
-    "failed_nested_if_no_retroactive_index",
-})
+# D15: the operand requiring removal of retroactive Deferred completion is
+# owned by C6. The other operand keeps main's output by D9 in C3-C6.
+C6_OPERAND_IF = frozenset({"deferred_operand_origin_before_assignment"})
+D9_MAIN_IF = frozenset({"failed_nested_if_no_retroactive_index"})
 
 
 def observed(binary, case_path, source, profile, verb):
@@ -146,18 +143,25 @@ def observed(binary, case_path, source, profile, verb):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--candidate-exe", type=Path, required=True)
+    parser.add_argument("--main-exe", type=Path)
     parser.add_argument("--case", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--commit", choices=("C2", "C3"), default="C2")
+    parser.add_argument("--commit", choices=tuple(f"C{i}" for i in range(2, 7)), default="C2")
     args = parser.parse_args()
+    if args.commit != "C2" and args.main_exe is None:
+        parser.error("--main-exe is required for the D9 main-conservation case")
     report = {"schema": "i07c-c2-discriminators-v2", "complete": True,
               "commit": args.commit,
               "candidate_sha256": hashlib.sha256(args.candidate_exe.read_bytes()).hexdigest(),
+              "main_sha256": (hashlib.sha256(args.main_exe.read_bytes()).hexdigest()
+                              if args.main_exe else None),
               "script_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
               "cases": {}, "failures": []}
     for profile in ("f0-0002-b-v2", "f0-0003-b-v1"):
         for name, (source, expected) in CASES.items():
-            if args.commit == "C2" and name in C3_OPERAND_IF:
+            if args.commit == "C2" and name in C6_OPERAND_IF | D9_MAIN_IF:
+                continue
+            if args.commit in ("C3", "C4", "C5") and name in C6_OPERAND_IF:
                 continue
             # Some is introduced after the f0-0002 profile. The remaining
             # discriminators are valid in both profiles.
@@ -174,7 +178,29 @@ def main():
                     kind, got, related = observed(args.candidate_exe, args.case, source, profile, verb)
                     row["observed"][verb] = {"outcome": kind, "diagnostics": got,
                                              "expected_type_spans": related}
-                    if got != expected or (kind == "rejected") != bool(expected):
+                    if name in D9_MAIN_IF:
+                        main_kind, main_got, main_related = observed(
+                            args.main_exe, args.case, source, profile, verb)
+                        row["expected_main"] = {
+                            "outcome": main_kind, "diagnostics": main_got,
+                            "expected_type_spans": main_related,
+                        }
+                        if (kind, got, related) != (main_kind, main_got, main_related):
+                            report["failures"].append(
+                                f"{key}:{verb}: D9 differs from main")
+                        main_bytes = subprocess.run(
+                            [str(args.main_exe), verb, str(args.case), "--profile", profile,
+                             "--format", "json"], capture_output=True, timeout=20, check=False)
+                        candidate_bytes = subprocess.run(
+                            [str(args.candidate_exe), verb, str(args.case), "--profile", profile,
+                             "--format", "json"], capture_output=True, timeout=20, check=False)
+                        if (main_bytes.returncode, main_bytes.stdout, main_bytes.stderr) != (
+                            candidate_bytes.returncode, candidate_bytes.stdout,
+                            candidate_bytes.stderr,
+                        ):
+                            report["failures"].append(
+                                f"{key}:{verb}: D9 full output differs from main")
+                    elif got != expected or (kind == "rejected") != bool(expected):
                         report["failures"].append(f"{key}:{verb}: {kind}, {got!r}")
                     for index, span in EXPECTED_REL.get(name, {}).items():
                         if related[index] != span:

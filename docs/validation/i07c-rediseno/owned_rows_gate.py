@@ -57,6 +57,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     gates = read("r9-commit-gates.json")
+    assert gates["contract_revision"] == "v16-D15"
     rows = {name: {row["id"]: row for row in read(filename)["rows"]}
             for name, filename in FAMILIES}
     counts = {}
@@ -71,10 +72,12 @@ def main():
         assert prior["complete"] and not prior["failures"]
         assert prior["commit"] == f"C{int(args.commit[1:]) - 1}"
         assert prior["main_sha256"] == sha(args.main_exe)
-        assert prior["runner_sha256"] == sha(Path(__file__))
+        assert prior["runner_sha256"] in (
+            sha(Path(__file__)), gates["owned_rows_gate_sha256_v15f"])
     if args.commit == "C2" and prior is None:
         parser.error("C2 requires --previous C1 to check F06 oracle-to-main regression")
-    report = {"schema": "i07c-r16-owned-rows-v1", "commit": args.commit, "complete": True,
+    report = {"schema": "i07c-r16-owned-rows-v1", "contract_revision": gates["contract_revision"],
+              "commit": args.commit, "complete": True,
               "main_sha256": sha(args.main_exe), "candidate_sha256": sha(args.candidate_exe),
               "runner_sha256": sha(Path(__file__)), "counts": counts,
               "f06_class": None, "failures": []}
