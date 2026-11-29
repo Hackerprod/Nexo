@@ -4,6 +4,71 @@ use nexo::ir::{CompileError, check_scalar, compile_scalar};
 
 const DV: &str = "(if true then {return;} else {return;})";
 
+fn code_primary(source: &str) -> Vec<(String, u64, u64)> {
+    check_proposed("condition.n", source, false)
+        .unwrap_err()
+        .into_iter()
+        .map(|mut error| {
+            error.publish("condition.n", source).unwrap();
+            let primary = error.primary_span.unwrap();
+            (error.code, primary.start, primary.end)
+        })
+        .collect()
+}
+
+#[test]
+fn failed_if_condition_keeps_independent_nested_constructor_causes() {
+    // D9/D12: a failed condition must not erase earlier constructor errors
+    // or invent a later join site while preserving the visited continuations.
+    let source = "fn Main(){let p=true;let ar=[];var q=[];var r=[];var s=[];let a0=[(if 1then(if p then(if p then q[0]else r[0])else(if q then q else r)) else (if ar then ([r]) else (if p then[0] else q[0]))),r];}";
+    let actual = code_primary(source);
+    for span in [(28, 30), (37, 39), (46, 48), (55, 57)] {
+        assert!(
+            actual.contains(&("NX-E0103".into(), span.0, span.1)),
+            "{actual:?}"
+        );
+    }
+    assert!(actual.contains(&("NX-E0102".into(), 70, 71)), "{actual:?}");
+    assert!(
+        !actual.contains(&("NX-E0102".into(), 118, 119)),
+        "{actual:?}"
+    );
+    assert!(
+        !actual.contains(&("NX-E1303".into(), 125, 126)),
+        "{actual:?}"
+    );
+}
+
+#[test]
+fn failed_if_condition_does_not_reassign_constructor_error_after_first_join() {
+    let source = "fn Main(){let p=true;let ar=[];let aar=[[1]];var q=[];var r=[];var s=[];let a0=[(if p then(if p then(if ar then[0]else r[0])else(if p then[r] else q)) else (if p then (if p then s else aar) else (if p then [r] else r)))];}";
+    let actual = code_primary(source);
+    assert!(actual.contains(&("NX-E0103".into(), 28, 30)), "{actual:?}");
+    assert!(
+        actual.contains(&("NX-E1303".into(), 185, 188)),
+        "{actual:?}"
+    );
+    assert!(
+        !actual.contains(&("NX-E1303".into(), 215, 216)),
+        "{actual:?}"
+    );
+}
+
+#[test]
+fn unmodeled_fixed_variable_witness_keeps_prior_primary() {
+    // D9 no_fijado T1: preserve main until this witness is modeled.
+    let source = "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=[q,(if 1then(if p then[r]else ar)else(if p then[] else s))];let a1=(if p then (if 1 then [q,r] else ar) else (if p then true else ar));}";
+    let actual = code_primary(source);
+    assert!(
+        actual.contains(&("NX-E1303".into(), 186, 190)),
+        "{actual:?}"
+    );
+    assert!(
+        !actual.contains(&("NX-E1303".into(), 196, 198)),
+        "{actual:?}"
+    );
+}
+
 #[test]
 #[ignore = "C4: contaminated condition and constructor duties require one result-status mechanism"]
 fn invalid_if_condition_does_not_lend_branch_type_to_outer_union() {

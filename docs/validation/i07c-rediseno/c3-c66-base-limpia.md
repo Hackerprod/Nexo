@@ -75,3 +75,38 @@ puertas `match_gate`/`f2_ne_gate` intactas. La nueva pasada completa
 comprobará que los cinco recuentos ya observados coinciden antes de
 aceptar cualquier informe final. La pasada secuencial parcial no es
 evidencia de éxito.
+
+## Resultado del gate completo de la base D16
+
+`c3-c66-cross-gate.json` (blob Git SHA-256
+`d39f6b1942100eaa2fe658283c00a646d162f32d262bf17d55db60782284e3f5`)
+tiene `complete=true`, 20 corpus y 151.188 filas. Binario C3 recompilado
+en el worktree limpio: SHA-256 `883328a6d7b9e87f8af453c71b30642b06f6f425af95e3c0b12432c9354d399f`.
+Los cinco primeros corpus reproducen exactamente sus recuentos de la
+pasada secuencial. El mapa `class_by_row` entero es igual al previo C2:
+OK 62.755, C 16.678, U 71.753, H 2; A/D/A-unmodeled/H-divergent 0.
+No hay retroceso B→C. `match_gate` aporta las **15 fallas D6** enumeradas
+arriba; `f2_ne_gate`, los 88 `match` conservados y los siete exteriores
+no añaden fallos. El gate completo es **FAIL**, no una referencia C3.
+
+La batería dirigida `c3-c66-named.json` (blob Git SHA-256
+`aba3785c5911b52a33a66fe5e020031cdcffaaa0b9772ecf426faff3d6250dfe`)
+reproduce M1 2/2, pero T5-array **0/5**. Las filas 1089, 1217, 1373,
+1421 y 1559 conservan la fuente/perfil/SHA y el esperado normativo en
+`r8-t5-array5.json`; el informe registra cada salida obtenida. En 1089
+falta E0103 `[70,72)`; 1217 añade E0102 `[180,182)`; 1373 pierde
+E0103 `[70,72)` y añade E0102 `[161,163)`; 1421 pierde E0103
+`[70,72)`; 1559 pierde E0103 `[61,63)` y `[70,72)`. Son bloqueantes
+reproducibles por deber de constructor, además de D6. Por ello siguen
+sin ejecutar como cierre los fuzz grandes, D14, /MAP y las semillas
+110677/116916; no se publica v16 definitiva ni se solicita PASS.
+
+Tres regresiones ejecutables en `tests/i07c_deferred_constraints.rs`
+fijan los testigos D-first, D-constructor y A-unmodeled del primer
+introductor P1a sin congelar los diagnósticos históricos excedentes:
+exigen las causas independientes, prohíben los nuevos falsos positivos
+y preservan el primario de `main` mientras D9 marca T1 `no_fijado`.
+La batería dirigida `cargo test --test suite i07c_deferred_constraints`
+terminó 14 pasadas, 1 ignorada (RS1 transferida a C4), 0 fallos.
+La puerta completa del árbol que añade estas tres regresiones sigue
+pendiente; el registro verde anterior corresponde al commit de retirada.

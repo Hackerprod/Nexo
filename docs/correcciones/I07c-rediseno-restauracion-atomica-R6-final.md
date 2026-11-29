@@ -27,6 +27,22 @@ puertas de cierre. C2 falla las 15 D6 en `candidate_gate.match_gate`;
 por eso identidad con C2 no es un PASS de C3. No se declara referencia ni
 se anticipa el cierre de estas obligaciones.
 
+La puerta completa de la base D16 (`c3-c66-cross-gate.json`) clasifico
+los 20 corpus y 151.188 filas con mapa por fila identico a C2: OK 62.755,
+C 16.678, U 71.753, H 2, sin A/D/A-unmodeled/H-divergent ni B→C.
+Su unico conjunto de fallos son las 15 D6 de `match`: indices 5, 7, 37,
+57, 59, 62, 65, 67, 68, 69, 71, 72, 78, 79 y 102. F2 y los siete
+exteriores no agregan fallos. La medicion dirigida de `r8-m1.json` y
+`r8-t5-array5.json` (`c3-c66-named.json`) dio M1 2/2 y T5 0/5;
+las cinco filas T5 1089, 1217, 1373, 1421 y 1559 tienen diferencias
+de diagnostico reproducibles. Estas obligaciones conservan el esperado
+ADR y bloquean cualquier PASS o referencia final C3. B r30 debe
+revalidar el alcance causal antes de implementar una nueva ruta de
+`ResultStatus`/`ConstructorDuty`/vista `match`.
+Tres regresiones D9/D12 ejecutables en `tests/i07c_deferred_constraints.rs`
+fijan los testigos D-first, D-constructor y A-unmodeled de P1a; la
+bateria dirigida dio 14 pasadas, 1 ignorada con dueno C4 y 0 fallos.
+
 ## D15 — C3a y transferencia a C6 (v16, historico tras D16)
 
 D15 propuso P2a y W1/W1a (origen aplanado y atomicidad compuesta) para C3a; D16 retira ambos. M2 pasa a C4 por la adjudicación D13 de la continuación 65: su bloqueo reproducible es el deber de constructor recursivo. No incorpora agenda lógica, `Suspended`, ni un `ConstructorDuty` ajeno. Si hace falta capturar contexto, se usa `ConsumerId` más ordinal en la primera visita, sin reutilizar `EqualityId`.
