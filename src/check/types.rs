@@ -13948,6 +13948,11 @@ impl Checker<'_> {
             *invalid = true;
             return Ok(());
         }
+        let _entry_leaf = if !self.planning && items.get(*next + 1).is_some_and(Self::is_value_if) {
+            self.entry_projection_leaf(item)
+        } else {
+            None
+        };
         if self
             .graph
             .has(&span_key(item.span()), OccurrenceFlag::PendingDomain)
