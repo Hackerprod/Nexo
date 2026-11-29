@@ -1101,7 +1101,6 @@ struct Completion {
 struct ReadComponent {
     root: u64,
     concrete: Option<Type>,
-    array_element: Option<u64>,
 }
 
 #[derive(Clone, Debug)]
@@ -2802,7 +2801,6 @@ impl InferenceGraph {
                 ReadComponent {
                     root,
                     concrete: node.concrete.as_ref().map(|(ty, _)| ty.clone()),
-                    array_element: node.array_child,
                 },
             );
             if let Some(child) = node.array_child {
@@ -5375,41 +5373,6 @@ impl Checker<'_> {
             .concrete
             .as_ref()?;
         (current.0 != *captured).then(|| captured.clone())
-    }
-
-    // Resolve a projected leaf from the graph captured at this read's entry.
-    // The result remains private to the caller until its equality is owned.
-    #[inline(never)]
-    fn entry_projection_leaf(&mut self, expression: &Expr) -> Option<u64> {
-        let mut source = expression;
-        let mut depth = 0;
-        loop {
-            match source {
-                Expr::Group(inner, _) => source = inner,
-                Expr::Index { target, .. } => {
-                    depth += 1;
-                    source = target;
-                }
-                _ => break,
-            }
-        }
-        if depth == 0 {
-            return None;
-        }
-        let id = self.binding_variable_at_source(source)?;
-        let context = self
-            .graph
-            .read_contexts
-            .get(&self.frame_occurrence_id(source))?;
-        let mut leaf = id;
-        for _ in 0..depth {
-            leaf = context.components.get(&leaf)?.array_element?;
-        }
-        let unresolved_at_entry = context.components.get(&leaf)?.concrete.is_none();
-        if !unresolved_at_entry || self.concrete(leaf).is_none() {
-            return None;
-        }
-        Some(leaf)
     }
 
     fn require_array(&mut self, id: u64, origin: &Span) -> Result<u64, Box<Diagnostic>> {
@@ -13948,11 +13911,6 @@ impl Checker<'_> {
             *invalid = true;
             return Ok(());
         }
-        let entry_leaf = if !self.planning && items.get(*next + 1).is_some_and(Self::is_value_if) {
-            self.entry_projection_leaf(item)
-        } else {
-            None
-        };
         if self
             .graph
             .has(&span_key(item.span()), OccurrenceFlag::PendingDomain)
@@ -13998,12 +13956,11 @@ impl Checker<'_> {
             }
             return Ok(());
         }
-        if entry_leaf.is_some()
-            || self
-                .graph
-                .has(&span_key(item.span()), OccurrenceFlag::Deferred)
+        if self
+            .graph
+            .has(&span_key(item.span()), OccurrenceFlag::Deferred)
         {
-            if let Some(id) = entry_leaf.or_else(|| self.expression_variable(item)) {
+            if let Some(id) = self.expression_variable(item) {
                 self.require_copyable(id, &Self::primary_span(item), false)?;
                 if let Some(expected_item) = item_type.as_ref() {
                     // item_type is assigned only from a
