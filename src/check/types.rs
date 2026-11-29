@@ -2475,7 +2475,6 @@ enum MatchAction<'a> {
 
 struct IfProgress<'a> {
     expr: &'a Expr,
-    consumer: ConsumerId,
     next_child_index: u32,
     condition: &'a Expr,
     then_block: &'a Block,
@@ -2489,6 +2488,14 @@ struct IfProgress<'a> {
     condition_contaminated: bool,
     stage: IfStage,
     branch: Option<BranchProgress<'a>>,
+    join: JoinRecord,
+}
+
+// An if's candidate witness and its own incompatibility belong to the
+// consumer, not to the branch that happens to be visited last. Later C3
+// steps attach the equality ordinals and source occurrences to this record.
+struct JoinRecord {
+    owner: ConsumerId,
     first: Option<Type>,
     first_failed: bool,
     first_anchored: bool,
@@ -12466,11 +12473,6 @@ impl Checker<'_> {
                             };
                             frames.push(Frame::If(Box::new(IfProgress {
                                 expr: inner,
-                                consumer: ConsumerId::new(
-                                    self.frame_occurrence_id(inner),
-                                    ConsumerClass::IfContinuation,
-                                    0,
-                                ),
                                 next_child_index: 0,
                                 condition,
                                 then_block,
@@ -12484,15 +12486,22 @@ impl Checker<'_> {
                                 condition_contaminated: false,
                                 stage: IfStage::Condition,
                                 branch: None,
-                                first: None,
-                                first_failed: false,
-                                first_anchored: false,
-                                first_partial: false,
-                                first_span: None,
-                                first_for_anchor: None,
-                                anchor_error: None,
-                                anchor_pending: false,
-                                anchor: None,
+                                join: JoinRecord {
+                                    owner: ConsumerId::new(
+                                        self.frame_occurrence_id(inner),
+                                        ConsumerClass::IfContinuation,
+                                        0,
+                                    ),
+                                    first: None,
+                                    first_failed: false,
+                                    first_anchored: false,
+                                    first_partial: false,
+                                    first_span: None,
+                                    first_for_anchor: None,
+                                    anchor_error: None,
+                                    anchor_pending: false,
+                                    anchor: None,
+                                },
                             })));
                             inner = condition;
                             inner_context = OwnedCheckContext::new(CheckContext {
@@ -14890,13 +14899,13 @@ impl Checker<'_> {
         let then_block = progress.then_block;
         let otherwise = progress.otherwise;
         let expected = progress.branch_context.expected.as_ref();
-        let first = progress.first.clone();
-        let first_failed = progress.first_failed;
-        let first_anchored = progress.first_anchored;
-        let first_partial = progress.first_partial;
-        let first_for_anchor = progress.first_for_anchor.clone();
-        let anchor_error = progress.anchor_error.take();
-        let anchor_pending = progress.anchor_pending;
+        let first = progress.join.first.clone();
+        let first_failed = progress.join.first_failed;
+        let first_anchored = progress.join.first_anchored;
+        let first_partial = progress.join.first_partial;
+        let first_for_anchor = progress.join.first_for_anchor.clone();
+        let anchor_error = progress.join.anchor_error.take();
+        let anchor_pending = progress.join.anchor_pending;
         let first_var = branch_value_expr(then_block).and_then(|e| self.expression_variable(e));
         let second_var = match otherwise {
             Some(Else::Block(b)) => branch_value_expr(b).and_then(|e| self.expression_variable(e)),
@@ -15062,7 +15071,7 @@ impl Checker<'_> {
     ) -> IfAction<'b> {
         let mut returned = returned;
         loop {
-            progress.consumer.slot = progress.next_child_index;
+            progress.join.owner.slot = progress.next_child_index;
             match progress.stage {
                 IfStage::Condition => {
                     let condition_result = returned.take().expect("if condition has a result");
@@ -15151,9 +15160,9 @@ impl Checker<'_> {
                             return IfAction::Value(expr, context);
                         }
                         BranchAction::Done(first, failed, anchored) => {
-                            progress.first = first;
-                            progress.first_failed = failed;
-                            progress.first_anchored = anchored;
+                            progress.join.first = first;
+                            progress.join.first_failed = failed;
+                            progress.join.first_anchored = anchored;
                             progress.branch = None;
                             if let Err(error) = self.if_after_first(progress) {
                                 return IfAction::Done(Err(error));
@@ -15169,7 +15178,7 @@ impl Checker<'_> {
                                             .expected_span
                                             .clone(),
                                         check_here: true,
-                                        anchor: progress.anchor.clone(),
+                                        anchor: progress.join.anchor.clone(),
                                         outer_compare: false,
                                         related_expected: progress.branch_context.related_expected,
                                         deferred_element: progress.branch_context.deferred_element,
@@ -15214,11 +15223,11 @@ impl Checker<'_> {
                         BranchAction::Done(second, failed, anchored) => {
                             if let Some(Else::Block(block)) = progress.otherwise
                                 && progress.branch_context.expected.is_none()
-                                && progress.anchor_error.is_none()
+                                && progress.join.anchor_error.is_none()
                                 && !failed
                                 && !anchored
                                 && let (Some((base, base_span)), Some(found)) =
-                                    (progress.anchor.as_ref(), second.as_ref())
+                                    (progress.join.anchor.as_ref(), second.as_ref())
                             {
                                 let found_span =
                                     branch_value_span(block).unwrap_or_else(|| block.span.clone());
@@ -15234,7 +15243,7 @@ impl Checker<'_> {
                                     Err(error) if error.operation == Operation::AnalysisLimit => {
                                         return IfAction::Done(Err(error));
                                     }
-                                    Err(error) => progress.anchor_error = Some(error),
+                                    Err(error) => progress.join.anchor_error = Some(error),
                                     Ok(_) => {}
                                 }
                             }
@@ -15270,33 +15279,34 @@ impl Checker<'_> {
 
     fn if_after_first(&mut self, progress: &mut IfProgress<'_>) -> Result<(), Box<Diagnostic>> {
         let then_block = progress.then_block;
-        progress.first_anchored |= branch_value_expr(then_block).is_some_and(|expr| {
+        progress.join.first_anchored |= branch_value_expr(then_block).is_some_and(|expr| {
             self.graph
                 .has(&span_key(expr.span()), OccurrenceFlag::FailedJoin)
                 && !self
                     .graph
                     .has(&span_key(expr.span()), OccurrenceFlag::PartialNormal)
         });
-        progress.first_partial = branch_value_expr(then_block).is_some_and(|expr| {
+        progress.join.first_partial = branch_value_expr(then_block).is_some_and(|expr| {
             self.graph
                 .has(&span_key(expr.span()), OccurrenceFlag::PartialNormal)
         });
-        progress.first_span = branch_value_span(then_block);
-        progress.first_for_anchor = progress.first.clone().or_else(|| {
+        progress.join.first_span = branch_value_span(then_block);
+        progress.join.first_for_anchor = progress.join.first.clone().or_else(|| {
             branch_value_expr(then_block)
                 .and_then(|expr| self.expression_variable(expr))
                 .map(Type::Deferred)
         });
         if progress.branch_context.expected.is_none()
-            && (!progress.first_failed || progress.first_partial)
-            && !progress.first_anchored
+            && (!progress.join.first_failed || progress.join.first_partial)
+            && !progress.join.first_anchored
             && let (Some((base, base_span)), Some(found)) = (
                 progress.branch_context.anchor.as_ref(),
-                progress.first_for_anchor.as_ref(),
+                progress.join.first_for_anchor.as_ref(),
             )
         {
             let pending_before_anchor = self.pending_join_count();
             let found_span = progress
+                .join
                 .first_span
                 .clone()
                 .unwrap_or_else(|| then_block.span.clone());
@@ -15309,18 +15319,20 @@ impl Checker<'_> {
                 true,
             ) {
                 Err(error) if error.operation == Operation::AnalysisLimit => return Err(error),
-                Err(error) => progress.anchor_error = Some(error),
+                Err(error) => progress.join.anchor_error = Some(error),
                 Ok(_) => {}
             }
-            progress.anchor_pending = self.pending_join_count() > pending_before_anchor;
+            progress.join.anchor_pending = self.pending_join_count() > pending_before_anchor;
         }
-        progress.anchor = progress.branch_context.anchor.clone().or_else(|| {
-            ((!progress.first_failed || progress.first_partial) && !progress.first_anchored)
+        progress.join.anchor = progress.branch_context.anchor.clone().or_else(|| {
+            ((!progress.join.first_failed || progress.join.first_partial)
+                && !progress.join.first_anchored)
                 .then(|| {
                     progress
+                        .join
                         .first_for_anchor
                         .as_ref()
-                        .zip(progress.first_span.as_ref())
+                        .zip(progress.join.first_span.as_ref())
                         .map(|(ty, span)| (ty.clone(), span.clone()))
                 })
                 .flatten()
@@ -15350,13 +15362,14 @@ impl Checker<'_> {
         };
         let anchor = if inner_shape_conflict
             && progress
+                .join
                 .anchor
                 .as_ref()
                 .is_some_and(|(ty, _)| self.resolved_join_side(ty.clone()).is_none())
         {
             None
         } else {
-            progress.anchor.clone()
+            progress.join.anchor.clone()
         };
         OwnedCheckContext {
             expected: progress.branch_context.expected.clone(),
