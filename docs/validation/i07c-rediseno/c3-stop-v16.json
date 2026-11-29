@@ -1,0 +1,46 @@
+{
+  "schema": "i07c-c3-stop-v16-v1",
+  "status": "stopped_without_pass",
+  "retained_commit": "7efead97fecbe8c07e3c6c2ad6b222ffda7bfa1c",
+  "retained_release_sha256": "d51d3818e8bada002bd60f29e661ab693950921fe5dc2f95f0f9a3d436e476c9",
+  "rejected_experiment_release_sha256": "1e11faec51dcf8bd7fbda07a94c350da2ef7ea1212a7f22328394443fc770fd9",
+  "rejected_experiment_patch_sha256": "3456ed20784b02d744a44678357bb82032a266ccca2ea8252ae1e6c25ad8e13b",
+  "main_release_sha256": "585880cdec018073f72a93b32945b64c2daee6d759e789d0d04c8890aa6ea680",
+  "c2_release_sha256": "a08eeae22d7ba380ed87017e85e1ab0ba84e74078ab300458b23f4ceef9d0396",
+  "owned_conforming": {
+    "c2": {"directed": 18, "matrix": 5, "frozen": 4},
+    "p1a": {"directed": 19, "matrix": 5, "frozen": 5},
+    "p2a": {"directed": 19, "matrix": 5, "frozen": 5},
+    "p3a_rejected": {"directed": 21, "matrix": 5, "frozen": 6}
+  },
+  "discriminator_failures_of_38": {"c2": 8, "p1a": 8, "p2a": 8, "p3a_rejected": 36},
+  "p3a_short_d12": {
+    "unique_sources": 1000,
+    "invalid_if_conditions": 200,
+    "same": 877,
+    "improvement": 40,
+    "complete_defect": 63,
+    "conserve_main": 20,
+    "report_sha256": "0c0dcf9936e254d77cad241738e668f91523f3e9d1000f4da706f9a1a6e73fae"
+  },
+  "p3a_owned_report_sha256": "eef7bfe131402844faccd6c9cf30c3c4b311a765f8bb800a1357b4effecc3bc5",
+  "p3a_discriminator_report_sha256": "b784fd4546a647e0f952ea09b2d9f8b175320a1b5b09ae3f274998a523793868",
+  "repros": [
+    {
+      "kind": "complete_defect",
+      "source": "fn Main(){var a=[];var b=[];var c=[];let a0=[c[0],b[1]];let a1=[b[1],(if false then b[1] else (if true then c else a[0]))];c=[1];}",
+      "source_sha256": "c059f61a29d5d11d62d69b4823f585e8d4371977dfcab5d9376145d99e26d2a2",
+      "oracle": ["rejected", [["NX-E1303", null, [108, 109], "I64", "Array<I64>", [84, 88], [108, 109]]]],
+      "main_and_p2a": ["rejected", [["NX-E0102", "type_mismatch", [108, 109], "I64", "Array<I64>", [64, 68], [108, 109]]]],
+      "p3a": ["rejected", [["NX-E0103", null, [16, 18], "", "", null, null], ["NX-E1303", null, [108, 109], "I64", "Array<I64>", [84, 88], [108, 109]]]]
+    },
+    {
+      "kind": "conserve_main",
+      "source": "fn Main(){let x=1;var left=[];var right=[];var tail=[];let a0=[(if false then right[1] else (if true then tail else left[0])),true];let a1=[left[x],(if false then [left] else right),tail];tail=[1];}",
+      "source_sha256": "68a4c3af3c8a0c5e9491162579b746b2e18c907ebb912b83a42e44e563359bc6",
+      "main_and_p2a": ["rejected", [["NX-E0102", "type_mismatch", [126, 130], "Array<I64>", "Bool", [64, 124], [126, 130]], ["NX-E0102", "type_mismatch", [164, 168], "I64", "Array<Array<I64>>", [140, 147], [164, 168]], ["NX-E0102", "type_mismatch", [175, 180], "Array<I64>", "Array<Array<I64>>", [140, 147], [175, 180]]]],
+      "p3a": ["rejected", [["NX-E0102", "type_mismatch", [126, 130], "Array<I64>", "Bool", [64, 124], [126, 130]], ["NX-E0102", "type_mismatch", [164, 168], "I64", "Array<Array<I64>>", [106, 110], [164, 168]], ["NX-E0102", "type_mismatch", [175, 180], "Array<I64>", "Array<Array<I64>>", [106, 110], [175, 180]]]]
+    }
+  ],
+  "proposed_reassignment": "Combine C3-P2 and C3-P3 into P23 before RC1, ST1 and the eight inherited if-operand discriminator invocations; keep the C3 R9 gate unchanged pending B review. Reassign between commits only if B proves ConstructorDuty of C4 is required."
+}
