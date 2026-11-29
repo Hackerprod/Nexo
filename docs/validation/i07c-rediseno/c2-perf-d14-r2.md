@@ -151,3 +151,16 @@ tomando cross transferido por identidad completa, iteración directa y
 sondeo, variado y B ejecutados directamente. Informe
 `c2-perf-d14-r2-cross-gate.json`. La transferencia se limita a cross;
 el historial y los fuzz tienen reproducción directa adicional.
+
+## Puerta final del commit de evidencia
+
+En worktree limpio de `9f1539f`, `sh scripts/validate.sh` terminó con exit 0:
+fmt, clippy `-D warnings`, 2.229/2.229 tests debug, 2.231/2.231 release,
+y `option_match126`/`result_match126` a 65 KiB 5/5 cada una. Log bruto
+comprimido en `c2-perf-d14-r2-validate.log.gz`; SHA-256 del log
+descomprimido
+`57df26af355e94277170ab7842e1201371c6d917102d1449eec338e50b5ca0d6`.
+El blob Git de `scripts/validate.sh` tiene SHA-256
+`3b53e7a6b1e79984dcbca82d6a8b519fd30d7df6d90c5d8eb56d862e0984fd02`,
+idéntico a `origin/main`. El worktree usó `CARGO_TARGET_DIR` aislado en D:
+y `CARGO_BUILD_JOBS=4` bajo el cerrojo `i07c-rediseno`.
