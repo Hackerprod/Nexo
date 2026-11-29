@@ -1,0 +1,81 @@
+# C2 D14, segunda pasada de rendimiento (PERF-5)
+
+Base C2 de Luna: `9d74beb`; primera optimización: `9f9a6d3` (PERF-3);
+segunda optimización: `02657c7` (PERF-5). Ningún resultado de esta nota
+constituye un veredicto B/D/D'.
+
+## Reproductor y causa medida
+
+`c2_perf_probe.py` genera exactamente el caso de Luna:
+`fn Main(){var q=[];q[0]=MockOpen(1);` seguido de N copias de
+`q=Some(q);q=[];` y `}`. Para N=4.000 son 60.037 bytes y SHA-256 de
+fuente `c22872aa0ceb65d913b23ec7f9fdc359ecc9928a5f1973609fb5492a2f9b4214`.
+También genera el ciclo `q=[r];r=[q];` × 800/1.600/3.200, las fuentes de
+327/148 B y el caso MockOpen con 4.000 pares de bindings independientes.
+
+Perfil temporal de PERF-3, con contadores insertados solo para medir y
+retirados antes de PERF-5. La visita de miembros en
+`published_component_closure` para N=500/1.000/2.000/4.000 creció hasta
+aproximadamente 5/20/80/320 millones; los valores de N=2.000 y 4.000
+fueron 79.927.953 y 319.855.953 al último bloque de 1.000 igualdades.
+Los tiempos del binario
+instrumentado fueron 0,493/1,899/7,729/33,523 s: exponente observado
+aproximado 2,0. El binario PERF-3 sin instrumentar tardó 28,502 s para
+N=4.000 frente a 1,943 s de main en la medición de Luna.
+
+Los contadores de escaneo de `Waiting` y de componentes de sus
+`ReadContext` quedaron en cero para los cuatro tamaños: se construía
+el cierre completo para descubrir que no había testigo concreto. La
+cantidad de registros vivos llegó a 498/998/1.998/3.998 en los puntos
+de muestreo; ese crecimiento no implicó replay. En q/r ×800/1.600,
+PERF-3 visitó 4.679.701/18.639.501 miembros al último bloque muestreado,
+con cero escaneos `Waiting`. Las capturas de contexto y entradas de journal
+son por igualdad; no explican los cientos de millones de visitas observadas.
+
+PERF-5 mantiene un bit de presencia de testigo concreto por raíz del índice
+de componentes publicados. Lo actualiza al publicar y al unir componentes.
+Un positivo obsoleto solo activa el recorrido anterior; un componente sin
+testigo no materializa el cierre. La regresión crea 64 alias sin concreto,
+comprueba cero visitas y luego comprueba que un `I64` despierta al lector
+pendiente. El test dirigido pasó con `nextest --profile default`.
+
+## Medición release
+
+Una pasada en la máquina compartida, `check --profile f0-0003-b-v1
+--format json`. Main release SHA-256 `585880cd`; PERF-5 release
+`a08eeae2`. El informe completo, con SHA-256 de fuentes y salidas, es
+`c2-perf-d14-r2-release.json`.
+
+| Fuente | main, s | PERF-5, s | Factor | Salida byte a byte |
+|---|---:|---:|---:|---|
+| 327 B | 0,898 | 0,999 | 1,11× | igual |
+| 148 B | 0,421 | 0,489 | 1,16× | igual |
+| MockOpen + bindings independientes ×4.000 | 0,209 | 0,218 | 1,04× | igual |
+| q/r ×800 | 0,644 | 0,747 | 1,16× | igual |
+| q/r ×1.600 | 2,181 | 2,651 | 1,22× | igual |
+| q/r ×3.200 | 8,245 | 10,202 | 1,24× | igual |
+| Some/[] ×500 | 0,107 | 0,115 | 1,07× | igual |
+| Some/[] ×1.000 | 0,229 | 0,252 | 1,10× | igual |
+| Some/[] ×2.000 | 0,552 | 0,594 | 1,08× | igual |
+| Some/[] ×4.000 | 1,549 | 1,603 | 1,03× | igual |
+
+Entre los extremos Some/[], el exponente observado es 1,28 para main y
+1,27 para PERF-5. En q/r ×800→3.200 es 1,84 para main y 1,89 para
+PERF-5. Todos los patrones release medidos están por debajo de 3× main.
+
+## Medición debug del caso de Luna
+
+En un worktree separado de main `31d91db`, debug main y PERF-5 dieron,
+para Some/[] ×500/1.000/2.000/4.000: main
+0,536/1,331/3,327/9,073 s y PERF-5 0,708/1,816/4,064/10,815 s.
+Salidas completas idénticas en cada tamaño; ningún timeout en esta serie.
+El informe bruto está en `c2-perf-d14-r2-debug.json`.
+
+## Puertas en curso
+
+PERF-5 está publicado en `i07c-rediseno-c2-perf`, remoto verificado.
+Owned C2 (8/74, 0/45, 2/13; F06=main) y 34 discriminadores pasaron en
+release y debug. La primera ejecución de `validate.sh` no llegó a los
+tests: Windows negó reemplazar el ejecutable release mientras lo usaba la
+comparación de 151.188 filas; se repetirá tras ella. La identidad completa,
+el fuzz y el gate cruzado D12 siguen en curso. No se declara PASS.

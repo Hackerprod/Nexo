@@ -66,12 +66,19 @@ def main():
     parser.add_argument("--case-dir", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--timeout", type=int, default=300)
+    parser.add_argument("--cases", nargs="*", help="Run only the named generated cases")
     args = parser.parse_args()
     args.case_dir.mkdir(parents=True, exist_ok=True)
     report = {"schema": "i07c-c2-d14-perf-v1", "binaries": {}, "cases": {}}
     for name, exe in (("main", args.main_exe), ("candidate", args.candidate_exe)):
         report["binaries"][name] = sha(exe.read_bytes())
-    for name, source in sources().items():
+    selected = sources()
+    if args.cases:
+        unknown = set(args.cases) - selected.keys()
+        if unknown:
+            parser.error(f"unknown cases: {', '.join(sorted(unknown))}")
+        selected = {name: selected[name] for name in args.cases}
+    for name, source in selected.items():
         case = args.case_dir / f"{name}.n"
         case.write_bytes(source)
         runs = {label: run(exe, case, args.timeout) for label, exe in
