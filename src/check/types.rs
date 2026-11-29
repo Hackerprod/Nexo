@@ -13948,7 +13948,7 @@ impl Checker<'_> {
             *invalid = true;
             return Ok(());
         }
-        let _entry_leaf = if !self.planning && items.get(*next + 1).is_some_and(Self::is_value_if) {
+        let entry_leaf = if !self.planning && items.get(*next + 1).is_some_and(Self::is_value_if) {
             self.entry_projection_leaf(item)
         } else {
             None
@@ -13998,9 +13998,10 @@ impl Checker<'_> {
             }
             return Ok(());
         }
-        if self
-            .graph
-            .has(&span_key(item.span()), OccurrenceFlag::Deferred)
+        if entry_leaf.is_some()
+            || self
+                .graph
+                .has(&span_key(item.span()), OccurrenceFlag::Deferred)
         {
             if let Some(id) = self.expression_variable(item) {
                 self.require_copyable(id, &Self::primary_span(item), false)?;
