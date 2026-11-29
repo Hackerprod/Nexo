@@ -1,0 +1,124 @@
+{
+  "schema": "i07c-c3-c68-g1-scope-conflict-v1",
+  "source": "fn Main(){let p=true;var q=[];let a=(if p then true else (if p then q else [1]));}",
+  "source_sha256": "4cac2391506030621d6a9a727ebf3f88091831423c5c7235a2779143089be8e8",
+  "profile": "f0-0002-b-v2",
+  "binary_sha256": {
+    "main": "e05f70f3f2281ea51ed40a40850e1b64636573e419e631066c777dc578ccd3d3",
+    "c2": "883328a6d7b9e87f8af453c71b30642b06f6f425af95e3c0b12432c9354d399f",
+    "g1": "a66648df382698828d127ee8bfdee72eae52ec12babecdaf8ee4b137710046f2"
+  },
+  "signatures": {
+    "main": [
+      "rejected",
+      [
+        [
+          "NX-E0103",
+          null,
+          [
+            27,
+            29
+          ],
+          "",
+          "",
+          null,
+          null
+        ],
+        [
+          "NX-E1303",
+          null,
+          [
+            75,
+            78
+          ],
+          "Bool",
+          "Array<I64>",
+          [
+            47,
+            51
+          ],
+          [
+            75,
+            78
+          ]
+        ]
+      ]
+    ],
+    "c2": [
+      "rejected",
+      [
+        [
+          "NX-E0103",
+          null,
+          [
+            27,
+            29
+          ],
+          "",
+          "",
+          null,
+          null
+        ],
+        [
+          "NX-E1303",
+          null,
+          [
+            75,
+            78
+          ],
+          "Bool",
+          "Array<I64>",
+          [
+            47,
+            51
+          ],
+          [
+            75,
+            78
+          ]
+        ]
+      ]
+    ],
+    "g1": [
+      "rejected",
+      [
+        [
+          "NX-E0103",
+          null,
+          [
+            27,
+            29
+          ],
+          "",
+          "",
+          null,
+          null
+        ]
+      ]
+    ]
+  },
+  "oracle_signature": [
+    "rejected",
+    [
+      [
+        "NX-E0103",
+        null,
+        [
+          27,
+          29
+        ],
+        "",
+        "",
+        null,
+        null
+      ]
+    ]
+  ],
+  "classification": "B",
+  "main_equals_c2_full": true,
+  "g1_equals_c2_full": false,
+  "d6_adr": 2,
+  "match_88_equal_main": 88,
+  "exterior_7_equal_main": 7,
+  "global_scan": "interrupted after first reproducible out-of-D6 difference; no complete result"
+}
