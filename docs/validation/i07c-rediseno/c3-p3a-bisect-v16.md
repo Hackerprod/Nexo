@@ -13,12 +13,13 @@ defecto no entra en el C3 mínimo.
 | S1 | Capturar el hijo Array de cada componente del `ReadContext` de entrada | Solo datos privados; 0 salidas cambiadas. |
 | S2 | Resolver la hoja de una proyección desde esa captura, sin publicarla | Solo consulta privada; 0 salidas cambiadas. |
 | S3 | Elegir esa hoja cuando el siguiente operando del literal es `if` | Solo transporte local; 0 salidas cambiadas. |
-| S4 | Usar la hoja como pendiente del literal y distribuir `item_type` | Reproduce P3a; RC1/ST1 pueden mejorar y D12 puede empeorar. |
+| S4a | Abrir la ruta de pendiente si existe la hoja de entrada, conservando todavía el ID histórico | Aísla el cambio de control; puede adelantar el retorno del literal. |
+| S4b | Sustituir el ID histórico por la hoja de entrada en esa ruta | Reproduce P3a; RC1/ST1 pueden mejorar y D12 puede empeorar. |
 
-S1–S4 aíslan el primer cambio observable. S4 contiene la distribución del
-esperado, la retención provisional y el cierre que ya existían en
-`array_accept`; una segunda bisección de S4 debe separar esas operaciones antes
-de atribuir sus defectos a replay o `ConstructorDuty`. Un resultado 0 en S1–S3
+S1–S4b aíslan el primer cambio observable. La distribución del esperado, la
+retención provisional y el cierre ya existen en `array_accept`; si S4a o S4b
+introducen defectos, se bisecan esas operaciones antes de atribuirlos a replay
+o `ConstructorDuty`. Un resultado 0 en S1–S3
 no prueba que sus datos sean suficientes: la primera prueba causal es S4.
 
 Las reasignaciones entre C3/C4/C5 requieren por fila un programa, las firmas
