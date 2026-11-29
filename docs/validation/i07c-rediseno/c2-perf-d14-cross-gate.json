@@ -1,0 +1,45 @@
+{
+  "schema": "i07c-c2-d14-cross-gate-v1",
+  "complete": true,
+  "frozen_sha256": "76c692e53fde9878fe6da5744c60919ae3ec736eac0ed7d9f00ec1d68797e497",
+  "luna_sha256": "5152b0dbffd583a5cb1415d47a2bad4f7285c7d1c188cae542ae5334425025ed",
+  "candidate_sha256": "f3bc1270a4dd0b5652af9fc2e22b002152c50c68a63cb3ef0385b1b787186701",
+  "candidate_debug_sha256": "9d778bd579b1faf56a5916aa2dd07ed1bc46864511950052cf652e6072e6abcf",
+  "reports_sha256": {
+    "cross": "b3169e45b24acb093ed6aa1ff71ff84377f3ef22f5a05928358dfe94f894898c",
+    "iteration": "6b7bd57a22798a29345b35e1e9aed38643435e88ef2fc6a3a6c699787ff1fbe6",
+    "survey": "7d558af51294e339a93ccff85fa0ee2036a9f6c3b9c1bcae0f3645625c456c3a",
+    "varied": "e3dc2e237d7a405f65b3c28884ba0f006aadc5345dabc46eb111b16ceb280a8a",
+    "b": "595c35fe7c55ef26e06909b0aab7c3382fa72f1b1de9365174380351f7134371"
+  },
+  "identity_sha256": {
+    "corpus": "05717308f03066fc2b1c7c8f636a0b1a188fd2063b000d6d83cc0c369b897cfa",
+    "varied": "2a7c3495bf7378540c7b3b5b14d8c4c0c2d9de1b31d41a5cf85229f797f858ed",
+    "b": "b9995d178505a33c26ccebba7408bed78f26b48250f279526f6c2acd6454cdc3"
+  },
+  "rows": 151188,
+  "class_counts": {
+    "OK": 62755,
+    "C": 16678,
+    "U": 71753,
+    "H": 2,
+    "A": 0,
+    "D": 0,
+    "A-unmodeled": 0
+  },
+  "historical_members": 0,
+  "d12_counts": {
+    "survey": {
+      "same": 4993,
+      "improvement": 7
+    },
+    "varied": {
+      "same": 60005,
+      "improvement": 95
+    },
+    "b": {
+      "same": 18000
+    }
+  },
+  "failures": []
+}

@@ -28,3 +28,34 @@ No se encontró una optimización mecánica que preserve el resultado del gate; 
 ## Contrato y artefactos
 
 Los artefactos v15f se importaron desde `bdb4f45`; `verify_r9_contract.py` verificará sus blobs tras quedar en HEAD. SHA-256 comprobados antes de la validación: `candidate_gate.py` `48df7fb62c839a165fd99b40af2e626385e70476b2def09d7422cda600f1281c`; `r9-commit-gates.json` `a1f97e5681408680d5c18e970db8c1630d0b9ffc25692f805c46b50874d5ce37`; `owned_rows_gate.py` `1820ce8bb26374c9630d309a9abc509cf4e9452d0e9cce25e76df80959fb3e78`; `c2_discriminator_gate.py` `42f6ecce99f752dd1184019888264c485f5021987a95f80bb70b41b530683b88`; `verify_r9_contract.py` `db49ca487ef1b52c4905651c07800afe6986ab08ef38ca58b96675b24cbbe859`.
+
+## Optimización mecánica de rendimiento D14 / PERF-12
+
+Origen: rama `origin/i07c-rediseno-c2-perf` en `3ec6f89` (PERF-1..12). El blob de `src/check/types.rs` coincide con el SHA Git `39b2af8fc3ed9902e2c5accc578067324724fac3`; los artefactos importados de `docs/validation/i07c-rediseno/` se cotejaron con sus blobs de origen. Solo cambia producción `src/check/types.rs`; no se cambiaron tests.
+
+Identidad completa, release, contra el C2 anterior: 151.188 filas, 145.049 pares únicos, 0 diferencias de exit code/stdout/stderr. Binarios: C2 anterior SHA-256 `5152b0dbffd583a5cb1415d47a2bad4f7285c7d1c188cae542ae5334425025ed`; PERF-12 `27cad58a803bc888c784f4b25254cc6665811f95e1d562a1a0ced50d4b96eec7`. Reporte `D:/nexo-work/luna-c2perf/identity-perf12-corpus.json`, SHA-256 `79a09bbb1202cb3986d4212db5251c0ea4b3d258483bca5422359c41cf2dad03`.
+
+Release `check --profile f0-0003-b-v1 --format json`, `main` `31d91db` frente a PERF-12. Cada fuente conserva exit code y salida byte a byte. Los segundos y factores son de esta repetición:
+
+| Fuente | Bytes | main (s) | PERF-12 (s) | Factor |
+|---|---:|---:|---:|---:|
+| peor caso | 327 | 1,035 | 1,102 | 1,07× |
+| reducida | 148 | 0,475 | 0,520 | 1,10× |
+| MockOpen + bindings independientes ×4.000 | 116.707 | 0,242 | 0,250 | 1,03× |
+| `q=[r];r=[q];` ×800 | 9.629 | 0,733 | 0,875 | 1,19× |
+| `q=[r];r=[q];` ×1.600 | 19.229 | 2,570 | 3,138 | 1,22× |
+| `q=[r];r=[q];` ×3.200 | 38.429 | 9,779 | 12,517 | 1,28× |
+| `q[0]=MockOpen(1);` + `q=Some(q);q=[];` ×500 | 7.537 | 0,115 | 0,148 | 1,29× |
+| mismo ciclo ×1.000 | 15.037 | 0,250 | 0,298 | 1,19× |
+| mismo ciclo ×2.000 | 30.037 | 0,677 | 0,720 | 1,06× |
+| mismo ciclo ×4.000 | 60.037 | 1,764 | 1,868 | 1,06× |
+
+Todas las mediciones quedan por debajo de 3× main y las curvas muestran el mismo orden de crecimiento. Informe reproducible: `D:/nexo-work/luna-c2perf/perf12-vs-main.json`; binario main `585880cdec018073f72a93b32945b64c2daee6d759e789d0d04c8890aa6ea680`.
+## Puertas repetidas por la implementadora para PERF-12
+
+- `verify_r9_contract.py`: PASS, R6 v15f. `candidate_gate.py` congelado SHA-256 `48df7fb62c839a165fd99b40af2e626385e70476b2def09d7422cda600f1281c`; mapa completo C1 `6506115` frente a C2 PERF-12: 20 corpus, 151.188 filas, A/D/A-unmodeled/H-divergent=0, fallos=0; clases C1=C2 fila por fila: OK 62.755 / C 16.678 / U 71.753 / H 2. Informe C2 SHA-256 `452e6be7ee1f357303fcc4f8728ee8a12e0e0f8c3fd8caf72c6bb777e94250a0`.
+- `owned_rows_gate.py`: C1 3/74, 0/45, 0/13; C2 8/74, 0/45, 2/13; F06=`main`, cero fallos. Informe C2 SHA-256 `75d47aa3904c63895f95fa61c1766fa84a400c5752d2399cd859ea33a3e8ed47`.
+- `c2_discriminator_gate.py`: 34 casos, cero fallos; informe SHA-256 `3cbfe8010c5cf02da0d2af9f12d667ed2ba5710e6d0ab2d2355cb589999b44c0`.
+- `sh scripts/validate.sh` bajo `heavy-lock --session luna-c0c1`: PASS; debug 2.229/2.229 y release 2.231/2.231; `cargo fmt --all -- --check`, clippy `-D warnings`; `f5-stack65.py` option/result match 5/5 cada una. Log SHA-256 `9bc510fffb6438d9bac31af31daf0761ee564327711d5be909fadee5579f1b8d`.
+- Medición `/MAP` repetida con `rustc 1.99.1`, perfil test por defecto con debuginfo: `drive` 27.296 B + `resume_non_match` 32.904 B = 60.200 B; margen +6.360 B sobre 66.560 B (requisito ≥ +1.000 B). MAP SHA-256 `48621a1e2df5177dcbac1cb08a1279bebaefba9d306a0efaf502cb47062765b5`.
+- El único archivo productivo cambiado frente a `9d74beb` es `src/check/types.rs`; no se editaron tests. Los binarios, reportes y registros reconstruibles permanecen en `D:/nexo-work/luna-c2perf/`.

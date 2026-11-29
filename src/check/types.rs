@@ -2693,6 +2693,7 @@ thread_local! {
     static BOUNDARY_ROOT_OWNER: std::cell::Cell<Option<(u64, u64)>> = const { std::cell::Cell::new(None) };
     static BOUNDARY_ROOT_TAINT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static BOUNDARY_FORCE_TAINT_EDGE: std::cell::Cell<Option<((u64, u64), FactRole)>> = const { std::cell::Cell::new(None) };
+    static C2_CLOSURE_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[derive(Clone)]
@@ -2701,10 +2702,15 @@ struct InferenceGraph {
     equality_records: Vec<EqualityRecord>,
     origin_facts: HashMap<u64, Vec<OriginFact>>,
     // Published equalities connect the components they read and wrote. Keep
-    // both directions: a later write must find watchers through an old alias.
+    // their source sets for the equality record and a union index for later
+    // writes through old aliases. The index grows only on publication.
     published_dependencies: HashMap<EqualityId, HashSet<u64>>,
-    dependency_watchers: HashMap<u64, HashSet<EqualityId>>,
-    invalidated_read_contexts: HashSet<OccurrenceId>,
+    published_parents: HashMap<u64, u64>,
+    published_members: HashMap<u64, HashSet<u64>>,
+    // A published component can wake a waiting read only after it acquires
+    // a concrete witness. This monotone index may retain a stale positive,
+    // which merely falls back to the full completion scan.
+    published_concrete_roots: HashSet<u64>,
     // First planning visit owns the immutable prefix read by this occurrence.
     read_contexts: HashMap<OccurrenceId, std::sync::Arc<ReadContext>>,
     active_equality: Option<EqualityId>,
@@ -2963,6 +2969,7 @@ impl InferenceGraph {
         debug_assert_eq!(self.active_equality, Some(id));
         let record = self.equality_records.last_mut().expect("equality record");
         debug_assert_eq!(record.id, id);
+        debug_assert_eq!(record.read_context.epoch, id);
         let _ = (&record.operands, &record.found);
         let waiting = publish
             && self.obligations[record.join_start..]
@@ -2993,63 +3000,72 @@ impl InferenceGraph {
                 .collect();
             components.extend(changed.iter().copied());
             if !components.is_empty() {
-                for component in &components {
-                    self.dependency_watchers
-                        .entry(*component)
-                        .or_default()
-                        .insert(id);
-                }
+                self.connect_published_components(&components);
                 self.published_dependencies.insert(id, components);
             }
         }
-        if publish && !changed.is_empty() {
+        // With no earlier Waiting equality there is no completion to fill.
+        // The source-read contexts are immutable snapshots, not subscribers.
+        if publish
+            && !changed.is_empty()
+            && self.equality_records.len() > 1
+            && changed.iter().any(|component| {
+                self.published_concrete_roots
+                    .contains(&self.published_root(*component))
+            })
+        {
             let connected = self.published_component_closure(&changed);
+            // Completion can only fill a previously unknown slot with a
+            // concrete type. Cyclic aliases with no concrete witness need no
+            // scan of the Waiting records at each published edge.
+            let has_concrete = connected.iter().any(|component| {
+                let mut root = *component;
+                while let Some(node) = self.type_nodes.get(&root) {
+                    if node.parent == root {
+                        break;
+                    }
+                    root = node.parent;
+                }
+                self.type_nodes
+                    .get(&root)
+                    .is_some_and(|node| node.concrete.is_some())
+            });
             // A commit can wake each earlier Waiting equality at most once.
             // A rejected or nested write has no published changed components.
-            for earlier in &mut self.equality_records {
-                if earlier.id == id || !matches!(earlier.state, EqualityState::Waiting) {
-                    continue;
-                }
-                let mut filled = false;
-                for (component, entry) in &earlier.read_context.components {
-                    if !connected.contains(component) {
+            if has_concrete {
+                for earlier in &mut self.equality_records {
+                    if earlier.id == id || !matches!(earlier.state, EqualityState::Waiting) {
                         continue;
                     }
-                    if entry.concrete.is_some()
-                        || earlier.completion.solutions.contains_key(component)
-                    {
-                        continue;
-                    }
-                    let mut root = *component;
-                    while let Some(node) = self.type_nodes.get(&root) {
-                        if node.parent == root {
-                            break;
+                    let mut filled = false;
+                    for (component, entry) in &earlier.read_context.components {
+                        if !connected.contains(component) {
+                            continue;
                         }
-                        root = node.parent;
+                        if entry.concrete.is_some()
+                            || earlier.completion.solutions.contains_key(component)
+                        {
+                            continue;
+                        }
+                        let mut root = *component;
+                        while let Some(node) = self.type_nodes.get(&root) {
+                            if node.parent == root {
+                                break;
+                            }
+                            root = node.parent;
+                        }
+                        if let Some((ty, _)) = self
+                            .type_nodes
+                            .get(&root)
+                            .and_then(|node| node.concrete.as_ref())
+                        {
+                            earlier.completion.solutions.insert(*component, ty.clone());
+                            filled = true;
+                        }
                     }
-                    if let Some((ty, _)) = self
-                        .type_nodes
-                        .get(&root)
-                        .and_then(|node| node.concrete.as_ref())
-                    {
-                        earlier.completion.solutions.insert(*component, ty.clone());
-                        filled = true;
+                    if filled {
+                        earlier.completion.compatible_later_edges.insert(id);
                     }
-                }
-                if filled {
-                    earlier.completion.compatible_later_edges.insert(id);
-                }
-            }
-            // A future replay may replace only provisional suffix decisions;
-            // retain the published graph and the immutable entry snapshots.
-            for (occurrence, context) in &self.read_contexts {
-                if context.epoch.0 < id.0
-                    && context
-                        .components
-                        .keys()
-                        .any(|component| connected.contains(component))
-                {
-                    self.invalidated_read_contexts.insert(*occurrence);
                 }
             }
         }
@@ -3061,21 +3077,83 @@ impl InferenceGraph {
         self.active_equality = None;
     }
 
-    fn published_component_closure(&self, changed: &[u64]) -> HashSet<u64> {
-        let mut components = HashSet::new();
-        let mut equalities = HashSet::new();
-        let mut pending = changed.to_vec();
-        while let Some(component) = pending.pop() {
-            if !components.insert(component) {
+    fn published_root(&self, mut component: u64) -> u64 {
+        while let Some(&parent) = self.published_parents.get(&component) {
+            if parent == component {
+                break;
+            }
+            component = parent;
+        }
+        component
+    }
+
+    fn connect_published_components(&mut self, components: &HashSet<u64>) {
+        let mut members = components.iter().copied();
+        let Some(first) = members.next() else { return };
+        for &component in components {
+            if let std::collections::hash_map::Entry::Vacant(entry) =
+                self.published_parents.entry(component)
+            {
+                entry.insert(component);
+                self.published_members
+                    .insert(component, HashSet::from([component]));
+            }
+            if self.component_has_concrete(component) {
+                let root = self.published_root(component);
+                self.published_concrete_roots.insert(root);
+            }
+        }
+        for component in members {
+            let first_root = self.published_root(first);
+            let other_root = self.published_root(component);
+            if first_root == other_root {
                 continue;
             }
-            if let Some(watchers) = self.dependency_watchers.get(&component) {
-                for equality in watchers {
-                    if equalities.insert(*equality)
-                        && let Some(dependencies) = self.published_dependencies.get(equality)
-                    {
-                        pending.extend(dependencies.iter().copied());
-                    }
+            let (large, small) = if self.published_members[&first_root].len()
+                >= self.published_members[&other_root].len()
+            {
+                (first_root, other_root)
+            } else {
+                (other_root, first_root)
+            };
+            self.published_parents.insert(small, large);
+            if self.published_concrete_roots.remove(&small) {
+                self.published_concrete_roots.insert(large);
+            }
+            let moved = self.published_members.remove(&small).unwrap();
+            self.published_members
+                .get_mut(&large)
+                .unwrap()
+                .extend(moved);
+        }
+    }
+
+    fn component_has_concrete(&self, mut component: u64) -> bool {
+        while let Some(node) = self.type_nodes.get(&component) {
+            if node.parent == component {
+                break;
+            }
+            component = node.parent;
+        }
+        self.type_nodes
+            .get(&component)
+            .is_some_and(|node| node.concrete.is_some())
+    }
+
+    fn published_component_closure(&self, changed: &[u64]) -> HashSet<u64> {
+        let mut components = HashSet::new();
+        let mut seen_roots = HashSet::new();
+        for &component in changed {
+            let root = self.published_root(component);
+            if seen_roots.insert(root) {
+                if let Some(members) = self.published_members.get(&root) {
+                    #[cfg(test)]
+                    C2_CLOSURE_WORK.with(|work| work.set(work.get() + members.len()));
+                    components.extend(members.iter().copied());
+                } else {
+                    #[cfg(test)]
+                    C2_CLOSURE_WORK.with(|work| work.set(work.get() + 1));
+                    components.insert(component);
                 }
             }
         }
@@ -16486,8 +16564,9 @@ pub(crate) fn check_with_partial_limit(
             equality_records: Vec::new(),
             origin_facts: HashMap::new(),
             published_dependencies: HashMap::new(),
-            dependency_watchers: HashMap::new(),
-            invalidated_read_contexts: HashSet::new(),
+            published_parents: HashMap::new(),
+            published_members: HashMap::new(),
+            published_concrete_roots: HashSet::new(),
             read_contexts: HashMap::new(),
             active_equality: None,
             node_journals: Vec::new(),
@@ -18098,8 +18177,9 @@ mod quota_tests {
                 equality_records: Vec::new(),
                 origin_facts: HashMap::new(),
                 published_dependencies: HashMap::new(),
-                dependency_watchers: HashMap::new(),
-                invalidated_read_contexts: HashSet::new(),
+                published_parents: HashMap::new(),
+                published_members: HashMap::new(),
+                published_concrete_roots: HashSet::new(),
                 read_contexts: HashMap::new(),
                 active_equality: None,
                 node_journals: Vec::new(),
@@ -21961,6 +22041,88 @@ mod quota_tests {
             Type::I64
         );
         assert_eq!(entry.components[&left].concrete, None);
+    }
+
+    #[test]
+    fn c2_published_closure_work_tracks_members_not_repeated_edges() {
+        let resolved = Resolved {
+            signatures: HashMap::new(),
+            constants: HashMap::new(),
+            uses: HashMap::new(),
+            calls: HashMap::new(),
+        };
+        let mut graph = empty_checker(&resolved).graph;
+        let mut expected = HashSet::from([1]);
+        for component in 2..=129 {
+            let dependencies = HashSet::from([1, component]);
+            graph.connect_published_components(&dependencies);
+            graph
+                .published_dependencies
+                .insert(EqualityId(component), dependencies);
+            expected.insert(component);
+        }
+        for edge in 130..=1024 {
+            let dependencies = HashSet::from([1, 2]);
+            graph.connect_published_components(&dependencies);
+            graph
+                .published_dependencies
+                .insert(EqualityId(edge), dependencies);
+        }
+        C2_CLOSURE_WORK.with(|work| work.set(0));
+        assert_eq!(graph.published_component_closure(&[1]), expected);
+        C2_CLOSURE_WORK.with(|work| assert_eq!(work.get(), expected.len()));
+    }
+
+    #[test]
+    fn c2_nonconcrete_alias_chain_skips_closure_until_witness_arrives() {
+        let resolved = Resolved {
+            signatures: HashMap::new(),
+            constants: HashMap::new(),
+            uses: HashMap::new(),
+            calls: HashMap::new(),
+        };
+        let mut checker = empty_checker(&resolved);
+        let first = checker.new_variable(&site(1)).unwrap();
+        let waiting =
+            checker
+                .graph
+                .begin_equality(Type::Deferred(first), Type::Deferred(first), site(2));
+        checker.graph.equality_records[0].state = EqualityState::Waiting;
+        checker.graph.finish_node_journal(true);
+        checker.graph.active_equality = None;
+
+        C2_CLOSURE_WORK.with(|work| work.set(0));
+        let mut root = first;
+        for offset in 3..67 {
+            let next = checker.new_variable(&site(offset)).unwrap();
+            let id = checker.graph.begin_equality(
+                Type::Deferred(root),
+                Type::Deferred(next),
+                site(offset),
+            );
+            checker.graph.type_node_mut(&root).unwrap().parent = next;
+            checker.graph.finish_equality(id, true);
+            root = next;
+        }
+        C2_CLOSURE_WORK.with(|work| assert_eq!(work.get(), 0));
+        assert!(
+            checker.graph.equality_records[0]
+                .completion
+                .solutions
+                .is_empty()
+        );
+
+        let id = checker
+            .graph
+            .begin_equality(Type::Deferred(root), Type::I64, site(67));
+        checker.graph.type_node_mut(&root).unwrap().concrete = Some((Type::I64, site(67)));
+        checker.graph.finish_equality(id, true);
+        assert_eq!(checker.graph.equality_records[0].id, waiting);
+        assert_eq!(
+            checker.graph.equality_records[0].completion.solutions[&first],
+            Type::I64
+        );
+        C2_CLOSURE_WORK.with(|work| assert!(work.get() >= 65));
     }
 
     #[test]
