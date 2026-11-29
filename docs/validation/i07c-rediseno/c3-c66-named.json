@@ -1,0 +1,429 @@
+{
+  "schema": "i07c-c3-named-obligations-v1",
+  "candidate_sha256": "883328a6d7b9e87f8af453c71b30642b06f6f425af95e3c0b12432c9354d399f",
+  "rows": [
+    {
+      "family": "M1",
+      "id": "M1-simple",
+      "profile": "f0-0003-b-v1",
+      "source_sha256": "489fbd6a397e0b48990d65a38af705fe68270aaa640abc45db6840487741ca17",
+      "pass": true,
+      "expected": {
+        "outcome": "rejected",
+        "diagnosticos": [
+          {
+            "code": "NX-E0103",
+            "subcause": null,
+            "primary": [
+              42,
+              44
+            ],
+            "expected_type": null,
+            "found_type": null,
+            "relations": []
+          }
+        ]
+      },
+      "actual": {
+        "outcome": "rejected",
+        "diagnosticos": [
+          {
+            "code": "NX-E0103",
+            "subcause": null,
+            "primary": [
+              42,
+              44
+            ],
+            "expected_type": null,
+            "found_type": null,
+            "relations": []
+          }
+        ]
+      }
+    },
+    {
+      "family": "M1",
+      "id": "M1-nested",
+      "profile": "f0-0003-b-v1",
+      "source_sha256": "e4d5eb47fdbb6896a6776c20aaf1a4e561d67464691d2efb81c3ab907bbe2420",
+      "pass": true,
+      "expected": {
+        "outcome": "rejected",
+        "diagnosticos": [
+          {
+            "code": "NX-E0103",
+            "subcause": null,
+            "primary": [
+              42,
+              44
+            ],
+            "expected_type": null,
+            "found_type": null,
+            "relations": []
+          },
+          {
+            "code": "NX-E1303",
+            "subcause": null,
+            "primary": [
+              141,
+              145
+            ],
+            "expected_type": "I64",
+            "found_type": "Bool",
+            "relations": [
+              {
+                "role": "expected_type",
+                "span": [
+                  81,
+                  124
+                ]
+              },
+              {
+                "role": "found_type",
+                "span": [
+                  141,
+                  145
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "actual": {
+        "outcome": "rejected",
+        "diagnosticos": [
+          {
+            "code": "NX-E0103",
+            "subcause": null,
+            "primary": [
+              42,
+              44
+            ],
+            "expected_type": null,
+            "found_type": null,
+            "relations": []
+          },
+          {
+            "code": "NX-E1303",
+            "subcause": null,
+            "primary": [
+              141,
+              145
+            ],
+            "expected_type": "I64",
+            "found_type": "Bool",
+            "relations": [
+              {
+                "role": "expected_type",
+                "span": [
+                  81,
+                  124
+                ]
+              },
+              {
+                "role": "found_type",
+                "span": [
+                  141,
+                  145
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "family": "T5",
+      "id": 1089,
+      "profile": "f0-0002-b-v2",
+      "source_sha256": "6bd976a47571edd7b7253c806a757a5d3f9b3d98990da6699d2e06873f34f01c",
+      "pass": false,
+      "expected": [
+        [
+          "NX-E0103",
+          null,
+          52,
+          54,
+          null,
+          null,
+          null
+        ],
+        [
+          "NX-E0103",
+          null,
+          70,
+          72,
+          null,
+          null,
+          null
+        ]
+      ],
+      "actual": [
+        [
+          "NX-E0103",
+          null,
+          52,
+          54,
+          null,
+          null,
+          null
+        ]
+      ]
+    },
+    {
+      "family": "T5",
+      "id": 1217,
+      "profile": "f0-0002-b-v2",
+      "source_sha256": "e69a867c65bb07b44acfee8d129c0a2b932c7638d6e31303f5a4f2c0f9604b2e",
+      "pass": false,
+      "expected": [
+        [
+          "NX-E0102",
+          "type_mismatch",
+          122,
+          123,
+          "Bool",
+          "I64",
+          null
+        ]
+      ],
+      "actual": [
+        [
+          "NX-E0102",
+          "type_mismatch",
+          122,
+          123,
+          "Bool",
+          "I64",
+          null
+        ],
+        [
+          "NX-E0102",
+          "type_mismatch",
+          180,
+          182,
+          "Array<Array<I64>>",
+          "Array<I64>",
+          [
+            119,
+            141
+          ]
+        ]
+      ]
+    },
+    {
+      "family": "T5",
+      "id": 1373,
+      "profile": "f0-0002-b-v2",
+      "source_sha256": "bda0d0d0cec8b14b1189103780477713b2d519e856de714cfd9ab868bb9fb8c7",
+      "pass": false,
+      "expected": [
+        [
+          "NX-E0103",
+          null,
+          70,
+          72,
+          null,
+          null,
+          null
+        ],
+        [
+          "NX-E0102",
+          "type_mismatch",
+          96,
+          98,
+          "Bool",
+          "Array<I64>",
+          null
+        ]
+      ],
+      "actual": [
+        [
+          "NX-E0102",
+          "type_mismatch",
+          96,
+          98,
+          "Bool",
+          "Array<I64>",
+          null
+        ],
+        [
+          "NX-E0102",
+          "type_mismatch",
+          161,
+          163,
+          "Array<Array<I64>>",
+          "Array<I64>",
+          [
+            93,
+            113
+          ]
+        ]
+      ]
+    },
+    {
+      "family": "T5",
+      "id": 1421,
+      "profile": "f0-0002-b-v2",
+      "source_sha256": "ea8c6129e2fba8fa4dc739009d9594f6dfd210316fe9b6f8dcd85c7704cf0bf7",
+      "pass": false,
+      "expected": [
+        [
+          "NX-E0103",
+          null,
+          70,
+          72,
+          null,
+          null,
+          null
+        ],
+        [
+          "NX-E0102",
+          "type_mismatch",
+          124,
+          125,
+          "Bool",
+          "Array<Array<Array<I64>>>",
+          null
+        ],
+        [
+          "NX-E0102",
+          "type_mismatch",
+          135,
+          137,
+          "Bool",
+          "Array<I64>",
+          null
+        ],
+        [
+          "NX-E0102",
+          "type_mismatch",
+          188,
+          189,
+          "Array<Array<I64>>",
+          "I64",
+          [
+            153,
+            156
+          ]
+        ]
+      ],
+      "actual": [
+        [
+          "NX-E0102",
+          "type_mismatch",
+          124,
+          125,
+          "Bool",
+          "Array<Array<Array<I64>>>",
+          null
+        ],
+        [
+          "NX-E0102",
+          "type_mismatch",
+          135,
+          137,
+          "Bool",
+          "Array<I64>",
+          null
+        ],
+        [
+          "NX-E0102",
+          "type_mismatch",
+          188,
+          189,
+          "Array<Array<I64>>",
+          "I64",
+          [
+            153,
+            156
+          ]
+        ]
+      ]
+    },
+    {
+      "family": "T5",
+      "id": 1559,
+      "profile": "f0-0002-b-v2",
+      "source_sha256": "f11950ae3bf212d1e083bb662347a31211686379ec332ec11df0abbb9dc30a9b",
+      "pass": false,
+      "expected": [
+        [
+          "NX-E0103",
+          null,
+          52,
+          54,
+          null,
+          null,
+          null
+        ],
+        [
+          "NX-E0103",
+          null,
+          61,
+          63,
+          null,
+          null,
+          null
+        ],
+        [
+          "NX-E0103",
+          null,
+          70,
+          72,
+          null,
+          null,
+          null
+        ],
+        [
+          "NX-E0102",
+          "type_mismatch",
+          108,
+          109,
+          "Bool",
+          "I64",
+          null
+        ],
+        [
+          "NX-E0102",
+          "type_mismatch",
+          151,
+          152,
+          "Bool",
+          "I64",
+          null
+        ]
+      ],
+      "actual": [
+        [
+          "NX-E0103",
+          null,
+          52,
+          54,
+          null,
+          null,
+          null
+        ],
+        [
+          "NX-E0102",
+          "type_mismatch",
+          108,
+          109,
+          "Bool",
+          "I64",
+          null
+        ],
+        [
+          "NX-E0102",
+          "type_mismatch",
+          151,
+          152,
+          "Bool",
+          "I64",
+          null
+        ]
+      ]
+    }
+  ],
+  "passes": 2
+}
