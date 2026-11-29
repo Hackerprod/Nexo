@@ -2707,6 +2707,10 @@ struct InferenceGraph {
     published_dependencies: HashMap<EqualityId, HashSet<u64>>,
     published_parents: HashMap<u64, u64>,
     published_members: HashMap<u64, HashSet<u64>>,
+    // A published component can wake a waiting read only after it acquires
+    // a concrete witness. This monotone index may retain a stale positive,
+    // which merely falls back to the full completion scan.
+    published_concrete_roots: HashSet<u64>,
     // First planning visit owns the immutable prefix read by this occurrence.
     read_contexts: HashMap<OccurrenceId, std::sync::Arc<ReadContext>>,
     active_equality: Option<EqualityId>,
@@ -3002,7 +3006,14 @@ impl InferenceGraph {
         }
         // With no earlier Waiting equality there is no completion to fill.
         // The source-read contexts are immutable snapshots, not subscribers.
-        if publish && !changed.is_empty() && self.equality_records.len() > 1 {
+        if publish
+            && !changed.is_empty()
+            && self.equality_records.len() > 1
+            && changed.iter().any(|component| {
+                self.published_concrete_roots
+                    .contains(&self.published_root(*component))
+            })
+        {
             let connected = self.published_component_closure(&changed);
             // Completion can only fill a previously unknown slot with a
             // concrete type. Cyclic aliases with no concrete witness need no
@@ -3087,6 +3098,10 @@ impl InferenceGraph {
                 self.published_members
                     .insert(component, HashSet::from([component]));
             }
+            if self.component_has_concrete(component) {
+                let root = self.published_root(component);
+                self.published_concrete_roots.insert(root);
+            }
         }
         for component in members {
             let first_root = self.published_root(first);
@@ -3102,12 +3117,27 @@ impl InferenceGraph {
                 (other_root, first_root)
             };
             self.published_parents.insert(small, large);
+            if self.published_concrete_roots.remove(&small) {
+                self.published_concrete_roots.insert(large);
+            }
             let moved = self.published_members.remove(&small).unwrap();
             self.published_members
                 .get_mut(&large)
                 .unwrap()
                 .extend(moved);
         }
+    }
+
+    fn component_has_concrete(&self, mut component: u64) -> bool {
+        while let Some(node) = self.type_nodes.get(&component) {
+            if node.parent == component {
+                break;
+            }
+            component = node.parent;
+        }
+        self.type_nodes
+            .get(&component)
+            .is_some_and(|node| node.concrete.is_some())
     }
 
     fn published_component_closure(&self, changed: &[u64]) -> HashSet<u64> {
@@ -16536,6 +16566,7 @@ pub(crate) fn check_with_partial_limit(
             published_dependencies: HashMap::new(),
             published_parents: HashMap::new(),
             published_members: HashMap::new(),
+            published_concrete_roots: HashSet::new(),
             read_contexts: HashMap::new(),
             active_equality: None,
             node_journals: Vec::new(),
@@ -18148,6 +18179,7 @@ mod quota_tests {
                 published_dependencies: HashMap::new(),
                 published_parents: HashMap::new(),
                 published_members: HashMap::new(),
+                published_concrete_roots: HashSet::new(),
                 read_contexts: HashMap::new(),
                 active_equality: None,
                 node_journals: Vec::new(),
@@ -22039,6 +22071,58 @@ mod quota_tests {
         C2_CLOSURE_WORK.with(|work| work.set(0));
         assert_eq!(graph.published_component_closure(&[1]), expected);
         C2_CLOSURE_WORK.with(|work| assert_eq!(work.get(), expected.len()));
+    }
+
+    #[test]
+    fn c2_nonconcrete_alias_chain_skips_closure_until_witness_arrives() {
+        let resolved = Resolved {
+            signatures: HashMap::new(),
+            constants: HashMap::new(),
+            uses: HashMap::new(),
+            calls: HashMap::new(),
+        };
+        let mut checker = empty_checker(&resolved);
+        let first = checker.new_variable(&site(1)).unwrap();
+        let waiting =
+            checker
+                .graph
+                .begin_equality(Type::Deferred(first), Type::Deferred(first), site(2));
+        checker.graph.equality_records[0].state = EqualityState::Waiting;
+        checker.graph.finish_node_journal(true);
+        checker.graph.active_equality = None;
+
+        C2_CLOSURE_WORK.with(|work| work.set(0));
+        let mut root = first;
+        for offset in 3..67 {
+            let next = checker.new_variable(&site(offset)).unwrap();
+            let id = checker.graph.begin_equality(
+                Type::Deferred(root),
+                Type::Deferred(next),
+                site(offset),
+            );
+            checker.graph.type_node_mut(&root).unwrap().parent = next;
+            checker.graph.finish_equality(id, true);
+            root = next;
+        }
+        C2_CLOSURE_WORK.with(|work| assert_eq!(work.get(), 0));
+        assert!(
+            checker.graph.equality_records[0]
+                .completion
+                .solutions
+                .is_empty()
+        );
+
+        let id = checker
+            .graph
+            .begin_equality(Type::Deferred(root), Type::I64, site(67));
+        checker.graph.type_node_mut(&root).unwrap().concrete = Some((Type::I64, site(67)));
+        checker.graph.finish_equality(id, true);
+        assert_eq!(checker.graph.equality_records[0].id, waiting);
+        assert_eq!(
+            checker.graph.equality_records[0].completion.solutions[&first],
+            Type::I64
+        );
+        C2_CLOSURE_WORK.with(|work| assert!(work.get() >= 65));
     }
 
     #[test]

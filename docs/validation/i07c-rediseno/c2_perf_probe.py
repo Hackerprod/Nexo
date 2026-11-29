@@ -33,6 +33,10 @@ def sources():
         cases[f"qr_{n}"] = (
             "fn Main(){var q=[];var r=[];" + "q=[r];r=[q];" * n + "}"
         ).encode("ascii")
+    for n in (500, 1000, 2000, 4000):
+        cases[f"some_empty_{n}"] = (
+            "fn Main(){var q=[];q[0]=MockOpen(1);" + "q=Some(q);q=[];" * n + "}"
+        ).encode("ascii")
     return cases
 
 
