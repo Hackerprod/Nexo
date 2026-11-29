@@ -7,10 +7,11 @@ acotar la captura de origen. En el segundo corpus
 `b-projections-t5-2026112402`, la primera pasada del candidato W1 dio
 8 A, 26 A-unmodeled y 196 D. Se detuvo la puerta al primer corpus fallido.
 
-La comparación de ese corpus contra P2a comprobó que **2.998/3.000**
-salidas del candidato W1 eran idénticas a P2a. Las 2 diferencias fueron
-fila 389 (mejora B) y fila 1296 (D); los otros 229 fallos del gate ya
-procedían de P2a/P1a. El primer corpus había sido idéntico a C2 en
+Una variante local posterior, con captura de origen acotada, dio **2.998/3.000**
+salidas idénticas a P2a en ese corpus. Las 2 diferencias fueron
+fila 389 (mejora B) y fila 1296 (D). No se completó el gate global de esta
+variante ni se atribuye a P2a el resto de los fallos de la primera pasada.
+El primer corpus de esta variante había sido idéntico a C2 en
 3.000/3.000, por eso el gate corto D12 de 1.000 fuentes variadas no los
 había detectado. Los programas de abajo se obtuvieron por reducción
 automática conservando la clase D o A-unmodeled del oráculo, ejecutando
