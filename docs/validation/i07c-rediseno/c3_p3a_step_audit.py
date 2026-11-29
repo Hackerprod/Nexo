@@ -28,9 +28,11 @@ def main():
     short = read(args.short)
     owned = read(args.owned)
     discriminators = read(args.discriminators)
-    rejected = read(Path(__file__).with_name("c3-stop-v16.json"))
     rejected_short = read(args.rejected_short)
-    assert sha(args.rejected_short) == rejected["p3a_short_d12"]["report_sha256"]
+    # The original Windows report used CRLF. Git stores its portable LF blob.
+    rejected_bytes = args.rejected_short.read_bytes()
+    normalized = hashlib.sha256(rejected_bytes.replace(b"\r\n", b"\n")).hexdigest()
+    assert normalized == "94236e97e75b3c6dd8ff697f409f20f569ebed3afb4f62b4757aeb39b0ce87ab"
     assert short["unique_sources"] == 1000
     assert short["invalid_conditions"] == 200
     assert short["candidate_sha256"] == owned["candidate_sha256"] == discriminators["candidate_sha256"]

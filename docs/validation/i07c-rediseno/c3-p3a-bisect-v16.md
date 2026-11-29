@@ -72,9 +72,11 @@ modifica las familias, pero no las origina.
 Los reportes completos versionados `c3-p3a-s{1,2,3,4a,4b}-{short,owned,disc,audit}-v16.json`
 contienen SHA-256 de cada ejecutable y del runner. Las dos firmas RC1/ST1
 completas están en `c3-p3a-s4{a,b}-rc-st-full-v16.json`. El censo original
-de P3a está en `c3-p3a-rejected-short-v16.json`, idéntico al SHA-256
-`0c0dcf9936e254d77cad241738e668f91523f3e9d1000f4da706f9a1a6e73fae`
-del informe de parada. El C3 mínimo vuelve en `03939b3` al blob de código
+de P3a está en `c3-p3a-rejected-short-v16.json`: el reporte original Windows
+con CRLF tenía SHA-256 `0c0dcf9936e254d77cad241738e668f91523f3e9d1000f4da706f9a1a6e73fae`;
+el blob Git normalizado a LF tiene SHA-256
+`94236e97e75b3c6dd8ff697f409f20f569ebed3afb4f62b4757aeb39b0ce87ab`.
+El C3 mínimo vuelve en `03939b3` al blob de código
 P2a `8f8fd32b7bb751d288adbe5cfce4528c272dfd46`: 0 defectos en D12
 corto y ningún cambio de los miembros de las 63/20 familias. La igualdad
 del blob demuestra que las mediciones P2a son aplicables al código mínimo;
