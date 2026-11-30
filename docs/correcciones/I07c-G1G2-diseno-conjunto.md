@@ -8,6 +8,130 @@ columna normativa del ADR, se detiene la referencia y se vuelve al Flujo A.
 
 ## Continuación 82: bloqueo lógico de los criterios de cierre
 
+**Resuelto por el coordinador en la continuación 83.** Esta sección conserva
+el diagnóstico histórico de la puerta anterior; ya no bloquea. La puerta
+actual cuenta pérdida `(oráculo ∩ R1) - candidato`, alta falsa
+`(candidato - R1) - oráculo`, retirada indebida `(oráculo ∩ main) - candidato`
+y mejora `(candidato - R1) ∩ oráculo` por `(código, span)` con multiplicidad.
+`main` y R1 dieron idénticos sitios en las 852 fuentes al ejecutar el binario
+de main `2baa7448…de3ae96`. El recuento y los 573 casos clasificados están en
+`c3-g1g2-oracle-reclassification.json`; de las 689 altas históricas, 41 son
+mejoras, 648 son falsas. Quedan 631 pérdidas y 648 altas falsas: el ensayo
+replay continúa rechazado. La muestra congelada de 30 fuentes distintas,
+D1–D3 y las 12 filas de ablación está en `c3-g1g2-derivation-inputs.json`.
+Ese archivo **contiene datos para derivar**, no una derivación automática ni
+un resultado de implementación. No se implementa hasta completar la
+derivación manual de las 45 entradas y cotejarla íntegramente con el oráculo.
+
+### Derivación manual parcial, casos 1–18 de la muestra
+
+Los 18 casos son fuentes distintas; IDs, fuentes exactas, SHA y oráculo
+completo constan en `c3-g1g2-derivation-inputs.json`. Se derivan con el mismo
+esquema causal y con las variantes indicadas abajo, no tomando el diagnóstico
+del candidato como premisa:
+
+1. `q=[]` y `r=[]` introducen dos obligaciones propias y dos elementos
+   indeterminados α y β. `ar`, `aar` y `r3` tienen uno, dos y tres niveles de
+   Array completos de `I64`. `p` es Bool; ninguna de esas condiciones falla.
+2. En el `if` externo, la primera continuación establece la referencia
+   concreta `I64` (`1`/`2`) o `Bool` (`true`). El `else if` posterior se aplana
+   para esa comparación (§4.1.2.4). El dueño de cada igualdad pospuesta es
+   **esa ocurrencia del `if` externo**, con el ordinal de la lectura de `q` o
+   `r`; la causa es la hoja leída, el destino es el constructor `Array<α>` o
+   `Array<β>` de esa lectura, y el origen esperado es la primera continuación.
+   No existe una igualdad admisible `q=ar`, `r=aar` o `q=r3`: son hojas
+   posteriores comparadas con la referencia escalar, no entre sí.
+3. La comparación escalar/Array se rechaza atómicamente. El primer Array
+   pendiente no da `found_type` serializable; su conflicto se omite al cierre
+   porque su propio `[]` emite E0103 (§4.1.2.2). La continuación Array
+   concreta posterior no reabre la reserva única de E1303 de esa unión
+   (§4.1.2.4), ni completa el elemento de la lectura pendiente. No puede
+   usarse el resultado fallido de la unión como dato de `Print`, `==` o del
+   array que la envuelve (§4.1.2.5).
+4. En 1–16 las obligaciones de `q` y `r` permanecen y la salida son
+   `NX-E0103@[67,69)` y `NX-E0103@[76,78)`, exactamente los dos sitios del
+   oráculo. Los distintos escalares, Array concretos y consumidores
+   posteriores no cambian esta conclusión. En 17, `r=q` une α y β sin fijar
+   ninguno y conserva **ambas** obligaciones propias: los mismos dos sitios.
+   En 18, `r=ar` **precede** al `if` y fija β=I64; `q` sigue indeterminado:
+   solo `NX-E0103@[67,69)`. El candidato replay pierde una o dos de esas
+   obligaciones e inventa E1303 sobre el primer Array pendiente; ningún
+   sitio así añadido está en el oráculo de estos 18.
+
+| Caso | Referencia primera | Lectura pendiente / destino | Hoja posterior | Diferencia de contexto que se comprobó |
+|---|---|---|---|---|
+| 1 `c1-nueva2:3711` | `1:I64` | `r` / β | `ar` | resultado en `let` |
+| 2 `c1:16357` | `1:I64` | `q` / α | `r3` | resultado en `let` |
+| 3 `c1:5895` | `1:I64` | `q` / α | `ar` | resultado en `let` |
+| 4 `c1:6327` | `2:I64` | `r` / β | `ar` | resultado en `let` |
+| 5 `c1:2119` | `1:I64` | `r` / β | `aar` | resultado en `let` |
+| 6 `c1:14525` | `1:I64` | `q` / α | `aar` | `if` como primer elemento de Array sin elemento externo concreto |
+| 7 `c1:16918` | `true:Bool` | `r` / β | `r3` | `Print` aporta dominio no unitario |
+| 8 `c1:2334` | `true:Bool` | `q` / α | `ar` | resultado en `let` |
+| 9 `c1:8931` | `true:Bool` | `r` / β | `r3` | resultado en `let` |
+| 10 `c1:9988` | `true:Bool` | `r` / β | `ar` | resultado en `let` |
+| 11 `c1-nueva2:6390` | `true:Bool` | `q` / α | `aar` | `Print` aporta dominio no unitario |
+| 12 `c1-nueva:1333` | `true:Bool` | `q` / α | `aar` | resultado en `let` |
+| 13 `c1-nueva:394` | `2:I64` | `r` / β | `ar` | `==ar` necesita resultado válido del `if` |
+| 14 `c1-nueva:5103` | `true:Bool` | `r` / β | `aar` | `Print` aporta dominio no unitario |
+| 15 `c1-nueva:5869` | `1:I64` | `r` / β | `r3` | `==ar` necesita resultado válido del `if` |
+| 16 `c1:11385` | `true:Bool` | `r` / β | `aar` | resultado en `let` |
+| 17 `c1:697` | `1:I64` | `r` / β | `r3` | `r=q` posterior une β=α, sin concretar |
+| 18 `c1-nueva:4590` | `1:I64` | `q` / α | `ar` | `r=ar` anterior fija β=I64, no α |
+
+El dueño en cada fila es la ocurrencia del `if` externo de esa fuente; la
+causa es la lectura de la tercera columna y el destino es su componente
+indicado. El conflicto reservado no autoriza la igualdad con la cuarta
+columna. Esta tabla explica por qué las dos obligaciones E0103 permanecen
+salvo en 18, y por qué el E1303 que el ensayo añadió en la lectura pendiente
+es falso aun cuando otro Array tenga tipo completo.
+
+Esta prueba fija una regla de admisibilidad: una hoja posterior no puede
+completar un constructor pendiente por mera coincidencia de forma si su
+única ruta hacia él pasa por una igualdad **rechazada** con el testigo de su
+consumidor. La clave es la identidad de la igualdad y del dueño, no el tipo
+final del componente ni el span compartido. Una continuación hermana sí
+puede completar ese constructor cuando existe una igualdad compatible propia
+entre ambas hojas que se conserva aunque un hijo o condición falle; esa
+segunda situación se comprueba en D1–D3 y en la muestra restante.
+
+### Derivación manual parcial de D1–D3
+
+* **D1.** `z=[]` establece `Array<α>`. Las condiciones `1` de los dos `if`
+  interiores incumplen Bool en `[38,39)` y `[92,93)`; estos son dos C propios.
+  La comparación de `z` con `false` reserva el conflicto de forma. El `if`
+  que recibe como ramas el resultado interior y `[1]` permite usar el testigo
+  parcial normal `z` solo para esa unión exterior (§4.1.2.5). Al comparar la
+  hoja hermana `[1]`, registra en ese punto una igualdad compatible:
+  dueño = unión exterior de esas ramas, causa = esa hoja válida, destino =
+  elemento α del constructor de `z`, que queda `I64`; no se reejecuta la
+  comparación fallida. Al cierre, el conflicto reservado con `false` ya es
+  serializable y da `NX-E1303@[106,111)`. Los tres sitios coinciden con el
+  oráculo; `[1]` no causa E1303 propia.
+* **D2.** `x=[]` establece `Array<α>` y `k` Bool. Cada condición literal `1`
+  falla en `[55,56)` y `[84,85)` pero no cancela las restricciones de sus
+  continuaciones. La comparación anterior de `x` con `k` reserva la
+  discrepancia de forma en la ocurrencia del primer `else if`. En el `if`
+  posterior, `[1]` comparte unión con la lectura de `x`: su igualdad
+  compatible se registra al visitar la hoja, con dueño = esa unión, causa =
+  `[1]`, destino = α de `x`; se fija α=I64. La hoja escalar `1` incompatible
+  con `Array<I64>` produce E1303 en `[112,113)` para su propio consumidor;
+  la reserva anterior con `k` se completa como E1303 en `[69,70)`.
+  Coinciden los cuatro sitios del oráculo y desaparece la E0103 de `x`.
+* **D3.** `n=[1]` fija `Array<I64>`; `w=[]` crea `Array<α>`. En el primer
+  inicializador, el `if` interior compara las hojas hermanas `n` y `w`:
+  registra al visitar `w` la igualdad compatible, dueño = esa unión,
+  causa = lectura de `w`, destino = α de `w`, y fija α=I64. Las condiciones
+  literales `1` de `[40,41)`, `[58,59)` y `[101,102)` fallan por separado;
+  ninguna revierte esa igualdad compatible entre ramas. En el último `if`,
+  `w` ya completo se compara con `false` y da E1303 en `[143,148)`.
+  Son los cuatro sitios del oráculo, sin E0103 de `w`.
+
+**Pendiente antes del paso 2:** derivar individualmente 19–30 y las doce
+filas de ablación, incluido dueño, causa, destino y contaminación de cada
+igualdad, y confirmar que el conjunto final de sitios y registros coincide
+con el oráculo. No hay 100 % manual todavía; `src/` sigue en R1.
+
 La derivación a mano de los 30 casos estratificados, D1–D3 y los 12 de la
 ablación **no está terminada**. No se ha modificado producto ni se infiere PASS.
 Antes de avanzar al código se detectó una incompatibilidad entre dos criterios

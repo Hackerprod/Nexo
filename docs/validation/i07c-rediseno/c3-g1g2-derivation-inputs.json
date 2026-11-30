@@ -1,0 +1,6779 @@
+{
+  "schema": "i07c-g1g2-derivation-inputs-v1",
+  "selection": "30 distinct source SHA: 18 loss+false, 6 loss-only, 6 false-only shortest",
+  "hard_sample": [
+    {
+      "category": "both",
+      "rows": [
+        "c1-nueva2:3711"
+      ],
+      "source_sha256": "5690bf11700964c712a3b53b25042f9cd3eb289139aa6b8d48e791fcb09c0e97",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];let r3=[[[1]]];var q=[];var r=[];let a0=(if p then 1 else (if p then r else ar));}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E0103",
+          [
+            67,
+            69
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            76,
+            78
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            67,
+            69
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            76,
+            78
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        }
+      ],
+      "oracle_notes": [
+        [
+          "absorbida",
+          "(122, 124)"
+        ],
+        [
+          "omitido-por-pendiente",
+          "(115, 116)",
+          "NX-E1303"
+        ]
+      ],
+      "main_r1_sites": [
+        [
+          "NX-E0103",
+          [
+            67,
+            69
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            76,
+            78
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            122,
+            124
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [
+          [
+            "NX-E0103",
+            [
+              76,
+              78
+            ]
+          ]
+        ],
+        "false_add": [
+          [
+            "NX-E1303",
+            [
+              115,
+              116
+            ]
+          ]
+        ],
+        "improper_withdrawal": [
+          [
+            "NX-E0103",
+            [
+              76,
+              78
+            ]
+          ]
+        ],
+        "improvement": []
+      }
+    },
+    {
+      "category": "both",
+      "rows": [
+        "c1:16357"
+      ],
+      "source_sha256": "8eee84b19b2ffcdbc6ddff2762354878aa904af3ca4635a7e3f528cdd6b80b11",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];let r3=[[[1]]];var q=[];var r=[];let a0=(if p then 1 else (if p then q else r3));}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E0103",
+          [
+            67,
+            69
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            76,
+            78
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            67,
+            69
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            76,
+            78
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        }
+      ],
+      "oracle_notes": [
+        [
+          "absorbida",
+          "(122, 124)"
+        ],
+        [
+          "omitido-por-pendiente",
+          "(115, 116)",
+          "NX-E1303"
+        ]
+      ],
+      "main_r1_sites": [
+        [
+          "NX-E0103",
+          [
+            67,
+            69
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            76,
+            78
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            122,
+            124
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [
+          [
+            "NX-E0103",
+            [
+              67,
+              69
+            ]
+          ]
+        ],
+        "false_add": [
+          [
+            "NX-E1303",
+            [
+              115,
+              116
+            ]
+          ]
+        ],
+        "improper_withdrawal": [
+          [
+            "NX-E0103",
+            [
+              67,
+              69
+            ]
+          ]
+        ],
+        "improvement": []
+      }
+    },
+    {
+      "category": "both",
+      "rows": [
+        "c1:5895"
+      ],
+      "source_sha256": "7050ab035f9ac8855c27449e9145e6c1b975c8aa38cd340a2d33b8e394cb911e",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];let r3=[[[1]]];var q=[];var r=[];let a0=(if p then 1 else (if p then q else ar));}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E0103",
+          [
+            67,
+            69
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            76,
+            78
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            67,
+            69
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            76,
+            78
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        }
+      ],
+      "oracle_notes": [
+        [
+          "absorbida",
+          "(122, 124)"
+        ],
+        [
+          "omitido-por-pendiente",
+          "(115, 116)",
+          "NX-E1303"
+        ]
+      ],
+      "main_r1_sites": [
+        [
+          "NX-E0103",
+          [
+            67,
+            69
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            76,
+            78
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            122,
+            124
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [
+          [
+            "NX-E0103",
+            [
+              67,
+              69
+            ]
+          ]
+        ],
+        "false_add": [
+          [
+            "NX-E1303",
+            [
+              115,
+              116
+            ]
+          ]
+        ],
+        "improper_withdrawal": [
+          [
+            "NX-E0103",
+            [
+              67,
+              69
+            ]
+          ]
+        ],
+        "improvement": []
+      }
+    },
+    {
+      "category": "both",
+      "rows": [
+        "c1:6327"
+      ],
+      "source_sha256": "94488a185f445b66f1cdc49a26d344eda253731ad3e8a1db5ea1875f346218a8",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];let r3=[[[1]]];var q=[];var r=[];let a0=(if p then 2 else (if p then r else ar));}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E0103",
+          [
+            67,
+            69
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            76,
+            78
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            67,
+            69
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            76,
+            78
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        }
+      ],
+      "oracle_notes": [
+        [
+          "absorbida",
+          "(122, 124)"
+        ],
+        [
+          "omitido-por-pendiente",
+          "(115, 116)",
+          "NX-E1303"
+        ]
+      ],
+      "main_r1_sites": [
+        [
+          "NX-E0103",
+          [
+            67,
+            69
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            76,
+            78
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            122,
+            124
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [
+          [
+            "NX-E0103",
+            [
+              76,
+              78
+            ]
+          ]
+        ],
+        "false_add": [
+          [
+            "NX-E1303",
+            [
+              115,
+              116
+            ]
+          ]
+        ],
+        "improper_withdrawal": [
+          [
+            "NX-E0103",
+            [
+              76,
+              78
+            ]
+          ]
+        ],
+        "improvement": []
+      }
+    },
+    {
+      "category": "both",
+      "rows": [
+        "c1:2119"
+      ],
+      "source_sha256": "1e646c744a9611494d5e67a7442efde4faaffe6b9c082513758bd5aa586e6906",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];let r3=[[[1]]];var q=[];var r=[];let a0=(if p then 1 else (if p then r else aar));}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E0103",
+          [
+            67,
+            69
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            76,
+            78
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            67,
+            69
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            76,
+            78
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        }
+      ],
+      "oracle_notes": [
+        [
+          "absorbida",
+          "(122, 125)"
+        ],
+        [
+          "omitido-por-pendiente",
+          "(115, 116)",
+          "NX-E1303"
+        ]
+      ],
+      "main_r1_sites": [
+        [
+          "NX-E0103",
+          [
+            67,
+            69
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            76,
+            78
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            122,
+            125
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [
+          [
+            "NX-E0103",
+            [
+              76,
+              78
+            ]
+          ]
+        ],
+        "false_add": [
+          [
+            "NX-E1303",
+            [
+              115,
+              116
+            ]
+          ]
+        ],
+        "improper_withdrawal": [
+          [
+            "NX-E0103",
+            [
+              76,
+              78
+            ]
+          ]
+        ],
+        "improvement": []
+      }
+    },
+    {
+      "category": "both",
+      "rows": [
+        "c1:14525"
+      ],
+      "source_sha256": "88dac905e295c1037baf3a34199d4f536e6d2b29950cb1e38606c069cf290e2e",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];let r3=[[[1]]];var q=[];var r=[];let a0=[(if p then 1 else (if p then q else aar))];}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E0103",
+          [
+            67,
+            69
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            76,
+            78
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            67,
+            69
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            76,
+            78
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        }
+      ],
+      "oracle_notes": [
+        [
+          "absorbida",
+          "(123, 126)"
+        ],
+        [
+          "omitido-por-pendiente",
+          "(116, 117)",
+          "NX-E1303"
+        ]
+      ],
+      "main_r1_sites": [
+        [
+          "NX-E0103",
+          [
+            67,
+            69
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            76,
+            78
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            123,
+            126
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [
+          [
+            "NX-E0103",
+            [
+              67,
+              69
+            ]
+          ]
+        ],
+        "false_add": [
+          [
+            "NX-E1303",
+            [
+              116,
+              117
+            ]
+          ]
+        ],
+        "improper_withdrawal": [
+          [
+            "NX-E0103",
+            [
+              67,
+              69
+            ]
+          ]
+        ],
+        "improvement": []
+      }
+    },
+    {
+      "category": "both",
+      "rows": [
+        "c1:16918"
+      ],
+      "source_sha256": "59212190220da251ae623b8e71c815a98c8e308265703f32e00194ef8ddd50b1",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];let r3=[[[1]]];var q=[];var r=[];Print((if p then true else (if p then r else r3)));}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E0103",
+          [
+            67,
+            69
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            76,
+            78
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            67,
+            69
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            76,
+            78
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        }
+      ],
+      "oracle_notes": [
+        [
+          "absorbida",
+          "(124, 126)"
+        ],
+        [
+          "omitido-por-pendiente",
+          "(117, 118)",
+          "NX-E1303"
+        ]
+      ],
+      "main_r1_sites": [
+        [
+          "NX-E0103",
+          [
+            67,
+            69
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            76,
+            78
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            124,
+            126
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [
+          [
+            "NX-E0103",
+            [
+              76,
+              78
+            ]
+          ]
+        ],
+        "false_add": [
+          [
+            "NX-E1303",
+            [
+              117,
+              118
+            ]
+          ]
+        ],
+        "improper_withdrawal": [
+          [
+            "NX-E0103",
+            [
+              76,
+              78
+            ]
+          ]
+        ],
+        "improvement": []
+      }
+    },
+    {
+      "category": "both",
+      "rows": [
+        "c1:2334",
+        "c1-nueva2:6346"
+      ],
+      "source_sha256": "cbf8bf564ccb3a0cc42dedab4e0fb76f39b12c916e42fbcd5a1a018c51ac6589",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];let r3=[[[1]]];var q=[];var r=[];let a0=(if p then true else (if p then q else ar));}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E0103",
+          [
+            67,
+            69
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            76,
+            78
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            67,
+            69
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            76,
+            78
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        }
+      ],
+      "oracle_notes": [
+        [
+          "absorbida",
+          "(125, 127)"
+        ],
+        [
+          "omitido-por-pendiente",
+          "(118, 119)",
+          "NX-E1303"
+        ]
+      ],
+      "main_r1_sites": [
+        [
+          "NX-E0103",
+          [
+            67,
+            69
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            76,
+            78
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            125,
+            127
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [
+          [
+            "NX-E0103",
+            [
+              67,
+              69
+            ]
+          ]
+        ],
+        "false_add": [
+          [
+            "NX-E1303",
+            [
+              118,
+              119
+            ]
+          ]
+        ],
+        "improper_withdrawal": [
+          [
+            "NX-E0103",
+            [
+              67,
+              69
+            ]
+          ]
+        ],
+        "improvement": []
+      }
+    },
+    {
+      "category": "both",
+      "rows": [
+        "c1:8931"
+      ],
+      "source_sha256": "b0564ad6f0dada86456092f91c92cdbee480e846ab36876793d9fe319bba3451",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];let r3=[[[1]]];var q=[];var r=[];let a0=(if p then true else (if p then r else r3));}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E0103",
+          [
+            67,
+            69
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            76,
+            78
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            67,
+            69
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            76,
+            78
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        }
+      ],
+      "oracle_notes": [
+        [
+          "absorbida",
+          "(125, 127)"
+        ],
+        [
+          "omitido-por-pendiente",
+          "(118, 119)",
+          "NX-E1303"
+        ]
+      ],
+      "main_r1_sites": [
+        [
+          "NX-E0103",
+          [
+            67,
+            69
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            76,
+            78
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            125,
+            127
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [
+          [
+            "NX-E0103",
+            [
+              76,
+              78
+            ]
+          ]
+        ],
+        "false_add": [
+          [
+            "NX-E1303",
+            [
+              118,
+              119
+            ]
+          ]
+        ],
+        "improper_withdrawal": [
+          [
+            "NX-E0103",
+            [
+              76,
+              78
+            ]
+          ]
+        ],
+        "improvement": []
+      }
+    },
+    {
+      "category": "both",
+      "rows": [
+        "c1:9988"
+      ],
+      "source_sha256": "8f593b1b05b5e688d8c63469ad6a752e35a2d16cefd9e9ee6d521598fbfae5c2",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];let r3=[[[1]]];var q=[];var r=[];let a0=(if p then true else (if p then r else ar));}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E0103",
+          [
+            67,
+            69
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            76,
+            78
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            67,
+            69
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            76,
+            78
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        }
+      ],
+      "oracle_notes": [
+        [
+          "absorbida",
+          "(125, 127)"
+        ],
+        [
+          "omitido-por-pendiente",
+          "(118, 119)",
+          "NX-E1303"
+        ]
+      ],
+      "main_r1_sites": [
+        [
+          "NX-E0103",
+          [
+            67,
+            69
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            76,
+            78
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            125,
+            127
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [
+          [
+            "NX-E0103",
+            [
+              76,
+              78
+            ]
+          ]
+        ],
+        "false_add": [
+          [
+            "NX-E1303",
+            [
+              118,
+              119
+            ]
+          ]
+        ],
+        "improper_withdrawal": [
+          [
+            "NX-E0103",
+            [
+              76,
+              78
+            ]
+          ]
+        ],
+        "improvement": []
+      }
+    },
+    {
+      "category": "both",
+      "rows": [
+        "c1-nueva2:6390"
+      ],
+      "source_sha256": "5556b7fe1216a29b104c444f87080a996b5b1e8e3f1c805b340a3832edc7b779",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];let r3=[[[1]]];var q=[];var r=[];Print((if p then true else (if p then q else aar)));}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E0103",
+          [
+            67,
+            69
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            76,
+            78
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            67,
+            69
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            76,
+            78
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        }
+      ],
+      "oracle_notes": [
+        [
+          "absorbida",
+          "(124, 127)"
+        ],
+        [
+          "omitido-por-pendiente",
+          "(117, 118)",
+          "NX-E1303"
+        ]
+      ],
+      "main_r1_sites": [
+        [
+          "NX-E0103",
+          [
+            67,
+            69
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            76,
+            78
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            124,
+            127
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [
+          [
+            "NX-E0103",
+            [
+              67,
+              69
+            ]
+          ]
+        ],
+        "false_add": [
+          [
+            "NX-E1303",
+            [
+              117,
+              118
+            ]
+          ]
+        ],
+        "improper_withdrawal": [
+          [
+            "NX-E0103",
+            [
+              67,
+              69
+            ]
+          ]
+        ],
+        "improvement": []
+      }
+    },
+    {
+      "category": "both",
+      "rows": [
+        "c1-nueva:1333"
+      ],
+      "source_sha256": "001c1a22eeb13f70a83bf30169acbb08ae84e89e690b42bd9ca01af8f4a3b52e",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];let r3=[[[1]]];var q=[];var r=[];let a0=(if p then true else (if p then q else aar));}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E0103",
+          [
+            67,
+            69
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            76,
+            78
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            67,
+            69
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            76,
+            78
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        }
+      ],
+      "oracle_notes": [
+        [
+          "absorbida",
+          "(125, 128)"
+        ],
+        [
+          "omitido-por-pendiente",
+          "(118, 119)",
+          "NX-E1303"
+        ]
+      ],
+      "main_r1_sites": [
+        [
+          "NX-E0103",
+          [
+            67,
+            69
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            76,
+            78
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            125,
+            128
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [
+          [
+            "NX-E0103",
+            [
+              67,
+              69
+            ]
+          ]
+        ],
+        "false_add": [
+          [
+            "NX-E1303",
+            [
+              118,
+              119
+            ]
+          ]
+        ],
+        "improper_withdrawal": [
+          [
+            "NX-E0103",
+            [
+              67,
+              69
+            ]
+          ]
+        ],
+        "improvement": []
+      }
+    },
+    {
+      "category": "both",
+      "rows": [
+        "c1-nueva:394"
+      ],
+      "source_sha256": "7e58ca4809b3acfcc392c78c4438abc0ad58180c66888c789121e73ec4cdc112",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];let r3=[[[1]]];var q=[];var r=[];let a0=(if p then 2 else (if p then r else ar))==ar;}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E0103",
+          [
+            67,
+            69
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            76,
+            78
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            67,
+            69
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            76,
+            78
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        }
+      ],
+      "oracle_notes": [
+        [
+          "absorbida",
+          "(122, 124)"
+        ],
+        [
+          "omitido-por-pendiente",
+          "(115, 116)",
+          "NX-E1303"
+        ]
+      ],
+      "main_r1_sites": [
+        [
+          "NX-E0103",
+          [
+            67,
+            69
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            76,
+            78
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            122,
+            124
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [
+          [
+            "NX-E0103",
+            [
+              76,
+              78
+            ]
+          ]
+        ],
+        "false_add": [
+          [
+            "NX-E1303",
+            [
+              115,
+              116
+            ]
+          ]
+        ],
+        "improper_withdrawal": [
+          [
+            "NX-E0103",
+            [
+              76,
+              78
+            ]
+          ]
+        ],
+        "improvement": []
+      }
+    },
+    {
+      "category": "both",
+      "rows": [
+        "c1-nueva:5103"
+      ],
+      "source_sha256": "af096d066f714a284eebc18df0a02032d995400030e12cd8678f784bb17327fe",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];let r3=[[[1]]];var q=[];var r=[];Print((if p then true else (if p then r else aar)));}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E0103",
+          [
+            67,
+            69
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            76,
+            78
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            67,
+            69
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            76,
+            78
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        }
+      ],
+      "oracle_notes": [
+        [
+          "absorbida",
+          "(124, 127)"
+        ],
+        [
+          "omitido-por-pendiente",
+          "(117, 118)",
+          "NX-E1303"
+        ]
+      ],
+      "main_r1_sites": [
+        [
+          "NX-E0103",
+          [
+            67,
+            69
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            76,
+            78
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            124,
+            127
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [
+          [
+            "NX-E0103",
+            [
+              76,
+              78
+            ]
+          ]
+        ],
+        "false_add": [
+          [
+            "NX-E1303",
+            [
+              117,
+              118
+            ]
+          ]
+        ],
+        "improper_withdrawal": [
+          [
+            "NX-E0103",
+            [
+              76,
+              78
+            ]
+          ]
+        ],
+        "improvement": []
+      }
+    },
+    {
+      "category": "both",
+      "rows": [
+        "c1-nueva:5869"
+      ],
+      "source_sha256": "024f7dea652e5f638ba40d5c70b4abd822036752d3385cd7edce1a91b205fd28",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];let r3=[[[1]]];var q=[];var r=[];let a0=(if p then 1 else (if p then r else r3))==ar;}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E0103",
+          [
+            67,
+            69
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            76,
+            78
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            67,
+            69
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            76,
+            78
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        }
+      ],
+      "oracle_notes": [
+        [
+          "absorbida",
+          "(122, 124)"
+        ],
+        [
+          "omitido-por-pendiente",
+          "(115, 116)",
+          "NX-E1303"
+        ]
+      ],
+      "main_r1_sites": [
+        [
+          "NX-E0103",
+          [
+            67,
+            69
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            76,
+            78
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            122,
+            124
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [
+          [
+            "NX-E0103",
+            [
+              76,
+              78
+            ]
+          ]
+        ],
+        "false_add": [
+          [
+            "NX-E1303",
+            [
+              115,
+              116
+            ]
+          ]
+        ],
+        "improper_withdrawal": [
+          [
+            "NX-E0103",
+            [
+              76,
+              78
+            ]
+          ]
+        ],
+        "improvement": []
+      }
+    },
+    {
+      "category": "both",
+      "rows": [
+        "c1:11385"
+      ],
+      "source_sha256": "4d9fb004f51486d4f34cc4762b68e46af42e95b79484b1a5070c136ff27b3220",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];let r3=[[[1]]];var q=[];var r=[];let a0=(if p then true else (if p then r else aar));}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E0103",
+          [
+            67,
+            69
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            76,
+            78
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            67,
+            69
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            76,
+            78
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        }
+      ],
+      "oracle_notes": [
+        [
+          "absorbida",
+          "(125, 128)"
+        ],
+        [
+          "omitido-por-pendiente",
+          "(118, 119)",
+          "NX-E1303"
+        ]
+      ],
+      "main_r1_sites": [
+        [
+          "NX-E0103",
+          [
+            67,
+            69
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            76,
+            78
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            125,
+            128
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [
+          [
+            "NX-E0103",
+            [
+              76,
+              78
+            ]
+          ]
+        ],
+        "false_add": [
+          [
+            "NX-E1303",
+            [
+              118,
+              119
+            ]
+          ]
+        ],
+        "improper_withdrawal": [
+          [
+            "NX-E0103",
+            [
+              76,
+              78
+            ]
+          ]
+        ],
+        "improvement": []
+      }
+    },
+    {
+      "category": "both",
+      "rows": [
+        "c1:697"
+      ],
+      "source_sha256": "f571eed14113289cca987bdafb4f6200693799d33f8cdb03bf40586cd51d510d",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];let r3=[[[1]]];var q=[];var r=[];let a0=(if p then 1 else (if p then r else r3));r=q;}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E0103",
+          [
+            67,
+            69
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            76,
+            78
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            67,
+            69
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            76,
+            78
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        }
+      ],
+      "oracle_notes": [
+        [
+          "absorbida",
+          "(122, 124)"
+        ],
+        [
+          "omitido-por-pendiente",
+          "(115, 116)",
+          "NX-E1303"
+        ]
+      ],
+      "main_r1_sites": [
+        [
+          "NX-E0103",
+          [
+            67,
+            69
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            76,
+            78
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            122,
+            124
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [
+          [
+            "NX-E0103",
+            [
+              67,
+              69
+            ]
+          ],
+          [
+            "NX-E0103",
+            [
+              76,
+              78
+            ]
+          ]
+        ],
+        "false_add": [
+          [
+            "NX-E1303",
+            [
+              115,
+              116
+            ]
+          ]
+        ],
+        "improper_withdrawal": [
+          [
+            "NX-E0103",
+            [
+              67,
+              69
+            ]
+          ],
+          [
+            "NX-E0103",
+            [
+              76,
+              78
+            ]
+          ]
+        ],
+        "improvement": []
+      }
+    },
+    {
+      "category": "both",
+      "rows": [
+        "c1-nueva:4590"
+      ],
+      "source_sha256": "52e6c4f30294b0f83fdeacb02b367a683b188884bab7e8f48c796d88d5c77e9f",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];let r3=[[[1]]];var q=[];var r=[];r=ar;let a0=(if p then 1 else (if p then q else ar));}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E0103",
+          [
+            67,
+            69
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            67,
+            69
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        }
+      ],
+      "oracle_notes": [
+        [
+          "absorbida",
+          "(127, 129)"
+        ],
+        [
+          "omitido-por-pendiente",
+          "(120, 121)",
+          "NX-E1303"
+        ]
+      ],
+      "main_r1_sites": [
+        [
+          "NX-E0103",
+          [
+            67,
+            69
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            127,
+            129
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [
+          [
+            "NX-E0103",
+            [
+              67,
+              69
+            ]
+          ]
+        ],
+        "false_add": [
+          [
+            "NX-E1303",
+            [
+              120,
+              121
+            ]
+          ]
+        ],
+        "improper_withdrawal": [
+          [
+            "NX-E0103",
+            [
+              67,
+              69
+            ]
+          ]
+        ],
+        "improvement": []
+      }
+    },
+    {
+      "category": "loss_only",
+      "rows": [
+        "b-projections-2026112403.json:2479"
+      ],
+      "source_sha256": "c30121fbc2fd8c8db8bcd1ef8e2a8676d86826af5582a2017b37131412581b1f",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];let b0=(if p then q[0] else q[0]);let a0=[(if p then true else (if p then (if p then r else q[0]) else (if p then r else ar)))];let a1=[q];s=[[true]];}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E0103",
+          [
+            61,
+            63
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            61,
+            63
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        }
+      ],
+      "oracle_notes": [
+        [
+          "absorbida",
+          "(187, 188)"
+        ],
+        [
+          "absorbida",
+          "(194, 196)"
+        ],
+        [
+          "omitido-por-pendiente",
+          "(158, 159)",
+          "NX-E1303"
+        ]
+      ],
+      "main_r1_sites": [
+        [
+          "NX-E0103",
+          [
+            52,
+            54
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            61,
+            63
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            194,
+            196
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [
+          [
+            "NX-E0103",
+            [
+              61,
+              63
+            ]
+          ]
+        ],
+        "false_add": [],
+        "improper_withdrawal": [
+          [
+            "NX-E0103",
+            [
+              61,
+              63
+            ]
+          ]
+        ],
+        "improvement": []
+      }
+    },
+    {
+      "category": "loss_only",
+      "rows": [
+        "b-projections-t5-2026112402.json:2557"
+      ],
+      "source_sha256": "75c95cca7bf5b536e6784dfe5420cf08f6570d5bf2cb352f56685bd9200b2c05",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];let a0=[(if q then (if p then true else aar) else [q]),r];let a1=(if p then (if ar then s[0] else q[0]) else (if q then [r] else 1));s=[[true]];q=[[ar]];}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E0102",
+          [
+            85,
+            86
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            153,
+            155
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            186,
+            187
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            221,
+            223
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            61,
+            63
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            113,
+            116
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            123,
+            126
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            61,
+            63
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            85,
+            86
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<Array<Bool>>",
+          "rel_expected": null,
+          "rel_found": [
+            85,
+            86
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        },
+        {
+          "code": "NX-E1303",
+          "subcause": null,
+          "primary": [
+            113,
+            116
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<Array<I64>>",
+          "rel_expected": [
+            103,
+            107
+          ],
+          "rel_found": [
+            113,
+            116
+          ],
+          "cls": "C",
+          "clause": "cl.4 / 4.7"
+        },
+        {
+          "code": "NX-E1303",
+          "subcause": null,
+          "primary": [
+            123,
+            126
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<Array<Array<Bool>>>",
+          "rel_expected": [
+            93,
+            116
+          ],
+          "rel_found": [
+            123,
+            126
+          ],
+          "cls": "C",
+          "clause": "cl.4 / 4.7"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            153,
+            155
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<I64>",
+          "rel_expected": null,
+          "rel_found": [
+            153,
+            155
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            186,
+            187
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<Array<Bool>>",
+          "rel_expected": null,
+          "rel_found": [
+            186,
+            187
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            221,
+            223
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<I64>",
+          "rel_expected": [
+            208,
+            216
+          ],
+          "rel_found": [
+            221,
+            223
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        }
+      ],
+      "oracle_notes": [
+        [
+          "omitido-por-pendiente",
+          "(202, 203)",
+          "NX-E1303"
+        ]
+      ],
+      "main_r1_sites": [
+        [
+          "NX-E0102",
+          [
+            85,
+            86
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            153,
+            155
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            186,
+            187
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            221,
+            223
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            61,
+            63
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            113,
+            116
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            123,
+            126
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            202,
+            203
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [
+          [
+            "NX-E1303",
+            [
+              123,
+              126
+            ]
+          ]
+        ],
+        "false_add": [],
+        "improper_withdrawal": [
+          [
+            "NX-E1303",
+            [
+              123,
+              126
+            ]
+          ]
+        ],
+        "improvement": []
+      }
+    },
+    {
+      "category": "loss_only",
+      "rows": [
+        "b-projections-2026112403.json:2970"
+      ],
+      "source_sha256": "69cb156c3a363bb425658d99e0e658dec6891293a1d5212743ab609b4db7ea83",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];let a0=[(if p then (if p then (if p then 1 else r[0]) else (if p then [q] else q)) else (if p then (if p then [q] else [q]) else (if p then s else r))),r];}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E0103",
+          [
+            52,
+            54
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            70,
+            72
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            52,
+            54
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            70,
+            72
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        }
+      ],
+      "oracle_notes": [
+        [
+          "absorbida",
+          "(152, 153)"
+        ],
+        [
+          "absorbida",
+          "(192, 195)"
+        ],
+        [
+          "absorbida",
+          "(213, 214)"
+        ],
+        [
+          "absorbida",
+          "(220, 221)"
+        ],
+        [
+          "omitido-por-pendiente",
+          "(143, 146)",
+          "NX-E1303"
+        ],
+        [
+          "omitido-por-pendiente",
+          "(183, 186)",
+          "NX-E1303"
+        ]
+      ],
+      "main_r1_sites": [
+        [
+          "NX-E0103",
+          [
+            52,
+            54
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            70,
+            72
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            220,
+            221
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [
+          [
+            "NX-E0103",
+            [
+              70,
+              72
+            ]
+          ]
+        ],
+        "false_add": [],
+        "improper_withdrawal": [
+          [
+            "NX-E0103",
+            [
+              70,
+              72
+            ]
+          ]
+        ],
+        "improvement": []
+      }
+    },
+    {
+      "category": "loss_only",
+      "rows": [
+        "b-projections-t5-2026112402.json:1954"
+      ],
+      "source_sha256": "4fe13c76397e69e60deec7e07cb7580b2c7d7409d16ac78687b4b60e8f6b2c43",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];(if p then (if p then (if ar then ar else 1) else q) else (if p then true else (if p then [q,r] else r)));let a1=(if ar then r[0] else (if p then s else true));}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E0102",
+          [
+            99,
+            101
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            190,
+            192
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            70,
+            72
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            115,
+            116
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            70,
+            72
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            99,
+            101
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<I64>",
+          "rel_expected": null,
+          "rel_found": [
+            99,
+            101
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        },
+        {
+          "code": "NX-E1303",
+          "subcause": null,
+          "primary": [
+            115,
+            116
+          ],
+          "expected_type": "Array<I64>",
+          "found_type": "I64",
+          "rel_expected": [
+            107,
+            109
+          ],
+          "rel_found": [
+            115,
+            116
+          ],
+          "cls": "C",
+          "clause": "cl.4 / 4.7"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            190,
+            192
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<I64>",
+          "rel_expected": null,
+          "rel_found": [
+            190,
+            192
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        }
+      ],
+      "oracle_notes": [
+        [
+          "absorbida",
+          "(163, 168)"
+        ],
+        [
+          "omitido-por-pendiente",
+          "(142, 146)",
+          "NX-E1303"
+        ],
+        [
+          "omitido-por-pendiente",
+          "(226, 230)",
+          "NX-E1303"
+        ]
+      ],
+      "main_r1_sites": [
+        [
+          "NX-E0102",
+          [
+            99,
+            101
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            190,
+            192
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            70,
+            72
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            115,
+            116
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            142,
+            146
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            163,
+            168
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            226,
+            230
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [
+          [
+            "NX-E1303",
+            [
+              115,
+              116
+            ]
+          ]
+        ],
+        "false_add": [],
+        "improper_withdrawal": [
+          [
+            "NX-E1303",
+            [
+              115,
+              116
+            ]
+          ]
+        ],
+        "improvement": []
+      }
+    },
+    {
+      "category": "loss_only",
+      "rows": [
+        "b-projections-2026112403.json:2479:alpha"
+      ],
+      "source_sha256": "68b90fb4a2563068fe2e13ee21074f1874391abb4500a66db989fb2b63225f53",
+      "source": "fn Main(){let b_p=true;let b_ar=[1];let b_aar=[[1]];var b_q=[];var b_r=[];var b_s=[];let b_b0=(if b_p then b_q[0] else b_q[0]);let b_a0=[(if b_p then true else (if b_p then (if b_p then b_r else b_q[0]) else (if b_p then b_r else b_ar)))];let b_a1=[b_q];b_s=[[true]];}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E0103",
+          [
+            71,
+            73
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            71,
+            73
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        }
+      ],
+      "oracle_notes": [
+        [
+          "absorbida",
+          "(221, 224)"
+        ],
+        [
+          "absorbida",
+          "(230, 234)"
+        ],
+        [
+          "omitido-por-pendiente",
+          "(186, 189)",
+          "NX-E1303"
+        ]
+      ],
+      "main_r1_sites": [
+        [
+          "NX-E0103",
+          [
+            60,
+            62
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            71,
+            73
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            230,
+            234
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [
+          [
+            "NX-E0103",
+            [
+              71,
+              73
+            ]
+          ]
+        ],
+        "false_add": [],
+        "improper_withdrawal": [
+          [
+            "NX-E0103",
+            [
+              71,
+              73
+            ]
+          ]
+        ],
+        "improvement": []
+      }
+    },
+    {
+      "category": "loss_only",
+      "rows": [
+        "b-projections-t5-2026112402.json:2557:alpha"
+      ],
+      "source_sha256": "a613d72a9e276985255cf1d084469b205cd43fcd3b78a221bcf4b178197efafa",
+      "source": "fn Main(){let b_p=true;let b_ar=[1];let b_aar=[[1]];var b_q=[];var b_r=[];var b_s=[];let b_a0=[(if b_q then (if b_p then true else b_aar) else [b_q]),b_r];let b_a1=(if b_p then (if b_ar then b_s[0] else b_q[0]) else (if b_q then [b_r] else 1));b_s=[[true]];b_q=[[b_ar]];}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E0102",
+          [
+            99,
+            102
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            181,
+            185
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            220,
+            223
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            263,
+            267
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            71,
+            73
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            131,
+            136
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            143,
+            148
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            71,
+            73
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            99,
+            102
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<Array<Bool>>",
+          "rel_expected": null,
+          "rel_found": [
+            99,
+            102
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        },
+        {
+          "code": "NX-E1303",
+          "subcause": null,
+          "primary": [
+            131,
+            136
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<Array<I64>>",
+          "rel_expected": [
+            121,
+            125
+          ],
+          "rel_found": [
+            131,
+            136
+          ],
+          "cls": "C",
+          "clause": "cl.4 / 4.7"
+        },
+        {
+          "code": "NX-E1303",
+          "subcause": null,
+          "primary": [
+            143,
+            148
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<Array<Array<Bool>>>",
+          "rel_expected": [
+            109,
+            136
+          ],
+          "rel_found": [
+            143,
+            148
+          ],
+          "cls": "C",
+          "clause": "cl.4 / 4.7"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            181,
+            185
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<I64>",
+          "rel_expected": null,
+          "rel_found": [
+            181,
+            185
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            220,
+            223
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<Array<Bool>>",
+          "rel_expected": null,
+          "rel_found": [
+            220,
+            223
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            263,
+            267
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<I64>",
+          "rel_expected": [
+            248,
+            256
+          ],
+          "rel_found": [
+            263,
+            267
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        }
+      ],
+      "oracle_notes": [
+        [
+          "omitido-por-pendiente",
+          "(240, 241)",
+          "NX-E1303"
+        ]
+      ],
+      "main_r1_sites": [
+        [
+          "NX-E0102",
+          [
+            99,
+            102
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            181,
+            185
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            220,
+            223
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            263,
+            267
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            71,
+            73
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            131,
+            136
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            143,
+            148
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            240,
+            241
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [
+          [
+            "NX-E1303",
+            [
+              143,
+              148
+            ]
+          ]
+        ],
+        "false_add": [],
+        "improper_withdrawal": [
+          [
+            "NX-E1303",
+            [
+              143,
+              148
+            ]
+          ]
+        ],
+        "improvement": []
+      }
+    },
+    {
+      "category": "false_only",
+      "rows": [
+        "c1-nueva2:7981"
+      ],
+      "source_sha256": "9b111be62b342628bed385bd4e2528c0bb54caff4750eb018f842bfd2cfb6432",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];let r3=[[[1]]];var q=[];var r=[];let a0=[(if p then (if p then q else (if p then 1 else q)) else (if p then q else ar))];r=ar;}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E1303",
+          [
+            127,
+            128
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E1303",
+          "subcause": null,
+          "primary": [
+            127,
+            128
+          ],
+          "expected_type": "Array<I64>",
+          "found_type": "I64",
+          "rel_expected": [
+            109,
+            110
+          ],
+          "rel_found": [
+            127,
+            128
+          ],
+          "cls": "C",
+          "clause": "cl.4 / 4.7"
+        }
+      ],
+      "oracle_notes": [],
+      "main_r1_sites": [
+        [
+          "NX-E0103",
+          [
+            67,
+            69
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            161,
+            163
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [],
+        "false_add": [
+          [
+            "NX-E1303",
+            [
+              134,
+              135
+            ]
+          ],
+          [
+            "NX-E1303",
+            [
+              154,
+              155
+            ]
+          ]
+        ],
+        "improper_withdrawal": [],
+        "improvement": [
+          [
+            "NX-E1303",
+            [
+              127,
+              128
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "category": "false_only",
+      "rows": [
+        "b:409"
+      ],
+      "source_sha256": "0e61ecd0813fa2d7125f473d6151e0f277e936fb79b591a017fb6f26baefee90",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];let r3=[[[1]]];var q=[];var r=[];let a0=(if p then 2 else (if p then (if p then q else [ar]) else (if p then r[0] else [q])));r=q;}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E1303",
+          [
+            126,
+            127
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E1303",
+          "subcause": null,
+          "primary": [
+            126,
+            127
+          ],
+          "expected_type": "I64",
+          "found_type": "Array<I64>",
+          "rel_expected": [
+            97,
+            98
+          ],
+          "rel_found": [
+            126,
+            127
+          ],
+          "cls": "C",
+          "clause": "cl.4 / 4.7"
+        }
+      ],
+      "oracle_notes": [
+        [
+          "absorbida",
+          "(133, 137)"
+        ],
+        [
+          "absorbida",
+          "(165, 168)"
+        ]
+      ],
+      "main_r1_sites": [
+        [
+          "NX-E0103",
+          [
+            67,
+            69
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            76,
+            78
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            133,
+            137
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [],
+        "false_add": [
+          [
+            "NX-E1303",
+            [
+              165,
+              168
+            ]
+          ]
+        ],
+        "improper_withdrawal": [],
+        "improvement": [
+          [
+            "NX-E1303",
+            [
+              126,
+              127
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "category": "false_only",
+      "rows": [
+        "b-projections-2026112403.json:1866"
+      ],
+      "source_sha256": "227ac7db7425c855ef663e9b5ea730dc7493323a4c081b5700c819ef3f81ccbd",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];(if p then (if p then 1 else s) else (if p then ar else s[0]));let a1=(if p then q[0] else (if p then s else [q]));q=ar;}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E0102",
+          [
+            190,
+            192
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            61,
+            63
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            102,
+            103
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            121,
+            123
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            182,
+            185
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            61,
+            63
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E1303",
+          "subcause": null,
+          "primary": [
+            102,
+            103
+          ],
+          "expected_type": "I64",
+          "found_type": "Array<I64>",
+          "rel_expected": [
+            95,
+            96
+          ],
+          "rel_found": [
+            102,
+            103
+          ],
+          "cls": "C",
+          "clause": "cl.4 / 4.7"
+        },
+        {
+          "code": "NX-E1303",
+          "subcause": null,
+          "primary": [
+            121,
+            123
+          ],
+          "expected_type": "I64",
+          "found_type": "Array<I64>",
+          "rel_expected": [
+            85,
+            103
+          ],
+          "rel_found": [
+            121,
+            123
+          ],
+          "cls": "C",
+          "clause": "cl.4 / 4.7"
+        },
+        {
+          "code": "NX-E1303",
+          "subcause": null,
+          "primary": [
+            182,
+            185
+          ],
+          "expected_type": "Array<I64>",
+          "found_type": "Array<Array<Array<I64>>>",
+          "rel_expected": [
+            154,
+            158
+          ],
+          "rel_found": [
+            182,
+            185
+          ],
+          "cls": "C",
+          "clause": "cl.4 / 4.7"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            190,
+            192
+          ],
+          "expected_type": "Array<Array<I64>>",
+          "found_type": "Array<I64>",
+          "rel_expected": [
+            175,
+            176
+          ],
+          "rel_found": [
+            190,
+            192
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        }
+      ],
+      "oracle_notes": [],
+      "main_r1_sites": [
+        [
+          "NX-E0103",
+          [
+            52,
+            54
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            61,
+            63
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            70,
+            72
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            121,
+            123
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            182,
+            185
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [],
+        "false_add": [
+          [
+            "NX-E1303",
+            [
+              175,
+              176
+            ]
+          ]
+        ],
+        "improper_withdrawal": [],
+        "improvement": [
+          [
+            "NX-E1303",
+            [
+              102,
+              103
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "category": "false_only",
+      "rows": [
+        "c1-nueva2:6364"
+      ],
+      "source_sha256": "5c7cbd2001ae2fc21bcff2532ccfb39325aad80d1270479515728f3ea7e13706",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];let r3=[[[1]]];var q=[];var r=[];let a0=(if p then (if p then r else (if p then true else q)) else (if p then (if p then r else r3) else aar));r=q;q=r;}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E1303",
+          [
+            126,
+            130
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            183,
+            186
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E1303",
+          "subcause": null,
+          "primary": [
+            126,
+            130
+          ],
+          "expected_type": "Array<Array<Array<I64>>>",
+          "found_type": "Bool",
+          "rel_expected": [
+            108,
+            109
+          ],
+          "rel_found": [
+            126,
+            130
+          ],
+          "cls": "C",
+          "clause": "cl.4 / 4.7"
+        },
+        {
+          "code": "NX-E1303",
+          "subcause": null,
+          "primary": [
+            183,
+            186
+          ],
+          "expected_type": "Array<Array<Array<I64>>>",
+          "found_type": "Array<Array<I64>>",
+          "rel_expected": [
+            98,
+            138
+          ],
+          "rel_found": [
+            183,
+            186
+          ],
+          "cls": "C",
+          "clause": "cl.4 / 4.7"
+        }
+      ],
+      "oracle_notes": [],
+      "main_r1_sites": [
+        [
+          "NX-E0103",
+          [
+            67,
+            69
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            76,
+            78
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            174,
+            176
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            183,
+            186
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [],
+        "false_add": [
+          [
+            "NX-E1303",
+            [
+              136,
+              137
+            ]
+          ],
+          [
+            "NX-E1303",
+            [
+              167,
+              168
+            ]
+          ]
+        ],
+        "improper_withdrawal": [],
+        "improvement": [
+          [
+            "NX-E1303",
+            [
+              126,
+              130
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "category": "false_only",
+      "rows": [
+        "c1:2962"
+      ],
+      "source_sha256": "46e35b6867e709c70a77bd8fe4320d2b45b564c4c7d65e005d65aa1409b80c77",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];let r3=[[[1]]];var q=[];var r=[];var s=[];let a0=(if p then (if p then s else (if p then 1 else [q,r])) else (if p then s else (if p then s else r3)));}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E1303",
+          [
+            135,
+            136
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E1303",
+          "subcause": null,
+          "primary": [
+            135,
+            136
+          ],
+          "expected_type": "Array<Array<Array<I64>>>",
+          "found_type": "I64",
+          "rel_expected": [
+            117,
+            118
+          ],
+          "rel_found": [
+            135,
+            136
+          ],
+          "cls": "C",
+          "clause": "cl.4 / 4.7"
+        }
+      ],
+      "oracle_notes": [],
+      "main_r1_sites": [
+        [
+          "NX-E0103",
+          [
+            67,
+            69
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            76,
+            78
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            85,
+            87
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            191,
+            193
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [],
+        "false_add": [
+          [
+            "NX-E1303",
+            [
+              142,
+              147
+            ]
+          ],
+          [
+            "NX-E1303",
+            [
+              166,
+              167
+            ]
+          ],
+          [
+            "NX-E1303",
+            [
+              184,
+              185
+            ]
+          ]
+        ],
+        "improper_withdrawal": [],
+        "improvement": [
+          [
+            "NX-E1303",
+            [
+              135,
+              136
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "category": "false_only",
+      "rows": [
+        "b-projections-2026112401.json:809"
+      ],
+      "source_sha256": "f481a280771e8ba023492ec2a7e4c1a588d4a7e0d08dd9d62010b56bdea873e2",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];let b0=(if p then r[0] else r[0]);let a0=[(if p then (if p then [q,r] else q) else (if p then s else [q,r]))];s=q;r=[[ar]];r=s;}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E0102",
+          [
+            185,
+            186
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            198,
+            199
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            148,
+            149
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E1303",
+          "subcause": null,
+          "primary": [
+            148,
+            149
+          ],
+          "expected_type": "Array<Array<Array<Array<I64>>>>",
+          "found_type": "Array<Array<Array<I64>>>",
+          "rel_expected": [
+            137,
+            142
+          ],
+          "rel_found": [
+            148,
+            149
+          ],
+          "cls": "C",
+          "clause": "cl.4 / 4.7"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            185,
+            186
+          ],
+          "expected_type": "Array<Array<Array<Array<I64>>>>",
+          "found_type": "Array<Array<Array<I64>>>",
+          "rel_expected": [
+            127,
+            149
+          ],
+          "rel_found": [
+            185,
+            186
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            198,
+            199
+          ],
+          "expected_type": "Array<Array<Array<I64>>>",
+          "found_type": "Array<Array<Array<Array<I64>>>>",
+          "rel_expected": [
+            189,
+            195
+          ],
+          "rel_found": [
+            198,
+            199
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        }
+      ],
+      "oracle_notes": [],
+      "main_r1_sites": [
+        [
+          "NX-E0103",
+          [
+            70,
+            72
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            148,
+            149
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            174,
+            179
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [],
+        "false_add": [
+          [
+            "NX-E1303",
+            [
+              167,
+              168
+            ]
+          ]
+        ],
+        "improper_withdrawal": [],
+        "improvement": [
+          [
+            "NX-E0102",
+            [
+              185,
+              186
+            ]
+          ],
+          [
+            "NX-E0102",
+            [
+              198,
+              199
+            ]
+          ]
+        ]
+      }
+    }
+  ],
+  "ablation": [
+    {
+      "category": "ablation",
+      "rows": [
+        "b-projections-2026112401:2853"
+      ],
+      "source_sha256": "ed822c9a07d04ea527ff4bafc0af3af1c1047c607285d429573f3dfbe1eddc75",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];let b0=(if p then s[0] else s[0]);let a0=[(if p then (if p then (if p then r[0] else true) else r) else (if p then (if p then q else [q,r]) else (if p then s else ar)))];}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E0103",
+          [
+            70,
+            72
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            169,
+            170
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            199,
+            200
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            70,
+            72
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E1303",
+          "subcause": null,
+          "primary": [
+            169,
+            170
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<Bool>",
+          "rel_expected": [
+            138,
+            162
+          ],
+          "rel_found": [
+            169,
+            170
+          ],
+          "cls": "C",
+          "clause": "cl.4 / 4.7"
+        },
+        {
+          "code": "NX-E1303",
+          "subcause": null,
+          "primary": [
+            199,
+            200
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<Bool>",
+          "rel_expected": [
+            127,
+            170
+          ],
+          "rel_found": [
+            199,
+            200
+          ],
+          "cls": "C",
+          "clause": "cl.4 / 4.7"
+        }
+      ],
+      "oracle_notes": [
+        [
+          "absorbida",
+          "(206, 211)"
+        ],
+        [
+          "absorbida",
+          "(229, 230)"
+        ],
+        [
+          "absorbida",
+          "(236, 238)"
+        ]
+      ],
+      "main_r1_sites": [
+        [
+          "NX-E0103",
+          [
+            70,
+            72
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            169,
+            170
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            199,
+            200
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            236,
+            238
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [
+          [
+            "NX-E1303",
+            [
+              199,
+              200
+            ]
+          ]
+        ],
+        "false_add": [],
+        "improper_withdrawal": [
+          [
+            "NX-E1303",
+            [
+              199,
+              200
+            ]
+          ]
+        ],
+        "improvement": []
+      }
+    },
+    {
+      "category": "ablation",
+      "rows": [
+        "b-projections-t5-2026112402:1954"
+      ],
+      "source_sha256": "4fe13c76397e69e60deec7e07cb7580b2c7d7409d16ac78687b4b60e8f6b2c43",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];(if p then (if p then (if ar then ar else 1) else q) else (if p then true else (if p then [q,r] else r)));let a1=(if ar then r[0] else (if p then s else true));}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E0102",
+          [
+            99,
+            101
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            190,
+            192
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            70,
+            72
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            115,
+            116
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            70,
+            72
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            99,
+            101
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<I64>",
+          "rel_expected": null,
+          "rel_found": [
+            99,
+            101
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        },
+        {
+          "code": "NX-E1303",
+          "subcause": null,
+          "primary": [
+            115,
+            116
+          ],
+          "expected_type": "Array<I64>",
+          "found_type": "I64",
+          "rel_expected": [
+            107,
+            109
+          ],
+          "rel_found": [
+            115,
+            116
+          ],
+          "cls": "C",
+          "clause": "cl.4 / 4.7"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            190,
+            192
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<I64>",
+          "rel_expected": null,
+          "rel_found": [
+            190,
+            192
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        }
+      ],
+      "oracle_notes": [
+        [
+          "absorbida",
+          "(163, 168)"
+        ],
+        [
+          "omitido-por-pendiente",
+          "(142, 146)",
+          "NX-E1303"
+        ],
+        [
+          "omitido-por-pendiente",
+          "(226, 230)",
+          "NX-E1303"
+        ]
+      ],
+      "main_r1_sites": [
+        [
+          "NX-E0102",
+          [
+            99,
+            101
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            190,
+            192
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            70,
+            72
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            115,
+            116
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            142,
+            146
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            163,
+            168
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            226,
+            230
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [
+          [
+            "NX-E1303",
+            [
+              115,
+              116
+            ]
+          ]
+        ],
+        "false_add": [],
+        "improper_withdrawal": [
+          [
+            "NX-E1303",
+            [
+              115,
+              116
+            ]
+          ]
+        ],
+        "improvement": []
+      }
+    },
+    {
+      "category": "ablation",
+      "rows": [
+        "b-projections-t5-2026112402:2557"
+      ],
+      "source_sha256": "75c95cca7bf5b536e6784dfe5420cf08f6570d5bf2cb352f56685bd9200b2c05",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];let a0=[(if q then (if p then true else aar) else [q]),r];let a1=(if p then (if ar then s[0] else q[0]) else (if q then [r] else 1));s=[[true]];q=[[ar]];}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E0102",
+          [
+            85,
+            86
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            153,
+            155
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            186,
+            187
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            221,
+            223
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            61,
+            63
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            113,
+            116
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            123,
+            126
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            61,
+            63
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            85,
+            86
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<Array<Bool>>",
+          "rel_expected": null,
+          "rel_found": [
+            85,
+            86
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        },
+        {
+          "code": "NX-E1303",
+          "subcause": null,
+          "primary": [
+            113,
+            116
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<Array<I64>>",
+          "rel_expected": [
+            103,
+            107
+          ],
+          "rel_found": [
+            113,
+            116
+          ],
+          "cls": "C",
+          "clause": "cl.4 / 4.7"
+        },
+        {
+          "code": "NX-E1303",
+          "subcause": null,
+          "primary": [
+            123,
+            126
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<Array<Array<Bool>>>",
+          "rel_expected": [
+            93,
+            116
+          ],
+          "rel_found": [
+            123,
+            126
+          ],
+          "cls": "C",
+          "clause": "cl.4 / 4.7"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            153,
+            155
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<I64>",
+          "rel_expected": null,
+          "rel_found": [
+            153,
+            155
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            186,
+            187
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<Array<Bool>>",
+          "rel_expected": null,
+          "rel_found": [
+            186,
+            187
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            221,
+            223
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<I64>",
+          "rel_expected": [
+            208,
+            216
+          ],
+          "rel_found": [
+            221,
+            223
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        }
+      ],
+      "oracle_notes": [
+        [
+          "omitido-por-pendiente",
+          "(202, 203)",
+          "NX-E1303"
+        ]
+      ],
+      "main_r1_sites": [
+        [
+          "NX-E0102",
+          [
+            85,
+            86
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            153,
+            155
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            186,
+            187
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            221,
+            223
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            61,
+            63
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            113,
+            116
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            123,
+            126
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            202,
+            203
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [
+          [
+            "NX-E1303",
+            [
+              123,
+              126
+            ]
+          ]
+        ],
+        "false_add": [],
+        "improper_withdrawal": [
+          [
+            "NX-E1303",
+            [
+              123,
+              126
+            ]
+          ]
+        ],
+        "improvement": []
+      }
+    },
+    {
+      "category": "ablation",
+      "rows": [
+        "b-projections-t5-2026112402:2567"
+      ],
+      "source_sha256": "07d097ea430c21fb612235e94546ca55f681a4650131e77bef07cab0bf38120d",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];let a0=(if p then (if p then 1 else (if p then s else aar)) else (if 1 then 1 else true));r=s;q=[[1<2]];q=[[ar]];}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E0102",
+          [
+            142,
+            143
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            181,
+            183
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            61,
+            63
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            70,
+            72
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            156,
+            160
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            61,
+            63
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            70,
+            72
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            142,
+            143
+          ],
+          "expected_type": "Bool",
+          "found_type": "I64",
+          "rel_expected": null,
+          "rel_found": [
+            142,
+            143
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        },
+        {
+          "code": "NX-E1303",
+          "subcause": null,
+          "primary": [
+            156,
+            160
+          ],
+          "expected_type": "I64",
+          "found_type": "Bool",
+          "rel_expected": [
+            149,
+            150
+          ],
+          "rel_found": [
+            156,
+            160
+          ],
+          "cls": "C",
+          "clause": "cl.4 / 4.7"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            181,
+            183
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<I64>",
+          "rel_expected": [
+            169,
+            176
+          ],
+          "rel_found": [
+            181,
+            183
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        }
+      ],
+      "oracle_notes": [
+        [
+          "absorbida",
+          "(127, 130)"
+        ],
+        [
+          "omitido-por-pendiente",
+          "(120, 121)",
+          "NX-E1303"
+        ]
+      ],
+      "main_r1_sites": [
+        [
+          "NX-E0102",
+          [
+            142,
+            143
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            181,
+            183
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            61,
+            63
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            70,
+            72
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            127,
+            130
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            156,
+            160
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [
+          [
+            "NX-E1303",
+            [
+              156,
+              160
+            ]
+          ]
+        ],
+        "false_add": [],
+        "improper_withdrawal": [
+          [
+            "NX-E1303",
+            [
+              156,
+              160
+            ]
+          ]
+        ],
+        "improvement": []
+      }
+    },
+    {
+      "category": "ablation",
+      "rows": [
+        "b-projections-2026112401.json:2853"
+      ],
+      "source_sha256": "ed822c9a07d04ea527ff4bafc0af3af1c1047c607285d429573f3dfbe1eddc75",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];let b0=(if p then s[0] else s[0]);let a0=[(if p then (if p then (if p then r[0] else true) else r) else (if p then (if p then q else [q,r]) else (if p then s else ar)))];}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E0103",
+          [
+            70,
+            72
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            169,
+            170
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            199,
+            200
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            70,
+            72
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E1303",
+          "subcause": null,
+          "primary": [
+            169,
+            170
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<Bool>",
+          "rel_expected": [
+            138,
+            162
+          ],
+          "rel_found": [
+            169,
+            170
+          ],
+          "cls": "C",
+          "clause": "cl.4 / 4.7"
+        },
+        {
+          "code": "NX-E1303",
+          "subcause": null,
+          "primary": [
+            199,
+            200
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<Bool>",
+          "rel_expected": [
+            127,
+            170
+          ],
+          "rel_found": [
+            199,
+            200
+          ],
+          "cls": "C",
+          "clause": "cl.4 / 4.7"
+        }
+      ],
+      "oracle_notes": [
+        [
+          "absorbida",
+          "(206, 211)"
+        ],
+        [
+          "absorbida",
+          "(229, 230)"
+        ],
+        [
+          "absorbida",
+          "(236, 238)"
+        ]
+      ],
+      "main_r1_sites": [
+        [
+          "NX-E0103",
+          [
+            70,
+            72
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            169,
+            170
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            199,
+            200
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            236,
+            238
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [
+          [
+            "NX-E1303",
+            [
+              199,
+              200
+            ]
+          ]
+        ],
+        "false_add": [],
+        "improper_withdrawal": [
+          [
+            "NX-E1303",
+            [
+              199,
+              200
+            ]
+          ]
+        ],
+        "improvement": []
+      }
+    },
+    {
+      "category": "ablation",
+      "rows": [
+        "b-projections-2026112401.json:2853:alpha"
+      ],
+      "source_sha256": "c0d66c5a3174708e3be51116cbd15dff83c72a90c36916f30b02dc1de802ca2e",
+      "source": "fn Main(){let b_p=true;let b_ar=[1];let b_aar=[[1]];var b_q=[];var b_r=[];var b_s=[];let b_b0=(if b_p then b_s[0] else b_s[0]);let b_a0=[(if b_p then (if b_p then (if b_p then b_r[0] else true) else b_r) else (if b_p then (if b_p then b_q else [b_q,b_r]) else (if b_p then b_s else b_ar)))];}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E0103",
+          [
+            82,
+            84
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            199,
+            202
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            235,
+            238
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            82,
+            84
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E1303",
+          "subcause": null,
+          "primary": [
+            199,
+            202
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<Bool>",
+          "rel_expected": [
+            164,
+            192
+          ],
+          "rel_found": [
+            199,
+            202
+          ],
+          "cls": "C",
+          "clause": "cl.4 / 4.7"
+        },
+        {
+          "code": "NX-E1303",
+          "subcause": null,
+          "primary": [
+            235,
+            238
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<Bool>",
+          "rel_expected": [
+            151,
+            202
+          ],
+          "rel_found": [
+            235,
+            238
+          ],
+          "cls": "C",
+          "clause": "cl.4 / 4.7"
+        }
+      ],
+      "oracle_notes": [
+        [
+          "absorbida",
+          "(244, 253)"
+        ],
+        [
+          "absorbida",
+          "(273, 276)"
+        ],
+        [
+          "absorbida",
+          "(282, 286)"
+        ]
+      ],
+      "main_r1_sites": [
+        [
+          "NX-E0103",
+          [
+            82,
+            84
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            199,
+            202
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            235,
+            238
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            282,
+            286
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [
+          [
+            "NX-E1303",
+            [
+              235,
+              238
+            ]
+          ]
+        ],
+        "false_add": [],
+        "improper_withdrawal": [
+          [
+            "NX-E1303",
+            [
+              235,
+              238
+            ]
+          ]
+        ],
+        "improvement": []
+      }
+    },
+    {
+      "category": "ablation",
+      "rows": [
+        "b-projections-t5-2026112402.json:1954"
+      ],
+      "source_sha256": "4fe13c76397e69e60deec7e07cb7580b2c7d7409d16ac78687b4b60e8f6b2c43",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];(if p then (if p then (if ar then ar else 1) else q) else (if p then true else (if p then [q,r] else r)));let a1=(if ar then r[0] else (if p then s else true));}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E0102",
+          [
+            99,
+            101
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            190,
+            192
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            70,
+            72
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            115,
+            116
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            70,
+            72
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            99,
+            101
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<I64>",
+          "rel_expected": null,
+          "rel_found": [
+            99,
+            101
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        },
+        {
+          "code": "NX-E1303",
+          "subcause": null,
+          "primary": [
+            115,
+            116
+          ],
+          "expected_type": "Array<I64>",
+          "found_type": "I64",
+          "rel_expected": [
+            107,
+            109
+          ],
+          "rel_found": [
+            115,
+            116
+          ],
+          "cls": "C",
+          "clause": "cl.4 / 4.7"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            190,
+            192
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<I64>",
+          "rel_expected": null,
+          "rel_found": [
+            190,
+            192
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        }
+      ],
+      "oracle_notes": [
+        [
+          "absorbida",
+          "(163, 168)"
+        ],
+        [
+          "omitido-por-pendiente",
+          "(142, 146)",
+          "NX-E1303"
+        ],
+        [
+          "omitido-por-pendiente",
+          "(226, 230)",
+          "NX-E1303"
+        ]
+      ],
+      "main_r1_sites": [
+        [
+          "NX-E0102",
+          [
+            99,
+            101
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            190,
+            192
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            70,
+            72
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            115,
+            116
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            142,
+            146
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            163,
+            168
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            226,
+            230
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [
+          [
+            "NX-E1303",
+            [
+              115,
+              116
+            ]
+          ]
+        ],
+        "false_add": [],
+        "improper_withdrawal": [
+          [
+            "NX-E1303",
+            [
+              115,
+              116
+            ]
+          ]
+        ],
+        "improvement": []
+      }
+    },
+    {
+      "category": "ablation",
+      "rows": [
+        "b-projections-t5-2026112402.json:1954:alpha"
+      ],
+      "source_sha256": "6fdf979f6432fc3ca6057092af94aa47584948d0921e6d4210093c24d1f27568",
+      "source": "fn Main(){let b_p=true;let b_ar=[1];let b_aar=[[1]];var b_q=[];var b_r=[];var b_s=[];(if b_p then (if b_p then (if b_ar then b_ar else 1) else b_q) else (if b_p then true else (if b_p then [b_q,b_r] else b_r)));let b_a1=(if b_ar then b_r[0] else (if b_p then b_s else true));}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E0102",
+          [
+            115,
+            119
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            224,
+            228
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            82,
+            84
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            135,
+            136
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            82,
+            84
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            115,
+            119
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<I64>",
+          "rel_expected": null,
+          "rel_found": [
+            115,
+            119
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        },
+        {
+          "code": "NX-E1303",
+          "subcause": null,
+          "primary": [
+            135,
+            136
+          ],
+          "expected_type": "Array<I64>",
+          "found_type": "I64",
+          "rel_expected": [
+            125,
+            129
+          ],
+          "rel_found": [
+            135,
+            136
+          ],
+          "cls": "C",
+          "clause": "cl.4 / 4.7"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            224,
+            228
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<I64>",
+          "rel_expected": null,
+          "rel_found": [
+            224,
+            228
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        }
+      ],
+      "oracle_notes": [
+        [
+          "absorbida",
+          "(189, 198)"
+        ],
+        [
+          "omitido-por-pendiente",
+          "(166, 170)",
+          "NX-E1303"
+        ],
+        [
+          "omitido-por-pendiente",
+          "(268, 272)",
+          "NX-E1303"
+        ]
+      ],
+      "main_r1_sites": [
+        [
+          "NX-E0102",
+          [
+            115,
+            119
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            224,
+            228
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            82,
+            84
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            135,
+            136
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            166,
+            170
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            189,
+            198
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            268,
+            272
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [
+          [
+            "NX-E1303",
+            [
+              135,
+              136
+            ]
+          ]
+        ],
+        "false_add": [],
+        "improper_withdrawal": [
+          [
+            "NX-E1303",
+            [
+              135,
+              136
+            ]
+          ]
+        ],
+        "improvement": []
+      }
+    },
+    {
+      "category": "ablation",
+      "rows": [
+        "b-projections-t5-2026112402.json:2557"
+      ],
+      "source_sha256": "75c95cca7bf5b536e6784dfe5420cf08f6570d5bf2cb352f56685bd9200b2c05",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];let a0=[(if q then (if p then true else aar) else [q]),r];let a1=(if p then (if ar then s[0] else q[0]) else (if q then [r] else 1));s=[[true]];q=[[ar]];}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E0102",
+          [
+            85,
+            86
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            153,
+            155
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            186,
+            187
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            221,
+            223
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            61,
+            63
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            113,
+            116
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            123,
+            126
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            61,
+            63
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            85,
+            86
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<Array<Bool>>",
+          "rel_expected": null,
+          "rel_found": [
+            85,
+            86
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        },
+        {
+          "code": "NX-E1303",
+          "subcause": null,
+          "primary": [
+            113,
+            116
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<Array<I64>>",
+          "rel_expected": [
+            103,
+            107
+          ],
+          "rel_found": [
+            113,
+            116
+          ],
+          "cls": "C",
+          "clause": "cl.4 / 4.7"
+        },
+        {
+          "code": "NX-E1303",
+          "subcause": null,
+          "primary": [
+            123,
+            126
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<Array<Array<Bool>>>",
+          "rel_expected": [
+            93,
+            116
+          ],
+          "rel_found": [
+            123,
+            126
+          ],
+          "cls": "C",
+          "clause": "cl.4 / 4.7"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            153,
+            155
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<I64>",
+          "rel_expected": null,
+          "rel_found": [
+            153,
+            155
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            186,
+            187
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<Array<Bool>>",
+          "rel_expected": null,
+          "rel_found": [
+            186,
+            187
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            221,
+            223
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<I64>",
+          "rel_expected": [
+            208,
+            216
+          ],
+          "rel_found": [
+            221,
+            223
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        }
+      ],
+      "oracle_notes": [
+        [
+          "omitido-por-pendiente",
+          "(202, 203)",
+          "NX-E1303"
+        ]
+      ],
+      "main_r1_sites": [
+        [
+          "NX-E0102",
+          [
+            85,
+            86
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            153,
+            155
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            186,
+            187
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            221,
+            223
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            61,
+            63
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            113,
+            116
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            123,
+            126
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            202,
+            203
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [
+          [
+            "NX-E1303",
+            [
+              123,
+              126
+            ]
+          ]
+        ],
+        "false_add": [],
+        "improper_withdrawal": [
+          [
+            "NX-E1303",
+            [
+              123,
+              126
+            ]
+          ]
+        ],
+        "improvement": []
+      }
+    },
+    {
+      "category": "ablation",
+      "rows": [
+        "b-projections-t5-2026112402.json:2557:alpha"
+      ],
+      "source_sha256": "a613d72a9e276985255cf1d084469b205cd43fcd3b78a221bcf4b178197efafa",
+      "source": "fn Main(){let b_p=true;let b_ar=[1];let b_aar=[[1]];var b_q=[];var b_r=[];var b_s=[];let b_a0=[(if b_q then (if b_p then true else b_aar) else [b_q]),b_r];let b_a1=(if b_p then (if b_ar then b_s[0] else b_q[0]) else (if b_q then [b_r] else 1));b_s=[[true]];b_q=[[b_ar]];}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E0102",
+          [
+            99,
+            102
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            181,
+            185
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            220,
+            223
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            263,
+            267
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            71,
+            73
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            131,
+            136
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            143,
+            148
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            71,
+            73
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            99,
+            102
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<Array<Bool>>",
+          "rel_expected": null,
+          "rel_found": [
+            99,
+            102
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        },
+        {
+          "code": "NX-E1303",
+          "subcause": null,
+          "primary": [
+            131,
+            136
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<Array<I64>>",
+          "rel_expected": [
+            121,
+            125
+          ],
+          "rel_found": [
+            131,
+            136
+          ],
+          "cls": "C",
+          "clause": "cl.4 / 4.7"
+        },
+        {
+          "code": "NX-E1303",
+          "subcause": null,
+          "primary": [
+            143,
+            148
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<Array<Array<Bool>>>",
+          "rel_expected": [
+            109,
+            136
+          ],
+          "rel_found": [
+            143,
+            148
+          ],
+          "cls": "C",
+          "clause": "cl.4 / 4.7"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            181,
+            185
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<I64>",
+          "rel_expected": null,
+          "rel_found": [
+            181,
+            185
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            220,
+            223
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<Array<Bool>>",
+          "rel_expected": null,
+          "rel_found": [
+            220,
+            223
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            263,
+            267
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<I64>",
+          "rel_expected": [
+            248,
+            256
+          ],
+          "rel_found": [
+            263,
+            267
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        }
+      ],
+      "oracle_notes": [
+        [
+          "omitido-por-pendiente",
+          "(240, 241)",
+          "NX-E1303"
+        ]
+      ],
+      "main_r1_sites": [
+        [
+          "NX-E0102",
+          [
+            99,
+            102
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            181,
+            185
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            220,
+            223
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            263,
+            267
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            71,
+            73
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            131,
+            136
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            143,
+            148
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            240,
+            241
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [
+          [
+            "NX-E1303",
+            [
+              143,
+              148
+            ]
+          ]
+        ],
+        "false_add": [],
+        "improper_withdrawal": [
+          [
+            "NX-E1303",
+            [
+              143,
+              148
+            ]
+          ]
+        ],
+        "improvement": []
+      }
+    },
+    {
+      "category": "ablation",
+      "rows": [
+        "b-projections-t5-2026112402.json:2567"
+      ],
+      "source_sha256": "07d097ea430c21fb612235e94546ca55f681a4650131e77bef07cab0bf38120d",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];let a0=(if p then (if p then 1 else (if p then s else aar)) else (if 1 then 1 else true));r=s;q=[[1<2]];q=[[ar]];}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E0102",
+          [
+            142,
+            143
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            181,
+            183
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            61,
+            63
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            70,
+            72
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            156,
+            160
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            61,
+            63
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            70,
+            72
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            142,
+            143
+          ],
+          "expected_type": "Bool",
+          "found_type": "I64",
+          "rel_expected": null,
+          "rel_found": [
+            142,
+            143
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        },
+        {
+          "code": "NX-E1303",
+          "subcause": null,
+          "primary": [
+            156,
+            160
+          ],
+          "expected_type": "I64",
+          "found_type": "Bool",
+          "rel_expected": [
+            149,
+            150
+          ],
+          "rel_found": [
+            156,
+            160
+          ],
+          "cls": "C",
+          "clause": "cl.4 / 4.7"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            181,
+            183
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<I64>",
+          "rel_expected": [
+            169,
+            176
+          ],
+          "rel_found": [
+            181,
+            183
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        }
+      ],
+      "oracle_notes": [
+        [
+          "absorbida",
+          "(127, 130)"
+        ],
+        [
+          "omitido-por-pendiente",
+          "(120, 121)",
+          "NX-E1303"
+        ]
+      ],
+      "main_r1_sites": [
+        [
+          "NX-E0102",
+          [
+            142,
+            143
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            181,
+            183
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            61,
+            63
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            70,
+            72
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            127,
+            130
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            156,
+            160
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [
+          [
+            "NX-E1303",
+            [
+              156,
+              160
+            ]
+          ]
+        ],
+        "false_add": [],
+        "improper_withdrawal": [
+          [
+            "NX-E1303",
+            [
+              156,
+              160
+            ]
+          ]
+        ],
+        "improvement": []
+      }
+    },
+    {
+      "category": "ablation",
+      "rows": [
+        "b-projections-t5-2026112402.json:2567:alpha"
+      ],
+      "source_sha256": "c3ff23720c41f7b5ae452e5ae6234c64ebd17af5338a5b04914493c5b6acc657",
+      "source": "fn Main(){let b_p=true;let b_ar=[1];let b_aar=[[1]];var b_q=[];var b_r=[];var b_s=[];let b_a0=(if b_p then (if b_p then 1 else (if b_p then b_s else b_aar)) else (if 1 then 1 else true));b_r=b_s;b_q=[[1<2]];b_q=[[b_ar]];}",
+      "profile": "f0-0002-b-v2",
+      "oracle_sites": [
+        [
+          "NX-E0102",
+          [
+            166,
+            167
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            213,
+            217
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            71,
+            73
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            82,
+            84
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            180,
+            184
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            71,
+            73
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            82,
+            84
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            166,
+            167
+          ],
+          "expected_type": "Bool",
+          "found_type": "I64",
+          "rel_expected": null,
+          "rel_found": [
+            166,
+            167
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        },
+        {
+          "code": "NX-E1303",
+          "subcause": null,
+          "primary": [
+            180,
+            184
+          ],
+          "expected_type": "I64",
+          "found_type": "Bool",
+          "rel_expected": [
+            173,
+            174
+          ],
+          "rel_found": [
+            180,
+            184
+          ],
+          "cls": "C",
+          "clause": "cl.4 / 4.7"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            213,
+            217
+          ],
+          "expected_type": "Bool",
+          "found_type": "Array<I64>",
+          "rel_expected": [
+            199,
+            206
+          ],
+          "rel_found": [
+            213,
+            217
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        }
+      ],
+      "oracle_notes": [
+        [
+          "absorbida",
+          "(149, 154)"
+        ],
+        [
+          "omitido-por-pendiente",
+          "(140, 143)",
+          "NX-E1303"
+        ]
+      ],
+      "main_r1_sites": [
+        [
+          "NX-E0102",
+          [
+            166,
+            167
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            213,
+            217
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            71,
+            73
+          ]
+        ],
+        [
+          "NX-E0103",
+          [
+            82,
+            84
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            149,
+            154
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            180,
+            184
+          ]
+        ]
+      ],
+      "trial_classification": {
+        "loss": [
+          [
+            "NX-E1303",
+            [
+              180,
+              184
+            ]
+          ]
+        ],
+        "false_add": [],
+        "improper_withdrawal": [
+          [
+            "NX-E1303",
+            [
+              180,
+              184
+            ]
+          ]
+        ],
+        "improvement": []
+      }
+    }
+  ],
+  "direct": [
+    {
+      "id": "D1",
+      "source": "fn Main(){var z=[];(if false then (if 1 then 1 else 1) else (if 1<1 then (if false then (if 1 then z else false) else [1]) else z));}",
+      "source_sha256": "7f2ccfa689c257925bfb101be04a1fa83a12ad09a5a43e808467442437cd1fa8",
+      "oracle_sites": [
+        [
+          "NX-E0102",
+          [
+            38,
+            39
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            92,
+            93
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            106,
+            111
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            38,
+            39
+          ],
+          "expected_type": "Bool",
+          "found_type": "I64",
+          "rel_expected": null,
+          "rel_found": [
+            38,
+            39
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            92,
+            93
+          ],
+          "expected_type": "Bool",
+          "found_type": "I64",
+          "rel_expected": null,
+          "rel_found": [
+            92,
+            93
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        },
+        {
+          "code": "NX-E1303",
+          "subcause": null,
+          "primary": [
+            106,
+            111
+          ],
+          "expected_type": "Array<I64>",
+          "found_type": "Bool",
+          "rel_expected": [
+            99,
+            100
+          ],
+          "rel_found": [
+            106,
+            111
+          ],
+          "cls": "C",
+          "clause": "cl.4 / 4.7"
+        }
+      ],
+      "oracle_notes": []
+    },
+    {
+      "id": "D2",
+      "source": "fn Main(){let k=true;var x=[];(if 1==1 then 1 else (if 1 then x else k));let a2=(if 1 then x else (if true then 1 else [1]));}",
+      "source_sha256": "c33333729c5941b3d3e78613ba8ef455a56707f573424408bc1260bcef8b6797",
+      "oracle_sites": [
+        [
+          "NX-E0102",
+          [
+            55,
+            56
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            84,
+            85
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            69,
+            70
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            112,
+            113
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            55,
+            56
+          ],
+          "expected_type": "Bool",
+          "found_type": "I64",
+          "rel_expected": null,
+          "rel_found": [
+            55,
+            56
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        },
+        {
+          "code": "NX-E1303",
+          "subcause": null,
+          "primary": [
+            69,
+            70
+          ],
+          "expected_type": "Array<I64>",
+          "found_type": "Bool",
+          "rel_expected": [
+            62,
+            63
+          ],
+          "rel_found": [
+            69,
+            70
+          ],
+          "cls": "C",
+          "clause": "cl.4 / 4.7"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            84,
+            85
+          ],
+          "expected_type": "Bool",
+          "found_type": "I64",
+          "rel_expected": null,
+          "rel_found": [
+            84,
+            85
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        },
+        {
+          "code": "NX-E1303",
+          "subcause": null,
+          "primary": [
+            112,
+            113
+          ],
+          "expected_type": "Array<I64>",
+          "found_type": "I64",
+          "rel_expected": [
+            91,
+            92
+          ],
+          "rel_found": [
+            112,
+            113
+          ],
+          "cls": "C",
+          "clause": "cl.4 / 4.7"
+        }
+      ],
+      "oracle_notes": []
+    },
+    {
+      "id": "D3",
+      "source": "fn Main(){let n=[1];var w=[];let a0=(if 1 then 1 else (if 1 then n else w));let a5=(if true then (if 1 then 1 else 1) else (if 1<1 then w else false));}",
+      "source_sha256": "1ae29eb115fff3b595ea3c163d96b1d30f078110b7e0f499c8fc7681f08a703e",
+      "oracle_sites": [
+        [
+          "NX-E0102",
+          [
+            40,
+            41
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            58,
+            59
+          ]
+        ],
+        [
+          "NX-E0102",
+          [
+            101,
+            102
+          ]
+        ],
+        [
+          "NX-E1303",
+          [
+            143,
+            148
+          ]
+        ]
+      ],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            40,
+            41
+          ],
+          "expected_type": "Bool",
+          "found_type": "I64",
+          "rel_expected": null,
+          "rel_found": [
+            40,
+            41
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            58,
+            59
+          ],
+          "expected_type": "Bool",
+          "found_type": "I64",
+          "rel_expected": null,
+          "rel_found": [
+            58,
+            59
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            101,
+            102
+          ],
+          "expected_type": "Bool",
+          "found_type": "I64",
+          "rel_expected": null,
+          "rel_found": [
+            101,
+            102
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        },
+        {
+          "code": "NX-E1303",
+          "subcause": null,
+          "primary": [
+            143,
+            148
+          ],
+          "expected_type": "Array<I64>",
+          "found_type": "Bool",
+          "rel_expected": [
+            136,
+            137
+          ],
+          "rel_found": [
+            143,
+            148
+          ],
+          "cls": "C",
+          "clause": "cl.4 / 4.7"
+        }
+      ],
+      "oracle_notes": []
+    }
+  ]
+}
