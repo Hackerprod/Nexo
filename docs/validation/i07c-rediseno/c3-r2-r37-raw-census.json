@@ -1,0 +1,548 @@
+{
+  "schema": "i07c-c3-r2-r37-census-v1",
+  "complete": true,
+  "unique_pairs": 214061,
+  "mode_rows": {
+    "corpus": 151188,
+    "b": 18000,
+    "varied": 60100
+  },
+  "sha256": {
+    "main": "2baa744852e1081db3a665b3ff2023ca967bf9814bfbc2b08c959d290de3ae96",
+    "r1": "b4d85c9b291cd010617de45bc5c5ab9d58ca62a4ab7b4ca292726702b81b0075",
+    "old": "201b5a777129b4033f1f7ca5535545c5b43593313c8ec62c99f1a794ecfca911",
+    "new": "8bd37f51800a5c558c96076b02fc4bba65ca115d80aa042998bb26d75edd2c45"
+  },
+  "counts": {
+    "checked_unique_pairs": 214061,
+    "G1_SHARED_CONSTRUCTOR_RESERVATION": 1098,
+    "old_to_new_deltas": 14,
+    "H1_C2_INHERITED_E0103_REMOVAL": 95
+  },
+  "new_unique_changes": 1193,
+  "new_unique_classes": {
+    "G1": 1098,
+    "H1": 95
+  },
+  "violations": [],
+  "deltas": [
+    {
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];(if 1 then (if p then 1 else true) else (if p then r else [q]));let a1=s;q=[[1<2]];}",
+      "old_class": "G1_SHARED_CONSTRUCTOR_RESERVATION",
+      "old_exit": 1,
+      "new_exit": 1,
+      "main_exit": 1,
+      "old_to_new_removed": [],
+      "old_to_new_added": [
+        [
+          "NX-E1303",
+          [
+            131,
+            134
+          ]
+        ]
+      ],
+      "main_to_new_removed": [],
+      "main_to_new_added": [],
+      "main_to_new_record_added": [],
+      "main_to_new_record_removed": [],
+      "main_equals_r1": true,
+      "new_equals_main": true,
+      "new_equals_r1": true,
+      "old_equals_main": false,
+      "old_equals_r1": false,
+      "outcome_unchanged": true,
+      "profile": "f0-0002-b-v2",
+      "source_sha256": "4d2454e773d5216e1acb34d8ed81f57f4ef0b2388dd0eeff5987660aae9639e4",
+      "ids": [
+        [
+          "corpus",
+          "b-projections-t5-2026112402:514"
+        ],
+        [
+          "b",
+          "b-projections-t5-2026112402.json:514"
+        ]
+      ]
+    },
+    {
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];let b0=(q[0]);let b1=(r[0]);let a0=(if q then (if p then 1 else [q,r]) else (if p then q else s[0]));s=[[true]];q=r;}",
+      "old_class": "G1_SHARED_CONSTRUCTOR_RESERVATION",
+      "old_exit": 1,
+      "new_exit": 1,
+      "main_exit": 1,
+      "old_to_new_removed": [],
+      "old_to_new_added": [
+        [
+          "NX-E1303",
+          [
+            167,
+            171
+          ]
+        ]
+      ],
+      "main_to_new_removed": [],
+      "main_to_new_added": [],
+      "main_to_new_record_added": [],
+      "main_to_new_record_removed": [],
+      "main_equals_r1": true,
+      "new_equals_main": true,
+      "new_equals_r1": true,
+      "old_equals_main": false,
+      "old_equals_r1": false,
+      "outcome_unchanged": true,
+      "profile": "f0-0002-b-v2",
+      "source_sha256": "5d7c191a780297af04fc0fb11a4f1815ec73cf3227e876ec0c7e3db8571512a8",
+      "ids": [
+        [
+          "corpus",
+          "b-projections-t5-2026112402:999"
+        ],
+        [
+          "b",
+          "b-projections-t5-2026112402.json:999"
+        ]
+      ]
+    },
+    {
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];let b0=(q[0]);(if 1 then (if ar then 1 else r[0]) else (if p then s else [q,r]));q=[[ar]];r=[3];q=r;}",
+      "old_class": "G1_SHARED_CONSTRUCTOR_RESERVATION",
+      "old_exit": 1,
+      "new_exit": 1,
+      "main_exit": 1,
+      "old_to_new_removed": [],
+      "old_to_new_added": [
+        [
+          "NX-E1303",
+          [
+            146,
+            151
+          ]
+        ]
+      ],
+      "main_to_new_removed": [],
+      "main_to_new_added": [],
+      "main_to_new_record_added": [],
+      "main_to_new_record_removed": [],
+      "main_equals_r1": true,
+      "new_equals_main": true,
+      "new_equals_r1": true,
+      "old_equals_main": false,
+      "old_equals_r1": false,
+      "outcome_unchanged": true,
+      "profile": "f0-0002-b-v2",
+      "source_sha256": "56e094781d32c4c1159ecd9d884a57d7f6c259b5ae0993ecb84e0ab57856a125",
+      "ids": [
+        [
+          "corpus",
+          "b-projections-t5-2026112402:1197"
+        ],
+        [
+          "b",
+          "b-projections-t5-2026112402.json:1197"
+        ]
+      ]
+    },
+    {
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];let b0=(r[0]);let a0=(if p then (if p then (if q then r[0] else [r]) else true) else (if q then (if p then s else [r]) else (if p then true else ar)));}",
+      "old_class": "G1_SHARED_CONSTRUCTOR_RESERVATION",
+      "old_exit": 1,
+      "new_exit": 1,
+      "main_exit": 1,
+      "old_to_new_removed": [],
+      "old_to_new_added": [
+        [
+          "NX-E1303",
+          [
+            187,
+            190
+          ]
+        ]
+      ],
+      "main_to_new_removed": [],
+      "main_to_new_added": [],
+      "main_to_new_record_added": [],
+      "main_to_new_record_removed": [],
+      "main_equals_r1": true,
+      "new_equals_main": true,
+      "new_equals_r1": true,
+      "old_equals_main": false,
+      "old_equals_r1": false,
+      "outcome_unchanged": true,
+      "profile": "f0-0002-b-v2",
+      "source_sha256": "fcb51707ee7bbd26a5472c23ca408c050fe2cdfd898f039e489036d01fa9165e",
+      "ids": [
+        [
+          "corpus",
+          "b-projections-t5-2026112402:1324"
+        ],
+        [
+          "b",
+          "b-projections-t5-2026112402.json:1324"
+        ]
+      ]
+    },
+    {
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];let b0=s[0];let b1=(if p then r[0] else r[0]);(if p then (if 1 then ar else [r]) else (if p then q[0] else r));let a1=(if 1 then true else (if p then s else aar));q=[true];r=[true];}",
+      "old_class": "G1_SHARED_CONSTRUCTOR_RESERVATION",
+      "old_exit": 1,
+      "new_exit": 1,
+      "main_exit": 1,
+      "old_to_new_removed": [],
+      "old_to_new_added": [
+        [
+          "NX-E1303",
+          [
+            230,
+            233
+          ]
+        ]
+      ],
+      "main_to_new_removed": [],
+      "main_to_new_added": [],
+      "main_to_new_record_added": [],
+      "main_to_new_record_removed": [],
+      "main_equals_r1": true,
+      "new_equals_main": true,
+      "new_equals_r1": true,
+      "old_equals_main": false,
+      "old_equals_r1": false,
+      "outcome_unchanged": true,
+      "profile": "f0-0002-b-v2",
+      "source_sha256": "b4525919e31d65a3b77fb54961a45637202e118f008771f7da8f326baeb2e855",
+      "ids": [
+        [
+          "corpus",
+          "b-projections-t5-2026112402:1524"
+        ],
+        [
+          "b",
+          "b-projections-t5-2026112402.json:1524"
+        ]
+      ]
+    },
+    {
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];(if p then (if p then (if ar then ar else 1) else q) else (if p then true else (if p then [q,r] else r)));let a1=(if ar then r[0] else (if p then s else true));}",
+      "old_class": "G1_SHARED_CONSTRUCTOR_RESERVATION",
+      "old_exit": 1,
+      "new_exit": 1,
+      "main_exit": 1,
+      "old_to_new_removed": [],
+      "old_to_new_added": [
+        [
+          "NX-E1303",
+          [
+            226,
+            230
+          ]
+        ]
+      ],
+      "main_to_new_removed": [],
+      "main_to_new_added": [],
+      "main_to_new_record_added": [],
+      "main_to_new_record_removed": [],
+      "main_equals_r1": true,
+      "new_equals_main": true,
+      "new_equals_r1": true,
+      "old_equals_main": false,
+      "old_equals_r1": false,
+      "outcome_unchanged": true,
+      "profile": "f0-0002-b-v2",
+      "source_sha256": "4fe13c76397e69e60deec7e07cb7580b2c7d7409d16ac78687b4b60e8f6b2c43",
+      "ids": [
+        [
+          "corpus",
+          "b-projections-t5-2026112402:1954"
+        ],
+        [
+          "b",
+          "b-projections-t5-2026112402.json:1954"
+        ]
+      ]
+    },
+    {
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];let b0=q[0];(if q then (if 1 then true else [q]) else (if 1 then q else 1));}",
+      "old_class": "G1_SHARED_CONSTRUCTOR_RESERVATION",
+      "old_exit": 1,
+      "new_exit": 1,
+      "main_exit": 1,
+      "old_to_new_removed": [],
+      "old_to_new_added": [
+        [
+          "NX-E1303",
+          [
+            145,
+            146
+          ]
+        ]
+      ],
+      "main_to_new_removed": [],
+      "main_to_new_added": [],
+      "main_to_new_record_added": [],
+      "main_to_new_record_removed": [],
+      "main_equals_r1": true,
+      "new_equals_main": true,
+      "new_equals_r1": true,
+      "old_equals_main": false,
+      "old_equals_r1": false,
+      "outcome_unchanged": true,
+      "profile": "f0-0002-b-v2",
+      "source_sha256": "773e43a2ec9410aa45b021ca4d4e210ee049905cbf8951885f2d6522af50fbff",
+      "ids": [
+        [
+          "corpus",
+          "b-projections-t5-2026112402:2308"
+        ],
+        [
+          "b",
+          "b-projections-t5-2026112402.json:2308"
+        ]
+      ]
+    },
+    {
+      "source": "fn Main(){let b_p=true;let b_ar=[1];let b_aar=[[1]];var b_q=[];var b_r=[];var b_s=[];(if 1 then (if b_p then 1 else true) else (if b_p then b_r else [b_q]));let b_a1=b_s;b_q=[[1<2]];}",
+      "old_class": "G1_SHARED_CONSTRUCTOR_RESERVATION",
+      "old_exit": 1,
+      "new_exit": 1,
+      "main_exit": 1,
+      "old_to_new_removed": [],
+      "old_to_new_added": [
+        [
+          "NX-E1303",
+          [
+            149,
+            154
+          ]
+        ]
+      ],
+      "main_to_new_removed": [],
+      "main_to_new_added": [],
+      "main_to_new_record_added": [],
+      "main_to_new_record_removed": [],
+      "main_equals_r1": true,
+      "new_equals_main": true,
+      "new_equals_r1": true,
+      "old_equals_main": false,
+      "old_equals_r1": false,
+      "outcome_unchanged": true,
+      "profile": "f0-0002-b-v2",
+      "source_sha256": "b1bbc95eb330ec4f69bd87f6d054bd56ac31e582c16aafb47c1bf6df8921f137",
+      "ids": [
+        [
+          "b",
+          "b-projections-t5-2026112402.json:514:alpha"
+        ]
+      ]
+    },
+    {
+      "source": "fn Main(){let b_p=true;let b_ar=[1];let b_aar=[[1]];var b_q=[];var b_r=[];var b_s=[];let b_b0=(b_q[0]);let b_b1=(b_r[0]);let b_a0=(if b_q then (if b_p then 1 else [b_q,b_r]) else (if b_p then b_q else b_s[0]));b_s=[[true]];b_q=b_r;}",
+      "old_class": "G1_SHARED_CONSTRUCTOR_RESERVATION",
+      "old_exit": 1,
+      "new_exit": 1,
+      "main_exit": 1,
+      "old_to_new_removed": [],
+      "old_to_new_added": [
+        [
+          "NX-E1303",
+          [
+            201,
+            207
+          ]
+        ]
+      ],
+      "main_to_new_removed": [],
+      "main_to_new_added": [],
+      "main_to_new_record_added": [],
+      "main_to_new_record_removed": [],
+      "main_equals_r1": true,
+      "new_equals_main": true,
+      "new_equals_r1": true,
+      "old_equals_main": false,
+      "old_equals_r1": false,
+      "outcome_unchanged": true,
+      "profile": "f0-0002-b-v2",
+      "source_sha256": "ce07a9500e6f17ccf3ba06eff396b44100a96e616e25fbea9a2bd8d71e988f4d",
+      "ids": [
+        [
+          "b",
+          "b-projections-t5-2026112402.json:999:alpha"
+        ]
+      ]
+    },
+    {
+      "source": "fn Main(){let b_p=true;let b_ar=[1];let b_aar=[[1]];var b_q=[];var b_r=[];var b_s=[];let b_b0=(b_q[0]);(if 1 then (if b_ar then 1 else b_r[0]) else (if b_p then b_s else [b_q,b_r]));b_q=[[b_ar]];b_r=[3];b_q=b_r;}",
+      "old_class": "G1_SHARED_CONSTRUCTOR_RESERVATION",
+      "old_exit": 1,
+      "new_exit": 1,
+      "main_exit": 1,
+      "old_to_new_removed": [],
+      "old_to_new_added": [
+        [
+          "NX-E1303",
+          [
+            170,
+            179
+          ]
+        ]
+      ],
+      "main_to_new_removed": [],
+      "main_to_new_added": [],
+      "main_to_new_record_added": [],
+      "main_to_new_record_removed": [],
+      "main_equals_r1": true,
+      "new_equals_main": true,
+      "new_equals_r1": true,
+      "old_equals_main": false,
+      "old_equals_r1": false,
+      "outcome_unchanged": true,
+      "profile": "f0-0002-b-v2",
+      "source_sha256": "04e6b1c9e77c32d56878bf96c8d0c0bb9729de5a4a229ed6991f64cc54cc4bed",
+      "ids": [
+        [
+          "b",
+          "b-projections-t5-2026112402.json:1197:alpha"
+        ]
+      ]
+    },
+    {
+      "source": "fn Main(){let b_p=true;let b_ar=[1];let b_aar=[[1]];var b_q=[];var b_r=[];var b_s=[];let b_b0=(b_r[0]);let b_a0=(if b_p then (if b_p then (if b_q then b_r[0] else [b_r]) else true) else (if b_q then (if b_p then b_s else [b_r]) else (if b_p then true else b_ar)));}",
+      "old_class": "G1_SHARED_CONSTRUCTOR_RESERVATION",
+      "old_exit": 1,
+      "new_exit": 1,
+      "main_exit": 1,
+      "old_to_new_removed": [],
+      "old_to_new_added": [
+        [
+          "NX-E1303",
+          [
+            221,
+            226
+          ]
+        ]
+      ],
+      "main_to_new_removed": [],
+      "main_to_new_added": [],
+      "main_to_new_record_added": [],
+      "main_to_new_record_removed": [],
+      "main_equals_r1": true,
+      "new_equals_main": true,
+      "new_equals_r1": true,
+      "old_equals_main": false,
+      "old_equals_r1": false,
+      "outcome_unchanged": true,
+      "profile": "f0-0002-b-v2",
+      "source_sha256": "b440106b705927bfafde7b9bbb29c6ff1c47a4673e8fcd1e78dc4ab9719387fd",
+      "ids": [
+        [
+          "b",
+          "b-projections-t5-2026112402.json:1324:alpha"
+        ]
+      ]
+    },
+    {
+      "source": "fn Main(){let b_p=true;let b_ar=[1];let b_aar=[[1]];var b_q=[];var b_r=[];var b_s=[];let b_b0=b_s[0];let b_b1=(if b_p then b_r[0] else b_r[0]);(if b_p then (if 1 then b_ar else [b_r]) else (if b_p then b_q[0] else b_r));let b_a1=(if 1 then true else (if b_p then b_s else b_aar));b_q=[true];b_r=[true];}",
+      "old_class": "G1_SHARED_CONSTRUCTOR_RESERVATION",
+      "old_exit": 1,
+      "new_exit": 1,
+      "main_exit": 1,
+      "old_to_new_removed": [],
+      "old_to_new_added": [
+        [
+          "NX-E1303",
+          [
+            272,
+            277
+          ]
+        ]
+      ],
+      "main_to_new_removed": [],
+      "main_to_new_added": [],
+      "main_to_new_record_added": [],
+      "main_to_new_record_removed": [],
+      "main_equals_r1": true,
+      "new_equals_main": true,
+      "new_equals_r1": true,
+      "old_equals_main": false,
+      "old_equals_r1": false,
+      "outcome_unchanged": true,
+      "profile": "f0-0002-b-v2",
+      "source_sha256": "f54386c4d4702a8efe561ca597c8c6eb9ebb2846d4f4787a10e8a168a61fce76",
+      "ids": [
+        [
+          "b",
+          "b-projections-t5-2026112402.json:1524:alpha"
+        ]
+      ]
+    },
+    {
+      "source": "fn Main(){let b_p=true;let b_ar=[1];let b_aar=[[1]];var b_q=[];var b_r=[];var b_s=[];(if b_p then (if b_p then (if b_ar then b_ar else 1) else b_q) else (if b_p then true else (if b_p then [b_q,b_r] else b_r)));let b_a1=(if b_ar then b_r[0] else (if b_p then b_s else true));}",
+      "old_class": "G1_SHARED_CONSTRUCTOR_RESERVATION",
+      "old_exit": 1,
+      "new_exit": 1,
+      "main_exit": 1,
+      "old_to_new_removed": [],
+      "old_to_new_added": [
+        [
+          "NX-E1303",
+          [
+            268,
+            272
+          ]
+        ]
+      ],
+      "main_to_new_removed": [],
+      "main_to_new_added": [],
+      "main_to_new_record_added": [],
+      "main_to_new_record_removed": [],
+      "main_equals_r1": true,
+      "new_equals_main": true,
+      "new_equals_r1": true,
+      "old_equals_main": false,
+      "old_equals_r1": false,
+      "outcome_unchanged": true,
+      "profile": "f0-0002-b-v2",
+      "source_sha256": "6fdf979f6432fc3ca6057092af94aa47584948d0921e6d4210093c24d1f27568",
+      "ids": [
+        [
+          "b",
+          "b-projections-t5-2026112402.json:1954:alpha"
+        ]
+      ]
+    },
+    {
+      "source": "fn Main(){let b_p=true;let b_ar=[1];let b_aar=[[1]];var b_q=[];var b_r=[];var b_s=[];let b_b0=b_q[0];(if b_q then (if 1 then true else [b_q]) else (if 1 then b_q else 1));}",
+      "old_class": "G1_SHARED_CONSTRUCTOR_RESERVATION",
+      "old_exit": 1,
+      "new_exit": 1,
+      "main_exit": 1,
+      "old_to_new_removed": [],
+      "old_to_new_added": [
+        [
+          "NX-E1303",
+          [
+            167,
+            168
+          ]
+        ]
+      ],
+      "main_to_new_removed": [],
+      "main_to_new_added": [],
+      "main_to_new_record_added": [],
+      "main_to_new_record_removed": [],
+      "main_equals_r1": true,
+      "new_equals_main": true,
+      "new_equals_r1": true,
+      "old_equals_main": false,
+      "old_equals_r1": false,
+      "outcome_unchanged": true,
+      "profile": "f0-0002-b-v2",
+      "source_sha256": "c34e5e8fe90f16815928005da074524684118408e0fe2a1bb62fe533d085cd38",
+      "ids": [
+        [
+          "b",
+          "b-projections-t5-2026112402.json:2308:alpha"
+        ]
+      ]
+    }
+  ]
+}

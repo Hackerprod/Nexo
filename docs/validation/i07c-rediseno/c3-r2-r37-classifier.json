@@ -1,0 +1,121 @@
+{
+  "schema": "i07c-c3-r37-code-span-classifier-v1",
+  "census_sha256": "a1eff5f0b8f233c1bef2cdf3de2a3f13211b8b215252a4b6bf4a81f6daabcfdb",
+  "candidate_sha256": "8bd37f51800a5c558c96076b02fc4bba65ca115d80aa042998bb26d75edd2c45",
+  "prior_table_classes": 1207,
+  "r36_classes": {
+    "G1_SHARED_CONSTRUCTOR_RESERVATION": 1046,
+    "H1_C2_INHERITED_E0103_REMOVAL": 95
+  },
+  "new_classes": {
+    "G1_SHARED_CONSTRUCTOR_RESERVATION": 1032,
+    "H1_C2_INHERITED_E0103_REMOVAL": 95
+  },
+  "new_unique_changes": 1127,
+  "deltas_replayed": 14,
+  "raw_provisional_classes": {
+    "G1": 1098,
+    "H1": 95
+  },
+  "failures": [],
+  "changes": [
+    {
+      "profile": "f0-0002-b-v2",
+      "source_sha256": "4d2454e773d5216e1acb34d8ed81f57f4ef0b2388dd0eeff5987660aae9639e4",
+      "class": "G1_SHARED_CONSTRUCTOR_RESERVATION",
+      "reverted_to_main": true,
+      "removed_code_spans": []
+    },
+    {
+      "profile": "f0-0002-b-v2",
+      "source_sha256": "5d7c191a780297af04fc0fb11a4f1815ec73cf3227e876ec0c7e3db8571512a8",
+      "class": "G1_SHARED_CONSTRUCTOR_RESERVATION",
+      "reverted_to_main": true,
+      "removed_code_spans": []
+    },
+    {
+      "profile": "f0-0002-b-v2",
+      "source_sha256": "56e094781d32c4c1159ecd9d884a57d7f6c259b5ae0993ecb84e0ab57856a125",
+      "class": "G1_SHARED_CONSTRUCTOR_RESERVATION",
+      "reverted_to_main": true,
+      "removed_code_spans": []
+    },
+    {
+      "profile": "f0-0002-b-v2",
+      "source_sha256": "fcb51707ee7bbd26a5472c23ca408c050fe2cdfd898f039e489036d01fa9165e",
+      "class": "G1_SHARED_CONSTRUCTOR_RESERVATION",
+      "reverted_to_main": true,
+      "removed_code_spans": []
+    },
+    {
+      "profile": "f0-0002-b-v2",
+      "source_sha256": "b4525919e31d65a3b77fb54961a45637202e118f008771f7da8f326baeb2e855",
+      "class": "G1_SHARED_CONSTRUCTOR_RESERVATION",
+      "reverted_to_main": true,
+      "removed_code_spans": []
+    },
+    {
+      "profile": "f0-0002-b-v2",
+      "source_sha256": "4fe13c76397e69e60deec7e07cb7580b2c7d7409d16ac78687b4b60e8f6b2c43",
+      "class": "G1_SHARED_CONSTRUCTOR_RESERVATION",
+      "reverted_to_main": true,
+      "removed_code_spans": []
+    },
+    {
+      "profile": "f0-0002-b-v2",
+      "source_sha256": "773e43a2ec9410aa45b021ca4d4e210ee049905cbf8951885f2d6522af50fbff",
+      "class": "G1_SHARED_CONSTRUCTOR_RESERVATION",
+      "reverted_to_main": true,
+      "removed_code_spans": []
+    },
+    {
+      "profile": "f0-0002-b-v2",
+      "source_sha256": "b1bbc95eb330ec4f69bd87f6d054bd56ac31e582c16aafb47c1bf6df8921f137",
+      "class": "G1_SHARED_CONSTRUCTOR_RESERVATION",
+      "reverted_to_main": true,
+      "removed_code_spans": []
+    },
+    {
+      "profile": "f0-0002-b-v2",
+      "source_sha256": "ce07a9500e6f17ccf3ba06eff396b44100a96e616e25fbea9a2bd8d71e988f4d",
+      "class": "G1_SHARED_CONSTRUCTOR_RESERVATION",
+      "reverted_to_main": true,
+      "removed_code_spans": []
+    },
+    {
+      "profile": "f0-0002-b-v2",
+      "source_sha256": "04e6b1c9e77c32d56878bf96c8d0c0bb9729de5a4a229ed6991f64cc54cc4bed",
+      "class": "G1_SHARED_CONSTRUCTOR_RESERVATION",
+      "reverted_to_main": true,
+      "removed_code_spans": []
+    },
+    {
+      "profile": "f0-0002-b-v2",
+      "source_sha256": "b440106b705927bfafde7b9bbb29c6ff1c47a4673e8fcd1e78dc4ab9719387fd",
+      "class": "G1_SHARED_CONSTRUCTOR_RESERVATION",
+      "reverted_to_main": true,
+      "removed_code_spans": []
+    },
+    {
+      "profile": "f0-0002-b-v2",
+      "source_sha256": "f54386c4d4702a8efe561ca597c8c6eb9ebb2846d4f4787a10e8a168a61fce76",
+      "class": "G1_SHARED_CONSTRUCTOR_RESERVATION",
+      "reverted_to_main": true,
+      "removed_code_spans": []
+    },
+    {
+      "profile": "f0-0002-b-v2",
+      "source_sha256": "6fdf979f6432fc3ca6057092af94aa47584948d0921e6d4210093c24d1f27568",
+      "class": "G1_SHARED_CONSTRUCTOR_RESERVATION",
+      "reverted_to_main": true,
+      "removed_code_spans": []
+    },
+    {
+      "profile": "f0-0002-b-v2",
+      "source_sha256": "c34e5e8fe90f16815928005da074524684118408e0fe2a1bb62fe533d085cd38",
+      "class": "G1_SHARED_CONSTRUCTOR_RESERVATION",
+      "reverted_to_main": true,
+      "removed_code_spans": []
+    }
+  ]
+}
