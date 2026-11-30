@@ -30,6 +30,18 @@ el oráculo exige E1303 `[182,185)` y el ensayo la retira, añadiendo E1303
 `c3-g1g2-c84-first-failure.json`. Es un fallo de núcleo reproducible; no se
 continúa la lista.
 
+La reducción reproducible `c3_g1g2_reduce84.py` eliminó dos declaraciones
+sin uso y el binding del resultado: **194→164 bytes**, 26 fuentes evaluadas.
+Fuente reducida SHA-256
+`8f757a0661d4485d691ae0b4cdd8d616b140491e6ca02d317cf47eeb02570bc3`.
+En ella R1 y el oráculo conservan E1303 `[152,155)`; el ensayo la pierde y
+añade E1303 `[145,146)` que el oráculo rechaza. El JSON
+`c3-g1g2-c84-reduced.json` guarda la fuente, los tres conjuntos de sitios,
+las sustituciones y las identidades de los dos binarios. La fuente se deriva
+sin lagunas del oráculo y `check` la rechaza por diagnósticos de tipos, no por
+sintaxis accidental. Esta reducción refuerza que el defecto no depende de
+`aar`, `r` ni del binding del `if`.
+
 La causa de diseño es la pérdida de identidad de la proyección al guardar
 solo el tipo aparente de la hoja. `s[0]` y `q[0]` necesitan conservar la
 relación condicional con el elemento de su base, su `FactId`, la condición de
@@ -54,3 +66,7 @@ No se ejecutaron 852, 2.000, 100.000, 300.000/100.000 nuevos, gate completo,
 cuota, D14, `/MAP`, censo ni muestra 5 para el ensayo. La referencia sigue
 siendo R1, sin PASS ni aprobación de fase. El JSON ajeno
 `c2-r25-trace-3.json` permaneció intacto.
+
+Tras la reducción, `src/check/types.rs` volvió al blob R1 y se recompiló
+release desde el árbol final: SHA-256
+`1ba00c4f5ce783e7c6d1bcf01e5797f5c3a80a3cb8ac11f97606b6de511d18a6`.

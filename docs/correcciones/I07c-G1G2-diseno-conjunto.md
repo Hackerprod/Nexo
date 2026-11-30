@@ -437,3 +437,9 @@ dependencias del `FactId`, sin filtros de span ni presencia histórica de
 E0103 (§4.1.2.1–3, .4–5; §13.9). Esta regla requiere una derivación y
 representación comprobadas antes de otra implementación; el ensayo C84 no
 las proporciona.
+
+La reducción posterior de 194 a 164 bytes, con oráculo, R1 y ensayo real,
+conserva simultáneamente la pérdida causal y el alta falsa. Está congelada
+en `c3-g1g2-c84-reduced.json` y descarta como causas `aar`, `r` y la
+asignación del resultado. No cambia la obligación de derivar los registros
+completos de la muestra ni autoriza retomar la implementación.

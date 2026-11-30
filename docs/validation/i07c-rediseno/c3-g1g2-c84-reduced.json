@@ -1,0 +1,125 @@
+{
+  "schema": "i07c-g1g2-c84-reduction-v1",
+  "baseline_binary_sha256": "b4d85c9b291cd010617de45bc5c5ab9d58ca62a4ab7b4ca292726702b81b0075",
+  "candidate_binary_sha256": "9b9464bf54399ed968eb603306b4c88db37db2a4b3d974cd35cccb1c1ddb1c05",
+  "original_source_sha256": "227ac7db7425c855ef663e9b5ea730dc7493323a4c081b5700c819ef3f81ccbd",
+  "source": "fn Main(){let p=true;let ar=[1];var q=[];var s=[];(if p then (if p then 1 else s) else (if p then ar else s[0]));(if p then q[0] else (if p then s else [q]));q=ar;}",
+  "source_sha256": "8f757a0661d4485d691ae0b4cdd8d616b140491e6ca02d317cf47eeb02570bc3",
+  "bytes": 164,
+  "steps": [
+    "let aar=[[1]];",
+    "var r=[];",
+    "let a1="
+  ],
+  "hard": {
+    "loss": [
+      [
+        "NX-E1303",
+        [
+          152,
+          155
+        ]
+      ]
+    ],
+    "false_add": [
+      [
+        "NX-E1303",
+        [
+          145,
+          146
+        ]
+      ]
+    ],
+    "oracle_sites": [
+      [
+        "NX-E1303",
+        [
+          79,
+          80
+        ]
+      ],
+      [
+        "NX-E1303",
+        [
+          98,
+          100
+        ]
+      ],
+      [
+        "NX-E1303",
+        [
+          152,
+          155
+        ]
+      ],
+      [
+        "NX-E0102",
+        [
+          160,
+          162
+        ]
+      ]
+    ],
+    "baseline_sites": [
+      [
+        "NX-E0103",
+        [
+          38,
+          40
+        ]
+      ],
+      [
+        "NX-E0103",
+        [
+          47,
+          49
+        ]
+      ],
+      [
+        "NX-E1303",
+        [
+          98,
+          100
+        ]
+      ],
+      [
+        "NX-E1303",
+        [
+          152,
+          155
+        ]
+      ]
+    ],
+    "candidate_sites": [
+      [
+        "NX-E1303",
+        [
+          79,
+          80
+        ]
+      ],
+      [
+        "NX-E1303",
+        [
+          98,
+          100
+        ]
+      ],
+      [
+        "NX-E1303",
+        [
+          145,
+          146
+        ]
+      ],
+      [
+        "NX-E0102",
+        [
+          160,
+          162
+        ]
+      ]
+    ]
+  },
+  "trials": 26
+}
