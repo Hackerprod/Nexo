@@ -407,3 +407,33 @@ El diseño anterior decía «replay» como posible modo de aplicar igualdades;
 queda sustituido para la referencia: solo se aplican las igualdades capturadas
 en el punto de posposición. No se reconstruye una igualdad a partir de las
 hojas al cierre. El drenaje es por consumidor y solo lee el libro congelado.
+
+### Fe de errores de la continuación 84: derivación aún inconclusa
+
+La tabla 25–30 anterior reproduce los **sitios** del oráculo, pero su
+afirmación de que cierra la derivación causal completa es prematura. En el
+caso 27 (`b-projections-2026112403.json:1866`), una captura de hojas sin la
+arista de proyección y el `FactId` causal dio E1303 en `s` `[175,176)` y
+retiró el E1303 obligatorio de `[q]` `[182,185)`. Los campos de tipo
+observados también divergen: el oráculo exige `Array<I64>` /
+`Array<Array<Array<I64>>>` en `[182,185)` y el ensayo dejó la primera
+incompatibilidad de esa unión en `[175,176)`. Fuente, SHA, oráculo completo y
+salida real están en `c3-g1g2-c84-first-failure.json`. Por la regla del
+encargo, esto es **un hallazgo de diseño**, no una variante admisible; la
+derivación 45/45 al 100 % no está acreditada. Se retira cualquier lectura de
+«cierre» o «exacto» de la sección 25–30 hasta rederivar ese caso y los demás
+registros completos.
+
+La regla general pendiente es capturar en la ocurrencia de lectura de
+`s[0]`/`q[0]` la arista condicional hasta el elemento de la base Array,
+su `FactId`, la validez de base y selector y el componente destino **de ese
+momento**. Guardar solo el `Type` serializado de la hoja pierde esa arista;
+reconsultar `expr_vars` o la concreción al terminar la unión puede escoger
+otra raíz. El libro debe registrar también igualdades entre dos componentes
+pendientes, y distinguir que la condición fallida permite comparar las ramas
+de su propia unión pero invalida el resultado como testigo del padre. La
+reserva se decide por `(ConsumerId, OccurrenceId, EqualityId, causa)` y
+dependencias del `FactId`, sin filtros de span ni presencia histórica de
+E0103 (§4.1.2.1–3, .4–5; §13.9). Esta regla requiere una derivación y
+representación comprobadas antes de otra implementación; el ensayo C84 no
+las proporciona.

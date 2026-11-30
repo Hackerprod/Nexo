@@ -1,0 +1,222 @@
+{
+  "schema": "i07c-g1g2-c84-stop-v1",
+  "candidate_binary_sha256": "ad28ac7269d2147434ff52193f39b721ac577bf54867932f32e33a735691ce2f",
+  "source_id": "b-projections-2026112403:1866",
+  "source_sha256": "227ac7db7425c855ef663e9b5ea730dc7493323a4c081b5700c819ef3f81ccbd",
+  "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];(if p then (if p then 1 else s) else (if p then ar else s[0]));let a1=(if p then q[0] else (if p then s else [q]));q=ar;}",
+  "profile": "f0-0002-b-v2",
+  "oracle": [
+    {
+      "code": "NX-E0103",
+      "subcause": null,
+      "primary": [
+        61,
+        63
+      ],
+      "expected_type": "",
+      "found_type": "",
+      "rel_expected": null,
+      "rel_found": null,
+      "cls": "C",
+      "clause": "cl.2 / 4.1"
+    },
+    {
+      "code": "NX-E1303",
+      "subcause": null,
+      "primary": [
+        102,
+        103
+      ],
+      "expected_type": "I64",
+      "found_type": "Array<I64>",
+      "rel_expected": [
+        95,
+        96
+      ],
+      "rel_found": [
+        102,
+        103
+      ],
+      "cls": "C",
+      "clause": "cl.4 / 4.7"
+    },
+    {
+      "code": "NX-E1303",
+      "subcause": null,
+      "primary": [
+        121,
+        123
+      ],
+      "expected_type": "I64",
+      "found_type": "Array<I64>",
+      "rel_expected": [
+        85,
+        103
+      ],
+      "rel_found": [
+        121,
+        123
+      ],
+      "cls": "C",
+      "clause": "cl.4 / 4.7"
+    },
+    {
+      "code": "NX-E1303",
+      "subcause": null,
+      "primary": [
+        182,
+        185
+      ],
+      "expected_type": "Array<I64>",
+      "found_type": "Array<Array<Array<I64>>>",
+      "rel_expected": [
+        154,
+        158
+      ],
+      "rel_found": [
+        182,
+        185
+      ],
+      "cls": "C",
+      "clause": "cl.4 / 4.7"
+    },
+    {
+      "code": "NX-E0102",
+      "subcause": "type_mismatch",
+      "primary": [
+        190,
+        192
+      ],
+      "expected_type": "Array<Array<I64>>",
+      "found_type": "Array<I64>",
+      "rel_expected": [
+        175,
+        176
+      ],
+      "rel_found": [
+        190,
+        192
+      ],
+      "cls": "C",
+      "clause": "cl.2-4 / cl.6"
+    }
+  ],
+  "actual": [
+    {
+      "code": "NX-E0103",
+      "subcause": null,
+      "primary": [
+        61,
+        63
+      ],
+      "expected_type": null,
+      "found_type": null,
+      "relations": []
+    },
+    {
+      "code": "NX-E1303",
+      "subcause": null,
+      "primary": [
+        102,
+        103
+      ],
+      "expected_type": "I64",
+      "found_type": "Array<Array<I64>>",
+      "relations": [
+        {
+          "role": "expected_type",
+          "span": [
+            95,
+            96
+          ]
+        },
+        {
+          "role": "found_type",
+          "span": [
+            102,
+            103
+          ]
+        }
+      ]
+    },
+    {
+      "code": "NX-E1303",
+      "subcause": null,
+      "primary": [
+        121,
+        123
+      ],
+      "expected_type": "I64",
+      "found_type": "Array<I64>",
+      "relations": [
+        {
+          "role": "expected_type",
+          "span": [
+            85,
+            103
+          ]
+        },
+        {
+          "role": "found_type",
+          "span": [
+            121,
+            123
+          ]
+        }
+      ]
+    },
+    {
+      "code": "NX-E1303",
+      "subcause": null,
+      "primary": [
+        175,
+        176
+      ],
+      "expected_type": "I64",
+      "found_type": "Array<Array<I64>>",
+      "relations": [
+        {
+          "role": "expected_type",
+          "span": [
+            154,
+            158
+          ]
+        },
+        {
+          "role": "found_type",
+          "span": [
+            175,
+            176
+          ]
+        }
+      ]
+    },
+    {
+      "code": "NX-E0102",
+      "subcause": "type_mismatch",
+      "primary": [
+        190,
+        192
+      ],
+      "expected_type": "Array<Array<Array<I64>>>",
+      "found_type": "Array<I64>",
+      "relations": [
+        {
+          "role": "expected_type",
+          "span": [
+            175,
+            176
+          ]
+        },
+        {
+          "role": "found_type",
+          "span": [
+            190,
+            192
+          ]
+        }
+      ]
+    }
+  ],
+  "stage": "17-counterexamples row 5; D1-D3 and four minima exact, first four counterexamples required-site present"
+}
