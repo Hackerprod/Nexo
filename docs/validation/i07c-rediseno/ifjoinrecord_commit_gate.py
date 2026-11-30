@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""Stop a C3 commit on any undeclared match or D17 output delta."""
+
+import argparse
+import hashlib
+import json
+import subprocess
+from pathlib import Path
+
+from build_r13_d6 import main_signature
+
+HERE = Path(__file__).resolve().parent
+STAGES = ("R2", "D5", "G3", "G4")
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def run(exe, profile, source, case):
+    case.write_bytes(source.encode("ascii"))
+    result = subprocess.run(
+        [str(exe), "check", str(case), "--profile", profile, "--format", "json"],
+        capture_output=True, timeout=20, check=False)
+    return result.returncode, result.stdout, result.stderr
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--stage", choices=STAGES, required=True)
+    parser.add_argument("--baseline-exe", type=Path, required=True)
+    parser.add_argument("--candidate-exe", type=Path, required=True)
+    parser.add_argument("--case", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    document = json.loads((HERE / "ifjoinrecord-d21-per-commit.json").read_text(encoding="utf-8"))
+    assert document["schema"] == "i07c-ifjoinrecord-d21-per-commit-v1"
+    assert len(document["rows"]) == 103
+    differences = []
+    failures = []
+    for row in document["rows"]:
+        ident = f"match:{row['index']}"
+        assert sha(row["source"].encode("ascii")) == row["source_sha256"]
+        baseline = run(args.baseline_exe, row["profile"], row["source"], args.case)
+        candidate = run(args.candidate_exe, row["profile"], row["source"], args.case)
+        if baseline[0] not in (0, 1) or candidate[0] not in (0, 1):
+            failures.append({"id": ident, "reason": "driver/timeout", "baseline_exit": baseline[0],
+                             "candidate_exit": candidate[0]})
+            continue
+        try:
+            baseline_signature = main_signature(json.loads(baseline[1]))
+            candidate_signature = main_signature(json.loads(candidate[1]))
+        except (ValueError, KeyError) as exc:
+            failures.append({"id": ident, "reason": f"invalid JSON: {exc}"})
+            continue
+        assert baseline_signature == row["R1"], ident
+        expected = row[args.stage]
+        if candidate_signature != expected:
+            failures.append({"id": ident, "reason": "full diagnostic signature",
+                             "expected": expected, "actual": candidate_signature})
+        changed = baseline != candidate
+        if expected == row["R1"] and changed:
+            failures.append({"id": ident, "reason": "undeclared byte delta",
+                             "baseline": [baseline[0], sha(baseline[1]), sha(baseline[2])],
+                             "candidate": [candidate[0], sha(candidate[1]), sha(candidate[2])]})
+        if expected != row["R1"] and not changed:
+            failures.append({"id": ident, "reason": "declared delta absent"})
+        if changed:
+            differences.append(ident)
+
+    counterexamples = json.loads((HERE / "c3-c69-intermediate-contradiction.json").read_text(encoding="utf-8"))["counterexamples"]
+    for ident in ("29", "46"):
+        item = counterexamples[ident]
+        source = item["source"]
+        assert sha(source.encode("ascii")) == item["source_sha256"]
+        baseline = run(args.baseline_exe, item["profile"], source, args.case)
+        candidate = run(args.candidate_exe, item["profile"], source, args.case)
+        if baseline != candidate:
+            failures.append({"id": f"b-projections-2026112401:{ident}",
+                             "reason": "undeclared byte delta",
+                             "baseline": [baseline[0], sha(baseline[1]), sha(baseline[2])],
+                             "candidate": [candidate[0], sha(candidate[1]), sha(candidate[2])]})
+    report = {"schema": "i07c-ifjoinrecord-commit-gate-v1", "stage": args.stage,
+              "baseline_sha256": sha(args.baseline_exe.read_bytes()),
+              "candidate_sha256": sha(args.candidate_exe.read_bytes()),
+              "rows": 103, "counterexamples": 2, "changed": differences,
+              "failures": failures}
+    args.output.write_text(json.dumps(report, indent=2, ensure_ascii=True) + "\n", encoding="utf-8")
+    print(args.stage, "changed", len(differences), "failures", len(failures))
+    if failures:
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()
