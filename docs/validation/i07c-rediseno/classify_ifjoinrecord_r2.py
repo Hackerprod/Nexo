@@ -147,6 +147,16 @@ def main():
     # All multiply suppressed sites are rare. Also cover both profiles and
     # both oracle blind spots before seeded sampling fills each class to >=40.
     rare = {tuple(m["rows"]) for m in unmodeled if sum(e["suppressed"] for e in m["trace"]) > 1}
+    type_pair_counts = Counter(
+        (item["expected_type"], item["found_type"])
+        for row in adj["problems"] for item in row["before"]["diagnosticos"]
+        if item["code"] == "NX-E1303"
+    )
+    for row in adj["problems"]:
+        if any(type_pair_counts[(item["expected_type"], item["found_type"])] <= 4
+               for item in row["before"]["diagnosticos"] if item["code"] == "NX-E1303"):
+            rare.add(tuple(row["rows"]))
+    rare.add(tuple(max(unmodeled, key=lambda m: (m["source_bytes"], m["source_sha256"]))["rows"]))
     for name in sorted({m["class"] for m in unmodeled}):
         group = [m for m in unmodeled if m["class"] == name]
         for profile in sorted({m["profile"] for m in group}):
