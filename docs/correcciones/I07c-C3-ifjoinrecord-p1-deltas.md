@@ -85,11 +85,16 @@ Fila 76: R1 y cada commit mantienen E1303@172/@180/@203. Fila 67:
 R1 y cada commit mantienen E1303@208/@220/@243 por D9.
 M1 (`Some=>ar, None=>(if p then 1 else true)`): R1 y R5 deben emitir
 E1303@181 sobre la primera hoja `1`, no @188. M6: el barrido de B r33
-observó main E1303@180/@201 y oráculo E1303@180; **falta la fuente exacta
-y su SHA en el informe r33**. Hasta congelarla, no se acredita el gate de
-G3. Las formas B1/B2, CE-c/h/l, M4/M5/M8/M10 se congelarán como controles
-con salida completa antes del primer commit que pueda afectarlas; una
-diferencia no declarada detiene el commit, incluso si mejora una métrica.
+observó main E1303@180/@201 y oráculo E1303@180. El informe r33 no
+conserva su fuente. `ifjoinrecord-p1-extras.json` congela una
+**reconstrucción distinta** de esa familia: `M6-reconstructed` tiene main
+E1303@171/@192 y oráculo aislado E1303@171; el segundo es delta de G3.
+No se la atribuye a B. El mismo archivo contiene fuentes y SHA de
+B1/B2, CE-c/h/l y M1 reconstruidos. Los cinco controles `if` concuerdan
+con el oráculo completo y permanecen idénticos a R1 en R2–R5; M1 conserva
+R1 por D9. El gate ejecuta estos siete programas más las 103 y :29/:46.
+M4/M5/M8/M10 siguen siendo controles de conservación en el barrido; una
+diferencia no declarada detiene el commit aunque mejore una métrica.
 
 ## Puerta por commit
 
@@ -108,7 +113,9 @@ progreso y efectos de continuación explícitos. R2 requiere además
 `--previous` R1/C2, 103 filas, dos fuzz D12/D17, R9 y /MAP verdes antes de
 push. La puerta rápida no fundamenta ningún veredicto.
 
-Pendiente de completar este P1 antes de activar R2: congelar las fuentes
-exactas de M6/CE-h/CE-l (o reconstrucciones declaradas y verificadas).
-Hasta entonces este documento es **borrador de contrato**, no habilitación
-de implementación ni PASS.
+P1 usa reconstrucciones declaradas y verificadas de M6/CE-h/CE-l. La fuente
+original de B r33 sigue pendiente de cotejo cruzado cuando se entregue;
+B r34 puede ejecutarla como batería independiente. La derivación de tipos
+y relaciones de las ocho D18 requiere esa revisión independiente. Este
+documento habilita la implementación de R2 con el gate estricto y no afirma
+PASS ni autoriza G3/G4 antes de r7 y B r34.
