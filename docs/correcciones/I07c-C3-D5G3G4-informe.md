@@ -7,6 +7,14 @@ evalúa ni se acredita en esta continuación. G3 y G4 se retiraron tras la prime
 dirigida adversa de cada clase; los dos intentos G3 y el intento G4 están
 descritos en `I07c-C3-D5G3G4-diseno.md`.
 
+**Rectificación tras B r38:** D5 es un no-op observable frente a R1 en
+aproximadamente 100.000 fuentes, las 852 filas y 103 firmas: cero mejoras,
+pérdidas, altas falsas o retiradas indebidas. La instrumentación de B vio
+vista == flags en 44.609/44.609 usos. `branch_accept` aplica esa vista a
+toda rama cuyo valor sea un `if`, no solo a brazos de `match`. C3 reducido
+es andamiaje estructural para C6 (registro pasivo R1 + vista coherente),
+sin mejora de salidas acreditada. G3/G4 siguen distintos del oráculo.
+
 ## Discriminadores, alcance y límite
 
 | Clase | Qué prueba | Resultado | Qué no cubre |

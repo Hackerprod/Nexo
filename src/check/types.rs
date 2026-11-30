@@ -15590,7 +15590,7 @@ impl Checker<'_> {
         }
     }
 
-    fn if_match_legacy_view(&self, expr: &Expr) -> Option<&IfLegacy> {
+    fn if_branch_legacy_view(&self, expr: &Expr) -> Option<&IfLegacy> {
         let mut value = expr;
         while let Expr::Group(inner, _) = value {
             value = inner;
@@ -15770,7 +15770,7 @@ impl Checker<'_> {
             Ok(ty) => {
                 // Keep the C0 indexed reads as the planning/fallback view.
                 // A completed if publishes the same fields under OccurrenceId
-                // before match accepts its arm (R6-final D5).
+                // before its enclosing branch is accepted (R6-final D5).
                 let deferred = self
                     .graph
                     .has(&span_key(expr.span()), OccurrenceFlag::Deferred);
@@ -15802,7 +15802,7 @@ impl Checker<'_> {
                     .graph
                     .has(&span_key(expr.span()), OccurrenceFlag::FailedJoin);
                 let (deferred, divergent, pending_context_conflict, usable, partial, failed_join) =
-                    if let Some(view) = self.if_match_legacy_view(expr) {
+                    if let Some(view) = self.if_branch_legacy_view(expr) {
                         let conflict = view.pending_domain && domain_conflict;
                         let usable =
                             (!tainted && !conflict && !(self.planning && view.pending_domain))

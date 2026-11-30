@@ -8,8 +8,9 @@ conservación, nunca de fuente de esperados nuevos.
 
 ## Reglas y frontera causal
 
-1. **D5, vista del brazo.** `branch_accept` consume una sola vista de la
-   ocurrencia `if` al terminar su comprobación, antes de aceptar el brazo.
+1. **D5, vista de rama.** `branch_accept` consume una sola vista de la
+   ocurrencia `if` al terminar su comprobación, antes de aceptar cualquier
+   rama cuyo valor sea ese `if` (incluidas ramas de otro `if`).
    `Deferred` significa que el tipo devuelto aún contiene una variable;
    `PartialNormal` permite prestar una continuación sana; `FailedJoin`
    indica el fracaso propio de esa unión y `tainted` refleja hijos
@@ -20,6 +21,14 @@ conservación, nunca de fuente de esperados nuevos.
    diagnóstico al cierre. Mientras G3 no pueda distinguir `Waiting` de
    `Refuted`, conserva la vista R1, como exige r7 P3. Ningún predicado
    depende de un número de fila, span, nombre o código diagnóstico.
+
+**Alcance reducido de C3:** D5 es un *no-op observable* respecto de R1 en
+la evidencia disponible: 50.000 fuentes independientes de B, 43.628 de
+seis corpus, las 852 filas y las 103 firmas no muestran diferencias; la
+vista instrumentada coincidió con los flags en 44.609/44.609 usos. No se
+atribuye mejora de diagnóstico a D5. C3 conserva el registro pasivo de R1
+y una vista coherente con esos flags; su utilidad es estructural para C6.
+G3 y G4 permanecen defectos conocidos y no son parte del producto C3.
 2. **G3, referencia y testigo.** En una unión `if` sin contexto externo
    determinado, la primera continuación normal admitida fija la referencia
    con su origen. Una continuación incompatible no la sustituye. Si la unión
