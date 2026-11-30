@@ -1,0 +1,575 @@
+{
+  "schema": "i07c-ifjoinrecord-r7-battery-v1",
+  "rows": [
+    {
+      "id": "arm2-anchor-M1",
+      "kind": "match",
+      "stage": "G4",
+      "source": "fn Main(){let o:Option<I64>=Some(1);let p=true;let ar=[1];let a0=match move o{Some(n)=>{value: ar;},None=>{value: (if p then 1 else true);}};}",
+      "source_sha256": "a12594feb00cf616a2d5aa4be8926ca82432fce4d4ae4d8723b5210083841636",
+      "profile": "f0-0003-b-v1",
+      "expected_full": {
+        "outcome": "rejected",
+        "diagnosticos": [
+          {
+            "code": "NX-E1303",
+            "subcause": null,
+            "primary": [
+              125,
+              126
+            ],
+            "expected_type": "Array<I64>",
+            "found_type": "I64",
+            "relations": [
+              {
+                "role": "expected_type",
+                "span": [
+                  95,
+                  97
+                ]
+              },
+              {
+                "role": "found_type",
+                "span": [
+                  125,
+                  126
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "isolated_arms": {
+        "arm1": {
+          "source": "fn Main(){let p=true;let ar=[1];let a0=ar;}",
+          "source_sha256": "d1116140428df457274670c1d1a046385296a24cacb3d92221e7858cf27a6eee",
+          "ADR_if_oracle": {
+            "outcome": "checked",
+            "diagnosticos": []
+          }
+        },
+        "arm2": {
+          "source": "fn Main(){let p=true;let ar=[1];let a0=(if p then 1 else true);}",
+          "source_sha256": "2653691fdc8337fa93c79a47874c0eeeced09ce0c2116ed972a292299258bc2c",
+          "ADR_if_oracle": {
+            "outcome": "rejected",
+            "diagnosticos": [
+              {
+                "code": "NX-E1303",
+                "subcause": null,
+                "primary": [
+                  57,
+                  61
+                ],
+                "expected_type": "I64",
+                "found_type": "Bool",
+                "relations": [
+                  {
+                    "role": "expected_type",
+                    "span": [
+                      50,
+                      51
+                    ]
+                  },
+                  {
+                    "role": "found_type",
+                    "span": [
+                      57,
+                      61
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "authority": "D9/main; B r33 M1"
+    },
+    {
+      "id": "both-arms-78",
+      "kind": "match",
+      "stage": "G3",
+      "source": "fn Main(){let o:Option<I64>=Some(1);let p=true;let ar=[1];let aar=[[1]];let r3=[[[1]]];var q=[];var r=[];q=[[ar]];let a0=match move o{Some(n)=>{value: (if p then (if p then (if p then 2 else q) else (if p then true else 1)) else (if p then (if p then ar else r[0]) else [[q]]));},None=>{value: (if p then q else r);}};}",
+      "source_sha256": "8070375429233df667cdcfc229fe8bc73f1819eae190fba2a117f3046e170cbc",
+      "profile": "f0-0003-b-v1",
+      "expected_full": {
+        "outcome": "rejected",
+        "diagnosticos": [
+          {
+            "code": "NX-E1303",
+            "subcause": null,
+            "primary": [
+              191,
+              192
+            ],
+            "expected_type": "I64",
+            "found_type": "Array<Array<Array<I64>>>",
+            "relations": [
+              {
+                "role": "expected_type",
+                "span": [
+                  184,
+                  185
+                ]
+              },
+              {
+                "role": "found_type",
+                "span": [
+                  191,
+                  192
+                ]
+              }
+            ]
+          },
+          {
+            "code": "NX-E1303",
+            "subcause": null,
+            "primary": [
+              210,
+              214
+            ],
+            "expected_type": "I64",
+            "found_type": "Bool",
+            "relations": [
+              {
+                "role": "expected_type",
+                "span": [
+                  174,
+                  192
+                ]
+              },
+              {
+                "role": "found_type",
+                "span": [
+                  210,
+                  214
+                ]
+              }
+            ]
+          },
+          {
+            "code": "NX-E1303",
+            "subcause": null,
+            "primary": [
+              251,
+              253
+            ],
+            "expected_type": "I64",
+            "found_type": "Array<I64>",
+            "relations": [
+              {
+                "role": "expected_type",
+                "span": [
+                  163,
+                  222
+                ]
+              },
+              {
+                "role": "found_type",
+                "span": [
+                  251,
+                  253
+                ]
+              }
+            ]
+          },
+          {
+            "code": "NX-E1303",
+            "subcause": null,
+            "primary": [
+              312,
+              313
+            ],
+            "expected_type": "Array<Array<Array<I64>>>",
+            "found_type": "Array<I64>",
+            "relations": [
+              {
+                "role": "expected_type",
+                "span": [
+                  305,
+                  306
+                ]
+              },
+              {
+                "role": "found_type",
+                "span": [
+                  312,
+                  313
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "isolated_arms": {
+        "arm1": {
+          "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];let r3=[[[1]]];var q=[];var r=[];q=[[ar]];let a0=(if p then (if p then (if p then 2 else q) else (if p then true else 1)) else (if p then (if p then ar else r[0]) else [[q]]));}",
+          "source_sha256": "39628e6d8e7604161efa9a1cd5df360615e90fddd8bb3815a0fecb2909645cf7",
+          "ADR_if_oracle": {
+            "outcome": "rejected",
+            "diagnosticos": [
+              {
+                "code": "NX-E1303",
+                "subcause": null,
+                "primary": [
+                  135,
+                  136
+                ],
+                "expected_type": "I64",
+                "found_type": "Array<Array<Array<I64>>>",
+                "relations": [
+                  {
+                    "role": "expected_type",
+                    "span": [
+                      128,
+                      129
+                    ]
+                  },
+                  {
+                    "role": "found_type",
+                    "span": [
+                      135,
+                      136
+                    ]
+                  }
+                ]
+              },
+              {
+                "code": "NX-E1303",
+                "subcause": null,
+                "primary": [
+                  154,
+                  158
+                ],
+                "expected_type": "I64",
+                "found_type": "Bool",
+                "relations": [
+                  {
+                    "role": "expected_type",
+                    "span": [
+                      118,
+                      136
+                    ]
+                  },
+                  {
+                    "role": "found_type",
+                    "span": [
+                      154,
+                      158
+                    ]
+                  }
+                ]
+              },
+              {
+                "code": "NX-E1303",
+                "subcause": null,
+                "primary": [
+                  195,
+                  197
+                ],
+                "expected_type": "I64",
+                "found_type": "Array<I64>",
+                "relations": [
+                  {
+                    "role": "expected_type",
+                    "span": [
+                      107,
+                      166
+                    ]
+                  },
+                  {
+                    "role": "found_type",
+                    "span": [
+                      195,
+                      197
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "arm2": {
+          "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];let r3=[[[1]]];var q=[];var r=[];q=[[ar]];let a0=(if p then q else r);}",
+          "source_sha256": "fe858676efaee0956a6545903e4102dfe3df286736964cf8cf053da64a9d2d33",
+          "ADR_if_oracle": {
+            "outcome": "checked",
+            "diagnosticos": []
+          }
+        }
+      },
+      "authority": "D6; F0-0002 \u00a74.1.2.4\u20136"
+    },
+    {
+      "id": "multi-reference-M6",
+      "kind": "match",
+      "stage": "G3",
+      "source": "fn Main(){let o:Option<I64>=Some(1);let p=true;let ar=[1];let aar=[[1]];let r3=[[[1]]];var q=[];var r=[];let a0=match move o{Some(n)=>{value: (if p then 1 else (if p then true else (if p then false else ar)));},None=>{value: ar;}};}",
+      "source_sha256": "65bb614e6c2a49ebb29bee0f569dc48e2e94a81ac59b83f88bf34a2bd7d4772a",
+      "profile": "f0-0003-b-v1",
+      "expected_full": {
+        "outcome": "rejected",
+        "diagnosticos": [
+          {
+            "code": "NX-E0103",
+            "subcause": null,
+            "primary": [
+              93,
+              95
+            ],
+            "expected_type": null,
+            "found_type": null,
+            "relations": []
+          },
+          {
+            "code": "NX-E0103",
+            "subcause": null,
+            "primary": [
+              102,
+              104
+            ],
+            "expected_type": null,
+            "found_type": null,
+            "relations": []
+          },
+          {
+            "code": "NX-E1303",
+            "subcause": null,
+            "primary": [
+              171,
+              175
+            ],
+            "expected_type": "I64",
+            "found_type": "Bool",
+            "relations": [
+              {
+                "role": "expected_type",
+                "span": [
+                  153,
+                  154
+                ]
+              },
+              {
+                "role": "found_type",
+                "span": [
+                  171,
+                  175
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "isolated_arms": {
+        "arm1": {
+          "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];let r3=[[[1]]];var q=[];var r=[];let a0=(if p then 1 else (if p then true else (if p then false else ar)));}",
+          "source_sha256": "1233386280c6ee091e74e8ad835fa9460dcc84aab7aadd076a49a101f7a13adb",
+          "ADR_if_oracle": {
+            "outcome": "rejected",
+            "diagnosticos": [
+              {
+                "code": "NX-E0103",
+                "subcause": null,
+                "primary": [
+                  67,
+                  69
+                ],
+                "expected_type": null,
+                "found_type": null,
+                "relations": []
+              },
+              {
+                "code": "NX-E0103",
+                "subcause": null,
+                "primary": [
+                  76,
+                  78
+                ],
+                "expected_type": null,
+                "found_type": null,
+                "relations": []
+              },
+              {
+                "code": "NX-E1303",
+                "subcause": null,
+                "primary": [
+                  115,
+                  119
+                ],
+                "expected_type": "I64",
+                "found_type": "Bool",
+                "relations": [
+                  {
+                    "role": "expected_type",
+                    "span": [
+                      97,
+                      98
+                    ]
+                  },
+                  {
+                    "role": "found_type",
+                    "span": [
+                      115,
+                      119
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "arm2": {
+          "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];let r3=[[[1]]];var q=[];var r=[];let a0=ar;}",
+          "source_sha256": "582bc7368271894cfa2a2bf4647d30e9dc9e697a50b63f62fb5473304fb1b98a",
+          "ADR_if_oracle": {
+            "outcome": "rejected",
+            "diagnosticos": [
+              {
+                "code": "NX-E0103",
+                "subcause": null,
+                "primary": [
+                  67,
+                  69
+                ],
+                "expected_type": null,
+                "found_type": null,
+                "relations": []
+              },
+              {
+                "code": "NX-E0103",
+                "subcause": null,
+                "primary": [
+                  76,
+                  78
+                ],
+                "expected_type": null,
+                "found_type": null,
+                "relations": []
+              }
+            ]
+          }
+        }
+      },
+      "authority": "P1 reconstructed M6; F0-0002 \u00a74.1.2.4\u20136"
+    },
+    {
+      "id": "else-if-pending-1-q",
+      "kind": "if",
+      "stage": "control",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];let a0=(if p then 1 else (if p then q else ar));q=ar;}",
+      "source_sha256": "37a9a7410141edcd6626f3e823d0d5badb1b552ffb11a40d1850db44e97fc070",
+      "profile": "f0-0002-b-v2",
+      "expected_full": {
+        "outcome": "rejected",
+        "diagnosticos": [
+          {
+            "code": "NX-E0103",
+            "subcause": null,
+            "primary": [
+              47,
+              49
+            ],
+            "expected_type": null,
+            "found_type": null,
+            "relations": []
+          },
+          {
+            "code": "NX-E1303",
+            "subcause": null,
+            "primary": [
+              86,
+              87
+            ],
+            "expected_type": "I64",
+            "found_type": "Array<I64>",
+            "relations": [
+              {
+                "role": "expected_type",
+                "span": [
+                  68,
+                  69
+                ]
+              },
+              {
+                "role": "found_type",
+                "span": [
+                  86,
+                  87
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "authority": "F0-0002 \u00a74.1.2.2\u20136; ADR-if oracle"
+    },
+    {
+      "id": "else-if-pending-1-r",
+      "kind": "if",
+      "stage": "R2",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];let a0=(if p then 1 else (if p then r else ar));q=ar;}",
+      "source_sha256": "f79113e0fd9f4001b97c9288bf53cb06c8b3b937aa8f4208c4d2c4f7ecf3484e",
+      "profile": "f0-0002-b-v2",
+      "expected_full": {
+        "outcome": "rejected",
+        "diagnosticos": [
+          {
+            "code": "NX-E0103",
+            "subcause": null,
+            "primary": [
+              47,
+              49
+            ],
+            "expected_type": null,
+            "found_type": null,
+            "relations": []
+          }
+        ]
+      },
+      "authority": "F0-0002 \u00a74.1.2.2\u20136; ADR-if oracle"
+    },
+    {
+      "id": "else-if-pending-ar-q",
+      "kind": "if",
+      "stage": "control",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];let a0=(if p then ar else (if p then q else ar));q=ar;}",
+      "source_sha256": "1d9cccaba9038414e10053432be15ef7cd4167fc94889dd2e122093709045fdd",
+      "profile": "f0-0002-b-v2",
+      "expected_full": {
+        "outcome": "rejected",
+        "diagnosticos": [
+          {
+            "code": "NX-E0103",
+            "subcause": null,
+            "primary": [
+              47,
+              49
+            ],
+            "expected_type": null,
+            "found_type": null,
+            "relations": []
+          }
+        ]
+      },
+      "authority": "F0-0002 \u00a74.1.2.2\u20136; ADR-if oracle"
+    },
+    {
+      "id": "else-if-pending-ar-r",
+      "kind": "if",
+      "stage": "control",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];let a0=(if p then ar else (if p then r else ar));q=ar;}",
+      "source_sha256": "e86849c0ffd3247550ad989959c92ce6592319b07a10f27ecfcd376455651e96",
+      "profile": "f0-0002-b-v2",
+      "expected_full": {
+        "outcome": "checked",
+        "diagnosticos": []
+      },
+      "authority": "F0-0002 \u00a74.1.2.2\u20136; ADR-if oracle"
+    }
+  ],
+  "limits": [
+    "match expected includes hand-transcribed arm join from frozen D6/P1",
+    "closures and loops require separate ADR boundary"
+  ]
+}
