@@ -1,0 +1,24 @@
+{
+  "schema": "i07c-ifjoinrecord-r37-adversarial-v1",
+  "seed": 30112037,
+  "requested": 100000,
+  "unique_sources": 100000,
+  "attempts": 102869,
+  "b_r36_original_ten_available": false,
+  "profile": "f0-0002-b-v2",
+  "sha256": {
+    "main": "2baa744852e1081db3a665b3ff2023ca967bf9814bfbc2b08c959d290de3ae96",
+    "r1": "b4d85c9b291cd010617de45bc5c5ab9d58ca62a4ab7b4ca292726702b81b0075",
+    "candidate": "8bd37f51800a5c558c96076b02fc4bba65ca115d80aa042998bb26d75edd2c45"
+  },
+  "counts": {
+    "checked": 100000,
+    "required_removed": 0,
+    "missing": 0,
+    "added": 0,
+    "changed": 173,
+    "closer": 173
+  },
+  "failures": [],
+  "failure_count": 0
+}

@@ -1,0 +1,10 @@
+{
+  "schema": "i07c-c3-r37-modes-v1",
+  "unique_pairs": 802,
+  "invocations": 3208,
+  "sha256": {
+    "debug": "8bd37f51800a5c558c96076b02fc4bba65ca115d80aa042998bb26d75edd2c45",
+    "release": "78dda846a31a0446832f44af4d7ef33bd0ce0ca7cfe798813755d4baca2eb611"
+  },
+  "failures": []
+}
