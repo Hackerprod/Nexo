@@ -1,5 +1,25 @@
 # I07c — pendiente real de cierre (documento de recuperación)
 
+## D23 (2026-11-30): G1/G2 completos fuera de C3
+
+Defecto conocido de núcleo, **no aprobado**: el libro de igualdades de la
+unión `if` no conserva, al posponer una comparación, la cadena causal
+base–selector–elemento de una proyección. Al concretarse el componente puede
+elegir el consumidor equivocado: el repro reducido de 164 bytes pierde
+NX-E1303 `[152,155)` y añade uno falso `[145,146)`; la fuente completa
+`b-projections-2026112403:1866` pierde `[182,185)` y añade `[175,176)`.
+Los repros D1–D3 de `c3-r2-r38-counterparts.json`, los 17 contraejemplos
+de B y los 12 residuales de 852 (familias 2853/1954/2557/2567, con alias)
+son el inventario de investigación. Los archivos y parches rechazados
+permanecen en el commit `e0d28ea` de la rama
+`i07c-rediseno-c3-g1g2-ref`; **no** se integran como producto en C3.
+La frontera histórica de 232 fuentes identifica un subconjunto para
+estudiar, no una implementación ni una excepción normativa. Próxima línea:
+representar por nivel la dependencia de proyección con dueño, causa,
+destino y selector válido; contrastar cada reactivación con el oráculo y
+los barridos antes de proponer G1/G2 en otro corte. C3 se limita a R1,
+H1, D5, G3 y G4 conforme a D23.
+
 Creado el 2026-11-15 por el coordinador (Claude). Existe para que este trabajo no se pierda entre contextos.
 Estado de verdad: I07c **nunca se cerró como el ADR y el roadmap prometían**. Se cerró localmente, por agotamiento,
 con un contrato acotado y deuda registrada. Este documento fija qué falta, qué se hará y cuándo.

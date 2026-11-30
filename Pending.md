@@ -1,5 +1,14 @@
 # Nexo — Pendientes
 
+**I07c C3 / D23 (2026-11-30):** G1/G2 completos se aplazan como defecto
+conocido de núcleo; el libro de igualdades pierde la cadena
+base–selector–elemento de proyecciones al posponer. Evidencia: D1–D3,
+17 contraejemplos de B, 12 residuales de cuatro familias y repro de 164 B
+enumerados en `docs/I07c-PENDIENTE.md` (evidencia histórica en la rama
+rechazada `i07c-rediseno-c3-g1g2-ref`, commit `e0d28ea`). Revisar en la
+siguiente campaña sobre el código vigente; no contar las 232 fuentes
+históricas como solución ni declarar PASS de C3 por esta deuda.
+
 I08: pendiente revisión independiente y aprobación del propietario. La puerta `names::entry` se aplica en `lower.rs` después de completar lowering; la ruta `check_proposed(run_entry)` conserva su orden de prueba después de tipos. El `Resolved` producido por nombres se conserva en `CompilationCheck`; la llamada temprana se retiró de `check_ast` (`src/check.rs:72–78`).
 
 - **E0202 independiente perdido tras bucle (I07b):** `fn F(){let v1:I64=6;Drop(v1);let z2=v1;while(true){}let r=MockOpen(8);let z=r;}` produce hoy solo NX-E0201 `[76,77)` en `check`; el E0202 esperado para `z2` sería `[36,38)`. `tests/i08.rs::e0202_after_while_pins_current_behavior` fija el comportamiento actual. Al corregir la conservación de errores independientes de §§6.3/13.9, cambiar la prueba para exigir NX-E0202 `[36,38)` junto con el error final; no atribuir conformidad al comportamiento actual.
