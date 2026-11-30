@@ -15693,14 +15693,16 @@ impl Checker<'_> {
         // A failed condition invalidates this if as an operand of its
         // enclosing union, while §4.1.2.4–5 still requires its branches to
         // complete their own union. The legacy graph may have propagated an
-        // enclosing anchor into those branches. Its E0103 is not proof that
-        // the constructor remains pending after the own union closes. The
-        // final failed record therefore cannot consume a reservation inside
-        // that union, including a nested continuation's reservation.
+        // enclosing anchor into those branches. When the final record has no
+        // pending anchor cause, that E0103 cannot own a reservation in this
+        // union. A record with its own pending cause still needs the final
+        // constructor/read-plan check below: condition failure alone does
+        // not discharge that cause.
         if reservation_site.is_some_and(|site| {
             self.graph.if_join_records.values().any(|record| {
                 record.condition_failed
                     && record.status != IfResultStatus::Valid
+                    && record.anchor_pending_cause.is_none()
                     && record.expression_span.start <= site.start
                     && site.end <= record.expression_span.end
             })
