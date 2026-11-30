@@ -1,0 +1,11 @@
+{
+  "schema": "i07c-c3-r37-d21-v1",
+  "rows": 103,
+  "r1_sha256": "b4d85c9b291cd010617de45bc5c5ab9d58ca62a4ab7b4ca292726702b81b0075",
+  "r2_sha256": "8bd37f51800a5c558c96076b02fc4bba65ca115d80aa042998bb26d75edd2c45",
+  "declared_changes": [
+    5,
+    37
+  ],
+  "failures": []
+}
