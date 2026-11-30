@@ -140,10 +140,28 @@ def main():
             failures.append({"id": ident, "reason": "undeclared byte delta",
                              "baseline": [baseline[0], sha(baseline[1]), sha(baseline[2])],
                              "candidate": [candidate[0], sha(candidate[1]), sha(candidate[2])]})
+    battery = json.loads((HERE / "ifjoinrecord-r7-battery.json").read_text(encoding="utf-8"))
+    assert battery["schema"] == "i07c-ifjoinrecord-r7-battery-v1" and len(battery["rows"]) == 7
+    for row in battery["rows"]:
+        assert sha(row["source"].encode("ascii")) == row["source_sha256"]
+        baseline = run(args.baseline_exe, row["profile"], row["source"], args.case)
+        candidate = run(args.candidate_exe, row["profile"], row["source"], args.case)
+        changed = ((row["stage"] == "R2" and args.stage in STAGES)
+                   or (row["stage"] == "G3" and args.stage in ("G3", "G4")))
+        if changed:
+            expected = exact_expected(json.loads(baseline[1]), row["expected_full"], row["profile"])
+            if (candidate[0] != baseline[0] or json.loads(candidate[1]) != expected
+                    or candidate[2] != baseline[2]):
+                failures.append({"id": row["id"], "reason": "r7 battery declared delta wrong",
+                                 "actual": main_signature(json.loads(candidate[1])),
+                                 "expected": row["expected_full"]})
+        elif baseline != candidate:
+            failures.append({"id": row["id"], "reason": "r7 battery undeclared byte delta"})
     report = {"schema": "i07c-ifjoinrecord-commit-gate-v1", "stage": args.stage,
               "baseline_sha256": sha(args.baseline_exe.read_bytes()),
               "candidate_sha256": sha(args.candidate_exe.read_bytes()),
-              "rows": 103, "counterexamples": 2, "named_controls": len(extras["rows"]),
+              "rows": 103, "counterexamples": 2,
+              "named_controls": len(extras["rows"]) + len(battery["rows"]),
               "changed": differences,
               "failures": failures}
     args.output.write_text(json.dumps(report, indent=2, ensure_ascii=True) + "\n", encoding="utf-8")

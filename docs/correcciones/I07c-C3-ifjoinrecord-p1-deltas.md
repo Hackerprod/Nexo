@@ -23,18 +23,35 @@ oráculo de empalme: r5 solo acertó 6/14 D6.
 
 | Commit | Filas 103 que pueden cambiar | Vista D5 | Casos externos que pueden cambiar |
 |---|---|---|---|
-| R2, G1+G2 atómicos | 5, 37 | bit `legacy` y salida de las otras 101 idénticos a R1 | ninguno; `:29`, `:46`, B1/B2, CE-c/h/l deben dar el oráculo o su salida R1 ya correcta |
+| R2, G1+G2 atómicos | 5, 37 | bit `legacy` y salida de las otras 101 idénticos a R1 | `else-if-pending-1-r` generado en r7; `:29`, `:46`, B1/B2, CE-c/h/l conservan R1 |
 | R3, vista D5 | ninguna salida completa | proyección una vez antes de `branch_accept`; en 62/69/71/72 la vista final exigirá F=0, pero solo G3 podrá demostrarlo por D-REF | ninguno |
 | R4, G3 | 7,57,58,59,60,62,65,66,68,69,70,71,72,73,75,78,79,80,81,102 | F=0 estructural en 62/69/71/72; las otras vistas declaradas permanecen | M6: dos E1303 @180/@201 → una @180; los demás casos del barrido iguales a R1 salvo deltas declarados con fuente y oráculo |
 | R5, G4 | ninguna salida completa de las 103 | ninguna diferencia adicional | M1 y CE-g = R1/main exactos; G4 compara la primera hoja del `if` de brazo 2 con el ancla del brazo 1 |
 
-La asignación a R2 de 5/37 es deliberadamente estricta: el experimento
+La asignación a R2 de 5/37 entre las 103 es deliberadamente estricta: el experimento
 c3-c69 G1+G2 cambió 58/66/75/**76** y agregó E1303 a `:29`. Esos
 cambios no se aceptan en R2; 58/66/75 quedan asignadas a G3 y 76 nunca es
 delta. Si el mecanismo de G1+G2 necesita otro delta, se vuelve a A/B antes
 del commit, con la salida y la razón declaradas. R3 no simula el futuro
 F=0 de 62/69: conserva los bits observables hasta que G3 publique la
 evidencia causal. No hay doble ruta de `match_advance`.
+
+**Revisión de A para B r34:** la batería generada de r7 añadió
+`else-if-pending-1-r` (fuente SHA `f79113e0fd9f4001…`, perfil
+`f0-0002-b-v2`). R1 emite E0103@47 y E1303@93; el oráculo ADR exige solo
+E0103@47. El candidato local R2 reproduce el oráculo sin cambiar los otros
+tres controles generados. Se declara este delta externo de R2. El barrido
+completo de corpus sigue en adjudicación: cualquier otro delta permanece
+**no declarado y bloquea R2** hasta que A documente su fuente, salida
+antes/después y fundamento y B valide la revisión. La cláusula anterior
+«si el mecanismo necesita otro delta, vuelve a A/B» sigue aplicándose.
+El diferencial release completo del candidato v2 encontró 1.022 grupos
+adicionales sobre 145.049 pares únicos: 540 reparaciones exactas por
+oráculo, 141 parciales y 341 con oráculo incompleto. Fuente y salidas
+antes/después están en `ifjoinrecord-r2-v2-adjudication.json`; el informe
+`ifjoinrecord-r2-v2-blocker.md` fija el veredicto y los hashes. **Ninguno
+de esos 1.022 queda aprobado por esta nota**; se requiere la próxima
+iteración A/B de la tabla antes de un commit de producto R2.
 
 ## Deltas de las 103 filas (salida antes → salida exigida tras su commit)
 
