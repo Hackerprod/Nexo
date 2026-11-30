@@ -10,7 +10,7 @@ declara que el diseño cumpla la condición de 45 derivaciones exactas.
 
 Se ensayó un libro de igualdades con dueño, causa, `target_component` y vista
 de entrada en `src/check/types.rs`. El parche **rechazado**, reaplicable sobre
-R1, se conserva en `c3-g1g2-c84-rejected.patch`; el ejecutable release del
+R1, se conserva comprimido en `c3-g1g2-c84-rejected.patch.gz`; el ejecutable release del
 ensayo tuvo SHA-256 `ad28ac7269d2147434ff52193f39b721ac577bf54867932f32e33a735691ce2f`.
 El árbol publicado volvió al blob R1 `6cda6df7e059fb0de8fe0481deb27a9feebf8196`.
 Se recompiló el binario release desde R1; SHA-256
