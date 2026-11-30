@@ -163,4 +163,4 @@ if __name__ == "__main__":
         self_test()
         print("G3 self-test passed: line shifts accepted; planted span_key rejected")
     else:
-        print(f"G3 span_key audit passed: {audit()} frozen sites (+1 R1, +3 R2, 1 relocated R2)")
+        print(f"G3 span_key audit passed: {audit()} sites in frozen inventory (+1 R1, +3 R2, 1 relocated R2)")
