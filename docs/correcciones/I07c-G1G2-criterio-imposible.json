@@ -1,0 +1,2195 @@
+{
+  "schema": "i07c-g1g2-criterion-contradiction-v1",
+  "comparison": "oracle_sites - r1_sites",
+  "universe": 852,
+  "forced_rows": 106,
+  "forced_unique_sources": 83,
+  "forced_site_occurrences": 191,
+  "cases": [
+    {
+      "rows": [
+        "b-projections-2026112401:543"
+      ],
+      "source_sha256": "77ac60b08becc94fc2b527d6310775f403d2f1796cf8ce92ea1f6459c728a439",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            204,
+            207
+          ]
+        },
+        {
+          "code": "NX-E1303",
+          "primary": [
+            247,
+            250
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            310,
+            312
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112401:594"
+      ],
+      "source_sha256": "738b0a09963a6ff785691d0dc35fde92875d339c0a5c845bb73869aca20e6e8f",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            156,
+            159
+          ]
+        },
+        {
+          "code": "NX-E1303",
+          "primary": [
+            189,
+            190
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112401:617"
+      ],
+      "source_sha256": "a46a2e803a22582077b13d57ae37fb2782b554a46519150c4b32229bfa80c2c9",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            156,
+            159
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            174,
+            178
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            183,
+            187
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112401:809"
+      ],
+      "source_sha256": "f481a280771e8ba023492ec2a7e4c1a588d4a7e0d08dd9d62010b56bdea873e2",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0102",
+          "primary": [
+            185,
+            186
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            198,
+            199
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112401:1072"
+      ],
+      "source_sha256": "f311730ee6dae00ee42ba88c9d9e062f8cfd72c18151db4ad4cfa216cae8d953",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            130,
+            135
+          ]
+        },
+        {
+          "code": "NX-E1303",
+          "primary": [
+            153,
+            154
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            191,
+            192
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            198,
+            201
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112401:1222"
+      ],
+      "source_sha256": "48dd4dcefcafc723e2e5e7d87f13a2b5f96df10ab82ed356a916b0d98391a88e",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0102",
+          "primary": [
+            207,
+            211
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            215,
+            216
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112401:1605"
+      ],
+      "source_sha256": "333d3aa55606fa6f55ab893f4c621a569317fc71a24e7f3022b471d5a89d416a",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            235,
+            236
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            250,
+            252
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            256,
+            257
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112401:1967"
+      ],
+      "source_sha256": "8803d8a537cdd684574e1701e26df524129a36b22a46629503c43670c897a4f1",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            189,
+            190
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112401:2800"
+      ],
+      "source_sha256": "2e6f07cac89a9aaa4e4ac0000a4c0a22e0b3d907962dc0491ddf9408800104c8",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            144,
+            147
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            245,
+            247
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112401:2862"
+      ],
+      "source_sha256": "f2e475fa1a74622705304e7798b20c3773cd3073a1aa2e50843ecb67e164bc15",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            124,
+            125
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            217,
+            218
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-t5-2026112402:265"
+      ],
+      "source_sha256": "f9fb1df518d5af6327123d47acadfc02ab251bb8766af597efb89d22d68bf670",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0102",
+          "primary": [
+            206,
+            207
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            210,
+            211
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-t5-2026112402:999"
+      ],
+      "source_sha256": "5d7c191a780297af04fc0fb11a4f1815ec73cf3227e876ec0c7e3db8571512a8",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0102",
+          "primary": [
+            177,
+            183
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-t5-2026112402:1132"
+      ],
+      "source_sha256": "9405cd707b0e60ab067901ee13ee7726894c8462bb0ff65c30ede7d6dbf59c2f",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            209,
+            212
+          ]
+        },
+        {
+          "code": "NX-E1303",
+          "primary": [
+            265,
+            269
+          ]
+        },
+        {
+          "code": "NX-E1303",
+          "primary": [
+            294,
+            298
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-t5-2026112402:1324"
+      ],
+      "source_sha256": "fcb51707ee7bbd26a5472c23ca408c050fe2cdfd898f039e489036d01fa9165e",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0103",
+          "primary": [
+            61,
+            63
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-t5-2026112402:1650"
+      ],
+      "source_sha256": "e36ca4c1d33993428efcb6f3bdbf63d2526a5892edb48c08e4aebae369dc2aa1",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            102,
+            107
+          ]
+        },
+        {
+          "code": "NX-E1303",
+          "primary": [
+            133,
+            138
+          ]
+        },
+        {
+          "code": "NX-E1303",
+          "primary": [
+            180,
+            181
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-t5-2026112402:1801"
+      ],
+      "source_sha256": "af6825c51fb5ba3b26d7cdf717851b31deb4e4258c145a9c043d12e3a9ec7c22",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0102",
+          "primary": [
+            109,
+            110
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112403:902"
+      ],
+      "source_sha256": "90713c9e036c04f02419cd99f483c2078cf4208e85efdfe62650a01293bdb680",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            154,
+            157
+          ]
+        },
+        {
+          "code": "NX-E1303",
+          "primary": [
+            175,
+            176
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112403:1395"
+      ],
+      "source_sha256": "d188e58607d9f0190ee2c7dbd36a01e8b54aef91533031df2b4ee93f4020b536",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0102",
+          "primary": [
+            191,
+            195
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112403:1583"
+      ],
+      "source_sha256": "de624c160e281a4ad49013b2b6dab04f0c211272c7b3728f86000ecd7ed09c6d",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0102",
+          "primary": [
+            168,
+            170
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112403:1866"
+      ],
+      "source_sha256": "227ac7db7425c855ef663e9b5ea730dc7493323a4c081b5700c819ef3f81ccbd",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            102,
+            103
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            190,
+            192
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112403:2253"
+      ],
+      "source_sha256": "87bc869998a2b97316374937b46112fb1668979c9b9fa886dcc87f0eb6a70234",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            112,
+            114
+          ]
+        },
+        {
+          "code": "NX-E1303",
+          "primary": [
+            132,
+            133
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112403:2502"
+      ],
+      "source_sha256": "42826857fe605894cae64bc1392433efcb9b38f4d2a508d7e29f493e20db9452",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0102",
+          "primary": [
+            149,
+            153
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "c1:2962"
+      ],
+      "source_sha256": "46e35b6867e709c70a77bd8fe4320d2b45b564c4c7d65e005d65aa1409b80c77",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            135,
+            136
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "c1:3036"
+      ],
+      "source_sha256": "d593074538df0e0db475b75edfab1a6185cef201f8d6f7d1343dd7fbaebeb886",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0103",
+          "primary": [
+            76,
+            78
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "c1:9579"
+      ],
+      "source_sha256": "e11b4d43347706e5dad465fc70cfb705625e024563cf98f46808f118d910c594",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            126,
+            127
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "c1:13498"
+      ],
+      "source_sha256": "32a9567c0d20a838732da9166387a5081858c4ef1dc8e3c841635761ad8bf6f7",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            115,
+            120
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            134,
+            136
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "c1:15538"
+      ],
+      "source_sha256": "1457079fb31d15b109662eceeaa51b38685615797da34639ca07a01819dbb638",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            126,
+            127
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "c1:17780"
+      ],
+      "source_sha256": "45f14aaf9cf542648afb138c848afb828c1346c1f5ca2d92f4a49390676ebf64",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            155,
+            156
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "c1:18407"
+      ],
+      "source_sha256": "31f17b72a36db5f80bf4253905f2a71954d7c1a5e944d77e35e3a4d0c900b112",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            121,
+            124
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            138,
+            139
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "c1:19727"
+      ],
+      "source_sha256": "5d62fe29bed453a62a367186d807de82f8f9d171217dcb138ed8ee4a0f3cecf0",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0103",
+          "primary": [
+            76,
+            78
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "c1:20624"
+      ],
+      "source_sha256": "6129dea7ea95c1a36efd1d5e5666ce6697620e78485d68febe8acaa45fae45a8",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            160,
+            165
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "c1:20682"
+      ],
+      "source_sha256": "f8e41917c217a195c114fff1e20363dce9c78ede96a42293a98b31d80f6f837e",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            146,
+            147
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            161,
+            162
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "c1:21431"
+      ],
+      "source_sha256": "3c695d55d82c8447dac28e17fe23cbd61e04e9c7349a23551ea298038d24f051",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0102",
+          "primary": [
+            134,
+            136
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "c1:23105"
+      ],
+      "source_sha256": "df95a3b28f3349961938a6a7b29001bbdeb77f0ce2c8d0f57e72cb320d24324f",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0103",
+          "primary": [
+            67,
+            69
+          ]
+        },
+        {
+          "code": "NX-E0103",
+          "primary": [
+            76,
+            78
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "c1:23359"
+      ],
+      "source_sha256": "7a7cd74b571724fc80128a9d29d1ad579dea7a4a5ad1c7cefef8b8b8299d52cd",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0103",
+          "primary": [
+            67,
+            69
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "c1:23490"
+      ],
+      "source_sha256": "7aba29a45372a63ee02028f496bb012e92fdc10703e3767056f578f4a23093dc",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0102",
+          "primary": [
+            163,
+            165
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b:409"
+      ],
+      "source_sha256": "0e61ecd0813fa2d7125f473d6151e0f277e936fb79b591a017fb6f26baefee90",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            126,
+            127
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b:483"
+      ],
+      "source_sha256": "826b261c6d816c7ea2b8c59d769b076fb70bec3c7bfcdb82a451452809840056",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0102",
+          "primary": [
+            206,
+            208
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b:1940"
+      ],
+      "source_sha256": "64e74de3ff79a3011e474c62cd8edf42ae2b209470c72546277818dba0fb0aa1",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            134,
+            135
+          ]
+        },
+        {
+          "code": "NX-E1303",
+          "primary": [
+            197,
+            198
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            204,
+            208
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            213,
+            214
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b:1980"
+      ],
+      "source_sha256": "57720ae7fb9587de7f4421fb091b0a79056ad6a3233b86e66e79dce6f4c2760e",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0103",
+          "primary": [
+            67,
+            69
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b:3873"
+      ],
+      "source_sha256": "9404572e17194e4d7470feb491d9e002fa8e5a84646561bbc3d35ea6bc3f2acc",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            231,
+            232
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            271,
+            273
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "s4417061:3977"
+      ],
+      "source_sha256": "eb673698f428b97ea84598719c8839bb7cd7f8c7d7ff247e9b7e62b45dbfa5b8",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0103",
+          "primary": [
+            76,
+            78
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "s9908255:105"
+      ],
+      "source_sha256": "7894f6791f5f2073a6c3dd16a6c47d8345b5c3b6c8b51187370f331858091c4e",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            166,
+            167
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            200,
+            201
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "c1-nueva:1692"
+      ],
+      "source_sha256": "ca54a987d146ba8589f8168056963c8c46b2c18f11d5af6cd174ff0e58964bf8",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            115,
+            118
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            136,
+            138
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "c1-nueva:5140"
+      ],
+      "source_sha256": "1f352745ba3c0e3d77e2f07e2d57be45fd0e1409ee5196b1fd69800722323fdc",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            114,
+            119
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            133,
+            135
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            139,
+            143
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "c1-nueva:5450"
+      ],
+      "source_sha256": "7c910050c3714ca3fa651b4660b7c822a521a905e74f68f9f16f068cf7fd91bf",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0103",
+          "primary": [
+            67,
+            69
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "c1-nueva:7791"
+      ],
+      "source_sha256": "c5fb7202efe6d7999c7fd14dc381d9ab0f2d19496564823c21b2ec067c891267",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            115,
+            120
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            134,
+            136
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            140,
+            141
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "c1-nueva2:522"
+      ],
+      "source_sha256": "64d8f659058f13565f361228f85592dd53c63f7c9686af84ec74f45db877837e",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0102",
+          "primary": [
+            132,
+            136
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "c1-nueva2:5498"
+      ],
+      "source_sha256": "2171f404b3b94d25abe4b023412c6e86df5e0fadd15066d671cf114a8f3ae397",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            128,
+            132
+          ]
+        },
+        {
+          "code": "NX-E1303",
+          "primary": [
+            180,
+            181
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            200,
+            201
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "c1-nueva2:6364"
+      ],
+      "source_sha256": "5c7cbd2001ae2fc21bcff2532ccfb39325aad80d1270479515728f3ea7e13706",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            126,
+            130
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "c1-nueva2:7981"
+      ],
+      "source_sha256": "9b111be62b342628bed385bd4e2528c0bb54caff4750eb018f842bfd2cfb6432",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            127,
+            128
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "c2-nueva2:2470"
+      ],
+      "source_sha256": "49bd2678d03954c25a5e0557ea7e8e82787938d08d14d819a57b674a040e3e8b",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            124,
+            127
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            147,
+            149
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "c2-nueva2@f0-0003-b-v1:2470"
+      ],
+      "source_sha256": "49bd2678d03954c25a5e0557ea7e8e82787938d08d14d819a57b674a040e3e8b",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            124,
+            127
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            147,
+            149
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112401.json:543"
+      ],
+      "source_sha256": "77ac60b08becc94fc2b527d6310775f403d2f1796cf8ce92ea1f6459c728a439",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            204,
+            207
+          ]
+        },
+        {
+          "code": "NX-E1303",
+          "primary": [
+            247,
+            250
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            310,
+            312
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112401.json:543:alpha"
+      ],
+      "source_sha256": "27f0253fc997541782f4d03e0cdbe516ee86b2e63fe75189ea1fb592fdb166a8",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            244,
+            249
+          ]
+        },
+        {
+          "code": "NX-E1303",
+          "primary": [
+            293,
+            298
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            378,
+            382
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112401.json:594"
+      ],
+      "source_sha256": "738b0a09963a6ff785691d0dc35fde92875d339c0a5c845bb73869aca20e6e8f",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            156,
+            159
+          ]
+        },
+        {
+          "code": "NX-E1303",
+          "primary": [
+            189,
+            190
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112401.json:594:alpha"
+      ],
+      "source_sha256": "f2d4b2dfa68c1c2532b2e03bfdb06f63bcf3b451dc60bae5b8a89350c48e02df",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            186,
+            191
+          ]
+        },
+        {
+          "code": "NX-E1303",
+          "primary": [
+            225,
+            228
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112401.json:617"
+      ],
+      "source_sha256": "a46a2e803a22582077b13d57ae37fb2782b554a46519150c4b32229bfa80c2c9",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            156,
+            159
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            174,
+            178
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            183,
+            187
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112401.json:617:alpha"
+      ],
+      "source_sha256": "6077c55577215a8811c5f22060a66f1560ebbbfdda84643cdbe2709df8cede9c",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            186,
+            191
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            210,
+            214
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            221,
+            225
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112401.json:809"
+      ],
+      "source_sha256": "f481a280771e8ba023492ec2a7e4c1a588d4a7e0d08dd9d62010b56bdea873e2",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0102",
+          "primary": [
+            185,
+            186
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            198,
+            199
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112401.json:809:alpha"
+      ],
+      "source_sha256": "df564a59fdde2e925dc7eef930126165b4e2e90d823d2494b69ce59eb25650a3",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0102",
+          "primary": [
+            227,
+            230
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            248,
+            251
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112401.json:1072"
+      ],
+      "source_sha256": "f311730ee6dae00ee42ba88c9d9e062f8cfd72c18151db4ad4cfa216cae8d953",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            130,
+            135
+          ]
+        },
+        {
+          "code": "NX-E1303",
+          "primary": [
+            153,
+            154
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            191,
+            192
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            198,
+            201
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112401.json:1072:alpha"
+      ],
+      "source_sha256": "937f88531a2e257911ddfb9039fa476f0774f81400fd8f9ef69bc3c486534a50",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            154,
+            163
+          ]
+        },
+        {
+          "code": "NX-E1303",
+          "primary": [
+            183,
+            186
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            231,
+            232
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            240,
+            243
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112401.json:1222"
+      ],
+      "source_sha256": "48dd4dcefcafc723e2e5e7d87f13a2b5f96df10ab82ed356a916b0d98391a88e",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0102",
+          "primary": [
+            207,
+            211
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            215,
+            216
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112401.json:1222:alpha"
+      ],
+      "source_sha256": "f965dde723fd051096d796940223ee66549b95d72cabe8151617a1880b7fdf7f",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0102",
+          "primary": [
+            249,
+            253
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            259,
+            262
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112401.json:1605"
+      ],
+      "source_sha256": "333d3aa55606fa6f55ab893f4c621a569317fc71a24e7f3022b471d5a89d416a",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            235,
+            236
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            250,
+            252
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            256,
+            257
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112401.json:1605:alpha"
+      ],
+      "source_sha256": "2c1dc78de824acc2fbb9dd05aa2e9ec8345634ea144afb372f2b34dca170f701",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            281,
+            284
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            302,
+            306
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            312,
+            313
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112401.json:1967"
+      ],
+      "source_sha256": "8803d8a537cdd684574e1701e26df524129a36b22a46629503c43670c897a4f1",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            189,
+            190
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112401.json:1967:alpha"
+      ],
+      "source_sha256": "21ef073d94e1f9dd6f675b7df7cf20b9c30b87b4f8198a848b7b98fb1eab98d8",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            225,
+            228
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112401.json:2800"
+      ],
+      "source_sha256": "2e6f07cac89a9aaa4e4ac0000a4c0a22e0b3d907962dc0491ddf9408800104c8",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            144,
+            147
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            245,
+            247
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112401.json:2800:alpha"
+      ],
+      "source_sha256": "3563c95c8a718a4fc87526de5b1bd580ae2685866d5d09ab9341e6eefd572ea9",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            170,
+            175
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            293,
+            297
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112401.json:2862"
+      ],
+      "source_sha256": "f2e475fa1a74622705304e7798b20c3773cd3073a1aa2e50843ecb67e164bc15",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            124,
+            125
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            217,
+            218
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112401.json:2862:alpha"
+      ],
+      "source_sha256": "e528714e12180c14d1798982bd38c661c6c0493ed46de691bd00fb23db8710e4",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            146,
+            149
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            261,
+            262
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-t5-2026112402.json:265"
+      ],
+      "source_sha256": "f9fb1df518d5af6327123d47acadfc02ab251bb8766af597efb89d22d68bf670",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0102",
+          "primary": [
+            206,
+            207
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            210,
+            211
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-t5-2026112402.json:265:alpha"
+      ],
+      "source_sha256": "41fb5d3c74a993c6bf08831fe4a2ca2d2b1262810402ba9efc4943e4ed0f772b",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0102",
+          "primary": [
+            244,
+            247
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            252,
+            255
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-t5-2026112402.json:999"
+      ],
+      "source_sha256": "5d7c191a780297af04fc0fb11a4f1815ec73cf3227e876ec0c7e3db8571512a8",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0102",
+          "primary": [
+            177,
+            183
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-t5-2026112402.json:999:alpha"
+      ],
+      "source_sha256": "ce07a9500e6f17ccf3ba06eff396b44100a96e616e25fbea9a2bd8d71e988f4d",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0102",
+          "primary": [
+            215,
+            221
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-t5-2026112402.json:1132"
+      ],
+      "source_sha256": "9405cd707b0e60ab067901ee13ee7726894c8462bb0ff65c30ede7d6dbf59c2f",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            209,
+            212
+          ]
+        },
+        {
+          "code": "NX-E1303",
+          "primary": [
+            265,
+            269
+          ]
+        },
+        {
+          "code": "NX-E1303",
+          "primary": [
+            294,
+            298
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-t5-2026112402.json:1132:alpha"
+      ],
+      "source_sha256": "ae8a322f38ddc08eb601d73a9c8c9a341603ca2a3bc88c5db81bbd2ec14239ad",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            251,
+            256
+          ]
+        },
+        {
+          "code": "NX-E1303",
+          "primary": [
+            319,
+            325
+          ]
+        },
+        {
+          "code": "NX-E1303",
+          "primary": [
+            354,
+            360
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-t5-2026112402.json:1324"
+      ],
+      "source_sha256": "fcb51707ee7bbd26a5472c23ca408c050fe2cdfd898f039e489036d01fa9165e",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0103",
+          "primary": [
+            61,
+            63
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-t5-2026112402.json:1324:alpha"
+      ],
+      "source_sha256": "b440106b705927bfafde7b9bbb29c6ff1c47a4673e8fcd1e78dc4ab9719387fd",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0103",
+          "primary": [
+            71,
+            73
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-t5-2026112402.json:1650"
+      ],
+      "source_sha256": "e36ca4c1d33993428efcb6f3bdbf63d2526a5892edb48c08e4aebae369dc2aa1",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            102,
+            107
+          ]
+        },
+        {
+          "code": "NX-E1303",
+          "primary": [
+            133,
+            138
+          ]
+        },
+        {
+          "code": "NX-E1303",
+          "primary": [
+            180,
+            181
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-t5-2026112402.json:1650:alpha"
+      ],
+      "source_sha256": "e7e646de5b6c4636ec711ae382a1a8d0015727a02b86d52077f05f3f036e69d8",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            120,
+            129
+          ]
+        },
+        {
+          "code": "NX-E1303",
+          "primary": [
+            159,
+            168
+          ]
+        },
+        {
+          "code": "NX-E1303",
+          "primary": [
+            216,
+            219
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-t5-2026112402.json:1801"
+      ],
+      "source_sha256": "af6825c51fb5ba3b26d7cdf717851b31deb4e4258c145a9c043d12e3a9ec7c22",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0102",
+          "primary": [
+            109,
+            110
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-t5-2026112402.json:1801:alpha"
+      ],
+      "source_sha256": "1e7ca28a008164301669fb6bc9fd4eef9afdea7fe717f15cf2b9c19a228f3031",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0102",
+          "primary": [
+            133,
+            134
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112403.json:902"
+      ],
+      "source_sha256": "90713c9e036c04f02419cd99f483c2078cf4208e85efdfe62650a01293bdb680",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            154,
+            157
+          ]
+        },
+        {
+          "code": "NX-E1303",
+          "primary": [
+            175,
+            176
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112403.json:902:alpha"
+      ],
+      "source_sha256": "f619065def0e96c58b60bdb29bb7bf0647229f3b00d55db8acf7b7da50498090",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            182,
+            187
+          ]
+        },
+        {
+          "code": "NX-E1303",
+          "primary": [
+            207,
+            210
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112403.json:1395"
+      ],
+      "source_sha256": "d188e58607d9f0190ee2c7dbd36a01e8b54aef91533031df2b4ee93f4020b536",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0102",
+          "primary": [
+            191,
+            195
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112403.json:1395:alpha"
+      ],
+      "source_sha256": "90c38f1df8d845a29ec4279325b9e09e32791db146a7e8b95d08dd75a00b27fe",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0102",
+          "primary": [
+            227,
+            231
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112403.json:1583"
+      ],
+      "source_sha256": "de624c160e281a4ad49013b2b6dab04f0c211272c7b3728f86000ecd7ed09c6d",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0102",
+          "primary": [
+            168,
+            170
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112403.json:1583:alpha"
+      ],
+      "source_sha256": "bdca01a01d31b2ac32bd24dfb60255055e8dc05925db328989fa8345518cf607",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0102",
+          "primary": [
+            204,
+            208
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112403.json:1866"
+      ],
+      "source_sha256": "227ac7db7425c855ef663e9b5ea730dc7493323a4c081b5700c819ef3f81ccbd",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            102,
+            103
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            190,
+            192
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112403.json:1866:alpha"
+      ],
+      "source_sha256": "8bbada190471032262613b7798f0bde9e865dfb2e3023bc60cd144239fcd870a",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            118,
+            121
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            228,
+            232
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112403.json:2253"
+      ],
+      "source_sha256": "87bc869998a2b97316374937b46112fb1668979c9b9fa886dcc87f0eb6a70234",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            112,
+            114
+          ]
+        },
+        {
+          "code": "NX-E1303",
+          "primary": [
+            132,
+            133
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112403.json:2253:alpha"
+      ],
+      "source_sha256": "a482147d04b76b16a3c2d6c881c2c389c0827a7bbd0e7938d0744448e7480e72",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E1303",
+          "primary": [
+            132,
+            136
+          ]
+        },
+        {
+          "code": "NX-E1303",
+          "primary": [
+            156,
+            157
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112403.json:2502"
+      ],
+      "source_sha256": "42826857fe605894cae64bc1392433efcb9b38f4d2a508d7e29f493e20db9452",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0102",
+          "primary": [
+            149,
+            153
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "b-projections-2026112403.json:2502:alpha"
+      ],
+      "source_sha256": "71dbb1acbc8376e4c28c7fe50ef987d84f56d4885e60f4c45beffb301f5fe793",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0102",
+          "primary": [
+            177,
+            183
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "203"
+      ],
+      "source_sha256": "3fb2525381a3afd284d2e3b1908284dbf95f8110f54791552066a054653e4b99",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0103",
+          "primary": [
+            116,
+            175
+          ]
+        },
+        {
+          "code": "NX-E0102",
+          "primary": [
+            179,
+            183
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "2170"
+      ],
+      "source_sha256": "8ce1a191d0e0fd930016092d1e5e909e9569d5469b16658af260053b3bc9ce8d",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0103",
+          "primary": [
+            99,
+            168
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "9008"
+      ],
+      "source_sha256": "bf2149e561eae7d13a4dd89f44e9ad3916647ab87e26c16675ec6ddc7a05fa3e",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0103",
+          "primary": [
+            99,
+            218
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "15580"
+      ],
+      "source_sha256": "df63c23ad8fb6209c98f4b66d1acf8d7d616177d1f4b53c938a0a11b9b2b93bb",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0103",
+          "primary": [
+            75,
+            168
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "21832"
+      ],
+      "source_sha256": "ca1a74c34af477aa450ac38ecbb4f7e75b962e4531ec689e25e23e456b6d3840",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0103",
+          "primary": [
+            75,
+            144
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "22232"
+      ],
+      "source_sha256": "09cbf1fa887b75e361ed7345a99d0fb46becf0aa7b58a2b33669176bf86aa907",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0103",
+          "primary": [
+            86,
+            196
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "29843"
+      ],
+      "source_sha256": "0f3a97a2f5a2ecc30d93e24c0e5cab4cd94328b03a8fbef3e24961f4c70b390e",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0103",
+          "primary": [
+            145,
+            219
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "30743"
+      ],
+      "source_sha256": "c3d7d97c8f2e85b946048bfb87f414774f1488b0d6ac0737bdab018b2301df7b",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0103",
+          "primary": [
+            139,
+            213
+          ]
+        }
+      ]
+    },
+    {
+      "rows": [
+        "55906"
+      ],
+      "source_sha256": "3c0471551a2a2fc11564481264dc92f9ac9012bda562593dbd2a2ce266418c5f",
+      "oracle_only_sites": [
+        {
+          "code": "NX-E0103",
+          "primary": [
+            75,
+            143
+          ]
+        }
+      ]
+    }
+  ]
+}

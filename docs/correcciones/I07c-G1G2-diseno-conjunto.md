@@ -6,6 +6,75 @@ Autoridad: F0-0002 §§4.1.2.1–2, 4.1.2.4–5, 11.1 y 13.9; IfJoinRecord r7
 P3–P4; diagnóstico G1 r38 y parada G2 r38. Si una traza exige cambiar una
 columna normativa del ADR, se detiene la referencia y se vuelve al Flujo A.
 
+## Continuación 82: bloqueo lógico de los criterios de cierre
+
+La derivación a mano de los 30 casos estratificados, D1–D3 y los 12 de la
+ablación **no está terminada**. No se ha modificado producto ni se infiere PASS.
+Antes de avanzar al código se detectó una incompatibilidad entre dos criterios
+de la tarea: coincidir al 100 % con el oráculo de los 852 programas y obtener
+`added_sites=0` en `check_g1g2_reference.py`. Este auditor define `added_sites`
+como `after_sites - before_sites`, donde `before` es R1; no lo define como
+`after_sites - oracle_sites`. Por tanto, si el oráculo exige un sitio ausente
+de R1, cualquier salida exacta al oráculo incurre necesariamente en un alta.
+
+Se comprobó cada una de las 852 fuentes mediante `scripts/i07c_rd_oracle.py`
+contra el oráculo guardado: **0 discrepancias de sitios**. En 106 filas (83
+fuentes distintas), el oráculo exige 191 ocurrencias de sitio ausentes de R1.
+La lista reproducible de filas, SHA de fuente y sitios forzosos está en
+`I07c-G1G2-criterio-imposible.json`. Incluso una implementación perfecta
+respecto al oráculo sumaría al menos 191 altas bajo la definición actual del
+auditor. Esta cota no depende de la estrategia de replay ni del orden de
+drenaje. La exigencia simultánea `oracle exacto` y `added_sites=0` es
+insatisfacible en el conjunto actual de 852.
+
+### Derivación manual de un testigo (fila `c1-nueva2:522`)
+
+Fuente exacta, SHA-256
+`64d8f659058f13565f361228f85592dd53c63f7c9686af84ec74f45db877837e`:
+
+```nexo
+fn Main(){let p=true;let ar=[1];let aar=[[1]];let r3=[[[1]]];var q=[];var r=[];let a0=(if p then 2 else (if p then q else r[0]));r=[true];}
+```
+
+1. `q=[]` crea `Array<α>` con obligación propia en `[67,69)`;
+   `r=[]` crea `Array<β>` en `[76,78)`. Ninguna condición `p` falla.
+2. La unión exterior no recibe contexto concreto. Su primera continuación
+   `2` `[97,98)` fija el testigo `I64` (§4.1.2.4). En la continuación
+   posterior, `q` aporta un constructor `Array<α>` todavía incompleto y
+   `r[0]` aporta el elemento `β` de la base Array ya establecida. La igualdad
+   de `r[0]` con el testigo exterior `I64` debe registrarse al posponerse:
+   dueño = ocurrencia de la unión exterior, causa = resultado normal de
+   `r[0]`, destino = componente `β`, origen esperado = `2` `[97,98)`.
+   No depende de resolver `α` de `q`. La igualdad conflictiva que involucra
+   a `q` conserva su propia causa; no puede impedir que la continuación
+   hermana fije `β` (§4.1.2.2, .4–5).
+3. La asignación posterior `r=[true]` compara `Array<β=I64>` con
+   `Array<Bool>`. Su hoja `true` `[132,136)` es el primer conflicto
+   serializable de esa causa, `NX-E0102/type_mismatch`, esperado `I64`,
+   encontrado `Bool`, origen esperado `[97,98)` y origen encontrado
+   `[132,136)` (§4.1.2.2, §13.15). La tentativa se rechaza atómicamente;
+   no sustituye `β` (§4.1.2.1–2).
+4. `α` de `q=[]` permanece irresuelto y produce `NX-E0103` en `[67,69)`.
+   El conflicto pendiente sobre la hoja `q`, que necesitaría serializar un
+   tipo incompleto, se omite por esa obligación (§4.1.2.2, .5).
+
+Salida final del oráculo: `NX-E0103@[67,69)` y
+`NX-E0102/type_mismatch@[132,136)` (`I64`/`Bool`). R1 emite
+`NX-E0103@[67,69)` y `NX-E1303@[122,126)`; carece del
+`NX-E0102@[132,136)`. Así, coincidir con el oráculo exige al menos un
+`added_site` frente a R1 en esta sola fuente. Una regla local que silencie
+ese diagnóstico para pasar la auditoría violaría la fijación y el sitio
+causal de §§4.1.2.2 y 13.15.
+
+**Decisión pendiente del coordinador:** fijar un criterio coherente: (a)
+auditar altas prohibidas como `after_sites - (before_sites ∪ oracle_sites)`
+para permitir reparaciones exigidas, conservando cero retiradas requeridas,
+o (b) mantener `after-before=0` y retirar del conjunto de 852 los casos
+en que el oráculo exige altas frente a R1, con una puerta normativa separada
+para esos casos. Hasta esa decisión, la derivación completa y el paso de
+implementación quedan detenidos para no construir contra una puerta
+imposible. Ninguna de estas opciones se adopta aquí.
+
 ## Identidad y datos
 
 Una unión `if` tiene `owner=(ConsumerId,OccurrenceId)` y una sola agenda por
