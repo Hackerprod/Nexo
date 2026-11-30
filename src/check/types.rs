@@ -2476,6 +2476,7 @@ enum MatchAction<'a> {
 struct IfProgress<'a> {
     expr: &'a Expr,
     consumer: ConsumerId,
+    join_record: IfJoinRecord,
     next_child_index: u32,
     condition: &'a Expr,
     then_block: &'a Block,
@@ -2497,6 +2498,147 @@ struct IfProgress<'a> {
     anchor_error: Option<Box<Diagnostic>>,
     anchor_pending: bool,
     anchor: Option<(Type, Span)>,
+}
+
+// R1 records an if union without changing the C2 decision path. The record
+// survives the frame until the function closes, so a later completion can
+// still consume its diagnostic reservation. The legacy view is permanent:
+// FailedJoin is a detection-path bit, not a fact derivable from the ADR join.
+#[derive(Clone)]
+struct IfJoinRecord {
+    owner: (ConsumerId, OccurrenceId),
+    entry_epoch: u64,
+    external_expected: Option<Type>,
+    reference: Option<(Type, Span)>,
+    witness: Option<IfWitness>,
+    compatible_equalities: Vec<EqualityId>,
+    diagnostic_reservation: IfDiagnosticReservation,
+    shape_anchor: Option<IfShapeAnchor>,
+    status: IfResultStatus,
+    legacy: IfLegacy,
+}
+
+#[derive(Clone)]
+enum IfDiagnosticReservation {
+    Unreserved,
+    Reserved(Span),
+    Consumed(Span),
+}
+
+#[derive(Clone)]
+struct IfWitness {
+    ty: Type,
+    span: Span,
+    origin_fact: Option<OriginFact>,
+}
+
+#[derive(Clone)]
+struct IfShapeAnchor {
+    owner: Option<ConsumerId>,
+    fact: FactId,
+    ty: Type,
+    span: Span,
+    epoch: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IfResultStatus {
+    Valid,
+    Partial,
+    Absent,
+    Rejected,
+}
+
+#[derive(Clone, Default)]
+struct IfLegacy {
+    anchor_error: bool,
+    anchor_pending: bool,
+    first_failed: bool,
+    first_partial: bool,
+    first_anchored: bool,
+    finish_third_result: bool,
+    first_or_second_type: Option<Type>,
+    failed_join: bool,
+    partial_normal: bool,
+    tainted: bool,
+    pending_domain: bool,
+    deferred: bool,
+    divergent: bool,
+    context_rejected: bool,
+    failed_projection: bool,
+}
+
+impl IfJoinRecord {
+    fn new(owner: ConsumerId, entry_epoch: u64, external_expected: Option<Type>) -> Self {
+        Self {
+            owner: (owner, owner.owner),
+            entry_epoch,
+            external_expected,
+            reference: None,
+            witness: None,
+            compatible_equalities: Vec::new(),
+            diagnostic_reservation: IfDiagnosticReservation::Unreserved,
+            shape_anchor: None,
+            status: IfResultStatus::Absent,
+            legacy: IfLegacy::default(),
+        }
+    }
+
+    fn note_compatible_equality(&mut self, before: u64, after: u64) {
+        if after > before {
+            self.compatible_equalities.push(EqualityId(after));
+        }
+    }
+
+    fn check_invariants(&self) {
+        debug_assert_eq!(self.owner.0.owner, self.owner.1);
+        debug_assert!(
+            self.compatible_equalities
+                .windows(2)
+                .all(|pair| pair[0].0 < pair[1].0)
+        );
+        debug_assert!(
+            self.compatible_equalities
+                .iter()
+                .all(|id| id.0 > self.entry_epoch)
+        );
+        if let Some(anchor) = &self.shape_anchor {
+            debug_assert!(anchor.epoch >= self.entry_epoch);
+            debug_assert!(anchor.owner.is_none_or(|owner| owner.owner == self.owner.1));
+            let _ = (anchor.fact, &anchor.ty, &anchor.span);
+        }
+        if let Some(witness) = &self.witness {
+            let _ = (&witness.ty, &witness.span, &witness.origin_fact);
+        }
+        if let Some((ty, span)) = &self.reference {
+            let _ = (ty, span);
+        }
+        match &self.diagnostic_reservation {
+            IfDiagnosticReservation::Unreserved => {}
+            IfDiagnosticReservation::Reserved(span) | IfDiagnosticReservation::Consumed(span) => {
+                let _ = span;
+            }
+        }
+        let _ = (&self.external_expected, self.status);
+        let legacy = &self.legacy;
+        let _ = (
+            legacy.anchor_error,
+            legacy.anchor_pending,
+            legacy.first_failed,
+            legacy.first_partial,
+            legacy.first_anchored,
+            legacy.finish_third_result,
+            &legacy.first_or_second_type,
+            legacy.failed_join,
+            legacy.partial_normal,
+            legacy.tainted,
+            legacy.pending_domain,
+            legacy.deferred,
+            legacy.divergent,
+            legacy.context_rejected,
+            legacy.failed_projection,
+        );
+    }
 }
 
 enum IfStage {
@@ -2713,6 +2855,7 @@ struct InferenceGraph {
     published_concrete_roots: HashSet<u64>,
     // First planning visit owns the immutable prefix read by this occurrence.
     read_contexts: HashMap<OccurrenceId, std::sync::Arc<ReadContext>>,
+    if_join_records: HashMap<(ConsumerId, OccurrenceId), IfJoinRecord>,
     active_equality: Option<EqualityId>,
     node_journals: Vec<NodeJournal>,
     active_facts: HashMap<FactId, VisitFact>,
@@ -3098,10 +3241,17 @@ impl InferenceGraph {
                 self.published_members
                     .insert(component, HashSet::from([component]));
             }
-            if self.component_has_concrete(component) {
+            let concrete = self.component_has_concrete(component);
+            if concrete {
                 let root = self.published_root(component);
                 self.published_concrete_roots.insert(root);
             }
+            debug_assert!(
+                !concrete
+                    || self
+                        .published_concrete_roots
+                        .contains(&self.published_root(component))
+            );
         }
         for component in members {
             let first_root = self.published_root(first);
@@ -3116,10 +3266,16 @@ impl InferenceGraph {
             } else {
                 (other_root, first_root)
             };
+            let large_was_concrete = self.published_concrete_roots.contains(&large);
             self.published_parents.insert(small, large);
-            if self.published_concrete_roots.remove(&small) {
+            let small_was_concrete = self.published_concrete_roots.remove(&small);
+            if small_was_concrete {
                 self.published_concrete_roots.insert(large);
             }
+            debug_assert_eq!(
+                self.published_concrete_roots.contains(&large),
+                large_was_concrete || small_was_concrete
+            );
             let moved = self.published_members.remove(&small).unwrap();
             self.published_members
                 .get_mut(&large)
@@ -8631,6 +8787,7 @@ impl Checker<'_> {
         // Clear here to release each function's cached trees promptly instead
         // of retaining their sum until the compilation ends.
         self.graph.array_unify_cache.clear();
+        self.graph.if_join_records.clear();
         self.graph.expr_vars.clear();
         self.graph.expression_types.clear();
         self.closures.clear();
@@ -11681,7 +11838,14 @@ impl Checker<'_> {
                             return Resume::Evaluate(visit);
                         }
                         IfAction::Done(outcome) => {
-                            checker.active_if_span = progress.previous_if;
+                            checker.active_if_span = progress.previous_if.take();
+                            progress.join_record.legacy.finish_third_result = outcome
+                                .as_ref()
+                                .is_ok_and(|(_, _, join_failed)| *join_failed);
+                            progress.join_record.legacy.first_or_second_type = outcome
+                                .as_ref()
+                                .ok()
+                                .and_then(|(normal, _, _)| normal.clone());
                             result = checker.check_against_context_one(
                                 visit,
                                 progress.expr,
@@ -11691,6 +11855,7 @@ impl Checker<'_> {
                                     pending_before: progress.pending_before_if,
                                 }),
                             );
+                            checker.finish_if_join_record(&mut progress, visit, &result);
                         }
                     }
                 }
@@ -12461,12 +12626,18 @@ impl Checker<'_> {
                                     .cloned(),
                                 ..inner_context.clone()
                             };
+                            let consumer = ConsumerId::new(
+                                self.frame_occurrence_id(inner),
+                                ConsumerClass::IfContinuation,
+                                0,
+                            );
                             frames.push(Frame::If(Box::new(IfProgress {
                                 expr: inner,
-                                consumer: ConsumerId::new(
-                                    self.frame_occurrence_id(inner),
-                                    ConsumerClass::IfContinuation,
-                                    0,
+                                consumer,
+                                join_record: IfJoinRecord::new(
+                                    consumer,
+                                    self.graph.equality_clock.get(),
+                                    inner_context.expected.clone(),
                                 ),
                                 next_child_index: 0,
                                 condition,
@@ -14876,6 +15047,26 @@ impl Checker<'_> {
         let first_for_anchor = progress.first_for_anchor.clone();
         let anchor_error = progress.anchor_error.take();
         let anchor_pending = progress.anchor_pending;
+        progress.join_record.legacy.anchor_error = anchor_error.is_some();
+        progress.join_record.legacy.anchor_pending = anchor_pending;
+        progress.join_record.legacy.first_failed = first_failed;
+        progress.join_record.legacy.first_partial = first_partial;
+        progress.join_record.legacy.first_anchored = first_anchored;
+        if let Some(error) = anchor_error
+            .as_ref()
+            .filter(|error| error.code == "NX-E1303")
+            && let Some(site) = &error.primary_span
+        {
+            progress.join_record.diagnostic_reservation =
+                IfDiagnosticReservation::Consumed(site.clone());
+        } else if anchor_pending {
+            let site = self
+                .pending_joins()
+                .last()
+                .map(|join| join.found.clone())
+                .unwrap_or_else(|| progress.expr.span().clone());
+            progress.join_record.diagnostic_reservation = IfDiagnosticReservation::Reserved(site);
+        }
         let first_var = branch_value_expr(then_block).and_then(|e| self.expression_variable(e));
         let second_var = match otherwise {
             Some(Else::Block(b)) => branch_value_expr(b).and_then(|e| self.expression_variable(e)),
@@ -14939,6 +15130,7 @@ impl Checker<'_> {
             let right_origin = right_source
                 .map(|value| self.normal_witness_span(value))
                 .unwrap_or_else(|| Self::primary_span(condition));
+            let equality_before = self.graph.equality_clock.get();
             let outcome = self.unify_independent(
                 left,
                 right,
@@ -14947,6 +15139,11 @@ impl Checker<'_> {
                 right_origin,
                 expected.is_none(),
             );
+            if outcome.is_ok() {
+                progress
+                    .join_record
+                    .note_compatible_equality(equality_before, self.graph.equality_clock.get());
+            }
             if needs_deferred_join {
                 // Swallowing AnalysisLimit here can change the internal
                 // inferred table after exhaustion, but the global quota
@@ -14964,6 +15161,20 @@ impl Checker<'_> {
         } else {
             Ok(())
         };
+        if matches!(
+            progress.join_record.diagnostic_reservation,
+            IfDiagnosticReservation::Unreserved
+        ) {
+            if let Some(error) = join.as_ref().err().filter(|error| error.code == "NX-E1303")
+                && let Some(site) = &error.primary_span
+            {
+                progress.join_record.diagnostic_reservation =
+                    IfDiagnosticReservation::Consumed(site.clone());
+            } else if let Some(pending) = self.pending_joins().nth(pending_before_join) {
+                progress.join_record.diagnostic_reservation =
+                    IfDiagnosticReservation::Reserved(pending.found.clone());
+            }
+        }
         // A failed branch may retain a partial inferred type. Joining it can
         // still resolve an earlier deferred constructor before diagnostics
         // are finalized. Reordering this check after join? changes only the
@@ -15199,6 +15410,7 @@ impl Checker<'_> {
                             {
                                 let found_span =
                                     branch_value_span(block).unwrap_or_else(|| block.span.clone());
+                                let equality_before = self.graph.equality_clock.get();
                                 match self.unify(
                                     *visit,
                                     base.clone(),
@@ -15212,7 +15424,10 @@ impl Checker<'_> {
                                         return IfAction::Done(Err(error));
                                     }
                                     Err(error) => progress.anchor_error = Some(error),
-                                    Ok(_) => {}
+                                    Ok(_) => progress.join_record.note_compatible_equality(
+                                        equality_before,
+                                        self.graph.equality_clock.get(),
+                                    ),
                                 }
                             }
                             return IfAction::Done(
@@ -15277,6 +15492,7 @@ impl Checker<'_> {
                 .first_span
                 .clone()
                 .unwrap_or_else(|| then_block.span.clone());
+            let equality_before = self.graph.equality_clock.get();
             match self.unify_independent(
                 base.clone(),
                 found.clone(),
@@ -15287,7 +15503,9 @@ impl Checker<'_> {
             ) {
                 Err(error) if error.operation == Operation::AnalysisLimit => return Err(error),
                 Err(error) => progress.anchor_error = Some(error),
-                Ok(_) => {}
+                Ok(_) => progress
+                    .join_record
+                    .note_compatible_equality(equality_before, self.graph.equality_clock.get()),
             }
             progress.anchor_pending = self.pending_join_count() > pending_before_anchor;
         }
@@ -15302,7 +15520,69 @@ impl Checker<'_> {
                 })
                 .flatten()
         });
+        if let Some(ty) = progress.first_for_anchor.as_ref() {
+            let span = progress
+                .first_span
+                .clone()
+                .unwrap_or_else(|| then_block.span.clone());
+            let origin_variable =
+                branch_value_expr(then_block).and_then(|value| self.expression_variable(value));
+            let origin_fact = origin_variable
+                .and_then(|variable| self.graph.origin_facts.get(&variable))
+                .and_then(|facts| facts.last())
+                .cloned();
+            progress.join_record.reference = Some((ty.clone(), span.clone()));
+            progress.join_record.witness = Some(IfWitness {
+                ty: ty.clone(),
+                span,
+                origin_fact,
+            });
+        }
+        if let Some((ty, span)) = &progress.anchor {
+            progress.join_record.shape_anchor = Some(IfShapeAnchor {
+                owner: progress
+                    .branch_context
+                    .anchor
+                    .is_none()
+                    .then_some(progress.consumer),
+                fact: progress.parent_fact,
+                ty: ty.clone(),
+                span: span.clone(),
+                epoch: self.graph.equality_clock.get(),
+            });
+        }
         Ok(())
+    }
+
+    fn finish_if_join_record(
+        &mut self,
+        progress: &mut IfProgress<'_>,
+        visit: FactId,
+        result: &Result<Type, Box<Diagnostic>>,
+    ) {
+        let site = span_key(progress.expr.span());
+        let legacy = &mut progress.join_record.legacy;
+        legacy.failed_join = self.graph.has(&site, OccurrenceFlag::FailedJoin);
+        legacy.partial_normal = self.graph.has(&site, OccurrenceFlag::PartialNormal);
+        legacy.pending_domain = self.graph.has(&site, OccurrenceFlag::PendingDomain);
+        legacy.deferred = self.graph.has(&site, OccurrenceFlag::Deferred);
+        legacy.divergent = self.graph.has(&site, OccurrenceFlag::Divergent);
+        legacy.context_rejected = self.graph.has(&site, OccurrenceFlag::ContextRejected);
+        legacy.failed_projection = self.graph.has(&site, OccurrenceFlag::FailedProjection);
+        legacy.tainted = self.graph.fact(visit).tainted;
+        progress.join_record.status = match result {
+            Err(_) => IfResultStatus::Rejected,
+            Ok(Type::Tainted) if legacy.partial_normal => IfResultStatus::Partial,
+            Ok(Type::Tainted | Type::Never) => IfResultStatus::Absent,
+            Ok(_) if legacy.partial_normal => IfResultStatus::Partial,
+            Ok(_) => IfResultStatus::Valid,
+        };
+        progress.join_record.check_invariants();
+        if !self.planning {
+            self.graph
+                .if_join_records
+                .insert(progress.join_record.owner, progress.join_record.clone());
+        }
     }
 
     fn if_else_context(&mut self, progress: &IfProgress<'_>, other: &Expr) -> OwnedCheckContext {
@@ -16568,6 +16848,7 @@ pub(crate) fn check_with_partial_limit(
             published_members: HashMap::new(),
             published_concrete_roots: HashSet::new(),
             read_contexts: HashMap::new(),
+            if_join_records: HashMap::new(),
             active_equality: None,
             node_journals: Vec::new(),
             active_facts: HashMap::new(),
@@ -18181,6 +18462,7 @@ mod quota_tests {
                 published_members: HashMap::new(),
                 published_concrete_roots: HashSet::new(),
                 read_contexts: HashMap::new(),
+                if_join_records: HashMap::new(),
                 active_equality: None,
                 node_journals: Vec::new(),
                 active_facts: HashMap::new(),

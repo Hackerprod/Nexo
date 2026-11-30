@@ -35,6 +35,12 @@ DOMAIN_COUNTS = {
     "ResultStatus": 120,
     "span de salida": 5,
 }
+# R1's passive legacy snapshot reads the same span-keyed flags that C2 uses.
+# Keep the C0 classification frozen, and review this additional use explicitly:
+# it is a ResultStatus lookup scheduled for OccurrenceId migration with G3.
+REVIEWED_R1_SITES = {
+    ("src/check/types.rs", "finish_if_join_record", "let site = span_key(progress.expr.span());", 1),
+}
 
 
 def normalized(expression):
@@ -85,16 +91,20 @@ def audit(root=ROOT):
         for row in inventory["usos"]
     ]
     actual = [("src/check/types.rs", function, expression, ordinal) for function, expression, ordinal, _ in sites(root / "src/check/types.rs")]
-    if actual != expected:
-        for index, pair in enumerate(zip(expected, actual)):
+    reviewed = [site for site in actual if site in REVIEWED_R1_SITES]
+    if set(reviewed) != REVIEWED_R1_SITES or len(reviewed) != len(REVIEWED_R1_SITES):
+        raise SystemExit(f"reviewed R1 span_key sites differ: {reviewed}")
+    original = [site for site in actual if site not in REVIEWED_R1_SITES]
+    if original != expected:
+        for index, pair in enumerate(zip(expected, original)):
             if pair[0] != pair[1]:
                 raise SystemExit(f"unreviewed or changed span_key at site {index + 1}: expected {pair[0]!r}, got {pair[1]!r}")
-        if len(actual) > len(expected):
-            raise SystemExit(f"unreviewed or changed span_key at site {len(expected) + 1}: got {actual[len(expected)]!r}")
-        raise SystemExit(f"span_key site count changed: expected {len(expected)}, got {len(actual)}")
-    if len(actual) != inventory["total"]:
-        raise SystemExit(f"inventory total mismatch: expected {inventory['total']}, got {len(actual)}")
-    return len(actual)
+        if len(original) > len(expected):
+            raise SystemExit(f"unreviewed or changed span_key at site {len(expected) + 1}: got {original[len(expected)]!r}")
+        raise SystemExit(f"span_key site count changed: expected {len(expected)}, got {len(original)}")
+    if len(original) != inventory["total"]:
+        raise SystemExit(f"inventory total mismatch: expected {inventory['total']}, got {len(original)}")
+    return len(original)
 
 
 def self_test():
@@ -110,7 +120,7 @@ def self_test():
         source = SOURCE.read_text(encoding="utf-8")
         target = root / "src/check/types.rs"
         target.write_text("\n\n" + source, encoding="utf-8")
-        assert audit(root) == 240, "moving all source lines must preserve the audit"
+        assert audit(root) == 240, "moving all source lines must preserve the C0 audit"
         target.write_text(source + "\nfn planted_unreviewed_span() { let _ = span_key(&Span::default()); }\n", encoding="utf-8")
         try:
             audit(root)
@@ -134,4 +144,4 @@ if __name__ == "__main__":
         self_test()
         print("G3 self-test passed: line shifts accepted; planted span_key rejected")
     else:
-        print(f"G3 span_key audit passed: {audit()} sites")
+        print(f"G3 span_key audit passed: {audit()} sites (+1 reviewed R1 site)")
