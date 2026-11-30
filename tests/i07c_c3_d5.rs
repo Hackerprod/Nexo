@@ -3,6 +3,8 @@
 
 use std::{fs, process::Command};
 
+type DiagnosticSite<'a> = (&'a str, u64, u64);
+
 fn diagnostics(source: &str) -> Vec<(String, u64, u64)> {
     let path = std::env::temp_dir().join(format!("i07c-c3-d5-{}.n", std::process::id()));
     fs::write(&path, source).unwrap();
@@ -40,7 +42,7 @@ fn diagnostics(source: &str) -> Vec<(String, u64, u64)> {
 
 #[test]
 fn match_arm_keeps_its_if_result_and_owners() {
-    let cases: &[(&str, &[(&str, u64, u64)])] = &[
+    let cases: &[(&str, &[DiagnosticSite<'_>])] = &[
         (
             "fn Main(){let o:Option<I64>=Some(1);let p=true;let ar=[1];var q=[];var s=[];let a0=match move o{Some(n)=>{value: (if p then ar else 1);},None=>{value: true;}};}",
             &[
