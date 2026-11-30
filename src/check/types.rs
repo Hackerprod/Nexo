@@ -15768,36 +15768,63 @@ impl Checker<'_> {
         progress.anchor_consumed = nested_anchor;
         match outcome {
             Ok(ty) => {
-                let view = self.if_match_legacy_view(expr);
-                let deferred = view.map(|v| v.deferred).unwrap_or_else(|| {
-                    self.graph
-                        .has(&span_key(expr.span()), OccurrenceFlag::Deferred)
+                // Keep the C0 indexed reads as the planning/fallback view.
+                // A completed if publishes the same fields under OccurrenceId
+                // before match accepts its arm (R6-final D5).
+                let deferred = self
+                    .graph
+                    .has(&span_key(expr.span()), OccurrenceFlag::Deferred);
+                let divergent = self
+                    .graph
+                    .has(&span_key(expr.span()), OccurrenceFlag::Divergent);
+                let domain_conflict = progress.context.expected.as_ref().is_some_and(|wanted| {
+                    internal_state(wanted).is_none()
+                        && internal_state(&ty).is_none()
+                        && *wanted != ty
                 });
-                let divergent = view.map(|v| v.divergent).unwrap_or_else(|| {
-                    self.graph
-                        .has(&span_key(expr.span()), OccurrenceFlag::Divergent)
-                });
-                let pending_domain = view.map(|v| v.pending_domain).unwrap_or_else(|| {
-                    self.graph
-                        .has(&span_key(expr.span()), OccurrenceFlag::PendingDomain)
-                });
-                let partial = view.map(|v| v.partial_normal).unwrap_or_else(|| {
-                    self.graph
-                        .has(&span_key(expr.span()), OccurrenceFlag::PartialNormal)
-                });
-                let failed_join = view.map(|v| v.failed_join).unwrap_or_else(|| {
-                    self.graph
-                        .has(&span_key(expr.span()), OccurrenceFlag::FailedJoin)
-                });
-                let pending_context_conflict = pending_domain
-                    && progress.context.expected.as_ref().is_some_and(|wanted| {
-                        internal_state(wanted).is_none()
-                            && internal_state(&ty).is_none()
-                            && *wanted != ty
-                    });
-                let usable =
-                    (!tainted && !pending_context_conflict && !(self.planning && pending_domain))
-                        || partial;
+                let pending_context_conflict = self
+                    .graph
+                    .has(&span_key(expr.span()), OccurrenceFlag::PendingDomain)
+                    && domain_conflict;
+                let usable = (!tainted
+                    && !pending_context_conflict
+                    && !(self.planning
+                        && self
+                            .graph
+                            .has(&span_key(expr.span()), OccurrenceFlag::PendingDomain)))
+                    || self
+                        .graph
+                        .has(&span_key(expr.span()), OccurrenceFlag::PartialNormal);
+                let partial = self
+                    .graph
+                    .has(&span_key(expr.span()), OccurrenceFlag::PartialNormal);
+                let failed_join = self
+                    .graph
+                    .has(&span_key(expr.span()), OccurrenceFlag::FailedJoin);
+                let (deferred, divergent, pending_context_conflict, usable, partial, failed_join) =
+                    if let Some(view) = self.if_match_legacy_view(expr) {
+                        let conflict = view.pending_domain && domain_conflict;
+                        let usable =
+                            (!tainted && !conflict && !(self.planning && view.pending_domain))
+                                || view.partial_normal;
+                        (
+                            view.deferred,
+                            view.divergent,
+                            conflict,
+                            usable,
+                            view.partial_normal,
+                            view.failed_join,
+                        )
+                    } else {
+                        (
+                            deferred,
+                            divergent,
+                            pending_context_conflict,
+                            usable,
+                            partial,
+                            failed_join,
+                        )
+                    };
                 progress.result = (usable
                     && (!deferred || progress.context.expected.is_some() && !divergent || partial))
                     .then_some(ty);
