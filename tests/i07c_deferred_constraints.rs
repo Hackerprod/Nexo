@@ -42,6 +42,36 @@ fn unresolved_constructor_consumes_nested_if_reservation() {
 }
 
 #[test]
+fn failed_condition_own_union_witness_preserves_reservation() {
+    let prefix =
+        "fn Main(){let p=true;let ar=[1];let aar=[[1]];let r3=[[[1]]];var q=[];var r=[];var s=[];";
+    for (body, site) in [
+        (
+            "let a0=(if p then 2 else (if ar then ar else (if p then q else [ar])));",
+            (151, 155),
+        ),
+        (
+            "let a2=(if p then true else (if 1 then (if p then s else 1) else r3));",
+            (145, 146),
+        ),
+    ] {
+        let source = format!("{prefix}{body}}}");
+        let actual = code_primary(&source);
+        assert!(
+            actual.contains(&("NX-E1303".into(), site.0, site.1)),
+            "{source}: {actual:?}"
+        );
+    }
+    let valid_condition =
+        format!("{prefix}let a0=(if p then 2 else (if p then ar else (if p then q else [ar])));}}");
+    let actual = code_primary(&valid_condition);
+    assert!(
+        !actual.contains(&("NX-E1303".into(), 151, 155)),
+        "{actual:?}"
+    );
+}
+
+#[test]
 fn completed_constructor_reservations_keep_oracle_required_sites() {
     let cases = include_str!("fixtures/i07c/r2_g1_discriminators.tsv");
     let mut count = 0;

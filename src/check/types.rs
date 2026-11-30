@@ -2507,6 +2507,10 @@ struct IfProgress<'a> {
 #[derive(Clone)]
 struct IfJoinRecord {
     owner: (ConsumerId, OccurrenceId),
+    expression_span: Span,
+    condition_span: Span,
+    condition_failed: bool,
+    terminal_witness: Option<Type>,
     entry_epoch: u64,
     external_expected: Option<Type>,
     reference: Option<(Type, Span)>,
@@ -2571,9 +2575,19 @@ struct IfLegacy {
 }
 
 impl IfJoinRecord {
-    fn new(owner: ConsumerId, entry_epoch: u64, external_expected: Option<Type>) -> Self {
+    fn new(
+        owner: ConsumerId,
+        expression_span: Span,
+        condition_span: Span,
+        entry_epoch: u64,
+        external_expected: Option<Type>,
+    ) -> Self {
         Self {
             owner: (owner, owner.owner),
+            expression_span,
+            condition_span,
+            condition_failed: false,
+            terminal_witness: None,
             entry_epoch,
             external_expected,
             reference: None,
@@ -10373,6 +10387,8 @@ impl Checker<'_> {
                 consumer,
                 join_record: IfJoinRecord::new(
                     consumer,
+                    expr.span().clone(),
+                    condition.span().clone(),
                     checker.graph.equality_clock.get(),
                     context.expected.clone(),
                 ),
@@ -15083,6 +15099,7 @@ impl Checker<'_> {
         let first_anchored = progress.first_anchored;
         let first_partial = progress.first_partial;
         let first_for_anchor = progress.first_for_anchor.clone();
+        progress.join_record.terminal_witness = second.clone();
         let anchor_error = progress.anchor_error.take();
         let anchor_pending = progress.anchor_pending;
         progress.join_record.legacy.anchor_error = anchor_error.is_some();
@@ -15317,10 +15334,11 @@ impl Checker<'_> {
                         });
                     let condition_tainted =
                         self.graph.fact(*visit).tainted || pending_shape_failure;
+                    let condition_failed = condition_tainted || condition_result.is_err();
+                    progress.join_record.condition_failed = condition_failed;
                     self.graph.merge_child(progress.parent_fact, *visit, false);
                     *visit = progress.parent_fact;
-                    self.graph.fact_mut(*visit).tainted |=
-                        condition_tainted || condition_result.is_err();
+                    self.graph.fact_mut(*visit).tainted |= condition_failed;
                     if let Err(error) = condition_result {
                         if error.operation == Operation::AnalysisLimit {
                             return IfAction::Done(Err(error));
@@ -15679,6 +15697,45 @@ impl Checker<'_> {
         reservation_site: Option<&Span>,
         variable_reads: &[(Span, u64)],
     ) -> bool {
+        // A failed condition invalidates this if as an operand of its
+        // enclosing union, while §4.1.2.4–5 still requires its branches to
+        // complete their own union. The legacy graph may have propagated an
+        // enclosing anchor into those branches. In that case its final E0103
+        // is not proof that the constructor stays pending after the *own*
+        // union. A reservation inside this final failed record is retained
+        // until that ownership can be proven from the record itself.
+        if reservation_site.is_some_and(|site| {
+            let records: Vec<_> = self
+                .graph
+                .if_join_records
+                .values()
+                .filter(|record| {
+                    record.condition_failed
+                        && record.status != IfResultStatus::Valid
+                        && record.expression_span.start <= site.start
+                        && site.end <= record.expression_span.end
+                })
+                .cloned()
+                .collect();
+            records.into_iter().any(|record| {
+                let cause_root = self.root(cause);
+                let own_read = variable_reads.iter().any(|(read, id)| {
+                    *id == cause_root
+                        && record.condition_span.end <= read.start
+                        && read.end <= record.expression_span.end
+                });
+                own_read
+                    && [record.reference.map(|x| x.0), record.terminal_witness]
+                        .into_iter()
+                        .flatten()
+                        .any(|witness| {
+                            self.resolved_join_side(witness)
+                                .is_some_and(|ty| self.constructor_accepts_witness(cause_root, &ty))
+                        })
+            })
+        }) {
+            return false;
+        }
         // A prior NX-E0103 is not proof that its constructor remains pending:
         // a compatible equality may complete its component after the
         // diagnostic was recorded. The final read plan carries the completed
@@ -15734,6 +15791,18 @@ impl Checker<'_> {
             }
         }
         false
+    }
+
+    fn constructor_accepts_witness(&mut self, cause: u64, witness: &Type) -> bool {
+        let root = self.root(cause);
+        let Some(child) = self.graph.type_nodes[&root].array_child else {
+            return false;
+        };
+        let Type::Array(witness_child) = witness else {
+            return false;
+        };
+        self.concrete(child)
+            .is_none_or(|(known, _)| known == *witness_child.as_ref())
     }
 
     fn if_else_context(&mut self, progress: &IfProgress<'_>, other: &Expr) -> OwnedCheckContext {
