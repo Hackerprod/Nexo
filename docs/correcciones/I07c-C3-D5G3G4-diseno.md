@@ -143,3 +143,37 @@ parar al primer fallo, reducirlo y decidir con el oráculo. Seguir con
 owned rows, fuzz acotado, puerta completa, pila, D14 y cuota solo para un
 candidato que haya pasado la puerta anterior. D5/G3/G4 no autorizan
 adoptar G1/G2 ni los 232 casos como producto.
+
+## Ensayos posteriores al diseño (sin PASS)
+
+D5 quedó en `4122a35` (regresión de CLI y proyección por `OccurrenceId`);
+`716a983` corrigió solo el tipo de la prueba para clippy. Su discriminador
+de 103 filas conservó 103/103 firmas R1, y la auditoría de 852 dio
+(a)=0, (b)=0, (c)=0, (d)=0 con el binario release del ensayo. La puerta
+completa del commit final se registra por separado; estos dos chequeos no
+la sustituyen.
+
+G3 tuvo dos ciclos de producto locales y **ambos se retiraron**. El primero
+prestaba `first_for_anchor` en los retornos parciales; el segundo buscaba
+el `IfJoinRecord.witness` del hijo por ocurrencia y lo propagaba al padre.
+En la primera fila discriminadora D21:59, ambos dejaron E1303 `[213,214)`
+con `Bool`/`Array<I64>` y relación a `[202,207)`, mientras el oráculo y
+la tabla D21 exigen E1303 `[202,207)` con `Array<I64>`/`Bool` y relación
+a `[184,185)`. La E1303 exterior `[231,236)` y E0103 `[102,104)` no
+resuelven el sitio interior equivocado. Es la cadena de igualdad del `if`
+anidado, no la selección final de un `Type` al salir. Por la regla de
+parada de D23 no se ejecutaron 852 ni barridos para G3; el árbol volvió
+al blob D5.
+
+G4 tuvo un ciclo local con la regla general «conservar siempre el ancla».
+Los discriminadores G4-0/4/5/6/9 y 1/2/3/7 coincidieron con el oráculo
+completo. G4-8 fue el primer fallo: R1 tenía solo E1303 `[97,98)`;
+el ensayo añadió E1303 `[89,91)` y mantuvo `[97,98)`, mientras el
+oráculo exige únicamente E0103 `[38,40)` por el constructor recursivo.
+El ancla de `[r]` no puede materializarse sin decidir la obligación del
+constructor y la reserva que consume la igualdad, que pertenecen a
+G1/G2. No se acepta un filtro por forma de fuente para omitir esa fila.
+La independencia de G4 completo queda refutada; el ensayo se retiró
+antes de 852 y de cualquier barrido. Una segunda variante que eligiera
+un subconjunto por AST sin conservar el dueño causal de la reserva
+repetiría el mecanismo excluido por D23, por lo que no se hizo.

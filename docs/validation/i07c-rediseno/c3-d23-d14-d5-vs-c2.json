@@ -1,0 +1,77 @@
+{
+  "schema": "i07c-c3-d23-d14-v1",
+  "source_sha256": "aea15a19ba2dac6b2bccf1892a741285ea07b377d68d23bf8e2bc037d6c64870",
+  "binary_sha256": {
+    "c2": "42d3f1d1396010032e7a0e811319221af964cab7e94facde9edc02f31ba6f861",
+    "d5": "f4cb85fce8f803d594932b8dbd0e114d983500984646ec3199b152ae2ed1c027"
+  },
+  "rounds": [
+    {
+      "order": [
+        "c2",
+        "d5"
+      ],
+      "results": {
+        "c2": {
+          "seconds": 100.206,
+          "exit": 1,
+          "stdout_sha256": "107fcfd4c7d694f0c05e951c9ce694e44e84ff1b600a289ba7100c20a151212f",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "d5": {
+          "seconds": 104.915,
+          "exit": 1,
+          "stdout_sha256": "107fcfd4c7d694f0c05e951c9ce694e44e84ff1b600a289ba7100c20a151212f",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      }
+    },
+    {
+      "order": [
+        "d5",
+        "c2"
+      ],
+      "results": {
+        "d5": {
+          "seconds": 122.757,
+          "exit": 1,
+          "stdout_sha256": "107fcfd4c7d694f0c05e951c9ce694e44e84ff1b600a289ba7100c20a151212f",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "c2": {
+          "seconds": 97.152,
+          "exit": 1,
+          "stdout_sha256": "107fcfd4c7d694f0c05e951c9ce694e44e84ff1b600a289ba7100c20a151212f",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      }
+    },
+    {
+      "order": [
+        "c2",
+        "d5"
+      ],
+      "results": {
+        "c2": {
+          "seconds": 110.256,
+          "exit": 1,
+          "stdout_sha256": "107fcfd4c7d694f0c05e951c9ce694e44e84ff1b600a289ba7100c20a151212f",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        },
+        "d5": {
+          "seconds": 105.026,
+          "exit": 1,
+          "stdout_sha256": "107fcfd4c7d694f0c05e951c9ce694e44e84ff1b600a289ba7100c20a151212f",
+          "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        }
+      }
+    }
+  ],
+  "complete": true,
+  "medians_seconds": {
+    "c2": 100.206,
+    "d5": 105.026
+  },
+  "d5_over_c2": 1.0481,
+  "within_10_percent": true
+}

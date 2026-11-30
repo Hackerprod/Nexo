@@ -1,5 +1,13 @@
 # Nexo — Pendientes
 
+**I07c C3 / continuación 86:** D5 está implementado en
+`i07c-rediseno-c3-ref`; G3/G4 siguen defectos conocidos de núcleo, sin
+PASS de C3. G3 falla D21:59 en dos ciclos (E1303 `[213,214)` en vez de
+`[202,207)`); G4 falla G4-8 (E1303 falso `[89,91)` y E0103 omitido
+`[38,40)`). Dependen de la cadena causal G1/G2 excluida por D23.
+Revisar en la próxima campaña vigente. Evidencia y alcance en
+`docs/correcciones/I07c-C3-D5G3G4-diseno.md` e `-informe.md`.
+
 **I07c C3 / D23 (2026-11-30):** G1/G2 completos se aplazan como defecto
 conocido de núcleo; el libro de igualdades pierde la cadena
 base–selector–elemento de proyecciones al posponer. Evidencia: D1–D3,

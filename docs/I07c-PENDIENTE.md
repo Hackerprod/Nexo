@@ -2,6 +2,19 @@
 
 ## D23 (2026-11-30): G1/G2 completos fuera de C3
 
+**Continuación 86, parada G3/G4.** La vista D5 se publicó, pero C3 no se
+cierra: la regla general G3 falló en dos ciclos sobre D21:59. El oráculo
+exige NX-E1303 `[202,207)` Array<I64>/Bool con relación `[184,185)`; ambas
+variantes dieron `[213,214)` Bool/Array<I64> con relación `[202,207)`.
+El primer ensayo G4 conservó el ancla en nueve discriminadores, pero en
+G4-8 añadió un NX-E1303 falso `[89,91)` y retuvo `[97,98)` cuando el
+oráculo exige solo NX-E0103 `[38,40)`. El constructor `[r]` y el testigo
+parcial necesitan la cadena causal y la titularidad de reserva G1/G2,
+excluidas por D23. Ninguna variante G3/G4 quedó en el producto. Revisar
+estas clases con el mecanismo completo de proyecciones en la próxima
+campaña sobre código vigente; discriminadores y límites en
+`docs/correcciones/I07c-C3-D5G3G4-diseno.md` e `-informe.md`.
+
 Defecto conocido de núcleo, **no aprobado**: el libro de igualdades de la
 unión `if` no conserva, al posponer una comparación, la cadena causal
 base–selector–elemento de una proyección. Al concretarse el componente puede
