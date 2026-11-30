@@ -141,5 +141,18 @@ auditor G3 esperaba el sitio `span_key(inner.span())` aún en el driver.
 `scripts/i07c_c0_span_audit.py` registra el traslado exacto al ayudante
 `enter_if`, conserva la tabla C0 congelada y su autocontrol pasa.
 Esa puerta ejecutó 1.797/2.235 debug (1.795 pasados, dos fallos de
-auditor) y no evalúa release ni pila final. Se repetirá completa.
+auditor) y no evalúa release ni pila final. El mensaje de éxito del
+auditor conservó el prefijo que exige otra prueba estructural; los ocho
+tests dirigidos de esa familia pasaron en `d563086`.
+
+La puerta completa de `d563086` en clon limpio terminó exit 0: fmt,
+clippy `-D warnings`, 2.235/2.235 pruebas debug, 2.237/2.237 release,
+`option_match126` 5/5 y `result_match126` 5/5 a 65 KiB. SHA-256 del
+log `d9928a7c4a59d347ad65720d2b7683f57fb36649baa6ec64bd9a2ddf995b1d6b`;
+binario de test de la sonda
+`be9f1c44777b313516c85456e1881b0a887297767c8455664f314f12a8c0961b`.
+RD manual final sobre el binario debug SHA-256
+`a121372dd9785329afec5e8fc6f5aaf20c326c054a3918aa475837df0d92bcbf`:
+autocontrol del filtro, 0 diferencias informativas y 152/152 pares
+normativos `check`/`run`.
 El ADR se mantiene como autoridad de las salidas de cuota.
