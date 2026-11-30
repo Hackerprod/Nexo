@@ -336,3 +336,74 @@ resultado. Libro, reservas, estados y mapas de `EqualityId` viven en
 tentativa rechazada, y el inicio de la función siguiente vacía el registro.
 Una salida por cuota deja solo el prefijo convergido y NX-E0003 conforme a
 §11.1; no materializa diagnósticos desde un estado provisional.
+
+## Continuación 84: admisibilidad causal y seis fuentes restantes
+
+La tabla siguiente cierra la muestra estratificada 25–30. Cada referencia de
+sitio corresponde a la fuente ASCII y al diagnóstico completo, incluidos
+tipos y relaciones, de `c3-g1g2-derivation-inputs.json`. La identidad del dueño
+es siempre la **ocurrencia de unión indicada**, no el binding leído. Una
+igualdad de una unión interior que fija un componente se publica aunque otra
+unión exterior rechace su propio resultado (§4.1.2.1–2, §4.1.2.5).
+
+| Caso | Igualdad admisible y destino | Reserva propia / resultado derivado |
+|---|---|---|
+| 25 `c1-nueva2:7981` | En `if p then q else ar`, la hoja `ar` comparte constructor con `q` y fija su elemento α=I64; el dueño es esa unión interior. `r=ar` fija independientemente β=I64. | En el primer brazo exterior, la unión cuya referencia procede de `q:Array<I64>` compara la hoja `1:I64` `[127,128)` y reserva E1303 Array/I64. El Array exterior y la lectura posterior de `q` no autorizan E1303 nuevas sobre `[134,135)` ni `[154,155)`. Resultado: solo E1303 `[127,128)`. |
+| 26 `b:409` | La unión interior de `q` y `[ar]` relaciona `q:Array<α>` con `Array<Array<I64>>` y fija α=`Array<I64>`; `r=q` relaciona después los dos constructores pendientes y completa β. Cada igualdad pertenece a su unión o asignación fuente. | La unión exterior tiene primera referencia `2:I64` y compara `q:Array<I64>` en `[126,127)`: su único E1303 es I64/Array. `[ar]` y `[q]` son consecuencias de sus consumidores interiores; el conflicto exterior no se reemite en `[133,137)` ni `[165,168)`. |
+| 27 `b-projections-2026112403.json:1866` | Las proyecciones `s[0]` y `q[0]` conservan la arista condicional de su **propio** Array; la asignación `q=ar` se comprueba en su RHS y no sustituye una fijación anterior. Cada comparación de hojas en los dos `if` tiene dueño distinto; `s` sigue con obligación propia solo donde ninguna igualdad compatible concreta su elemento. | El primer conjunto de uniones conserva E1303 en `s` `[102,103)` y `ar` `[121,123)`; el segundo, E1303 en `[q]` `[182,185)`; la asignación conserva E0102 en `ar` `[190,192)`. Solo `r=[]` conserva E0103 `[61,63)`. La E1303 del ensayo en `[175,176)` depende del resultado de una unión ya fallida y no tiene reserva propia. |
+| 28 `c1-nueva2:6364` | Las lecturas de `r` y `q` de las uniones interiores mantienen igualdades compatibles entre α y β; `r=q; q=r` conserva esa relación pero no puede validar una comparación de forma rechazada. La continuación `r3` proporciona el tipo completo de la referencia en su consumidor. | La hoja `true` `[126,130)` contradice `Array<Array<Array<I64>>>`; la hoja `aar` `[183,186)` contradice esa misma forma en **otra** unión. Son dos reservas propias E1303. `[136,137)` y `[167,168)` dependen de resultados ya incompatibles y no generan reservas adicionales. |
+| 29 `c1:2962` | La hoja hermana `r3` determina el constructor que comparte con `s` en la unión interior correspondiente; `[q,r]` conserva solo sus igualdades compatibles. El dueño de cada relación es su unión interior, aunque el `if` exterior termine rechazado. | En la unión de referencia `Array<Array<Array<I64>>>`, la hoja escalar `1` `[135,136)` es la primera incompatibilidad serializable: un E1303. Las hojas `[q,r]`/`s` posteriores `[142,147)`, `[166,167)` y `[184,185)` no tienen un resultado normal independiente de sus uniones fallidas para originar E1303 del padre. |
+| 30 `b-projections-2026112401.json:809` | `r[0]` conserva su relación condicional con el elemento de `r`; las uniones de `[q,r]`, `q` y `s` tienen dueños distintos. La asignación `r=[[ar]]` concreta el tipo de `r` antes de comprobar `r=s`; las igualdades rechazadas no alteran ese tipo. | La comparación propia con `q` `[148,149)` reserva E1303 de Array de cuatro niveles frente a tres. Las asignaciones posteriores denuncian E0102 en `q` `[185,186)` y `s` `[198,199)` con sus tipos completos. `[167,168)` depende de la unión ya fallida; no reserva otro E1303. |
+
+Estas seis derivaciones dan exactamente los sitios del oráculo de sus seis
+fuentes. Los casos 25–30 son *solo alta falsa frente al oráculo del ensayo*:
+no se infiere que R1 ya sea correcto; los sitios exigidos ausentes de R1 son
+mejoras y se contabilizan aparte.
+
+### Las doce filas de ablación: cuatro fuentes y sus alias
+
+La ablación contiene cuatro fuentes distintas, cuatro alias con sufijo `.json`
+de fuente idéntica y cuatro renombrados `:alpha`. Hay **doce sitios** perdidos
+pero **nueve registros** completos perdidos: los tres E1303 de la familia
+2567 no estaban en los registros requeridos de la auditoría, aunque sus sitios
+sí son normativos. Cada fila conserva su fuente y SHA en el JSON congelado.
+
+| Filas | Igualdad / dueño / causa / destino | Reserva exigida, y por qué no la retira un hermano |
+|---|---|---|
+| 1,5,6 (`2853`) | `r[0]` se compara con `true` en su unión interior y fija el elemento de `r` a Bool; la unión que compara el resultado de ese brazo con la lectura `r` conserva la causa `r`. La otra unión que compara la primera continuación con `q` posee **su propia** igualdad de hoja, causa `q`, destino raíz de esa unión; la condición `p` es válida. | E1303 en `r` `[169,170)` y E1303 en `q` `[199,200)` (renombrado `[199,202)` y `[235,238)`). La reserva de `q` tiene dueño distinto de la de `r`; la contaminación de `[q,r]` y de la envoltura Array no la consume. Sin libro se pierde la segunda. |
+| 2,7,8 (`1954`) | En `if ar then ar else 1`, el dueño de la igualdad de resultado es ese `if`; `ar` fija la referencia `Array<I64>`, la causa de la incompatibilidad es `1`, destino raíz de esa unión. El fallo de la condición `ar` es una igualdad Bool separada. | E1303 en `1` `[115,116)` (renombrado `[135,136)`) sobrevive aunque el `if` exterior o el siguiente `if ar` fallen. E0102 en las dos condiciones `ar` y E0103 propio de `s=[]` sobreviven. Las comparaciones de `[142,146)`, `[163,168)` y `[226,230)` no aportan reservas causales adicionales. |
+| 3,9,10 (`2557`) | En `if p then true else aar`, el dueño de la igualdad de resultado es esa unión: referencia Bool, causa `aar`, destino raíz. En el `if q` envolvente, el resultado parcial de la primera rama se compara con `[q]`: otra igualdad, otro dueño, causa `[q]`, destino raíz de la unión envolvente. Las condiciones `q` y `ar` tienen restricciones Bool independientes. | E1303 en `aar` `[113,116)` y en `[q]` `[123,126)` (renombrados `[131,136)` y `[143,148)`). Quitar replay retira indebidamente la segunda reserva. E0103 de `r=[]` y las cuatro E0102 de condiciones/asignaciones permanecen; el `1` posterior no recibe el resultado fallido como testigo. |
+| 4,11,12 (`2567`) | En `if 1 then 1 else true`, la condición `1` falla Bool, pero sus ramas normales conservan una igualdad **propia**: referencia `1:I64`, causa `true`, destino raíz de esa unión. La condición fallida no invalida la comparación independiente de ramas. | E1303 en `true` `[156,160)` (renombrado `[180,184)`) sobrevive; la ablación la pierde. E0102 en la condición `1` y en la asignación `q=[[ar]]`, más E0103 propios de `q=[]` y `r=[]`, permanecen. La unión `s`/`aar` no crea otra reserva serializable en `[127,130)`. |
+
+**Reglas de admisibilidad para el libro (ADR §4.1.2.1–2, .4–5; §13.9).**
+
+1. Una hoja está contaminada para **un consumidor dado** si su tipo o su
+   normalidad necesita el resultado de una igualdad rechazada, un constructor
+   con obligación propia incumplida, una proyección con base/selector inválido
+   o una operación ya fallida. Una condición `if` inválida no contamina por sí
+   misma las comparaciones independientes de las ramas de **ese** `if`. La
+   contaminación se calcula por dependencias del `FactId` de la hoja, no por
+   span, nombre, tipo final ni por un bit de fallo global (§4.1.2.5).
+2. Una igualdad compatible de hojas hermanas completa un constructor ajeno
+   solo si ambas pertenecen a la misma unión consumidora, existe una ruta de
+   relación entre sus componentes *independiente* de cualquier igualdad
+   rechazada, y la hoja que aporta el tipo es normal para esa unión. La
+   comparación se registra al posponerla, con `EqualityId`,
+   `(ConsumerId,OccurrenceId)`, causa/`FactId`, ordinal de comprobación y
+   `target_component` capturado antes de mutar el grafo. La resolución de raíz
+   al cierre no cambia esa procedencia (§4.1.2.1–2). D1–D3 satisfacen la ruta;
+   1–18 y las altas falsas de 25–30 muestran rutas prohibidas.
+3. Una reserva E1303 pertenece a la **igualdad rechazable del consumidor** y
+   a su causa, nunca al constructor global ni a su span. Una E0103/E0113
+   consume esa reserva solo si es la obligación propia de la misma causa que
+   sigue irresuelta al cierre. Una hermana que complete después el constructor
+   hace serializable el conflicto anterior sin reabrirlo ni mover su primario;
+   una hermana contaminada no crea otro conflicto. El límite de un E1303 por
+   unión sin contexto externo se aplica por dueño después de ordenar las
+   igualdades fuente, no por la primera entrada del `HashMap` (§4.1.2.2,
+   §4.1.2.4–5 y §13.9).
+
+El diseño anterior decía «replay» como posible modo de aplicar igualdades;
+queda sustituido para la referencia: solo se aplican las igualdades capturadas
+en el punto de posposición. No se reconstruye una igualdad a partir de las
+hojas al cierre. El drenaje es por consumidor y solo lee el libro congelado.
