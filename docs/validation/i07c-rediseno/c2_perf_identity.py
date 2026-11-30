@@ -63,6 +63,7 @@ def main():
     parser.add_argument("--case", type=Path, required=True)
     parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--quiet", action="store_true", help="Do not print each mismatched pair")
     args = parser.parse_args()
     if not 1 <= args.workers <= 4:
         parser.error("1–4 workers required")
@@ -100,8 +101,9 @@ def main():
                 checked += 1
                 if failure:
                     failures.append(failure)
-                    print(args.mode, "failure", json.dumps(failure, ensure_ascii=True),
-                          flush=True)
+                    if not args.quiet:
+                        print(args.mode, "failure", json.dumps(failure, ensure_ascii=True),
+                              flush=True)
                 else:
                     transcript.update(bytes.fromhex(digest))
                 if checked % 10000 == 0:
