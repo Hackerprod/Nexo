@@ -56,6 +56,19 @@ La comprobación RD manual dio 152/152 `check`/`run`, sin diferencia. El
 `resume_non_match`: pareja 61.816 B, margen 4.744 B ante 66.560 B;
 conserva el tamaño de R1 y supera el margen exigido de 1.000 B.
 
+**Repetición c87 de la pila:** bajo `heavy-lock` exclusivo, sin otra
+compilación del carril, se recompilaron R1 y C3 en el mismo perfil con
+binarios distintos (SHA-256 `3cca980a…` y `be7c592b…`). En 105 pares
+intercalados de `result_match126` a 65 KiB, R1 falló 9/105 = 8,57 %
+(Wilson 95 %: 4,57–15,49 %), C3 15/105 = 14,29 % (8,85–22,24 %).
+Carga media de CPU registrada por `GetSystemTimes`: 34,7 % durante 12,1 s.
+La prueba exacta unilateral de Fisher da p≈0,139; no acredita que C3 sea
+significativamente peor. El JSON por intento y el arnés están en
+`docs/validation/i07c-rediseno/c3-stack-rate-c87.json` y
+`c3_stack_rate.py`. La serie preliminar que reutilizó por error el mismo
+binario quedó invalidada y no cuenta como evidencia. La sonda de 65 KiB
+sigue no determinista y la puerta final continúa pendiente.
+
 D14 sobre 8.000 lecturas, tres pares intercalados bajo el cerrojo:
 mediana C2-PERF `9f1539f` 100,206 s; D5 `f11ee03` 105,026 s, +4,81 %
 (límite +10 %). Los seis procesos dieron salida, exit y stderr idénticos;

@@ -1,0 +1,1502 @@
+{
+  "case": "result_match126",
+  "stack_kib": 65,
+  "source_sha256": "c15e432a269f65c625d6b17b613039ee004839a8328febd698f3442d8144b45c",
+  "started_unix": 1796083042.0851765,
+  "elapsed_seconds": 12.06909728050232,
+  "overall_cpu_busy": 0.34726879394267174,
+  "summary": {
+    "R1": {
+      "failures": 9,
+      "total": 105,
+      "rate": 0.08571428571428572,
+      "wilson_95": [
+        0.04574896007099648,
+        0.1549243119132448
+      ],
+      "exe_sha256": "3cca980a8beaff693ff6a996793e088621f051a0527898beb0afd2c21159bb41"
+    },
+    "C3": {
+      "failures": 15,
+      "total": 105,
+      "rate": 0.14285714285714285,
+      "wilson_95": [
+        0.08852402661833804,
+        0.22240120785083545
+      ],
+      "exe_sha256": "be7c592bd3a812e7619f27ea60e1c0a50cef06c0d849254aacefbb70ad6ea31d"
+    }
+  },
+  "rows": [
+    {
+      "index": 0,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.2093023255813954
+    },
+    {
+      "index": 0,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.33333333333333337
+    },
+    {
+      "index": 1,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.375
+    },
+    {
+      "index": 1,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.35416666666666663
+    },
+    {
+      "index": 2,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.6
+    },
+    {
+      "index": 2,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.3913043478260869
+    },
+    {
+      "index": 3,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.31034482758620685
+    },
+    {
+      "index": 3,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.375
+    },
+    {
+      "index": 4,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.41666666666666663
+    },
+    {
+      "index": 4,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.5
+    },
+    {
+      "index": 5,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.3846153846153846
+    },
+    {
+      "index": 5,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.5555555555555556
+    },
+    {
+      "index": 6,
+      "binary": "R1",
+      "exit": 3221225725,
+      "overflow": true,
+      "cpu_busy": 0.3464163822525598
+    },
+    {
+      "index": 6,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.5625
+    },
+    {
+      "index": 7,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.475
+    },
+    {
+      "index": 7,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.30000000000000004
+    },
+    {
+      "index": 8,
+      "binary": "R1",
+      "exit": 3221225725,
+      "overflow": true,
+      "cpu_busy": 0.3401486988847584
+    },
+    {
+      "index": 8,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.5333333333333333
+    },
+    {
+      "index": 9,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.2807017543859649
+    },
+    {
+      "index": 9,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.33333333333333337
+    },
+    {
+      "index": 10,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.4444444444444444
+    },
+    {
+      "index": 10,
+      "binary": "C3",
+      "exit": 3221225725,
+      "overflow": true,
+      "cpu_busy": 0.3538767395626242
+    },
+    {
+      "index": 11,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.29032258064516125
+    },
+    {
+      "index": 11,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.5
+    },
+    {
+      "index": 12,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.29166666666666663
+    },
+    {
+      "index": 12,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.29166666666666663
+    },
+    {
+      "index": 13,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.30434782608695654
+    },
+    {
+      "index": 13,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.19999999999999996
+    },
+    {
+      "index": 14,
+      "binary": "R1",
+      "exit": 3221225725,
+      "overflow": true,
+      "cpu_busy": 0.35763888888888884
+    },
+    {
+      "index": 14,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.6
+    },
+    {
+      "index": 15,
+      "binary": "C3",
+      "exit": 3221225725,
+      "overflow": true,
+      "cpu_busy": 0.3067484662576687
+    },
+    {
+      "index": 15,
+      "binary": "R1",
+      "exit": 3221225725,
+      "overflow": true,
+      "cpu_busy": 0.3270833333333333
+    },
+    {
+      "index": 16,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.33333333333333337
+    },
+    {
+      "index": 16,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.4358974358974359
+    },
+    {
+      "index": 17,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.5882352941176471
+    },
+    {
+      "index": 17,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.25806451612903225
+    },
+    {
+      "index": 18,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.303030303030303
+    },
+    {
+      "index": 18,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.4375
+    },
+    {
+      "index": 19,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.4444444444444444
+    },
+    {
+      "index": 19,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.4
+    },
+    {
+      "index": 20,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.2647058823529411
+    },
+    {
+      "index": 20,
+      "binary": "C3",
+      "exit": 3221225725,
+      "overflow": true,
+      "cpu_busy": 0.3313373253493014
+    },
+    {
+      "index": 21,
+      "binary": "C3",
+      "exit": 3221225725,
+      "overflow": true,
+      "cpu_busy": 0.34059405940594056
+    },
+    {
+      "index": 21,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.2727272727272727
+    },
+    {
+      "index": 22,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.4473684210526315
+    },
+    {
+      "index": 22,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.31999999999999995
+    },
+    {
+      "index": 23,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.34782608695652173
+    },
+    {
+      "index": 23,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.23529411764705888
+    },
+    {
+      "index": 24,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.33333333333333337
+    },
+    {
+      "index": 24,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.375
+    },
+    {
+      "index": 25,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.375
+    },
+    {
+      "index": 25,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.5
+    },
+    {
+      "index": 26,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.34615384615384615
+    },
+    {
+      "index": 26,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.375
+    },
+    {
+      "index": 27,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.28125
+    },
+    {
+      "index": 27,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.5625
+    },
+    {
+      "index": 28,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.3913043478260869
+    },
+    {
+      "index": 28,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.2727272727272727
+    },
+    {
+      "index": 29,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.375
+    },
+    {
+      "index": 29,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.33333333333333337
+    },
+    {
+      "index": 30,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.33333333333333337
+    },
+    {
+      "index": 30,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.33333333333333337
+    },
+    {
+      "index": 31,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.33333333333333337
+    },
+    {
+      "index": 31,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.5714285714285714
+    },
+    {
+      "index": 32,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.2647058823529411
+    },
+    {
+      "index": 32,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.4736842105263158
+    },
+    {
+      "index": 33,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.3648648648648649
+    },
+    {
+      "index": 33,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.375
+    },
+    {
+      "index": 34,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.25
+    },
+    {
+      "index": 34,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.47058823529411764
+    },
+    {
+      "index": 35,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.40909090909090906
+    },
+    {
+      "index": 35,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.36170212765957444
+    },
+    {
+      "index": 36,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.23529411764705888
+    },
+    {
+      "index": 36,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.6428571428571428
+    },
+    {
+      "index": 37,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.34615384615384615
+    },
+    {
+      "index": 37,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.28125
+    },
+    {
+      "index": 38,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.5333333333333333
+    },
+    {
+      "index": 38,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.21212121212121215
+    },
+    {
+      "index": 39,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.6153846153846154
+    },
+    {
+      "index": 39,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.368421052631579
+    },
+    {
+      "index": 40,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.17500000000000004
+    },
+    {
+      "index": 40,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.33333333333333337
+    },
+    {
+      "index": 41,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.5714285714285714
+    },
+    {
+      "index": 41,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.23529411764705888
+    },
+    {
+      "index": 42,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.5384615384615384
+    },
+    {
+      "index": 42,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.3157894736842105
+    },
+    {
+      "index": 43,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.3571428571428571
+    },
+    {
+      "index": 43,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.19444444444444442
+    },
+    {
+      "index": 44,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.4666666666666667
+    },
+    {
+      "index": 44,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.23529411764705888
+    },
+    {
+      "index": 45,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.5
+    },
+    {
+      "index": 45,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.28
+    },
+    {
+      "index": 46,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.16666666666666663
+    },
+    {
+      "index": 46,
+      "binary": "C3",
+      "exit": 3221225725,
+      "overflow": true,
+      "cpu_busy": 0.3560606060606061
+    },
+    {
+      "index": 47,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.375
+    },
+    {
+      "index": 47,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.4054054054054054
+    },
+    {
+      "index": 48,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.29166666666666663
+    },
+    {
+      "index": 48,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.2592592592592593
+    },
+    {
+      "index": 49,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.30434782608695654
+    },
+    {
+      "index": 49,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.21212121212121215
+    },
+    {
+      "index": 50,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.5
+    },
+    {
+      "index": 50,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.3076923076923077
+    },
+    {
+      "index": 51,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.34782608695652173
+    },
+    {
+      "index": 51,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.36
+    },
+    {
+      "index": 52,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.28125
+    },
+    {
+      "index": 52,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.5333333333333333
+    },
+    {
+      "index": 53,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.4130434782608695
+    },
+    {
+      "index": 53,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.33333333333333337
+    },
+    {
+      "index": 54,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.20588235294117652
+    },
+    {
+      "index": 54,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.5384615384615384
+    },
+    {
+      "index": 55,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.28
+    },
+    {
+      "index": 55,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.29166666666666663
+    },
+    {
+      "index": 56,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.323943661971831
+    },
+    {
+      "index": 56,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.4375
+    },
+    {
+      "index": 57,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.18604651162790697
+    },
+    {
+      "index": 57,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.29166666666666663
+    },
+    {
+      "index": 58,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.29166666666666663
+    },
+    {
+      "index": 58,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.33333333333333337
+    },
+    {
+      "index": 59,
+      "binary": "C3",
+      "exit": 3221225725,
+      "overflow": true,
+      "cpu_busy": 0.34806629834254144
+    },
+    {
+      "index": 59,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.6
+    },
+    {
+      "index": 60,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.31034482758620685
+    },
+    {
+      "index": 60,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.3913043478260869
+    },
+    {
+      "index": 61,
+      "binary": "C3",
+      "exit": 3221225725,
+      "overflow": true,
+      "cpu_busy": 0.35115864527629237
+    },
+    {
+      "index": 61,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.33333333333333337
+    },
+    {
+      "index": 62,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.41666666666666663
+    },
+    {
+      "index": 62,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.5862068965517242
+    },
+    {
+      "index": 63,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.18604651162790697
+    },
+    {
+      "index": 63,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.375
+    },
+    {
+      "index": 64,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.33333333333333337
+    },
+    {
+      "index": 64,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.33333333333333337
+    },
+    {
+      "index": 65,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.33333333333333337
+    },
+    {
+      "index": 65,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.45945945945945943
+    },
+    {
+      "index": 66,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.22857142857142854
+    },
+    {
+      "index": 66,
+      "binary": "C3",
+      "exit": 3221225725,
+      "overflow": true,
+      "cpu_busy": 0.34523809523809523
+    },
+    {
+      "index": 67,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.4473684210526315
+    },
+    {
+      "index": 67,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.23529411764705888
+    },
+    {
+      "index": 68,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.41025641025641024
+    },
+    {
+      "index": 68,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.5
+    },
+    {
+      "index": 69,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.33333333333333337
+    },
+    {
+      "index": 69,
+      "binary": "R1",
+      "exit": 3221225725,
+      "overflow": true,
+      "cpu_busy": 0.34944237918215615
+    },
+    {
+      "index": 70,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.33333333333333337
+    },
+    {
+      "index": 70,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.33333333333333337
+    },
+    {
+      "index": 71,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.33333333333333337
+    },
+    {
+      "index": 71,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.3055555555555556
+    },
+    {
+      "index": 72,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.29166666666666663
+    },
+    {
+      "index": 72,
+      "binary": "C3",
+      "exit": 3221225725,
+      "overflow": true,
+      "cpu_busy": 0.33514492753623193
+    },
+    {
+      "index": 73,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.5
+    },
+    {
+      "index": 73,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.34782608695652173
+    },
+    {
+      "index": 74,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.2807017543859649
+    },
+    {
+      "index": 74,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.42105263157894735
+    },
+    {
+      "index": 75,
+      "binary": "C3",
+      "exit": 3221225725,
+      "overflow": true,
+      "cpu_busy": 0.362453531598513
+    },
+    {
+      "index": 75,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.35416666666666663
+    },
+    {
+      "index": 76,
+      "binary": "R1",
+      "exit": 3221225725,
+      "overflow": true,
+      "cpu_busy": 0.3617424242424242
+    },
+    {
+      "index": 76,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.33333333333333337
+    },
+    {
+      "index": 77,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.5333333333333333
+    },
+    {
+      "index": 77,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.42105263157894735
+    },
+    {
+      "index": 78,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.22857142857142854
+    },
+    {
+      "index": 78,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.34782608695652173
+    },
+    {
+      "index": 79,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.24242424242424243
+    },
+    {
+      "index": 79,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.42105263157894735
+    },
+    {
+      "index": 80,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.31999999999999995
+    },
+    {
+      "index": 80,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.24242424242424243
+    },
+    {
+      "index": 81,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.33333333333333337
+    },
+    {
+      "index": 81,
+      "binary": "R1",
+      "exit": 3221225725,
+      "overflow": true,
+      "cpu_busy": 0.3533333333333334
+    },
+    {
+      "index": 82,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.375
+    },
+    {
+      "index": 82,
+      "binary": "C3",
+      "exit": 3221225725,
+      "overflow": true,
+      "cpu_busy": 0.3522727272727273
+    },
+    {
+      "index": 83,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.33333333333333337
+    },
+    {
+      "index": 83,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.33333333333333337
+    },
+    {
+      "index": 84,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.33333333333333337
+    },
+    {
+      "index": 84,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.33333333333333337
+    },
+    {
+      "index": 85,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.33333333333333337
+    },
+    {
+      "index": 85,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.3902439024390244
+    },
+    {
+      "index": 86,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.38095238095238093
+    },
+    {
+      "index": 86,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.31999999999999995
+    },
+    {
+      "index": 87,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.24242424242424243
+    },
+    {
+      "index": 87,
+      "binary": "R1",
+      "exit": 3221225725,
+      "overflow": true,
+      "cpu_busy": 0.34090909090909094
+    },
+    {
+      "index": 88,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.33333333333333337
+    },
+    {
+      "index": 88,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.5625
+    },
+    {
+      "index": 89,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.28125
+    },
+    {
+      "index": 89,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.375
+    },
+    {
+      "index": 90,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.41666666666666663
+    },
+    {
+      "index": 90,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.375
+    },
+    {
+      "index": 91,
+      "binary": "C3",
+      "exit": 3221225725,
+      "overflow": true,
+      "cpu_busy": 0.3685897435897436
+    },
+    {
+      "index": 91,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.5625
+    },
+    {
+      "index": 92,
+      "binary": "R1",
+      "exit": 3221225725,
+      "overflow": true,
+      "cpu_busy": 0.33876811594202894
+    },
+    {
+      "index": 92,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.4
+    },
+    {
+      "index": 93,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.22857142857142854
+    },
+    {
+      "index": 93,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.3902439024390244
+    },
+    {
+      "index": 94,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.25806451612903225
+    },
+    {
+      "index": 94,
+      "binary": "C3",
+      "exit": 3221225725,
+      "overflow": true,
+      "cpu_busy": 0.3617424242424242
+    },
+    {
+      "index": 95,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.5333333333333333
+    },
+    {
+      "index": 95,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.2727272727272727
+    },
+    {
+      "index": 96,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.33333333333333337
+    },
+    {
+      "index": 96,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.375
+    },
+    {
+      "index": 97,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.375
+    },
+    {
+      "index": 97,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.4473684210526315
+    },
+    {
+      "index": 98,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.23529411764705888
+    },
+    {
+      "index": 98,
+      "binary": "C3",
+      "exit": 3221225725,
+      "overflow": true,
+      "cpu_busy": 0.3442028985507246
+    },
+    {
+      "index": 99,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.33333333333333337
+    },
+    {
+      "index": 99,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.33333333333333337
+    },
+    {
+      "index": 100,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.33333333333333337
+    },
+    {
+      "index": 100,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.42105263157894735
+    },
+    {
+      "index": 101,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.6153846153846154
+    },
+    {
+      "index": 101,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.2222222222222222
+    },
+    {
+      "index": 102,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.33333333333333337
+    },
+    {
+      "index": 102,
+      "binary": "C3",
+      "exit": 3221225725,
+      "overflow": true,
+      "cpu_busy": 0.3581081081081081
+    },
+    {
+      "index": 103,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.28125
+    },
+    {
+      "index": 103,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.375
+    },
+    {
+      "index": 104,
+      "binary": "R1",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.375
+    },
+    {
+      "index": 104,
+      "binary": "C3",
+      "exit": 0,
+      "overflow": false,
+      "cpu_busy": 0.4358974358974359
+    }
+  ]
+}
