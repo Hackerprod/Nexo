@@ -1,0 +1,166 @@
+diff --git a/src/check/types.rs b/src/check/types.rs
+index 697b8ea..d0ec5d7 100644
+--- a/src/check/types.rs
++++ b/src/check/types.rs
+@@ -2514,6 +2514,7 @@ struct IfJoinRecord {
+     reference: Option<(Type, Span)>,
+     witness: Option<IfWitness>,
+     compatible_equalities: Vec<EqualityId>,
++    continuations: Vec<IfContinuation>,
+     diagnostic_reservation: IfDiagnosticReservation,
+     anchor_pending_cause: Option<u64>,
+     deferred_anchor_error: Option<(u64, Box<Diagnostic>)>,
+@@ -2522,6 +2523,14 @@ struct IfJoinRecord {
+     legacy: IfLegacy,
+ }
+ 
++#[derive(Clone)]
++struct IfContinuation {
++    occurrence: OccurrenceId,
++    span: Span,
++    ty: Type,
++    valid: bool,
++}
++
+ #[derive(Clone)]
+ enum IfDiagnosticReservation {
+     Unreserved,
+@@ -2588,6 +2597,7 @@ impl IfJoinRecord {
+             reference: None,
+             witness: None,
+             compatible_equalities: Vec::new(),
++            continuations: Vec::new(),
+             diagnostic_reservation: IfDiagnosticReservation::Unreserved,
+             anchor_pending_cause: None,
+             deferred_anchor_error: None,
+@@ -8872,6 +8882,7 @@ impl Checker<'_> {
+         if self.analysis_exhausted {
+             return Ok(());
+         }
++        self.replay_if_join_continuations()?;
+         self.resolve_pending_projections(true)?;
+         self.check_inferred_depth()?;
+         let pending_constructors = self.pending_constructors();
+@@ -15087,6 +15098,13 @@ impl Checker<'_> {
+         let condition = progress.condition;
+         let then_block = progress.then_block;
+         let otherwise = progress.otherwise;
++        if let Some(expr) = match otherwise {
++            Some(Else::Block(block)) => branch_value_expr(block),
++            Some(Else::If(expr)) => Some(expr.as_ref()),
++            None => None,
++        } {
++            self.note_if_continuation(&mut progress.join_record, expr);
++        }
+         let expected = progress.branch_context.expected.as_ref();
+         let first = progress.first.clone();
+         let first_failed = progress.first_failed;
+@@ -15521,6 +15539,9 @@ impl Checker<'_> {
+ 
+     fn if_after_first(&mut self, progress: &mut IfProgress<'_>) -> Result<(), Box<Diagnostic>> {
+         let then_block = progress.then_block;
++        if let Some(expr) = branch_value_expr(then_block) {
++            self.note_if_continuation(&mut progress.join_record, expr);
++        }
+         progress.first_anchored |= branch_value_expr(then_block).is_some_and(|expr| {
+             self.graph
+                 .has(&span_key(expr.span()), OccurrenceFlag::FailedJoin)
+@@ -15619,6 +15640,98 @@ impl Checker<'_> {
+         Ok(())
+     }
+ 
++    #[inline(never)]
++    fn note_if_continuation(&mut self, record: &mut IfJoinRecord, expr: &Expr) {
++        let expr = match expr {
++            Expr::Group(inner, _) => inner.as_ref(),
++            other => other,
++        };
++        if matches!(expr, Expr::If { .. }) {
++            let owner = self.frame_occurrence_id(expr);
++            let consumer = ConsumerId::new(owner, ConsumerClass::IfContinuation, 0);
++            if let Some(child) = self.graph.if_join_records.get(&(consumer, owner)) {
++                record
++                    .continuations
++                    .extend(child.continuations.iter().cloned());
++            }
++            return;
++        }
++        let ty = self
++            .expression_variable(expr)
++            .map(Type::Deferred)
++            .or_else(|| {
++                self.graph
++                    .expression_types
++                    .get(&span_key(expr.span()))
++                    .cloned()
++            });
++        if let Some(ty) = ty {
++            let valid = !matches!(internal_state(&ty), Some(Type::Tainted | Type::Never));
++            record.continuations.push(IfContinuation {
++                occurrence: self.frame_occurrence_id(expr),
++                span: Self::primary_span(expr),
++                ty,
++                valid,
++            });
++        }
++    }
++
++    #[inline(never)]
++    fn replay_if_join_continuations(&mut self) -> Result<(), Box<Diagnostic>> {
++        let mut books: Vec<_> = self
++            .graph
++            .if_join_records
++            .values()
++            .map(|record| (record.expression_span.start, record.continuations.clone()))
++            .collect();
++        books.sort_by_key(|(start, _)| *start);
++        let mut replayed = HashSet::new();
++        for (_, mut entries) in books {
++            entries.sort_by_key(|entry| entry.occurrence.preorder);
++            if std::env::var_os("NEXO_TRACE_BOOK").is_some() {
++                eprintln!(
++                    "BOOK {:?}",
++                    entries
++                        .iter()
++                        .map(|entry| (entry.occurrence.preorder, entry.span.start, entry.span.end, format!("{:?}", entry.ty), entry.valid))
++                        .collect::<Vec<_>>()
++                );
++            }
++            let mut first: Option<IfContinuation> = None;
++            for entry in entries.into_iter().filter(|entry| entry.valid) {
++                if let Some(reference) = &first {
++                    if !replayed.insert((reference.occurrence, entry.occurrence)) {
++                        continue;
++                    }
++                    let already_attempted = self.graph.equality_records.iter().any(|record| {
++                        record.found == entry.span
++                            && record.operands.0 == reference.ty
++                            && record.operands.1 == entry.ty
++                    });
++                    if already_attempted {
++                        continue;
++                    }
++                    let result = self.unify_independent(
++                        reference.ty.clone(),
++                        entry.ty,
++                        reference.span.clone(),
++                        entry.span.clone(),
++                        entry.span,
++                        true,
++                    );
++                    if let Err(error) = result {
++                        if error.operation == Operation::AnalysisLimit {
++                            return Err(error);
++                        }
++                    }
++                } else {
++                    first = Some(entry);
++                }
++            }
++        }
++        Ok(())
++    }
++
+     fn finish_if_join_record(
+         &mut self,
+         progress: &mut IfProgress<'_>,

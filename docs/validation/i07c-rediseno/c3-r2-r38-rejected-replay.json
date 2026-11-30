@@ -1,0 +1,237 @@
+{
+  "schema": "i07c-g1-r38-rejected-replay-v1",
+  "candidate_commit": "e09905ef505795064d59c370e6abc8f24c41e85d",
+  "trial_binary_sha256": "f3ae08e89a9d937c94261f835b8a11585d2067ef66d5036eadd0e7545afb666d",
+  "rows": [
+    {
+      "id": "D1",
+      "source_sha256": "7f2ccfa689c257925bfb101be04a1fa83a12ad09a5a43e808467442437cd1fa8",
+      "oracle_sites": [
+        [
+          "NX-E0102",
+          38,
+          39
+        ],
+        [
+          "NX-E0102",
+          92,
+          93
+        ],
+        [
+          "NX-E1303",
+          106,
+          111
+        ]
+      ],
+      "trial_sites": [
+        [
+          "NX-E0102",
+          38,
+          39
+        ],
+        [
+          "NX-E0102",
+          92,
+          93
+        ],
+        [
+          "NX-E1303",
+          99,
+          100
+        ],
+        [
+          "NX-E1303",
+          106,
+          111
+        ],
+        [
+          "NX-E1303",
+          118,
+          121
+        ],
+        [
+          "NX-E1303",
+          128,
+          129
+        ]
+      ],
+      "extra_sites": [
+        [
+          "NX-E1303",
+          99,
+          100
+        ],
+        [
+          "NX-E1303",
+          118,
+          121
+        ],
+        [
+          "NX-E1303",
+          128,
+          129
+        ]
+      ],
+      "missing_sites": [],
+      "exit": 1,
+      "stderr": ""
+    },
+    {
+      "id": "D2",
+      "source_sha256": "c33333729c5941b3d3e78613ba8ef455a56707f573424408bc1260bcef8b6797",
+      "oracle_sites": [
+        [
+          "NX-E0102",
+          55,
+          56
+        ],
+        [
+          "NX-E1303",
+          69,
+          70
+        ],
+        [
+          "NX-E0102",
+          84,
+          85
+        ],
+        [
+          "NX-E1303",
+          112,
+          113
+        ]
+      ],
+      "trial_sites": [
+        [
+          "NX-E0102",
+          55,
+          56
+        ],
+        [
+          "NX-E1303",
+          62,
+          63
+        ],
+        [
+          "NX-E1303",
+          69,
+          70
+        ],
+        [
+          "NX-E0102",
+          84,
+          85
+        ],
+        [
+          "NX-E1303",
+          112,
+          113
+        ],
+        [
+          "NX-E1303",
+          119,
+          122
+        ]
+      ],
+      "extra_sites": [
+        [
+          "NX-E1303",
+          62,
+          63
+        ],
+        [
+          "NX-E1303",
+          119,
+          122
+        ]
+      ],
+      "missing_sites": [],
+      "exit": 1,
+      "stderr": ""
+    },
+    {
+      "id": "D3",
+      "source_sha256": "1ae29eb115fff3b595ea3c163d96b1d30f078110b7e0f499c8fc7681f08a703e",
+      "oracle_sites": [
+        [
+          "NX-E0102",
+          40,
+          41
+        ],
+        [
+          "NX-E0102",
+          58,
+          59
+        ],
+        [
+          "NX-E0102",
+          101,
+          102
+        ],
+        [
+          "NX-E1303",
+          143,
+          148
+        ]
+      ],
+      "trial_sites": [
+        [
+          "NX-E0102",
+          40,
+          41
+        ],
+        [
+          "NX-E0102",
+          58,
+          59
+        ],
+        [
+          "NX-E1303",
+          65,
+          66
+        ],
+        [
+          "NX-E1303",
+          72,
+          73
+        ],
+        [
+          "NX-E0102",
+          101,
+          102
+        ],
+        [
+          "NX-E1303",
+          136,
+          137
+        ],
+        [
+          "NX-E1303",
+          143,
+          148
+        ]
+      ],
+      "extra_sites": [
+        [
+          "NX-E1303",
+          65,
+          66
+        ],
+        [
+          "NX-E1303",
+          72,
+          73
+        ],
+        [
+          "NX-E1303",
+          136,
+          137
+        ]
+      ],
+      "missing_sites": [],
+      "exit": 1,
+      "stderr": ""
+    }
+  ],
+  "interpretation": "Prototype replays all recorded continuations before pending-join drain; it is rejected and is not a PASS."
+}
