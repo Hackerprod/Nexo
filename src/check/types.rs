@@ -15629,20 +15629,7 @@ impl Checker<'_> {
             })
             .collect();
         for (cause, error) in deferred {
-            let constructor_owns_site =
-                self.pending_constructors()
-                    .into_iter()
-                    .any(|(child, array, span)| {
-                        self.root(array) == self.root(cause)
-                            && self.concrete(child).is_none()
-                            && self.errors.iter().any(|existing| {
-                                existing.code == "NX-E0103"
-                                    && existing
-                                        .primary_span
-                                        .as_ref()
-                                        .is_some_and(|site| span_key(site) == span_key(&span))
-                            })
-                    });
+            let constructor_owns_site = self.own_e0103_consumes_it(cause);
             if !constructor_owns_site {
                 if let Some(site) = error.primary_span.as_ref() {
                     self.graph.emitted_sites.remove(&span_key(site));
@@ -15650,6 +15637,49 @@ impl Checker<'_> {
                 self.record_error(error);
             }
         }
+    }
+
+    #[inline(never)]
+    fn own_e0103_consumes_it(&mut self, cause: u64) -> bool {
+        // A prior NX-E0103 is not proof that its constructor remains pending:
+        // a compatible equality may complete its component after the
+        // diagnostic was recorded. The final read plan carries the completed
+        // type for earlier reads of an assigned local at this very root.
+        // It is built from the whole function, including later equalities.
+        let constructors = self.pending_constructors();
+        for (child, array, span) in constructors {
+            let array_root = self.root(array);
+            if array_root != self.root(cause) || self.concrete(child).is_some() {
+                continue;
+            }
+            let has_own_error = self.errors.iter().any(|existing| {
+                existing.code == "NX-E0103"
+                    && existing
+                        .primary_span
+                        .as_ref()
+                        .is_some_and(|site| span_key(site) == span_key(&span))
+            });
+            if !has_own_error {
+                continue;
+            }
+            let local_reads: Vec<_> = self
+                .graph
+                .locals
+                .iter()
+                .filter_map(|(site, known)| {
+                    known.variable.and_then(|id| {
+                        self.graph.read_plan.get(site).map(|plan| (id, plan.ty.clone()))
+                    })
+                })
+                .collect();
+            let completed_by_equality = local_reads.into_iter().any(|(id, ty)| {
+                self.root(id) == array_root && self.resolved_join_side(ty).is_some()
+            });
+            if !completed_by_equality {
+                return true;
+            }
+        }
+        false
     }
 
     fn if_else_context(&mut self, progress: &IfProgress<'_>, other: &Expr) -> OwnedCheckContext {
