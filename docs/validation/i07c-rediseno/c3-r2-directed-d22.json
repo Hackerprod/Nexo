@@ -1,0 +1,14 @@
+{
+  "schema": "i07c-ifjoinrecord-commit-gate-v1",
+  "stage": "R2",
+  "baseline_sha256": "b4d85c9b291cd010617de45bc5c5ab9d58ca62a4ab7b4ca292726702b81b0075",
+  "candidate_sha256": "382ac1ba5db297d5d17d2d544ff788f2693f8fa266fc5fccd2f31cd864de9fac",
+  "rows": 103,
+  "counterexamples": 2,
+  "named_controls": 14,
+  "changed": [
+    "match:5",
+    "match:37"
+  ],
+  "failures": []
+}
