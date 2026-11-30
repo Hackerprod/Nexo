@@ -2856,6 +2856,7 @@ struct InferenceGraph {
     // First planning visit owns the immutable prefix read by this occurrence.
     read_contexts: HashMap<OccurrenceId, std::sync::Arc<ReadContext>>,
     if_join_records: HashMap<(ConsumerId, OccurrenceId), IfJoinRecord>,
+    if_join_owner_by_occurrence: HashMap<OccurrenceId, ConsumerId>,
     active_equality: Option<EqualityId>,
     node_journals: Vec<NodeJournal>,
     active_facts: HashMap<FactId, VisitFact>,
@@ -8788,6 +8789,7 @@ impl Checker<'_> {
         // of retaining their sum until the compilation ends.
         self.graph.array_unify_cache.clear();
         self.graph.if_join_records.clear();
+        self.graph.if_join_owner_by_occurrence.clear();
         self.graph.expr_vars.clear();
         self.graph.expression_types.clear();
         self.closures.clear();
@@ -15580,9 +15582,28 @@ impl Checker<'_> {
         progress.join_record.check_invariants();
         if !self.planning {
             self.graph
+                .if_join_owner_by_occurrence
+                .insert(progress.join_record.owner.1, progress.join_record.owner.0);
+            self.graph
                 .if_join_records
                 .insert(progress.join_record.owner, progress.join_record.clone());
         }
+    }
+
+    fn if_match_legacy_view(&self, expr: &Expr) -> Option<&IfLegacy> {
+        let mut value = expr;
+        while let Expr::Group(inner, _) = value {
+            value = inner;
+        }
+        if !matches!(value, Expr::If { .. }) || self.planning {
+            return None;
+        }
+        let occurrence = self.frame_occurrence_id(value);
+        let consumer = self.graph.if_join_owner_by_occurrence.get(&occurrence)?;
+        self.graph
+            .if_join_records
+            .get(&(*consumer, occurrence))
+            .map(|record| &record.legacy)
     }
 
     fn if_else_context(&mut self, progress: &IfProgress<'_>, other: &Expr) -> OwnedCheckContext {
@@ -15747,38 +15768,40 @@ impl Checker<'_> {
         progress.anchor_consumed = nested_anchor;
         match outcome {
             Ok(ty) => {
-                let deferred = self
-                    .graph
-                    .has(&span_key(expr.span()), OccurrenceFlag::Deferred);
-                let divergent = self
-                    .graph
-                    .has(&span_key(expr.span()), OccurrenceFlag::Divergent);
-                let pending_context_conflict = self
-                    .graph
-                    .has(&span_key(expr.span()), OccurrenceFlag::PendingDomain)
+                let view = self.if_match_legacy_view(expr);
+                let deferred = view.map(|v| v.deferred).unwrap_or_else(|| {
+                    self.graph
+                        .has(&span_key(expr.span()), OccurrenceFlag::Deferred)
+                });
+                let divergent = view.map(|v| v.divergent).unwrap_or_else(|| {
+                    self.graph
+                        .has(&span_key(expr.span()), OccurrenceFlag::Divergent)
+                });
+                let pending_domain = view.map(|v| v.pending_domain).unwrap_or_else(|| {
+                    self.graph
+                        .has(&span_key(expr.span()), OccurrenceFlag::PendingDomain)
+                });
+                let partial = view.map(|v| v.partial_normal).unwrap_or_else(|| {
+                    self.graph
+                        .has(&span_key(expr.span()), OccurrenceFlag::PartialNormal)
+                });
+                let failed_join = view.map(|v| v.failed_join).unwrap_or_else(|| {
+                    self.graph
+                        .has(&span_key(expr.span()), OccurrenceFlag::FailedJoin)
+                });
+                let pending_context_conflict = pending_domain
                     && progress.context.expected.as_ref().is_some_and(|wanted| {
                         internal_state(wanted).is_none()
                             && internal_state(&ty).is_none()
                             && *wanted != ty
                     });
-                let usable = (!tainted
-                    && !pending_context_conflict
-                    && !(self.planning
-                        && self
-                            .graph
-                            .has(&span_key(expr.span()), OccurrenceFlag::PendingDomain)))
-                    || self
-                        .graph
-                        .has(&span_key(expr.span()), OccurrenceFlag::PartialNormal);
-                let partial = self
-                    .graph
-                    .has(&span_key(expr.span()), OccurrenceFlag::PartialNormal);
+                let usable =
+                    (!tainted && !pending_context_conflict && !(self.planning && pending_domain))
+                        || partial;
                 progress.result = (usable
                     && (!deferred || progress.context.expected.is_some() && !divergent || partial))
                     .then_some(ty);
-                progress.value_failed |= self
-                    .graph
-                    .has(&span_key(expr.span()), OccurrenceFlag::FailedJoin);
+                progress.value_failed |= failed_join;
                 progress.value_failed |= pending_context_conflict;
                 self.graph.fact_mut(*visit).tainted |= pending_context_conflict;
             }
@@ -16849,6 +16872,7 @@ pub(crate) fn check_with_partial_limit(
             published_concrete_roots: HashSet::new(),
             read_contexts: HashMap::new(),
             if_join_records: HashMap::new(),
+            if_join_owner_by_occurrence: HashMap::new(),
             active_equality: None,
             node_journals: Vec::new(),
             active_facts: HashMap::new(),
@@ -18463,6 +18487,7 @@ mod quota_tests {
                 published_concrete_roots: HashSet::new(),
                 read_contexts: HashMap::new(),
                 if_join_records: HashMap::new(),
+                if_join_owner_by_occurrence: HashMap::new(),
                 active_equality: None,
                 node_journals: Vec::new(),
                 active_facts: HashMap::new(),
