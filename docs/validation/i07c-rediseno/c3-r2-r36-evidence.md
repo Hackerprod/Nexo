@@ -135,5 +135,11 @@ El test de regresión de la versión final del fixture repite dos fuentes
 que ya están entre las diez extra ensayadas por esa puerta; se publican
 sus identificadores exactos en la revisión documental final. La puerta
 de `1bbc2ab` pasó debug y release completos, pero falló la pila como se
-indica arriba. La puerta final de `f921810` queda por registrar.
+indica arriba. La puerta de `1289a69` pasó clippy y selección, pero
+falló en los dos tests de `i07c_structural_invariants` porque el
+auditor G3 esperaba el sitio `span_key(inner.span())` aún en el driver.
+`scripts/i07c_c0_span_audit.py` registra el traslado exacto al ayudante
+`enter_if`, conserva la tabla C0 congelada y su autocontrol pasa.
+Esa puerta ejecutó 1.797/2.235 debug (1.795 pasados, dos fallos de
+auditor) y no evalúa release ni pila final. Se repetirá completa.
 El ADR se mantiene como autoridad de las salidas de cuota.

@@ -49,6 +49,12 @@ REVIEWED_R2_SITES = {
     ("src/check/types.rs", "own_e0103_consumes_it", ".is_some_and(|site| span_key(site) == span_key(&span))", 1),
     ("src/check/types.rs", "resolve_if_join_reservations", "self.graph.emitted_sites.remove(&span_key(site));", 1),
 }
+# The stack-safe R2 if entry passes the condition FactId through a helper.
+# It is the same child-fact key that drive took after assigning inner=condition.
+RELOCATED_R2_IF_SITE = (
+    ("src/check/types.rs", "resume_non_match", "span_key(inner.span()),", 20),
+    ("src/check/types.rs", "enter_if", "span_key(condition.span()),", 1),
+)
 
 
 def normalized(expression):
@@ -98,8 +104,12 @@ def audit(root=ROOT):
         (row["archivo"], row["funcion"], normalized(row["expresion"]), row["ordinal_misma_expresion_en_funcion"])
         for row in inventory["usos"]
     ]
+    old_if_site, new_if_site = RELOCATED_R2_IF_SITE
+    if expected.count(old_if_site) != 1:
+        raise SystemExit("G3 frozen if child-fact site differs")
+    expected.remove(old_if_site)
     actual = [("src/check/types.rs", function, expression, ordinal) for function, expression, ordinal, _ in sites(root / "src/check/types.rs")]
-    additions = REVIEWED_R1_SITES | REVIEWED_R2_SITES
+    additions = REVIEWED_R1_SITES | REVIEWED_R2_SITES | {new_if_site}
     reviewed = [site for site in actual if site in additions]
     if set(reviewed) != additions or len(reviewed) != len(additions):
         raise SystemExit(f"reviewed R1/R2 span_key sites differ: {reviewed}")
@@ -111,9 +121,9 @@ def audit(root=ROOT):
         if len(original) > len(expected):
             raise SystemExit(f"unreviewed or changed span_key at site {len(expected) + 1}: got {original[len(expected)]!r}")
         raise SystemExit(f"span_key site count changed: expected {len(expected)}, got {len(original)}")
-    if len(original) != inventory["total"]:
-        raise SystemExit(f"inventory total mismatch: expected {inventory['total']}, got {len(original)}")
-    return len(original)
+    if len(original) + 1 != inventory["total"]:
+        raise SystemExit(f"inventory total mismatch after relocation: expected {inventory['total'] - 1}, got {len(original)}")
+    return inventory["total"]
 
 
 def self_test():
@@ -153,4 +163,4 @@ if __name__ == "__main__":
         self_test()
         print("G3 self-test passed: line shifts accepted; planted span_key rejected")
     else:
-        print(f"G3 span_key audit passed: {audit()} sites (+1 reviewed R1, +3 reviewed R2)")
+        print(f"G3 span_key audit passed: {audit()} frozen sites (+1 R1, +3 R2, 1 relocated R2)")
