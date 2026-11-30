@@ -94,6 +94,7 @@ def main():
     parser.add_argument("--adjudication", type=Path, required=True)
     parser.add_argument("--diff", type=Path, required=True)
     parser.add_argument("--baseline-exe", type=Path, required=True)
+    parser.add_argument("--main-exe", type=Path, required=True)
     parser.add_argument("--candidate-exe", type=Path, required=True)
     parser.add_argument("--trace-exe", type=Path, required=True)
     parser.add_argument("--case", type=Path, required=True)
@@ -112,17 +113,26 @@ def main():
         _, observed, stderr = run(args.trace_exe, row["profile"], row["source"], args.case)
         if main_signature(observed) != row["after"]:
             raise AssertionError(f"traced candidate output differs: {row['rows']}")
+        _, main_output, main_stderr = run(args.main_exe, row["profile"], row["source"], args.case)
+        if main_stderr:
+            raise AssertionError(f"main stderr differs: {row['rows']}")
+        main_result = main_signature(main_output)
         events = trace_events(stderr)
         mechanism, issue = classify(row, events)
         relation = oracle_relation(row)
         if not oracle_conforming(row):
             issue = "candidate does not strictly approach oracle without new false positives"
             mechanism = "DEFECT_ORACLE"
+        a_case = relation in ("exact", "partial") and main_result == row["oracle"] and row["after"] != row["oracle"]
+        if a_case:
+            issue = "A: main equals complete ADR oracle but R2 differs"
+            mechanism = "DEFECT_A"
         member = {"rows": row["rows"], "source_sha256": row["source_sha256"],
                   "source_bytes": len(row["source"].encode("utf-8")),
                   "profile": row["profile"], "class": mechanism,
                   "oracle_relation": relation, "trace": events,
-                  "before": row["before"], "after": row["after"]}
+                  "main": main_result, "before": row["before"], "after": row["after"],
+                  "A": a_case}
         members.append(member)
         if issue or relation == "defect":
             failures.append({"rows": row["rows"], "reason": issue or relation,
@@ -138,12 +148,14 @@ def main():
                           "exact": sum(m["oracle_relation"] == "exact" for m in group),
                           "partial": sum(m["oracle_relation"] == "partial" for m in group),
                           "unmodeled": sum(m["oracle_relation"] == "unmodeled" for m in group),
+                          "A": sum(m["A"] for m in group),
                           "conforming": len(backed) > 0 and not any(m["class"].startswith("DEFECT") for m in group),
                           "smallest_source_bytes": smallest["source_bytes"],
                           "smallest_rows": smallest["rows"]}
     assert sum(c["unmodeled"] for c in by_class.values()) == 341
     assert sum(c["backed"] for c in by_class.values()) == 681
     unmodeled = [m for m in members if m["oracle_relation"] == "unmodeled"]
+    by_id = {tuple(row["rows"]): row for row in rows}
     # All multiply suppressed sites are rare. Also cover both profiles and
     # both oracle blind spots before seeded sampling fills each class to >=40.
     rare = {tuple(m["rows"]) for m in unmodeled if sum(e["suppressed"] for e in m["trace"]) > 1}
@@ -163,7 +175,9 @@ def main():
             rare.add(tuple(min((m for m in group if m["profile"] == profile),
                                key=lambda m: (m["source_bytes"], m["source_sha256"]))["rows"]))
         for kind in ("parser", "helper"):
-            relevant = [m for m in group if ("c2:" in m["rows"][0]) == (kind == "helper")]
+            gap_name = {"parser": "parser", "helper": "llamada Helper"}[kind]
+            relevant = [m for m in group
+                        if gap_name in by_id[tuple(m["rows"])]["oracle"].get("unmodeled", [])]
             if relevant:
                 rare.add(tuple(min(relevant, key=lambda m: (m["source_bytes"], m["source_sha256"]))["rows"]))
     selected = [m for m in unmodeled if tuple(m["rows"]) in rare]
@@ -174,17 +188,19 @@ def main():
                            key=lambda m: (m["source_sha256"], m["profile"]))
         selected.extend(rng.sample(available, min(len(available), max(5, 40 - len(current)))))
     sample = []
-    by_id = {tuple(row["rows"]): row for row in rows}
     for member in sorted(selected, key=lambda m: (m["class"], m["source_sha256"])):
         row = by_id[tuple(member["rows"])]
         _, baseline, _ = run(args.baseline_exe, row["profile"], row["source"], args.case)
+        _, main_output, main_stderr = run(args.main_exe, row["profile"], row["source"], args.case)
         _, candidate, stderr = run(args.candidate_exe, row["profile"], row["source"], args.case)
-        assert not stderr and main_signature(baseline) == row["before"]
+        assert not stderr and not main_stderr and main_signature(baseline) == row["before"]
+        assert main_signature(main_output) == member["main"]
         assert main_signature(candidate) == row["after"]
         sample.append({"rows": row["rows"], "class": member["class"],
                        "profile": row["profile"], "source": row["source"],
                        "source_sha256": row["source_sha256"], "source_bytes": member["source_bytes"],
-                       "main_output": baseline, "r2_output": candidate,
+                       "main_output": main_output, "r1_output": baseline,
+                       "r2_output": candidate,
                        "trace": member["trace"], "seed": SEED,
                        "rare": tuple(member["rows"]) in rare})
     member_bytes = (json.dumps(members, ensure_ascii=True, sort_keys=True,
@@ -192,6 +208,7 @@ def main():
     args.members.write_bytes(member_bytes)
     args.sample.write_text(json.dumps({"schema": "i07c-c3-r2-d22-sample-v1",
                                       "seed": SEED, "member_sha256": digest(member_bytes),
+                                      "main_exe_sha256": digest(args.main_exe.read_bytes()),
                                       "classes": by_class, "failures": failures,
                                       "sample_size": len(sample), "rows": sample},
                                      ensure_ascii=True, indent=2) + "\n", encoding="utf-8")

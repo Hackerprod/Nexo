@@ -1,0 +1,11 @@
+{
+  "schema": "i07c-c3-r2-rebuild-members-v1",
+  "frozen_sha256": "d8c29cba61616964ac5b0a8f0723d6d0de50bec58a1e290658f6eabb0c07a504",
+  "rebuilt_sha256": "5117ea0de6403632483ad289718c9fca64608eb4a23f6af12e193ab01f0c13fe",
+  "frozen_binary_sha256": "1070b17203e37d1d6263a3e7de574b725a3956cfbdcb9894f4ba6b1dd2ea36f0",
+  "rebuilt_binary_sha256": "382ac1ba5db297d5d17d2d544ff788f2693f8fa266fc5fccd2f31cd864de9fac",
+  "groups": 1022,
+  "changed_rows": 1025,
+  "missing": [],
+  "extra": []
+}

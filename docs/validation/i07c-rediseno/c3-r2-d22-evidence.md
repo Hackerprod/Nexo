@@ -12,6 +12,12 @@ Binarios release recompilados con `CARGO_TARGET_DIR=D:/nexo-work/target-sol`,
 R2 `382ac1ba5db297d5d17d2d544ff788f2693f8fa266fc5fccd2f31cd864de9fac`,
 R2 con traza de solo lectura
 `edb52c020cebfd877c4a4fb41683f885ef3a5099928cc0a19e2690f4dd716cd7`.
+`origin/main` es `31d91dbebd31c35b3cd09095c2d8e65b96c80548`;
+su release recompilado tiene SHA
+`2baa744852e1081db3a665b3ff2023ca967bf9814bfbc2b08c959d290de3ae96`.
+Se construyó con el mismo `CARGO_TARGET_DIR` y `--target
+x86_64-pc-windows-msvc`, que usa el subdirectorio de ese target y evitó
+reemplazar el `nexo.exe` abierto por otro proceso de la máquina.
 
 ## Clasificación congelada
 
@@ -24,10 +30,20 @@ suprimidos en la traza. Comprueba que no se añada diagnóstico ni cambie el
 outcome. Los grupos con oráculo completo se comparan por multiconjunto de
 diagnósticos y distancia estricta al oráculo, sin retirar ningún diagnóstico
 exigido. El clasificador no usa patrones ni IDs de fuente para asignar clase.
+Un barrido nuevo del binario R2 recompilado en D: (`c3-r2-full-diff-d22.json`)
+recorrió el mismo universo completo y produjo 1.022 grupos/1.025 filas;
+`check_ifjoinrecord_r2_rebuild.py` halló **0 miembros extra y 0 ausentes**
+por ID y SHA de fuente (`c3-r2-rebuild-members.json`). El exit 1 del barrido
+se debe a las diferencias que este proceso adjudica, no a un timeout.
+SHA-256 canónico del informe completo reconstruido:
+`c78b814e2dcc2362e92adef343de68cb763e14dff1aee53a1e9d358c63830e4b`.
 
-| Clase causal | Oráculo completo | Reparación completa | Parcial | Sin oráculo | Conformidad sobre respaldados | Mínimo |
-|---|---:|---:|---:|---:|---|---|
-| `G1_SHARED_CONSTRUCTOR_RESERVATION` | 681 | 540 | 141 | 341 | 681/681, 0 empeoramientos, 0 positivos nuevos | 128 bytes, `c1-nueva2:3711` |
+| Clase causal | Oráculo completo | Reparación completa | Parcial | Sin oráculo | A | Conformidad sobre respaldados | Mínimo |
+|---|---:|---:|---:|---:|---:|---|---|
+| `G1_SHARED_CONSTRUCTOR_RESERVATION` | 681 | 540 | 141 | 341 | 0 | 681/681, 0 empeoramientos, 0 positivos nuevos | 128 bytes, `c1-nueva2:3711` |
+
+Fuente mínima (128 bytes):
+`fn Main(){let p=true;let ar=[1];let aar=[[1]];let r3=[[[1]]];var q=[];var r=[];let a0=(if p then 1 else (if p then r else ar));}`.
 
 Las 141 parciales cuentan porque cada candidato elimina exclusivamente
 E1303 sobrante, no agrega ningún diagnóstico, preserva todos los requeridos
@@ -35,13 +51,19 @@ y reduce estrictamente la distancia al oráculo completo. Los diagnósticos
 restantes pertenecen a pasos posteriores. Las 341 sin oráculo completo
 siguen **pendientes de aceptación manual de B por muestra**; no se infiere
 corrección de su mera monotonía. Ninguna diferencia queda sin clase ni como
-defecto fuera de clase. A=0 en los 681 casos modelables cambiados.
+defecto fuera de clase. El clasificador ejecutó `main` desde el commit
+exacto sobre los 1.022 grupos; A=0 en los 681 casos modelables cambiados.
+En estos 1.022 grupos la salida normalizada de main coincidió con R1;
+la muestra conserva ambas salidas completas por separado.
+No aparece clase G2 de salida: `compatible_equalities` solo se registra y
+se verifica como invariante en R2; las diferencias observables corresponden
+al mecanismo G1 de reserva E1303 compartida.
 
 El clasificador, instrumentador, miembros y muestra están versionados. SHA-256
-canónico (LF) de los archivos finales: clasificador `9fc0d8216d532a621e588a279fddea9de83527a9760eee4e5446b4d0233fe201`,
+canónico (LF) de los archivos finales: clasificador `913155b5ad76ca2cef066ec3f1673f9053e519245969e576e91f04c93fd0b9d5`,
 instrumentador `fb3be69527b86865cbb98dfb28af0a547d136e2546fa3b79298a1284eed83f12`,
-miembros `79518ea596fbdb0829ec67c36754b549aeff3ec805b7ce219d8ba9461b2a8cde`,
-muestra `01a205ddf5c8a6baae4b145a651642f55b70a95a0a15645590557b336d9915fe`.
+miembros `15b809945b49a6412abde277ced73efd9b5ee2899a509b547cc74fd00519b54b`,
+muestra `3165c2b82d3b55b152c11c613c737ddce9145a97c6a7a129589a3f4ed2406baf`.
 La lista de miembros contiene clase, perfil, SHA y bytes de fuente, traza,
 salida normalizada antes/después y relación con el oráculo de cada grupo.
 Una segunda ejecución del clasificador produjo el mismo SHA de miembros.
@@ -49,15 +71,15 @@ Para reproducir, se genera una copia instrumentada con
 `i07c_r2_trace_instrument.py <types.rs> <copia.rs>`; se compila esa copia
 en worktree descartable, se restaura el archivo de producto y se invoca
 `classify_ifjoinrecord_r2.py` con `--adjudication`, `--diff`,
-`--baseline-exe`, `--candidate-exe`, `--trace-exe`, `--case`,
+`--baseline-exe`, `--main-exe`, `--candidate-exe`, `--trace-exe`, `--case`,
 `--members` y `--sample`. La clasificación rechaza una traza desconocida
 o un span retirado que no tenga una reserva causal suprimida.
 
 ## Muestra para B
 
 `c3-r2-sample-for-b.json` contiene 40 fuentes de la única clase sin oráculo:
-fuente, perfil, salida JSON de R1/C2 (igual a main en este universo), salida
-JSON de R2, clase, traza y semilla **22112026**. Se incluyen forzosamente
+fuente, perfil, salidas JSON de main, R1 y R2, clase, traza y semilla
+**22112026**. Se incluyen forzosamente
 los siete grupos con dos reservas suprimidas, todos los pares de tipos
 E1303 con frecuencia ≤4, la fuente más larga y el mínimo de cada perfil y
 familia de laguna del oráculo; 28 son raros por esos criterios. El resto
@@ -87,6 +109,7 @@ commit en worktree limpio terminó con exit 0: debug 2.232/2.232,
 release 2.234/2.234, stack65 Option y Result 5/5. Log bruto SHA-256
 `6b188d894a329365705584668a4be19ae4352bb721df8fb220e0f1fab9f3cc11`,
 archivo comprimido `c3-r2-validate.log.gz`.
+`verify_r9_contract.py` terminó con `R6 contract structure OK`.
 
 `measure_ifjoinrecord_r2_quota.py` genera una fuente de dos funciones con
 el `if` R2 y encuentra la frontera reducida de TYPES en 32 pasos:
