@@ -1,7 +1,8 @@
 # C3 R2 — evidencia D22 para B (en validación)
 
 Producto R2 aislado en `i07c-rediseno-c3-r2-candidate`; `c3-ref` conserva R1.
-No hay PASS de B, D ni D'. El parche R2 publicado es G1+G2 juntos sobre
+B r34 aceptó G1 con condiciones de completitud, cuota y D14; falta r35
+y no hay veredicto final de D ni D'. El parche R2 publicado es G1+G2 juntos sobre
 R1 `128a544`; la prueba causal no añade instrumentación al producto.
 SHA-256 del blob Git `src/check/types.rs`: R1
 `d1c529086ce31e53e2e33c0ab87d7623859e5e4987448c6430584ef93e044eaf`,
@@ -141,3 +142,82 @@ con E1303 **sobrantes conservados** (#6, #20, #24, #38). R2 elimina
 únicamente diagnósticos sobrantes frente a R1/main; esos cuatro residuos
 no son una regresión de R2 y se mantienen visibles como deuda de la regla
 «una E1303 por unión».
+
+## Censo adicional exigido por B r34
+
+El barrido main→R2 ahora cubre los tres modos completos. `corpus`:
+151.188 filas, 145.049 pares únicos; sus 1.022 diferencias (1.025 filas)
+coinciden **por ID y SHA de fuente** con R1→R2, sin extras de C2. Sus
+20 corpus congelados incluyen explícitamente `perm` (4.044 filas, 28
+cambios), `t` (10.584, 4) y `dirigido5` (6.000, 0); el desglose completo
+está en `c3-r2-main-census.json`. `b`: 18.000 filas, 17.850 pares, 162
+cambios G1. `varied`: 60.100 filas, 60.087 pares, 9 cambios G1 y 95
+cambios H1. Total **1.288 pares y 1.291 filas cambiadas**, 1.193 G1 y
+95 H1; **cero diferencias sin clase, cero casos A**. Los tres diferenciales
+brutos se guardan por modo, con SHA de ambos binarios y fuente por fila.
+
+| Clase en los tres modos | Respaldadas por oráculo | Exactas | Parciales | Sin oráculo completo |
+|---|---:|---:|---:|---:|
+| G1 | 852 | 614 | 238 | 341 |
+| H1 | 95 | 49 | 46 | 0 |
+
+La clase `H1_C2_INHERITED_E0103_REMOVAL` es histórica, separada del G2
+de diseño de R2 (`compatible_equalities`). En sus 95/95 miembros, main
+emite entre una y tres E0103 sobrantes y C2 ya las retira: la traza por etapa comprueba
+**main ≠ C2 = R1 = R2** en salida normalizada, con cero eventos nuevos de
+reserva R2. Una segunda reconstrucción release de C2 reprodujo 95/95.
+Todos los 95 tienen oráculo ADR aplicable y el candidato se acerca
+estrictamente, sin diagnóstico añadido ni exigido retirado; 49 son
+exactos y 46 conservan otros diagnósticos, incluidas obligaciones
+opcionales del oráculo. El mínimo de 97 bytes (`varied:24385`) es:
+`fn Main(){let x=1;var s=[];var t=[];var u=[];let a0=[[s[x]],u[1]];let a1=[s[x],u[0],s[x]];t=[1];}`.
+Main emite E0103@[24,26), @[53,59), @[73,89), @[79,83); C2/R1/R2
+y el ADR exigen solo las tres primeras. La clase no atribuye a R2 una
+corrección que ya pertenece al producto C2.
+
+Los 171 G1 adicionales tienen traza causal de reserva R2 suprimida
+igual a cada sitio E1303 retirado; main=C2=R1 antes del cambio. Los 171
+tienen oráculo aplicable, 74 exactos y 97 parciales, todos más cerca.
+El mínimo de 134 bytes (`b-projections-2026112401.json:2334`) retira
+E1303@[109,112) y conserva E0103@[70,72), la salida exigida por ADR.
+
+`classify_ifjoinrecord_r2_extra.py` recompone los 266 desde los IDs y
+SHA de `b`/`varied`, vuelve a ejecutar los cuatro binarios y la traza
+R2, calcula el oráculo y rechaza adiciones, pérdida de diagnósticos
+obligatorios, distancia no decreciente, procedencia H1 discordante o un
+sitio G1 sin reserva suprimida. Los miembros enumerados están en
+`c3-r2-extra-members.json`; el clasificador ordena los eventos de
+reservas procedentes del mapa antes de congelarlos. Dos ejecuciones
+consecutivas dieron el mismo SHA de miembros
+`e31e618c2953693f20eee4ce94ff6d5339f91aa88726beb7dce6802e3349b574`.
+
+La muestra adicional `c3-r2-sample2-for-b.json` usa semilla **29112026**
+y contiene 20 G1 + 20 H1 de los 266 extras, solo estas clases, con
+fuente, perfil, salida JSON real de main/C2/R1/R2, oráculo y traza.
+Incluye extremos por longitud, número de diagnósticos, anidamiento de
+`if`, reservas y ancho de span retirado, más extremos SHA por modo;
+los restantes se sortean de la población ordenada por SHA/perfil con
+`random.Random(29112026).sample`. 11 G1 y 8 H1 son forzosos por esos
+criterios. SHA de la muestra:
+`2b92191fa306997894688a6a180963bc68399351ac444d38a73370e46d5548d9`.
+Queda pendiente la revisión independiente B r35; esta evidencia no
+constituye su veredicto.
+
+## D14, lecturas N=8.000
+
+`c3-d14-reads8000.n` conserva los 302.936 bytes de la fuente usada en
+la medición R1 (SHA-256
+`aea15a19ba2dac6b2bccf1892a741285ea07b377d68d23bf8e2bc037d6c64870`).
+`measure_ifjoinrecord_r2_d14_8000.py` ejecutó main, C2, R1 y R2
+release reconstruidos en tres rondas intercaladas bajo `heavy-lock`;
+las 12 ejecuciones dieron el mismo exit, stdout y stderr, sin timeout.
+`c3-r2-d14-8000.json` guarda SHA de los cuatro binarios, orden y tiempos
+individuales, firmas y medianas:
+
+| main | C2 | R1 | R2 | R2/R1 |
+|---:|---:|---:|---:|---:|
+| 21,091 s | 81,519 s | 89,892 s | 92,099 s | **1,0246** |
+
+R2 queda **2,46 %** sobre R1, dentro del límite de +10 % por commit.
+R2/main sigue en 4,3667×; la deuda **D14-LECTURAS** de la decisión D20
+permanece abierta y no se modifica su nota de seguimiento.

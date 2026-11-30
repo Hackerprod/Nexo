@@ -65,6 +65,8 @@ def classify(before, c2, r1, after, expected, events):
         return "DEFECT_NOT_CLOSER", "candidate is not strictly closer to oracle"
     codes = {json.loads(item)["code"] for item in removed}
     if codes == {"NX-E1303"}:
+        if not (before == c2 == r1):
+            return "DEFECT_G1_PROVENANCE", "G1 removal did not first appear in R2"
         sites = Counter(tuple(json.loads(item)["primary"]) for item, amount in removed.items()
                         for _ in range(amount))
         suppressed = Counter(tuple(event["span"]) for event in events
