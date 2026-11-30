@@ -26,8 +26,9 @@ resultados históricos **no** se transfieren a un binario nuevo.
 **Resultado adverso reproducible.** Una variante dirigida obtuvo D1–D3
 exactos y 19/19 tests activos de `i07c_deferred_constraints` (1 ignorado),
 pero la auditoría del ensayo final rechazado `0bd4cf1d…` dio 573/852 casos
-con diferencia prohibida: 625 sitios exigidos retirados, 674 altas, 622
-registros exigidos retirados y 674 altas de registro. D1 añadió otra vez
+con diferencia prohibida: 631 sitios exigidos retirados, 689 altas, 628
+registros exigidos retirados y 689 altas de registro (contadores del JSON
+versionado; las cifras anteriores 625/674/622/674 eran inexactas). D1 añadió otra vez
 E1303 `[118,121)` al restringir el replay; D2/D3 quedaron exactos. La
 ablación sin replay `7b232d5e…` dejó 12 sitios y 9 registros exigidos
 retirados, cero altas, y no recuperó D1–D3. Las salidas completas están en
@@ -46,3 +47,17 @@ paso de diseño es registrar la igualdad **en el punto exacto en que se
 pospone**, con su dueño, causa y destino, y demostrar el drenaje de una
 muestra de los 573 antes de otro ensayo de producto. Sin esa derivación, el
 modelo conjunto sigue **INCONCLUSO**.
+
+## Continuación 82: puerta contradictoria, sin ensayo de producto
+
+La comprobación previa al código de los 852 casos halló 106 filas (83 fuentes)
+para las cuales el oráculo exige 191 sitios ausentes de R1. El auditor
+`check_g1g2_reference.py` cuenta esos sitios como `added_sites` porque resta
+R1, aunque coincidan con el oráculo. Por tanto, `oráculo exacto` y
+`added_sites=0` son simultáneamente imposibles en el conjunto actual. La
+derivación manual de `c1-nueva2:522`, los recuentos y las 106 filas están en
+`I07c-G1G2-diseno-conjunto.md` y `I07c-G1G2-criterio-imposible.json`.
+Se detuvo el trabajo en el paso documental: no se completó la muestra manual
+de 30 + D1–D3 + 12, no se modificó `src/`, y no se ejecutaron las puertas
+de los pasos 3–4. Se requiere que el coordinador resuelva la definición de
+altas prohibidas o el universo de la auditoría antes de proseguir. **Sin PASS.**
