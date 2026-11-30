@@ -50,7 +50,8 @@ def trace(stderr):
                            "suppressed": suppressed == "true"})
         else:
             raise ValueError(f"unknown trace line: {line!r}")
-    return events
+    return sorted(events, key=lambda event: (event["span"], event["cause"],
+                                             event["kind"], event.get("suppressed", False)))
 
 
 def classify(before, c2, r1, after, expected, events):
@@ -74,7 +75,7 @@ def classify(before, c2, r1, after, expected, events):
     if codes == {"NX-E0103"}:
         if not (c2 == r1 == after) or events:
             return "DEFECT_G2_PROVENANCE", "E0103 removal is not exclusively inherited from C2"
-        return "G2_C2_INHERITED_E0103_REMOVAL", None
+        return "H1_C2_INHERITED_E0103_REMOVAL", None
     return "DEFECT_MIXED_CODES", f"unclassified removed codes {sorted(codes)}"
 
 
@@ -122,10 +123,13 @@ def main():
             before, after = main_signature(main_json), main_signature(r2_json)
             c2, r1 = main_signature(c2_json), main_signature(r1_json)
             mechanism, issue = classify(before, c2, r1, after, expected, trace(trace_err))
+            a_case = before == expected and after != expected
+            if a_case:
+                mechanism, issue = "DEFECT_A", "main matches ADR oracle but R2 differs"
             members.append({"mode": mode, "rows": ids, "profile": profile,
                             "source": source, "source_sha256": sha(source.encode()),
                             "source_bytes": len(source.encode()), "class": mechanism,
-                            "issue": issue, "main": before, "c2": c2, "r1": r1,
+                            "issue": issue, "A": a_case, "main": before, "c2": c2, "r1": r1,
                             "r2": after, "oracle": expected,
                             "trace": trace(trace_err), "main_output": main_json,
                             "c2_output": c2_json, "r1_output": r1_json, "r2_output": r2_json})

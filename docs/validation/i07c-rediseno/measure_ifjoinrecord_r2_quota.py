@@ -64,9 +64,9 @@ def main():
                            for item in candidate["stdout"]["diagnostics"]]
         expected_full_analysis = [("NX-E0103", 75), ("NX-E0103", 84)]
         assert candidate_codes == (expected_full_analysis if n < frontier else
-                                   [("NX-E0003", candidate_codes[0][1])])
+                                   [("NX-E0003", 314)])
         assert baseline_codes == (expected_full_analysis + [("NX-E1303", 130)] if n < frontier else
-                                  [("NX-E1303", 130), ("NX-E0003", candidate_codes[0][1])])
+                                  [("NX-E1303", 130), ("NX-E0003", 314)])
         rows.append({"name": name, "assert_eq_count": n, "source": source,
                      "source_sha256": hashlib.sha256(source.encode()).hexdigest(),
                      "baseline_code_spans": baseline_codes,

@@ -1,0 +1,163 @@
+{
+  "schema": "i07c-c3-r2-main-census-v1",
+  "main_sha256": "2baa744852e1081db3a665b3ff2023ca967bf9814bfbc2b08c959d290de3ae96",
+  "corpus_r1_sha256": "b4d85c9b291cd010617de45bc5c5ab9d58ca62a4ab7b4ca292726702b81b0075",
+  "r2_sha256": "382ac1ba5db297d5d17d2d544ff788f2693f8fa266fc5fccd2f31cd864de9fac",
+  "mode_counts": {
+    "corpus": {
+      "rows": 151188,
+      "unique_pairs": 145049,
+      "changed_pairs": 1022,
+      "changed_rows": 1025
+    },
+    "b": {
+      "rows": 18000,
+      "unique_pairs": 17850,
+      "changed_pairs": 162,
+      "changed_rows": 162
+    },
+    "varied": {
+      "rows": 60100,
+      "unique_pairs": 60087,
+      "changed_pairs": 104,
+      "changed_rows": 104
+    }
+  },
+  "frozen_subcorpora": {
+    "b-projections-2026112401": {
+      "rows": 3000,
+      "profile": "f0-0002-b-v2",
+      "changed_pairs": 31,
+      "changed_rows": 31
+    },
+    "b-projections-t5-2026112402": {
+      "rows": 3000,
+      "profile": "f0-0002-b-v2",
+      "changed_pairs": 22,
+      "changed_rows": 22
+    },
+    "b-projections-2026112403": {
+      "rows": 3000,
+      "profile": "f0-0002-b-v2",
+      "changed_pairs": 28,
+      "changed_rows": 28
+    },
+    "owner-projections-771412": {
+      "rows": 60,
+      "profile": "f0-0002-b-v2",
+      "changed_pairs": 0,
+      "changed_rows": 0
+    },
+    "c1": {
+      "rows": 24000,
+      "profile": "f0-0002-b-v2",
+      "changed_pairs": 281,
+      "changed_rows": 281
+    },
+    "c2": {
+      "rows": 16000,
+      "profile": "f0-0002-b-v2",
+      "changed_pairs": 57,
+      "changed_rows": 57
+    },
+    "c2@f0-0003-b-v1": {
+      "rows": 16000,
+      "profile": "f0-0003-b-v1",
+      "changed_pairs": 105,
+      "changed_rows": 105
+    },
+    "b": {
+      "rows": 4000,
+      "profile": "f0-0002-b-v2",
+      "changed_pairs": 27,
+      "changed_rows": 27
+    },
+    "perm": {
+      "rows": 4044,
+      "profile": "f0-0002-b-v2",
+      "changed_pairs": 28,
+      "changed_rows": 28
+    },
+    "t": {
+      "rows": 10584,
+      "profile": "f0-0002-b-v2",
+      "changed_pairs": 4,
+      "changed_rows": 4
+    },
+    "s7021993": {
+      "rows": 4500,
+      "profile": "f0-0003-b-v1",
+      "changed_pairs": 36,
+      "changed_rows": 36
+    },
+    "s4417061": {
+      "rows": 4500,
+      "profile": "f0-0003-b-v1",
+      "changed_pairs": 47,
+      "changed_rows": 47
+    },
+    "s9908255": {
+      "rows": 4500,
+      "profile": "f0-0003-b-v1",
+      "changed_pairs": 44,
+      "changed_rows": 44
+    },
+    "dirigido5": {
+      "rows": 6000,
+      "profile": "f0-0002-b-v2",
+      "changed_pairs": 0,
+      "changed_rows": 0
+    },
+    "c1-nueva": {
+      "rows": 8000,
+      "profile": "f0-0002-b-v2",
+      "changed_pairs": 88,
+      "changed_rows": 88
+    },
+    "c2-nueva": {
+      "rows": 8000,
+      "profile": "f0-0002-b-v2",
+      "changed_pairs": 21,
+      "changed_rows": 21
+    },
+    "c2-nueva@f0-0003-b-v1": {
+      "rows": 8000,
+      "profile": "f0-0003-b-v1",
+      "changed_pairs": 48,
+      "changed_rows": 48
+    },
+    "c1-nueva2": {
+      "rows": 8000,
+      "profile": "f0-0002-b-v2",
+      "changed_pairs": 73,
+      "changed_rows": 73
+    },
+    "c2-nueva2": {
+      "rows": 8000,
+      "profile": "f0-0002-b-v2",
+      "changed_pairs": 28,
+      "changed_rows": 28
+    },
+    "c2-nueva2@f0-0003-b-v1": {
+      "rows": 8000,
+      "profile": "f0-0003-b-v1",
+      "changed_pairs": 57,
+      "changed_rows": 57
+    }
+  },
+  "class_counts": {
+    "G1_SHARED_CONSTRUCTOR_RESERVATION": 1193,
+    "H1_C2_INHERITED_E0103_REMOVAL": 95
+  },
+  "changed_pairs": 1288,
+  "changed_rows": 1291,
+  "unclassified": 0,
+  "evidence_sha256": {
+    "c3-r2-full-diff-d22.json": "5117ea0de6403632483ad289718c9fca64608eb4a23f6af12e193ab01f0c13fe",
+    "c3-r2-corpus-main-diff.json": "ff4d26ec022f8d091ef234f30aeda66fdb30ebe32320a9ba76144b3ae89617e5",
+    "c3-r2-members.json": "15b809945b49a6412abde277ced73efd9b5ee2899a509b547cc74fd00519b54b",
+    "c3-r2-b-main-diff.json": "86b15538c25d93e1d3c3dd0a0b6ebecad9645cc3cf673c66cd5a96f66da6458f",
+    "c3-r2-varied-main-diff.json": "a5520aab424330aab4a534a44c41bbb273e0a121e9d53d20d7cee206a6a06d98",
+    "c3-r2-extra-members.json": "e31e618c2953693f20eee4ce94ff6d5339f91aa88726beb7dce6802e3349b574"
+  }
+}
