@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure R2's two-function if join at the reduced TYPES L/L-1 boundary."""
+"""Measure R2's two-function if join around the reduced TYPES boundary."""
 
 import argparse
 import hashlib
@@ -44,30 +44,44 @@ def main():
             break
     assert frontier is not None and frontier > 0
     rows = []
-    for name, n in (("L_minus_1", frontier - 1), ("L_plus_1_observed", frontier)):
+    for name, n in (("L_minus_1", frontier - 2), ("L", frontier - 1),
+                    ("L_plus_1", frontier)):
         source = SOURCE + "AssertEq(1,1);" * n + "}"
         baseline = run(args.baseline_exe, source, args.case)
         candidate = run(args.candidate_exe, source, args.case)
         traced = run(args.trace_exe, source, args.case)
         assert main_signature(traced["stdout"]) == main_signature(candidate["stdout"])
         assert not baseline["stderr"] and not candidate["stderr"]
-        assert len(quota(baseline)) == len(quota(candidate)) == (0 if n == frontier - 1 else 1)
+        assert len(quota(baseline)) == len(quota(candidate)) == (0 if n < frontier else 1)
         if n == frontier:
             assert all(item["data"]["limit"] == 32 and item["data"]["observed"] == 33
                        for item in quota(baseline) + quota(candidate))
         else:
             assert "R2TRACE" in traced["stderr"]
+        baseline_codes = [(item["code"], item["primary_span"]["start"])
+                          for item in baseline["stdout"]["diagnostics"]]
+        candidate_codes = [(item["code"], item["primary_span"]["start"])
+                           for item in candidate["stdout"]["diagnostics"]]
+        expected_full_analysis = [("NX-E0103", 75), ("NX-E0103", 84)]
+        assert candidate_codes == (expected_full_analysis if n < frontier else
+                                   [("NX-E0003", candidate_codes[0][1])])
+        assert baseline_codes == (expected_full_analysis + [("NX-E1303", 130)] if n < frontier else
+                                  [("NX-E1303", 130), ("NX-E0003", candidate_codes[0][1])])
         rows.append({"name": name, "assert_eq_count": n, "source": source,
                      "source_sha256": hashlib.sha256(source.encode()).hexdigest(),
+                     "baseline_code_spans": baseline_codes,
+                     "candidate_code_spans": candidate_codes,
+                     "expected_full_analysis_code_spans": expected_full_analysis,
+                     "function_spans": {"F": [0, 8], "Main": [8, len(source)]},
                      "baseline": baseline, "candidate": candidate,
                      "trace_stderr": traced["stderr"]})
-    document = {"schema": "i07c-c3-r2-quota-v1", "profile": PROFILE, "limit": 32,
+    document = {"schema": "i07c-c3-r2-quota-v2", "profile": PROFILE, "limit": 32,
                 "baseline_sha256": hashlib.sha256(args.baseline_exe.read_bytes()).hexdigest(),
                 "candidate_sha256": hashlib.sha256(args.candidate_exe.read_bytes()).hexdigest(),
                 "trace_sha256": hashlib.sha256(args.trace_exe.read_bytes()).hexdigest(),
                 "frontier_assert_eq_count": frontier, "rows": rows}
     args.output.write_text(json.dumps(document, indent=2, ensure_ascii=True) + "\n", encoding="utf-8")
-    print(f"quota L/L-1: frontier AssertEq count {frontier}; both binaries observed 33 at limit 32")
+    print(f"quota L-1/L/L+1: frontier AssertEq count {frontier}; both binaries observed 33 at limit 32")
 
 
 if __name__ == "__main__":

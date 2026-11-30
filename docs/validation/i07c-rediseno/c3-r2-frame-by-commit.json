@@ -1,0 +1,31 @@
+{
+  "schema": "i07c-c3-r2-frame-by-commit-v1",
+  "method": "rustc 1.99.1 MSVC test debuginfo /MAP plus exact executable prologues; scripts/f5-frame-sizes.py",
+  "rows": [
+    {
+      "commit": "128a544",
+      "stage": "R1",
+      "types_blob_sha256": "d1c529086ce31e53e2e33c0ab87d7623859e5e4987448c6430584ef93e044eaf",
+      "map_sha256": "92f9877b56533ad13b8e92df8f046839fd419a8e12ff3ca3ecdb930787e7859b",
+      "test_executable_sha256": "eaa5ec91ea10e375edca4bf6f2cb8974b2b201052da2eea5f3ce4c187b6d84fe",
+      "drive_bytes": 28784,
+      "resume_non_match_bytes": 33032,
+      "pair_bytes": 61816,
+      "margin_bytes": 4744
+    },
+    {
+      "commit": "8a6f4c2",
+      "stage": "R2",
+      "types_blob_sha256": "ae28d37e67d7878675b09f814d3a5483e0c0d21b72fdd34ca2f48208504c9023",
+      "map_sha256": "369c484d1d421f98b8d7e86aca91a785a80a44fa07ef454a59fc6a2e433815d1",
+      "test_executable_sha256": "6cf4d53d9d1801a136781d55bea5296d13d9874bba1c6ebb37f569349be11290",
+      "drive_bytes": 28848,
+      "resume_non_match_bytes": 33032,
+      "pair_bytes": 61880,
+      "margin_bytes": 4680
+    }
+  ],
+  "r2_increment_bytes": 64,
+  "per_commit_budget_bytes": 921,
+  "minimum_final_margin_bytes": 1000
+}

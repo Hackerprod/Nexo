@@ -113,12 +113,31 @@ archivo comprimido `c3-r2-validate.log.gz`.
 
 `measure_ifjoinrecord_r2_quota.py` genera una fuente de dos funciones con
 el `if` R2 y encuentra la frontera reducida de TYPES en 32 pasos:
-12 llamadas `AssertEq(1,1)` quedan en L−1; la decimotercera emite
-NX-E0003 con `limit=32`, `observed=33` en R1 y R2. La traza en L−1 contiene
-la reserva G1 suprimida. `c3-r2-quota.json` congela fuentes, salidas y SHA.
+11 llamadas `AssertEq(1,1)` quedan en L−1, 12 en L y la decimotercera
+emite NX-E0003 con `limit=32`, `observed=33` en R1 y R2.
+En L−1 y L, R1 emite E0103@[75,77), E0103@[84,86) y E1303@[130,132);
+R2 emite solo los dos E0103, como exige §4.1.2.4/5 para el análisis
+completo: el constructor pendiente denuncia el conflicto y no debe
+duplicarse como E1303. En L+1, R1 emite **E1303@[130,132) antes de
+NX-E0003@[314,315)** y R2 solo NX-E0003@[314,315). Este es un delta
+real, no identidad de salida. El ADR declara incompleto el análisis tras
+E0003 y no fija qué diagnósticos previos lo acompañan; por ello no
+inferimos que L+1 deba coincidir con el resultado de análisis completo.
+La fuente literal, con `fn F(){}` y `fn Main(){...}`, y las salidas JSON
+por función y límite están en `c3-r2-quota.json`: `F` no emite diagnóstico;
+los spans citados pertenecen a `Main`.
 
 Con rustc 1.99.1 MSVC, test con debuginfo y `/MAP`, el par de marcos es
 `drive` 28.848 B + `resume_non_match` 33.032 B = **61.880 B**,
 frente a R1 61.816 B (**+64 B**, dentro de ~0,9 KB); margen
 **4.680 B** sobre 66.560 B. `c3-r2-frame.txt` contiene tamaños y SHA
 de ejecutable/mapa.
+`c3-r2-frame-by-commit.json` coteja los dos mapas y ejecutables de test
+reconstruidos contra el SHA del blob Git de cada commit: el incremento R2
+es 64 B, menor que 0,9 KiB, con margen final mayor que 1.000 B.
+
+En la muestra de 40 fuentes sin oráculo completo, B r34 encontró cuatro
+con E1303 **sobrantes conservados** (#6, #20, #24, #38). R2 elimina
+únicamente diagnósticos sobrantes frente a R1/main; esos cuatro residuos
+no son una regresión de R2 y se mantienen visibles como deuda de la regla
+«una E1303 por unión».
