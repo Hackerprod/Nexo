@@ -1,5 +1,37 @@
 # I07c G1+G2 — informe A de referencia (sin PASS)
 
+## Continuación 83: recuento frente al oráculo
+
+La decisión del coordinador sustituye la puerta anterior `after - R1 = 0`.
+El recuento reproducible está en
+`docs/validation/i07c-rediseno/reclassify_g1g2_audits.py` y
+`c3-g1g2-oracle-reclassification.json`. Cada sitio es el multiconjunto
+`(code, primary span)`; se cotejan las 852 fuentes por IDs y SHA-256. La
+retirada indebida respecto a `main` se puede verificar directamente en 171
+filas que guardan `main` y `r1` idénticos; las otras 681 guardan `before=R1`,
+por lo que su cifra de retirada respecto a `main` usa la equivalencia
+`main=R1` establecida en el barrido R1/R2 de C3. Pérdida respecto a R1 y
+alta falsa sí se obtienen directamente de las 852 sin esa equivalencia.
+
+| Ensayo | Filas con delta anterior | Filas con defecto duro | (a) pérdidas, sitios/filas | (b) altas falsas, sitios/filas | (c) retiradas indebidas, sitios/filas | (d) mejoras, sitios/filas | (e) inconsistencias residuales, sitios/filas |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Replay rechazado | 573 | 562 | 631/544 | 648/550 | 631/544 | 41/25 | 38/33 |
+| Sin replay | 12 | 12 | 12/12 | 0/0 | 12/12 | 0/0 | 0/0 |
+
+Las 573 filas del replay no eran todas defectos: **11 contienen solo mejoras**;
+532 contienen a la vez pérdida y alta falsa. Las 689 altas frente a R1 del
+JSON histórico se descomponen en **648 falsas y 41 mejoras exigidas por el
+oráculo**. El ensayo fue mejor de lo que indicaba la etiqueta global de 573,
+pero sigue lejos de la puerta (a)=(b)=(c)=0. Las 191 oportunidades de mejora
+detectadas en la 82 son `oracle - R1` en todo el universo; el ensayo rechazado
+realizó 41 de ellas. Los 38 sitios residuales de la tabla son solo los de las
+filas con delta histórico, no el total del universo. En D1 el replay conserva
+un alta falsa `NX-E1303@[118,121)`; la ablación no recupera D1–D3.
+
+El resto de este informe documenta los ensayos y la puerta histórica; sus
+etiquetas «altas frente a R1» y «diferencia prohibida» se leen según la
+clasificación corregida de arriba. **Sin PASS**.
+
 Base `c3-ref` R1 `f78289d`; rama experimental
 `i07c-rediseno-c3-g1g2-ref`. El diseño conjunto está en
 `I07c-G1G2-diseno-conjunto.md`. El ensayo de código se conserva **solo** como
