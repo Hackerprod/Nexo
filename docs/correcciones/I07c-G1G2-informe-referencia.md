@@ -3,8 +3,8 @@
 Base `c3-ref` R1 `f78289d`; rama experimental
 `i07c-rediseno-c3-g1g2-ref`. El diseño conjunto está en
 `I07c-G1G2-diseno-conjunto.md`. El ensayo de código se conserva **solo** como
-`c3-g1g2-rejected.patch`; `src/check/types.rs` y los tests del árbol publicado
-vuelven al blob R1. `git apply --check` reproduce el parche sin aplicarlo.
+`c3-g1g2-rejected.patch.gz`; `src/check/types.rs` y los tests del árbol publicado
+vuelven al blob R1. El parche descomprimido pasa `git apply --check`.
 
 | Regla de diseño | Qué demuestra / estado |
 |---|---|
