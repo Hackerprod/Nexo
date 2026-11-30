@@ -2513,6 +2513,8 @@ struct IfJoinRecord {
     witness: Option<IfWitness>,
     compatible_equalities: Vec<EqualityId>,
     diagnostic_reservation: IfDiagnosticReservation,
+    anchor_pending_cause: Option<u64>,
+    deferred_anchor_error: Option<(u64, Box<Diagnostic>)>,
     shape_anchor: Option<IfShapeAnchor>,
     status: IfResultStatus,
     legacy: IfLegacy,
@@ -2578,6 +2580,8 @@ impl IfJoinRecord {
             witness: None,
             compatible_equalities: Vec::new(),
             diagnostic_reservation: IfDiagnosticReservation::Unreserved,
+            anchor_pending_cause: None,
+            deferred_anchor_error: None,
             shape_anchor: None,
             status: IfResultStatus::Absent,
             legacy: IfLegacy::default(),
@@ -2586,7 +2590,8 @@ impl IfJoinRecord {
 
     fn note_compatible_equality(&mut self, before: u64, after: u64) {
         if after > before {
-            self.compatible_equalities.push(EqualityId(after));
+            self.compatible_equalities
+                .extend(((before + 1)..=after).map(EqualityId));
         }
     }
 
@@ -2618,6 +2623,17 @@ impl IfJoinRecord {
             IfDiagnosticReservation::Reserved(span) | IfDiagnosticReservation::Consumed(span) => {
                 let _ = span;
             }
+        }
+        debug_assert!(
+            self.deferred_anchor_error.is_none()
+                || matches!(
+                    self.diagnostic_reservation,
+                    IfDiagnosticReservation::Reserved(_)
+                )
+        );
+        if let Some((cause, error)) = &self.deferred_anchor_error {
+            debug_assert_eq!(self.anchor_pending_cause.as_ref(), Some(cause));
+            debug_assert_eq!(error.code, "NX-E1303");
         }
         let _ = (&self.external_expected, self.status);
         let legacy = &self.legacy;
@@ -3246,12 +3262,6 @@ impl InferenceGraph {
                 let root = self.published_root(component);
                 self.published_concrete_roots.insert(root);
             }
-            debug_assert!(
-                !concrete
-                    || self
-                        .published_concrete_roots
-                        .contains(&self.published_root(component))
-            );
         }
         for component in members {
             let first_root = self.published_root(first);
@@ -9415,6 +9425,7 @@ impl Checker<'_> {
         // its operation. A consumer whose expected witness is that result,
         // or which checks the result itself, has no independent evidence.
         let refuted_results = self.graph.refuted_result_sites();
+        self.resolve_if_join_reservations();
         self.suppress_result_dependents(&refuted_results);
         Ok(())
     }
@@ -15057,8 +15068,16 @@ impl Checker<'_> {
             .filter(|error| error.code == "NX-E1303")
             && let Some(site) = &error.primary_span
         {
-            progress.join_record.diagnostic_reservation =
-                IfDiagnosticReservation::Consumed(site.clone());
+            if let Some(cause) = progress.join_record.anchor_pending_cause
+                && self.graph.emitted_sites.insert(span_key(site))
+            {
+                progress.join_record.deferred_anchor_error = Some((cause, error.clone()));
+                progress.join_record.diagnostic_reservation =
+                    IfDiagnosticReservation::Reserved(site.clone());
+            } else {
+                progress.join_record.diagnostic_reservation =
+                    IfDiagnosticReservation::Consumed(site.clone());
+            }
         } else if anchor_pending {
             let site = self
                 .pending_joins()
@@ -15184,7 +15203,9 @@ impl Checker<'_> {
             // §13.9: visit the later branch before reporting the first
             // incompatible continuation. Its independent child errors must
             // survive even though this join has already failed.
-            self.record_error(error);
+            if progress.join_record.deferred_anchor_error.is_none() {
+                self.record_error(error);
+            }
             return Ok((first.or(second), true, true));
         }
         if anchor_pending {
@@ -15508,6 +15529,12 @@ impl Checker<'_> {
                     .note_compatible_equality(equality_before, self.graph.equality_clock.get()),
             }
             progress.anchor_pending = self.pending_join_count() > pending_before_anchor;
+            if progress.anchor_pending {
+                progress.join_record.anchor_pending_cause = self
+                    .pending_joins()
+                    .nth(pending_before_anchor)
+                    .map(|join| join.constructor);
+            }
         }
         progress.anchor = progress.branch_context.anchor.clone().or_else(|| {
             ((!progress.first_failed || progress.first_partial) && !progress.first_anchored)
@@ -15582,6 +15609,46 @@ impl Checker<'_> {
             self.graph
                 .if_join_records
                 .insert(progress.join_record.owner, progress.join_record.clone());
+        }
+    }
+
+    #[inline(never)]
+    fn resolve_if_join_reservations(&mut self) {
+        let deferred: Vec<_> = self
+            .graph
+            .if_join_records
+            .values_mut()
+            .filter_map(|record| {
+                record.deferred_anchor_error.take().map(|(cause, error)| {
+                    if let Some(site) = error.primary_span.as_ref() {
+                        record.diagnostic_reservation =
+                            IfDiagnosticReservation::Consumed(site.clone());
+                    }
+                    (cause, error)
+                })
+            })
+            .collect();
+        for (cause, error) in deferred {
+            let constructor_owns_site =
+                self.pending_constructors()
+                    .into_iter()
+                    .any(|(child, array, span)| {
+                        self.root(array) == self.root(cause)
+                            && self.concrete(child).is_none()
+                            && self.errors.iter().any(|existing| {
+                                existing.code == "NX-E0103"
+                                    && existing
+                                        .primary_span
+                                        .as_ref()
+                                        .is_some_and(|site| span_key(site) == span_key(&span))
+                            })
+                    });
+            if !constructor_owns_site {
+                if let Some(site) = error.primary_span.as_ref() {
+                    self.graph.emitted_sites.remove(&span_key(site));
+                }
+                self.record_error(error);
+            }
         }
     }
 
