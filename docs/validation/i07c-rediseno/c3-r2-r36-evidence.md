@@ -95,20 +95,33 @@ la E1303 espuria que R1 mantiene, y el caso anidado conserva su E1303
 concreta. `c3-r2-quota-five-r36.json` incluye fuentes y salidas completas.
 
 D14 N=8.000, 302.936 bytes, fuente SHA-256 `aea15a19ba2dac6b2bccf1892a741285ea07b377d68d23bf8e2bc037d6c64870`:
-tres rondas intercaladas, mediana R1 87,941 s, R2 95,761 s; cociente
-**1,0889**, dentro del límite 1,10. Exit 1 y SHA de stdout idénticos en
-las seis ejecuciones. Binario R2 SHA-256 `8fb8f6823fac1adcf1d4922b0d2eb759a8da30adc08a9b22fe4ee9f602c70fd4`.
+tres rondas intercaladas tras `f921810`, R1 90,126 / 90,222 / 88,120 s
+y R2 86,317 / 91,072 / 80,475 s. Medianas 90,126 y 86,317 s;
+cociente **0,9577**, dentro del límite 1,10. Exit 1 y SHA de stdout
+idénticos en las seis ejecuciones. Binario R2 SHA-256
+`201b5a777129b4033f1f7ca5535545c5b43593313c8ec62c99f1a794ecfca911`.
 
 `/MAP` de `cargo test --lib --no-run --locked --offline`, perfil test con
 debuginfo, rustc 1.99.1 MSVC y solo `RUSTFLAGS=-C link-arg=/MAP`:
-`drive` 28.848 B, `resume_non_match` 33.032 B, pareja **61.880 B**,
-margen **4.680 B** ante 66.560 B. SHA-256 del ejecutable
-`339848d19778ea3f49c04c4c47bdd0c8cb640c6326dd18b2dac4caaa6d15f454`,
-del mapa `8b43ae4d73ce26ebdd715cda0f42378c9ab0834c724b219b9498b0e22bd370d0`,
-del blob `src/check/types.rs` en `ee17483`:
-`9d2523105b86cb3978a6464b92111875e678d74df9b556a7317c052b9ad419d5`.
-Frente a R1, la pareja crece 64 B; la medición confirma la observación
-indirecta de B r35 con el mismo blob que contiene la corrección.
+el primer código corregido (`ee17483`) tenía `drive` 28.848 B,
+`resume_non_match` 33.032 B, pareja 61.880 B y margen 4.680 B ante
+66.560 B. Aunque cumplía la reserva, el binario sin `/MAP` desbordó
+`result_match126` en la puerta del commit documental `1bbc2ab`
+(intento 2/5), y 3/30 intentos aislados. R1 también desbordó 1/30;
+el fenómeno era previo, pero el árbol candidato no podía pasar la puerta.
+
+El commit `f921810` extrajo la entrada de la rama `Expr::If` de `drive`
+al ayudante `enter_if` con `#[inline(never)]`, manteniendo `FactId`,
+progreso y continuación en el `Vec` de marcos. La medición final da
+`drive` **25.792 B**, `resume_non_match` **33.032 B**, pareja **58.824 B**,
+margen **7.736 B**; 3.056 B menos que el candidato anterior y 2.992 B
+menos que R1. Ejecutable `/MAP` SHA-256
+`3f5cd21474b78e49af0e6b4b31d1d36b1b078b96d4fd4b71bde94b7c2a4e8b2b`,
+mapa `a8a71d9d53bbefdb5f69574d53c3954284a7745234ca64142fb7d50a565d415c`,
+blob `src/check/types.rs` de `f921810`
+`4ff3971a3a03c4f610600e2b0f9f93d548a024df416b455eebd729cfb759e44d`.
+El binario de test sin `/MAP` del nuevo código pasó 130/130 intentos
+aislados de `result_match126` a 65 KiB.
 
 La segunda puerta `sh scripts/validate.sh` en clon limpio de `ee17483`
 terminó exit 0: fmt, clippy `-D warnings`, 2.235/2.235 pruebas debug,
@@ -120,5 +133,7 @@ filtro autocontrolado, diferencias informativas 0 y 152/152 pares normativos
 `check`/`run`.
 El test de regresión de la versión final del fixture repite dos fuentes
 que ya están entre las diez extra ensayadas por esa puerta; se publican
-sus identificadores exactos en la revisión documental final. El ADR
-se mantiene como autoridad de las salidas de cuota.
+sus identificadores exactos en la revisión documental final. La puerta
+de `1bbc2ab` pasó debug y release completos, pero falló la pila como se
+indica arriba. La puerta final de `f921810` queda por registrar.
+El ADR se mantiene como autoridad de las salidas de cuota.

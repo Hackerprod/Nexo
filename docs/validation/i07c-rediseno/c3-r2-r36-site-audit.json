@@ -1,6 +1,6 @@
 {
   "schema": "i07c-c3-r2-r36-site-audit-v1",
-  "candidate_sha256": "8fb8f6823fac1adcf1d4922b0d2eb759a8da30adc08a9b22fe4ee9f602c70fd4",
+  "candidate_sha256": "201b5a777129b4033f1f7ca5535545c5b43593313c8ec62c99f1a794ecfca911",
   "supported": 852,
   "old_required_site_removed": 15,
   "new_required_site_removed": 0,
