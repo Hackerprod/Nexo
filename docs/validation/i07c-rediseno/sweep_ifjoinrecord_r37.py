@@ -41,6 +41,7 @@ def fixed():
     are independently generated controls until those sources are supplied.
     """
     short = "fn Main(){let ar=[1];let aar=[[1]];var q=[];var r=[];let a0=[q,aar];let a1=(if true then ar else (if ar then [r] else 1));q=r;}"
+    reduced = "fn Main(){let ar=[1];var q=[];var r=[];var s=[];let b=[q,ar];let a0=(if ar then 1 else (if ar then (if ar then [r] else (if true then s else true)) else r));q=r;}"
     bodies = [
         "let a0=(if p then 2 else (if ar then ar else (if p then q else [ar])));",
         "let a2=(if p then true else (if 1 then (if p then s else 1) else r3));",
@@ -55,7 +56,7 @@ def fixed():
         "let a2=(if p then true else (if 1 then (if p then r else 1) else r3));",
         "let a2=(if p then true else (if 1 then (if p then s else 2) else r3));",
     ]
-    return [("B-r35-127", short)] + [("B-r36-M1" if i == 0 else "B-r36-M2" if i == 1 else f"r37-control-{i-1}", PREFIX + body + "}") for i, body in enumerate(bodies)]
+    return [("B-r35-127", short), ("r37-min-162", reduced)] + [("B-r36-M1" if i == 0 else "B-r36-M2" if i == 1 else f"r37-control-{i-1}", PREFIX + body + "}") for i, body in enumerate(bodies)]
 
 
 def source(rng, index):
@@ -131,7 +132,7 @@ def main():
     ap.add_argument("--output", type=Path, required=True)
     ap.add_argument("--sample", type=Path)
     args = ap.parse_args()
-    assert 1 <= args.workers <= 4 and args.count >= 13
+    assert 1 <= args.workers <= 4 and args.count >= 14
     args.case_dir.mkdir(parents=True, exist_ok=True)
     rows, attempts = generated(args.count)
     assert len({s for _, s in rows}) == args.count

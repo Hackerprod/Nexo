@@ -2508,9 +2508,7 @@ struct IfProgress<'a> {
 struct IfJoinRecord {
     owner: (ConsumerId, OccurrenceId),
     expression_span: Span,
-    condition_span: Span,
     condition_failed: bool,
-    terminal_witness: Option<Type>,
     entry_epoch: u64,
     external_expected: Option<Type>,
     reference: Option<(Type, Span)>,
@@ -2578,16 +2576,13 @@ impl IfJoinRecord {
     fn new(
         owner: ConsumerId,
         expression_span: Span,
-        condition_span: Span,
         entry_epoch: u64,
         external_expected: Option<Type>,
     ) -> Self {
         Self {
             owner: (owner, owner.owner),
             expression_span,
-            condition_span,
             condition_failed: false,
-            terminal_witness: None,
             entry_epoch,
             external_expected,
             reference: None,
@@ -10388,7 +10383,6 @@ impl Checker<'_> {
                 join_record: IfJoinRecord::new(
                     consumer,
                     expr.span().clone(),
-                    condition.span().clone(),
                     checker.graph.equality_clock.get(),
                     context.expected.clone(),
                 ),
@@ -15099,7 +15093,6 @@ impl Checker<'_> {
         let first_anchored = progress.first_anchored;
         let first_partial = progress.first_partial;
         let first_for_anchor = progress.first_for_anchor.clone();
-        progress.join_record.terminal_witness = second.clone();
         let anchor_error = progress.anchor_error.take();
         let anchor_pending = progress.anchor_pending;
         progress.join_record.legacy.anchor_error = anchor_error.is_some();
@@ -15700,38 +15693,16 @@ impl Checker<'_> {
         // A failed condition invalidates this if as an operand of its
         // enclosing union, while §4.1.2.4–5 still requires its branches to
         // complete their own union. The legacy graph may have propagated an
-        // enclosing anchor into those branches. In that case its final E0103
-        // is not proof that the constructor stays pending after the *own*
-        // union. A reservation inside this final failed record is retained
-        // until that ownership can be proven from the record itself.
+        // enclosing anchor into those branches. Its E0103 is not proof that
+        // the constructor remains pending after the own union closes. The
+        // final failed record therefore cannot consume a reservation inside
+        // that union, including a nested continuation's reservation.
         if reservation_site.is_some_and(|site| {
-            let records: Vec<_> = self
-                .graph
-                .if_join_records
-                .values()
-                .filter(|record| {
-                    record.condition_failed
-                        && record.status != IfResultStatus::Valid
-                        && record.expression_span.start <= site.start
-                        && site.end <= record.expression_span.end
-                })
-                .cloned()
-                .collect();
-            records.into_iter().any(|record| {
-                let cause_root = self.root(cause);
-                let own_read = variable_reads.iter().any(|(read, id)| {
-                    *id == cause_root
-                        && record.condition_span.end <= read.start
-                        && read.end <= record.expression_span.end
-                });
-                own_read
-                    && [record.reference.map(|x| x.0), record.terminal_witness]
-                        .into_iter()
-                        .flatten()
-                        .any(|witness| {
-                            self.resolved_join_side(witness)
-                                .is_some_and(|ty| self.constructor_accepts_witness(cause_root, &ty))
-                        })
+            self.graph.if_join_records.values().any(|record| {
+                record.condition_failed
+                    && record.status != IfResultStatus::Valid
+                    && record.expression_span.start <= site.start
+                    && site.end <= record.expression_span.end
             })
         }) {
             return false;
@@ -15791,18 +15762,6 @@ impl Checker<'_> {
             }
         }
         false
-    }
-
-    fn constructor_accepts_witness(&mut self, cause: u64, witness: &Type) -> bool {
-        let root = self.root(cause);
-        let Some(child) = self.graph.type_nodes[&root].array_child else {
-            return false;
-        };
-        let Type::Array(witness_child) = witness else {
-            return false;
-        };
-        self.concrete(child)
-            .is_none_or(|(known, _)| known == *witness_child.as_ref())
     }
 
     fn if_else_context(&mut self, progress: &IfProgress<'_>, other: &Expr) -> OwnedCheckContext {

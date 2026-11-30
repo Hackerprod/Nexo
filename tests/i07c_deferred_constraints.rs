@@ -72,6 +72,24 @@ fn failed_condition_own_union_witness_preserves_reservation() {
 }
 
 #[test]
+fn nested_failed_conditions_cannot_consume_pending_union_reservation() {
+    let source = "fn Main(){let ar=[1];var q=[];var r=[];var s=[];let b=[q,ar];let a0=(if ar then 1 else (if ar then (if ar then [r] else (if true then s else true)) else r));q=r;}";
+    let actual = code_primary(source);
+    assert_eq!(
+        actual,
+        vec![
+            ("NX-E0103".into(), 27, 29),
+            ("NX-E0103".into(), 36, 38),
+            ("NX-E0103".into(), 45, 47),
+            ("NX-E0102".into(), 72, 74),
+            ("NX-E0102".into(), 91, 93),
+            ("NX-E0102".into(), 103, 105),
+            ("NX-E1303".into(), 141, 145),
+        ]
+    );
+}
+
+#[test]
 fn completed_constructor_reservations_keep_oracle_required_sites() {
     let cases = include_str!("fixtures/i07c/r2_g1_discriminators.tsv");
     let mut count = 0;
