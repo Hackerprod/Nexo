@@ -28,6 +28,11 @@ def counts(signature):
     return Counter(canonical(item) for item in signature["diagnosticos"])
 
 
+def site_counts(signature):
+    return Counter((item["code"], tuple(item["primary"]))
+                   for item in signature["diagnosticos"])
+
+
 def run(exe, profile, source, case):
     case.write_bytes(source.encode("utf-8"))
     process = subprocess.run(
@@ -68,6 +73,8 @@ def oracle_conforming(row):
     return (after_distance < before_distance
             and not (after - before)
             and not ((before - after) - (before - target))
+            and not ((site_counts(row["before"]) - site_counts(row["after"]))
+                     - (site_counts(row["before"]) - site_counts(expected)))
             and (relation != "exact" or row["after"] == expected)
             and (relation != "partial" or row["after"] != expected))
 

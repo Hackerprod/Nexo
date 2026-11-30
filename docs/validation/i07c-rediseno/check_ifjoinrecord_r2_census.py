@@ -57,7 +57,11 @@ def main():
     assert sum(item["changed_rows"] for item in subcorpora.values()) == sum(
         len(row["rows"]) for row in original) == 1025
     classes = Counter(row["class"] for row in original + extra)
-    report = {"schema": "i07c-c3-r2-main-census-v1",
+    unique = {(row["profile"], row["source_sha256"]) for row in original + extra}
+    overlap = len(original) + len(extra) - len(unique)
+    unique_classes = Counter({(row["profile"], row["source_sha256"]): row["class"]
+                              for row in original + extra}.values())
+    report = {"schema": "i07c-c3-r2-main-census-v2",
               "main_sha256": main_corpus["baseline_sha256"],
               "corpus_r1_sha256": corpus["baseline_sha256"],
               "r2_sha256": corpus["candidate_sha256"],
@@ -71,9 +75,11 @@ def main():
                      for mode, item in reports.items()},
               },
               "frozen_subcorpora": subcorpora,
-              "class_counts": dict(classes),
-              "changed_pairs": len(original) + len(extra),
-              "changed_rows": 1025 + sum(len(row["rows"]) for row in extra),
+              "class_counts_by_mode_entry": dict(classes),
+              "unique_class_counts": dict(unique_classes),
+              "changed_pairs": len(unique),
+              "cross_mode_duplicate_pairs": overlap,
+              "changed_row_entries": 1025 + sum(len(row["rows"]) for row in extra),
               "unclassified": 0,
               "evidence_sha256": {
                   name: sha(HERE / name) for name in (
@@ -84,7 +90,7 @@ def main():
     (HERE / "c3-r2-main-census.json").write_text(json.dumps(report, indent=2) + "\n",
                                                     encoding="utf-8")
     print(json.dumps({"changed_pairs": report["changed_pairs"],
-                      "class_counts": report["class_counts"],
+                      "unique_class_counts": report["unique_class_counts"],
                       "unclassified": report["unclassified"]}))
 
 

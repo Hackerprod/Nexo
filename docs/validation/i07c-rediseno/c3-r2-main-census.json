@@ -1,5 +1,5 @@
 {
-  "schema": "i07c-c3-r2-main-census-v1",
+  "schema": "i07c-c3-r2-main-census-v2",
   "main_sha256": "2baa744852e1081db3a665b3ff2023ca967bf9814bfbc2b08c959d290de3ae96",
   "corpus_r1_sha256": "b4d85c9b291cd010617de45bc5c5ab9d58ca62a4ab7b4ca292726702b81b0075",
   "r2_sha256": "382ac1ba5db297d5d17d2d544ff788f2693f8fa266fc5fccd2f31cd864de9fac",
@@ -145,12 +145,17 @@
       "changed_rows": 57
     }
   },
-  "class_counts": {
+  "class_counts_by_mode_entry": {
     "G1_SHARED_CONSTRUCTOR_RESERVATION": 1193,
     "H1_C2_INHERITED_E0103_REMOVAL": 95
   },
-  "changed_pairs": 1288,
-  "changed_rows": 1291,
+  "unique_class_counts": {
+    "G1_SHARED_CONSTRUCTOR_RESERVATION": 1112,
+    "H1_C2_INHERITED_E0103_REMOVAL": 95
+  },
+  "changed_pairs": 1207,
+  "cross_mode_duplicate_pairs": 81,
+  "changed_row_entries": 1291,
   "unclassified": 0,
   "evidence_sha256": {
     "c3-r2-full-diff-d22.json": "5117ea0de6403632483ad289718c9fca64608eb4a23f6af12e193ab01f0c13fe",

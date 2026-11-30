@@ -121,9 +121,10 @@ R2 emite solo los dos E0103, como exige §4.1.2.4/5 para el análisis
 completo: el constructor pendiente denuncia el conflicto y no debe
 duplicarse como E1303. En L+1, R1 emite **E1303@[130,132) antes de
 NX-E0003@[314,315)** y R2 solo NX-E0003@[314,315). Este es un delta
-real, no identidad de salida. El ADR declara incompleto el análisis tras
-E0003 y no fija qué diagnósticos previos lo acompañan; por ello no
-inferimos que L+1 deba coincidir con el resultado de análisis completo.
+real, no identidad de salida. El ADR §11.1 exige que los diagnósticos
+conservados antes de E0003 sean un subconjunto exacto de la ejecución sin
+cuota, también en subcausa y testigos. La E1303 de R1 no pertenece a esa
+ejecución completa; R2 cumple esta condición en L+1.
 La fuente literal, con `fn F(){}` y `fn Main(){...}`, y las salidas JSON
 por función y límite están en `c3-r2-quota.json`: `F` no emite diagnóstico;
 los spans citados pertenecen a `Main`.
@@ -152,8 +153,12 @@ coinciden **por ID y SHA de fuente** con R1→R2, sin extras de C2. Sus
 cambios), `t` (10.584, 4) y `dirigido5` (6.000, 0); el desglose completo
 está en `c3-r2-main-census.json`. `b`: 18.000 filas, 17.850 pares, 162
 cambios G1. `varied`: 60.100 filas, 60.087 pares, 9 cambios G1 y 95
-cambios H1. Total **1.288 pares y 1.291 filas cambiadas**, 1.193 G1 y
-95 H1; **cero diferencias sin clase, cero casos A**. Los tres diferenciales
+cambios H1. Total **1.288 entradas por modo y 1.291 entradas de fila**,
+pero solo **1.207 pares únicos** por `(perfil, SHA de fuente)`; 81 entradas
+de los modos extra repiten pares del corpus. Son 1.112 G1 y 95 H1 únicos
+(1.193 G1 y 95 H1 por modo). Esta clasificación D22 de G1 quedó
+invalidada por la contrapartida de sitio de B r35; la revisión r36 se
+documenta aparte. Los tres diferenciales
 brutos se guardan por modo, con SHA de ambos binarios y fuente por fila.
 
 | Clase en los tres modos | Respaldadas por oráculo | Exactas | Parciales | Sin oráculo completo |

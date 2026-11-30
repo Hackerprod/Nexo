@@ -1,0 +1,59 @@
+{
+  "schema": "i07c-c3-r2-d14-8000-r36-v1",
+  "rounds": 3,
+  "source_sha256": "aea15a19ba2dac6b2bccf1892a741285ea07b377d68d23bf8e2bc037d6c64870",
+  "source_bytes": 302936,
+  "binary_sha256": {
+    "r1": "b4d85c9b291cd010617de45bc5c5ab9d58ca62a4ab7b4ca292726702b81b0075",
+    "r2": "8fb8f6823fac1adcf1d4922b0d2eb759a8da30adc08a9b22fe4ee9f602c70fd4"
+  },
+  "observations": {
+    "r1": [
+      {
+        "seconds": 86.991,
+        "exit": 1,
+        "stdout_sha256": "d501b6178d8083f40ed295eced25d76593a363e2f2a81562670ec74ca88fb4d2",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "seconds": 97.859,
+        "exit": 1,
+        "stdout_sha256": "d501b6178d8083f40ed295eced25d76593a363e2f2a81562670ec74ca88fb4d2",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "seconds": 87.941,
+        "exit": 1,
+        "stdout_sha256": "d501b6178d8083f40ed295eced25d76593a363e2f2a81562670ec74ca88fb4d2",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ],
+    "r2": [
+      {
+        "seconds": 95.761,
+        "exit": 1,
+        "stdout_sha256": "d501b6178d8083f40ed295eced25d76593a363e2f2a81562670ec74ca88fb4d2",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "seconds": 98.4,
+        "exit": 1,
+        "stdout_sha256": "d501b6178d8083f40ed295eced25d76593a363e2f2a81562670ec74ca88fb4d2",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "seconds": 90.185,
+        "exit": 1,
+        "stdout_sha256": "d501b6178d8083f40ed295eced25d76593a363e2f2a81562670ec74ca88fb4d2",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    ]
+  },
+  "complete": true,
+  "medians_seconds": {
+    "r1": 87.941,
+    "r2": 95.761
+  },
+  "r2_r1": 1.088923255364392,
+  "within_10_percent": true
+}

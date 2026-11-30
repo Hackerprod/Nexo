@@ -29,6 +29,11 @@ def counts(signature):
     return Counter(canonical(item) for item in signature["diagnosticos"])
 
 
+def site_counts(signature):
+    return Counter((item["code"], tuple(item["primary"]))
+                   for item in signature["diagnosticos"])
+
+
 def run(exe, profile, source, case):
     case.write_bytes(source.encode())
     process = subprocess.run([str(exe), "check", str(case), "--profile", profile,
@@ -57,8 +62,12 @@ def trace(stderr):
 def classify(before, c2, r1, after, expected, events):
     old, new, target = counts(before), counts(after), counts(expected)
     removed, added = old - new, new - old
+    old_sites, new_sites, required_sites = (site_counts(value)
+                                             for value in (before, after, expected))
     if added or before["outcome"] != after["outcome"]:
         return "DEFECT_ADDED_OR_OUTCOME", "new diagnostic or outcome change"
+    if old_sites - new_sites - (old_sites - required_sites):
+        return "DEFECT_REQUIRED_SITE_REMOVED", "oracle requires removed code and primary span"
     if not removed or (removed - (old - target)):
         return "DEFECT_REQUIRED_REMOVED", "required diagnostic removed"
     if sum((new - target).values()) + sum((target - new).values()) >= sum((old - target).values()) + sum((target - old).values()):
