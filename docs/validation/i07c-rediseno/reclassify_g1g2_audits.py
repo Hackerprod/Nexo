@@ -2,10 +2,17 @@
 """Reclassify the two frozen G1/G2 trials against the frozen ADR oracle."""
 
 from collections import Counter
+import argparse
+import hashlib
 import json
 from pathlib import Path
+import subprocess
+import sys
 
 HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+sys.path.insert(0, str(HERE))
+from build_r13_d6 import main_signature  # noqa: E402
 
 
 def sites(signature):
@@ -29,6 +36,25 @@ assert len(universe) == 852
 assert all(sites(row["main"]) == sites(row["r1"]) for row in universe if "main" in row)
 by_key = {(tuple(row["rows"]), row["source_sha256"]): row for row in universe}
 assert len(by_key) == 852
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--main-exe", type=Path)
+parser.add_argument("--case-file", type=Path)
+args = parser.parse_args()
+main_sha = None
+if args.main_exe:
+    assert args.case_file is not None
+    main_sha = hashlib.sha256(args.main_exe.read_bytes()).hexdigest()
+    assert main_sha == "2baa744852e1081db3a665b3ff2023ca967bf9814bfbc2b08c959d290de3ae96"
+    args.case_file.parent.mkdir(parents=True, exist_ok=True)
+    for row in universe:
+        args.case_file.write_bytes(row["source"].encode("utf-8"))
+        outcome = subprocess.run(
+            [str(args.main_exe), "check", str(args.case_file), "--profile",
+             row["profile"], "--format", "json"], capture_output=True, timeout=20)
+        assert outcome.returncode in (0, 1) and not outcome.stderr, row["rows"]
+        main = main_signature(json.loads(outcome.stdout))
+        assert sites(main) == sites(row.get("before", row.get("r1"))), row["rows"]
 
 reports = {}
 for name in ("rejected", "no-replay"):
@@ -71,6 +97,7 @@ for name in ("rejected", "no-replay"):
 
 output = {"schema": "i07c-g1g2-oracle-reclassification-v1",
           "basis": "852 frozen sources; sites are (code, primary span) multisets",
+          "main_binary_sha256": main_sha,
           "reports": reports}
 (HERE / "c3-g1g2-oracle-reclassification.json").write_text(
     json.dumps(output, ensure_ascii=False, indent=2) + "\n")

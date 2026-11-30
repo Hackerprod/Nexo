@@ -6,12 +6,12 @@ La decisión del coordinador sustituye la puerta anterior `after - R1 = 0`.
 El recuento reproducible está en
 `docs/validation/i07c-rediseno/reclassify_g1g2_audits.py` y
 `c3-g1g2-oracle-reclassification.json`. Cada sitio es el multiconjunto
-`(code, primary span)`; se cotejan las 852 fuentes por IDs y SHA-256. La
-retirada indebida respecto a `main` se puede verificar directamente en 171
-filas que guardan `main` y `r1` idénticos; las otras 681 guardan `before=R1`,
-por lo que su cifra de retirada respecto a `main` usa la equivalencia
-`main=R1` establecida en el barrido R1/R2 de C3. Pérdida respecto a R1 y
-alta falsa sí se obtienen directamente de las 852 sin esa equivalencia.
+`(code, primary span)`; se cotejan las 852 fuentes por IDs y SHA-256. Se
+ejecutó además `main` `31d91db` (binario SHA-256 `2baa7448…de3ae96`) en las
+852 fuentes bajo `heavy-lock`: sus sitios coincidieron **852/852** con el
+`before`/`r1` congelado, así que (c) se calcula directamente con `main` y no
+por una suposición de equivalencia. El SHA completo y el mandato reproducible
+están en el JSON y en el script.
 
 | Ensayo | Filas con delta anterior | Filas con defecto duro | (a) pérdidas, sitios/filas | (b) altas falsas, sitios/filas | (c) retiradas indebidas, sitios/filas | (d) mejoras, sitios/filas | (e) inconsistencias residuales, sitios/filas |
 |---|---:|---:|---:|---:|---:|---:|---:|

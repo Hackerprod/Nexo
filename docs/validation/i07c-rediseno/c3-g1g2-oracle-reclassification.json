@@ -1,6 +1,7 @@
 {
   "schema": "i07c-g1g2-oracle-reclassification-v1",
   "basis": "852 frozen sources; sites are (code, primary span) multisets",
+  "main_binary_sha256": "2baa744852e1081db3a665b3ff2023ca967bf9814bfbc2b08c959d290de3ae96",
   "reports": {
     "rejected": {
       "binary_sha256": "0bd4cf1d2580ee04fed9ef43f8774a81f90fff70403464728f544e8763bf0044",
