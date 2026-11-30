@@ -10332,6 +10332,96 @@ impl Checker<'_> {
             }
         }
         #[inline(never)]
+        fn enter_if<'a>(
+            checker: &mut Checker<'_>,
+            expr: &'a Expr,
+            context: OwnedCheckContext,
+            visit: FactId,
+        ) -> Entry<'a> {
+            let Expr::If {
+                condition,
+                then_block,
+                otherwise,
+                ..
+            } = expr
+            else {
+                unreachable!("if entry owns an if expression")
+            };
+            let pending_before_if = checker.pending_join_count();
+            let previous_if = checker.active_if_span.replace(expr.span().clone());
+            let pending_before_condition = checker.graph.obligations.len();
+            let branch_context = OwnedCheckContext {
+                expected: context
+                    .expected
+                    .as_ref()
+                    .filter(|_| !context.outer_compare)
+                    .cloned(),
+                expected_span: context
+                    .expected_span
+                    .as_ref()
+                    .filter(|_| !context.outer_compare)
+                    .cloned(),
+                ..context.clone()
+            };
+            let consumer = ConsumerId::new(
+                checker.frame_occurrence_id(expr),
+                ConsumerClass::IfContinuation,
+                0,
+            );
+            let frame = Frame::If(Box::new(IfProgress {
+                expr,
+                consumer,
+                join_record: IfJoinRecord::new(
+                    consumer,
+                    checker.graph.equality_clock.get(),
+                    context.expected.clone(),
+                ),
+                next_child_index: 0,
+                condition,
+                then_block,
+                otherwise: otherwise.as_deref(),
+                context,
+                branch_context,
+                previous_if,
+                pending_before_if,
+                parent_fact: visit,
+                pending_before_condition,
+                stage: IfStage::Condition,
+                branch: None,
+                first: None,
+                first_failed: false,
+                first_anchored: false,
+                first_partial: false,
+                first_span: None,
+                first_for_anchor: None,
+                anchor_error: None,
+                anchor_pending: false,
+                anchor: None,
+            }));
+            let context = OwnedCheckContext::new(CheckContext {
+                expected: Some(&Type::Bool),
+                expected_span: None,
+                check_here: true,
+                anchor: None,
+                outer_compare: false,
+                related_expected: false,
+                deferred_element: false,
+            });
+            let child_visit = checker.graph.child_fact(
+                visit,
+                span_key(condition.span()),
+                FactRole::Expression,
+                FactInheritance::Empty,
+                FactInheritance::Inherit,
+            );
+            Entry {
+                frame,
+                child: condition,
+                context,
+                visit: child_visit,
+            }
+        }
+        #[inline(never)]
         fn for_range_error(
             checker: &Checker<'_>,
             statement: &Statement,
@@ -12617,80 +12707,12 @@ impl Checker<'_> {
                                 FactInheritance::Empty,
                             );
                         }
-                        Expr::If {
-                            condition,
-                            then_block,
-                            otherwise,
-                            ..
-                        } => {
-                            let pending_before_if = self.pending_join_count();
-                            let previous_if = self.active_if_span.replace(inner.span().clone());
-                            let pending_before_condition = self.graph.obligations.len();
-                            let branch_context = OwnedCheckContext {
-                                expected: inner_context
-                                    .expected
-                                    .as_ref()
-                                    .filter(|_| !inner_context.outer_compare)
-                                    .cloned(),
-                                expected_span: inner_context
-                                    .expected_span
-                                    .as_ref()
-                                    .filter(|_| !inner_context.outer_compare)
-                                    .cloned(),
-                                ..inner_context.clone()
-                            };
-                            let consumer = ConsumerId::new(
-                                self.frame_occurrence_id(inner),
-                                ConsumerClass::IfContinuation,
-                                0,
-                            );
-                            frames.push(Frame::If(Box::new(IfProgress {
-                                expr: inner,
-                                consumer,
-                                join_record: IfJoinRecord::new(
-                                    consumer,
-                                    self.graph.equality_clock.get(),
-                                    inner_context.expected.clone(),
-                                ),
-                                next_child_index: 0,
-                                condition,
-                                then_block,
-                                otherwise: otherwise.as_deref(),
-                                context: inner_context,
-                                branch_context,
-                                previous_if,
-                                pending_before_if,
-                                parent_fact: visit,
-                                pending_before_condition,
-                                stage: IfStage::Condition,
-                                branch: None,
-                                first: None,
-                                first_failed: false,
-                                first_anchored: false,
-                                first_partial: false,
-                                first_span: None,
-                                first_for_anchor: None,
-                                anchor_error: None,
-                                anchor_pending: false,
-                                anchor: None,
-                            })));
-                            inner = condition;
-                            inner_context = OwnedCheckContext::new(CheckContext {
-                                expected: Some(&Type::Bool),
-                                expected_span: None,
-                                check_here: true,
-                                anchor: None,
-                                outer_compare: false,
-                                related_expected: false,
-                                deferred_element: false,
-                            });
-                            visit = self.graph.child_fact(
-                                visit,
-                                span_key(inner.span()),
-                                FactRole::Expression,
-                                FactInheritance::Empty,
-                                FactInheritance::Inherit,
-                            );
+                        Expr::If { .. } => {
+                            let entry = enter_if(self, inner, inner_context, visit);
+                            frames.push(entry.frame);
+                            inner = entry.child;
+                            inner_context = entry.context;
+                            visit = entry.visit;
                         }
                         Expr::Match(selection) => {
                             frames.push(Frame::MatchScrutinee(Box::new((inner, inner_context))));
