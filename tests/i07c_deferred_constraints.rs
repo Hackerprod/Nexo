@@ -20,8 +20,14 @@ fn code_primary(source: &str) -> Vec<(String, u64, u64)> {
 fn completed_constructor_does_not_consume_nested_if_reservation() {
     let source = "fn Main(){let ar=[1];let aar=[[1]];var q=[];var r=[];let a0=[q,aar];let a1=(if true then ar else (if ar then [r] else 1));q=r;}";
     let actual = code_primary(source);
-    assert!(actual.contains(&("NX-E0102".into(), 101, 103)), "{actual:?}");
-    assert!(actual.contains(&("NX-E1303".into(), 118, 119)), "{actual:?}");
+    assert!(
+        actual.contains(&("NX-E0102".into(), 101, 103)),
+        "{actual:?}"
+    );
+    assert!(
+        actual.contains(&("NX-E1303".into(), 118, 119)),
+        "{actual:?}"
+    );
 }
 
 #[test]
@@ -29,7 +35,32 @@ fn unresolved_constructor_consumes_nested_if_reservation() {
     let source = "fn Main(){let ar=[1];let aar=[[1]];var q=[];var r=[];let a0=[q,aar];let a1=(if true then ar else (if ar then [r] else 1));}";
     let actual = code_primary(source);
     assert!(actual.contains(&("NX-E0103".into(), 50, 52)), "{actual:?}");
-    assert!(!actual.contains(&("NX-E1303".into(), 118, 119)), "{actual:?}");
+    assert!(
+        !actual.contains(&("NX-E1303".into(), 118, 119)),
+        "{actual:?}"
+    );
+}
+
+#[test]
+fn completed_constructor_reservations_keep_oracle_required_sites() {
+    let cases = include_str!("fixtures/i07c/r2_g1_discriminators.tsv");
+    let mut count = 0;
+    for line in cases.lines() {
+        let fields: Vec<_> = line.split('\t').collect();
+        let [id, profile, source, code, start, end] = fields.as_slice() else {
+            panic!("invalid discriminator row: {line}");
+        };
+        assert_eq!(*profile, "f0-0002-b-v2", "{id}");
+        let expected = (
+            code.to_string(),
+            start.parse::<u64>().unwrap(),
+            end.parse::<u64>().unwrap(),
+        );
+        let actual = code_primary(source);
+        assert!(actual.contains(&expected), "{id}: {actual:?}");
+        count += 1;
+    }
+    assert_eq!(count, 17);
 }
 
 #[test]

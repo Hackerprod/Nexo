@@ -2871,6 +2871,7 @@ struct InferenceGraph {
     published_concrete_roots: HashSet<u64>,
     // First planning visit owns the immutable prefix read by this occurrence.
     read_contexts: HashMap<OccurrenceId, std::sync::Arc<ReadContext>>,
+    variable_reads: Vec<(Span, u64)>,
     if_join_records: HashMap<(ConsumerId, OccurrenceId), IfJoinRecord>,
     active_equality: Option<EqualityId>,
     node_journals: Vec<NodeJournal>,
@@ -8798,6 +8799,7 @@ impl Checker<'_> {
         // of retaining their sum until the compilation ends.
         self.graph.array_unify_cache.clear();
         self.graph.if_join_records.clear();
+        self.graph.variable_reads.clear();
         self.graph.expr_vars.clear();
         self.graph.expression_types.clear();
         self.closures.clear();
@@ -13303,6 +13305,9 @@ impl Checker<'_> {
                     }
                     if let Some(known) = self.graph.locals.get(&local.name_span.start).cloned() {
                         if let Some(id) = known.variable {
+                            if !self.planning {
+                                self.graph.variable_reads.push((span.clone(), id));
+                            }
                             if self.planning {
                                 let occurrence = self.frame_occurrence_id(e);
                                 if !self.graph.read_contexts.contains_key(&occurrence) {
@@ -15628,8 +15633,14 @@ impl Checker<'_> {
                 })
             })
             .collect();
+        let variable_reads = self.graph.variable_reads.clone();
+        let variable_reads: Vec<_> = variable_reads
+            .into_iter()
+            .map(|(span, id)| (span, self.root(id)))
+            .collect();
         for (cause, error) in deferred {
-            let constructor_owns_site = self.own_e0103_consumes_it(cause);
+            let constructor_owns_site =
+                self.own_e0103_consumes_it(cause, error.primary_span.as_ref(), &variable_reads);
             if !constructor_owns_site {
                 if let Some(site) = error.primary_span.as_ref() {
                     self.graph.emitted_sites.remove(&span_key(site));
@@ -15640,7 +15651,12 @@ impl Checker<'_> {
     }
 
     #[inline(never)]
-    fn own_e0103_consumes_it(&mut self, cause: u64) -> bool {
+    fn own_e0103_consumes_it(
+        &mut self,
+        cause: u64,
+        reservation_site: Option<&Span>,
+        variable_reads: &[(Span, u64)],
+    ) -> bool {
         // A prior NX-E0103 is not proof that its constructor remains pending:
         // a compatible equality may complete its component after the
         // diagnostic was recorded. The final read plan carries the completed
@@ -15668,12 +15684,28 @@ impl Checker<'_> {
                 .iter()
                 .filter_map(|(site, known)| {
                     known.variable.and_then(|id| {
-                        self.graph.read_plan.get(site).map(|plan| (id, plan.ty.clone()))
+                        self.graph
+                            .read_plan
+                            .get(site)
+                            .map(|plan| (id, plan.ty.clone()))
                     })
                 })
                 .collect();
             let completed_by_equality = local_reads.into_iter().any(|(id, ty)| {
-                self.root(id) == array_root && self.resolved_join_side(ty).is_some()
+                let local_root = self.root(id);
+                if self.resolved_join_side(ty).is_none() {
+                    return false;
+                }
+                if local_root == array_root {
+                    return true;
+                }
+                reservation_site.is_some_and(|reservation| {
+                    variable_reads.iter().any(|(read, read_root)| {
+                        *read_root == local_root
+                            && reservation.start <= read.start
+                            && read.end <= reservation.end
+                    })
+                })
             });
             if !completed_by_equality {
                 return true;
@@ -16945,6 +16977,7 @@ pub(crate) fn check_with_partial_limit(
             published_members: HashMap::new(),
             published_concrete_roots: HashSet::new(),
             read_contexts: HashMap::new(),
+            variable_reads: Vec::new(),
             if_join_records: HashMap::new(),
             active_equality: None,
             node_journals: Vec::new(),
@@ -18559,6 +18592,7 @@ mod quota_tests {
                 published_members: HashMap::new(),
                 published_concrete_roots: HashSet::new(),
                 read_contexts: HashMap::new(),
+                variable_reads: Vec::new(),
                 if_join_records: HashMap::new(),
                 active_equality: None,
                 node_journals: Vec::new(),
