@@ -1,0 +1,48 @@
+# I07c G1+G2 — informe A de referencia (sin PASS)
+
+Base `c3-ref` R1 `f78289d`; rama experimental
+`i07c-rediseno-c3-g1g2-ref`. El diseño conjunto está en
+`I07c-G1G2-diseno-conjunto.md`. El ensayo de código se conserva **solo** como
+`c3-g1g2-rejected.patch`; `src/check/types.rs` y los tests del árbol publicado
+vuelven al blob R1. `git apply --check` reproduce el parche sin aplicarlo.
+
+| Regla de diseño | Qué demuestra / estado |
+|---|---|
+| Libro por consumidor | D1–D3 necesitan publicar la igualdad compatible que completa el Array compartido aun con una condición o hermana fallida (§4.1.2.2, .4). La reproducción r38 G1 aislada recuperó los 3 sitios y añadió 8 E1303 falsos. |
+| Reserva y denuncia propias | G2 debe decidir `owner`, causa y `EqualityId` **antes** de drenar `PendingDeferredJoin`; una E0103 histórica no consume una reserva propia y una hoja contaminada no presta diagnóstico al padre (§4.1.2.2, .4–5). El ensayo atribuyó dueños, pero no cerró la validez causal de todas las hojas. |
+| Cierre atómico y D5 | La tentativa se revierte sin perder igualdades compatibles; la vista que consume `branch_accept` permanece fijada antes del cierre (r7 P3–P4). No se midieron cuota ni D14 del ensayo rechazado. |
+
+**Discriminadores.** D1–D3 comprueban exactamente los tres E1303 exigidos y
+los ocho prohibidos mediante `scripts/i07c_rd_oracle.py`. El mínimo 127 B,
+M1/M2 de 160/159 B y el mínimo 162 B comprueban que una E0103 anterior no
+retira una reserva cuyo constructor se completa; 17 filas de B fijan los
+sitios protegidos. Los 12 controles reconstruidos de r37 comprueban
+condición, profundidad, posición de hoja y asignación; no son los diez
+originales privados de B. Los 852 casos con oráculo comprueban pérdidas de
+sitios/registros exigidos y altas frente a R1. Los ≥2.000 G1 y el barrido
+previo de 100.000 son controles de falsos positivos más amplios, pero sus
+resultados históricos **no** se transfieren a un binario nuevo.
+
+**Resultado adverso reproducible.** Una variante dirigida obtuvo D1–D3
+exactos y 19/19 tests activos de `i07c_deferred_constraints` (1 ignorado),
+pero la auditoría del ensayo final rechazado `0bd4cf1d…` dio 573/852 casos
+con diferencia prohibida: 625 sitios exigidos retirados, 674 altas, 622
+registros exigidos retirados y 674 altas de registro. D1 añadió otra vez
+E1303 `[118,121)` al restringir el replay; D2/D3 quedaron exactos. La
+ablación sin replay `7b232d5e…` dejó 12 sitios y 9 registros exigidos
+retirados, cero altas, y no recuperó D1–D3. Las salidas completas están en
+`c3-g1g2-rejected-audit.json` y `c3-g1g2-no-replay-audit.json`; el
+comprobador independiente es `check_g1g2_reference.py`. **La referencia no
+cumple (a)–(d); B no debe emitir PASS sobre ella.**
+
+**No cubre.** Falta fijar en el libro el `target_component` y la
+admisibilidad causal de cada igualdad saltada durante la visita: el replay
+post hoc desde la primera hoja confunde restricciones de un hijo contaminado
+con las de su consumidor y completa constructores que deben seguir
+indeterminados. El ensayo no reproduce los 12 controles, ni reejecuta el
+corpus ≥2.000 o los 100.000 previos; tampoco ejecuta 300.000/100.000 nuevos,
+puerta completa, diferencial debug/release, cuota, D14 o `/MAP`. El próximo
+paso de diseño es registrar la igualdad **en el punto exacto en que se
+pospone**, con su dueño, causa y destino, y demostrar el drenaje de una
+muestra de los 573 antes de otro ensayo de producto. Sin esa derivación, el
+modelo conjunto sigue **INCONCLUSO**.

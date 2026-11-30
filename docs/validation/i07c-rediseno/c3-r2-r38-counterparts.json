@@ -1,0 +1,25 @@
+{
+  "schema": "i07c-c3-r2-r38-counterparts-v1",
+  "authority": "F0-0002-second-slice.md §4.1.2.2, §4.1.2.4, §4.1.2.5; B r37",
+  "profile": "f0-0002-b-v2",
+  "cases": [
+    {
+      "id": "D1",
+      "source": "fn Main(){var z=[];(if false then (if 1 then 1 else 1) else (if 1<1 then (if false then (if 1 then z else false) else [1]) else z));}",
+      "oracle_required": [["NX-E1303", 106, 111]],
+      "r2_missing": [["NX-E1303", 106, 111]]
+    },
+    {
+      "id": "D2",
+      "source": "fn Main(){let k=true;var x=[];(if 1==1 then 1 else (if 1 then x else k));let a2=(if 1 then x else (if true then 1 else [1]));}",
+      "oracle_required": [["NX-E1303", 69, 70]],
+      "r2_missing": [["NX-E1303", 69, 70]]
+    },
+    {
+      "id": "D3",
+      "source": "fn Main(){let n=[1];var w=[];let a0=(if 1 then 1 else (if 1 then n else w));let a5=(if true then (if 1 then 1 else 1) else (if 1<1 then w else false));}",
+      "oracle_required": [["NX-E1303", 143, 148]],
+      "r2_missing": [["NX-E1303", 143, 148]]
+    }
+  ]
+}

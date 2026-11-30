@@ -1,0 +1,1083 @@
+diff --git a/src/check/types.rs b/src/check/types.rs
+index 6cda6df..d3fcb11 100644
+--- a/src/check/types.rs
++++ b/src/check/types.rs
+@@ -1120,6 +1120,10 @@ enum EqualityState {
+ #[derive(Clone)]
+ struct PendingDeferredJoin {
+     equality: Option<EqualityId>,
++    owner: Option<(ConsumerId, OccurrenceId)>,
++    role: IfJoinRole,
++    reportable: bool,
++    leaf_occurrence: Option<OccurrenceId>,
+     left: Type,
+     right: Type,
+     constructor: u64,
+@@ -1132,6 +1136,14 @@ struct PendingDeferredJoin {
+     comparison_domain_if_unresolved: Option<PendingComparisonDomain>,
+ }
+ 
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++enum IfJoinRole {
++    Other,
++    Anchor,
++    Own,
++    Replay,
++}
++
+ #[derive(Clone)]
+ struct PendingComparisonDomain {
+     left: Type,
+@@ -2484,6 +2496,7 @@ struct IfProgress<'a> {
+     context: OwnedCheckContext,
+     branch_context: OwnedCheckContext,
+     previous_if: Option<Span>,
++    previous_if_owner: Option<(ConsumerId, OccurrenceId)>,
+     pending_before_if: usize,
+     parent_fact: FactId,
+     pending_before_condition: usize,
+@@ -2507,17 +2520,34 @@ struct IfProgress<'a> {
+ #[derive(Clone)]
+ struct IfJoinRecord {
+     owner: (ConsumerId, OccurrenceId),
++    parent_owner: Option<(ConsumerId, OccurrenceId)>,
++    expression_span: Span,
++    condition_failed: bool,
++    first_child_condition_failed: bool,
+     entry_epoch: u64,
+     external_expected: Option<Type>,
+     reference: Option<(Type, Span)>,
+     witness: Option<IfWitness>,
+     compatible_equalities: Vec<EqualityId>,
++    continuations: Vec<IfContinuation>,
+     diagnostic_reservation: IfDiagnosticReservation,
++    anchor_pending_cause: Option<u64>,
++    deferred_anchor_error: Option<(u64, Box<Diagnostic>)>,
++    deferred_anchor_without_constructor: Option<Box<Diagnostic>>,
+     shape_anchor: Option<IfShapeAnchor>,
+     status: IfResultStatus,
+     legacy: IfLegacy,
+ }
+ 
++#[derive(Clone)]
++struct IfContinuation {
++    occurrence: OccurrenceId,
++    span: Span,
++    ty: Type,
++    valid: bool,
++    reportable: bool,
++}
++
+ #[derive(Clone)]
+ enum IfDiagnosticReservation {
+     Unreserved,
+@@ -2569,15 +2599,29 @@ struct IfLegacy {
+ }
+ 
+ impl IfJoinRecord {
+-    fn new(owner: ConsumerId, entry_epoch: u64, external_expected: Option<Type>) -> Self {
++    fn new(
++        owner: ConsumerId,
++        parent_owner: Option<(ConsumerId, OccurrenceId)>,
++        expression_span: Span,
++        entry_epoch: u64,
++        external_expected: Option<Type>,
++    ) -> Self {
+         Self {
+             owner: (owner, owner.owner),
++            parent_owner,
++            expression_span,
++            condition_failed: false,
++            first_child_condition_failed: false,
+             entry_epoch,
+             external_expected,
+             reference: None,
+             witness: None,
+             compatible_equalities: Vec::new(),
++            continuations: Vec::new(),
+             diagnostic_reservation: IfDiagnosticReservation::Unreserved,
++            anchor_pending_cause: None,
++            deferred_anchor_error: None,
++            deferred_anchor_without_constructor: None,
+             shape_anchor: None,
+             status: IfResultStatus::Absent,
+             legacy: IfLegacy::default(),
+@@ -2586,7 +2630,8 @@ impl IfJoinRecord {
+ 
+     fn note_compatible_equality(&mut self, before: u64, after: u64) {
+         if after > before {
+-            self.compatible_equalities.push(EqualityId(after));
++            self.compatible_equalities
++                .extend(((before + 1)..=after).map(EqualityId));
+         }
+     }
+ 
+@@ -2619,6 +2664,17 @@ impl IfJoinRecord {
+                 let _ = span;
+             }
+         }
++        debug_assert!(
++            self.deferred_anchor_error.is_none()
++                || matches!(
++                    self.diagnostic_reservation,
++                    IfDiagnosticReservation::Reserved(_)
++                )
++        );
++        if let Some((cause, error)) = &self.deferred_anchor_error {
++            debug_assert_eq!(self.anchor_pending_cause.as_ref(), Some(cause));
++            debug_assert_eq!(error.code, "NX-E1303");
++        }
+         let _ = (&self.external_expected, self.status);
+         let legacy = &self.legacy;
+         let _ = (
+@@ -2855,7 +2911,9 @@ struct InferenceGraph {
+     published_concrete_roots: HashSet<u64>,
+     // First planning visit owns the immutable prefix read by this occurrence.
+     read_contexts: HashMap<OccurrenceId, std::sync::Arc<ReadContext>>,
++    variable_reads: Vec<(Span, u64)>,
+     if_join_records: HashMap<(ConsumerId, OccurrenceId), IfJoinRecord>,
++    rejected_parent_leaves: HashSet<((ConsumerId, OccurrenceId), OccurrenceId)>,
+     active_equality: Option<EqualityId>,
+     node_journals: Vec<NodeJournal>,
+     active_facts: HashMap<FactId, VisitFact>,
+@@ -3246,12 +3304,6 @@ impl InferenceGraph {
+                 let root = self.published_root(component);
+                 self.published_concrete_roots.insert(root);
+             }
+-            debug_assert!(
+-                !concrete
+-                    || self
+-                        .published_concrete_roots
+-                        .contains(&self.published_root(component))
+-            );
+         }
+         for component in members {
+             let first_root = self.published_root(first);
+@@ -3683,6 +3735,10 @@ struct Checker<'a> {
+     top_statement_start: u64,
+     top_statement_end: u64,
+     active_if_span: Option<Span>,
++    active_if_owner: Option<(ConsumerId, OccurrenceId)>,
++    active_join_role: IfJoinRole,
++    active_join_reportable: bool,
++    active_join_leaf: Option<OccurrenceId>,
+     analysis_exhausted: bool,
+     quota_error: Option<Box<Diagnostic>>,
+     generator_item: Option<Type>,
+@@ -6318,6 +6374,10 @@ impl Checker<'_> {
+         self.graph
+             .register(ObligationKind::Join(Box::new(PendingDeferredJoin {
+                 equality: self.graph.active_equality,
++                owner: self.active_if_owner,
++                role: self.active_join_role,
++                reportable: self.active_join_reportable,
++                leaf_occurrence: self.active_join_leaf,
+                 left,
+                 right,
+                 constructor,
+@@ -7788,6 +7848,10 @@ impl Checker<'_> {
+                             self.graph.register(ObligationKind::Join(Box::new(
+                                 PendingDeferredJoin {
+                                     equality: self.graph.active_equality,
++                                    owner: self.active_if_owner,
++                                    role: self.active_join_role,
++                                    reportable: self.active_join_reportable,
++                                    leaf_occurrence: self.active_join_leaf,
+                                     left: Type::Deferred(a),
+                                     right: Type::Deferred(b),
+                                     constructor,
+@@ -7816,6 +7880,10 @@ impl Checker<'_> {
+                             self.graph.register(ObligationKind::Join(Box::new(
+                                 PendingDeferredJoin {
+                                     equality: self.graph.active_equality,
++                                    owner: self.active_if_owner,
++                                    role: self.active_join_role,
++                                    reportable: self.active_join_reportable,
++                                    leaf_occurrence: self.active_join_leaf,
+                                     left: Type::Deferred(a),
+                                     right: Type::Deferred(b),
+                                     constructor,
+@@ -7863,6 +7931,10 @@ impl Checker<'_> {
+                             self.graph.register(ObligationKind::Join(Box::new(
+                                 PendingDeferredJoin {
+                                     equality: self.graph.active_equality,
++                                    owner: self.active_if_owner,
++                                    role: self.active_join_role,
++                                    reportable: self.active_join_reportable,
++                                    leaf_occurrence: self.active_join_leaf,
+                                     left: if left_deferred {
+                                         Type::Deferred(id)
+                                     } else {
+@@ -8778,6 +8850,10 @@ impl Checker<'_> {
+         self.top_statement_start = 0;
+         self.top_statement_end = 0;
+         self.active_if_span = None;
++        self.active_if_owner = None;
++        self.active_join_role = IfJoinRole::Other;
++        self.active_join_reportable = true;
++        self.active_join_leaf = None;
+         // Node IDs restart at zero below. If this map were retained, newly
+         // allocated IDs would overwrite the reachable prefix; stale higher
+         // IDs are unreachable. Clearing avoids retaining that stale suffix.
+@@ -8788,6 +8864,8 @@ impl Checker<'_> {
+         // of retaining their sum until the compilation ends.
+         self.graph.array_unify_cache.clear();
+         self.graph.if_join_records.clear();
++        self.graph.rejected_parent_leaves.clear();
++        self.graph.variable_reads.clear();
+         self.graph.expr_vars.clear();
+         self.graph.expression_types.clear();
+         self.closures.clear();
+@@ -8851,6 +8929,7 @@ impl Checker<'_> {
+         if self.analysis_exhausted {
+             return Ok(());
+         }
++        self.replay_if_join_continuations()?;
+         self.resolve_pending_projections(true)?;
+         self.check_inferred_depth()?;
+         let pending_constructors = self.pending_constructors();
+@@ -8968,6 +9047,35 @@ impl Checker<'_> {
+         joins.sort_by_key(|join| join.found.start);
+         let mut failed_numeric_operations = HashSet::new();
+         for join in joins {
++            // A compatible replay equality still contributes to the component,
++            // but a conflict reached through a failed child or an inherited
++            // anchor has no independent diagnostic owner (§4.1.2.5).
++            let withdrawn = !join.reportable
++                || (join.role == IfJoinRole::Anchor
++                    && join.owner.is_some_and(|owner| {
++                        self.graph
++                            .if_join_records
++                            .get(&owner)
++                            .is_some_and(|record| {
++                                record
++                                    .shape_anchor
++                                    .as_ref()
++                                    .is_some_and(|anchor| anchor.owner.is_none())
++                                    && (record.condition_failed
++                                        || (record.parent_owner.is_some_and(|parent| {
++                                            self.graph.if_join_records.get(&parent).is_some_and(
++                                                |parent| {
++                                                    parent.first_child_condition_failed
++                                                        || parent.legacy.first_failed
++                                                            && !parent.legacy.first_partial
++                                                },
++                                            )
++                                        })))
++                            })
++                    }));
++            if withdrawn {
++                continue;
++            }
+             let numeric_owner = join.numeric_domain_owner;
+             let comparison_domain_if_unresolved = join.comparison_domain_if_unresolved;
+             // IDs are never reused before this drain. Storing the original
+@@ -9054,7 +9162,16 @@ impl Checker<'_> {
+             {
+                 continue;
+             }
++            let parent_rejection =
++                if error.code == "NX-E1303" && join.role == IfJoinRole::Replay && join.reportable {
++                    join.owner.zip(join.leaf_occurrence)
++                } else {
++                    None
++                };
+             self.record_error(error);
++            if let Some(rejection) = parent_rejection {
++                self.graph.rejected_parent_leaves.insert(rejection);
++            }
+         }
+         // The queued joins have consumed their EqualityIds. Keeping their
+         // records would make each later AtomicEnd clone the entire history.
+@@ -9415,6 +9532,7 @@ impl Checker<'_> {
+         // its operation. A consumer whose expected witness is that result,
+         // or which checks the result itself, has no independent evidence.
+         let refuted_results = self.graph.refuted_result_sites();
++        self.resolve_if_join_reservations();
+         self.suppress_result_dependents(&refuted_results);
+         Ok(())
+     }
+@@ -10319,6 +10437,100 @@ impl Checker<'_> {
+             }
+         }
+         #[inline(never)]
++        fn enter_if<'a>(
++            checker: &mut Checker<'_>,
++            expr: &'a Expr,
++            context: OwnedCheckContext,
++            visit: FactId,
++        ) -> Entry<'a> {
++            let Expr::If {
++                condition,
++                then_block,
++                otherwise,
++                ..
++            } = expr
++            else {
++                unreachable!("if entry owns an if expression")
++            };
++            let pending_before_if = checker.pending_join_count();
++            let previous_if = checker.active_if_span.replace(expr.span().clone());
++            let pending_before_condition = checker.graph.obligations.len();
++            let branch_context = OwnedCheckContext {
++                expected: context
++                    .expected
++                    .as_ref()
++                    .filter(|_| !context.outer_compare)
++                    .cloned(),
++                expected_span: context
++                    .expected_span
++                    .as_ref()
++                    .filter(|_| !context.outer_compare)
++                    .cloned(),
++                ..context.clone()
++            };
++            let consumer = ConsumerId::new(
++                checker.frame_occurrence_id(expr),
++                ConsumerClass::IfContinuation,
++                0,
++            );
++            let previous_if_owner = checker.active_if_owner.replace((consumer, consumer.owner));
++            let frame = Frame::If(Box::new(IfProgress {
++                expr,
++                consumer,
++                join_record: IfJoinRecord::new(
++                    consumer,
++                    previous_if_owner,
++                    expr.span().clone(),
++                    checker.graph.equality_clock.get(),
++                    context.expected.clone(),
++                ),
++                next_child_index: 0,
++                condition,
++                then_block,
++                otherwise: otherwise.as_deref(),
++                context,
++                branch_context,
++                previous_if,
++                previous_if_owner,
++                pending_before_if,
++                parent_fact: visit,
++                pending_before_condition,
++                stage: IfStage::Condition,
++                branch: None,
++                first: None,
++                first_failed: false,
++                first_anchored: false,
++                first_partial: false,
++                first_span: None,
++                first_for_anchor: None,
++                anchor_error: None,
++                anchor_pending: false,
++                anchor: None,
++            }));
++            let context = OwnedCheckContext::new(CheckContext {
++                expected: Some(&Type::Bool),
++                expected_span: None,
++                check_here: true,
++                anchor: None,
++                outer_compare: false,
++                related_expected: false,
++                deferred_element: false,
++            });
++            let child_visit = checker.graph.child_fact(
++                visit,
++                span_key(condition.span()),
++                FactRole::Expression,
++                FactInheritance::Empty,
++                FactInheritance::Inherit,
++            );
++            Entry {
++                frame,
++                child: condition,
++                context,
++                visit: child_visit,
++            }
++        }
++        #[inline(never)]
+         fn for_range_error(
+             checker: &Checker<'_>,
+             statement: &Statement,
+@@ -11839,6 +12051,7 @@ impl Checker<'_> {
+                         }
+                         IfAction::Done(outcome) => {
+                             checker.active_if_span = progress.previous_if.take();
++                            checker.active_if_owner = progress.previous_if_owner.take();
+                             progress.join_record.legacy.finish_third_result = outcome
+                                 .as_ref()
+                                 .is_ok_and(|(_, _, join_failed)| *join_failed);
+@@ -12604,80 +12817,12 @@ impl Checker<'_> {
+                                 FactInheritance::Empty,
+                             );
+                         }
+-                        Expr::If {
+-                            condition,
+-                            then_block,
+-                            otherwise,
+-                            ..
+-                        } => {
+-                            let pending_before_if = self.pending_join_count();
+-                            let previous_if = self.active_if_span.replace(inner.span().clone());
+-                            let pending_before_condition = self.graph.obligations.len();
+-                            let branch_context = OwnedCheckContext {
+-                                expected: inner_context
+-                                    .expected
+-                                    .as_ref()
+-                                    .filter(|_| !inner_context.outer_compare)
+-                                    .cloned(),
+-                                expected_span: inner_context
+-                                    .expected_span
+-                                    .as_ref()
+-                                    .filter(|_| !inner_context.outer_compare)
+-                                    .cloned(),
+-                                ..inner_context.clone()
+-                            };
+-                            let consumer = ConsumerId::new(
+-                                self.frame_occurrence_id(inner),
+-                                ConsumerClass::IfContinuation,
+-                                0,
+-                            );
+-                            frames.push(Frame::If(Box::new(IfProgress {
+-                                expr: inner,
+-                                consumer,
+-                                join_record: IfJoinRecord::new(
+-                                    consumer,
+-                                    self.graph.equality_clock.get(),
+-                                    inner_context.expected.clone(),
+-                                ),
+-                                next_child_index: 0,
+-                                condition,
+-                                then_block,
+-                                otherwise: otherwise.as_deref(),
+-                                context: inner_context,
+-                                branch_context,
+-                                previous_if,
+-                                pending_before_if,
+-                                parent_fact: visit,
+-                                pending_before_condition,
+-                                stage: IfStage::Condition,
+-                                branch: None,
+-                                first: None,
+-                                first_failed: false,
+-                                first_anchored: false,
+-                                first_partial: false,
+-                                first_span: None,
+-                                first_for_anchor: None,
+-                                anchor_error: None,
+-                                anchor_pending: false,
+-                                anchor: None,
+-                            })));
+-                            inner = condition;
+-                            inner_context = OwnedCheckContext::new(CheckContext {
+-                                expected: Some(&Type::Bool),
+-                                expected_span: None,
+-                                check_here: true,
+-                                anchor: None,
+-                                outer_compare: false,
+-                                related_expected: false,
+-                                deferred_element: false,
+-                            });
+-                            visit = self.graph.child_fact(
+-                                visit,
+-                                span_key(inner.span()),
+-                                FactRole::Expression,
+-                                FactInheritance::Empty,
+-                                FactInheritance::Inherit,
+-                            );
++                        Expr::If { .. } => {
++                            let entry = enter_if(self, inner, inner_context, visit);
++                            frames.push(entry.frame);
++                            inner = entry.child;
++                            inner_context = entry.context;
++                            visit = entry.visit;
+                         }
+                         Expr::Match(selection) => {
+                             frames.push(Frame::MatchScrutinee(Box::new((inner, inner_context))));
+@@ -13292,6 +13437,9 @@ impl Checker<'_> {
+                     }
+                     if let Some(known) = self.graph.locals.get(&local.name_span.start).cloned() {
+                         if let Some(id) = known.variable {
++                            if !self.planning {
++                                self.graph.variable_reads.push((span.clone(), id));
++                            }
+                             if self.planning {
+                                 let occurrence = self.frame_occurrence_id(e);
+                                 if !self.graph.read_contexts.contains_key(&occurrence) {
+@@ -15039,6 +15187,13 @@ impl Checker<'_> {
+         let condition = progress.condition;
+         let then_block = progress.then_block;
+         let otherwise = progress.otherwise;
++        if let Some(expr) = match otherwise {
++            Some(Else::Block(block)) => branch_value_expr(block),
++            Some(Else::If(expr)) => Some(expr.as_ref()),
++            None => None,
++        } {
++            let _ = self.note_if_continuation(&mut progress.join_record, expr);
++        }
+         let expected = progress.branch_context.expected.as_ref();
+         let first = progress.first.clone();
+         let first_failed = progress.first_failed;
+@@ -15057,8 +15212,18 @@ impl Checker<'_> {
+             .filter(|error| error.code == "NX-E1303")
+             && let Some(site) = &error.primary_span
+         {
+-            progress.join_record.diagnostic_reservation =
+-                IfDiagnosticReservation::Consumed(site.clone());
++            if self.graph.emitted_sites.insert(span_key(site)) {
++                if let Some(cause) = progress.join_record.anchor_pending_cause {
++                    progress.join_record.deferred_anchor_error = Some((cause, error.clone()));
++                } else {
++                    progress.join_record.deferred_anchor_without_constructor = Some(error.clone());
++                }
++                progress.join_record.diagnostic_reservation =
++                    IfDiagnosticReservation::Reserved(site.clone());
++            } else {
++                progress.join_record.diagnostic_reservation =
++                    IfDiagnosticReservation::Consumed(site.clone());
++            }
+         } else if anchor_pending {
+             let site = self
+                 .pending_joins()
+@@ -15131,6 +15296,7 @@ impl Checker<'_> {
+                 .map(|value| self.normal_witness_span(value))
+                 .unwrap_or_else(|| Self::primary_span(condition));
+             let equality_before = self.graph.equality_clock.get();
++            let previous_role = std::mem::replace(&mut self.active_join_role, IfJoinRole::Own);
+             let outcome = self.unify_independent(
+                 left,
+                 right,
+@@ -15139,6 +15305,7 @@ impl Checker<'_> {
+                 right_origin,
+                 expected.is_none(),
+             );
++            self.active_join_role = previous_role;
+             if outcome.is_ok() {
+                 progress
+                     .join_record
+@@ -15184,7 +15351,14 @@ impl Checker<'_> {
+             // §13.9: visit the later branch before reporting the first
+             // incompatible continuation. Its independent child errors must
+             // survive even though this join has already failed.
+-            self.record_error(error);
++            if progress.join_record.deferred_anchor_error.is_none()
++                && progress
++                    .join_record
++                    .deferred_anchor_without_constructor
++                    .is_none()
++            {
++                self.record_error(error);
++            }
+             return Ok((first.or(second), true, true));
+         }
+         if anchor_pending {
+@@ -15269,10 +15443,11 @@ impl Checker<'_> {
+                         });
+                     let condition_tainted =
+                         self.graph.fact(*visit).tainted || pending_shape_failure;
++                    let condition_failed = condition_tainted || condition_result.is_err();
++                    progress.join_record.condition_failed = condition_failed;
+                     self.graph.merge_child(progress.parent_fact, *visit, false);
+                     *visit = progress.parent_fact;
+-                    self.graph.fact_mut(*visit).tainted |=
+-                        condition_tainted || condition_result.is_err();
++                    self.graph.fact_mut(*visit).tainted |= condition_failed;
+                     if let Err(error) = condition_result {
+                         if error.operation == Operation::AnalysisLimit {
+                             return IfAction::Done(Err(error));
+@@ -15462,6 +15637,10 @@ impl Checker<'_> {
+ 
+     fn if_after_first(&mut self, progress: &mut IfProgress<'_>) -> Result<(), Box<Diagnostic>> {
+         let then_block = progress.then_block;
++        if let Some(expr) = branch_value_expr(then_block) {
++            progress.join_record.first_child_condition_failed =
++                self.note_if_continuation(&mut progress.join_record, expr);
++        }
+         progress.first_anchored |= branch_value_expr(then_block).is_some_and(|expr| {
+             self.graph
+                 .has(&span_key(expr.span()), OccurrenceFlag::FailedJoin)
+@@ -15493,14 +15672,17 @@ impl Checker<'_> {
+                 .clone()
+                 .unwrap_or_else(|| then_block.span.clone());
+             let equality_before = self.graph.equality_clock.get();
+-            match self.unify_independent(
++            let previous_role = std::mem::replace(&mut self.active_join_role, IfJoinRole::Anchor);
++            let anchor_result = self.unify_independent(
+                 base.clone(),
+                 found.clone(),
+                 base_span.clone(),
+                 found_span.clone(),
+                 found_span,
+                 true,
+-            ) {
++            );
++            self.active_join_role = previous_role;
++            match anchor_result {
+                 Err(error) if error.operation == Operation::AnalysisLimit => return Err(error),
+                 Err(error) => progress.anchor_error = Some(error),
+                 Ok(_) => progress
+@@ -15508,6 +15690,12 @@ impl Checker<'_> {
+                     .note_compatible_equality(equality_before, self.graph.equality_clock.get()),
+             }
+             progress.anchor_pending = self.pending_join_count() > pending_before_anchor;
++            if progress.anchor_pending {
++                progress.join_record.anchor_pending_cause = self
++                    .pending_joins()
++                    .nth(pending_before_anchor)
++                    .map(|join| join.constructor);
++            }
+         }
+         progress.anchor = progress.branch_context.anchor.clone().or_else(|| {
+             ((!progress.first_failed || progress.first_partial) && !progress.first_anchored)
+@@ -15554,6 +15742,150 @@ impl Checker<'_> {
+         Ok(())
+     }
+ 
++    #[inline(never)]
++    fn note_if_continuation(&mut self, record: &mut IfJoinRecord, expr: &Expr) -> bool {
++        let expr = match expr {
++            Expr::Group(inner, _) => inner.as_ref(),
++            other => other,
++        };
++        if matches!(expr, Expr::If { .. }) {
++            let owner = self.frame_occurrence_id(expr);
++            let consumer = ConsumerId::new(owner, ConsumerClass::IfContinuation, 0);
++            if let Some(child) = self.graph.if_join_records.get(&(consumer, owner)) {
++                let child_reports = !child.condition_failed
++                    && !matches!(
++                        child.status,
++                        IfResultStatus::Absent | IfResultStatus::Rejected
++                    );
++                record
++                    .continuations
++                    .extend(child.continuations.iter().cloned().map(|mut entry| {
++                        entry.reportable &= child_reports;
++                        entry
++                    }));
++                return child.condition_failed;
++            }
++            return false;
++        }
++        let ty = self
++            .expression_variable(expr)
++            .map(Type::Deferred)
++            .or_else(|| {
++                self.graph
++                    .expression_types
++                    .get(&span_key(expr.span()))
++                    .cloned()
++            });
++        if let Some(ty) = ty {
++            let valid = !matches!(internal_state(&ty), Some(Type::Tainted | Type::Never));
++            record.continuations.push(IfContinuation {
++                occurrence: self.frame_occurrence_id(expr),
++                span: Self::primary_span(expr),
++                ty,
++                valid,
++                reportable: valid,
++            });
++        }
++        false
++    }
++
++    #[inline(never)]
++    fn replay_if_join_continuations(&mut self) -> Result<(), Box<Diagnostic>> {
++        let causes: HashSet<u64> = self
++            .graph
++            .if_join_records
++            .values()
++            .filter_map(|record| {
++                record
++                    .deferred_anchor_error
++                    .as_ref()
++                    .map(|(cause, _)| *cause)
++            })
++            .collect::<Vec<_>>()
++            .into_iter()
++            .map(|cause| self.root(cause))
++            .collect();
++        let mut books: Vec<_> = self
++            .graph
++            .if_join_records
++            .values()
++            .map(|record| {
++                (
++                    record.expression_span.start,
++                    record.owner,
++                    record.continuations.clone(),
++                )
++            })
++            .collect();
++        books.sort_by_key(|(start, _, _)| *start);
++        let mut replayed = HashSet::new();
++        for (_, owner, mut entries) in books {
++            entries.sort_by_key(|entry| entry.occurrence.preorder);
++            let mut first: Option<IfContinuation> = None;
++            for entry in entries.into_iter().filter(|entry| entry.valid) {
++                if let Some(reference) = &first {
++                    let reference_is_cause =
++                        self.type_mentions_replay_cause(&reference.ty, &causes);
++                    let entry_is_cause = self.type_mentions_replay_cause(&entry.ty, &causes);
++                    let reference_finite = self.resolved_join_side(reference.ty.clone());
++                    let entry_finite = self.resolved_join_side(entry.ty.clone());
++                    let constructor_completion = reference_is_cause
++                        && reference_finite.is_none()
++                        && matches!(entry_finite, Some(Type::Array(_)))
++                        || entry_is_cause
++                            && entry_finite.is_none()
++                            && matches!(reference_finite, Some(Type::Array(_)));
++                    if !constructor_completion {
++                        continue;
++                    }
++                    if !replayed.insert((owner, reference.occurrence, entry.occurrence)) {
++                        continue;
++                    }
++                    let already_attempted = self.graph.equality_records.iter().any(|record| {
++                        record.found == entry.span
++                            && record.operands.0 == reference.ty
++                            && record.operands.1 == entry.ty
++                    });
++                    if already_attempted {
++                        continue;
++                    }
++                    let previous_role =
++                        std::mem::replace(&mut self.active_join_role, IfJoinRole::Replay);
++                    let previous_owner = self.active_if_owner.replace(owner);
++                    let previous_leaf = self.active_join_leaf.replace(entry.occurrence);
++                    let previous_reportable = std::mem::replace(
++                        &mut self.active_join_reportable,
++                        reference.reportable && entry.reportable,
++                    );
++                    let result = self.unify_independent(
++                        reference.ty.clone(),
++                        entry.ty.clone(),
++                        reference.span.clone(),
++                        entry.span.clone(),
++                        entry.span.clone(),
++                        true,
++                    );
++                    self.active_join_role = previous_role;
++                    self.active_if_owner = previous_owner;
++                    self.active_join_leaf = previous_leaf;
++                    self.active_join_reportable = previous_reportable;
++                    if let Err(error) = result {
++                        if error.operation == Operation::AnalysisLimit {
++                            return Err(error);
++                        }
++                    }
++                } else {
++                    first = Some(entry);
++                }
++            }
++        }
++        Ok(())
++    }
++
++    fn type_mentions_replay_cause(&mut self, ty: &Type, causes: &HashSet<u64>) -> bool {
++        matches!(ty, Type::Deferred(id) if causes.contains(&self.root(*id)))
++    }
++
+     fn finish_if_join_record(
+         &mut self,
+         progress: &mut IfProgress<'_>,
+@@ -15585,6 +15917,153 @@ impl Checker<'_> {
+         }
+     }
+ 
++    #[inline(never)]
++    fn resolve_if_join_reservations(&mut self) {
++        let direct: Vec<_> = self
++            .graph
++            .if_join_records
++            .values_mut()
++            .filter_map(|record| {
++                record
++                    .deferred_anchor_without_constructor
++                    .take()
++                    .map(|error| (record.owner, error))
++            })
++            .collect();
++        let deferred: Vec<_> = self
++            .graph
++            .if_join_records
++            .values_mut()
++            .filter_map(|record| {
++                record.deferred_anchor_error.take().map(|(cause, error)| {
++                    if let Some(site) = error.primary_span.as_ref() {
++                        record.diagnostic_reservation =
++                            IfDiagnosticReservation::Consumed(site.clone());
++                    }
++                    (cause, error)
++                })
++            })
++            .collect();
++        let variable_reads = self.graph.variable_reads.clone();
++        let variable_reads: Vec<_> = variable_reads
++            .into_iter()
++            .map(|(span, id)| (span, self.root(id)))
++            .collect();
++        for (cause, error) in deferred {
++            let constructor_owns_site =
++                self.own_e0103_consumes_it(cause, error.primary_span.as_ref(), &variable_reads);
++            if !constructor_owns_site {
++                if let Some(site) = error.primary_span.as_ref() {
++                    self.graph.emitted_sites.remove(&span_key(site));
++                }
++                self.record_error(error);
++            }
++        }
++        for (owner, error) in direct {
++            let (failed, parent_owner, first) = {
++                let record = &self.graph.if_join_records[&owner];
++                (
++                    record.condition_failed
++                        || record.legacy.first_failed && !record.legacy.first_partial,
++                    record.parent_owner,
++                    record.continuations.first().map(|entry| entry.occurrence),
++                )
++            };
++            let first_rejected_by_parent = parent_owner
++                .zip(first)
++                .is_some_and(|key| self.graph.rejected_parent_leaves.contains(&key));
++            if let Some(site) = error.primary_span.as_ref() {
++                self.graph.emitted_sites.remove(&span_key(site));
++            }
++            if !(failed || first_rejected_by_parent) {
++                self.record_error(error);
++            }
++        }
++    }
++
++    #[inline(never)]
++    fn own_e0103_consumes_it(
++        &mut self,
++        cause: u64,
++        reservation_site: Option<&Span>,
++        variable_reads: &[(Span, u64)],
++    ) -> bool {
++        // A failed condition invalidates this if as an operand of its
++        // enclosing union, while §4.1.2.4–5 still requires its branches to
++        // complete their own union. The legacy graph may have propagated an
++        // enclosing anchor into those branches. When the final record has no
++        // pending anchor cause, that E0103 cannot own a reservation in this
++        // union. A record with its own pending cause still needs the final
++        // constructor/read-plan check below: condition failure alone does
++        // not discharge that cause.
++        if reservation_site.is_some_and(|site| {
++            self.graph.if_join_records.values().any(|record| {
++                record.condition_failed
++                    && record.status != IfResultStatus::Valid
++                    && record.anchor_pending_cause.is_none()
++                    && record.expression_span.start <= site.start
++                    && site.end <= record.expression_span.end
++            })
++        }) {
++            return false;
++        }
++        // A prior NX-E0103 is not proof that its constructor remains pending:
++        // a compatible equality may complete its component after the
++        // diagnostic was recorded. The final read plan carries the completed
++        // type for earlier reads of an assigned local at this very root.
++        // It is built from the whole function, including later equalities.
++        let constructors = self.pending_constructors();
++        for (child, array, span) in constructors {
++            let array_root = self.root(array);
++            if array_root != self.root(cause) || self.concrete(child).is_some() {
++                continue;
++            }
++            let has_own_error = self.errors.iter().any(|existing| {
++                existing.code == "NX-E0103"
++                    && existing
++                        .primary_span
++                        .as_ref()
++                        .is_some_and(|site| span_key(site) == span_key(&span))
++            });
++            if !has_own_error {
++                continue;
++            }
++            let local_reads: Vec<_> = self
++                .graph
++                .locals
++                .iter()
++                .filter_map(|(site, known)| {
++                    known.variable.and_then(|id| {
++                        self.graph
++                            .read_plan
++                            .get(site)
++                            .map(|plan| (id, plan.ty.clone()))
++                    })
++                })
++                .collect();
++            let completed_by_equality = local_reads.into_iter().any(|(id, ty)| {
++                let local_root = self.root(id);
++                if self.resolved_join_side(ty).is_none() {
++                    return false;
++                }
++                if local_root == array_root {
++                    return true;
++                }
++                reservation_site.is_some_and(|reservation| {
++                    variable_reads.iter().any(|(read, read_root)| {
++                        *read_root == local_root
++                            && reservation.start <= read.start
++                            && read.end <= reservation.end
++                    })
++                })
++            });
++            if !completed_by_equality {
++                return true;
++            }
++        }
++        false
++    }
++
+     fn if_else_context(&mut self, progress: &IfProgress<'_>, other: &Expr) -> OwnedCheckContext {
+         let inner_shape_conflict = if let Expr::If {
+             then_block,
+@@ -16834,6 +17313,10 @@ pub(crate) fn check_with_partial_limit(
+         top_statement_start: 0,
+         top_statement_end: 0,
+         active_if_span: None,
++        active_if_owner: None,
++        active_join_role: IfJoinRole::Other,
++        active_join_reportable: true,
++        active_join_leaf: None,
+         analysis_exhausted: false,
+         quota_error: None,
+         generator_item: None,
+@@ -16848,7 +17331,9 @@ pub(crate) fn check_with_partial_limit(
+             published_members: HashMap::new(),
+             published_concrete_roots: HashSet::new(),
+             read_contexts: HashMap::new(),
++            variable_reads: Vec::new(),
+             if_join_records: HashMap::new(),
++            rejected_parent_leaves: HashSet::new(),
+             active_equality: None,
+             node_journals: Vec::new(),
+             active_facts: HashMap::new(),
+@@ -18440,6 +18925,10 @@ mod quota_tests {
+             top_statement_start: 0,
+             top_statement_end: 0,
+             active_if_span: None,
++            active_if_owner: None,
++            active_join_role: IfJoinRole::Other,
++            active_join_reportable: true,
++            active_join_leaf: None,
+             analysis_exhausted: false,
+             quota_error: None,
+             generator_item: None,
+@@ -18462,7 +18951,9 @@ mod quota_tests {
+                 published_members: HashMap::new(),
+                 published_concrete_roots: HashSet::new(),
+                 read_contexts: HashMap::new(),
++                variable_reads: Vec::new(),
+                 if_join_records: HashMap::new(),
++                rejected_parent_leaves: HashSet::new(),
+                 active_equality: None,
+                 node_journals: Vec::new(),
+                 active_facts: HashMap::new(),
+diff --git a/tests/i07c_deferred_constraints.rs b/tests/i07c_deferred_constraints.rs
+index 7099d5c..7e2026a 100644
+--- a/tests/i07c_deferred_constraints.rs
++++ b/tests/i07c_deferred_constraints.rs
+@@ -16,6 +16,101 @@ fn code_primary(source: &str) -> Vec<(String, u64, u64)> {
+         .collect()
+ }
+ 
++#[test]
++fn completed_constructor_does_not_consume_nested_if_reservation() {
++    let source = "fn Main(){let ar=[1];let aar=[[1]];var q=[];var r=[];let a0=[q,aar];let a1=(if true then ar else (if ar then [r] else 1));q=r;}";
++    let actual = code_primary(source);
++    assert!(
++        actual.contains(&("NX-E0102".into(), 101, 103)),
++        "{actual:?}"
++    );
++    assert!(
++        actual.contains(&("NX-E1303".into(), 118, 119)),
++        "{actual:?}"
++    );
++}
++
++#[test]
++fn unresolved_constructor_consumes_nested_if_reservation() {
++    let source = "fn Main(){let ar=[1];let aar=[[1]];var q=[];var r=[];let a0=[q,aar];let a1=(if true then ar else (if ar then [r] else 1));}";
++    let actual = code_primary(source);
++    assert!(actual.contains(&("NX-E0103".into(), 50, 52)), "{actual:?}");
++    assert!(
++        !actual.contains(&("NX-E1303".into(), 118, 119)),
++        "{actual:?}"
++    );
++}
++
++#[test]
++fn failed_condition_own_union_witness_preserves_reservation() {
++    let prefix =
++        "fn Main(){let p=true;let ar=[1];let aar=[[1]];let r3=[[[1]]];var q=[];var r=[];var s=[];";
++    for (body, site) in [
++        (
++            "let a0=(if p then 2 else (if ar then ar else (if p then q else [ar])));",
++            (151, 155),
++        ),
++        (
++            "let a2=(if p then true else (if 1 then (if p then s else 1) else r3));",
++            (145, 146),
++        ),
++    ] {
++        let source = format!("{prefix}{body}}}");
++        let actual = code_primary(&source);
++        assert!(
++            actual.contains(&("NX-E1303".into(), site.0, site.1)),
++            "{source}: {actual:?}"
++        );
++    }
++    let valid_condition =
++        format!("{prefix}let a0=(if p then 2 else (if p then ar else (if p then q else [ar])));}}");
++    let actual = code_primary(&valid_condition);
++    assert!(
++        !actual.contains(&("NX-E1303".into(), 151, 155)),
++        "{actual:?}"
++    );
++}
++
++#[test]
++fn nested_failed_conditions_cannot_consume_pending_union_reservation() {
++    let source = "fn Main(){let ar=[1];var q=[];var r=[];var s=[];let b=[q,ar];let a0=(if ar then 1 else (if ar then (if ar then [r] else (if true then s else true)) else r));q=r;}";
++    let actual = code_primary(source);
++    assert_eq!(
++        actual,
++        vec![
++            ("NX-E0103".into(), 27, 29),
++            ("NX-E0103".into(), 36, 38),
++            ("NX-E0103".into(), 45, 47),
++            ("NX-E0102".into(), 72, 74),
++            ("NX-E0102".into(), 91, 93),
++            ("NX-E0102".into(), 103, 105),
++            ("NX-E1303".into(), 141, 145),
++        ]
++    );
++}
++
++#[test]
++fn completed_constructor_reservations_keep_oracle_required_sites() {
++    let cases = include_str!("fixtures/i07c/r2_g1_discriminators.tsv");
++    let mut count = 0;
++    for line in cases.lines() {
++        let fields: Vec<_> = line.split('\t').collect();
++        let [id, profile, source, code, start, end] = fields.as_slice() else {
++            panic!("invalid discriminator row: {line}");
++        };
++        assert_eq!(*profile, "f0-0002-b-v2", "{id}");
++        let expected = (
++            code.to_string(),
++            start.parse::<u64>().unwrap(),
++            end.parse::<u64>().unwrap(),
++        );
++        let actual = code_primary(source);
++        assert!(actual.contains(&expected), "{id}: {actual:?}");
++        count += 1;
++    }
++    assert_eq!(count, 17);
++}
++
+ #[test]
+ fn failed_if_condition_keeps_independent_nested_constructor_causes() {
+     // D9/D12: a failed condition must not erase earlier constructor errors

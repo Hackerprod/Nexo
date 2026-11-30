@@ -1,0 +1,340 @@
+{
+  "schema": "i07c-g1g2-reference-v1",
+  "binary_sha256": "7b232d5ee68b37cf792b96b9e764f891522220ca9ae0520122ba20250e84d7f2",
+  "direct": {
+    "rows": [
+      {
+        "id": "D1",
+        "source_sha256": "7f2ccfa689c257925bfb101be04a1fa83a12ad09a5a43e808467442437cd1fa8",
+        "missing": [
+          [
+            "NX-E1303",
+            [
+              106,
+              111
+            ]
+          ]
+        ],
+        "added": [
+          [
+            "NX-E0103",
+            [
+              16,
+              18
+            ]
+          ],
+          [
+            "NX-E1303",
+            [
+              118,
+              121
+            ]
+          ]
+        ]
+      },
+      {
+        "id": "D2",
+        "source_sha256": "c33333729c5941b3d3e78613ba8ef455a56707f573424408bc1260bcef8b6797",
+        "missing": [
+          [
+            "NX-E1303",
+            [
+              69,
+              70
+            ]
+          ],
+          [
+            "NX-E1303",
+            [
+              112,
+              113
+            ]
+          ]
+        ],
+        "added": [
+          [
+            "NX-E0103",
+            [
+              27,
+              29
+            ]
+          ],
+          [
+            "NX-E1303",
+            [
+              119,
+              122
+            ]
+          ]
+        ]
+      },
+      {
+        "id": "D3",
+        "source_sha256": "1ae29eb115fff3b595ea3c163d96b1d30f078110b7e0f499c8fc7681f08a703e",
+        "missing": [
+          [
+            "NX-E1303",
+            [
+              143,
+              148
+            ]
+          ]
+        ],
+        "added": [
+          [
+            "NX-E0103",
+            [
+              26,
+              28
+            ]
+          ]
+        ]
+      }
+    ],
+    "missing": 4,
+    "added": 5
+  },
+  "audit": {
+    "supported": 852,
+    "removed_required_sites": 12,
+    "added_sites": 0,
+    "removed_required_records": 9,
+    "added_records": 0,
+    "failures": [
+      {
+        "rows": [
+          "b-projections-2026112401:2853"
+        ],
+        "source_sha256": "ed822c9a07d04ea527ff4bafc0af3af1c1047c607285d429573f3dfbe1eddc75",
+        "removed_required_sites": [
+          [
+            "NX-E1303",
+            [
+              199,
+              200
+            ]
+          ]
+        ],
+        "added_sites": [],
+        "removed_required_records": [
+          "{\"code\":\"NX-E1303\",\"expected_type\":\"Bool\",\"found_type\":\"Array<Bool>\",\"primary\":[199,200],\"relations\":[{\"role\":\"expected_type\",\"span\":[127,170]},{\"role\":\"found_type\",\"span\":[199,200]}],\"subcause\":null}"
+        ],
+        "added_records": []
+      },
+      {
+        "rows": [
+          "b-projections-t5-2026112402:1954"
+        ],
+        "source_sha256": "4fe13c76397e69e60deec7e07cb7580b2c7d7409d16ac78687b4b60e8f6b2c43",
+        "removed_required_sites": [
+          [
+            "NX-E1303",
+            [
+              115,
+              116
+            ]
+          ]
+        ],
+        "added_sites": [],
+        "removed_required_records": [
+          "{\"code\":\"NX-E1303\",\"expected_type\":\"Array<I64>\",\"found_type\":\"I64\",\"primary\":[115,116],\"relations\":[{\"role\":\"expected_type\",\"span\":[107,109]},{\"role\":\"found_type\",\"span\":[115,116]}],\"subcause\":null}"
+        ],
+        "added_records": []
+      },
+      {
+        "rows": [
+          "b-projections-t5-2026112402:2557"
+        ],
+        "source_sha256": "75c95cca7bf5b536e6784dfe5420cf08f6570d5bf2cb352f56685bd9200b2c05",
+        "removed_required_sites": [
+          [
+            "NX-E1303",
+            [
+              123,
+              126
+            ]
+          ]
+        ],
+        "added_sites": [],
+        "removed_required_records": [
+          "{\"code\":\"NX-E1303\",\"expected_type\":\"Bool\",\"found_type\":\"Array<Array<Array<Bool>>>\",\"primary\":[123,126],\"relations\":[{\"role\":\"expected_type\",\"span\":[93,116]},{\"role\":\"found_type\",\"span\":[123,126]}],\"subcause\":null}"
+        ],
+        "added_records": []
+      },
+      {
+        "rows": [
+          "b-projections-t5-2026112402:2567"
+        ],
+        "source_sha256": "07d097ea430c21fb612235e94546ca55f681a4650131e77bef07cab0bf38120d",
+        "removed_required_sites": [
+          [
+            "NX-E1303",
+            [
+              156,
+              160
+            ]
+          ]
+        ],
+        "added_sites": [],
+        "removed_required_records": [],
+        "added_records": []
+      },
+      {
+        "rows": [
+          "b-projections-2026112401.json:2853"
+        ],
+        "source_sha256": "ed822c9a07d04ea527ff4bafc0af3af1c1047c607285d429573f3dfbe1eddc75",
+        "removed_required_sites": [
+          [
+            "NX-E1303",
+            [
+              199,
+              200
+            ]
+          ]
+        ],
+        "added_sites": [],
+        "removed_required_records": [
+          "{\"code\":\"NX-E1303\",\"expected_type\":\"Bool\",\"found_type\":\"Array<Bool>\",\"primary\":[199,200],\"relations\":[{\"role\":\"expected_type\",\"span\":[127,170]},{\"role\":\"found_type\",\"span\":[199,200]}],\"subcause\":null}"
+        ],
+        "added_records": []
+      },
+      {
+        "rows": [
+          "b-projections-2026112401.json:2853:alpha"
+        ],
+        "source_sha256": "c0d66c5a3174708e3be51116cbd15dff83c72a90c36916f30b02dc1de802ca2e",
+        "removed_required_sites": [
+          [
+            "NX-E1303",
+            [
+              235,
+              238
+            ]
+          ]
+        ],
+        "added_sites": [],
+        "removed_required_records": [
+          "{\"code\":\"NX-E1303\",\"expected_type\":\"Bool\",\"found_type\":\"Array<Bool>\",\"primary\":[235,238],\"relations\":[{\"role\":\"expected_type\",\"span\":[151,202]},{\"role\":\"found_type\",\"span\":[235,238]}],\"subcause\":null}"
+        ],
+        "added_records": []
+      },
+      {
+        "rows": [
+          "b-projections-t5-2026112402.json:1954"
+        ],
+        "source_sha256": "4fe13c76397e69e60deec7e07cb7580b2c7d7409d16ac78687b4b60e8f6b2c43",
+        "removed_required_sites": [
+          [
+            "NX-E1303",
+            [
+              115,
+              116
+            ]
+          ]
+        ],
+        "added_sites": [],
+        "removed_required_records": [
+          "{\"code\":\"NX-E1303\",\"expected_type\":\"Array<I64>\",\"found_type\":\"I64\",\"primary\":[115,116],\"relations\":[{\"role\":\"expected_type\",\"span\":[107,109]},{\"role\":\"found_type\",\"span\":[115,116]}],\"subcause\":null}"
+        ],
+        "added_records": []
+      },
+      {
+        "rows": [
+          "b-projections-t5-2026112402.json:1954:alpha"
+        ],
+        "source_sha256": "6fdf979f6432fc3ca6057092af94aa47584948d0921e6d4210093c24d1f27568",
+        "removed_required_sites": [
+          [
+            "NX-E1303",
+            [
+              135,
+              136
+            ]
+          ]
+        ],
+        "added_sites": [],
+        "removed_required_records": [
+          "{\"code\":\"NX-E1303\",\"expected_type\":\"Array<I64>\",\"found_type\":\"I64\",\"primary\":[135,136],\"relations\":[{\"role\":\"expected_type\",\"span\":[125,129]},{\"role\":\"found_type\",\"span\":[135,136]}],\"subcause\":null}"
+        ],
+        "added_records": []
+      },
+      {
+        "rows": [
+          "b-projections-t5-2026112402.json:2557"
+        ],
+        "source_sha256": "75c95cca7bf5b536e6784dfe5420cf08f6570d5bf2cb352f56685bd9200b2c05",
+        "removed_required_sites": [
+          [
+            "NX-E1303",
+            [
+              123,
+              126
+            ]
+          ]
+        ],
+        "added_sites": [],
+        "removed_required_records": [
+          "{\"code\":\"NX-E1303\",\"expected_type\":\"Bool\",\"found_type\":\"Array<Array<Array<Bool>>>\",\"primary\":[123,126],\"relations\":[{\"role\":\"expected_type\",\"span\":[93,116]},{\"role\":\"found_type\",\"span\":[123,126]}],\"subcause\":null}"
+        ],
+        "added_records": []
+      },
+      {
+        "rows": [
+          "b-projections-t5-2026112402.json:2557:alpha"
+        ],
+        "source_sha256": "a613d72a9e276985255cf1d084469b205cd43fcd3b78a221bcf4b178197efafa",
+        "removed_required_sites": [
+          [
+            "NX-E1303",
+            [
+              143,
+              148
+            ]
+          ]
+        ],
+        "added_sites": [],
+        "removed_required_records": [
+          "{\"code\":\"NX-E1303\",\"expected_type\":\"Bool\",\"found_type\":\"Array<Array<Array<Bool>>>\",\"primary\":[143,148],\"relations\":[{\"role\":\"expected_type\",\"span\":[109,136]},{\"role\":\"found_type\",\"span\":[143,148]}],\"subcause\":null}"
+        ],
+        "added_records": []
+      },
+      {
+        "rows": [
+          "b-projections-t5-2026112402.json:2567"
+        ],
+        "source_sha256": "07d097ea430c21fb612235e94546ca55f681a4650131e77bef07cab0bf38120d",
+        "removed_required_sites": [
+          [
+            "NX-E1303",
+            [
+              156,
+              160
+            ]
+          ]
+        ],
+        "added_sites": [],
+        "removed_required_records": [],
+        "added_records": []
+      },
+      {
+        "rows": [
+          "b-projections-t5-2026112402.json:2567:alpha"
+        ],
+        "source_sha256": "c3ff23720c41f7b5ae452e5ae6234c64ebd17af5338a5b04914493c5b6acc657",
+        "removed_required_sites": [
+          [
+            "NX-E1303",
+            [
+              180,
+              184
+            ]
+          ]
+        ],
+        "added_sites": [],
+        "removed_required_records": [],
+        "added_records": []
+      }
+    ]
+  }
+}
