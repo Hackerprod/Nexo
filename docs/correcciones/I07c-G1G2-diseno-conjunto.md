@@ -127,10 +127,56 @@ segunda situación se comprueba en D1–D3 y en la muestra restante.
   `w` ya completo se compara con `false` y da E1303 en `[143,148)`.
   Son los cuatro sitios del oráculo, sin E0103 de `w`.
 
-**Pendiente antes del paso 2:** derivar individualmente 19–30 y las doce
+**Pendiente antes del paso 2:** derivar individualmente 25–30 y las doce
 filas de ablación, incluido dueño, causa, destino y contaminación de cada
 igualdad, y confirmar que el conjunto final de sitios y registros coincide
 con el oráculo. No hay 100 % manual todavía; `src/` sigue en R1.
+
+### Derivación manual adicional, casos 19–24
+
+* **19 (`…2479`) y 23 (renombrado `:alpha`).** Los usos `q[0]` tienen una
+  base Array establecida y una relación condicional con su elemento; `r=[]`
+  conserva su propia obligación. En el `if` que contiene `true`, las lecturas
+  de `r` son continuaciones frente a un testigo escalar; la igualdad de forma
+  se rechaza y no se publica una arista hacia β de `r`. La hoja `ar` es otra
+  continuación del mismo consumidor, no un contexto para `r`. `s=[[true]]`
+  fija solo `s`. Al cierre, dueño de la reserva omitida = `if` que consume la
+  lectura `r`, causa = esa lectura, destino = β todavía indeterminado;
+  `NX-E0103` del constructor `r` queda en `[61,63)` / `[71,73)`.
+* **20 (`…2557`) y 24 (renombrado `:alpha`).** `q` y `ar` fallan donde se
+  usan como condiciones Bool; esas cuatro comprobaciones tienen dueños y
+  primarios propios, independientes de las ramas. El `if p then true else
+  aar` reserva su comparación en la hoja `aar`: dueño = ese `if`, causa =
+  `aar`, destino = raíz de su resultado, conflicto Bool/Array completo.
+  El `if q` que lo contiene conserva el testigo parcial Bool para comparar
+  la rama `[q]`: dueño = `if q`, causa = `[q]`, destino = raíz del resultado
+  parcial, conflicto también completo. No se necesita el valor de la
+  condición fallida para comparar esas ramas (§4.1.2.5). `r=[]` no recibe
+  una igualdad compatible que concrete su elemento desde ese resultado
+  inválido y emite E0103 en `[61,63)` / `[71,73)`. Los dos conflictos de
+  rama son E1303 en `[113,116)` y `[123,126)` / `[131,136)` y `[143,148)`.
+  El ensayo sin replay retiró indebidamente el segundo de cada par.
+* **21 (`…2970`).** La primera unión de `1` y `r[0]` puede fijar el
+  elemento de `r` porque la base `r=[]` ya tiene forma Array y el índice es
+  válido: dueño = ese `if`, causa = lectura proyectada, destino = elemento
+  de `r`, compatible con `I64`. No hay igualdad compatible que fije los
+  elementos de `q=[]` ni `s=[]`: las apariciones de `[q]` no convierten en
+  admisible una relación que exigiría el resultado contaminado de otra
+  unión. Ambos constructores conservan E0103 en `[52,54)` y `[70,72)`;
+  el replay retiró la segunda obligación.
+* **22 (`…1954`).** `if ar` falla su condición Bool, pero la comparación
+  de sus continuaciones `ar` y `1` es independiente de esa condición.
+  Dueño = ese `if`, causa = hoja `1`, destino = raíz del resultado de la
+  unión, referencia `Array<I64>` de la primera continuación. La igualdad
+  incompatible se reserva y denuncia como E1303 en `[115,116)`. El segundo
+  `if ar` conserva su E0102 en `[190,192)` y `s=[]` su E0103 en `[70,72)`;
+  ninguna condición fallida retira el E1303 de la primera unión. La
+  ablación sin replay sí lo retiró, aunque no aparecía alta falsa.
+
+En 19–24, los sitios calculados mediante estas restricciones coinciden con
+los del oráculo congelado (los demás E0102 independientes están enumerados
+con sus primarios en el archivo de entradas). **Pendientes 25–30 y las
+otras filas de ablación**; la derivación total sigue incompleta.
 
 La derivación a mano de los 30 casos estratificados, D1–D3 y los 12 de la
 ablación **no está terminada**. No se ha modificado producto ni se infiere PASS.
