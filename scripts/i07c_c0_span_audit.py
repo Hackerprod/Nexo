@@ -46,7 +46,7 @@ REVIEWED_R1_SITES = {
 # the frozen C0 domain table remains unchanged.
 REVIEWED_R2_SITES = {
     ("src/check/types.rs", "if_finish_join", "&& self.graph.emitted_sites.insert(span_key(site))", 1),
-    ("src/check/types.rs", "resolve_if_join_reservations", ".is_some_and(|site| span_key(site) == span_key(&span))", 1),
+    ("src/check/types.rs", "own_e0103_consumes_it", ".is_some_and(|site| span_key(site) == span_key(&span))", 1),
     ("src/check/types.rs", "resolve_if_join_reservations", "self.graph.emitted_sites.remove(&span_key(site));", 1),
 }
 
@@ -153,4 +153,4 @@ if __name__ == "__main__":
         self_test()
         print("G3 self-test passed: line shifts accepted; planted span_key rejected")
     else:
-        print(f"G3 span_key audit passed: {audit()} sites (+1 reviewed R1 site)")
+        print(f"G3 span_key audit passed: {audit()} sites (+1 reviewed R1, +3 reviewed R2)")
