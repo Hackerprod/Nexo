@@ -41,6 +41,14 @@ DOMAIN_COUNTS = {
 REVIEWED_R1_SITES = {
     ("src/check/types.rs", "finish_if_join_record", "let site = span_key(progress.expr.span());", 1),
 }
+# R2 compares and releases only sites already selected as E1303 primaries.
+# These are diagnostic-reservation identities, not raw expression primaries;
+# the frozen C0 domain table remains unchanged.
+REVIEWED_R2_SITES = {
+    ("src/check/types.rs", "if_finish_join", "&& self.graph.emitted_sites.insert(span_key(site))", 1),
+    ("src/check/types.rs", "resolve_if_join_reservations", ".is_some_and(|site| span_key(site) == span_key(&span))", 1),
+    ("src/check/types.rs", "resolve_if_join_reservations", "self.graph.emitted_sites.remove(&span_key(site));", 1),
+}
 
 
 def normalized(expression):
@@ -91,10 +99,11 @@ def audit(root=ROOT):
         for row in inventory["usos"]
     ]
     actual = [("src/check/types.rs", function, expression, ordinal) for function, expression, ordinal, _ in sites(root / "src/check/types.rs")]
-    reviewed = [site for site in actual if site in REVIEWED_R1_SITES]
-    if set(reviewed) != REVIEWED_R1_SITES or len(reviewed) != len(REVIEWED_R1_SITES):
-        raise SystemExit(f"reviewed R1 span_key sites differ: {reviewed}")
-    original = [site for site in actual if site not in REVIEWED_R1_SITES]
+    additions = REVIEWED_R1_SITES | REVIEWED_R2_SITES
+    reviewed = [site for site in actual if site in additions]
+    if set(reviewed) != additions or len(reviewed) != len(additions):
+        raise SystemExit(f"reviewed R1/R2 span_key sites differ: {reviewed}")
+    original = [site for site in actual if site not in additions]
     if original != expected:
         for index, pair in enumerate(zip(expected, original)):
             if pair[0] != pair[1]:
