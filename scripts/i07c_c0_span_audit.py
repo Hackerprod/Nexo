@@ -35,6 +35,18 @@ DOMAIN_COUNTS = {
     "ResultStatus": 120,
     "span de salida": 5,
 }
+# R1's passive legacy snapshot reads the same span-keyed flags that C2 uses.
+# Keep the C0 classification frozen, and review this additional use explicitly:
+# it is a ResultStatus lookup scheduled for OccurrenceId migration with G3.
+REVIEWED_R1_SITES = {
+    ("src/check/types.rs", "finish_if_join_record", "let site = span_key(progress.expr.span());", 1),
+}
+# The stack-only enter_if extraction moves one FactId site from the driver.
+# Its argument is the same condition expression previously held in `inner`.
+REVIEWED_RELOCATION = (
+    ("src/check/types.rs", "resume_non_match", "span_key(inner.span()),", 20),
+    ("src/check/types.rs", "enter_if", "span_key(condition.span()),", 1),
+)
 
 
 def normalized(expression):
@@ -85,16 +97,25 @@ def audit(root=ROOT):
         for row in inventory["usos"]
     ]
     actual = [("src/check/types.rs", function, expression, ordinal) for function, expression, ordinal, _ in sites(root / "src/check/types.rs")]
-    if actual != expected:
-        for index, pair in enumerate(zip(expected, actual)):
+    reviewed = [site for site in actual if site in REVIEWED_R1_SITES]
+    if set(reviewed) != REVIEWED_R1_SITES or len(reviewed) != len(REVIEWED_R1_SITES):
+        raise SystemExit(f"reviewed R1 span_key sites differ: {reviewed}")
+    original = [site for site in actual if site not in REVIEWED_R1_SITES]
+    old, new = REVIEWED_RELOCATION
+    if expected.count(old) != 1 or original.count(new) != 1:
+        raise SystemExit(f"reviewed span_key relocation missing or duplicated: {old!r} -> {new!r}")
+    expected_rest = [site for site in expected if site != old]
+    original_rest = [site for site in original if site != new]
+    if original_rest != expected_rest:
+        for index, pair in enumerate(zip(expected_rest, original_rest)):
             if pair[0] != pair[1]:
                 raise SystemExit(f"unreviewed or changed span_key at site {index + 1}: expected {pair[0]!r}, got {pair[1]!r}")
-        if len(actual) > len(expected):
-            raise SystemExit(f"unreviewed or changed span_key at site {len(expected) + 1}: got {actual[len(expected)]!r}")
-        raise SystemExit(f"span_key site count changed: expected {len(expected)}, got {len(actual)}")
-    if len(actual) != inventory["total"]:
-        raise SystemExit(f"inventory total mismatch: expected {inventory['total']}, got {len(actual)}")
-    return len(actual)
+        if len(original_rest) > len(expected_rest):
+            raise SystemExit(f"unreviewed or changed span_key at site {len(expected_rest) + 1}: got {original_rest[len(expected_rest)]!r}")
+        raise SystemExit(f"span_key site count changed: expected {len(expected_rest)}, got {len(original_rest)}")
+    if len(original) != inventory["total"]:
+        raise SystemExit(f"inventory total mismatch: expected {inventory['total']}, got {len(original)}")
+    return len(original)
 
 
 def self_test():
@@ -110,7 +131,7 @@ def self_test():
         source = SOURCE.read_text(encoding="utf-8")
         target = root / "src/check/types.rs"
         target.write_text("\n\n" + source, encoding="utf-8")
-        assert audit(root) == 240, "moving all source lines must preserve the audit"
+        assert audit(root) == 240, "moving all source lines must preserve the C0 audit"
         target.write_text(source + "\nfn planted_unreviewed_span() { let _ = span_key(&Span::default()); }\n", encoding="utf-8")
         try:
             audit(root)
@@ -118,6 +139,18 @@ def self_test():
             assert "unreviewed or changed span_key" in str(error), error
         else:
             raise AssertionError("a planted raw span_key use passed the audit")
+        before_helper, helper_and_rest = source.split("fn enter_if", 1)
+        changed_source = before_helper + "fn enter_if" + helper_and_rest.replace(
+            "span_key(condition.span()),", "span_key(expr.span()),", 1
+        )
+        assert changed_source != source
+        target.write_text(changed_source, encoding="utf-8")
+        try:
+            audit(root)
+        except SystemExit as error:
+            assert "relocation missing or duplicated" in str(error), error
+        else:
+            raise AssertionError("changed enter_if span_key passed the audit")
         changed = json.loads(frozen_inventory)
         changed["usos"][0]["dominio_destino"] = "Pending"
         inventory_path.write_text(json.dumps(changed), encoding="utf-8")
@@ -134,4 +167,4 @@ if __name__ == "__main__":
         self_test()
         print("G3 self-test passed: line shifts accepted; planted span_key rejected")
     else:
-        print(f"G3 span_key audit passed: {audit()} sites")
+        print(f"G3 span_key audit passed: {audit()} sites (+1 reviewed R1 site)")

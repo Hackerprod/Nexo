@@ -1,0 +1,65 @@
+{
+  "profile": "f0-0002-b-test-types-32-v2",
+  "rows": {
+    "15": {
+      "exit": 0,
+      "stdout_sha256": "37009ecd4b7f01c6bd3eb578db8765134cfe2ba0438e8cfe81c5e9bf267bee7c",
+      "outcome": {
+        "kind": "checked"
+      },
+      "diagnostics": []
+    },
+    "16": {
+      "exit": 0,
+      "stdout_sha256": "37009ecd4b7f01c6bd3eb578db8765134cfe2ba0438e8cfe81c5e9bf267bee7c",
+      "outcome": {
+        "kind": "checked"
+      },
+      "diagnostics": []
+    },
+    "17": {
+      "exit": 1,
+      "stdout_sha256": "3aef3608aee8b5f252d37f4c00a98872631657442eb6aab63da3a24c634aa5b0",
+      "outcome": {
+        "kind": "rejected"
+      },
+      "diagnostics": [
+        {
+          "schema_version": 1,
+          "diagnostic_namespace": "Nexo-proposed-v1",
+          "profile_id": "f0-0002-b-test-types-32-v2",
+          "code": "NX-E0003",
+          "subcause": null,
+          "rule": "NX-E0003",
+          "explanation_id": "NX-E0003",
+          "severity": "error",
+          "stage": "types",
+          "message": "Invalid name, call or type in the proposed profile.",
+          "operation": "analysis.limit",
+          "primary_span": {
+            "file": "C:\\nexo-work\\tmp\\sol-c3-d23-quota-17.n",
+            "start": 300,
+            "end": 303
+          },
+          "related_spans": [],
+          "cause_chain": [],
+          "feature_id": null,
+          "unexpected_token": null,
+          "expected_tokens": [],
+          "expected_tokens_kind": null,
+          "parser_context": null,
+          "recognized_prefix": null,
+          "repair": [],
+          "data": {
+            "budget_kind": "type_solver_steps",
+            "budget_scope": "compilation",
+            "incomplete_analysis": "types",
+            "limit": 32,
+            "observed": 33
+          }
+        }
+      ]
+    }
+  },
+  "equal": true
+}

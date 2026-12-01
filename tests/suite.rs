@@ -39,6 +39,8 @@ mod f0005_l04b;
 mod f0007;
 #[path = "i01_diagnostic.rs"]
 mod i01_diagnostic;
+#[path = "i07c_c3_d5.rs"]
+mod i07c_c3_d5;
 #[path = "i07c_causal_obligations.rs"]
 mod i07c_causal_obligations;
 #[path = "i07c_deferred_constraints.rs"]

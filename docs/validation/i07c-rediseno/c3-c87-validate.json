@@ -1,0 +1,15 @@
+{
+  "schema": "i07c-c3-c87-clean-validate-v1",
+  "clean_commit": "963e8df",
+  "tree": "de81ca7fb0758eb24d98ed42a942548a3972d092",
+  "product_commit": "b682833",
+  "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
+  "command": "sh scripts/validate.sh",
+  "heavy_lock_session": "i07c-rediseno",
+  "validate_script_blob_sha256": "7a1c7a199e4bcb09356bc6d56df8bb80556a5403f59a57cf502343deded130df",
+  "log_sha256": "6916f362d9990e719287c061fc2cbaa05589928a4e5815e2f7f8a83dae6fdeef",
+  "exit_code": 0,
+  "debug": {"run": 2233, "passed": 2233, "skipped": 74},
+  "release": {"run": 2235, "passed": 2235, "skipped": 75},
+  "f5_stack65": {"option_match126": "5/5 exit 0", "result_match126": "5/5 exit 0", "control": "0xc00000fd"}
+}

@@ -4,6 +4,105 @@ use nexo::ir::{CompileError, check_scalar, compile_scalar};
 
 const DV: &str = "(if true then {return;} else {return;})";
 
+fn code_primary(source: &str) -> Vec<(String, u64, u64)> {
+    check_proposed("condition.n", source, false)
+        .unwrap_err()
+        .into_iter()
+        .map(|mut error| {
+            error.publish("condition.n", source).unwrap();
+            let primary = error.primary_span.unwrap();
+            (error.code, primary.start, primary.end)
+        })
+        .collect()
+}
+
+#[test]
+fn failed_if_condition_keeps_independent_nested_constructor_causes() {
+    // D9/D12: a failed condition must not erase earlier constructor errors
+    // or invent a later join site while preserving the visited continuations.
+    let source = "fn Main(){let p=true;let ar=[];var q=[];var r=[];var s=[];let a0=[(if 1then(if p then(if p then q[0]else r[0])else(if q then q else r)) else (if ar then ([r]) else (if p then[0] else q[0]))),r];}";
+    let actual = code_primary(source);
+    for span in [(28, 30), (37, 39), (46, 48), (55, 57)] {
+        assert!(
+            actual.contains(&("NX-E0103".into(), span.0, span.1)),
+            "{actual:?}"
+        );
+    }
+    assert!(actual.contains(&("NX-E0102".into(), 70, 71)), "{actual:?}");
+    assert!(
+        !actual.contains(&("NX-E0102".into(), 118, 119)),
+        "{actual:?}"
+    );
+    assert!(
+        !actual.contains(&("NX-E1303".into(), 125, 126)),
+        "{actual:?}"
+    );
+}
+
+#[test]
+fn failed_if_condition_does_not_reassign_constructor_error_after_first_join() {
+    let source = "fn Main(){let p=true;let ar=[];let aar=[[1]];var q=[];var r=[];var s=[];let a0=[(if p then(if p then(if ar then[0]else r[0])else(if p then[r] else q)) else (if p then (if p then s else aar) else (if p then [r] else r)))];}";
+    let actual = code_primary(source);
+    assert!(actual.contains(&("NX-E0103".into(), 28, 30)), "{actual:?}");
+    assert!(
+        actual.contains(&("NX-E1303".into(), 185, 188)),
+        "{actual:?}"
+    );
+    assert!(
+        !actual.contains(&("NX-E1303".into(), 215, 216)),
+        "{actual:?}"
+    );
+}
+
+#[test]
+fn unmodeled_fixed_variable_witness_keeps_prior_primary() {
+    // D9 no_fijado T1: preserve main until this witness is modeled.
+    let source = "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=[q,(if 1then(if p then[r]else ar)else(if p then[] else s))];let a1=(if p then (if 1 then [q,r] else ar) else (if p then true else ar));}";
+    let actual = code_primary(source);
+    assert!(
+        actual.contains(&("NX-E1303".into(), 186, 190)),
+        "{actual:?}"
+    );
+    assert!(
+        !actual.contains(&("NX-E1303".into(), 196, 198)),
+        "{actual:?}"
+    );
+}
+
+#[test]
+#[ignore = "C4: contaminated condition and constructor duties require one result-status mechanism"]
+fn invalid_if_condition_does_not_lend_branch_type_to_outer_union() {
+    // F0-0002 §4.1.2.5: the inner if is contaminated as a whole. Its
+    // condition error remains, while the outer union has no valid witness
+    // from that branch to compare with its independent `2` continuation.
+    let source = "fn Main(){let a=(if true then (if 1 then true else false) else 2);}";
+    let errors = check_proposed("condition.n", source, false).unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let mut error = errors.into_iter().next().unwrap();
+    error.publish("condition.n", source).unwrap();
+    assert_eq!(error.code, "NX-E0102");
+    assert_eq!(error.subcause.as_deref(), Some("type_mismatch"));
+    let primary = error.primary_span.unwrap();
+    assert_eq!((primary.start, primary.end), (34, 35));
+    assert_eq!(&source[primary.start as usize..primary.end as usize], "1");
+    assert_eq!(
+        error.data.get("expected_type"),
+        Some(&DataValue::String("Bool".into()))
+    );
+    assert_eq!(
+        error.data.get("found_type"),
+        Some(&DataValue::String("I64".into()))
+    );
+    assert!(
+        check_proposed(
+            "condition.n",
+            "fn Main(){let a=(if true then (if true then 2 else 3) else 2);}",
+            false,
+        )
+        .is_ok()
+    );
+}
+
 #[test]
 fn independent_numeric_causes_survive_a_contaminated_binding() {
     // F0-0002 §4.1.2: each source occurrence owns its C; reading x adds none.
