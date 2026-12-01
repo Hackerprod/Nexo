@@ -29,7 +29,12 @@ def derive(facts):
     for event in facts.get("rejected_recursive_assignments", []):
         target = event["target"]
         component = {ident for ident in duties if root(ident) == root(target)}
-        if target in event["rhs_self_occurrences"] and len(component) > 1:
+        # The rejected self-edge cannot discharge itself. A different,
+        # unresolved duty must still be open at this event. A second rejected
+        # assignment cannot reuse a duty already exempted by the first.
+        open_other = component - exempt - {target}
+        open_other = {x for x in open_other if root(x) not in heads}
+        if target in event["rhs_self_occurrences"] and open_other:
             exempt.add(target)
     return sorted(("NX-E0103", *span) for ident, span in duties.items()
                   if root(ident) not in heads and ident not in exempt)

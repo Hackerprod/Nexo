@@ -1,5 +1,10 @@
 # I07c C4 — ConstructorDuty, diseño de referencia para B
 
+**Histórico r39, reemplazado por `I07c-C4-r40-alcance-seguro.md`.** B r40
+refutó la exención recursiva, la atribución causal de las 49 filas y el
+invariante de retirada. Las reglas y titularidades de abajo no son
+implementables; se conservan solo las fuentes y salidas congeladas.
+
 Estado: propuesta de A, **sin PASS** y sin implementación C4. Base de
 producto: C3 reducido `b682833`; G1/G2/G3/G4 quedan fuera. Autoridad:
 F0-0002 §4.1.2.1–5, §13.9, §13.17 y §14.10; F0-0007 §§R1–R6 para
