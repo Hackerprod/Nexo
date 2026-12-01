@@ -71,4 +71,4 @@ Base inicial: `86be04e1fdf5cde1b12d9abbf60cd3f88a03bd1b`, rama
 `f5-b2b-l05b`. Al detectar que `origin/main` avanzó a `a738c18` mientras el
 corte estaba en curso, se hizo fast-forward limpio; ese commit solo añade una
 nota I07c y no cambia el código validado. El SHA del commit de solución y la
-fecha se añadirán después de confirmar el commit.
+fecha: `027e10466002b60125886a457f6622e7db219229` (2026-12-01).
