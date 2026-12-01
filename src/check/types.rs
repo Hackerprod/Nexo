@@ -1301,6 +1301,7 @@ pub(crate) struct InferredTypes {
     pub bindings: HashMap<u64, ResolvedType>,
     pub expressions: HashMap<(u64, u64), ResolvedType>,
     pub closures: HashMap<u64, ClosureInfo>,
+    pub range_fors: HashSet<(u64, u64)>,
 }
 
 #[derive(Clone, Debug)]
@@ -4013,6 +4014,8 @@ struct Checker<'a> {
     generator_item: Option<Type>,
     loop_depth: usize,
     errors: Vec<Box<Diagnostic>>,
+    range_for_spans: HashSet<(u64, u64)>,
+    allowed_range_spans: HashSet<(u64, u64)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -9889,6 +9892,7 @@ impl Checker<'_> {
         iterable: &Expr,
         got: Type,
     ) -> Result<(), Box<Diagnostic>> {
+        let is_range = self.f5 && super::pending_f5::range_for(iterable);
         let got = self
             .resolved_syntax_type(&got)
             .map(|ty| Type::from(&ty))
@@ -9898,6 +9902,7 @@ impl Checker<'_> {
         }
         let item = match got {
             Type::Generator { item, .. } => (*item).clone(),
+            Type::I64 if is_range => Type::I64,
             Type::Array(_) => {
                 if self.f5 {
                     return Err(super::pending_f5::diagnostic(
@@ -9944,7 +9949,26 @@ impl Checker<'_> {
                 nominal_sources: HashSet::new(),
             },
         );
+        if is_range && !self.planning {
+            let mut range = iterable;
+            while let Expr::Group(inner, _) = range {
+                range = inner;
+            }
+            let Expr::Binary { right: upper, .. } = range else {
+                unreachable!("range selector owns a binary expression")
+            };
+            if self.resume_range_for(upper) {
+                return Ok(());
+            }
+            self.range_for_spans
+                .insert((range.span().start, range.span().end));
+        }
         Ok(())
+    }
+
+    fn resume_range_for(&self, upper: &Expr) -> bool {
+        let result_status = span_key(upper.span());
+        self.graph.has(&result_status, OccurrenceFlag::FailedJoin)
     }
 
     fn prepare_assignment_plan(&mut self, place: &Expr, value: &Expr) {
@@ -10576,6 +10600,39 @@ impl Checker<'_> {
             }
         }
         #[inline(never)]
+        fn enter_for<'a>(
+            checker: &mut Checker<'_>,
+            statement: &'a Statement,
+            visit: FactId,
+        ) -> Entry<'a> {
+            let Statement::For { iterable, .. } = statement else {
+                unreachable!("for entry owns a for statement")
+            };
+            if checker.f5 && super::pending_f5::range_for(iterable) {
+                let mut range = iterable;
+                while let Expr::Group(inner, _) = range {
+                    range = inner;
+                }
+                checker
+                    .allowed_range_spans
+                    .insert((range.span().start, range.span().end));
+            }
+            Entry {
+                frame: Frame::StatementFor(statement, 0),
+                child: iterable,
+                context: OwnedCheckContext {
+                    expected: None,
+                    expected_span: None,
+                    check_here: true,
+                    anchor: None,
+                    outer_compare: false,
+                    related_expected: false,
+                    deferred_element: false,
+                },
+                visit,
+            }
+        }
+        #[inline(never)]
         fn enter_neg_not<'a>(
             expr: &'a Expr,
             context: OwnedCheckContext,
@@ -10628,7 +10685,8 @@ impl Checker<'_> {
                 };
             }
             let pending_before = checker.pending_join_count();
-            let numeric = super::operators::is_arithmetic(op, checker.f5);
+            let numeric = super::operators::is_arithmetic(op, checker.f5)
+                || matches!(op.as_str(), "..<" | "..=");
             let operator_site = span_key(expr.span());
             let frame = Frame::Binary(Box::new((expr, context, pending_before, visit)));
             let child_visit = checker.graph.child_fact(
@@ -10747,25 +10805,6 @@ impl Checker<'_> {
             }
         }
         #[inline(never)]
-        fn for_range_error(
-            checker: &Checker<'_>,
-            statement: &Statement,
-        ) -> Option<Box<Diagnostic>> {
-            let Statement::For { iterable, span, .. } = statement else {
-                unreachable!("for range entry owns a for statement")
-            };
-            (checker.f5 && super::pending_f5::range_for(iterable)).then(|| {
-                super::pending_f5::diagnostic(
-                    "L05",
-                    Span {
-                        file: span.file.clone(),
-                        start: span.start,
-                        end: span.start + 3,
-                    },
-                )
-            })
-        }
-        #[inline(never)]
         fn index_range_error(checker: &Checker<'_>, expr: &Expr) -> Option<Box<Diagnostic>> {
             let Expr::Index {
                 index, selector, ..
@@ -10784,7 +10823,12 @@ impl Checker<'_> {
             else {
                 unreachable!("binary range entry owns a binary expression")
             };
-            (checker.f5 && matches!(op.as_str(), "..<" | "..=")).then(|| {
+            (checker.f5
+                && matches!(op.as_str(), "..<" | "..=")
+                && !checker
+                    .allowed_range_spans
+                    .contains(&(expr.span().start, expr.span().end)))
+            .then(|| {
                 super::pending_f5::range_outside_for(checker.operator_span(
                     left.span(),
                     right.span(),
@@ -11520,7 +11564,8 @@ impl Checker<'_> {
                         else {
                             unreachable!("binary frame owns a binary")
                         };
-                        let numeric = super::operators::is_arithmetic(op, checker.f5);
+                        let numeric = super::operators::is_arithmetic(op, checker.f5)
+                            || matches!(op.as_str(), "..<" | "..=");
                         let left_domain_failed = numeric
                             && error.primary_span.as_ref() == Some(&Checker::primary_span(left))
                             && error.data.get("expected_type")
@@ -11564,7 +11609,8 @@ impl Checker<'_> {
                         Ok(left_type),
                     ) = (expr, &result)
                     {
-                        let numeric = super::operators::is_arithmetic(op, checker.f5);
+                        let numeric = super::operators::is_arithmetic(op, checker.f5)
+                            || matches!(op.as_str(), "..<" | "..=");
                         let pending_domain = checker.graph.has(
                             &span_key(&Checker::primary_span(left)),
                             OccurrenceFlag::PendingDomain,
@@ -11650,7 +11696,8 @@ impl Checker<'_> {
                             .graph
                             .has(&span_key(left.span()), OccurrenceFlag::Deferred)
                     {
-                        let numeric = super::operators::is_arithmetic(op, checker.f5);
+                        let numeric = super::operators::is_arithmetic(op, checker.f5)
+                            || matches!(op.as_str(), "..<" | "..=");
                         let pending_before_operator = checker.pending_join_count();
                         frames.push(Frame::BinaryDeferredRight(Box::new(
                             BinaryDeferredProgress {
@@ -11688,7 +11735,8 @@ impl Checker<'_> {
                         Ok(left_type),
                     ) = (expr, &result)
                     {
-                        let numeric = super::operators::is_arithmetic(op, checker.f5);
+                        let numeric = super::operators::is_arithmetic(op, checker.f5)
+                            || matches!(op.as_str(), "..<" | "..=");
                         if !checker.graph.has(
                             &span_key(&Checker::primary_span(left)),
                             OccurrenceFlag::PendingDomain,
@@ -12546,22 +12594,12 @@ impl Checker<'_> {
                             };
                             continue 'evaluate;
                         }
-                        Statement::For { iterable, .. } => {
-                            if let Some(error) = for_range_error(self, statement) {
-                                ready_result = Some(Err(error));
-                                continue 'evaluate;
-                            }
-                            frames.push(Frame::StatementFor(statement, 0));
-                            inner = iterable;
-                            inner_context = OwnedCheckContext {
-                                expected: None,
-                                expected_span: None,
-                                check_here: true,
-                                anchor: None,
-                                outer_compare: false,
-                                related_expected: false,
-                                deferred_element: false,
-                            };
+                        Statement::For { .. } => {
+                            let entry = enter_for(self, statement, visit);
+                            frames.push(entry.frame);
+                            inner = entry.child;
+                            inner_context = entry.context;
+                            visit = entry.visit;
                             continue 'evaluate;
                         }
                         Statement::Match(selection) => {
@@ -13941,7 +13979,8 @@ impl Checker<'_> {
                                 },
                             )));
                     }
-                    if super::operators::is_arithmetic(op, self.f5)
+                    if (super::operators::is_arithmetic(op, self.f5)
+                        || matches!(op.as_str(), "..<" | "..="))
                         && let Some((variable, domain)) = self.pending_operation_guard(left)
                     {
                         self.defer_nominal_domain(
@@ -13969,7 +14008,8 @@ impl Checker<'_> {
                         Type::I64
                     });
                 }
-                if super::operators::is_arithmetic(op, self.f5)
+                if (super::operators::is_arithmetic(op, self.f5)
+                    || matches!(op.as_str(), "..<" | "..="))
                     && self.pending_join_count() > pending_before_left
                 {
                     // ADR §4.1.2.4-5: an internal failed join contaminates
@@ -14009,7 +14049,10 @@ impl Checker<'_> {
                         Type::I64
                     });
                 }
-                if super::operators::is_arithmetic(op, self.f5) && l != Type::I64 {
+                if (super::operators::is_arithmetic(op, self.f5)
+                    || matches!(op.as_str(), "..<" | "..="))
+                    && l != Type::I64
+                {
                     independent_right.expect("independent binary right operand");
                     return Err(mismatch(
                         Self::primary_span(left),
@@ -14758,7 +14801,7 @@ impl Checker<'_> {
                         )));
                 }
             }
-            if super::operators::is_arithmetic(op, self.f5)
+            if (super::operators::is_arithmetic(op, self.f5) || matches!(op, "..<" | "..="))
                 && let Some((variable, domain)) = self.pending_operation_guard(right)
             {
                 self.defer_nominal_domain(
@@ -14917,7 +14960,7 @@ impl Checker<'_> {
         expected: Option<&Type>,
         expected_span: Option<&Span>,
     ) -> Result<Type, Box<Diagnostic>> {
-        if super::operators::is_arithmetic(op, self.f5) {
+        if super::operators::is_arithmetic(op, self.f5) || matches!(op, "..<" | "..=") {
             right_result?;
             if self.graph.fact_mut(visit).tainted {
                 return Ok(Type::Tainted);
@@ -16482,7 +16525,7 @@ impl Checker<'_> {
         result: Result<Type, Box<Diagnostic>>,
         right_tainted: bool,
     ) -> Result<bool, Box<Diagnostic>> {
-        let numeric = super::operators::is_arithmetic(op, self.f5);
+        let numeric = super::operators::is_arithmetic(op, self.f5) || matches!(op, "..<" | "..=");
         let right_failed = result.is_err();
         match result {
             Ok(ty) if numeric && left_domain_failed && !right_tainted => {
@@ -17247,6 +17290,8 @@ pub(crate) fn check_with_partial_limit(
         generator_item: None,
         loop_depth: 0,
         errors: Vec::new(),
+        range_for_spans: HashSet::new(),
+        allowed_range_spans: HashSet::new(),
         graph: InferenceGraph {
             equality_clock: std::rc::Rc::new(std::cell::Cell::new(0)),
             equality_records: Vec::new(),
@@ -17324,6 +17369,7 @@ pub(crate) fn check_with_partial_limit(
         if let Err(error) = checker.function(function) {
             checker.record_error(error);
         }
+        inferred.range_fors.extend(checker.range_for_spans.drain());
         #[cfg(test)]
         stats.push(FunctionCheckStats {
             function_ordinal: checker.function_ordinal,
@@ -18857,6 +18903,8 @@ mod quota_tests {
             generator_item: None,
             loop_depth: 0,
             errors: Vec::new(),
+            range_for_spans: HashSet::new(),
+            allowed_range_spans: HashSet::new(),
             closures: HashMap::new(),
             saved_closures: HashMap::new(),
             generator_slots: HashMap::new(),

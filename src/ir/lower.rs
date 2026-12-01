@@ -1528,6 +1528,7 @@ fn compile_ast_with_flow_limit<'a>(
         super::verify::verify_program(&program).map_err(CompileError::InvalidIr)?;
     }
     if ast.f5_operators
+        && limits.profile_id == "f0-0005-b-v1"
         && let Some(span) = f5_capabilities(ast).first.map(|(_, span)| span)
     {
         return Err(CompileError::Rejected(vec![l08_barrier(span)]));
@@ -1660,7 +1661,8 @@ fn f5_capabilities(ast: &Ast) -> F5Capabilities {
                     right,
                     span,
                 } => {
-                    if crate::check::operators::needs_f5(op)
+                    if (crate::check::operators::needs_f5(op)
+                        || matches!(op.as_str(), "..<" | "..="))
                         && first.as_ref().is_none_or(|(prior, _)| span.start < *prior)
                     {
                         first = Some((span.start, span.clone()));
@@ -7770,9 +7772,16 @@ impl Lower<'_> {
                             ungrouped = inner;
                         }
                         if let Expr::Binary {
-                            op, left, right, ..
+                            op,
+                            left,
+                            right,
+                            span,
                         } = ungrouped
                             && matches!(op.as_str(), "..<" | "..=")
+                            && self
+                                .inferred_bindings
+                                .range_fors
+                                .contains(&(span.start, span.end))
                         {
                             tasks.push(Task::ForRangeAfterLower {
                                 statement,
@@ -11379,13 +11388,25 @@ mod tests {
                             pending.push(Node::Statement(otherwise));
                         }
                     }
-                    Statement::For { iterable, body, .. }
-                    | Statement::While {
-                        condition: iterable,
-                        body,
-                        ..
-                    } => {
+                    Statement::For { iterable, body, .. } => {
+                        let mut range = iterable;
+                        while let Expr::Group(inner, _) = range {
+                            range = inner;
+                        }
+                        if matches!(range, Expr::Binary { op, .. } if matches!(op.as_str(), "..<" | "..="))
+                        {
+                            checked
+                                .inferred
+                                .range_fors
+                                .insert((range.span().start, range.span().end));
+                        }
                         pending.push(Node::Expr(iterable));
+                        pending.push(Node::Block(body));
+                    }
+                    Statement::While {
+                        condition, body, ..
+                    } => {
+                        pending.push(Node::Expr(condition));
                         pending.push(Node::Block(body));
                     }
                     Statement::Expr { value, .. } => pending.push(Node::Expr(value)),
@@ -11466,6 +11487,41 @@ mod tests {
             &checked.inferred,
             analysis_limits(ReducedProfile::F5ControlInternal),
         )
+    }
+
+    #[test]
+    fn f5_type_checker_records_the_range_for_strategy() {
+        let source = "fn Main(){for i in 0..<2{}}";
+        let ast = parse::parse_f5_hidden("case.n", source).unwrap();
+        let checked = crate::check::check_for_compilation_with_type_limit(
+            "case.n",
+            source,
+            &ast,
+            false,
+            1_000_000,
+            "f0-0005-b-v1",
+        );
+        assert!(checked.errors.is_empty(), "{:?}", checked.errors);
+        assert!(checked.internal_error.is_none());
+        let range = ast.functions[0]
+            .body
+            .statements
+            .iter()
+            .find_map(|statement| {
+                let Statement::For { iterable, .. } = statement else {
+                    return None;
+                };
+                Some(iterable.span())
+            })
+            .unwrap();
+        assert!(
+            checked
+                .inferred
+                .range_fors
+                .contains(&(range.start, range.end)),
+            "{:?}",
+            checked.inferred.range_fors
+        );
     }
 
     #[test]
