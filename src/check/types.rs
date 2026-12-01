@@ -9312,8 +9312,19 @@ impl Checker<'_> {
         // Registration order is the checker visit order for each leaf.
         // A source span's start alone does not determine that order (§4.1.2).
         let mut failed_numeric_operations = HashSet::new();
+        let mut frozen_sites = HashSet::new();
         for mut join in joins {
             if let Some(error) = join.immediate_error.take() {
+                let site = span_key(error.primary_span.as_ref().expect("join diagnostic site"));
+                if !frozen_sites.insert(site) {
+                    continue;
+                }
+                // A source join was classified before the later projection
+                // replay. That replay may have emitted a derived diagnostic
+                // at the same site; the frozen classification owns it.
+                self.errors
+                    .retain(|existing| existing.primary_span.as_ref().map(span_key) != Some(site));
+                self.graph.emitted_sites.remove(&site);
                 self.record_error(error);
                 continue;
             }
