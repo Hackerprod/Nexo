@@ -1119,6 +1119,7 @@ enum EqualityState {
 
 #[derive(Clone)]
 struct PendingDeferredJoin {
+    immediate_error: Option<Box<Diagnostic>>,
     equality: Option<EqualityId>,
     left: Type,
     right: Type,
@@ -4937,7 +4938,7 @@ impl Checker<'_> {
             .obligations
             .iter()
             .filter_map(|entry| match entry {
-                ObligationKind::Join(join) => Some(join.as_ref()),
+                ObligationKind::Join(join) if join.immediate_error.is_none() => Some(join.as_ref()),
                 _ => None,
             })
     }
@@ -4947,24 +4948,13 @@ impl Checker<'_> {
             .obligations
             .iter_mut()
             .filter_map(|entry| match entry {
-                ObligationKind::Join(join) => Some(join.as_mut()),
+                ObligationKind::Join(join) if join.immediate_error.is_none() => Some(join.as_mut()),
                 _ => None,
             })
     }
 
     fn pending_join_count(&self) -> usize {
         self.pending_joins().count()
-    }
-
-    fn truncate_pending_joins(&mut self, length: usize) {
-        let mut seen = 0;
-        self.graph.obligations.retain(|entry| match entry {
-            ObligationKind::Join(_) => {
-                seen += 1;
-                seen <= length
-            }
-            _ => true,
-        });
     }
 
     fn pending_domain_count(&self) -> usize {
@@ -6642,6 +6632,7 @@ impl Checker<'_> {
         }
         self.graph
             .register(ObligationKind::Join(Box::new(PendingDeferredJoin {
+                immediate_error: None,
                 equality: self.graph.active_equality,
                 left,
                 right,
@@ -6652,6 +6643,28 @@ impl Checker<'_> {
                 branch: policy.branch,
                 related_expected: policy.related_expected,
                 numeric_domain_owner: self.graph.fact(fact).numeric_domain_owner,
+                comparison_domain_if_unresolved: None,
+            })));
+    }
+
+    fn defer_join_diagnostic(&mut self, error: Box<Diagnostic>) {
+        let site = error
+            .primary_span
+            .clone()
+            .expect("join mismatch has a primary source site");
+        self.graph
+            .register(ObligationKind::Join(Box::new(PendingDeferredJoin {
+                immediate_error: Some(error),
+                equality: None,
+                left: Type::Never,
+                right: Type::Never,
+                constructor: 0,
+                left_origin: site.clone(),
+                found: site,
+                recursive_origin: None,
+                branch: true,
+                related_expected: false,
+                numeric_domain_owner: None,
                 comparison_domain_if_unresolved: None,
             })));
     }
@@ -8115,6 +8128,7 @@ impl Checker<'_> {
                             let constructor = self.root(a);
                             self.graph.register(ObligationKind::Join(Box::new(
                                 PendingDeferredJoin {
+                                    immediate_error: None,
                                     equality: self.graph.active_equality,
                                     left: Type::Deferred(a),
                                     right: Type::Deferred(b),
@@ -8143,6 +8157,7 @@ impl Checker<'_> {
                             node.recursive_join = true;
                             self.graph.register(ObligationKind::Join(Box::new(
                                 PendingDeferredJoin {
+                                    immediate_error: None,
                                     equality: self.graph.active_equality,
                                     left: Type::Deferred(a),
                                     right: Type::Deferred(b),
@@ -8190,6 +8205,7 @@ impl Checker<'_> {
                         {
                             self.graph.register(ObligationKind::Join(Box::new(
                                 PendingDeferredJoin {
+                                    immediate_error: None,
                                     equality: self.graph.active_equality,
                                     left: if left_deferred {
                                         Type::Deferred(id)
@@ -9289,17 +9305,18 @@ impl Checker<'_> {
                 self.record_error(error);
             }
         }
-        let mut joins = self.take_pending_kind(|entry| match entry {
+        let joins = self.take_pending_kind(|entry| match entry {
             ObligationKind::Join(join) => Ok(join),
             other => Err(other),
         });
-        // Source order makes dedup deterministic. Reversing this private
-        // traversal cannot change output: resolved sites have distinct keys
-        // and are sorted with other diagnostics; unresolved sites share the
-        // same constructor primary (§13.9).
-        joins.sort_by_key(|join| join.found.start);
+        // Registration order is the checker visit order for each leaf.
+        // A source span's start alone does not determine that order (§4.1.2).
         let mut failed_numeric_operations = HashSet::new();
-        for join in joins {
+        for mut join in joins {
+            if let Some(error) = join.immediate_error.take() {
+                self.record_error(error);
+                continue;
+            }
             let numeric_owner = join.numeric_domain_owner;
             let comparison_domain_if_unresolved = join.comparison_domain_if_unresolved;
             // IDs are never reused before this drain. Storing the original
@@ -15544,20 +15561,17 @@ impl Checker<'_> {
             // §13.9: visit the later branch before reporting the first
             // incompatible continuation. Its independent child errors must
             // survive even though this join has already failed.
-            self.record_error(error);
+            if matches!(error.code.as_str(), "NX-E1303" | "NX-E0102") {
+                self.defer_join_diagnostic(error);
+            } else {
+                self.record_error(error);
+            }
             return Ok((first.or(second), true, true));
         }
         if anchor_pending {
             return Ok((first.or(second), true, true));
         }
         if first_failed || second_failed {
-            if first_anchored && first_failed || second_anchored && second_failed {
-                // The comparison was still visited for solver accounting.
-                // Its queued conflict depends on a branch that already owns
-                // the failure (F0-0002 §13.9), so it has no source site of
-                // its own at the final drain.
-                self.truncate_pending_joins(pending_before_join);
-            }
             // §13.9 retains a later independent branch error even when the
             // earlier branch has an invalid child. The first branch can still
             // supply a valid partial type; the second branch's own failure
@@ -15570,7 +15584,11 @@ impl Checker<'_> {
                 if error.operation == Operation::AnalysisLimit {
                     return Err(error);
                 }
-                self.record_error(error);
+                if matches!(error.code.as_str(), "NX-E1303" | "NX-E0102") {
+                    self.defer_join_diagnostic(error);
+                } else {
+                    self.record_error(error);
+                }
             }
             return Ok((
                 if first_failed && !first_partial {
@@ -15588,7 +15606,16 @@ impl Checker<'_> {
                 first_anchored && first_failed || second_anchored && second_failed,
             ));
         }
-        join?;
+        if let Err(error) = join {
+            if error.operation == Operation::AnalysisLimit {
+                return Err(error);
+            }
+            if matches!(error.code.as_str(), "NX-E1303" | "NX-E0102") {
+                self.defer_join_diagnostic(error);
+                return Ok((first.or(second), true, true));
+            }
+            return Err(error);
+        }
         let pending_join = self.pending_join_count() > pending_before_join;
         Ok((
             if pending_join {
