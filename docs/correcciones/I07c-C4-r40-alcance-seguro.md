@@ -125,7 +125,7 @@ La referencia `c4_duty_reference.py` y el generador
 `c4_r40_refgen.py` son modelos de hechos, no código de producto.
 Sus siete fallos recursivos actuales delimitan el alcance reducido.
 `c4_r40_variants.py` deriva 40/40 variantes nuevas sin recursión,
-cruzando ocho formas de constructor con cinco desplazamientos de fuente;
+cruzando ocho formas de constructor con cinco contextos escalares distintos;
 el oráculo solo compara la derivación ya congelada. Esto verifica el
 subconjunto, no recupera los siete fallos de B.
 `c4_r40_ideal_gate.py` ejecuta el contrafactual **raw** (C3 menos E0103

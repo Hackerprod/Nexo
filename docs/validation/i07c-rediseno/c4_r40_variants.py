@@ -1,7 +1,7 @@
 """Forty new nonrecursive variants derived from explicit constructor facts.
 
-Five independent padding positions are crossed with eight constructor
-shapes. Facts are frozen before the oracle is called; it compares only.
+Five scalar program contexts are crossed with eight constructor shapes.
+Facts are frozen before the oracle is called; it compares only.
 """
 import json
 from pathlib import Path
@@ -19,6 +19,13 @@ FAMILIES = {
     'late_nested_head': ('var q=[];var r=[q];q=[1];', [[0, 2]], [1, 2]),
     'nested_let': ('var q=[];let a=[q];', [], [1]),
 }
+CONTEXTS = (
+    ('', ''),
+    ('let pad=0;', ''),
+    ('let pad=true;', ''),
+    ('', 'Print(1);'),
+    ('let pad=0;', 'Print(true);'),
+)
 
 
 def spans(src):
@@ -36,8 +43,8 @@ def spans(src):
 def run():
     rows = {}
     for name, (body, eq, heads) in FAMILIES.items():
-        for n in range(5):
-            src = f'fn Main(){{let pad{n}={n};{body}}}'
+        for n, (before, after) in enumerate(CONTEXTS):
+            src = f'fn Main(){{{before}{body}{after}}}'
             ds = spans(src)
             # The parent of [[],[]] comes first by byte start. The two
             # independent inner duties remain open.
