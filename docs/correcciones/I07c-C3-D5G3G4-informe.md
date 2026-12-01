@@ -69,6 +69,17 @@ significativamente peor. El JSON por intento y el arnés están en
 binario quedó invalidada y no cuenta como evidencia. La sonda de 65 KiB
 sigue no determinista y la puerta final continúa pendiente.
 
+Para estabilizar la puerta sin elevar la pila, C3 extrajo la entrada de
+`if` de `Checker::drive` a `enter_if` con `#[inline(never)]`, siguiendo
+`f921810` sin traer su lógica G1/G2. La medición nueva, con binarios R1/C3
+distintos y 105 pares, dio R1 6/105 (5,71 %, Wilson 95 %: 2,64–11,91 %)
+y C3 0/105 (0 %, 0–3,53 %), CPU media 35,4 %. Archivo
+`c3-stack-rate-extracted-c87.json`. La cuota TYPES 15/16/17 y diez H1
+reproducidos desde `d563086` dan C2 == C3; en los diez H1, la diferencia
+de `main` consiste exclusivamente en E0103 retiradas y C3 conserva esa
+retirada. `c3-c87-quota.json` y `c3-c87-h1.json` fijan hashes y salidas.
+La puerta completa y los 20 corpus quedan por ejecutar sobre este árbol.
+
 D14 sobre 8.000 lecturas, tres pares intercalados bajo el cerrojo:
 mediana C2-PERF `9f1539f` 100,206 s; D5 `f11ee03` 105,026 s, +4,81 %
 (límite +10 %). Los seis procesos dieron salida, exit y stderr idénticos;
