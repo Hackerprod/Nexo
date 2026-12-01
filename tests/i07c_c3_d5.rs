@@ -1,4 +1,5 @@
-//! D5: the match arm consumes the published if view once. These are
+//! D5: any branch whose value is an `if` (an `if` branch or a `match` arm)
+//! consumes the published if view once; D5 is an observable no-op. These are
 //! conservation controls from R6-final §7 and the frozen D21 table.
 
 use std::{fs, process::Command};

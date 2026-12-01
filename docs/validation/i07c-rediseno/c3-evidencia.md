@@ -22,9 +22,9 @@ solo toca estos cinco ficheros):
 | `scripts/i07c_c0_span_audit.py` | `326df5b5adc0605d1d7e3c0c117c76acc2e1842f` | `46116022a14f5c518fa4c89bb901545da3319b99badcdce6f79974075b53bbe6` |
 | `tests/i07c_c3_d5.rs` (nuevo, 1 test) | `181c2e2a4d3c2764f184f4a2d200a2dcb99777c6` | `a13099eb06ec518b9d5bc5324c32a20a7322c2feada6f9e2895487aec8cd1da3` |
 | `tests/suite.rs` (+2 líneas de registro) | `28526d0d379c802b0be71996d80cc878f378feb9` | `aaf88a159529869ae68c4f5d57103167d708b563e7185ba61cd138c7c79e1a52` |
-| `tests/i07c_deferred_constraints.rs` (+99, solo altas: 3 tests) | `7099d5c857bad5d710ba8e2fb713ddfd61a84d95` | `f4504d5c0cdcd164890271361d7d536dac18d6cdad9b931beccf2293474e570a` |
+| `tests/i07c_deferred_constraints.rs` (+99, solo altas: 4 tests, 1 `#[ignore]`) | `7099d5c857bad5d710ba8e2fb713ddfd61a84d95` | `f4504d5c0cdcd164890271361d7d536dac18d6cdad9b931beccf2293474e570a` |
 
-Corrección frente al árbol preparado por Luna: faltaban los 3 tests nuevos de
+Corrección frente al árbol preparado por Luna: faltaban los 4 tests nuevos de
 `tests/i07c_deferred_constraints.rs` de la referencia (por eso Luna medía
 2.230/2.232 y la referencia 2.233/2.235); se importaron del blob de `4e6e2ba`
 (ninguna línea existente editada: `git diff` sin líneas eliminadas). Además se
@@ -88,3 +88,23 @@ razón por par/medias/mínimos), pero queda anotado para el revisor.
 Las 15 filas D6 `match` y las cinco T5-array (1089, 1217, 1373, 1421, 1559)
 fallan como en C2 (dependen de G1–G4). G1/G2/G3/G4 y proyecciones quedan fuera
 de I07c según `I07c-C3-reducido-cierre.md`. Nada de eso se arregla aquí.
+
+### 16.º defecto conocido (test `#[ignore]`)
+
+`tests/i07c_deferred_constraints.rs` recibe 4 tests nuevos, no 3; el cuarto,
+`invalid_if_condition_does_not_lend_branch_type_to_outer_union`, está
+`#[ignore = "C4: ..."]`. Fuente: `(if true then (if 1 then true else false) else 2)`.
+main, C2 y C3 emiten E0102 más una E1303 extra de la unión exterior; el test exige
+solo E0102. No es regresión (idéntico en main y C2) y está ligado a G1/G2, ya
+declarado fuera de I07c. Es un defecto conocido adicional a las 15 filas D6.
+
+Recuento exacto de lo que añade C3 (`git diff f668043..877832e -- tests`): 5
+`#[test]` en total y 1 `#[ignore]`: `tests/i07c_c3_d5.rs` (fichero nuevo) 1 `#[test]`;
+`tests/i07c_deferred_constraints.rs` 4 `#[test]`, de ellos 1 `#[ignore]`;
+`tests/suite.rs` solo +2 líneas de registro (0 tests). Las cifras 2.233/2.235
+de nextest cuentan los ejecutados; el ignorado se omite.
+
+Nota sobre D5: la vista sirve a toda rama cuyo valor sea un `if` (`if` o `match`),
+no solo a brazos de `match`, y D5 es un NO-OP observable en C3 (controles de
+conservación).
+
