@@ -5,8 +5,9 @@ de C2 + vista D5. D5 es **no-op observable**: B halló C3 = R1 en
 ≈100.000 programas, 852 filas y 103 firmas, con vista = flags en
 44.609/44.609 usos; cero mejoras, pérdidas, altas falsas o retiradas.
 La vista cubre toda rama cuyo valor sea `if` y estructura C6. Tras
-extraer `enter_if`, pila 65 KiB: C3 0/105, R1 6/105, CPU 35,4 %;
-Wilson 95 % en `c3-stack-rate-extracted-c87.json`. Cuota C2 = C3 en
+extraer `enter_if`, dos series de pila 65 KiB: C3 0/210, R1 15/210,
+CPU 34–35 %; Wilson 95 % por serie en `c3-stack-rate-*-c87.json`.
+Cuota C2 = C3 en
 15/16/17 y cinco fronteras L±1 (13/12/9/8/30), con E0003 en L+1
 (`c3-c87-quota*.json`). H1: diez fuentes C2 = C3 y solo E0103 retiradas
 frente a `main` (`c3-c87-h1.json`); B r35 acreditó 95/95 H1.
