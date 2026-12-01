@@ -13,6 +13,8 @@ Cada ocurrencia fuente de `[]`, `[e]` u otro constructor Array posee un
 `ConstructorDuty` propio: `OccurrenceId` del constructor, `EqualityId` de
 las restricciones compatibles que determinan su elemento, componente de
 elemento, origen, ordinal de creación y estado `Open/Resolved/Rejected`.
+`Rejected` exige una causa del constructor mismo; rechazar una igualdad
+consumidora externa no cambia ese estado ni borra el deber.
 `ResultStatus` de una rama y `JoinRecord` de su consumidor aportan hechos
 de resolución, pero no adquieren ni cancelan el deber de un constructor
 ajeno. Una igualdad pendiente guarda la obligación; una igualdad rechazada
@@ -112,6 +114,21 @@ cardinalidad.
   el deber se decide por igualdad publicada, no por el valor del índice
   o la rama ejecutada. Cualquier E0103 prematura de C3 sigue abierta
   para C4.
+
+En los nueve casos base, el cierre de deberes se deriva así; la matriz
+siguiente aplica los diez cambios de cada fila y fija cada sitio primario.
+
+| Fila base | Deberes de constructor y cierre | C obligatorio independiente |
+|---|---|---|
+| M2 | `q=[]` recibe testigo exterior de `aar`; el ciclo `q[0]`/`q` rechazado no lo cancela. Se omite E0103. | E0102 de condición y dos E1303 de continuaciones. |
+| RS1 | No hay constructor Array ni E0103. | E0102 de condición; la variante Bool descubre E1303 exterior. |
+| W1 | `q=[]`, `r=[]`, `s=[]` y `[r,s]` conservan sus testigos compatibles hasta el cierre; ningún elemento queda libre. | E0102 de condición y asignación tardía; tres E1303 independientes. |
+| W1a | Los mismos deberes anteriores cierran sin `q=aar`; no se inventa E0103 por retirar esa igualdad rechazada. | E0102 de condición y tres E1303. |
+| SB | `r=[]` se resuelve con la igualdad interior `r`/`ar`, aun con condición inválida. `s=[]` queda abierto y emite E0103. | E0102 de la condición `ar`. |
+| W2 | Los deberes de `q=[]` y `r=[]` no autorizan completar retrospectivamente el `[]` interior de `a0`; este emite E0103. | E1303 de la unión posterior en `a1`. |
+| atomic_78 | `r=[]` y `q=[]` son deberes distintos; `[r,q]` los relaciona y la asignación posterior completa el elemento. Se omiten ambos E0103. | E1303 de la forma incompatible; `no_pair` deja ambos deberes abiertos. |
+| W0 | `r=[]` y `q=[]` se relacionan por `Print([r,q])` y cierran con la asignación posterior. Se omiten ambos E0103. | E1303 de la forma incompatible; `no_print` deja ambos abiertos. |
+| F06 | `r=[]` se completa con `r=[3]` al final; se omite E0103. | E1303 de la unión y E0102 posterior, sin absorción mutua. |
 
 ## Matriz de oráculo y comparación
 
