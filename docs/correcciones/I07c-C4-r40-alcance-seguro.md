@@ -101,6 +101,16 @@ no sustituye la comparación completa por código, subcausa y primario.
 
 `c4-r40-site-inventory.json` conserva fuente SHA, falta y extra exactos
 de las 49 filas mixtas. La columna `projection` es descriptiva.
+La nueva ablación `c4-r40-ablation.json` repite las 124 variantes de B:
+124/124 modeladas y 87 aún con diferencia E1303/E0102 tras quitar la
+proyección. En las 41 filas mixtas con selector hay 111 variantes de
+ablación y 86 persistencias: M2 7/7, W1 34/36, W1a 34/36, W2 11/25,
+F06 0/7. Por tanto, F06 depende de la proyección en estas variantes,
+pero su mecanismo sigue sin estar aislado; W2 mezcla dependencias. Cada
+ID guarda sus claves de ablación y el delta no E0103. El mínimo de B
+sin selector y con E1303@124, más M2/W1/W1a persistentes, identifican
+la limitación de la igualdad recursiva rechazada; no se llama G1/G2 a
+ninguna persistencia por compartir sentencia con un selector.
 RS1-0/1/2/4/5/9 y M2-6 tienen causa de `ResultStatus` contrastada por
 ablación de condición sana/contaminada y 11 variantes de B; son
 candidatas C4. Las restantes 42 son **conocidas por sitio**:
@@ -140,3 +150,18 @@ raw documenta los contraejemplos. El gate contrafactual comprueba solo
 `ConflictReservationId`, que B deberá exigir en el diff de código. La
 puerta con binario C4 real, suite
 completa, diferencial y pila siguen pendientes tras PASS de B r41.
+
+**Resultado del gate r40 (SHA de fuentes `08abba73…`; binarios main
+`fa3ff906…`, C3 `4ca72518…`):** 30.201 fuentes únicas, 27.379
+modeladas, 2.822 no modeladas; main rechazó 29.926 y coincidió con C3
+en 30.201/30.201 salidas por código y primario. El raw acepta
+indebidamente 84 fuentes que el oráculo rechaza: 34 con E1303/E0102
+exigido y ausente en C3, 50 con E0103 exigido en otro sitio. Incluye
+A1 y A3 (E1303@124) y B7 (E0102@111), índices 30150, 30152 y 30164
+del JSON. El guarded conserva el E0103 en 2.485 fuentes donde no hay
+conflicto no E0103 emitido y tiene **0 aceptaciones indebidas** frente
+al oráculo. Esta cifra verifica el invariante de aceptación del
+contrafactual; el propio filtro de elegibilidad usa al árbitro para
+construir el experimento y no representa código C4. Los defectos por
+sitio de C3 y los siete fallos recursivos de la referencia siguen
+abiertos. No se declara PASS ni se amplía el subconjunto por este gate.

@@ -4,6 +4,8 @@ from pathlib import Path
 
 BASE = Path(__file__).parent
 audit = json.loads((BASE / 'c4-r39-audit.json').read_text(encoding='utf-8'))
+ablation_path = BASE / 'c4-r40-ablation.json'
+ablation = json.loads(ablation_path.read_text(encoding='utf-8')) if ablation_path.exists() else None
 
 mixed = ('D:W1_atomic_compound', 'D:W1a_without_later_assignment',
          'D:M2_partial_witness_chain', 'D:W2_no_retroactive_context',
@@ -23,6 +25,18 @@ for row in audit['sites49']:
     else:
         item['classification'] = 'EQUALITY_CONTINUATION_LIMITATION_UNPROVEN_PER_SITE'
         item['owner'] = 'known'
+    if ablation:
+        keys = ablation['by_id'].get(row['id'], [])
+        persistent = [key for key in keys if ablation['rows'][key]['still_differs']]
+        item['ablation'] = dict(variants=len(keys), still_differs=len(persistent),
+                                persistent_keys=persistent)
+        if item['owner'] == 'known' and keys:
+            if persistent:
+                item['classification'] = ('PERSISTS_WITHOUT_PROJECTION_RECURSIVE_EQUALITY_BOOK'
+                                          if row['id'].startswith(('M2-', 'W1-', 'W1a-'))
+                                          else 'PERSISTS_WITHOUT_PROJECTION_CAUSE_UNRESOLVED')
+            else:
+                item['classification'] = 'PROJECTION_NECESSARY_IN_ABLATION_CAUSE_UNRESOLVED'
     rows.append(item)
 contract = {}
 for key in mixed:
@@ -34,6 +48,8 @@ out = dict(schema='c4-r40-site-inventory-v1', source='c4-r39-audit.json',
            ablation_b40=dict(variants_without_projection=124,
                              still_differ_non_e0103=87,
                              interpretation='projection alone is not a causal discriminator'),
+           ablation_r40=(dict(variants=ablation['variants'], modeled=ablation['modeled'],
+                             still_differ=ablation['still_differ']) if ablation else None),
            sites49=rows, mixed_contract11=contract)
 (BASE / 'c4-r40-site-inventory.json').write_text(
     json.dumps(out, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')

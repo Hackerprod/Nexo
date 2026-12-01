@@ -1,0 +1,2197 @@
+{
+  "schema": "c4-r40-ideal-counterfactual-v1",
+  "seed": 391188,
+  "source_sha256": "08abba73c7c8c153b6276c76174af4c3a1fd5f19f5f18c073c463a210b243a6f",
+  "main_sha256": "fa3ff906723e8d9889307bccfd15c825fb0ee348a75e73de302dabe54b762158",
+  "c3_sha256": "4ca72518c6f942a7345b74cc87554d87ce797fcd9575c7a1ef0aca09ae4cf1a6",
+  "counts": {
+    "total": 30201,
+    "modeled": 27379,
+    "unmodeled": 2822,
+    "main_rejected": 29926,
+    "raw_accept_oracle_reject": 84,
+    "guarded_accept_oracle_reject": 0,
+    "raw_accept_oracle_accept": 0,
+    "guarded_retained": 2485,
+    "main_c3_mismatch": 0
+  },
+  "hazardous": [
+    {
+      "index": 278,
+      "source": "fn Main(){let pad278=278;let p=true;let ar=[1];var q=[];var r=[];var s=[];(if true then r else (if r then 1 else q[0]));s=[1];(if p then [q,r] else (if r then [r] else []));}",
+      "c3": [
+        [
+          "NX-E0103",
+          53,
+          55
+        ],
+        [
+          "NX-E0103",
+          62,
+          64
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          99,
+          100
+        ],
+        [
+          "NX-E0102",
+          152,
+          153
+        ]
+      ]
+    },
+    {
+      "index": 803,
+      "source": "fn Main(){let pad803=803;let p=true;let ar=[1];var q=[];var r=[];var s=[];s=[[]];Print([[[1]],q]);let a2=[[true],s];Print([[[1]],r[0]]);}",
+      "c3": [
+        [
+          "NX-E0103",
+          71,
+          73
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          77,
+          79
+        ]
+      ]
+    },
+    {
+      "index": 822,
+      "source": "fn Main(){let pad822=822;let p=true;let ar=[1];var q=[];var r=[];var s=[];s=[[true]];q=s;let a2=[r[0],[]];}",
+      "c3": [
+        [
+          "NX-E0103",
+          62,
+          64
+        ],
+        [
+          "NX-E0103",
+          96,
+          105
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          102,
+          104
+        ]
+      ]
+    },
+    {
+      "index": 1526,
+      "source": "fn Main(){let pad1526=1526;let p=true;let ar=[1];var q=[];var r=[];var s=[];Print([[q,r],q]);(if true then [q,r] else (if q then q[0] else true));let a2=[ar,s];}",
+      "c3": [
+        [
+          "NX-E0103",
+          55,
+          57
+        ],
+        [
+          "NX-E0103",
+          64,
+          66
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          89,
+          90
+        ],
+        [
+          "NX-E0102",
+          122,
+          123
+        ]
+      ]
+    },
+    {
+      "index": 1587,
+      "source": "fn Main(){let pad1587=1587;let p=true;let ar=[1];var q=[];var r=[];var s=[];s=[[]];let a1=[[r],q[0]];let a2=(if true then [r] else []);let a3=[[[1]],r];}",
+      "c3": [
+        [
+          "NX-E0103",
+          73,
+          75
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          79,
+          81
+        ]
+      ]
+    },
+    {
+      "index": 1651,
+      "source": "fn Main(){let pad1651=1651;let p=true;let ar=[1];var q=[];var r=[];var s=[];q=s;r=[[]];q=[[q,r]];(if p then s else (if false then [1] else ar));}",
+      "c3": [
+        [
+          "NX-E0103",
+          55,
+          57
+        ],
+        [
+          "NX-E0103",
+          64,
+          66
+        ],
+        [
+          "NX-E0103",
+          73,
+          75
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          83,
+          85
+        ]
+      ]
+    },
+    {
+      "index": 2771,
+      "source": "fn Main(){let pad2771=2771;let p=true;let ar=[1];var q=[];var r=[];var s=[];Print([s,r]);s=[[]];q=r;let a3=[[[1]],[q]];}",
+      "c3": [
+        [
+          "NX-E0103",
+          55,
+          57
+        ],
+        [
+          "NX-E0103",
+          64,
+          66
+        ],
+        [
+          "NX-E0103",
+          73,
+          75
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          92,
+          94
+        ]
+      ]
+    },
+    {
+      "index": 2799,
+      "source": "fn Main(){let pad2799=2799;let p=true;let ar=[1];var q=[];var r=[];var s=[];(if true then [1] else (if true then [q,r] else r));r=[q];let a2=[r[0],r[0]];s=q;}",
+      "c3": [
+        [
+          "NX-E0103",
+          55,
+          57
+        ],
+        [
+          "NX-E0103",
+          64,
+          66
+        ],
+        [
+          "NX-E0103",
+          73,
+          75
+        ],
+        [
+          "NX-E0103",
+          141,
+          152
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          131,
+          132
+        ],
+        [
+          "NX-E1303",
+          113,
+          118
+        ]
+      ]
+    },
+    {
+      "index": 3223,
+      "source": "fn Main(){let pad3223=3223;let p=true;let ar=[1];var q=[];var r=[];var s=[];Print([[1],q]);s=[[q]];let a2=q[0];r=[[]];}",
+      "c3": [
+        [
+          "NX-E0103",
+          64,
+          66
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          114,
+          116
+        ]
+      ]
+    },
+    {
+      "index": 3714,
+      "source": "fn Main(){let pad3714=3714;let p=true;let ar=[1];var q=[];var r=[];var s=[];q=[[[1]]];let a1=(if false then [q,r] else [q]);s=[[]];}",
+      "c3": [
+        [
+          "NX-E0103",
+          73,
+          75
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          127,
+          129
+        ]
+      ]
+    },
+    {
+      "index": 4219,
+      "source": "fn Main(){let pad4219=4219;let p=true;let ar=[1];var q=[];var r=[];var s=[];Print([[],s]);s=[[r]];let a2=(if q then s else [q]);(if p then r else (if true then [q] else [1]));}",
+      "c3": [
+        [
+          "NX-E0103",
+          64,
+          66
+        ],
+        [
+          "NX-E0103",
+          73,
+          75
+        ],
+        [
+          "NX-E0103",
+          83,
+          85
+        ],
+        [
+          "NX-E0103",
+          123,
+          126
+        ],
+        [
+          "NX-E0103",
+          160,
+          163
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          109,
+          110
+        ],
+        [
+          "NX-E1303",
+          160,
+          163
+        ]
+      ]
+    },
+    {
+      "index": 4253,
+      "source": "fn Main(){let pad4253=4253;let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=[[q,r],s];let a1=[r[0],[]];}",
+      "c3": [
+        [
+          "NX-E0103",
+          55,
+          57
+        ],
+        [
+          "NX-E0103",
+          64,
+          66
+        ],
+        [
+          "NX-E0103",
+          100,
+          109
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          106,
+          108
+        ]
+      ]
+    },
+    {
+      "index": 4686,
+      "source": "fn Main(){let pad4686=4686;let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=[r[0],[]];let a1=q[0];s=[q,r];}",
+      "c3": [
+        [
+          "NX-E0103",
+          55,
+          57
+        ],
+        [
+          "NX-E0103",
+          64,
+          66
+        ],
+        [
+          "NX-E0103",
+          83,
+          92
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          89,
+          91
+        ]
+      ]
+    },
+    {
+      "index": 4727,
+      "source": "fn Main(){let pad4727=4727;let p=true;let ar=[1];var q=[];var r=[];var s=[];r=q[0];s=[[]];s=q;r=[[]];}",
+      "c3": [
+        [
+          "NX-E0103",
+          64,
+          66
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          97,
+          99
+        ]
+      ]
+    },
+    {
+      "index": 5578,
+      "source": "fn Main(){let pad5578=5578;let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=r;r=[[q,r]];r=[s];}",
+      "c3": [
+        [
+          "NX-E0103",
+          55,
+          57
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          73,
+          75
+        ]
+      ]
+    },
+    {
+      "index": 5873,
+      "source": "fn Main(){let pad5873=5873;let p=true;let ar=[1];var q=[];var r=[];var s=[];(if p then q[0] else (if q then s else [q,r]));let a1=ar;}",
+      "c3": [
+        [
+          "NX-E0103",
+          73,
+          75
+        ],
+        [
+          "NX-E0103",
+          115,
+          120
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          55,
+          57
+        ],
+        [
+          "NX-E0103",
+          64,
+          66
+        ]
+      ]
+    },
+    {
+      "index": 6283,
+      "source": "fn Main(){let pad6283=6283;let p=true;let ar=[1];var q=[];var r=[];var s=[];q=[[1]];r=[[[1]]];let a2=[true];s=[[]];}",
+      "c3": [
+        [
+          "NX-E0103",
+          73,
+          75
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          111,
+          113
+        ]
+      ]
+    },
+    {
+      "index": 6414,
+      "source": "fn Main(){let pad6414=6414;let p=true;let ar=[1];var q=[];var r=[];var s=[];r=[[q,r]];s=r[0];let a2=[1,[q,r]];}",
+      "c3": [
+        [
+          "NX-E0103",
+          55,
+          57
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          73,
+          75
+        ]
+      ]
+    },
+    {
+      "index": 6521,
+      "source": "fn Main(){let pad6521=6521;let p=true;let ar=[1];var q=[];var r=[];var s=[];(if false then [true] else (if p then [q,r] else q[0]));s=[q];}",
+      "c3": [
+        [
+          "NX-E0103",
+          55,
+          57
+        ],
+        [
+          "NX-E0103",
+          64,
+          66
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E1303",
+          114,
+          119
+        ]
+      ]
+    },
+    {
+      "index": 6987,
+      "source": "fn Main(){let pad6987=6987;let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=(if p then q else s);q=[r[0]];s=[[]];(if q then q[0] else (if p then q else [true]));}",
+      "c3": [
+        [
+          "NX-E0103",
+          55,
+          57
+        ],
+        [
+          "NX-E0103",
+          64,
+          66
+        ],
+        [
+          "NX-E0103",
+          73,
+          75
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          124,
+          125
+        ],
+        [
+          "NX-E1303",
+          152,
+          153
+        ]
+      ]
+    },
+    {
+      "index": 7070,
+      "source": "fn Main(){let pad7070=7070;let p=true;let ar=[1];var q=[];var r=[];var s=[];(if r then q else (if r then [q] else s));r=[[]];let a2=(if p then [r] else q);}",
+      "c3": [
+        [
+          "NX-E0103",
+          64,
+          66
+        ],
+        [
+          "NX-E0103",
+          73,
+          75
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          121,
+          123
+        ]
+      ]
+    },
+    {
+      "index": 7359,
+      "source": "fn Main(){let pad7359=7359;let p=true;let ar=[1];var q=[];var r=[];var s=[];r=s;(if true then q[0] else (if p then s else true));let a2=[r[0],[]];let a3=[q[0],true];}",
+      "c3": [
+        [
+          "NX-E0103",
+          64,
+          66
+        ],
+        [
+          "NX-E0103",
+          73,
+          75
+        ],
+        [
+          "NX-E0103",
+          136,
+          145
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          142,
+          144
+        ]
+      ]
+    },
+    {
+      "index": 7883,
+      "source": "fn Main(){let pad7883=7883;let p=true;let ar=[1];var q=[];var r=[];var s=[];q=[[]];r=[q];q=r;s=[q];}",
+      "c3": [
+        [
+          "NX-E0103",
+          55,
+          57
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          79,
+          81
+        ]
+      ]
+    },
+    {
+      "index": 8035,
+      "source": "fn Main(){let pad8035=8035;let p=true;let ar=[1];var q=[];var r=[];var s=[];r=s;let a1=[q[0],[q,r]];s=[q];q=[ar];}",
+      "c3": [
+        [
+          "NX-E0103",
+          55,
+          57
+        ],
+        [
+          "NX-E0103",
+          64,
+          66
+        ],
+        [
+          "NX-E0103",
+          73,
+          75
+        ],
+        [
+          "NX-E0103",
+          108,
+          112
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          93,
+          98
+        ],
+        [
+          "NX-E0102",
+          103,
+          104
+        ]
+      ]
+    },
+    {
+      "index": 8103,
+      "source": "fn Main(){let pad8103=8103;let p=true;let ar=[1];var q=[];var r=[];var s=[];s=q;s=[[q]];let a2=s;(if false then q[0] else (if true then [q,r] else [1]));}",
+      "c3": [
+        [
+          "NX-E0103",
+          55,
+          57
+        ],
+        [
+          "NX-E0103",
+          64,
+          66
+        ],
+        [
+          "NX-E0103",
+          73,
+          75
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          83,
+          86
+        ],
+        [
+          "NX-E1303",
+          136,
+          141
+        ]
+      ]
+    },
+    {
+      "index": 9279,
+      "source": "fn Main(){let pad9279=9279;let p=true;let ar=[1];var q=[];var r=[];var s=[];(if true then [q,r] else (if r then s else [1]));let a1=[[r],[]];Print([[1],ar]);(if p then s else (if p then r[0] else s));}",
+      "c3": [
+        [
+          "NX-E0103",
+          55,
+          57
+        ],
+        [
+          "NX-E0103",
+          64,
+          66
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          105,
+          106
+        ]
+      ]
+    },
+    {
+      "index": 9314,
+      "source": "fn Main(){let pad9314=9314;let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=[true];let a1=(if r then s else [r]);(if p then 1 else (if p then [q,r] else r[0]));}",
+      "c3": [
+        [
+          "NX-E0103",
+          55,
+          57
+        ],
+        [
+          "NX-E0103",
+          64,
+          66
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          101,
+          102
+        ],
+        [
+          "NX-E1303",
+          149,
+          154
+        ]
+      ]
+    },
+    {
+      "index": 9395,
+      "source": "fn Main(){let pad9395=9395;let p=true;let ar=[1];var q=[];var r=[];var s=[];(if q then [true] else (if true then [r] else r[0]));let a1=(if r then [r] else [true]);let a2=[q,s];Print([[r],q[0]]);}",
+      "c3": [
+        [
+          "NX-E0103",
+          64,
+          66
+        ],
+        [
+          "NX-E0103",
+          171,
+          176
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          80,
+          81
+        ],
+        [
+          "NX-E0102",
+          140,
+          141
+        ],
+        [
+          "NX-E1303",
+          113,
+          116
+        ],
+        [
+          "NX-E1303",
+          156,
+          162
+        ]
+      ]
+    },
+    {
+      "index": 9558,
+      "source": "fn Main(){let pad9558=9558;let p=true;let ar=[1];var q=[];var r=[];var s=[];s=[ar];(if false then q[0] else (if false then [q] else [r]));q=r[0];}",
+      "c3": [
+        [
+          "NX-E0103",
+          55,
+          57
+        ],
+        [
+          "NX-E0103",
+          123,
+          126
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          64,
+          66
+        ]
+      ]
+    },
+    {
+      "index": 9871,
+      "source": "fn Main(){let pad9871=9871;let p=true;let ar=[1];var q=[];var r=[];var s=[];Print([r,q]);s=[[q]];let a2=r[0];r=[[]];}",
+      "c3": [
+        [
+          "NX-E0103",
+          55,
+          57
+        ],
+        [
+          "NX-E0103",
+          64,
+          66
+        ],
+        [
+          "NX-E0103",
+          73,
+          75
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          112,
+          114
+        ]
+      ]
+    },
+    {
+      "index": 10035,
+      "source": "fn Main(){let pad10035=10035;let p=true;let ar=[1];var q=[];var r=[];var s=[];q=q;r=q[0];(if p then r[0] else (if p then q else true));let a3=[s,ar];}",
+      "c3": [
+        [
+          "NX-E0103",
+          66,
+          68
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E1303",
+          121,
+          122
+        ]
+      ]
+    },
+    {
+      "index": 10163,
+      "source": "fn Main(){let pad10163=10163;let p=true;let ar=[1];var q=[];var r=[];var s=[];s=[[]];let a1=[r,[]];Print([q[0],1]);q=[r[0]];}",
+      "c3": [
+        [
+          "NX-E0103",
+          75,
+          77
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          81,
+          83
+        ]
+      ]
+    },
+    {
+      "index": 10194,
+      "source": "fn Main(){let pad10194=10194;let p=true;let ar=[1];var q=[];var r=[];var s=[];r=[[q]];q=[[]];r=[s];}",
+      "c3": [
+        [
+          "NX-E0103",
+          57,
+          59
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          89,
+          91
+        ]
+      ]
+    },
+    {
+      "index": 10607,
+      "source": "fn Main(){let pad10607=10607;let p=true;let ar=[1];var q=[];var r=[];var s=[];(if true then [q,r] else (if p then [] else [1]));(if false then q[0] else (if false then [[1]] else [q,r]));q=[s];q=[q[0]];}",
+      "c3": [
+        [
+          "NX-E0103",
+          75,
+          77
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E1303",
+          122,
+          125
+        ],
+        [
+          "NX-E1303",
+          179,
+          184
+        ]
+      ]
+    },
+    {
+      "index": 10942,
+      "source": "fn Main(){let pad10942=10942;let p=true;let ar=[1];var q=[];var r=[];var s=[];(if p then ar else (if false then [r] else r[0]));(if q then s else (if false then r else q));let a2=[r];}",
+      "c3": [
+        [
+          "NX-E0103",
+          57,
+          59
+        ],
+        [
+          "NX-E0103",
+          66,
+          68
+        ],
+        [
+          "NX-E0103",
+          75,
+          77
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          132,
+          133
+        ],
+        [
+          "NX-E1303",
+          112,
+          115
+        ]
+      ]
+    },
+    {
+      "index": 11106,
+      "source": "fn Main(){let pad11106=11106;let p=true;let ar=[1];var q=[];var r=[];var s=[];(if r then [q,r] else (if r then ar else q));r=s;let a2=[true];}",
+      "c3": [
+        [
+          "NX-E0103",
+          57,
+          59
+        ],
+        [
+          "NX-E0103",
+          66,
+          68
+        ],
+        [
+          "NX-E0103",
+          75,
+          77
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          82,
+          83
+        ],
+        [
+          "NX-E0102",
+          104,
+          105
+        ]
+      ]
+    },
+    {
+      "index": 11882,
+      "source": "fn Main(){let pad11882=11882;let p=true;let ar=[1];var q=[];var r=[];var s=[];r=[[q,r]];let a1=[r[0],s];Print([[r],true]);}",
+      "c3": [
+        [
+          "NX-E0103",
+          57,
+          59
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          75,
+          77
+        ]
+      ]
+    },
+    {
+      "index": 12070,
+      "source": "fn Main(){let pad12070=12070;let p=true;let ar=[1];var q=[];var r=[];var s=[];q=[[q,r]];s=q[0];let a2=q;}",
+      "c3": [
+        [
+          "NX-E0103",
+          66,
+          68
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          75,
+          77
+        ]
+      ]
+    },
+    {
+      "index": 13375,
+      "source": "fn Main(){let pad13375=13375;let p=true;let ar=[1];var q=[];var r=[];var s=[];r=[[]];Print([[r],r[0]]);s=[[true]];q=[[1]];}",
+      "c3": [
+        [
+          "NX-E0103",
+          66,
+          68
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          81,
+          83
+        ]
+      ]
+    },
+    {
+      "index": 13763,
+      "source": "fn Main(){let pad13763=13763;let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=[q,r[0]];s=[[1]];let a2=[q[0],[]];s=[q];}",
+      "c3": [
+        [
+          "NX-E0103",
+          57,
+          59
+        ],
+        [
+          "NX-E0103",
+          109,
+          118
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          115,
+          117
+        ]
+      ]
+    },
+    {
+      "index": 14458,
+      "source": "fn Main(){let pad14458=14458;let p=true;let ar=[1];var q=[];var r=[];var s=[];r=[[]];s=[true];let a2=[q[0],1];}",
+      "c3": [
+        [
+          "NX-E0103",
+          66,
+          68
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          81,
+          83
+        ]
+      ]
+    },
+    {
+      "index": 14743,
+      "source": "fn Main(){let pad14743=14743;let p=true;let ar=[1];var q=[];var r=[];var s=[];(if false then [q] else (if q then ar else q[0]));(if true then q[0] else (if true then [q,r] else r[0]));let a2=r;s=[ar];}",
+      "c3": [
+        [
+          "NX-E0103",
+          57,
+          59
+        ],
+        [
+          "NX-E0103",
+          66,
+          68
+        ],
+        [
+          "NX-E0103",
+          166,
+          171
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          106,
+          107
+        ],
+        [
+          "NX-E1303",
+          166,
+          171
+        ]
+      ]
+    },
+    {
+      "index": 14947,
+      "source": "fn Main(){let pad14947=14947;let p=true;let ar=[1];var q=[];var r=[];var s=[];Print([[true],[q,r]]);(if r then r else (if p then [q] else s));let a2=ar;(if true then 1 else (if p then q else q[0]));}",
+      "c3": [
+        [
+          "NX-E0103",
+          57,
+          59
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          93,
+          94
+        ],
+        [
+          "NX-E0102",
+          104,
+          105
+        ],
+        [
+          "NX-E1303",
+          184,
+          185
+        ]
+      ]
+    },
+    {
+      "index": 15470,
+      "source": "fn Main(){let pad15470=15470;let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=(if p then [true] else s);let a1=(if true then q else [true]);r=[[]];}",
+      "c3": [
+        [
+          "NX-E0103",
+          66,
+          68
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          150,
+          152
+        ]
+      ]
+    },
+    {
+      "index": 15623,
+      "source": "fn Main(){let pad15623=15623;let p=true;let ar=[1];var q=[];var r=[];var s=[];(if false then [q] else (if r then s else ar));let a1=[[1]];let a2=(if r then [q,r] else [1]);q=[s];}",
+      "c3": [
+        [
+          "NX-E0103",
+          57,
+          59
+        ],
+        [
+          "NX-E0103",
+          66,
+          68
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          106,
+          107
+        ],
+        [
+          "NX-E0102",
+          149,
+          150
+        ],
+        [
+          "NX-E1303",
+          167,
+          170
+        ]
+      ]
+    },
+    {
+      "index": 15723,
+      "source": "fn Main(){let pad15723=15723;let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=[s,ar];(if false then [q] else (if q then [1] else []));let a2=[r[0],s];s=q;}",
+      "c3": [
+        [
+          "NX-E0103",
+          57,
+          59
+        ],
+        [
+          "NX-E0103",
+          75,
+          77
+        ],
+        [
+          "NX-E0103",
+          136,
+          138
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          120,
+          121
+        ]
+      ]
+    },
+    {
+      "index": 16546,
+      "source": "fn Main(){let pad16546=16546;let p=true;let ar=[1];var q=[];var r=[];var s=[];(if false then r[0] else (if p then [r] else true));r=[q];(if true then s else (if q then [q,r] else [q]));}",
+      "c3": [
+        [
+          "NX-E0103",
+          57,
+          59
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          133,
+          134
+        ],
+        [
+          "NX-E0102",
+          161,
+          162
+        ],
+        [
+          "NX-E0103",
+          75,
+          77
+        ],
+        [
+          "NX-E1303",
+          114,
+          117
+        ]
+      ]
+    },
+    {
+      "index": 16719,
+      "source": "fn Main(){let pad16719=16719;let p=true;let ar=[1];var q=[];var r=[];var s=[];(if r then [] else (if r then s else ar));(if false then [q,r] else (if q then r else ar));let a2=(if p then [1] else ar);Print([[r],ar]);}",
+      "c3": [
+        [
+          "NX-E0103",
+          57,
+          59
+        ],
+        [
+          "NX-E0103",
+          66,
+          68
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          82,
+          83
+        ],
+        [
+          "NX-E0102",
+          101,
+          102
+        ],
+        [
+          "NX-E0102",
+          150,
+          151
+        ],
+        [
+          "NX-E0102",
+          211,
+          213
+        ],
+        [
+          "NX-E0103",
+          89,
+          91
+        ]
+      ]
+    },
+    {
+      "index": 17150,
+      "source": "fn Main(){let pad17150=17150;let p=true;let ar=[1];var q=[];var r=[];var s=[];r=[[]];q=[r];(if true then [] else (if p then s else q));}",
+      "c3": [
+        [
+          "NX-E0103",
+          66,
+          68
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          81,
+          83
+        ]
+      ]
+    },
+    {
+      "index": 17223,
+      "source": "fn Main(){let pad17223=17223;let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=(if false then q[0] else [r]);Print([r,s]);(if q then q else (if q then [1] else r));let a3=(if p then true else q);}",
+      "c3": [
+        [
+          "NX-E0103",
+          66,
+          68
+        ],
+        [
+          "NX-E0103",
+          75,
+          77
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          132,
+          133
+        ],
+        [
+          "NX-E0102",
+          150,
+          151
+        ],
+        [
+          "NX-E1303",
+          198,
+          199
+        ]
+      ]
+    },
+    {
+      "index": 17602,
+      "source": "fn Main(){let pad17602=17602;let p=true;let ar=[1];var q=[];var r=[];var s=[];s=[[[1]]];(if r then r else (if false then s else [q,r]));let a2=[[q,r],[[1]]];}",
+      "c3": [
+        [
+          "NX-E0103",
+          57,
+          59
+        ],
+        [
+          "NX-E0103",
+          66,
+          68
+        ],
+        [
+          "NX-E0103",
+          121,
+          122
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          92,
+          93
+        ],
+        [
+          "NX-E0102",
+          152,
+          153
+        ],
+        [
+          "NX-E1303",
+          128,
+          133
+        ]
+      ]
+    },
+    {
+      "index": 17679,
+      "source": "fn Main(){let pad17679=17679;let p=true;let ar=[1];var q=[];var r=[];var s=[];Print([1,[r]]);let a1=[r[0],[]];let a2=[r];s=[[q,r]];}",
+      "c3": [
+        [
+          "NX-E0103",
+          57,
+          59
+        ],
+        [
+          "NX-E0103",
+          66,
+          68
+        ],
+        [
+          "NX-E0103",
+          75,
+          77
+        ],
+        [
+          "NX-E0103",
+          100,
+          109
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          106,
+          108
+        ]
+      ]
+    },
+    {
+      "index": 17871,
+      "source": "fn Main(){let pad17871=17871;let p=true;let ar=[1];var q=[];var r=[];var s=[];Print([[[1]],[]]);let a1=[[r],s];let a2=[q[0],[]];let a3=(if q then q else r[0]);}",
+      "c3": [
+        [
+          "NX-E0103",
+          57,
+          59
+        ],
+        [
+          "NX-E0103",
+          118,
+          127
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          124,
+          126
+        ]
+      ]
+    },
+    {
+      "index": 17886,
+      "source": "fn Main(){let pad17886=17886;let p=true;let ar=[1];var q=[];var r=[];var s=[];s=[[]];q=[r[0]];q=ar;}",
+      "c3": [
+        [
+          "NX-E0103",
+          75,
+          77
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          81,
+          83
+        ]
+      ]
+    },
+    {
+      "index": 18131,
+      "source": "fn Main(){let pad18131=18131;let p=true;let ar=[1];var q=[];var r=[];var s=[];s=[r[0]];let a1=[[r],[r]];let a2=(if p then s else [q]);let a3=[q[0],[]];}",
+      "c3": [
+        [
+          "NX-E0103",
+          57,
+          59
+        ],
+        [
+          "NX-E0103",
+          141,
+          150
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          147,
+          149
+        ]
+      ]
+    },
+    {
+      "index": 18319,
+      "source": "fn Main(){let pad18319=18319;let p=true;let ar=[1];var q=[];var r=[];var s=[];(if false then [q,r] else (if r then q[0] else [1]));r=[s];Print([[r],r]);q=r;}",
+      "c3": [
+        [
+          "NX-E0103",
+          75,
+          77
+        ],
+        [
+          "NX-E0103",
+          93,
+          98
+        ],
+        [
+          "NX-E0103",
+          144,
+          147
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          108,
+          109
+        ],
+        [
+          "NX-E0102",
+          148,
+          149
+        ]
+      ]
+    },
+    {
+      "index": 19142,
+      "source": "fn Main(){let pad19142=19142;let p=true;let ar=[1];var q=[];var r=[];var s=[];s=[[r]];(if r then [q,r] else (if r then q[0] else true));let a2=[q,r];}",
+      "c3": [
+        [
+          "NX-E0103",
+          57,
+          59
+        ],
+        [
+          "NX-E0103",
+          66,
+          68
+        ],
+        [
+          "NX-E0103",
+          75,
+          77
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          90,
+          91
+        ],
+        [
+          "NX-E0102",
+          112,
+          113
+        ]
+      ]
+    },
+    {
+      "index": 20339,
+      "source": "fn Main(){let pad20339=20339;let p=true;let ar=[1];var q=[];var r=[];var s=[];Print([q[0],[q]]);q=[[]];q=s;(if q then [q] else (if false then [q] else [r]));}",
+      "c3": [
+        [
+          "NX-E0103",
+          57,
+          59
+        ],
+        [
+          "NX-E0103",
+          66,
+          68
+        ],
+        [
+          "NX-E0103",
+          75,
+          77
+        ],
+        [
+          "NX-E0103",
+          91,
+          92
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          99,
+          101
+        ]
+      ]
+    },
+    {
+      "index": 21395,
+      "source": "fn Main(){let pad21395=21395;let p=true;let ar=[1];var q=[];var r=[];var s=[];r=[[]];let a1=(if q then q[0] else r);Print([[],ar]);s=[q,r];}",
+      "c3": [
+        [
+          "NX-E0103",
+          66,
+          68
+        ],
+        [
+          "NX-E0103",
+          75,
+          77
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          81,
+          83
+        ]
+      ]
+    },
+    {
+      "index": 22047,
+      "source": "fn Main(){let pad22047=22047;let p=true;let ar=[1];var q=[];var r=[];var s=[];(if true then q[0] else (if q then r else [q]));q=[1];s=[[1]];let a3=(if false then r[0] else [q,r]);}",
+      "c3": [
+        [
+          "NX-E0103",
+          66,
+          68
+        ],
+        [
+          "NX-E0103",
+          120,
+          123
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          106,
+          107
+        ],
+        [
+          "NX-E0102",
+          175,
+          176
+        ]
+      ]
+    },
+    {
+      "index": 22315,
+      "source": "fn Main(){let pad22315=22315;let p=true;let ar=[1];var q=[];var r=[];var s=[];(if false then [r] else (if r then q else r[0]));s=[r];let a2=[[1]];Print([s,[true]]);}",
+      "c3": [
+        [
+          "NX-E0103",
+          66,
+          68
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          57,
+          59
+        ]
+      ]
+    },
+    {
+      "index": 22331,
+      "source": "fn Main(){let pad22331=22331;let p=true;let ar=[1];var q=[];var r=[];var s=[];q=[[]];let a1=(if true then [q,r] else [1]);s=[[true]];Print([[r],[q,r]]);}",
+      "c3": [
+        [
+          "NX-E0103",
+          57,
+          59
+        ],
+        [
+          "NX-E0103",
+          66,
+          68
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          81,
+          83
+        ]
+      ]
+    },
+    {
+      "index": 22521,
+      "source": "fn Main(){let pad22521=22521;let p=true;let ar=[1];var q=[];var r=[];var s=[];(if true then r else (if false then 1 else q));(if false then [q,r] else (if q then s else r[0]));}",
+      "c3": [
+        [
+          "NX-E0103",
+          57,
+          59
+        ],
+        [
+          "NX-E0103",
+          66,
+          68
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          75,
+          77
+        ]
+      ]
+    },
+    {
+      "index": 22783,
+      "source": "fn Main(){let pad22783=22783;let p=true;let ar=[1];var q=[];var r=[];var s=[];Print([q,1]);q=[q,r];r=s;s=[[]];}",
+      "c3": [
+        [
+          "NX-E0103",
+          66,
+          68
+        ],
+        [
+          "NX-E0103",
+          75,
+          77
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          106,
+          108
+        ]
+      ]
+    },
+    {
+      "index": 23765,
+      "source": "fn Main(){let pad23765=23765;let p=true;let ar=[1];var q=[];var r=[];var s=[];s=1;(if false then [q,r] else (if r then s else r[0]));}",
+      "c3": [
+        [
+          "NX-E0103",
+          57,
+          59
+        ],
+        [
+          "NX-E0103",
+          66,
+          68
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          75,
+          77
+        ]
+      ]
+    },
+    {
+      "index": 23863,
+      "source": "fn Main(){let pad23863=23863;let p=true;let ar=[1];var q=[];var r=[];var s=[];q=[[]];let a1=(if q then s else [1]);let a2=[true];r=[[[1]]];}",
+      "c3": [
+        [
+          "NX-E0103",
+          57,
+          59
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          81,
+          83
+        ]
+      ]
+    },
+    {
+      "index": 24042,
+      "source": "fn Main(){let pad24042=24042;let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=[1];s=[q,r];r=[[]];}",
+      "c3": [
+        [
+          "NX-E0103",
+          57,
+          59
+        ],
+        [
+          "NX-E0103",
+          66,
+          68
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          100,
+          102
+        ]
+      ]
+    },
+    {
+      "index": 24263,
+      "source": "fn Main(){let pad24263=24263;let p=true;let ar=[1];var q=[];var r=[];var s=[];(if false then r[0] else (if q then q else q));let a1=[[q,r],[]];s=[r];s=[[1]];}",
+      "c3": [
+        [
+          "NX-E0103",
+          57,
+          59
+        ],
+        [
+          "NX-E0103",
+          139,
+          141
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          107,
+          108
+        ]
+      ]
+    },
+    {
+      "index": 25443,
+      "source": "fn Main(){let pad25443=25443;let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=(if true then s else q);(if true then q[0] else (if false then 1 else q));r=q;(if q then [q,r] else (if p then r else [q]));}",
+      "c3": [
+        [
+          "NX-E0103",
+          57,
+          59
+        ],
+        [
+          "NX-E0103",
+          66,
+          68
+        ],
+        [
+          "NX-E0103",
+          75,
+          77
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          167,
+          168
+        ],
+        [
+          "NX-E1303",
+          155,
+          156
+        ],
+        [
+          "NX-E1303",
+          196,
+          197
+        ]
+      ]
+    },
+    {
+      "index": 25971,
+      "source": "fn Main(){let pad25971=25971;let p=true;let ar=[1];var q=[];var r=[];var s=[];(if r then r[0] else (if q then [q] else [q]));s=[[true]];q=[[r]];let a3=q[0];}",
+      "c3": [
+        [
+          "NX-E0103",
+          57,
+          59
+        ],
+        [
+          "NX-E0103",
+          139,
+          142
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          66,
+          68
+        ]
+      ]
+    },
+    {
+      "index": 26219,
+      "source": "fn Main(){let pad26219=26219;let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=[1];r=[[q,r]];Print([[q,r],[1]]);(if true then r[0] else (if p then s else s));}",
+      "c3": [
+        [
+          "NX-E0103",
+          57,
+          59
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          75,
+          77
+        ]
+      ]
+    },
+    {
+      "index": 26679,
+      "source": "fn Main(){let pad26679=26679;let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=[q,r];Print([s,true]);s=[[]];let a3=[s,r];}",
+      "c3": [
+        [
+          "NX-E0103",
+          57,
+          59
+        ],
+        [
+          "NX-E0103",
+          66,
+          68
+        ],
+        [
+          "NX-E0103",
+          75,
+          77
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          110,
+          112
+        ]
+      ]
+    },
+    {
+      "index": 26699,
+      "source": "fn Main(){let pad26699=26699;let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=(if r then [q,r] else 1);let a1=[q[0],[]];s=[q];let a3=r[0];}",
+      "c3": [
+        [
+          "NX-E0103",
+          57,
+          59
+        ],
+        [
+          "NX-E0103",
+          66,
+          68
+        ],
+        [
+          "NX-E0103",
+          117,
+          126
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          123,
+          125
+        ]
+      ]
+    },
+    {
+      "index": 27278,
+      "source": "fn Main(){let pad27278=27278;let p=true;let ar=[1];var q=[];var r=[];var s=[];Print([q,s]);(if r then r[0] else (if q then [q] else q));q=[r];}",
+      "c3": [
+        [
+          "NX-E0103",
+          57,
+          59
+        ],
+        [
+          "NX-E0103",
+          75,
+          77
+        ],
+        [
+          "NX-E0103",
+          138,
+          141
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          66,
+          68
+        ]
+      ]
+    },
+    {
+      "index": 27614,
+      "source": "fn Main(){let pad27614=27614;let p=true;let ar=[1];var q=[];var r=[];var s=[];Print([q[0],[]]);s=[[r]];r=[[1]];}",
+      "c3": [
+        [
+          "NX-E0103",
+          57,
+          59
+        ],
+        [
+          "NX-E0103",
+          84,
+          93
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          90,
+          92
+        ]
+      ]
+    },
+    {
+      "index": 28287,
+      "source": "fn Main(){let pad28287=28287;let p=true;let ar=[1];var q=[];var r=[];var s=[];r=[[]];Print([[q,r],r[0]]);Print([[1],r]);let a3=[s,ar];}",
+      "c3": [
+        [
+          "NX-E0103",
+          57,
+          59
+        ],
+        [
+          "NX-E0103",
+          66,
+          68
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          81,
+          83
+        ]
+      ]
+    },
+    {
+      "index": 29514,
+      "source": "fn Main(){let pad29514=29514;let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=[[q,r],q];s=[[]];Print([s,r]);}",
+      "c3": [
+        [
+          "NX-E0103",
+          57,
+          59
+        ],
+        [
+          "NX-E0103",
+          66,
+          68
+        ],
+        [
+          "NX-E0103",
+          75,
+          77
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          98,
+          100
+        ]
+      ]
+    },
+    {
+      "index": 29774,
+      "source": "fn Main(){let pad29774=29774;let p=true;let ar=[1];var q=[];var r=[];var s=[];s=[[r]];let a1=[[q,r],q[0]];(if r then r[0] else (if true then ar else [r]));}",
+      "c3": [
+        [
+          "NX-E0103",
+          57,
+          59
+        ],
+        [
+          "NX-E0103",
+          66,
+          68
+        ],
+        [
+          "NX-E0103",
+          75,
+          77
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          100,
+          104
+        ],
+        [
+          "NX-E0102",
+          110,
+          111
+        ],
+        [
+          "NX-E1303",
+          149,
+          152
+        ]
+      ]
+    },
+    {
+      "index": 29995,
+      "source": "fn Main(){let pad29995=29995;let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=[s,ar];(if q then 1 else (if p then [q,r] else r[0]));let a2=(if true then 1 else [r]);Print([true,[r]]);}",
+      "c3": [
+        [
+          "NX-E0103",
+          57,
+          59
+        ],
+        [
+          "NX-E0103",
+          66,
+          68
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          96,
+          97
+        ],
+        [
+          "NX-E0102",
+          184,
+          187
+        ],
+        [
+          "NX-E1303",
+          121,
+          126
+        ],
+        [
+          "NX-E1303",
+          167,
+          170
+        ]
+      ]
+    },
+    {
+      "index": 30000,
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];q=r;let a1=[[1]];r=r;s=(if true then q[0] else (if p then [q] else [[1]]));}",
+      "c3": [
+        [
+          "NX-E0103",
+          38,
+          40
+        ],
+        [
+          "NX-E0103",
+          47,
+          49
+        ],
+        [
+          "NX-E0103",
+          56,
+          58
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          118,
+          119
+        ]
+      ]
+    },
+    {
+      "index": 30150,
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];(if p then (if p then [r,s] else (if p then q else r)) else aar);}",
+      "c3": [
+        [
+          "NX-E0103",
+          61,
+          63
+        ],
+        [
+          "NX-E0103",
+          70,
+          72
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E1303",
+          124,
+          125
+        ]
+      ]
+    },
+    {
+      "index": 30152,
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];(if p then (if p then [q,r] else (if p then s else q)) else aar);}",
+      "c3": [
+        [
+          "NX-E0103",
+          52,
+          54
+        ],
+        [
+          "NX-E0103",
+          61,
+          63
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E1303",
+          124,
+          125
+        ]
+      ]
+    },
+    {
+      "index": 30164,
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];s=(if true then q[0] else (if p then [q] else [[1]]));q=r;}",
+      "c3": [
+        [
+          "NX-E0103",
+          52,
+          54
+        ],
+        [
+          "NX-E0103",
+          61,
+          63
+        ],
+        [
+          "NX-E0103",
+          70,
+          72
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          111,
+          112
+        ]
+      ]
+    },
+    {
+      "index": 30195,
+      "source": "fn Main(){var r=[];r=[r,[]];}",
+      "c3": [
+        [
+          "NX-E0103",
+          16,
+          18
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          24,
+          26
+        ]
+      ]
+    }
+  ]
+}
