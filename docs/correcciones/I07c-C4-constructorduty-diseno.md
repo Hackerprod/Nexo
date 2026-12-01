@@ -211,6 +211,21 @@ cardinalidad.
 | F06-8 | no_late_r | E1303@76 |
 | F06-9 | late_bool | E1303@76, E0102@91 |
 
+La comparación **íntegra de las 90 fuentes** con el binario C3 reducido
+`de17a3d4…` está en `c4-c3-reference-probe.json`. Los 212 diagnósticos
+del oráculo son C obligatorios; no hay D opcionales en este conjunto.
+En código+primario, C3 coincide exactamente en 24/90 fuentes y acumula
+51 sitios exigidos ausentes y 70 extras. Desglose `exactas / ausentes /
+extras` por fila: M2 2/1/10; RS1 4/0/6; W1 1/9/11; W1a 1/9/10;
+SB 3/7/0; W2 1/10/9; atomic_78 5/0/5; W0 4/1/5; F06 3/14/14.
+Entre los sitios ausentes hay 17 E0103, 26 E1303 y 8 E0102. Este censo
+es **basal**, no una mejora de C4. Los E1303 y las proyecciones de
+M2/W1/W1a/W2/F06 que exijan la cadena G1/G2 se declaran conocidos por
+sitio; C4 solo puede reclamar los deltas cuya causa sea el cierre de un
+deber propio de constructor. B debe validar esa clasificación antes de
+que C implemente; no se finge que una E0103 retirada resuelve la salida
+completa de una fila mixta.
+
 ## Puerta de aceptación propuesta para B
 
 Comparar las 90 fuentes contra el oráculo íntegro, además de los positivos
