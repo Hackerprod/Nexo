@@ -336,6 +336,9 @@ la igualdad base–selector–elemento: la lectura impone la forma Array,
 la unión compara su elemento y el consumidor reserva el diagnóstico.
 Esas diferencias se mantienen **conocidas para G1/G2**, por sitio, sin
 reclamarlas como mejora C4. El auditor guarda los SHA de las 49 fuentes.
+En la tabla, `BASE_SELECTOR_ELEMENT_CHAIN` designa esa cadena;
+`RS1_STATUS` y `M2_STATUS` designan contaminación de resultado, y
+`W0_CONSTRUCTOR_COMPLETION` designa la reserva de conflicto al cierre.
 
 Los ocho «no» tienen destino distinto:
 
@@ -370,7 +373,6 @@ que una retirada de E0103 encubra la falta de E1303/E0102.
 
 | ID | Proyección | Falta en C3 | Extra en C3 | Causa asignada |
 |---|---|---|---|---|
-<!-- C4_R39_SITES_BEGIN -->
 | M2-0 | yes | - | E1303@140 | BASE_SELECTOR_ELEMENT_CHAIN |
 | M2-1 | yes | - | E1303@150 | BASE_SELECTOR_ELEMENT_CHAIN |
 | M2-2 | yes | - | E1303@153 | BASE_SELECTOR_ELEMENT_CHAIN |
@@ -420,7 +422,6 @@ que una retirada de E0103 encubra la falta de E1303/E0102.
 | F06-6 | yes | E0102@91, E1303@76 | E1303@83 | BASE_SELECTOR_ELEMENT_CHAIN |
 | F06-7 | yes | E0102@90, E1303@75 | E1303@82 | BASE_SELECTOR_ELEMENT_CHAIN |
 | F06-9 | yes | E0102@91, E1303@76 | E1303@83 | BASE_SELECTOR_ELEMENT_CHAIN |
-<!-- C4_R39_SITES_END -->
 
 ## Invariante de seguridad y referencia ejecutable mínima
 

@@ -73,7 +73,8 @@ def contract(main_exe, c3_exe):
                                 "unmodeled/no_fijado")
         row["c3"] = check(c3_exe, row["source"])
         row["main"] = check(main_exe, row["source"])
-        row["expected_equals_oracle"] = row["expected"] == row["oracle"]
+        row["expected_equals_oracle"] = (row["oracle"] is not None and
+                                         list(map(tuple, row["expected"])) == row["oracle"])
     return rows
 
 

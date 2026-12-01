@@ -35,7 +35,7 @@ def derive(facts):
                   if root(ident) not in heads and ident not in exempt)
 
 
-# Semantic facts were written from each program before the oracle call.
+# Semantic facts are supplied explicitly from each program and the ADR.
 # A full C4 implementation must extract these facts from IR and can be
 # validated only after B approves the design.
 CASES = {
