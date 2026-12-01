@@ -1,0 +1,16 @@
+{
+  "schema": "i07c-r16-owned-rows-v1",
+  "contract_revision": "v16-D16",
+  "commit": "C3",
+  "complete": true,
+  "main_sha256": "2baa744852e1081db3a665b3ff2023ca967bf9814bfbc2b08c959d290de3ae96",
+  "candidate_sha256": "de17a3d41936cf3cff828206e6d6073171bbeb8300dfc4947f5a6e368a0f5b9c",
+  "runner_sha256": "931ae8605d456625d0d479b4f3aa78195d78011471cbc410400d74e1bfeb376a",
+  "counts": {
+    "directed74_normative_ids": 18,
+    "matrix45_normative_ids": 5,
+    "frozen13_normative_ids": 4
+  },
+  "f06_class": null,
+  "failures": []
+}
