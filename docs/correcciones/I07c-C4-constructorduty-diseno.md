@@ -440,9 +440,16 @@ adicionales (§4.1.2.1–5, §13.9).
 
 `c4_r39_audit.py` es la referencia ejecutable mínima **de evidencia**:
 relee el contrato, deriva la tabla de sitios y confronta oráculo, main
-y C3 sin cambiar producto. `c4_safety_sweep.py` genera de forma
+y C3 sin cambiar producto. `c4_duty_reference.py` ejecuta el cierre de
+deberes sobre hechos semánticos explícitos (ocurrencias, igualdades
+compatibles, cabezas publicadas y asignaciones recursivas rechazadas):
+9/9 proyecciones E0103 coinciden con el oráculo, incluidas las tres
+variantes recursivas. No analiza fuente ni simula E1303/E0102; por eso
+no constituye una implementación ni un PASS de C4.
+`c4_safety_sweep.py` genera de forma
 reproducible 30.000 fuentes con constructor, alias, condición,
-proyección y asignación, pregunta al oráculo por lotes y ejecuta ambos
+proyección y asignación; añade las fuentes de B r39 de `b39-h` si están
+disponibles, pregunta al oráculo por lotes y ejecuta ambos
 binarios. La misma puerta se repetirá con el binario C4 tras validación
 del diseño. El reporte incluye semilla, SHA del conjunto, SHA de
 binarios, total modelado/no modelado y los tres contadores I4.

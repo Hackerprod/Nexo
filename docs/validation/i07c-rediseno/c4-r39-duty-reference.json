@@ -1,0 +1,327 @@
+{
+  "single_empty": {
+    "source": "fn Main(){var q=[];}",
+    "facts": {
+      "duties": {
+        "q0": [
+          16,
+          18
+        ]
+      }
+    },
+    "reference": [
+      [
+        "NX-E0103",
+        16,
+        18
+      ]
+    ],
+    "oracle_e0103": [
+      [
+        "NX-E0103",
+        16,
+        18
+      ]
+    ],
+    "exact": true
+  },
+  "late_head": {
+    "source": "fn Main(){var q=[];q=[1];}",
+    "facts": {
+      "duties": {
+        "q0": [
+          16,
+          18
+        ],
+        "q1": [
+          21,
+          24
+        ]
+      },
+      "compatible_equalities": [
+        [
+          "q0",
+          "q1"
+        ]
+      ],
+      "published_heads": [
+        "q1"
+      ]
+    },
+    "reference": [],
+    "oracle_e0103": [],
+    "exact": true
+  },
+  "nested_head": {
+    "source": "fn Main(){var q=[];var r=[q];}",
+    "facts": {
+      "duties": {
+        "q0": [
+          16,
+          18
+        ],
+        "r0": [
+          25,
+          28
+        ]
+      },
+      "published_heads": [
+        "r0"
+      ]
+    },
+    "reference": [
+      [
+        "NX-E0103",
+        16,
+        18
+      ]
+    ],
+    "oracle_e0103": [
+      [
+        "NX-E0103",
+        16,
+        18
+      ]
+    ],
+    "exact": true
+  },
+  "two_empty": {
+    "source": "fn Main(){let a=[[],[]];}",
+    "facts": {
+      "duties": {
+        "left": [
+          17,
+          19
+        ],
+        "right": [
+          20,
+          22
+        ]
+      }
+    },
+    "reference": [
+      [
+        "NX-E0103",
+        17,
+        19
+      ],
+      [
+        "NX-E0103",
+        20,
+        22
+      ]
+    ],
+    "oracle_e0103": [
+      [
+        "NX-E0103",
+        17,
+        19
+      ],
+      [
+        "NX-E0103",
+        20,
+        22
+      ]
+    ],
+    "exact": true
+  },
+  "recursive_dest_r_1": {
+    "source": "fn Main(){var r=[];var s=[];r=[s,r];}",
+    "facts": {
+      "duties": {
+        "r0": [
+          16,
+          18
+        ],
+        "s0": [
+          25,
+          27
+        ]
+      },
+      "compatible_equalities": [
+        [
+          "r0",
+          "s0"
+        ]
+      ],
+      "rejected_recursive_assignments": [
+        {
+          "target": "r0",
+          "rhs_self_occurrences": [
+            "r0"
+          ]
+        }
+      ]
+    },
+    "reference": [
+      [
+        "NX-E0103",
+        25,
+        27
+      ]
+    ],
+    "oracle_e0103": [
+      [
+        "NX-E0103",
+        25,
+        27
+      ]
+    ],
+    "exact": true
+  },
+  "recursive_dest_r_2": {
+    "source": "fn Main(){var r=[];var s=[];r=[r,s];}",
+    "facts": {
+      "duties": {
+        "r0": [
+          16,
+          18
+        ],
+        "s0": [
+          25,
+          27
+        ]
+      },
+      "compatible_equalities": [
+        [
+          "r0",
+          "s0"
+        ]
+      ],
+      "rejected_recursive_assignments": [
+        {
+          "target": "r0",
+          "rhs_self_occurrences": [
+            "r0"
+          ]
+        }
+      ]
+    },
+    "reference": [
+      [
+        "NX-E0103",
+        25,
+        27
+      ]
+    ],
+    "oracle_e0103": [
+      [
+        "NX-E0103",
+        25,
+        27
+      ]
+    ],
+    "exact": true
+  },
+  "recursive_dest_s": {
+    "source": "fn Main(){var r=[];var s=[];s=[r,s];}",
+    "facts": {
+      "duties": {
+        "r0": [
+          16,
+          18
+        ],
+        "s0": [
+          25,
+          27
+        ]
+      },
+      "compatible_equalities": [
+        [
+          "r0",
+          "s0"
+        ]
+      ],
+      "rejected_recursive_assignments": [
+        {
+          "target": "s0",
+          "rhs_self_occurrences": [
+            "s0"
+          ]
+        }
+      ]
+    },
+    "reference": [
+      [
+        "NX-E0103",
+        16,
+        18
+      ]
+    ],
+    "oracle_e0103": [
+      [
+        "NX-E0103",
+        16,
+        18
+      ]
+    ],
+    "exact": true
+  },
+  "single_recursive": {
+    "source": "fn Main(){var r=[];r=[r];}",
+    "facts": {
+      "duties": {
+        "r0": [
+          16,
+          18
+        ]
+      },
+      "rejected_recursive_assignments": [
+        {
+          "target": "r0",
+          "rhs_self_occurrences": [
+            "r0"
+          ]
+        }
+      ]
+    },
+    "reference": [
+      [
+        "NX-E0103",
+        16,
+        18
+      ]
+    ],
+    "oracle_e0103": [
+      [
+        "NX-E0103",
+        16,
+        18
+      ]
+    ],
+    "exact": true
+  },
+  "other_not_recursive": {
+    "source": "fn Main(){var r=[];var s=[];r=[s,s];}",
+    "facts": {
+      "duties": {
+        "r0": [
+          16,
+          18
+        ],
+        "s0": [
+          25,
+          27
+        ]
+      },
+      "published_heads": [
+        "r0"
+      ]
+    },
+    "reference": [
+      [
+        "NX-E0103",
+        25,
+        27
+      ]
+    ],
+    "oracle_e0103": [
+      [
+        "NX-E0103",
+        25,
+        27
+      ]
+    ],
+    "exact": true
+  }
+}
