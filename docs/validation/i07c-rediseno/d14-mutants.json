@@ -1,0 +1,157 @@
+[
+  {
+    "mutant": "M01-no-stale-rekey",
+    "status": "killed",
+    "seconds": 152,
+    "killed_by": [
+      "check::types::d14_index_tests::d14_generated_programs_match_the_slow_path_at_every_event",
+      "check::types::quota_tests::d14_checker_clone_owns_an_independent_index",
+      "check::types::quota_tests::d14_pending_slots_follow_published_unions_in_both_orientations",
+      "check::types::quota_tests::d14_ready_slot_waits_for_a_touching_event_and_records_its_id",
+      "check::types::quota_tests::d14_stale_class_keys_are_joined_and_filled_together"
+    ]
+  },
+  {
+    "mutant": "M02-keep-filled-bucket",
+    "status": "killed",
+    "seconds": 20,
+    "killed_by": [
+      "check::types::d14_index_tests::d14_checker_clone_family_keeps_the_index_identical_to_the_slow_path",
+      "check::types::d14_index_tests::d14_generated_programs_match_the_slow_path_at_every_event",
+      "check::types::d14_index_tests::d14_reads_pattern_counter_slopes",
+      "check::types::d14_index_tests::d14_reads_pattern_work_is_linear_in_counters",
+      "check::types::quota_tests::c2_read_occurrence_keeps_first_planning_prefix",
+      "check::types::quota_tests::d14_checker_clone_owns_an_independent_index"
+    ]
+  },
+  {
+    "mutant": "M03-omit-ready-slots-at-registration",
+    "status": "killed",
+    "seconds": 27,
+    "killed_by": [
+      "check::types::d14_index_tests::d14_checker_clone_family_keeps_the_index_identical_to_the_slow_path",
+      "check::types::d14_index_tests::d14_generated_programs_match_the_slow_path_at_every_event",
+      "check::types::d14_index_tests::d14_reads_pattern_counter_slopes",
+      "check::types::d14_index_tests::d14_reads_pattern_work_is_linear_in_counters",
+      "check::types::quota_tests::c2_completion_fills_waiting_hole_once_without_rewriting_entry",
+      "check::types::quota_tests::c2_nonconcrete_alias_chain_skips_closure_until_witness_arrives"
+    ]
+  },
+  {
+    "mutant": "M04-edge-id-of-record",
+    "status": "killed",
+    "seconds": 106,
+    "killed_by": [
+      "check::types::d14_index_tests::d14_checker_clone_family_keeps_the_index_identical_to_the_slow_path",
+      "check::types::d14_index_tests::d14_generated_programs_match_the_slow_path_at_every_event",
+      "check::types::quota_tests::c2_completion_fills_waiting_hole_once_without_rewriting_entry",
+      "check::types::quota_tests::c2_nonconcrete_alias_chain_skips_closure_until_witness_arrives",
+      "check::types::quota_tests::c2_published_alias_wakes_waiting_reader_without_detaching_nodes",
+      "check::types::quota_tests::c2_read_occurrence_keeps_first_planning_prefix"
+    ]
+  },
+  {
+    "mutant": "M05-no-group-merge-on-union",
+    "status": "killed",
+    "seconds": 104,
+    "killed_by": [
+      "check::types::d14_index_tests::d14_generated_programs_match_the_slow_path_at_every_event",
+      "check::types::quota_tests::d14_checker_clone_owns_an_independent_index",
+      "check::types::quota_tests::d14_pending_slots_follow_published_unions_in_both_orientations",
+      "check::types::quota_tests::d14_ready_slot_waits_for_a_touching_event_and_records_its_id",
+      "check::types::quota_tests::d14_stale_class_keys_are_joined_and_filled_together"
+    ]
+  },
+  {
+    "mutant": "M06-lose-slots-on-bucket-join",
+    "status": "killed",
+    "seconds": 105,
+    "killed_by": [
+      "check::types::d14_index_tests::d14_generated_programs_match_the_slow_path_at_every_event",
+      "check::types::quota_tests::d14_stale_class_keys_are_joined_and_filled_together"
+    ]
+  },
+  {
+    "mutant": "M07-only-first-root",
+    "status": "SURVIVED",
+    "seconds": 115,
+    "killed_by": []
+  },
+  {
+    "mutant": "M08-sync-skips-a-record",
+    "status": "killed",
+    "seconds": 29,
+    "killed_by": [
+      "check::types::d14_index_tests::d14_checker_clone_family_keeps_the_index_identical_to_the_slow_path",
+      "check::types::d14_index_tests::d14_generated_programs_match_the_slow_path_at_every_event",
+      "check::types::d14_index_tests::d14_reads_pattern_counter_slopes",
+      "check::types::d14_index_tests::d14_reads_pattern_work_is_linear_in_counters",
+      "check::types::quota_tests::c2_read_occurrence_keeps_first_planning_prefix"
+    ]
+  },
+  {
+    "mutant": "M09-no-reset-at-drain",
+    "status": "SURVIVED",
+    "seconds": 108,
+    "killed_by": []
+  },
+  {
+    "mutant": "M10-clone-drops-index",
+    "status": "killed",
+    "seconds": 103,
+    "killed_by": [
+      "check::types::quota_tests::d14_checker_clone_owns_an_independent_index"
+    ]
+  },
+  {
+    "mutant": "M11-fill-without-concrete-check",
+    "status": "killed",
+    "seconds": 24,
+    "killed_by": [
+      "check::types::d14_index_tests::d14_checker_clone_family_keeps_the_index_identical_to_the_slow_path",
+      "check::types::d14_index_tests::d14_generated_programs_match_the_slow_path_at_every_event",
+      "check::types::d14_index_tests::d14_reads_pattern_counter_slopes",
+      "check::types::d14_index_tests::d14_reads_pattern_work_is_linear_in_counters",
+      "check::types::quota_tests::c2_read_occurrence_keeps_first_planning_prefix"
+    ]
+  },
+  {
+    "mutant": "M12-register-concrete-entries",
+    "status": "killed",
+    "seconds": 94,
+    "killed_by": [
+      "check::types::d14_index_tests::d14_generated_programs_match_the_slow_path_at_every_event"
+    ]
+  },
+  {
+    "mutant": "M13-wrong-record-position",
+    "status": "killed",
+    "seconds": 16,
+    "killed_by": [
+      "check::types::d14_index_tests::d14_checker_clone_family_keeps_the_index_identical_to_the_slow_path",
+      "check::types::d14_index_tests::d14_generated_programs_match_the_slow_path_at_every_event",
+      "check::types::d14_index_tests::d14_reads_pattern_counter_slopes",
+      "check::types::d14_index_tests::d14_reads_pattern_work_is_linear_in_counters",
+      "check::types::quota_tests::c2_completion_fills_waiting_hole_once_without_rewriting_entry",
+      "check::types::quota_tests::c2_nonconcrete_alias_chain_skips_closure_until_witness_arrives"
+    ]
+  },
+  {
+    "mutant": "M14-no-reset-at-function-start",
+    "status": "not-applicable",
+    "matches": 2
+  },
+  {
+    "mutant": "M15-registration-ignores-published-group",
+    "status": "killed",
+    "seconds": 17,
+    "killed_by": [
+      "check::types::d14_index_tests::d14_checker_clone_family_keeps_the_index_identical_to_the_slow_path",
+      "check::types::d14_index_tests::d14_generated_programs_match_the_slow_path_at_every_event",
+      "check::types::d14_index_tests::d14_reads_pattern_counter_slopes",
+      "check::types::d14_index_tests::d14_reads_pattern_work_is_linear_in_counters",
+      "check::types::quota_tests::c2_nonconcrete_alias_chain_skips_closure_until_witness_arrives",
+      "check::types::quota_tests::c2_published_alias_wakes_waiting_reader_without_detaching_nodes"
+    ]
+  }
+]

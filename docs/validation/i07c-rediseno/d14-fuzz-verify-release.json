@@ -1,0 +1,14 @@
+{
+  "schema": "i07c-d14-fuzz-v1",
+  "rows": 62000,
+  "rows_sha256": "f466d7969c5e65e43edddbe6e466fc76fda489927aac2c81f81c6d9b02822cce",
+  "exit_codes": {
+    "0": 146,
+    "1": 61852,
+    "2": 2
+  },
+  "baseline_sha256": "3b1b64a8c762f17658687b9760b0343ce3073f3056abeff85b946b449a3247b0",
+  "candidate_sha256": "98f91d91ce3e3efc45d3810e1b0f21cb05d2ea252d0c815b11efb69f5347ac2b",
+  "differences": 0,
+  "examples": []
+}

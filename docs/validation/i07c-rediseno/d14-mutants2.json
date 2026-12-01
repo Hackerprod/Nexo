@@ -1,0 +1,20 @@
+[
+  {
+    "mutant": "M14-no-reset-at-function-start",
+    "status": "SURVIVED",
+    "seconds": 94,
+    "killed_by": []
+  },
+  {
+    "mutant": "M16-no-reset-at-drain-nor-function-start",
+    "status": "killed",
+    "seconds": 24,
+    "killed_by": [
+      "check::types::d14_index_tests::d14_checker_clone_family_keeps_the_index_identical_to_the_slow_path",
+      "check::types::d14_index_tests::d14_generated_programs_match_the_slow_path_at_every_event",
+      "check::types::d14_index_tests::d14_reads_pattern_counter_slopes",
+      "check::types::d14_index_tests::d14_reads_pattern_work_is_linear_in_counters",
+      "check::types::quota_tests::c2_read_occurrence_keeps_first_planning_prefix"
+    ]
+  }
+]
