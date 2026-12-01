@@ -1,0 +1,21 @@
+{
+  "schema": "i07c-c4-safety-v1",
+  "seed": 391188,
+  "requested": 30000,
+  "b39_extra_sources": 150,
+  "source_set_sha256": "a53c7ea01949df6538b21f00e59c7a3873ca92ba5501c949591274a03ddab2ec",
+  "main_sha256": "fa3ff906723e8d9889307bccfd15c825fb0ee348a75e73de302dabe54b762158",
+  "candidate_sha256": "4ca72518c6f942a7345b74cc87554d87ce797fcd9575c7a1ef0aca09ae4cf1a6",
+  "counts": {
+    "generated": 30150,
+    "oracle_modeled": 27332,
+    "oracle_unmodeled": 2818,
+    "main_rejected": 29876,
+    "main_rejected_candidate_accepted": 0,
+    "main_rejected_candidate_accepted_oracle_rejected": 0,
+    "main_rejected_candidate_accepted_oracle_unmodeled": 0,
+    "main_rejected_candidate_accepted_oracle_accepted": 0,
+    "candidate_hard_error": 0
+  },
+  "examples": []
+}

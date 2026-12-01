@@ -455,6 +455,16 @@ binarios. La misma puerta se repetirá con el binario C4 tras validación
 del diseño. El reporte incluye semilla, SHA del conjunto, SHA de
 binarios, total modelado/no modelado y los tres contadores I4.
 **La ejecución basal con C3 no demuestra I4 para un futuro C4.**
+La ejecución basal bajo `heavy-lock` quedó en `c4-r39-safety.json`:
+30.150 fuentes (30.000 generadas, 150 de B r39), semilla 391188,
+SHA del conjunto `a53c7ea0…`; 27.332 modeladas y 2.818 no modeladas
+por el oráculo. `main` rechazó 29.876; C3 aceptó **0** de ellas.
+Por tanto los tres contadores I4 son 0/0/0 para la **base C3**, y no
+hubo error duro del candidato. Los SHA de binario son `fa3ff906…`
+(`main`) y `4ca72518…` (C3). El barrido incluye el contraejemplo
+de aceptación indebida potencial de B r39; la propiedad se exigirá de
+nuevo al primer binario C4. Ninguna fuente no modelada autoriza retirar
+el último diagnóstico de un rechazo de `main`.
 No hay código de producto C4 en esta revisión; no se puede afirmar
 (a)=(b)=(c)=0 de una implementación aún inexistente. Para cada fila
 de la referencia futura se permiten dos ciclos de regla general; el
