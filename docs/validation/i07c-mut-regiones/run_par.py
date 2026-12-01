@@ -49,7 +49,10 @@ def ids_of(path):
 
 
 done = ids_of(results)
-todo = [m["id"] for m in sorted(pop["mutations"], key=lambda m: m["order"]) if m["id"] not in done][:count]
+REV = sys.argv[sys.argv.index("--rev") + 1] if "--rev" in sys.argv else "HEAD"
+FILES = set(sys.argv[sys.argv.index("--files") + 1].split(",")) if "--files" in sys.argv else None
+todo = [m["id"] for m in sorted(pop["mutations"], key=lambda m: m["order"])
+        if m["id"] not in done and (FILES is None or m["file"] in FILES)][:count]
 if not todo:
     print("nothing pending")
     sys.exit(0)
@@ -61,7 +64,7 @@ while memguard.free_virtual_gb() < 25:
     if waited > 8:
         print("memoria virtual insuficiente tras 20 min: no se lanza la tanda", flush=True)
         sys.exit(3)
-free_gb = shutil.disk_usage("C:/").free / 2**30
+free_gb = shutil.disk_usage(root.drive + "/").free / 2**30
 print(f"{cut}: {len(todo)} mutants, {workers} workers, free disk {free_gb:.1f} GB, free virtual {memguard.free_virtual_gb():.1f} GB", flush=True)
 assert free_gb >= 12 + 2 * workers, "not enough free disk"
 procs = []
@@ -75,9 +78,11 @@ for k in range(workers):
         shutil.rmtree(wroot, ignore_errors=True)
     tree.mkdir(parents=True)
     (wroot / "tmp").mkdir()
-    data = subprocess.run(["git", "archive", "HEAD"], cwd=repo, capture_output=True, check=True).stdout
+    data = subprocess.run(["git", "archive", REV], cwd=repo, capture_output=True, check=True).stdout
     tarfile.open(fileobj=io.BytesIO(data)).extractall(tree, filter="data")
     for f, h in pop["blob_sha256"].items():
+        if FILES is not None and f not in FILES:
+            continue
         assert hashlib.sha256((tree / f).read_bytes()).hexdigest() == h, f"blob mismatch {f}"
     shard = wroot / "results.jsonl"
     env = dict(os.environ, CARGO_TARGET_DIR=str(target).replace("\\", "/"), CARGO_BUILD_JOBS="4",
