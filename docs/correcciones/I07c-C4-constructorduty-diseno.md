@@ -14,7 +14,13 @@ Cada ocurrencia fuente de `[]`, `[e]` u otro constructor Array posee un
 las restricciones compatibles que determinan su elemento, componente de
 elemento, origen, ordinal de creación y estado `Open/Resolved/Rejected`.
 `Rejected` exige una causa del constructor mismo; rechazar una igualdad
-consumidora externa no cambia ese estado ni borra el deber.
+consumidora externa no borra el deber. Si la igualdad rechazada es recursiva
+por una asignación `destino=[...,destino,...]`, la instancia anterior del
+destino queda exenta de E0103: la asignación proporciona a ese destino una
+cabeza Array, aunque se rechace el ciclo de elementos. Los deberes de los
+demás constructores de la clase permanecen abiertos. Esto no publica la
+igualdad incompatible como testigo de una unión (§4.1.2.1–2, ejemplo
+«Recursivo»); la exención se liga al destino y a la arista de asignación.
 `ResultStatus` de una rama y `JoinRecord` de su consumidor aportan hechos
 de resolución, pero no adquieren ni cancelan el deber de un constructor
 ajeno. Una igualdad pendiente guarda la obligación; una igualdad rechazada
@@ -22,10 +28,13 @@ revierte solo sus escrituras, conservando los deberes anteriores y las
 igualdades compatibles independientes. Esto implementa §4.1.2.1–3.
 
 El deber se cierra **al final de la función**, después de todas las
-restricciones compatibles del contexto local (§4.1.2.2, §13.17). Si el
-elemento tiene tipo finito determinado, se omite E0103. Si sigue
-indeterminado, se emite exactamente un NX-E0103 por constructor con deber
-propio, incluso `[q]` no vacío; no se emite por cada alias/lectura del
+restricciones compatibles del contexto local (§4.1.2.2, §13.17). Si la
+**cabeza** del elemento está determinada por un constructor o un primitivo
+publicado, se omite E0103, aunque dentro queden variables pendientes:
+`var q=[]; var r=[q];` denuncia solo `q`. Un elemento desnudo de tipo
+variable, incluida una lectura `q[0]`, no obtiene cabeza por aparecer
+dentro de un literal. Si sigue indeterminada, se emite exactamente un
+NX-E0103 por constructor con deber propio; no se emite por cada alias/lectura del
 mismo constructor. Una unión sin continuación válida no fija un elemento;
 una condición inválida no establece referencia exterior, aunque las
 igualdades internas compatibles sigan vigentes (§4.1.2.4–5). Un conflicto

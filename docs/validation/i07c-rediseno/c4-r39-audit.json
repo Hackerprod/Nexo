@@ -1,0 +1,2169 @@
+{
+  "schema": "i07c-c4-r39-audit-v1",
+  "base_commit": "4e6e2ba",
+  "main_sha256": "fa3ff906723e8d9889307bccfd15c825fb0ee348a75e73de302dabe54b762158",
+  "c3_sha256": "4ca72518c6f942a7345b74cc87554d87ce797fcd9575c7a1ef0aca09ae4cf1a6",
+  "contract": {
+    "D:SB_equivalent": {
+      "source": "fn Main(){let p=true;let ar=[1];var r=[];var s=[];let a0=(if p then (if ar then r else ar) else s);}",
+      "source_sha256": "74a675a009a9e7fc9591b0c6de6e0a18ddf75d7fac2a44d17e1a03a3f2dd84af",
+      "expected": [
+        [
+          "NX-E0102",
+          72,
+          74
+        ],
+        [
+          "NX-E0103",
+          47,
+          49
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          72,
+          74
+        ],
+        [
+          "NX-E0103",
+          47,
+          49
+        ]
+      ],
+      "oracle_status": "modeled",
+      "c3": [
+        [
+          "NX-E0102",
+          72,
+          74
+        ]
+      ],
+      "main": [
+        [
+          "NX-E0102",
+          72,
+          74
+        ]
+      ],
+      "expected_equals_oracle": false
+    },
+    "D:T5_constructor_equivalent": {
+      "source": "fn Main(){let p=true;var q=[];var r=[];let a0=[q,(if p then q else (if q then true else [r]))];}",
+      "source_sha256": "da9c81faa585f7b715801493243335fed4319f02ac8857dba1c73369dab61678",
+      "expected": [
+        [
+          "NX-E0103",
+          36,
+          38
+        ]
+      ],
+      "oracle": null,
+      "oracle_status": "unmodeled/no_fijado",
+      "c3": [
+        [
+          "NX-E0103",
+          36,
+          38
+        ]
+      ],
+      "main": [
+        [
+          "NX-E0103",
+          36,
+          38
+        ]
+      ],
+      "expected_equals_oracle": false
+    },
+    "D:S_A_independent_constructor_equiv": {
+      "source": "fn Main(){var q=[];let z=true+1;}",
+      "source_sha256": "2ae8236327202b89dad59babd7311a59c87833da0209fbdcbe43102a047596f4",
+      "expected": [
+        [
+          "NX-E0102",
+          25,
+          29
+        ],
+        [
+          "NX-E0103",
+          16,
+          18
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          25,
+          29
+        ],
+        [
+          "NX-E0103",
+          16,
+          18
+        ]
+      ],
+      "oracle_status": "modeled",
+      "c3": [
+        [
+          "NX-E0102",
+          25,
+          29
+        ],
+        [
+          "NX-E0103",
+          16,
+          18
+        ]
+      ],
+      "main": [
+        [
+          "NX-E0102",
+          25,
+          29
+        ],
+        [
+          "NX-E0103",
+          16,
+          18
+        ]
+      ],
+      "expected_equals_oracle": false
+    },
+    "D:atomic_78": {
+      "source": "fn Main(){var r=[];var q=[];(if true then true else q);[r,q];q=[[true]];r=[];}",
+      "source_sha256": "9d9cf96bdc175f5d210ddb33a24e31b4890d00140f7d890a9f8d3864c7323358",
+      "expected": [
+        [
+          "NX-E1303",
+          52,
+          53
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E1303",
+          52,
+          53
+        ]
+      ],
+      "oracle_status": "modeled",
+      "c3": [
+        [
+          "NX-E0103",
+          16,
+          18
+        ],
+        [
+          "NX-E1303",
+          52,
+          53
+        ]
+      ],
+      "main": [
+        [
+          "NX-E0103",
+          16,
+          18
+        ],
+        [
+          "NX-E1303",
+          52,
+          53
+        ]
+      ],
+      "expected_equals_oracle": false
+    },
+    "D:completion_unresolved": {
+      "source": "fn Main(){var q=[];let a=[q,1];}",
+      "source_sha256": "2ee21f6ad09677a701b274ff262dbb07b0b11c02326567d7d5266fb36ce1b155",
+      "expected": [
+        [
+          "NX-E0103",
+          16,
+          18
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          16,
+          18
+        ]
+      ],
+      "oracle_status": "modeled",
+      "c3": [
+        [
+          "NX-E0103",
+          16,
+          18
+        ]
+      ],
+      "main": [
+        [
+          "NX-E0103",
+          16,
+          18
+        ]
+      ],
+      "expected_equals_oracle": false
+    },
+    "D:W1_atomic_compound": {
+      "source": "fn Main(){let p=true;let aar=[[1]];var q=[];var r=[];var s=[];(if p then (if p then (if p then (if 1 then aar else s[0]) else (if p then q[0] else q)) else (if p then [r,s] else (if p then q[0] else r))) else aar);q=aar;}",
+      "source_sha256": "f047fb6dda3f49a187818428f18203ddd2f888c2ecaf122d83adb265b258d900",
+      "expected": [
+        [
+          "NX-E0102",
+          99,
+          100
+        ],
+        [
+          "NX-E0102",
+          216,
+          219
+        ],
+        [
+          "NX-E1303",
+          147,
+          148
+        ],
+        [
+          "NX-E1303",
+          199,
+          200
+        ],
+        [
+          "NX-E1303",
+          209,
+          212
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          99,
+          100
+        ],
+        [
+          "NX-E0102",
+          216,
+          219
+        ],
+        [
+          "NX-E1303",
+          147,
+          148
+        ],
+        [
+          "NX-E1303",
+          199,
+          200
+        ],
+        [
+          "NX-E1303",
+          209,
+          212
+        ]
+      ],
+      "oracle_status": "modeled",
+      "c3": [
+        [
+          "NX-E0102",
+          99,
+          100
+        ],
+        [
+          "NX-E0102",
+          216,
+          219
+        ],
+        [
+          "NX-E1303",
+          147,
+          148
+        ],
+        [
+          "NX-E1303",
+          167,
+          172
+        ],
+        [
+          "NX-E1303",
+          199,
+          200
+        ]
+      ],
+      "main": [
+        [
+          "NX-E0102",
+          99,
+          100
+        ],
+        [
+          "NX-E0102",
+          216,
+          219
+        ],
+        [
+          "NX-E1303",
+          147,
+          148
+        ],
+        [
+          "NX-E1303",
+          167,
+          172
+        ],
+        [
+          "NX-E1303",
+          199,
+          200
+        ]
+      ],
+      "expected_equals_oracle": false
+    },
+    "D:W1a_without_later_assignment": {
+      "source": "fn Main(){let p=true;let aar=[[1]];var q=[];var r=[];var s=[];(if p then (if p then (if p then (if 1 then aar else s[0]) else (if p then q[0] else q)) else (if p then [r,s] else (if p then q[0] else r))) else aar);}",
+      "source_sha256": "cfde3b87cb290f372468389476e786f5a0e46a0e1fa45f9103eddcdc373133da",
+      "expected": [
+        [
+          "NX-E0102",
+          99,
+          100
+        ],
+        [
+          "NX-E1303",
+          147,
+          148
+        ],
+        [
+          "NX-E1303",
+          199,
+          200
+        ],
+        [
+          "NX-E1303",
+          209,
+          212
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          99,
+          100
+        ],
+        [
+          "NX-E1303",
+          147,
+          148
+        ],
+        [
+          "NX-E1303",
+          199,
+          200
+        ],
+        [
+          "NX-E1303",
+          209,
+          212
+        ]
+      ],
+      "oracle_status": "modeled",
+      "c3": [
+        [
+          "NX-E0102",
+          99,
+          100
+        ],
+        [
+          "NX-E1303",
+          147,
+          148
+        ],
+        [
+          "NX-E1303",
+          167,
+          172
+        ],
+        [
+          "NX-E1303",
+          199,
+          200
+        ]
+      ],
+      "main": [
+        [
+          "NX-E0102",
+          99,
+          100
+        ],
+        [
+          "NX-E1303",
+          147,
+          148
+        ],
+        [
+          "NX-E1303",
+          167,
+          172
+        ],
+        [
+          "NX-E1303",
+          199,
+          200
+        ]
+      ],
+      "expected_equals_oracle": false
+    },
+    "D:M2_partial_witness_chain": {
+      "source": "fn Main(){let p=true;let aar=[[1]];var q=[];(if p then (if p then (if p then (if 1 then true else false) else (if p then q[0] else q)) else [[true]]) else aar);}",
+      "source_sha256": "49b5ec47e8219f59703376fde934eb92a9fbc9c1cc74344459697dbe6d48d280",
+      "expected": [
+        [
+          "NX-E0102",
+          81,
+          82
+        ],
+        [
+          "NX-E1303",
+          131,
+          132
+        ],
+        [
+          "NX-E1303",
+          155,
+          158
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          81,
+          82
+        ],
+        [
+          "NX-E1303",
+          131,
+          132
+        ],
+        [
+          "NX-E1303",
+          155,
+          158
+        ]
+      ],
+      "oracle_status": "modeled",
+      "c3": [
+        [
+          "NX-E0102",
+          81,
+          82
+        ],
+        [
+          "NX-E1303",
+          131,
+          132
+        ],
+        [
+          "NX-E1303",
+          140,
+          148
+        ],
+        [
+          "NX-E1303",
+          155,
+          158
+        ]
+      ],
+      "main": [
+        [
+          "NX-E0102",
+          81,
+          82
+        ],
+        [
+          "NX-E1303",
+          131,
+          132
+        ],
+        [
+          "NX-E1303",
+          140,
+          148
+        ],
+        [
+          "NX-E1303",
+          155,
+          158
+        ]
+      ],
+      "expected_equals_oracle": false
+    },
+    "D:RS1_condition_contaminated": {
+      "source": "fn Main(){let a=(if true then (if 1 then true else false) else 2);}",
+      "source_sha256": "e9847402a2f744df8da45ec97f900a6a9437354a4e97b8b5332efd86fe695fe2",
+      "expected": [
+        [
+          "NX-E0102",
+          34,
+          35
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          34,
+          35
+        ]
+      ],
+      "oracle_status": "modeled",
+      "c3": [
+        [
+          "NX-E0102",
+          34,
+          35
+        ],
+        [
+          "NX-E1303",
+          63,
+          64
+        ]
+      ],
+      "main": [
+        [
+          "NX-E0102",
+          34,
+          35
+        ],
+        [
+          "NX-E1303",
+          63,
+          64
+        ]
+      ],
+      "expected_equals_oracle": false
+    },
+    "D:CD1_independent_constructor": {
+      "source": "fn Main(){var q=[];var r=[];let a=[q,1];r=[true];}",
+      "source_sha256": "0f1795f8231b6b1fb9245090edbde1a6b884ae1ca6d0f2b1898be19bce2fa2b0",
+      "expected": [
+        [
+          "NX-E0103",
+          16,
+          18
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          16,
+          18
+        ]
+      ],
+      "oracle_status": "modeled",
+      "c3": [
+        [
+          "NX-E0103",
+          16,
+          18
+        ]
+      ],
+      "main": [
+        [
+          "NX-E0103",
+          16,
+          18
+        ]
+      ],
+      "expected_equals_oracle": false
+    },
+    "D:CD2_independent_error_and_duties": {
+      "source": "fn Main(){var q=[];var r=[];(if true then q else r);let z=true+1;}",
+      "source_sha256": "43adfe86b3f1c8bb453c0717a4bad75ed0704abe4cdfc4c3f170be46c3e7b73d",
+      "expected": [
+        [
+          "NX-E0102",
+          58,
+          62
+        ],
+        [
+          "NX-E0103",
+          16,
+          18
+        ],
+        [
+          "NX-E0103",
+          25,
+          27
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          58,
+          62
+        ],
+        [
+          "NX-E0103",
+          16,
+          18
+        ],
+        [
+          "NX-E0103",
+          25,
+          27
+        ]
+      ],
+      "oracle_status": "modeled",
+      "c3": [
+        [
+          "NX-E0102",
+          58,
+          62
+        ],
+        [
+          "NX-E0103",
+          16,
+          18
+        ],
+        [
+          "NX-E0103",
+          25,
+          27
+        ]
+      ],
+      "main": [
+        [
+          "NX-E0102",
+          58,
+          62
+        ],
+        [
+          "NX-E0103",
+          16,
+          18
+        ],
+        [
+          "NX-E0103",
+          25,
+          27
+        ]
+      ],
+      "expected_equals_oracle": false
+    },
+    "D:W2_no_retroactive_context": {
+      "source": "fn Main(){let p=true;let aar=[[1]];var q=[];var r=[];let a0=[r[0],(if p then [] else 1)];let a1=[(if p then q[0] else (if p then (if p then [[q]] else aar) else r)),1];}",
+      "source_sha256": "9e4249b80a98328151f9f2b4661e8b876042daaaea2f8ff66f9723b4d65d4b28",
+      "expected": [
+        [
+          "NX-E0103",
+          77,
+          79
+        ],
+        [
+          "NX-E1303",
+          140,
+          145
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          77,
+          79
+        ],
+        [
+          "NX-E1303",
+          140,
+          145
+        ]
+      ],
+      "oracle_status": "modeled",
+      "c3": [
+        [
+          "NX-E0102",
+          85,
+          86
+        ],
+        [
+          "NX-E1303",
+          140,
+          145
+        ]
+      ],
+      "main": [
+        [
+          "NX-E0102",
+          85,
+          86
+        ],
+        [
+          "NX-E1303",
+          140,
+          145
+        ]
+      ],
+      "expected_equals_oracle": false
+    },
+    "M:W0": {
+      "source": "fn Main(){let ar=[1];var r=[];var q=[];let a=(if true then true else q);Print([r,q]);q=[[1<2]];r=[];}",
+      "source_sha256": "439c1ff8b69b563269040692c6eade02d455a01e8720d5ee5d95d20c7b8d3880",
+      "expected": [
+        [
+          "NX-E1303",
+          69,
+          70
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E1303",
+          69,
+          70
+        ]
+      ],
+      "oracle_status": "modeled",
+      "c3": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ],
+        [
+          "NX-E1303",
+          69,
+          70
+        ]
+      ],
+      "main": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ],
+        [
+          "NX-E1303",
+          69,
+          70
+        ]
+      ],
+      "expected_equals_oracle": true
+    },
+    "M:F06": {
+      "source": "fn Main(){let ar=[1];var r=[];let a0=(if true then r[1] else (if false then r else ar));r=[3];}",
+      "source_sha256": "1209994ef23152621fc52eb528507e0ceaf9571d7006db861746d431bf3746f2",
+      "expected": [
+        [
+          "NX-E0102",
+          91,
+          92
+        ],
+        [
+          "NX-E1303",
+          76,
+          77
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          91,
+          92
+        ],
+        [
+          "NX-E1303",
+          76,
+          77
+        ]
+      ],
+      "oracle_status": "modeled",
+      "c3": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ],
+        [
+          "NX-E1303",
+          83,
+          85
+        ]
+      ],
+      "main": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ],
+        [
+          "NX-E1303",
+          83,
+          85
+        ]
+      ],
+      "expected_equals_oracle": true
+    },
+    "M:M2": {
+      "source": "fn Main(){let aar=[[1]];var r=[];let a=(if true then r[0] else (if true then r else aar));r=aar;}",
+      "source_sha256": "849bb6af22cc8193b291f5606922f8fbf744580695c0ebcc1799a990ec04a340",
+      "expected": [
+        [
+          "NX-E0102",
+          92,
+          95
+        ],
+        [
+          "NX-E1303",
+          77,
+          78
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          92,
+          95
+        ],
+        [
+          "NX-E1303",
+          77,
+          78
+        ]
+      ],
+      "oracle_status": "modeled",
+      "c3": [
+        [
+          "NX-E0103",
+          30,
+          32
+        ],
+        [
+          "NX-E1303",
+          84,
+          87
+        ]
+      ],
+      "main": [
+        [
+          "NX-E0103",
+          30,
+          32
+        ],
+        [
+          "NX-E1303",
+          84,
+          87
+        ]
+      ],
+      "expected_equals_oracle": true
+    },
+    "M:O01": {
+      "source": "fn Main(){let x=1;let p=true;let ar=[1];let br=[true];let aar=[[1]];var r=[];let a0=[(x),(if [r][0] then [2][1] else x)];let a1=[([2][0] + false[x]),(if (x < 0) then r[x] else (if false then r else [[2]]))];r=aar;}",
+      "source_sha256": "190e1f059bed42e0345ad0cdf881c9cd37716d49a9ca8e4537e5d781e3e551ee",
+      "expected": [
+        [
+          "NX-E0102",
+          93,
+          99
+        ],
+        [
+          "NX-E0102",
+          139,
+          144
+        ],
+        [
+          "NX-E0102",
+          209,
+          212
+        ],
+        [
+          "NX-E1303",
+          191,
+          192
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          93,
+          99
+        ],
+        [
+          "NX-E0102",
+          139,
+          144
+        ],
+        [
+          "NX-E0102",
+          209,
+          212
+        ],
+        [
+          "NX-E1303",
+          191,
+          192
+        ]
+      ],
+      "oracle_status": "modeled",
+      "c3": [
+        [
+          "NX-E0102",
+          93,
+          99
+        ],
+        [
+          "NX-E0102",
+          139,
+          144
+        ],
+        [
+          "NX-E0103",
+          74,
+          76
+        ],
+        [
+          "NX-E1303",
+          198,
+          203
+        ]
+      ],
+      "main": [
+        [
+          "NX-E0102",
+          93,
+          99
+        ],
+        [
+          "NX-E0102",
+          139,
+          144
+        ],
+        [
+          "NX-E0103",
+          74,
+          76
+        ],
+        [
+          "NX-E1303",
+          198,
+          203
+        ]
+      ],
+      "expected_equals_oracle": true
+    },
+    "M:O03": {
+      "source": "fn Main(){let x=1;let p=true;let ar=[1];let br=[true];let aar=[[1]];var r=[];var q=[];let a0=(if (if p then {value: br;} else {value: (if true then {return;} else {return;});})[1] then r else (if p then aar else [r]));let a1=(if (if br[x] then (if p then true else false) else q) then {value: (if (x < x) then q[1] else (x + x));} else {value: (x + 1);});r=[x];q=ar;}",
+      "source_sha256": "ad60309081011c66cd0ac004fd4187b07f61da66bbc4fe8296a01eaa84f246f6",
+      "expected": [
+        [
+          "NX-E0102",
+          277,
+          278
+        ],
+        [
+          "NX-E0102",
+          358,
+          359
+        ],
+        [
+          "NX-E1303",
+          212,
+          215
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          277,
+          278
+        ],
+        [
+          "NX-E0102",
+          358,
+          359
+        ],
+        [
+          "NX-E1303",
+          212,
+          215
+        ]
+      ],
+      "oracle_status": "modeled",
+      "c3": [
+        [
+          "NX-E0102",
+          277,
+          278
+        ],
+        [
+          "NX-E0103",
+          74,
+          76
+        ],
+        [
+          "NX-E1303",
+          203,
+          206
+        ]
+      ],
+      "main": [
+        [
+          "NX-E0102",
+          277,
+          278
+        ],
+        [
+          "NX-E0103",
+          74,
+          76
+        ],
+        [
+          "NX-E1303",
+          203,
+          206
+        ]
+      ],
+      "expected_equals_oracle": true
+    },
+    "M:O07": {
+      "source": "fn Main(){let x=1;let p=true;let ar=[1];let br=[true];let aar=[[1]];var r=[];let a0:Bool=(Len(aar[0]) < (if false then r else (if true then aar else [r])));r=[3];}",
+      "source_sha256": "b9caeac6ec67f3572edd9bd829a119cf8aa400e802d073daeee6d81568c24c97",
+      "expected": [
+        [
+          "NX-E0102",
+          159,
+          160
+        ],
+        [
+          "NX-E1303",
+          149,
+          152
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          159,
+          160
+        ],
+        [
+          "NX-E1303",
+          149,
+          152
+        ]
+      ],
+      "oracle_status": "modeled",
+      "c3": [
+        [
+          "NX-E0103",
+          74,
+          76
+        ],
+        [
+          "NX-E1303",
+          140,
+          143
+        ]
+      ],
+      "main": [
+        [
+          "NX-E0103",
+          74,
+          76
+        ],
+        [
+          "NX-E1303",
+          140,
+          143
+        ]
+      ],
+      "expected_equals_oracle": true
+    },
+    "M:O08": {
+      "source": "fn Main(){let x=1;let p=true;let ar=[1];let br=[true];let aar=[[1]];var r=[];let a0=[(if (if r then r else ar) then r[1] else (if 0 then r else aar)),x];r=aar;}",
+      "source_sha256": "5c61658c07c822805b65280cc9a7c49773baa935a1d0bc11c12c62c828032359",
+      "expected": [
+        [
+          "NX-E0102",
+          93,
+          94
+        ],
+        [
+          "NX-E0102",
+          100,
+          101
+        ],
+        [
+          "NX-E0102",
+          107,
+          109
+        ],
+        [
+          "NX-E0102",
+          130,
+          131
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          93,
+          94
+        ],
+        [
+          "NX-E0102",
+          100,
+          101
+        ],
+        [
+          "NX-E0102",
+          107,
+          109
+        ],
+        [
+          "NX-E0102",
+          130,
+          131
+        ]
+      ],
+      "oracle_status": "modeled",
+      "c3": [
+        [
+          "NX-E0102",
+          93,
+          94
+        ],
+        [
+          "NX-E0102",
+          100,
+          101
+        ],
+        [
+          "NX-E0102",
+          107,
+          109
+        ],
+        [
+          "NX-E0102",
+          130,
+          131
+        ],
+        [
+          "NX-E0103",
+          74,
+          76
+        ],
+        [
+          "NX-E1303",
+          144,
+          147
+        ]
+      ],
+      "main": [
+        [
+          "NX-E0102",
+          93,
+          94
+        ],
+        [
+          "NX-E0102",
+          100,
+          101
+        ],
+        [
+          "NX-E0102",
+          107,
+          109
+        ],
+        [
+          "NX-E0102",
+          130,
+          131
+        ],
+        [
+          "NX-E0103",
+          74,
+          76
+        ],
+        [
+          "NX-E1303",
+          144,
+          147
+        ]
+      ],
+      "expected_equals_oracle": true
+    },
+    "M:w1": {
+      "source": "fn Main(){let ar=[1];var r=[];var q=[];let a=((if true then true else q)==ar);Print([r,q]);q=[[1<2]];r=[];q=ar;}",
+      "source_sha256": "d177cbda0ac348758b92009d87a9f18838326de402078b62baab91f39d08bf21",
+      "expected": [
+        [
+          "NX-E0102",
+          108,
+          110
+        ],
+        [
+          "NX-E1303",
+          70,
+          71
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0102",
+          108,
+          110
+        ],
+        [
+          "NX-E1303",
+          70,
+          71
+        ]
+      ],
+      "oracle_status": "modeled",
+      "c3": [
+        [
+          "NX-E0102",
+          87,
+          88
+        ],
+        [
+          "NX-E0102",
+          108,
+          110
+        ],
+        [
+          "NX-E0103",
+          27,
+          29
+        ],
+        [
+          "NX-E1303",
+          70,
+          71
+        ]
+      ],
+      "main": [
+        [
+          "NX-E0102",
+          87,
+          88
+        ],
+        [
+          "NX-E0102",
+          108,
+          110
+        ],
+        [
+          "NX-E0103",
+          27,
+          29
+        ],
+        [
+          "NX-E1303",
+          70,
+          71
+        ]
+      ],
+      "expected_equals_oracle": true
+    }
+  },
+  "sites49": [
+    {
+      "id": "M2-0",
+      "projection": true,
+      "missing": [],
+      "extra": [
+        [
+          "NX-E1303",
+          140,
+          148
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "49b5ec47e8219f59703376fde934eb92a9fbc9c1cc74344459697dbe6d48d280"
+    },
+    {
+      "id": "M2-1",
+      "projection": true,
+      "missing": [],
+      "extra": [
+        [
+          "NX-E1303",
+          150,
+          158
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "759e7caf682914a1d1a5f9a9a98a8d08412acc2efc075c6684ac98c47ba13d25"
+    },
+    {
+      "id": "M2-2",
+      "projection": true,
+      "missing": [],
+      "extra": [
+        [
+          "NX-E1303",
+          153,
+          161
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "be8d9d1db0da59ed8a600a1623a34bf6f426491c8e329e9d77f16225ff635f16"
+    },
+    {
+      "id": "M2-4",
+      "projection": true,
+      "missing": [
+        [
+          "NX-E1303",
+          132,
+          133
+        ]
+      ],
+      "extra": [
+        [
+          "NX-E1303",
+          122,
+          126
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "4246d65e41c3b4c780239f19e5e2abc97f14e8344ccd58bc39d15fffc8ce5e4d"
+    },
+    {
+      "id": "M2-6",
+      "projection": false,
+      "missing": [],
+      "extra": [
+        [
+          "NX-E1303",
+          137,
+          145
+        ]
+      ],
+      "cause": "M2_STATUS",
+      "source_sha256": "53551f63a315fba986100636ff9cde54fe03daf5b11f1cb2ca4483eb9792bbab"
+    },
+    {
+      "id": "M2-7",
+      "projection": true,
+      "missing": [],
+      "extra": [
+        [
+          "NX-E1303",
+          140,
+          145
+        ],
+        [
+          "NX-E1303",
+          152,
+          155
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "8903a8fc7f1c21ead3e984ed261cf5d59f9b8904596d8b7937382c44daf6c54e"
+    },
+    {
+      "id": "M2-8",
+      "projection": true,
+      "missing": [],
+      "extra": [
+        [
+          "NX-E1303",
+          141,
+          149
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "7479bc566242e8a7a170f08a82cb0622c42bcf41d244b2aa2eb86c405a720a7c"
+    },
+    {
+      "id": "M2-9",
+      "projection": true,
+      "missing": [],
+      "extra": [
+        [
+          "NX-E1303",
+          140,
+          148
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "41a67f424921b13fc452f6ba67e5ace132b40e5e24e71dadc2af9775fd0878b5"
+    },
+    {
+      "id": "RS1-0",
+      "projection": false,
+      "missing": [],
+      "extra": [
+        [
+          "NX-E1303",
+          63,
+          64
+        ]
+      ],
+      "cause": "RS1_STATUS",
+      "source_sha256": "e9847402a2f744df8da45ec97f900a6a9437354a4e97b8b5332efd86fe695fe2"
+    },
+    {
+      "id": "RS1-1",
+      "projection": false,
+      "missing": [],
+      "extra": [
+        [
+          "NX-E1303",
+          73,
+          74
+        ]
+      ],
+      "cause": "RS1_STATUS",
+      "source_sha256": "ba880f97aad7ba23807cbbed9dcbb3e01aca8f652bc8efb7fe34f7b6eee85fbb"
+    },
+    {
+      "id": "RS1-2",
+      "projection": false,
+      "missing": [],
+      "extra": [
+        [
+          "NX-E1303",
+          76,
+          77
+        ]
+      ],
+      "cause": "RS1_STATUS",
+      "source_sha256": "0db79aa6c002f4503d96524a9b1515570f54d610764607f56bacfd895dc934fe"
+    },
+    {
+      "id": "RS1-4",
+      "projection": false,
+      "missing": [],
+      "extra": [
+        [
+          "NX-E1303",
+          63,
+          64
+        ]
+      ],
+      "cause": "RS1_STATUS",
+      "source_sha256": "a9e1e70da8887fb5eeb142521d5afc0cb78a8f118ee1b13d608c398b2800b1f3"
+    },
+    {
+      "id": "RS1-5",
+      "projection": false,
+      "missing": [],
+      "extra": [
+        [
+          "NX-E1303",
+          64,
+          65
+        ]
+      ],
+      "cause": "RS1_STATUS",
+      "source_sha256": "259661eb0055a1aff7333ec3979c490f370026bb3bd512d3cd17eaad152ff765"
+    },
+    {
+      "id": "RS1-9",
+      "projection": false,
+      "missing": [],
+      "extra": [
+        [
+          "NX-E1303",
+          63,
+          64
+        ]
+      ],
+      "cause": "RS1_STATUS",
+      "source_sha256": "59118b73f5e09afd5c9eca972cfaf4f83b75756a3b687b2a53c1ad0a78fb5763"
+    },
+    {
+      "id": "W1-0",
+      "projection": true,
+      "missing": [
+        [
+          "NX-E1303",
+          209,
+          212
+        ]
+      ],
+      "extra": [
+        [
+          "NX-E1303",
+          167,
+          172
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "f047fb6dda3f49a187818428f18203ddd2f888c2ecaf122d83adb265b258d900"
+    },
+    {
+      "id": "W1-1",
+      "projection": true,
+      "missing": [
+        [
+          "NX-E1303",
+          219,
+          222
+        ]
+      ],
+      "extra": [
+        [
+          "NX-E1303",
+          177,
+          182
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "ce42f879ee7790d5bf99daaac68a4185470ab9fc88a12094530163c6585ee645"
+    },
+    {
+      "id": "W1-2",
+      "projection": true,
+      "missing": [
+        [
+          "NX-E1303",
+          222,
+          225
+        ]
+      ],
+      "extra": [
+        [
+          "NX-E1303",
+          180,
+          185
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "c9d8e447e2078c52bd9898554c3c72ebbaf273f1ade0375e556b6d167b77d0e3"
+    },
+    {
+      "id": "W1-3",
+      "projection": true,
+      "missing": [],
+      "extra": [
+        [
+          "NX-E1303",
+          199,
+          200
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "1ef0e9ea7dfd21ae1eeb0ca9da2cefc7415db12cea7c2d0cebf614fc56b81155"
+    },
+    {
+      "id": "W1-4",
+      "projection": true,
+      "missing": [
+        [
+          "NX-E1303",
+          148,
+          149
+        ],
+        [
+          "NX-E1303",
+          210,
+          213
+        ]
+      ],
+      "extra": [
+        [
+          "NX-E1303",
+          138,
+          142
+        ],
+        [
+          "NX-E1303",
+          190,
+          194
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "eff954d18e9d3a1005d4df5bc4801dc0b619a026d72fdad18c116bf02b9a259f"
+    },
+    {
+      "id": "W1-5",
+      "projection": true,
+      "missing": [
+        [
+          "NX-E1303",
+          210,
+          213
+        ]
+      ],
+      "extra": [
+        [
+          "NX-E0102",
+          217,
+          220
+        ],
+        [
+          "NX-E1303",
+          200,
+          201
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "f6d0c490ed7aa6338aac18ee10c4b2e2c25c7db4112a93ab8d16997825733986"
+    },
+    {
+      "id": "W1-7",
+      "projection": true,
+      "missing": [
+        [
+          "NX-E1303",
+          212,
+          215
+        ]
+      ],
+      "extra": [
+        [
+          "NX-E1303",
+          170,
+          175
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "b3b04c3d79ab01f5056c59cc70a15710bb4395c1e860a69fc47583bd123fa6b6"
+    },
+    {
+      "id": "W1-8",
+      "projection": true,
+      "missing": [
+        [
+          "NX-E1303",
+          209,
+          212
+        ]
+      ],
+      "extra": [
+        [
+          "NX-E1303",
+          167,
+          172
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "cfde3b87cb290f372468389476e786f5a0e46a0e1fa45f9103eddcdc373133da"
+    },
+    {
+      "id": "W1-9",
+      "projection": true,
+      "missing": [
+        [
+          "NX-E1303",
+          210,
+          213
+        ]
+      ],
+      "extra": [
+        [
+          "NX-E1303",
+          168,
+          173
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "07354bef4a7b5a0788eb96d80ba722c5bd559dc95d120b0f3c2f7d8730fb9e95"
+    },
+    {
+      "id": "W1a-0",
+      "projection": true,
+      "missing": [
+        [
+          "NX-E1303",
+          209,
+          212
+        ]
+      ],
+      "extra": [
+        [
+          "NX-E1303",
+          167,
+          172
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "cfde3b87cb290f372468389476e786f5a0e46a0e1fa45f9103eddcdc373133da"
+    },
+    {
+      "id": "W1a-1",
+      "projection": true,
+      "missing": [
+        [
+          "NX-E1303",
+          219,
+          222
+        ]
+      ],
+      "extra": [
+        [
+          "NX-E1303",
+          177,
+          182
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "cc0123243ffb17efe4919380f7e4a1b347d7c3b3faf6109c321aea072a66091f"
+    },
+    {
+      "id": "W1a-2",
+      "projection": true,
+      "missing": [
+        [
+          "NX-E1303",
+          222,
+          225
+        ]
+      ],
+      "extra": [
+        [
+          "NX-E1303",
+          180,
+          185
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "ac4394f299416503d98e777e8865140c9a6c12c54ff8257167fb9c4618324e0c"
+    },
+    {
+      "id": "W1a-3",
+      "projection": true,
+      "missing": [],
+      "extra": [
+        [
+          "NX-E1303",
+          199,
+          200
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "ad5cfbd6f3bc03bb4f0a59f6960a8c318cc0b01e6dab62a464603ca89f694966"
+    },
+    {
+      "id": "W1a-4",
+      "projection": true,
+      "missing": [
+        [
+          "NX-E1303",
+          148,
+          149
+        ],
+        [
+          "NX-E1303",
+          210,
+          213
+        ]
+      ],
+      "extra": [
+        [
+          "NX-E1303",
+          138,
+          142
+        ],
+        [
+          "NX-E1303",
+          190,
+          194
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "cd3e0bea23cbf96bf1d17ac598ab3c3d7e0ecd0eaeab079f0be22d20df67efbf"
+    },
+    {
+      "id": "W1a-5",
+      "projection": true,
+      "missing": [
+        [
+          "NX-E1303",
+          210,
+          213
+        ]
+      ],
+      "extra": [
+        [
+          "NX-E1303",
+          200,
+          201
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "e9e04f5fbe153337801aa2096cb18fd044573e09b4d33b8f22cf14dd9a345f36"
+    },
+    {
+      "id": "W1a-7",
+      "projection": true,
+      "missing": [
+        [
+          "NX-E1303",
+          212,
+          215
+        ]
+      ],
+      "extra": [
+        [
+          "NX-E1303",
+          170,
+          175
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "75f08789641e31f2c3b44df5b9ec87551de60a6b34ba79e6ca6186dc60c40ccb"
+    },
+    {
+      "id": "W1a-8",
+      "projection": true,
+      "missing": [
+        [
+          "NX-E1303",
+          209,
+          212
+        ]
+      ],
+      "extra": [
+        [
+          "NX-E1303",
+          167,
+          172
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "f047fb6dda3f49a187818428f18203ddd2f888c2ecaf122d83adb265b258d900"
+    },
+    {
+      "id": "W1a-9",
+      "projection": true,
+      "missing": [
+        [
+          "NX-E1303",
+          210,
+          213
+        ]
+      ],
+      "extra": [
+        [
+          "NX-E1303",
+          168,
+          173
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "1554c91591d878bb97e9f441fb0a8ab868bdf70eea8687ba2a5e284ca8dff747"
+    },
+    {
+      "id": "W2-0",
+      "projection": true,
+      "missing": [],
+      "extra": [
+        [
+          "NX-E0102",
+          85,
+          86
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "9e4249b80a98328151f9f2b4661e8b876042daaaea2f8ff66f9723b4d65d4b28"
+    },
+    {
+      "id": "W2-1",
+      "projection": true,
+      "missing": [],
+      "extra": [
+        [
+          "NX-E0102",
+          95,
+          96
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "9414382bd1ab0dd6c7f9780840a25480389b74eb7f04aa44f4309caa289ef625"
+    },
+    {
+      "id": "W2-2",
+      "projection": true,
+      "missing": [],
+      "extra": [
+        [
+          "NX-E0102",
+          98,
+          99
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "e38a7d936abeac9287743b381d0b2396b0a64ccd14982f63e042fdb7b94b8d74"
+    },
+    {
+      "id": "W2-3",
+      "projection": true,
+      "missing": [],
+      "extra": [
+        [
+          "NX-E0102",
+          86,
+          87
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "c3a9e850b0c996de6c7498c8b0a3132d1484eb6f683a75d5462304c1f355e87d"
+    },
+    {
+      "id": "W2-4",
+      "projection": true,
+      "missing": [],
+      "extra": [
+        [
+          "NX-E1303",
+          162,
+          163
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "8030664eb57d90b1fdb59c8636f680e544dad79174d70dba91acedc6518cfd33"
+    },
+    {
+      "id": "W2-6",
+      "projection": true,
+      "missing": [],
+      "extra": [
+        [
+          "NX-E0102",
+          85,
+          86
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "55f7028b2a6d1520d68b619da8b87ea278a5abeb7b44995dfbb0eeb8589bf25d"
+    },
+    {
+      "id": "W2-7",
+      "projection": true,
+      "missing": [],
+      "extra": [
+        [
+          "NX-E0102",
+          86,
+          87
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "a0567c73366741a705d8c3f7483d1fd2f5fa95385bc9972cb3767878a77ff182"
+    },
+    {
+      "id": "W2-8",
+      "projection": true,
+      "missing": [],
+      "extra": [
+        [
+          "NX-E0102",
+          88,
+          89
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "dc4d722d95e228fcd1268c65f0625ae4fea9aa36a4f0cd59f820e9331e3ee4bc"
+    },
+    {
+      "id": "W2-9",
+      "projection": true,
+      "missing": [],
+      "extra": [
+        [
+          "NX-E0102",
+          85,
+          86
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "9a8730d9c7e2eabc284cd860b7cf6ef9e76ed4cadafcfa50eac8bbc32dac89ea"
+    },
+    {
+      "id": "W0-4",
+      "projection": false,
+      "missing": [
+        [
+          "NX-E0102",
+          89,
+          94
+        ]
+      ],
+      "extra": [],
+      "cause": "W0_CONSTRUCTOR_COMPLETION",
+      "source_sha256": "b71683691087ba68a6966310a43fdfe30bbf24cb68a49e9a9d98f3b14f72d25a"
+    },
+    {
+      "id": "F06-0",
+      "projection": true,
+      "missing": [
+        [
+          "NX-E0102",
+          91,
+          92
+        ],
+        [
+          "NX-E1303",
+          76,
+          77
+        ]
+      ],
+      "extra": [
+        [
+          "NX-E1303",
+          83,
+          85
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "1209994ef23152621fc52eb528507e0ceaf9571d7006db861746d431bf3746f2"
+    },
+    {
+      "id": "F06-1",
+      "projection": true,
+      "missing": [
+        [
+          "NX-E0102",
+          101,
+          102
+        ],
+        [
+          "NX-E1303",
+          86,
+          87
+        ]
+      ],
+      "extra": [
+        [
+          "NX-E1303",
+          93,
+          95
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "f2b0c90d36d622745d44e2c61b2f55a4a3115cf9da475ebb69549773edb89dc4"
+    },
+    {
+      "id": "F06-2",
+      "projection": true,
+      "missing": [
+        [
+          "NX-E0102",
+          104,
+          105
+        ],
+        [
+          "NX-E1303",
+          89,
+          90
+        ]
+      ],
+      "extra": [
+        [
+          "NX-E1303",
+          96,
+          98
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "c9924056fd115125040d05250779cd20cf1991243338b2d70ceb8526d67ee577"
+    },
+    {
+      "id": "F06-4",
+      "projection": true,
+      "missing": [
+        [
+          "NX-E0102",
+          94,
+          95
+        ],
+        [
+          "NX-E1303",
+          79,
+          80
+        ]
+      ],
+      "extra": [
+        [
+          "NX-E1303",
+          86,
+          88
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "943ed36eb6468ac4bfe91db622b1f2dcaee0557886862c596ccd026f955a5126"
+    },
+    {
+      "id": "F06-6",
+      "projection": true,
+      "missing": [
+        [
+          "NX-E0102",
+          91,
+          92
+        ],
+        [
+          "NX-E1303",
+          76,
+          77
+        ]
+      ],
+      "extra": [
+        [
+          "NX-E1303",
+          83,
+          85
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "69a71b778b3f76c8d36a6a556bdd91a56fcf6753e5ef1325eb08a9e264288656"
+    },
+    {
+      "id": "F06-7",
+      "projection": true,
+      "missing": [
+        [
+          "NX-E0102",
+          90,
+          91
+        ],
+        [
+          "NX-E1303",
+          75,
+          76
+        ]
+      ],
+      "extra": [
+        [
+          "NX-E1303",
+          82,
+          84
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "a0caf111fa31798b275c43468041c868bbb6a3c37126be312cb5a2fc1f0b28ff"
+    },
+    {
+      "id": "F06-9",
+      "projection": true,
+      "missing": [
+        [
+          "NX-E0102",
+          91,
+          95
+        ],
+        [
+          "NX-E1303",
+          76,
+          77
+        ]
+      ],
+      "extra": [
+        [
+          "NX-E1303",
+          83,
+          85
+        ]
+      ],
+      "cause": "BASE_SELECTOR_ELEMENT_CHAIN",
+      "source_sha256": "261be788b093b189842e6465fc06f890c3b2c9222c7c5cc10745fbdb3450d399"
+    }
+  ]
+}
