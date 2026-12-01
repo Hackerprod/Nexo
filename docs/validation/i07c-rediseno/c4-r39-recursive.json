@@ -1,0 +1,145 @@
+{
+  "sources": {
+    "dest_r_1": "fn Main(){var r=[];var s=[];r=[s,r];}",
+    "dest_r_2": "fn Main(){var r=[];var s=[];r=[r,s];}",
+    "dest_s": "fn Main(){var r=[];var s=[];s=[r,s];}",
+    "single_rec": "fn Main(){var r=[];r=[r];}",
+    "no_rec": "fn Main(){var r=[];var s=[];r=[s,s];}"
+  },
+  "oracle": {
+    "dest_r_1": {
+      "diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            25,
+            27
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        }
+      ],
+      "d_optional": [],
+      "notes": [
+        [
+          "omitido-por-pendiente",
+          "(33, 34)",
+          "NX-E0102"
+        ]
+      ],
+      "no_fijado": [],
+      "unmodeled": []
+    },
+    "dest_r_2": {
+      "diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            25,
+            27
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        }
+      ],
+      "d_optional": [],
+      "notes": [
+        [
+          "omitido-por-pendiente",
+          "(31, 32)",
+          "NX-E0102"
+        ]
+      ],
+      "no_fijado": [],
+      "unmodeled": []
+    },
+    "dest_s": {
+      "diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            16,
+            18
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        }
+      ],
+      "d_optional": [],
+      "notes": [
+        [
+          "omitido-por-pendiente",
+          "(33, 34)",
+          "NX-E0102"
+        ]
+      ],
+      "no_fijado": [],
+      "unmodeled": []
+    },
+    "single_rec": {
+      "diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            16,
+            18
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        }
+      ],
+      "d_optional": [],
+      "notes": [
+        [
+          "omitido-por-pendiente",
+          "(22, 23)",
+          "NX-E0102"
+        ]
+      ],
+      "no_fijado": [],
+      "unmodeled": []
+    },
+    "no_rec": {
+      "diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            25,
+            27
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        }
+      ],
+      "d_optional": [],
+      "notes": [],
+      "no_fijado": [],
+      "unmodeled": []
+    }
+  }
+}

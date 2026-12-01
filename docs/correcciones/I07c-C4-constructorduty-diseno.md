@@ -237,8 +237,11 @@ siguiente aplica los diez cambios de cada fila y fija cada sitio primario.
 | F06-8 | no_late_r | E1303@76 |
 | F06-9 | late_bool | E1303@76, E0102@91 |
 
-La comparación **íntegra de las 90 fuentes** con el binario C3 reducido
-`de17a3d4…` está en `c4-c3-reference-probe.json`. Los 212 diagnósticos
+La comparación **íntegra de las 90 fuentes** con un binario C3 reducido
+`de17a3d4…` está en `c4-c3-reference-probe.json`. B r39 comprobó que ese
+SHA de binario no era el de su compilación; por ello el censo es una foto
+histórica, y la puerta de C4 volverá a medir la identidad del binario.
+Los 212 diagnósticos
 del oráculo son C obligatorios; no hay D opcionales en este conjunto.
 En código+primario, C3 coincide en 24/90 fuentes; con subcausa, tipos y
 relaciones coincide íntegramente en **18/90**, y hay 58 sitios comunes
@@ -247,23 +250,205 @@ extras. Desglose `sitios exactos / ausentes /
 extras` por fila: M2 2/1/10; RS1 4/0/6; W1 1/9/11; W1a 1/9/10;
 SB 3/7/0; W2 1/10/9; atomic_78 5/0/5; W0 4/1/5; F06 3/14/14.
 Entre los sitios ausentes hay 17 E0103, 26 E1303 y 8 E0102. Este censo
-es **basal**, no una mejora de C4. Los E1303 y las proyecciones de
-M2/W1/W1a/W2/F06 que exijan la cadena G1/G2 se declaran conocidos por
-sitio; C4 solo puede reclamar los deltas cuya causa sea el cierre de un
-deber propio de constructor. B debe validar esa clasificación antes de
-que C implemente; no se finge que una E0103 retirada resuelve la salida
-completa de una fila mixta.
+es **basal**, no una mejora de C4. El inventario de las 49 fuentes con
+diferencia ajena a E0103 está más abajo. Una diferencia por proyección
+solo queda conocida si la cadena base–selector–elemento explica el sitio;
+los ocho casos sin proyección tienen mecanismos o bloqueo propios. B debe
+validar la clasificación antes de que C implemente; retirar E0103 no
+equivale a resolver toda una fila mixta.
 
 ## Puerta de aceptación propuesta para B
 
-Comparar las 90 fuentes contra el oráculo íntegro, además de los positivos
+Comparar las 90 fuentes y las 20 filas del contrato contra el oráculo íntegro, además de los positivos
 de cada transformación y los controles de `main` donde el oráculo deje
 alguna obligación opcional. Para cada fila, dos ciclos como máximo: si no
 se obtiene (a) pérdida = (b) alta falsa = (c) retirada indebida = 0 con
 una regla general, se declara conocida con fuente y salida esperada/real;
 las mejoras se cuentan aparte. C4 no implementa G1/G2/G3/G4 y no debe
-absorber sus repros; las dependencias se etiquetan conocidas. Tras PASS
+absorber sus repros; solo se etiquetan conocidas las dependencias
+verificadas por sitio. Tras PASS
 del diseño por B, C podrá implementar el dominio y ejecutar 852, 20
 corpus, filas propias R9, diferencial debug/release y `check`/`run`,
 cuota, pila, fuzz y puerta completa. Esta propuesta no autoriza código
 antes del veredicto de B.
+
+## Contrato R9 completo: veinte filas propias
+
+`D:` designa `owner_directed`, `M:` designa `owner_matrix`; `M:M2` no es
+`D:M2_partial_witness_chain`, y `M:w1` no es `D:W1_atomic_compound`.
+La derivación siguiente parte del ADR, no de C3. En 19/20 filas, el
+esperado congelado coincide con el oráculo en código y primario.
+`D:T5_constructor_equivalent` es **unmodeled** para ese oráculo: se conserva
+como obligación normativa, sin adjudicarle un PASS del árbitro.
+`c4-r39-audit.json` guarda fuente, SHA, esperado, oráculo, C3 y main por
+fila. El auditor dio main=C3 en 20/20; los binarios disponibles tienen
+SHA `fa3ff906…` y `4ca72518…`, distintos del binario `de17a3d4…` del
+censo histórico. Las firmas siguientes son código@byte inicial.
+
+| Fila | Derivación manual y cláusula | Oráculo/esperado frente a C3 |
+|---|---|---|
+| D:SB_equivalent | La condición `ar` falla Bool, pero su igualdad interior fija la cabeza de `r`; `s=[]` queda libre. §4.1.2.2, .4–5. | E0102@72, E0103@47; C3 pierde E0103@47. |
+| D:T5_constructor_equivalent | La continuación con cabeza `[r]` fija la de `q`; `r=[]` queda libre. El resultado fallido no aporta otra. §4.1.2.2, .5 y T5. | Contrato E0103@36=C3; oráculo **unmodeled**. |
+| D:S_A_independent_constructor_equiv | `true+1` falla independientemente; no constriñe el `[]` de `q`. §4.1.2.2, §13.9. | E0103@16, E0102@25; C3 exacto. |
+| D:atomic_78 | `[r,q]` relaciona dos deberes y `q=[[true]]` da cabeza; el conflicto del `if` sigue independiente. §4.1.2.1–2, .4. | E1303@52; C3 añade E0103@16. |
+| D:completion_unresolved | `[q,1]` heterogéneo no presta a `q=[]` la cabeza I64 de su otro elemento. §4.1.2.2, .5. | E0103@16; C3 exacto. |
+| D:W1_atomic_compound | `if 1` contamina esa continuación; `q[0]`/`q` rechaza un ciclo. Los testigos posteriores cierran deberes; `q=aar` falla aparte. §4.1.2.1–5. | E0102@99,@216; E1303@147,@199,@209; C3 sustituye @209 por E1303@167. |
+| D:W1a_without_later_assignment | Igual que W1 sin `q=aar`; retirarla no reabre un deber. §4.1.2.1–5. | E0102@99; E1303@147,@199,@209; C3 sustituye @209 por E1303@167. |
+| D:M2_partial_witness_chain | `if 1` contamina; `q[0]`/`q` no publica el ciclo. El testigo exterior fija la cabeza de `q`. §4.1.2.1–5. | E0102@81; E1303@131,@155; C3 añade E1303@140. |
+| D:RS1_condition_contaminated | El `if 1` interior no tiene referencia comparable con el `2` exterior; no hay constructor Array. §4.1.2.3–5 y T5. | E0102@34; C3 añade E1303@63. |
+| D:CD1_independent_constructor | `[q,1]` no completa `q`; `r=[true]` sí completa `r`. §4.1.2.1–2, .5. | E0103@16; C3 exacto. |
+| D:CD2_independent_error_and_duties | La unión relaciona cabezas aún libres, y `true+1` falla independientemente. §4.1.2.1–2, §13.9. | E0103@16,@25; E0102@58; C3 exacto. |
+| D:W2_no_retroactive_context | El `[]` del primer array carece de cabeza; la forma posterior no viaja atrás. §4.1.2.1–2, .4–5. | E0103@77, E1303@140; C3 sustituye E0103@77 por E0102@85. |
+| M:W0 | `Print([r,q])` relaciona dos deberes y `q=[[Bool]]` cierra la cabeza. §4.1.2.1–2, .4. | E1303@69; C3 añade E0103@27. |
+| M:F06 | `r[1]` exige Array; `r=[3]` fija cabeza pero falla ante el contexto. §4.1.2.1–2, .4. | E1303@76, E0102@91; C3 da E0103@27 y E1303@83. |
+| M:M2 | `r[0]` y `r` crean relación recursiva; `aar` da testigo exterior y `r=aar` se compara con el estado compatible. §4.1.2.1–5. | E1303@77, E0102@92; C3 da E0103@30 y E1303@84. |
+| M:O01 | El contexto de `r[x]`/`[[2]]` da cabeza a `r`; operaciones inválidas del primer array no crean testigo. §4.1.2.1–2, .4–5 y T5. | E0102@93,@139,@209, E1303@191; C3 pierde @209/@191, añade E0103@74/E1303@198. |
+| M:O03 | La unión con `r`/`aar` da contexto a `r=[]`; las condiciones fallidas producen E0102 independientes. §4.1.2.1–5. | E0102@277,@358, E1303@212; C3 pierde @358/@212, añade E0103@74/E1303@203. |
+| M:O07 | `Len(aar[0])` y la unión interior fijan contexto; `r=[3]` enfrenta la forma publicada. §4.1.2.1–2, .4. | E1303@149, E0102@159; C3 da E0103@74/E1303@140. |
+| M:O08 | La condición fallida contamina la continuación del literal exterior; `r=aar` cierra el constructor anterior. §4.1.2.2–5 y T5. | E0102@93,@100,@107,@130; C3 añade E0103@74/E1303@144. |
+| M:w1 | `Print([r,q])` relaciona constructores; la asignación final de `q` comprueba ese contexto. §4.1.2.1–2, .4. | E1303@70, E0102@108; C3 añade E0102@87/E0103@27. |
+
+La puerta de implementación compara además subcausa, tipos y relaciones
+contra la salida completa del oráculo. Las firmas abreviadas no sustituyen
+esa comparación. T5 requiere extensión o decisión explícita del árbitro.
+
+## Igualdad recursiva rechazada con clase compartida
+
+`c4-r39-recursive.json` guarda cinco fuentes y salidas íntegras del
+oráculo. En `var r=[];var s=[];r=[s,r];` y `r=[r,s]`, el destino `r`
+recibe cabeza Array por la asignación y queda exento; el `[]` de `s`
+emite E0103@25. Si el destino es `s` (`s=[r,s]`), emite solo `r`@16.
+La regla no borra por clase: `r=[r]` conserva E0103 de `r`@16, y
+`r=[s,s]` conserva E0103 de `s`@25. §4.1.2.1–2, ejemplo «Recursivo»:
+el rechazo del ciclo no transmite testigo finito a terceros. La exención
+exige otra instancia previa en la clase y se asocia al evento de
+asignación y su `OccurrenceId` de destino, nunca a un patrón de texto.
+
+## Inventario causal por sitio de las 49 fuentes mixtas
+
+La tabla siguiente es el diferencial **no E0103** del censo de 90:
+«falta» pertenece al oráculo y «extra» a C3. Cada sitio es código@byte
+inicial, y los intervalos completos están en `c4-r39-audit.json`.
+La presencia de proyección `base[índice]` se computa desde la fuente
+congelada en `c4-constructor-cases.json`, no desde un nombre de familia.
+En las 41 fuentes «sí», el sitio del conflicto o del E0102 depende de
+la igualdad base–selector–elemento: la lectura impone la forma Array,
+la unión compara su elemento y el consumidor reserva el diagnóstico.
+Esas diferencias se mantienen **conocidas para G1/G2**, por sitio, sin
+reclamarlas como mejora C4. El auditor guarda los SHA de las 49 fuentes.
+
+Los ocho «no» tienen destino distinto:
+
+- **RS1 ×6**: `ResultStatus` del `if` interior se marca contaminado al
+  rechazar la condición I64. La continuación exterior recibe estado
+  inválido y ninguna referencia comparable; se anula únicamente la
+  reserva E1303 del consumidor exterior asociada a esa continuación.
+  No se necesita constructor. Una condición Bool sana deja vigente la
+  comparación, como RS1-3 (E1303@66); `inner_int` conserva el E1303
+  interno@48, como RS1-7. Es un mecanismo general de propagación de
+  validez de continuación, situado en el cierre conjunto
+  `ResultStatus`/`ConstructorDuty` de C4 (§4.1.2.3–5), no una excepción
+  por el texto `if 1`.
+- **M2-6**: no hay selector. El `if 1` interior tiene continuación
+  contaminada; su falso E1303@137 se anula por el mismo mecanismo de
+  estado de resultado. El E1303@152 sí tiene continuación válida y
+  permanece. El deber `q=[]` se cierra aparte con cabeza del testigo
+  exterior; E0103@41 de C3 es prematuro (§4.1.2.2–5).
+- **W0-4**: `r=[1]` y `Print([r,q])` fijan la cabeza I64 del elemento
+  de `q=[]`. Al cerrar ese deber, `q=[[1<2]]` se compara con el contexto
+  publicado y debe producir E0102@89. La ausencia de E0102 en C3 es
+  una reserva de conflicto ligada al constructor que se perdió al
+  resolverlo, no una lectura de selector. C4 conserva la reserva hasta
+  completar la cabeza o hasta demostrar que no hay tipo serializable;
+  nunca la inventa solo porque retiró E0103 (§4.1.2.1–2, §13.9).
+
+Si la referencia ejecutable no logra cualquiera de esos ocho sitios con
+el mecanismo general en dos ciclos, se deja **conocido por su propio
+ID y salida**, pero no se etiqueta G1/G2. B debe validar la titularidad
+de RS1, pues su control carece de constructor. Esa separación impide
+que una retirada de E0103 encubra la falta de E1303/E0102.
+
+| ID | Proyección | Falta en C3 | Extra en C3 | Causa asignada |
+|---|---|---|---|---|
+<!-- C4_R39_SITES_BEGIN -->
+| M2-0 | yes | - | E1303@140 | BASE_SELECTOR_ELEMENT_CHAIN |
+| M2-1 | yes | - | E1303@150 | BASE_SELECTOR_ELEMENT_CHAIN |
+| M2-2 | yes | - | E1303@153 | BASE_SELECTOR_ELEMENT_CHAIN |
+| M2-4 | yes | E1303@132 | E1303@122 | BASE_SELECTOR_ELEMENT_CHAIN |
+| M2-6 | no | - | E1303@137 | M2_STATUS |
+| M2-7 | yes | - | E1303@140, E1303@152 | BASE_SELECTOR_ELEMENT_CHAIN |
+| M2-8 | yes | - | E1303@141 | BASE_SELECTOR_ELEMENT_CHAIN |
+| M2-9 | yes | - | E1303@140 | BASE_SELECTOR_ELEMENT_CHAIN |
+| RS1-0 | no | - | E1303@63 | RS1_STATUS |
+| RS1-1 | no | - | E1303@73 | RS1_STATUS |
+| RS1-2 | no | - | E1303@76 | RS1_STATUS |
+| RS1-4 | no | - | E1303@63 | RS1_STATUS |
+| RS1-5 | no | - | E1303@64 | RS1_STATUS |
+| RS1-9 | no | - | E1303@63 | RS1_STATUS |
+| W1-0 | yes | E1303@209 | E1303@167 | BASE_SELECTOR_ELEMENT_CHAIN |
+| W1-1 | yes | E1303@219 | E1303@177 | BASE_SELECTOR_ELEMENT_CHAIN |
+| W1-2 | yes | E1303@222 | E1303@180 | BASE_SELECTOR_ELEMENT_CHAIN |
+| W1-3 | yes | - | E1303@199 | BASE_SELECTOR_ELEMENT_CHAIN |
+| W1-4 | yes | E1303@148, E1303@210 | E1303@138, E1303@190 | BASE_SELECTOR_ELEMENT_CHAIN |
+| W1-5 | yes | E1303@210 | E0102@217, E1303@200 | BASE_SELECTOR_ELEMENT_CHAIN |
+| W1-7 | yes | E1303@212 | E1303@170 | BASE_SELECTOR_ELEMENT_CHAIN |
+| W1-8 | yes | E1303@209 | E1303@167 | BASE_SELECTOR_ELEMENT_CHAIN |
+| W1-9 | yes | E1303@210 | E1303@168 | BASE_SELECTOR_ELEMENT_CHAIN |
+| W1a-0 | yes | E1303@209 | E1303@167 | BASE_SELECTOR_ELEMENT_CHAIN |
+| W1a-1 | yes | E1303@219 | E1303@177 | BASE_SELECTOR_ELEMENT_CHAIN |
+| W1a-2 | yes | E1303@222 | E1303@180 | BASE_SELECTOR_ELEMENT_CHAIN |
+| W1a-3 | yes | - | E1303@199 | BASE_SELECTOR_ELEMENT_CHAIN |
+| W1a-4 | yes | E1303@148, E1303@210 | E1303@138, E1303@190 | BASE_SELECTOR_ELEMENT_CHAIN |
+| W1a-5 | yes | E1303@210 | E1303@200 | BASE_SELECTOR_ELEMENT_CHAIN |
+| W1a-7 | yes | E1303@212 | E1303@170 | BASE_SELECTOR_ELEMENT_CHAIN |
+| W1a-8 | yes | E1303@209 | E1303@167 | BASE_SELECTOR_ELEMENT_CHAIN |
+| W1a-9 | yes | E1303@210 | E1303@168 | BASE_SELECTOR_ELEMENT_CHAIN |
+| W2-0 | yes | - | E0102@85 | BASE_SELECTOR_ELEMENT_CHAIN |
+| W2-1 | yes | - | E0102@95 | BASE_SELECTOR_ELEMENT_CHAIN |
+| W2-2 | yes | - | E0102@98 | BASE_SELECTOR_ELEMENT_CHAIN |
+| W2-3 | yes | - | E0102@86 | BASE_SELECTOR_ELEMENT_CHAIN |
+| W2-4 | yes | - | E1303@162 | BASE_SELECTOR_ELEMENT_CHAIN |
+| W2-6 | yes | - | E0102@85 | BASE_SELECTOR_ELEMENT_CHAIN |
+| W2-7 | yes | - | E0102@86 | BASE_SELECTOR_ELEMENT_CHAIN |
+| W2-8 | yes | - | E0102@88 | BASE_SELECTOR_ELEMENT_CHAIN |
+| W2-9 | yes | - | E0102@85 | BASE_SELECTOR_ELEMENT_CHAIN |
+| W0-4 | no | E0102@89 | - | W0_CONSTRUCTOR_COMPLETION |
+| F06-0 | yes | E0102@91, E1303@76 | E1303@83 | BASE_SELECTOR_ELEMENT_CHAIN |
+| F06-1 | yes | E0102@101, E1303@86 | E1303@93 | BASE_SELECTOR_ELEMENT_CHAIN |
+| F06-2 | yes | E0102@104, E1303@89 | E1303@96 | BASE_SELECTOR_ELEMENT_CHAIN |
+| F06-4 | yes | E0102@94, E1303@79 | E1303@86 | BASE_SELECTOR_ELEMENT_CHAIN |
+| F06-6 | yes | E0102@91, E1303@76 | E1303@83 | BASE_SELECTOR_ELEMENT_CHAIN |
+| F06-7 | yes | E0102@90, E1303@75 | E1303@82 | BASE_SELECTOR_ELEMENT_CHAIN |
+| F06-9 | yes | E0102@91, E1303@76 | E1303@83 | BASE_SELECTOR_ELEMENT_CHAIN |
+<!-- C4_R39_SITES_END -->
+
+## Invariante de seguridad y referencia ejecutable mínima
+
+**I4 (obligatorio):** para toda fuente cuyo `main` rechaza, C4 puede
+aceptarla solo si el oráculo la acepta. Si el oráculo no la modela, esa
+aceptación no tiene respaldo y bloquea. La puerta cuenta por separado:
+`main_rejected_candidate_accepted_oracle_rejected`,
+`main_rejected_candidate_accepted_oracle_unmodeled` y
+`main_rejected_candidate_accepted_oracle_accepted`. Los dos primeros
+deben ser cero; el tercero es una mejora autorizada y se informa aparte.
+El criterio duro de la continuación 83 se aplica a los diagnósticos
+modelados por sitio: pérdida, alta falsa y retirada indebida, cada uno
+igual a cero; las mejoras exigidas se cuentan aparte. La invariancia
+ante `pad_*`, el cierre por ocurrencia y la conservación de las 24
+fuentes exactas de C3 y cinco controles del contrato son controles
+adicionales (§4.1.2.1–5, §13.9).
+
+`c4_r39_audit.py` es la referencia ejecutable mínima **de evidencia**:
+relee el contrato, deriva la tabla de sitios y confronta oráculo, main
+y C3 sin cambiar producto. `c4_safety_sweep.py` genera de forma
+reproducible 30.000 fuentes con constructor, alias, condición,
+proyección y asignación, pregunta al oráculo por lotes y ejecuta ambos
+binarios. La misma puerta se repetirá con el binario C4 tras validación
+del diseño. El reporte incluye semilla, SHA del conjunto, SHA de
+binarios, total modelado/no modelado y los tres contadores I4.
+**La ejecución basal con C3 no demuestra I4 para un futuro C4.**
+No hay código de producto C4 en esta revisión; no se puede afirmar
+(a)=(b)=(c)=0 de una implementación aún inexistente. Para cada fila
+de la referencia futura se permiten dos ciclos de regla general; el
+tercero queda prohibido y los sitios residuales se declaran conocidos
+con salida esperada/real. No se fusionan G1/G2 con C4.
