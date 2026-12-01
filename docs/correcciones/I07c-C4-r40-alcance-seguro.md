@@ -131,7 +131,9 @@ subconjunto, no recupera los siete fallos de B.
 `c4_r40_ideal_gate.py` ejecuta el contrafactual **raw** (C3 menos E0103
 ausentes del oráculo) y el **guarded** (retirada solo con conflicto no
 E0103 emitido), en las 30.000 fuentes semilla 391188, las 150 de B r39
-y las 39+12 de B r40. El oráculo arbitra el experimento, no genera la
+y las 39+12 de B r40, estas últimas congeladas junto con las 150 en
+`c4-r40-extra-sources.json` para repetir el gate sin las carpetas de B.
+El oráculo arbitra el experimento, no genera la
 salida propuesta. El contador `guarded_accept_oracle_reject` debe ser 0;
 raw documenta los contraejemplos. El gate contrafactual comprueba solo
 **existencia** del conflicto en la salida C3; no modela su

@@ -46,12 +46,28 @@ def b_sources(file, variable):
     return [x[0] if isinstance(x, tuple) else x for x in values.values()]
 
 
+def freeze_external_sources():
+    """One-time copy of B's sources so the published gate is standalone."""
+    rows = []
+    for group, sources in (
+        ('b39', b39_sources(Path('C:/nexo-work/val/b39-h'))),
+        ('b40-safety', b_sources('safety30.py', 'S')),
+        ('b40-recursive', b_sources('rec.py', 'P')),
+    ):
+        rows.extend(dict(group=group, source=src) for src in sources)
+    result = dict(schema='c4-r40-extra-sources-v1', counts={
+        group: sum(x['group'] == group for x in rows) for group in ('b39', 'b40-safety', 'b40-recursive')},
+        sources=rows)
+    Path(__file__).with_name('c4-r40-extra-sources.json').write_text(
+        json.dumps(result, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
+    return result['counts']
+
+
 def run():
     rng = random.Random(391188)
     generated = [source(rng, i) for i in range(30000)]
-    extras = b39_sources(Path('C:/nexo-work/val/b39-h'))
-    extras += b_sources('safety30.py', 'S')
-    extras += b_sources('rec.py', 'P')
+    frozen = json.loads(Path(__file__).with_name('c4-r40-extra-sources.json').read_text(encoding='utf-8'))
+    extras = [x['source'] for x in frozen['sources']]
     all_sources = list(dict.fromkeys(generated + extras))
     counts = dict(total=len(all_sources), modeled=0, unmodeled=0,
                   main_rejected=0, raw_accept_oracle_reject=0,

@@ -1,0 +1,814 @@
+{
+  "schema": "c4-r40-extra-sources-v1",
+  "counts": {
+    "b39": 150,
+    "b40-safety": 39,
+    "b40-recursive": 12
+  },
+  "sources": [
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];q=r;let a1=[[1]];r=r;s=(if true then q[0] else (if p then [q] else [[1]]));}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[];let z=true+1;}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[];let a=[q,1];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[];var r=[];let a=[q,1];r=[true];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[];var r=[];(if true then q else r);let z=true+1;}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;var q=[];var r=[];let a0=[q,(if p then q else (if q then true else [r]))];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let aar=[[1]];var r=[];let a=(if true then r[0] else (if true then r else aar));r=aar;}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let ar=[1];var r=[];var q=[];let a=(if true then true else q);Print([r,q]);q=[[1<2]];r=[];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[];q=[1];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[[]];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[];var r=[q];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[];q=[q];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[];let a=[q];q=[true];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let a=[[],[1]];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let a=[[],[]];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[];let a=(if 1 then q else [true]);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[];let a=(if true then q else [true]);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[];let a=(if true then q else true);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[];let a=(if true then true else q);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[];q=[1];q=[true];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[];q=[true];q=[1];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[];var r=[];q=r;}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[];var r=[];q=r;r=[1];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[];let a=[q,[true]];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[];let a=(if q then 1 else 2);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[];let b=q[0];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[];let b=q[true];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[];Print(q);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[];Print(q);q=[1];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[];let a=(q==[1]);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[];let a=(q==1);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[];var r=[];(if true then q else r);r=[1];q=[true];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[];var r=[];let a=[q,r];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[];let a=(if true then q else q);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[];var r=q;}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[];var r=q;r=[1];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[];var r=q;r=[1];q=[true];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[];let a=(if 1 then q else q);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let a=(if 1 then [] else [1]);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let a=(if true then [] else true);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[];var r=[];let a=(if true then q else r);r=[1];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[];let a=(if true then q else [1]);q=[true];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[];let a=(if true then q else [1]);let c=(if true then q else [true]);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var r=[];var s=[];let a0=(if p then (if ar then r else ar) else s);r=[true];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let a0=[[],(if true then [] else 1)];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[];var r=[];let a=(if true then [q] else [r]);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[];var r=[];let a=(if 1 then [q] else [r]);r=[true];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[];q=[];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[];q=[];q=[1];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){var q=[];var r=[];q=[r];r=[1];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];r=[s,r];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];r=(if true then [r,r] else [r,q]);Print([]);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];q=[q,s];let a1=[q,r];s=[s,r];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=r[0];r=s[0];q=[s,r];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];q=(if r then [r,s] else []);(1);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=1;r=[r,q];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];Print([[1]]);q=[r,q];let a2=s;Print([]);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];s=(if q then [r] else q[0]);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];q=[true];r=[[1]];let a2=(if true then [s] else (if true then r else q));s=[];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];q=[q,s];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];([[1]]);s=r;let a2=[[1]];s=(if true then (if p then q[0] else [q]) else [q]);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=[s];q=(if r then [1] else s);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];q=(if 1 then q[0] else true);let a1=[[1]];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];([q,q]);((if true then (if 1 then q[0] else [true]) else [q]));}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];let a0=[];let a1=1;let a2=q;r=(if true then [true] else [1]);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=true;q=(if 1 then q[0] else r);let a2=s;let a3=[q,q];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=q;q=(if 1 then [true] else [1]);(r[0]);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];r=[1];s=(if s then [] else (if q then r else [true]));}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];let a0=[];r=(if 1 then [[1]] else (if p then [1] else [q]));Print([[1]]);let a3=true;}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=r;Print([r,s]);let a2=q[0];s=(if p then [q] else (if p then [true] else [[1]]));}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];r=(if p then [[1]] else (if 1 then [q,q] else [1]));([r,r]);let a2=r;}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];q=[q,r];let a1=q;}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=ar;let a1=[s];s=[r];s=true;}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];let a0=[r];r=(if q then [q,q] else q);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=[s,q];let a1=[1];q=(if 1 then [] else [1]);(r);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];q=[r];q=[r,r];r=[r,s];([r]);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];Print((if q then s[0] else s));}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];q=[s,q];let a1=[q];let a2=[];let a3=[q,q];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=[s];r=[[1]];s=(if r then [1] else [1]);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];let a0=1;let a1=q;r=[];q=[q,r];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];r=[r,s];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];r=(if 1 then s else [[1]]);q=s;}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=s;Print((if p then r[0] else (if p then r else s)));}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];q=(if true then [q] else []);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=[];let a1=[r,r];Print(s[0]);((if p then (if 1 then [1] else [true]) else (if 1 then [] else s[0])));}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=s;s=(if true then [s] else q);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=(if true then (if r then s else s) else ar);Print(q);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];q=(if p then [q] else s);let a1=q;}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];((if true then r else (if q then [1] else s)));let a1=s;let a2=(if p then q else q);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];q=(if p then [] else [q]);let a1=(if p then [] else [1]);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];r=[r];r=ar;}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];r=ar;let a1=[r];let a2=(if 1 then (if 1 then [r,q] else r[0]) else (if r then [1] else [true]));r=[s];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];r=[r];r=s;s=[1];let a3=[1];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];q=[q,q];let a1=(if q then q else [true]);q=q;q=1;}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];q=ar;q=[true];r=[r,q];([q]);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];r=[true];let a1=true;q=(if true then [1] else [r,q]);let a3=[q,r];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];q=(if p then q[0] else true);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];s=[s,q];s=[true];let a2=ar;}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];s=s;(r[0]);let a2=(if q then (if r then s else q) else [[1]]);let a3=ar;}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];let a0=[];r=(if 1 then [r] else [1]);r=r;}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];let a0=q;q=(if 1 then ar else [q]);q=[];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];s=(if 1 then [true] else [true]);Print(1);q=[s,q];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=(if q then s[0] else (if true then s else q[0]));let a1=q;(true);Print((if true then q else ar));}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=[];r=(if 1 then [r] else [true]);let a2=[[1]];let a3=[];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];q=(if p then [q] else [[1]]);let a1=[true];let a2=[true];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];let a0=[true];q=[r];Print((if p then (if 1 then ar else r) else [true]));let a3=[[1]];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];r=[1];q=[r,q];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];q=(if 1 then [q] else []);q=[true];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=[[1]];let a1=[[1]];s=(if 1 then [q] else [true]);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];(q);([]);q=[r,q];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];([1]);let a1=s;([1]);s=(if p then 1 else [r]);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];let a0=true;q=[r,q];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=q[0];r=(if p then q else (if s then q else [1]));([]);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=q;(q);q=[q,r];([s]);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];q=(if 1 then s else [[1]]);s=r;}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=(if 1 then s[0] else s);let a1=[];let a2=s;}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=r;((if p then s[0] else s));}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];s=q;q=(if 1 then [true] else r[0]);r=[];let a3=ar;}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=r[0];let a1=(if r then r[0] else [r,r]);let a2=[true];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];r=true;r=[q,r];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];s=[[1]];let a1=(if true then (if r then [true] else r) else q[0]);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=(if true then (if 1 then q[0] else q) else []);let a1=true;r=r;(s);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=[];r=(if r then [] else [r]);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=(if true then [[1]] else (if 1 then [q,q] else s[0]));r=[[1]];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];Print(ar);let a1=(if q then [[1]] else (if q then r else s));}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];((if 1 then [1] else (if 1 then q else [])));Print(q);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=(if true then s else [s]);let a1=(if p then s else (if r then [q] else []));}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];r=(if true then [r] else q);r=r;([]);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];q=(if true then [1] else [q]);let a1=[s];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];r=[r];let a1=[];r=[1];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];Print((if 1 then q[0] else r[0]));let a1=[true];q=[q,r];q=ar;}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];q=[q];let a1=true;q=ar;}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];([[1]]);q=[q,s];s=[1];s=s;}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];r=[[1]];Print([[1]]);q=[q];q=ar;}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=[];q=[q];(s[0]);q=[1];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];let a0=[];r=r;let a2=(if r then (if 1 then r else [1]) else [[1]]);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];r=[1];Print(r);s=[r,s];let a3=r;}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];(r);let a1=[true];(q);let a3=(if 1 then (if 1 then 1 else [1]) else ar);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];Print((if 1 then (if 1 then 1 else r) else (if 1 then [s] else [true])));}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];((if q then [[1]] else (if 1 then [1] else [1])));Print(r[0]);([q]);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];Print([true]);r=(if 1 then [true] else [r]);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];let a0=[1];Print(q);q=(if q then [[1]] else []);([]);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];q=(if q then s[0] else [1]);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=(if s then s[0] else (if true then ar else s));r=r[0];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=(if true then r else (if r then ar else q));let a1=q;([1]);((if 1 then true else [s,s]));}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];(r);q=(if true then true else q[0]);(r);let a3=[true];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];let a0=q;r=[r,q];r=[true];}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];let a0=[1];let a1=(if true then (if q then [q,r] else [true]) else [[1]]);}"
+    },
+    {
+      "group": "b39",
+      "source": "fn Main(){let p=true;let ar=[1];var q=[];var r=[];var s=[];((if true then [[1]] else r));s=(if true then r else (if 1 then q else [r,q]));}"
+    },
+    {
+      "group": "b40-safety",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];(if p then (if p then [r,s] else (if p then q else r)) else aar);}"
+    },
+    {
+      "group": "b40-safety",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];(if p then (if p then [r] else q) else aar);}"
+    },
+    {
+      "group": "b40-safety",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];(if p then (if p then [q,r] else (if p then s else q)) else aar);}"
+    },
+    {
+      "group": "b40-safety",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];(if p then [r,s] else (if p then q else r));}"
+    },
+    {
+      "group": "b40-safety",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];let a=(if p then [q] else r);r=aar;}"
+    },
+    {
+      "group": "b40-safety",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];let a=(if p then [q] else r);r=ar;}"
+    },
+    {
+      "group": "b40-safety",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];(if p then (if p then [r] else s) else (if p then ar else q));}"
+    },
+    {
+      "group": "b40-safety",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];(if p then (if 1 then [r,s] else q) else aar);}"
+    },
+    {
+      "group": "b40-safety",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];(if p then q[0] else q);q=aar;}"
+    },
+    {
+      "group": "b40-safety",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];(if p then q[0] else q);}"
+    },
+    {
+      "group": "b40-safety",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];let a=(if p then q[0] else (if p then q else aar));}"
+    },
+    {
+      "group": "b40-safety",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];let a=(if p then q[0] else (if p then [q] else [[1]]));}"
+    },
+    {
+      "group": "b40-safety",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];let a=[q[0],(if p then q else 1)];}"
+    },
+    {
+      "group": "b40-safety",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];let a=[q[0],q];q=aar;}"
+    },
+    {
+      "group": "b40-safety",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];s=(if true then q[0] else (if p then [q] else [[1]]));q=r;}"
+    },
+    {
+      "group": "b40-safety",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];let a=(if p then r[0] else (if p then q else r));q=aar;}"
+    },
+    {
+      "group": "b40-safety",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];let a=(if p then q[0] else true);q=[1];}"
+    },
+    {
+      "group": "b40-safety",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];let a=(if p then q[0] else true);q=aar;}"
+    },
+    {
+      "group": "b40-safety",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];let a=(if p then q[0] else 1);q=[true];}"
+    },
+    {
+      "group": "b40-safety",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];let a=(if p then q[0] else r);r=aar;}"
+    },
+    {
+      "group": "b40-safety",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];let a=(if p then q[0] else r[0]);q=aar;r=ar;}"
+    },
+    {
+      "group": "b40-safety",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];r=[s,r];(if p then s else 1);}"
+    },
+    {
+      "group": "b40-safety",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];r=[s,r];s=(if p then r else 1);}"
+    },
+    {
+      "group": "b40-safety",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];r=[q,r];let a=(if p then q else aar);}"
+    },
+    {
+      "group": "b40-safety",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];r=[r,q];q=[true];let a=(if p then r else ar);}"
+    },
+    {
+      "group": "b40-safety",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];q=[r];r=[q];}"
+    },
+    {
+      "group": "b40-safety",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];q=[r];r=[q];let a=(if p then q else aar);}"
+    },
+    {
+      "group": "b40-safety",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];s=[r,s];r=[q,r];}"
+    },
+    {
+      "group": "b40-safety",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];let o=Some(1);let a=(if p then o else None);}"
+    },
+    {
+      "group": "b40-safety",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];let a=[Some(q)];}"
+    },
+    {
+      "group": "b40-safety",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];let a=(if p then Some([]) else None);}"
+    },
+    {
+      "group": "b40-safety",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];(if ar then q else r);}"
+    },
+    {
+      "group": "b40-safety",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];(if q then r else s);}"
+    },
+    {
+      "group": "b40-safety",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];(if 1 then [q] else r);r=aar;}"
+    },
+    {
+      "group": "b40-safety",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];let a=[(if 1 then q else r),s];s=aar;}"
+    },
+    {
+      "group": "b40-safety",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];(if p then (if 1 then q else r) else aar);}"
+    },
+    {
+      "group": "b40-safety",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];let a=[q,(if p then r else s)];s=[true];}"
+    },
+    {
+      "group": "b40-safety",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];let a=[(if p then q else r),[s]];}"
+    },
+    {
+      "group": "b40-safety",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];(if p then q else r);q=[ar];r=[aar];}"
+    },
+    {
+      "group": "b40-recursive",
+      "source": "fn Main(){var r=[];var s=[];var t=[];r=[s,t,r];}"
+    },
+    {
+      "group": "b40-recursive",
+      "source": "fn Main(){var r=[];r=[r,r];}"
+    },
+    {
+      "group": "b40-recursive",
+      "source": "fn Main(){var r=[];var s=[];r=[s];s=[r];}"
+    },
+    {
+      "group": "b40-recursive",
+      "source": "fn Main(){var r=[];var s=[];r=[s,r];s=[1];}"
+    },
+    {
+      "group": "b40-recursive",
+      "source": "fn Main(){var r=[];var s=[];r=[s,r];r=[s];}"
+    },
+    {
+      "group": "b40-recursive",
+      "source": "fn Main(){var r=[];var s=[];var t=[];r=[s,r];t=[r];}"
+    },
+    {
+      "group": "b40-recursive",
+      "source": "fn Main(){var r=[];r=[r,[]];}"
+    },
+    {
+      "group": "b40-recursive",
+      "source": "fn Main(){var r=[];var s=[];r=[s,r];s=[r,s];}"
+    },
+    {
+      "group": "b40-recursive",
+      "source": "fn Main(){var r=[];var s=[];r=[r,s,s];}"
+    },
+    {
+      "group": "b40-recursive",
+      "source": "fn Main(){var r=[];var s=[];s=[r];r=[s,r];}"
+    },
+    {
+      "group": "b40-recursive",
+      "source": "fn Main(){var r=[];var s=[];r=[s,r];r=[];}"
+    },
+    {
+      "group": "b40-recursive",
+      "source": "fn Main(){var r=[];var s=[];r=(if true then [s,r] else s);}"
+    }
+  ]
+}
