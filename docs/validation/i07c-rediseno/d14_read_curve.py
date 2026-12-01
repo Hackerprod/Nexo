@@ -36,7 +36,9 @@ def run(exe, path, timeout):
         "seconds": round(time.perf_counter() - start, 6),
         "exit": completed.returncode,
         "stdout_sha256": digest(completed.stdout),
+        "stdout_bytes": len(completed.stdout),
         "stderr_sha256": digest(completed.stderr),
+        "stderr_bytes": len(completed.stderr),
     }
     if completed.returncode not in (0, 1):
         raise SystemExit(f"abnormal exit: {exe} {path}: {result}")

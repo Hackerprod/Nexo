@@ -20,7 +20,8 @@ def main():
     data = args.input.read_text(encoding="utf-8")
     counters = ("CAPTURE", "CAPTURE_NODES", "CAPTURE_SIZE", "CAPTURE_MAX",
                 "NAME_READ", "EQUALITY", "JOURNAL", "CONNECT", "CONNECT_SIZE",
-                "MOVED", "ROOT_HOPS", "CLOSURE", "WAIT_RECORDS")
+                "MOVED", "ROOT_HOPS", "CLOSURE", "WAIT_RECORDS",
+                "SCOPE_COPY_ITEMS", "SCOPE_MAX", "SCOPE_PUSH", "CHECKER_CLONE")
     declarations = "\n".join(
         f"static D14_{key}: std::sync::atomic::AtomicU64 = "
         "std::sync::atomic::AtomicU64::new(0);" for key in counters
@@ -51,6 +52,11 @@ def main():
     data = replace_once(data, "let journal = self.node_journals.pop().expect(\"node journal\");\n",
                         "let journal = self.node_journals.pop().expect(\"node journal\");\n"
                         + inc("JOURNAL", "journal.order.len() as u64"))
+    data = replace_once(data, "journal.before.insert(id, self.type_nodes.get(&id).cloned());\n",
+                        "let scopes = self.type_nodes.get(&id).map_or(0, |node| node.branch_join_scopes.len()) as u64;\n"
+                        + inc("SCOPE_COPY_ITEMS", "scopes") +
+                        "D14_SCOPE_MAX.fetch_max(scopes, std::sync::atomic::Ordering::Relaxed);\n"
+                        "journal.before.insert(id, self.type_nodes.get(&id).cloned());\n")
     data = replace_once(data, "fn connect_published_components(&mut self, components: &HashSet<u64>) {\n",
                         "fn connect_published_components(&mut self, components: &HashSet<u64>) {\n"
                         + inc("CONNECT") + inc("CONNECT_SIZE", "components.len() as u64"))
@@ -69,6 +75,13 @@ def main():
                         "let context = self.graph.capture_read_context(\n                                        epoch,\n",
                         inc("NAME_READ") +
                         "let context = self.graph.capture_read_context(\n                                        epoch,\n")
+    data = replace_once(data, ".branch_join_scopes\n                .push(scope);\n",
+                        ".branch_join_scopes\n                .push(scope);\n" + inc("SCOPE_PUSH"))
+    clone_anchor = "AtomicSnapshot::Checker(Box::new(self.clone()))"
+    if data.count(clone_anchor) != 3:
+        raise SystemExit("unexpected Checker clone sites")
+    data = data.replace(clone_anchor,
+                        "{ " + inc("CHECKER_CLONE").strip() + " " + clone_anchor + " }")
 
     loads = ", ".join(
         f"{key.lower()}={{}}" for key in counters
