@@ -120,3 +120,6 @@ def run():
 
 if __name__ == '__main__':
     run()
+    # The small causal census shares this lock acquisition with the sweep.
+    import c4_r40_ablation
+    c4_r40_ablation.run()
