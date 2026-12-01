@@ -1,0 +1,725 @@
+{
+  "schema": "i07c-c4-90-v1",
+  "rows": [
+    {
+      "id": "M2-0",
+      "family": "M2",
+      "variant": "base",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=true;let aar=[[1]];var q=[];(if p then (if p then (if p then (if 1 then true else false) else (if p then q[0] else q)) else [[true]]) else aar);}",
+      "source_sha256": "49b5ec47e8219f59703376fde934eb92a9fbc9c1cc74344459697dbe6d48d280"
+    },
+    {
+      "id": "M2-1",
+      "family": "M2",
+      "variant": "pad_i64",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let pad=0;let p=true;let aar=[[1]];var q=[];(if p then (if p then (if p then (if 1 then true else false) else (if p then q[0] else q)) else [[true]]) else aar);}",
+      "source_sha256": "759e7caf682914a1d1a5f9a9a98a8d08412acc2efc075c6684ac98c47ba13d25"
+    },
+    {
+      "id": "M2-2",
+      "family": "M2",
+      "variant": "pad_bool",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let pad=true;let p=true;let aar=[[1]];var q=[];(if p then (if p then (if p then (if 1 then true else false) else (if p then q[0] else q)) else [[true]]) else aar);}",
+      "source_sha256": "be8d9d1db0da59ed8a600a1623a34bf6f426491c8e329e9d77f16225ff635f16"
+    },
+    {
+      "id": "M2-3",
+      "family": "M2",
+      "variant": "condition_bool",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=true;let aar=[[1]];var q=[];(if p then (if p then (if p then (if p then true else false) else (if p then q[0] else q)) else [[true]]) else aar);}",
+      "source_sha256": "8c8d0c326baf3ac1cc74365806092b84d8fc91c18758eec2e38958c99e5490a4"
+    },
+    {
+      "id": "M2-4",
+      "family": "M2",
+      "variant": "q_concrete",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=true;let aar=[[1]];var q=[1];(if p then (if p then (if p then (if 1 then true else false) else (if p then q[0] else q)) else [[true]]) else aar);}",
+      "source_sha256": "4246d65e41c3b4c780239f19e5e2abc97f14e8344ccd58bc39d15fffc8ce5e4d"
+    },
+    {
+      "id": "M2-5",
+      "family": "M2",
+      "variant": "q_bool",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=true;let aar=[[1]];var q=[true];(if p then (if p then (if p then (if 1 then true else false) else (if p then q[0] else q)) else [[true]]) else aar);}",
+      "source_sha256": "2729006a756d04450d4c556f8588c0936cb363ffbc175ac698be84937617352e"
+    },
+    {
+      "id": "M2-6",
+      "family": "M2",
+      "variant": "no_projection",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=true;let aar=[[1]];var q=[];(if p then (if p then (if p then (if 1 then true else false) else (if p then q else q)) else [[true]]) else aar);}",
+      "source_sha256": "53551f63a315fba986100636ff9cde54fe03daf5b11f1cb2ca4483eb9792bbab"
+    },
+    {
+      "id": "M2-7",
+      "family": "M2",
+      "variant": "shape_i64",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=true;let aar=[[1]];var q=[];(if p then (if p then (if p then (if 1 then true else false) else (if p then q[0] else q)) else [[1]]) else aar);}",
+      "source_sha256": "8903a8fc7f1c21ead3e984ed261cf5d59f9b8904596d8b7937382c44daf6c54e"
+    },
+    {
+      "id": "M2-8",
+      "family": "M2",
+      "variant": "outer_false",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=false;let aar=[[1]];var q=[];(if p then (if p then (if p then (if 1 then true else false) else (if p then q[0] else q)) else [[true]]) else aar);}",
+      "source_sha256": "7479bc566242e8a7a170f08a82cb0622c42bcf41d244b2aa2eb86c405a720a7c"
+    },
+    {
+      "id": "M2-9",
+      "family": "M2",
+      "variant": "late_q",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=true;let aar=[[1]];var q=[];(if p then (if p then (if p then (if 1 then true else false) else (if p then q[0] else q)) else [[true]]) else aar);q=[1];}",
+      "source_sha256": "41a67f424921b13fc452f6ba67e5ace132b40e5e24e71dadc2af9775fd0878b5"
+    },
+    {
+      "id": "RS1-0",
+      "family": "RS1",
+      "variant": "base",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let a=(if true then (if 1 then true else false) else 2);}",
+      "source_sha256": "e9847402a2f744df8da45ec97f900a6a9437354a4e97b8b5332efd86fe695fe2"
+    },
+    {
+      "id": "RS1-1",
+      "family": "RS1",
+      "variant": "pad_i64",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let pad=0;let a=(if true then (if 1 then true else false) else 2);}",
+      "source_sha256": "ba880f97aad7ba23807cbbed9dcbb3e01aca8f652bc8efb7fe34f7b6eee85fbb"
+    },
+    {
+      "id": "RS1-2",
+      "family": "RS1",
+      "variant": "pad_bool",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let pad=true;let a=(if true then (if 1 then true else false) else 2);}",
+      "source_sha256": "0db79aa6c002f4503d96524a9b1515570f54d610764607f56bacfd895dc934fe"
+    },
+    {
+      "id": "RS1-3",
+      "family": "RS1",
+      "variant": "condition_bool",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let a=(if true then (if true then true else false) else 2);}",
+      "source_sha256": "34b45ecbb30f2c9d5e24991e9098f2ee1be4f194516282610ae38eece19b83a6"
+    },
+    {
+      "id": "RS1-4",
+      "family": "RS1",
+      "variant": "condition_other_int",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let a=(if true then (if 2 then true else false) else 2);}",
+      "source_sha256": "a9e1e70da8887fb5eeb142521d5afc0cb78a8f118ee1b13d608c398b2800b1f3"
+    },
+    {
+      "id": "RS1-5",
+      "family": "RS1",
+      "variant": "outer_false",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let a=(if false then (if 1 then true else false) else 2);}",
+      "source_sha256": "259661eb0055a1aff7333ec3979c490f370026bb3bd512d3cd17eaad152ff765"
+    },
+    {
+      "id": "RS1-6",
+      "family": "RS1",
+      "variant": "outer_bool",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let a=(if true then (if 1 then true else false) else false);}",
+      "source_sha256": "1ae1c9f0115e406c3ccc88c3abd7579bb39df3a27557d82426d1db77a8754578"
+    },
+    {
+      "id": "RS1-7",
+      "family": "RS1",
+      "variant": "inner_int",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let a=(if true then (if 1 then 1 else false) else 2);}",
+      "source_sha256": "5649f1cbe3e78b3cf368630dd3418de361e28db301b1ca28146fde9e319451a2"
+    },
+    {
+      "id": "RS1-8",
+      "family": "RS1",
+      "variant": "both_inner_int",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let a=(if true then (if 1 then 1 else 2) else 2);}",
+      "source_sha256": "ad873f1648dfe51324af8a91f3c6cea3007c49f39085dbe0b94a5664e0df77b5"
+    },
+    {
+      "id": "RS1-9",
+      "family": "RS1",
+      "variant": "outer_int",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let a=(if true then (if 1 then true else false) else 3);}",
+      "source_sha256": "59118b73f5e09afd5c9eca972cfaf4f83b75756a3b687b2a53c1ad0a78fb5763"
+    },
+    {
+      "id": "W1-0",
+      "family": "W1",
+      "variant": "base",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=true;let aar=[[1]];var q=[];var r=[];var s=[];(if p then (if p then (if p then (if 1 then aar else s[0]) else (if p then q[0] else q)) else (if p then [r,s] else (if p then q[0] else r))) else aar);q=aar;}",
+      "source_sha256": "f047fb6dda3f49a187818428f18203ddd2f888c2ecaf122d83adb265b258d900"
+    },
+    {
+      "id": "W1-1",
+      "family": "W1",
+      "variant": "pad_i64",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let pad=0;let p=true;let aar=[[1]];var q=[];var r=[];var s=[];(if p then (if p then (if p then (if 1 then aar else s[0]) else (if p then q[0] else q)) else (if p then [r,s] else (if p then q[0] else r))) else aar);q=aar;}",
+      "source_sha256": "ce42f879ee7790d5bf99daaac68a4185470ab9fc88a12094530163c6585ee645"
+    },
+    {
+      "id": "W1-2",
+      "family": "W1",
+      "variant": "pad_bool",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let pad=true;let p=true;let aar=[[1]];var q=[];var r=[];var s=[];(if p then (if p then (if p then (if 1 then aar else s[0]) else (if p then q[0] else q)) else (if p then [r,s] else (if p then q[0] else r))) else aar);q=aar;}",
+      "source_sha256": "c9d8e447e2078c52bd9898554c3c72ebbaf273f1ade0375e556b6d167b77d0e3"
+    },
+    {
+      "id": "W1-3",
+      "family": "W1",
+      "variant": "condition_bool",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=true;let aar=[[1]];var q=[];var r=[];var s=[];(if p then (if p then (if p then (if p then aar else s[0]) else (if p then q[0] else q)) else (if p then [r,s] else (if p then q[0] else r))) else aar);q=aar;}",
+      "source_sha256": "1ef0e9ea7dfd21ae1eeb0ca9da2cefc7415db12cea7c2d0cebf614fc56b81155"
+    },
+    {
+      "id": "W1-4",
+      "family": "W1",
+      "variant": "q_concrete",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=true;let aar=[[1]];var q=[1];var r=[];var s=[];(if p then (if p then (if p then (if 1 then aar else s[0]) else (if p then q[0] else q)) else (if p then [r,s] else (if p then q[0] else r))) else aar);q=aar;}",
+      "source_sha256": "eff954d18e9d3a1005d4df5bc4801dc0b619a026d72fdad18c116bf02b9a259f"
+    },
+    {
+      "id": "W1-5",
+      "family": "W1",
+      "variant": "r_concrete",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=true;let aar=[[1]];var q=[];var r=[1];var s=[];(if p then (if p then (if p then (if 1 then aar else s[0]) else (if p then q[0] else q)) else (if p then [r,s] else (if p then q[0] else r))) else aar);q=aar;}",
+      "source_sha256": "f6d0c490ed7aa6338aac18ee10c4b2e2c25c7db4112a93ab8d16997825733986"
+    },
+    {
+      "id": "W1-6",
+      "family": "W1",
+      "variant": "s_concrete",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=true;let aar=[[1]];var q=[];var r=[];var s=[1];(if p then (if p then (if p then (if 1 then aar else s[0]) else (if p then q[0] else q)) else (if p then [r,s] else (if p then q[0] else r))) else aar);q=aar;}",
+      "source_sha256": "06da30614a1788e375b389c520522ce01ff57905215f1abd29cbb25fb9c8ce82"
+    },
+    {
+      "id": "W1-7",
+      "family": "W1",
+      "variant": "aar_bool",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=true;let aar=[[true]];var q=[];var r=[];var s=[];(if p then (if p then (if p then (if 1 then aar else s[0]) else (if p then q[0] else q)) else (if p then [r,s] else (if p then q[0] else r))) else aar);q=aar;}",
+      "source_sha256": "b3b04c3d79ab01f5056c59cc70a15710bb4395c1e860a69fc47583bd123fa6b6"
+    },
+    {
+      "id": "W1-8",
+      "family": "W1",
+      "variant": "no_late_q",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=true;let aar=[[1]];var q=[];var r=[];var s=[];(if p then (if p then (if p then (if 1 then aar else s[0]) else (if p then q[0] else q)) else (if p then [r,s] else (if p then q[0] else r))) else aar);}",
+      "source_sha256": "cfde3b87cb290f372468389476e786f5a0e46a0e1fa45f9103eddcdc373133da"
+    },
+    {
+      "id": "W1-9",
+      "family": "W1",
+      "variant": "outer_false",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=false;let aar=[[1]];var q=[];var r=[];var s=[];(if p then (if p then (if p then (if 1 then aar else s[0]) else (if p then q[0] else q)) else (if p then [r,s] else (if p then q[0] else r))) else aar);q=aar;}",
+      "source_sha256": "07354bef4a7b5a0788eb96d80ba722c5bd559dc95d120b0f3c2f7d8730fb9e95"
+    },
+    {
+      "id": "W1a-0",
+      "family": "W1a",
+      "variant": "base",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=true;let aar=[[1]];var q=[];var r=[];var s=[];(if p then (if p then (if p then (if 1 then aar else s[0]) else (if p then q[0] else q)) else (if p then [r,s] else (if p then q[0] else r))) else aar);}",
+      "source_sha256": "cfde3b87cb290f372468389476e786f5a0e46a0e1fa45f9103eddcdc373133da"
+    },
+    {
+      "id": "W1a-1",
+      "family": "W1a",
+      "variant": "pad_i64",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let pad=0;let p=true;let aar=[[1]];var q=[];var r=[];var s=[];(if p then (if p then (if p then (if 1 then aar else s[0]) else (if p then q[0] else q)) else (if p then [r,s] else (if p then q[0] else r))) else aar);}",
+      "source_sha256": "cc0123243ffb17efe4919380f7e4a1b347d7c3b3faf6109c321aea072a66091f"
+    },
+    {
+      "id": "W1a-2",
+      "family": "W1a",
+      "variant": "pad_bool",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let pad=true;let p=true;let aar=[[1]];var q=[];var r=[];var s=[];(if p then (if p then (if p then (if 1 then aar else s[0]) else (if p then q[0] else q)) else (if p then [r,s] else (if p then q[0] else r))) else aar);}",
+      "source_sha256": "ac4394f299416503d98e777e8865140c9a6c12c54ff8257167fb9c4618324e0c"
+    },
+    {
+      "id": "W1a-3",
+      "family": "W1a",
+      "variant": "condition_bool",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=true;let aar=[[1]];var q=[];var r=[];var s=[];(if p then (if p then (if p then (if p then aar else s[0]) else (if p then q[0] else q)) else (if p then [r,s] else (if p then q[0] else r))) else aar);}",
+      "source_sha256": "ad5cfbd6f3bc03bb4f0a59f6960a8c318cc0b01e6dab62a464603ca89f694966"
+    },
+    {
+      "id": "W1a-4",
+      "family": "W1a",
+      "variant": "q_concrete",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=true;let aar=[[1]];var q=[1];var r=[];var s=[];(if p then (if p then (if p then (if 1 then aar else s[0]) else (if p then q[0] else q)) else (if p then [r,s] else (if p then q[0] else r))) else aar);}",
+      "source_sha256": "cd3e0bea23cbf96bf1d17ac598ab3c3d7e0ecd0eaeab079f0be22d20df67efbf"
+    },
+    {
+      "id": "W1a-5",
+      "family": "W1a",
+      "variant": "r_concrete",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=true;let aar=[[1]];var q=[];var r=[1];var s=[];(if p then (if p then (if p then (if 1 then aar else s[0]) else (if p then q[0] else q)) else (if p then [r,s] else (if p then q[0] else r))) else aar);}",
+      "source_sha256": "e9e04f5fbe153337801aa2096cb18fd044573e09b4d33b8f22cf14dd9a345f36"
+    },
+    {
+      "id": "W1a-6",
+      "family": "W1a",
+      "variant": "s_concrete",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=true;let aar=[[1]];var q=[];var r=[];var s=[1];(if p then (if p then (if p then (if 1 then aar else s[0]) else (if p then q[0] else q)) else (if p then [r,s] else (if p then q[0] else r))) else aar);}",
+      "source_sha256": "28a2f310c512a66b1df482276d481fb3e21d1ee2a6c0b48a6d42514c01d5e670"
+    },
+    {
+      "id": "W1a-7",
+      "family": "W1a",
+      "variant": "aar_bool",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=true;let aar=[[true]];var q=[];var r=[];var s=[];(if p then (if p then (if p then (if 1 then aar else s[0]) else (if p then q[0] else q)) else (if p then [r,s] else (if p then q[0] else r))) else aar);}",
+      "source_sha256": "75f08789641e31f2c3b44df5b9ec87551de60a6b34ba79e6ca6186dc60c40ccb"
+    },
+    {
+      "id": "W1a-8",
+      "family": "W1a",
+      "variant": "late_q",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=true;let aar=[[1]];var q=[];var r=[];var s=[];(if p then (if p then (if p then (if 1 then aar else s[0]) else (if p then q[0] else q)) else (if p then [r,s] else (if p then q[0] else r))) else aar);q=aar;}",
+      "source_sha256": "f047fb6dda3f49a187818428f18203ddd2f888c2ecaf122d83adb265b258d900"
+    },
+    {
+      "id": "W1a-9",
+      "family": "W1a",
+      "variant": "outer_false",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=false;let aar=[[1]];var q=[];var r=[];var s=[];(if p then (if p then (if p then (if 1 then aar else s[0]) else (if p then q[0] else q)) else (if p then [r,s] else (if p then q[0] else r))) else aar);}",
+      "source_sha256": "1554c91591d878bb97e9f441fb0a8ab868bdf70eea8687ba2a5e284ca8dff747"
+    },
+    {
+      "id": "SB-0",
+      "family": "SB",
+      "variant": "base",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=true;let ar=[1];var r=[];var s=[];let a0=(if p then (if ar then r else ar) else s);}",
+      "source_sha256": "74a675a009a9e7fc9591b0c6de6e0a18ddf75d7fac2a44d17e1a03a3f2dd84af"
+    },
+    {
+      "id": "SB-1",
+      "family": "SB",
+      "variant": "pad_i64",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let pad=0;let p=true;let ar=[1];var r=[];var s=[];let a0=(if p then (if ar then r else ar) else s);}",
+      "source_sha256": "463a81033e8dc773c84b88e917a50bb81c1cd0e67870151c35f493062f380926"
+    },
+    {
+      "id": "SB-2",
+      "family": "SB",
+      "variant": "pad_bool",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let pad=true;let p=true;let ar=[1];var r=[];var s=[];let a0=(if p then (if ar then r else ar) else s);}",
+      "source_sha256": "d56f7bae4edc4158231807233e9ddd7160a9d299ff2b47180570bafaada4213e"
+    },
+    {
+      "id": "SB-3",
+      "family": "SB",
+      "variant": "condition_bool",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=true;let ar=[1];var r=[];var s=[];let a0=(if p then (if p then r else ar) else s);}",
+      "source_sha256": "4055c9b499382cbe33f4061cbf223f3bf6592c1759b35527376ebdc90c645154"
+    },
+    {
+      "id": "SB-4",
+      "family": "SB",
+      "variant": "r_concrete",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=true;let ar=[1];var r=[1];var s=[];let a0=(if p then (if ar then r else ar) else s);}",
+      "source_sha256": "d2bb464db5a569eb5c63bf3b775cdc0b8202a38e8d2c2b50efcad6bd04d017af"
+    },
+    {
+      "id": "SB-5",
+      "family": "SB",
+      "variant": "s_concrete",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=true;let ar=[1];var r=[];var s=[1];let a0=(if p then (if ar then r else ar) else s);}",
+      "source_sha256": "f38e82b157bbee29dc4402f9cb089c596ecd2b19dc8a529f150379a6d23647b1"
+    },
+    {
+      "id": "SB-6",
+      "family": "SB",
+      "variant": "ar_bool",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=true;let ar=[true];var r=[];var s=[];let a0=(if p then (if ar then r else ar) else s);}",
+      "source_sha256": "d5f0eb3c37afb668935b07a301df172e9d373434a777c19957bd8375847b8cf1"
+    },
+    {
+      "id": "SB-7",
+      "family": "SB",
+      "variant": "outer_false",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=false;let ar=[1];var r=[];var s=[];let a0=(if p then (if ar then r else ar) else s);}",
+      "source_sha256": "abae92865c46a69a2d62c5ba5d338a3819aea2b66b37c13e0ba082cd05d471d4"
+    },
+    {
+      "id": "SB-8",
+      "family": "SB",
+      "variant": "late_s",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=true;let ar=[1];var r=[];var s=[];let a0=(if p then (if ar then r else ar) else s);s=[1];}",
+      "source_sha256": "cc796b019392d67c7e12718a675ffa4aa59c46e50b90d4633dac570935e243d9"
+    },
+    {
+      "id": "SB-9",
+      "family": "SB",
+      "variant": "swap_inner",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=true;let ar=[1];var r=[];var s=[];let a0=(if p then (if ar then ar else r) else s);}",
+      "source_sha256": "af630e1ece0373a4716493f3ad386f64598f0b21f86dec8cf0af35ecf741b149"
+    },
+    {
+      "id": "W2-0",
+      "family": "W2",
+      "variant": "base",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=true;let aar=[[1]];var q=[];var r=[];let a0=[r[0],(if p then [] else 1)];let a1=[(if p then q[0] else (if p then (if p then [[q]] else aar) else r)),1];}",
+      "source_sha256": "9e4249b80a98328151f9f2b4661e8b876042daaaea2f8ff66f9723b4d65d4b28"
+    },
+    {
+      "id": "W2-1",
+      "family": "W2",
+      "variant": "pad_i64",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let pad=0;let p=true;let aar=[[1]];var q=[];var r=[];let a0=[r[0],(if p then [] else 1)];let a1=[(if p then q[0] else (if p then (if p then [[q]] else aar) else r)),1];}",
+      "source_sha256": "9414382bd1ab0dd6c7f9780840a25480389b74eb7f04aa44f4309caa289ef625"
+    },
+    {
+      "id": "W2-2",
+      "family": "W2",
+      "variant": "pad_bool",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let pad=true;let p=true;let aar=[[1]];var q=[];var r=[];let a0=[r[0],(if p then [] else 1)];let a1=[(if p then q[0] else (if p then (if p then [[q]] else aar) else r)),1];}",
+      "source_sha256": "e38a7d936abeac9287743b381d0b2396b0a64ccd14982f63e042fdb7b94b8d74"
+    },
+    {
+      "id": "W2-3",
+      "family": "W2",
+      "variant": "q_concrete",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=true;let aar=[[1]];var q=[1];var r=[];let a0=[r[0],(if p then [] else 1)];let a1=[(if p then q[0] else (if p then (if p then [[q]] else aar) else r)),1];}",
+      "source_sha256": "c3a9e850b0c996de6c7498c8b0a3132d1484eb6f683a75d5462304c1f355e87d"
+    },
+    {
+      "id": "W2-4",
+      "family": "W2",
+      "variant": "r_concrete",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=true;let aar=[[1]];var q=[];var r=[1];let a0=[r[0],(if p then [] else 1)];let a1=[(if p then q[0] else (if p then (if p then [[q]] else aar) else r)),1];}",
+      "source_sha256": "8030664eb57d90b1fdb59c8636f680e544dad79174d70dba91acedc6518cfd33"
+    },
+    {
+      "id": "W2-5",
+      "family": "W2",
+      "variant": "no_first_projection",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=true;let aar=[[1]];var q=[];var r=[];let a0=[r,(if p then [] else 1)];let a1=[(if p then q[0] else (if p then (if p then [[q]] else aar) else r)),1];}",
+      "source_sha256": "441f1d7f17c0bcd67dc5407b45c60f3f17d2499ee22484bbbb56046a1eb2b003"
+    },
+    {
+      "id": "W2-6",
+      "family": "W2",
+      "variant": "no_second_projection",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=true;let aar=[[1]];var q=[];var r=[];let a0=[r[0],(if p then [] else 1)];let a1=[(if p then q else (if p then (if p then [[q]] else aar) else r)),1];}",
+      "source_sha256": "55f7028b2a6d1520d68b619da8b87ea278a5abeb7b44995dfbb0eeb8589bf25d"
+    },
+    {
+      "id": "W2-7",
+      "family": "W2",
+      "variant": "outer_false",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=false;let aar=[[1]];var q=[];var r=[];let a0=[r[0],(if p then [] else 1)];let a1=[(if p then q[0] else (if p then (if p then [[q]] else aar) else r)),1];}",
+      "source_sha256": "a0567c73366741a705d8c3f7483d1fd2f5fa95385bc9972cb3767878a77ff182"
+    },
+    {
+      "id": "W2-8",
+      "family": "W2",
+      "variant": "aar_bool",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=true;let aar=[[true]];var q=[];var r=[];let a0=[r[0],(if p then [] else 1)];let a1=[(if p then q[0] else (if p then (if p then [[q]] else aar) else r)),1];}",
+      "source_sha256": "dc4d722d95e228fcd1268c65f0625ae4fea9aa36a4f0cd59f820e9331e3ee4bc"
+    },
+    {
+      "id": "W2-9",
+      "family": "W2",
+      "variant": "late_r",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let p=true;let aar=[[1]];var q=[];var r=[];let a0=[r[0],(if p then [] else 1)];let a1=[(if p then q[0] else (if p then (if p then [[q]] else aar) else r)),1];r=[1];}",
+      "source_sha256": "9a8730d9c7e2eabc284cd860b7cf6ef9e76ed4cadafcfa50eac8bbc32dac89ea"
+    },
+    {
+      "id": "atomic_78-0",
+      "family": "atomic_78",
+      "variant": "base",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){var r=[];var q=[];(if true then true else q);[r,q];q=[[true]];r=[];}",
+      "source_sha256": "9d9cf96bdc175f5d210ddb33a24e31b4890d00140f7d890a9f8d3864c7323358"
+    },
+    {
+      "id": "atomic_78-1",
+      "family": "atomic_78",
+      "variant": "pad_i64",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let pad=0;var r=[];var q=[];(if true then true else q);[r,q];q=[[true]];r=[];}",
+      "source_sha256": "58e80445414587755b7996ef8a17b4d45558f5c8192d2b74962c742138360ae1"
+    },
+    {
+      "id": "atomic_78-2",
+      "family": "atomic_78",
+      "variant": "pad_bool",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let pad=true;var r=[];var q=[];(if true then true else q);[r,q];q=[[true]];r=[];}",
+      "source_sha256": "9f14905bc700e2bd756b6bf56edaab80c0fe8902c42a3302eb4631cc60f37eea"
+    },
+    {
+      "id": "atomic_78-3",
+      "family": "atomic_78",
+      "variant": "q_concrete",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){var r=[];var q=[1];(if true then true else q);[r,q];q=[[true]];r=[];}",
+      "source_sha256": "052ce632c714b57699bf69ad39b3500ff4bc3cf75f00cdcc7f62bcb59d0c9f82"
+    },
+    {
+      "id": "atomic_78-4",
+      "family": "atomic_78",
+      "variant": "r_concrete",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){var r=[1];var q=[];(if true then true else q);[r,q];q=[[true]];r=[];}",
+      "source_sha256": "3b87048965a22607050d884f3499d074c50d7916c79fae709f9b087484678339"
+    },
+    {
+      "id": "atomic_78-5",
+      "family": "atomic_78",
+      "variant": "q_i64",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){var r=[];var q=[];(if true then true else q);[r,q];q=[[1]];r=[];}",
+      "source_sha256": "d31b779a7d20ea66c4a52a286de29e97bcb910af2db7072ef3b1ec55c191a924"
+    },
+    {
+      "id": "atomic_78-6",
+      "family": "atomic_78",
+      "variant": "no_late_r",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){var r=[];var q=[];(if true then true else q);[r,q];q=[[true]];}",
+      "source_sha256": "18a2f223653b51be2f6078ae25d6b820df1c1503881928787cd6f3c8a95377a6"
+    },
+    {
+      "id": "atomic_78-7",
+      "family": "atomic_78",
+      "variant": "no_pair",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){var r=[];var q=[];(if true then true else q);q=[[true]];r=[];}",
+      "source_sha256": "33f7ced116419a3a959f185b420929ee8c37d568a9f18106a1a662e39d7a3d76"
+    },
+    {
+      "id": "atomic_78-8",
+      "family": "atomic_78",
+      "variant": "inner_false",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){var r=[];var q=[];(if false then true else q);[r,q];q=[[true]];r=[];}",
+      "source_sha256": "4adb57a284f596aab0fab7b3e52d4b6aeeeb8a657ba70859a72b16325a13209d"
+    },
+    {
+      "id": "atomic_78-9",
+      "family": "atomic_78",
+      "variant": "late_r_concrete",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){var r=[];var q=[];(if true then true else q);[r,q];q=[[true]];r=[1];}",
+      "source_sha256": "6745fd348ebbc74e6888e0af51af77cafbccfd6de42a6a1fed9fdd883ccf3f3c"
+    },
+    {
+      "id": "W0-0",
+      "family": "W0",
+      "variant": "base",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let ar=[1];var r=[];var q=[];let a=(if true then true else q);Print([r,q]);q=[[1<2]];r=[];}",
+      "source_sha256": "439c1ff8b69b563269040692c6eade02d455a01e8720d5ee5d95d20c7b8d3880"
+    },
+    {
+      "id": "W0-1",
+      "family": "W0",
+      "variant": "pad_i64",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let pad=0;let ar=[1];var r=[];var q=[];let a=(if true then true else q);Print([r,q]);q=[[1<2]];r=[];}",
+      "source_sha256": "20a4a8b12a049bd33e9a61cd65957f2a8b1d6d30c87ee8a2c253b8fb71f9e2ec"
+    },
+    {
+      "id": "W0-2",
+      "family": "W0",
+      "variant": "pad_bool",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let pad=true;let ar=[1];var r=[];var q=[];let a=(if true then true else q);Print([r,q]);q=[[1<2]];r=[];}",
+      "source_sha256": "e9e6613ba6d81f64bd5a050d9b190d682161180631fe54c3cd7bff6567f47651"
+    },
+    {
+      "id": "W0-3",
+      "family": "W0",
+      "variant": "q_concrete",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let ar=[1];var r=[];var q=[1];let a=(if true then true else q);Print([r,q]);q=[[1<2]];r=[];}",
+      "source_sha256": "9f152a9bf6434020f35289a84a98fe151f47c6464b25a8da60fe28c71e040f16"
+    },
+    {
+      "id": "W0-4",
+      "family": "W0",
+      "variant": "r_concrete",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let ar=[1];var r=[1];var q=[];let a=(if true then true else q);Print([r,q]);q=[[1<2]];r=[];}",
+      "source_sha256": "b71683691087ba68a6966310a43fdfe30bbf24cb68a49e9a9d98f3b14f72d25a"
+    },
+    {
+      "id": "W0-5",
+      "family": "W0",
+      "variant": "q_i64",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let ar=[1];var r=[];var q=[];let a=(if true then true else q);Print([r,q]);q=[[1]];r=[];}",
+      "source_sha256": "17a4fb6230411037a9cfbf465db79f82f5384d9c15e803545e813f5383c820df"
+    },
+    {
+      "id": "W0-6",
+      "family": "W0",
+      "variant": "no_print",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let ar=[1];var r=[];var q=[];let a=(if true then true else q);q=[[1<2]];r=[];}",
+      "source_sha256": "ace58e1a2559b8f7257fb7b0de7cf888a42cbd25528f9afda75fb6c59770cbcf"
+    },
+    {
+      "id": "W0-7",
+      "family": "W0",
+      "variant": "no_late_r",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let ar=[1];var r=[];var q=[];let a=(if true then true else q);Print([r,q]);q=[[1<2]];}",
+      "source_sha256": "8feb25940e2938d31712e60e3fdfd36f158151a9e58a4078ea0df99d22a33072"
+    },
+    {
+      "id": "W0-8",
+      "family": "W0",
+      "variant": "inner_false",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let ar=[1];var r=[];var q=[];let a=(if false then true else q);Print([r,q]);q=[[1<2]];r=[];}",
+      "source_sha256": "7dd7b2b5d33b7194df5b0f20a1a6634e333b936945171efd3eee561a96b9b144"
+    },
+    {
+      "id": "W0-9",
+      "family": "W0",
+      "variant": "late_r_concrete",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let ar=[1];var r=[];var q=[];let a=(if true then true else q);Print([r,q]);q=[[1<2]];r=[1];}",
+      "source_sha256": "2fbf3cbdcdcffc16adf675acc7ca0b15defa9066d98df81c03a98cf8bc2ddb04"
+    },
+    {
+      "id": "F06-0",
+      "family": "F06",
+      "variant": "base",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let ar=[1];var r=[];let a0=(if true then r[1] else (if false then r else ar));r=[3];}",
+      "source_sha256": "1209994ef23152621fc52eb528507e0ceaf9571d7006db861746d431bf3746f2"
+    },
+    {
+      "id": "F06-1",
+      "family": "F06",
+      "variant": "pad_i64",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let pad=0;let ar=[1];var r=[];let a0=(if true then r[1] else (if false then r else ar));r=[3];}",
+      "source_sha256": "f2b0c90d36d622745d44e2c61b2f55a4a3115cf9da475ebb69549773edb89dc4"
+    },
+    {
+      "id": "F06-2",
+      "family": "F06",
+      "variant": "pad_bool",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let pad=true;let ar=[1];var r=[];let a0=(if true then r[1] else (if false then r else ar));r=[3];}",
+      "source_sha256": "c9924056fd115125040d05250779cd20cf1991243338b2d70ceb8526d67ee577"
+    },
+    {
+      "id": "F06-3",
+      "family": "F06",
+      "variant": "r_concrete",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let ar=[1];var r=[1];let a0=(if true then r[1] else (if false then r else ar));r=[3];}",
+      "source_sha256": "31fac01b3ed1d662d40b93cdcaaadae05d559d221de5ea6480376795a982807a"
+    },
+    {
+      "id": "F06-4",
+      "family": "F06",
+      "variant": "ar_bool",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let ar=[true];var r=[];let a0=(if true then r[1] else (if false then r else ar));r=[3];}",
+      "source_sha256": "943ed36eb6468ac4bfe91db622b1f2dcaee0557886862c596ccd026f955a5126"
+    },
+    {
+      "id": "F06-5",
+      "family": "F06",
+      "variant": "no_projection",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let ar=[1];var r=[];let a0=(if true then r else (if false then r else ar));r=[3];}",
+      "source_sha256": "a6222506a5d4d48dfe54bb35590e70866c64aebfa9d4695eb1e3f903dae73917"
+    },
+    {
+      "id": "F06-6",
+      "family": "F06",
+      "variant": "index_zero",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let ar=[1];var r=[];let a0=(if true then r[0] else (if false then r else ar));r=[3];}",
+      "source_sha256": "69a71b778b3f76c8d36a6a556bdd91a56fcf6753e5ef1325eb08a9e264288656"
+    },
+    {
+      "id": "F06-7",
+      "family": "F06",
+      "variant": "inner_true",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let ar=[1];var r=[];let a0=(if true then r[1] else (if true then r else ar));r=[3];}",
+      "source_sha256": "a0caf111fa31798b275c43468041c868bbb6a3c37126be312cb5a2fc1f0b28ff"
+    },
+    {
+      "id": "F06-8",
+      "family": "F06",
+      "variant": "no_late_r",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let ar=[1];var r=[];let a0=(if true then r[1] else (if false then r else ar));}",
+      "source_sha256": "b2b3c22f8cf223cfd15fc1d4089778e28719aad153f4a6df20bc5d59a3b526d4"
+    },
+    {
+      "id": "F06-9",
+      "family": "F06",
+      "variant": "late_bool",
+      "profile": "f0-0002-b-v2",
+      "source": "fn Main(){let ar=[1];var r=[];let a0=(if true then r[1] else (if false then r else ar));r=[true];}",
+      "source_sha256": "261be788b093b189842e6465fc06f890c3b2c9222c7c5cc10745fbdb3450d399"
+    }
+  ]
+}
