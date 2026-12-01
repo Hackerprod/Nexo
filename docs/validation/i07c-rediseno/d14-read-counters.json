@@ -1,0 +1,190 @@
+{
+  "schema": "i07c-d14-read-counters-v1",
+  "cases": {
+    "500": {
+      "source_sha256": "9354b85bfc7e87a230b1d48ea12898ff220698f934ee521b482ddf52cb07b1ff",
+      "bytes": 18436,
+      "baseline": {
+        "seconds": 0.491718,
+        "exit": 1,
+        "stdout_sha256": "a1d24070af7d004672188a724d6c9b8dcfad403c37b1ef47d239fb8737aa1523",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "instrumented": {
+        "seconds": 0.373156,
+        "exit": 1,
+        "stdout_sha256": "a1d24070af7d004672188a724d6c9b8dcfad403c37b1ef47d239fb8737aa1523",
+        "stderr_sha256": "360b535ce7f5e906d77e8037fc035b0111456eae99014e362dba564ad7b6b091"
+      },
+      "counter_markers": 1,
+      "counters": {
+        "capture": 8511,
+        "capture_nodes": 14026,
+        "capture_size": 12028,
+        "capture_max": 4,
+        "name_read": 1501,
+        "equality": 7010,
+        "journal": 8025,
+        "connect": 3509,
+        "connect_size": 10530,
+        "moved": 1185,
+        "root_hops": 48562,
+        "closure": 2012000,
+        "wait_records": 126752,
+        "scope_copy_items": 0,
+        "scope_max": 0,
+        "scope_push": 0,
+        "checker_clone": 0
+      }
+    },
+    "1000": {
+      "source_sha256": "986b011f8898fcefdb42c76e8402cd08b4fa83562ea8f1ee2b32c3fad38e0127",
+      "bytes": 36936,
+      "baseline": {
+        "seconds": 1.312823,
+        "exit": 1,
+        "stdout_sha256": "1ef094e889e620ff502412f392044b641bbfc14cf0d2b875da29613aab9ebae4",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "instrumented": {
+        "seconds": 1.320125,
+        "exit": 1,
+        "stdout_sha256": "1ef094e889e620ff502412f392044b641bbfc14cf0d2b875da29613aab9ebae4",
+        "stderr_sha256": "06259a88650350d0dca399f8be7d72c33e4a6f4a031972f20d1f65984df6bba1"
+      },
+      "counter_markers": 1,
+      "counters": {
+        "capture": 17011,
+        "capture_nodes": 28026,
+        "capture_size": 24028,
+        "capture_max": 4,
+        "name_read": 3001,
+        "equality": 14010,
+        "journal": 16025,
+        "connect": 7009,
+        "connect_size": 21030,
+        "moved": 2343,
+        "root_hops": 97041,
+        "closure": 8024000,
+        "wait_records": 503502,
+        "scope_copy_items": 0,
+        "scope_max": 0,
+        "scope_push": 0,
+        "checker_clone": 0
+      }
+    },
+    "2000": {
+      "source_sha256": "7d142471dd185a41b0429378ded9a37c21b0bad295a613284d92caceef629798",
+      "bytes": 74936,
+      "baseline": {
+        "seconds": 4.760869,
+        "exit": 1,
+        "stdout_sha256": "fa0fbbf56ffd356ac47720900e32118dd340c89f5c3ec39667e25302506a4ab6",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "instrumented": {
+        "seconds": 4.899384,
+        "exit": 1,
+        "stdout_sha256": "fa0fbbf56ffd356ac47720900e32118dd340c89f5c3ec39667e25302506a4ab6",
+        "stderr_sha256": "c76d21de949b3c383fba25fccf7517139407547e5fb4d0e098a240570ec22c01"
+      },
+      "counter_markers": 1,
+      "counters": {
+        "capture": 34011,
+        "capture_nodes": 56026,
+        "capture_size": 48028,
+        "capture_max": 4,
+        "name_read": 6001,
+        "equality": 28010,
+        "journal": 32025,
+        "connect": 14009,
+        "connect_size": 42030,
+        "moved": 4714,
+        "root_hops": 183892,
+        "closure": 32048000,
+        "wait_records": 2007002,
+        "scope_copy_items": 0,
+        "scope_max": 0,
+        "scope_push": 0,
+        "checker_clone": 0
+      }
+    },
+    "4000": {
+      "source_sha256": "c43856ee4ed56f28995831ff71f7e503234ca0e4786b3f26d28f6442c7c2763e",
+      "bytes": 150936,
+      "baseline": {
+        "seconds": 19.141538,
+        "exit": 1,
+        "stdout_sha256": "bc829f9d3517f84663dc42ed8d3356e42f50b1ef22ba1585f29facd6eaba5483",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "instrumented": {
+        "seconds": 19.12876,
+        "exit": 1,
+        "stdout_sha256": "bc829f9d3517f84663dc42ed8d3356e42f50b1ef22ba1585f29facd6eaba5483",
+        "stderr_sha256": "bdd005a450ee5aa78a68a3a3d2b70e5a6aeea214f95d2901d1d7597bf5a14340"
+      },
+      "counter_markers": 1,
+      "counters": {
+        "capture": 68011,
+        "capture_nodes": 112026,
+        "capture_size": 96028,
+        "capture_max": 4,
+        "name_read": 12001,
+        "equality": 56010,
+        "journal": 64025,
+        "connect": 28009,
+        "connect_size": 84030,
+        "moved": 9322,
+        "root_hops": 435538,
+        "closure": 128096000,
+        "wait_records": 8014002,
+        "scope_copy_items": 0,
+        "scope_max": 0,
+        "scope_push": 0,
+        "checker_clone": 0
+      }
+    },
+    "8000": {
+      "source_sha256": "aea15a19ba2dac6b2bccf1892a741285ea07b377d68d23bf8e2bc037d6c64870",
+      "bytes": 302936,
+      "baseline": {
+        "seconds": 108.569204,
+        "exit": 1,
+        "stdout_sha256": "9dbc8bc28e08960a1af42c17d468b20a1856b1646f8c227d580fe4cfa775c926",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "instrumented": {
+        "seconds": 116.978636,
+        "exit": 1,
+        "stdout_sha256": "9dbc8bc28e08960a1af42c17d468b20a1856b1646f8c227d580fe4cfa775c926",
+        "stderr_sha256": "8fd8468f16d90fc9905aac8ea07518c3251c05389791a1144df4246a96ee002f"
+      },
+      "counter_markers": 1,
+      "counters": {
+        "capture": 136011,
+        "capture_nodes": 224026,
+        "capture_size": 192028,
+        "capture_max": 4,
+        "name_read": 24001,
+        "equality": 112010,
+        "journal": 128025,
+        "connect": 56009,
+        "connect_size": 168030,
+        "moved": 18664,
+        "root_hops": 761756,
+        "closure": 512192000,
+        "wait_records": 32028002,
+        "scope_copy_items": 0,
+        "scope_max": 0,
+        "scope_push": 0,
+        "checker_clone": 0
+      }
+    }
+  },
+  "binary_sha256": {
+    "baseline": "27cad58a803bc888c784f4b25254cc6665811f95e1d562a1a0ced50d4b96eec7",
+    "instrumented": "3fb267a47d3c76abaf44a1256500de198f1500c5f894aa1925a5c5a01c4101de"
+  },
+  "complete": true
+}
