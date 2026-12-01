@@ -117,6 +117,5 @@ def cases():
 
 if __name__ == "__main__":
     target = HERE / "c4-constructor-cases.json"
-    target.write_text(json.dumps({"schema": "i07c-c4-90-v1", "rows": cases()}, indent=2) + "\n",
-                      encoding="utf-8")
+    target.write_bytes((json.dumps({"schema": "i07c-c4-90-v1", "rows": cases()}, indent=2) + "\n").encode("utf-8"))
     print(f"wrote {target} with 90 sources")

@@ -214,8 +214,10 @@ cardinalidad.
 La comparación **íntegra de las 90 fuentes** con el binario C3 reducido
 `de17a3d4…` está en `c4-c3-reference-probe.json`. Los 212 diagnósticos
 del oráculo son C obligatorios; no hay D opcionales en este conjunto.
-En código+primario, C3 coincide exactamente en 24/90 fuentes y acumula
-51 sitios exigidos ausentes y 70 extras. Desglose `exactas / ausentes /
+En código+primario, C3 coincide en 24/90 fuentes; con subcausa, tipos y
+relaciones coincide íntegramente en **18/90**, y hay 58 sitios comunes
+con campos distintos. Además acumula 51 sitios exigidos ausentes y 70
+extras. Desglose `sitios exactos / ausentes /
 extras` por fila: M2 2/1/10; RS1 4/0/6; W1 1/9/11; W1a 1/9/10;
 SB 3/7/0; W2 1/10/9; atomic_78 5/0/5; W0 4/1/5; F06 3/14/14.
 Entre los sitios ausentes hay 17 E0103, 26 E1303 y 8 E0102. Este censo

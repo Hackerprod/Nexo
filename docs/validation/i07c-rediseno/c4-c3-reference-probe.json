@@ -1,11 +1,13 @@
 {
   "binary_sha256": "de17a3d41936cf3cff828206e6d6073171bbeb8300dfc4947f5a6e368a0f5b9c",
-  "case_blob_sha256": "e154ee1999fa329327f82d3e6279d720bd34156d52cff93bea06346c6d41f9eb",
+  "case_blob_sha256": "d13b1b64dbb613d11bd6d61598a8265842da7e0c6f59a3cdfc9bf87b3f546e96",
   "oracle_blob_sha256": "abdd069a5837468cad799a86b51211c3fb82e77ea407b104e567f8adb8325659",
   "totals": {
     "missing": 51,
     "extra": 70,
-    "exact": 24
+    "site_exact": 24,
+    "full_exact": 18,
+    "field_mismatches": 58
   },
   "rows": [
     {
@@ -58,6 +60,102 @@
           140,
           148
         ]
+      ],
+      "field_mismatches": [
+        {
+          "site": [
+            "NX-E1303",
+            155,
+            158
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                155,
+                158
+              ],
+              "Bool",
+              "Array<Array<I64>>",
+              [
+                56,
+                148
+              ],
+              [
+                155,
+                158
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                155,
+                158
+              ],
+              "Array<Array<Bool>>",
+              "Array<Array<I64>>",
+              [
+                56,
+                148
+              ],
+              [
+                155,
+                158
+              ]
+            ]
+          ]
+        },
+        {
+          "site": [
+            "NX-E1303",
+            131,
+            132
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                131,
+                132
+              ],
+              "Bool",
+              "Array<Bool>",
+              [
+                78,
+                103
+              ],
+              [
+                131,
+                132
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                131,
+                132
+              ],
+              "Array<Array<Bool>>",
+              "Array<Array<Array<Bool>>>",
+              [
+                121,
+                125
+              ],
+              [
+                131,
+                132
+              ]
+            ]
+          ]
+        }
       ]
     },
     {
@@ -110,6 +208,102 @@
           150,
           158
         ]
+      ],
+      "field_mismatches": [
+        {
+          "site": [
+            "NX-E1303",
+            141,
+            142
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                141,
+                142
+              ],
+              "Bool",
+              "Array<Bool>",
+              [
+                88,
+                113
+              ],
+              [
+                141,
+                142
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                141,
+                142
+              ],
+              "Array<Array<Bool>>",
+              "Array<Array<Array<Bool>>>",
+              [
+                131,
+                135
+              ],
+              [
+                141,
+                142
+              ]
+            ]
+          ]
+        },
+        {
+          "site": [
+            "NX-E1303",
+            165,
+            168
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                165,
+                168
+              ],
+              "Bool",
+              "Array<Array<I64>>",
+              [
+                66,
+                158
+              ],
+              [
+                165,
+                168
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                165,
+                168
+              ],
+              "Array<Array<Bool>>",
+              "Array<Array<I64>>",
+              [
+                66,
+                158
+              ],
+              [
+                165,
+                168
+              ]
+            ]
+          ]
+        }
       ]
     },
     {
@@ -162,6 +356,102 @@
           153,
           161
         ]
+      ],
+      "field_mismatches": [
+        {
+          "site": [
+            "NX-E1303",
+            144,
+            145
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                144,
+                145
+              ],
+              "Bool",
+              "Array<Bool>",
+              [
+                91,
+                116
+              ],
+              [
+                144,
+                145
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                144,
+                145
+              ],
+              "Array<Array<Bool>>",
+              "Array<Array<Array<Bool>>>",
+              [
+                134,
+                138
+              ],
+              [
+                144,
+                145
+              ]
+            ]
+          ]
+        },
+        {
+          "site": [
+            "NX-E1303",
+            168,
+            171
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                168,
+                171
+              ],
+              "Bool",
+              "Array<Array<I64>>",
+              [
+                69,
+                161
+              ],
+              [
+                168,
+                171
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                168,
+                171
+              ],
+              "Array<Array<Bool>>",
+              "Array<Array<I64>>",
+              [
+                69,
+                161
+              ],
+              [
+                168,
+                171
+              ]
+            ]
+          ]
+        }
       ]
     },
     {
@@ -203,7 +493,8 @@
         ]
       ],
       "missing": [],
-      "extra": []
+      "extra": [],
+      "field_mismatches": []
     },
     {
       "id": "M2-4",
@@ -266,6 +557,102 @@
           122,
           126
         ]
+      ],
+      "field_mismatches": [
+        {
+          "site": [
+            "NX-E1303",
+            141,
+            149
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                141,
+                149
+              ],
+              "Bool",
+              "Array<Array<Bool>>",
+              [
+                68,
+                134
+              ],
+              [
+                141,
+                149
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                141,
+                149
+              ],
+              "I64",
+              "Array<Array<Bool>>",
+              [
+                68,
+                134
+              ],
+              [
+                141,
+                149
+              ]
+            ]
+          ]
+        },
+        {
+          "site": [
+            "NX-E1303",
+            156,
+            159
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                156,
+                159
+              ],
+              "Bool",
+              "Array<Array<I64>>",
+              [
+                57,
+                149
+              ],
+              [
+                156,
+                159
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                156,
+                159
+              ],
+              "I64",
+              "Array<Array<I64>>",
+              [
+                57,
+                149
+              ],
+              [
+                156,
+                159
+              ]
+            ]
+          ]
+        }
       ]
     },
     {
@@ -317,7 +704,56 @@
         ]
       ],
       "missing": [],
-      "extra": []
+      "extra": [],
+      "field_mismatches": [
+        {
+          "site": [
+            "NX-E1303",
+            135,
+            136
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                135,
+                136
+              ],
+              "Bool",
+              "Array<Bool>",
+              [
+                82,
+                107
+              ],
+              [
+                135,
+                136
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                135,
+                136
+              ],
+              "Bool",
+              "Array<Bool>",
+              [
+                125,
+                129
+              ],
+              [
+                135,
+                136
+              ]
+            ]
+          ]
+        }
+      ]
     },
     {
       "id": "M2-6",
@@ -369,6 +805,55 @@
           137,
           145
         ]
+      ],
+      "field_mismatches": [
+        {
+          "site": [
+            "NX-E1303",
+            152,
+            155
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                152,
+                155
+              ],
+              "Bool",
+              "Array<Array<I64>>",
+              [
+                56,
+                145
+              ],
+              [
+                152,
+                155
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                152,
+                155
+              ],
+              "Array<Array<Bool>>",
+              "Array<Array<I64>>",
+              [
+                56,
+                145
+              ],
+              [
+                152,
+                155
+              ]
+            ]
+          ]
+        }
       ]
     },
     {
@@ -421,6 +906,55 @@
           152,
           155
         ]
+      ],
+      "field_mismatches": [
+        {
+          "site": [
+            "NX-E1303",
+            131,
+            132
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                131,
+                132
+              ],
+              "Bool",
+              "Array<Bool>",
+              [
+                78,
+                103
+              ],
+              [
+                131,
+                132
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                131,
+                132
+              ],
+              "Array<Array<I64>>",
+              "Array<Array<Array<I64>>>",
+              [
+                121,
+                125
+              ],
+              [
+                131,
+                132
+              ]
+            ]
+          ]
+        }
       ]
     },
     {
@@ -473,6 +1007,102 @@
           141,
           149
         ]
+      ],
+      "field_mismatches": [
+        {
+          "site": [
+            "NX-E1303",
+            132,
+            133
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                132,
+                133
+              ],
+              "Bool",
+              "Array<Bool>",
+              [
+                79,
+                104
+              ],
+              [
+                132,
+                133
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                132,
+                133
+              ],
+              "Array<Array<Bool>>",
+              "Array<Array<Array<Bool>>>",
+              [
+                122,
+                126
+              ],
+              [
+                132,
+                133
+              ]
+            ]
+          ]
+        },
+        {
+          "site": [
+            "NX-E1303",
+            156,
+            159
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                156,
+                159
+              ],
+              "Bool",
+              "Array<Array<I64>>",
+              [
+                57,
+                149
+              ],
+              [
+                156,
+                159
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                156,
+                159
+              ],
+              "Array<Array<Bool>>",
+              "Array<Array<I64>>",
+              [
+                57,
+                149
+              ],
+              [
+                156,
+                159
+              ]
+            ]
+          ]
+        }
       ]
     },
     {
@@ -535,6 +1165,149 @@
           140,
           148
         ]
+      ],
+      "field_mismatches": [
+        {
+          "site": [
+            "NX-E1303",
+            155,
+            158
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                155,
+                158
+              ],
+              "Bool",
+              "Array<Array<I64>>",
+              [
+                56,
+                148
+              ],
+              [
+                155,
+                158
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                155,
+                158
+              ],
+              "Array<Array<Bool>>",
+              "Array<Array<I64>>",
+              [
+                56,
+                148
+              ],
+              [
+                155,
+                158
+              ]
+            ]
+          ]
+        },
+        {
+          "site": [
+            "NX-E0102",
+            163,
+            164
+          ],
+          "observed": [
+            [
+              "NX-E0102",
+              "type_mismatch",
+              [
+                163,
+                164
+              ],
+              "Bool",
+              "I64",
+              [
+                78,
+                103
+              ],
+              [
+                163,
+                164
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E0102",
+              "type_mismatch",
+              [
+                163,
+                164
+              ],
+              "Array<Array<Bool>>",
+              "I64",
+              [
+                140,
+                148
+              ],
+              [
+                163,
+                164
+              ]
+            ]
+          ]
+        },
+        {
+          "site": [
+            "NX-E1303",
+            131,
+            132
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                131,
+                132
+              ],
+              "Bool",
+              "Array<Bool>",
+              [
+                78,
+                103
+              ],
+              [
+                131,
+                132
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                131,
+                132
+              ],
+              "Array<Array<Bool>>",
+              "Array<Array<Array<Bool>>>",
+              [
+                121,
+                125
+              ],
+              [
+                131,
+                132
+              ]
+            ]
+          ]
+        }
       ]
     },
     {
@@ -567,7 +1340,8 @@
           63,
           64
         ]
-      ]
+      ],
+      "field_mismatches": []
     },
     {
       "id": "RS1-1",
@@ -599,7 +1373,8 @@
           73,
           74
         ]
-      ]
+      ],
+      "field_mismatches": []
     },
     {
       "id": "RS1-2",
@@ -631,7 +1406,8 @@
           76,
           77
         ]
-      ]
+      ],
+      "field_mismatches": []
     },
     {
       "id": "RS1-3",
@@ -652,7 +1428,8 @@
         ]
       ],
       "missing": [],
-      "extra": []
+      "extra": [],
+      "field_mismatches": []
     },
     {
       "id": "RS1-4",
@@ -684,7 +1461,8 @@
           63,
           64
         ]
-      ]
+      ],
+      "field_mismatches": []
     },
     {
       "id": "RS1-5",
@@ -716,7 +1494,8 @@
           64,
           65
         ]
-      ]
+      ],
+      "field_mismatches": []
     },
     {
       "id": "RS1-6",
@@ -737,7 +1516,8 @@
         ]
       ],
       "missing": [],
-      "extra": []
+      "extra": [],
+      "field_mismatches": []
     },
     {
       "id": "RS1-7",
@@ -768,7 +1548,8 @@
         ]
       ],
       "missing": [],
-      "extra": []
+      "extra": [],
+      "field_mismatches": []
     },
     {
       "id": "RS1-8",
@@ -789,7 +1570,8 @@
         ]
       ],
       "missing": [],
-      "extra": []
+      "extra": [],
+      "field_mismatches": []
     },
     {
       "id": "RS1-9",
@@ -821,7 +1603,8 @@
           63,
           64
         ]
-      ]
+      ],
+      "field_mismatches": []
     },
     {
       "id": "W1-0",
@@ -894,6 +1677,149 @@
           167,
           172
         ]
+      ],
+      "field_mismatches": [
+        {
+          "site": [
+            "NX-E1303",
+            199,
+            200
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                199,
+                200
+              ],
+              "Array<Array<I64>>",
+              "Array<Array<Array<I64>>>",
+              [
+                85,
+                149
+              ],
+              [
+                199,
+                200
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                199,
+                200
+              ],
+              "Array<Array<Array<Array<I64>>>>",
+              "Array<Array<Array<I64>>>",
+              [
+                85,
+                149
+              ],
+              [
+                199,
+                200
+              ]
+            ]
+          ]
+        },
+        {
+          "site": [
+            "NX-E1303",
+            147,
+            148
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                147,
+                148
+              ],
+              "Array<Array<I64>>",
+              "Array<Array<Array<I64>>>",
+              [
+                96,
+                119
+              ],
+              [
+                147,
+                148
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                147,
+                148
+              ],
+              "Array<Array<Array<Array<I64>>>>",
+              "Array<Array<Array<Array<Array<I64>>>>>",
+              [
+                137,
+                141
+              ],
+              [
+                147,
+                148
+              ]
+            ]
+          ]
+        },
+        {
+          "site": [
+            "NX-E0102",
+            216,
+            219
+          ],
+          "observed": [
+            [
+              "NX-E0102",
+              "type_mismatch",
+              [
+                216,
+                219
+              ],
+              "Array<Array<Array<I64>>>",
+              "Array<Array<I64>>",
+              [
+                96,
+                119
+              ],
+              [
+                216,
+                219
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E0102",
+              "type_mismatch",
+              [
+                216,
+                219
+              ],
+              "Array<Array<Array<Array<Array<I64>>>>>",
+              "Array<Array<I64>>",
+              [
+                167,
+                172
+              ],
+              [
+                216,
+                219
+              ]
+            ]
+          ]
+        }
       ]
     },
     {
@@ -967,6 +1893,149 @@
           177,
           182
         ]
+      ],
+      "field_mismatches": [
+        {
+          "site": [
+            "NX-E0102",
+            226,
+            229
+          ],
+          "observed": [
+            [
+              "NX-E0102",
+              "type_mismatch",
+              [
+                226,
+                229
+              ],
+              "Array<Array<Array<I64>>>",
+              "Array<Array<I64>>",
+              [
+                106,
+                129
+              ],
+              [
+                226,
+                229
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E0102",
+              "type_mismatch",
+              [
+                226,
+                229
+              ],
+              "Array<Array<Array<Array<Array<I64>>>>>",
+              "Array<Array<I64>>",
+              [
+                177,
+                182
+              ],
+              [
+                226,
+                229
+              ]
+            ]
+          ]
+        },
+        {
+          "site": [
+            "NX-E1303",
+            157,
+            158
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                157,
+                158
+              ],
+              "Array<Array<I64>>",
+              "Array<Array<Array<I64>>>",
+              [
+                106,
+                129
+              ],
+              [
+                157,
+                158
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                157,
+                158
+              ],
+              "Array<Array<Array<Array<I64>>>>",
+              "Array<Array<Array<Array<Array<I64>>>>>",
+              [
+                147,
+                151
+              ],
+              [
+                157,
+                158
+              ]
+            ]
+          ]
+        },
+        {
+          "site": [
+            "NX-E1303",
+            209,
+            210
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                209,
+                210
+              ],
+              "Array<Array<I64>>",
+              "Array<Array<Array<I64>>>",
+              [
+                95,
+                159
+              ],
+              [
+                209,
+                210
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                209,
+                210
+              ],
+              "Array<Array<Array<Array<I64>>>>",
+              "Array<Array<Array<I64>>>",
+              [
+                95,
+                159
+              ],
+              [
+                209,
+                210
+              ]
+            ]
+          ]
+        }
       ]
     },
     {
@@ -1040,6 +2109,149 @@
           180,
           185
         ]
+      ],
+      "field_mismatches": [
+        {
+          "site": [
+            "NX-E1303",
+            212,
+            213
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                212,
+                213
+              ],
+              "Array<Array<I64>>",
+              "Array<Array<Array<I64>>>",
+              [
+                98,
+                162
+              ],
+              [
+                212,
+                213
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                212,
+                213
+              ],
+              "Array<Array<Array<Array<I64>>>>",
+              "Array<Array<Array<I64>>>",
+              [
+                98,
+                162
+              ],
+              [
+                212,
+                213
+              ]
+            ]
+          ]
+        },
+        {
+          "site": [
+            "NX-E0102",
+            229,
+            232
+          ],
+          "observed": [
+            [
+              "NX-E0102",
+              "type_mismatch",
+              [
+                229,
+                232
+              ],
+              "Array<Array<Array<I64>>>",
+              "Array<Array<I64>>",
+              [
+                109,
+                132
+              ],
+              [
+                229,
+                232
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E0102",
+              "type_mismatch",
+              [
+                229,
+                232
+              ],
+              "Array<Array<Array<Array<Array<I64>>>>>",
+              "Array<Array<I64>>",
+              [
+                180,
+                185
+              ],
+              [
+                229,
+                232
+              ]
+            ]
+          ]
+        },
+        {
+          "site": [
+            "NX-E1303",
+            160,
+            161
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                160,
+                161
+              ],
+              "Array<Array<I64>>",
+              "Array<Array<Array<I64>>>",
+              [
+                109,
+                132
+              ],
+              [
+                160,
+                161
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                160,
+                161
+              ],
+              "Array<Array<Array<Array<I64>>>>",
+              "Array<Array<Array<Array<Array<I64>>>>>",
+              [
+                150,
+                154
+              ],
+              [
+                160,
+                161
+              ]
+            ]
+          ]
+        }
       ]
     },
     {
@@ -1092,7 +2304,8 @@
           199,
           200
         ]
-      ]
+      ],
+      "field_mismatches": []
     },
     {
       "id": "W1-4",
@@ -1175,6 +2388,55 @@
           190,
           194
         ]
+      ],
+      "field_mismatches": [
+        {
+          "site": [
+            "NX-E1303",
+            168,
+            173
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                168,
+                173
+              ],
+              "Array<Array<I64>>",
+              "Array<Array<Array<Array<I64>>>>",
+              [
+                86,
+                150
+              ],
+              [
+                168,
+                173
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                168,
+                173
+              ],
+              "I64",
+              "Array<Array<Array<Array<I64>>>>",
+              [
+                86,
+                150
+              ],
+              [
+                168,
+                173
+              ]
+            ]
+          ]
+        }
       ]
     },
     {
@@ -1248,6 +2510,55 @@
           217,
           220
         ]
+      ],
+      "field_mismatches": [
+        {
+          "site": [
+            "NX-E1303",
+            148,
+            149
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                148,
+                149
+              ],
+              "Array<Array<I64>>",
+              "Array<Array<Array<I64>>>",
+              [
+                97,
+                120
+              ],
+              [
+                148,
+                149
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                148,
+                149
+              ],
+              "Array<I64>",
+              "Array<Array<I64>>",
+              [
+                138,
+                142
+              ],
+              [
+                148,
+                149
+              ]
+            ]
+          ]
+        }
       ]
     },
     {
@@ -1309,7 +2620,103 @@
         ]
       ],
       "missing": [],
-      "extra": []
+      "extra": [],
+      "field_mismatches": [
+        {
+          "site": [
+            "NX-E1303",
+            148,
+            149
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                148,
+                149
+              ],
+              "Array<Array<I64>>",
+              "Array<Array<Array<I64>>>",
+              [
+                97,
+                120
+              ],
+              [
+                148,
+                149
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                148,
+                149
+              ],
+              "Array<Array<I64>>",
+              "Array<Array<Array<I64>>>",
+              [
+                138,
+                142
+              ],
+              [
+                148,
+                149
+              ]
+            ]
+          ]
+        },
+        {
+          "site": [
+            "NX-E0102",
+            217,
+            220
+          ],
+          "observed": [
+            [
+              "NX-E0102",
+              "type_mismatch",
+              [
+                217,
+                220
+              ],
+              "Array<Array<Array<I64>>>",
+              "Array<Array<I64>>",
+              [
+                97,
+                120
+              ],
+              [
+                217,
+                220
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E0102",
+              "type_mismatch",
+              [
+                217,
+                220
+              ],
+              "Array<Array<Array<I64>>>",
+              "Array<Array<I64>>",
+              [
+                168,
+                173
+              ],
+              [
+                217,
+                220
+              ]
+            ]
+          ]
+        }
+      ]
     },
     {
       "id": "W1-7",
@@ -1382,6 +2789,149 @@
           170,
           175
         ]
+      ],
+      "field_mismatches": [
+        {
+          "site": [
+            "NX-E0102",
+            219,
+            222
+          ],
+          "observed": [
+            [
+              "NX-E0102",
+              "type_mismatch",
+              [
+                219,
+                222
+              ],
+              "Array<Array<Array<Bool>>>",
+              "Array<Array<Bool>>",
+              [
+                99,
+                122
+              ],
+              [
+                219,
+                222
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E0102",
+              "type_mismatch",
+              [
+                219,
+                222
+              ],
+              "Array<Array<Array<Array<Array<Bool>>>>>",
+              "Array<Array<Bool>>",
+              [
+                170,
+                175
+              ],
+              [
+                219,
+                222
+              ]
+            ]
+          ]
+        },
+        {
+          "site": [
+            "NX-E1303",
+            202,
+            203
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                202,
+                203
+              ],
+              "Array<Array<Bool>>",
+              "Array<Array<Array<Bool>>>",
+              [
+                88,
+                152
+              ],
+              [
+                202,
+                203
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                202,
+                203
+              ],
+              "Array<Array<Array<Array<Bool>>>>",
+              "Array<Array<Array<Bool>>>",
+              [
+                88,
+                152
+              ],
+              [
+                202,
+                203
+              ]
+            ]
+          ]
+        },
+        {
+          "site": [
+            "NX-E1303",
+            150,
+            151
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                150,
+                151
+              ],
+              "Array<Array<Bool>>",
+              "Array<Array<Array<Bool>>>",
+              [
+                99,
+                122
+              ],
+              [
+                150,
+                151
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                150,
+                151
+              ],
+              "Array<Array<Array<Array<Bool>>>>",
+              "Array<Array<Array<Array<Array<Bool>>>>>",
+              [
+                140,
+                144
+              ],
+              [
+                150,
+                151
+              ]
+            ]
+          ]
+        }
       ]
     },
     {
@@ -1445,6 +2995,102 @@
           167,
           172
         ]
+      ],
+      "field_mismatches": [
+        {
+          "site": [
+            "NX-E1303",
+            199,
+            200
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                199,
+                200
+              ],
+              "Array<Array<I64>>",
+              "Array<Array<Array<I64>>>",
+              [
+                85,
+                149
+              ],
+              [
+                199,
+                200
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                199,
+                200
+              ],
+              "Array<Array<Array<Array<I64>>>>",
+              "Array<Array<Array<I64>>>",
+              [
+                85,
+                149
+              ],
+              [
+                199,
+                200
+              ]
+            ]
+          ]
+        },
+        {
+          "site": [
+            "NX-E1303",
+            147,
+            148
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                147,
+                148
+              ],
+              "Array<Array<I64>>",
+              "Array<Array<Array<I64>>>",
+              [
+                96,
+                119
+              ],
+              [
+                147,
+                148
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                147,
+                148
+              ],
+              "Array<Array<Array<Array<I64>>>>",
+              "Array<Array<Array<Array<Array<I64>>>>>",
+              [
+                137,
+                141
+              ],
+              [
+                147,
+                148
+              ]
+            ]
+          ]
+        }
       ]
     },
     {
@@ -1518,6 +3164,149 @@
           168,
           173
         ]
+      ],
+      "field_mismatches": [
+        {
+          "site": [
+            "NX-E1303",
+            148,
+            149
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                148,
+                149
+              ],
+              "Array<Array<I64>>",
+              "Array<Array<Array<I64>>>",
+              [
+                97,
+                120
+              ],
+              [
+                148,
+                149
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                148,
+                149
+              ],
+              "Array<Array<Array<Array<I64>>>>",
+              "Array<Array<Array<Array<Array<I64>>>>>",
+              [
+                138,
+                142
+              ],
+              [
+                148,
+                149
+              ]
+            ]
+          ]
+        },
+        {
+          "site": [
+            "NX-E0102",
+            217,
+            220
+          ],
+          "observed": [
+            [
+              "NX-E0102",
+              "type_mismatch",
+              [
+                217,
+                220
+              ],
+              "Array<Array<Array<I64>>>",
+              "Array<Array<I64>>",
+              [
+                97,
+                120
+              ],
+              [
+                217,
+                220
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E0102",
+              "type_mismatch",
+              [
+                217,
+                220
+              ],
+              "Array<Array<Array<Array<Array<I64>>>>>",
+              "Array<Array<I64>>",
+              [
+                168,
+                173
+              ],
+              [
+                217,
+                220
+              ]
+            ]
+          ]
+        },
+        {
+          "site": [
+            "NX-E1303",
+            200,
+            201
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                200,
+                201
+              ],
+              "Array<Array<I64>>",
+              "Array<Array<Array<I64>>>",
+              [
+                86,
+                150
+              ],
+              [
+                200,
+                201
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                200,
+                201
+              ],
+              "Array<Array<Array<Array<I64>>>>",
+              "Array<Array<Array<I64>>>",
+              [
+                86,
+                150
+              ],
+              [
+                200,
+                201
+              ]
+            ]
+          ]
+        }
       ]
     },
     {
@@ -1581,6 +3370,102 @@
           167,
           172
         ]
+      ],
+      "field_mismatches": [
+        {
+          "site": [
+            "NX-E1303",
+            199,
+            200
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                199,
+                200
+              ],
+              "Array<Array<I64>>",
+              "Array<Array<Array<I64>>>",
+              [
+                85,
+                149
+              ],
+              [
+                199,
+                200
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                199,
+                200
+              ],
+              "Array<Array<Array<Array<I64>>>>",
+              "Array<Array<Array<I64>>>",
+              [
+                85,
+                149
+              ],
+              [
+                199,
+                200
+              ]
+            ]
+          ]
+        },
+        {
+          "site": [
+            "NX-E1303",
+            147,
+            148
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                147,
+                148
+              ],
+              "Array<Array<I64>>",
+              "Array<Array<Array<I64>>>",
+              [
+                96,
+                119
+              ],
+              [
+                147,
+                148
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                147,
+                148
+              ],
+              "Array<Array<Array<Array<I64>>>>",
+              "Array<Array<Array<Array<Array<I64>>>>>",
+              [
+                137,
+                141
+              ],
+              [
+                147,
+                148
+              ]
+            ]
+          ]
+        }
       ]
     },
     {
@@ -1644,6 +3529,102 @@
           177,
           182
         ]
+      ],
+      "field_mismatches": [
+        {
+          "site": [
+            "NX-E1303",
+            157,
+            158
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                157,
+                158
+              ],
+              "Array<Array<I64>>",
+              "Array<Array<Array<I64>>>",
+              [
+                106,
+                129
+              ],
+              [
+                157,
+                158
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                157,
+                158
+              ],
+              "Array<Array<Array<Array<I64>>>>",
+              "Array<Array<Array<Array<Array<I64>>>>>",
+              [
+                147,
+                151
+              ],
+              [
+                157,
+                158
+              ]
+            ]
+          ]
+        },
+        {
+          "site": [
+            "NX-E1303",
+            209,
+            210
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                209,
+                210
+              ],
+              "Array<Array<I64>>",
+              "Array<Array<Array<I64>>>",
+              [
+                95,
+                159
+              ],
+              [
+                209,
+                210
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                209,
+                210
+              ],
+              "Array<Array<Array<Array<I64>>>>",
+              "Array<Array<Array<I64>>>",
+              [
+                95,
+                159
+              ],
+              [
+                209,
+                210
+              ]
+            ]
+          ]
+        }
       ]
     },
     {
@@ -1707,6 +3688,102 @@
           180,
           185
         ]
+      ],
+      "field_mismatches": [
+        {
+          "site": [
+            "NX-E1303",
+            212,
+            213
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                212,
+                213
+              ],
+              "Array<Array<I64>>",
+              "Array<Array<Array<I64>>>",
+              [
+                98,
+                162
+              ],
+              [
+                212,
+                213
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                212,
+                213
+              ],
+              "Array<Array<Array<Array<I64>>>>",
+              "Array<Array<Array<I64>>>",
+              [
+                98,
+                162
+              ],
+              [
+                212,
+                213
+              ]
+            ]
+          ]
+        },
+        {
+          "site": [
+            "NX-E1303",
+            160,
+            161
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                160,
+                161
+              ],
+              "Array<Array<I64>>",
+              "Array<Array<Array<I64>>>",
+              [
+                109,
+                132
+              ],
+              [
+                160,
+                161
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                160,
+                161
+              ],
+              "Array<Array<Array<Array<I64>>>>",
+              "Array<Array<Array<Array<Array<I64>>>>>",
+              [
+                150,
+                154
+              ],
+              [
+                160,
+                161
+              ]
+            ]
+          ]
+        }
       ]
     },
     {
@@ -1749,7 +3826,8 @@
           199,
           200
         ]
-      ]
+      ],
+      "field_mismatches": []
     },
     {
       "id": "W1a-4",
@@ -1822,6 +3900,55 @@
           190,
           194
         ]
+      ],
+      "field_mismatches": [
+        {
+          "site": [
+            "NX-E1303",
+            168,
+            173
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                168,
+                173
+              ],
+              "Array<Array<I64>>",
+              "Array<Array<Array<Array<I64>>>>",
+              [
+                86,
+                150
+              ],
+              [
+                168,
+                173
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                168,
+                173
+              ],
+              "I64",
+              "Array<Array<Array<Array<I64>>>>",
+              [
+                86,
+                150
+              ],
+              [
+                168,
+                173
+              ]
+            ]
+          ]
+        }
       ]
     },
     {
@@ -1885,6 +4012,55 @@
           200,
           201
         ]
+      ],
+      "field_mismatches": [
+        {
+          "site": [
+            "NX-E1303",
+            148,
+            149
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                148,
+                149
+              ],
+              "Array<Array<I64>>",
+              "Array<Array<Array<I64>>>",
+              [
+                97,
+                120
+              ],
+              [
+                148,
+                149
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                148,
+                149
+              ],
+              "Array<I64>",
+              "Array<Array<I64>>",
+              [
+                138,
+                142
+              ],
+              [
+                148,
+                149
+              ]
+            ]
+          ]
+        }
       ]
     },
     {
@@ -1936,7 +4112,56 @@
         ]
       ],
       "missing": [],
-      "extra": []
+      "extra": [],
+      "field_mismatches": [
+        {
+          "site": [
+            "NX-E1303",
+            148,
+            149
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                148,
+                149
+              ],
+              "Array<Array<I64>>",
+              "Array<Array<Array<I64>>>",
+              [
+                97,
+                120
+              ],
+              [
+                148,
+                149
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                148,
+                149
+              ],
+              "Array<Array<I64>>",
+              "Array<Array<Array<I64>>>",
+              [
+                138,
+                142
+              ],
+              [
+                148,
+                149
+              ]
+            ]
+          ]
+        }
+      ]
     },
     {
       "id": "W1a-7",
@@ -1999,6 +4224,102 @@
           170,
           175
         ]
+      ],
+      "field_mismatches": [
+        {
+          "site": [
+            "NX-E1303",
+            150,
+            151
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                150,
+                151
+              ],
+              "Array<Array<Bool>>",
+              "Array<Array<Array<Bool>>>",
+              [
+                99,
+                122
+              ],
+              [
+                150,
+                151
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                150,
+                151
+              ],
+              "Array<Array<Array<Array<Bool>>>>",
+              "Array<Array<Array<Array<Array<Bool>>>>>",
+              [
+                140,
+                144
+              ],
+              [
+                150,
+                151
+              ]
+            ]
+          ]
+        },
+        {
+          "site": [
+            "NX-E1303",
+            202,
+            203
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                202,
+                203
+              ],
+              "Array<Array<Bool>>",
+              "Array<Array<Array<Bool>>>",
+              [
+                88,
+                152
+              ],
+              [
+                202,
+                203
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                202,
+                203
+              ],
+              "Array<Array<Array<Array<Bool>>>>",
+              "Array<Array<Array<Bool>>>",
+              [
+                88,
+                152
+              ],
+              [
+                202,
+                203
+              ]
+            ]
+          ]
+        }
       ]
     },
     {
@@ -2072,6 +4393,149 @@
           167,
           172
         ]
+      ],
+      "field_mismatches": [
+        {
+          "site": [
+            "NX-E1303",
+            199,
+            200
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                199,
+                200
+              ],
+              "Array<Array<I64>>",
+              "Array<Array<Array<I64>>>",
+              [
+                85,
+                149
+              ],
+              [
+                199,
+                200
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                199,
+                200
+              ],
+              "Array<Array<Array<Array<I64>>>>",
+              "Array<Array<Array<I64>>>",
+              [
+                85,
+                149
+              ],
+              [
+                199,
+                200
+              ]
+            ]
+          ]
+        },
+        {
+          "site": [
+            "NX-E1303",
+            147,
+            148
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                147,
+                148
+              ],
+              "Array<Array<I64>>",
+              "Array<Array<Array<I64>>>",
+              [
+                96,
+                119
+              ],
+              [
+                147,
+                148
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                147,
+                148
+              ],
+              "Array<Array<Array<Array<I64>>>>",
+              "Array<Array<Array<Array<Array<I64>>>>>",
+              [
+                137,
+                141
+              ],
+              [
+                147,
+                148
+              ]
+            ]
+          ]
+        },
+        {
+          "site": [
+            "NX-E0102",
+            216,
+            219
+          ],
+          "observed": [
+            [
+              "NX-E0102",
+              "type_mismatch",
+              [
+                216,
+                219
+              ],
+              "Array<Array<Array<I64>>>",
+              "Array<Array<I64>>",
+              [
+                96,
+                119
+              ],
+              [
+                216,
+                219
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E0102",
+              "type_mismatch",
+              [
+                216,
+                219
+              ],
+              "Array<Array<Array<Array<Array<I64>>>>>",
+              "Array<Array<I64>>",
+              [
+                167,
+                172
+              ],
+              [
+                216,
+                219
+              ]
+            ]
+          ]
+        }
       ]
     },
     {
@@ -2135,6 +4599,102 @@
           168,
           173
         ]
+      ],
+      "field_mismatches": [
+        {
+          "site": [
+            "NX-E1303",
+            148,
+            149
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                148,
+                149
+              ],
+              "Array<Array<I64>>",
+              "Array<Array<Array<I64>>>",
+              [
+                97,
+                120
+              ],
+              [
+                148,
+                149
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                148,
+                149
+              ],
+              "Array<Array<Array<Array<I64>>>>",
+              "Array<Array<Array<Array<Array<I64>>>>>",
+              [
+                138,
+                142
+              ],
+              [
+                148,
+                149
+              ]
+            ]
+          ]
+        },
+        {
+          "site": [
+            "NX-E1303",
+            200,
+            201
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                200,
+                201
+              ],
+              "Array<Array<I64>>",
+              "Array<Array<Array<I64>>>",
+              [
+                86,
+                150
+              ],
+              [
+                200,
+                201
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                200,
+                201
+              ],
+              "Array<Array<Array<Array<I64>>>>",
+              "Array<Array<Array<I64>>>",
+              [
+                86,
+                150
+              ],
+              [
+                200,
+                201
+              ]
+            ]
+          ]
+        }
       ]
     },
     {
@@ -2167,7 +4727,8 @@
           49
         ]
       ],
-      "extra": []
+      "extra": [],
+      "field_mismatches": []
     },
     {
       "id": "SB-1",
@@ -2199,7 +4760,8 @@
           59
         ]
       ],
-      "extra": []
+      "extra": [],
+      "field_mismatches": []
     },
     {
       "id": "SB-2",
@@ -2231,7 +4793,8 @@
           62
         ]
       ],
-      "extra": []
+      "extra": [],
+      "field_mismatches": []
     },
     {
       "id": "SB-3",
@@ -2240,7 +4803,8 @@
       "expected": [],
       "observed": [],
       "missing": [],
-      "extra": []
+      "extra": [],
+      "field_mismatches": []
     },
     {
       "id": "SB-4",
@@ -2272,7 +4836,8 @@
           50
         ]
       ],
-      "extra": []
+      "extra": [],
+      "field_mismatches": []
     },
     {
       "id": "SB-5",
@@ -2293,7 +4858,8 @@
         ]
       ],
       "missing": [],
-      "extra": []
+      "extra": [],
+      "field_mismatches": []
     },
     {
       "id": "SB-6",
@@ -2325,7 +4891,8 @@
           52
         ]
       ],
-      "extra": []
+      "extra": [],
+      "field_mismatches": []
     },
     {
       "id": "SB-7",
@@ -2357,7 +4924,8 @@
           50
         ]
       ],
-      "extra": []
+      "extra": [],
+      "field_mismatches": []
     },
     {
       "id": "SB-8",
@@ -2378,7 +4946,8 @@
         ]
       ],
       "missing": [],
-      "extra": []
+      "extra": [],
+      "field_mismatches": []
     },
     {
       "id": "SB-9",
@@ -2410,7 +4979,8 @@
           49
         ]
       ],
-      "extra": []
+      "extra": [],
+      "field_mismatches": []
     },
     {
       "id": "W2-0",
@@ -2453,7 +5023,8 @@
           85,
           86
         ]
-      ]
+      ],
+      "field_mismatches": []
     },
     {
       "id": "W2-1",
@@ -2496,7 +5067,8 @@
           95,
           96
         ]
-      ]
+      ],
+      "field_mismatches": []
     },
     {
       "id": "W2-2",
@@ -2539,7 +5111,8 @@
           98,
           99
         ]
-      ]
+      ],
+      "field_mismatches": []
     },
     {
       "id": "W2-3",
@@ -2602,7 +5175,8 @@
           86,
           87
         ]
-      ]
+      ],
+      "field_mismatches": []
     },
     {
       "id": "W2-4",
@@ -2644,7 +5218,8 @@
           162,
           163
         ]
-      ]
+      ],
+      "field_mismatches": []
     },
     {
       "id": "W2-5",
@@ -2675,7 +5250,8 @@
         ]
       ],
       "missing": [],
-      "extra": []
+      "extra": [],
+      "field_mismatches": []
     },
     {
       "id": "W2-6",
@@ -2718,7 +5294,8 @@
           85,
           86
         ]
-      ]
+      ],
+      "field_mismatches": []
     },
     {
       "id": "W2-7",
@@ -2761,7 +5338,8 @@
           86,
           87
         ]
-      ]
+      ],
+      "field_mismatches": []
     },
     {
       "id": "W2-8",
@@ -2804,7 +5382,8 @@
           88,
           89
         ]
-      ]
+      ],
+      "field_mismatches": []
     },
     {
       "id": "W2-9",
@@ -2857,6 +5436,55 @@
           85,
           86
         ]
+      ],
+      "field_mismatches": [
+        {
+          "site": [
+            "NX-E0102",
+            171,
+            172
+          ],
+          "observed": [
+            [
+              "NX-E0102",
+              "type_mismatch",
+              [
+                171,
+                172
+              ],
+              "Array<I64>",
+              "I64",
+              [
+                130,
+                154
+              ],
+              [
+                171,
+                172
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E0102",
+              "type_mismatch",
+              [
+                171,
+                172
+              ],
+              "Array<I64>",
+              "I64",
+              [
+                151,
+                154
+              ],
+              [
+                171,
+                172
+              ]
+            ]
+          ]
+        }
       ]
     },
     {
@@ -2889,7 +5517,8 @@
           16,
           18
         ]
-      ]
+      ],
+      "field_mismatches": []
     },
     {
       "id": "atomic_78-1",
@@ -2921,7 +5550,8 @@
           26,
           28
         ]
-      ]
+      ],
+      "field_mismatches": []
     },
     {
       "id": "atomic_78-2",
@@ -2953,7 +5583,8 @@
           29,
           31
         ]
-      ]
+      ],
+      "field_mismatches": []
     },
     {
       "id": "atomic_78-3",
@@ -2984,7 +5615,8 @@
         ]
       ],
       "missing": [],
-      "extra": []
+      "extra": [],
+      "field_mismatches": []
     },
     {
       "id": "atomic_78-4",
@@ -3015,7 +5647,56 @@
         ]
       ],
       "missing": [],
-      "extra": []
+      "extra": [],
+      "field_mismatches": [
+        {
+          "site": [
+            "NX-E0102",
+            65,
+            71
+          ],
+          "observed": [
+            [
+              "NX-E0102",
+              "type_mismatch",
+              [
+                65,
+                71
+              ],
+              "I64",
+              "Array<Bool>",
+              [
+                57,
+                58
+              ],
+              [
+                65,
+                71
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E0102",
+              "type_mismatch",
+              [
+                65,
+                71
+              ],
+              "I64",
+              "Array<Bool>",
+              [
+                16,
+                19
+              ],
+              [
+                65,
+                71
+              ]
+            ]
+          ]
+        }
+      ]
     },
     {
       "id": "atomic_78-5",
@@ -3047,7 +5728,8 @@
           16,
           18
         ]
-      ]
+      ],
+      "field_mismatches": []
     },
     {
       "id": "atomic_78-6",
@@ -3068,7 +5750,8 @@
         ]
       ],
       "missing": [],
-      "extra": []
+      "extra": [],
+      "field_mismatches": []
     },
     {
       "id": "atomic_78-7",
@@ -3109,7 +5792,8 @@
         ]
       ],
       "missing": [],
-      "extra": []
+      "extra": [],
+      "field_mismatches": []
     },
     {
       "id": "atomic_78-8",
@@ -3141,7 +5825,8 @@
           16,
           18
         ]
-      ]
+      ],
+      "field_mismatches": []
     },
     {
       "id": "atomic_78-9",
@@ -3172,7 +5857,56 @@
         ]
       ],
       "missing": [],
-      "extra": []
+      "extra": [],
+      "field_mismatches": [
+        {
+          "site": [
+            "NX-E0102",
+            75,
+            76
+          ],
+          "observed": [
+            [
+              "NX-E0102",
+              "type_mismatch",
+              [
+                75,
+                76
+              ],
+              "Array<Bool>",
+              "I64",
+              [
+                58,
+                59
+              ],
+              [
+                75,
+                76
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E0102",
+              "type_mismatch",
+              [
+                75,
+                76
+              ],
+              "Array<Bool>",
+              "I64",
+              [
+                63,
+                71
+              ],
+              [
+                75,
+                76
+              ]
+            ]
+          ]
+        }
+      ]
     },
     {
       "id": "W0-0",
@@ -3204,7 +5938,8 @@
           27,
           29
         ]
-      ]
+      ],
+      "field_mismatches": []
     },
     {
       "id": "W0-1",
@@ -3236,7 +5971,8 @@
           37,
           39
         ]
-      ]
+      ],
+      "field_mismatches": []
     },
     {
       "id": "W0-2",
@@ -3268,7 +6004,8 @@
           40,
           42
         ]
-      ]
+      ],
+      "field_mismatches": []
     },
     {
       "id": "W0-3",
@@ -3299,7 +6036,8 @@
         ]
       ],
       "missing": [],
-      "extra": []
+      "extra": [],
+      "field_mismatches": []
     },
     {
       "id": "W0-4",
@@ -3331,7 +6069,56 @@
           94
         ]
       ],
-      "extra": []
+      "extra": [],
+      "field_mismatches": [
+        {
+          "site": [
+            "NX-E1303",
+            70,
+            71
+          ],
+          "observed": [
+            [
+              "NX-E1303",
+              null,
+              [
+                70,
+                71
+              ],
+              "Bool",
+              "Array<Array<Bool>>",
+              [
+                60,
+                64
+              ],
+              [
+                70,
+                71
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E1303",
+              null,
+              [
+                70,
+                71
+              ],
+              "Bool",
+              "Array<I64>",
+              [
+                60,
+                64
+              ],
+              [
+                70,
+                71
+              ]
+            ]
+          ]
+        }
+      ]
     },
     {
       "id": "W0-5",
@@ -3363,7 +6150,8 @@
           27,
           29
         ]
-      ]
+      ],
+      "field_mismatches": []
     },
     {
       "id": "W0-6",
@@ -3404,7 +6192,8 @@
         ]
       ],
       "missing": [],
-      "extra": []
+      "extra": [],
+      "field_mismatches": []
     },
     {
       "id": "W0-7",
@@ -3425,7 +6214,8 @@
         ]
       ],
       "missing": [],
-      "extra": []
+      "extra": [],
+      "field_mismatches": []
     },
     {
       "id": "W0-8",
@@ -3457,7 +6247,8 @@
           27,
           29
         ]
-      ]
+      ],
+      "field_mismatches": []
     },
     {
       "id": "W0-9",
@@ -3488,7 +6279,56 @@
         ]
       ],
       "missing": [],
-      "extra": []
+      "extra": [],
+      "field_mismatches": [
+        {
+          "site": [
+            "NX-E0102",
+            98,
+            99
+          ],
+          "observed": [
+            [
+              "NX-E0102",
+              "type_mismatch",
+              [
+                98,
+                99
+              ],
+              "Array<Bool>",
+              "I64",
+              [
+                81,
+                82
+              ],
+              [
+                98,
+                99
+              ]
+            ]
+          ],
+          "expected": [
+            [
+              "NX-E0102",
+              "type_mismatch",
+              [
+                98,
+                99
+              ],
+              "Array<Bool>",
+              "I64",
+              [
+                87,
+                94
+              ],
+              [
+                98,
+                99
+              ]
+            ]
+          ]
+        }
+      ]
     },
     {
       "id": "F06-0",
@@ -3541,7 +6381,8 @@
           83,
           85
         ]
-      ]
+      ],
+      "field_mismatches": []
     },
     {
       "id": "F06-1",
@@ -3594,7 +6435,8 @@
           93,
           95
         ]
-      ]
+      ],
+      "field_mismatches": []
     },
     {
       "id": "F06-2",
@@ -3647,7 +6489,8 @@
           96,
           98
         ]
-      ]
+      ],
+      "field_mismatches": []
     },
     {
       "id": "F06-3",
@@ -3668,7 +6511,8 @@
         ]
       ],
       "missing": [],
-      "extra": []
+      "extra": [],
+      "field_mismatches": []
     },
     {
       "id": "F06-4",
@@ -3721,7 +6565,8 @@
           86,
           88
         ]
-      ]
+      ],
+      "field_mismatches": []
     },
     {
       "id": "F06-5",
@@ -3730,7 +6575,8 @@
       "expected": [],
       "observed": [],
       "missing": [],
-      "extra": []
+      "extra": [],
+      "field_mismatches": []
     },
     {
       "id": "F06-6",
@@ -3783,7 +6629,8 @@
           83,
           85
         ]
-      ]
+      ],
+      "field_mismatches": []
     },
     {
       "id": "F06-7",
@@ -3836,7 +6683,8 @@
           82,
           84
         ]
-      ]
+      ],
+      "field_mismatches": []
     },
     {
       "id": "F06-8",
@@ -3857,7 +6705,8 @@
         ]
       ],
       "missing": [],
-      "extra": []
+      "extra": [],
+      "field_mismatches": []
     },
     {
       "id": "F06-9",
@@ -3910,7 +6759,8 @@
           83,
           85
         ]
-      ]
+      ],
+      "field_mismatches": []
     }
   ]
 }
