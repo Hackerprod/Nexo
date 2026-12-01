@@ -2838,6 +2838,33 @@ thread_local! {
     static C2_CLOSURE_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+fn published_root_of(parents: &HashMap<u64, u64>, mut component: u64) -> u64 {
+    while let Some(&parent) = parents.get(&component) {
+        if parent == component {
+            break;
+        }
+        component = parent;
+    }
+    component
+}
+
+fn type_root_of(nodes: &HashMap<u64, TypeNode>, mut component: u64) -> u64 {
+    while let Some(node) = nodes.get(&component) {
+        if node.parent == component {
+            break;
+        }
+        component = node.parent;
+    }
+    component
+}
+
+#[cfg(any(test, feature = "d14-verify"))]
+fn component_has_concrete_in(nodes: &HashMap<u64, TypeNode>, component: u64) -> bool {
+    nodes
+        .get(&type_root_of(nodes, component))
+        .is_some_and(|node| node.concrete.is_some())
+}
+
 #[derive(Clone)]
 struct InferenceGraph {
     equality_clock: std::rc::Rc<std::cell::Cell<u64>>,
@@ -3158,60 +3185,7 @@ impl InferenceGraph {
                     .contains(&self.published_root(*component))
             })
         {
-            let connected = self.published_component_closure(&changed);
-            // Completion can only fill a previously unknown slot with a
-            // concrete type. Cyclic aliases with no concrete witness need no
-            // scan of the Waiting records at each published edge.
-            let has_concrete = connected.iter().any(|component| {
-                let mut root = *component;
-                while let Some(node) = self.type_nodes.get(&root) {
-                    if node.parent == root {
-                        break;
-                    }
-                    root = node.parent;
-                }
-                self.type_nodes
-                    .get(&root)
-                    .is_some_and(|node| node.concrete.is_some())
-            });
-            // A commit can wake each earlier Waiting equality at most once.
-            // A rejected or nested write has no published changed components.
-            if has_concrete {
-                for earlier in &mut self.equality_records {
-                    if earlier.id == id || !matches!(earlier.state, EqualityState::Waiting) {
-                        continue;
-                    }
-                    let mut filled = false;
-                    for (component, entry) in &earlier.read_context.components {
-                        if !connected.contains(component) {
-                            continue;
-                        }
-                        if entry.concrete.is_some()
-                            || earlier.completion.solutions.contains_key(component)
-                        {
-                            continue;
-                        }
-                        let mut root = *component;
-                        while let Some(node) = self.type_nodes.get(&root) {
-                            if node.parent == root {
-                                break;
-                            }
-                            root = node.parent;
-                        }
-                        if let Some((ty, _)) = self
-                            .type_nodes
-                            .get(&root)
-                            .and_then(|node| node.concrete.as_ref())
-                        {
-                            earlier.completion.solutions.insert(*component, ty.clone());
-                            filled = true;
-                        }
-                    }
-                    if filled {
-                        earlier.completion.compatible_later_edges.insert(id);
-                    }
-                }
-            }
+            self.fill_waiting_readers(id, &changed);
         }
         // Only suspended equalities need a durable record. Rejected joins
         // were truncated above; committed equalities have no queued join.
@@ -3221,14 +3195,66 @@ impl InferenceGraph {
         self.active_equality = None;
     }
 
-    fn published_root(&self, mut component: u64) -> u64 {
-        while let Some(&parent) = self.published_parents.get(&component) {
-            if parent == component {
-                break;
+    // A commit can wake each earlier Waiting equality at most once. Membership
+    // in the published component of a changed node is a root comparison, so
+    // no member set is materialized per event.
+    #[inline(never)]
+    fn fill_waiting_readers(&mut self, id: EqualityId, changed: &[u64]) {
+        let roots: HashSet<u64> = changed
+            .iter()
+            .map(|component| published_root_of(&self.published_parents, *component))
+            .collect();
+        // Completion can only fill a previously unknown slot with a concrete
+        // type, and a slot is filled only from its own concrete type root.
+        #[cfg(any(test, feature = "d14-verify"))]
+        let connected = self.published_component_closure(changed);
+        #[cfg(any(test, feature = "d14-verify"))]
+        let has_concrete = connected
+            .iter()
+            .any(|component| component_has_concrete_in(&self.type_nodes, *component));
+        #[cfg(any(test, feature = "d14-verify"))]
+        let mut any_filled = false;
+        for earlier in &mut self.equality_records {
+            if earlier.id == id || !matches!(earlier.state, EqualityState::Waiting) {
+                continue;
             }
-            component = parent;
+            let mut filled = false;
+            for (component, entry) in &earlier.read_context.components {
+                let in_roots =
+                    roots.contains(&published_root_of(&self.published_parents, *component));
+                #[cfg(any(test, feature = "d14-verify"))]
+                assert_eq!(in_roots, connected.contains(component));
+                if !in_roots {
+                    continue;
+                }
+                if entry.concrete.is_some() || earlier.completion.solutions.contains_key(component)
+                {
+                    continue;
+                }
+                let root = type_root_of(&self.type_nodes, *component);
+                if let Some((ty, _)) = self
+                    .type_nodes
+                    .get(&root)
+                    .and_then(|node| node.concrete.as_ref())
+                {
+                    earlier.completion.solutions.insert(*component, ty.clone());
+                    filled = true;
+                }
+            }
+            if filled {
+                earlier.completion.compatible_later_edges.insert(id);
+                #[cfg(any(test, feature = "d14-verify"))]
+                {
+                    any_filled = true;
+                }
+            }
         }
-        component
+        #[cfg(any(test, feature = "d14-verify"))]
+        assert!(has_concrete || !any_filled);
+    }
+
+    fn published_root(&self, component: u64) -> u64 {
+        published_root_of(&self.published_parents, component)
     }
 
     fn connect_published_components(&mut self, components: &HashSet<u64>) {
@@ -3297,6 +3323,7 @@ impl InferenceGraph {
             .is_some_and(|node| node.concrete.is_some())
     }
 
+    #[cfg(any(test, feature = "d14-verify"))]
     fn published_component_closure(&self, changed: &[u64]) -> HashSet<u64> {
         let mut components = HashSet::new();
         let mut seen_roots = HashSet::new();
