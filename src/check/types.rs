@@ -2838,6 +2838,158 @@ thread_local! {
     static C2_CLOSURE_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+// Unfilled solution slots of Waiting readers, indexed by the published
+// component that owns them and by a type-class key. A key may name a class
+// that has since been merged: it is resolved only when an event touches the
+// published component, and buckets that resolve to one class are joined.
+type PendingBuckets = HashMap<u64, Vec<(EqualityId, u64)>>;
+
+#[derive(Default)]
+struct PendingReaders {
+    groups: HashMap<u64, PendingBuckets>,
+    // Records before this position have been registered.
+    synced: usize,
+}
+
+impl Clone for PendingReaders {
+    fn clone(&self) -> Self {
+        #[cfg(test)]
+        D14_COUNTERS.with(|counters| {
+            let mut counters = counters.borrow_mut();
+            counters.index_clones += 1;
+            counters.index_clone_slots += self.slot_count();
+        });
+        Self {
+            groups: self.groups.clone(),
+            synced: self.synced,
+        }
+    }
+}
+
+impl PendingReaders {
+    #[cfg(test)]
+    fn slot_count(&self) -> usize {
+        self.groups
+            .values()
+            .flat_map(|buckets| buckets.values())
+            .map(Vec::len)
+            .sum()
+    }
+
+    fn reset(&mut self) {
+        self.groups.clear();
+        self.synced = 0;
+    }
+
+    fn add(&mut self, group: u64, key: u64, slot: (EqualityId, u64)) {
+        self.groups
+            .entry(group)
+            .or_default()
+            .entry(key)
+            .or_default()
+            .push(slot);
+    }
+
+    // The smaller side moves into the larger one, so every slot moves
+    // O(log n) times over the life of the index.
+    fn merge_buckets(into: &mut PendingBuckets, mut from: PendingBuckets) {
+        if into.len() < from.len() {
+            std::mem::swap(into, &mut from);
+        }
+        for (key, mut slots) in from {
+            match into.entry(key) {
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    #[cfg(test)]
+                    D14_COUNTERS.with(|counters| counters.borrow_mut().moved_slots += slots.len());
+                    entry.insert(slots);
+                }
+                std::collections::hash_map::Entry::Occupied(mut entry) => {
+                    let target = entry.get_mut();
+                    if target.len() < slots.len() {
+                        std::mem::swap(target, &mut slots);
+                    }
+                    #[cfg(test)]
+                    D14_COUNTERS.with(|counters| counters.borrow_mut().moved_slots += slots.len());
+                    target.append(&mut slots);
+                }
+            }
+        }
+    }
+
+    fn merge_groups(&mut self, large: u64, small: u64) {
+        let Some(from) = self.groups.remove(&small) else {
+            return;
+        };
+        match self.groups.entry(large) {
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(from);
+            }
+            std::collections::hash_map::Entry::Occupied(mut entry) => {
+                Self::merge_buckets(entry.get_mut(), from);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[derive(Default, Clone, Debug)]
+struct D14Counters {
+    registered_slots: usize,
+    bucket_scans: usize,
+    root_events: usize,
+    fills: usize,
+    moved_slots: usize,
+    index_clones: usize,
+    checker_restores: usize,
+    index_clone_slots: usize,
+}
+
+#[cfg(test)]
+thread_local! {
+    static D14_COUNTERS: std::cell::RefCell<D14Counters> =
+        std::cell::RefCell::new(D14Counters::default());
+    static D14_SHADOW_ENABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+#[cfg(any(test, feature = "d14-verify"))]
+fn d14_shadow_active() -> bool {
+    #[cfg(test)]
+    {
+        D14_SHADOW_ENABLED.with(std::cell::Cell::get)
+    }
+    #[cfg(not(test))]
+    {
+        true
+    }
+}
+
+fn published_root_of(parents: &HashMap<u64, u64>, mut component: u64) -> u64 {
+    while let Some(&parent) = parents.get(&component) {
+        if parent == component {
+            break;
+        }
+        component = parent;
+    }
+    component
+}
+
+fn type_root_of(nodes: &HashMap<u64, TypeNode>, mut component: u64) -> u64 {
+    while let Some(node) = nodes.get(&component) {
+        if node.parent == component {
+            break;
+        }
+        component = node.parent;
+    }
+    component
+}
+
+#[cfg(any(test, feature = "d14-verify"))]
+fn component_has_concrete_in(nodes: &HashMap<u64, TypeNode>, component: u64) -> bool {
+    nodes
+        .get(&type_root_of(nodes, component))
+        .is_some_and(|node| node.concrete.is_some())
+}
+
 #[derive(Clone)]
 struct InferenceGraph {
     equality_clock: std::rc::Rc<std::cell::Cell<u64>>,
@@ -2853,6 +3005,10 @@ struct InferenceGraph {
     // a concrete witness. This monotone index may retain a stale positive,
     // which merely falls back to the full completion scan.
     published_concrete_roots: HashSet<u64>,
+    pending_readers: PendingReaders,
+    // Independent slow path (previous algorithm); compared at every event.
+    #[cfg(any(test, feature = "d14-verify"))]
+    shadow_completions: HashMap<EqualityId, Completion>,
     // First planning visit owns the immutable prefix read by this occurrence.
     read_contexts: HashMap<OccurrenceId, std::sync::Arc<ReadContext>>,
     if_join_records: HashMap<(ConsumerId, OccurrenceId), IfJoinRecord>,
@@ -3158,60 +3314,7 @@ impl InferenceGraph {
                     .contains(&self.published_root(*component))
             })
         {
-            let connected = self.published_component_closure(&changed);
-            // Completion can only fill a previously unknown slot with a
-            // concrete type. Cyclic aliases with no concrete witness need no
-            // scan of the Waiting records at each published edge.
-            let has_concrete = connected.iter().any(|component| {
-                let mut root = *component;
-                while let Some(node) = self.type_nodes.get(&root) {
-                    if node.parent == root {
-                        break;
-                    }
-                    root = node.parent;
-                }
-                self.type_nodes
-                    .get(&root)
-                    .is_some_and(|node| node.concrete.is_some())
-            });
-            // A commit can wake each earlier Waiting equality at most once.
-            // A rejected or nested write has no published changed components.
-            if has_concrete {
-                for earlier in &mut self.equality_records {
-                    if earlier.id == id || !matches!(earlier.state, EqualityState::Waiting) {
-                        continue;
-                    }
-                    let mut filled = false;
-                    for (component, entry) in &earlier.read_context.components {
-                        if !connected.contains(component) {
-                            continue;
-                        }
-                        if entry.concrete.is_some()
-                            || earlier.completion.solutions.contains_key(component)
-                        {
-                            continue;
-                        }
-                        let mut root = *component;
-                        while let Some(node) = self.type_nodes.get(&root) {
-                            if node.parent == root {
-                                break;
-                            }
-                            root = node.parent;
-                        }
-                        if let Some((ty, _)) = self
-                            .type_nodes
-                            .get(&root)
-                            .and_then(|node| node.concrete.as_ref())
-                        {
-                            earlier.completion.solutions.insert(*component, ty.clone());
-                            filled = true;
-                        }
-                    }
-                    if filled {
-                        earlier.completion.compatible_later_edges.insert(id);
-                    }
-                }
-            }
+            self.fill_waiting_readers(id, &changed);
         }
         // Only suspended equalities need a durable record. Rejected joins
         // were truncated above; committed equalities have no queued join.
@@ -3221,14 +3324,233 @@ impl InferenceGraph {
         self.active_equality = None;
     }
 
-    fn published_root(&self, mut component: u64) -> u64 {
-        while let Some(&parent) = self.published_parents.get(&component) {
-            if parent == component {
-                break;
+    // Register the unfilled slots of the Waiting records created since the
+    // last event. The current record is the last one and is not yet a reader.
+    fn register_pending_readers(&mut self) {
+        let end = self.equality_records.len().saturating_sub(1);
+        let start = self.pending_readers.synced.min(end);
+        for record in &self.equality_records[start..end] {
+            if !matches!(record.state, EqualityState::Waiting) {
+                continue;
             }
-            component = parent;
+            for (component, entry) in &record.read_context.components {
+                if entry.concrete.is_some() || record.completion.solutions.contains_key(component) {
+                    continue;
+                }
+                let key = type_root_of(&self.type_nodes, *component);
+                let group = published_root_of(&self.published_parents, *component);
+                self.pending_readers
+                    .add(group, key, (record.id, *component));
+                #[cfg(test)]
+                D14_COUNTERS.with(|counters| counters.borrow_mut().registered_slots += 1);
+            }
         }
-        component
+        self.pending_readers.synced = end;
+    }
+
+    // A commit can wake each earlier Waiting equality at most once. Only the
+    // slots of the published components named by `changed` are examined, and
+    // only the buckets whose type class is concrete are filled.
+    #[inline(never)]
+    fn fill_waiting_readers(&mut self, id: EqualityId, changed: &[u64]) {
+        #[cfg(any(test, feature = "d14-verify"))]
+        let shadow = d14_shadow_active();
+        #[cfg(any(test, feature = "d14-verify"))]
+        if shadow {
+            self.shadow_fill_waiting_readers(id, changed);
+        }
+        self.register_pending_readers();
+        let mut roots: Vec<u64> = changed
+            .iter()
+            .map(|component| published_root_of(&self.published_parents, *component))
+            .collect();
+        roots.sort_unstable();
+        roots.dedup();
+        let mut woken: Vec<EqualityId> = Vec::new();
+        for root in roots {
+            let Some(mut buckets) = self.pending_readers.groups.remove(&root) else {
+                continue;
+            };
+            #[cfg(test)]
+            D14_COUNTERS.with(|counters| {
+                let mut counters = counters.borrow_mut();
+                counters.root_events += 1;
+                counters.bucket_scans += buckets.len();
+            });
+            // Join buckets whose classes have merged since registration.
+            let stale: Vec<(u64, u64)> = buckets
+                .keys()
+                .filter_map(|key| {
+                    let current = type_root_of(&self.type_nodes, *key);
+                    (current != *key).then_some((*key, current))
+                })
+                .collect();
+            for (old, current) in stale {
+                let slots = buckets.remove(&old).expect("stale bucket");
+                // Re-key under the current class, joining an existing bucket.
+                let mut single = PendingBuckets::new();
+                single.insert(current, slots);
+                PendingReaders::merge_buckets(&mut buckets, single);
+            }
+            let ready: Vec<u64> = buckets
+                .keys()
+                .copied()
+                .filter(|key| {
+                    self.type_nodes
+                        .get(key)
+                        .is_some_and(|node| node.concrete.is_some())
+                })
+                .collect();
+            for key in ready {
+                let slots = buckets.remove(&key).unwrap();
+                let ty = self.type_nodes[&key].concrete.as_ref().unwrap().0.clone();
+                for (record_id, component) in slots {
+                    let position = self
+                        .equality_records
+                        .partition_point(|record| record.id.0 < record_id.0);
+                    let record = &mut self.equality_records[position];
+                    debug_assert_eq!(record.id, record_id);
+                    record.completion.solutions.insert(component, ty.clone());
+                    woken.push(record_id);
+                    #[cfg(test)]
+                    D14_COUNTERS.with(|counters| counters.borrow_mut().fills += 1);
+                }
+            }
+            if !buckets.is_empty() {
+                self.pending_readers.groups.insert(root, buckets);
+            }
+        }
+        woken.sort_unstable_by_key(|record| record.0);
+        woken.dedup();
+        for record_id in woken {
+            let position = self
+                .equality_records
+                .partition_point(|record| record.id.0 < record_id.0);
+            self.equality_records[position]
+                .completion
+                .compatible_later_edges
+                .insert(id);
+        }
+        #[cfg(any(test, feature = "d14-verify"))]
+        if shadow {
+            self.verify_against_shadow();
+        }
+    }
+
+    // The previous algorithm, kept as an independent oracle: it keeps its own
+    // completions and never reads the index.
+    #[cfg(any(test, feature = "d14-verify"))]
+    fn shadow_fill_waiting_readers(&mut self, id: EqualityId, changed: &[u64]) {
+        let connected = self.published_component_closure(changed);
+        let has_concrete = connected
+            .iter()
+            .any(|component| component_has_concrete_in(&self.type_nodes, *component));
+        if !has_concrete {
+            return;
+        }
+        for earlier in &self.equality_records {
+            if earlier.id == id || !matches!(earlier.state, EqualityState::Waiting) {
+                continue;
+            }
+            let shadow = self.shadow_completions.entry(earlier.id).or_default();
+            // A shadow entry starts from the record's completion when first seen.
+            let mut filled = false;
+            for (component, entry) in &earlier.read_context.components {
+                if !connected.contains(component) {
+                    continue;
+                }
+                if entry.concrete.is_some() || shadow.solutions.contains_key(component) {
+                    continue;
+                }
+                let root = type_root_of(&self.type_nodes, *component);
+                if let Some((ty, _)) = self
+                    .type_nodes
+                    .get(&root)
+                    .and_then(|node| node.concrete.as_ref())
+                {
+                    shadow.solutions.insert(*component, ty.clone());
+                    filled = true;
+                }
+            }
+            if filled {
+                shadow.compatible_later_edges.insert(id);
+            }
+        }
+    }
+
+    #[cfg(any(test, feature = "d14-verify"))]
+    fn verify_against_shadow(&self) {
+        for record in &self.equality_records {
+            if !matches!(record.state, EqualityState::Waiting) {
+                continue;
+            }
+            let empty = Completion::default();
+            let shadow = self.shadow_completions.get(&record.id).unwrap_or(&empty);
+            assert_eq!(
+                record.completion.solutions, shadow.solutions,
+                "indexed solutions differ from the slow path for {:?}",
+                record.id
+            );
+            assert_eq!(
+                record.completion.compatible_later_edges, shadow.compatible_later_edges,
+                "indexed later edges differ from the slow path for {:?}",
+                record.id
+            );
+        }
+    }
+
+    // Every unfilled slot of every registered Waiting record is indexed once,
+    // under its current published component and a key in its current class.
+    #[cfg(any(test, feature = "d14-verify"))]
+    fn verify_pending_index(&self) {
+        let mut indexed: HashMap<(EqualityId, u64), (u64, u64)> = HashMap::new();
+        for (group, buckets) in &self.pending_readers.groups {
+            for (key, slots) in buckets {
+                assert!(!slots.is_empty());
+                for slot in slots {
+                    assert!(
+                        indexed.insert(*slot, (*group, *key)).is_none(),
+                        "slot indexed twice"
+                    );
+                }
+            }
+        }
+        let mut expected = 0;
+        for record in
+            &self.equality_records[..self.pending_readers.synced.min(self.equality_records.len())]
+        {
+            if !matches!(record.state, EqualityState::Waiting) {
+                continue;
+            }
+            for (component, entry) in &record.read_context.components {
+                if entry.concrete.is_some() || record.completion.solutions.contains_key(component) {
+                    assert!(!indexed.contains_key(&(record.id, *component)));
+                    continue;
+                }
+                expected += 1;
+                let (group, key) = indexed
+                    .get(&(record.id, *component))
+                    .copied()
+                    .expect("unfilled slot missing from the index");
+                assert_eq!(
+                    group,
+                    published_root_of(&self.published_parents, *component)
+                );
+                assert_eq!(
+                    type_root_of(&self.type_nodes, key),
+                    type_root_of(&self.type_nodes, *component)
+                );
+            }
+        }
+        assert_eq!(
+            expected,
+            indexed.len(),
+            "index holds slots of absent records"
+        );
+    }
+
+    fn published_root(&self, component: u64) -> u64 {
+        published_root_of(&self.published_parents, component)
     }
 
     fn connect_published_components(&mut self, components: &HashSet<u64>) {
@@ -3269,6 +3591,7 @@ impl InferenceGraph {
             };
             let large_was_concrete = self.published_concrete_roots.contains(&large);
             self.published_parents.insert(small, large);
+            self.pending_readers.merge_groups(large, small);
             let small_was_concrete = self.published_concrete_roots.remove(&small);
             if small_was_concrete {
                 self.published_concrete_roots.insert(large);
@@ -3297,6 +3620,7 @@ impl InferenceGraph {
             .is_some_and(|node| node.concrete.is_some())
     }
 
+    #[cfg(any(test, feature = "d14-verify"))]
     fn published_component_closure(&self, changed: &[u64]) -> HashSet<u64> {
         let mut components = HashSet::new();
         let mut seen_roots = HashSet::new();
@@ -7530,6 +7854,9 @@ impl Checker<'_> {
                     }
                     AtomicSnapshot::Checker(snapshot) => {
                         if outcome.is_err() {
+                            #[cfg(test)]
+                            D14_COUNTERS
+                                .with(|counters| counters.borrow_mut().checker_restores += 1);
                             let steps = self.solver_steps;
                             let quota = self.quota_error.clone();
                             let next_variable = self.graph.next_variable;
@@ -8783,6 +9110,9 @@ impl Checker<'_> {
         // allocated IDs would overwrite the reachable prefix; stale higher
         // IDs are unreachable. Clearing avoids retaining that stale suffix.
         self.graph.type_nodes.clear();
+        // Retained records (an early exit skipped the drain) keep their slots,
+        // but the class keys of the index belong to the cleared nodes.
+        self.graph.pending_readers.reset();
         // Retaining entries across functions would be semantically equivalent:
         // each entry owns both Arc operands, so no pointer key can be reused.
         // Clear here to release each function's cached trees promptly instead
@@ -9060,7 +9390,13 @@ impl Checker<'_> {
         }
         // The queued joins have consumed their EqualityIds. Keeping their
         // records would make each later AtomicEnd clone the entire history.
+        #[cfg(any(test, feature = "d14-verify"))]
+        {
+            self.graph.verify_pending_index();
+            self.graph.shadow_completions.clear();
+        }
         self.graph.equality_records.clear();
+        self.graph.pending_readers.reset();
         // §13.9: an outer constructor whose unresolved element is itself
         // an unresolved constructor has only a consequent obligation. The
         // inner constructor owns the causal NX-E0103. This is decided from
@@ -16919,6 +17255,9 @@ pub(crate) fn check_with_partial_limit(
             published_parents: HashMap::new(),
             published_members: HashMap::new(),
             published_concrete_roots: HashSet::new(),
+            pending_readers: PendingReaders::default(),
+            #[cfg(any(test, feature = "d14-verify"))]
+            shadow_completions: HashMap::new(),
             read_contexts: HashMap::new(),
             if_join_records: HashMap::new(),
             if_join_owner_by_occurrence: HashMap::new(),
@@ -18534,6 +18873,9 @@ mod quota_tests {
                 published_parents: HashMap::new(),
                 published_members: HashMap::new(),
                 published_concrete_roots: HashSet::new(),
+                pending_readers: PendingReaders::default(),
+                #[cfg(any(test, feature = "d14-verify"))]
+                shadow_completions: HashMap::new(),
                 read_contexts: HashMap::new(),
                 if_join_records: HashMap::new(),
                 if_join_owner_by_occurrence: HashMap::new(),
@@ -22822,5 +23164,569 @@ mod quota_tests {
             assert!(!visit, "{source}");
             assert!(checker.errors.is_empty(), "{source}");
         }
+    }
+
+    // D14 graph-level tests of the pending-reader index. The slow path runs
+    // beside the index in every unit test and the final asserts pin the
+    // semantics that decide which event id a slot records.
+    fn d14_reader(checker: &mut Checker<'_>, component: u64, at: u64) -> EqualityId {
+        let waiting = checker.graph.begin_equality(
+            Type::Deferred(component),
+            Type::Deferred(component),
+            site(at),
+        );
+        let position = checker.graph.equality_records.len() - 1;
+        checker.graph.equality_records[position].state = EqualityState::Waiting;
+        checker.graph.finish_node_journal(true);
+        checker.graph.active_equality = None;
+        waiting
+    }
+
+    fn d14_event(checker: &mut Checker<'_>, from: u64, to: u64, at: u64) -> EqualityId {
+        let id = checker
+            .graph
+            .begin_equality(Type::Deferred(from), Type::Deferred(to), site(at));
+        checker.graph.type_node_mut(&from).unwrap().parent = to;
+        checker.graph.finish_equality(id, true);
+        id
+    }
+
+    fn d14_resolved() -> Resolved {
+        Resolved {
+            signatures: HashMap::new(),
+            constants: HashMap::new(),
+            uses: HashMap::new(),
+            calls: HashMap::new(),
+        }
+    }
+
+    // A slot whose class is already concrete waits for the first event that
+    // touches its published component; that event's id is the one recorded.
+    #[test]
+    fn d14_ready_slot_waits_for_a_touching_event_and_records_its_id() {
+        let resolved = d14_resolved();
+        let mut checker = empty_checker(&resolved);
+        let slot = checker.new_variable(&site(1)).unwrap();
+        let other = checker.new_variable(&site(2)).unwrap();
+        let far = checker.new_variable(&site(3)).unwrap();
+        let waiting = d14_reader(&mut checker, slot, 4);
+        // The class becomes concrete outside any equality: no event sees it.
+        checker.graph.type_nodes.get_mut(&slot).unwrap().concrete = Some((Type::I64, site(5)));
+        // An unrelated event with a concrete witness touches another group.
+        let unrelated =
+            checker
+                .graph
+                .begin_equality(Type::Deferred(other), Type::Deferred(far), site(6));
+        checker.graph.type_node_mut(&other).unwrap().parent = far;
+        checker.graph.type_node_mut(&far).unwrap().concrete = Some((Type::Bool, site(7)));
+        checker.graph.finish_equality(unrelated, true);
+        let record = &checker.graph.equality_records[0];
+        assert_eq!(record.id, waiting);
+        assert!(record.completion.solutions.is_empty());
+        assert!(record.completion.compatible_later_edges.is_empty());
+        // The first event touching the slot's component fills it, once.
+        let touching = d14_event(&mut checker, slot, far, 8);
+        let record = &checker.graph.equality_records[0];
+        assert_eq!(record.completion.solutions[&slot], Type::Bool);
+        assert_eq!(
+            record.completion.compatible_later_edges,
+            HashSet::from([touching])
+        );
+        let fresh = checker.new_variable(&site(10)).unwrap();
+        let later = d14_event(&mut checker, far, fresh, 9);
+        let record = &checker.graph.equality_records[0];
+        assert!(!record.completion.compatible_later_edges.contains(&later));
+        assert_eq!(record.completion.compatible_later_edges.len(), 1);
+        assert_eq!(checker.graph.pending_readers.slot_count(), 0);
+    }
+
+    #[test]
+    fn d14_reader_filled_by_two_events_records_each_first_compatible_edge() {
+        let resolved = d14_resolved();
+        let mut checker = empty_checker(&resolved);
+        let first_slot = checker.new_variable(&site(1)).unwrap();
+        let second_slot = checker.new_variable(&site(2)).unwrap();
+        let waiting = checker.graph.begin_equality(
+            Type::Deferred(first_slot),
+            Type::Deferred(second_slot),
+            site(3),
+        );
+        let position = checker.graph.equality_records.len() - 1;
+        checker.graph.equality_records[position].state = EqualityState::Waiting;
+        checker.graph.finish_node_journal(true);
+        checker.graph.active_equality = None;
+
+        let first_event = d14_concrete_event_with_id(&mut checker, first_slot, Type::I64, 4);
+        let record = &checker.graph.equality_records[0];
+        assert_eq!(record.id, waiting);
+        assert_eq!(
+            record.completion.solutions,
+            HashMap::from([(first_slot, Type::I64)])
+        );
+        assert_eq!(
+            record.completion.compatible_later_edges,
+            HashSet::from([first_event])
+        );
+        assert_eq!(checker.graph.pending_readers.slot_count(), 1);
+        checker.graph.verify_against_shadow();
+
+        let second_event = d14_concrete_event_with_id(&mut checker, second_slot, Type::Bool, 6);
+        let record = &checker.graph.equality_records[0];
+        assert_eq!(
+            record.completion.solutions,
+            HashMap::from([(first_slot, Type::I64), (second_slot, Type::Bool)])
+        );
+        assert_eq!(
+            record.completion.compatible_later_edges,
+            HashSet::from([first_event, second_event])
+        );
+        assert_eq!(checker.graph.pending_readers.slot_count(), 0);
+        checker.graph.verify_against_shadow();
+    }
+
+    // An event with a concrete witness: it passes the gate, registers the
+    // pending readers created so far and touches only the given component.
+    fn d14_concrete_event(checker: &mut Checker<'_>, component: u64, ty: Type, at: u64) {
+        let id = checker.graph.begin_equality(
+            Type::Deferred(component),
+            Type::Deferred(component),
+            site(at),
+        );
+        checker.graph.type_node_mut(&component).unwrap().concrete = Some((ty, site(at + 1)));
+        checker.graph.finish_equality(id, true);
+    }
+
+    fn d14_concrete_event_with_id(
+        checker: &mut Checker<'_>,
+        component: u64,
+        ty: Type,
+        at: u64,
+    ) -> EqualityId {
+        let id = checker.graph.begin_equality(
+            Type::Deferred(component),
+            Type::Deferred(component),
+            site(at),
+        );
+        checker.graph.type_node_mut(&component).unwrap().concrete = Some((ty, site(at + 1)));
+        checker.graph.finish_equality(id, true);
+        id
+    }
+
+    // A pending slot follows its published component through unions in both
+    // orientations (the pending group is the small or the large side).
+    #[test]
+    fn d14_pending_slots_follow_published_unions_in_both_orientations() {
+        for slot_group_is_large in [false, true] {
+            let resolved = d14_resolved();
+            let mut checker = empty_checker(&resolved);
+            let slot = checker.new_variable(&site(1)).unwrap();
+            let extra = checker.new_variable(&site(2)).unwrap();
+            let witness = checker.new_variable(&site(3)).unwrap();
+            let m: Vec<u64> = (0..4)
+                .map(|i| checker.new_variable(&site(10 + i)).unwrap())
+                .collect();
+            d14_reader(&mut checker, slot, 4);
+            d14_concrete_event(&mut checker, extra, Type::Bool, 5);
+            d14_concrete_event(&mut checker, witness, Type::I64, 7);
+            assert_eq!(checker.graph.pending_readers.slot_count(), 1);
+            let root = if slot_group_is_large {
+                d14_event(&mut checker, slot, m[0], 20);
+                d14_event(&mut checker, m[0], m[1], 21);
+                d14_event(&mut checker, m[1], m[2], 22);
+                d14_event(&mut checker, m[3], m[2], 23);
+                m[2]
+            } else {
+                d14_event(&mut checker, m[0], m[1], 20);
+                d14_event(&mut checker, m[1], m[2], 21);
+                d14_event(&mut checker, m[2], m[3], 22);
+                d14_event(&mut checker, slot, m[3], 23);
+                m[3]
+            };
+            assert!(
+                checker.graph.equality_records[0]
+                    .completion
+                    .solutions
+                    .is_empty()
+            );
+            assert_eq!(checker.graph.pending_readers.slot_count(), 1);
+            let fill = d14_event(&mut checker, root, witness, 90);
+            let record = &checker.graph.equality_records[0];
+            assert_eq!(record.completion.solutions[&slot], Type::I64);
+            assert_eq!(
+                record.completion.compatible_later_edges,
+                HashSet::from([fill])
+            );
+            assert_eq!(checker.graph.pending_readers.slot_count(), 0);
+        }
+    }
+
+    // Buckets whose classes merge after registration are joined at the next
+    // event of their published component and filled together.
+    #[test]
+    fn d14_stale_class_keys_are_joined_and_filled_together() {
+        let resolved = d14_resolved();
+        let mut checker = empty_checker(&resolved);
+        let first = checker.new_variable(&site(1)).unwrap();
+        let second = checker.new_variable(&site(2)).unwrap();
+        let extra = checker.new_variable(&site(3)).unwrap();
+        let witness = checker.new_variable(&site(4)).unwrap();
+        d14_reader(&mut checker, first, 5);
+        d14_reader(&mut checker, second, 6);
+        d14_concrete_event(&mut checker, extra, Type::I64, 7);
+        d14_concrete_event(&mut checker, witness, Type::Bool, 9);
+        assert_eq!(checker.graph.pending_readers.slot_count(), 2);
+        // One published group, two classes merged into one: both keys are stale.
+        d14_event(&mut checker, first, second, 11);
+        assert!(
+            checker
+                .graph
+                .equality_records
+                .iter()
+                .all(|record| record.completion.solutions.is_empty())
+        );
+        let id = d14_event(&mut checker, second, witness, 12);
+        assert_eq!(checker.graph.equality_records.len(), 2);
+        for record in &checker.graph.equality_records {
+            assert_eq!(record.completion.solutions.len(), 1);
+            assert!(
+                record
+                    .completion
+                    .solutions
+                    .values()
+                    .all(|ty| *ty == Type::Bool)
+            );
+            assert_eq!(
+                record.completion.compatible_later_edges,
+                HashSet::from([id])
+            );
+        }
+        assert_eq!(checker.graph.pending_readers.slot_count(), 0);
+    }
+
+    // Registration and fills survive a Checker clone: the clone owns an
+    // independent copy of the index and keeps working after the original
+    // moves on.
+    #[test]
+    fn d14_checker_clone_owns_an_independent_index() {
+        let resolved = d14_resolved();
+        let mut checker = empty_checker(&resolved);
+        let slot = checker.new_variable(&site(1)).unwrap();
+        let other = checker.new_variable(&site(2)).unwrap();
+        let witness = checker.new_variable(&site(3)).unwrap();
+        d14_reader(&mut checker, slot, 4);
+        d14_concrete_event(&mut checker, other, Type::Bool, 5);
+        assert_eq!(checker.graph.pending_readers.slot_count(), 1);
+        let snapshot = checker.clone();
+        let id =
+            checker
+                .graph
+                .begin_equality(Type::Deferred(slot), Type::Deferred(witness), site(6));
+        checker.graph.type_node_mut(&slot).unwrap().parent = witness;
+        checker.graph.type_node_mut(&witness).unwrap().concrete = Some((Type::I64, site(7)));
+        checker.graph.finish_equality(id, true);
+        assert_eq!(checker.graph.pending_readers.slot_count(), 0);
+        assert_eq!(
+            checker.graph.equality_records[0].completion.solutions.len(),
+            1
+        );
+        // The snapshot still has the slot pending and no solution.
+        assert_eq!(snapshot.graph.pending_readers.slot_count(), 1);
+        assert!(
+            snapshot.graph.equality_records[0]
+                .completion
+                .solutions
+                .is_empty()
+        );
+        // Restoring the snapshot and repeating the event gives the same fill.
+        let mut restored = snapshot;
+        let id =
+            restored
+                .graph
+                .begin_equality(Type::Deferred(slot), Type::Deferred(witness), site(6));
+        restored.graph.type_node_mut(&slot).unwrap().parent = witness;
+        restored.graph.type_node_mut(&witness).unwrap().concrete = Some((Type::I64, site(7)));
+        restored.graph.finish_equality(id, true);
+        assert_eq!(
+            restored.graph.equality_records[0].completion.solutions[&slot],
+            Type::I64
+        );
+    }
+
+    #[test]
+    fn d14_checker_restore_preserves_nonempty_pending_index_and_synced_prefix() {
+        let resolved = d14_resolved();
+        let mut checker = empty_checker(&resolved);
+        let slot = checker.new_variable(&site(1)).unwrap();
+        let witness = checker.new_variable(&site(2)).unwrap();
+        d14_reader(&mut checker, slot, 3);
+        d14_concrete_event(&mut checker, witness, Type::Bool, 4);
+        assert_eq!(checker.graph.pending_readers.slot_count(), 1);
+        checker.graph.verify_pending_index();
+        checker.graph.verify_against_shadow();
+
+        let snapshot = checker.clone();
+        assert_eq!(snapshot.graph.pending_readers.synced, 1);
+        assert_eq!(
+            snapshot.graph.pending_readers.synced,
+            checker.graph.pending_readers.synced
+        );
+        assert_eq!(
+            snapshot.graph.pending_readers.groups,
+            checker.graph.pending_readers.groups
+        );
+        assert_eq!(snapshot.graph.pending_readers.slot_count(), 1);
+
+        let discarded = d14_concrete_event_with_id(&mut checker, slot, Type::I64, 6);
+        assert_eq!(
+            checker.graph.equality_records[0]
+                .completion
+                .compatible_later_edges,
+            HashSet::from([discarded])
+        );
+
+        // Restoring the Checker snapshot restores both its pending slot and
+        // the prefix already registered in that index.
+        checker = snapshot;
+        assert_eq!(checker.graph.pending_readers.synced, 1);
+        assert_eq!(checker.graph.pending_readers.slot_count(), 1);
+        checker.graph.verify_pending_index();
+        checker.graph.verify_against_shadow();
+
+        let restored_event = d14_concrete_event_with_id(&mut checker, slot, Type::I64, 8);
+        let record = &checker.graph.equality_records[0];
+        assert_eq!(record.completion.solutions[&slot], Type::I64);
+        assert_eq!(
+            record.completion.compatible_later_edges,
+            HashSet::from([restored_event])
+        );
+        assert_eq!(checker.graph.pending_readers.slot_count(), 0);
+        checker.graph.verify_pending_index();
+        checker.graph.verify_against_shadow();
+    }
+}
+
+// D14: tests of the pending-reader index. Counters are per thread and the
+// checker runs on a spawned thread, so each run reports its own snapshot.
+#[cfg(test)]
+mod d14_index_tests {
+    use super::*;
+
+    type D14Reader = fn(&D14Counters) -> usize;
+
+    struct D14Run {
+        counters: D14Counters,
+        closure_work: usize,
+        codes: Vec<String>,
+    }
+
+    fn d14_run(source: String, shadow: bool) -> D14Run {
+        std::thread::Builder::new()
+            .stack_size(256 << 20)
+            .spawn(move || {
+                D14_SHADOW_ENABLED.with(|flag| flag.set(shadow));
+                D14_COUNTERS.with(|counters| *counters.borrow_mut() = D14Counters::default());
+                C2_CLOSURE_WORK.with(|work| work.set(0));
+                let ast = parse::parse_new_profile("d14.n", &source).unwrap();
+                let resolved = names::resolve_with_option("d14.n", &source, &ast, true).unwrap();
+                let report = check_with_partial_limit("d14.n", &source, &ast, &resolved, 1_000_000);
+                D14Run {
+                    counters: D14_COUNTERS.with(|counters| counters.borrow().clone()),
+                    closure_work: C2_CLOSURE_WORK.with(std::cell::Cell::get),
+                    codes: report
+                        .errors
+                        .iter()
+                        .map(|error| error.code.clone())
+                        .collect(),
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    }
+
+    fn reads_pattern(n: usize) -> String {
+        let mut source = String::from("fn Main(){let p=true;var q=[];var r=[];");
+        for i in 0..n {
+            source.push_str(&format!("let a{i}=[q[0],(if p then q else r)];"));
+        }
+        source.push_str("q=[1];}");
+        source
+    }
+
+    fn slope(a: (usize, usize), b: (usize, usize)) -> f64 {
+        ((b.1.max(1) as f64) / (a.1.max(1) as f64)).ln() / ((b.0 as f64) / (a.0 as f64)).ln()
+    }
+
+    fn assert_linear(sizes: &[usize]) {
+        let runs: Vec<(usize, D14Run)> = sizes
+            .iter()
+            .map(|&n| (n, d14_run(reads_pattern(n), false)))
+            .collect();
+        for (n, run) in &runs {
+            // The closure of a published component is never materialized and
+            // the Waiting records are never swept on the fast path.
+            assert_eq!(run.closure_work, 0, "N={n}");
+            let c = &run.counters;
+            println!("d14 N={n} codes={} {c:?}", run.codes.len());
+            assert!(c.registered_slots > 0 && c.fills > 0, "N={n}: {c:?}");
+            // Every slot is registered once and filled at most once.
+            assert!(c.fills <= c.registered_slots, "N={n}: {c:?}");
+            // Buckets examined per event are a small constant, not the number
+            // of pending readers.
+            assert!(c.bucket_scans <= 8 * c.root_events.max(1), "N={n}: {c:?}");
+        }
+        let counter: [(&str, D14Reader); 4] = [
+            ("registered", |c| c.registered_slots),
+            ("bucket_scans", |c| c.bucket_scans),
+            ("fills", |c| c.fills),
+            ("moved", |c| c.moved_slots),
+        ];
+        for (name, get) in counter {
+            for pair in runs.windows(2) {
+                let (a, b) = (&pair[0], &pair[1]);
+                // Doubling N may at most double the work (2.2: small slack).
+                assert!(
+                    get(&b.1.counters) as f64 <= 2.2 * get(&a.1.counters).max(1) as f64 + 16.0,
+                    "{name}: N={} -> N={}: {} -> {}",
+                    a.0,
+                    b.0,
+                    get(&a.1.counters),
+                    get(&b.1.counters)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn d14_reads_pattern_work_is_linear_in_counters() {
+        assert_linear(&[500, 1000, 2000]);
+    }
+
+    // Three exponent slopes over 500/1.000/2.000/4.000 (log-log of counters).
+    #[test]
+    fn d14_reads_pattern_counter_slopes() {
+        let sizes = [500usize, 1000, 2000, 4000];
+        let runs: Vec<D14Run> = sizes
+            .iter()
+            .map(|&n| d14_run(reads_pattern(n), false))
+            .collect();
+        let get: [fn(&D14Counters) -> usize; 3] =
+            [|c| c.registered_slots, |c| c.bucket_scans, |c| c.fills];
+        for read in get {
+            let point = |i: usize| (sizes[i], read(&runs[i].counters));
+            // 500->2000, 1000->4000 and 500->4000.
+            assert!(slope(point(0), point(2)) < 1.15);
+            assert!(slope(point(1), point(3)) < 1.15);
+            assert!(slope(point(0), point(3)) < 1.15);
+        }
+    }
+
+    // Sources that clone the Checker (AtomicSnapshot::Checker) while readers
+    // are registered: the index travels with the clone and the slow path
+    // agrees at every event (the shadow runs in every unit test).
+    #[test]
+    fn d14_checker_clone_family_keeps_the_index_identical_to_the_slow_path() {
+        let reads = "let a0=[q[0],(if p then q else r)];let a1=[q[0],(if p then q else r)];let a2=[q[0],(if p then q else r)];";
+        let again = "let a3=[q[0],(if p then q else r)];";
+        let tails = [
+            "let z=Some(Some(q[0]));q=[1];".to_string(),
+            format!("var o=Some(q[0]);{again}let w=Some(o);q=[1];"),
+            format!("var z=Some(Some(q[0]));{again}z=Some(Some(true));q=[1];"),
+            format!("{again}let z=(if p then Some(Some(q[0])) else Some(Some(true)));q=[1];"),
+            format!("{again}var z=Some(Some(q[0]));var y=Some(Some(true));z=y;q=[1];"),
+            format!("{again}let z=[Some(Some(1)),Some(Some(true)),Some(Some(q[0]))];q=[1];"),
+        ];
+        let mut cloned_with_slots = 0;
+        for tail in &tails {
+            let source = format!("fn Main(){{let p=true;var q=[];var r=[];{reads}{tail}}}");
+            let run = d14_run(source, true);
+            assert!(run.counters.registered_slots > 0, "{tail}");
+            if run.counters.index_clones > 0 && run.counters.index_clone_slots > 0 {
+                cloned_with_slots += 1;
+            }
+        }
+        // The Checker is cloned with a non-empty index in most of the family.
+        assert!(cloned_with_slots >= 4, "{cloned_with_slots}");
+    }
+
+    struct D14Lcg(u64);
+
+    impl D14Lcg {
+        fn next(&mut self, bound: usize) -> usize {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((self.0 >> 33) as usize) % bound
+        }
+    }
+
+    fn d14_generated(seed: u64) -> String {
+        const READS: [&str; 10] = [
+            "q[0]",
+            "r[0]",
+            "s[0]",
+            "q",
+            "r",
+            "[q]",
+            "(if p then q else r)",
+            "(if p then q[0] else r[0])",
+            "(if p then q else s)",
+            "(if false then s[0] else q)",
+        ];
+        const ASSIGNS: [&str; 14] = [
+            "q=[1];",
+            "q=[true];",
+            "r=[1];",
+            "s=[q];",
+            "q=[r];",
+            "r=[q];",
+            "q=r;",
+            "s=q;",
+            "q=Some(q);",
+            "q=[];",
+            "r=[];",
+            "q[0]=MockOpen(1);",
+            "r[0]=true;",
+            "s=[1];",
+        ];
+        let mut rng = D14Lcg(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add(7));
+        let mut source = String::from("fn Main(){let p=true;let k=1;var q=[];var r=[];var s=[];");
+        for index in 0..rng.next(10) + 3 {
+            let x = READS[rng.next(READS.len())];
+            let y = READS[rng.next(READS.len())];
+            match rng.next(10) {
+                0..=4 => source.push_str(&format!("let a{index}=[{x},{y}];")),
+                5 => source.push_str(&format!("let a{index}=[{x},{y},{x}];")),
+                6 => source.push_str(&format!("let b{index}=[{x},(if p then 1 else true)];")),
+                7 => source.push_str(&format!("let b{index}=(if p then q[0] else true);")),
+                _ => source.push_str(ASSIGNS[rng.next(ASSIGNS.len())]),
+            }
+        }
+        source.push_str(["q=[1];", "r=[true];", "q=[1];r=[1];", ""][rng.next(4)]);
+        source.push('}');
+        source
+    }
+
+    // Generated programs (unions of components through reads, failing `if`
+    // joins that roll back, later assignments, q/r cycles, Some(q)): the
+    // slow path compares every event; the programs must reach the fill path.
+    #[test]
+    fn d14_generated_programs_match_the_slow_path_at_every_event() {
+        let mut filled_programs = 0;
+        let mut registered_programs = 0;
+        for seed in 0..400 {
+            let run = d14_run(d14_generated(seed), true);
+            registered_programs += usize::from(run.counters.registered_slots > 0);
+            filled_programs += usize::from(run.counters.fills > 0);
+        }
+        assert!(registered_programs >= 250, "{registered_programs}");
+        assert!(filled_programs >= 150, "{filled_programs}");
+    }
+
+    #[test]
+    #[ignore = "N up to 8.000 in release: cargo nextest run --release --run-ignored all d14_"]
+    fn d14_reads_pattern_work_is_linear_up_to_8000() {
+        assert_linear(&[500, 1000, 2000, 4000, 8000]);
     }
 }

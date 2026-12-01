@@ -1,0 +1,13 @@
+{
+  "schema": "i07c-d14-fuzz-v1",
+  "rows": 4000,
+  "rows_sha256": "8cac232069ee3a8acbe7078fe5eb3826a6ec097aea63672e4b8031b644795d5b",
+  "exit_codes": {
+    "0": 10,
+    "1": 3990
+  },
+  "baseline_sha256": "40e8c28819c4d6a11f2452e9fbe7faed7da0447ac7e5ae3a7c70f848c2064e33",
+  "candidate_sha256": "194046fcfd2ccc0fcc699ad4963c03316b7bfbba7fc8e7db2d1cd038edcda3f4",
+  "differences": 0,
+  "examples": []
+}
