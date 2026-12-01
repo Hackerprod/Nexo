@@ -209,3 +209,53 @@ ni borrado (`git diff 877832e -- src tests` solo añade tests; en `src/check/typ
 líneas existentes modificadas son código de producción de `finish_equality`/`connect_published_components`/
 `function`/`drain`, la visibilidad `cfg` de `published_component_closure` y el contador de prueba
 `checker_restores` en `AtomicEnd`).
+
+## Cierre de las condiciones C-a, C-b y C-c de D
+
+Estas altas de pruebas y documentación se prepararon sobre `5fe4b4d`; no cambian la salida del
+compilador ni el mecanismo de producción de D14.
+
+- **C-a, dos eventos rellenan un registro:**
+  `d14_reader_filled_by_two_events_records_each_first_compatible_edge` crea un registro `Waiting`
+  con dos componentes desconocidos. El primer evento rellena solo el primer slot y fija su propio
+  `EqualityId` en `compatible_later_edges`; el segundo rellena el otro slot y añade su ID. La prueba
+  llama a `verify_against_shadow` tras ambos eventos, que compara soluciones e IDs con la vía lenta
+  independiente. Por tanto, el ID de cada slot es el primer evento que lo vuelve llenable, no el
+  evento que completa el registro entero.
+- **C-b, restauración de `Checker` con índice no vacío:**
+  `d14_checker_restore_preserves_nonempty_pending_index_and_synced_prefix` construye un `Checker`
+  con un slot indexado y `synced = 1`, clona el `Checker`, avanza el original, restaura la copia y
+  comprueba igualdad de `groups`, `synced`, recuento de slots, `verify_pending_index` y
+  `verify_against_shadow`; después procesa el evento y verifica el relleno restaurado contra la vía
+  lenta. D no encontró una restauración por fuente con `AtomicSnapshot::Checker` y un índice no
+  vacío: sus 28 restauraciones alcanzadas fueron por agotamiento de cuota y tenían cero slots; además,
+  sus búsquedas dirigidas/aleatorias no alcanzaron otro error antes de `AtomicEnd`. Esta regresión
+  prueba directamente la clonación y restauración del `Checker` completo a nivel de unidad, donde se
+  puede fijar el estado del índice sin depender de una ruta fuente inalcanzable en la exploración.
+- **N12, clone con `synced = 0`:** la misma prueba fija explícitamente `synced = 1` en el clon y
+  comprueba el prefijo registrado y la correspondencia exacta del índice. En un worktree mutante
+  independiente cambié solo el clon a `synced: 0`; la regresión falló en la aserción `left == right`
+  (0/1), como se esperaba; el log reproducible quedó en el directorio de resultados de la sesión.
+- **C-c, patrón `many_late`:** el informe de D midió en release N=1.000/2.000/4.000: `main`
+  1,94/4,93/22,4 s y candidato 3,47/12,4/66,5 s. A N=4.000 el candidato queda en 2,97× `main`
+  (≈3×); su exponente de curva es ≈2,4 frente a ≈2,2 de `main`. Los contadores de D14 son
+  lineales (`registered=6N`, `fills=4N`, `closure=0`), por lo que el residuo cuadrático medido no
+  procede del índice; es trabajo previo de C3 ajeno a esta optimización.
+- **Warning de `d14-verify`:** `PendingReaders::slot_count` solo se usa desde pruebas; su guardia
+  ahora es `cfg(test)`, evitando compilar una función sin uso con `--features d14-verify`. La
+  representación y el comportamiento de producción no cambian.
+
+## Verificación del cierre por C
+
+- `cargo fmt --all -- --check`: PASS.
+- `cargo build --features d14-verify`: PASS, sin warnings. Las dos pruebas nuevas también pasan con
+  `--features d14-verify` (`cargo nextest run --profile default` con filtro dirigido: 2/2).
+- `sh scripts/validate.sh` bajo `heavy-lock --session luna-c0c1`: las suites terminaron con debug
+  2.243/2.243 y release 2.245/2.245; fmt/clippy incluidos. `f5-stack65.py`: `option_match126` y
+  `result_match126`, 5/5 cada una. El par de marcos medido por D para este mismo código de
+  producción es 58.824 B, margen +7.736 B sobre 66.560 B. Este cierre solo agrega pruebas y cambia
+  el alcance `cfg` de un helper de test; no introduce ramas en `Checker::drive` ni
+  `drive::resume_non_match`.
+- Las pruebas `#[test]` existentes no se editaron ni eliminaron; las dos condiciones se cubren con
+  altas puras. `src/` solo contiene esas altas y el ajuste `cfg(test)` de `slot_count` para evitar el
+  warning de la feature.

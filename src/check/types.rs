@@ -2867,7 +2867,7 @@ impl Clone for PendingReaders {
 }
 
 impl PendingReaders {
-    #[cfg(any(test, feature = "d14-verify"))]
+    #[cfg(test)]
     fn slot_count(&self) -> usize {
         self.groups
             .values()
@@ -23240,6 +23240,50 @@ mod quota_tests {
         assert_eq!(checker.graph.pending_readers.slot_count(), 0);
     }
 
+    #[test]
+    fn d14_reader_filled_by_two_events_records_each_first_compatible_edge() {
+        let resolved = d14_resolved();
+        let mut checker = empty_checker(&resolved);
+        let first_slot = checker.new_variable(&site(1)).unwrap();
+        let second_slot = checker.new_variable(&site(2)).unwrap();
+        let waiting = checker.graph.begin_equality(
+            Type::Deferred(first_slot),
+            Type::Deferred(second_slot),
+            site(3),
+        );
+        let position = checker.graph.equality_records.len() - 1;
+        checker.graph.equality_records[position].state = EqualityState::Waiting;
+        checker.graph.finish_node_journal(true);
+        checker.graph.active_equality = None;
+
+        let first_event = d14_concrete_event_with_id(&mut checker, first_slot, Type::I64, 4);
+        let record = &checker.graph.equality_records[0];
+        assert_eq!(record.id, waiting);
+        assert_eq!(
+            record.completion.solutions,
+            HashMap::from([(first_slot, Type::I64)])
+        );
+        assert_eq!(
+            record.completion.compatible_later_edges,
+            HashSet::from([first_event])
+        );
+        assert_eq!(checker.graph.pending_readers.slot_count(), 1);
+        checker.graph.verify_against_shadow();
+
+        let second_event = d14_concrete_event_with_id(&mut checker, second_slot, Type::Bool, 6);
+        let record = &checker.graph.equality_records[0];
+        assert_eq!(
+            record.completion.solutions,
+            HashMap::from([(first_slot, Type::I64), (second_slot, Type::Bool)])
+        );
+        assert_eq!(
+            record.completion.compatible_later_edges,
+            HashSet::from([first_event, second_event])
+        );
+        assert_eq!(checker.graph.pending_readers.slot_count(), 0);
+        checker.graph.verify_against_shadow();
+    }
+
     // An event with a concrete witness: it passes the gate, registers the
     // pending readers created so far and touches only the given component.
     fn d14_concrete_event(checker: &mut Checker<'_>, component: u64, ty: Type, at: u64) {
@@ -23250,6 +23294,22 @@ mod quota_tests {
         );
         checker.graph.type_node_mut(&component).unwrap().concrete = Some((ty, site(at + 1)));
         checker.graph.finish_equality(id, true);
+    }
+
+    fn d14_concrete_event_with_id(
+        checker: &mut Checker<'_>,
+        component: u64,
+        ty: Type,
+        at: u64,
+    ) -> EqualityId {
+        let id = checker.graph.begin_equality(
+            Type::Deferred(component),
+            Type::Deferred(component),
+            site(at),
+        );
+        checker.graph.type_node_mut(&component).unwrap().concrete = Some((ty, site(at + 1)));
+        checker.graph.finish_equality(id, true);
+        id
     }
 
     // A pending slot follows its published component through unions in both
@@ -23390,6 +23450,58 @@ mod quota_tests {
             restored.graph.equality_records[0].completion.solutions[&slot],
             Type::I64
         );
+    }
+
+    #[test]
+    fn d14_checker_restore_preserves_nonempty_pending_index_and_synced_prefix() {
+        let resolved = d14_resolved();
+        let mut checker = empty_checker(&resolved);
+        let slot = checker.new_variable(&site(1)).unwrap();
+        let witness = checker.new_variable(&site(2)).unwrap();
+        d14_reader(&mut checker, slot, 3);
+        d14_concrete_event(&mut checker, witness, Type::Bool, 4);
+        assert_eq!(checker.graph.pending_readers.slot_count(), 1);
+        checker.graph.verify_pending_index();
+        checker.graph.verify_against_shadow();
+
+        let snapshot = checker.clone();
+        assert_eq!(snapshot.graph.pending_readers.synced, 1);
+        assert_eq!(
+            snapshot.graph.pending_readers.synced,
+            checker.graph.pending_readers.synced
+        );
+        assert_eq!(
+            snapshot.graph.pending_readers.groups,
+            checker.graph.pending_readers.groups
+        );
+        assert_eq!(snapshot.graph.pending_readers.slot_count(), 1);
+
+        let discarded = d14_concrete_event_with_id(&mut checker, slot, Type::I64, 6);
+        assert_eq!(
+            checker.graph.equality_records[0]
+                .completion
+                .compatible_later_edges,
+            HashSet::from([discarded])
+        );
+
+        // Restoring the Checker snapshot restores both its pending slot and
+        // the prefix already registered in that index.
+        checker = snapshot;
+        assert_eq!(checker.graph.pending_readers.synced, 1);
+        assert_eq!(checker.graph.pending_readers.slot_count(), 1);
+        checker.graph.verify_pending_index();
+        checker.graph.verify_against_shadow();
+
+        let restored_event = d14_concrete_event_with_id(&mut checker, slot, Type::I64, 8);
+        let record = &checker.graph.equality_records[0];
+        assert_eq!(record.completion.solutions[&slot], Type::I64);
+        assert_eq!(
+            record.completion.compatible_later_edges,
+            HashSet::from([restored_event])
+        );
+        assert_eq!(checker.graph.pending_readers.slot_count(), 0);
+        checker.graph.verify_pending_index();
+        checker.graph.verify_against_shadow();
     }
 }
 
