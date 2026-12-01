@@ -1,0 +1,1367 @@
+{
+  "schema": "c4-r40-variants-v1",
+  "exact": 40,
+  "total": 40,
+  "rows": {
+    "single_empty:0": {
+      "source": "fn Main(){let pad0=0;var q=[];}",
+      "facts": {
+        "duties": {
+          "d0": [
+            27,
+            29
+          ]
+        },
+        "compatible_equalities": [],
+        "published_heads": []
+      },
+      "derived": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ]
+      ],
+      "exact": true
+    },
+    "single_empty:1": {
+      "source": "fn Main(){let pad1=1;var q=[];}",
+      "facts": {
+        "duties": {
+          "d0": [
+            27,
+            29
+          ]
+        },
+        "compatible_equalities": [],
+        "published_heads": []
+      },
+      "derived": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ]
+      ],
+      "exact": true
+    },
+    "single_empty:2": {
+      "source": "fn Main(){let pad2=2;var q=[];}",
+      "facts": {
+        "duties": {
+          "d0": [
+            27,
+            29
+          ]
+        },
+        "compatible_equalities": [],
+        "published_heads": []
+      },
+      "derived": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ]
+      ],
+      "exact": true
+    },
+    "single_empty:3": {
+      "source": "fn Main(){let pad3=3;var q=[];}",
+      "facts": {
+        "duties": {
+          "d0": [
+            27,
+            29
+          ]
+        },
+        "compatible_equalities": [],
+        "published_heads": []
+      },
+      "derived": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ]
+      ],
+      "exact": true
+    },
+    "single_empty:4": {
+      "source": "fn Main(){let pad4=4;var q=[];}",
+      "facts": {
+        "duties": {
+          "d0": [
+            27,
+            29
+          ]
+        },
+        "compatible_equalities": [],
+        "published_heads": []
+      },
+      "derived": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ]
+      ],
+      "exact": true
+    },
+    "late_i64:0": {
+      "source": "fn Main(){let pad0=0;var q=[];q=[1];}",
+      "facts": {
+        "duties": {
+          "d0": [
+            27,
+            29
+          ],
+          "d1": [
+            32,
+            35
+          ]
+        },
+        "compatible_equalities": [
+          [
+            "d0",
+            "d1"
+          ]
+        ],
+        "published_heads": [
+          "d1"
+        ]
+      },
+      "derived": [],
+      "oracle": [],
+      "exact": true
+    },
+    "late_i64:1": {
+      "source": "fn Main(){let pad1=1;var q=[];q=[1];}",
+      "facts": {
+        "duties": {
+          "d0": [
+            27,
+            29
+          ],
+          "d1": [
+            32,
+            35
+          ]
+        },
+        "compatible_equalities": [
+          [
+            "d0",
+            "d1"
+          ]
+        ],
+        "published_heads": [
+          "d1"
+        ]
+      },
+      "derived": [],
+      "oracle": [],
+      "exact": true
+    },
+    "late_i64:2": {
+      "source": "fn Main(){let pad2=2;var q=[];q=[1];}",
+      "facts": {
+        "duties": {
+          "d0": [
+            27,
+            29
+          ],
+          "d1": [
+            32,
+            35
+          ]
+        },
+        "compatible_equalities": [
+          [
+            "d0",
+            "d1"
+          ]
+        ],
+        "published_heads": [
+          "d1"
+        ]
+      },
+      "derived": [],
+      "oracle": [],
+      "exact": true
+    },
+    "late_i64:3": {
+      "source": "fn Main(){let pad3=3;var q=[];q=[1];}",
+      "facts": {
+        "duties": {
+          "d0": [
+            27,
+            29
+          ],
+          "d1": [
+            32,
+            35
+          ]
+        },
+        "compatible_equalities": [
+          [
+            "d0",
+            "d1"
+          ]
+        ],
+        "published_heads": [
+          "d1"
+        ]
+      },
+      "derived": [],
+      "oracle": [],
+      "exact": true
+    },
+    "late_i64:4": {
+      "source": "fn Main(){let pad4=4;var q=[];q=[1];}",
+      "facts": {
+        "duties": {
+          "d0": [
+            27,
+            29
+          ],
+          "d1": [
+            32,
+            35
+          ]
+        },
+        "compatible_equalities": [
+          [
+            "d0",
+            "d1"
+          ]
+        ],
+        "published_heads": [
+          "d1"
+        ]
+      },
+      "derived": [],
+      "oracle": [],
+      "exact": true
+    },
+    "late_bool:0": {
+      "source": "fn Main(){let pad0=0;var q=[];q=[true];}",
+      "facts": {
+        "duties": {
+          "d0": [
+            27,
+            29
+          ],
+          "d1": [
+            32,
+            38
+          ]
+        },
+        "compatible_equalities": [
+          [
+            "d0",
+            "d1"
+          ]
+        ],
+        "published_heads": [
+          "d1"
+        ]
+      },
+      "derived": [],
+      "oracle": [],
+      "exact": true
+    },
+    "late_bool:1": {
+      "source": "fn Main(){let pad1=1;var q=[];q=[true];}",
+      "facts": {
+        "duties": {
+          "d0": [
+            27,
+            29
+          ],
+          "d1": [
+            32,
+            38
+          ]
+        },
+        "compatible_equalities": [
+          [
+            "d0",
+            "d1"
+          ]
+        ],
+        "published_heads": [
+          "d1"
+        ]
+      },
+      "derived": [],
+      "oracle": [],
+      "exact": true
+    },
+    "late_bool:2": {
+      "source": "fn Main(){let pad2=2;var q=[];q=[true];}",
+      "facts": {
+        "duties": {
+          "d0": [
+            27,
+            29
+          ],
+          "d1": [
+            32,
+            38
+          ]
+        },
+        "compatible_equalities": [
+          [
+            "d0",
+            "d1"
+          ]
+        ],
+        "published_heads": [
+          "d1"
+        ]
+      },
+      "derived": [],
+      "oracle": [],
+      "exact": true
+    },
+    "late_bool:3": {
+      "source": "fn Main(){let pad3=3;var q=[];q=[true];}",
+      "facts": {
+        "duties": {
+          "d0": [
+            27,
+            29
+          ],
+          "d1": [
+            32,
+            38
+          ]
+        },
+        "compatible_equalities": [
+          [
+            "d0",
+            "d1"
+          ]
+        ],
+        "published_heads": [
+          "d1"
+        ]
+      },
+      "derived": [],
+      "oracle": [],
+      "exact": true
+    },
+    "late_bool:4": {
+      "source": "fn Main(){let pad4=4;var q=[];q=[true];}",
+      "facts": {
+        "duties": {
+          "d0": [
+            27,
+            29
+          ],
+          "d1": [
+            32,
+            38
+          ]
+        },
+        "compatible_equalities": [
+          [
+            "d0",
+            "d1"
+          ]
+        ],
+        "published_heads": [
+          "d1"
+        ]
+      },
+      "derived": [],
+      "oracle": [],
+      "exact": true
+    },
+    "nested_head:0": {
+      "source": "fn Main(){let pad0=0;var q=[];var r=[q];}",
+      "facts": {
+        "duties": {
+          "d0": [
+            27,
+            29
+          ],
+          "d1": [
+            36,
+            39
+          ]
+        },
+        "compatible_equalities": [],
+        "published_heads": [
+          "d1"
+        ]
+      },
+      "derived": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ]
+      ],
+      "exact": true
+    },
+    "nested_head:1": {
+      "source": "fn Main(){let pad1=1;var q=[];var r=[q];}",
+      "facts": {
+        "duties": {
+          "d0": [
+            27,
+            29
+          ],
+          "d1": [
+            36,
+            39
+          ]
+        },
+        "compatible_equalities": [],
+        "published_heads": [
+          "d1"
+        ]
+      },
+      "derived": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ]
+      ],
+      "exact": true
+    },
+    "nested_head:2": {
+      "source": "fn Main(){let pad2=2;var q=[];var r=[q];}",
+      "facts": {
+        "duties": {
+          "d0": [
+            27,
+            29
+          ],
+          "d1": [
+            36,
+            39
+          ]
+        },
+        "compatible_equalities": [],
+        "published_heads": [
+          "d1"
+        ]
+      },
+      "derived": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ]
+      ],
+      "exact": true
+    },
+    "nested_head:3": {
+      "source": "fn Main(){let pad3=3;var q=[];var r=[q];}",
+      "facts": {
+        "duties": {
+          "d0": [
+            27,
+            29
+          ],
+          "d1": [
+            36,
+            39
+          ]
+        },
+        "compatible_equalities": [],
+        "published_heads": [
+          "d1"
+        ]
+      },
+      "derived": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ]
+      ],
+      "exact": true
+    },
+    "nested_head:4": {
+      "source": "fn Main(){let pad4=4;var q=[];var r=[q];}",
+      "facts": {
+        "duties": {
+          "d0": [
+            27,
+            29
+          ],
+          "d1": [
+            36,
+            39
+          ]
+        },
+        "compatible_equalities": [],
+        "published_heads": [
+          "d1"
+        ]
+      },
+      "derived": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ]
+      ],
+      "exact": true
+    },
+    "two_vars:0": {
+      "source": "fn Main(){let pad0=0;var q=[];var r=[];}",
+      "facts": {
+        "duties": {
+          "d0": [
+            27,
+            29
+          ],
+          "d1": [
+            36,
+            38
+          ]
+        },
+        "compatible_equalities": [],
+        "published_heads": []
+      },
+      "derived": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ],
+        [
+          "NX-E0103",
+          36,
+          38
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ],
+        [
+          "NX-E0103",
+          36,
+          38
+        ]
+      ],
+      "exact": true
+    },
+    "two_vars:1": {
+      "source": "fn Main(){let pad1=1;var q=[];var r=[];}",
+      "facts": {
+        "duties": {
+          "d0": [
+            27,
+            29
+          ],
+          "d1": [
+            36,
+            38
+          ]
+        },
+        "compatible_equalities": [],
+        "published_heads": []
+      },
+      "derived": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ],
+        [
+          "NX-E0103",
+          36,
+          38
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ],
+        [
+          "NX-E0103",
+          36,
+          38
+        ]
+      ],
+      "exact": true
+    },
+    "two_vars:2": {
+      "source": "fn Main(){let pad2=2;var q=[];var r=[];}",
+      "facts": {
+        "duties": {
+          "d0": [
+            27,
+            29
+          ],
+          "d1": [
+            36,
+            38
+          ]
+        },
+        "compatible_equalities": [],
+        "published_heads": []
+      },
+      "derived": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ],
+        [
+          "NX-E0103",
+          36,
+          38
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ],
+        [
+          "NX-E0103",
+          36,
+          38
+        ]
+      ],
+      "exact": true
+    },
+    "two_vars:3": {
+      "source": "fn Main(){let pad3=3;var q=[];var r=[];}",
+      "facts": {
+        "duties": {
+          "d0": [
+            27,
+            29
+          ],
+          "d1": [
+            36,
+            38
+          ]
+        },
+        "compatible_equalities": [],
+        "published_heads": []
+      },
+      "derived": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ],
+        [
+          "NX-E0103",
+          36,
+          38
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ],
+        [
+          "NX-E0103",
+          36,
+          38
+        ]
+      ],
+      "exact": true
+    },
+    "two_vars:4": {
+      "source": "fn Main(){let pad4=4;var q=[];var r=[];}",
+      "facts": {
+        "duties": {
+          "d0": [
+            27,
+            29
+          ],
+          "d1": [
+            36,
+            38
+          ]
+        },
+        "compatible_equalities": [],
+        "published_heads": []
+      },
+      "derived": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ],
+        [
+          "NX-E0103",
+          36,
+          38
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ],
+        [
+          "NX-E0103",
+          36,
+          38
+        ]
+      ],
+      "exact": true
+    },
+    "two_inner_empty:0": {
+      "source": "fn Main(){let pad0=0;let a=[[],[]];}",
+      "facts": {
+        "duties": {
+          "d0": [
+            27,
+            34
+          ],
+          "d1": [
+            28,
+            30
+          ],
+          "d2": [
+            31,
+            33
+          ]
+        },
+        "compatible_equalities": [],
+        "published_heads": [
+          "d0"
+        ]
+      },
+      "derived": [
+        [
+          "NX-E0103",
+          28,
+          30
+        ],
+        [
+          "NX-E0103",
+          31,
+          33
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          28,
+          30
+        ],
+        [
+          "NX-E0103",
+          31,
+          33
+        ]
+      ],
+      "exact": true
+    },
+    "two_inner_empty:1": {
+      "source": "fn Main(){let pad1=1;let a=[[],[]];}",
+      "facts": {
+        "duties": {
+          "d0": [
+            27,
+            34
+          ],
+          "d1": [
+            28,
+            30
+          ],
+          "d2": [
+            31,
+            33
+          ]
+        },
+        "compatible_equalities": [],
+        "published_heads": [
+          "d0"
+        ]
+      },
+      "derived": [
+        [
+          "NX-E0103",
+          28,
+          30
+        ],
+        [
+          "NX-E0103",
+          31,
+          33
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          28,
+          30
+        ],
+        [
+          "NX-E0103",
+          31,
+          33
+        ]
+      ],
+      "exact": true
+    },
+    "two_inner_empty:2": {
+      "source": "fn Main(){let pad2=2;let a=[[],[]];}",
+      "facts": {
+        "duties": {
+          "d0": [
+            27,
+            34
+          ],
+          "d1": [
+            28,
+            30
+          ],
+          "d2": [
+            31,
+            33
+          ]
+        },
+        "compatible_equalities": [],
+        "published_heads": [
+          "d0"
+        ]
+      },
+      "derived": [
+        [
+          "NX-E0103",
+          28,
+          30
+        ],
+        [
+          "NX-E0103",
+          31,
+          33
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          28,
+          30
+        ],
+        [
+          "NX-E0103",
+          31,
+          33
+        ]
+      ],
+      "exact": true
+    },
+    "two_inner_empty:3": {
+      "source": "fn Main(){let pad3=3;let a=[[],[]];}",
+      "facts": {
+        "duties": {
+          "d0": [
+            27,
+            34
+          ],
+          "d1": [
+            28,
+            30
+          ],
+          "d2": [
+            31,
+            33
+          ]
+        },
+        "compatible_equalities": [],
+        "published_heads": [
+          "d0"
+        ]
+      },
+      "derived": [
+        [
+          "NX-E0103",
+          28,
+          30
+        ],
+        [
+          "NX-E0103",
+          31,
+          33
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          28,
+          30
+        ],
+        [
+          "NX-E0103",
+          31,
+          33
+        ]
+      ],
+      "exact": true
+    },
+    "two_inner_empty:4": {
+      "source": "fn Main(){let pad4=4;let a=[[],[]];}",
+      "facts": {
+        "duties": {
+          "d0": [
+            27,
+            34
+          ],
+          "d1": [
+            28,
+            30
+          ],
+          "d2": [
+            31,
+            33
+          ]
+        },
+        "compatible_equalities": [],
+        "published_heads": [
+          "d0"
+        ]
+      },
+      "derived": [
+        [
+          "NX-E0103",
+          28,
+          30
+        ],
+        [
+          "NX-E0103",
+          31,
+          33
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          28,
+          30
+        ],
+        [
+          "NX-E0103",
+          31,
+          33
+        ]
+      ],
+      "exact": true
+    },
+    "late_nested_head:0": {
+      "source": "fn Main(){let pad0=0;var q=[];var r=[q];q=[1];}",
+      "facts": {
+        "duties": {
+          "d0": [
+            27,
+            29
+          ],
+          "d1": [
+            36,
+            39
+          ],
+          "d2": [
+            42,
+            45
+          ]
+        },
+        "compatible_equalities": [
+          [
+            "d0",
+            "d2"
+          ]
+        ],
+        "published_heads": [
+          "d1",
+          "d2"
+        ]
+      },
+      "derived": [],
+      "oracle": [],
+      "exact": true
+    },
+    "late_nested_head:1": {
+      "source": "fn Main(){let pad1=1;var q=[];var r=[q];q=[1];}",
+      "facts": {
+        "duties": {
+          "d0": [
+            27,
+            29
+          ],
+          "d1": [
+            36,
+            39
+          ],
+          "d2": [
+            42,
+            45
+          ]
+        },
+        "compatible_equalities": [
+          [
+            "d0",
+            "d2"
+          ]
+        ],
+        "published_heads": [
+          "d1",
+          "d2"
+        ]
+      },
+      "derived": [],
+      "oracle": [],
+      "exact": true
+    },
+    "late_nested_head:2": {
+      "source": "fn Main(){let pad2=2;var q=[];var r=[q];q=[1];}",
+      "facts": {
+        "duties": {
+          "d0": [
+            27,
+            29
+          ],
+          "d1": [
+            36,
+            39
+          ],
+          "d2": [
+            42,
+            45
+          ]
+        },
+        "compatible_equalities": [
+          [
+            "d0",
+            "d2"
+          ]
+        ],
+        "published_heads": [
+          "d1",
+          "d2"
+        ]
+      },
+      "derived": [],
+      "oracle": [],
+      "exact": true
+    },
+    "late_nested_head:3": {
+      "source": "fn Main(){let pad3=3;var q=[];var r=[q];q=[1];}",
+      "facts": {
+        "duties": {
+          "d0": [
+            27,
+            29
+          ],
+          "d1": [
+            36,
+            39
+          ],
+          "d2": [
+            42,
+            45
+          ]
+        },
+        "compatible_equalities": [
+          [
+            "d0",
+            "d2"
+          ]
+        ],
+        "published_heads": [
+          "d1",
+          "d2"
+        ]
+      },
+      "derived": [],
+      "oracle": [],
+      "exact": true
+    },
+    "late_nested_head:4": {
+      "source": "fn Main(){let pad4=4;var q=[];var r=[q];q=[1];}",
+      "facts": {
+        "duties": {
+          "d0": [
+            27,
+            29
+          ],
+          "d1": [
+            36,
+            39
+          ],
+          "d2": [
+            42,
+            45
+          ]
+        },
+        "compatible_equalities": [
+          [
+            "d0",
+            "d2"
+          ]
+        ],
+        "published_heads": [
+          "d1",
+          "d2"
+        ]
+      },
+      "derived": [],
+      "oracle": [],
+      "exact": true
+    },
+    "nested_let:0": {
+      "source": "fn Main(){let pad0=0;var q=[];let a=[q];}",
+      "facts": {
+        "duties": {
+          "d0": [
+            27,
+            29
+          ],
+          "d1": [
+            36,
+            39
+          ]
+        },
+        "compatible_equalities": [],
+        "published_heads": [
+          "d1"
+        ]
+      },
+      "derived": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ]
+      ],
+      "exact": true
+    },
+    "nested_let:1": {
+      "source": "fn Main(){let pad1=1;var q=[];let a=[q];}",
+      "facts": {
+        "duties": {
+          "d0": [
+            27,
+            29
+          ],
+          "d1": [
+            36,
+            39
+          ]
+        },
+        "compatible_equalities": [],
+        "published_heads": [
+          "d1"
+        ]
+      },
+      "derived": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ]
+      ],
+      "exact": true
+    },
+    "nested_let:2": {
+      "source": "fn Main(){let pad2=2;var q=[];let a=[q];}",
+      "facts": {
+        "duties": {
+          "d0": [
+            27,
+            29
+          ],
+          "d1": [
+            36,
+            39
+          ]
+        },
+        "compatible_equalities": [],
+        "published_heads": [
+          "d1"
+        ]
+      },
+      "derived": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ]
+      ],
+      "exact": true
+    },
+    "nested_let:3": {
+      "source": "fn Main(){let pad3=3;var q=[];let a=[q];}",
+      "facts": {
+        "duties": {
+          "d0": [
+            27,
+            29
+          ],
+          "d1": [
+            36,
+            39
+          ]
+        },
+        "compatible_equalities": [],
+        "published_heads": [
+          "d1"
+        ]
+      },
+      "derived": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ]
+      ],
+      "exact": true
+    },
+    "nested_let:4": {
+      "source": "fn Main(){let pad4=4;var q=[];let a=[q];}",
+      "facts": {
+        "duties": {
+          "d0": [
+            27,
+            29
+          ],
+          "d1": [
+            36,
+            39
+          ]
+        },
+        "compatible_equalities": [],
+        "published_heads": [
+          "d1"
+        ]
+      },
+      "derived": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ]
+      ],
+      "oracle": [
+        [
+          "NX-E0103",
+          27,
+          29
+        ]
+      ],
+      "exact": true
+    }
+  }
+}

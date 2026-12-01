@@ -78,8 +78,11 @@ delta de diagnósticos y lo confirma **atómicamente** solo si:
 - la cabeza procede de igualdad compatible publicada y el deber no toca
   recursión rechazada, proyección ni reserva de conflicto sin resolver;
 - el programa que C3 rechaza sigue teniendo un conflicto independiente
-  E1303/E0102 **realmente emitido** por la misma ejecución de C4. Una
-  reserva o una predicción del oráculo no cuenta como emisión;
+  E1303/E0102 **realmente emitido** por la misma ejecución de C4. El
+  `ConflictReservationId` de ese diagnóstico debe estar enlazado en el
+  libro de hechos a la igualdad/continuación que impedía cerrar ese
+  deber; un error ajeno al deber no sirve. Una reserva o una predicción
+  del oráculo no cuenta como emisión;
 - la revisión por sitio contra el árbitro no halla pérdida, alta falsa
   ni retirada indebida. Para programas que el oráculo no modela se
   conserva la salida C3.
@@ -121,10 +124,17 @@ E0103@77; sustituir uno por otro no corrige automáticamente E1303.
 La referencia `c4_duty_reference.py` y el generador
 `c4_r40_refgen.py` son modelos de hechos, no código de producto.
 Sus siete fallos recursivos actuales delimitan el alcance reducido.
+`c4_r40_variants.py` deriva 40/40 variantes nuevas sin recursión,
+cruzando ocho formas de constructor con cinco desplazamientos de fuente;
+el oráculo solo compara la derivación ya congelada. Esto verifica el
+subconjunto, no recupera los siete fallos de B.
 `c4_r40_ideal_gate.py` ejecuta el contrafactual **raw** (C3 menos E0103
 ausentes del oráculo) y el **guarded** (retirada solo con conflicto no
 E0103 emitido), en las 30.000 fuentes semilla 391188, las 150 de B r39
 y las 39+12 de B r40. El oráculo arbitra el experimento, no genera la
 salida propuesta. El contador `guarded_accept_oracle_reject` debe ser 0;
-raw documenta los contraejemplos. La puerta con binario C4 real, suite
+raw documenta los contraejemplos. El gate contrafactual comprueba solo
+**existencia** del conflicto en la salida C3; no modela su
+`ConflictReservationId`, que B deberá exigir en el diff de código. La
+puerta con binario C4 real, suite
 completa, diferencial y pila siguen pendientes tras PASS de B r41.
