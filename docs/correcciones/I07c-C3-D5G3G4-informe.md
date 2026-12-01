@@ -78,7 +78,20 @@ y C3 0/105 (0 %, 0–3,53 %), CPU media 35,4 %. Archivo
 reproducidos desde `d563086` dan C2 == C3; en los diez H1, la diferencia
 de `main` consiste exclusivamente en E0103 retiradas y C3 conserva esa
 retirada. `c3-c87-quota.json` y `c3-c87-h1.json` fijan hashes y salidas.
-La puerta completa y los 20 corpus quedan por ejecutar sobre este árbol.
+La segunda cuota de cinco fuentes (`c3-c87-quota-five.json`) midió
+fronteras 13/12/9/8/30, L−1/L/L+1: C2 == C3 en las quince ejecuciones,
+E0003 solo en L+1 (limit 32, observed 33) y el resto de diagnósticos es
+subconjunto exacto de la ejecución sin cuota. La puerta completa y los
+20 corpus quedan por ejecutar sobre este árbol.
+
+La primera puerta completa sobre `b682833` falló en dos tests del mismo
+auditor C0: la extracción trasladó una llamada `span_key` de
+`resume_non_match` a `enter_if`, sin actualizar la lista de reubicaciones
+revisadas. `scripts/i07c_c0_span_audit.py` ahora exige exactamente ese
+traslado de FactId y conserva las otras 239 entradas del inventario
+congelado en orden; su autocontrol rechaza una llamada plantada y una
+expresión cambiada en el ayudante. La puerta se repetirá sobre el commit
+que incluye la corrección; la primera ejecución **no** cuenta como verde.
 
 D14 sobre 8.000 lecturas, tres pares intercalados bajo el cerrojo:
 mediana C2-PERF `9f1539f` 100,206 s; D5 `f11ee03` 105,026 s, +4,81 %

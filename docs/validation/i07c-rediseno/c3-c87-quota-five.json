@@ -1,0 +1,322 @@
+{
+  "profile": "f0-0003-b-test-types-32-v1",
+  "c2_sha256": "65a27c5be574977139217843a04e0aa3401b13bfabaeb80a963a3c4720805efa",
+  "c3_sha256": "de17a3d41936cf3cff828206e6d6073171bbeb8300dfc4947f5a6e368a0f5b9c",
+  "rows": [
+    {
+      "name": "original_pending",
+      "frontier": 13,
+      "boundaries": [
+        {
+          "label": "L-1",
+          "assert_eq_count": 11,
+          "source_sha256": "b1d19033fbbe62a0b1c36b70283d2aaf0d3eb916cf072063124733e58c67b1e7",
+          "diagnostics": [
+            [
+              "NX-E0103",
+              75,
+              77
+            ],
+            [
+              "NX-E0103",
+              84,
+              86
+            ],
+            [
+              "NX-E1303",
+              130,
+              132
+            ]
+          ]
+        },
+        {
+          "label": "L",
+          "assert_eq_count": 12,
+          "source_sha256": "7a787215e4ba7fac212c26eb32254b115c8ecc5ec0b39c436e94b723ed74c73f",
+          "diagnostics": [
+            [
+              "NX-E0103",
+              75,
+              77
+            ],
+            [
+              "NX-E0103",
+              84,
+              86
+            ],
+            [
+              "NX-E1303",
+              130,
+              132
+            ]
+          ]
+        },
+        {
+          "label": "L+1",
+          "assert_eq_count": 13,
+          "source_sha256": "eb675732f8ce1103e97147608ddaadcadf8084fcb2e59dc28e90ee969763e47c",
+          "diagnostics": [
+            [
+              "NX-E1303",
+              130,
+              132
+            ],
+            [
+              "NX-E0003",
+              314,
+              315
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "nested_pending",
+      "frontier": 12,
+      "boundaries": [
+        {
+          "label": "L-1",
+          "assert_eq_count": 10,
+          "source_sha256": "a5eced345f409ffb7e2dad72e3d7685efdc6de1f8967780858ee64d89bfaf4c2",
+          "diagnostics": [
+            [
+              "NX-E0103",
+              75,
+              77
+            ],
+            [
+              "NX-E0103",
+              84,
+              86
+            ],
+            [
+              "NX-E1303",
+              141,
+              143
+            ]
+          ]
+        },
+        {
+          "label": "L",
+          "assert_eq_count": 11,
+          "source_sha256": "ec3e300c8cd287768a06028f7d520bb4a3063a8db9a2a3a5e5e72c49c801577e",
+          "diagnostics": [
+            [
+              "NX-E0103",
+              75,
+              77
+            ],
+            [
+              "NX-E0103",
+              84,
+              86
+            ],
+            [
+              "NX-E1303",
+              141,
+              143
+            ]
+          ]
+        },
+        {
+          "label": "L+1",
+          "assert_eq_count": 12,
+          "source_sha256": "e1a20ff7c353ac624c11f0992ca74a8a8eb6df43e93b303b215faba17654f866",
+          "diagnostics": [
+            [
+              "NX-E1303",
+              141,
+              143
+            ],
+            [
+              "NX-E0003",
+              319,
+              320
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "shared_pending",
+      "frontier": 9,
+      "boundaries": [
+        {
+          "label": "L-1",
+          "assert_eq_count": 7,
+          "source_sha256": "3adc9be88e846caf655916915294fc6ad6869d6ae2848234a17592d83682d101",
+          "diagnostics": [
+            [
+              "NX-E0103",
+              75,
+              77
+            ],
+            [
+              "NX-E0103",
+              84,
+              86
+            ],
+            [
+              "NX-E1303",
+              138,
+              140
+            ]
+          ]
+        },
+        {
+          "label": "L",
+          "assert_eq_count": 8,
+          "source_sha256": "7612958416bf156149831cdb056732d67c05539985f190291c456db5b359be60",
+          "diagnostics": [
+            [
+              "NX-E0103",
+              75,
+              77
+            ],
+            [
+              "NX-E0103",
+              84,
+              86
+            ],
+            [
+              "NX-E1303",
+              138,
+              140
+            ]
+          ]
+        },
+        {
+          "label": "L+1",
+          "assert_eq_count": 9,
+          "source_sha256": "d94ed932e79d546dbfd2ed6e4906fd0e421571b3d35f89077f0bcf20c34678c1",
+          "diagnostics": [
+            [
+              "NX-E1303",
+              138,
+              140
+            ],
+            [
+              "NX-E0003",
+              266,
+              267
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "later_completed",
+      "frontier": 8,
+      "boundaries": [
+        {
+          "label": "L-1",
+          "assert_eq_count": 6,
+          "source_sha256": "5ce7ac586e823fc445c6996028112fd38b81f5c1f8fb48ea7ca8cb3c27bc1631",
+          "diagnostics": [
+            [
+              "NX-E0103",
+              75,
+              77
+            ],
+            [
+              "NX-E0103",
+              84,
+              86
+            ],
+            [
+              "NX-E1303",
+              130,
+              132
+            ]
+          ]
+        },
+        {
+          "label": "L",
+          "assert_eq_count": 7,
+          "source_sha256": "590250049c1235153988c2ce1d1931621435acd1ae4859536939cdc40c1477f9",
+          "diagnostics": [
+            [
+              "NX-E0103",
+              75,
+              77
+            ],
+            [
+              "NX-E0103",
+              84,
+              86
+            ],
+            [
+              "NX-E1303",
+              130,
+              132
+            ]
+          ]
+        },
+        {
+          "label": "L+1",
+          "assert_eq_count": 8,
+          "source_sha256": "04933c1edc02eb634f90765b57d8587bfab79b775ace562e6c58ffa16c5831dd",
+          "diagnostics": [
+            [
+              "NX-E1303",
+              130,
+              132
+            ],
+            [
+              "NX-E0003",
+              248,
+              249
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "name": "concrete_control",
+      "frontier": 30,
+      "boundaries": [
+        {
+          "label": "L-1",
+          "assert_eq_count": 28,
+          "source_sha256": "ff07e4c919c5d43c4367a8612d0c0a75a59c694731656dba215593517c623c42",
+          "diagnostics": [
+            [
+              "NX-E1303",
+              125,
+              126
+            ]
+          ]
+        },
+        {
+          "label": "L",
+          "assert_eq_count": 29,
+          "source_sha256": "616b38be1d0bbf523ef25fa1a9f456d72b36edabd121c9ce501596180abaa5b9",
+          "diagnostics": [
+            [
+              "NX-E1303",
+              125,
+              126
+            ]
+          ]
+        },
+        {
+          "label": "L+1",
+          "assert_eq_count": 30,
+          "source_sha256": "1dc55cc7a596be0e3c6f347f99f297e9340fcf3a59a579db0330fe6e34d4d83b",
+          "diagnostics": [
+            [
+              "NX-E1303",
+              125,
+              126
+            ],
+            [
+              "NX-E0003",
+              554,
+              555
+            ]
+          ]
+        }
+      ]
+    }
+  ]
+}
