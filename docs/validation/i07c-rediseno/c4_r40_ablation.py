@@ -1,4 +1,4 @@
-"""Per-site projection ablation of the frozen 49 mixed C4 sources."""
+"""Projection ablation of all 90 cases, indexed back to the 49 mixed sites."""
 import json
 import re
 from pathlib import Path
@@ -11,13 +11,10 @@ PR = re.compile(r'(?<=[A-Za-z0-9_])\[[0-9]\]')
 
 
 def run():
-    inventory = json.loads((BASE / 'c4-r40-site-inventory.json').read_text(encoding='utf-8'))
     cases = {x['id']: x['source'] for x in json.loads(
         (BASE / 'c4-constructor-cases.json').read_text(encoding='utf-8'))['rows']}
     variants = {}
-    for row in inventory['sites49']:
-        ident = row['id']
-        src = cases[ident]
+    for ident, src in cases.items():
         ms = list(PR.finditer(src))
         if not ms:
             continue
