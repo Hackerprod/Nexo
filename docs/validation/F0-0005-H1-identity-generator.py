@@ -45,7 +45,7 @@ def gen(i, right):
     if place==1:
         return f"fn Main(){{let {t}=true;let x{i}=({t} and {t})+{lhs};}}"
     if place==2:
-        return f"fn Main(){{let x{i}=1+(not false);}}"
+        return f"fn Main(){{let unused{i}=0;let x{i}=1+(not false);}}"
     if place==3:
         return f"fn Main(){{let {t}=true;if {t} and {t}{{}}}}"
     return f"fn Main(){{let x{i}=1{('..<','..=')[slot%2]}{rhs};}}"
@@ -102,8 +102,8 @@ def main():
     a=ap.parse_args(); base=Path(a.base).resolve(); fixed=Path(a.fixed).resolve(); out=Path(a.out).resolve(); out.mkdir(parents=True,exist_ok=True)
     root=out/"generated"; root.mkdir(exist_ok=True)
     jobs=[]
-    for i in range(10000): jobs.append((i,False,gen(i,False)))
-    for i in range(10000): jobs.append((10000+i,True,gen(i,True)))
+    for i in range(20000): jobs.append((i,False,gen(i,False)))
+    for i in range(20000): jobs.append((20000+i,True,gen(i,True)))
     summary={"total":len(jobs),"unchanged":0,"right":0,"right_equal":0,"right_changed":0,"mismatches":[],"start":time.time()}
     def one(item):
         n,is_right,source=item
@@ -111,7 +111,7 @@ def main():
         if not is_right:
             good=(b[0]==f[0] and b[1]==f[1] and b[2]==f[2])
             return n,is_right,good,"outputs_equal" if good else "unexpected_difference",source,b,f
-        good,why=validate_right(b,f,source,n-10000)
+        good,why=validate_right(b,f,source,n-20000)
         return n,is_right,good,why,source,b,f
     with concurrent.futures.ThreadPoolExecutor(max_workers=a.jobs) as pool:
         for j,(n,is_right,good,why,source,b,f) in enumerate(pool.map(one,jobs),1):
@@ -126,7 +126,7 @@ def main():
             if j%1000==0:
                 print(f"completed={j}/{len(jobs)} unchanged={summary['unchanged']} right={summary['right']} mismatches={len(summary['mismatches'])}",flush=True)
     summary["elapsed_seconds"]=round(time.time()-summary.pop("start"),2)
-    (out/"identity-20k.json").write_text(json.dumps(summary,indent=2,ensure_ascii=False)+"\n",encoding="utf-8")
+    (out/"identity-40k.json").write_text(json.dumps(summary,indent=2,ensure_ascii=False)+"\n",encoding="utf-8")
     print(json.dumps({k:v for k,v in summary.items() if k!="mismatches"},ensure_ascii=False))
     if summary["mismatches"]:
         print(json.dumps(summary["mismatches"][:5],indent=2,ensure_ascii=False))
