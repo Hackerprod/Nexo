@@ -1,0 +1,68 @@
+{
+ "single/base/check": {
+  "rc": 1,
+  "timeout": false,
+  "seconds": 0.02
+ },
+ "single/base/run": {
+  "rc": 1,
+  "timeout": false,
+  "seconds": 0.02
+ },
+ "single/mut/check": {
+  "rc": null,
+  "timeout": true,
+  "seconds": 10.38
+ },
+ "single/mut/run": {
+  "rc": null,
+  "timeout": true,
+  "seconds": 10.4
+ },
+ "double/base/check": {
+  "rc": 1,
+  "timeout": false,
+  "seconds": 0.02
+ },
+ "double/base/run": {
+  "rc": 1,
+  "timeout": false,
+  "seconds": 0.01
+ },
+ "double/mut/check": {
+  "rc": null,
+  "timeout": true,
+  "seconds": 10.45
+ },
+ "double/mut/run": {
+  "rc": null,
+  "timeout": true,
+  "seconds": 10.42
+ },
+ "plain/base/check": {
+  "rc": 1,
+  "timeout": false,
+  "seconds": 0.02
+ },
+ "plain/base/run": {
+  "rc": 1,
+  "timeout": false,
+  "seconds": 0.01
+ },
+ "plain/mut/check": {
+  "rc": 1,
+  "timeout": false,
+  "seconds": 0.01
+ },
+ "plain/mut/run": {
+  "rc": 1,
+  "timeout": false,
+  "seconds": 0.01
+ },
+ "nextest_mut_test": {
+  "rc": null,
+  "timeout": true,
+  "seconds": 900.4,
+  "tail": "al, prefix it with an underscore: `_inner`\n   |\n   = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default\n\nwarning: `nexo` (lib) generated 2 warnings (run `cargo fix --lib -p nexo` to apply 2 suggestions)\n   Compiling nexo v0.0.1 (D:\\nexo-work\\mutreg\\m18\\tree)\nwarning: `nexo` (lib test) generated 2 warnings (2 duplicates)\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 00s\n\u00e2\u201d\u20ac\u00e2\u201d\u20ac\u00e2\u201d\u20ac\u00e2\u201d\u20ac\u00e2\u201d\u20ac\u00e2\u201d\u20ac\u00e2\u201d\u20ac\u00e2\u201d\u20ac\u00e2\u201d\u20ac\u00e2\u201d\u20ac\u00e2\u201d\u20ac\u00e2\u201d\u20ac\n Nextest run ID 415fcd56-ce24-48f1-94ca-b658f2c0a522 with nextest profile: default\n    Starting 1 test across 4 binaries (2330 tests skipped)\n"
+ }
+}
