@@ -18,12 +18,14 @@ CUTS = {
     "s6cor": {"base": "10109388bcb2dd937277589e23d14ff56b82228a", "end": "2bc5c8d5bea61be167c922ad247fad9668ca2a52",
               "files": ["src/frontend/parse.rs", "src/ir/effects.rs", "src/check/names.rs", "src/check/types.rs"],
               "cap": 400, "seed": 20261123},
+    "f5core": {"base": None, "end": None, "whole": True, "cap": 400, "seed": 20261202,
+               "files": ["src/check/operators.rs", "src/check/pending_f5.rs", "src/ir/lower_match.rs", "src/ir/lower.rs"]},
     "s5b1": {"base": "4acee20e5172f18340540a7761c05ea6feebc40b", "end": "10109388bcb2dd937277589e23d14ff56b82228a",
              "files": ["src/check/types.rs"], "cap": 400, "seed": 20261123},
 }
 root = Path(sys.argv[1]).resolve(); cut = CUTS[sys.argv[2]]; out = Path(sys.argv[3])
 git = lambda *a: subprocess.run(["git", *a], cwd=root, check=True, capture_output=True, text=True, encoding="utf-8").stdout
-in_range = set(git("rev-list", f"{cut['base']}..{cut['end']}").split())
+in_range = set() if cut.get("whole") else set(git("rev-list", f"{cut['base']}..{cut['end']}").split())
 spec = importlib.util.spec_from_file_location("mut", root / "scripts/i07c_mutaciones.py")
 mut = importlib.util.module_from_spec(spec); spec.loader.exec_module(mut); mut.ROOT = root
 mut.test_only_regions = functools.lru_cache(maxsize=None)(mut.test_only_regions)
@@ -51,6 +53,9 @@ def enclosing_fns(text, blamed):
 lines = {}
 for f in cut["files"]:
     s = set()
+    if cut.get("whole"):
+        lines[f] = set(range(1, len((root / f).read_text(encoding="utf-8").splitlines()) + 1))
+        continue
     for l in git("blame", "--line-porcelain", "HEAD", "--", f).splitlines():
         h = l.split(" ")
         if len(h) >= 3 and len(h[0]) == 40 and h[2].isdigit() and h[0] in in_range:
@@ -146,7 +151,25 @@ for i, m in enumerate(full, 1):
     m["full_id"] = m["id"]
 discarded = 0
 if len(full) > cut["cap"]:
-    idx = sorted(random.Random(cut["seed"]).sample(range(len(full)), cut["cap"]))
+    if cut.get("whole"):
+        # stratified by file: small files (<= 60 candidates) are taken whole; the rest share the remaining cap
+        # proportionally to their candidate count; sampling is seeded and independent of any result.
+        from collections import defaultdict
+        by = defaultdict(list)
+        for i, m in enumerate(full):
+            by[m["file"]].append(i)
+        small = {f: v for f, v in by.items() if len(v) <= 60}
+        big = {f: v for f, v in by.items() if len(v) > 60}
+        left = cut["cap"] - sum(len(v) for v in small.values())
+        tot = sum(len(v) for v in big.values())
+        rng = random.Random(cut["seed"])
+        idx = [i for v in small.values() for i in v]
+        for f in sorted(big):
+            k = max(1, round(left * len(big[f]) / tot))
+            idx += rng.sample(big[f], k)
+        idx = sorted(idx)
+    else:
+        idx = sorted(random.Random(cut["seed"]).sample(range(len(full)), cut["cap"]))
     discarded = len(full) - cut["cap"]
     pop = [full[i] for i in idx]
     for k, m in enumerate(pop, 1):
@@ -158,7 +181,7 @@ random.Random(cut["seed"] + 1).shuffle(order)
 for rank, i in enumerate(order, 1):
     pop[i]["order"] = rank
 blobs = {f: hashlib.sha256(git("show", f"HEAD:{f}").encode("utf-8")).hexdigest() for f in cut["files"]}
-doc = {"cut": sys.argv[2], "base": cut["base"], "end": cut["end"], "head": git("rev-parse", "HEAD").strip(),
+doc = {"cut": sys.argv[2], "base": cut["base"], "end": cut["end"], "whole_file": bool(cut.get("whole")), "head": git("rev-parse", "HEAD").strip(),
        "seed": cut["seed"], "cap": cut["cap"], "full_count": len(full), "discarded_by_sampling": discarded,
        "region_lines": {f: len(s) for f, s in lines.items()}, "region_rule": "lines blamed to the cut range, expanded to each whole enclosing fn", "blob_sha256": blobs, "count": len(pop), "mutations": pop}
 out.write_text(json.dumps(doc, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n")
