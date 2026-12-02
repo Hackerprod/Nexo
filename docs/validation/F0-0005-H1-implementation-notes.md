@@ -85,4 +85,4 @@ The previous evidence commit recorded fix1 publication at e429555a2e0026d4275367
 
 ### Fix2 publication
 
-Pending: evidence fixup, push without force to f5-h1-and-or-derecho, verify remote HEAD, and add the final SHA/date to .scratch/luna-c0c1-estado.md. Pending.md and the ADR stay untouched.
+Fix2 solution commit 80832611f5cd49e9af82c8cea5173c531e444e05; evidence fixup a3b93424aa45912af0f8ebf7b4cf5b7343ea85ae. Both are published by fast-forward to origin/f5-h1-and-or-derecho; remote HEAD verified at a3b93424aa45912af0f8ebf7b4cf5b7343ea85ae. Pending.md and the ADR stay untouched. D/D-prima review and coordinator integration remain pending; this is not a PASS declaration.
