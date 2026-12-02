@@ -2677,6 +2677,8 @@ enum PrecomputedType {
         deferred_child: Option<u64>,
     },
     UnaryOperand(Result<Type, Box<Diagnostic>>),
+    // The completed logical value still owes its enclosing expression context.
+    ContextualWhole(Result<Type, Box<Diagnostic>>),
     BinaryLeft {
         result: Result<Type, Box<Diagnostic>>,
         pending_before: usize,
@@ -11393,7 +11395,7 @@ impl Checker<'_> {
                         visit,
                         expr,
                         context.borrowed(),
-                        Some(PrecomputedType::Whole(combined)),
+                        Some(PrecomputedType::ContextualWhole(combined)),
                     );
                 }
                 Frame::Array(progress) => {
@@ -13254,6 +13256,9 @@ impl Checker<'_> {
             related_expected,
             ..
         } = context;
+        let contextual_value = matches!(computed, Some(PrecomputedType::ContextualWhole(_)))
+            && expected.is_some()
+            && self.graph.fact(visit).role == FactRole::Expression;
         let mut context_use = if matches!(computed, Some(PrecomputedType::Whole(_))) {
             ContextUse::Propagated
         } else if matches!(
@@ -13278,6 +13283,7 @@ impl Checker<'_> {
             Some(PrecomputedType::BinaryRight { .. }) => "BinaryRight",
             Some(PrecomputedType::BinaryDeferredRight { .. }) => "BinaryDeferredRight",
             Some(PrecomputedType::Whole(_)) => "Whole",
+            Some(PrecomputedType::ContextualWhole(_)) => "ContextualWhole",
             Some(PrecomputedType::ArrayComplete { .. }) => "ArrayComplete",
             Some(PrecomputedType::IndexTarget { .. }) => "IndexTarget",
             Some(PrecomputedType::CallComplete(_)) => "CallComplete",
@@ -13365,6 +13371,14 @@ impl Checker<'_> {
                     pending_before,
                 }) => (None, None, None, None, Some((result, pending_before)), None),
                 Some(PrecomputedType::Whole(result)) => {
+                    (Some(result), None, None, None, None, None)
+                }
+                Some(PrecomputedType::ContextualWhole(result)) => {
+                    if contextual_value {
+                        context_use = ContextUse::Compare;
+                    } else {
+                        context_use = ContextUse::Propagated;
+                    }
                     (Some(result), None, None, None, None, None)
                 }
                 Some(PrecomputedType::UnaryOperand(_)) => unreachable!("unary operand separated"),
