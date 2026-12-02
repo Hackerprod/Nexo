@@ -1182,3 +1182,114 @@ fn f5_right_logical_regressions_keep_left_and_not_controls_exact() {
     }
     h1_assert_accepted("fn Main(){let t=true;let x=1+2;}");
 }
+
+#[test]
+fn f5_logical_results_match_statement_and_selector_contexts() {
+    for operator in ["and", "or"] {
+        let logical = format!("t {operator} t");
+        let nested = format!("({logical}) {operator} t");
+        let cases = [
+            (
+                format!("fn Main(){{let t=true;let x:I64={logical};}}"),
+                logical.clone(),
+                true,
+            ),
+            (
+                format!("fn Main(){{let t=true;var x:I64={logical};}}"),
+                logical.clone(),
+                true,
+            ),
+            (
+                format!(
+                    "fn Main(){{let t=true;match true{{true=>{{let y:I64={logical};}},false=>{{}}}}}}"
+                ),
+                logical.clone(),
+                true,
+            ),
+            (
+                format!("fn G()->I64{{let t=true;return {logical};}}fn Main(){{}}"),
+                logical.clone(),
+                true,
+            ),
+            (
+                format!("fn Main(){{let t=true;let f=fn [copy t]()->I64{{return {logical};}};}}"),
+                logical.clone(),
+                true,
+            ),
+            (
+                format!("fn Main(){{let t=true;let a=[1];let x=a[{logical}];}}"),
+                logical.clone(),
+                false,
+            ),
+            (
+                format!("fn Main(){{let t=true;var a=[1];a[{logical}]=1;}}"),
+                logical.clone(),
+                false,
+            ),
+            (
+                format!("fn Main(){{let t=true;var m:I64=1;m={logical};}}"),
+                logical.clone(),
+                true,
+            ),
+            (
+                format!("fn Main(){{let t=true;let x:I64={nested};}}"),
+                nested,
+                true,
+            ),
+        ];
+        for (source, primary, has_expected_span) in cases {
+            let start = source.find(&primary).expect("logical value in source");
+            let expected_span = has_expected_span.then(|| {
+                let start = source.find("I64").expect("I64 context in source");
+                (start, start + 3)
+            });
+            h1_assert_rejected(
+                &source,
+                &h1_type_mismatch((start, start + primary.len()), expected_span),
+            );
+        }
+    }
+
+    h1_assert_accepted("fn Main(){let t=true;let x=t;let a=[1];let y=a[0];}");
+}
+
+#[test]
+fn f5_logical_context_regressions_keep_leaf_and_not_diagnostics() {
+    let cases = [
+        (
+            "fn Main(){let t=true;let a=[1];let x=a[t];}",
+            "a[t]",
+            2,
+            1,
+            None,
+        ),
+        (
+            "fn Main(){let t=true;let x:I64=t;}",
+            ":I64=t;",
+            5,
+            1,
+            Some((27, 30)),
+        ),
+        (
+            "fn G()->I64{return 1<2;}fn Main(){}",
+            "1<2",
+            0,
+            3,
+            Some((8, 11)),
+        ),
+        (
+            "fn Main(){let t=true;let a=[1];let x=a[not t];}",
+            "not t",
+            0,
+            5,
+            None,
+        ),
+    ];
+    for (source, marker, offset, length, expected_span) in cases {
+        let start = source.find(marker).expect("control expression in source") + offset;
+        h1_assert_rejected(
+            source,
+            &h1_type_mismatch((start, start + length), expected_span),
+        );
+    }
+}

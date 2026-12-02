@@ -11389,7 +11389,12 @@ impl Checker<'_> {
                     let combined = match (left, result) {
                         (Err(error), _) | (_, Err(error)) => Err(error),
                         (Ok(Type::Tainted), _) | (_, Ok(Type::Tainted)) => Ok(Type::Tainted),
-                        (Ok(_), Ok(_)) => Ok(Type::Bool),
+                        (Ok(Type::Never), _) | (_, Ok(Type::Never)) => Ok(Type::Never),
+                        (Ok(Type::Deferred(_)), _) | (_, Ok(Type::Deferred(_))) => Ok(Type::Bool),
+                        (Ok(Type::Bool), Ok(Type::Bool)) => Ok(Type::Bool),
+                        // Operand mismatches have their own diagnostics; they
+                        // cannot supply a Bool result for an outer context.
+                        (Ok(_), Ok(_)) => Ok(Type::Tainted),
                     };
                     result = checker.check_against_context_one(
                         visit,
@@ -11510,7 +11515,7 @@ impl Checker<'_> {
                                 anchor: None,
                                 outer_compare: false,
                                 related_expected: false,
-                                deferred_element: false,
+                                deferred_element: deferred_child.is_some(),
                             };
                             visit = checker.graph.child_fact(
                                 visit,
@@ -13256,9 +13261,18 @@ impl Checker<'_> {
             related_expected,
             ..
         } = context;
+        // Statement and selector owners also rely on this value-site comparison; operator and solver facts are synthetic boundaries.
         let contextual_value = matches!(computed, Some(PrecomputedType::ContextualWhole(_)))
             && expected.is_some()
-            && self.graph.fact(visit).role == FactRole::Expression;
+            && !context.deferred_element
+            && !matches!(
+                computed.as_ref(),
+                Some(PrecomputedType::ContextualWhole(Ok(Type::Tainted)))
+            )
+            && matches!(
+                self.graph.fact(visit).role,
+                FactRole::Expression | FactRole::Statement | FactRole::Selector
+            );
         let mut context_use = if matches!(computed, Some(PrecomputedType::Whole(_))) {
             ContextUse::Propagated
         } else if matches!(
