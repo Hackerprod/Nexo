@@ -939,6 +939,146 @@ fn h1_assert_accepted(source: &str) {
     }
 }
 
+fn h1_contextual_comparison_mismatch(
+    primary: (usize, usize),
+    expected_type: &str,
+    found_type: &str,
+    expected_span: (usize, usize),
+) -> String {
+    format!(
+        r#"{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"f0-0005-b-v1","code":"NX-E0102","subcause":"type_mismatch","rule":"NX-E0102/type_mismatch","explanation_id":"NX-E0102/type_mismatch","severity":"error","stage":"types","message":"Invalid name, call or type in the proposed profile.","operation":"types.check","primary_span":{{"file":"case.n","start":{},"end":{}}},"related_spans":[{{"role":"expected_type","span":{{"file":"case.n","start":{},"end":{}}}}},{{"role":"found_type","span":{{"file":"case.n","start":{},"end":{}}}}}],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{"expected_type":"{}","found_type":"{}"}}}}"#,
+        primary.0,
+        primary.1,
+        expected_span.0,
+        expected_span.1,
+        primary.0,
+        primary.1,
+        expected_type,
+        found_type
+    )
+}
+
+fn h1_same_type_domain_mismatch(operator: (usize, usize), found: (usize, usize)) -> String {
+    format!(
+        r#"{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"f0-0005-b-v1","code":"NX-E0102","subcause":"type_mismatch","rule":"NX-E0102/type_mismatch","explanation_id":"NX-E0102/type_mismatch","severity":"error","stage":"types","message":"Invalid name, call or type in the proposed profile.","operation":"types.check","primary_span":{{"file":"case.n","start":{},"end":{}}},"related_spans":[{{"role":"found_type","span":{{"file":"case.n","start":{},"end":{}}}}}],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{"expected_type":"I64","found_type":"Bool"}}}}"#,
+        operator.0, operator.1, found.0, found.1
+    )
+}
+
+#[test]
+fn f5_logical_results_are_checked_against_every_concrete_comparison_left_type() {
+    // F0-0005 §8.1: unequal concrete comparison operands report the right
+    // operand, with expected_type from the left (including Array/Option/()).
+    let left_types = [
+        ("a", "Array<I64>", "let a=[1];"),
+        ("o", "Option<I64>", "let o=Some(1);"),
+        ("u", "()", "let u=();"),
+    ];
+    let operators = ["==", "!=", "<", "<=", ">", ">="];
+    for (left, expected_type, declaration) in left_types {
+        for operator in operators {
+            for right in ["t and t", "t or t"] {
+                for context in ["let", "if", "while", "for"] {
+                    let prefix = format!("fn Main(){{let t=true;{declaration}");
+                    let source = match context {
+                        "let" => format!("{prefix}let x={left}{operator}({right});}}"),
+                        "if" => format!("{prefix}if ({left}{operator}({right})){{}}}}"),
+                        "while" => format!("{prefix}while ({left}{operator}({right})){{}}}}"),
+                        "for" => format!("{prefix}for i in 0..<({left}{operator}({right})){{}}}}"),
+                        _ => unreachable!(),
+                    };
+                    let left_site = source.rfind(&format!("{left}{operator}")).unwrap();
+                    let right_site = source.rfind(right).unwrap();
+                    let expected = h1_contextual_comparison_mismatch(
+                        (right_site, right_site + right.len()),
+                        expected_type,
+                        "Bool",
+                        (left_site, left_site + left.len()),
+                    );
+                    h1_assert_rejected(&source, &expected);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn f5_bool_comparisons_keep_their_own_domains_after_logical_rhs() {
+    // §2.1/§8.1: Bool equality is valid; equal Bool operands are not ordered.
+    for operator in ["==", "!="] {
+        for right in ["t and t", "t or t"] {
+            for context in ["let", "if", "while"] {
+                let prefix = "fn Main(){let t=true;let b=true;";
+                let source = match context {
+                    "let" => format!("{prefix}let x=b{operator}({right});}}"),
+                    "if" => format!("{prefix}if (b{operator}({right})){{}}}}"),
+                    "while" => {
+                        format!("{prefix}while (b{operator}({right})){{break;}}}}")
+                    }
+                    _ => unreachable!(),
+                };
+                let (status, output) = invoke("check", &source, "f0-0005-b-v1");
+                assert_eq!(status, 1, "check reaches F5-L08 for {source}: {output}");
+                assert!(output.contains("\"code\":\"NX-E0006\""), "{output}");
+                assert!(output.contains("\"pending_scope\":\"L08\""), "{output}");
+                assert!(!output.contains("NX-E0102"), "{output}");
+            }
+        }
+    }
+
+    for operator in ["<", "<=", ">", ">="] {
+        for right in ["t and t", "t or t"] {
+            for context in ["let", "if", "while", "for"] {
+                let prefix = "fn Main(){let t=true;let b=true;";
+                let source = match context {
+                    "let" => format!("{prefix}let x=b{operator}({right});}}"),
+                    "if" => format!("{prefix}if (b{operator}({right})){{}}}}"),
+                    "while" => format!("{prefix}while (b{operator}({right})){{break;}}}}"),
+                    "for" => format!("{prefix}for i in 0..<(b{operator}({right})){{}}}}"),
+                    _ => unreachable!(),
+                };
+                let op_start = source.rfind(operator).unwrap();
+                let left_start = source.rfind(&format!("b{operator}")).unwrap();
+                let expected = h1_same_type_domain_mismatch(
+                    (op_start, op_start + operator.len()),
+                    (left_start, left_start + 1),
+                );
+                h1_assert_rejected(&source, &expected);
+            }
+        }
+    }
+
+    for operator in ["==", "!="] {
+        for right in ["t and t", "t or t"] {
+            let prefix = "fn Main(){let t=true;let b=true;for i in 0..<(";
+            let source = format!("{prefix}b{operator}({right})){{}}}}");
+            let expression = format!("b{operator}({right})");
+            let start = source.find(&expression).unwrap();
+            h1_assert_rejected(
+                &source,
+                &h1_type_mismatch((start, start + expression.len()), None),
+            );
+        }
+    }
+}
+
+#[test]
+fn f5_binary_right_reports_both_operand_failures_in_source_order() {
+    // F0-0005 §9.2.2 and D's M12 counterexample: both binary operands are
+    // checked, retaining the three independent NX-E0102 diagnostics.
+    let source = "fn Main(){let t=true;let n=2;let a=[1];let x=1+(1 or true * ([1] or t));}";
+    for verb in ["check", "run"] {
+        let (status, output) = invoke(verb, source, "f0-0005-b-v1");
+        assert_eq!(status, 1, "{verb} {source}: {output}");
+        assert_eq!(
+            output.matches("\"code\":\"NX-E0102\"").count(),
+            3,
+            "{verb}: {output}"
+        );
+        assert!(!output.contains("internal_error"), "{verb}: {output}");
+    }
+}
+
 #[test]
 fn f5_binary_right_logical_results_obey_the_enclosing_operand_domain() {
     // F0-0005 Â§Â§2.1, 2.2, 9.2.2: operators preserve the Bool result of
