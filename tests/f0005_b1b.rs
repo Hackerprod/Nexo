@@ -117,6 +117,130 @@ fn f5_range_endpoints_require_i64_at_the_adr_spans() {
 }
 
 #[test]
+fn f5_range_endpoint_domain_covers_left_logical_expressions() {
+    // F0-0005 §3.1 and §9.2.2: both endpoints require I64; the whole
+    // parenthesized endpoint is the first incompatible operand.
+    for (source, start, end, positive) in [
+        (
+            "fn Main(){for i in (true or false)..<3{}}",
+            20,
+            33,
+            "fn Main(){for i in 0..<3{}}",
+        ),
+        (
+            "fn Main(){let t=true;for i in (t or t)..=3{}}",
+            31,
+            37,
+            "fn Main(){for i in 0..=3{}}",
+        ),
+        (
+            "fn Main(){for i in (true and false)..<3{}}",
+            20,
+            34,
+            "fn Main(){for i in 0..<3{}}",
+        ),
+        (
+            "fn Main(){let t=true;for i in (t and t)..=3{}}",
+            31,
+            38,
+            "fn Main(){for i in 0..=3{}}",
+        ),
+    ] {
+        let diagnostic = format!(
+            r#"{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"f0-0005-b-v1","code":"NX-E0102","subcause":"type_mismatch","rule":"NX-E0102/type_mismatch","explanation_id":"NX-E0102/type_mismatch","severity":"error","stage":"types","message":"Invalid name, call or type in the proposed profile.","operation":"types.check","primary_span":{{"file":"case.n","start":{start},"end":{end}}},"related_spans":[{{"role":"found_type","span":{{"file":"case.n","start":{start},"end":{end}}}}}],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{"expected_type":"I64","found_type":"Bool"}}}}"#
+        );
+        for verb in ["check", "run"] {
+            let (status, output) = invoke(verb, source, "f0-0005-b-v1");
+            assert_eq!(status, 1, "{verb} {source}: {output}");
+            assert_eq!(output, rejected(&diagnostic), "{verb} {source}");
+            let (status, output) = invoke(verb, positive, "f0-0005-b-v1");
+            assert_eq!(status, 1, "{verb} reaches L08: {output}");
+            assert!(
+                output.contains("\"pending_scope\":\"L08\""),
+                "{verb}: {output}"
+            );
+        }
+    }
+}
+
+#[test]
+fn f5_range_endpoint_delayed_array_inference_preserves_arithmetic_diagnostics() {
+    // F0-0005 §3.1 and §9.2.2: preserve the established arithmetic '+'
+    // diagnostics while both empty arrays receive their types later.
+    let cases = [
+        (
+            "fn F()->I64{return 1;}fn Main(){var a=[];var b=[];{for i in true..<a[0]{}}}",
+            r#"{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"f0-0005-b-v1","code":"NX-E0103","subcause":null,"rule":"NX-E0103","explanation_id":"NX-E0103","severity":"error","stage":"types","message":"Invalid name, call or type in the proposed profile.","operation":"types.infer","primary_span":{"file":"case.n","start":47,"end":49},"related_spans":[],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{}}"#,
+            r#"{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"f0-0005-b-v1","code":"NX-E0102","subcause":"type_mismatch","rule":"NX-E0102/type_mismatch","explanation_id":"NX-E0102/type_mismatch","severity":"error","stage":"types","message":"Invalid name, call or type in the proposed profile.","operation":"types.check","primary_span":{"file":"case.n","start":60,"end":64},"related_spans":[{"role":"found_type","span":{"file":"case.n","start":60,"end":64}}],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{"expected_type":"I64","found_type":"Bool"}}"#,
+        ),
+        (
+            "fn Main(){var a=[];var b=[];for i in a[0]..<b[0]{}a=[1];b=[true];}",
+            r#"{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"f0-0005-b-v1","code":"NX-E0102","subcause":"type_mismatch","rule":"NX-E0102/type_mismatch","explanation_id":"NX-E0102/type_mismatch","severity":"error","stage":"types","message":"Invalid name, call or type in the proposed profile.","operation":"types.check","primary_span":{"file":"case.n","start":59,"end":63},"related_spans":[{"role":"found_type","span":{"file":"case.n","start":59,"end":63}}],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{"expected_type":"I64","found_type":"Bool"}}"#,
+            "",
+        ),
+    ];
+    for (source, first, second) in cases {
+        let expected = if second.is_empty() {
+            rejected(first)
+        } else {
+            rejected(&format!("{first},{second}"))
+        };
+        for verb in ["check", "run"] {
+            let (status, output) = invoke(verb, source, "f0-0005-b-v1");
+            assert_eq!(status, 1, "{verb} {source}: {output}");
+            assert_eq!(output, expected, "{verb} {source}");
+        }
+    }
+}
+
+#[test]
+fn f5_range_endpoint_inference_preserves_unconstrained_array_diagnostic() {
+    // F0-0005 §3.1 requires I64 at each endpoint. This context resolves a's
+    // element; b remains independently unresolved, as in the arithmetic + analogue.
+    let cases = [
+        (
+            "fn F()->I64{return 1;}fn Main(){var a=[];var b=[];{for i in a[0]..<true{}}}",
+            "fn F()->I64{return 1;}fn Main(){var a=[];var b=[];{for i in a[0]..<1{}}a=[1];b=[1];}",
+        ),
+        (
+            "fn F()->I64{return 1;}fn Main(){var a=[];var b=[];{for i in a[0]..=true{}}}",
+            "fn F()->I64{return 1;}fn Main(){var a=[];var b=[];{for i in a[0]..=1{}}a=[1];b=[1];}",
+        ),
+    ];
+    let unresolved_array = r#"{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"f0-0005-b-v1","code":"NX-E0103","subcause":null,"rule":"NX-E0103","explanation_id":"NX-E0103","severity":"error","stage":"types","message":"Invalid name, call or type in the proposed profile.","operation":"types.infer","primary_span":{"file":"case.n","start":47,"end":49},"related_spans":[],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{}}"#;
+    let bool_endpoint = r#"{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"f0-0005-b-v1","code":"NX-E0102","subcause":"type_mismatch","rule":"NX-E0102/type_mismatch","explanation_id":"NX-E0102/type_mismatch","severity":"error","stage":"types","message":"Invalid name, call or type in the proposed profile.","operation":"types.check","primary_span":{"file":"case.n","start":67,"end":71},"related_spans":[{"role":"found_type","span":{"file":"case.n","start":67,"end":71}}],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{"expected_type":"I64","found_type":"Bool"}}"#;
+    let expected = rejected(&format!("{unresolved_array},{bool_endpoint}"));
+    let l08 = r#"{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"f0-0005-b-v1","code":"NX-E0006","subcause":null,"rule":"NX-E0006","explanation_id":"NX-E0006","severity":"error","stage":"lower","message":"Capacidad pendiente de implementación en L08.","operation":"ir.lower","primary_span":{"file":"case.n","start":60,"end":68},"related_spans":[],"cause_chain":[],"feature_id":"implementation_limit","unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{"pending_scope":"L08"}}"#;
+    for (negative, positive) in cases {
+        for verb in ["check", "run"] {
+            let (status, output) = invoke(verb, negative, "f0-0005-b-v1");
+            assert_eq!(status, 1, "{verb} {negative}: {output}");
+            assert_eq!(output, expected, "{verb} {negative}");
+            let (status, output) = invoke(verb, positive, "f0-0005-b-v1");
+            assert_eq!(status, 1, "{verb} reaches L08: {output}");
+            assert_eq!(output, rejected(l08), "{verb} {positive}");
+        }
+    }
+}
+
+#[test]
+fn f5_for_non_range_i64_reports_iterable_domain() {
+    // F0-0005 §9.2.1: an I64 scalar is not a supported iterable.
+    let diagnostic = r#"{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"f0-0005-b-v1","code":"NX-E0102","subcause":"type_mismatch","rule":"NX-E0102/type_mismatch","explanation_id":"NX-E0102/type_mismatch","severity":"error","stage":"types","message":"Invalid name, call or type in the proposed profile.","operation":"types.check","primary_span":{"file":"case.n","start":19,"end":20},"related_spans":[{"role":"found_type","span":{"file":"case.n","start":19,"end":20}}],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{"expected_type":"domain:iterable","found_type":"I64"}}"#;
+    for verb in ["check", "run"] {
+        let (status, output) = invoke(verb, "fn Main(){for i in 3{}}", "f0-0005-b-v1");
+        assert_eq!(status, 1, "{verb}: {output}");
+        assert_eq!(output, rejected(diagnostic), "{verb}");
+        let (status, output) = invoke(verb, "fn Main(){for i in 0..<3{}}", "f0-0005-b-v1");
+        assert_eq!(status, 1, "{verb} range control reaches L08: {output}");
+        assert!(
+            output.contains("\"pending_scope\":\"L08\""),
+            "{verb}: {output}"
+        );
+    }
+}
+
+#[test]
 fn f5_typed_for_ranges_reach_the_l08_lower_barrier() {
     let diagnostic = r#"{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"f0-0005-b-v1","code":"NX-E0006","subcause":null,"rule":"NX-E0006","explanation_id":"NX-E0006","severity":"error","stage":"lower","message":"Capacidad pendiente de implementación en L08.","operation":"ir.lower","primary_span":{"file":"case.n","start":19,"end":24},"related_spans":[],"cause_chain":[],"feature_id":"implementation_limit","unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{"pending_scope":"L08"}}"#;
     // The ..= alternative is essential: D's M04 used to survive the suite.
