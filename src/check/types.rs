@@ -13254,19 +13254,32 @@ impl Checker<'_> {
             related_expected,
             ..
         } = context;
-        let mut context_use = if matches!(computed, Some(PrecomputedType::Whole(_))) {
-            ContextUse::Propagated
-        } else if matches!(
-            computed,
-            Some(PrecomputedType::ArrayComplete {
-                constructor_pair: true,
-                ..
-            })
-        ) {
-            ContextUse::ConstructorPair
-        } else {
-            ContextUse::Compare
-        };
+        let logical_result = matches!(
+            (&computed, e),
+            (
+                Some(PrecomputedType::Whole(_)),
+                Expr::Binary { op, .. }
+            ) if self.f5
+                && expected
+                    .as_ref()
+                    .is_some_and(|ty| **ty == Type::I64)
+                && self.graph.fact(visit).role == FactRole::Expression
+                && matches!(op.as_str(), "and" | "or")
+        );
+        let mut context_use =
+            if matches!(computed, Some(PrecomputedType::Whole(_))) && !logical_result {
+                ContextUse::Propagated
+            } else if matches!(
+                computed,
+                Some(PrecomputedType::ArrayComplete {
+                    constructor_pair: true,
+                    ..
+                })
+            ) {
+                ContextUse::ConstructorPair
+            } else {
+                ContextUse::Compare
+            };
         let comparison_parent = matches!(
             e,
             Expr::Binary { .. } | Expr::Index { .. } | Expr::Call { .. } | Expr::Array(..)

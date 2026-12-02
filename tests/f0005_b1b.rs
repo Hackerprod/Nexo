@@ -901,3 +901,144 @@ fn f5_constant_names_share_module_scope_and_allow_local_shadowing() {
         }
     }
 }
+
+fn h1_type_mismatch(primary: (usize, usize), expected: Option<(usize, usize)>) -> String {
+    let mut related = String::new();
+    if let Some((start, end)) = expected {
+        related.push_str(&format!(
+            r#"{{"role":"expected_type","span":{{"file":"case.n","start":{start},"end":{end}}}}},"#
+        ));
+    }
+    related.push_str(&format!(
+        r#"{{"role":"found_type","span":{{"file":"case.n","start":{},"end":{}}}}}"#,
+        primary.0, primary.1
+    ));
+    format!(
+        r#"{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"f0-0005-b-v1","code":"NX-E0102","subcause":"type_mismatch","rule":"NX-E0102/type_mismatch","explanation_id":"NX-E0102/type_mismatch","severity":"error","stage":"types","message":"Invalid name, call or type in the proposed profile.","operation":"types.check","primary_span":{{"file":"case.n","start":{},"end":{}}},"related_spans":[{related}],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{"expected_type":"I64","found_type":"Bool"}}}}"#,
+        primary.0, primary.1
+    )
+}
+
+fn h1_assert_rejected(source: &str, diagnostic: &str) {
+    for verb in ["check", "run"] {
+        let (status, output) = invoke(verb, source, "f0-0005-b-v1");
+        assert_eq!(status, 1, "{verb} {source}: {output}");
+        assert_eq!(output, rejected(diagnostic), "{verb} {source}");
+    }
+}
+
+fn h1_assert_accepted(source: &str) {
+    for verb in ["check", "run"] {
+        let (status, output) = invoke(verb, source, "f0-0005-b-v1");
+        assert_eq!(status, 0, "{verb} {source}: {output}");
+        let kind = if verb == "check" { "checked" } else { "unit" };
+        let expected = format!(
+            r#"{{"schema_version":1,"profile_id":"f0-0005-b-v1","outcome":{{"kind":"{kind}"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[]}}"#
+        );
+        assert_eq!(output, expected, "{verb} {source}");
+    }
+}
+
+#[test]
+fn f5_binary_right_logical_results_obey_the_enclosing_operand_domain() {
+    // F0-0005 Â§Â§2.1, 2.2, 9.2.2: operators preserve the Bool result of
+    // and/or, then report its first incompatible enclosing operand site.
+    let logical = ["t and t", "t or t"];
+    let operators = ["+", "-", "*", "/", "%", "<", "<=", ">", ">=", "==", "!="];
+    let placements = [
+        ("let", "fn Main(){let t=true;let x=1"),
+        ("if", "fn Main(){let t=true;if (1"),
+        ("while", "fn Main(){let t=true;while (1"),
+        ("for", "fn Main(){let t=true;for i in 0..<(1"),
+    ];
+    for operator in operators {
+        for right in logical {
+            for (placement, prefix) in placements {
+                let source = match placement {
+                    "let" => format!("{prefix}{operator}({right});}}"),
+                    "if" | "while" if matches!(operator, "+" | "-" | "*" | "/" | "%") => {
+                        format!("{prefix}{operator}({right}))==-100{{}}}}")
+                    }
+                    "if" | "while" => format!("{prefix}{operator}({right})and false){{}}}}"),
+                    "for" => format!("{prefix}{operator}({right})){{}}}}"),
+                    _ => unreachable!(),
+                };
+                let logical_start = prefix.len() + operator.len() + 1;
+                let expected = if matches!(operator, "<" | "<=" | ">" | ">=" | "==" | "!=") {
+                    Some((prefix.len() - 1, prefix.len()))
+                } else {
+                    None
+                };
+                h1_assert_rejected(
+                    &source,
+                    &h1_type_mismatch((logical_start, logical_start + right.len()), expected),
+                );
+            }
+        }
+    }
+}
+
+fn h1_range_boundary(start: usize, end: usize) -> String {
+    format!(
+        r#"{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"f0-0005-b-v1","code":"NX-E0006","subcause":null,"rule":"NX-E0006","explanation_id":"NX-E0006","severity":"error","stage":"types","message":"Recognized construct is outside the profile.","operation":"types.check","primary_span":{{"file":"case.n","start":{start},"end":{end}}},"related_spans":[],"cause_chain":[],"feature_id":"range","unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{"pending_scope":"later_adr"}}}}"#
+    )
+}
+
+#[test]
+fn f5_stored_ranges_keep_d01_before_endpoint_type_checking() {
+    for operator in ["..<", "..="] {
+        for logical in ["t and t", "t or t"] {
+            for prefix in [
+                "fn Main(){let t=true;let r=0",
+                "fn Main(){let t=true;if 0",
+                "fn Main(){let t=true;while 0",
+            ] {
+                let suffix = if prefix.contains("let r=") {
+                    ";}"
+                } else {
+                    "{}}"
+                };
+                let source = format!("{prefix}{operator}({logical}){suffix}");
+                h1_assert_rejected(
+                    &source,
+                    &h1_range_boundary(prefix.len(), prefix.len() + operator.len()),
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn f5_range_right_logical_results_use_range_endpoint_diagnostics() {
+    // F5-B09/D01: stored ranges keep the published range boundary; direct
+    // for ranges require I64 at the incompatible endpoint.
+    for (operator, logical) in [
+        ("..<", "t and t"),
+        ("..<", "t or t"),
+        ("..=", "t and t"),
+        ("..=", "t or t"),
+    ] {
+        let prefix = "fn Main(){let t=true;for i in 0";
+        let source = format!("{prefix}{operator}({logical}){{}}}}");
+        let start = prefix.len() + operator.len() + 1;
+        h1_assert_rejected(
+            &source,
+            &h1_type_mismatch((start, start + logical.len()), None),
+        );
+    }
+}
+
+#[test]
+fn f5_right_logical_regressions_keep_left_and_not_controls_exact() {
+    let cases = [
+        ("fn Main(){let x=(true and true)+1;}", (17, 30)),
+        ("fn Main(){let x=1+(not false);}", (19, 28)),
+        ("fn Main(){let x=0+(((true and true)));}", (21, 34)),
+        ("fn Main(){let t=true;let x=1+(1+(t and t));}", (33, 40)),
+        ("fn Main(){let t=true;for i in 0..<((t or t)) {}}", (36, 42)),
+    ];
+    for (source, span) in cases {
+        h1_assert_rejected(source, &h1_type_mismatch(span, None));
+    }
+    h1_assert_accepted("fn Main(){let t=true;let x=1+2;}");
+}
