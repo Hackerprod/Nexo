@@ -40,6 +40,9 @@ DOMAIN_COUNTS = {
 # it is a ResultStatus lookup scheduled for OccurrenceId migration with G3.
 REVIEWED_R1_SITES = {
     ("src/check/types.rs", "finish_if_join_record", "let site = span_key(progress.expr.span());", 1),
+    # Range continuation looks up the upper endpoint's ResultStatus, as
+    # resume_non_match does for its child; migrate with OccurrenceId if resumed.
+    ("src/check/types.rs", "resume_range_for", "let result_status = span_key(upper.span());", 1),
 }
 # The stack-only enter_if extraction moves one FactId site from the driver.
 # Its argument is the same condition expression previously held in `inner`.
@@ -167,4 +170,4 @@ if __name__ == "__main__":
         self_test()
         print("G3 self-test passed: line shifts accepted; planted span_key rejected")
     else:
-        print(f"G3 span_key audit passed: {audit()} sites (+1 reviewed R1 site)")
+        print(f"G3 span_key audit passed: {audit()} sites (+2 reviewed additional sites)")
