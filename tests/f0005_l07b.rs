@@ -109,6 +109,52 @@ fn push_rejects_a_value_outside_the_element_type() {
 }
 
 #[test]
+fn push_constructor_type_mismatch_uses_the_array_element_context() {
+    // D1 extends the F5-A02 diagnostic shape to a constructor value. The
+    // expected type is the first Array element; the found type is Option<I64>.
+    for (source, expected) in [
+        (
+            "fn Main(){var a=[1];Push(edit a,Some(1));}",
+            type_mismatch("I64", 17, 18, "Option<I64>", 32, 39),
+        ),
+        (
+            "fn Main(){var a=[true];Push(edit a,Some(false));}",
+            type_mismatch("Bool", 17, 21, "Option<Bool>", 35, 46),
+        ),
+        (
+            "fn Main(){var a=[1];Push(edit a,Ok(1));}",
+            type_mismatch("I64", 17, 18, "Result<I64,I64>", 32, 37),
+        ),
+        (
+            "fn Main(){var a=[1];Push(edit a,Err(1));}",
+            type_mismatch("I64", 17, 18, "Result<I64,I64>", 32, 38),
+        ),
+        (
+            "fn Main(){var a=[1];var b=[2];Push(edit a,Pop(edit b));}",
+            type_mismatch("I64", 17, 18, "Option<I64>", 42, 53),
+        ),
+        (
+            "fn Main(){var a=[[1]];Push(edit a,[Some(1)]);}",
+            type_mismatch("I64", 17, 20, "Option<I64>", 35, 42),
+        ),
+    ] {
+        for (exit, output) in both(source) {
+            assert_eq!(exit, 1, "{source}: {output}");
+            assert_eq!(output, expected, "{source}");
+        }
+    }
+
+    // None keeps its A2-unresolved component behavior; with an Option element
+    // the concrete array context resolves it and only L08 remains.
+    let source = "fn Main(){var a:Array<Option<I64>>=[];Push(edit a,None);}";
+    let expected = l08(38, 42);
+    for (exit, output) in both(source) {
+        assert_eq!(exit, 1, "{source}: {output}");
+        assert_eq!(output, expected, "{source}");
+    }
+}
+
+#[test]
 fn a_push_on_an_empty_array_establishes_the_element_type() {
     // F5-A03: the first Push fixes T from its value, then the later value fails.
     let negative = "fn Main(){var a=[];Push(edit a,1);Push(edit a,true);}";
@@ -208,23 +254,27 @@ fn valid_array_intrinsics_reach_the_l08_barrier_and_l06_stays_pending() {
 fn unresolved_pop_and_join_results_remain_at_l07_until_i07c_resolves_the_element() {
     // F5-A03 establishes T by later use. L07b keeps the deferred-result cases
     // at their pre-cut boundary because I07c projection restoration is pending.
-    for (source, start, end) in [
-        (
-            "fn Main(){var b=[];let pb=Pop(edit b);Push(edit b,1);}",
-            26,
-            29,
-        ),
-        (
-            "fn Main(){var a=[];let c=JoinArrays(a,a);Push(edit a,1);}",
-            25,
-            35,
-        ),
-        (
-            "fn Main(){var a=[];let q=[Pop(edit a)];Push(edit a,1);}",
-            26,
-            29,
-        ),
+    for source in [
+        "fn Main(){var a=[];let x=Pop(edit a);Push(edit a,1);}",
+        "fn Main(){var a=[];var x=Pop(edit a);Push(edit a,1);}",
+        "fn Main(){var a=[];let x=[Pop(edit a)];Push(edit a,1);}",
+        "fn Main(){let f=fn [](){var a=[];let x=Pop(edit a);Push(edit a,1);};}",
+        "gen fn G(){var a=[];let x=Pop(edit a);Push(edit a,1);}fn Main(){}",
+        "fn F(){var a=[];let x=Pop(edit a);Push(edit a,1);}fn Main(){F();}",
+        "fn Main(){var a=[];let x=JoinArrays(a,a);Push(edit a,1);}",
+        "fn Main(){var a=[];var x=JoinArrays(a,a);Push(edit a,1);}",
+        "fn Main(){var a=[];let x=[JoinArrays(a,a)];Push(edit a,1);}",
+        "fn Main(){let f=fn [](){var a=[];let x=JoinArrays(a,a);Push(edit a,1);};}",
+        "gen fn G(){var a=[];let x=JoinArrays(a,a);Push(edit a,1);}fn Main(){}",
+        "fn F(){var a=[];let x=JoinArrays(a,a);Push(edit a,1);}fn Main(){F();}",
     ] {
+        let spelling = if source.contains("Pop(edit") {
+            "Pop"
+        } else {
+            "JoinArrays"
+        };
+        let start = source.find(spelling).unwrap() as u64;
+        let end = start + spelling.len() as u64;
         let expected = l07(start, end);
         for (exit, output) in both(source) {
             assert_eq!(exit, 1, "{source}: {output}");

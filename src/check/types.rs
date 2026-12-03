@@ -11201,15 +11201,37 @@ impl Checker<'_> {
             state.next += 1;
             if state.next < args.len() {
                 let child = &args[state.next].value;
+                let mut expected = None;
+                let mut expected_span = None;
+                if let Expr::Call { span, .. } = state.expr {
+                    if let Some(binding) = checker.resolved.calls.get(&(span.start, span.end))
+                        && matches!(&binding.target, ResolvedUse::Intrinsic(name)
+                            if crate::prelude::f5_array_intrinsic(name)
+                                .is_some_and(|entry| entry.identity == "prelude:push"))
+                        && binding.slots.iter().position(|slot| *slot == 1) == Some(state.next)
+                        && let Some(argument_index) =
+                            binding.slots.iter().position(|slot| *slot == 0)
+                        && let Some(Some(array_type)) = state.values.get(argument_index)
+                        && matches!(array_type, Type::Array(element)
+                            if internal_state(element).is_none())
+                        && let Some((element, origin)) = checker
+                            .array_intrinsic_element(&args[argument_index].value, array_type)
+                            .ok()
+                        && !matches!(element, Type::Deferred(_) | Type::Tainted)
+                    {
+                        expected = Some(element);
+                        expected_span = Some(origin);
+                    }
+                }
                 frames.push(Frame::ArrayIntrinsic(state));
                 *inner = child;
                 *inner_context = OwnedCheckContext::new(CheckContext {
-                    expected: None,
-                    expected_span: None,
+                    expected: expected.as_ref(),
+                    expected_span: expected_span.as_ref(),
                     check_here: true,
                     anchor: None,
                     outer_compare: false,
-                    related_expected: false,
+                    related_expected: expected_span.is_some(),
                     deferred_element: false,
                 });
                 visit = checker.graph.child_fact(
@@ -11229,12 +11251,7 @@ impl Checker<'_> {
                     .into_iter()
                     .collect::<Option<Vec<_>>>()
                     .map_or(Ok(Type::Tainted), |values| {
-                        checker.check_f5_array_intrinsic(
-                            state.expr,
-                            &values,
-                            state.context.expected.as_ref(),
-                            state.context.expected_span.as_ref(),
-                        )
+                        checker.check_f5_array_intrinsic(state.expr, &values)
                     })
             };
             result = checker.check_against_context_one(
@@ -16869,6 +16886,16 @@ impl Checker<'_> {
         if let Some(complete) = expected.filter(|_| expected_union.is_some()) {
             return Ok(complete.clone());
         }
+        if expected.is_some_and(|expected| internal_state(expected).is_none()) {
+            // A union constructor in a scalar consumer still has a complete
+            // outer shape. Finish its payload from the written argument so
+            // the consumer reports the shape mismatch before pending-variant
+            // inference can replace it with NX-E0103.
+            return Ok(match kind {
+                UnionKind::Option => Type::option(Arc::new(payload)),
+                UnionKind::Result => Type::result(Arc::new(payload.clone()), Arc::new(payload)),
+            });
+        }
         let result = self.new_variable(call_span)?;
         let children = self.require_union(result, kind, call_span)?;
         let payload_child = children
@@ -17210,8 +17237,6 @@ impl Checker<'_> {
         &mut self,
         expr: &Expr,
         values: &[Type],
-        _expected: Option<&Type>,
-        _expected_span: Option<&Span>,
     ) -> Result<Type, Box<Diagnostic>> {
         let Expr::Call { args, span, .. } = expr else {
             return Ok(Type::Tainted);
