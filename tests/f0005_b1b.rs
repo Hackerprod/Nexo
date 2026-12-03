@@ -29,6 +29,212 @@ fn rejected(diag: &str) -> String {
     )
 }
 
+fn typed_logical_mismatch(
+    primary_start: usize,
+    primary_end: usize,
+    expected_start: usize,
+    expected_end: usize,
+    found: &str,
+) -> String {
+    format!(
+        r#"{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"f0-0005-b-v1","code":"NX-E0102","subcause":"type_mismatch","rule":"NX-E0102/type_mismatch","explanation_id":"NX-E0102/type_mismatch","severity":"error","stage":"types","message":"Invalid name, call or type in the proposed profile.","operation":"types.check","primary_span":{{"file":"case.n","start":{primary_start},"end":{primary_end}}},"related_spans":[{{"role":"expected_type","span":{{"file":"case.n","start":{expected_start},"end":{expected_end}}}}},{{"role":"found_type","span":{{"file":"case.n","start":{primary_start},"end":{primary_end}}}}}],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{"expected_type":"I64","found_type":"{found}"}}}}"#
+    )
+}
+
+#[test]
+fn f5_logical_results_keep_constructor_contexts_and_match_coverage() {
+    // F0-0005 §2.1/§2.2/§8.1/§9.2.2: and/or yields Bool; enclosing
+    // constructors retain their own expected element type and primary span.
+    let cases = [
+        (
+            "fn Main(){let t=true;let x:Array<I64>=[t and t];}",
+            39,
+            46,
+            27,
+            37,
+            "Bool",
+        ),
+        (
+            "fn Main(){let t=true;let x:Array<I64>=[t or t];}",
+            39,
+            45,
+            27,
+            37,
+            "Bool",
+        ),
+        (
+            "fn Main(){let t=true;let x:Array<I64>=[1,t or t];}",
+            41,
+            47,
+            27,
+            37,
+            "Bool",
+        ),
+        (
+            "fn Main(){let t=true;let x:Array<I64>=[[t and t]];}",
+            39,
+            48,
+            27,
+            37,
+            "Array<Bool>",
+        ),
+        (
+            "fn Main(){let t=true;let x:Array<I64>=[[t or t]];}",
+            39,
+            47,
+            27,
+            37,
+            "Array<Bool>",
+        ),
+        (
+            "fn Main(){let t=true;let x:Option<Array<I64>>=Some([t and t]);}",
+            52,
+            59,
+            27,
+            45,
+            "Bool",
+        ),
+        (
+            "fn Main(){let t=true;let x:Option<Array<I64>>=Some([t or t]);}",
+            52,
+            58,
+            27,
+            45,
+            "Bool",
+        ),
+        (
+            "fn Main(){let t=true;let x:Result<Array<I64>,I64>=Ok([t and t]);}",
+            54,
+            61,
+            27,
+            49,
+            "Bool",
+        ),
+        (
+            "fn Main(){let t=true;let x:Result<I64,Array<I64>>=Err([t or t]);}",
+            55,
+            61,
+            27,
+            49,
+            "Bool",
+        ),
+        (
+            "fn Main(){let t=true;var v:Array<I64>=[1];v=[t and t];}",
+            45,
+            52,
+            27,
+            37,
+            "Bool",
+        ),
+        (
+            "fn Main(){let t=true;var v:Array<I64>=[1];v=[t or t];}",
+            45,
+            51,
+            27,
+            37,
+            "Bool",
+        ),
+        (
+            "fn G()->Array<I64>{let t=true;return [t and t];}fn Main(){}",
+            38,
+            45,
+            8,
+            18,
+            "Bool",
+        ),
+        (
+            "fn G()->Array<I64>{let t=true;return [t or t];}fn Main(){}",
+            38,
+            44,
+            8,
+            18,
+            "Bool",
+        ),
+        (
+            "fn Main(){let t=true;let g=fn [copy t]()->Array<I64>{return [t and t];};}",
+            61,
+            68,
+            42,
+            52,
+            "Bool",
+        ),
+        (
+            "fn Main(){let t=true;let g=fn [copy t]()->Array<I64>{return [t or t];};}",
+            61,
+            67,
+            42,
+            52,
+            "Bool",
+        ),
+        (
+            "fn G(x:view Array<I64>){}fn Main(){let t=true;G([t and t]);}",
+            49,
+            56,
+            12,
+            22,
+            "Bool",
+        ),
+        (
+            "fn Main(){let t=true;let x:Array<I64>=if t then{value:[t and t];}else{value:[1];};}",
+            55,
+            62,
+            27,
+            37,
+            "Bool",
+        ),
+        (
+            "fn G(x:view Array<I64>){}fn Main(){let t=true;G([t or t]);}",
+            49,
+            55,
+            12,
+            22,
+            "Bool",
+        ),
+        (
+            "fn Main(){let t=true;let x:Array<I64>=if t then{value:[t or t];}else{value:[1];};}",
+            55,
+            61,
+            27,
+            37,
+            "Bool",
+        ),
+    ];
+    for (source, start, end, expected_start, expected_end, found) in cases {
+        let diagnostic = typed_logical_mismatch(start, end, expected_start, expected_end, found);
+        for verb in ["check", "run"] {
+            let (status, output) = invoke(verb, source, "f0-0005-b-v1");
+            assert_eq!(status, 1, "{verb} {source}: {output}");
+            assert_eq!(output, rejected(&diagnostic), "{verb} {source}");
+        }
+    }
+
+    let constructor_scrutinee = "fn Main(){let t=true;match ([[]] and t){true=>{},false=>{}}}";
+    let unresolved_array = r#"{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"f0-0005-b-v1","code":"NX-E0103","subcause":null,"rule":"NX-E0103","explanation_id":"NX-E0103","severity":"error","stage":"types","message":"Invalid name, call or type in the proposed profile.","operation":"types.infer","primary_span":{"file":"case.n","start":29,"end":31},"related_spans":[],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{}}"#;
+    for verb in ["check", "run"] {
+        let (status, output) = invoke(verb, constructor_scrutinee, "f0-0005-b-v1");
+        assert_eq!(status, 1, "{verb}: {output}");
+        assert_eq!(output, rejected(unresolved_array), "{verb}");
+    }
+
+    let controls = [
+        "fn Main(){let t=true;let x:Array<I64>=[t];}",
+        "fn Main(){let t=true;let x:Array<I64>=[1,t];}",
+        "fn Main(){let t=true;match (t and t){true=>{},false=>{}}}",
+        "fn Main(){let t=true;match ([[]] + t){true=>{},false=>{}}}",
+        "fn Main(){let t=true;match ([[]] < t){true=>{},false=>{}}}",
+        "fn Main(){let t=true;match (not [[]]){true=>{},false=>{}}}",
+    ];
+    for source in controls {
+        for verb in ["check", "run"] {
+            let (_, output) = invoke(verb, source, "f0-0005-b-v1");
+            assert!(
+                !output.contains("\"code\":\"NX-E1304\""),
+                "{verb} {source}: {output}"
+            );
+        }
+    }
+}
+
 #[test]
 fn f5_ranges_outside_direct_for_report_adr_boundary() {
     // F5-H03, F5-D01/D02 and F5 §3.1: an ordinary range has no Bool type.
@@ -1181,4 +1387,115 @@ fn f5_right_logical_regressions_keep_left_and_not_controls_exact() {
         h1_assert_rejected(source, &h1_type_mismatch(span, None));
     }
     h1_assert_accepted("fn Main(){let t=true;let x=1+2;}");
+}
+
+#[test]
+fn f5_logical_results_match_statement_and_selector_contexts() {
+    for operator in ["and", "or"] {
+        let logical = format!("t {operator} t");
+        let nested = format!("({logical}) {operator} t");
+        let cases = [
+            (
+                format!("fn Main(){{let t=true;let x:I64={logical};}}"),
+                logical.clone(),
+                true,
+            ),
+            (
+                format!("fn Main(){{let t=true;var x:I64={logical};}}"),
+                logical.clone(),
+                true,
+            ),
+            (
+                format!(
+                    "fn Main(){{let t=true;match true{{true=>{{let y:I64={logical};}},false=>{{}}}}}}"
+                ),
+                logical.clone(),
+                true,
+            ),
+            (
+                format!("fn G()->I64{{let t=true;return {logical};}}fn Main(){{}}"),
+                logical.clone(),
+                true,
+            ),
+            (
+                format!("fn Main(){{let t=true;let f=fn [copy t]()->I64{{return {logical};}};}}"),
+                logical.clone(),
+                true,
+            ),
+            (
+                format!("fn Main(){{let t=true;let a=[1];let x=a[{logical}];}}"),
+                logical.clone(),
+                false,
+            ),
+            (
+                format!("fn Main(){{let t=true;var a=[1];a[{logical}]=1;}}"),
+                logical.clone(),
+                false,
+            ),
+            (
+                format!("fn Main(){{let t=true;var m:I64=1;m={logical};}}"),
+                logical.clone(),
+                true,
+            ),
+            (
+                format!("fn Main(){{let t=true;let x:I64={nested};}}"),
+                nested,
+                true,
+            ),
+        ];
+        for (source, primary, has_expected_span) in cases {
+            let start = source.find(&primary).expect("logical value in source");
+            let expected_span = has_expected_span.then(|| {
+                let start = source.find("I64").expect("I64 context in source");
+                (start, start + 3)
+            });
+            h1_assert_rejected(
+                &source,
+                &h1_type_mismatch((start, start + primary.len()), expected_span),
+            );
+        }
+    }
+
+    h1_assert_accepted("fn Main(){let t=true;let x=t;let a=[1];let y=a[0];}");
+}
+
+#[test]
+fn f5_logical_context_regressions_keep_leaf_and_not_diagnostics() {
+    let cases = [
+        (
+            "fn Main(){let t=true;let a=[1];let x=a[t];}",
+            "a[t]",
+            2,
+            1,
+            None,
+        ),
+        (
+            "fn Main(){let t=true;let x:I64=t;}",
+            ":I64=t;",
+            5,
+            1,
+            Some((27, 30)),
+        ),
+        (
+            "fn G()->I64{return 1<2;}fn Main(){}",
+            "1<2",
+            0,
+            3,
+            Some((8, 11)),
+        ),
+        (
+            "fn Main(){let t=true;let a=[1];let x=a[not t];}",
+            "not t",
+            0,
+            5,
+            None,
+        ),
+    ];
+    for (source, marker, offset, length, expected_span) in cases {
+        let start = source.find(marker).expect("control expression in source") + offset;
+        h1_assert_rejected(
+            source,
+            &h1_type_mismatch((start, start + length), expected_span),
+        );
+    }
 }

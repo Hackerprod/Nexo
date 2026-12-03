@@ -11389,6 +11389,14 @@ impl Checker<'_> {
                     let combined = match (left, result) {
                         (Err(error), _) | (_, Err(error)) => Err(error),
                         (Ok(Type::Tainted), _) | (_, Ok(Type::Tainted)) => Ok(Type::Tainted),
+                        (Ok(Type::Never), _) | (_, Ok(Type::Never)) => Ok(Type::Never),
+                        (Ok(Type::Deferred(_)), _) | (_, Ok(Type::Deferred(_))) => Ok(Type::Bool),
+                        (Ok(Type::Bool), Ok(Type::Bool)) => Ok(Type::Bool),
+                        // Keep the logical result Bool when an operand already
+                        // carries a non-Bool type. Its own contextual check
+                        // reports the mismatch; propagating Tainted here can
+                        // leak into constructor coverage and suppress the
+                        // enclosing value's expected-type diagnostic.
                         (Ok(_), Ok(_)) => Ok(Type::Bool),
                     };
                     result = checker.check_against_context_one(
@@ -11510,7 +11518,7 @@ impl Checker<'_> {
                                 anchor: None,
                                 outer_compare: false,
                                 related_expected: false,
-                                deferred_element: false,
+                                deferred_element: deferred_child.is_some(),
                             };
                             visit = checker.graph.child_fact(
                                 visit,
@@ -13256,9 +13264,18 @@ impl Checker<'_> {
             related_expected,
             ..
         } = context;
+        // Statement and selector owners also rely on this value-site comparison; operator and solver facts are synthetic boundaries.
         let contextual_value = matches!(computed, Some(PrecomputedType::ContextualWhole(_)))
             && expected.is_some()
-            && self.graph.fact(visit).role == FactRole::Expression;
+            && !context.deferred_element
+            && !matches!(
+                computed.as_ref(),
+                Some(PrecomputedType::ContextualWhole(Ok(Type::Tainted)))
+            )
+            && matches!(
+                self.graph.fact(visit).role,
+                FactRole::Expression | FactRole::Statement | FactRole::Selector
+            );
         let mut context_use = if matches!(computed, Some(PrecomputedType::Whole(_))) {
             ContextUse::Propagated
         } else if matches!(
@@ -14394,6 +14411,10 @@ impl Checker<'_> {
             })
             .or(pending_shape.as_ref())
             .cloned();
+        let deferred_element = expected
+            .as_ref()
+            .is_some_and(|ty| matches!(ty, Type::Deferred(_)))
+            || pending_shape.is_some();
         state.current_expected = expected.clone();
         state.current_origin = origin.clone();
         (
@@ -14405,7 +14426,11 @@ impl Checker<'_> {
                 anchor: None,
                 outer_compare: false,
                 related_expected: origin.is_some(),
-                deferred_element: state.element_expected.is_some() || pending_shape.is_some(),
+                // A concrete element expectation is an ordinary constructor
+                // context (for example, `Array<I64>`). Mark only unresolved
+                // element shapes as deferred so the contextual whole-value
+                // check still diagnoses a logical Bool stored in an I64 slot.
+                deferred_element,
             },
         )
     }
