@@ -11392,9 +11392,12 @@ impl Checker<'_> {
                         (Ok(Type::Never), _) | (_, Ok(Type::Never)) => Ok(Type::Never),
                         (Ok(Type::Deferred(_)), _) | (_, Ok(Type::Deferred(_))) => Ok(Type::Bool),
                         (Ok(Type::Bool), Ok(Type::Bool)) => Ok(Type::Bool),
-                        // Operand mismatches have their own diagnostics; they
-                        // cannot supply a Bool result for an outer context.
-                        (Ok(_), Ok(_)) => Ok(Type::Tainted),
+                        // Keep the logical result Bool when an operand already
+                        // carries a non-Bool type. Its own contextual check
+                        // reports the mismatch; propagating Tainted here can
+                        // leak into constructor coverage and suppress the
+                        // enclosing value's expected-type diagnostic.
+                        (Ok(_), Ok(_)) => Ok(Type::Bool),
                     };
                     result = checker.check_against_context_one(
                         visit,
@@ -14408,6 +14411,10 @@ impl Checker<'_> {
             })
             .or(pending_shape.as_ref())
             .cloned();
+        let deferred_element = expected
+            .as_ref()
+            .is_some_and(|ty| matches!(ty, Type::Deferred(_)))
+            || pending_shape.is_some();
         state.current_expected = expected.clone();
         state.current_origin = origin.clone();
         (
@@ -14419,7 +14426,11 @@ impl Checker<'_> {
                 anchor: None,
                 outer_compare: false,
                 related_expected: origin.is_some(),
-                deferred_element: state.element_expected.is_some() || pending_shape.is_some(),
+                // A concrete element expectation is an ordinary constructor
+                // context (for example, `Array<I64>`). Mark only unresolved
+                // element shapes as deferred so the contextual whole-value
+                // check still diagnoses a logical Bool stored in an I64 slot.
+                deferred_element,
             },
         )
     }
