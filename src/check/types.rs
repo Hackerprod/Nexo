@@ -11203,25 +11203,22 @@ impl Checker<'_> {
                 let child = &args[state.next].value;
                 let mut expected = None;
                 let mut expected_span = None;
-                if let Expr::Call { span, .. } = state.expr {
-                    if let Some(binding) = checker.resolved.calls.get(&(span.start, span.end))
-                        && matches!(&binding.target, ResolvedUse::Intrinsic(name)
-                            if crate::prelude::f5_array_intrinsic(name)
-                                .is_some_and(|entry| entry.identity == "prelude:push"))
-                        && binding.slots.iter().position(|slot| *slot == 1) == Some(state.next)
-                        && let Some(argument_index) =
-                            binding.slots.iter().position(|slot| *slot == 0)
-                        && let Some(Some(array_type)) = state.values.get(argument_index)
-                        && matches!(array_type, Type::Array(element)
-                            if internal_state(element).is_none())
-                        && let Some((element, origin)) = checker
-                            .array_intrinsic_element(&args[argument_index].value, array_type)
-                            .ok()
-                        && !matches!(element, Type::Deferred(_) | Type::Tainted)
-                    {
-                        expected = Some(element);
-                        expected_span = Some(origin);
-                    }
+                if let Expr::Call { span, .. } = state.expr
+                    && let Some(binding) = checker.resolved.calls.get(&(span.start, span.end))
+                    && matches!(&binding.target, ResolvedUse::Intrinsic(name)
+                        if crate::prelude::f5_array_intrinsic(name)
+                            .is_some_and(|entry| entry.identity == "prelude:push"))
+                    && binding.slots.iter().position(|slot| *slot == 1) == Some(state.next)
+                    && let Some(argument_index) = binding.slots.iter().position(|slot| *slot == 0)
+                    && let Some(Some(array_type)) = state.values.get(argument_index)
+                    && matches!(array_type, Type::Array(element) if internal_state(element).is_none())
+                    && let Some((element, origin)) = checker
+                        .array_intrinsic_element(&args[argument_index].value, array_type)
+                        .ok()
+                    && !matches!(element, Type::Deferred(_) | Type::Tainted)
+                {
+                    expected = Some(element);
+                    expected_span = Some(origin);
                 }
                 frames.push(Frame::ArrayIntrinsic(state));
                 *inner = child;
