@@ -15,6 +15,11 @@ def span(start: int, end: int, file: str = "case.n") -> dict[str, Any]:
     return {"file": file, "start": start, "end": end}
 
 
+def entity(kind: str, identifier: str) -> dict[str, str]:
+    """Serialize an ADR Entity independently of the compiler implementation."""
+    return {"kind": kind, "id": identifier}
+
+
 def semantic(code: str, stage: str, operation: str, start: int, end: int,
              *, subcause: str | None = None, data: dict[str, Any] | None = None,
              related: list[dict[str, Any]] | None = None,
@@ -175,7 +180,9 @@ def borrow_conflict(read: SourceNode, loan_origin: SourceNode,
     binding = f"binding:{declaration.start}"
     return RuleViolation(Issue("NX-E1105", "active_borrow_conflict",
                                read.start, read.end, "ownership", "ownership.access",
-                               {"origin": binding, "binding": binding, "loan": loan,
+                               {"origin": entity("binding", binding),
+                                "binding": entity("binding", binding),
+                                "loan": entity("loan", loan),
                                 "active_permission": permission,
                                 "requested_access": requested},
                                (("declaration", declaration.start, declaration.end),

@@ -102,6 +102,22 @@ def check_diagnostic_literals() -> int:
     return checked
 
 
+def check_nx_e1105_entity_serialization() -> None:
+    # F0-0002 §13.15, P05: these three data fields are Entity objects.
+    # The source model and expected schema are transcribed from the ADR and
+    # published diagnostic fixture; no Nexo binary or compiler code is read.
+    issue = check_source("fn Main(){var a=[1];Push(edit a,Len(a));}")
+    assert issue is not None and issue.code == "NX-E1105"
+    assert issue.subcause == "active_borrow_conflict"
+    assert issue.data == {
+        "origin": {"kind": "binding", "id": "binding:14"},
+        "binding": {"kind": "binding", "id": "binding:14"},
+        "loan": {"kind": "loan", "id": "loan:25:0"},
+        "active_permission": "inout",
+        "requested_access": "read",
+    }
+
+
 def check_integer_rules() -> int:
     signs = [(-7, 3, -2, -1), (7, -3, -2, 1), (-7, -3, 2, -1)]
     for a, b, q, r in signs:
@@ -185,7 +201,8 @@ def check_charge_literals() -> int:
 
 def check_generator() -> int:
     checksum = corpus_sha(0, 100, 100)
-    assert checksum == "c40ab3c7cfb0d0c13252d52ff21faa370e8d290804b79d1a54947b5facad668c"
+    # Includes the ADR-required Entity objects in NX-E1105 expected data.
+    assert checksum == "09b3efa43e31a066831c343c2e97e9816c9c42eb26a7e6b8ed27e4e82526a733"
     assert "for i in 0..<1" in make_valid(0, 220).source
     for index in range(100):
         valid = make_valid(0, index)
@@ -809,6 +826,7 @@ def run() -> dict[str, int]:
         "literal_rows_integrity": rows,
         "syntax_rows_integrity": syntax_rows,
         "literal_diagnostics_modeled": check_diagnostic_literals(),
+        "nx_e1105_entity_serialization": check_nx_e1105_entity_serialization(),
         "integer_rules": check_integer_rules(),
         "control_array_rules": check_control_and_arrays(),
         "charge_anchors": check_charge_literals(),
