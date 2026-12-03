@@ -2401,6 +2401,7 @@ struct OwnedCheckContext {
     outer_compare: bool,
     related_expected: bool,
     deferred_element: bool,
+    push_value_context: bool,
 }
 
 impl OwnedCheckContext {
@@ -2413,6 +2414,7 @@ impl OwnedCheckContext {
             outer_compare: context.outer_compare,
             related_expected: context.related_expected,
             deferred_element: context.deferred_element,
+            push_value_context: false,
         }
     }
 
@@ -10106,6 +10108,7 @@ impl Checker<'_> {
                     anchor: None,
                     outer_compare: false,
                     deferred_element: false,
+                    push_value_context: false,
                 },
                 concrete,
                 expected,
@@ -10121,6 +10124,7 @@ impl Checker<'_> {
                     outer_compare: false,
                     related_expected: true,
                     deferred_element: false,
+                    push_value_context: false,
                 },
                 None,
                 None,
@@ -10616,6 +10620,7 @@ impl Checker<'_> {
                     outer_compare: false,
                     related_expected: false,
                     deferred_element: false,
+                    push_value_context: false,
                 },
                 visit,
             }
@@ -10649,6 +10654,7 @@ impl Checker<'_> {
                     outer_compare: false,
                     related_expected: false,
                     deferred_element: false,
+                    push_value_context: false,
                 },
                 visit,
             }
@@ -10717,6 +10723,7 @@ impl Checker<'_> {
                     outer_compare: false,
                     related_expected: false,
                     deferred_element: false,
+                    push_value_context: false,
                 },
                 visit,
             }
@@ -10743,6 +10750,7 @@ impl Checker<'_> {
                         outer_compare: false,
                         related_expected: false,
                         deferred_element: false,
+                        push_value_context: false,
                     },
                     visit,
                 };
@@ -10773,6 +10781,7 @@ impl Checker<'_> {
                     outer_compare: false,
                     related_expected: false,
                     deferred_element: false,
+                    push_value_context: false,
                 },
                 visit: child_visit,
             }
@@ -10983,6 +10992,7 @@ impl Checker<'_> {
                             outer_compare: false,
                             related_expected: arm.guard_span.is_some(),
                             deferred_element: false,
+                            push_value_context: false,
                         };
                         frames.push(Frame::StatementMatch {
                             selection,
@@ -11132,6 +11142,7 @@ impl Checker<'_> {
                 outer_compare: false,
                 related_expected: false,
                 deferred_element: false,
+                push_value_context: false,
             };
             let selector_fact = checker.graph.child_fact(
                 visit,
@@ -11203,6 +11214,7 @@ impl Checker<'_> {
                 let child = &args[state.next].value;
                 let mut expected = None;
                 let mut expected_span = None;
+                let mut push_value_context = false;
                 if let Expr::Call { span, .. } = state.expr
                     && let Some(binding) = checker.resolved.calls.get(&(span.start, span.end))
                     && matches!(&binding.target, ResolvedUse::Intrinsic(name)
@@ -11219,6 +11231,7 @@ impl Checker<'_> {
                 {
                     expected = Some(element);
                     expected_span = Some(origin);
+                    push_value_context = true;
                 }
                 frames.push(Frame::ArrayIntrinsic(state));
                 *inner = child;
@@ -11231,6 +11244,7 @@ impl Checker<'_> {
                     related_expected: expected_span.is_some(),
                     deferred_element: false,
                 });
+                inner_context.push_value_context = push_value_context;
                 visit = checker.graph.child_fact(
                     visit,
                     span_key(child.span()),
@@ -11671,6 +11685,7 @@ impl Checker<'_> {
                                 outer_compare: false,
                                 related_expected: false,
                                 deferred_element: deferred_child.is_some(),
+                                push_value_context: false,
                             };
                             visit = checker.graph.child_fact(
                                 visit,
@@ -11754,6 +11769,7 @@ impl Checker<'_> {
                             outer_compare: false,
                             related_expected: false,
                             deferred_element: false,
+                            push_value_context: false,
                         };
                         visit = checker.graph.child_fact(
                             visit,
@@ -11837,6 +11853,7 @@ impl Checker<'_> {
                                 outer_compare: false,
                                 related_expected: false,
                                 deferred_element: false,
+                                push_value_context: false,
                             };
                             visit = checker.graph.child_fact(
                                 visit,
@@ -11880,6 +11897,7 @@ impl Checker<'_> {
                             outer_compare: false,
                             related_expected: false,
                             deferred_element: false,
+                            push_value_context: false,
                         };
                         visit = checker.graph.child_fact(
                             visit,
@@ -11925,6 +11943,7 @@ impl Checker<'_> {
                                 outer_compare: !numeric,
                                 related_expected: !numeric,
                                 deferred_element: false,
+                                push_value_context: false,
                             };
                             let pending_before = checker.pending_join_count();
                             frames.push(Frame::BinaryRight(Box::new(BinaryRightProgress {
@@ -12318,6 +12337,7 @@ impl Checker<'_> {
                         context.expected.as_ref(),
                         result,
                         payload_tainted,
+                        context.push_value_context,
                     );
                     result = checker.check_against_context_one(
                         visit,
@@ -12589,6 +12609,7 @@ impl Checker<'_> {
                     outer_compare: false,
                     related_expected: false,
                     deferred_element: false,
+                    push_value_context: false,
                 },
                 Some(Task::Block(block)),
             ),
@@ -12603,6 +12624,7 @@ impl Checker<'_> {
                     outer_compare: false,
                     related_expected: false,
                     deferred_element: false,
+                    push_value_context: false,
                 },
                 Some(Task::StatementSite(statement)),
             ),
@@ -12652,6 +12674,7 @@ impl Checker<'_> {
                                     outer_compare: false,
                                     related_expected: prepared.annotation_span.is_some(),
                                     deferred_element: false,
+                                    push_value_context: false,
                                 };
                                 frames.push(Frame::StatementLet(statement, Box::new(prepared)));
                                 inner = value;
@@ -12686,6 +12709,7 @@ impl Checker<'_> {
                                 outer_compare: false,
                                 related_expected: false,
                                 deferred_element: false,
+                                push_value_context: false,
                             };
                             continue 'evaluate;
                         }
@@ -12703,6 +12727,7 @@ impl Checker<'_> {
                                 outer_compare: false,
                                 related_expected: self.graph.result_span.is_some(),
                                 deferred_element: false,
+                                push_value_context: false,
                             };
                             continue 'evaluate;
                         }
@@ -12735,6 +12760,7 @@ impl Checker<'_> {
                                         && !guarded
                                         && self.graph.result_span.is_some(),
                                     deferred_element: false,
+                                    push_value_context: false,
                                 };
                                 continue 'evaluate;
                             }
@@ -12764,6 +12790,7 @@ impl Checker<'_> {
                                 outer_compare: false,
                                 related_expected: false,
                                 deferred_element: false,
+                                push_value_context: false,
                             };
                             continue 'evaluate;
                         }
@@ -12786,6 +12813,7 @@ impl Checker<'_> {
                                 outer_compare: false,
                                 related_expected: false,
                                 deferred_element: false,
+                                push_value_context: false,
                             };
                             continue 'evaluate;
                         }
@@ -12947,6 +12975,7 @@ impl Checker<'_> {
                                 outer_compare: false,
                                 related_expected: false,
                                 deferred_element: false,
+                push_value_context: false,
                             };
                             visit = self.graph.child_fact(
                                 visit,
@@ -13100,6 +13129,7 @@ impl Checker<'_> {
                                 outer_compare: false,
                                 related_expected: inner_context.expected_span.is_some(),
                                 deferred_element: false,
+                push_value_context: false,
                             };
                             frames.push(Frame::UnionCall(Box::new(UnionCallProgress {
                                 expr: inner,
@@ -13228,6 +13258,7 @@ impl Checker<'_> {
                                 outer_compare: false,
                                 related_expected: false,
                                 deferred_element: false,
+                push_value_context: false,
                             };
                             visit = self.graph.child_fact(
                                 visit,
@@ -14614,6 +14645,7 @@ impl Checker<'_> {
                 // element shapes as deferred so the contextual whole-value
                 // check still diagnoses a logical Bool stored in an I64 slot.
                 deferred_element,
+                push_value_context: state.context.push_value_context,
             },
         )
     }
@@ -15992,6 +16024,7 @@ impl Checker<'_> {
                                         outer_compare: false,
                                         related_expected: progress.branch_context.related_expected,
                                         deferred_element: progress.branch_context.deferred_element,
+                                        push_value_context: false,
                                     },
                                     next: 0,
                                     result: None,
@@ -16273,6 +16306,7 @@ impl Checker<'_> {
             outer_compare: false,
             related_expected: progress.branch_context.related_expected,
             deferred_element: progress.branch_context.deferred_element,
+            push_value_context: false,
         }
     }
 
@@ -16363,6 +16397,7 @@ impl Checker<'_> {
                     outer_compare: false,
                     related_expected: progress.context.related_expected,
                     deferred_element: progress.context.deferred_element,
+                    push_value_context: false,
                 };
                 return BranchAction::Value {
                     expr,
@@ -16564,6 +16599,7 @@ impl Checker<'_> {
                         outer_compare: false,
                         related_expected: progress.context.expected.is_some(),
                         deferred_element: false,
+                        push_value_context: false,
                     },
                     next: 0,
                     result: None,
@@ -16864,6 +16900,7 @@ impl Checker<'_> {
         expected: Option<&Type>,
         payload_result: Result<Type, Box<Diagnostic>>,
         payload_tainted: bool,
+        push_value_context: bool,
     ) -> Result<Type, Box<Diagnostic>> {
         let kind = if name == "Some" {
             UnionKind::Option
@@ -16883,7 +16920,8 @@ impl Checker<'_> {
         if let Some(complete) = expected.filter(|_| expected_union.is_some()) {
             return Ok(complete.clone());
         }
-        if expected.is_some_and(|expected| internal_state(expected).is_none()) {
+        if push_value_context && expected.is_some_and(|expected| internal_state(expected).is_none())
+        {
             // A union constructor in a scalar consumer still has a complete
             // outer shape. Finish its payload from the written argument so
             // the consumer reports the shape mismatch before pending-variant
@@ -21705,6 +21743,7 @@ mod quota_tests {
             outer_compare: false,
             related_expected: false,
             deferred_element: false,
+            push_value_context: false,
         };
         let progress = checker.closure_begin(closure, context).unwrap();
         checker.closure_finish(progress, Ok(())).unwrap();
@@ -21734,6 +21773,7 @@ mod quota_tests {
             outer_compare: false,
             related_expected: false,
             deferred_element: false,
+            push_value_context: false,
         };
         let mut progress = checker.closure_begin(closure, context).unwrap();
         progress.next = closure.body.statements.len();

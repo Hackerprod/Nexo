@@ -138,3 +138,33 @@ del límite D31 un NX-E0103 falso para ese alias. El caso anidado
 `Push(edit c,b)` ocurre lo mismo. Para `var b=[[]];Push(edit b,[])`, D' observó subcausa
 `not_indexable` en vez de `type_mismatch`. No se ajustaron los drenajes de uniones ni
 `resolve_pending_projections`/`branch_accept`.
+
+## Hallazgos de D: D1, D2, D3, D4 y registros D5 (2026-12-03)
+
+### D1: mismatch de constructor bajo el tipo esperado de Push
+
+Derivación manual: F0-0005 §9.2, F5-A02 fija `NX-E0102/type_mismatch` en el valor de `Push`, con `expected_type` igual al elemento que fijó el Array, relación `expected_type` al primer elemento y relación `found_type` al valor incompatible. Para `fn Main(){var a=[1];Push(edit a,Some(1));}`, el tipo hallado es `Option<I64>` y los spans son `[17,18)` y `[32,39)`. Se corrige el origen pasando el tipo concreto del elemento como contexto al segundo argumento de `Push`; así `Some`/`Ok`/`Err` se completan antes de la unificación del intrinsic y el diagnóstico conserva la causa de mismatch en vez de propagar el E0103 del constructor. La regresión pasa en base y falla con el inverse de D1 (tipo fuente de HEAD `312d122`, SHA-256 `457D85181DC84539C19F94241E2D723AFBF422A92483FFE7790DA908AB0B60A7`: vuelve a E0103/types.infer en `[32,39)`). Restauración comprobada al SHA-256 `347A46DA0BC24FE32E607BEC7F81F6D655B442A506575E2D40DD6DD81FAE5750`.
+
+### D2: límite conservador para resultados deferred
+
+Se amplió la regresión L07 para cubrir `Pop` y `JoinArrays` en los seis roles citados por D: resultado ligado con `let`, con `var`, elemento de literal Array, dentro de closure, dentro de `gen fn` y dentro de `fn`. Cada caso lleva un `Push` posterior que resuelve T y fija NX-E0006/types/L07 sobre el nombre de `Pop` o `JoinArrays`. Se conserva el límite D31: retirar esta barrera requeriría resolver la obligación/proyección diferida en I07c; no se tocó esa maquinaria.
+
+### D3: reserva de pila
+
+El árbol D31 ya contiene la extracción validada aplicada desde `D:/nexo-work/val-f5/dp-l07b-out/frame-variant.patch`: helper `#[inline(never)]` con referencias mutables para la entrada del frame y `Box<ArrayIntrinsicProgress>` en la continuación. Medición lib-test canónica rustc 1.99.1, perfil test con debuginfo y `/MAP`: `drive=25.904 B`, `resume_non_match=33.368 B`, pareja `59.272 B`, margen `+7.288 B` sobre `66.560 B`; recupera `816 B` frente a los `60.088 B` previos. La puerta incluye las sondas option/result 5/5 a 65 KiB.
+
+### D4: búsqueda de contraejemplos para M05
+
+M05 retira únicamente el registro de `array_element_witnesses` al fijarse T por un `Push` sobre Array diferido. Búsqueda dirigida: 2.000 fuentes únicas, semilla determinista por índice, ocho familias (Push doble, agrupación, `fn`, `gen fn`, closure, alias local, rama `if`, expresión aritmética), check con `--profile f0-0005-b-v1`, base y mutante, 0 diferencias. Los dos binarios usaron el mismo archivo de fuente para excluir variación de ruta; JSONL en `D:/nexo-work/f5-l07b-out/m05-directed.jsonl`, SHA-256 `6548bffc38b2feb2b66fabbb5089c33fb4e01bc9e7b0e1ffd6cdce1c4dbaa764`. Archivo mutado `types.rs` SHA-256 `F99AE07A4762A6CE488BE6E166EC27497EE4948F1EF61308B5B0B86B514E3B56`; restauración comprobada a `347A46DA0BC24FE32E607BEC7F81F6D655B442A506575E2D40DD6DD81FAE5750`. No se halló contraejemplo: M05 queda nominal por falta de evidencia, no se afirma equivalencia.
+
+### D5: defectos reproducidos, sin cambios de comportamiento
+
+Se reprodujeron en check con `--profile f0-0005-b-v1` (los spans son de `case.n`):
+
+1. `fn Main(){var x=1;Push(edit x,1);}` produce `NX-E0102/not_indexable`, primario y `found_type` `[23,29)` (`edit x`), esperado `domain:array`, hallado `I64`. `Pop(edit x)` sobre el mismo `x` produce el mismo diagnóstico en `[22,28)`. `Len(x)` produce el mismo diagnóstico pero cubre solo `[22,23)`. Una llamada de usuario `fn F(x:view Array<I64>){}fn Main(){let x=1;F(x);}` produce `NX-E0102/type_mismatch`, primario `[45,46)` y esperado `Array<I64>` en `[12,22)`. Se registran las diferencias de ancla; no se corrigen aquí.
+2. `fn Main(){var a=[1];Push(edit a,None);}` produce `NX-E0103/types.infer` para `None`; el análogo A2 `fn Main(){let x:I64=None;}` produce `NX-E0113` con `unresolved_components:["$.some"]`. La precedencia/resultado del caso Array no se modifica en L07b.
+3. `fn Main(){var a=[];Push(edit a,1+true);}` produce dos diagnósticos: E0103 en `[]` `[16,18)` y E0102/type_mismatch en `true` `[33,37)`, expected I64/found Bool. La cascada en `[]` queda registrada, sin cambio.
+4. La fila `JoinArrays([I64],[Bool])` no establece una convención `expected_type`/`found_type` para ese mismatch; M04 permanece nominal mientras el ADR no fije esos campos. No se inventa una expectativa.
+5. `check_intrinsic_domain` tiene una implementación común y varias llamadas por dominio, no una segunda definición que pueda retirarse con seguridad. Se retiraron los argumentos `_expected` y `_expected_span` no usados de `check_f5_array_intrinsic` tras pasar a contexto explícito el segundo argumento de Push; cambio de firma local sin efecto de salida.
+
+La primera validación tras D1 detectó una regresión fuera de L07b en `i07c_s4_context_regressions::contextual_owner_and_adjacent_fact_boundaries_match_b1b_cli`: completar cualquier constructor de unión bajo expectativa escalar cambiaba diagnósticos preexistentes. Se restringió la finalización al contexto marcado por el segundo argumento de `Push`, propagando la marca a los elementos de literal Array anidados. Verificación dirigida posterior: los 10 tests `f0005_l07b` pasan y el caso S4 pasa (1/1). La puerta completa del árbol restringido queda pendiente.
