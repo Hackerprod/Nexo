@@ -10656,25 +10656,19 @@ impl Checker<'_> {
         #[inline(never)]
         fn enter_array_intrinsic<'a>(
             checker: &mut Checker<'_>,
-            expr: &'a Expr,
-            context: OwnedCheckContext,
-            visit: FactId,
-        ) -> Entry<'a> {
+            frames: &mut Vec<Frame<'a>>,
+            inner: &mut &'a Expr,
+            inner_context: &mut OwnedCheckContext,
+            visit: &mut FactId,
+        ) {
+            let expr = *inner;
             let Expr::Call { args, .. } = expr else {
                 unreachable!("array intrinsic entry owns a call")
             };
             let child = &args[0].value;
-            Entry {
-                frame: Frame::ArrayIntrinsic(Box::new(ArrayIntrinsicProgress {
-                    expr,
-                    context,
-                    next: 0,
-                    call_fact: visit,
-                    values: vec![None; args.len()],
-                    failed: false,
-                })),
-                child,
-                context: OwnedCheckContext::new(CheckContext {
+            let context = std::mem::replace(
+                inner_context,
+                OwnedCheckContext::new(CheckContext {
                     expected: None,
                     expected_span: None,
                     check_here: true,
@@ -10683,14 +10677,23 @@ impl Checker<'_> {
                     related_expected: false,
                     deferred_element: false,
                 }),
-                visit: checker.graph.child_fact(
-                    visit,
-                    span_key(child.span()),
-                    FactRole::Expression,
-                    FactInheritance::Empty,
-                    FactInheritance::Empty,
-                ),
-            }
+            );
+            frames.push(Frame::ArrayIntrinsic(Box::new(ArrayIntrinsicProgress {
+                expr,
+                context,
+                next: 0,
+                call_fact: *visit,
+                values: vec![None; args.len()],
+                failed: false,
+            })));
+            *visit = checker.graph.child_fact(
+                *visit,
+                span_key(child.span()),
+                FactRole::Expression,
+                FactInheritance::Empty,
+                FactInheritance::Empty,
+            );
+            *inner = child;
         }
         #[inline(never)]
         fn enter_neg_not<'a>(
@@ -11171,7 +11174,7 @@ impl Checker<'_> {
         #[allow(clippy::too_many_arguments)] // The API call owns its source-order continuation.
         fn resume_array_intrinsic<'a>(
             checker: &mut Checker<'_>,
-            mut state: ArrayIntrinsicProgress<'a>,
+            mut state: Box<ArrayIntrinsicProgress<'a>>,
             mut visit: FactId,
             mut result: Result<Type, Box<Diagnostic>>,
             frames: &mut Vec<Frame<'a>>,
@@ -11198,7 +11201,7 @@ impl Checker<'_> {
             state.next += 1;
             if state.next < args.len() {
                 let child = &args[state.next].value;
-                frames.push(Frame::ArrayIntrinsic(Box::new(state)));
+                frames.push(Frame::ArrayIntrinsic(state));
                 *inner = child;
                 *inner_context = OwnedCheckContext::new(CheckContext {
                     expected: None,
@@ -12341,7 +12344,7 @@ impl Checker<'_> {
                 Frame::ArrayIntrinsic(progress) => {
                     return resume_array_intrinsic(
                         checker,
-                        *progress,
+                        progress,
                         visit,
                         result,
                         frames,
@@ -13110,11 +13113,13 @@ impl Checker<'_> {
                                     ),
                                 ) =>
                         {
-                            let entry = enter_array_intrinsic(self, inner, inner_context, visit);
-                            frames.push(entry.frame);
-                            inner = entry.child;
-                            inner_context = entry.context;
-                            visit = entry.visit;
+                            enter_array_intrinsic(
+                                self,
+                                &mut frames,
+                                &mut inner,
+                                &mut inner_context,
+                                &mut visit,
+                            );
                             continue 'evaluate;
                         }
                         Expr::Call { args, span, .. }
@@ -17231,6 +17236,19 @@ impl Checker<'_> {
             return Ok(Type::Tainted);
         };
         let (first_element, first_origin) = self.array_intrinsic_element(first_expr, first_type)?;
+        if matches!(&first_element, Type::Deferred(_))
+            && matches!(entry.identity, "prelude:pop" | "prelude:join_arrays")
+        {
+            let spelling = entry.spelling;
+            return Err(super::pending_f5::diagnostic(
+                "L07",
+                Span {
+                    file: span.file.clone(),
+                    start: span.start,
+                    end: span.start + spelling.len() as u64,
+                },
+            ));
+        }
         match entry.identity {
             "prelude:push" => {
                 let Some((value_expr, value_type)) = ordered(1) else {
@@ -17268,6 +17286,17 @@ impl Checker<'_> {
                     return Ok(Type::Tainted);
                 };
                 let (second_element, _) = self.array_intrinsic_element(second_expr, second_type)?;
+                if matches!(&second_element, Type::Deferred(_)) {
+                    let spelling = entry.spelling;
+                    return Err(super::pending_f5::diagnostic(
+                        "L07",
+                        Span {
+                            file: span.file.clone(),
+                            start: span.start,
+                            end: span.start + spelling.len() as u64,
+                        },
+                    ));
+                }
                 let element = self.unify_with_expected_origin_independent(
                     first_element,
                     second_element,

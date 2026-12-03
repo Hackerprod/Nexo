@@ -40,6 +40,12 @@ fn l08(start: u64, end: u64) -> String {
     )
 }
 
+fn l07(start: u64, end: u64) -> String {
+    format!(
+        r#"{{"schema_version":1,"profile_id":"{F5}","outcome":{{"kind":"rejected"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"{F5}","code":"NX-E0006","subcause":null,"rule":"NX-E0006","explanation_id":"NX-E0006","severity":"error","stage":"types","message":"Capacidad pendiente de implementación en L07.","operation":"types.check","primary_span":{{"file":"case.n","start":{start},"end":{end}}},"related_spans":[],"cause_chain":[],"feature_id":"implementation_limit","unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{"pending_scope":"L07"}}}}]}}"#
+    )
+}
+
 fn type_mismatch(
     expected_type: &str,
     expected_start: u64,
@@ -50,6 +56,12 @@ fn type_mismatch(
 ) -> String {
     format!(
         r#"{{"schema_version":1,"profile_id":"{F5}","outcome":{{"kind":"rejected"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"{F5}","code":"NX-E0102","subcause":"type_mismatch","rule":"NX-E0102/type_mismatch","explanation_id":"NX-E0102/type_mismatch","severity":"error","stage":"types","message":"Invalid name, call or type in the proposed profile.","operation":"types.check","primary_span":{{"file":"case.n","start":{found_start},"end":{found_end}}},"related_spans":[{{"role":"expected_type","span":{{"file":"case.n","start":{expected_start},"end":{expected_end}}}}},{{"role":"found_type","span":{{"file":"case.n","start":{found_start},"end":{found_end}}}}}],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{"expected_type":"{expected_type}","found_type":"{found_type}"}}}}]}}"#
+    )
+}
+
+fn non_array_root() -> String {
+    format!(
+        r#"{{"schema_version":1,"profile_id":"{F5}","outcome":{{"kind":"rejected"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"{F5}","code":"NX-E0102","subcause":"not_indexable","rule":"NX-E0102/not_indexable","explanation_id":"NX-E0102/not_indexable","severity":"error","stage":"types","message":"Invalid name, call or type in the proposed profile.","operation":"types.check","primary_span":{{"file":"case.n","start":29,"end":35}},"related_spans":[{{"role":"found_type","span":{{"file":"case.n","start":29,"end":35}}}}],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{"expected_type":"domain:array","found_type":"Option<I64>"}}}}]}}"#
     )
 }
 
@@ -189,6 +201,54 @@ fn valid_array_intrinsics_reach_the_l08_barrier_and_l06_stays_pending() {
         assert_eq!(exit, 1, "{output}");
         assert!(output.contains("\"pending_scope\":\"L06\""), "{output}");
         assert!(output.contains("\"stage\":\"types\""), "{output}");
+    }
+}
+
+#[test]
+fn unresolved_pop_and_join_results_remain_at_l07_until_i07c_resolves_the_element() {
+    // F5-A03 establishes T by later use. L07b keeps the deferred-result cases
+    // at their pre-cut boundary because I07c projection restoration is pending.
+    for (source, start, end) in [
+        (
+            "fn Main(){var b=[];let pb=Pop(edit b);Push(edit b,1);}",
+            26,
+            29,
+        ),
+        (
+            "fn Main(){var a=[];let c=JoinArrays(a,a);Push(edit a,1);}",
+            25,
+            35,
+        ),
+        (
+            "fn Main(){var a=[];let q=[Pop(edit a)];Push(edit a,1);}",
+            26,
+            29,
+        ),
+    ] {
+        let expected = l07(start, end);
+        for (exit, output) in both(source) {
+            assert_eq!(exit, 1, "{source}: {output}");
+            let mismatch = output
+                .bytes()
+                .zip(expected.bytes())
+                .position(|(actual, expected)| actual != expected)
+                .unwrap_or_else(|| output.len().min(expected.len()));
+            assert_eq!(
+                output, expected,
+                "{source}; first difference at byte {mismatch}"
+            );
+        }
+    }
+}
+
+#[test]
+fn push_rejects_a_non_array_root_even_when_its_payload_is_numeric() {
+    // The inverse M9 mutation omitted the root array-domain check.
+    let source = "fn Main(){var x=Some(1);Push(edit x,1);}";
+    let expected = non_array_root();
+    for (exit, output) in both(source) {
+        assert_eq!(exit, 1, "{source}: {output}");
+        assert_eq!(output, expected, "{source}");
     }
 }
 

@@ -56,3 +56,85 @@ Se añadieron a `REVIEWED_R1_SITES` exactamente dos sitios, ambos dentro del par
 | `resume_array_intrinsic` (línea 11214) — `span_key(child.span())` | `ResultStatus`: lookup por span del resultado del siguiente argumento de la misma llamada. |
 
 La justificación común es la búsqueda por span del resultado de un elemento/argumento de `Push`, `Pop`, `Len` o `JoinArrays`, análoga a `resume_non_match` y `resume_range_for`; si se retoma la migración diferida, ambos sitios se migran con `OccurrenceId`. El test preexistente editado bajo D27 es `tests/f0005_b1b.rs:482`, `pending_f5_destinations_and_const_have_exact_public_diagnostics`: únicamente la expectativa L07/types cambia a L08/lower para `Push(edit a,2)`, conservando NX-E0006 y el span `[20,24)`. La alta del auditor es pura: comentario y dos entradas en `scripts/i07c_c0_span_audit.py`, resumen de `(+2 reviewed additional sites)` a `(+4 reviewed additional sites)`. No se cambió ningún test por D29 ni `docs/validation/i07c-rediseno/c0-span-key-usos.json`; su SHA-256 canónico LF sigue en `01929eeaec2d9d25278b6d408f52dda72dc4f51559ee5faa9186935e17f4c32d`. `python scripts/i07c_c0_span_audit.py` pasa: 240 sitios base (`+4 reviewed`).
+## D31 — límite temporal de resultados diferidos (2026-12-03)
+
+D' reprodujo F1 en los tres programas mínimos siguientes; `main` @ `312d122` entrega
+diagnósticos ordinarios (NX-E0103 y NX-E0006/L07) en `check` y `run`, debug y release,
+mientras que el candidato previo devolvía exit 2 y `{"kind":"driver_error","reason":"internal_error"}`
+en las 12 invocaciones:
+
+```nexo
+fn Main(){var b=[];let pb=Pop(edit b);Push(edit b,1);}
+fn Main(){var a=[];let c=JoinArrays(a,a);Push(edit a,1);}
+fn Main(){var a=[];let q=[Pop(edit a)];Push(edit a,1);}
+```
+
+La ruta observada termina en `src/check.rs:246,250`: el brazo `Err(_)` de la creación del
+worker produce `internal_error: Some("type checker worker unavailable")`. `src/ir/lower.rs:676`
+lo convierte en `CompileError::InvalidIr("internal_error")`, y
+`src/main.rs:452` lo normaliza a exit 2. Esa frontera descarta el error original de creación
+del hilo y no deja una traza interna más específica; por eso no atribuyo ese fallo de worker
+al solver como hecho medido. Separadamente, el tipo diferido que alcanza el uso posterior se
+origina en la ruta de L07b, en
+`src/check/types.rs::check_f5_array_intrinsic`: `Pop` forma `Option<Deferred(T)>` y
+`JoinArrays` forma `Array<Deferred(T)>`; el uso posterior de `Push` enlaza T después de que
+el resultado de la llamada ya haya sido incorporado. La reconciliación de esa proyección y
+sus uniones requiere las rutas pendientes de I07c (`resolve_pending_projections`,
+`branch_accept` y drenaje de uniones; `docs/I07c-PENDIENTE.md` §10/§10.1 y
+`Pending.md` F5-H1B-SELECTOR-ELEMENTO-DIFERIDO). No se modifican esas rutas.
+
+Se aplica la salida acotada D31: si `Pop` o `JoinArrays` produce un elemento todavía
+`Deferred`, se mantiene NX-E0006/types/L07 en el nombre del intrínseco. El límite afecta
+solo a resultados de esas API con T sin resolver; el resto del Array dinámico conserva el
+tipado L07b y `Push(edit a,1)` sin resultado diferido sigue habilitado. Las tres regresiones
+fijan JSON completo, exit y ambos verbos. Esta retirada parcial de L07 se vincula al cierre
+de I07c y se retira cuando la resolución diferida admita esos resultados sin internal_error.
+
+### Cierre de C tras D' (2026-12-03)
+
+Se aplicó `D:/nexo-work/val-f5/dp-l07b-out/frame-variant.patch` (SHA-256
+`1f5fdae00559ebefbd428059790d8a84d5e6d0015929ba1d6dae53c07fe2bfbb`): el helper
+`enter_array_intrinsic` mueve el frame y su contexto mediante referencias mutables, y la
+continuación conserva `Box<ArrayIntrinsicProgress>`. Medición reproducida con `rustc 1.99.1`,
+perfil `test` canónico con debuginfo, ejecutable `lib-test` y `/MAP`: `drive=25.904 B`,
+`resume_non_match=33.368 B`, pareja `59.272 B`, margen `+7.288 B` frente a 66.560 B. La
+pareja anterior medía 60.088 B; la extracción recupera 816 B. Sondas TYPES: 5/5 por fuente a
+65 KiB en la puerta final.
+
+La puerta completa final, sobre este árbol, terminó exit 0: fmt, clippy `-D warnings`,
+selección nextest (debug 2.268 completos; release 2.270 completos), debug 2.268/2.268 con 75
+omitidos configurados, release 2.270/2.270 con 76 omitidos, y `f5-stack65.py` 5/5 para
+`option_match126` y `result_match126`. RD final: 152/152 check/run en cada perfil, cero
+diferencias. Auditor C0: 240 sitios, `+4 reviewed`, autoprueba PASS e inventario sin cambios
+(SHA-256 `01929eeaec2d9d25278b6d408f52dda72dc4f51559ee5faa9186935e17f4c32d`).
+
+Barrido F1 final: 288 combinaciones de `Pop`, `JoinArrays`, `Push` y `Len` (elemento
+diferido/concreto/mixto, 8 roles de expresión, debug/release, check/run), cero transiciones
+de diagnóstico a `internal_error`. La regresión `unresolved_pop_and_join_results_remain_at_l07_until_i07c_resolves_the_element`
+fija JSON completo y exit 1 para los tres programas mínimos de F1, en check y run. Se añadió
+`push_rejects_a_non_array_root_even_when_its_payload_is_numeric` para M9:
+`fn Main(){var x=Some(1);Push(edit x,1);}` debe producir NX-E0102/not_indexable sobre
+`[29,35)`, con `domain:array` y `Option<I64>`; la puerta final pasó la regresión. La mutación
+inversa de M9 (retirar la validación del dominio array) cambió ese contraejemplo de NX-E0102
+a NX-E0103 en la comprobación independiente previa; los archivos mutados se restauraron por
+SHA-256. La nueva regresión de C fija el diagnóstico correcto en ambos verbos.
+
+### Defectos conocidos de diagnóstico F2–F4
+
+F2 queda pendiente de contexto de argumento en el checker: sin anotar el valor `Some` o
+`None` dentro de `Push`, su constructor ya llega tainted antes de que la comprobación de
+Array pueda relacionar el tipo esperado. Casos mínimos reproducidos:
+`fn Main(){var a=[1];Push(edit a,Some(1));}` y variante `Push(edit a,None)`; ambos dan
+NX-E0103/types.infer, donde A2 espera NX-E0102/type_mismatch para `Some(1)` (expected `I64`,
+relacionado `[17,18)`, found `Option<I64>`). Se retiró un intento local de re-clasificar el
+resultado: el tipo ya está tainted y el test no cambió. La propagación correcta debe entrar
+en la selección de contexto de argumentos para `Push`, también con parámetros nombrados;
+no se dejó un parche parcial.
+
+F3/F4 siguen ligados al solver diferido de I07c. Con `fn Main(){var a=[];let c=JoinArrays(a,a);let x:Array<I64>=c;}`
+el resultado se queda en L07 (y `[]` conserva su NX-E0103 independiente); D' observó antes
+del límite D31 un NX-E0103 falso para ese alias. El caso anidado
+`fn Main(){var c=[1];var b=[[]];JoinArrays(c,b);}` oculta el NX-E0102; con
+`Push(edit c,b)` ocurre lo mismo. Para `var b=[[]];Push(edit b,[])`, D' observó subcausa
+`not_indexable` en vez de `type_mismatch`. No se ajustaron los drenajes de uniones ni
+`resolve_pending_projections`/`branch_accept`.

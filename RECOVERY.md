@@ -390,3 +390,6 @@ Para reproducir: `scripts/gate.sh <commit>`; diferencial contra `be8c47c` y `310
 ## F5-L05b — recuperación del implementador (2026-12-01)
 
 Trabajo en `D:/nexo-work/f5-l05b`, rama `f5-b2b-l05b` desde `86be04e`. Si se interrumpe antes del commit, conservar `D:/nexo-work/f5-l05b-out/wip-20261201.patch` y `wip-20261201-evidence.md`; el árbol contiene la implementación reconstruida y la nota de evidencia. La puerta completa del árbol actual pasó; revisar su log y la medición `/MAP` solo como evidencia de C, no como PASS de D/D'. Registrar el SHA final y la fecha en `.scratch/luna-c0c1-estado.md`; nunca integrar en `main` desde el carril C.
+## F5-L07b — recuperación de C (2026-12-03)
+
+Clon de trabajo: `D:/nexo-work/f5-l07b`; rama `f5-b3b-l07b`, base remota/local verificada `c675425`. Evidencia externa reconstruible: `D:/nexo-work/f5-l07b-out/f1-sweep/`, `D:/nexo-work/f5-l07b-out/identity/`, y mapa `/MAP` `D:/nexo-work/f5-l07b-out/l07b-current.map`. La implementación está en validación; revisar diff y puerta completa antes de continuar. D31 y F2–F4 están documentados en Pending.md y en la nota L07b. No cherry-pick a main ni modificar el historial.

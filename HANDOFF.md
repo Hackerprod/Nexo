@@ -486,3 +486,8 @@ Evidencia de la mutación acotada a lo nuevo del corte (739 sustituciones respec
 ## F5-L05b — B2b en validación (2026-12-01)
 
 En la rama `f5-b2b-l05b` desde `86be04e`, L05b conecta el tipado de extremos I64 y el uso directo de rangos en `for` con la estrategia Range verificada en `InferredTypes`; `lower` conserva la barrera L08. Solo se retiró el pendiente L05. La puerta completa del implementador, RD 152/152, objetivo 15/29, sonda 65 KiB y diferencial L05→L08 están en `docs/validation/F0-0005-L05b-implementation-notes.md`. Implementación en validación; D y D' aún deben revisar. No ejecutar fuentes nuevas antes de L08 ni declarar cerrada la fase F0.
+## F5-L07b — estado de C (2026-12-03)
+
+Rama `f5-b3b-l07b`, base `c675425`. C aplicó D31 (límite L07 para Pop/JoinArrays con elemento diferido), la extracción de pila D' (−816 B respecto al candidato previo), tres regresiones F1, la regresión M9 y actualizó la nota de implementación. Puerta completa: debug 2.268/2.268, release 2.270/2.270, 65 KiB 5/5 por sonda; RD 152/152 en ambos perfiles; auditor C0 240 (+4 reviewed); barrido F1 288 casos, 0 internal_error. Objetivo de F0 sigue 15/29. D y D' deben reconfirmar el árbol final; no declarar PASS de corte ni F0.
+
+Pendientes F2–F4 y límite D31: ver `Pending.md` y `docs/validation/F0-0005-L07b-implementation-notes.md`.

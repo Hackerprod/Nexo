@@ -673,3 +673,13 @@ Entra en main F5-H1b (`src/check/types.rs` +28/−3): el resultado lógico `and/
 | F5-H1B-MUT-NOMINALES | Supervivientes SIN contraejemplo (ADR §10: registro nominal): p2, p7, p10, p12, o1 (D' ≈ 8.333 programas dirigidos), r2 (quitar `\|\| pending_shape.is_some()`; 3.288 sondas y 1.288 programas), q9 (brazo `Never`→Bool; 4.385 programas) y q4; o4 (añadir `Operator` al filtro de rol) vivo con los pares nuevos, equivalente en lo medido. D y D' recomiendan un test por cláusula (p2, p12, o4, r2, q9) SI aparece un programa que las distinga. | D y D' (fix3). | F5 (B6/L12) |
 | F5-H1B-NOTA-Q6 | La nota de H1b da q6 como superviviente nominal pero tras fix3 muere en los dirigidos (los tests nuevos cubren esa regresión). Corregir al tocar la nota. Margen de pila canónico tras H1b: +7.400 B (pareja 59.160 B; `resume_non_match` 33.320 B), documentado. | D (fix3). | F5 |
 | F5-F4-OMISION-IZQUIERDO (actualización) | Sigue SIN CORREGIR y sin causa diagnosticada. H1b no lo empeora; con selector lógico ahora informa ambos errores. q7: `fn Main(){let t=true;let x:Bool=(t and t) / ((true == 1) + ((t and t) >= true));}` da 2 NX-E0102 en el candidato y 3 en un mutante (el mutante se acerca MÁS al ADR): al corregir F4, fijar con test sin pinear la omisión. Fecha límite 2026-12-09. | D (fix3, q7); `dprima-informe-h1.md` §8. | Luna |
+
+## F5-L07b — deudas de C (2026-12-03)
+
+Estado: implementación en `f5-b3b-l07b`; D/D' deben reconfirmar tras las correcciones. La puerta completa de C pasó, pero no aprueba el corte.
+
+| ID | Pendiente | Evidencia | Dueño |
+|---|---|---|---|
+| F5-L07B-I07C-POP-JOIN-DIFERIDO | D31 retira parcialmente L07: `Pop`/`JoinArrays` con elemento aún diferido y resultado enlazado conserva NX-E0006/L07. Repros: `var b=[];let pb=Pop(edit b);Push(edit b,1);`, `var a=[];let c=JoinArrays(a,a);Push(edit a,1);`, `var a=[];let q=[Pop(edit a)];Push(edit a,1);`. Reabrir al resolver proyecciones/uniones de I07c §10/§10.1. | `docs/validation/F0-0005-L07b-implementation-notes.md`; pruebas exactas y barrido 288, 0 internal_error. | I07c |
+| F5-L07B-DIAG-F2 | `Push(edit a,Some(1))` sobre `a=[1]` y variante `None` aún dan NX-E0103/types.infer; para `Some(1)` ADR espera NX-E0102/type_mismatch, expected I64, found Option<I64>, relacionado `[17,18)`. El constructor llega tainted sin contexto. | Notas L07b §F2; ADR F0-0005 §4.1/§9.2. | F5/types |
+| F5-L07B-DIAG-F3-F4 | Aliases y desajustes con arrays anidados diferidos pierden/alteran diagnósticos; depende del solver diferido. Programas mínimos y salidas descritos en notas L07b §F3–F4. | D' y pruebas dirigidas de C; I07c-PENDIENTE §10/§10.1. | I07c |
