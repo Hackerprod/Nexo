@@ -33,10 +33,6 @@ pub(crate) fn range_outside_for(span: Span) -> Box<Diagnostic> {
     error
 }
 
-pub(crate) fn intrinsic_scope(identity: &str) -> Option<&'static str> {
-    crate::prelude::f5_array_intrinsic(identity).map(|_| "L07")
-}
-
 pub(crate) fn const_pending(declaration: &ConstDecl) -> Box<Diagnostic> {
     diagnostic("L09", declaration.const_span.clone())
 }

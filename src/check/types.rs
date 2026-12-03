@@ -1420,6 +1420,15 @@ struct CallProgress<'a> {
     parent_fact: FactId,
 }
 
+struct ArrayIntrinsicProgress<'a> {
+    expr: &'a Expr,
+    context: OwnedCheckContext,
+    next: usize,
+    call_fact: FactId,
+    values: Vec<Option<Type>>,
+    failed: bool,
+}
+
 struct ClosureCallFrameState<'a> {
     expr: &'a Expr,
     context: OwnedCheckContext,
@@ -3031,6 +3040,7 @@ struct InferenceGraph {
     array_unify_cache: HashMap<(usize, usize), (Type, Type, Type, u64)>,
     expr_vars: HashMap<(u64, u64), u64>,
     expression_types: HashMap<(u64, u64), Type>,
+    array_element_witnesses: HashMap<u64, Span>,
     nominal_depth_memo: std::cell::RefCell<HashMap<(u8, u64), (usize, usize)>>,
     next_variable: u64,
     // Root, scalar constraint, expected source, incompatible operand,
@@ -10270,6 +10280,14 @@ impl Checker<'_> {
             .get(&span_key(value.span()))
             .map(|state| state.nominal_sources.clone())
             .unwrap_or_default();
+        if let Some(witness) = self
+            .graph
+            .array_element_witnesses
+            .get(&value.span().start)
+            .cloned()
+        {
+            self.graph.array_element_witnesses.insert(ns.start, witness);
+        }
         self.graph.locals.insert(
             ns.start,
             Known {
@@ -10548,6 +10566,7 @@ impl Checker<'_> {
             ClosureCall(Box<ClosureCallFrameState<'a>>),
             UnionCall(Box<UnionCallProgress<'a>>),
             IntrinsicOne(Box<(&'a Expr, OwnedCheckContext, FactId)>),
+            ArrayIntrinsic(Box<ArrayIntrinsicProgress<'a>>),
             TryAdd(Box<TryAddFrameState<'a>>),
             AssertEq(Box<AssertEqFrameState<'a>>),
             MatchScrutinee(Box<(&'a Expr, OwnedCheckContext)>),
@@ -10632,6 +10651,45 @@ impl Checker<'_> {
                     deferred_element: false,
                 },
                 visit,
+            }
+        }
+        #[inline(never)]
+        fn enter_array_intrinsic<'a>(
+            checker: &mut Checker<'_>,
+            expr: &'a Expr,
+            context: OwnedCheckContext,
+            visit: FactId,
+        ) -> Entry<'a> {
+            let Expr::Call { args, .. } = expr else {
+                unreachable!("array intrinsic entry owns a call")
+            };
+            let child = &args[0].value;
+            Entry {
+                frame: Frame::ArrayIntrinsic(Box::new(ArrayIntrinsicProgress {
+                    expr,
+                    context,
+                    next: 0,
+                    call_fact: visit,
+                    values: vec![None; args.len()],
+                    failed: false,
+                })),
+                child,
+                context: OwnedCheckContext::new(CheckContext {
+                    expected: None,
+                    expected_span: None,
+                    check_here: true,
+                    anchor: None,
+                    outer_compare: false,
+                    related_expected: false,
+                    deferred_element: false,
+                }),
+                visit: checker.graph.child_fact(
+                    visit,
+                    span_key(child.span()),
+                    FactRole::Expression,
+                    FactInheritance::Empty,
+                    FactInheritance::Empty,
+                ),
             }
         }
         #[inline(never)]
@@ -11110,6 +11168,82 @@ impl Checker<'_> {
             (result, parent_fact)
         }
         #[inline(never)]
+        #[allow(clippy::too_many_arguments)] // The API call owns its source-order continuation.
+        fn resume_array_intrinsic<'a>(
+            checker: &mut Checker<'_>,
+            mut state: ArrayIntrinsicProgress<'a>,
+            mut visit: FactId,
+            mut result: Result<Type, Box<Diagnostic>>,
+            frames: &mut Vec<Frame<'a>>,
+            inner: &mut &'a Expr,
+            inner_context: &mut OwnedCheckContext,
+        ) -> Resume {
+            let Expr::Call { args, .. } = state.expr else {
+                unreachable!("array intrinsic frame owns a call")
+            };
+            checker.graph.merge_child(state.call_fact, visit, true);
+            visit = state.call_fact;
+            match result {
+                Ok(ty) => state.values[state.next] = Some(ty),
+                Err(error) if error.operation == Operation::AnalysisLimit => {
+                    result = Err(error);
+                    return Resume::Next(result, visit);
+                }
+                Err(error) => {
+                    checker.record_error(error);
+                    state.failed = true;
+                    checker.graph.fact_mut(visit).tainted = true;
+                }
+            }
+            state.next += 1;
+            if state.next < args.len() {
+                let child = &args[state.next].value;
+                frames.push(Frame::ArrayIntrinsic(Box::new(state)));
+                *inner = child;
+                *inner_context = OwnedCheckContext::new(CheckContext {
+                    expected: None,
+                    expected_span: None,
+                    check_here: true,
+                    anchor: None,
+                    outer_compare: false,
+                    related_expected: false,
+                    deferred_element: false,
+                });
+                visit = checker.graph.child_fact(
+                    visit,
+                    span_key(child.span()),
+                    FactRole::Expression,
+                    FactInheritance::Empty,
+                    FactInheritance::Empty,
+                );
+                return Resume::Evaluate(visit);
+            }
+            let values = std::mem::take(&mut state.values);
+            let outcome = if state.failed {
+                Ok(Type::Tainted)
+            } else {
+                values
+                    .into_iter()
+                    .collect::<Option<Vec<_>>>()
+                    .map_or(Ok(Type::Tainted), |values| {
+                        checker.check_f5_array_intrinsic(
+                            state.expr,
+                            &values,
+                            state.context.expected.as_ref(),
+                            state.context.expected_span.as_ref(),
+                        )
+                    })
+            };
+            result = checker.check_against_context_one(
+                visit,
+                state.expr,
+                state.context.borrowed(),
+                Some(PrecomputedType::CallComplete(outcome)),
+            );
+            Resume::Next(result, state.call_fact)
+        }
+
+        #[inline(never)]
         #[allow(clippy::too_many_arguments)] // Continuation carries one drive's cursor.
         fn resume_non_match<'a>(
             checker: &mut Checker<'_>,
@@ -11136,6 +11270,7 @@ impl Checker<'_> {
                 Frame::ClosureCall(_) => Some("ClosureCall"),
                 Frame::UnionCall(_) => Some("UnionCall"),
                 Frame::IntrinsicOne(_) => Some("IntrinsicOne"),
+                Frame::ArrayIntrinsic(_) => Some("ArrayIntrinsic"),
                 Frame::TryAdd(_) => Some("TryAdd"),
                 Frame::AssertEq(_) => Some("AssertEq"),
                 _ => None,
@@ -12203,6 +12338,17 @@ impl Checker<'_> {
                     checker.graph.merge_child(parent_fact, visit, true);
                     visit = parent_fact;
                 }
+                Frame::ArrayIntrinsic(progress) => {
+                    return resume_array_intrinsic(
+                        checker,
+                        *progress,
+                        visit,
+                        result,
+                        frames,
+                        inner,
+                        inner_context,
+                    );
+                }
                 Frame::TryAdd(progress) => {
                     let mut state = *progress;
                     let Expr::Call { args, .. } = state.expr else {
@@ -12952,6 +13098,24 @@ impl Checker<'_> {
                                 FactInheritance::Empty,
                                 FactInheritance::Empty,
                             );
+                        }
+                        Expr::Call { args, span, .. }
+                            if self.f5
+                                && !args.is_empty()
+                                && self.resolved.calls.get(&(span.start, span.end)).is_some_and(
+                                    |binding| matches!(
+                                        &binding.target,
+                                        ResolvedUse::Intrinsic(name)
+                                            if crate::prelude::f5_array_intrinsic(name).is_some()
+                                    ),
+                                ) =>
+                        {
+                            let entry = enter_array_intrinsic(self, inner, inner_context, visit);
+                            frames.push(entry.frame);
+                            inner = entry.child;
+                            inner_context = entry.context;
+                            visit = entry.visit;
+                            continue 'evaluate;
                         }
                         Expr::Call { args, span, .. }
                             if self.resolved.calls.get(&(span.start, span.end)).is_some_and(|binding| {
@@ -14696,6 +14860,7 @@ impl Checker<'_> {
             expr: e,
             span,
             item_type,
+            item_origin,
             pending,
             diverges,
             invalid,
@@ -14705,6 +14870,11 @@ impl Checker<'_> {
             return Ok(Type::Tainted);
         }
         if let Some(item) = item_type {
+            if let Some(origin) = item_origin {
+                self.graph
+                    .array_element_witnesses
+                    .insert(e.span().start, origin);
+            }
             if contains_resource(&item) {
                 return Err(resource_array(span.clone()));
             }
@@ -16960,6 +17130,164 @@ impl Checker<'_> {
         Ok(declared_result.clone())
     }
 
+    fn array_intrinsic_element(
+        &mut self,
+        expression: &Expr,
+        got: &Type,
+    ) -> Result<(Type, Span), Box<Diagnostic>> {
+        let origin = Self::primary_span(expression);
+        self.check_intrinsic_domain(expression, got, "domain:array")?;
+        let mut value = expression;
+        while let Expr::Group(inner, _) | Expr::Unary { value: inner, .. } = value {
+            value = inner;
+        }
+        let witness = match value {
+            Expr::Name(_, span) => match self.resolved.uses.get(&span.start) {
+                Some(ResolvedUse::Local(local)) => self
+                    .graph
+                    .array_element_witnesses
+                    .get(&local.name_span.start)
+                    .or_else(|| {
+                        self.graph
+                            .locals
+                            .get(&local.name_span.start)
+                            .map(|known| &known.origin)
+                    }),
+                _ => None,
+            },
+            _ => self.graph.array_element_witnesses.get(&value.span().start),
+        }
+        .cloned()
+        .unwrap_or_else(|| origin.clone());
+        let binding_variable = self
+            .place_root_binding_site(expression)
+            .and_then(|site| self.graph.locals.get(&site))
+            .and_then(|known| known.variable);
+        if let Some(id) = binding_variable
+            .or_else(|| self.binding_variable_at_source(value))
+            .or_else(|| self.expression_variable(value))
+        {
+            let child = self.require_array(id, &origin)?;
+            if let Some((ty, child_origin)) = self.concrete(child) {
+                return Ok((ty, child_origin));
+            }
+            return Ok((Type::Deferred(child), witness));
+        }
+        match got {
+            Type::Array(element) => Ok((element.as_ref().clone(), witness)),
+            Type::Deferred(id) => {
+                let child = self.require_array(*id, &origin)?;
+                if let Some((ty, child_origin)) = self.concrete(child) {
+                    Ok((ty, child_origin))
+                } else {
+                    Ok((Type::Deferred(child), witness))
+                }
+            }
+            _ => Err(self.domain_diagnostic(origin.clone(), got, "domain:array")),
+        }
+    }
+
+    fn array_intrinsic_witness_site(&self, expression: &Expr) -> u64 {
+        let mut value = expression;
+        while let Expr::Group(inner, _) | Expr::Unary { value: inner, .. } = value {
+            value = inner;
+        }
+        match value {
+            Expr::Name(_, span) => match self.resolved.uses.get(&span.start) {
+                Some(ResolvedUse::Local(local)) => local.name_span.start,
+                _ => expression.span().start,
+            },
+            _ => expression.span().start,
+        }
+    }
+
+    fn check_f5_array_intrinsic(
+        &mut self,
+        expr: &Expr,
+        values: &[Type],
+        _expected: Option<&Type>,
+        _expected_span: Option<&Span>,
+    ) -> Result<Type, Box<Diagnostic>> {
+        let Expr::Call { args, span, .. } = expr else {
+            return Ok(Type::Tainted);
+        };
+        let Some(binding) = self.resolved.calls.get(&(span.start, span.end)) else {
+            return Ok(Type::Tainted);
+        };
+        let ResolvedUse::Intrinsic(name) = &binding.target else {
+            return Ok(Type::Tainted);
+        };
+        let Some(entry) = crate::prelude::f5_array_intrinsic(name) else {
+            return Ok(Type::Tainted);
+        };
+        let ordered = |parameter: usize| -> Option<(&Expr, &Type)> {
+            let argument_index = binding.slots.iter().position(|slot| *slot == parameter)?;
+            Some((
+                &args.get(argument_index)?.value,
+                values.get(argument_index)?,
+            ))
+        };
+        let Some((first_expr, first_type)) = ordered(0) else {
+            return Ok(Type::Tainted);
+        };
+        let (first_element, first_origin) = self.array_intrinsic_element(first_expr, first_type)?;
+        match entry.identity {
+            "prelude:push" => {
+                let Some((value_expr, value_type)) = ordered(1) else {
+                    return Ok(Type::Tainted);
+                };
+                let deferred_element = matches!(&first_element, Type::Deferred(_));
+                let witness = Self::primary_span(value_expr);
+                let expected_origin = if deferred_element {
+                    witness.clone()
+                } else {
+                    first_origin
+                };
+                self.unify_with_expected_origin_independent(
+                    first_element,
+                    value_type.clone(),
+                    expected_origin.clone(),
+                    witness.clone(),
+                    witness.clone(),
+                    UnifyPolicy {
+                        branch: false,
+                        related_expected: true,
+                    },
+                )?;
+                if deferred_element {
+                    self.graph.array_element_witnesses.insert(
+                        self.array_intrinsic_witness_site(first_expr),
+                        expected_origin,
+                    );
+                }
+                Ok(Type::Unit)
+            }
+            "prelude:pop" => Ok(Type::option(Arc::new(first_element))),
+            "prelude:join_arrays" => {
+                let Some((second_expr, second_type)) = ordered(1) else {
+                    return Ok(Type::Tainted);
+                };
+                let (second_element, _) = self.array_intrinsic_element(second_expr, second_type)?;
+                let element = self.unify_with_expected_origin_independent(
+                    first_element,
+                    second_element,
+                    first_origin.clone(),
+                    Self::primary_span(second_expr),
+                    Self::primary_span(second_expr),
+                    UnifyPolicy {
+                        branch: false,
+                        related_expected: true,
+                    },
+                )?;
+                self.graph
+                    .array_element_witnesses
+                    .insert(span.start, first_origin);
+                Ok(Type::Array(Arc::new(element)))
+            }
+            _ => Ok(Type::Tainted),
+        }
+    }
+
     #[allow(clippy::too_many_arguments)] // The prepared argument retains the call's source context.
     fn check_intrinsic(
         &mut self,
@@ -16971,17 +17299,6 @@ impl Checker<'_> {
         expected_span: Option<&Span>,
         prepared: Option<Result<Type, Box<Diagnostic>>>,
     ) -> Result<Type, Box<Diagnostic>> {
-        if self.f5 && super::pending_f5::intrinsic_scope(name).is_some() {
-            let spelling = crate::prelude::f5_array_intrinsic(name)
-                .expect("sealed F5 intrinsic")
-                .spelling;
-            let span = Span {
-                file: call_span.file.clone(),
-                start: call_span.start,
-                end: call_span.start + spelling.len() as u64,
-            };
-            return Err(super::pending_f5::diagnostic("L07", span));
-        }
         let mut prepared = prepared;
         let declared = names::intrinsic(name).expect("intrinsic resolved from closed manifest");
         let declared_result = Type::from(&declared.result);
@@ -17356,6 +17673,7 @@ pub(crate) fn check_with_partial_limit(
             array_unify_cache: HashMap::new(),
             expr_vars: HashMap::new(),
             expression_types: HashMap::new(),
+            array_element_witnesses: HashMap::new(),
             nominal_depth_memo: std::cell::RefCell::new(HashMap::new()),
             next_variable: 0,
             obligations: Vec::new(),
@@ -18977,6 +19295,7 @@ mod quota_tests {
                 array_unify_cache: HashMap::new(),
                 expr_vars: HashMap::new(),
                 expression_types: HashMap::new(),
+                array_element_witnesses: HashMap::new(),
                 next_variable: 0,
                 obligations: Vec::new(),
                 occurrences: HashMap::new(),
