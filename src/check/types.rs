@@ -16892,6 +16892,7 @@ impl Checker<'_> {
         Ok(right_tainted || right_failed)
     }
 
+    #[allow(clippy::too_many_arguments)] // The context flag scopes Push's constructor completion.
     fn finish_union_call(
         &mut self,
         name: &str,
