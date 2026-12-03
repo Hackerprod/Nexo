@@ -393,3 +393,8 @@ Trabajo en `D:/nexo-work/f5-l05b`, rama `f5-b2b-l05b` desde `86be04e`. Si se int
 ## F5-L07b — recuperación de C (2026-12-03)
 
 Clon de trabajo: `D:/nexo-work/f5-l07b`; rama `f5-b3b-l07b`, base remota/local verificada `c675425`. Evidencia externa reconstruible: `D:/nexo-work/f5-l07b-out/f1-sweep/`, `D:/nexo-work/f5-l07b-out/identity/`, y mapa `/MAP` `D:/nexo-work/f5-l07b-out/l07b-current.map`. La implementación está en validación; revisar diff y puerta completa antes de continuar. D31 y F2–F4 están documentados en Pending.md y en la nota L07b. No cherry-pick a main ni modificar el historial.
+## F5-L07b - recuperacion de C (2026-12-03, continuacion)
+
+Clon `D:/nexo-work/f5-l07b`, rama `f5-b3b-l07b`. Commits de implementacion: `7090e3f`, correccion de alcance S4 `580470e`, y permiso Clippy `7fa3926`; el codigo del ultimo commit paso `scripts/validate.sh`. La validacion encontro una regresion S4 bajo el cambio global de Some/Ok/Err; se restringio con `push_value_context` que solo nace en el segundo argumento de Push, y la regresion S4 dirigida pasa. Pruebas L07b 10/10.
+
+Evidencia externa en `D:/nexo-work/f5-l07b-out/`: identidad default 20.000 (SHA del corpus `3b6dd05bb22fe4c590d686453a64432ba8c77accc85c27c57ca742cda6d79ac7`), busqueda M05 2.000, y medicion `/MAP` en `l07b-current.map`. RD se verifico en debug/release: 152/152 cada uno. El commit de evidencia/documentacion, si se crea, no cambia el codigo validado. Antes de publicar, hacer `git fetch`, confirmar avance FF, push solo a `origin/f5-b3b-l07b`, y verificar HEAD remoto. No cherry-pick a main; D/D' y aprobacion del corte siguen pendientes.

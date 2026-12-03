@@ -491,3 +491,8 @@ En la rama `f5-b2b-l05b` desde `86be04e`, L05b conecta el tipado de extremos I64
 Rama `f5-b3b-l07b`, base `c675425`. C aplicó D31 (límite L07 para Pop/JoinArrays con elemento diferido), la extracción de pila D' (−816 B respecto al candidato previo), tres regresiones F1, la regresión M9 y actualizó la nota de implementación. Puerta completa: debug 2.268/2.268, release 2.270/2.270, 65 KiB 5/5 por sonda; RD 152/152 en ambos perfiles; auditor C0 240 (+4 reviewed); barrido F1 288 casos, 0 internal_error. Objetivo de F0 sigue 15/29. D y D' deben reconfirmar el árbol final; no declarar PASS de corte ni F0.
 
 Pendientes F2–F4 y límite D31: ver `Pending.md` y `docs/validation/F0-0005-L07b-implementation-notes.md`.
+## F5-L07b - estado de C (2026-12-03, continuacion)
+
+Rama `f5-b3b-l07b` en `7fa39262c4d372458030809b993b41187c2c5659` (codigo validado; commits de implementacion desde `9623659`). D1 contextualiza solo el valor de Push; incluye Some/Ok/Err, Pop y anidamiento. D2 conserva L07 para Pop/JoinArrays diferidos en let, var, literal, closure, gen fn y fn. D3 conserva pareja TYPES 59.272 B, margen +7.288 B. M05 se busco en 2.000 fuentes dirigidas, cero diferencias; queda nominal sin contraejemplo. D5 esta registrado en la nota de implementacion, sin cambio de salida.
+
+Puerta completa sobre el codigo: Clippy sin warnings; debug 2.269/2.269 y release 2.271/2.271; sondas 65 KiB 5/5; RD 152/152 por perfil; C0 240 (+4 reviewed). Identidad frente a `312d122`: 20.000 fuentes con `--profile default`, cero diferencias no permitidas. D y D' deben revisar el arbol final; no declarar PASS ni integrar a main. F2-F4 y limite D31 siguen en `Pending.md`.
