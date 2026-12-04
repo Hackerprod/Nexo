@@ -43,5 +43,3 @@ El barrido estándar completo procesó 30.600 fuentes (seed 1; corpus SHA-256 `9
 - `f5-frame-sizes.py` con rustc 1.99.1, perfil test por defecto, `/MAP` y prólogo: `drive` 25.840 B, `resume_non_match` 33.160 B, pareja 59.000 B, margen **+7.560 B** sobre 66.560 B (mínimo +7.400 B). SHA del ejecutable lib-test `22abb93d60954728e4af770cce1eaeb01f53c093841be36535bc49d85a4bf6b3`.
 - RD normativo: debug y release 152/152 pares cada uno; diferencias de snapshots 0 (informativas). Objetivo 15/29. Auditor C0: 240 sitios, sin altas de `span_key` por este cambio. El barrido propio y el estándar no exhibieron cambios de programa no explicados; el único incidente operativo del barrido estándar fueron seis timeouts transitorios que no reaparecieron en las repeticiones aisladas.
 - Fuera de alcance: no se resuelven otros hallazgos o lagunas; no se amplía F4 a proyecciones, temporales u orden de cierre.
-
-
