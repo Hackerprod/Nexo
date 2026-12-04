@@ -1,34 +1,22 @@
-# I07c P0 — informe de reapertura (Tanda 2 en curso)
+# I07c P0 — informe de Tanda 2
 
-**Veredicto provisional B: PARCIAL; sin PASS.** Base `main` `978e138`; referencia `i07c-p0-ref`; árbitro D36: derivación manual, relación metamórfica sobre controles que modela `scripts/i07c_rd_oracle.py` (blob `d6fa0fa`) y `scripts/f5_oracle` donde aplique. El oráculo no se modifica. B revisa el diseño y este protocolo en una ronda separada. Tanda 1 ya cuenta para el máximo de tres.
+**Veredicto A: B PARCIAL, sin PASS.** Base `main` `978e138`; diseño D37 en `I07c-P0-diseno-addendum.md`; observaciones reproducibles en `I07c-P0-T2-observaciones.json`. Addendum de Tanda 1 entregado por A, pendiente de B; Tanda 2 (referencia mínima) se detuvo en el primer fallo de `validate.sh` debug. No se abre Tanda 4. B dio PASS **condicionado** al diseño anterior; todavía no consta su revisión del addendum. No se entrega código de referencia en la rama oficial ni se afirma que el diseño tenga PASS pleno.
 
-El protocolo tiene un límite comprobado: `fn Main(){let t=true;var a=[];let x=a[(not t)];}` devuelve `sintaxis fuera del subconjunto: esperaba ')' vi 't' @43`; `fn Main(){let t=true;var a=[];let x=a[t];}` sí devuelve NX-E0102/I64/Bool [38,39), además de E0103 [27,29). Por tanto `a[(not t)]` no puede citarse como salida del oráculo. El control `let x:I64=t` también devuelve E0102/I64/Bool. Los cinco canarios lógicos se derivan de F0-0005 §§2.1, 8.1, 9.2 y F0-0002 §4.1.2; la relación cambia el primario al operando lógico completo. Los cuatro flujos L07b no modelados se comparan literalmente con `main` y se prohíbe `internal_error`.
+La referencia recortada probó una sola modificación de `contextual_value` en `src/check/types.rs`: permitir la comparación I64 del resultado lógico con `FactRole::Selector` cuando `deferred_element=true`. El parche exacto quedó en `D:/nexo-work/p0-out/t2-first-debug-failure/reference.patch` (SHA-256 `77eb75258f2066f8d46a96a0b71f0d2dab69ec3f1e1078709ef3626677dc3193`). El binario debug de esa referencia tiene SHA-256 `9b51abc409620151a3255a3f5030c6bff0bc9f5d730c2859bbcad572d5bb02d6`. Tras el fallo, `src/check/types.rs` se restauró a HEAD: el árbol publicado no contiene el cambio que rompe la puerta.
 
-Diez muestras metamórficas independientes (fuentes y salida literal del oráculo en `D:/nexo-work/p0-out/d36-controls.json`). Cada candidato sustituye el primer `[t]` por `[t and t]`; la derivación manual conserva E0102/type_mismatch, `expected_type=I64`, `found_type=Bool` y relación found_type en el primario indicado. Los demás C de cada control siguen siendo independientes.
+| Conjunto | Resultado observado | Veredicto |
+|---|---|---|
+| C1–C5 | 5/5: E0103 sobre `[]` + E0102/I64/Bool sobre selector completo; código, subcausa, primario, `data` y relaciones conforme a derivación; `check`=`run` en debug | PASA en referencia local |
+| M1, M2, M5, M9, M11 | 5/5 conforme a derivación en debug, incluidos conflicto en operando, ausencia de E0103 en M5 y E0006 de L07 en M9; `check`=`run` | PASA en referencia local |
+| M6, selector `if` | solo E0103; faltan E0102 en las dos hojas `[48,55)` y `[61,68)` | FALLA, omisión previa que la referencia no resuelve |
+| `index_selector` completo | el test exige conservar el conflicto causal del selector; referencia añade E0102/I64/Bool `[171,178)` y desplaza el diagnóstico `[166,180)` a `[171,172)` | FALLA, regresión de núcleo |
+| `index_selector` simplificado | E0102/Bool/Array sobre `r`, sin cascada I64, en `check` y `run` | PASA solo este repro reducido |
+| L07b D4/D5/R1/Pop/Push | `main` aún produce E0006 en flujos no admitidos; comparación completa de estos canarios no ejecutada tras la parada | NO EVALUADO |
+| 852 fuentes con oráculo y 20 corpus (151.188 filas) | diferencial y `candidate_gate.py` no ejecutados tras la parada; el oráculo solo modela lecturas simples | NO EVALUADO |
+| Puerta debug | fmt y clippy pasaron; nextest `--profile default`: 1.781 pasan, 1 falla (`i07c_s4_context_regressions::contextual_owner_and_adjacent_fact_boundaries_match_b1b_cli`), 477 no ejecutados | FALLA |
+| 209 tests de `tests/` afectados y 144 unitarios de `types.rs` | la puerta se canceló tras el fallo; no se completó la comprobación separada de ambos conjuntos | NO EVALUADO |
+| Release, pila TYPES, D14 ≤1,10×, `planning_calls`/`passes`, cuota L±1, mutantes, `f5_sweep` | no medidos tras primer fallo; el test debug D14 pasó, sin comparación con `main` | NO EVALUADO |
 
-| Muestra | Contexto | E0102 control | E0102 candidato derivado |
-|---|---|---:|---:|
-| M1 | `var a=[];x=a[t]` | [38,39) | [38,45) |
-| M2 | `var a=[1];x=a[t]` | [39,40) | [39,46) |
-| M3 | `var a=[];x=a[t];a=[1]` | [38,39) | [38,45) |
-| M4 | `let a=[];x=a[t]` | [38,39) | [38,45) |
-| M5 | `let a=[1];x=a[t]+1` | [39,40) | [39,46) |
-| M6 | `var a=[[]];x=a[0][t]` | [43,44) | [43,50) |
-| M7 | `let a=[[1]];x=a[0][t]` | [44,45) | [44,51) |
-| M8 | `var a=[[]];x=a[0][t];a=[[1]]` | [43,44) | [43,50) |
-| M9 | `let a=[1];x=a[t];y:I64=t` | [39,40) | [39,46) |
-| M10 | `let a=[1];x=a[t];y=a[t]` | [39,40) | [39,46) |
+La reducción local muestra la causa: un `and` bien tipado debe enfrentar I64 incluso con elemento diferido; pero el mismo `and` puede tener un operando de tipo diferido que más tarde falla su dominio Bool. La condición local compara el resultado Bool con I64 antes de que se resuelva ese fracaso interno, de modo que fabrica una causa derivada. El repro simplificado no alcanza el mismo orden de restricciones que el test completo y no justifica aprobar la regla. Corregirlo exige conservar la validez interna del selector hasta la resolución de sus dependencias, exactamente el dato adicional previsto en E3; ya no es la modificación local única probada. M6 requiere además distribuir el contexto a las hojas `if`, también fuera de esta referencia mínima. Por la regla de parada D37 se conserva el parche y se informa B PARCIAL, sin iterar sobre el test para forzar verde.
 
-| Conjunto y criterio fijado | Medición | Estado |
-|---|---:|---|
-| 5 canarios de proyección → NX-E0102 | 5/5 derivados; ejecutable pendiente | NO EVALUADO |
-| L07b D4, D5, Pop/Push, R1 | esperado: ADR o identidad con main sin `internal_error`; ejecutable pendiente | NO EVALUADO |
-| 852 fuentes: pérdida / alta falsa / retirada indebida = 0 | 5 fuentes congeladas coinciden con el oráculo; gate pendiente | NO EVALUADO |
-| 20 corpus, 151.188 filas | gate pendiente | NO EVALUADO |
-| 209 pruebas de zona y `validate.sh` debug/release | puerta pendiente | NO EVALUADO |
-| TYPES 65 KiB 5/5 y margen ≥ +1.000 B | medición pendiente | NO EVALUADO |
-| D1–D3, 17 de B y 12 residuales de 852 | medición pendiente | NO EVALUADO |
-| D14 lecturas N=8.000 ≤ 1,10 × main | medición pendiente | NO EVALUADO |
-| `scripts/f5_sweep`, base main | clasificador pendiente | NO EVALUADO |
-
-S1–S5 coinciden 5/5 con el oráculo y las cinco fuentes congeladas de 852 coinciden 5/5. Esto solo valida los casos que modela. F4 permanece fuera de alcance: es un defecto de `Binary` sin proyección.
+El arbitraje aplicado fue D36b. El oráculo RD (`d6fa0fa`) no analiza `a[(not t)]`, añade indebidamente un E0102 al `3` de RD85(a) y omite E0103 en `a[a[true]]`, `a[true]+1` y `let x:I64=a[true]`; no se usó para E0103 de selector inválido. `f5_oracle` tampoco modela elemento diferido. Los controles S1–S5 y cinco fuentes congeladas de 852 habían coincidido con el oráculo en Tanda 1, pero no validan escritura ni `and/or` de esta referencia. Las diez muestras metamórficas de D36 quedan como registro histórico y no como árbitro; los JSON locales previos están respaldados en `D:/nexo-work/p0-out/pre-addendum-20261203-190006/`.
