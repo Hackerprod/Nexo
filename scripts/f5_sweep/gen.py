@@ -15,6 +15,10 @@ EXPRS = [
     ("bad_arith_l", "(t and t)/(1<t+1)", "I64"),     # F4: error izquierdo omitido
     ("bad_or_l", "(t or t)-(t<t+t)", "I64"),
     ("bad_add", "1+t", "I64"), ("bad_not", "not 1", "Bool"), ("bad_and", "1 and t", "Bool"),
+    ("bad_add_r", "(t and t)+(1<t)", "I64"), ("bad_mul_r", "(t and t)*(1<t+1)", "I64"),
+    ("bad_mod_or", "(t or t)%(1<t+1)", "I64"),
+    ("q7", "(t and t)/((true==1)+((t and t)>=true))", "I64"),
+    ("ctl_both", "(t<t)/(t<t+t)", "I64"),
     ("neg", "-3", "I64"), ("lit_bool", "true", "Bool"), ("lit_int", "7", "I64"),
 ]
 # Contenedores (prefijo; nombre de variable a; tipo de elemento concreto/diferido)
@@ -50,23 +54,51 @@ APIS = {
     "none": "", "len": "let n=Len(a);", "pop": "let p=Pop(edit a);",
     "push1": "Push(edit a,1);", "join": "let j=JoinArrays(a,a);",
 }
+# Roles de escritura/lectura indexada con selector (E) y valor (R): (plantilla, contenedores permitidos).
+# Cubren z[E]=r, z[E]+=r, z[a[E]]=r, q[0][SEL]=v, q[SEL][0]=v y las lecturas equivalentes.
+IDX1, IDX2 = ("def", "int", "bool"), ("def2", "int2")
+ROLES_RHS = {
+    "widx_assign": ("a[{E}]={R};", IDX1),
+    "widx_compound": ("a[{E}]+={R};", IDX1),
+    "widx_nested_sel": ("a[a[{E}]]={R};", IDX1),
+    "widx_2d_outer": ("a[0][{E}]={R};", IDX2),
+    "widx_2d_first": ("a[{E}][0]={R};", IDX2),
+    "ridx_2d_outer": ("let x=a[0][{E}];", IDX2),
+    "ridx_2d_first": ("let x=a[{E}][0];", IDX2),
+}
+RHS = {"i64": "1", "bool": "true"}
 NEST = {0: "{E}", 1: "({E})", 2: "(({E}))", 3: "((({E})))"}
 
 
-def programs(seed: int, limit: int | None = None):
+def programs(seed: int, limit: int | None = None, roles=None, exprs=None):
+    """roles/exprs: listas de nombres para restringir el espacio (el corpus es el del filtro)."""
     rnd = random.Random(seed)
-    combos = list(itertools.product(sorted(ROLES), EXPRS, CONTAINERS, sorted(APIS), sorted(NEST)))
-    combos.sort(key=lambda c: (c[0], c[1][0], c[2][0], c[3], c[4]))
+    ex = [e for e in EXPRS if exprs is None or e[0] in exprs]
+    combos = [(r, e, c, a, n, None) for r, e, c, a, n in
+              itertools.product(sorted(ROLES), ex, CONTAINERS, sorted(APIS), sorted(NEST))]
+    cmap = {c[0]: c for c in CONTAINERS}
+    for r, (tpl, allowed) in sorted(ROLES_RHS.items()):
+        rhs_axis = sorted(RHS) if "{R}" in tpl else [None]   # las lecturas no tienen valor
+        combos += [(r, e, cmap[cn], a, n, rh) for e, cn, a, n, rh in
+                   itertools.product(ex, allowed, sorted(APIS), sorted(NEST), rhs_axis)]
+    if roles is not None:
+        combos = [c for c in combos if c[0] in roles]
+    key = lambda c: (c[0], c[1][0], c[2][0], c[3], c[4], c[5] or "")
+    combos.sort(key=key)
     if limit is not None and limit < len(combos):
         combos = rnd.sample(combos, limit)
-        combos.sort(key=lambda c: (c[0], c[1][0], c[2][0], c[3], c[4]))
-    for role, (en, et, ty), (cn, cpre, cel), api, nest in combos:
+        combos.sort(key=key)
+    for role, (en, et, ty), (cn, cpre, cel), api, nest, rhs in combos:
         e = NEST[nest].replace("{E}", et)
-        body = ROLES[role].replace("{E}", e).replace("{{", "{").replace("}}", "}")
+        if role in ROLES:
+            tpl = ROLES[role]
+        else:
+            tpl = ROLES_RHS[role][0].replace("{R}", RHS.get(rhs, ""))
+        body = tpl.replace("{E}", e).replace("{{", "{").replace("}}", "}")
         pre = "let t=true;" + cpre
         src = "fn Main(){" + pre + APIS[api] + body + "}"
         axes = {"role": role, "expr": en, "expr_type": ty, "container": cn,
-                "elem": cel, "api": api, "nest": nest}
+                "elem": cel, "api": api, "nest": nest, "rhs": rhs}
         pid = hashlib.sha256(src.encode()).hexdigest()[:12]
         yield {"id": pid, "src": src, "axes": axes}
 
@@ -80,6 +112,7 @@ def corpus_sha(items) -> str:
 
 if __name__ == "__main__":
     import sys
-    seed = int(sys.argv[1]); limit = int(sys.argv[2]) if len(sys.argv) > 2 else None
-    items = list(programs(seed, limit))
+    seed = int(sys.argv[1]); limit = int(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2] != "-" else None
+    roles = sys.argv[3].split(",") if len(sys.argv) > 3 else None
+    items = list(programs(seed, limit, roles))
     print(json.dumps({"seed": seed, "count": len(items), "sha256": corpus_sha(items)}))

@@ -25,13 +25,27 @@ def main():
     cases = [
         (item(ok, ie), [], "internal_error nuevo"),
         (item(ie, ok), [], "mejora"),
-        (item(e1, e2, role="let_init"), [], "correcto->distinto no explicado"),
-        (item(e1, e2), rule, "transicion esperada"),
+        (item(ok, e1, role="let_init"), [], "correcto->distinto no explicado"),
+        (item(ok, e1), rule, "transicion esperada"),
         (item(e1, e1), [], "igual"),
     ]
     for it, rules, want in cases:
         got = {c for c, _ in classify.classify(it, rules)}
         assert want in got, (want, got)
+    # base ⊄ candidato: el candidato pierde un diagnostico -> clase propia, nunca esperada por una regla de adicion
+    two = R(diags=[("NX-E0102", "type_mismatch", "types", 5), ("NX-E0102", "type_mismatch", "types", 9)])
+    for rules in ([], rule, [{"id": "addition", "match": {"role": "index_read"}, "allow_loss": False}]):
+        got = {c for c, _ in classify.classify(item(two, e1), rules)}
+        assert "perdida de diagnostico de base" in got and "transicion esperada" not in got, got
+    # solo una regla con allow_loss=true lo permite
+    got = {c for c, _ in classify.classify(item(two, e1), [{"id": "w", "match": {"role": "index_read"}, "allow_loss": True}])}
+    assert got == {"transicion esperada"}, got
+    # adicion pura (base ⊆ candidato) sigue siendo esperada con regla de adicion
+    got = {c for c, _ in classify.classify(item(e1, two), rule)}
+    assert got == {"transicion esperada"}, got
+    # mismo codigo y subcausa pero otro span primario tambien es perdida
+    got = {c for c, _ in classify.classify(item(e1, e2), [])}
+    assert "perdida de diagnostico de base" in got, got
     it = item(e1, e1)
     it["results"]["cand-release:check"] = e2
     assert "divergencia debug/release" in {c for c, _ in classify.classify(it, [])}

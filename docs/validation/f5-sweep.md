@@ -16,7 +16,11 @@ Salida en `--out`: `meta.json` (semilla, SHA-256 del corpus y de los 4 ejecutabl
 invocaciones: base/cand × debug/release × check/run), `report.json` y `report.md`. Perfil por defecto `f0-0005-b-v1` (`--profile`).
 Los ejecutables deben ser copias privadas (otra sesión puede borrar o recompilar los de `target-*`).
 
-## Ejes del generador (`gen.py`; 30.600 programas con la malla actual)
+## Ejes del generador (`gen.py`; 52.800 programas con la malla actual, semilla 1)
+- **Roles de escritura/lectura indexada con valor** (`ROLES_RHS`, eje `rhs` ∈ {`1`,`true`}, compatible o no con el elemento): `widx_assign` `a[E]=R`,
+  `widx_compound` `a[E]+=R`, `widx_nested_sel` `a[a[E]]=R`, `widx_2d_outer` `a[0][E]=R`, `widx_2d_first` `a[E][0]=R`, y las lecturas `ridx_2d_outer`/`ridx_2d_first`.
+  Con elemento concreto y diferido. Expresiones F4 añadidas: `bad_add_r`, `bad_mul_r`, `bad_mod_or`, `q7`, `ctl_both` (control).
+  `--roles` y `--exprs` restringen el corpus (el SHA-256 es el del corpus filtrado).
 - **Rol** (18): `let` (sin tipo/I64/Bool), selector de lectura, de asignación y anidado `a[a[E]]`, condición de `if`/`while`, argumento de
   `Push`/`Print`, elemento de array, `Some`/`Ok`/`Err`, retorno de closure (I64/Bool), asignación y compuesta.
 - **Expresión** (17): `and`/`or`/`not`/`and3`/mixta, comparaciones, aritmética, mal tipadas (`1+t`, `not 1`, `1 and t`) y los casos F4
@@ -30,6 +34,7 @@ Por programa y por invocación (debug/release × check/run), si la firma (tipo d
 | Categoría | Criterio |
 |---|---|
 | `internal_error nuevo` | el candidato da `internal_error`/timeout/salida no JSON y la base no |
+| `perdida de diagnostico de base` | ninguno de los dos da `internal_error` y el conjunto de diagnósticos de la base (código, subcausa, inicio y fin del span primario; sin la barrera L08 `NX-E0006`) **no** está contenido en el del candidato. Es una regresión: **solo** la whitelistea una regla con `"allow_loss": true` explícito (por defecto NO); una regla de «adición» nunca la cubre |
 | `mejora` | la base daba eso y el candidato no |
 | `transicion esperada` | coincide con una regla de `transitions.json` (ejes + tipos de resultado), con su motivo |
 | `correcto->distinto no explicado` | cualquier otra diferencia: **hay que clasificarla a mano contra el ADR** (mejora derivada o defecto) |
@@ -47,3 +52,11 @@ solo «sin `internal_error`»; el veredicto de cada diferencia sale del ADR. Las
 - Piloto de humo (no es validación): semilla 1, 150 programas, SHA-256 del corpus `c1bd04bd95b91b0a7f5168a544f5bf831fd257f7d26a85a8ee84c1ad3d8c32bc`,
   base `target-f5-base` (commit no identificado, muy anterior) frente a `target-f5-h1b`: 568 diferencias sin explicar, 28 transiciones
   esperadas, 4 `internal_error` nuevos (`a[(t and t and t)]=1` con elemento diferido: canario conocido F5-H1B-SELECTOR-ELEMENTO-DIFERIDO).
+
+## Caso de regresión F4 (2026-12-04)
+D y D' hallaron que F5-F4 pierde un diagnóstico de la base: `fn Main(){let t=true;var a=[true];a[(t and t)/(1<t+1)]=1;}` da base `[49,55]` y candidato
+`[37,49]` (se pierde el del valor `1`). La primera versión del clasificador lo etiquetó «transición esperada» porque la regla comparaba solo si el candidato
+*añadía* diagnósticos. Corregido: la pérdida es clase propia. Verificado con base=`main` (`bd/br.exe`) y candidato F5-F4 (`cd/cr.exe`, `D:/nexo-work/val-f5/d-f4-bin/`),
+semilla 1, `--roles widx_*,ridx_2d_*,index_read,index_assign,index_nested --exprs bad_arith_l,bad_or_l,bad_add_r,bad_mul_r,bad_mod_or,q7,ctl_both,and,or,not,cmp,arith --limit 2500`:
+260 programas (1.040 invocaciones, las 4 por programa) con `perdida de diagnostico de base`, todos con `index_assign`/`widx_*` (escritura indexada) y expresión
+`bad_arith_l`/`bad_or_l`/`bad_mul_r`/`bad_mod_or`/`q7`; 0 en los controles (`ctl_both`, `and`, `or`, `not`, `cmp`, `arith`, `bad_add_r`) y 0 en lecturas; 1.452 `igual`; 0 `internal_error nuevo`.
