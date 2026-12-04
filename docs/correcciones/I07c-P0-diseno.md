@@ -1,6 +1,6 @@
 # I07c P0 — obligación única de proyección (propuesta A)
 
-Estado: **diseño para B, sin PASS**. Base prevista: `origin/main` `978e138`. Autoridad: F0-0002 §4.1.2.1–7, §13.9; F0-0005 §§2.1, 2.2, 8.1, 9.2; F0-D15; `I07c-PENDIENTE` §10–10.1. La regla conserva los C independientes y rechaza toda igualdad incompatible de manera atómica. P0 no cambia F4 (operando izquierdo de `Binary`). D36 autoriza la referencia de Tanda 2 mientras B revisa este diseño.
+Estado: **diseño para B, sin PASS**. Base prevista: `origin/main` `978e138`. Autoridad: F0-0002 §4.1.2.1–7, §13.9; F0-0005 §§2.1, 2.2, 8.1, 9.2; F0-D15; `I07c-PENDIENTE` §10–10.1. La regla conserva los C independientes y rechaza toda igualdad incompatible de manera atómica. P0 no cambia F4 (operando izquierdo de `Binary`). El addendum `I07c-P0-diseno-addendum.md` sustituye la tabla C1–C5, el protocolo D36 y el alcance de referencia de este texto según D37; las demás propuestas de unificación quedan como diseño futuro, fuera de la referencia.
 
 ## Modelo y única pasada de resolución
 
@@ -16,15 +16,15 @@ Las escrituras del deber, índice de raíces, unificaciones y candidatos partici
 
 ## Derivación previa y protocolo D36
 
-En C1–C5 se entiende `let t=true` donde figura `t`. Por §4.1.2.3, Array ya da cabeza indexable aunque su elemento esté pendiente; `and` da Bool, incompatible con I64, por lo que el **C requerido** es NX-E0102/type_mismatch sobre la expresión lógica. El constructor `[]` mantiene E0103 solo si ningún contexto compatible determina su elemento al cierre. Son predicciones de diseño, **no** coincidencias verificadas: el oráculo vigente no analiza `and` (véase informe).
+En C1–C5 se entiende `let t=true` donde figura `t`. La cabeza Array es indexable con elemento pendiente. El selector inválido no permite a la escritura ni a los consumidores fijar ese elemento (F0-0002 §4.1.2, cláusula de selector válido). Por ello cada caso exige E0103 sobre `[]` y E0102/type_mismatch sobre la expresión lógica. Los esperados son derivaciones del ADR, no del oráculo, que no analiza `and`.
 
 | Caso | Fuente distintiva | C exigido o resultado derivado | Razón |
 |---|---|---|---|
-| C1 | `var a=[];a[true and true]=1` | E0102 `[21,34)` | selector Bool; escritura puede fijar elemento I64 |
-| C2 | `var a=[];let x=a[a[t and t]]` | E0102 `[40,47)` | índice interior falla; resultado exterior queda dependiente |
-| C3 | `let a=[];let x=a[t and t]+1` | E0102 `[38,45)` | contexto numérico no valida selector Bool |
-| C4 | `var a=[[]];a[0][t and t]=1` | E0102 `[37,44)` | segunda base tiene cabeza Array aunque elemento difiera |
-| C5 | `var a=[];let x=a[t and t]` | E0102 `[38,45)`; E0103 si elemento final sigue pendiente | selector independiente del elemento |
+| C1 | `var a=[];a[true and true]=1` | E0103 `[16,18)` + E0102 `[21,34)` | selector inválido impide que la escritura fije el elemento |
+| C2 | `var a=[];let x=a[a[t and t]]` | E0103 `[27,29)` + E0102 `[40,47)` | índice interior inválido; el exterior no fija el elemento |
+| C3 | `let a=[];let x=a[t and t]+1` | E0103 `[27,29)` + E0102 `[38,45)` | consumidor numérico no fija el elemento |
+| C4 | `var a=[[]];a[0][t and t]=1` | E0103 `[28,30)` + E0102 `[37,44)` | índice interior válido; selector exterior inválido |
+| C5 | `var a=[];let x=a[t and t]` | E0103 `[27,29)` + E0102 `[38,45)` | ningún fijador compatible del elemento |
 | S1 | `var a=[];let x=a[true]` | E0103 `[16,18)`, E0102 `[27,31)` | cabeza Array; elemento sin fijador |
 | S2 | `var a=[1];let x=a[true]` | E0102 `[28,32)` | selector Bool, elemento I64 |
 | S3 | `var a=[];let x=a[true];a=[1]` | E0102 `[27,31)` | asignación posterior completa elemento, no borra conflicto |
@@ -36,6 +36,6 @@ En C1–C5 se entiende `let t=true` donde figura `t`. Por §4.1.2.3, Array ya da
 | 852-4 | `b-projections-2026112403:2525` | E0103 `[52,54)`, `[61,63)`, `[70,72)` | tres constructores pendientes, `q[0]` no fija elemento |
 | 852-5 | `b-projections-2026112401:1231` | E0103 `[61,63)` | `q` se completa por `ar`, `r=[]` queda pendiente |
 
-Los S1–S5 y las cinco fuentes completas identificadas por ID en `ifjoinrecord-r2-v2-adjudication.json` coinciden 10/10 en código y primario con `scripts/i07c_rd_oracle.py` (blob `d6fa0fa`). D36 conserva ese blob intacto y sustituye el arbitraje de los casos fuera de su subconjunto por tres fuentes revisables por B: (1) esta derivación manual del ADR, (2) relación metamórfica con controles que sí entiende el oráculo, donde sustituir un selector Bool por otro selector Bool conserva `NX-E0102/type_mismatch`, `I64/Bool` y mueve el primario al operando completo, y (3) `scripts/f5_oracle` para las reglas F5 que modela. `a[(not t)]` resulta también fuera del parser del oráculo (`esperaba ')' vi 't'`); se usa `a[t]` y `let x:I64=t` como controles modelados y se registra ese límite, sin adjudicarle una salida ficticia. El informe guarda al menos diez muestras de la relación.
+Los S1–S5 y las cinco fuentes completas identificadas por ID en `ifjoinrecord-r2-v2-adjudication.json` coinciden 10/10 en código y primario con `scripts/i07c_rd_oracle.py` (blob `d6fa0fa`). El protocolo D36 de sustitución indiscriminada de selectores Bool queda retirado; rige D36b en el addendum. El oráculo vigente no analiza `a[(not t)]`, `and`, escritura indexada ni los intrínsecos L07b.
 
 L07b añade estos casos a la derivación: `Push(edit a[0],1)` sobre `var a=[[]]` exige receptor Array interior y elemento I64 por el valor; `JoinArrays(a[0],a[0])` exige dos Array del mismo elemento, sin `internal_error`; `JoinArrays(v,[])` con `v=[1]` determina el elemento del literal derecho como I64, sin `NX-E0103` espurio; `Pop(edit a);Push(edit a,1)` deja el elemento inicialmente diferido y luego lo fija como I64. Cuando el ADR no admite todavía una secuencia L07b, D36 fija solo identidad con `main` `978e138` y ausencia de `internal_error`, sin inventar diagnóstico. Estas cuatro filas, C1–C5, S1–S5 y las cinco de 852 superan quince derivaciones independientes. B revisa tanto el mecanismo como el protocolo antes de implementar en la rama oficial.
