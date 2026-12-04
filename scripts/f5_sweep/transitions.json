@@ -1,5 +1,64 @@
 [
-  {"id": "H1B-selector-logico", "why": "F5-H1b: el selector logico bajo contexto I64 ahora se tipa (antes internal_error o error omitido)",
-   "allow_loss": false,
-   "match": {"role": ["index_read", "index_assign", "index_nested"], "expr": ["and", "or", "not", "and3", "mix"]}}
+ {
+  "id": "H1B-selector-logico",
+  "why": "F5-H1b: el selector logico bajo contexto I64 ahora se tipa (antes internal_error o error omitido)",
+  "allow_loss": false,
+  "match": {
+   "role": [
+    "index_read",
+    "index_assign",
+    "index_nested"
+   ],
+   "expr": [
+    "and",
+    "or",
+    "not",
+    "and3",
+    "mix"
+   ]
+  }
+ },
+ {
+  "id": "L07b-barrera",
+  "allow_loss": false,
+  "why": "L07b implementa Push/Pop/JoinArrays: solo cambia/desaparece la barrera de capacidad pendiente NX-E0006 (L07); ningun diagnostico del lenguaje cambia",
+  "adr": "F0-0005 §8.2 fila «Push/Pop/JoinArrays pendiente» (implementation_limit/L07 mientras no existan)",
+  "match": {
+   "api": [
+    "push1",
+    "pop",
+    "join",
+    "push_after",
+    "pop_push",
+    "join_lit",
+    "join_lit2",
+    "push_inner",
+    "join_inner",
+    "join_inner_lit"
+   ]
+  },
+  "lost_codes": [],
+  "added_codes": []
+ },
+ {
+  "id": "L07b-push-fija-elemento",
+  "allow_loss": true,
+  "why": "el primer Push fija T de `var a=[]`: desaparece el NX-E0103 del literal vacio (solo se pierde E0103/E0006; no se anade nada)",
+  "adr": "F0-0005 §4.1 («I07c reúne restricciones … usos posteriores antes de resolver T») y F5-A03 de §9.2.2 («El primer Push fija T=I64 … no se emite NX-E0103»)",
+  "match": {
+   "api": [
+    "push1",
+    "pop",
+    "push_after",
+    "pop_push",
+    "push_inner",
+    "join_inner",
+    "join_inner_lit"
+   ]
+  },
+  "lost_codes": [
+   "NX-E0103"
+  ],
+  "added_codes": []
+ }
 ]

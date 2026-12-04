@@ -40,7 +40,26 @@ def diag_set(r: dict) -> set:
             if d["code"] != "NX-E0006"}
 
 
+def _full(r: dict) -> set:
+    """Como diag_set pero la barrera NX-E0006 (andamiaje) no cuenta: que se mueva o desaparezca no es un cambio del lenguaje."""
+    return {(d["code"], d["sub"], d["span"], d.get("end")) for d in r.get("diags", []) if d["code"] != "NX-E0006"}
+
+
+def _lost_added(b: dict, c: dict):
+    """Codigos de los diagnosticos (con span) que la base tiene y el candidato no, y al reves."""
+    fb, fc = _full(b), _full(c)
+    return {x[0] for x in fb - fc}, {x[0] for x in fc - fb}
+
+
 def _match(rule: dict, item: dict, b: dict, c: dict) -> bool:
+    # lost_codes / added_codes (opcionales): codigos que la base tiene y el candidato no / al reves.
+    # Si la regla los declara, la diferencia debe quedar contenida en ellos (una regla que permite perder E0103
+    # no cubre que el candidato AÑADA E0103, y viceversa).
+    lost, added = _lost_added(b, c)
+    if "lost_codes" in rule and not lost <= set(rule["lost_codes"]):
+        return False
+    if "added_codes" in rule and not added <= set(rule["added_codes"]):
+        return False
     for k, v in rule.get("match", {}).items():
         have = item["axes"].get(k)
         if have not in (v if isinstance(v, list) else [v]):
