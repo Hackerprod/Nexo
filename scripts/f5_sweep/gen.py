@@ -67,6 +67,18 @@ ROLES_RHS = {
     "ridx_2d_first": ("let x=a[{E}][0];", IDX2),
 }
 RHS = {"i64": "1", "bool": "true"}
+# APIS con orden: (antes, despues, contenedores permitidos o None). Cubren las formas que los validadores
+# usan para cazar regresiones de L07b: Push DESPUES del uso (R1), Pop y luego Push (D2), JoinArrays con
+# literal `[]` (D5) y con elementos internos `a[0]` (D4).
+APIS_EXTRA = {
+    "push_after": ("", "Push(edit a,1);", ("def", "int", "bool")),
+    "pop_push": ("let p=Pop(edit a);", "Push(edit a,1);", ("def", "int", "bool")),
+    "join_lit": ("let c=JoinArrays(a,[]);", "", ("def", "int", "bool")),
+    "join_lit2": ("let c=JoinArrays([],a);", "", ("def", "int", "bool")),
+    "push_inner": ("Push(edit a[0],1);", "", ("def2", "int2")),
+    "join_inner": ("Push(edit a[0],1);let c=JoinArrays(a[0],a[0]);", "", ("def2", "int2")),
+    "join_inner_lit": ("Push(edit a[0],1);let c=JoinArrays(a[0],[2]);", "", ("def2", "int2")),
+}
 NEST = {0: "{E}", 1: "({E})", 2: "(({E}))", 3: "((({E})))"}
 
 
@@ -81,6 +93,17 @@ def programs(seed: int, limit: int | None = None, roles=None, exprs=None):
         rhs_axis = sorted(RHS) if "{R}" in tpl else [None]   # las lecturas no tienen valor
         combos += [(r, e, cmap[cn], a, n, rh) for e, cn, a, n, rh in
                    itertools.product(ex, allowed, sorted(APIS), sorted(NEST), rhs_axis)]
+    # APIS extra: solo con los contenedores para los que tienen sentido (sin ruido de tipos)
+    base_roles = [r for r in sorted(ROLES)] + [r for r in sorted(ROLES_RHS) if "{R}" in ROLES_RHS[r][0]]
+    for r in base_roles:
+        for en_, ex_ in [(e[0], e) for e in ex]:
+            for an, (pre_, post_, allowed) in sorted(APIS_EXTRA.items()):
+                for cn in allowed:
+                    if r in ROLES_RHS and cn not in ROLES_RHS[r][1]:
+                        continue
+                    for n in sorted(NEST):
+                        for rh in (sorted(RHS) if r in ROLES_RHS else [None]):
+                            combos.append((r, ex_, cmap[cn], an, n, rh))
     if roles is not None:
         combos = [c for c in combos if c[0] in roles]
     key = lambda c: (c[0], c[1][0], c[2][0], c[3], c[4], c[5] or "")
@@ -96,7 +119,11 @@ def programs(seed: int, limit: int | None = None, roles=None, exprs=None):
             tpl = ROLES_RHS[role][0].replace("{R}", RHS.get(rhs, ""))
         body = tpl.replace("{E}", e).replace("{{", "{").replace("}}", "}")
         pre = "let t=true;" + cpre
-        src = "fn Main(){" + pre + APIS[api] + body + "}"
+        if api in APIS:
+            src = "fn Main(){" + pre + APIS[api] + body + "}"
+        else:
+            a_pre, a_post, _ = APIS_EXTRA[api]
+            src = "fn Main(){" + pre + a_pre + body + a_post + "}"
         axes = {"role": role, "expr": en, "expr_type": ty, "container": cn,
                 "elem": cel, "api": api, "nest": nest, "rhs": rhs}
         pid = hashlib.sha256(src.encode()).hexdigest()[:12]
