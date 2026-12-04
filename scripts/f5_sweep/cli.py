@@ -44,6 +44,7 @@ def main(argv=None):
         for r in runner.run_all(todo, bins, a.profile, out / "src", a.jobs):
             f.write(json.dumps(r, sort_keys=True) + "\n"); f.flush(); done[r["id"]] = r
     rules = json.loads(Path(a.transitions).read_text()) if a.transitions else []
+    classify.validate_rules(rules)
     rep = classify.report([done[i["id"]] for i in items], rules)
     (out / "report.json").write_text(json.dumps(rep, indent=1, sort_keys=True))
     (out / "report.md").write_text(classify.to_md(rep, meta), encoding="utf-8")
