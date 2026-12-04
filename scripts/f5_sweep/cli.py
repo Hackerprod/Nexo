@@ -1,0 +1,50 @@
+"""Uso: python -B -m scripts.f5_sweep.cli --base-debug B.exe --base-release B.exe
+   --cand-debug C.exe --cand-release C.exe --seed 1 --limit 2000 --out DIR
+   [--transitions transitions.json] [--profile f0-0005-b-v1] [--jobs 2]
+Reanudable: si OUT/results.jsonl existe, omite los ids ya ejecutados."""
+from __future__ import annotations
+import argparse, hashlib, json, sys
+from pathlib import Path
+from . import gen, runner, classify
+
+
+def sha(p):
+    return hashlib.sha256(Path(p).read_bytes()).hexdigest()
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser()
+    for k in ("base-debug", "base-release", "cand-debug", "cand-release"):
+        ap.add_argument("--" + k, required=True)
+    ap.add_argument("--seed", type=int, required=True)
+    ap.add_argument("--limit", type=int)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--transitions")
+    ap.add_argument("--profile", default="f0-0005-b-v1")
+    ap.add_argument("--jobs", type=int, default=2)
+    a = ap.parse_args(argv)
+    out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
+    bins = {"base-debug": a.base_debug, "base-release": a.base_release,
+            "cand-debug": a.cand_debug, "cand-release": a.cand_release}
+    items = list(gen.programs(a.seed, a.limit))
+    meta = {"seed": a.seed, "limit": a.limit, "count": len(items), "corpus_sha256": gen.corpus_sha(items),
+            "profile": a.profile, "binaries": {k: {"path": v, "sha256": sha(v)} for k, v in bins.items()}}
+    (out / "meta.json").write_text(json.dumps(meta, indent=1, sort_keys=True))
+    res_path = out / "results.jsonl"
+    done = {}
+    if res_path.exists():
+        for l in res_path.read_text(encoding="utf-8").splitlines():
+            d = json.loads(l); done[d["id"]] = d
+    todo = [i for i in items if i["id"] not in done]
+    with res_path.open("a", encoding="utf-8") as f:
+        for r in runner.run_all(todo, bins, a.profile, out / "src", a.jobs):
+            f.write(json.dumps(r, sort_keys=True) + "\n"); f.flush(); done[r["id"]] = r
+    rules = json.loads(Path(a.transitions).read_text()) if a.transitions else []
+    rep = classify.report([done[i["id"]] for i in items], rules)
+    (out / "report.json").write_text(json.dumps(rep, indent=1, sort_keys=True))
+    (out / "report.md").write_text(classify.to_md(rep, meta), encoding="utf-8")
+    print(json.dumps({"total": rep["total"], **rep["conteo"]}, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()

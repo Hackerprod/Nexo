@@ -1,0 +1,49 @@
+# Barrido diferencial F5 (`scripts/f5_sweep/`)
+
+Andamiaje de validación (no es oráculo normativo): compara un ejecutable **base** con uno **candidato** sobre fuentes generadas por ejes y
+clasifica cada diferencia. Sirve para que el implementador lo ejecute antes de publicar y D/D' después, con el mismo corpus (semilla y SHA-256).
+Solo usa binarios ya compilados; no compila ni toma el cerrojo pesado; usa como máximo 2 procesos (`--jobs` se recorta a 2).
+
+## Uso
+```
+python -B -m scripts.f5_sweep.selftest
+python -B -m scripts.f5_sweep.gen <semilla> [limite]            # recuento y SHA-256 del corpus, sin ejecutar
+python -B -m scripts.f5_sweep.cli --base-debug B/debug.exe --base-release B/release.exe \
+   --cand-debug C/debug.exe --cand-release C/release.exe --seed 1 --limit 2000 \
+   --out D:/nexo-work/sweep-out/<corte> --transitions scripts/f5_sweep/transitions.json
+```
+Salida en `--out`: `meta.json` (semilla, SHA-256 del corpus y de los 4 ejecutables), `results.jsonl` (reanudable; una fila por programa con las 8
+invocaciones: base/cand × debug/release × check/run), `report.json` y `report.md`. Perfil por defecto `f0-0005-b-v1` (`--profile`).
+Los ejecutables deben ser copias privadas (otra sesión puede borrar o recompilar los de `target-*`).
+
+## Ejes del generador (`gen.py`; 30.600 programas con la malla actual)
+- **Rol** (18): `let` (sin tipo/I64/Bool), selector de lectura, de asignación y anidado `a[a[E]]`, condición de `if`/`while`, argumento de
+  `Push`/`Print`, elemento de array, `Some`/`Ok`/`Err`, retorno de closure (I64/Bool), asignación y compuesta.
+- **Expresión** (17): `and`/`or`/`not`/`and3`/mixta, comparaciones, aritmética, mal tipadas (`1+t`, `not 1`, `1 and t`) y los casos F4
+  `(t and t)/(1<t+1)`, `(t or t)-(t<t+t)`.
+- **Contenedor/elemento**: `[]` diferido, `[0]`, `[true]`, `[[]]`, `[[0]]` (concreto/diferido/anidado).
+- **API**: ninguna, `Len`, `Pop`, `Push`, `JoinArrays`. **Anidamiento** 0–3 paréntesis.
+El orden es determinista; `--limit` toma una muestra con `random.Random(seed)`. La identidad del corpus es su SHA-256 (`gen.corpus_sha`).
+
+## Clasificación (`classify.py`)
+Por programa y por invocación (debug/release × check/run), si la firma (tipo de resultado, diagnósticos código/subcausa/inicio de span, stdout) difiere:
+| Categoría | Criterio |
+|---|---|
+| `internal_error nuevo` | el candidato da `internal_error`/timeout/salida no JSON y la base no |
+| `mejora` | la base daba eso y el candidato no |
+| `transicion esperada` | coincide con una regla de `transitions.json` (ejes + tipos de resultado), con su motivo |
+| `correcto->distinto no explicado` | cualquier otra diferencia: **hay que clasificarla a mano contra el ADR** (mejora derivada o defecto) |
+| `divergencia debug/release` | un mismo binario difiere entre perfiles de compilación |
+| `divergencia check/run` | un mismo binario da diagnósticos distintos en `check` y `run` (se ignora la barrera L08 `NX-E0006`) |
+| `igual` | sin diferencias |
+`report.md` agrupa por rol y cambio (sin offsets) y muestra el **programa mínimo** (el más corto) de cada grupo. No hay oráculo: «correcto» significa
+solo «sin `internal_error`»; el veredicto de cada diferencia sale del ADR. Las reglas de transición se añaden a `transitions.json` con
+`id`, `why`, `match` (ejes), y opcionalmente `base_kind`/`cand_kind`; cada corte documenta las suyas.
+
+## Límites y uso previsto
+- Un `internal_error nuevo`, una `divergencia` o una diferencia sin explicar bloquean hasta clasificarlas; la regla de la ampliación por rol es
+  añadir ejes (p. ej. más constructores o closures) cuando un grupo aparezca.
+- Para decidir un corte hay que usar como base el **commit inmediatamente anterior** compilado en `release` y `debug`.
+- Piloto de humo (no es validación): semilla 1, 150 programas, SHA-256 del corpus `c1bd04bd95b91b0a7f5168a544f5bf831fd257f7d26a85a8ee84c1ad3d8c32bc`,
+  base `target-f5-base` (commit no identificado, muy anterior) frente a `target-f5-h1b`: 568 diferencias sin explicar, 28 transiciones
+  esperadas, 4 `internal_error` nuevos (`a[(t and t and t)]=1` con elemento diferido: canario conocido F5-H1B-SELECTOR-ELEMENTO-DIFERIDO).

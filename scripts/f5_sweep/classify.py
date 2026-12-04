@@ -1,0 +1,102 @@
+"""Clasificador de diferencias base vs candidato."""
+from __future__ import annotations
+import json, re
+from collections import defaultdict
+
+BAD = {"internal_error", "timeout", "non_json"}
+CATS = ["internal_error nuevo", "correcto->distinto no explicado", "transicion esperada",
+        "mejora", "divergencia debug/release", "divergencia check/run", "igual"]
+
+
+def sig(r: dict):
+    return (r.get("kind"), tuple((d["code"], d["sub"], d["span"]) for d in r.get("diags", [])),
+            tuple(map(str, r.get("stdout", []))))
+
+
+def short(r: dict) -> str:
+    ds = ",".join(f"{d['code']}/{d['sub']}@{d['span']}" for d in r.get("diags", []))
+    return f"{r.get('kind')}|x{r.get('exit')}|{ds}|{'/'.join(map(str, r.get('stdout', [])))}"
+
+
+def _diags(r, drop_barrier=False):
+    ds = r.get("diags", [])
+    if drop_barrier:
+        ds = [d for d in ds if not (d["code"] == "NX-E0006" and d["stage"] == "lower")]
+    return tuple((d["code"], d["sub"], d["span"]) for d in ds)
+
+
+def _match(rule: dict, item: dict, b: dict, c: dict) -> bool:
+    for k, v in rule.get("match", {}).items():
+        have = item["axes"].get(k)
+        if have not in (v if isinstance(v, list) else [v]):
+            return False
+    if "base_kind" in rule and b.get("kind") != rule["base_kind"]:
+        return False
+    if "cand_kind" in rule and c.get("kind") != rule["cand_kind"]:
+        return False
+    return True
+
+
+def classify(item: dict, rules: list) -> list:
+    """Devuelve lista de (categoria, detalle). Un programa puede dar varias."""
+    R = item["results"]
+    out = []
+    for verb in ("check", "run"):
+        for prof in ("debug", "release"):
+            b, c = R[f"base-{prof}:{verb}"], R[f"cand-{prof}:{verb}"]
+            if sig(b) == sig(c):
+                continue
+            tag = f"{prof}/{verb}"
+            if c.get("kind") in BAD and b.get("kind") not in BAD:
+                out.append(("internal_error nuevo", f"{tag}: base={short(b)} cand={short(c)}"))
+            elif b.get("kind") in BAD and c.get("kind") not in BAD:
+                out.append(("mejora", f"{tag}: base={short(b)} cand={short(c)}"))
+            else:
+                rule = next((r for r in rules if _match(r, item, b, c)), None)
+                if rule:
+                    out.append(("transicion esperada", f"{tag}: regla {rule['id']}"))
+                else:
+                    out.append(("correcto->distinto no explicado",
+                                f"{tag}: base={short(b)} cand={short(c)}"))
+    for lab in ("base", "cand"):
+        for verb in ("check", "run"):
+            d, r = R[f"{lab}-debug:{verb}"], R[f"{lab}-release:{verb}"]
+            if sig(d) != sig(r):
+                out.append(("divergencia debug/release", f"{lab}:{verb} debug={short(d)} release={short(r)}"))
+        ck, rn = R[f"{lab}-debug:check"], R[f"{lab}-debug:run"]
+        if ck.get("kind") not in BAD and rn.get("kind") not in BAD and ck.get("diags"):
+            if _diags(ck, drop_barrier=True) != _diags(rn, drop_barrier=True):
+                out.append(("divergencia check/run", f"{lab} check={short(ck)} run={short(rn)}"))
+    if not out:
+        out.append(("igual", ""))
+    return out
+
+
+def report(items: list, rules: list) -> dict:
+    counts = defaultdict(int)
+    groups = defaultdict(list)
+    rows = []
+    for it in items:
+        cl = classify(it, rules)
+        for cat, det in cl:
+            counts[cat] += 1
+            if cat != "igual":
+                groups[(cat, it["axes"]["role"] + " :: " + re.sub(r"@\d+", "", det.split(": ", 1)[-1]))].append((len(it["src"]), it, det))
+        rows.append({"id": it["id"], "axes": it["axes"], "cls": cl})
+    summary = []
+    for (cat, role), lst in sorted(groups.items()):
+        lst.sort(key=lambda x: (x[0], x[1]["id"]))
+        n, it, det = lst[0]
+        summary.append({"categoria": cat, "rol": role, "n": len(lst), "minimo": it["src"], "detalle": det})
+    return {"total": len(items), "conteo": {k: counts.get(k, 0) for k in CATS},
+            "grupos": summary, "filas": rows}
+
+
+def to_md(rep: dict, meta: dict) -> str:
+    L = ["# Barrido diferencial F5", "", "```json", json.dumps(meta, indent=1, sort_keys=True), "```", "",
+         f"Programas: {rep['total']}", "", "| Categoria | n |", "|---|---|"]
+    L += [f"| {k} | {v} |" for k, v in rep["conteo"].items()]
+    L += ["", "## Grupos (rol x categoria) con programa minimo", ""]
+    for g in rep["grupos"]:
+        L += [f"### {g['categoria']} / {g['rol']} (n={g['n']})", "", "```", g["minimo"], "```", g["detalle"], ""]
+    return "\n".join(L)
