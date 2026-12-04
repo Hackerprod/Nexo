@@ -1,6 +1,6 @@
 # I07c P0 — obligación única de proyección (propuesta A)
 
-Estado: **diseño para B, sin implementación ni PASS**. Base prevista: `origin/main` `978e138`. Autoridad: F0-0002 §4.1.2.1–7, §13.9 y F0-D15; `I07c-PENDIENTE` §10–10.1. La regla conserva los C independientes y rechaza toda igualdad incompatible de manera atómica. P0 no cambia F4 (operando izquierdo de `Binary`).
+Estado: **diseño para B, sin PASS**. Base prevista: `origin/main` `978e138`. Autoridad: F0-0002 §4.1.2.1–7, §13.9; F0-0005 §§2.1, 2.2, 8.1, 9.2; F0-D15; `I07c-PENDIENTE` §10–10.1. La regla conserva los C independientes y rechaza toda igualdad incompatible de manera atómica. P0 no cambia F4 (operando izquierdo de `Binary`). D36 autoriza la referencia de Tanda 2 mientras B revisa este diseño.
 
 ## Modelo y única pasada de resolución
 
@@ -14,7 +14,7 @@ Las escrituras del deber, índice de raíces, unificaciones y candidatos partici
 
 **Invariantes verificables:** (1) una síntesis de selector y un deber por `OccurrenceId` y generación final; (2) ninguna emisión por proyección antes del cierre, ninguna causa C sustituida por D/V; (3) una igualdad rechazada no deja ni hijo ligado ni candidato de otra generación; (4) una base no Array no presta contexto I64, pero los errores propios del selector sobreviven; (5) la primera incompatibilidad conserva su sitio y tipos completables, no se elige por dedup de span; (6) el planificador no altera la salida de la pasada final; (7) ningún `internal_error`/`InvalidIr`, divergencia debug/release o `check`/`run`. Riesgos: distribución condicional a ramas, restauración del índice al rollback, competencia con unión diferida y aumento de los dos marcos de TYPES; cada uno exige contraejemplos y la medición `/MAP`.
 
-## Derivación previa, aún sin árbitro completo
+## Derivación previa y protocolo D36
 
 En C1–C5 se entiende `let t=true` donde figura `t`. Por §4.1.2.3, Array ya da cabeza indexable aunque su elemento esté pendiente; `and` da Bool, incompatible con I64, por lo que el **C requerido** es NX-E0102/type_mismatch sobre la expresión lógica. El constructor `[]` mantiene E0103 solo si ningún contexto compatible determina su elemento al cierre. Son predicciones de diseño, **no** coincidencias verificadas: el oráculo vigente no analiza `and` (véase informe).
 
@@ -36,4 +36,6 @@ En C1–C5 se entiende `let t=true` donde figura `t`. Por §4.1.2.3, Array ya da
 | 852-4 | `b-projections-2026112403:2525` | E0103 `[52,54)`, `[61,63)`, `[70,72)` | tres constructores pendientes, `q[0]` no fija elemento |
 | 852-5 | `b-projections-2026112401:1231` | E0103 `[61,63)` | `q` se completa por `ar`, `r=[]` queda pendiente |
 
-Los S1–S5 y las cinco fuentes completas identificadas por ID en `ifjoinrecord-r2-v2-adjudication.json` coinciden 10/10 en código y primario con `scripts/i07c_rd_oracle.py` (blob `d6fa0fa`). Para C1–C5 la comparación requerida es **NO EVALUADA**; ninguna inferencia por similitud equivale a una salida del oráculo. Por la puerta de Tanda 1 no se autoriza aún `src/`.
+Los S1–S5 y las cinco fuentes completas identificadas por ID en `ifjoinrecord-r2-v2-adjudication.json` coinciden 10/10 en código y primario con `scripts/i07c_rd_oracle.py` (blob `d6fa0fa`). D36 conserva ese blob intacto y sustituye el arbitraje de los casos fuera de su subconjunto por tres fuentes revisables por B: (1) esta derivación manual del ADR, (2) relación metamórfica con controles que sí entiende el oráculo, donde sustituir un selector Bool por otro selector Bool conserva `NX-E0102/type_mismatch`, `I64/Bool` y mueve el primario al operando completo, y (3) `scripts/f5_oracle` para las reglas F5 que modela. `a[(not t)]` resulta también fuera del parser del oráculo (`esperaba ')' vi 't'`); se usa `a[t]` y `let x:I64=t` como controles modelados y se registra ese límite, sin adjudicarle una salida ficticia. El informe guarda al menos diez muestras de la relación.
+
+L07b añade estos casos a la derivación: `Push(edit a[0],1)` sobre `var a=[[]]` exige receptor Array interior y elemento I64 por el valor; `JoinArrays(a[0],a[0])` exige dos Array del mismo elemento, sin `internal_error`; `JoinArrays(v,[])` con `v=[1]` determina el elemento del literal derecho como I64, sin `NX-E0103` espurio; `Pop(edit a);Push(edit a,1)` deja el elemento inicialmente diferido y luego lo fija como I64. Cuando el ADR no admite todavía una secuencia L07b, D36 fija solo identidad con `main` `978e138` y ausencia de `internal_error`, sin inventar diagnóstico. Estas cuatro filas, C1–C5, S1–S5 y las cinco de 852 superan quince derivaciones independientes. B revisa tanto el mecanismo como el protocolo antes de implementar en la rama oficial.
