@@ -52,9 +52,6 @@ def fixtures() -> dict[str, dict]:
         "fn Main(){let a=1;let f=fn [copy a](){let g=fn [copy a](){AssertEq(a,1);};g();};f();}",
         "run", {"exit": 0, "diagnostics": [], "outcome": "unit", "events": [], "stdout": []},
         "F0-0003 §§4.1,9.2")
-    rows["mutation-grouped-array"] = literal("mutation-grouped-array",
-        "fn Main(){let a=[1];let b=([1]);AssertEq(a,b);}", "check",
-        {"exit": 0, "diagnostics": []}, "F0-0003 §§3.3,9.2")
     rows["mutation-next-item"] = literal("mutation-next-item",
         "gen fn G()->I64{yield 1;}fn Main(){var g=G();let a=Iterator.Next(edit g);AssertEq(a,Some(1));}",
         "run", {"exit": 0, "diagnostics": [], "outcome": "unit", "events": [], "stdout": []},
@@ -77,10 +74,6 @@ MUTATIONS = [
      "mutation-pattern-binding", "F0-0003 §§3.3,9.2", None),
     ("T1-pattern-arity", "src/check/types.rs", "if args.len() != arity {", "if args.len() == arity {", 0,
      "F3-M04-negative", "F0-0003 §§3.3,9.1", None),
-    ("T0-group-shape", "src/check/types.rs",
-     "Expr::Group(inner, _) => frames.push(Frame::Enter(inner)),",
-     "Expr::Group(_, _) => result = ShapeHint::Unknown,", 1,
-     "mutation-grouped-array", "F0-0003 §§3.3,9.2", None),
     ("L-nested-closure", "src/ir/lower.rs", "visits.push(Visit::Block(&closure.body));",
      "let _ = &closure.body;", 0, "mutation-nested-closure", "F0-0003 §§4.1,9.2", None),
     ("F-pattern-close", "src/frontend/print.rs",
@@ -127,7 +120,6 @@ PAIRED_FIXTURES = {
     "P-pattern-depth": "pattern-128 (same source with 127 nested groups; accepted)",
     "N-pattern-binding": "F3-M01-negative",
     "T1-pattern-arity": "F3-M04-positive",
-    "T0-group-shape": "F3-M03-negative",
     "L-nested-closure": "F3-C01-negative",
     "F-pattern-close": "F3-M01-positive",
     "Item-present-tag": "generator-yields-0",

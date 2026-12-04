@@ -539,7 +539,6 @@ El Bloque 3 de J16 entra en main hasta `f904b58`: batería independiente (`tests
 | Id | Observación | Repro / evidencia | Corte |
 |---|---|---|---|
 | J16-B3-CALLONCE-SPAN | Con `while`, el NX-E0202 por repetir `move f()` usa como primario el prefijo completo `[67,75)` y no el nombre `[72,73)`; ya ocurría en la base. §9.2 no fija ese span. | Informe D `b3prop-informe-2`. | J16 (decisión) |
-| J16-B3-MUT-T0-GROUP | La inversión de `expression_shape_hint` para grupos sobrevive al testigo `mutation-grouped-array`; sin programa que difiera del ADR (1.361 programas probados). | Informes D y D'. | Endurecimiento |
 | J16-B3-MUT-F-PRINT | Quitar el cierre de constructor en `print_pattern` sobrevive al test de corpus canónico; sin programa normativo discriminante. | Informes D y D'. | Endurecimiento |
 | J16-B3-MUT-COPY | La inversión local de `copyable` en lowering sobrevive a C03 (la regla se rechaza antes en otra fase). | Informe D. | Endurecimiento |
 | J16-B3-MUT-V3-MC | V3 (segundo chequeo de resume en `verify_cfg`) y `mc-code` sin programa discriminante; quitar `end_call_loans` en la rama Analyze parece redundante para el veredicto observable. | Informe D'. | Endurecimiento |

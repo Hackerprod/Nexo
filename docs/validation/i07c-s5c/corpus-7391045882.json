@@ -1,0 +1,15 @@
+{
+ "seed": 7391045882,
+ "count": 121059,
+ "sha256": "9ea3ae4008bb0b6ee26565257c5d9792f19811828fb536aa42725ba2d0a2a1a8",
+ "subsets": {
+  "f2": 868,
+  "f3": 21464,
+  "f4": 78972,
+  "fuzz": 4000,
+  "perm2": 1350,
+  "perm3": 14400,
+  "t5": 5
+ },
+ "encoding": "SHA-256 de id NUL fuente NUL en el orden de build(); regenerar con `freeze`/`verify`"
+}
