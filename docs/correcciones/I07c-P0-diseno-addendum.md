@@ -22,7 +22,7 @@ Derivaciones adicionales de B, transcritas antes de tocar código (`t=true`, `a=
 | M6 `a[if t then t and t else t and t]` | E0103 + dos E0102 `[48,55)`, `[61,68)` | una por hoja, N(d)/RD114 |
 | M7 `a[t and t];a=[1]` | solo E0102 `[38,45)` | asignación posterior fija α:=I64 |
 | M8 `a[t and t];Push(edit a,1)` | E0103 + E0102 `[38,45)` + E0006 en `main` | Push aún no está en `main` |
-| M9 `a[t and t]=1;Push(edit a,1)` | E0102 `[32,39)` + E0006; en `main` queda E0103 si α no se fija | el selector no se acepta |
+| M9 `a[t and t]=1;Push(edit a,1)` | E0103 `[27,29)` + E0102 `[32,39)` + E0006 en `main` | Push no fija α en `main`; el selector no se acepta |
 | M10 `a=[1];a[t and 1]` | solo E0102 `[45,46)` | falla operando derecho con elemento concreto |
 | M11 `a[(r and q)]` | E0103 `[39,41)` + E0102 `[51,52)` Bool/Array<Array<I64>> | taint del operando; no conflicto exterior I64 |
 | M12 `a[(t and t)+1]` | E0103 + E0102 `[39,46)` I64/Bool | error en operando izquierdo de `+` |
