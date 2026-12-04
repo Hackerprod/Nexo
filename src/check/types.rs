@@ -1362,6 +1362,15 @@ struct BinaryIndependentProgress<'a> {
     binary_fact: FactId,
 }
 
+struct BinaryIndependentLeftProgress<'a> {
+    visit: FactId,
+    expr: &'a Expr,
+    context: &'a OwnedCheckContext,
+    left: Type,
+    pending_before: usize,
+    right_tainted: bool,
+}
+
 struct IndexSelectorProgress<'a> {
     expr: &'a Expr,
     context: OwnedCheckContext,
@@ -11923,7 +11932,7 @@ impl Checker<'_> {
                         unreachable!("independent frame owns a binary")
                     };
                     let right_tainted = checker.graph.fact_mut(visit).tainted;
-                    checker.graph.merge_child(binary_fact, visit, true);
+                    checker.graph.merge_child(binary_fact, visit, false);
                     visit = binary_fact;
                     checker.graph.fact_mut(visit).numeric_domain_owner = None;
                     let outcome = checker.finish_independent_binary_rhs(
@@ -11934,19 +11943,17 @@ impl Checker<'_> {
                         result,
                         right_tainted,
                     );
-                    result = match outcome {
-                        Ok(right_failed) => checker.check_against_context_one(
+                    result = checker.finish_independent_binary_left(
+                        BinaryIndependentLeftProgress {
                             visit,
                             expr,
-                            context.borrowed(),
-                            Some(PrecomputedType::BinaryLeft {
-                                result: Ok(left),
-                                pending_before,
-                                independent_right: Some(right_failed),
-                            }),
-                        ),
-                        Err(error) => Err(error),
-                    };
+                            context: &context,
+                            left,
+                            pending_before,
+                            right_tainted,
+                        },
+                        outcome,
+                    );
                     visit = checker.graph.merge_to_parent(visit, true);
                 }
                 Frame::Call(progress) => {
@@ -16553,6 +16560,37 @@ impl Checker<'_> {
             )));
         }
         Ok(None)
+    }
+
+    #[inline(never)]
+    fn finish_independent_binary_left(
+        &mut self,
+        progress: BinaryIndependentLeftProgress<'_>,
+        outcome: Result<bool, Box<Diagnostic>>,
+    ) -> Result<Type, Box<Diagnostic>> {
+        let BinaryIndependentLeftProgress {
+            visit,
+            expr,
+            context,
+            left,
+            pending_before,
+            right_tainted,
+        } = progress;
+        let result = match outcome {
+            Ok(right_failed) => self.check_against_context_one(
+                visit,
+                expr,
+                context.borrowed(),
+                Some(PrecomputedType::BinaryLeft {
+                    result: Ok(left),
+                    pending_before,
+                    independent_right: Some(right_failed),
+                }),
+            ),
+            Err(error) => Err(error),
+        };
+        self.graph.fact_mut(visit).tainted |= right_tainted;
+        result
     }
 
     fn finish_independent_binary_rhs(

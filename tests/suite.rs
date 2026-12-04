@@ -37,6 +37,8 @@ mod f0005_b1b;
 mod f0005_l04b;
 #[path = "f0007.rs"]
 mod f0007;
+#[path = "f5_f4_omission_regressions.rs"]
+mod f5_f4_omission_regressions;
 #[path = "i01_diagnostic.rs"]
 mod i01_diagnostic;
 #[path = "i07c_c3_d5.rs"]

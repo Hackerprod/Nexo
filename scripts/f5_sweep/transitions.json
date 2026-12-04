@@ -1,4 +1,14 @@
 [
-  {"id": "H1B-selector-logico", "why": "F5-H1b: el selector logico bajo contexto I64 ahora se tipa (antes internal_error o error omitido)",
-   "match": {"role": ["index_read", "index_assign", "index_nested"], "expr": ["and", "or", "not", "and3", "mix"]}}
+  {
+    "id": "H1B-selector-logico",
+    "why": "F5-H1b: el selector logico bajo contexto I64 ahora se tipa (antes internal_error o error omitido)",
+    "match": {"role": ["index_read", "index_assign", "index_nested"], "expr": ["and", "or", "not", "and3", "mix"]}
+  },
+  {
+    "id": "F4-operando-izquierdo-logico",
+    "why": "F5-F4 recupera el NX-E0102 del primer operando aritmetico incompatible; conserva los diagnosticos independientes del derecho segun F0-0005 A2 §13.17 y F0-0002 §4.1.2",
+    "match": {"expr": ["bad_arith_l", "bad_or_l", "f4_and", "f4_or"]},
+    "base_kind": "rejected",
+    "cand_kind": "rejected"
+  }
 ]
