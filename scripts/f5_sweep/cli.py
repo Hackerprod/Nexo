@@ -18,6 +18,8 @@ def main(argv=None):
         ap.add_argument("--" + k, required=True)
     ap.add_argument("--seed", type=int, required=True)
     ap.add_argument("--limit", type=int)
+    ap.add_argument("--roles", help="lista separada por comas; restringe el corpus a esos roles")
+    ap.add_argument("--exprs", help="lista separada por comas de expresiones")
     ap.add_argument("--out", required=True)
     ap.add_argument("--transitions")
     ap.add_argument("--profile", default="f0-0005-b-v1")
@@ -26,8 +28,10 @@ def main(argv=None):
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     bins = {"base-debug": a.base_debug, "base-release": a.base_release,
             "cand-debug": a.cand_debug, "cand-release": a.cand_release}
-    items = list(gen.programs(a.seed, a.limit))
-    meta = {"seed": a.seed, "limit": a.limit, "count": len(items), "corpus_sha256": gen.corpus_sha(items),
+    roles = a.roles.split(",") if a.roles else None
+    exprs = a.exprs.split(",") if a.exprs else None
+    items = list(gen.programs(a.seed, a.limit, roles, exprs))
+    meta = {"seed": a.seed, "limit": a.limit, "roles": a.roles, "exprs": a.exprs, "count": len(items), "corpus_sha256": gen.corpus_sha(items),
             "profile": a.profile, "binaries": {k: {"path": v, "sha256": sha(v)} for k, v in bins.items()}}
     (out / "meta.json").write_text(json.dumps(meta, indent=1, sort_keys=True))
     res_path = out / "results.jsonl"

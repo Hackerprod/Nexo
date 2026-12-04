@@ -4,7 +4,7 @@ import json, re
 from collections import defaultdict
 
 BAD = {"internal_error", "timeout", "non_json"}
-CATS = ["internal_error nuevo", "correcto->distinto no explicado", "transicion esperada",
+CATS = ["internal_error nuevo", "perdida de diagnostico de base", "correcto->distinto no explicado", "transicion esperada",
         "mejora", "divergencia debug/release", "divergencia check/run", "igual"]
 
 
@@ -23,6 +23,12 @@ def _diags(r, drop_barrier=False):
     if drop_barrier:
         ds = [d for d in ds if not (d["code"] == "NX-E0006" and d["stage"] == "lower")]
     return tuple((d["code"], d["sub"], d["span"]) for d in ds)
+
+
+def diag_set(r: dict) -> set:
+    """Diagnosticos del lenguaje (codigo, subcausa, inicio, fin del span primario); sin la barrera L08."""
+    return {(d["code"], d["sub"], d["span"], d.get("end")) for d in r.get("diags", [])
+            if not (d["code"] == "NX-E0006" and d["stage"] == "lower")}
 
 
 def _match(rule: dict, item: dict, b: dict, c: dict) -> bool:
@@ -51,6 +57,15 @@ def classify(item: dict, rules: list) -> list:
                 out.append(("internal_error nuevo", f"{tag}: base={short(b)} cand={short(c)}"))
             elif b.get("kind") in BAD and c.get("kind") not in BAD:
                 out.append(("mejora", f"{tag}: base={short(b)} cand={short(c)}"))
+            elif diag_set(b) - diag_set(c):
+                lost = sorted(diag_set(b) - diag_set(c), key=str)
+                # Una perdida solo la whitelistea una regla que declare allow_loss=true (por defecto NO).
+                rule = next((r for r in rules if r.get("allow_loss") is True and _match(r, item, b, c)), None)
+                if rule:
+                    out.append(("transicion esperada", f"{tag}: regla {rule['id']} (allow_loss)"))
+                else:
+                    out.append(("perdida de diagnostico de base",
+                                f"{tag}: pierde={lost} base={short(b)} cand={short(c)}"))
             else:
                 rule = next((r for r in rules if _match(r, item, b, c)), None)
                 if rule:

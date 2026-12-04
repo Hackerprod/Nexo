@@ -1,4 +1,5 @@
 [
   {"id": "H1B-selector-logico", "why": "F5-H1b: el selector logico bajo contexto I64 ahora se tipa (antes internal_error o error omitido)",
+   "allow_loss": false,
    "match": {"role": ["index_read", "index_assign", "index_nested"], "expr": ["and", "or", "not", "and3", "mix"]}}
 ]
