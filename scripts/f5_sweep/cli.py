@@ -19,6 +19,7 @@ def main(argv=None):
     ap.add_argument("--seed", type=int, required=True)
     ap.add_argument("--limit", type=int)
     ap.add_argument("--roles", help="lista separada por comas; restringe el corpus a esos roles")
+    ap.add_argument("--apis", help="lista separada por comas de APIs (p. ej. push_after,pop_push)")
     ap.add_argument("--exprs", help="lista separada por comas de expresiones")
     ap.add_argument("--out", required=True)
     ap.add_argument("--transitions")
@@ -30,8 +31,9 @@ def main(argv=None):
             "cand-debug": a.cand_debug, "cand-release": a.cand_release}
     roles = a.roles.split(",") if a.roles else None
     exprs = a.exprs.split(",") if a.exprs else None
-    items = list(gen.programs(a.seed, a.limit, roles, exprs))
-    meta = {"seed": a.seed, "limit": a.limit, "roles": a.roles, "exprs": a.exprs, "count": len(items), "corpus_sha256": gen.corpus_sha(items),
+    apis = a.apis.split(",") if a.apis else None
+    items = list(gen.programs(a.seed, a.limit, roles, exprs, apis))
+    meta = {"seed": a.seed, "limit": a.limit, "roles": a.roles, "exprs": a.exprs, "apis": a.apis, "count": len(items), "corpus_sha256": gen.corpus_sha(items),
             "profile": a.profile, "binaries": {k: {"path": v, "sha256": sha(v)} for k, v in bins.items()}}
     (out / "meta.json").write_text(json.dumps(meta, indent=1, sort_keys=True))
     res_path = out / "results.jsonl"

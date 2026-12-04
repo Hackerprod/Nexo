@@ -54,11 +54,22 @@ def main():
     import json, pathlib
     real = json.loads((pathlib.Path(__file__).parent / "transitions.json").read_text())
     classify.validate_rules(real)
-    assert not any(r.get("allow_loss") is True for r in real)
-    for r in real:   # una fuente que cumple la regla pero pierde un diagnostico de la base sigue siendo regresion
+    for r in real:
+        if r.get("allow_loss") is True:   # permitir perdidas exige acotar QUE codigos se pierden y que no se anade nada
+            assert r.get("lost_codes") and r.get("added_codes") == [], r["id"]
+    for r in real:   # una fuente que cumple la regla pero pierde un diagnostico NO listado sigue siendo regresion
         m = {k: (v[0] if isinstance(v, list) else v) for k, v in r["match"].items()}
-        got = {c for c, _ in classify.classify(item(two, e1, **{k: m[k] for k in ("role", "expr") if k in m}), real)}
+        probe = item(two, e1, **{k: m[k] for k in ("role", "expr") if k in m})
+        probe["axes"].update({k: v for k, v in m.items() if k not in ("role", "expr")})
+        got = {c for c, _ in classify.classify(probe, real)}
         assert "perdida de diagnostico de base" in got and "transicion esperada" not in got, (r["id"], got)
+    # allow_loss acotado: perder E0103 se permite; perder otro codigo, o AÑADIR E0103, no
+    w = [{"id": "w", "allow_loss": True, "match": {}, "lost_codes": ["NX-E0103"], "added_codes": []}]
+    l103 = R(diags=[("NX-E0103", None, "types", 5)])
+    assert {c for c, _ in classify.classify(item(l103, ok), w)} == {"transicion esperada"}
+    assert "perdida de diagnostico de base" in {c for c, _ in classify.classify(item(e1, ok), w)}
+    assert "perdida de diagnostico de base" not in {c for c, _ in classify.classify(item(ok, l103), w)}   # anadir no es perder
+    assert {c for c, _ in classify.classify(item(ok, l103), w)} == {"correcto->distinto no explicado"}
     try:
         classify.validate_rules([{"id": "x", "allow_loss": True}]); raise SystemExit("validate_rules no rechazo")
     except ValueError:

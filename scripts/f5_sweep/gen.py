@@ -82,7 +82,7 @@ APIS_EXTRA = {
 NEST = {0: "{E}", 1: "({E})", 2: "(({E}))", 3: "((({E})))"}
 
 
-def programs(seed: int, limit: int | None = None, roles=None, exprs=None):
+def programs(seed: int, limit: int | None = None, roles=None, exprs=None, apis=None):
     """roles/exprs: listas de nombres para restringir el espacio (el corpus es el del filtro)."""
     rnd = random.Random(seed)
     ex = [e for e in EXPRS if exprs is None or e[0] in exprs]
@@ -106,6 +106,8 @@ def programs(seed: int, limit: int | None = None, roles=None, exprs=None):
                             combos.append((r, ex_, cmap[cn], an, n, rh))
     if roles is not None:
         combos = [c for c in combos if c[0] in roles]
+    if apis is not None:
+        combos = [c for c in combos if c[3] in apis]
     key = lambda c: (c[0], c[1][0], c[2][0], c[3], c[4], c[5] or "")
     combos.sort(key=key)
     if limit is not None and limit < len(combos):
