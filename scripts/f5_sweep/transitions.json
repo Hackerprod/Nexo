@@ -22,7 +22,7 @@
   "id": "L07b-barrera",
   "allow_loss": false,
   "why": "L07b implementa Push/Pop/JoinArrays: solo cambia/desaparece la barrera de capacidad pendiente NX-E0006 (L07); ningun diagnostico del lenguaje cambia",
-  "adr": "F0-0005 §8.2 fila «Push/Pop/JoinArrays pendiente» (implementation_limit/L07 mientras no existan)",
+  "adr": "F0-0005 Â§8.2 fila Â«Push/Pop/JoinArrays pendienteÂ» (implementation_limit/L07 mientras no existan)",
   "match": {
    "api": [
     "push1",
@@ -44,7 +44,7 @@
   "id": "L07b-push-fija-elemento",
   "allow_loss": true,
   "why": "el primer Push fija T de `var a=[]`: desaparece el NX-E0103 del literal vacio (solo se pierde E0103/E0006; no se anade nada)",
-  "adr": "F0-0005 §4.1 («I07c reúne restricciones … usos posteriores antes de resolver T») y F5-A03 de §9.2.2 («El primer Push fija T=I64 … no se emite NX-E0103»)",
+  "adr": "F0-0005 Â§4.1 (Â«I07c reÃºne restricciones â€¦ usos posteriores antes de resolver TÂ») y F5-A03 de Â§9.2.2 (Â«El primer Push fija T=I64 â€¦ no se emite NX-E0103Â»)",
   "match": {
    "api": [
     "push1",

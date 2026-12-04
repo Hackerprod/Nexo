@@ -45,7 +45,7 @@ def main(argv=None):
     with res_path.open("a", encoding="utf-8") as f:
         for r in runner.run_all(todo, bins, a.profile, out / "src", a.jobs):
             f.write(json.dumps(r, sort_keys=True) + "\n"); f.flush(); done[r["id"]] = r
-    rules = json.loads(Path(a.transitions).read_text()) if a.transitions else []
+    rules = json.loads(Path(a.transitions).read_text(encoding="utf-8")) if a.transitions else []
     classify.validate_rules(rules)
     rep = classify.report([done[i["id"]] for i in items], rules)
     (out / "report.json").write_text(json.dumps(rep, indent=1, sort_keys=True))
