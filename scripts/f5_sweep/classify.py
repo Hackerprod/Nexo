@@ -21,14 +21,23 @@ def short(r: dict) -> str:
 def _diags(r, drop_barrier=False):
     ds = r.get("diags", [])
     if drop_barrier:
-        ds = [d for d in ds if not (d["code"] == "NX-E0006" and d["stage"] == "lower")]
+        ds = [d for d in ds if d["code"] != "NX-E0006"]
     return tuple((d["code"], d["sub"], d["span"]) for d in ds)
 
 
+def validate_rules(rules: list) -> None:
+    """Una regla con allow_loss=true debe justificarse con la clausula del ADR (campo adr) y un motivo (why)."""
+    for r in rules:
+        if r.get("allow_loss") is True and not (r.get("adr") and r.get("why")):
+            raise ValueError(f"regla {r.get('id')}: allow_loss=true exige 'adr' (clausula) y 'why'")
+
+
 def diag_set(r: dict) -> set:
-    """Diagnosticos del lenguaje (codigo, subcausa, inicio, fin del span primario); sin la barrera L08."""
+    """Diagnosticos del lenguaje (codigo, subcausa, inicio, fin del span primario).
+    Se excluye NX-E0006 (capacidad pendiente de implementacion, andamiaje) en cualquier etapa: que un corte
+    levante la barrera no es perdida de un diagnostico del lenguaje (la diferencia se revisa como transicion)."""
     return {(d["code"], d["sub"], d["span"], d.get("end")) for d in r.get("diags", [])
-            if not (d["code"] == "NX-E0006" and d["stage"] == "lower")}
+            if d["code"] != "NX-E0006"}
 
 
 def _match(rule: dict, item: dict, b: dict, c: dict) -> bool:

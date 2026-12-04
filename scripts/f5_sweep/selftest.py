@@ -46,6 +46,23 @@ def main():
     # mismo codigo y subcausa pero otro span primario tambien es perdida
     got = {c for c, _ in classify.classify(item(e1, e2), [])}
     assert "perdida de diagnostico de base" in got, got
+    # levantar una barrera NX-E0006 (capacidad pendiente) no es perdida de un diagnostico del lenguaje
+    bar = R(diags=[("NX-E0006", None, "types", 3), ("NX-E0102", "type_mismatch", "types", 9)])
+    got = {c for c, _ in classify.classify(item(bar, e2), [])}
+    assert "perdida de diagnostico de base" not in got, got
+    # las reglas reales no pueden ocultar una perdida: ninguna lleva allow_loss=true sin clausula del ADR
+    import json, pathlib
+    real = json.loads((pathlib.Path(__file__).parent / "transitions.json").read_text())
+    classify.validate_rules(real)
+    assert not any(r.get("allow_loss") is True for r in real)
+    for r in real:   # una fuente que cumple la regla pero pierde un diagnostico de la base sigue siendo regresion
+        m = {k: (v[0] if isinstance(v, list) else v) for k, v in r["match"].items()}
+        got = {c for c, _ in classify.classify(item(two, e1, **{k: m[k] for k in ("role", "expr") if k in m}), real)}
+        assert "perdida de diagnostico de base" in got and "transicion esperada" not in got, (r["id"], got)
+    try:
+        classify.validate_rules([{"id": "x", "allow_loss": True}]); raise SystemExit("validate_rules no rechazo")
+    except ValueError:
+        pass
     it = item(e1, e1)
     it["results"]["cand-release:check"] = e2
     assert "divergencia debug/release" in {c for c, _ in classify.classify(it, [])}

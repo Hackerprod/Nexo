@@ -45,6 +45,13 @@ Por programa y por invocación (debug/release × check/run), si la firma (tipo d
 solo «sin `internal_error`»; el veredicto de cada diferencia sale del ADR. Las reglas de transición se añaden a `transitions.json` con
 `id`, `why`, `match` (ejes), y opcionalmente `base_kind`/`cand_kind`; cada corte documenta las suyas.
 
+## Cómo añadir una transición sin ocultar regresiones
+Una regla de `transitions.json` explica diferencias esperadas de un corte; no puede ocultar una pérdida. Checklist antes de añadirla:
+1. **¿Solo añade?** La regla describe diagnósticos que el candidato recupera o añade (código, subcausa y span que el ADR exige y la base omitía). Declara `match` con los ejes mínimos (rol, expresión) y, si procede, `base_kind`/`cand_kind`.
+2. **¿Base ⊆ candidato?** Todo diagnóstico de la base (código, subcausa, span primario) debe seguir en el candidato. Si no, la diferencia sale como `perdida de diagnostico de base` y la regla **no** la cubre: es una regresión que se investiga, no una transición.
+3. **¿`allow_loss` necesario?** Por defecto no. Solo si el ADR exige que desaparezca un diagnóstico que daba la base (p. ej. un error espurio), la regla lleva `"allow_loss": true`, `"adr"` (cláusula) y `"why"`; `validate_rules` rechaza una regla con `allow_loss` sin `adr` y `why`, y el selftest comprueba que ninguna regla real tiene `allow_loss` y que una fuente que cumple la regla pero pierde un diagnóstico sigue clasificada como pérdida.
+4. Acota la regla (ejes, no «toda la familia») y verifica con el arnés que el recuento de `perdida de diagnostico de base` es 0 antes de integrar; documenta en la nota del corte las transiciones añadidas con su cláusula del ADR.
+
 ## Límites y uso previsto
 - Un `internal_error nuevo`, una `divergencia` o una diferencia sin explicar bloquean hasta clasificarlas; la regla de la ampliación por rol es
   añadir ejes (p. ej. más constructores o closures) cuando un grupo aparezca.
