@@ -523,3 +523,6 @@ Update r4 final local: mutaciones C 7/7, r3 7/7, D r4 14/14, D-prima r4 25/25 mu
 
 
 Update final local r4: la puerta completa termin? en clon limpio `e185fe3`: debug 2283/2283, release 2285/2285, stack65 5/5 para cada sonda; RD debug/release 152/152. `/MAP`: `drive=22352 B`, `resume_non_match=33368 B`, suma 55720 B, margen +10840 B. Mutaciones: C 7/7, r3 7/7, D 14/14 y D-prima 25/25. Solo restan push fast-forward y validaci?n D/D-prima.
+
+
+Cierre local r4: commits `e185fe3fe39574c0460405b61033d6df0df59dde` (c?digo) y `d33b651f47dda315865c829bd8a7550f1757e40b` (evidencia) est?n publicados en `origin/f5-b3b-l07b` por fast-forward. Fetch confirm? HEAD igual y ?rbol limpio. Puerta completa, `/MAP`, RD, sweep y mutaciones constan en las notas. Falta que D y D-prima validen este SHA; no hay aprobaci?n de fase ni integraci?n a main.

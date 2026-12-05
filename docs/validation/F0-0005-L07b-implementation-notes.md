@@ -360,4 +360,4 @@ On clean clone `D:/nexo-work/val/f5-l07b-e185fe3` at commit `e185fe3fe39574c0460
 
 With rustc 1.99.1, `/MAP` plus the exact lib-test executable and dumpbin prologue scan measured `drive=22,352 B`, `resume_non_match=33,368 B`, pair `55,720 B`, margin `+10,840 B` to 65 KiB. The measured route sums were `drive?resume_expression_match?match_advance?selection_type=31,256 B`, `drive?resume_statement_match?selection_type=26,784 B`, `drive?resume_expression_match?check_against_context_one?expr_inner=45,616 B`, and `drive?resume_non_match?check_against_context_one?expr_inner=75,832 B`. All four routes remain within the configured stack ceiling; the canonical pair improves the prior cycle's 59,160 B baseline.
 
-The implementation and validation commit is still awaiting D/D? review and branch publication. No phase approval is implied.
+The solution is published fast-forward at d33b651f47dda315865c829bd8a7550f1757e40b; local and remote HEAD match. Independent D/D-prime review remains outstanding. No phase approval is implied.

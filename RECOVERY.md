@@ -431,3 +431,8 @@ Campa?as con SHA restaurado: C 7/7, supervivientes r3 7/7, D r4 14/14, D-prima r
 ## F5-L07b r4 - puerta completa y reserva de pila
 
 El clon limpio del commit `e185fe3fe39574c0460405b61033d6df0df59dde` pas? `validate.sh`: fmt/clippy/selecci?n, debug 2283/2283, release 2285/2285, `f5-stack65` cinco de cinco por cada sonda. RD expl?cito 152/152 en debug y release. `/MAP` con rustc 1.99.1 midi? `drive=22352 B`, `resume_non_match=33368 B`, pareja 55720 B y margen +10840 B. Mutaciones completadas con SHA restaurado (7+7+14+25). Pendientes: publicar por FF en `f5-b3b-l07b`, comprobar HEAD remoto y revisi?n D/D-prima.
+
+
+## F5-L07b r4 - publicaci?n comprobada
+
+Push fast-forward a `origin/f5-b3b-l07b` hasta `d33b651f47dda315865c829bd8a7550f1757e40b`; fetch confirm? mismo HEAD local/remoto y ?rbol limpio. La puerta completa en limpio y la evidencia del bloque est?n en las notas. Pr?ximo paso: validaci?n independiente D/D-prima sobre ese SHA; el propietario conserva la aprobaci?n de fase.
