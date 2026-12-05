@@ -4000,6 +4000,7 @@ struct Checker<'a> {
     tokens: Vec<Token>,
     resolved: &'a Resolved,
     f5: bool,
+    deferred_constructor_syntax: bool,
     graph: InferenceGraph,
     closures: HashMap<u64, ClosureDraft>,
     saved_closures: HashMap<u64, ClosureDraft>,
@@ -10666,11 +10667,36 @@ impl Checker<'_> {
             inner: &mut &'a Expr,
             inner_context: &mut OwnedCheckContext,
             visit: &mut FactId,
+            ready_result: &mut Option<Result<Type, Box<Diagnostic>>>,
         ) {
             let expr = *inner;
-            let Expr::Call { args, .. } = expr else {
+            let Expr::Call { args, span, .. } = expr else {
                 unreachable!("array intrinsic entry owns a call")
             };
+            if checker.deferred_constructor_syntax {
+                let binding = &checker.resolved.calls[&(span.start, span.end)];
+                if matches!(
+                    &binding.target,
+                    ResolvedUse::Intrinsic(name)
+                        if crate::prelude::f5_array_intrinsic(name)
+                            .is_some_and(|entry| entry.identity == "prelude:push")
+                ) {
+                    let ResolvedUse::Intrinsic(name) = &binding.target else {
+                        unreachable!()
+                    };
+                    let intrinsic =
+                        crate::prelude::f5_array_intrinsic(name).expect("array intrinsic binding");
+                    *ready_result = Some(Err(super::pending_f5::diagnostic(
+                        "L07",
+                        Span {
+                            file: span.file.clone(),
+                            start: span.start,
+                            end: span.start + intrinsic.spelling.len() as u64,
+                        },
+                    )));
+                    return;
+                }
+            }
             let child = &args[0].value;
             let context = std::mem::replace(
                 inner_context,
@@ -10700,6 +10726,95 @@ impl Checker<'_> {
                 FactInheritance::Empty,
             );
             *inner = child;
+        }
+        #[inline(never)]
+        fn is_f5_array_intrinsic(checker: &Checker<'_>, expr: &Expr) -> bool {
+            if !checker.f5 {
+                return false;
+            }
+            let Expr::Call { args, span, .. } = expr else {
+                return false;
+            };
+            if args.is_empty() {
+                return false;
+            }
+            checker
+                .resolved
+                .calls
+                .get(&(span.start, span.end))
+                .is_some_and(|binding| {
+                    matches!(
+                        &binding.target,
+                        ResolvedUse::Intrinsic(name)
+                            if crate::prelude::f5_array_intrinsic(name).is_some()
+                    )
+                })
+        }
+        #[inline(never)]
+        fn enter_f5_array_intrinsic<'a>(
+            checker: &mut Checker<'_>,
+            frames: &mut Vec<Frame<'a>>,
+            inner: &mut &'a Expr,
+            inner_context: &mut OwnedCheckContext,
+            visit: &mut FactId,
+            ready_result: &mut Option<Result<Type, Box<Diagnostic>>>,
+        ) -> bool {
+            if !is_f5_array_intrinsic(checker, inner) {
+                return false;
+            }
+            enter_array_intrinsic(checker, frames, inner, inner_context, visit, ready_result);
+            true
+        }
+        enum ClosureEntry<'a> {
+            Continue,
+            Value(&'a Expr, OwnedCheckContext, bool),
+            Done(PrecomputedType),
+        }
+        #[inline(never)]
+        fn enter_closure<'a>(
+            checker: &mut Checker<'_>,
+            expr: &'a Expr,
+            frames: &mut Vec<Frame<'a>>,
+            inner_context: &mut OwnedCheckContext,
+            visit: &mut FactId,
+            pending_task: &mut Option<Task<'a>>,
+        ) -> ClosureEntry<'a> {
+            let Expr::Closure(closure) = expr else {
+                unreachable!("closure entry owns a closure expression")
+            };
+            let context = inner_context.clone();
+            match checker.closure_begin(closure, inner_context.clone()) {
+                Err(error) => {
+                    *inner_context = context;
+                    ClosureEntry::Done(PrecomputedType::ClosureComplete(Err(error)))
+                }
+                Ok(mut progress) => {
+                    checker.block_depth += 1;
+                    match checker.closure_body_advance(visit, &mut progress, None) {
+                        ClosureAction::Statement(statement) => {
+                            frames.push(Frame::Closure {
+                                expr,
+                                progress: Box::new(progress),
+                            });
+                            *pending_task = Some(Task::StatementSite(statement));
+                            ClosureEntry::Continue
+                        }
+                        ClosureAction::Value(value, child_context) => {
+                            let statement_child = progress.pending_statement.is_some();
+                            frames.push(Frame::Closure {
+                                expr,
+                                progress: Box::new(progress),
+                            });
+                            ClosureEntry::Value(value, child_context, statement_child)
+                        }
+                        ClosureAction::Done(checked) => {
+                            let result = checker.closure_finish(progress, checked);
+                            *inner_context = context;
+                            ClosureEntry::Done(PrecomputedType::ClosureComplete(result))
+                        }
+                    }
+                }
+            }
         }
         #[inline(never)]
         fn enter_neg_not<'a>(
@@ -11210,12 +11325,44 @@ impl Checker<'_> {
                 }
             }
             state.next += 1;
+            if checker.deferred_constructor_syntax
+                && state.next == 1
+                && let Expr::Call { span, .. } = state.expr
+                && let Some(binding) = checker.resolved.calls.get(&(span.start, span.end))
+                && matches!(&binding.target, ResolvedUse::Intrinsic(name)
+                    if crate::prelude::f5_array_intrinsic(name)
+                        .is_some_and(|entry| entry.identity == "prelude:join_arrays"))
+                && let Some(Expr::Array(items, _)) = args.get(state.next).map(|arg| &arg.value)
+                && items.is_empty()
+                && let Some(Some(first_type)) = state.values.first()
+                && (matches!(first_type, Type::Tainted | Type::Deferred(_))
+                    || matches!(first_type, Type::Array(element)
+                        if matches!(element.as_ref(), Type::Deferred(_))))
+            {
+                // This empty operand shares the first operand's unresolved type
+                // or error; it is not a second independent constructor.
+                state.values[state.next] = Some(first_type.clone());
+                state.next += 1;
+            }
             if state.next < args.len() {
                 let child = &args[state.next].value;
                 let mut expected = None;
                 let mut expected_span = None;
                 let mut push_value_context = false;
-                if let Expr::Call { span, .. } = state.expr
+                if checker.deferred_constructor_syntax
+                    && let Expr::Call { span, .. } = state.expr
+                    && let Some(binding) = checker.resolved.calls.get(&(span.start, span.end))
+                    && matches!(&binding.target, ResolvedUse::Intrinsic(name)
+                        if crate::prelude::f5_array_intrinsic(name)
+                            .is_some_and(|entry| entry.identity == "prelude:join_arrays"))
+                    && state.next == 1
+                    && let Some(Some(array_type)) = state.values.first()
+                    && let Type::Array(element) = array_type
+                {
+                    expected = Some(Type::Array(element.clone()));
+                }
+                if !checker.deferred_constructor_syntax
+                    && let Expr::Call { span, .. } = state.expr
                     && let Some(binding) = checker.resolved.calls.get(&(span.start, span.end))
                     && matches!(&binding.target, ResolvedUse::Intrinsic(name)
                         if crate::prelude::f5_array_intrinsic(name)
@@ -11255,7 +11402,25 @@ impl Checker<'_> {
                 return Resume::Evaluate(visit);
             }
             let values = std::mem::take(&mut state.values);
-            let outcome = if state.failed {
+            let outcome = if checker.deferred_constructor_syntax {
+                let Expr::Call { span, .. } = state.expr else {
+                    unreachable!("array intrinsic frame owns a call")
+                };
+                let binding = &checker.resolved.calls[&(span.start, span.end)];
+                let ResolvedUse::Intrinsic(name) = &binding.target else {
+                    unreachable!("array intrinsic frame owns a resolved prelude call")
+                };
+                let intrinsic =
+                    crate::prelude::f5_array_intrinsic(name).expect("array intrinsic binding");
+                Err(super::pending_f5::diagnostic(
+                    "L07",
+                    Span {
+                        file: span.file.clone(),
+                        start: span.start,
+                        end: span.start + intrinsic.spelling.len() as u64,
+                    },
+                ))
+            } else if state.failed {
                 Ok(Type::Tainted)
             } else {
                 values
@@ -12850,55 +13015,44 @@ impl Checker<'_> {
             } else {
                 let mut computed_leaf = None;
                 loop {
-                    match inner {
-                        Expr::Closure(closure) => {
-                            let context = inner_context.clone();
-                            match self.closure_begin(closure, inner_context.clone()) {
-                                Err(error) => {
-                                    inner_context = context;
-                                    computed_leaf =
-                                        Some(PrecomputedType::ClosureComplete(Err(error)));
-                                    break;
+                    if enter_f5_array_intrinsic(
+                        self,
+                        &mut frames,
+                        &mut inner,
+                        &mut inner_context,
+                        &mut visit,
+                        &mut ready_result,
+                    ) {
+                        continue 'evaluate;
+                    }
+                    let current = inner;
+                    match current {
+                        Expr::Closure(_) => match enter_closure(
+                            self,
+                            current,
+                            &mut frames,
+                            &mut inner_context,
+                            &mut visit,
+                            &mut pending_task,
+                        ) {
+                            ClosureEntry::Done(result) => {
+                                computed_leaf = Some(result);
+                                break;
+                            }
+                            ClosureEntry::Continue => continue 'evaluate,
+                            ClosureEntry::Value(value, child_context, statement_child) => {
+                                inner = value;
+                                inner_context = child_context;
+                                if statement_child {
+                                    visit = self.graph.child_fact(
+                                        visit,
+                                        span_key(value.span()),
+                                        FactRole::Statement,
+                                        FactInheritance::Empty,
+                                        FactInheritance::Inherit,
+                                    );
                                 }
-                                Ok(mut progress) => {
-                                    self.block_depth += 1;
-                                    match self.closure_body_advance(&mut visit, &mut progress, None) {
-                                        ClosureAction::Statement(statement) => {
-                                            frames.push(Frame::Closure {
-                                                expr: inner,
-                                                progress: Box::new(progress),
-                                            });
-                                            pending_task = Some(Task::StatementSite(statement));
-                                            continue 'evaluate;
-                                        }
-                                        ClosureAction::Value(value, child_context) => {
-                                            let statement_child = progress.pending_statement.is_some();
-                                            frames.push(Frame::Closure {
-                                                expr: inner,
-                                                progress: Box::new(progress),
-                                            });
-                                            inner = value;
-                                            inner_context = child_context;
-                                            if statement_child {
-                                                visit = self.graph.child_fact(
-                                                    visit,
-                                                    span_key(value.span()),
-                                                    FactRole::Statement,
-                                                    FactInheritance::Empty,
-                                                    FactInheritance::Inherit,
-                                                );
-                                            }
-                                            continue 'evaluate;
-                                        }
-                                        ClosureAction::Done(checked) => {
-                                            computed_leaf = Some(PrecomputedType::ClosureComplete(
-                                                self.closure_finish(progress, checked),
-                                            ));
-                                            inner_context = context;
-                                            break;
-                                        }
-                                    }
-                                }
+                                continue 'evaluate;
                             }
                         }
                         Expr::Group(value, span) => {
@@ -13145,26 +13299,6 @@ impl Checker<'_> {
                                 FactInheritance::Empty,
                                 FactInheritance::Empty,
                             );
-                        }
-                        Expr::Call { args, span, .. }
-                            if self.f5
-                                && !args.is_empty()
-                                && self.resolved.calls.get(&(span.start, span.end)).is_some_and(
-                                    |binding| matches!(
-                                        &binding.target,
-                                        ResolvedUse::Intrinsic(name)
-                                            if crate::prelude::f5_array_intrinsic(name).is_some()
-                                    ),
-                                ) =>
-                        {
-                            enter_array_intrinsic(
-                                self,
-                                &mut frames,
-                                &mut inner,
-                                &mut inner_context,
-                                &mut visit,
-                            );
-                            continue 'evaluate;
                         }
                         Expr::Call { args, span, .. }
                             if self.resolved.calls.get(&(span.start, span.end)).is_some_and(|binding| {
@@ -17255,20 +17389,6 @@ impl Checker<'_> {
         }
     }
 
-    fn array_intrinsic_witness_site(&self, expression: &Expr) -> u64 {
-        let mut value = expression;
-        while let Expr::Group(inner, _) | Expr::Unary { value: inner, .. } = value {
-            value = inner;
-        }
-        match value {
-            Expr::Name(_, span) => match self.resolved.uses.get(&span.start) {
-                Some(ResolvedUse::Local(local)) => local.name_span.start,
-                _ => expression.span().start,
-            },
-            _ => expression.span().start,
-        }
-    }
-
     fn check_f5_array_intrinsic(
         &mut self,
         expr: &Expr,
@@ -17297,31 +17417,13 @@ impl Checker<'_> {
             return Ok(Type::Tainted);
         };
         let (first_element, first_origin) = self.array_intrinsic_element(first_expr, first_type)?;
-        if matches!(&first_element, Type::Deferred(_))
-            && matches!(entry.identity, "prelude:pop" | "prelude:join_arrays")
-        {
-            let spelling = entry.spelling;
-            return Err(super::pending_f5::diagnostic(
-                "L07",
-                Span {
-                    file: span.file.clone(),
-                    start: span.start,
-                    end: span.start + spelling.len() as u64,
-                },
-            ));
-        }
         match entry.identity {
             "prelude:push" => {
                 let Some((value_expr, value_type)) = ordered(1) else {
                     return Ok(Type::Tainted);
                 };
-                let deferred_element = matches!(&first_element, Type::Deferred(_));
                 let witness = Self::primary_span(value_expr);
-                let expected_origin = if deferred_element {
-                    witness.clone()
-                } else {
-                    first_origin
-                };
+                let expected_origin = first_origin;
                 self.unify_with_expected_origin_independent(
                     first_element,
                     value_type.clone(),
@@ -17333,12 +17435,6 @@ impl Checker<'_> {
                         related_expected: true,
                     },
                 )?;
-                if deferred_element {
-                    self.graph.array_element_witnesses.insert(
-                        self.array_intrinsic_witness_site(first_expr),
-                        expected_origin,
-                    );
-                }
                 Ok(Type::Unit)
             }
             "prelude:pop" => Ok(Type::option(Arc::new(first_element))),
@@ -17347,17 +17443,6 @@ impl Checker<'_> {
                     return Ok(Type::Tainted);
                 };
                 let (second_element, _) = self.array_intrinsic_element(second_expr, second_type)?;
-                if matches!(&second_element, Type::Deferred(_)) {
-                    let spelling = entry.spelling;
-                    return Err(super::pending_f5::diagnostic(
-                        "L07",
-                        Span {
-                            file: span.file.clone(),
-                            start: span.start,
-                            end: span.start + spelling.len() as u64,
-                        },
-                    ));
-                }
                 let element = self.unify_with_expected_origin_independent(
                     first_element,
                     second_element,
@@ -17712,6 +17797,7 @@ pub(crate) fn check_with_partial_limit(
         tokens,
         resolved,
         f5: ast.f5_operators,
+        deferred_constructor_syntax: false,
         closures: HashMap::new(),
         saved_closures: HashMap::new(),
         generator_slots: HashMap::new(),
@@ -17796,6 +17882,8 @@ pub(crate) fn check_with_partial_limit(
             break;
         }
         checker.function_ordinal = u32::try_from(function_ordinal).unwrap_or(u32::MAX);
+        checker.deferred_constructor_syntax =
+            super::pending_f5::has_deferred_constructor_syntax(function);
         checker.occurrences =
             OccurrenceIndex::for_function(checker.function_ordinal, &function.body);
         checker.current_passes = 0;
@@ -19334,6 +19422,7 @@ mod quota_tests {
             tokens: Vec::new(),
             resolved,
             f5: false,
+            deferred_constructor_syntax: false,
             solver_steps: 0,
             solver_limit: 1_000_000,
             planning: false,

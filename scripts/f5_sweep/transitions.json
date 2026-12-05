@@ -1,0 +1,52 @@
+[
+ {
+  "id": "H1B-selector-logico",
+  "why": "F5-H1b: el selector logico bajo contexto I64 ahora se tipa (antes internal_error o error omitido)",
+  "allow_loss": false,
+  "match": {
+   "role": [
+    "index_read",
+    "index_assign",
+    "index_nested"
+   ],
+   "expr": [
+    "and",
+    "or",
+    "not",
+    "and3",
+    "mix"
+   ]
+  }
+ },
+ {
+  "id": "L07b-barrera",
+  "allow_loss": false,
+  "why": "L07b levanta la barrera solo en funciones sin sintaxis diferida. Al quedar visible el cuerpo, NX-E0102 corresponde a F5-A02 (?4.1/?9.2) y NX-E1105 a la exclusividad de la asignaci?n compuesta (?3.3/?3.3.1); en roles push_arg el eje api=none porque Push va en la plantilla del rol.",
+  "adr": "F0-0005 ?8.2 fila ?Push/Pop/JoinArrays pendiente?; ?4.1/?9.2 F5-A02; ?3.3/?3.3.1",
+  "match": {
+   "api": [
+    "len",
+    "pop",
+    "push1",
+    "join",
+    "push_after",
+    "pop_push",
+    "push_inner",
+    "join_inner",
+    "join_inner_lit",
+    "none"
+   ],
+   "container": [
+    "none",
+    "int",
+    "bool",
+    "int2"
+   ]
+  },
+  "lost_codes": [],
+  "added_codes": [
+   "NX-E0102",
+   "NX-E1105"
+  ]
+ }
+]
