@@ -426,3 +426,8 @@ Matriz de guardas AST a?adida; suite r?pida pas? debug 2260/2260 y release 2262/
 ## F5-L07b r4 - estado despu?s de campa?as (2026-12-05)
 
 Campa?as con SHA restaurado: C 7/7, supervivientes r3 7/7, D r4 14/14, D-prima r4 25/25. Puerta r?pida final pas? (2261 debug, 2263 release). El barrido y comparaci?n JSON exacta constan arriba. Falta la puerta completa en clon limpio, validaci?n independiente D/D-prima y publicaci?n ff a la rama.
+
+
+## F5-L07b r4 - puerta completa y reserva de pila
+
+El clon limpio del commit `e185fe3fe39574c0460405b61033d6df0df59dde` pas? `validate.sh`: fmt/clippy/selecci?n, debug 2283/2283, release 2285/2285, `f5-stack65` cinco de cinco por cada sonda. RD expl?cito 152/152 en debug y release. `/MAP` con rustc 1.99.1 midi? `drive=22352 B`, `resume_non_match=33368 B`, pareja 55720 B y margen +10840 B. Mutaciones completadas con SHA restaurado (7+7+14+25). Pendientes: publicar por FF en `f5-b3b-l07b`, comprobar HEAD remoto y revisi?n D/D-prima.

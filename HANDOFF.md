@@ -520,3 +520,6 @@ Actualizaci?n r4 (2026-12-05): se agreg? la matriz de posiciones AST y se ampli?
 
 
 Update r4 final local: mutaciones C 7/7, r3 7/7, D r4 14/14, D-prima r4 25/25 muertas con SHA restaurados; puerta r?pida final 2261 debug y 2263 release, sin fallos. Solo quedan puerta completa en clon limpio, veredicto independiente D/D-prima, commit/push ff y comprobaci?n del HEAD remoto.
+
+
+Update final local r4: la puerta completa termin? en clon limpio `e185fe3`: debug 2283/2283, release 2285/2285, stack65 5/5 para cada sonda; RD debug/release 152/152. `/MAP`: `drive=22352 B`, `resume_non_match=33368 B`, suma 55720 B, margen +10840 B. Mutaciones: C 7/7, r3 7/7, D 14/14 y D-prima 25/25. Solo restan push fast-forward y validaci?n D/D-prima.

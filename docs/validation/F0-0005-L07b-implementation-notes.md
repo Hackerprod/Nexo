@@ -352,3 +352,12 @@ Restauraci?n SHA-256 verificada por campa?a: `{"src/check/pending_f5.rs": "b17a1
 | `n18_stmt_if_then` | `pending.push(Node::Block(then_block, result_context));` -> `(omitido)` | `deferred_guard_ast_position_matrix_is_exhaustive` |
 
 Restauraci?n SHA-256 verificada por campa?a: `{"src/check/pending_f5.rs": "ad5a9d6905e74913946cc0b60b0b46f3cd1a3ea3c24f7029e99cb957e5a84a00", "src/check/types.rs": "39d85a0fe8f478ac1a7eb1643437069e1ff79171537669b2a605ceb5816e539f"}`.
+
+
+### Clean-clone gate and final resource measurements (2026-12-05)
+
+On clean clone `D:/nexo-work/val/f5-l07b-e185fe3` at commit `e185fe3fe39574c0460405b61033d6df0df59dde`, `sh scripts/validate.sh` completed successfully: fmt, clippy `-D warnings`, nextest selection, debug 2,283/2,283, release 2,285/2,285, and `f5-stack65.py` option/result probes 5/5 each. Explicit RD verification also passed 152/152 check/run pairs in debug and release, with zero snapshot differences.
+
+With rustc 1.99.1, `/MAP` plus the exact lib-test executable and dumpbin prologue scan measured `drive=22,352 B`, `resume_non_match=33,368 B`, pair `55,720 B`, margin `+10,840 B` to 65 KiB. The measured route sums were `drive?resume_expression_match?match_advance?selection_type=31,256 B`, `drive?resume_statement_match?selection_type=26,784 B`, `drive?resume_expression_match?check_against_context_one?expr_inner=45,616 B`, and `drive?resume_non_match?check_against_context_one?expr_inner=75,832 B`. All four routes remain within the configured stack ceiling; the canonical pair improves the prior cycle's 59,160 B baseline.
+
+The implementation and validation commit is still awaiting D/D? review and branch publication. No phase approval is implied.
