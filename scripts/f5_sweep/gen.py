@@ -21,6 +21,15 @@ EXPRS = [
     ("ctl_both", "(t<t)/(t<t+t)", "I64"),
     ("neg", "-3", "I64"), ("lit_bool", "true", "Bool"), ("lit_int", "7", "I64"),
 ]
+
+# B1 (D/D' de F5-F4): `and`/`or` como PADRE de una subexpresion F4 con el operando izquierdo defectuoso;
+# el derecho (not 1, 1==true, t>false, 1+t) tiene su propio error. Ej.: ((t and t)-(1<t+1)) or (not 1).
+_B1_LEFT = {"sub": "((t and t)-(1<t+1))", "orsub": "((t or t)-(t<t+t))", "div": "((t and t)/(1<t+1))"}
+_B1_RIGHT = {"not1": "(not 1)", "eqbool": "(1==true)", "gtbool": "(t>false)", "add": "(1+t)"}
+for _op in ("and", "or"):
+    for _ln, _l in _B1_LEFT.items():
+        for _rn, _r in _B1_RIGHT.items():
+            EXPRS.append((f"b1_{_op}_{_ln}_{_rn}", f"{_l} {_op} {_r}", "Bool"))
 # Contenedores (prefijo; nombre de variable a; tipo de elemento concreto/diferido)
 CONTAINERS = [
     ("def", "var a=[];", "diferido"),
@@ -64,6 +73,15 @@ ROLES_RHS = {
     "widx_2d_outer": ("a[0][{E}]={R};", IDX2),
     "widx_2d_first": ("a[{E}][0]={R};", IDX2),
     "ridx_2d_outer": ("let x=a[0][{E}];", IDX2),
+    # consumidores EXTERIORES del selector (D/D' F5-F4): z[E][0], Len(z[E]), -z[E], not z[E], z[E][0]+=z[0]
+    "ridx_outer_neg": ("let x=-a[{E}];", ("int",)),
+    "ridx_outer_not": ("let x=not a[{E}];", ("bool",)),
+    "ridx_outer_not_par": ("let x=not (a[{E}] and t);", ("bool",)),
+    "ridx_outer_len": ("let x=Len(a[{E}]);", IDX2),
+    "ridx_outer_2d0": ("let x=a[{E}][0];", IDX2),
+    "widx_outer_comp_arr": ("a[{E}][0]+=a[0];", IDX2),
+    "widx_outer_comp_elem": ("a[{E}][0]+=a[0][0];", IDX2),
+    "widx_outer_comp_1d": ("a[{E}]+=a[0];", IDX1),
     "ridx_2d_first": ("let x=a[{E}][0];", IDX2),
 }
 RHS = {"i64": "1", "bool": "true"}
@@ -89,6 +107,10 @@ def programs(seed: int, limit: int | None = None, roles=None, exprs=None, apis=N
     combos = [(r, e, c, a, n, None) for r, e, c, a, n in
               itertools.product(sorted(ROLES), ex, CONTAINERS, sorted(APIS), sorted(NEST))]
     cmap = {c[0]: c for c in CONTAINERS}
+    # Roles que no usan `a`: tambien sin contenedor (forma minima exacta de los repros F4/B1, sin ruido de NX-E0103)
+    NOA = ("let_init", "let_typed_i64", "let_typed_bool", "if_cond", "while_cond", "print_arg", "assign", "compound",
+           "array_elem", "some", "ok", "err", "closure_ret", "closure_bool")
+    combos += [(r, e, ("none", "", "-"), "none", n, None) for r in NOA for e in ex for n in sorted(NEST)]
     for r, (tpl, allowed) in sorted(ROLES_RHS.items()):
         rhs_axis = sorted(RHS) if "{R}" in tpl else [None]   # las lecturas no tienen valor
         combos += [(r, e, cmap[cn], a, n, rh) for e, cn, a, n, rh in

@@ -45,6 +45,11 @@ Por programa y por invocación (debug/release × check/run), si la firma (tipo d
 solo «sin `internal_error`»; el veredicto de cada diferencia sale del ADR. Las reglas de transición se añaden a `transitions.json` con
 `id`, `why`, `match` (ejes), y opcionalmente `base_kind`/`cand_kind`; cada corte documenta las suyas.
 
+## Ampliación B1 (D/D' de F5-F4)
+- **Consumidores exteriores del selector** (`ridx_outer_*`, `widx_outer_comp_*`): `-a[E]`, `not a[E]`, `not (a[E] and t)`, `Len(a[E])`, `a[E][0]`, `a[E][0]+=a[0]`, `a[E][0]+=a[0][0]`, `a[E]+=a[0]` con contenedor 1-D y 2-D.
+- **`and`/`or` como PADRE del izquierdo F4** (`b1_<op>_<izq>_<der>`: 24 expresiones): izquierdo ∈ `((t and t)-(1<t+1))`, `((t or t)-(t<t+t))`, `((t and t)/(1<t+1))`; derecho ∈ `(not 1)`, `(1==true)`, `(t>false)`, `(1+t)`. Repro B1 exacto: `fn Main(){let t=true;let x=((t and t)-(1<t+1)) or (not 1);}` (rol `let_init`, contenedor `none`).
+- Contenedor `none` (sin `var a`) para los roles que no usan `a`: formas mínimas sin ruido de `NX-E0103`. Corpus semilla 1: 203.136 fuentes; restringir con `--roles/--exprs/--apis`.
+
 ## Cómo añadir una transición sin ocultar regresiones
 Una regla de `transitions.json` explica diferencias esperadas de un corte; no puede ocultar una pérdida. Checklist antes de añadirla:
 1. **¿Solo añade?** La regla describe diagnósticos que el candidato recupera o añade (código, subcausa y span que el ADR exige y la base omitía). Declara `match` con los ejes mínimos (rol, expresión) y, si procede, `base_kind`/`cand_kind`.
