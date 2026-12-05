@@ -13,8 +13,8 @@ En lowering, la retención de préstamos de llamadas a intrínsecos ahora consid
 ## Evidencia ejecutada
 
 - Los siete tests nuevos `f0005_l07b` pasan en perfil nextest `default`, con `--profile f0-0005-b-v1` en sus invocaciones CLI. Cubren A01–A03, anotación contextual, B04/B05/B07, N05/N14, efectos de `JoinArrays`, transición válida a L08 y permanencia de L06.
-- Identidad: 20.000 programas del generador `D:/nexo-work/f5-l07b-out/identity.py`, comparados con `main` en `312d122`: 10.000 sin Array dinámico (0 diferencias) y 10.000 con Array/API (0 diferencias no explicadas). SHA-256 del corpus: `3b6dd05bb22fe4c590d686453a64432ba8c77accc85c27c57ca742cda6d79ac7`. El resumen/JSONL completo está en `D:/nexo-work/f5-l07b-out/identity/summary.json` y `identity.jsonl`; la comparación usa `check`.
-- G3b de referencia, antes de L07b, con el binario debug SHA-256 `733492720a16ebe300495745367f7f964a8f517b32dfeff809b4c7acb7c455b0` y release `c5db7372c65ec0d67a42feb7510af5cafb61b7bf24de5fcb3f2e64ba0521c10b`: 400 casos, 0 diferencias, manifiesto completo hasta L05b. JSONL: `C:/nexo-work/tmp/f5-l07b-g3b-before-pre-l07b.jsonl`.
+- Identidad: 20.000 programas del generador `generador externo historico del corpus (sustituido por scripts/f5_sweep/gen.py)`, comparados con `main` en `312d122`: 10.000 sin Array dinámico (0 diferencias) y 10.000 con Array/API (0 diferencias no explicadas). SHA-256 del corpus: `3b6dd05bb22fe4c590d686453a64432ba8c77accc85c27c57ca742cda6d79ac7`. El resumen/JSONL completo está en `resumen externo historico del diferencial` y `identity.jsonl`; la comparación usa `check`.
+- G3b de referencia, antes de L07b, con el binario debug SHA-256 `733492720a16ebe300495745367f7f964a8f517b32dfeff809b4c7acb7c455b0` y release `c5db7372c65ec0d67a42feb7510af5cafb61b7bf24de5fcb3f2e64ba0521c10b`: 400 casos, 0 diferencias, manifiesto completo hasta L05b. JSONL: `JSONL externo historico de G3b previo al corte`.
 - Mutación inversa de la unificación de `Push`: A02 y A03 fallaron; se restauró `src/check/types.rs` al SHA-256 `2C731E56EF5E23C11D3D63EE7A31007EE485EC8AFFA76D22C4CEE2FA0EEA4208`. Mutación inversa de retención para el parámetro intrínseco `Pop(edit a)`: el positivo de `Pop` falló; `src/ir/lower.rs` se restauró al SHA-256 `F6041D24FD4E734FA5636FB99690E3B4AFE2AC35D8D5B1B827DD642490CA6D8D`. Ambos archivos se compararon por SHA después de restaurar.
 - Marco canónico de referencia antes del corte: pareja `drive` + `resume_non_match` 59.160 B, margen +7.400 B sobre 66.560 B. Reproducido al final en rustc 1.99.1, perfil test con debuginfo, `--lib --no-run` y `/MAP`: `drive` 26.528 B + `resume_non_match` 33.560 B = 60.088 B, margen +6.472 B sobre 66.560 B (≥ +1.000 B). El ejecutable `nexo-49ce7addd662902a.exe` tiene SHA-256 `49905328c557ade5191451f1cfe2d6cb1e6f7fed8f75091f99a3efb525951039`; el mapa `f5-l07b-lib-test.map` tiene SHA-256 `79dbecd80531cccd168e5822439fada195dad38414e2663085d5432e7eb32ad9`. La pareja aumentó 928 B respecto a la línea base, conserva 6.472 B de margen. `f5-stack65.py`: `option_match126` y `result_match126`, 5/5 a 65 KiB cada una.
 
@@ -34,7 +34,7 @@ La laguna de notación de F5-N14: su fila de F0-0005 §9 escribe `origin=binding
 
 Se corrigió `scripts/f5_oracle/diagnostics.py::borrow_conflict` para transcribir el esquema Entity de forma independiente, sin ejecutar el CLI ni importar AST/IR/lowering/checker del prototipo. La corrección cubre `origin`, `binding` y `loan` del esquema `active_borrow_conflict`; el camino de `permission_escalation` no es emitido por este diagnóstico del oráculo. Se actualizaron los seis contratos NX-E1105 de `tests/fixtures/f5_oracle_literals.json` y las huellas esperadas de corpus que dependen del JSON de datos. `scripts/f5_oracle/selftest.py::check_nx_e1105_entity_serialization` fija kind/id para las tres entidades con `fn Main(){var a=[1];Push(edit a,Len(a));}`. Self-test completo: PASA; 32 semillas, 32.000 positivos y 32.000 negativos, 52 literales negativos y 52 reparaciones positivas. La mutación inversa que serializa `Entity` como cadena falla esa regresión (`AssertionError`); se restauró `diagnostics.py` al SHA-256 `4af745a2583c8fbaabded7bbd030459552fd5f049e83a97bc95cad61b01fbf12`.
 
-G3b repetido con oráculo corregido (400 ejecuciones, semillas 0–1, `L01b,L02b,L03b,L04b,L05b,L07b`, L06 todavía pendiente): 0 diferencias, 0 diferencias conocidas, 1.624 invocaciones físicas debug/release, `check`/`run`; manifiesto y perfil como arriba. Los 14 casos `borrow.live` coinciden ahora con Entity; no aparecieron diferencias de otros campos. Salida JSONL: `D:/nexo-work/f5-l07b-out/f5-l07b-g3b-entity-fixed.jsonl`; binarios debug/release SHA-256 `c2eec72194674e1748da4600edee806f1e4b19828a20252d40205926baae923d` / `e61dda0dea05f8d78ca0ce231ce088cfdf934060ae25cb69522f669bc8c2e834`.
+G3b repetido con oráculo corregido (400 ejecuciones, semillas 0–1, `L01b,L02b,L03b,L04b,L05b,L07b`, L06 todavía pendiente): 0 diferencias, 0 diferencias conocidas, 1.624 invocaciones físicas debug/release, `check`/`run`; manifiesto y perfil como arriba. Los 14 casos `borrow.live` coinciden ahora con Entity; no aparecieron diferencias de otros campos. Salida JSONL: `JSONL externo de G3b reconstruible con las semillas 0 a 1 y el manifiesto descritos en esta seccion`; binarios debug/release SHA-256 `c2eec72194674e1748da4600edee806f1e4b19828a20252d40205926baae923d` / `e61dda0dea05f8d78ca0ce231ce088cfdf934060ae25cb69522f669bc8c2e834`.
 
 ### Medición de pila
 
@@ -44,7 +44,7 @@ Se intentó extraer el predicado de detección de llamada Array a un helper loca
 
 ### Repetición final de puertas
 
-Después de corregir el serializador del oráculo, `sh scripts/validate.sh` completó fmt, clippy `-D warnings`, selección y suites completas: debug 2.266/2.266 (75 omitidos configurados), release 2.268/2.268 (76 omitidos configurados), `f5-stack65.py` 5/5 por sonda; exit 0. RD después: 152/152 check/run en debug y release, cero diferencias. Auditor C0: `240 sites (+4 reviewed additional sites)`, autoprueba pasa e inventario congelado SHA-256 `01929eeaec2d9d25278b6d408f52dda72dc4f51559ee5faa9186935e17f4c32d` intacto. Identidad frente a main `312d122`: 20.000 fuentes, 10.000 sin Array + 10.000 con Array, 0 diferencias no permitidas; SHA-256 del corpus `3b6dd05bb22fe4c590d686453a64432ba8c77accc85c27c57ca742cda6d79ac7` (mismo generador propio registrado anteriormente). `D:/nexo-work/f5-l07b-out/identity/summary.json` conserva el resumen completo.
+Después de corregir el serializador del oráculo, `sh scripts/validate.sh` completó fmt, clippy `-D warnings`, selección y suites completas: debug 2.266/2.266 (75 omitidos configurados), release 2.268/2.268 (76 omitidos configurados), `f5-stack65.py` 5/5 por sonda; exit 0. RD después: 152/152 check/run en debug y release, cero diferencias. Auditor C0: `240 sites (+4 reviewed additional sites)`, autoprueba pasa e inventario congelado SHA-256 `01929eeaec2d9d25278b6d408f52dda72dc4f51559ee5faa9186935e17f4c32d` intacto. Identidad frente a main `312d122`: 20.000 fuentes, 10.000 sin Array + 10.000 con Array, 0 diferencias no permitidas; SHA-256 del corpus `3b6dd05bb22fe4c590d686453a64432ba8c77accc85c27c57ca742cda6d79ac7` (mismo generador propio registrado anteriormente). `resumen externo historico del diferencial` conserva el resumen completo.
 
 ## Revisión C0 de D29
 
@@ -92,7 +92,7 @@ de I07c y se retira cuando la resolución diferida admita esos resultados sin in
 
 ### Cierre de C tras D' (2026-12-03)
 
-Se aplicó `D:/nexo-work/val-f5/dp-l07b-out/frame-variant.patch` (SHA-256
+Se aplicó `parche frame-variant reconstruible desde el diff registrado por el SHA-256 siguiente` (SHA-256
 `1f5fdae00559ebefbd428059790d8a84d5e6d0015929ba1d6dae53c07fe2bfbb`): el helper
 `enter_array_intrinsic` mueve el frame y su contexto mediante referencias mutables, y la
 continuación conserva `Box<ArrayIntrinsicProgress>`. Medición reproducida con `rustc 1.99.1`,
@@ -151,11 +151,11 @@ Se amplió la regresión L07 para cubrir `Pop` y `JoinArrays` en los seis roles 
 
 ### D3: reserva de pila
 
-El árbol D31 ya contiene la extracción validada aplicada desde `D:/nexo-work/val-f5/dp-l07b-out/frame-variant.patch`: helper `#[inline(never)]` con referencias mutables para la entrada del frame y `Box<ArrayIntrinsicProgress>` en la continuación. Medición lib-test canónica rustc 1.99.1, perfil test con debuginfo y `/MAP`: `drive=25.904 B`, `resume_non_match=33.368 B`, pareja `59.272 B`, margen `+7.288 B` sobre `66.560 B`; recupera `816 B` frente a los `60.088 B` previos. La puerta incluye las sondas option/result 5/5 a 65 KiB.
+El árbol D31 ya contiene la extracción validada aplicada desde `parche frame-variant reconstruible desde el diff registrado por el SHA-256 siguiente`: helper `#[inline(never)]` con referencias mutables para la entrada del frame y `Box<ArrayIntrinsicProgress>` en la continuación. Medición lib-test canónica rustc 1.99.1, perfil test con debuginfo y `/MAP`: `drive=25.904 B`, `resume_non_match=33.368 B`, pareja `59.272 B`, margen `+7.288 B` sobre `66.560 B`; recupera `816 B` frente a los `60.088 B` previos. La puerta incluye las sondas option/result 5/5 a 65 KiB.
 
 ### D4: búsqueda de contraejemplos para M05
 
-M05 retira únicamente el registro de `array_element_witnesses` al fijarse T por un `Push` sobre Array diferido. Búsqueda dirigida: 2.000 fuentes únicas, semilla determinista por índice, ocho familias (Push doble, agrupación, `fn`, `gen fn`, closure, alias local, rama `if`, expresión aritmética), check con `--profile f0-0005-b-v1`, base y mutante, 0 diferencias. Los dos binarios usaron el mismo archivo de fuente para excluir variación de ruta; JSONL en `D:/nexo-work/f5-l07b-out/m05-directed.jsonl`, SHA-256 `6548bffc38b2feb2b66fabbb5089c33fb4e01bc9e7b0e1ffd6cdce1c4dbaa764`. Archivo mutado `types.rs` SHA-256 `F99AE07A4762A6CE488BE6E166EC27497EE4948F1EF61308B5B0B86B514E3B56`; restauración comprobada a `347A46DA0BC24FE32E607BEC7F81F6D655B442A506575E2D40DD6DD81FAE5750`. No se halló contraejemplo: M05 queda nominal por falta de evidencia, no se afirma equivalencia.
+M05 retira únicamente el registro de `array_element_witnesses` al fijarse T por un `Push` sobre Array diferido. Búsqueda dirigida: 2.000 fuentes únicas, semilla determinista por índice, ocho familias (Push doble, agrupación, `fn`, `gen fn`, closure, alias local, rama `if`, expresión aritmética), check con `--profile f0-0005-b-v1`, base y mutante, 0 diferencias. Los dos binarios usaron el mismo archivo de fuente para excluir variación de ruta; JSONL en `salida JSONL externa historica de M05, reconstruible con su generador dirigido y semilla determinista`, SHA-256 `6548bffc38b2feb2b66fabbb5089c33fb4e01bc9e7b0e1ffd6cdce1c4dbaa764`. Archivo mutado `types.rs` SHA-256 `F99AE07A4762A6CE488BE6E166EC27497EE4948F1EF61308B5B0B86B514E3B56`; restauración comprobada a `347A46DA0BC24FE32E607BEC7F81F6D655B442A506575E2D40DD6DD81FAE5750`. No se halló contraejemplo: M05 queda nominal por falta de evidencia, no se afirma equivalencia.
 
 ### D5: defectos reproducidos, sin cambios de comportamiento
 
@@ -207,3 +207,77 @@ La primera repetición completa del barrido, después de corregir `JoinArrays([]
 **Cierre de C, 2026-12-05 (estado final del árbol):** `sh scripts/validate.sh` completó fmt, clippy, selección, debug 2.273/2.273 y release 2.275/2.275; `f5-stack65.py` pasó 5/5 para `option_match126` y `result_match126` a 65 KiB. Los binarios de ese gate pasaron RD 152/152 check/run tanto en debug como en release. La auditoría C0 pasó con 240 sitios (+4 revisados) y el self-test pasó. Reserva `/MAP` con rustc 1.99.1 y perfil test/debuginfo: `drive` 22.352 B + `resume_non_match` 33.368 B = 55.720 B; margen +10.840 B sobre 66.560 B, sobre el mínimo de +7.400 B. Ejecutable `f3a46217ded2bcdd4b13ab0b16a80c31cdd2899e19eeddc31244297dc72a2578`, mapa `d77de9c73e5ba9a599505f13f931a86c4cfe6541abc7a65378406db6971171bf`.
 
 El barrido final comparó 20.000 programas (`seed=44`, perfil `f0-0005-b-v1`, corpus SHA-256 `6b1ef191edae6d6bbe3195efe2d2de734c072c1480d6a3a8a731328a10a5a2e0`) con candidatos debug `128615b5231de6ff3185f6c51b0f20ea05411e11c6ad083da7de81eb2f6b7711` y release `d3f7e782cf847a390d7ea525c73c0fcb2936f9b0f5129a9b3d08f128656c3031`. Resultado: cero pérdida NETA, `internal_error`, pérdida de diagnósticos base, diferencia no explicada o divergencia debug/release y check/run; 12.923 iguales y 28.308 transiciones esperadas contabilizadas. El informe reproducible está en `F0-0005-L07b-D40-sweep-report.md` (SHA-256 `a81e0068c16340fb23517d09b337711f6e6292874731a9029b77b42c3a34c8da`). Los siete mutantes del criterio murieron; restauración SHA-256 confirmada: `pending_f5.rs` `75d97e886a6f6e7c3457de4b25cd4860695a29de567b12c3021d23b25d925384`, `types.rs` `a97afd327b5e4346a95363d417526cecc1f4921a9aa3309aa64bc1497505b85f`.
+
+## Correcciones de D/D' r3 (2026-12-05)
+
+**F1 — propagación de tipos contaminados.** `array_intrinsic_element` ahora devuelve `Tainted` cuando `internal_state` encuentra contaminación en cualquier profundidad del tipo raíz. Por eso `Push`, `Pop` y `JoinArrays` no ejecutan diagnósticos de dominio/elemento derivados de una inicialización que ya falló. La solución usa el estado de tipos que comparte el resto del checker; no inspecciona el texto ni la forma del programa. `array_intrinsics_propagate_tainted_root_types_without_cascades` fija los repros de D/D' y un Array anidado contaminado; cada salida es exactamente el NX-E0102 raíz, sin E0103 derivado.
+
+**F2 — identidad con `main` en sintaxis diferida.** Se conserva el contexto genérico existente de `main` para `JoinArrays(a,[])` y `JoinArrays(a,[None])`: el primer argumento fija el elemento del Array vacío, y `None` conserva E0113. No se añade ninguna resolución contextual nueva de L07b. `deferred_join_arrays_arguments_keep_main_diagnostics` cubre ambos órdenes, el caso anidado, `None` y los usos posteriores. La prueba exacta de `JoinArrays(v,[])` conserva solo L07 de la llamada, sin E0103 derivado del Array vacío.
+
+### Mutantes previos de C: parche y regresión
+
+| Mutante | Diff exacto de la edición | Regresión que lo mata |
+|---|---|---|
+| omit_empty_array | `if elements.is_empty() && !ignore_empty_array { return true; }` → `if false { return true; }` | `a_push_with_an_empty_array_remains_at_l07` |
+| omit_none | `Expr::Name(name, _) if name == "None" => return true,` → `Expr::Name(name, _) if name == "Never" => return true,` | `uncontextualized_union_constructors_keep_the_main_l07_boundary` |
+| omit_ok | `matches!(target_name, Some("Ok" | "Err"))` → `matches!(target_name, Some("Err"))` | `uncontextualized_union_constructors_keep_the_main_l07_boundary` |
+| omit_err | `matches!(target_name, Some("Ok" | "Err"))` → `matches!(target_name, Some("Ok"))` | `uncontextualized_union_constructors_keep_the_main_l07_boundary` |
+| omit_nested_empty_array_index | `if literal_array_contains_empty(target) {` → `if false && literal_array_contains_empty(target) {` | `deferred_api_cases_keep_the_main_diagnostic_json` |
+| invert_guard | `if checker.deferred_constructor_syntax {` → `if !checker.deferred_constructor_syntax {` | `push_constructor_type_mismatch_uses_the_array_element_context` |
+| program_wide_guard | `checker.deferred_constructor_syntax =\n    super::pending_f5::has_deferred_constructor_syntax(function);` → `checker.deferred_constructor_syntax = ast.functions.iter().any(\n    super::pending_f5::has_deferred_constructor_syntax,\n);` | `deferred_syntax_is_scoped_to_its_own_function` |
+
+Los siete fueron muertos por las pruebas listadas en ejecuciones con `--profile default`; antes de restaurar cada árbol se guardó su diff. SHA-256 final restaurado: `pending_f5.rs` `75d97e886a6f6e7c3457de4b25cd4860695a29de567b12c3021d23b25d925384`, `types.rs` `3fd3c2f18526d8dc275651f7ae24d174d8fcb25113d67df4fe3b08391e1e5568`.
+
+### Supervivientes reproducibles de D
+
+| Mutante | Par de programa que lo distingue | Test aislado |
+|---|---|---|
+| m7, guarda global al programa | `fn F(){let q=[];}fn Main(){var a=[1];Push(edit a,true);}` conserva E0102 en `Main` y E0103 del literal en `F` | `deferred_syntax_in_other_functions_does_not_guard_main` |
+| m9, cuerpo de brazos de `match` expresión | `fn Main(){let t=true;let m=match t{true=>{value:[];},false=>{value:[1];}};var a=[1];Push(edit a,true);}` | `deferred_syntax_guard_covers_expression_match_arms` |
+| m10, cuerpo de `while` | `fn Main(){while false{let q=[];}var a=[1];Push(edit a,true);}` | `deferred_syntax_guard_covers_while_bodies` |
+| m11, rama `else` de `if` sentencia | `fn Main(){if true{}else{let q=[];}var a=[1];Push(edit a,true);}` | `deferred_syntax_guard_covers_if_else_bodies` |
+| m13, `Group` | `fn Main(){let b=([]);var a=[1];Push(edit a,true);}` | `deferred_syntax_guard_covers_group_expressions` |
+| m14, operando binario | `fn Main(){let q=1+Len([]);var a=[1];Push(edit a,true);}` | `deferred_syntax_guard_covers_binary_operands` |
+| m15, cuerpo de `for` | `fn Main(){for i in 0..<2{let q=[];}var a=[1];Push(edit a,true);}` | `deferred_syntax_guard_covers_for_bodies` |
+
+Cada mutación inversa se guardó en un parche antes de restaurar. Las siete pruebas dirigidas las mataron; `pending_f5.rs` quedó restaurado al SHA-256 `75d97e886a6f6e7c3457de4b25cd4860695a29de567b12c3021d23b25d925384`, y `types.rs` al SHA-256 `3fd3c2f18526d8dc275651f7ae24d174d8fcb25113d67df4fe3b08391e1e5568`.
+
+### Auditoría de recorrido del AST
+
+El recorrido iterativo de `has_deferred_constructor_syntax` cubre cada variante compuesta; las variantes hoja no pueden esconder un descendiente. Esta matriz registra el nodo visitado y la regresión representativa:
+
+| Nivel | Variantes/nodos | Descenso comprobado |
+|---|---|---|
+| Sentencia | `Let`, `Assign`, `Return`, `GuardControl`, `Value`, `If`, `While`, `For`, `Match`, `Block`, `Expr` | Inicializador/valor/lugar/condición, ramas, cuerpos, selección, guards y expresiones; tests L07b y el corpus dirigido `scripts/f5_sweep` |
+| Expresión | `Closure`, `Array`, `Group`, `Unary`, `Neg`, `Not`, `Binary`, `Call`, `Index`, `If`, `Match` | Cuerpo/celdas/operando/argumentos/destino/selector/ramas; mutantes m9/m13/m14 y los pares de diferidos del corpus |
+| Hojas | `Name`, `Integer`, `Bool`, `Unit` | Sin hijos que puedan contener sintaxis diferida; `Name(None)` se trata explícitamente como disparador |
+| Contexto | `Else::Block`, `Else::If`, `IndexedTarget`, argumentos de llamada y guards de brazos | Descenso explícito; indexación de literal vacía usa `literal_array_contains_empty` y evita duplicar el diagnóstico del elemento |
+
+Se propone para la integración una transición `L07b-barrera` con `added_codes: [NX-E0102, NX-E1105]`, limitada a cuerpos de función **sin** sintaxis diferida; autoridad F0-0005 §4.1/§9.2 (F5-A02) y §3.3/§3.3.1. No se registra aquí como transición ejecutable: el barrido usa el `scripts/f5_sweep/transitions.json` de `main`.
+
+La nota D registró margen `+11.128 B`, pero la medida canónica reproducida por D y D' es **+10.840 B**: `drive=22.352 B`, `resume_non_match=33.368 B`, pareja `55.720 B` respecto a `66.560 B`. El mínimo de cierre es `+7.400 B`.
+
+Laguna menor pendiente: en E0102 de raíz no-array con `edit`, el primario incluye `edit` (`[23,29)`), frente al gemelo con función de usuario que marca solo el nombre (`[61,62)`). Dueño: F5/types. Fecha objetivo: 2026-12-12.
+
+SHA-256 de los arboles mutados de los siete supervivientes de D, verificados antes de restaurar: m7 `a1043fb69a01e4363824fcd9ad2eb9581e9f843784327a57e97a8a8224338095` (`types.rs`); m9 `3e1072f8b9ab2e367dfc783da490da129d3263386123c228568d094afe7bb4b7`; m10 `e92391f950b3b7a7c12e1af07ec7194ffcf29362fe4b650077715d110350a02d`; m11 `372edab5fe10500cc8db7c0726c7c137d503bcd286d617cb93987adf998d0eb1`; m13 `43a5c85101cfc68bec74ac226f0cda5f0b6c04f4704e749eda5b3b0a6e2db724`; m14 `57f58bd9344b94bc93cb9bae6dfb7431c8a1c8c5d88bf01ca6db361fc49b0224`; m15 `2ec38e48d5e4f59540a9a9fbae453726544ff256ba5dbd996533f1579f04b7ee`. Los parches exactos se guardaron fuera del arbol versionado antes de restaurar; los SHA finales restaurados de `pending_f5.rs` y `types.rs` constan en la tabla anterior.
+
+### Estado r4 del barrido dirigido
+
+`python -B -m scripts.f5_sweep.selftest` pasa. El generador produce 20.025 fuentes para seed 44 y limite 20.000; las 25 fuentes dirigidas cubren los ejes F1/F2. El diferencial de esas 25 fuentes, contra binarios debug/release construidos desde `origin/main` en `5ceb95a`, detecta dos divergencias estrictas en funciones con sintaxis diferida: `JoinArrays(a,[])` inline agrega NX-E0103 y `JoinArrays(a,[None])` agrega NX-E0113. `main` no emite esos diagnosticos porque resuelve los constructores con el tipo del primer operando. La correccion D46 exige quitar toda resolucion contextual, lo cual produce esas diferencias. La decision entre ambos requisitos esta pendiente; no se ejecuto ni se afirma PASS del barrido de 20.000 ni de la puerta final sobre este estado.
+
+
+## Cycle -13: D47 decision and F1/F2 implementation
+
+D47 from the coordinator resolves the conflict in favor of byte-identical JSON with `main` for every source whose function contains deferred element syntax. The generic behavior already present in `main` is preserved, including `JoinArrays(a,[])`, `JoinArrays([],a)`, `JoinArrays(a,[None])`, and `Push(edit a,None)`. No new contextual resolution is added by L07b. Only inline `[]` and `[None]` on the second `JoinArrays` operand receive the existing main behavior; a named second operand does not. If the first operand is already tainted or deferred, no second inline constructor diagnostic is added.
+
+F1 propagates `Tainted` from `array_intrinsic_element` before checking domain or element type. The mechanism uses the root type state and applies to all expression shapes, including reused results and nested arrays. Exact cases and the user-function analogue are in `array_intrinsics_propagate_tainted_root_types_without_cascades`.
+
+The proposed integration transition remains outside the versioned tree: `L07b-barrera`, `added_codes: [NX-E0102, NX-E1105]`, limited to functions without deferred syntax; authority F0-0005 sections 4.1/9.2 (F5-A02) and 3.3/3.3.1. The branch does not add a transition entry to `scripts/f5_sweep/transitions.json`; the differential uses main transitions plus an external proposal file.
+
+The required sweep contains at least 20,000 sources (`seed=44`, explicit `--profile default`), including APIs after tainted initializers (`Push`, `Pop`, `JoinArrays`, `Len`), reused tainted results, both deferred operand positions in `JoinArrays`, and `None` cases. Criteria: zero internal errors, net losses, lost base diagnostics, or unexplained correct-to-different transitions. Only an NX-E0006 transition in functions without deferred syntax can be explained. Every deferred source must be strictly identical to main across JSON fields, check/run, and debug/release. The full run completed 20,025 sources (corpus SHA-256 `b1729bf664f44213c869124e84db5d354f0c6703d4daa8f6e855f1552d5c2535`). It found 49 sources with a shared main/candidate `internal_error` (392 invocations across both binaries, profiles and commands). Strict deferred identity had zero differences over all 20,025 sources. The sweep does not pass the literal zero-internal-error criterion; coordinator disposition is pending.
+
+Minimal reproducible shared error: `fn Main(){let t=true;var a=[];a[(t or t)]=1;}` returns `driver_error/internal_error` in `main` and candidate under `f0-0005-b-v1`; the broader family is deferred empty/nested arrays indexed or written through logical Bool selectors. These defects are reproducible baseline behavior, not filtered or accepted. They require a separately reviewed scope because they are outside F1/F2 and may involve deferred projection handling.
+
+The seven prior C mutants and their regressions, seven D survivors and their source pairs, restore hashes, and AST traversal matrix are recorded above. The barrier and tests remain scoped to the function containing deferred syntax; m7 checks isolation across functions; m9/m10/m11/m13/m14/m15 cover expression match, while, else, Group, binary operand, and for.
+
+The complete `sh scripts/validate.sh` gate passed: fmt, clippy `-D warnings`, debug 2,283/2,283 (75 skipped), release 2,285/2,285 (76 skipped), and `f5-stack65` 5/5 for both probes. RD verification passed 152/152 in debug and release. The explicit `contextual_owner_and_adjacent_fact_boundaries_match_b1b_cli` test passed 1/1. C0 audit passed with 240 sites (+4 reviewed). The canonical margin measured by D and D' is +10,840 B (`drive` 22,352 B + `resume_non_match` 33,368 B = 55,720 B from 66,560 B), above the +7,400 B minimum, not +11,128 B. Remeasure the frame sizes before close. The minor root non-array E0102 span discrepancy with `edit` remains in Pending.md, owned by F5/types with target date 2026-12-12. External evidence is described by reproducible commands, seeds, versions, and hashes rather than local temp paths.

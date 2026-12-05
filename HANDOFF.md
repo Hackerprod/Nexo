@@ -496,3 +496,14 @@ Pendientes F2–F4 y límite D31: ver `Pending.md` y `docs/validation/F0-0005-L0
 Rama `f5-b3b-l07b` en `7fa39262c4d372458030809b993b41187c2c5659` (codigo validado; commits de implementacion desde `9623659`). D1 contextualiza solo el valor de Push; incluye Some/Ok/Err, Pop y anidamiento. D2 conserva L07 para Pop/JoinArrays diferidos en let, var, literal, closure, gen fn y fn. D3 conserva pareja TYPES 59.272 B, margen +7.288 B. M05 se busco en 2.000 fuentes dirigidas, cero diferencias; queda nominal sin contraejemplo. D5 esta registrado en la nota de implementacion, sin cambio de salida.
 
 Puerta completa sobre el codigo: Clippy sin warnings; debug 2.269/2.269 y release 2.271/2.271; sondas 65 KiB 5/5; RD 152/152 por perfil; C0 240 (+4 reviewed). Identidad frente a `312d122`: 20.000 fuentes con `--profile default`, cero diferencias no permitidas. D y D' deben revisar el arbol final; no declarar PASS ni integrar a main. F2-F4 y limite D31 siguen en `Pending.md`.
+
+## F5-L07b — estado r4 de C (2026-12-05)
+
+F1 propaga `Tainted` desde `array_intrinsic_element`; la regresion cubre Push, Pop, JoinArrays, resultado contaminado reutilizado, arrays anidados y el gemelo de funcion de usuario. F2 retiro la expectativa `Array<T>` que D46 habia agregado a `JoinArrays` en modo diferido. `cargo nextest run --profile default --test suite f0005_l07b` paso 24/24 y la regresion `contextual_owner_and_adjacent_fact_boundaries_match_b1b_cli` paso explicitamente. Los siete mutantes de D tienen par y regresion aislada; los siete murieron y se verifico la restauracion SHA-256.
+
+La muestra dirigida de `scripts/f5_sweep` tiene 25 fuentes y el generador amplio produce 20.025 con seed 44 y limite 20.000; su self-test paso. El diferencial contra `origin/main` detecto que `JoinArrays` con un operando inline `[]` o `[None]` bajo sintaxis diferida aun diverge de `main` al quitar el contexto (E0103/E0113). D46 exige simultaneamente quitar todo contexto y conservar identidad. La implementacion queda a la espera de esa decision; no se afirma que el barrido completo ni la puerta final pasaran en este arbol.
+
+
+## F5-L07b - cycle -13 after D47 (2026-12-05)
+
+D47 implementation: F1 propagates `Tainted`; F2 preserves byte-identical deferred JSON with `main`. Directed differential passed 25 sources. The full 20,025-source run has zero strict deferred differences, but 49 sources share a `driver_error/internal_error` in base and candidate (392 executions); this fails the literal zero-internal-error criterion and awaits coordinator disposition. Gate passed: debug 2,283/2,283, release 2,285/2,285; stack65 5/5; RD 152/152 each profile; C0 240 (+4 reviewed); explicit B1b contextual test 1/1. Canonical D/D' margin +10,840 B. No commit/push or PASS claim while sweep criterion remains unresolved.

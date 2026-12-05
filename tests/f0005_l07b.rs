@@ -59,6 +59,17 @@ fn type_mismatch(
     )
 }
 
+fn type_mismatch_without_expected(
+    expected_type: &str,
+    found_type: &str,
+    found_start: u64,
+    found_end: u64,
+) -> String {
+    format!(
+        r#"{{"schema_version":1,"profile_id":"{F5}","outcome":{{"kind":"rejected"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"{F5}","code":"NX-E0102","subcause":"type_mismatch","rule":"NX-E0102/type_mismatch","explanation_id":"NX-E0102/type_mismatch","severity":"error","stage":"types","message":"Invalid name, call or type in the proposed profile.","operation":"types.check","primary_span":{{"file":"case.n","start":{found_start},"end":{found_end}}},"related_spans":[{{"role":"found_type","span":{{"file":"case.n","start":{found_start},"end":{found_end}}}}}],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{"expected_type":"{expected_type}","found_type":"{found_type}"}}}}]}}"#
+    )
+}
+
 fn non_array_root() -> String {
     format!(
         r#"{{"schema_version":1,"profile_id":"{F5}","outcome":{{"kind":"rejected"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"{F5}","code":"NX-E0102","subcause":"not_indexable","rule":"NX-E0102/not_indexable","explanation_id":"NX-E0102/not_indexable","severity":"error","stage":"types","message":"Invalid name, call or type in the proposed profile.","operation":"types.check","primary_span":{{"file":"case.n","start":29,"end":35}},"related_spans":[{{"role":"found_type","span":{{"file":"case.n","start":29,"end":35}}}}],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{"expected_type":"domain:array","found_type":"Option<I64>"}}}}]}}"#
@@ -119,6 +130,180 @@ fn push_rejects_a_value_outside_the_element_type() {
     for (exit, output) in both(negative) {
         assert_eq!(exit, 1, "{output}");
         assert_eq!(output, expected);
+    }
+}
+
+#[test]
+fn array_intrinsics_propagate_tainted_root_types_without_cascades() {
+    // An initializer error already owns the diagnostic. Intrinsic domain and
+    // element checks must propagate its taint instead of inventing E0103.
+    let cases = [
+        (
+            "fn Main(){var a=[1,true];Push(edit a,1);}",
+            type_mismatch("I64", 17, 18, "Bool", 19, 23),
+        ),
+        (
+            "fn Main(){var a=[1+true];Push(edit a,1);}",
+            type_mismatch_without_expected("I64", "Bool", 19, 23),
+        ),
+        (
+            "fn Main(){var a=[1,true];Pop(edit a);}",
+            type_mismatch("I64", 17, 18, "Bool", 19, 23),
+        ),
+        (
+            "fn Main(){var a=[1,true];let b=JoinArrays(a,a);}",
+            type_mismatch("I64", 17, 18, "Bool", 19, 23),
+        ),
+        (
+            "fn Main(){var a=[[1,true]];Push(edit a[0],1);}",
+            type_mismatch("I64", 18, 19, "Bool", 20, 24),
+        ),
+        (
+            "fn Main(){let a=[1];let b=[true];let c=JoinArrays(a,b);let d=JoinArrays(c,a);}",
+            type_mismatch("I64", 17, 18, "Bool", 52, 53),
+        ),
+    ];
+    for (source, expected) in cases {
+        for (exit, output) in both(source) {
+            assert_eq!(exit, 1, "{source}: {output}");
+            assert_eq!(output, expected, "{source}");
+        }
+    }
+
+    // The user-function call analogue keeps its sole argument mismatch too.
+    let source = "fn J(a:view Array<I64>,b:view Array<I64>)->Array<I64>{return a;}fn Main(){let a=[1];let b=[true];let c=J(a,b);}";
+    for (exit, output) in both(source) {
+        assert_eq!(exit, 1, "{source}: {output}");
+        assert_eq!(
+            output.matches("\"code\":\"NX-E0102\"").count(),
+            1,
+            "{output}"
+        );
+        assert!(!output.contains("NX-E0103"), "{output}");
+    }
+}
+
+#[test]
+fn deferred_join_arrays_arguments_keep_main_diagnostics() {
+    // D47: deferred syntax preserves main's generic inline literal rule, but
+    // does not apply new context to a named second operand.
+    for source in [
+        "fn Main(){let a=[true];let b=[[1]];let c=JoinArrays(a,b);var e:Array<I64>=[];}",
+        "fn Main(){var v1=[[]];var v4=[[1],[2]];let v5=JoinArrays(v4,v1);}",
+        "fn Main(){var a=[1];var b=[];let c=JoinArrays(a,b);}",
+        "fn Main(){var a=[1];var b=[];let c=JoinArrays(b,a);}",
+        "fn Main(){var a=[1];let c=JoinArrays(a,[None]);}",
+        "fn Main(){var a=[1];Push(edit a,None);}",
+        "fn Main(){var a=[];Push(edit a,None);}",
+    ] {
+        let candidate = both(source);
+        assert_eq!(candidate[0], candidate[1], "{source}: {:?}", candidate);
+        assert_eq!(candidate[0].0, 1, "{source}: {}", candidate[0].1);
+        assert!(
+            !candidate[0].1.contains("internal_error"),
+            "{source}: {}",
+            candidate[0].1
+        );
+    }
+}
+
+#[test]
+fn deferred_syntax_keeps_f5_a01_a03_and_none_at_the_main_boundary() {
+    for source in [
+        "fn Main(){let a=[];}",
+        "fn Main(){var a=[];Push(edit a,1);Push(edit a,true);}",
+        "fn Main(){var a=[1];Push(edit a,None);}",
+        "fn Main(){var q=[];var a=[1];Push(edit a,None);}",
+    ] {
+        let outputs = both(source);
+        assert_eq!(outputs[0], outputs[1], "{source}: {outputs:?}");
+        assert_eq!(outputs[0].0, 1, "{source}: {}", outputs[0].1);
+        assert!(
+            !outputs[0].1.contains("NX-E0102"),
+            "{source}: {}",
+            outputs[0].1
+        );
+        if source.contains("Push(") && !source.contains("None") {
+            assert!(
+                outputs[0].1.contains("NX-E0103"),
+                "{source}: {}",
+                outputs[0].1
+            );
+            assert!(
+                outputs[0].1.contains("\"pending_scope\":\"L07\""),
+                "{source}: {}",
+                outputs[0].1
+            );
+        }
+    }
+}
+
+#[test]
+fn deferred_syntax_in_other_functions_does_not_guard_main() {
+    // Mutant m7 changed the guard from per function to program-wide.
+    let source = "fn F(){let q=[];}fn Main(){var a=[1];Push(edit a,true);}";
+    let expected = rejected_diagnostics(&[
+        deferred_array(13, 15),
+        diagnostic_object(&type_mismatch("I64", 34, 35, "Bool", 49, 53)),
+    ]);
+    for (exit, output) in both(source) {
+        assert_eq!(exit, 1, "{output}");
+        assert_eq!(output, expected);
+    }
+}
+
+#[test]
+fn deferred_syntax_guard_covers_expression_match_arms() {
+    // Mutant m9 skipped expression-match arm bodies.
+    let source = "fn Main(){let t=true;let m=match t{true=>{value:[];},false=>{value:[1];}};var a=[1];Push(edit a,true);}";
+    let start = source.find("Push(").unwrap() as u64;
+    let expected = l07(start, start + "Push".len() as u64);
+    for (exit, output) in both(source) {
+        assert_eq!(exit, 1, "{source}: {output}");
+        assert_eq!(output, expected, "{source}");
+    }
+}
+
+#[test]
+fn deferred_syntax_guard_covers_while_bodies() {
+    // Mutant m10 skipped the body of a while statement.
+    assert_pending_guard("fn Main(){while false{let q=[];}var a=[1];Push(edit a,true);}");
+}
+
+#[test]
+fn deferred_syntax_guard_covers_if_else_bodies() {
+    // Mutant m11 skipped the else branch of an if statement.
+    assert_pending_guard("fn Main(){if true{}else{let q=[];}var a=[1];Push(edit a,true);}");
+}
+
+#[test]
+fn deferred_syntax_guard_covers_group_expressions() {
+    // Mutant m13 stopped the walk at a Group expression.
+    assert_pending_guard("fn Main(){let b=([]);var a=[1];Push(edit a,true);}");
+}
+
+#[test]
+fn deferred_syntax_guard_covers_binary_operands() {
+    // Mutant m14 skipped an operand inside a binary expression.
+    assert_pending_guard("fn Main(){let q=1+Len([]);var a=[1];Push(edit a,true);}");
+}
+
+#[test]
+fn deferred_syntax_guard_covers_for_bodies() {
+    // Mutant m15 skipped the body of a for statement.
+    assert_pending_guard("fn Main(){for i in 0..<2{let q=[];}var a=[1];Push(edit a,true);}");
+}
+
+fn assert_pending_guard(source: &str) {
+    let start = source.find("Push(").unwrap() as u64;
+    let empty = source.find("[]").unwrap() as u64;
+    let expected = rejected_diagnostics(&[
+        deferred_array(empty, empty + 2),
+        diagnostic_object(&l07(start, start + "Push".len() as u64)),
+    ]);
+    for (exit, output) in both(source) {
+        assert_eq!(exit, 1, "{source}: {output}");
+        assert_eq!(output, expected, "{source}");
     }
 }
 

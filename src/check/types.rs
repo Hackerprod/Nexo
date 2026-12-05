@@ -11325,23 +11325,51 @@ impl Checker<'_> {
                 }
             }
             state.next += 1;
-            if checker.deferred_constructor_syntax
+            let is_join_arrays_call = if let Expr::Call { span, .. } = state.expr {
+                checker
+                    .resolved
+                    .calls
+                    .get(&(span.start, span.end))
+                    .is_some_and(|binding| {
+                        matches!(&binding.target, ResolvedUse::Intrinsic(name)
+                            if crate::prelude::f5_array_intrinsic(name)
+                                .is_some_and(|entry| entry.identity == "prelude:join_arrays"))
+                    })
+            } else {
+                false
+            };
+            let skip_join_array_literal = checker.deferred_constructor_syntax
                 && state.next == 1
-                && let Expr::Call { span, .. } = state.expr
-                && let Some(binding) = checker.resolved.calls.get(&(span.start, span.end))
-                && matches!(&binding.target, ResolvedUse::Intrinsic(name)
-                    if crate::prelude::f5_array_intrinsic(name)
-                        .is_some_and(|entry| entry.identity == "prelude:join_arrays"))
-                && let Some(Expr::Array(items, _)) = args.get(state.next).map(|arg| &arg.value)
-                && items.is_empty()
-                && let Some(Some(first_type)) = state.values.first()
-                && (matches!(first_type, Type::Tainted | Type::Deferred(_))
-                    || matches!(first_type, Type::Array(element)
-                        if matches!(element.as_ref(), Type::Deferred(_))))
-            {
-                // This empty operand shares the first operand's unresolved type
-                // or error; it is not a second independent constructor.
-                state.values[state.next] = Some(first_type.clone());
+                && is_join_arrays_call
+                && state.values.first().is_some_and(|first| {
+                    let unresolved = state.failed
+                        || first.as_ref().is_some_and(|ty| {
+                            matches!(ty, Type::Tainted | Type::Deferred(_))
+                                || matches!(ty, Type::Array(element) if internal_state(element).is_some())
+                        });
+                    let known_array = first
+                        .as_ref()
+                        .is_some_and(|ty| matches!(ty, Type::Array(_)));
+                    let Expr::Call { args, .. } = state.expr else {
+                        unreachable!()
+                    };
+                    let Some(Expr::Array(items, _)) =
+                        args.get(state.next).map(|argument| &argument.value)
+                    else {
+                        return false;
+                    };
+                    let only_none = items.len() == 1
+                        && matches!(items.first(), Some(Expr::Name(name, _)) if name == "None");
+                    (items.is_empty() && (known_array || unresolved))
+                        || (only_none && unresolved)
+                });
+            if checker.deferred_constructor_syntax && skip_join_array_literal {
+                // Preserve main's inline JoinArrays equality for [] and
+                // [None]. If the first operand is unresolved, do not add a
+                // second constructor diagnostic from the same call.
+                if let Some(Some(first_type)) = state.values.first() {
+                    state.values[state.next] = Some(first_type.clone());
+                }
                 state.next += 1;
             }
             if state.next < args.len() {
@@ -11349,6 +11377,9 @@ impl Checker<'_> {
                 let mut expected = None;
                 let mut expected_span = None;
                 let mut push_value_context = false;
+                // Preserve main's inline literal resolution for JoinArrays:
+                // only an inline [] or [None] uses the first operand's
+                // element. A named variable must keep its own diagnostics.
                 if checker.deferred_constructor_syntax
                     && let Expr::Call { span, .. } = state.expr
                     && let Some(binding) = checker.resolved.calls.get(&(span.start, span.end))
@@ -11358,6 +11389,10 @@ impl Checker<'_> {
                     && state.next == 1
                     && let Some(Some(array_type)) = state.values.first()
                     && let Type::Array(element) = array_type
+                    && internal_state(element).is_none()
+                    && let Expr::Array(items, _) = child
+                    && items.len() == 1
+                    && matches!(items.first(), Some(Expr::Name(name, _)) if name == "None")
                 {
                     expected = Some(Type::Array(element.clone()));
                 }
@@ -17338,6 +17373,9 @@ impl Checker<'_> {
         got: &Type,
     ) -> Result<(Type, Span), Box<Diagnostic>> {
         let origin = Self::primary_span(expression);
+        if internal_state(got) == Some(Type::Tainted) {
+            return Ok((Type::Tainted, origin));
+        }
         self.check_intrinsic_domain(expression, got, "domain:array")?;
         let mut value = expression;
         while let Expr::Group(inner, _) | Expr::Unary { value: inner, .. } = value {
