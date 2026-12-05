@@ -10051,7 +10051,6 @@ impl Checker<'_> {
         place: &'a Expr,
         value: &'a Expr,
         lhs: Type,
-        recovered_place_type: Option<(Type, Span)>,
     ) -> (OwnedCheckContext, AssignmentProgress<'a>) {
         let local = self.expression_variable(place).or_else(|| {
             if let Expr::Name(_, span) = place {
@@ -10075,10 +10074,7 @@ impl Checker<'_> {
             } else {
                 None
             };
-            let expected = concrete
-                .clone()
-                .or(projected.clone())
-                .or(recovered_place_type.clone());
+            let expected = concrete.clone().or(projected.clone());
             let root = self.root(local);
             let nested_shape = self.graph.type_nodes[&root]
                 .array_child
@@ -10095,9 +10091,7 @@ impl Checker<'_> {
             };
             let expected_span = expected
                 .as_ref()
-                .filter(|_| {
-                    projected.is_some() || recovered_place_type.is_some() || !intrinsic_origin
-                })
+                .filter(|_| projected.is_some() || !intrinsic_origin)
                 .filter(|(_, origin)| origin.start < Self::primary_span(place).start)
                 .map(|(_, origin)| origin.clone());
             (
@@ -10666,7 +10660,6 @@ impl Checker<'_> {
             else {
                 unreachable!("assignment frame owns an assignment")
             };
-            let mut recovered_place_type = None;
             let lhs = match result {
                 Ok(lhs) => lhs,
                 Err(error) if error.operation == Operation::AnalysisLimit => {
@@ -10688,7 +10681,7 @@ impl Checker<'_> {
                     if !recovered_left {
                         return Resume::Next(Err(error), visit);
                     }
-                    recovered_place_type = checker.known_assignment_place_type(place);
+                    let recovered_place_type = checker.known_assignment_place_type(place);
                     checker.record_error(error);
                     checker.graph.fact_mut(visit).tainted = true;
                     recovered_place_type
@@ -10696,8 +10689,7 @@ impl Checker<'_> {
                         .map_or(Type::Tainted, |(ty, _)| ty.clone())
                 }
             };
-            let (mut context, progress) =
-                checker.prepare_assignment_rhs(visit, place, value, lhs, recovered_place_type);
+            let (mut context, progress) = checker.prepare_assignment_rhs(visit, place, value, lhs);
             if let Some(required) = compound_operand_type(*op) {
                 context.expected = Some(required);
                 context.expected_span = None;

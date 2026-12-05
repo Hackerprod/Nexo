@@ -7,7 +7,7 @@
   {
     "id": "F4-operando-izquierdo-logico",
     "why": "F5-F4 recupera el NX-E0102 del primer operando aritmetico incompatible; conserva los diagnosticos independientes del derecho segun F0-0005 A2 §13.17 y F0-0002 §4.1.2",
-    "match": {"expr": ["bad_arith_l", "bad_or_l", "f4_and", "f4_or"]},
+    "match": {"role": ["widx_assign", "widx_compound", "widx_nested_sel", "widx_2d_outer", "widx_2d_first", "ridx_2d_outer", "ridx_2d_first"], "expr": ["bad_arith_l", "bad_or_l", "bad_mul_r", "bad_mod_or", "bad_add_r", "q7", "f4_and", "f4_or"]},
     "base_kind": "rejected",
     "cand_kind": "rejected"
   }

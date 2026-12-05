@@ -347,6 +347,23 @@ fn f4_indexed_assignment_roles_preserve_place_rhs_and_independent_errors() {
 }
 
 #[test]
+fn f4_recovered_selector_preserves_concrete_assignment_place_type() {
+    // ADR-derived: the first write fixes a[0] to Bool. The later invalid
+    // selector contributes its independent arithmetic diagnostics, and the
+    // concrete place type still rejects the I64 assignment value.
+    let source = "fn Main(){let t=true;var a=[];a[0]=true;a[(t and t)/(1<t+1)]=1;}";
+    assert_pair(
+        source,
+        &rejected(&[
+            type_error(43, 50, "I64", "Bool", None),
+            type_error(55, 56, "I64", "Bool", None),
+            type_error_with_related(61, 62, "Bool", "I64", Some((35, 39)), None),
+        ]),
+        "recovered-selector-keeps-concrete-place-type",
+    );
+}
+
+#[test]
 fn f4_deferred_array_writes_match_the_adr_derivation() {
     // Hand-derived from F0-0005 A2 §13.17 (leftmost incompatible I64 operand)
     // and F0-0002 §4.1.2, especially §4.1.2 l.303: an invalid selector does

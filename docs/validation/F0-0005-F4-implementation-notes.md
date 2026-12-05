@@ -154,3 +154,74 @@ La suite base del gate completo pasa sin esos fallos. Evidencia bruta de mutante
 
 Estado de C: implementación, evidencia, barrido, mutación y puerta mecánica completos; lista para D/D'.
 No se declara PASS de D/D', integración a main ni aprobación de fase.
+
+### Cierre D r2 — n7, mutantes muertos y pérdidas L1–L3
+
+La regresión `f4_recovered_selector_preserves_concrete_assignment_place_type` añade el contraejemplo n7
+como alta pura. El `a[0]=true` previo fija el elemento a Bool; por ello la salida normativa completa
+conserva el diagnóstico de selector izquierdo `[43,50)` (I64/Bool), el hijo derecho independiente
+`[55,56)` (I64/Bool) y el conflicto posterior de asignación `[61,62)` (Bool/I64, origen relacionado
+`true` `[35,39)`). El esperado se transcribió de A2 §13.17 y §4.1.2.3, no se tomó del candidato.
+Se comprueba en `check` y `run`. n7 se mutó para no recuperar el tipo concreto y la prueba aislada
+falló como se esperaba (nextest exit 100: faltaba el tercer diagnóstico). Tras restaurarlo,
+`src/check/types.rs` volvió exactamente a SHA-256 `B3012DA4CB9150038FE3E2772E701672271D791A6D6F12C4DC5E4F59F3AE6FFB`;
+el diff de la mutación quedó guardado fuera del árbol versionado.
+
+Se retiró la recuperación redundante `.or(recovered_place_type)` del tipo esperado y su condición
+correspondiente en `expected_span`. En la ruta alcanzable, el tipo concreto o la proyección esperada
+ya determina esos campos; n10 y n11 no cambiaron ninguna salida en 2.994 programas. El tipo
+recuperado sigue alimentando el RHS y el tipo de la asignación, por lo que se elimina solo la
+alternativa no alcanzable. La puerta completa se repite tras esta reducción.
+
+Lagunas preexistentes que quedan para `Pending.md` del coordinador, sin cambios en este corte:
+
+- n16: `fn Main(){let t=true;let b=false;var z=[];z[0]=true;z[0][(t or b)-(t<t+t)]=1+true;}`.
+  El mutante «cualquier sitio recuperable» conserva el contexto suficiente para informar el defecto
+  independiente del RHS; el candidato lo pierde. Esa conservación sigue mejor §4.1.2.5, que obliga
+  a recorrer hijos independientes y no suprimir C por contaminación de otra ocurrencia.
+- m13: `fn Main(){let t=true;let b=false;let n=3;let x=((n and ((b or t)+1)) or (1<t));}`.
+  Forzar la taint hace aparecer el diagnóstico independiente de `<` que el candidato omite; ese
+  comportamiento del mutante es más conforme a §4.1.2.5. No se corrige aquí.
+
+| Caso y programa | Salida de `main` | Salida del candidato | Derivación manual de §4.1.2.3 y §4.1.2.5 |
+|---|---|---|---|
+| L1 `fn Main(){let t=true;var z=[1,2];let y=z[(t and t)/(1<t+1)][0];}` | `NX-E0102/not_indexable` en el acceso exterior; `NX-E0102/type_mismatch` en `t` `[54,55)` | `NX-E0102/type_mismatch` en `t and t` `[42,49)` y en `t` `[54,55)` | Esperados: C izquierdo con `expected_type=I64`, `found_type=Bool`, primario `[42,49)`; C interno con `I64`/`Bool`, primario `[54,55)`. El `not_indexable` exterior necesita la validez de la selección que ya falló, así que es V y se omite. |
+| L2 `fn Main(){let t=true;var z=[true];let y=-(z[(t and t)/(1<t+1)]);}` | `NX-E0102/type_mismatch` en el acceso dentro de `-`; `NX-E0102/type_mismatch` en `t` `[57,58)` | `NX-E0102/type_mismatch` en `t and t` `[45,52)` y en `t` `[57,58)` | Esperados: C izquierdo con `I64`/`Bool`, primario `[45,52)`; C interno con `I64`/`Bool`, primario `[57,58)`. El tipo de `z[S]` para el consumidor `-` depende del selector ya inválido; el mismatch exterior es V y se omite. |
+| L3 `fn Main(){let t=true;let b=false;var z=[[]];z[(t and t)/(1<t+1)][0]+=z[0];}` | C en `t and t` `[47,54)`; C en `t` `[59,60)`; `NX-E0103` sobre consumidor `[0]` `[64,67)` | C en `t and t` `[47,54)`; C en `t` `[59,60)` | Esperados: esos dos C del selector, ambos `NX-E0102/type_mismatch` con `I64`/`Bool`. El `NX-E0103` perdido se ancla en el consumidor `[0]` de `z[S]`, no en el constructor `[]`; necesita el resultado/indexabilidad del acceso inválido, por lo que es V. La obligación propia de un constructor irresuelto sería C con primario sobre el constructor, preservada por §4.1.2.2; no es el diagnóstico L3 reportado. |
+
+Las tres pérdidas de `main` son V conforme a §4.1.2.5: la primera y la segunda necesitan la validez
+de una base/acceso previo; la tercera necesita el resultado de `z[S]` para comprobar el selector
+exterior. No se añadió excepción para L1–L3 ni se tocó la zona diferida.
+
+### Cierre mecánico C — F5-F4 r3
+
+Tras retirar n10/n11, `sh scripts/validate.sh` pasó con el target persistente `D:/nexo-work/target-f5-f4`:
+debug 2268/2268 (75 omitidos), release 2270/2270 (76 omitidos); pila `option_match126` y
+`result_match126` 5/5 cada una a 65 KiB. Con `/MAP` y rustc 1.99.1, `drive=25.840 B`,
+`resume_non_match=31.912 B`, pareja 57.752 B y margen canónico **+8.808 B** sobre 66.560 B
+(mínimo +7.400 B). El ejecutable lib-test medido tiene SHA-256
+`07e11174fab2c96d7e6a94eb38be14103a341dcde7cecf8991657880b344c445`; el mapa,
+`d0b9fb2b6b8dfdeb8930050fe88064dcab4389a170b286533daf6fc1cbbb7eb0`. RD: 152/152 pares en
+debug y release; C0: 240 sitios. Pasaron 1/1 la regresión n7 y 1/1
+`contextual_owner_and_adjacent_fact_boundaries_match_b1b_cli`.
+
+El barrido completo de 10.000 programas usó el `scripts/f5_sweep` de `origin/main`, seed 41,
+perfil `f0-0005-b-v1`, roles `widx_assign,widx_compound,widx_nested_sel,widx_2d_outer,
+widx_2d_first,ridx_2d_outer,ridx_2d_first`, bases SHA-256
+`5bf6b80271d2c704520038bc4ff510f51d0c688bbe42589c71d055f1fed276cd` /
+`67b9963c933e1935040382d770371eaad48399069a0e563d23442805386bf6a0` y candidatos
+`ce4affeb52bb6015b4d0fa2aa34d833146c25a083cd61c8246261f6dafa814da` /
+`2a96940b1ad06aa6bfc9323e3a3c9873facc56ce46c42cc21b6b0ce49b1984b4`. SHA-256 del corpus:
+`ee00abecc22da44868130733580fe5155603b051931037f886858d4213637031`. La primera clasificación
+marcó como no explicados 9.700 cambios; la inspección comprobó que cada uno agrega un
+`NX-E0102` propio del selector (9.700 salidas) y que 2.948 salidas incluyen además `NX-E0103`
+propio del constructor `[]` sin pérdida de ningún diagnóstico base. Se amplió únicamente la
+transición `F4-operando-izquierdo-logico` a esos siete roles y a los seis patrones inválidos del
+generador oficial (`bad_arith_l`, `bad_or_l`, `bad_mul_r`, `bad_mod_or`, `bad_add_r`, `q7`, más
+`f4_and`/`f4_or` históricos). La reclasificación del mismo corpus quedó en 9.700 transiciones
+esperadas, 7.575 iguales, **0** pérdidas, **0** `internal_error` nuevos, **0** cambios no
+explicados, **0** divergencias debug/release y **0** divergencias check/run. La regla clasifica
+solo los diagnósticos C nuevos del selector/constructor; L1–L3 siguen sin regla de pérdida.
+
+Estado de C: puerta completa y evidencia mecánica completas en `f5-f4-omision-izquierdo`; no se
+declara PASS de D/D', integración a `main` ni aprobación de fase.
