@@ -4025,6 +4025,7 @@ struct Checker<'a> {
     generator_item: Option<Type>,
     loop_depth: usize,
     errors: Vec<Box<Diagnostic>>,
+    recovered_binary_left_sites: Vec<Span>,
     range_for_spans: HashSet<(u64, u64)>,
     allowed_range_spans: HashSet<(u64, u64)>,
 }
@@ -10050,6 +10051,7 @@ impl Checker<'_> {
         place: &'a Expr,
         value: &'a Expr,
         lhs: Type,
+        recovered_place_type: Option<(Type, Span)>,
     ) -> (OwnedCheckContext, AssignmentProgress<'a>) {
         let local = self.expression_variable(place).or_else(|| {
             if let Expr::Name(_, span) = place {
@@ -10073,7 +10075,10 @@ impl Checker<'_> {
             } else {
                 None
             };
-            let expected = concrete.clone().or(projected.clone());
+            let expected = concrete
+                .clone()
+                .or(projected.clone())
+                .or(recovered_place_type.clone());
             let root = self.root(local);
             let nested_shape = self.graph.type_nodes[&root]
                 .array_child
@@ -10090,7 +10095,9 @@ impl Checker<'_> {
             };
             let expected_span = expected
                 .as_ref()
-                .filter(|_| projected.is_some() || !intrinsic_origin)
+                .filter(|_| {
+                    projected.is_some() || recovered_place_type.is_some() || !intrinsic_origin
+                })
                 .filter(|(_, origin)| origin.start < Self::primary_span(place).start)
                 .map(|(_, origin)| origin.clone());
             (
@@ -10136,6 +10143,39 @@ impl Checker<'_> {
                 parent_fact: visit,
             },
         )
+    }
+
+    fn known_assignment_place_type(&mut self, place: &Expr) -> Option<(Type, Span)> {
+        let mut expression = place;
+        let mut indices = 0usize;
+        loop {
+            match expression {
+                Expr::Group(inner, _) => expression = inner,
+                Expr::Index { target, .. } => {
+                    indices += 1;
+                    expression = target;
+                }
+                _ => break,
+            }
+        }
+        let Expr::Name(_, span) = expression else {
+            return None;
+        };
+        let ResolvedUse::Local(local) = self.resolved.uses.get(&span.start)? else {
+            return None;
+        };
+        let known = self.graph.locals.get(&local.name_span.start)?.clone();
+        let (mut ty, origin) = known
+            .variable
+            .and_then(|variable| self.concrete(variable))
+            .unwrap_or((known.ty, known.origin));
+        for _ in 0..indices {
+            let Type::Array(item) = ty else {
+                return None;
+            };
+            ty = item.as_ref().clone();
+        }
+        Some((ty, origin))
     }
 
     fn finish_assignment_rhs(
@@ -10609,6 +10649,72 @@ impl Checker<'_> {
                 },
                 visit,
             }
+        }
+        #[inline(never)]
+        fn resume_assignment_place<'a>(
+            checker: &mut Checker<'_>,
+            statement: &'a Statement,
+            visit: FactId,
+            value_key: (u64, u64),
+            result: Result<Type, Box<Diagnostic>>,
+            continuation: (&mut Vec<Frame<'a>>, &mut &'a Expr, &mut OwnedCheckContext),
+        ) -> Resume {
+            let (frames, inner, inner_context) = continuation;
+            let Statement::Assign {
+                place, op, value, ..
+            } = statement
+            else {
+                unreachable!("assignment frame owns an assignment")
+            };
+            let mut recovered_place_type = None;
+            let lhs = match result {
+                Ok(lhs) => lhs,
+                Err(error) if error.operation == Operation::AnalysisLimit => {
+                    return Resume::Next(Err(error), visit);
+                }
+                Err(error) => {
+                    // Preserve an F4 left-domain failure's independent RHS
+                    // context when the place type is already concrete.
+                    let recovered_left = error.primary_span.as_ref().is_some_and(|site| {
+                        checker
+                            .recovered_binary_left_sites
+                            .iter()
+                            .position(|candidate| candidate == site)
+                            .is_some_and(|index| {
+                                checker.recovered_binary_left_sites.remove(index);
+                                true
+                            })
+                    });
+                    if !recovered_left {
+                        return Resume::Next(Err(error), visit);
+                    }
+                    recovered_place_type = checker.known_assignment_place_type(place);
+                    checker.record_error(error);
+                    checker.graph.fact_mut(visit).tainted = true;
+                    recovered_place_type
+                        .as_ref()
+                        .map_or(Type::Tainted, |(ty, _)| ty.clone())
+                }
+            };
+            let (mut context, progress) =
+                checker.prepare_assignment_rhs(visit, place, value, lhs, recovered_place_type);
+            if let Some(required) = compound_operand_type(*op) {
+                context.expected = Some(required);
+                context.expected_span = None;
+                context.check_here = true;
+                context.related_expected = false;
+            }
+            frames.push(Frame::AssignmentValue(Box::new(progress)));
+            let next_visit = checker.graph.child_fact(
+                visit,
+                value_key,
+                FactRole::Expression,
+                FactInheritance::Empty,
+                FactInheritance::Inherit,
+            );
+            *inner = value;
+            *inner_context = context;
+            Resume::Evaluate(next_visit)
         }
         #[inline(never)]
         fn enter_for<'a>(
@@ -11191,38 +11297,17 @@ impl Checker<'_> {
                     });
                 }
                 Frame::AssignmentPlace(statement) => {
-                    let lhs = match result {
-                        Ok(lhs) => lhs,
-                        Err(error) => {
-                            result = Err(error);
-                            return Resume::Next(result, visit);
-                        }
-                    };
-                    let Statement::Assign {
-                        place, op, value, ..
-                    } = statement
-                    else {
+                    let Statement::Assign { value, .. } = statement else {
                         unreachable!("assignment frame owns an assignment")
                     };
-                    let (mut context, progress) =
-                        checker.prepare_assignment_rhs(visit, place, value, lhs);
-                    if let Some(required) = compound_operand_type(*op) {
-                        context.expected = Some(required);
-                        context.expected_span = None;
-                        context.check_here = true;
-                        context.related_expected = false;
-                    }
-                    frames.push(Frame::AssignmentValue(Box::new(progress)));
-                    visit = checker.graph.child_fact(
+                    return resume_assignment_place(
+                        checker,
+                        statement,
                         visit,
                         span_key(value.span()),
-                        FactRole::Expression,
-                        FactInheritance::Empty,
-                        FactInheritance::Inherit,
+                        result,
+                        (frames, inner, inner_context),
                     );
-                    *inner = value;
-                    *inner_context = context;
-                    return Resume::Evaluate(visit);
                 }
                 Frame::AssignmentValue(progress) => {
                     let parent_fact = progress.parent_fact;
@@ -16576,6 +16661,7 @@ impl Checker<'_> {
             pending_before,
             right_tainted,
         } = progress;
+        let left_domain_failed = left != Type::I64 && left != Type::Tainted;
         let result = match outcome {
             Ok(right_failed) => self.check_against_context_one(
                 visit,
@@ -16589,6 +16675,24 @@ impl Checker<'_> {
             ),
             Err(error) => Err(error),
         };
+        let arithmetic_left = match expr {
+            Expr::Binary {
+                op, left: operand, ..
+            } if super::operators::is_arithmetic(op, self.f5) && left_domain_failed => {
+                Some(operand.as_ref())
+            }
+            _ => None,
+        };
+        if let (Some(operand), Err(error)) = (arithmetic_left, &result)
+            && error.operation != Operation::AnalysisLimit
+            && error.code == "NX-E0102"
+            && error.subcause.as_deref() == Some("type_mismatch")
+            && error.primary_span.as_ref() == Some(&Self::primary_span(operand))
+            && error.data.get("expected_type") == Some(&DataValue::String("I64".into()))
+            && let Some(site) = error.primary_span.as_ref()
+        {
+            self.recovered_binary_left_sites.push(site.clone());
+        }
         self.graph.fact_mut(visit).tainted |= right_tainted;
         result
     }
@@ -17367,6 +17471,7 @@ pub(crate) fn check_with_partial_limit(
         generator_item: None,
         loop_depth: 0,
         errors: Vec::new(),
+        recovered_binary_left_sites: Vec::new(),
         range_for_spans: HashSet::new(),
         allowed_range_spans: HashSet::new(),
         graph: InferenceGraph {
@@ -18980,6 +19085,7 @@ mod quota_tests {
             generator_item: None,
             loop_depth: 0,
             errors: Vec::new(),
+            recovered_binary_left_sites: Vec::new(),
             range_for_spans: HashSet::new(),
             allowed_range_spans: HashSet::new(),
             closures: HashMap::new(),

@@ -486,3 +486,8 @@ Evidencia de la mutación acotada a lo nuevo del corte (739 sustituciones respec
 ## F5-L05b — B2b en validación (2026-12-01)
 
 En la rama `f5-b2b-l05b` desde `86be04e`, L05b conecta el tipado de extremos I64 y el uso directo de rangos en `for` con la estrategia Range verificada en `InferredTypes`; `lower` conserva la barrera L08. Solo se retiró el pendiente L05. La puerta completa del implementador, RD 152/152, objetivo 15/29, sonda 65 KiB y diferencial L05→L08 están en `docs/validation/F0-0005-L05b-implementation-notes.md`. Implementación en validación; D y D' aún deben revisar. No ejecutar fuentes nuevas antes de L08 ni declarar cerrada la fase F0.
+
+
+### F5-F4 — C listo para D/D' (2026-12-04)
+
+La implementación de F5-F4 en `f5-f4-omision-izquierdo` está completa desde `6a2beb9`. C cerró la puerta completa (debug 2267/2267, release 2269/2269), pila con margen +8.808 B, RD 152/152 por perfil, C0 240, el test contextual explícito y el barrido oficial de 20.000 (0 pérdidas base, 0 errores internos nuevos, 0 diferencias no explicadas). Las mutaciones requeridas se probaron y restauraron; evidencia, SHA y límites en `docs/validation/F0-0005-F4-implementation-notes.md`. Pendiente revisión independiente D/D'; no declarar PASS de D, integrar a main ni aprobar fase hasta el flujo correspondiente.

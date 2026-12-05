@@ -390,3 +390,8 @@ Para reproducir: `scripts/gate.sh <commit>`; diferencial contra `be8c47c` y `310
 ## F5-L05b — recuperación del implementador (2026-12-01)
 
 Trabajo en `D:/nexo-work/f5-l05b`, rama `f5-b2b-l05b` desde `86be04e`. Si se interrumpe antes del commit, conservar `D:/nexo-work/f5-l05b-out/wip-20261201.patch` y `wip-20261201-evidence.md`; el árbol contiene la implementación reconstruida y la nota de evidencia. La puerta completa del árbol actual pasó; revisar su log y la medición `/MAP` solo como evidencia de C, no como PASS de D/D'. Registrar el SHA final y la fecha en `.scratch/luna-c0c1-estado.md`; nunca integrar en `main` desde el carril C.
+
+
+### F5-F4 — recuperación de la sesión C (2026-12-04)
+
+Rama `f5-f4-omision-izquierdo`, base `6a2beb9`. Implementación, tests nuevos y nota de evidencia están en el árbol de trabajo. `src/check/types.rs` debe tener SHA-256 `26ba758ac3f5c6baef9ce600e5bf52218970846d4666f2217f158d29f4a4bc16` tras la restauración de mutantes. Evidencia r6 y hashes de binarios/corpus/report en `docs/validation/F0-0005-F4-implementation-notes.md`; logs de mutación fuera de Git en `D:/nexo-work/f5-f4-out/mutations-r6/`. La puerta completa ya pasó sobre `D:/nexo-work/target-f5-f4`; si el árbol de producción cambia, repetirla. Estado listo para D/D', sin afirmar veredicto independiente ni integración a main.

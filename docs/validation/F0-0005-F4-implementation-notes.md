@@ -20,6 +20,32 @@ F0-0005 A2 §13.17 exige `I64` para `+ - * / %` y diagnostica el primer operando
 
 Los esperados de test son literales JSON transcritos de esta derivación, independientes del binario probado.
 
+## Ampliación D41: asignaciones indexadas y elemento diferido
+
+En el flujo de `Checker::drive`, la continuación de `AssignmentPlace` devolvía de inmediato
+cualquier error del lugar asignable. Eso omitía por completo la visita del valor a la derecha,
+incluidos sus diagnósticos independientes. La corrección extrae esa continuación a
+`resume_assignment_place`: conserva el error del lugar, marca el hecho de asignación como tainted
+y continúa con el valor usando un tipo desconocido para el lugar. La misma ruta sirve para
+`z[E]=rhs`, `z[E]+=rhs`, `z[a[E]]=rhs`, `q[0][SEL]=v` y `q[SEL][0]=v`; no selecciona por forma,
+operador ni texto fuente. El sitio inventariado `span_key(value.span())` continúa en
+`resume_non_match`, sin aumentar el inventario C0.
+
+La batería nueva contiene 960 variantes representativas de asignaciones simples, compuestas,
+anidadas y bidimensionales: `and/or` izquierdo × cinco operadores aritméticos × cuatro defectos
+del operando derecho × seis formas del lugar × valores derechos compatibles e incompatibles.
+Sus JSON esperados se derivan de F0-0005 A2 §13.17 y de las prioridades locales de F0-0002 §4.1.2,
+y comprueban la salida completa de `check` y `run`.
+
+D41 permite que al recuperarse el error izquierdo aparezcan en la zona de elemento diferido los
+diagnósticos que ya emite el drenaje existente: E0102 izquierdo recuperado y E0103 de `[]` cuando
+el selector inválido no fija el elemento. No se añadió código en `resolve_pending_projections`,
+`branch_accept` ni el drenaje. Doce casos adicionales (D01–D12) fijan JSON esperado derivado a
+mano: `[]`, `[[]]`, escrituras simples/compuestas y lugares anidados, selector con `and/or` y
+operando derecho defectuoso, y valor de asignación compatible/incompatible. Estos son los únicos
+cambios de salida autorizados en la zona diferida; sus resultados de validación se consignan
+abajo tras completar el barrido.
+
 ## Reproducción y regresiones
 
 Los binarios base privados de `d326d7b` tienen SHA-256 debug `733492720a16ebe300495745367f7f964a8f517b32dfeff809b4c7acb7c455b0` y release `c5db7372c65ec0d67a42feb7510af5cafb61b7bf24de5fcb3f2e64ba0521c10b`. Se ejecutaron S1–S11, Q7 y C1–C6: 18 fuentes × check/run × debug/release = 72 invocaciones. La base coincide en todos los perfiles/modos: S1–S11 omiten el diagnóstico izquierdo; Q7 produce dos y omite el tercero.
@@ -43,3 +69,88 @@ El barrido estándar completo procesó 30.600 fuentes (seed 1; corpus SHA-256 `9
 - `f5-frame-sizes.py` con rustc 1.99.1, perfil test por defecto, `/MAP` y prólogo: `drive` 25.840 B, `resume_non_match` 33.160 B, pareja 59.000 B, margen **+7.560 B** sobre 66.560 B (mínimo +7.400 B). SHA del ejecutable lib-test `22abb93d60954728e4af770cce1eaeb01f53c093841be36535bc49d85a4bf6b3`.
 - RD normativo: debug y release 152/152 pares cada uno; diferencias de snapshots 0 (informativas). Objetivo 15/29. Auditor C0: 240 sitios, sin altas de `span_key` por este cambio. El barrido propio y el estándar no exhibieron cambios de programa no explicados; el único incidente operativo del barrido estándar fueron seis timeouts transitorios que no reaparecieron en las repeticiones aisladas.
 - Fuera de alcance: no se resuelven otros hallazgos o lagunas; no se amplía F4 a proyecciones, temporales u orden de cierre.
+
+## Revalidación D41 — estado actual
+
+La corrección en raíz conserva el diagnóstico del lugar fallido y visita el RHS mediante
+`resume_assignment_place`. La causa del caso `z[E]=rhs` con arreglo concreto era perder el contexto
+de tipo del elemento al convertir el lugar fallido a `Tainted`; la causa del caso `z=[]` era que
+ese contexto no debe inferir una proyección cuando el selector no es válido. La regla ahora retiene
+el tipo del lugar solo cuando la ruta semántica produjo un error de dominio del operando izquierdo
+de una operación aritmética. `known_assignment_place_type` recupera tipos ya concretos recorriendo
+el binding y los índices del lugar; no infiere tipos para proyecciones aún diferidas. El origen se
+marca al producirse el diagnóstico de dominio, no mediante filtros de fuente, forma de lugar ni
+nombre. Un error de lugar sin esa marca conserva la terminación anterior y no habilita nuevos
+diagnósticos del valor. No se tocó `resolve_pending_projections`, `branch_accept` ni el drenaje diferido.
+
+Se añadieron 960 pares indexados con JSON completo de `check` y `run`, y 12 casos D01–D12 de
+elemento diferido con esperados transcritos manualmente de F0-0005 A2 §13.17 y F0-0002 §4.1.2,
+incluido E0103 para `[]`/`[[]]` cuando el selector inválido no fija el elemento. Los ocho tests F4
+dirigidos pasan, incluidos los seis roles de escritura, sus valores compatibles/incompatibles y
+el control de selector Bool que no aporta contexto.
+
+La puerta completa sobre este árbol terminó: debug 2267/2267 (75 omitidos), release 2269/2269
+(76 omitidos), `option_match126`/`result_match126` 5/5 en debug a 65 KiB. La comprobación
+explícita `contextual_owner_and_adjacent_fact_boundaries_match_b1b_cli` pasó 1/1. RD dio 152/152
+pares en debug y release, snapshots informativas 0; auditoría C0: 240 sitios y cero altas.
+Medición `/MAP` sobre el lib-test exacto con rustc 1.99.1: `drive=25.840 B`,
+`resume_non_match=31.912 B`, pareja 57.752 B, margen canónico **+8.808 B** sobre 66.560 B
+(mínimo exigido +7.400 B); ejecutable SHA-256 `312427f17f6222ae1c98ab31ad36935cfaceeba3ed89020242590ba126141486`,
+mapa SHA-256 `5e296cd7751f69615161d62f8fc93ba53cf1326f14d00ca4e91ed0107fec0d8e`.
+El r3 previo (seed 41, 3.845/20.000) pertenece a un árbol anterior. En r4, a 11.243/20.000,
+el clasificador encontró 44 transiciones no explicadas, todas por contexto RHS en asignaciones
+compuestas con selector lógico inválido sin fallo aritmético izquierdo F4. Repro mínimo:
+`fn Main(){let t=true;var a=[true];let j=JoinArrays(a,a);a[t and t]+=true;}`. Base daba E0006
+del lugar y E0102 del selector; la recuperación amplia añadió un E0102 para el valor. Se corrigió
+la causa raíz: solo continúa con contexto RHS cuando el error del lugar coincide con el diagnóstico
+de dominio izquierdo aritmético que el verificador marcó; los demás errores del lugar conservan
+la terminación previa. r4 se detuvo al primer hallazgo y sus conteos no son evidencia de éxito.
+El intento r5 también se descartó: la puerta usó el target local del clon y el barrido reutilizó
+binarios persistentes de un árbol previo, lo que reprodujo la misma diferencia de r4 y divergió
+debug/release. La puerta y el barrido r6 usan explícitamente `D:/nexo-work/target-f5-f4`; no se
+atribuyen al árbol actual los conteos r5.
+
+La repetición r6 con el arnés oficial `origin/main` `28b29e5`, bases `d326d7b`, seed 41, los siete
+roles de lectura/escritura indexada y límite 20.000 terminó completa. La validación de C está cerrada
+en la rama; falta la revisión independiente D/D'.
+
+### Evidencia final C — F5-F4 D41
+
+El barrido oficial `scripts/f5_sweep/cli.py` comparó base de `d326d7b` y arnés `origin/main` `28b29e5`
+con los binarios del gate actual, seed 41, perfil `f0-0005-b-v1`, 20.000 programas únicos y roles
+`widx_assign,widx_compound,widx_nested_sel,widx_2d_outer,widx_2d_first,ridx_2d_outer,ridx_2d_first`.
+El SHA-256 de corpus es `63adebf6ac4048abe99b4a8cac52103251af8b6d905726e93cf8fa376ef8a2b2`; el reporte
+clasifica 15.156 programas iguales y 19.376 transiciones esperadas `F4-left-diagnostic` (conteo por
+salida de perfil/verbo). Hubo **0** pérdidas de diagnóstico de base, **0** `internal_error` nuevo,
+**0** `correcto->distinto no explicado`, **0** divergencias debug/release y **0** divergencias check/run.
+Las transiciones corresponden a la recuperación del diagnóstico F4 clasificada por el arnés. En las
+1.807 fuentes únicas del barrido con contenedor `[]` o `[[]]` que difirieron, la salida solo añadió
+NX-E0102 del selector y, donde el elemento pendiente se drenó, NX-E0103 del constructor vacío: 5.648
+salidas diferenciales por perfil/verbo, cero diagnósticos perdidos y ningún otro código/subcausa/span
+alterado. D01–D12 son los pares manuales que derivan esas reglas en los seis contextos pedidos; no se
+cambió el código del drenaje. SHA-256: `meta.json`
+`0c7428d9f70d10c90263f4d9c1a7f6a27153a52adcab01963f80999c04b3d7ea`, `results.jsonl`
+`6fbbc35b4d998e54d317056eebb682ecec1a2e3f8825a213a8a6a46bf292d64e`, `report.json`
+`d3091082452dda34eb3bca10895356b170994cfc9039e766bf2b76f9f6aedfa9`.
+Binarios candidatos: debug `4c606553ad92241eeefe97bb47599e9fc216909df1031b61d567ee43ea9889d8`, release
+`8b0d263fc15ca970d7d6a839a57cdb1d93a46203e30eeb25f083e9ab8eef889c`.
+
+La puerta completa actual pasó con target persistente `D:/nexo-work/target-f5-f4`: debug 2267/2267
+(75 omitidos), release 2269/2269 (76 omitidos), pila `option_match126` y `result_match126` 5/5
+cada una a 65 KiB. La reserva medida se mantiene en 57.752 B para el par de marcos y margen
+canónico **+8.808 B**; RD 152/152 por perfil; auditoría C0 240 sitios; la regresión explícita
+`contextual_owner_and_adjacent_fact_boundaries_match_b1b_cli` pasó 1/1.
+
+Mutantes de núcleo, todos ejecutados con `--profile default` y suite completa, sin filtrar ejecutables;
+cada corrida restauró `src/check/types.rs` al SHA-256 `26ba758ac3f5c6baef9ce600e5bf52218970846d4666f2217f158d29f4a4bc16`.
+Omitir `|= right_tainted`, invertir a `|= !right_tainted`, limitar el merge a `result.is_ok()`, y el
+mutante `only_division` murieron con pruebas F4 nuevas. Los mutantes D' de omisión e inversión también
+murieron, incluido el contraejemplo exacto de taint derecho con comparación posterior. La mutación de
+asignación directa `= right_tainted` falló primero una regresión preexistente no relacionada cuando se
+usó fail-fast; se repitió la suite completa sin fail-fast, con resultado 2262/2267 y cinco fallos,
+incluida `f4_merges_right_taint_without_erasing_left_taint` (regresión nueva que exhibe el mutante).
+La suite base del gate completo pasa sin esos fallos. Evidencia bruta de mutantes fuera del árbol:
+`D:/nexo-work/f5-f4-out/mutations-r6/`.
+
+Estado de C: implementación, evidencia, barrido, mutación y puerta mecánica completos; lista para D/D'.
+No se declara PASS de D/D', integración a main ni aprobación de fase.
