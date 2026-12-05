@@ -4,7 +4,7 @@ Ejes: rol (donde cae la expresion) x expresion x contenedor/elemento x API x ani
 Cada programa lleva sus ejes; el orden y la muestra dependen solo de la semilla.
 """
 from __future__ import annotations
-import hashlib, itertools, json, random
+import hashlib, itertools, json, random, re
 
 # Expresiones: (nombre, texto, tipo) -- t es Bool, a/b arrays se declaran en el prefijo.
 EXPRS = [
@@ -19,6 +19,7 @@ EXPRS = [
     ("bad_mod_or", "(t or t)%(1<t+1)", "I64"),
     ("q7", "(t and t)/((true==1)+((t and t)>=true))", "I64"),
     ("ctl_both", "(t<t)/(t<t+t)", "I64"),
+    ("or_b_plus1", "(t or b)+1", "I64"), ("and_b_plus1", "(t and b)+1", "I64"),   # N2: usan `b` (let b=false;)
     ("neg", "-3", "I64"), ("lit_bool", "true", "Bool"), ("lit_int", "7", "I64"),
 ]
 
@@ -56,6 +57,11 @@ ROLES = {
     "err": "let y:Result<I64,I64>=Err({E});",
     "closure_ret": "let f=fn ()->I64{{return {E};}};",
     "closure_bool": "let f=fn ()->Bool{{return {E};}};",
+    "match_scrut1": "match ({E}){{_=>{{let z=1+t;}}}}",
+    "match_scrut2": "match ({E}){{{P1}=>{{let z=1+t;}},{P2}=>{{let z=2+t;}}}}",
+    "for_iter": "for i in {E}..<3{{let z=1+t;}}",
+    "call_arg": "AssertEq({E},1);",
+    "ret_fn": "let y=G();",
     "neg_paren": "let x=-({E});",
     "not_paren": "let x=not ({E});",
     "assign": "var z=0;z={E};",
@@ -99,6 +105,8 @@ APIS_EXTRA = {
     "join_inner": ("Push(edit a[0],1);let c=JoinArrays(a[0],a[0]);", "", ("def2", "int2")),
     "join_inner_lit": ("Push(edit a[0],1);let c=JoinArrays(a[0],[2]);", "", ("def2", "int2")),
 }
+# Funciones de nivel superior para roles que las necesitan (la E se evalua dentro con su propio `t`/`b`).
+TOP = {"ret_fn": "fn G()->I64{{let t=true;let b=false;return {E};}}"}
 NEST = {0: "{E}", 1: "({E})", 2: "(({E}))", 3: "((({E})))"}
 
 
@@ -111,7 +119,8 @@ def programs(seed: int, limit: int | None = None, roles=None, exprs=None, apis=N
     cmap = {c[0]: c for c in CONTAINERS}
     # Roles que no usan `a`: tambien sin contenedor (forma minima exacta de los repros F4/B1, sin ruido de NX-E0103)
     NOA = ("let_init", "let_typed_i64", "let_typed_bool", "if_cond", "while_cond", "print_arg", "assign", "compound",
-           "array_elem", "some", "ok", "err", "closure_ret", "closure_bool")
+           "array_elem", "some", "ok", "err", "closure_ret", "closure_bool", "match_scrut1", "match_scrut2", "for_iter",
+           "call_arg", "ret_fn", "neg_paren", "not_paren")
     combos += [(r, e, ("none", "", "-"), "none", n, None) for r in NOA for e in ex for n in sorted(NEST)]
     for r, (tpl, allowed) in sorted(ROLES_RHS.items()):
         rhs_axis = sorted(RHS) if "{R}" in tpl else [None]   # las lecturas no tienen valor
@@ -143,13 +152,15 @@ def programs(seed: int, limit: int | None = None, roles=None, exprs=None, apis=N
             tpl = ROLES[role]
         else:
             tpl = ROLES_RHS[role][0].replace("{R}", RHS.get(rhs, ""))
-        body = tpl.replace("{E}", e).replace("{{", "{").replace("}}", "}")
-        pre = "let t=true;" + cpre
+        p1, p2 = ("true", "false") if ty == "Bool" else ("0", "_")
+        body = tpl.replace("{P1}", p1).replace("{P2}", p2).replace("{E}", e).replace("{{", "{").replace("}}", "}")
+        top = TOP.get(role, "").replace("{E}", e).replace("{{", "{").replace("}}", "}")
+        pre = "let t=true;" + ("let b=false;" if re.search(r"\bb\b", et) else "") + cpre
         if api in APIS:
-            src = "fn Main(){" + pre + APIS[api] + body + "}"
+            src = top + "fn Main(){" + pre + APIS[api] + body + "}"
         else:
             a_pre, a_post, _ = APIS_EXTRA[api]
-            src = "fn Main(){" + pre + a_pre + body + a_post + "}"
+            src = top + "fn Main(){" + pre + a_pre + body + a_post + "}"
         axes = {"role": role, "expr": en, "expr_type": ty, "container": cn,
                 "elem": cel, "api": api, "nest": nest, "rhs": rhs}
         pid = hashlib.sha256(src.encode()).hexdigest()[:12]

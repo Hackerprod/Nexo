@@ -39,26 +39,5 @@
   },
   "lost_codes": [],
   "added_codes": []
- },
- {
-  "id": "L07b-push-fija-elemento",
-  "allow_loss": true,
-  "why": "el primer Push fija T de `var a=[]`: desaparece el NX-E0103 del literal vacio (solo se pierde E0103/E0006; no se anade nada)",
-  "adr": "F0-0005 §4.1 («I07c reúne restricciones … usos posteriores antes de resolver T») y F5-A03 de §9.2.2 («El primer Push fija T=I64 … no se emite NX-E0103»)",
-  "match": {
-   "api": [
-    "push1",
-    "pop",
-    "push_after",
-    "pop_push",
-    "push_inner",
-    "join_inner",
-    "join_inner_lit"
-   ]
-  },
-  "lost_codes": [
-   "NX-E0103"
-  ],
-  "added_codes": []
  }
 ]

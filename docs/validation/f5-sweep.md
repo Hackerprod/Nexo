@@ -34,6 +34,7 @@ Por programa y por invocación (debug/release × check/run), si la firma (tipo d
 | Categoría | Criterio |
 |---|---|
 | `internal_error nuevo` | el candidato da `internal_error`/timeout/salida no JSON y la base no |
+| `perdida NETA (bloqueante)` | el candidato da MENOS diagnósticos **únicos** (código, subcausa, span; sin `NX-E0006`) que la base. Bloquea siempre y **no admite regla alguna** (ni `allow_loss`: `validate_rules` rechaza `allow_net_loss`); solo una PERMUTA puede tener regla documentada |
 | `perdida de diagnostico de base` | ninguno de los dos da `internal_error` y el conjunto de diagnósticos de la base (código, subcausa, inicio y fin del span primario; sin la barrera L08 `NX-E0006`) **no** está contenido en el del candidato. Es una regresión: **solo** la whitelistea una regla con `"allow_loss": true` explícito (por defecto NO); una regla de «adición» nunca la cubre |
 | `mejora` | la base daba eso y el candidato no |
 | `transicion esperada` | coincide con una regla de `transitions.json` (ejes + tipos de resultado), con su motivo |
@@ -49,6 +50,12 @@ solo «sin `internal_error`»; el veredicto de cada diferencia sale del ADR. Las
 - **Consumidores exteriores del selector** (`ridx_outer_*`, `widx_outer_comp_*`): `-a[E]`, `not a[E]`, `not (a[E] and t)`, `Len(a[E])`, `a[E][0]`, `a[E][0]+=a[0]`, `a[E][0]+=a[0][0]`, `a[E]+=a[0]` con contenedor 1-D y 2-D.
 - **`and`/`or` como PADRE del izquierdo F4** (`b1_<op>_<izq>_<der>`: 24 expresiones): izquierdo ∈ `((t and t)-(1<t+1))`, `((t or t)-(t<t+t))`, `((t and t)/(1<t+1))`; derecho ∈ `(not 1)`, `(1==true)`, `(t>false)`, `(1+t)`. Repro B1 exacto: `fn Main(){let t=true;let x=((t and t)-(1<t+1)) or (not 1);}` (rol `let_init`, contenedor `none`).
 - Contenedor `none` (sin `var a`) para los roles que no usan `a`: formas mínimas sin ruido de `NX-E0103`. Corpus semilla 1: 203.136 fuentes; restringir con `--roles/--exprs/--apis`.
+
+## Ampliación D43 (match, for y consumidores de un Err)
+Roles nuevos: `match_scrut1`/`match_scrut2` (scrutinee de `match` con 1 y 2 armas con errores en el cuerpo; patrones `true/false` si la expresión es Bool y `0/_` si es I64), `for_iter` (`for i in E..<3{…}`),
+`call_arg` (`AssertEq(E,1)`), `ret_fn` (`fn G()->I64{…return E;}`), más los ya existentes (`if_cond`, `while_cond`, `some`, `closure_ret`, `widx_outer_comp_*`). Expresiones con `b`: `or_b_plus1` `(t or b)+1` y `and_b_plus1` (el prefijo añade `let b=false;`).
+Repros D ronda 3 presentes: N1 `fn Main(){let t=true;match ((t and t)/(1<t+1)){0=>{let z=1+t;},_=>{let z=2+t;}}}` y N2 `var a=[[]];a[(t or b)+1][0]+=a[0][0];`.
+La regla `L07b-push-fija-elemento` se retiró de `transitions.json`: con la pérdida neta bloqueante ya no puede aplicarse (base E0103+E0006 → cand solo E0006 es neta) y una whitelist que sobra es superficie para ocultar regresiones.
 
 ## Cómo añadir una transición sin ocultar regresiones
 Una regla de `transitions.json` explica diferencias esperadas de un corte; no puede ocultar una pérdida. Checklist antes de añadirla:

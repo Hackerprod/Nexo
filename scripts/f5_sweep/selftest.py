@@ -36,10 +36,12 @@ def main():
     two = R(diags=[("NX-E0102", "type_mismatch", "types", 5), ("NX-E0102", "type_mismatch", "types", 9)])
     for rules in ([], rule, [{"id": "addition", "match": {"role": "index_read"}, "allow_loss": False}]):
         got = {c for c, _ in classify.classify(item(two, e1), rules)}
-        assert "perdida de diagnostico de base" in got and "transicion esperada" not in got, got
+        assert "perdida NETA (bloqueante)" in got and "transicion esperada" not in got, got
     # solo una regla con allow_loss=true lo permite
     got = {c for c, _ in classify.classify(item(two, e1), [{"id": "w", "match": {"role": "index_read"}, "allow_loss": True}])}
-    assert got == {"transicion esperada"}, got
+    assert got == {"perdida NETA (bloqueante)"}, got   # la neta NUNCA se whitelistea
+    got = {c for c, _ in classify.classify(item(e1, e2), [{"id": "w", "match": {"role": "index_read"}, "allow_loss": True}])}
+    assert got == {"transicion esperada"}, got         # una PERMUTA si, con allow_loss
     # adicion pura (base ⊆ candidato) sigue siendo esperada con regla de adicion
     got = {c for c, _ in classify.classify(item(e1, two), rule)}
     assert got == {"transicion esperada"}, got
@@ -62,16 +64,34 @@ def main():
         probe = item(two, e1, **{k: m[k] for k in ("role", "expr") if k in m})
         probe["axes"].update({k: v for k, v in m.items() if k not in ("role", "expr")})
         got = {c for c, _ in classify.classify(probe, real)}
-        assert "perdida de diagnostico de base" in got and "transicion esperada" not in got, (r["id"], got)
+        assert got & {"perdida NETA (bloqueante)", "perdida de diagnostico de base"} and "transicion esperada" not in got, (r["id"], got)
     # allow_loss acotado: perder E0103 se permite; perder otro codigo, o AÑADIR E0103, no
-    w = [{"id": "w", "allow_loss": True, "match": {}, "lost_codes": ["NX-E0103"], "added_codes": []}]
+    w = [{"id": "w", "allow_loss": True, "match": {}, "lost_codes": ["NX-E0103"], "added_codes": ["NX-E0103"]}]
     l103 = R(diags=[("NX-E0103", None, "types", 5)])
-    assert {c for c, _ in classify.classify(item(l103, ok), w)} == {"transicion esperada"}
-    assert "perdida de diagnostico de base" in {c for c, _ in classify.classify(item(e1, ok), w)}
+    l103b = R(diags=[("NX-E0103", None, "types", 9)])
+    assert {c for c, _ in classify.classify(item(l103, l103b), w)} == {"transicion esperada"}       # PERMUTA documentada
+    assert {c for c, _ in classify.classify(item(l103, ok), w)} == {"perdida NETA (bloqueante)"}     # neta: nunca
+    assert "perdida de diagnostico de base" in {c for c, _ in classify.classify(item(e1, e2), w)}    # otro codigo: sin regla
     assert "perdida de diagnostico de base" not in {c for c, _ in classify.classify(item(ok, l103), w)}   # anadir no es perder
-    assert {c for c, _ in classify.classify(item(ok, l103), w)} == {"correcto->distinto no explicado"}
+    assert {c for c, _ in classify.classify(item(ok, l103), w)} == {"transicion esperada"}   # anadir E0103 esta permitido por added_codes de ESTA regla
+    assert {c for c, _ in classify.classify(item(ok, e1), w)} == {"correcto->distinto no explicado"}   # anadir otro codigo: sin regla
     try:
         classify.validate_rules([{"id": "x", "allow_loss": True}]); raise SystemExit("validate_rules no rechazo")
+    except ValueError:
+        pass
+    # PERDIDA NETA: MENOS diagnosticos unicos que la base -> bloqueante, ninguna regla la cubre (ni allow_loss)
+    wide = [{"id": "w", "allow_loss": True, "match": {}, "adr": "x", "why": "y"},
+            {"id": "w2", "match": {}}, {"id": "w3", "allow_loss": True, "match": {}, "lost_codes": ["NX-E0102"], "added_codes": []}]
+    got = {c for c, _ in classify.classify(item(two, e1), wide)}
+    assert "perdida NETA (bloqueante)" in got and "transicion esperada" not in got, got
+    # PERMUTA (mismo numero, otro diagnostico): sigue siendo perdida normal y SI admite regla allow_loss documentada
+    got = {c for c, _ in classify.classify(item(e1, e2), [])}
+    assert got == {"perdida de diagnostico de base"}, got
+    got = {c for c, _ in classify.classify(item(e1, e2), [{"id": "p", "allow_loss": True, "match": {}, "adr": "x", "why": "y"}])}
+    assert got == {"transicion esperada"}, got
+    # una regla no puede declarar que permite la perdida neta
+    try:
+        classify.validate_rules([{"id": "n", "allow_net_loss": True, "match": {}}]); raise SystemExit("allow_net_loss aceptado")
     except ValueError:
         pass
     it = item(e1, e1)

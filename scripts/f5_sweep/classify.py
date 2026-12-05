@@ -4,7 +4,7 @@ import json, re
 from collections import defaultdict
 
 BAD = {"internal_error", "timeout", "non_json"}
-CATS = ["internal_error nuevo", "perdida de diagnostico de base", "correcto->distinto no explicado", "transicion esperada",
+CATS = ["internal_error nuevo", "perdida NETA (bloqueante)", "perdida de diagnostico de base", "correcto->distinto no explicado", "transicion esperada",
         "mejora", "divergencia debug/release", "divergencia check/run", "igual"]
 
 
@@ -26,6 +26,10 @@ def _diags(r, drop_barrier=False):
 
 
 def validate_rules(rules: list) -> None:
+    for r in rules:
+        bad = [k for k in r if k in ("allow_net_loss", "net_loss", "allow_net")]
+        if bad:
+            raise ValueError(f"regla {r.get('id')}: la perdida NETA es bloqueante y no admite reglas ({bad})")
     """Una regla con allow_loss=true debe justificarse con la clausula del ADR (campo adr) y un motivo (why)."""
     for r in rules:
         if r.get("allow_loss") is True and not (r.get("adr") and r.get("why")):
@@ -85,6 +89,12 @@ def classify(item: dict, rules: list) -> list:
                 out.append(("internal_error nuevo", f"{tag}: base={short(b)} cand={short(c)}"))
             elif b.get("kind") in BAD and c.get("kind") not in BAD:
                 out.append(("mejora", f"{tag}: base={short(b)} cand={short(c)}"))
+            elif len(diag_set(c)) < len(diag_set(b)):
+                # PERDIDA NETA: el candidato da MENOS diagnosticos unicos que la base. Bloqueante y NO whitelisteable:
+                # ninguna regla (ni allow_loss) se consulta; solo una PERMUTA (mismo numero) puede tener regla documentada.
+                out.append(("perdida NETA (bloqueante)",
+                            f"{tag}: base={len(diag_set(b))} cand={len(diag_set(c))} dx unicos; pierde="
+                            f"{sorted(diag_set(b) - diag_set(c), key=str)} base={short(b)} cand={short(c)}"))
             elif diag_set(b) - diag_set(c):
                 lost = sorted(diag_set(b) - diag_set(c), key=str)
                 # Una perdida solo la whitelistea una regla que declare allow_loss=true (por defecto NO).
