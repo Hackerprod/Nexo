@@ -507,3 +507,5 @@ La muestra dirigida de `scripts/f5_sweep` tiene 25 fuentes y el generador amplio
 ## F5-L07b - cycle -13 after D47 (2026-12-05)
 
 D47 implementation: F1 propagates `Tainted`; F2 preserves byte-identical deferred JSON with `main`. Directed differential passed 25 sources. The full 20,025-source run has zero strict deferred differences, but 49 sources share a `driver_error/internal_error` in base and candidate (392 executions); this fails the literal zero-internal-error criterion and awaits coordinator disposition. Gate passed: debug 2,283/2,283, release 2,285/2,285; stack65 5/5; RD 152/152 each profile; C0 240 (+4 reviewed); explicit B1b contextual test 1/1. Canonical D/D' margin +10,840 B. No commit/push or PASS claim while sweep criterion remains unresolved.
+
+Commit `8a8b3de6c615ad377e27f076a2ab515caeb054fa` was pushed fast-forward to `origin/f5-b3b-l07b`; post-fetch local and remote HEADs match. Status remains EN VALIDACION, no PASS and no integration to main. The unchanged branch-base `scripts/f5_sweep/transitions.json` contains no new L07b registration; the proposed transition is external and recorded in the implementation notes.
