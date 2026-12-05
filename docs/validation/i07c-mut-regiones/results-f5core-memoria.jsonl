@@ -1,0 +1,5 @@
+{"id": "M00291", "pid": 28128, "reason": "commit de proceso 6.1 GB (nexo.exe)", "commit_gb": 6.1, "time": "2026-12-03 04:20:35"}
+{"id": "M00291", "pid": 94784, "reason": "commit de proceso 6.1 GB (nexo.exe)", "commit_gb": 6.1, "time": "2026-12-03 06:00:09"}
+{"id": null, "pid": 145828, "reason": "commit de proceso 6.5 GB (nexo-ae65c584bd3eb2e6.exe)", "commit_gb": 6.5, "time": "2026-12-03 07:51:52"}
+{"id": "M00192", "pid": 101704, "reason": "commit de proceso 7.6 GB (nexo-ae65c584bd3eb2e6.exe)", "commit_gb": 7.6, "time": "2026-12-04 16:41:36"}
+{"id": "M00192", "pid": 73472, "reason": "commit de proceso 6.0 GB (nexo-ae65c584bd3eb2e6.exe)", "commit_gb": 6.0, "time": "2026-12-04 16:59:38"}
