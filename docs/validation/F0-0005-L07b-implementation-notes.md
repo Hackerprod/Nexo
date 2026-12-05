@@ -212,7 +212,7 @@ El barrido final comparó 20.000 programas (`seed=44`, perfil `f0-0005-b-v1`, co
 
 **F1 — propagación de tipos contaminados.** `array_intrinsic_element` ahora devuelve `Tainted` cuando `internal_state` encuentra contaminación en cualquier profundidad del tipo raíz. Por eso `Push`, `Pop` y `JoinArrays` no ejecutan diagnósticos de dominio/elemento derivados de una inicialización que ya falló. La solución usa el estado de tipos que comparte el resto del checker; no inspecciona el texto ni la forma del programa. `array_intrinsics_propagate_tainted_root_types_without_cascades` fija los repros de D/D' y un Array anidado contaminado; cada salida es exactamente el NX-E0102 raíz, sin E0103 derivado.
 
-**F2 — identidad con `main` en sintaxis diferida.** Se conserva el contexto genérico existente de `main` para `JoinArrays(a,[])` y `JoinArrays(a,[None])`: el primer argumento fija el elemento del Array vacío, y `None` conserva E0113. No se añade ninguna resolución contextual nueva de L07b. `deferred_join_arrays_arguments_keep_main_diagnostics` cubre ambos órdenes, el caso anidado, `None` y los usos posteriores. La prueba exacta de `JoinArrays(v,[])` conserva solo L07 de la llamada, sin E0103 derivado del Array vacío.
+**F2 - afirmacion anterior retractada tras D/D' r4.** La prueba `deferred_join_arrays_arguments_keep_main_diagnostics` solo comparaba `check` con `run`; no comparaba con `main`. La afirmacion de identidad para `JoinArrays(a,[None])` era falsa. La correccion r4 desactiva L07b en toda funcion con sintaxis diferida y conserva el flujo generico previo, incluida su emision de L07. La expectativa fija de 68 programas en `tests/fixtures/f5_l07b_deferred_main.tsv` se genero con `main-debug.exe` del commit `5ceb95a` (SHA-256 `93e2c554a67f59db9218ea4a393e5d01d3a351b8f437c808e5f1b5d930ba0c24`) y pasa en `check`/`run` en el candidato local.
 
 ### Mutantes previos de C: parche y regresión
 
@@ -266,18 +266,89 @@ SHA-256 de los arboles mutados de los siete supervivientes de D, verificados ant
 `python -B -m scripts.f5_sweep.selftest` pasa. El generador produce 20.025 fuentes para seed 44 y limite 20.000; las 25 fuentes dirigidas cubren los ejes F1/F2. El diferencial de esas 25 fuentes, contra binarios debug/release construidos desde `origin/main` en `5ceb95a`, detecta dos divergencias estrictas en funciones con sintaxis diferida: `JoinArrays(a,[])` inline agrega NX-E0103 y `JoinArrays(a,[None])` agrega NX-E0113. `main` no emite esos diagnosticos porque resuelve los constructores con el tipo del primer operando. La correccion D46 exige quitar toda resolucion contextual, lo cual produce esas diferencias. La decision entre ambos requisitos esta pendiente; no se ejecuto ni se afirma PASS del barrido de 20.000 ni de la puerta final sobre este estado.
 
 
-## Cycle -13: D47 decision and F1/F2 implementation
+## F5-L07b r4 correction after D/D' FAIL (2026-12-05)
 
-D47 from the coordinator resolves the conflict in favor of byte-identical JSON with `main` for every source whose function contains deferred element syntax. The generic behavior already present in `main` is preserved, including `JoinArrays(a,[])`, `JoinArrays([],a)`, `JoinArrays(a,[None])`, and `Push(edit a,None)`. No new contextual resolution is added by L07b. Only inline `[]` and `[None]` on the second `JoinArrays` operand receive the existing main behavior; a named second operand does not. If the first operand is already tainted or deferred, no second inline constructor diagnostic is added.
+D and D' reproduced three defects: additional diagnostics from `JoinArrays` in functions with deferred syntax; a derived `NX-E0103` when a tainted `Pop`/`JoinArrays` result was consumed inline; and mutation survivors at AST positions without regressions. The earlier cycle -13 F2 identity claim is retracted.
 
-F1 propagates `Tainted` from `array_intrinsic_element` before checking domain or element type. The mechanism uses the root type state and applies to all expression shapes, including reused results and nested arrays. Exact cases and the user-function analogue are in `array_intrinsics_propagate_tainted_root_types_without_cascades`.
+### Local design correction
 
-The proposed integration transition remains outside the versioned tree: `L07b-barrera`, `added_codes: [NX-E0102, NX-E1105]`, limited to functions without deferred syntax; authority F0-0005 sections 4.1/9.2 (F5-A02) and 3.3/3.3.1. The branch does not add a transition entry to `scripts/f5_sweep/transitions.json`; the differential uses main transitions plus an external proposal file.
+- `is_f5_array_intrinsic` gates L07b once per function. When `has_deferred_constructor_syntax` is true, no Array intrinsic enters `enter_array_intrinsic` or `resume_array_intrinsic`; operands use the inherited generic dispatch. Deferred contextual-resolution branches were removed and `check_intrinsic` again emits main's generic L07 boundary.
+- `Push`, `Pop`, `JoinArrays`, and `Len` propagate `Tainted` when the root or a relevant operand is tainted. Directed regressions cover inline consumption by `Push`, `JoinArrays`, and `Len`, including nested uses; the targeted test passes.
+- Identity expectations now use fixed JSON rather than `check` versus `run`: 68 sources generated by `main-debug.exe` from `5ceb95a`, including `JoinArrays` with `[None]`, `[[]]`, `[1,true]`, `[Ok(1)]`, nested calls, `Push(edit a,None)`, `Pop`, `Len`, and F5-A01/A03. Fixture SHA-256: `7b604495dc53fef7c82ea307fe781ccc7f961f3d83642b3150dd7367882166e7`.
 
-The required sweep contains at least 20,000 sources (`seed=44`, explicit `--profile default`), including APIs after tainted initializers (`Push`, `Pop`, `JoinArrays`, `Len`), reused tainted results, both deferred operand positions in `JoinArrays`, and `None` cases. Criteria: zero internal errors, net losses, lost base diagnostics, or unexplained correct-to-different transitions. Only an NX-E0006 transition in functions without deferred syntax can be explained. Every deferred source must be strictly identical to main across JSON fields, check/run, and debug/release. The full run completed 20,025 sources (corpus SHA-256 `b1729bf664f44213c869124e84db5d354f0c6703d4daa8f6e855f1552d5c2535`). It found 49 sources with a shared main/candidate `internal_error` (392 invocations across both binaries, profiles and commands). Strict deferred identity had zero differences over all 20,025 sources. The sweep does not pass the literal zero-internal-error criterion; coordinator disposition is pending.
+### r4 validation update (2026-12-05)
 
-Minimal reproducible shared error: `fn Main(){let t=true;var a=[];a[(t or t)]=1;}` returns `driver_error/internal_error` in `main` and candidate under `f0-0005-b-v1`; the broader family is deferred empty/nested arrays indexed or written through logical Bool selectors. These defects are reproducible baseline behavior, not filtered or accepted. They require a separately reviewed scope because they are outside F1/F2 and may involve deferred projection handling.
+The AST-position matrix is present and the production walk has exhaustive `Expr`/`Statement` matches without wildcard arms. Final `validate-fast.sh` passed: debug 2,260/2,260 and release 2,262/2,262 (22 heavy tests excluded by the versioned fast profile). The 68 fixed-main fixtures and the F1 taint regressions passed in that run.
 
-The seven prior C mutants and their regressions, seven D survivors and their source pairs, restore hashes, and AST traversal matrix are recorded above. The barrier and tests remain scoped to the function containing deferred syntax; m7 checks isolation across functions; m9/m10/m11/m13/m14/m15 cover expression match, while, else, Group, binary operand, and for.
+The local upstream `f5_sweep` generator produced 25,133 sources (corpus SHA-256 `f6461d84d1bc91229704547df540435856c4da7990a1c66efd7edcafc4d778a2`). Classification recorded 0 new `internal_error`, 0 net/base diagnostic loss, 0 unexplained transitions, and 0 debug/release or check/run signature divergences; proposed `L07b-barrera` additions were limited to `NX-E0102`/`NX-E1105` in `{bool,int,int2,none}` containers outside deferred functions. The exact JSON comparison then tested all 11,922 deferred sources with check/run in debug/release against `main` @ `5ceb95a`: 0 differences. Base/candidate debug SHA-256: `93e2c554a67f59db9218ea4a393e5d01d3a351b8f437c808e5f1b5d930ba0c24` / `c9c20838fa0b74965c186caceb6e21121c869ecdf930f8fa85b977f8050ed5da`; release: `2462efd94203cf517e0ea2d7f935e74a5b1ed82e0f4ff43284e87bb8653c3f33` / `6cb5150ff7181bb76551931853d8dfb994edbd1e478769689132d4ad2ade56c4`.
 
-The complete `sh scripts/validate.sh` gate passed: fmt, clippy `-D warnings`, debug 2,283/2,283 (75 skipped), release 2,285/2,285 (76 skipped), and `f5-stack65` 5/5 for both probes. RD verification passed 152/152 in debug and release. The explicit `contextual_owner_and_adjacent_fact_boundaries_match_b1b_cli` test passed 1/1. C0 audit passed with 240 sites (+4 reviewed). The canonical margin measured by D and D' is +10,840 B (`drive` 22,352 B + `resume_non_match` 33,368 B = 55,720 B from 66,560 B), above the +7,400 B minimum, not +11,128 B. Remeasure the frame sizes before close. The minor root non-array E0102 span discrepancy with `edit` remains in Pending.md, owned by F5/types with target date 2026-12-12. External evidence is described by reproducible commands, seeds, versions, and hashes rather than local temp paths.
+Still required before delivery: replay and enumerate the 7 C mutants, 7 r3 survivors, and 14+14 r4 mutants with exact diff and killing test; run the full clean-clone gate; commit and fast-forward push; verify remote HEAD. No PASS is claimed. The previous canonical stack measurement must also be repeated. The baseline logical-selector error with deferred array elements is reclassified as `F5-H1B-SELECTOR-ELEMENTO-DIFERIDO`, identical in `main` and not an L07b blocker.
+
+The previous canonical stack measurement is only a reference and must be repeated before closure. The baseline logical-selector error with deferred array elements is reclassified as `F5-H1B-SELECTOR-ELEMENTO-DIFERIDO`: it is identical in `main` and is not an L07b blocker.
+
+## Auditor?a de mutaciones de C y validadores r4
+
+### Mutantes propios C: 7/7 muertos
+
+| ID | Diff de una mutaci?n | Test que la mata |
+|---|---|---|
+| `omit_empty_array` | `if elements.is_empty() && !ignore_empty_array {` -> `if false {` | `unresolved_pop_and_join_results_remain_at_l07_until_i07c_resolves_the_element` |
+| `omit_none` | `Expr::Name(name, _) if name == "None" => return true,` -> `Expr::Name(name, _) if name == "None" => {}` | `uncontextualized_union_constructors_keep_the_main_l07_boundary` |
+| `omit_ok` | `if matches!(target_name, Some("Ok" \| "Err"))` -> `if matches!(target_name, Some("Err"))` | `uncontextualized_union_constructors_keep_the_main_l07_boundary` |
+| `omit_err` | `if matches!(target_name, Some("Ok" \| "Err"))` -> `if matches!(target_name, Some("Ok"))` | `uncontextualized_union_constructors_keep_the_main_l07_boundary` |
+| `omit_nested_empty_array_index` | `if literal_array_contains_empty(target) {` -> `if false && literal_array_contains_empty(target) {` | `deferred_guard_ast_position_matrix_is_exhaustive` |
+| `invert_guard` | `if !checker.f5 \|\| checker.deferred_constructor_syntax {` -> `if !checker.f5 \|\| !checker.deferred_constructor_syntax {` | `uncontextualized_union_constructors_keep_the_main_l07_boundary` |
+| `program_wide_guard` | `checker.deferred_constructor_syntax =; super::pending_f5::has_deferred_constructor_syntax(function);` -> `checker.deferred_constructor_syntax = ast.functions.iter().any(; super::pending_f5::has_deferred_constructor_syntax,; );` | `deferred_syntax_is_scoped_to_its_own_function` |
+
+Restauraci?n SHA-256 verificada por campa?a: `{"src/check/pending_f5.rs": "b17a1fc69baeaa36b79f265a3a783371fbaa7fd04df797a4d7b86fcb9283496d", "src/check/types.rs": "39d85a0fe8f478ac1a7eb1643437069e1ff79171537669b2a605ceb5816e539f"}`.
+### Mutantes D r4 n7?n20: 14/14 muertos
+
+| ID | Diff de una mutaci?n | Test que la mata |
+|---|---|---|
+| `n7_assign_place_skip` | `pending.push(Node::Expr(place, None, false));` -> `(omitido)` | `deferred_guard_ast_position_matrix_is_exhaustive` |
+| `n8_return_value_skip` | `if let Some(value) = value {; pending.push(Node::Expr(value, result_context, false));; }` -> `(omitido)` | `deferred_syntax_guard_covers_expression_match_arms` |
+| `n9_unary_skip` | `Expr::Unary { value, .. } \| Expr::Neg { value, .. } \| Expr::Not { value, .. } => {; pending.push(Node::Expr(value, None, ignore_empty_array)); }` -> `Expr::Unary { .. } \| Expr::Neg { .. } \| Expr::Not { .. } => {}` | `deferred_guard_ast_position_matrix_is_exhaustive` |
+| `n10_index_selector_skip` | `pending.push(Node::Expr(index, None, ignore_empty_array));` -> `(omitido)` | `deferred_guard_ast_position_matrix_is_exhaustive` |
+| `n11_ifexpr_cond_skip` | `pending.push(Node::Expr(condition, None, ignore_empty_array));` -> `(omitido)` | `deferred_guard_ast_position_matrix_is_exhaustive` |
+| `n12_ifstmt_cond_skip` | `pending.push(Node::Expr(condition, None, false));` -> `(omitido)` | `deferred_guard_ast_position_matrix_is_exhaustive` |
+| `n13_stmtmatch_guard_skip` | `if let Some(guard) = &arm.guard {; pending.push(Node::Expr(guard, None, false));; }` -> `(omitido)` | `deferred_guard_ast_position_matrix_is_exhaustive` |
+| `n14_literal_binary_skip` | `Expr::Binary { left, right, .. } => {; pending.push(left);; pending.push(right);; }` -> `Expr::Binary { .. } => {}` | `deferred_guard_ast_position_matrix_is_exhaustive` |
+| `n15_elseblock_expr_skip` | `Else::Block(block) => pending.push(Node::Block(block, context)),` -> `Else::Block(_) => {}` | `deferred_guard_ast_position_matrix_is_exhaustive` |
+| `n16_stmt_expr_skip` | `Statement::Expr { value, .. } => {; pending.push(Node::Expr(value, result_context, false)); }` -> `Statement::Expr { .. } => {}` | `uncontextualized_union_constructors_keep_the_main_l07_boundary` |
+| `n17_match_scrut_stmt_skip` | `pending.push(Node::Expr(&selection.scrutinee, None, false));` -> `(omitido)` | `deferred_guard_ast_position_matrix_is_exhaustive` |
+| `n18_for_iter_skip` | `pending.push(Node::Expr(iterable, None, false));` -> `(omitido)` | `tests::deferred_guard_detects_syntax_inside_for_iterable_before_l06` |
+| `n19_while_cond_skip` | `pending.push(Node::Expr(condition, None, false));` -> `(omitido)` | `deferred_guard_ast_position_matrix_is_exhaustive` |
+| `n20_block_stmt_skip` | `Statement::Block(block) => pending.push(Node::Block(block, result_context)),` -> `Statement::Block(_) => {}` | `deferred_syntax_guard_covers_if_else_bodies` |
+
+Restauraci?n SHA-256 verificada por campa?a: `{"src/check/pending_f5.rs": "b17a1fc69baeaa36b79f265a3a783371fbaa7fd04df797a4d7b86fcb9283496d"}`.
+### Mutantes D?: 7 supervivientes r3 y 18 clases r4: 25/25 muertos
+
+| ID | Diff de una mutaci?n | Test que la mata |
+|---|---|---|
+| `d1_per_program` | `super::pending_f5::has_deferred_constructor_syntax(function);` -> `ast.functions.iter().any(super::pending_f5::has_deferred_constructor_syntax);` | `deferred_syntax_is_scoped_to_its_own_function` |
+| `d2_exprmatch_arms` | `pending.push(Node::Block(&arm.body, context));` -> `let _ = context;` | `deferred_syntax_guard_covers_expression_match_arms` |
+| `d3_while_body` | `pending.push(Node::Block(body, None));` -> `let _ = body;` | `deferred_syntax_guard_covers_while_bodies` |
+| `d4_else_stmt` | `pending.push(Node::Statement(otherwise, result_context));` -> `let _ = otherwise;` | `deferred_syntax_guard_covers_if_else_bodies` |
+| `d5_group` | `pending.push(Node::Expr(inner, context, ignore_empty_array))` -> `let _ = (inner, context);` | `deferred_syntax_guard_covers_group_expressions` |
+| `d6_binary_operand` | `pending.push(Node::Expr(right, None, ignore_empty_array));` -> `(omitido)` | `deferred_syntax_guard_covers_binary_operands` |
+| `d7_for_body` | `pending.push(Node::Block(body, None));` -> `let _ = body;` | `deferred_syntax_guard_covers_for_bodies` |
+| `n1_assign_value` | `pending.push(Node::Expr(value, None, false));` -> `(omitido)` | `deferred_guard_ast_position_matrix_is_exhaustive` |
+| `n2_assign_place` | `pending.push(Node::Expr(place, None, false));` -> `(omitido)` | `deferred_guard_ast_position_matrix_is_exhaustive` |
+| `n3_let_value` | `} => pending.push(Node::Expr(value, annotation.as_ref(), false)),` -> `} => {; let _ = (value, annotation);; }` | `deferred_syntax_guard_covers_group_expressions` |
+| `n4_index_index` | `pending.push(Node::Expr(index, None, ignore_empty_array));` -> `(omitido)` | `deferred_guard_ast_position_matrix_is_exhaustive` |
+| `n5_call_args` | `pending.extend(args.iter().rev().map(\|argument\| {; Node::Expr(&argument.value, constructor_context, ignore_empty_array); }));` -> `let _ = constructor_context;` | `deferred_guard_ast_position_matrix_is_exhaustive` |
+| `n6_if_cond` | `pending.push(Node::Expr(condition, None, ignore_empty_array));` -> `(omitido)` | `deferred_guard_ast_position_matrix_is_exhaustive` |
+| `n7_closure_body` | `pending.push(Node::Block(&closure.body, closure.result.as_ref()));` -> `let _ = closure;` | `deferred_guard_ast_position_matrix_is_exhaustive` |
+| `n8_stmt_match_scrut` | `pending.push(Node::Expr(&selection.scrutinee, None, false));` -> `(omitido)` | `deferred_guard_ast_position_matrix_is_exhaustive` |
+| `n9_arm_guard` | `if let Some(guard) = &arm.guard {; pending.push(Node::Expr(guard, None, ignore_empty_array));; }` -> `let _ = &arm.guard;` | `deferred_guard_ast_position_matrix_is_exhaustive` |
+| `n10_else_if_chain` | `Else::If(expr) => {; pending.push(Node::Expr(expr, context, ignore_empty_array)); }` -> `Else::If(_) => {}` | `deferred_guard_ast_position_matrix_is_exhaustive` |
+| `n11_neg_not` | `pending.push(Node::Expr(value, None, ignore_empty_array))` -> `let _ = value;` | `deferred_guard_ast_position_matrix_is_exhaustive` |
+| `n12_stmt_block` | `Statement::Block(block) => pending.push(Node::Block(block, result_context)),` -> `Statement::Block(block) => {; let _ = block;; }` | `deferred_syntax_guard_covers_if_else_bodies` |
+| `n13_return_guard_value` | `if let Some(value) = value {` -> `if let Some(value) = value.as_ref().filter(\|_\| false) {` | `deferred_syntax_guard_covers_expression_match_arms` |
+| `n14_stmt_expr` | `pending.push(Node::Expr(value, result_context, false))` -> `let _ = (value, result_context);` | `uncontextualized_union_constructors_keep_the_main_l07_boundary` |
+| `n15_lit_empty_binary` | `Expr::Binary { left, right, .. } => {; pending.push(right);` -> `Expr::Binary { left, .. } => {` | `deferred_guard_ast_position_matrix_is_exhaustive` |
+| `n16_lit_empty_call` | `Expr::Call { target, args, .. } => {; pending.extend(args.iter().map(\|argument\| &argument.value));` -> `Expr::Call { target, .. } => {` | `deferred_guard_ast_position_matrix_is_exhaustive` |
+| `n17_okerr_ctx_any` | `&& !matches!(context, Some(SyntaxType::Result(_, _)))` -> `&& !matches!(context, Some(_))` | `deferred_guard_ast_position_matrix_is_exhaustive` |
+| `n18_stmt_if_then` | `pending.push(Node::Block(then_block, result_context));` -> `(omitido)` | `deferred_guard_ast_position_matrix_is_exhaustive` |
+
+Restauraci?n SHA-256 verificada por campa?a: `{"src/check/pending_f5.rs": "ad5a9d6905e74913946cc0b60b0b46f3cd1a3ea3c24f7029e99cb957e5a84a00", "src/check/types.rs": "39d85a0fe8f478ac1a7eb1643437069e1ff79171537669b2a605ceb5816e539f"}`.

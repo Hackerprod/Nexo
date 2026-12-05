@@ -16,6 +16,10 @@ pub(crate) fn diagnostic(scope: &'static str, span: Span) -> Box<Diagnostic> {
     error
 }
 
+pub(crate) fn intrinsic_scope(identity: &str) -> Option<&'static str> {
+    crate::prelude::f5_array_intrinsic(identity).map(|_| "L07")
+}
+
 pub(crate) fn range_for(iterable: &Expr) -> bool {
     let mut node = iterable;
     while let Expr::Group(inner, _) = node {
@@ -216,6 +220,7 @@ pub(crate) fn has_deferred_constructor_syntax(function: &Function) -> bool {
     }
     false
 }
+
 fn literal_array_contains_empty(expression: &Expr) -> bool {
     let mut pending = vec![expression];
     while let Some(expression) = pending.pop() {
@@ -254,4 +259,28 @@ fn literal_array_contains_empty(expression: &Expr) -> bool {
         }
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::has_deferred_constructor_syntax;
+
+    #[test]
+    fn deferred_guard_detects_syntax_inside_for_iterable_before_l06() {
+        let deferred = crate::frontend::parse::parse_new_profile(
+            "case.n",
+            "fn Main(){var a=[true];Push(edit a,true);for i in [Len([])]{}}",
+        )
+        .expect("deferred for source parses");
+        let plain = crate::frontend::parse::parse_new_profile(
+            "case.n",
+            "fn Main(){var a=[true];Push(edit a,true);for i in [Len(a)]{}}",
+        )
+        .expect("plain for source parses");
+
+        assert_eq!(deferred.functions.len(), 1);
+        assert_eq!(plain.functions.len(), 1);
+        assert!(has_deferred_constructor_syntax(&deferred.functions[0]));
+        assert!(!has_deferred_constructor_syntax(&plain.functions[0]));
+    }
 }

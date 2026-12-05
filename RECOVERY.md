@@ -403,11 +403,26 @@ Evidencia externa en `artefactos externos regenerables mediante los comandos y h
 
 Rama `f5-b3b-l07b`, base `8299c67`. El parche r4 queda en el clon de trabajo; los parches de mutacion inversa se guardaron antes de restaurar y los SHA restaurados constan en las notas de implementacion. Para reproducir las regresiones: `cargo nextest run --profile default --test suite f0005_l07b`; para el auditor B1b, filtrar `contextual_owner_and_adjacent_fact_boundaries_match_b1b_cli`. El corpus se regenera con `python -B -m scripts.f5_sweep.cli`, `scripts/f5_sweep/gen.py`, seed 44, limite 20.000, perfil `f0-0005-b-v1`, binarios debug/release de main y candidato, y transicion propuesta fuera del arbol versionado.
 
-F1 esta corregido y la suite dirigida pasa. F2 espera decision sobre la incompatibilidad reproducible entre identidad con main para operandos inline diferidos de `JoinArrays` y la prohibicion de resolucion contextual. No ejecutar puerta completa, commit ni push hasta resolverla; no integrar a main.
+F2 ya no espera decision: se desactiva L07b para toda funcion con sintaxis diferida. Se corrigio el flujo y 68 JSON fijados desde `main` @ `5ceb95a` pasan en `check`/`run`. Siguen pendientes la tabla exhaustiva AST, mutaciones, sweep >=25.000, puerta completa y validacion D/D'.
 
 
 ## F5-L07b - cycle -13 continuation after D47 (2026-12-05)
 
-The branch `f5-b3b-l07b` continues from the existing clone tree; it was not restored. D47 requires byte-identical JSON with `main` for every function containing deferred syntax. F1 propagates `Tainted`; F2 preserves main behavior for complete intrinsic calls, including inline empty and `None` operands. The 25-source directed differential passed. The complete 20,025-source run has zero strict deferred differences but 49 shared base/candidate `driver_error/internal_error` sources (392 executions); the literal zero-internal-error criterion is not met. Full validate passed: debug 2,283/2,283, release 2,285/2,285, stack65 5/5; RD 152/152 each profile; C0 240 (+4 reviewed); explicit B1b contextual test 1/1. D/D' canonical margin is +10,840 B. Sweep conflict is recorded in Pending.md and awaits coordinator disposition. No commit or push yet.
+Historical r4 status: the earlier F2 identity statement was false; D/D' found that its test compared check/run rather than main. Its 20,025-source sweep and gate describe an earlier tree and are not reused. The correction and current pending validation are recorded in the following r4 recovery entry.
 
 In-validation commit `8a8b3de6c615ad377e27f076a2ab515caeb054fa` was pushed fast-forward to `origin/f5-b3b-l07b`. After fetch, local HEAD and remote HEAD match; no force push and no main integration. `scripts/f5_sweep/transitions.json` remains at the branch-base content; the L07b transition proposal is only in the notes/external sweep table. The shared base internal-error family is the remaining blocker to closing this cycle.
+
+
+## F5-L07b r4 - correccion local de C (2026-12-05)
+
+Clon `D:/nexo-work/f5-l07b`, rama `f5-b3b-l07b` desde `b2f4d0b`. Se desactiva L07b por funcion si hay sintaxis diferida; el flujo vuelve al despacho generico de `main`. Se fijaron 68 salidas JSON de `main` @ `5ceb95a`; la regresion de identidad y la de F1 inline pasaron. La suite dirigida previa paso 22/22, antes de agregar la matriz AST y ampliar F1; se debe repetir. Siguen pendientes la puerta completa, mutaciones (7+7+14+14), sweep clasificado >=25.000, revision independiente, commit/push y verificacion remota. No tocar `resolve_pending_projections`, `branch_accept`, drenaje ni otro test de `main`.
+
+
+## F5-L07b r4 - evidencia local actualizada (2026-12-05)
+
+Matriz de guardas AST a?adida; suite r?pida pas? debug 2260/2260 y release 2262/2262. El barrido local de 25.133 fuentes desde el generador de main @ `5ceb95a` dio 0 errores internos nuevos, 0 p?rdida neta/base, 0 transiciones sin explicar, y 0 diferencias exactas de JSON para las 11.922 fuentes diferidas en check/run debug/release. Campa?as de mutaci?n 7+7+14+14, puerta completa en clon limpio, D/D', commit/push y verificaci?n remota a?n pendientes. No se declara PASS.
+
+
+## F5-L07b r4 - estado despu?s de campa?as (2026-12-05)
+
+Campa?as con SHA restaurado: C 7/7, supervivientes r3 7/7, D r4 14/14, D-prima r4 25/25. Puerta r?pida final pas? (2261 debug, 2263 release). El barrido y comparaci?n JSON exacta constan arriba. Falta la puerta completa en clon limpio, validaci?n independiente D/D-prima y publicaci?n ff a la rama.

@@ -143,6 +143,34 @@ fn array_intrinsics_propagate_tainted_root_types_without_cascades() {
             type_mismatch("I64", 17, 18, "Bool", 19, 23),
         ),
         (
+            "fn Main(){var a=[1,true];var q=[1];Push(edit q,Pop(edit a));}",
+            type_mismatch("I64", 17, 18, "Bool", 19, 23),
+        ),
+        (
+            "fn Main(){var a=[1,true];var q=[1];Push(edit q,JoinArrays(a,a));}",
+            type_mismatch("I64", 17, 18, "Bool", 19, 23),
+        ),
+        (
+            "fn Main(){var a=[1,true];var q=[1];Push(edit q,Len(a));}",
+            type_mismatch("I64", 17, 18, "Bool", 19, 23),
+        ),
+        (
+            "fn Main(){var a=[1,true];var q=[1];let x=JoinArrays(a,Pop(edit a));}",
+            type_mismatch("I64", 17, 18, "Bool", 19, 23),
+        ),
+        (
+            "fn Main(){var a=[1,true];var q=[1];let x=JoinArrays(q,Pop(edit a));}",
+            type_mismatch("I64", 17, 18, "Bool", 19, 23),
+        ),
+        (
+            "fn Main(){var a=[[1,true]];var q=[1];Push(edit q,Pop(edit a[0]));}",
+            type_mismatch("I64", 18, 19, "Bool", 20, 24),
+        ),
+        (
+            "fn Main()->I64{var a=[1,true];return Len(a);}",
+            type_mismatch("I64", 22, 23, "Bool", 24, 28),
+        ),
+        (
             "fn Main(){var a=[1+true];Push(edit a,1);}",
             type_mismatch_without_expected("I64", "Bool", 19, 23),
         ),
@@ -184,58 +212,18 @@ fn array_intrinsics_propagate_tainted_root_types_without_cascades() {
 }
 
 #[test]
-fn deferred_join_arrays_arguments_keep_main_diagnostics() {
-    // D47: deferred syntax preserves main's generic inline literal rule, but
-    // does not apply new context to a named second operand.
-    for source in [
-        "fn Main(){let a=[true];let b=[[1]];let c=JoinArrays(a,b);var e:Array<I64>=[];}",
-        "fn Main(){var v1=[[]];var v4=[[1],[2]];let v5=JoinArrays(v4,v1);}",
-        "fn Main(){var a=[1];var b=[];let c=JoinArrays(a,b);}",
-        "fn Main(){var a=[1];var b=[];let c=JoinArrays(b,a);}",
-        "fn Main(){var a=[1];let c=JoinArrays(a,[None]);}",
-        "fn Main(){var a=[1];Push(edit a,None);}",
-        "fn Main(){var a=[];Push(edit a,None);}",
-    ] {
-        let candidate = both(source);
-        assert_eq!(candidate[0], candidate[1], "{source}: {:?}", candidate);
-        assert_eq!(candidate[0].0, 1, "{source}: {}", candidate[0].1);
-        assert!(
-            !candidate[0].1.contains("internal_error"),
-            "{source}: {}",
-            candidate[0].1
-        );
-    }
-}
-
-#[test]
-fn deferred_syntax_keeps_f5_a01_a03_and_none_at_the_main_boundary() {
-    for source in [
-        "fn Main(){let a=[];}",
-        "fn Main(){var a=[];Push(edit a,1);Push(edit a,true);}",
-        "fn Main(){var a=[1];Push(edit a,None);}",
-        "fn Main(){var q=[];var a=[1];Push(edit a,None);}",
-    ] {
-        let outputs = both(source);
-        assert_eq!(outputs[0], outputs[1], "{source}: {outputs:?}");
-        assert_eq!(outputs[0].0, 1, "{source}: {}", outputs[0].1);
-        assert!(
-            !outputs[0].1.contains("NX-E0102"),
-            "{source}: {}",
-            outputs[0].1
-        );
-        if source.contains("Push(") && !source.contains("None") {
-            assert!(
-                outputs[0].1.contains("NX-E0103"),
-                "{source}: {}",
-                outputs[0].1
-            );
-            assert!(
-                outputs[0].1.contains("\"pending_scope\":\"L07\""),
-                "{source}: {}",
-                outputs[0].1
-            );
+fn deferred_functions_keep_the_fixed_main_diagnostics() {
+    let mut cases = 0;
+    for line in include_str!("fixtures/f5_l07b_deferred_main.tsv").lines() {
+        let (source, expected) = line.split_once('\t').expect("source and fixed main JSON");
+        for verb in ["check", "run"] {
+            let (exit, output) = invoke(verb, source);
+            assert_eq!(exit, 1, "{verb} {source}: {output}");
+            assert_eq!(output, expected, "{verb} {source}");
         }
+        cases += 1;
     }
+    assert!(cases >= 60, "only {cases} main-derived identity cases");
 }
 
 #[test]
@@ -343,6 +331,180 @@ fn push_constructor_type_mismatch_uses_the_array_element_context() {
         assert_eq!(exit, 1, "{source}: {output}");
         assert_eq!(output, expected, "{source}");
     }
+}
+
+#[test]
+fn deferred_guard_ast_position_matrix_is_exhaustive() {
+    let cases = [
+        (
+            "Closure",
+            "let f=fn [](){let q=Len([]);};",
+            "let f=fn [](){let q=Len([true]);};",
+        ),
+        ("Array", "let q=[[]];", "let q=[true];"),
+        ("Group", "let q=(Len([]));", "let q=(Len(a));"),
+        (
+            "Unary",
+            "fn F(x:edit I64){}fn Main(){var a=[1];F(edit (a[Len([])]));var b=[true];Push(edit b,true);}",
+            "fn F(x:edit I64){}fn Main(){var a=[1];F(edit (a[Len(a)]));var b=[true];Push(edit b,true);}",
+        ),
+        ("Neg", "let q=-Len([]);", "let q=-Len(a);"),
+        ("Not", "let q=not (Len([])==0);", "let q=not (Len(a)==0);"),
+        ("Binary", "let q=1+Len([]);", "let q=1+Len(a);"),
+        ("Call", "let q=Len([]);", "let q=Len(a);"),
+        ("Index", "let q=a[Len([])];", "let q=a[Len(a)];"),
+        (
+            "IfExpr",
+            "let q=if Len([])==0 then {value:true;}else{value:false;};",
+            "let q=if Len(a)==0 then {value:true;}else{value:false;};",
+        ),
+        (
+            "MatchExpr",
+            "let q=match (Len([])==0){true=>{value:true;},false=>{value:false;}};",
+            "let q=match (Len(a)==0){true=>{value:true;},false=>{value:false;}};",
+        ),
+        (
+            "MatchExprGuard",
+            "let q=match true{true if Len([])==0=>{value:true;},_=>{value:false;}};",
+            "let q=match true{true if Len(a)==0=>{value:true;},_=>{value:false;}};",
+        ),
+        ("AssignPlace", "a[Len([])]=true;", "a[Len(a)]=true;"),
+        ("AssignValue", "var n=0;n=Len([]);", "var n=0;n=Len(a);"),
+        (
+            "Return",
+            "fn F(a:edit Array<Bool>)->I64{let x=Len([]);Push(edit a,true);return x;}fn Main(){var a=[true];Push(edit a,true);}",
+            "fn F(a:edit Array<Bool>)->I64{let x=Len(a);Push(edit a,true);return x;}fn Main(){var a=[true];Push(edit a,true);}",
+        ),
+        ("GuardControl", "while false{break;}", "while false{break;}"),
+        (
+            "Value",
+            "let q=if true then {value:Len([]);}else{value:1;};",
+            "let q=if true then {value:Len(a);}else{value:1;};",
+        ),
+        (
+            "IfExprElseBlock",
+            "let q=if true then {value:1;}else{value:Len([]);};",
+            "let q=if true then {value:1;}else{value:Len(a);};",
+        ),
+        ("IfStmt", "if Len([])==0{}", "if Len(a)==0{}"),
+        (
+            "IfThen",
+            "if true{let q=Len([]);}",
+            "if true{let q=Len(a);}",
+        ),
+        ("While", "while Len([])==0{}", "while Len(a)==0{}"),
+        (
+            "For",
+            "Push(edit a,true);for i in [Len([])]{}",
+            "Push(edit a,true);for i in [Len(a)]{}",
+        ),
+        (
+            "MatchStmt",
+            "match (Len([])==0){true=>{},false=>{}}",
+            "match (Len(a)==0){true=>{},false=>{}}",
+        ),
+        ("Block", "{let q=Len([]);}", "{let q=Len(a);}"),
+        ("ExprStmt", "Len([]);", "Len(a);"),
+        (
+            "MatchGuard",
+            "match true{true if Len([])==0=>{},_=>{}}",
+            "match true{true if Len(a)==0=>{},_=>{}}",
+        ),
+        (
+            "ElseIf",
+            "if true{}else if Len([])==0{}",
+            "if true{}else if Len(a)==0{}",
+        ),
+        (
+            "IfExprElseIf",
+            "let q=if true then {value:1;}else (if Len([])==0 then {value:2;}else{value:3;});",
+            "let q=if true then {value:1;}else (if Len(a)==0 then {value:2;}else{value:3;});",
+        ),
+        (
+            "WrongContextOk",
+            "let q:Option<I64>=Ok(1);",
+            "let q:Option<I64>=Some(1);",
+        ),
+        (
+            "IndexLiteralBinary",
+            "let q=[1+Len([])][0];",
+            "let q=[1+Len(a)][0];",
+        ),
+        (
+            "IndexLiteralCall",
+            "let q=[Len([])][0];",
+            "let q=[Len(a)][0];",
+        ),
+    ];
+    for (label, with_empty, without_empty) in cases {
+        let build = |body: &str| {
+            if body.starts_with("fn F") {
+                body.to_owned()
+            } else {
+                format!("fn Main(){{var a=[true];{body}Push(edit a,true);}}")
+            }
+        };
+        let deferred = build(with_empty);
+        let plain = build(without_empty);
+        let (exit, output) = invoke("check", &deferred);
+        if label == "For" {
+            assert_eq!(exit, 1, "{label}: {output}");
+            assert!(
+                output.contains("\"pending_scope\":\"L06\""),
+                "{label}: {output}"
+            );
+            assert!(!output.contains("internal_error"), "{label}: {output}");
+            let (plain_exit, plain_output) = invoke("check", &plain);
+            assert_eq!(
+                plain_exit, 1,
+                "{label} without deferred syntax: {plain_output}"
+            );
+            assert!(
+                plain_output.contains("\"pending_scope\":\"L06\""),
+                "{label}: {plain_output}"
+            );
+            continue;
+        }
+        if label == "GuardControl" {
+            assert_eq!(exit, 1, "{label}: {output}");
+            assert!(
+                output.contains("\"pending_scope\":\"L08\""),
+                "{label}: {output}"
+            );
+            assert!(
+                !output.contains("\"pending_scope\":\"L07\""),
+                "{label}: {output}"
+            );
+            continue;
+        }
+        assert_eq!(exit, 1, "{label}: {output}");
+        assert!(
+            output.contains("\"pending_scope\":\"L07\""),
+            "{label}: {output}"
+        );
+        assert!(!output.contains("internal_error"), "{label}: {output}");
+        for verb in ["check", "run"] {
+            let (plain_exit, plain_output) = invoke(verb, &plain);
+            assert_eq!(
+                plain_exit, 1,
+                "{label} without deferred syntax: {plain_output}"
+            );
+            assert!(
+                plain_output.contains("\"pending_scope\":\"L08\""),
+                "{label}: {plain_output}"
+            );
+            assert!(
+                !plain_output.contains("\"pending_scope\":\"L07\""),
+                "{label}: {plain_output}"
+            );
+            assert!(
+                !plain_output.contains("internal_error"),
+                "{label}: {plain_output}"
+            );
+        }
+    }
+    // The production AST walk uses exhaustive matches without wildcard arms;
+    // this table fixes a source regression for each child-bearing position.
 }
 
 #[test]
@@ -534,63 +696,6 @@ fn deferred_syntax_keeps_array_intrinsics_at_the_main_l07_boundary() {
         for (exit, output) in both(source) {
             assert_eq!(exit, 1, "{source}: {output}");
             assert!(!output.contains("internal_error"), "{source}: {output}");
-        }
-    }
-}
-
-#[test]
-fn deferred_api_cases_keep_the_main_diagnostic_json() {
-    let cases = [
-        (
-            "fn Main(){var a=[[]];Push(edit a[0],1);let c=JoinArrays(a[0],a[0]);}",
-            rejected_diagnostics(&[
-                deferred_array(17, 19),
-                diagnostic_object(&l07(21, 25)),
-                diagnostic_object(&l07(45, 55)),
-            ]),
-        ),
-        (
-            "fn Main(){var a=[[]];Push(edit a[0],1);let c=JoinArrays(a[0],[2]);}",
-            rejected_diagnostics(&[
-                deferred_array(17, 19),
-                diagnostic_object(&l07(21, 25)),
-                diagnostic_object(&l07(45, 55)),
-            ]),
-        ),
-        (
-            "fn Main(){var a=[0];let c=JoinArrays([],a);}",
-            rejected_diagnostics(&[diagnostic_object(&l07(26, 36)), deferred_array(37, 39)]),
-        ),
-        (
-            "fn Main(){var a=[];let c=JoinArrays(a,[]);}",
-            rejected_diagnostics(&[deferred_array(16, 18), diagnostic_object(&l07(25, 35))]),
-        ),
-        (
-            "fn Main(){var a=[1];let x:Array<I64>=[[]][0];Push(edit a,2);}",
-            l07(45, 49),
-        ),
-        ("fn Main(){let v=[1];let c=JoinArrays(v,[]);}", l07(26, 36)),
-        (
-            "fn Main(){let t=true;var a=[];let x=a[t and t];Push(edit a,1);}",
-            rejected_diagnostics(&[deferred_array(27, 29), diagnostic_object(&l07(47, 51))]),
-        ),
-        (
-            "fn Main(){var a=[];let x=Pop(edit a);Push(edit a,1);}",
-            rejected_diagnostics(&[
-                deferred_array(16, 18),
-                diagnostic_object(&l07(25, 28)),
-                diagnostic_object(&l07(37, 41)),
-            ]),
-        ),
-        (
-            "fn Main(){let t=true;var a=[];a[t and t]=1;Push(edit a,1);}",
-            l07(43, 47),
-        ),
-    ];
-    for (source, expected) in cases {
-        for (exit, output) in both(source) {
-            assert_eq!(exit, 1, "{source}: {output}");
-            assert_eq!(output, expected, "{source}");
         }
     }
 }

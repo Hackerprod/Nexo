@@ -10667,36 +10667,12 @@ impl Checker<'_> {
             inner: &mut &'a Expr,
             inner_context: &mut OwnedCheckContext,
             visit: &mut FactId,
-            ready_result: &mut Option<Result<Type, Box<Diagnostic>>>,
+            _ready_result: &mut Option<Result<Type, Box<Diagnostic>>>,
         ) {
             let expr = *inner;
-            let Expr::Call { args, span, .. } = expr else {
+            let Expr::Call { args, .. } = expr else {
                 unreachable!("array intrinsic entry owns a call")
             };
-            if checker.deferred_constructor_syntax {
-                let binding = &checker.resolved.calls[&(span.start, span.end)];
-                if matches!(
-                    &binding.target,
-                    ResolvedUse::Intrinsic(name)
-                        if crate::prelude::f5_array_intrinsic(name)
-                            .is_some_and(|entry| entry.identity == "prelude:push")
-                ) {
-                    let ResolvedUse::Intrinsic(name) = &binding.target else {
-                        unreachable!()
-                    };
-                    let intrinsic =
-                        crate::prelude::f5_array_intrinsic(name).expect("array intrinsic binding");
-                    *ready_result = Some(Err(super::pending_f5::diagnostic(
-                        "L07",
-                        Span {
-                            file: span.file.clone(),
-                            start: span.start,
-                            end: span.start + intrinsic.spelling.len() as u64,
-                        },
-                    )));
-                    return;
-                }
-            }
             let child = &args[0].value;
             let context = std::mem::replace(
                 inner_context,
@@ -10729,7 +10705,11 @@ impl Checker<'_> {
         }
         #[inline(never)]
         fn is_f5_array_intrinsic(checker: &Checker<'_>, expr: &Expr) -> bool {
-            if !checker.f5 {
+            // L07b is deliberately gated for the whole function. If this
+            // function contains deferred constructor syntax, every array
+            // intrinsic and each operand must stay on the original generic
+            // checker path, exactly as it did on main.
+            if !checker.f5 || checker.deferred_constructor_syntax {
                 return false;
             }
             let Expr::Call { args, span, .. } = expr else {
@@ -11325,79 +11305,14 @@ impl Checker<'_> {
                 }
             }
             state.next += 1;
-            let is_join_arrays_call = if let Expr::Call { span, .. } = state.expr {
-                checker
-                    .resolved
-                    .calls
-                    .get(&(span.start, span.end))
-                    .is_some_and(|binding| {
-                        matches!(&binding.target, ResolvedUse::Intrinsic(name)
-                            if crate::prelude::f5_array_intrinsic(name)
-                                .is_some_and(|entry| entry.identity == "prelude:join_arrays"))
-                    })
-            } else {
-                false
-            };
-            let skip_join_array_literal = checker.deferred_constructor_syntax
-                && state.next == 1
-                && is_join_arrays_call
-                && state.values.first().is_some_and(|first| {
-                    let unresolved = state.failed
-                        || first.as_ref().is_some_and(|ty| {
-                            matches!(ty, Type::Tainted | Type::Deferred(_))
-                                || matches!(ty, Type::Array(element) if internal_state(element).is_some())
-                        });
-                    let known_array = first
-                        .as_ref()
-                        .is_some_and(|ty| matches!(ty, Type::Array(_)));
-                    let Expr::Call { args, .. } = state.expr else {
-                        unreachable!()
-                    };
-                    let Some(Expr::Array(items, _)) =
-                        args.get(state.next).map(|argument| &argument.value)
-                    else {
-                        return false;
-                    };
-                    let only_none = items.len() == 1
-                        && matches!(items.first(), Some(Expr::Name(name, _)) if name == "None");
-                    (items.is_empty() && (known_array || unresolved))
-                        || (only_none && unresolved)
-                });
-            if checker.deferred_constructor_syntax && skip_join_array_literal {
-                // Preserve main's inline JoinArrays equality for [] and
-                // [None]. If the first operand is unresolved, do not add a
-                // second constructor diagnostic from the same call.
-                if let Some(Some(first_type)) = state.values.first() {
-                    state.values[state.next] = Some(first_type.clone());
-                }
-                state.next += 1;
-            }
             if state.next < args.len() {
                 let child = &args[state.next].value;
                 let mut expected = None;
                 let mut expected_span = None;
                 let mut push_value_context = false;
-                // Preserve main's inline literal resolution for JoinArrays:
-                // only an inline [] or [None] uses the first operand's
-                // element. A named variable must keep its own diagnostics.
-                if checker.deferred_constructor_syntax
-                    && let Expr::Call { span, .. } = state.expr
-                    && let Some(binding) = checker.resolved.calls.get(&(span.start, span.end))
-                    && matches!(&binding.target, ResolvedUse::Intrinsic(name)
-                        if crate::prelude::f5_array_intrinsic(name)
-                            .is_some_and(|entry| entry.identity == "prelude:join_arrays"))
-                    && state.next == 1
-                    && let Some(Some(array_type)) = state.values.first()
-                    && let Type::Array(element) = array_type
-                    && internal_state(element).is_none()
-                    && let Expr::Array(items, _) = child
-                    && items.len() == 1
-                    && matches!(items.first(), Some(Expr::Name(name, _)) if name == "None")
-                {
-                    expected = Some(Type::Array(element.clone()));
-                }
-                if !checker.deferred_constructor_syntax
-                    && let Expr::Call { span, .. } = state.expr
+                // Complete a Push value from its array element when this
+                // function has already passed the whole-function L07b gate.
+                if let Expr::Call { span, .. } = state.expr
                     && let Some(binding) = checker.resolved.calls.get(&(span.start, span.end))
                     && matches!(&binding.target, ResolvedUse::Intrinsic(name)
                         if crate::prelude::f5_array_intrinsic(name)
@@ -11437,25 +11352,7 @@ impl Checker<'_> {
                 return Resume::Evaluate(visit);
             }
             let values = std::mem::take(&mut state.values);
-            let outcome = if checker.deferred_constructor_syntax {
-                let Expr::Call { span, .. } = state.expr else {
-                    unreachable!("array intrinsic frame owns a call")
-                };
-                let binding = &checker.resolved.calls[&(span.start, span.end)];
-                let ResolvedUse::Intrinsic(name) = &binding.target else {
-                    unreachable!("array intrinsic frame owns a resolved prelude call")
-                };
-                let intrinsic =
-                    crate::prelude::f5_array_intrinsic(name).expect("array intrinsic binding");
-                Err(super::pending_f5::diagnostic(
-                    "L07",
-                    Span {
-                        file: span.file.clone(),
-                        start: span.start,
-                        end: span.start + intrinsic.spelling.len() as u64,
-                    },
-                ))
-            } else if state.failed {
+            let outcome = if state.failed {
                 Ok(Type::Tainted)
             } else {
                 values
@@ -17455,11 +17352,17 @@ impl Checker<'_> {
             return Ok(Type::Tainted);
         };
         let (first_element, first_origin) = self.array_intrinsic_element(first_expr, first_type)?;
+        if first_element == Type::Tainted {
+            return Ok(Type::Tainted);
+        }
         match entry.identity {
             "prelude:push" => {
                 let Some((value_expr, value_type)) = ordered(1) else {
                     return Ok(Type::Tainted);
                 };
+                if internal_state(value_type) == Some(Type::Tainted) {
+                    return Ok(Type::Tainted);
+                }
                 let witness = Self::primary_span(value_expr);
                 let expected_origin = first_origin;
                 self.unify_with_expected_origin_independent(
@@ -17481,6 +17384,9 @@ impl Checker<'_> {
                     return Ok(Type::Tainted);
                 };
                 let (second_element, _) = self.array_intrinsic_element(second_expr, second_type)?;
+                if second_element == Type::Tainted {
+                    return Ok(Type::Tainted);
+                }
                 let element = self.unify_with_expected_origin_independent(
                     first_element,
                     second_element,
@@ -17512,6 +17418,20 @@ impl Checker<'_> {
         expected_span: Option<&Span>,
         prepared: Option<Result<Type, Box<Diagnostic>>>,
     ) -> Result<Type, Box<Diagnostic>> {
+        // Keep main's established pending-intrinsic behavior for the entire
+        // function when L07b's deferred-syntax guard is active. The arguments
+        // have already followed the generic call path at this point.
+        if self.f5 && super::pending_f5::intrinsic_scope(name).is_some() {
+            let spelling = crate::prelude::f5_array_intrinsic(name)
+                .expect("sealed F5 intrinsic")
+                .spelling;
+            let span = Span {
+                file: call_span.file.clone(),
+                start: call_span.start,
+                end: call_span.start + spelling.len() as u64,
+            };
+            return Err(super::pending_f5::diagnostic("L07", span));
+        }
         let mut prepared = prepared;
         let declared = names::intrinsic(name).expect("intrinsic resolved from closed manifest");
         let declared_result = Type::from(&declared.result);
@@ -17576,6 +17496,9 @@ impl Checker<'_> {
             }
             "Len" => {
                 let got = prepared.take().expect("intrinsic argument is scheduled")?;
+                if internal_state(&got) == Some(Type::Tainted) {
+                    return Ok(Type::Tainted);
+                }
                 let before = self.pending_domain_count();
                 self.check_intrinsic_domain(ordered(0), &got, "domain:array")?;
                 self.remember_pending_domain_result(

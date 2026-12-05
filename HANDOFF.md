@@ -506,6 +506,17 @@ La muestra dirigida de `scripts/f5_sweep` tiene 25 fuentes y el generador amplio
 
 ## F5-L07b - cycle -13 after D47 (2026-12-05)
 
-D47 implementation: F1 propagates `Tainted`; F2 preserves byte-identical deferred JSON with `main`. Directed differential passed 25 sources. The full 20,025-source run has zero strict deferred differences, but 49 sources share a `driver_error/internal_error` in base and candidate (392 executions); this fails the literal zero-internal-error criterion and awaits coordinator disposition. Gate passed: debug 2,283/2,283, release 2,285/2,285; stack65 5/5; RD 152/152 each profile; C0 240 (+4 reviewed); explicit B1b contextual test 1/1. Canonical D/D' margin +10,840 B. No commit/push or PASS claim while sweep criterion remains unresolved.
+Historical r4 note: D/D' later found that F2's strict identity claim was false; the cited test compared check with run, not with main. The old 20,025-source sweep is not evidence for the corrected tree. See the F5-L07b r4 correction below; the previous shared selector error is classified as the known `F5-H1B-SELECTOR-ELEMENTO-DIFERIDO` baseline defect.
 
 Commit `8a8b3de6c615ad377e27f076a2ab515caeb054fa` was pushed fast-forward to `origin/f5-b3b-l07b`; post-fetch local and remote HEADs match. Status remains EN VALIDACION, no PASS and no integration to main. The unchanged branch-base `scripts/f5_sweep/transitions.json` contains no new L07b registration; the proposed transition is external and recorded in the implementation notes.
+
+
+## F5-L07b r4 - correccion local de C (2026-12-05)
+
+Clon `D:/nexo-work/f5-l07b`, rama `f5-b3b-l07b` desde `b2f4d0b`. Se desactiva L07b por funcion si hay sintaxis diferida; el flujo vuelve al despacho generico de `main`. Se fijaron 68 salidas JSON de `main` @ `5ceb95a`; la regresion de identidad y la de F1 inline pasaron. La suite dirigida previa paso 22/22, antes de agregar la matriz AST y ampliar F1; se debe repetir. Siguen pendientes la puerta completa, mutaciones (7+7+14+14), sweep clasificado >=25.000, revision independiente, commit/push y verificacion remota. No tocar `resolve_pending_projections`, `branch_accept`, drenaje ni otro test de `main`.
+
+
+Actualizaci?n r4 (2026-12-05): se agreg? la matriz de posiciones AST y se ampli? la regresi?n de propagaci?n Tainted. `validate-fast.sh` pas? en debug (2260/2260) y release (2262/2262). Barrido local upstream @ `5ceb95a`: 25.133 fuentes, 0 errores internos nuevos, 0 p?rdida neta/base, 0 inexplicados; identidad JSON exacta para 11.922 fuentes diferidas en check/run debug/release. Siguen pendientes mutaciones 7+7+14+14, puerta completa limpia, veredictos D/D', commit/push FF y verificaci?n remota. Estado EN VALIDACI?N.
+
+
+Update r4 final local: mutaciones C 7/7, r3 7/7, D r4 14/14, D-prima r4 25/25 muertas con SHA restaurados; puerta r?pida final 2261 debug y 2263 release, sin fallos. Solo quedan puerta completa en clon limpio, veredicto independiente D/D-prima, commit/push ff y comprobaci?n del HEAD remoto.
