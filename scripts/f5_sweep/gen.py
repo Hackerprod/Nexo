@@ -56,6 +56,8 @@ ROLES = {
     "err": "let y:Result<I64,I64>=Err({E});",
     "closure_ret": "let f=fn ()->I64{{return {E};}};",
     "closure_bool": "let f=fn ()->Bool{{return {E};}};",
+    "neg_paren": "let x=-({E});",
+    "not_paren": "let x=not ({E});",
     "assign": "var z=0;z={E};",
     "compound": "var z=0;z+={E};",
 }
