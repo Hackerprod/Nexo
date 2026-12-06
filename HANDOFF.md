@@ -536,3 +536,6 @@ F5-L07b r5 update (2026-12-06): 84 exact fixed-main JSON expectations; 380 F1 so
 
 
 F5-L07b r5 (2026-12-06, r1 implementada): D aprob? la propuesta correctiva. Barrera de funci?n previa al L07b, taint uniforme y recorrido AST exhaustivo con matriz ligada a inventarios. F1 380 JSON goldens normativos exactos (`f78b3e82?`); 84 outputs diferidos fijados a `main`. Sweep local de 25.425: 0 internal_error nuevo, p?rdidas neta/base o no explicado; 12.178/12.178 diferidos id?nticos a main. Mutaciones finales C/r3/D/D': 42/42 muertos, SHA restaurado exacto en ambos archivos; diff y test por mutante en las notas. `F5-L07B-DIAG-F2` corregido; base internal reclasificada como `F5-H1B-SELECTOR-ELEMENTO-DIFERIDO`. Pendientes: puerta completa en clon limpio, veredicto D y D', commit/push FF y HEAD remoto.
+
+
+F5-L07b r5 gate (2026-12-06): clean clone commit `865c4085ca67b850f9f91754b44db7dd58258f57`; `validate.sh` PASS, debug 2288/2288, release 2290/2290; stack65 option/result 5/5 each; explicit RD 152/152 in debug/release. D implementation review and independent D-prime final review remain pending. No phase approval claimed.

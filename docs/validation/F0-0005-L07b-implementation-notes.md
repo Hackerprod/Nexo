@@ -482,3 +482,10 @@ Campa?a final ejecutada sobre los blobs finales con `cargo nextest run --locked 
 | Dprime | `n14_push_tainted_result` | `src/check/types.rs`: `if internal_state(value_type) == Some(Type::Tainted) {` ? `if false {` | `nexo check::types::quota_tests::tainted_array_intrinsic_argument_keeps_the_outer_push_tainted` |
 
 `F5-L07B-DIAG-F2` queda corregido: ya no se afirma identidad global de los diagn?sticos parciales; se documenta la barrera de funci?n y se contrasta con salida exacta fijada de `main`. `F5-L07B-SWEEP-BASE-INTERNAL` se reclasifica como el defecto conocido `F5-H1B-SELECTOR-ELEMENTO-DIFERIDO`, presente id?ntico en `main`, no bloqueante para L07b. El plan r1 recibi? PASS de D. La puerta completa en clon limpio y las revisiones independientes D/D' de la implementaci?n r1 siguen pendientes; no se declara PASS ni aprobaci?n de fase hasta completarlas.
+
+
+### Puerta completa r1 (clon limpio, 2026-12-06)
+
+Commit/?rbol evaluado: `865c4085ca67b850f9f91754b44db7dd58258f57`. `sh scripts/validate.sh` pas? en clon limpio con rustc 1.99.1, `CARGO_TARGET_DIR=D:/nexo-work/target-f5-l07b`, JOBS=4 y `heavy-lock`: fmt/clippy/selecci?n, debug 2288/2288, release 2290/2290, con los ignorados declarados por nextest. `f5-stack65`: `option_match126` y `result_match126`, cada una 5/5 a 65 KiB; script SHA-256 `79029b0446ee4b9de768ecc911e372518909d0238d879113c418c52cdc91c94a`, ejecutable SHA-256 `ea50d6822d595f59e9174f643ac98528e3fcc7d18f68e10e87e658821d1ebccf`. Verificaci?n RD expl?cita: filtro PASS y 152/152 pares check/run en debug y release.
+
+La puerta y RD est?n verdes; quedan la revisi?n dirigida de D, la revisi?n final independiente D', el commit/push de este registro y verificar el HEAD remoto al cerrar. No se declara PASS del corte hasta ambos veredictos.
