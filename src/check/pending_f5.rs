@@ -57,7 +57,19 @@ pub(crate) fn has_deferred_constructor_syntax(function: &Function) -> bool {
     enum Node<'a> {
         Block(&'a Block, Option<&'a SyntaxType>),
         Statement(&'a Statement, Option<&'a SyntaxType>),
-        Expr(&'a Expr, Option<&'a SyntaxType>, ExprMode),
+        Expr(
+            &'a Expr,
+            Option<&'a SyntaxType>,
+            ExprMode,
+            Option<(
+                &'a [crate::frontend::parse::Argument],
+                Option<&'a SyntaxType>,
+                ExprMode,
+            )>,
+        ),
+    }
+    fn expression<'a>(expr: &'a Expr, context: Option<&'a SyntaxType>, mode: ExprMode) -> Node<'a> {
+        Node::Expr(expr, context, mode, None)
     }
     let mut pending = vec![Node::Block(&function.body, function.result.as_ref())];
     while let Some(node) = pending.pop() {
@@ -74,24 +86,24 @@ pub(crate) fn has_deferred_constructor_syntax(function: &Function) -> bool {
             Node::Statement(statement, result_context) => match statement {
                 Statement::Let {
                     annotation, value, ..
-                } => pending.push(Node::Expr(value, annotation.as_ref(), ExprMode::Normal)),
+                } => pending.push(expression(value, annotation.as_ref(), ExprMode::Normal)),
                 Statement::Assign { place, value, .. } => {
-                    pending.push(Node::Expr(place, None, ExprMode::Normal));
-                    pending.push(Node::Expr(value, None, ExprMode::Normal));
+                    pending.push(expression(place, None, ExprMode::Normal));
+                    pending.push(expression(value, None, ExprMode::Normal));
                 }
                 Statement::Return { value, .. } => {
                     if let Some(value) = value {
-                        pending.push(Node::Expr(value, result_context, ExprMode::Normal));
+                        pending.push(expression(value, result_context, ExprMode::Normal));
                     }
                 }
                 Statement::GuardControl { value, .. } => {
                     if let Some(value) = value {
-                        pending.push(Node::Expr(value, result_context, ExprMode::Normal));
+                        pending.push(expression(value, result_context, ExprMode::Normal));
                     }
                 }
                 Statement::Value { value, .. } => {
                     if let Some(value) = value {
-                        pending.push(Node::Expr(value, result_context, ExprMode::Normal));
+                        pending.push(expression(value, result_context, ExprMode::Normal));
                     }
                 }
                 Statement::If {
@@ -100,7 +112,7 @@ pub(crate) fn has_deferred_constructor_syntax(function: &Function) -> bool {
                     otherwise,
                     ..
                 } => {
-                    pending.push(Node::Expr(condition, None, ExprMode::Normal));
+                    pending.push(expression(condition, None, ExprMode::Normal));
                     pending.push(Node::Block(then_block, result_context));
                     if let Some(otherwise) = otherwise {
                         pending.push(Node::Statement(otherwise, result_context));
@@ -109,32 +121,33 @@ pub(crate) fn has_deferred_constructor_syntax(function: &Function) -> bool {
                 Statement::While {
                     condition, body, ..
                 } => {
-                    pending.push(Node::Expr(condition, None, ExprMode::Normal));
+                    pending.push(expression(condition, None, ExprMode::Normal));
                     pending.push(Node::Block(body, None));
                 }
                 Statement::For { iterable, body, .. } => {
-                    pending.push(Node::Expr(iterable, None, ExprMode::Normal));
+                    pending.push(expression(iterable, None, ExprMode::Normal));
                     pending.push(Node::Block(body, None));
                 }
                 Statement::Match(selection) => {
-                    pending.push(Node::Expr(&selection.scrutinee, None, ExprMode::Normal));
+                    pending.push(expression(&selection.scrutinee, None, ExprMode::Normal));
                     for arm in selection.arms.iter().rev() {
                         if let Some(guard) = &arm.guard {
-                            pending.push(Node::Expr(guard, None, ExprMode::Normal));
+                            pending.push(expression(guard, None, ExprMode::Normal));
                         }
                         pending.push(Node::Block(&arm.body, result_context));
                     }
                 }
                 Statement::Block(block) => pending.push(Node::Block(block, result_context)),
                 Statement::Expr { value, .. } => {
-                    pending.push(Node::Expr(value, result_context, ExprMode::Normal))
+                    pending.push(expression(value, result_context, ExprMode::Normal))
                 }
             },
-            Node::Expr(expr, context, mode) => {
+            Node::Expr(expr, context, mode, call_continuation) => {
                 let child_context = match mode {
                     ExprMode::Normal => context,
                     ExprMode::IndexedTarget => None,
                 };
+                let mut target_name = None;
                 match expr {
                     Expr::Array(elements, _) => {
                         if elements.is_empty() {
@@ -146,58 +159,29 @@ pub(crate) fn has_deferred_constructor_syntax(function: &Function) -> bool {
                         };
                         pending.extend(
                             elements.iter().rev().map(|element| {
-                                Node::Expr(element, element_context, ExprMode::Normal)
+                                expression(element, element_context, ExprMode::Normal)
                             }),
                         );
                     }
-                    Expr::Group(inner, _) => pending.push(Node::Expr(inner, context, mode)),
+                    Expr::Group(inner, _) => pending.push(expression(inner, context, mode)),
                     Expr::Call { target, args, .. } => {
-                        let target_name = match target.as_ref() {
-                            Expr::Name(name, _) => Some(name.as_str()),
-                            Expr::Closure(_)
-                            | Expr::Integer(_, _)
-                            | Expr::Bool(_, _)
-                            | Expr::Unit(_)
-                            | Expr::Array(_, _)
-                            | Expr::Group(_, _)
-                            | Expr::Unary { .. }
-                            | Expr::Neg { .. }
-                            | Expr::Not { .. }
-                            | Expr::Binary { .. }
-                            | Expr::Call { .. }
-                            | Expr::Index { .. }
-                            | Expr::If { .. }
-                            | Expr::Match(_) => None,
-                        };
-                        if target_name == Some("None") {
-                            return true;
-                        }
-                        if matches!(target_name, Some("Ok" | "Err"))
-                            && !matches!(child_context, Some(SyntaxType::Result(_, _)))
-                        {
-                            return true;
-                        }
-                        pending.push(Node::Expr(target, None, mode));
-                        let constructor_context = match (target_name, child_context) {
-                            (Some("Some"), Some(SyntaxType::Option(inner))) => Some(inner.as_ref()),
-                            (Some("Ok"), Some(SyntaxType::Result(ok, _))) => Some(ok.as_ref()),
-                            (Some("Err"), Some(SyntaxType::Result(_, err))) => Some(err.as_ref()),
-                            _ => None,
-                        };
-                        pending.extend(args.iter().rev().map(|argument| {
-                            Node::Expr(&argument.value, constructor_context, mode)
-                        }));
+                        pending.push(Node::Expr(
+                            target,
+                            None,
+                            mode,
+                            Some((args, child_context, mode)),
+                        ));
                     }
                     Expr::Index { target, index, .. } => {
-                        pending.push(Node::Expr(target, child_context, ExprMode::IndexedTarget));
-                        pending.push(Node::Expr(index, None, mode));
+                        pending.push(expression(target, child_context, ExprMode::IndexedTarget));
+                        pending.push(expression(index, None, mode));
                     }
                     Expr::Unary { value, .. }
                     | Expr::Neg { value, .. }
-                    | Expr::Not { value, .. } => pending.push(Node::Expr(value, None, mode)),
+                    | Expr::Not { value, .. } => pending.push(expression(value, None, mode)),
                     Expr::Binary { left, right, .. } => {
-                        pending.push(Node::Expr(left, None, mode));
-                        pending.push(Node::Expr(right, None, mode));
+                        pending.push(expression(left, None, mode));
+                        pending.push(expression(right, None, mode));
                     }
                     Expr::If {
                         condition,
@@ -205,7 +189,7 @@ pub(crate) fn has_deferred_constructor_syntax(function: &Function) -> bool {
                         otherwise,
                         ..
                     } => {
-                        pending.push(Node::Expr(condition, None, mode));
+                        pending.push(expression(condition, None, mode));
                         pending.push(Node::Block(then_block, child_context));
                         if let Some(otherwise) = otherwise {
                             match otherwise.as_ref() {
@@ -213,16 +197,16 @@ pub(crate) fn has_deferred_constructor_syntax(function: &Function) -> bool {
                                     pending.push(Node::Block(block, child_context))
                                 }
                                 Else::If(expr) => {
-                                    pending.push(Node::Expr(expr, child_context, mode))
+                                    pending.push(expression(expr, child_context, mode))
                                 }
                             }
                         }
                     }
                     Expr::Match(selection) => {
-                        pending.push(Node::Expr(&selection.scrutinee, None, mode));
+                        pending.push(expression(&selection.scrutinee, None, mode));
                         for arm in selection.arms.iter().rev() {
                             if let Some(guard) = &arm.guard {
-                                pending.push(Node::Expr(guard, None, mode));
+                                pending.push(expression(guard, None, mode));
                             }
                             pending.push(Node::Block(&arm.body, child_context));
                         }
@@ -230,8 +214,29 @@ pub(crate) fn has_deferred_constructor_syntax(function: &Function) -> bool {
                     Expr::Closure(closure) => {
                         pending.push(Node::Block(&closure.body, closure.result.as_ref()));
                     }
-                    Expr::Name(name, _) if name == "None" => return true,
-                    Expr::Name(..) | Expr::Integer(..) | Expr::Bool(..) | Expr::Unit(..) => {}
+                    Expr::Name(name, _) => {
+                        target_name = Some(name.as_str());
+                        if name == "None" {
+                            return true;
+                        }
+                    }
+                    Expr::Integer(..) | Expr::Bool(..) | Expr::Unit(..) => {}
+                }
+                if let Some((args, call_context, call_mode)) = call_continuation {
+                    if matches!(target_name, Some("Ok" | "Err"))
+                        && !matches!(call_context, Some(SyntaxType::Result(_, _)))
+                    {
+                        return true;
+                    }
+                    let constructor_context = match (target_name, call_context) {
+                        (Some("Some"), Some(SyntaxType::Option(inner))) => Some(inner.as_ref()),
+                        (Some("Ok"), Some(SyntaxType::Result(ok, _))) => Some(ok.as_ref()),
+                        (Some("Err"), Some(SyntaxType::Result(_, err))) => Some(err.as_ref()),
+                        _ => None,
+                    };
+                    pending.extend(args.iter().rev().map(|argument| {
+                        expression(&argument.value, constructor_context, call_mode)
+                    }));
                 }
             }
         }

@@ -82,6 +82,29 @@ fn statement_variant_case_labels(
     }
 }
 
+fn unique_variant_cases<'a>(
+    raw_cases: &[(&'a str, &'a str, &'a str)],
+) -> HashMap<&'a str, (&'a str, &'a str, &'a str)> {
+    let mut indexed = HashMap::with_capacity(raw_cases.len());
+    for case in raw_cases {
+        let label = case.0;
+        assert!(
+            indexed.insert(label, *case).is_none(),
+            "duplicate AST variant test label: {label}"
+        );
+    }
+    indexed
+}
+
+#[test]
+fn ast_variant_case_index_rejects_duplicate_labels() {
+    let duplicate = [
+        ("Name", "first", "positive"),
+        ("Name", "second", "negative"),
+    ];
+    assert!(std::panic::catch_unwind(|| unique_variant_cases(&duplicate)).is_err());
+}
+
 fn l08(start: u64, end: u64) -> String {
     format!(
         r#"{{"schema_version":1,"profile_id":"{F5}","outcome":{{"kind":"rejected"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"{F5}","code":"NX-E0006","subcause":null,"rule":"NX-E0006","explanation_id":"NX-E0006","severity":"error","stage":"lower","message":"Capacidad pendiente de implementación en L08.","operation":"ir.lower","primary_span":{{"file":"case.n","start":{start},"end":{end}}},"related_spans":[],"cause_chain":[],"feature_id":"implementation_limit","unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{"pending_scope":"L08"}}}}]}}"#
@@ -318,44 +341,68 @@ fn f1_taint_matrix_sources() -> Vec<String> {
 fn array_intrinsic_taint_matrix_matches_fixed_f1_expectations() {
     let sources = f1_taint_matrix_sources();
     assert_eq!(sources.len(), 380);
-    let mut rows = include_str!("fixtures/f5_l07b_f1_main.tsv").lines();
+    let mut main_rows = include_str!("fixtures/f5_l07b_f1_main.tsv").lines();
+    let mut expected_rows = include_str!("fixtures/f5_l07b_f1_expected.tsv").lines();
     for (index, source) in sources.iter().enumerate() {
-        let line = rows
+        let main_line = main_rows
             .next()
-            .unwrap_or_else(|| panic!("missing F1 golden {index}"));
-        let fields = line.split('\t').collect::<Vec<_>>();
-        assert_eq!(fields.len(), 13, "malformed F1 golden row {index}");
-        assert_eq!(fields[0].parse::<usize>().unwrap(), index);
-        assert_eq!(fields[1].parse::<usize>().unwrap(), index / 100);
-        assert_eq!(fields[4], source, "F1 matrix source drift at {index}");
+            .unwrap_or_else(|| panic!("missing raw main F1 row {index}"));
+        let main = main_line.split('\t').collect::<Vec<_>>();
+        assert_eq!(main.len(), 13, "malformed raw main F1 row {index}");
+        let expected_line = expected_rows
+            .next()
+            .unwrap_or_else(|| panic!("missing normative F1 row {index}"));
+        let expected = expected_line.split('\t').collect::<Vec<_>>();
+        assert_eq!(expected.len(), 13, "malformed normative F1 row {index}");
+        for fields in [&main, &expected] {
+            assert_eq!(fields[0].parse::<usize>().unwrap(), index);
+            assert_eq!(fields[1].parse::<usize>().unwrap(), index / 100);
+            assert_eq!(fields[4], source, "F1 matrix source drift at {index}");
+        }
         assert_eq!(
-            fields[6], fields[10],
+            main[..5],
+            expected[..5],
+            "F1 fixture key mismatch at {index}"
+        );
+        assert_eq!(
+            main[6], main[10],
             "main debug/release check oracle differs at {index}"
         );
         assert_eq!(
-            fields[8], fields[12],
+            main[8], main[12],
             "main debug/release run oracle differs at {index}"
         );
+        assert_eq!(
+            expected[6], expected[10],
+            "F1 check oracle profile drift at {index}"
+        );
+        assert_eq!(
+            expected[8], expected[12],
+            "F1 run oracle profile drift at {index}"
+        );
+        let (check_exit_expected, check_json_expected, run_exit_expected, run_json_expected) =
+            if cfg!(debug_assertions) {
+                (expected[5], expected[6], expected[7], expected[8])
+            } else {
+                (expected[9], expected[10], expected[11], expected[12])
+            };
         let (check_exit, check_json) = invoke("check", source);
         let (run_exit, run_json) = invoke("run", source);
-        assert_eq!(check_exit, 1, "check {source}: {check_json}");
-        assert_eq!(run_exit, 1, "run {source}: {run_json}");
-        assert_eq!(check_json, run_json, "check/run {source}");
         assert_eq!(
-            check_json.matches("\"code\":").count(),
-            1,
-            "derived F1 diagnostic for {source}: {check_json}"
+            check_exit,
+            check_exit_expected.parse::<i32>().unwrap(),
+            "check {source}"
         );
-        assert!(
-            check_json.contains("\"code\":\"NX-E0102\""),
-            "{source}: {check_json}"
+        assert_eq!(check_json, check_json_expected, "check {source}");
+        assert_eq!(
+            run_exit,
+            run_exit_expected.parse::<i32>().unwrap(),
+            "run {source}"
         );
-        assert!(
-            check_json.contains("\"subcause\":\"type_mismatch\""),
-            "{source}: {check_json}"
-        );
+        assert_eq!(run_json, run_json_expected, "run {source}");
     }
-    assert!(rows.next().is_none(), "extra F1 golden rows");
+    assert!(main_rows.next().is_none(), "extra raw main F1 rows");
+    assert!(expected_rows.next().is_none(), "extra normative F1 rows");
 }
 
 #[test]
@@ -638,10 +685,21 @@ fn deferred_guard_ast_position_matrix_is_exhaustive() {
         ),
         ("IndexEmptyTarget", "let q=[][0];", "let q=[1][0];"),
     ];
-    let mut cases_by_variant = raw_cases
-        .into_iter()
-        .map(|case| (case.0, case))
-        .collect::<HashMap<_, _>>();
+    let expanded_labels = nexo::frontend::parse::Expr::ALL_VARIANTS
+        .iter()
+        .flat_map(|variant| expr_variant_case_labels(*variant).iter().copied())
+        .chain(
+            nexo::frontend::parse::Statement::ALL_VARIANTS
+                .iter()
+                .flat_map(|variant| statement_variant_case_labels(*variant).iter().copied()),
+        )
+        .collect::<Vec<_>>();
+    assert_eq!(
+        raw_cases.len(),
+        expanded_labels.len(),
+        "AST test table cardinality must match the expanded variant labels"
+    );
+    let mut cases_by_variant = unique_variant_cases(&raw_cases);
     let mut cases = Vec::with_capacity(
         nexo::frontend::parse::Expr::ALL_VARIANTS.len()
             + nexo::frontend::parse::Statement::ALL_VARIANTS.len(),
