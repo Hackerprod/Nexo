@@ -471,4 +471,4 @@ C corrigió únicamente tests y documentación, sin tocar producción. Commit `0
 
 Rama `f5-b3b-l07b`, HEAD local/remoto verificado `57d7b3973521d55571ce1d20bcc1562688c8e8d0`. Correccion de diagnostico NX-E0102 y fixture diferida no vacua; puerta completa exit 0 (debug 2.290/2.290, release 2.292/2.292), RD 152/152 por perfil y C0 240 (+4 revisados).
 
-Pendiente antes del PASS de corte: matriz compartida de contexto por posicion, mutantes t09-t12/t14 y n11/n23-n26/n28-n30 adjudicados, sweep >=25.000 con ejes Some/Ok/Err, medicion de reserva /MAP y validacion independiente D/D-prima. No integrar a main ni declarar PASS.
+Pendiente antes del PASS de corte: matriz compartida de contexto por posicion; ejecucion y adjudicacion de t09-t12/t14 y n11/n23-n26/n28-n30; validacion independiente D/D-prima. Sweep de 25.051 filas completado segun el registro siguiente. No integrar a main ni declarar PASS.
