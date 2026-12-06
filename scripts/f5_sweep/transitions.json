@@ -1,49 +1,74 @@
 [
- {
-  "id": "H1B-selector-logico",
-  "why": "F5-H1b: el selector logico bajo contexto I64 ahora se tipa (antes internal_error o error omitido)",
-  "allow_loss": false,
-  "match": {
-   "role": [
-    "index_read",
-    "index_assign",
-    "index_nested"
-   ],
-   "expr": [
-    "and",
-    "or",
-    "not",
-    "and3",
-    "mix"
-   ]
-  }
- },
- {
-  "id": "L07b-barrera",
-  "allow_loss": false,
-  "why": "L07b implementa Push/Pop/JoinArrays/Len: desaparece o se mueve la barrera NX-E0006 (L07) y, al comprobar ya sus argumentos contra T, pueden aparecer NX-E0102/NX-E1105 que la barrera tapaba. Solo en fuentes CONCRETAS (sin sintaxis diferida): con `[]`, `None`, `Ok/Err` sin contexto o `[[]]` la inferencia de T cambia y NO se whitelistea",
-  "adr": "F0-0005 §8.2 fila «Push/Pop/JoinArrays pendiente» (la barrera L07 se levanta) y §4.1 (firmas: Push(a:edit Array<T>, value:move T), JoinArrays(left,right:view Array<T>))",
-  "match": {
-   "container": [
-    "bool",
-    "int",
-    "int2",
-    "none"
-   ]
+  {
+    "id": "H1B-selector-logico",
+    "why": "F5-H1b: el selector logico bajo contexto I64 ahora se tipa (antes internal_error o error omitido)",
+    "allow_loss": false,
+    "match": {
+      "role": [
+        "index_read",
+        "index_assign",
+        "index_nested"
+      ],
+      "expr": [
+        "and",
+        "or",
+        "not",
+        "and3",
+        "mix"
+      ]
+    }
   },
-  "src_requires": [
-   "\\b(?:Push|Pop|JoinArrays|Len)\\("
-  ],
-  "src_excludes": [
-   "\\[\\]",
-   "\\bNone\\b",
-   "^(?!.*:Result<).*\\b(?:Ok|Err)\\(",
-   "\\[\\[\\]\\]"
-  ],
-  "lost_codes": [],
-  "added_codes": [
-   "NX-E0102",
-   "NX-E1105"
-  ]
- }
+  {
+    "id": "L07b-barrera",
+    "allow_loss": false,
+    "why": "L07b implementa Push/Pop/JoinArrays/Len: desaparece o se mueve la barrera NX-E0006 (L07) y, al comprobar ya sus argumentos contra T, pueden aparecer NX-E0102/NX-E1105 que la barrera tapaba. Solo en fuentes CONCRETAS (sin sintaxis diferida): con `[]`, `None`, `Ok/Err` sin contexto o `[[]]` la inferencia de T cambia y NO se whitelistea",
+    "adr": "F0-0005 §8.2 fila «Push/Pop/JoinArrays pendiente» (la barrera L07 se levanta) y §4.1 (firmas: Push(a:edit Array<T>, value:move T), JoinArrays(left,right:view Array<T>))",
+    "match": {
+      "container": [
+        "bool",
+        "int",
+        "int2",
+        "none"
+      ]
+    },
+    "src_requires": [
+      "\\b(?:Push|Pop|JoinArrays|Len)\\("
+    ],
+    "src_excludes": [
+      "\\[\\]",
+      "\\bNone\\b",
+      "^(?!.*:Result<).*\\b(?:Ok|Err)\\(",
+      "\\[\\[\\]\\]"
+    ],
+    "lost_codes": [],
+    "added_codes": [
+      "NX-E0102",
+      "NX-E1105"
+    ]
+  },
+  {
+    "id": "L07b-barrera-tainted",
+    "allow_loss": false,
+    "why": "L07b: con un array contaminado (`[1,true]`, `[1+true]`) la raiz NX-E0102 ya existia; al levantarse la barrera NX-E0006 (L07) junto a ella cambia el conjunto de diagnosticos y, en el literal empujado, aparece un NX-E0102 genuino. Solo se permite AÑADIR NX-E0102; perder cualquier codigo o añadir NX-E0103/NX-E0113 NO se whitelistea. Fuentes con sintaxis diferida (`[]`, `None`, `Ok/Err` sin contexto, `[[]]`) quedan fuera",
+    "adr": "F0-0005 §8.2 fila «Push/Pop/JoinArrays pendiente» (la barrera L07 se levanta) y §4.1 (firmas: Push(a:edit Array<T>, value:move T), Pop(a:edit Array<T>), JoinArrays(left,right:view Array<T>))",
+    "match": {
+      "container": [
+        "tainted1",
+        "tainted2"
+      ]
+    },
+    "src_requires": [
+      "\\b(?:Push|Pop|JoinArrays|Len)\\("
+    ],
+    "src_excludes": [
+      "\\[\\]",
+      "\\bNone\\b",
+      "^(?!.*:Result<).*\\b(?:Ok|Err)\\(",
+      "\\[\\[\\]\\]"
+    ],
+    "lost_codes": [],
+    "added_codes": [
+      "NX-E0102"
+    ]
+  }
 ]
