@@ -109,6 +109,15 @@ def main():
     assert lb("fn Main(){var a=[0];let y=Ok(1);Push(edit a,2);}", "int", barr, plus) == {"correcto->distinto no explicado"}   # Ok sin contexto
     assert lb("fn Main(){var a=[0];let y:Result<I64,I64>=Ok(1);Push(edit a,2);}", "int", barr, plus) == {"transicion esperada"}
     assert lb("fn Main(){var a=[0];let x=1+true;}", "int", barr, plus) == {"correcto->distinto no explicado"}   # sin Push/Pop/JoinArrays/Len
+    # L07b-barrera-tainted: solo AÑADIR NX-E0102 en contenedores contaminados y fuente concreta
+    t = "fn Main(){var a=[1,true];let p=Pop(edit a);}"
+    assert lb(t, "tainted1", barr, plus) == {"transicion esperada"}
+    assert lb(t.replace("[1,true]", "[1+true]"), "tainted2", barr, plus) == {"transicion esperada"}
+    assert lb(t, "tainted1", barr, R(diags=[("NX-E0103", None, "types", 9)])) == {"correcto->distinto no explicado"}
+    assert lb(t, "tainted1", barr, R(diags=[("NX-E0113", None, "types", 9)])) == {"correcto->distinto no explicado"}
+    assert "transicion esperada" not in lb(t, "tainted1", plus, barr)   # perder E0102: no se whitelistea
+    assert lb(t.replace("Pop(edit a)", "Pop(edit a);let z=[]"), "tainted1", barr, plus) == {"correcto->distinto no explicado"}   # diferida
+    assert lb("fn Main(){var a=[1,true];let y=Ok(1);let p=Pop(edit a);}", "tainted1", barr, plus) == {"correcto->distinto no explicado"}
     it = item(e1, e1)
     it["results"]["cand-release:check"] = e2
     assert "divergencia debug/release" in {c for c, _ in classify.classify(it, [])}
