@@ -10718,7 +10718,7 @@ impl Checker<'_> {
             if args.is_empty() {
                 return false;
             }
-            let found = checker
+            checker
                 .resolved
                 .calls
                 .get(&(span.start, span.end))
@@ -10728,8 +10728,7 @@ impl Checker<'_> {
                         ResolvedUse::Intrinsic(name)
                             if crate::prelude::f5_array_intrinsic(name).is_some()
                     )
-                });
-            found
+                })
         }
         #[inline(never)]
         fn enter_f5_array_intrinsic<'a>(
