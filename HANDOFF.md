@@ -545,3 +545,6 @@ F5-L07b r5: validacion independiente Sonnet FAIL ACOTADO en ronda 5 por fuerza d
 
 
 El registro `bc4e966` era interno a C; no cuenta como PASS independiente de D/D-prima.
+
+
+F5-L07b r5 tras corrección del FAIL acotado: rama `f5-b3b-l07b`, commit candidato `0af858d1bfbd4446c05671257818f263dea96ed2`. En clon limpio pasó `validate.sh` (debug 2.289/2.289, release 2.291/2.291; pila 5/5), RD 152/152 por perfil y C0 240 (+4 revisados); margen canónico +10.840 B. Sweep desde `origin/main@9552ecb`: 16.000 programas; 0 internal_error nuevo, pérdida neta/base o no explicado; 0 divergencias; todos iguales. Mutación reproducida: 51/64 muertas por fallo de test; 13 nominales listadas en las notas, no afirmadas equivalentes. Ronda Sonnet 5 fue FAIL ACOTADO por fuerza insuficiente; los nuevos tests cubren las dos causas. Pendiente: D y D-prima independientes revaliden el commit y el diff; sin aprobación de fase ni integración a main. Evidencia completa y SHA en `docs/validation/F0-0005-L07b-implementation-notes.md`.
