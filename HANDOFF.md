@@ -539,3 +539,9 @@ F5-L07b r5 (2026-12-06, r1 implementada): D aprob? la propuesta correctiva. Barr
 
 
 F5-L07b r5 gate (2026-12-06): clean clone commit `865c4085ca67b850f9f91754b44db7dd58258f57`; `validate.sh` PASS, debug 2288/2288, release 2290/2290; stack65 option/result 5/5 each; explicit RD 152/152 in debug/release. D implementation review and independent D-prime final review remain pending. No phase approval claimed.
+
+
+2026-12-06 - F5-L07b r1: puerta completa directa en clon limpio verde (2288 debug, 2290 release; stack65 5/5); RD debug/release 152/152; sweep final con binarios candidatos exactos: 25.425 fuentes, 12.178 diferidas identicas a main y cero diferencias/errores/perdidas no permitidas. Logs, SHA y limite de `gate.sh --verify` estan en las notas de implementacion. Cohortes de mutacion C/r3/D/D' 42/42 muertas con restauracion SHA. D dio PASS; D' revisa el diff final y los repros. Rama sigue EN VALIDACION; ninguna integracion a main ni aprobacion de fase.
+
+
+2026-12-06 ? F5-L07b r1: D PASS y D' PASS independientes sobre la implementacion; sin defectos reproducibles, diff fiel y repros confirmados. Puerta completa directa, RD 152/152 por perfil, sweep 25.425 (12.178 diferidas identicas a main) y 42/42 mutantes constan con SHA en las notas. `gate.sh --verify` queda NO EVALUADO por fijar C:/JOBS=6 frente a las reglas D:/JOBS<=4. Rama `f5-b3b-l07b` publicada por fast-forward; verificar el HEAD final despues del commit de este registro. No integrar a main ni declarar aprobada la fase.

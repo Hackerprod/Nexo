@@ -449,3 +449,13 @@ F5-L07b r5 (2026-12-06, r1 implementada): D aprob? la propuesta correctiva. Barr
 
 
 F5-L07b r5 gate (2026-12-06): clean clone commit `865c4085ca67b850f9f91754b44db7dd58258f57`; `validate.sh` PASS, debug 2288/2288, release 2290/2290; stack65 option/result 5/5 each; explicit RD 152/152 in debug/release. D implementation review and independent D-prime final review remain pending. No phase approval claimed.
+
+
+## 2026-12-06 - F5-L07b r1 evidencia y siguiente paso
+
+Estado publicado de codigo/evidencia: `865c4085ca67b850f9f91754b44db7dd58258f57` y `c98ec15ea21a339c71d280ce2e15e1cc63630f1d` en `f5-b3b-l07b`. Puerta completa directa, RD, sweep final y restauraciones de mutantes estan registradas en las notas de implementacion. La verificacion del wrapper `scripts/gate.sh --verify` no se ejecuto porque contradice el requisito de target D:/JOBS<=4; no editarlo. D dio PASS; tras PASS de D', revisar el diff final y reproducir los repros, actualizar este estado con el veredicto, publicar el addendum por fast-forward y comprobar HEAD remoto. Si D' falla, seguir el ciclo de correcciones del plan; no tocar `main`, `resolve_pending_projections`, `branch_accept` ni drenaje.
+
+
+### F5-L07b r1 ? cierre C, 2026-12-06
+
+D y D' dieron PASS independiente; puerta completa directa, RD, sweep, mutantes y diff estan documentados. La actualizacion final de estado se publica por fast-forward unicamente en `f5-b3b-l07b`; despues hacer fetch y cotejar SHA local/remoto. `scripts/gate.sh --verify` permanece NO EVALUADO por incompatibilidad con D:/JOBS<=4; no alterar el wrapper. El coordinador conserva la integracion y la aprobacion de fase. No tocar `main`, `resolve_pending_projections`, `branch_accept` ni drenaje.

@@ -700,3 +700,11 @@ F5-L07b r5 (2026-12-06, r1 implementada): D aprob? la propuesta correctiva. Barr
 
 
 F5-L07b r5 gate (2026-12-06): clean clone commit `865c4085ca67b850f9f91754b44db7dd58258f57`; `validate.sh` PASS, debug 2288/2288, release 2290/2290; stack65 option/result 5/5 each; explicit RD 152/152 in debug/release. D implementation review and independent D-prime final review remain pending. No phase approval claimed.
+
+
+### F5-L07b r1 - evidencia complementaria (2026-12-06)
+
+Puerta completa directa en clon limpio: EXIT=0, debug 2288/2288, release 2290/2290, sondas de pila 5/5; log y SHA en `docs/validation/F0-0005-L07b-implementation-notes.md`. RD explicito debug/release 152/152 por perfil, sin diferencias. Sweep final reconstruido con ejecutables candidatos exactos: 25.425 fuentes, cero diferencias entre salidas diferidas y main en 12.178 casos, y cero fallos nuevos, perdidas o divergencias; hash de log/corpus en las notas. `scripts/gate.sh --verify` queda NO EVALUADO porque su wrapper fuerza C: y seis jobs, fuera de las restricciones del corte; la puerta directa completa esta verde. D dio PASS; D' independiente revisa el diff final y los repros. No integrar a main ni declarar aprobado F5/F0.
+
+
+F5-L07b r1 ? cierre de validacion C (2026-12-06): D PASS y D' PASS independientes; diff y repros confirmados. Puerta completa directa, RD, sweep 25.425, 42/42 mutantes y hashes/restauraciones constan en `docs/validation/F0-0005-L07b-implementation-notes.md`. `scripts/gate.sh --verify`: NO EVALUADO por conflicto C:/JOBS=6 vs D:/JOBS<=4; no invalida la puerta directa. Estado EN VALIDACION hasta integracion del coordinador; sin main ni aprobacion de fase.

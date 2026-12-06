@@ -486,6 +486,22 @@ Campa?a final ejecutada sobre los blobs finales con `cargo nextest run --locked 
 
 ### Puerta completa r1 (clon limpio, 2026-12-06)
 
-Commit/?rbol evaluado: `865c4085ca67b850f9f91754b44db7dd58258f57`. `sh scripts/validate.sh` pas? en clon limpio con rustc 1.99.1, `CARGO_TARGET_DIR=D:/nexo-work/target-f5-l07b`, JOBS=4 y `heavy-lock`: fmt/clippy/selecci?n, debug 2288/2288, release 2290/2290, con los ignorados declarados por nextest. `f5-stack65`: `option_match126` y `result_match126`, cada una 5/5 a 65 KiB; script SHA-256 `79029b0446ee4b9de768ecc911e372518909d0238d879113c418c52cdc91c94a`, ejecutable SHA-256 `ea50d6822d595f59e9174f643ac98528e3fcc7d18f68e10e87e658821d1ebccf`. Verificaci?n RD expl?cita: filtro PASS y 152/152 pares check/run en debug y release.
+Commit/arbol evaluado: `865c4085ca67b850f9f91754b44db7dd58258f57`. `sh scripts/validate.sh` paso en clon limpio con rustc 1.99.1, `CARGO_TARGET_DIR=D:/nexo-work/target-f5-l07b`, JOBS=4 y `heavy-lock`: fmt/clippy/seleccion, debug 2288/2288, release 2290/2290, con los ignorados declarados por nextest. `f5-stack65`: `option_match126` y `result_match126`, cada una 5/5 a 65 KiB; script SHA-256 `79029b0446ee4b9de768ecc911e372518909d0238d879113c418c52cdc91c94a`, ejecutable SHA-256 `ea50d6822d595f59e9174f643ac98528e3fcc7d18f68e10e87e658821d1ebccf`. Verificacion RD explicita: filtro PASS y 152/152 pares check/run en debug y release.
 
-La puerta y RD est?n verdes; quedan la revisi?n dirigida de D, la revisi?n final independiente D', el commit/push de este registro y verificar el HEAD remoto al cerrar. No se declara PASS del corte hasta ambos veredictos.
+La puerta y RD estan verdes; quedaban la revision dirigida de D, la revision final independiente D', el commit/push de este registro y verificar el HEAD remoto al cerrar. No se declara PASS del corte hasta ambos veredictos.
+
+
+### Evidencia final reproducible de r1 (2026-12-06)
+
+La puerta completa en clon limpio del codigo de `865c4085ca67b850f9f91754b44db7dd58258f57` termino con EXIT=0; el cierre documental `c98ec15ea21a339c71d280ce2e15e1cc63630f1d` conserva el mismo arbol de codigo. Log: `D:/nexo-work/tmp/f5-l07b-r1-c98-validate.log`, SHA-256 `475de159d6d83ebabebf5fd5a4969cf6d0e2807fdfce5b92df8eb12c8e85999c`; debug 2288/2288, release 2290/2290, `f5-stack65` Option/Result 5/5 cada sonda a 65 KiB. RD explicito debug/release: `D:/nexo-work/tmp/f5-l07b-r1-rd-verify.log`, SHA-256 `18ebb8230a588bb1781bda32806863f1192171f0f7e88d41d7ebb18265b15141`; filtro self-test PASS, cero diferencias y 152/152 pares normativos por perfil.
+
+El barrido final se ejecuto de nuevo con los binarios candidatos reconstruidos desde el arbol final: debug SHA-256 `931e06bd3f8458bf5e01226b13e5ab0a03033e59568a76007343090985b8b3e5`, release `c5fc77223c853e846bb098b9564e1e358282aaae8bd8849db2d193422e44a00c`. En 25.425 fuentes (12.178 diferidas): cero diferencias estrictas de identidad diferida, cero `internal_error` nuevo, cero perdidas netas/base, cero no explicados y cero divergencias check/run o debug/release. Log SHA-256 `49d6d8ed839798c084cb9d3040504d62db50b14fac6c6c7d2955731ab04deb89`; corpus JSONL SHA-256 `f6461d84d1bc91229704547df540435856c4da7990a1c66efd7edcafc4d778a2`.
+
+Las cohortes de mutacion C/r3/D/D' murieron 42/42; parches y logs se conservaron en `D:/nexo-work/tmp/f5-l07b-r1-mutations/` antes de restaurar. SHA final restaurado: `src/check/pending_f5.rs` `cd77ab52a1d9f63cd0aaef2dc835eb58491e5f8bdd469479ee539ac37f038007`; `src/check/types.rs` `0aa349759c43aa90cb49cbf0b741e984cd8dbc12e92a7ba8eb12ff593ab6d5`. Cada diff y el test que mata el mutante estan enumerados en la tabla de campana de mutacion de estas notas.
+
+La verificacion de registro `scripts/gate.sh --verify` queda NO EVALUADA: el wrapper fija C: y `CARGO_BUILD_JOBS=6`, incompatible con la instruccion especifica de este corte (target/clon D:, maximo 4 jobs). No se ejecuto ni edito el wrapper; la puerta completa directa exigida si termino verde con la configuracion del corte.
+
+
+### Confirmacion independiente D y D' (2026-12-06)
+
+D y D' dieron PASS sobre la implementacion r1; no encontraron defectos reproducibles. D reprodujo los cinco casos diferidos JoinArrays en check/run y debug/release (20/20 contra JSON fijo de main), el repro inline Tainted y cotejo los hashes de la puerta, RD, sweep y mutaciones. D' confirmo fidelidad del diff y reprodujo/reviso esas mismas obligaciones; no edito codigo ni las rutas excluidas. `scripts/gate.sh --verify` permanece NO EVALUADO por su wrapper C:/JOBS=6 incompatible con target D:/JOBS<=4; la puerta completa directa sigue PASS. Este cierre no declara aprobada la fase F5/F0 ni integra a main.
