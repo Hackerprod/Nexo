@@ -5401,7 +5401,8 @@ impl Checker<'_> {
         domain: &'static str,
     ) -> Result<(), Box<Diagnostic>> {
         let span = Self::primary_span(operand);
-        if domain == "domain:array"
+        if self.f5
+            && domain == "domain:array"
             && let Type::Union(kind, ok, err) = got
         {
             let mut constructor = operand;
@@ -13359,7 +13360,7 @@ impl Checker<'_> {
                                 outer_compare: false,
                                 related_expected: false,
                                 deferred_element: false,
-                                push_value_context: name == "Len",
+                                push_value_context: self.f5 && name == "Len",
                             };
                             visit = self.graph.child_fact(
                                 visit,
