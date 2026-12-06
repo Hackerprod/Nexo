@@ -54,7 +54,7 @@ def main():
     assert "perdida de diagnostico de base" not in got, got
     # las reglas reales no pueden ocultar una perdida: ninguna lleva allow_loss=true sin clausula del ADR
     import json, pathlib
-    real = json.loads((pathlib.Path(__file__).parent / "transitions.json").read_text())
+    real = json.loads((pathlib.Path(__file__).parent / "transitions.json").read_text(encoding="utf-8"))
     classify.validate_rules(real)
     for r in real:
         if r.get("allow_loss") is True:   # permitir perdidas exige acotar QUE codigos se pierden y que no se anade nada
@@ -94,6 +94,21 @@ def main():
         classify.validate_rules([{"id": "n", "allow_net_loss": True, "match": {}}]); raise SystemExit("allow_net_loss aceptado")
     except ValueError:
         pass
+    # L07b-barrera acotada: añadir NX-E0102 solo vale en fuentes CONCRETAS (contenedor y sintaxis)
+    real = json.loads((pathlib.Path(__file__).parent / "transitions.json").read_text(encoding="utf-8"))
+    barr = R(diags=[("NX-E0006", None, "types", 3)])
+    plus = R(diags=[("NX-E0102", "type_mismatch", "types", 9)])
+    def lb(src, cont, base, cand):
+        it = item(base, cand, role="push_x", expr="-")
+        it["src"] = src; it["axes"]["container"] = cont
+        return {c for c, _ in classify.classify(it, real)}
+    assert lb("fn Main(){var a=[0];Push(edit a,true);}", "int", barr, plus) == {"transicion esperada"}
+    assert lb("fn Main(){var a=[0];Push(edit a,true);}", "int", barr, R(diags=[("NX-E0103", None, "types", 9)])) == {"correcto->distinto no explicado"}
+    assert lb("fn Main(){var a=[];Push(edit a,true);}", "def", barr, plus) == {"correcto->distinto no explicado"}      # diferida: `[]`
+    assert lb("fn Main(){var a=[[0]];let c=JoinArrays(a[0],None);}", "int2", barr, plus) == {"correcto->distinto no explicado"}   # None
+    assert lb("fn Main(){var a=[0];let y=Ok(1);Push(edit a,2);}", "int", barr, plus) == {"correcto->distinto no explicado"}   # Ok sin contexto
+    assert lb("fn Main(){var a=[0];let y:Result<I64,I64>=Ok(1);Push(edit a,2);}", "int", barr, plus) == {"transicion esperada"}
+    assert lb("fn Main(){var a=[0];let x=1+true;}", "int", barr, plus) == {"correcto->distinto no explicado"}   # sin Push/Pop/JoinArrays/Len
     it = item(e1, e1)
     it["results"]["cand-release:check"] = e2
     assert "divergencia debug/release" in {c for c, _ in classify.classify(it, [])}

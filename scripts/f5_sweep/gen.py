@@ -39,6 +39,12 @@ CONTAINERS = [
     ("def2", "var a=[[]];", "diferido-anidado"),
     ("int2", "var a=[[0]];", "I64-anidado"),
 ]
+# Contenedores CONTAMINADOS (el literal ya tiene un error de tipos): solo para los roles L07b.
+CONTAINERS_TAINT = [
+    ("tainted1", "var a=[1,true];", "contaminado"),
+    ("tainted2", "var a=[1+true];", "contaminado"),
+    ("taintq", "var a=[1,true];var q=[0];", "contaminado"),
+]
 # Roles: plantilla con {E} (expresion), {T} tipo, usa a si el contenedor es 1-nivel
 ROLES = {
     "let_init": "let x={E};",
@@ -71,6 +77,25 @@ APIS = {
     "none": "", "len": "let n=Len(a);", "pop": "let p=Pop(edit a);",
     "push1": "Push(edit a,1);", "join": "let j=JoinArrays(a,a);",
 }
+# L07b (D/D' F5-L07b): Push/Pop/JoinArrays/Len con operandos arbitrarios y sobre arrays contaminados.
+# X = operando; los roles se combinan con contenedores concretos, diferidos y contaminados.
+L07B_X = {"none": "[None]", "emptyarr": "[[]]", "mixed": "[1,true]", "ok1": "[Ok(1)]", "a": "a",
+          "join": "JoinArrays(a,a)", "pop": "Pop(edit a)", "lenarr": "[Len(a)]", "int": "[2]", "bool": "[true]"}
+ROLES_L07B = {
+    "jn_left": "let c=JoinArrays({X},a);",                       # ambas posiciones del operando
+    "jn_right": "let c=JoinArrays(a,{X});",
+    "jn_nested_l": "let c=JoinArrays(JoinArrays(a,a),{X});",      # otra intrinseca anidada como operando
+    "jn_nested_r": "let c=JoinArrays({X},JoinArrays(a,a));",
+    "jn_reuse": "let c=JoinArrays(a,a);let d=JoinArrays(c,{X});",    # resultado reutilizado
+    "push_x": "Push(edit a,{X});",
+    "push_pop_q": "Push(edit q,Pop(edit a));",                      # D': Push(edit q,Pop(edit a))
+    "len_join": "let n=Len(JoinArrays(a,{X}));",
+    "len_a": "let n=Len(a);",
+    "pop_a": "let p=Pop(edit a);",
+    "pop_then_push": "let p=Pop(edit a);Push(edit a,{X});",
+    "push_join_len": "Push(edit a,Len(JoinArrays(a,a)));",
+}
+L07B_CONT = ("def", "int", "bool", "def2", "int2", "tainted1", "tainted2", "taintq")
 # Roles de escritura/lectura indexada con selector (E) y valor (R): (plantilla, contenedores permitidos).
 # Cubren z[E]=r, z[E]+=r, z[a[E]]=r, q[0][SEL]=v, q[SEL][0]=v y las lecturas equivalentes.
 IDX1, IDX2 = ("def", "int", "bool"), ("def2", "int2")
@@ -137,6 +162,17 @@ def programs(seed: int, limit: int | None = None, roles=None, exprs=None, apis=N
                     for n in sorted(NEST):
                         for rh in (sorted(RHS) if r in ROLES_RHS else [None]):
                             combos.append((r, ex_, cmap[cn], an, n, rh))
+    cm = dict(cmap); cm.update({c[0]: c for c in CONTAINERS_TAINT})
+    for r, tpl in sorted(ROLES_L07B.items()):
+        xs = sorted(L07B_X) if "{X}" in tpl else [None]
+        for cn in L07B_CONT:
+            if "q" in tpl.split("edit q")[0:1] or "edit q" in tpl:
+                if cn != "taintq":
+                    continue
+            elif cn == "taintq":
+                continue
+            for x in xs:
+                combos.append((r, ("-", "", "-"), cm[cn], "none", 0, x))
     if roles is not None:
         combos = [c for c in combos if c[0] in roles]
     if apis is not None:
@@ -146,7 +182,17 @@ def programs(seed: int, limit: int | None = None, roles=None, exprs=None, apis=N
     if limit is not None and limit < len(combos):
         combos = rnd.sample(combos, limit)
         combos.sort(key=key)
+    seen_l07b = set()
     for role, (en, et, ty), (cn, cpre, cel), api, nest, rhs in combos:
+        if role in ROLES_L07B:
+            body = ROLES_L07B[role].replace("{X}", L07B_X.get(rhs, ""))
+            src = "fn Main(){" + "let t=true;" + cpre + body + "}"
+            axes = {"role": role, "expr": "-", "expr_type": "-", "container": cn, "elem": cel, "api": "none", "nest": 0, "rhs": None, "x": rhs}
+            if src in seen_l07b:      # p. ej. jn_left y jn_right con X=a dan la misma fuente
+                continue
+            seen_l07b.add(src)
+            yield {"id": hashlib.sha256(src.encode()).hexdigest()[:12], "src": src, "axes": axes}
+            continue
         e = NEST[nest].replace("{E}", et)
         if role in ROLES:
             tpl = ROLES[role]

@@ -59,6 +59,13 @@ def _match(rule: dict, item: dict, b: dict, c: dict) -> bool:
     # lost_codes / added_codes (opcionales): codigos que la base tiene y el candidato no / al reves.
     # Si la regla los declara, la diferencia debe quedar contenida en ellos (una regla que permite perder E0103
     # no cubre que el candidato AÑADA E0103, y viceversa).
+    src = item.get("src", "")
+    for pat in rule.get("src_requires", []):      # la fuente DEBE casar con todos
+        if not re.search(pat, src, re.DOTALL):
+            return False
+    for pat in rule.get("src_excludes", []):      # y NO casar con ninguno (p. ej. sintaxis diferida)
+        if re.search(pat, src, re.DOTALL):
+            return False
     lost, added = _lost_added(b, c)
     if "lost_codes" in rule and not lost <= set(rule["lost_codes"]):
         return False
