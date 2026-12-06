@@ -1,7 +1,7 @@
 //! F5-L07b: public typing of the Array prelude API.
 //!
-//! Type expectations and spans below are transcribed from F0-0005 §4.1,
-//! §8.2, §9.1, §9.2 and §9.2.2. Runtime acceptance remains behind L08.
+//! Type expectations and spans below are transcribed from F0-0005 Â§4.1,
+//! Â§8.2, Â§9.1, Â§9.2 and Â§9.2.2. Runtime acceptance remains behind L08.
 
 use std::collections::HashMap;
 use std::fs;
@@ -40,26 +40,29 @@ fn expr_variant_case_labels(
 ) -> &'static [&'static str] {
     use nexo::frontend::parse::ExprVariant;
     match variant {
-        ExprVariant::Closure => &["Closure"],
-        ExprVariant::Name => &["Name"],
-        ExprVariant::Integer => &["Integer"],
-        ExprVariant::Bool => &["Bool"],
-        ExprVariant::Unit => &["Unit"],
-        ExprVariant::Array => &["Array"],
-        ExprVariant::Group => &["Group"],
-        ExprVariant::Unary => &["Unary"],
-        ExprVariant::Neg => &["Neg"],
-        ExprVariant::Not => &["Not"],
-        ExprVariant::Binary => &["Binary"],
-        ExprVariant::Call => &["Call", "WrongContextOk"],
+        ExprVariant::Closure => &["ClosureBody"],
+        ExprVariant::Name | ExprVariant::Integer | ExprVariant::Bool | ExprVariant::Unit => &[],
+        ExprVariant::Array => &["ArrayElement"],
+        ExprVariant::Group => &["GroupInner"],
+        ExprVariant::Unary => &["UnaryValue"],
+        ExprVariant::Neg => &["NegValue"],
+        ExprVariant::Not => &["NotValue"],
+        ExprVariant::Binary => &["BinaryLeft", "BinaryRight"],
+        ExprVariant::Call => &["CallTarget", "CallArgument"],
         ExprVariant::Index => &[
-            "Index",
+            "IndexTarget",
+            "IndexSelectorExpr",
             "IndexLiteralBinary",
             "IndexLiteralCall",
             "IndexEmptyTarget",
         ],
-        ExprVariant::If => &["IfExpr", "IfExprElseBlock", "IfExprElseIf"],
-        ExprVariant::Match => &["MatchExpr", "MatchExprGuard"],
+        ExprVariant::If => &[
+            "IfExprCondition",
+            "IfExprThen",
+            "IfExprElseBlock",
+            "IfExprElseIf",
+        ],
+        ExprVariant::Match => &["MatchExprScrutinee", "MatchExprGuard", "MatchExprBody"],
     }
 }
 
@@ -68,17 +71,17 @@ fn statement_variant_case_labels(
 ) -> &'static [&'static str] {
     use nexo::frontend::parse::StatementVariant;
     match variant {
-        StatementVariant::Let => &["Let"],
-        StatementVariant::Assign => &["Assign", "AssignValue"],
-        StatementVariant::Return => &["Return"],
-        StatementVariant::GuardControl => &["GuardControl"],
-        StatementVariant::Value => &["Value"],
-        StatementVariant::If => &["IfStmt", "IfThen", "ElseIf"],
-        StatementVariant::While => &["While"],
-        StatementVariant::For => &["For"],
-        StatementVariant::Match => &["MatchStmt", "MatchGuard"],
-        StatementVariant::Block => &["Block"],
-        StatementVariant::Expr => &["ExprStmt"],
+        StatementVariant::Let => &["LetValue"],
+        StatementVariant::Assign => &["AssignPlace", "AssignValue"],
+        StatementVariant::Return => &["ReturnValue"],
+        StatementVariant::GuardControl => &["GuardControlValue"],
+        StatementVariant::Value => &["ValueValue"],
+        StatementVariant::If => &["IfStmtCondition", "IfThen", "ElseIf", "IfStmtElseBlock"],
+        StatementVariant::While => &["WhileCondition", "WhileBody"],
+        StatementVariant::For => &["ForIterable", "ForBody"],
+        StatementVariant::Match => &["MatchStmtScrutinee", "MatchGuard", "MatchStmtBody"],
+        StatementVariant::Block => &["BlockChild"],
+        StatementVariant::Expr => &["ExprStmtValue"],
     }
 }
 
@@ -107,13 +110,13 @@ fn ast_variant_case_index_rejects_duplicate_labels() {
 
 fn l08(start: u64, end: u64) -> String {
     format!(
-        r#"{{"schema_version":1,"profile_id":"{F5}","outcome":{{"kind":"rejected"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"{F5}","code":"NX-E0006","subcause":null,"rule":"NX-E0006","explanation_id":"NX-E0006","severity":"error","stage":"lower","message":"Capacidad pendiente de implementación en L08.","operation":"ir.lower","primary_span":{{"file":"case.n","start":{start},"end":{end}}},"related_spans":[],"cause_chain":[],"feature_id":"implementation_limit","unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{"pending_scope":"L08"}}}}]}}"#
+        r#"{{"schema_version":1,"profile_id":"{F5}","outcome":{{"kind":"rejected"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"{F5}","code":"NX-E0006","subcause":null,"rule":"NX-E0006","explanation_id":"NX-E0006","severity":"error","stage":"lower","message":"Capacidad pendiente de implementaciÃ³n en L08.","operation":"ir.lower","primary_span":{{"file":"case.n","start":{start},"end":{end}}},"related_spans":[],"cause_chain":[],"feature_id":"implementation_limit","unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{"pending_scope":"L08"}}}}]}}"#
     )
 }
 
 fn l07(start: u64, end: u64) -> String {
     format!(
-        r#"{{"schema_version":1,"profile_id":"{F5}","outcome":{{"kind":"rejected"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"{F5}","code":"NX-E0006","subcause":null,"rule":"NX-E0006","explanation_id":"NX-E0006","severity":"error","stage":"types","message":"Capacidad pendiente de implementación en L07.","operation":"types.check","primary_span":{{"file":"case.n","start":{start},"end":{end}}},"related_spans":[],"cause_chain":[],"feature_id":"implementation_limit","unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{"pending_scope":"L07"}}}}]}}"#
+        r#"{{"schema_version":1,"profile_id":"{F5}","outcome":{{"kind":"rejected"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"{F5}","code":"NX-E0006","subcause":null,"rule":"NX-E0006","explanation_id":"NX-E0006","severity":"error","stage":"types","message":"Capacidad pendiente de implementaciÃ³n en L07.","operation":"types.check","primary_span":{{"file":"case.n","start":{start},"end":{end}}},"related_spans":[],"cause_chain":[],"feature_id":"implementation_limit","unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{"pending_scope":"L07"}}}}]}}"#
     )
 }
 
@@ -175,7 +178,7 @@ fn deferred_array(start: u64, end: u64) -> String {
 
 fn immutable_root(start: u64, end: u64, declaration_start: u64, declaration_end: u64) -> String {
     format!(
-        r#"{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"{F5}","code":"NX-E0105","subcause":null,"rule":"NX-E0105","explanation_id":"NX-E0105","severity":"error","stage":"ownership","message":"La raíz no admite escritura.","operation":"place.write","primary_span":{{"file":"case.n","start":{start},"end":{end}}},"related_spans":[{{"role":"declaration","span":{{"file":"case.n","start":{declaration_start},"end":{declaration_end}}}}}],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{}}}}"#
+        r#"{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"{F5}","code":"NX-E0105","subcause":null,"rule":"NX-E0105","explanation_id":"NX-E0105","severity":"error","stage":"ownership","message":"La raÃ­z no admite escritura.","operation":"place.write","primary_span":{{"file":"case.n","start":{start},"end":{end}}},"related_spans":[{{"role":"declaration","span":{{"file":"case.n","start":{declaration_start},"end":{declaration_end}}}}}],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{}}}}"#
     )
 }
 
@@ -186,11 +189,11 @@ fn later_adr(feature: &str, start: u64, end: u64) -> String {
 }
 
 fn push_alloc_effect() -> String {
-    r#"{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"f0-0005-b-v1","code":"NX-E0412","subcause":null,"rule":"NX-E0412","explanation_id":"NX-E0412","severity":"error","stage":"effects","message":"La función F infringe no_alloc.","operation":"intrinsic.call","primary_span":{"file":"case.n","start":38,"end":42},"related_spans":[{"role":"contract","span":{"file":"case.n","start":29,"end":37}}],"cause_chain":[{"kind":"call","operation":"intrinsic.call","span":{"file":"case.n","start":38,"end":42},"entity":{"kind":"intrinsic","id":"prelude:push"},"evidence":"verified"}],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{"contract_origin":{"end":37,"file":"case.n","start":29},"effect_evidence":"known_effect","effect_model":"f0-0005-sim-v1","required_effect":"alloc"}}"#.to_owned()
+    r#"{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"f0-0005-b-v1","code":"NX-E0412","subcause":null,"rule":"NX-E0412","explanation_id":"NX-E0412","severity":"error","stage":"effects","message":"La funciÃ³n F infringe no_alloc.","operation":"intrinsic.call","primary_span":{"file":"case.n","start":38,"end":42},"related_spans":[{"role":"contract","span":{"file":"case.n","start":29,"end":37}}],"cause_chain":[{"kind":"call","operation":"intrinsic.call","span":{"file":"case.n","start":38,"end":42},"entity":{"kind":"intrinsic","id":"prelude:push"},"evidence":"verified"}],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{"contract_origin":{"end":37,"file":"case.n","start":29},"effect_evidence":"known_effect","effect_model":"f0-0005-sim-v1","required_effect":"alloc"}}"#.to_owned()
 }
 
 fn push_len_conflict() -> String {
-    r#"{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"f0-0005-b-v1","code":"NX-E1105","subcause":"active_borrow_conflict","rule":"NX-E1105/active_borrow_conflict","explanation_id":"NX-E1105/active_borrow_conflict","severity":"error","stage":"ownership","message":"active_borrow_conflict: acceso incompatible con préstamo vivo; permission_escalation: derivar permiso más fuerte del recibido; overlapping_mutable_borrows: crear segundo préstamo mutable solapado.","operation":"ownership.access","primary_span":{"file":"case.n","start":36,"end":37},"related_spans":[{"role":"declaration","span":{"file":"case.n","start":14,"end":15}},{"role":"origin","span":{"file":"case.n","start":25,"end":31}}],"cause_chain":[{"kind":"borrow","operation":"borrow.inout","span":{"file":"case.n","start":25,"end":31},"entity":{"kind":"loan","id":"loan:25:0"},"evidence":"verified"}],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{"active_permission":"inout","binding":{"id":"binding:14","kind":"binding"},"loan":{"id":"loan:25:0","kind":"loan"},"origin":{"id":"binding:14","kind":"binding"},"requested_access":"read"}}"#.to_owned()
+    r#"{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"f0-0005-b-v1","code":"NX-E1105","subcause":"active_borrow_conflict","rule":"NX-E1105/active_borrow_conflict","explanation_id":"NX-E1105/active_borrow_conflict","severity":"error","stage":"ownership","message":"active_borrow_conflict: acceso incompatible con prÃ©stamo vivo; permission_escalation: derivar permiso mÃ¡s fuerte del recibido; overlapping_mutable_borrows: crear segundo prÃ©stamo mutable solapado.","operation":"ownership.access","primary_span":{"file":"case.n","start":36,"end":37},"related_spans":[{"role":"declaration","span":{"file":"case.n","start":14,"end":15}},{"role":"origin","span":{"file":"case.n","start":25,"end":31}}],"cause_chain":[{"kind":"borrow","operation":"borrow.inout","span":{"file":"case.n","start":25,"end":31},"entity":{"kind":"loan","id":"loan:25:0"},"evidence":"verified"}],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{"active_permission":"inout","binding":{"id":"binding:14","kind":"binding"},"loan":{"id":"loan:25:0","kind":"loan"},"origin":{"id":"binding:14","kind":"binding"},"requested_access":"read"}}"#.to_owned()
 }
 
 #[test]
@@ -462,6 +465,127 @@ fn deferred_functions_keep_the_fixed_main_diagnostics() {
 }
 
 #[test]
+fn constructor_contexts_without_deferred_syntax_match_main_or_type_in_l07b() {
+    let pairs = [
+        (
+            "ok_wrong_context",
+            "fn Main(){var a=[1];Push(edit a,true);let r:Option<I64>=Ok(1);}",
+            "fn Main(){var a=[1];Push(edit a,true);let r:Result<I64,I64>=Ok(1);}",
+        ),
+        (
+            "err_wrong_context",
+            "fn Main(){var a=[1];Push(edit a,true);let r:Result<Result<I64,I64>,I64>=Err(Ok(1));}",
+            "fn Main(){var a=[1];Push(edit a,true);let r:Result<I64,Result<I64,I64>>=Err(Ok(1));}",
+        ),
+        (
+            "some_wrong_context",
+            "fn Main(){var a=[1];Push(edit a,true);let r:Option<I64>=Some(Ok(1));}",
+            "fn Main(){var a=[1];Push(edit a,true);let r:Option<Result<I64,I64>>=Some(Ok(1));}",
+        ),
+        (
+            "array_element_wrong_context",
+            "fn Main(){var a=[1];Push(edit a,true);let r:Array<I64>=[Ok(1),Err(2)];}",
+            "fn Main(){var a=[1];Push(edit a,true);let r:Array<Result<I64,I64>>=[Ok(1),Err(2)];}",
+        ),
+        (
+            "function_result_wrong_context",
+            "fn F()->Option<I64>{var a=[1];Push(edit a,true);return Ok(1);}fn Main(){F();}",
+            "fn F()->Result<I64,I64>{var a=[1];Push(edit a,true);return Ok(1);}fn Main(){F();}",
+        ),
+        (
+            "closure_result_wrong_context",
+            "fn Main(){var a=[1];Push(edit a,true);let f=fn []()->Option<I64>{return Ok(1);};}",
+            "fn Main(){var a=[1];Push(edit a,true);let f=fn []()->Result<I64,I64>{return Ok(1);};}",
+        ),
+        (
+            "let_annotation_wrong_context",
+            "fn Main(){var a=[1];Push(edit a,true);let r:Option<I64>=Ok(1);}",
+            "fn Main(){var a=[1];Push(edit a,true);let r:Result<I64,I64>=Ok(1);}",
+        ),
+        (
+            "block_value_wrong_context",
+            "fn Main(){var a=[1];Push(edit a,true);let r:Option<I64>=if true then {value:Ok(1);}else{value:None;};}",
+            "fn Main(){var a=[1];Push(edit a,true);let r:Result<I64,I64>=if true then {value:Ok(1);}else{value:Err(2);};}",
+        ),
+        (
+            "index_target_wrong_context",
+            "fn Main(){var a=[1];Push(edit a,true);let r:Option<I64>=Ok(1)[0];}",
+            "fn Main(){var a=[1];Push(edit a,true);let r:Result<I64,I64>=Ok(1)[0];}",
+        ),
+    ];
+    let expected = include_str!("fixtures/f5_l07b_context_main.tsv")
+        .lines()
+        .map(|line| {
+            let fields = line.split('\t').collect::<Vec<_>>();
+            assert_eq!(fields.len(), 10, "malformed fixed main context oracle");
+            (fields[0], fields)
+        })
+        .collect::<HashMap<_, _>>();
+    assert_eq!(expected.len(), pairs.len() + 1);
+    for (label, wrong_context, concrete_context) in pairs {
+        let fields = expected
+            .get(label)
+            .unwrap_or_else(|| panic!("missing fixed main context oracle: {label}"));
+        assert_eq!(fields[1], wrong_context, "source drift for {label}");
+        let (check_exit, check_json, run_exit, run_json) = if cfg!(debug_assertions) {
+            (fields[2], fields[3], fields[4], fields[5])
+        } else {
+            (fields[6], fields[7], fields[8], fields[9])
+        };
+        for (verb, expected_exit, expected_json) in [
+            ("check", check_exit, check_json),
+            ("run", run_exit, run_json),
+        ] {
+            let (exit, output) = invoke(verb, wrong_context);
+            assert_eq!(
+                exit,
+                expected_exit.parse::<i32>().unwrap(),
+                "{label} {verb}"
+            );
+            assert_eq!(output, expected_json, "{label} {verb}");
+        }
+        if label == "index_target_wrong_context" {
+            let concrete = expected
+                .get("index_target_concrete")
+                .expect("missing fixed main Index target context oracle");
+            assert_eq!(concrete[1], concrete_context);
+            let (check_exit, check_json, run_exit, run_json) = if cfg!(debug_assertions) {
+                (concrete[2], concrete[3], concrete[4], concrete[5])
+            } else {
+                (concrete[6], concrete[7], concrete[8], concrete[9])
+            };
+            for (verb, expected_exit, expected_json) in [
+                ("check", check_exit, check_json),
+                ("run", run_exit, run_json),
+            ] {
+                let (exit, output) = invoke(verb, concrete_context);
+                assert_eq!(
+                    exit,
+                    expected_exit.parse::<i32>().unwrap(),
+                    "{label} {verb}"
+                );
+                assert_eq!(output, expected_json, "{label} concrete {verb}");
+            }
+            continue;
+        }
+        let (exit, output) = invoke("check", concrete_context);
+        assert_eq!(
+            exit, 1,
+            "{label} with concrete constructor context: {output}"
+        );
+        assert!(
+            output.contains("\"code\":\"NX-E0102\""),
+            "{label}: {output}"
+        );
+        assert!(
+            !output.contains("\"pending_scope\":\"L07\""),
+            "{label}: {output}"
+        );
+        assert!(!output.contains("internal_error"), "{label}: {output}");
+    }
+}
+
+#[test]
 fn deferred_syntax_in_other_functions_does_not_guard_main() {
     // Mutant m7 changed the guard from per function to program-wide.
     let source = "fn F(){let q=[];}fn Main(){var a=[1];Push(edit a,true);}";
@@ -572,38 +696,34 @@ fn push_constructor_type_mismatch_uses_the_array_element_context() {
 fn deferred_guard_ast_position_matrix_is_exhaustive() {
     let raw_cases = [
         (
-            "Closure",
+            "ClosureBody",
             "let f=fn [](){let q=Len([]);};",
             "let f=fn [](){let q=Len([true]);};",
         ),
-        ("Name", "let q=Len([]);", "let q=Len(a);"),
-        ("Integer", "let q=1+Len([]);", "let q=1+Len(a);"),
+        ("LetValue", "let q=Len([]);", "let q=Len(a);"),
+        ("ArrayElement", "let q=[[]];", "let q=[true];"),
+        ("GroupInner", "let q=(Len([]));", "let q=(Len(a));"),
         (
-            "Bool",
-            "let q=if true then {value:Len([]);}else{value:1;};",
-            "let q=if true then {value:Len(a);}else{value:1;};",
-        ),
-        ("Unit", "let u=();let q=Len([]);", "let u=();let q=Len(a);"),
-        ("Let", "let q=Len([]);", "let q=Len(a);"),
-        ("Array", "let q=[[]];", "let q=[true];"),
-        ("Group", "let q=(Len([]));", "let q=(Len(a));"),
-        (
-            "Unary",
+            "UnaryValue",
             "fn F(x:edit I64){}fn Main(){var a=[1];F(edit (a[Len([])]));var b=[true];Push(edit b,true);}",
             "fn F(x:edit I64){}fn Main(){var a=[1];F(edit (a[Len(a)]));var b=[true];Push(edit b,true);}",
         ),
-        ("Neg", "let q=-Len([]);", "let q=-Len(a);"),
-        ("Not", "let q=not (Len([])==0);", "let q=not (Len(a)==0);"),
-        ("Binary", "let q=1+Len([]);", "let q=1+Len(a);"),
-        ("Call", "let q=Len([]);", "let q=Len(a);"),
-        ("Index", "let q=a[Len([])];", "let q=a[Len(a)];"),
+        ("NegValue", "let q=-Len([]);", "let q=-Len(a);"),
         (
-            "IfExpr",
+            "NotValue",
+            "let q=not (Len([])==0);",
+            "let q=not (Len(a)==0);",
+        ),
+        ("BinaryRight", "let q=1+Len([]);", "let q=1+Len(a);"),
+        ("CallArgument", "let q=Len([]);", "let q=Len(a);"),
+        ("IndexSelectorExpr", "let q=a[Len([])];", "let q=a[Len(a)];"),
+        (
+            "IfExprCondition",
             "let q=if Len([])==0 then {value:true;}else{value:false;};",
             "let q=if Len(a)==0 then {value:true;}else{value:false;};",
         ),
         (
-            "MatchExpr",
+            "MatchExprScrutinee",
             "let q=match (Len([])==0){true=>{value:true;},false=>{value:false;}};",
             "let q=match (Len(a)==0){true=>{value:true;},false=>{value:false;}};",
         ),
@@ -612,20 +732,20 @@ fn deferred_guard_ast_position_matrix_is_exhaustive() {
             "let q=match true{true if Len([])==0=>{value:true;},_=>{value:false;}};",
             "let q=match true{true if Len(a)==0=>{value:true;},_=>{value:false;}};",
         ),
-        ("Assign", "a[Len([])]=true;", "a[Len(a)]=true;"),
+        ("AssignPlace", "a[Len([])]=true;", "a[Len(a)]=true;"),
         ("AssignValue", "var n=0;n=Len([]);", "var n=0;n=Len(a);"),
         (
-            "Return",
+            "ReturnValue",
             "fn F(a:edit Array<Bool>)->I64{Push(edit a,true);return [];}fn Main(){var a=[true];Push(edit a,true);}",
             "fn F(a:edit Array<Bool>)->I64{Push(edit a,true);return 1;}fn Main(){var a=[true];Push(edit a,true);}",
         ),
         (
-            "GuardControl",
+            "GuardControlValue",
             "gen fn G()->Array<I64>{var a=[true];yield [];Push(edit a,true);}fn Main(){var a=[true];Push(edit a,true);}",
             "gen fn G()->Array<I64>{var a=[true];yield [1];Push(edit a,true);}fn Main(){var a=[true];Push(edit a,true);}",
         ),
         (
-            "Value",
+            "ValueValue",
             "let q=if true then {value:Len([]);}else{value:1;};",
             "let q=if true then {value:Len(a);}else{value:1;};",
         ),
@@ -634,25 +754,25 @@ fn deferred_guard_ast_position_matrix_is_exhaustive() {
             "let q=if true then {value:1;}else{value:Len([]);};",
             "let q=if true then {value:1;}else{value:Len(a);};",
         ),
-        ("IfStmt", "if Len([])==0{}", "if Len(a)==0{}"),
+        ("IfStmtCondition", "if Len([])==0{}", "if Len(a)==0{}"),
         (
             "IfThen",
             "if true{let q=Len([]);}",
             "if true{let q=Len(a);}",
         ),
-        ("While", "while Len([])==0{}", "while Len(a)==0{}"),
+        ("WhileCondition", "while Len([])==0{}", "while Len(a)==0{}"),
         (
-            "For",
-            "Push(edit a,true);for i in [Len([])]{}",
-            "Push(edit a,true);for i in [Len(a)]{}",
+            "ForIterable",
+            "for i in Len([])..<2{}",
+            "for i in Len(a)..<2{}",
         ),
         (
-            "MatchStmt",
+            "MatchStmtScrutinee",
             "match (Len([])==0){true=>{},false=>{}}",
             "match (Len(a)==0){true=>{},false=>{}}",
         ),
-        ("Block", "{let q=Len([]);}", "{let q=Len(a);}"),
-        ("ExprStmt", "Len([]);", "Len(a);"),
+        ("BlockChild", "{let q=Len([]);}", "{let q=Len(a);}"),
+        ("ExprStmtValue", "Len([]);", "Len(a);"),
         (
             "MatchGuard",
             "match true{true if Len([])==0=>{},_=>{}}",
@@ -669,11 +789,6 @@ fn deferred_guard_ast_position_matrix_is_exhaustive() {
             "let q=if true then {value:1;}else (if Len(a)==0 then {value:2;}else{value:3;});",
         ),
         (
-            "WrongContextOk",
-            "let q:Option<Array<I64>>=Ok([]);",
-            "let q:Option<Array<I64>>=Some([1]);",
-        ),
-        (
             "IndexLiteralBinary",
             "let q=[1+Len([])][0];",
             "let q=[1+Len(a)][0];",
@@ -684,6 +799,43 @@ fn deferred_guard_ast_position_matrix_is_exhaustive() {
             "let q=[Len(a)][0];",
         ),
         ("IndexEmptyTarget", "let q=[][0];", "let q=[1][0];"),
+        ("BinaryLeft", "let q=Len([])+1;", "let q=Len(a)+1;"),
+        (
+            "CallTarget",
+            "fn Main(){var a=[true];Push(edit a,true);let q=(fn [view a]()->I64{return Len([]);})();}",
+            "fn Main(){var a=[true];Push(edit a,true);let q=(fn [view a]()->I64{return Len(a);})();}",
+        ),
+        ("IndexTarget", "let q=[Len([])][0];", "let q=[Len(a)][0];"),
+        (
+            "IfExprThen",
+            "let q=if true then {value:Len([]);}else{value:1;};",
+            "let q=if true then {value:Len(a);}else{value:1;};",
+        ),
+        (
+            "MatchExprBody",
+            "let q=match true{true=>{value:Len([]);},_=>{value:1;}};",
+            "let q=match true{true=>{value:Len(a);},_=>{value:1;}};",
+        ),
+        (
+            "IfStmtElseBlock",
+            "if true{}else{let q=Len([]);}",
+            "if true{}else{let q=Len(a);}",
+        ),
+        (
+            "WhileBody",
+            "while false{let q=Len([]);}",
+            "while false{let q=Len(a);}",
+        ),
+        (
+            "ForBody",
+            "for i in 0..<2{let q=Len([]);}",
+            "for i in 0..<2{let q=Len(a);}",
+        ),
+        (
+            "MatchStmtBody",
+            "match true{true=>{let q=Len([]);},_=>{}}",
+            "match true{true=>{let q=Len(a);},_=>{}}",
+        ),
     ];
     let expanded_labels = nexo::frontend::parse::Expr::ALL_VARIANTS
         .iter()
@@ -729,7 +881,10 @@ fn deferred_guard_ast_position_matrix_is_exhaustive() {
     );
     for (label, with_empty, without_empty) in cases {
         let build = |body: &str| {
-            if body.starts_with("fn F") || body.starts_with("gen fn G") {
+            if body.starts_with("fn F")
+                || body.starts_with("fn Main")
+                || body.starts_with("gen fn G")
+            {
                 body.to_owned()
             } else {
                 format!("fn Main(){{var a=[true];{body}Push(edit a,true);}}")
@@ -738,24 +893,6 @@ fn deferred_guard_ast_position_matrix_is_exhaustive() {
         let deferred = build(with_empty);
         let plain = build(without_empty);
         let (exit, output) = invoke("check", &deferred);
-        if label == "For" {
-            assert_eq!(exit, 1, "{label}: {output}");
-            assert!(
-                output.contains("\"pending_scope\":\"L06\""),
-                "{label}: {output}"
-            );
-            assert!(!output.contains("internal_error"), "{label}: {output}");
-            let (plain_exit, plain_output) = invoke("check", &plain);
-            assert_eq!(
-                plain_exit, 1,
-                "{label} without deferred syntax: {plain_output}"
-            );
-            assert!(
-                plain_output.contains("\"pending_scope\":\"L06\""),
-                "{label}: {plain_output}"
-            );
-            continue;
-        }
         assert_eq!(exit, 1, "{label}: {output}");
         assert!(
             output.contains("\"pending_scope\":\"L07\""),

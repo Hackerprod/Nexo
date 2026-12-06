@@ -369,7 +369,7 @@ D/D' r4 reportó F2' de `JoinArrays`, el cascado inline de F1 y clases AST sin r
 Las 23 pruebas `f0005_l07b` pasan en debug con `--profile default` (977 tests de la suite se omiten por ser una corrida dirigida). Una primera `validate-fast.sh` terminó pero el capturador perdió su salida al decodificarla con CP1252; no se cuenta como evidencia. La repetición espera el cerrojo compartido `C:/nexo-work/heavy.lock`, retenido por la sesión `i07c-mut-regiones-c` (PID 125380). Aún faltan sweep, mutaciones, puerta completa, commit y push.
 
 
-### F5-L07b r5: mutantes verificados (42/42)
+### F5-L07b r5: resultados de mutaci?n anteriores, sustituidos por el addendum de ronda 5
 
 Cada mutaci?n v?lida se aplic? por separado y se ejecut? con `cargo nextest run --locked --offline --profile default --fail-fast`; compilaci?n y fallos de compilaci?n no cuentan como muerte. La campa?a adicional inicial fue 33/35: `n13_push_inline_context` sobrevivi? la suite completa debug y release y la matriz F1, sin programa distinguidor; su resultado no se cont? como muerte. La omisi?n de `Tainted` sobrevivi? esa primera tabla, y se repiti? tras a?adir la regresi?n unitaria directa; la repetici?n muere. La condici?n redundante se retir?. Para conservar 14 entradas v?lidas en D-prima, el mutante adicional de contexto se reemplaz? por una omisi?n aislada de `Expr::Neg`, que muere por la tabla AST. Los 42 mutantes exigidos quedan: C 7/7, r3 7/7, D 14/14, D-prima 14/14. El experimento equivalente queda fuera de ese recuento. El mutante de taint se repiti? tras a?adir una aserci?n directa del resultado `Tainted`. Todos los registros de esta tabla restauraron sus SHA-256.
 
@@ -434,7 +434,7 @@ F1 usa 380 expectativas normativas JSON completas, independientes del candidato,
 
 El barrido local extendi? el generador upstream `scripts/f5_sweep` de `main` @ `5ceb95a` sin modificar la copia versionada. Proces? 25.425 programas: 0 `internal_error` nuevo, 0 p?rdida neta/base, 0 transici?n no explicada, 0 divergencia check/run o debug/release; los 12.178/12.178 programas diferidos coinciden exactamente con `main`. El hash de fuentes que registra `meta.json`/`report.md` (SHA de `src.encode()+b"\n"` por fuente) es `3b914c8b85615799c9128da5ae806e77a42d0ccc0d9f6ece5fc576124bc03000`. El hash distinto de los 25.425 objetos JSONL de la extensi?n local es `f6461d84d1bc91229704547df540435856c4da7990a1c66efd7edcafc4d778a2`; no son hashes del mismo objeto.
 
-Campa?a final ejecutada sobre los blobs finales con `cargo nextest run --locked --offline --profile default --fail-fast`: C 7/7, r3 7/7, D 14/14 y D' 14/14 (42/42 muertos). Cada parche se guard? en `D:/nexo-work/tmp/f5-l07b-r1-mutations/` antes de restaurar. Restauraci?n: `src/check/pending_f5.rs` `cd77ab52a1d9f63cd0aaef2dc835eb58491e5f8bdd469479ee539ac37f038007`; `src/check/types.rs` `0aa349759c43aa90cb49cbf0b741e984cd8dbc12e92a7ba8eb12ff593ab6d5`.
+La cifra 42/42 de este p?rrafo corresponde al registro interno `bc4e966`; no es una reproducci?n v?lida de los mutantes requeridos tras el FAIL independiente r5.
 
 | Cohorte | Mutante | Diff aplicado | Test que lo mata |
 |---|---|---|---|
@@ -497,11 +497,87 @@ La puerta completa en clon limpio del codigo de `865c4085ca67b850f9f91754b44db7d
 
 El barrido final se ejecuto de nuevo con los binarios candidatos reconstruidos desde el arbol final: debug SHA-256 `931e06bd3f8458bf5e01226b13e5ab0a03033e59568a76007343090985b8b3e5`, release `c5fc77223c853e846bb098b9564e1e358282aaae8bd8849db2d193422e44a00c`. En 25.425 fuentes (12.178 diferidas): cero diferencias estrictas de identidad diferida, cero `internal_error` nuevo, cero perdidas netas/base, cero no explicados y cero divergencias check/run o debug/release. Log SHA-256 `49d6d8ed839798c084cb9d3040504d62db50b14fac6c6c7d2955731ab04deb89`; corpus JSONL SHA-256 `f6461d84d1bc91229704547df540435856c4da7990a1c66efd7edcafc4d778a2`.
 
-Las cohortes de mutacion C/r3/D/D' murieron 42/42; parches y logs se conservaron en `D:/nexo-work/tmp/f5-l07b-r1-mutations/` antes de restaurar. SHA final restaurado: `src/check/pending_f5.rs` `cd77ab52a1d9f63cd0aaef2dc835eb58491e5f8bdd469479ee539ac37f038007`; `src/check/types.rs` `0aa349759c43aa90cb49cbf0b741e984cd8dbc12e92a7ba8eb12ff593ab6d5`. Cada diff y el test que mata el mutante estan enumerados en la tabla de campana de mutacion de estas notas.
+La cifra 42/42 de este p?rrafo corresponde al registro interno `bc4e966`; no es un PASS independiente y queda sustituida por la tabla del addendum r5.
 
 La verificacion de registro `scripts/gate.sh --verify` queda NO EVALUADA: el wrapper fija C: y `CARGO_BUILD_JOBS=6`, incompatible con la instruccion especifica de este corte (target/clon D:, maximo 4 jobs). No se ejecuto ni edito el wrapper; la puerta completa directa exigida si termino verde con la configuracion del corte.
 
 
 ### Confirmacion independiente D y D' (2026-12-06)
 
-D y D' dieron PASS sobre la implementacion r1; no encontraron defectos reproducibles. D reprodujo los cinco casos diferidos JoinArrays en check/run y debug/release (20/20 contra JSON fijo de main), el repro inline Tainted y cotejo los hashes de la puerta, RD, sweep y mutaciones. D' confirmo fidelidad del diff y reprodujo/reviso esas mismas obligaciones; no edito codigo ni las rutas excluidas. `scripts/gate.sh --verify` permanece NO EVALUADO por su wrapper C:/JOBS=6 incompatible con target D:/JOBS<=4; la puerta completa directa sigue PASS. Este cierre no declara aprobada la fase F5/F0 ni integra a main.
+La afirmaci?n de PASS de D/D' en `bc4e966` procede de revisiones internas de C y no es validaci?n independiente; Sonnet dio FAIL ACOTADO en ronda 5 por regresi?n insuficiente.
+
+## Addendum r5 - correccion de la fuerza de regresion (2026-12-06)
+
+La validacion independiente de Sonnet dio FAIL ACOTADO en ronda 5 por fuerza insuficiente de regresion; D y D-prima informaron que el producto y sus diferenciales eran correctos. Los PASS atribuidos a D/D-prima por `bc4e966` eran revisiones internas de C y se eliminan como validacion independiente. Este addendum registra las pruebas nuevas sobre la produccion `865c408`; no se modifico `src/`, `resolve_pending_projections`, `branch_accept`, drenaje ni tests heredados de `main`.
+
+### Regresiones anadidas
+
+`deferred_guard_ast_position_matrix_is_exhaustive` obtiene las variantes de `Expr::ALL_VARIANTS` y `Statement::ALL_VARIANTS`; los match de mapeo enumeran explicitamente posiciones hijas. Una variante nueva sin brazo rompe compilacion; una posicion sin pareja o etiqueta duplicada hace fallar la tabla. Se auditaron scrutinee, guardia y cuerpo de match sentencia; condiciones y ramas de if sentencia/expresion; else-if; iterable/cuerpo de while y for; closures; bloques; target/selector de Index; argumentos, operandos, elementos de Array, retorno, control y valor. Cada pareja contiene `[]` en la posicion y su gemelo sin el literal en el cuerpo que contiene `Push(edit a,true)`.
+
+`constructor_contexts_without_deferred_syntax_match_main_or_type_in_l07b` fija nueve JSON completos de `main` @ `a8a20f5` para check/run en debug/release ante contextos erroneos sin `[]`. Los gemelos prueban `Ok`/Result, `Err`/componente error, `Some`/Option, elemento de Array, resultado de funcion, closure, anotacion let, valor de bloque y destino Index. La fixture esta en `tests/fixtures/f5_l07b_context_main.tsv`.
+
+### Mutaciones reproducidas
+
+Solo un fallo de asercion cuenta como muerte; error de compilacion no cuenta. Las mutaciones r/c/d/t se ejecutaron en copia temporal; el archivo se restauro tras cada una y su SHA-256 fue verificado. `pending_f5.rs` quedo restaurado a `cd77ab52a1d9f63cd0aaef2dc835eb58491e5f8bdd469479ee539ac37f038007`. Resultado de C: r1-r28, c1-c12, d1-d5 y t1/t5 dieron 47 muertes por test de 51; t2,t3,t4,t6 sobrevivieron la prueba dirigida y quedan nominales. Los 51 mutantes D se reprodujeron; no hubo muertes por compilacion. D-prima: sus cuatro mutantes con contraejemplo se matan con la nueva prueba de contexto y sus nueve nominales siguen sin contraejemplo.
+
+| ID | Diff semantico aislado | Test que mata / estado |
+|---|---|---|
+| r1 | omite descenso al cuerpo de closure | `deferred_guard_ast_position_matrix_is_exhaustive` |
+| r2 | omite lugar de Assign | misma tabla |
+| r3 | omite RHS de Assign | misma tabla |
+| r4 | omite Neg/Not y conserva Unary | misma tabla |
+| r5 | omite selector de Index | misma tabla |
+| r6 | omite condicion de if expresion | misma tabla |
+| r7 | omite condicion de if sentencia | misma tabla |
+| r8 | omite then de if sentencia | misma tabla |
+| r9 | omite else de if sentencia | misma tabla |
+| r10 | omite else bloque de if expresion | misma tabla |
+| r11 | omite else-if de if expresion | misma tabla |
+| r12 | omite scrutinee de match sentencia | misma tabla |
+| r13 | omite guardia de match sentencia | misma tabla |
+| r14 | omite cuerpo de brazo de match sentencia | misma tabla; ahora incluye el repro del informe D |
+| r15 | omite scrutinee de match expresion | misma tabla |
+| r16 | omite guardia de match expresion | misma tabla |
+| r17 | omite cuerpo de brazo de match expresion | misma tabla |
+| r18 | omite condicion de while | misma tabla |
+| r19 | omite cuerpo de while | misma tabla |
+| r20 | omite iterable de for | misma tabla |
+| r21 | omite cuerpo de for | misma tabla |
+| r22 | omite operando izquierdo binario | misma tabla |
+| r23 | omite operando derecho binario | misma tabla |
+| r24 | detiene descenso en Group | misma tabla |
+| r25 | omite argumentos de llamada | misma tabla |
+| r26 | omite target de llamada | misma tabla |
+| r27 | omite elementos de Array | misma tabla |
+| r28 | omite valor de Let | misma tabla |
+| c1 | marca Ok/Err como diferido bajo cualquier contexto | `constructor_contexts_without_deferred_syntax_match_main_or_type_in_l07b` |
+| c2 | reemplaza guarda por `&& call_context.is_none()` | misma prueba: Ok bajo Option incorrecto y gemelo Result |
+| c3 | Err propaga componente ok en lugar de err | misma prueba: Err anidado |
+| c4 | Some no transmite componente Option | misma prueba: Some anidado |
+| c5 | Array no transmite tipo de elemento | misma prueba: Array con Ok/Err |
+| c6 | cambia propagacion de contexto del target Index | misma prueba: JSON exacto main de Index |
+| c7 | quita None como disparador | `uncontextualized_union_constructors_keep_the_main_l07_boundary` |
+| c8 | quita disparador de Array vacio | tabla AST |
+| c9 | closure pierde contexto de resultado | prueba de contexto: closure |
+| c10 | funcion pierde contexto de retorno | prueba de contexto: funcion |
+| c11 | Let ignora anotacion | prueba de contexto: Let |
+| c12 | bloque pierde contexto de resultado | prueba de contexto: bloque |
+| d1 | invierte `if !f5 || deferred` a `if f5 && !deferred` | `array_intrinsics_propagate_tainted_root_types_without_cascades` |
+| d2 | cambia asignacion por `|=` al acumular la guarda entre funciones | `deferred_syntax_in_other_functions_does_not_guard_main` |
+| d3 | calcula la guarda solo cuando `function.name == "Main"` | `deferred_syntax_keeps_array_intrinsics_at_the_main_l07_boundary` |
+| d4 | quita `|| checker.deferred_constructor_syntax` del bypass | `a_push_with_an_empty_array_remains_at_l07` |
+| d5 | omite la guarda para Main y la aplica solo a funciones no Main | `deferred_syntax_keeps_array_intrinsics_at_the_main_l07_boundary` |
+| t1 | quita el retorno Tainted cuando el tipo raiz recibido ya es Tainted | `array_intrinsic_taint_matrix_matches_fixed_f1_expectations` |
+| t2 | quita el retorno Tainted del primer elemento de intrinseca | nominal; C no observo cambio en la prueba F1 y D no hallo distinguidor en 4.000 fuentes/9 sondas |
+| t3 | quita retorno Tainted para el valor de Push | nominal; C no observo cambio en la prueba F1 y D no hallo distinguidor en 4.000 fuentes/9 sondas |
+| t4 | quita retorno Tainted del segundo elemento de JoinArrays | nominal; C no observo cambio en la prueba F1 y D no hallo distinguidor en 4.000 fuentes/9 sondas |
+| t5 | cambia el resultado de Pop a `Type::Tainted` incondicional | `push_constructor_type_mismatch_uses_the_array_element_context` |
+| t6 | omite `unify_with_expected_origin_independent` en Push y retorna Unit | nominal; C no observo cambio en la prueba F1 y D no hallo contraejemplo |
+
+Registro reproducido C: 47/51 mutantes muertos por fallo de test; cuatro nominales (t2/t3/t4/t6), sin afirmarlos equivalentes matematicamente por falta de contraejemplo. Restauracion SHA tras cada mutacion: `pending_f5.rs` `cd77ab52a1d9f63cd0aaef2dc835eb58491e5f8bdd469479ee539ac37f038007`; `types.rs` `0aa349759c43aa90cb49cbf0b741e984cd8dbc12e92a7ba8eb12ff593ab6d5`. De los 13 supervivientes registrados por D-prima, los cuatro con contraejemplo v29/v36/v37/v38 corresponden a Ok/Err, Index, Some y Array; las mutaciones equivalentes a c2/c6/c4/c5 dieron fallo de la prueba contextual nueva. Los cuatro cex se reproducen como: v29, `&& !matches!(call_context, Some(_))` -> `&& call_context.is_none()` (test de contexto, Ok/Err); v36, `IndexedTarget => None` -> `IndexedTarget => context` (test de contexto, Index); v37, quita el tipo Some del contexto Option (test de contexto); v38, quita el tipo de elemento de Array (test de contexto). Los nueve sin contraejemplo nominales son t03/t04/t13 (equivalentes segun la implicacion `failed` implica que existe algun valor None), t07/t09/t10/t12 (sin diferencias en 2.139 programas) y t11/t14 (sin binario ni programa distinguidor). No se cuentan como muertos.
+
+### Estado y lagunas menores [C]
+
+La validacion independiente Sonnet r5 es FAIL ACOTADO. Quedan pendientes sweep desde `origin/main` @ `9552ecb` con al menos 15.000 programas y ejes actualizados, puerta completa en clon limpio, medicion canonica de pila, RD y revision independiente posterior. No se ejecuta `scripts/gate.sh --verify`.
+
+Lagunas menores [C], ADR silencioso, responsable F5/types, fecha 2026-12-19: Push con valor que ya tiene errores internos emite un E0102 extra sobre el valor completo (87 programas de D); span del operando literal de JoinArrays varia entre `[2]` y `2`; `Push(edit a,Pop(edit a))` solo emite E0102 y no E1105. Valorar ocultar `ALL_VARIANTS` de la API de producto con `#[cfg(test)]` o `#[doc(hidden)]`.
