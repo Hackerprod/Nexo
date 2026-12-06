@@ -541,10 +541,16 @@ El registro `bc4e966` era interno a C; no cuenta como PASS independiente de D/D-
 F5-L07b r5 gate (2026-12-06): clean clone commit `865c4085ca67b850f9f91754b44db7dd58258f57`; `validate.sh` PASS, debug 2288/2288, release 2290/2290; stack65 option/result 5/5 each; explicit RD 152/152 in debug/release. D implementation review and independent D-prime final review remain pending. No phase approval claimed.
 
 
-F5-L07b r5: validacion independiente Sonnet FAIL ACOTADO en ronda 5 por fuerza de regresion insuficiente. D/D-prima reportaron correcto el producto; bloquearon la regresion del cuerpo de match sentencia y contextos sin [] de Ok/Err/Some/Array/funcion/closure/let/bloque/Index. r1-r28, c1-c12, d1-d5 y t1/t5 murieron por fallo de test: 47/51 mutantes D. t2/t3/t4/t6 sobreviven sin distinguidor; D-prima tiene cuatro cex ahora cubiertos y nueve nominales. Puerta completa limpia, sweep >=15.000 desde origin/main @9552ecb, RD, pila y revision independiente posterior pendientes. Los PASS de bc4e966 eran internos de C, no validacion independiente. Se retira 42/42. Lagunas menores [C], ADR silencioso, responsable F5/types, vence 2026-12-19: Push sobre valor con errores internos emite E0102 extra en el valor completo (87 casos de D); span de operando literal de JoinArrays `[2]` frente a `2`; `Push(edit a,Pop(edit a))` emite E0102 sin E1105. Valorar ocultar `ALL_VARIANTS` con `#[cfg(test)]` o `#[doc(hidden)]`.
 
 
 El registro `bc4e966` era interno a C; no cuenta como PASS independiente de D/D-prima.
 
 
 F5-L07b r5 tras corrección del FAIL acotado: rama `f5-b3b-l07b`, commit candidato `0af858d1bfbd4446c05671257818f263dea96ed2`. En clon limpio pasó `validate.sh` (debug 2.289/2.289, release 2.291/2.291; pila 5/5), RD 152/152 por perfil y C0 240 (+4 revisados); margen canónico +10.840 B. Sweep desde `origin/main@9552ecb`: 16.000 programas; 0 internal_error nuevo, pérdida neta/base o no explicado; 0 divergencias; todos iguales. Mutación reproducida: 51/64 muertas por fallo de test; tres equivalentes justificados D-prima (t03/t04/t13, `failed => has None`) y diez nominales sin contraejemplo, listados en las notas. Ronda Sonnet 5 fue FAIL ACOTADO por fuerza insuficiente; los nuevos tests cubren las dos causas. Pendiente: D y D-prima independientes revaliden el commit y el diff; sin aprobación de fase ni integración a main. Evidencia completa y SHA en `docs/validation/F0-0005-L07b-implementation-notes.md`.
+
+
+## F5-L07b ciclo -18 ? estado C (2026-12-06)
+
+Rama `f5-b3b-l07b`, HEAD local/remoto verificado `57d7b3973521d55571ce1d20bcc1562688c8e8d0`. Correccion de diagnostico NX-E0102 y fixture diferida no vacua; puerta completa exit 0 (debug 2.290/2.290, release 2.292/2.292), RD 152/152 por perfil y C0 240 (+4 revisados).
+
+Pendiente antes del PASS de corte: matriz compartida de contexto por posicion, mutantes t09-t12/t14 y n11/n23-n26/n28-n30 adjudicados, sweep >=25.000 con ejes Some/Ok/Err, medicion de reserva /MAP y validacion independiente D/D-prima. No integrar a main ni declarar PASS.

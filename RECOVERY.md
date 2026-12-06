@@ -458,7 +458,6 @@ El asiento que citaba PASS de D/D-prima en `bc4e966` era una revison interna de 
 
 ### F5-L07b r5 - correccion de regresiones (2026-12-06)
 
-F5-L07b r5: validacion independiente Sonnet FAIL ACOTADO en ronda 5 por fuerza de regresion insuficiente. D/D-prima reportaron correcto el producto; bloquearon la regresion del cuerpo de match sentencia y contextos sin [] de Ok/Err/Some/Array/funcion/closure/let/bloque/Index. r1-r28, c1-c12, d1-d5 y t1/t5 murieron por fallo de test: 47/51 mutantes D. t2/t3/t4/t6 sobreviven sin distinguidor; D-prima tiene cuatro cex ahora cubiertos y nueve nominales. Puerta completa limpia, sweep >=15.000 desde origin/main @9552ecb, RD, pila y revision independiente posterior pendientes. Los PASS de bc4e966 eran internos de C, no validacion independiente. Se retira 42/42. Lagunas menores [C], ADR silencioso, responsable F5/types, vence 2026-12-19: Push sobre valor con errores internos emite E0102 extra en el valor completo (87 casos de D); span de operando literal de JoinArrays `[2]` frente a `2`; `Push(edit a,Pop(edit a))` emite E0102 sin E1105. Valorar ocultar `ALL_VARIANTS` con `#[cfg(test)]` o `#[doc(hidden)]`.
 
 El registro `bc4e966` era interno a C; no cuenta como PASS independiente. Sonnet r5 dio FAIL ACOTADO.
 
@@ -466,3 +465,10 @@ El registro `bc4e966` era interno a C; no cuenta como PASS independiente. Sonnet
 ### F5-L07b r5 — C entrega la corrección para revalidación independiente
 
 C corrigió únicamente tests y documentación, sin tocar producción. Commit `0af858d1bfbd4446c05671257818f263dea96ed2`. Puerta limpia: debug 2.289/2.289, release 2.291/2.291, option/result 65 KiB 5/5; RD 152/152 ambos perfiles; C0 240 (+4 revisados); reserva canónica `drive=22.352 B` + `resume_non_match=33.368 B`, margen +10.840 B. Sweep desde `origin/main@9552ecb`, semilla 20261206, 16.000 fuentes, 0 diferencias clasificadas y 16.000 iguales. Mutación: 51/64 ejecuciones muertas por test; tres equivalentes D-prima justificados (t03/t04/t13, `failed => has None`) y diez nominales sin contraejemplo; SHA restaurados y tabla por mutante en las notas. El primer gate se detuvo por texto UTF-8 erróneo en el test, corregido y verificado aislado; el segundo gate completo pasó. Sonnet r5 sigue siendo FAIL ACOTADO hasta que D y D-prima validen independientemente este árbol. No integrar a main.
+
+
+## F5-L07b ciclo -18 ? estado C (2026-12-06)
+
+Rama `f5-b3b-l07b`, HEAD local/remoto verificado `57d7b3973521d55571ce1d20bcc1562688c8e8d0`. Correccion de diagnostico NX-E0102 y fixture diferida no vacua; puerta completa exit 0 (debug 2.290/2.290, release 2.292/2.292), RD 152/152 por perfil y C0 240 (+4 revisados).
+
+Pendiente antes del PASS de corte: matriz compartida de contexto por posicion, mutantes t09-t12/t14 y n11/n23-n26/n28-n30 adjudicados, sweep >=25.000 con ejes Some/Ok/Err, medicion de reserva /MAP y validacion independiente D/D-prima. No integrar a main ni declarar PASS.

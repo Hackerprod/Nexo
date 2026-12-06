@@ -711,3 +711,10 @@ Registro `bc4e966`: revisiones internas de C. El FAIL ACOTADO independiente de S
 
 
 F5-L07b r5, C tras corregir FAIL acotado (2026-12-06): commit `0af858d1bfbd4446c05671257818f263dea96ed2`; puerta limpia PASS (debug 2.289/2.289, release 2.291/2.291, pila 5/5); RD 152/152 por perfil; C0 240 (+4 revisados); margen canónico +10.840 B. Sweep `origin/main@9552ecb`, 16.000 fuentes, SHA corpus `db67d3ec42f76265a3033157fc3f37e8e1dd6560e100f4b26b85e55a60d5b63b`: 0 internal_error nuevo, 0 pérdidas neta/base, 0 no explicado, 0 divergencias, 16.000 iguales. Mutación: 51/64 muertos por test; tres equivalentes justificados D-prima t03/t04/t13 (`failed => has None`) y diez nominales t2/t3/t4/t6/t07/t09/t10/t12/t11/t14, sin contraejemplo matemática. D y D-prima deben revalidar independientemente; Sonnet r5 anterior sigue registrado como FAIL ACOTADO hasta esa revisión. Las lagunas [C] vencen 2026-12-19 y mantienen dueño F5/types.
+
+
+## F5-L07b ciclo -18 ? estado C (2026-12-06)
+
+Rama `f5-b3b-l07b`, HEAD local/remoto verificado `57d7b3973521d55571ce1d20bcc1562688c8e8d0`. Correccion de diagnostico NX-E0102 y fixture diferida no vacua; puerta completa exit 0 (debug 2.290/2.290, release 2.292/2.292), RD 152/152 por perfil y C0 240 (+4 revisados).
+
+Pendiente antes del PASS de corte: matriz compartida de contexto por posicion, mutantes t09-t12/t14 y n11/n23-n26/n28-n30 adjudicados, sweep >=25.000 con ejes Some/Ok/Err, medicion de reserva /MAP y validacion independiente D/D-prima. No integrar a main ni declarar PASS.
