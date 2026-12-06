@@ -1,7 +1,7 @@
 //! F5-L07b: public typing of the Array prelude API.
 //!
-//! Type expectations and spans below are transcribed from F0-0005 Â§4.1,
-//! Â§8.2, Â§9.1, Â§9.2 and Â§9.2.2. Runtime acceptance remains behind L08.
+//! Type expectations and spans below are transcribed from F0-0005 §4.1,
+//! §8.2, §9.1, §9.2 and §9.2.2. Runtime acceptance remains behind L08.
 
 use std::collections::HashMap;
 use std::fs;
@@ -33,6 +33,26 @@ fn invoke(verb: &str, source: &str) -> (i32, String) {
 
 fn both(source: &str) -> [(i32, String); 2] {
     [invoke("check", source), invoke("run", source)]
+}
+
+fn assert_fixture_source_is_program(source: &str, label: &str) {
+    assert!(
+        !source
+            .trim()
+            .chars()
+            .all(|character| character.is_ascii_digit()),
+        "{label} contains an index instead of source: {source}"
+    );
+}
+
+fn assert_no_unexpected_syntax_error(expected: &str, actual: &str, label: &str) {
+    let syntax_error_is_expected = expected.contains("\"code\":\"NX-E0002\"");
+    if !syntax_error_is_expected {
+        assert!(
+            !actual.contains("\"code\":\"NX-E0002\""),
+            "{label} produced an unexpected NX-E0002: {actual}"
+        );
+    }
 }
 
 fn expr_variant_case_labels(
@@ -144,12 +164,6 @@ fn type_mismatch_without_expected(
     )
 }
 
-fn non_array_root() -> String {
-    format!(
-        r#"{{"schema_version":1,"profile_id":"{F5}","outcome":{{"kind":"rejected"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"{F5}","code":"NX-E0102","subcause":"not_indexable","rule":"NX-E0102/not_indexable","explanation_id":"NX-E0102/not_indexable","severity":"error","stage":"types","message":"Invalid name, call or type in the proposed profile.","operation":"types.check","primary_span":{{"file":"case.n","start":29,"end":35}},"related_spans":[{{"role":"found_type","span":{{"file":"case.n","start":29,"end":35}}}}],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{"expected_type":"domain:array","found_type":"Option<I64>"}}}}]}}"#
-    )
-}
-
 fn rejected(diagnostic: &str) -> String {
     format!(
         r#"{{"schema_version":1,"profile_id":"{F5}","outcome":{{"kind":"rejected"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[{diagnostic}]}}"#
@@ -202,6 +216,121 @@ fn push_rejects_a_value_outside_the_element_type() {
     let negative = "fn Main(){var a=[1];Push(edit a,true);}";
     let expected = type_mismatch("I64", 17, 18, "Bool", 32, 36);
     for (exit, output) in both(negative) {
+        assert_eq!(exit, 1, "{output}");
+        assert_eq!(output, expected);
+    }
+}
+
+#[test]
+fn array_intrinsics_report_union_constructor_shape_mismatches() {
+    let push = "fn Main(){var a=[1];Push(edit a,Some(Some(1)));}";
+    let (check_exit, check_json) = invoke("check", push);
+    let (run_exit, run_json) = invoke("run", push);
+    let expected = type_mismatch("I64", 17, 18, "Option<Option<I64>>", 32, 45);
+    assert_eq!((check_exit, run_exit), (1, 1));
+    assert_eq!(check_json, expected);
+    assert_eq!(run_json, expected);
+
+    let cases = [
+        (
+            "join_left",
+            "fn Main(){var a=[1];let c=JoinArrays(Some(1),a);}",
+            "Array<I64>",
+            "Option<I64>",
+        ),
+        (
+            "join_left_sibling_type",
+            "fn Main(){var a=[true];let c=JoinArrays(Some(1),a);}",
+            "Array<Bool>",
+            "Option<I64>",
+        ),
+        (
+            "join_right",
+            "fn Main(){var a=[1];let c=JoinArrays(a,Some(1));}",
+            "Array<I64>",
+            "Option<I64>",
+        ),
+        (
+            "join_right_nested",
+            "fn Main(){var a=[1];let c=JoinArrays(a,Some(Some(1)));}",
+            "Array<I64>",
+            "Option<Option<I64>>",
+        ),
+        (
+            "join_right_bool",
+            "fn Main(){var a=[true];let c=JoinArrays(a,Some(true));}",
+            "Array<Bool>",
+            "Option<Bool>",
+        ),
+        (
+            "join_right_array",
+            "fn Main(){var a=[1];let c=JoinArrays(a,Some([1]));}",
+            "Array<I64>",
+            "Option<Array<I64>>",
+        ),
+        (
+            "join_right_alias",
+            "fn Main(){var a=[1];let c=JoinArrays(a,Some(a));}",
+            "Array<I64>",
+            "Option<Array<I64>>",
+        ),
+        (
+            "join_right_unit",
+            "fn Main(){var a=[1];let c=JoinArrays(a,Some(()));}",
+            "Array<I64>",
+            "Option<()>",
+        ),
+        (
+            "join_right_binary",
+            "fn Main(){var a=[1];let c=JoinArrays(a,Some(1+1));}",
+            "Array<I64>",
+            "Option<I64>",
+        ),
+        (
+            "join_right_len",
+            "fn Main(){var a=[1];let c=JoinArrays(a,Some(Len(a)));}",
+            "Array<I64>",
+            "Option<I64>",
+        ),
+        (
+            "join_right_index",
+            "fn Main(){var a=[1];let c=JoinArrays(a,Some(a[0]));}",
+            "Array<I64>",
+            "Option<I64>",
+        ),
+        (
+            "len_constructor",
+            "fn Main(){var a=[1];let n=Len(Some(1));}",
+            "Array<I64>",
+            "Option<I64>",
+        ),
+    ];
+    for (label, source, expected_type, found_type) in cases {
+        assert_fixture_source_is_program(source, label);
+        let start = source.find("Some(").unwrap() as u64;
+        let mut depth = 0i32;
+        let mut end = start;
+        for (offset, character) in source[start as usize..].char_indices() {
+            match character {
+                '(' => depth += 1,
+                ')' => depth -= 1,
+                _ => {}
+            }
+            if character == ')' && depth == 0 {
+                end = start + offset as u64 + 1;
+                break;
+            }
+        }
+        let expected = type_mismatch_without_expected(expected_type, found_type.trim(), start, end);
+        for (exit, output) in both(source) {
+            assert_eq!(exit, 1, "{label}: {output}");
+            assert_eq!(output, expected, "{label}");
+        }
+    }
+
+    let pop = "fn Main(){var a=Some(1);let b=Pop(edit a);}";
+    let expected = type_mismatch_without_expected("Array<I64>", "Option<I64>", 34, 40);
+    for (exit, output) in both(pop) {
         assert_eq!(exit, 1, "{output}");
         assert_eq!(output, expected);
     }
@@ -361,6 +490,7 @@ fn array_intrinsic_taint_matrix_matches_fixed_f1_expectations() {
             assert_eq!(fields[0].parse::<usize>().unwrap(), index);
             assert_eq!(fields[1].parse::<usize>().unwrap(), index / 100);
             assert_eq!(fields[4], source, "F1 matrix source drift at {index}");
+            assert_fixture_source_is_program(fields[4], &format!("F1 fixture row {index}"));
         }
         assert_eq!(
             main[..5],
@@ -391,6 +521,8 @@ fn array_intrinsic_taint_matrix_matches_fixed_f1_expectations() {
             };
         let (check_exit, check_json) = invoke("check", source);
         let (run_exit, run_json) = invoke("run", source);
+        assert_no_unexpected_syntax_error(expected[6], &check_json, "F1 check fixture");
+        assert_no_unexpected_syntax_error(expected[8], &run_json, "F1 run fixture");
         assert_eq!(
             check_exit,
             check_exit_expected.parse::<i32>().unwrap(),
@@ -433,6 +565,7 @@ fn deferred_functions_keep_the_fixed_main_diagnostics() {
         let fields = line.split('\t').collect::<Vec<_>>();
         assert_eq!(fields.len(), 10, "malformed fixed main oracle");
         let source = fields[1];
+        assert_fixture_source_is_program(source, "deferred main fixture");
         sources.push(source);
         let (check_exit, check_json, run_exit, run_json) = if cfg!(debug_assertions) {
             (fields[2], fields[3], fields[6], fields[7])
@@ -440,14 +573,16 @@ fn deferred_functions_keep_the_fixed_main_diagnostics() {
             (fields[4], fields[5], fields[8], fields[9])
         };
         let (exit, output) = invoke("check", source);
+        assert_no_unexpected_syntax_error(check_json, &output, "deferred main check fixture");
         assert_eq!(exit, check_exit.parse::<i32>().unwrap(), "check {source}");
         assert_eq!(output, check_json, "check {source}");
         let (exit, output) = invoke("run", source);
+        assert_no_unexpected_syntax_error(run_json, &output, "deferred main run fixture");
         assert_eq!(exit, run_exit.parse::<i32>().unwrap(), "run {source}");
         assert_eq!(output, run_json, "run {source}");
         cases += 1;
     }
-    assert!(cases >= 60, "only {cases} main-derived identity cases");
+    assert_eq!(cases, 84, "deferred main fixture cardinality changed");
     for required in [
         "fn Main(){let a=[];}",
         "fn Main(){var a=[];Push(edit a,1);Push(edit a,true);}",
@@ -518,6 +653,7 @@ fn constructor_contexts_without_deferred_syntax_match_main_or_type_in_l07b() {
         .map(|line| {
             let fields = line.split('\t').collect::<Vec<_>>();
             assert_eq!(fields.len(), 10, "malformed fixed main context oracle");
+            assert_fixture_source_is_program(fields[1], "context main fixture");
             (fields[0], fields)
         })
         .collect::<HashMap<_, _>>();
@@ -537,6 +673,7 @@ fn constructor_contexts_without_deferred_syntax_match_main_or_type_in_l07b() {
             ("run", run_exit, run_json),
         ] {
             let (exit, output) = invoke(verb, wrong_context);
+            assert_no_unexpected_syntax_error(expected_json, &output, "context fixture");
             assert_eq!(
                 exit,
                 expected_exit.parse::<i32>().unwrap(),
@@ -1141,9 +1278,9 @@ fn deferred_syntax_is_scoped_to_its_own_function() {
 
 #[test]
 fn push_rejects_a_non_array_root_even_when_its_payload_is_numeric() {
-    // The inverse M9 mutation omitted the root array-domain check.
+    // A completed union root reports the array-shape mismatch at its place.
     let source = "fn Main(){var x=Some(1);Push(edit x,1);}";
-    let expected = non_array_root();
+    let expected = type_mismatch_without_expected("Array<I64>", "Option<I64>", 29, 35);
     for (exit, output) in both(source) {
         assert_eq!(exit, 1, "{source}: {output}");
         assert_eq!(output, expected, "{source}");

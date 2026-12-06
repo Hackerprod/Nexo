@@ -5401,6 +5401,36 @@ impl Checker<'_> {
         domain: &'static str,
     ) -> Result<(), Box<Diagnostic>> {
         let span = Self::primary_span(operand);
+        if domain == "domain:array"
+            && let Type::Union(kind, ok, err) = got
+        {
+            let mut constructor = operand;
+            while let Expr::Group(inner, _) = constructor {
+                constructor = inner;
+            }
+            let constructor_name = match constructor {
+                Expr::Call { span, .. } => self
+                    .resolved
+                    .calls
+                    .get(&(span.start, span.end))
+                    .and_then(|binding| match &binding.target {
+                        ResolvedUse::Intrinsic(name)
+                            if matches!(name.as_str(), "Some" | "Ok" | "Err") =>
+                        {
+                            Some(name.as_str())
+                        }
+                        _ => None,
+                    }),
+                _ => None,
+            };
+            let payload = match (constructor_name, kind) {
+                (Some("Err"), UnionKind::Result) => err.as_deref().unwrap_or(ok.as_ref()),
+                _ => ok.as_ref(),
+            };
+            if let Some(expected) = pretty(&Type::Array(Arc::new(payload.clone()))) {
+                return Err(mismatch(span.clone(), span, None, &expected, got));
+            }
+        }
         let valid = domain_accepts(domain, got);
         if valid || matches!(got, Type::Never | Type::Tainted) {
             return Ok(());
@@ -10686,6 +10716,7 @@ impl Checker<'_> {
                     deferred_element: false,
                 }),
             );
+            inner_context.push_value_context = true;
             frames.push(Frame::ArrayIntrinsic(Box::new(ArrayIntrinsicProgress {
                 expr,
                 context,
@@ -11309,7 +11340,11 @@ impl Checker<'_> {
                 let child = &args[state.next].value;
                 let mut expected = None;
                 let mut expected_span = None;
-                let mut push_value_context = false;
+                // Every operand of an array intrinsic is consumed as an
+                // Array shape. Resolve union constructors from their written
+                // payload before the intrinsic asks for that shape; otherwise
+                // the still-open union is misreported as NX-E0103.
+                let mut push_value_context = true;
                 // Complete a Push value from its array element when this
                 // function has already passed the whole-function L07b gate.
                 if let Expr::Call { span, .. } = state.expr
@@ -11322,7 +11357,7 @@ impl Checker<'_> {
                     && let Some(Some(array_type)) = state.values.get(argument_index)
                     && matches!(array_type, Type::Array(element) if internal_state(element).is_none())
                     && let Some((element, origin)) = checker
-                        .array_intrinsic_element(&args[argument_index].value, array_type)
+                        .array_intrinsic_element(&args[argument_index].value, array_type, None)
                         .ok()
                     && !matches!(element, Type::Deferred(_) | Type::Tainted)
                 {
@@ -13061,7 +13096,7 @@ impl Checker<'_> {
                                 outer_compare: false,
                                 related_expected: false,
                                 deferred_element: false,
-                push_value_context: false,
+                                push_value_context: false,
                             };
                             visit = self.graph.child_fact(
                                 visit,
@@ -13215,7 +13250,7 @@ impl Checker<'_> {
                                 outer_compare: false,
                                 related_expected: inner_context.expected_span.is_some(),
                                 deferred_element: false,
-                push_value_context: false,
+                                push_value_context: inner_context.push_value_context,
                             };
                             frames.push(Frame::UnionCall(Box::new(UnionCallProgress {
                                 expr: inner,
@@ -13324,7 +13359,7 @@ impl Checker<'_> {
                                 outer_compare: false,
                                 related_expected: false,
                                 deferred_element: false,
-                push_value_context: false,
+                                push_value_context: name == "Len",
                             };
                             visit = self.graph.child_fact(
                                 visit,
@@ -16987,12 +17022,10 @@ impl Checker<'_> {
         if let Some(complete) = expected.filter(|_| expected_union.is_some()) {
             return Ok(complete.clone());
         }
-        if push_value_context && expected.is_some_and(|expected| internal_state(expected).is_none())
-        {
-            // A union constructor in a scalar consumer still has a complete
-            // outer shape. Finish its payload from the written argument so
-            // the consumer reports the shape mismatch before pending-variant
-            // inference can replace it with NX-E0103.
+        if push_value_context {
+            // Finish a union constructor from its written payload before an
+            // intrinsic's shape or element constraint can defer it and replace
+            // the consumer's type mismatch with NX-E0103.
             return Ok(match kind {
                 UnionKind::Option => Type::option(Arc::new(payload)),
                 UnionKind::Result => Type::result(Arc::new(payload.clone()), Arc::new(payload)),
@@ -17268,10 +17301,42 @@ impl Checker<'_> {
         &mut self,
         expression: &Expr,
         got: &Type,
+        expected_element: Option<&Type>,
     ) -> Result<(Type, Span), Box<Diagnostic>> {
         let origin = Self::primary_span(expression);
         if internal_state(got) == Some(Type::Tainted) {
             return Ok((Type::Tainted, origin));
+        }
+        let mut constructor = expression;
+        while let Expr::Group(inner, _) = constructor {
+            constructor = inner;
+        }
+        let constructor_name = match constructor {
+            Expr::Call { span, .. } => {
+                self.resolved
+                    .calls
+                    .get(&(span.start, span.end))
+                    .and_then(|binding| match &binding.target {
+                        ResolvedUse::Intrinsic(name)
+                            if matches!(name.as_str(), "Some" | "Ok" | "Err") =>
+                        {
+                            Some(name.as_str())
+                        }
+                        _ => None,
+                    })
+            }
+            _ => None,
+        };
+        if let Type::Union(kind, ok, err) = got {
+            let payload = match (constructor_name, kind) {
+                (Some("Err"), UnionKind::Result) => err.as_deref().unwrap_or(ok.as_ref()),
+                _ => ok.as_ref(),
+            };
+            let element = expected_element.unwrap_or(payload);
+            if let Some(expected) = pretty(&Type::Array(Arc::new(element.clone()))) {
+                let span = Self::primary_span(constructor);
+                return Err(mismatch(span.clone(), span, None, &expected, got));
+            }
         }
         self.check_intrinsic_domain(expression, got, "domain:array")?;
         let mut value = expression;
@@ -17351,7 +17416,18 @@ impl Checker<'_> {
         let Some((first_expr, first_type)) = ordered(0) else {
             return Ok(Type::Tainted);
         };
-        let (first_element, first_origin) = self.array_intrinsic_element(first_expr, first_type)?;
+        let second = if entry.identity == "prelude:join_arrays" {
+            ordered(1)
+        } else {
+            None
+        };
+        let first_expected = match (entry.identity, second.map(|(_, ty)| ty)) {
+            ("prelude:push", Some(value)) => Some(value),
+            ("prelude:join_arrays", Some(Type::Array(element))) => Some(element.as_ref()),
+            _ => None,
+        };
+        let (first_element, first_origin) =
+            self.array_intrinsic_element(first_expr, first_type, first_expected)?;
         if first_element == Type::Tainted {
             return Ok(Type::Tainted);
         }
@@ -17383,7 +17459,8 @@ impl Checker<'_> {
                 let Some((second_expr, second_type)) = ordered(1) else {
                     return Ok(Type::Tainted);
                 };
-                let (second_element, _) = self.array_intrinsic_element(second_expr, second_type)?;
+                let (second_element, _) =
+                    self.array_intrinsic_element(second_expr, second_type, Some(&first_element))?;
                 if second_element == Type::Tainted {
                     return Ok(Type::Tainted);
                 }
