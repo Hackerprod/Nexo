@@ -3,6 +3,7 @@
 //! Type expectations and spans below are transcribed from F0-0005 §4.1,
 //! §8.2, §9.1, §9.2 and §9.2.2. Runtime acceptance remains behind L08.
 
+use std::collections::HashMap;
 use std::fs;
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -32,6 +33,53 @@ fn invoke(verb: &str, source: &str) -> (i32, String) {
 
 fn both(source: &str) -> [(i32, String); 2] {
     [invoke("check", source), invoke("run", source)]
+}
+
+fn expr_variant_case_labels(
+    variant: nexo::frontend::parse::ExprVariant,
+) -> &'static [&'static str] {
+    use nexo::frontend::parse::ExprVariant;
+    match variant {
+        ExprVariant::Closure => &["Closure"],
+        ExprVariant::Name => &["Name"],
+        ExprVariant::Integer => &["Integer"],
+        ExprVariant::Bool => &["Bool"],
+        ExprVariant::Unit => &["Unit"],
+        ExprVariant::Array => &["Array"],
+        ExprVariant::Group => &["Group"],
+        ExprVariant::Unary => &["Unary"],
+        ExprVariant::Neg => &["Neg"],
+        ExprVariant::Not => &["Not"],
+        ExprVariant::Binary => &["Binary"],
+        ExprVariant::Call => &["Call", "WrongContextOk"],
+        ExprVariant::Index => &[
+            "Index",
+            "IndexLiteralBinary",
+            "IndexLiteralCall",
+            "IndexEmptyTarget",
+        ],
+        ExprVariant::If => &["IfExpr", "IfExprElseBlock", "IfExprElseIf"],
+        ExprVariant::Match => &["MatchExpr", "MatchExprGuard"],
+    }
+}
+
+fn statement_variant_case_labels(
+    variant: nexo::frontend::parse::StatementVariant,
+) -> &'static [&'static str] {
+    use nexo::frontend::parse::StatementVariant;
+    match variant {
+        StatementVariant::Let => &["Let"],
+        StatementVariant::Assign => &["Assign", "AssignValue"],
+        StatementVariant::Return => &["Return"],
+        StatementVariant::GuardControl => &["GuardControl"],
+        StatementVariant::Value => &["Value"],
+        StatementVariant::If => &["IfStmt", "IfThen", "ElseIf"],
+        StatementVariant::While => &["While"],
+        StatementVariant::For => &["For"],
+        StatementVariant::Match => &["MatchStmt", "MatchGuard"],
+        StatementVariant::Block => &["Block"],
+        StatementVariant::Expr => &["ExprStmt"],
+    }
 }
 
 fn l08(start: u64, end: u64) -> String {
@@ -211,19 +259,159 @@ fn array_intrinsics_propagate_tainted_root_types_without_cascades() {
     }
 }
 
+fn f1_taint_matrix_sources() -> Vec<String> {
+    const ROOTS: &[&str] = &[
+        "var a=[1,true];",
+        "var a:Array<Bool>=[1];",
+        "var a=[[1],[true]];",
+        "let a=[1,true];var d=[1];",
+    ];
+    const USES: &[&str] = &[
+        "Pop(edit a)",
+        "JoinArrays(a,a)",
+        "JoinArrays(a,[1])",
+        "Len(a)",
+        "a[0]",
+    ];
+    const CONSUMERS: &[&str] = &[
+        "var q=[1];Push(edit q,{U});",
+        "var q=[true];Push(edit q,{U});",
+        "var q=[[1]];Push(edit q,{U});",
+        "var q=[Some(1)];Push(edit q,{U});",
+        "let x:I64={U};",
+        "let x:Bool={U};",
+        "let x:Option<I64>={U};",
+        "let x:Array<I64>={U};",
+        "let x={U};let y:I64=x;",
+        "let x={U};var q=[1];Push(edit q,x);",
+        "let x={U};let y=x+1;",
+        "let y=({U})+1;",
+        "if {U}{{}}",
+        "AssertEq({U},1);",
+        "let y=[{U}];",
+        "var q=[1];q[{U}]=1;",
+        "let y=JoinArrays(a,{U});",
+        "let y=JoinArrays({U},a);",
+        "match {U}{{Some(v)=>{{}},None=>{{}}}}",
+        "Print({U});",
+    ];
+    let mut sources = Vec::with_capacity(380);
+    for (root_index, root) in ROOTS.iter().enumerate() {
+        for (use_index, use_expr) in USES.iter().enumerate() {
+            for consumer in CONSUMERS {
+                if root_index == 3 && use_index == 0 {
+                    continue;
+                }
+                let body = root.to_string()
+                    + &consumer
+                        .replace("{U}", use_expr)
+                        .replace("{{", "{")
+                        .replace("}}", "}");
+                sources.push(format!("fn Main(){{{body}}}"));
+            }
+        }
+    }
+    sources
+}
+
+#[test]
+fn array_intrinsic_taint_matrix_matches_fixed_f1_expectations() {
+    let sources = f1_taint_matrix_sources();
+    assert_eq!(sources.len(), 380);
+    let mut rows = include_str!("fixtures/f5_l07b_f1_main.tsv").lines();
+    for (index, source) in sources.iter().enumerate() {
+        let line = rows
+            .next()
+            .unwrap_or_else(|| panic!("missing F1 golden {index}"));
+        let fields = line.split('\t').collect::<Vec<_>>();
+        assert_eq!(fields.len(), 13, "malformed F1 golden row {index}");
+        assert_eq!(fields[0].parse::<usize>().unwrap(), index);
+        assert_eq!(fields[1].parse::<usize>().unwrap(), index / 100);
+        assert_eq!(fields[4], source, "F1 matrix source drift at {index}");
+        assert_eq!(
+            fields[6], fields[10],
+            "main debug/release check oracle differs at {index}"
+        );
+        assert_eq!(
+            fields[8], fields[12],
+            "main debug/release run oracle differs at {index}"
+        );
+        let (check_exit, check_json) = invoke("check", source);
+        let (run_exit, run_json) = invoke("run", source);
+        assert_eq!(check_exit, 1, "check {source}: {check_json}");
+        assert_eq!(run_exit, 1, "run {source}: {run_json}");
+        assert_eq!(check_json, run_json, "check/run {source}");
+        assert_eq!(
+            check_json.matches("\"code\":").count(),
+            1,
+            "derived F1 diagnostic for {source}: {check_json}"
+        );
+        assert!(
+            check_json.contains("\"code\":\"NX-E0102\""),
+            "{source}: {check_json}"
+        );
+        assert!(
+            check_json.contains("\"subcause\":\"type_mismatch\""),
+            "{source}: {check_json}"
+        );
+    }
+    assert!(rows.next().is_none(), "extra F1 golden rows");
+}
+
+#[test]
+fn array_taint_roots_have_homogeneous_positive_controls() {
+    let sources = [
+        "fn Main(){var a=[1,1];}",
+        "fn Main(){var a:Array<Bool>=[true];}",
+        "fn Main(){var a=[[1],[1]];}",
+        "fn Main(){let a=[1,1];var d=[1];}",
+    ];
+    for source in sources {
+        let (exit, output) = invoke("check", source);
+        assert_eq!(exit, 0, "{source}: {output}");
+        assert!(output.contains("\"kind\":\"checked\""), "{output}");
+        assert!(!output.contains("NX-E0102"), "{source}: {output}");
+        assert!(!output.contains("NX-E0103"), "{source}: {output}");
+    }
+}
+
 #[test]
 fn deferred_functions_keep_the_fixed_main_diagnostics() {
     let mut cases = 0;
+    let mut sources = Vec::new();
     for line in include_str!("fixtures/f5_l07b_deferred_main.tsv").lines() {
-        let (source, expected) = line.split_once('\t').expect("source and fixed main JSON");
-        for verb in ["check", "run"] {
-            let (exit, output) = invoke(verb, source);
-            assert_eq!(exit, 1, "{verb} {source}: {output}");
-            assert_eq!(output, expected, "{verb} {source}");
-        }
+        let fields = line.split('\t').collect::<Vec<_>>();
+        assert_eq!(fields.len(), 10, "malformed fixed main oracle");
+        let source = fields[1];
+        sources.push(source);
+        let (check_exit, check_json, run_exit, run_json) = if cfg!(debug_assertions) {
+            (fields[2], fields[3], fields[6], fields[7])
+        } else {
+            (fields[4], fields[5], fields[8], fields[9])
+        };
+        let (exit, output) = invoke("check", source);
+        assert_eq!(exit, check_exit.parse::<i32>().unwrap(), "check {source}");
+        assert_eq!(output, check_json, "check {source}");
+        let (exit, output) = invoke("run", source);
+        assert_eq!(exit, run_exit.parse::<i32>().unwrap(), "run {source}");
+        assert_eq!(output, run_json, "run {source}");
         cases += 1;
     }
     assert!(cases >= 60, "only {cases} main-derived identity cases");
+    for required in [
+        "fn Main(){let a=[];}",
+        "fn Main(){var a=[];Push(edit a,1);Push(edit a,true);}",
+        "fn Main(){var a=[1];let c=JoinArrays(a,[None]);}",
+        "fn Main(){var a=[1];let c=JoinArrays(a,[[]]);}",
+        "fn Main(){let d=[];var a=[1];let c=JoinArrays(a,[1,true]);}",
+        "fn Main(){var a=[1];let c=JoinArrays(a,[Ok(1)]);}",
+        "fn Main(){var a=[1];let c=JoinArrays(a,JoinArrays(a,[]));}",
+    ] {
+        assert!(
+            sources.contains(&required),
+            "missing fixed-main case {required}"
+        );
+    }
 }
 
 #[test]
@@ -335,12 +523,21 @@ fn push_constructor_type_mismatch_uses_the_array_element_context() {
 
 #[test]
 fn deferred_guard_ast_position_matrix_is_exhaustive() {
-    let cases = [
+    let raw_cases = [
         (
             "Closure",
             "let f=fn [](){let q=Len([]);};",
             "let f=fn [](){let q=Len([true]);};",
         ),
+        ("Name", "let q=Len([]);", "let q=Len(a);"),
+        ("Integer", "let q=1+Len([]);", "let q=1+Len(a);"),
+        (
+            "Bool",
+            "let q=if true then {value:Len([]);}else{value:1;};",
+            "let q=if true then {value:Len(a);}else{value:1;};",
+        ),
+        ("Unit", "let u=();let q=Len([]);", "let u=();let q=Len(a);"),
+        ("Let", "let q=Len([]);", "let q=Len(a);"),
         ("Array", "let q=[[]];", "let q=[true];"),
         ("Group", "let q=(Len([]));", "let q=(Len(a));"),
         (
@@ -368,14 +565,18 @@ fn deferred_guard_ast_position_matrix_is_exhaustive() {
             "let q=match true{true if Len([])==0=>{value:true;},_=>{value:false;}};",
             "let q=match true{true if Len(a)==0=>{value:true;},_=>{value:false;}};",
         ),
-        ("AssignPlace", "a[Len([])]=true;", "a[Len(a)]=true;"),
+        ("Assign", "a[Len([])]=true;", "a[Len(a)]=true;"),
         ("AssignValue", "var n=0;n=Len([]);", "var n=0;n=Len(a);"),
         (
             "Return",
-            "fn F(a:edit Array<Bool>)->I64{let x=Len([]);Push(edit a,true);return x;}fn Main(){var a=[true];Push(edit a,true);}",
-            "fn F(a:edit Array<Bool>)->I64{let x=Len(a);Push(edit a,true);return x;}fn Main(){var a=[true];Push(edit a,true);}",
+            "fn F(a:edit Array<Bool>)->I64{Push(edit a,true);return [];}fn Main(){var a=[true];Push(edit a,true);}",
+            "fn F(a:edit Array<Bool>)->I64{Push(edit a,true);return 1;}fn Main(){var a=[true];Push(edit a,true);}",
         ),
-        ("GuardControl", "while false{break;}", "while false{break;}"),
+        (
+            "GuardControl",
+            "gen fn G()->Array<I64>{var a=[true];yield [];Push(edit a,true);}fn Main(){var a=[true];Push(edit a,true);}",
+            "gen fn G()->Array<I64>{var a=[true];yield [1];Push(edit a,true);}fn Main(){var a=[true];Push(edit a,true);}",
+        ),
         (
             "Value",
             "let q=if true then {value:Len([]);}else{value:1;};",
@@ -422,8 +623,8 @@ fn deferred_guard_ast_position_matrix_is_exhaustive() {
         ),
         (
             "WrongContextOk",
-            "let q:Option<I64>=Ok(1);",
-            "let q:Option<I64>=Some(1);",
+            "let q:Option<Array<I64>>=Ok([]);",
+            "let q:Option<Array<I64>>=Some([1]);",
         ),
         (
             "IndexLiteralBinary",
@@ -435,10 +636,42 @@ fn deferred_guard_ast_position_matrix_is_exhaustive() {
             "let q=[Len([])][0];",
             "let q=[Len(a)][0];",
         ),
+        ("IndexEmptyTarget", "let q=[][0];", "let q=[1][0];"),
     ];
+    let mut cases_by_variant = raw_cases
+        .into_iter()
+        .map(|case| (case.0, case))
+        .collect::<HashMap<_, _>>();
+    let mut cases = Vec::with_capacity(
+        nexo::frontend::parse::Expr::ALL_VARIANTS.len()
+            + nexo::frontend::parse::Statement::ALL_VARIANTS.len(),
+    );
+    for variant in nexo::frontend::parse::Expr::ALL_VARIANTS {
+        for label in expr_variant_case_labels(*variant) {
+            cases.push(
+                cases_by_variant
+                    .remove(*label)
+                    .unwrap_or_else(|| panic!("missing Expr variant test case: {label}")),
+            );
+        }
+    }
+    for variant in nexo::frontend::parse::Statement::ALL_VARIANTS {
+        for label in statement_variant_case_labels(*variant) {
+            cases.push(
+                cases_by_variant
+                    .remove(*label)
+                    .unwrap_or_else(|| panic!("missing Statement variant test case: {label}")),
+            );
+        }
+    }
+    assert!(
+        cases_by_variant.is_empty(),
+        "test cases do not map to an AST variant: {:?}",
+        cases_by_variant.keys().collect::<Vec<_>>()
+    );
     for (label, with_empty, without_empty) in cases {
         let build = |body: &str| {
-            if body.starts_with("fn F") {
+            if body.starts_with("fn F") || body.starts_with("gen fn G") {
                 body.to_owned()
             } else {
                 format!("fn Main(){{var a=[true];{body}Push(edit a,true);}}")
@@ -462,18 +695,6 @@ fn deferred_guard_ast_position_matrix_is_exhaustive() {
             assert!(
                 plain_output.contains("\"pending_scope\":\"L06\""),
                 "{label}: {plain_output}"
-            );
-            continue;
-        }
-        if label == "GuardControl" {
-            assert_eq!(exit, 1, "{label}: {output}");
-            assert!(
-                output.contains("\"pending_scope\":\"L08\""),
-                "{label}: {output}"
-            );
-            assert!(
-                !output.contains("\"pending_scope\":\"L07\""),
-                "{label}: {output}"
             );
             continue;
         }
@@ -503,8 +724,6 @@ fn deferred_guard_ast_position_matrix_is_exhaustive() {
             );
         }
     }
-    // The production AST walk uses exhaustive matches without wildcard arms;
-    // this table fixes a source regression for each child-bearing position.
 }
 
 #[test]

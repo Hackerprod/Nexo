@@ -10718,7 +10718,7 @@ impl Checker<'_> {
             if args.is_empty() {
                 return false;
             }
-            checker
+            let found = checker
                 .resolved
                 .calls
                 .get(&(span.start, span.end))
@@ -10728,7 +10728,8 @@ impl Checker<'_> {
                         ResolvedUse::Intrinsic(name)
                             if crate::prelude::f5_array_intrinsic(name).is_some()
                     )
-                })
+                });
+            found
         }
         #[inline(never)]
         fn enter_f5_array_intrinsic<'a>(
@@ -19375,6 +19376,74 @@ mod quota_tests {
                 "{source}"
             );
         }
+    }
+
+    #[test]
+    fn tainted_array_intrinsic_argument_keeps_the_outer_push_tainted() {
+        for (label, source) in [
+            ("Pop root", "fn Main(){var a=[1,true];let x=Pop(edit a);}"),
+            ("Len root", "fn Main(){var a=[1,true];let x=Len(a);}"),
+            (
+                "Push root",
+                "fn Main(){var a=[1,true];let x=Push(edit a,1);}",
+            ),
+            (
+                "Push nested value",
+                "fn Main(){var a=[1,true];var q=[1];let x=Push(edit q,Pop(edit a));}",
+            ),
+            (
+                "JoinArrays root",
+                "fn Main(){var a=[1,true];let x=JoinArrays(a,[1]);}",
+            ),
+            (
+                "JoinArrays nested operand",
+                "fn Main(){var a=[1,true];var q=[1];let x=JoinArrays(q,Pop(edit a));}",
+            ),
+        ] {
+            let ast = parse::parse_f5_hidden("tainted-array.n", source).unwrap();
+            let resolved =
+                names::resolve_with_option("tainted-array.n", source, &ast, true).unwrap();
+            let function = &ast.functions[0];
+            let Statement::Let { value, .. } = function.body.statements.last().unwrap() else {
+                panic!("{label}: fixture must bind the intrinsic result");
+            };
+            let mut checker = empty_checker(&resolved);
+            checker.f5 = true;
+            checker.deferred_constructor_syntax =
+                crate::check::pending_f5::has_deferred_constructor_syntax(function);
+            checker.occurrences = OccurrenceIndex::for_function(0, &function.body);
+            let _ = checker.function(function);
+            assert_eq!(
+                checker
+                    .graph
+                    .expression_types
+                    .get(&(value.span().start, value.span().end)),
+                Some(&Type::Tainted),
+                "{label}: the intrinsic result must preserve operand taint"
+            );
+        }
+
+        let source = "fn Main(){var a=[1,true];var q=[1];let x=Push(edit q,Pop(edit a));}";
+        let ast = parse::parse_f5_hidden("tainted-push.n", source).unwrap();
+        let resolved = names::resolve_with_option("tainted-push.n", source, &ast, true).unwrap();
+        let Statement::Let { value, .. } = ast.functions[0].body.statements.last().unwrap() else {
+            panic!("fixture must bind the Push result");
+        };
+        let mut checker = empty_checker(&resolved);
+        checker.f5 = true;
+        assert_eq!(
+            checker
+                .check_f5_array_intrinsic(
+                    value,
+                    &[
+                        Type::Array(Arc::new(Type::I64)),
+                        Type::option(Arc::new(Type::Tainted)),
+                    ],
+                )
+                .unwrap(),
+            Type::Tainted,
+            "Push must return Tainted when its nested intrinsic value is tainted"
+        );
     }
 
     fn empty_checker<'a>(resolved: &'a Resolved) -> Checker<'a> {
