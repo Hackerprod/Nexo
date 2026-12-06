@@ -57,6 +57,12 @@ Roles nuevos: `match_scrut1`/`match_scrut2` (scrutinee de `match` con 1 y 2 arma
 Repros D ronda 3 presentes: N1 `fn Main(){let t=true;match ((t and t)/(1<t+1)){0=>{let z=1+t;},_=>{let z=2+t;}}}` y N2 `var a=[[]];a[(t or b)+1][0]+=a[0][0];`.
 La regla `L07b-push-fija-elemento` se retiró de `transitions.json`: con la pérdida neta bloqueante ya no puede aplicarse (base E0103+E0006 → cand solo E0006 es neta) y una whitelist que sobra es superficie para ocultar regresiones.
 
+## Ampliación L07b (D/D')
+Roles `ROLES_L07B` (554 fuentes, sin eje de expresión): `jn_left`/`jn_right` (`JoinArrays` con operando arbitrario en ambas posiciones), `jn_nested_l/r` (otra intrínseca anidada), `jn_reuse` (resultado reutilizado),
+`push_x`, `push_pop_q` (`Push(edit q,Pop(edit a))`), `len_join`, `len_a`, `pop_a`, `pop_then_push`, `push_join_len`; operandos `[None]`, `[[]]`, `[1,true]`, `[Ok(1)]`, `a`, `JoinArrays(a,a)`, `Pop(edit a)`, `[Len(a)]`, `[2]`, `[true]`;
+contenedores concretos (`int`, `bool`, `int2`), diferidos (`def`, `def2`) y CONTAMINADOS (`tainted1` `[1,true]`, `tainted2` `[1+true]`, `taintq`).
+`transitions.json`/`L07b-barrera` queda acotada: `match.container` ∈ {bool,int,int2,none}, `src_requires` (la fuente usa Push/Pop/JoinArrays/Len) y `src_excludes` (sin `[]`, `None`, `Ok/Err` sin anotación `:Result<`, `[[]]`), y `added_codes` ∈ {NX-E0102, NX-E1105}; `lost_codes` vacío y `allow_loss` false. Los campos opcionales `src_requires`/`src_excludes` son expresiones regulares sobre la fuente.
+
 ## Cómo añadir una transición sin ocultar regresiones
 Una regla de `transitions.json` explica diferencias esperadas de un corte; no puede ocultar una pérdida. Checklist antes de añadirla:
 1. **¿Solo añade?** La regla describe diagnósticos que el candidato recupera o añade (código, subcausa y span que el ADR exige y la base omitía). Declara `match` con los ejes mínimos (rol, expresión) y, si procede, `base_kind`/`cand_kind`.

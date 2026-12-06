@@ -21,23 +21,29 @@
  {
   "id": "L07b-barrera",
   "allow_loss": false,
-  "why": "L07b implementa Push/Pop/JoinArrays: solo cambia/desaparece la barrera de capacidad pendiente NX-E0006 (L07); ningun diagnostico del lenguaje cambia",
-  "adr": "F0-0005 §8.2 fila «Push/Pop/JoinArrays pendiente» (implementation_limit/L07 mientras no existan)",
+  "why": "L07b implementa Push/Pop/JoinArrays/Len: desaparece o se mueve la barrera NX-E0006 (L07) y, al comprobar ya sus argumentos contra T, pueden aparecer NX-E0102/NX-E1105 que la barrera tapaba. Solo en fuentes CONCRETAS (sin sintaxis diferida): con `[]`, `None`, `Ok/Err` sin contexto o `[[]]` la inferencia de T cambia y NO se whitelistea",
+  "adr": "F0-0005 §8.2 fila «Push/Pop/JoinArrays pendiente» (la barrera L07 se levanta) y §4.1 (firmas: Push(a:edit Array<T>, value:move T), JoinArrays(left,right:view Array<T>))",
   "match": {
-   "api": [
-    "push1",
-    "pop",
-    "join",
-    "push_after",
-    "pop_push",
-    "join_lit",
-    "join_lit2",
-    "push_inner",
-    "join_inner",
-    "join_inner_lit"
+   "container": [
+    "bool",
+    "int",
+    "int2",
+    "none"
    ]
   },
+  "src_requires": [
+   "\\b(?:Push|Pop|JoinArrays|Len)\\("
+  ],
+  "src_excludes": [
+   "\\[\\]",
+   "\\bNone\\b",
+   "^(?!.*:Result<).*\\b(?:Ok|Err)\\(",
+   "\\[\\[\\]\\]"
+  ],
   "lost_codes": [],
-  "added_codes": []
+  "added_codes": [
+   "NX-E0102",
+   "NX-E1105"
+  ]
  }
 ]
