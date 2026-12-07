@@ -1303,6 +1303,14 @@ fn deferred_guard_ast_position_matrix_is_exhaustive() {
         "fn Main(){let q=[];var a=[1,true];let n=Len(Len(a));}",
         "fn Main(){var a=[1];Push(edit a,true);match 1{1=>{},_=>{let q=[];}}}",
         "fn Main(){var a=[1];Push(edit a,true);let m=match 1{1=>{value:1;},_=>{value:[];}};}",
+        "fn Main(){var a=[1];Push(edit a,true);match true{true=>{let q=[];},false=>{},_=>{}}}",
+        "fn Main(){var a=[1];Push(edit a,true);match true{true=>{},false=>{let q=[];},_=>{}}}",
+        "fn Main(){var a=[1];Push(edit a,true);match true{true=>{},false=>{},_=>{let q=[];}}}",
+        "fn Main(){var a=[1];Push(edit a,true);match true{_=>{let q=[];}}}",
+        "fn Main(){var a=[1];Push(edit a,true);let m=match true{true=>{value:[];},false=>{value:[1];},_=>{value:[1];}};}",
+        "fn Main(){var a=[1];Push(edit a,true);let m=match true{true=>{value:[1];},false=>{value:[];},_=>{value:[1];}};}",
+        "fn Main(){var a=[1];Push(edit a,true);let m=match true{true=>{value:[1];},false=>{value:[1];},_=>{value:[];}};}",
+        "fn Main(){var a=[1];Push(edit a,true);let m=match true{_=>{value:[];}};}",
     ];
     assert_eq!(
         fixture_rows.len(),
@@ -1336,16 +1344,24 @@ fn deferred_guard_ast_position_matrix_is_exhaustive() {
     assert_eq!(fixture_sources, expected_sources);
     assert_eq!(
         fixture_sources.len(),
-        216,
+        224,
         "D48 fixture source cardinality changed"
     );
 }
 
 #[test]
-fn final_match_arms_keep_the_deferred_guard_for_statements_and_expressions() {
+fn match_arm_positions_keep_the_deferred_guard_for_statements_and_expressions() {
     for source in [
         "fn Main(){var a=[1];Push(edit a,true);match 1{1=>{},_=>{let q=[];}}}",
         "fn Main(){var a=[1];Push(edit a,true);let m=match 1{1=>{value:1;},_=>{value:[];}};}",
+        "fn Main(){var a=[1];Push(edit a,true);match true{true=>{let q=[];},false=>{},_=>{}}}",
+        "fn Main(){var a=[1];Push(edit a,true);match true{true=>{},false=>{let q=[];},_=>{}}}",
+        "fn Main(){var a=[1];Push(edit a,true);match true{true=>{},false=>{},_=>{let q=[];}}}",
+        "fn Main(){var a=[1];Push(edit a,true);match true{_=>{let q=[];}}}",
+        "fn Main(){var a=[1];Push(edit a,true);let m=match true{true=>{value:[];},false=>{value:[1];},_=>{value:[1];}};}",
+        "fn Main(){var a=[1];Push(edit a,true);let m=match true{true=>{value:[1];},false=>{value:[];},_=>{value:[1];}};}",
+        "fn Main(){var a=[1];Push(edit a,true);let m=match true{true=>{value:[1];},false=>{value:[1];},_=>{value:[];}};}",
+        "fn Main(){var a=[1];Push(edit a,true);let m=match true{_=>{value:[];}};}",
     ] {
         assert_matches_fixed_main(source, "last match arm deferred syntax");
     }
