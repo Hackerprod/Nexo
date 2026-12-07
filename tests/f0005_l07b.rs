@@ -55,6 +55,71 @@ fn assert_no_unexpected_syntax_error(expected: &str, actual: &str, label: &str) 
     }
 }
 
+fn l08(start: u64, end: u64) -> String {
+    format!(
+        r#"{{"schema_version":1,"profile_id":"{F5}","outcome":{{"kind":"rejected"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"{F5}","code":"NX-E0006","subcause":null,"rule":"NX-E0006","explanation_id":"NX-E0006","severity":"error","stage":"lower","message":"Capacidad pendiente de implementación en L08.","operation":"ir.lower","primary_span":{{"file":"case.n","start":{start},"end":{end}}},"related_spans":[],"cause_chain":[],"feature_id":"implementation_limit","unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{"pending_scope":"L08"}}}}]}}"#
+    )
+}
+
+fn l07(start: u64, end: u64) -> String {
+    format!(
+        r#"{{"schema_version":1,"profile_id":"{F5}","outcome":{{"kind":"rejected"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"{F5}","code":"NX-E0006","subcause":null,"rule":"NX-E0006","explanation_id":"NX-E0006","severity":"error","stage":"types","message":"Capacidad pendiente de implementación en L07.","operation":"types.check","primary_span":{{"file":"case.n","start":{start},"end":{end}}},"related_spans":[],"cause_chain":[],"feature_id":"implementation_limit","unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{"pending_scope":"L07"}}}}]}}"#
+    )
+}
+
+fn type_mismatch(
+    expected_type: &str,
+    expected_start: u64,
+    expected_end: u64,
+    found_type: &str,
+    found_start: u64,
+    found_end: u64,
+) -> String {
+    format!(
+        r#"{{"schema_version":1,"profile_id":"{F5}","outcome":{{"kind":"rejected"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"{F5}","code":"NX-E0102","subcause":"type_mismatch","rule":"NX-E0102/type_mismatch","explanation_id":"NX-E0102/type_mismatch","severity":"error","stage":"types","message":"Invalid name, call or type in the proposed profile.","operation":"types.check","primary_span":{{"file":"case.n","start":{found_start},"end":{found_end}}},"related_spans":[{{"role":"expected_type","span":{{"file":"case.n","start":{expected_start},"end":{expected_end}}}}},{{"role":"found_type","span":{{"file":"case.n","start":{found_start},"end":{found_end}}}}}],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{"expected_type":"{expected_type}","found_type":"{found_type}"}}}}]}}"#
+    )
+}
+
+fn type_mismatch_without_expected(
+    expected_type: &str,
+    found_type: &str,
+    found_start: u64,
+    found_end: u64,
+) -> String {
+    format!(
+        r#"{{"schema_version":1,"profile_id":"{F5}","outcome":{{"kind":"rejected"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"{F5}","code":"NX-E0102","subcause":"type_mismatch","rule":"NX-E0102/type_mismatch","explanation_id":"NX-E0102/type_mismatch","severity":"error","stage":"types","message":"Invalid name, call or type in the proposed profile.","operation":"types.check","primary_span":{{"file":"case.n","start":{found_start},"end":{found_end}}},"related_spans":[{{"role":"found_type","span":{{"file":"case.n","start":{found_start},"end":{found_end}}}}}],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{"expected_type":"{expected_type}","found_type":"{found_type}"}}}}]}}"#
+    )
+}
+
+fn rejected(diagnostic: &str) -> String {
+    format!(
+        r#"{{"schema_version":1,"profile_id":"{F5}","outcome":{{"kind":"rejected"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[{diagnostic}]}}"#
+    )
+}
+
+fn diagnostic_object(response: &str) -> String {
+    let marker = "\"diagnostics\":[";
+    let start = response.find(marker).unwrap() + marker.len();
+    let end = response.rfind("]}").unwrap();
+    response[start..end].to_owned()
+}
+
+fn primary_diagnostic_starts(diagnostics: &str) -> Vec<usize> {
+    let marker = "\"primary_span\":{\"file\":\"case.n\",\"start\":";
+    diagnostics
+        .match_indices(marker)
+        .map(|(offset, _)| {
+            let digits = &diagnostics[offset + marker.len()..];
+            digits
+                .split(|character: char| !character.is_ascii_digit())
+                .next()
+                .expect("primary span start")
+                .parse()
+                .expect("numeric primary span start")
+        })
+        .collect()
+}
+
 fn expr_variant_case_labels(
     variant: nexo::frontend::parse::ExprVariant,
 ) -> &'static [&'static str] {
@@ -110,10 +175,10 @@ fn unique_variant_cases<'a>(
 ) -> HashMap<&'a str, (&'a str, &'a str, &'a str)> {
     let mut indexed = HashMap::with_capacity(raw_cases.len());
     for case in raw_cases {
-        let label = case.0;
         assert!(
-            indexed.insert(label, *case).is_none(),
-            "duplicate AST variant test label: {label}"
+            indexed.insert(case.0, *case).is_none(),
+            "duplicate AST variant test label: {}",
+            case.0
         );
     }
     indexed
@@ -126,55 +191,6 @@ fn ast_variant_case_index_rejects_duplicate_labels() {
         ("Name", "second", "negative"),
     ];
     assert!(std::panic::catch_unwind(|| unique_variant_cases(&duplicate)).is_err());
-}
-
-fn l08(start: u64, end: u64) -> String {
-    format!(
-        r#"{{"schema_version":1,"profile_id":"{F5}","outcome":{{"kind":"rejected"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"{F5}","code":"NX-E0006","subcause":null,"rule":"NX-E0006","explanation_id":"NX-E0006","severity":"error","stage":"lower","message":"Capacidad pendiente de implementación en L08.","operation":"ir.lower","primary_span":{{"file":"case.n","start":{start},"end":{end}}},"related_spans":[],"cause_chain":[],"feature_id":"implementation_limit","unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{"pending_scope":"L08"}}}}]}}"#
-    )
-}
-
-fn l07(start: u64, end: u64) -> String {
-    format!(
-        r#"{{"schema_version":1,"profile_id":"{F5}","outcome":{{"kind":"rejected"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"{F5}","code":"NX-E0006","subcause":null,"rule":"NX-E0006","explanation_id":"NX-E0006","severity":"error","stage":"types","message":"Capacidad pendiente de implementación en L07.","operation":"types.check","primary_span":{{"file":"case.n","start":{start},"end":{end}}},"related_spans":[],"cause_chain":[],"feature_id":"implementation_limit","unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{"pending_scope":"L07"}}}}]}}"#
-    )
-}
-
-fn type_mismatch(
-    expected_type: &str,
-    expected_start: u64,
-    expected_end: u64,
-    found_type: &str,
-    found_start: u64,
-    found_end: u64,
-) -> String {
-    format!(
-        r#"{{"schema_version":1,"profile_id":"{F5}","outcome":{{"kind":"rejected"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"{F5}","code":"NX-E0102","subcause":"type_mismatch","rule":"NX-E0102/type_mismatch","explanation_id":"NX-E0102/type_mismatch","severity":"error","stage":"types","message":"Invalid name, call or type in the proposed profile.","operation":"types.check","primary_span":{{"file":"case.n","start":{found_start},"end":{found_end}}},"related_spans":[{{"role":"expected_type","span":{{"file":"case.n","start":{expected_start},"end":{expected_end}}}}},{{"role":"found_type","span":{{"file":"case.n","start":{found_start},"end":{found_end}}}}}],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{"expected_type":"{expected_type}","found_type":"{found_type}"}}}}]}}"#
-    )
-}
-
-fn type_mismatch_without_expected(
-    expected_type: &str,
-    found_type: &str,
-    found_start: u64,
-    found_end: u64,
-) -> String {
-    format!(
-        r#"{{"schema_version":1,"profile_id":"{F5}","outcome":{{"kind":"rejected"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"{F5}","code":"NX-E0102","subcause":"type_mismatch","rule":"NX-E0102/type_mismatch","explanation_id":"NX-E0102/type_mismatch","severity":"error","stage":"types","message":"Invalid name, call or type in the proposed profile.","operation":"types.check","primary_span":{{"file":"case.n","start":{found_start},"end":{found_end}}},"related_spans":[{{"role":"found_type","span":{{"file":"case.n","start":{found_start},"end":{found_end}}}}}],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{"expected_type":"{expected_type}","found_type":"{found_type}"}}}}]}}"#
-    )
-}
-
-fn rejected(diagnostic: &str) -> String {
-    format!(
-        r#"{{"schema_version":1,"profile_id":"{F5}","outcome":{{"kind":"rejected"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[{diagnostic}]}}"#
-    )
-}
-
-fn diagnostic_object(response: &str) -> String {
-    let marker = "\"diagnostics\":[";
-    let start = response.find(marker).unwrap() + marker.len();
-    let end = response.rfind("]}").unwrap();
-    response[start..end].to_owned()
 }
 
 fn rejected_diagnostics(diagnostics: &[String]) -> String {
@@ -331,6 +347,16 @@ fn array_intrinsics_report_union_constructor_shape_mismatches() {
     let pop = "fn Main(){var a=Some(1);let b=Pop(edit a);}";
     let expected = type_mismatch_without_expected("Array<I64>", "Option<I64>", 34, 40);
     for (exit, output) in both(pop) {
+        assert_eq!(exit, 1, "{output}");
+        assert_eq!(output, expected);
+    }
+}
+
+#[test]
+fn join_arrays_keeps_the_first_element_witness_for_later_push() {
+    let source = "fn Main(){var a=[1];var b=JoinArrays(a,[2]);Push(edit b,true);}";
+    let expected = type_mismatch("I64", 17, 18, "Bool", 56, 60);
+    for (exit, output) in both(source) {
         assert_eq!(exit, 1, "{output}");
         assert_eq!(output, expected);
     }
@@ -582,7 +608,13 @@ fn deferred_functions_keep_the_fixed_main_diagnostics() {
         assert_eq!(output, run_json, "run {source}");
         cases += 1;
     }
-    assert_eq!(cases, 84, "deferred main fixture cardinality changed");
+    assert_eq!(
+        cases,
+        include_str!("fixtures/f5_l07b_deferred_main.tsv")
+            .lines()
+            .count(),
+        "deferred main fixture cardinality changed"
+    );
     for required in [
         "fn Main(){let a=[];}",
         "fn Main(){var a=[];Push(edit a,1);Push(edit a,true);}",
@@ -597,6 +629,44 @@ fn deferred_functions_keep_the_fixed_main_diagnostics() {
             "missing fixed-main case {required}"
         );
     }
+}
+
+#[test]
+fn mixed_deferred_program_uses_main_oracle_per_function_span() {
+    // D40 applies the fixed-main rule only inside functions containing deferred
+    // syntax. Build the expected diagnostics from the main oracle for F's span;
+    // Main has no deferred syntax, so its L07b result contributes no diagnostics.
+    let deferred_function =
+        "fn F(a:edit Array<Bool>)->I64{Push(edit a,true);return [];}fn Main(){}";
+    let mixed = "fn F(a:edit Array<Bool>)->I64{Push(edit a,true);return [];}fn Main(){var a=[true];Push(edit a,true);}";
+    let main_golden = include_str!("fixtures/f5_l07b_deferred_main.tsv")
+        .lines()
+        .find_map(|line| {
+            let fields = line.split('\t').collect::<Vec<_>>();
+            (fields.get(1).copied() == Some(deferred_function)).then_some(fields)
+        })
+        .expect("deferred F function has a main oracle");
+    let expected = if cfg!(debug_assertions) {
+        main_golden[3]
+    } else {
+        main_golden[5]
+    };
+    let (exit, actual) = invoke("check", mixed);
+    assert_no_unexpected_syntax_error(expected, &actual, "mixed function check");
+    assert_eq!(exit, 1, "{actual}");
+    let expected_function_diagnostics = diagnostic_object(expected);
+    let function_end = mixed.find("fn Main").expect("Main function boundary");
+    assert!(
+        primary_diagnostic_starts(&expected_function_diagnostics)
+            .into_iter()
+            .all(|start| start < function_end),
+        "main oracle diagnostics must be restricted to F's span: {expected_function_diagnostics}"
+    );
+    assert_eq!(
+        diagnostic_object(&actual),
+        expected_function_diagnostics,
+        "mixed result must combine main's F diagnostics with L07b's empty Main diagnostics"
+    );
 }
 
 #[test]
@@ -831,6 +901,14 @@ fn push_constructor_type_mismatch_uses_the_array_element_context() {
 
 #[test]
 fn deferred_guard_ast_position_matrix_is_exhaustive() {
+    let main_sources = include_str!("fixtures/f5_l07b_deferred_main.tsv")
+        .lines()
+        .map(|line| {
+            let mut fields = line.split('\t');
+            fields.next();
+            fields.next().expect("main oracle source")
+        })
+        .collect::<std::collections::HashSet<_>>();
     let raw_cases = [
         (
             "ClosureBody",
@@ -845,7 +923,11 @@ fn deferred_guard_ast_position_matrix_is_exhaustive() {
             "fn F(x:edit I64){}fn Main(){var a=[1];F(edit (a[Len([])]));var b=[true];Push(edit b,true);}",
             "fn F(x:edit I64){}fn Main(){var a=[1];F(edit (a[Len(a)]));var b=[true];Push(edit b,true);}",
         ),
-        ("NegValue", "let q=-Len([]);", "let q=-Len(a);"),
+        (
+            "NegValue",
+            "fn Main(){var a=[true];let q=-(Len([]));let u=();Push(edit a,true);}",
+            "fn Main(){var a=[true];let q=-(Len(a));let u=();Push(edit a,true);}",
+        ),
         (
             "NotValue",
             "let q=not (Len([])==0);",
@@ -873,13 +955,13 @@ fn deferred_guard_ast_position_matrix_is_exhaustive() {
         ("AssignValue", "var n=0;n=Len([]);", "var n=0;n=Len(a);"),
         (
             "ReturnValue",
-            "fn F(a:edit Array<Bool>)->I64{Push(edit a,true);return [];}fn Main(){var a=[true];Push(edit a,true);}",
-            "fn F(a:edit Array<Bool>)->I64{Push(edit a,true);return 1;}fn Main(){var a=[true];Push(edit a,true);}",
+            "fn F(a:edit Array<Bool>)->I64{Push(edit a,true);return [];}fn Main(){}",
+            "fn F(a:edit Array<Bool>)->I64{Push(edit a,true);return 1;}fn Main(){}",
         ),
         (
             "GuardControlValue",
-            "gen fn G()->Array<I64>{var a=[true];yield [];Push(edit a,true);}fn Main(){var a=[true];Push(edit a,true);}",
-            "gen fn G()->Array<I64>{var a=[true];yield [1];Push(edit a,true);}fn Main(){var a=[true];Push(edit a,true);}",
+            "gen fn G()->Array<I64>{var a=[true];yield [];Push(edit a,true);}fn Main(){}",
+            "gen fn G()->Array<I64>{var a=[true];yield [1];Push(edit a,true);}fn Main(){}",
         ),
         (
             "ValueValue",
@@ -986,13 +1068,10 @@ fn deferred_guard_ast_position_matrix_is_exhaustive() {
     assert_eq!(
         raw_cases.len(),
         expanded_labels.len(),
-        "AST test table cardinality must match the expanded variant labels"
+        "AST variant matrix cardinality must match the shared AST traversal"
     );
     let mut cases_by_variant = unique_variant_cases(&raw_cases);
-    let mut cases = Vec::with_capacity(
-        nexo::frontend::parse::Expr::ALL_VARIANTS.len()
-            + nexo::frontend::parse::Statement::ALL_VARIANTS.len(),
-    );
+    let mut cases = Vec::with_capacity(expanded_labels.len());
     for variant in nexo::frontend::parse::Expr::ALL_VARIANTS {
         for label in expr_variant_case_labels(*variant) {
             cases.push(
@@ -1013,7 +1092,7 @@ fn deferred_guard_ast_position_matrix_is_exhaustive() {
     }
     assert!(
         cases_by_variant.is_empty(),
-        "test cases do not map to an AST variant: {:?}",
+        "AST test cases do not map to a variant: {:?}",
         cases_by_variant.keys().collect::<Vec<_>>()
     );
     for (label, with_empty, without_empty) in cases {
@@ -1029,6 +1108,10 @@ fn deferred_guard_ast_position_matrix_is_exhaustive() {
         };
         let deferred = build(with_empty);
         let plain = build(without_empty);
+        assert!(
+            main_sources.contains(deferred.as_str()),
+            "{label} lacks an exact main TSV oracle: {deferred}"
+        );
         let (exit, output) = invoke("check", &deferred);
         assert_eq!(exit, 1, "{label}: {output}");
         assert!(
