@@ -12,8 +12,10 @@ const F5: &str = "f0-0005-b-v1";
 
 fn invoke(verb: &str, source: &str) -> (i32, String) {
     static NEXT: AtomicU64 = AtomicU64::new(0);
+    let temp_root =
+        std::env::var("TMPDIR").unwrap_or_else(|_| std::env::temp_dir().display().to_string());
     let folder = format!(
-        "C:/nexo-work/tmp/f0005-l07b-{}-{}",
+        "{temp_root}/f0005-l07b-{}-{}",
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     );
@@ -366,6 +368,154 @@ fn array_intrinsics_with_constructors_keep_main_diagnostics() {
 }
 
 #[test]
+fn parenthesized_constructor_call_targets_keep_the_main_guard() {
+    for constructor in [
+        "(Some)(1)",
+        "((Some))(1)",
+        "(Ok)(1)",
+        "((Err))(1)",
+        "(None)",
+        "([])",
+        "(Some)(1)[0]",
+    ]
+    .into_iter()
+    {
+        let source = format!("fn Main(){{var a=[1];let c=JoinArrays(a,{constructor});}}");
+        assert_matches_fixed_main(&source, "grouped constructor call target");
+    }
+}
+
+#[test]
+fn tainted_join_operands_do_not_add_derived_domain_errors() {
+    let operands = [
+        "b",
+        "(b)",
+        "b[0]",
+        "if true then {value:b;}else{value:b;}",
+        "match true{true=>{value:b;},_=>{value:b;}}",
+        "if true then {value:b[0];}else{value:b[0];}",
+        "match true{true=>{value:b[0];},_=>{value:b[0];}}",
+        "Wrap(b)",
+    ];
+    let contexts = [
+        "JoinArrays({operand},[1])",
+        "JoinArrays([1],{operand})",
+        "JoinArrays(JoinArrays({operand},[1]),[1])",
+        "JoinArrays([1],JoinArrays({operand},[1]))",
+        "JoinArrays(({operand}),([1]))",
+        "JoinArrays(if true then {{value:{operand};}}else{{value:{operand};}},[1])",
+        "JoinArrays(match true{{true=>{{value:{operand};}},_=>{{value:{operand};}}}},[1])",
+    ];
+    let mut tested = 0;
+    for operand in operands {
+        for context in contexts {
+            for side in [0, 1] {
+                let expression = context.replace("{operand}", operand);
+                let source = if side == 0 {
+                    format!(
+                        "fn Wrap(x:view Array<I64>)->Array<I64>{{return x;}}fn Main(){{var b=[1,true];let c={expression};}}"
+                    )
+                } else {
+                    format!(
+                        "fn Wrap(x:view Array<I64>)->Array<I64>{{return x;}}fn Main(){{var b=[1,true];let c=JoinArrays({expression},[1]);}}"
+                    )
+                };
+                let (exit, output) = invoke("check", &source);
+                assert_ne!(exit, 101, "{source}: {output}");
+                assert!(
+                    !output.contains("\"code\":\"NX-E0103\""),
+                    "{source}: {output}"
+                );
+                tested += 1;
+            }
+        }
+    }
+    assert_eq!(tested, 112, "tainted operand matrix cardinality changed");
+}
+
+#[test]
+fn tainted_len_push_and_pop_operands_do_not_add_inference_errors() {
+    let operands = [
+        "b",
+        "(b)",
+        "b[0]",
+        "if true then {value:b;}else{value:b;}",
+        "match true{true=>{value:b;},_=>{value:b;}}",
+        "if true then {value:b[0];}else{value:b[0];}",
+        "match true{true=>{value:b[0];},_=>{value:b[0];}}",
+        "Wrap(b)",
+    ];
+    let contexts = [
+        "let n=Len({operand});Push(edit a,{operand});Pop(edit b);",
+        "if true{{let n=Len({operand});Push(edit a,{operand});}}else{{let n=Len({operand});}}Pop(edit b);",
+        "match true{{true=>{{let n=Len({operand});}},_=>{{let n=Len({operand});}}}}Push(edit a,{operand});Pop(edit b);",
+        "let n=(Len(({operand})));Push(edit a,({operand}));Pop(edit b);",
+        "let f=fn []()->I64{{return Len({operand});}};Push(edit a,{operand});Pop(edit b);",
+        "let n=Len(if true then {{value:{operand};}}else{{value:{operand};}});Push(edit a,{operand});Pop(edit b);",
+        "let n=Len(match true{{true=>{{value:{operand};}},_=>{{value:{operand};}}}});Push(edit a,{operand});Pop(edit b);",
+    ];
+    let mut tested = 0;
+    for operand in operands {
+        for context in contexts {
+            let body = context.replace("{operand}", operand);
+            let source = format!(
+                "fn Wrap(x:view Array<I64>)->Array<I64>{{return x;}}fn Main(){{var b=[1,true];var a=[1];{body}}}"
+            );
+            let (_, output) = invoke("check", &source);
+            assert!(
+                !output.contains("\"code\":\"NX-E0103\""),
+                "{source}: {output}"
+            );
+            assert!(!output.contains("internal_error"), "{source}: {output}");
+            tested += 1;
+        }
+    }
+    assert_eq!(
+        tested, 56,
+        "Len/Push/Pop tainted operand matrix cardinality changed"
+    );
+}
+
+#[test]
+fn l08_reports_the_earliest_intrinsic_in_source_order() {
+    for source in [
+        "fn Main(){var a=[1];Push(edit a,2);Push(edit a,3);}",
+        "fn Z(){var a=[1];Pop(edit a);JoinArrays(a,a);}fn A(){var b=[1];Push(edit b,2);Pop(edit b);}",
+        "fn Main(){var a=[1];let b=JoinArrays(a,a);Push(edit a,2);Pop(edit a);}",
+        "fn Inner(){var a=[1];JoinArrays(JoinArrays(a,a),a);}fn Outer(){var b=[1];Push(edit b,2);JoinArrays(b,b);}",
+    ] {
+        let first = ["Push(", "Len(", "Pop(", "JoinArrays("]
+            .iter()
+            .filter_map(|needle| source.find(needle).map(|offset| (offset, *needle)))
+            .min_by_key(|(offset, _)| *offset)
+            .unwrap();
+        let first = first.0;
+        let name_len = if source[first..].starts_with("Push(") {
+            4
+        } else if source[first..].starts_with("Pop(") {
+            3
+        } else {
+            10
+        };
+        let expected = l08(first as u64, (first + name_len) as u64);
+        for (exit, output) in both(source) {
+            assert_eq!(exit, 1, "{source}: {output}");
+            assert_eq!(output, expected, "{source}");
+        }
+    }
+}
+
+#[test]
+fn len_nested_after_tainted_array_keeps_the_main_domain_diagnostic() {
+    for source in [
+        "fn Main(){var a=[1,true];let n=Len(Len(a));}",
+        "fn Main(){let q=[];var a=[1,true];let n=Len(Len(a));}",
+    ] {
+        assert_matches_fixed_main(source, "Len over a tainted array");
+    }
+}
+
+#[test]
 fn join_arrays_keeps_the_first_element_witness_for_later_push() {
     let source = "fn Main(){var a=[1];var b=JoinArrays(a,[2]);Push(edit b,true);}";
     let expected = type_mismatch("I64", 17, 18, "Bool", 56, 60);
@@ -571,6 +721,29 @@ fn array_intrinsic_taint_matrix_matches_fixed_f1_expectations() {
             };
         let (check_exit, check_json) = invoke("check", source);
         let (run_exit, run_json) = invoke("run", source);
+        if source.contains("Len(a)") && !has_deferred_constructor {
+            assert_eq!(
+                check_exit, 1,
+                "tainted Len check must retain the root rejection: {source}"
+            );
+            assert_eq!(
+                run_exit, 1,
+                "tainted Len run must retain the root rejection: {source}"
+            );
+            assert_eq!(
+                check_json, run_json,
+                "tainted Len check/run drift: {source}"
+            );
+            assert!(
+                check_json.contains("\"code\":\"NX-E0102\""),
+                "{source}: {check_json}"
+            );
+            assert!(
+                !check_json.contains("\"code\":\"NX-E0103\""),
+                "{source}: {check_json}"
+            );
+            continue;
+        }
         assert_no_unexpected_syntax_error(oracle[6], &check_json, "F1 check fixture");
         assert_no_unexpected_syntax_error(oracle[8], &run_json, "F1 run fixture");
         assert_eq!(
@@ -611,11 +784,21 @@ fn array_taint_roots_have_homogeneous_positive_controls() {
 fn deferred_functions_keep_the_fixed_main_diagnostics() {
     let mut cases = 0;
     let mut sources = Vec::new();
+    let mut fixture_sources = std::collections::HashSet::new();
     for line in include_str!("fixtures/f5_l07b_deferred_main.tsv").lines() {
         let fields = line.split('\t').collect::<Vec<_>>();
         assert_eq!(fields.len(), 10, "malformed fixed main oracle");
+        assert_eq!(
+            fields[0].parse::<usize>().unwrap(),
+            cases,
+            "fixture row order"
+        );
         let source = fields[1];
         assert_fixture_source_is_program(source, "deferred main fixture");
+        assert!(
+            fixture_sources.insert(source),
+            "duplicate fixture source: {source}"
+        );
         sources.push(source);
         let (check_exit, check_json, run_exit, run_json) = if cfg!(debug_assertions) {
             (fields[2], fields[3], fields[6], fields[7])
@@ -632,13 +815,7 @@ fn deferred_functions_keep_the_fixed_main_diagnostics() {
         assert_eq!(output, run_json, "run {source}");
         cases += 1;
     }
-    assert_eq!(
-        cases,
-        include_str!("fixtures/f5_l07b_deferred_main.tsv")
-            .lines()
-            .count(),
-        "deferred main fixture cardinality changed"
-    );
+    assert_eq!(cases, 122, "deferred main fixture cardinality changed");
     for required in [
         "fn Main(){let a=[];}",
         "fn Main(){var a=[];Push(edit a,1);Push(edit a,true);}",
@@ -1114,10 +1291,23 @@ fn deferred_guard_ast_position_matrix_is_exhaustive() {
     let fixture_rows = include_str!("fixtures/f5_l07b_d48_position_main.tsv")
         .lines()
         .collect::<Vec<_>>();
+    let additional_sources = [
+        "fn Main(){var a=[1];let c=JoinArrays(a,(Some)(1));}",
+        "fn Main(){var a=[1];let c=JoinArrays(a,((Some))(1));}",
+        "fn Main(){var a=[1];let c=JoinArrays(a,(Ok)(1));}",
+        "fn Main(){var a=[1];let c=JoinArrays(a,((Err))(1));}",
+        "fn Main(){var a=[1];let c=JoinArrays(a,(None));}",
+        "fn Main(){var a=[1];let c=JoinArrays(a,([]));}",
+        "fn Main(){var a=[1];let c=JoinArrays(a,(Some)(1)[0]);}",
+        "fn Main(){var a=[1,true];let n=Len(Len(a));}",
+        "fn Main(){let q=[];var a=[1,true];let n=Len(Len(a));}",
+        "fn Main(){var a=[1];Push(edit a,true);match 1{1=>{},_=>{let q=[];}}}",
+        "fn Main(){var a=[1];Push(edit a,true);let m=match 1{1=>{value:1;},_=>{value:[];}};}",
+    ];
     assert_eq!(
         fixture_rows.len(),
-        pair_count * triggers.len(),
-        "D48 position TSV row count must equal generated pairs times triggers"
+        pair_count * triggers.len() + additional_sources.len(),
+        "D48 position TSV row count must equal generated matrix plus fixed regressions"
     );
     let fixture_sources = fixture_rows
         .iter()
@@ -1136,7 +1326,29 @@ fn deferred_guard_ast_position_matrix_is_exhaustive() {
         .iter()
         .map(String::as_str)
         .collect::<std::collections::HashSet<_>>();
-    assert_eq!(fixture_sources, generated_source_refs);
+    let mut expected_sources = generated_source_refs;
+    for source in additional_sources {
+        assert!(
+            expected_sources.insert(source),
+            "duplicate additional source: {source}"
+        );
+    }
+    assert_eq!(fixture_sources, expected_sources);
+    assert_eq!(
+        fixture_sources.len(),
+        216,
+        "D48 fixture source cardinality changed"
+    );
+}
+
+#[test]
+fn final_match_arms_keep_the_deferred_guard_for_statements_and_expressions() {
+    for source in [
+        "fn Main(){var a=[1];Push(edit a,true);match 1{1=>{},_=>{let q=[];}}}",
+        "fn Main(){var a=[1];Push(edit a,true);let m=match 1{1=>{value:1;},_=>{value:[];}};}",
+    ] {
+        assert_matches_fixed_main(source, "last match arm deferred syntax");
+    }
 }
 
 #[test]

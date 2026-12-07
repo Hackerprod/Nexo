@@ -11352,7 +11352,7 @@ impl Checker<'_> {
                 return Resume::Evaluate(visit);
             }
             let values = std::mem::take(&mut state.values);
-            let outcome = if state.failed {
+            let outcome = if state.failed || checker.graph.fact(state.call_fact).tainted {
                 Ok(Type::Tainted)
             } else {
                 values
@@ -17496,9 +17496,6 @@ impl Checker<'_> {
             }
             "Len" => {
                 let got = prepared.take().expect("intrinsic argument is scheduled")?;
-                if internal_state(&got) == Some(Type::Tainted) {
-                    return Ok(Type::Tainted);
-                }
                 let before = self.pending_domain_count();
                 self.check_intrinsic_domain(ordered(0), &got, "domain:array")?;
                 self.remember_pending_domain_result(
@@ -19379,24 +19376,36 @@ mod quota_tests {
 
     #[test]
     fn tainted_array_intrinsic_argument_keeps_the_outer_push_tainted() {
-        for (label, source) in [
-            ("Pop root", "fn Main(){var a=[1,true];let x=Pop(edit a);}"),
-            ("Len root", "fn Main(){var a=[1,true];let x=Len(a);}"),
+        for (label, source, expected) in [
+            (
+                "Pop root",
+                "fn Main(){var a=[1,true];let x=Pop(edit a);}",
+                Type::Tainted,
+            ),
+            (
+                "Len root",
+                "fn Main(){var a=[1,true];let x=Len(a);}",
+                Type::I64,
+            ),
             (
                 "Push root",
                 "fn Main(){var a=[1,true];let x=Push(edit a,1);}",
+                Type::Tainted,
             ),
             (
                 "Push nested value",
                 "fn Main(){var a=[1,true];var q=[1];let x=Push(edit q,Pop(edit a));}",
+                Type::Tainted,
             ),
             (
                 "JoinArrays root",
                 "fn Main(){var a=[1,true];let x=JoinArrays(a,[1]);}",
+                Type::Tainted,
             ),
             (
                 "JoinArrays nested operand",
                 "fn Main(){var a=[1,true];var q=[1];let x=JoinArrays(q,Pop(edit a));}",
+                Type::Tainted,
             ),
         ] {
             let ast = parse::parse_f5_hidden("tainted-array.n", source).unwrap();
@@ -19417,8 +19426,8 @@ mod quota_tests {
                     .graph
                     .expression_types
                     .get(&(value.span().start, value.span().end)),
-                Some(&Type::Tainted),
-                "{label}: the intrinsic result must preserve operand taint"
+                Some(&expected),
+                "{label}: intrinsic result disagrees with the main checker contract"
             );
         }
 

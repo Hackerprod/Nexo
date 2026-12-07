@@ -149,8 +149,10 @@ fn walk_deferred_constructor_syntax(
                     "Expr::Group"
                 }
                 Expr::Call { target, args, .. } => {
-                    if matches!(target.as_ref(), Expr::Name(name, _) if matches!(name.as_str(), "Some" | "Ok" | "Err"))
-                    {
+                    if matches!(
+                        crate::frontend::parse::expression_primary(target),
+                        Expr::Name(name, _) if matches!(name.as_str(), "Some" | "Ok" | "Err")
+                    ) {
                         deferred = true;
                     }
                     add("Target", Node::Expr(target));

@@ -370,7 +370,7 @@ F0-0005 Bloque B1a integrado (2026-11-18, hasta `76b6f60`). Siguiente: B2a (L04a
 
 F0-0005 Bloque B2a integrado (2026-11-18, hasta `98ff91d`). Siguiente: B3a (L07a→L06a, en `i07c-robustez` desde `8cd60e1`, aún sin validar), tipado B1b/B2b/B3b tras el Bloque II de I07c en main, luego B4 (L08), B5 y B6 según `docs/correcciones/F5-r1.md` r6.
 
-F0-0005 Bloque B3a integrado (2026-11-19, hasta `dad10f0`). Siguiente: tipado B1b/B2b/B3b tras el Bloque II de I07c en main (rama propia basada en `origin/i07c-estructural-r2`), luego B4 (L08), B5 (const) y B6 según `docs/correcciones/F5-r1.md` r6. Entorno: todo en `C:\nexo-work` (NVMe), `cargo-nextest` instalado y usado por `scripts/validate.sh`.
+F0-0005 Bloque B3a integrado (2026-11-19, hasta `dad10f0`). Siguiente: tipado B1b/B2b/B3b tras el Bloque II de I07c en main (rama propia basada en `origin/i07c-estructural-r2`), luego B4 (L08), B5 (const) y B6 según `docs/correcciones/F5-r1.md` r6. Entorno: todo en `directorio temporal` (NVMe), `cargo-nextest` instalado y usado por `scripts/validate.sh`.
 
 
 ## I07c — recuperación de los Bloques I y II
@@ -415,7 +415,7 @@ In-validation commit `8a8b3de6c615ad377e27f076a2ab515caeb054fa` was pushed fast-
 
 ## F5-L07b r4 - correccion local de C (2026-12-05)
 
-Clon `D:/nexo-work/f5-l07b`, rama `f5-b3b-l07b` desde `b2f4d0b`. Se desactiva L07b por funcion si hay sintaxis diferida; el flujo vuelve al despacho generico de `main`. Se fijaron 68 salidas JSON de `main` @ `5ceb95a`; la regresion de identidad y la de F1 inline pasaron. La suite dirigida previa paso 22/22, antes de agregar la matriz AST y ampliar F1; se debe repetir. Siguen pendientes la puerta completa, mutaciones (7+7+14+14), sweep clasificado >=25.000, revision independiente, commit/push y verificacion remota. No tocar `resolve_pending_projections`, `branch_accept`, drenaje ni otro test de `main`.
+Clon `directorio temporal`, rama `f5-b3b-l07b` desde `b2f4d0b`. Se desactiva L07b por funcion si hay sintaxis diferida; el flujo vuelve al despacho generico de `main`. Se fijaron 68 salidas JSON de `main` @ `5ceb95a`; la regresion de identidad y la de F1 inline pasaron. La suite dirigida previa paso 22/22, antes de agregar la matriz AST y ampliar F1; se debe repetir. Siguen pendientes la puerta completa, mutaciones (7+7+14+14), sweep clasificado >=25.000, revision independiente, commit/push y verificacion remota. No tocar `resolve_pending_projections`, `branch_accept`, drenaje ni otro test de `main`.
 
 
 ## F5-L07b r4 - evidencia local actualizada (2026-12-05)
@@ -469,6 +469,6 @@ C corrigió únicamente tests y documentación, sin tocar producción. Commit `0
 
 ## F5-L07b — D48, estado de C (2026-12-07)
 
-Puerta completa `sh scripts/validate.sh` en clon limpio `C:/nexo-work/val/f5-l07b-d48`, commit `43228e67b9854b1bf4aac4aa12416d02e4bfa5ca`: salida 0; fmt y Clippy `-D warnings` pasaron; debug 2.296/2.296 y release 2.298/2.298; `f5-stack65.py`: `option_match126` y `result_match126` 5/5 a 65 KiB. RD manual: 152/152 en debug y 152/152 en release, sin diferencias. La suite completa incluye `contextual_owner_and_adjacent_fact_boundaries_match_b1b_cli`, aprobada. Auditoría C0: 240 sitios (+4 revisados); objetivo 15/29. Reserva canónica `/MAP` con rustc 1.99.1: `drive=22.352 B` + `resume_non_match=33.368 B` = 55.720 B; margen +10.840 B sobre 66.560 B. Ejecutable SHA-256 `15267fa1f52d2ed70053f118faa08c7ead80ede86be0137974c0244cbb7cf7f5`; mapa SHA-256 `5ed3bf438fb5debafcaceaaef87d48ec35335e69ce05ea3e89048ab59af18b4d`. D y D-prima aún deben revisar; esto no aprueba una fase.
+Puerta completa `sh scripts/validate.sh` en clon limpio `directorio temporal`, commit `43228e67b9854b1bf4aac4aa12416d02e4bfa5ca`: salida 0; fmt y Clippy `-D warnings` pasaron; debug 2.296/2.296 y release 2.298/2.298; `f5-stack65.py`: `option_match126` y `result_match126` 5/5 a 65 KiB. RD manual: 152/152 en debug y 152/152 en release, sin diferencias. La suite completa incluye `contextual_owner_and_adjacent_fact_boundaries_match_b1b_cli`, aprobada. Auditoría C0: 240 sitios (+4 revisados); objetivo 15/29. Reserva canónica `/MAP` con rustc 1.99.1: `drive=22.352 B` + `resume_non_match=33.368 B` = 55.720 B; margen +10.840 B sobre 66.560 B. Ejecutable SHA-256 `15267fa1f52d2ed70053f118faa08c7ead80ede86be0137974c0244cbb7cf7f5`; mapa SHA-256 `5ed3bf438fb5debafcaceaaef87d48ec35335e69ce05ea3e89048ab59af18b4d`. D y D-prima aún deben revisar; esto no aprueba una fase.
 
-Límite de cobertura: toda función con `Some`/`Ok`/`Err`/`None`/`[]` sigue la ruta íntegra de main y no avanza en L07b. Por tanto, `return Ok(1)`/`return Err(1)` en funciones con arrays continúa en L07/NX-E0006, igual que main; se difiere a un corte posterior. La puerta completa limpia, RD 152/152, pila 5/5, margen canúnico, objetivo 15/29 y revisiones independientes siguen pendientes. Este estado no declara PASS de D/D-prima ni aprobación de fase.
+Límite de cobertura: toda función con `Some`/`Ok`/`Err`/`None`/`[]` sigue la ruta íntegra de main y no avanza en L07b. Por tanto, `return Ok(1)`/`return Err(1)` en funciones con arrays continúa en L07/NX-E0006, igual que main; se difiere a un corte posterior. La puerta completa limpia, RD 152/152, pila 5/5, margen canónico, objetivo 15/29 y revisiones independientes siguen pendientes. Este estado no declara PASS de D/D-prima ni aprobación de fase.
