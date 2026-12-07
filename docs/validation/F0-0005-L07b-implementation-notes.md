@@ -286,11 +286,11 @@ Still required before delivery: replay and enumerate the 7 C mutants, 7 r3 survi
 
 The previous canonical stack measurement is only a reference and must be repeated before closure. The baseline logical-selector error with deferred array elements is reclassified as `F5-H1B-SELECTOR-ELEMENTO-DIFERIDO`: it is identical in `main` and is not an L07b blocker.
 
-## Auditor?a de mutaciones de C y validadores r4
+## Auditoría de mutaciones de C y validadores r4
 
 ### Mutantes propios C: 7/7 muertos
 
-| ID | Diff de una mutaci?n | Test que la mata |
+| ID | Diff de una mutación | Test que la mata |
 |---|---|---|
 | `omit_empty_array` | `if elements.is_empty() && !ignore_empty_array {` -> `if false {` | `unresolved_pop_and_join_results_remain_at_l07_until_i07c_resolves_the_element` |
 | `omit_none` | `Expr::Name(name, _) if name == "None" => return true,` -> `Expr::Name(name, _) if name == "None" => {}` | `uncontextualized_union_constructors_keep_the_main_l07_boundary` |
@@ -300,10 +300,10 @@ The previous canonical stack measurement is only a reference and must be repeate
 | `invert_guard` | `if !checker.f5 \|\| checker.deferred_constructor_syntax {` -> `if !checker.f5 \|\| !checker.deferred_constructor_syntax {` | `uncontextualized_union_constructors_keep_the_main_l07_boundary` |
 | `program_wide_guard` | `checker.deferred_constructor_syntax =; super::pending_f5::has_deferred_constructor_syntax(function);` -> `checker.deferred_constructor_syntax = ast.functions.iter().any(; super::pending_f5::has_deferred_constructor_syntax,; );` | `deferred_syntax_is_scoped_to_its_own_function` |
 
-Restauraci?n SHA-256 verificada por campa?a: `{"src/check/pending_f5.rs": "b17a1fc69baeaa36b79f265a3a783371fbaa7fd04df797a4d7b86fcb9283496d", "src/check/types.rs": "39d85a0fe8f478ac1a7eb1643437069e1ff79171537669b2a605ceb5816e539f"}`.
-### Mutantes D r4 n7?n20: 14/14 muertos
+Restauración SHA-256 verificada por campaña: `{"src/check/pending_f5.rs": "b17a1fc69baeaa36b79f265a3a783371fbaa7fd04df797a4d7b86fcb9283496d", "src/check/types.rs": "39d85a0fe8f478ac1a7eb1643437069e1ff79171537669b2a605ceb5816e539f"}`.
+### Mutantes D r4 n7–n20: 14/14 muertos
 
-| ID | Diff de una mutaci?n | Test que la mata |
+| ID | Diff de una mutación | Test que la mata |
 |---|---|---|
 | `n7_assign_place_skip` | `pending.push(Node::Expr(place, None, false));` -> `(omitido)` | `deferred_guard_ast_position_matrix_is_exhaustive` |
 | `n8_return_value_skip` | `if let Some(value) = value {; pending.push(Node::Expr(value, result_context, false));; }` -> `(omitido)` | `deferred_syntax_guard_covers_expression_match_arms` |
@@ -320,10 +320,10 @@ Restauraci?n SHA-256 verificada por campa?a: `{"src/check/pending_f5.rs": "b17a1
 | `n19_while_cond_skip` | `pending.push(Node::Expr(condition, None, false));` -> `(omitido)` | `deferred_guard_ast_position_matrix_is_exhaustive` |
 | `n20_block_stmt_skip` | `Statement::Block(block) => pending.push(Node::Block(block, result_context)),` -> `Statement::Block(_) => {}` | `deferred_syntax_guard_covers_if_else_bodies` |
 
-Restauraci?n SHA-256 verificada por campa?a: `{"src/check/pending_f5.rs": "b17a1fc69baeaa36b79f265a3a783371fbaa7fd04df797a4d7b86fcb9283496d"}`.
+Restauración SHA-256 verificada por campaña: `{"src/check/pending_f5.rs": "b17a1fc69baeaa36b79f265a3a783371fbaa7fd04df797a4d7b86fcb9283496d"}`.
 ### Mutantes D?: 7 supervivientes r3 y 18 clases r4: 25/25 muertos
 
-| ID | Diff de una mutaci?n | Test que la mata |
+| ID | Diff de una mutación | Test que la mata |
 |---|---|---|
 | `d1_per_program` | `super::pending_f5::has_deferred_constructor_syntax(function);` -> `ast.functions.iter().any(super::pending_f5::has_deferred_constructor_syntax);` | `deferred_syntax_is_scoped_to_its_own_function` |
 | `d2_exprmatch_arms` | `pending.push(Node::Block(&arm.body, context));` -> `let _ = context;` | `deferred_syntax_guard_covers_expression_match_arms` |
@@ -351,14 +351,14 @@ Restauraci?n SHA-256 verificada por campa?a: `{"src/check/pending_f5.rs": "b17a1
 | `n17_okerr_ctx_any` | `&& !matches!(context, Some(SyntaxType::Result(_, _)))` -> `&& !matches!(context, Some(_))` | `deferred_guard_ast_position_matrix_is_exhaustive` |
 | `n18_stmt_if_then` | `pending.push(Node::Block(then_block, result_context));` -> `(omitido)` | `deferred_guard_ast_position_matrix_is_exhaustive` |
 
-Restauraci?n SHA-256 verificada por campa?a: `{"src/check/pending_f5.rs": "ad5a9d6905e74913946cc0b60b0b46f3cd1a3ea3c24f7029e99cb957e5a84a00", "src/check/types.rs": "39d85a0fe8f478ac1a7eb1643437069e1ff79171537669b2a605ceb5816e539f"}`.
+Restauración SHA-256 verificada por campaña: `{"src/check/pending_f5.rs": "ad5a9d6905e74913946cc0b60b0b46f3cd1a3ea3c24f7029e99cb957e5a84a00", "src/check/types.rs": "39d85a0fe8f478ac1a7eb1643437069e1ff79171537669b2a605ceb5816e539f"}`.
 
 
 ### Clean-clone gate and final resource measurements (2026-12-05)
 
 On clean clone `D:/nexo-work/val/f5-l07b-e185fe3` at commit `e185fe3fe39574c0460405b61033d6df0df59dde`, `sh scripts/validate.sh` completed successfully: fmt, clippy `-D warnings`, nextest selection, debug 2,283/2,283, release 2,285/2,285, and `f5-stack65.py` option/result probes 5/5 each. Explicit RD verification also passed 152/152 check/run pairs in debug and release, with zero snapshot differences.
 
-With rustc 1.99.1, `/MAP` plus the exact lib-test executable and dumpbin prologue scan measured `drive=22,352 B`, `resume_non_match=33,368 B`, pair `55,720 B`, margin `+10,840 B` to 65 KiB. The measured route sums were `drive?resume_expression_match?match_advance?selection_type=31,256 B`, `drive?resume_statement_match?selection_type=26,784 B`, `drive?resume_expression_match?check_against_context_one?expr_inner=45,616 B`, and `drive?resume_non_match?check_against_context_one?expr_inner=75,832 B`. All four routes remain within the configured stack ceiling; the canonical pair improves the prior cycle's 59,160 B baseline.
+With rustc 1.99.1, `/MAP` plus the exact lib-test executable and dumpbin prologue scan measured `drive=22,352 B`, `resume_non_match=33,368 B`, pair `55,720 B`, margin `+10,840 B` to 65 KiB. The measured route sums were `drive→resume_expression_match→match_advance→selection_type=31,256 B`, `drive→resume_statement_match→selection_type=26,784 B`, `drive→resume_expression_match→check_against_context_one→expr_inner=45,616 B`, and `drive→resume_non_match→check_against_context_one→expr_inner=75,832 B`. All four routes remain within the configured stack ceiling; the canonical pair improves the prior cycle's 59,160 B baseline.
 
 The solution is published fast-forward at d33b651f47dda315865c829bd8a7550f1757e40b; local and remote HEAD match. Independent D/D-prime review remains outstanding. No phase approval is implied.
 
@@ -369,9 +369,9 @@ D/D' r4 reportó F2' de `JoinArrays`, el cascado inline de F1 y clases AST sin r
 Las 23 pruebas `f0005_l07b` pasan en debug con `--profile default` (977 tests de la suite se omiten por ser una corrida dirigida). Una primera `validate-fast.sh` terminó pero el capturador perdió su salida al decodificarla con CP1252; no se cuenta como evidencia. La repetición espera el cerrojo compartido `C:/nexo-work/heavy.lock`, retenido por la sesión `i07c-mut-regiones-c` (PID 125380). Aún faltan sweep, mutaciones, puerta completa, commit y push.
 
 
-### F5-L07b r5: resultados de mutaci?n anteriores, sustituidos por el addendum de ronda 5
+### F5-L07b r5: resultados de mutación anteriores, sustituidos por el addendum de ronda 5
 
-Cada mutaci?n v?lida se aplic? por separado y se ejecut? con `cargo nextest run --locked --offline --profile default --fail-fast`; compilaci?n y fallos de compilaci?n no cuentan como muerte. La campa?a adicional inicial fue 33/35: `n13_push_inline_context` sobrevivi? la suite completa debug y release y la matriz F1, sin programa distinguidor; su resultado no se cont? como muerte. La omisi?n de `Tainted` sobrevivi? esa primera tabla, y se repiti? tras a?adir la regresi?n unitaria directa; la repetici?n muere. La condici?n redundante se retir?. Para conservar 14 entradas v?lidas en D-prima, el mutante adicional de contexto se reemplaz? por una omisi?n aislada de `Expr::Neg`, que muere por la tabla AST. Los 42 mutantes exigidos quedan: C 7/7, r3 7/7, D 14/14, D-prima 14/14. El experimento equivalente queda fuera de ese recuento. El mutante de taint se repiti? tras a?adir una aserci?n directa del resultado `Tainted`. Todos los registros de esta tabla restauraron sus SHA-256.
+Cada mutación válida se aplicó por separado y se ejecutó con `cargo nextest run --locked --offline --profile default --fail-fast`; compilación y fallos de compilación no cuentan como muerte. La campaña adicional inicial fue 33/35: `n13_push_inline_context` sobrevivió la suite completa debug y release y la matriz F1, sin programa distinguidor; su resultado no se contó como muerte. La omisión de `Tainted` sobrevivió esa primera tabla, y se repiti? tras añadir la regresión unitaria directa; la repetición muere. La condición redundante se retir?. Para conservar 14 entradas válidas en D-prima, el mutante adicional de contexto se reemplazó por una omisión aislada de `Expr::Neg`, que muere por la tabla AST. Los 42 mutantes exigidos quedan: C 7/7, r3 7/7, D 14/14, D-prima 14/14. El experimento equivalente queda fuera de ese recuento. El mutante de taint se repiti? tras añadir una aserción directa del resultado `Tainted`. Todos los registros de esta tabla restauraron sus SHA-256.
 
 | Cohorte | ID | Diff aplicado | Test que lo mata |
 |---|---|---|---|
@@ -418,23 +418,23 @@ Cada mutaci?n v?lida se aplic? por separado y se ejecut? con `cargo nextest run 
 | Dprime | `n13_neg_only` | `-                    Expr::Unary { value, .. }`<br>`-                    | Expr::Neg { value, .. }`<br>`-                    | Expr::Not { value, .. } => pending.push(Node::Expr(value, None, mode)),`<br>`+                    Expr::Unary { value, .. } | Expr::Not { value, .. } => {`<br>`+                        pending.push(Node::Expr(value, None, mode));`<br>`+                    }`<br>`+                    Expr::Neg { .. } => {},` | `f0005_l07b::deferred_guard_ast_position_matrix_is_exhaustive` |
 | Dprime | `n14_push_tainted_result` | `-                if internal_state(value_type) == Some(Type::Tainted) {`<br>`+                if false {` | `check::types::quota_tests::tainted_array_intrinsic_argument_keeps_the_outer_push_tainted` |
 
-Conteo: C 7/7; supervivientes r3 7/7; D r4 14/14; D-prima r4 14/14. Restauraci?n final: `pending_f5.rs` `edaf17db9340bda3480709914af0dd012364ea6581fa259eb1fbd01fa6e7e281`; `types.rs` `6f045346d2793170436fedb34019e21a3a14e9a47ea9bdfa5c008e600f1ff299`.
+Conteo: C 7/7; supervivientes r3 7/7; D r4 14/14; D-prima r4 14/14. Restauración final: `pending_f5.rs` `edaf17db9340bda3480709914af0dd012364ea6581fa259eb1fbd01fa6e7e281`; `types.rs` `6f045346d2793170436fedb34019e21a3a14e9a47ea9bdfa5c008e600f1ff299`.
 
 
-### Evidencia de implementaci?n y diferencial r5 (2026-12-06)
+### Evidencia de implementación y diferencial r5 (2026-12-06)
 
-La revisi?n interna del plan r5.8 anot? PASS despu?s de corregir el mecanismo, la contabilidad de mutantes y el corpus; no fue una validaci?n independiente del corte. La fixture diferida contiene 84 JSON exactos de `main` @ `5ceb95a` (check/run y debug/release), SHA-256 `520CA4AAD490C2702A39AE33671E6ED3737BFB32A367D8102DB7CF40E2908202`; la fixture bruta F1 tiene SHA-256 `B2E34C81AA2CA032CA34C10D96561C33285B2B4FA814C96A642F6A98CCFB9BAF`. El sweep candidato/main de 25.425 fuentes tuvo 0 internal_error nuevo, 0 perdida neta/base, 0 no explicado, 0 divergencia check/run o debug/release y 12.178/12.178 diferidos id?nticos. Una ejecuci?n adicional comparo ambas formas del predicado sobre exactamente ese corpus: 25.425 fuentes, 25.355 IDs unicos por fuentes duplicadas, 0 diferencias entre las cuatro salidas (check/run debug/release); corpus SHA-256 `f6461d84d1bc91229704547df540435856c4da7990a1c66efd7edcafc4d778a2`. La barrera `F5-L07B-SWEEP-BASE-INTERNAL` se reclasifica como `F5-H1B-SELECTOR-ELEMENTO-DIFERIDO`, id?ntica en main y no bloqueante. La puerta completa en clon limpio y los veredictos D/D-prima r5 siguen pendientes.
+La revisión interna del plan r5.8 anotó PASS después de corregir el mecanismo, la contabilidad de mutantes y el corpus; no fue una validación independiente del corte. La fixture diferida contiene 84 JSON exactos de `main` @ `5ceb95a` (check/run y debug/release), SHA-256 `520CA4AAD490C2702A39AE33671E6ED3737BFB32A367D8102DB7CF40E2908202`; la fixture bruta F1 tiene SHA-256 `B2E34C81AA2CA032CA34C10D96561C33285B2B4FA814C96A642F6A98CCFB9BAF`. El sweep candidato/main de 25.425 fuentes tuvo 0 internal_error nuevo, 0 pérdida neta/base, 0 no explicado, 0 divergencia check/run o debug/release y 12.178/12.178 diferidos idénticos. Una ejecución adicional comparó ambas formas del predicado sobre exactamente ese corpus: 25.425 fuentes, 25.355 IDs únicos por fuentes duplicadas, 0 diferencias entre las cuatro salidas (check/run debug/release); corpus SHA-256 `f6461d84d1bc91229704547df540435856c4da7990a1c66efd7edcafc4d778a2`. La barrera `F5-L07B-SWEEP-BASE-INTERNAL` se reclasifica como `F5-H1B-SELECTOR-ELEMENTO-DIFERIDO`, idéntica en main y no bloqueante. La puerta completa en clon limpio y los veredictos D/D-prima r5 siguen pendientes.
 
 
-## F5-L07b r5 ? evidencia final de implementaci?n (2026-12-06)
+## F5-L07b r5 ? evidencia final de implementación (2026-12-06)
 
-La correcci?n r1 implementa los tres hallazgos de D/D' r4 dentro del alcance aprobado por `docs/correcciones/F5-L07b-r1.md`. La barrera se decide una vez por funci?n antes de cualquier trabajo L07b: las funciones con sintaxis diferida siguen el procesamiento gen?rico de `main` para todas las intr?nsecas y operandos; se elimin? la ruta contextual diferida. `Push`, `Pop`, `Len` y `JoinArrays` propagan `Tainted` sin diagn?sticos derivados en uso anidado. El recorrido de expresiones y sentencias es ?nico y exhaustivo, y la matriz deriva sus etiquetas de los inventarios AST con fallos ante etiquetas duplicadas o ausentes.
+La corrección r1 implementa los tres hallazgos de D/D' r4 dentro del alcance aprobado por `docs/correcciones/F5-L07b-r1.md`. La barrera se decide una vez por función antes de cualquier trabajo L07b: las funciones con sintaxis diferida siguen el procesamiento genérico de `main` para todas las intrínsecas y operandos; se eliminó la ruta contextual diferida. `Push`, `Pop`, `Len` y `JoinArrays` propagan `Tainted` sin diagnósticos derivados en uso anidado. El recorrido de expresiones y sentencias es único y exhaustivo, y la matriz deriva sus etiquetas de los inventarios AST con fallos ante etiquetas duplicadas o ausentes.
 
 F1 usa 380 expectativas normativas JSON completas, independientes del candidato, en `tests/fixtures/f5_l07b_f1_expected.tsv` (SHA-256 `f78b3e822aacfb1e2194707c9741bd07a4f765feedcaa350c2bbec8df0be5b41`); la fixture cruda de `main` se conserva aparte. Se comparan check/run individualmente contra los JSON exactos en debug y release. La identidad diferida mantiene 84 salidas JSON exactas fijadas desde `main` @ `5ceb95a`, incluyendo 68 fuentes, por lo que cubre los ?60 casos exigidos.
 
-El barrido local extendi? el generador upstream `scripts/f5_sweep` de `main` @ `5ceb95a` sin modificar la copia versionada. Proces? 25.425 programas: 0 `internal_error` nuevo, 0 p?rdida neta/base, 0 transici?n no explicada, 0 divergencia check/run o debug/release; los 12.178/12.178 programas diferidos coinciden exactamente con `main`. El hash de fuentes que registra `meta.json`/`report.md` (SHA de `src.encode()+b"\n"` por fuente) es `3b914c8b85615799c9128da5ae806e77a42d0ccc0d9f6ece5fc576124bc03000`. El hash distinto de los 25.425 objetos JSONL de la extensi?n local es `f6461d84d1bc91229704547df540435856c4da7990a1c66efd7edcafc4d778a2`; no son hashes del mismo objeto.
+El barrido local extendió el generador upstream `scripts/f5_sweep` de `main` @ `5ceb95a` sin modificar la copia versionada. Procesó 25.425 programas: 0 `internal_error` nuevo, 0 pérdida neta/base, 0 transición no explicada, 0 divergencia check/run o debug/release; los 12.178/12.178 programas diferidos coinciden exactamente con `main`. El hash de fuentes que registra `meta.json`/`report.md` (SHA de `src.encode()+b"\n"` por fuente) es `3b914c8b85615799c9128da5ae806e77a42d0ccc0d9f6ece5fc576124bc03000`. El hash distinto de los 25.425 objetos JSONL de la extensión local es `f6461d84d1bc91229704547df540435856c4da7990a1c66efd7edcafc4d778a2`; no son hashes del mismo objeto.
 
-La cifra 42/42 de este p?rrafo corresponde al registro interno `bc4e966`; no es una reproducci?n v?lida de los mutantes requeridos tras el FAIL independiente r5.
+La cifra 42/42 de este párrafo corresponde al registro interno `bc4e966`; no es una reproducción válida de los mutantes requeridos tras el FAIL independiente r5.
 
 | Cohorte | Mutante | Diff aplicado | Test que lo mata |
 |---|---|---|---|
@@ -481,7 +481,7 @@ La cifra 42/42 de este p?rrafo corresponde al registro interno `bc4e966`; no es 
 | Dprime | `n13_neg_only` | `src/check/pending_f5.rs`: `Expr::Unary { value, .. } \| Expr::Neg { value, .. } \| Expr::Not { value, .. } => pending.push(expression(value, None, mode)),` ? `Expr::Unary { value, .. } \| Expr::Not { value, .. } => { pending.push(expression(value, None, mode)); } Expr::Neg { .. } => {},` | `f0005_l07b::deferred_guard_ast_position_matrix_is_exhaustive` |
 | Dprime | `n14_push_tainted_result` | `src/check/types.rs`: `if internal_state(value_type) == Some(Type::Tainted) {` ? `if false {` | `nexo check::types::quota_tests::tainted_array_intrinsic_argument_keeps_the_outer_push_tainted` |
 
-`F5-L07B-DIAG-F2` queda corregido: ya no se afirma identidad global de los diagn?sticos parciales; se documenta la barrera de funci?n y se contrasta con salida exacta fijada de `main`. `F5-L07B-SWEEP-BASE-INTERNAL` se reclasifica como el defecto conocido `F5-H1B-SELECTOR-ELEMENTO-DIFERIDO`, presente id?ntico en `main`, no bloqueante para L07b. El plan r1 recibi? PASS de D. La puerta completa en clon limpio y las revisiones independientes D/D' de la implementaci?n r1 siguen pendientes; no se declara PASS ni aprobaci?n de fase hasta completarlas.
+`F5-L07B-DIAG-F2` queda corregido: ya no se afirma identidad global de los diagnósticos parciales; se documenta la barrera de función y se contrasta con salida exacta fijada de `main`. `F5-L07B-SWEEP-BASE-INTERNAL` se reclasifica como el defecto conocido `F5-H1B-SELECTOR-ELEMENTO-DIFERIDO`, presente idéntico en `main`, no bloqueante para L07b. El plan r1 recibió PASS de D. La puerta completa en clon limpio y las revisiones independientes D/D' de la implementación r1 siguen pendientes; no se declara PASS ni aprobación de fase hasta completarlas.
 
 
 ### Puerta completa r1 (clon limpio, 2026-12-06)
@@ -495,16 +495,16 @@ La puerta y RD estan verdes; quedaban la revision dirigida de D, la revision fin
 
 La puerta completa en clon limpio del codigo de `865c4085ca67b850f9f91754b44db7dd58258f57` termino con EXIT=0; el cierre documental `c98ec15ea21a339c71d280ce2e15e1cc63630f1d` conserva el mismo arbol de codigo. Log: `D:/nexo-work/tmp/f5-l07b-r1-c98-validate.log`, SHA-256 `475de159d6d83ebabebf5fd5a4969cf6d0e2807fdfce5b92df8eb12c8e85999c`; debug 2288/2288, release 2290/2290, `f5-stack65` Option/Result 5/5 cada sonda a 65 KiB. RD explicito debug/release: `D:/nexo-work/tmp/f5-l07b-r1-rd-verify.log`, SHA-256 `18ebb8230a588bb1781bda32806863f1192171f0f7e88d41d7ebb18265b15141`; filtro self-test PASS, cero diferencias y 152/152 pares normativos por perfil.
 
-El barrido final se ejecuto de nuevo con los binarios candidatos reconstruidos desde el arbol final: debug SHA-256 `931e06bd3f8458bf5e01226b13e5ab0a03033e59568a76007343090985b8b3e5`, release `c5fc77223c853e846bb098b9564e1e358282aaae8bd8849db2d193422e44a00c`. En 25.425 fuentes (12.178 diferidas): cero diferencias estrictas de identidad diferida, cero `internal_error` nuevo, cero perdidas netas/base, cero no explicados y cero divergencias check/run o debug/release. Log SHA-256 `49d6d8ed839798c084cb9d3040504d62db50b14fac6c6c7d2955731ab04deb89`; corpus JSONL SHA-256 `f6461d84d1bc91229704547df540435856c4da7990a1c66efd7edcafc4d778a2`.
+El barrido final se ejecuto de nuevo con los binarios candidatos reconstruidos desde el arbol final: debug SHA-256 `931e06bd3f8458bf5e01226b13e5ab0a03033e59568a76007343090985b8b3e5`, release `c5fc77223c853e846bb098b9564e1e358282aaae8bd8849db2d193422e44a00c`. En 25.425 fuentes (12.178 diferidas): cero diferencias estrictas de identidad diferida, cero `internal_error` nuevo, cero pérdidas netas/base, cero no explicados y cero divergencias check/run o debug/release. Log SHA-256 `49d6d8ed839798c084cb9d3040504d62db50b14fac6c6c7d2955731ab04deb89`; corpus JSONL SHA-256 `f6461d84d1bc91229704547df540435856c4da7990a1c66efd7edcafc4d778a2`.
 
-La cifra 42/42 de este p?rrafo corresponde al registro interno `bc4e966`; no es un PASS independiente y queda sustituida por la tabla del addendum r5.
+La cifra 42/42 de este párrafo corresponde al registro interno `bc4e966`; no es un PASS independiente y queda sustituida por la tabla del addendum r5.
 
 La verificacion de registro `scripts/gate.sh --verify` queda NO EVALUADA: el wrapper fija C: y `CARGO_BUILD_JOBS=6`, incompatible con la instruccion especifica de este corte (target/clon D:, maximo 4 jobs). No se ejecuto ni edito el wrapper; la puerta completa directa exigida si termino verde con la configuracion del corte.
 
 
 ### Confirmacion independiente D y D' (2026-12-06)
 
-La afirmaci?n de PASS de D/D' en `bc4e966` procede de revisiones internas de C y no es validaci?n independiente; Sonnet dio FAIL ACOTADO en ronda 5 por regresi?n insuficiente.
+La afirmación de PASS de D/D' en `bc4e966` procede de revisiones internas de C y no es validación independiente; Sonnet dio FAIL ACOTADO en ronda 5 por regresión insuficiente.
 
 ## Addendum r5 - correccion de la fuerza de regresion (2026-12-06)
 
@@ -599,26 +599,99 @@ Queda para D y D-prima la revalidación independiente de este árbol y de la fid
 
 Ciclo publicado: `57d7b3973521d55571ce1d20bcc1562688c8e8d0`, remoto `origin/f5-b3b-l07b` verificado igual por fetch; arbol limpio al cerrar esta anotacion. La correccion de operando constructor de union y la regeneracion no vacua de las 84 filas estan en los commits `99cb3ed` y `57d7b39`. `types.rs` final SHA-256: `194e178bed1bbe247fd2b5393c1ce8ac4fe86f9938c755758f70b7f19d3d4c90` (1.012.624 bytes).
 
-Puerta completa en clon de ciclo: exit 0; debug 2.290/2.290, release 2.292/2.292; `option_match126` y `result_match126` 5/5 a 65 KiB. RD explicito: 152/152 parejas check/run en debug y 152/152 en release, cero diferencias. C0: 240 sitios (+4 revisados), autoprueba correcta. Reserva medida en rustc 1.99.1, perfil test con debuginfo, `/MAP` y pr?logo exacto: `drive=22.384 B`, `resume_non_match=33.368 B`, pareja 55.752 B, margen +10.808 B sobre 66.560 B (supera el m?nimo +7.400 B). Ejecutable SHA-256 `9a32c2933a2d9b1360e582d980c0ccfd47f7b6adb71e988bee9bd81f98486fa5`; mapa SHA-256 `228faa22f012e43e785a1c3192f4b9fddc46cedf0a9e199fc65f2d00a69ef702`.
+Puerta completa en clon de ciclo: exit 0; debug 2.290/2.290, release 2.292/2.292; `option_match126` y `result_match126` 5/5 a 65 KiB. RD explicito: 152/152 parejas check/run en debug y 152/152 en release, cero diferencias. C0: 240 sitios (+4 revisados), autoprueba correcta. Reserva medida en rustc 1.99.1, perfil test con debuginfo, `/MAP` y prólogo exacto: `drive=22.384 B`, `resume_non_match=33.368 B`, pareja 55.752 B, margen +10.808 B sobre 66.560 B (supera el mínimo +7.400 B). Ejecutable SHA-256 `9a32c2933a2d9b1360e582d980c0ccfd47f7b6adb71e988bee9bd81f98486fa5`; mapa SHA-256 `228faa22f012e43e785a1c3192f4b9fddc46cedf0a9e199fc65f2d00a69ef702`.
 
-La regresion de constructores Some en Push/JoinArrays/Len/Pop y la fixture diferida corregida pasaron las pruebas dirigidas. No se ejecutaron en este ciclo la matriz unica compartida contexto-posicion requerida, la campa?a de mutantes solicitada (t09-t12/t14 y n11/n23-n26/n28-n30), ni el sweep >=25.000 con operandos Some/Ok/Err. Esos requisitos quedan NO EVALUADOS; no se declara PASS del corte. D/D-prima aun deben validar el arbol.
+La regresion de constructores Some en Push/JoinArrays/Len/Pop y la fixture diferida corregida pasaron las pruebas dirigidas. No se ejecutaron en este ciclo la matriz unica compartida contexto-posicion requerida, la campaña de mutantes solicitada (t09-t12/t14 y n11/n23-n26/n28-n30), ni el sweep >=25.000 con operandos Some/Ok/Err. Esos requisitos quedan NO EVALUADOS; no se declara PASS del corte. D/D-prima aun deben validar el arbol.
 
 
 ### Sweep local ciclo -18 (sin publicar el generador)
 
-Paquete base tomado de `main@9552ecb` y copiado a `D:/nexo-work/tmp/f5-l07b-r7-sweep`; all? se ampli? `gen.py` con Some/Ok/Err anidados y roles de Push, ambos operandos de JoinArrays, Len directo/ra?z y ra?z usada por Pop. Self-test: PASA. Seed 20261206, `--limit 25000` m?s 51 casos forzados para cubrir cada constructor/rol: 25.051 filas, 24.986 fuentes ?nicas. Corpus SHA-256 `b78bfb467714041eb662b32363bc910e6ebd3dd1bd11a7d027576eb8f42e18d2`. Se us? `--profile default`, dos workers, cuatro binarios `main@9552ecb` / candidato. Resultado: 25.051 iguales; 0 internal_error nuevo (y 0 internal_error de cualquier tipo), 0 p?rdida NETA, 0 p?rdida de diagn?stico base, 0 correcto?distinto sin explicar, 0 transiciones clasificadas, 0 mejoras, 0 divergencia debug/release, 0 divergencia check/run, 0 timeout y 0 non-JSON. 13.135 filas contienen al menos una de las graf?as de constructor / `None` / arreglo vac?o; todas las filas, incluidas esas, son iguales en las cuatro ejecuciones.
+Paquete base tomado de `main@9552ecb` y copiado a `D:/nexo-work/tmp/f5-l07b-r7-sweep`; allí se amplió `gen.py` con Some/Ok/Err anidados y roles de Push, ambos operandos de JoinArrays, Len directo/raíz y raíz usada por Pop. Self-test: PASA. Seed 20261206, `--limit 25000` más 51 casos forzados para cubrir cada constructor/rol: 25.051 filas, 24.986 fuentes únicas. Corpus SHA-256 `b78bfb467714041eb662b32363bc910e6ebd3dd1bd11a7d027576eb8f42e18d2`. Se usó `--profile default`, dos workers, cuatro binarios `main@9552ecb` / candidato. Resultado: 25.051 iguales; 0 internal_error nuevo (y 0 internal_error de cualquier tipo), 0 pérdida NETA, 0 pérdida de diagnóstico base, 0 correcto→distinto sin explicar, 0 transiciones clasificadas, 0 mejoras, 0 divergencia debug/release, 0 divergencia check/run, 0 timeout y 0 non-JSON. 13.135 filas contienen al menos una de las grafías de constructor / `None` / arreglo vacío; todas las filas, incluidas esas, son iguales en las cuatro ejecuciones.
 
 `meta.json` registra SHA de binarios: main-debug `dc602eb3bca12e00e7930e0a23809011a2946ec36c6e9abd89d804f719ff7a2b`, main-release `f6968e42780c356a10e744025464a4d7acd38b620a5d942a753d4f840f623256`, candidato-debug `a78f4c796a12585df003e08bcc1e6a813278856212db100b2d26d8c7e4bd55a4`, candidato-release `92d3b893738dca4c10ceb43f1d4d512675761f8d8b1392ebd2e2f851af8ed143`. `results.jsonl` SHA-256 `9ba1b826b2bd648a751664c6404128e5cc350684a28cf542af9b36ddeffd6699`; `report.json` SHA-256 `2378044d6aed751ff4c1d3050bb5fe4baf4323b3d7f5d285e4153f97d9bfc4c3`. Artefactos completos: `D:/nexo-work/val-f5/f5-l07b-r7-sweep/`.
 
 
-## F5-L07b ciclo -20 — estado C (2026-12-06)
+## F5-L07b — D48, trabajo de C (2026-12-07)
 
-Clon `D:/nexo-work/f5-l07b-r7`, rama `f5-b3b-l07b`, base `5b1e9b04c930fd359c070f54c5a0eb3a46ce43a7`. La parada anterior (-19) fue un error de construcción de la prueba, confirmado por el coordinador con binarios `main` y candidato: identidad con `main` se exige por función que contiene intrínsecas diferidas; las funciones sin sintaxis diferida siguen la ruta L07b. La prueba mixta compara el rango de spans de cada función con su oráculo correspondiente. La fixture `-(Len([]))` parsea y la guarda exige que no haya NX-E0002.
+Se ley? completo el FAIL de D y D-prima r7. Base de trabajo: `d04272b` en `f5-b3b-l07b`; el parche previo se guard? en `D:/nexo-work/tmp/f5-l07b-r7-before-d48.patch`. `src/check/types.rs` coincide byte a byte con `de169b7` (blob SHA-256 `abfc21196f3d759b7b0fc597d477fb8c0d7cebeb`). El único cambio de producto frente a esa base es `src/check/pending_f5.rs`: la guarda sintáctica D40 difiere toda función que contenga `[]`, `None`, cualquier llamada `Some`/`Ok`/`Err` o acceso a un literal que los contenga, sin propagar contexto. `git diff de169b7 -- src` confirma ese alcance. No se tocaron `resolve_pending_projections`, `branch_accept`, drenaje ni pruebas de `main`.
 
-Matriz: fixture compartida de 122 filas; cobertura de cada variante de `Expr`/`Statement` más `Block`, cardinalidad de etiquetas igual a la del recorrido AST compartido y cardinalidad de aristas hijo-posicionales verificada. Casos identidad con `main` mantienen las intrínsecas dentro de funciones diferidas o usan una función única. La prueba mixta cubre `F` diferida y `Main` sin intrínsecas diferidas.
+La matriz anterior tenía 122 filas que combinaban contexto y posición. D48 elimina los ejes de contexto: el recorrido compartido emite 41 pares distintos de variante/posición hija. Cada par se expande con `[]`, `None`, `Some(1)`, `Ok(1)` y `Err(1)`, para 205 fuentes. El test fija `205 == pares_generados ? 5`, exige exactamente 205 filas físicas, unicidad y que el conjunto de fuentes de la fixture coincida exactamente con las generadas. Las 205 fuentes, las 43 fuentes fijas de `f5_l07b_d48_main.tsv` y los casos solicitados de `Len`/`Push`/`JoinArrays` se comparan byte a byte contra TSV producidos por los binarios `main@9552ecb`. Los gemelos sin disparador conservan el límite L08.
 
-Mutación por filtro rápido (sin reintentos; cada mutación restaurada por SHA-256; baseline final `pending_f5.rs=4f8c60661a252395426c220624d4ee1c03d62d9817a293d1fdbf1800197f9583`, `types.rs=194e178bed1bbe247fd2b5393c1ce8ac4fe86f9938c755758f70b7f19d3d4c90`): seis de ocho mutantes con regresión murieron: `t14` (`join_arrays_keeps_the_first_element_witness_for_later_push`), `n11/n23/n26/n29` (`deferred_guard_preserves_context_boundaries_in_shared_walk`) y `n30` (`deferred_guard_scans_long_function_bodies_without_cutoff`). `t09` y `t10` pasaron filtro dirigido y filtro rápido sin filtro; ambos pasaron suite completa default en debug y release, por lo que siguen SUPERVIVIENTES sin contraejemplo reproducible. Los tests de formas de constructores (`array_intrinsics_report_union_constructor_shape_mismatches`) y de propagación tainted (`array_intrinsics_propagate_tainted_root_types_without_cascades`) ejercitan esas rutas, pero no matan sus mutaciones. No se afirma equivalencia ni defecto de producto; permanecen pendientes sin defecto demostrado; revisar en la próxima campaña de mutación sobre el código vigente, con vencimiento 2026-12-19, y adjudicar solo con programa que los distinga.
+Prueba dirigida ejecutada con `cargo nextest run --locked --offline --profile default -E 'test(f0005_l07b) | test(deferred_guard)'`: 35/35 aprobadas en debug. El sweep local, basado en `scripts/f5_sweep` de `main@9552ecb`, us? seed `20261206` y 15.012 programas. Resultado: 10.200 filas idénticas sin transición esperada; 19.248 eventos de transición esperada; 0 resultados no explicados, 0 errores internos nuevos, 0 pérdida neta, 0 pérdida de diagnósticos base, 0 divergencias debug/release y check/run, 0 timeouts y 0 programas aceptados por el candidato que main rechace. De las 7.918 fuentes que contienen un disparador sintáctico, check/run en debug/release coincide totalmente con main; los 12 casos D48 forzados también coinciden. SHA-256: corpus `8bdea9d983443bb0ff6a7a9bd07c3b921f4383e586c96a6feaafc462749038ba`, resultados `a270c38d50ef6d4780ee56ef4e21bf4379f8939acceb2469d06d7861d718f6b6`, informe `1a131cf3f25a77b353e64c3d0fd8f444c057af6fdd3554c540bdcab555072957`.
 
-Sweep exacto de `scripts/f5_sweep` de `origin/main@9552ecb` con perfil `default`, seed `20261206`, dos workers y cuatro binarios: 10.292/10.292 iguales; 0 pérdida neta/base, `internal_error` nuevo, no explicado, transición esperada o divergencias check/run y debug/release. 4.985 casos diferidos; 0 diferencias estrictas diferidas. Corpus SHA-256 `e89ea2ae88ee257b6cfb8a0e88ea5f70b325b6b6e4cec83002e78724cc62429f`; resultados SHA-256 `64182a33a2aecbd33b4318db071b0ed2cdc3e5af207171570a9935234b3cd094`; reporte JSON SHA-256 `7a85d54c5fbaf3214df791f6962680b4c3db09491050bd6fe72ccec96976f3dc`. Binarios candidato debug/release SHA-256 `474c37bba22e9d604c7416dbf30ff9ab66b8e69a3e6b0e56bd1f82d09eb0a94b` / `ddaae052582038b2ecc169eeb7a37ce523d61737a559a654b5228783d1a22a1c`.
+Campaña final con `CARGO_BUILD_JOBS=4`, perfil `default` y filtro rápido `test(f0005_l07b) | test(deferred_guard)`: 49 mutantes, 49 muertos por fallo de test, 0 supervivientes y 0 inconclusos. No hubo supervivientes, por lo que no se requiri? suite completa para mutantes. Cada variante se restaur? por SHA. Se probaron cinco disparadores, 38 pares de posición, inversión, alcance por programa y cuatro alteraciones de la fixture TSV.
 
-Puerta rápida del árbol de código: debug 2.274/2.274, release 2.276/2.276. Puerta completa `sh scripts/validate.sh` en clon limpio del commit `b795172e748f167495d1a664ba0279738829a3cc`: exit 0, debug 2.296/2.296, release 2.298/2.298; `option_match126` y `result_match126` 5/5 a 65 KiB. Verificación RD manual en los dos binarios: 152/152 parejas check/run en debug y 152/152 en release, cero diferencias. Reserva `/MAP` ya medida con rustc 1.99.1 para el mismo `types.rs` SHA-256 `194e178bed1bbe247fd2b5393c1ce8ac4fe86f9938c755758f70b7f19d3d4c90`: `drive=22.384 B`, `resume_non_match=33.368 B`, pareja 55.752 B, margen +10.808 B; las sondas de pila se repitieron 5/5. D/D-prima deben revisar independientemente el commit; no se declara PASS de corte ni aprobación de fase ni se integra a `main`.
+| ID | Diff aplicado | Test que la mata |
+|---|---|---|
+| guard_empty | disable empty array trigger | `check::pending_f5::tests::deferred_guard_detects_syntax_inside_for_iterable_before_l06` |
+| guard_none | disable None trigger | `f0005_l07b::deferred_guard_ast_position_matrix_is_exhaustive` |
+| guard_some | disable Some trigger | `f0005_l07b::array_intrinsics_with_constructors_keep_main_diagnostics` |
+| guard_ok | disable Ok trigger | `check::pending_f5::tests::deferred_guard_uses_syntax_without_context` |
+| guard_err | disable Err trigger | `f0005_l07b::deferred_guard_ast_position_matrix_is_exhaustive` |
+| position_00 | omit child pair Block/Statement | `check::pending_f5::tests::deferred_guard_defers_all_constructor_syntax_without_context` |
+| position_01 | omit child pair Statement::Let/Value | `check::pending_f5::tests::deferred_guard_defers_all_constructor_syntax_without_context` |
+| position_02 | omit child pair Statement::Assign/Place | `f0005_l07b::deferred_functions_keep_the_fixed_main_diagnostics` |
+| position_03 | omit child pair Statement::Assign/Value | `f0005_l07b::deferred_functions_keep_the_fixed_main_diagnostics` |
+| position_04 | omit child pair Statement::Return/Value | `check::pending_f5::tests::deferred_guard_defers_all_constructor_syntax_without_context` |
+| position_05 | omit child pair Statement::GuardControl/Value | `f0005_l07b::deferred_functions_keep_the_fixed_main_diagnostics` |
+| position_06 | omit child pair Statement::Value/Value | `f0005_l07b::deferred_syntax_guard_covers_expression_match_arms` |
+| position_07 | omit child pair Statement::If/Condition | `f0005_l07b::deferred_functions_keep_the_fixed_main_diagnostics` |
+| position_08 | omit child pair Statement::If/Then | `f0005_l07b::deferred_functions_keep_the_fixed_main_diagnostics` |
+| position_09 | omit child pair Statement::If/Else | `f0005_l07b::deferred_syntax_guard_covers_if_else_bodies` |
+| position_10 | omit child pair Statement::While/Condition | `f0005_l07b::deferred_functions_keep_the_fixed_main_diagnostics` |
+| position_11 | omit child pair Statement::While/Body | `f0005_l07b::deferred_syntax_guard_covers_while_bodies` |
+| position_12 | omit child pair Statement::For/Iterable | `check::pending_f5::tests::deferred_guard_detects_syntax_inside_for_iterable_before_l06` |
+| position_13 | omit child pair Statement::For/Body | `f0005_l07b::deferred_syntax_guard_covers_for_bodies` |
+| position_14 | omit child pair Statement::Match/Scrutinee | `f0005_l07b::deferred_functions_keep_the_fixed_main_diagnostics` |
+| position_15 | omit child pair Statement::Match/ArmGuard | `f0005_l07b::deferred_functions_keep_the_fixed_main_diagnostics` |
+| position_16 | omit child pair Statement::Match/ArmBody | `f0005_l07b::deferred_functions_keep_the_fixed_main_diagnostics` |
+| position_17 | omit child pair Statement::Block/Body | `f0005_l07b::deferred_syntax_guard_covers_if_else_bodies` |
+| position_18 | omit child pair Statement::Expr/Value | `f0005_l07b::array_intrinsics_with_constructors_keep_main_diagnostics` |
+| position_19 | omit child pair Expr::Array/Element | `check::pending_f5::tests::deferred_guard_detects_syntax_inside_for_iterable_before_l06` |
+| position_20 | omit child pair Expr::Group/Inner | `f0005_l07b::deferred_syntax_guard_covers_group_expressions` |
+| position_21 | omit child pair Expr::Call/Target | `f0005_l07b::deferred_guard_ast_position_matrix_is_exhaustive` |
+| position_22 | omit child pair Expr::Call/Argument | `check::pending_f5::tests::deferred_guard_scans_long_function_bodies_without_cutoff` |
+| position_23 | omit child pair Expr::Index/Target | `check::pending_f5::tests::deferred_guard_defers_all_constructor_syntax_without_context` |
+| position_24 | omit child pair Expr::Index/Selector | `f0005_l07b::deferred_guard_ast_position_matrix_is_exhaustive` |
+| position_25 | omit child pair Expr::Unary/Value | `check::pending_f5::tests::deferred_guard_defers_all_constructor_syntax_without_context` |
+| position_26 | omit child pair Expr::Neg/Value | `f0005_l07b::deferred_guard_ast_position_matrix_is_exhaustive` |
+| position_27 | omit child pair Expr::Not/Value | `check::pending_f5::tests::deferred_guard_uses_syntax_without_context` |
+| position_28 | omit child pair Expr::Binary/Left | `check::pending_f5::tests::deferred_guard_uses_syntax_without_context` |
+| position_29 | omit child pair Expr::Binary/Right | `f0005_l07b::deferred_syntax_guard_covers_binary_operands` |
+| position_30 | omit child pair Expr::If/Condition | `check::pending_f5::tests::deferred_guard_uses_syntax_without_context` |
+| position_31 | omit child pair Expr::If/Then | `f0005_l07b::deferred_guard_ast_position_matrix_is_exhaustive` |
+| position_32 | omit child pair Expr::If/ElseBlock | `f0005_l07b::deferred_functions_keep_the_fixed_main_diagnostics` |
+| position_33 | omit child pair Expr::If/ElseIf | `f0005_l07b::deferred_functions_keep_the_fixed_main_diagnostics` |
+| position_34 | omit child pair Expr::Match/Scrutinee | `f0005_l07b::deferred_functions_keep_the_fixed_main_diagnostics` |
+| position_35 | omit child pair Expr::Match/ArmGuard | `f0005_l07b::deferred_functions_keep_the_fixed_main_diagnostics` |
+| position_36 | omit child pair Expr::Match/ArmBody | `f0005_l07b::deferred_syntax_guard_covers_expression_match_arms` |
+| position_37 | omit child pair Expr::Closure/Body | `f0005_l07b::deferred_guard_ast_position_matrix_is_exhaustive` |
+| guard_invert | invert accumulated guard result | `f0005_l07b::array_intrinsics_with_constructors_keep_main_diagnostics` |
+| guard_program_scope | compute guard once for the whole program | `f0005_l07b::deferred_syntax_in_other_functions_does_not_guard_main` |
+| tsv_delete | delete one position TSV row/source | `f0005_l07b::deferred_guard_ast_position_matrix_is_exhaustive` |
+| tsv_duplicate | duplicate one position TSV row/source | `f0005_l07b::deferred_guard_ast_position_matrix_is_exhaustive` |
+| tsv_alter | alter one position TSV row/source | `f0005_l07b::deferred_guard_ast_position_matrix_is_exhaustive` |
+| tsv_syntax | syntax one position TSV row/source | `f0005_l07b::deferred_guard_ast_position_matrix_is_exhaustive` |
+
+Los ocho mutantes históricos se cotejaron con las ediciones de `99cb3ed` y `57d7b39`; sus puntos de aplicación no existen en el archivo restaurado de `de169b7`, as? que no se vuelven a aplicar sobre código parecido:
+
+| Mutante | Diff histórico | Estado D48 y motivo |
+|---|---|---|
+| c05 | Cambia la selección de componente `Err` para usar el componente `ok` | Eliminado con la selección de forma de constructor; toda llamada `Err(..)` activa la barrera sintáctica. |
+| c06 | Retira la expectativa de payload en la raíz de `Push` | Eliminado junto al modo de operandos de intrínsecas; `Push` sigue el comportamiento de `main` bajo disparador. |
+| c13 | Deja de pelar `Expr::Group` al localizar el constructor del elemento | Eliminado con el análisis de forma; grupo con constructor activa la barrera. |
+| c14 | Deja de pelar `Expr::Group` al localizar el dominio del operando | Eliminado con el análisis de forma; grupo con constructor activa la barrera. |
+| t09e | Quita la asignación redundante `push_value_context = true` | El campo y la ruta de contexto desaparecieron; el informe D previo la consider? redundante (0 diferencias dirigidas). |
+| t10a | Quita la exclusión de `Deferred/Tainted` al propagar expectativa | La propagación y su condición desaparecieron; la guarda difiere toda función con disparador. |
+| t10c | Cambia `internal_state(element).is_none()` por cualquier `Array` | La comprobación desapareci? junto a la propagación de contexto por posición. |
+| t10d | Excluye `Deferred` pero permite `Tainted` | La condición desapareci? junto a la propagación de contexto por posición. |
+
+La identidad con main se exige a funciones con disparador, independientemente del contexto. Las funciones con `Some`/`Ok`/`Err`/`None`/`[]` no avanzan en L07b. Límite conocido: `return Ok(1)` y `return Err(1)` dentro de funciones con arrays continúan en L07/NX-E0006 como en main. Ejemplos:
+
+```nexo
+fn F()->Result<I64,I64>{var a=[1];Push(edit a,true);return Ok(1);}fn Main(){F();}
+fn F()->Result<I64,I64>{var a=[1];Push(edit a,true);return Err(1);}fn Main(){F();}
+fn F()->Result<I64,I64>{var a=[1];Push(edit a,true);if true{return Ok(1);}return Err(1);}fn Main(){F();}
+```
+
+Auditoría C0: 240 sitios (+4 revisados); objetivo medido 15/29. Reserva canónica `/MAP` con rustc 1.99.1: `drive=22.352 B` + `resume_non_match=33.368 B` = 55.720 B, margen +10.840 B sobre 66.560 B. Ejecutable SHA-256 `15267fa1f52d2ed70053f118faa08c7ead80ede86be0137974c0244cbb7cf7f5`; mapa SHA-256 `5ed3bf438fb5debafcaceaaef87d48ec35335e69ce05ea3e89048ab59af18b4d`. Puerta completa limpia, RD 152/152, pila 5/5 y revisiones D/D-prima pendientes; no implica aprobación de fase.

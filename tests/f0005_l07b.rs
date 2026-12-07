@@ -45,6 +45,47 @@ fn assert_fixture_source_is_program(source: &str, label: &str) {
     );
 }
 
+fn fixed_main_d48_row(source: &str) -> Vec<&'static str> {
+    [
+        include_str!("fixtures/f5_l07b_d48_main.tsv"),
+        include_str!("fixtures/f5_l07b_d48_position_main.tsv"),
+    ]
+    .into_iter()
+    .flat_map(str::lines)
+    .find_map(|line| {
+        let fields = line.split('\t').collect::<Vec<_>>();
+        (fields.get(1).copied() == Some(source)).then_some(fields)
+    })
+    .unwrap_or_else(|| panic!("missing D48 main oracle for {source}"))
+}
+
+fn assert_matches_fixed_main(source: &str, label: &str) {
+    let fields = fixed_main_d48_row(source);
+    assert_eq!(fields.len(), 10, "malformed D48 main oracle for {label}");
+    assert_fixture_source_is_program(fields[1], label);
+    let expected = if cfg!(debug_assertions) {
+        [
+            ("check", fields[2], fields[3]),
+            ("run", fields[6], fields[7]),
+        ]
+    } else {
+        [
+            ("check", fields[4], fields[5]),
+            ("run", fields[8], fields[9]),
+        ]
+    };
+    for (verb, exit_expected, json_expected) in expected {
+        let (exit, output) = invoke(verb, source);
+        assert_no_unexpected_syntax_error(json_expected, &output, label);
+        assert_eq!(
+            exit,
+            exit_expected.parse::<i32>().unwrap(),
+            "{label} {verb}"
+        );
+        assert_eq!(output, json_expected, "{label} {verb}");
+    }
+}
+
 fn assert_no_unexpected_syntax_error(expected: &str, actual: &str, label: &str) {
     let syntax_error_is_expected = expected.contains("\"code\":\"NX-E0002\"");
     if !syntax_error_is_expected {
@@ -238,14 +279,9 @@ fn push_rejects_a_value_outside_the_element_type() {
 }
 
 #[test]
-fn array_intrinsics_report_union_constructor_shape_mismatches() {
+fn array_intrinsics_with_constructors_keep_main_diagnostics() {
     let push = "fn Main(){var a=[1];Push(edit a,Some(Some(1)));}";
-    let (check_exit, check_json) = invoke("check", push);
-    let (run_exit, run_json) = invoke("run", push);
-    let expected = type_mismatch("I64", 17, 18, "Option<Option<I64>>", 32, 45);
-    assert_eq!((check_exit, run_exit), (1, 1));
-    assert_eq!(check_json, expected);
-    assert_eq!(run_json, expected);
+    assert_matches_fixed_main(push, "nested Push constructor");
 
     let cases = [
         (
@@ -321,35 +357,12 @@ fn array_intrinsics_report_union_constructor_shape_mismatches() {
             "Option<I64>",
         ),
     ];
-    for (label, source, expected_type, found_type) in cases {
-        assert_fixture_source_is_program(source, label);
-        let start = source.find("Some(").unwrap() as u64;
-        let mut depth = 0i32;
-        let mut end = start;
-        for (offset, character) in source[start as usize..].char_indices() {
-            match character {
-                '(' => depth += 1,
-                ')' => depth -= 1,
-                _ => {}
-            }
-            if character == ')' && depth == 0 {
-                end = start + offset as u64 + 1;
-                break;
-            }
-        }
-        let expected = type_mismatch_without_expected(expected_type, found_type.trim(), start, end);
-        for (exit, output) in both(source) {
-            assert_eq!(exit, 1, "{label}: {output}");
-            assert_eq!(output, expected, "{label}");
-        }
+    for (label, source, _expected_type, _found_type) in cases {
+        assert_matches_fixed_main(source, label);
     }
 
     let pop = "fn Main(){var a=Some(1);let b=Pop(edit a);}";
-    let expected = type_mismatch_without_expected("Array<I64>", "Option<I64>", 34, 40);
-    for (exit, output) in both(pop) {
-        assert_eq!(exit, 1, "{output}");
-        assert_eq!(output, expected);
-    }
+    assert_matches_fixed_main(pop, "Pop constructor root");
 }
 
 #[test]
@@ -539,16 +552,27 @@ fn array_intrinsic_taint_matrix_matches_fixed_f1_expectations() {
             expected[8], expected[12],
             "F1 run oracle profile drift at {index}"
         );
+        let expression_source = source.replace("Some(v)=>", "").replace("None=>", "");
+        let has_deferred_constructor = expression_source.contains("[]")
+            || expression_source.contains("None")
+            || ["Some(", "Ok(", "Err("]
+                .iter()
+                .any(|token| expression_source.contains(token));
+        let oracle = if has_deferred_constructor {
+            &main
+        } else {
+            &expected
+        };
         let (check_exit_expected, check_json_expected, run_exit_expected, run_json_expected) =
             if cfg!(debug_assertions) {
-                (expected[5], expected[6], expected[7], expected[8])
+                (oracle[5], oracle[6], oracle[7], oracle[8])
             } else {
-                (expected[9], expected[10], expected[11], expected[12])
+                (oracle[9], oracle[10], oracle[11], oracle[12])
             };
         let (check_exit, check_json) = invoke("check", source);
         let (run_exit, run_json) = invoke("run", source);
-        assert_no_unexpected_syntax_error(expected[6], &check_json, "F1 check fixture");
-        assert_no_unexpected_syntax_error(expected[8], &run_json, "F1 run fixture");
+        assert_no_unexpected_syntax_error(oracle[6], &check_json, "F1 check fixture");
+        assert_no_unexpected_syntax_error(oracle[8], &run_json, "F1 run fixture");
         assert_eq!(
             check_exit,
             check_exit_expected.parse::<i32>().unwrap(),
@@ -670,7 +694,7 @@ fn mixed_deferred_program_uses_main_oracle_per_function_span() {
 }
 
 #[test]
-fn constructor_contexts_without_deferred_syntax_match_main_or_type_in_l07b() {
+fn constructor_contexts_keep_the_main_function_wide_boundary() {
     let pairs = [
         (
             "ok_wrong_context",
@@ -752,43 +776,10 @@ fn constructor_contexts_without_deferred_syntax_match_main_or_type_in_l07b() {
             assert_eq!(output, expected_json, "{label} {verb}");
         }
         if label == "index_target_wrong_context" {
-            let concrete = expected
-                .get("index_target_concrete")
-                .expect("missing fixed main Index target context oracle");
-            assert_eq!(concrete[1], concrete_context);
-            let (check_exit, check_json, run_exit, run_json) = if cfg!(debug_assertions) {
-                (concrete[2], concrete[3], concrete[4], concrete[5])
-            } else {
-                (concrete[6], concrete[7], concrete[8], concrete[9])
-            };
-            for (verb, expected_exit, expected_json) in [
-                ("check", check_exit, check_json),
-                ("run", run_exit, run_json),
-            ] {
-                let (exit, output) = invoke(verb, concrete_context);
-                assert_eq!(
-                    exit,
-                    expected_exit.parse::<i32>().unwrap(),
-                    "{label} {verb}"
-                );
-                assert_eq!(output, expected_json, "{label} concrete {verb}");
-            }
+            assert_matches_fixed_main(concrete_context, "concrete constructor context");
             continue;
         }
-        let (exit, output) = invoke("check", concrete_context);
-        assert_eq!(
-            exit, 1,
-            "{label} with concrete constructor context: {output}"
-        );
-        assert!(
-            output.contains("\"code\":\"NX-E0102\""),
-            "{label}: {output}"
-        );
-        assert!(
-            !output.contains("\"pending_scope\":\"L07\""),
-            "{label}: {output}"
-        );
-        assert!(!output.contains("internal_error"), "{label}: {output}");
+        assert_matches_fixed_main(concrete_context, "concrete constructor context");
     }
 }
 
@@ -862,53 +853,28 @@ fn assert_pending_guard(source: &str) {
 }
 
 #[test]
-fn push_constructor_type_mismatch_uses_the_array_element_context() {
-    // D1 extends the F5-A02 diagnostic shape to a constructor value. The
-    // expected type is the first Array element; the found type is Option<I64>.
-    for (source, expected) in [
-        (
-            "fn Main(){var a=[1];Push(edit a,Some(1));}",
-            type_mismatch("I64", 17, 18, "Option<I64>", 32, 39),
-        ),
-        (
-            "fn Main(){var a=[true];Push(edit a,Some(false));}",
-            type_mismatch("Bool", 17, 21, "Option<Bool>", 35, 46),
-        ),
-        (
-            "fn Main(){var a=[1];var b=[2];Push(edit a,Pop(edit b));}",
-            type_mismatch("I64", 17, 18, "Option<I64>", 42, 53),
-        ),
-        (
-            "fn Main(){var a=[[1]];Push(edit a,[Some(1)]);}",
-            type_mismatch("I64", 17, 20, "Option<I64>", 35, 42),
-        ),
-    ] {
-        for (exit, output) in both(source) {
-            assert_eq!(exit, 1, "{source}: {output}");
-            assert_eq!(output, expected, "{source}");
-        }
-    }
-
-    // None keeps its A2-unresolved component behavior; with an Option element
-    // the concrete array context resolves it and only L08 remains.
-    let source = "fn Main(){var a:Array<Option<I64>>=[];Push(edit a,None);}";
-    let expected = l07(38, 42);
-    for (exit, output) in both(source) {
-        assert_eq!(exit, 1, "{source}: {output}");
-        assert_eq!(output, expected, "{source}");
+fn constructor_oracle_rows_keep_main_diagnostics() {
+    // D48 intentionally defers every constructor operand to the main path.
+    let rows = include_str!("fixtures/f5_l07b_d48_main.tsv")
+        .lines()
+        .collect::<Vec<_>>();
+    assert_eq!(rows.len(), 43, "D48 main fixture row count changed");
+    let mut sources = std::collections::HashSet::new();
+    for (index, row) in rows.into_iter().enumerate() {
+        let fields = row.split('\t').collect::<Vec<_>>();
+        assert_eq!(fields.len(), 10, "malformed D48 fixture row {index}");
+        assert_eq!(fields[0].parse::<usize>().unwrap(), index);
+        assert!(
+            sources.insert(fields[1]),
+            "duplicate D48 source: {}",
+            fields[1]
+        );
+        assert_matches_fixed_main(fields[1], "D48 constructor operand");
     }
 }
 
 #[test]
 fn deferred_guard_ast_position_matrix_is_exhaustive() {
-    let main_sources = include_str!("fixtures/f5_l07b_deferred_main.tsv")
-        .lines()
-        .map(|line| {
-            let mut fields = line.split('\t');
-            fields.next();
-            fields.next().expect("main oracle source")
-        })
-        .collect::<std::collections::HashSet<_>>();
     let raw_cases = [
         (
             "ClosureBody",
@@ -1095,6 +1061,9 @@ fn deferred_guard_ast_position_matrix_is_exhaustive() {
         "AST test cases do not map to a variant: {:?}",
         cases_by_variant.keys().collect::<Vec<_>>()
     );
+    let pair_count = cases.len();
+    let triggers = ["[]", "None", "Some(1)", "Ok(1)", "Err(1)"];
+    let mut generated_sources = std::collections::HashSet::new();
     for (label, with_empty, without_empty) in cases {
         let build = |body: &str| {
             if body.starts_with("fn F")
@@ -1106,19 +1075,22 @@ fn deferred_guard_ast_position_matrix_is_exhaustive() {
                 format!("fn Main(){{var a=[true];{body}Push(edit a,true);}}")
             }
         };
-        let deferred = build(with_empty);
         let plain = build(without_empty);
-        assert!(
-            main_sources.contains(deferred.as_str()),
-            "{label} lacks an exact main TSV oracle: {deferred}"
-        );
-        let (exit, output) = invoke("check", &deferred);
-        assert_eq!(exit, 1, "{label}: {output}");
-        assert!(
-            output.contains("\"pending_scope\":\"L07\""),
-            "{label}: {output}"
-        );
-        assert!(!output.contains("internal_error"), "{label}: {output}");
+        for trigger in triggers.iter().copied() {
+            let marker = if with_empty.contains("Len([])") {
+                "Len([])"
+            } else {
+                "[]"
+            };
+            assert!(with_empty.contains(marker), "{label} has no trigger marker");
+            let triggered = with_empty.replacen(marker, trigger, 1);
+            let deferred = format!("{} // D48 position {label} {trigger}", build(&triggered));
+            assert!(
+                generated_sources.insert(deferred.clone()),
+                "duplicate generated position case {label}: {deferred}"
+            );
+            assert_matches_fixed_main(&deferred, label);
+        }
         for verb in ["check", "run"] {
             let (plain_exit, plain_output) = invoke(verb, &plain);
             assert_eq!(
@@ -1139,6 +1111,32 @@ fn deferred_guard_ast_position_matrix_is_exhaustive() {
             );
         }
     }
+    let fixture_rows = include_str!("fixtures/f5_l07b_d48_position_main.tsv")
+        .lines()
+        .collect::<Vec<_>>();
+    assert_eq!(
+        fixture_rows.len(),
+        pair_count * triggers.len(),
+        "D48 position TSV row count must equal generated pairs times triggers"
+    );
+    let fixture_sources = fixture_rows
+        .iter()
+        .map(|line| {
+            let fields = line.split('\t').collect::<Vec<_>>();
+            assert_eq!(fields.len(), 10, "malformed D48 position fixture");
+            fields[1]
+        })
+        .collect::<std::collections::HashSet<_>>();
+    assert_eq!(
+        fixture_sources.len(),
+        fixture_rows.len(),
+        "D48 position TSV must contain no duplicate rows or sources"
+    );
+    let generated_source_refs = generated_sources
+        .iter()
+        .map(String::as_str)
+        .collect::<std::collections::HashSet<_>>();
+    assert_eq!(fixture_sources, generated_source_refs);
 }
 
 #[test]
@@ -1361,13 +1359,9 @@ fn deferred_syntax_is_scoped_to_its_own_function() {
 
 #[test]
 fn push_rejects_a_non_array_root_even_when_its_payload_is_numeric() {
-    // A completed union root reports the array-shape mismatch at its place.
+    // D48 defers the containing function because its root is a constructor call.
     let source = "fn Main(){var x=Some(1);Push(edit x,1);}";
-    let expected = type_mismatch_without_expected("Array<I64>", "Option<I64>", 29, 35);
-    for (exit, output) in both(source) {
-        assert_eq!(exit, 1, "{source}: {output}");
-        assert_eq!(output, expected, "{source}");
-    }
+    assert_matches_fixed_main(source, "constructor root shape");
 }
 
 #[test]

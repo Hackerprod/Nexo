@@ -2,9 +2,7 @@
 
 use crate::check::names;
 use crate::diagnostic::{DataValue, Diagnostic, Operation, Span, Stage};
-use crate::frontend::parse::{
-    Block, ConstDecl, Else, Expr, Function, Statement, Type as SyntaxType,
-};
+use crate::frontend::parse::{Block, ConstDecl, Else, Expr, Function, Statement};
 
 pub(crate) fn diagnostic(scope: &'static str, span: Span) -> Box<Diagnostic> {
     let mut error = names::diagnostic("NX-E0006", None, Stage::Types, Operation::TypesCheck, span);
@@ -43,86 +41,56 @@ pub(crate) fn const_pending(declaration: &ConstDecl) -> Box<Diagnostic> {
     diagnostic("L09", declaration.const_span.clone())
 }
 
-/// Conservatively detects syntax whose element type may remain deferred during F5.
-/// The exact triggers are uncontextualized empty array literals, `None`, `Ok`/`Err`
-/// without a syntactic Result context, and indexing into an array literal that
-/// contains an empty array. The walk stays on the established L07 path whenever the
-/// syntax does not prove a concrete context.
+/// Detects syntax that keeps the containing function on the established L07 path.
+/// This is deliberately context-free: any empty array, `None`, or call to `Some`,
+/// `Ok`, or `Err` is sufficient, wherever it appears in the function.
 fn walk_deferred_constructor_syntax(
     function: &Function,
     mut visit: impl FnMut(&'static str, &[&'static str]),
 ) -> bool {
     #[derive(Clone, Copy)]
-    enum ExprMode {
-        Normal,
-        IndexedTarget,
-    }
-    #[derive(Clone, Copy)]
     enum Node<'a> {
-        Block(&'a Block, Option<&'a SyntaxType>),
-        Statement(&'a Statement, Option<&'a SyntaxType>),
-        Expr(
-            &'a Expr,
-            Option<&'a SyntaxType>,
-            ExprMode,
-            Option<(
-                &'a [crate::frontend::parse::Argument],
-                Option<&'a SyntaxType>,
-                ExprMode,
-            )>,
-        ),
+        Block(&'a Block),
+        Statement(&'a Statement),
+        Expr(&'a Expr),
     }
     struct NodePositions {
         variant: &'static str,
         children: Vec<&'static str>,
         deferred: bool,
     }
-    fn expression<'a>(expr: &'a Expr, context: Option<&'a SyntaxType>, mode: ExprMode) -> Node<'a> {
-        Node::Expr(expr, context, mode, None)
-    }
     fn children<'a>(node: Node<'a>) -> (NodePositions, Vec<(&'static str, Node<'a>)>) {
         let mut children = Vec::new();
         let mut add = |position, child| children.push((position, child));
         let mut deferred = false;
         let variant = match node {
-            Node::Block(block, result_context) => {
+            Node::Block(block) => {
                 for statement in block.statements.iter().rev() {
-                    add("Statement", Node::Statement(statement, result_context));
+                    add("Statement", Node::Statement(statement));
                 }
                 "Block"
             }
-            Node::Statement(statement, result_context) => match statement {
-                Statement::Let {
-                    annotation, value, ..
-                } => {
-                    add(
-                        "Value",
-                        expression(value, annotation.as_ref(), ExprMode::Normal),
-                    );
+            Node::Statement(statement) => match statement {
+                Statement::Let { value, .. } => {
+                    add("Value", Node::Expr(value));
                     "Statement::Let"
                 }
                 Statement::Assign { place, value, .. } => {
-                    add("Place", expression(place, None, ExprMode::Normal));
-                    add("Value", expression(value, None, ExprMode::Normal));
+                    add("Place", Node::Expr(place));
+                    add("Value", Node::Expr(value));
                     "Statement::Assign"
                 }
-                Statement::Return { value, .. } => {
+                Statement::Return { value, .. }
+                | Statement::GuardControl { value, .. }
+                | Statement::Value { value, .. } => {
                     if let Some(value) = value {
-                        add("Value", expression(value, result_context, ExprMode::Normal));
+                        add("Value", Node::Expr(value));
                     }
-                    "Statement::Return"
-                }
-                Statement::GuardControl { value, .. } => {
-                    if let Some(value) = value {
-                        add("Value", expression(value, result_context, ExprMode::Normal));
+                    match statement {
+                        Statement::Return { .. } => "Statement::Return",
+                        Statement::GuardControl { .. } => "Statement::GuardControl",
+                        _ => "Statement::Value",
                     }
-                    "Statement::GuardControl"
-                }
-                Statement::Value { value, .. } => {
-                    if let Some(value) = value {
-                        add("Value", expression(value, result_context, ExprMode::Normal));
-                    }
-                    "Statement::Value"
                 }
                 Statement::If {
                     condition,
@@ -130,172 +98,127 @@ fn walk_deferred_constructor_syntax(
                     otherwise,
                     ..
                 } => {
-                    add("Condition", expression(condition, None, ExprMode::Normal));
-                    add("Then", Node::Block(then_block, result_context));
+                    add("Condition", Node::Expr(condition));
+                    add("Then", Node::Block(then_block));
                     if let Some(otherwise) = otherwise {
-                        add("Else", Node::Statement(otherwise, result_context));
+                        add("Else", Node::Statement(otherwise));
                     }
                     "Statement::If"
                 }
                 Statement::While {
                     condition, body, ..
                 } => {
-                    add("Condition", expression(condition, None, ExprMode::Normal));
-                    add("Body", Node::Block(body, None));
+                    add("Condition", Node::Expr(condition));
+                    add("Body", Node::Block(body));
                     "Statement::While"
                 }
                 Statement::For { iterable, body, .. } => {
-                    add("Iterable", expression(iterable, None, ExprMode::Normal));
-                    add("Body", Node::Block(body, None));
+                    add("Iterable", Node::Expr(iterable));
+                    add("Body", Node::Block(body));
                     "Statement::For"
                 }
                 Statement::Match(selection) => {
-                    add(
-                        "Scrutinee",
-                        expression(&selection.scrutinee, None, ExprMode::Normal),
-                    );
+                    add("Scrutinee", Node::Expr(&selection.scrutinee));
                     for arm in selection.arms.iter().rev() {
                         if let Some(guard) = &arm.guard {
-                            add("ArmGuard", expression(guard, None, ExprMode::Normal));
+                            add("ArmGuard", Node::Expr(guard));
                         }
-                        add("ArmBody", Node::Block(&arm.body, result_context));
+                        add("ArmBody", Node::Block(&arm.body));
                     }
                     "Statement::Match"
                 }
                 Statement::Block(block) => {
-                    add("Body", Node::Block(block, result_context));
+                    add("Body", Node::Block(block));
                     "Statement::Block"
                 }
                 Statement::Expr { value, .. } => {
-                    add("Value", expression(value, result_context, ExprMode::Normal));
+                    add("Value", Node::Expr(value));
                     "Statement::Expr"
                 }
             },
-            Node::Expr(expr, context, mode, call_continuation) => {
-                let child_context = match mode {
-                    ExprMode::Normal => context,
-                    ExprMode::IndexedTarget => None,
-                };
-                let mut target_name = None;
-                let variant = match expr {
-                    Expr::Array(elements, _) => {
-                        if elements.is_empty() {
-                            deferred = true;
-                        }
-                        let element_context = match context {
-                            Some(SyntaxType::Array(element)) => Some(element.as_ref()),
-                            _ => None,
-                        };
-                        for element in elements.iter().rev() {
-                            add(
-                                "Element",
-                                expression(element, element_context, ExprMode::Normal),
-                            );
-                        }
-                        "Expr::Array"
+            Node::Expr(expr) => match expr {
+                Expr::Array(elements, _) => {
+                    deferred = elements.is_empty();
+                    for element in elements.iter().rev() {
+                        add("Element", Node::Expr(element));
                     }
-                    Expr::Group(inner, _) => {
-                        add("Inner", expression(inner, context, mode));
-                        "Expr::Group"
-                    }
-                    Expr::Call { target, args, .. } => {
-                        add(
-                            "Target",
-                            Node::Expr(target, None, mode, Some((args, child_context, mode))),
-                        );
-                        "Expr::Call"
-                    }
-                    Expr::Index { target, index, .. } => {
-                        add(
-                            "Target",
-                            expression(target, child_context, ExprMode::IndexedTarget),
-                        );
-                        add("Selector", expression(index, None, mode));
-                        "Expr::Index"
-                    }
-                    Expr::Unary { value, .. } => {
-                        add("Value", expression(value, None, mode));
-                        "Expr::Unary"
-                    }
-                    Expr::Neg { value, .. } => {
-                        add("Value", expression(value, None, mode));
-                        "Expr::Neg"
-                    }
-                    Expr::Not { value, .. } => {
-                        add("Value", expression(value, None, mode));
-                        "Expr::Not"
-                    }
-                    Expr::Binary { left, right, .. } => {
-                        add("Left", expression(left, None, mode));
-                        add("Right", expression(right, None, mode));
-                        "Expr::Binary"
-                    }
-                    Expr::If {
-                        condition,
-                        then_block,
-                        otherwise,
-                        ..
-                    } => {
-                        add("Condition", expression(condition, None, mode));
-                        add("Then", Node::Block(then_block, child_context));
-                        if let Some(otherwise) = otherwise {
-                            match otherwise.as_ref() {
-                                Else::Block(block) => {
-                                    add("ElseBlock", Node::Block(block, child_context));
-                                }
-                                Else::If(expr) => {
-                                    add("ElseIf", expression(expr, child_context, mode));
-                                }
-                            }
-                        }
-                        "Expr::If"
-                    }
-                    Expr::Match(selection) => {
-                        add("Scrutinee", expression(&selection.scrutinee, None, mode));
-                        for arm in selection.arms.iter().rev() {
-                            if let Some(guard) = &arm.guard {
-                                add("ArmGuard", expression(guard, None, mode));
-                            }
-                            add("ArmBody", Node::Block(&arm.body, child_context));
-                        }
-                        "Expr::Match"
-                    }
-                    Expr::Closure(closure) => {
-                        add("Body", Node::Block(&closure.body, closure.result.as_ref()));
-                        "Expr::Closure"
-                    }
-                    Expr::Name(name, _) => {
-                        target_name = Some(name.as_str());
-                        if name == "None" {
-                            deferred = true;
-                        }
-                        "Expr::Name"
-                    }
-                    Expr::Integer(..) => "Expr::Integer",
-                    Expr::Bool(..) => "Expr::Bool",
-                    Expr::Unit(..) => "Expr::Unit",
-                };
-                if let Some((args, call_context, call_mode)) = call_continuation {
-                    if matches!(target_name, Some("Ok" | "Err"))
-                        && !matches!(call_context, Some(SyntaxType::Result(_, _)))
+                    "Expr::Array"
+                }
+                Expr::Group(inner, _) => {
+                    add("Inner", Node::Expr(inner));
+                    "Expr::Group"
+                }
+                Expr::Call { target, args, .. } => {
+                    if matches!(target.as_ref(), Expr::Name(name, _) if matches!(name.as_str(), "Some" | "Ok" | "Err"))
                     {
                         deferred = true;
                     }
-                    let constructor_context = match (target_name, call_context) {
-                        (Some("Some"), Some(SyntaxType::Option(inner))) => Some(inner.as_ref()),
-                        (Some("Ok"), Some(SyntaxType::Result(ok, _))) => Some(ok.as_ref()),
-                        (Some("Err"), Some(SyntaxType::Result(_, err))) => Some(err.as_ref()),
-                        _ => None,
-                    };
+                    add("Target", Node::Expr(target));
                     for argument in args.iter().rev() {
-                        add(
-                            "Argument",
-                            expression(&argument.value, constructor_context, call_mode),
-                        );
+                        add("Argument", Node::Expr(&argument.value));
                     }
+                    "Expr::Call"
                 }
-                variant
-            }
+                Expr::Index { target, index, .. } => {
+                    add("Target", Node::Expr(target));
+                    add("Selector", Node::Expr(index));
+                    "Expr::Index"
+                }
+                Expr::Unary { value, .. } => {
+                    add("Value", Node::Expr(value));
+                    "Expr::Unary"
+                }
+                Expr::Neg { value, .. } => {
+                    add("Value", Node::Expr(value));
+                    "Expr::Neg"
+                }
+                Expr::Not { value, .. } => {
+                    add("Value", Node::Expr(value));
+                    "Expr::Not"
+                }
+                Expr::Binary { left, right, .. } => {
+                    add("Left", Node::Expr(left));
+                    add("Right", Node::Expr(right));
+                    "Expr::Binary"
+                }
+                Expr::If {
+                    condition,
+                    then_block,
+                    otherwise,
+                    ..
+                } => {
+                    add("Condition", Node::Expr(condition));
+                    add("Then", Node::Block(then_block));
+                    if let Some(otherwise) = otherwise {
+                        match otherwise.as_ref() {
+                            Else::Block(block) => add("ElseBlock", Node::Block(block)),
+                            Else::If(expr) => add("ElseIf", Node::Expr(expr)),
+                        }
+                    }
+                    "Expr::If"
+                }
+                Expr::Match(selection) => {
+                    add("Scrutinee", Node::Expr(&selection.scrutinee));
+                    for arm in selection.arms.iter().rev() {
+                        if let Some(guard) = &arm.guard {
+                            add("ArmGuard", Node::Expr(guard));
+                        }
+                        add("ArmBody", Node::Block(&arm.body));
+                    }
+                    "Expr::Match"
+                }
+                Expr::Closure(closure) => {
+                    add("Body", Node::Block(&closure.body));
+                    "Expr::Closure"
+                }
+                Expr::Name(name, _) => {
+                    deferred = name == "None";
+                    "Expr::Name"
+                }
+                Expr::Integer(..) => "Expr::Integer",
+                Expr::Bool(..) => "Expr::Bool",
+                Expr::Unit(..) => "Expr::Unit",
+            },
         };
         let positions = children.iter().map(|(position, _)| *position).collect();
         (
@@ -308,7 +231,7 @@ fn walk_deferred_constructor_syntax(
         )
     }
 
-    let mut pending = vec![Node::Block(&function.body, function.result.as_ref())];
+    let mut pending = vec![Node::Block(&function.body)];
     let mut has_deferred = false;
     while let Some(node) = pending.pop() {
         let (positions, children) = children(node);
@@ -404,17 +327,17 @@ mod tests {
     }
 
     #[test]
-    fn deferred_guard_preserves_context_boundaries_in_shared_walk() {
+    fn deferred_guard_uses_syntax_without_context() {
         let cases = [
             (
                 "statement_if_then_keeps_result_context",
                 "fn F()->Result<I64,I64>{if true{return Ok(1);}return Ok(1);}",
-                false,
+                true,
             ),
             (
                 "ok_uses_the_ok_component_context",
                 "fn Main(){let x:Result<Result<I64,I64>,Bool>=Ok(Ok(1));}",
-                false,
+                true,
             ),
             (
                 "not_does_not_pass_its_result_context_to_the_operand",
@@ -481,12 +404,12 @@ mod tests {
     }
 
     #[test]
-    fn deferred_guard_preserves_context_at_each_result_boundary() {
+    fn deferred_guard_defers_all_constructor_syntax_without_context() {
         let cases = [
             (
                 "statement if then inherits result context",
                 "fn F()->Result<I64,I64>{if true{Ok(1);}return Ok(2);}fn Main(){F();}",
-                false,
+                true,
             ),
             (
                 "while body does not inherit result context",
@@ -496,12 +419,12 @@ mod tests {
             (
                 "Ok uses the Result success type when it contains Err",
                 "fn Main(){let x:Result<Result<I64,I64>,I64>=Ok(Err(1));}",
-                false,
+                true,
             ),
             (
                 "index target array elements retain their concrete context",
                 "fn Main(){let x:Array<Result<I64,I64>>=[Ok(1)][0];}",
-                false,
+                true,
             ),
             (
                 "try operand does not inherit the return context",
