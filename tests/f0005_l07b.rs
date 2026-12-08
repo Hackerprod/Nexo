@@ -387,69 +387,136 @@ fn parenthesized_constructor_call_targets_keep_the_main_guard() {
 }
 
 #[test]
-fn tainted_join_operands_do_not_add_derived_domain_errors() {
+fn match_failed_values_keep_exact_roots_through_join_contexts() {
+    #[derive(Clone, Copy)]
+    enum Root {
+        NotIndexable,
+        BoolMismatch,
+        UnitIntegerJoin,
+        BoolIntegerJoin,
+    }
     let operands = [
-        "b",
-        "(b)",
-        "b[0]",
-        "if true then {value:b;}else{value:b;}",
-        "match true{true=>{value:b;},_=>{value:b;}}",
-        "if true then {value:b[0];}else{value:b[0];}",
-        "match true{true=>{value:b[0];},_=>{value:b[0];}}",
-        "Wrap(b)",
-        "Len(Len(a))",
-        "-(true)",
-        "1+true",
-        "a[true]",
-        "match 1{1=>{value:a[0][0];},_=>{value:a[0][0];}}",
-        "match 1{1=>{value:match 1{1=>{value:();},_=>{value:2;}};},_=>{value:match 1{1=>{value:true;},_=>{value:3;}};}}",
+        ("nested array index", "a[0][0]", Root::NotIndexable),
+        ("nested Len", "Len(Len(a))", Root::NotIndexable),
+        ("unary mismatch", "-(true)", Root::BoolMismatch),
+        ("binary mismatch", "1+true", Root::BoolMismatch),
+        ("index selector mismatch", "a[true]", Root::BoolMismatch),
+        (
+            "unit and integer match",
+            "match 1{1=>{value:();},_=>{value:2;}}",
+            Root::UnitIntegerJoin,
+        ),
+        (
+            "boolean and integer match",
+            "match 1{1=>{value:true;},_=>{value:3;}}",
+            Root::BoolIntegerJoin,
+        ),
     ];
-    let contexts = [
-        "JoinArrays({operand},[1])",
-        "JoinArrays([1],{operand})",
-        "JoinArrays(JoinArrays({operand},[1]),[1])",
-        "JoinArrays([1],JoinArrays({operand},[1]))",
-        "JoinArrays(({operand}),([1]))",
-        "JoinArrays(if true then {{value:{operand};}}else{{value:{operand};}},[1])",
-        "JoinArrays(match true{{true=>{{value:{operand};}},_=>{{value:{operand};}}}},[1])",
-    ];
-    let mut tested = 0;
-    for operand in operands {
-        for context in contexts {
-            for side in [0, 1] {
-                let expression = context.replace("{operand}", operand);
-                let source = if side == 0 {
-                    format!(
-                        "fn Wrap(x:view Array<I64>)->Array<I64>{{return x;}}fn Main(){{var a=[1];var b=[1,true];let c={expression};}}"
-                    )
-                } else {
-                    format!(
-                        "fn Wrap(x:view Array<I64>)->Array<I64>{{return x;}}fn Main(){{var a=[1];var b=[1,true];let c=JoinArrays({expression},[1]);}}"
-                    )
-                };
-                let (exit, output) = invoke("check", &source);
-                assert_ne!(exit, 101, "{source}: {output}");
-                if operand.starts_with("match 1{") {
-                    assert!(
-                        !output.contains("\"code\":\"NX-E0103\""),
-                        "a failed match arm must not add a derived JoinArrays error: {source}: {output}"
+    let contexts = ["inline", "group", "binding", "outer JoinArrays"];
+    let modes = [("first", 0u8), ("last", 1u8), ("both", 2u8)];
+    let mut cases = 0;
+
+    for (label, bad_value, root) in operands {
+        for side in ["left", "right"] {
+            for (mode, failed_arms) in modes {
+                for context in contexts {
+                    let first = if failed_arms == 1 { "a" } else { bad_value };
+                    let last = if failed_arms == 0 { "a" } else { bad_value };
+                    let match_value =
+                        format!("match true{{true=>{{value:{first};}},_=>{{value:{last};}}}}");
+                    let call = |value: &str| {
+                        if side == "left" {
+                            format!("JoinArrays({value},[1])")
+                        } else {
+                            format!("JoinArrays([1],{value})")
+                        }
+                    };
+                    let body = match context {
+                        "inline" => format!("let c={};", call(&match_value)),
+                        "group" => format!("let c={};", call(&format!("({match_value})"))),
+                        "binding" => format!("let saved={match_value};let c={};", call("saved")),
+                        "outer JoinArrays" if side == "left" => {
+                            format!("let c=JoinArrays(JoinArrays({match_value},[1]),[1]);")
+                        }
+                        "outer JoinArrays" => {
+                            format!("let c=JoinArrays([1],JoinArrays([1],{match_value}));")
+                        }
+                        _ => unreachable!(),
+                    };
+                    let source = format!("fn Main(){{var a=[1];{body}}}");
+                    let mut expected_diagnostics = Vec::new();
+                    for (value_offset, _) in source.match_indices(&format!("value:{bad_value};")) {
+                        let bad_start = value_offset + "value:".len();
+                        let diag = match root {
+                            Root::NotIndexable => {
+                                let (start, end) = if bad_value == "a[0][0]" {
+                                    (bad_start, bad_start + 4)
+                                } else {
+                                    (bad_start + 4, bad_start + 10)
+                                };
+                                format!(
+                                    r#"{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"{F5}","code":"NX-E0102","subcause":"not_indexable","rule":"NX-E0102/not_indexable","explanation_id":"NX-E0102/not_indexable","severity":"error","stage":"types","message":"Invalid name, call or type in the proposed profile.","operation":"types.check","primary_span":{{"file":"case.n","start":{start},"end":{end}}},"related_spans":[{{"role":"found_type","span":{{"file":"case.n","start":{start},"end":{end}}}}}],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{"expected_type":"domain:array","found_type":"I64"}}}}"#
+                                )
+                            }
+                            Root::BoolMismatch => {
+                                let start = source[bad_start..].find("true").unwrap() + bad_start;
+                                diagnostic_object(&type_mismatch_without_expected(
+                                    "I64",
+                                    "Bool",
+                                    start as u64,
+                                    (start + 4) as u64,
+                                ))
+                            }
+                            Root::UnitIntegerJoin | Root::BoolIntegerJoin => {
+                                let (expected_value, found_value, expected_type) = match root {
+                                    Root::UnitIntegerJoin => ("()", "2", "()"),
+                                    Root::BoolIntegerJoin => ("true", "3", "Bool"),
+                                    _ => unreachable!(),
+                                };
+                                let expected_marker = format!("value:{expected_value};");
+                                let found_marker = format!("value:{found_value};");
+                                let expected_start = source[bad_start..]
+                                    .find(&expected_marker)
+                                    .map(|offset| bad_start + offset + "value:".len())
+                                    .unwrap();
+                                let found_start = source[bad_start..]
+                                    .find(&found_marker)
+                                    .map(|offset| bad_start + offset + "value:".len())
+                                    .unwrap();
+                                format!(
+                                    r#"{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"{F5}","code":"NX-E1303","subcause":null,"rule":"NX-E1303","explanation_id":"NX-E1303","severity":"error","stage":"types","message":"Invalid name, call or type in the proposed profile.","operation":"types.check","primary_span":{{"file":"case.n","start":{found_start},"end":{end}}},"related_spans":[{{"role":"expected_type","span":{{"file":"case.n","start":{expected_start},"end":{expected_end}}}}},{{"role":"found_type","span":{{"file":"case.n","start":{found_start},"end":{end}}}}}],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{"expected_type":"{expected_type}","found_type":"I64"}}}}"#,
+                                    end = found_start + found_value.len(),
+                                    expected_end = expected_start + expected_value.len(),
+                                )
+                            }
+                        };
+                        expected_diagnostics.push(diag);
+                    }
+                    assert_eq!(
+                        expected_diagnostics.len(),
+                        usize::from(failed_arms != 1) + usize::from(failed_arms != 0),
+                        "{label}, {side}, {mode}, {context}: {source}"
                     );
-                } else if operand == "Len(Len(a))" {
-                    assert!(
-                        output.matches("\"code\":\"NX-E0103\"").count() <= 1,
-                        "JoinArrays must not duplicate the root Len error: {source}: {output}"
+                    let expected = format!(
+                        r#"{{"schema_version":1,"profile_id":"{F5}","outcome":{{"kind":"rejected"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[{}]}}"#,
+                        expected_diagnostics.join(",")
                     );
-                } else {
-                    assert!(
-                        !output.contains("\"code\":\"NX-E0103\""),
-                        "{source}: {output}"
-                    );
+                    for (exit, output) in both(&source) {
+                        assert_eq!(
+                            exit, 1,
+                            "{label}, {side}, {mode}, {context}: {source}: {output}"
+                        );
+                        assert_eq!(
+                            output, expected,
+                            "{label}, {side}, {mode}, {context}: {source}"
+                        );
+                    }
+                    cases += 1;
                 }
-                tested += 1;
             }
         }
     }
-    assert_eq!(tested, 196, "tainted operand matrix cardinality changed");
+    assert_eq!(cases, 168, "match value/side/arm/context coverage changed");
 }
 
 #[test]
@@ -462,6 +529,7 @@ fn contaminated_match_operands_keep_only_their_root_array_diagnostics() {
     let sources = [
         "fn Main(){var a=[1];let j=JoinArrays(match 1{1=>{value:a[0][0];},_=>{value:a[0][0];}},[1]);}",
         "fn J(left:view Array<I64>,right:view Array<I64>)->Array<I64>{return left;}fn Main(){var a=[1];let j=J(match 1{1=>{value:a[0][0];},_=>{value:a[0][0];}},[1]);}",
+        "fn Main(){var a=[1];let j=JoinArrays(if true then {value:a[0][0];}else{value:a[0][0];},[1]);}",
     ];
     for source in sources {
         let expected_spans = source
@@ -507,18 +575,61 @@ fn contaminated_match_operands_keep_only_their_root_array_diagnostics() {
         }
     }
 
-    let positive =
-        "fn Main(){var a=[1];let j=JoinArrays(match 1{1=>{value:a;},_=>{value:a;}},[1]);}";
-    for (exit, output) in both(positive) {
+    let positives = [
+        "fn Main(){var a=[1];let j=JoinArrays(match 1{1=>{value:a;},_=>{value:a;}},[1]);}",
+        "fn Main(){var a=[1];let j=JoinArrays((match 1{1=>{value:a;},_=>{value:a;}}),[1]);}",
+        "fn Main(){var a=[1];let j=JoinArrays(JoinArrays(match 1{1=>{value:a;},_=>{value:a;}},[1]),[1]);}",
+    ];
+    for positive in positives {
+        let start = positive.find("JoinArrays").unwrap() as u64;
+        for (exit, output) in both(positive) {
+            assert_eq!(exit, 1, "{positive}: {output}");
+            assert_eq!(output, l08(start, start + "JoinArrays".len() as u64));
+            assert!(!output.contains("NX-E0102"), "{positive}: {output}");
+            assert!(!output.contains("internal_error"), "{positive}: {output}");
+        }
+    }
+}
+
+#[test]
+fn independent_statement_errors_do_not_hide_join_argument_checks() {
+    let intrinsic = "fn Main(){var a=[1];let j=JoinArrays(match true{true=>{let n:Bool=1;value:[true];},_=>{value:[true];}},[1]);}";
+    let intrinsic_expected = rejected(&format!(
+        "{},{}",
+        diagnostic_object(&type_mismatch("Bool", 61, 65, "I64", 66, 67)),
+        diagnostic_object(&type_mismatch("Bool", 37, 102, "I64", 103, 106)),
+    ));
+    for (exit, output) in both(intrinsic) {
         assert_eq!(exit, 1, "{output}");
-        assert_eq!(
-            output.matches("\"code\":\"NX-E0006\"").count(),
-            1,
-            "{output}"
-        );
-        assert!(output.contains("\"pending_scope\":\"L08\""), "{output}");
-        assert!(!output.contains("NX-E0102"), "{output}");
-        assert!(!output.contains("internal_error"), "{output}");
+        assert_eq!(output, intrinsic_expected);
+    }
+
+    let call = "fn J(left:move Array<I64>,right:view Array<I64>)->Array<I64>{return right;}fn Main(){let j=J(match true{true=>{let n:Bool=1;value:[true];},_=>{value:[true];}},[1]);}";
+    let call_expected = rejected(&format!(
+        "{},{},{}",
+        diagnostic_object(&type_mismatch("Bool", 117, 121, "I64", 122, 123)),
+        diagnostic_object(&type_mismatch("I64", 15, 25, "Bool", 131, 135)),
+        diagnostic_object(&type_mismatch("I64", 15, 25, "Bool", 150, 154)),
+    ));
+    for (exit, output) in both(call) {
+        assert_eq!(exit, 1, "{output}");
+        assert_eq!(output, call_expected);
+    }
+}
+
+#[test]
+fn independent_join_roots_and_later_error_keep_their_exact_order() {
+    let source = "fn Main(){var a=[1];let x=JoinArrays(a[0][0],1+true);let z=a[true];}";
+    let root = r#"{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"f0-0005-b-v1","code":"NX-E0102","subcause":"not_indexable","rule":"NX-E0102/not_indexable","explanation_id":"NX-E0102/not_indexable","severity":"error","stage":"types","message":"Invalid name, call or type in the proposed profile.","operation":"types.check","primary_span":{"file":"case.n","start":37,"end":41},"related_spans":[{"role":"found_type","span":{"file":"case.n","start":37,"end":41}}],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{"expected_type":"domain:array","found_type":"I64"}}"#;
+    let expected = rejected(&format!(
+        "{},{},{}",
+        root,
+        diagnostic_object(&type_mismatch_without_expected("I64", "Bool", 47, 51)),
+        diagnostic_object(&type_mismatch_without_expected("I64", "Bool", 61, 65)),
+    ));
+    for (exit, output) in both(source) {
+        assert_eq!(exit, 1, "{output}");
+        assert_eq!(output, expected);
     }
 }
 

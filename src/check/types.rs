@@ -16590,7 +16590,7 @@ impl Checker<'_> {
         let mut returned = returned;
         loop {
             if progress.arm_index == progress.selection.arms.len() {
-                if progress.value_failed {
+                if self.f5 && !self.deferred_constructor_syntax && progress.value_failed {
                     self.graph.fact_mut(*visit).tainted = true;
                 }
                 return MatchAction::Done(self.finish_selection(
@@ -16696,7 +16696,9 @@ impl Checker<'_> {
                     return MatchAction::Value(expr, context);
                 }
                 BranchAction::Done(value, failed, _) => {
-                    progress.value_failed |= failed;
+                    if self.f5 && !self.deferred_constructor_syntax {
+                        progress.value_failed |= failed;
+                    }
                     let value = value.or_else(|| {
                         branch_value_expr(&arm.body)
                             .and_then(|expr| self.expression_variable(expr))
