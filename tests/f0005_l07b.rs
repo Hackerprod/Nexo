@@ -472,7 +472,10 @@ fn zero_argument_union_constructors_keep_the_main_argument_error() {
         assert_matches_fixed_main(source, "zero-argument union constructor");
         for (exit, output) in both(source) {
             assert_eq!(exit, 1, "{source}: {output}");
-            assert!(output.contains("\"code\":\"NX-E0111\""), "{source}: {output}");
+            assert!(
+                output.contains("\"code\":\"NX-E0111\""),
+                "{source}: {output}"
+            );
             assert_eq!(
                 output.matches("\"code\":\"NX-E0111\"").count(),
                 1,
@@ -483,7 +486,10 @@ fn zero_argument_union_constructors_keep_the_main_argument_error() {
                 "{source}: {output}"
             );
             assert!(!output.contains("internal_error"), "{source}: {output}");
-            assert!(!output.contains("\"pending_scope\":\"L07\""), "{source}: {output}");
+            assert!(
+                !output.contains("\"pending_scope\":\"L07\""),
+                "{source}: {output}"
+            );
         }
     }
 }
@@ -870,7 +876,7 @@ fn deferred_functions_keep_the_fixed_main_diagnostics() {
         assert_eq!(output, run_json, "run {source}");
         cases += 1;
     }
-            assert_eq!(cases, 126, "deferred main fixture cardinality changed");
+    assert_eq!(cases, 126, "deferred main fixture cardinality changed");
     for required in [
         "fn Main(){let a=[];}",
         "fn Main(){var a=[];Push(edit a,1);Push(edit a,true);}",
