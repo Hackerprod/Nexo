@@ -583,3 +583,12 @@ Se cerraron la corrección del E0103 de `match` contaminado, la equivalencia de 
 ## F5-L07b ciclo -25 — estado C (2026-12-08)
 
 Desde `71109ca`, C delimitó el taint de `match` al fact de los operandos de Push/Pop/JoinArrays/Len. Pasan 45/45 pruebas dirigidas de L07b. Sobre el commit `cd2cefc`, el generador escalar comparó 12.000 programas (48.000 invocaciones) en debug y release, 0 diferencias con main; `f5_sweep` comparó las 15.000 fuentes completas, con 10.250 iguales, 19.000 transiciones esperadas y 0 pérdidas, errores internos, divergencias o cambios no explicados. La puerta completa `sh scripts/validate.sh` pasó en clon limpio D:: fmt, Clippy `-D warnings`, debug 2.312/2.312 y release 2.314/2.314; `option_match126` y `result_match126`, 5/5 cada uno a 65 KiB. RD verificó 152/152 pares por perfil; objetivo 15/29. No se atribuye PASS a D/D' ni aprobación de fase. Informe y hashes en `docs/validation/F0-0005-L07b-implementation-notes.md` y `.scratch/luna-c0c1-estado.md`.
+
+
+## F5-L07b ciclo -27 - cierre de C (2026-12-08)
+
+El commit de código `d392249747d364fb66497fc9fcb87c4c878936ec` corrige el E0103 derivado de elementos `Tainted` bajo negación y limita la contaminación del operando de intrínseca al valor, sin herencia en bloques, brazos, cierres ni sentencias. Tres regresiones cubren 30 formas contaminante/expresión, 63 cruces de intrínseca/ámbito/uso y los CEX de rama fallida primera, central y anidada. y03 muere por `failed_nonfinal_match_arms_keep_taint_across_array_intrinsic_joins`.
+
+La puerta completa en clon limpio D: terminó con exit 0: fmt, Clippy `-D warnings`, selección, nextest `default` debug 2.315/2.315 y release 2.317/2.317; `option_match126` y `result_match126`, 5/5 cada uno a 65 KiB. Sweep contra main `9552ecb`, 15.000 fuentes, perfil `f0-0005-b-v1`: 10.155 iguales, 19.380 transiciones esperadas; cero pérdidas, diferencias no explicadas, errores internos nuevos o divergencias check/run y debug/release. Identidad escalar: 60.000 fuentes y 240.000 invocaciones, cero diferencias. Hashes y salidas completos en `.scratch/luna-c0c1-estado.md`.
+
+El commit `d392249747d364fb66497fc9fcb87c4c878936ec` se publicó por fast-forward; fetch confirmó `HEAD = origin/f5-b3b-l07b = d392249747d364fb66497fc9fcb87c4c878936ec`. D y D-prima aún deben revisar; no se declara su PASS ni aprobación de fase.

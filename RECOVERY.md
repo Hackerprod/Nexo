@@ -498,3 +498,8 @@ F5-L07b ciclo -24: el commit de código `6749927eef9f8c41b7cecb3d6b6c2e92d625d34
 ## F5-L07b ciclo -25 — recuperación de C (2026-12-08)
 
 Clon de trabajo: `D:/nexo-work/f5-l07b-cycle25`, rama local `f5-l07b-cycle25`, base `71109ca8d9e190d7d93badf5213c2beef9780e4c`; `origin/f5-b3b-l07b` se verificó en esa misma base. `sh scripts/validate.sh` pasó en el clon limpio `D:/nexo-work/f5-l07b-cycle25-clean2` sobre `cd2cefc59f8b7f2422e597b988cdb85d60520fb3`: debug 2.312/2.312, release 2.314/2.314, y stack65 5/5 en ambos casos a 65 KiB. RD verificó 152/152 por perfil; objetivo 15/29. La pasada escalar final y el `f5_sweep` de 15.000 fuentes sobre ese hash terminaron sin diferencias escalares ni regresiones no explicadas. Falta registrar los SHA y métricas en `.scratch/luna-c0c1-estado.md`, verificar el remoto y publicar fast-forward. No afirmar PASS de D/D'.
+
+
+## F5-L07b ciclo -27 - recuperación de C (2026-12-08)
+
+Implementación `d392249747d364fb66497fc9fcb87c4c878936ec` sobre la base `408e03afa45527dffa06e04f24ef2fa44052f9a1`, clon nuevo `D:/nexo-work/l07b-c27`; la puerta completa C en clon limpio pasó (debug 2.315/2.315, release 2.317/2.317; stack65 option/result 5/5 cada uno). Barrido contra main `9552ecb`, 15.000 fuentes, 10.155 iguales, 19.380 transiciones esperadas y cero pérdidas o diferencias no explicadas; hashes en `.scratch/luna-c0c1-estado.md`. La identidad escalar cubrió 60.000 fuentes, 240.000 invocaciones, cero diferencias. El push fast-forward se verificó por fetch: `HEAD = origin/f5-b3b-l07b = d392249747d364fb66497fc9fcb87c4c878936ec`. D y D-prima aún deben revisar; no se declara PASS ni aprobación de fase.
