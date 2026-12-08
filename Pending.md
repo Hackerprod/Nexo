@@ -676,7 +676,7 @@ Entra en main F5-H1b (`src/check/types.rs` +28/−3): el resultado lógico `and/
 
 ## F5-L07b — deudas de C (2026-12-03)
 
-Estado: implementación en `f5-b3b-l07b`; las correcciones de producto y evidencia encontradas por D r9 están aplicadas. Barrido válido r9: 15.000 fuentes. `validate.sh` en clon limpio: debug 2.305/2.305, release 2.307/2.307, pila 5/5 para cada sonda a 65 KiB. Las revisiones D/D-prima siguen pendientes; no hay aprobación de fase.
+Estado: corrección S1 y evidencia de C completas en la rama `f5-b3b-l07b`; D y D-prima aún deben validar el commit de evidencia. La puerta limpia y el sweep de 25.006 fuentes pasaron los criterios de regresión de L07b. Los 29 internal_error observados son el canario base conocido `F5-H1B-SELECTOR-ELEMENTO-DIFERIDO`, idéntico en main/candidato; el dueño y el alcance están en esa fila.
 
 | ID | Pendiente | Evidencia | Dueño |
 |---|---|---|---|
@@ -691,7 +691,7 @@ Estado: implementación en `f5-b3b-l07b`; las correcciones de producto y evidenc
 
 F5-L07b r4 update (2026-12-05): F1 inline, AST matrix and 68 fixed-main JSON fixtures pass validate-fast (2261 debug, 2263 release). Local sweep: 25133 programs, 0 new internal errors, net/base losses or unexplained transitions; exact JSON identity for all 11922 deferred sources across check/run debug/release. Mutations: C 7/7, r3 survivors 7/7, D r4 14/14, D-prime r4 25/25; SHA restoration checked each campaign. Clean-clone full gate passed: debug 2283/2283, release 2285/2285, stack65 5/5 per probe; RD 152/152 in each profile. Fast-forward push verified at d33b651f47dda315865c829bd8a7550f1757e40b; independent D/D-prime review remains. F5-L07B-SWEEP-BASE-INTERNAL is reclassified as the known main-identical F5-H1B-SELECTOR-ELEMENTO-DIFERIDO.
 
-| F5-L07B-SWEEP-BASE-INTERNAL | Reclasificado como el defecto conocido `F5-H1B-SELECTOR-ELEMENTO-DIFERIDO`: el selector lógico con elemento diferido produce el mismo `internal_error` que `main` (`5ceb95a`); no es una regresión de L07b. | Informes D/D' F5-L07b r4 y `F5-H1B-SELECTOR-ELEMENTO-DIFERIDO`. | Cerrado como base conocida |
+| F5-L07B-SWEEP-BASE-INTERNAL | Defecto conocido `F5-H1B-SELECTOR-ELEMENTO-DIFERIDO`: en el sweep r24, 29 fuentes con elemento diferido y selector lógico dan `internal_error` idéntico en main y candidato, sin aumento ni divergencia; queda en el dueño I07c indicado en la fila canónica. | Sweep r24, 25.006 fuentes; notas L07b y `F5-H1B-SELECTOR-ELEMENTO-DIFERIDO`. | I07c (reapertura de proyecciones) |
 
 F5-L07b r5 está en corrección tras los defectos reproducibles F2', F1 inline y la cobertura de clases AST señalados por D/D' r4. La evidencia histórica r4 arriba no valida el árbol r5; se actualizará al cerrar su puerta.
 
@@ -728,9 +728,10 @@ F5-L07b r8, C tras D r8 FAIL ACOTADO: commit `585e58b56fe5041cfde8e717001e50b27f
 
 Se corrigió el NX-E0103 derivado de `JoinArrays(match ...)`, el span L08 agrupado y la cobertura de `Some()`/`Ok()` sin argumentos. La matriz tainted cubre 196 combinaciones; la matriz D48 mantiene 224 filas y la fixture diferida pasa a 126. D n10 es equivalente: `is_empty()` implica `len() == 0`, por lo que `is_empty() && len() < 2` no cambia el resultado. El barrido repetido sobre `origin/main@9552ecb`, semilla `20261208`, perfil runtime predeterminado `f0-0005-b-v1`, procesó 15.000 programas: 10.187 iguales y 19.252 eventos de transición esperada; no aparecieron pérdidas, transiciones no explicadas, errores internos nuevos, divergencias ni aceptaciones nuevas del candidato. Corpus SHA-256 `6e43596ef45159582f1be169a871af3daca3467af8415ab9af66464c183fcedd`. n06, n11 y el mutante del guard taint murieron por los tests que los distinguen; resultados y SHA están en `docs/validation/F0-0005-L07b-implementation-notes.md`. `validate.sh` en clon limpio sobre `07a6a2f`: fmt y Clippy `-D warnings` sin errores; debug 2.305/2.305, release 2.307/2.307; pila option/result 5/5 a 65 KiB. Log SHA-256 `552EE9F9B7168E1A67DD9F96675068C5F486341460187E47845F3AFF04C03179`; ejecutables debug/release `2162BAFA8EA92B5D46531249451478CD184D55FBD5EFF759D732231A05013C56` / `E891B8C988D7C91B396523124A2362163CE7EF7FB1A8D2821DCF2BB05DF2A39A`. Este registro no declara aprobación de D, D-prima ni de fase.
 
-## F5-L07b — ciclo -24 en curso (2026-12-07)
+## F5-L07b — ciclo -24, estado de C (2026-12-07)
 
-D r9 dio FAIL por el E0103 derivado de un operando `match` contaminado; D' r9 dio PASS condicionado sin reproducir ese mismo contaminante. La regresión causal de ciclo -24 ahora transporta `value_failed` al hecho del `match` y elimina la búsqueda global de diagnósticos por spans. La prueba dirigida nueva pasa en `check` y `run` para el repro y su gemelo; falta la puerta completa y revisión independiente. El merge de `origin/main` está en curso: se conservaron ambos historiales y se están resolviendo pendientes antes de cerrar el merge.
+D r9 dio FAIL por E0103 derivado con `match` contaminado; D' r9 dio PASS condicionado sin reproducir ese mismo contaminante. C corrigió la causa en S1: `value_failed` se conserva en el hecho del `match` y se eliminó la búsqueda global por spans. S1, j02 y el sweep están documentados en `docs/validation/F0-0005-L07b-implementation-notes.md`. Merge de main y puerta completa limpia D: terminados; 25.006 fuentes, cero diferencias no explicadas ni regresiones nuevas. Falta la validación independiente D, seguida de D' con contexto limpio y puerta propia. No integrado a main ni aprobada fase.
+
 ## I07c — decisión de reapertura de proyecciones (2026-12-04, coordinador)
 
 Análisis: `docs/correcciones/I07c-reapertura-proyecciones-analisis.md` (rama `i07c-reapertura-analisis` @ `3822c3a`, citas verificadas por el coordinador contra `main`). Hoy: 4 canarios `internal_error` (el checker ACEPTA el selector Bool sin compararlo con I64 y `lower` devuelve `InvalidIr`; `AGENTS.md` lo hace bloqueante) + 1 omisión de E0102; proyecciones en ≥ 6 de las 49 filas abiertas (≈ 12–16 %); superficie 209 `#[test]` en 9 archivos de la zona + 144 unitarios en `types.rs` + 184 fixtures + 20 corpus (151.188 filas); coste estimado 2–3 semanas. Reabrir NO cierra I07c: elimina el `internal_error` y G1–G4.
