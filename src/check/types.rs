@@ -10693,9 +10693,12 @@ impl Checker<'_> {
                 }),
             );
             let parent_fact = *visit;
+            // The parent visit already owns this call's source site; the new
+            // fact scopes taint to the intrinsic without adding a span site.
+            let call_site = checker.graph.fact(parent_fact).site;
             let call_fact = checker.graph.child_fact(
                 parent_fact,
-                span_key(expr.span()),
+                call_site,
                 FactRole::Expression,
                 FactInheritance::Empty,
                 FactInheritance::Empty,
