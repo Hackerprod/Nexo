@@ -2469,6 +2469,7 @@ struct MatchProgress<'a> {
     branch: Option<BranchProgress<'a>>,
     stage: MatchStage,
     value_failed: bool,
+    array_intrinsic_operand: bool,
 }
 
 enum MatchStage {
@@ -10784,6 +10785,10 @@ impl Checker<'_> {
             let Expr::Closure(closure) = expr else {
                 unreachable!("closure entry owns a closure expression")
             };
+            checker
+                .graph
+                .fact_mut(*visit)
+                .inside_array_intrinsic_operand = false;
             let context = inner_context.clone();
             match checker.closure_begin(closure, inner_context.clone()) {
                 Err(error) => {
@@ -10986,6 +10991,10 @@ impl Checker<'_> {
                 FactInheritance::Empty,
                 FactInheritance::Inherit,
             );
+            checker
+                .graph
+                .fact_mut(child_visit)
+                .inside_array_intrinsic_operand = false;
             Entry {
                 frame,
                 child: condition,
@@ -11189,6 +11198,10 @@ impl Checker<'_> {
                             branch: None,
                             stage: MatchStage::Arm,
                             value_failed: false,
+                            array_intrinsic_operand: checker
+                                .graph
+                                .fact(visit)
+                                .inside_array_intrinsic_operand,
                         }),
                         None,
                     )
@@ -12768,6 +12781,7 @@ impl Checker<'_> {
                                 FactInheritance::Empty,
                                 FactInheritance::Inherit,
                             );
+                            self.graph.fact_mut(visit).inside_array_intrinsic_operand = false;
                             frames.push(Frame::StatementSite(statement, parent_fact));
                             pending_task = Some(Task::Statement(statement));
                             continue 'evaluate;
@@ -12952,6 +12966,7 @@ impl Checker<'_> {
                         }
                     },
                     Task::Block(block) => {
+                        self.graph.fact_mut(visit).inside_array_intrinsic_operand = false;
                         self.block_depth += 1;
                         if let Some(statement) = block.statements.first() {
                             if self.block_depth == 1 {
@@ -14801,6 +14816,14 @@ impl Checker<'_> {
             *invalid = true;
             return Ok(());
         }
+        if internal_state(&got) == Some(Type::Tainted) {
+            // A child already owns its diagnostic and has no usable element
+            // type. Do not manufacture `Array<Tainted>`: that nominal shape
+            // would make an enclosing unary operation report a spurious
+            // array-domain error at the constructor.
+            *invalid = true;
+            return Ok(());
+        }
         if self
             .graph
             .has(&span_key(item.span()), OccurrenceFlag::PendingDomain)
@@ -16617,7 +16640,7 @@ impl Checker<'_> {
                 if self.f5
                     && !self.deferred_constructor_syntax
                     && progress.value_failed
-                    && self.graph.fact(*visit).inside_array_intrinsic_operand
+                    && progress.array_intrinsic_operand
                 {
                     self.graph.fact_mut(*visit).tainted = true;
                 }
@@ -16632,6 +16655,7 @@ impl Checker<'_> {
             let arm = &progress.selection.arms[progress.arm_index];
             match progress.stage {
                 MatchStage::Arm => {
+                    self.graph.fact_mut(*visit).inside_array_intrinsic_operand = false;
                     progress.selected = self.selection_type(&progress.selected, 0);
                     if let Err(error) = self.pattern_type(
                         &arm.pattern,

@@ -370,7 +370,7 @@ F0-0005 Bloque B1a integrado (2026-11-18, hasta `76b6f60`). Siguiente: B2a (L04a
 
 F0-0005 Bloque B2a integrado (2026-11-18, hasta `98ff91d`). Siguiente: B3a (L07a→L06a, en `i07c-robustez` desde `8cd60e1`, aún sin validar), tipado B1b/B2b/B3b tras el Bloque II de I07c en main, luego B4 (L08), B5 y B6 según `docs/correcciones/F5-r1.md` r6.
 
-F0-0005 Bloque B3a integrado (2026-11-19, hasta `dad10f0`). Siguiente: tipado B1b/B2b/B3b tras el Bloque II de I07c en main (rama propia basada en `origin/i07c-estructural-r2`), luego B4 (L08), B5 (const) y B6 según `docs/correcciones/F5-r1.md` r6. Entorno de trabajo: `D:/nexo-work` (NVMe), `cargo-nextest` instalado y usado por `scripts/validate.sh`.
+F0-0005 Bloque B3a integrado (2026-11-19, hasta `dad10f0`). Siguiente: tipado B1b/B2b/B3b tras el Bloque II de I07c en main (rama propia basada en `origin/i07c-estructural-r2`), luego B4 (L08), B5 (const) y B6 según `docs/correcciones/F5-r1.md` r6. Entorno: todo en `D:/nexo-work` (NVMe), `cargo-nextest` instalado y usado por `scripts/validate.sh`.
 
 
 ## I07c — recuperación de los Bloques I y II
@@ -393,7 +393,7 @@ Trabajo en `D:/nexo-work/f5-l05b`, rama `f5-b2b-l05b` desde `86be04e`. Si se int
 
 ## F5-L07b — recuperación de C (2026-12-03)
 
-La ruta del clon histórico de trabajo de `f5-b3b-l07b` no quedó registrada y ese clon no se conserva; la base remota/local verificada era `c675425`. El corpus se regenera con `scripts/f5_sweep/gen.py` registrando semilla, l?mite y perfil; el diferencial se reconstruye con los binarios de main y candidato, el generador versionado y el SHA del corpus. El mapa `/MAP` se vuelve a generar con rustc 1.99.1, `cargo test --lib --no-run` y `scripts/f5-frame-sizes.py`. La implementaci?n estaba en validaci?n en ese registro histórico. D31 y F2?F4 constan en Pending.md y la nota L07b. No cherry-pick a main ni modificar el historial.
+La ruta del clon histórico de trabajo de `f5-b3b-l07b` no quedó registrada y ese clon no se conserva; la base remota/local verificada era `c675425`. El corpus se regenera con `scripts/f5_sweep/gen.py` registrando semilla, límite y perfil; el diferencial se reconstruye con los binarios de main y candidato, el generador versionado y el SHA del corpus. El mapa `/MAP` se vuelve a generar con rustc 1.99.1, `cargo test --lib --no-run` y `scripts/f5-frame-sizes.py`. La implementación estaba en validación en ese registro histórico. D31 y F2–F4 constan en Pending.md y la nota L07b. No cherry-pick a main ni modificar el historial.
 ## F5-L07b - recuperacion de C (2026-12-03, continuacion)
 
 El registro no conserva la ruta del clon histórico de la rama `f5-b3b-l07b`, que ya no est? disponible. Commits de implementacion: `7090e3f`, correccion de alcance S4 `580470e`, y permiso Clippy `7fa3926`; el codigo del ultimo commit paso `scripts/validate.sh`. La validacion encontro una regresion S4 bajo el cambio global de Some/Ok/Err; se restringio con `push_value_context` que solo nace en el segundo argumento de Push, y la regresion S4 dirigida pasa. Pruebas L07b 10/10.

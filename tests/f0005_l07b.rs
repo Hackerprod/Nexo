@@ -678,6 +678,119 @@ fn scalar_match_failure_taint_is_confined_to_array_intrinsic_operands() {
 }
 
 #[test]
+fn tainted_array_elements_under_negation_do_not_add_e0103() {
+    let contaminants = [
+        "1+true",
+        "a[true]",
+        "Len(Len(a))",
+        "-(true)",
+        "a[0][0]",
+        "true[0]",
+    ];
+    let forms = [
+        "{bad}",
+        "match 1{1=>{value:{bad};},_=>{value:1;}}",
+        "if true then {value:{bad};}else{value:1;}",
+        "[{bad}]",
+        "match true{true=>{value:[{bad}];},_=>{value:[1];}}",
+    ];
+    let mut tested = 0;
+    for bad in contaminants {
+        for form in forms {
+            let value = form.replace("{bad}", bad);
+            let source = format!("fn Main(){{var a=[1];let j=-([JoinArrays([{value}],a)]);}}");
+            for (exit, output) in both(&source) {
+                assert_eq!(exit, 1, "{source}: {output}");
+                assert!(output.contains("NX-E0102"), "{source}: {output}");
+                assert!(!output.contains("NX-E0103"), "{source}: {output}");
+            }
+            tested += 1;
+        }
+    }
+    assert_eq!(tested, 30);
+
+    for source in [
+        "fn Main(){var a=[1];let j=-([JoinArrays([Pop(edit a)],a)]);}",
+        "fn Main(){var a=[1];a=[1+true];let j=-([JoinArrays(a,[1])]);}",
+        "fn J(x:view Array<I64>,y:view Array<I64>)->Array<I64>{return x;}fn Main(){var a=[1];let j=-([J([1+true],a)]);}",
+    ] {
+        for (exit, output) in both(source) {
+            assert_eq!(exit, 1, "{source}: {output}");
+            assert!(output.contains("NX-E0102"), "{source}: {output}");
+            assert!(!output.contains("NX-E0103"), "{source}: {output}");
+        }
+    }
+}
+
+#[test]
+fn array_intrinsic_operand_taint_does_not_hide_errors_in_control_scopes() {
+    let uses = [
+        "if m{}",
+        "let x=m[0];",
+        "m=true;",
+        "let x=[m,true];",
+        "let x=match m{1=>{value:1;},_=>{value:true;}};",
+        "let x=m+1;",
+        "let x=m[true];",
+    ];
+    let controls = [
+        "if true then {let m={failed};{use}value:1;}else{value:2;}",
+        "match 1{1=>{let m={failed};{use}value:1;},_=>{value:2;}}",
+        "fn [](){let m={failed};{use}}",
+    ];
+    let failed = "match 1{1=>{value:1+true;},_=>{value:2;}}";
+    let mut tested = 0;
+    for intrinsic in [
+        "Push(edit a,{value})",
+        "JoinArrays({value},a)",
+        "JoinArrays(a,{value})",
+    ] {
+        for control in controls {
+            for usage in uses {
+                let value = control.replace("{failed}", failed).replace("{use}", usage);
+                let expression = intrinsic.replace("{value}", &value);
+                let source = format!("fn Main(){{var a=[1];let z={expression};}} ");
+                for (exit, output) in both(&source) {
+                    assert_eq!(exit, 1, "{source}: {output}");
+                    assert!(output.contains("NX-E0102"), "{source}: {output}");
+                    assert!(!output.contains("internal_error"), "{source}: {output}");
+                    if usage.starts_with("let x=match m") {
+                        assert!(output.contains("NX-E1303"), "{source}: {output}");
+                    }
+                }
+                tested += 1;
+            }
+        }
+    }
+    assert_eq!(tested, 63);
+
+    let source = "fn P(a:edit Array<I64>,x:move I64){}fn Main(){var a=[1];P(edit a,if true then {let m=match 1{1=>{value:1+true;},_=>{value:2;}};if m{}value:1;}else{value:2;});}";
+    for (exit, output) in both(source) {
+        assert_eq!(exit, 1, "{source}: {output}");
+        assert!(
+            output.matches("NX-E0102").count() >= 2,
+            "{source}: {output}"
+        );
+    }
+}
+
+#[test]
+fn failed_nonfinal_match_arms_keep_taint_across_array_intrinsic_joins() {
+    for source in [
+        "fn Main(){var a=[1];let q=JoinArrays(match 1{1=>{value:1+true;},_=>{value:2;}},[1]);}",
+        "fn Main(){var a=[[1]];let q=JoinArrays([[1]],[match 1{1=>{value:1+true;},_=>{value:2;}}]);}",
+        "fn Main(){var a=[[1]];let q=JoinArrays([[1]],[match 1{0=>{value:[1];},1=>{value:1+true;},_=>{value:[2];}}]);}",
+    ] {
+        for (exit, output) in both(source) {
+            assert_eq!(exit, 1, "{source}: {output}");
+            assert!(output.contains("NX-E0102"), "{source}: {output}");
+            assert!(!output.contains("not_indexable"), "{source}: {output}");
+            assert!(!output.contains("internal_error"), "{source}: {output}");
+        }
+    }
+}
+
+#[test]
 fn array_intrinsic_match_taint_does_not_escape_to_scalar_siblings() {
     let source = "fn Main(){var a=[1];let n=Len(match 1{1=>{value:1+true;},_=>{value:0;}});let m=match 1{1=>{value:1+true;},_=>{value:2;}};if m{}}";
     assert_matches_fixed_main(source, "intrinsic match taint scope");
