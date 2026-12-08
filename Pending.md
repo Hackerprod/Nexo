@@ -676,7 +676,7 @@ Entra en main F5-H1b (`src/check/types.rs` +28/−3): el resultado lógico `and/
 
 ## F5-L07b — deudas de C (2026-12-03)
 
-Estado: implementación en `f5-b3b-l07b`; las correcciones de producto y evidencia encontradas por D r9 están aplicadas. El barrido válido r9 está medido; falta la puerta completa en clon limpio.
+Estado: implementación en `f5-b3b-l07b`; las correcciones de producto y evidencia encontradas por D r9 están aplicadas. Barrido válido r9: 15.000 fuentes. `validate.sh` en clon limpio: debug 2.305/2.305, release 2.307/2.307, pila 5/5 para cada sonda a 65 KiB. Las revisiones D/D-prima siguen pendientes; no hay aprobación de fase.
 
 | ID | Pendiente | Evidencia | Dueño |
 |---|---|---|---|
