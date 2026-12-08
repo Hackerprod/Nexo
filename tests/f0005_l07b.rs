@@ -52,6 +52,7 @@ fn fixed_main_d48_row(source: &str) -> Vec<&'static str> {
         include_str!("fixtures/f5_l07b_d48_main.tsv"),
         include_str!("fixtures/f5_l07b_d48_position_main.tsv"),
         include_str!("fixtures/f5_l07b_deferred_main.tsv"),
+        include_str!("fixtures/f5_l07b_match_scalar_main.tsv"),
     ]
     .into_iter()
     .flat_map(str::lines)
@@ -641,6 +642,81 @@ fn grouped_intrinsic_barrier_reports_the_unpeeled_target_span() {
     for (exit, output) in both(source) {
         assert_eq!(exit, 1, "{output}");
         assert_eq!(output, l08(start, end));
+    }
+}
+
+#[test]
+fn scalar_match_failure_taint_is_confined_to_array_intrinsic_operands() {
+    // The fixed-main oracle is added to the scalar identity matrix after it is
+    // generated from the main binary; this guard covers the r10 leakage family.
+    for (suffix, followup, minimum_followup) in [
+        ("if m{}", "NX-E0102", 2),
+        ("let q=m[0];", "not_indexable", 1),
+        ("m();", "NX-E0111", 1),
+        ("m=true;", "NX-E0102", 2),
+        ("let q=[m,true];", "NX-E0102", 2),
+        (
+            "let q=match m{1=>{value:1;},_=>{value:true;}};",
+            "NX-E1303",
+            1,
+        ),
+    ] {
+        let source = format!(
+            "fn Main(){{let m=match 1{{1=>{{value:1+true;}},_=>{{value:2;}}}};{suffix}}}"
+        );
+        assert_matches_fixed_main(&source, "scalar match identity with main");
+        for (exit, output) in both(&source) {
+            assert_eq!(exit, 1, "{source}: {output}");
+            assert!(output.contains("NX-E0102"), "{source}: {output}");
+            assert!(output.contains(followup), "{source}: {output}");
+            assert!(
+                output.matches("NX-E0102").count() >= minimum_followup,
+                "{source}: {output}"
+            );
+            assert!(!output.contains("internal_error"), "{source}: {output}");
+        }
+    }
+}
+
+#[test]
+fn array_intrinsic_match_taint_does_not_escape_to_scalar_siblings() {
+    let source = "fn Main(){var a=[1];let n=Len(match 1{1=>{value:1+true;},_=>{value:0;}});let m=match 1{1=>{value:1+true;},_=>{value:2;}};if m{}}";
+    assert_matches_fixed_main(source, "intrinsic match taint scope");
+    for (exit, output) in both(source) {
+        assert_eq!(exit, 1, "{output}");
+        assert!(output.matches("NX-E0102").count() >= 3, "{output}");
+        assert!(!output.contains("internal_error"), "{output}");
+    }
+}
+
+#[test]
+fn constructor_prefix_value_names_do_not_activate_deferred_function_syntax() {
+    for name in ["Note", "SomeValue", "OkValue", "ErrValue", "NoneValue"] {
+        let source = format!(
+            "fn Main(){{var a=[1];let {name}=1;let z={name};Push(edit a,true);}}"
+        );
+        let bad_value = source.rfind("true").unwrap() as u64;
+        for (exit, output) in both(&source) {
+            assert_eq!(exit, 1, "{source}: {output}");
+            assert!(output.contains("\"code\":\"NX-E0102\""), "{source}: {output}");
+            assert!(
+                output.contains(&format!("\"start\":{bad_value},\"end\":{}", bad_value + 4)),
+                "{source}: {output}"
+            );
+            assert!(!output.contains("\"pending_scope\":\"L07\""), "{source}: {output}");
+        }
+    }
+}
+
+#[test]
+fn array_intrinsic_nested_in_a_call_target_still_hits_the_l08_barrier() {
+    let source = "fn Main(){var a=[1];let f=fn [](){};(if Len(a)>0 then {value:f;}else{value:f;})();}";
+    let start = source.find("Len").unwrap() as u64;
+    let end = source.find(" then").unwrap() as u64;
+    let expected = l08(start, end);
+    for (exit, output) in both(source) {
+        assert_eq!(exit, 1, "{output}");
+        assert_eq!(output, expected);
     }
 }
 

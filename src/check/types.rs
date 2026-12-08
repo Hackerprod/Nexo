@@ -1424,6 +1424,7 @@ struct ArrayIntrinsicProgress<'a> {
     expr: &'a Expr,
     context: OwnedCheckContext,
     next: usize,
+    parent_fact: FactId,
     call_fact: FactId,
     values: Vec<Option<Type>>,
     failed: bool,
@@ -2809,6 +2810,7 @@ struct VisitFact {
     site: (u64, u64),
     role: FactRole,
     tainted: bool,
+    inside_array_intrinsic_operand: bool,
     numeric_domain_owner: Option<(u64, u64)>,
 }
 
@@ -3683,6 +3685,7 @@ impl InferenceGraph {
                 site,
                 role,
                 tainted: false,
+                inside_array_intrinsic_operand: false,
                 numeric_domain_owner: None,
             },
         );
@@ -3741,6 +3744,7 @@ impl InferenceGraph {
         #[cfg(test)]
         let parent_owner = parent_fact.numeric_domain_owner;
         let tainted = matches!(taint, FactInheritance::Inherit) && parent_fact.tainted;
+        let inside_array_intrinsic_operand = parent_fact.inside_array_intrinsic_operand;
         let numeric_domain_owner = match owner {
             FactInheritance::Inherit => parent_fact.numeric_domain_owner,
             FactInheritance::Empty => None,
@@ -3754,6 +3758,7 @@ impl InferenceGraph {
                 site,
                 role,
                 tainted,
+                inside_array_intrinsic_operand,
                 numeric_domain_owner,
             },
         );
@@ -10687,16 +10692,29 @@ impl Checker<'_> {
                     deferred_element: false,
                 }),
             );
+            let parent_fact = *visit;
+            let call_fact = checker.graph.child_fact(
+                parent_fact,
+                span_key(expr.span()),
+                FactRole::Expression,
+                FactInheritance::Empty,
+                FactInheritance::Empty,
+            );
+            checker
+                .graph
+                .fact_mut(call_fact)
+                .inside_array_intrinsic_operand = true;
             frames.push(Frame::ArrayIntrinsic(Box::new(ArrayIntrinsicProgress {
                 expr,
                 context,
                 next: 0,
-                call_fact: *visit,
+                parent_fact,
+                call_fact,
                 values: vec![None; args.len()],
                 failed: false,
             })));
             *visit = checker.graph.child_fact(
-                *visit,
+                call_fact,
                 span_key(child.span()),
                 FactRole::Expression,
                 FactInheritance::Empty,
@@ -11297,6 +11315,8 @@ impl Checker<'_> {
             match result {
                 Ok(ty) => state.values[state.next] = Some(ty),
                 Err(error) if error.operation == Operation::AnalysisLimit => {
+                    checker.graph.merge_child(state.parent_fact, visit, false);
+                    visit = state.parent_fact;
                     result = Err(error);
                     return Resume::Next(result, visit);
                 }
@@ -11370,7 +11390,8 @@ impl Checker<'_> {
                 state.context.borrowed(),
                 Some(PrecomputedType::CallComplete(outcome)),
             );
-            Resume::Next(result, state.call_fact)
+            checker.graph.merge_child(state.parent_fact, visit, false);
+            Resume::Next(result, state.parent_fact)
         }
 
         #[inline(never)]
@@ -16590,7 +16611,11 @@ impl Checker<'_> {
         let mut returned = returned;
         loop {
             if progress.arm_index == progress.selection.arms.len() {
-                if self.f5 && !self.deferred_constructor_syntax && progress.value_failed {
+                if self.f5
+                    && !self.deferred_constructor_syntax
+                    && progress.value_failed
+                    && self.graph.fact(*visit).inside_array_intrinsic_operand
+                {
                     self.graph.fact_mut(*visit).tainted = true;
                 }
                 return MatchAction::Done(self.finish_selection(

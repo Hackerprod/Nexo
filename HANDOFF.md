@@ -486,6 +486,7 @@ Evidencia de la mutación acotada a lo nuevo del corte (739 sustituciones respec
 ## F5-L05b — B2b en validación (2026-12-01)
 
 En la rama `f5-b2b-l05b` desde `86be04e`, L05b conecta el tipado de extremos I64 y el uso directo de rangos en `for` con la estrategia Range verificada en `InferredTypes`; `lower` conserva la barrera L08. Solo se retiró el pendiente L05. La puerta completa del implementador, RD 152/152, objetivo 15/29, sonda 65 KiB y diferencial L05→L08 están en `docs/validation/F0-0005-L05b-implementation-notes.md`. Implementación en validación; D y D' aún deben revisar. No ejecutar fuentes nuevas antes de L08 ni declarar cerrada la fase F0.
+
 ## F5-L07b — estado de C (2026-12-03)
 
 Rama `f5-b3b-l07b`, base `c675425`. C aplicó D31 (límite L07 para Pop/JoinArrays con elemento diferido), la extracción de pila D' (−816 B respecto al candidato previo), tres regresiones F1, la regresión M9 y actualizó la nota de implementación. Puerta completa: debug 2.268/2.268, release 2.270/2.270, 65 KiB 5/5 por sonda; RD 152/152 en ambos perfiles; auditor C0 240 (+4 reviewed); barrido F1 288 casos, 0 internal_error. Objetivo de F0 sigue 15/29. D y D' deben reconfirmar el árbol final; no declarar PASS de corte ni F0.
@@ -577,3 +578,8 @@ La puerta limpia y sweep del commit `87d02491f5cdd9694c118dd165ed38413bb9ead9` s
 El código del ciclo quedó en `6749927eef9f8c41b7cecb3d6b6c2e92d625d34e`, tras el merge normal `5537423c08bf71daf1ead29dae20cae3cd63adfa` de `origin/main@9552ecba9847211c21ffffb64a2480a953c8b38c`. `validate.sh` en clon limpio D: terminó exit 0: debug 2.308/2.308 y release 2.310/2.310; stack65 5/5; RD 152/152 en ambos perfiles. Sweep completo: 25.006 fuentes, 17.079 iguales, 31.708 transiciones esperadas, cero pérdidas, divergencias o diferencias no explicadas. Log de puerta persistido: `D:/nexo-work/val-f5/f5-l07b-r24-out/validate-6749927.log`, SHA-256 `d8146a43b5f333783a5d9cfc818e51f52973309645d8b7208864ce6e06b0d293`; conteos y entorno en las notas de implementación. La puerta pasó sobre el SHA de código indicado; el commit documental posterior no cambia código ni tests.
 
 Se cerraron la corrección del E0103 de `match` contaminado, la equivalencia de j02 y las erratas/pseudo-rutas solicitadas. `Pending.md` conserva las tres lagunas [C] con dueño coordinador y fecha 2026-12-12. D todavía debe revisar el código; D-prima y su puerta completa propia siguen después de D PASS. Sin integración a main ni aprobación de fase.
+
+
+## F5-L07b ciclo -25 — estado C (2026-12-08)
+
+Desde `71109ca`, C delimitó el taint de `match` al fact de los operandos de Push/Pop/JoinArrays/Len. Pasan 45/45 pruebas dirigidas de L07b; el generador escalar ejecutó 12.000 programas en debug y release con 0 diferencias frente a main, y `f5_sweep` terminó 15.000 fuentes con 0 pérdidas, errores internos, divergencias o cambios no explicados. La puerta completa en clon limpio sigue pendiente; no se atribuye PASS a D/D' ni aprobación de fase. Informe y hashes en `docs/validation/F0-0005-L07b-implementation-notes.md` y `.scratch/luna-c0c1-estado.md`.
