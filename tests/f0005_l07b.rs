@@ -498,7 +498,8 @@ fn contaminated_match_operands_keep_only_their_root_array_diagnostics() {
                 assert_eq!(output.matches(&span).count(), 1, "{source}: {output}");
             }
             assert_eq!(
-                output.matches("\"expected_type\":\"domain:array\",\"found_type\":\"I64\"")
+                output
+                    .matches("\"expected_type\":\"domain:array\",\"found_type\":\"I64\"")
                     .count(),
                 2,
                 "{source}: {output}"
@@ -506,10 +507,15 @@ fn contaminated_match_operands_keep_only_their_root_array_diagnostics() {
         }
     }
 
-    let positive = "fn Main(){var a=[1];let j=JoinArrays(match 1{1=>{value:a;},_=>{value:a;}},[1]);}";
+    let positive =
+        "fn Main(){var a=[1];let j=JoinArrays(match 1{1=>{value:a;},_=>{value:a;}},[1]);}";
     for (exit, output) in both(positive) {
         assert_eq!(exit, 1, "{output}");
-        assert_eq!(output.matches("\"code\":\"NX-E0006\"").count(), 1, "{output}");
+        assert_eq!(
+            output.matches("\"code\":\"NX-E0006\"").count(),
+            1,
+            "{output}"
+        );
         assert!(output.contains("\"pending_scope\":\"L08\""), "{output}");
         assert!(!output.contains("NX-E0102"), "{output}");
         assert!(!output.contains("internal_error"), "{output}");
