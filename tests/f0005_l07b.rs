@@ -661,9 +661,8 @@ fn scalar_match_failure_taint_is_confined_to_array_intrinsic_operands() {
             1,
         ),
     ] {
-        let source = format!(
-            "fn Main(){{let m=match 1{{1=>{{value:1+true;}},_=>{{value:2;}}}};{suffix}}}"
-        );
+        let source =
+            format!("fn Main(){{let m=match 1{{1=>{{value:1+true;}},_=>{{value:2;}}}};{suffix}}}");
         assert_matches_fixed_main(&source, "scalar match identity with main");
         for (exit, output) in both(&source) {
             assert_eq!(exit, 1, "{source}: {output}");
@@ -692,25 +691,30 @@ fn array_intrinsic_match_taint_does_not_escape_to_scalar_siblings() {
 #[test]
 fn constructor_prefix_value_names_do_not_activate_deferred_function_syntax() {
     for name in ["Note", "SomeValue", "OkValue", "ErrValue", "NoneValue"] {
-        let source = format!(
-            "fn Main(){{var a=[1];let {name}=1;let z={name};Push(edit a,true);}}"
-        );
+        let source = format!("fn Main(){{var a=[1];let {name}=1;let z={name};Push(edit a,true);}}");
         let bad_value = source.rfind("true").unwrap() as u64;
         for (exit, output) in both(&source) {
             assert_eq!(exit, 1, "{source}: {output}");
-            assert!(output.contains("\"code\":\"NX-E0102\""), "{source}: {output}");
+            assert!(
+                output.contains("\"code\":\"NX-E0102\""),
+                "{source}: {output}"
+            );
             assert!(
                 output.contains(&format!("\"start\":{bad_value},\"end\":{}", bad_value + 4)),
                 "{source}: {output}"
             );
-            assert!(!output.contains("\"pending_scope\":\"L07\""), "{source}: {output}");
+            assert!(
+                !output.contains("\"pending_scope\":\"L07\""),
+                "{source}: {output}"
+            );
         }
     }
 }
 
 #[test]
 fn array_intrinsic_nested_in_a_call_target_still_hits_the_l08_barrier() {
-    let source = "fn Main(){var a=[1];let f=fn [](){};(if Len(a)>0 then {value:f;}else{value:f;})();}";
+    let source =
+        "fn Main(){var a=[1];let f=fn [](){};(if Len(a)>0 then {value:f;}else{value:f;})();}";
     let start = source.find("Len").unwrap() as u64;
     let end = source.find(" then").unwrap() as u64;
     let expected = l08(start, end);
