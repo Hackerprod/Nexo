@@ -2467,6 +2467,7 @@ struct MatchProgress<'a> {
     arm_index: usize,
     branch: Option<BranchProgress<'a>>,
     stage: MatchStage,
+    value_failed: bool,
 }
 
 enum MatchStage {
@@ -11166,6 +11167,7 @@ impl Checker<'_> {
                             arm_index: 0,
                             branch: None,
                             stage: MatchStage::Arm,
+                            value_failed: false,
                         }),
                         None,
                     )
@@ -16588,6 +16590,9 @@ impl Checker<'_> {
         let mut returned = returned;
         loop {
             if progress.arm_index == progress.selection.arms.len() {
+                if progress.value_failed {
+                    self.graph.fact_mut(*visit).tainted = true;
+                }
                 return MatchAction::Done(self.finish_selection(
                     progress.selection,
                     &progress.selected,
@@ -16691,6 +16696,7 @@ impl Checker<'_> {
                     return MatchAction::Value(expr, context);
                 }
                 BranchAction::Done(value, failed, _) => {
+                    progress.value_failed |= failed;
                     let value = value.or_else(|| {
                         branch_value_expr(&arm.body)
                             .and_then(|expr| self.expression_variable(expr))
@@ -17270,15 +17276,7 @@ impl Checker<'_> {
         got: &Type,
     ) -> Result<(Type, Span), Box<Diagnostic>> {
         let origin = Self::primary_span(expression);
-        // A match can keep a partial branch type after an arm has already
-        // reported an error. Do not let that partial type create a second,
-        // derived array-domain diagnostic at the intrinsic operand.
-        let child_failed = self.errors.iter().any(|error| {
-            error.primary_span.as_ref().is_some_and(|span| {
-                span.file == origin.file && origin.start <= span.start && span.end <= origin.end
-            })
-        });
-        if internal_state(got) == Some(Type::Tainted) || child_failed {
+        if internal_state(got) == Some(Type::Tainted) {
             return Ok((Type::Tainted, origin));
         }
         self.check_intrinsic_domain(expression, got, "domain:array")?;

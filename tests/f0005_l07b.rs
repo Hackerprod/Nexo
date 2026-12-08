@@ -453,6 +453,70 @@ fn tainted_join_operands_do_not_add_derived_domain_errors() {
 }
 
 #[test]
+fn contaminated_match_operands_keep_only_their_root_array_diagnostics() {
+    let diagnostic = |start: u64, end: u64| {
+        format!(
+            r#"{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"{F5}","code":"NX-E0102","subcause":"not_indexable","rule":"NX-E0102/not_indexable","explanation_id":"NX-E0102/not_indexable","severity":"error","stage":"types","message":"Invalid name, call or type in the proposed profile.","operation":"types.check","primary_span":{{"file":"case.n","start":{start},"end":{end}}},"related_spans":[{{"role":"found_type","span":{{"file":"case.n","start":{start},"end":{end}}}}}],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{"expected_type":"domain:array","found_type":"I64"}}}}"#
+        )
+    };
+    let sources = [
+        "fn Main(){var a=[1];let j=JoinArrays(match 1{1=>{value:a[0][0];},_=>{value:a[0][0];}},[1]);}",
+        "fn J(left:view Array<I64>,right:view Array<I64>)->Array<I64>{return left;}fn Main(){var a=[1];let j=J(match 1{1=>{value:a[0][0];},_=>{value:a[0][0];}},[1]);}",
+    ];
+    for source in sources {
+        let expected_spans = source
+            .match_indices("a[0][0]")
+            .map(|(start, _)| (start as u64, start as u64 + 4))
+            .collect::<Vec<_>>();
+        assert_eq!(expected_spans.len(), 2, "{source}");
+        let expected = format!(
+            r#"{{"schema_version":1,"profile_id":"{F5}","outcome":{{"kind":"rejected"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[{},{}]}}"#,
+            diagnostic(expected_spans[0].0, expected_spans[0].1),
+            diagnostic(expected_spans[1].0, expected_spans[1].1)
+        );
+        for (exit, output) in both(source) {
+            assert_eq!(exit, 1, "{source}: {output}");
+            assert_eq!(output, expected, "{source}");
+            assert_eq!(
+                output.matches("\"code\":\"NX-E0102\"").count(),
+                2,
+                "{source}: {output}"
+            );
+            assert_eq!(
+                output.matches("\"subcause\":\"not_indexable\"").count(),
+                2,
+                "{source}: {output}"
+            );
+            assert!(!output.contains("NX-E0103"), "{source}: {output}");
+            assert!(!output.contains("NX-E0006"), "{source}: {output}");
+            assert!(!output.contains("driver_error"), "{source}: {output}");
+            assert!(!output.contains("internal_error"), "{source}: {output}");
+            for (start, end) in &expected_spans {
+                let span = format!(
+                    "\"primary_span\":{{\"file\":\"case.n\",\"start\":{start},\"end\":{end}}}"
+                );
+                assert_eq!(output.matches(&span).count(), 1, "{source}: {output}");
+            }
+            assert_eq!(
+                output.matches("\"expected_type\":\"domain:array\",\"found_type\":\"I64\"")
+                    .count(),
+                2,
+                "{source}: {output}"
+            );
+        }
+    }
+
+    let positive = "fn Main(){var a=[1];let j=JoinArrays(match 1{1=>{value:a;},_=>{value:a;}},[1]);}";
+    for (exit, output) in both(positive) {
+        assert_eq!(exit, 1, "{output}");
+        assert_eq!(output.matches("\"code\":\"NX-E0006\"").count(), 1, "{output}");
+        assert!(output.contains("\"pending_scope\":\"L08\""), "{output}");
+        assert!(!output.contains("NX-E0102"), "{output}");
+        assert!(!output.contains("internal_error"), "{output}");
+    }
+}
+
+#[test]
 fn grouped_intrinsic_barrier_reports_the_unpeeled_target_span() {
     let source = "fn Main(){var a=[1];(Push)(edit a,2);}";
     let start = source.find("(Push)").unwrap() as u64;
