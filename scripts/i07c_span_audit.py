@@ -68,6 +68,7 @@ RAW_SPAN = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\.span\(\)(?:\.(?:clone\(
 LOWERING_BASELINE = {
     "lower.rs": {
         (('f5_capabilities', 'Statement::Assign { => {'), 'place.span().start'): (2, 'identity: ordering key of the L08 anchor candidates; the reported span is parse::expression_primary_span(place)'),
+        (('f5_capabilities', 'Expr::Call { target, args, span } => {'), 'target.span().clone()'): (1, 'L08 barrier primary is the full target, retaining surrounding groups'),
         (('resolved_expr', '-'), 'expr.span().start'): (1, 'identity: key or search bound, not a primary'),
         (('resolved_expr', '-'), 'expr.span().end'): (1, 'identity: key or search bound, not a primary'),
         (('finish_if_expression', '-'), 'expr.span()'): (1, 'IR, relation or frontier span: the addendum keeps the whole group'),

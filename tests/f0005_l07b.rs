@@ -51,6 +51,7 @@ fn fixed_main_d48_row(source: &str) -> Vec<&'static str> {
     [
         include_str!("fixtures/f5_l07b_d48_main.tsv"),
         include_str!("fixtures/f5_l07b_d48_position_main.tsv"),
+        include_str!("fixtures/f5_l07b_deferred_main.tsv"),
     ]
     .into_iter()
     .flat_map(str::lines)
@@ -396,6 +397,12 @@ fn tainted_join_operands_do_not_add_derived_domain_errors() {
         "if true then {value:b[0];}else{value:b[0];}",
         "match true{true=>{value:b[0];},_=>{value:b[0];}}",
         "Wrap(b)",
+        "Len(Len(a))",
+        "-(true)",
+        "1+true",
+        "a[true]",
+        "match 1{1=>{value:a[0][0];},_=>{value:a[0][0];}}",
+        "match 1{1=>{value:match 1{1=>{value:();},_=>{value:2;}};},_=>{value:match 1{1=>{value:true;},_=>{value:3;}};}}",
     ];
     let contexts = [
         "JoinArrays({operand},[1])",
@@ -413,24 +420,72 @@ fn tainted_join_operands_do_not_add_derived_domain_errors() {
                 let expression = context.replace("{operand}", operand);
                 let source = if side == 0 {
                     format!(
-                        "fn Wrap(x:view Array<I64>)->Array<I64>{{return x;}}fn Main(){{var b=[1,true];let c={expression};}}"
+                        "fn Wrap(x:view Array<I64>)->Array<I64>{{return x;}}fn Main(){{var a=[1];var b=[1,true];let c={expression};}}"
                     )
                 } else {
                     format!(
-                        "fn Wrap(x:view Array<I64>)->Array<I64>{{return x;}}fn Main(){{var b=[1,true];let c=JoinArrays({expression},[1]);}}"
+                        "fn Wrap(x:view Array<I64>)->Array<I64>{{return x;}}fn Main(){{var a=[1];var b=[1,true];let c=JoinArrays({expression},[1]);}}"
                     )
                 };
                 let (exit, output) = invoke("check", &source);
                 assert_ne!(exit, 101, "{source}: {output}");
-                assert!(
-                    !output.contains("\"code\":\"NX-E0103\""),
-                    "{source}: {output}"
-                );
+                if operand.starts_with("match 1{") {
+                    assert!(
+                        !output.contains("\"code\":\"NX-E0103\""),
+                        "a failed match arm must not add a derived JoinArrays error: {source}: {output}"
+                    );
+                } else if operand == "Len(Len(a))" {
+                    assert!(
+                        output.matches("\"code\":\"NX-E0103\"").count() <= 1,
+                        "JoinArrays must not duplicate the root Len error: {source}: {output}"
+                    );
+                } else {
+                    assert!(
+                        !output.contains("\"code\":\"NX-E0103\""),
+                        "{source}: {output}"
+                    );
+                }
                 tested += 1;
             }
         }
     }
-    assert_eq!(tested, 112, "tainted operand matrix cardinality changed");
+    assert_eq!(tested, 196, "tainted operand matrix cardinality changed");
+}
+
+#[test]
+fn grouped_intrinsic_barrier_reports_the_unpeeled_target_span() {
+    let source = "fn Main(){var a=[1];(Push)(edit a,2);}";
+    let start = source.find("(Push)").unwrap() as u64;
+    let end = start + "(Push)".len() as u64;
+    for (exit, output) in both(source) {
+        assert_eq!(exit, 1, "{output}");
+        assert_eq!(output, l08(start, end));
+    }
+}
+
+#[test]
+fn zero_argument_union_constructors_keep_the_main_argument_error() {
+    for source in [
+        "fn F(){let x=Some();}fn Main(){F();}",
+        "fn F(){let x:Result<I64,I64>=Ok();}fn Main(){F();}",
+    ] {
+        assert_matches_fixed_main(source, "zero-argument union constructor");
+        for (exit, output) in both(source) {
+            assert_eq!(exit, 1, "{source}: {output}");
+            assert!(output.contains("\"code\":\"NX-E0111\""), "{source}: {output}");
+            assert_eq!(
+                output.matches("\"code\":\"NX-E0111\"").count(),
+                1,
+                "{source}: {output}"
+            );
+            assert!(
+                output.contains("\"subcause\":\"missing_argument\""),
+                "{source}: {output}"
+            );
+            assert!(!output.contains("internal_error"), "{source}: {output}");
+            assert!(!output.contains("\"pending_scope\":\"L07\""), "{source}: {output}");
+        }
+    }
 }
 
 #[test]
@@ -815,7 +870,7 @@ fn deferred_functions_keep_the_fixed_main_diagnostics() {
         assert_eq!(output, run_json, "run {source}");
         cases += 1;
     }
-    assert_eq!(cases, 122, "deferred main fixture cardinality changed");
+            assert_eq!(cases, 126, "deferred main fixture cardinality changed");
     for required in [
         "fn Main(){let a=[];}",
         "fn Main(){var a=[];Push(edit a,1);Push(edit a,true);}",
@@ -824,6 +879,8 @@ fn deferred_functions_keep_the_fixed_main_diagnostics() {
         "fn Main(){let d=[];var a=[1];let c=JoinArrays(a,[1,true]);}",
         "fn Main(){var a=[1];let c=JoinArrays(a,[Ok(1)]);}",
         "fn Main(){var a=[1];let c=JoinArrays(a,JoinArrays(a,[]));}",
+        "fn Main(){let x=Some();}",
+        "fn Main(){let x=Ok();}",
     ] {
         assert!(
             sources.contains(&required),

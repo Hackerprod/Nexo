@@ -446,4 +446,24 @@ mod tests {
             assert_eq!(actual, expected, "{label}: {source}");
         }
     }
+
+    #[test]
+    fn zero_argument_some_and_ok_still_trigger_the_function_wide_main_path() {
+        for source in [
+            "fn F(){let x=Some();}fn Main(){F();}",
+            "fn F(){let x:Result<I64,I64>=Ok();}fn Main(){F();}",
+        ] {
+            let parsed = crate::frontend::parse::parse_new_profile("case.n", source)
+                .unwrap_or_else(|error| panic!("zero-argument constructor must parse: {error:?}"));
+            let function = parsed
+                .functions
+                .iter()
+                .find(|function| function.name == "F")
+                .expect("helper function must be present");
+            assert!(
+                has_deferred_constructor_syntax(function),
+                "zero-argument constructor must keep F on main's checking path: {source}"
+            );
+        }
+    }
 }

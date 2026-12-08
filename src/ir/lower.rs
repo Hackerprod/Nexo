@@ -1714,7 +1714,7 @@ fn f5_capabilities(ast: &Ast, resolved: Option<&Resolved>) -> F5Capabilities {
                             )
                         })
                     {
-                        let target_span = parse::expression_primary_span(target);
+                        let target_span = target.span().clone();
                         if first
                             .as_ref()
                             .is_none_or(|(prior, _)| target_span.start < *prior)

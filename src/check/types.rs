@@ -17270,7 +17270,15 @@ impl Checker<'_> {
         got: &Type,
     ) -> Result<(Type, Span), Box<Diagnostic>> {
         let origin = Self::primary_span(expression);
-        if internal_state(got) == Some(Type::Tainted) {
+        // A match can keep a partial branch type after an arm has already
+        // reported an error. Do not let that partial type create a second,
+        // derived array-domain diagnostic at the intrinsic operand.
+        let child_failed = self.errors.iter().any(|error| {
+            error.primary_span.as_ref().is_some_and(|span| {
+                span.file == origin.file && origin.start <= span.start && span.end <= origin.end
+            })
+        });
+        if internal_state(got) == Some(Type::Tainted) || child_failed {
             return Ok((Type::Tainted, origin));
         }
         self.check_intrinsic_domain(expression, got, "domain:array")?;
