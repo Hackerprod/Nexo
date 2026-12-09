@@ -11390,16 +11390,14 @@ impl Checker<'_> {
                 return Resume::Evaluate(visit);
             }
             let values = std::mem::take(&mut state.values);
-            let outcome = if state.failed || checker.graph.fact(state.call_fact).tainted {
-                Ok(Type::Tainted)
-            } else {
-                values
-                    .into_iter()
-                    .collect::<Option<Vec<_>>>()
-                    .map_or(Ok(Type::Tainted), |values| {
-                        checker.check_f5_array_intrinsic(state.expr, &values)
-                    })
-            };
+            // Prototype B: keep diagnosed operand failures, but complete the
+            // intrinsic's result type from its signature and partial arguments.
+            checker.graph.fact_mut(state.call_fact).tainted = false;
+            let values = values
+                .into_iter()
+                .map(|value| value.unwrap_or(Type::Tainted))
+                .collect::<Vec<_>>();
+            let outcome = checker.check_f5_array_intrinsic(state.expr, &values);
             result = checker.check_against_context_one(
                 visit,
                 state.expr,
@@ -17332,6 +17330,15 @@ impl Checker<'_> {
     ) -> Result<(Type, Span), Box<Diagnostic>> {
         let origin = Self::primary_span(expression);
         if internal_state(got) == Some(Type::Tainted) {
+            if let Expr::Index { target, .. } = expression
+                && let Some(Type::Array(indexed_type)) = self
+                    .graph
+                    .expression_types
+                    .get(&span_key(target.span()))
+                && let Type::Array(element) = indexed_type.as_ref()
+            {
+                return Ok((element.as_ref().clone(), origin));
+            }
             return Ok((Type::Tainted, origin));
         }
         self.check_intrinsic_domain(expression, got, "domain:array")?;
@@ -17412,17 +17419,14 @@ impl Checker<'_> {
         let Some((first_expr, first_type)) = ordered(0) else {
             return Ok(Type::Tainted);
         };
-        let (first_element, first_origin) = self.array_intrinsic_element(first_expr, first_type)?;
-        if first_element == Type::Tainted {
-            return Ok(Type::Tainted);
-        }
+        let (mut first_element, first_origin) = self.array_intrinsic_element(first_expr, first_type)?;
         match entry.identity {
             "prelude:push" => {
                 let Some((value_expr, value_type)) = ordered(1) else {
                     return Ok(Type::Tainted);
                 };
-                if internal_state(value_type) == Some(Type::Tainted) {
-                    return Ok(Type::Tainted);
+                if first_element == Type::Tainted || internal_state(value_type) == Some(Type::Tainted) {
+                    return Ok(Type::Unit);
                 }
                 let witness = Self::primary_span(value_expr);
                 let expected_origin = first_origin;
@@ -17445,9 +17449,14 @@ impl Checker<'_> {
                     return Ok(Type::Tainted);
                 };
                 let (second_element, _) = self.array_intrinsic_element(second_expr, second_type)?;
-                if second_element == Type::Tainted {
-                    return Ok(Type::Tainted);
+                if first_element == Type::Tainted {
+                    first_element = second_element.clone();
                 }
+                let second_element = if second_element == Type::Tainted {
+                    first_element.clone()
+                } else {
+                    second_element
+                };
                 let element = self.unify_with_expected_origin_independent(
                     first_element,
                     second_element,
