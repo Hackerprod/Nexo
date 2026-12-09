@@ -203,6 +203,65 @@ fn diagnostic_objects(response: &str) -> Vec<String> {
     objects
 }
 
+fn diagnostic_signature(
+    response: &str,
+    source: &str,
+) -> Vec<(String, Option<String>, usize, usize, String)> {
+    let main_offset = source.find("fn Main()").unwrap_or(0);
+    let main_body = &source[main_offset..];
+    diagnostic_objects(response)
+        .into_iter()
+        .map(|object| {
+            let primary = object.find("\"primary_span\":{").unwrap();
+            let span = &object[primary..];
+            let start = json_number_field(span, "start");
+            let end = json_number_field(span, "end");
+            assert!(start >= main_offset, "primary span precedes Main: {object}");
+            let normalize_offset = |offset: usize| {
+                let prefix = &main_body[..offset];
+                prefix
+                    .replace("JoinArrays(", "Call(")
+                    .replace("Push(", "Call(")
+                    .replace("Pop(", "Call(")
+                    .replace("User(", "Call(")
+                    .len()
+            };
+            (
+                json_string_field(&object, "code").unwrap().to_owned(),
+                json_string_field(&object, "subcause").map(str::to_owned),
+                normalize_offset(start - main_offset),
+                normalize_offset(end - main_offset),
+                source[start..end].to_owned(),
+            )
+        })
+        .collect()
+}
+
+fn assert_intrinsic_matches_function_twin(inline: &str, twin: &str, expected_count: usize) {
+    for ((inline_exit, inline_output), (twin_exit, twin_output)) in
+        both(inline).into_iter().zip(both(twin))
+    {
+        assert_eq!(inline_exit, 1, "{inline}: {inline_output}");
+        assert_eq!(twin_exit, 1, "{twin}: {twin_output}");
+        let inline_diagnostics = diagnostic_signature(&inline_output, inline);
+        let twin_diagnostics = diagnostic_signature(&twin_output, twin);
+        assert_eq!(inline_diagnostics.len(), expected_count, "{inline_output}");
+        assert_eq!(twin_diagnostics.len(), expected_count, "{twin_output}");
+        assert_eq!(
+            inline_diagnostics, twin_diagnostics,
+            "{inline_output} vs {twin_output}"
+        );
+        assert!(
+            inline_diagnostics.iter().all(|(code, subcause, _, _, _)| {
+                code == "NX-E0102" && subcause.as_deref() == Some("type_mismatch")
+            }),
+            "{inline_output}"
+        );
+        assert!(!inline_output.contains("internal_error"), "{inline_output}");
+        assert!(!twin_output.contains("internal_error"), "{twin_output}");
+    }
+}
+
 fn json_string_field<'a>(object: &'a str, field: &str) -> Option<&'a str> {
     let marker = format!("\"{field}\":");
     let value = object.get(object.find(&marker)? + marker.len()..)?;
@@ -1187,6 +1246,66 @@ fn pop_index_match_keeps_bad_index_diagnostic_for_unary_intrinsic_operand() {
             "{output}"
         );
         assert!(!output.contains("internal_error"), "{output}");
+    }
+}
+
+#[test]
+fn failed_match_in_array_intrinsic_place_indexes_matches_function_twins_exactly() {
+    let cases = [
+        (
+            "v07 unary Pop",
+            "fn Main(){var a=[[1]];let x=-Pop(edit a[match 1{1=>{value:1+true;},_=>{value:2;}}]);}",
+            "fn User(a:edit Array<I64>)->I64{return 0;}fn Main(){var a=[[1]];let x=-User(edit a[match 1{1=>{value:1+true;},_=>{value:2;}}]);}",
+            1,
+        ),
+        (
+            "v07 Pop result use",
+            "fn Main(){var a=[[1]];let x=Pop(edit a[match 1{1=>{value:1+true;},_=>{value:2;}}]);let w=x+true;}",
+            "fn User(a:edit Array<I64>)->I64{return 0;}fn Main(){var a=[[1]];let x=User(edit a[match 1{1=>{value:1+true;},_=>{value:2;}}]);let w=x+true;}",
+            2,
+        ),
+        (
+            "v28 Push first index",
+            "fn Main(){var a=[[1]];Push(edit a[match 1{1=>{value:1+true;},_=>{value:2;}}][0],1);}",
+            "fn User(a:edit I64,n:view I64){}fn Main(){var a=[[1]];User(edit a[match 1{1=>{value:1+true;},_=>{value:2;}}][0],1);}",
+            1,
+        ),
+        (
+            "v28 Push second index",
+            "fn Main(){var a=[[1]];Push(edit a[0][match 1{1=>{value:1+true;},_=>{value:2;}}],1);}",
+            "fn User(a:edit I64,n:view I64){}fn Main(){var a=[[1]];User(edit a[0][match 1{1=>{value:1+true;},_=>{value:2;}}],1);}",
+            1,
+        ),
+        (
+            "Pop nested final index",
+            "fn Main(){var a=[[[1]]];let x=Pop(edit a[0][match 1{1=>{value:1+true;},_=>{value:2;}}]);}",
+            "fn User(a:edit Array<I64>)->I64{return 0;}fn Main(){var a=[[[1]]];let x=User(edit a[0][match 1{1=>{value:1+true;},_=>{value:2;}}]);}",
+            1,
+        ),
+        (
+            "JoinArrays first argument",
+            "fn Main(){var a=[[1]];let x=JoinArrays(a[match 1{1=>{value:1+true;},_=>{value:2;}}],[1]);}",
+            "fn User(x:view Array<I64>,y:view Array<I64>)->Array<I64>{return x;}fn Main(){var a=[[1]];let x=User(a[match 1{1=>{value:1+true;},_=>{value:2;}}],[1]);}",
+            1,
+        ),
+        (
+            "JoinArrays second argument",
+            "fn Main(){var a=[[1]];let x=JoinArrays([1],a[match 1{1=>{value:1+true;},_=>{value:2;}}]);}",
+            "fn User(x:view Array<I64>,y:view Array<I64>)->Array<I64>{return x;}fn Main(){var a=[[1]];let x=User([1],a[match 1{1=>{value:1+true;},_=>{value:2;}}]);}",
+            1,
+        ),
+    ];
+
+    for (label, inline, twin, expected_count) in cases {
+        assert_intrinsic_matches_function_twin(inline, twin, expected_count);
+        let (exit, output) = both(inline)[0].clone();
+        assert_eq!(exit, 1, "{label}: {output}");
+        assert!(
+            diagnostic_signature(&output, inline)
+                .iter()
+                .any(|(_, _, _, _, primary)| primary == "true"),
+            "{label}: {output}"
+        );
     }
 }
 
