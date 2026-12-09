@@ -1049,10 +1049,13 @@ fn failed_match_in_intrinsic_join_guard_matches_function_twin_exactly() {
             assert_eq!(exit, 1, "{source}: {output}");
             let diagnostics = diagnostic_objects(&output);
             assert_eq!(diagnostics.len(), 2, "{source}: {output}");
-            assert!(diagnostics.iter().all(|diagnostic| {
-                json_string_field(diagnostic, "code") == Some("NX-E0102")
-                    && json_string_field(diagnostic, "subcause") == Some("type_mismatch")
-            }), "{source}: {output}");
+            assert!(
+                diagnostics.iter().all(|diagnostic| {
+                    json_string_field(diagnostic, "code") == Some("NX-E0102")
+                        && json_string_field(diagnostic, "subcause") == Some("type_mismatch")
+                }),
+                "{source}: {output}"
+            );
         }
     }
 }
