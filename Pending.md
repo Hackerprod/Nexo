@@ -719,3 +719,15 @@ Los 31 mutantes de D' r14 se aplicaron individualmente en `src/check/types.rs`; 
 - **Nominales, sin contraejemplo en las comprobaciones ejecutadas (18):** `v03`, `v04`, `v05`, `v16`, `v17`, `v19`, `v20`, `onLet`, `skAssign`, `skReturn`, `skGuardControl`, `skValue`, `skIf`, `skWhile`, `skFor`, `skMatch`, `skBlock`, `skExpr`. La comprobacion ampliada ejecuto las 53 pruebas `f0005_l07b` en debug para los 17 mutantes restantes; todos pasaron y se restauraron por SHA. Esas 53 pruebas NO equivalen a supervivencia de suite completa. `v03` adicionalmente paso suites completas debug 2320/2320 y release 2322/2322; la condicion solo limpia el primer brazo y no se encontro diferencia. Para los otros 17, falta suite completa o diferencial completo para concluir equivalencia. Revisar con ejemplos dirigidos o diferenciales y actualizar esta deuda en la siguiente campana.
 - Logs y parches reconstruibles bajo `D:/nexo-work/val-f5/luna-c32-mutants/`; `mutant-results.jsonl` conserva comando, SHA del mutante, SHA restaurado, salida y test que lo mata. Revision obligatoria: 2026-12-10; no convertir «sin programa en este filtro» en equivalencia.
 - Puerta completa en clon limpio `D:/nexo-work/f5-l07b-c32-clean` sobre `fae0471ffae09ff5cee6e98ff761204e279479f9`: exit 0, debug 2320/2320 (75 omitidas), release 2322/2322 (76 omitidas), perfil `default`; `option_match126`/`result_match126` 5/5 a 65 KiB. Log SHA-256 `35D8CE64A003890FC22363BFBF83DF4952369D6C0A97C60D45F8A9DAB24964AE`. v07/v28 no dejan pendiente de regresion. D/D' y aprobacion de fase no evaluados por esta nota.
+
+## F5-L07b — decisión D49 y deuda de simplificación (2026-12-09)
+
+**D49:** se adopta la opción A acotada de `docs/correcciones/F5-L07b-taint-simplificacion.md`; la opción B (resultado tipado de intrínsecas) queda como deuda de diseño, a revisar el **2026-12-19**. Dueño: coordinador. Esta anotación registra la decisión y la evidencia recuperada; no cierra el ciclo -35 ni declara PASS.
+
+**Deudas [C] de paridad diagnóstica, revisión 2026-12-19, dueño: coordinador (D49):**
+
+- `fn Main(){let t=1+true;var a=[1];Push(edit a,Push(edit a,true));}` (u12 de D'): posible tercer NX-E0102 frente al gemelo; revisar solo si la regla mínima de consumidor lo resuelve sin regresión.
+- `fn Main(){var a=[[1]];let x=JoinArrays([1],a[((1+true))])+1;}` (u06 de D'): divergencia de diagnósticos derivados; no E0103/E0113 espurios, sin aceptar la fuente inválida y sin romper identidad con main.
+- `fn Main(){var a=[[[1]]];var p=[[1]];Push(edit p,Len(Pop(edit a[1+true])));}` (laguna 2 vs 1 de D'): revisar solo si cae naturalmente con la regla de consumidor; no ampliar el alcance para perseguirla.
+
+Estos repros son de paridad de diagnósticos derivados; no se clasifican como defectos de aceptación ni como errores E0103/E0113 espurios. Los dos E0103 del objetivo principal —`JoinArrays(a,[1+true])+1` y `Pop(edit a[1+true])+1`— y la regresión que debe matar d06 siguen siendo bloqueantes de implementación del ciclo; este registro no los da por resueltos.
