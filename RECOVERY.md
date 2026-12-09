@@ -370,7 +370,7 @@ F0-0005 Bloque B1a integrado (2026-11-18, hasta `76b6f60`). Siguiente: B2a (L04a
 
 F0-0005 Bloque B2a integrado (2026-11-18, hasta `98ff91d`). Siguiente: B3a (L07a→L06a, en `i07c-robustez` desde `8cd60e1`, aún sin validar), tipado B1b/B2b/B3b tras el Bloque II de I07c en main, luego B4 (L08), B5 y B6 según `docs/correcciones/F5-r1.md` r6.
 
-F0-0005 Bloque B3a integrado (2026-11-19, hasta `dad10f0`). Siguiente: tipado B1b/B2b/B3b tras el Bloque II de I07c en main (rama propia basada en `origin/i07c-estructural-r2`), luego B4 (L08), B5 (const) y B6 según `docs/correcciones/F5-r1.md` r6. Entorno: todo en `D:/nexo-work` (NVMe), `cargo-nextest` instalado y usado por `scripts/validate.sh`.
+F0-0005 Bloque B3a integrado (2026-11-19, hasta `dad10f0`). Siguiente: tipado B1b/B2b/B3b tras el Bloque II de I07c en main (rama propia basada en `origin/i07c-estructural-r2`), luego B4 (L08), B5 (const) y B6 según `docs/correcciones/F5-r1.md` r6. Entorno: todo en `C:\nexo-work` (NVMe), `cargo-nextest` instalado y usado por `scripts/validate.sh`.
 
 
 ## I07c — recuperación de los Bloques I y II
@@ -396,7 +396,7 @@ Trabajo en `D:/nexo-work/f5-l05b`, rama `f5-b2b-l05b` desde `86be04e`. Si se int
 La ruta del clon histórico de trabajo de `f5-b3b-l07b` no quedó registrada y ese clon no se conserva; la base remota/local verificada era `c675425`. El corpus se regenera con `scripts/f5_sweep/gen.py` registrando semilla, límite y perfil; el diferencial se reconstruye con los binarios de main y candidato, el generador versionado y el SHA del corpus. El mapa `/MAP` se vuelve a generar con rustc 1.99.1, `cargo test --lib --no-run` y `scripts/f5-frame-sizes.py`. La implementación estaba en validación en ese registro histórico. D31 y F2–F4 constan en Pending.md y la nota L07b. No cherry-pick a main ni modificar el historial.
 ## F5-L07b - recuperacion de C (2026-12-03, continuacion)
 
-El registro no conserva la ruta del clon histórico de la rama `f5-b3b-l07b`, que ya no est? disponible. Commits de implementacion: `7090e3f`, correccion de alcance S4 `580470e`, y permiso Clippy `7fa3926`; el codigo del ultimo commit paso `scripts/validate.sh`. La validacion encontro una regresion S4 bajo el cambio global de Some/Ok/Err; se restringio con `push_value_context` que solo nace en el segundo argumento de Push, y la regresion S4 dirigida pasa. Pruebas L07b 10/10.
+El registro no conserva la ruta del clon histórico de la rama `f5-b3b-l07b`, que ya no está disponible. Commits de implementacion: `7090e3f`, correccion de alcance S4 `580470e`, y permiso Clippy `7fa3926`; el codigo del ultimo commit paso `scripts/validate.sh`. La validacion encontro una regresion S4 bajo el cambio global de Some/Ok/Err; se restringio con `push_value_context` que solo nace en el segundo argumento de Push, y la regresion S4 dirigida pasa. Pruebas L07b 10/10.
 
 Evidencia externa en `artefactos externos regenerables mediante los comandos y hashes registrados en las notas`: identidad default 20.000 (SHA del corpus `3b6dd05bb22fe4c590d686453a64432ba8c77accc85c27c57ca742cda6d79ac7`), busqueda M05 2.000, y medicion `/MAP` en `l07b-current.map`. RD se verifico en debug/release: 152/152 cada uno. El commit de evidencia/documentacion, si se crea, no cambia el codigo validado. Antes de publicar, hacer `git fetch`, confirmar avance FF, push solo a `origin/f5-b3b-l07b`, y verificar HEAD remoto. No cherry-pick a main; D/D' y aprobacion del corte siguen pendientes.
 
@@ -503,3 +503,8 @@ Clon de trabajo: `D:/nexo-work/f5-l07b-cycle25`, rama local `f5-l07b-cycle25`, b
 ## F5-L07b ciclo -27 - recuperación de C (2026-12-08)
 
 Implementación `d392249747d364fb66497fc9fcb87c4c878936ec` sobre la base `408e03afa45527dffa06e04f24ef2fa44052f9a1`, clon nuevo `D:/nexo-work/l07b-c27`; la puerta completa C en clon limpio pasó (debug 2.315/2.315, release 2.317/2.317; stack65 option/result 5/5 cada uno). Barrido contra main `9552ecb`, 15.000 fuentes, 10.155 iguales, 19.380 transiciones esperadas y cero pérdidas o diferencias no explicadas; hashes en `.scratch/luna-c0c1-estado.md`. La identidad escalar cubrió 60.000 fuentes, 240.000 invocaciones, cero diferencias. El push fast-forward se verificó por fetch: `HEAD = origin/f5-b3b-l07b = d392249747d364fb66497fc9fcb87c4c878936ec`. El informe D r11 permanece en FAIL; D no ha revalidado esta corrección y D-prima no ha hecho su revisión final. No se declara PASS ni aprobación de fase.
+
+
+## F5-L07b cycle -28 -- recovery state (2026-12-08)
+
+Continue in the fresh D: clone `D:/nexo-work/l07b-c28`, branch `f5-b3b-l07b`, based on `d476d98`; do not modify `docs/adr/F0-0002-second-slice.md`. The exact use-diagnostic regressions and mutant evidence are in `tests/f0005_l07b.rs`, `Pending.md` and `D:/nexo-work/val-f5/luna-c28-mutants/`. The production change only removes the redundant `Task::Block` flag reset. Recheck status and remote HEAD before work, run the full `scripts/validate.sh` in a clean D: clone under `heavy-lock.py`, then record its SHA/counts in `.scratch/luna-c0c1-estado.md`. D/D-prime review and phase approval remain separate and unclaimed.

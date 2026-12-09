@@ -12966,7 +12966,8 @@ impl Checker<'_> {
                         }
                     },
                     Task::Block(block) => {
-                        self.graph.fact_mut(visit).inside_array_intrinsic_operand = false;
+                        // Each statement resets this scope bit in StatementSite;
+                        // an empty block has no child diagnostic to taint.
                         self.block_depth += 1;
                         if let Some(statement) = block.statements.first() {
                             if self.block_depth == 1 {

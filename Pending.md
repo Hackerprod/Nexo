@@ -779,3 +779,17 @@ Resultado (Sol, 3 tandas, tope cumplido; `docs/correcciones/I07c-P0-informe.md`,
 ## F5-L07b — familia LOST `Len(<if/match con Pop/JoinArrays>)` (revisión 2026-12-12, coordinador)
 
 Queda pendiente adjudicar la familia LOST de 24+1 casos `Len(<if/match con Pop/JoinArrays>)`, laguna [C]. Revisar en la siguiente campaña de mutación sobre el código vigente; no cerrar el tramo con estos casos sin adjudicar.
+
+
+## F5-L07b — E0103 espurio preexistente en main (2026-12-08)
+
+`Len([match con todos los brazos fallidos][0])` emite NX-E0103 espurio también en `main`; D r12 confirmó que el candidato conserva exactamente el comportamiento base. No se atribuye a L07b. Mantenerlo visible y adjudicarlo en el corte dueño de `main` cuando se toque esta familia. | D r12, `nest12.py`, 420 composiciones. | Coordinador
+
+
+## F5-L07b cycle -28 -- mutants without distinguishing program (2026-12-08)
+
+`w05` and `w14` mutated the reset in `Task::Block`. The reset was removed: each block statement enters through `StatementSite`, which clears the flag before checking it; an empty block has no child diagnostics. The complete gate for the final tree is pending.
+
+`w06`, `w10`, `w15`, `z07`, `z09`, `m27`, `m37` and `m38` passed both targeted tests and the complete `default` suite in debug (2,315/2,315) and release (2,317/2,317), with no reproducible defect. `w06` also passed a directed exact-diagnostic probe with a nested `match` in an arm guard. These survivors are not claimed universally equivalent: under `docs/F0_ACUERDOS.md` section 10, survivors without a source reproducer remain visible as pending and do not block. D r12 found no distinguisher in 6,948 + 528 programs for its nominal survivors; D-prima r11 reports 0 differences for `m37`/`m38` in 1,011 trigger programs.
+
+Scope evidence: `m27` (remove `args.is_empty()`) is unreachable for F5 intrinsics: `Push`, `Pop` and `JoinArrays` have arities 1, 1 and 2 (`src/prelude.rs::F5_ARRAY_INTRINSICS`), and `names::Resolver::bind` returns `missing_argument` before types. For `m37`/`m38`, `deferred_constructor_syntax` prevents entry into `enter_f5_array_intrinsic`; on that path `MatchProgress.array_intrinsic_operand` is false, and `match_advance` requires it to be true to produce derived taint (`src/check/types.rs::is_f5_array_intrinsic`, `Checker::match_advance`). `w06`, `w10` and `w15` remain survivors without a program, not proven universal equivalences.

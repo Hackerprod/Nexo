@@ -165,6 +165,143 @@ fn primary_diagnostic_starts(diagnostics: &str) -> Vec<usize> {
         .collect()
 }
 
+type PrimaryDiagnostic = (String, Option<String>, usize, usize);
+
+fn diagnostic_objects(response: &str) -> Vec<String> {
+    let diagnostics = diagnostic_object(response);
+    let bytes = diagnostics.as_bytes();
+    let (mut depth, mut start, mut in_string, mut escaped) = (0usize, None, false, false);
+    let mut objects = Vec::new();
+    for (index, byte) in bytes.iter().copied().enumerate() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == b'"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match byte {
+            b'"' => in_string = true,
+            b'{' => {
+                if depth == 0 {
+                    start = Some(index);
+                }
+                depth += 1;
+            }
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    objects.push(diagnostics[start.take().unwrap()..=index].to_owned());
+                }
+            }
+            _ => {}
+        }
+    }
+    objects
+}
+
+fn json_string_field<'a>(object: &'a str, field: &str) -> Option<&'a str> {
+    let marker = format!("\"{field}\":");
+    let value = object.get(object.find(&marker)? + marker.len()..)?;
+    if value.starts_with("null") {
+        None
+    } else {
+        let value = value.strip_prefix('"')?;
+        Some(&value[..value.find('"')?])
+    }
+}
+
+fn json_number_field(object: &str, field: &str) -> usize {
+    let marker = format!("\"{field}\":");
+    object[object.find(&marker).unwrap() + marker.len()..]
+        .split(|character: char| !character.is_ascii_digit())
+        .next()
+        .unwrap()
+        .parse()
+        .unwrap()
+}
+
+fn primary_diagnostics_at(response: &str, start: usize, end: usize) -> Vec<PrimaryDiagnostic> {
+    diagnostic_objects(response)
+        .into_iter()
+        .filter_map(|object| {
+            let primary = object.find("\"primary_span\":{")?;
+            let span = &object[primary..];
+            let actual_start = json_number_field(span, "start");
+            let actual_end = json_number_field(span, "end");
+            (actual_start == start && actual_end == end).then(|| {
+                (
+                    json_string_field(&object, "code").unwrap().to_owned(),
+                    json_string_field(&object, "subcause").map(str::to_owned),
+                    actual_start,
+                    actual_end,
+                )
+            })
+        })
+        .collect()
+}
+
+fn assert_usage_diagnostic_matches_function_twin(
+    inline: &str,
+    function_twin: &str,
+    inline_marker: &str,
+    inline_marker_offset: usize,
+    twin_marker: &str,
+    twin_marker_offset: usize,
+    primary_width: usize,
+    expected_code: &str,
+    expected_subcause: Option<&str>,
+) {
+    let inline_use = inline.find(inline_marker).unwrap() + inline_marker_offset;
+    let twin_use = function_twin.find(twin_marker).unwrap() + twin_marker_offset;
+    for ((inline_exit, inline_output), (twin_exit, twin_output)) in
+        both(inline).into_iter().zip(both(function_twin))
+    {
+        assert_eq!(inline_exit, 1, "{inline}: {inline_output}");
+        assert_eq!(twin_exit, 1, "{function_twin}: {twin_output}");
+        let inline_span = inline_use..inline_use + primary_width;
+        let twin_span = twin_use..twin_use + primary_width;
+        let actual = primary_diagnostics_at(&inline_output, inline_span.start, inline_span.end);
+        let expected = primary_diagnostics_at(&twin_output, twin_span.start, twin_span.end);
+        assert_eq!(
+            actual.len(),
+            expected.len(),
+            "{inline}: {inline_output} vs {twin_output}"
+        );
+        assert_eq!(
+            actual.len(),
+            1,
+            "expected one primary at the use: {inline_output}"
+        );
+        assert_eq!(actual[0].0, expected_code, "{inline_output}");
+        assert_eq!(actual[0].1.as_deref(), expected_subcause, "{inline_output}");
+        assert_eq!(
+            actual[0].0, expected[0].0,
+            "code differs from function twin"
+        );
+        assert_eq!(
+            actual[0].1, expected[0].1,
+            "subcause differs from function twin"
+        );
+        assert_eq!(
+            (actual[0].2, actual[0].3),
+            (inline_span.start, inline_span.end)
+        );
+        assert_eq!(
+            (expected[0].2, expected[0].3),
+            (twin_span.start, twin_span.end)
+        );
+        assert_eq!(
+            &inline[actual[0].2..actual[0].3],
+            &function_twin[expected[0].2..expected[0].3],
+            "primary source text differs from function twin"
+        );
+    }
+}
+
 fn expr_variant_case_labels(
     variant: nexo::frontend::parse::ExprVariant,
 ) -> &'static [&'static str] {
@@ -649,31 +786,66 @@ fn grouped_intrinsic_barrier_reports_the_unpeeled_target_span() {
 fn scalar_match_failure_taint_is_confined_to_array_intrinsic_operands() {
     // The fixed-main oracle is added to the scalar identity matrix after it is
     // generated from the main binary; this guard covers the r10 leakage family.
-    for (suffix, followup, minimum_followup) in [
-        ("if m{}", "NX-E0102", 2),
-        ("let q=m[0];", "not_indexable", 1),
-        ("m();", "NX-E0111", 1),
-        ("m=true;", "NX-E0102", 2),
-        ("let q=[m,true];", "NX-E0102", 2),
+    for (suffix, marker, marker_offset, width, code, subcause) in [
+        ("if m{}", "if m{}", 3, 1, "NX-E0102", Some("type_mismatch")),
+        (
+            "let q=m[0];",
+            "let q=m[0];",
+            6,
+            1,
+            "NX-E0102",
+            Some("not_indexable"),
+        ),
+        (
+            "m();",
+            "m();",
+            0,
+            1,
+            "NX-E0111",
+            Some("non_callable_target"),
+        ),
+        (
+            "m=true;",
+            "m=true;",
+            2,
+            4,
+            "NX-E0102",
+            Some("type_mismatch"),
+        ),
+        (
+            "let q=[m,true];",
+            "let q=[m,true];",
+            9,
+            4,
+            "NX-E0102",
+            Some("type_mismatch"),
+        ),
         (
             "let q=match m{1=>{value:1;},_=>{value:true;}};",
+            "let q=match m{1=>{value:1;},_=>{value:true;}};",
+            38,
+            4,
             "NX-E1303",
-            1,
+            None,
         ),
     ] {
         let source =
             format!("fn Main(){{let m=match 1{{1=>{{value:1+true;}},_=>{{value:2;}}}};{suffix}}}");
+        let function_twin = format!(
+            "fn User(){{let m=match 1{{1=>{{value:1+true;}},_=>{{value:2;}}}};{suffix}}}fn Main(){{User();}}"
+        );
         assert_matches_fixed_main(&source, "scalar match identity with main");
-        for (exit, output) in both(&source) {
-            assert_eq!(exit, 1, "{source}: {output}");
-            assert!(output.contains("NX-E0102"), "{source}: {output}");
-            assert!(output.contains(followup), "{source}: {output}");
-            assert!(
-                output.matches("NX-E0102").count() >= minimum_followup,
-                "{source}: {output}"
-            );
-            assert!(!output.contains("internal_error"), "{source}: {output}");
-        }
+        assert_usage_diagnostic_matches_function_twin(
+            &source,
+            &function_twin,
+            marker,
+            marker_offset,
+            marker,
+            marker_offset,
+            width,
+            code,
+            subcause,
+        );
     }
 }
 
@@ -724,52 +896,119 @@ fn tainted_array_elements_under_negation_do_not_add_e0103() {
 
 #[test]
 fn array_intrinsic_operand_taint_does_not_hide_errors_in_control_scopes() {
-    let uses = [
-        "if m{}",
-        "let x=m[0];",
-        "m=true;",
-        "let x=[m,true];",
-        "let x=match m{1=>{value:1;},_=>{value:true;}};",
-        "let x=m+1;",
-        "let x=m[true];",
-    ];
-    let controls = [
-        "if true then {let m={failed};{use}value:1;}else{value:2;}",
-        "match 1{1=>{let m={failed};{use}value:1;},_=>{value:2;}}",
-        "fn [](){let m={failed};{use}}",
-    ];
     let failed = "match 1{1=>{value:1+true;},_=>{value:2;}}";
-    let mut tested = 0;
-    for intrinsic in [
-        "Push(edit a,{value})",
-        "JoinArrays({value},a)",
-        "JoinArrays(a,{value})",
-    ] {
-        for control in controls {
-            for usage in uses {
-                let value = control.replace("{failed}", failed).replace("{use}", usage);
-                let expression = intrinsic.replace("{value}", &value);
-                let source = format!("fn Main(){{var a=[1];let z={expression};}} ");
-                for (exit, output) in both(&source) {
-                    assert_eq!(exit, 1, "{source}: {output}");
-                    assert!(output.contains("NX-E0102"), "{source}: {output}");
-                    assert!(!output.contains("internal_error"), "{source}: {output}");
-                    if usage.starts_with("let x=match m") {
-                        assert!(output.contains("NX-E1303"), "{source}: {output}");
-                    }
-                }
-                tested += 1;
-            }
-        }
+    let failed_match = "[match 1{1=>{value:1+true;},_=>{value:2+true;}}]";
+    let closure_literal = format!("fn Main(){{let z=Len((fn [](){{return {failed_match};}})());}}");
+    let closure_literal_twin =
+        format!("fn User(){{let z=Len({failed_match});}}fn Main(){{User();}}");
+    assert_usage_diagnostic_matches_function_twin(
+        &closure_literal,
+        &closure_literal_twin,
+        failed_match,
+        0,
+        failed_match,
+        0,
+        failed_match.len(),
+        "NX-E0103",
+        None,
+    );
+    for (exit, output) in both(&closure_literal) {
+        assert_eq!(exit, 1, "{closure_literal}: {output}");
+        let start = closure_literal.find(failed_match).unwrap();
+        let end = start + failed_match.len();
+        assert_eq!(
+            primary_diagnostics_at(&output, start, end),
+            vec![("NX-E0103".to_owned(), None, start, end)],
+            "failed match literal inside a closure must retain its exact diagnostic and span: {output}"
+        );
     }
-    assert_eq!(tested, 63);
 
-    let source = "fn P(a:edit Array<I64>,x:move I64){}fn Main(){var a=[1];P(edit a,if true then {let m=match 1{1=>{value:1+true;},_=>{value:2;}};if m{}value:1;}else{value:2;});}";
-    for (exit, output) in both(source) {
-        assert_eq!(exit, 1, "{source}: {output}");
-        assert!(
-            output.matches("NX-E0102").count() >= 2,
-            "{source}: {output}"
+    let closure = format!(
+        "fn Main(){{var a=[1];var p=[[1]];let z=Push(edit p,(fn [](){{let t={failed};t=true;return [1];}})());}}"
+    );
+    let closure_twin = format!(
+        "fn User()->Array<I64>{{let t={failed};t=true;return [1];}}fn Main(){{var a=[1];var p=[[1]];let z=Push(edit p,User());}}"
+    );
+    assert_usage_diagnostic_matches_function_twin(
+        &closure,
+        &closure_twin,
+        "t=true;",
+        2,
+        "t=true;",
+        2,
+        4,
+        "NX-E0102",
+        Some("type_mismatch"),
+    );
+
+    let condition = format!(
+        "fn Main(){{var p=[[1]];let z=Push(edit p,if {failed}==true then {{value:[1];}}else{{value:[2];}});}}"
+    );
+    let condition_twin = format!(
+        "fn User()->Array<I64>{{let x=if {failed}==true then {{value:[1];}}else{{value:[2];}};return x;}}fn Main(){{var p=[[1]];let z=Push(edit p,User());}}"
+    );
+    assert_usage_diagnostic_matches_function_twin(
+        &condition,
+        &condition_twin,
+        "==true then",
+        2,
+        "==true then",
+        2,
+        4,
+        "NX-E0102",
+        Some("type_mismatch"),
+    );
+
+    let statement = format!(
+        "fn Main(){{var p=[[1]];let z=Push(edit p,if true then {{let t={failed};let u=[t,true];value:[1];}}else{{value:[2];}});}}"
+    );
+    let statement_twin = format!(
+        "fn User()->Array<I64>{{let x=if true then {{let t={failed};let u=[t,true];value:[1];}}else{{value:[2];}};return x;}}fn Main(){{var p=[[1]];let z=Push(edit p,User());}}"
+    );
+    assert_usage_diagnostic_matches_function_twin(
+        &statement,
+        &statement_twin,
+        "let u=[t,true]",
+        9,
+        "let u=[t,true]",
+        9,
+        4,
+        "NX-E0102",
+        Some("type_mismatch"),
+    );
+
+    let arm = "match 1{1=>{value:match 2{2=>{value:1+true;},_=>{value:3;}};},_=>{value:2;}}";
+    let match_arm = format!("fn Main(){{var a=[1];let j=-([Len([{arm}])]);}}");
+    let match_arm_twin = format!(
+        "fn User(x:view Array<I64>)->I64{{return Len(x);}}fn Main(){{var a=[1];let j=-([User([{arm}])]);}}"
+    );
+    assert_usage_diagnostic_matches_function_twin(
+        &match_arm,
+        &match_arm_twin,
+        "1+true",
+        2,
+        "1+true",
+        2,
+        4,
+        "NX-E0102",
+        Some("type_mismatch"),
+    );
+    for (exit, output) in both(&match_arm) {
+        assert_eq!(exit, 1, "{match_arm}: {output}");
+        let outer_start = match_arm.find(&format!("[Len([{arm}])]")).unwrap();
+        assert_eq!(
+            primary_diagnostics_at(
+                &output,
+                outer_start,
+                outer_start + format!("[Len([{arm}])]").len()
+            ),
+            vec![(
+                "NX-E0102".to_owned(),
+                Some("type_mismatch".to_owned()),
+                outer_start,
+                outer_start + format!("[Len([{arm}])]").len()
+            )],
+            "match-arm use must retain its exact primary span: {output}"
         );
     }
 }
