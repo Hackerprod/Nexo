@@ -247,16 +247,14 @@ fn primary_diagnostics_at(response: &str, start: usize, end: usize) -> Vec<Prima
 fn assert_usage_diagnostic_matches_function_twin(
     inline: &str,
     function_twin: &str,
-    inline_marker: &str,
-    inline_marker_offset: usize,
-    twin_marker: &str,
-    twin_marker_offset: usize,
+    use_marker: &str,
+    marker_offset: usize,
     primary_width: usize,
     expected_code: &str,
     expected_subcause: Option<&str>,
 ) {
-    let inline_use = inline.find(inline_marker).unwrap() + inline_marker_offset;
-    let twin_use = function_twin.find(twin_marker).unwrap() + twin_marker_offset;
+    let inline_use = inline.find(use_marker).unwrap() + marker_offset;
+    let twin_use = function_twin.find(use_marker).unwrap() + marker_offset;
     for ((inline_exit, inline_output), (twin_exit, twin_output)) in
         both(inline).into_iter().zip(both(function_twin))
     {
@@ -840,8 +838,6 @@ fn scalar_match_failure_taint_is_confined_to_array_intrinsic_operands() {
             &function_twin,
             marker,
             marker_offset,
-            marker,
-            marker_offset,
             width,
             code,
             subcause,
@@ -906,8 +902,6 @@ fn array_intrinsic_operand_taint_does_not_hide_errors_in_control_scopes() {
         &closure_literal_twin,
         failed_match,
         0,
-        failed_match,
-        0,
         failed_match.len(),
         "NX-E0103",
         None,
@@ -934,8 +928,6 @@ fn array_intrinsic_operand_taint_does_not_hide_errors_in_control_scopes() {
         &closure_twin,
         "t=true;",
         2,
-        "t=true;",
-        2,
         4,
         "NX-E0102",
         Some("type_mismatch"),
@@ -950,8 +942,6 @@ fn array_intrinsic_operand_taint_does_not_hide_errors_in_control_scopes() {
     assert_usage_diagnostic_matches_function_twin(
         &condition,
         &condition_twin,
-        "==true then",
-        2,
         "==true then",
         2,
         4,
@@ -970,8 +960,6 @@ fn array_intrinsic_operand_taint_does_not_hide_errors_in_control_scopes() {
         &statement_twin,
         "let u=[t,true]",
         9,
-        "let u=[t,true]",
-        9,
         4,
         "NX-E0102",
         Some("type_mismatch"),
@@ -985,8 +973,6 @@ fn array_intrinsic_operand_taint_does_not_hide_errors_in_control_scopes() {
     assert_usage_diagnostic_matches_function_twin(
         &match_arm,
         &match_arm_twin,
-        "1+true",
-        2,
         "1+true",
         2,
         4,
