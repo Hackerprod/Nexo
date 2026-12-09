@@ -1016,6 +1016,48 @@ fn failed_nonfinal_match_arms_keep_taint_across_array_intrinsic_joins() {
 }
 
 #[test]
+fn failed_match_in_intrinsic_join_guard_matches_function_twin_exactly() {
+    let arm = "(match 1{1=>{value:1+true;},_=>{value:2;}})==true";
+    let inline = format!(
+        "fn Main(){{var a=[1];let j=JoinArrays(match 1{{1 if {arm}=>{{value:[1];}},_=>{{value:a;}}}},a);}}"
+    );
+    let twin = format!(
+        "fn Q2(x:view Array<I64>,y:view Array<I64>)->Array<I64>{{return x;}}fn Main(){{var a=[1];let j=Q2(match 1{{1 if {arm}=>{{value:[1];}},_=>{{value:a;}}}},a);}}"
+    );
+
+    assert_usage_diagnostic_matches_function_twin(
+        &inline,
+        &twin,
+        "1+true;",
+        2,
+        4,
+        "NX-E0102",
+        Some("type_mismatch"),
+    );
+    assert_usage_diagnostic_matches_function_twin(
+        &inline,
+        &twin,
+        "==true=>",
+        2,
+        4,
+        "NX-E0102",
+        Some("type_mismatch"),
+    );
+
+    for source in [&inline, &twin] {
+        for (exit, output) in both(source) {
+            assert_eq!(exit, 1, "{source}: {output}");
+            let diagnostics = diagnostic_objects(&output);
+            assert_eq!(diagnostics.len(), 2, "{source}: {output}");
+            assert!(diagnostics.iter().all(|diagnostic| {
+                json_string_field(diagnostic, "code") == Some("NX-E0102")
+                    && json_string_field(diagnostic, "subcause") == Some("type_mismatch")
+            }), "{source}: {output}");
+        }
+    }
+}
+
+#[test]
 fn array_intrinsic_match_taint_does_not_escape_to_scalar_siblings() {
     let source = "fn Main(){var a=[1];let n=Len(match 1{1=>{value:1+true;},_=>{value:0;}});let m=match 1{1=>{value:1+true;},_=>{value:2;}};if m{}}";
     assert_matches_fixed_main(source, "intrinsic match taint scope");
