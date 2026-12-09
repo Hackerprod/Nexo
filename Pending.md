@@ -788,7 +788,7 @@ Queda pendiente adjudicar la familia LOST de 24+1 casos `Len(<if/match con Pop/J
 
 ## F5-L07b cycle -28 -- mutants without distinguishing program (2026-12-08)
 
-`w05` and `w14` mutated the reset in `Task::Block`. The reset was removed: each block statement enters through `StatementSite`, which clears the flag before checking it; an empty block has no child diagnostics. The complete gate for the final tree is pending.
+`w05` and `w14` mutated the reset in `Task::Block`. The reset was removed: each block statement enters through `StatementSite`, which clears the flag before checking it; an empty block has no child diagnostics. The final tree at code SHA `187d5b24e3832d005d124096533e5f1c3148e96e` passed `sh scripts/validate.sh` on a clean D: clone: debug 2,315/2,315, release 2,317/2,317; stack65 option/result 5/5 each. RD manual verification passed 152/152 in both profiles. Log SHA-256 `391E0D062ABDD43EBA143E0146DE4EBD6A9F5A0453371AF694E05E1AB6FE4FAE` at `D:/nexo-work/val-f5/luna-c28-gate2/validate.log`. This is C gate evidence only; D/D-prime review remains pending.
 
 `w06`, `w10`, `w15`, `z07`, `z09`, `m27`, `m37` and `m38` passed both targeted tests and the complete `default` suite in debug (2,315/2,315) and release (2,317/2,317), with no reproducible defect. `w06` also passed a directed exact-diagnostic probe with a nested `match` in an arm guard. These survivors are not claimed universally equivalent: under `docs/F0_ACUERDOS.md` section 10, survivors without a source reproducer remain visible as pending and do not block. D r12 found no distinguisher in 6,948 + 528 programs for its nominal survivors; D-prima r11 reports 0 differences for `m37`/`m38` in 1,011 trigger programs.
 
