@@ -1061,6 +1061,172 @@ fn failed_match_in_intrinsic_join_guard_matches_function_twin_exactly() {
 }
 
 #[test]
+fn failed_match_arm_without_guard_keeps_intrinsic_taint_like_function_twin() {
+    let cases = [
+        (
+            "first",
+            "match 1{1=>{value:match 1{1=>{value:1+true;},_=>{value:2;}};},_=>{value:a;}}",
+            "a",
+        ),
+        (
+            "central",
+            "match 1{0=>{value:a;},1=>{value:match 1{1=>{value:1+true;},_=>{value:2;}};},_=>{value:a;}}",
+            "match 1{1=>{value:1+true;},_=>{value:2;}}",
+        ),
+        (
+            "last",
+            "match 1{0=>{value:a;},_=>{value:match 1{1=>{value:1+true;},_=>{value:2;}};}}",
+            "match 1{1=>{value:1+true;},_=>{value:2;}}",
+        ),
+        (
+            "nested",
+            "match 1{1=>{value:match 2{2=>{value:match 1{1=>{value:1+true;},_=>{value:2;}};},_=>{value:3;}};},_=>{value:a;}}",
+            "a",
+        ),
+    ];
+
+    for (position, matched, expected_primary) in cases {
+        let inline = format!("fn Main(){{var a=[1];let j=JoinArrays({matched},a);}}");
+        let twin = format!(
+            "fn Q2(left:view Array<I64>,right:view Array<I64>)->Array<I64>{{return left;}}fn Main(){{var a=[1];let j=Q2({matched},a);}}"
+        );
+        for ((inline_exit, inline_output), (twin_exit, twin_output)) in
+            both(&inline).into_iter().zip(both(&twin))
+        {
+            assert_eq!(inline_exit, 1, "{position}: {inline_output}");
+            assert_eq!(twin_exit, 1, "{position}: {twin_output}");
+            let summaries = |output: &str, source: &str| {
+                diagnostic_objects(output)
+                    .into_iter()
+                    .map(|object| {
+                        let primary = object.find("\"primary_span\":{").unwrap();
+                        let span = &object[primary..];
+                        let start = json_number_field(span, "start");
+                        let end = json_number_field(span, "end");
+                        (
+                            json_string_field(&object, "code").unwrap().to_owned(),
+                            json_string_field(&object, "subcause").map(str::to_owned),
+                            source[start..end].to_owned(),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let actual = summaries(&inline_output, &inline);
+            let expected = summaries(&twin_output, &twin);
+            let inline_taint = actual
+                .iter()
+                .filter(|(code, _, text)| code == "NX-E0102" && text == "true")
+                .collect::<Vec<_>>();
+            let twin_taint = expected
+                .iter()
+                .filter(|(code, _, text)| code == "NX-E0102" && text == "true")
+                .collect::<Vec<_>>();
+            assert_eq!(
+                inline_taint, twin_taint,
+                "{position}: {inline_output} vs {twin_output}"
+            );
+            assert_eq!(inline_taint.len(), 1, "{position}: {inline_output}");
+            assert_eq!(
+                inline_taint[0].1.as_deref(),
+                Some("type_mismatch"),
+                "{position}: {inline_output}"
+            );
+            let diagnostics = diagnostic_objects(&inline_output);
+            assert_eq!(diagnostics.len(), 2, "{position}: {inline_output}");
+            let e1303 = diagnostics
+                .iter()
+                .find(|object| json_string_field(object, "code") == Some("NX-E1303"))
+                .unwrap_or_else(|| panic!("{position}: missing E1303: {inline_output}"));
+            assert_eq!(
+                json_string_field(e1303, "subcause"),
+                None,
+                "{position}: {inline_output}"
+            );
+            let primary = e1303.find("\"primary_span\":{").unwrap();
+            let span = &e1303[primary..];
+            let start = json_number_field(span, "start");
+            let end = json_number_field(span, "end");
+            let expected_start = if expected_primary == "a" {
+                inline.rfind("value:a;").unwrap() + "value:".len()
+            } else {
+                inline.find(expected_primary).unwrap()
+            };
+            assert_eq!(
+                (start, end),
+                (expected_start, expected_start + expected_primary.len()),
+                "{position}: {inline_output}"
+            );
+            assert_eq!(
+                &inline[start..end],
+                expected_primary,
+                "{position}: {inline_output}"
+            );
+            assert!(
+                !inline_output.contains("internal_error"),
+                "{position}: {inline_output}"
+            );
+        }
+    }
+}
+
+#[test]
+fn pop_index_match_keeps_bad_index_diagnostic_for_unary_intrinsic_operand() {
+    let source =
+        "fn Main(){var a=[[1]];let x=Pop(edit a[match 1{1=>{value:1+true;},_=>{value:2;}}]);}";
+    let bad = source.find("true").unwrap();
+    for (exit, output) in both(source) {
+        assert_eq!(exit, 1, "{output}");
+        assert_eq!(
+            primary_diagnostics_at(&output, bad, bad + 4),
+            vec![(
+                "NX-E0102".to_owned(),
+                Some("type_mismatch".to_owned()),
+                bad,
+                bad + 4
+            )],
+            "{output}"
+        );
+        assert!(!output.contains("internal_error"), "{output}");
+    }
+}
+
+#[test]
+fn if_array_operand_assignment_match_matches_function_call_twin() {
+    let body = "if true then {b=match 1{1=>{value:1+true;},_=>{value:2;}};value:a;}else{value:a;}";
+    let inline = format!("fn Main(){{var a=[1];var b=true;let j=JoinArrays({body},a);}}");
+    let twin = format!(
+        "fn Q(x:view Array<I64>,y:view Array<I64>)->Array<I64>{{return x;}}fn Main(){{var a=[1];var b=true;let j=Q({body},a);}}"
+    );
+    let summaries = |output: &str, source: &str| {
+        diagnostic_objects(output)
+            .into_iter()
+            .map(|object| {
+                let primary = object.find("\"primary_span\":{").unwrap();
+                let span = &object[primary..];
+                let start = json_number_field(span, "start");
+                let end = json_number_field(span, "end");
+                (
+                    json_string_field(&object, "code").unwrap().to_owned(),
+                    json_string_field(&object, "subcause").map(str::to_owned),
+                    source[start..end].to_owned(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    for ((inline_exit, inline_output), (twin_exit, twin_output)) in
+        both(&inline).into_iter().zip(both(&twin))
+    {
+        assert_eq!(inline_exit, 1, "{inline_output}");
+        assert_eq!(twin_exit, 1, "{twin_output}");
+        assert_eq!(
+            summaries(&inline_output, &inline),
+            summaries(&twin_output, &twin),
+            "{inline_output} vs {twin_output}"
+        );
+    }
+}
+
+#[test]
 fn array_intrinsic_match_taint_does_not_escape_to_scalar_siblings() {
     let source = "fn Main(){var a=[1];let n=Len(match 1{1=>{value:1+true;},_=>{value:0;}});let m=match 1{1=>{value:1+true;},_=>{value:2;}};if m{}}";
     assert_matches_fixed_main(source, "intrinsic match taint scope");
