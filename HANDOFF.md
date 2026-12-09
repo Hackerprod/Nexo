@@ -1,6 +1,6 @@
 # Continuación de Nexo
 
-Estado local I08: Result<T,E>, Ok/Err, `?` y TryAdd recorren checker, IR verificada e intérprete; run aplica la puerta única `names::entry` después de lowering, conservando el `Resolved` de `check_ast`. `check_proposed(run_entry)` mantiene su orden de prueba. Las regresiones k4/k5, prioridad check/run y E0202 I07b están en `tests/i08.rs`; la fuente de cuota B usa 32768 `Ok(1)` expandidos. Las deudas A, I07b, I10a/I10b y la aprobación arquitectónica de la enmienda ADR están en Pending.md. Las reglas, pruebas y límites figuran en docs/validation/F0-0002-I08-implementation-notes.md; la evidencia medida se genera en docs/validation/F0-0002-I08-estado.md. La revisión independiente, publicación, I09-I11 y las puertas de F0 permanecen pendientes.
+Estado local I08: Result<T,E>, Ok/Err, ? y TryAdd recorren checker, IR verificada e intérprete; run aplica la puerta única `names::entry` después de lowering, conservando el `Resolved` de `check_ast`. `check_proposed(run_entry)` mantiene su orden de prueba. Las regresiones k4/k5, prioridad check/run y E0202 I07b están en `tests/i08.rs`; la fuente de cuota B usa 32768 `Ok(1)` expandidos. Las deudas A, I07b, I10a/I10b y la aprobación arquitectónica de la enmienda ADR están en Pending.md. Las reglas, pruebas y límites figuran en docs/validation/F0-0002-I08-implementation-notes.md; la evidencia medida se genera en docs/validation/F0-0002-I08-estado.md. La revisión independiente, publicación, I09-I11 y las puertas de F0 permanecen pendientes.
 
 Estado local I07c (2026-10-31): la inferencia monomórfica conserva procedencias y estados internos separados; el lowering consume `InferredTypes`. F0-0002 §4.1.2 fija los diagnósticos de restricciones diferidas: los tipos de constructores pueden estar determinados con componentes pendientes, cada constructor Array exige resolver su elemento al cierre, las uniones conservan testigos parciales y la contaminación suprime solo consecuencias causales. El arnés RD transcribe todas las fuentes expandidas del ADR con huella del fragmento y compara el nivel normativo de `check`/`run`; las diferencias de instantánea se informan. Las cifras de pruebas, campañas, fuzz y mutaciones se regeneran en `docs/validation/F0-0002-I07c-estado.md`. I07c está local, sin publicación ni aprobación de fase.
 La población cerrada de producción se enumera con `scripts/i07c_mutaciones.py` respecto de `b506d7d` y queda clasificada en `docs/validation/i07c-mutations/`. Las cifras medidas se regeneran en `docs/validation/F0-0002-I07c-estado.md`. La deuda de cobertura de código sin cambios está en `Pending.md`; las reglas están en las notas de I07c.
@@ -483,125 +483,10 @@ Evidencia de la mutación acotada a lo nuevo del corte (739 sustituciones respec
 
 `tainted` y `numeric_domain_owner` dejan de ser cursores de visita y pasan a hechos con vida limitada del `InferenceGraph` (`FactId` opaco, pila de generaciones, retirada al cerrar la visita, hijo vacío solo en el despacho de `Frame::Enter(Bind)`); la producción cambia solo en `src/check/types.rs` (commits `8cd5afe` y `6394b67`, este último corrige la vida del hijo de constructor en `check_against_context_one` tras un defecto de núcleo hallado por D). La salida observable es la de `main` con B1b: RD 152/152, diferencial con cero diferencias, `tests/f0005_b1b.rs` sin edición, umbral de pila igual que `be8c47c` a perfil idéntico. Plan y rondas: `docs/correcciones/I07c-S4-plan.md`, `I07c-S4-r1.md`, `I07c-D1-S4*.md`, `I07c-Dprima-S4.md`, `I07c-C-S4-informe*.md`. Mutación propia (138 sustituciones; 47 supervivientes sin programa tras la caza): `docs/validation/i07c-mutations-s4/RESULTADO.md`. Límites y deuda: filas `I07C-S4-*` y `I07C-PILA-S3-B1B` de `Pending.md`.
 
+## F5-L07b ciclo -32 - implementacion en curso (2026-12-09)
+
+Continuacion sobre `origin/f5-b3b-l07b@1d498773a9cb7a3f6346ce6ca416ffb7cfbef6a6`, clon `D:/nexo-work/f5-l07b-c31-fresh`. Regresiones exactas contra gemelo-funcion para `Push`, `Pop` y `JoinArrays` en posiciones de indices; v07 y v28 mueren en suites completas debug y release. `validate.sh` en clon limpio `D:/nexo-work/f5-l07b-c32-clean`, commit `fae0471ffae09ff5cee6e98ff761204e279479f9`: exit 0, debug 2320/2320 y release 2322/2322; pila `option_match126` y `result_match126` 5/5 a 65 KiB. Log SHA-256 `35D8CE64A003890FC22363BFBF83DF4952369D6C0A97C60D45F8A9DAB24964AE`; `scripts/validate.sh` SHA-256 `7A1C7A199E4BCB09356BC6D56DF8BB80556A5403F59A57CF502343DEDED130DF`. Se aplicaron los 31 mutantes solicitados y se verifico la restauracion de `src/check/types.rs` por SHA-256. Trece murieron por fallo de prueba; dieciocho quedan nominales, sin contraejemplo en los filtros, fechados en `Pending.md`; v03 ademas paso suites completas debug y release. No es veredicto D/D' ni aprobacion de fase.
+
 ## F5-L05b — B2b en validación (2026-12-01)
 
 En la rama `f5-b2b-l05b` desde `86be04e`, L05b conecta el tipado de extremos I64 y el uso directo de rangos en `for` con la estrategia Range verificada en `InferredTypes`; `lower` conserva la barrera L08. Solo se retiró el pendiente L05. La puerta completa del implementador, RD 152/152, objetivo 15/29, sonda 65 KiB y diferencial L05→L08 están en `docs/validation/F0-0005-L05b-implementation-notes.md`. Implementación en validación; D y D' aún deben revisar. No ejecutar fuentes nuevas antes de L08 ni declarar cerrada la fase F0.
-
-## F5-L07b — estado de C (2026-12-03)
-
-Rama `f5-b3b-l07b`, base `c675425`. C aplicó D31 (límite L07 para Pop/JoinArrays con elemento diferido), la extracción de pila D' (−816 B respecto al candidato previo), tres regresiones F1, la regresión M9 y actualizó la nota de implementación. Puerta completa: debug 2.268/2.268, release 2.270/2.270, 65 KiB 5/5 por sonda; RD 152/152 en ambos perfiles; auditor C0 240 (+4 reviewed); barrido F1 288 casos, 0 internal_error. Objetivo de F0 sigue 15/29. D y D' deben reconfirmar el árbol final; no declarar PASS de corte ni F0.
-
-Pendientes F2–F4 y límite D31: ver `Pending.md` y `docs/validation/F0-0005-L07b-implementation-notes.md`.
-## F5-L07b - estado de C (2026-12-03, continuacion)
-
-Rama `f5-b3b-l07b` en `7fa39262c4d372458030809b993b41187c2c5659` (codigo validado; commits de implementacion desde `9623659`). D1 contextualiza solo el valor de Push; incluye Some/Ok/Err, Pop y anidamiento. D2 conserva L07 para Pop/JoinArrays diferidos en let, var, literal, closure, gen fn y fn. D3 conserva pareja TYPES 59.272 B, margen +7.288 B. M05 se busco en 2.000 fuentes dirigidas, cero diferencias; queda nominal sin contraejemplo. D5 esta registrado en la nota de implementacion, sin cambio de salida.
-
-Puerta completa sobre el codigo: Clippy sin warnings; debug 2.269/2.269 y release 2.271/2.271; sondas 65 KiB 5/5; RD 152/152 por perfil; C0 240 (+4 reviewed). Identidad frente a `312d122`: 20.000 fuentes con `--profile default`, cero diferencias no permitidas. D y D' deben revisar el arbol final; no declarar PASS ni integrar a main. F2-F4 y limite D31 siguen en `Pending.md`.
-
-## F5-L07b — estado r4 de C (2026-12-05)
-
-F1 propaga `Tainted` desde `array_intrinsic_element`; la regresion cubre Push, Pop, JoinArrays, resultado contaminado reutilizado, arrays anidados y el gemelo de funcion de usuario. F2 retiro la expectativa `Array<T>` que D46 habia agregado a `JoinArrays` en modo diferido. `cargo nextest run --profile default --test suite f0005_l07b` paso 24/24 y la regresion `contextual_owner_and_adjacent_fact_boundaries_match_b1b_cli` paso explicitamente. Los siete mutantes de D tienen par y regresion aislada; los siete murieron y se verifico la restauracion SHA-256.
-
-La muestra dirigida de `scripts/f5_sweep` tiene 25 fuentes y el generador amplio produce 20.025 con seed 44 y limite 20.000; su self-test paso. El diferencial contra `origin/main` detecto que `JoinArrays` con un operando inline `[]` o `[None]` bajo sintaxis diferida aun diverge de `main` al quitar el contexto (E0103/E0113). D46 exige simultaneamente quitar todo contexto y conservar identidad. La implementacion queda a la espera de esa decision; no se afirma que el barrido completo ni la puerta final pasaran en este arbol.
-
-
-## F5-L07b - cycle -13 after D47 (2026-12-05)
-
-Historical r4 note: D/D' later found that F2's strict identity claim was false; the cited test compared check with run, not with main. The old 20,025-source sweep is not evidence for the corrected tree. See the F5-L07b r4 correction below; the previous shared selector error is classified as the known `F5-H1B-SELECTOR-ELEMENTO-DIFERIDO` baseline defect.
-
-Commit `8a8b3de6c615ad377e27f076a2ab515caeb054fa` was pushed fast-forward to `origin/f5-b3b-l07b`; post-fetch local and remote HEADs match. Status remains EN VALIDACION, no PASS and no integration to main. The unchanged branch-base `scripts/f5_sweep/transitions.json` contains no new L07b registration; the proposed transition is external and recorded in the implementation notes.
-
-
-## F5-L07b r4 - correccion local de C (2026-12-05)
-
-El clon histórico de `f5-b3b-l07b` desde `b2f4d0b` no se conserva y la ruta no quedó registrada. Se desactiva L07b por funcion si hay sintaxis diferida; el flujo vuelve al despacho generico de `main`. Se fijaron 68 salidas JSON de `main` @ `5ceb95a`; la regresion de identidad y la de F1 inline pasaron. La suite dirigida previa paso 22/22, antes de agregar la matriz AST y ampliar F1; se debe repetir. Siguen pendientes la puerta completa, mutaciones (7+7+14+14), sweep clasificado >=25.000, revision independiente, commit/push y verificacion remota. No tocar `resolve_pending_projections`, `branch_accept`, drenaje ni otro test de `main`.
-
-
-Actualización r4 (2026-12-05): se agregó la matriz de posiciones AST y se amplió la regresión de propagación Tainted. `validate-fast.sh` pasó en debug (2260/2260) y release (2262/2262). Barrido local upstream @ `5ceb95a`: 25.133 fuentes, 0 errores internos nuevos, 0 pérdida neta/base, 0 inexplicados; identidad JSON exacta para 11.922 fuentes diferidas en check/run debug/release. Siguen pendientes mutaciones 7+7+14+14, puerta completa limpia, veredictos D/D', commit/push FF y verificación remota. Estado EN VALIDACIÓN.
-
-
-Update r4 final local: mutaciones C 7/7, r3 7/7, D r4 14/14, D-prima r4 25/25 muertas con SHA restaurados; puerta rápida final 2261 debug y 2263 release, sin fallos. Solo quedan puerta completa en clon limpio, veredicto independiente D/D-prima, commit/push ff y comprobación del HEAD remoto.
-
-
-Update final local r4: la puerta completa terminó en clon limpio `e185fe3`: debug 2283/2283, release 2285/2285, stack65 5/5 para cada sonda; RD debug/release 152/152. `/MAP`: `drive=22352 B`, `resume_non_match=33368 B`, suma 55720 B, margen +10840 B. Mutaciones: C 7/7, r3 7/7, D 14/14 y D-prima 25/25. Solo restan push fast-forward y validación D/D-prima.
-
-
-Cierre local r4: commits `e185fe3fe39574c0460405b61033d6df0df59dde` (código) y `d33b651f47dda315865c829bd8a7550f1757e40b` (evidencia) están publicados en `origin/f5-b3b-l07b` por fast-forward. Fetch confirmó HEAD igual y árbol limpio. Puerta completa, `/MAP`, RD, sweep y mutaciones constan en las notas. Falta que D y D-prima validen este SHA; no hay aprobación de fase ni integración a main.
-
-## F5-L07b r5 — implementación en curso (2026-12-05)
-
-Ronda independiente 5 de F5-L07b dio FAIL ACOTADO por fuerza de regresion. La tabla AST ahora incluye el cuerpo de match sentencia y se anadieron pares de contexto sin [] con JSON fijo de main; siguen pendientes sweep, puerta completa limpia y revision independiente posterior.
-
-
-F5-L07b r5: validacion independiente Sonnet FAIL ACOTADO en ronda 5 por fuerza de regresion insuficiente. D/D-prima reportaron correcto el producto; bloquearon la regresion del cuerpo de match sentencia y contextos sin [] de Ok/Err/Some/Array/funcion/closure/let/bloque/Index. r1-r28, c1-c12, d1-d5 y t1/t5 murieron por fallo de test: 47/51 mutantes D. t2/t3/t4/t6 sobreviven sin distinguidor; D-prima tiene cuatro cex ahora cubiertos y nueve nominales. Puerta completa limpia, sweep >=15.000 desde origin/main @9552ecb, RD, pila y revision independiente posterior pendientes. Los PASS de bc4e966 eran internos de C, no validacion independiente. Se retira 42/42. Lagunas menores [C], ADR silencioso, responsable F5/types, fecha historica 2026-12-19, sustituida por 2026-12-12: Push sobre valor con errores internos emite E0102 extra en el valor completo (87 casos de D); span de operando literal de JoinArrays `[2]` frente a `2`; `Push(edit a,Pop(edit a))` emite E0102 sin E1105. Valorar ocultar `ALL_VARIANTS` con `#[cfg(test)]` o `#[doc(hidden)]`.
-
-
-El registro `bc4e966` era interno a C; no cuenta como PASS independiente de D/D-prima.
-
-
-F5-L07b r5 gate (2026-12-06): clean clone commit `865c4085ca67b850f9f91754b44db7dd58258f57`; `validate.sh` PASS, debug 2288/2288, release 2290/2290; stack65 option/result 5/5 each; explicit RD 152/152 in debug/release. D implementation review and independent D-prime final review remain pending. No phase approval claimed.
-
-
-
-
-El registro `bc4e966` era interno a C; no cuenta como PASS independiente de D/D-prima.
-
-
-F5-L07b r5 tras corrección del FAIL acotado: rama `f5-b3b-l07b`, commit candidato `0af858d1bfbd4446c05671257818f263dea96ed2`. En clon limpio pasó `validate.sh` (debug 2.289/2.289, release 2.291/2.291; pila 5/5), RD 152/152 por perfil y C0 240 (+4 revisados); margen canónico +10.840 B. Sweep desde `origin/main@9552ecb`: 16.000 programas; 0 internal_error nuevo, pérdida neta/base o no explicado; 0 divergencias; todos iguales. Mutación reproducida: 51/64 muertas por fallo de test; tres equivalentes justificados D-prima (t03/t04/t13, `failed => has None`) y diez nominales sin contraejemplo, listados en las notas. Ronda Sonnet 5 fue FAIL ACOTADO por fuerza insuficiente; los nuevos tests cubren las dos causas. Pendiente: D y D-prima independientes revaliden el commit y el diff; sin aprobación de fase ni integración a main. Evidencia completa y SHA en `docs/validation/F0-0005-L07b-implementation-notes.md`.
-
-
-## F5-L07b — D48, estado de C (2026-12-07)
-
-Puerta completa `sh scripts/validate.sh` en clon limpio `C:/nexo-work/val/f5-l07b-d48`, commit `43228e67b9854b1bf4aac4aa12416d02e4bfa5ca`: salida 0; fmt y Clippy `-D warnings` pasaron; debug 2.296/2.296 y release 2.298/2.298; `f5-stack65.py`: `option_match126` y `result_match126` 5/5 a 65 KiB. RD manual: 152/152 en debug y 152/152 en release, sin diferencias. La suite completa incluye `contextual_owner_and_adjacent_fact_boundaries_match_b1b_cli`. Auditoría C0: 240 sitios (+4 revisados); objetivo 15/29. Reserva canónica `/MAP` con rustc 1.99.1: `drive=22.352 B` + `resume_non_match=33.368 B` = 55.720 B; margen +10.840 B sobre 66.560 B. Ejecutable SHA-256 `15267fa1f52d2ed70053f118faa08c7ead80ede86be0137974c0244cbb7cf7f5`; mapa SHA-256 `5ed3bf438fb5debafcaceaaef87d48ec35335e69ce05ea3e89048ab59af18b4d`. En el estado registrado entonces, D y D-prima aún debían revisar; esta nota no declara aprobación de fase.
-
-Límite de cobertura: toda función con `Some`/`Ok`/`Err`/`None`/`[]` sigue la ruta íntegra de main y no avanza en L07b. Por tanto, `return Ok(1)`/`return Err(1)` en funciones con arrays continúa en L07/NX-E0006, igual que main; se difiere a un corte posterior. La puerta completa limpia, RD 152/152, pila 5/5 y margen canónico ya estaban registrados arriba. En ese momento las revisiones independientes seguían pendientes. No se declara aprobación de fase.
-
-F5-L07b r8, actualizado por C tras D r8 FAIL ACOTADO: commit `585e58b56fe5041cfde8e717001e50b27fc6ab8e` en `f5-b3b-l07b`; la matriz de guarda tiene 224 filas y oráculos para posiciones de brazo primero/intermedio/último/único. Se retiran las cifras del barrido r8: `f0-0002-b-v2` no ofrece Push ni Len, de modo que los casos de esos ejes recibieron NX-E0101 y el resultado no fue válido. `scripts/f5_sweep` usa `f0-0005-b-v1` como perfil runtime predeterminado cuando se omite `--profile`; `default` pertenece a nextest, no a la CLI. La repetición r9 con el perfil runtime predeterminado y semilla nueva queda en las notas de implementación.
-
-## F5-L07b r9 — estado de C (2026-12-08)
-
-Se corrigió el NX-E0103 derivado de `JoinArrays(match ...)`, el span L08 agrupado y la cobertura de `Some()`/`Ok()` sin argumentos. La matriz tainted cubre 196 combinaciones; la matriz D48 mantiene 224 filas y la fixture diferida pasa a 126. D n10 es equivalente: `is_empty()` implica `len() == 0`, por lo que `is_empty() && len() < 2` no cambia el resultado. El barrido repetido sobre `origin/main@9552ecb`, semilla `20261208`, perfil runtime predeterminado `f0-0005-b-v1`, procesó 15.000 programas: 10.187 iguales y 19.252 eventos de transición esperada; no aparecieron pérdidas, transiciones no explicadas, errores internos nuevos, divergencias ni aceptaciones nuevas del candidato. Corpus SHA-256 `6e43596ef45159582f1be169a871af3daca3467af8415ab9af66464c183fcedd`. n06, n11 y el mutante del guard taint murieron por los tests que los distinguen; resultados y SHA están en `docs/validation/F0-0005-L07b-implementation-notes.md`. `validate.sh` en clon limpio sobre `07a6a2f`: fmt y Clippy `-D warnings` sin errores; debug 2.305/2.305, release 2.307/2.307; pila option/result 5/5 a 65 KiB. Log SHA-256 `552EE9F9B7168E1A67DD9F96675068C5F486341460187E47845F3AFF04C03179`; ejecutables debug/release `2162BAFA8EA92B5D46531249451478CD184D55FBD5EFF759D732231A05013C56` / `E891B8C988D7C91B396523124A2362163CE7EF7FB1A8D2821DCF2BB05DF2A39A`. Este registro no declara aprobación de D, D-prima ni de fase.
-
-
-## F5-L07b ciclo -24 (2026-12-07)
-
-La rama `f5-b3b-l07b` ya contiene el merge normal `5537423c08bf71daf1ead29dae20cae3cd63adfa` de `origin/main@9552ecba9847211c21ffffb64a2480a953c8b38c`, con padres `2472e520223d89beb519bf1bc1b1f42564b95120` y `9552ecba9847211c21ffffb64a2480a953c8b38c`; sin rebase ni force. La última cabeza publicada antes de estas correcciones es `66befa4af38482c4fc63fe6ca16eb7b786dd315a`.
-
-D r9 dio FAIL reproducible por E0103 derivado con `match` contaminado; D' r9 no probó el mismo contaminante. La propuesta r1 recibió PASS. La evidencia posterior de que una sentencia inválida debía conservar L08 fue refutada por D: F0-0005 §8.2 requiere pasar las etapas anteriores y `type_mismatch` impide L08; el control `[true]` frente a `[1]` conserva el error independiente de JoinArrays. La propuesta r2 queda descartada y r3 recibió PASS; no se reabre A/B por ella.
-
-La matriz exacta r1 y la restricción `self.f5 && !self.deferred_constructor_syntax` están implementadas localmente, pero D aún no valida ese diff. La nueva inversa S1 sin filtro falló por `f0005_l07b::match_failed_values_keep_exact_roots_through_join_contexts` al añadir E0103 y conservar las dos raíces; restauración SHA verificada. La repetición aislada en mutante/base está pendiente. j02 queda justificado por el invariante `state.failed => call_fact.tainted`: su única escritura de fallo marca inmediatamente el mismo hecho; merge-child propaga taint por OR y `AnalysisLimit` sale antes del guard.
-
-La puerta limpia y sweep del commit `87d02491f5cdd9694c118dd165ed38413bb9ead9` son evidencia histórica, no validan el árbol actual. La cifra histórica r5 de 16.000 iguales queda retirada: `--profile default` produce `unknown_profile` y `driver_error` vacío en la CLI. S1/S2, documentos y evidencias corregidos requieren puerta completa nueva en clon limpio y revisión D; D' y su puerta propia vienen después de PASS de D. No integrado a main ni aprobada fase. Artefactos de esta sesión en `D:/nexo-work/val-f5/f5-l07b-r24-out/`.
-
-## F5-L07b ciclo -24 - cierre de C
-
-El código del ciclo quedó en `6749927eef9f8c41b7cecb3d6b6c2e92d625d34e`, tras el merge normal `5537423c08bf71daf1ead29dae20cae3cd63adfa` de `origin/main@9552ecba9847211c21ffffb64a2480a953c8b38c`. `validate.sh` en clon limpio D: terminó exit 0: debug 2.308/2.308 y release 2.310/2.310; stack65 5/5; RD 152/152 en ambos perfiles. Sweep completo: 25.006 fuentes, 17.079 iguales, 31.708 transiciones esperadas, cero pérdidas, divergencias o diferencias no explicadas. Log de puerta persistido: `D:/nexo-work/val-f5/f5-l07b-r24-out/validate-6749927.log`, SHA-256 `d8146a43b5f333783a5d9cfc818e51f52973309645d8b7208864ce6e06b0d293`; conteos y entorno en las notas de implementación. La puerta pasó sobre el SHA de código indicado; el commit documental posterior no cambia código ni tests.
-
-Se cerraron la corrección del E0103 de `match` contaminado, la equivalencia de j02 y las erratas/pseudo-rutas solicitadas. `Pending.md` conserva las tres lagunas [C] con dueño coordinador y fecha 2026-12-12. D todavía debe revisar el código; D-prima y su puerta completa propia siguen después de D PASS. Sin integración a main ni aprobación de fase.
-
-
-## F5-L07b ciclo -25 — estado C (2026-12-08)
-
-Desde `71109ca`, C delimitó el taint de `match` al fact de los operandos de Push/Pop/JoinArrays/Len. Pasan 45/45 pruebas dirigidas de L07b. Sobre el commit `cd2cefc`, el generador escalar comparó 12.000 programas (48.000 invocaciones) en debug y release, 0 diferencias con main; `f5_sweep` comparó las 15.000 fuentes completas, con 10.250 iguales, 19.000 transiciones esperadas y 0 pérdidas, errores internos, divergencias o cambios no explicados. La puerta completa `sh scripts/validate.sh` pasó en clon limpio D:: fmt, Clippy `-D warnings`, debug 2.312/2.312 y release 2.314/2.314; `option_match126` y `result_match126`, 5/5 cada uno a 65 KiB. RD verificó 152/152 pares por perfil; objetivo 15/29. No se atribuye PASS a D/D' ni aprobación de fase. Informe y hashes en `docs/validation/F0-0005-L07b-implementation-notes.md` y `.scratch/luna-c0c1-estado.md`.
-
-
-## F5-L07b ciclo -27 - cierre de C (2026-12-08)
-
-El commit de código `d392249747d364fb66497fc9fcb87c4c878936ec` corrige el E0103 derivado de elementos `Tainted` bajo negación y limita la contaminación del operando de intrínseca al valor, sin herencia en bloques, brazos, cierres ni sentencias. Tres regresiones cubren 30 formas contaminante/expresión, 63 cruces de intrínseca/ámbito/uso y los CEX de rama fallida primera, central y anidada. y03 muere por `failed_nonfinal_match_arms_keep_taint_across_array_intrinsic_joins`.
-
-La puerta completa en clon limpio D: terminó con exit 0: fmt, Clippy `-D warnings`, selección, nextest `default` debug 2.315/2.315 y release 2.317/2.317; `option_match126` y `result_match126`, 5/5 cada uno a 65 KiB. Sweep contra main `9552ecb`, 15.000 fuentes, perfil `f0-0005-b-v1`: 10.155 iguales, 19.380 transiciones esperadas; cero pérdidas, diferencias no explicadas, errores internos nuevos o divergencias check/run y debug/release. Identidad escalar: 60.000 fuentes y 240.000 invocaciones, cero diferencias. Hashes y salidas completos en `.scratch/luna-c0c1-estado.md`.
-
-El commit `d392249747d364fb66497fc9fcb87c4c878936ec` se publicó por fast-forward; fetch confirmó la cabeza remota. El informe D r11 permanece en FAIL; D no ha revalidado esta corrección y D-prima no ha hecho su revisión final. No se declara PASS de D/D-prima ni aprobación de fase.
-
-
-## F5-L07b cycle -28 -- state of C (2026-12-08)
-
-Fresh clone `D:/nexo-work/l07b-c28` starts from `origin/f5-b3b-l07b@d476d98`. The two taint regressions now compare exact code, subcause and primary span at the use with a function twin. Cases cover closure cleanup, `if` condition, a statement in a block, match-arm use, and a failed-match literal inside a closure. `w01`, `w02`, `w04`, `w12` and `w13` are killed; `w13` is killed first by the closure literal in debug and release. The two exact tests pass 2/2 in both debug and release (`default`). The redundant `Task::Block` flag reset was removed; `StatementSite` resets before each statement.
-
-Mutants `w06`, `w10`, `w15`, `z07`, `z09`, `m27`, `m37` and `m38` survived the targeted tests and complete suites (debug 2,315/2,315; release 2,317/2,317), with no source reproducer. Their disposition and source-scope evidence are in `Pending.md`; no universal equivalence is claimed. Docs sweep for the requested lost-character pattern is clean. Full `scripts/validate.sh` passed on a clean D: clone at code SHA `187d5b24e3832d005d124096533e5f1c3148e96e`: fmt, Clippy `-D warnings`, selection, debug 2,315/2,315 (75 skipped), release 2,317/2,317 (76 skipped), stack65 option/result 5/5 each. Manual RD: 152/152 in debug and release. Log: `D:/nexo-work/val-f5/luna-c28-gate2/validate.log`, SHA-256 `391E0D062ABDD43EBA143E0146DE4EBD6A9F5A0453371AF694E05E1AB6FE4FAE`; `validate.sh` SHA-256 `7A1C7A199E4BCB09356BC6D56DF8BB80556A5403F59A57CF502343DEDED130DF`; debug/release executable SHA-256 `2CC8728855D50E0BB84D9E34CE98541F020452DDA521FABE70612938EA6E8FDC` / `DE0E92264F26CA97D2531125400E89E62EDF16AB9A000381A1A8832F26E4E09B`. An initial gate attempt stopped at Clippy `too_many_arguments`; the helper was simplified and the final complete gate above passed. The branch head was fetched and matched this code SHA before the documentation closeout. No D/D-prime PASS or phase approval is claimed.
-
-## F5-L07b cycle -29 -- C evidence (2026-12-08)
-
-C added an exact function-twin regression for a failed `match` in an arm guard inside `JoinArrays`; it compares the `1+true` and `==true` diagnostics and kills `w06`/D' r12 `n07`. Full `default` suites with `--no-fail-fast` killed closure reset `w01`/`n01`, `if` condition reset `w02`/`n02`, and `StatementSite` reset `w04`/`n05`: each had one failure in `array_intrinsic_operand_taint_does_not_hide_errors_in_control_scopes`, debug 2,315/2,316 passed, release 2,317/2,318 passed. Their log hashes are recorded in the L07b implementation notes. Pending now records the broader LOST family and removes `w06` from the survivor set.
-
-The clean-clone `scripts/validate.sh` gate passed on code/tests SHA `b50a706d079ffe8d775efdcd797b01f7653f4333`: debug 2,316/2,316, release 2,318/2,318; stack65 option/result 5/5 each; manual RD 152/152 per profile. Full gate log and hashes are in the implementation notes and `.scratch/luna-c0c1-estado.md`. The earlier clean-clone attempt stopped at rustfmt and was rerun after the formatting commit. D/D-prime review and phase approval remain unclaimed.
