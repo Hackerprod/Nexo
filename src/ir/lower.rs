@@ -11725,6 +11725,26 @@ mod tests {
     }
 
     #[test]
+    fn f5_internal_array_for_closes_each_body_before_advance_and_return() {
+        for (source, expected) in [
+            (
+                "fn Main(){for x in [0,1]{let r=MockOpen(x);if x==0{continue;}break;}}",
+                vec!["open:0:0", "close:0:0", "open:1:1", "close:1:1"],
+            ),
+            (
+                "fn Main(){for x in [0,1]{let r=MockOpen(x);return;}}",
+                vec!["open:0:0", "close:0:0"],
+            ),
+        ] {
+            let program = hidden_f5_range_program(source).expect("typed Array for with resources");
+            let execution =
+                crate::interp::run_scalar(&program, crate::interp::MockEnvironment::empty());
+            assert_eq!(execution.outcome, crate::interp::Outcome::Unit, "{source}");
+            assert_eq!(execution.observations.events(), expected, "{source}");
+        }
+    }
+
+    #[test]
     fn f5_array_for_borrows_source_without_defensive_copy() {
         let program = hidden_f5_range_program("fn Main(){let a=[1,2];for x in a{Print(x);}}")
             .expect("typed borrowed array for");
