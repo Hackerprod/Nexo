@@ -116,6 +116,13 @@ D49_ROLES = {
     "arith": "let x=({F})+1;", "cmp": "let x=({F})<1;", "cmp2": "let x=(({F})<1)<2;", "not": "let x=not ({F});",
     "neg": "let x=-({F});", "push_arg": "var q=[1];Push(edit q,{F});", "len_arg": "let x=Len({F});",
     "idx_operand": "var q=[1];let x=q[{F}];",
+    # if/match como EXPRESION (sintaxis oficial con bloque de valor: `{value:X;}`)
+    "ifx_cond": "let x=if ({F}) then {value:1;} else {value:2;};",
+    "ifx_then": "let x=if t then {value:{F};} else {value:{F};};",
+    "ifx_else": "let x=if t then {value:1;} else {value:{F};};",
+    "matchx_scrut": "let m=match ({F}){1=>{value:1;},_=>{value:2;}};",
+    "matchx_arm": "let m=match 1{1=>{value:{F};},_=>{value:2;}};",
+    "matchx_arm_def": "let m=match 1{1=>{value:1;},_=>{value:{F};}};",
     "let_use_after": "let x={F};var u=1;u=u+1;",           # uso posterior sin arrays
     "match_bad_arm_after": "match (t){true=>{let z={F};},false=>{let z=2;}} let w=1;",
 }
@@ -128,6 +135,19 @@ D49_OPS = {
     "some_call": "let x=(Some)(1);", "some_call_tainted": "let x=(Some)(1+true);",
     "ok_call": "let x:Result<I64,I64>=(Ok)(1);", "err_call_tainted": "let x:Result<I64,I64>=(Err)(1+true);",
     "match_tainted_scrut": "var a=[1];match (Pop(edit a)){_=>{let z=1+t;}}",
+    "ifx_some": "let x=if true then {value:Some(1);} else {value:Some(1);};",
+    "ifx_tainted_then": "let x=if true then {value:1+true;} else {value:2;};",
+    "ifx_mixed": "let x=if t then {value:1;} else {value:true;};",
+    "ifx_operand_push": "var a=[1];Push(edit a,if t then {value:1;} else {value:2;});",
+    "ifx_operand_push_taint": "var a=[1];Push(edit a,if t then {value:1+true;} else {value:2;});",
+    "ifx_operand_push_mixed": "var a=[1];Push(edit a,if t then {value:1;} else {value:true;});",
+    "ifx_operand_len": "var a=[1];let n=Len(if t then {value:a;} else {value:a;});",
+    "ifx_cond_taint": "let x=if (1+true) then {value:1;} else {value:2;};",
+    "matchx_value": "let m=match 1{1=>{value:1;},_=>{value:2;}};",
+    "matchx_taint": "let m=match 1{1=>{value:1+true;},_=>{value:2;}};",
+    "matchx_operand_push": "var a=[1];Push(edit a,match 1{1=>{value:1;},_=>{value:2;}});",
+    "matchx_operand_push_taint": "var a=[1];Push(edit a,match 1{1=>{value:1+true;},_=>{value:2;}});",
+    "matchx_taint_scrut": "let m=match (1+true){1=>{value:1;},_=>{value:2;}};",
     "match_bad_arm_no_arrays": "match (t){true=>{let z=1+true;},false=>{let z=2;}} let w=1;",
     "match_bad_arm_after": "var a=[1];match (t){true=>{Push(edit a,true);},false=>{let z=2;}} let w=Len(a);",
 }
