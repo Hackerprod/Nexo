@@ -9977,10 +9977,10 @@ impl Checker<'_> {
         } else {
             None
         };
-        if let Some(id) = item_variable {
-            if matches!(item, Type::Deferred(_)) {
-                item = Type::Deferred(id);
-            }
+        if let Some(id) = item_variable
+            && matches!(item, Type::Deferred(_))
+        {
+            item = Type::Deferred(id);
         }
         self.graph.locals.insert(
             name_span.start,
