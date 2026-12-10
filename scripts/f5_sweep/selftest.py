@@ -118,6 +118,24 @@ def main():
     assert "transicion esperada" not in lb(t, "tainted1", plus, barr)   # perder E0102: no se whitelistea
     assert lb(t.replace("Pop(edit a)", "Pop(edit a);let z=[]"), "tainted1", barr, plus) == {"correcto->distinto no explicado"}   # diferida
     assert lb("fn Main(){var a=[1,true];let y=Ok(1);let p=Pop(edit a);}", "tainted1", barr, plus) == {"correcto->distinto no explicado"}
+    # D49-barrera-*: solo si la base TIENE NX-E0006 y el candidato NO; añadidos acotados por rol
+    def d49(src, role, base, cand):
+        it = item(base, cand, role=role, expr="x"); it["src"] = src; it["axes"]["container"] = "d49"
+        return {c for c, _ in classify.classify(it, real)}
+    s1 = "fn Main(){var a=[1];let x=(Push(edit a,true)) and t;}"
+    e1105 = R(diags=[("NX-E1105", "active_borrow_conflict", "types", 9)])
+    e1304 = R(diags=[("NX-E1304", "non_exhaustive", "types", 9)])
+    assert d49(s1, "d49_and_l", barr, plus) == {"transicion esperada"}
+    assert d49(s1, "d49_and_l", barr, R(diags=[("NX-E0103", None, "types", 9)])) == {"correcto->distinto no explicado"}
+    assert d49(s1, "d49_and_l", barr, R(diags=[("NX-E0113", None, "types", 9)])) == {"correcto->distinto no explicado"}
+    assert d49(s1, "d49_and_l", barr, e1304) == {"correcto->distinto no explicado"}      # E1304 solo en match
+    assert d49(s1, "d49_match_bool", barr, e1304) == {"transicion esperada"}
+    assert d49(s1, "d49_and_l", ok, plus) == {"correcto->distinto no explicado"}       # sin barrera en la base: no vale
+    assert d49(s1, "d49_and_l", barr, R(diags=[("NX-E0102", "type_mismatch", "types", 9), ("NX-E0006", None, "types", 3)])) == {"correcto->distinto no explicado"}   # el candidato conserva la barrera
+    assert d49(s1, "d49_and_l", barr, e1105) == {"correcto->distinto no explicado"}     # E1105 solo para d49o_idx_operand
+    assert d49("fn Main(){var a=[1];Push(edit a,a[0]);}", "d49o_idx_operand", barr, e1105) == {"transicion esperada"}
+    assert d49("fn Main(){var a=[1];Push(edit q,a[0]);}", "d49o_idx_operand", barr, e1105) == {"correcto->distinto no explicado"}   # fuente distinta
+    assert d49("fn Main(){var a=[];let x=(Push(edit a,true)) and t;}", "d49_and_l", barr, plus) == {"correcto->distinto no explicado"}   # diferida
     it = item(e1, e1)
     it["results"]["cand-release:check"] = e2
     assert "divergencia debug/release" in {c for c, _ in classify.classify(it, [])}

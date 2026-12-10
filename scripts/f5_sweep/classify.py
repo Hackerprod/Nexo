@@ -66,6 +66,11 @@ def _match(rule: dict, item: dict, b: dict, c: dict) -> bool:
     for pat in rule.get("src_excludes", []):      # y NO casar con ninguno (p. ej. sintaxis diferida)
         if re.search(pat, src, re.DOTALL):
             return False
+    base_codes = {d["code"] for d in b.get("diags", [])}
+    if not set(rule.get("base_has_codes", [])) <= base_codes:    # p. ej. la base DEBE tener la barrera NX-E0006
+        return False
+    if set(rule.get("cand_lacks_codes", [])) & {d["code"] for d in c.get("diags", [])}:
+        return False
     lost, added = _lost_added(b, c)
     if "lost_codes" in rule and not lost <= set(rule["lost_codes"]):
         return False
