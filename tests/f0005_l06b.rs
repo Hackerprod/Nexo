@@ -212,6 +212,19 @@ fn deferred_array_for_alias_shares_the_element_variable() {
             48,
             51,
         ),
+        ("fn Main(){let f=fn [](){for x in [1]{}};}", 24, 27),
+        ("gen fn G()->I64{for x in [1]{}yield 1;}fn Main(){}", 16, 19),
+        (
+            "fn Main(){match true{true=>{for x in [1]{}},false=>{}}}",
+            28,
+            31,
+        ),
+        (
+            "fn Main(){let y=if true then {for x in [1]{}value:1;} else {value:2;};}",
+            30,
+            33,
+        ),
+        ("fn Main(){while true{for x in [1]{}break;}}", 21, 24),
         ("fn Main(){for x in [1,2]{let c=-x;}}", 10, 13),
     ];
     for (source, start, end) in barriers {
