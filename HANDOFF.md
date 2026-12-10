@@ -1,5 +1,9 @@
 # Continuación de Nexo
 
+## F5-L06b ciclo 3 (2026-12-10)
+
+Clon fresco `D:/nexo-work/l06b-c3` iniciado en `d83040e` desde `origin/f5-b3b-l06b`. Informe D r1 leído; D' r1 no existe. En curso la corrección del bloqueante D49 c: ligar el alias del `for` a la variable elemento de Array diferido. La adjudicación del sweep se rectifica en notas y Pending: cuatro firmas correctas con gemelos; para E0103, `main` ya daba E0006+E0103. Regresiones añadidas; suites, sweep, mutación y puerta limpia aún pendientes. No se declara PASS de D/D' ni de fase.
+
 ## F5-L06b — ciclo 1 en validación (2026-12-10)
 
 `f5-b3b-l06b` desde `origin/main@61eb139`, commits publicados hasta `bd43061`. L06b tipa `for` sobre Array con aliases inferidos, mantiene L08 como barrera y añade regresiones exactas para B01/B08/N01, H1-F, escapes, `SuspendSafe`/`yield`, cierre de iteración y paridad del generador. Evidencia y límites en `docs/validation/F0-0005-L06b-implementation-notes.md`. La repetición válida de `validate.sh` (JOBS=4), `f5_sweep` ≥15000 y mutación inversa siguen pendientes por ocupación del cerrojo compartido; no se declara PASS de D/D'.

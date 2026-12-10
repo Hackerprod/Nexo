@@ -1,5 +1,9 @@
 # Recuperación de Nexo
 
+## F5-L06b ciclo 3 — recuperación (2026-12-10)
+
+Clon fresco `D:/nexo-work/l06b-c3`, rama `f5-b3b-l06b` desde `d83040e`. El informe D r1 identifica D49 c: el alias de `for` Array no conserva la variable elemento diferida, causando E0103 espurio e `internal_error`; D' r1 no existía. El parche liga el alias a la variable hija del Array y añade regresiones en `tests/f0005_l06b.rs`. Antes del cierre: ejecutar suites, sweep, mutación, puerta limpia y `/MAP` bajo `heavy-lock.py` con JOBS ≤4; publicar por fast-forward sin afirmar PASS de D/D'.
+
 ## F5-L06b — recuperación del implementador (2026-12-10)
 
 Clon de trabajo: `D:/nexo-work/l06b-c1`, rama `f5-b3b-l06b`; clon limpio: `D:/nexo-work/val/l06b-c1-clean`, commit `bd43061a0de3e13039882b094a82b498e7072f7a`. Implementación, regresiones y evidencia reunidas en `docs/validation/F0-0005-L06b-implementation-notes.md`. La puerta limpia preliminar exit 0 no se cuenta como puerta válida: el wrapper elevó CARGO_BUILD_JOBS a 6. Repetir `validate.sh` desde PowerShell interno con JOBS=4 y NEXTEST_TEST_THREADS=4. Después ejecutar las tres tandas del barrido de 5000 cada una, con perfil `f0-0005-b-v1`, y la pasada de mutación; cada trabajo pesado debe usar `heavy-lock.py`, en pasos separados y respetando la espera entre adquisiciones. No tocar el árbol compartido `C:/projects/Nexo`.

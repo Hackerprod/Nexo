@@ -9932,7 +9932,7 @@ impl Checker<'_> {
         if self.generator_item.is_some() && matches!(got, Type::Generator { .. }) {
             self.hidden_for.push(got.clone());
         }
-        let item = match got {
+        let mut item = match got {
             Type::Generator { item, .. } => (*item).clone(),
             Type::I64 if is_range => Type::I64,
             Type::Array(item) => {
@@ -9965,12 +9965,29 @@ impl Checker<'_> {
                 ));
             }
         };
+        // A deferred Array carries its element variable on the constructor
+        // node. Preserve that identity on the loop binding just as an index
+        // expression does; otherwise uses of the alias become detached from
+        // the element constraints (and later writes can panic during replay).
+        let item_variable = if self.f5 {
+            self.expression_variable(iterable)
+                .or_else(|| self.binding_variable_at_source(iterable))
+                .map(|id| self.root(id))
+                .and_then(|root| self.graph.type_nodes.get(&root)?.array_child)
+        } else {
+            None
+        };
+        if let Some(id) = item_variable {
+            if matches!(item, Type::Tainted) || matches!(item, Type::Deferred(_)) {
+                item = Type::Deferred(id);
+            }
+        }
         self.graph.locals.insert(
             name_span.start,
             Known {
                 ty: item,
                 origin: name_span.clone(),
-                variable: None,
+                variable: item_variable,
                 invalid: false,
                 nominal_sources: HashSet::new(),
             },

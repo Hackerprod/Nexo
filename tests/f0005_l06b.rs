@@ -146,6 +146,62 @@ fn valid_for_array_positive_twins_advance_to_l08() {
 }
 
 #[test]
+fn deferred_array_for_alias_shares_the_element_variable() {
+    let valid = [
+        "fn Main(){let a=[];for x in a{let c=x+1;}}",
+        "fn Main(){let a=[];let c=a[0]+1;}",
+        "fn Main(){let a=[];var n0=0;while n0<1{let x=a[0];let c=x+1;n0=n0+1;}}",
+        "fn Main(){var a=[];for x in a{let c=x;}a[0]=7;}",
+        "fn Main(){for x in []{let c=x+1;}}",
+        "fn H(n:I64){}fn Main(){let a=[];for x in a{H(x);if x==1{}let n=-x;}}",
+        "fn Main(){let a=[];let before=a[0];for x in a{let c=x+1;}let after=a[0];}",
+    ];
+    for source in valid {
+        for verb in ["check", "run"] {
+            let (status, output) = invoke(verb, source, "f0-0005-b-v1");
+            assert_eq!(status, 0, "{verb} {source}: {output}");
+            assert_eq!(field(&output, "diagnostics"), "[]", "{verb} {source}");
+        }
+    }
+
+    let invalid = [("fn Main(){for x in [1]{let c:Bool=x;}}", 34, 35)];
+    for (source, start, end) in invalid {
+        for verb in ["check", "run"] {
+            let (status, output) = invoke(verb, source, "f0-0005-b-v1");
+            assert_eq!(status, 1, "{verb} {source}: {output}");
+            let diagnostic = one_diagnostic(&output);
+            assert_primary(diagnostic, "NX-E0102", Some("type_mismatch"), start, end);
+        }
+    }
+
+    let barriers = [
+        ("fn Main(){for x in [true]{let c:Bool=x;}}", 10, 13),
+        ("fn Main(){for x in [1]{}for y in [2]{}}", 10, 13),
+        (
+            "fn Main(){var a=[];for z in [1]{}for x in a{Print(x);}let t=a[0]+1;}",
+            19,
+            22,
+        ),
+        (
+            "gen fn G()->I64{yield 1;}fn Main(){for o in G(){for x in [1]{}}}",
+            48,
+            51,
+        ),
+        ("fn Main(){for x in [1,2]{let c=-x;}}", 10, 13),
+    ];
+    for (source, start, end) in barriers {
+        for verb in ["check", "run"] {
+            let (status, output) = invoke(verb, source, "f0-0005-b-v1");
+            assert_eq!(status, 1, "{verb} {source}: {output}");
+            let diagnostic = one_diagnostic(&output);
+            assert_primary(diagnostic, "NX-E0006", None, start, end);
+            assert_eq!(field(diagnostic, "stage"), "lower");
+            assert_eq!(field(diagnostic, "pending_scope"), "L08");
+        }
+    }
+}
+
+#[test]
 fn for_array_body_keeps_suspend_safe_diagnostics_at_yield() {
     let source = "gen fn G()->I64{let a=[1];for x in a{var y=0;let f=fn [edit y](){y=1;};yield x;Drop(f);}}fn Main(){}";
     for verb in ["check", "run"] {
