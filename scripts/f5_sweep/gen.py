@@ -189,6 +189,25 @@ APIS_EXTRA = {
 TOP = {"ret_fn": "fn G()->I64{{let t=true;let b=false;return {E};}}"}
 NEST = {0: "{E}", 1: "({E})", 2: "(({E}))", 3: "((({E})))"}
 
+# D49 c / F5-L06b: direct Array iteration over deferred elements, including
+# later element resolution and Array-valued iterator expressions.
+FOR_ARRAY_CASES = [
+    ("fn Main(){let a=[];for x in a{let c=x+1;}}", "empty_element"),
+    ("fn Main(){var a=[];for x in a{let c=x;}a[0]=7;}", "late_write_after"),
+    ("fn Main(){var a=[];for x in a{}a[0]=7;}", "late_write_empty_body"),
+    ("fn Main(){let a=[];let before=a[0];for x in a{let c=x+1;}let after=a[0];}", "resolved_before_after"),
+    ("fn Main(){let a=[];for x in (a){let c=x+1;}}", "grouped_iterand"),
+    ("fn Main(){let a=[[]];for x in a[0]{let c=x+1;}}", "indexed_nested_iterand"),
+    ("fn Main(){let a=[];let b=JoinArrays(a,a);for x in b{let c=x+1;}}", "join_iterand"),
+    ("fn Make()->Array<I64>{return [1];}fn Main(){for x in Make(){let c=x+1;}}", "call_iterand"),
+    ("fn Main(){let a=[None];for x in a{let y=x;}}", "none_element"),
+    ("fn Main(){let a=[Some(None)];for x in a{let y=x;}}", "some_none_element"),
+    ("fn Main(){let a=[Ok(None)];for x in a{let y=x;}}", "ok_none_element"),
+    ("fn Main(){let a=[Err(None)];for x in a{let y=x;}}", "err_none_element"),
+    ("fn Main(){var a=[];for x in a{if x==1{}}a[0]=1;}", "late_bool_constraint"),
+    ("fn Main(){var a=[];for x in a{let c=-x;}a[0]=1;}", "late_neg_constraint"),
+]
+
 
 def programs(seed: int, limit: int | None = None, roles=None, exprs=None, apis=None):
     """roles/exprs: listas de nombres para restringir el espacio (el corpus es el del filtro)."""
@@ -282,6 +301,11 @@ def programs(seed: int, limit: int | None = None, roles=None, exprs=None, apis=N
                 "elem": cel, "api": api, "nest": nest, "rhs": rhs}
         pid = hashlib.sha256(src.encode()).hexdigest()[:12]
         yield {"id": pid, "src": src, "axes": axes}
+
+    if roles is None or "for_array_alias" in roles:
+        for src, case in FOR_ARRAY_CASES:
+            yield {"id": hashlib.sha256(src.encode()).hexdigest()[:12], "src": src,
+                   "axes": {"role": "for_array_alias", "case": case}}
 
 
 def corpus_sha(items) -> str:
