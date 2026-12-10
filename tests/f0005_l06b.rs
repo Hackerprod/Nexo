@@ -104,6 +104,20 @@ fn for_array_crosses_l06_and_stops_at_l08() {
 }
 
 #[test]
+fn j_profile_array_for_keeps_its_iterable_primary() {
+    for verb in ["check", "run"] {
+        let (status, output) = invoke(verb, "fn Main(){for x in [1]{}}", "f0-0003-b-v1");
+        assert_eq!(status, 1, "{verb}: {output}");
+        let diagnostic = one_diagnostic(&output);
+        assert_primary(diagnostic, "NX-E0006", None, 19, 22);
+        assert_eq!(field(diagnostic, "stage"), "types");
+        assert_eq!(field(diagnostic, "operation"), "types.check");
+        assert_eq!(field(diagnostic, "feature_id"), "for_iteration");
+        assert_eq!(field(diagnostic, "pending_scope"), "later_adr");
+    }
+}
+
+#[test]
 fn for_array_preserves_borrow_and_iterable_diagnostics() {
     let cases = [
         (
@@ -132,6 +146,17 @@ fn for_array_preserves_borrow_and_iterable_diagnostics() {
                 assert_eq!(field(diagnostic, "found_type"), "Bool");
             }
         }
+    }
+}
+
+#[test]
+fn empty_array_without_element_witness_keeps_nx_e0103() {
+    for verb in ["check", "run"] {
+        let (status, output) = invoke(verb, "fn Main(){for x in []{}}", "f0-0005-b-v1");
+        assert_eq!(status, 1, "{verb}: {output}");
+        let diagnostic = one_diagnostic(&output);
+        assert_primary(diagnostic, "NX-E0103", None, 19, 21);
+        assert_eq!(field(diagnostic, "stage"), "types");
     }
 }
 
@@ -195,13 +220,37 @@ fn deferred_array_for_alias_shares_the_element_variable() {
         assert_eq!(field(&output, "diagnostics"), "[]", "check {source}");
     }
 
-    let invalid = [("fn Main(){for x in [1]{let c:Bool=x;}}", 34, 35)];
-    for (source, start, end) in invalid {
+    let invalid = [
+        (
+            "fn Main(){for x in [1]{let c:Bool=x;}}",
+            34,
+            35,
+            "Bool",
+            "I64",
+        ),
+        (
+            "fn Main(){for x in [true]{let c=-x;}}",
+            33,
+            34,
+            "I64",
+            "Bool",
+        ),
+        (
+            "fn Main(){for x in [1]{let c=not x;}}",
+            33,
+            34,
+            "Bool",
+            "I64",
+        ),
+    ];
+    for (source, start, end, expected, found) in invalid {
         for verb in ["check", "run"] {
             let (status, output) = invoke(verb, source, "f0-0005-b-v1");
             assert_eq!(status, 1, "{verb} {source}: {output}");
             let diagnostic = one_diagnostic(&output);
             assert_primary(diagnostic, "NX-E0102", Some("type_mismatch"), start, end);
+            assert_eq!(field(diagnostic, "expected_type"), expected);
+            assert_eq!(field(diagnostic, "found_type"), found);
         }
     }
 
@@ -232,6 +281,23 @@ fn deferred_array_for_alias_shares_the_element_variable() {
         ),
         ("fn Main(){while true{for x in [1]{}break;}}", 21, 24),
         ("fn Main(){for x in [1,2]{let c=-x;}}", 10, 13),
+        ("fn Main(){let a=[1];for x in move a{Print(x);}}", 20, 23),
+        (
+            "fn Make()->Array<I64>{return [1];}fn Main(){for x in Make(){Print(x);}}",
+            44,
+            47,
+        ),
+        (
+            "fn Main(){let a=[1];for x in JoinArrays(a,a){Print(x);}}",
+            20,
+            23,
+        ),
+        ("fn Main(){let a=[1];for x in (a){Print(x);}}", 20, 23),
+        (
+            "fn Main(){let a=[[1]];for x in a{for y in x{Print(y);}}}",
+            22,
+            25,
+        ),
         (
             "gen fn G()->I64{yield 1;}fn Main(){for x in G(){for y in [1]{Print(y);}}}",
             48,
