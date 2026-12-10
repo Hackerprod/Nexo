@@ -1,5 +1,11 @@
 # Nexo — Pendientes
 
+## F5-L06b — pendientes del implementador (2026-12-10)
+
+- La primera puerta limpia de `bd43061` terminó exit 0 (2331 debug/2333 release), pero el proceso lanzado por `heavy-lock.py` heredó CARGO_BUILD_JOBS=6. No es evidencia válida bajo el límite del corte; repetir la puerta completa con JOBS=4 y NEXTEST_TEST_THREADS=4 en PowerShell hijo.
+- Ejecutar `scripts/f5_sweep` contra `origin/main@61eb139` sobre al menos 15000 fuentes, perfil runtime `f0-0005-b-v1`, antes del cierre. Clasificar cualquier pérdida o diferencia según D49; las diferencias de paridad derivada con el gemelo se registran como deuda [C] con repro y fecha.
+- Ejecutar la pasada única de mutación inversa de los mecanismos Array de L06b. No hay resultados de mutación todavía.
+
 I08: pendiente revisión independiente y aprobación del propietario. La puerta `names::entry` se aplica en `lower.rs` después de completar lowering; la ruta `check_proposed(run_entry)` conserva su orden de prueba después de tipos. El `Resolved` producido por nombres se conserva en `CompilationCheck`; la llamada temprana se retiró de `check_ast` (`src/check.rs:72–78`).
 
 - **E0202 independiente perdido tras bucle (I07b):** `fn F(){let v1:I64=6;Drop(v1);let z2=v1;while(true){}let r=MockOpen(8);let z=r;}` produce hoy solo NX-E0201 `[76,77)` en `check`; el E0202 esperado para `z2` sería `[36,38)`. `tests/i08.rs::e0202_after_while_pins_current_behavior` fija el comportamiento actual. Al corregir la conservación de errores independientes de §§6.3/13.9, cambiar la prueba para exigir NX-E0202 `[36,38)` junto con el error final; no atribuir conformidad al comportamiento actual.
