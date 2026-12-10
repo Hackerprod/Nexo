@@ -39,4 +39,8 @@ El informe D r1 atribuye las 320 transiciones a las cuatro firmas ya descritas a
 
 El ciclo 3 corrige además el bloqueante D49 c: el alias del `for` conserva la identidad de la variable elemento de un Array diferido. Regresiones añadidas para los casos exactos de falsa E0103, `internal_error`, `[]`, alias tardío, uso posterior del elemento, inferencia por llamada/comparación/negación y mismatch de tipo en el alias. El informe D' r1 no existía al iniciar el ciclo. La puerta, sweep, campañas de mutación y validación independiente del árbol final deben registrarse aquí solo tras ejecutarse; este texto no declara PASS de D/D'.
 
+### Evidencia parcial del ciclo 3
+
+Árbol de código y tests: `5fa5a1901776609dd5d6b77d1039cea3a43eba08`. `cargo nextest run --profile default --test suite f0005_l06b` pasó **10/10 debug** y `--release` pasó **10/10 release**, con JOBS=4 y NEXTEST_TEST_THREADS=4. La suite cubre alias diferido y positivos, E0102 sobre el uso del alias, E0105/E0202 y `move`, orden de dos barreras, `for` anidado en generador y posiciones closure/gen/match/if-valor/while, E1105 por escritura/Push/Pop/Drop/reasignación, generador For, `for edit`, E1104/E1204 y el eje `[]`. `cargo fmt --check`, `git diff --check` y `python -B -m scripts.f5_sweep.selftest` pasaron. La puerta completa, sweep comparativo, identidad, mutación con suite completa y `/MAP` aún están pendientes; no se declara PASS de D/D'.
+
 Corpus, resultados, identidad, mutaciones y `/MAP` se conservan bajo `D:/nexo-work/evidence/l06b-c2/`; el resultado de puerta y verificaciones manuales se transcribe arriba. No se declara PASS de D/D' ni aprobacion de fase. La adjudicacion de los 320 cambios y la validacion independiente siguen pendientes.

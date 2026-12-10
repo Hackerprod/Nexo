@@ -8,6 +8,10 @@ Clon fresco `D:/nexo-work/l06b-c3` iniciado en `d83040e` desde `origin/f5-b3b-l0
 
 `f5-b3b-l06b` desde `origin/main@61eb139`, commits publicados hasta `bd43061`. L06b tipa `for` sobre Array con aliases inferidos, mantiene L08 como barrera y añade regresiones exactas para B01/B08/N01, H1-F, escapes, `SuspendSafe`/`yield`, cierre de iteración y paridad del generador. Evidencia y límites en `docs/validation/F0-0005-L06b-implementation-notes.md`. La repetición válida de `validate.sh` (JOBS=4), `f5_sweep` ≥15000 y mutación inversa siguen pendientes por ocupación del cerrojo compartido; no se declara PASS de D/D'.
 
+## F5-L06b ciclo 3 — actualización
+
+El fix D49 c y sus regresiones se publicaron en la rama `f5-b3b-l06b`; el último SHA se registra en `.scratch/luna-c0c1-estado.md`. El módulo `f0005_l06b` pasó 10/10 debug y 10/10 release (`--profile default`, JOBS=4). `scripts/f5_sweep/gen.py` ahora incluye ejes For Array diferidos; el self-test pasó. Puerta completa limpia, sweep comparativo, mutación con suites completas, identidad y `/MAP` siguen pendientes; no se afirma PASS de D/D'.
+
 ## F5-L06b - ciclo 2 (2026-12-10)
 
 Ciclo 2 ejecutado en `D:/nexo-work/l06b-c2`, codigo `0b9532e5964eba99dadbf6feb224b5dbdb6cec27`, base `origin/main@61eb139`. La puerta completa con JOBS=4 y NEXTEST_TEST_THREADS=4 termino exit 0 (2331 debug/2333 release; pila 5/5 y RD 152/152); C0 cubrio 240 sitios y cuatro adicionales revisados, y el objetivo sigue en 15/29. La identidad 226 por 3 perfiles termino con 0 diferencias. Barrido de 15.348 fuentes: 0 perdida neta, 0 `internal_error` nuevo y 0 divergencias; quedan 320 transiciones For Array sin regla adjudicada (E0006 base frente a E0103/E1104/E1105/E1204 candidato), registradas en las notas. Cinco mutantes de los dos archivos cambiados murieron por tests; margen de pila `/MAP` +10.840 B. Evidencia y hashes en `docs/validation/F0-0005-L06b-implementation-notes.md` y `D:/nexo-work/evidence/l06b-c2/`. D/D' y aprobacion de fase siguen pendientes; no se declara PASS.
