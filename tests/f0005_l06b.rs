@@ -315,6 +315,44 @@ fn for_array_reader_blocks_all_structural_mutations() {
 }
 
 #[test]
+fn for_array_preserves_immutable_and_consumed_iterable_diagnostics() {
+    let cases = [
+        (
+            "fn Main(){let a=[1];for x in a{}a=[2];}",
+            "a=[2]",
+            "NX-E0105",
+            None,
+        ),
+        (
+            "fn Main(){let a=[1];Drop(a);for x in a{}}",
+            "for x in a",
+            "NX-E0202",
+            Some("definitely_consumed"),
+        ),
+        (
+            "fn Main(){let a=[1];let b=move a;for x in a{}}",
+            "for x in a",
+            "NX-E0202",
+            Some("definitely_consumed"),
+        ),
+    ];
+    for (source, marker, code, subcause) in cases {
+        let start = source.find(marker).unwrap() as u64;
+        let target = if code == "NX-E0105" {
+            start
+        } else {
+            start + "for x in ".len() as u64
+        };
+        for verb in ["check", "run"] {
+            let (status, output) = invoke(verb, source, "f0-0005-b-v1");
+            assert_eq!(status, 1, "{verb} {source}: {output}");
+            let diagnostic = one_diagnostic(&output);
+            assert_primary(diagnostic, code, subcause, target, target + 1);
+        }
+    }
+}
+
+#[test]
 fn for_edit_keeps_its_existing_parse_diagnostic() {
     for verb in ["check", "run"] {
         let (status, output) = invoke(verb, "fn Main(){for edit x in [1]{}}", "f0-0005-b-v1");
