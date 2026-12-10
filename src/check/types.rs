@@ -14030,7 +14030,9 @@ impl Checker<'_> {
                 if got == Type::Tainted {
                     return Ok(Type::Tainted);
                 }
-                if got != Type::I64 {
+                if got != Type::I64
+                    && !matches!(got, Type::Deferred(id) if self.concrete(id).is_some_and(|(ty, _)| ty == Type::I64))
+                {
                     return Err(mismatch(
                         Self::primary_span(value),
                         Self::primary_span(value),
@@ -14046,7 +14048,9 @@ impl Checker<'_> {
                 if got == Type::Tainted {
                     return Ok(Type::Tainted);
                 }
-                if got != Type::Bool {
+                if got != Type::Bool
+                    && !matches!(got, Type::Deferred(id) if self.concrete(id).is_some_and(|(ty, _)| ty == Type::Bool))
+                {
                     return Err(mismatch(
                         Self::primary_span(value),
                         Self::primary_span(value),

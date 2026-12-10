@@ -161,6 +161,12 @@ fn deferred_array_for_alias_shares_the_element_variable() {
         "fn H(n: view I64){}fn Main(){let a=[];for x in a{H(x);if x==1{}let n=-x;}}",
         "fn Main(){var a=[];for x in a{let c=x;}a[0]=7;}",
         "fn Main(){let a=[];let before=a[0];for x in a{let c=x+1;}let after=a[0];}",
+        "fn Main(){var a=[];for x in a{let c=-x;}}",
+        "fn Main(){var a=[];for x in a{let c=not x;}}",
+        "fn Main(){var a=[];for x in a{Print(x);}a[0]=1;}",
+        "fn Main(){var a=[];for x in [a]{let y=x;}a[0]=1;}",
+        "fn Main(){var a=[];for x in a{let y=x[0]+1;}a[0]=[1];}",
+        "fn Main(){var a=[];for x in a{for y in x{Print(y);}}a[0]=[1];}",
     ];
     for source in array_for_cases {
         for verb in ["check", "run"] {
@@ -226,6 +232,11 @@ fn deferred_array_for_alias_shares_the_element_variable() {
         ),
         ("fn Main(){while true{for x in [1]{}break;}}", 21, 24),
         ("fn Main(){for x in [1,2]{let c=-x;}}", 10, 13),
+        (
+            "gen fn G()->I64{yield 1;}fn Main(){for x in G(){for y in [1]{Print(y);}}}",
+            48,
+            51,
+        ),
     ];
     for (source, start, end) in barriers {
         for verb in ["check", "run"] {

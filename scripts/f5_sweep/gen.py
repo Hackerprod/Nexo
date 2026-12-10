@@ -206,6 +206,9 @@ FOR_ARRAY_CASES = [
     ("fn Main(){let a=[Err(None)];for x in a{let y=x;}}", "err_none_element"),
     ("fn Main(){var a=[];for x in a{if x==1{}}a[0]=1;}", "late_bool_constraint"),
     ("fn Main(){var a=[];for x in a{let c=-x;}a[0]=1;}", "late_neg_constraint"),
+    ("fn Main(){var a=[];for x in [a]{let y=x;}a[0]=1;}", "nested_array_alias"),
+    ("fn Main(){var a=[];for x in a{for y in x{Print(y);}}a[0]=[1];}", "nested_for_alias"),
+    ("fn Main(){var a=[];for x in a{Print(x);}a[0]=1;}", "late_print_then_write"),
 ]
 
 

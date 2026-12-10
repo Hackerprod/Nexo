@@ -11625,11 +11625,9 @@ mod tests {
                     Some((span, iterable))
                 })
                 .unwrap();
-            assert!(
-                checked
-                    .inferred
-                    .array_fors
-                    .contains(&(statement_span.start, statement_span.end)),
+            assert_eq!(
+                checked.inferred.array_fors,
+                std::collections::HashSet::from([(statement_span.start, statement_span.end)]),
                 "{source}: array_fors={:?}, iterable_type={:?}",
                 checked.inferred.array_fors,
                 checked
@@ -11637,10 +11635,10 @@ mod tests {
                     .expressions
                     .get(&(iterable.span().start, iterable.span().end))
             );
-            let barrier = f5_capabilities(&ast, checked.resolved.as_ref(), Some(&checked.inferred))
-                .first
-                .unwrap()
-                .1;
+            let capabilities =
+                f5_capabilities(&ast, checked.resolved.as_ref(), Some(&checked.inferred));
+            let (raw_start, barrier) = capabilities.first.unwrap();
+            assert_eq!(raw_start, statement_span.start);
             assert_eq!(
                 (barrier.start, barrier.end),
                 (statement_span.start, statement_span.start + 3),
