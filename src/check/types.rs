@@ -10851,6 +10851,19 @@ impl Checker<'_> {
             }
         }
         #[inline(never)]
+        fn inherit_failed_binary_operand(
+            checker: &mut Checker<'_>,
+            visit: FactId,
+            result: &Result<Type, Box<Diagnostic>>,
+        ) {
+            // Array intrinsics can return Tainted without exporting their
+            // fact. The operator consumes the synthesized result itself.
+            if matches!(result, Ok(ty) if internal_state(ty) == Some(Type::Tainted)) {
+                checker.graph.fact_mut(visit).tainted = true;
+            }
+        }
+
+        #[inline(never)]
         fn enter_binary<'a>(
             checker: &mut Checker<'_>,
             visit: FactId,
@@ -11916,12 +11929,7 @@ impl Checker<'_> {
                         );
                         return Resume::Evaluate(visit);
                     }
-                    // A failed child can return Tainted without exporting its
-                    // fact to this operator (array intrinsics do this). The
-                    // consumer must use the result itself as causal evidence.
-                    if matches!(&result, Ok(ty) if internal_state(ty) == Some(Type::Tainted)) {
-                        checker.graph.fact_mut(visit).tainted = true;
-                    }
+                    inherit_failed_binary_operand(checker, visit, &result);
                     if let (
                         Expr::Binary {
                             op, left, right, ..
