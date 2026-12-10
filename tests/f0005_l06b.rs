@@ -75,10 +75,18 @@ fn field_occurrence<'a>(diagnostic: &'a str, name: &str, occurrence: usize) -> &
 }
 
 fn assert_primary(diagnostic: &str, code: &str, subcause: Option<&str>, start: u64, end: u64) {
-    assert_eq!(field(diagnostic, "code"), code);
-    assert_eq!(field(diagnostic, "subcause"), subcause.unwrap_or("null"));
-    assert_eq!(field(diagnostic, "start"), start.to_string());
-    assert_eq!(field(diagnostic, "end"), end.to_string());
+    assert_eq!(field(diagnostic, "code"), code, "{diagnostic}");
+    assert_eq!(
+        field(diagnostic, "subcause"),
+        subcause.unwrap_or("null"),
+        "{diagnostic}"
+    );
+    assert_eq!(
+        field(diagnostic, "start"),
+        start.to_string(),
+        "{diagnostic}"
+    );
+    assert_eq!(field(diagnostic, "end"), end.to_string(), "{diagnostic}");
 }
 
 #[test]
@@ -147,24 +155,33 @@ fn valid_for_array_positive_twins_advance_to_l08() {
 
 #[test]
 fn deferred_array_for_alias_shares_the_element_variable() {
-    let valid_run = [
+    let array_for_cases = [
         "fn Main(){let a=[];for x in a{let c=x+1;}}",
         "fn Main(){for x in []{let c=x+1;}}",
-        "fn H(n:I64){}fn Main(){let a=[];for x in a{H(x);if x==1{}let n=-x;}}",
+        "fn H(n: view I64){}fn Main(){let a=[];for x in a{H(x);if x==1{}let n=-x;}}",
+        "fn Main(){var a=[];for x in a{let c=x;}a[0]=7;}",
+        "fn Main(){let a=[];let before=a[0];for x in a{let c=x+1;}let after=a[0];}",
     ];
-    for source in valid_run {
+    for source in array_for_cases {
         for verb in ["check", "run"] {
             let (status, output) = invoke(verb, source, "f0-0005-b-v1");
-            assert_eq!(status, 0, "{verb} {source}: {output}");
-            assert_eq!(field(&output, "diagnostics"), "[]", "{verb} {source}");
+            assert_eq!(status, 1, "{verb} {source}: {output}");
+            let diagnostic = one_diagnostic(&output);
+            let start = source.find("for x").unwrap() as u64;
+            assert_eq!(
+                field(diagnostic, "code"),
+                "NX-E0006",
+                "{verb} {source}: {output}"
+            );
+            assert_primary(diagnostic, "NX-E0006", None, start, start + 3);
+            assert_eq!(field(diagnostic, "stage"), "lower");
+            assert_eq!(field(diagnostic, "pending_scope"), "L08");
         }
     }
 
     let valid_check = [
         "fn Main(){let a=[];let c=a[0]+1;}",
         "fn Main(){let a=[];var n0=0;while n0<1{let x=a[0];let c=x+1;n0=n0+1;}}",
-        "fn Main(){var a=[];for x in a{let c=x;}a[0]=7;}",
-        "fn Main(){let a=[];let before=a[0];for x in a{let c=x+1;}let after=a[0];}",
     ];
     for source in valid_check {
         let (status, output) = invoke("check", source, "f0-0005-b-v1");
