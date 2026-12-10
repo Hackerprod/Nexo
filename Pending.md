@@ -732,3 +732,12 @@ Los 31 mutantes de D' r14 se aplicaron individualmente en `src/check/types.rs`; 
 `u06` de D' quedó resuelto por la regla de consumidor en `8f7bb96`: `fn Main(){var a=[[1]];let x=JoinArrays([1],a[((1+true))])+1;}` y su gemelo de función emiten únicamente `NX-E0102/type_mismatch` en `true` (debug/release, `check`/`run`, comprobación de 2026-12-09).
 
 Las dos deudas [C] restantes son de paridad de diagnósticos derivados; no se clasifican como defectos de aceptación ni como errores E0103/E0113 espurios. La regla de consumidor de `8f7bb96` elimina los dos E0103 espurios del objetivo principal (`JoinArrays(a,[1+true])+1` y `Pop(edit a[1+true])+1`), y la regresión exacta de `d06` pasa en la puerta completa debug/release. La validación independiente D/D' sigue pendiente.
+
+**Deudas [C] añadidas por las rondas 15–16 de validación (D49), revisión 2026-12-19, dueño: coordinador.** Ninguna acepta fuente inválida, rompe identidad con `main` en funciones con disparador ni emite NX-E0103/NX-E0113 espurios; son paridad de diagnósticos derivados con el gemelo función de usuario:
+
+- `r06` (D r16): `fn Main(){var b=[[1]];let x=(Pop(edit b[true])<1)<2;}`: el candidato coincide con el gemelo (1 NX-E0102); el mutante que limita la regla de consumidor a operadores aritméticos añade un NX-E0102 en `2`. Falta regresión exacta que lo mate.
+- `d19` y `e02` (D r16): mutantes que sobreviven el filtro con diferencias solo de NX-E0102 extra o `related_spans`; repros en `D:/nexo-work/val-f5/d-l07br16-out/`.
+- `h04` y `h08` (D' r16): sobreviven las 63 pruebas con contraejemplo solo en NX-E0102/NX-E1303 derivados, p. ej. `fn Main(){var a=[1];Push(edit a,JoinArrays(a,[1+true])<1);}`. `h06` sin programa distinguidor.
+- Familia de paridad derivada (D r16 y D' r16, ~496 filas de diferencia de conteo/código derivado frente al gemelo, ninguna con E0103/E0113): `Push(edit p,Len(Pop(edit a[true])))` (2 NX-E0102 contra 1), y consumidores `and`, condiciones `if`/`while` y E1303 en `match` con intrínseca fallida; dueño del arnés: añadir estos ejes a `scripts/f5_sweep/gen.py` (coordinador, 2026-12-12).
+- `scripts/i07c_span_audit.py --self-test` falla igual en `main` @ `9552ecb` (ancla `types.rs:7078`); dueño I07c. La entrada añadida por Luna a `LOWERING_BASELINE` de ese script no corrige el ancla obsoleto.
+- El `f5_sweep` de 15.000 fuentes lo ejecutó Sol (0 pérdidas, 0 divergencias); D midió 3.000 y D' 6.000, todos con 0 pérdidas netas.
