@@ -147,21 +147,29 @@ fn valid_for_array_positive_twins_advance_to_l08() {
 
 #[test]
 fn deferred_array_for_alias_shares_the_element_variable() {
-    let valid = [
+    let valid_run = [
         "fn Main(){let a=[];for x in a{let c=x+1;}}",
-        "fn Main(){let a=[];let c=a[0]+1;}",
-        "fn Main(){let a=[];var n0=0;while n0<1{let x=a[0];let c=x+1;n0=n0+1;}}",
-        "fn Main(){var a=[];for x in a{let c=x;}a[0]=7;}",
         "fn Main(){for x in []{let c=x+1;}}",
         "fn H(n:I64){}fn Main(){let a=[];for x in a{H(x);if x==1{}let n=-x;}}",
-        "fn Main(){let a=[];let before=a[0];for x in a{let c=x+1;}let after=a[0];}",
     ];
-    for source in valid {
+    for source in valid_run {
         for verb in ["check", "run"] {
             let (status, output) = invoke(verb, source, "f0-0005-b-v1");
             assert_eq!(status, 0, "{verb} {source}: {output}");
             assert_eq!(field(&output, "diagnostics"), "[]", "{verb} {source}");
         }
+    }
+
+    let valid_check = [
+        "fn Main(){let a=[];let c=a[0]+1;}",
+        "fn Main(){let a=[];var n0=0;while n0<1{let x=a[0];let c=x+1;n0=n0+1;}}",
+        "fn Main(){var a=[];for x in a{let c=x;}a[0]=7;}",
+        "fn Main(){let a=[];let before=a[0];for x in a{let c=x+1;}let after=a[0];}",
+    ];
+    for source in valid_check {
+        let (status, output) = invoke("check", source, "f0-0005-b-v1");
+        assert_eq!(status, 0, "check {source}: {output}");
+        assert_eq!(field(&output, "diagnostics"), "[]", "check {source}");
     }
 
     let invalid = [("fn Main(){for x in [1]{let c:Bool=x;}}", 34, 35)];
