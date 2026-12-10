@@ -747,3 +747,9 @@ Las dos deudas [C] restantes son de paridad de diagnósticos derivados; no se cl
 - Familia de paridad derivada (D r16 y D' r16, ~496 filas de diferencia de conteo/código derivado frente al gemelo, ninguna con E0103/E0113): `Push(edit p,Len(Pop(edit a[true])))` (2 NX-E0102 contra 1), y consumidores `and`, condiciones `if`/`while` y E1303 en `match` con intrínseca fallida; dueño del arnés: añadir estos ejes a `scripts/f5_sweep/gen.py` (coordinador, 2026-12-12).
 - `scripts/i07c_span_audit.py --self-test` falla igual en `main` @ `9552ecb` (ancla `types.rs:7078`); dueño I07c. La entrada añadida por Luna a `LOWERING_BASELINE` de ese script no corrige el ancla obsoleto.
 - El `f5_sweep` de 15.000 fuentes lo ejecutó Sol (0 pérdidas, 0 divergencias); D midió 3.000 y D' 6.000, todos con 0 pérdidas netas.
+
+
+## F5-L06b - ciclo 2, pendientes de adjudicacion (2026-12-10)
+
+- Revisar los 320 `correcto→distinto sin regla` del barrido: cinco grupos de for-array, 64 E0103, 64 E1104, 128 E1105 y 64 E1204 frente a E0006 de `origin/main`. No se adjudican como transiciones esperadas por este informe; aportar criterio normativo y resultado esperado antes de D.
+- La implementacion no declara PASS de D/D' ni aprobacion de F5. La validacion independiente debe recibir el arbol y los artefactos registrados, y confirmar la fidelidad al alcance.
