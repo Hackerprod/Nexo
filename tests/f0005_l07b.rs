@@ -1310,6 +1310,88 @@ fn failed_match_in_array_intrinsic_place_indexes_matches_function_twins_exactly(
 }
 
 #[test]
+fn failed_array_intrinsic_results_do_not_create_binary_diagnostics() {
+    let calls = [
+        (
+            "var a=[1];",
+            "JoinArrays(a,[1+true])",
+            "User(a,[1+true])",
+            "fn User(x:view Array<I64>,y:view Array<I64>)->Array<I64>{return x;}",
+        ),
+        (
+            "var a=[[1]];",
+            "Pop(edit a[1+true])",
+            "User(edit a[1+true])",
+            "fn User(a:edit Array<I64>)->I64{return 0;}",
+        ),
+    ];
+    for (setup, intrinsic, user, definition) in calls {
+        for op in ["+", "-", "*", "/", "%", "==", "<"] {
+            for (intrinsic_body, user_body) in [
+                (
+                    format!("let x={intrinsic}{op}1;"),
+                    format!("let x={user}{op}1;"),
+                ),
+                (
+                    format!("let x=1{op}{intrinsic};"),
+                    format!("let x=1{op}{user};"),
+                ),
+                (
+                    format!("let x={intrinsic};let y=x{op}1;"),
+                    format!("let x={user};let y=x{op}1;"),
+                ),
+            ] {
+                let inline = format!("fn Main(){{{setup}{intrinsic_body}}}");
+                let twin = format!("{definition}fn Main(){{{setup}{user_body}}}");
+                assert_intrinsic_matches_function_twin(&inline, &twin, 1);
+            }
+        }
+    }
+}
+
+#[test]
+fn nested_failed_match_intrinsic_keeps_independent_value_error() {
+    let inline = "fn Main(){var a=[[[1]]];var p=[[1]];Push(edit p,Len(Pop(edit a[match 1{1=>{value:1+true;},_=>{value:2;}}])));}";
+    let twin = "fn Q(a:edit Array<Array<I64>>)->Array<I64>{return [1];}fn R(x:view Array<I64>)->I64{return 1;}fn P(a:edit Array<Array<I64>>,v:view Array<I64>){}fn Main(){var a=[[[1]]];var p=[[1]];P(edit p,R(Q(edit a[match 1{1=>{value:1+true;},_=>{value:2;}}])));}";
+    for (source, derived_start, derived_end, root_start) in
+        [(inline, 48, 107, 83), (twin, 189, 244, 220)]
+    {
+        assert_eq!(&source[root_start..root_start + 4], "true");
+        let expected = vec![
+            (
+                "NX-E0102".to_owned(),
+                Some("type_mismatch".to_owned()),
+                derived_start,
+                derived_end,
+            ),
+            (
+                "NX-E0102".to_owned(),
+                Some("type_mismatch".to_owned()),
+                root_start,
+                root_start + 4,
+            ),
+        ];
+        for (exit, output) in both(source) {
+            assert_eq!(exit, 1, "{output}");
+            let actual = diagnostic_objects(&output)
+                .into_iter()
+                .map(|object| {
+                    let primary = object.find("\"primary_span\":{").unwrap();
+                    let span = &object[primary..];
+                    (
+                        json_string_field(&object, "code").unwrap().to_owned(),
+                        json_string_field(&object, "subcause").map(str::to_owned),
+                        json_number_field(span, "start"),
+                        json_number_field(span, "end"),
+                    )
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(actual, expected, "{source}: {output}");
+        }
+    }
+}
+
+#[test]
 fn if_array_operand_assignment_match_matches_function_call_twin() {
     let body = "if true then {b=match 1{1=>{value:1+true;},_=>{value:2;}};value:a;}else{value:a;}";
     let inline = format!("fn Main(){{var a=[1];var b=true;let j=JoinArrays({body},a);}}");

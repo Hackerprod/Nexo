@@ -11916,6 +11916,12 @@ impl Checker<'_> {
                         );
                         return Resume::Evaluate(visit);
                     }
+                    // A failed child can return Tainted without exporting its
+                    // fact to this operator (array intrinsics do this). The
+                    // consumer must use the result itself as causal evidence.
+                    if matches!(&result, Ok(ty) if internal_state(ty) == Some(Type::Tainted)) {
+                        checker.graph.fact_mut(visit).tainted = true;
+                    }
                     if let (
                         Expr::Binary {
                             op, left, right, ..
