@@ -96,6 +96,41 @@ ROLES_L07B = {
     "push_join_len": "Push(edit a,Len(JoinArrays(a,a)));",
 }
 L07B_CONT = ("def", "int", "bool", "def2", "int2", "tainted1", "tainted2", "taintq")
+# D49 (rondas 15-16 de F5-L07b): intrinsecas FALLIDAS y TAINTED usadas como operando/consumidor.
+# D49_FAIL: nombre -> (declaraciones, expresion); D49_ROLES: consumidor con {F}; D49_OPS: operandos especiales (sin {F}).
+D49_FAIL = {
+    "len_pop_true": ("var a=[[1]];", "Len(Pop(edit a[true]))"),        # (2 NX-E0102 vs 1 en el gemelo)
+    "len_pop_taint": ("var a=[[[1]]];var p=[[1]];", "Len(Pop(edit a[1+true]))"),
+    "pop_true": ("var b=[[1]];", "Pop(edit b[true])"),
+    "len_join_taint": ("var a=[1];", "Len(JoinArrays(a,[1+true]))"),
+    "join_taint": ("var a=[1];", "JoinArrays(a,[1+true])"),
+    "push_true": ("var a=[1];", "Push(edit a,true)"),
+    "push_push_true": ("let t0=1+true;var a=[1];", "Push(edit a,Push(edit a,true))"),
+    "len_ctor_taint": ("", "Len([1+true])"),                           # Len(<constructor>)
+}
+D49_ROLES = {
+    "and_l": "let x=({F}) and t;", "and_r": "let x=t and ({F});", "or_l": "let x=({F}) or t;",
+    "if_cond": "if ({F}){}", "while_cond": "while ({F}){break;}",
+    "match_any": "match ({F}){_=>{let z=1;}}", "match_bool": "match ({F}){true=>{let z=1;},false=>{let z=2;}}",
+    "match_int": "match ({F}){0=>{let z=1;},_=>{let z=2;}}", "match_opt": "match ({F}){Some(v)=>{let z=1;},None=>{let z=2;}}",
+    "arith": "let x=({F})+1;", "cmp": "let x=({F})<1;", "cmp2": "let x=(({F})<1)<2;", "not": "let x=not ({F});",
+    "neg": "let x=-({F});", "push_arg": "var q=[1];Push(edit q,{F});", "len_arg": "let x=Len({F});",
+    "idx_operand": "var q=[1];let x=q[{F}];",
+    "let_use_after": "let x={F};var u=1;u=u+1;",           # uso posterior sin arrays
+    "match_bad_arm_after": "match (t){true=>{let z={F};},false=>{let z=2;}} let w=1;",
+}
+D49_OPS = {
+    "len_ctor_arr": "let x=Len([1]);", "len_ctor_empty": "let x=Len([]);", "len_ctor_mixed": "let x=Len([1,true]);",
+    "len_ctor_some": "let x=Len(Some(1));", "len_ctor_none": "let x=Len(None);", "len_ctor_ok": "let x=Len(Ok(1));",
+    "len_ctor_nested": "let x=Len([[1+true]]);",
+    "idx_operand": "var a=[1];Push(edit a,a[0]);", "idx_operand_bad": "var a=[1];Push(edit a,a[true]);",
+    "idx_join": "var a=[1];let c=JoinArrays(a,[a[0]]);", "idx_join_bad": "var a=[1];let c=JoinArrays(a,[a[true]]);",
+    "some_call": "let x=(Some)(1);", "some_call_tainted": "let x=(Some)(1+true);",
+    "ok_call": "let x:Result<I64,I64>=(Ok)(1);", "err_call_tainted": "let x:Result<I64,I64>=(Err)(1+true);",
+    "match_tainted_scrut": "var a=[1];match (Pop(edit a)){_=>{let z=1+t;}}",
+    "match_bad_arm_no_arrays": "match (t){true=>{let z=1+true;},false=>{let z=2;}} let w=1;",
+    "match_bad_arm_after": "var a=[1];match (t){true=>{Push(edit a,true);},false=>{let z=2;}} let w=Len(a);",
+}
 # Roles de escritura/lectura indexada con selector (E) y valor (R): (plantilla, contenedores permitidos).
 # Cubren z[E]=r, z[E]+=r, z[a[E]]=r, q[0][SEL]=v, q[SEL][0]=v y las lecturas equivalentes.
 IDX1, IDX2 = ("def", "int", "bool"), ("def2", "int2")
@@ -173,6 +208,13 @@ def programs(seed: int, limit: int | None = None, roles=None, exprs=None, apis=N
                 continue
             for x in xs:
                 combos.append((r, ("-", "", "-"), cm[cn], "none", 0, x))
+    for r in sorted(D49_ROLES):
+        r = "d49_" + r
+        for fn_ in sorted(D49_FAIL):
+            combos.append((r, (fn_, D49_FAIL[fn_][1], "-"), ("d49", D49_FAIL[fn_][0], "-"), "none", 0, None))
+    for r in sorted(D49_OPS):
+        r = "d49o_" + r
+        combos.append((r, ("-", "", "-"), ("d49", "", "-"), "none", 0, None))
     if roles is not None:
         combos = [c for c in combos if c[0] in roles]
     if apis is not None:
@@ -189,6 +231,15 @@ def programs(seed: int, limit: int | None = None, roles=None, exprs=None, apis=N
             src = "fn Main(){" + "let t=true;" + cpre + body + "}"
             axes = {"role": role, "expr": "-", "expr_type": "-", "container": cn, "elem": cel, "api": "none", "nest": 0, "rhs": None, "x": rhs}
             if src in seen_l07b:      # p. ej. jn_left y jn_right con X=a dan la misma fuente
+                continue
+            seen_l07b.add(src)
+            yield {"id": hashlib.sha256(src.encode()).hexdigest()[:12], "src": src, "axes": axes}
+            continue
+        if role.startswith(("d49_", "d49o_")):
+            tpl = D49_ROLES[role[4:]].replace("{F}", et) if role.startswith("d49_") else D49_OPS[role[5:]]
+            src = "fn Main(){let t=true;let b=false;" + cpre + tpl + "}"
+            axes = {"role": role, "expr": en, "expr_type": "-", "container": cn, "elem": cel, "api": "none", "nest": 0, "rhs": None}
+            if src in seen_l07b:
                 continue
             seen_l07b.add(src)
             yield {"id": hashlib.sha256(src.encode()).hexdigest()[:12], "src": src, "axes": axes}

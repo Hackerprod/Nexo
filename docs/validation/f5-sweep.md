@@ -85,3 +85,13 @@ D y D' hallaron que F5-F4 pierde un diagnóstico de la base: `fn Main(){let t=tr
 semilla 1, `--roles widx_*,ridx_2d_*,index_read,index_assign,index_nested --exprs bad_arith_l,bad_or_l,bad_add_r,bad_mul_r,bad_mod_or,q7,ctl_both,and,or,not,cmp,arith --limit 2500`:
 260 programas (1.040 invocaciones, las 4 por programa) con `perdida de diagnostico de base`, todos con `index_assign`/`widx_*` (escritura indexada) y expresión
 `bad_arith_l`/`bad_or_l`/`bad_mul_r`/`bad_mod_or`/`q7`; 0 en los controles (`ctl_both`, `and`, `or`, `not`, `cmp`, `arith`, `bad_add_r`) y 0 en lecturas; 1.452 `igual`; 0 `internal_error nuevo`.
+
+## Ejes D49 (rondas 15–16 de F5-L07b)
+
+Roles `d49_<consumidor>` (intrínseca fallida `{F}` como operando) y `d49o_<operando>` (formas aisladas), combinados con:
+
+- **Intrínsecas fallidas** (`D49_FAIL`): `Len(Pop(edit a[true]))`, `Len(Pop(edit a[1+true]))`, `Pop(edit b[true])`, `Len(JoinArrays(a,[1+true]))`, `JoinArrays(a,[1+true])`, `Push(edit a,true)`, `Push(edit a,Push(edit a,true))`, `Len([1+true])` (Len de constructor).
+- **Consumidores** (`D49_ROLES`): `and`/`or`, condición de `if`/`while`, `match` (cualquiera, `Bool`, entero, `Option` → E1303/E1325), aritmética, comparación y comparación anidada, `not`, `-`, argumento de `Push`/`Len`, índice como operando, uso posterior sin arrays, brazo erróneo con uso posterior.
+- **Operandos aislados** (`D49_OPS`): `Len(<constructor>)` (`[1]`, `[]`, `[1,true]`, `Some`, `None`, `Ok`, `[[1+true]]`), índice como operando de `Push`/`JoinArrays`, `(Some)(1)`, `(Ok)(1)`, `(Err)(1+true)`, `match` con escrutinio contaminado y brazo erróneo sin arrays / con `Len(a)` posterior.
+
+Nota: la `if`-expresión (`let x=if (t){1}else{2};`) y el `match` como expresión **no están en la gramática oficial** (NX-E0002 en base y candidato), por eso no hay eje de operando `if`/`match`-expresión: solo sus formas de sentencia. Como siempre, una diferencia solo es bloqueante si la clasificación no la explica (pérdida neta, internal_error, divergencias); la paridad de diagnósticos derivados con el gemelo de función es deuda [C] de D49 (revisión 2026-12-19), no defecto de aceptación.
