@@ -70,5 +70,158 @@
     "added_codes": [
       "NX-E0102"
     ]
+  },
+  {
+    "id": "D49-barrera-E0102",
+    "why": "D49/L07b: la base devuelve solo la barrera NX-E0006 (L07) para una intrinseca fallida usada como operando/consumidor; el candidato la comprueba y emite el NX-E0102 type_mismatch (o not_indexable) de la raiz. Solo se permite AÑADIR NX-E0102; la barrera NX-E0006 debe haber estado en la base y no estar en el candidato; NX-E0103/NX-E0113/internal_error no se whitelistean",
+    "allow_loss": false,
+    "adr": "F0-0005 §8.2 fila «Push/Pop/JoinArrays pendiente» (la barrera NX-E0006 L07 se levanta y los operandos se comprueban contra T) y §4.1 (firmas: Push(a:edit Array<T>, value:move T), Pop(a:edit Array<T>), JoinArrays(left,right:view Array<T>), Len(view Array<T>))",
+    "src_excludes": [
+      "\\[\\]",
+      "Len\\(None\\)|\\[None\\]",
+      "\\[\\[\\]\\]"
+    ],
+    "lost_codes": [],
+    "base_has_codes": [
+      "NX-E0006"
+    ],
+    "cand_lacks_codes": [
+      "NX-E0006"
+    ],
+    "match": {
+      "role": [
+        "d49_and_l",
+        "d49_and_r",
+        "d49_or_l",
+        "d49_if_cond",
+        "d49_while_cond",
+        "d49_match_any",
+        "d49_match_bool",
+        "d49_match_int",
+        "d49_match_opt",
+        "d49_arith",
+        "d49_cmp",
+        "d49_cmp2",
+        "d49_not",
+        "d49_neg",
+        "d49_push_arg",
+        "d49_len_arg",
+        "d49_idx_operand",
+        "d49_ifx_cond",
+        "d49_ifx_then",
+        "d49_ifx_else",
+        "d49_matchx_scrut",
+        "d49_matchx_arm",
+        "d49_matchx_arm_def",
+        "d49_let_use_after",
+        "d49_match_bad_arm_after",
+        "d49o_len_ctor_arr",
+        "d49o_len_ctor_empty",
+        "d49o_len_ctor_mixed",
+        "d49o_len_ctor_some",
+        "d49o_len_ctor_none",
+        "d49o_len_ctor_ok",
+        "d49o_len_ctor_nested",
+        "d49o_idx_operand",
+        "d49o_idx_operand_bad",
+        "d49o_idx_join",
+        "d49o_idx_join_bad",
+        "d49o_some_call",
+        "d49o_some_call_tainted",
+        "d49o_ok_call",
+        "d49o_err_call_tainted",
+        "d49o_match_tainted_scrut",
+        "d49o_ifx_some",
+        "d49o_ifx_tainted_then",
+        "d49o_ifx_mixed",
+        "d49o_ifx_operand_push",
+        "d49o_ifx_operand_push_taint",
+        "d49o_ifx_operand_push_mixed",
+        "d49o_ifx_operand_len",
+        "d49o_ifx_cond_taint",
+        "d49o_matchx_value",
+        "d49o_matchx_taint",
+        "d49o_matchx_operand_push",
+        "d49o_matchx_operand_push_taint",
+        "d49o_matchx_taint_scrut",
+        "d49o_match_bad_arm_no_arrays",
+        "d49o_match_bad_arm_after"
+      ]
+    },
+    "added_codes": [
+      "NX-E0102"
+    ]
+  },
+  {
+    "id": "D49-barrera-match",
+    "why": "D49: como D49-barrera-E0102, en consumidores `match` (sentencia o expresion): ademas del NX-E0102 de la raiz el escrutinio erroneo del candidato produce los diagnosticos propios del match (NX-E1304 non_exhaustive en match Bool sobre escrutinio I64; NX-E1325 constructor_type en patrones Option) que la barrera tapaba",
+    "allow_loss": false,
+    "adr": "F0-0005 §8.2 fila «Push/Pop/JoinArrays pendiente» (la barrera NX-E0006 L07 se levanta y los operandos se comprueban contra T) y §4.1 (firmas: Push(a:edit Array<T>, value:move T), Pop(a:edit Array<T>), JoinArrays(left,right:view Array<T>), Len(view Array<T>))",
+    "src_excludes": [
+      "\\[\\]",
+      "Len\\(None\\)|\\[None\\]",
+      "\\[\\[\\]\\]"
+    ],
+    "lost_codes": [],
+    "base_has_codes": [
+      "NX-E0006"
+    ],
+    "cand_lacks_codes": [
+      "NX-E0006"
+    ],
+    "match": {
+      "role": [
+        "d49_match_any",
+        "d49_match_bool",
+        "d49_match_int",
+        "d49_match_opt",
+        "d49_matchx_scrut",
+        "d49_matchx_arm",
+        "d49_matchx_arm_def",
+        "d49_match_bad_arm_after",
+        "d49o_match_tainted_scrut",
+        "d49o_matchx_value",
+        "d49o_matchx_taint",
+        "d49o_matchx_operand_push",
+        "d49o_matchx_operand_push_taint",
+        "d49o_matchx_taint_scrut",
+        "d49o_match_bad_arm_no_arrays",
+        "d49o_match_bad_arm_after"
+      ]
+    },
+    "added_codes": [
+      "NX-E0102",
+      "NX-E1304",
+      "NX-E1325"
+    ]
+  },
+  {
+    "id": "D49-barrera-push-lectura-propia",
+    "why": "F5-N14: Push(edit a, <lectura de a>) choca con el prestamo edit de a (NX-E1105 active_borrow_conflict); en la base lo tapaba la barrera NX-E0006. Solo con la fuente Push(edit a,a[0]) o Push(edit a,Len(a)); JoinArrays(a,[a[0]]) entra por valor y no da E1105",
+    "allow_loss": false,
+    "adr": "F0-0005 §8.2 fila «Push/Pop/JoinArrays pendiente» (la barrera NX-E0006 L07 se levanta y los operandos se comprueban contra T) y §4.1 (firmas: Push(a:edit Array<T>, value:move T), Pop(a:edit Array<T>), JoinArrays(left,right:view Array<T>), Len(view Array<T>))",
+    "src_excludes": [
+      "\\[\\]",
+      "Len\\(None\\)|\\[None\\]",
+      "\\[\\[\\]\\]"
+    ],
+    "lost_codes": [],
+    "base_has_codes": [
+      "NX-E0006"
+    ],
+    "cand_lacks_codes": [
+      "NX-E0006"
+    ],
+    "match": {
+      "role": [
+        "d49o_idx_operand"
+      ]
+    },
+    "added_codes": [
+      "NX-E1105"
+    ],
+    "src_requires": [
+      "Push\\(edit a,(?:a\\[0\\]|Len\\(a\\))\\)"
+    ]
   }
 ]

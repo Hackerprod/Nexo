@@ -95,3 +95,18 @@ Roles `d49_<consumidor>` (intrínseca fallida `{F}` como operando) y `d49o_<oper
 - **Operandos aislados** (`D49_OPS`): `Len(<constructor>)` (`[1]`, `[]`, `[1,true]`, `Some`, `None`, `Ok`, `[[1+true]]`), índice como operando de `Push`/`JoinArrays`, `(Some)(1)`, `(Ok)(1)`, `(Err)(1+true)`, `match` con escrutinio contaminado y brazo erróneo sin arrays / con `Len(a)` posterior.
 
 Nota: la `if`-expresión (`let x=if (t){1}else{2};`) y el `match` como expresión **no están en la gramática oficial** (NX-E0002 en base y candidato), por eso no hay eje de operando `if`/`match`-expresión: solo sus formas de sentencia. Como siempre, una diferencia solo es bloqueante si la clasificación no la explica (pérdida neta, internal_error, divergencias); la paridad de diagnósticos derivados con el gemelo de función es deuda [C] de D49 (revisión 2026-12-19), no defecto de aceptación.
+
+### Reglas D49 y spot-check (base 9552ecb vs cand 432386d, 231 programas, `f0-0005-b-v1`)
+
+Reglas acotadas (`transitions.json`): `D49-barrera-E0102` (roles `d49_*`/`d49o_*`, añade solo NX-E0102), `D49-barrera-match` (roles con `match`: NX-E0102/E1304/E1325) y `D49-barrera-push-lectura-propia` (solo `Push(edit a,a[0])`/`Push(edit a,Len(a))`: NX-E1105, F5-N14). Todas: `allow_loss=false`, `lost_codes=[]` (NX-E0006 se excluye por construcción de `_full`), `base_has_codes=[NX-E0006]` (la base DEBE tener la barrera) y `cand_lacks_codes=[NX-E0006]`, sintaxis diferida excluida (`[]`, `Len(None)`/`[None]`, `[[]]`), adr F0-0005 §8.2 y §4.1. NX-E0103/NX-E0113/internal_error siguen sin regla (bloqueantes).
+Resultado: 636 «correcto→distinto no explicado» → 636 «transición esperada», 0 internal_error, 0 pérdidas, 0 divergencias; el selftest cubre los negativos (E0103/E0113 añadidos, E1304/E1105 fuera de su rol, base sin barrera, candidato que conserva la barrera, fuente distinta, sintaxis diferida).
+Spot-check manual (34 programas de 10 firmas distintas, muestreo con semilla 7, `debug/check`), con la regla del ADR (§4.1 firmas; selector de índice I64; operandos de `and` Bool; patrones `Some` solo sobre Option):
+- `Len(Pop(edit a[true]))`, `…a[1+true]…` en let/aritmética/cmp/`match`/índice/`push_arg`/`ifx_*`/`matchx_*`: 1 NX-E0102 en el selector (índice no I64 / `1+true`), §4.1 Pop(a:edit Array<T>) e índice I64 ✔.
+- `Push(edit a,true)` con `a=[1]` (como operando, escrutinio, brazo): NX-E0102 en `true` (value:move T, T=I64; T lo fija el literal del array) ✔.
+- `JoinArrays(a,[1+true])…` (cmp, not, match, matchx): NX-E0102 en `1+true` ✔.
+- `Len(Len(Pop(edit a[1+true])))`: E0102 type_mismatch del selector + E0102 not_indexable de Len sobre I64 (Len(view Array<T>)) ✔.
+- `…and t`, `((…)<1)<2`, `if (…) then`, `match (…){true=>…}` con Len(...) I64: 2 NX-E0102 (selector + operando no Bool / comparación) ✔.
+- `match (Len(Pop(edit a[true]))){Some(v)=>…}`: E0102 + NX-E1325 constructor_type (patrón Option sobre I64) ✔; `match (JoinArrays(a,[1+true])){true=>…}`: E1304 non_exhaustive + E0102 ✔.
+- `Push(edit a,a[0])`: NX-E1105 active_borrow_conflict (F5-N14: lectura de `a` en el valor choca con el préstamo edit; `JoinArrays(a,[a[0]])` entra por valor y no lo da) ✔.
+- `let t0=1+true; … Push(edit a,Push(edit a,true))` (and_r, neg, if/match expr): 1 E0102 de la base (t0) + 2 nuevos (valor Unit ≠ T y `true`≠I64) = 3 ✔ (paridad con el gemelo: deuda [C] D49).
+Ninguno de los 34 se explica por accidente; informe completo en el directorio de salida del barrido.
