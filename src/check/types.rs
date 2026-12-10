@@ -9978,7 +9978,7 @@ impl Checker<'_> {
             None
         };
         if let Some(id) = item_variable {
-            if matches!(item, Type::Tainted) || matches!(item, Type::Deferred(_)) {
+            if matches!(item, Type::Deferred(_)) {
                 item = Type::Deferred(id);
             }
         }
