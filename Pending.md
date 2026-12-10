@@ -3,7 +3,7 @@
 ## F5-L06b — pendientes del implementador (2026-12-10)
 
 - La primera puerta limpia de `bd43061` terminó exit 0 (2331 debug/2333 release), pero el proceso lanzado por `heavy-lock.py` heredó CARGO_BUILD_JOBS=6. No es evidencia válida bajo el límite del corte; repetir la puerta completa con JOBS=4 y NEXTEST_TEST_THREADS=4 en PowerShell hijo.
-- Ejecutar `scripts/f5_sweep` contra `origin/main@61eb139` sobre al menos 15000 fuentes, perfil runtime `f0-0005-b-v1`, antes del cierre. Clasificar cualquier pérdida o diferencia según D49; las diferencias de paridad derivada con el gemelo se registran como deuda [C] con repro y fecha.
+- El barrido de Sol c5 ejecutó 15.017 fuentes contra `origin/main@61eb139`, perfil runtime `f0-0005-b-v1`: 15.007 iguales, 24 mejoras y 16 eventos brutos de pérdida E0103 en cuatro fuentes de Array diferido. La adjudicación semántica con gemelos y ADR se registra en las notas de L06b; el clasificador conserva su categoría «NETA (bloqueante)» sin cambiar sus reglas.
 - Ejecutar la pasada única de mutación inversa de los mecanismos Array de L06b. No hay resultados de mutación todavía.
 
 I08: pendiente revisión independiente y aprobación del propietario. La puerta `names::entry` se aplica en `lower.rs` después de completar lowering; la ruta `check_proposed(run_entry)` conserva su orden de prueba después de tipos. El `Resolved` producido por nombres se conserva en `CompilationCheck`; la llamada temprana se retiró de `check_ast` (`src/check.rs:72–78`).
