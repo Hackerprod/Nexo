@@ -727,7 +727,8 @@ Los 31 mutantes de D' r14 se aplicaron individualmente en `src/check/types.rs`; 
 **Deudas [C] de paridad diagnóstica, revisión 2026-12-19, dueño: coordinador (D49):**
 
 - `fn Main(){let t=1+true;var a=[1];Push(edit a,Push(edit a,true));}` (u12 de D'): posible tercer NX-E0102 frente al gemelo; revisar solo si la regla mínima de consumidor lo resuelve sin regresión.
-- `fn Main(){var a=[[1]];let x=JoinArrays([1],a[((1+true))])+1;}` (u06 de D'): divergencia de diagnósticos derivados; no E0103/E0113 espurios, sin aceptar la fuente inválida y sin romper identidad con main.
 - `fn Main(){var a=[[[1]]];var p=[[1]];Push(edit p,Len(Pop(edit a[1+true])));}` (laguna 2 vs 1 de D'): revisar solo si cae naturalmente con la regla de consumidor; no ampliar el alcance para perseguirla.
 
-Estos repros son de paridad de diagnósticos derivados; no se clasifican como defectos de aceptación ni como errores E0103/E0113 espurios. Los dos E0103 del objetivo principal —`JoinArrays(a,[1+true])+1` y `Pop(edit a[1+true])+1`— y la regresión que debe matar d06 siguen siendo bloqueantes de implementación del ciclo; este registro no los da por resueltos.
+`u06` de D' quedó resuelto por la regla de consumidor en `8f7bb96`: `fn Main(){var a=[[1]];let x=JoinArrays([1],a[((1+true))])+1;}` y su gemelo de función emiten únicamente `NX-E0102/type_mismatch` en `true` (debug/release, `check`/`run`, comprobación de 2026-12-09).
+
+Las dos deudas [C] restantes son de paridad de diagnósticos derivados; no se clasifican como defectos de aceptación ni como errores E0103/E0113 espurios. La regla de consumidor de `8f7bb96` elimina los dos E0103 espurios del objetivo principal (`JoinArrays(a,[1+true])+1` y `Pop(edit a[1+true])+1`), y la regresión exacta de `d06` pasa en la puerta completa debug/release. La validación independiente D/D' sigue pendiente.
