@@ -243,6 +243,40 @@ fn for_array_body_keeps_nx_e1104_when_a_closure_escapes_its_origin() {
 }
 
 #[test]
+fn for_array_reader_blocks_all_structural_mutations() {
+    let cases = [
+        ("fn Main(){var a=[1];for x in a{Push(edit a,1);}}", "edit a"),
+        (
+            "fn Main(){var a=[1];for x in a{let p=Pop(edit a);}}",
+            "edit a",
+        ),
+        ("fn Main(){var a=[1];for x in a{Drop(a);}}", "Drop(a"),
+        ("fn Main(){var a=[1];for x in a{a=[2];}}", "a=[2]"),
+    ];
+    for (source, marker) in cases {
+        let marker_start = source.find(marker).unwrap() as u64;
+        let target = match marker {
+            "edit a" => marker_start + "edit ".len() as u64,
+            "Drop(a" => marker_start + "Drop(".len() as u64,
+            "a=[2]" => marker_start,
+            _ => unreachable!(),
+        };
+        for verb in ["check", "run"] {
+            let (status, output) = invoke(verb, source, "f0-0005-b-v1");
+            assert_eq!(status, 1, "{verb} {source}: {output}");
+            let diagnostic = one_diagnostic(&output);
+            assert_primary(
+                diagnostic,
+                "NX-E1105",
+                Some("active_borrow_conflict"),
+                target,
+                target + 1,
+            );
+        }
+    }
+}
+
+#[test]
 fn for_edit_keeps_its_existing_parse_diagnostic() {
     for verb in ["check", "run"] {
         let (status, output) = invoke(verb, "fn Main(){for edit x in [1]{}}", "f0-0005-b-v1");
