@@ -473,6 +473,7 @@ fn analysis_limits(profile: ReducedProfile) -> AnalysisLimits {
         ReducedProfile::F5Normal => AnalysisLimits {
             profile_id: "f0-0005-b-v1",
             literal_true_loops: true,
+            array_iteration: true,
             ..AnalysisLimits::NORMAL
         },
         ReducedProfile::F5ControlInternal => AnalysisLimits {
@@ -784,7 +785,7 @@ fn literal_true_barrier(
     if !barrier_only {
         return lowered;
     }
-    let loops = f5_capabilities(ast, None).literal_true_loops;
+    let loops = f5_capabilities(ast, None, None).literal_true_loops;
     if loops.is_empty() {
         return lowered;
     }
@@ -1551,7 +1552,9 @@ fn compile_ast_with_flow_limit<'a>(
     }
     if ast.f5_operators
         && limits.profile_id == "f0-0005-b-v1"
-        && let Some(span) = f5_capabilities(ast, resolved).first.map(|(_, span)| span)
+        && let Some(span) = f5_capabilities(ast, resolved, Some(inferred))
+            .first
+            .map(|(_, span)| span)
     {
         return Err(CompileError::Rejected(vec![l08_barrier(span)]));
     }
@@ -1591,7 +1594,11 @@ struct F5Capabilities {
     literal_true_loops: Vec<Span>,
 }
 
-fn f5_capabilities(ast: &Ast, resolved: Option<&Resolved>) -> F5Capabilities {
+fn f5_capabilities(
+    ast: &Ast,
+    resolved: Option<&Resolved>,
+    inferred: Option<&crate::check::types::InferredTypes>,
+) -> F5Capabilities {
     enum Node<'a> {
         Expr(&'a Expr),
         Statement(&'a Statement),
@@ -1660,7 +1667,25 @@ fn f5_capabilities(ast: &Ast, resolved: Option<&Resolved>) -> F5Capabilities {
                     pending.push(Node::Expr(condition));
                     pending.push(Node::Block(body));
                 }
-                Statement::For { iterable, body, .. } => {
+                Statement::For {
+                    iterable,
+                    body,
+                    span,
+                    ..
+                } => {
+                    let array = inferred.is_some_and(|inferred| {
+                        inferred.array_fors.contains(&(span.start, span.end))
+                    });
+                    if array && first.as_ref().is_none_or(|(prior, _)| span.start < *prior) {
+                        first = Some((
+                            span.start,
+                            Span {
+                                file: span.file.clone(),
+                                start: span.start,
+                                end: span.start + "for".len() as u64,
+                            },
+                        ));
+                    }
                     pending.push(Node::Expr(iterable));
                     pending.push(Node::Block(body));
                 }
@@ -11570,6 +11595,58 @@ mod tests {
             "{:?}",
             checked.inferred.range_fors
         );
+    }
+
+    #[test]
+    fn f5_type_checker_records_array_for_identity_for_literals_and_bindings() {
+        for source in [
+            "fn Main(){for x in [1]{}}",
+            "fn Main(){var v2=[];let n=Len(v2);for x in v2{}v2[0]=7;}",
+        ] {
+            let ast = parse::parse_f5_hidden("case.n", source).unwrap();
+            let checked = crate::check::check_for_compilation_with_type_limit(
+                "case.n",
+                source,
+                &ast,
+                false,
+                1_000_000,
+                "f0-0005-b-v1",
+            );
+            assert!(checked.errors.is_empty(), "{source}: {:?}", checked.errors);
+            assert!(checked.internal_error.is_none());
+            let (statement_span, iterable) = ast.functions[0]
+                .body
+                .statements
+                .iter()
+                .find_map(|statement| {
+                    let Statement::For { span, iterable, .. } = statement else {
+                        return None;
+                    };
+                    Some((span, iterable))
+                })
+                .unwrap();
+            assert!(
+                checked
+                    .inferred
+                    .array_fors
+                    .contains(&(statement_span.start, statement_span.end)),
+                "{source}: array_fors={:?}, iterable_type={:?}",
+                checked.inferred.array_fors,
+                checked
+                    .inferred
+                    .expressions
+                    .get(&(iterable.span().start, iterable.span().end))
+            );
+            let barrier = f5_capabilities(&ast, checked.resolved.as_ref(), Some(&checked.inferred))
+                .first
+                .unwrap()
+                .1;
+            assert_eq!(
+                (barrier.start, barrier.end),
+                (statement_span.start, statement_span.start + 3),
+                "{source} / {iterable:?}"
+            );
+        }
     }
 
     #[test]

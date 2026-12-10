@@ -2508,7 +2508,7 @@ fn push_retains_its_alloc_effect_under_no_alloc() {
 }
 
 #[test]
-fn valid_array_intrinsics_reach_the_l08_barrier_and_l06_stays_pending() {
+fn valid_array_intrinsics_and_for_array_reach_the_l08_barrier() {
     // F5-H07 transitions from L07/types to L08/lower after L07b.
     for (source, start, end) in [
         ("fn Main(){var a=[1];Push(edit a,2);}", 20, 24),
@@ -2527,12 +2527,11 @@ fn valid_array_intrinsics_reach_the_l08_barrier_and_l06_stays_pending() {
         }
     }
 
-    // F5-H06 remains L06/types; L07b does not retire For Array.
+    // F5-H06 moves from L06/types to L08/lower when L06b completes For Array.
     let source = "fn Main(){for x in [1]{}}";
     for (exit, output) in both(source) {
         assert_eq!(exit, 1, "{output}");
-        assert!(output.contains("\"pending_scope\":\"L06\""), "{output}");
-        assert!(output.contains("\"stage\":\"types\""), "{output}");
+        assert_eq!(output, l08(10, 13), "F5-H1-F");
     }
 }
 

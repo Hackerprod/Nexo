@@ -1,0 +1,215 @@
+use std::fs;
+use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+fn invoke(verb: &str, source: &str, profile: &str) -> (i32, String) {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let folder = std::env::temp_dir().join(format!(
+        "f0005-l06b-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join("case.n"), source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_nexo"))
+        .current_dir(&folder)
+        .args([verb, "case.n", "--profile", profile, "--format", "json"])
+        .output()
+        .unwrap();
+    fs::remove_dir_all(folder).unwrap();
+    (
+        output.status.code().unwrap(),
+        String::from_utf8(output.stdout).unwrap().trim().to_owned(),
+    )
+}
+
+fn one_diagnostic(output: &str) -> &str {
+    let start = output.find("\"diagnostics\":[{").unwrap() + "\"diagnostics\":[".len();
+    let bytes = output.as_bytes();
+    let mut depth = 0usize;
+    let mut quoted = false;
+    let mut escaped = false;
+    let mut end = None;
+    for (index, byte) in bytes[start..].iter().copied().enumerate() {
+        if quoted {
+            if escaped {
+                escaped = false;
+            } else if byte == b'\\' {
+                escaped = true;
+            } else if byte == b'"' {
+                quoted = false;
+            }
+            continue;
+        }
+        match byte {
+            b'"' => quoted = true,
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    end = Some(start + index + 1);
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    let end = end.expect("diagnostic JSON object closes");
+    assert_eq!(&output.as_bytes()[end..end + 1], b"]", "{output}");
+    &output[start..end]
+}
+
+fn field<'a>(diagnostic: &'a str, name: &str) -> &'a str {
+    field_occurrence(diagnostic, name, 0)
+}
+
+fn field_occurrence<'a>(diagnostic: &'a str, name: &str, occurrence: usize) -> &'a str {
+    let marker = format!("\"{name}\":");
+    let start = diagnostic.match_indices(&marker).nth(occurrence).unwrap().0 + marker.len();
+    let value = &diagnostic[start..];
+    if let Some(value) = value.strip_prefix('"') {
+        &value[..value.find('"').unwrap()]
+    } else {
+        value.split([',', '}']).next().unwrap()
+    }
+}
+
+fn assert_primary(diagnostic: &str, code: &str, subcause: Option<&str>, start: u64, end: u64) {
+    assert_eq!(field(diagnostic, "code"), code);
+    assert_eq!(field(diagnostic, "subcause"), subcause.unwrap_or("null"));
+    assert_eq!(field(diagnostic, "start"), start.to_string());
+    assert_eq!(field(diagnostic, "end"), end.to_string());
+}
+
+#[test]
+fn for_array_crosses_l06_and_stops_at_l08() {
+    for verb in ["check", "run"] {
+        let (status, output) = invoke(verb, "fn Main(){for x in [1]{}}", "f0-0005-b-v1");
+        assert_eq!(status, 1, "{verb}: {output}");
+        let diagnostic = one_diagnostic(&output);
+        assert_primary(diagnostic, "NX-E0006", None, 10, 13);
+        assert_eq!(field(diagnostic, "stage"), "lower");
+        assert_eq!(field(diagnostic, "operation"), "ir.lower");
+        assert_eq!(field(diagnostic, "feature_id"), "implementation_limit");
+        assert_eq!(field(diagnostic, "pending_scope"), "L08");
+    }
+}
+
+#[test]
+fn for_array_preserves_borrow_and_iterable_diagnostics() {
+    let cases = [
+        (
+            "fn Main(){var a=[1];for x in a{a[0]=2;}}",
+            "NX-E1105",
+            Some("active_borrow_conflict"),
+            31,
+            32,
+        ),
+        (
+            "fn Main(){for x in true{}}",
+            "NX-E0102",
+            Some("type_mismatch"),
+            19,
+            23,
+        ),
+    ];
+    for (source, code, subcause, start, end) in cases {
+        for verb in ["check", "run"] {
+            let (status, output) = invoke(verb, source, "f0-0005-b-v1");
+            assert_eq!(status, 1, "{verb} {source}: {output}");
+            let diagnostic = one_diagnostic(&output);
+            assert_primary(diagnostic, code, subcause, start, end);
+            if code == "NX-E0102" {
+                assert_eq!(field(diagnostic, "expected_type"), "domain:iterable");
+                assert_eq!(field(diagnostic, "found_type"), "Bool");
+            }
+        }
+    }
+}
+
+#[test]
+fn valid_for_array_positive_twins_advance_to_l08() {
+    for source in [
+        "fn Main(){for x in [true]{}}",
+        "fn Main(){var a=[1];for x in [1]{a[0]=2;}}",
+    ] {
+        let start = source.find("for").unwrap() as u64;
+        for verb in ["check", "run"] {
+            let (status, output) = invoke(verb, source, "f0-0005-b-v1");
+            assert_eq!(status, 1, "{verb} {source}: {output}");
+            let diagnostic = one_diagnostic(&output);
+            assert_primary(diagnostic, "NX-E0006", None, start, start + 3);
+            assert_eq!(field(diagnostic, "stage"), "lower");
+            assert_eq!(field(diagnostic, "pending_scope"), "L08");
+        }
+    }
+}
+
+#[test]
+fn for_array_body_keeps_suspend_safe_diagnostics_at_yield() {
+    let source = "gen fn G()->I64{let a=[1];for x in a{var y=0;let f=fn [edit y](){y=1;};yield x;Drop(f);}}fn Main(){}";
+    for verb in ["check", "run"] {
+        let (status, output) = invoke(verb, source, "f0-0005-b-v1");
+        assert_eq!(status, 1, "{verb}: {output}");
+        let diagnostic = one_diagnostic(&output);
+        assert_primary(diagnostic, "NX-E1204", None, 71, 76);
+        assert_eq!(field(diagnostic, "stage"), "ownership");
+        assert_eq!(field(diagnostic, "operation"), "ownership.check");
+        assert_eq!(
+            field_occurrence(diagnostic, "operation", 1),
+            "property.suspend_safe"
+        );
+        assert_eq!(field_occurrence(diagnostic, "operation", 2), "borrow.inout");
+        assert_eq!(field(diagnostic, "suspension_kind"), "yield");
+        assert_eq!(field(diagnostic, "property_evidence"), "incompatible");
+    }
+}
+
+#[test]
+fn for_array_body_keeps_nx_e1104_when_a_closure_escapes_its_origin() {
+    let source = "fn Main(){var a=[1];for x in a{let f=if true then{let y=1;value:fn [view y]()->I64{return y;};}else{return;};Drop(f);}}";
+    let closure = "fn [view y]()->I64{return y;}";
+    let start = source.find(closure).unwrap() as u64;
+    for verb in ["check", "run"] {
+        let (status, output) = invoke(verb, source, "f0-0005-b-v1");
+        assert_eq!(status, 1, "{verb}: {output}");
+        let diagnostic = one_diagnostic(&output);
+        assert_primary(
+            diagnostic,
+            "NX-E1104",
+            None,
+            start,
+            start + closure.len() as u64,
+        );
+        assert_eq!(field(diagnostic, "stage"), "ownership");
+        assert_eq!(field(diagnostic, "operation"), "ownership.check");
+    }
+}
+
+#[test]
+fn for_edit_keeps_its_existing_parse_diagnostic() {
+    for verb in ["check", "run"] {
+        let (status, output) = invoke(verb, "fn Main(){for edit x in [1]{}}", "f0-0005-b-v1");
+        assert_eq!(status, 1, "{verb}: {output}");
+        let diagnostic = one_diagnostic(&output);
+        assert_primary(diagnostic, "NX-E0006", None, 14, 18);
+        assert_eq!(field(diagnostic, "stage"), "parse");
+        assert_eq!(field(diagnostic, "operation"), "syntax.parse");
+        assert_eq!(field(diagnostic, "feature_id"), "for_iteration");
+        assert_eq!(field(diagnostic, "pending_scope"), "later_adr");
+    }
+}
+
+#[test]
+fn generator_for_remains_identical_between_j_and_f5() {
+    let source = "gen fn G()->I64{yield 7;}fn Main(){for x in G(){Print(x);}}";
+    for verb in ["check", "run"] {
+        let (_, j) = invoke(verb, source, "f0-0003-b-v1");
+        let (_, f5) = invoke(verb, source, "f0-0005-b-v1");
+        assert_eq!(
+            j.replace("f0-0003-b-v1", "profile"),
+            f5.replace("f0-0005-b-v1", "profile"),
+            "{verb}"
+        );
+    }
+}

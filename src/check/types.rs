@@ -1302,6 +1302,7 @@ pub(crate) struct InferredTypes {
     pub expressions: HashMap<(u64, u64), ResolvedType>,
     pub closures: HashMap<u64, ClosureInfo>,
     pub range_fors: HashSet<(u64, u64)>,
+    pub array_fors: HashSet<(u64, u64)>,
 }
 
 #[derive(Clone, Debug)]
@@ -4037,6 +4038,7 @@ struct Checker<'a> {
     loop_depth: usize,
     errors: Vec<Box<Diagnostic>>,
     range_for_spans: HashSet<(u64, u64)>,
+    array_for_candidates: HashSet<(u64, u64, u64, u64)>,
     allowed_range_spans: HashSet<(u64, u64)>,
 }
 
@@ -9914,6 +9916,14 @@ impl Checker<'_> {
         iterable: &Expr,
         got: Type,
     ) -> Result<(), Box<Diagnostic>> {
+        if self.f5 {
+            self.array_for_candidates.insert((
+                for_span.start,
+                for_span.end,
+                iterable.span().start,
+                iterable.span().end,
+            ));
+        }
         let is_range = self.f5 && super::pending_f5::range_for(iterable);
         let got = self
             .resolved_syntax_type(&got)
@@ -9925,30 +9935,24 @@ impl Checker<'_> {
         let item = match got {
             Type::Generator { item, .. } => (*item).clone(),
             Type::I64 if is_range => Type::I64,
-            Type::Array(_) => {
+            Type::Array(item) => {
                 if self.f5 {
-                    return Err(super::pending_f5::diagnostic(
-                        "L06",
-                        Span {
-                            file: for_span.file.clone(),
-                            start: for_span.start,
-                            end: for_span.start + 3,
-                        },
-                    ));
+                    (*item).clone()
+                } else {
+                    let mut error = names::diagnostic(
+                        "NX-E0006",
+                        None,
+                        Stage::Types,
+                        Operation::TypesCheck,
+                        Self::primary_span(iterable),
+                    );
+                    error.feature_id = Some("for_iteration".into());
+                    error.data.insert(
+                        "pending_scope".into(),
+                        DataValue::String("later_adr".into()),
+                    );
+                    return Err(error);
                 }
-                let mut error = names::diagnostic(
-                    "NX-E0006",
-                    None,
-                    Stage::Types,
-                    Operation::TypesCheck,
-                    Self::primary_span(iterable),
-                );
-                error.feature_id = Some("for_iteration".into());
-                error.data.insert(
-                    "pending_scope".into(),
-                    DataValue::String("later_adr".into()),
-                );
-                return Err(error);
             }
             other if pretty(&other).is_none() => Type::Tainted,
             other => {
@@ -17856,6 +17860,7 @@ pub(crate) fn check_with_partial_limit(
         loop_depth: 0,
         errors: Vec::new(),
         range_for_spans: HashSet::new(),
+        array_for_candidates: HashSet::new(),
         allowed_range_spans: HashSet::new(),
         graph: InferenceGraph {
             equality_clock: std::rc::Rc::new(std::cell::Cell::new(0)),
@@ -18109,6 +18114,16 @@ pub(crate) fn check_with_partial_limit(
                     .expressions
                     .entry(span)
                     .or_insert(ResolvedType::Unresolved);
+            }
+        }
+        for (for_start, for_end, iterable_start, iterable_end) in
+            checker.array_for_candidates.drain()
+        {
+            if matches!(
+                inferred.expressions.get(&(iterable_start, iterable_end)),
+                Some(ResolvedType::Concrete(SyntaxType::Array(_)))
+            ) {
+                inferred.array_fors.insert((for_start, for_end));
             }
         }
     }
@@ -19553,6 +19568,7 @@ mod quota_tests {
             loop_depth: 0,
             errors: Vec::new(),
             range_for_spans: HashSet::new(),
+            array_for_candidates: HashSet::new(),
             allowed_range_spans: HashSet::new(),
             closures: HashMap::new(),
             saved_closures: HashMap::new(),

@@ -475,7 +475,7 @@ fn pending_f5_destinations_and_const_have_exact_public_diagnostics() {
     let cases = [
         (
             "fn Main(){for x in [1]{}}",
-            r#"{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"f0-0005-b-v1","code":"NX-E0006","subcause":null,"rule":"NX-E0006","explanation_id":"NX-E0006","severity":"error","stage":"types","message":"Capacidad pendiente de implementación en L06.","operation":"types.check","primary_span":{"file":"case.n","start":10,"end":13},"related_spans":[],"cause_chain":[],"feature_id":"implementation_limit","unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{"pending_scope":"L06"}}"#,
+            r#"{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"f0-0005-b-v1","code":"NX-E0006","subcause":null,"rule":"NX-E0006","explanation_id":"NX-E0006","severity":"error","stage":"lower","message":"Capacidad pendiente de implementación en L08.","operation":"ir.lower","primary_span":{"file":"case.n","start":10,"end":13},"related_spans":[],"cause_chain":[],"feature_id":"implementation_limit","unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{"pending_scope":"L08"}}"#,
         ),
         (
             "fn Main(){var a=[1];Push(edit a,2);}",
@@ -517,6 +517,7 @@ fn completed_f5_operator_rules_reach_types_or_lower_in_order() {
         ("fn Main(){let x=1!=2;}", "lower", "L08"),
         ("fn Main(){let x=1;let y=-x;}", "lower", "L08"),
         ("fn Main(){for i in 0..<2{}}", "lower", "L08"),
+        ("fn Main(){for x in [1]{}}", "lower", "L08"),
     ] {
         for verb in ["check", "run"] {
             let (status, output) = invoke(verb, source, "f0-0005-b-v1");
