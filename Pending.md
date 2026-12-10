@@ -2,7 +2,7 @@
 
 ## F5-L06b — pendientes del implementador (2026-12-10)
 
-- La primera puerta limpia de `bd43061` terminó exit 0 (2331 debug/2333 release), pero el proceso lanzado por `heavy-lock.py` heredó CARGO_BUILD_JOBS=6. No es evidencia válida bajo el límite del corte; repetir la puerta completa con JOBS=4 y NEXTEST_TEST_THREADS=4 en PowerShell hijo.
+- La primera puerta limpia de `bd43061` terminó exit 0 (2331 debug/2333 release), pero el proceso lanzado por `heavy-lock.py` heredó CARGO_BUILD_JOBS=6. El ciclo 2 la repitió con cuatro workers. En el ciclo 5, la puerta limpia sobre `2188b89` terminó exit 0 (2334 debug/2336 release, JOBS=4, NEXTEST_TEST_THREADS=4); faltaba aún incorporar dos regresiones, por lo que se requiere una puerta final sobre el árbol completo.
 - El barrido de Sol c5 ejecutó 15.017 fuentes contra `origin/main@61eb139`, perfil runtime `f0-0005-b-v1`: 15.007 iguales, 24 mejoras y 16 eventos brutos de pérdida E0103 en cuatro fuentes de Array diferido. La adjudicación semántica con gemelos y ADR se registra en las notas de L06b; el clasificador conserva su categoría «NETA (bloqueante)» sin cambiar sus reglas.
 - Ejecutar la pasada única de mutación inversa de los mecanismos Array de L06b. No hay resultados de mutación todavía.
 

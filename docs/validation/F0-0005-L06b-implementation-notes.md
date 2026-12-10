@@ -1,7 +1,7 @@
 ﻿# F0-0005 L06b — notas de implementación
 
 Fecha: 2026-12-10. Rama `f5-b3b-l06b`, base `origin/main@61eb1395a2ffc85711f1977067732586c1558005`.
-Implementación actual: `bd43061a0de3e13039882b094a82b498e7072f7a`.
+Implementación inicial: `bd43061a0de3e13039882b094a82b498e7072f7a`; corrección de código del ciclo 5: `2188b894236fc9e77a4544d95a5e78e402be45ef`.
 
 ## Alcance
 
@@ -54,3 +54,5 @@ El consumidor unario acepta el tipo diferido que el contexto de `-` o `not` acab
 El barrido de 15.017 fuentes (semilla 20261210, perfil `f0-0005-b-v1`, base `main@61eb139`) produjo 15.007 iguales, 24 mejoras y 16 eventos de pérdida E0103 (cuatro programas × debug/release × check/run), sin `internal_error` nuevo, divergencia ni diferencia sin explicar. Las cuatro fuentes son `let a=[];for x in a{let c=x+1;}`, el mismo iterando agrupado, lectura previa y posterior `a[0]`, y `let a=[[]];for x in a[0]{let c=x+1;}`. El clasificador genérico informa esos eventos como «pérdida NETA (bloqueante)» porque excluye la barrera E0006 de su conjunto y no modela la nueva inferencia del cuerpo; se conserva esa salida bruta. La adjudicación semántica de D' r1 para esta familia es transición esperada: F0-0002 §4.1.2 permite que el consumidor determine el elemento del Array diferido y F0-0005 §8.2 retira L06 para `For Array`; los gemelos `let c=a[0]+1` y `let c=a[0][0]+1` dan exit 0 en `main`. No se relaja el clasificador global ni se oculta su categoría.
 
 Identidad congelada: 226 fuentes × tres perfiles × check/run × debug/release, 2.712 comparaciones (5.424 invocaciones), cero diferencias; corpus SHA-256 `b0bbae86ae6820dd88bfc4102517da7305a1dc68078678e4b4577640cda1dece`. `/MAP` con rustc 1.99.1: `drive=22.352 B`, `resume_non_match=33.368 B`, pareja `55.720 B`, margen `+10.840 B` ante 66.560 B, idéntico a `main`. El resultado de la puerta completa `2188b89` (debug 2.334/2.334; release 2.336/2.336; pila 5/5 por sonda) precede a las dos pruebas añadidas después; la puerta final y mutación se registran al completarse.
+
+RD manual del ciclo 5: ejecutables debug y release sobre 152/152 pares `check`/`run`, sin diferencias de snapshot. El medidor de objetivo registra 15/29 programas. El informe JSON del barrido conserva SHA-256 `06b6e51102edf692f15c9705afd3d090854d8856fddf8d68b7dbe5d442ceb5095`; resultados `f5105915157bfed5eb042711791bf0eff2ee8e421ebbb5365cfc466fd31894b4`. Los 16 eventos brutos son cuatro fuentes y no constituyen 16 causas distintas.
