@@ -35,10 +35,14 @@ mod explain_and_print_output;
 mod f0005_b1b;
 #[path = "f0005_l04b.rs"]
 mod f0005_l04b;
+#[path = "f0005_l07b.rs"]
+mod f0005_l07b;
 #[path = "f0007.rs"]
 mod f0007;
 #[path = "i01_diagnostic.rs"]
 mod i01_diagnostic;
+#[path = "i07c_c3_d5.rs"]
+mod i07c_c3_d5;
 #[path = "i07c_causal_obligations.rs"]
 mod i07c_causal_obligations;
 #[path = "i07c_deferred_constraints.rs"]

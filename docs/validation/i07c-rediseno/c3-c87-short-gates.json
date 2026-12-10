@@ -1,0 +1,24 @@
+{
+  "schema": "i07c-c3-c87-short-gates-v1",
+  "rows": [
+    {
+      "name": "d5_103",
+      "exit_code": 0,
+      "stdout": "{\"checked\": 103, \"failures\": 0}",
+      "stderr": ""
+    },
+    {
+      "name": "site_852",
+      "exit_code": 0,
+      "stdout": "{\"checked\": 852, \"loss\": 0, \"false_add\": 0, \"withdrawal\": 0, \"improvement\": 0}",
+      "stderr": ""
+    },
+    {
+      "name": "m1_t5",
+      "exit_code": 0,
+      "stdout": "M1=2/2 T5=0/5",
+      "stderr": ""
+    }
+  ],
+  "candidate_sha256": "de17a3d41936cf3cff828206e6d6073171bbeb8300dfc4947f5a6e368a0f5b9c"
+}

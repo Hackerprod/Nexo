@@ -787,9 +787,18 @@
         ],
         "data": {
           "active_permission": "read",
-          "binding": "binding:14",
-          "loan": "loan:29:0",
-          "origin": "binding:14",
+          "binding": {
+            "kind": "binding",
+            "id": "binding:14"
+          },
+          "loan": {
+            "kind": "loan",
+            "id": "loan:29:0"
+          },
+          "origin": {
+            "kind": "binding",
+            "id": "binding:14"
+          },
           "requested_access": "write"
         },
         "feature_id": null,
@@ -839,9 +848,18 @@
         ],
         "data": {
           "active_permission": "inout",
-          "binding": "binding:14",
-          "loan": "loan:20:0",
-          "origin": "binding:14",
+          "binding": {
+            "kind": "binding",
+            "id": "binding:14"
+          },
+          "loan": {
+            "kind": "loan",
+            "id": "loan:20:0"
+          },
+          "origin": {
+            "kind": "binding",
+            "id": "binding:14"
+          },
           "requested_access": "read"
         },
         "feature_id": null,
@@ -1734,9 +1752,18 @@
         ],
         "data": {
           "active_permission": "inout",
-          "binding": "binding:14",
-          "loan": "loan:18:0",
-          "origin": "binding:14",
+          "binding": {
+            "kind": "binding",
+            "id": "binding:14"
+          },
+          "loan": {
+            "kind": "loan",
+            "id": "loan:18:0"
+          },
+          "origin": {
+            "kind": "binding",
+            "id": "binding:14"
+          },
           "requested_access": "read"
         },
         "feature_id": null,
@@ -1786,9 +1813,18 @@
         ],
         "data": {
           "active_permission": "inout",
-          "binding": "binding:14",
-          "loan": "loan:30:0",
-          "origin": "binding:14",
+          "binding": {
+            "kind": "binding",
+            "id": "binding:14"
+          },
+          "loan": {
+            "kind": "loan",
+            "id": "loan:30:0"
+          },
+          "origin": {
+            "kind": "binding",
+            "id": "binding:14"
+          },
           "requested_access": "read"
         },
         "feature_id": null,
@@ -1838,9 +1874,18 @@
         ],
         "data": {
           "active_permission": "inout",
-          "binding": "binding:14",
-          "loan": "loan:20:0",
-          "origin": "binding:14",
+          "binding": {
+            "kind": "binding",
+            "id": "binding:14"
+          },
+          "loan": {
+            "kind": "loan",
+            "id": "loan:20:0"
+          },
+          "origin": {
+            "kind": "binding",
+            "id": "binding:14"
+          },
           "requested_access": "read"
         },
         "feature_id": null,
@@ -1890,9 +1935,18 @@
         ],
         "data": {
           "active_permission": "inout",
-          "binding": "binding:14",
-          "loan": "loan:25:0",
-          "origin": "binding:14",
+          "binding": {
+            "kind": "binding",
+            "id": "binding:14"
+          },
+          "loan": {
+            "kind": "loan",
+            "id": "loan:25:0"
+          },
+          "origin": {
+            "kind": "binding",
+            "id": "binding:14"
+          },
           "requested_access": "read"
         },
         "feature_id": null,

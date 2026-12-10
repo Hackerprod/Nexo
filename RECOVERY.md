@@ -386,3 +386,17 @@ Para reproducir la mutación acotada: la población congelada y su hash están e
 Plan y rondas: `docs/correcciones/I07c-S4-plan.md` (con la ampliación por B1b y la enmienda r4 de pila), `I07c-S4-r1.md` (corrección del defecto de D) e informes de B, C, D y D' (`I07c-plan-B-S4-*.md`, `I07c-C-S4-*.md`, `I07c-D1-S4*.md`, `I07c-Dprima-S4.md`). Mecanismo: el registro activo de hechos del `InferenceGraph` con pila de generaciones y reloj compartido que `AtomicEnd` no rebobina.
 
 Para reproducir: `scripts/gate.sh <commit>`; diferencial contra `be8c47c` y `3100a29` con `docs/validation/i07c-s4/andamiaje/` (generadores, semillas y SHA-256 en su `README.md`); pila: `scripts/i07c_stack_probe/probe.py` a perfil idéntico (`docs/correcciones/I07c-medicion-pila-s3-b1b-s4.md` fija los perfiles y SHA-256). Mutación: población congelada y hash en `docs/validation/i07c-mutations-s4/` (`FREEZE.md`, `population.json`, `RESULTADO.md`); el enumerador es `scripts/i07c_mutaciones.py --base be8c47c` con `I07C_MUT_DIR=docs/validation/i07c-mutations-s4`; la caza de supervivientes, en `caza/`.
+
+## F5-L07b ciclo -32 - continuacion C (2026-12-09)
+
+Clon `D:/nexo-work/f5-l07b-c31-fresh`, rama `f5-b3b-l07b`, base `1d498773a9cb7a3f6346ce6ca416ffb7cfbef6a6`. El cerrojo huerfano de la sesion propia se reclamo con `heavy-lock.py run` tras comprobar PID muerto y antiguedad superior a 600 s; no se borro manualmente. Se completo la regresion exacta de v07/v28 y ambos mutantes mueren en debug y release; la suite completa del arbol da debug 2320/2320 y release 2322/2322. No tocar `docs/adr/F0-0002-second-slice.md`.
+
+Se reconstruyeron `RECOVERY.md`, `HANDOFF.md` y `Pending.md` desde `origin/main`, conservando solo estas notas de estado. Salida literal de `git diff origin/main -- RECOVERY.md HANDOFF.md Pending.md | grep -E '^-[^-]'` (sin lineas):
+
+```text
+```
+
+La campaña reprodujo los 31 mutantes requeridos: v07/v28 y 11 mutantes `sk*/on*` murieron por regresion; 18 quedan nominales, detallados y fechados en `Pending.md`. `types.rs` se restauro tras cada mutacion al SHA-256 `085fb774aed693f8eab0579f969424f01ff8edb7eaf3e34376b39b8eb944ea0b`. Puerta completa en clon limpio `D:/nexo-work/f5-l07b-c32-clean`, commit `fae0471ffae09ff5cee6e98ff761204e279479f9`: exit 0; debug 2320/2320 (75 omitidas), release 2322/2322 (76 omitidas); `option_match126` y `result_match126` a 65 KiB 5/5 cada una. Log SHA-256 `35D8CE64A003890FC22363BFBF83DF4952369D6C0A97C60D45F8A9DAB24964AE`; script SHA-256 `7A1C7A199E4BCB09356BC6D56DF8BB80556A5403F59A57CF502343DEDED130DF`; binarios debug/release SHA-256 `6A8810925BC3E7BBFB27BEDDC36419505D043ED6C5864F1686B520C305DB149C` / `B81F55609C64FC6386A9B01D6614E2C1F3C28382195FEA000D99BA45525977EA`. Commits y push ff se registran al final del ciclo. No se afirma PASS de D/D' ni aprobacion de fase.
+## F5-L05b — recuperación del implementador (2026-12-01)
+
+Trabajo en `D:/nexo-work/f5-l05b`, rama `f5-b2b-l05b` desde `86be04e`. Si se interrumpe antes del commit, conservar `D:/nexo-work/f5-l05b-out/wip-20261201.patch` y `wip-20261201-evidence.md`; el árbol contiene la implementación reconstruida y la nota de evidencia. La puerta completa del árbol actual pasó; revisar su log y la medición `/MAP` solo como evidencia de C, no como PASS de D/D'. Registrar el SHA final y la fecha en `.scratch/luna-c0c1-estado.md`; nunca integrar en `main` desde el carril C.

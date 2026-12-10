@@ -678,8 +678,34 @@ impl AssignOp {
     }
 }
 
+macro_rules! ast_enum_with_variants {
+    (
+        $(#[$enum_meta:meta])*
+        $vis:vis enum $name:ident, $variant_name:ident {
+            $($variant:ident $fields:tt),* $(,)?
+        }
+    ) => {
+        $(#[$enum_meta])*
+        $vis enum $name {
+            $($variant $fields),*
+        }
+
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        $vis enum $variant_name {
+            $($variant),*
+        }
+
+        impl $name {
+            pub const ALL_VARIANTS: &'static [$variant_name] = &[
+                $($variant_name::$variant),*
+            ];
+        }
+    };
+}
+
+ast_enum_with_variants! {
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Statement {
+pub enum Statement, StatementVariant {
     Let {
         mutable: bool,
         name: String,
@@ -733,9 +759,11 @@ pub enum Statement {
         value: Expr,
         span: Span,
     },
-}
+}}
+
+ast_enum_with_variants! {
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Expr {
+pub enum Expr, ExprVariant {
     Closure(Box<Closure>),
     Name(String, Span),
     Integer(String, Span),
@@ -780,7 +808,7 @@ pub enum Expr {
         span: Span,
     },
     Match(Box<Match>),
-}
+}}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Else {
     Block(Block),

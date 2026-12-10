@@ -14,7 +14,7 @@ import sys
 
 NAMES = ("drive", "resume_non_match", "expr_inner", "match_advance",
          "selection_type", "check_against_context_one", "enter_assignment",
-         "enter_neg_not", "enter_binary", "for_range_error", "index_range_error",
+         "enter_neg_not", "enter_binary", "enter_for", "index_range_error",
          "binary_range_error", "resume_statement_match", "resume_expression_match")
 MAP_LINE = re.compile(r"^\s*0001:([0-9A-Fa-f]{8,16})\s+(\S+)\s+([0-9A-Fa-f]{8,16})\s+", re.M)
 STACK_SMALL = re.compile(r"\bsub\s+rsp,\s*(?:0x)?([0-9A-Fa-f]+)h?\b", re.I)

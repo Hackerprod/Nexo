@@ -1,0 +1,11 @@
+{
+  "schema": "i07c-c2-d14-byte-identity-v1",
+  "mode": "corpus",
+  "complete": true,
+  "rows": 151188,
+  "unique_pairs": 145049,
+  "baseline_sha256": "5152b0dbffd583a5cb1415d47a2bad4f7285c7d1c188cae542ae5334425025ed",
+  "candidate_sha256": "f3bc1270a4dd0b5652af9fc2e22b002152c50c68a63cb3ef0385b1b787186701",
+  "equal_transcript_sha256": "fbfe11690bf459a2c196981e7749bd7209113d9c40c19cf61113fad389e88763",
+  "failures": []
+}

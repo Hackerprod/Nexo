@@ -13,6 +13,10 @@ use crate::frontend::{
 };
 use crate::union::{UnionDescriptor, UnionKind};
 
+#[cfg(test)]
+#[path = "types/pass_meter.rs"]
+mod pass_meter;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum InferTy {
     I64,
@@ -1044,13 +1048,84 @@ struct TypeNode {
     copyable_origin: Option<Span>,
 }
 
+// Ported from the R6 prototype: capture each node on its first write in an
+// equality. Node IDs and the solver budget remain monotonic on rollback.
+#[derive(Clone, Default)]
+struct NodeJournal {
+    before: HashMap<u64, Option<TypeNode>>,
+    order: Vec<u64>,
+    preseeded_before: HashMap<u64, bool>,
+    failed_on_rejection: HashSet<u64>,
+    obligations_len: usize,
+}
+
+// A source fact belongs to the component that received it, even when a later
+// union chooses another representative. The equality clock reserves its
+// source ordinal before any solver write.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct OriginFact {
+    component: u64,
+    equality: EqualityId,
+    ordinal: u64,
+    concrete: Option<Span>,
+    array: Option<Span>,
+    variant: Option<Span>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+struct EqualityId(u64);
+
+#[derive(Clone)]
+struct EqualityRecord {
+    id: EqualityId,
+    operands: (Type, Type),
+    read_context: std::sync::Arc<ReadContext>,
+    found: Span,
+    join_start: usize,
+    state: EqualityState,
+    completion: Completion,
+}
+
+// Later compatible equalities may fill an unknown entry component. Published
+// entry facts remain immutable; only previously empty solution slots change.
+#[derive(Clone, Default)]
+struct Completion {
+    compatible_later_edges: HashSet<EqualityId>,
+    solutions: HashMap<u64, Type>,
+}
+
+// The entry view records facts for the components named by an equality, not
+// copies of TypeNodes. A later completion may fill an unknown component, but
+// cannot change what this equality could read at its source ordinal.
+#[derive(Clone, Debug)]
+struct ReadComponent {
+    root: u64,
+    concrete: Option<Type>,
+}
+
+#[derive(Clone, Debug)]
+struct ReadContext {
+    epoch: EqualityId,
+    components: HashMap<u64, ReadComponent>,
+}
+
+#[derive(Clone, Copy)]
+enum EqualityState {
+    Attempting,
+    Rejected,
+    Waiting,
+    Committed,
+}
+
 #[derive(Clone)]
 struct PendingDeferredJoin {
+    equality: Option<EqualityId>,
     left: Type,
     right: Type,
     constructor: u64,
     left_origin: Span,
     found: Span,
+    recursive_origin: Option<Span>,
     branch: bool,
     related_expected: bool,
     numeric_domain_owner: Option<(u64, u64)>,
@@ -1127,6 +1202,7 @@ struct PendingProjection {
     base_span: Span,
     result_span: Span,
     selector: Arc<Expr>,
+    selector_occurrence_aliases: Vec<(OccurrenceKey, OccurrenceId)>,
     selector_variable: Option<u64>,
     checked_without_context: bool,
     selector_invalid: bool,
@@ -1151,9 +1227,20 @@ enum ShapeHint {
 
 #[derive(Clone)]
 enum ObligationKind {
-    Constructor { child: u64, array: u64, span: Span },
-    VariantConstructor { union: u64, span: Span },
-    PatternConstructor { union: u64, span: Span },
+    Constructor {
+        child: u64,
+        array: u64,
+        span: Span,
+        has_element_witness: bool,
+    },
+    VariantConstructor {
+        union: u64,
+        span: Span,
+    },
+    PatternConstructor {
+        union: u64,
+        span: Span,
+    },
     Join(Box<PendingDeferredJoin>),
     Domain(PendingDomain),
     DomainNominal(Box<PendingNominalDomain>),
@@ -1214,6 +1301,7 @@ pub(crate) struct InferredTypes {
     pub bindings: HashMap<u64, ResolvedType>,
     pub expressions: HashMap<(u64, u64), ResolvedType>,
     pub closures: HashMap<u64, ClosureInfo>,
+    pub range_fors: HashSet<(u64, u64)>,
 }
 
 #[derive(Clone, Debug)]
@@ -1285,6 +1373,7 @@ struct IndexSelectorProgress<'a> {
 struct ArrayFrameState<'a> {
     expr: &'a Expr,
     items: &'a [Expr],
+    consumer: ConsumerId,
     span: &'a Span,
     context: OwnedCheckContext,
     parent_fact: FactId,
@@ -1329,6 +1418,16 @@ struct CallProgress<'a> {
     context: OwnedCheckContext,
     arg_index: usize,
     parent_fact: FactId,
+}
+
+struct ArrayIntrinsicProgress<'a> {
+    expr: &'a Expr,
+    context: OwnedCheckContext,
+    next: usize,
+    parent_fact: FactId,
+    call_fact: FactId,
+    values: Vec<Option<Type>>,
+    failed: bool,
 }
 
 struct ClosureCallFrameState<'a> {
@@ -1620,8 +1719,469 @@ fn closure_has_value_return(block: &Block) -> bool {
 
 #[allow(clippy::vec_box)] // Shared semantic diagnostics retain the boxed representation.
 pub(crate) struct TypeCheckReport {
-    pub inferred: InferredTypes,
-    pub errors: Vec<Box<Diagnostic>>,
+    pub(crate) inferred: InferredTypes,
+    pub(crate) errors: Vec<Box<Diagnostic>>,
+    #[cfg(test)]
+    stats: Vec<FunctionCheckStats>,
+}
+
+/// Read-only checker traversal counts for one function.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct FunctionCheckStats {
+    pub function_ordinal: u32,
+    pub passes: u32,
+    pub planning_calls: u32,
+}
+
+#[cfg(test)]
+impl TypeCheckReport {
+    /// Returns the type-check traversal counters without changing diagnostics or CLI output.
+    pub(crate) fn function_stats(&self) -> &[FunctionCheckStats] {
+        &self.stats
+    }
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+enum OccurrenceRole {
+    Statement,
+    Expression,
+    Block,
+    Pattern,
+    Arm,
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+struct OccurrenceId {
+    function_ordinal: u32,
+    preorder: u32,
+    role: OccurrenceRole,
+    local_index: u32,
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+enum ConsumerClass {
+    ArrayElement,
+    IfContinuation,
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+struct ConsumerId {
+    owner: OccurrenceId,
+    class: ConsumerClass,
+    slot: u32,
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+struct OccurrenceKey(OccurrenceRole, usize);
+
+#[derive(Clone, Default)]
+struct OccurrenceIndex {
+    by_node: HashMap<OccurrenceKey, OccurrenceId>,
+}
+
+impl OccurrenceIndex {
+    fn for_function(function_ordinal: u32, body: &Block) -> Self {
+        enum Node<'a> {
+            Statement(&'a Statement),
+            Expression(&'a Expr),
+            Block(&'a Block),
+            Pattern(&'a Pattern),
+            Arm(&'a parse::Arm),
+        }
+        fn push_match<'a>(selection: &'a parse::Match, pending: &mut Vec<Node<'a>>) {
+            for arm in selection.arms.iter().rev() {
+                pending.push(Node::Arm(arm));
+            }
+            pending.push(Node::Expression(&selection.scrutinee));
+        }
+        fn push_statement<'a>(statement: &'a Statement, pending: &mut Vec<Node<'a>>) {
+            match statement {
+                Statement::Let { value, .. } | Statement::Expr { value, .. } => {
+                    pending.push(Node::Expression(value));
+                }
+                Statement::Assign { place, value, .. } => {
+                    pending.push(Node::Expression(value));
+                    pending.push(Node::Expression(place));
+                }
+                Statement::Return { value, .. }
+                | Statement::GuardControl { value, .. }
+                | Statement::Value { value, .. } => {
+                    if let Some(value) = value {
+                        pending.push(Node::Expression(value));
+                    }
+                }
+                Statement::If {
+                    condition,
+                    then_block,
+                    otherwise,
+                    ..
+                } => {
+                    if let Some(otherwise) = otherwise {
+                        pending.push(Node::Statement(otherwise));
+                    }
+                    pending.push(Node::Block(then_block));
+                    pending.push(Node::Expression(condition));
+                }
+                Statement::While {
+                    condition, body, ..
+                } => {
+                    pending.push(Node::Block(body));
+                    pending.push(Node::Expression(condition));
+                }
+                Statement::For { iterable, body, .. } => {
+                    pending.push(Node::Block(body));
+                    pending.push(Node::Expression(iterable));
+                }
+                Statement::Match(selection) => push_match(selection, pending),
+                Statement::Block(block) => pending.push(Node::Block(block)),
+            }
+        }
+        let mut result = Self::default();
+        let mut pending = vec![Node::Block(body)];
+        let mut preorder = 0u32;
+        while let Some(node) = pending.pop() {
+            let (role, address) = match node {
+                Node::Statement(value) => {
+                    push_statement(value, &mut pending);
+                    (OccurrenceRole::Statement, std::ptr::from_ref(value).addr())
+                }
+                Node::Expression(value) => {
+                    match value {
+                        Expr::Closure(closure) => pending.push(Node::Block(&closure.body)),
+                        Expr::Array(items, _) => {
+                            pending.extend(items.iter().rev().map(Node::Expression))
+                        }
+                        Expr::Group(inner, _)
+                        | Expr::Unary { value: inner, .. }
+                        | Expr::Neg { value: inner, .. }
+                        | Expr::Not { value: inner, .. } => pending.push(Node::Expression(inner)),
+                        Expr::Binary { left, right, .. }
+                        | Expr::Index {
+                            target: left,
+                            index: right,
+                            ..
+                        } => {
+                            pending.push(Node::Expression(right));
+                            pending.push(Node::Expression(left));
+                        }
+                        Expr::Call { target, args, .. } => {
+                            for arg in args.iter().rev() {
+                                pending.push(Node::Expression(&arg.value));
+                            }
+                            pending.push(Node::Expression(target));
+                        }
+                        Expr::If {
+                            condition,
+                            then_block,
+                            otherwise,
+                            ..
+                        } => {
+                            if let Some(otherwise) = otherwise {
+                                match otherwise.as_ref() {
+                                    Else::Block(block) => pending.push(Node::Block(block)),
+                                    Else::If(expr) => pending.push(Node::Expression(expr)),
+                                }
+                            }
+                            pending.push(Node::Block(then_block));
+                            pending.push(Node::Expression(condition));
+                        }
+                        Expr::Match(selection) => push_match(selection, &mut pending),
+                        Expr::Name(..) | Expr::Integer(..) | Expr::Bool(..) | Expr::Unit(..) => {}
+                    }
+                    let address = std::ptr::from_ref(value).addr();
+                    (OccurrenceRole::Expression, address)
+                }
+                Node::Block(value) => {
+                    pending.extend(value.statements.iter().rev().map(Node::Statement));
+                    (OccurrenceRole::Block, std::ptr::from_ref(value).addr())
+                }
+                Node::Pattern(value) => {
+                    if let Pattern::Constructor { args, .. } = value {
+                        pending.extend(args.iter().rev().map(Node::Pattern));
+                    }
+                    (OccurrenceRole::Pattern, std::ptr::from_ref(value).addr())
+                }
+                Node::Arm(value) => {
+                    if let Some(guard) = &value.guard {
+                        pending.push(Node::Expression(guard));
+                    }
+                    pending.push(Node::Block(&value.body));
+                    pending.push(Node::Pattern(&value.pattern));
+                    (OccurrenceRole::Arm, std::ptr::from_ref(value).addr())
+                }
+            };
+            let id = OccurrenceId {
+                function_ordinal,
+                preorder,
+                role,
+                local_index: 0,
+            };
+            preorder = preorder
+                .checked_add(1)
+                .expect("function occurrence index exhausted");
+            result.by_node.insert(OccurrenceKey(role, address), id);
+        }
+        result
+    }
+
+    fn get(&self, role: OccurrenceRole, address: usize) -> Option<OccurrenceId> {
+        self.by_node.get(&OccurrenceKey(role, address)).copied()
+    }
+
+    fn map_cloned_expression(
+        &mut self,
+        original: &Expr,
+        cloned: &Expr,
+    ) -> Vec<(OccurrenceKey, OccurrenceId)> {
+        enum Pair<'a> {
+            Expression(&'a Expr, &'a Expr),
+            Statement(&'a Statement, &'a Statement),
+            Block(&'a Block, &'a Block),
+            Arm(&'a parse::Arm, &'a parse::Arm),
+            Match(&'a parse::Match, &'a parse::Match),
+        }
+        let mut pending = vec![Pair::Expression(original, cloned)];
+        let mut aliases = Vec::new();
+        while let Some(pair) = pending.pop() {
+            match pair {
+                Pair::Expression(source, copy) => {
+                    let source_id = self.get(
+                        OccurrenceRole::Expression,
+                        std::ptr::from_ref(source).addr(),
+                    );
+                    #[cfg(test)]
+                    assert!(
+                        source_id.is_some(),
+                        "cloned selector source lacks prepassed ID"
+                    );
+                    if let Some(id) = source_id {
+                        let key = OccurrenceKey(
+                            OccurrenceRole::Expression,
+                            std::ptr::from_ref(copy).addr(),
+                        );
+                        self.by_node.insert(key, id);
+                        aliases.push((key, id));
+                    }
+                    match (source, copy) {
+                        (Expr::Array(left, _), Expr::Array(right, _)) => {
+                            pending.extend(
+                                left.iter()
+                                    .zip(right)
+                                    .rev()
+                                    .map(|(a, b)| Pair::Expression(a, b)),
+                            );
+                        }
+                        (Expr::Group(a, _), Expr::Group(b, _))
+                        | (Expr::Unary { value: a, .. }, Expr::Unary { value: b, .. })
+                        | (Expr::Neg { value: a, .. }, Expr::Neg { value: b, .. })
+                        | (Expr::Not { value: a, .. }, Expr::Not { value: b, .. }) => {
+                            pending.push(Pair::Expression(a, b))
+                        }
+                        (
+                            Expr::Binary {
+                                left: al,
+                                right: ar,
+                                ..
+                            },
+                            Expr::Binary {
+                                left: bl,
+                                right: br,
+                                ..
+                            },
+                        )
+                        | (
+                            Expr::Index {
+                                target: al,
+                                index: ar,
+                                ..
+                            },
+                            Expr::Index {
+                                target: bl,
+                                index: br,
+                                ..
+                            },
+                        ) => {
+                            pending.push(Pair::Expression(ar, br));
+                            pending.push(Pair::Expression(al, bl));
+                        }
+                        (
+                            Expr::Call {
+                                target: at,
+                                args: aa,
+                                ..
+                            },
+                            Expr::Call {
+                                target: bt,
+                                args: ba,
+                                ..
+                            },
+                        ) => {
+                            pending.extend(
+                                aa.iter()
+                                    .zip(ba)
+                                    .rev()
+                                    .map(|(a, b)| Pair::Expression(&a.value, &b.value)),
+                            );
+                            pending.push(Pair::Expression(at, bt));
+                        }
+                        (
+                            Expr::If {
+                                condition: ac,
+                                then_block: ab,
+                                otherwise: ao,
+                                ..
+                            },
+                            Expr::If {
+                                condition: bc,
+                                then_block: bb,
+                                otherwise: bo,
+                                ..
+                            },
+                        ) => {
+                            if let (Some(a), Some(b)) = (ao.as_deref(), bo.as_deref()) {
+                                match (a, b) {
+                                    (Else::Block(a), Else::Block(b)) => {
+                                        pending.push(Pair::Block(a, b))
+                                    }
+                                    (Else::If(a), Else::If(b)) => {
+                                        pending.push(Pair::Expression(a, b))
+                                    }
+                                    _ => unreachable!("cloned else shape changed"),
+                                }
+                            }
+                            pending.push(Pair::Block(ab, bb));
+                            pending.push(Pair::Expression(ac, bc));
+                        }
+                        (Expr::Match(a), Expr::Match(b)) => pending.push(Pair::Match(a, b)),
+                        (Expr::Closure(a), Expr::Closure(b)) => {
+                            pending.push(Pair::Block(&a.body, &b.body))
+                        }
+                        (Expr::Name(..), Expr::Name(..))
+                        | (Expr::Integer(..), Expr::Integer(..))
+                        | (Expr::Bool(..), Expr::Bool(..))
+                        | (Expr::Unit(..), Expr::Unit(..)) => {}
+                        _ => unreachable!("cloned expression shape changed"),
+                    }
+                }
+                Pair::Statement(source, copy) => match (source, copy) {
+                    (Statement::Let { value: a, .. }, Statement::Let { value: b, .. })
+                    | (Statement::Expr { value: a, .. }, Statement::Expr { value: b, .. }) => {
+                        pending.push(Pair::Expression(a, b))
+                    }
+                    (
+                        Statement::Assign {
+                            place: ap,
+                            value: av,
+                            ..
+                        },
+                        Statement::Assign {
+                            place: bp,
+                            value: bv,
+                            ..
+                        },
+                    ) => {
+                        pending.push(Pair::Expression(av, bv));
+                        pending.push(Pair::Expression(ap, bp));
+                    }
+                    (Statement::Return { value: a, .. }, Statement::Return { value: b, .. })
+                    | (
+                        Statement::GuardControl { value: a, .. },
+                        Statement::GuardControl { value: b, .. },
+                    )
+                    | (Statement::Value { value: a, .. }, Statement::Value { value: b, .. }) => {
+                        if let (Some(a), Some(b)) = (a.as_ref(), b.as_ref()) {
+                            pending.push(Pair::Expression(a, b));
+                        }
+                    }
+                    (
+                        Statement::If {
+                            condition: ac,
+                            then_block: ab,
+                            otherwise: ao,
+                            ..
+                        },
+                        Statement::If {
+                            condition: bc,
+                            then_block: bb,
+                            otherwise: bo,
+                            ..
+                        },
+                    ) => {
+                        if let (Some(a), Some(b)) = (ao.as_deref(), bo.as_deref()) {
+                            pending.push(Pair::Statement(a, b));
+                        }
+                        pending.push(Pair::Block(ab, bb));
+                        pending.push(Pair::Expression(ac, bc));
+                    }
+                    (
+                        Statement::While {
+                            condition: ac,
+                            body: ab,
+                            ..
+                        },
+                        Statement::While {
+                            condition: bc,
+                            body: bb,
+                            ..
+                        },
+                    ) => {
+                        pending.push(Pair::Block(ab, bb));
+                        pending.push(Pair::Expression(ac, bc));
+                    }
+                    (
+                        Statement::For {
+                            iterable: a,
+                            body: ab,
+                            ..
+                        },
+                        Statement::For {
+                            iterable: b,
+                            body: bb,
+                            ..
+                        },
+                    ) => {
+                        pending.push(Pair::Block(ab, bb));
+                        pending.push(Pair::Expression(a, b));
+                    }
+                    (Statement::Match(a), Statement::Match(b)) => pending.push(Pair::Match(a, b)),
+                    (Statement::Block(a), Statement::Block(b)) => pending.push(Pair::Block(a, b)),
+                    _ => unreachable!("cloned statement shape changed"),
+                },
+                Pair::Block(source, copy) => pending.extend(
+                    source
+                        .statements
+                        .iter()
+                        .zip(&copy.statements)
+                        .rev()
+                        .map(|(a, b)| Pair::Statement(a, b)),
+                ),
+                Pair::Arm(source, copy) => {
+                    if let (Some(a), Some(b)) = (source.guard.as_ref(), copy.guard.as_ref()) {
+                        pending.push(Pair::Expression(a, b));
+                    }
+                    pending.push(Pair::Block(&source.body, &copy.body));
+                }
+                Pair::Match(source, copy) => {
+                    for (a, b) in source.arms.iter().zip(&copy.arms).rev() {
+                        pending.push(Pair::Arm(a, b));
+                    }
+                    pending.push(Pair::Expression(&source.scrutinee, &copy.scrutinee));
+                }
+            }
+        }
+        aliases
+    }
+
+    fn restore_aliases(&mut self, aliases: &[(OccurrenceKey, OccurrenceId)]) {
+        self.by_node.extend(aliases.iter().copied());
+    }
+}
+
+impl ConsumerId {
+    fn new(owner: OccurrenceId, class: ConsumerClass, slot: u32) -> Self {
+        Self { owner, class, slot }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1842,6 +2402,7 @@ struct OwnedCheckContext {
     outer_compare: bool,
     related_expected: bool,
     deferred_element: bool,
+    push_value_context: bool,
 }
 
 impl OwnedCheckContext {
@@ -1854,6 +2415,7 @@ impl OwnedCheckContext {
             outer_compare: context.outer_compare,
             related_expected: context.related_expected,
             deferred_element: context.deferred_element,
+            push_value_context: false,
         }
     }
 
@@ -1906,6 +2468,8 @@ struct MatchProgress<'a> {
     arm_index: usize,
     branch: Option<BranchProgress<'a>>,
     stage: MatchStage,
+    value_failed: bool,
+    array_intrinsic_operand: bool,
 }
 
 enum MatchStage {
@@ -1926,6 +2490,9 @@ enum MatchAction<'a> {
 
 struct IfProgress<'a> {
     expr: &'a Expr,
+    consumer: ConsumerId,
+    join_record: IfJoinRecord,
+    next_child_index: u32,
     condition: &'a Expr,
     then_block: &'a Block,
     otherwise: Option<&'a Else>,
@@ -1946,6 +2513,147 @@ struct IfProgress<'a> {
     anchor_error: Option<Box<Diagnostic>>,
     anchor_pending: bool,
     anchor: Option<(Type, Span)>,
+}
+
+// R1 records an if union without changing the C2 decision path. The record
+// survives the frame until the function closes, so a later completion can
+// still consume its diagnostic reservation. The legacy view is permanent:
+// FailedJoin is a detection-path bit, not a fact derivable from the ADR join.
+#[derive(Clone)]
+struct IfJoinRecord {
+    owner: (ConsumerId, OccurrenceId),
+    entry_epoch: u64,
+    external_expected: Option<Type>,
+    reference: Option<(Type, Span)>,
+    witness: Option<IfWitness>,
+    compatible_equalities: Vec<EqualityId>,
+    diagnostic_reservation: IfDiagnosticReservation,
+    shape_anchor: Option<IfShapeAnchor>,
+    status: IfResultStatus,
+    legacy: IfLegacy,
+}
+
+#[derive(Clone)]
+enum IfDiagnosticReservation {
+    Unreserved,
+    Reserved(Span),
+    Consumed(Span),
+}
+
+#[derive(Clone)]
+struct IfWitness {
+    ty: Type,
+    span: Span,
+    origin_fact: Option<OriginFact>,
+}
+
+#[derive(Clone)]
+struct IfShapeAnchor {
+    owner: Option<ConsumerId>,
+    fact: FactId,
+    ty: Type,
+    span: Span,
+    epoch: u64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IfResultStatus {
+    Valid,
+    Partial,
+    Absent,
+    Rejected,
+}
+
+#[derive(Clone, Default)]
+struct IfLegacy {
+    anchor_error: bool,
+    anchor_pending: bool,
+    first_failed: bool,
+    first_partial: bool,
+    first_anchored: bool,
+    finish_third_result: bool,
+    first_or_second_type: Option<Type>,
+    failed_join: bool,
+    partial_normal: bool,
+    tainted: bool,
+    pending_domain: bool,
+    deferred: bool,
+    divergent: bool,
+    context_rejected: bool,
+    failed_projection: bool,
+}
+
+impl IfJoinRecord {
+    fn new(owner: ConsumerId, entry_epoch: u64, external_expected: Option<Type>) -> Self {
+        Self {
+            owner: (owner, owner.owner),
+            entry_epoch,
+            external_expected,
+            reference: None,
+            witness: None,
+            compatible_equalities: Vec::new(),
+            diagnostic_reservation: IfDiagnosticReservation::Unreserved,
+            shape_anchor: None,
+            status: IfResultStatus::Absent,
+            legacy: IfLegacy::default(),
+        }
+    }
+
+    fn note_compatible_equality(&mut self, before: u64, after: u64) {
+        if after > before {
+            self.compatible_equalities.push(EqualityId(after));
+        }
+    }
+
+    fn check_invariants(&self) {
+        debug_assert_eq!(self.owner.0.owner, self.owner.1);
+        debug_assert!(
+            self.compatible_equalities
+                .windows(2)
+                .all(|pair| pair[0].0 < pair[1].0)
+        );
+        debug_assert!(
+            self.compatible_equalities
+                .iter()
+                .all(|id| id.0 > self.entry_epoch)
+        );
+        if let Some(anchor) = &self.shape_anchor {
+            debug_assert!(anchor.epoch >= self.entry_epoch);
+            debug_assert!(anchor.owner.is_none_or(|owner| owner.owner == self.owner.1));
+            let _ = (anchor.fact, &anchor.ty, &anchor.span);
+        }
+        if let Some(witness) = &self.witness {
+            let _ = (&witness.ty, &witness.span, &witness.origin_fact);
+        }
+        if let Some((ty, span)) = &self.reference {
+            let _ = (ty, span);
+        }
+        match &self.diagnostic_reservation {
+            IfDiagnosticReservation::Unreserved => {}
+            IfDiagnosticReservation::Reserved(span) | IfDiagnosticReservation::Consumed(span) => {
+                let _ = span;
+            }
+        }
+        let _ = (&self.external_expected, self.status);
+        let legacy = &self.legacy;
+        let _ = (
+            legacy.anchor_error,
+            legacy.anchor_pending,
+            legacy.first_failed,
+            legacy.first_partial,
+            legacy.first_anchored,
+            legacy.finish_third_result,
+            &legacy.first_or_second_type,
+            legacy.failed_join,
+            legacy.partial_normal,
+            legacy.tainted,
+            legacy.pending_domain,
+            legacy.deferred,
+            legacy.divergent,
+            legacy.context_rejected,
+            legacy.failed_projection,
+        );
+    }
 }
 
 enum IfStage {
@@ -1983,6 +2691,8 @@ enum PrecomputedType {
         deferred_child: Option<u64>,
     },
     UnaryOperand(Result<Type, Box<Diagnostic>>),
+    // The completed logical value still owes its enclosing expression context.
+    ContextualWhole(Result<Type, Box<Diagnostic>>),
     BinaryLeft {
         result: Result<Type, Box<Diagnostic>>,
         pending_before: usize,
@@ -2101,6 +2811,7 @@ struct VisitFact {
     site: (u64, u64),
     role: FactRole,
     tainted: bool,
+    inside_array_intrinsic_operand: bool,
     numeric_domain_owner: Option<(u64, u64)>,
 }
 
@@ -2142,10 +2853,186 @@ thread_local! {
     static BOUNDARY_ROOT_OWNER: std::cell::Cell<Option<(u64, u64)>> = const { std::cell::Cell::new(None) };
     static BOUNDARY_ROOT_TAINT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static BOUNDARY_FORCE_TAINT_EDGE: std::cell::Cell<Option<((u64, u64), FactRole)>> = const { std::cell::Cell::new(None) };
+    static C2_CLOSURE_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+// Unfilled solution slots of Waiting readers, indexed by the published
+// component that owns them and by a type-class key. A key may name a class
+// that has since been merged: it is resolved only when an event touches the
+// published component, and buckets that resolve to one class are joined.
+type PendingBuckets = HashMap<u64, Vec<(EqualityId, u64)>>;
+
+#[derive(Default)]
+struct PendingReaders {
+    groups: HashMap<u64, PendingBuckets>,
+    // Records before this position have been registered.
+    synced: usize,
+}
+
+impl Clone for PendingReaders {
+    fn clone(&self) -> Self {
+        #[cfg(test)]
+        D14_COUNTERS.with(|counters| {
+            let mut counters = counters.borrow_mut();
+            counters.index_clones += 1;
+            counters.index_clone_slots += self.slot_count();
+        });
+        Self {
+            groups: self.groups.clone(),
+            synced: self.synced,
+        }
+    }
+}
+
+impl PendingReaders {
+    #[cfg(test)]
+    fn slot_count(&self) -> usize {
+        self.groups
+            .values()
+            .flat_map(|buckets| buckets.values())
+            .map(Vec::len)
+            .sum()
+    }
+
+    fn reset(&mut self) {
+        self.groups.clear();
+        self.synced = 0;
+    }
+
+    fn add(&mut self, group: u64, key: u64, slot: (EqualityId, u64)) {
+        self.groups
+            .entry(group)
+            .or_default()
+            .entry(key)
+            .or_default()
+            .push(slot);
+    }
+
+    // The smaller side moves into the larger one, so every slot moves
+    // O(log n) times over the life of the index.
+    fn merge_buckets(into: &mut PendingBuckets, mut from: PendingBuckets) {
+        if into.len() < from.len() {
+            std::mem::swap(into, &mut from);
+        }
+        for (key, mut slots) in from {
+            match into.entry(key) {
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    #[cfg(test)]
+                    D14_COUNTERS.with(|counters| counters.borrow_mut().moved_slots += slots.len());
+                    entry.insert(slots);
+                }
+                std::collections::hash_map::Entry::Occupied(mut entry) => {
+                    let target = entry.get_mut();
+                    if target.len() < slots.len() {
+                        std::mem::swap(target, &mut slots);
+                    }
+                    #[cfg(test)]
+                    D14_COUNTERS.with(|counters| counters.borrow_mut().moved_slots += slots.len());
+                    target.append(&mut slots);
+                }
+            }
+        }
+    }
+
+    fn merge_groups(&mut self, large: u64, small: u64) {
+        let Some(from) = self.groups.remove(&small) else {
+            return;
+        };
+        match self.groups.entry(large) {
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(from);
+            }
+            std::collections::hash_map::Entry::Occupied(mut entry) => {
+                Self::merge_buckets(entry.get_mut(), from);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[derive(Default, Clone, Debug)]
+struct D14Counters {
+    registered_slots: usize,
+    bucket_scans: usize,
+    root_events: usize,
+    fills: usize,
+    moved_slots: usize,
+    index_clones: usize,
+    checker_restores: usize,
+    index_clone_slots: usize,
+}
+
+#[cfg(test)]
+thread_local! {
+    static D14_COUNTERS: std::cell::RefCell<D14Counters> =
+        std::cell::RefCell::new(D14Counters::default());
+    static D14_SHADOW_ENABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+#[cfg(any(test, feature = "d14-verify"))]
+fn d14_shadow_active() -> bool {
+    #[cfg(test)]
+    {
+        D14_SHADOW_ENABLED.with(std::cell::Cell::get)
+    }
+    #[cfg(not(test))]
+    {
+        true
+    }
+}
+
+fn published_root_of(parents: &HashMap<u64, u64>, mut component: u64) -> u64 {
+    while let Some(&parent) = parents.get(&component) {
+        if parent == component {
+            break;
+        }
+        component = parent;
+    }
+    component
+}
+
+fn type_root_of(nodes: &HashMap<u64, TypeNode>, mut component: u64) -> u64 {
+    while let Some(node) = nodes.get(&component) {
+        if node.parent == component {
+            break;
+        }
+        component = node.parent;
+    }
+    component
+}
+
+#[cfg(any(test, feature = "d14-verify"))]
+fn component_has_concrete_in(nodes: &HashMap<u64, TypeNode>, component: u64) -> bool {
+    nodes
+        .get(&type_root_of(nodes, component))
+        .is_some_and(|node| node.concrete.is_some())
 }
 
 #[derive(Clone)]
 struct InferenceGraph {
+    equality_clock: std::rc::Rc<std::cell::Cell<u64>>,
+    equality_records: Vec<EqualityRecord>,
+    origin_facts: HashMap<u64, Vec<OriginFact>>,
+    // Published equalities connect the components they read and wrote. Keep
+    // their source sets for the equality record and a union index for later
+    // writes through old aliases. The index grows only on publication.
+    published_dependencies: HashMap<EqualityId, HashSet<u64>>,
+    published_parents: HashMap<u64, u64>,
+    published_members: HashMap<u64, HashSet<u64>>,
+    // A published component can wake a waiting read only after it acquires
+    // a concrete witness. This monotone index may retain a stale positive,
+    // which merely falls back to the full completion scan.
+    published_concrete_roots: HashSet<u64>,
+    pending_readers: PendingReaders,
+    // Independent slow path (previous algorithm); compared at every event.
+    #[cfg(any(test, feature = "d14-verify"))]
+    shadow_completions: HashMap<EqualityId, Completion>,
+    // First planning visit owns the immutable prefix read by this occurrence.
+    read_contexts: HashMap<OccurrenceId, std::sync::Arc<ReadContext>>,
+    if_join_records: HashMap<(ConsumerId, OccurrenceId), IfJoinRecord>,
+    if_join_owner_by_occurrence: HashMap<OccurrenceId, ConsumerId>,
+    active_equality: Option<EqualityId>,
+    node_journals: Vec<NodeJournal>,
     active_facts: HashMap<FactId, VisitFact>,
     visit_generations: Vec<u64>,
     // Clones used by AtomicEnd share the clocks: rollback must not reuse an
@@ -2159,6 +3046,7 @@ struct InferenceGraph {
     array_unify_cache: HashMap<(usize, usize), (Type, Type, Type, u64)>,
     expr_vars: HashMap<(u64, u64), u64>,
     expression_types: HashMap<(u64, u64), Type>,
+    array_element_witnesses: HashMap<u64, Span>,
     nominal_depth_memo: std::cell::RefCell<HashMap<(u8, u64), (usize, usize)>>,
     next_variable: u64,
     // Root, scalar constraint, expected source, incompatible operand,
@@ -2187,6 +3075,590 @@ struct InferenceGraph {
 }
 
 impl InferenceGraph {
+    fn capture_read_context(&self, epoch: EqualityId, left: &Type, right: &Type) -> ReadContext {
+        let mut pending_types = vec![left, right];
+        let mut pending_nodes = Vec::new();
+        while let Some(ty) = pending_types.pop() {
+            match ty {
+                Type::Deferred(id) => pending_nodes.push(*id),
+                Type::Array(item) | Type::Generator { item, .. } => pending_types.push(item),
+                Type::Union(_, first, second) => {
+                    pending_types.push(first);
+                    if let Some(second) = second {
+                        pending_types.push(second);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut components = HashMap::new();
+        while let Some(id) = pending_nodes.pop() {
+            if components.contains_key(&id) {
+                continue;
+            }
+            let mut root = id;
+            while let Some(node) = self.type_nodes.get(&root) {
+                if node.parent == root {
+                    break;
+                }
+                root = node.parent;
+            }
+            let Some(node) = self.type_nodes.get(&root) else {
+                continue;
+            };
+            components.insert(
+                id,
+                ReadComponent {
+                    root,
+                    concrete: node.concrete.as_ref().map(|(ty, _)| ty.clone()),
+                },
+            );
+            if let Some(child) = node.array_child {
+                pending_nodes.push(child);
+            }
+            if let Some(children) = node.variant_children {
+                pending_nodes.extend(
+                    children
+                        .variants
+                        .iter()
+                        .filter_map(|variant| variant.payload),
+                );
+            }
+        }
+        ReadContext { epoch, components }
+    }
+
+    fn begin_equality(&mut self, left: Type, right: Type, found: Span) -> EqualityId {
+        let id = EqualityId(Self::next(&self.equality_clock));
+        let read_context = std::sync::Arc::new(self.capture_read_context(id, &left, &right));
+        self.equality_records.push(EqualityRecord {
+            id,
+            operands: (left, right),
+            read_context,
+            found,
+            join_start: self.obligations.len(),
+            state: EqualityState::Attempting,
+            completion: Completion::default(),
+        });
+        self.active_equality = Some(id);
+        self.begin_node_journal();
+        id
+    }
+
+    fn begin_node_journal(&mut self) {
+        self.node_journals.push(NodeJournal {
+            obligations_len: self.obligations.len(),
+            ..NodeJournal::default()
+        });
+    }
+
+    fn touch_type_node(&mut self, id: u64) {
+        if let Some(journal) = self.node_journals.last_mut()
+            && !journal.before.contains_key(&id)
+        {
+            journal.before.insert(id, self.type_nodes.get(&id).cloned());
+            journal.order.push(id);
+        }
+    }
+
+    fn type_node_mut(&mut self, id: &u64) -> Option<&mut TypeNode> {
+        self.touch_type_node(*id);
+        self.type_nodes.get_mut(id)
+    }
+
+    fn insert_type_node(&mut self, id: u64, node: TypeNode) -> Option<TypeNode> {
+        self.touch_type_node(id);
+        self.type_nodes.insert(id, node)
+    }
+
+    fn remove_preseeded_child(&mut self, id: u64) -> bool {
+        if let Some(journal) = self.node_journals.last_mut() {
+            journal
+                .preseeded_before
+                .entry(id)
+                .or_insert_with(|| self.preseeded_children.contains(&id));
+        }
+        self.preseeded_children.remove(&id)
+    }
+
+    fn insert_preseeded_child(&mut self, id: u64) -> bool {
+        if let Some(journal) = self.node_journals.last_mut() {
+            journal
+                .preseeded_before
+                .entry(id)
+                .or_insert_with(|| self.preseeded_children.contains(&id));
+        }
+        self.preseeded_children.insert(id)
+    }
+
+    fn mark_constructor_conflict(&mut self, id: u64) {
+        if let Some(journal) = self.node_journals.last_mut() {
+            journal.failed_on_rejection.insert(id);
+        }
+        self.mark_failed_constructor(id);
+    }
+
+    fn finish_node_journal(&mut self, publish: bool) -> Vec<u64> {
+        let journal = self.node_journals.pop().expect("node journal");
+        let changed = if publish && self.node_journals.is_empty() {
+            journal.order.clone()
+        } else {
+            Vec::new()
+        };
+        if publish {
+            if self.node_journals.is_empty()
+                && let Some(equality) = self.active_equality
+            {
+                for key in &journal.order {
+                    let before = journal.before[key].as_ref();
+                    let Some(after) = self.type_nodes.get(key) else {
+                        continue;
+                    };
+                    let concrete = (after.concrete.as_ref().map(|(_, span)| span)
+                        != before.and_then(|node| node.concrete.as_ref().map(|(_, span)| span)))
+                    .then(|| after.concrete.as_ref().map(|(_, span)| span.clone()))
+                    .flatten();
+                    let array = (after.array_origin
+                        != before.and_then(|node| node.array_origin.clone()))
+                    .then(|| after.array_origin.clone())
+                    .flatten();
+                    let variant = (after.variant_origin
+                        != before.and_then(|node| node.variant_origin.clone()))
+                    .then(|| after.variant_origin.clone())
+                    .flatten();
+                    if concrete.is_some() || array.is_some() || variant.is_some() {
+                        self.origin_facts.entry(*key).or_default().push(OriginFact {
+                            component: *key,
+                            equality,
+                            ordinal: equality.0,
+                            concrete,
+                            array,
+                            variant,
+                        });
+                    }
+                }
+            }
+            if let Some(parent) = self.node_journals.last_mut() {
+                for key in journal.order {
+                    if let std::collections::hash_map::Entry::Vacant(entry) =
+                        parent.before.entry(key)
+                    {
+                        entry.insert(journal.before[&key].clone());
+                        parent.order.push(key);
+                    }
+                }
+                for (key, was_present) in journal.preseeded_before {
+                    parent.preseeded_before.entry(key).or_insert(was_present);
+                }
+                parent
+                    .failed_on_rejection
+                    .extend(journal.failed_on_rejection);
+            }
+        } else {
+            for key in journal.order.into_iter().rev() {
+                match journal.before[&key].clone() {
+                    Some(node) => {
+                        self.type_nodes.insert(key, node);
+                    }
+                    None => {
+                        self.type_nodes.remove(&key);
+                    }
+                }
+            }
+            for (key, was_present) in journal.preseeded_before {
+                if was_present {
+                    self.preseeded_children.insert(key);
+                } else {
+                    self.preseeded_children.remove(&key);
+                }
+            }
+            self.obligations.truncate(journal.obligations_len);
+            if self.node_journals.is_empty() {
+                for id in journal.failed_on_rejection {
+                    if self.type_nodes.contains_key(&id) {
+                        self.mark_failed_constructor(id);
+                    }
+                }
+            }
+        }
+        changed
+    }
+
+    fn finish_equality(&mut self, id: EqualityId, publish: bool) {
+        debug_assert_eq!(self.active_equality, Some(id));
+        let record = self.equality_records.last_mut().expect("equality record");
+        debug_assert_eq!(record.id, id);
+        debug_assert_eq!(record.read_context.epoch, id);
+        let _ = (&record.operands, &record.found);
+        let waiting = publish
+            && self.obligations[record.join_start..]
+                .iter()
+                .any(|obligation| matches!(obligation, ObligationKind::Join(_)));
+        record.state = if publish {
+            if waiting {
+                EqualityState::Waiting
+            } else {
+                EqualityState::Committed
+            }
+        } else {
+            EqualityState::Rejected
+        };
+        let keep_record = matches!(record.state, EqualityState::Waiting);
+        let changed = self.finish_node_journal(publish);
+        if publish {
+            // The outer journal alone publishes edges. Rejected/nested writes
+            // must never become a dependency or wake an earlier reader.
+            let mut components: HashSet<u64> = self
+                .equality_records
+                .last()
+                .unwrap()
+                .read_context
+                .components
+                .keys()
+                .copied()
+                .collect();
+            components.extend(changed.iter().copied());
+            if !components.is_empty() {
+                self.connect_published_components(&components);
+                self.published_dependencies.insert(id, components);
+            }
+        }
+        // With no earlier Waiting equality there is no completion to fill.
+        // The source-read contexts are immutable snapshots, not subscribers.
+        if publish
+            && !changed.is_empty()
+            && self.equality_records.len() > 1
+            && changed.iter().any(|component| {
+                self.published_concrete_roots
+                    .contains(&self.published_root(*component))
+            })
+        {
+            self.fill_waiting_readers(id, &changed);
+        }
+        // Only suspended equalities need a durable record. Rejected joins
+        // were truncated above; committed equalities have no queued join.
+        if !keep_record {
+            self.equality_records.pop();
+        }
+        self.active_equality = None;
+    }
+
+    // Register the unfilled slots of the Waiting records created since the
+    // last event. The current record is the last one and is not yet a reader.
+    fn register_pending_readers(&mut self) {
+        let end = self.equality_records.len().saturating_sub(1);
+        let start = self.pending_readers.synced.min(end);
+        for record in &self.equality_records[start..end] {
+            if !matches!(record.state, EqualityState::Waiting) {
+                continue;
+            }
+            for (component, entry) in &record.read_context.components {
+                if entry.concrete.is_some() || record.completion.solutions.contains_key(component) {
+                    continue;
+                }
+                let key = type_root_of(&self.type_nodes, *component);
+                let group = published_root_of(&self.published_parents, *component);
+                self.pending_readers
+                    .add(group, key, (record.id, *component));
+                #[cfg(test)]
+                D14_COUNTERS.with(|counters| counters.borrow_mut().registered_slots += 1);
+            }
+        }
+        self.pending_readers.synced = end;
+    }
+
+    // A commit can wake each earlier Waiting equality at most once. Only the
+    // slots of the published components named by `changed` are examined, and
+    // only the buckets whose type class is concrete are filled.
+    #[inline(never)]
+    fn fill_waiting_readers(&mut self, id: EqualityId, changed: &[u64]) {
+        #[cfg(any(test, feature = "d14-verify"))]
+        let shadow = d14_shadow_active();
+        #[cfg(any(test, feature = "d14-verify"))]
+        if shadow {
+            self.shadow_fill_waiting_readers(id, changed);
+        }
+        self.register_pending_readers();
+        let mut roots: Vec<u64> = changed
+            .iter()
+            .map(|component| published_root_of(&self.published_parents, *component))
+            .collect();
+        roots.sort_unstable();
+        roots.dedup();
+        let mut woken: Vec<EqualityId> = Vec::new();
+        for root in roots {
+            let Some(mut buckets) = self.pending_readers.groups.remove(&root) else {
+                continue;
+            };
+            #[cfg(test)]
+            D14_COUNTERS.with(|counters| {
+                let mut counters = counters.borrow_mut();
+                counters.root_events += 1;
+                counters.bucket_scans += buckets.len();
+            });
+            // Join buckets whose classes have merged since registration.
+            let stale: Vec<(u64, u64)> = buckets
+                .keys()
+                .filter_map(|key| {
+                    let current = type_root_of(&self.type_nodes, *key);
+                    (current != *key).then_some((*key, current))
+                })
+                .collect();
+            for (old, current) in stale {
+                let slots = buckets.remove(&old).expect("stale bucket");
+                // Re-key under the current class, joining an existing bucket.
+                let mut single = PendingBuckets::new();
+                single.insert(current, slots);
+                PendingReaders::merge_buckets(&mut buckets, single);
+            }
+            let ready: Vec<u64> = buckets
+                .keys()
+                .copied()
+                .filter(|key| {
+                    self.type_nodes
+                        .get(key)
+                        .is_some_and(|node| node.concrete.is_some())
+                })
+                .collect();
+            for key in ready {
+                let slots = buckets.remove(&key).unwrap();
+                let ty = self.type_nodes[&key].concrete.as_ref().unwrap().0.clone();
+                for (record_id, component) in slots {
+                    let position = self
+                        .equality_records
+                        .partition_point(|record| record.id.0 < record_id.0);
+                    let record = &mut self.equality_records[position];
+                    debug_assert_eq!(record.id, record_id);
+                    record.completion.solutions.insert(component, ty.clone());
+                    woken.push(record_id);
+                    #[cfg(test)]
+                    D14_COUNTERS.with(|counters| counters.borrow_mut().fills += 1);
+                }
+            }
+            if !buckets.is_empty() {
+                self.pending_readers.groups.insert(root, buckets);
+            }
+        }
+        woken.sort_unstable_by_key(|record| record.0);
+        woken.dedup();
+        for record_id in woken {
+            let position = self
+                .equality_records
+                .partition_point(|record| record.id.0 < record_id.0);
+            self.equality_records[position]
+                .completion
+                .compatible_later_edges
+                .insert(id);
+        }
+        #[cfg(any(test, feature = "d14-verify"))]
+        if shadow {
+            self.verify_against_shadow();
+        }
+    }
+
+    // The previous algorithm, kept as an independent oracle: it keeps its own
+    // completions and never reads the index.
+    #[cfg(any(test, feature = "d14-verify"))]
+    fn shadow_fill_waiting_readers(&mut self, id: EqualityId, changed: &[u64]) {
+        let connected = self.published_component_closure(changed);
+        let has_concrete = connected
+            .iter()
+            .any(|component| component_has_concrete_in(&self.type_nodes, *component));
+        if !has_concrete {
+            return;
+        }
+        for earlier in &self.equality_records {
+            if earlier.id == id || !matches!(earlier.state, EqualityState::Waiting) {
+                continue;
+            }
+            let shadow = self.shadow_completions.entry(earlier.id).or_default();
+            // A shadow entry starts from the record's completion when first seen.
+            let mut filled = false;
+            for (component, entry) in &earlier.read_context.components {
+                if !connected.contains(component) {
+                    continue;
+                }
+                if entry.concrete.is_some() || shadow.solutions.contains_key(component) {
+                    continue;
+                }
+                let root = type_root_of(&self.type_nodes, *component);
+                if let Some((ty, _)) = self
+                    .type_nodes
+                    .get(&root)
+                    .and_then(|node| node.concrete.as_ref())
+                {
+                    shadow.solutions.insert(*component, ty.clone());
+                    filled = true;
+                }
+            }
+            if filled {
+                shadow.compatible_later_edges.insert(id);
+            }
+        }
+    }
+
+    #[cfg(any(test, feature = "d14-verify"))]
+    fn verify_against_shadow(&self) {
+        for record in &self.equality_records {
+            if !matches!(record.state, EqualityState::Waiting) {
+                continue;
+            }
+            let empty = Completion::default();
+            let shadow = self.shadow_completions.get(&record.id).unwrap_or(&empty);
+            assert_eq!(
+                record.completion.solutions, shadow.solutions,
+                "indexed solutions differ from the slow path for {:?}",
+                record.id
+            );
+            assert_eq!(
+                record.completion.compatible_later_edges, shadow.compatible_later_edges,
+                "indexed later edges differ from the slow path for {:?}",
+                record.id
+            );
+        }
+    }
+
+    // Every unfilled slot of every registered Waiting record is indexed once,
+    // under its current published component and a key in its current class.
+    #[cfg(any(test, feature = "d14-verify"))]
+    fn verify_pending_index(&self) {
+        let mut indexed: HashMap<(EqualityId, u64), (u64, u64)> = HashMap::new();
+        for (group, buckets) in &self.pending_readers.groups {
+            for (key, slots) in buckets {
+                assert!(!slots.is_empty());
+                for slot in slots {
+                    assert!(
+                        indexed.insert(*slot, (*group, *key)).is_none(),
+                        "slot indexed twice"
+                    );
+                }
+            }
+        }
+        let mut expected = 0;
+        for record in
+            &self.equality_records[..self.pending_readers.synced.min(self.equality_records.len())]
+        {
+            if !matches!(record.state, EqualityState::Waiting) {
+                continue;
+            }
+            for (component, entry) in &record.read_context.components {
+                if entry.concrete.is_some() || record.completion.solutions.contains_key(component) {
+                    assert!(!indexed.contains_key(&(record.id, *component)));
+                    continue;
+                }
+                expected += 1;
+                let (group, key) = indexed
+                    .get(&(record.id, *component))
+                    .copied()
+                    .expect("unfilled slot missing from the index");
+                assert_eq!(
+                    group,
+                    published_root_of(&self.published_parents, *component)
+                );
+                assert_eq!(
+                    type_root_of(&self.type_nodes, key),
+                    type_root_of(&self.type_nodes, *component)
+                );
+            }
+        }
+        assert_eq!(
+            expected,
+            indexed.len(),
+            "index holds slots of absent records"
+        );
+    }
+
+    fn published_root(&self, component: u64) -> u64 {
+        published_root_of(&self.published_parents, component)
+    }
+
+    fn connect_published_components(&mut self, components: &HashSet<u64>) {
+        let mut members = components.iter().copied();
+        let Some(first) = members.next() else { return };
+        for &component in components {
+            if let std::collections::hash_map::Entry::Vacant(entry) =
+                self.published_parents.entry(component)
+            {
+                entry.insert(component);
+                self.published_members
+                    .insert(component, HashSet::from([component]));
+            }
+            let concrete = self.component_has_concrete(component);
+            if concrete {
+                let root = self.published_root(component);
+                self.published_concrete_roots.insert(root);
+            }
+            debug_assert!(
+                !concrete
+                    || self
+                        .published_concrete_roots
+                        .contains(&self.published_root(component))
+            );
+        }
+        for component in members {
+            let first_root = self.published_root(first);
+            let other_root = self.published_root(component);
+            if first_root == other_root {
+                continue;
+            }
+            let (large, small) = if self.published_members[&first_root].len()
+                >= self.published_members[&other_root].len()
+            {
+                (first_root, other_root)
+            } else {
+                (other_root, first_root)
+            };
+            let large_was_concrete = self.published_concrete_roots.contains(&large);
+            self.published_parents.insert(small, large);
+            self.pending_readers.merge_groups(large, small);
+            let small_was_concrete = self.published_concrete_roots.remove(&small);
+            if small_was_concrete {
+                self.published_concrete_roots.insert(large);
+            }
+            debug_assert_eq!(
+                self.published_concrete_roots.contains(&large),
+                large_was_concrete || small_was_concrete
+            );
+            let moved = self.published_members.remove(&small).unwrap();
+            self.published_members
+                .get_mut(&large)
+                .unwrap()
+                .extend(moved);
+        }
+    }
+
+    fn component_has_concrete(&self, mut component: u64) -> bool {
+        while let Some(node) = self.type_nodes.get(&component) {
+            if node.parent == component {
+                break;
+            }
+            component = node.parent;
+        }
+        self.type_nodes
+            .get(&component)
+            .is_some_and(|node| node.concrete.is_some())
+    }
+
+    #[cfg(any(test, feature = "d14-verify"))]
+    fn published_component_closure(&self, changed: &[u64]) -> HashSet<u64> {
+        let mut components = HashSet::new();
+        let mut seen_roots = HashSet::new();
+        for &component in changed {
+            let root = self.published_root(component);
+            if seen_roots.insert(root) {
+                if let Some(members) = self.published_members.get(&root) {
+                    #[cfg(test)]
+                    C2_CLOSURE_WORK.with(|work| work.set(work.get() + members.len()));
+                    components.extend(members.iter().copied());
+                } else {
+                    #[cfg(test)]
+                    C2_CLOSURE_WORK.with(|work| work.set(work.get() + 1));
+                    components.insert(component);
+                }
+            }
+        }
+        components
+    }
     fn next(clock: &std::cell::Cell<u64>) -> u64 {
         let id = clock.get().checked_add(1).expect("fact clock exhausted");
         clock.set(id);
@@ -2214,6 +3686,7 @@ impl InferenceGraph {
                 site,
                 role,
                 tainted: false,
+                inside_array_intrinsic_operand: false,
                 numeric_domain_owner: None,
             },
         );
@@ -2272,6 +3745,7 @@ impl InferenceGraph {
         #[cfg(test)]
         let parent_owner = parent_fact.numeric_domain_owner;
         let tainted = matches!(taint, FactInheritance::Inherit) && parent_fact.tainted;
+        let inside_array_intrinsic_operand = parent_fact.inside_array_intrinsic_operand;
         let numeric_domain_owner = match owner {
             FactInheritance::Inherit => parent_fact.numeric_domain_owner,
             FactInheritance::Empty => None,
@@ -2285,6 +3759,7 @@ impl InferenceGraph {
                 site,
                 role,
                 tainted,
+                inside_array_intrinsic_operand,
                 numeric_domain_owner,
             },
         );
@@ -2466,14 +3941,14 @@ impl InferenceGraph {
     }
 
     fn mark_failed_constructor(&mut self, id: u64) -> bool {
-        let node = self.type_nodes.get_mut(&id).expect("known inference node");
+        let node = self.type_node_mut(&id).expect("known inference node");
         let was_new = !node.failed_constructor;
         node.failed_constructor = true;
         was_new
     }
 
     fn take_failed_constructor(&mut self, id: u64) -> bool {
-        let node = self.type_nodes.get_mut(&id).expect("known inference node");
+        let node = self.type_node_mut(&id).expect("known inference node");
         std::mem::take(&mut node.failed_constructor)
     }
 
@@ -2484,8 +3959,15 @@ impl InferenceGraph {
     }
 
     fn clear_failed_constructors(&mut self) {
-        for node in self.type_nodes.values_mut() {
-            node.failed_constructor = false;
+        let failed: Vec<_> = self
+            .type_nodes
+            .iter()
+            .filter_map(|(id, node)| node.failed_constructor.then_some(*id))
+            .collect();
+        for id in failed {
+            self.type_node_mut(&id)
+                .expect("known inference node")
+                .failed_constructor = false;
         }
     }
 
@@ -2525,6 +4007,7 @@ struct Checker<'a> {
     tokens: Vec<Token>,
     resolved: &'a Resolved,
     f5: bool,
+    deferred_constructor_syntax: bool,
     graph: InferenceGraph,
     closures: HashMap<u64, ClosureDraft>,
     saved_closures: HashMap<u64, ClosureDraft>,
@@ -2540,6 +4023,10 @@ struct Checker<'a> {
     // spending the normative solver budget or emitting diagnostics. The
     // checking traversal owns both charges and diagnostic occurrences.
     planning: bool,
+    occurrences: OccurrenceIndex,
+    function_ordinal: u32,
+    current_passes: u32,
+    current_planning_calls: u32,
     block_depth: usize,
     top_statement_start: u64,
     top_statement_end: u64,
@@ -2549,6 +4036,8 @@ struct Checker<'a> {
     generator_item: Option<Type>,
     loop_depth: usize,
     errors: Vec<Box<Diagnostic>>,
+    range_for_spans: HashSet<(u64, u64)>,
+    allowed_range_spans: HashSet<(u64, u64)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -3369,7 +4858,7 @@ impl Checker<'_> {
             }
             let child = self.graph.next_variable;
             self.graph.next_variable += 1;
-            self.graph.type_nodes.insert(
+            self.graph.insert_type_node(
                 child,
                 TypeNode {
                     parent: child,
@@ -3390,13 +4879,9 @@ impl Checker<'_> {
                     copyable_origin: Some(origin.clone()),
                 },
             );
-            self.graph.type_nodes.get_mut(&current).unwrap().array_child = Some(child);
-            self.graph
-                .type_nodes
-                .get_mut(&current)
-                .unwrap()
-                .array_origin = Some(origin);
-            self.graph.preseeded_children.insert(child);
+            self.graph.type_node_mut(&current).unwrap().array_child = Some(child);
+            self.graph.type_node_mut(&current).unwrap().array_origin = Some(origin);
+            self.graph.insert_preseeded_child(child);
             current = child;
         }
         if !self.planning
@@ -3411,7 +4896,7 @@ impl Checker<'_> {
             }
             current = self.root(current);
             if self.graph.type_nodes[&current].concrete.is_none() && internal_state(&ty).is_none() {
-                let node = self.graph.type_nodes.get_mut(&current).unwrap();
+                let node = self.graph.type_node_mut(&current).unwrap();
                 node.concrete = Some((ty, evidence.origin));
                 node.concrete_intrinsic = evidence.intrinsic;
             }
@@ -3423,9 +4908,9 @@ impl Checker<'_> {
             .obligations
             .iter()
             .filter_map(|entry| match entry {
-                ObligationKind::Constructor { child, array, span } => {
-                    Some((*child, *array, span.clone()))
-                }
+                ObligationKind::Constructor {
+                    child, array, span, ..
+                } => Some((*child, *array, span.clone())),
                 _ => None,
             })
             .collect()
@@ -3781,6 +5266,8 @@ impl Checker<'_> {
                         // The selector has independent constraints of its own.
                         // Synthesize them in source order even though its I64
                         // context depends on the still-unknown base shape.
+                        self.occurrences
+                            .restore_aliases(&projection.selector_occurrence_aliases);
                         let (selector, selector_tainted) =
                             self.expr_with_visit_result(&projection.selector, None, None);
                         projection.selector_invalid |= selector_tainted || selector.is_err();
@@ -3823,6 +5310,8 @@ impl Checker<'_> {
                 } else {
                     None
                 };
+                self.occurrences
+                    .restore_aliases(&projection.selector_occurrence_aliases);
                 let (selector, selector_tainted) = self.expr_with_visit_result(
                     &projection.selector,
                     (indexable && later_conflict.is_none()).then_some(&Type::I64),
@@ -4343,7 +5832,7 @@ impl Checker<'_> {
         self.charge_solver(span)?;
         let id = self.graph.next_variable;
         self.graph.next_variable += 1;
-        self.graph.type_nodes.insert(
+        self.graph.insert_type_node(
             id,
             TypeNode {
                 parent: id,
@@ -4367,11 +5856,27 @@ impl Checker<'_> {
         Ok(id)
     }
 
+    // A source read retains the published graph. If a concrete fact changed
+    // after entry, use only the immutable fact captured for this occurrence;
+    // no new node or parent edge is fabricated for the earlier epoch.
+    fn concrete_read_at_entry(&self, occurrence: OccurrenceId, source: u64) -> Option<Type> {
+        let context = self.graph.read_contexts.get(&occurrence)?;
+        let component = context.components.get(&source)?;
+        let captured = component.concrete.as_ref()?;
+        let current = self
+            .graph
+            .type_nodes
+            .get(&component.root)?
+            .concrete
+            .as_ref()?;
+        (current.0 != *captured).then(|| captured.clone())
+    }
+
     fn require_array(&mut self, id: u64, origin: &Span) -> Result<u64, Box<Diagnostic>> {
         self.charge_solver(origin)?;
         let root = self.root(id);
         if let Some(child) = self.graph.type_nodes[&root].array_child {
-            if self.graph.preseeded_children.remove(&child) {
+            if self.graph.remove_preseeded_child(child) {
                 self.charge_solver(origin)?;
             }
             return Ok(child);
@@ -4385,17 +5890,13 @@ impl Checker<'_> {
             return Err(unresolved_type(origin.clone()));
         }
         let child = self.new_variable(origin)?;
-        self.graph.type_nodes.get_mut(&root).unwrap().array_child = Some(child);
-        self.graph.type_nodes.get_mut(&root).unwrap().array_origin = Some(origin.clone());
+        self.graph.type_node_mut(&root).unwrap().array_child = Some(child);
+        self.graph.type_node_mut(&root).unwrap().array_origin = Some(origin.clone());
         // Every newly required element inherits the array's copyable-data
         // domain. Explicit array constructors call require_copyable on their
         // element instead (§4.1.1); removing only the stored origin cannot
         // matter once that child already has a copyability origin.
-        self.graph
-            .type_nodes
-            .get_mut(&child)
-            .unwrap()
-            .copyable_origin = Some(origin.clone());
+        self.graph.type_node_mut(&child).unwrap().copyable_origin = Some(origin.clone());
         self.check_one_inferred_depth(root, origin)?;
         Ok(child)
     }
@@ -4462,11 +5963,7 @@ impl Checker<'_> {
                 .as_ref()
                 .is_none_or(|span| origin.start < span.start)
             {
-                self.graph
-                    .type_nodes
-                    .get_mut(&root)
-                    .unwrap()
-                    .copyable_origin = Some(origin.clone());
+                self.graph.type_node_mut(&root).unwrap().copyable_origin = Some(origin.clone());
             }
             // require_array and explicit constructors already gave this child
             // the copyable domain. Requiring it again preserves that invariant
@@ -4486,7 +5983,7 @@ impl Checker<'_> {
         let mut current = id;
         while current != root {
             let next = self.graph.type_nodes[&current].parent;
-            self.graph.type_nodes.get_mut(&current).unwrap().parent = root;
+            self.graph.type_node_mut(&current).unwrap().parent = root;
             current = next;
         }
         root
@@ -4622,11 +6119,9 @@ impl Checker<'_> {
         let mut current = self.root(id);
         for _ in 0..=128 {
             if let Some((ty, _)) = self.graph.type_nodes[&current].concrete.clone() {
-                self.graph.type_nodes.get_mut(&current).unwrap().concrete =
-                    Some((ty, origin.clone()));
+                self.graph.type_node_mut(&current).unwrap().concrete = Some((ty, origin.clone()));
                 self.graph
-                    .type_nodes
-                    .get_mut(&current)
+                    .type_node_mut(&current)
                     .unwrap()
                     .concrete_intrinsic = false;
                 return;
@@ -4846,7 +6341,7 @@ impl Checker<'_> {
             let child_root = self.root(child);
             if child_root == element && self.graph.type_nodes[&child_root].bottom_only {
                 let array_root = self.root(array);
-                self.graph.mark_failed_constructor(array_root);
+                self.graph.mark_constructor_conflict(array_root);
             }
         }
     }
@@ -4881,6 +6376,94 @@ impl Checker<'_> {
             .array_origin
             .clone()
             .unwrap_or(found);
+        names::diagnostic(
+            "NX-E0103",
+            None,
+            Stage::Types,
+            Operation::TypesInfer,
+            origin,
+        )
+    }
+
+    fn recursive_path_origin(
+        &self,
+        start: u64,
+        target: u64,
+        before_statement: u64,
+    ) -> Option<(Span, usize)> {
+        let root = |mut id| {
+            while self.graph.type_nodes[&id].parent != id {
+                id = self.graph.type_nodes[&id].parent;
+            }
+            id
+        };
+        let constructors: Vec<_> = self
+            .graph
+            .obligations
+            .iter()
+            .filter_map(|entry| match entry {
+                ObligationKind::Constructor {
+                    child,
+                    array,
+                    span,
+                    has_element_witness,
+                } if span.end <= before_statement => {
+                    Some((*child, *array, span, *has_element_witness))
+                }
+                _ => None,
+            })
+            .collect();
+        let mut work = vec![(start, None::<Span>, 0_usize)];
+        let mut seen = HashSet::new();
+        while let Some((id, origin, constructor_count)) = work.pop() {
+            let id = root(id);
+            if !seen.insert(id) {
+                continue;
+            }
+            if id == target {
+                return origin.map(|span| (span, constructor_count));
+            }
+            let node = &self.graph.type_nodes[&id];
+            if let Some(child) = node.array_child {
+                let child = root(child);
+                let edges: Vec<_> = constructors
+                    .iter()
+                    .filter(|(element, array, _, _)| root(*array) == id && root(*element) == child)
+                    .collect();
+                let edge = edges
+                    .iter()
+                    .filter(|(_, _, _, witnessed)| *witnessed)
+                    .max_by_key(|(_, _, span, _)| (span.start, span.end))
+                    .map(|(_, _, span, _)| (*span).clone());
+                let latest = match (origin.clone(), edge) {
+                    (Some(a), Some(b)) if b.start > a.start => Some(b),
+                    (a @ Some(_), _) => a,
+                    (None, b) => b,
+                };
+                work.push((child, latest, constructor_count + edges.len()));
+            }
+            if let Some(union) = node.variant_children {
+                for variant in union.variants {
+                    if let Some(child) = variant.payload {
+                        work.push((child, origin.clone(), constructor_count));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn recursive_equality_diagnostic(&self, left: u64, right: u64, found: Span) -> Box<Diagnostic> {
+        // Only constructor duties published before this statement can own
+        // an earlier E0103. The current RHS may itself contain a constructor;
+        // it belongs to this equality and cannot disqualify an independent
+        // prior duty. With several prior duties on the path, the equality
+        // that discovers the cycle owns its own conflict.
+        let origin = self
+            .recursive_path_origin(left, right, self.top_statement_start)
+            .or_else(|| self.recursive_path_origin(right, left, self.top_statement_start))
+            .filter(|(_, count)| *count == 1 && self.active_if_span.is_none())
+            .map_or(found, |(span, _)| span);
         names::diagnostic(
             "NX-E0103",
             None,
@@ -5063,12 +6646,11 @@ impl Checker<'_> {
         // (§4.1.2.5). Other shape failures can suppress a consequent
         // unresolved-constructor diagnostic at finalization.
         if !policy.branch {
-            self.graph.mark_failed_constructor(constructor);
+            self.graph.mark_constructor_conflict(constructor);
         }
         if policy.branch {
             self.graph
-                .type_nodes
-                .get_mut(&constructor)
+                .type_node_mut(&constructor)
                 .unwrap()
                 .deferred_join = true;
             let scope = self
@@ -5078,19 +6660,20 @@ impl Checker<'_> {
                     (span.start, span.end)
                 });
             self.graph
-                .type_nodes
-                .get_mut(&constructor)
+                .type_node_mut(&constructor)
                 .unwrap()
                 .branch_join_scopes
                 .push(scope);
         }
         self.graph
             .register(ObligationKind::Join(Box::new(PendingDeferredJoin {
+                equality: self.graph.active_equality,
                 left,
                 right,
                 constructor,
                 left_origin,
                 found,
+                recursive_origin: None,
                 branch: policy.branch,
                 related_expected: policy.related_expected,
                 numeric_domain_owner: self.graph.fact(fact).numeric_domain_owner,
@@ -5221,6 +6804,9 @@ impl Checker<'_> {
         found: Span,
         policy: UnifyPolicy,
     ) -> Result<Type, Box<Diagnostic>> {
+        let equality = self
+            .graph
+            .begin_equality(left.clone(), right.clone(), found.clone());
         let request = SolverUnify {
             fact,
             left,
@@ -5230,7 +6816,9 @@ impl Checker<'_> {
             found,
             policy,
         };
-        match self.solve(SolverRequest::Unify(request))? {
+        let result = self.solve(SolverRequest::Unify(request));
+        self.graph.finish_equality(equality, result.is_ok());
+        match result? {
             SolverValue::Type(ty) => Ok(ty),
             _ => unreachable!("unify result"),
         }
@@ -5253,10 +6841,14 @@ impl Checker<'_> {
     }
 
     fn solve(&mut self, request: SolverRequest) -> Result<SolverValue, Box<Diagnostic>> {
+        enum AtomicSnapshot<'a> {
+            Checker(Box<Checker<'a>>),
+            Journal,
+        }
         enum Frame<'a> {
             Enter(SolverRequest),
             EndFact(FactId),
-            AtomicEnd(Box<Checker<'a>>),
+            AtomicEnd(AtomicSnapshot<'a>),
             UnionInner(SolverUnion),
             BindUnionAfterRequire {
                 request: SolverBind,
@@ -5375,7 +6967,13 @@ impl Checker<'_> {
                                     || self.graph.type_nodes[&root].variant_children.is_some()
                                 {
                                     let kind = wanted.kind;
-                                    frames.push(Frame::AtomicEnd(Box::new(self.clone())));
+                                    let snapshot = if self.graph.active_equality.is_some() {
+                                        self.graph.begin_node_journal();
+                                        AtomicSnapshot::Journal
+                                    } else {
+                                        AtomicSnapshot::Checker(Box::new(self.clone()))
+                                    };
+                                    frames.push(Frame::AtomicEnd(snapshot));
                                     let was_concrete = self.concrete(root).is_some();
                                     if let Some((previous, previous_origin)) =
                                         self.graph.type_nodes[&root].concrete.clone()
@@ -5525,7 +7123,7 @@ impl Checker<'_> {
                                     );
                                     outcome = Ok(SolverValue::Unit);
                                 } else {
-                                    self.graph.mark_failed_constructor(root);
+                                    self.graph.mark_constructor_conflict(root);
                                     outcome = Err(self.array_domain_conflict(root, &ty, found));
                                 }
                                 continue;
@@ -5547,13 +7145,10 @@ impl Checker<'_> {
                                     outcome = Ok(SolverValue::Unit);
                                 }
                             } else {
-                                self.graph.type_nodes.get_mut(&root).unwrap().concrete =
+                                self.graph.type_node_mut(&root).unwrap().concrete =
                                     Some((ty, origin));
-                                self.graph
-                                    .type_nodes
-                                    .get_mut(&root)
-                                    .unwrap()
-                                    .concrete_intrinsic = intrinsic;
+                                self.graph.type_node_mut(&root).unwrap().concrete_intrinsic =
+                                    intrinsic;
                                 outcome = Ok(SolverValue::Unit);
                             }
                         }
@@ -5621,7 +7216,7 @@ impl Checker<'_> {
                                 self.graph.type_nodes[&root].concrete.clone()
                                 && let Some(wanted) = concrete_union(&concrete)
                             {
-                                self.graph.type_nodes.get_mut(&root).unwrap().concrete = None;
+                                self.graph.type_node_mut(&root).unwrap().concrete = None;
                                 let intrinsic = self.graph.type_nodes[&root].concrete_intrinsic;
                                 let binds: Vec<_> = children
                                     .variants
@@ -5650,12 +7245,9 @@ impl Checker<'_> {
                                     )));
                                 }
                             } else {
-                                self.graph
-                                    .type_nodes
-                                    .get_mut(&root)
-                                    .unwrap()
-                                    .variant_children = Some(children);
-                                self.graph.type_nodes.get_mut(&root).unwrap().variant_origin =
+                                self.graph.type_node_mut(&root).unwrap().variant_children =
+                                    Some(children);
+                                self.graph.type_node_mut(&root).unwrap().variant_origin =
                                     Some(origin);
                                 outcome = Ok(SolverValue::Union(children));
                             }
@@ -5674,7 +7266,13 @@ impl Checker<'_> {
                             if self.graph.type_nodes[&l].variant_children.is_some()
                                 || self.graph.type_nodes[&r].variant_children.is_some()
                             {
-                                frames.push(Frame::AtomicEnd(Box::new(self.clone())));
+                                let snapshot = if self.graph.active_equality.is_some() {
+                                    self.graph.begin_node_journal();
+                                    AtomicSnapshot::Journal
+                                } else {
+                                    AtomicSnapshot::Checker(Box::new(self.clone()))
+                                };
+                                frames.push(Frame::AtomicEnd(snapshot));
                             }
                             frames.push(Frame::UnionInner(request));
                         }
@@ -6036,7 +7634,13 @@ impl Checker<'_> {
                                     if internal_state(&expected).is_some()
                                         || internal_state(&found_type).is_some()
                                     {
-                                        frames.push(Frame::AtomicEnd(Box::new(self.clone())));
+                                        let snapshot = if self.graph.active_equality.is_some() {
+                                            self.graph.begin_node_journal();
+                                            AtomicSnapshot::Journal
+                                        } else {
+                                            AtomicSnapshot::Checker(Box::new(self.clone()))
+                                        };
+                                        frames.push(Frame::AtomicEnd(snapshot));
                                     }
                                     frames.push(Frame::UnifyUnionNext {
                                         request,
@@ -6095,12 +7699,8 @@ impl Checker<'_> {
                                 self.fail_constructed_dependents(l);
                                 self.fail_constructed_dependents(r);
                             }
-                            return Err(names::diagnostic(
-                                "NX-E0103",
-                                None,
-                                Stage::Types,
-                                Operation::TypesInfer,
-                                request.found.clone(),
+                            return Err(self.recursive_equality_diagnostic(
+                                l, r, request.found.clone(),
                             ));
                         }
                         let (a, b) = if self.graph.type_nodes[&l].size
@@ -6273,17 +7873,27 @@ impl Checker<'_> {
                     }
                 }
                 Frame::EndFact(id) => self.graph.retire_fact(id),
-                Frame::AtomicEnd(snapshot) => {
-                    if outcome.is_err() {
-                        let steps = self.solver_steps;
-                        let quota = self.quota_error.clone();
-                        *self = *snapshot;
-                        self.solver_steps = steps;
-                        if quota.is_some() {
-                            self.quota_error = quota;
+                Frame::AtomicEnd(snapshot) => match snapshot {
+                    AtomicSnapshot::Journal => {
+                        self.graph.finish_node_journal(outcome.is_ok());
+                    }
+                    AtomicSnapshot::Checker(snapshot) => {
+                        if outcome.is_err() {
+                            #[cfg(test)]
+                            D14_COUNTERS
+                                .with(|counters| counters.borrow_mut().checker_restores += 1);
+                            let steps = self.solver_steps;
+                            let quota = self.quota_error.clone();
+                            let next_variable = self.graph.next_variable;
+                            *self = *snapshot;
+                            self.solver_steps = steps;
+                            self.graph.next_variable = next_variable;
+                            if quota.is_some() {
+                                self.quota_error = quota;
+                            }
                         }
                     }
-                }
+                },
                 Frame::BindUnionAfterRequire {
                     request,
                     root,
@@ -6330,7 +7940,7 @@ impl Checker<'_> {
                         continue;
                     }
                     if !was_concrete && self.concrete(root).is_some() {
-                        self.graph.type_nodes.get_mut(&root).unwrap().variant_origin = Some(origin);
+                        self.graph.type_node_mut(&root).unwrap().variant_origin = Some(origin);
                     }
                     outcome = Ok(SolverValue::Unit);
                 }
@@ -6351,12 +7961,8 @@ impl Checker<'_> {
                     if outcome.is_err() {
                         continue;
                     }
-                    self.graph
-                        .type_nodes
-                        .get_mut(&root)
-                        .unwrap()
-                        .variant_children = Some(children);
-                    self.graph.type_nodes.get_mut(&root).unwrap().variant_origin = Some(origin);
+                    self.graph.type_node_mut(&root).unwrap().variant_children = Some(children);
+                    self.graph.type_node_mut(&root).unwrap().variant_origin = Some(origin);
                     outcome = Ok(SolverValue::Union(children));
                 }
                 Frame::UnionAfterBinds(state) => {
@@ -6462,40 +8068,32 @@ impl Checker<'_> {
                         b_copyable,
                         ..
                     } = state;
-                    self.graph.type_nodes.get_mut(&b).unwrap().parent = a;
+                    self.graph.type_node_mut(&b).unwrap().parent = a;
                     let b_join = self.graph.type_nodes[&b].clone();
-                    let a_join = self.graph.type_nodes.get_mut(&a).unwrap();
+                    let a_join = self.graph.type_node_mut(&a).unwrap();
                     a_join.deferred_join |= b_join.deferred_join;
                     a_join.recursive_join |= b_join.recursive_join;
                     a_join.branch_join_scopes.extend(b_join.branch_join_scopes);
-                    self.graph.type_nodes.get_mut(&a).unwrap().size +=
-                        self.graph.type_nodes[&b].size;
-                    self.graph.type_nodes.get_mut(&a).unwrap().array_child = a_child.or(b_child);
-                    self.graph.type_nodes.get_mut(&a).unwrap().variant_children =
-                        a_result.or(b_result);
-                    self.graph
-                        .type_nodes
-                        .get_mut(&a)
-                        .unwrap()
-                        .variant_constructed = variant_constructed;
-                    self.graph.type_nodes.get_mut(&a).unwrap().variant_origin =
-                        self.graph.type_nodes[&a]
-                            .variant_origin
-                            .clone()
-                            .or_else(|| self.graph.type_nodes[&b].variant_origin.clone());
+                    self.graph.type_node_mut(&a).unwrap().size += self.graph.type_nodes[&b].size;
+                    self.graph.type_node_mut(&a).unwrap().array_child = a_child.or(b_child);
+                    self.graph.type_node_mut(&a).unwrap().variant_children = a_result.or(b_result);
+                    self.graph.type_node_mut(&a).unwrap().variant_constructed = variant_constructed;
+                    self.graph.type_node_mut(&a).unwrap().variant_origin = self.graph.type_nodes
+                        [&a]
+                        .variant_origin
+                        .clone()
+                        .or_else(|| self.graph.type_nodes[&b].variant_origin.clone());
                     if self.graph.type_nodes[&a].variant_children.is_some() {
                         if let Some(origin) = a_full.or(b_full).map(|(_, origin)| origin) {
-                            self.graph.type_nodes.get_mut(&a).unwrap().variant_origin =
-                                Some(origin);
+                            self.graph.type_node_mut(&a).unwrap().variant_origin = Some(origin);
                         } else if self.concrete(a).is_some() {
-                            self.graph.type_nodes.get_mut(&a).unwrap().variant_origin =
+                            self.graph.type_node_mut(&a).unwrap().variant_origin =
                                 Some(found.clone());
                         }
                     }
-                    self.graph.type_nodes.get_mut(&a).unwrap().array_constructed =
-                        array_constructed;
-                    self.graph.type_nodes.get_mut(&a).unwrap().bottom_only = bottom_only;
-                    self.graph.type_nodes.get_mut(&a).unwrap().copyable_origin =
+                    self.graph.type_node_mut(&a).unwrap().array_constructed = array_constructed;
+                    self.graph.type_node_mut(&a).unwrap().bottom_only = bottom_only;
+                    self.graph.type_node_mut(&a).unwrap().copyable_origin =
                         match (a_copyable, b_copyable) {
                             (Some(a), Some(b)) => Some(if a.start <= b.start { a } else { b }),
                             (Some(a), None) | (None, Some(a)) => Some(a),
@@ -6503,7 +8101,7 @@ impl Checker<'_> {
                         };
                     let a_array_origin = self.graph.type_nodes[&a].array_origin.clone();
                     let b_array_origin = self.graph.type_nodes[&b].array_origin.clone();
-                    self.graph.type_nodes.get_mut(&a).unwrap().array_origin =
+                    self.graph.type_node_mut(&a).unwrap().array_origin =
                         match (a_array_origin, b_array_origin) {
                             (Some(a), Some(b)) => Some(if a.start <= b.start { a } else { b }),
                             (Some(a), None) | (None, Some(a)) => Some(a),
@@ -6516,12 +8114,8 @@ impl Checker<'_> {
                         (None, Some(b)) => (Some(b), b_intrinsic),
                         (None, None) => (None, false),
                     };
-                    self.graph.type_nodes.get_mut(&a).unwrap().concrete = chosen;
-                    self.graph
-                        .type_nodes
-                        .get_mut(&a)
-                        .unwrap()
-                        .concrete_intrinsic = intrinsic;
+                    self.graph.type_node_mut(&a).unwrap().concrete = chosen;
+                    self.graph.type_node_mut(&a).unwrap().concrete_intrinsic = intrinsic;
                     let failed = self.graph.take_failed_constructor(a)
                         | self.graph.take_failed_constructor(b);
                     if failed {
@@ -6546,11 +8140,13 @@ impl Checker<'_> {
                             let constructor = self.root(a);
                             self.graph.register(ObligationKind::Join(Box::new(
                                 PendingDeferredJoin {
+                                    equality: self.graph.active_equality,
                                     left: Type::Deferred(a),
                                     right: Type::Deferred(b),
                                     constructor,
                                     left_origin: request.left_origin,
                                     found: request.found,
+                                    recursive_origin: None,
                                     branch: request.policy.branch,
                                     related_expected: request.policy.related_expected,
                                     numeric_domain_owner: self
@@ -6562,17 +8158,23 @@ impl Checker<'_> {
                             )));
                             outcome = Ok(SolverValue::Type(Type::Deferred(constructor)));
                         } else if error.code == "NX-E0103" {
+                            let recursive_origin = error
+                                .primary_span
+                                .clone()
+                                .unwrap_or_else(|| request.found.clone());
                             let constructor = self.root(a);
-                            let node = self.graph.type_nodes.get_mut(&constructor).unwrap();
+                            let node = self.graph.type_node_mut(&constructor).unwrap();
                             node.deferred_join = true;
                             node.recursive_join = true;
                             self.graph.register(ObligationKind::Join(Box::new(
                                 PendingDeferredJoin {
+                                    equality: self.graph.active_equality,
                                     left: Type::Deferred(a),
                                     right: Type::Deferred(b),
                                     constructor,
                                     left_origin: request.left_origin,
                                     found: request.found,
+                                    recursive_origin: Some(recursive_origin),
                                     branch: request.policy.branch,
                                     related_expected: request.policy.related_expected,
                                     numeric_domain_owner: self
@@ -6613,6 +8215,7 @@ impl Checker<'_> {
                         {
                             self.graph.register(ObligationKind::Join(Box::new(
                                 PendingDeferredJoin {
+                                    equality: self.graph.active_equality,
                                     left: if left_deferred {
                                         Type::Deferred(id)
                                     } else {
@@ -6626,6 +8229,7 @@ impl Checker<'_> {
                                     constructor: root,
                                     left_origin: request.left_origin,
                                     found: request.found,
+                                    recursive_origin: None,
                                     branch: request.policy.branch,
                                     related_expected: request.policy.related_expected,
                                     numeric_domain_owner: self
@@ -6832,10 +8436,13 @@ impl Checker<'_> {
     fn check_inferred_depth(&mut self) -> Result<(), Box<Diagnostic>> {
         let mut constructed = Vec::new();
         for id in 0..self.graph.next_variable {
-            if self.graph.type_nodes[&id].parent != id {
+            let Some(node) = self.graph.type_nodes.get(&id) else {
+                continue;
+            };
+            if node.parent != id {
                 continue;
             }
-            let origin = self.graph.type_nodes[&id].array_origin.clone();
+            let origin = node.array_origin.clone();
             if let Some(origin) = origin {
                 self.check_one_inferred_depth(id, &origin)?;
                 if let Some((ty, _)) = self.concrete(id) {
@@ -7456,6 +9063,11 @@ impl Checker<'_> {
     }
 
     fn function(&mut self, f: &Function) -> Result<(), Box<Diagnostic>> {
+        if self.planning {
+            self.current_planning_calls = self.current_planning_calls.saturating_add(1);
+        } else {
+            self.current_passes = self.current_passes.saturating_add(1);
+        }
         if f.is_generator {
             for (parameter, signature) in f
                 .params
@@ -7523,11 +9135,16 @@ impl Checker<'_> {
         // allocated IDs would overwrite the reachable prefix; stale higher
         // IDs are unreachable. Clearing avoids retaining that stale suffix.
         self.graph.type_nodes.clear();
+        // Retained records (an early exit skipped the drain) keep their slots,
+        // but the class keys of the index belong to the cleared nodes.
+        self.graph.pending_readers.reset();
         // Retaining entries across functions would be semantically equivalent:
         // each entry owns both Arc operands, so no pointer key can be reused.
         // Clear here to release each function's cached trees promptly instead
         // of retaining their sum until the compilation ends.
         self.graph.array_unify_cache.clear();
+        self.graph.if_join_records.clear();
+        self.graph.if_join_owner_by_occurrence.clear();
         self.graph.expr_vars.clear();
         self.graph.expression_types.clear();
         self.closures.clear();
@@ -7712,6 +9329,13 @@ impl Checker<'_> {
             let comparison_domain_if_unresolved = join.comparison_domain_if_unresolved;
             // IDs are never reused before this drain. Storing the original
             // ID or its current representative is equivalent after root().
+            if join.equality.is_some_and(|id| {
+                self.graph.equality_records.iter().any(|record| {
+                    record.id == id && matches!(record.state, EqualityState::Rejected)
+                })
+            }) {
+                continue;
+            }
             let constructor = self.root(join.constructor);
             // A constructor with no determined element has one causal
             // NX-E0103. Once its element is concrete, independent source
@@ -7777,7 +9401,10 @@ impl Checker<'_> {
                 {
                     continue;
                 }
-                self.unresolved_constructor_diagnostic(constructor, join.found)
+                self.unresolved_constructor_diagnostic(
+                    constructor,
+                    join.recursive_origin.unwrap_or(join.found),
+                )
             };
             if error.code == "NX-E0102"
                 && numeric_owner.is_some_and(|owner| !failed_numeric_operations.insert(owner))
@@ -7786,6 +9413,15 @@ impl Checker<'_> {
             }
             self.record_error(error);
         }
+        // The queued joins have consumed their EqualityIds. Keeping their
+        // records would make each later AtomicEnd clone the entire history.
+        #[cfg(any(test, feature = "d14-verify"))]
+        {
+            self.graph.verify_pending_index();
+            self.graph.shadow_completions.clear();
+        }
+        self.graph.equality_records.clear();
+        self.graph.pending_readers.reset();
         // §13.9: an outer constructor whose unresolved element is itself
         // an unresolved constructor has only a consequent obligation. The
         // inner constructor owns the causal NX-E0103. This is decided from
@@ -8146,6 +9782,33 @@ impl Checker<'_> {
         Ok(())
     }
 
+    #[inline(never)]
+    fn frame_occurrence_id(&self, expression: &Expr) -> OccurrenceId {
+        if let Some(id) = self.occurrences.get(
+            OccurrenceRole::Expression,
+            std::ptr::from_ref(expression).addr(),
+        ) {
+            return id;
+        }
+        #[cfg(test)]
+        {
+            // Private unit tests can drive an isolated expression directly; production checks
+            // always use the function prepass above.
+            OccurrenceId {
+                function_ordinal: self.function_ordinal,
+                preorder: u32::MAX,
+                role: OccurrenceRole::Expression,
+                local_index: std::ptr::from_ref(expression).addr() as u32,
+            }
+        }
+        #[cfg(not(test))]
+        panic!(
+            "expression frame has no prepassed occurrence: {:?} (function {})",
+            expression.span(),
+            self.function_ordinal
+        );
+    }
+
     fn block(&mut self, b: &Block) -> Result<(), Box<Diagnostic>> {
         self.drive(DriveStart::Block(b)).0.map(|_| ())
     }
@@ -8251,6 +9914,7 @@ impl Checker<'_> {
         iterable: &Expr,
         got: Type,
     ) -> Result<(), Box<Diagnostic>> {
+        let is_range = self.f5 && super::pending_f5::range_for(iterable);
         let got = self
             .resolved_syntax_type(&got)
             .map(|ty| Type::from(&ty))
@@ -8260,6 +9924,7 @@ impl Checker<'_> {
         }
         let item = match got {
             Type::Generator { item, .. } => (*item).clone(),
+            Type::I64 if is_range => Type::I64,
             Type::Array(_) => {
                 if self.f5 {
                     return Err(super::pending_f5::diagnostic(
@@ -8306,7 +9971,26 @@ impl Checker<'_> {
                 nominal_sources: HashSet::new(),
             },
         );
+        if is_range && !self.planning {
+            let mut range = iterable;
+            while let Expr::Group(inner, _) = range {
+                range = inner;
+            }
+            let Expr::Binary { right: upper, .. } = range else {
+                unreachable!("range selector owns a binary expression")
+            };
+            if self.resume_range_for(upper) {
+                return Ok(());
+            }
+            self.range_for_spans
+                .insert((range.span().start, range.span().end));
+        }
         Ok(())
+    }
+
+    fn resume_range_for(&self, upper: &Expr) -> bool {
+        let result_status = span_key(upper.span());
+        self.graph.has(&result_status, OccurrenceFlag::FailedJoin)
     }
 
     fn prepare_assignment_plan(&mut self, place: &Expr, value: &Expr) {
@@ -8432,6 +10116,7 @@ impl Checker<'_> {
                     anchor: None,
                     outer_compare: false,
                     deferred_element: false,
+                    push_value_context: false,
                 },
                 concrete,
                 expected,
@@ -8447,6 +10132,7 @@ impl Checker<'_> {
                     outer_compare: false,
                     related_expected: true,
                     deferred_element: false,
+                    push_value_context: false,
                 },
                 None,
                 None,
@@ -8582,7 +10268,7 @@ impl Checker<'_> {
             && !self.graph.fact_mut(visit).tainted;
         let variable = if deferred {
             let id = self.new_variable(&Self::primary_span(value))?;
-            self.graph.type_nodes.get_mut(&id).unwrap().bottom_only = self
+            self.graph.type_node_mut(&id).unwrap().bottom_only = self
                 .graph
                 .has(&span_key(value.span()), OccurrenceFlag::Divergent);
             if let Some(from) = self.expression_variable(value) {
@@ -8606,6 +10292,14 @@ impl Checker<'_> {
             .get(&span_key(value.span()))
             .map(|state| state.nominal_sources.clone())
             .unwrap_or_default();
+        if let Some(witness) = self
+            .graph
+            .array_element_witnesses
+            .get(&value.span().start)
+            .cloned()
+        {
+            self.graph.array_element_witnesses.insert(ns.start, witness);
+        }
         self.graph.locals.insert(
             ns.start,
             Known {
@@ -8884,6 +10578,7 @@ impl Checker<'_> {
             ClosureCall(Box<ClosureCallFrameState<'a>>),
             UnionCall(Box<UnionCallProgress<'a>>),
             IntrinsicOne(Box<(&'a Expr, OwnedCheckContext, FactId)>),
+            ArrayIntrinsic(Box<ArrayIntrinsicProgress<'a>>),
             TryAdd(Box<TryAddFrameState<'a>>),
             AssertEq(Box<AssertEqFrameState<'a>>),
             MatchScrutinee(Box<(&'a Expr, OwnedCheckContext)>),
@@ -8933,8 +10628,199 @@ impl Checker<'_> {
                     outer_compare: false,
                     related_expected: false,
                     deferred_element: false,
+                    push_value_context: false,
                 },
                 visit,
+            }
+        }
+        #[inline(never)]
+        fn enter_for<'a>(
+            checker: &mut Checker<'_>,
+            statement: &'a Statement,
+            visit: FactId,
+        ) -> Entry<'a> {
+            let Statement::For { iterable, .. } = statement else {
+                unreachable!("for entry owns a for statement")
+            };
+            if checker.f5 && super::pending_f5::range_for(iterable) {
+                let mut range = iterable;
+                while let Expr::Group(inner, _) = range {
+                    range = inner;
+                }
+                checker
+                    .allowed_range_spans
+                    .insert((range.span().start, range.span().end));
+            }
+            Entry {
+                frame: Frame::StatementFor(statement, 0),
+                child: iterable,
+                context: OwnedCheckContext {
+                    expected: None,
+                    expected_span: None,
+                    check_here: true,
+                    anchor: None,
+                    outer_compare: false,
+                    related_expected: false,
+                    deferred_element: false,
+                    push_value_context: false,
+                },
+                visit,
+            }
+        }
+        #[inline(never)]
+        fn enter_array_intrinsic<'a>(
+            checker: &mut Checker<'_>,
+            frames: &mut Vec<Frame<'a>>,
+            inner: &mut &'a Expr,
+            inner_context: &mut OwnedCheckContext,
+            visit: &mut FactId,
+            _ready_result: &mut Option<Result<Type, Box<Diagnostic>>>,
+        ) {
+            let expr = *inner;
+            let Expr::Call { args, .. } = expr else {
+                unreachable!("array intrinsic entry owns a call")
+            };
+            let child = &args[0].value;
+            let context = std::mem::replace(
+                inner_context,
+                OwnedCheckContext::new(CheckContext {
+                    expected: None,
+                    expected_span: None,
+                    check_here: true,
+                    anchor: None,
+                    outer_compare: false,
+                    related_expected: false,
+                    deferred_element: false,
+                }),
+            );
+            let parent_fact = *visit;
+            // The parent visit already owns this call's source site; the new
+            // fact scopes taint to the intrinsic without adding a span site.
+            let call_site = checker.graph.fact(parent_fact).site;
+            let call_fact = checker.graph.child_fact(
+                parent_fact,
+                call_site,
+                FactRole::Expression,
+                FactInheritance::Empty,
+                FactInheritance::Empty,
+            );
+            checker
+                .graph
+                .fact_mut(call_fact)
+                .inside_array_intrinsic_operand = true;
+            frames.push(Frame::ArrayIntrinsic(Box::new(ArrayIntrinsicProgress {
+                expr,
+                context,
+                next: 0,
+                parent_fact,
+                call_fact,
+                values: vec![None; args.len()],
+                failed: false,
+            })));
+            *visit = checker.graph.child_fact(
+                call_fact,
+                span_key(child.span()),
+                FactRole::Expression,
+                FactInheritance::Empty,
+                FactInheritance::Empty,
+            );
+            *inner = child;
+        }
+        #[inline(never)]
+        fn is_f5_array_intrinsic(checker: &Checker<'_>, expr: &Expr) -> bool {
+            // L07b is deliberately gated for the whole function. If this
+            // function contains deferred constructor syntax, every array
+            // intrinsic and each operand must stay on the original generic
+            // checker path, exactly as it did on main.
+            if !checker.f5 || checker.deferred_constructor_syntax {
+                return false;
+            }
+            let Expr::Call { args, span, .. } = expr else {
+                return false;
+            };
+            if args.is_empty() {
+                return false;
+            }
+            checker
+                .resolved
+                .calls
+                .get(&(span.start, span.end))
+                .is_some_and(|binding| {
+                    matches!(
+                        &binding.target,
+                        ResolvedUse::Intrinsic(name)
+                            if crate::prelude::f5_array_intrinsic(name).is_some()
+                    )
+                })
+        }
+        #[inline(never)]
+        fn enter_f5_array_intrinsic<'a>(
+            checker: &mut Checker<'_>,
+            frames: &mut Vec<Frame<'a>>,
+            inner: &mut &'a Expr,
+            inner_context: &mut OwnedCheckContext,
+            visit: &mut FactId,
+            ready_result: &mut Option<Result<Type, Box<Diagnostic>>>,
+        ) -> bool {
+            if !is_f5_array_intrinsic(checker, inner) {
+                return false;
+            }
+            enter_array_intrinsic(checker, frames, inner, inner_context, visit, ready_result);
+            true
+        }
+        enum ClosureEntry<'a> {
+            Continue,
+            Value(&'a Expr, OwnedCheckContext, bool),
+            Done(PrecomputedType),
+        }
+        #[inline(never)]
+        fn enter_closure<'a>(
+            checker: &mut Checker<'_>,
+            expr: &'a Expr,
+            frames: &mut Vec<Frame<'a>>,
+            inner_context: &mut OwnedCheckContext,
+            visit: &mut FactId,
+            pending_task: &mut Option<Task<'a>>,
+        ) -> ClosureEntry<'a> {
+            let Expr::Closure(closure) = expr else {
+                unreachable!("closure entry owns a closure expression")
+            };
+            checker
+                .graph
+                .fact_mut(*visit)
+                .inside_array_intrinsic_operand = false;
+            let context = inner_context.clone();
+            match checker.closure_begin(closure, inner_context.clone()) {
+                Err(error) => {
+                    *inner_context = context;
+                    ClosureEntry::Done(PrecomputedType::ClosureComplete(Err(error)))
+                }
+                Ok(mut progress) => {
+                    checker.block_depth += 1;
+                    match checker.closure_body_advance(visit, &mut progress, None) {
+                        ClosureAction::Statement(statement) => {
+                            frames.push(Frame::Closure {
+                                expr,
+                                progress: Box::new(progress),
+                            });
+                            *pending_task = Some(Task::StatementSite(statement));
+                            ClosureEntry::Continue
+                        }
+                        ClosureAction::Value(value, child_context) => {
+                            let statement_child = progress.pending_statement.is_some();
+                            frames.push(Frame::Closure {
+                                expr,
+                                progress: Box::new(progress),
+                            });
+                            ClosureEntry::Value(value, child_context, statement_child)
+                        }
+                        ClosureAction::Done(checked) => {
+                            let result = checker.closure_finish(progress, checked);
+                            *inner_context = context;
+                            ClosureEntry::Done(PrecomputedType::ClosureComplete(result))
+                        }
+                    }
+                }
             }
         }
         #[inline(never)]
@@ -8959,10 +10845,24 @@ impl Checker<'_> {
                     outer_compare: false,
                     related_expected: false,
                     deferred_element: false,
+                    push_value_context: false,
                 },
                 visit,
             }
         }
+        #[inline(never)]
+        fn inherit_failed_binary_operand(
+            checker: &mut Checker<'_>,
+            visit: FactId,
+            result: &Result<Type, Box<Diagnostic>>,
+        ) {
+            // Array intrinsics can return Tainted without exporting their
+            // fact. The operator consumes the synthesized result itself.
+            if matches!(result, Ok(ty) if internal_state(ty) == Some(Type::Tainted)) {
+                checker.graph.fact_mut(visit).tainted = true;
+            }
+        }
+
         #[inline(never)]
         fn enter_binary<'a>(
             checker: &mut Checker<'_>,
@@ -8985,12 +10885,14 @@ impl Checker<'_> {
                         outer_compare: false,
                         related_expected: false,
                         deferred_element: false,
+                        push_value_context: false,
                     },
                     visit,
                 };
             }
             let pending_before = checker.pending_join_count();
-            let numeric = super::operators::is_arithmetic(op, checker.f5);
+            let numeric = super::operators::is_arithmetic(op, checker.f5)
+                || matches!(op.as_str(), "..<" | "..=");
             let operator_site = span_key(expr.span());
             let frame = Frame::Binary(Box::new((expr, context, pending_before, visit)));
             let child_visit = checker.graph.child_fact(
@@ -9014,28 +10916,104 @@ impl Checker<'_> {
                     outer_compare: false,
                     related_expected: false,
                     deferred_element: false,
+                    push_value_context: false,
                 },
                 visit: child_visit,
             }
         }
         #[inline(never)]
-        fn for_range_error(
-            checker: &Checker<'_>,
-            statement: &Statement,
-        ) -> Option<Box<Diagnostic>> {
-            let Statement::For { iterable, span, .. } = statement else {
-                unreachable!("for range entry owns a for statement")
+        fn enter_if<'a>(
+            checker: &mut Checker<'_>,
+            expr: &'a Expr,
+            context: OwnedCheckContext,
+            visit: FactId,
+        ) -> Entry<'a> {
+            let Expr::If {
+                condition,
+                then_block,
+                otherwise,
+                ..
+            } = expr
+            else {
+                unreachable!("if entry owns an if expression")
             };
-            (checker.f5 && super::pending_f5::range_for(iterable)).then(|| {
-                super::pending_f5::diagnostic(
-                    "L05",
-                    Span {
-                        file: span.file.clone(),
-                        start: span.start,
-                        end: span.start + 3,
-                    },
-                )
-            })
+            let pending_before_if = checker.pending_join_count();
+            let previous_if = checker.active_if_span.replace(expr.span().clone());
+            let pending_before_condition = checker.graph.obligations.len();
+            let branch_context = OwnedCheckContext {
+                expected: context
+                    .expected
+                    .as_ref()
+                    .filter(|_| !context.outer_compare)
+                    .cloned(),
+                expected_span: context
+                    .expected_span
+                    .as_ref()
+                    .filter(|_| !context.outer_compare)
+                    .cloned(),
+                ..context.clone()
+            };
+            let consumer = ConsumerId::new(
+                checker.frame_occurrence_id(expr),
+                ConsumerClass::IfContinuation,
+                0,
+            );
+            let frame = Frame::If(Box::new(IfProgress {
+                expr,
+                consumer,
+                join_record: IfJoinRecord::new(
+                    consumer,
+                    checker.graph.equality_clock.get(),
+                    context.expected.clone(),
+                ),
+                next_child_index: 0,
+                condition,
+                then_block,
+                otherwise: otherwise.as_deref(),
+                context,
+                branch_context,
+                previous_if,
+                pending_before_if,
+                parent_fact: visit,
+                pending_before_condition,
+                stage: IfStage::Condition,
+                branch: None,
+                first: None,
+                first_failed: false,
+                first_anchored: false,
+                first_partial: false,
+                first_span: None,
+                first_for_anchor: None,
+                anchor_error: None,
+                anchor_pending: false,
+                anchor: None,
+            }));
+            let context = OwnedCheckContext::new(CheckContext {
+                expected: Some(&Type::Bool),
+                expected_span: None,
+                check_here: true,
+                anchor: None,
+                outer_compare: false,
+                related_expected: false,
+                deferred_element: false,
+            });
+            let child_visit = checker.graph.child_fact(
+                visit,
+                span_key(condition.span()),
+                FactRole::Expression,
+                FactInheritance::Empty,
+                FactInheritance::Inherit,
+            );
+            checker
+                .graph
+                .fact_mut(child_visit)
+                .inside_array_intrinsic_operand = false;
+            Entry {
+                frame,
+                child: condition,
+                context,
+                visit: child_visit,
+            }
         }
         #[inline(never)]
         fn index_range_error(checker: &Checker<'_>, expr: &Expr) -> Option<Box<Diagnostic>> {
@@ -9056,7 +11034,12 @@ impl Checker<'_> {
             else {
                 unreachable!("binary range entry owns a binary expression")
             };
-            (checker.f5 && matches!(op.as_str(), "..<" | "..=")).then(|| {
+            (checker.f5
+                && matches!(op.as_str(), "..<" | "..=")
+                && !checker
+                    .allowed_range_spans
+                    .contains(&(expr.span().start, expr.span().end)))
+            .then(|| {
                 super::pending_f5::range_outside_for(checker.operator_span(
                     left.span(),
                     right.span(),
@@ -9148,6 +11131,7 @@ impl Checker<'_> {
                             outer_compare: false,
                             related_expected: arm.guard_span.is_some(),
                             deferred_element: false,
+                            push_value_context: false,
                         };
                         frames.push(Frame::StatementMatch {
                             selection,
@@ -9226,6 +11210,11 @@ impl Checker<'_> {
                             arm_index: 0,
                             branch: None,
                             stage: MatchStage::Arm,
+                            value_failed: false,
+                            array_intrinsic_operand: checker
+                                .graph
+                                .fact(visit)
+                                .inside_array_intrinsic_operand,
                         }),
                         None,
                     )
@@ -9297,6 +11286,7 @@ impl Checker<'_> {
                 outer_compare: false,
                 related_expected: false,
                 deferred_element: false,
+                push_value_context: false,
             };
             let selector_fact = checker.graph.child_fact(
                 visit,
@@ -9336,6 +11326,104 @@ impl Checker<'_> {
             (result, parent_fact)
         }
         #[inline(never)]
+        #[allow(clippy::too_many_arguments)] // The API call owns its source-order continuation.
+        fn resume_array_intrinsic<'a>(
+            checker: &mut Checker<'_>,
+            mut state: Box<ArrayIntrinsicProgress<'a>>,
+            mut visit: FactId,
+            mut result: Result<Type, Box<Diagnostic>>,
+            frames: &mut Vec<Frame<'a>>,
+            inner: &mut &'a Expr,
+            inner_context: &mut OwnedCheckContext,
+        ) -> Resume {
+            let Expr::Call { args, .. } = state.expr else {
+                unreachable!("array intrinsic frame owns a call")
+            };
+            checker.graph.merge_child(state.call_fact, visit, true);
+            visit = state.call_fact;
+            match result {
+                Ok(ty) => state.values[state.next] = Some(ty),
+                Err(error) if error.operation == Operation::AnalysisLimit => {
+                    checker.graph.merge_child(state.parent_fact, visit, false);
+                    visit = state.parent_fact;
+                    result = Err(error);
+                    return Resume::Next(result, visit);
+                }
+                Err(error) => {
+                    checker.record_error(error);
+                    state.failed = true;
+                    checker.graph.fact_mut(visit).tainted = true;
+                }
+            }
+            state.next += 1;
+            if state.next < args.len() {
+                let child = &args[state.next].value;
+                let mut expected = None;
+                let mut expected_span = None;
+                let mut push_value_context = false;
+                // Complete a Push value from its array element when this
+                // function has already passed the whole-function L07b gate.
+                if let Expr::Call { span, .. } = state.expr
+                    && let Some(binding) = checker.resolved.calls.get(&(span.start, span.end))
+                    && matches!(&binding.target, ResolvedUse::Intrinsic(name)
+                        if crate::prelude::f5_array_intrinsic(name)
+                            .is_some_and(|entry| entry.identity == "prelude:push"))
+                    && binding.slots.iter().position(|slot| *slot == 1) == Some(state.next)
+                    && let Some(argument_index) = binding.slots.iter().position(|slot| *slot == 0)
+                    && let Some(Some(array_type)) = state.values.get(argument_index)
+                    && matches!(array_type, Type::Array(element) if internal_state(element).is_none())
+                    && let Some((element, origin)) = checker
+                        .array_intrinsic_element(&args[argument_index].value, array_type)
+                        .ok()
+                    && !matches!(element, Type::Deferred(_) | Type::Tainted)
+                {
+                    expected = Some(element);
+                    expected_span = Some(origin);
+                    push_value_context = true;
+                }
+                frames.push(Frame::ArrayIntrinsic(state));
+                *inner = child;
+                *inner_context = OwnedCheckContext::new(CheckContext {
+                    expected: expected.as_ref(),
+                    expected_span: expected_span.as_ref(),
+                    check_here: true,
+                    anchor: None,
+                    outer_compare: false,
+                    related_expected: expected_span.is_some(),
+                    deferred_element: false,
+                });
+                inner_context.push_value_context = push_value_context;
+                visit = checker.graph.child_fact(
+                    visit,
+                    span_key(child.span()),
+                    FactRole::Expression,
+                    FactInheritance::Empty,
+                    FactInheritance::Empty,
+                );
+                return Resume::Evaluate(visit);
+            }
+            let values = std::mem::take(&mut state.values);
+            let outcome = if state.failed || checker.graph.fact(state.call_fact).tainted {
+                Ok(Type::Tainted)
+            } else {
+                values
+                    .into_iter()
+                    .collect::<Option<Vec<_>>>()
+                    .map_or(Ok(Type::Tainted), |values| {
+                        checker.check_f5_array_intrinsic(state.expr, &values)
+                    })
+            };
+            result = checker.check_against_context_one(
+                visit,
+                state.expr,
+                state.context.borrowed(),
+                Some(PrecomputedType::CallComplete(outcome)),
+            );
+            checker.graph.merge_child(state.parent_fact, visit, false);
+            Resume::Next(result, state.parent_fact)
+        }
+
+        #[inline(never)]
         #[allow(clippy::too_many_arguments)] // Continuation carries one drive's cursor.
         fn resume_non_match<'a>(
             checker: &mut Checker<'_>,
@@ -9362,6 +11450,7 @@ impl Checker<'_> {
                 Frame::ClosureCall(_) => Some("ClosureCall"),
                 Frame::UnionCall(_) => Some("UnionCall"),
                 Frame::IntrinsicOne(_) => Some("IntrinsicOne"),
+                Frame::ArrayIntrinsic(_) => Some("ArrayIntrinsic"),
                 Frame::TryAdd(_) => Some("TryAdd"),
                 Frame::AssertEq(_) => Some("AssertEq"),
                 _ => None,
@@ -9615,13 +11704,21 @@ impl Checker<'_> {
                     let combined = match (left, result) {
                         (Err(error), _) | (_, Err(error)) => Err(error),
                         (Ok(Type::Tainted), _) | (_, Ok(Type::Tainted)) => Ok(Type::Tainted),
+                        (Ok(Type::Never), _) | (_, Ok(Type::Never)) => Ok(Type::Never),
+                        (Ok(Type::Deferred(_)), _) | (_, Ok(Type::Deferred(_))) => Ok(Type::Bool),
+                        (Ok(Type::Bool), Ok(Type::Bool)) => Ok(Type::Bool),
+                        // Keep the logical result Bool when an operand already
+                        // carries a non-Bool type. Its own contextual check
+                        // reports the mismatch; propagating Tainted here can
+                        // leak into constructor coverage and suppress the
+                        // enclosing value's expected-type diagnostic.
                         (Ok(_), Ok(_)) => Ok(Type::Bool),
                     };
                     result = checker.check_against_context_one(
                         visit,
                         expr,
                         context.borrowed(),
-                        Some(PrecomputedType::Whole(combined)),
+                        Some(PrecomputedType::ContextualWhole(combined)),
                     );
                 }
                 Frame::Array(progress) => {
@@ -9632,6 +11729,7 @@ impl Checker<'_> {
                     visit = parent_fact;
                     if accepted.is_ok() {
                         state.next += 1;
+                        state.consumer.slot = state.next as u32;
                         if state.next < state.items.len() {
                             (*inner, *inner_context) = checker.array_next(visit, &mut state);
                             frames.push(Frame::Array(Box::new(state)));
@@ -9735,7 +11833,8 @@ impl Checker<'_> {
                                 anchor: None,
                                 outer_compare: false,
                                 related_expected: false,
-                                deferred_element: false,
+                                deferred_element: deferred_child.is_some(),
+                                push_value_context: false,
                             };
                             visit = checker.graph.child_fact(
                                 visit,
@@ -9791,7 +11890,8 @@ impl Checker<'_> {
                         else {
                             unreachable!("binary frame owns a binary")
                         };
-                        let numeric = super::operators::is_arithmetic(op, checker.f5);
+                        let numeric = super::operators::is_arithmetic(op, checker.f5)
+                            || matches!(op.as_str(), "..<" | "..=");
                         let left_domain_failed = numeric
                             && error.primary_span.as_ref() == Some(&Checker::primary_span(left))
                             && error.data.get("expected_type")
@@ -9818,6 +11918,7 @@ impl Checker<'_> {
                             outer_compare: false,
                             related_expected: false,
                             deferred_element: false,
+                            push_value_context: false,
                         };
                         visit = checker.graph.child_fact(
                             visit,
@@ -9828,6 +11929,7 @@ impl Checker<'_> {
                         );
                         return Resume::Evaluate(visit);
                     }
+                    inherit_failed_binary_operand(checker, visit, &result);
                     if let (
                         Expr::Binary {
                             op, left, right, ..
@@ -9835,7 +11937,8 @@ impl Checker<'_> {
                         Ok(left_type),
                     ) = (expr, &result)
                     {
-                        let numeric = super::operators::is_arithmetic(op, checker.f5);
+                        let numeric = super::operators::is_arithmetic(op, checker.f5)
+                            || matches!(op.as_str(), "..<" | "..=");
                         let pending_domain = checker.graph.has(
                             &span_key(&Checker::primary_span(left)),
                             OccurrenceFlag::PendingDomain,
@@ -9900,6 +12003,7 @@ impl Checker<'_> {
                                 outer_compare: false,
                                 related_expected: false,
                                 deferred_element: false,
+                                push_value_context: false,
                             };
                             visit = checker.graph.child_fact(
                                 visit,
@@ -9921,7 +12025,8 @@ impl Checker<'_> {
                             .graph
                             .has(&span_key(left.span()), OccurrenceFlag::Deferred)
                     {
-                        let numeric = super::operators::is_arithmetic(op, checker.f5);
+                        let numeric = super::operators::is_arithmetic(op, checker.f5)
+                            || matches!(op.as_str(), "..<" | "..=");
                         let pending_before_operator = checker.pending_join_count();
                         frames.push(Frame::BinaryDeferredRight(Box::new(
                             BinaryDeferredProgress {
@@ -9942,6 +12047,7 @@ impl Checker<'_> {
                             outer_compare: false,
                             related_expected: false,
                             deferred_element: false,
+                            push_value_context: false,
                         };
                         visit = checker.graph.child_fact(
                             visit,
@@ -9959,7 +12065,8 @@ impl Checker<'_> {
                         Ok(left_type),
                     ) = (expr, &result)
                     {
-                        let numeric = super::operators::is_arithmetic(op, checker.f5);
+                        let numeric = super::operators::is_arithmetic(op, checker.f5)
+                            || matches!(op.as_str(), "..<" | "..=");
                         if !checker.graph.has(
                             &span_key(&Checker::primary_span(left)),
                             OccurrenceFlag::PendingDomain,
@@ -9986,6 +12093,7 @@ impl Checker<'_> {
                                 outer_compare: !numeric,
                                 related_expected: !numeric,
                                 deferred_element: false,
+                                push_value_context: false,
                             };
                             let pending_before = checker.pending_join_count();
                             frames.push(Frame::BinaryRight(Box::new(BinaryRightProgress {
@@ -10379,6 +12487,7 @@ impl Checker<'_> {
                         context.expected.as_ref(),
                         result,
                         payload_tainted,
+                        context.push_value_context,
                     );
                     result = checker.check_against_context_one(
                         visit,
@@ -10415,6 +12524,17 @@ impl Checker<'_> {
                     );
                     checker.graph.merge_child(parent_fact, visit, true);
                     visit = parent_fact;
+                }
+                Frame::ArrayIntrinsic(progress) => {
+                    return resume_array_intrinsic(
+                        checker,
+                        progress,
+                        visit,
+                        result,
+                        frames,
+                        inner,
+                        inner_context,
+                    );
                 }
                 Frame::TryAdd(progress) => {
                     let mut state = *progress;
@@ -10537,7 +12657,14 @@ impl Checker<'_> {
                             return Resume::Evaluate(visit);
                         }
                         IfAction::Done(outcome) => {
-                            checker.active_if_span = progress.previous_if;
+                            checker.active_if_span = progress.previous_if.take();
+                            progress.join_record.legacy.finish_third_result = outcome
+                                .as_ref()
+                                .is_ok_and(|(_, _, join_failed)| *join_failed);
+                            progress.join_record.legacy.first_or_second_type = outcome
+                                .as_ref()
+                                .ok()
+                                .and_then(|(normal, _, _)| normal.clone());
                             result = checker.check_against_context_one(
                                 visit,
                                 progress.expr,
@@ -10547,6 +12674,7 @@ impl Checker<'_> {
                                     pending_before: progress.pending_before_if,
                                 }),
                             );
+                            checker.finish_if_join_record(&mut progress, visit, &result);
                         }
                     }
                 }
@@ -10631,6 +12759,7 @@ impl Checker<'_> {
                     outer_compare: false,
                     related_expected: false,
                     deferred_element: false,
+                    push_value_context: false,
                 },
                 Some(Task::Block(block)),
             ),
@@ -10645,6 +12774,7 @@ impl Checker<'_> {
                     outer_compare: false,
                     related_expected: false,
                     deferred_element: false,
+                    push_value_context: false,
                 },
                 Some(Task::StatementSite(statement)),
             ),
@@ -10665,6 +12795,7 @@ impl Checker<'_> {
                                 FactInheritance::Empty,
                                 FactInheritance::Inherit,
                             );
+                            self.graph.fact_mut(visit).inside_array_intrinsic_operand = false;
                             frames.push(Frame::StatementSite(statement, parent_fact));
                             pending_task = Some(Task::Statement(statement));
                             continue 'evaluate;
@@ -10694,6 +12825,7 @@ impl Checker<'_> {
                                     outer_compare: false,
                                     related_expected: prepared.annotation_span.is_some(),
                                     deferred_element: false,
+                                    push_value_context: false,
                                 };
                                 frames.push(Frame::StatementLet(statement, Box::new(prepared)));
                                 inner = value;
@@ -10728,6 +12860,7 @@ impl Checker<'_> {
                                 outer_compare: false,
                                 related_expected: false,
                                 deferred_element: false,
+                                push_value_context: false,
                             };
                             continue 'evaluate;
                         }
@@ -10745,6 +12878,7 @@ impl Checker<'_> {
                                 outer_compare: false,
                                 related_expected: self.graph.result_span.is_some(),
                                 deferred_element: false,
+                                push_value_context: false,
                             };
                             continue 'evaluate;
                         }
@@ -10777,6 +12911,7 @@ impl Checker<'_> {
                                         && !guarded
                                         && self.graph.result_span.is_some(),
                                     deferred_element: false,
+                                    push_value_context: false,
                                 };
                                 continue 'evaluate;
                             }
@@ -10806,25 +12941,16 @@ impl Checker<'_> {
                                 outer_compare: false,
                                 related_expected: false,
                                 deferred_element: false,
+                                push_value_context: false,
                             };
                             continue 'evaluate;
                         }
-                        Statement::For { iterable, .. } => {
-                            if let Some(error) = for_range_error(self, statement) {
-                                ready_result = Some(Err(error));
-                                continue 'evaluate;
-                            }
-                            frames.push(Frame::StatementFor(statement, 0));
-                            inner = iterable;
-                            inner_context = OwnedCheckContext {
-                                expected: None,
-                                expected_span: None,
-                                check_here: true,
-                                anchor: None,
-                                outer_compare: false,
-                                related_expected: false,
-                                deferred_element: false,
-                            };
+                        Statement::For { .. } => {
+                            let entry = enter_for(self, statement, visit);
+                            frames.push(entry.frame);
+                            inner = entry.child;
+                            inner_context = entry.context;
+                            visit = entry.visit;
                             continue 'evaluate;
                         }
                         Statement::Match(selection) => {
@@ -10838,6 +12964,7 @@ impl Checker<'_> {
                                 outer_compare: false,
                                 related_expected: false,
                                 deferred_element: false,
+                                push_value_context: false,
                             };
                             continue 'evaluate;
                         }
@@ -10853,6 +12980,8 @@ impl Checker<'_> {
                         }
                     },
                     Task::Block(block) => {
+                        // Each statement resets this scope bit in StatementSite;
+                        // an empty block has no child diagnostic to taint.
                         self.block_depth += 1;
                         if let Some(statement) = block.statements.first() {
                             if self.block_depth == 1 {
@@ -10874,55 +13003,44 @@ impl Checker<'_> {
             } else {
                 let mut computed_leaf = None;
                 loop {
-                    match inner {
-                        Expr::Closure(closure) => {
-                            let context = inner_context.clone();
-                            match self.closure_begin(closure, inner_context.clone()) {
-                                Err(error) => {
-                                    inner_context = context;
-                                    computed_leaf =
-                                        Some(PrecomputedType::ClosureComplete(Err(error)));
-                                    break;
+                    if enter_f5_array_intrinsic(
+                        self,
+                        &mut frames,
+                        &mut inner,
+                        &mut inner_context,
+                        &mut visit,
+                        &mut ready_result,
+                    ) {
+                        continue 'evaluate;
+                    }
+                    let current = inner;
+                    match current {
+                        Expr::Closure(_) => match enter_closure(
+                            self,
+                            current,
+                            &mut frames,
+                            &mut inner_context,
+                            &mut visit,
+                            &mut pending_task,
+                        ) {
+                            ClosureEntry::Done(result) => {
+                                computed_leaf = Some(result);
+                                break;
+                            }
+                            ClosureEntry::Continue => continue 'evaluate,
+                            ClosureEntry::Value(value, child_context, statement_child) => {
+                                inner = value;
+                                inner_context = child_context;
+                                if statement_child {
+                                    visit = self.graph.child_fact(
+                                        visit,
+                                        span_key(value.span()),
+                                        FactRole::Statement,
+                                        FactInheritance::Empty,
+                                        FactInheritance::Inherit,
+                                    );
                                 }
-                                Ok(mut progress) => {
-                                    self.block_depth += 1;
-                                    match self.closure_body_advance(&mut visit, &mut progress, None) {
-                                        ClosureAction::Statement(statement) => {
-                                            frames.push(Frame::Closure {
-                                                expr: inner,
-                                                progress: Box::new(progress),
-                                            });
-                                            pending_task = Some(Task::StatementSite(statement));
-                                            continue 'evaluate;
-                                        }
-                                        ClosureAction::Value(value, child_context) => {
-                                            let statement_child = progress.pending_statement.is_some();
-                                            frames.push(Frame::Closure {
-                                                expr: inner,
-                                                progress: Box::new(progress),
-                                            });
-                                            inner = value;
-                                            inner_context = child_context;
-                                            if statement_child {
-                                                visit = self.graph.child_fact(
-                                                    visit,
-                                                    span_key(value.span()),
-                                                    FactRole::Statement,
-                                                    FactInheritance::Empty,
-                                                    FactInheritance::Inherit,
-                                                );
-                                            }
-                                            continue 'evaluate;
-                                        }
-                                        ClosureAction::Done(checked) => {
-                                            computed_leaf = Some(PrecomputedType::ClosureComplete(
-                                                self.closure_finish(progress, checked),
-                                            ));
-                                            inner_context = context;
-                                            break;
-                                        }
-                                    }
-                                }
+                                continue 'evaluate;
                             }
                         }
                         Expr::Group(value, span) => {
@@ -10952,6 +13070,11 @@ impl Checker<'_> {
                             let mut state = ArrayFrameState {
                                 expr: inner,
                                 items,
+                                consumer: ConsumerId::new(
+                                    self.frame_occurrence_id(inner),
+                                    ConsumerClass::ArrayElement,
+                                    0,
+                                ),
                                 span,
                                 item_type: element_expected.clone(),
                                 item_origin: inner_context.expected_span.clone(),
@@ -10994,6 +13117,7 @@ impl Checker<'_> {
                                 outer_compare: false,
                                 related_expected: false,
                                 deferred_element: false,
+                push_value_context: false,
                             };
                             visit = self.graph.child_fact(
                                 visit,
@@ -11147,6 +13271,7 @@ impl Checker<'_> {
                                 outer_compare: false,
                                 related_expected: inner_context.expected_span.is_some(),
                                 deferred_element: false,
+                push_value_context: false,
                             };
                             frames.push(Frame::UnionCall(Box::new(UnionCallProgress {
                                 expr: inner,
@@ -11255,6 +13380,7 @@ impl Checker<'_> {
                                 outer_compare: false,
                                 related_expected: false,
                                 deferred_element: false,
+                push_value_context: false,
                             };
                             visit = self.graph.child_fact(
                                 visit,
@@ -11290,68 +13416,12 @@ impl Checker<'_> {
                                 FactInheritance::Empty,
                             );
                         }
-                        Expr::If {
-                            condition,
-                            then_block,
-                            otherwise,
-                            ..
-                        } => {
-                            let pending_before_if = self.pending_join_count();
-                            let previous_if = self.active_if_span.replace(inner.span().clone());
-                            let pending_before_condition = self.graph.obligations.len();
-                            let branch_context = OwnedCheckContext {
-                                expected: inner_context
-                                    .expected
-                                    .as_ref()
-                                    .filter(|_| !inner_context.outer_compare)
-                                    .cloned(),
-                                expected_span: inner_context
-                                    .expected_span
-                                    .as_ref()
-                                    .filter(|_| !inner_context.outer_compare)
-                                    .cloned(),
-                                ..inner_context.clone()
-                            };
-                            frames.push(Frame::If(Box::new(IfProgress {
-                                expr: inner,
-                                condition,
-                                then_block,
-                                otherwise: otherwise.as_deref(),
-                                context: inner_context,
-                                branch_context,
-                                previous_if,
-                                pending_before_if,
-                                parent_fact: visit,
-                                pending_before_condition,
-                                stage: IfStage::Condition,
-                                branch: None,
-                                first: None,
-                                first_failed: false,
-                                first_anchored: false,
-                                first_partial: false,
-                                first_span: None,
-                                first_for_anchor: None,
-                                anchor_error: None,
-                                anchor_pending: false,
-                                anchor: None,
-                            })));
-                            inner = condition;
-                            inner_context = OwnedCheckContext::new(CheckContext {
-                                expected: Some(&Type::Bool),
-                                expected_span: None,
-                                check_here: true,
-                                anchor: None,
-                                outer_compare: false,
-                                related_expected: false,
-                                deferred_element: false,
-                            });
-                            visit = self.graph.child_fact(
-                                visit,
-                                span_key(inner.span()),
-                                FactRole::Expression,
-                                FactInheritance::Empty,
-                                FactInheritance::Inherit,
-                            );
+                        Expr::If { .. } => {
+                            let entry = enter_if(self, inner, inner_context, visit);
+                            frames.push(entry.frame);
+                            inner = entry.child;
+                            inner_context = entry.context;
+                            visit = entry.visit;
                         }
                         Expr::Match(selection) => {
                             frames.push(Frame::MatchScrutinee(Box::new((inner, inner_context))));
@@ -11530,6 +13600,18 @@ impl Checker<'_> {
             related_expected,
             ..
         } = context;
+        // Statement and selector owners also rely on this value-site comparison; operator and solver facts are synthetic boundaries.
+        let contextual_value = matches!(computed, Some(PrecomputedType::ContextualWhole(_)))
+            && expected.is_some()
+            && !context.deferred_element
+            && !matches!(
+                computed.as_ref(),
+                Some(PrecomputedType::ContextualWhole(Ok(Type::Tainted)))
+            )
+            && matches!(
+                self.graph.fact(visit).role,
+                FactRole::Expression | FactRole::Statement | FactRole::Selector
+            );
         let mut context_use = if matches!(computed, Some(PrecomputedType::Whole(_))) {
             ContextUse::Propagated
         } else if matches!(
@@ -11554,6 +13636,7 @@ impl Checker<'_> {
             Some(PrecomputedType::BinaryRight { .. }) => "BinaryRight",
             Some(PrecomputedType::BinaryDeferredRight { .. }) => "BinaryDeferredRight",
             Some(PrecomputedType::Whole(_)) => "Whole",
+            Some(PrecomputedType::ContextualWhole(_)) => "ContextualWhole",
             Some(PrecomputedType::ArrayComplete { .. }) => "ArrayComplete",
             Some(PrecomputedType::IndexTarget { .. }) => "IndexTarget",
             Some(PrecomputedType::CallComplete(_)) => "CallComplete",
@@ -11641,6 +13724,14 @@ impl Checker<'_> {
                     pending_before,
                 }) => (None, None, None, None, Some((result, pending_before)), None),
                 Some(PrecomputedType::Whole(result)) => {
+                    (Some(result), None, None, None, None, None)
+                }
+                Some(PrecomputedType::ContextualWhole(result)) => {
+                    if contextual_value {
+                        context_use = ContextUse::Compare;
+                    } else {
+                        context_use = ContextUse::Propagated;
+                    }
                     (Some(result), None, None, None, None, None)
                 }
                 Some(PrecomputedType::UnaryOperand(_)) => unreachable!("unary operand separated"),
@@ -11966,6 +14057,26 @@ impl Checker<'_> {
                     }
                     if let Some(known) = self.graph.locals.get(&local.name_span.start).cloned() {
                         if let Some(id) = known.variable {
+                            if self.planning {
+                                let occurrence = self.frame_occurrence_id(e);
+                                if !self.graph.read_contexts.contains_key(&occurrence) {
+                                    let epoch = EqualityId(self.graph.equality_clock.get());
+                                    let context = self.graph.capture_read_context(
+                                        epoch,
+                                        &Type::Deferred(id),
+                                        &Type::Unit,
+                                    );
+                                    self.graph
+                                        .read_contexts
+                                        .insert(occurrence, std::sync::Arc::new(context));
+                                }
+                            }
+                            if !self.planning
+                                && let Some(ty) =
+                                    self.concrete_read_at_entry(self.frame_occurrence_id(e), id)
+                            {
+                                return Ok(ty);
+                            }
                             if let Some((ty, _)) = self.concrete(id) {
                                 return Ok(ty);
                             }
@@ -12133,14 +14244,9 @@ impl Checker<'_> {
                     }
                     let child = self.new_variable(span)?;
                     let array = self.new_variable(span)?;
-                    self.graph.type_nodes.get_mut(&array).unwrap().array_child = Some(child);
-                    self.graph.type_nodes.get_mut(&array).unwrap().array_origin =
-                        Some(span.clone());
-                    self.graph
-                        .type_nodes
-                        .get_mut(&array)
-                        .unwrap()
-                        .array_constructed = true;
+                    self.graph.type_node_mut(&array).unwrap().array_child = Some(child);
+                    self.graph.type_node_mut(&array).unwrap().array_origin = Some(span.clone());
+                    self.graph.type_node_mut(&array).unwrap().array_constructed = true;
                     self.require_copyable(child, span, false)?;
                     self.graph.expr_vars.insert(span_key(e.span()), array);
                     self.graph
@@ -12149,6 +14255,7 @@ impl Checker<'_> {
                         child,
                         array,
                         span: span.clone(),
+                        has_element_witness: false,
                     });
                     return Ok(Type::Array(Arc::new(Type::Deferred(child))));
                 };
@@ -12239,7 +14346,8 @@ impl Checker<'_> {
                                 },
                             )));
                     }
-                    if super::operators::is_arithmetic(op, self.f5)
+                    if (super::operators::is_arithmetic(op, self.f5)
+                        || matches!(op.as_str(), "..<" | "..="))
                         && let Some((variable, domain)) = self.pending_operation_guard(left)
                     {
                         self.defer_nominal_domain(
@@ -12267,7 +14375,8 @@ impl Checker<'_> {
                         Type::I64
                     });
                 }
-                if super::operators::is_arithmetic(op, self.f5)
+                if (super::operators::is_arithmetic(op, self.f5)
+                    || matches!(op.as_str(), "..<" | "..="))
                     && self.pending_join_count() > pending_before_left
                 {
                     // ADR §4.1.2.4-5: an internal failed join contaminates
@@ -12307,7 +14416,10 @@ impl Checker<'_> {
                         Type::I64
                     });
                 }
-                if super::operators::is_arithmetic(op, self.f5) && l != Type::I64 {
+                if (super::operators::is_arithmetic(op, self.f5)
+                    || matches!(op.as_str(), "..<" | "..="))
+                    && l != Type::I64
+                {
                     independent_right.expect("independent binary right operand");
                     return Err(mismatch(
                         Self::primary_span(left),
@@ -12385,13 +14497,18 @@ impl Checker<'_> {
                             let selector_variable = self
                                 .binding_variable_at_source(index)
                                 .filter(|id| self.concrete(*id).is_none());
+                            let selector = Arc::new(clone_projection_selector(index));
+                            let selector_occurrence_aliases = self
+                                .occurrences
+                                .map_cloned_expression(index, selector.as_ref());
                             self.graph.register(ObligationKind::Projection(Box::new(
                                 PendingProjection {
                                     base: id,
                                     item: child,
                                     base_span: Self::primary_span(target),
                                     result_span: Self::primary_span(e),
-                                    selector: Arc::new(clone_projection_selector(index)),
+                                    selector,
+                                    selector_occurrence_aliases,
                                     selector_variable,
                                     checked_without_context: false,
                                     selector_invalid: false,
@@ -12630,6 +14747,10 @@ impl Checker<'_> {
             })
             .or(pending_shape.as_ref())
             .cloned();
+        let deferred_element = expected
+            .as_ref()
+            .is_some_and(|ty| matches!(ty, Type::Deferred(_)))
+            || pending_shape.is_some();
         state.current_expected = expected.clone();
         state.current_origin = origin.clone();
         (
@@ -12641,7 +14762,12 @@ impl Checker<'_> {
                 anchor: None,
                 outer_compare: false,
                 related_expected: origin.is_some(),
-                deferred_element: state.element_expected.is_some() || pending_shape.is_some(),
+                // A concrete element expectation is an ordinary constructor
+                // context (for example, `Array<I64>`). Mark only unresolved
+                // element shapes as deferred so the contextual whole-value
+                // check still diagnoses a logical Bool stored in an I64 slot.
+                deferred_element,
+                push_value_context: state.context.push_value_context,
             },
         )
     }
@@ -12702,6 +14828,14 @@ impl Checker<'_> {
             }
         };
         if item_tainted {
+            *invalid = true;
+            return Ok(());
+        }
+        if internal_state(&got) == Some(Type::Tainted) {
+            // A child already owns its diagnostic and has no usable element
+            // type. Do not manufacture `Array<Tainted>`: that nominal shape
+            // would make an enclosing unary operation report a spurious
+            // array-domain error at the constructor.
             *invalid = true;
             return Ok(());
         }
@@ -12907,6 +15041,7 @@ impl Checker<'_> {
             expr: e,
             span,
             item_type,
+            item_origin,
             pending,
             diverges,
             invalid,
@@ -12916,6 +15051,11 @@ impl Checker<'_> {
             return Ok(Type::Tainted);
         }
         if let Some(item) = item_type {
+            if let Some(origin) = item_origin {
+                self.graph
+                    .array_element_witnesses
+                    .insert(e.span().start, origin);
+            }
             if contains_resource(&item) {
                 return Err(resource_array(span.clone()));
             }
@@ -12938,8 +15078,8 @@ impl Checker<'_> {
             }
             if let Some((child, _)) = pending.first() {
                 let id = self.new_variable(span)?;
-                self.graph.type_nodes.get_mut(&id).unwrap().array_child = Some(*child);
-                self.graph.type_nodes.get_mut(&id).unwrap().array_origin = Some(span.clone());
+                self.graph.type_node_mut(&id).unwrap().array_child = Some(*child);
+                self.graph.type_node_mut(&id).unwrap().array_origin = Some(span.clone());
                 self.graph
                     .type_nodes
                     .get_mut(&id)
@@ -12955,13 +15095,14 @@ impl Checker<'_> {
                     child: *child,
                     array: id,
                     span: span.clone(),
+                    has_element_witness: true,
                 });
                 Ok(Type::Array(Arc::new(Type::Deferred(*child))))
             } else if diverges {
                 let child = self.new_variable(span)?;
                 let array = self.new_variable(span)?;
-                self.graph.type_nodes.get_mut(&array).unwrap().array_child = Some(child);
-                self.graph.type_nodes.get_mut(&array).unwrap().array_origin = Some(span.clone());
+                self.graph.type_node_mut(&array).unwrap().array_child = Some(child);
+                self.graph.type_node_mut(&array).unwrap().array_origin = Some(span.clone());
                 self.graph
                     .type_nodes
                     .get_mut(&array)
@@ -12973,6 +15114,7 @@ impl Checker<'_> {
                     child,
                     array,
                     span: span.clone(),
+                    has_element_witness: false,
                 });
                 Ok(Type::Array(Arc::new(Type::Deferred(child))))
             } else {
@@ -13049,7 +15191,7 @@ impl Checker<'_> {
                         )));
                 }
             }
-            if super::operators::is_arithmetic(op, self.f5)
+            if (super::operators::is_arithmetic(op, self.f5) || matches!(op, "..<" | "..="))
                 && let Some((variable, domain)) = self.pending_operation_guard(right)
             {
                 self.defer_nominal_domain(
@@ -13208,7 +15350,7 @@ impl Checker<'_> {
         expected: Option<&Type>,
         expected_span: Option<&Span>,
     ) -> Result<Type, Box<Diagnostic>> {
-        if super::operators::is_arithmetic(op, self.f5) {
+        if super::operators::is_arithmetic(op, self.f5) || matches!(op, "..<" | "..=") {
             right_result?;
             if self.graph.fact_mut(visit).tainted {
                 return Ok(Type::Tainted);
@@ -13698,6 +15840,26 @@ impl Checker<'_> {
         let first_for_anchor = progress.first_for_anchor.clone();
         let anchor_error = progress.anchor_error.take();
         let anchor_pending = progress.anchor_pending;
+        progress.join_record.legacy.anchor_error = anchor_error.is_some();
+        progress.join_record.legacy.anchor_pending = anchor_pending;
+        progress.join_record.legacy.first_failed = first_failed;
+        progress.join_record.legacy.first_partial = first_partial;
+        progress.join_record.legacy.first_anchored = first_anchored;
+        if let Some(error) = anchor_error
+            .as_ref()
+            .filter(|error| error.code == "NX-E1303")
+            && let Some(site) = &error.primary_span
+        {
+            progress.join_record.diagnostic_reservation =
+                IfDiagnosticReservation::Consumed(site.clone());
+        } else if anchor_pending {
+            let site = self
+                .pending_joins()
+                .last()
+                .map(|join| join.found.clone())
+                .unwrap_or_else(|| progress.expr.span().clone());
+            progress.join_record.diagnostic_reservation = IfDiagnosticReservation::Reserved(site);
+        }
         let first_var = branch_value_expr(then_block).and_then(|e| self.expression_variable(e));
         let second_var = match otherwise {
             Some(Else::Block(b)) => branch_value_expr(b).and_then(|e| self.expression_variable(e)),
@@ -13761,6 +15923,7 @@ impl Checker<'_> {
             let right_origin = right_source
                 .map(|value| self.normal_witness_span(value))
                 .unwrap_or_else(|| Self::primary_span(condition));
+            let equality_before = self.graph.equality_clock.get();
             let outcome = self.unify_independent(
                 left,
                 right,
@@ -13769,6 +15932,11 @@ impl Checker<'_> {
                 right_origin,
                 expected.is_none(),
             );
+            if outcome.is_ok() {
+                progress
+                    .join_record
+                    .note_compatible_equality(equality_before, self.graph.equality_clock.get());
+            }
             if needs_deferred_join {
                 // Swallowing AnalysisLimit here can change the internal
                 // inferred table after exhaustion, but the global quota
@@ -13786,6 +15954,20 @@ impl Checker<'_> {
         } else {
             Ok(())
         };
+        if matches!(
+            progress.join_record.diagnostic_reservation,
+            IfDiagnosticReservation::Unreserved
+        ) {
+            if let Some(error) = join.as_ref().err().filter(|error| error.code == "NX-E1303")
+                && let Some(site) = &error.primary_span
+            {
+                progress.join_record.diagnostic_reservation =
+                    IfDiagnosticReservation::Consumed(site.clone());
+            } else if let Some(pending) = self.pending_joins().nth(pending_before_join) {
+                progress.join_record.diagnostic_reservation =
+                    IfDiagnosticReservation::Reserved(pending.found.clone());
+            }
+        }
         // A failed branch may retain a partial inferred type. Joining it can
         // still resolve an earlier deferred constructor before diagnostics
         // are finalized. Reordering this check after join? changes only the
@@ -13863,6 +16045,7 @@ impl Checker<'_> {
     ) -> IfAction<'b> {
         let mut returned = returned;
         loop {
+            progress.consumer.slot = progress.next_child_index;
             match progress.stage {
                 IfStage::Condition => {
                     let condition_result = returned.take().expect("if condition has a result");
@@ -13957,6 +16140,7 @@ impl Checker<'_> {
                                 return IfAction::Done(Err(error));
                             }
                             if let Some(Else::Block(block)) = progress.otherwise {
+                                progress.next_child_index = 1;
                                 progress.branch = Some(BranchProgress {
                                     block,
                                     context: OwnedCheckContext {
@@ -13970,6 +16154,7 @@ impl Checker<'_> {
                                         outer_compare: false,
                                         related_expected: progress.branch_context.related_expected,
                                         deferred_element: progress.branch_context.deferred_element,
+                                        push_value_context: false,
                                     },
                                     next: 0,
                                     result: None,
@@ -13978,6 +16163,7 @@ impl Checker<'_> {
                                 });
                                 progress.stage = IfStage::SecondBranch;
                             } else if let Some(Else::If(other)) = progress.otherwise {
+                                progress.next_child_index = 1;
                                 let context = self.if_else_context(progress, other);
                                 progress.stage = IfStage::ElseIf;
                                 return IfAction::Value(other, context);
@@ -14018,6 +16204,7 @@ impl Checker<'_> {
                             {
                                 let found_span =
                                     branch_value_span(block).unwrap_or_else(|| block.span.clone());
+                                let equality_before = self.graph.equality_clock.get();
                                 match self.unify(
                                     *visit,
                                     base.clone(),
@@ -14031,7 +16218,10 @@ impl Checker<'_> {
                                         return IfAction::Done(Err(error));
                                     }
                                     Err(error) => progress.anchor_error = Some(error),
-                                    Ok(_) => {}
+                                    Ok(_) => progress.join_record.note_compatible_equality(
+                                        equality_before,
+                                        self.graph.equality_clock.get(),
+                                    ),
                                 }
                             }
                             return IfAction::Done(
@@ -14096,6 +16286,7 @@ impl Checker<'_> {
                 .first_span
                 .clone()
                 .unwrap_or_else(|| then_block.span.clone());
+            let equality_before = self.graph.equality_clock.get();
             match self.unify_independent(
                 base.clone(),
                 found.clone(),
@@ -14106,7 +16297,9 @@ impl Checker<'_> {
             ) {
                 Err(error) if error.operation == Operation::AnalysisLimit => return Err(error),
                 Err(error) => progress.anchor_error = Some(error),
-                Ok(_) => {}
+                Ok(_) => progress
+                    .join_record
+                    .note_compatible_equality(equality_before, self.graph.equality_clock.get()),
             }
             progress.anchor_pending = self.pending_join_count() > pending_before_anchor;
         }
@@ -14121,7 +16314,88 @@ impl Checker<'_> {
                 })
                 .flatten()
         });
+        if let Some(ty) = progress.first_for_anchor.as_ref() {
+            let span = progress
+                .first_span
+                .clone()
+                .unwrap_or_else(|| then_block.span.clone());
+            let origin_variable =
+                branch_value_expr(then_block).and_then(|value| self.expression_variable(value));
+            let origin_fact = origin_variable
+                .and_then(|variable| self.graph.origin_facts.get(&variable))
+                .and_then(|facts| facts.last())
+                .cloned();
+            progress.join_record.reference = Some((ty.clone(), span.clone()));
+            progress.join_record.witness = Some(IfWitness {
+                ty: ty.clone(),
+                span,
+                origin_fact,
+            });
+        }
+        if let Some((ty, span)) = &progress.anchor {
+            progress.join_record.shape_anchor = Some(IfShapeAnchor {
+                owner: progress
+                    .branch_context
+                    .anchor
+                    .is_none()
+                    .then_some(progress.consumer),
+                fact: progress.parent_fact,
+                ty: ty.clone(),
+                span: span.clone(),
+                epoch: self.graph.equality_clock.get(),
+            });
+        }
         Ok(())
+    }
+
+    fn finish_if_join_record(
+        &mut self,
+        progress: &mut IfProgress<'_>,
+        visit: FactId,
+        result: &Result<Type, Box<Diagnostic>>,
+    ) {
+        let site = span_key(progress.expr.span());
+        let legacy = &mut progress.join_record.legacy;
+        legacy.failed_join = self.graph.has(&site, OccurrenceFlag::FailedJoin);
+        legacy.partial_normal = self.graph.has(&site, OccurrenceFlag::PartialNormal);
+        legacy.pending_domain = self.graph.has(&site, OccurrenceFlag::PendingDomain);
+        legacy.deferred = self.graph.has(&site, OccurrenceFlag::Deferred);
+        legacy.divergent = self.graph.has(&site, OccurrenceFlag::Divergent);
+        legacy.context_rejected = self.graph.has(&site, OccurrenceFlag::ContextRejected);
+        legacy.failed_projection = self.graph.has(&site, OccurrenceFlag::FailedProjection);
+        legacy.tainted = self.graph.fact(visit).tainted;
+        progress.join_record.status = match result {
+            Err(_) => IfResultStatus::Rejected,
+            Ok(Type::Tainted) if legacy.partial_normal => IfResultStatus::Partial,
+            Ok(Type::Tainted | Type::Never) => IfResultStatus::Absent,
+            Ok(_) if legacy.partial_normal => IfResultStatus::Partial,
+            Ok(_) => IfResultStatus::Valid,
+        };
+        progress.join_record.check_invariants();
+        if !self.planning {
+            self.graph
+                .if_join_owner_by_occurrence
+                .insert(progress.join_record.owner.1, progress.join_record.owner.0);
+            self.graph
+                .if_join_records
+                .insert(progress.join_record.owner, progress.join_record.clone());
+        }
+    }
+
+    fn if_branch_legacy_view(&self, expr: &Expr) -> Option<&IfLegacy> {
+        let mut value = expr;
+        while let Expr::Group(inner, _) = value {
+            value = inner;
+        }
+        if !matches!(value, Expr::If { .. }) || self.planning {
+            return None;
+        }
+        let occurrence = self.frame_occurrence_id(value);
+        let consumer = self.graph.if_join_owner_by_occurrence.get(&occurrence)?;
+        self.graph
+            .if_join_records
+            .get(&(*consumer, occurrence))
+            .map(|record| &record.legacy)
     }
 
     fn if_else_context(&mut self, progress: &IfProgress<'_>, other: &Expr) -> OwnedCheckContext {
@@ -14162,6 +16436,7 @@ impl Checker<'_> {
             outer_compare: false,
             related_expected: progress.branch_context.related_expected,
             deferred_element: progress.branch_context.deferred_element,
+            push_value_context: false,
         }
     }
 
@@ -14252,6 +16527,7 @@ impl Checker<'_> {
                     outer_compare: false,
                     related_expected: progress.context.related_expected,
                     deferred_element: progress.context.deferred_element,
+                    push_value_context: false,
                 };
                 return BranchAction::Value {
                     expr,
@@ -14286,20 +16562,24 @@ impl Checker<'_> {
         progress.anchor_consumed = nested_anchor;
         match outcome {
             Ok(ty) => {
+                // Keep the C0 indexed reads as the planning/fallback view.
+                // A completed if publishes the same fields under OccurrenceId
+                // before its enclosing branch is accepted (R6-final D5).
                 let deferred = self
                     .graph
                     .has(&span_key(expr.span()), OccurrenceFlag::Deferred);
                 let divergent = self
                     .graph
                     .has(&span_key(expr.span()), OccurrenceFlag::Divergent);
+                let domain_conflict = progress.context.expected.as_ref().is_some_and(|wanted| {
+                    internal_state(wanted).is_none()
+                        && internal_state(&ty).is_none()
+                        && *wanted != ty
+                });
                 let pending_context_conflict = self
                     .graph
                     .has(&span_key(expr.span()), OccurrenceFlag::PendingDomain)
-                    && progress.context.expected.as_ref().is_some_and(|wanted| {
-                        internal_state(wanted).is_none()
-                            && internal_state(&ty).is_none()
-                            && *wanted != ty
-                    });
+                    && domain_conflict;
                 let usable = (!tainted
                     && !pending_context_conflict
                     && !(self.planning
@@ -14312,12 +16592,37 @@ impl Checker<'_> {
                 let partial = self
                     .graph
                     .has(&span_key(expr.span()), OccurrenceFlag::PartialNormal);
+                let failed_join = self
+                    .graph
+                    .has(&span_key(expr.span()), OccurrenceFlag::FailedJoin);
+                let (deferred, divergent, pending_context_conflict, usable, partial, failed_join) =
+                    if let Some(view) = self.if_branch_legacy_view(expr) {
+                        let conflict = view.pending_domain && domain_conflict;
+                        let usable =
+                            (!tainted && !conflict && !(self.planning && view.pending_domain))
+                                || view.partial_normal;
+                        (
+                            view.deferred,
+                            view.divergent,
+                            conflict,
+                            usable,
+                            view.partial_normal,
+                            view.failed_join,
+                        )
+                    } else {
+                        (
+                            deferred,
+                            divergent,
+                            pending_context_conflict,
+                            usable,
+                            partial,
+                            failed_join,
+                        )
+                    };
                 progress.result = (usable
                     && (!deferred || progress.context.expected.is_some() && !divergent || partial))
                     .then_some(ty);
-                progress.value_failed |= self
-                    .graph
-                    .has(&span_key(expr.span()), OccurrenceFlag::FailedJoin);
+                progress.value_failed |= failed_join;
                 progress.value_failed |= pending_context_conflict;
                 self.graph.fact_mut(*visit).tainted |= pending_context_conflict;
             }
@@ -14347,6 +16652,13 @@ impl Checker<'_> {
         let mut returned = returned;
         loop {
             if progress.arm_index == progress.selection.arms.len() {
+                if self.f5
+                    && !self.deferred_constructor_syntax
+                    && progress.value_failed
+                    && progress.array_intrinsic_operand
+                {
+                    self.graph.fact_mut(*visit).tainted = true;
+                }
                 return MatchAction::Done(self.finish_selection(
                     progress.selection,
                     &progress.selected,
@@ -14358,6 +16670,7 @@ impl Checker<'_> {
             let arm = &progress.selection.arms[progress.arm_index];
             match progress.stage {
                 MatchStage::Arm => {
+                    self.graph.fact_mut(*visit).inside_array_intrinsic_operand = false;
                     progress.selected = self.selection_type(&progress.selected, 0);
                     if let Err(error) = self.pattern_type(
                         &arm.pattern,
@@ -14424,6 +16737,7 @@ impl Checker<'_> {
                         outer_compare: false,
                         related_expected: progress.context.expected.is_some(),
                         deferred_element: false,
+                        push_value_context: false,
                     },
                     next: 0,
                     result: None,
@@ -14449,6 +16763,9 @@ impl Checker<'_> {
                     return MatchAction::Value(expr, context);
                 }
                 BranchAction::Done(value, failed, _) => {
+                    if self.f5 && !self.deferred_constructor_syntax {
+                        progress.value_failed |= failed;
+                    }
                     let value = value.or_else(|| {
                         branch_value_expr(&arm.body)
                             .and_then(|expr| self.expression_variable(expr))
@@ -14613,7 +16930,7 @@ impl Checker<'_> {
         result: Result<Type, Box<Diagnostic>>,
         right_tainted: bool,
     ) -> Result<bool, Box<Diagnostic>> {
-        let numeric = super::operators::is_arithmetic(op, self.f5);
+        let numeric = super::operators::is_arithmetic(op, self.f5) || matches!(op, "..<" | "..=");
         let right_failed = result.is_err();
         match result {
             Ok(ty) if numeric && left_domain_failed && !right_tainted => {
@@ -14716,6 +17033,7 @@ impl Checker<'_> {
         Ok(right_tainted || right_failed)
     }
 
+    #[allow(clippy::too_many_arguments)] // The context flag scopes Push's constructor completion.
     fn finish_union_call(
         &mut self,
         name: &str,
@@ -14724,6 +17042,7 @@ impl Checker<'_> {
         expected: Option<&Type>,
         payload_result: Result<Type, Box<Diagnostic>>,
         payload_tainted: bool,
+        push_value_context: bool,
     ) -> Result<Type, Box<Diagnostic>> {
         let kind = if name == "Some" {
             UnionKind::Option
@@ -14742,6 +17061,17 @@ impl Checker<'_> {
         }
         if let Some(complete) = expected.filter(|_| expected_union.is_some()) {
             return Ok(complete.clone());
+        }
+        if push_value_context && expected.is_some_and(|expected| internal_state(expected).is_none())
+        {
+            // A union constructor in a scalar consumer still has a complete
+            // outer shape. Finish its payload from the written argument so
+            // the consumer reports the shape mismatch before pending-variant
+            // inference can replace it with NX-E0103.
+            return Ok(match kind {
+                UnionKind::Option => Type::option(Arc::new(payload)),
+                UnionKind::Result => Type::result(Arc::new(payload.clone()), Arc::new(payload)),
+            });
         }
         let result = self.new_variable(call_span)?;
         let children = self.require_union(result, kind, call_span)?;
@@ -15009,6 +17339,149 @@ impl Checker<'_> {
         Ok(declared_result.clone())
     }
 
+    fn array_intrinsic_element(
+        &mut self,
+        expression: &Expr,
+        got: &Type,
+    ) -> Result<(Type, Span), Box<Diagnostic>> {
+        let origin = Self::primary_span(expression);
+        if internal_state(got) == Some(Type::Tainted) {
+            return Ok((Type::Tainted, origin));
+        }
+        self.check_intrinsic_domain(expression, got, "domain:array")?;
+        let mut value = expression;
+        while let Expr::Group(inner, _) | Expr::Unary { value: inner, .. } = value {
+            value = inner;
+        }
+        let witness = match value {
+            Expr::Name(_, span) => match self.resolved.uses.get(&span.start) {
+                Some(ResolvedUse::Local(local)) => self
+                    .graph
+                    .array_element_witnesses
+                    .get(&local.name_span.start)
+                    .or_else(|| {
+                        self.graph
+                            .locals
+                            .get(&local.name_span.start)
+                            .map(|known| &known.origin)
+                    }),
+                _ => None,
+            },
+            _ => self.graph.array_element_witnesses.get(&value.span().start),
+        }
+        .cloned()
+        .unwrap_or_else(|| origin.clone());
+        let binding_variable = self
+            .place_root_binding_site(expression)
+            .and_then(|site| self.graph.locals.get(&site))
+            .and_then(|known| known.variable);
+        if let Some(id) = binding_variable
+            .or_else(|| self.binding_variable_at_source(value))
+            .or_else(|| self.expression_variable(value))
+        {
+            let child = self.require_array(id, &origin)?;
+            if let Some((ty, child_origin)) = self.concrete(child) {
+                return Ok((ty, child_origin));
+            }
+            return Ok((Type::Deferred(child), witness));
+        }
+        match got {
+            Type::Array(element) => Ok((element.as_ref().clone(), witness)),
+            Type::Deferred(id) => {
+                let child = self.require_array(*id, &origin)?;
+                if let Some((ty, child_origin)) = self.concrete(child) {
+                    Ok((ty, child_origin))
+                } else {
+                    Ok((Type::Deferred(child), witness))
+                }
+            }
+            _ => Err(self.domain_diagnostic(origin.clone(), got, "domain:array")),
+        }
+    }
+
+    fn check_f5_array_intrinsic(
+        &mut self,
+        expr: &Expr,
+        values: &[Type],
+    ) -> Result<Type, Box<Diagnostic>> {
+        let Expr::Call { args, span, .. } = expr else {
+            return Ok(Type::Tainted);
+        };
+        let Some(binding) = self.resolved.calls.get(&(span.start, span.end)) else {
+            return Ok(Type::Tainted);
+        };
+        let ResolvedUse::Intrinsic(name) = &binding.target else {
+            return Ok(Type::Tainted);
+        };
+        let Some(entry) = crate::prelude::f5_array_intrinsic(name) else {
+            return Ok(Type::Tainted);
+        };
+        let ordered = |parameter: usize| -> Option<(&Expr, &Type)> {
+            let argument_index = binding.slots.iter().position(|slot| *slot == parameter)?;
+            Some((
+                &args.get(argument_index)?.value,
+                values.get(argument_index)?,
+            ))
+        };
+        let Some((first_expr, first_type)) = ordered(0) else {
+            return Ok(Type::Tainted);
+        };
+        let (first_element, first_origin) = self.array_intrinsic_element(first_expr, first_type)?;
+        if first_element == Type::Tainted {
+            return Ok(Type::Tainted);
+        }
+        match entry.identity {
+            "prelude:push" => {
+                let Some((value_expr, value_type)) = ordered(1) else {
+                    return Ok(Type::Tainted);
+                };
+                if internal_state(value_type) == Some(Type::Tainted) {
+                    return Ok(Type::Tainted);
+                }
+                let witness = Self::primary_span(value_expr);
+                let expected_origin = first_origin;
+                self.unify_with_expected_origin_independent(
+                    first_element,
+                    value_type.clone(),
+                    expected_origin.clone(),
+                    witness.clone(),
+                    witness.clone(),
+                    UnifyPolicy {
+                        branch: false,
+                        related_expected: true,
+                    },
+                )?;
+                Ok(Type::Unit)
+            }
+            "prelude:pop" => Ok(Type::option(Arc::new(first_element))),
+            "prelude:join_arrays" => {
+                let Some((second_expr, second_type)) = ordered(1) else {
+                    return Ok(Type::Tainted);
+                };
+                let (second_element, _) = self.array_intrinsic_element(second_expr, second_type)?;
+                if second_element == Type::Tainted {
+                    return Ok(Type::Tainted);
+                }
+                let element = self.unify_with_expected_origin_independent(
+                    first_element,
+                    second_element,
+                    first_origin.clone(),
+                    Self::primary_span(second_expr),
+                    Self::primary_span(second_expr),
+                    UnifyPolicy {
+                        branch: false,
+                        related_expected: true,
+                    },
+                )?;
+                self.graph
+                    .array_element_witnesses
+                    .insert(span.start, first_origin);
+                Ok(Type::Array(Arc::new(element)))
+            }
+            _ => Ok(Type::Tainted),
+        }
+    }
+
     #[allow(clippy::too_many_arguments)] // The prepared argument retains the call's source context.
     fn check_intrinsic(
         &mut self,
@@ -15020,6 +17493,9 @@ impl Checker<'_> {
         expected_span: Option<&Span>,
         prepared: Option<Result<Type, Box<Diagnostic>>>,
     ) -> Result<Type, Box<Diagnostic>> {
+        // Keep main's established pending-intrinsic behavior for the entire
+        // function when L07b's deferred-syntax guard is active. The arguments
+        // have already followed the generic call path at this point.
         if self.f5 && super::pending_f5::intrinsic_scope(name).is_some() {
             let spelling = crate::prelude::f5_array_intrinsic(name)
                 .expect("sealed F5 intrinsic")
@@ -15324,6 +17800,8 @@ pub(crate) fn check_with_partial_limit(
             return TypeCheckReport {
                 inferred: InferredTypes::default(),
                 errors: vec![error],
+                #[cfg(test)]
+                stats: Vec::new(),
             };
         }
     };
@@ -15343,6 +17821,8 @@ pub(crate) fn check_with_partial_limit(
         return TypeCheckReport {
             inferred: InferredTypes::default(),
             errors: vec![error],
+            #[cfg(test)]
+            stats: Vec::new(),
         };
     }
     let mut checker = Checker {
@@ -15350,6 +17830,7 @@ pub(crate) fn check_with_partial_limit(
         tokens,
         resolved,
         f5: ast.f5_operators,
+        deferred_constructor_syntax: false,
         closures: HashMap::new(),
         saved_closures: HashMap::new(),
         generator_slots: HashMap::new(),
@@ -15361,6 +17842,10 @@ pub(crate) fn check_with_partial_limit(
         solver_steps: 0,
         solver_limit,
         planning: false,
+        occurrences: OccurrenceIndex::default(),
+        function_ordinal: 0,
+        current_passes: 0,
+        current_planning_calls: 0,
         block_depth: 0,
         top_statement_start: 0,
         top_statement_end: 0,
@@ -15370,7 +17855,24 @@ pub(crate) fn check_with_partial_limit(
         generator_item: None,
         loop_depth: 0,
         errors: Vec::new(),
+        range_for_spans: HashSet::new(),
+        allowed_range_spans: HashSet::new(),
         graph: InferenceGraph {
+            equality_clock: std::rc::Rc::new(std::cell::Cell::new(0)),
+            equality_records: Vec::new(),
+            origin_facts: HashMap::new(),
+            published_dependencies: HashMap::new(),
+            published_parents: HashMap::new(),
+            published_members: HashMap::new(),
+            published_concrete_roots: HashSet::new(),
+            pending_readers: PendingReaders::default(),
+            #[cfg(any(test, feature = "d14-verify"))]
+            shadow_completions: HashMap::new(),
+            read_contexts: HashMap::new(),
+            if_join_records: HashMap::new(),
+            if_join_owner_by_occurrence: HashMap::new(),
+            active_equality: None,
+            node_journals: Vec::new(),
             active_facts: HashMap::new(),
             visit_generations: Vec::new(),
             fact_clock: std::rc::Rc::new(std::cell::Cell::new(0)),
@@ -15380,6 +17882,7 @@ pub(crate) fn check_with_partial_limit(
             array_unify_cache: HashMap::new(),
             expr_vars: HashMap::new(),
             expression_types: HashMap::new(),
+            array_element_witnesses: HashMap::new(),
             nominal_depth_memo: std::cell::RefCell::new(HashMap::new()),
             next_variable: 0,
             obligations: Vec::new(),
@@ -15405,10 +17908,20 @@ pub(crate) fn check_with_partial_limit(
     };
     let mut inferred = InferredTypes::default();
     let mut late_depth: HashMap<(u64, u64), (Type, Span)> = HashMap::new();
-    for function in &ast.functions {
+    #[cfg(test)]
+    let mut stats = Vec::with_capacity(ast.functions.len());
+    for (function_ordinal, function) in ast.functions.iter().enumerate() {
         if checker.analysis_exhausted {
             break;
         }
+        checker.function_ordinal = u32::try_from(function_ordinal).unwrap_or(u32::MAX);
+        checker.deferred_constructor_syntax =
+            super::pending_f5::has_deferred_constructor_syntax(function);
+        checker.occurrences =
+            OccurrenceIndex::for_function(checker.function_ordinal, &function.body);
+        checker.current_passes = 0;
+        checker.current_planning_calls = 0;
+        checker.graph.read_contexts.clear();
         checker.planning = true;
         for _ in 0..=128 {
             checker.analysis_exhausted = false;
@@ -15424,6 +17937,13 @@ pub(crate) fn check_with_partial_limit(
         if let Err(error) = checker.function(function) {
             checker.record_error(error);
         }
+        inferred.range_fors.extend(checker.range_for_spans.drain());
+        #[cfg(test)]
+        stats.push(FunctionCheckStats {
+            function_ordinal: checker.function_ordinal,
+            passes: checker.current_passes,
+            planning_calls: checker.current_planning_calls,
+        });
         for (ty, origin) in checker.pending_depth.take() {
             if let Some(resolved) = checker.resolved_syntax_type(&ty) {
                 let concrete = Type::from(&resolved);
@@ -15651,6 +18171,8 @@ pub(crate) fn check_with_partial_limit(
     TypeCheckReport {
         inferred,
         errors: checker.errors,
+        #[cfg(test)]
+        stats,
     }
 }
 
@@ -16691,12 +19213,7 @@ mod quota_tests {
         checker.graph.type_nodes.get_mut(&root).unwrap().concrete = None;
         for _ in 0..64 {
             let next = checker.new_variable(&site(1)).unwrap();
-            checker
-                .graph
-                .type_nodes
-                .get_mut(&chain)
-                .unwrap()
-                .array_child = Some(next);
+            checker.graph.type_node_mut(&chain).unwrap().array_child = Some(next);
             chain = next;
         }
         let mut inner = Type::I64;
@@ -16752,12 +19269,7 @@ mod quota_tests {
         let mut current = root;
         for _ in 0..129 {
             let child = checker.new_variable(&site(3)).unwrap();
-            checker
-                .graph
-                .type_nodes
-                .get_mut(&current)
-                .unwrap()
-                .array_child = Some(child);
+            checker.graph.type_node_mut(&current).unwrap().array_child = Some(child);
             current = child;
         }
         checker.graph.type_nodes.get_mut(&current).unwrap().concrete = Some((Type::I64, site(4)));
@@ -16937,15 +19449,100 @@ mod quota_tests {
         }
     }
 
+    #[test]
+    fn tainted_array_intrinsic_argument_keeps_the_outer_push_tainted() {
+        for (label, source, expected) in [
+            (
+                "Pop root",
+                "fn Main(){var a=[1,true];let x=Pop(edit a);}",
+                Type::Tainted,
+            ),
+            (
+                "Len root",
+                "fn Main(){var a=[1,true];let x=Len(a);}",
+                Type::I64,
+            ),
+            (
+                "Push root",
+                "fn Main(){var a=[1,true];let x=Push(edit a,1);}",
+                Type::Tainted,
+            ),
+            (
+                "Push nested value",
+                "fn Main(){var a=[1,true];var q=[1];let x=Push(edit q,Pop(edit a));}",
+                Type::Tainted,
+            ),
+            (
+                "JoinArrays root",
+                "fn Main(){var a=[1,true];let x=JoinArrays(a,[1]);}",
+                Type::Tainted,
+            ),
+            (
+                "JoinArrays nested operand",
+                "fn Main(){var a=[1,true];var q=[1];let x=JoinArrays(q,Pop(edit a));}",
+                Type::Tainted,
+            ),
+        ] {
+            let ast = parse::parse_f5_hidden("tainted-array.n", source).unwrap();
+            let resolved =
+                names::resolve_with_option("tainted-array.n", source, &ast, true).unwrap();
+            let function = &ast.functions[0];
+            let Statement::Let { value, .. } = function.body.statements.last().unwrap() else {
+                panic!("{label}: fixture must bind the intrinsic result");
+            };
+            let mut checker = empty_checker(&resolved);
+            checker.f5 = true;
+            checker.deferred_constructor_syntax =
+                crate::check::pending_f5::has_deferred_constructor_syntax(function);
+            checker.occurrences = OccurrenceIndex::for_function(0, &function.body);
+            let _ = checker.function(function);
+            assert_eq!(
+                checker
+                    .graph
+                    .expression_types
+                    .get(&(value.span().start, value.span().end)),
+                Some(&expected),
+                "{label}: intrinsic result disagrees with the main checker contract"
+            );
+        }
+
+        let source = "fn Main(){var a=[1,true];var q=[1];let x=Push(edit q,Pop(edit a));}";
+        let ast = parse::parse_f5_hidden("tainted-push.n", source).unwrap();
+        let resolved = names::resolve_with_option("tainted-push.n", source, &ast, true).unwrap();
+        let Statement::Let { value, .. } = ast.functions[0].body.statements.last().unwrap() else {
+            panic!("fixture must bind the Push result");
+        };
+        let mut checker = empty_checker(&resolved);
+        checker.f5 = true;
+        assert_eq!(
+            checker
+                .check_f5_array_intrinsic(
+                    value,
+                    &[
+                        Type::Array(Arc::new(Type::I64)),
+                        Type::option(Arc::new(Type::Tainted)),
+                    ],
+                )
+                .unwrap(),
+            Type::Tainted,
+            "Push must return Tainted when its nested intrinsic value is tainted"
+        );
+    }
+
     fn empty_checker<'a>(resolved: &'a Resolved) -> Checker<'a> {
         Checker {
             file: "quota.n",
             tokens: Vec::new(),
             resolved,
             f5: false,
+            deferred_constructor_syntax: false,
             solver_steps: 0,
             solver_limit: 1_000_000,
             planning: false,
+            occurrences: OccurrenceIndex::default(),
+            function_ordinal: 0,
+            current_passes: 0,
+            current_planning_calls: 0,
             block_depth: 0,
             top_statement_start: 0,
             top_statement_end: 0,
@@ -16955,6 +19552,8 @@ mod quota_tests {
             generator_item: None,
             loop_depth: 0,
             errors: Vec::new(),
+            range_for_spans: HashSet::new(),
+            allowed_range_spans: HashSet::new(),
             closures: HashMap::new(),
             saved_closures: HashMap::new(),
             generator_slots: HashMap::new(),
@@ -16964,6 +19563,21 @@ mod quota_tests {
             defer_depth: false,
             depth_memo_ready: false,
             graph: InferenceGraph {
+                equality_clock: std::rc::Rc::new(std::cell::Cell::new(0)),
+                equality_records: Vec::new(),
+                origin_facts: HashMap::new(),
+                published_dependencies: HashMap::new(),
+                published_parents: HashMap::new(),
+                published_members: HashMap::new(),
+                published_concrete_roots: HashSet::new(),
+                pending_readers: PendingReaders::default(),
+                #[cfg(any(test, feature = "d14-verify"))]
+                shadow_completions: HashMap::new(),
+                read_contexts: HashMap::new(),
+                if_join_records: HashMap::new(),
+                if_join_owner_by_occurrence: HashMap::new(),
+                active_equality: None,
+                node_journals: Vec::new(),
                 active_facts: HashMap::new(),
                 visit_generations: Vec::new(),
                 fact_clock: std::rc::Rc::new(std::cell::Cell::new(0)),
@@ -16973,6 +19587,7 @@ mod quota_tests {
                 array_unify_cache: HashMap::new(),
                 expr_vars: HashMap::new(),
                 expression_types: HashMap::new(),
+                array_element_witnesses: HashMap::new(),
                 next_variable: 0,
                 obligations: Vec::new(),
                 occurrences: HashMap::new(),
@@ -17062,12 +19677,8 @@ mod quota_tests {
             let structural = if concrete_first { second } else { first };
             let concrete = if concrete_first { first } else { second };
             checker.require_array(structural, &site(12)).unwrap();
-            checker
-                .graph
-                .type_nodes
-                .get_mut(&concrete)
-                .unwrap()
-                .concrete = Some((Type::Array(Arc::new(Type::I64)), site(13)));
+            checker.graph.type_node_mut(&concrete).unwrap().concrete =
+                Some((Type::Array(Arc::new(Type::I64)), site(13)));
             bind_with_parent(
                 &mut checker,
                 first,
@@ -17777,12 +20388,7 @@ mod quota_tests {
             roots.push(checker.new_variable(&site(0)).unwrap());
         }
         for pair in roots.windows(2) {
-            checker
-                .graph
-                .type_nodes
-                .get_mut(&pair[0])
-                .unwrap()
-                .array_child = Some(pair[1]);
+            checker.graph.type_node_mut(&pair[0]).unwrap().array_child = Some(pair[1]);
         }
         let error = checker
             .check_depth(&Type::Deferred(roots[0]), &site(7))
@@ -17924,8 +20530,7 @@ mod quota_tests {
             let child = checker.require_array(array, &site(2)).unwrap();
             checker
                 .graph
-                .type_nodes
-                .get_mut(&array)
+                .type_node_mut(&array)
                 .unwrap()
                 .array_constructed = true;
             checker
@@ -18251,12 +20856,7 @@ mod quota_tests {
             let first = checker.new_variable(&site(0)).unwrap();
             let second = checker.new_variable(&site(1)).unwrap();
             let marked = if marked_first { first } else { second };
-            checker
-                .graph
-                .type_nodes
-                .get_mut(&marked)
-                .unwrap()
-                .bottom_only = true;
+            checker.graph.type_node_mut(&marked).unwrap().bottom_only = true;
             checker.union(first, second, site(2)).unwrap();
             let root = checker.root(first);
             assert!(checker.graph.type_nodes[&root].bottom_only);
@@ -19346,6 +21946,7 @@ mod quota_tests {
             outer_compare: false,
             related_expected: false,
             deferred_element: false,
+            push_value_context: false,
         };
         let progress = checker.closure_begin(closure, context).unwrap();
         checker.closure_finish(progress, Ok(())).unwrap();
@@ -19375,6 +21976,7 @@ mod quota_tests {
             outer_compare: false,
             related_expected: false,
             deferred_element: false,
+            push_value_context: false,
         };
         let mut progress = checker.closure_begin(closure, context).unwrap();
         progress.next = closure.body.statements.len();
@@ -19442,6 +22044,7 @@ mod quota_tests {
                 base_span: target.span().clone(),
                 result_span: parse::statement_span(&ast.functions[0].body.statements[2]).clone(),
                 selector: Arc::new(index.as_ref().clone()),
+                selector_occurrence_aliases: Vec::new(),
                 selector_variable: None,
                 checked_without_context: false,
                 selector_invalid: false,
@@ -20465,6 +23068,44 @@ mod quota_tests {
     }
 
     #[test]
+    fn nested_node_journal_restores_constructor_metadata_and_preseeded_child() {
+        let resolved = Resolved {
+            signatures: HashMap::new(),
+            constants: HashMap::new(),
+            uses: HashMap::new(),
+            calls: HashMap::new(),
+        };
+        let mut checker = empty_checker(&resolved);
+        let parent = checker.new_variable(&site(1)).unwrap();
+        let child = checker.new_variable(&site(2)).unwrap();
+        checker.graph.begin_node_journal();
+        checker
+            .graph
+            .type_node_mut(&parent)
+            .unwrap()
+            .variant_children = Some(UnionDescriptor::option(child));
+        checker.graph.begin_node_journal();
+        checker
+            .graph
+            .type_node_mut(&parent)
+            .unwrap()
+            .copyable_origin = Some(site(3));
+        checker.graph.mark_failed_constructor(parent);
+        checker.graph.insert_preseeded_child(child);
+        checker.graph.finish_node_journal(true);
+        assert!(checker.graph.type_nodes[&parent].variant_children.is_some());
+        assert!(checker.graph.type_nodes[&parent].copyable_origin.is_some());
+        assert!(checker.graph.type_nodes[&parent].failed_constructor);
+        assert!(checker.graph.preseeded_children.contains(&child));
+        checker.graph.finish_node_journal(false);
+        let node = &checker.graph.type_nodes[&parent];
+        assert!(node.variant_children.is_none());
+        assert!(node.copyable_origin.is_none());
+        assert!(!node.failed_constructor);
+        assert!(!checker.graph.preseeded_children.contains(&child));
+    }
+
+    #[test]
     fn i07c_survivor3_incompatible_deferred_shapes_defer_without_recursion() {
         let resolved = Resolved {
             signatures: HashMap::new(),
@@ -20559,7 +23200,11 @@ mod quota_tests {
             )
             .unwrap_err();
         assert_eq!(error.operation, Operation::AnalysisLimit);
-        assert_eq!(checker.graph.next_variable, before_nodes);
+        assert!(checker.graph.next_variable >= before_nodes);
+        assert!(
+            (before_nodes..checker.graph.next_variable)
+                .all(|id| !checker.graph.type_nodes.contains_key(&id))
+        );
         assert!(checker.graph.type_nodes[&root].variant_children.is_none());
         assert!(checker.quota_error.is_some());
     }
@@ -20624,6 +23269,353 @@ mod quota_tests {
             Some((concrete, site(3)))
         );
         assert!(checker.graph.type_nodes[&root].variant_children.is_none());
+    }
+
+    #[test]
+    fn c2_read_context_preserves_entry_components_across_later_writes() {
+        let resolved = Resolved {
+            signatures: HashMap::new(),
+            constants: HashMap::new(),
+            uses: HashMap::new(),
+            calls: HashMap::new(),
+        };
+        let mut checker = empty_checker(&resolved);
+        let root = checker.new_variable(&site(1)).unwrap();
+        let child = checker.require_array(root, &site(2)).unwrap();
+        let first = checker
+            .graph
+            .begin_equality(Type::Deferred(root), Type::I64, site(3));
+        let entry = checker
+            .graph
+            .equality_records
+            .last()
+            .unwrap()
+            .read_context
+            .clone();
+        assert_eq!(entry.epoch, first);
+        assert_eq!(entry.components[&root].root, root);
+        assert_eq!(entry.components[&child].concrete, None);
+        checker.graph.type_node_mut(&child).unwrap().concrete = Some((Type::I64, site(4)));
+        assert_eq!(entry.components[&child].concrete, None);
+        assert_eq!(
+            checker.graph.type_nodes[&child].concrete,
+            Some((Type::I64, site(4)))
+        );
+        checker.graph.finish_equality(first, false);
+        assert_eq!(checker.graph.type_nodes[&child].concrete, None);
+        let second = checker
+            .graph
+            .begin_equality(Type::Deferred(root), Type::I64, site(5));
+        assert!(second.0 > first.0);
+        checker.graph.finish_equality(second, false);
+    }
+
+    #[test]
+    fn c2_origin_fact_keeps_component_and_reserved_ordinal_on_commit() {
+        let resolved = Resolved {
+            signatures: HashMap::new(),
+            constants: HashMap::new(),
+            uses: HashMap::new(),
+            calls: HashMap::new(),
+        };
+        let mut checker = empty_checker(&resolved);
+        let left = checker.new_variable(&site(1)).unwrap();
+        let right = checker.new_variable(&site(2)).unwrap();
+        let rejected = checker
+            .graph
+            .begin_equality(Type::Deferred(left), Type::I64, site(3));
+        checker.graph.type_node_mut(&left).unwrap().concrete = Some((Type::I64, site(3)));
+        checker.graph.finish_equality(rejected, false);
+        assert!(!checker.graph.origin_facts.contains_key(&left));
+        let accepted = checker
+            .graph
+            .begin_equality(Type::Deferred(right), Type::I64, site(4));
+        checker.graph.begin_node_journal();
+        checker.graph.type_node_mut(&right).unwrap().concrete = Some((Type::I64, site(4)));
+        checker.graph.finish_node_journal(true);
+        checker.graph.finish_equality(accepted, true);
+        let fact = &checker.graph.origin_facts[&right][0];
+        assert_eq!(fact.component, right);
+        assert_eq!(fact.equality, accepted);
+        assert_eq!(fact.ordinal, accepted.0);
+        assert!(accepted.0 > rejected.0);
+        assert_eq!(fact.concrete, Some(site(4)));
+        assert!(!checker.graph.origin_facts.contains_key(&left));
+    }
+
+    #[test]
+    fn c2_completion_fills_waiting_hole_once_without_rewriting_entry() {
+        let resolved = Resolved {
+            signatures: HashMap::new(),
+            constants: HashMap::new(),
+            uses: HashMap::new(),
+            calls: HashMap::new(),
+        };
+        let mut checker = empty_checker(&resolved);
+        let root = checker.new_variable(&site(1)).unwrap();
+        let waiting =
+            checker
+                .graph
+                .begin_equality(Type::Deferred(root), Type::Deferred(root), site(2));
+        let entry = checker.graph.equality_records[0].read_context.clone();
+        checker.graph.equality_records[0].state = EqualityState::Waiting;
+        checker.graph.finish_node_journal(true);
+        checker.graph.active_equality = None;
+
+        let first = checker
+            .graph
+            .begin_equality(Type::Deferred(root), Type::I64, site(3));
+        checker.graph.type_node_mut(&root).unwrap().concrete = Some((Type::I64, site(3)));
+        checker.graph.finish_equality(first, true);
+        let completion = &checker.graph.equality_records[0].completion;
+        assert_eq!(checker.graph.equality_records[0].id, waiting);
+        assert_eq!(completion.solutions.get(&root), Some(&Type::I64));
+        assert_eq!(completion.compatible_later_edges.len(), 1);
+        assert!(completion.compatible_later_edges.contains(&first));
+        assert_eq!(entry.components[&root].concrete, None);
+
+        let rejected = checker
+            .graph
+            .begin_equality(Type::Deferred(root), Type::Bool, site(4));
+        checker.graph.type_node_mut(&root).unwrap().concrete = Some((Type::Bool, site(4)));
+        checker.graph.finish_equality(rejected, false);
+        let completion = &checker.graph.equality_records[0].completion;
+        assert_eq!(completion.solutions.get(&root), Some(&Type::I64));
+        assert!(!completion.compatible_later_edges.contains(&rejected));
+        assert_eq!(entry.components[&root].concrete, None);
+    }
+
+    #[test]
+    fn c2_published_alias_wakes_waiting_reader_without_detaching_nodes() {
+        let resolved = Resolved {
+            signatures: HashMap::new(),
+            constants: HashMap::new(),
+            uses: HashMap::new(),
+            calls: HashMap::new(),
+        };
+        let mut checker = empty_checker(&resolved);
+        let left = checker.new_variable(&site(1)).unwrap();
+        let right = checker.new_variable(&site(2)).unwrap();
+        let waiting =
+            checker
+                .graph
+                .begin_equality(Type::Deferred(left), Type::Deferred(left), site(3));
+        let entry = checker.graph.equality_records[0].read_context.clone();
+        checker.graph.equality_records[0].state = EqualityState::Waiting;
+        checker.graph.finish_node_journal(true);
+        checker.graph.active_equality = None;
+
+        let alias =
+            checker
+                .graph
+                .begin_equality(Type::Deferred(left), Type::Deferred(right), site(4));
+        checker.graph.type_node_mut(&left).unwrap().parent = right;
+        checker.graph.finish_equality(alias, true);
+        assert!(checker.graph.published_dependencies[&alias].contains(&left));
+        assert!(checker.graph.published_dependencies[&alias].contains(&right));
+
+        let rejected = checker
+            .graph
+            .begin_equality(Type::Deferred(right), Type::Bool, site(5));
+        checker.graph.type_node_mut(&right).unwrap().concrete = Some((Type::Bool, site(5)));
+        checker.graph.finish_equality(rejected, false);
+        assert!(!checker.graph.published_dependencies.contains_key(&rejected));
+        assert!(
+            checker.graph.equality_records[0]
+                .completion
+                .solutions
+                .is_empty()
+        );
+
+        let accepted = checker
+            .graph
+            .begin_equality(Type::Deferred(right), Type::I64, site(6));
+        checker.graph.type_node_mut(&right).unwrap().concrete = Some((Type::I64, site(6)));
+        checker.graph.finish_equality(accepted, true);
+        assert_eq!(checker.graph.type_nodes[&left].parent, right);
+        assert_eq!(checker.graph.equality_records[0].id, waiting);
+        assert_eq!(
+            checker.graph.equality_records[0].completion.solutions[&left],
+            Type::I64
+        );
+        assert_eq!(entry.components[&left].concrete, None);
+    }
+
+    #[test]
+    fn c2_published_closure_work_tracks_members_not_repeated_edges() {
+        let resolved = Resolved {
+            signatures: HashMap::new(),
+            constants: HashMap::new(),
+            uses: HashMap::new(),
+            calls: HashMap::new(),
+        };
+        let mut graph = empty_checker(&resolved).graph;
+        let mut expected = HashSet::from([1]);
+        for component in 2..=129 {
+            let dependencies = HashSet::from([1, component]);
+            graph.connect_published_components(&dependencies);
+            graph
+                .published_dependencies
+                .insert(EqualityId(component), dependencies);
+            expected.insert(component);
+        }
+        for edge in 130..=1024 {
+            let dependencies = HashSet::from([1, 2]);
+            graph.connect_published_components(&dependencies);
+            graph
+                .published_dependencies
+                .insert(EqualityId(edge), dependencies);
+        }
+        C2_CLOSURE_WORK.with(|work| work.set(0));
+        assert_eq!(graph.published_component_closure(&[1]), expected);
+        C2_CLOSURE_WORK.with(|work| assert_eq!(work.get(), expected.len()));
+    }
+
+    #[test]
+    fn c2_nonconcrete_alias_chain_skips_closure_until_witness_arrives() {
+        let resolved = Resolved {
+            signatures: HashMap::new(),
+            constants: HashMap::new(),
+            uses: HashMap::new(),
+            calls: HashMap::new(),
+        };
+        let mut checker = empty_checker(&resolved);
+        let first = checker.new_variable(&site(1)).unwrap();
+        let waiting =
+            checker
+                .graph
+                .begin_equality(Type::Deferred(first), Type::Deferred(first), site(2));
+        checker.graph.equality_records[0].state = EqualityState::Waiting;
+        checker.graph.finish_node_journal(true);
+        checker.graph.active_equality = None;
+
+        C2_CLOSURE_WORK.with(|work| work.set(0));
+        let mut root = first;
+        for offset in 3..67 {
+            let next = checker.new_variable(&site(offset)).unwrap();
+            let id = checker.graph.begin_equality(
+                Type::Deferred(root),
+                Type::Deferred(next),
+                site(offset),
+            );
+            checker.graph.type_node_mut(&root).unwrap().parent = next;
+            checker.graph.finish_equality(id, true);
+            root = next;
+        }
+        C2_CLOSURE_WORK.with(|work| assert_eq!(work.get(), 0));
+        assert!(
+            checker.graph.equality_records[0]
+                .completion
+                .solutions
+                .is_empty()
+        );
+
+        let id = checker
+            .graph
+            .begin_equality(Type::Deferred(root), Type::I64, site(67));
+        checker.graph.type_node_mut(&root).unwrap().concrete = Some((Type::I64, site(67)));
+        checker.graph.finish_equality(id, true);
+        assert_eq!(checker.graph.equality_records[0].id, waiting);
+        assert_eq!(
+            checker.graph.equality_records[0].completion.solutions[&first],
+            Type::I64
+        );
+        C2_CLOSURE_WORK.with(|work| assert!(work.get() >= 65));
+    }
+
+    #[test]
+    fn c2_read_occurrence_keeps_first_planning_prefix() {
+        let source = "fn Main(){var s=[];let a=[s,(if true then 1 else true)];s=[1];}";
+        let ast = parse::parse_new_profile("read_context.n", source).unwrap();
+        let resolved = names::resolve_with_option("read_context.n", source, &ast, true).unwrap();
+        let mut checker = empty_checker(&resolved);
+        checker.tokens = lex::lex("read_context.n", source).unwrap();
+        checker.planning = true;
+        checker.occurrences = OccurrenceIndex::for_function(0, &ast.functions[0].body);
+        let Statement::Let {
+            value: Expr::Array(items, _),
+            ..
+        } = &ast.functions[0].body.statements[1]
+        else {
+            panic!("array binding fixture");
+        };
+        let occurrence = checker.frame_occurrence_id(&items[0]);
+        let result = checker.function(&ast.functions[0]);
+        assert!(result.is_ok(), "{result:?}");
+        let prefix = &checker.graph.read_contexts[&occurrence];
+        assert!(prefix.epoch.0 < checker.graph.equality_clock.get());
+        assert!(
+            prefix
+                .components
+                .values()
+                .any(|component| component.concrete.is_none())
+        );
+        let first = std::sync::Arc::clone(prefix);
+        assert!(checker.function(&ast.functions[0]).is_ok());
+        assert!(std::sync::Arc::ptr_eq(
+            &first,
+            &checker.graph.read_contexts[&occurrence]
+        ));
+    }
+
+    #[test]
+    fn c2_read_replay_keeps_published_edges_and_entry_concrete_fact() {
+        let resolved = Resolved {
+            signatures: HashMap::new(),
+            constants: HashMap::new(),
+            uses: HashMap::new(),
+            calls: HashMap::new(),
+        };
+        let mut checker = empty_checker(&resolved);
+        let root = checker.new_variable(&site(1)).unwrap();
+        let child = checker.require_array(root, &site(2)).unwrap();
+        let occurrence = OccurrenceId {
+            function_ordinal: 0,
+            preorder: 1,
+            role: OccurrenceRole::Expression,
+            local_index: 0,
+        };
+        let context =
+            checker
+                .graph
+                .capture_read_context(EqualityId(1), &Type::Deferred(root), &Type::Unit);
+        checker
+            .graph
+            .read_contexts
+            .insert(occurrence, std::sync::Arc::new(context));
+        checker.graph.type_node_mut(&child).unwrap().concrete = Some((Type::I64, site(3)));
+        assert_eq!(checker.concrete_read_at_entry(occurrence, root), None);
+        assert_eq!(
+            checker.concrete(root).map(|(ty, _)| ty),
+            Some(Type::Array(Arc::new(Type::I64)))
+        );
+        assert_eq!(checker.graph.type_nodes[&root].array_child, Some(child));
+
+        let committed = checker.new_variable(&site(4)).unwrap();
+        checker.graph.type_node_mut(&committed).unwrap().concrete = Some((Type::I64, site(4)));
+        let committed_occurrence = OccurrenceId {
+            preorder: 2,
+            ..occurrence
+        };
+        let context = checker.graph.capture_read_context(
+            EqualityId(2),
+            &Type::Deferred(committed),
+            &Type::Unit,
+        );
+        checker
+            .graph
+            .read_contexts
+            .insert(committed_occurrence, std::sync::Arc::new(context));
+        checker.graph.type_node_mut(&committed).unwrap().concrete = Some((Type::Bool, site(5)));
+        assert_eq!(
+            checker.concrete_read_at_entry(committed_occurrence, committed),
+            Some(Type::I64)
+        );
+        assert_eq!(
+            checker.concrete(committed).map(|(ty, _)| ty),
+            Some(Type::Bool)
+        );
+        assert_eq!(checker.graph.type_nodes[&committed].parent, committed);
     }
 
     #[test]
@@ -20872,5 +23864,569 @@ mod quota_tests {
             assert!(!visit, "{source}");
             assert!(checker.errors.is_empty(), "{source}");
         }
+    }
+
+    // D14 graph-level tests of the pending-reader index. The slow path runs
+    // beside the index in every unit test and the final asserts pin the
+    // semantics that decide which event id a slot records.
+    fn d14_reader(checker: &mut Checker<'_>, component: u64, at: u64) -> EqualityId {
+        let waiting = checker.graph.begin_equality(
+            Type::Deferred(component),
+            Type::Deferred(component),
+            site(at),
+        );
+        let position = checker.graph.equality_records.len() - 1;
+        checker.graph.equality_records[position].state = EqualityState::Waiting;
+        checker.graph.finish_node_journal(true);
+        checker.graph.active_equality = None;
+        waiting
+    }
+
+    fn d14_event(checker: &mut Checker<'_>, from: u64, to: u64, at: u64) -> EqualityId {
+        let id = checker
+            .graph
+            .begin_equality(Type::Deferred(from), Type::Deferred(to), site(at));
+        checker.graph.type_node_mut(&from).unwrap().parent = to;
+        checker.graph.finish_equality(id, true);
+        id
+    }
+
+    fn d14_resolved() -> Resolved {
+        Resolved {
+            signatures: HashMap::new(),
+            constants: HashMap::new(),
+            uses: HashMap::new(),
+            calls: HashMap::new(),
+        }
+    }
+
+    // A slot whose class is already concrete waits for the first event that
+    // touches its published component; that event's id is the one recorded.
+    #[test]
+    fn d14_ready_slot_waits_for_a_touching_event_and_records_its_id() {
+        let resolved = d14_resolved();
+        let mut checker = empty_checker(&resolved);
+        let slot = checker.new_variable(&site(1)).unwrap();
+        let other = checker.new_variable(&site(2)).unwrap();
+        let far = checker.new_variable(&site(3)).unwrap();
+        let waiting = d14_reader(&mut checker, slot, 4);
+        // The class becomes concrete outside any equality: no event sees it.
+        checker.graph.type_nodes.get_mut(&slot).unwrap().concrete = Some((Type::I64, site(5)));
+        // An unrelated event with a concrete witness touches another group.
+        let unrelated =
+            checker
+                .graph
+                .begin_equality(Type::Deferred(other), Type::Deferred(far), site(6));
+        checker.graph.type_node_mut(&other).unwrap().parent = far;
+        checker.graph.type_node_mut(&far).unwrap().concrete = Some((Type::Bool, site(7)));
+        checker.graph.finish_equality(unrelated, true);
+        let record = &checker.graph.equality_records[0];
+        assert_eq!(record.id, waiting);
+        assert!(record.completion.solutions.is_empty());
+        assert!(record.completion.compatible_later_edges.is_empty());
+        // The first event touching the slot's component fills it, once.
+        let touching = d14_event(&mut checker, slot, far, 8);
+        let record = &checker.graph.equality_records[0];
+        assert_eq!(record.completion.solutions[&slot], Type::Bool);
+        assert_eq!(
+            record.completion.compatible_later_edges,
+            HashSet::from([touching])
+        );
+        let fresh = checker.new_variable(&site(10)).unwrap();
+        let later = d14_event(&mut checker, far, fresh, 9);
+        let record = &checker.graph.equality_records[0];
+        assert!(!record.completion.compatible_later_edges.contains(&later));
+        assert_eq!(record.completion.compatible_later_edges.len(), 1);
+        assert_eq!(checker.graph.pending_readers.slot_count(), 0);
+    }
+
+    #[test]
+    fn d14_reader_filled_by_two_events_records_each_first_compatible_edge() {
+        let resolved = d14_resolved();
+        let mut checker = empty_checker(&resolved);
+        let first_slot = checker.new_variable(&site(1)).unwrap();
+        let second_slot = checker.new_variable(&site(2)).unwrap();
+        let waiting = checker.graph.begin_equality(
+            Type::Deferred(first_slot),
+            Type::Deferred(second_slot),
+            site(3),
+        );
+        let position = checker.graph.equality_records.len() - 1;
+        checker.graph.equality_records[position].state = EqualityState::Waiting;
+        checker.graph.finish_node_journal(true);
+        checker.graph.active_equality = None;
+
+        let first_event = d14_concrete_event_with_id(&mut checker, first_slot, Type::I64, 4);
+        let record = &checker.graph.equality_records[0];
+        assert_eq!(record.id, waiting);
+        assert_eq!(
+            record.completion.solutions,
+            HashMap::from([(first_slot, Type::I64)])
+        );
+        assert_eq!(
+            record.completion.compatible_later_edges,
+            HashSet::from([first_event])
+        );
+        assert_eq!(checker.graph.pending_readers.slot_count(), 1);
+        checker.graph.verify_against_shadow();
+
+        let second_event = d14_concrete_event_with_id(&mut checker, second_slot, Type::Bool, 6);
+        let record = &checker.graph.equality_records[0];
+        assert_eq!(
+            record.completion.solutions,
+            HashMap::from([(first_slot, Type::I64), (second_slot, Type::Bool)])
+        );
+        assert_eq!(
+            record.completion.compatible_later_edges,
+            HashSet::from([first_event, second_event])
+        );
+        assert_eq!(checker.graph.pending_readers.slot_count(), 0);
+        checker.graph.verify_against_shadow();
+    }
+
+    // An event with a concrete witness: it passes the gate, registers the
+    // pending readers created so far and touches only the given component.
+    fn d14_concrete_event(checker: &mut Checker<'_>, component: u64, ty: Type, at: u64) {
+        let id = checker.graph.begin_equality(
+            Type::Deferred(component),
+            Type::Deferred(component),
+            site(at),
+        );
+        checker.graph.type_node_mut(&component).unwrap().concrete = Some((ty, site(at + 1)));
+        checker.graph.finish_equality(id, true);
+    }
+
+    fn d14_concrete_event_with_id(
+        checker: &mut Checker<'_>,
+        component: u64,
+        ty: Type,
+        at: u64,
+    ) -> EqualityId {
+        let id = checker.graph.begin_equality(
+            Type::Deferred(component),
+            Type::Deferred(component),
+            site(at),
+        );
+        checker.graph.type_node_mut(&component).unwrap().concrete = Some((ty, site(at + 1)));
+        checker.graph.finish_equality(id, true);
+        id
+    }
+
+    // A pending slot follows its published component through unions in both
+    // orientations (the pending group is the small or the large side).
+    #[test]
+    fn d14_pending_slots_follow_published_unions_in_both_orientations() {
+        for slot_group_is_large in [false, true] {
+            let resolved = d14_resolved();
+            let mut checker = empty_checker(&resolved);
+            let slot = checker.new_variable(&site(1)).unwrap();
+            let extra = checker.new_variable(&site(2)).unwrap();
+            let witness = checker.new_variable(&site(3)).unwrap();
+            let m: Vec<u64> = (0..4)
+                .map(|i| checker.new_variable(&site(10 + i)).unwrap())
+                .collect();
+            d14_reader(&mut checker, slot, 4);
+            d14_concrete_event(&mut checker, extra, Type::Bool, 5);
+            d14_concrete_event(&mut checker, witness, Type::I64, 7);
+            assert_eq!(checker.graph.pending_readers.slot_count(), 1);
+            let root = if slot_group_is_large {
+                d14_event(&mut checker, slot, m[0], 20);
+                d14_event(&mut checker, m[0], m[1], 21);
+                d14_event(&mut checker, m[1], m[2], 22);
+                d14_event(&mut checker, m[3], m[2], 23);
+                m[2]
+            } else {
+                d14_event(&mut checker, m[0], m[1], 20);
+                d14_event(&mut checker, m[1], m[2], 21);
+                d14_event(&mut checker, m[2], m[3], 22);
+                d14_event(&mut checker, slot, m[3], 23);
+                m[3]
+            };
+            assert!(
+                checker.graph.equality_records[0]
+                    .completion
+                    .solutions
+                    .is_empty()
+            );
+            assert_eq!(checker.graph.pending_readers.slot_count(), 1);
+            let fill = d14_event(&mut checker, root, witness, 90);
+            let record = &checker.graph.equality_records[0];
+            assert_eq!(record.completion.solutions[&slot], Type::I64);
+            assert_eq!(
+                record.completion.compatible_later_edges,
+                HashSet::from([fill])
+            );
+            assert_eq!(checker.graph.pending_readers.slot_count(), 0);
+        }
+    }
+
+    // Buckets whose classes merge after registration are joined at the next
+    // event of their published component and filled together.
+    #[test]
+    fn d14_stale_class_keys_are_joined_and_filled_together() {
+        let resolved = d14_resolved();
+        let mut checker = empty_checker(&resolved);
+        let first = checker.new_variable(&site(1)).unwrap();
+        let second = checker.new_variable(&site(2)).unwrap();
+        let extra = checker.new_variable(&site(3)).unwrap();
+        let witness = checker.new_variable(&site(4)).unwrap();
+        d14_reader(&mut checker, first, 5);
+        d14_reader(&mut checker, second, 6);
+        d14_concrete_event(&mut checker, extra, Type::I64, 7);
+        d14_concrete_event(&mut checker, witness, Type::Bool, 9);
+        assert_eq!(checker.graph.pending_readers.slot_count(), 2);
+        // One published group, two classes merged into one: both keys are stale.
+        d14_event(&mut checker, first, second, 11);
+        assert!(
+            checker
+                .graph
+                .equality_records
+                .iter()
+                .all(|record| record.completion.solutions.is_empty())
+        );
+        let id = d14_event(&mut checker, second, witness, 12);
+        assert_eq!(checker.graph.equality_records.len(), 2);
+        for record in &checker.graph.equality_records {
+            assert_eq!(record.completion.solutions.len(), 1);
+            assert!(
+                record
+                    .completion
+                    .solutions
+                    .values()
+                    .all(|ty| *ty == Type::Bool)
+            );
+            assert_eq!(
+                record.completion.compatible_later_edges,
+                HashSet::from([id])
+            );
+        }
+        assert_eq!(checker.graph.pending_readers.slot_count(), 0);
+    }
+
+    // Registration and fills survive a Checker clone: the clone owns an
+    // independent copy of the index and keeps working after the original
+    // moves on.
+    #[test]
+    fn d14_checker_clone_owns_an_independent_index() {
+        let resolved = d14_resolved();
+        let mut checker = empty_checker(&resolved);
+        let slot = checker.new_variable(&site(1)).unwrap();
+        let other = checker.new_variable(&site(2)).unwrap();
+        let witness = checker.new_variable(&site(3)).unwrap();
+        d14_reader(&mut checker, slot, 4);
+        d14_concrete_event(&mut checker, other, Type::Bool, 5);
+        assert_eq!(checker.graph.pending_readers.slot_count(), 1);
+        let snapshot = checker.clone();
+        let id =
+            checker
+                .graph
+                .begin_equality(Type::Deferred(slot), Type::Deferred(witness), site(6));
+        checker.graph.type_node_mut(&slot).unwrap().parent = witness;
+        checker.graph.type_node_mut(&witness).unwrap().concrete = Some((Type::I64, site(7)));
+        checker.graph.finish_equality(id, true);
+        assert_eq!(checker.graph.pending_readers.slot_count(), 0);
+        assert_eq!(
+            checker.graph.equality_records[0].completion.solutions.len(),
+            1
+        );
+        // The snapshot still has the slot pending and no solution.
+        assert_eq!(snapshot.graph.pending_readers.slot_count(), 1);
+        assert!(
+            snapshot.graph.equality_records[0]
+                .completion
+                .solutions
+                .is_empty()
+        );
+        // Restoring the snapshot and repeating the event gives the same fill.
+        let mut restored = snapshot;
+        let id =
+            restored
+                .graph
+                .begin_equality(Type::Deferred(slot), Type::Deferred(witness), site(6));
+        restored.graph.type_node_mut(&slot).unwrap().parent = witness;
+        restored.graph.type_node_mut(&witness).unwrap().concrete = Some((Type::I64, site(7)));
+        restored.graph.finish_equality(id, true);
+        assert_eq!(
+            restored.graph.equality_records[0].completion.solutions[&slot],
+            Type::I64
+        );
+    }
+
+    #[test]
+    fn d14_checker_restore_preserves_nonempty_pending_index_and_synced_prefix() {
+        let resolved = d14_resolved();
+        let mut checker = empty_checker(&resolved);
+        let slot = checker.new_variable(&site(1)).unwrap();
+        let witness = checker.new_variable(&site(2)).unwrap();
+        d14_reader(&mut checker, slot, 3);
+        d14_concrete_event(&mut checker, witness, Type::Bool, 4);
+        assert_eq!(checker.graph.pending_readers.slot_count(), 1);
+        checker.graph.verify_pending_index();
+        checker.graph.verify_against_shadow();
+
+        let snapshot = checker.clone();
+        assert_eq!(snapshot.graph.pending_readers.synced, 1);
+        assert_eq!(
+            snapshot.graph.pending_readers.synced,
+            checker.graph.pending_readers.synced
+        );
+        assert_eq!(
+            snapshot.graph.pending_readers.groups,
+            checker.graph.pending_readers.groups
+        );
+        assert_eq!(snapshot.graph.pending_readers.slot_count(), 1);
+
+        let discarded = d14_concrete_event_with_id(&mut checker, slot, Type::I64, 6);
+        assert_eq!(
+            checker.graph.equality_records[0]
+                .completion
+                .compatible_later_edges,
+            HashSet::from([discarded])
+        );
+
+        // Restoring the Checker snapshot restores both its pending slot and
+        // the prefix already registered in that index.
+        checker = snapshot;
+        assert_eq!(checker.graph.pending_readers.synced, 1);
+        assert_eq!(checker.graph.pending_readers.slot_count(), 1);
+        checker.graph.verify_pending_index();
+        checker.graph.verify_against_shadow();
+
+        let restored_event = d14_concrete_event_with_id(&mut checker, slot, Type::I64, 8);
+        let record = &checker.graph.equality_records[0];
+        assert_eq!(record.completion.solutions[&slot], Type::I64);
+        assert_eq!(
+            record.completion.compatible_later_edges,
+            HashSet::from([restored_event])
+        );
+        assert_eq!(checker.graph.pending_readers.slot_count(), 0);
+        checker.graph.verify_pending_index();
+        checker.graph.verify_against_shadow();
+    }
+}
+
+// D14: tests of the pending-reader index. Counters are per thread and the
+// checker runs on a spawned thread, so each run reports its own snapshot.
+#[cfg(test)]
+mod d14_index_tests {
+    use super::*;
+
+    type D14Reader = fn(&D14Counters) -> usize;
+
+    struct D14Run {
+        counters: D14Counters,
+        closure_work: usize,
+        codes: Vec<String>,
+    }
+
+    fn d14_run(source: String, shadow: bool) -> D14Run {
+        std::thread::Builder::new()
+            .stack_size(256 << 20)
+            .spawn(move || {
+                D14_SHADOW_ENABLED.with(|flag| flag.set(shadow));
+                D14_COUNTERS.with(|counters| *counters.borrow_mut() = D14Counters::default());
+                C2_CLOSURE_WORK.with(|work| work.set(0));
+                let ast = parse::parse_new_profile("d14.n", &source).unwrap();
+                let resolved = names::resolve_with_option("d14.n", &source, &ast, true).unwrap();
+                let report = check_with_partial_limit("d14.n", &source, &ast, &resolved, 1_000_000);
+                D14Run {
+                    counters: D14_COUNTERS.with(|counters| counters.borrow().clone()),
+                    closure_work: C2_CLOSURE_WORK.with(std::cell::Cell::get),
+                    codes: report
+                        .errors
+                        .iter()
+                        .map(|error| error.code.clone())
+                        .collect(),
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    }
+
+    fn reads_pattern(n: usize) -> String {
+        let mut source = String::from("fn Main(){let p=true;var q=[];var r=[];");
+        for i in 0..n {
+            source.push_str(&format!("let a{i}=[q[0],(if p then q else r)];"));
+        }
+        source.push_str("q=[1];}");
+        source
+    }
+
+    fn slope(a: (usize, usize), b: (usize, usize)) -> f64 {
+        ((b.1.max(1) as f64) / (a.1.max(1) as f64)).ln() / ((b.0 as f64) / (a.0 as f64)).ln()
+    }
+
+    fn assert_linear(sizes: &[usize]) {
+        let runs: Vec<(usize, D14Run)> = sizes
+            .iter()
+            .map(|&n| (n, d14_run(reads_pattern(n), false)))
+            .collect();
+        for (n, run) in &runs {
+            // The closure of a published component is never materialized and
+            // the Waiting records are never swept on the fast path.
+            assert_eq!(run.closure_work, 0, "N={n}");
+            let c = &run.counters;
+            println!("d14 N={n} codes={} {c:?}", run.codes.len());
+            assert!(c.registered_slots > 0 && c.fills > 0, "N={n}: {c:?}");
+            // Every slot is registered once and filled at most once.
+            assert!(c.fills <= c.registered_slots, "N={n}: {c:?}");
+            // Buckets examined per event are a small constant, not the number
+            // of pending readers.
+            assert!(c.bucket_scans <= 8 * c.root_events.max(1), "N={n}: {c:?}");
+        }
+        let counter: [(&str, D14Reader); 4] = [
+            ("registered", |c| c.registered_slots),
+            ("bucket_scans", |c| c.bucket_scans),
+            ("fills", |c| c.fills),
+            ("moved", |c| c.moved_slots),
+        ];
+        for (name, get) in counter {
+            for pair in runs.windows(2) {
+                let (a, b) = (&pair[0], &pair[1]);
+                // Doubling N may at most double the work (2.2: small slack).
+                assert!(
+                    get(&b.1.counters) as f64 <= 2.2 * get(&a.1.counters).max(1) as f64 + 16.0,
+                    "{name}: N={} -> N={}: {} -> {}",
+                    a.0,
+                    b.0,
+                    get(&a.1.counters),
+                    get(&b.1.counters)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn d14_reads_pattern_work_is_linear_in_counters() {
+        assert_linear(&[500, 1000, 2000]);
+    }
+
+    // Three exponent slopes over 500/1.000/2.000/4.000 (log-log of counters).
+    #[test]
+    fn d14_reads_pattern_counter_slopes() {
+        let sizes = [500usize, 1000, 2000, 4000];
+        let runs: Vec<D14Run> = sizes
+            .iter()
+            .map(|&n| d14_run(reads_pattern(n), false))
+            .collect();
+        let get: [fn(&D14Counters) -> usize; 3] =
+            [|c| c.registered_slots, |c| c.bucket_scans, |c| c.fills];
+        for read in get {
+            let point = |i: usize| (sizes[i], read(&runs[i].counters));
+            // 500->2000, 1000->4000 and 500->4000.
+            assert!(slope(point(0), point(2)) < 1.15);
+            assert!(slope(point(1), point(3)) < 1.15);
+            assert!(slope(point(0), point(3)) < 1.15);
+        }
+    }
+
+    // Sources that clone the Checker (AtomicSnapshot::Checker) while readers
+    // are registered: the index travels with the clone and the slow path
+    // agrees at every event (the shadow runs in every unit test).
+    #[test]
+    fn d14_checker_clone_family_keeps_the_index_identical_to_the_slow_path() {
+        let reads = "let a0=[q[0],(if p then q else r)];let a1=[q[0],(if p then q else r)];let a2=[q[0],(if p then q else r)];";
+        let again = "let a3=[q[0],(if p then q else r)];";
+        let tails = [
+            "let z=Some(Some(q[0]));q=[1];".to_string(),
+            format!("var o=Some(q[0]);{again}let w=Some(o);q=[1];"),
+            format!("var z=Some(Some(q[0]));{again}z=Some(Some(true));q=[1];"),
+            format!("{again}let z=(if p then Some(Some(q[0])) else Some(Some(true)));q=[1];"),
+            format!("{again}var z=Some(Some(q[0]));var y=Some(Some(true));z=y;q=[1];"),
+            format!("{again}let z=[Some(Some(1)),Some(Some(true)),Some(Some(q[0]))];q=[1];"),
+        ];
+        let mut cloned_with_slots = 0;
+        for tail in &tails {
+            let source = format!("fn Main(){{let p=true;var q=[];var r=[];{reads}{tail}}}");
+            let run = d14_run(source, true);
+            assert!(run.counters.registered_slots > 0, "{tail}");
+            if run.counters.index_clones > 0 && run.counters.index_clone_slots > 0 {
+                cloned_with_slots += 1;
+            }
+        }
+        // The Checker is cloned with a non-empty index in most of the family.
+        assert!(cloned_with_slots >= 4, "{cloned_with_slots}");
+    }
+
+    struct D14Lcg(u64);
+
+    impl D14Lcg {
+        fn next(&mut self, bound: usize) -> usize {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            ((self.0 >> 33) as usize) % bound
+        }
+    }
+
+    fn d14_generated(seed: u64) -> String {
+        const READS: [&str; 10] = [
+            "q[0]",
+            "r[0]",
+            "s[0]",
+            "q",
+            "r",
+            "[q]",
+            "(if p then q else r)",
+            "(if p then q[0] else r[0])",
+            "(if p then q else s)",
+            "(if false then s[0] else q)",
+        ];
+        const ASSIGNS: [&str; 14] = [
+            "q=[1];",
+            "q=[true];",
+            "r=[1];",
+            "s=[q];",
+            "q=[r];",
+            "r=[q];",
+            "q=r;",
+            "s=q;",
+            "q=Some(q);",
+            "q=[];",
+            "r=[];",
+            "q[0]=MockOpen(1);",
+            "r[0]=true;",
+            "s=[1];",
+        ];
+        let mut rng = D14Lcg(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15).wrapping_add(7));
+        let mut source = String::from("fn Main(){let p=true;let k=1;var q=[];var r=[];var s=[];");
+        for index in 0..rng.next(10) + 3 {
+            let x = READS[rng.next(READS.len())];
+            let y = READS[rng.next(READS.len())];
+            match rng.next(10) {
+                0..=4 => source.push_str(&format!("let a{index}=[{x},{y}];")),
+                5 => source.push_str(&format!("let a{index}=[{x},{y},{x}];")),
+                6 => source.push_str(&format!("let b{index}=[{x},(if p then 1 else true)];")),
+                7 => source.push_str(&format!("let b{index}=(if p then q[0] else true);")),
+                _ => source.push_str(ASSIGNS[rng.next(ASSIGNS.len())]),
+            }
+        }
+        source.push_str(["q=[1];", "r=[true];", "q=[1];r=[1];", ""][rng.next(4)]);
+        source.push('}');
+        source
+    }
+
+    // Generated programs (unions of components through reads, failing `if`
+    // joins that roll back, later assignments, q/r cycles, Some(q)): the
+    // slow path compares every event; the programs must reach the fill path.
+    #[test]
+    fn d14_generated_programs_match_the_slow_path_at_every_event() {
+        let mut filled_programs = 0;
+        let mut registered_programs = 0;
+        for seed in 0..400 {
+            let run = d14_run(d14_generated(seed), true);
+            registered_programs += usize::from(run.counters.registered_slots > 0);
+            filled_programs += usize::from(run.counters.fills > 0);
+        }
+        assert!(registered_programs >= 250, "{registered_programs}");
+        assert!(filled_programs >= 150, "{filled_programs}");
+    }
+
+    #[test]
+    #[ignore = "N up to 8.000 in release: cargo nextest run --release --run-ignored all d14_"]
+    fn d14_reads_pattern_work_is_linear_up_to_8000() {
+        assert_linear(&[500, 1000, 2000, 4000, 8000]);
     }
 }

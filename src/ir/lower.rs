@@ -10,6 +10,7 @@ use super::model::{
 #[path = "lower_match.rs"]
 mod lower_match;
 use super::work::{WorkEvent, WorkPlanner};
+use crate::check::names::{Resolved, ResolvedUse};
 use crate::check::types::ResolvedType;
 use crate::diagnostic::{self, Diagnostic, PROFILE_ID, Span};
 use crate::frontend::lex;
@@ -45,6 +46,7 @@ mod lowering_stack_regression {
                         &source,
                         &checked.inferred,
                         AnalysisLimits::NORMAL,
+                        checked.resolved.as_ref(),
                     )
                 })
                 .unwrap()
@@ -276,6 +278,7 @@ mod lowering_stack_regression {
                         &source,
                         &checked.inferred,
                         AnalysisLimits::NORMAL,
+                        checked.resolved.as_ref(),
                     )
                 })
                 .unwrap()
@@ -687,19 +690,37 @@ fn compile_scalar_with_analysis_limits_unchecked(
                 #[cfg(test)]
                 if measure_cfg {
                     return super::measure_cfg_thread_work(|| {
-                        compile_ast_with_flow_limit(&ast, source, inferred, limits)
+                        compile_ast_with_flow_limit(
+                            &ast,
+                            source,
+                            inferred,
+                            limits,
+                            checked.resolved.as_ref(),
+                        )
                     });
                 }
                 #[cfg(test)]
                 {
                     (
-                        compile_ast_with_flow_limit(&ast, source, inferred, limits),
+                        compile_ast_with_flow_limit(
+                            &ast,
+                            source,
+                            inferred,
+                            limits,
+                            checked.resolved.as_ref(),
+                        ),
                         0,
                     )
                 }
                 #[cfg(not(test))]
                 {
-                    compile_ast_with_flow_limit(&ast, source, inferred, limits)
+                    compile_ast_with_flow_limit(
+                        &ast,
+                        source,
+                        inferred,
+                        limits,
+                        checked.resolved.as_ref(),
+                    )
                 }
             })
             .map_err(|_| CompileError::InvalidIr("lowering worker unavailable"))?
@@ -763,7 +784,7 @@ fn literal_true_barrier(
     if !barrier_only {
         return lowered;
     }
-    let loops = f5_capabilities(ast).literal_true_loops;
+    let loops = f5_capabilities(ast, None).literal_true_loops;
     if loops.is_empty() {
         return lowered;
     }
@@ -853,7 +874,7 @@ fn compile_ast_with_inference(
     source_text: &str,
     inferred: &crate::check::types::InferredTypes,
 ) -> Result<Program, CompileError> {
-    compile_ast_with_flow_limit(ast, source_text, inferred, AnalysisLimits::NORMAL)
+    compile_ast_with_flow_limit(ast, source_text, inferred, AnalysisLimits::NORMAL, None)
 }
 
 pub(super) fn collect_closures(ast: &Ast) -> Vec<&parse::Closure> {
@@ -1005,6 +1026,7 @@ fn compile_ast_with_flow_limit<'a>(
     source_text: &str,
     inferred: &'a crate::check::types::InferredTypes,
     limits: AnalysisLimits,
+    resolved: Option<&Resolved>,
 ) -> Result<Program, CompileError> {
     struct SourceFunction<'a> {
         is_generator: bool,
@@ -1528,7 +1550,8 @@ fn compile_ast_with_flow_limit<'a>(
         super::verify::verify_program(&program).map_err(CompileError::InvalidIr)?;
     }
     if ast.f5_operators
-        && let Some(span) = f5_capabilities(ast).first.map(|(_, span)| span)
+        && limits.profile_id == "f0-0005-b-v1"
+        && let Some(span) = f5_capabilities(ast, resolved).first.map(|(_, span)| span)
     {
         return Err(CompileError::Rejected(vec![l08_barrier(span)]));
     }
@@ -1568,7 +1591,7 @@ struct F5Capabilities {
     literal_true_loops: Vec<Span>,
 }
 
-fn f5_capabilities(ast: &Ast) -> F5Capabilities {
+fn f5_capabilities(ast: &Ast, resolved: Option<&Resolved>) -> F5Capabilities {
     enum Node<'a> {
         Expr(&'a Expr),
         Statement(&'a Statement),
@@ -1660,7 +1683,8 @@ fn f5_capabilities(ast: &Ast) -> F5Capabilities {
                     right,
                     span,
                 } => {
-                    if crate::check::operators::needs_f5(op)
+                    if (crate::check::operators::needs_f5(op)
+                        || matches!(op.as_str(), "..<" | "..="))
                         && first.as_ref().is_none_or(|(prior, _)| span.start < *prior)
                     {
                         first = Some((span.start, span.clone()));
@@ -1679,7 +1703,25 @@ fn f5_capabilities(ast: &Ast) -> F5Capabilities {
                 Expr::Group(value, _) | Expr::Unary { value, .. } => {
                     pending.push(Node::Expr(value))
                 }
-                Expr::Call { target, args, .. } => {
+                Expr::Call { target, args, span } => {
+                    if resolved
+                        .and_then(|resolved| resolved.calls.get(&(span.start, span.end)))
+                        .is_some_and(|binding| {
+                            matches!(
+                                &binding.target,
+                                ResolvedUse::Intrinsic(name)
+                                    if crate::prelude::f5_array_intrinsic(name).is_some()
+                            )
+                        })
+                    {
+                        let target_span = target.span().clone();
+                        if first
+                            .as_ref()
+                            .is_none_or(|(prior, _)| target_span.start < *prior)
+                        {
+                            first = Some((target_span.start, target_span));
+                        }
+                    }
                     pending.push(Node::Expr(target));
                     pending.extend(args.iter().map(|arg| Node::Expr(&arg.value)));
                 }
@@ -7770,9 +7812,16 @@ impl Lower<'_> {
                             ungrouped = inner;
                         }
                         if let Expr::Binary {
-                            op, left, right, ..
+                            op,
+                            left,
+                            right,
+                            span,
                         } = ungrouped
                             && matches!(op.as_str(), "..<" | "..=")
+                            && self
+                                .inferred_bindings
+                                .range_fors
+                                .contains(&(span.start, span.end))
                         {
                             tasks.push(Task::ForRangeAfterLower {
                                 statement,
@@ -9406,6 +9455,10 @@ impl Lower<'_> {
                             .enumerate()
                             .map(|(index, (label, _, _))| (label.clone(), index))
                             .collect();
+                        let retain_place_loans = args.len() > 1
+                            || params
+                                .iter()
+                                .any(|(_, mode, _)| *mode == ParameterMode::Inout);
                         tasks.push(Task::UserCallNext(Box::new(UserCallState {
                             args,
                             kind: CallKind::Intrinsic(intrinsic),
@@ -9416,7 +9469,7 @@ impl Lower<'_> {
                             slot_by_name,
                             params,
                             check_types: false,
-                            retain_place_loans: args.len() > 1,
+                            retain_place_loans,
                             next_positional: 0,
                             index: 0,
                             prepared: Vec::with_capacity(args.len()),
@@ -10794,6 +10847,9 @@ fn intrinsic_for_name(name: &str) -> Option<Intrinsic> {
         "MockBlockingOpen" => Intrinsic::MockBlockingOpen,
         "Inspect" => Intrinsic::Inspect,
         "TryAdd" => Intrinsic::TryAdd,
+        "Push" => Intrinsic::Push,
+        "Pop" => Intrinsic::Pop,
+        "JoinArrays" => Intrinsic::JoinArrays,
         "MockUnknown" => Intrinsic::MockUnknown,
         "MockReadRecords" => Intrinsic::MockReadRecords,
         "MockWriteI64" => Intrinsic::MockWriteI64,
@@ -11379,13 +11435,25 @@ mod tests {
                             pending.push(Node::Statement(otherwise));
                         }
                     }
-                    Statement::For { iterable, body, .. }
-                    | Statement::While {
-                        condition: iterable,
-                        body,
-                        ..
-                    } => {
+                    Statement::For { iterable, body, .. } => {
+                        let mut range = iterable;
+                        while let Expr::Group(inner, _) = range {
+                            range = inner;
+                        }
+                        if matches!(range, Expr::Binary { op, .. } if matches!(op.as_str(), "..<" | "..="))
+                        {
+                            checked
+                                .inferred
+                                .range_fors
+                                .insert((range.span().start, range.span().end));
+                        }
                         pending.push(Node::Expr(iterable));
+                        pending.push(Node::Block(body));
+                    }
+                    Statement::While {
+                        condition, body, ..
+                    } => {
+                        pending.push(Node::Expr(condition));
                         pending.push(Node::Block(body));
                     }
                     Statement::Expr { value, .. } => pending.push(Node::Expr(value)),
@@ -11465,7 +11533,43 @@ mod tests {
             source,
             &checked.inferred,
             analysis_limits(ReducedProfile::F5ControlInternal),
+            checked.resolved.as_ref(),
         )
+    }
+
+    #[test]
+    fn f5_type_checker_records_the_range_for_strategy() {
+        let source = "fn Main(){for i in 0..<2{}}";
+        let ast = parse::parse_f5_hidden("case.n", source).unwrap();
+        let checked = crate::check::check_for_compilation_with_type_limit(
+            "case.n",
+            source,
+            &ast,
+            false,
+            1_000_000,
+            "f0-0005-b-v1",
+        );
+        assert!(checked.errors.is_empty(), "{:?}", checked.errors);
+        assert!(checked.internal_error.is_none());
+        let range = ast.functions[0]
+            .body
+            .statements
+            .iter()
+            .find_map(|statement| {
+                let Statement::For { iterable, .. } = statement else {
+                    return None;
+                };
+                Some(iterable.span())
+            })
+            .unwrap();
+        assert!(
+            checked
+                .inferred
+                .range_fors
+                .contains(&(range.start, range.end)),
+            "{:?}",
+            checked.inferred.range_fors
+        );
     }
 
     #[test]

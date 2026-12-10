@@ -15,4 +15,8 @@ path = "tests/suite.rs"
 name = "i07c_mutant_projection_scale"
 path = "tests/i07c_mutant_projection_scale.rs"
 
+[features]
+# Compara el indice D14 de lectores pendientes con la via lenta anterior.
+d14-verify = []
+
 [dependencies]

@@ -1,0 +1,187 @@
+{
+  "historical_blob_sha256": "64efcfeb7dd7de172f172cb24d7548b9d50cff725383dfcef01c6e0c9d9a8ffd",
+  "c2_exe_sha256": "65a27c5be574977139217843a04e0aa3401b13bfabaeb80a963a3c4720805efa",
+  "c3_exe_sha256": "de17a3d41936cf3cff828206e6d6073171bbeb8300dfc4947f5a6e368a0f5b9c",
+  "rows": [
+    {
+      "rows": [
+        "49563"
+      ],
+      "profile": "f0-0003-b-v1",
+      "source_sha256": "42a1593a253244d99fc4d9dba372756ca673ecbc6b1050580c9554d3407001b8",
+      "main_minus_c3": [
+        [
+          "NX-E0103",
+          79,
+          83
+        ]
+      ],
+      "c2_equals_c3": true,
+      "output_sha256": "d5bee2b329f5d620db61ae209870382a62ccda1f490ed89b851b564c05903558"
+    },
+    {
+      "rows": [
+        "29082"
+      ],
+      "profile": "f0-0003-b-v1",
+      "source_sha256": "8795b5a23053e4c1b34b802dd20cbec694583080962e8c577b108beea6931857",
+      "main_minus_c3": [
+        [
+          "NX-E0103",
+          99,
+          133
+        ],
+        [
+          "NX-E0103",
+          135,
+          143
+        ],
+        [
+          "NX-E0103",
+          161,
+          169
+        ]
+      ],
+      "c2_equals_c3": true,
+      "output_sha256": "71f0713272e8a9b1ebe95f295933cf5c44ad39ea79f0834f274d4240be297ad2"
+    },
+    {
+      "rows": [
+        "51636"
+      ],
+      "profile": "f0-0003-b-v1",
+      "source_sha256": "2dac29dacae2cda8a74a6536084fb788c66bcaa2ae3159e812166036c61ab9f4",
+      "main_minus_c3": [
+        [
+          "NX-E0103",
+          130,
+          137
+        ],
+        [
+          "NX-E0103",
+          139,
+          173
+        ]
+      ],
+      "c2_equals_c3": true,
+      "output_sha256": "1283f334d525e686ec8b42aaf2f0d21ee429e4ddd1b338a28f65f34a5aa7d51a"
+    },
+    {
+      "rows": [
+        "41522"
+      ],
+      "profile": "f0-0003-b-v1",
+      "source_sha256": "0070b0f8bd7dd6555b11c9b3a26396b0e3f6815d32da3821df1ddf86990cf9e7",
+      "main_minus_c3": [
+        [
+          "NX-E0103",
+          91,
+          96
+        ]
+      ],
+      "c2_equals_c3": true,
+      "output_sha256": "192382ef9a5c418bdf506bbcf91dc892eb525ee0d92acdb6059d06b674b544c5"
+    },
+    {
+      "rows": [
+        "49863"
+      ],
+      "profile": "f0-0003-b-v1",
+      "source_sha256": "3390bc5f5219801edc3ee271a4d8396a25fad2933a297e58e474137e9a86106e",
+      "main_minus_c3": [
+        [
+          "NX-E0103",
+          132,
+          139
+        ],
+        [
+          "NX-E0103",
+          157,
+          165
+        ]
+      ],
+      "c2_equals_c3": true,
+      "output_sha256": "416fb84dad2eb5725611a6fe4cb051fc59156358570287f34340a2d1b90f744e"
+    },
+    {
+      "rows": [
+        "40718"
+      ],
+      "profile": "f0-0003-b-v1",
+      "source_sha256": "93f18c8365b67f9a754273fdc55a68f6c588d96562f2774884ed0a7a9afd5859",
+      "main_minus_c3": [
+        [
+          "NX-E0103",
+          111,
+          116
+        ]
+      ],
+      "c2_equals_c3": true,
+      "output_sha256": "7e6a44962e2129be8ec211040a1a4dcace1101da53ac7a98a1513c93c37dec4b"
+    },
+    {
+      "rows": [
+        "53168"
+      ],
+      "profile": "f0-0003-b-v1",
+      "source_sha256": "c759a3d5e0167f92ba0ad6bd8bd4d76d8c32c50e1b171aaf3b718271ec6d7bb8",
+      "main_minus_c3": [
+        [
+          "NX-E0103",
+          112,
+          117
+        ]
+      ],
+      "c2_equals_c3": true,
+      "output_sha256": "93df73fc2aa6fa717f8e36c5d30e327873b39e6db873af69227347278ed9054d"
+    },
+    {
+      "rows": [
+        "53477"
+      ],
+      "profile": "f0-0003-b-v1",
+      "source_sha256": "d997f648e248d8f07462505098f55a48453ec3245c88a239ae5a2c510d28b4b0",
+      "main_minus_c3": [
+        [
+          "NX-E0103",
+          102,
+          136
+        ]
+      ],
+      "c2_equals_c3": true,
+      "output_sha256": "61728e90c5d27d2bee0d899c484e171659fc68c8160240797a77a3398d30ffa0"
+    },
+    {
+      "rows": [
+        "23718"
+      ],
+      "profile": "f0-0003-b-v1",
+      "source_sha256": "599ceb58353ab595eca212ca07da6e182e38f7afc581104089ad7362f2fa9d20",
+      "main_minus_c3": [
+        [
+          "NX-E0103",
+          117,
+          122
+        ]
+      ],
+      "c2_equals_c3": true,
+      "output_sha256": "a9662fdb3c6c9b0ed52f86cb5a8f109cfa7f5fe2e6b4ac78d64f99d3efc3819b"
+    },
+    {
+      "rows": [
+        "46994"
+      ],
+      "profile": "f0-0003-b-v1",
+      "source_sha256": "992bfb7a797e3f556ee6ff38baeadb39a62638fa0a1238bb174b8e6a55a0881d",
+      "main_minus_c3": [
+        [
+          "NX-E0103",
+          134,
+          141
+        ]
+      ],
+      "c2_equals_c3": true,
+      "output_sha256": "c1ca9556421e6e5b346cd14fa78ef04d852595112a5f5e1bffd866d13b147f04"
+    }
+  ]
+}

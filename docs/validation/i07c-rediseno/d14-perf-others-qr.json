@@ -1,0 +1,134 @@
+{
+  "profile": "f0-0003-b-v1",
+  "binaries": {
+    "c3": "3b1b64a8c762f17658687b9760b0343ce3073f3056abeff85b946b449a3247b0",
+    "d14": "9e9f878ef366f7af189b3c737eccff70288c185f841b35bd0e1142ac9d58edce"
+  },
+  "cases": {
+    "worst_327": {
+      "bytes": 327,
+      "sha256": "35179eec010b3c970e1b4955b7f940960cc5efd5768ce61df86e5d7f1bf6d074",
+      "seconds": {
+        "c3": [
+          1.058,
+          1.044,
+          1.035
+        ],
+        "d14": [
+          1.041,
+          1.054,
+          1.035
+        ]
+      },
+      "timeouts": {
+        "c3": 0,
+        "d14": 0
+      },
+      "median": {
+        "c3": 1.044,
+        "d14": 1.041
+      },
+      "output_identical_all_rounds": true
+    },
+    "reduced_148": {
+      "bytes": 148,
+      "sha256": "09d0a104e65b0e98f784960c7f8376a5881c9196a64cd8ff17a2dbf607d53b82",
+      "seconds": {
+        "c3": [
+          0.516,
+          0.512,
+          0.491
+        ],
+        "d14": [
+          0.528,
+          0.528,
+          0.52
+        ]
+      },
+      "timeouts": {
+        "c3": 0,
+        "d14": 0
+      },
+      "median": {
+        "c3": 0.512,
+        "d14": 0.528
+      },
+      "output_identical_all_rounds": true
+    },
+    "qr_800": {
+      "bytes": 9629,
+      "sha256": "8b6e433d2e1ad95016655a441418d81c2e76fa9c4213e264e3b3e575b3a26dbf",
+      "seconds": {
+        "c3": [
+          0.862,
+          0.796,
+          0.821
+        ],
+        "d14": [
+          0.887,
+          0.812,
+          0.795
+        ]
+      },
+      "timeouts": {
+        "c3": 0,
+        "d14": 0
+      },
+      "median": {
+        "c3": 0.821,
+        "d14": 0.812
+      },
+      "output_identical_all_rounds": true
+    },
+    "qr_1600": {
+      "bytes": 19229,
+      "sha256": "7890c89bf844ac363070fed07b22af7cee420f6f1566121e226d2ac8e48666af",
+      "seconds": {
+        "c3": [
+          2.946,
+          3.079,
+          3.015
+        ],
+        "d14": [
+          2.918,
+          3.044,
+          3.008
+        ]
+      },
+      "timeouts": {
+        "c3": 0,
+        "d14": 0
+      },
+      "median": {
+        "c3": 3.015,
+        "d14": 3.008
+      },
+      "output_identical_all_rounds": true
+    },
+    "qr_3200": {
+      "bytes": 38429,
+      "sha256": "0e7287466478deb40fb9c9241f4cd62dbaaf324478fce346d0df7f617530c60c",
+      "seconds": {
+        "c3": [
+          10.884,
+          10.281,
+          10.011
+        ],
+        "d14": [
+          10.044,
+          10.117,
+          10.066
+        ]
+      },
+      "timeouts": {
+        "c3": 0,
+        "d14": 0
+      },
+      "median": {
+        "c3": 10.281,
+        "d14": 10.066
+      },
+      "output_identical_all_rounds": true
+    }
+  }
+}

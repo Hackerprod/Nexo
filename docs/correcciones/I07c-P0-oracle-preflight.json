@@ -1,0 +1,607 @@
+{
+  "schema": "i07c-p0-oracle-preflight-v1",
+  "base": "978e1389daa247e44d49882b1b15101420d3073e",
+  "oracle_blob": "d6fa0fab0a7f611e4db9a8243be36f2e53aa9263",
+  "modeled_match": 10,
+  "modeled_total": 10,
+  "unmodeled_canaries": 5,
+  "cases": [
+    {
+      "id": "C1",
+      "source": "fn Main(){var a=[];a[true and true]=1;}",
+      "oracle_error": "sintaxis fuera del subconjunto: esperaba ']' vi 'and' @26",
+      "unmodeled": [
+        "parser"
+      ],
+      "oracle_diagnostics": [],
+      "oracle_sites": [],
+      "match": null
+    },
+    {
+      "id": "C2",
+      "source": "fn Main(){let t=true;var a=[];let x=a[a[t and t]];}",
+      "oracle_error": "sintaxis fuera del subconjunto: esperaba ']' vi 'and' @42",
+      "unmodeled": [
+        "parser"
+      ],
+      "oracle_diagnostics": [],
+      "oracle_sites": [],
+      "match": null
+    },
+    {
+      "id": "C3",
+      "source": "fn Main(){let t=true;let a=[];let x=a[t and t]+1;}",
+      "oracle_error": "sintaxis fuera del subconjunto: esperaba ']' vi 'and' @40",
+      "unmodeled": [
+        "parser"
+      ],
+      "oracle_diagnostics": [],
+      "oracle_sites": [],
+      "match": null
+    },
+    {
+      "id": "C4",
+      "source": "fn Main(){let t=true;var a=[[]];a[0][t and t]=1;}",
+      "oracle_error": "sintaxis fuera del subconjunto: esperaba ']' vi 'and' @39",
+      "unmodeled": [
+        "parser"
+      ],
+      "oracle_diagnostics": [],
+      "oracle_sites": [],
+      "match": null
+    },
+    {
+      "id": "C5",
+      "source": "fn Main(){let t=true;var a=[];let x=a[t and t];}",
+      "oracle_error": "sintaxis fuera del subconjunto: esperaba ']' vi 'and' @40",
+      "unmodeled": [
+        "parser"
+      ],
+      "oracle_diagnostics": [],
+      "oracle_sites": [],
+      "match": null
+    },
+    {
+      "id": "S1",
+      "source": "fn Main(){var a=[];let x=a[true];}",
+      "expected_sites": [
+        [
+          "NX-E0103",
+          16,
+          18
+        ],
+        [
+          "NX-E0102",
+          27,
+          31
+        ]
+      ],
+      "oracle_error": null,
+      "unmodeled": [],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            16,
+            18
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            27,
+            31
+          ],
+          "expected_type": "I64",
+          "found_type": "Bool",
+          "rel_expected": null,
+          "rel_found": [
+            27,
+            31
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        }
+      ],
+      "oracle_sites": [
+        [
+          "NX-E0103",
+          16,
+          18
+        ],
+        [
+          "NX-E0102",
+          27,
+          31
+        ]
+      ],
+      "match": true
+    },
+    {
+      "id": "S2",
+      "source": "fn Main(){var a=[1];let x=a[true];}",
+      "expected_sites": [
+        [
+          "NX-E0102",
+          28,
+          32
+        ]
+      ],
+      "oracle_error": null,
+      "unmodeled": [],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            28,
+            32
+          ],
+          "expected_type": "I64",
+          "found_type": "Bool",
+          "rel_expected": null,
+          "rel_found": [
+            28,
+            32
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        }
+      ],
+      "oracle_sites": [
+        [
+          "NX-E0102",
+          28,
+          32
+        ]
+      ],
+      "match": true
+    },
+    {
+      "id": "S3",
+      "source": "fn Main(){var a=[];let x=a[true];a=[1];}",
+      "expected_sites": [
+        [
+          "NX-E0102",
+          27,
+          31
+        ]
+      ],
+      "oracle_error": null,
+      "unmodeled": [],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            27,
+            31
+          ],
+          "expected_type": "I64",
+          "found_type": "Bool",
+          "rel_expected": null,
+          "rel_found": [
+            27,
+            31
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        }
+      ],
+      "oracle_sites": [
+        [
+          "NX-E0102",
+          27,
+          31
+        ]
+      ],
+      "match": true
+    },
+    {
+      "id": "S4",
+      "source": "fn Main(){var a=[];let x=a[0];a=[1];}",
+      "expected_sites": [],
+      "oracle_error": null,
+      "unmodeled": [],
+      "oracle_diagnostics": [],
+      "oracle_sites": [],
+      "match": true
+    },
+    {
+      "id": "S5",
+      "source": "fn Main(){let a=1;let x=a[0];}",
+      "expected_sites": [
+        [
+          "NX-E0102",
+          24,
+          25
+        ]
+      ],
+      "oracle_error": null,
+      "unmodeled": [],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0102",
+          "subcause": "not_indexable",
+          "primary": [
+            24,
+            25
+          ],
+          "expected_type": "domain:array",
+          "found_type": "I64",
+          "rel_expected": null,
+          "rel_found": [
+            24,
+            25
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        }
+      ],
+      "oracle_sites": [
+        [
+          "NX-E0102",
+          24,
+          25
+        ]
+      ],
+      "match": true
+    },
+    {
+      "id": "c1-nueva:6737",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];let r3=[[[1]]];var q=[];var r=[];r=[3];let a0=(if p then r[0] else (if p then q else aar));}",
+      "expected_sites": [
+        [
+          "NX-E0103",
+          67,
+          69
+        ]
+      ],
+      "frozen_sites": [
+        [
+          "NX-E0103",
+          67,
+          69
+        ]
+      ],
+      "oracle_error": null,
+      "unmodeled": [],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            67,
+            69
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        }
+      ],
+      "oracle_sites": [
+        [
+          "NX-E0103",
+          67,
+          69
+        ]
+      ],
+      "match": true
+    },
+    {
+      "id": "c1:21431",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];let r3=[[[1]]];var q=[];var r=[];let a0=[(if p then 1 else (if p then q else r[0]))];r=[ar];}",
+      "expected_sites": [
+        [
+          "NX-E0103",
+          67,
+          69
+        ],
+        [
+          "NX-E0102",
+          134,
+          136
+        ]
+      ],
+      "frozen_sites": [
+        [
+          "NX-E0103",
+          67,
+          69
+        ],
+        [
+          "NX-E0102",
+          134,
+          136
+        ]
+      ],
+      "oracle_error": null,
+      "unmodeled": [],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            67,
+            69
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            134,
+            136
+          ],
+          "expected_type": "I64",
+          "found_type": "Array<I64>",
+          "rel_expected": [
+            98,
+            99
+          ],
+          "rel_found": [
+            134,
+            136
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        }
+      ],
+      "oracle_sites": [
+        [
+          "NX-E0103",
+          67,
+          69
+        ],
+        [
+          "NX-E0102",
+          134,
+          136
+        ]
+      ],
+      "match": true
+    },
+    {
+      "id": "c1-nueva2:522",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];let r3=[[[1]]];var q=[];var r=[];let a0=(if p then 2 else (if p then q else r[0]));r=[true];}",
+      "expected_sites": [
+        [
+          "NX-E0103",
+          67,
+          69
+        ],
+        [
+          "NX-E0102",
+          132,
+          136
+        ]
+      ],
+      "frozen_sites": [
+        [
+          "NX-E0103",
+          67,
+          69
+        ],
+        [
+          "NX-E0102",
+          132,
+          136
+        ]
+      ],
+      "oracle_error": null,
+      "unmodeled": [],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            67,
+            69
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E0102",
+          "subcause": "type_mismatch",
+          "primary": [
+            132,
+            136
+          ],
+          "expected_type": "I64",
+          "found_type": "Bool",
+          "rel_expected": [
+            97,
+            98
+          ],
+          "rel_found": [
+            132,
+            136
+          ],
+          "cls": "C",
+          "clause": "cl.2-4 / cl.6"
+        }
+      ],
+      "oracle_sites": [
+        [
+          "NX-E0103",
+          67,
+          69
+        ],
+        [
+          "NX-E0102",
+          132,
+          136
+        ]
+      ],
+      "match": true
+    },
+    {
+      "id": "b-projections-2026112403:2525",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];let b0=(q[0]);r;let a1=(if p then true else (if p then q else 1));}",
+      "expected_sites": [
+        [
+          "NX-E0103",
+          52,
+          54
+        ],
+        [
+          "NX-E0103",
+          61,
+          63
+        ],
+        [
+          "NX-E0103",
+          70,
+          72
+        ]
+      ],
+      "frozen_sites": [
+        [
+          "NX-E0103",
+          52,
+          54
+        ],
+        [
+          "NX-E0103",
+          61,
+          63
+        ],
+        [
+          "NX-E0103",
+          70,
+          72
+        ]
+      ],
+      "oracle_error": null,
+      "unmodeled": [],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            52,
+            54
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            61,
+            63
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        },
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            70,
+            72
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        }
+      ],
+      "oracle_sites": [
+        [
+          "NX-E0103",
+          52,
+          54
+        ],
+        [
+          "NX-E0103",
+          61,
+          63
+        ],
+        [
+          "NX-E0103",
+          70,
+          72
+        ]
+      ],
+      "match": true
+    },
+    {
+      "id": "b-projections-2026112401:1231",
+      "source": "fn Main(){let p=true;let ar=[1];let aar=[[1]];var q=[];var r=[];var s=[];let a0=q[0];let a1=(if p then 1 else (if p then r else ar));s=q;q=ar;}",
+      "expected_sites": [
+        [
+          "NX-E0103",
+          61,
+          63
+        ]
+      ],
+      "frozen_sites": [
+        [
+          "NX-E0103",
+          61,
+          63
+        ]
+      ],
+      "oracle_error": null,
+      "unmodeled": [],
+      "oracle_diagnostics": [
+        {
+          "code": "NX-E0103",
+          "subcause": null,
+          "primary": [
+            61,
+            63
+          ],
+          "expected_type": "",
+          "found_type": "",
+          "rel_expected": null,
+          "rel_found": null,
+          "cls": "C",
+          "clause": "cl.2 / 4.1"
+        }
+      ],
+      "oracle_sites": [
+        [
+          "NX-E0103",
+          61,
+          63
+        ]
+      ],
+      "match": true
+    }
+  ]
+}
