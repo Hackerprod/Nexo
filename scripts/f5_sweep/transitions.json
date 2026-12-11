@@ -229,7 +229,7 @@
     "allow_loss": false,
     "adr": "F0-0005 §8.2 (L06 se levanta y L08 sigue pendiente), §3.2 (alias de lectura), F0-0002 §4.1.2 (restricciones del elemento)",
     "why": "El cuerpo del For Array ahora se comprueba y puede añadir E0102, E1303, E0202 o E1105; no cubre pérdidas de diagnósticos ni E0103/E0113 nuevos.",
-    "match": {"role": ["for_array_alias", "for_array_capture", "for_array_closure_call"]},
+    "match": {"role": ["for_array_alias", "for_array_capture", "for_array_closure_call", "moved_deferred_projection"]},
     "src_requires": ["\\bfor x in "],
     "base_has_codes": ["NX-E0006"],
     "lost_codes": [],

@@ -486,6 +486,47 @@ fn moved_deferred_array_projection_reports_consumption_for_every_operator() {
 }
 
 #[test]
+fn moved_array_for_capture_preserves_permission_and_consumption_diagnostics() {
+    for element in ["[]", "[1]"] {
+        for mode in ["view", "edit", "move"] {
+            let source = format!(
+                "fn Main(){{var a={element};for x in move a{{let f=fn [{mode} x](){{let c=x+1;}};Drop(f);}}let t=-a[0];}}"
+            );
+            let consumption = source.rfind("a[0]").unwrap() as u64;
+            let capture = source.find(&format!("{mode} x")).unwrap() as u64 + mode.len() as u64 + 1;
+            for verb in ["check", "run"] {
+                let (status, output) = invoke(verb, &source, "f0-0005-b-v1");
+                assert_eq!(status, 1, "{verb} {source}: {output}");
+                let consumed_at = if mode == "view" { 0 } else { 1 };
+                if mode != "view" {
+                    assert_primary(
+                        diagnostic_at(&output, 0),
+                        "NX-E1105",
+                        Some("permission_escalation"),
+                        capture,
+                        capture + 1,
+                    );
+                }
+                assert_primary(
+                    diagnostic_at(&output, consumed_at),
+                    "NX-E0202",
+                    Some("definitely_consumed"),
+                    consumption,
+                    consumption + 1,
+                );
+                assert_eq!(
+                    output
+                        .matches("\"schema_version\":1,\"diagnostic_namespace\"")
+                        .count(),
+                    consumed_at + 1,
+                    "{verb} {source}: {output}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn deferred_non_iterable_cannot_add_alias_cascade() {
     let source = "fn Main(){var a=[];for x in a[0]{let u:Bool=x;}a[0]=7;}";
     for verb in ["check", "run"] {
