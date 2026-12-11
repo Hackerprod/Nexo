@@ -637,6 +637,21 @@ fn deferred_iterand_obligation_survives_nested_for_and_late_assignment() {
             "for y in x",
             "I64",
         ),
+        (
+            "fn Main(){var a=[];let x=a[0];match true{true=>{for y in x{}},false=>{}}a[0]=1;}",
+            "for y in x",
+            "I64",
+        ),
+        (
+            "fn Main(){var a=[];let x=a[0];let z=if true then {for y in x{}value:1;} else {value:2;};a[0]=1;}",
+            "for y in x",
+            "I64",
+        ),
+        (
+            "fn Main(){var a=[];let x=a[0];while true{for y in x{}break;}a[0]=1;}",
+            "for y in x",
+            "I64",
+        ),
     ];
     for (source, marker, found) in cases {
         let item = marker.split_once(" in ").unwrap().1;
