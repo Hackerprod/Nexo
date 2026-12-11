@@ -445,6 +445,7 @@ fn moved_deferred_array_projection_reports_consumption_for_every_operator() {
         for prefix in [
             "let a=[];let b=move a;let c=b[0]+1;",
             "let a=[];let c=a[0]+1;let f=fn [move a](){};",
+            "var a=[];for x in move a{let y=x;let c=y+1;}",
         ] {
             let source = format!("fn Main(){{{prefix}let t={use_expr};}}");
             let concrete = source.replacen("a=[]", "a=[1]", 1);

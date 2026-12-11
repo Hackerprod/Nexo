@@ -340,14 +340,16 @@ def programs(seed: int, limit: int | None = None, roles=None, exprs=None, apis=N
             yield {"id": hashlib.sha256(src.encode()).hexdigest()[:12], "src": src,
                    "axes": {"role": "for_array_closure_call", "call": call}}
     if roles is None or "moved_deferred_projection" in roles:
-        for use, concrete, closure in itertools.product(MOVED_DEFERRED_USES, (False, True), (False, True)):
+        for use, concrete, path in itertools.product(MOVED_DEFERRED_USES, (False, True), ("binding", "closure", "for")):
             element = "[1]" if concrete else "[]"
-            before_move = "let c=a[0]+1;" if closure else ""
-            move = "let f=fn [move a](){};" if closure else "let b=move a;let c=b[0]+1;"
+            before_move = "let c=a[0]+1;" if path == "closure" else ""
+            move = {"binding": "let b=move a;let c=b[0]+1;",
+                    "closure": "let f=fn [move a](){};",
+                    "for": "for x in move a{let y=x;let c=y+1;}"}[path]
             src = f"fn Main(){{let a={element};{before_move}{move}let t={use};}}"
             yield {"id": hashlib.sha256(src.encode()).hexdigest()[:12], "src": src,
                    "axes": {"role": "moved_deferred_projection", "use": use,
-                            "concrete": concrete, "closure": closure}}
+                            "concrete": concrete, "path": path}}
 
 
 def corpus_sha(items) -> str:

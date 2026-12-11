@@ -175,6 +175,12 @@ def main():
     moved_base["diags"][0]["end"] = moved_at + 4
     moved_cand = R(diags=[("NX-E0202", "definitely_consumed", "ownership", moved_at)])
     assert l06(moved, "moved_deferred_projection", moved_base, moved_cand) == {"transicion esperada"}
+    moved_for = "fn Main(){let a=[];for x in move a{let y=x;let c=y+1;}let t=-a[0];}"
+    moved_for_at = moved_for.rfind("a[0]")
+    moved_for_base = R(diags=[("NX-E0103", None, "types", moved_for_at)])
+    moved_for_base["diags"][0]["end"] = moved_for_at + 4
+    moved_for_cand = R(diags=[("NX-E0202", "definitely_consumed", "ownership", moved_for_at)])
+    assert l06(moved_for, "moved_deferred_projection", moved_for_base, moved_for_cand) == {"transicion esperada"}
     moved_cand["diags"][0]["sub"] = "maybe_consumed"
     assert l06(moved, "moved_deferred_projection", moved_base, moved_cand) == {"perdida de diagnostico de base"}
     it = item(e1, e1)

@@ -270,7 +270,7 @@
     "allow_loss": false,
     "reviewed_l06b": "moved_projection",
     "adr": "F0-0002 §4.1.2 (identidad monomórfica del tipo diferido), §6.3 (uso tras consumo)",
-    "why": "La transferencia move a y la restricción de b[0] concretan el mismo elemento: el uso posterior de a[0] debe dar E0202 o el E0102 del gemelo concreto para not. La fuente, los códigos y los spans se comprueban de forma exacta.",
+    "why": "La transferencia move a y la restricción de b[0] o del alias de for concretan el mismo elemento: el uso posterior de a[0] debe dar E0202 o el E0102 del gemelo concreto para not. La fuente, los códigos y los spans se comprueban de forma exacta.",
     "match": {"role": "moved_deferred_projection"},
     "lost_codes": ["NX-E0103"],
     "added_codes": ["NX-E0102", "NX-E0202"]

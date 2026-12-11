@@ -8686,6 +8686,23 @@ impl Checker<'_> {
         }
     }
 
+    fn moved_source_variable(&self, e: &Expr) -> Option<u64> {
+        let mut e = e;
+        while let Expr::Group(inner, _) = e {
+            e = inner;
+        }
+        let Expr::Unary {
+            mode: Mode::Consume,
+            value,
+            ..
+        } = e
+        else {
+            return None;
+        };
+        self.expression_variable(value)
+            .or_else(|| self.binding_variable_at_source(value))
+    }
+
     // Grouping has no diagnostic site of its own. Every expression site
     // passed to the solver or a diagnostic constructor uses this span.
     fn primary_span(e: &Expr) -> Span {
@@ -9994,6 +10011,7 @@ impl Checker<'_> {
         let item_variable = if self.f5 {
             self.expression_variable(iterable)
                 .or_else(|| self.binding_variable_at_source(iterable))
+                .or_else(|| self.moved_source_variable(iterable))
                 .map(|id| self.root(id))
                 .and_then(|root| self.graph.type_nodes.get(&root)?.array_child)
         } else {
@@ -10317,16 +10335,9 @@ impl Checker<'_> {
             // `move` transfers the value, not its monomorphic type identity.
             // Keep the destination on the source's deferred graph so a later
             // constraint on `b[0]` also resolves `a[0]` for ownership checks.
-            let source_variable = self.expression_variable(value).or_else(|| match value {
-                Expr::Unary {
-                    mode: Mode::Consume,
-                    value: inner,
-                    ..
-                } => self
-                    .expression_variable(inner)
-                    .or_else(|| self.binding_variable_at_source(inner)),
-                _ => None,
-            });
+            let source_variable = self
+                .expression_variable(value)
+                .or_else(|| self.moved_source_variable(value));
             if let Some(from) = source_variable {
                 self.unify(
                     visit,

@@ -100,7 +100,7 @@ def _reviewed_l06b(rule: dict, item: dict, b: dict, c: dict) -> bool:
     src = item.get("src", "")
     if kind == "moved_projection":
         shape = re.fullmatch(
-            r"fn Main\(\)\{let a=\[\];let b=move a;let c=b\[0\]\+1;let t=(-a\[0\]|not a\[0\]);\}",
+            r"fn Main\(\)\{(?:let|var) a=\[\];(?:let b=move a;let c=b\[0\]\+1;|for x in move a\{let y=x;let c=y\+1;\})let t=(-a\[0\]|not a\[0\]);\}",
             src,
         )
         if not shape:
