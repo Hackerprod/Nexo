@@ -600,6 +600,13 @@ fn deferred_iterand_concretized_as_scalar_is_rejected_before_lowering() {
         let start = twin.find("not x").unwrap() as u64;
         assert_primary(one_diagnostic(&output), "NX-E0006", None, start, start + 5);
     }
+    let array_twin = "fn Main(){var a=[];let x=a[0];for y in x{let z=y+1;}a[0]=[1];}";
+    let start = array_twin.find("for y in x").unwrap() as u64;
+    for verb in ["check", "run"] {
+        let (status, output) = invoke(verb, array_twin, "f0-0005-b-v1");
+        assert_eq!(status, 1, "{verb}: {output}");
+        assert_primary(one_diagnostic(&output), "NX-E0006", None, start, start + 3);
+    }
 }
 
 #[test]
