@@ -4265,11 +4265,11 @@ impl Checker<'_> {
                 // A capture of a deferred loop element must keep the same
                 // solver variable as the source binding. Its display type
                 // alone can lose the Array element's pending identity.
-                let ty = known.variable.map(Type::Deferred).unwrap_or_else(|| {
-                    self.resolved_syntax_type(&known.ty)
-                        .map(|ty| Type::from(&ty))
-                        .unwrap_or(known.ty)
-                });
+                let ty = self
+                    .resolved_syntax_type(&known.ty)
+                    .map(|ty| Type::from(&ty))
+                    .or_else(|| known.variable.map(Type::Deferred))
+                    .unwrap_or(known.ty);
                 captures.push((
                     name,
                     mode,

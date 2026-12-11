@@ -1475,6 +1475,8 @@ fn compile_ast_with_flow_limit<'a>(
             continue;
         }
         super::effects::populate_exit_info(&mut function, source_function.body);
+        // Ownership has already diagnosed the source. IR behind L08 cannot
+        // execute yet, so verify only compilations that can pass the barrier.
         if !isolate_lowering && pending_l08.is_none() {
             super::verify::verify_function(&function).map_err(CompileError::InvalidIr)?;
         }
