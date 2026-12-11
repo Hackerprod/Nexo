@@ -48,6 +48,9 @@ REVIEWED_R1_SITES = {
     # OccurrenceId if that deferred work is resumed.
     ("src/check/types.rs", "enter_array_intrinsic", "span_key(child.span()),", 1),
     ("src/check/types.rs", "resume_array_intrinsic", "span_key(child.span()),", 1),
+    # F5-L06b records a type already checked by prepare_for_type for a call
+    # iterand. This key feeds InferredTypes.expressions, not solver status.
+    ("src/check/types.rs", "prepare_for_type", ".insert(span_key(iterable.span()), got.clone());", 1),
 }
 # The stack-only enter_if extraction moves one FactId site from the driver.
 # Its argument is the same condition expression previously held in `inner`.
@@ -175,4 +178,4 @@ if __name__ == "__main__":
         self_test()
         print("G3 self-test passed: line shifts accepted; planted span_key rejected")
     else:
-        print(f"G3 span_key audit passed: {audit()} sites (+4 reviewed additional sites)")
+        print(f"G3 span_key audit passed: {audit()} sites (+{len(REVIEWED_R1_SITES)} reviewed additional sites)")

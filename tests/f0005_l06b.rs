@@ -650,3 +650,100 @@ fn deferred_iterand_obligation_survives_nested_for_and_late_assignment() {
         }
     }
 }
+
+#[test]
+fn captured_alias_consumers_keep_exact_deferred_diagnostics() {
+    let bodies = [
+        "let c=x+1;",
+        "H(x);",
+        "Bb(x);",
+        "let c=x==1;",
+        "let c=-x;",
+        "let c=not x;",
+        "let c=x+x;",
+        "let c=x<2;",
+        "let c=1+x;",
+        "let c=x[0]+1;",
+        "for y in x{}",
+    ];
+    for container in ["var a=[];", "let a=[];", "var a=[[]];"] {
+        for body in bodies {
+            let source = format!(
+                "fn H(i:view I64){{}}fn Bb(i:view Bool){{}}fn Main(){{{container}for x in a{{let f=fn [view x](){{{body}}};Drop(f);}}}}"
+            );
+            let for_start = source.find("for x in a").unwrap() as u64;
+            let empty = source.find("[]").unwrap() as u64;
+            let x = source.rfind('x').unwrap() as u64;
+            let nested = container == "var a=[[]];";
+            let barrier = if nested {
+                body == "let c=x[0]+1;"
+            } else {
+                body != "let c=x[0]+1;" && body != "for y in x{}"
+            };
+            let unary = nested && (body == "let c=-x;" || body == "let c=not x;");
+            for verb in ["check", "run"] {
+                let (status, output) = invoke(verb, &source, "f0-0005-b-v1");
+                assert_eq!(status, 1, "{verb} {source}: {output}");
+                assert_eq!(
+                    output.matches("\"diagnostic_namespace\":").count(),
+                    if unary { 2 } else { 1 },
+                    "{source}: {output}"
+                );
+                if barrier {
+                    assert_primary(
+                        one_diagnostic(&output),
+                        "NX-E0006",
+                        None,
+                        for_start,
+                        for_start + 3,
+                    );
+                    assert_eq!(field(one_diagnostic(&output), "pending_scope"), "L08");
+                } else {
+                    assert_primary(
+                        diagnostic_at(&output, 0),
+                        "NX-E0103",
+                        None,
+                        empty,
+                        empty + 2,
+                    );
+                    if unary {
+                        assert_primary(diagnostic_at(&output, 1), "NX-E0103", None, x, x + 1);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn captured_alias_after_prior_element_write_keeps_exact_type() {
+    let cases = [
+        (
+            "fn Main(){var a=[];a[0]=1;for x in a{let f=fn [view x](){let c=x+1;};Drop(f);}}",
+            "NX-E0006",
+            None,
+            "for x in a",
+        ),
+        (
+            "fn Main(){var a=[];a[0]=true;for x in a{let f=fn [view x](){let c=x+1;};Drop(f);}}",
+            "NX-E0102",
+            Some("type_mismatch"),
+            "x+1",
+        ),
+        (
+            "fn Main(){var a=[];a[0]=[1];for x in a{let f=fn [view x](){for y in x{}};Drop(f);}}",
+            "NX-E0006",
+            None,
+            "for x in a",
+        ),
+    ];
+    for (source, code, subcause, marker) in cases {
+        let start = source.find(marker).unwrap() as u64;
+        let end = start + if code == "NX-E0006" { 3 } else { 1 };
+        for verb in ["check", "run"] {
+            let (status, output) = invoke(verb, source, "f0-0005-b-v1");
+            assert_eq!(status, 1, "{verb}: {output}");
+            assert_primary(one_diagnostic(&output), code, subcause, start, end);
+        }
+    }
+}
