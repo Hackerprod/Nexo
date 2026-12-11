@@ -434,6 +434,162 @@ fn for_array_preserves_immutable_and_consumed_iterable_diagnostics() {
 }
 
 #[test]
+fn moved_deferred_array_projection_reports_consumption_for_every_operator() {
+    let uses = [
+        ("-a[0]", "NX-E0202", Some("definitely_consumed"), 1),
+        ("not a[0]", "NX-E0102", Some("type_mismatch"), 4),
+        ("a[0]+1", "NX-E0202", Some("definitely_consumed"), 1),
+        ("a[0]==1", "NX-E0202", Some("definitely_consumed"), 1),
+    ];
+    for (use_expr, code, subcause, width) in uses {
+        for prefix in [
+            "let a=[];let b=move a;let c=b[0]+1;",
+            "let a=[];let c=a[0]+1;let f=fn [move a](){};",
+        ] {
+            let source = format!("fn Main(){{{prefix}let t={use_expr};}}");
+            let concrete = source.replacen("a=[]", "a=[1]", 1);
+            for source in [&source, &concrete] {
+                let start = source.rfind("a[0]").unwrap() as u64;
+                for verb in ["check", "run"] {
+                    let (status, output) = invoke(verb, source, "f0-0005-b-v1");
+                    assert_eq!(status, 1, "{verb} {source}: {output}");
+                    let diagnostic = one_diagnostic(&output);
+                    assert_primary(diagnostic, code, subcause, start, start + width);
+                    assert_eq!(
+                        output
+                            .matches("\"schema_version\":1,\"diagnostic_namespace\"")
+                            .count(),
+                        1,
+                        "{verb} {source}: {output}"
+                    );
+                }
+            }
+        }
+    }
+    for element in ["[]", "[true]"] {
+        let source =
+            format!("fn Main(){{let a={element};let b=move a;let c=b[0]==true;let t=not a[0];}}");
+        let start = source.rfind("a[0]").unwrap() as u64;
+        for verb in ["check", "run"] {
+            let (status, output) = invoke(verb, &source, "f0-0005-b-v1");
+            assert_eq!(status, 1, "{verb} {source}: {output}");
+            assert_primary(
+                one_diagnostic(&output),
+                "NX-E0202",
+                Some("definitely_consumed"),
+                start,
+                start + 1,
+            );
+        }
+    }
+}
+
+#[test]
+fn deferred_non_iterable_cannot_add_alias_cascade() {
+    let source = "fn Main(){var a=[];for x in a[0]{let u:Bool=x;}a[0]=7;}";
+    for verb in ["check", "run"] {
+        let (status, output) = invoke(verb, source, "f0-0005-b-v1");
+        assert_eq!(status, 1, "{verb}: {output}");
+        assert_primary(
+            one_diagnostic(&output),
+            "NX-E0102",
+            Some("type_mismatch"),
+            28,
+            32,
+        );
+        assert_eq!(
+            output
+                .matches("\"schema_version\":1,\"diagnostic_namespace\"")
+                .count(),
+            1,
+            "{verb}: {output}"
+        );
+    }
+}
+
+#[test]
+fn deferred_array_alias_reaches_l08_in_nested_positions() {
+    let sources = [
+        "fn Main(){let a=[];while true{for x in a{let c=x+1;}break;}}",
+        "fn Main(){let a=[];match true{true=>{for x in a{let c=x+1;}},false=>{}}}",
+        "fn Main(){let a=[];let y=if true then {for x in a{let c=x+1;}value:1;} else {value:2;};}",
+        "gen fn G()->I64{let a=[];for x in a{let c=x+1;yield x;}yield 1;}fn Main(){}",
+        "fn Main(){let a=[];for x in a{let c=x+1;break;}}",
+        "fn Main(){let a=[];for x in a{let c=x+1;continue;}}",
+        "fn Main(){let a=[];for x in a{let c=x+1;return;}}",
+    ];
+    for source in sources {
+        let start = source.find("for x in a").unwrap() as u64;
+        for verb in ["check", "run"] {
+            let (status, output) = invoke(verb, source, "f0-0005-b-v1");
+            assert_eq!(status, 1, "{verb} {source}: {output}");
+            let diagnostic = one_diagnostic(&output);
+            assert_primary(diagnostic, "NX-E0006", None, start, start + 3);
+            assert_eq!(
+                field(diagnostic, "pending_scope"),
+                "L08",
+                "{source}: {output}"
+            );
+        }
+    }
+}
+
+#[test]
+fn array_of_arrays_keeps_element_readonly_and_checks_iterand_domains() {
+    let cases = [
+        (
+            "fn Main(){var a=[[1]];for x in a{x[0]=2;}}",
+            "x[0]=2;",
+            "NX-E1105",
+            Some("permission_escalation"),
+            1,
+        ),
+        (
+            "fn Main(){var a=[[1]];for x in a{let c=Pop(edit x);}}",
+            "edit x",
+            "NX-E1105",
+            Some("permission_escalation"),
+            1,
+        ),
+        (
+            "fn Main(){var a=[[1]];for x in JoinArrays(a,a){x[0]=2;}}",
+            "x[0]=2;",
+            "NX-E1105",
+            Some("permission_escalation"),
+            1,
+        ),
+        (
+            "fn Main(){var a=[[1]];for x in Pop(edit a){let y=x;}}",
+            "Pop(edit a)",
+            "NX-E0102",
+            Some("type_mismatch"),
+            11,
+        ),
+        (
+            "fn Main(){var a=[[1]];for x in JoinArrays(a,a){let y=x;}}",
+            "for x",
+            "NX-E0006",
+            None,
+            3,
+        ),
+    ];
+    for (source, marker, code, subcause, width) in cases {
+        let start = source.find(marker).unwrap() as u64 + if marker == "edit x" { 5 } else { 0 };
+        for verb in ["check", "run"] {
+            let (status, output) = invoke(verb, source, "f0-0005-b-v1");
+            assert_eq!(status, 1, "{verb} {source}: {output}");
+            assert_primary(
+                one_diagnostic(&output),
+                code,
+                subcause,
+                start,
+                start + width,
+            );
+        }
+    }
+}
+
+#[test]
 fn for_edit_keeps_its_existing_parse_diagnostic() {
     for verb in ["check", "run"] {
         let (status, output) = invoke(verb, "fn Main(){for edit x in [1]{}}", "f0-0005-b-v1");

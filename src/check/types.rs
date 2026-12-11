@@ -4039,7 +4039,6 @@ struct Checker<'a> {
     errors: Vec<Box<Diagnostic>>,
     range_for_spans: HashSet<(u64, u64)>,
     array_for_candidates: HashSet<(u64, u64, u64, u64)>,
-    confirmed_array_fors: HashSet<(u64, u64)>,
     deferred_for_candidates: HashMap<(u64, u64), (Span, u64)>,
     allowed_range_spans: HashSet<(u64, u64)>,
 }
@@ -9951,8 +9950,6 @@ impl Checker<'_> {
             Type::I64 if is_range => Type::I64,
             Type::Array(item) => {
                 if self.f5 {
-                    self.confirmed_array_fors
-                        .insert((for_span.start, for_span.end));
                     (*item).clone()
                 } else {
                     let mut error = names::diagnostic(
@@ -10317,7 +10314,20 @@ impl Checker<'_> {
             self.graph.type_node_mut(&id).unwrap().bottom_only = self
                 .graph
                 .has(&span_key(value.span()), OccurrenceFlag::Divergent);
-            if let Some(from) = self.expression_variable(value) {
+            // `move` transfers the value, not its monomorphic type identity.
+            // Keep the destination on the source's deferred graph so a later
+            // constraint on `b[0]` also resolves `a[0]` for ownership checks.
+            let source_variable = self.expression_variable(value).or_else(|| match value {
+                Expr::Unary {
+                    mode: Mode::Consume,
+                    value: inner,
+                    ..
+                } => self
+                    .expression_variable(inner)
+                    .or_else(|| self.binding_variable_at_source(inner)),
+                _ => None,
+            });
+            if let Some(from) = source_variable {
                 self.unify(
                     visit,
                     Type::Deferred(id),
@@ -17907,7 +17917,6 @@ pub(crate) fn check_with_partial_limit(
         errors: Vec::new(),
         range_for_spans: HashSet::new(),
         array_for_candidates: HashSet::new(),
-        confirmed_array_fors: HashSet::new(),
         deferred_for_candidates: HashMap::new(),
         allowed_range_spans: HashSet::new(),
         graph: InferenceGraph {
@@ -17990,14 +17999,10 @@ pub(crate) fn check_with_partial_limit(
         if let Err(error) = checker.function(function) {
             checker.record_error(error);
         }
-        for ((for_start, for_end), (iterable_span, id)) in
-            std::mem::take(&mut checker.deferred_for_candidates)
-        {
+        for (_, (iterable_span, id)) in std::mem::take(&mut checker.deferred_for_candidates) {
             if let Some((ty, _)) = checker.concrete(id) {
                 match ty {
-                    Type::Array(_) => {
-                        checker.confirmed_array_fors.insert((for_start, for_end));
-                    }
+                    Type::Array(_) => {}
                     Type::Generator { .. } => {}
                     other => checker.record_error(mismatch(
                         iterable_span.clone(),
@@ -18193,9 +18198,6 @@ pub(crate) fn check_with_partial_limit(
                 inferred.array_fors.insert((for_start, for_end));
             }
         }
-        inferred
-            .array_fors
-            .extend(checker.confirmed_array_fors.drain());
     }
     // A denied global charge has one diagnostic, even if an enclosing
     // expression had already accumulated independent child errors. Some
@@ -19639,7 +19641,6 @@ mod quota_tests {
             errors: Vec::new(),
             range_for_spans: HashSet::new(),
             array_for_candidates: HashSet::new(),
-            confirmed_array_fors: HashSet::new(),
             deferred_for_candidates: HashMap::new(),
             allowed_range_spans: HashSet::new(),
             closures: HashMap::new(),

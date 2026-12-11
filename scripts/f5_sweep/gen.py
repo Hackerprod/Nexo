@@ -221,6 +221,8 @@ CALL_ITERANDS = (
     "f()", "(f())", "f2([2])", "f4()", "f5(Mk())",
 )
 
+MOVED_DEFERRED_USES = ("-a[0]", "not a[0]", "a[0]+1", "a[0]==1")
+
 
 def programs(seed: int, limit: int | None = None, roles=None, exprs=None, apis=None):
     """roles/exprs: listas de nombres para restringir el espacio (el corpus es el del filtro)."""
@@ -337,6 +339,15 @@ def programs(seed: int, limit: int | None = None, roles=None, exprs=None, apis=N
             src = prefix + f"for x in {call}{{}}}}"
             yield {"id": hashlib.sha256(src.encode()).hexdigest()[:12], "src": src,
                    "axes": {"role": "for_array_closure_call", "call": call}}
+    if roles is None or "moved_deferred_projection" in roles:
+        for use, concrete, closure in itertools.product(MOVED_DEFERRED_USES, (False, True), (False, True)):
+            element = "[1]" if concrete else "[]"
+            before_move = "let c=a[0]+1;" if closure else ""
+            move = "let f=fn [move a](){};" if closure else "let b=move a;let c=b[0]+1;"
+            src = f"fn Main(){{let a={element};{before_move}{move}let t={use};}}"
+            yield {"id": hashlib.sha256(src.encode()).hexdigest()[:12], "src": src,
+                   "axes": {"role": "moved_deferred_projection", "use": use,
+                            "concrete": concrete, "closure": closure}}
 
 
 def corpus_sha(items) -> str:

@@ -1,5 +1,11 @@
 # Nexo — Pendientes
 
+## F5-L06b ciclo 8 — seguimiento de revisión (2026-12-11)
+
+- [C, dueño coordinador, revisión 2026-12-19] Medir y reducir el coste de bajada de `for` Array: D midió 2.000 `for` seguidos en 19,1 s debug y 1,6 s release, frente a 0,3 s en `main`, que se detiene antes en L06. Conservar esta medición junto a la anterior del ciclo 2 para comparar perfiles y fuentes.
+- [C, dueño coordinador, revisión 2026-12-19] Mantener paridad derivada con el gemelo de indexación: `-x`/`not x` sobre un elemento no escalar de `[[]]`, `[None]` u `[Ok(1)]` añade una NX-E0103 sobre `x` a la del constructor, igual que `let x=a[0]` en `main`; un iterando diferido concretado luego como closure produce el mismo NX-E0102/`domain:iterable` que su gemelo. Reexaminar en la próxima campaña si cambia el mecanismo.
+- [C, dueño coordinador, revisión 2026-12-19] Reexaminar los mutantes nominales `q17`, `q19`, `q20`, `q24` de D' r3 y `n05`, `n06`, `n13`, `n14`, `n15`, `n01`, `n07`, `n20`, `n23`, `n28`, `n30`, `m15`, `m19`, `m24`, `m27` de rondas anteriores contra el manifiesto del árbol vigente. Un mutante sin binario o sin programa distinguidor no constituye PASS ni defecto demostrado.
+
 ## F5-L06b ciclo 6 — seguimiento D49 c (2026-12-10)
 
 - [C-1, dueño coordinador, revisión 2026-12-19] El caso heredado `fn Main(){var b=[];let x=b[0];for y in x{}b[0]=1;}` produce `internal_error` (exit 2) tanto en `main` como en el candidato. La variante `fn Main(){var a=[1];for x in a{}var b=[];let x=b[0];for y in x{}b[0]=1;}` pasa de exit 1 en `main` a exit 2 en el candidato porque L06 ya no interrumpe antes. Verificar tras el arreglo de B1/B2 y resolver en un corte de la familia de iteración diferida si persiste.
