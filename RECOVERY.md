@@ -1,5 +1,9 @@
 # Recuperación de Nexo
 
+## F5-L06b ciclo 6 — recuperación (2026-12-10)
+
+Clon nuevo `D:/nexo-work/sol-l06b-c6` desde `origin/f5-b3b-l06b@a091164`. Reproducir primero B1 (captura del elemento diferido por closure) y B2 (llamada a closure como iterando), más los mutantes n13/n14. El estado verificable y los pendientes nominales están en `.scratch/sol-c6-estado.md` y `Pending.md`. Las menciones inferiores a «320 sin adjudicar» describen el ciclo 2; D y D' r1 ya adjudicaron las cuatro firmas con gemelos y ADR. No se declara PASS de D/D'.
+
 ## F5-L06b ciclo 3 — recuperación (2026-12-10)
 
 Clon fresco `D:/nexo-work/l06b-c3`, rama `f5-b3b-l06b` desde `d83040e`. El informe D r1 identifica D49 c: el alias de `for` Array no conserva la variable elemento diferida, causando E0103 espurio e `internal_error`; D' r1 no existía. El parche liga el alias a la variable hija del Array y añade regresiones en `tests/f0005_l06b.rs`. Antes del cierre: ejecutar suites, sweep, mutación, puerta limpia y `/MAP` bajo `heavy-lock.py` con JOBS ≤4; publicar por fast-forward sin afirmar PASS de D/D'.

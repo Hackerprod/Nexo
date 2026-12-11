@@ -1126,6 +1126,10 @@ fn compile_ast_with_flow_limit<'a>(
     let mut diagnostics = Vec::new();
     let mut ir_items = 0_u64;
     let mut ir_limit_span = None;
+    let pending_l08 = (ast.f5_operators && limits.profile_id == "f0-0005-b-v1")
+        .then(|| f5_capabilities(ast, resolved, Some(inferred)).first)
+        .flatten()
+        .map(|(_, span)| span);
     for (index, source) in functions.into_iter().enumerate() {
         let result = match source.result {
             _ if source.is_generator => Ty::Unit,
@@ -1471,7 +1475,7 @@ fn compile_ast_with_flow_limit<'a>(
             continue;
         }
         super::effects::populate_exit_info(&mut function, source_function.body);
-        if !isolate_lowering {
+        if !isolate_lowering && pending_l08.is_none() {
             super::verify::verify_function(&function).map_err(CompileError::InvalidIr)?;
         }
         owned_entries.push(function);
@@ -1547,16 +1551,11 @@ fn compile_ast_with_flow_limit<'a>(
         );
         return Err(CompileError::Rejected(vec![diagnostic]));
     }
+    if let Some(span) = pending_l08 {
+        return Err(CompileError::Rejected(vec![l08_barrier(span)]));
+    }
     if !isolate_lowering {
         super::verify::verify_program(&program).map_err(CompileError::InvalidIr)?;
-    }
-    if ast.f5_operators
-        && limits.profile_id == "f0-0005-b-v1"
-        && let Some(span) = f5_capabilities(ast, resolved, Some(inferred))
-            .first
-            .map(|(_, span)| span)
-    {
-        return Err(CompileError::Rejected(vec![l08_barrier(span)]));
     }
     Ok(program)
 }

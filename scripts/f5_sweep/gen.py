@@ -211,6 +211,16 @@ FOR_ARRAY_CASES = [
     ("fn Main(){var a=[];for x in a{Print(x);}a[0]=1;}", "late_print_then_write"),
 ]
 
+CAPTURE_MODES = ("view", "edit", "move")
+CAPTURE_BODIES = (
+    "let c=x+1;", "H(x);", "Bb(x);", "let c=x==1;", "let c=-x;",
+    "let c=not x;", "let c=x+x;", "let c=x<2;", "let c=1+x;",
+    "let c=x[0]+1;", "for y in x{}",
+)
+CALL_ITERANDS = (
+    "f()", "(f())", "f2([2])", "f4()", "f5(Mk())",
+)
+
 
 def programs(seed: int, limit: int | None = None, roles=None, exprs=None, apis=None):
     """roles/exprs: listas de nombres para restringir el espacio (el corpus es el del filtro)."""
@@ -309,6 +319,24 @@ def programs(seed: int, limit: int | None = None, roles=None, exprs=None, apis=N
         for src, case in FOR_ARRAY_CASES:
             yield {"id": hashlib.sha256(src.encode()).hexdigest()[:12], "src": src,
                    "axes": {"role": "for_array_alias", "case": case}}
+    if roles is None or "for_array_capture" in roles:
+        for container in ("var a=[];", "let a=[];", "var a=[[]];"):
+            for mode, body in itertools.product(CAPTURE_MODES, CAPTURE_BODIES):
+                src = ("fn H(i:view I64){}fn Bb(i:view Bool){}"
+                       f"fn Main(){{{container}for x in a{{let f=fn [{mode} x](){{{body}}};Drop(f);}}}}")
+                yield {"id": hashlib.sha256(src.encode()).hexdigest()[:12], "src": src,
+                       "axes": {"role": "for_array_capture", "container": container,
+                                "mode": mode, "body": body}}
+    if roles is None or "for_array_closure_call" in roles:
+        prefix = ("fn Mk()->Array<I64>{return [1];}"
+                  "fn Main(){let f=fn ()->Array<I64>{return [1];};"
+                  "let f2=fn (a:view Array<I64>)->Array<I64>{return a;};"
+                  "let f4=fn ()->Array<I64>{return [1];};"
+                  "let f5=fn (a:view Array<I64>)->Array<I64>{return a;};")
+        for call in CALL_ITERANDS:
+            src = prefix + f"for x in {call}{{}}}}"
+            yield {"id": hashlib.sha256(src.encode()).hexdigest()[:12], "src": src,
+                   "axes": {"role": "for_array_closure_call", "call": call}}
 
 
 def corpus_sha(items) -> str:

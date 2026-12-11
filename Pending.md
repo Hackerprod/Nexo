@@ -1,5 +1,12 @@
 # Nexo — Pendientes
 
+## F5-L06b ciclo 6 — seguimiento D49 c (2026-12-10)
+
+- [C-1, dueño coordinador, revisión 2026-12-19] El caso heredado `fn Main(){var b=[];let x=b[0];for y in x{}b[0]=1;}` produce `internal_error` (exit 2) tanto en `main` como en el candidato. La variante `fn Main(){var a=[1];for x in a{}var b=[];let x=b[0];for y in x{}b[0]=1;}` pasa de exit 1 en `main` a exit 2 en el candidato porque L06 ya no interrumpe antes. Verificar tras el arreglo de B1/B2 y resolver en un corte de la familia de iteración diferida si persiste.
+- Actualización C-1 de Sol c6: ambos repros ya rechazan con `NX-E0102/type_mismatch` y `expected_type=domain:iterable` sobre el iterando `x` (`[39,40)` y `[61,62)` respectivamente); la regresión exacta está en `f0005_l06b.rs`. El registro anterior describe el estado de D r2, no una deuda vigente.
+- [C-2, dueño coordinador, revisión 2026-12-19] Reexaminar mutantes nominales n02, n03, n08, n11, n17, n21, n24 y n25 en la próxima campaña. D r2 no encontró programa distinguidor en 6.340 fuentes para cada uno; n24 cambia un valor `first` que no se lee en la rama `inferred=None`. La comparación de n04, n07 y n12 sigue pendiente.
+- [C-3, dueño coordinador, revisión 2026-12-19] D' r2 encontró `internal_error` cuando un `for` sobre un elemento diferido iba seguido de `-`/`not` sobre el mismo elemento. Sol c6 lo rechaza con `NX-E0102/type_mismatch` sobre el iterando al concretarse como escalar; `f0005_l06b.rs` fija los repros. D' también señaló la extensión de `-`/`not` sobre `Deferred` fuera de `for`: `fn Main(){let a=[];let b=-a[0];}` pasa de E0103 en `main` a la barrera L08 en el candidato; revisar el alcance al diseñar L08. Los mutantes n01/n07 sin programa y n14/n15/n20/n21/n23/n28/n30 sin suite completa según D' se reexaminan en la próxima campaña.
+
 ## F5-L06b — pendientes del implementador (2026-12-10)
 
 - La primera puerta limpia de `bd43061` terminó exit 0 (2331 debug/2333 release), pero el proceso lanzado por `heavy-lock.py` heredó CARGO_BUILD_JOBS=6. El ciclo 2 la repitió con cuatro workers. En el ciclo 5, la puerta limpia sobre `db20194` (árbol completo de código y tests) terminó exit 0 con JOBS=4 y NEXTEST_TEST_THREADS=4: 2336/2336 debug, 2338/2338 release y las dos sondas de pila 5/5 a 65 KiB. Log SHA-256 `266f71a7dcf1c5f98835abf84c01f66aa1d4bfdf3ef108d5a8add4e125490515`.

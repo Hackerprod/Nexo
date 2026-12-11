@@ -4039,6 +4039,8 @@ struct Checker<'a> {
     errors: Vec<Box<Diagnostic>>,
     range_for_spans: HashSet<(u64, u64)>,
     array_for_candidates: HashSet<(u64, u64, u64, u64)>,
+    confirmed_array_fors: HashSet<(u64, u64)>,
+    deferred_for_candidates: HashMap<(u64, u64), (Span, u64)>,
     allowed_range_spans: HashSet<(u64, u64)>,
 }
 
@@ -4260,10 +4262,14 @@ impl Checker<'_> {
         let mut captures = Vec::new();
         for (name, mode, source, capture_span, mutable) in sites {
             if let Some(known) = self.graph.locals.get(&source.start).cloned() {
-                let ty = self
-                    .resolved_syntax_type(&known.ty)
-                    .map(|ty| Type::from(&ty))
-                    .unwrap_or(known.ty);
+                // A capture of a deferred loop element must keep the same
+                // solver variable as the source binding. Its display type
+                // alone can lose the Array element's pending identity.
+                let ty = known.variable.map(Type::Deferred).unwrap_or_else(|| {
+                    self.resolved_syntax_type(&known.ty)
+                        .map(|ty| Type::from(&ty))
+                        .unwrap_or(known.ty)
+                });
                 captures.push((
                     name,
                     mode,
@@ -9929,6 +9935,14 @@ impl Checker<'_> {
             .resolved_syntax_type(&got)
             .map(|ty| Type::from(&ty))
             .unwrap_or(got);
+        if self.f5 && matches!(got, Type::Array(_)) && !self.planning {
+            // A closure call can yield its result directly to this statement
+            // without leaving an expression entry. Lowering still needs the
+            // checked iterable type to build the Array iteration flow.
+            self.graph
+                .expression_types
+                .insert(span_key(iterable.span()), got.clone());
+        }
         if self.generator_item.is_some() && matches!(got, Type::Generator { .. }) {
             self.hidden_for.push(got.clone());
         }
@@ -9937,6 +9951,8 @@ impl Checker<'_> {
             Type::I64 if is_range => Type::I64,
             Type::Array(item) => {
                 if self.f5 {
+                    self.confirmed_array_fors
+                        .insert((for_span.start, for_span.end));
                     (*item).clone()
                 } else {
                     let mut error = names::diagnostic(
@@ -9953,6 +9969,15 @@ impl Checker<'_> {
                     );
                     return Err(error);
                 }
+            }
+            Type::Deferred(id) => {
+                if !self.planning {
+                    self.deferred_for_candidates.insert(
+                        (for_span.start, for_span.end),
+                        (Self::primary_span(iterable), id),
+                    );
+                }
+                Type::Tainted
             }
             other if pretty(&other).is_none() => Type::Tainted,
             other => {
@@ -17882,6 +17907,8 @@ pub(crate) fn check_with_partial_limit(
         errors: Vec::new(),
         range_for_spans: HashSet::new(),
         array_for_candidates: HashSet::new(),
+        confirmed_array_fors: HashSet::new(),
+        deferred_for_candidates: HashMap::new(),
         allowed_range_spans: HashSet::new(),
         graph: InferenceGraph {
             equality_clock: std::rc::Rc::new(std::cell::Cell::new(0)),
@@ -17962,6 +17989,25 @@ pub(crate) fn check_with_partial_limit(
         checker.quota_error = None;
         if let Err(error) = checker.function(function) {
             checker.record_error(error);
+        }
+        for ((for_start, for_end), (iterable_span, id)) in
+            std::mem::take(&mut checker.deferred_for_candidates)
+        {
+            if let Some((ty, _)) = checker.concrete(id) {
+                match ty {
+                    Type::Array(_) => {
+                        checker.confirmed_array_fors.insert((for_start, for_end));
+                    }
+                    Type::Generator { .. } => {}
+                    other => checker.record_error(mismatch(
+                        iterable_span.clone(),
+                        iterable_span.clone(),
+                        None,
+                        "domain:iterable",
+                        &other,
+                    )),
+                }
+            }
         }
         inferred.range_fors.extend(checker.range_for_spans.drain());
         #[cfg(test)]
@@ -18147,6 +18193,9 @@ pub(crate) fn check_with_partial_limit(
                 inferred.array_fors.insert((for_start, for_end));
             }
         }
+        inferred
+            .array_fors
+            .extend(checker.confirmed_array_fors.drain());
     }
     // A denied global charge has one diagnostic, even if an enclosing
     // expression had already accumulated independent child errors. Some
@@ -19590,6 +19639,8 @@ mod quota_tests {
             errors: Vec::new(),
             range_for_spans: HashSet::new(),
             array_for_candidates: HashSet::new(),
+            confirmed_array_fors: HashSet::new(),
+            deferred_for_candidates: HashMap::new(),
             allowed_range_spans: HashSet::new(),
             closures: HashMap::new(),
             saved_closures: HashMap::new(),

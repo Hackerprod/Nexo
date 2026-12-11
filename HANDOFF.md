@@ -1,5 +1,9 @@
 # Continuación de Nexo
 
+## F5-L06b ciclo 6 — estado de implementación (2026-12-10)
+
+El informe D r2 sobre `a091164` corrigió los cuatro bloqueantes de r1, pero encontró dos `internal_error` nuevos: captura por closure del alias diferido de `for` Array y llamada a closure como iterando. El ciclo 6 trabaja ambos mecanismos y añade regresiones exactas y ejes al barrido. Las referencias inferiores a «320 sin adjudicar» son registros históricos del ciclo 2: D y D' r1 adjudicaron las cuatro firmas como correctas, según `Pending.md` y las notas de L06b. La puerta final, mutación, barrido y validaciones independientes se informan en `.scratch/sol-c6-estado.md`; D y D' aún no han emitido veredicto para este ciclo.
+
 ## F5-L06b ciclo 3 (2026-12-10)
 
 Clon fresco `D:/nexo-work/l06b-c3` iniciado en `d83040e` desde `origin/f5-b3b-l06b`. Informe D r1 leído; D' r1 no existe. En curso la corrección del bloqueante D49 c: ligar el alias del `for` a la variable elemento de Array diferido. La adjudicación del sweep se rectifica en notas y Pending: cuatro firmas correctas con gemelos; para E0103, `main` ya daba E0006+E0103. Regresiones añadidas; suites, sweep, mutación y puerta limpia aún pendientes. No se declara PASS de D/D' ni de fase.
