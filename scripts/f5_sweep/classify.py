@@ -34,6 +34,9 @@ def validate_rules(rules: list) -> None:
     for r in rules:
         if r.get("allow_loss") is True and not (r.get("adr") and r.get("why")):
             raise ValueError(f"regla {r.get('id')}: allow_loss=true exige 'adr' (clausula) y 'why'")
+        if r.get("reviewed_l06b") and (r.get("allow_loss") is not False or not r.get("adr")
+                                      or not r.get("why") or not r.get("match", {}).get("role")):
+            raise ValueError(f"regla {r.get('id')}: reviewed_l06b exige allow_loss=false, adr, why y role")
 
 
 def diag_set(r: dict) -> set:
@@ -87,6 +90,64 @@ def _match(rule: dict, item: dict, b: dict, c: dict) -> bool:
     return True
 
 
+def _reviewed_l06b(rule: dict, item: dict, b: dict, c: dict) -> bool:
+    """Tres adjudicaciones con forma y spans comprobables; no cubren pérdidas generales."""
+    kind = rule.get("reviewed_l06b")
+    if not kind or not _match(rule, item, b, c):
+        return False
+    if b.get("kind") != "rejected" or c.get("kind") != "rejected":
+        return False
+    src = item.get("src", "")
+    if kind == "moved_projection":
+        shape = re.fullmatch(
+            r"fn Main\(\)\{let a=\[\];let b=move a;let c=b\[0\]\+1;let t=(-a\[0\]|not a\[0\]);\}",
+            src,
+        )
+        if not shape:
+            return False
+        at = src.rfind("a[0]")
+        wanted = ("NX-E0102", "type_mismatch", at + 4) if shape.group(1).startswith("not") else ("NX-E0202", "definitely_consumed", at + 1)
+        return (len(b.get("diags", [])) == 1 and len(c.get("diags", [])) == 1
+                and b["diags"][0]["code"] == "NX-E0103"
+                and b["diags"][0]["span"] == at
+                and b["diags"][0]["end"] == at + 4
+                and (c["diags"][0]["code"], c["diags"][0]["sub"], c["diags"][0]["end"]) == wanted
+                and c["diags"][0]["span"] == at)
+    for_match = re.search(r"\bfor x in \(*a\)*", src)
+    if not for_match:
+        return False
+    before = b.get("diags", [])
+    after = c.get("diags", [])
+    if kind in ("deferred_to_l08", "capture_permission"):
+        literal = re.search(r"\b(?:let|var) a=(?:\[\[\]\]|\[\]);", src)
+        if not literal:
+            return False
+        empty = src.find("[]", literal.start(), literal.end())
+        if not (len(before) == 1 and before[0]["code"] == "NX-E0103"
+                and before[0]["span"] == empty and before[0]["end"] == empty + 2):
+            return False
+        if kind == "deferred_to_l08":
+            at = for_match.start()
+            return (len(after) == 1 and after[0]["code"] == "NX-E0006"
+                    and after[0]["stage"] == "lower" and after[0]["span"] == at
+                    and after[0]["end"] == at + 3)
+        return (re.search(r"\[(?:edit|move) x\]", src) is not None and len(after) == 1
+                and after[0]["code"] == "NX-E1105"
+                and after[0]["sub"] == "permission_escalation")
+    if kind == "nonscalar_unary":
+        if not re.search(r"\b(?:let|var) a=(?:\[\[\]\]|\[None\]|\[Ok\(1\)\]);", src):
+            return False
+        operand = re.search(r"let c=(?:-|not )(?P<operand>x);", src)
+        if not operand or len(before) != 1 or len(after) != 2:
+            return False
+        added = [d for d in after if d not in before]
+        return (before[0]["code"] == "NX-E0103" and before[0] in after
+                and len(added) == 1 and added[0]["code"] == "NX-E0103"
+                and added[0]["span"] == operand.start("operand")
+                and added[0]["end"] == operand.end("operand"))
+    return False
+
+
 def classify(item: dict, rules: list) -> list:
     """Devuelve lista de (categoria, detalle). Un programa puede dar varias."""
     R = item["results"]
@@ -101,6 +162,8 @@ def classify(item: dict, rules: list) -> list:
                 out.append(("internal_error nuevo", f"{tag}: base={short(b)} cand={short(c)}"))
             elif b.get("kind") in BAD and c.get("kind") not in BAD:
                 out.append(("mejora", f"{tag}: base={short(b)} cand={short(c)}"))
+            elif rule := next((r for r in rules if _reviewed_l06b(r, item, b, c)), None):
+                out.append(("transicion esperada", f"{tag}: regla {rule['id']} (adjudicada con gemelo)"))
             elif len(diag_set(c)) < len(diag_set(b)):
                 # PERDIDA NETA: el candidato da MENOS diagnosticos unicos que la base. Bloqueante y NO whitelisteable:
                 # ninguna regla (ni allow_loss) se consulta; solo una PERMUTA (mismo numero) puede tener regla documentada.
@@ -117,7 +180,7 @@ def classify(item: dict, rules: list) -> list:
                     out.append(("perdida de diagnostico de base",
                                 f"{tag}: pierde={lost} base={short(b)} cand={short(c)}"))
             else:
-                rule = next((r for r in rules if _match(r, item, b, c)), None)
+                rule = next((r for r in rules if not r.get("reviewed_l06b") and _match(r, item, b, c)), None)
                 if rule:
                     out.append(("transicion esperada", f"{tag}: regla {rule['id']}"))
                 else:

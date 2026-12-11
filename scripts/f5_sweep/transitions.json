@@ -223,5 +223,56 @@
     "src_requires": [
       "Push\\(edit a,(?:a\\[0\\]|Len\\(a\\))\\)"
     ]
+  },
+  {
+    "id": "L06b-cuerpo-tipado",
+    "allow_loss": false,
+    "adr": "F0-0005 §8.2 (L06 se levanta y L08 sigue pendiente), §3.2 (alias de lectura), F0-0002 §4.1.2 (restricciones del elemento)",
+    "why": "El cuerpo del For Array ahora se comprueba y puede añadir E0102, E1303, E0202 o E1105; no cubre pérdidas de diagnósticos ni E0103/E0113 nuevos.",
+    "match": {"role": ["for_array_alias", "for_array_capture", "for_array_closure_call"]},
+    "src_requires": ["\\bfor x in "],
+    "base_has_codes": ["NX-E0006"],
+    "lost_codes": [],
+    "added_codes": ["NX-E0102", "NX-E1303", "NX-E0202", "NX-E1105"]
+  },
+  {
+    "id": "L06b-elemento-diferido-L08",
+    "allow_loss": false,
+    "reviewed_l06b": "deferred_to_l08",
+    "adr": "F0-0002 §4.1.2 (el consumidor determina el elemento de Array), F0-0005 §8.2 (L06 se levanta; L08 permanece)",
+    "why": "D y D' comprobaron con a[0] los Array vacíos cuyo cuerpo determina el elemento: la E0103 sobre el literal deja de corresponder y la nueva barrera es L08. Se comprueban la única E0103 en el literal y el único L08 en el for.",
+    "match": {"role": ["for_array_alias", "for_array_capture"]},
+    "lost_codes": ["NX-E0103"],
+    "added_codes": []
+  },
+  {
+    "id": "L06b-captura-permiso",
+    "allow_loss": false,
+    "reviewed_l06b": "capture_permission",
+    "adr": "F0-0005 §3.2 (alias de lectura de For Array), F0-0002 §4.1.2 (elemento diferido)",
+    "why": "La captura edit x o move x intenta elevar el permiso de un alias de lectura; D y D' comprobaron E1105/permission_escalation con el gemelo concreto. Se exige la E0103 previa sobre el literal y la E1105 única.",
+    "match": {"role": "for_array_capture"},
+    "lost_codes": ["NX-E0103"],
+    "added_codes": ["NX-E1105"]
+  },
+  {
+    "id": "L06b-unario-no-escalar",
+    "allow_loss": false,
+    "reviewed_l06b": "nonscalar_unary",
+    "adr": "F0-0002 §4.1.2 (cada constructor irresuelto conserva su E0103), F0-0005 §8.2 (cuerpo de For Array comprobado)",
+    "why": "-x/not x sobre elemento no escalar añade la E0103 del operando, idéntica al gemelo let x=a[0]; la E0103 del constructor sigue presente. Se comprueba el span exacto de x y no se cubren E0103 en otros sitios.",
+    "match": {"role": "for_array_capture"},
+    "lost_codes": [],
+    "added_codes": ["NX-E0103"]
+  },
+  {
+    "id": "L06b-move-proyeccion-unaria",
+    "allow_loss": false,
+    "reviewed_l06b": "moved_projection",
+    "adr": "F0-0002 §4.1.2 (identidad monomórfica del tipo diferido), §6.3 (uso tras consumo)",
+    "why": "La transferencia move a y la restricción de b[0] concretan el mismo elemento: el uso posterior de a[0] debe dar E0202 o el E0102 del gemelo concreto para not. La fuente, los códigos y los spans se comprueban de forma exacta.",
+    "match": {"role": "moved_deferred_projection"},
+    "lost_codes": ["NX-E0103"],
+    "added_codes": ["NX-E0102", "NX-E0202"]
   }
 ]

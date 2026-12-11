@@ -136,6 +136,47 @@ def main():
     assert d49("fn Main(){var a=[1];Push(edit a,a[0]);}", "d49o_idx_operand", barr, e1105) == {"transicion esperada"}
     assert d49("fn Main(){var a=[1];Push(edit q,a[0]);}", "d49o_idx_operand", barr, e1105) == {"correcto->distinto no explicado"}   # fuente distinta
     assert d49("fn Main(){var a=[];let x=(Push(edit a,true)) and t;}", "d49_and_l", barr, plus) == {"correcto->distinto no explicado"}   # diferida
+    # L06b: la adjudicación de pérdida E0103 es literal y por sitio; un E0113
+    # nuevo o un ICE nunca entra por una regla de transición.
+    src = "fn Main(){let a=[];for x in a{let c=x+1;}}"
+    array_at, for_at = src.index("[]"), src.index("for x in a")
+    base = R(diags=[("NX-E0103", None, "types", array_at)])
+    base["diags"][0]["end"] = array_at + 2
+    cand = R(diags=[("NX-E0006", None, "lower", for_at)])
+    cand["diags"][0]["end"] = for_at + 3
+    def l06(source, role, b, c):
+        it = item(b, c, role=role, expr="-"); it["src"] = source
+        return {category for category, _ in classify.classify(it, real)}
+    assert l06(src, "for_array_alias", base, cand) == {"transicion esperada"}
+    wrong = R(diags=[("NX-E0103", None, "types", array_at + 1)])
+    assert l06(src, "for_array_alias", wrong, cand) == {"perdida NETA (bloqueante)"}
+    assert "internal_error nuevo" in l06(src, "for_array_alias", base, ie)
+    extra = R(diags=[("NX-E0006", None, "lower", for_at), ("NX-E0113", None, "types", for_at + 4)])
+    assert "transicion esperada" not in l06(src, "for_array_alias", base, extra)
+    edit_src = "fn Main(){let a=[];for x in a{let f=fn [edit x](){H(x);};Drop(f);}}"
+    edit_at = edit_src.index("[]")
+    edit_base = R(diags=[("NX-E0103", None, "types", edit_at)])
+    edit_base["diags"][0]["end"] = edit_at + 2
+    edit_cand = R(diags=[("NX-E1105", "permission_escalation", "types", edit_src.index("edit x") + 5)])
+    assert l06(edit_src, "for_array_capture", edit_base, edit_cand) == {"transicion esperada"}
+    non_scalar = "fn Main(){var a=[[]];for x in a{let f=fn [move x](){let c=-x;};Drop(f);}}"
+    inner = non_scalar.index("[]")
+    nonscalar_base = R(diags=[("NX-E0103", None, "types", inner)])
+    nonscalar_base["diags"][0]["end"] = inner + 2
+    nonscalar_cand = R(diags=[("NX-E0103", None, "types", inner),
+                              ("NX-E0103", None, "types", non_scalar.index("let c=-x") + len("let c=-"))])
+    nonscalar_cand["diags"][0]["end"] = inner + 2
+    assert l06(non_scalar, "for_array_capture", nonscalar_base, nonscalar_cand) == {"transicion esperada"}
+    nonscalar_cand["diags"][1]["span"] += 1
+    assert l06(non_scalar, "for_array_capture", nonscalar_base, nonscalar_cand) == {"correcto->distinto no explicado"}, l06(non_scalar, "for_array_capture", nonscalar_base, nonscalar_cand)
+    moved = "fn Main(){let a=[];let b=move a;let c=b[0]+1;let t=-a[0];}"
+    moved_at = moved.rfind("a[0]")
+    moved_base = R(diags=[("NX-E0103", None, "types", moved_at)])
+    moved_base["diags"][0]["end"] = moved_at + 4
+    moved_cand = R(diags=[("NX-E0202", "definitely_consumed", "ownership", moved_at)])
+    assert l06(moved, "moved_deferred_projection", moved_base, moved_cand) == {"transicion esperada"}
+    moved_cand["diags"][0]["sub"] = "maybe_consumed"
+    assert l06(moved, "moved_deferred_projection", moved_base, moved_cand) == {"perdida de diagnostico de base"}
     it = item(e1, e1)
     it["results"]["cand-release:check"] = e2
     assert "divergencia debug/release" in {c for c, _ in classify.classify(it, [])}
