@@ -2,7 +2,7 @@
 
 ## F5-L06b — pendientes del implementador (2026-12-10)
 
-- La primera puerta limpia de `bd43061` terminó exit 0 (2331 debug/2333 release), pero el proceso lanzado por `heavy-lock.py` heredó CARGO_BUILD_JOBS=6. El ciclo 2 la repitió con cuatro workers. En el ciclo 5, la puerta limpia sobre `2188b89` terminó exit 0 (2334 debug/2336 release, JOBS=4, NEXTEST_TEST_THREADS=4); faltaba aún incorporar dos regresiones, por lo que se requiere una puerta final sobre el árbol completo.
+- La primera puerta limpia de `bd43061` terminó exit 0 (2331 debug/2333 release), pero el proceso lanzado por `heavy-lock.py` heredó CARGO_BUILD_JOBS=6. El ciclo 2 la repitió con cuatro workers. En el ciclo 5, la puerta limpia sobre `db20194` (árbol completo de código y tests) terminó exit 0 con JOBS=4 y NEXTEST_TEST_THREADS=4: 2336/2336 debug, 2338/2338 release y las dos sondas de pila 5/5 a 65 KiB. Log SHA-256 `266f71a7dcf1c5f98835abf84c01f66aa1d4bfdf3ef108d5a8add4e125490515`.
 - El barrido de Sol c5 ejecutó 15.017 fuentes contra `origin/main@61eb139`, perfil runtime `f0-0005-b-v1`: 15.007 iguales, 24 mejoras y 16 eventos brutos de pérdida E0103 en cuatro fuentes de Array diferido. La adjudicación semántica con gemelos y ADR se registra en las notas de L06b; el clasificador conserva su categoría «NETA (bloqueante)» sin cambiar sus reglas.
 - La pasada única de mutación inversa terminó: `t12`, `l03`, `l11`, `m04`, `m05`, `m15`, `m19`, `m24`, `m27`, `t05`, `t06`, `l02`, `l08`, `unary_neg` y `unary_not` murieron por fallo de prueba en debug y release, con restauración por SHA-256. Las tres suites exigidas de `t12`, `l03` y `l11` se completaron en ambos perfiles. El manifiesto de resultados tiene SHA-256 `c9a12bb819ee7a323b188d6785bdc243b8d60f835eabd4514a1fd9abf7ff3420`.
 
