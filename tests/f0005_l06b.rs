@@ -623,6 +623,11 @@ fn deferred_iterand_obligation_survives_nested_for_and_late_assignment() {
             "I64",
         ),
         (
+            "fn Main(){var a=[];for x in a[0]{}a[0]=true;}",
+            "for x in a[0]",
+            "Bool",
+        ),
+        (
             "fn Main(){var a=[];for x in a{for y in x{let c=-y;}}let t=not a[0];}",
             "for y in x",
             "Bool",
