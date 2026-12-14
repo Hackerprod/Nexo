@@ -1009,3 +1009,136 @@ fn moved_empty_array_without_for_keeps_constructor_rejection() {
         }
     }
 }
+
+#[test]
+fn moved_empty_array_chain_repros_keep_main_inference_primary() {
+    let cases = [
+        (
+            "fn Main(){let a=[];let b=move a;let c=move b;let t=-a[0];}",
+            52,
+            56,
+        ),
+        (
+            "fn Main(){let a=[];let b=move a;for x in b{}let t=not a[0];}",
+            54,
+            58,
+        ),
+        (
+            "fn Main(){let a=[];let b=move a;let c=move b;for x in a{let y=x+1;}}",
+            16,
+            18,
+        ),
+    ];
+    for (source, start, end) in cases {
+        for verb in ["check", "run"] {
+            let (status, output) = invoke(verb, source, "f0-0005-b-v1");
+            assert_eq!(status, 1, "{verb} {source}: {output}");
+            assert_primary(one_diagnostic(&output), "NX-E0103", None, start, end);
+            assert_eq!(
+                output
+                    .matches("\"schema_version\":1,\"diagnostic_namespace\"")
+                    .count(),
+                1,
+                "{verb} {source}: {output}"
+            );
+        }
+    }
+}
+
+#[test]
+fn moved_empty_array_chains_reject_every_consumer_before_lowering() {
+    let consumers = [
+        ("neg", "let t=-a[0];"),
+        ("not", "let t=not a[0];"),
+        ("binary", "let t=a[0]+1;"),
+        ("index", "let t=a[0];"),
+        ("argument", "H(a[0]);"),
+        ("closure", "let f=fn [view a](){let y=a[0]+1;};Drop(f);"),
+        ("for_source", "for x in a{let y=x+1;}"),
+        ("last_index", "let t={last}[0]+1;"),
+        ("for_last", "for x in {last}{let y=x+1;}"),
+    ];
+    for length in 1..=4 {
+        let names = (1..=length).map(|n| format!("b{n}")).collect::<Vec<_>>();
+        let last = names.last().unwrap();
+        let mut moves = String::new();
+        let mut prior = "a";
+        for name in &names {
+            moves.push_str(&format!("let {name}=move {prior};"));
+            prior = name;
+        }
+        for interposed_for in [false, true] {
+            for (kind, consumer) in consumers {
+                let header = if kind == "argument" {
+                    "fn H(x:view I64){}"
+                } else {
+                    ""
+                };
+                let interposed = if interposed_for {
+                    format!("for q in {last}{{}}")
+                } else {
+                    String::new()
+                };
+                let consumer = consumer.replace("{last}", last);
+                let source = format!("{header}fn Main(){{let a=[];{moves}{interposed}{consumer}}}");
+                let constructor = source.find("[]").unwrap() as u64;
+                let use_of_source = source.rfind("a[0]").map(|site| site as u64);
+                let unresolved_move = source.find("move b1").map(|site| site as u64);
+                let iterable = source.find("for q in ").map(|site| site as u64 + 9);
+                let (code, subcause, start, end) = match kind {
+                    "neg" | "not" if length == 1 && !interposed_for => {
+                        let start = use_of_source.unwrap();
+                        ("NX-E0202", Some("definitely_consumed"), start, start + 1)
+                    }
+                    "neg" | "not" => {
+                        let start = use_of_source.unwrap();
+                        ("NX-E0103", None, start, start + 4)
+                    }
+                    "binary" | "argument" | "closure" if length == 1 && !interposed_for => {
+                        let (start, end) = if kind == "closure" {
+                            let start = source.find("view a").unwrap() as u64;
+                            (start, start + 6)
+                        } else {
+                            let start = use_of_source.unwrap();
+                            (start, start + 1)
+                        };
+                        ("NX-E0202", Some("definitely_consumed"), start, end)
+                    }
+                    "binary" | "argument" | "closure" if length == 1 => {
+                        let start = iterable.unwrap();
+                        ("NX-E0103", None, start, start + last.len() as u64)
+                    }
+                    "binary" | "argument" | "closure" => {
+                        let start = unresolved_move.unwrap();
+                        ("NX-E0103", None, start, start + "move b1".len() as u64)
+                    }
+                    _ => ("NX-E0103", None, constructor, constructor + 2),
+                };
+                for verb in ["check", "run"] {
+                    let (status, output) = invoke(verb, &source, "f0-0005-b-v1");
+                    assert_eq!(status, 1, "{verb} {source}: {output}");
+                    assert_primary(one_diagnostic(&output), code, subcause, start, end);
+                    assert_eq!(
+                        output
+                            .matches("\"schema_version\":1,\"diagnostic_namespace\"")
+                            .count(),
+                        1,
+                        "{verb} {source}: {output}"
+                    );
+                }
+            }
+        }
+        let positive = format!("fn Main(){{let a=[1];{moves}let t={last}[0]+1;}}");
+        for verb in ["check", "run"] {
+            let (status, output) = invoke(verb, &positive, "f0-0005-b-v1");
+            assert_eq!(status, 0, "{verb} {positive}: {output}");
+        }
+        let positive_for = format!("fn Main(){{let a=[1];{moves}for x in {last}{{let y=x+1;}}}}");
+        let start = positive_for.find("for x in ").unwrap() as u64;
+        for verb in ["check", "run"] {
+            let (status, output) = invoke(verb, &positive_for, "f0-0005-b-v1");
+            assert_eq!(status, 1, "{verb} {positive_for}: {output}");
+            assert_primary(one_diagnostic(&output), "NX-E0006", None, start, start + 3);
+        }
+    }
+}

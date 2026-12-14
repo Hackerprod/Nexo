@@ -4040,6 +4040,9 @@ struct Checker<'a> {
     range_for_spans: HashSet<(u64, u64)>,
     array_for_candidates: HashSet<(u64, u64, u64, u64)>,
     deferred_for_candidates: HashMap<(u64, u64), (Span, u64)>,
+    move_successors: HashMap<u64, Vec<u64>>,
+    deferred_for_bindings: HashSet<u64>,
+    deferred_moves: Vec<(Span, u64)>,
     allowed_range_spans: HashSet<(u64, u64)>,
 }
 
@@ -8703,6 +8706,75 @@ impl Checker<'_> {
             .or_else(|| self.binding_variable_at_source(value))
     }
 
+    fn binding_site_at_source(&self, e: &Expr) -> Option<u64> {
+        let mut e = e;
+        while let Expr::Group(inner, _) = e {
+            e = inner;
+        }
+        let Expr::Name(_, span) = e else {
+            return None;
+        };
+        match self.resolved.uses.get(&span.start) {
+            Some(ResolvedUse::Local(local)) => Some(local.name_span.start),
+            _ => None,
+        }
+    }
+
+    fn moved_binding_site(&self, e: &Expr) -> Option<u64> {
+        let mut e = e;
+        while let Expr::Group(inner, _) = e {
+            e = inner;
+        }
+        let Expr::Unary {
+            mode: Mode::Consume,
+            value,
+            ..
+        } = e
+        else {
+            return None;
+        };
+        self.binding_site_at_source(value)
+    }
+
+    fn projection_binding_site(&self, e: &Expr) -> Option<u64> {
+        match e {
+            Expr::Group(inner, _) => self.projection_binding_site(inner),
+            Expr::Index { target, .. } => self.projection_binding_site(target),
+            _ => self.binding_site_at_source(e),
+        }
+    }
+
+    fn deferred_transfer_is_lowerable(&mut self, e: &Expr) -> bool {
+        let Some(start) = self.projection_binding_site(e) else {
+            return true;
+        };
+        let mut pending = vec![start];
+        let mut seen = HashSet::new();
+        while let Some(site) = pending.pop() {
+            if !seen.insert(site) {
+                continue;
+            }
+            let Some(successors) = self.move_successors.get(&site).cloned() else {
+                continue;
+            };
+            for next in successors {
+                if (self.move_successors.contains_key(&next)
+                    || self.deferred_for_bindings.contains(&next))
+                    && self
+                        .graph
+                        .locals
+                        .get(&next)
+                        .and_then(|known| known.variable)
+                        .is_some_and(|id| self.concrete(id).is_none())
+                {
+                    return false;
+                }
+                pending.push(next);
+            }
+        }
+        true
+    }
+
     // Grouping has no diagnostic site of its own. Every expression site
     // passed to the solver or a diagnostic constructor uses this span.
     fn primary_span(e: &Expr) -> Span {
@@ -9140,6 +9212,9 @@ impl Checker<'_> {
         // harvests their entire maps after every function; stale variable
         // IDs would be looked up in this function's fresh type-node table.
         self.graph.locals.clear();
+        self.move_successors.clear();
+        self.deferred_for_bindings.clear();
+        self.deferred_moves.clear();
         self.graph.eligible_shapes.clear();
         self.graph.preseeded_children.clear();
         self.graph.projected_bases.clear();
@@ -9986,6 +10061,9 @@ impl Checker<'_> {
             }
             Type::Deferred(id) => {
                 if !self.planning {
+                    if let Some(site) = self.binding_site_at_source(iterable) {
+                        self.deferred_for_bindings.insert(site);
+                    }
                     self.deferred_for_candidates.insert(
                         (for_span.start, for_span.end),
                         (Self::primary_span(iterable), id),
@@ -10008,7 +10086,14 @@ impl Checker<'_> {
         // node. Preserve that identity on the loop binding just as an index
         // expression does; otherwise uses of the alias become detached from
         // the element constraints (and later writes can panic during replay).
-        let item_variable = if self.f5 {
+        // A loop cannot use a consumed binding to establish a new element
+        // witness for its old constructor. Ownership diagnoses the read;
+        // inference must not borrow the stale element identity meanwhile.
+        let item_variable = if self.f5
+            && !self
+                .binding_site_at_source(iterable)
+                .is_some_and(|site| self.move_successors.contains_key(&site))
+        {
             self.expression_variable(iterable)
                 .or_else(|| self.binding_variable_at_source(iterable))
                 .or_else(|| self.moved_source_variable(iterable))
@@ -10368,6 +10453,11 @@ impl Checker<'_> {
         } else {
             None
         };
+        if !self.planning
+            && let Some(from) = self.moved_source_variable(value)
+        {
+            self.deferred_moves.push((Self::primary_span(value), from));
+        }
         let nominal_sources = self
             .graph
             .occurrences
@@ -10396,6 +10486,9 @@ impl Checker<'_> {
                 nominal_sources,
             },
         );
+        if let Some(site) = self.moved_binding_site(value) {
+            self.move_successors.entry(site).or_default().push(ns.start);
+        }
         if let Some(id) = variable {
             if self.planning {
                 let root = self.root(id);
@@ -14092,7 +14185,8 @@ impl Checker<'_> {
                     return Ok(Type::Tainted);
                 }
                 if got != Type::I64
-                    && !matches!(got, Type::Deferred(id) if self.concrete(id).is_some_and(|(ty, _)| ty == Type::I64))
+                    && !(matches!(got, Type::Deferred(id) if self.concrete(id).is_some_and(|(ty, _)| ty == Type::I64))
+                        && self.deferred_transfer_is_lowerable(value))
                 {
                     return Err(mismatch(
                         Self::primary_span(value),
@@ -14110,7 +14204,8 @@ impl Checker<'_> {
                     return Ok(Type::Tainted);
                 }
                 if got != Type::Bool
-                    && !matches!(got, Type::Deferred(id) if self.concrete(id).is_some_and(|(ty, _)| ty == Type::Bool))
+                    && !(matches!(got, Type::Deferred(id) if self.concrete(id).is_some_and(|(ty, _)| ty == Type::Bool))
+                        && self.deferred_transfer_is_lowerable(value))
                 {
                     return Err(mismatch(
                         Self::primary_span(value),
@@ -17944,6 +18039,9 @@ pub(crate) fn check_with_partial_limit(
         range_for_spans: HashSet::new(),
         array_for_candidates: HashSet::new(),
         deferred_for_candidates: HashMap::new(),
+        move_successors: HashMap::new(),
+        deferred_for_bindings: HashSet::new(),
+        deferred_moves: Vec::new(),
         allowed_range_spans: HashSet::new(),
         graph: InferenceGraph {
             equality_clock: std::rc::Rc::new(std::cell::Cell::new(0)),
@@ -18025,6 +18123,20 @@ pub(crate) fn check_with_partial_limit(
         if let Err(error) = checker.function(function) {
             checker.record_error(error);
         }
+        if checker.errors.is_empty() {
+            for (span, id) in std::mem::take(&mut checker.deferred_moves) {
+                if checker.concrete(id).is_none() {
+                    checker.record_error(names::diagnostic(
+                        "NX-E0103",
+                        None,
+                        Stage::Types,
+                        Operation::TypesInfer,
+                        span,
+                    ));
+                    break;
+                }
+            }
+        }
         for (_, (iterable_span, id)) in std::mem::take(&mut checker.deferred_for_candidates) {
             if let Some((ty, _)) = checker.concrete(id) {
                 match ty {
@@ -18038,6 +18150,14 @@ pub(crate) fn check_with_partial_limit(
                         &other,
                     )),
                 }
+            } else if checker.errors.is_empty() {
+                checker.record_error(names::diagnostic(
+                    "NX-E0103",
+                    None,
+                    Stage::Types,
+                    Operation::TypesInfer,
+                    iterable_span,
+                ));
             }
         }
         inferred.range_fors.extend(checker.range_for_spans.drain());
@@ -19668,6 +19788,9 @@ mod quota_tests {
             range_for_spans: HashSet::new(),
             array_for_candidates: HashSet::new(),
             deferred_for_candidates: HashMap::new(),
+            move_successors: HashMap::new(),
+            deferred_for_bindings: HashSet::new(),
+            deferred_moves: Vec::new(),
             allowed_range_spans: HashSet::new(),
             closures: HashMap::new(),
             saved_closures: HashMap::new(),
