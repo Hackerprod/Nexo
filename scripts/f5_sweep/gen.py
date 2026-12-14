@@ -223,6 +223,18 @@ CALL_ITERANDS = (
 
 MOVED_DEFERRED_USES = ("-a[0]", "not a[0]", "a[0]+1", "a[0]==1")
 
+MOVED_DEFERRED_NO_FOR = (
+    ("let", "let t=b[0];let u=t+1;"),
+    ("binary", "let t=b[0]+1;"),
+    ("nested_binary", "let t=(b[0]+1)*2;"),
+    ("unary", "let t=-b[0];"),
+    ("not", "let t=not b[0];"),
+    ("call", "H(b[0]);"),
+    ("if", "if b[0]==1{}"),
+    ("while", "while b[0]==1{break;}"),
+    ("closure", "let f=fn [view b](){let t=b[0]+1;};Drop(f);"),
+)
+
 
 def programs(seed: int, limit: int | None = None, roles=None, exprs=None, apis=None):
     """roles/exprs: listas de nombres para restringir el espacio (el corpus es el del filtro)."""
@@ -350,6 +362,14 @@ def programs(seed: int, limit: int | None = None, roles=None, exprs=None, apis=N
             yield {"id": hashlib.sha256(src.encode()).hexdigest()[:12], "src": src,
                    "axes": {"role": "moved_deferred_projection", "use": use,
                             "concrete": concrete, "path": path}}
+    if roles is None or "moved_deferred_no_for" in roles:
+        for concrete, (context, body) in itertools.product((False, True), MOVED_DEFERRED_NO_FOR):
+            element = "[1]" if concrete else "[]"
+            helper = "fn H(x:view I64){}" if context == "call" else ""
+            src = f"{helper}fn Main(){{let a={element};let b=move a;{body}}}"
+            yield {"id": hashlib.sha256(src.encode()).hexdigest()[:12], "src": src,
+                   "axes": {"role": "moved_deferred_no_for", "context": context,
+                            "concrete": concrete}}
 
 
 def corpus_sha(items) -> str:

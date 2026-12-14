@@ -442,14 +442,20 @@ fn moved_deferred_array_projection_reports_consumption_for_every_operator() {
         ("a[0]==1", "NX-E0202", Some("definitely_consumed"), 1),
     ];
     for (use_expr, code, subcause, width) in uses {
-        for prefix in [
-            "let a=[];let b=move a;let c=b[0]+1;",
-            "let a=[];let c=a[0]+1;let f=fn [move a](){};",
-            "var a=[];for x in move a{let y=x;let c=y+1;}",
+        for (path, prefix) in [
+            ("binding", "let a=[];let b=move a;let c=b[0]+1;"),
+            ("closure", "let a=[];let c=a[0]+1;let f=fn [move a](){};"),
+            ("for", "var a=[];for x in move a{let y=x;let c=y+1;}"),
         ] {
             let source = format!("fn Main(){{{prefix}let t={use_expr};}}");
             let concrete = source.replacen("a=[]", "a=[1]", 1);
-            for source in [&source, &concrete] {
+            for (is_concrete, source) in [(false, &source), (true, &concrete)] {
+                let (code, subcause, width) =
+                    if path == "binding" && !is_concrete && use_expr == "not a[0]" {
+                        ("NX-E0202", Some("definitely_consumed"), 1)
+                    } else {
+                        (code, subcause, width)
+                    };
                 let start = source.rfind("a[0]").unwrap() as u64;
                 for verb in ["check", "run"] {
                     let (status, output) = invoke(verb, source, "f0-0005-b-v1");
@@ -969,6 +975,37 @@ fn captured_alias_after_prior_element_write_keeps_exact_type() {
             let (status, output) = invoke(verb, source, "f0-0005-b-v1");
             assert_eq!(status, 1, "{verb}: {output}");
             assert_primary(one_diagnostic(&output), code, subcause, start, end);
+        }
+    }
+}
+
+#[test]
+fn moved_empty_array_without_for_keeps_constructor_rejection() {
+    let cases = [
+        ("fn Main(){let a=[];let b=move a;let t=b[0]+1;}", 16),
+        ("fn Main(){let a=[];let b=move a;let t=b[0];let u=t+1;}", 16),
+        ("fn Main(){let a=[];let b=move a;let t=(b[0]+1)*2;}", 16),
+        ("fn Main(){let a=[];let b=move a;let t=-b[0];}", 16),
+        ("fn Main(){let a=[];let b=move a;let t=not b[0];}", 16),
+        (
+            "fn H(x:view I64){}fn Main(){let a=[];let b=move a;H(b[0]);}",
+            34,
+        ),
+        ("fn Main(){let a=[];let b=move a;if b[0]==1{}}", 16),
+        ("fn Main(){let a=[];let b=move a;while b[0]==1{break;}}", 16),
+        (
+            "fn Main(){let a=[];let b=move a;let f=fn [view b](){let t=b[0]+1;};Drop(f);}",
+            16,
+        ),
+    ];
+    for (source, start) in cases {
+        for verb in ["check", "run"] {
+            let (status, output) = invoke(verb, source, "f0-0005-b-v1");
+            assert_eq!(status, 1, "{verb} {source}: {output}");
+            let diagnostic = one_diagnostic(&output);
+            assert_primary(diagnostic, "NX-E0103", None, start, start + 2);
+            assert_eq!(field(diagnostic, "stage"), "types");
+            assert_eq!(field(diagnostic, "operation"), "types.infer");
         }
     }
 }

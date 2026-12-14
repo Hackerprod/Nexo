@@ -8526,8 +8526,19 @@ impl Lower<'_> {
                                         Some(ResolvedType::Unresolved)
                                     );
                                     if unresolved && self.emission == EmissionMode::Live {
-                                        completed_value = Some(Err(CompileError::InvalidIr(
-                                            "live unresolved index base",
+                                        // An already consumed root has an ownership
+                                        // diagnostic even when its deferred index base
+                                        // has no type to emit. Check that existing
+                                        // ownership fact before the IR-only guard.
+                                        let consumed =
+                                            place_parts(inner).ok().and_then(|(root, _)| {
+                                                let name = place_name(root)?;
+                                                let local = self.get(name).ok()?;
+                                                self.check_available(local, root.span().clone())
+                                                    .err()
+                                            });
+                                        completed_value = Some(Err(consumed.unwrap_or(
+                                            CompileError::InvalidIr("live unresolved index base"),
                                         )));
                                         continue;
                                     }

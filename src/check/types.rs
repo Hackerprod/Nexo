@@ -10332,13 +10332,7 @@ impl Checker<'_> {
             self.graph.type_node_mut(&id).unwrap().bottom_only = self
                 .graph
                 .has(&span_key(value.span()), OccurrenceFlag::Divergent);
-            // `move` transfers the value, not its monomorphic type identity.
-            // Keep the destination on the source's deferred graph so a later
-            // constraint on `b[0]` also resolves `a[0]` for ownership checks.
-            let source_variable = self
-                .expression_variable(value)
-                .or_else(|| self.moved_source_variable(value));
-            if let Some(from) = source_variable {
+            if let Some(from) = self.expression_variable(value) {
                 self.unify(
                     visit,
                     Type::Deferred(id),
@@ -10348,6 +10342,27 @@ impl Checker<'_> {
                     Self::primary_span(value),
                     false,
                 )?;
+            } else if let Some(from) = self.moved_source_variable(value) {
+                // A move carries the established Array shape into the new
+                // binding. Its still unknown element is a fresh variable:
+                // constraints on the destination cannot retroactively prove
+                // the source constructor outside a For element alias.
+                let from_root = self.root(from);
+                if let Some(from_child) = self.graph.type_nodes[&from_root].array_child {
+                    let at = Self::primary_span(value);
+                    let child = self.require_array(id, &at)?;
+                    if let Some((known, known_origin)) = self.concrete(from_child) {
+                        self.unify(
+                            visit,
+                            Type::Deferred(child),
+                            known,
+                            at.clone(),
+                            known_origin,
+                            at,
+                            false,
+                        )?;
+                    }
+                }
             }
             Some(id)
         } else {

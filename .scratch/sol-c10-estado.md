@@ -1,0 +1,24 @@
+﻿# F5-L06b C10 — en validación
+
+- Inicio: clon nuevo D:/nexo-work/sol-l06b-c10 desde origin/f5-b3b-l06b@81c314536ca514f863d70518e944bb324a9880cf; base origin/main@61eb1395a2ffc85711f1977067732586c1558005.
+- Comando: git fetch origin; git clone --branch f5-b3b-l06b. Resultado: rama limpia, HEAD igual al remoto.
+- Etapa pendiente: localizar y limitar unificación diferida fuera de For; regresiones exactas, sensibilidad, sweep, puertas y publicación.
+- Logs: D:/nexo-work/sol-l06b-c10-logs/ (por crear).
+
+## Etapa 1 — causa y cambio
+- Comandos: `git diff origin/main..81c3145 -- src/check/types.rs`; `probe.py` con binarios de main y candidato r4. Resultado: `finish_let` une `let b=move a` al grafo diferido de `a` fuera de For; main rechaza el repro con NX-E0103/types.infer `[16,18)` y candidato r4 lo acepta. Otras variantes de `let`, llamada, `if`, `while` y closure muestran la misma familia. Log: D:/nexo-work/sol-l06b-c10-logs/probe.py.
+- Cambio de trabajo: quitar solo la rama `moved_source_variable` de `finish_let`; se conserva su uso en `prepare_for_type`, que liga el elemento del `for`. Ocho casos de regresión exacta añadidos a `tests/f0005_l06b.rs` (ya registrado en suite.rs).
+- Compilación: primer intento con heavy-lock exit 75, ocupado por sesión `d-l06br4-full-v05`; reintento pendiente. Log: D:/nexo-work/sol-l06b-c10-logs/build.log.
+- Barrido ampliado: `moved_deferred_no_for` en `scripts/f5_sweep/gen.py`, nueve contextos × elementos `[]`/`[1]`; `python -B -m scripts.f5_sweep.selftest` exit 0.
+- Pendiente: compilar con heavy-lock y comprobar todos los resultados; no hay veredicto de D/D'.
+
+## Etapa 2 — interacción y solución
+- Comandos: compilaciones `cargo build --locked --offline` con heavy-lock (logs `build.log`, `diagnose-build.log`, `fix-build.log`, `shape-build.log`); `probe-candidate.py`, `probe-ice.py`, `ice-grid.py` en D:/nexo-work/sol-l06b-c10-logs/.
+- Diagnóstico comprobado con instrumentación temporal retirada: `InvalidIr("live unresolved index base")` en lowering, al perder `b` la forma Array. La copia de forma Array al destino de `move` usa elemento diferido nuevo y copia solo el elemento ya concreto; no une el elemento nuevo al origen. El lowering consulta disponibilidad de una raíz consumida antes de elevar el error de IR por índice sin tipo.
+- Resultado en binario debug actual: repro exacto y otras 8 formas sin For rechazan NX-E0103/types.infer `[16,18)` (`call`: `[34,36)`); `move a; b[0]+1; -a[0]`, `not a[0]`, `a[0]+1` y `a[0]==1` rechazan NX-E0202/definitely_consumed en raíz `a`, sin internal_error.
+- `cargo fmt --all`, `git diff --check`, self-test de `f5_sweep`, C0 `240 (+5 reviewed)` exit 0. Pruebas dirigidas y puerta completa pendientes.
+
+## Etapa 3 — pruebas dirigidas y publicación parcial
+- `cargo nextest run --locked --offline --profile default --retries 0 -E 'test(f0005_l06b)'` con heavy-lock: 25/25, exit 0; log D:/nexo-work/sol-l06b-c10-logs/targeted2.log. Primer intento 23/24 antes de corregir expectativa exacta de `not a[0]` vacío (`E0202` actual), log `targeted.log`.
+- Registro `tests/suite.rs`: el módulo `f0005_l06b` ya está registrado (líneas 38-39); no se precisa un segundo registro.
+- Pendiente: sensibilidad en copias con SHA, suites completas, sweep ≥15.000, RD, identidad, MAP, puerta completa en clon limpio y push final. Hito parcial listo para publicar como «en validación».
