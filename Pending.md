@@ -771,3 +771,7 @@ Las dos deudas [C] restantes son de paridad de diagnósticos derivados; no se cl
 - [C] Confirmar con ADR J §8.2 la escritura al alias de iteración: sobre Array, `fn Main(){var a=[1];for x in a{x=2;}}` da NX-E1105/permission_escalation; sobre rango, `fn Main(){for x in 0..<1{x=2;}}` da NX-E0105. Dueño: coordinador, 2026-12-19.
 - [C] Mantener en `scripts/f5_sweep/gen.py` los ejes For Array de alias diferido usado, `[a]`, `for y in x` y mutación posterior de `var a=[]`, y revisar sus transiciones con el siguiente barrido. Dueño: coordinador, 2026-12-19.
 - La implementacion no declara PASS de D/D' ni aprobacion de F5. La validacion independiente debe recibir el arbol y los artefactos registrados, y confirmar la fidelidad al alcance.
+
+## F5-L06b ciclo 11 — mutante nominal (2026-12-14)
+
+- `v05` retira la escritura de `expression_types` en `prepare_for_type` para el iterando Array. Pasó el filtro dirigido y las suites `default` completas (2.351 debug, 2.353 release); 144 programas de closure como iterando en `check/run` tampoco lo distinguieron. La expresión ya registró su tipo en `check_against_context_one` y la materialización final lo resuelve con el mismo grafo, de modo que la escritura parece redundante en la ruta alcanzable. Revisar este nominal en la siguiente campaña sobre el código vigente, especialmente si cambia la representación de llamadas de closure. `v09` quedó muerto por la regresión de primario exacto en una cadena de `move` seguida de `for`.

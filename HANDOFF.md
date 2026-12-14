@@ -1,5 +1,9 @@
 # Continuación de Nexo
 
+## F5-L06b ciclo 11 — transferencias diferidas (2026-12-14, en validación)
+
+La rama `f5-b3b-l06b` contiene el arreglo general de cadenas de `move` sobre Array diferido y regresiones exactas de los tres programas de D/D' r5. El código y los tests quedaron congelados en `ccfa938`; el arnés incluye longitud 0–4 por consumidor, con y sin `for`. Puerta completa en clon limpio: 2.351/2.351 debug y 2.353/2.353 release, RD 152/152 por modo, C0 240 (+5 revisados), identidad 2.712 pares sin cambios, objetivo 15/29 y margen `/MAP` +10.840 B. El barrido de 15.329 programas únicos y otro de 864 cadenas no encontraron `internal_error` nuevo ni aceptación nueva sin `for`. Los eventos brutos no iguales del clasificador pertenecen a 52 programas cuyo exit y diagnósticos exactos ya eran iguales en C10. Cuatro mutantes murieron por fallo de regresión; `v09` tiene contraejemplo exacto y `v05` pasó suites completas debug/release y 144 programas dirigidos sin diferencia. D/D' aún no han validado este árbol ni se declara aprobación de F5.
+
 ## F5-L06b ciclo 6 — estado de implementación (2026-12-10)
 
 El informe D r2 sobre `a091164` confirmó corregidos los cuatro bloqueantes de r1 y encontró dos `internal_error` nuevos: captura por closure del alias diferido de `for` Array y llamada a closure como iterando. El ciclo 6 corrigió ambos mecanismos, añadió regresiones exactas y ejes al barrido, y resolvió el tercer `internal_error` señalado por D' r2. Las referencias inferiores a «320 sin adjudicar» son registros históricos del ciclo 2: D y D' r1 adjudicaron las cuatro firmas como correctas, según `Pending.md` y las notas de L06b. La evidencia del implementador está en `.scratch/sol-c6-estado.md`; D y D' aún no han emitido veredicto para este árbol.

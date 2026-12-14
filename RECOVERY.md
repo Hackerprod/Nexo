@@ -1,5 +1,9 @@
 # Recuperación de Nexo
 
+## F5-L06b ciclo 11 (2026-12-14, en validación)
+
+Continuar desde la rama remota `f5-b3b-l06b`; el código y las regresiones de C11 están en `ccfa938`. El defecto de r5 era una cadena de transferencias `move` que dejaba un destino diferido sin tipo antes del lowering; la solución registra aristas dirigidas y rechaza con NX-E0103 cualquier flujo que no pueda materializarse. Los tres repros de D/D' igualan código, subcausa y primario de `main`. La puerta completa, RD, identidad, barrido de más de 15.000 programas, generador exhaustivo de cadenas, sensibilidad y `/MAP` están registrados en las notas de implementación de F5-L06b; todos los archivos mutados se restauraron por SHA-256. `v05` sigue nominal con revisión fechada en `Pending.md`; `v09` fue distinguido y murió por regresión. Falta la revisión independiente de D/D' sobre este árbol, y no se declara PASS ni aprobación de fase.
+
 ## F5-L06b ciclo 6 — recuperación (2026-12-10)
 
 Clon nuevo `D:/nexo-work/sol-l06b-c6` desde `origin/f5-b3b-l06b@a091164`. Reproducir primero B1 (captura del elemento diferido por closure) y B2 (llamada a closure como iterando), más los mutantes n13/n14. El estado verificable y los pendientes nominales están en `.scratch/sol-c6-estado.md` y `Pending.md`. Las menciones inferiores a «320 sin adjudicar» describen el ciclo 2; D y D' r1 ya adjudicaron las cuatro firmas con gemelos y ADR. No se declara PASS de D/D'.
