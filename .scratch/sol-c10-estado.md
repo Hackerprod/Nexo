@@ -22,3 +22,8 @@
 - `cargo nextest run --locked --offline --profile default --retries 0 -E 'test(f0005_l06b)'` con heavy-lock: 25/25, exit 0; log D:/nexo-work/sol-l06b-c10-logs/targeted2.log. Primer intento 23/24 antes de corregir expectativa exacta de `not a[0]` vacío (`E0202` actual), log `targeted.log`.
 - Registro `tests/suite.rs`: el módulo `f0005_l06b` ya está registrado (líneas 38-39); no se precisa un segundo registro.
 - Pendiente: sensibilidad en copias con SHA, suites completas, sweep ≥15.000, RD, identidad, MAP, puerta completa en clon limpio y push final. Hito parcial listo para publicar como «en validación».
+
+## Etapa 4 — puerta limpia inicial y corrección
+- `sh scripts/validate.sh` en clon limpio `D:/nexo-work/sol-l06b-c10-clean@07ff7a5` con heavy-lock: FAIL dirigido en `i07c_structural_invariants::grouped_operands_keep_one_causal_primary` por una nueva expresión cruda `root.span().clone()` en lower.rs; nextest debug 1912 pasados, 1 fallido, 436 sin ejecutar. Log D:/nexo-work/sol-l06b-c10-logs/fullgate.log. Ningún resultado de esta puerta se cuenta como éxito.
+- Corrección: `parse::expression_primary_span(root)` en la comprobación de disponibilidad; conserva `[52,53)` para la raíz Name y evita una nueva expresión de span crudo. `python -B scripts/i07c_span_audit.py --self-test-names-effects-lowering` exit 0, baseline lower 81/81 y grupos 8/8; `--names-effects-lowering` exit 0.
+- `python -B scripts/i07c_span_audit.py --self-test` completo mostró un baseline histórico de types.rs no actualizado (línea 7078) en el árbol c10; no fue el test de la puerta. Puerta completa corregida pendiente.

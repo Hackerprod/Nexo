@@ -8534,8 +8534,11 @@ impl Lower<'_> {
                                             place_parts(inner).ok().and_then(|(root, _)| {
                                                 let name = place_name(root)?;
                                                 let local = self.get(name).ok()?;
-                                                self.check_available(local, root.span().clone())
-                                                    .err()
+                                                self.check_available(
+                                                    local,
+                                                    parse::expression_primary_span(root),
+                                                )
+                                                .err()
                                             });
                                         completed_value = Some(Err(consumed.unwrap_or(
                                             CompileError::InvalidIr("live unresolved index base"),
