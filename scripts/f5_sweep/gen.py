@@ -235,6 +235,18 @@ MOVED_DEFERRED_NO_FOR = (
     ("closure", "let f=fn [view b](){let t=b[0]+1;};Drop(f);"),
 )
 
+MOVED_CHAIN_CONSUMERS = (
+    ("neg", "let t=-a[0];"),
+    ("not", "let t=not a[0];"),
+    ("binary", "let t=a[0]+1;"),
+    ("index", "let t=a[0];"),
+    ("argument", "H(a[0]);"),
+    ("closure", "let f=fn [view a](){let t=a[0]+1;};Drop(f);"),
+    ("for_source", "for x in a{let t=x+1;}"),
+    ("last_index", "let t={last}[0]==1;"),
+    ("for_last", "for x in {last}{let t=x==1;}"),
+)
+
 
 def programs(seed: int, limit: int | None = None, roles=None, exprs=None, apis=None):
     """roles/exprs: listas de nombres para restringir el espacio (el corpus es el del filtro)."""
@@ -369,6 +381,23 @@ def programs(seed: int, limit: int | None = None, roles=None, exprs=None, apis=N
             src = f"{helper}fn Main(){{let a={element};let b=move a;{body}}}"
             yield {"id": hashlib.sha256(src.encode()).hexdigest()[:12], "src": src,
                    "axes": {"role": "moved_deferred_no_for", "context": context,
+                            "concrete": concrete}}
+    if roles is None or "moved_array_chain" in roles:
+        for length, (consumer, body), interposed_for, concrete in itertools.product(
+            range(5), MOVED_CHAIN_CONSUMERS, (False, True), (False, True)
+        ):
+            names = ["a"] + [f"b{n}" for n in range(1, length + 1)]
+            last = names[-1]
+            moves = "".join(f"let {target}=move {source};"
+                            for source, target in zip(names, names[1:]))
+            interposed = f"for q in {last}{{}}" if interposed_for else ""
+            helper = "fn H(x:view I64){}" if consumer == "argument" else ""
+            element = "[1]" if concrete else "[]"
+            src = (f"{helper}fn Main(){{let a={element};{moves}{interposed}"
+                   + body.replace("{last}", last) + "}")
+            yield {"id": hashlib.sha256(src.encode()).hexdigest()[:12], "src": src,
+                   "axes": {"role": "moved_array_chain", "length": length,
+                            "consumer": consumer, "interposed_for": interposed_for,
                             "concrete": concrete}}
 
 

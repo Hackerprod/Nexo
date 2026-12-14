@@ -189,6 +189,18 @@ def main():
     it = item(e1, e1)
     it["results"]["cand-debug:run"] = e2
     assert "divergencia check/run" in {c for c, _ in classify.classify(it, [])}
+    from . import gen
+    chains = list(gen.programs(20261214, roles=["moved_array_chain"]))
+    expected = {(length, consumer, interposed, concrete)
+                for length in range(5)
+                for consumer, _ in gen.MOVED_CHAIN_CONSUMERS
+                for interposed in (False, True)
+                for concrete in (False, True)}
+    assert len(chains) == len(expected) == 180
+    assert {(it["axes"]["length"], it["axes"]["consumer"],
+             it["axes"]["interposed_for"], it["axes"]["concrete"])
+            for it in chains} == expected
+    assert len({it["src"] for it in chains}) == len(chains)
     print("selftest ok")
 
 
