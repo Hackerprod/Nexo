@@ -4041,7 +4041,8 @@ struct Checker<'a> {
     array_for_candidates: HashSet<(u64, u64, u64, u64)>,
     deferred_for_candidates: HashMap<(u64, u64), (Span, u64)>,
     move_successors: HashMap<u64, Vec<u64>>,
-    deferred_for_bindings: HashSet<u64>,
+    // A for or projection needs the terminal binding type to emit a value.
+    required_deferred_bindings: HashSet<u64>,
     deferred_moves: Vec<(Span, u64)>,
     allowed_range_spans: HashSet<(u64, u64)>,
 }
@@ -8744,6 +8745,8 @@ impl Checker<'_> {
         }
     }
 
+    // No consumer may infer an old element through a move chain while a
+    // required destination still lacks a witness for lowering.
     fn deferred_transfer_is_lowerable(&mut self, e: &Expr) -> bool {
         let Some(start) = self.projection_binding_site(e) else {
             return true;
@@ -8759,7 +8762,7 @@ impl Checker<'_> {
             };
             for next in successors {
                 if (self.move_successors.contains_key(&next)
-                    || self.deferred_for_bindings.contains(&next))
+                    || self.required_deferred_bindings.contains(&next))
                     && self
                         .graph
                         .locals
@@ -9213,7 +9216,7 @@ impl Checker<'_> {
         // IDs would be looked up in this function's fresh type-node table.
         self.graph.locals.clear();
         self.move_successors.clear();
-        self.deferred_for_bindings.clear();
+        self.required_deferred_bindings.clear();
         self.deferred_moves.clear();
         self.graph.eligible_shapes.clear();
         self.graph.preseeded_children.clear();
@@ -10062,7 +10065,7 @@ impl Checker<'_> {
             Type::Deferred(id) => {
                 if !self.planning {
                     if let Some(site) = self.binding_site_at_source(iterable) {
-                        self.deferred_for_bindings.insert(site);
+                        self.required_deferred_bindings.insert(site);
                     }
                     self.deferred_for_candidates.insert(
                         (for_span.start, for_span.end),
@@ -14652,6 +14655,9 @@ impl Checker<'_> {
                     .graph
                     .has(&span_key(target.span()), OccurrenceFlag::Deferred)
                 {
+                    if let Some(site) = self.projection_binding_site(target) {
+                        self.required_deferred_bindings.insert(site);
+                    }
                     if let Some(id) = self.expression_variable(target) {
                         let root = self.root(id);
                         let child = if self.graph.type_nodes[&root].array_child.is_some() {
@@ -18040,7 +18046,7 @@ pub(crate) fn check_with_partial_limit(
         array_for_candidates: HashSet::new(),
         deferred_for_candidates: HashMap::new(),
         move_successors: HashMap::new(),
-        deferred_for_bindings: HashSet::new(),
+        required_deferred_bindings: HashSet::new(),
         deferred_moves: Vec::new(),
         allowed_range_spans: HashSet::new(),
         graph: InferenceGraph {
@@ -19789,7 +19795,7 @@ mod quota_tests {
             array_for_candidates: HashSet::new(),
             deferred_for_candidates: HashMap::new(),
             move_successors: HashMap::new(),
-            deferred_for_bindings: HashSet::new(),
+            required_deferred_bindings: HashSet::new(),
             deferred_moves: Vec::new(),
             allowed_range_spans: HashSet::new(),
             closures: HashMap::new(),

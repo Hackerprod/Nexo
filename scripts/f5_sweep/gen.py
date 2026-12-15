@@ -401,6 +401,50 @@ def programs(seed: int, limit: int | None = None, roles=None, exprs=None, apis=N
                             "concrete": concrete}}
 
 
+    if roles is None or "moved_array_interleave" in roles:
+        # Transfer edges and observations are interleaved, rather than placing
+        # every observation after the entire move chain. The terminal alias
+        # can own a projection even when it has no later move or for edge.
+        early_ops = {
+            "index": "let v={name}[0];",
+            "for": "for q in {name}{{}}",
+            "binary": "let v={name}[0]+1;",
+        }
+        final_ops = {
+            "unary": "let t=-{name}[0];",
+            "binary": "let t={name}[0]+1;",
+            "index": "let t={name}[0];",
+        }
+        contexts = ("top", "if", "while", "match", "generator", "closure")
+        elements = ("[]", "[[]]", "[Some(1)]", "[1]")
+        for length in range(1, 5):
+            names = ["a"] + [f"b{n}" for n in range(1, length + 1)]
+            for depth in range(1, length + 1):
+                for early, final, final_alias, element, mutable, context in itertools.product(
+                    early_ops, final_ops, (0, length), elements, (False, True), contexts
+                ):
+                    prefix = ("var" if mutable else "let") + f" a={element};"
+                    moves = [f"let {names[n]}=move {names[n-1]};" for n in range(1, length + 1)]
+                    body = (prefix + "".join(moves[:depth])
+                            + early_ops[early].format(name=names[depth])
+                            + "".join(moves[depth:])
+                            + final_ops[final].format(name=names[final_alias]))
+                    wrapped = {
+                        "top": body,
+                        "if": f"if true{{{body}}}",
+                        "while": f"while true{{{body}break;}}",
+                        "match": f"match 1{{1=>{{{body}}},_=>{{}}}}",
+                        "closure": f"let f=fn [](){{{body}}};Drop(f);",
+                    }
+                    src = (f"gen fn G()->I64{{{body}yield 1;}}fn Main(){{}}"
+                           if context == "generator" else f"fn Main(){{{wrapped[context]}}}")
+                    yield {"id": hashlib.sha256(src.encode()).hexdigest()[:12], "src": src,
+                           "axes": {"role": "moved_array_interleave", "length": length,
+                                    "depth": depth, "early": early, "final": final,
+                                    "final_alias": final_alias, "element": element,
+                                    "mutable": mutable, "context": context}}
+
+
 def corpus_sha(items) -> str:
     h = hashlib.sha256()
     for it in items:

@@ -1142,3 +1142,18 @@ fn moved_empty_array_chains_reject_every_consumer_before_lowering() {
         }
     }
 }
+
+#[test]
+fn interleaved_move_projection_then_consumed_origin_reports_inference_before_lowering() {
+    let source = "fn Main(){let a=[];let m1=move a;let z=m1[0];let t=-a[0];}";
+    for verb in ["check", "run"] {
+        let (status, output) = invoke(verb, source, "f0-0005-b-v1");
+        assert_eq!(status, 1, "{verb}: {output}");
+        assert_primary(one_diagnostic(&output), "NX-E0103", None, 52, 56);
+    }
+    let concrete = "fn Main(){let a=[1];let m1=move a;let z=m1[0];let t=z+1;}";
+    for verb in ["check", "run"] {
+        let (status, output) = invoke(verb, concrete, "f0-0005-b-v1");
+        assert_eq!(status, 0, "{verb}: {output}");
+    }
+}
