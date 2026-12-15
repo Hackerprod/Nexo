@@ -1317,4 +1317,13 @@ fn interior_deferred_projections_need_no_separate_witness() {
             assert_eq!(status, 0, "{profile} {verb}: {output}");
         }
     }
+    for source in [
+        "fn Main(){let a=[[]];let t=a[0][0]+1;}",
+        "fn Main(){let a=[[]];let t=a[0][0];let u=t+1;}",
+    ] {
+        for verb in ["check", "run"] {
+            let (status, output) = invoke(verb, source, "f0-0005-b-v1");
+            assert_eq!(status, 0, "{verb} {source}: {output}");
+        }
+    }
 }
