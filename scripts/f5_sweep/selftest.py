@@ -202,13 +202,15 @@ def main():
             for it in chains} == expected
     assert len({it["src"] for it in chains}) == len(chains)
     interleaved = list(gen.programs(20261214, roles=["moved_array_interleave"]))
-    assert len(interleaved) == 8640
+    assert len(interleaved) == 11520
     assert len({it["src"] for it in interleaved}) == len(interleaved)
     assert any(it["axes"]["depth"] == 1 and it["axes"]["early"] == "index"
                and it["axes"]["final"] == "unary"
                and it["axes"]["final_alias"] == 0
                and it["axes"]["element"] == "[]"
                and "let v=b1[0];let t=-a[0];" in it["src"] for it in interleaved)
+    assert any(it["axes"]["final"] == "element_index"
+               and "let t=a[0][0];" in it["src"] for it in interleaved)
     print("selftest ok")
 
 

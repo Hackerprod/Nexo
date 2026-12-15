@@ -414,6 +414,7 @@ def programs(seed: int, limit: int | None = None, roles=None, exprs=None, apis=N
             "unary": "let t=-{name}[0];",
             "binary": "let t={name}[0]+1;",
             "index": "let t={name}[0];",
+            "element_index": "let t={name}[0][0];",
         }
         contexts = ("top", "if", "while", "match", "generator", "closure")
         elements = ("[]", "[[]]", "[Some(1)]", "[1]")
