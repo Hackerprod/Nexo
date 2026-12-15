@@ -1276,3 +1276,34 @@ fn interleaved_alias_consumers_preserve_main_diagnostic_primaries() {
         assert_eq!(status, 0, "{verb}: {output}");
     }
 }
+
+#[test]
+fn unresolved_interleaved_projection_is_diagnosed_at_function_close() {
+    let no_for = "fn Main(){let a=[];let b1=move a;let b2=move b1;let v1=a[0]+1;let v2=b2[0];let v3=b1[0]+1;let t=-b1[0];}";
+    let with_for = "fn Main(){let a=[];let b1=move a;let b2=move b1;let v1=b2[0];let v2=a[0]+1;for q3 in a{}let t=b1[0]+1;}";
+    for verb in ["check", "run"] {
+        let (status, output) = invoke(verb, no_for, "f0-0005-b-v1");
+        assert_eq!(status, 1, "{verb}: {output}");
+        assert_primary(one_diagnostic(&output), "NX-E0103", None, 97, 102);
+        let (status, output) = invoke(verb, with_for, "f0-0005-b-v1");
+        assert_eq!(status, 1, "{verb}: {output}");
+        assert_primary(one_diagnostic(&output), "NX-E0103", None, 55, 60);
+    }
+}
+
+#[test]
+fn unresolved_iterables_choose_the_first_source_primary_in_check_and_run() {
+    let source = "fn Main(){let a=[];let b1=move a;let b2=move b1;for q1 in b2{}let v2=a[0]+1;for q3 in b2{}let t=b1[0]+1;}";
+    for _ in 0..8 {
+        for verb in ["check", "run"] {
+            let (status, output) = invoke(verb, source, "f0-0005-b-v1");
+            assert_eq!(status, 1, "{verb}: {output}");
+            assert_primary(one_diagnostic(&output), "NX-E0103", None, 58, 60);
+            assert_eq!(
+                output.matches("\"diagnostic_namespace\"").count(),
+                1,
+                "{verb}: {output}"
+            );
+        }
+    }
+}

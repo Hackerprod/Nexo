@@ -14191,9 +14191,14 @@ impl Checker<'_> {
                 if got == Type::Tainted {
                     return Ok(Type::Tainted);
                 }
+                // The value may be concrete only because a later consumer
+                // inferred it. A required destination of an earlier move
+                // still cannot borrow that witness backwards.
+                if !self.deferred_transfer_is_lowerable(value) {
+                    return Err(unresolved_type(Self::primary_span(value)));
+                }
                 if got != Type::I64
-                    && !(matches!(got, Type::Deferred(id) if self.concrete(id).is_some_and(|(ty, _)| ty == Type::I64))
-                        && self.deferred_transfer_is_lowerable(value))
+                    && !matches!(got, Type::Deferred(id) if self.concrete(id).is_some_and(|(ty, _)| ty == Type::I64))
                 {
                     return Err(mismatch(
                         Self::primary_span(value),
@@ -14210,9 +14215,14 @@ impl Checker<'_> {
                 if got == Type::Tainted {
                     return Ok(Type::Tainted);
                 }
+                // The value may be concrete only because a later consumer
+                // inferred it. A required destination of an earlier move
+                // still cannot borrow that witness backwards.
+                if !self.deferred_transfer_is_lowerable(value) {
+                    return Err(unresolved_type(Self::primary_span(value)));
+                }
                 if got != Type::Bool
-                    && !(matches!(got, Type::Deferred(id) if self.concrete(id).is_some_and(|(ty, _)| ty == Type::Bool))
-                        && self.deferred_transfer_is_lowerable(value))
+                    && !matches!(got, Type::Deferred(id) if self.concrete(id).is_some_and(|(ty, _)| ty == Type::Bool))
                 {
                     return Err(mismatch(
                         Self::primary_span(value),
@@ -18147,7 +18157,13 @@ pub(crate) fn check_with_partial_limit(
                 }
             }
         }
-        for (_, (iterable_span, id)) in std::mem::take(&mut checker.deferred_for_candidates) {
+        // Hash-map iteration order must not choose the primary of the first
+        // unresolved iterable: check and run close the same source order.
+        let mut deferred_fors: Vec<_> = std::mem::take(&mut checker.deferred_for_candidates)
+            .into_iter()
+            .collect();
+        deferred_fors.sort_by_key(|(site, _)| *site);
+        for (_, (iterable_span, id)) in deferred_fors {
             if let Some((ty, _)) = checker.concrete(id) {
                 match ty {
                     Type::Array(_) => {}
@@ -18168,6 +18184,36 @@ pub(crate) fn check_with_partial_limit(
                     Operation::TypesInfer,
                     iterable_span,
                 ));
+            }
+        }
+        // An unresolved projected element is a value that lowering would
+        // need to emit. Close that obligation here, after the ordinary
+        // constructor and iterable diagnoses, even when an unrelated later
+        // consumer made a predecessor in its move chain concrete.
+        if checker.errors.is_empty() {
+            let mut projections: Vec<_> = checker
+                .graph
+                .expr_vars
+                .iter()
+                .filter(|(_, id)| checker.graph.projection_items.contains(id))
+                .map(|(site, id)| (*site, *id))
+                .collect();
+            projections.sort_by_key(|(site, _)| *site);
+            for ((start, end), id) in projections {
+                if checker.concrete(id).is_none() {
+                    checker.record_error(names::diagnostic(
+                        "NX-E0103",
+                        None,
+                        Stage::Types,
+                        Operation::TypesInfer,
+                        Span {
+                            file: checker.file.into(),
+                            start,
+                            end,
+                        },
+                    ));
+                    break;
+                }
             }
         }
         inferred.range_fors.extend(checker.range_for_spans.drain());
