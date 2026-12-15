@@ -1,0 +1,68 @@
+{
+ "base": "origin/main 7736e61",
+ "blob_sha256": {
+  "src/ir/lower.rs": "dfb57ea27ec4b3f51a9370821e46b2f95baf3bc7d39af779f671cc713517ebef"
+ },
+ "mutations": [
+  {
+   "file": "src/ir/lower.rs",
+   "line": 10796,
+   "column": 18,
+   "operator": "break",
+   "literal": "            }\n            _ => break,\n        }",
+   "replacement": "            }\n            _ => continue,\n        }",
+   "site_count": 1,
+   "id": "M00355",
+   "full_id": "M02551",
+   "order": 1,
+   "rebased": "ancla unica identica en 7736e61",
+   "origen_poblacion": "f5corer2",
+   "linea_origen": 10700
+  },
+  {
+   "file": "src/ir/lower.rs",
+   "line": 7864,
+   "column": 1,
+   "operator": "drop_assignment",
+   "literal": "                        while let Expr::Group(inner, _) = ungrouped {\n                            ungrouped = inner;\n                        }",
+   "replacement": "                        while let Expr::Group(inner, _) = ungrouped {\n\n                        }",
+   "site_count": 1,
+   "id": "M00250",
+   "full_id": "M01744",
+   "order": 2,
+   "rebased": "ancla unica identica en 7736e61",
+   "origen_poblacion": "f5corer2",
+   "linea_origen": 7772
+  },
+  {
+   "file": "src/ir/lower.rs",
+   "line": 9058,
+   "column": 33,
+   "operator": "drop_state",
+   "literal": "                                tasks.push(Task::MatchNext(next));",
+   "replacement": "                                ",
+   "site_count": 1,
+   "id": "M00294",
+   "full_id": "M02076",
+   "order": 3,
+   "origen_poblacion": "f5core",
+   "linea_origen": 8965,
+   "rebased": "ancla unica identica en 7736e61"
+  },
+  {
+   "file": "src/ir/lower.rs",
+   "line": 7583,
+   "column": 1,
+   "operator": "drop_assignment",
+   "literal": "                                    condition_diverges.then_some(Termination::Diverged);\n                                completed = Some(Ok(()));\n                            }",
+   "replacement": "                                    condition_diverges.then_some(Termination::Diverged);\n\n                            }",
+   "site_count": 1,
+   "id": "M00236",
+   "full_id": "M01668",
+   "order": 4,
+   "origen_poblacion": "f5core",
+   "linea_origen": 7491,
+   "rebased": "ancla unica identica en 7736e61"
+  }
+ ]
+}
