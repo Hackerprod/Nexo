@@ -1,5 +1,9 @@
 # Recuperación de Nexo
 
+## F5-L06b ciclo 13 (2026-12-15, en validación)
+
+Retomar desde `origin/f5-b3b-l06b`; base `origin/main@61eb139`. El código de cierre en `src/check/types.rs` identifica los E0103 provisionales y `src/ir/lower.rs` da prioridad al E0202 de un uso anterior ya observado por propiedad. Los dos repros r7 y sus regresiones están en `tests/f0005_l06b.rs`; el generador `scripts/f5_sweep/gen.py` cubre el uso consumido antes de otro `move` y dos proyecciones terminales. Comprobar las mediciones finales en `docs/validation/F0-0005-L06b-evidence.md` antes de enviar a D/D'. No declarar PASS independiente ni integrar a `main` desde este carril.
+
 ## F5-L06b ciclo 12 (2026-12-14, en validación)
 
 Continuar desde `origin/f5-b3b-l06b`, nunca desde `main`; base de comparación `origin/main@61eb139`. El cuarto repro de la familia de Array diferido y `move` está corregido en `src/check/types.rs`: una proyección terminal materializable sin testigo recibe NX-E0103 antes de entrar en `lower`. El repro de D' r6 iguala `main` con primario `[52,56)` en `check` y `run`, debug y release. Las notas `docs/validation/F0-0005-L06b-implementation-notes.md` explican la invariante, los dos filtros para proyecciones hipotéticas, los positivos y la equivalencia estructural de `v05`, cuya escritura redundante se retiró. Cuatro variantes de sensibilidad murieron en suites completas debug/release; `v05` completó ambas y la copia quedó restaurada por SHA-256.
@@ -12,9 +16,9 @@ Continuar desde la rama remota `f5-b3b-l06b`; el código y las regresiones de C1
 
 ## F5-L06b ciclo 6 — recuperación (2026-12-10)
 
-Clon nuevo `D:/nexo-work/sol-l06b-c6` desde `origin/f5-b3b-l06b@a091164`. Reproducir primero B1 (captura del elemento diferido por closure) y B2 (llamada a closure como iterando), más los mutantes n13/n14. El estado verificable y los pendientes nominales están en `.scratch/sol-c6-estado.md` y `Pending.md`. Las menciones inferiores a «320 sin adjudicar» describen el ciclo 2; D y D' r1 ya adjudicaron las cuatro firmas con gemelos y ADR. No se declara PASS de D/D'.
+Clon nuevo `D:/nexo-work/sol-l06b-c6` desde `origin/f5-b3b-l06b@a091164`. Reproducir primero B1 (captura del elemento diferido por closure) y B2 (llamada a closure como iterando), más los mutantes n13/n14. El estado verificable y los pendientes nominales están en `docs/validation/F0-0005-L06b-evidence.md` y `Pending.md`. Las menciones inferiores a «320 sin adjudicar» describen el ciclo 2; D y D' r1 ya adjudicaron las cuatro firmas con gemelos y ADR. No se declara PASS de D/D'.
 
-Actualización c6: el árbol publicado en `f5-b3b-l06b` contiene las correcciones B1/B2 y la obligación del iterando diferido que D' r2 señaló; las regresiones exactas incluyen el repro heredado C-1. Barrido c6: 16.272 fuentes únicas sin divergencias; no capturó el ICE de `move a` seguido de `-a[0]` que D' r3 reprodujo después. Identidad 2.712/0, RD 152/152 por binario y objetivo 15/29. La puerta limpia sobre `3b4f18c` terminó exit 0 (2.343 debug, 2.345 release, pilas 5/5); `/MAP` confirmó +10.840 B de margen. `n13`/`n14` y `n05`/`n06` murieron por fallo de regresión en debug y release. Los otros once mutantes de D r2 completaron las suites de ambos perfiles y no dieron diferencias en 16.272 programas cada uno; quedan nominales con revisión fechada en `Pending.md`. Las cifras y SHA están en `.scratch/sol-c6-estado.md`. D/D' no han validado este árbol.
+Actualización c6: el árbol publicado en `f5-b3b-l06b` contiene las correcciones B1/B2 y la obligación del iterando diferido que D' r2 señaló; las regresiones exactas incluyen el repro heredado C-1. Barrido c6: 16.272 fuentes únicas sin divergencias; no capturó el ICE de `move a` seguido de `-a[0]` que D' r3 reprodujo después. Identidad 2.712/0, RD 152/152 por binario y objetivo 15/29. La puerta limpia sobre `3b4f18c` terminó exit 0 (2.343 debug, 2.345 release, pilas 5/5); `/MAP` confirmó +10.840 B de margen. `n13`/`n14` y `n05`/`n06` murieron por fallo de regresión en debug y release. Los otros once mutantes de D r2 completaron las suites de ambos perfiles y no dieron diferencias en 16.272 programas cada uno; quedan nominales con revisión fechada en `Pending.md`. Las cifras y SHA están en `docs/validation/F0-0005-L06b-evidence.md`. D/D' no han validado este árbol.
 
 ## F5-L06b ciclo 3 — recuperación (2026-12-10)
 

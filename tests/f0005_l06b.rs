@@ -1166,6 +1166,51 @@ fn interleaved_move_projection_then_consumed_origin_reports_inference_before_low
 }
 
 #[test]
+fn consumed_use_precedes_later_deferred_move_in_match_value() {
+    let source = "fn Main(){let k=match 1{1=>{var a=[];let b=move a;if a[0]==1{}let c=move b;value:1;},_=>{value:2;}};}";
+    let concrete = source.replacen("a=[]", "a=[1]", 1);
+    for verb in ["check", "run"] {
+        for (program, start) in [(source, 53), (concrete.as_str(), 54)] {
+            let (status, output) = invoke(verb, program, "f0-0005-b-v1");
+            assert_eq!(status, 1, "{verb} {program}: {output}");
+            assert_primary(
+                one_diagnostic(&output),
+                "NX-E0202",
+                Some("definitely_consumed"),
+                start,
+                start + 1,
+            );
+            assert_eq!(
+                output
+                    .matches("\"schema_version\":1,\"diagnostic_namespace\"")
+                    .count(),
+                1
+            );
+        }
+    }
+}
+
+#[test]
+fn first_terminal_projection_is_primary_in_source_order() {
+    let source = "fn Main(){let a=[];let b=move a;let x=a[0]+1;let y=b[0][0];let z=b[1][0];}";
+    let concrete = "fn Main(){let a=[[1]];let b=move a;let x=b[0][0]+1;let y=b[0][0];}";
+    for verb in ["check", "run"] {
+        let (status, output) = invoke(verb, source, "f0-0005-b-v1");
+        assert_eq!(status, 1, "{verb}: {output}");
+        assert_primary(one_diagnostic(&output), "NX-E0103", None, 51, 58);
+        assert_eq!(
+            output
+                .matches("\"schema_version\":1,\"diagnostic_namespace\"")
+                .count(),
+            1
+        );
+
+        let (status, output) = invoke(verb, concrete, "f0-0005-b-v1");
+        assert_eq!(status, 0, "{verb}: {output}");
+    }
+}
+
+#[test]
 fn interleaved_alias_consumers_preserve_main_diagnostic_primaries() {
     let cases = [
         (

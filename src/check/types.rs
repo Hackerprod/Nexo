@@ -1303,6 +1303,9 @@ pub(crate) struct InferredTypes {
     pub closures: HashMap<u64, ClosureInfo>,
     pub range_fors: HashSet<(u64, u64)>,
     pub array_fors: HashSet<(u64, u64)>,
+    // Closing obligations are provisional until lowering has checked an
+    // earlier consumed use. Keep their provenance out of published diagnostics.
+    pub closing_error_sites: HashSet<(u64, u64)>,
 }
 
 #[derive(Clone, Debug)]
@@ -18139,6 +18142,7 @@ pub(crate) fn check_with_partial_limit(
         if checker.errors.is_empty() {
             for (span, id) in std::mem::take(&mut checker.deferred_moves) {
                 if checker.concrete(id).is_none() {
+                    inferred.closing_error_sites.insert((span.start, span.end));
                     checker.record_error(names::diagnostic(
                         "NX-E0103",
                         None,
@@ -18170,6 +18174,9 @@ pub(crate) fn check_with_partial_limit(
                     )),
                 }
             } else if checker.errors.is_empty() {
+                inferred
+                    .closing_error_sites
+                    .insert((iterable_span.start, iterable_span.end));
                 checker.record_error(names::diagnostic(
                     "NX-E0103",
                     None,
@@ -18227,6 +18234,7 @@ pub(crate) fn check_with_partial_limit(
             projections.sort_by_key(|(site, _)| *site);
             for ((start, end), id) in projections {
                 if checker.concrete(id).is_none() {
+                    inferred.closing_error_sites.insert((start, end));
                     checker.record_error(names::diagnostic(
                         "NX-E0103",
                         None,

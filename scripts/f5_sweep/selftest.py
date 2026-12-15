@@ -211,6 +211,11 @@ def main():
                and "let v=b1[0];let t=-a[0];" in it["src"] for it in interleaved)
     assert any(it["axes"]["final"] == "element_index"
                and "let t=a[0][0];" in it["src"] for it in interleaved)
+    closing = list(gen.programs(20261215, roles=["moved_array_close_order"]))
+    assert len(closing) == 144
+    assert len({it["src"] for it in closing}) == len(closing)
+    assert any("let u=a[0]+1;let c=move b;" in it["src"] for it in closing)
+    assert any("let y=b[0][0];let z=b[1][0];" in it["src"] for it in closing)
     print("selftest ok")
 
 

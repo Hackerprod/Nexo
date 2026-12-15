@@ -445,6 +445,41 @@ def programs(seed: int, limit: int | None = None, roles=None, exprs=None, apis=N
                                     "final_alias": final_alias, "element": element,
                                     "mutable": mutable, "context": context}}
 
+    if roles is None or "moved_array_close_order" in roles:
+        consumed_uses = {
+            "index": "let u=a[0];",
+            "for": "for u in a{}",
+            "binary": "let u=a[0]+1;",
+            "unary": "let u=-a[0];",
+            "closure": "let f=fn [view a](){let u=a[0]+1;};Drop(f);",
+        }
+        for pattern, use, element, mutable, context in itertools.product(
+            ("consumed_then_move", "two_terminals"),
+            consumed_uses,
+            ("[]", "[1]"),
+            (False, True),
+            ("top", "if", "while", "match", "generator", "closure"),
+        ):
+            if pattern == "two_terminals" and use != "index":
+                continue
+            prefix = ("var" if mutable else "let") + f" a={element};let b=move a;"
+            body = (prefix + consumed_uses[use] + "let c=move b;"
+                    if pattern == "consumed_then_move" else
+                    prefix + "let x=a[0]+1;let y=b[0][0];let z=b[1][0];")
+            wrapped = {
+                "top": body,
+                "if": f"if true{{{body}}}",
+                "while": f"while true{{{body}break;}}",
+                "match": f"match 1{{1=>{{{body}}},_=>{{}}}}",
+                "closure": f"let f=fn [](){{{body}}};Drop(f);",
+            }
+            src = (f"gen fn G()->I64{{{body}yield 1;}}fn Main(){{}}"
+                   if context == "generator" else f"fn Main(){{{wrapped[context]}}}")
+            yield {"id": hashlib.sha256(src.encode()).hexdigest()[:12], "src": src,
+                   "axes": {"role": "moved_array_close_order", "pattern": pattern,
+                            "use": use, "element": element, "mutable": mutable,
+                            "context": context}}
+
 
 def corpus_sha(items) -> str:
     h = hashlib.sha256()

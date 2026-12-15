@@ -1,5 +1,12 @@
 # Nexo — Pendientes
 
+## F5-L06b ciclo 13 — seguimiento fechado (2026-12-15)
+
+- [C-3, dueño coordinador, revisión **2026-12-19**] Un segundo NX-E0103 puede desaparecer mientras el programa sigue rechazado. Revisar con un programa que exija ambos diagnósticos al volver a tocar la materialización de proyecciones; no atribuir esa pérdida a la nueva regla de primer primario.
+- [v05, dueño coordinador, revisión **2026-12-19**] Reexaminar la equivalencia de la escritura retirada de `expression_types` en `prepare_for_type` si cambia el recorrido de iterandos de closure o la materialización de `expr_vars`.
+- [Mutación nominal, dueño coordinador, revisión **2026-12-19**] Reexaminar individualmente `v11`, `v14`, `v15`, `v27`, `v28`, `r2-n07` y `r2-n21` sobre el código vigente. Las suites completas de r7 no dieron un programa distinguidor; no se declaran equivalentes.
+- [Arnés, dueño coordinador, revisión **2026-12-19**] Investigar la espera intermitente de `run_argv_matrix::generated_run_cli_argv_matrix_matches_d5_d15_a2_oracle` antes de atribuirla a concurrencia o al compilador. Conservar el PID y la pila del proceso propio en cualquier repetición.
+
 ## F5-L06b ciclo 8 — seguimiento de revisión (2026-12-11)
 
 - [C, dueño coordinador, revisión 2026-12-19] Medir y reducir el coste de bajada de `for` Array: D midió 2.000 `for` seguidos en 19,1 s debug y 1,6 s release, frente a 0,3 s en `main`, que se detiene antes en L06. Conservar esta medición junto a la anterior del ciclo 2 para comparar perfiles y fuentes.

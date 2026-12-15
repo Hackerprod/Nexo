@@ -735,6 +735,26 @@ fn compile_scalar_with_analysis_limits_unchecked(
         result
     };
     if !checked.errors.is_empty() {
+        // A closing inference obligation is diagnosed after the source has
+        // been checked. It cannot replace an earlier ownership use already
+        // established by lowering's flow analysis.
+        if let (Some(first), Err(CompileError::Rejected(lower_errors))) =
+            (checked.errors.first(), &lowered)
+            && let Some(closing_span) = first.primary_span.as_ref()
+            && inferred
+                .closing_error_sites
+                .contains(&(closing_span.start, closing_span.end))
+            && lower_errors.iter().any(|error| {
+                error.code == "NX-E0202"
+                    && error.operation == diagnostic::Operation::OwnershipUse
+                    && error
+                        .primary_span
+                        .as_ref()
+                        .is_some_and(|span| span.start < closing_span.start)
+            })
+        {
+            return Err(CompileError::Rejected(lower_errors.clone()));
+        }
         // Branch value structure precedes type errors, even when a later
         // independent operand already failed in the checker.
         if let Err(CompileError::Rejected(lower_errors)) = lowered {
