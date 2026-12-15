@@ -1343,3 +1343,13 @@ fn pending_projection_without_array_base_remains_hypothetical() {
         }
     }
 }
+
+#[test]
+fn pending_projection_of_known_array_element_closes_before_lowering() {
+    let source = "fn Main(){let a=[];let b1=move a;let v1=a[0];let v2=a[0]+1;for q3 in a{}for q4 in a{}let t=b1[0][0];}";
+    for verb in ["check", "run"] {
+        let (status, output) = invoke(verb, source, "f0-0005-b-v1");
+        assert_eq!(status, 1, "{verb}: {output}");
+        assert_primary(one_diagnostic(&output), "NX-E0103", None, 91, 99);
+    }
+}
