@@ -18186,16 +18186,19 @@ pub(crate) fn check_with_partial_limit(
                 ));
             }
         }
-        // An unresolved projected element is a value that lowering would
-        // need to emit. Close that obligation here, after the ordinary
-        // constructor and iterable diagnoses, even when an unrelated later
-        // consumer made a predecessor in its move chain concrete.
+        // A terminal projected element is a value that lowering would need
+        // to emit. Interior projections can remain hypothetical when a later
+        // projection receives the concrete type. Close only the terminal
+        // obligation, after the ordinary constructor and iterable diagnoses.
         if checker.errors.is_empty() {
             let mut projections: Vec<_> = checker
                 .graph
                 .expr_vars
                 .iter()
-                .filter(|(_, id)| checker.graph.projection_items.contains(id))
+                .filter(|(_, id)| {
+                    checker.graph.projection_items.contains(id)
+                        && !checker.graph.projected_bases.contains(id)
+                })
                 .map(|(site, id)| (*site, *id))
                 .collect();
             projections.sort_by_key(|(site, _)| *site);

@@ -1307,3 +1307,14 @@ fn unresolved_iterables_choose_the_first_source_primary_in_check_and_run() {
         }
     }
 }
+
+#[test]
+fn interior_deferred_projections_need_no_separate_witness() {
+    let source = include_str!("fixtures/i07c/inferred_array_root_late_constraint.n");
+    for profile in ["f0-0002-b-v2", "f0-0005-b-v1"] {
+        for verb in ["check", "run"] {
+            let (status, output) = invoke(verb, source, profile);
+            assert_eq!(status, 0, "{profile} {verb}: {output}");
+        }
+    }
+}
