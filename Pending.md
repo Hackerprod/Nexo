@@ -780,3 +780,7 @@ Las dos deudas [C] restantes son de paridad de diagnósticos derivados; no se cl
 ## F5-L06b ciclo 12 — revisión nominal
 
 - `v05`: revisar el **2026-12-19** en la siguiente campaña de mutación sobre el código vigente. Comprobar de nuevo si eliminar la escritura de `expression_types` en `prepare_for_type` distingue un programa con iterando de closure o con entrelazado de transferencias; si no, documentar la equivalencia con la materialización de `expr_vars`. Dueño: coordinador.
+
+## F5-L06b ciclo 12 — no terminación intermitente del arnés (2026-12-14)
+
+- La prueba `run_argv_matrix::generated_run_cli_argv_matrix_matches_d5_d15_a2_oracle` quedó esperando tras 2.357/2.358 pruebas de una puerta `validate.sh` con 24 hilos; repetida aislada con dos hilos también quedó esperando. En ejecución directa y aislada con cuatro hilos terminó en 21–31 s, y la puerta completa con cuatro hilos pasó. La pila del hilo de la suite esperaba un proceso; no se atribuye todavía una causa. Investigar la no terminación reproducible y su relación con carga/concurrencia antes del **2026-12-19**. Dueño: coordinador.
