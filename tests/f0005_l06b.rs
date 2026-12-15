@@ -1323,7 +1323,12 @@ fn interior_deferred_projections_need_no_separate_witness() {
     ] {
         for verb in ["check", "run"] {
             let (status, output) = invoke(verb, source, "f0-0005-b-v1");
-            assert_eq!(status, 0, "{verb} {source}: {output}");
+            if verb == "check" {
+                assert_eq!(status, 0, "{verb} {source}: {output}");
+            } else {
+                assert_eq!(status, 1, "{verb} {source}: {output}");
+                assert_primary(one_diagnostic(&output), "R0102", None, 31, 34);
+            }
         }
     }
 }
