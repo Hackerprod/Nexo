@@ -10906,10 +10906,10 @@ impl Checker<'_> {
         }
         #[inline(never)]
         fn is_f5_array_intrinsic(checker: &Checker<'_>, expr: &Expr) -> bool {
-            // L07b is deliberately gated for the whole function. If this
-            // function contains deferred constructor syntax, every array
-            // intrinsic and each operand must stay on the original generic
-            // checker path, exactly as it did on main.
+            // L07b preserves the generic path for a function with a genuinely
+            // deferred constructor. A typed empty array has a known element
+            // type and is excluded from that function-wide staging guard.
+            // The array intrinsic path below remains the common typed path.
             if !checker.f5 || checker.deferred_constructor_syntax {
                 return false;
             }

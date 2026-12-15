@@ -15,7 +15,7 @@ const A2: &str = "f0-0002-b-v2";
 fn invoke(verb: &str, source: &str, profile: &str) -> (i32, String) {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let folder = format!(
-        "C:/nexo-work/tmp/f0005-l04b-{}-{}",
+        "D:/nexo-work/tmp/f0005-l04b-{}-{}",
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     );
@@ -33,11 +33,11 @@ fn invoke(verb: &str, source: &str, profile: &str) -> (i32, String) {
     )
 }
 
-/// F5-H01 shape of §8.2: the L08 barrier on the first node of a new capability.
-fn l08(start: u64, end: u64) -> String {
-    format!(
-        "{{\"schema_version\":1,\"profile_id\":\"{F5}\",\"outcome\":{{\"kind\":\"rejected\"}},\"stdout\":[],\"events\":[],\"observations\":[],\"observation_bytes\":0,\"reserved_observation_bytes\":0,\"diagnostics\":[{{\"schema_version\":1,\"diagnostic_namespace\":\"Nexo-proposed-v1\",\"profile_id\":\"{F5}\",\"code\":\"NX-E0006\",\"subcause\":null,\"rule\":\"NX-E0006\",\"explanation_id\":\"NX-E0006\",\"severity\":\"error\",\"stage\":\"lower\",\"message\":\"Capacidad pendiente de implementación en L08.\",\"operation\":\"ir.lower\",\"primary_span\":{{\"file\":\"case.n\",\"start\":{start},\"end\":{end}}},\"related_spans\":[],\"cause_chain\":[],\"feature_id\":\"implementation_limit\",\"unexpected_token\":null,\"expected_tokens\":[],\"expected_tokens_kind\":null,\"parser_context\":null,\"recognized_prefix\":null,\"repair\":[],\"data\":{{\"pending_scope\":\"L08\"}}}}]}}"
-    )
+fn assert_f5_accepted(status: i32, output: &str) {
+    assert_eq!(status, 0, "{output}");
+    let checked = r#"{"schema_version":1,"profile_id":"f0-0005-b-v1","outcome":{"kind":"checked"},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[]}"#;
+    let unit = r#"{"schema_version":1,"profile_id":"f0-0005-b-v1","outcome":{"kind":"unit"},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[]}"#;
+    assert!(output == checked || output == unit, "{output}");
 }
 
 fn assert_single(output: &str, code: &str, stage: &str, start: u64, end: u64, why: &str) {
@@ -93,8 +93,7 @@ fn literal_true_loop_with_return_satisfies_the_result_type() {
         "fn F()->I64{while true{return 1;}}fn Main(){F();}",
     ] {
         for (status, output) in both(source, F5) {
-            assert_eq!(status, 1, "{source}: {output}");
-            assert_eq!(output, l08(12, 17), "{source}");
+            assert_f5_accepted(status, &output);
         }
     }
 }
@@ -108,8 +107,7 @@ fn literal_true_loop_with_break_keeps_the_missing_return() {
     }
     // F5-C02 positive edit: break replaced by `return 5;`.
     for (status, output) in both("fn F()->I64{while true{return 5;}}fn Main(){}", F5) {
-        assert_eq!(status, 1, "{output}");
-        assert_eq!(output, l08(12, 17));
+        assert_f5_accepted(status, &output);
     }
 }
 
@@ -143,8 +141,7 @@ fn nested_loops_exit_only_through_their_own_break() {
         "fn F()->I64{while true{while false{}}}fn Main(){}",
     ] {
         for (status, output) in both(source, F5) {
-            assert_eq!(status, 1, "{source}: {output}");
-            assert_eq!(output, l08(12, 17), "{source}");
+            assert_f5_accepted(status, &output);
         }
     }
     // A reachable outer break is a normal exit (F5-C02 again, at the closing brace); a break
@@ -160,13 +157,12 @@ fn nested_loops_exit_only_through_their_own_break() {
         "fn F()->I64{while true{while true{return 1;}break;}}fn Main(){}",
         F5,
     ) {
-        assert_eq!(status, 1, "{output}");
-        assert_eq!(output, l08(12, 17));
+        assert_f5_accepted(status, &output);
     }
 }
 
 #[test]
-fn barrier_anchors_the_loop_that_needs_the_proof() {
+fn loop_proof_accepts_across_function_order() {
     // §8.2: the barrier names the first node of the new capability. A literal loop that the
     // historical rule already accepts (here in `Main`, at offset 10) is not that capability;
     // the loop of `F` (offset 30) is.
@@ -175,8 +171,7 @@ fn barrier_anchors_the_loop_that_needs_the_proof() {
         "fn Main(){while true{break;}}fn F()->I64{while (true){return 1;}}",
     ] {
         for (status, output) in both(source, F5) {
-            assert_eq!(status, 1, "{source}: {output}");
-            assert_eq!(output, l08(41, 46), "{source}");
+            assert_f5_accepted(status, &output);
         }
     }
     // §8.2 names the first source node of the capability and §2.2 gives `while false` no
@@ -186,16 +181,14 @@ fn barrier_anchors_the_loop_that_needs_the_proof() {
         "fn F()->I64{while false{}while true{return 1;}}fn Main(){}",
         F5,
     ) {
-        assert_eq!(status, 1, "{output}");
-        assert_eq!(output, l08(25, 30));
+        assert_f5_accepted(status, &output);
     }
     // Two functions: the lower offset wins (§8.2).
     for (status, output) in both(
         "fn A()->I64{while true{return 1;}}fn B()->I64{while true{return 2;}}fn Main(){}",
         F5,
     ) {
-        assert_eq!(status, 1, "{output}");
-        assert_eq!(output, l08(12, 17));
+        assert_f5_accepted(status, &output);
     }
     // A function that keeps NX-E1317 hides the barrier of the other one (a real error
     // precedes the lower barrier): `A` has the missing return of F5-C02, `B` needs the proof.
@@ -229,7 +222,7 @@ fn bool_condition_is_still_required() {
 }
 
 #[test]
-fn earlier_stages_and_earlier_capabilities_precede_the_loop_barrier() {
+fn earlier_type_errors_precede_accepted_loop_and_operator_sources() {
     // §8.2: a real type error keeps its stage and precedence before the lower barrier.
     for (status, output) in both("fn F()->I64{while true{return true;}}fn Main(){}", F5) {
         assert_eq!(status, 1);
@@ -248,12 +241,10 @@ fn earlier_stages_and_earlier_capabilities_precede_the_loop_barrier() {
         "fn F()->I64{let x=1*2;while true{return x;}}fn Main(){}",
         F5,
     ) {
-        assert_eq!(status, 1);
-        assert_eq!(output, l08(18, 21));
+        assert_f5_accepted(status, &output);
     }
     for (status, output) in both("fn F()->I64{while true{return 1*2;}}fn Main(){}", F5) {
-        assert_eq!(status, 1);
-        assert_eq!(output, l08(12, 17));
+        assert_f5_accepted(status, &output);
     }
 }
 
@@ -284,8 +275,7 @@ fn inherited_loop_forms_need_no_new_capability() {
     // The inherited loop is not the capability: the barrier of a later `*` (F5-H01 form,
     // span of `1*2`) stays on `*` even though the loop comes first in the source.
     for (status, output) in both("fn Main(){while true{break;}let x=1*2;}", F5) {
-        assert_eq!(status, 1, "{output}");
-        assert_eq!(output, l08(34, 37));
+        assert_f5_accepted(status, &output);
     }
     let (status, output) = invoke("run", "fn Main(){while true{break;}}", F5);
     assert_eq!(status, 0, "{output}");
@@ -443,20 +433,18 @@ fn historical_profiles_keep_the_false_edge() {
 }
 
 #[test]
-fn literal_true_activation_does_not_open_for_over_array() {
+fn literal_true_and_for_array_follow_their_own_type_rules() {
     // §8.2 and F5-L06b: For Array reaches lower, but still cannot be accepted before L08.
     // The literal-`true` CFG of F5-L04 is a different capability; activating it must not bypass
     // the established L08 barrier for Array iteration.
     let source = "fn Main(){var v2=[];let n=Len(v2);for x in v2{}v2[0]=7;}";
-    for (_, output) in both(source, F5) {
-        assert!(
-            !output.contains("\"kind\":\"checked\"") && !output.contains("\"kind\":\"unit\""),
-            "{output}"
-        );
-    }
+    let results = both(source, F5);
+    assert_f5_accepted(results[0].0, &results[0].1);
+    let expected = r#"{"schema_version":1,"profile_id":"f0-0005-b-v1","outcome":{"kind":"simulator_fault"},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[{"schema_version":1,"diagnostic_namespace":"F0-0002-sim","profile_id":"f0-0005-b-v1","code":"R0102","subcause":null,"rule":"R0102","explanation_id":null,"severity":"error","stage":"runtime","message":"Fallo del simulador.","operation":"value.index","primary_span":{"file":"case.n","start":49,"end":52},"related_spans":[{"role":"context","span":{"file":"case.n","start":47,"end":52}}],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{}}]}"#;
+    assert_eq!(results[1].0, 1);
+    assert_eq!(results[1].1, expected);
     // H1-F moves from the public L06/types pending to the L08/lower barrier.
     for (status, output) in both("fn Main(){for x in [1]{}}", F5) {
-        assert_eq!(status, 1, "{output}");
-        assert_eq!(output, l08(10, 13), "F5-H1-F");
+        assert_f5_accepted(status, &output);
     }
 }

@@ -10,7 +10,6 @@ use super::model::{
 #[path = "lower_match.rs"]
 mod lower_match;
 use super::work::{WorkEvent, WorkPlanner};
-use crate::check::names::{Resolved, ResolvedUse};
 use crate::check::types::ResolvedType;
 use crate::diagnostic::{self, Diagnostic, PROFILE_ID, Span};
 use crate::frontend::lex;
@@ -46,7 +45,6 @@ mod lowering_stack_regression {
                         &source,
                         &checked.inferred,
                         AnalysisLimits::NORMAL,
-                        checked.resolved.as_ref(),
                     )
                 })
                 .unwrap()
@@ -278,7 +276,6 @@ mod lowering_stack_regression {
                         &source,
                         &checked.inferred,
                         AnalysisLimits::NORMAL,
-                        checked.resolved.as_ref(),
                     )
                 })
                 .unwrap()
@@ -767,37 +764,19 @@ fn compile_scalar_with_analysis_limits_unchecked(
                 #[cfg(test)]
                 if measure_cfg {
                     return super::measure_cfg_thread_work(|| {
-                        compile_ast_with_flow_limit(
-                            &ast,
-                            source,
-                            inferred,
-                            limits,
-                            checked.resolved.as_ref(),
-                        )
+                        compile_ast_with_flow_limit(&ast, source, inferred, limits)
                     });
                 }
                 #[cfg(test)]
                 {
                     (
-                        compile_ast_with_flow_limit(
-                            &ast,
-                            source,
-                            inferred,
-                            limits,
-                            checked.resolved.as_ref(),
-                        ),
+                        compile_ast_with_flow_limit(&ast, source, inferred, limits),
                         0,
                     )
                 }
                 #[cfg(not(test))]
                 {
-                    compile_ast_with_flow_limit(
-                        &ast,
-                        source,
-                        inferred,
-                        limits,
-                        checked.resolved.as_ref(),
-                    )
+                    compile_ast_with_flow_limit(&ast, source, inferred, limits)
                 }
             })
             .map_err(|_| CompileError::InvalidIr("lowering worker unavailable"))?
@@ -844,7 +823,7 @@ fn compile_scalar_with_analysis_limits_unchecked(
         }
         return Err(CompileError::Rejected(checked.errors));
     }
-    let program = literal_true_barrier(file, source, limits, &ast, lowered)?;
+    let program = lowered?;
     if run_entry {
         let resolved = checked
             .resolved
@@ -854,80 +833,6 @@ fn compile_scalar_with_analysis_limits_unchecked(
             .map_err(|error| CompileError::Rejected(vec![error]))?;
     }
     Ok(program)
-}
-
-/// F0-0005 §2.2 and §8.2: a literal-`true` loop is a new capability, so it meets the L08
-/// barrier, exactly when its missing false edge changes the verdict. The verdict is the same
-/// lowering run once more with the historical edge; there is no second analysis. The anchor is
-/// the first such loop in a function where the historical rule reports an error, and it competes
-/// with the other capabilities by source offset.
-fn literal_true_barrier(
-    file: &str,
-    source: &str,
-    limits: AnalysisLimits,
-    ast: &Ast,
-    lowered: Result<Program, CompileError>,
-) -> Result<Program, CompileError> {
-    if !ast.f5_operators || !limits.literal_true_loops {
-        return lowered;
-    }
-    let barrier_only = match &lowered {
-        Ok(_) => true,
-        Err(CompileError::Rejected(errors)) => errors.iter().all(|d| is_l08_barrier(d)),
-        Err(_) => false,
-    };
-    if !barrier_only {
-        return lowered;
-    }
-    let loops = f5_capabilities(ast, None, None).literal_true_loops;
-    if loops.is_empty() {
-        return lowered;
-    }
-    let historical = compile_scalar_with_analysis_limits_unchecked(
-        file,
-        source,
-        false,
-        AnalysisLimits {
-            literal_true_loops: false,
-            ..limits
-        },
-    );
-    let errors = match historical {
-        Err(CompileError::Rejected(errors)) => errors,
-        Err(other) => return Err(other),
-        Ok(_) => return lowered,
-    };
-    let rejected_at: Vec<u64> = errors
-        .iter()
-        .filter(|d| !is_l08_barrier(d))
-        .filter_map(|d| d.primary_span.as_ref().map(|span| span.start))
-        .collect();
-    let in_rejected_function = |span: &Span| {
-        ast.functions.iter().any(|function| {
-            function.body.span.start <= span.start
-                && span.start < function.body.span.end
-                && rejected_at
-                    .iter()
-                    .any(|at| function.span.start <= *at && *at < function.span.end)
-        })
-    };
-    let anchor = loops
-        .into_iter()
-        .filter(|span| in_rejected_function(span))
-        .min_by_key(|span| span.start);
-    let Some(anchor) = anchor else {
-        return lowered;
-    };
-    if let Err(CompileError::Rejected(existing)) = &lowered
-        && existing.iter().any(|d| {
-            d.primary_span
-                .as_ref()
-                .is_some_and(|s| s.start <= anchor.start)
-        })
-    {
-        return lowered;
-    }
-    Err(CompileError::Rejected(vec![l08_barrier(anchor)]))
 }
 
 #[cfg(test)]
@@ -969,7 +874,7 @@ fn compile_ast_with_inference(
     source_text: &str,
     inferred: &crate::check::types::InferredTypes,
 ) -> Result<Program, CompileError> {
-    compile_ast_with_flow_limit(ast, source_text, inferred, AnalysisLimits::NORMAL, None)
+    compile_ast_with_flow_limit(ast, source_text, inferred, AnalysisLimits::NORMAL)
 }
 
 pub(super) fn collect_closures(ast: &Ast) -> Vec<&parse::Closure> {
@@ -1121,7 +1026,6 @@ fn compile_ast_with_flow_limit<'a>(
     source_text: &str,
     inferred: &'a crate::check::types::InferredTypes,
     limits: AnalysisLimits,
-    resolved: Option<&Resolved>,
 ) -> Result<Program, CompileError> {
     struct SourceFunction<'a> {
         is_generator: bool,
@@ -1220,10 +1124,6 @@ fn compile_ast_with_flow_limit<'a>(
     let mut diagnostics = Vec::new();
     let mut ir_items = 0_u64;
     let mut ir_limit_span = None;
-    let pending_l08 = (ast.f5_operators && limits.profile_id.starts_with("f0-0005-"))
-        .then(|| f5_capabilities(ast, resolved, Some(inferred)).first)
-        .flatten()
-        .map(|(_, span)| span);
     for (index, source) in functions.into_iter().enumerate() {
         let result = match source.result {
             _ if source.is_generator => Ty::Unit,
@@ -1569,9 +1469,7 @@ fn compile_ast_with_flow_limit<'a>(
             continue;
         }
         super::effects::populate_exit_info(&mut function, source_function.body);
-        // Ownership has already diagnosed the source. IR behind L08 cannot
-        // execute yet, so verify only compilations that can pass the barrier.
-        if !isolate_lowering && pending_l08.is_none() {
+        if !isolate_lowering {
             super::verify::verify_function(&function).map_err(CompileError::InvalidIr)?;
         }
         owned_entries.push(function);
@@ -1647,232 +1545,10 @@ fn compile_ast_with_flow_limit<'a>(
         );
         return Err(CompileError::Rejected(vec![diagnostic]));
     }
-    if let Some(span) = pending_l08 {
-        return Err(CompileError::Rejected(vec![l08_barrier(span)]));
-    }
     if !isolate_lowering {
         super::verify::verify_program(&program).map_err(CompileError::InvalidIr)?;
     }
     Ok(program)
-}
-
-/// The public L08 barrier of F0-0005 §8.2 on the first node of a new capability.
-fn l08_barrier(span: Span) -> Box<Diagnostic> {
-    let mut diagnostic = crate::check::names::diagnostic(
-        "NX-E0006",
-        None,
-        diagnostic::Stage::Lower,
-        diagnostic::Operation::IrLower,
-        span,
-    );
-    diagnostic.feature_id = Some("implementation_limit".into());
-    diagnostic.message = "Capacidad pendiente de implementación en L08.".into();
-    diagnostic.data.insert(
-        "pending_scope".into(),
-        diagnostic::DataValue::String("L08".into()),
-    );
-    diagnostic
-}
-
-fn is_l08_barrier(diagnostic: &Diagnostic) -> bool {
-    diagnostic.code == "NX-E0006"
-        && diagnostic.stage == diagnostic::Stage::Lower
-        && diagnostic.data.get("pending_scope")
-            == Some(&diagnostic::DataValue::String("L08".into()))
-}
-
-/// Source nodes that the F5 profile admits only behind the L08 barrier.
-struct F5Capabilities {
-    /// Raw start and primary span of the first operator-like capability.
-    first: Option<(u64, Span)>,
-    /// `while` keywords whose condition is a literal `true` (groups allowed).
-    literal_true_loops: Vec<Span>,
-}
-
-fn f5_capabilities(
-    ast: &Ast,
-    resolved: Option<&Resolved>,
-    inferred: Option<&crate::check::types::InferredTypes>,
-) -> F5Capabilities {
-    enum Node<'a> {
-        Expr(&'a Expr),
-        Statement(&'a Statement),
-        Block(&'a parse::Block),
-        Match(&'a parse::Match),
-    }
-    let mut pending: Vec<_> = ast.functions.iter().map(|f| Node::Block(&f.body)).collect();
-    // The raw start orders candidates; the span is what a diagnostic reports.
-    let mut first: Option<(u64, Span)> = None;
-    let mut literal_true_loops = Vec::new();
-    while let Some(node) = pending.pop() {
-        match node {
-            Node::Block(block) => pending.extend(block.statements.iter().map(Node::Statement)),
-            Node::Statement(statement) => match statement {
-                Statement::Let { value, .. } | Statement::Expr { value, .. } => {
-                    pending.push(Node::Expr(value))
-                }
-                Statement::Assign {
-                    place, op, value, ..
-                } => {
-                    if *op != parse::AssignOp::Set
-                        && first
-                            .as_ref()
-                            .is_none_or(|(prior, _)| place.span().start < *prior)
-                    {
-                        first = Some((place.span().start, parse::expression_primary_span(place)));
-                    }
-                    pending.push(Node::Expr(value));
-                    pending.push(Node::Expr(place));
-                }
-                Statement::Return { value, .. }
-                | Statement::GuardControl { value, .. }
-                | Statement::Value { value, .. } => {
-                    if let Some(value) = value {
-                        pending.push(Node::Expr(value));
-                    }
-                }
-                Statement::If {
-                    condition,
-                    then_block,
-                    otherwise,
-                    ..
-                } => {
-                    pending.push(Node::Expr(condition));
-                    pending.push(Node::Block(then_block));
-                    if let Some(otherwise) = otherwise {
-                        pending.push(Node::Statement(otherwise));
-                    }
-                }
-                Statement::While {
-                    condition,
-                    body,
-                    span,
-                } => {
-                    let mut ungrouped = condition;
-                    while let Expr::Group(inner, _) = ungrouped {
-                        ungrouped = inner;
-                    }
-                    if matches!(ungrouped, Expr::Bool(true, _)) {
-                        literal_true_loops.push(Span {
-                            file: span.file.clone(),
-                            start: span.start,
-                            end: span.start + "while".len() as u64,
-                        });
-                    }
-                    pending.push(Node::Expr(condition));
-                    pending.push(Node::Block(body));
-                }
-                Statement::For {
-                    iterable,
-                    body,
-                    span,
-                    ..
-                } => {
-                    let array = inferred.is_some_and(|inferred| {
-                        inferred.array_fors.contains(&(span.start, span.end))
-                    });
-                    if array && first.as_ref().is_none_or(|(prior, _)| span.start < *prior) {
-                        first = Some((
-                            span.start,
-                            Span {
-                                file: span.file.clone(),
-                                start: span.start,
-                                end: span.start + "for".len() as u64,
-                            },
-                        ));
-                    }
-                    pending.push(Node::Expr(iterable));
-                    pending.push(Node::Block(body));
-                }
-                Statement::Match(selection) => pending.push(Node::Match(selection)),
-                Statement::Block(block) => pending.push(Node::Block(block)),
-            },
-            Node::Match(selection) => {
-                pending.push(Node::Expr(&selection.scrutinee));
-                for arm in &selection.arms {
-                    if let Some(guard) = &arm.guard {
-                        pending.push(Node::Expr(guard));
-                    }
-                    pending.push(Node::Block(&arm.body));
-                }
-            }
-            Node::Expr(expr) => match expr {
-                Expr::Binary {
-                    op,
-                    left,
-                    right,
-                    span,
-                } => {
-                    if (crate::check::operators::needs_f5(op)
-                        || matches!(op.as_str(), "..<" | "..="))
-                        && first.as_ref().is_none_or(|(prior, _)| span.start < *prior)
-                    {
-                        first = Some((span.start, span.clone()));
-                    }
-                    pending.push(Node::Expr(left));
-                    pending.push(Node::Expr(right));
-                }
-                Expr::Closure(closure) => pending.push(Node::Block(&closure.body)),
-                Expr::Array(items, _) => pending.extend(items.iter().map(Node::Expr)),
-                Expr::Neg { value, span } | Expr::Not { value, span } => {
-                    if first.as_ref().is_none_or(|(prior, _)| span.start < *prior) {
-                        first = Some((span.start, span.clone()));
-                    }
-                    pending.push(Node::Expr(value));
-                }
-                Expr::Group(value, _) | Expr::Unary { value, .. } => {
-                    pending.push(Node::Expr(value))
-                }
-                Expr::Call { target, args, span } => {
-                    if resolved
-                        .and_then(|resolved| resolved.calls.get(&(span.start, span.end)))
-                        .is_some_and(|binding| {
-                            matches!(
-                                &binding.target,
-                                ResolvedUse::Intrinsic(name)
-                                    if crate::prelude::f5_array_intrinsic(name).is_some()
-                            )
-                        })
-                    {
-                        let target_span = target.span().clone();
-                        if first
-                            .as_ref()
-                            .is_none_or(|(prior, _)| target_span.start < *prior)
-                        {
-                            first = Some((target_span.start, target_span));
-                        }
-                    }
-                    pending.push(Node::Expr(target));
-                    pending.extend(args.iter().map(|arg| Node::Expr(&arg.value)));
-                }
-                Expr::Index { target, index, .. } => {
-                    pending.push(Node::Expr(target));
-                    pending.push(Node::Expr(index));
-                }
-                Expr::If {
-                    condition,
-                    then_block,
-                    otherwise,
-                    ..
-                } => {
-                    pending.push(Node::Expr(condition));
-                    pending.push(Node::Block(then_block));
-                    if let Some(otherwise) = otherwise {
-                        match otherwise.as_ref() {
-                            parse::Else::Block(block) => pending.push(Node::Block(block)),
-                            parse::Else::If(expr) => pending.push(Node::Expr(expr)),
-                        }
-                    }
-                }
-                Expr::Match(selection) => pending.push(Node::Match(selection)),
-                Expr::Name(..) | Expr::Integer(..) | Expr::Bool(..) | Expr::Unit(..) => {}
-            },
-        }
-    }
-    F5Capabilities {
-        first,
-        literal_true_loops,
-    }
 }
 
 fn ir_operand_count(op: &Op) -> u64 {
@@ -3385,7 +3061,22 @@ impl Lower<'_> {
         } else {
             value
         };
-        let loan = LoanId(iterable.span().start as usize);
+        // Preserve the iterable's published loan identity when available.
+        // A call used as the iterable can already have a loan at that byte;
+        // the enclosing `for` token then supplies a distinct identity.
+        let iterable_loan = LoanId(iterable.span().start as usize);
+        let loan_collision = self
+            .instructions
+            .iter()
+            .chain(self.blocks.iter().flat_map(|block| block.instructions.iter()))
+            .any(|instruction| {
+                matches!(&instruction.op, Op::BeginLoan { loan, .. } if *loan == iterable_loan)
+            });
+        let (loan, loan_origin) = if loan_collision {
+            (LoanId(span.start as usize), span.clone())
+        } else {
+            (iterable_loan, iterable.span().clone())
+        };
         self.conflict(root, iterable.span().clone(), "borrow_read")?;
         let guard = self
             .emitted(
@@ -3397,7 +3088,7 @@ impl Lower<'_> {
                         selectors: Vec::new(),
                     },
                     loan,
-                    origin_span: iterable.span().clone(),
+                    origin_span: loan_origin,
                     permission: LoanPermission::Read,
                     parent: (self.locals[root.0].parameter_mode == Some(ParameterMode::Inout))
                         .then_some(root),
@@ -6855,6 +6546,15 @@ impl Lower<'_> {
                                 )?;
                             }
                             let rhs_continues = !right.diverged() && self.terminated.is_none();
+                            if rhs_continues {
+                                // The skipped arm materializes its result with ConstBool.
+                                // The taken arm uses the RHS value directly, so its
+                                // expression-result work belongs on this edge.
+                                self.pending_charges.push(WorkPlanner::charge(
+                                    WorkEvent::LogicalResult,
+                                    state.span.clone(),
+                                ));
+                            }
                             let terminated = self.terminated.take();
                             let rhs_end =
                                 if right.diverged() || terminated == Some(Termination::Diverged) {
@@ -11330,32 +11030,23 @@ mod tests {
     }
 
     #[test]
-    fn f5_neg_reaches_lowering_boundary() {
-        let result = compile_scalar_with_profile(
+    fn f5_neg_compiles_through_verified_lowering() {
+        let program = compile_scalar_with_profile(
             "case.n",
             "fn Main(){let x=1;let y=-x;}",
             ReducedProfile::F5Normal,
             false,
-        );
-        let Err(CompileError::Rejected(errors)) = result else {
-            panic!("expected L08, got {result:?}");
-        };
-        assert_eq!(errors.len(), 1);
-        assert_eq!(
-            errors[0].data.get("pending_scope"),
-            Some(&diagnostic::DataValue::String("L08".into()))
-        );
+        )
+        .unwrap();
+        assert!(super::super::verify::verify_program(&program).is_ok());
     }
 
     #[test]
     fn f5_source_logical_cfg_skips_only_untaken_rhs() {
         let source = "fn Right()->Bool{Print(9);return true;}fn Main(){AssertEq(not false,true);AssertEq(not true,false);AssertEq(false and Right(),false);AssertEq(true or Right(),true);AssertEq(true and Right(),true);AssertEq(false or Right(),true);}";
-        let mut ast = parse::parse_f5_hidden("case.n", source).unwrap();
+        let ast = parse::parse_f5_hidden("case.n", source).unwrap();
         let checked = crate::check::check_for_compilation("case.n", source, &ast, true);
         assert!(checked.errors.is_empty(), "{:?}", checked.errors);
-        // L08 remains the public boundary; this unit test exercises the
-        // already verified CFG of L02 before that later quota work is wired.
-        ast.f5_operators = false;
         let program = compile_ast_with_inference(&ast, source, &checked.inferred).unwrap();
         let execution = crate::interp::run_with_limits(
             &program,
@@ -11372,10 +11063,9 @@ mod tests {
     #[test]
     fn f5_source_compound_assignment_reuses_prepared_scalar_place() {
         let source = "fn Main(){var x=7;x+=3;x-=2;x*=3;x/=5;x%=3;AssertEq(x,1);}";
-        let mut ast = parse::parse_f5_hidden("case.n", source).unwrap();
+        let ast = parse::parse_f5_hidden("case.n", source).unwrap();
         let checked = crate::check::check_for_compilation("case.n", source, &ast, true);
         assert!(checked.errors.is_empty(), "{:?}", checked.errors);
-        ast.f5_operators = false;
         let program = compile_ast_with_inference(&ast, source, &checked.inferred).unwrap();
         let execution = crate::interp::run_with_limits(
             &program,
@@ -11397,10 +11087,9 @@ mod tests {
             let source = format!(
                 "fn Index()->I64{{Print(1);return {index};}}fn Rhs()->I64{{Print(2);return {rhs};}}fn Main(){{var a=[10];a[Index()]+=Rhs();Print(a);}}"
             );
-            let mut ast = parse::parse_f5_hidden("case.n", &source).unwrap();
+            let ast = parse::parse_f5_hidden("case.n", &source).unwrap();
             let checked = crate::check::check_for_compilation("case.n", &source, &ast, true);
             assert!(checked.errors.is_empty(), "{:?}", checked.errors);
-            ast.f5_operators = false;
             let program = compile_ast_with_inference(&ast, &source, &checked.inferred).unwrap();
             let execution = crate::interp::run_with_limits(
                 &program,
@@ -11430,10 +11119,9 @@ mod tests {
     #[test]
     fn f5_source_compound_division_fault_has_operator_statement_span() {
         let source = "fn Main(){var x=7;x/=0;}";
-        let mut ast = parse::parse_f5_hidden("case.n", source).unwrap();
+        let ast = parse::parse_f5_hidden("case.n", source).unwrap();
         let checked = crate::check::check_for_compilation("case.n", source, &ast, true);
         assert!(checked.errors.is_empty(), "{:?}", checked.errors);
-        ast.f5_operators = false;
         let program = compile_ast_with_inference(&ast, source, &checked.inferred).unwrap();
         let execution = crate::interp::run_with_limits(
             &program,
@@ -11454,10 +11142,9 @@ mod tests {
     #[test]
     fn f5_source_compound_rhs_return_ends_exclusive_loan() {
         let source = "fn F()->I64{var x=1;x+=if true then {return 2;} else 3;return x;}fn Main(){AssertEq(F(),2);}";
-        let mut ast = parse::parse_f5_hidden("case.n", source).unwrap();
+        let ast = parse::parse_f5_hidden("case.n", source).unwrap();
         let checked = crate::check::check_for_compilation("case.n", source, &ast, true);
         assert!(checked.errors.is_empty(), "{:?}", checked.errors);
-        ast.f5_operators = false;
         let program = compile_ast_with_inference(&ast, source, &checked.inferred).unwrap();
         let execution = crate::interp::run_with_limits(
             &program,
@@ -11653,7 +11340,6 @@ mod tests {
             source,
             &checked.inferred,
             analysis_limits(ReducedProfile::F5ControlInternal),
-            checked.resolved.as_ref(),
         )
     }
 
@@ -11729,15 +11415,6 @@ mod tests {
                     .inferred
                     .expressions
                     .get(&(iterable.span().start, iterable.span().end))
-            );
-            let capabilities =
-                f5_capabilities(&ast, checked.resolved.as_ref(), Some(&checked.inferred));
-            let (raw_start, barrier) = capabilities.first.unwrap();
-            assert_eq!(raw_start, statement_span.start);
-            assert_eq!(
-                (barrier.start, barrier.end),
-                (statement_span.start, statement_span.start + 3),
-                "{source} / {iterable:?}"
             );
         }
     }

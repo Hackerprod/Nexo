@@ -93,17 +93,49 @@ fn assert_primary(diagnostic: &str, code: &str, subcause: Option<&str>, start: u
     assert_eq!(field(diagnostic, "end"), end.to_string(), "{diagnostic}");
 }
 
+fn assert_f5_accept(verb: &str, status: i32, output: &str) {
+    assert_eq!(status, 0, "{verb}: {output}");
+    let kind = if verb == "check" { "checked" } else { "unit" };
+    let expected = format!(
+        r#"{{"schema_version":1,"profile_id":"f0-0005-b-v1","outcome":{{"kind":"{kind}"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[]}}"#
+    );
+    assert_eq!(output, expected);
+}
+
+fn assert_f5_index_fault(verb: &str, status: i32, output: &str, primary: u64) {
+    if verb == "check" {
+        assert_f5_accept(verb, status, output);
+        return;
+    }
+    assert_eq!(status, 1, "{output}");
+    let context = primary - 1;
+    let end = primary + 3;
+    let expected = format!(
+        r#"{{"schema_version":1,"profile_id":"f0-0005-b-v1","outcome":{{"kind":"simulator_fault"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[{{"schema_version":1,"diagnostic_namespace":"F0-0002-sim","profile_id":"f0-0005-b-v1","code":"R0102","subcause":null,"rule":"R0102","explanation_id":null,"severity":"error","stage":"runtime","message":"Fallo del simulador.","operation":"value.index","primary_span":{{"file":"case.n","start":{primary},"end":{end}}},"related_spans":[{{"role":"context","span":{{"file":"case.n","start":{context},"end":{end}}}}}],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{}}}}]}}"#
+    );
+    assert_eq!(output, expected);
+}
+
+fn assert_f5_print(verb: &str, status: i32, output: &str, count: usize) {
+    if verb == "check" {
+        assert_f5_accept(verb, status, output);
+        return;
+    }
+    assert_eq!(status, 0, "{output}");
+    let values = vec![r#""1""#; count].join(",");
+    let observations = vec![r#"{"channel":"stdout","text":"1"}"#; count].join(",");
+    let bytes = 2 * count;
+    let expected = format!(
+        r#"{{"schema_version":1,"profile_id":"f0-0005-b-v1","outcome":{{"kind":"unit"}},"stdout":[{values}],"events":[],"observations":[{observations}],"observation_bytes":{bytes},"reserved_observation_bytes":0,"diagnostics":[]}}"#
+    );
+    assert_eq!(output, expected);
+}
+
 #[test]
-fn for_array_crosses_l06_and_stops_at_l08() {
+fn for_array_is_public_after_l06_and_l08() {
     for verb in ["check", "run"] {
         let (status, output) = invoke(verb, "fn Main(){for x in [1]{}}", "f0-0005-b-v1");
-        assert_eq!(status, 1, "{verb}: {output}");
-        let diagnostic = one_diagnostic(&output);
-        assert_primary(diagnostic, "NX-E0006", None, 10, 13);
-        assert_eq!(field(diagnostic, "stage"), "lower");
-        assert_eq!(field(diagnostic, "operation"), "ir.lower");
-        assert_eq!(field(diagnostic, "feature_id"), "implementation_limit");
-        assert_eq!(field(diagnostic, "pending_scope"), "L08");
+        assert_f5_accept(verb, status, &output);
     }
 }
 
@@ -165,19 +197,14 @@ fn empty_array_without_element_witness_keeps_nx_e0103() {
 }
 
 #[test]
-fn valid_for_array_positive_twins_advance_to_l08() {
+fn valid_for_array_positive_twins_are_public() {
     for source in [
         "fn Main(){for x in [true]{}}",
         "fn Main(){var a=[1];for x in [1]{a[0]=2;}}",
     ] {
-        let start = source.find("for").unwrap() as u64;
         for verb in ["check", "run"] {
             let (status, output) = invoke(verb, source, "f0-0005-b-v1");
-            assert_eq!(status, 1, "{verb} {source}: {output}");
-            let diagnostic = one_diagnostic(&output);
-            assert_primary(diagnostic, "NX-E0006", None, start, start + 3);
-            assert_eq!(field(diagnostic, "stage"), "lower");
-            assert_eq!(field(diagnostic, "pending_scope"), "L08");
+            assert_f5_accept(verb, status, &output);
         }
     }
 }
@@ -185,32 +212,41 @@ fn valid_for_array_positive_twins_advance_to_l08() {
 #[test]
 fn deferred_array_for_alias_shares_the_element_variable() {
     let array_for_cases = [
-        "fn Main(){let a=[];for x in a{let c=x+1;}}",
-        "fn Main(){for x in []{let c=x+1;}}",
-        "fn H(n: view I64){}fn Main(){let a=[];for x in a{H(x);if x==1{}let n=-x;}}",
-        "fn Main(){var a=[];for x in a{let c=x;}a[0]=7;}",
-        "fn Main(){let a=[];let before=a[0];for x in a{let c=x+1;}let after=a[0];}",
-        "fn Main(){var a=[];for x in a{let c=-x;}}",
-        "fn Main(){var a=[];for x in a{let c=not x;}}",
-        "fn Main(){var a=[];for x in a{Print(x);}a[0]=1;}",
-        "fn Main(){var a=[];for x in [a]{let y=x;}a[0]=1;}",
-        "fn Main(){var a=[];for x in a{let y=x[0]+1;}a[0]=[1];}",
-        "fn Main(){var a=[];for x in a{for y in x{Print(y);}}a[0]=[1];}",
+        ("fn Main(){let a=[];for x in a{let c=x+1;}}", None),
+        ("fn Main(){for x in []{let c=x+1;}}", None),
+        (
+            "fn H(n: view I64){}fn Main(){let a=[];for x in a{H(x);if x==1{}let n=-x;}}",
+            None,
+        ),
+        ("fn Main(){var a=[];for x in a{let c=x;}a[0]=7;}", Some(40)),
+        (
+            "fn Main(){let a=[];let before=a[0];for x in a{let c=x+1;}let after=a[0];}",
+            Some(31),
+        ),
+        ("fn Main(){var a=[];for x in a{let c=-x;}}", None),
+        ("fn Main(){var a=[];for x in a{let c=not x;}}", None),
+        ("fn Main(){var a=[];for x in a{Print(x);}a[0]=1;}", Some(41)),
+        (
+            "fn Main(){var a=[];for x in [a]{let y=x;}a[0]=1;}",
+            Some(42),
+        ),
+        (
+            "fn Main(){var a=[];for x in a{let y=x[0]+1;}a[0]=[1];}",
+            Some(45),
+        ),
+        (
+            "fn Main(){var a=[];for x in a{for y in x{Print(y);}}a[0]=[1];}",
+            Some(53),
+        ),
     ];
-    for source in array_for_cases {
+    for (source, runtime_index) in array_for_cases {
         for verb in ["check", "run"] {
             let (status, output) = invoke(verb, source, "f0-0005-b-v1");
-            assert_eq!(status, 1, "{verb} {source}: {output}");
-            let diagnostic = one_diagnostic(&output);
-            let start = source.find("for x").unwrap() as u64;
-            assert_eq!(
-                field(diagnostic, "code"),
-                "NX-E0006",
-                "{verb} {source}: {output}"
-            );
-            assert_primary(diagnostic, "NX-E0006", None, start, start + 3);
-            assert_eq!(field(diagnostic, "stage"), "lower");
-            assert_eq!(field(diagnostic, "pending_scope"), "L08");
+            if let Some(primary) = runtime_index {
+                assert_f5_index_fault(verb, status, &output, primary);
+            } else {
+                assert_f5_accept(verb, status, &output);
+            }
         }
     }
 
@@ -258,64 +294,70 @@ fn deferred_array_for_alias_shares_the_element_variable() {
         }
     }
 
-    let barriers = [
-        ("fn Main(){for x in [true]{let c:Bool=x;}}", 10, 13),
-        ("fn Main(){for x in [1]{}for y in [2]{}}", 10, 13),
+    let public = [
+        ("fn Main(){for x in [true]{let c:Bool=x;}}", None, 0),
+        ("fn Main(){for x in [1]{}for y in [2]{}}", None, 0),
         (
             "fn Main(){var a=[];for z in [1]{}for x in a{Print(x);}let t=a[0]+1;}",
-            19,
-            22,
+            Some(61),
+            0,
         ),
         (
             "gen fn G()->I64{yield 1;}fn Main(){for o in G(){for x in [1]{}}}",
-            48,
-            51,
+            None,
+            0,
         ),
-        ("fn Main(){let f=fn [](){for x in [1]{}};}", 24, 27),
-        ("gen fn G()->I64{for x in [1]{}yield 1;}fn Main(){}", 16, 19),
+        ("fn Main(){let f=fn [](){for x in [1]{}};}", None, 0),
+        (
+            "gen fn G()->I64{for x in [1]{}yield 1;}fn Main(){}",
+            None,
+            0,
+        ),
         (
             "fn Main(){match true{true=>{for x in [1]{}},false=>{}}}",
-            28,
-            31,
+            None,
+            0,
         ),
         (
             "fn Main(){let y=if true then {for x in [1]{}value:1;} else {value:2;};}",
-            30,
-            33,
+            None,
+            0,
         ),
-        ("fn Main(){while true{for x in [1]{}break;}}", 21, 24),
-        ("fn Main(){for x in [1,2]{let c=-x;}}", 10, 13),
-        ("fn Main(){let a=[1];for x in move a{Print(x);}}", 20, 23),
+        ("fn Main(){while true{for x in [1]{}break;}}", None, 0),
+        ("fn Main(){for x in [1,2]{let c=-x;}}", None, 0),
+        ("fn Main(){let a=[1];for x in move a{Print(x);}}", None, 1),
         (
             "fn Make()->Array<I64>{return [1];}fn Main(){for x in Make(){Print(x);}}",
-            44,
-            47,
+            None,
+            1,
         ),
         (
             "fn Main(){let a=[1];for x in JoinArrays(a,a){Print(x);}}",
-            20,
-            23,
+            None,
+            2,
         ),
-        ("fn Main(){let a=[1];for x in (a){Print(x);}}", 20, 23),
+        ("fn Main(){let a=[1];for x in (a){Print(x);}}", None, 1),
         (
             "fn Main(){let a=[[1]];for x in a{for y in x{Print(y);}}}",
-            22,
-            25,
+            None,
+            1,
         ),
         (
             "gen fn G()->I64{yield 1;}fn Main(){for x in G(){for y in [1]{Print(y);}}}",
-            48,
-            51,
+            None,
+            1,
         ),
     ];
-    for (source, start, end) in barriers {
+    for (source, index_fault, print_count) in public {
         for verb in ["check", "run"] {
             let (status, output) = invoke(verb, source, "f0-0005-b-v1");
-            assert_eq!(status, 1, "{verb} {source}: {output}");
-            let diagnostic = one_diagnostic(&output);
-            assert_primary(diagnostic, "NX-E0006", None, start, end);
-            assert_eq!(field(diagnostic, "stage"), "lower");
-            assert_eq!(field(diagnostic, "pending_scope"), "L08");
+            if let Some(primary) = index_fault {
+                assert_f5_index_fault(verb, status, &output, primary);
+            } else if print_count > 0 {
+                assert_f5_print(verb, status, &output, print_count);
+            } else {
+                assert_f5_accept(verb, status, &output);
+            }
         }
     }
 }
@@ -574,17 +616,9 @@ fn deferred_array_alias_reaches_l08_in_nested_positions() {
         "fn Main(){let a=[];for x in a{let c=x+1;return;}}",
     ];
     for source in sources {
-        let start = source.find("for x in a").unwrap() as u64;
         for verb in ["check", "run"] {
             let (status, output) = invoke(verb, source, "f0-0005-b-v1");
-            assert_eq!(status, 1, "{verb} {source}: {output}");
-            let diagnostic = one_diagnostic(&output);
-            assert_primary(diagnostic, "NX-E0006", None, start, start + 3);
-            assert_eq!(
-                field(diagnostic, "pending_scope"),
-                "L08",
-                "{source}: {output}"
-            );
+            assert_f5_accept(verb, status, &output);
         }
     }
 }
@@ -632,14 +666,18 @@ fn array_of_arrays_keeps_element_readonly_and_checks_iterand_domains() {
         let start = source.find(marker).unwrap() as u64 + if marker == "edit x" { 5 } else { 0 };
         for verb in ["check", "run"] {
             let (status, output) = invoke(verb, source, "f0-0005-b-v1");
-            assert_eq!(status, 1, "{verb} {source}: {output}");
-            assert_primary(
-                one_diagnostic(&output),
-                code,
-                subcause,
-                start,
-                start + width,
-            );
+            if code == "NX-E0006" {
+                assert_f5_accept(verb, status, &output);
+            } else {
+                assert_eq!(status, 1, "{verb} {source}: {output}");
+                assert_primary(
+                    one_diagnostic(&output),
+                    code,
+                    subcause,
+                    start,
+                    start + width,
+                );
+            }
         }
     }
 }
@@ -697,16 +735,13 @@ fn captured_deferred_array_element_keeps_its_solver_identity() {
         ),
     ];
     for (source, code, subcause) in cases {
-        let start = source.find("for x in a").unwrap() as u64;
         for verb in ["check", "run"] {
             let (status, output) = invoke(verb, source, "f0-0005-b-v1");
-            assert_eq!(status, 1, "{verb} {source}: {output}");
-            let diagnostic = one_diagnostic(&output);
             if code == "NX-E0006" {
-                assert_primary(diagnostic, code, subcause, start, start + 3);
-                assert_eq!(field(diagnostic, "stage"), "lower");
-                assert_eq!(field(diagnostic, "pending_scope"), "L08");
+                assert_f5_accept(verb, status, &output);
             } else {
+                assert_eq!(status, 1, "{verb} {source}: {output}");
+                let diagnostic = one_diagnostic(&output);
                 let capture = source.find(" x]()").unwrap() as u64 + 1;
                 assert_primary(diagnostic, code, subcause, capture, capture + 1);
                 assert_eq!(field(diagnostic, "stage"), "ownership");
@@ -720,7 +755,7 @@ fn captured_deferred_array_element_keeps_its_solver_identity() {
 }
 
 #[test]
-fn closure_call_array_iterand_reaches_l08_barrier() {
+fn closure_call_array_iterand_is_public() {
     let cases = [
         "fn Main(){let f=fn ()->Array<I64>{return [1];};for x in f(){}}",
         "fn Main(){let f=fn ()->Array<I64>{return [1];};for x in (f()){} }",
@@ -730,22 +765,15 @@ fn closure_call_array_iterand_reaches_l08_barrier() {
         "fn Mk()->Array<I64>{return [1];}fn Main(){let f5=fn (a:view Array<I64>)->Array<I64>{return a;};for x in f5(Mk()){} }",
     ];
     for source in cases {
-        let start = source.find("for x in").unwrap() as u64;
         for verb in ["check", "run"] {
             let (status, output) = invoke(verb, source, "f0-0005-b-v1");
-            assert_eq!(status, 1, "{verb} {source}: {output}");
-            let diagnostic = one_diagnostic(&output);
-            assert_primary(diagnostic, "NX-E0006", None, start, start + 3);
-            assert_eq!(field(diagnostic, "stage"), "lower");
-            assert_eq!(field(diagnostic, "pending_scope"), "L08");
+            assert_f5_accept(verb, status, &output);
         }
     }
     let twin = "fn Main(){let f=fn ()->Array<I64>{return [1];};let a=f();for x in a{}}";
     for verb in ["check", "run"] {
         let (status, output) = invoke(verb, twin, "f0-0005-b-v1");
-        assert_eq!(status, 1, "{verb}: {output}");
-        let start = twin.find("for x in").unwrap() as u64;
-        assert_primary(one_diagnostic(&output), "NX-E0006", None, start, start + 3);
+        assert_f5_accept(verb, status, &output);
     }
 }
 
@@ -807,16 +835,12 @@ fn deferred_iterand_concretized_as_scalar_is_rejected_before_lowering() {
     let twin = "fn Main(){var a=[];let x=a[0];let t=not x;}";
     for verb in ["check", "run"] {
         let (status, output) = invoke(verb, twin, "f0-0005-b-v1");
-        assert_eq!(status, 1, "{verb}: {output}");
-        let start = twin.find("not x").unwrap() as u64;
-        assert_primary(one_diagnostic(&output), "NX-E0006", None, start, start + 5);
+        assert_f5_index_fault(verb, status, &output, 26);
     }
     let array_twin = "fn Main(){var a=[];let x=a[0];for y in x{let z=y+1;}a[0]=[1];}";
-    let start = array_twin.find("for y in x").unwrap() as u64;
     for verb in ["check", "run"] {
         let (status, output) = invoke(verb, array_twin, "f0-0005-b-v1");
-        assert_eq!(status, 1, "{verb}: {output}");
-        assert_primary(one_diagnostic(&output), "NX-E0006", None, start, start + 3);
+        assert_f5_index_fault(verb, status, &output, 26);
     }
 }
 
@@ -909,7 +933,6 @@ fn captured_alias_consumers_keep_exact_deferred_diagnostics() {
             let source = format!(
                 "fn H(i:view I64){{}}fn Bb(i:view Bool){{}}fn Main(){{{container}for x in a{{let f=fn [view x](){{{body}}};Drop(f);}}}}"
             );
-            let for_start = source.find("for x in a").unwrap() as u64;
             let empty = source.find("[]").unwrap() as u64;
             let x = source.rfind('x').unwrap() as u64;
             let nested = container == "var a=[[]];";
@@ -921,22 +944,15 @@ fn captured_alias_consumers_keep_exact_deferred_diagnostics() {
             let unary = nested && (body == "let c=-x;" || body == "let c=not x;");
             for verb in ["check", "run"] {
                 let (status, output) = invoke(verb, &source, "f0-0005-b-v1");
-                assert_eq!(status, 1, "{verb} {source}: {output}");
-                assert_eq!(
-                    output.matches("\"diagnostic_namespace\":").count(),
-                    if unary { 2 } else { 1 },
-                    "{source}: {output}"
-                );
                 if barrier {
-                    assert_primary(
-                        one_diagnostic(&output),
-                        "NX-E0006",
-                        None,
-                        for_start,
-                        for_start + 3,
-                    );
-                    assert_eq!(field(one_diagnostic(&output), "pending_scope"), "L08");
+                    assert_f5_accept(verb, status, &output);
                 } else {
+                    assert_eq!(status, 1, "{verb} {source}: {output}");
+                    assert_eq!(
+                        output.matches("\"diagnostic_namespace\":").count(),
+                        if unary { 2 } else { 1 },
+                        "{source}: {output}"
+                    );
                     assert_primary(
                         diagnostic_at(&output, 0),
                         "NX-E0103",
@@ -980,8 +996,12 @@ fn captured_alias_after_prior_element_write_keeps_exact_type() {
         let end = start + if code == "NX-E0006" { 3 } else { 1 };
         for verb in ["check", "run"] {
             let (status, output) = invoke(verb, source, "f0-0005-b-v1");
-            assert_eq!(status, 1, "{verb}: {output}");
-            assert_primary(one_diagnostic(&output), code, subcause, start, end);
+            if code == "NX-E0006" {
+                assert_f5_index_fault(verb, status, &output, 20);
+            } else {
+                assert_eq!(status, 1, "{verb}: {output}");
+                assert_primary(one_diagnostic(&output), code, subcause, start, end);
+            }
         }
     }
 }
@@ -1141,11 +1161,9 @@ fn moved_empty_array_chains_reject_every_consumer_before_lowering() {
             assert_eq!(status, 0, "{verb} {positive}: {output}");
         }
         let positive_for = format!("fn Main(){{let a=[1];{moves}for x in {last}{{let y=x+1;}}}}");
-        let start = positive_for.find("for x in ").unwrap() as u64;
         for verb in ["check", "run"] {
             let (status, output) = invoke(verb, &positive_for, "f0-0005-b-v1");
-            assert_eq!(status, 1, "{verb} {positive_for}: {output}");
-            assert_primary(one_diagnostic(&output), "NX-E0006", None, start, start + 3);
+            assert_f5_accept(verb, status, &output);
         }
     }
 }

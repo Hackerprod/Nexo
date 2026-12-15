@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 fn invoke(verb: &str, source: &str, profile: &str) -> (i32, String) {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let folder = format!(
-        "C:/nexo-work/tmp/f0005-b1b-{}-{}",
+        "D:/nexo-work/tmp/f0005-b1b-{}-{}",
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     );
@@ -289,6 +289,15 @@ fn f5_field_access_uses_j_names_boundary() {
     }
 }
 
+fn assert_f5_accept(verb: &str, status: i32, output: &str) {
+    assert_eq!(status, 0, "{verb}: {output}");
+    let kind = if verb == "check" { "checked" } else { "unit" };
+    let expected = format!(
+        r#"{{"schema_version":1,"profile_id":"f0-0005-b-v1","outcome":{{"kind":"{kind}"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[]}}"#
+    );
+    assert_eq!(output, expected);
+}
+
 #[test]
 fn f5_range_endpoints_require_i64_at_the_adr_spans() {
     for (source, positive, start, end) in [
@@ -313,11 +322,7 @@ fn f5_range_endpoints_require_i64_at_the_adr_spans() {
             assert_eq!(status, 1, "{verb} {source}: {output}");
             assert_eq!(output, rejected(&diagnostic), "{verb} {source}");
             let (status, output) = invoke(verb, positive, "f0-0005-b-v1");
-            assert_eq!(status, 1, "{verb} reaches L08: {output}");
-            assert!(
-                output.contains("\"pending_scope\":\"L08\""),
-                "{verb}: {output}"
-            );
+            assert_f5_accept(verb, status, &output);
         }
     }
 }
@@ -360,11 +365,7 @@ fn f5_range_endpoint_domain_covers_left_logical_expressions() {
             assert_eq!(status, 1, "{verb} {source}: {output}");
             assert_eq!(output, rejected(&diagnostic), "{verb} {source}");
             let (status, output) = invoke(verb, positive, "f0-0005-b-v1");
-            assert_eq!(status, 1, "{verb} reaches L08: {output}");
-            assert!(
-                output.contains("\"pending_scope\":\"L08\""),
-                "{verb}: {output}"
-            );
+            assert_f5_accept(verb, status, &output);
         }
     }
 }
@@ -416,15 +417,22 @@ fn f5_range_endpoint_inference_preserves_unconstrained_array_diagnostic() {
     let unresolved_array = r#"{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"f0-0005-b-v1","code":"NX-E0103","subcause":null,"rule":"NX-E0103","explanation_id":"NX-E0103","severity":"error","stage":"types","message":"Invalid name, call or type in the proposed profile.","operation":"types.infer","primary_span":{"file":"case.n","start":47,"end":49},"related_spans":[],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{}}"#;
     let bool_endpoint = r#"{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"f0-0005-b-v1","code":"NX-E0102","subcause":"type_mismatch","rule":"NX-E0102/type_mismatch","explanation_id":"NX-E0102/type_mismatch","severity":"error","stage":"types","message":"Invalid name, call or type in the proposed profile.","operation":"types.check","primary_span":{"file":"case.n","start":67,"end":71},"related_spans":[{"role":"found_type","span":{"file":"case.n","start":67,"end":71}}],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{"expected_type":"I64","found_type":"Bool"}}"#;
     let expected = rejected(&format!("{unresolved_array},{bool_endpoint}"));
-    let l08 = r#"{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"f0-0005-b-v1","code":"NX-E0006","subcause":null,"rule":"NX-E0006","explanation_id":"NX-E0006","severity":"error","stage":"lower","message":"Capacidad pendiente de implementación en L08.","operation":"ir.lower","primary_span":{"file":"case.n","start":60,"end":68},"related_spans":[],"cause_chain":[],"feature_id":"implementation_limit","unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{"pending_scope":"L08"}}"#;
+    let index_fault = r#"{"schema_version":1,"diagnostic_namespace":"F0-0002-sim","profile_id":"f0-0005-b-v1","code":"R0102","subcause":null,"rule":"R0102","explanation_id":null,"severity":"error","stage":"runtime","message":"Fallo del simulador.","operation":"value.index","primary_span":{"file":"case.n","start":61,"end":64},"related_spans":[{"role":"context","span":{"file":"case.n","start":60,"end":64}}],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{}}"#;
     for (negative, positive) in cases {
         for verb in ["check", "run"] {
             let (status, output) = invoke(verb, negative, "f0-0005-b-v1");
             assert_eq!(status, 1, "{verb} {negative}: {output}");
             assert_eq!(output, expected, "{verb} {negative}");
             let (status, output) = invoke(verb, positive, "f0-0005-b-v1");
-            assert_eq!(status, 1, "{verb} reaches L08: {output}");
-            assert_eq!(output, rejected(l08), "{verb} {positive}");
+            if verb == "check" {
+                assert_f5_accept(verb, status, &output);
+            } else {
+                assert_eq!(status, 1, "{verb} {positive}: {output}");
+                let expected = format!(
+                    r#"{{"schema_version":1,"profile_id":"f0-0005-b-v1","outcome":{{"kind":"simulator_fault"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[{index_fault}]}}"#
+                );
+                assert_eq!(output, expected, "{verb} {positive}");
+            }
         }
     }
 }
@@ -438,60 +446,44 @@ fn f5_for_non_range_i64_reports_iterable_domain() {
         assert_eq!(status, 1, "{verb}: {output}");
         assert_eq!(output, rejected(diagnostic), "{verb}");
         let (status, output) = invoke(verb, "fn Main(){for i in 0..<3{}}", "f0-0005-b-v1");
-        assert_eq!(status, 1, "{verb} range control reaches L08: {output}");
-        assert!(
-            output.contains("\"pending_scope\":\"L08\""),
-            "{verb}: {output}"
-        );
+        assert_f5_accept(verb, status, &output);
     }
 }
 
 #[test]
-fn f5_typed_for_ranges_reach_the_l08_lower_barrier() {
-    let diagnostic = r#"{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"f0-0005-b-v1","code":"NX-E0006","subcause":null,"rule":"NX-E0006","explanation_id":"NX-E0006","severity":"error","stage":"lower","message":"Capacidad pendiente de implementación en L08.","operation":"ir.lower","primary_span":{"file":"case.n","start":19,"end":24},"related_spans":[],"cause_chain":[],"feature_id":"implementation_limit","unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{"pending_scope":"L08"}}"#;
-    // The ..= alternative is essential: D's M04 used to survive the suite.
-    for (source, start, end) in [
-        ("fn Main(){for i in 0..<2{}}", 19, 24),
-        ("fn Main(){for i in 0..=2{}}", 19, 24),
-        ("fn Main(){for i in (0..<0){}}", 20, 25),
-        ("fn Main(){for i in (0..=0){}}", 20, 25),
-        ("fn Main(){for i in 3..<2{}}", 19, 24),
-        ("fn Main(){for i in 3..=2{}}", 19, 24),
+fn f5_typed_for_ranges_are_accepted_in_both_public_modes() {
+    for source in [
+        "fn Main(){for i in 0..<2{}}",
+        "fn Main(){for i in 0..=2{}}",
+        "fn Main(){for i in (0..<0){}}",
+        "fn Main(){for i in (0..=0){}}",
+        "fn Main(){for i in 3..<2{}}",
+        "fn Main(){for i in 3..=2{}}",
     ] {
-        let expected = diagnostic.replace(
-            "\"start\":19,\"end\":24",
-            &format!("\"start\":{start},\"end\":{end}"),
-        );
         for verb in ["check", "run"] {
             let (status, output) = invoke(verb, source, "f0-0005-b-v1");
-            assert_eq!(status, 1, "{verb} {source}: {output}");
-            assert_eq!(output, rejected(&expected), "{verb} {source}");
+            assert_f5_accept(verb, status, &output);
         }
     }
 }
 
 #[test]
-fn pending_f5_destinations_and_const_have_exact_public_diagnostics() {
-    let cases = [
-        (
-            "fn Main(){for x in [1]{}}",
-            r#"{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"f0-0005-b-v1","code":"NX-E0006","subcause":null,"rule":"NX-E0006","explanation_id":"NX-E0006","severity":"error","stage":"lower","message":"Capacidad pendiente de implementación en L08.","operation":"ir.lower","primary_span":{"file":"case.n","start":10,"end":13},"related_spans":[],"cause_chain":[],"feature_id":"implementation_limit","unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{"pending_scope":"L08"}}"#,
-        ),
-        (
-            "fn Main(){var a=[1];Push(edit a,2);}",
-            r#"{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"f0-0005-b-v1","code":"NX-E0006","subcause":null,"rule":"NX-E0006","explanation_id":"NX-E0006","severity":"error","stage":"lower","message":"Capacidad pendiente de implementación en L08.","operation":"ir.lower","primary_span":{"file":"case.n","start":20,"end":24},"related_spans":[],"cause_chain":[],"feature_id":"implementation_limit","unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{"pending_scope":"L08"}}"#,
-        ),
-        (
-            "const k:I64=comptime 1;fn Main(){}",
-            r#"{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"f0-0005-b-v1","code":"NX-E0006","subcause":null,"rule":"NX-E0006","explanation_id":"NX-E0006","severity":"error","stage":"types","message":"Capacidad pendiente de implementación en L09.","operation":"types.check","primary_span":{"file":"case.n","start":0,"end":5},"related_spans":[],"cause_chain":[],"feature_id":"implementation_limit","unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{"pending_scope":"L09"}}"#,
-        ),
-    ];
-    for (source, diagnostic) in cases {
+fn pending_f5_const_keeps_l09_while_arrays_are_public() {
+    for source in [
+        "fn Main(){for x in [1]{}}",
+        "fn Main(){var a=[1];Push(edit a,2);}",
+    ] {
         for verb in ["check", "run"] {
             let (status, output) = invoke(verb, source, "f0-0005-b-v1");
-            assert_eq!(status, 1, "{verb} {source}: {output}");
-            assert_eq!(output, rejected(diagnostic), "{verb} {source}");
+            assert_f5_accept(verb, status, &output);
         }
+    }
+    let source = "const k:I64=comptime 1;fn Main(){}";
+    let diagnostic = r#"{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"f0-0005-b-v1","code":"NX-E0006","subcause":null,"rule":"NX-E0006","explanation_id":"NX-E0006","severity":"error","stage":"types","message":"Capacidad pendiente de implementación en L09.","operation":"types.check","primary_span":{"file":"case.n","start":0,"end":5},"related_spans":[],"cause_chain":[],"feature_id":"implementation_limit","unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{"pending_scope":"L09"}}"#;
+    for verb in ["check", "run"] {
+        let (status, output) = invoke(verb, source, "f0-0005-b-v1");
+        assert_eq!(status, 1, "{verb}: {output}");
+        assert_eq!(output, rejected(diagnostic), "{verb}");
     }
 }
 
@@ -511,25 +503,17 @@ fn historical_profiles_keep_their_operator_const_and_prelude_boundaries() {
 }
 
 #[test]
-fn completed_f5_operator_rules_reach_types_or_lower_in_order() {
-    for (source, stage, scope) in [
-        ("fn Main(){let x=1*2;}", "lower", "L08"),
-        ("fn Main(){let x=1!=2;}", "lower", "L08"),
-        ("fn Main(){let x=1;let y=-x;}", "lower", "L08"),
-        ("fn Main(){for i in 0..<2{}}", "lower", "L08"),
-        ("fn Main(){for x in [1]{}}", "lower", "L08"),
+fn completed_f5_operator_rules_are_public_after_semantic_checks() {
+    for source in [
+        "fn Main(){let x=1*2;}",
+        "fn Main(){let x=1!=2;}",
+        "fn Main(){let x=1;let y=-x;}",
+        "fn Main(){for i in 0..<2{}}",
+        "fn Main(){for x in [1]{}}",
     ] {
         for verb in ["check", "run"] {
             let (status, output) = invoke(verb, source, "f0-0005-b-v1");
-            assert_eq!(status, 1, "{source}: {output}");
-            assert!(
-                output.contains(&format!("\"stage\":\"{stage}\"")),
-                "{source}: {output}"
-            );
-            assert!(
-                output.contains(&format!("\"pending_scope\":\"{scope}\"")),
-                "{source}: {output}"
-            );
+            assert_f5_accept(verb, status, &output);
         }
     }
     let (status, output) = invoke("check", "fn Main(){let x=true*2;}", "f0-0005-b-v1");
@@ -586,19 +570,7 @@ fn f5_numeric_operator_domains_match_both_adr_operand_orders() {
         }
         let repaired = format!("fn Main(){{let x=1 {op} 2;}}");
         let (status, output) = invoke("check", &repaired, "f0-0005-b-v1");
-        if matches!(op, "-" | "<" | "==") {
-            assert_eq!(status, 0, "{repaired}: {output}");
-            assert!(
-                output.contains("\"diagnostics\":[]"),
-                "{repaired}: {output}"
-            );
-        } else {
-            assert_eq!(status, 1, "{repaired}: {output}");
-            assert!(
-                output.contains("\"pending_scope\":\"L08\""),
-                "{repaired}: {output}"
-            );
-        }
+        assert_f5_accept("check", status, &output);
     }
 }
 
@@ -626,11 +598,7 @@ fn f5_unary_negation_rejects_bool_and_out_of_range_literal_at_adr_spans() {
         "fn Main(){let x=-(9223372036854775807);}",
     ] {
         let (status, output) = invoke("check", source, "f0-0005-b-v1");
-        assert_eq!(status, 1, "{source}: {output}");
-        assert!(
-            output.contains("\"pending_scope\":\"L08\""),
-            "{source}: {output}"
-        );
+        assert_f5_accept("check", status, &output);
     }
 }
 
@@ -767,12 +735,7 @@ fn f5_logical_operators_check_both_bool_domains_before_lower() {
     ] {
         for verb in ["check", "run"] {
             let (status, output) = invoke(verb, source, "f0-0005-b-v1");
-            assert_eq!(status, 1, "{verb} {source}: {output}");
-            assert!(output.contains("\"stage\":\"lower\""), "{source}: {output}");
-            assert!(
-                output.contains("\"pending_scope\":\"L08\""),
-                "{source}: {output}"
-            );
+            assert_f5_accept(verb, status, &output);
         }
     }
 }
@@ -825,9 +788,7 @@ fn f5_compound_assignment_types_and_permission_precede_l08() {
     }
     for verb in ["check", "run"] {
         let (status, output) = invoke(verb, "fn Main(){var x=1;x+=2;}", "f0-0005-b-v1");
-        assert_eq!(status, 1, "{verb}: {output}");
-        assert!(output.contains("\"stage\":\"lower\""), "{output}");
-        assert!(output.contains("\"pending_scope\":\"L08\""), "{output}");
+        assert_f5_accept(verb, status, &output);
     }
     for symbol in ["-=", "*=", "/=", "%="] {
         let bad_rhs = format!("fn Main(){{var x=1;x{symbol}true;}}");
@@ -875,8 +836,7 @@ fn f5_compound_assignment_holds_exclusive_loan_through_rhs() {
     ] {
         for verb in ["check", "run"] {
             let (status, output) = invoke(verb, source, "f0-0005-b-v1");
-            assert_eq!(status, 1, "{verb} {source}: {output}");
-            assert!(output.contains("\"pending_scope\":\"L08\""), "{output}");
+            assert_f5_accept(verb, status, &output);
         }
     }
 }
@@ -1225,10 +1185,7 @@ fn f5_bool_comparisons_keep_their_own_domains_after_logical_rhs() {
                     _ => unreachable!(),
                 };
                 let (status, output) = invoke("check", &source, "f0-0005-b-v1");
-                assert_eq!(status, 1, "check reaches F5-L08 for {source}: {output}");
-                assert!(output.contains("\"code\":\"NX-E0006\""), "{output}");
-                assert!(output.contains("\"pending_scope\":\"L08\""), "{output}");
-                assert!(!output.contains("NX-E0102"), "{output}");
+                assert_f5_accept("check", status, &output);
             }
         }
     }

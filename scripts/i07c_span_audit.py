@@ -67,17 +67,15 @@ LOWER_MATCH = SOURCE.parents[1] / "ir/lower_match.rs"
 RAW_SPAN = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\.span\(\)(?:\.(?:clone\(\)|start|end|file))*")
 LOWERING_BASELINE = {
     "lower.rs": {
-        (('f5_capabilities', 'Statement::Assign { => {'), 'place.span().start'): (2, 'identity: ordering key of the L08 anchor candidates; the reported span is parse::expression_primary_span(place)'),
-        (('f5_capabilities', 'Expr::Call { target, args, span } => {'), 'target.span().clone()'): (1, 'L08 barrier primary is the full target, retaining surrounding groups'),
         (('resolved_expr', '-'), 'expr.span().start'): (1, 'identity: key or search bound, not a primary'),
         (('resolved_expr', '-'), 'expr.span().end'): (1, 'identity: key or search bound, not a primary'),
         (('finish_if_expression', '-'), 'expr.span()'): (1, 'IR, relation or frontier span: the addendum keeps the whole group'),
-        (('begin_for_range', '-'), 'iterable.span()'): (4, 'for: unreachable today (NX-E0006/NX-E0002 first), debt in Pending.md'),
-        (('begin_for_range', '-'), 'iterable.span().clone()'): (5, 'for: unreachable today (NX-E0006/NX-E0002 first), debt in Pending.md'),
-        (('begin_for_array', '-'), 'iterable.span().clone()'): (15, 'for: unreachable today (NX-E0006/NX-E0002 first), debt in Pending.md'),
+        (('begin_for_range', '-'), 'iterable.span()'): (4, 'for: public F5 IR or relation span; grouping remains visible in provenance'),
+        (('begin_for_range', '-'), 'iterable.span().clone()'): (5, 'for: public F5 IR or relation span; grouping remains visible in provenance'),
+        (('begin_for_array', '-'), 'iterable.span().clone()'): (15, 'for: public F5 IR or relation span; grouping remains visible in provenance'),
         (('begin_for_array', '-'), 'iterable.span().start'): (2, 'identity: key or search bound, not a primary'),
-        (('begin_for_array', '-'), 'iterable.span()'): (2, 'for: unreachable today (NX-E0006/NX-E0002 first), debt in Pending.md'),
-        (('begin_for_after_iterable', '-'), 'iterable.span().clone()'): (1, 'for: unreachable today (NX-E0006/NX-E0002 first), debt in Pending.md'),
+        (('begin_for_array', '-'), 'iterable.span()'): (2, 'for: public F5 IR or relation span; grouping remains visible in provenance'),
+        (('begin_for_after_iterable', '-'), 'iterable.span().clone()'): (1, 'for: public F5 IR or relation span; grouping remains visible in provenance'),
         (('check_place_access', '-'), 'root.span().clone()'): (2, 'IR, relation or frontier span: the addendum keeps the whole group'),
         (('named_closure_receiver', '-'), 'target.span().start'): (1, 'identity: key or search bound, not a primary'),
         (('named_closure_receiver', '-'), 'target.span().clone()'): (5, 'IR, relation or frontier span: the addendum keeps the whole group'),

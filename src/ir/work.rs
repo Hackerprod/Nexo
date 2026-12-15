@@ -23,6 +23,7 @@ pub(crate) enum WorkEvent {
     IfExpression,
     IndexExpression,
     OperatorExpression,
+    LogicalResult,
     RangeTest,
     RangeFinalTest,
     RangeAdvance,
@@ -194,6 +195,13 @@ const CATALOG: &[WorkRule] = &[
         origin: WorkOrigin::Expression,
         phase: WorkPhase::PreOrder,
         order: 14,
+    },
+    WorkRule {
+        event: WorkEvent::LogicalResult,
+        units: 1,
+        origin: WorkOrigin::Expression,
+        phase: WorkPhase::AfterOperand,
+        order: 15,
     },
     WorkRule {
         event: WorkEvent::RangeTest,

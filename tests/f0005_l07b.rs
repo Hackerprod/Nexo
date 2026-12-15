@@ -100,10 +100,32 @@ fn assert_no_unexpected_syntax_error(expected: &str, actual: &str, label: &str) 
     }
 }
 
-fn l08(start: u64, end: u64) -> String {
-    format!(
-        r#"{{"schema_version":1,"profile_id":"{F5}","outcome":{{"kind":"rejected"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"{F5}","code":"NX-E0006","subcause":null,"rule":"NX-E0006","explanation_id":"NX-E0006","severity":"error","stage":"lower","message":"Capacidad pendiente de implementación en L08.","operation":"ir.lower","primary_span":{{"file":"case.n","start":{start},"end":{end}}},"related_spans":[],"cause_chain":[],"feature_id":"implementation_limit","unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{"pending_scope":"L08"}}}}]}}"#
-    )
+fn assert_f5_accept(verb: &str, status: i32, output: &str) {
+    assert_eq!(status, 0, "{verb}: {output}");
+    let kind = if verb == "check" { "checked" } else { "unit" };
+    let expected = format!(
+        r#"{{"schema_version":1,"profile_id":"{F5}","outcome":{{"kind":"{kind}"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[]}}"#
+    );
+    assert_eq!(output, expected);
+}
+
+fn assert_f5_index_fault(status: i32, output: &str, primary: (u64, u64), context: (u64, u64)) {
+    assert_eq!(status, 1, "{output}");
+    let (start, end) = primary;
+    let (context_start, context_end) = context;
+    let expected = format!(
+        r#"{{"schema_version":1,"profile_id":"{F5}","outcome":{{"kind":"simulator_fault"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[{{"schema_version":1,"diagnostic_namespace":"F0-0002-sim","profile_id":"{F5}","code":"R0102","subcause":null,"rule":"R0102","explanation_id":null,"severity":"error","stage":"runtime","message":"Fallo del simulador.","operation":"value.index","primary_span":{{"file":"case.n","start":{start},"end":{end}}},"related_spans":[{{"role":"context","span":{{"file":"case.n","start":{context_start},"end":{context_end}}}}}],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{}}}}]}}"#
+    );
+    assert_eq!(output, expected);
+}
+
+fn assert_f5_missing_main(status: i32, output: &str, source: &str) {
+    assert_eq!(status, 1, "{output}");
+    let offset = source.len();
+    let expected = format!(
+        r#"{{"schema_version":1,"profile_id":"{F5}","outcome":{{"kind":"rejected"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"{F5}","code":"NX-E0112","subcause":"missing_main","rule":"NX-E0112/missing_main","explanation_id":"NX-E0112/missing_main","severity":"error","stage":"entry","message":"Invalid name, call or type in the proposed profile.","operation":"entry.check","primary_span":{{"file":"case.n","start":{offset},"end":{offset}}},"related_spans":[],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{"entry":"Main"}}}}]}}"#
+    );
+    assert_eq!(output, expected);
 }
 
 fn l07(start: u64, end: u64) -> String {
@@ -776,12 +798,9 @@ fn contaminated_match_operands_keep_only_their_root_array_diagnostics() {
         "fn Main(){var a=[1];let j=JoinArrays(JoinArrays(match 1{1=>{value:a;},_=>{value:a;}},[1]),[1]);}",
     ];
     for positive in positives {
-        let start = positive.find("JoinArrays").unwrap() as u64;
-        for (exit, output) in both(positive) {
-            assert_eq!(exit, 1, "{positive}: {output}");
-            assert_eq!(output, l08(start, start + "JoinArrays".len() as u64));
-            assert!(!output.contains("NX-E0102"), "{positive}: {output}");
-            assert!(!output.contains("internal_error"), "{positive}: {output}");
+        for verb in ["check", "run"] {
+            let (exit, output) = invoke(verb, positive);
+            assert_f5_accept(verb, exit, &output);
         }
     }
 }
@@ -829,13 +848,11 @@ fn independent_join_roots_and_later_error_keep_their_exact_order() {
 }
 
 #[test]
-fn grouped_intrinsic_barrier_reports_the_unpeeled_target_span() {
+fn grouped_intrinsic_target_is_public() {
     let source = "fn Main(){var a=[1];(Push)(edit a,2);}";
-    let start = source.find("(Push)").unwrap() as u64;
-    let end = start + "(Push)".len() as u64;
-    for (exit, output) in both(source) {
-        assert_eq!(exit, 1, "{output}");
-        assert_eq!(output, l08(start, end));
+    for verb in ["check", "run"] {
+        let (exit, output) = invoke(verb, source);
+        assert_f5_accept(verb, exit, &output);
     }
 }
 
@@ -1462,15 +1479,12 @@ fn constructor_prefix_value_names_do_not_activate_deferred_function_syntax() {
 }
 
 #[test]
-fn array_intrinsic_nested_in_a_call_target_still_hits_the_l08_barrier() {
+fn array_intrinsic_nested_in_a_call_target_is_public() {
     let source =
         "fn Main(){var a=[1];let f=fn [](){};(if Len(a)>0 then {value:f;}else{value:f;})();}";
-    let start = source.find("Len").unwrap() as u64;
-    let end = source.find(" then").unwrap() as u64;
-    let expected = l08(start, end);
-    for (exit, output) in both(source) {
-        assert_eq!(exit, 1, "{output}");
-        assert_eq!(output, expected);
+    for verb in ["check", "run"] {
+        let (exit, output) = invoke(verb, source);
+        assert_f5_accept(verb, exit, &output);
     }
 }
 
@@ -1549,30 +1563,20 @@ fn tainted_len_push_and_pop_operands_do_not_add_inference_errors() {
 }
 
 #[test]
-fn l08_reports_the_earliest_intrinsic_in_source_order() {
+fn array_intrinsic_calls_are_public_in_source_order() {
     for source in [
         "fn Main(){var a=[1];Push(edit a,2);Push(edit a,3);}",
         "fn Z(){var a=[1];Pop(edit a);JoinArrays(a,a);}fn A(){var b=[1];Push(edit b,2);Pop(edit b);}",
         "fn Main(){var a=[1];let b=JoinArrays(a,a);Push(edit a,2);Pop(edit a);}",
         "fn Inner(){var a=[1];JoinArrays(JoinArrays(a,a),a);}fn Outer(){var b=[1];Push(edit b,2);JoinArrays(b,b);}",
     ] {
-        let first = ["Push(", "Len(", "Pop(", "JoinArrays("]
-            .iter()
-            .filter_map(|needle| source.find(needle).map(|offset| (offset, *needle)))
-            .min_by_key(|(offset, _)| *offset)
-            .unwrap();
-        let first = first.0;
-        let name_len = if source[first..].starts_with("Push(") {
-            4
-        } else if source[first..].starts_with("Pop(") {
-            3
-        } else {
-            10
-        };
-        let expected = l08(first as u64, (first + name_len) as u64);
-        for (exit, output) in both(source) {
-            assert_eq!(exit, 1, "{source}: {output}");
-            assert_eq!(output, expected, "{source}");
+        for verb in ["check", "run"] {
+            let (exit, output) = invoke(verb, source);
+            if verb == "run" && !source.contains("fn Main") {
+                assert_f5_missing_main(exit, &output, source);
+            } else {
+                assert_f5_accept(verb, exit, &output);
+            }
         }
     }
 }
@@ -2344,22 +2348,17 @@ fn deferred_guard_ast_position_matrix_is_exhaustive() {
         }
         for verb in ["check", "run"] {
             let (plain_exit, plain_output) = invoke(verb, &plain);
-            assert_eq!(
-                plain_exit, 1,
-                "{label} without deferred syntax: {plain_output}"
-            );
-            assert!(
-                plain_output.contains("\"pending_scope\":\"L08\""),
-                "{label}: {plain_output}"
-            );
-            assert!(
-                !plain_output.contains("\"pending_scope\":\"L07\""),
-                "{label}: {plain_output}"
-            );
-            assert!(
-                !plain_output.contains("internal_error"),
-                "{label}: {plain_output}"
-            );
+            let index_fault = match (label, verb) {
+                ("UnaryValue", "run") => Some(((47, 55), (40, 56))),
+                ("IndexSelectorExpr", "run") => Some(((30, 38), (29, 38))),
+                ("AssignPlace", "run") => Some(((24, 32), (23, 32))),
+                _ => None,
+            };
+            if let Some((primary, context)) = index_fault {
+                assert_f5_index_fault(plain_exit, &plain_output, primary, context);
+            } else {
+                assert_f5_accept(verb, plain_exit, &plain_output);
+            }
         }
     }
     let fixture_rows = include_str!("fixtures/f5_l07b_d48_position_main.tsv")
@@ -2462,10 +2461,9 @@ fn empty_array_literal_keeps_intrinsic_calls_at_l07() {
     }
 
     let annotated = "fn Main(){var a:Array<I64>=[];Push(edit a,1);}";
-    let expected = l07(30, 34);
-    for (exit, output) in both(annotated) {
-        assert_eq!(exit, 1, "{output}");
-        assert_eq!(output, expected);
+    for verb in ["check", "run"] {
+        let (exit, output) = invoke(verb, annotated);
+        assert_f5_accept(verb, exit, &output);
     }
 }
 
@@ -2508,30 +2506,18 @@ fn push_retains_its_alloc_effect_under_no_alloc() {
 }
 
 #[test]
-fn valid_array_intrinsics_and_for_array_reach_the_l08_barrier() {
-    // F5-H07 transitions from L07/types to L08/lower after L07b.
-    for (source, start, end) in [
-        ("fn Main(){var a=[1];Push(edit a,2);}", 20, 24),
-        ("fn Main(){var a=[1];let x=Pop(edit a);}", 26, 29),
-        ("fn Main(){let a=[1];let b=JoinArrays(a,a);}", 26, 36),
-        (
-            "fn Add(a:edit Array<I64>){Push(edit a,0);}fn Main(){var a=[0];Add(edit a);}",
-            26,
-            30,
-        ),
+fn valid_array_intrinsics_and_for_array_are_public() {
+    for source in [
+        "fn Main(){var a=[1];Push(edit a,2);}",
+        "fn Main(){var a=[1];let x=Pop(edit a);}",
+        "fn Main(){let a=[1];let b=JoinArrays(a,a);}",
+        "fn Add(a:edit Array<I64>){Push(edit a,0);}fn Main(){var a=[0];Add(edit a);}",
+        "fn Main(){for x in [1]{}}",
     ] {
-        let expected = l08(start, end);
-        for (exit, output) in both(source) {
-            assert_eq!(exit, 1, "{source}: {output}");
-            assert_eq!(output, expected, "{source}");
+        for verb in ["check", "run"] {
+            let (exit, output) = invoke(verb, source);
+            assert_f5_accept(verb, exit, &output);
         }
-    }
-
-    // F5-H06 moves from L06/types to L08/lower when L06b completes For Array.
-    let source = "fn Main(){for x in [1]{}}";
-    for (exit, output) in both(source) {
-        assert_eq!(exit, 1, "{output}");
-        assert_eq!(output, l08(10, 13), "F5-H1-F");
     }
 }
 
@@ -2626,9 +2612,14 @@ fn deferred_syntax_keeps_array_intrinsics_at_the_main_l07_boundary() {
             .unwrap();
         let expected_start = expected_start as u64;
         let _expected_span = (expected_start, expected_start + spelling.len() as u64);
-        for (exit, output) in both(source) {
-            assert_eq!(exit, 1, "{source}: {output}");
-            assert!(!output.contains("internal_error"), "{source}: {output}");
+        for verb in ["check", "run"] {
+            let (exit, output) = invoke(verb, source);
+            if source == "fn Main(){let a:Array<I64>=[];let b=JoinArrays(a,a);}" {
+                assert_f5_accept(verb, exit, &output);
+            } else {
+                assert_eq!(exit, 1, "{source}: {output}");
+                assert!(!output.contains("internal_error"), "{source}: {output}");
+            }
         }
     }
 }
@@ -2650,11 +2641,9 @@ fn uncontextualized_union_constructors_keep_the_main_l07_boundary() {
 #[test]
 fn deferred_syntax_is_scoped_to_its_own_function() {
     let source = "fn F(a:edit Array<I64>){Push(edit a,1);}fn H(){let d:Option<I64>=None;}fn Main(){var a=[1];F(edit a);}";
-    for (exit, output) in both(source) {
-        assert_eq!(exit, 1, "{output}");
-        assert!(output.contains("\"stage\":\"lower\""), "{output}");
-        assert!(output.contains("\"pending_scope\":\"L08\""), "{output}");
-        assert!(output.contains("NX-E0006"), "{output}");
+    for verb in ["check", "run"] {
+        let (exit, output) = invoke(verb, source);
+        assert_f5_accept(verb, exit, &output);
     }
 }
 

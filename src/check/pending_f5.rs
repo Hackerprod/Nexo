@@ -52,7 +52,7 @@ fn walk_deferred_constructor_syntax(
     enum Node<'a> {
         Block(&'a Block),
         Statement(&'a Statement),
-        Expr(&'a Expr),
+        Expr(&'a Expr, bool),
     }
     struct NodePositions {
         variant: &'static str,
@@ -71,20 +71,24 @@ fn walk_deferred_constructor_syntax(
                 "Block"
             }
             Node::Statement(statement) => match statement {
-                Statement::Let { value, .. } => {
-                    add("Value", Node::Expr(value));
+                Statement::Let {
+                    annotation, value, ..
+                } => {
+                    let typed_empty_array =
+                        matches!(annotation, Some(crate::frontend::parse::Type::Array(..)));
+                    add("Value", Node::Expr(value, typed_empty_array));
                     "Statement::Let"
                 }
                 Statement::Assign { place, value, .. } => {
-                    add("Place", Node::Expr(place));
-                    add("Value", Node::Expr(value));
+                    add("Place", Node::Expr(place, false));
+                    add("Value", Node::Expr(value, false));
                     "Statement::Assign"
                 }
                 Statement::Return { value, .. }
                 | Statement::GuardControl { value, .. }
                 | Statement::Value { value, .. } => {
                     if let Some(value) = value {
-                        add("Value", Node::Expr(value));
+                        add("Value", Node::Expr(value, false));
                     }
                     match statement {
                         Statement::Return { .. } => "Statement::Return",
@@ -98,7 +102,7 @@ fn walk_deferred_constructor_syntax(
                     otherwise,
                     ..
                 } => {
-                    add("Condition", Node::Expr(condition));
+                    add("Condition", Node::Expr(condition, false));
                     add("Then", Node::Block(then_block));
                     if let Some(otherwise) = otherwise {
                         add("Else", Node::Statement(otherwise));
@@ -108,20 +112,20 @@ fn walk_deferred_constructor_syntax(
                 Statement::While {
                     condition, body, ..
                 } => {
-                    add("Condition", Node::Expr(condition));
+                    add("Condition", Node::Expr(condition, false));
                     add("Body", Node::Block(body));
                     "Statement::While"
                 }
                 Statement::For { iterable, body, .. } => {
-                    add("Iterable", Node::Expr(iterable));
+                    add("Iterable", Node::Expr(iterable, false));
                     add("Body", Node::Block(body));
                     "Statement::For"
                 }
                 Statement::Match(selection) => {
-                    add("Scrutinee", Node::Expr(&selection.scrutinee));
+                    add("Scrutinee", Node::Expr(&selection.scrutinee, false));
                     for arm in selection.arms.iter().rev() {
                         if let Some(guard) = &arm.guard {
-                            add("ArmGuard", Node::Expr(guard));
+                            add("ArmGuard", Node::Expr(guard, false));
                         }
                         add("ArmBody", Node::Block(&arm.body));
                     }
@@ -132,20 +136,20 @@ fn walk_deferred_constructor_syntax(
                     "Statement::Block"
                 }
                 Statement::Expr { value, .. } => {
-                    add("Value", Node::Expr(value));
+                    add("Value", Node::Expr(value, false));
                     "Statement::Expr"
                 }
             },
-            Node::Expr(expr) => match expr {
+            Node::Expr(expr, typed_empty_array) => match expr {
                 Expr::Array(elements, _) => {
-                    deferred = elements.is_empty();
+                    deferred = elements.is_empty() && !typed_empty_array;
                     for element in elements.iter().rev() {
-                        add("Element", Node::Expr(element));
+                        add("Element", Node::Expr(element, false));
                     }
                     "Expr::Array"
                 }
                 Expr::Group(inner, _) => {
-                    add("Inner", Node::Expr(inner));
+                    add("Inner", Node::Expr(inner, typed_empty_array));
                     "Expr::Group"
                 }
                 Expr::Call { target, args, .. } => {
@@ -155,32 +159,32 @@ fn walk_deferred_constructor_syntax(
                     ) {
                         deferred = true;
                     }
-                    add("Target", Node::Expr(target));
+                    add("Target", Node::Expr(target, false));
                     for argument in args.iter().rev() {
-                        add("Argument", Node::Expr(&argument.value));
+                        add("Argument", Node::Expr(&argument.value, false));
                     }
                     "Expr::Call"
                 }
                 Expr::Index { target, index, .. } => {
-                    add("Target", Node::Expr(target));
-                    add("Selector", Node::Expr(index));
+                    add("Target", Node::Expr(target, false));
+                    add("Selector", Node::Expr(index, false));
                     "Expr::Index"
                 }
                 Expr::Unary { value, .. } => {
-                    add("Value", Node::Expr(value));
+                    add("Value", Node::Expr(value, false));
                     "Expr::Unary"
                 }
                 Expr::Neg { value, .. } => {
-                    add("Value", Node::Expr(value));
+                    add("Value", Node::Expr(value, false));
                     "Expr::Neg"
                 }
                 Expr::Not { value, .. } => {
-                    add("Value", Node::Expr(value));
+                    add("Value", Node::Expr(value, false));
                     "Expr::Not"
                 }
                 Expr::Binary { left, right, .. } => {
-                    add("Left", Node::Expr(left));
-                    add("Right", Node::Expr(right));
+                    add("Left", Node::Expr(left, false));
+                    add("Right", Node::Expr(right, false));
                     "Expr::Binary"
                 }
                 Expr::If {
@@ -189,21 +193,21 @@ fn walk_deferred_constructor_syntax(
                     otherwise,
                     ..
                 } => {
-                    add("Condition", Node::Expr(condition));
+                    add("Condition", Node::Expr(condition, false));
                     add("Then", Node::Block(then_block));
                     if let Some(otherwise) = otherwise {
                         match otherwise.as_ref() {
                             Else::Block(block) => add("ElseBlock", Node::Block(block)),
-                            Else::If(expr) => add("ElseIf", Node::Expr(expr)),
+                            Else::If(expr) => add("ElseIf", Node::Expr(expr, false)),
                         }
                     }
                     "Expr::If"
                 }
                 Expr::Match(selection) => {
-                    add("Scrutinee", Node::Expr(&selection.scrutinee));
+                    add("Scrutinee", Node::Expr(&selection.scrutinee, false));
                     for arm in selection.arms.iter().rev() {
                         if let Some(guard) = &arm.guard {
-                            add("ArmGuard", Node::Expr(guard));
+                            add("ArmGuard", Node::Expr(guard, false));
                         }
                         add("ArmBody", Node::Block(&arm.body));
                     }
@@ -326,6 +330,23 @@ mod tests {
         assert_eq!(plain.functions.len(), 1);
         assert!(has_deferred_constructor_syntax(&deferred.functions[0]));
         assert!(!has_deferred_constructor_syntax(&plain.functions[0]));
+    }
+
+    #[test]
+    fn explicit_array_element_type_disarms_only_the_direct_empty_initializer() {
+        for (source, expected) in [
+            ("fn Main(){var a:Array<I64>=[];}", false),
+            ("fn Main(){var a:Array<I64>=([]);}", false),
+            ("fn Main(){var a=[];}", true),
+            ("fn Main(){var a:Array<I64>=[];let b=[];}", true),
+        ] {
+            let parsed = crate::frontend::parse::parse_f5_hidden("case.n", source).unwrap();
+            assert_eq!(
+                has_deferred_constructor_syntax(&parsed.functions[0]),
+                expected,
+                "{source}"
+            );
+        }
     }
 
     #[test]

@@ -565,44 +565,6 @@ const CASES: &[Case] = &[
         repair: "fn F(x:edit I64,y:view I64){}fn Main(){var a=[1];F(edit a[0],1);}",
     },
     Case {
-        family: "lower_barrier",
-        name: "compound_assign_name",
-        profile: F5,
-        source: "fn Main(){var a=1;(a)+=2;}",
-        code: "NX-E0006",
-        subcause: None,
-        stage: "lower",
-        operation: "ir.lower",
-        feature: Some("implementation_limit"),
-        data: &["\"pending_scope\":\"L08\""],
-        primary: (19, 20),
-        token: "a",
-        related: &[],
-        cause: &[],
-        control: "fn Main(){var a=1;a+=2;}",
-        control_primary: (18, 19),
-        repair: "fn Main(){var a=1;(a)=2;}",
-    },
-    Case {
-        family: "lower_barrier",
-        name: "compound_assign_projection",
-        profile: F5,
-        source: "fn Main(){var a=[1];(a[0])+=2;}",
-        code: "NX-E0006",
-        subcause: None,
-        stage: "lower",
-        operation: "ir.lower",
-        feature: Some("implementation_limit"),
-        data: &["\"pending_scope\":\"L08\""],
-        primary: (21, 25),
-        token: "a[0]",
-        related: &[],
-        cause: &[],
-        control: "fn Main(){var a=[1];a[0]+=2;}",
-        control_primary: (20, 24),
-        repair: "fn Main(){var a=[1];(a[0])=2;}",
-    },
-    Case {
         family: "effects",
         name: "intrinsic_call",
         profile: J,
@@ -3069,8 +3031,26 @@ fn ownership_diagnostics_report_the_inner_place_or_value() {
 }
 
 #[test]
-fn lowering_capability_barrier_reports_the_inner_place() {
-    run_family("lower_barrier");
+fn grouped_compound_assignment_is_public_after_l08() {
+    for source in [
+        "fn Main(){var a=1;(a)+=2;}",
+        "fn Main(){var a=1;a+=2;}",
+        "fn Main(){var a=1;(a)=2;}",
+        "fn Main(){var a=[1];(a[0])+=2;}",
+        "fn Main(){var a=[1];a[0]+=2;}",
+        "fn Main(){var a=[1];(a[0])=2;}",
+    ] {
+        for verb in ["check", "run"] {
+            let (status, output, stderr) = invoke(verb, source, F5);
+            assert_eq!(status, 0, "{verb} {source}: {output} {stderr}");
+            assert!(stderr.is_empty(), "{source}: {stderr}");
+            let kind = if verb == "check" { "checked" } else { "unit" };
+            let expected = format!(
+                r#"{{"schema_version":1,"profile_id":"{F5}","outcome":{{"kind":"{kind}"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[]}}"#
+            );
+            assert_eq!(output.trim_end(), expected, "{source}");
+        }
+    }
 }
 
 #[test]

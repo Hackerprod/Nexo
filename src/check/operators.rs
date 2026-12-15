@@ -37,10 +37,6 @@ pub(crate) fn is_comparison(op: &str, f5: bool) -> bool {
     is_relational(op, f5) || matches!(binary(op), Some((Domain::Equality, Type::Bool)))
 }
 
-pub(crate) fn needs_f5(op: &str) -> bool {
-    binary(op).is_some() && !matches!(op, "+" | "-" | "<" | "==")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
