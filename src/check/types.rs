@@ -10033,14 +10033,6 @@ impl Checker<'_> {
             .resolved_syntax_type(&got)
             .map(|ty| Type::from(&ty))
             .unwrap_or(got);
-        if self.f5 && matches!(got, Type::Array(_)) && !self.planning {
-            // A closure call can yield its result directly to this statement
-            // without leaving an expression entry. Lowering still needs the
-            // checked iterable type to build the Array iteration flow.
-            self.graph
-                .expression_types
-                .insert(span_key(iterable.span()), got.clone());
-        }
         if self.generator_item.is_some() && matches!(got, Type::Generator { .. }) {
             self.hidden_for.push(got.clone());
         }
