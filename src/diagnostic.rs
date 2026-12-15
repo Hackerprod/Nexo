@@ -1403,7 +1403,13 @@ impl Diagnostic {
         )?;
         enum_value(
             "runtime_budget_kind",
-            &["call_frames", "live_value_cells", "observation_bytes"],
+            &[
+                "call_frames",
+                "live_value_cells",
+                "observation_bytes",
+                "array_storage_bytes",
+                "array_allocation_bytes",
+            ],
         )?;
         enum_value("budget_scope", &["function", "compilation"])?;
         enum_value(
@@ -1511,6 +1517,11 @@ impl Diagnostic {
                 "f0-0003-b-test-cells-64-v1" => Some(("live_value_cells", 64)),
                 "f0-0002-b-test-observations-64-v2" => Some(("observation_bytes", 64)),
                 "f0-0003-b-test-observations-64-v1" => Some(("observation_bytes", 64)),
+                "f0-0005-b-test-frames-8-v1" => Some(("call_frames", 8)),
+                "f0-0005-b-test-cells-64-v1" => Some(("live_value_cells", 64)),
+                "f0-0005-b-test-observations-64-v1" => Some(("observation_bytes", 64)),
+                "f0-0005-b-test-storage-96-v1" => Some(("array_storage_bytes", 96)),
+                "f0-0005-b-test-allocation-96-v1" => Some(("array_allocation_bytes", 96)),
                 _ => None,
             };
             let kind = match self.data.get("runtime_budget_kind") {
@@ -1520,6 +1531,10 @@ impl Diagnostic {
             let normal_limit = match kind {
                 "call_frames" => Some(256),
                 "live_value_cells" | "observation_bytes" => Some(65_536),
+                "array_storage_bytes" if self.profile_id.starts_with("f0-0005-") => Some(8_388_608),
+                "array_allocation_bytes" if self.profile_id.starts_with("f0-0005-") => {
+                    Some(67_108_864)
+                }
                 _ => None,
             };
             let expected_limit = reduced

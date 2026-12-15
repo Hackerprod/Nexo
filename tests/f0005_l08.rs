@@ -91,6 +91,42 @@ fn work_family(iterations: u64, blocks: usize, profile: &str, expected_limit: u6
 }
 
 #[test]
+fn reduced_f5_profiles_keep_l08_closed_until_accounting_is_public() {
+    let source = "fn Main(){let x=1*2;}";
+    for id in [
+        "f0-0005-b-v1",
+        "f0-0005-b-test-storage-96-v1",
+        "f0-0005-b-test-allocation-96-v1",
+        "f0-0005-b-test-work-1000000-v1",
+    ] {
+        let result = compile_scalar_with_profile(
+            "case.n",
+            source,
+            ReducedProfile::from_id(id).unwrap(),
+            true,
+        );
+        let Err(nexo::ir::CompileError::Rejected(errors)) = result else {
+            panic!("expected L08 for {id}");
+        };
+        assert_eq!(errors.len(), 1);
+        let d = &errors[0];
+        assert_eq!(d.profile_id, id);
+        assert_eq!(d.code, "NX-E0006");
+        assert_eq!(d.subcause, None);
+        assert_eq!(d.stage, Stage::Lower);
+        assert_eq!(d.operation, Operation::IrLower);
+        assert_eq!(d.feature_id.as_deref(), Some("implementation_limit"));
+        let span = d.primary_span.as_ref().unwrap();
+        assert_eq!((span.start, span.end), (16, 19));
+        assert_eq!(d.data.len(), 1);
+        assert_eq!(
+            d.data.get("pending_scope"),
+            Some(&DataValue::String("L08".into()))
+        );
+    }
+}
+
+#[test]
 fn f5_work_boundaries_keep_first_denied_tick_and_full_candidate() {
     for blocks in [7, 8, 9] {
         work_family(71_427, blocks, "f0-0005-b-test-work-1000000-v1", 1_000_000);

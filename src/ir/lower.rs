@@ -1220,7 +1220,7 @@ fn compile_ast_with_flow_limit<'a>(
     let mut diagnostics = Vec::new();
     let mut ir_items = 0_u64;
     let mut ir_limit_span = None;
-    let pending_l08 = (ast.f5_operators && limits.profile_id == "f0-0005-b-v1")
+    let pending_l08 = (ast.f5_operators && limits.profile_id.starts_with("f0-0005-"))
         .then(|| f5_capabilities(ast, resolved, Some(inferred)).first)
         .flatten()
         .map(|(_, span)| span);

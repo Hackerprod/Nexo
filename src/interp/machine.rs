@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -82,6 +82,8 @@ pub struct ExecutionLimits {
     frames: u64,
     cells: u64,
     observations: u64,
+    array_storage: u64,
+    array_allocation: u64,
 }
 impl ExecutionLimits {
     const NORMAL: Self = Self {
@@ -90,6 +92,8 @@ impl ExecutionLimits {
         frames: 256,
         cells: 65_536,
         observations: 65_536,
+        array_storage: u64::MAX,
+        array_allocation: u64::MAX,
     };
 }
 #[derive(Clone, Copy)]
@@ -168,12 +172,39 @@ impl ReducedExecutionProfile {
         })
     }
 }
+#[derive(Default)]
+struct ArrayBudget {
+    live: u64,
+    allocated: u64,
+}
+
+struct BufferLease {
+    budget: Rc<RefCell<ArrayBudget>>,
+    bytes: Cell<u64>,
+}
+
+impl BufferLease {
+    fn release(&self) {
+        let bytes = self.bytes.replace(0);
+        if bytes != 0 {
+            let mut budget = self.budget.borrow_mut();
+            budget.live = budget.live.saturating_sub(bytes);
+        }
+    }
+}
+
+impl Drop for BufferLease {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
 enum Value {
     Int(i64),
     Bool(bool),
     Unit,
-    /// Elements, cached value cells, and logical slot capacity.
-    Array(Rc<Vec<Value>>, u64, u64),
+    /// Elements, cached value cells, logical slot capacity, and its accounting lease.
+    Array(Rc<Vec<Value>>, u64, u64, Option<Rc<BufferLease>>),
     Union {
         kind: UnionKind,
         tag: VariantTag,
@@ -231,7 +262,7 @@ impl PartialEq for Value {
                     },
                 ) if (a, al, ab) == (b, bl, bb) => {}
                 (Self::Loan(a), Self::Loan(b)) if a == b => {}
-                (Self::Array(a, ac, _), Self::Array(b, bc, _))
+                (Self::Array(a, ac, _, _), Self::Array(b, bc, _, _))
                     if ac == bc && a.len() == b.len() =>
                 {
                     pending.extend(
@@ -351,7 +382,10 @@ fn descend_owned(
             payload: Some(value),
             ..
         } => pending.push((*value, close)),
-        Value::Array(values, _, _) => {
+        Value::Array(values, _, _, lease) => {
+            if close && let Some(lease) = lease {
+                lease.release();
+            }
             if let Ok(values) = Rc::try_unwrap(values) {
                 pending.extend(values.into_iter().map(|value| (value, close)));
             }
@@ -401,7 +435,7 @@ fn drop_shadow(value: Value) {
 impl Value {
     fn children(&self, policy: BorrowWalk) -> Vec<&Self> {
         match self {
-            Self::Array(items, _, _)
+            Self::Array(items, _, _, _)
                 if matches!(
                     policy,
                     BorrowWalk::Structure | BorrowWalk::Display | BorrowWalk::PairWork
@@ -506,7 +540,7 @@ impl Value {
     fn copy_value(&self, deep_arrays: bool) -> Self {
         enum Action<'a> {
             Visit(&'a Value),
-            Array(usize, u64, u64),
+            Array(usize, u64, u64, Option<Rc<BufferLease>>),
             Union(UnionKind, VariantTag, bool),
             Closure(u64, usize),
             Generator(&'a GeneratorValue, usize),
@@ -528,11 +562,21 @@ impl Value {
                     blocking: *blocking,
                 }),
                 Action::Visit(Self::Loan(loan)) => built.push(Self::Loan(loan.clone())),
-                Action::Visit(Self::Array(items, cells, capacity)) if !deep_arrays => {
-                    built.push(Self::Array(Rc::clone(items), *cells, *capacity));
+                Action::Visit(Self::Array(items, cells, capacity, lease)) if !deep_arrays => {
+                    built.push(Self::Array(
+                        Rc::clone(items),
+                        *cells,
+                        *capacity,
+                        lease.clone(),
+                    ));
                 }
-                Action::Visit(value @ Self::Array(items, cells, _)) => {
-                    actions.push(Action::Array(items.len(), *cells, items.len() as u64));
+                Action::Visit(value @ Self::Array(items, cells, _, lease)) => {
+                    actions.push(Action::Array(
+                        items.len(),
+                        *cells,
+                        items.len() as u64,
+                        lease.clone(),
+                    ));
                     actions.extend(
                         value
                             .children(BorrowWalk::Structure)
@@ -567,9 +611,9 @@ impl Value {
                     actions.push(Action::Generator(generator, count));
                     actions.extend(children.into_iter().rev().map(Action::Visit));
                 }
-                Action::Array(len, cells, capacity) => {
+                Action::Array(len, cells, capacity, lease) => {
                     let items = built.split_off(built.len() - len);
-                    built.push(Self::Array(Rc::new(items), cells, capacity));
+                    built.push(Self::Array(Rc::new(items), cells, capacity, lease));
                 }
                 Action::Union(kind, tag, has_payload) => {
                     let payload = has_payload.then(|| Box::new(built.pop().unwrap()));
@@ -682,7 +726,7 @@ impl Value {
         while let Some((value, ty)) = pending.pop() {
             match (value, ty) {
                 (Self::Int(_), Ty::I64) | (Self::Bool(_), Ty::Bool) | (Self::Unit, Ty::Unit) => {}
-                (Self::Array(xs, _, _), Ty::Array(element)) => {
+                (Self::Array(xs, _, _, _), Ty::Array(element)) => {
                     pending.extend(xs.iter().map(|value| (value, element.as_ref())));
                 }
                 (Self::Union { kind, tag, payload }, ty) => {
@@ -722,7 +766,7 @@ impl Value {
         let mut pending = vec![self];
         while let Some(value) = pending.pop() {
             total += match value {
-                Self::Array(_, cells, _) => *cells,
+                Self::Array(_, cells, _, _) => *cells,
                 _ => 1,
             };
             pending.extend(value.children(BorrowWalk::Cells));
@@ -730,13 +774,13 @@ impl Value {
         total
     }
     fn element(&self, index: i64) -> Option<&Value> {
-        let Self::Array(xs, _, _) = self else {
+        let Self::Array(xs, _, _, _) = self else {
             return None;
         };
         xs.get(usize::try_from(index).ok()?)
     }
     fn element_mut(&mut self, index: i64) -> Option<&mut Value> {
-        let Self::Array(xs, _, _) = self else {
+        let Self::Array(xs, _, _, _) = self else {
             return None;
         };
         Rc::get_mut(xs)?.get_mut(usize::try_from(index).ok()?)
@@ -748,7 +792,7 @@ fn equal_pairs(left: &Value, right: &Value) -> u64 {
     while let Some((left, right)) = pending.pop() {
         work = work.saturating_add(2);
         match (left, right) {
-            (Value::Array(a, _, _), Value::Array(b, _, _)) if a.len() == b.len() => {
+            (Value::Array(a, _, _, _), Value::Array(b, _, _, _)) if a.len() == b.len() => {
                 // The published work model stops at the first unequal item.
                 // Check that boundary iteratively before scheduling children.
                 let mut selected = Vec::new();
@@ -953,7 +997,10 @@ impl MockReplyValue {
                     })
                     .collect();
                 let cells = 1 + (values.len() as u64) * 2;
-                (true, Value::Array(Rc::new(values), cells, (cells - 1) / 2))
+                (
+                    true,
+                    Value::Array(Rc::new(values), cells, (cells - 1) / 2, None),
+                )
             }
             Self::Read(Err(n)) | Self::Scalar(Err(n)) => (false, Value::Int(n)),
             Self::Scalar(Ok(n)) => (true, Value::Int(n)),
@@ -980,6 +1027,8 @@ fn f5_execution_limits(profile_id: &'static str) -> ExecutionLimits {
     ExecutionLimits {
         profile_id,
         work: 16_000_000,
+        array_storage: 8_388_608,
+        array_allocation: 67_108_864,
         ..ExecutionLimits::NORMAL
     }
 }
@@ -1021,10 +1070,14 @@ pub fn run_with_limits(
             work: 1_000_000,
             ..f5_execution_limits("f0-0005-b-test-work-1000000-v1")
         },
-        ReducedExecutionProfile::F5Storage96 => f5_execution_limits("f0-0005-b-test-storage-96-v1"),
-        ReducedExecutionProfile::F5Allocation96 => {
-            f5_execution_limits("f0-0005-b-test-allocation-96-v1")
-        }
+        ReducedExecutionProfile::F5Storage96 => ExecutionLimits {
+            array_storage: 96,
+            ..f5_execution_limits("f0-0005-b-test-storage-96-v1")
+        },
+        ReducedExecutionProfile::F5Allocation96 => ExecutionLimits {
+            array_allocation: 96,
+            ..f5_execution_limits("f0-0005-b-test-allocation-96-v1")
+        },
         ReducedExecutionProfile::F5ComptimeSteps32 => {
             f5_execution_limits("f0-0005-b-test-comptime-steps-32-v1")
         }
@@ -1158,6 +1211,7 @@ fn run_verified(
         fault: None,
         frames: 0,
         next_resource: 0,
+        array_budget: Rc::new(RefCell::new(ArrayBudget::default())),
         mock_env,
         #[cfg(test)]
         disposals: 0,
@@ -1252,6 +1306,7 @@ struct Machine {
     fault: Option<Box<Diagnostic>>,
     frames: u64,
     next_resource: u64,
+    array_budget: Rc<RefCell<ArrayBudget>>,
     mock_env: MockEnvironment,
     #[cfg(test)]
     disposals: u64,
@@ -1331,6 +1386,12 @@ impl Machine {
         if !self.charge_work(work, span) || !self.reserve_cells(cells, span) {
             return Ok(None);
         }
+        let mut output = reply.into_value();
+        if !self.account_copy(&mut output, span) {
+            self.cells = self.cells.saturating_sub(cells);
+            drop_shadow(output);
+            return Ok(None);
+        }
         let mut batch = vec![(
             super::observation::Channel::Event,
             event,
@@ -1341,6 +1402,7 @@ impl Machine {
         }
         if let Err(observed) = self.log.push_batch(batch) {
             self.cells = self.cells.saturating_sub(cells);
+            drop_shadow(output);
             self.observation_fault(span, observed);
             return Ok(None);
         }
@@ -1359,7 +1421,7 @@ impl Machine {
             }
             _ => unreachable!(),
         }
-        Ok(Some(reply.into_value()))
+        Ok(Some(output))
     }
 
     fn final_unit_context(&mut self, context: &diagnostic::Span) {
@@ -1524,6 +1586,97 @@ impl Machine {
             true
         }
     }
+    fn reserve_array_buffer(
+        &mut self,
+        capacity: u64,
+        span: &diagnostic::Span,
+    ) -> Result<Option<Rc<BufferLease>>, ()> {
+        if !self.limits.profile_id.starts_with("f0-0005-") || capacity == 0 {
+            return Ok(None);
+        }
+        let bytes = capacity.saturating_mul(32);
+        let (new_live, new_allocated) = {
+            let budget = self.array_budget.borrow();
+            (
+                budget.live.saturating_add(bytes),
+                budget.allocated.saturating_add(bytes),
+            )
+        };
+        let failed = if new_live > self.limits.array_storage {
+            Some(("array_storage_bytes", self.limits.array_storage, new_live))
+        } else if new_allocated > self.limits.array_allocation {
+            Some((
+                "array_allocation_bytes",
+                self.limits.array_allocation,
+                new_allocated,
+            ))
+        } else {
+            None
+        };
+        if let Some((kind, limit, observed)) = failed {
+            self.fault(
+                "R0002",
+                span,
+                vec![
+                    ("runtime_budget_kind", DataValue::String(kind.into())),
+                    ("limit", DataValue::UInt(limit)),
+                    ("observed", DataValue::UInt(observed)),
+                ],
+            );
+            return Err(());
+        }
+        {
+            let mut budget = self.array_budget.borrow_mut();
+            budget.live = new_live;
+            budget.allocated = new_allocated;
+        }
+        Ok(Some(Rc::new(BufferLease {
+            budget: Rc::clone(&self.array_budget),
+            bytes: Cell::new(bytes),
+        })))
+    }
+
+    // A semantic copy has a new buffer at every Array node, in pre-order.
+    // A plain deep_copy is used for internal edit shadows and retains the
+    // original leases, so those implementation details do not consume quotas.
+    fn account_copy(&mut self, value: &mut Value, span: &diagnostic::Span) -> bool {
+        let mut pending = vec![value];
+        while let Some(node) = pending.pop() {
+            match node {
+                Value::Array(items, _, capacity, lease) => {
+                    let Ok(new_lease) = self.reserve_array_buffer(*capacity, span) else {
+                        return false;
+                    };
+                    *lease = new_lease;
+                    let items =
+                        Rc::get_mut(items).expect("fresh deep copy has unique array buffer");
+                    pending.extend(items.iter_mut().rev());
+                }
+                Value::Union {
+                    payload: Some(payload),
+                    ..
+                } => pending.push(payload),
+                Value::Closure { fields, .. } => pending.extend(fields.iter_mut().rev()),
+                Value::Generator(generator) => {
+                    pending.extend(generator.slots.iter_mut().rev().filter_map(Option::as_mut));
+                    pending.extend(
+                        generator
+                            .temps
+                            .iter_mut()
+                            .rev()
+                            .filter_map(Option::as_mut)
+                            .filter_map(|temp| match temp {
+                                TempValue::Own(value) | TempValue::ReadScalar(value) => Some(value),
+                                _ => None,
+                            }),
+                    );
+                }
+                _ => {}
+            }
+        }
+        true
+    }
+
     fn take(temps: &mut [Option<TempValue>], id: TempId) -> Result<TempValue, &'static str> {
         temps
             .get_mut(id.0)
@@ -2046,7 +2199,7 @@ impl Machine {
                 return Ok(None);
             }
             Intrinsic::Len => {
-                let Value::Array(xs, _, _) = values[0].as_value(locals)? else {
+                let Value::Array(xs, _, _, _) = values[0].as_value(locals)? else {
                     return Err("len domain");
                 };
                 let n = i64::try_from(xs.len()).map_err(|_| "array length overflow")?;
@@ -2059,7 +2212,9 @@ impl Machine {
                 let (root, path) = (*root, path.clone());
                 let (length, capacity) =
                     match get_path(locals[root.0].as_ref().ok_or("push root")?, &path) {
-                        Some(Value::Array(items, _, capacity)) => (items.len() as u64, *capacity),
+                        Some(Value::Array(items, _, capacity, _)) => {
+                            (items.len() as u64, *capacity)
+                        }
                         _ => return Err("push array"),
                     };
                 let grown = if length == capacity {
@@ -2080,6 +2235,18 @@ impl Machine {
                     self.dispose_intrinsic_resources(&mut values)?;
                     return Ok(None);
                 }
+                let new_lease = if length == capacity {
+                    match self.reserve_array_buffer(grown, &ins.span) {
+                        Ok(lease) => lease,
+                        Err(()) => {
+                            self.cells = self.cells.saturating_sub(result_cells);
+                            self.dispose_intrinsic_resources(&mut values)?;
+                            return Ok(None);
+                        }
+                    }
+                } else {
+                    None
+                };
                 pre_reserved_output = true;
                 precharged_output_work = true;
                 let element = values.pop().ok_or("push argument")?.into_owned()?;
@@ -2089,7 +2256,7 @@ impl Machine {
                 }
                 let root_value = locals[root.0].as_mut().ok_or("push root")?;
                 let selected = get_mut_path(root_value, &path).ok_or("push path")?;
-                let Value::Array(items, cells, capacity) = selected else {
+                let Value::Array(items, cells, capacity, lease) = selected else {
                     return Err("push array");
                 };
                 let buffer = Rc::get_mut(items).ok_or("shared array owner")?;
@@ -2101,6 +2268,10 @@ impl Machine {
                     );
                     replacement.append(buffer);
                     *buffer = replacement;
+                    let old_lease = std::mem::replace(lease, new_lease);
+                    if let Some(old_lease) = old_lease {
+                        old_lease.release();
+                    }
                 }
                 buffer.push(element);
                 *cells = cells.checked_add(added).ok_or("array cells overflow")?;
@@ -2121,7 +2292,7 @@ impl Machine {
                 precharged_output_work = true;
                 let root_value = locals[root.0].as_mut().ok_or("pop root")?;
                 let selected = get_mut_path(root_value, &path).ok_or("pop path")?;
-                let Value::Array(items, cells, _) = selected else {
+                let Value::Array(items, cells, _, _) = selected else {
                     return Err("pop array");
                 };
                 let payload = Rc::get_mut(items).ok_or("shared array owner")?.pop();
@@ -2138,7 +2309,8 @@ impl Machine {
             }
             Intrinsic::JoinArrays => {
                 let (left, right) = (values[0].as_value(locals)?, values[1].as_value(locals)?);
-                let (Value::Array(left, _, _), Value::Array(right, _, _)) = (left, right) else {
+                let (Value::Array(left, _, _, _), Value::Array(right, _, _, _)) = (left, right)
+                else {
                     return Err("join array domain");
                 };
                 let length = left
@@ -2158,7 +2330,14 @@ impl Machine {
                 precharged_output_work = true;
                 let mut joined = Vec::with_capacity(length);
                 joined.extend(left.iter().chain(right.iter()).map(Value::deep_copy));
-                Value::Array(Rc::new(joined), total, length as u64)
+                let mut output = Value::Array(Rc::new(joined), total, length as u64, None);
+                if !self.account_copy(&mut output, &ins.span) {
+                    self.cells = self.cells.saturating_sub(total);
+                    drop_shadow(output);
+                    self.dispose_intrinsic_resources(&mut values)?;
+                    return Ok(None);
+                }
+                output
             }
             Intrinsic::MockOpen | Intrinsic::MockBlockingOpen => {
                 let Value::Int(label) = values[0].as_value(locals)? else {
@@ -2739,7 +2918,14 @@ impl Machine {
         {
             return Ok(None);
         }
-        Ok(Some(selected.deep_copy()))
+        let cells = selected.cells();
+        let mut copy = selected.deep_copy();
+        if !self.account_copy(&mut copy, &ins.span) {
+            self.cells = self.cells.saturating_sub(cells);
+            drop_shadow(copy);
+            return Ok(None);
+        }
+        Ok(Some(copy))
     }
 
     #[inline(never)]
@@ -3447,7 +3633,13 @@ impl Machine {
                         {
                             break;
                         }
-                        Some(v.deep_copy())
+                        let mut copy = v.deep_copy();
+                        if !self.account_copy(&mut copy, &ins.span) {
+                            self.cells = self.cells.saturating_sub(v.cells());
+                            drop_shadow(copy);
+                            break;
+                        }
+                        Some(copy)
                     }
                     Op::TransferValue(id) => {
                         let v = locals
@@ -3469,7 +3661,17 @@ impl Machine {
                             self.cells = self.cells.saturating_sub(total - 1);
                             break;
                         }
-                        Some(Value::Array(Rc::new(xs), total, items.len() as u64))
+                        let lease = match self.reserve_array_buffer(items.len() as u64, &ins.span) {
+                            Ok(lease) => lease,
+                            Err(()) => {
+                                self.cells = self.cells.saturating_sub(total);
+                                for value in xs {
+                                    drop_shadow(value);
+                                }
+                                break;
+                            }
+                        };
+                        Some(Value::Array(Rc::new(xs), total, items.len() as u64, lease))
                     }
                     Op::BuildClosure { .. } => {
                         let Some(value) = self.build_closure(
@@ -3994,7 +4196,7 @@ fn first_bad_index(mut node: &Value, path: &[i64]) -> Option<usize> {
 fn adjust_size(root: &mut Value, path: &[i64], old: u64, new: u64) {
     let mut node = root;
     for &index in path {
-        let Value::Array(xs, cells, _) = node else {
+        let Value::Array(xs, cells, _, _) = node else {
             return;
         };
         *cells = cells.saturating_sub(old).saturating_add(new);
@@ -4085,10 +4287,112 @@ mod tests {
             fault: None,
             frames: 0,
             next_resource: 0,
+            array_budget: Rc::new(RefCell::new(ArrayBudget::default())),
             mock_env: MockEnvironment::empty(),
             disposals: 0,
         }
     }
+    #[test]
+    fn f5_array_buffer_reservations_keep_live_peak_and_cumulative_total() {
+        let site = span();
+        let mut storage = machine();
+        storage.limits = ExecutionLimits {
+            array_storage: 96,
+            ..f5_execution_limits("f0-0005-b-test-storage-96-v1")
+        };
+        let first = storage.reserve_array_buffer(1, &site).unwrap().unwrap();
+        assert_eq!(storage.array_budget.borrow().live, 32);
+        let second = storage.reserve_array_buffer(2, &site).unwrap().unwrap();
+        assert_eq!(storage.array_budget.borrow().live, 96);
+        first.release();
+        assert_eq!(storage.array_budget.borrow().live, 64);
+        assert!(storage.reserve_array_buffer(4, &site).is_err());
+        let d = storage.fault.as_ref().unwrap();
+        assert_eq!(d.code, "R0002");
+        assert_eq!(d.subcause, None);
+        assert_eq!(d.stage, Stage::Runtime);
+        assert_eq!(d.operation, Operation::RuntimeLimit);
+        assert_eq!(d.primary_span.as_ref(), Some(&site));
+        assert_eq!(d.data.len(), 3);
+        assert_eq!(
+            d.data.get("runtime_budget_kind"),
+            Some(&DataValue::String("array_storage_bytes".into()))
+        );
+        assert_eq!(d.data.get("limit"), Some(&DataValue::UInt(96)));
+        assert_eq!(d.data.get("observed"), Some(&DataValue::UInt(192)));
+        assert_eq!(storage.array_budget.borrow().live, 64);
+        assert_eq!(storage.array_budget.borrow().allocated, 96);
+        second.release();
+
+        let mut allocation = machine();
+        allocation.limits = ExecutionLimits {
+            array_allocation: 96,
+            ..f5_execution_limits("f0-0005-b-test-allocation-96-v1")
+        };
+        let first = allocation.reserve_array_buffer(1, &site).unwrap().unwrap();
+        let second = allocation.reserve_array_buffer(2, &site).unwrap().unwrap();
+        first.release();
+        assert!(allocation.reserve_array_buffer(4, &site).is_err());
+        let d = allocation.fault.as_ref().unwrap();
+        assert_eq!(d.code, "R0002");
+        assert_eq!(d.subcause, None);
+        assert_eq!(d.stage, Stage::Runtime);
+        assert_eq!(d.operation, Operation::RuntimeLimit);
+        assert_eq!(d.primary_span.as_ref(), Some(&site));
+        assert_eq!(d.data.len(), 3);
+        assert_eq!(
+            d.data.get("runtime_budget_kind"),
+            Some(&DataValue::String("array_allocation_bytes".into()))
+        );
+        assert_eq!(d.data.get("limit"), Some(&DataValue::UInt(96)));
+        assert_eq!(d.data.get("observed"), Some(&DataValue::UInt(224)));
+        assert_eq!(allocation.array_budget.borrow().live, 64);
+        assert_eq!(allocation.array_budget.borrow().allocated, 96);
+        second.release();
+        assert_eq!(allocation.array_budget.borrow().live, 0);
+        assert_eq!(allocation.array_budget.borrow().allocated, 96);
+    }
+
+    #[test]
+    fn f5_recursive_copy_charges_each_buffer_and_releases_failed_prefix() {
+        let site = span();
+        let mut state = machine();
+        state.limits = ExecutionLimits {
+            array_storage: 96,
+            ..f5_execution_limits("f0-0005-b-test-storage-96-v1")
+        };
+        let inner_lease = state.reserve_array_buffer(1, &site).unwrap();
+        let inner = Value::Array(Rc::new(vec![Value::Int(1)]), 2, 1, inner_lease);
+        let outer_lease = state.reserve_array_buffer(1, &site).unwrap();
+        let original = Value::Array(Rc::new(vec![inner]), 3, 1, outer_lease);
+        assert_eq!(state.array_budget.borrow().live, 64);
+
+        let shadow = original.deep_copy();
+        drop_shadow(shadow);
+        assert_eq!(state.array_budget.borrow().live, 64);
+        assert_eq!(state.array_budget.borrow().allocated, 64);
+
+        let mut copy = original.deep_copy();
+        assert!(!state.account_copy(&mut copy, &site));
+        let d = state.fault.as_ref().unwrap();
+        assert_eq!(d.code, "R0002");
+        assert_eq!(d.subcause, None);
+        assert_eq!(d.primary_span.as_ref(), Some(&site));
+        assert_eq!(d.data.len(), 3);
+        assert_eq!(
+            d.data.get("runtime_budget_kind"),
+            Some(&DataValue::String("array_storage_bytes".into()))
+        );
+        assert_eq!(d.data.get("limit"), Some(&DataValue::UInt(96)));
+        assert_eq!(d.data.get("observed"), Some(&DataValue::UInt(128)));
+        drop_shadow(copy);
+        assert_eq!(state.array_budget.borrow().live, 64);
+        assert_eq!(state.array_budget.borrow().allocated, 96);
+        state.dispose(original).unwrap();
+        assert_eq!(state.array_budget.borrow().live, 0);
+        assert_eq!(state.array_budget.borrow().allocated, 96);
+    }
+
     #[test]
     fn denied_frame_tick_releases_prepared_owners_in_reverse_and_preserves_borrow() {
         let program = crate::ir::compile_scalar(
@@ -4332,10 +4636,10 @@ mod tests {
     }
     #[test]
     fn ordinary_array_read_shares_storage_but_owner_copy_is_deep() {
-        let original = Value::Array(Rc::new(vec![Value::Int(1)]), 2, 1);
+        let original = Value::Array(Rc::new(vec![Value::Int(1)]), 2, 1, None);
         let borrowed = original.clone();
         let owned = original.deep_copy();
-        let (Value::Array(a, _, _), Value::Array(b, _, _), Value::Array(c, _, _)) =
+        let (Value::Array(a, _, _, _), Value::Array(b, _, _, _), Value::Array(c, _, _, _)) =
             (&original, &borrowed, &owned)
         else {
             panic!("arrays")
