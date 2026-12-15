@@ -18208,7 +18208,7 @@ pub(crate) fn check_with_partial_limit(
                     (!array_child_roots.contains(&checker.root(base))).then_some(item)
                 })
                 .collect();
-            let mut projections: Vec<_> = checker
+            let projections: Vec<_> = checker
                 .graph
                 .expr_vars
                 .iter()
@@ -18219,7 +18219,6 @@ pub(crate) fn check_with_partial_limit(
                 })
                 .map(|(site, id)| (*site, *id))
                 .collect();
-            projections.sort_by_key(|(site, _)| *site);
             for ((start, end), id) in projections {
                 if checker.concrete(id).is_none() {
                     closing_inference_spans.push(Span {

@@ -679,10 +679,16 @@ fn compile_scalar_with_analysis_limits_unchecked(
         return Err(CompileError::InvalidIr("internal_error"));
     }
     let inferred = &checked.inferred;
-    if !inferred.closures.is_empty()
-        && !checked.errors.is_empty()
-        && inferred.closing_error_sites.is_empty()
-    {
+    let first_checked_closing = checked
+        .errors
+        .first()
+        .and_then(|error| error.primary_span.as_ref())
+        .is_some_and(|span| {
+            inferred
+                .closing_error_sites
+                .contains(&(span.start, span.end))
+        });
+    if !inferred.closures.is_empty() && !checked.errors.is_empty() && !first_checked_closing {
         return Err(CompileError::Rejected(checked.errors));
     }
     #[cfg(test)]
@@ -744,9 +750,7 @@ fn compile_scalar_with_analysis_limits_unchecked(
         if let (Some(first), Err(CompileError::Rejected(lower_errors))) =
             (checked.errors.first(), &lowered)
             && let Some(closing_span) = first.primary_span.as_ref()
-            && inferred
-                .closing_error_sites
-                .contains(&(closing_span.start, closing_span.end))
+            && first_checked_closing
             && lower_errors.iter().any(|error| {
                 error.code == "NX-E0202"
                     && error.operation == diagnostic::Operation::OwnershipUse
