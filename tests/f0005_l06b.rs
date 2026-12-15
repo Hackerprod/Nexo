@@ -450,12 +450,14 @@ fn moved_deferred_array_projection_reports_consumption_for_every_operator() {
             let source = format!("fn Main(){{{prefix}let t={use_expr};}}");
             let concrete = source.replacen("a=[]", "a=[1]", 1);
             for (is_concrete, source) in [(false, &source), (true, &concrete)] {
-                let (code, subcause, width) =
-                    if path == "binding" && !is_concrete && use_expr == "not a[0]" {
-                        ("NX-E0202", Some("definitely_consumed"), 1)
-                    } else {
-                        (code, subcause, width)
-                    };
+                let (code, subcause, width) = if path == "binding"
+                    && !is_concrete
+                    && matches!(use_expr, "-a[0]" | "not a[0]")
+                {
+                    ("NX-E0103", None, 4)
+                } else {
+                    (code, subcause, width)
+                };
                 let start = source.rfind("a[0]").unwrap() as u64;
                 for verb in ["check", "run"] {
                     let (status, output) = invoke(verb, source, "f0-0005-b-v1");
@@ -480,12 +482,17 @@ fn moved_deferred_array_projection_reports_consumption_for_every_operator() {
         for verb in ["check", "run"] {
             let (status, output) = invoke(verb, &source, "f0-0005-b-v1");
             assert_eq!(status, 1, "{verb} {source}: {output}");
+            let (code, subcause, width) = if element == "[]" {
+                ("NX-E0103", None, 4)
+            } else {
+                ("NX-E0202", Some("definitely_consumed"), 1)
+            };
             assert_primary(
                 one_diagnostic(&output),
-                "NX-E0202",
-                Some("definitely_consumed"),
+                code,
+                subcause,
                 start,
-                start + 1,
+                start + width,
             );
         }
     }
@@ -1154,6 +1161,118 @@ fn interleaved_move_projection_then_consumed_origin_reports_inference_before_low
     let concrete = "fn Main(){let a=[1];let m1=move a;let z=m1[0];let t=z+1;}";
     for verb in ["check", "run"] {
         let (status, output) = invoke(verb, concrete, "f0-0005-b-v1");
+        assert_eq!(status, 0, "{verb}: {output}");
+    }
+}
+
+#[test]
+fn interleaved_alias_consumers_preserve_main_diagnostic_primaries() {
+    let cases = [
+        (
+            "fn Main(){let a=[];let b1=move a;let v=b1[0]+1;let t=-a[0];}",
+            "NX-E0103",
+            None,
+            54,
+            58,
+        ),
+        (
+            "fn Main(){if true{var a=[];let b1=move a;let v=b1[0];let t=-a[0];}}",
+            "NX-E0103",
+            None,
+            60,
+            64,
+        ),
+        (
+            "fn Main(){while true{let a=[];let b1=move a;let v=b1[0];let t=-a[0];break;}}",
+            "NX-E0103",
+            None,
+            63,
+            67,
+        ),
+        (
+            "fn Main(){match 1{1=>{var a=[];let b1=move a;let v=b1[0];let t=-a[0];},_=>{}}}",
+            "NX-E0103",
+            None,
+            64,
+            68,
+        ),
+        (
+            "gen fn G()->I64{let a=[];let b1=move a;let v=b1[0];let t=-a[0];yield 1;}fn Main(){}",
+            "NX-E0103",
+            None,
+            58,
+            62,
+        ),
+        (
+            "fn Main(){let f=fn [](){var a=[];let b1=move a;let v=b1[0];let t=-a[0];};Drop(f);}",
+            "NX-E0103",
+            None,
+            66,
+            70,
+        ),
+        (
+            "fn Main(){let a=[];let b1=move a;let v=b1[0];let b2=move b1;let t=-a[0];}",
+            "NX-E0103",
+            None,
+            67,
+            71,
+        ),
+        (
+            "fn Main(){let a=[];let b1=move a;let b2=move b1;let v=b2[0];let b3=move b2;let t=-a[0];}",
+            "NX-E0103",
+            None,
+            82,
+            86,
+        ),
+        (
+            "fn Main(){let a=[];let b1=move a;let b2=move b1;let b3=move b2;let v=b3[0];let b4=move b3;let t=-a[0];}",
+            "NX-E0103",
+            None,
+            97,
+            101,
+        ),
+        (
+            "fn Main(){let a=[Some(1)];let b1=move a;let v=b1[0];let t=-a[0];}",
+            "NX-E0102",
+            Some("type_mismatch"),
+            59,
+            63,
+        ),
+        (
+            "fn Main(){let a=[1];let b1=move a;let v=b1[0]+1;let t=-a[0];}",
+            "NX-E0202",
+            Some("definitely_consumed"),
+            55,
+            56,
+        ),
+    ];
+    for (source, code, subcause, start, end) in cases {
+        for verb in ["check", "run"] {
+            let (status, output) = invoke(verb, source, "f0-0005-b-v1");
+            assert_eq!(status, 1, "{verb} {source}: {output}");
+            assert_primary(one_diagnostic(&output), code, subcause, start, end);
+            assert_eq!(
+                output.matches("\"diagnostic_namespace\"").count(),
+                1,
+                "{verb} {source}: {output}"
+            );
+        }
+    }
+    let nested = "fn Main(){let a=[[]];let b1=move a;let v=b1[0];let t=-a[0];}";
+    for verb in ["check", "run"] {
+        let (status, output) = invoke(verb, nested, "f0-0005-b-v1");
+        assert_eq!(status, 1, "{verb}: {output}");
+        assert_primary(diagnostic_at(&output, 0), "NX-E0103", None, 17, 19);
+        assert_primary(diagnostic_at(&output, 1), "NX-E0103", None, 54, 58);
+        assert_eq!(
+            output.matches("\"diagnostic_namespace\"").count(),
+            2,
+            "{verb}: {output}"
+        );
+    }
+    let positive = "fn Main(){let a=[1];let b1=move a;let v=b1[0]+1;let t=v+1;}";
+    for verb in ["check", "run"] {
+        let (status, output) = invoke(verb, positive, "f0-0005-b-v1");
         assert_eq!(status, 0, "{verb}: {output}");
     }
 }

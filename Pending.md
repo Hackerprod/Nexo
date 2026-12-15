@@ -777,6 +777,6 @@ Las dos deudas [C] restantes son de paridad de diagnósticos derivados; no se cl
 - `v05` retira la escritura de `expression_types` en `prepare_for_type` para el iterando Array. Pasó el filtro dirigido y las suites `default` completas (2.351 debug, 2.353 release); 144 programas de closure como iterando en `check/run` tampoco lo distinguieron. La expresión ya registró su tipo en `check_against_context_one` y la materialización final lo resuelve con el mismo grafo, de modo que la escritura parece redundante en la ruta alcanzable. Revisar este nominal en la siguiente campaña sobre el código vigente, especialmente si cambia la representación de llamadas de closure. `v09` quedó muerto por la regresión de primario exacto en una cadena de `move` seguida de `for`.
 
 
-## F5-L06b ciclo 12 ? revisi?n nominal
+## F5-L06b ciclo 12 — revisión nominal
 
-- `v05`: revisar el **2026-12-19** en la siguiente campa?a de mutaci?n sobre el c?digo vigente. Comprobar de nuevo si eliminar la escritura de `expression_types` en `prepare_for_type` distingue un programa con iterando de closure o con entrelazado de transferencias; si no, documentar la equivalencia con la materializaci?n de `expr_vars`. Due?o: coordinador.
+- `v05`: revisar el **2026-12-19** en la siguiente campaña de mutación sobre el código vigente. Comprobar de nuevo si eliminar la escritura de `expression_types` en `prepare_for_type` distingue un programa con iterando de closure o con entrelazado de transferencias; si no, documentar la equivalencia con la materialización de `expr_vars`. Dueño: coordinador.

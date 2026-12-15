@@ -8761,14 +8761,18 @@ impl Checker<'_> {
                 continue;
             };
             for next in successors {
-                if (self.move_successors.contains_key(&next)
-                    || self.required_deferred_bindings.contains(&next))
-                    && self
-                        .graph
-                        .locals
-                        .get(&next)
-                        .and_then(|known| known.variable)
-                        .is_some_and(|id| self.concrete(id).is_none())
+                // A consumer of a deferred destination cannot prove the
+                // element of an earlier, already moved source. Even if that
+                // destination later becomes concrete, the transfer did not
+                // carry a witness backwards at its source occurrence.
+                if self.required_deferred_bindings.contains(&next)
+                    || (self.move_successors.contains_key(&next)
+                        && self
+                            .graph
+                            .locals
+                            .get(&next)
+                            .and_then(|known| known.variable)
+                            .is_some_and(|id| self.concrete(id).is_none()))
                 {
                     return false;
                 }
