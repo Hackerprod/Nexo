@@ -1332,3 +1332,14 @@ fn interior_deferred_projections_need_no_separate_witness() {
         }
     }
 }
+
+#[test]
+fn pending_projection_without_array_base_remains_hypothetical() {
+    let source = "fn Main(){var d=(if true then{return;}else{return;});let ar=[1];let x=d[ar];}";
+    for profile in ["f0-0002-b-v2", "f0-0005-b-v1"] {
+        for verb in ["check", "run"] {
+            let (status, output) = invoke(verb, source, profile);
+            assert_eq!(status, 0, "{profile} {verb}: {output}");
+        }
+    }
+}

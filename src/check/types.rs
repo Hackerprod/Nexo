@@ -18186,11 +18186,21 @@ pub(crate) fn check_with_partial_limit(
                 ));
             }
         }
-        // A terminal projected element is a value that lowering would need
-        // to emit. Interior projections can remain hypothetical when a later
-        // projection receives the concrete type. Close only the terminal
-        // obligation, after the ordinary constructor and iterable diagnoses.
+        // A terminal, activated projection is a value that lowering would
+        // need to emit. Interior projections can remain hypothetical when a
+        // later projection receives the concrete type. A still-pending
+        // Projection has no determined Array base and emits no value at all.
+        // Close only the materialized obligation after the ordinary diagnoses.
         if checker.errors.is_empty() {
+            let pending_projection_items: HashSet<_> = checker
+                .graph
+                .obligations
+                .iter()
+                .filter_map(|entry| match entry {
+                    ObligationKind::Projection(projection) => Some(projection.item),
+                    _ => None,
+                })
+                .collect();
             let mut projections: Vec<_> = checker
                 .graph
                 .expr_vars
@@ -18198,6 +18208,7 @@ pub(crate) fn check_with_partial_limit(
                 .filter(|(_, id)| {
                     checker.graph.projection_items.contains(id)
                         && !checker.graph.projected_bases.contains(id)
+                        && !pending_projection_items.contains(id)
                 })
                 .map(|(site, id)| (*site, *id))
                 .collect();
