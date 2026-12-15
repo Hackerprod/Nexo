@@ -780,6 +780,7 @@ Las dos deudas [C] restantes son de paridad de diagnósticos derivados; no se cl
 ## F5-L06b ciclo 12 — revisión nominal
 
 - `v05`: revisar el **2026-12-19** en la siguiente campaña de mutación sobre el código vigente. Comprobar de nuevo si eliminar la escritura de `expression_types` en `prepare_for_type` distingue un programa con iterando de closure o con entrelazado de transferencias; si no, documentar la equivalencia con la materialización de `expr_vars`. Dueño: coordinador.
+- En C12 se retiró esa escritura tras comprobar el recorrido de `enter_for` a `check_against_context_one` y la materialización de `expr_vars`; los 34 tests L06b dirigidos pasaron en debug y release. La variante `v05` completó las suites `default` completas (2.358 debug y 2.360 release) sin diferencia. Conservar la fecha **2026-12-19** para revisar la equivalencia si cambia la ruta de iterandos o de closures. Los resultados de sensibilidad y diferencial constan en las notas de implementación.
 
 ## F5-L06b ciclo 12 — no terminación intermitente del arnés (2026-12-14)
 
