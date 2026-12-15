@@ -114,7 +114,8 @@ def rows(binary: Path) -> list[dict[str, str]]:
         match = metadata.removeprefix("// ").split("; capacidad: ", 1)
         origin = match[0] if match else "procedencia no indicada"
         capability = match[1].rstrip(".") if len(match) > 1 else "capacidad no indicada"
-        profile = "f0-0003-b-v1" if "F0-0003" in metadata else None
+        profile = ("f0-0005-b-v1" if "F0-0005" in metadata else
+                   "f0-0003-b-v1" if "F0-0003" in metadata else None)
         executes, reason = run_one(binary, source, profile)
         result.append({"id": source.stem[:2], "archivo": source.name,
                        "procedencia": origin, "capacidad": capability,

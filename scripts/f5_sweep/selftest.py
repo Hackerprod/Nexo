@@ -1,5 +1,5 @@
 """Autoprueba del clasificador con resultados sinteticos (sin binarios)."""
-from . import classify
+from . import accounting, classify
 
 
 def R(kind="rejected", diags=(), stdout=(), exit=1):
@@ -17,6 +17,7 @@ def item(base, cand, role="index_read", expr="and"):
 
 
 def main():
+    accounting.selftest()
     ok = R("checked", exit=0)
     ie = R("internal_error", exit=2)
     e1 = R(diags=[("NX-E0102", "type_mismatch", "types", 5)])

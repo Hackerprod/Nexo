@@ -1,0 +1,19 @@
+# F0-0005 B4/L08 — notas del implementador (2026-12-15)
+
+Base `origin/main@7736e618b742e5db5b71a445684af23a5eaf6f57`; rama `f5-b4-l08`. Estado: implementación en validación, sin veredicto de D ni D'. El plan publicado antes del código está en `docs/validation/F0-0005-L08-plan.md`; los commits H0–H3 figuran allí y en la historia de la rama. `docs/baseline/` no cambió.
+
+## Mecanismo entregado
+
+H1 publica `f0-0005-b-v1`, sus perfiles de prueba y trabajo de 16.000.000 ticks. H2 lleva la reserva de bytes al dispatcher común de `Machine`: 32 bytes lógicos por slot de capacidad de búfer, storage vivo con liberación por lease, allocation acumulado, reserva atómica y prioridad storage antes de allocation. H3 cobra los ticks según §9.5, elimina la barrera NX-E0006/L08 y el detector AST redundante de lower, y verifica la IR de fuentes públicas antes de ejecutarlas. Las regresiones fijan T01–T08, Q01–Q03, trabajo N-1/N/N+1 y la salida JSON exacta de R0001/R0002. El árbol H3 `445e2908b3e988dda48af88ce3e3b3707c188a02` pasó `sh scripts/validate.sh`: 2.373/2.373 debug, 2.375/2.375 release, pila TYPES 5/5 por sonda; log SHA-256 `de2c35929aa038442da71fbc989fa45bae00109075cb995c69dee0597c5a0eb4`.
+
+La revisión de Q02 exigió dos archivos productivos fuera de la fila inicial: `src/check/pending_f5.rs` y `src/check/types.rs` distinguen el `[]` directamente tipado como `Array<T>` del constructor sin contexto que conserva L07. `src/check/operators.rs` eliminó el único helper `needs_f5` que quedó sin uso al retirar el detector L08. Estas tres desviaciones se razonaron en el plan antes de editar producción. `src/main.rs` solo cambió la selección de perfil; `src/ir/model.rs` y `src/ir/verify.rs` no necesitaron cambios.
+
+## Evidencia dirigida de H4
+
+`scripts/f5_sweep/accounting.py` genera 29 programas de prueba y transcribe del ADR las fronteras completas de Q01–Q03 y trabajo. `accounting_cli.py` ejecutó `check` y `run` en debug/release frente a la base y el candidato: 116 pares, 44 transiciones L08, ocho transiciones L07 ya integradas, 52 perfiles nuevos, seis aumentos de cuota y seis pares idénticos; cero salidas candidatas contrarias al oráculo y cero diferencias sin clasificar. Cada fila registra fuente, perfil, modo, verbo, primer diagnóstico y hashes de salida en el informe JSON. `historical_identity.py` comparó las 226 fuentes `.n` versionadas en tres perfiles, dos verbos y dos modos: 2.712 pares, 2.708 idénticos byte a byte. Los cuatro restantes son la aceptación de F5-P05, cuyo rechazo base era NX-E0006/L07 sobre `[]` tipado; toda fuente ya aceptada por la base conserva salida idéntica.
+
+La sensibilidad en un archivo de `git archive HEAD` aislado aplicó tres variantes a comparadores de storage, allocation y trabajo. Las tres fallaron una regresión dirigida bajo nextest `--profile default`; ninguna pasó el filtro que exige suites completas. `src/interp/machine.rs` volvió tras cada variante al SHA-256 inicial `c4d5f333aefac2520804c0f07c11216c8f60ef050b761a5336be82e9e48448ed`. El informe JSON conserva hashes de variantes y logs.
+
+RD manual: 152/152 pares `check`/`run` en debug y release, cero diferencias de snapshot. C0: 240 sitios (+5 revisados). `/MAP` con rustc 1.99.1 y perfil test con debuginfo: `drive=22.352 B`, `resume_non_match=33.368 B`, pareja 55.720 B, margen **+10.840 B** respecto de 66.560 B; mapa SHA-256 `25879518bd5c5b74ab17274c061480de50854f343923b72379e2c422918499c0`. El medidor del corpus usa ahora el perfil F5 para programas F0-0005 y registra **16/29** frente a 15/29 en la base. P01–P03 quedan en L09; P04 encuentra todavía la barrera L07 de `Some(5)` sin contexto local. P05 ejecuta y produce su `.out` esperado.
+
+Pendiente de esta nota: clasificar el barrido amplio, ejecutar la puerta final en clon limpio del commit de cierre y consignar sus hashes y recuentos. Las cifras anteriores describen la evidencia del implementador y no son veredicto de validadores.

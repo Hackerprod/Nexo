@@ -796,3 +796,8 @@ Las dos deudas [C] restantes son de paridad de diagnósticos derivados; no se cl
 ## F5-L06b ciclo 12 — no terminación intermitente del arnés (2026-12-14)
 
 - La prueba `run_argv_matrix::generated_run_cli_argv_matrix_matches_d5_d15_a2_oracle` quedó esperando tras 2.357/2.358 pruebas de una puerta `validate.sh` con 24 hilos; repetida aislada con dos hilos también quedó esperando. En ejecución directa y aislada con cuatro hilos terminó en 21–31 s, y la puerta completa con cuatro hilos pasó. La pila del hilo de la suite esperaba un proceso; no se atribuye todavía una causa. Investigar la no terminación reproducible y su relación con carga/concurrencia antes del **2026-12-19**. Dueño: coordinador.
+
+## F5 B4/L08 — límites posteriores (2026-12-15)
+
+- [C] F5-P04 (`corpus/objetivo/19_ordenacion.n`) aún recibe NX-E0006/L07 en las llamadas Push/Pop/Join porque `Some(5)` deja activo el guard de constructor sin contexto a escala de función. El corte L08 solo abrió `[]` directamente tipado bajo `Array<T>` para Q02, sin relajar los casos L07b sin testigo. Revisar con un programa positivo y un negativo de `Some` al retomar L07, antes del **2026-12-19**. Dueño: coordinador.
+- [C] F5-P01–P03 siguen en NX-E0006/L09 por `const`/`comptime`; medir de nuevo el corpus al ejecutar L09, antes del **2026-12-19**. Dueño: coordinador.

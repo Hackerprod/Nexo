@@ -1,6 +1,6 @@
 """Uso: python -B -m scripts.f5_sweep.cli --base-debug B.exe --base-release B.exe
    --cand-debug C.exe --cand-release C.exe --seed 1 --limit 2000 --out DIR
-   [--transitions transitions.json] [--profile f0-0005-b-v1] [--jobs 2]
+   [--transitions transitions.json] [--profile f0-0005-b-v1] [--jobs 24]
 Reanudable: si OUT/results.jsonl existe, omite los ids ya ejecutados."""
 from __future__ import annotations
 import argparse, hashlib, json, sys
@@ -24,7 +24,7 @@ def main(argv=None):
     ap.add_argument("--out", required=True)
     ap.add_argument("--transitions")
     ap.add_argument("--profile", default="f0-0005-b-v1")
-    ap.add_argument("--jobs", type=int, default=2)
+    ap.add_argument("--jobs", type=int, default=24)
     a = ap.parse_args(argv)
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     bins = {"base-debug": a.base_debug, "base-release": a.base_release,

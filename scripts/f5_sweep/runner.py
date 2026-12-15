@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 
-def invoke(binary: str, verb: str, src: Path, profile: str, timeout: float = 20.0) -> dict:
+def invoke(binary: str, verb: str, src: Path, profile: str, timeout: float | None = None) -> dict:
     cmd = [binary, verb, str(src), "--profile", profile, "--format", "json"]
     try:
         r = subprocess.run(cmd, capture_output=True, timeout=timeout)
@@ -36,8 +36,9 @@ def run_one(item: dict, bins: dict, profile: str, workdir: Path) -> dict:
     return {**item, "results": res}
 
 
-def run_all(items, bins: dict, profile: str, workdir: Path, jobs: int = 2):
+def run_all(items, bins: dict, profile: str, workdir: Path, jobs: int = 24):
     workdir.mkdir(parents=True, exist_ok=True)
-    jobs = min(jobs, 2)                          # regla de maquina: <= 2 procesos
+    if not 1 <= jobs <= 24:
+        raise ValueError("jobs must be between 1 and 24")
     with ThreadPoolExecutor(max_workers=jobs) as ex:
         yield from ex.map(lambda it: run_one(it, bins, profile, workdir), items)

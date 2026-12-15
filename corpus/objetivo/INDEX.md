@@ -22,11 +22,11 @@ Los objetivos 11, 14 y 15 ejecutan por la CLI pública con el perfil `f0-0003-b-
 | 13 | 13_option_none.n | F0-0003 sec. 3; Option | None y match | EJECUTA | — |
 | 14 | 14_closure_capture.n | F0-0003 sec. 4; closure síncrona | captura y llamada de closure | EJECUTA | — |
 | 15 | 15_generator_sum.n | F0-0003 sec. 5 y 9; generador | yield, Next y recorrido | EJECUTA | — |
-| 16 | 16_primos.n | F0-0005 sec. 11 (F5-P01) | operadores, while y funciones | NO EJECUTA | NX-E0006/comptime |
-| 17 | 17_criba.n | F0-0005 sec. 11 (F5-P02) | arrays y control de flujo | NO EJECUTA | NX-E0006/comptime |
-| 18 | 18_collatz.n | F0-0005 sec. 11 (F5-P03) | operadores y bucles | NO EJECUTA | NX-E0006/comptime |
-| 19 | 19_ordenacion.n | F0-0005 sec. 11 (F5-P04) | arrays y actualización | NO EJECUTA | NX-E0006/for_iteration |
-| 20 | 20_busqueda_binaria.n | F0-0005 sec. 11 (F5-P05) | selección y arrays | NO EJECUTA | NX-E0002 |
+| 16 | 16_primos.n | F0-0005 sec. 11 (F5-P01) | operadores, while y funciones | NO EJECUTA | NX-E0006/implementation_limit; pending_scope=L09 |
+| 17 | 17_criba.n | F0-0005 sec. 11 (F5-P02) | arrays y control de flujo | NO EJECUTA | NX-E0006/implementation_limit; pending_scope=L09 |
+| 18 | 18_collatz.n | F0-0005 sec. 11 (F5-P03) | operadores y bucles | NO EJECUTA | NX-E0006/implementation_limit; pending_scope=L09 |
+| 19 | 19_ordenacion.n | F0-0005 sec. 11 (F5-P04) | arrays y actualización | NO EJECUTA | NX-E0006/implementation_limit; pending_scope=L07 |
+| 20 | 20_busqueda_binaria.n | F0-0005 sec. 11 (F5-P05) | selección y arrays | EJECUTA | — |
 | 21 | 21_aplicacion_registros.n | F0-0004 sec. 11; aplicación de referencia | líneas, registros nominales, Result, acumulación y texto | NO EJECUTA | NX-E0006/modules_visibility |
 | 22 | 22_texto_bytes.n | F0-0004 sec. 11.1; A01 | texto y bytes | NO EJECUTA | NX-E0006/text |
 | 23 | 23_texto_parseo.n | F0-0004 sec. 11.1; A02 | texto y parseo | NO EJECUTA | NX-E0006/text |

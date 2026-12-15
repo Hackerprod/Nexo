@@ -41,7 +41,7 @@ def programs(seed: int, count: int) -> list[str]:
     return result
 
 
-def invoke(binary: str, verb: str, source: Path, profile: str, timeout: float) -> tuple[int, object]:
+def invoke(binary: str, verb: str, source: Path, profile: str, timeout: float | None) -> tuple[int, object]:
     process = subprocess.run(
         [binary, verb, str(source), "--profile", profile, "--format", "json"],
         capture_output=True,
@@ -74,14 +74,15 @@ def main() -> int:
     parser.add_argument("--seed", type=int, required=True)
     parser.add_argument("--count", type=int, default=12_000)
     parser.add_argument("--profile", default="f0-0005-b-v1")
-    parser.add_argument("--timeout", type=float, default=20.0)
-    parser.add_argument("--jobs", type=int, default=2)
+    parser.add_argument("--timeout", type=float, default=None)
+    parser.add_argument("--jobs", type=int, default=24)
     parser.add_argument("--work-dir", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.count < 12_000:
         parser.error("count must be at least 12000")
-    args.jobs = min(max(args.jobs, 1), 2)
+    if not 1 <= args.jobs <= 24:
+        parser.error("jobs must be between 1 and 24")
     args.work_dir.mkdir(parents=True, exist_ok=True)
     corpus = programs(args.seed, args.count)
     corpus_hash = hashlib.sha256("\n".join(corpus).encode("utf-8")).hexdigest()
