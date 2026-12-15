@@ -10021,11 +10021,12 @@ impl Checker<'_> {
         got: Type,
     ) -> Result<(), Box<Diagnostic>> {
         if self.f5 {
+            let iterable_site = span_key(iterable.span());
             self.array_for_candidates.insert((
                 for_span.start,
                 for_span.end,
-                iterable.span().start,
-                iterable.span().end,
+                iterable_site.0,
+                iterable_site.1,
             ));
         }
         let is_range = self.f5 && super::pending_f5::range_for(iterable);
