@@ -2,7 +2,7 @@
 
 ## F5-L06b ciclo 13 (2026-12-15, en validación)
 
-Retomar desde `origin/f5-b3b-l06b`; base `origin/main@61eb139`. El código de cierre en `src/check/types.rs` identifica los E0103 provisionales y `src/ir/lower.rs` da prioridad al E0202 de un uso anterior ya observado por propiedad. Los dos repros r7 y sus regresiones están en `tests/f0005_l06b.rs`; el generador `scripts/f5_sweep/gen.py` cubre el uso consumido antes de otro `move` y dos proyecciones terminales. Comprobar las mediciones finales en `docs/validation/F0-0005-L06b-evidence.md` antes de enviar a D/D'. No declarar PASS independiente ni integrar a `main` desde este carril.
+Retomar desde `origin/f5-b3b-l06b`; base `origin/main@61eb139`. El código de cierre en `src/check/types.rs` identifica los E0103 provisionales y `src/ir/lower.rs` da prioridad al E0202 de un uso anterior ya observado por propiedad. Los dos repros r7 y sus regresiones están en `tests/f0005_l06b.rs`; el generador `scripts/f5_sweep/gen.py` cubre el uso consumido antes de otro `move` y dos proyecciones terminales. El diferencial de 545.856 programas dejó 9.164 primeros diagnósticos distintos de `main` fuera de las excepciones adjudicadas; `Pending.md` y `docs/validation/F0-0005-L06b-evidence.md` conservan categorías y contraejemplos. Corregir esa prioridad causal y repetir diferencial y puerta completa antes de enviar a D/D'. No declarar PASS independiente ni integrar a `main` desde este carril.
 
 ## F5-L06b ciclo 12 (2026-12-14, en validación)
 

@@ -2,7 +2,7 @@
 
 ## F5-L06b ciclo 13 — prioridad causal (2026-12-15, en validación)
 
-La rama `f5-b3b-l06b` incorpora el arreglo del bloqueante r7: el cierre de tipos conserva la procedencia de E0103 y no reemplaza un E0202 de propiedad ya determinado para un uso anterior tras `move`. El repro de `match` entrega E0202/definitely_consumed `[53,54)`; dos proyecciones terminales conservan E0103/null `[51,58)` por orden fuente. Las regresiones exactas y los nuevos ejes del generador están en el árbol; la evidencia versionable se actualiza en `docs/validation/F0-0005-L06b-evidence.md`. La puerta completa y el diferencial C13 siguen pendientes de medición. D/D' no han validado este árbol ni se declara aprobación de F5.
+La rama `f5-b3b-l06b` incorpora el arreglo del bloqueante r7: el cierre de tipos conserva la procedencia de E0103 y no reemplaza un E0202 de propiedad ya determinado para un uso anterior tras `move`. El repro de `match` entrega E0202/definitely_consumed `[53,54)`; dos proyecciones terminales conservan E0103/null `[51,58)` por orden fuente. Las regresiones exactas y los nuevos ejes del generador están en el árbol; la evidencia versionable se actualiza en `docs/validation/F0-0005-L06b-evidence.md`. El diferencial C13 de 545.856 programas dio cero errores internos, aceptaciones o rechazos nuevos, pero 9.164 primeros diagnósticos siguen distintos de `main` fuera de las excepciones adjudicadas; el criterio estricto permanece abierto y tiene contraejemplos en la evidencia. RD 152/152 por modo, identidad 2.712/2.712, C0 240 (+5) y `/MAP` +10.840 B. La puerta completa del árbol final se consigna al terminar. D/D' no han validado este árbol ni se declara aprobación de F5.
 
 # F5-L06b ciclo 12 — cierre de proyecciones diferidas (2026-12-14, en validación)
 

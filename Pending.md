@@ -6,6 +6,7 @@
 - [v05, dueño coordinador, revisión **2026-12-19**] Reexaminar la equivalencia de la escritura retirada de `expression_types` en `prepare_for_type` si cambia el recorrido de iterandos de closure o la materialización de `expr_vars`.
 - [Mutación nominal, dueño coordinador, revisión **2026-12-19**] Reexaminar individualmente `v11`, `v14`, `v15`, `v27`, `v28`, `r2-n07` y `r2-n21` sobre el código vigente. Las suites completas de r7 no dieron un programa distinguidor; no se declaran equivalentes.
 - [Arnés, dueño coordinador, revisión **2026-12-19**] Investigar la espera intermitente de `run_argv_matrix::generated_run_cli_argv_matrix_matches_d5_d15_a2_oracle` antes de atribuirla a concurrencia o al compilador. Conservar el PID y la pila del proceso propio en cualquier repetición.
+- [Primer diagnóstico, dueño coordinador, revisión **2026-12-19**] El barrido C13 de 545.856 programas dejó 9.164 primeros diagnósticos distintos de `main` fuera de la barrera explícita For Array y de C-3: 5.000 E0103→E0202, 2.514 E0103→E0103 con otro primario, 1.398 E0103→E0102 y 252 E0103→E0006. Hay contraejemplos sin `for`, incluidos `fn Main(){let a=[];let t=-a[0];}` y el uso de `a[0]+1` seguido de cuatro transferencias y `not b4[0]`. El criterio diferencial estricto del corte sigue sin cumplirse; conservar y corregir la prioridad causal en la inferencia sin inspección textual de la fuente. Evidencia y comandos en `docs/validation/F0-0005-L06b-evidence.md`.
 
 ## F5-L06b ciclo 8 — seguimiento de revisión (2026-12-11)
 
