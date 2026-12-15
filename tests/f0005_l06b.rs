@@ -1207,6 +1207,94 @@ fn first_terminal_projection_is_primary_in_source_order() {
 
         let (status, output) = invoke(verb, concrete, "f0-0005-b-v1");
         assert_eq!(status, 0, "{verb}: {output}");
+
+        let later_move =
+            "fn Main(){let a=[];let b=move a;let x=a[0]+1;let y=b[0][0];let c=move b;}";
+        let (status, output) = invoke(verb, later_move, "f0-0005-b-v1");
+        assert_eq!(status, 1, "{verb}: {output}");
+        assert_primary(one_diagnostic(&output), "NX-E0103", None, 51, 58);
+    }
+}
+
+#[test]
+fn later_alias_move_preserves_prior_consumed_use_across_consumers() {
+    let uses = [
+        (
+            "binary",
+            "let x=a[0]+1;",
+            "NX-E0202",
+            Some("definitely_consumed"),
+            "a[0]",
+            1,
+        ),
+        (
+            "comparison",
+            "if a[0]==1{}",
+            "NX-E0202",
+            Some("definitely_consumed"),
+            "a[0]",
+            1,
+        ),
+        (
+            "unary",
+            "let x=-a[0];",
+            "NX-E0202",
+            Some("definitely_consumed"),
+            "a[0]",
+            1,
+        ),
+        (
+            "closure",
+            "let f=fn [view a](){let x=a[0]+1;};Drop(f);",
+            "NX-E0202",
+            Some("definitely_consumed"),
+            "view a",
+            6,
+        ),
+        ("index", "let x=a[0];", "NX-E0103", None, "[]", 2),
+        ("for", "for x in a{}", "NX-E0103", None, "[]", 2),
+    ];
+    for binding in ["let", "var"] {
+        for (name, use_site, code, subcause, token, width) in uses {
+            let source = format!(
+                "fn Main(){{let k=match 1{{1=>{{{binding} a=[];let b=move a;{use_site}let c=move b;value:1;}},_=>{{value:2;}}}};}}"
+            );
+            let start = source.find(token).unwrap() as u64;
+            for verb in ["check", "run"] {
+                let (status, output) = invoke(verb, &source, "f0-0005-b-v1");
+                assert_eq!(status, 1, "{name} {binding} {verb}: {output}");
+                assert_primary(
+                    one_diagnostic(&output),
+                    code,
+                    subcause,
+                    start,
+                    start + width,
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn terminal_projection_primary_ignores_hash_map_order_in_nested_scopes() {
+    for (context, head, tail) in [
+        ("top", "", ""),
+        ("if", "if true{", "}"),
+        ("while", "while true{", "break;}"),
+        ("match", "match 1{1=>{", "},_=>{}}"),
+        ("closure", "let f=fn [](){", "};Drop(f);"),
+    ] {
+        for binding in ["let", "var"] {
+            let body =
+                format!("{binding} a=[];let b=move a;let x=a[0]+1;let y=b[0][0];let z=b[1][0];");
+            let source = format!("fn Main(){{{head}{body}{tail}}}");
+            let start = source.find("b[0][0]").unwrap() as u64;
+            for verb in ["check", "run"] {
+                let (status, output) = invoke(verb, &source, "f0-0005-b-v1");
+                assert_eq!(status, 1, "{context} {binding} {verb}: {output}");
+                assert_primary(one_diagnostic(&output), "NX-E0103", None, start, start + 7);
+            }
+        }
     }
 }
 

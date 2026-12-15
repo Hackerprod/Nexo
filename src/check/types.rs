@@ -18139,18 +18139,14 @@ pub(crate) fn check_with_partial_limit(
         if let Err(error) = checker.function(function) {
             checker.record_error(error);
         }
+        // All closing inference obligations compete by source site. A later
+        // transfer cannot replace an earlier unresolved projection, and the
+        // choice must not depend on hash-map iteration or obligation kind.
+        let mut closing_inference_spans = Vec::new();
         if checker.errors.is_empty() {
             for (span, id) in std::mem::take(&mut checker.deferred_moves) {
                 if checker.concrete(id).is_none() {
-                    inferred.closing_error_sites.insert((span.start, span.end));
-                    checker.record_error(names::diagnostic(
-                        "NX-E0103",
-                        None,
-                        Stage::Types,
-                        Operation::TypesInfer,
-                        span,
-                    ));
-                    break;
+                    closing_inference_spans.push(span);
                 }
             }
         }
@@ -18174,16 +18170,7 @@ pub(crate) fn check_with_partial_limit(
                     )),
                 }
             } else if checker.errors.is_empty() {
-                inferred
-                    .closing_error_sites
-                    .insert((iterable_span.start, iterable_span.end));
-                checker.record_error(names::diagnostic(
-                    "NX-E0103",
-                    None,
-                    Stage::Types,
-                    Operation::TypesInfer,
-                    iterable_span,
-                ));
+                closing_inference_spans.push(iterable_span);
             }
         }
         // A terminal projection is a value that lowering would need to emit.
@@ -18191,7 +18178,8 @@ pub(crate) fn check_with_partial_limit(
         // concrete type. A pending Projection rooted in an unknown base emits
         // no value; one whose base is an element of an established Array still
         // needs that element to flow into its selector. Close that obligation
-        // after the ordinary constructor and iterable diagnoses.
+        // after the ordinary constructor and iterable diagnoses. Its candidate
+        // joins the same source-ordered selection as moves and iterables.
         if checker.errors.is_empty() {
             let pending_projections: Vec<_> = checker
                 .graph
@@ -18234,21 +18222,27 @@ pub(crate) fn check_with_partial_limit(
             projections.sort_by_key(|(site, _)| *site);
             for ((start, end), id) in projections {
                 if checker.concrete(id).is_none() {
-                    inferred.closing_error_sites.insert((start, end));
-                    checker.record_error(names::diagnostic(
-                        "NX-E0103",
-                        None,
-                        Stage::Types,
-                        Operation::TypesInfer,
-                        Span {
-                            file: checker.file.into(),
-                            start,
-                            end,
-                        },
-                    ));
-                    break;
+                    closing_inference_spans.push(Span {
+                        file: checker.file.into(),
+                        start,
+                        end,
+                    });
                 }
             }
+        }
+        if checker.errors.is_empty()
+            && let Some(span) = closing_inference_spans
+                .into_iter()
+                .min_by_key(|span| (span.start, span.end))
+        {
+            inferred.closing_error_sites.insert((span.start, span.end));
+            checker.record_error(names::diagnostic(
+                "NX-E0103",
+                None,
+                Stage::Types,
+                Operation::TypesInfer,
+                span,
+            ));
         }
         inferred.range_fors.extend(checker.range_for_spans.drain());
         #[cfg(test)]
