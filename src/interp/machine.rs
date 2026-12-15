@@ -97,6 +97,20 @@ pub enum ReducedExecutionProfile {
     Normal,
     JNormal,
     F5Normal,
+    F5Types32,
+    F5FlowFunction32,
+    F5FlowCompilation32,
+    F5Effects32,
+    F5IrItems32,
+    F5Frames8,
+    F5Cells64,
+    F5Observations64,
+    F5Work1000000,
+    F5Storage96,
+    F5Allocation96,
+    F5ComptimeSteps32,
+    F5ComptimeDepth8,
+    F5ComptimeMemory96,
     Types32,
     JTypes32,
     FlowFunction32,
@@ -128,6 +142,20 @@ impl ReducedExecutionProfile {
             "f0-0002-b-test-observations-64-v2" => Self::Observations64,
             "f0-0003-b-v1" => Self::JNormal,
             "f0-0005-b-v1" => Self::F5Normal,
+            "f0-0005-b-test-types-32-v1" => Self::F5Types32,
+            "f0-0005-b-test-flow-32-v1" => Self::F5FlowFunction32,
+            "f0-0005-b-test-flow-global-32-v1" => Self::F5FlowCompilation32,
+            "f0-0005-b-test-effects-32-v1" => Self::F5Effects32,
+            "f0-0005-b-test-ir-32-v1" => Self::F5IrItems32,
+            "f0-0005-b-test-frames-8-v1" => Self::F5Frames8,
+            "f0-0005-b-test-cells-64-v1" => Self::F5Cells64,
+            "f0-0005-b-test-observations-64-v1" => Self::F5Observations64,
+            "f0-0005-b-test-work-1000000-v1" => Self::F5Work1000000,
+            "f0-0005-b-test-storage-96-v1" => Self::F5Storage96,
+            "f0-0005-b-test-allocation-96-v1" => Self::F5Allocation96,
+            "f0-0005-b-test-comptime-steps-32-v1" => Self::F5ComptimeSteps32,
+            "f0-0005-b-test-comptime-depth-8-v1" => Self::F5ComptimeDepth8,
+            "f0-0005-b-test-comptime-memory-96-v1" => Self::F5ComptimeMemory96,
             "f0-0003-b-test-types-32-v1" => Self::JTypes32,
             "f0-0003-b-test-flow-32-v1" => Self::JFlowFunction32,
             "f0-0003-b-test-flow-global-32-v1" => Self::JFlowCompilation32,
@@ -948,6 +976,14 @@ pub fn run_scalar(program: &Program, mock_env: MockEnvironment) -> Execution {
     // rejection side of the boundary.
     run_with_execution_limits(program, mock_env, ExecutionLimits::NORMAL)
 }
+fn f5_execution_limits(profile_id: &'static str) -> ExecutionLimits {
+    ExecutionLimits {
+        profile_id,
+        work: 16_000_000,
+        ..ExecutionLimits::NORMAL
+    }
+}
+
 pub fn run_with_limits(
     program: &Program,
     mock_env: MockEnvironment,
@@ -959,10 +995,45 @@ pub fn run_with_limits(
             profile_id: "f0-0003-b-v1",
             ..ExecutionLimits::NORMAL
         },
-        ReducedExecutionProfile::F5Normal => ExecutionLimits {
-            profile_id: "f0-0005-b-v1",
-            ..ExecutionLimits::NORMAL
+        ReducedExecutionProfile::F5Normal => f5_execution_limits("f0-0005-b-v1"),
+        ReducedExecutionProfile::F5Types32 => f5_execution_limits("f0-0005-b-test-types-32-v1"),
+        ReducedExecutionProfile::F5FlowFunction32 => {
+            f5_execution_limits("f0-0005-b-test-flow-32-v1")
+        }
+        ReducedExecutionProfile::F5FlowCompilation32 => {
+            f5_execution_limits("f0-0005-b-test-flow-global-32-v1")
+        }
+        ReducedExecutionProfile::F5Effects32 => f5_execution_limits("f0-0005-b-test-effects-32-v1"),
+        ReducedExecutionProfile::F5IrItems32 => f5_execution_limits("f0-0005-b-test-ir-32-v1"),
+        ReducedExecutionProfile::F5Frames8 => ExecutionLimits {
+            frames: 8,
+            ..f5_execution_limits("f0-0005-b-test-frames-8-v1")
         },
+        ReducedExecutionProfile::F5Cells64 => ExecutionLimits {
+            cells: 64,
+            ..f5_execution_limits("f0-0005-b-test-cells-64-v1")
+        },
+        ReducedExecutionProfile::F5Observations64 => ExecutionLimits {
+            observations: 64,
+            ..f5_execution_limits("f0-0005-b-test-observations-64-v1")
+        },
+        ReducedExecutionProfile::F5Work1000000 => ExecutionLimits {
+            work: 1_000_000,
+            ..f5_execution_limits("f0-0005-b-test-work-1000000-v1")
+        },
+        ReducedExecutionProfile::F5Storage96 => f5_execution_limits("f0-0005-b-test-storage-96-v1"),
+        ReducedExecutionProfile::F5Allocation96 => {
+            f5_execution_limits("f0-0005-b-test-allocation-96-v1")
+        }
+        ReducedExecutionProfile::F5ComptimeSteps32 => {
+            f5_execution_limits("f0-0005-b-test-comptime-steps-32-v1")
+        }
+        ReducedExecutionProfile::F5ComptimeDepth8 => {
+            f5_execution_limits("f0-0005-b-test-comptime-depth-8-v1")
+        }
+        ReducedExecutionProfile::F5ComptimeMemory96 => {
+            f5_execution_limits("f0-0005-b-test-comptime-memory-96-v1")
+        }
         ReducedExecutionProfile::Types32 => ExecutionLimits {
             profile_id: "f0-0002-b-test-types-32-v2",
             ..ExecutionLimits::NORMAL

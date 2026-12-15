@@ -39,6 +39,8 @@ mod f0005_l04b;
 mod f0005_l06b;
 #[path = "f0005_l07b.rs"]
 mod f0005_l07b;
+#[path = "f0005_l08.rs"]
+mod f0005_l08;
 #[path = "f0007.rs"]
 mod f0007;
 #[path = "i01_diagnostic.rs"]
