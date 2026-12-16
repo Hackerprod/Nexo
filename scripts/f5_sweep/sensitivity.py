@@ -15,10 +15,17 @@ import tarfile
 
 
 MUTATIONS = (
+    ("slot_size_halved", "let bytes = capacity.saturating_mul(32);",
+     "let bytes = capacity.saturating_mul(16);", "f5_q01_literal_and_growth_frontiers_are_independent"),
     ("storage_equal_fails", "let failed = if new_live > self.limits.array_storage {",
      "let failed = if new_live >= self.limits.array_storage {", "f5_q01_literal_and_growth_frontiers_are_independent"),
+    ("storage_priority_reversed", "Some((\"array_storage_bytes\", self.limits.array_storage, new_live))",
+     "Some((\"array_allocation_bytes\", self.limits.array_allocation, new_allocated))",
+     "f5_array_buffer_reservations_keep_live_peak_and_cumulative_total"),
     ("allocation_equal_fails", "} else if new_allocated > self.limits.array_allocation {",
      "} else if new_allocated >= self.limits.array_allocation {", "f5_q01_literal_and_growth_frontiers_are_independent"),
+    ("allocation_forgets_history", "budget.allocated = new_allocated;",
+     "budget.allocated = new_live;", "f5_q03_allocation_normal_limit_counts_all_completed_loops"),
     ("work_equal_fails", "if proposed > self.limits.work {",
      "if proposed >= self.limits.work {", "f5_work_boundaries_keep_first_denied_tick_and_full_candidate"),
 )

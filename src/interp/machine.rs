@@ -4351,6 +4351,29 @@ mod tests {
         second.release();
         assert_eq!(allocation.array_budget.borrow().live, 0);
         assert_eq!(allocation.array_budget.borrow().allocated, 96);
+
+        let mut simultaneous = machine();
+        simultaneous.limits = ExecutionLimits {
+            array_storage: 96,
+            array_allocation: 96,
+            ..f5_execution_limits("f0-0005-b-v1")
+        };
+        assert!(simultaneous.reserve_array_buffer(4, &site).is_err());
+        let d = simultaneous.fault.as_ref().unwrap();
+        assert_eq!(d.code, "R0002");
+        assert_eq!(d.subcause, None);
+        assert_eq!(d.stage, Stage::Runtime);
+        assert_eq!(d.operation, Operation::RuntimeLimit);
+        assert_eq!(d.primary_span.as_ref(), Some(&site));
+        assert_eq!(d.data.len(), 3);
+        assert_eq!(
+            d.data.get("runtime_budget_kind"),
+            Some(&DataValue::String("array_storage_bytes".into()))
+        );
+        assert_eq!(d.data.get("limit"), Some(&DataValue::UInt(96)));
+        assert_eq!(d.data.get("observed"), Some(&DataValue::UInt(128)));
+        assert_eq!(simultaneous.array_budget.borrow().live, 0);
+        assert_eq!(simultaneous.array_budget.borrow().allocated, 0);
     }
 
     #[test]
