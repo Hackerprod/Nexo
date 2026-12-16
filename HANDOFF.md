@@ -2,9 +2,9 @@
 
 ## F5 B4/L08 — corrección de constructores (2026-12-15)
 
-F5-P04 ejecuta tras acotar la guarda L07 a constructores sin tipo determinado. El medidor público da 17/29; el registro anterior de 16/29 corresponde a `d24a394`. El positivo de API Array de F0-0005 §9.3 y el programa F5-P04 producen el resultado esperado. Esta corrección sigue en validación; las cifras finales de puerta, diferencial, sensibilidad y revisión independiente se registran en `docs/validation/F0-0005-L08-implementation-notes.md`.
+F5-P04 ejecuta tras acotar la guarda L07 a constructores sin tipo determinado. El medidor público da 17/29; el registro anterior de 16/29 corresponde a `d24a394`. El positivo de API Array de F0-0005 §9.3 y el programa F5-P04 producen el resultado esperado. La campaña de constructores adjudicó 302.640 fuentes distintas sin errores. Esta corrección sigue en validación; las cifras del implementador están en `docs/validation/F0-0005-L08-implementation-notes.md` y `docs/validation/F0-0005-L08-r1-evidence.md`. La revisión independiente D/D' sigue pendiente.
 
-## F5 B4/L08 — implementación en validación (2026-12-15)
+## F5 B4/L08 — estado histórico de d24a394 (2026-12-15)
 
 La rama `f5-b4-l08`, nacida de `main@7736e61`, publica el perfil F5 de 16 millones de ticks, las reservas de bytes de Array y la retirada de la barrera NX-E0006/L08 de `lower`. El plan y los mecanismos están en `docs/validation/F0-0005-L08-plan.md` y `docs/validation/F0-0005-L08-implementation-notes.md`. El corpus objetivo pasa de 15/29 a 16/29 con selección del perfil F5; P01–P03 siguen en L09 y P04 conserva L07 por `Some` sin contexto local. Q01–Q03 y T01–T08 tienen regresiones públicas exactas.
 

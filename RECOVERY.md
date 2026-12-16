@@ -2,9 +2,9 @@
 
 ## F5 B4/L08 — continuación de constructores (2026-12-15)
 
-El clon de trabajo actual es `D:/nexo-work/sol-b4-c2`, rama `f5-b4-l08` desde `d24a394`; base `main@7736e61`. La corrección pendiente al reanudar está descrita en `docs/validation/F0-0005-L08-plan.md` y en las notas. Verificar remoto y estado antes de seguir; no publicar en `main`.
+La rama `f5-b4-l08` continúa desde `d24a394`; base `main@7736e61`. La corrección de la guarda L07 está publicada en `c25b73b` y el arnés y la evidencia en `634cd68`; el avance objetivo es 17/29. La campaña de 302.640 fuentes distintas terminó sin errores; los resultados y comandos quedan en `docs/validation/F0-0005-L08-r1-evidence.md`. Verificar el HEAD remoto antes de continuar y ejecutar la puerta completa en clon limpio tras el commit de cierre. No publicar en `main` ni declarar PASS de D/D'.
 
-## F5 B4/L08 — recuperación del implementador (2026-12-15)
+## F5 B4/L08 — recuperación histórica de d24a394 (2026-12-15)
 
 Trabajo en el clon `D:/nexo-work/sol-b4-l08`, rama `f5-b4-l08`, base `origin/main@7736e618b742e5db5b71a445684af23a5eaf6f57`; no usar `C:/projects/Nexo` ni publicar en `main`. El plan y los resultados están en `docs/validation/F0-0005-L08-plan.md` y `docs/validation/F0-0005-L08-implementation-notes.md`. Los scripts versionados `scripts/f5_sweep/accounting_cli.py`, `historical_identity.py`, `adjudicate_l08.py` y `sensitivity.py` reconstruyen los diferenciales y la sensibilidad. El último commit de código y arneses es `5b84c7623c1c976478e57ab29ec44036d0611cee`; verificar HEAD remoto antes de continuar.
 

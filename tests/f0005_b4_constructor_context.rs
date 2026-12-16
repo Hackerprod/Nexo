@@ -99,7 +99,8 @@ fn normative_array_api_and_sort_program_execute() {
     for i in 2..<2{count+=1;}
     for i in 3..=2{count+=1;}
     AssertEq(count,1);
-}"#;
+}
+"#;
     assert_accepts(api, "[]", "[]", 0);
     assert_accepts(
         include_str!("../corpus/objetivo/19_ordenacion.n"),

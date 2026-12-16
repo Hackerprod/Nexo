@@ -3,6 +3,8 @@
 The Cartesian product is fixed and deterministic. Every generated source is
 checked against main, the r1 candidate, and the current candidate; accepted
 sources also run in debug and release with a source-derived result oracle.
+The supplementary mode makes repeated source strings distinct with an
+independent typed marker, without changing the exercised constructor or API.
 """
 from __future__ import annotations
 
@@ -36,7 +38,7 @@ OPS = ("push", "pop", "join", "len", "option")
 
 
 def source_for(kind: int, op: int, wrapper: int, order: int, binding: int,
-               array_init: int, value: int) -> str:
+               array_init: int, value: int, case_id: int = 0) -> str:
     statement = KINDS[kind][1].format(binding=("let", "var")[binding], value=value)
     wrapped = (
         statement,
@@ -55,7 +57,8 @@ def source_for(kind: int, op: int, wrapper: int, order: int, binding: int,
         (f"AssertEq(Pop(edit a),Some({value}));", "AssertEq(Pop(edit a),None);")[array_init],
     )[op]
     body = (wrapped + action, action + wrapped)[order]
-    return "fn Main(){" + initial + body + "}"
+    marker = f"let sweep_case:I64={case_id};" if case_id else ""
+    return "fn Main(){" + initial + marker + body + "}"
 
 
 def combinations(values: int):
@@ -167,6 +170,7 @@ def main() -> int:
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--values", type=int, default=97)
     parser.add_argument("--jobs", type=int, default=24)
+    parser.add_argument("--only-duplicates", action="store_true")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.values < 1 or not 1 <= args.jobs <= 24:
@@ -176,9 +180,18 @@ def main() -> int:
         parser.error("all four binaries must exist")
     corpus_sha = hashlib.sha256()
     unique: set[bytes] = set()
+    seen_original: set[bytes] = set()
     chunks = []
     chunk = []
     for axes in combinations(args.values):
+        original = source_for(*axes)
+        original_digest = hashlib.sha256(original.encode()).digest()
+        repeated = original_digest in seen_original
+        seen_original.add(original_digest)
+        if args.only_duplicates and not repeated:
+            continue
+        if args.only_duplicates:
+            axes = (*axes, len(chunks) * 500 + len(chunk) + 1)
         source = source_for(*axes)
         digest = hashlib.sha256(source.encode()).digest()
         unique.add(digest)
@@ -203,6 +216,7 @@ def main() -> int:
                 print(f"chunks={index}/{len(futures)} rows={counts.total()} errors={counts.total() - counts['adjudicated']}", flush=True)
     report = {
         "program_count": counts.total(), "unique_count": len(unique),
+        "only_duplicates": args.only_duplicates,
         "corpus_sha256": corpus_sha.hexdigest(), "axes": {
             "constructors": len(KINDS), "intrinsics": len(OPS), "wrappers": len(WRAPPERS),
             "order": 2, "bindings": 2, "array_initializers": 2, "values": args.values,
