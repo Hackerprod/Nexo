@@ -432,3 +432,9 @@ La campaña reprodujo los 31 mutantes requeridos: v07/v28 y 11 mutantes `sk*/on*
 ## F5-L05b — recuperación del implementador (2026-12-01)
 
 Trabajo en `D:/nexo-work/f5-l05b`, rama `f5-b2b-l05b` desde `86be04e`. Si se interrumpe antes del commit, conservar `D:/nexo-work/f5-l05b-out/wip-20261201.patch` y `wip-20261201-evidence.md`; el árbol contiene la implementación reconstruida y la nota de evidencia. La puerta completa del árbol actual pasó; revisar su log y la medición `/MAP` solo como evidencia de C, no como PASS de D/D'. Registrar el SHA final y la fecha en `.scratch/luna-c0c1-estado.md`; nunca integrar en `main` desde el carril C.
+
+## F5 B4/L08 — recuperación del implementador (2026-12-15)
+
+Trabajo en el clon `D:/nexo-work/sol-b4-l08`, rama `f5-b4-l08`, base `origin/main@7736e618b742e5db5b71a445684af23a5eaf6f57`; no usar `C:/projects/Nexo` ni publicar en `main`. El plan y los resultados están en `docs/validation/F0-0005-L08-plan.md` y `docs/validation/F0-0005-L08-implementation-notes.md`. Los scripts versionados `scripts/f5_sweep/accounting_cli.py`, `historical_identity.py`, `adjudicate_l08.py` y `sensitivity.py` reconstruyen los diferenciales y la sensibilidad. El último commit publicado antes del cierre documental es `edbe23a8c2a77222f02542fe9aa7c30af1ed1b5e`; verificar HEAD remoto antes de continuar.
+
+La puerta completa del clon limpio de `78ba55d` terminó verde, pero precede a la regresión de prioridad del commit `edbe23a`; la puerta final debe ejecutarse en clon limpio del commit de cierre. No se ha recibido veredicto de D/D'.

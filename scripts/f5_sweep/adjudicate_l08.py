@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
+import subprocess
 
 
 ACCEPTED = {"checked", "unit", "simulator_fault"}
@@ -82,13 +84,39 @@ def main() -> int:
     selftest()
     parser = argparse.ArgumentParser()
     parser.add_argument("--results", type=Path, required=True)
+    parser.add_argument("--base-debug", type=Path, required=True)
+    parser.add_argument("--source-dir", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--jobs", type=int, default=24)
     args = parser.parse_args()
+    if not 1 <= args.jobs <= 24:
+        parser.error("jobs must be between 1 and 24")
     rows = [json.loads(line) for line in args.results.read_text(encoding="utf-8").splitlines()]
     classified = [{"id": row["id"], "source": row["src"], "axes": row["axes"],
                    "category": category(row),
                    "base_first": first(row["results"]["base-debug:run"]),
                    "candidate_first": first(row["results"]["cand-debug:run"])} for row in rows]
+    transitions = [row for row in classified if row["category"] == "L08_transition"]
+
+    def verify_barrier(row: dict) -> bool:
+        source = args.source_dir / f"{row['id']}.n"
+        process = subprocess.run([str(args.base_debug), "check", str(source),
+                                  "--profile", "f0-0005-b-v1", "--format", "json"],
+                                 capture_output=True)
+        try:
+            document = json.loads(process.stdout)
+        except (ValueError, UnicodeDecodeError):
+            return False
+        diagnostics = document.get("diagnostics", [])
+        return (document.get("outcome", {}).get("kind") == "rejected" and bool(diagnostics)
+                and all(d.get("code") == "NX-E0006" and d.get("stage") == "lower"
+                        and d.get("data", {}).get("pending_scope") == "L08" for d in diagnostics))
+
+    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        for row, verified in zip(transitions, pool.map(verify_barrier, transitions)):
+            row["barrier_scope_verified"] = verified
+            if not verified:
+                row["category"] = "BLOCK_unverified_L08_scope"
     counts = Counter(row["category"] for row in classified)
     report = {"count": len(rows), "counts": dict(sorted(counts.items())), "rows": classified}
     args.out.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")

@@ -526,3 +526,9 @@ Continuacion sobre `origin/f5-b3b-l07b@1d498773a9cb7a3f6346ce6ca416ffb7cfbef6a6`
 ## F5-L05b — B2b en validación (2026-12-01)
 
 En la rama `f5-b2b-l05b` desde `86be04e`, L05b conecta el tipado de extremos I64 y el uso directo de rangos en `for` con la estrategia Range verificada en `InferredTypes`; `lower` conserva la barrera L08. Solo se retiró el pendiente L05. La puerta completa del implementador, RD 152/152, objetivo 15/29, sonda 65 KiB y diferencial L05→L08 están en `docs/validation/F0-0005-L05b-implementation-notes.md`. Implementación en validación; D y D' aún deben revisar. No ejecutar fuentes nuevas antes de L08 ni declarar cerrada la fase F0.
+
+## F5 B4/L08 — implementación en validación (2026-12-15)
+
+La rama `f5-b4-l08`, nacida de `main@7736e61`, publica el perfil F5 de 16 millones de ticks, las reservas de bytes de Array y la retirada de la barrera NX-E0006/L08 de `lower`. El plan y los mecanismos están en `docs/validation/F0-0005-L08-plan.md` y `docs/validation/F0-0005-L08-implementation-notes.md`. El corpus objetivo pasa de 15/29 a 16/29 con selección del perfil F5; P01–P03 siguen en L09 y P04 conserva L07 por `Some` sin contexto local. Q01–Q03 y T01–T08 tienen regresiones públicas exactas.
+
+El diferencial histórico comparó 2.712 pares: 2.708 idénticos byte a byte y cuatro aceptaciones de F5-P05 antes bloqueadas por L07. El barrido de 14.007 programas adjudicó 874 transiciones de la barrera L08, sin aceptación inexplicada, error interno nuevo, pérdida de rechazo o divergencia entre modos; tres errores internos presentes también en la base quedan fechados en `Pending.md`. RD manual dio 152/152 en ambos modos, C0 contó 240 sitios (+5 revisados), `/MAP` mantuvo margen +10.840 B, y seis variantes de sensibilidad fallaron pruebas dirigidas con restauración SHA. Estos datos son evidencia del implementador; D y D' aún no han validado y F5 no se declara aprobada.

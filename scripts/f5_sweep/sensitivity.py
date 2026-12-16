@@ -19,8 +19,8 @@ MUTATIONS = (
      "let bytes = capacity.saturating_mul(16);", "f5_q01_literal_and_growth_frontiers_are_independent"),
     ("storage_equal_fails", "let failed = if new_live > self.limits.array_storage {",
      "let failed = if new_live >= self.limits.array_storage {", "f5_q01_literal_and_growth_frontiers_are_independent"),
-    ("storage_priority_reversed", "Some((\"array_storage_bytes\", self.limits.array_storage, new_live))",
-     "Some((\"array_allocation_bytes\", self.limits.array_allocation, new_allocated))",
+    ("storage_priority_reversed", "let failed = if new_live > self.limits.array_storage {",
+     "let failed = if new_live > self.limits.array_storage && new_allocated <= self.limits.array_allocation {",
      "f5_array_buffer_reservations_keep_live_peak_and_cumulative_total"),
     ("allocation_equal_fails", "} else if new_allocated > self.limits.array_allocation {",
      "} else if new_allocated >= self.limits.array_allocation {", "f5_q01_literal_and_growth_frontiers_are_independent"),
@@ -65,11 +65,17 @@ def main() -> int:
         machine.write_text(source.replace(old, new), encoding="utf-8", newline="\n")
         mutant_sha = sha(machine.read_bytes())
         log = args.out / f"{name}-directed.log"
+        command = ["cargo", "nextest", "run", "--locked", "--offline", "--profile", "default",
+                   "--retries", "0"]
+        if name != "storage_priority_reversed":
+            command += ["--test", "suite"]
+        command += ["-E", f"test({test})"]
         with log.open("wb") as stream:
-            directed = subprocess.run(
-                ["cargo", "nextest", "run", "--locked", "--offline", "--profile", "default",
-                 "--retries", "0", "--test", "suite", "-E", f"test({test})"],
-                cwd=args.tree, env=env, stdout=stream, stderr=subprocess.STDOUT)
+            directed = subprocess.run(command, cwd=args.tree, env=env,
+                                      stdout=stream, stderr=subprocess.STDOUT)
+        directed_output = log.read_bytes()
+        if b"0 tests run" in directed_output or b"no tests to run" in directed_output:
+            raise RuntimeError(f"{name}: directed selector ran no tests")
         full = {}
         if directed.returncode == 0:
             for mode in ("debug", "release"):
@@ -88,7 +94,7 @@ def main() -> int:
             raise RuntimeError(f"{name}: restoration SHA mismatch")
         rows.append({"id": name, "initial_sha256": original_sha, "mutant_sha256": mutant_sha,
                      "restored_sha256": restored_sha, "directed_exit": directed.returncode,
-                     "directed_log_sha256": sha((args.out / f"{name}-directed.log").read_bytes()),
+                     "directed_log_sha256": sha(directed_output),
                      "full": full, "verdict": "dead" if directed.returncode != 0 or
                      any(item["exit"] != 0 for item in full.values()) else "survived"})
     report = {"base_commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root).decode().strip(),
