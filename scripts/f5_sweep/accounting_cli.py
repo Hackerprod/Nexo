@@ -82,7 +82,9 @@ def check_candidate(case: Case, verb: str, run: dict) -> list[str]:
             if diagnostic.get(name) != value:
                 problems.append(f"{name} {diagnostic.get(name)!r} != {value!r}")
         span = diagnostic.get("primary_span") or {}
-        if (span.get("start"), span.get("end")) != case.primary:
+        if (span.get("file"), span.get("start"), span.get("end")) != (
+            f"{case.id}.n", *case.primary
+        ):
             problems.append(f"primary {span!r} != {case.primary!r}")
     return problems
 

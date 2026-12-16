@@ -76,6 +76,10 @@ def main() -> int:
         directed_output = log.read_bytes()
         if b"0 tests run" in directed_output or b"no tests to run" in directed_output:
             raise RuntimeError(f"{name}: directed selector ran no tests")
+        if directed.returncode == 0 and b"1 test run: 1 passed" not in directed_output:
+            raise RuntimeError(f"{name}: directed run did not confirm one passing test")
+        if directed.returncode != 0 and b"1 test run: 0 passed, 1 failed" not in directed_output:
+            raise RuntimeError(f"{name}: directed failure was not a failed test")
         full = {}
         if directed.returncode == 0:
             for mode in ("debug", "release"):
