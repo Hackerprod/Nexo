@@ -1,5 +1,9 @@
 # F0-0005 B4/L08 — notas del implementador (2026-12-15)
 
+## Campaña completa de la corrección r2 (2026-12-16)
+
+El generador de restricciones posteriores recorrió **304.776/304.776 programas únicos** con 24 hilos y terminó exit 0, sin categorías inesperadas. `main` y la base `52b9f46` compartían NX-E0006/L07 en 253.980 fuentes que ahora se aceptan; otras 50.796 ya pasaban en la base de la ronda y conservaron salida exacta. El corpus, categorías, hashes y comando reproducible están en `docs/validation/F0-0005-L08-r2-evidence.md`. Este cierre de campaña no sustituye el veredicto independiente D/D' ni resuelve por sí mismo la tensión F5-A03.
+
 ## Corrección estructural tras D/D' r2 (2026-12-16, en validación)
 
 El testigo de D' con `Some([])` y sus seis variantes mostraron que la guarda sintáctica de L07b ignoraba igualdades posteriores. Se sustituyó por el estado de las obligaciones `Constructor` y `VariantConstructor` del solver tras el punto fijo de la función. Los tipos resueltos dejan pasar `Push`, `Pop` y `JoinArrays`; los que siguen abiertos conservan el rechazo de inferencia y la barrera L07 observada. El comparador diferido de elementos no vincula un literal vacío por sí solo; la proyección de un Array abierto con selector concreto no I64 se contamina antes de `lower`. Los detalles, límites y negativos están en `docs/correcciones/F0-0005-L08-r2.md`.

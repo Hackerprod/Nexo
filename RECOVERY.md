@@ -1,5 +1,9 @@
 # Recuperación de Nexo
 
+## F5 B4/L08 — campaña r2 terminada (2026-12-16)
+
+El barrido exhaustivo de `scripts/f5_sweep/constructor_late.py` terminó con exit 0: 304.776 fuentes únicas, cero categorías inesperadas. El JSON, su hash y el desglose están en `docs/validation/F0-0005-L08-r2-evidence.md`; el log y el informe bruto están fuera del repositorio en `D:/nexo-work/`. La puerta completa se ejecutó sobre `bfd64082` en clon limpio con `.git`; los commits siguientes solo añadieron documentación, sin cambios en `src/`, `tests/`, `scripts/` ni manifiestos. Comprobar `origin/f5-b4-l08` y el árbol antes de continuar. D/D' aún deben validar y el conflicto F5-A03 permanece visible en `Pending.md`.
+
 ## F5 B4/L08 — relevo de la corrección r2 (2026-12-16)
 
 Trabajar solo en `D:/nexo-work/sol-b4-c3`, rama `f5-b4-l08`, desde `origin/f5-b4-l08@bfd64082`; base histórica `origin/main@7736e61`. Comprobar `git fetch` y HEAD remoto antes de seguir; publicar solo por fast-forward a `f5-b4-l08`. El mecanismo, las regresiones y las cifras están en `docs/correcciones/F0-0005-L08-r2.md` y `docs/validation/F0-0005-L08-r2-evidence.md`. La puerta completa del commit pasó en clon limpio con `.git`; RD dio 152/152 y `/MAP` margen +10.840 B. El barrido factorial final está en curso y D/D' aún deben validar. Conservar el fallo C0 del ancla `types.rs:7078` para i07c; no repararlo aquí.

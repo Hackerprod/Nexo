@@ -1,5 +1,9 @@
 # Continuación de Nexo
 
+## F5 B4/L08 — resultado de la campaña r2 (2026-12-16)
+
+El barrido nuevo de restricciones posteriores terminó **304.776/304.776 fuentes únicas, cero categorías inesperadas**: 253.980 aceptaciones desde L07 en ambas bases y 50.796 aceptaciones que la rama anterior ya contenía. El informe y los SHA-256 están en `docs/validation/F0-0005-L08-r2-evidence.md`. Siguen pendientes la revisión independiente D/D', la decisión normativa F5-A03 descrita en `Pending.md` y el ancla C0 de i07c. La puerta completa en clon limpio, RD 152/152, identidad histórica 2.704 + 8, objetivo 17/29 y margen `/MAP` +10.840 B constan en la misma evidencia; no se declara aprobada F5.
+
 ## F5 B4/L08 — resolución tardía tras D/D' r2 (2026-12-16)
 
 La rama `f5-b4-l08` contiene en `bfd64082` la corrección estructural de los constructores: el grafo del solver decide tras todas las restricciones de la función si el tipo sigue abierto. El diferencial histórico conserva **2.704 pares idénticos + ocho transiciones F5-P04/P05 adjudicadas**; el medidor da **17/29**. La puerta completa del commit en clon limpio pasó 2.366/2.366 debug y 2.368/2.368 release, sondas TYPES 65 KiB 5/5 y RD 152/152 en ambos modos. La evidencia versionada y el barrido factorial de restricciones posteriores están en `docs/validation/F0-0005-L08-r2-evidence.md`. La revisión D/D' de esta corrección sigue pendiente; F5 no está aprobada.

@@ -2,6 +2,12 @@
 
 Base histórica `origin/main@7736e618b742e5db5b71a445684af23a5eaf6f57`; base de la ronda `f5-b4-l08@52b9f463956b00e289772a6a04ac11a4ebaa865b`. El mecanismo y sus límites están en `docs/correcciones/F0-0005-L08-r2.md`. Este documento registra evidencia del implementador; D y D' aún no han emitido veredicto sobre esta corrección.
 
+## Barrido exhaustivo de determinación posterior
+
+`python -B scripts/f5_sweep/constructor_late.py --main <main-debug> --previous <52b9f46-debug> --debug <candidato-debug> --release <candidato-release> --values 83 --jobs 24 --temp C:/nexo-work/tmp --output <informe.json>` terminó con exit 0. El producto de seis constructores, cinco restricciones determinantes, tres intrínsecos, tres órdenes, siete envolturas, `let`/`var` y 83 marcadores produjo **304.776/304.776 programas distintos**, comprobados por hash de fuente. Corpus SHA-256 `b2766fd44630d14adb021ca68fafe443dc1f89bcf6b3e68b1dc26bd4e474a205`; informe `D:/nexo-work/sol-b4-c3-constructor-late-complete.json`, SHA-256 `479d84e8cf5d2b74d5e6f178668cf8e47de87dd27f1bd4cc4576e67eb6dc0cb5`; log SHA-256 `ac50152bf3a50e6a38770cb1b5c2864653fbbf5641fe4be6dbd534ac0909ceea`.
+
+Las **253.980** fuentes que `main` y `52b9f46` rechazaban por NX-E0006/L07 pasaron a `checked`/`unit`. Otras **50.796** fuentes recibían L07 en `main` y ya eran aceptadas por `52b9f46`; el candidato conservó exactamente su salida. No hubo categorías residuales, error interno nuevo, rechazo del candidato, divergencia debug/release, cambio de salida previamente aceptada ni diferencia en stdout, eventos u observaciones. Cada aceptación se ejecutó con `run`. Los intentos parciales previos se descartaron; este informe es la única campaña completa del eje nuevo.
+
 ## Invariante y regresiones
 
 La elección de ruta del intrínseco se hace después del punto fijo de restricciones monomórficas de la función. Las obligaciones `Constructor` y `VariantConstructor` del grafo indican si queda un tipo sin resolver. No se recorre la sintaxis del inicializador. Las pruebas de `tests/f0005_b4_constructor_context.rs` comparan la salida JSON completa, incluido código, subcausa y primario, en `check` y `run`. Cubren el programa de D' con `Some([])`, las seis formas de constructor señaladas por D, determinación por restricciones posteriores y los negativos sin tipo con gemelos tipados. Las aceptaciones se ejecutan con oráculos de stdout, eventos y observaciones.
