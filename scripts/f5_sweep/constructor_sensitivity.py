@@ -1,0 +1,122 @@
+"""Directed B4 constructor variants in a restored SHA-checked clean clone.
+
+A directed test failure is enough to mark a variant dead. A survivor runs the
+complete default debug and release suites, with no selector or retry.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+
+
+VARIANTS = (
+    ("some_always_pending", "src/check/pending_f5.rs",
+     '|| name == "Some" && args.len() != 1;', '|| name == "Some";',
+     "determined_constructors_do_not_contaminate_array_intrinsics"),
+    ("none_annotation_ignored", "src/check/pending_f5.rs",
+     '&& !matches!(expected, Some(Type::Option(..)));', ';',
+     "determined_constructors_do_not_contaminate_array_intrinsics"),
+    ("result_annotation_ignored", "src/check/pending_f5.rs",
+     '(args.len() != 1 || !matches!(expected, Some(Type::Result(..))))', 'true',
+     "determined_constructors_do_not_contaminate_array_intrinsics"),
+    ("declared_argument_ignored", "src/check/pending_f5.rs",
+     'call.slots\n                                    .get(index)',
+     'call.slots\n                                    .get(usize::MAX)',
+     "determined_constructors_do_not_contaminate_array_intrinsics"),
+    ("comparison_context_ignored", "src/check/pending_f5.rs",
+     'let comparison_context = call_binding.is_some_and(|call| {',
+     'let comparison_context = false && call_binding.is_some_and(|call| {',
+     "determined_constructors_do_not_contaminate_array_intrinsics"),
+    ("nested_array_context_ignored", "src/check/pending_f5.rs",
+     'deferred = elements.is_empty() && !matches!(expected, Some(Type::Array(..)));',
+     'deferred = elements.is_empty();',
+     "determined_constructors_do_not_contaminate_array_intrinsics"),
+    ("early_ir_verification_omitted", "src/ir/lower.rs",
+     'super::verify::verify_function(&function).map_err(CompileError::InvalidIr)?;',
+     'let _ = &function;',
+     "normative_array_api_and_sort_program_execute"),
+)
+
+
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def run(command: list[str], tree: Path, env: dict[str, str], log: Path) -> tuple[int, bytes]:
+    with log.open("wb") as stream:
+        result = subprocess.run(command, cwd=tree, env=env,
+                                stdout=stream, stderr=subprocess.STDOUT)
+    return result.returncode, log.read_bytes()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--tree", type=Path, required=True)
+    parser.add_argument("--target", type=Path, required=True)
+    parser.add_argument("--out", type=Path, required=True)
+    args = parser.parse_args()
+    root = Path(__file__).resolve().parents[2]
+    tree = args.tree.resolve()
+    args.out.mkdir(parents=True, exist_ok=True)
+    if tree.exists():
+        parser.error(f"isolated tree must be new: {tree}")
+    subprocess.run(["git", "clone", "--no-hardlinks", "--local", "--quiet",
+                    str(root), str(tree)], check=True, capture_output=True)
+    if subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=tree) != subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=root
+    ):
+        raise RuntimeError("isolated clone does not match HEAD")
+    env = os.environ.copy()
+    env.update({"CARGO_TARGET_DIR": str(args.target), "CARGO_BUILD_JOBS": "24",
+                "NEXTEST_TEST_THREADS": "24", "TEMP": "D:/nexo-work/tmp",
+                "TMP": "D:/nexo-work/tmp", "TMPDIR": "D:/nexo-work/tmp"})
+    rows = []
+    for name, relative, old, new, test in VARIANTS:
+        path = tree / relative
+        original = path.read_bytes()
+        initial = sha(original)
+        source = original.decode("utf-8")
+        if source.count(old) != 1:
+            raise RuntimeError(f"{name}: anchor count {source.count(old)}")
+        path.write_text(source.replace(old, new), encoding="utf-8", newline="\n")
+        changed = sha(path.read_bytes())
+        directed_log = args.out / f"{name}-directed.log"
+        directed_command = ["cargo", "nextest", "run", "--locked", "--offline",
+                            "--profile", "default", "--retries", "0", "-E", f"test({test})"]
+        directed_exit, directed_output = run(directed_command, tree, env, directed_log)
+        if b"0 tests run" in directed_output or b"no tests to run" in directed_output:
+            raise RuntimeError(f"{name}: no directed test executed")
+        if directed_exit != 0 and b"failed" not in directed_output:
+            raise RuntimeError(f"{name}: non-test failure in directed filter")
+        full = {}
+        if directed_exit == 0:
+            for mode in ("debug", "release"):
+                command = ["cargo", "nextest", "run", "--locked", "--offline",
+                           "--profile", "default", "--retries", "0"]
+                if mode == "release":
+                    command.append("--release")
+                exit_code, output = run(command, tree, env, args.out / f"{name}-{mode}-full.log")
+                full[mode] = {"exit": exit_code, "log_sha256": sha(output)}
+        path.write_bytes(original)
+        restored = sha(path.read_bytes())
+        if restored != initial:
+            raise RuntimeError(f"{name}: restoration SHA mismatch")
+        verdict = "dead" if directed_exit != 0 or any(x["exit"] != 0 for x in full.values()) else "survived"
+        rows.append({"name": name, "file": relative, "initial_sha256": initial,
+                     "mutant_sha256": changed, "restored_sha256": restored,
+                     "directed_exit": directed_exit, "directed_log_sha256": sha(directed_output),
+                     "full": full, "verdict": verdict})
+        print(f"{name}: {verdict}", flush=True)
+    report = {"commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root).decode().strip(),
+              "variants": rows}
+    (args.out / "constructor_sensitivity.json").write_text(
+        json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

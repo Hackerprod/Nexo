@@ -3,7 +3,7 @@
 ## F5 B4/L08 — seguimiento tras la validación r1 (2026-12-15)
 
 - [Resuelto en el candidato; revisión 2026-12-19, dueño coordinador] F5-P04: el programa objetivo y el positivo normativo de API Array ejecutan tras acotar la guarda L07. La nota histórica inferior documenta el estado anterior de `d24a394`; conservarla para trazabilidad hasta el veredicto de D/D'.
-- [C0, revisión 2026-12-19, dueño coordinador] La auditoría completa y `--self-test` fallan en base y candidato por el ancla obsoleta `src/check/types.rs:7078`, perteneciente a la sesión i07c. La subauditoría de nombres, efectos y lowering informa `240 (+5 reviewed)`; coordinar la reparación del ancla con i07c.
+- [C0, revisión 2026-12-19, dueño coordinador] La auditoría completa y `--self-test` fallan en base y candidato por el ancla obsoleta `src/check/types.rs:7078`, perteneciente a la sesión i07c. D informó `240 (+5 reviewed)` con la herramienta de nombres/efectos; la subauditoría `--names-effects-lowering` del candidato pasa y muestra `6/6` sitios revisados de nombres/efectos. Ninguna de esas cifras constituye PASS de la auditoría completa; coordinar la reparación del ancla con i07c.
 - [Variante IR, revisión 2026-12-19, dueño coordinador] La variante que omite verificación IR sobrevivió nominalmente a la suite de r1. Buscar un programa distinguidor sobre el código vigente; si ninguno existe, documentar la equivalencia del mecanismo, sin adjudicarla solo por supervivencia.
 
 ## F5 B4/L08 — límites posteriores (2026-12-15)
