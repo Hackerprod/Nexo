@@ -14171,17 +14171,6 @@ impl Checker<'_> {
         Ok(got)
     }
 
-    fn require_index_selector(selector: &Type, index: &Expr) -> Result<(), Box<Diagnostic>> {
-        // A proven Array activates the I64 selector requirement even when
-        // the array element is deferred. Some value operators synthesize a
-        // concrete result without consuming their outer expected type.
-        if internal_state(selector).is_none() && *selector != Type::I64 {
-            let site = Self::primary_span(index);
-            return Err(mismatch(site.clone(), site, None, "I64", selector));
-        }
-        Ok(())
-    }
-
     #[allow(clippy::too_many_arguments)] // Each prepared child belongs to one frame stage.
     fn expr_inner(
         &mut self,
@@ -14711,7 +14700,6 @@ impl Checker<'_> {
                             let selector = precomputed_selector
                                 .take()
                                 .expect("deferred array selector")?;
-                            Self::require_index_selector(&selector, index)?;
                             if self
                                 .graph
                                 .has(&span_key(index.span()), OccurrenceFlag::FailedJoin)
@@ -14719,6 +14707,15 @@ impl Checker<'_> {
                                 // The selector's deferred domain is already
                                 // incompatible with its established Array
                                 // operand. It cannot prove a projection type.
+                                return Ok(Type::Tainted);
+                            }
+                            // An open Array constructor already owns the
+                            // inference rejection. A concrete non-I64
+                            // selector cannot supply a usable projection to
+                            // lowering, even when an operator did not consume
+                            // the expected I64 type. Taint this dependent
+                            // value rather than adding a second diagnosis.
+                            if internal_state(&selector).is_none() && selector != Type::I64 {
                                 return Ok(Type::Tainted);
                             }
                             child
@@ -14809,8 +14806,7 @@ impl Checker<'_> {
                         &base,
                     ));
                 };
-                let selector = precomputed_selector.take().expect("array index selector")?;
-                Self::require_index_selector(&selector, index)?;
+                precomputed_selector.take().expect("array index selector")?;
                 if self
                     .graph
                     .has(&span_key(index.span()), OccurrenceFlag::FailedJoin)

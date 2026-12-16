@@ -150,12 +150,6 @@ fn diagnostic(
     )
 }
 
-fn index_type_mismatch(start: usize, end: usize) -> String {
-    format!(
-        r#"{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"{PROFILE}","code":"NX-E0102","subcause":"type_mismatch","rule":"NX-E0102/type_mismatch","explanation_id":"NX-E0102/type_mismatch","severity":"error","stage":"types","message":"Invalid name, call or type in the proposed profile.","operation":"types.check","primary_span":{{"file":"case.n","start":{start},"end":{end}}},"related_spans":[{{"role":"found_type","span":{{"file":"case.n","start":{start},"end":{end}}}}}],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{"expected_type":"I64","found_type":"Bool"}}}}"#
-    )
-}
-
 fn pending_l07(start: usize, end: usize) -> String {
     format!(
         r#"{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"{PROFILE}","code":"NX-E0006","subcause":null,"rule":"NX-E0006","explanation_id":"NX-E0006","severity":"error","stage":"types","message":"Capacidad pendiente de implementación en L07.","operation":"types.check","primary_span":{{"file":"case.n","start":{start},"end":{end}}},"related_spans":[],"cause_chain":[],"feature_id":"implementation_limit","unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{"pending_scope":"L07"}}}}"#
@@ -220,7 +214,6 @@ fn untyped_constructors_keep_their_inference_errors() {
             "fn Main(){var a=[];let t=true;a[t and t]=1;Push(edit a,1);}",
             vec![
                 diagnostic("NX-E0103", "null", "types.infer", 16, 18, "{}"),
-                index_type_mismatch(32, 39),
                 pending_l07(43, 47),
             ],
         ),
