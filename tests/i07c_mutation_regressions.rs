@@ -105,6 +105,7 @@ fn unresolved_constructors_close_from_their_own_obligations() {
         [
             ("NX-E0103", None, 56, 58),
             ("NX-E0102", Some("type_mismatch"), 81, 83),
+            ("NX-E0102", Some("type_mismatch"), 111, 113),
             ("NX-E0103", None, 115, 117),
             ("NX-E0102", Some("type_mismatch"), 132, 134),
             ("NX-E0102", Some("type_mismatch"), 179, 181),

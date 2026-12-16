@@ -51,6 +51,13 @@ fn assert_accepts(source: &str, run_stdout: &str, run_observations: &str, run_by
 fn determined_constructors_do_not_contaminate_array_intrinsics() {
     let cases = [
         "fn Main(){var a:Array<I64>=[];Push(edit a,1);let s:Option<I64>=Some(1);}",
+        "fn Main(){var a:Array<I64>=[];Push(edit a,1);let s=Some([]);let t:Option<Array<I64>>=s;}",
+        "fn Main(){let s=Some([]);var a:Array<I64>=[];Push(edit a,1);let t:Option<Array<I64>>=s;}",
+        "fn Main(){var a:Array<I64>=[];Push(edit a,1);let s=None;let t:Option<I64>=s;}",
+        "fn Main(){var a:Array<I64>=[];Push(edit a,1);let s=Ok(1);let t:Result<I64,I64>=s;}",
+        "fn Main(){var a:Array<I64>=[];Push(edit a,1);let s=Err(1);let t:Result<I64,I64>=s;}",
+        "fn Main(){var a:Array<I64>=[];Push(edit a,1);let s=[];let t:Array<I64>=s;}",
+        "fn Main(){var a:Array<I64>=[];Push(edit a,1);let s=Some(Some(1));let t:Option<Option<I64>>=s;}",
         "fn Main(){let s=Some(1);var a:Array<I64>=[];Push(edit a,1);}",
         "fn Main(){var a:Array<I64>=[];Push(edit a,1);let s:Option<I64>=None;}",
         "fn Main(){var a:Array<I64>=[];Push(edit a,1);let r:Result<I64,I64>=Ok(1);}",
@@ -70,6 +77,21 @@ fn determined_constructors_do_not_contaminate_array_intrinsics() {
         "fn F()->Result<I64,I64>{var a:Array<I64>=[];Push(edit a,1);return Ok(1);}fn Main(){F();}",
         "fn Main(){var a:Array<I64>=[];Push(edit a,1);let f=fn []()->Result<I64,I64>{return Ok(1);};}",
         "fn Main(){var a:Array<I64>=[];Push(edit a,1);let x:Option<I64>=None;AssertEq(x,None);}",
+        "fn Main(){var a:Array<I64>=[];let s=Some([]);Pop(edit a);let t:Option<Array<I64>>=s;}",
+        "fn Main(){var a:Array<I64>=[];JoinArrays(a,[1]);let s=None;let t:Option<I64>=s;}",
+        "fn Main(){var a:Array<I64>=[];let s=Ok(1);JoinArrays(a,[1]);let t:Result<I64,I64>=s;}",
+        "fn Main(){var a:Array<I64>=[];let s=Err(1);Pop(edit a);let t:Result<I64,I64>=s;}",
+        "fn Main(){var a:Array<I64>=[];Push(edit a,1);var s=Some([]);let t:Option<Array<I64>>=s;}",
+        "fn Accept(x:view Option<Array<I64>>){}fn Main(){var a:Array<I64>=[];Push(edit a,1);let s=Some([]);Accept(s);}",
+        "fn Main(){var a:Array<I64>=[];Push(edit a,1);let s=Some([]);let t:Option<Array<I64>>=Some([]);AssertEq(s,t);}",
+        "fn Main(){var a:Array<I64>=[];Push(edit a,1);let s=Some([]);var t:Option<Array<I64>>=Some([]);t=s;}",
+        "fn F()->Option<Array<I64>>{var a:Array<I64>=[];Push(edit a,1);let s=Some([]);return s;}fn Main(){F();}",
+        "gen fn G()->I64{var a:Array<I64>=[];Push(edit a,1);let s=Some([]);let t:Option<Array<I64>>=s;yield 1;}fn Main(){for x in G(){AssertEq(x,1);}}",
+        "fn Main(){if true{var a:Array<I64>=[];Push(edit a,1);let s=Some([]);let t:Option<Array<I64>>=s;}}",
+        "fn Main(){while false{var a:Array<I64>=[];Push(edit a,1);let s=Some([]);let t:Option<Array<I64>>=s;}}",
+        "fn Main(){match true{true=>{var a:Array<I64>=[];Push(edit a,1);let s=Some([]);let t:Option<Array<I64>>=s;},false=>{}}}",
+        "fn Main(){for i in 0..<1{var a:Array<I64>=[];Push(edit a,1);let s=Some([]);let t:Option<Array<I64>>=s;}}",
+        "fn Main(){var f=fn [](){var a:Array<I64>=[];Push(edit a,1);let s=Some([]);let t:Option<Array<I64>>=s;};edit f();}",
     ];
     for source in cases {
         assert_accepts(source, "[]", "[]", 0);
@@ -128,6 +150,12 @@ fn diagnostic(
     )
 }
 
+fn index_type_mismatch(start: usize, end: usize) -> String {
+    format!(
+        r#"{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"{PROFILE}","code":"NX-E0102","subcause":"type_mismatch","rule":"NX-E0102/type_mismatch","explanation_id":"NX-E0102/type_mismatch","severity":"error","stage":"types","message":"Invalid name, call or type in the proposed profile.","operation":"types.check","primary_span":{{"file":"case.n","start":{start},"end":{end}}},"related_spans":[{{"role":"found_type","span":{{"file":"case.n","start":{start},"end":{end}}}}}],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{"expected_type":"I64","found_type":"Bool"}}}}"#
+    )
+}
+
 fn pending_l07(start: usize, end: usize) -> String {
     format!(
         r#"{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"{PROFILE}","code":"NX-E0006","subcause":null,"rule":"NX-E0006","explanation_id":"NX-E0006","severity":"error","stage":"types","message":"Capacidad pendiente de implementación en L07.","operation":"types.check","primary_span":{{"file":"case.n","start":{start},"end":{end}}},"related_spans":[],"cause_chain":[],"feature_id":"implementation_limit","unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{"pending_scope":"L07"}}}}"#
@@ -175,6 +203,28 @@ fn untyped_constructors_keep_their_inference_errors() {
             vec![diagnostic("NX-E0103", "null", "types.infer", 16, 18, "{}")],
         ),
         (
+            "fn Main(){var a:Array<I64>=[];Push(edit a,1);let r=None;}",
+            vec![
+                pending_l07(30, 34),
+                diagnostic(
+                    "NX-E0113",
+                    "null",
+                    "types.infer",
+                    51,
+                    55,
+                    r#"{"unresolved_components":["$.some"]}"#,
+                ),
+            ],
+        ),
+        (
+            "fn Main(){var a=[];let t=true;a[t and t]=1;Push(edit a,1);}",
+            vec![
+                diagnostic("NX-E0103", "null", "types.infer", 16, 18, "{}"),
+                index_type_mismatch(32, 39),
+                pending_l07(43, 47),
+            ],
+        ),
+        (
             "fn Main(){var a=[];Push(edit a,1);}",
             vec![
                 diagnostic("NX-E0103", "null", "types.infer", 16, 18, "{}"),
@@ -191,5 +241,22 @@ fn untyped_constructors_keep_their_inference_errors() {
             assert_eq!(exit, 1, "{source}: {verb}: {output}");
             assert_eq!(output, expected, "{source}: {verb}");
         }
+    }
+}
+
+#[test]
+fn string_result_type_waits_for_its_own_language_cut() {
+    let source =
+        "fn Main(){var a:Array<I64>=[];Push(edit a,1);let s=Ok(1);let t:Result<I64,Str>=s;}";
+    let error = format!(
+        r#"{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"{PROFILE}","code":"NX-E0006","subcause":null,"rule":"NX-E0006","explanation_id":"NX-E0006","severity":"error","stage":"types","message":"Recognized construct is outside the profile.","operation":"types.check","primary_span":{{"file":"case.n","start":74,"end":77}},"related_spans":[],"cause_chain":[],"feature_id":"unsupported_type","unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{"pending_scope":"later_adr","type_spelling":"Str"}}}}"#
+    );
+    let expected = format!(
+        r#"{{"schema_version":1,"profile_id":"{PROFILE}","outcome":{{"kind":"rejected"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[{error}]}}"#
+    );
+    for verb in ["check", "run"] {
+        let (exit, output) = invoke(verb, source);
+        assert_eq!(exit, 1, "{verb}: {output}");
+        assert_eq!(output, expected, "{verb}");
     }
 }

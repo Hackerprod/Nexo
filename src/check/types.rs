@@ -1130,6 +1130,7 @@ struct PendingDeferredJoin {
     related_expected: bool,
     numeric_domain_owner: Option<(u64, u64)>,
     comparison_domain_if_unresolved: Option<PendingComparisonDomain>,
+    nonbinding: bool,
 }
 
 #[derive(Clone)]
@@ -4011,7 +4012,7 @@ struct Checker<'a> {
     tokens: Vec<Token>,
     resolved: &'a Resolved,
     f5: bool,
-    deferred_constructor_syntax: bool,
+    unresolved_constructor: bool,
     graph: InferenceGraph,
     closures: HashMap<u64, ClosureDraft>,
     saved_closures: HashMap<u64, ClosureDraft>,
@@ -4928,6 +4929,23 @@ impl Checker<'_> {
                 _ => None,
             })
             .collect()
+    }
+
+    fn has_unresolved_constructors(&mut self) -> bool {
+        // The planning pass has seen every monomorphic constraint in the
+        // function, including uses after each constructor. Inspect its graph
+        // before choosing the checking path for array intrinsics.
+        for (child, _, _) in self.pending_constructors() {
+            if self.concrete(child).is_none() {
+                return true;
+            }
+        }
+        for (union, _) in self.pending_variant_constructors() {
+            if self.concrete(union).is_none() {
+                return true;
+            }
+        }
+        false
     }
 
     fn pending_variant_constructors(&self) -> Vec<(u64, Span)> {
@@ -6692,6 +6710,7 @@ impl Checker<'_> {
                 related_expected: policy.related_expected,
                 numeric_domain_owner: self.graph.fact(fact).numeric_domain_owner,
                 comparison_domain_if_unresolved: None,
+                nonbinding: false,
             })));
     }
 
@@ -8168,6 +8187,7 @@ impl Checker<'_> {
                                         .fact(request.fact)
                                         .numeric_domain_owner,
                                     comparison_domain_if_unresolved: None,
+                                    nonbinding: false,
                                 },
                             )));
                             outcome = Ok(SolverValue::Type(Type::Deferred(constructor)));
@@ -8196,6 +8216,7 @@ impl Checker<'_> {
                                         .fact(request.fact)
                                         .numeric_domain_owner,
                                     comparison_domain_if_unresolved: None,
+                                    nonbinding: false,
                                 },
                             )));
                             outcome = Ok(SolverValue::Type(Type::Deferred(constructor)));
@@ -8251,6 +8272,7 @@ impl Checker<'_> {
                                         .fact(request.fact)
                                         .numeric_domain_owner,
                                     comparison_domain_if_unresolved: None,
+                                    nonbinding: false,
                                 },
                             )));
                             outcome = Ok(SolverValue::Type(Type::Deferred(root)));
@@ -9436,6 +9458,7 @@ impl Checker<'_> {
         for join in joins {
             let numeric_owner = join.numeric_domain_owner;
             let comparison_domain_if_unresolved = join.comparison_domain_if_unresolved;
+            let nonbinding = join.nonbinding;
             // IDs are never reused before this drain. Storing the original
             // ID or its current representative is equivalent after root().
             if join.equality.is_some_and(|id| {
@@ -9472,6 +9495,9 @@ impl Checker<'_> {
                 };
                 error
             } else {
+                if nonbinding {
+                    continue;
+                }
                 if let Some(domain) = comparison_domain_if_unresolved
                     && let Some(left) = self.resolved_join_side(domain.left)
                     && (if domain.domain == "I64" {
@@ -10906,11 +10932,9 @@ impl Checker<'_> {
         }
         #[inline(never)]
         fn is_f5_array_intrinsic(checker: &Checker<'_>, expr: &Expr) -> bool {
-            // L07b preserves the generic path for a function with a genuinely
-            // deferred constructor. A typed empty array has a known element
-            // type and is excluded from that function-wide staging guard.
-            // The array intrinsic path below remains the common typed path.
-            if !checker.f5 || checker.deferred_constructor_syntax {
+            // The planning solver selects the historical L07 path only when
+            // a constructor remains unresolved after all function constraints.
+            if !checker.f5 || checker.unresolved_constructor {
                 return false;
             }
             let Expr::Call { args, span, .. } = expr else {
@@ -14147,6 +14171,17 @@ impl Checker<'_> {
         Ok(got)
     }
 
+    fn require_index_selector(selector: &Type, index: &Expr) -> Result<(), Box<Diagnostic>> {
+        // A proven Array activates the I64 selector requirement even when
+        // the array element is deferred. Some value operators synthesize a
+        // concrete result without consuming their outer expected type.
+        if internal_state(selector).is_none() && *selector != Type::I64 {
+            let site = Self::primary_span(index);
+            return Err(mismatch(site.clone(), site, None, "I64", selector));
+        }
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)] // Each prepared child belongs to one frame stage.
     fn expr_inner(
         &mut self,
@@ -14673,9 +14708,10 @@ impl Checker<'_> {
                         let child = if self.graph.type_nodes[&root].array_child.is_some() {
                             let child =
                                 deferred_child.expect("deferred array prepared by index frame");
-                            precomputed_selector
+                            let selector = precomputed_selector
                                 .take()
                                 .expect("deferred array selector")?;
+                            Self::require_index_selector(&selector, index)?;
                             if self
                                 .graph
                                 .has(&span_key(index.span()), OccurrenceFlag::FailedJoin)
@@ -14773,7 +14809,8 @@ impl Checker<'_> {
                         &base,
                     ));
                 };
-                precomputed_selector.take().expect("array index selector")?;
+                let selector = precomputed_selector.take().expect("array index selector")?;
+                Self::require_index_selector(&selector, index)?;
                 if self
                     .graph
                     .has(&span_key(index.span()), OccurrenceFlag::FailedJoin)
@@ -16850,7 +16887,7 @@ impl Checker<'_> {
         loop {
             if progress.arm_index == progress.selection.arms.len() {
                 if self.f5
-                    && !self.deferred_constructor_syntax
+                    && !self.unresolved_constructor
                     && progress.value_failed
                     && progress.array_intrinsic_operand
                 {
@@ -16960,7 +16997,7 @@ impl Checker<'_> {
                     return MatchAction::Value(expr, context);
                 }
                 BranchAction::Done(value, failed, _) => {
-                    if self.f5 && !self.deferred_constructor_syntax {
+                    if self.f5 && !self.unresolved_constructor {
                         progress.value_failed |= failed;
                     }
                     let value = value.or_else(|| {
@@ -17596,6 +17633,53 @@ impl Checker<'_> {
         }
     }
 
+    fn compare_array_intrinsic_elements(
+        &mut self,
+        expected: Type,
+        found: Type,
+        expected_origin: Span,
+        found_span: Span,
+    ) -> Result<Type, Box<Diagnostic>> {
+        // An array operation can compare elements after later constraints,
+        // but cannot become the source that determines an empty constructor.
+        let deferred = [internal_state(&expected), internal_state(&found)]
+            .into_iter()
+            .find_map(|state| match state {
+                Some(Type::Deferred(id)) => Some(id),
+                _ => None,
+            });
+        if let Some(id) = deferred {
+            let constructor = self.root(id);
+            self.graph
+                .register(ObligationKind::Join(Box::new(PendingDeferredJoin {
+                    equality: None,
+                    left: expected.clone(),
+                    right: found,
+                    constructor,
+                    left_origin: expected_origin,
+                    found: found_span,
+                    recursive_origin: None,
+                    branch: false,
+                    related_expected: true,
+                    numeric_domain_owner: None,
+                    comparison_domain_if_unresolved: None,
+                    nonbinding: true,
+                })));
+            return Ok(expected);
+        }
+        self.unify_with_expected_origin_independent(
+            expected,
+            found,
+            expected_origin,
+            found_span.clone(),
+            found_span,
+            UnifyPolicy {
+                branch: false,
+                related_expected: true,
+            },
+        )
+    }
+
     fn check_f5_array_intrinsic(
         &mut self,
         expr: &Expr,
@@ -17637,16 +17721,11 @@ impl Checker<'_> {
                 }
                 let witness = Self::primary_span(value_expr);
                 let expected_origin = first_origin;
-                self.unify_with_expected_origin_independent(
+                self.compare_array_intrinsic_elements(
                     first_element,
                     value_type.clone(),
-                    expected_origin.clone(),
-                    witness.clone(),
-                    witness.clone(),
-                    UnifyPolicy {
-                        branch: false,
-                        related_expected: true,
-                    },
+                    expected_origin,
+                    witness,
                 )?;
                 Ok(Type::Unit)
             }
@@ -17659,16 +17738,11 @@ impl Checker<'_> {
                 if second_element == Type::Tainted {
                     return Ok(Type::Tainted);
                 }
-                let element = self.unify_with_expected_origin_independent(
+                let element = self.compare_array_intrinsic_elements(
                     first_element,
                     second_element,
                     first_origin.clone(),
                     Self::primary_span(second_expr),
-                    Self::primary_span(second_expr),
-                    UnifyPolicy {
-                        branch: false,
-                        related_expected: true,
-                    },
                 )?;
                 self.graph
                     .array_element_witnesses
@@ -17690,9 +17764,8 @@ impl Checker<'_> {
         expected_span: Option<&Span>,
         prepared: Option<Result<Type, Box<Diagnostic>>>,
     ) -> Result<Type, Box<Diagnostic>> {
-        // Keep main's established pending-intrinsic behavior for the entire
-        // function when L07b's deferred-syntax guard is active. The arguments
-        // have already followed the generic call path at this point.
+        // Preserve the historical L07 diagnostic when the planning solver
+        // found a constructor that remains unresolved at function close.
         if self.f5 && super::pending_f5::intrinsic_scope(name).is_some() {
             let spelling = crate::prelude::f5_array_intrinsic(name)
                 .expect("sealed F5 intrinsic")
@@ -18027,7 +18100,7 @@ pub(crate) fn check_with_partial_limit(
         tokens,
         resolved,
         f5: ast.f5_operators,
-        deferred_constructor_syntax: false,
+        unresolved_constructor: false,
         closures: HashMap::new(),
         saved_closures: HashMap::new(),
         generator_slots: HashMap::new(),
@@ -18117,8 +18190,6 @@ pub(crate) fn check_with_partial_limit(
             break;
         }
         checker.function_ordinal = u32::try_from(function_ordinal).unwrap_or(u32::MAX);
-        checker.deferred_constructor_syntax =
-            super::pending_f5::has_unresolved_constructor(function, checker.resolved);
         checker.occurrences =
             OccurrenceIndex::for_function(checker.function_ordinal, &function.body);
         checker.current_passes = 0;
@@ -18133,6 +18204,7 @@ pub(crate) fn check_with_partial_limit(
                 break;
             }
         }
+        checker.unresolved_constructor = checker.has_unresolved_constructors();
         checker.planning = false;
         checker.analysis_exhausted = false;
         checker.quota_error = None;
@@ -19808,8 +19880,6 @@ mod quota_tests {
             };
             let mut checker = empty_checker(&resolved);
             checker.f5 = true;
-            checker.deferred_constructor_syntax =
-                crate::check::pending_f5::has_unresolved_constructor(function, &resolved);
             checker.occurrences = OccurrenceIndex::for_function(0, &function.body);
             let _ = checker.function(function);
             assert_eq!(
@@ -19851,7 +19921,7 @@ mod quota_tests {
             tokens: Vec::new(),
             resolved,
             f5: false,
-            deferred_constructor_syntax: false,
+            unresolved_constructor: false,
             solver_steps: 0,
             solver_limit: 1_000_000,
             planning: false,

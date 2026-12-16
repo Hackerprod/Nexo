@@ -127,16 +127,6 @@ fn assert_f5_accept(verb: &str, status: i32, output: &str) {
     assert_eq!(output, expected);
 }
 
-fn assert_f5_index_fault(status: i32, output: &str, primary: (u64, u64), context: (u64, u64)) {
-    assert_eq!(status, 1, "{output}");
-    let (start, end) = primary;
-    let (context_start, context_end) = context;
-    let expected = format!(
-        r#"{{"schema_version":1,"profile_id":"{F5}","outcome":{{"kind":"simulator_fault"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[{{"schema_version":1,"diagnostic_namespace":"F0-0002-sim","profile_id":"{F5}","code":"R0102","subcause":null,"rule":"R0102","explanation_id":null,"severity":"error","stage":"runtime","message":"Fallo del simulador.","operation":"value.index","primary_span":{{"file":"case.n","start":{start},"end":{end}}},"related_spans":[{{"role":"context","span":{{"file":"case.n","start":{context_start},"end":{context_end}}}}}],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{}}}}]}}"#
-    );
-    assert_eq!(output, expected);
-}
-
 fn assert_f5_missing_main(status: i32, output: &str, source: &str) {
     assert_eq!(status, 1, "{output}");
     let offset = source.len();
@@ -397,79 +387,6 @@ fn assert_usage_diagnostic_matches_function_twin(
             "primary source text differs from function twin"
         );
     }
-}
-
-fn expr_variant_case_labels(
-    variant: nexo::frontend::parse::ExprVariant,
-) -> &'static [&'static str] {
-    use nexo::frontend::parse::ExprVariant;
-    match variant {
-        ExprVariant::Closure => &["ClosureBody"],
-        ExprVariant::Name | ExprVariant::Integer | ExprVariant::Bool | ExprVariant::Unit => &[],
-        ExprVariant::Array => &["ArrayElement"],
-        ExprVariant::Group => &["GroupInner"],
-        ExprVariant::Unary => &["UnaryValue"],
-        ExprVariant::Neg => &["NegValue"],
-        ExprVariant::Not => &["NotValue"],
-        ExprVariant::Binary => &["BinaryLeft", "BinaryRight"],
-        ExprVariant::Call => &["CallTarget", "CallArgument"],
-        ExprVariant::Index => &[
-            "IndexTarget",
-            "IndexSelectorExpr",
-            "IndexLiteralBinary",
-            "IndexLiteralCall",
-            "IndexEmptyTarget",
-        ],
-        ExprVariant::If => &[
-            "IfExprCondition",
-            "IfExprThen",
-            "IfExprElseBlock",
-            "IfExprElseIf",
-        ],
-        ExprVariant::Match => &["MatchExprScrutinee", "MatchExprGuard", "MatchExprBody"],
-    }
-}
-
-fn statement_variant_case_labels(
-    variant: nexo::frontend::parse::StatementVariant,
-) -> &'static [&'static str] {
-    use nexo::frontend::parse::StatementVariant;
-    match variant {
-        StatementVariant::Let => &["LetValue"],
-        StatementVariant::Assign => &["AssignPlace", "AssignValue"],
-        StatementVariant::Return => &["ReturnValue"],
-        StatementVariant::GuardControl => &["GuardControlValue"],
-        StatementVariant::Value => &["ValueValue"],
-        StatementVariant::If => &["IfStmtCondition", "IfThen", "ElseIf", "IfStmtElseBlock"],
-        StatementVariant::While => &["WhileCondition", "WhileBody"],
-        StatementVariant::For => &["ForIterable", "ForBody"],
-        StatementVariant::Match => &["MatchStmtScrutinee", "MatchGuard", "MatchStmtBody"],
-        StatementVariant::Block => &["BlockChild"],
-        StatementVariant::Expr => &["ExprStmtValue"],
-    }
-}
-
-fn unique_variant_cases<'a>(
-    raw_cases: &[(&'a str, &'a str, &'a str)],
-) -> HashMap<&'a str, (&'a str, &'a str, &'a str)> {
-    let mut indexed = HashMap::with_capacity(raw_cases.len());
-    for case in raw_cases {
-        assert!(
-            indexed.insert(case.0, *case).is_none(),
-            "duplicate AST variant test label: {}",
-            case.0
-        );
-    }
-    indexed
-}
-
-#[test]
-fn ast_variant_case_index_rejects_duplicate_labels() {
-    let duplicate = [
-        ("Name", "first", "positive"),
-        ("Name", "second", "negative"),
-    ];
-    assert!(std::panic::catch_unwind(|| unique_variant_cases(&duplicate)).is_err());
 }
 
 fn rejected_diagnostics(diagnostics: &[String]) -> String {
@@ -1474,7 +1391,7 @@ fn array_intrinsic_match_taint_does_not_escape_to_scalar_siblings() {
 }
 
 #[test]
-fn constructor_prefix_value_names_do_not_activate_deferred_function_syntax() {
+fn constructor_prefix_value_names_do_not_create_constructor_obligations() {
     for name in ["Note", "SomeValue", "OkValue", "ErrValue", "NoneValue"] {
         let source = format!("fn Main(){{var a=[1];let {name}=1;let z={name};Push(edit a,true);}}");
         let bad_value = source.rfind("true").unwrap() as u64;
@@ -1900,13 +1817,19 @@ fn deferred_functions_keep_the_fixed_main_diagnostics() {
             (fields[4], fields[5], fields[8], fields[9])
         };
         let (exit, output) = invoke("check", source);
-        assert_no_unexpected_syntax_error(check_json, &output, "deferred main check fixture");
-        assert_eq!(exit, check_exit.parse::<i32>().unwrap(), "check {source}");
-        assert_eq!(output, check_json, "check {source}");
+        let expected = b4_constructor_override(source, "check");
+        let expected_exit = expected.map_or_else(|| check_exit.parse::<i32>().unwrap(), |x| x.0);
+        let expected_json = expected.map_or(check_json, |x| x.1);
+        assert_no_unexpected_syntax_error(expected_json, &output, "deferred main check fixture");
+        assert_eq!(exit, expected_exit, "check {source}");
+        assert_eq!(output, expected_json, "check {source}");
         let (exit, output) = invoke("run", source);
-        assert_no_unexpected_syntax_error(run_json, &output, "deferred main run fixture");
-        assert_eq!(exit, run_exit.parse::<i32>().unwrap(), "run {source}");
-        assert_eq!(output, run_json, "run {source}");
+        let expected = b4_constructor_override(source, "run");
+        let expected_exit = expected.map_or_else(|| run_exit.parse::<i32>().unwrap(), |x| x.0);
+        let expected_json = expected.map_or(run_json, |x| x.1);
+        assert_no_unexpected_syntax_error(expected_json, &output, "deferred main run fixture");
+        assert_eq!(exit, expected_exit, "run {source}");
+        assert_eq!(output, expected_json, "run {source}");
         cases += 1;
     }
     assert_eq!(cases, 126, "deferred main fixture cardinality changed");
@@ -1930,9 +1853,8 @@ fn deferred_functions_keep_the_fixed_main_diagnostics() {
 
 #[test]
 fn mixed_deferred_program_uses_main_oracle_per_function_span() {
-    // D40 applies the fixed-main rule only inside functions containing deferred
-    // syntax. Build the expected diagnostics from the main oracle for F's span;
-    // Main has no deferred syntax, so its L07b result contributes no diagnostics.
+    // The unresolved constructor in F does not divert the independent Main.
+    // Build F's expected diagnostics from the historical oracle.
     let deferred_function =
         "fn F(a:edit Array<Bool>)->I64{Push(edit a,true);return [];}fn Main(){}";
     let mixed = "fn F(a:edit Array<Bool>)->I64{Push(edit a,true);return [];}fn Main(){var a=[true];Push(edit a,true);}";
@@ -2057,8 +1979,7 @@ fn constructor_contexts_keep_the_main_function_wide_boundary() {
 }
 
 #[test]
-fn deferred_syntax_in_other_functions_does_not_guard_main() {
-    // Mutant m7 changed the guard from per function to program-wide.
+fn unresolved_constructors_in_other_functions_do_not_divert_main() {
     let source = "fn F(){let q=[];}fn Main(){var a=[1];Push(edit a,true);}";
     let expected = rejected_diagnostics(&[
         deferred_array(13, 15),
@@ -2071,11 +1992,10 @@ fn deferred_syntax_in_other_functions_does_not_guard_main() {
 }
 
 #[test]
-fn deferred_syntax_guard_covers_expression_match_arms() {
-    // Mutant m9 skipped expression-match arm bodies.
+fn resolved_match_arm_constructor_does_not_divert_array_diagnostic() {
+    // The [1] arm determines the [] arm before the independent Push.
     let source = "fn Main(){let t=true;let m=match t{true=>{value:[];},false=>{value:[1];}};var a=[1];Push(edit a,true);}";
-    let start = source.find("Push(").unwrap() as u64;
-    let expected = l07(start, start + "Push".len() as u64);
+    let expected = type_mismatch("I64", 81, 82, "Bool", 96, 100);
     for (exit, output) in both(source) {
         assert_eq!(exit, 1, "{source}: {output}");
         assert_eq!(output, expected, "{source}");
@@ -2083,36 +2003,37 @@ fn deferred_syntax_guard_covers_expression_match_arms() {
 }
 
 #[test]
-fn deferred_syntax_guard_covers_while_bodies() {
-    // Mutant m10 skipped the body of a while statement.
-    assert_pending_guard("fn Main(){while false{let q=[];}var a=[1];Push(edit a,true);}");
+fn unresolved_constructor_in_while_body_keeps_l07() {
+    assert_unresolved_constructor_l07(
+        "fn Main(){while false{let q=[];}var a=[1];Push(edit a,true);}",
+    );
 }
 
 #[test]
-fn deferred_syntax_guard_covers_if_else_bodies() {
-    // Mutant m11 skipped the else branch of an if statement.
-    assert_pending_guard("fn Main(){if true{}else{let q=[];}var a=[1];Push(edit a,true);}");
+fn unresolved_constructor_in_else_body_keeps_l07() {
+    assert_unresolved_constructor_l07(
+        "fn Main(){if true{}else{let q=[];}var a=[1];Push(edit a,true);}",
+    );
 }
 
 #[test]
-fn deferred_syntax_guard_covers_group_expressions() {
-    // Mutant m13 stopped the walk at a Group expression.
-    assert_pending_guard("fn Main(){let b=([]);var a=[1];Push(edit a,true);}");
+fn unresolved_constructor_in_group_expression_keeps_l07() {
+    assert_unresolved_constructor_l07("fn Main(){let b=([]);var a=[1];Push(edit a,true);}");
 }
 
 #[test]
-fn deferred_syntax_guard_covers_binary_operands() {
-    // Mutant m14 skipped an operand inside a binary expression.
-    assert_pending_guard("fn Main(){let q=1+Len([]);var a=[1];Push(edit a,true);}");
+fn unresolved_constructor_in_binary_operand_keeps_l07() {
+    assert_unresolved_constructor_l07("fn Main(){let q=1+Len([]);var a=[1];Push(edit a,true);}");
 }
 
 #[test]
-fn deferred_syntax_guard_covers_for_bodies() {
-    // Mutant m15 skipped the body of a for statement.
-    assert_pending_guard("fn Main(){for i in 0..<2{let q=[];}var a=[1];Push(edit a,true);}");
+fn unresolved_constructor_in_for_body_keeps_l07() {
+    assert_unresolved_constructor_l07(
+        "fn Main(){for i in 0..<2{let q=[];}var a=[1];Push(edit a,true);}",
+    );
 }
 
-fn assert_pending_guard(source: &str) {
+fn assert_unresolved_constructor_l07(source: &str) {
     let start = source.find("Push(").unwrap() as u64;
     let empty = source.find("[]").unwrap() as u64;
     let expected = rejected_diagnostics(&[
@@ -2143,318 +2064,6 @@ fn constructor_oracle_rows_keep_main_diagnostics() {
             fields[1]
         );
         assert_matches_fixed_main(fields[1], "D48 constructor operand");
-    }
-}
-
-#[test]
-fn deferred_guard_ast_position_matrix_is_exhaustive() {
-    let raw_cases = [
-        (
-            "ClosureBody",
-            "let f=fn [](){let q=Len([]);};",
-            "let f=fn [](){let q=Len([true]);};",
-        ),
-        ("LetValue", "let q=Len([]);", "let q=Len(a);"),
-        ("ArrayElement", "let q=[[]];", "let q=[true];"),
-        ("GroupInner", "let q=(Len([]));", "let q=(Len(a));"),
-        (
-            "UnaryValue",
-            "fn F(x:edit I64){}fn Main(){var a=[1];F(edit (a[Len([])]));var b=[true];Push(edit b,true);}",
-            "fn F(x:edit I64){}fn Main(){var a=[1];F(edit (a[Len(a)]));var b=[true];Push(edit b,true);}",
-        ),
-        (
-            "NegValue",
-            "fn Main(){var a=[true];let q=-(Len([]));let u=();Push(edit a,true);}",
-            "fn Main(){var a=[true];let q=-(Len(a));let u=();Push(edit a,true);}",
-        ),
-        (
-            "NotValue",
-            "let q=not (Len([])==0);",
-            "let q=not (Len(a)==0);",
-        ),
-        ("BinaryRight", "let q=1+Len([]);", "let q=1+Len(a);"),
-        ("CallArgument", "let q=Len([]);", "let q=Len(a);"),
-        ("IndexSelectorExpr", "let q=a[Len([])];", "let q=a[Len(a)];"),
-        (
-            "IfExprCondition",
-            "let q=if Len([])==0 then {value:true;}else{value:false;};",
-            "let q=if Len(a)==0 then {value:true;}else{value:false;};",
-        ),
-        (
-            "MatchExprScrutinee",
-            "let q=match (Len([])==0){true=>{value:true;},false=>{value:false;}};",
-            "let q=match (Len(a)==0){true=>{value:true;},false=>{value:false;}};",
-        ),
-        (
-            "MatchExprGuard",
-            "let q=match true{true if Len([])==0=>{value:true;},_=>{value:false;}};",
-            "let q=match true{true if Len(a)==0=>{value:true;},_=>{value:false;}};",
-        ),
-        ("AssignPlace", "a[Len([])]=true;", "a[Len(a)]=true;"),
-        ("AssignValue", "var n=0;n=Len([]);", "var n=0;n=Len(a);"),
-        (
-            "ReturnValue",
-            "fn F(a:edit Array<Bool>)->I64{Push(edit a,true);return [];}fn Main(){}",
-            "fn F(a:edit Array<Bool>)->I64{Push(edit a,true);return 1;}fn Main(){}",
-        ),
-        (
-            "GuardControlValue",
-            "gen fn G()->Array<I64>{var a=[true];yield [];Push(edit a,true);}fn Main(){}",
-            "gen fn G()->Array<I64>{var a=[true];yield [1];Push(edit a,true);}fn Main(){}",
-        ),
-        (
-            "ValueValue",
-            "let q=if true then {value:Len([]);}else{value:1;};",
-            "let q=if true then {value:Len(a);}else{value:1;};",
-        ),
-        (
-            "IfExprElseBlock",
-            "let q=if true then {value:1;}else{value:Len([]);};",
-            "let q=if true then {value:1;}else{value:Len(a);};",
-        ),
-        ("IfStmtCondition", "if Len([])==0{}", "if Len(a)==0{}"),
-        (
-            "IfThen",
-            "if true{let q=Len([]);}",
-            "if true{let q=Len(a);}",
-        ),
-        ("WhileCondition", "while Len([])==0{}", "while Len(a)==0{}"),
-        (
-            "ForIterable",
-            "for i in Len([])..<2{}",
-            "for i in Len(a)..<2{}",
-        ),
-        (
-            "MatchStmtScrutinee",
-            "match (Len([])==0){true=>{},false=>{}}",
-            "match (Len(a)==0){true=>{},false=>{}}",
-        ),
-        ("BlockChild", "{let q=Len([]);}", "{let q=Len(a);}"),
-        ("ExprStmtValue", "Len([]);", "Len(a);"),
-        (
-            "MatchGuard",
-            "match true{true if Len([])==0=>{},_=>{}}",
-            "match true{true if Len(a)==0=>{},_=>{}}",
-        ),
-        (
-            "ElseIf",
-            "if true{}else if Len([])==0{}",
-            "if true{}else if Len(a)==0{}",
-        ),
-        (
-            "IfExprElseIf",
-            "let q=if true then {value:1;}else (if Len([])==0 then {value:2;}else{value:3;});",
-            "let q=if true then {value:1;}else (if Len(a)==0 then {value:2;}else{value:3;});",
-        ),
-        (
-            "IndexLiteralBinary",
-            "let q=[1+Len([])][0];",
-            "let q=[1+Len(a)][0];",
-        ),
-        (
-            "IndexLiteralCall",
-            "let q=[Len([])][0];",
-            "let q=[Len(a)][0];",
-        ),
-        ("IndexEmptyTarget", "let q=[][0];", "let q=[1][0];"),
-        ("BinaryLeft", "let q=Len([])+1;", "let q=Len(a)+1;"),
-        (
-            "CallTarget",
-            "fn Main(){var a=[true];Push(edit a,true);let q=(fn [view a]()->I64{return Len([]);})();}",
-            "fn Main(){var a=[true];Push(edit a,true);let q=(fn [view a]()->I64{return Len(a);})();}",
-        ),
-        ("IndexTarget", "let q=[Len([])][0];", "let q=[Len(a)][0];"),
-        (
-            "IfExprThen",
-            "let q=if true then {value:Len([]);}else{value:1;};",
-            "let q=if true then {value:Len(a);}else{value:1;};",
-        ),
-        (
-            "MatchExprBody",
-            "let q=match true{true=>{value:Len([]);},_=>{value:1;}};",
-            "let q=match true{true=>{value:Len(a);},_=>{value:1;}};",
-        ),
-        (
-            "IfStmtElseBlock",
-            "if true{}else{let q=Len([]);}",
-            "if true{}else{let q=Len(a);}",
-        ),
-        (
-            "WhileBody",
-            "while false{let q=Len([]);}",
-            "while false{let q=Len(a);}",
-        ),
-        (
-            "ForBody",
-            "for i in 0..<2{let q=Len([]);}",
-            "for i in 0..<2{let q=Len(a);}",
-        ),
-        (
-            "MatchStmtBody",
-            "match true{true=>{let q=Len([]);},_=>{}}",
-            "match true{true=>{let q=Len(a);},_=>{}}",
-        ),
-    ];
-    let expanded_labels = nexo::frontend::parse::Expr::ALL_VARIANTS
-        .iter()
-        .flat_map(|variant| expr_variant_case_labels(*variant).iter().copied())
-        .chain(
-            nexo::frontend::parse::Statement::ALL_VARIANTS
-                .iter()
-                .flat_map(|variant| statement_variant_case_labels(*variant).iter().copied()),
-        )
-        .collect::<Vec<_>>();
-    assert_eq!(
-        raw_cases.len(),
-        expanded_labels.len(),
-        "AST variant matrix cardinality must match the shared AST traversal"
-    );
-    let mut cases_by_variant = unique_variant_cases(&raw_cases);
-    let mut cases = Vec::with_capacity(expanded_labels.len());
-    for variant in nexo::frontend::parse::Expr::ALL_VARIANTS {
-        for label in expr_variant_case_labels(*variant) {
-            cases.push(
-                cases_by_variant
-                    .remove(*label)
-                    .unwrap_or_else(|| panic!("missing Expr variant test case: {label}")),
-            );
-        }
-    }
-    for variant in nexo::frontend::parse::Statement::ALL_VARIANTS {
-        for label in statement_variant_case_labels(*variant) {
-            cases.push(
-                cases_by_variant
-                    .remove(*label)
-                    .unwrap_or_else(|| panic!("missing Statement variant test case: {label}")),
-            );
-        }
-    }
-    assert!(
-        cases_by_variant.is_empty(),
-        "AST test cases do not map to a variant: {:?}",
-        cases_by_variant.keys().collect::<Vec<_>>()
-    );
-    let pair_count = cases.len();
-    let triggers = ["[]", "None", "Some(1)", "Ok(1)", "Err(1)"];
-    let mut generated_sources = std::collections::HashSet::new();
-    for (label, with_empty, without_empty) in cases {
-        let build = |body: &str| {
-            if body.starts_with("fn F")
-                || body.starts_with("fn Main")
-                || body.starts_with("gen fn G")
-            {
-                body.to_owned()
-            } else {
-                format!("fn Main(){{var a=[true];{body}Push(edit a,true);}}")
-            }
-        };
-        let plain = build(without_empty);
-        for trigger in triggers.iter().copied() {
-            let marker = if with_empty.contains("Len([])") {
-                "Len([])"
-            } else {
-                "[]"
-            };
-            assert!(with_empty.contains(marker), "{label} has no trigger marker");
-            let triggered = with_empty.replacen(marker, trigger, 1);
-            let deferred = format!("{} // D48 position {label} {trigger}", build(&triggered));
-            assert!(
-                generated_sources.insert(deferred.clone()),
-                "duplicate generated position case {label}: {deferred}"
-            );
-            assert_matches_fixed_main(&deferred, label);
-        }
-        for verb in ["check", "run"] {
-            let (plain_exit, plain_output) = invoke(verb, &plain);
-            let index_fault = match (label, verb) {
-                ("UnaryValue", "run") => Some(((47, 55), (40, 56))),
-                ("IndexSelectorExpr", "run") => Some(((30, 38), (29, 38))),
-                ("AssignPlace", "run") => Some(((24, 32), (23, 32))),
-                _ => None,
-            };
-            if let Some((primary, context)) = index_fault {
-                assert_f5_index_fault(plain_exit, &plain_output, primary, context);
-            } else {
-                assert_f5_accept(verb, plain_exit, &plain_output);
-            }
-        }
-    }
-    let fixture_rows = include_str!("fixtures/f5_l07b_d48_position_main.tsv")
-        .lines()
-        .collect::<Vec<_>>();
-    let additional_sources = [
-        "fn Main(){var a=[1];let c=JoinArrays(a,(Some)(1));}",
-        "fn Main(){var a=[1];let c=JoinArrays(a,((Some))(1));}",
-        "fn Main(){var a=[1];let c=JoinArrays(a,(Ok)(1));}",
-        "fn Main(){var a=[1];let c=JoinArrays(a,((Err))(1));}",
-        "fn Main(){var a=[1];let c=JoinArrays(a,(None));}",
-        "fn Main(){var a=[1];let c=JoinArrays(a,([]));}",
-        "fn Main(){var a=[1];let c=JoinArrays(a,(Some)(1)[0]);}",
-        "fn Main(){var a=[1,true];let n=Len(Len(a));}",
-        "fn Main(){let q=[];var a=[1,true];let n=Len(Len(a));}",
-        "fn Main(){var a=[1];Push(edit a,true);match 1{1=>{},_=>{let q=[];}}}",
-        "fn Main(){var a=[1];Push(edit a,true);let m=match 1{1=>{value:1;},_=>{value:[];}};}",
-        "fn Main(){var a=[1];Push(edit a,true);match true{true=>{let q=[];},false=>{},_=>{}}}",
-        "fn Main(){var a=[1];Push(edit a,true);match true{true=>{},false=>{let q=[];},_=>{}}}",
-        "fn Main(){var a=[1];Push(edit a,true);match true{true=>{},false=>{},_=>{let q=[];}}}",
-        "fn Main(){var a=[1];Push(edit a,true);match true{_=>{let q=[];}}}",
-        "fn Main(){var a=[1];Push(edit a,true);let m=match true{true=>{value:[];},false=>{value:[1];},_=>{value:[1];}};}",
-        "fn Main(){var a=[1];Push(edit a,true);let m=match true{true=>{value:[1];},false=>{value:[];},_=>{value:[1];}};}",
-        "fn Main(){var a=[1];Push(edit a,true);let m=match true{true=>{value:[1];},false=>{value:[1];},_=>{value:[];}};}",
-        "fn Main(){var a=[1];Push(edit a,true);let m=match true{_=>{value:[];}};}",
-    ];
-    assert_eq!(
-        fixture_rows.len(),
-        pair_count * triggers.len() + additional_sources.len(),
-        "D48 position TSV row count must equal generated matrix plus fixed regressions"
-    );
-    let fixture_sources = fixture_rows
-        .iter()
-        .map(|line| {
-            let fields = line.split('\t').collect::<Vec<_>>();
-            assert_eq!(fields.len(), 10, "malformed D48 position fixture");
-            fields[1]
-        })
-        .collect::<std::collections::HashSet<_>>();
-    assert_eq!(
-        fixture_sources.len(),
-        fixture_rows.len(),
-        "D48 position TSV must contain no duplicate rows or sources"
-    );
-    let generated_source_refs = generated_sources
-        .iter()
-        .map(String::as_str)
-        .collect::<std::collections::HashSet<_>>();
-    let mut expected_sources = generated_source_refs;
-    for source in additional_sources {
-        assert!(
-            expected_sources.insert(source),
-            "duplicate additional source: {source}"
-        );
-    }
-    assert_eq!(fixture_sources, expected_sources);
-    assert_eq!(
-        fixture_sources.len(),
-        224,
-        "D48 fixture source cardinality changed"
-    );
-}
-
-#[test]
-fn match_arm_positions_keep_the_deferred_guard_for_statements_and_expressions() {
-    for source in [
-        "fn Main(){var a=[1];Push(edit a,true);match 1{1=>{},_=>{let q=[];}}}",
-        "fn Main(){var a=[1];Push(edit a,true);let m=match 1{1=>{value:1;},_=>{value:[];}};}",
-        "fn Main(){var a=[1];Push(edit a,true);match true{true=>{let q=[];},false=>{},_=>{}}}",
-        "fn Main(){var a=[1];Push(edit a,true);match true{true=>{},false=>{let q=[];},_=>{}}}",
-        "fn Main(){var a=[1];Push(edit a,true);match true{true=>{},false=>{},_=>{let q=[];}}}",
-        "fn Main(){var a=[1];Push(edit a,true);match true{_=>{let q=[];}}}",
-        "fn Main(){var a=[1];Push(edit a,true);let m=match true{true=>{value:[];},false=>{value:[1];},_=>{value:[1];}};}",
-        "fn Main(){var a=[1];Push(edit a,true);let m=match true{true=>{value:[1];},false=>{value:[];},_=>{value:[1];}};}",
-        "fn Main(){var a=[1];Push(edit a,true);let m=match true{true=>{value:[1];},false=>{value:[1];},_=>{value:[];}};}",
-        "fn Main(){var a=[1];Push(edit a,true);let m=match true{_=>{value:[];}};}",
-    ] {
-        assert_matches_fixed_main(source, "last match arm deferred syntax");
     }
 }
 
@@ -2643,15 +2252,23 @@ fn deferred_syntax_keeps_array_intrinsics_at_the_main_l07_boundary() {
 }
 
 #[test]
-fn uncontextualized_union_constructors_keep_the_main_l07_boundary() {
-    for source in [
-        "fn Main(){var a=[1];Push(edit a,None);}",
-        "fn Main(){var a=[1];Push(edit a,Ok(1));}",
-        "fn Main(){var a=[1];Push(edit a,Err(1));}",
+fn incompatible_union_values_keep_a_rejection_at_array_intrinsics() {
+    // The Result values have a concrete outer type incompatible with I64.
+    // Their first diagnostic changes from the historical L07 guard (D49).
+    for (source, expected) in [
+        ("fn Main(){var a=[1];Push(edit a,None);}", l07(20, 24)),
+        (
+            "fn Main(){var a=[1];Push(edit a,Ok(1));}",
+            type_mismatch("I64", 17, 18, "Result<I64,I64>", 32, 37),
+        ),
+        (
+            "fn Main(){var a=[1];Push(edit a,Err(1));}",
+            type_mismatch("I64", 17, 18, "Result<I64,I64>", 32, 38),
+        ),
     ] {
         for (exit, output) in both(source) {
             assert_eq!(exit, 1, "{source}: {output}");
-            assert_eq!(output, l07(20, 24), "{source}");
+            assert_eq!(output, expected, "{source}");
         }
     }
 }

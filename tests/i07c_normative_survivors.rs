@@ -172,6 +172,7 @@ fn deferred_projection_and_constructor_programs_finish_with_causal_results() {
             &[
                 ("NX-E0103", None, 56, 58),
                 ("NX-E0102", Some("type_mismatch"), 81, 83),
+                ("NX-E0102", Some("type_mismatch"), 111, 113),
                 ("NX-E0103", None, 115, 117),
                 ("NX-E0102", Some("type_mismatch"), 132, 134),
                 ("NX-E0102", Some("type_mismatch"), 179, 181),
