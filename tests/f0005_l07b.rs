@@ -63,6 +63,24 @@ fn fixed_main_d48_row(source: &str) -> Vec<&'static str> {
     .unwrap_or_else(|| panic!("missing D48 main oracle for {source}"))
 }
 
+fn b4_constructor_override(source: &str, verb: &str) -> Option<(i32, &'static str)> {
+    include_str!("fixtures/f5_b4_constructor_transitions.tsv")
+        .lines()
+        .find_map(|line| {
+            let fields = line.split('\t').collect::<Vec<_>>();
+            (fields.len() == 10 && fields[1] == source).then(|| {
+                let (exit, output) = match (cfg!(debug_assertions), verb) {
+                    (true, "check") => (fields[2], fields[3]),
+                    (false, "check") => (fields[4], fields[5]),
+                    (true, "run") => (fields[6], fields[7]),
+                    (false, "run") => (fields[8], fields[9]),
+                    _ => unreachable!("fixed constructor verb"),
+                };
+                (exit.parse::<i32>().unwrap(), output)
+            })
+        })
+}
+
 fn assert_matches_fixed_main(source: &str, label: &str) {
     let fields = fixed_main_d48_row(source);
     assert_eq!(fields.len(), 10, "malformed D48 main oracle for {label}");
@@ -79,13 +97,13 @@ fn assert_matches_fixed_main(source: &str, label: &str) {
         ]
     };
     for (verb, exit_expected, json_expected) in expected {
+        let override_expected = b4_constructor_override(source, verb);
+        let exit_expected =
+            override_expected.map_or_else(|| exit_expected.parse::<i32>().unwrap(), |x| x.0);
+        let json_expected = override_expected.map_or(json_expected, |x| x.1);
         let (exit, output) = invoke(verb, source);
         assert_no_unexpected_syntax_error(json_expected, &output, label);
-        assert_eq!(
-            exit,
-            exit_expected.parse::<i32>().unwrap(),
-            "{label} {verb}"
-        );
+        assert_eq!(exit, exit_expected, "{label} {verb}");
         assert_eq!(output, json_expected, "{label} {verb}");
     }
 }
@@ -1781,7 +1799,7 @@ fn array_intrinsic_taint_matrix_matches_fixed_f1_expectations() {
         let expression_source = source.replace("Some(v)=>", "").replace("None=>", "");
         let has_deferred_constructor = expression_source.contains("[]")
             || expression_source.contains("None")
-            || ["Some(", "Ok(", "Err("]
+            || ["Ok(", "Err("]
                 .iter()
                 .any(|token| expression_source.contains(token));
         let oracle = if has_deferred_constructor {
@@ -2021,13 +2039,13 @@ fn constructor_contexts_keep_the_main_function_wide_boundary() {
             ("check", check_exit, check_json),
             ("run", run_exit, run_json),
         ] {
+            let override_expected = b4_constructor_override(wrong_context, verb);
+            let expected_exit =
+                override_expected.map_or_else(|| expected_exit.parse::<i32>().unwrap(), |x| x.0);
+            let expected_json = override_expected.map_or(expected_json, |x| x.1);
             let (exit, output) = invoke(verb, wrong_context);
             assert_no_unexpected_syntax_error(expected_json, &output, "context fixture");
-            assert_eq!(
-                exit,
-                expected_exit.parse::<i32>().unwrap(),
-                "{label} {verb}"
-            );
+            assert_eq!(exit, expected_exit, "{label} {verb}");
             assert_eq!(output, expected_json, "{label} {verb}");
         }
         if label == "index_target_wrong_context" {

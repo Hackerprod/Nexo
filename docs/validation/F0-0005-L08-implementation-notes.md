@@ -1,5 +1,11 @@
 # F0-0005 B4/L08 — notas del implementador (2026-12-15)
 
+## Corrección tras D/D' r1 (2026-12-15, en validación)
+
+La identidad histórica exigible es **2.708 pares idénticos + cuatro transiciones F5-P05 adjudicadas** entre los 2.712 pares medidos. En `main@7736e61`, F5-P05 recibía NX-E0006/L07 `[431,435)`; el candidato lo acepta y ejecuta conforme al ADR. Esta aceptación normativa no se revierte. El resumen versionado de cifras, comandos y discrepancia C0 está en `docs/validation/F0-0005-L08-r1-evidence.md`.
+
+D' reprodujo un defecto de núcleo: `Some(1)` tipado marcaba como diferida toda la función y forzaba NX-E0006/L07 en un `Push` independiente. La corrección restringe la guarda al constructor que sigue sin tipo en su contexto, aprovecha las anotaciones, parámetros y retornos declarados y conserva el rechazo de `None`, `Ok`, `Err` y `[]` sin tipo. Las regresiones exactas incluyen el positivo de API Array de §9.3 y F5-P04; el medidor del árbol corregido informa **17/29**. Los oráculos históricos de L07b quedan intactos y sus transiciones adjudicadas se fijan por separado en `tests/fixtures/f5_b4_constructor_transitions.tsv`. Este estado no anticipa el veredicto de D/D'.
+
 Base `origin/main@7736e618b742e5db5b71a445684af23a5eaf6f57`; rama `f5-b4-l08`. Estado: implementación en validación, sin veredicto de D ni D'. El plan publicado antes del código está en `docs/validation/F0-0005-L08-plan.md`; los commits H0–H3 figuran allí y en la historia de la rama. `docs/baseline/` no cambió.
 
 ## Mecanismo entregado

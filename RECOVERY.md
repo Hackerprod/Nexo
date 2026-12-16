@@ -1,5 +1,16 @@
 # Recuperación de Nexo
 
+## F5 B4/L08 — continuación de constructores (2026-12-15)
+
+El clon de trabajo actual es `D:/nexo-work/sol-b4-c2`, rama `f5-b4-l08` desde `d24a394`; base `main@7736e61`. La corrección pendiente al reanudar está descrita en `docs/validation/F0-0005-L08-plan.md` y en las notas. Verificar remoto y estado antes de seguir; no publicar en `main`.
+
+## F5 B4/L08 — recuperación del implementador (2026-12-15)
+
+Trabajo en el clon `D:/nexo-work/sol-b4-l08`, rama `f5-b4-l08`, base `origin/main@7736e618b742e5db5b71a445684af23a5eaf6f57`; no usar `C:/projects/Nexo` ni publicar en `main`. El plan y los resultados están en `docs/validation/F0-0005-L08-plan.md` y `docs/validation/F0-0005-L08-implementation-notes.md`. Los scripts versionados `scripts/f5_sweep/accounting_cli.py`, `historical_identity.py`, `adjudicate_l08.py` y `sensitivity.py` reconstruyen los diferenciales y la sensibilidad. El último commit de código y arneses es `5b84c7623c1c976478e57ab29ec44036d0611cee`; verificar HEAD remoto antes de continuar.
+
+La puerta completa del clon limpio de `5b84c76` terminó exit 0: 2.373/2.373 debug, 2.375/2.375 release y sondas 65 KiB 5/5; log SHA-256 `076a39b1bdb9903536ed067f94d53f357800fb959639885974fead8b348b64d7`. RD dio 152/152 en debug y release, C0 240 (+5 revisados), objetivo 16/29 y `/MAP` margen +10.840 B. D y D' aún deben validar; no hay aprobación de fase.
+
+
 ## F5-L06b ciclo 13 (2026-12-15, validado e integrado en `main`)
 
 L06b está integrado en `main` (fast-forward desde `f5-b3b-l06b@36504f4` más un commit de documentación del coordinador); la rama queda como evidencia. Base previa `61eb139`. El código de cierre en `src/check/types.rs` identifica los E0103 provisionales y `src/ir/lower.rs` da prioridad al E0202 de un uso anterior ya observado por propiedad. Los dos repros r7 y sus regresiones están en `tests/f0005_l06b.rs`; el generador `scripts/f5_sweep/gen.py` cubre el uso consumido antes de otro `move` y dos proyecciones terminales. El diferencial de 545.856 programas dejó 9.164 primeros diagnósticos distintos de `main` en programas que ambos rechazan. El coordinador los adjudicó como paridad de diagnóstico derivado, deuda [C] con revisión 2026-12-19 (criterio D49): ninguno es aceptación nueva, `internal_error` nuevo, NX-E0103/E0113 espurio con testigo concreto ni pérdida de rechazo; D y D' (ronda 8) los reejecutaron y muestrearon por estratos (300 por categoría, con gemelos `[1]`) sin hallar lo contrario. Validación: ronda 8 de D y D' sin defecto de producto, más el veredicto de sensibilidad de la sesión M (19 variantes: 1 muerta y 18 nominales sin programa distinguidor, revisión 2026-12-19). Siguiente paso del plan F0-0005: B4 (L08, primera aceptación pública de F5).
@@ -432,9 +443,3 @@ La campaña reprodujo los 31 mutantes requeridos: v07/v28 y 11 mutantes `sk*/on*
 ## F5-L05b — recuperación del implementador (2026-12-01)
 
 Trabajo en `D:/nexo-work/f5-l05b`, rama `f5-b2b-l05b` desde `86be04e`. Si se interrumpe antes del commit, conservar `D:/nexo-work/f5-l05b-out/wip-20261201.patch` y `wip-20261201-evidence.md`; el árbol contiene la implementación reconstruida y la nota de evidencia. La puerta completa del árbol actual pasó; revisar su log y la medición `/MAP` solo como evidencia de C, no como PASS de D/D'. Registrar el SHA final y la fecha en `.scratch/luna-c0c1-estado.md`; nunca integrar en `main` desde el carril C.
-
-## F5 B4/L08 — recuperación del implementador (2026-12-15)
-
-Trabajo en el clon `D:/nexo-work/sol-b4-l08`, rama `f5-b4-l08`, base `origin/main@7736e618b742e5db5b71a445684af23a5eaf6f57`; no usar `C:/projects/Nexo` ni publicar en `main`. El plan y los resultados están en `docs/validation/F0-0005-L08-plan.md` y `docs/validation/F0-0005-L08-implementation-notes.md`. Los scripts versionados `scripts/f5_sweep/accounting_cli.py`, `historical_identity.py`, `adjudicate_l08.py` y `sensitivity.py` reconstruyen los diferenciales y la sensibilidad. El último commit de código y arneses es `5b84c7623c1c976478e57ab29ec44036d0611cee`; verificar HEAD remoto antes de continuar.
-
-La puerta completa del clon limpio de `5b84c76` terminó exit 0: 2.373/2.373 debug, 2.375/2.375 release y sondas 65 KiB 5/5; log SHA-256 `076a39b1bdb9903536ed067f94d53f357800fb959639885974fead8b348b64d7`. RD dio 152/152 en debug y release, C0 240 (+5 revisados), objetivo 16/29 y `/MAP` margen +10.840 B. D y D' aún deben validar; no hay aprobación de fase.

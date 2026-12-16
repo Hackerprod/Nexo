@@ -1,0 +1,194 @@
+//! Constructor typing at the public F5 Array API boundary.
+
+use std::fs;
+use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+const PROFILE: &str = "f0-0005-b-v1";
+
+fn invoke(verb: &str, source: &str) -> (i32, String) {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let directory = std::env::temp_dir().join(format!(
+        "f5-b4-constructor-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(directory.join("case.n"), source).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_nexo"))
+        .current_dir(&directory)
+        .args([verb, "case.n", "--profile", PROFILE, "--format", "json"])
+        .output()
+        .unwrap();
+    fs::remove_dir_all(&directory).unwrap();
+    (
+        output.status.code().unwrap(),
+        String::from_utf8(output.stdout).unwrap().trim().to_owned(),
+    )
+}
+
+fn success(verb: &str, stdout: &str, observations: &str, bytes: usize) -> String {
+    let kind = if verb == "check" { "checked" } else { "unit" };
+    format!(
+        r#"{{"schema_version":1,"profile_id":"{PROFILE}","outcome":{{"kind":"{kind}"}},"stdout":{stdout},"events":[],"observations":{observations},"observation_bytes":{bytes},"reserved_observation_bytes":0,"diagnostics":[]}}"#
+    )
+}
+
+fn assert_accepts(source: &str, run_stdout: &str, run_observations: &str, run_bytes: usize) {
+    for verb in ["check", "run"] {
+        let (exit, output) = invoke(verb, source);
+        assert_eq!(exit, 0, "{source}: {verb}: {output}");
+        let expected = if verb == "check" {
+            success(verb, "[]", "[]", 0)
+        } else {
+            success(verb, run_stdout, run_observations, run_bytes)
+        };
+        assert_eq!(output, expected, "{source}: {verb}");
+    }
+}
+
+#[test]
+fn determined_constructors_do_not_contaminate_array_intrinsics() {
+    let cases = [
+        "fn Main(){var a:Array<I64>=[];Push(edit a,1);let s:Option<I64>=Some(1);}",
+        "fn Main(){let s=Some(1);var a:Array<I64>=[];Push(edit a,1);}",
+        "fn Main(){var a:Array<I64>=[];Push(edit a,1);let s:Option<I64>=None;}",
+        "fn Main(){var a:Array<I64>=[];Push(edit a,1);let r:Result<I64,I64>=Ok(1);}",
+        "fn Main(){var a:Array<I64>=[];Push(edit a,1);let r:Result<I64,I64>=Err(1);}",
+        "fn Main(){var a:Array<I64>=[];Push(edit a,1);let s=Some(Some(1));}",
+        "fn Main(){var a:Array<I64>=[];Push(edit a,1);let s:Option<Array<I64>>=Some([]);}",
+        "fn Main(){var a:Array<I64>=[];Push(edit a,1);let s=Some(a);}",
+        "fn Main(){var a:Array<I64>=[];Push(edit a,1);var s:Option<I64>=Some(1);}",
+        "fn Main(){var a:Array<I64>=[];Push(edit a,1);let s=Pop(edit a);AssertEq(s,Some(1));}",
+        "fn Main(){var a:Array<I64>=[];Push(edit a,1);let b=JoinArrays(a,[2]);AssertEq(b,[1,2]);let s=Some(1);}",
+        "fn Main(){var a:Array<I64>=[];if true{Push(edit a,1);let s=Some(1);}}",
+        "fn Main(){var a:Array<I64>=[];while false{Push(edit a,1);let s=Some(1);}}",
+        "fn Main(){var a:Array<I64>=[];match true{true=>{Push(edit a,1);let s=Some(1);},false=>{}}}",
+        "fn Main(){var a:Array<I64>=[];for i in 0..<1{Push(edit a,i);let s=Some(i);}}",
+        "fn Main(){var a:Array<I64>=[];var f=fn [edit a](){Push(edit a,1);let s=Some(1);};edit f();}",
+        "fn F(x:view Option<I64>){}fn Main(){var a:Array<I64>=[];Push(edit a,1);F(None);}",
+        "fn F()->Result<I64,I64>{var a:Array<I64>=[];Push(edit a,1);return Ok(1);}fn Main(){F();}",
+        "fn Main(){var a:Array<I64>=[];Push(edit a,1);let f=fn []()->Result<I64,I64>{return Ok(1);};}",
+        "fn Main(){var a:Array<I64>=[];Push(edit a,1);let x:Option<I64>=None;AssertEq(x,None);}",
+    ];
+    for source in cases {
+        assert_accepts(source, "[]", "[]", 0);
+    }
+}
+
+#[test]
+fn normative_array_api_and_sort_program_execute() {
+    let api = r#"fn Main(){
+    var a:Array<I64>=[];
+    Push(edit a,1);
+    var b=a;
+    Push(edit b,2);
+    AssertEq(a,[1]);
+    AssertEq(b,[1,2]);
+    AssertEq(Pop(edit b),Some(2));
+    AssertEq(Pop(edit b),Some(1));
+    let empty:Option<I64>=Pop(edit b);
+    AssertEq(empty,None);
+    AssertEq(JoinArrays(a,b),[1]);
+    var count=0;
+    for i in 9223372036854775807..=9223372036854775807{
+        AssertEq(i,9223372036854775807);
+        count+=1;
+    }
+    AssertEq(count,1);
+    for i in 2..<2{count+=1;}
+    for i in 3..=2{count+=1;}
+    AssertEq(count,1);
+}"#;
+    assert_accepts(api, "[]", "[]", 0);
+    assert_accepts(
+        include_str!("../corpus/objetivo/19_ordenacion.n"),
+        r#"["[1, 2, 2, 4, 5]","[1, 2, 2, 4, 5, 8, 9]"]"#,
+        r#"[{"channel":"stdout","text":"[1, 2, 2, 4, 5]"},{"channel":"stdout","text":"[1, 2, 2, 4, 5, 8, 9]"}]"#,
+        38,
+    );
+}
+
+fn diagnostic(
+    code: &str,
+    subcause: &str,
+    operation: &str,
+    start: usize,
+    end: usize,
+    data: &str,
+) -> String {
+    let rule = if subcause == "null" {
+        code.to_owned()
+    } else {
+        format!("{code}/{}", subcause.trim_matches('"'))
+    };
+    format!(
+        r#"{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"{PROFILE}","code":"{code}","subcause":{subcause},"rule":"{rule}","explanation_id":"{rule}","severity":"error","stage":"types","message":"Invalid name, call or type in the proposed profile.","operation":"{operation}","primary_span":{{"file":"case.n","start":{start},"end":{end}}},"related_spans":[],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{data}}}"#
+    )
+}
+
+fn pending_l07(start: usize, end: usize) -> String {
+    format!(
+        r#"{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"{PROFILE}","code":"NX-E0006","subcause":null,"rule":"NX-E0006","explanation_id":"NX-E0006","severity":"error","stage":"types","message":"Capacidad pendiente de implementación en L07.","operation":"types.check","primary_span":{{"file":"case.n","start":{start},"end":{end}}},"related_spans":[],"cause_chain":[],"feature_id":"implementation_limit","unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{"pending_scope":"L07"}}}}"#
+    )
+}
+
+#[test]
+fn untyped_constructors_keep_their_inference_errors() {
+    for (source, diagnostics) in [
+        (
+            "fn Main(){let r=None;}",
+            vec![diagnostic(
+                "NX-E0113",
+                "null",
+                "types.infer",
+                16,
+                20,
+                r#"{"unresolved_components":["$.some"]}"#,
+            )],
+        ),
+        (
+            "fn Main(){let r=Ok(1);}",
+            vec![diagnostic(
+                "NX-E0113",
+                "null",
+                "types.infer",
+                16,
+                21,
+                r#"{"unresolved_components":["$.err"]}"#,
+            )],
+        ),
+        (
+            "fn Main(){let r=Err(1);}",
+            vec![diagnostic(
+                "NX-E0113",
+                "null",
+                "types.infer",
+                16,
+                22,
+                r#"{"unresolved_components":["$.ok"]}"#,
+            )],
+        ),
+        (
+            "fn Main(){let a=[];}",
+            vec![diagnostic("NX-E0103", "null", "types.infer", 16, 18, "{}")],
+        ),
+        (
+            "fn Main(){var a=[];Push(edit a,1);}",
+            vec![
+                diagnostic("NX-E0103", "null", "types.infer", 16, 18, "{}"),
+                pending_l07(19, 23),
+            ],
+        ),
+    ] {
+        let expected = format!(
+            r#"{{"schema_version":1,"profile_id":"{PROFILE}","outcome":{{"kind":"rejected"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[{}]}}"#,
+            diagnostics.join(",")
+        );
+        for verb in ["check", "run"] {
+            let (exit, output) = invoke(verb, source);
+            assert_eq!(exit, 1, "{source}: {verb}: {output}");
+            assert_eq!(output, expected, "{source}: {verb}");
+        }
+    }
+}

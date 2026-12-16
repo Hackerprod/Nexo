@@ -2,7 +2,9 @@
 
 Corpus progresivo de programas objetivo; tres ejemplos del roadmap conservan grafías de sintaxis A, documentadas en las traducciones pendientes.
 
-Los objetivos 11, 14 y 15 ejecutan por la CLI pública con el perfil `f0-0003-b-v1`. El avance medido es 15/29.
+Los objetivos 11, 14 y 15 ejecutan por la CLI pública con el perfil `f0-0003-b-v1`. El avance medido es 17/29.
+
+Historial: 15/29 en `main@7736e61`; 16/29 en `f5-b4-l08@d24a394`; 17/29 tras resolver F5-P04.
 
 <!-- tabla-programas -->
 | ID | Archivo | Procedencia | Capacidad | Estado hoy | Motivo |
@@ -25,7 +27,7 @@ Los objetivos 11, 14 y 15 ejecutan por la CLI pública con el perfil `f0-0003-b-
 | 16 | 16_primos.n | F0-0005 sec. 11 (F5-P01) | operadores, while y funciones | NO EJECUTA | NX-E0006/implementation_limit; pending_scope=L09 |
 | 17 | 17_criba.n | F0-0005 sec. 11 (F5-P02) | arrays y control de flujo | NO EJECUTA | NX-E0006/implementation_limit; pending_scope=L09 |
 | 18 | 18_collatz.n | F0-0005 sec. 11 (F5-P03) | operadores y bucles | NO EJECUTA | NX-E0006/implementation_limit; pending_scope=L09 |
-| 19 | 19_ordenacion.n | F0-0005 sec. 11 (F5-P04) | arrays y actualización | NO EJECUTA | NX-E0006/implementation_limit; pending_scope=L07 |
+| 19 | 19_ordenacion.n | F0-0005 sec. 11 (F5-P04) | arrays y actualización | EJECUTA | — |
 | 20 | 20_busqueda_binaria.n | F0-0005 sec. 11 (F5-P05) | selección y arrays | EJECUTA | — |
 | 21 | 21_aplicacion_registros.n | F0-0004 sec. 11; aplicación de referencia | líneas, registros nominales, Result, acumulación y texto | NO EJECUTA | NX-E0006/modules_visibility |
 | 22 | 22_texto_bytes.n | F0-0004 sec. 11.1; A01 | texto y bytes | NO EJECUTA | NX-E0006/text |

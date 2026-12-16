@@ -1,5 +1,18 @@
 # Continuación de Nexo
 
+## F5 B4/L08 — corrección de constructores (2026-12-15)
+
+F5-P04 ejecuta tras acotar la guarda L07 a constructores sin tipo determinado. El medidor público da 17/29; el registro anterior de 16/29 corresponde a `d24a394`. El positivo de API Array de F0-0005 §9.3 y el programa F5-P04 producen el resultado esperado. Esta corrección sigue en validación; las cifras finales de puerta, diferencial, sensibilidad y revisión independiente se registran en `docs/validation/F0-0005-L08-implementation-notes.md`.
+
+## F5 B4/L08 — implementación en validación (2026-12-15)
+
+La rama `f5-b4-l08`, nacida de `main@7736e61`, publica el perfil F5 de 16 millones de ticks, las reservas de bytes de Array y la retirada de la barrera NX-E0006/L08 de `lower`. El plan y los mecanismos están en `docs/validation/F0-0005-L08-plan.md` y `docs/validation/F0-0005-L08-implementation-notes.md`. El corpus objetivo pasa de 15/29 a 16/29 con selección del perfil F5; P01–P03 siguen en L09 y P04 conserva L07 por `Some` sin contexto local. Q01–Q03 y T01–T08 tienen regresiones públicas exactas.
+
+El diferencial histórico comparó 2.712 pares: 2.708 idénticos byte a byte, incluidos los 268 que la base ya aceptaba, y cuatro aceptaciones de F5-P05 antes bloqueadas por L07. El barrido ejecutó 14.007 filas de 13.983 programas distintos y adjudicó 874 transiciones de la barrera L08, sin aceptación inexplicada, error interno nuevo, pérdida de rechazo o divergencia entre modos; tres errores internos presentes también en la base quedan fechados en `Pending.md`. RD manual dio 152/152 en ambos modos, C0 contó 240 sitios (+5 revisados), `/MAP` mantuvo margen +10.840 B, y seis variantes de sensibilidad fallaron pruebas dirigidas con restauración SHA. Estos datos son evidencia del implementador; D y D' aún no han validado y F5 no se declara aprobada.
+
+Puerta completa del implementador en clon limpio de `5b84c76`: exit 0, debug 2.373/2.373, release 2.375/2.375, pila TYPES 5/5 por sonda; log SHA-256 `076a39b1bdb9903536ed067f94d53f357800fb959639885974fead8b348b64d7`. RD con ambos binarios de esa puerta: 152/152 por modo; objetivo 16/29. La revisión independiente y la integración a `main` siguen pendientes.
+
+
 ## F5-L06b ciclo 13 — prioridad causal (2026-12-15, integrado en `main`)
 
 La rama `f5-b3b-l06b` incorpora el arreglo del bloqueante r7: el cierre de tipos conserva la procedencia de E0103 y no reemplaza un E0202 de propiedad ya determinado para un uso anterior tras `move`. El repro de `match` entrega E0202/definitely_consumed `[53,54)`; dos proyecciones terminales conservan E0103/null `[51,58)` por orden fuente. Las regresiones exactas y los nuevos ejes del generador están en el árbol; la evidencia versionable se actualiza en `docs/validation/F0-0005-L06b-evidence.md`. El diferencial C13 de 545.856 programas dio cero errores internos, aceptaciones o rechazos nuevos, pero 9.164 primeros diagnósticos de programas rechazados por ambos difieren de `main`; el coordinador los adjudicó como deuda [C] de paridad derivada (D49, revisión 2026-12-19) tras la ronda 8 de D y D'. RD 152/152 por modo, identidad 2.712/2.712, C0 240 (+5) y `/MAP` +10.840 B. `sh scripts/validate.sh` en clon limpio de `3d535a3` terminó exit 0, 2.362 pruebas debug, 2.364 release y sondas 5/5; el registro está en la evidencia. La ronda 8 de D y D' no halló defecto de producto y la sesión M cerró la sensibilidad de variantes (1 muerta, 18 nominales). L06b queda integrado en `main`; F5 no está aprobado: sigue B4 (L08), primera aceptación pública.
@@ -318,7 +331,7 @@ D5 resuelve en notas, sin enmienda normativa, el comportamiento no especificado 
 
 La población Release `--quick-release` y las campañas se reprodujeron dos veces con SHA-256 idénticos `8bd129ebec20d79ca67683784589a3683ca37f1ce5d626a1c19275a2682b7f57` y `becb61067d6dcad6776db87384a2eef49e96e239f3789ccaa54703e5516e11e9`. Sin commit, push ni red; se regenerará dos veces el estado final después de este HANDOFF y RECOVERY. Revisión independiente, decisión de fase del propietario, I11b y puertas F0 siguen pendientes.
 
-Programas objetivo que ejecutan: 16 de 29 (corpus/objetivo/, scripts/objetivo.py)
+Programas objetivo que ejecutan: 15 de 29 (corpus/objetivo/, scripts/objetivo.py)
 
 ## I11b — cierre local de implementación (2026-11-12)
 
@@ -526,11 +539,3 @@ Continuacion sobre `origin/f5-b3b-l07b@1d498773a9cb7a3f6346ce6ca416ffb7cfbef6a6`
 ## F5-L05b — B2b en validación (2026-12-01)
 
 En la rama `f5-b2b-l05b` desde `86be04e`, L05b conecta el tipado de extremos I64 y el uso directo de rangos en `for` con la estrategia Range verificada en `InferredTypes`; `lower` conserva la barrera L08. Solo se retiró el pendiente L05. La puerta completa del implementador, RD 152/152, objetivo 15/29, sonda 65 KiB y diferencial L05→L08 están en `docs/validation/F0-0005-L05b-implementation-notes.md`. Implementación en validación; D y D' aún deben revisar. No ejecutar fuentes nuevas antes de L08 ni declarar cerrada la fase F0.
-
-## F5 B4/L08 — implementación en validación (2026-12-15)
-
-La rama `f5-b4-l08`, nacida de `main@7736e61`, publica el perfil F5 de 16 millones de ticks, las reservas de bytes de Array y la retirada de la barrera NX-E0006/L08 de `lower`. El plan y los mecanismos están en `docs/validation/F0-0005-L08-plan.md` y `docs/validation/F0-0005-L08-implementation-notes.md`. El corpus objetivo pasa de 15/29 a 16/29 con selección del perfil F5; P01–P03 siguen en L09 y P04 conserva L07 por `Some` sin contexto local. Q01–Q03 y T01–T08 tienen regresiones públicas exactas.
-
-El diferencial histórico comparó 2.712 pares: 2.708 idénticos byte a byte, incluidos los 268 que la base ya aceptaba, y cuatro aceptaciones de F5-P05 antes bloqueadas por L07. El barrido ejecutó 14.007 filas de 13.983 programas distintos y adjudicó 874 transiciones de la barrera L08, sin aceptación inexplicada, error interno nuevo, pérdida de rechazo o divergencia entre modos; tres errores internos presentes también en la base quedan fechados en `Pending.md`. RD manual dio 152/152 en ambos modos, C0 contó 240 sitios (+5 revisados), `/MAP` mantuvo margen +10.840 B, y seis variantes de sensibilidad fallaron pruebas dirigidas con restauración SHA. Estos datos son evidencia del implementador; D y D' aún no han validado y F5 no se declara aprobada.
-
-Puerta completa del implementador en clon limpio de `5b84c76`: exit 0, debug 2.373/2.373, release 2.375/2.375, pila TYPES 5/5 por sonda; log SHA-256 `076a39b1bdb9903536ed067f94d53f357800fb959639885974fead8b348b64d7`. RD con ambos binarios de esa puerta: 152/152 por modo; objetivo 16/29. La revisión independiente y la integración a `main` siguen pendientes.

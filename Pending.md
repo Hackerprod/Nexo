@@ -1,5 +1,19 @@
 # Nexo — Pendientes
 
+## F5 B4/L08 — seguimiento tras la validación r1 (2026-12-15)
+
+- [Resuelto en el candidato; revisión 2026-12-19, dueño coordinador] F5-P04: el programa objetivo y el positivo normativo de API Array ejecutan tras acotar la guarda L07. La nota histórica inferior documenta el estado anterior de `d24a394`; conservarla para trazabilidad hasta el veredicto de D/D'.
+- [C0, revisión 2026-12-19, dueño coordinador] La auditoría completa y `--self-test` fallan en base y candidato por el ancla obsoleta `src/check/types.rs:7078`, perteneciente a la sesión i07c. La subauditoría de nombres, efectos y lowering informa `240 (+5 reviewed)`; coordinar la reparación del ancla con i07c.
+- [Variante IR, revisión 2026-12-19, dueño coordinador] La variante que omite verificación IR sobrevivió nominalmente a la suite de r1. Buscar un programa distinguidor sobre el código vigente; si ninguno existe, documentar la equivalencia del mecanismo, sin adjudicarla solo por supervivencia.
+
+## F5 B4/L08 — límites posteriores (2026-12-15)
+
+- [C] F5-P04 (`corpus/objetivo/19_ordenacion.n`) aún recibe NX-E0006/L07 en las llamadas Push/Pop/Join porque `Some(5)` deja activo el guard de constructor sin contexto a escala de función. El corte L08 solo abrió `[]` directamente tipado bajo `Array<T>` para Q02, sin relajar los casos L07b sin testigo. Revisar con un programa positivo y un negativo de `Some` al retomar L07, antes del **2026-12-19**. Dueño: coordinador.
+- [C] F5-P01–P03 siguen en NX-E0006/L09 por `const`/`comptime`; medir de nuevo el corpus al ejecutar L09, antes del **2026-12-19**. Dueño: coordinador.
+- [C] El barrido F5 de L08 reprodujo tres `internal_error` que también emite `main@7736e61` para índices Bool sobre Arrays de elemento diferido: `fn Main(){let t=true;var a=[[]];let n=Len(a);a[((((1<2) and (2<3))))][0]=1;}`, `fn Main(){let t=true;var a=[[]];a[0][(1<2) and (2<3)]=true;}` y `fn Main(){let t=true;var a=[];a[t or t]=true;}`. El candidato no introduce estos errores; la salida esperada para el índice Bool es un rechazo semántico, no un error interno. Investigar el mecanismo de índice diferido y dejar regresión antes del **2026-12-19**. Dueño: coordinador. El informe de adjudicación conserva las tres fuentes completas.
+- [C] `f5_sweep.cli` produjo 14.007 filas de 13.983 fuentes distintas en el barrido L08; 24 ejes convergen en programas idénticos, todos con primer rechazo conservado. Deduplicar por fuente antes de ejecutar y publicar el recuento único en el siguiente barrido, antes del **2026-12-19**. Dueño: coordinador. El informe actual conserva las filas brutas y las 874 transiciones únicas.
+
+
 ## F5-L06b ciclo 13 — seguimiento fechado (2026-12-15)
 
 - [C-3, dueño coordinador, revisión **2026-12-19**] Un segundo NX-E0103 puede desaparecer mientras el programa sigue rechazado. Revisar con un programa que exija ambos diagnósticos al volver a tocar la materialización de proyecciones; no atribuir esa pérdida a la nueva regla de primer primario.
@@ -796,10 +810,3 @@ Las dos deudas [C] restantes son de paridad de diagnósticos derivados; no se cl
 ## F5-L06b ciclo 12 — no terminación intermitente del arnés (2026-12-14)
 
 - La prueba `run_argv_matrix::generated_run_cli_argv_matrix_matches_d5_d15_a2_oracle` quedó esperando tras 2.357/2.358 pruebas de una puerta `validate.sh` con 24 hilos; repetida aislada con dos hilos también quedó esperando. En ejecución directa y aislada con cuatro hilos terminó en 21–31 s, y la puerta completa con cuatro hilos pasó. La pila del hilo de la suite esperaba un proceso; no se atribuye todavía una causa. Investigar la no terminación reproducible y su relación con carga/concurrencia antes del **2026-12-19**. Dueño: coordinador.
-
-## F5 B4/L08 — límites posteriores (2026-12-15)
-
-- [C] F5-P04 (`corpus/objetivo/19_ordenacion.n`) aún recibe NX-E0006/L07 en las llamadas Push/Pop/Join porque `Some(5)` deja activo el guard de constructor sin contexto a escala de función. El corte L08 solo abrió `[]` directamente tipado bajo `Array<T>` para Q02, sin relajar los casos L07b sin testigo. Revisar con un programa positivo y un negativo de `Some` al retomar L07, antes del **2026-12-19**. Dueño: coordinador.
-- [C] F5-P01–P03 siguen en NX-E0006/L09 por `const`/`comptime`; medir de nuevo el corpus al ejecutar L09, antes del **2026-12-19**. Dueño: coordinador.
-- [C] El barrido F5 de L08 reprodujo tres `internal_error` que también emite `main@7736e61` para índices Bool sobre Arrays de elemento diferido: `fn Main(){let t=true;var a=[[]];let n=Len(a);a[((((1<2) and (2<3))))][0]=1;}`, `fn Main(){let t=true;var a=[[]];a[0][(1<2) and (2<3)]=true;}` y `fn Main(){let t=true;var a=[];a[t or t]=true;}`. El candidato no introduce estos errores; la salida esperada para el índice Bool es un rechazo semántico, no un error interno. Investigar el mecanismo de índice diferido y dejar regresión antes del **2026-12-19**. Dueño: coordinador. El informe de adjudicación conserva las tres fuentes completas.
-- [C] `f5_sweep.cli` produjo 14.007 filas de 13.983 fuentes distintas en el barrido L08; 24 ejes convergen en programas idénticos, todos con primer rechazo conservado. Deduplicar por fuente antes de ejecutar y publicar el recuento único en el siguiente barrido, antes del **2026-12-19**. Dueño: coordinador. El informe actual conserva las filas brutas y las 874 transiciones únicas.

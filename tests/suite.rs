@@ -33,6 +33,8 @@ mod corpus_objetivo;
 mod explain_and_print_output;
 #[path = "f0005_b1b.rs"]
 mod f0005_b1b;
+#[path = "f0005_b4_constructor_context.rs"]
+mod f0005_b4_constructor_context;
 #[path = "f0005_l04b.rs"]
 mod f0005_l04b;
 #[path = "f0005_l06b.rs"]

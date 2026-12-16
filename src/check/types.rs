@@ -18118,7 +18118,7 @@ pub(crate) fn check_with_partial_limit(
         }
         checker.function_ordinal = u32::try_from(function_ordinal).unwrap_or(u32::MAX);
         checker.deferred_constructor_syntax =
-            super::pending_f5::has_deferred_constructor_syntax(function);
+            super::pending_f5::has_unresolved_constructor(function, checker.resolved);
         checker.occurrences =
             OccurrenceIndex::for_function(checker.function_ordinal, &function.body);
         checker.current_passes = 0;
@@ -19809,7 +19809,7 @@ mod quota_tests {
             let mut checker = empty_checker(&resolved);
             checker.f5 = true;
             checker.deferred_constructor_syntax =
-                crate::check::pending_f5::has_deferred_constructor_syntax(function);
+                crate::check::pending_f5::has_unresolved_constructor(function, &resolved);
             checker.occurrences = OccurrenceIndex::for_function(0, &function.body);
             let _ = checker.function(function);
             assert_eq!(
