@@ -85,10 +85,8 @@ fn contextual_owner_and_adjacent_fact_boundaries_match_b1b_cli() {
             // The erroneous base [] ([148,150), genuine E0103) cannot suppress
             // the independent selector [r,0]. Its first element r fixes
             // Array<Array<I64>>; the following 0 is I64, hence E0102 at
-            // [162,163), with found_type at the same span (N(d)). The proven
-            // Array also requires an I64 selector: r [171,172) is not Bool
-            // in `r and q`, and that Bool expression [171,178) is not I64.
-            // These replace the older diagnostic on the enclosing index.
+            // [162,163), with found_type at the same span (N(d)). Insert it
+            // between the existing third and fourth entries.
             let extra = r####",{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"f0-0005-b-v1","code":"NX-E0102","subcause":"type_mismatch","rule":"NX-E0102/type_mismatch","explanation_id":"NX-E0102/type_mismatch","severity":"error","stage":"types","message":"Invalid name, call or type in the proposed profile.","operation":"types.check","primary_span":{"file":"case.n","start":162,"end":163},"related_spans":[{"role":"expected_type","span":{"file":"case.n","start":160,"end":161}},{"role":"found_type","span":{"file":"case.n","start":162,"end":163}}],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{"expected_type":"Array<Array<I64>>","found_type":"I64"}}"####;
             let boundary = expected
                 .match_indices("},{\"schema_version\":1,\"diagnostic_namespace\"")
@@ -96,17 +94,15 @@ fn contextual_owner_and_adjacent_fact_boundaries_match_b1b_cli() {
                 .expect("third index_selector diagnostic")
                 .0;
             expected.insert_str(boundary + 1, extra);
+            // The open-Array projection is tainted before lowering. The
+            // independent `r and q` operand still requires Bool at r
+            // [171,172); the enclosing failed index adds no diagnosis.
             let old = r####"{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"f0-0005-b-v1","code":"NX-E0102","subcause":"type_mismatch","rule":"NX-E0102/type_mismatch","explanation_id":"NX-E0102/type_mismatch","severity":"error","stage":"types","message":"Invalid name, call or type in the proposed profile.","operation":"types.check","primary_span":{"file":"case.n","start":166,"end":180},"related_spans":[{"role":"found_type","span":{"file":"case.n","start":166,"end":180}}],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{"expected_type":"I64","found_type":"Array<Array<I64>>"}}"####;
             assert_eq!(expected.matches(old).count(), 1);
             let bad_bool_operand = old
                 .replace("166,\"end\":180", "171,\"end\":172")
                 .replace("\"expected_type\":\"I64\"", "\"expected_type\":\"Bool\"");
-            let bad_index_selector = old.replace("166,\"end\":180", "171,\"end\":178").replace(
-                "\"found_type\":\"Array<Array<I64>>\"",
-                "\"found_type\":\"Bool\"",
-            );
-            expected =
-                expected.replacen(old, &format!("{bad_bool_operand},{bad_index_selector}"), 1);
+            expected = expected.replacen(old, &bad_bool_operand, 1);
         }
         for mode in ["check", "run"] {
             let (exit, stdout, stderr) = run_case(source, mode);
