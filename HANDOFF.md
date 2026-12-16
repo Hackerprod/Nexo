@@ -1,5 +1,9 @@
 # Continuación de Nexo
 
+## F5 B4/L08 — resolución tardía tras D/D' r2 (2026-12-16)
+
+La rama `f5-b4-l08` contiene en `bfd64082` la corrección estructural de los constructores: el grafo del solver decide tras todas las restricciones de la función si el tipo sigue abierto. El diferencial histórico conserva **2.704 pares idénticos + ocho transiciones F5-P04/P05 adjudicadas**; el medidor da **17/29**. La puerta completa del commit en clon limpio pasó 2.366/2.366 debug y 2.368/2.368 release, sondas TYPES 65 KiB 5/5 y RD 152/152 en ambos modos. La evidencia versionada y el barrido factorial de restricciones posteriores están en `docs/validation/F0-0005-L08-r2-evidence.md`. La revisión D/D' de esta corrección sigue pendiente; F5 no está aprobada.
+
 ## F5 B4/L08 — corrección de constructores (2026-12-15)
 
 F5-P04 ejecuta tras acotar la guarda L07 a constructores sin tipo determinado. El medidor público da 17/29; el registro anterior de 16/29 corresponde a `d24a394`. El positivo de API Array de F0-0005 §9.3 y el programa F5-P04 producen el resultado esperado. La campaña de constructores adjudicó 302.640 fuentes distintas sin errores. Esta corrección sigue en validación; las cifras del implementador están en `docs/validation/F0-0005-L08-implementation-notes.md` y `docs/validation/F0-0005-L08-r1-evidence.md`. La revisión independiente D/D' sigue pendiente.

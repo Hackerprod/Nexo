@@ -1,5 +1,9 @@
 # Recuperación de Nexo
 
+## F5 B4/L08 — relevo de la corrección r2 (2026-12-16)
+
+Trabajar solo en `D:/nexo-work/sol-b4-c3`, rama `f5-b4-l08`, desde `origin/f5-b4-l08@bfd64082`; base histórica `origin/main@7736e61`. Comprobar `git fetch` y HEAD remoto antes de seguir; publicar solo por fast-forward a `f5-b4-l08`. El mecanismo, las regresiones y las cifras están en `docs/correcciones/F0-0005-L08-r2.md` y `docs/validation/F0-0005-L08-r2-evidence.md`. La puerta completa del commit pasó en clon limpio con `.git`; RD dio 152/152 y `/MAP` margen +10.840 B. El barrido factorial final está en curso y D/D' aún deben validar. Conservar el fallo C0 del ancla `types.rs:7078` para i07c; no repararlo aquí.
+
 ## F5 B4/L08 — continuación de constructores (2026-12-15)
 
 La rama `f5-b4-l08` continúa desde `d24a394`; base `main@7736e61`. La corrección de la guarda L07 está publicada en `c25b73b` y el arnés y la evidencia en `634cd68`; el avance objetivo es 17/29. La campaña de 302.640 fuentes distintas terminó sin errores; los resultados y comandos quedan en `docs/validation/F0-0005-L08-r1-evidence.md`. Verificar el HEAD remoto antes de continuar y ejecutar la puerta completa en clon limpio tras el commit de cierre. No publicar en `main` ni declarar PASS de D/D'.

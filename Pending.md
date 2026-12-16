@@ -1,5 +1,12 @@
 # Nexo — Pendientes
 
+## F5 B4/L08 — seguimiento de la corrección r2 (2026-12-16)
+
+- [Validación, revisión 2026-12-19, dueño coordinador] Repetir D y D' sobre el mecanismo del solver y las regresiones exactas de `docs/validation/F0-0005-L08-r2-evidence.md`; el PASS de la ronda anterior no cubre esta corrección.
+- [D49, revisión 2026-12-19, dueño coordinador] El programa `i07c_s4_context_regressions` ya rechazado cambia el primer NX-E0102 del índice entero `[166,180)` al operando Bool `[171,172)`; ambos árboles rechazan. Mantener el caso adjudicado mientras se resuelve la deuda de precedencia diagnóstica.
+- [ADR §10, revisión 2026-12-19, dueño coordinador] El negativo solicitado `var a=[];Push(edit a,1)` conserva NX-E0103 y L07, mientras F5-A03 enuncia que el primer `Push` fija `T=I64`. Decidir la regla con positivo, negativo y primario normativos antes de cerrar el corte; no alterar el ADR revisado de forma implícita.
+- [Variante IR, revisión 2026-12-19, dueño coordinador] Omitir `verify_function` temprano pasó la suite completa y 2.712 pares históricos idénticos. `verify_program` verifica cada función finalmente, pero no hay prueba de equivalencia de la precedencia ante fallos intermedios. Buscar un programa fuente distinguidor sobre el código vigente o cerrar la equivalencia con una demostración del intervalo.
+
 ## F5 B4/L08 — seguimiento tras la validación r1 (2026-12-15)
 
 - [Resuelto en el candidato; revisión 2026-12-19, dueño coordinador] F5-P04: el programa objetivo y el positivo normativo de API Array ejecutan tras acotar la guarda L07. La nota histórica inferior documenta el estado anterior de `d24a394`; conservarla para trazabilidad hasta el veredicto de D/D'.

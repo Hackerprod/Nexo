@@ -1,5 +1,11 @@
 # F0-0005 B4/L08 — notas del implementador (2026-12-15)
 
+## Corrección estructural tras D/D' r2 (2026-12-16, en validación)
+
+El testigo de D' con `Some([])` y sus seis variantes mostraron que la guarda sintáctica de L07b ignoraba igualdades posteriores. Se sustituyó por el estado de las obligaciones `Constructor` y `VariantConstructor` del solver tras el punto fijo de la función. Los tipos resueltos dejan pasar `Push`, `Pop` y `JoinArrays`; los que siguen abiertos conservan el rechazo de inferencia y la barrera L07 observada. El comparador diferido de elementos no vincula un literal vacío por sí solo; la proyección de un Array abierto con selector concreto no I64 se contamina antes de `lower`. Los detalles, límites y negativos están en `docs/correcciones/F0-0005-L08-r2.md`.
+
+La evidencia nueva está en `docs/validation/F0-0005-L08-r2-evidence.md`: identidad **2.704 + 8** sobre 2.712 pares, objetivo **17/29**, puerta completa en clon limpio **2.366/2.366 debug y 2.368/2.368 release**, RD 152/152 y margen `/MAP` **+10.840 B**. Seis variantes de sensibilidad fallaron; la omisión de la verificación IR temprana pasó ambas suites completas y produjo 2.712/2.712 pares históricos idénticos. El barrido factorial final está en curso. El conflicto entre el negativo solicitado de `a=[]` con `Push` y F5-A03 del ADR §10 sigue explícito; no se afirma PASS de D/D' ni aprobación de fase.
+
 ## Corrección tras D/D' r1 (2026-12-15, en validación)
 
 La identidad histórica exigible es **2.708 pares idénticos + cuatro transiciones F5-P05 adjudicadas** entre los 2.712 pares medidos. En `main@7736e61`, F5-P05 recibía NX-E0006/L07 `[431,435)`; el candidato lo acepta y ejecuta conforme al ADR. Esta aceptación normativa no se revierte. El resumen versionado de cifras, comandos y discrepancia C0 está en `docs/validation/F0-0005-L08-r1-evidence.md`.
