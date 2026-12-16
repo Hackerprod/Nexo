@@ -2186,7 +2186,7 @@ fn unresolved_pop_and_join_results_remain_at_l07_until_i07c_resolves_the_element
 }
 
 #[test]
-fn deferred_syntax_keeps_array_intrinsics_at_the_main_l07_boundary() {
+fn unresolved_array_constructors_keep_intrinsics_at_l07() {
     let cases = [
         "fn Main(){var a=[];Push(edit a,1);}",
         "fn Main(){var a=[];let x=Pop(edit a);}",
@@ -2274,7 +2274,7 @@ fn incompatible_union_values_keep_a_rejection_at_array_intrinsics() {
 }
 
 #[test]
-fn deferred_syntax_is_scoped_to_its_own_function() {
+fn resolved_constructor_in_other_function_does_not_divert_intrinsics() {
     let source = "fn F(a:edit Array<I64>){Push(edit a,1);}fn H(){let d:Option<I64>=None;}fn Main(){var a=[1];F(edit a);}";
     for verb in ["check", "run"] {
         let (exit, output) = invoke(verb, source);

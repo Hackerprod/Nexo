@@ -113,10 +113,10 @@ def diagnostic(result):
     return result[1]["outcome"]["kind"]
 
 
-def scan(chunk, binaries):
+def scan(chunk, binaries, temp_root):
     counts = Counter()
     examples = []
-    with tempfile.TemporaryDirectory(prefix="f5-late-", dir="D:/nexo-work/tmp") as temp:
+    with tempfile.TemporaryDirectory(prefix="f5-late-", dir=temp_root) as temp:
         directory = Path(temp)
         path = directory / "case.n"
         for axes in chunk:
@@ -167,6 +167,7 @@ def main() -> int:
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--values", type=int, default=140)
     parser.add_argument("--jobs", type=int, default=24)
+    parser.add_argument("--temp", type=Path, default=Path("C:/nexo-work/tmp"))
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.values < 1 or not 1 <= args.jobs <= 24:
@@ -174,6 +175,8 @@ def main() -> int:
     binaries = {name: getattr(args, name).resolve() for name in ("main", "previous", "debug", "release")}
     if any(not binary.is_file() for binary in binaries.values()):
         parser.error("all binaries must exist")
+    if not args.temp.is_dir():
+        parser.error("temporary directory must exist")
     corpus_sha = hashlib.sha256()
     chunks = []
     chunk = []
@@ -193,7 +196,7 @@ def main() -> int:
     counts = Counter()
     examples = []
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        futures = [pool.submit(scan, chunk, binaries) for chunk in chunks]
+        futures = [pool.submit(scan, chunk, binaries, args.temp) for chunk in chunks]
         for index, future in enumerate(as_completed(futures), 1):
             part, failures = future.result()
             counts.update(part)
