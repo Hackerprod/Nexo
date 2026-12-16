@@ -521,7 +521,7 @@ fn array_intrinsics_with_constructors_keep_main_diagnostics() {
 }
 
 #[test]
-fn parenthesized_constructor_call_targets_keep_the_main_guard() {
+fn parenthesized_constructor_call_targets_keep_main_diagnostics() {
     for constructor in [
         "(Some)(1)",
         "((Some))(1)",

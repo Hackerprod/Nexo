@@ -224,6 +224,27 @@ fn untyped_constructors_keep_their_inference_errors() {
                 pending_l07(19, 23),
             ],
         ),
+        (
+            "fn Main(){var a=[];let x=Pop(edit a);}",
+            vec![
+                diagnostic("NX-E0103", "null", "types.infer", 16, 18, "{}"),
+                pending_l07(25, 28),
+            ],
+        ),
+        (
+            "fn Main(){var a=[];let x=JoinArrays(a,a);}",
+            vec![
+                diagnostic("NX-E0103", "null", "types.infer", 16, 18, "{}"),
+                pending_l07(25, 35),
+            ],
+        ),
+        (
+            "fn Main(){var a:Array<I64>=[];Push(edit a,1);let s=Some([]);}",
+            vec![
+                pending_l07(30, 34),
+                diagnostic("NX-E0103", "null", "types.infer", 56, 58, "{}"),
+            ],
+        ),
     ] {
         let expected = format!(
             r#"{{"schema_version":1,"profile_id":"{PROFILE}","outcome":{{"kind":"rejected"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[{}]}}"#,
