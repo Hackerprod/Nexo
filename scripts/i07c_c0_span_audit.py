@@ -51,6 +51,11 @@ REVIEWED_R1_SITES = {
     # F5-L06b records the iterable site for inferred Array iteration. This
     # key feeds InferredTypes.array_fors, not solver status.
     ("src/check/types.rs", "prepare_for_type", "let iterable_site = span_key(iterable.span());", 1),
+    # F5-L08 retains an Array intrinsic's partial result under its call site.
+    # Both keys are the same expression occurrence; later Push constraints
+    # complete the element while the source site remains available to lower.
+    ("src/check/types.rs", "retain_array_intrinsic_result", "self.graph.expr_vars.insert(span_key(span), variable);", 1),
+    ("src/check/types.rs", "retain_array_intrinsic_result", "self.graph.mark(span_key(span), OccurrenceFlag::Deferred);", 1),
 }
 # The stack-only enter_if extraction moves one FactId site from the driver.
 # Its argument is the same condition expression previously held in `inner`.

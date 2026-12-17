@@ -2068,13 +2068,12 @@ fn constructor_oracle_rows_keep_main_diagnostics() {
 }
 
 #[test]
-fn a_push_with_an_empty_array_remains_at_l07() {
-    // D40 keeps pending array intrinsics at L07 when an empty literal occurs.
+fn a_push_with_an_empty_array_uses_its_first_value_as_witness() {
+    // F5-A03: the first value fixes the element; the second conflicts.
     let negative = "fn Main(){var a=[];Push(edit a,1);Push(edit a,true);}";
     for (exit, output) in both(negative) {
         assert_eq!(exit, 1, "{output}");
-        assert!(output.contains("\"pending_scope\":\"L07\""), "{output}");
-        assert!(!output.contains("\"code\":\"NX-E0102\""), "{output}");
+        assert_eq!(output, type_mismatch("I64", 31, 32, "Bool", 46, 50));
     }
 }
 
@@ -2149,9 +2148,8 @@ fn valid_array_intrinsics_and_for_array_are_public() {
 }
 
 #[test]
-fn unresolved_pop_and_join_results_remain_at_l07_until_i07c_resolves_the_element() {
-    // F5-A03 establishes T by later use. L07b keeps the deferred-result cases
-    // at their pre-cut boundary because I07c projection restoration is pending.
+fn pop_and_join_results_resolve_after_a_later_push_witness() {
+    // F5-A03 and monomorphic constraints resolve the element in either order.
     for source in [
         "fn Main(){var a=[];let x=Pop(edit a);Push(edit a,1);}",
         "fn Main(){var a=[];var x=Pop(edit a);Push(edit a,1);}",
@@ -2166,21 +2164,9 @@ fn unresolved_pop_and_join_results_remain_at_l07_until_i07c_resolves_the_element
         "gen fn G(){var a=[];let x=JoinArrays(a,a);Push(edit a,1);}fn Main(){}",
         "fn F(){var a=[];let x=JoinArrays(a,a);Push(edit a,1);}fn Main(){F();}",
     ] {
-        let spelling = if source.contains("Pop(edit") {
-            "Pop"
-        } else {
-            "JoinArrays"
-        };
-        let start = source.find(spelling).unwrap() as u64;
-        let end = start + spelling.len() as u64;
-        let _expected_span = (start, end);
-        for (exit, output) in both(source) {
-            assert_eq!(exit, 1, "{source}: {output}");
-            assert!(
-                output.contains("\"pending_scope\":\"L07\""),
-                "{source}: {output}"
-            );
-            assert!(!output.contains("internal_error"), "{source}: {output}");
+        for verb in ["check", "run"] {
+            let (exit, output) = invoke(verb, source);
+            assert_f5_accept(verb, exit, &output);
         }
     }
 }
@@ -2188,41 +2174,19 @@ fn unresolved_pop_and_join_results_remain_at_l07_until_i07c_resolves_the_element
 #[test]
 fn unresolved_array_constructors_keep_intrinsics_at_l07() {
     let cases = [
-        "fn Main(){var a=[];Push(edit a,1);}",
         "fn Main(){var a=[];let x=Pop(edit a);}",
         "fn Main(){var a=[];let n=Len(a);}",
         "fn Main(){var a=[];let x=JoinArrays(a,a);}",
-        "fn Main(){var a=[[]];Push(edit a[0],1);}",
         "fn Main(){var a=[[]];let x=Pop(edit a[0]);}",
         "fn Main(){var a=[[]];let n=Len(a[0]);}",
         "fn Main(){var a=[[]];let x=JoinArrays(a[0],a[0]);}",
         "fn Main(){let v=[1];let x=JoinArrays(v,[]);}",
         "fn Main(){let x=JoinArrays([],[1]);}",
-        "fn Main(){var a=[];let x=Pop(edit a);Push(edit a,1);}",
-        "fn Main(){var a=[];let x=JoinArrays(a,a);Push(edit a,1);}",
-        "fn Main(){var a=[];var x=Pop(edit a);Push(edit a,1);}",
-        "fn Main(){var a=[];let x=[Pop(edit a)];Push(edit a,1);}",
-        "fn Main(){let f=fn [](){var a=[];let x=Pop(edit a);Push(edit a,1);};}",
-        "gen fn G(){var a=[];let x=Pop(edit a);Push(edit a,1);}fn Main(){}",
-        "fn F(){var a=[];let x=Pop(edit a);Push(edit a,1);}fn Main(){F();}",
-        "fn Main(){var a=[];let x=JoinArrays(a,a);Push(edit a,1);}",
-        "fn Main(){var a=[];var x=JoinArrays(a,a);Push(edit a,1);}",
-        "fn Main(){var a=[];let x=[JoinArrays(a,a)];Push(edit a,1);}",
-        "fn Main(){let f=fn [](){var a=[];let x=JoinArrays(a,a);Push(edit a,1);};}",
-        "gen fn G(){var a=[];let x=JoinArrays(a,a);Push(edit a,1);}fn Main(){}",
-        "fn F(){var a=[];let x=JoinArrays(a,a);Push(edit a,1);}fn Main(){F();}",
         "fn Main(){var a=[];let x=Pop(edit a);let n=Len(a);}",
         "fn Main(){var a=[];let n=Len(a);let x=JoinArrays(a,a);}",
-        "fn Main(){var a=[];Push(edit a,1);let x=Pop(edit a);}",
-        "fn Main(){var a=[];Push(edit a,1);let n=Len(a);}",
-        "fn Main(){var a=[];Push(edit a,1);let x=JoinArrays(a,a);}",
         "fn Main(){var a=[[]];let x=JoinArrays(a[0],[2]);}",
-        "fn Main(){var a=[[]];let n=Len(a[0]);Push(edit a[0],1);}",
-        "fn Main(){var a=[[]];let x=Pop(edit a[0]);Push(edit a[0],1);}",
-        "fn Main(){var a=[[]];let x=JoinArrays(a[0],a[0]);Push(edit a[0],1);}",
         "fn Main(){var a=[];let t=true;let x=a[t and t];Push(edit a,1);}",
         "fn Main(){var a=[];let t=true;a[t and t]=1;Push(edit a,1);}",
-        "fn Main(){var a=[];let p=Pop(edit a);Push(edit a,1);let n=Len(a);}",
         "fn Main(){let a:Array<I64>=[];Push(edit a,1);}",
         "fn Main(){let a:Array<I64>=[];let p=Pop(edit a);}",
         "fn Main(){let a:Array<I64>=[];let b=JoinArrays(a,a);}",
@@ -2230,7 +2194,7 @@ fn unresolved_array_constructors_keep_intrinsics_at_l07() {
         "fn Main(){var a=[Ok(1)];let n=Len(a);}",
         "fn Main(){var a=[Err(1)];let n=Len(a);}",
     ];
-    assert!(cases.len() >= 30);
+    assert!(cases.len() >= 15);
     for source in cases {
         let (expected_start, spelling) = ["Push", "Pop", "Len", "JoinArrays"]
             .into_iter()

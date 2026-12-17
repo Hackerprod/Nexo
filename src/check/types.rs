@@ -14716,6 +14716,15 @@ impl Checker<'_> {
                             // the expected I64 type. Taint this dependent
                             // value rather than adding a second diagnosis.
                             if internal_state(&selector).is_none() && selector != Type::I64 {
+                                if !self.unresolved_constructor {
+                                    return Err(mismatch(
+                                        Self::primary_span(index),
+                                        Self::primary_span(index),
+                                        None,
+                                        "I64",
+                                        &selector,
+                                    ));
+                                }
                                 return Ok(Type::Tainted);
                             }
                             child
@@ -17605,9 +17614,33 @@ impl Checker<'_> {
             .place_root_binding_site(expression)
             .and_then(|site| self.graph.locals.get(&site))
             .and_then(|known| known.variable);
-        if let Some(id) = binding_variable
+        // Once a projected Array is concrete, its indexed read need not keep
+        // an expression variable. Follow the root's Array children for its
+        // element and provenance; the root's immediate child is the projected
+        // Array itself, not the element passed to JoinArrays or Push.
+        if self.expression_variable(value).is_none()
+            && let Some((_, indexes)) = parse::place_parts(value)
+            && !indexes.is_empty()
+            && let Type::Array(element) = got
+            && internal_state(got).is_none()
+        {
+            if let Some(mut id) = binding_variable {
+                for _ in &indexes {
+                    id = self.require_array(id, &origin)?;
+                }
+                let child = self.require_array(id, &origin)?;
+                if let Some((ty, child_origin)) = self.concrete(child) {
+                    return Ok((ty, child_origin));
+                }
+            }
+            return Ok((element.as_ref().clone(), witness));
+        }
+        // A projected place has its own element variable. Its root binding
+        // describes the outer Array, not the Array passed to this call.
+        if let Some(id) = self
+            .expression_variable(value)
             .or_else(|| self.binding_variable_at_source(value))
-            .or_else(|| self.expression_variable(value))
+            .or(binding_variable)
         {
             let child = self.require_array(id, &origin)?;
             if let Some((ty, child_origin)) = self.concrete(child) {
@@ -17676,6 +17709,21 @@ impl Checker<'_> {
         )
     }
 
+    fn retain_array_intrinsic_result(
+        &mut self,
+        span: &Span,
+        result: &Type,
+    ) -> Result<(), Box<Diagnostic>> {
+        if internal_state(result).is_none() {
+            return Ok(());
+        }
+        let variable = self.new_variable(span)?;
+        self.bind_independent(variable, result.clone(), span.clone(), span.clone(), false)?;
+        self.graph.expr_vars.insert(span_key(span), variable);
+        self.graph.mark(span_key(span), OccurrenceFlag::Deferred);
+        Ok(())
+    }
+
     fn check_f5_array_intrinsic(
         &mut self,
         expr: &Expr,
@@ -17717,6 +17765,36 @@ impl Checker<'_> {
                 }
                 let witness = Self::primary_span(value_expr);
                 let expected_origin = first_origin;
+                // A concrete value written to an open Array is evidence for
+                // its element type. Bind the constructor child in the shared
+                // solver so later writes use this value as their provenance.
+                // An open value (including another []) cannot supply evidence.
+                if let Type::Deferred(child) = first_element {
+                    if internal_state(value_type).is_none() {
+                        self.bind_independent(
+                            child,
+                            value_type.clone(),
+                            witness.clone(),
+                            witness.clone(),
+                            false,
+                        )?;
+                    } else {
+                        // A partially known value is still an equality: a
+                        // later annotation on either side can complete it.
+                        self.unify_with_expected_origin_independent(
+                            Type::Deferred(child),
+                            value_type.clone(),
+                            expected_origin,
+                            witness.clone(),
+                            witness.clone(),
+                            UnifyPolicy {
+                                branch: false,
+                                related_expected: true,
+                            },
+                        )?;
+                    }
+                    return Ok(Type::Unit);
+                }
                 self.compare_array_intrinsic_elements(
                     first_element,
                     value_type.clone(),
@@ -17725,7 +17803,11 @@ impl Checker<'_> {
                 )?;
                 Ok(Type::Unit)
             }
-            "prelude:pop" => Ok(Type::option(Arc::new(first_element))),
+            "prelude:pop" => {
+                let result = Type::option(Arc::new(first_element));
+                self.retain_array_intrinsic_result(span, &result)?;
+                Ok(result)
+            }
             "prelude:join_arrays" => {
                 let Some((second_expr, second_type)) = ordered(1) else {
                     return Ok(Type::Tainted);
@@ -17743,7 +17825,9 @@ impl Checker<'_> {
                 self.graph
                     .array_element_witnesses
                     .insert(span.start, first_origin);
-                Ok(Type::Array(Arc::new(element)))
+                let result = Type::Array(Arc::new(element));
+                self.retain_array_intrinsic_result(span, &result)?;
+                Ok(result)
             }
             _ => Ok(Type::Tainted),
         }
