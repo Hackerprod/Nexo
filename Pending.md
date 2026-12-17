@@ -1,5 +1,9 @@
 # Nexo — Pendientes
 
+## F5 B4/L08 — decisión F5-A03 (2026-12-16)
+
+- [Resuelto por el coordinador: manda el ADR §10] El valor del primer `Push(edit a,v)` es testigo del elemento de `[]`: `var a=[];Push(edit a,1)` se acepta; el segundo valor `true` produce NX-E0102/type_mismatch en `[46,50)` con origen I64 en `[31,32)`. La entrada histórica inferior conserva el conflicto para trazabilidad. D y D' aún deben validar la implementación y el barrido completo.
+
 ## F5 B4/L08 — seguimiento de la corrección r2 (2026-12-16)
 
 - [Validación, revisión 2026-12-19, dueño coordinador] Repetir D y D' sobre el mecanismo del solver y las regresiones exactas de `docs/validation/F0-0005-L08-r2-evidence.md`; el PASS de la ronda anterior no cubre esta corrección.
