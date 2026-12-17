@@ -155,9 +155,11 @@ fn mismatch_with_witness(
     end: usize,
     expected_start: usize,
     expected_end: usize,
+    expected_type: &str,
+    found_type: &str,
 ) -> String {
     format!(
-        r#"{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"{PROFILE}","code":"NX-E0102","subcause":"type_mismatch","rule":"NX-E0102/type_mismatch","explanation_id":"NX-E0102/type_mismatch","severity":"error","stage":"types","message":"Invalid name, call or type in the proposed profile.","operation":"types.check","primary_span":{{"file":"case.n","start":{start},"end":{end}}},"related_spans":[{{"role":"expected_type","span":{{"file":"case.n","start":{expected_start},"end":{expected_end}}}}},{{"role":"found_type","span":{{"file":"case.n","start":{start},"end":{end}}}}}],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{"expected_type":"I64","found_type":"Bool"}}}}"#
+        r#"{{"schema_version":1,"diagnostic_namespace":"Nexo-proposed-v1","profile_id":"{PROFILE}","code":"NX-E0102","subcause":"type_mismatch","rule":"NX-E0102/type_mismatch","explanation_id":"NX-E0102/type_mismatch","severity":"error","stage":"types","message":"Invalid name, call or type in the proposed profile.","operation":"types.check","primary_span":{{"file":"case.n","start":{start},"end":{end}}},"related_spans":[{{"role":"expected_type","span":{{"file":"case.n","start":{expected_start},"end":{expected_end}}}}},{{"role":"found_type","span":{{"file":"case.n","start":{start},"end":{end}}}}}],"cause_chain":[],"feature_id":null,"unexpected_token":null,"expected_tokens":[],"expected_tokens_kind":null,"parser_context":null,"recognized_prefix":null,"repair":[],"data":{{"expected_type":"{expected_type}","found_type":"{found_type}"}}}}"#
     )
 }
 
@@ -166,7 +168,7 @@ fn push_value_fixes_open_array_element_and_reports_later_conflict() {
     let negative = "fn Main(){var a=[];Push(edit a,1);Push(edit a,true);}";
     let expected = format!(
         r#"{{"schema_version":1,"profile_id":"{PROFILE}","outcome":{{"kind":"rejected"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[{}]}}"#,
-        mismatch_with_witness(46, 50, 31, 32)
+        mismatch_with_witness(46, 50, 31, 32, "I64", "Bool")
     );
     for verb in ["check", "run"] {
         let (exit, output) = invoke(verb, negative);
@@ -199,6 +201,7 @@ fn push_witness_flows_through_control_and_array_consumers() {
         "fn Main(){var a=[];var f=fn [edit a](){Push(edit a,1);AssertEq(a,[1]);};edit f();}",
         "fn Main(){var a=[];Push(edit a,Some(1));AssertEq(a,[Some(1)]);}",
         "fn Main(){var a=[];Push(edit a,Ok(1));let t:Array<Result<I64,Bool>>=a;AssertEq(Len(t),1);}",
+        "fn Main(){var a=[];let r:Result<I64,Bool>=Ok(1);Push(edit a,r);Push(edit a,Ok(2));AssertEq(Len(a),2);}",
         "fn Main(){var a=[[]];Push(edit a[0],1);AssertEq(a,[[1]]);}",
         "fn Main(){var a=[[]];let x=Pop(edit a[0]);Push(edit a[0],1);AssertEq(x,None);}",
         "fn Main(){var a=[[]];let x=JoinArrays(a[0],a[0]);Push(edit a[0],1);AssertEq(x,[]);}",
@@ -248,17 +251,56 @@ fn later_push_conflict_keeps_the_first_witness_in_each_shape() {
             31,
             32,
         ),
+        (
+            "fn Main(){var a=[];Push(edit a,1);while false{Push(edit a,true);}}",
+            58,
+            62,
+            31,
+            32,
+        ),
+        (
+            "fn Main(){var a=[];Push(edit a,1);match true{true=>{Push(edit a,true);},false=>{}}}",
+            64,
+            68,
+            31,
+            32,
+        ),
+        (
+            "fn Main(){var a=[];Push(edit a,1);for i in 0..<1{Push(edit a,true);}}",
+            61,
+            65,
+            31,
+            32,
+        ),
+        (
+            "fn Main(){var a=[];Push(edit a,1);var f=fn [edit a](){Push(edit a,true);};edit f();}",
+            66,
+            70,
+            31,
+            32,
+        ),
     ];
     for (source, start, end, expected_start, expected_end) in negatives {
         let expected = format!(
             r#"{{"schema_version":1,"profile_id":"{PROFILE}","outcome":{{"kind":"rejected"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[{}]}}"#,
-            mismatch_with_witness(start, end, expected_start, expected_end)
+            mismatch_with_witness(start, end, expected_start, expected_end, "I64", "Bool")
         );
         for verb in ["check", "run"] {
             let (exit, output) = invoke(verb, source);
             assert_eq!(exit, 1, "{source}: {verb}: {output}");
             assert_eq!(output, expected, "{source}: {verb}");
         }
+    }
+    let result_conflict =
+        "fn Main(){var a=[];let r:Result<I64,Bool>=Ok(1);Push(edit a,r);Push(edit a,true);}";
+    let expected = format!(
+        r#"{{"schema_version":1,"profile_id":"{PROFILE}","outcome":{{"kind":"rejected"}},"stdout":[],"events":[],"observations":[],"observation_bytes":0,"reserved_observation_bytes":0,"diagnostics":[{}]}}"#,
+        mismatch_with_witness(75, 79, 60, 61, "Result<I64,Bool>", "Bool")
+    );
+    for verb in ["check", "run"] {
+        let (exit, output) = invoke(verb, result_conflict);
+        assert_eq!(exit, 1, "{verb}: {output}");
+        assert_eq!(output, expected, "{verb}");
     }
 }
 
