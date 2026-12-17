@@ -42,7 +42,7 @@ for m in todo:
                     "--retries", "0", "--message-format", "libtest-json"]
             if profile == "release":
                 argv.append("--release")
-            result = mv.command(argv, str(tree), env, 1500)
+            result = mv.command(argv, str(tree), env, int(os.environ.get("RUN_MUT_SUITE_TIMEOUT", "1500")))
             verdict, test, reason = mv.classify(result)
             row["profiles"].append({"profile": profile, "verdict": verdict, "test": test, "reason": reason,
                                     "seconds": result["seconds"]})
