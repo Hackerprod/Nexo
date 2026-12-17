@@ -92,6 +92,7 @@ def main() -> int:
         ["git", "rev-parse", "HEAD"], cwd=root
     ):
         raise RuntimeError("isolated clone does not match HEAD")
+    clone_commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=tree).decode().strip()
     env = os.environ.copy()
     env.update({"CARGO_TARGET_DIR": str(args.target), "CARGO_BUILD_JOBS": "24",
                 "NEXTEST_TEST_THREADS": "24", "TEMP": "D:/nexo-work/tmp",
@@ -133,8 +134,7 @@ def main() -> int:
                      "directed_exit": directed_exit, "directed_log_sha256": sha(directed_output),
                      "full": full, "verdict": verdict})
         print(f"{name}: {verdict}", flush=True)
-    report = {"commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root).decode().strip(),
-              "variants": rows}
+    report = {"commit": clone_commit, "variants": rows}
     (args.out / "constructor_sensitivity.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     return 0
