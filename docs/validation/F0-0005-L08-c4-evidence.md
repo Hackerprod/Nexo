@@ -1,5 +1,9 @@
 # F0-0005 L08 c4 — evidencia del testigo de `Push`
 
+## Segunda puerta completa sobre `5087685`
+
+En un clon limpio con `.git` de `5087685a6a73431396bcdea1127cc4eb9502abcb`, `CARGO_BUILD_JOBS=24`, `NEXTEST_TEST_THREADS=24`, `CARGO_TARGET_DIR=C:/nexo-work/target-sol-b4-c4-gate` y rustc 1.99.1, `sh scripts/validate.sh` terminó con exit 0: fmt, Clippy `-D warnings`, selección nextest, 2.369/2.369 pruebas debug, 2.371/2.371 release y sondas TYPES `option_match126`/`result_match126` 5/5 cada una a 65 KiB. Log `D:/nexo-work/sol-b4-c4-gate-final2.log`, SHA-256 `efe8effaa4cfc9a11e5a22481e2395cbb9601aff685d075df12c0a41e1ca25e7`. Entre `3808d5c` y `5087685` solo cambiaron la documentación y la procedencia escrita por el informe de sensibilidad; el código de núcleo y las pruebas conservan el árbol verde anterior. El barrido de 302.400 fuentes sigue en ejecución; este hito no declara cierre ni PASS independiente.
+
 Árbol de núcleo y pruebas `3808d5c106f7ae7a7a47e4261aa1b1abbdba0cd7`, rama privada `f5-b4-l08`; bases `main@7736e61` y `f5-b4-l08@d2cc7d0`. El coordinador resolvió F5-A03 conforme al ADR §10: `Push(edit a,v)` aporta el tipo del elemento de `[]`. El primer `1` fija `I64`; un `true` posterior produce NX-E0102/type_mismatch, primario `[46,50)`, `expected_type=I64`, `found_type=Bool` y origen `[31,32)`. Los negativos y positivos gemelos prueban orden, `Pop`, `JoinArrays`, control, closure, `Option`, `Result` y arrays anidados. El resultado diferido de `Pop`/`JoinArrays` conserva su variable del solver hasta que llega el testigo; la proyección anidada sigue los hijos del array correcto.
 
 ## Conformidad normativa
