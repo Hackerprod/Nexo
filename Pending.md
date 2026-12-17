@@ -1,5 +1,12 @@
 # Nexo — Pendientes
 
+## F5 B4/L08 — adjudicaciones y deudas del coordinador (2026-12-17)
+
+- [C0, dueño coordinador] El auditor `scripts/i07c_c0_span_audit.py` acepta dos sitios revisados nuevos en `retain_array_intrinsic_result` (`self.graph.expr_vars.insert(span_key(span), variable)` y `self.graph.mark(span_key(span), OccurrenceFlag::Deferred)`): ambos son la misma ocurrencia de expresión y alimentan el mapa de ocurrencias que usa `lower`, no el estado del solver; con ellos la auditoría de sitios cuenta `240 (+7 reviewed)`. La auditoría completa y su `--self-test` siguen fallando por el ancla obsoleta `types.rs:7078` (dueño sesión i07c, revisión 2026-12-19).
+- [B5, dueño coordinador] 18 fixtures del ADR quedan PENDIENTE por `const` (B06, H10–H11, N02–N03, N06–N09, P01–P03, P07–P09, Q04–Q06): deben pasar a PASA al cerrar L09/L10.
+- [Mutación nominal, dueño coordinador, revisión **2026-12-19**] «omitir la verificación temprana de IR» y la variante de ruta interna de `Push`/liberación pasan suites completas sin programa distinguidor; reexaminar al tocar `lower.rs`/`machine.rs`. D no entregó su informe final de ronda 3 por el límite de uso de Codex (hasta 2026-12-21); repetir sus variantes con suites completas cuando haya cuota.
+- [ICE heredados, dueño coordinador] Los tres `internal_error` de índice Bool registrados en esta sección de B4 existen en la base; el candidato los convierte en NX-E0103. Siguen fechados.
+
 ## F5 B4/L08 c4 — cierre del implementador (2026-12-16)
 
 - [Validación, dueño coordinador, revisión 2026-12-19] Repetir D y D' con contexto limpio sobre el testigo de `Push` y la [evidencia c4](docs/validation/F0-0005-L08-c4-evidence.md). El barrido terminó con 302.400 fuentes únicas y cero categorías inesperadas; la conformidad automática del ADR registra 74 PASA, 0 FALLA y 18 PENDIENTE-NORMATIVO L09/L10. La implementación aún no tiene PASS independiente y F5 no está aprobada.

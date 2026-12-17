@@ -1,5 +1,9 @@
 # Continuación de Nexo
 
+## F5 B4/L08 — integrado en `main` (2026-12-17)
+
+El coordinador integra B4/L08 con el commit de pruebas y notas sobre `f5-b4-l08@542602f`. El solver decide los constructores pendientes (`Some`/`None`/`Ok`/`Err`/`[]`) al cerrar la función y el valor de `Push(edit a,v)` es testigo del tipo del elemento de un `[]` pendiente, conforme a F5-A03 del ADR. La nueva prueba `analysis_diagnostics_report_the_requested_f5_profile_id` fija el id de perfil de los diagnósticos de análisis (cierra el superviviente con programa distinguidor de D' r3). Primera aceptación pública F5 verificada: objetivo 17/29, F5-P04 y F5-P05 aceptados y ejecutados. Quedan para B5 los 18 casos del ADR que dependen de `const`.
+
 ## F5 B4/L08 c4 — testigo de `Push` comprobado por el implementador (2026-12-16)
 
 La rama `f5-b4-l08` aplica la decisión del coordinador para F5-A03: el valor de `Push(edit a,v)` fija el elemento abierto de `[]`. El negativo normativo entrega NX-E0102/`type_mismatch` en `[46,50)` con origen `[31,32)` y el positivo ejecuta. El [arnés del ADR](docs/validation/F0-0005-L08-c4-adr-conformance.md) da 74 PASA, 0 FALLA y 18 PENDIENTE-NORMATIVO L09/L10. El [barrido](docs/validation/F0-0005-L08-c4-push-sweep.md) terminó con 302.400 fuentes únicas, 151.200 aceptaciones, 151.200 conflictos exactos y cero inesperados. La [evidencia del corte](docs/validation/F0-0005-L08-c4-evidence.md) registra puerta completa en clon limpio (2.369 debug, 2.371 release), RD 152/152 por modo, identidad histórica 2.704 + 8, margen `/MAP` +10.840 B y objetivo 17/29. Sensibilidad: 11 variantes detectadas y una superviviente nominal con revisión fechada en `Pending.md`. La revisión independiente D/D' y la aprobación de F5 siguen pendientes.
