@@ -1,5 +1,11 @@
 # Nexo — Pendientes
 
+## F5 B4/L08 c4 — cierre del implementador (2026-12-16)
+
+- [Validación, dueño coordinador, revisión 2026-12-19] Repetir D y D' con contexto limpio sobre el testigo de `Push` y la [evidencia c4](docs/validation/F0-0005-L08-c4-evidence.md). El barrido terminó con 302.400 fuentes únicas y cero categorías inesperadas; la conformidad automática del ADR registra 74 PASA, 0 FALLA y 18 PENDIENTE-NORMATIVO L09/L10. La implementación aún no tiene PASS independiente y F5 no está aprobada.
+- [C, dueño coordinador, revisión antes del 2026-12-19] `early_ir_verification_omitted` sobrevivió nominalmente al filtro y a las suites completas `default` debug/release; buscar un programa distinguidor en la próxima campaña sobre el código vigente o demostrar la equivalencia de precedencia. [Informe de sensibilidad](docs/validation/F0-0005-L08-c4-sensitivity.md). No se atribuye equivalencia ni defecto sin programa.
+- [C0, dueño coordinador, revisión 2026-12-19] Sigue obsoleta el ancla `src/check/types.rs:7078` de la auditoría heredada; esta subtarea solo la registró, sin modificarla.
+
 ## F5 B4/L08 — decisión F5-A03 (2026-12-16)
 
 - [Resuelto por el coordinador: manda el ADR §10] El valor del primer `Push(edit a,v)` es testigo del elemento de `[]`: `var a=[];Push(edit a,1)` se acepta; el segundo valor `true` produce NX-E0102/type_mismatch en `[46,50)` con origen I64 en `[31,32)`. La entrada histórica inferior conserva el conflicto para trazabilidad. D y D' aún deben validar la implementación y el barrido completo.

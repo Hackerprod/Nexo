@@ -1,0 +1,11 @@
+{
+  "programs": 302400,
+  "unique": 302400,
+  "sha256": "d0a8b7f890b76ac3f4949ab41f9b83615e8444ba802c25c974e5cfa86478b029",
+  "workers": 24,
+  "counts": {
+    "expected_conflict:NX-E0103/:NX-E0103/": 151200,
+    "accepted:NX-E0103/:NX-E0103/": 151200
+  },
+  "examples": []
+}

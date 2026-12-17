@@ -1,5 +1,9 @@
 # Recuperación de Nexo
 
+## F5 B4/L08 c4 — relevo del testigo de `Push` (2026-12-16)
+
+Trabajar sobre `origin/f5-b4-l08`, nunca `main`; consultar [la evidencia c4](docs/validation/F0-0005-L08-c4-evidence.md), el [barrido](docs/validation/F0-0005-L08-c4-push-sweep.md) y la [conformidad del ADR](docs/validation/F0-0005-L08-c4-adr-conformance.md). El árbol de núcleo y pruebas `3808d5c` pasó la puerta completa; el commit posterior `5087685` pasó otra puerta completa en clon limpio con `.git` y 24 trabajadores. Barrido final 302.400/302.400 fuentes, cero inesperados; RD 152/152 por modo, identidad 2.704 + 8, `/MAP` +10.840 B, objetivo 17/29. La variante IR superviviente es deuda [C] fechada; el ancla C0 obsoleta `types.rs:7078` permanece anotada y no se reparó aquí. Verificar `git fetch`, HEAD remoto y árbol antes de D/D'; no atribuir PASS independiente ni aprobación de F5 a esta evidencia del implementador.
+
 ## F5 B4/L08 — campaña r2 terminada (2026-12-16)
 
 El barrido exhaustivo de `scripts/f5_sweep/constructor_late.py` terminó con exit 0: 304.776 fuentes únicas, cero categorías inesperadas. El JSON, su hash y el desglose están en `docs/validation/F0-0005-L08-r2-evidence.md`; el log y el informe bruto están fuera del repositorio en `D:/nexo-work/`. La puerta completa se ejecutó sobre `bfd64082` en clon limpio con `.git`; los commits siguientes solo añadieron documentación, sin cambios en `src/`, `tests/`, `scripts/` ni manifiestos. Comprobar `origin/f5-b4-l08` y el árbol antes de continuar. D/D' aún deben validar y el conflicto F5-A03 permanece visible en `Pending.md`.

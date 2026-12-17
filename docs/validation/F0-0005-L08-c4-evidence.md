@@ -1,5 +1,9 @@
 # F0-0005 L08 c4 — evidencia del testigo de `Push`
 
+## Cierre de la comprobación del implementador
+
+El [barrido factorial completo](F0-0005-L08-c4-push-sweep.md) terminó con exit 0: **302.400/302.400 fuentes únicas**, 24 trabajadores, 151.200 aceptaciones desde NX-E0103 en ambas bases, 151.200 conflictos NX-E0102 exactos desde NX-E0103 en ambas bases y **cero categorías inesperadas**. El JSON versionado contiene el SHA-256 del corpus, el desglose y el comando reproducible. La [sensibilidad](F0-0005-L08-c4-sensitivity.md) detectó 11/12 variantes por fallo de test; la superviviente nominal `early_ir_verification_omitted` queda como deuda [C] fechada para la siguiente campaña, sin declarar equivalencia. La segunda puerta completa, RD 152/152 por modo, identidad 2.704 + 8, `/MAP` +10.840 B y objetivo 17/29 constan abajo. **D y D' deben validar de forma independiente; F5 no está aprobada.**
+
 ## Segunda puerta completa sobre `5087685`
 
 En un clon limpio con `.git` de `5087685a6a73431396bcdea1127cc4eb9502abcb`, `CARGO_BUILD_JOBS=24`, `NEXTEST_TEST_THREADS=24`, `CARGO_TARGET_DIR=C:/nexo-work/target-sol-b4-c4-gate` y rustc 1.99.1, `sh scripts/validate.sh` terminó con exit 0: fmt, Clippy `-D warnings`, selección nextest, 2.369/2.369 pruebas debug, 2.371/2.371 release y sondas TYPES `option_match126`/`result_match126` 5/5 cada una a 65 KiB. Log `D:/nexo-work/sol-b4-c4-gate-final2.log`, SHA-256 `efe8effaa4cfc9a11e5a22481e2395cbb9601aff685d075df12c0a41e1ca25e7`. Entre `3808d5c` y `5087685` solo cambiaron la documentación y la procedencia escrita por el informe de sensibilidad; el código de núcleo y las pruebas conservan el árbol verde anterior. El barrido de 302.400 fuentes sigue en ejecución; este hito no declara cierre ni PASS independiente.

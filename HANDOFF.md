@@ -1,5 +1,9 @@
 # Continuación de Nexo
 
+## F5 B4/L08 c4 — testigo de `Push` comprobado por el implementador (2026-12-16)
+
+La rama `f5-b4-l08` aplica la decisión del coordinador para F5-A03: el valor de `Push(edit a,v)` fija el elemento abierto de `[]`. El negativo normativo entrega NX-E0102/`type_mismatch` en `[46,50)` con origen `[31,32)` y el positivo ejecuta. El [arnés del ADR](docs/validation/F0-0005-L08-c4-adr-conformance.md) da 74 PASA, 0 FALLA y 18 PENDIENTE-NORMATIVO L09/L10. El [barrido](docs/validation/F0-0005-L08-c4-push-sweep.md) terminó con 302.400 fuentes únicas, 151.200 aceptaciones, 151.200 conflictos exactos y cero inesperados. La [evidencia del corte](docs/validation/F0-0005-L08-c4-evidence.md) registra puerta completa en clon limpio (2.369 debug, 2.371 release), RD 152/152 por modo, identidad histórica 2.704 + 8, margen `/MAP` +10.840 B y objetivo 17/29. Sensibilidad: 11 variantes detectadas y una superviviente nominal con revisión fechada en `Pending.md`. La revisión independiente D/D' y la aprobación de F5 siguen pendientes.
+
 ## F5 B4/L08 — resultado de la campaña r2 (2026-12-16)
 
 El barrido nuevo de restricciones posteriores terminó **304.776/304.776 fuentes únicas, cero categorías inesperadas**: 253.980 aceptaciones desde L07 en ambas bases y 50.796 aceptaciones que la rama anterior ya contenía. El informe y los SHA-256 están en `docs/validation/F0-0005-L08-r2-evidence.md`. Siguen pendientes la revisión independiente D/D', la decisión normativa F5-A03 descrita en `Pending.md` y el ancla C0 de i07c. La puerta completa en clon limpio, RD 152/152, identidad histórica 2.704 + 8, objetivo 17/29 y margen `/MAP` +10.840 B constan en la misma evidencia; no se declara aprobada F5.
