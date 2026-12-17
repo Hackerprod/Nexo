@@ -301,8 +301,9 @@ fn analysis_diagnostics_report_the_requested_f5_profile_id() {
     // no test pinned the profile id of a diagnostic produced during analysis (before runtime).
     for id in F5_PROFILES {
         let compiler = ReducedProfile::from_id(id).unwrap();
-        let error = compile_scalar_with_profile("case.n", "fn Main(){let x=true*2;}", compiler, true)
-            .expect_err("a Bool operand of `*` is rejected during analysis");
+        let error =
+            compile_scalar_with_profile("case.n", "fn Main(){let x=true*2;}", compiler, true)
+                .expect_err("a Bool operand of `*` is rejected during analysis");
         let nexo::ir::CompileError::Rejected(diagnostics) = error else {
             panic!("{id}: expected a semantic rejection");
         };
