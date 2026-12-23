@@ -1,0 +1,15 @@
+// T04. Añadir una fila puede reservar: `no_alloc` lo rechaza.
+//! NX-E0412 `no_alloc`
+use std.table.{Table, TableLayout, UniqueTableView, Soa, Aos};
+
+@derive(Format, PartialEq)
+struct Punto {
+    x: I64;
+    y: I64;
+}
+
+fn Mete(t: edit Table<Punto, Soa>) with no_alloc {
+    edit t.Push(Punto(1, 2));
+}
+
+fn Main() {}

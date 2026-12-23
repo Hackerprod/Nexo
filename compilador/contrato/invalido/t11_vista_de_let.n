@@ -1,0 +1,21 @@
+// T11 y P03. Una tabla de `let` no se puede tener para cambiarla.
+//! NX-E0105 `u`
+use std.table.{Table, TableLayout, UniqueTableView, Soa, Aos};
+
+@derive(Format, PartialEq)
+struct Punto {
+    x: I64;
+    y: I64;
+}
+
+fn Cambiar(p: edit Punto) {
+    p.x = 1;
+}
+
+fn Main() {
+    var t = Table<Punto, layout: Soa>.FromValues([Punto(1, 2)]);
+    let u = t;
+    with u.PrepareUnique() as v {
+        v.Row(0).x = 1;
+    }
+}

@@ -1,0 +1,19 @@
+// T10. Una closure que se quedó la lista tampoco sale.
+//! NX-E1104 `move g`
+use std.memory;
+use std.memory.{Region, RegionArray};
+
+fn Main() {
+    region r(capacity: 100) {
+        var xs = memory.NewArray<I64>(using: r);
+        let f = fn() {
+            region s(capacity: 9) {
+                let ys = memory.NewArray<I64>(using: s);
+                let g = fn [move ys]() -> I64 {
+                    return Len(ys);
+                };
+                return move g;
+            }
+        };
+    }
+}

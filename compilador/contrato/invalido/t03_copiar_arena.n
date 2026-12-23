@@ -1,0 +1,8 @@
+// T03. Copiar una arena daría dos con los mismos identificadores.
+//! NX-E0201 `a`
+use std.arena;
+
+fn Main() {
+    let a = arena.New<I64>();
+    let b = a;
+}

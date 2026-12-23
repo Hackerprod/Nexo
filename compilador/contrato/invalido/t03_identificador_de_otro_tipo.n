@@ -1,0 +1,10 @@
+// T03. El de una arena de textos no vale en una de números.
+//! NX-E0102 `id`
+use std.arena;
+
+fn Main() {
+    var a = arena.New<I64>();
+    var b = arena.New<String>();
+    let id = edit b.Insert("a");
+    Print(a.Has(id));
+}

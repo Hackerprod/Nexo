@@ -1,0 +1,9 @@
+// T12. Las disposiciones las pone el lenguaje.
+//! NX-E0110 `TableLayout`
+use std.table.{Table, TableLayout};
+
+struct Mia {}
+
+impl TableLayout for Mia {}
+
+fn Main() {}

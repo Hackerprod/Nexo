@@ -1,0 +1,10 @@
+// T10 y P05. Abrir una región pide su bloque al sistema.
+//! NX-E0416 `no_heap_alloc`
+use std.memory;
+use std.memory.{Region, RegionArray};
+
+fn F() with no_heap_alloc {
+    region r(capacity: 100) {}
+}
+
+fn Main() {}

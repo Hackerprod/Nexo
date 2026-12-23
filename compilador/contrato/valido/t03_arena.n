@@ -1,0 +1,109 @@
+// T03. Un identificador viejo no llega al nodo que ocupa su sitio, ni a otra arena.
+//> true
+//> raíz
+//>   x de raíz
+//>   y
+//> true
+//> false true false 3
+//> raíz
+//> (borrado)
+//>   y
+//> false
+//> false
+//> false false true
+//> Some(0)
+//> Some(1)
+//> Some(2)
+//> Some(3)
+//> Some(4)
+//> false
+//> false
+//> false
+//> false
+//> false
+//> Some(9)
+//> cierra 1
+//> 2
+//> true
+//> 1
+//> cierra 2
+//> true
+//> cierra 3
+use std.arena;
+use std.arena.{Arena, Id};
+
+struct Nodo {
+    nombre: String;
+    hijos: Array<Id<Nodo>>;
+}
+
+struct Rec {
+    n: I64;
+}
+
+impl Resource for Rec {
+    fn Close(self: edit) {
+        Print("cierra {self.n}");
+    }
+}
+
+fn Pinta(a: view Arena<Nodo>, id: view Id<Nodo>, nivel: view I64) {
+    match a.Get(id) {
+        None => {
+            Print("(borrado)");
+        },
+        Some(n) => {
+            Print("{"  ".Repeat(nivel)}{n.nombre}");
+            for h in n.hijos {
+                Pinta(a, h, nivel + 1);
+            }
+        }
+    }
+}
+
+fn Main() {
+    var a = arena.New<Nodo>();
+    let raiz = edit a.Insert(Nodo("raíz", []));
+    let x = edit a.Insert(Nodo("x", []));
+    let y = edit a.Insert(Nodo("y", []));
+    Print(edit a.EditTwo(raiz, x, fn(r: edit Nodo, h: edit Nodo) {
+        Push(edit r.hijos, x);
+        Push(edit r.hijos, y);
+        h.nombre = "x de {r.nombre}";
+    }));
+    Pinta(a, raiz, 0);
+    Print((edit a.Remove(x)).IsSome());
+    let z = edit a.Insert(Nodo("z", []));
+    Print("{a.Has(x)} {a.Has(z)} {x == z} {a.Len()}");
+    Pinta(a, raiz, 0);
+    Print(edit a.Edit(x, fn(n: edit Nodo) {
+        n.nombre = "mal";
+    }));
+    Print(edit a.EditTwo(y, y, fn(p: edit Nodo, q: edit Nodo) {}));
+    var b = arena.New<Nodo>();
+    let w = edit b.Insert(Nodo("w", []));
+    Print("{a.Has(w)} {b.Has(raiz)} {b.Has(w)}");
+    var pocos = arena.New<I64>(turns: 2);
+    var ids: Array<Id<I64>> = [];
+    for i in 0..<5 {
+        let id = edit pocos.Insert(i);
+        Push(edit ids, id);
+        Print(edit pocos.Remove(id));
+    }
+    let vivo = edit pocos.Insert(9);
+    for id in ids {
+        Print(pocos.Has(id));
+    }
+    Print(pocos.Get(vivo));
+    var rs = arena.New<Rec>();
+    let r1 = edit rs.Insert(Rec(1));
+    let r2 = edit rs.Insert(Rec(2));
+    Drop(edit rs.Remove(r1));
+    Print(rs.View(r2, fn(r: view Rec) {
+        Print(r.n);
+    }));
+    Print(Len(rs.Ids()));
+    edit rs.Clear();
+    Print(rs.IsEmpty());
+    let r3 = edit rs.Insert(Rec(3));
+}

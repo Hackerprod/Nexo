@@ -1,0 +1,18 @@
+// T11. `with … as` es solo para vistas exclusivas.
+//! NX-E0102 `t`
+use std.table.{Table, TableLayout, UniqueTableView, Soa, Aos};
+
+@derive(Format, PartialEq)
+struct Punto {
+    x: I64;
+    y: I64;
+}
+
+fn Cambiar(p: edit Punto) {
+    p.x = 1;
+}
+
+fn Main() {
+    var t = Table<Punto, layout: Soa>.FromValues([Punto(1, 2)]);
+    with t as v {}
+}

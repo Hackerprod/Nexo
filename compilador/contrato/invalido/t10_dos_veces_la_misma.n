@@ -1,0 +1,13 @@
+// T10 y P03. Dos regiones cualesquiera no esconden que es la misma lista.
+//! NX-E1105 `xs`
+use std.memory;
+use std.memory.{Region, RegionArray};
+
+fn Dos<A: Region, B: Region>(a: edit RegionArray<I64, A>, b: view RegionArray<I64, B>) {}
+
+fn Main() {
+    region r(capacity: 100) {
+        var xs = memory.NewArray<I64>(using: r);
+        Dos(edit xs, xs);
+    }
+}

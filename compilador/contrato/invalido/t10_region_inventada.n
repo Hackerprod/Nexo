@@ -1,0 +1,9 @@
+// T10. Las regiones las abre `region`.
+//! NX-E0110 `Region`
+use std.memory.{Region};
+
+struct Mia {}
+
+impl Region for Mia {}
+
+fn Main() {}

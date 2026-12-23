@@ -1,0 +1,7 @@
+// T03. Un identificador no se inventa.
+//! NX-E1308 `Id<I64>(1, 0, 1)`
+use std.arena.{Id};
+
+fn Main() {
+    let id = Id<I64>(1, 0, 1);
+}

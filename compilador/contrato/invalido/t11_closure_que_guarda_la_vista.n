@@ -1,0 +1,23 @@
+// T11 y T10. Una closure que la captura no puede guardarse.
+//! NX-E1104 `f`
+use std.table.{Table, TableLayout, UniqueTableView, Soa, Aos};
+
+@derive(Format, PartialEq)
+struct Punto {
+    x: I64;
+    y: I64;
+}
+
+fn Cambiar(p: edit Punto) {
+    p.x = 1;
+}
+
+fn Main() {
+    var t = Table<Punto, layout: Soa>.FromValues([Punto(1, 2)]);
+    with t.PrepareUnique() as v {
+        let f = fn [edit v]() {
+            v.Row(0).x = 1;
+        };
+        let g = [f];
+    }
+}

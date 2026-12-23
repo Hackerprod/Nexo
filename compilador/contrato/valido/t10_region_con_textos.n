@@ -1,0 +1,39 @@
+// T10. Los elementos que tienen lo suyo lo sueltan antes que la región su bloque.
+//> [texto 0!, texto 1!, texto 2!]
+//> cierra 3
+//> fin
+//> cierra 2
+//> cierra 1
+//> fuera
+use std.memory;
+use std.memory.{Region, RegionArray};
+
+struct Ficha {
+    id: I64;
+}
+
+impl Resource for Ficha {
+    fn Close(self: edit) {
+        Print("cierra {self.id}");
+    }
+}
+
+fn Main() {
+    region r(capacity: 1000) {
+        var ts = memory.NewArray<String>(using: r);
+        for i in 0..<3 {
+            Push(edit ts, "texto {i}");
+        }
+        for edit t in ts {
+            t = "{t}!";
+        }
+        Print(ts);
+        var fs = memory.NewArray<Ficha>(using: r);
+        for i in 1..=3 {
+            Push(edit fs, Ficha(i));
+        }
+        Drop(Pop(edit fs));
+        Print("fin");
+    }
+    Print("fuera");
+}

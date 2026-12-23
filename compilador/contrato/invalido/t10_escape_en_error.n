@@ -1,0 +1,13 @@
+// T10. Un error no puede llevarse algo de la región.
+//! NX-E1104 `xs`
+use std.memory;
+use std.memory.{Region, RegionArray};
+
+fn F() -> Result<I64, Array<I64>> {
+    region r(capacity: 100) {
+        let xs = memory.NewArray<I64>(using: r);
+        return Err(xs);
+    }
+}
+
+fn Main() {}

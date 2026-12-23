@@ -1,0 +1,14 @@
+// T10. Una closure que solo la mira no puede guardarse.
+//! NX-E1104 `f`
+use std.memory;
+use std.memory.{Region, RegionArray};
+
+fn Main() {
+    region r(capacity: 100) {
+        var xs = memory.NewArray<I64>(using: r);
+        let f = fn [view xs]() -> I64 {
+            return Len(xs);
+        };
+        let fs = [f];
+    }
+}

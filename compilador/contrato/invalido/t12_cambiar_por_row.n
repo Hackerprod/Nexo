@@ -1,0 +1,18 @@
+// T12. `Row` solo lee.
+//! NX-E0105 `t.Row(0).x`
+use std.table.{Table, TableLayout, UniqueTableView, Soa, Aos};
+
+@derive(Format, PartialEq)
+struct Punto {
+    x: I64;
+    y: I64;
+}
+
+fn Cambiar(p: edit Punto) {
+    p.x = 1;
+}
+
+fn Main() {
+    var t = Table<Punto, layout: Soa>.FromValues([Punto(1, 2)]);
+    t.Row(0).x = 5;
+}

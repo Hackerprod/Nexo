@@ -1,0 +1,15 @@
+// T12 y T02. Las filas se copian, así que no pueden llevar recursos.
+//! NX-E0201 `Table<Archivo, layout: Soa>.FromValues([])`
+use std.table.{Table, Soa};
+
+struct Archivo {
+    id: I64;
+}
+
+impl Resource for Archivo {
+    fn Close(self: edit) {}
+}
+
+fn Main() {
+    let t = Table<Archivo, layout: Soa>.FromValues([]);
+}

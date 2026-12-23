@@ -1,0 +1,20 @@
+// T10. Ni dentro de un struct dentro de un `Option`.
+//! NX-E1104 `Some(move c)`
+use std.memory;
+use std.memory.{Region, RegionArray};
+
+struct Caja<R: Region> {
+    xs: RegionArray<I64, R>;
+}
+
+fn Main() {
+    region r(capacity: 100) {
+        var xs = memory.NewArray<I64>(using: r);
+        let f = fn() {
+            region s(capacity: 9) {
+                let c = Caja(memory.NewArray<I64>(using: s));
+                return Some(move c);
+            }
+        };
+    }
+}

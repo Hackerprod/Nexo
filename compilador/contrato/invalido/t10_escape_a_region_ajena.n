@@ -1,0 +1,12 @@
+// T10. Ni haciéndola pasar por la de quien llama.
+//! NX-E1104 `r`
+use std.memory;
+use std.memory.{Region, RegionArray};
+
+fn F<R: Region>(using: view R) -> RegionArray<I64, R> {
+    region r(capacity: 100) {
+        return memory.NewArray<I64>(using: r);
+    }
+}
+
+fn Main() {}

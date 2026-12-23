@@ -1,0 +1,20 @@
+// T12 y D07. Una fila que no existe es un fallo, también por columnas.
+//> 2
+//~ fallo: índice 1 fuera de rango (longitud 1) en t12_fila_fuera.n:17:9
+//x 101
+use std.table.{Table, TableLayout, UniqueTableView, Soa, Aos};
+
+@derive(Format, PartialEq)
+struct Punto {
+    x: I64;
+    y: I64;
+}
+
+fn Main() {
+    let t = Table<Punto, layout: Soa>.FromValues([Punto(1, 2)]);
+    var i = 0;
+    while true {
+        Print(t.Row(i).y);
+        i += 1;
+    }
+}

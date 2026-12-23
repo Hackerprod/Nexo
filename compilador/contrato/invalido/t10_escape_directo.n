@@ -1,0 +1,13 @@
+// T10. Una lista de la región no se devuelve.
+//! NX-E1104 `xs`
+use std.memory;
+use std.memory.{Region, RegionArray};
+
+fn F() -> Array<I64> {
+    region r(capacity: 100) {
+        let xs = memory.NewArray<I64>(using: r);
+        return xs;
+    }
+}
+
+fn Main() {}

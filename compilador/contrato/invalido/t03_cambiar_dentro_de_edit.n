@@ -1,0 +1,11 @@
+// T03 y P03. Mientras se cambia un nodo, la arena está prestada.
+//! NX-E1105 `a`
+use std.arena;
+
+fn Main() {
+    var a = arena.New<I64>();
+    let id = edit a.Insert(1);
+    edit a.Edit(id, fn [edit a, view id](n: edit I64) {
+        Drop(edit a.Remove(id));
+    });
+}

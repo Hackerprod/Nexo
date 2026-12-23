@@ -1,0 +1,17 @@
+// T10. `value:` no saca nada de una región abierta en su rama.
+//! NX-E1104 `memory.NewArray<I64>(using: s)`
+use std.memory;
+use std.memory.{Region, RegionArray};
+
+fn Main() {
+    region r(capacity: 100) {
+        var xs = memory.NewArray<I64>(using: r);
+        let ys = match 1 {
+            _ => {
+                region s(capacity: 9) {
+                    value: memory.NewArray<I64>(using: s);
+                }
+            }
+        };
+    }
+}

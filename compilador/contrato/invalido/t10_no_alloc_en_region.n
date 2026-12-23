@@ -1,0 +1,10 @@
+// T10 y P05. `no_alloc` tampoco deja ocupar sitio en una región.
+//! NX-E0412 `no_alloc`
+use std.memory;
+use std.memory.{Region, RegionArray};
+
+fn F<R: Region>(xs: edit RegionArray<I64, R>) with no_alloc {
+    Push(edit xs, 1);
+}
+
+fn Main() {}

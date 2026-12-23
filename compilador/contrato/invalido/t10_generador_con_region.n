@@ -1,0 +1,15 @@
+// T10 y T22. Un generador puede durar más: no se la queda.
+//! NX-E1110 `G(move xs)`
+use std.memory;
+use std.memory.{Region, RegionArray};
+
+gen fn G<T>(x: move T) -> I64 {
+    yield 1;
+}
+
+fn Main() {
+    region r(capacity: 100) {
+        var xs = memory.NewArray<I64>(using: r);
+        let g = G(move xs);
+    }
+}

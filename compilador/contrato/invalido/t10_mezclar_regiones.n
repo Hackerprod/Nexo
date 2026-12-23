@@ -1,0 +1,14 @@
+// T10. Lo de una región no se guarda en la lista de otra.
+//! NX-E1104 `move ys`
+use std.memory;
+use std.memory.{Region, RegionArray};
+
+fn Main() {
+    region r(capacity: 100) {
+        var xs = memory.NewArray<I64>(using: r);
+        region s(capacity: 9) {
+            let ys = memory.NewArray<I64>(using: s);
+            xs = move ys;
+        }
+    }
+}

@@ -1,0 +1,15 @@
+// T10. Quien espera un Array para cambiarlo no recibe una lista de región.
+//! NX-E1104 `edit xs`
+use std.memory;
+use std.memory.{Region, RegionArray};
+
+fn Mete(xs: edit Array<I64>) {
+    Push(edit xs, 1);
+}
+
+fn Main() {
+    region r(capacity: 100) {
+        var xs = memory.NewArray<I64>(using: r);
+        Mete(edit xs);
+    }
+}
