@@ -25,10 +25,10 @@ puede prometer: `with no_io, no_block, no_suspend`
 nexo> :effects 1 + 1
 puede prometer: `with no_alloc, no_io, no_block, no_suspend`
 nexo> :effects "a{1}"
-reserva memoria en :effects:1
+reserva memoria
 puede prometer: `with no_io, no_block, no_suspend`
 nexo> :effects Print(1)
-hace entrada o salida en :effects:1
+hace entrada o salida
 puede prometer: `with no_alloc, no_block, no_suspend`
 nexo> use std.fs
 nexo> :effects fs.ReadText("a")
@@ -48,7 +48,7 @@ nexo> :cost Id
 depende de los tipos: pregunta por una llamada concreta, como `:cost F(1)`
 nexo> :cost Id([1])
 puede reservar memoria en 2 sitios:
-  crea una lista en :cost:1
+  crea una lista aquí mismo
   copia una lista en entrada 1:1
 cuánta y cuántas veces depende de los datos, y aquí no se mide
 nexo> fn Lista(n: view I64) -> Array<I64> { var xs: Array<I64> = []; for i in 0..<n { Push(edit xs, i); } return move xs; }
@@ -78,8 +78,8 @@ error[NX-E0102]: se esperaba `I64` y hay `String`
   |
 2 |     return "a";
   |            ^^^
-nexo> :load CARPETA/aparte/noexiste.n
-error: no puedo leer CARPETA/aparte/noexiste.n: No such file or directory (os error 2)
+nexo> :load CARPETA/aparte/con_c.n
+cargado: CARPETA/aparte/con_c.n
 nexo> fn Medio() {
   ... :cancel
 nexo> :nada

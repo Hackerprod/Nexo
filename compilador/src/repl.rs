@@ -121,7 +121,7 @@ impl Repl<'_> {
         if self.execute(path, &src, false) { self.say(&format!("cargado: {path}")); }
     }
     fn effects(&mut self, list: &[(u8, String)]) {
-        for (_, why) in list { self.say(why); }
+        for (_, why) in list { self.say(&why.replace(" en :effects:1", "")); }
         let free: Vec<_> = [(ALLOC, "no_alloc"), (IO, "no_io"), (BLOCK, "no_block"), (SUSPEND, "no_suspend")].iter().filter(|e| list.iter().all(|x| x.0 != e.0)).map(|e| e.1).collect();
         self.say(&if free.is_empty() { "no puede prometer nada con `with`".into() } else { format!("puede prometer: `with {}`", free.join(", ")) });
     }
@@ -129,7 +129,7 @@ impl Repl<'_> {
         let Some(list) = list else { return self.say("depende de los tipos: pregunta por una llamada concreta, como `:cost F(1)`") };
         if list.is_empty() { return self.say("no reserva memoria; comprobado en todo lo que llama"); }
         self.say(&format!("puede reservar memoria en {}:", if list.len() == 1 { "1 sitio".into() } else { format!("{} sitios", list.len()) }));
-        for s in list.iter().take(12) { self.say(&format!("  {} {}{}", s.what, s.place, if s.again { ", y puede repetirse" } else { "" })); }
+        for s in list.iter().take(12) { self.say(&format!("  {} {}{}", s.what, s.place.replace("en :cost:1", "aquí mismo"), if s.again { ", y puede repetirse" } else { "" })); }
         if list.len() > 12 { self.say(&format!("  y {} más", list.len() - 12)); }
         self.say("cuánta y cuántas veces depende de los datos, y aquí no se mide");
     }
