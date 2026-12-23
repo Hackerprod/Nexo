@@ -22,7 +22,7 @@ copy /y "%~dp0GUIA.md" "%DEST%\" >nul
 xcopy /e /i /y /q "%~dp0ejemplos" "%DEST%\ejemplos" >nul
 "%DEST%\nexo.exe" version || exit /b 1
 if "%RUTA%"=="0" goto fin
-powershell -NoProfile -Command "$d=$env:DEST; $p=[string][Environment]::GetEnvironmentVariable('Path','User'); if (($p -split ';') -notcontains $d) { [Environment]::SetEnvironmentVariable('Path', ($p.TrimEnd(';')+';'+$d).TrimStart(';'), 'User') }" || (echo No pude cambiar el PATH: anade "%DEST%" a mano. & exit /b 1)
+powershell -NoProfile -Command "$d=$env:DEST; $k=[Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment',$true); $p=[string]$k.GetValue('Path','','DoNotExpandEnvironmentNames'); if (($p -split ';') -notcontains $d) { $k.SetValue('Path',(($p.TrimEnd(';')+';'+$d).TrimStart(';')),'ExpandString'); [Environment]::SetEnvironmentVariable('NEXO_AVISO',$null,'User') }" || (echo No pude cambiar el PATH: anade "%DEST%" a mano. & exit /b 1)
 echo Abre una consola nueva y prueba: nexo run "%DEST%\ejemplos\tareas.n"
 :fin
 echo Nexo esta en "%DEST%".
