@@ -1,0 +1,20 @@
+// Argumentos del programa, sin contar su nombre.
+@extern("cli_args") pub fn Args() -> Array<String>;
+
+pub fn Get(index: view I64) -> Option<String> { return Args().Get(index); }
+
+// El argumento, o el valor por defecto si no se dio.
+pub fn Positional(index: view I64, default: view String) -> Result<String, I64> {
+    match Get(index) {
+        Some(move value) => { return Ok(value); },
+        None => { return Ok(default); }
+    }
+}
+
+// El argumento, o el error -9301 si no se dio.
+pub fn Require(index: view I64) -> Result<String, I64> {
+    match Get(index) {
+        Some(move value) => { return Ok(value); },
+        None => { return Err(-9301); }
+    }
+}

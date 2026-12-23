@@ -1,0 +1,39 @@
+// Busca un texto en los archivos de una carpeta y sus subcarpetas.
+// Uso: nexo run buscar.n -- texto [carpeta]
+use std.app;
+use std.cli;
+use std.console;
+use std.fs;
+
+fn Buscar(ruta: view String, texto: view String) -> Result<I64, app.Error> {
+    var encontradas = 0;
+    if fs.IsDir(ruta) {
+        for nombre in fs.ListDir(ruta)? {
+            if nombre.StartsWith(".") { continue; }
+            encontradas += Buscar("{ruta}/{nombre}", texto)?;
+        }
+        return Ok(encontradas);
+    }
+    match fs.ReadLines(ruta) {
+        Ok(lineas) => {
+            for n in 0..<lineas.Len() {
+                if lineas[n].Contains(texto) {
+                    console.Println("{ruta}:{n + 1}: {lineas[n].Trim()}")?;
+                    encontradas += 1;
+                }
+            }
+        },
+        // Una imagen o un programa no son texto: se pasan por alto.
+        Err(-9120) => { },
+        Err(codigo) => { console.PrintError("{ruta}: {app.Describe(codigo)}")?; }
+    }
+    return Ok(encontradas);
+}
+
+fn Main() -> Result<(), app.Error> {
+    let texto = cli.Require(0)?;
+    let carpeta = cli.Positional(1, default: ".")?;
+    let encontradas = Buscar(carpeta, texto)?;
+    console.Println("{encontradas} líneas con «{texto}»")?;
+    return Ok(());
+}

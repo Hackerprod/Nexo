@@ -1,0 +1,33 @@
+// Adivina un número del 1 al 100.
+// Uso: nexo run adivina.n
+use std.app;
+use std.console;
+use std.parse;
+use std.random;
+use std.time;
+
+fn Main() -> Result<(), app.Error> {
+    var azar = random.New(time.UnixMillis());
+    let secreto = edit azar.Between(1, 100);
+    var intentos = 0;
+    console.Println("He pensado un número del 1 al 100.")?;
+    while true {
+        let respuesta = console.Ask("¿Cuál es? ")?;
+        if respuesta.IsEmpty() {
+            console.Println("Era el {secreto}.")?;
+            break;
+        }
+        match parse.I64(respuesta.Trim()) {
+            Ok(numero) => {
+                intentos += 1;
+                if numero == secreto {
+                    console.Println("¡Sí! Lo has sacado en {intentos} intentos.")?;
+                    break;
+                }
+                if numero < secreto { console.Println("Es mayor.")?; } else { console.Println("Es menor.")?; }
+            },
+            Err(codigo) => { console.Println("Escribe solo un número.")?; }
+        }
+    }
+    return Ok(());
+}

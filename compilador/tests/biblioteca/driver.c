@@ -105,6 +105,9 @@ static int nx_program(void) {
         CASE(math_round) FLT(nx_math_round(a[0].f));
         CASE(math_sqrt) FLT(nx_math_sqrt(a[0].f));
         CASE(math_pow) FLT(nx_math_pow(a[0].f, a[1].f));
+        CASE(app_describe) STR(nx_app_describe(a[0].i));
+        CASE(app_report) STR(nx_app_report(a[0].i));
+        CASE(app_fail) INT(nx_app_fail(S(0)));
         CASE(fs_read_text) INT(nx_fs_read_text(S(0), S(1)));
         CASE(fs_write_text) INT(nx_fs_write_text(S(0), S(1), a[2].i != 0));
         CASE(fs_exists) BOOL(nx_fs_exists(S(0)));
