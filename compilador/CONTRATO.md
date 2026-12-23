@@ -56,15 +56,15 @@ Lo que el roadmap pide a esta fase y ya se ha hecho. Lo que falta está detrás.
 
 | Regla | Qué exige | Estado | Programas |
 |---|---|---|---|
-| EX03 | El programa oficial completo, por filas y por columnas, sin cambiar el algoritmo | FALTA | `ex03_por_columnas` `ex03_por_filas` |
-| T12 | Las dos disposiciones dan lo mismo: vacías, filas enteras, campos sueltos, salidas a medias y filas que no son struct | FALTA | `t12_tabla_vacia` `t12_fila_fuera` `t12_fila_entera` `t12_filas_y_salidas` `t12_tipos_en_filas` |
-| T12 | Las filas solo se cambian teniendo la tabla entera, y los errores lo explican | FALTA | `t12_cambiar_sin_vista` `t12_cambiar_por_row` `t12_prestar_row_con_edit` `t12_crecer_al_recorrer` `t12_disposiciones_distintas` `t12_indexar_tabla` `t12_disposicion_inventada` `t12_tabla_de_recursos` |
-| T11 | Una vista exclusiva: nadie más mira la tabla, y la vista no sale de su bloque | FALTA | `t11_copia_independiente` `t11_leer_durante_la_vista` `t11_dos_vistas` `t11_crecer_durante_la_vista` `t11_vista_que_escapa` `t11_entregar_la_vista` `t11_closure_que_guarda_la_vista` `t11_vista_de_let` `t11_vista_sin_with` `t11_with_de_otra_cosa` |
-| T04 y T11 | Preparar la vista y cambiar por ella no reserva; crecer sí, y `no_alloc` lo rechaza | FALTA | `t11_vista_sin_reserva` `t04_tabla_que_crece_sin_reservar` |
-| T10 | Regiones por bloque: se leen como un Array, se devuelven enteras y la capacidad agotada se ve | FALTA | `t10_region` `t10_region_con_textos` `t10_region_llena` `t10_region_negativa` `t10_regiones_anidadas` |
-| T10 | Nada de una región sale de ella: directo, en un campo, un error, una closure, un `value:`, un generador u otra región | FALTA | `t10_escape_directo` `t10_escape_a_region_ajena` `t10_escape_en_campo` `t10_escape_en_error` `t10_escape_en_closure` `t10_closure_que_presta` `t10_escape_en_valor` `t10_generador_con_region` `t10_mezclar_regiones` `t10_guardar_la_region` `t10_soltar_la_region` `t10_lista_que_no_es_array` `t10_dos_veces_la_misma` `t10_region_inventada` |
-| T10 y P05 | `no_alloc` cuenta las regiones y `no_heap_alloc` no | FALTA | `t10_region_sin_monton` `t10_no_alloc_en_region` `t10_abrir_sin_reservar` |
-| T03 | Arenas: un identificador viejo o de otra arena no llega a ningún nodo, tampoco al agotar las generaciones | FALTA | `t03_arena` `t03_generaciones_agotadas` `t03_fabricar_identificador` `t03_identificador_de_otro_tipo` `t03_copiar_arena` `t03_cambiar_dentro_de_edit` |
+| EX03 | El programa oficial completo, por filas y por columnas, sin cambiar el algoritmo | CUMPLE | `ex03_por_columnas` `ex03_por_filas` |
+| T12 | Las dos disposiciones dan lo mismo: vacías, filas enteras, campos sueltos, salidas a medias y filas que no son struct | CUMPLE | `t12_tabla_vacia` `t12_fila_fuera` `t12_fila_entera` `t12_filas_y_salidas` `t12_tipos_en_filas` |
+| T12 | Las filas solo se cambian teniendo la tabla entera, y los errores lo explican | CUMPLE | `t12_cambiar_sin_vista` `t12_cambiar_por_row` `t12_prestar_row_con_edit` `t12_crecer_al_recorrer` `t12_disposiciones_distintas` `t12_indexar_tabla` `t12_disposicion_inventada` `t12_tabla_de_recursos` |
+| T11 | Una vista exclusiva: nadie más mira la tabla, y la vista no sale de su bloque | CUMPLE | `t11_copia_independiente` `t11_leer_durante_la_vista` `t11_dos_vistas` `t11_crecer_durante_la_vista` `t11_vista_que_escapa` `t11_entregar_la_vista` `t11_closure_que_guarda_la_vista` `t11_vista_de_let` `t11_vista_sin_with` `t11_with_de_otra_cosa` |
+| T04 y T11 | Preparar la vista y cambiar por ella no reserva; crecer sí, y `no_alloc` lo rechaza | CUMPLE | `t11_vista_sin_reserva` `t04_tabla_que_crece_sin_reservar` |
+| T10 | Regiones por bloque: se leen como un Array, se devuelven enteras y la capacidad agotada se ve | CUMPLE | `t10_region` `t10_region_con_textos` `t10_region_llena` `t10_region_negativa` `t10_regiones_anidadas` |
+| T10 | Nada de una región sale de ella: directo, en un campo, un error, una closure, un `value:`, un generador u otra región | CUMPLE | `t10_escape_directo` `t10_escape_a_region_ajena` `t10_escape_en_campo` `t10_escape_en_error` `t10_escape_en_closure` `t10_closure_que_presta` `t10_escape_en_valor` `t10_generador_con_region` `t10_mezclar_regiones` `t10_guardar_la_region` `t10_soltar_la_region` `t10_lista_que_no_es_array` `t10_dos_veces_la_misma` `t10_region_inventada` |
+| T10 y P05 | `no_alloc` cuenta las regiones y `no_heap_alloc` no | CUMPLE | `t10_region_sin_monton` `t10_no_alloc_en_region` `t10_abrir_sin_reservar` |
+| T03 | Arenas: un identificador viejo o de otra arena no llega a ningún nodo, tampoco al agotar las generaciones | CUMPLE | `t03_arena` `t03_generaciones_agotadas` `t03_fabricar_identificador` `t03_identificador_de_otro_tipo` `t03_copiar_arena` `t03_cambiar_dentro_de_edit` |
 
 Lo que falta de F3, por lo que más aporta:
 

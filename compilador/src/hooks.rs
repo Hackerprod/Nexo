@@ -209,14 +209,16 @@ impl Checker {
         b.emit(Inst::Live(c, me.clone()));
         let dead = b.unless(c);
         if let Some(f) = self.direct(Hook::Close, t) { let u = b.local(UNIT); b.emit(Inst::Call(u, f, vec![Arg::Ref(me.clone())])); }
-        if let Ty::Array(e) = *self.types.get(t) {
+        // Una lista de región cierra sus elementos, y su memoria se queda en la región.
+        let list = match self.types.get(t) { Ty::Array(e) => Some((*e, me.clone())), Ty::Adt(a, x) if Some(*a) == self.special.regional => Some((x[0], part(&me, Proj::Field(0)))), _ => None };
+        if let Some((e, items)) = list {
             let n = b.local(I64);
-            b.emit(Inst::Len(n, me.clone()));
+            b.emit(Inst::Len(n, items.clone()));
             let top = b.here();
             b.emit(Inst::Bin(c, Bin::Gt, num(n), konst(0), I64));
             let out = b.unless(c);
             b.emit(Inst::Bin(n, Bin::Sub, num(n), konst(1), I64));
-            self.close_piece(&mut b, part(&me, Proj::Index(num(n))), e);
+            self.close_piece(&mut b, part(&items, Proj::Index(num(n))), e);
             b.emit(Inst::Jump(top));
             b.land(out);
         } else { self.by_variant(&mut b, t, Hook::Close, |s, b, _, ps| for (x, t) in ps.into_iter().rev() { s.close_piece(b, part(&Place::local(0), x), t); }); }

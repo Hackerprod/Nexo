@@ -407,7 +407,10 @@ Una `Table` es una lista de structs que se guarda de dos maneras. `Aos` pone las
 ```nexo
 use std.table.{Soa, Table, TableLayout, UniqueTableView};
 
-struct Particula { x: F64; vx: F64; }
+struct Particula {
+    x: F64;
+    vx: F64;
+}
 
 fn Avanzar<L: TableLayout>(ps: edit UniqueTableView<Particula, L>, dt: view F64) with no_alloc, no_io {
     for edit p in ps {
@@ -500,7 +503,10 @@ nodo sus `Id` dejan de valer, aunque otro ocupe su sitio.
 use std.arena;
 use std.arena.{Arena, Id};
 
-struct Nodo { nombre: String; hijos: Array<Id<Nodo>>; }
+struct Nodo {
+    nombre: String;
+    hijos: Array<Id<Nodo>>;
+}
 
 fn Pintar(nodos: view Arena<Nodo>, id: view Id<Nodo>, nivel: view I64) {
     match nodos.Get(id) {
@@ -512,7 +518,7 @@ fn Pintar(nodos: view Arena<Nodo>, id: view Id<Nodo>, nivel: view I64) {
         },
         None => {
             Print("(borrado)");
-        },
+        }
     }
 }
 
