@@ -1,4 +1,4 @@
-// EX02 del roadmap; sec. EX02, HTTP/JSON sin interfaz simulada; capacidad: programa completo EX02.
+// EX02 del roadmap en la sintaxis oficial (F0-D15).
 use std.app
 use std.http
 use std.json
@@ -8,27 +8,27 @@ struct Salud {
     estado: String
 }
 
-fn responder(req: http.RequestView) -> Result<http.Response, app.Error> {
-    if req.method != http.Method.GET {
-        return Ok(http.Response.text(405, "Método no permitido"))
+fn Responder(req: view http.RequestView) -> Result<http.Response, app.Error> {
+    if req.Method != http.Method.Get {
+        return Ok(http.Response.Text(405, "Método no permitido"))
     }
-    if req.path != "/salud" {
-        return Ok(http.Response.text(404, "Ruta no encontrada"))
+    if req.Path != "/salud" {
+        return Ok(http.Response.Text(404, "Ruta no encontrada"))
     }
 
-    let body = json.encode(Salud(estado: "ok"))?
-    return Ok(http.Response.json(200, consume body))
+    let body = json.Encode(Salud(estado: "ok"))?
+    return Ok(http.Response.Json(200, move body))
 }
 
 fn Main() -> Result<(), app.Error> {
-    let server = http.bind(
+    let server = http.Bind(
         "127.0.0.1:8080",
-        max_connections: 64,
-        max_header_bytes: 16384,
-        max_body_bytes: 1048576,
-        idle_timeout_ms: 5000
+        maxConnections: 64,
+        maxHeaderBytes: 16384,
+        maxBodyBytes: 1048576,
+        idleTimeoutMs: 5000
     )?
 
-    http.serve(consume server, handler: responder)?
+    http.Serve(move server, handler: Responder)?
     return Ok(())
 }

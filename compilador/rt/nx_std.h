@@ -374,6 +374,7 @@ static inline nx_i64s nx_text_scalars(const nx_str *s) {
     for (int64_t at = 0; at < s->n;) nx_i64s_push(&out, (int64_t)nx_scalar(s->p, &at));
     return out;
 }
+static inline int64_t nx_text_read(nx_sb *b, bool mark, nx_str *out);
 static inline int64_t nx_text_from_scalars(const nx_i64s *codes, nx_str *out) {
     nx_sb b = {0};
     for (int64_t i = 0; i < codes->n; i++) {
@@ -383,6 +384,16 @@ static inline int64_t nx_text_from_scalars(const nx_i64s *codes, nx_str *out) {
     }
     nx_put_str(out, nx_sb_done(&b));
     return 0;
+}
+static inline int64_t nx_text_from_bytes(const nx_i64s *bytes, nx_str *out) {
+    nx_sb b = {0};
+    char *p = nx_sb_room(&b, bytes->n);
+    for (int64_t i = 0; i < bytes->n; i++) {
+        if (bytes->p[i] < 0 || bytes->p[i] > 255) { nx_free(b.b); return NX_NOT_UTF8; }
+        p[i] = (char)bytes->p[i];
+    }
+    b.b->used = bytes->n;
+    return nx_text_read(&b, false, out);
 }
 
 /* ---- Números ---- */

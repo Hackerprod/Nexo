@@ -1,0 +1,30 @@
+// Lo usa tests/red.rs: pide a la dirección que recibe y muestra lo que llega.
+use std.app
+use std.cli
+use std.http
+
+fn Muestra(titulo: view String, r: view Result<http.Response, app.Error>) {
+    match r {
+        Ok(x) => {
+            let corto = if x.Body.ByteLen() > 60 then "{x.Body.ByteLen()} bytes" else x.Body;
+            Print("{titulo}: {x.Status} {x.IsOk()} tipo={x.Header("content-type")} [{corto}]");
+        },
+        Err(e) => { Print("{titulo}: {app.Describe(e)}"); }
+    }
+}
+
+fn Main() -> Result<(), app.Error> {
+    let base = match cli.Get(0) { Some(x) => { value: x; }, None => { value: ""; } };
+    if base == "" { return Ok(()); }
+    for ruta in ["/largo", "/trozos", "/final", "/aviso", "/nada", "/perdido", "/salta", "/grande", "/cortado", "/roto", "/binario", "/lento", "/dos"] {
+        Muestra(ruta, http.Get("{base}{ruta}", timeoutMs: 700, maxBodyBytes: 200000));
+    }
+    Muestra("eco", http.Post("{base}/eco?a=ñ b", "¡hola!", contentType: "text/plain"));
+    Muestra("otro", http.Send(http.Method.Other("PURGE"), "{base}/eco#x", [Entry("X-Uno", "1")], ""));
+    Muestra("cabeza", http.Send(http.Method.Head, "{base}/largo", [], ""));
+    Muestra("colado", http.Send(http.Method.Get, base, [Entry("X", "a\r\nB: c")], ""));
+    Muestra("https", http.Get("https://127.0.0.1/"));
+    Muestra("sin http", http.Get("127.0.0.1/"));
+    Muestra("usuario", http.Get("http://a@127.0.0.1/"));
+    return Ok(());
+}

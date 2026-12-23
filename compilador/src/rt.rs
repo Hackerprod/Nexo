@@ -169,6 +169,11 @@ externs! {
             codes.iter().map(|c| u32::try_from(*c).ok().and_then(char::from_u32)).collect();
         put(a, 1, text.map(|text| string(&text)).ok_or(code::NOT_UTF8))
     };
+    "text_from_bytes" => |a, _| {
+        let Ext::Ints(bytes) = &a[0] else { bad("Array<I64>") };
+        let bytes: Option<Vec<u8>> = bytes.iter().map(|b| u8::try_from(*b).ok()).collect();
+        put(a, 1, bytes.and_then(|b| String::from_utf8(b).ok()).map(|text| string(&text)).ok_or(code::NOT_UTF8))
+    };
     // Números.
     "parse_i64" => |a, _| { let r = parse_i64(s(a, 0)).map(Ext::Int); put(a, 1, r) };
     "parse_f64" => |a, _| { let r = parse_f64(s(a, 0)).map(Ext::Float); put(a, 1, r) };
@@ -246,6 +251,12 @@ externs! {
         let r = h.sockets.get(res(a, 0)).ok_or(code::OTHER_NET).and_then(|l| l.accept(i(a, 1)));
         let r = r.map(|(socket, from)| { a[2] = string(&from); socket });
         h.socket(a, 3, r)
+    };
+    "net_next" => |a, h| {
+        h.flush();
+        let r = h.sockets.get(res(a, 0)).ok_or(code::OTHER_NET).and_then(|l| l.next(i(a, 1), i(a, 2), i(a, 3)));
+        let r = r.map(|(socket, from)| { a[4] = string(&from); socket });
+        h.socket(a, 5, r)
     };
     "net_port" => |a, h| Ext::Int(h.sockets.get(res(a, 0)).map_or(0, |x| x.port()));
     "net_times" => |a, h| { if let Ok(c) = h.stream(a) { c.set_times(i(a, 1), i(a, 2)); } Ext::Unit };

@@ -1,0 +1,51 @@
+// Un servidor web pequeño: una página y una lista de notas en JSON.
+//   nexo run servidor.n [puerto]        y abre http://127.0.0.1:8080
+use std.app
+use std.cli
+use std.http
+use std.json
+use std.parse
+
+@derive(JsonEncode)
+struct Nota { id: I64; texto: String; }
+
+const pagina: String = comptime "<!doctype html><meta charset=utf-8><title>Notas</title><h1>Notas</h1><form><input name=q><button>Saludar</button></form>";
+
+fn Atender(notas: edit Array<Nota>, req: view http.Request) -> Result<http.Response, app.Error> {
+    if req.Path == "/" {
+        let saludo = match req.Param("q") { Some(q) => { value: "<p>Hola, {Limpio(q)}</p>"; }, None => { value: ""; } };
+        return Ok(http.Response.Html(200, "{pagina}{saludo}"));
+    }
+    if req.Path != "/notas" { return Ok(http.Response.Text(404, "No existe {req.Path}")); }
+    if req.Method == http.Method.Get { return Ok(http.Response.Json(200, json.Encode(notas)?)); }
+    if req.Method == http.Method.Post {
+        match json.Parse(req.Body) {
+            Ok(dato) => {
+                let texto = dato.Get("texto").AsText().Or("");
+                if texto == "" { return Ok(http.Response.Text(422, "Falta `texto`")); }
+                let nota = Nota(Len(notas) + 1, texto);
+                let respuesta = json.Encode(nota)?;
+                Push(edit notas, move nota);
+                return Ok(http.Response.Json(201, respuesta));
+            },
+            Err(e) => { return Ok(http.Response.Text(400, app.Report(e))); }
+        }
+    }
+    return Ok(http.Response.Text(405, "Usa GET o POST"));
+}
+
+// Lo que escribe otra persona no puede llevar etiquetas.
+fn Limpio(texto: view String) -> String {
+    return texto.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;");
+}
+
+fn Main() -> Result<(), app.Error> {
+    let puerto = match cli.Args().Get(0) { Some(x) => { value: parse.I64(x)?; }, None => { value: 8080; } };
+    let server = http.Bind("127.0.0.1:{puerto}")?;
+    Print("Atendiendo en http://127.0.0.1:{server.Port()}");
+    var notas: Array<Nota> = [];
+    http.Serve(move server, fn [edit notas](req: view http.Request) -> Result<http.Response, app.Error> {
+        return Atender(edit notas, req);
+    })?;
+    return Ok(());
+}

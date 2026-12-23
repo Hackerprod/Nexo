@@ -4,7 +4,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::net::{Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs};
 use std::time::{Duration, Instant};
 
-pub enum Socket { Listener(TcpListener), Stream(Box<Stream>) }
+pub enum Socket { Listener(TcpListener, Vec<(TcpStream, String, Instant)>), Stream(Box<Stream>) }
 
 pub struct Stream {
     tcp: TcpStream,
@@ -44,7 +44,7 @@ fn resolve(host: &str, port: i64) -> Result<Vec<SocketAddr>, i64> {
 
 pub fn listen(host: &str, port: i64) -> Result<Socket, i64> {
     let all = resolve(host, port)?;
-    TcpListener::bind(&all[..]).map(Socket::Listener).map_err(|e| failure(&e))
+    TcpListener::bind(&all[..]).map(|l| Socket::Listener(l, vec![])).map_err(|e| failure(&e))
 }
 
 fn stream(tcp: TcpStream, timeout: i64) -> Socket {
@@ -72,13 +72,14 @@ fn left(end: Instant) -> Option<Duration> {
 
 impl Socket {
     pub fn port(&self) -> i64 {
-        let address = match self { Socket::Listener(l) => l.local_addr(), Socket::Stream(s) => s.tcp.local_addr() };
+        let address = match self { Socket::Listener(l, _) => l.local_addr(), Socket::Stream(s) => s.tcp.local_addr() };
         address.map_or(0, |a| i64::from(a.port()))
     }
 
     /// La conexión nueva y desde dónde llega.
     pub fn accept(&self, timeout: i64) -> Result<(Socket, String), i64> {
-        let Socket::Listener(l) = self else { return Err(code::OTHER_NET) };
+        let Socket::Listener(l, _) = self else { return Err(code::OTHER_NET) };
+        l.set_nonblocking(false).map_err(|e| failure(&e))?;
         loop {
             match l.accept() {
                 Ok((tcp, from)) => return Ok((stream(tcp, timeout), from.ip().to_string())),
@@ -88,8 +89,36 @@ impl Socket {
         }
     }
 
+    /// Como `accept`, pero espera a que la conexión ya haya enviado algo. Mantiene hasta `most`
+    /// conexiones calladas y cierra las que pasan de `idle` ms: una sola no para a las demás.
+    pub fn next(&mut self, timeout: i64, most: i64, idle: i64) -> Result<(Socket, String), i64> {
+        let Socket::Listener(l, quiet) = self else { return Err(code::OTHER_NET) };
+        l.set_nonblocking(true).map_err(|e| failure(&e))?;
+        let mut nap = 0;
+        loop {
+            while (quiet.len() as i64) < most.max(1) {
+                match l.accept() {
+                    Ok((tcp, from)) => {
+                        if tcp.set_nonblocking(true).is_ok() { quiet.push((tcp, from.ip().to_string(), Instant::now())); }
+                    }
+                    Err(e) if e.kind() == ErrorKind::WouldBlock => break,
+                    Err(e) if matches!(e.kind(), ErrorKind::ConnectionAborted | ErrorKind::ConnectionReset | ErrorKind::Interrupted) => {}
+                    Err(e) => return Err(failure(&e)),
+                }
+            }
+            if let Some(i) = quiet.iter().position(|(tcp, ..)| !matches!(tcp.peek(&mut [0]), Err(e) if e.kind() == ErrorKind::WouldBlock)) {
+                let (tcp, from, _) = quiet.remove(i);
+                tcp.set_nonblocking(false).map_err(|e| failure(&e))?;
+                return Ok((stream(tcp, timeout), from));
+            }
+            if idle > 0 { quiet.retain(|x| x.2.elapsed().as_millis() < idle as u128); }
+            nap = (nap + 1).min(10);
+            std::thread::sleep(Duration::from_millis(nap));
+        }
+    }
+
     pub fn stream(&mut self) -> Option<&mut Stream> {
-        match self { Socket::Stream(s) => Some(s), Socket::Listener(_) => None }
+        match self { Socket::Stream(s) => Some(s), Socket::Listener(..) => None }
     }
 }
 

@@ -3,6 +3,7 @@
 @extern("net_listen") fn listen(host: view String, port: view I64, code: edit I64) -> RawSocket;
 @extern("net_connect") fn connect(host: view String, port: view I64, timeoutMs: view I64, code: edit I64) -> RawSocket;
 @extern("net_accept") fn accept(listener: view RawSocket, timeoutMs: view I64, from: edit String, code: edit I64) -> RawSocket;
+@extern("net_next") fn next(listener: view RawSocket, timeoutMs: view I64, maxWaiting: view I64, idleMs: view I64, from: edit String, code: edit I64) -> RawSocket;
 @extern("net_port") fn port(socket: view RawSocket) -> I64;
 @extern("net_times") fn times(socket: view RawSocket, timeoutMs: view I64, limitMs: view I64);
 @extern("net_read_line") fn readLine(socket: view RawSocket, maxBytes: view I64, out: edit String) -> I64;
@@ -63,6 +64,15 @@ extend Listener {
         var code = 0;
         var from = "";
         let socket = accept(self.socket, timeoutMs, edit from, edit code);
+        if code != 0 { return Err(code); }
+        return Ok(Connection(move socket, timeoutMs, move from));
+    }
+    // Como `Accept`, pero entrega la primera conexión que ya haya enviado algo. Mientras, mantiene hasta
+    // `maxWaiting` calladas y cierra las que pasan `idleMs` sin enviar nada: así una no para a las demás.
+    pub fn AcceptReady(self: view, maxWaiting: view I64 = 64, idleMs: view I64 = 5000, timeoutMs: view I64 = 10000) -> Result<Connection, I64> {
+        var code = 0;
+        var from = "";
+        let socket = next(self.socket, timeoutMs, maxWaiting, idleMs, edit from, edit code);
         if code != 0 { return Err(code); }
         return Ok(Connection(move socket, timeoutMs, move from));
     }

@@ -1,0 +1,75 @@
+HTTP/1.1 200 OK
+Content-Type: text/plain; charset=utf-8
+X-Dos: 2
+Content-Length: 61
+Connection: close
+
+Method.Get /a b/ñ q=Some(dos pal&bras) n=Some() x=Some(1) []
+----
+HTTP/1.1 200 OK
+Content-Type: text/plain; charset=utf-8
+X-Dos: 2
+Content-Length: 45
+Connection: close
+
+Method.Post /p q=None n=None x=None [ñandú]
+----
+HTTP/1.1 200 OK
+Content-Type: text/plain; charset=utf-8
+X-Dos: 2
+Content-Length: 43
+Connection: close
+
+Method.Put /p q=None n=None x=None [ñandu]
+----
+HTTP/1.1 200 OK
+Content-Type: text/plain; charset=utf-8
+X-Dos: 2
+Content-Length: 49
+Connection: close
+
+Method.Other(BORRA) /x q=Some(1) n=None x=None []
+----
+HTTP/1.1 200 OK
+Content-Type: text/plain; charset=utf-8
+X-Dos: 2
+Content-Length: 37
+Connection: close
+
+
+----
+HTTP/1.1 204 No Content
+Connection: close
+
+
+----
+HTTP/1.1 500 Internal Server Error
+Content-Type: text/plain; charset=utf-8
+Content-Length: 13
+Connection: close
+
+Error interno
+----
+HTTP/1.1 500 Internal Server Error
+Content-Type: text/plain; charset=utf-8
+Content-Length: 13
+Connection: close
+
+Error interno
+----
+HTTP/1.1 431 Request Header Fields Too Large
+Content-Type: text/plain; charset=utf-8
+Content-Length: 31
+Connection: close
+
+Request Header Fields Too Large
+----
+HTTP/1.1 408 Request Timeout
+Content-Type: text/plain; charset=utf-8
+Content-Length: 15
+Connection: close
+
+Request Timeout
+----
+a%20b%2F%C3%B1%3F
+Err(-9602)

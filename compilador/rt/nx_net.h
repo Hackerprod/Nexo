@@ -60,6 +60,8 @@ typedef struct {
     nx_sb body;          /* lo que junta nx_net_take */
     int64_t timeout;     /* máximo de cada operación en ms; 0 = sin máximo */
     int64_t limit;       /* momento en que tiene que haber acabado todo; 0 = nunca */
+    struct NxQuiet { NxSocket s; int64_t since; struct sockaddr_storage peer; } *quiet;
+    int64_t quiet_n;     /* en un puerto: conexiones que aún no han enviado nada */
 } NxNet;
 
 static inline NxNet *nx_net_of(const nx_res *r) { return (NxNet *)(intptr_t)r->id; }
@@ -167,6 +169,8 @@ static inline void nx_drop_RawSocket(nx_res r) {
     if (!c) return;
     nx_untrack(r.id, nx_drop_RawSocket);
     nx_net_shut(c->s);
+    while (c->quiet_n) nx_net_shut(c->quiet[--c->quiet_n].s);
+    nx_free(c->quiet);
     nx_free(c->p);
     nx_free(c->body.b);
     nx_free(c);
@@ -240,6 +244,14 @@ static inline nx_res nx_net_connect(const nx_str *host, int64_t port, int64_t ti
     return s == NX_NO_SOCKET ? none : nx_net_made(s, false, timeout);
 }
 
+static inline void nx_net_name(const struct sockaddr_storage *peer, nx_str *out) {
+    char name[INET6_ADDRSTRLEN] = "";
+    const void *ip = peer->ss_family == AF_INET6 ? (const void *)&((const struct sockaddr_in6 *)peer)->sin6_addr
+                                                 : (const void *)&((const struct sockaddr_in *)peer)->sin_addr;
+    inet_ntop(peer->ss_family, (void *)ip, name, sizeof name);
+    nx_put_str(out, nx_str_new(name, (int64_t)strlen(name)));
+}
+
 static inline nx_res nx_net_accept(const nx_res *r, int64_t timeout, nx_str *from, int64_t *code) {
     nx_res none = { 0, 0 };
     NxNet *l = nx_net_of(r);
@@ -257,13 +269,76 @@ static inline nx_res nx_net_accept(const nx_res *r, int64_t timeout, nx_str *fro
             *code = nx_net_failure(e);
             return none;
         }
-        char name[INET6_ADDRSTRLEN] = "";
-        const void *ip = peer.ss_family == AF_INET6 ? (const void *)&((struct sockaddr_in6 *)&peer)->sin6_addr
-                                                    : (const void *)&((struct sockaddr_in *)&peer)->sin_addr;
-        inet_ntop(peer.ss_family, (void *)ip, name, sizeof name);
-        nx_put_str(from, nx_str_new(name, (int64_t)strlen(name)));
         nx_net_free_wait(s);
+        nx_net_name(&peer, from);
         return nx_net_made(s, false, timeout);
+    }
+}
+
+/* Como nx_net_accept, pero espera a que la conexión ya haya enviado algo. Mantiene hasta
+ * `most` conexiones calladas y cierra las que pasan de `idle` ms: una sola no para a las demás. */
+static inline nx_res nx_net_next(const nx_res *r, int64_t timeout, int64_t most, int64_t idle, nx_str *from, int64_t *code) {
+    nx_res none = { 0, 0 };
+    NxNet *l = nx_net_of(r);
+    nx_out_flush();
+    if (!l || !l->listener) { *code = NX_OTHER_NET; return none; }
+    if (most < 1) most = 1;
+    if (most > 1024) most = 1024;
+#ifdef _WIN32
+    static WSAPOLLFD all[1025];
+#else
+    static struct pollfd all[1025];
+#endif
+    for (;;) {
+        int64_t n = l->quiet_n, now = nx_net_now(), wait = -1;
+        for (int64_t i = 0; i < n; i++) {
+            all[i].fd = l->quiet[i].s; all[i].events = POLLIN; all[i].revents = 0;
+            if (idle > 0) {
+                int64_t left = l->quiet[i].since + idle - now;
+                if (left < 0) left = 0;
+                if (wait < 0 || left < wait) wait = left;
+            }
+        }
+        if (n < most) { all[n].fd = l->s; all[n].events = POLLIN; all[n].revents = 0; }
+        if (wait > 60000) wait = 60000;
+#ifdef _WIN32
+        int got = WSAPoll(all, (ULONG)(n + (n < most)), (int)wait);
+#else
+        int got = poll(all, (nfds_t)(n + (n < most)), (int)wait);
+#endif
+        if (got < 0) {
+            int e = nx_net_errno();
+            if (nx_net_again(e)) continue;
+            *code = nx_net_failure(e);
+            return none;
+        }
+        for (int64_t i = 0; i < n; i++) if (all[i].revents) {
+            struct NxQuiet q = l->quiet[i];
+            memmove(l->quiet + i, l->quiet + i + 1, (size_t)(--l->quiet_n - i) * sizeof q);
+            nx_net_name(&q.peer, from);
+            *code = 0;
+            return nx_net_made(q.s, false, timeout);
+        }
+        if (n < most && all[n].revents) {
+            struct NxQuiet q;
+            socklen_t size = sizeof q.peer;
+            q.s = accept(l->s, (struct sockaddr *)&q.peer, &size);
+            if (q.s == NX_NO_SOCKET) {
+                int e = nx_net_errno();
+                if (nx_net_again(e) || e == NX_E(ECONNABORTED) || e == NX_E(ECONNRESET)) continue;
+                *code = nx_net_failure(e);
+                return none;
+            }
+            nx_net_free_wait(q.s);
+            q.since = nx_net_now();
+            l->quiet = (struct NxQuiet *)nx_realloc(l->quiet, (size_t)(n + 1) * sizeof q);
+            l->quiet[l->quiet_n++] = q;
+        }
+        now = nx_net_now();
+        for (int64_t i = l->quiet_n; idle > 0 && i-- > 0;) if (now - l->quiet[i].since >= idle) {
+            nx_net_shut(l->quiet[i].s);
+            memmove(l->quiet + i, l->quiet + i + 1, (size_t)(--l->quiet_n - i) * sizeof *l->quiet);
+        }
     }
 }
 

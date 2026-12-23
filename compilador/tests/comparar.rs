@@ -18,8 +18,8 @@ fn sources() -> Vec<PathBuf> {
         .filter(|p| p.extension().is_some_and(|e| e == "n"))
         // Uno pide entrada (su copia con `.in` está en tests/programas) y otro usa azar.
         .filter(|p| !p.ends_with("21_aplicacion_registros.n") && !p.ends_with("adivina.n"))
-        // Los módulos no se ejecutan solos.
-        .filter(|p| std::fs::read_to_string(p).is_ok_and(|s| s.contains("fn Main"))).collect();
+        // Los módulos no se ejecutan solos y un servidor no acaba nunca: esos van en `red.rs`.
+        .filter(|p| std::fs::read_to_string(p).is_ok_and(|s| s.contains("fn Main") && !s.contains("http.Serve("))).collect();
     found.sort();
     found
 }
@@ -94,8 +94,6 @@ fn interpreter_and_executable_agree() {
     let skipped: Vec<_> = results.iter().filter(|r| r.1.is_none()).map(|r| r.0.as_str()).collect();
     let failed: Vec<_> = results.iter().filter_map(|(name, r)| Some(format!("== {name}\n{}", r.as_ref()?.as_ref().err()?))).collect();
     eprintln!("{} iguales, {} distintos, {} no compilan: {}", results.len() - skipped.len() - failed.len(), failed.len(), skipped.len(), skipped.join(" "));
-    // Los que siguen en una sintaxis anterior o piden bibliotecas que no existen.
-    let expected = ["26_ex01_herramienta.n", "27_ex02_http_json.n", "28_ex03_simulacion.n", "29_ex04_generador_roadmap.n"];
-    assert!(skipped.iter().all(|name| expected.contains(name)), "no compilan: {}", skipped.join(" "));
+    assert!(skipped.is_empty(), "no compilan: {}", skipped.join(" "));
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }

@@ -1,0 +1,487 @@
+// HTTP/1.1 sin cifrar: pedir páginas y atender peticiones. Los cuerpos son texto UTF-8.
+// Cada petición usa su propia conexión.
+use std.net
+use std.text
+
+@extern("text_byte_at") fn byteAt(text: view String, at: view I64) -> I64;
+@extern("text_slice") fn cut(text: view String, start: view I64, end: view I64) -> String;
+@extern("app_note") fn note(message: view String, code: view I64) -> I64;
+@extern("app_report") fn report(error: view I64) -> String;
+@extern("console_write_error") fn printError(text: view String) -> I64;
+
+@derive(Format, PartialEq)
+pub enum Method { Get, Head, Post, Put, Patch, Delete, Options, Other(String) }
+
+pub type Header = Entry<String, String>;
+
+extend Method {
+    pub fn Name(self: view) -> String {
+        match self {
+            Method.Get => { return "GET"; }, Method.Head => { return "HEAD"; }, Method.Post => { return "POST"; },
+            Method.Put => { return "PUT"; }, Method.Patch => { return "PATCH"; }, Method.Delete => { return "DELETE"; },
+            Method.Options => { return "OPTIONS"; }, Method.Other(name) => { return name; }
+        }
+    }
+}
+
+fn method(name: view String) -> Method {
+    for m in [Method.Get, Method.Head, Method.Post, Method.Put, Method.Patch, Method.Delete, Method.Options] {
+        if m.Name() == name { return m; }
+    }
+    return Method.Other(name);
+}
+
+// El último encabezado con ese nombre, sin distinguir mayúsculas.
+fn find(headers: view Array<Header>, name: view String) -> Option<String> {
+    let wanted = name.ToLower();
+    var i = Len(headers) - 1;
+    while i >= 0 {
+        if headers[i].Key.ToLower() == wanted { return Some(headers[i].Value); }
+        i -= 1;
+    }
+    return None;
+}
+
+// ---- Peticiones y respuestas ----
+
+pub struct Request {
+    pub Method: Method;
+    // Ruta ya descodificada, sin lo que va detrás de `?`.
+    pub Path: String;
+    // Lo que va detrás de `?`, sin descodificar. `Param` busca un valor.
+    pub Query: String;
+    pub Headers: Array<Header>;
+    pub Body: String;
+    // Quién llama.
+    pub Peer: String;
+}
+pub type RequestView = Request;
+
+extend Request {
+    pub fn Header(self: view, name: view String) -> Option<String> { return find(self.Headers, name); }
+    // El valor de `name` en `?name=valor&…`, descodificado.
+    pub fn Param(self: view, name: view String) -> Option<String> {
+        for part in self.Query.Split("&") {
+            let at = part.IndexOf("=").Or(part.ByteLen());
+            match UrlDecode(cut(part, 0, at).Replace("+", " ")) {
+                Ok(key) => {
+                    if key == name { return UrlDecode(cut(part, at + 1, part.ByteLen()).Replace("+", " ")).Value(); }
+                },
+                Err(_) => {}
+            }
+        }
+        return None;
+    }
+}
+
+pub struct Response {
+    pub Status: I64;
+    pub Headers: Array<Header>;
+    pub Body: String;
+}
+
+extend Response {
+    pub fn New(status: view I64, contentType: view String, body: move String) -> Response {
+        return Response(status, [Entry("Content-Type", contentType)], move body);
+    }
+    pub fn Text(status: view I64, body: move String) -> Response { return Response.New(status, "text/plain; charset=utf-8", move body); }
+    pub fn Html(status: view I64, body: move String) -> Response { return Response.New(status, "text/html; charset=utf-8", move body); }
+    pub fn Json(status: view I64, body: move String) -> Response { return Response.New(status, "application/json", move body); }
+    pub fn Redirect(url: view String) -> Response { return Response(303, [Entry("Location", url)], ""); }
+
+    pub fn Header(self: view, name: view String) -> Option<String> { return find(self.Headers, name); }
+    pub fn AddHeader(self: edit, name: view String, value: view String) { Push(edit self.Headers, Entry(name, value)); }
+    pub fn IsOk(self: view) -> Bool { return self.Status >= 200 and self.Status < 300; }
+}
+
+fn reason(status: view I64) -> String {
+    match status {
+        200 => { return "OK"; }, 201 => { return "Created"; }, 202 => { return "Accepted"; }, 204 => { return "No Content"; },
+        301 => { return "Moved Permanently"; }, 302 => { return "Found"; }, 303 => { return "See Other"; }, 304 => { return "Not Modified"; },
+        307 => { return "Temporary Redirect"; }, 308 => { return "Permanent Redirect"; },
+        400 => { return "Bad Request"; }, 401 => { return "Unauthorized"; }, 403 => { return "Forbidden"; }, 404 => { return "Not Found"; },
+        405 => { return "Method Not Allowed"; }, 408 => { return "Request Timeout"; }, 409 => { return "Conflict"; },
+        413 => { return "Content Too Large"; }, 415 => { return "Unsupported Media Type"; }, 422 => { return "Unprocessable Content"; },
+        429 => { return "Too Many Requests"; }, 431 => { return "Request Header Fields Too Large"; },
+        500 => { return "Internal Server Error"; }, 501 => { return "Not Implemented"; }, 502 => { return "Bad Gateway"; },
+        503 => { return "Service Unavailable"; }, 505 => { return "HTTP Version Not Supported"; },
+        _ => { return "Status"; }
+    }
+}
+
+// ---- URL ----
+
+fn hexDigit(b: view I64) -> I64 {
+    if b >= 48 and b <= 57 { return b - 48; }
+    if b >= 65 and b <= 70 { return b - 55; }
+    if b >= 97 and b <= 102 { return b - 87; }
+    return -1;
+}
+
+// Cambia `%C3%B1` por `ñ`. Falla con -9602 si está mal escrito.
+pub fn UrlDecode(source: view String) -> Result<String, I64> {
+    if not source.Contains("%") { return Ok(source); }
+    var bytes: Array<I64> = [];
+    var i = 0;
+    while i < source.ByteLen() {
+        let b = byteAt(source, i);
+        if b != 37 { Push(edit bytes, b); i += 1; continue; }
+        let high = hexDigit(byteAt(source, i + 1));
+        let low = hexDigit(byteAt(source, i + 2));
+        if high < 0 or low < 0 { return Err(note(source, -9602)); }
+        Push(edit bytes, high * 16 + low);
+        i += 3;
+    }
+    return text.FromBytes(bytes);
+}
+
+fn percent(source: view String, keep: view String) -> String {
+    var out = "";
+    var start = 0;
+    let digits = "0123456789ABCDEF";
+    for i in 0..<source.ByteLen() {
+        let b = byteAt(source, i);
+        let plain = b >= 48 and b <= 57 or b >= 65 and b <= 90 or b >= 97 and b <= 122 or b < 128 and b > 32 and keep.Contains(cut(source, i, i + 1));
+        if not plain {
+            if start < i { edit out.Append(cut(source, start, i)); }
+            edit out.Append("%");
+            edit out.Append(cut(digits, b / 16, b / 16 + 1));
+            edit out.Append(cut(digits, b % 16, b % 16 + 1));
+            start = i + 1;
+        }
+    }
+    edit out.Append(cut(source, start, source.ByteLen()));
+    return out;
+}
+// Para poner un valor dentro de una URL: `"/buscar?q={http.UrlEncode(texto)}"`.
+pub fn UrlEncode(source: view String) -> String { return percent(source, "-._~"); }
+
+struct Url { address: String; host: String; target: String; }
+
+fn parseUrl(url: view String) -> Result<Url, I64> {
+    if url.ToLower().StartsWith("https://") { return Err(note(url, -9603)); }
+    if not url.ToLower().StartsWith("http://") { return Err(note(url, -9602)); }
+    let whole = cut(url, 7, url.IndexOf("#").Or(url.ByteLen()));
+    var end = whole.ByteLen();
+    for mark in ["/", "?"] {
+        let at = whole.IndexOf(mark).Or(end);
+        if at < end { end = at; }
+    }
+    let host = cut(whole, 0, end);
+    // Sin usuario ni caracteres raros en el nombre del equipo.
+    if host == "" or percent(host, "-._:[]") != host { return Err(note(url, -9602)); }
+    var target = percent(cut(whole, end, whole.ByteLen()), "-._~:/?@!$&'()*+,;=%[]");
+    if not target.StartsWith("/") { target = "/{target}"; }
+    let bare = host.LastIndexOf(":").Or(-1) <= host.LastIndexOf("]").Or(-1);
+    return Ok(Url(if bare then "{host}:80" else host, host, target));
+}
+
+// ---- Lo común a los dos lados ----
+
+struct Head { first: String; headers: Array<Header>; }
+
+fn isToken(name: view String) -> Bool {
+    return name != "" and percent(name, "!#$&'*+-.^_`|~") == name;
+}
+
+// Lee hasta la línea vacía. -9605 si no cabe en `maxBytes`, -9601 si está mal escrito.
+fn readHead(c: edit net.Connection, maxBytes: view I64) -> Result<Head, I64> {
+    var left = maxBytes;
+    var first = "";
+    var headers: Array<Header> = [];
+    while true {
+        var line = "";
+        match edit c.ReadLine(maxBytes: left) {
+            Ok(Some(x)) => { line = x; },
+            Ok(None) => { return Err(-9505); },
+            Err(e) => { return Err(if e == -9507 then -9605 else e); }
+        }
+        left -= line.ByteLen() + 2;
+        if left < 0 { return Err(-9605); }
+        if line == "" {
+            // Se perdona una línea vacía antes de empezar.
+            if first == "" { continue; }
+            return Ok(Head(move first, move headers));
+        }
+        if first == "" { first = line; continue; }
+        let at = line.IndexOf(":").Or(0);
+        let name = cut(line, 0, at);
+        let value = cut(line, at + 1, line.ByteLen()).Trim();
+        if not isToken(name) or hasControl(value) { return Err(note(line, -9601)); }
+        Push(edit headers, Entry(name, value));
+    }
+}
+
+fn hasControl(value: view String) -> Bool {
+    for i in 0..<value.ByteLen() {
+        let b = byteAt(value, i);
+        if b < 32 and b != 9 or b == 127 { return true; }
+    }
+    return false;
+}
+
+// Bytes del cuerpo: -1 si va en trozos, -2 si no se dice.
+fn bodySize(headers: view Array<Header>) -> Result<I64, I64> {
+    var size = -2;
+    var chunked = false;
+    for h in headers {
+        let name = h.Key.ToLower();
+        if name == "transfer-encoding" {
+            if chunked or h.Value.ToLower() != "chunked" { return Err(note("Transfer-Encoding: {h.Value}", -9601)); }
+            chunked = true;
+        }
+        if name == "content-length" {
+            if size != -2 { return Err(note("Content-Length repetido", -9601)); }
+            size = digits(h.Value, 10)?;
+        }
+    }
+    // Los dos a la vez es la forma clásica de colar una petición dentro de otra.
+    if chunked and size != -2 { return Err(note("Content-Length y Transfer-Encoding a la vez", -9601)); }
+    if chunked { return Ok(-1); }
+    return Ok(size);
+}
+
+fn digits(value: view String, base: view I64) -> Result<I64, I64> {
+    var n = 0;
+    if value == "" or value.ByteLen() > 15 { return Err(note(value, -9601)); }
+    for i in 0..<value.ByteLen() {
+        let d = hexDigit(byteAt(value, i));
+        if d < 0 or d >= base { return Err(note(value, -9601)); }
+        n = n * base + d;
+    }
+    return Ok(n);
+}
+
+fn needLine(c: edit net.Connection, maxBytes: view I64) -> Result<String, I64> {
+    match edit c.ReadLine(maxBytes)? { Some(line) => { return Ok(line); }, None => { return Err(-9505); } }
+}
+
+fn readBody(c: edit net.Connection, size: view I64, maxBytes: view I64) -> Result<String, I64> {
+    if size >= 0 {
+        if size > maxBytes { return Err(-9507); }
+        return edit c.ReadBytes(size);
+    }
+    var total = 0;
+    while true {
+        let line = needLine(edit c, 1024)?;
+        let n = digits(cut(line, 0, line.IndexOf(";").Or(line.ByteLen())).Trim(), 16)?;
+        if n == 0 { break; }
+        total += n;
+        if total > maxBytes { return Err(-9507); }
+        edit c.Take(n, maxBytes)?;
+        if (edit c.ReadLine(maxBytes: 0)).Or(None) != Some("") { return Err(note("trozo mal cerrado", -9601)); }
+    }
+    // Encabezados del final: se leen y no se usan.
+    var left = 16384;
+    while true {
+        let line = needLine(edit c, left)?;
+        if line == "" { return edit c.Taken(); }
+        left -= line.ByteLen();
+    }
+}
+
+fn head(first: view String, headers: view Array<Header>) -> Result<String, I64> {
+    var out = "{first}\r\n";
+    for h in headers {
+        if not isToken(h.Key) or hasControl(h.Value) { return Err(note(h.Key, -9604)); }
+        edit out.Append("{h.Key}: {h.Value}\r\n");
+    }
+    return Ok(out);
+}
+
+// ---- Servidor ----
+
+pub struct Server {
+    listener: net.Listener;
+    connections: I64;
+    headerBytes: I64;
+    bodyBytes: I64;
+    idle: I64;
+    request: I64;
+}
+
+// Abre el puerto. Atiende las peticiones de una en una; `maxConnections` son las que pueden estar
+// abiertas a la espera, `idleTimeoutMs` lo que se espera a que una empiece a hablar y
+// `requestTimeoutMs` lo que puede tardar en llegar entera, y en salir la respuesta.
+pub fn Bind(
+    address: view String,
+    maxConnections: view I64 = 64,
+    maxHeaderBytes: view I64 = 16384,
+    maxBodyBytes: view I64 = 1048576,
+    idleTimeoutMs: view I64 = 5000,
+    requestTimeoutMs: view I64 = 10000
+) -> Result<Server, I64> {
+    return Ok(Server(net.Listen(address)?, maxConnections, maxHeaderBytes, maxBodyBytes, idleTimeoutMs, requestTimeoutMs));
+}
+
+// Atiende peticiones hasta que se cierre el programa. Si `handler` devuelve un error, responde 500 y
+// lo muestra en la salida de errores; quien llama no ve el detalle.
+pub fn Serve<F: CallMut(view Request) -> Result<Response, I64>>(server: move Server, handler: move F) -> Result<(), I64> {
+    var attend = move handler;
+    while true { serve(server, edit attend)?; }
+    return Ok(());
+}
+
+extend Server {
+    pub fn Port(self: view) -> I64 { return self.listener.Port(); }
+}
+
+// Atiende una sola petición. Que esa conexión falle no es un error del servidor.
+pub fn ServeOne<F: CallMut(view Request) -> Result<Response, I64>>(server: view Server, handler: move F) -> Result<(), I64> {
+    var attend = move handler;
+    return serve(server, edit attend);
+}
+
+fn serve<F: CallMut(view Request) -> Result<Response, I64>>(server: view Server, handler: edit F) -> Result<(), I64> {
+    var c = server.listener.AcceptReady(server.connections, server.idle, server.request)?;
+    edit c.Limit(server.request);
+    var answer = Response(500, [], "");
+    var bodyless = false;
+    var whole = true;
+    match readRequest(edit c, server) {
+        Ok(request) => {
+            bodyless = request.Method == Method.Head;
+            match edit handler(request) {
+                Ok(x) => { answer = x; },
+                Err(e) => {
+                    Drop(printError("{request.Method.Name()} {request.Path}: {report(e)}"));
+                    answer = Response.Text(500, "Error interno");
+                }
+            }
+        },
+        Err(e) => {
+            let status = statusOf(e);
+            if status == 0 { return Ok(()); }
+            whole = false;
+            answer = Response.Text(status, reason(status));
+        }
+    }
+    edit c.Limit(server.request);
+    var text = "";
+    match answerText(answer, bodyless) {
+        Ok(x) => { text = x; },
+        Err(e) => {
+            Drop(printError("respuesta: {report(e)}"));
+            text = answerText(Response.Text(500, "Error interno"), bodyless)?;
+        }
+    }
+    // Cerrar con algo sin leer cortaría la respuesta a medias.
+    if (edit c.Write(text)).IsOk() and not whole { (move c).Finish(); }
+    return Ok(());
+}
+
+// Con qué estado se contesta a una petición que no se pudo leer; 0 si ya no hay a quién.
+fn statusOf(error: view I64) -> I64 {
+    if error > 0 { return error; }
+    match error {
+        -9601 => { return 400; }, -9602 => { return 400; }, -9120 => { return 400; },
+        -9605 => { return 431; }, -9507 => { return 413; }, -9504 => { return 408; },
+        _ => { return 0; }
+    }
+}
+
+fn readRequest(c: edit net.Connection, server: view Server) -> Result<Request, I64> {
+    let head = readHead(edit c, server.headerBytes)?;
+    let words = head.first.Split(" ");
+    if Len(words) != 3 or not isToken(words[0]) or not words[2].StartsWith("HTTP/") { return Err(-9601); }
+    if words[2] != "HTTP/1.1" and words[2] != "HTTP/1.0" { return Err(505); }
+    var target = words[1];
+    // La forma completa, `GET http://equipo/ruta`, también vale.
+    if target.ToLower().StartsWith("http://") {
+        let url = parseUrl(target)?;
+        target = url.target;
+    }
+    if not target.StartsWith("/") and target != "*" or hasControl(target) { return Err(-9601); }
+    if words[2] == "HTTP/1.1" and find(head.headers, "host").IsNone() { return Err(-9601); }
+
+    let size = bodySize(head.headers)?;
+    if size > server.bodyBytes { return Err(-9507); }
+    if size != -2 and size != 0 and find(head.headers, "expect").Or("").ToLower() == "100-continue" {
+        edit c.Write("HTTP/1.1 100 Continue\r\n\r\n")?;
+    }
+    let body = if size == -2 then "" else readBody(edit c, size, server.bodyBytes)?;
+    let at = target.IndexOf("?").Or(target.ByteLen());
+    return Ok(Request(
+        method(words[0]),
+        UrlDecode(cut(target, 0, at))?,
+        cut(target, at + 1, target.ByteLen()),
+        head.headers,
+        body,
+        c.Peer
+    ));
+}
+
+fn answerText(answer: view Response, bodyless: view Bool) -> Result<String, I64> {
+    if answer.Status < 200 or answer.Status > 599 { return Err(note("estado {answer.Status}", -9601)); }
+    var out = head("HTTP/1.1 {answer.Status} {reason(answer.Status)}", answer.Headers)?;
+    let empty = answer.Status == 204 or answer.Status == 304;
+    if not empty { edit out.Append("Content-Length: {answer.Body.ByteLen()}\r\n"); }
+    edit out.Append("Connection: close\r\n\r\n");
+    if not empty and not bodyless { edit out.Append(answer.Body); }
+    return Ok(out);
+}
+
+// ---- Cliente ----
+
+// `timeoutMs` es para la petición entera. Un estado como 404 no es un error: mira `Status` o `IsOk`.
+pub fn Get(url: view String, timeoutMs: view I64 = 30000, maxBodyBytes: view I64 = 16777216) -> Result<Response, I64> {
+    return Send(Method.Get, url, [], "", timeoutMs, maxBodyBytes);
+}
+pub fn Post(
+    url: view String,
+    body: view String,
+    contentType: view String = "application/json",
+    timeoutMs: view I64 = 30000,
+    maxBodyBytes: view I64 = 16777216
+) -> Result<Response, I64> {
+    return Send(Method.Post, url, [Entry("Content-Type", contentType)], body, timeoutMs, maxBodyBytes);
+}
+
+// Cualquier petición. No sigue redirecciones: la respuesta trae la nueva dirección en `Location`.
+pub fn Send(
+    method: view Method,
+    url: view String,
+    headers: view Array<Header>,
+    body: view String,
+    timeoutMs: view I64 = 30000,
+    maxBodyBytes: view I64 = 16777216
+) -> Result<Response, I64> {
+    let to = parseUrl(url)?;
+    if not isToken(method.Name()) { return Err(note(method.Name(), -9604)); }
+    var out = head("{method.Name()} {to.target} HTTP/1.1", headers)?;
+    if find(headers, "host").IsNone() { edit out.Append("Host: {to.host}\r\n"); }
+    if body != "" or method == Method.Post or method == Method.Put or method == Method.Patch {
+        edit out.Append("Content-Length: {body.ByteLen()}\r\n");
+    }
+    edit out.Append("Connection: close\r\n\r\n");
+    edit out.Append(body);
+
+    var c = net.Connect(to.address, timeoutMs)?;
+    edit c.Limit(timeoutMs);
+    // El servidor puede contestar y cortar sin leer todo lo enviado: la respuesta manda.
+    let sent = edit c.Write(out);
+    match readResponse(edit c, method, maxBodyBytes) {
+        Ok(x) => { return Ok(x); },
+        Err(e) => {
+            sent?;
+            return Err(if e == -9601 then e else note(url, e));
+        }
+    }
+}
+
+fn readResponse(c: edit net.Connection, asked: view Method, maxBodyBytes: view I64) -> Result<Response, I64> {
+    while true {
+        let head = readHead(edit c, 65536)?;
+        let words = head.first.Split(" ");
+        if Len(words) < 2 or not words[0].StartsWith("HTTP/1.") or words[1].ByteLen() != 3 { return Err(note(head.first, -9601)); }
+        let status = digits(words[1], 10)?;
+        // Los 1xx son avisos: la respuesta de verdad viene después.
+        if status < 200 { continue; }
+        var body = "";
+        if asked != Method.Head and status != 204 and status != 304 {
+            let size = bodySize(head.headers)?;
+            body = if size == -2 then edit c.ReadAll(maxBodyBytes)? else readBody(edit c, size, maxBodyBytes)?;
+        }
+        return Ok(Response(status, head.headers, body));
+    }
+}
