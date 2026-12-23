@@ -967,5 +967,24 @@ static inline nx_res nx_mock_open(int64_t tag) {
 }
 static inline void nx_mock_inspect(const nx_res *r) { nx_mock_event("inspect", r); }
 static inline void nx_drop_MockResource(nx_res r) { nx_mock_event("close", &r); }
+static inline nx_str nx_mock_env(void) {
+    nx_str text = nx_str_lit("");
+    const char *path = getenv("NEXO_MOCK_ENV");
+    if (path) {
+        nx_str name = nx_str_new(path, (int64_t)strlen(path));
+        (void)nx_do_read_text(&name, &text);
+        nx_str_drop(&name);
+    }
+    return text;
+}
+static inline int64_t nx_mock_next(int64_t queue) {
+    static int64_t used[4];
+    return used[queue]++;
+}
+static inline int64_t nx_mock_id(const nx_res *r) { return r->id - 1; }
+static inline void nx_mock_log(const nx_str *event) {
+    nx_err_bytes(event->p, event->n);
+    nx_err_bytes("\n", 1);
+}
 
 #endif

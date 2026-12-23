@@ -1,5 +1,5 @@
 // Suma una columna de importes por categoría en un CSV separado por comas o por punto y coma.
-// Uso: nexo run sumar_csv.n -- gastos.csv categoria importe
+// Uso: nexo run sumar_csv.n gastos.csv categoria importe
 use std.app;
 use std.cli;
 use std.console;

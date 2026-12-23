@@ -1,5 +1,5 @@
 // Cuenta las palabras de un archivo y enseña las diez más usadas.
-// Uso: nexo run contar_palabras.n -- texto.txt
+// Uso: nexo run contar_palabras.n texto.txt
 use std.app;
 use std.cli;
 use std.console;
