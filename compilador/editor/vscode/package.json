@@ -1,0 +1,44 @@
+{
+  "name": "nexo",
+  "displayName": "Nexo",
+  "description": "Errores al escribir, tipos, ir a la definición, completar y formato para Nexo",
+  "version": "0.3.0",
+  "publisher": "hackerprod",
+  "license": "Apache-2.0",
+  "repository": { "type": "git", "url": "https://github.com/Hackerprod/Nexo.git" },
+  "engines": { "vscode": "^1.75.0" },
+  "categories": ["Programming Languages", "Formatters"],
+  "main": "./extension.js",
+  "capabilities": {
+    "untrustedWorkspaces": { "supported": true },
+    "virtualWorkspaces": { "supported": false, "description": "`nexo` lee los módulos del disco." }
+  },
+  "contributes": {
+    "languages": [
+      { "id": "nexo", "aliases": ["Nexo"], "extensions": [".n"], "configuration": "./language-configuration.json" }
+    ],
+    "grammars": [
+      { "language": "nexo", "scopeName": "source.nexo", "path": "./syntaxes/nexo.tmLanguage.json" },
+      {
+        "scopeName": "markdown.nexo.codeblock",
+        "path": "./syntaxes/markdown.tmLanguage.json",
+        "injectTo": ["text.html.markdown"],
+        "embeddedLanguages": { "meta.embedded.block.nexo": "nexo" }
+      }
+    ],
+    "commands": [
+      { "command": "nexo.reiniciar", "title": "Reiniciar la ayuda del editor", "category": "Nexo" }
+    ],
+    "configuration": {
+      "title": "Nexo",
+      "properties": {
+        "nexo.ruta": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "markdownDescription": "Ruta completa de `nexo` (en Windows, `nexo.exe`). Vacía: se busca en el PATH y donde lo deja `instalar.cmd`."
+        }
+      }
+    }
+  }
+}

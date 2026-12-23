@@ -1,0 +1,65 @@
+{
+  "name": "Nexo",
+  "scopeName": "source.nexo",
+  "patterns": [{ "include": "#code" }],
+  "repository": {
+    "code": {
+      "patterns": [
+        { "name": "comment.line.double-slash.nexo", "match": "//.*$" },
+        { "include": "#text" },
+        {
+          "match": "(@)([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": { "1": { "name": "punctuation.definition.decorator.nexo" }, "2": { "name": "entity.name.function.decorator.nexo" } }
+        },
+        {
+          "match": "\\b(fn)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": { "1": { "name": "storage.type.function.nexo" }, "2": { "name": "entity.name.function.nexo" } }
+        },
+        {
+          "match": "\\b(struct|enum|trait|type)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": { "1": { "name": "storage.type.nexo" }, "2": { "name": "entity.name.type.nexo" } }
+        },
+        {
+          "match": "\\b(mod)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": { "1": { "name": "keyword.other.nexo" }, "2": { "name": "entity.name.namespace.nexo" } }
+        },
+        {
+          "match": "\\b(for)\\s+(?:(edit)\\s+)?([A-Za-z_][A-Za-z0-9_]*)\\s+(in)\\b",
+          "captures": { "1": { "name": "keyword.control.nexo" }, "2": { "name": "storage.modifier.nexo" }, "3": { "name": "variable.other.nexo" }, "4": { "name": "keyword.control.nexo" } }
+        },
+        { "name": "constant.numeric.nexo", "match": "\\b[0-9]+(\\.[0-9]+)?\\b" },
+        { "name": "constant.language.nexo", "match": "\\b(true|false|None)\\b" },
+        { "name": "keyword.control.nexo", "match": "\\b(if|then|else|while|for|match|return|break|continue|yield)\\b" },
+        { "name": "keyword.operator.word.nexo", "match": "\\b(and|or|not)\\b" },
+        { "name": "keyword.other.unsafe.nexo", "match": "\\bunsafe\\b" },
+        { "name": "storage.modifier.restriction.nexo", "match": "\\b(no_alloc|no_heap_alloc|no_io|no_block|no_suspend|unrestricted)\\b" },
+        { "name": "storage.modifier.nexo", "match": "\\b(view|edit|move|copy)\\b(?=\\s+[A-Za-z_(])" },
+        { "name": "storage.type.nexo", "match": "\\b(let|var|const|fn|gen|struct|enum|trait|type)\\b" },
+        { "name": "keyword.other.nexo", "match": "\\b(use|mod|pub|impl|extend|extension|where|with|comptime|package|super)\\b" },
+        { "name": "variable.language.self.nexo", "match": "\\bself\\b" },
+        { "name": "support.type.primitive.nexo", "match": "\\b(I8|I16|I32|I64|U8|U16|U32|U64|F32|F64|Bool|String|Array|Option|Result|Map)\\b" },
+        { "name": "entity.name.function.call.nexo", "match": "\\b[A-Za-z_][A-Za-z0-9_]*(?=\\s*\\()" },
+        { "name": "entity.name.type.nexo", "match": "\\b[A-Z][A-Za-z0-9_]*\\b" },
+        { "name": "keyword.operator.nexo", "match": "\\.\\.<|\\.\\.=|[+*/%-]=|[=!<>]=|->|=>|[=+*/%<>?-]" },
+        { "name": "punctuation.separator.nexo", "match": "[;,:.]" }
+      ]
+    },
+    "text": {
+      "name": "string.quoted.double.nexo",
+      "begin": "\"",
+      "end": "\"|$",
+      "patterns": [
+        { "name": "constant.character.escape.nexo", "match": "\\\\[nrt\"\\\\]|\\{\\{|\\}\\}" },
+        { "name": "invalid.illegal.nexo", "match": "\\\\." },
+        {
+          "contentName": "meta.embedded.line.nexo",
+          "begin": "\\{",
+          "end": "\\}|$",
+          "beginCaptures": { "0": { "name": "punctuation.section.embedded.begin.nexo" } },
+          "endCaptures": { "0": { "name": "punctuation.section.embedded.end.nexo" } },
+          "patterns": [{ "include": "#code" }]
+        }
+      ]
+    }
+  }
+}

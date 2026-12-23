@@ -422,3 +422,90 @@ fn broken_programs_never_break_it() {
         }).unwrap();
     });
 }
+
+// ---- El paquete de la extensión ----
+
+/// Un zip sin comprimir: así se ve que lleva justo los archivos de `editor/vscode`.
+fn zip(files: &[(String, Vec<u8>)]) -> Vec<u8> {
+    let crc = |b: &[u8]| !b.iter().fold(!0u32, |mut c, x| { c ^= u32::from(*x); for _ in 0..8 { c = if c & 1 == 1 { c >> 1 ^ 0xEDB8_8320 } else { c >> 1 }; } c });
+    let (mut out, mut list) = (vec![], vec![]);
+    for (name, body) in files {
+        // Versión 2.0, nombres en UTF-8, sin comprimir, 1 de enero de 2026.
+        let mut head = vec![20, 0, 0, 8, 0, 0, 0, 0, 0x21, 0x5C];
+        head.extend(crc(body).to_le_bytes());
+        for n in [body.len(), body.len()] { head.extend((n as u32).to_le_bytes()); }
+        head.extend((name.len() as u16).to_le_bytes());
+        head.extend([0, 0]);
+        list.extend(b"PK\x01\x02\x14\x00");
+        list.extend(&head);
+        list.extend([0; 10]);
+        list.extend((out.len() as u32).to_le_bytes());
+        list.extend(name.as_bytes());
+        out.extend(b"PK\x03\x04");
+        out.extend(&head);
+        out.extend(name.as_bytes());
+        out.extend(body);
+    }
+    let at = out.len() as u32;
+    out.extend(&list);
+    out.extend(b"PK\x05\x06\0\0\0\0");
+    for _ in 0..2 { out.extend((files.len() as u16).to_le_bytes()); }
+    out.extend((list.len() as u32).to_le_bytes());
+    out.extend(at.to_le_bytes());
+    out.extend([0, 0]);
+    out
+}
+
+/// `editor/nexo.vsix` es lo que hay en `editor/vscode`, y las piezas están donde dice `package.json`.
+#[test]
+fn extension_package_is_current() {
+    let dir = here().join("editor/vscode");
+    let read = |p: &str| std::fs::read_to_string(dir.join(p)).unwrap().replace("\r\n", "\n");
+    let info = json::parse(&read("package.json")).unwrap();
+    let text = |k: &str| info.at(k).str().unwrap().to_owned();
+    let version = text("version");
+    let manifest = format!(r#"<?xml version="1.0" encoding="utf-8"?>
+<PackageManifest Version="2.0.0" xmlns="http://schemas.microsoft.com/developer/vsx-schema/2011">
+  <Metadata>
+    <Identity Language="es" Id="{}" Version="{version}" Publisher="{}"/>
+    <DisplayName>{}</DisplayName>
+    <Description xml:space="preserve">{}</Description>
+    <Categories>Programming Languages,Formatters</Categories>
+    <Properties>
+      <Property Id="Microsoft.VisualStudio.Code.Engine" Value="{}"/>
+      <Property Id="Microsoft.VisualStudio.Code.ExtensionKind" Value="workspace"/>
+    </Properties>
+  </Metadata>
+  <Installation><InstallationTarget Id="Microsoft.VisualStudio.Code"/></Installation>
+  <Dependencies/>
+  <Assets>
+    <Asset Type="Microsoft.VisualStudio.Code.Manifest" Path="extension/package.json" Addressable="true"/>
+    <Asset Type="Microsoft.VisualStudio.Services.Content.Details" Path="extension/README.md" Addressable="true"/>
+  </Assets>
+</PackageManifest>
+"#, text("name"), text("publisher"), text("displayName"), text("description"), text("engines.vscode"));
+    let types = r#"<?xml version="1.0" encoding="utf-8"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension=".json" ContentType="application/json"/><Default Extension=".js" ContentType="application/javascript"/><Default Extension=".md" ContentType="text/markdown"/><Default Extension=".vsixmanifest" ContentType="text/xml"/></Types>
+"#;
+    let mut files = vec![("[Content_Types].xml".to_owned(), types.into()), ("extension.vsixmanifest".to_owned(), manifest.into_bytes())];
+    let parts = ["README.md", "extension.js", "language-configuration.json", "package.json", "syntaxes/markdown.tmLanguage.json", "syntaxes/nexo.tmLanguage.json"];
+    for p in parts {
+        if p.ends_with(".json") { assert!(json::parse(&read(p)).is_some(), "{p} no es JSON"); }
+        files.push((format!("extension/{p}"), read(p).into_bytes()));
+    }
+    let mentioned = [text("main"), info.at("contributes.languages").items()[0].get("configuration").str().unwrap().into()].into_iter().chain(info.at("contributes.grammars").items().iter().map(|g| g.get("path").str().unwrap().to_owned()));
+    for m in mentioned { assert!(parts.contains(&m.trim_start_matches("./")), "{m} no va en el paquete"); }
+    let (path, new) = (here().join("editor/nexo.vsix"), zip(&files));
+    if std::env::var("NEXO_VSIX").as_deref() == Ok("escribir") { std::fs::write(&path, &new).unwrap(); }
+    assert!(std::fs::read(&path).is_ok_and(|old| old == new), "el paquete no está al día: NEXO_VSIX=escribir cargo test --test editor extension");
+}
+
+/// Toda palabra del lenguaje tiene su color.
+#[test]
+fn grammar_knows_every_keyword() {
+    let g = std::fs::read_to_string(here().join("editor/vscode/syntaxes/nexo.tmLanguage.json")).unwrap();
+    // Estas todavía no hacen nada en esta versión.
+    for w in nexo::lex::KEYWORDS.iter().filter(|w| !matches!(**w, "async" | "await" | "region" | "dyn")) {
+        assert!([format!("({w}|"), format!("|{w}|"), format!("|{w})"), format!("({w})"), format!("b{w}\\\\b")].iter().any(|s| g.contains(s)), "falta {w}");
+    }
+}
