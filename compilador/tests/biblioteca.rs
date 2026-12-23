@@ -38,14 +38,20 @@ fn driver() -> &'static Path {
     DRIVER.get_or_init(|| {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("driver.exe");
-        let cc = std::env::var("CC").unwrap_or_else(|_| "cc".into());
-        let mut build = Command::new(cc);
-        build.args(["-std=c11", "-g", "-O1", "-Wall", "-Wextra", "-D_GNU_SOURCE", "-I"]);
-        build.arg(root.join("rt")).arg(root.join("tests/biblioteca/driver.c")).arg("-o").arg(&out);
-        if cfg!(not(windows)) {
-            build.args(["-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover"]);
+        let source = root.join("tests/biblioteca/driver.c");
+        let mut build;
+        if cfg!(windows) {
+            // Desde una consola de desarrollo de Visual Studio, donde `cl` está en el PATH.
+            build = Command::new("cl");
+            build.args(["/nologo", "/std:c11", "/utf-8", "/W3", "/WX", "/Od", "/I"]).arg(root.join("rt"));
+            build.arg(source).arg(format!("/Fe:{}", out.display()));
+            build.current_dir(out.parent().unwrap());
+        } else {
+            build = Command::new(std::env::var("CC").unwrap_or_else(|_| "cc".into()));
+            build.args(["-std=c11", "-g", "-O1", "-Wall", "-Wextra", "-Werror", "-D_GNU_SOURCE"]);
+            build.args(["-fsanitize=address,undefined", "-fno-sanitize-recover", "-I"]).arg(root.join("rt"));
+            build.arg(source).arg("-o").arg(&out).arg("-lm");
         }
-        build.arg("-lm");
         assert!(build.status().expect("compilador de C").success());
         out
     })

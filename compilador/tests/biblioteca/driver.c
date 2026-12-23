@@ -1,5 +1,8 @@
 /* Ejecuta externas de rt/nx_std.h leídas de la entrada, una por línea, y escribe el
  * resultado y los argumentos tal como quedan. Lo compara tests/biblioteca.rs. */
+#ifdef _MSC_VER
+#define _CRT_SECURE_NO_WARNINGS
+#endif
 #include "nx_std.h"
 
 typedef struct { char k; NxStr s; int64_t i; double f; NxStrArray ss; NxI64Array is; uint64_t r; } V;
