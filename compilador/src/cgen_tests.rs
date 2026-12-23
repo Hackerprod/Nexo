@@ -1,6 +1,6 @@
 //! IR escrita a mano: cada instrucción del generador, compilada y ejecutada de verdad.
 use crate::ir::*;
-use std::process::Command;
+use std::{cell::RefCell,process::Command,rc::Rc};
 
 #[test]
 fn every_instruction_compiles_and_runs() {
@@ -33,13 +33,132 @@ fn every_instruction_compiles_and_runs() {
  ];
  let prog=Program{types,funcs:fs,main:0,files:vec![("a.n".into(),"x\n".repeat(200))]};
 
- let code=crate::cgen::generate(&prog);
- let output=std::env::temp_dir().join(format!("nexo-prueba-{}{}",std::process::id(),std::env::consts::EXE_SUFFIX));
- let options=crate::toolchain::Options{output:output.clone(),..Default::default()};
- crate::toolchain::build(&code,&options).unwrap();
+ let expected=(include_str!("cgen_tests.out").to_owned(),"fallo: -9223372036854775808 no cabe en I8 en a.n:47:2\n".to_owned(),101);
+ assert_eq!(interpreted(&prog),expected);
+ assert_eq!(compiled(&prog),expected);
+}
+
+/// Salida, errores y código de salida.
+type Ran=(String,String,i32);
+
+fn interpreted(p:&Program)->Ran{
+ #[derive(Clone,Default)] struct Sink(Rc<RefCell<Vec<u8>>>);
+ impl std::io::Write for Sink{
+  fn write(&mut self,b:&[u8])->std::io::Result<usize>{self.0.borrow_mut().extend_from_slice(b);Ok(b.len())}
+  fn flush(&mut self)->std::io::Result<()>{Ok(())}
+ }
+ let (out,err)=(Sink::default(),Sink::default());
+ let mut host=crate::rt::Host::with_streams(Box::new(std::io::empty()),Box::new(out.clone()),Box::new(err.clone()),vec![]);
+ let code=crate::interp::run(p,&mut host);
+ let text=|s:&Sink|String::from_utf8(s.0.borrow().clone()).unwrap();
+ (text(&out),text(&err),code)
+}
+
+fn compiled(p:&Program)->Ran{
+ let output=std::env::temp_dir().join(format!("nexo-prueba-{}-{:?}{}",std::process::id(),std::thread::current().id(),std::env::consts::EXE_SUFFIX));
+ let options=crate::toolchain::Options{output:output.clone(),extra:std::env::var("NEXO_PRUEBA_ARGS").map_or(vec![],|a|a.split(' ').map(str::to_owned).collect()),..Default::default()};
+ crate::toolchain::build(&crate::cgen::generate(p),&options).unwrap();
  let run=Command::new(&output).output().unwrap();
  let _=std::fs::remove_file(&output);
- assert_eq!(String::from_utf8_lossy(&run.stdout),include_str!("cgen_tests.out"));
- assert_eq!(String::from_utf8_lossy(&run.stderr),"fallo: -9223372036854775808 no cabe en I8 en a.n:47:2\n");
- assert_eq!(run.status.code(),Some(101));
+ (String::from_utf8(run.stdout).unwrap(),String::from_utf8(run.stderr).unwrap(),run.status.code().unwrap())
+}
+
+/// Programas aleatorios bien formados: aritmética de todos los tipos, conversiones, y
+/// valores compuestos que se copian, mueven, comparan y sueltan.
+struct Random(u64);
+impl Random{
+ fn next(&mut self,n:usize)->usize{self.0^=self.0<<13;self.0^=self.0>>7;self.0^=self.0<<17;(self.0>>20) as usize%n}
+ fn integer(&mut self,k:IntKind)->i128{
+  let (lo,hi)=k.range();
+  match self.next(6){0=>lo,1=>hi,2=>lo+self.next(3) as i128,3=>hi-self.next(3) as i128,_=>(self.next(41) as i128-20).clamp(lo,hi)}
+ }
+}
+const INTS:[IntKind;8]=[IntKind::I8,IntKind::I16,IntKind::I32,IntKind::I64,IntKind::U8,IntKind::U16,IntKind::U32,IntKind::U64];
+
+fn random_program(seed:u64)->Program{
+ let mut r=Random(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15)|1);
+ // 0..8 enteros, 8 F32, 9 F64, 10 Bool, 11 Unit, 12 String, 13.. compuestos
+ let mut types:Vec<TyDef>=INTS.iter().map(|k|TyDef::Int(*k)).collect();
+ types.extend([TyDef::F32,TyDef::F64,TyDef::Bool,TyDef::Unit,TyDef::String]);
+ for i in 0..6u32{
+  let mut pick=||r.next(types.len()) as T;
+  let (a,b,c)=(pick(),pick(),pick());
+  types.push(match i%3{
+   0=>TyDef::Array(a),
+   1=>TyDef::Struct{name:format!("m.S{i}<x>"),fields:vec![("a".into(),a),("b".into(),b)]},
+   _=>TyDef::Enum{name:format!("E{i}"),variants:vec![("Nada".into(),vec![]),("Uno".into(),vec![a]),("Dos".into(),vec![b,c])]},
+  });
+ }
+ let mut g=Builder{r,types,locals:vec![],code:vec![]};
+ // Array duplicado = mismo tipo con otro índice: no rompe nada, cada uno tiene su struct.
+ for _ in 0..10{
+  let t=g.r.next(g.types.len()) as T;
+  let a=g.make(t,0);
+  g.code.push(Inst::Print(Place::local(a)));
+  let b=if g.r.next(2)==0{g.make(t,0)}else{let b=g.local(t);g.code.push(Inst::Copy(b,Place::local(a)));b};
+  let x=g.local(10);g.code.push(Inst::Eq(x,Place::local(a),Place::local(b)));g.code.push(Inst::Print(Place::local(x)));
+  let x=g.local(3);g.code.push(Inst::Cmp(x,Place::local(a),Place::local(b)));g.code.push(Inst::Print(Place::local(x)));
+  let x=g.local(7);g.code.push(Inst::Hash(x,Place::local(a)));g.code.push(Inst::Print(Place::local(x)));
+  if t<10{
+   let op=[Bin::Add,Bin::Sub,Bin::Mul,Bin::Div,Bin::Rem,Bin::Lt,Bin::Le,Bin::Gt,Bin::Ge,Bin::Eq,Bin::Ne][g.r.next(11)];
+   let compare=matches!(op,Bin::Lt|Bin::Le|Bin::Gt|Bin::Ge|Bin::Eq|Bin::Ne);
+   let x=g.local(if compare{10}else{t});
+   let right=if t<8&&g.r.next(3)==0{Opnd::Const(Const::Int(g.r.integer(INTS[t as usize])))}else{Opnd::Local(b)};
+   g.code.push(Inst::Bin(x,op,Opnd::Local(a),right,t));g.code.push(Inst::Print(Place::local(x)));
+   if g.r.next(4)==0{let x=g.local(t);g.code.push(Inst::Un(x,Un::Neg,Opnd::Local(a),t));g.code.push(Inst::Print(Place::local(x)));}
+   if g.r.next(3)==0{let to=g.r.next(10) as T;let x=g.local(to);g.code.push(Inst::Cast(x,Opnd::Local(a),t));g.code.push(Inst::Print(Place::local(x)));}
+  }
+  if let TyDef::Array(e)=g.types[t as usize].clone(){
+   let v=g.make(e,1);g.code.push(Inst::Push(Place::local(a),Opnd::Local(v)));
+   let i=g.local(3);g.code.push(Inst::Const(i,Const::Int(if g.r.next(8)==0{g.r.next(9) as i128-4}else{0})));
+   let at=Place{base:a,proj:vec![Proj::Index(Opnd::Local(i))]};
+   let v=g.make(e,1);g.code.push(Inst::Drop(at.clone()));g.code.push(Inst::Store(at.clone(),Opnd::Local(v)));
+   g.code.push(Inst::Print(at));g.code.push(Inst::Print(Place::local(a)));
+  }
+  let text=g.local(12);g.code.push(Inst::Format(text,Place::local(b)));
+  let joined=g.local(12);g.code.push(Inst::Concat(joined,vec![Place::local(text),Place::local(text)]));
+  let longer=g.local(12);g.code.push(Inst::Concat(longer,vec![Place::local(joined),Place::local(text)]));
+  g.code.push(Inst::Print(Place::local(longer)));g.code.push(Inst::Print(Place::local(joined)));
+  for l in [longer,text,joined,a,b]{g.code.push(Inst::Drop(Place::local(l)));}
+ }
+ g.code.push(Inst::Ret(Opnd::Const(Const::Unit)));
+ let n=g.code.len() as u32;
+ let main=Func{name:"Main".into(),params:0,ret:11,locals:g.locals,code:g.code,locs:(0..n).map(|i|Loc{file:0,start:i*2,end:0}).collect(),generator:None};
+ Program{types:g.types,funcs:vec![main],main:0,files:vec![("r.n".into(),"x\n".repeat(n as usize))]}
+}
+struct Builder{r:Random,types:Vec<TyDef>,locals:Vec<Local>,code:Vec<Inst>}
+impl Builder{
+ fn local(&mut self,t:T)->L{self.locals.push(Local{ty:t,is_ref:false,name:None});self.locals.len() as L-1}
+ fn make(&mut self,t:T,depth:u32)->L{
+  let mut parts=|g:&mut Self,list:&[T]|list.iter().map(|t|Opnd::Local(g.make(*t,depth+1))).collect::<Vec<_>>();
+  let ins:Box<dyn FnOnce(L)->Inst>=match self.types[t as usize].clone(){
+   TyDef::Int(k)=>{let v=self.r.integer(k);Box::new(move|l|Inst::Const(l,Const::Int(v)))}
+   TyDef::F32|TyDef::F64=>{let v=[0.0,-0.0,1.5,-2.25,0.1,1e16,3e9,1e-7,f64::NAN,f64::INFINITY,255.9,-128.5,1e300,18446744073709549568.0][self.r.next(14)];Box::new(move|l|Inst::Const(l,Const::Float(v)))}
+   TyDef::Bool=>{let v=self.r.next(2)==0;Box::new(move|l|Inst::Const(l,Const::Bool(v)))}
+   TyDef::Unit=>Box::new(|l|Inst::Const(l,Const::Unit)),
+   TyDef::String=>{let v=["","a","ñandú","b\"\\\n","??/ trigrafo"][self.r.next(5)].to_owned();Box::new(move|l|Inst::Const(l,Const::Str(v)))}
+   TyDef::Array(e)=>{let n=if depth>2{0}else{self.r.next(4)};let v=parts(self,&vec![e;n]);Box::new(move|l|Inst::MakeArray(l,v))}
+   TyDef::Struct{fields,..}=>{let v=parts(self,&fields.iter().map(|f|f.1).collect::<Vec<_>>());Box::new(move|l|Inst::MakeStruct(l,v))}
+   TyDef::Enum{variants,..}=>{let i=self.r.next(3);let v=parts(self,&variants[i].1);Box::new(move|l|Inst::MakeEnum(l,i as u32,v))}
+   _=>unreachable!(),
+  };
+  let l=self.local(t);self.code.push(ins(l));l
+ }
+}
+
+/// NEXO_ALEATORIOS=desde,cuantos prueba más.
+#[test]
+fn random_programs_match(){
+ let range=std::env::var("NEXO_ALEATORIOS").ok().and_then(|v|{let (a,b)=v.split_once(',')?;Some((a.parse().ok()?,b.parse().ok()?))}).unwrap_or((1u64,16u64));
+ let faults=std::sync::atomic::AtomicU32::new(0);
+ let next=std::sync::atomic::AtomicU64::new(range.0);
+ std::thread::scope(|s|{for _ in 0..4{s.spawn(||loop{
+  let seed=next.fetch_add(1,std::sync::atomic::Ordering::Relaxed);
+  if seed>=range.0+range.1{break}
+  let p=random_program(seed);
+  let (a,b)=(interpreted(&p),compiled(&p));
+  if a.2==101{faults.fetch_add(1,std::sync::atomic::Ordering::Relaxed);}
+  assert!(a==b,"semilla {seed}:\n{}",a.0.lines().zip(b.0.lines()).enumerate().find(|(_,(a,b))|a!=b).map_or_else(||format!("{:?} {:?}",a.1,b.1),|(i,(a,b))|format!("línea {i}\n  {a}\n  {b}")));
+ });}});
+ eprintln!("{} programas, {} terminan en fallo",range.1,faults.into_inner());
 }

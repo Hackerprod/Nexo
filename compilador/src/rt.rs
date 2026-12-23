@@ -205,11 +205,26 @@ externs! {
         a[0] = Ext::Res(0, 0);
         status(h.close(id))
     };
+    // Recursos simulados: solo dejan constancia en la salida de errores.
+    "mock_open" => |a, h| {
+        h.mocks += 1;
+        let (id, tag) = (h.mocks, i(a, 0));
+        h.mock_event("open", id, tag);
+        Ext::Res(id, tag)
+    };
+    "mock_inspect" => |a, h| {
+        let Ext::Res(id, tag) = a[0] else { bad("MockResource") };
+        h.mock_event("inspect", id, tag);
+        Ext::Unit
+    };
 }
 
 /// Suelta un recurso. Cerrar uno vacío o ya cerrado no hace nada.
-pub fn drop_resource(_kind: &str, id: i64, host: &mut Host) {
-    let _ = host.close(id);
+pub fn drop_resource(kind: &str, id: i64, tag: i64, host: &mut Host) {
+    match kind {
+        "File" => { let _ = host.close(id); }
+        _ => host.mock_event("close", id, tag),
+    }
 }
 
 fn bad(what: &str) -> ! {
@@ -350,6 +365,7 @@ pub struct Host {
     at_start: bool,
     args: Vec<String>,
     files: Vec<Option<OpenFile>>,
+    mocks: i64,
     started: Instant,
     /// Último fallo con su ruta o mensaje, por si `Main` lo devuelve.
     last: (i64, String),
@@ -383,6 +399,7 @@ impl Host {
             at_start: true,
             args,
             files: Vec::new(),
+            mocks: 0,
             started: Instant::now(),
             last: (0, String::new()),
         }
@@ -408,6 +425,10 @@ impl Host {
             .flush()
             .and_then(|()| self.errors.write_all(format!("{text}\n").as_bytes()))
             .map_err(|_| code::CONSOLE_WRITE)
+    }
+
+    fn mock_event(&mut self, what: &str, id: i64, tag: i64) {
+        let _ = self.print_error(&format!("mock-resource:{what}:{}:{tag}", id - 1));
     }
 
     pub fn read_line(&mut self) -> Result<Option<String>, i64> {

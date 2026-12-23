@@ -7,6 +7,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 
+use crate::interp::short_name;
 use crate::ir::*;
 
 const CORE: &str = include_str!("../rt/nx_core.h");
@@ -91,12 +92,6 @@ fn c_string(text: &str) -> String {
     out
 }
 
-/// Nombre con el que se escribe un struct o enum: sin módulo ni argumentos.
-fn short_name(name: &str) -> &str {
-    let head = name.split('<').next().unwrap_or(name);
-    head.rsplit('.').next().unwrap_or(head)
-}
-
 fn int_c(k: IntKind) -> &'static str {
     match k {
         IntKind::I8 => "int8_t", IntKind::I16 => "int16_t", IntKind::I32 => "int32_t", IntKind::I64 => "nx_i64",
@@ -135,6 +130,7 @@ impl<'p> Gen<'p> {
                 TyDef::F64 => "double".into(),
                 TyDef::String => "nx_str".into(),
                 TyDef::Resource(_) => "nx_res".into(),
+                // Con nombre fijo en nx_core.h porque los usa la biblioteca.
                 TyDef::Array(e) if p.types[*e as usize] == TyDef::String => "nx_strs".into(),
                 TyDef::Array(e) if p.types[*e as usize] == TyDef::Int(IntKind::I64) => "nx_i64s".into(),
                 TyDef::Gen { func, .. } => format!("G{func}*"),
@@ -494,7 +490,6 @@ impl<'p> Gen<'p> {
         if std::mem::replace(&mut done[t as usize], true) { return; }
         let mut fields = String::new();
         match self.def(t) {
-            // Los define nx_core.h.
             TyDef::Array(_) if matches!(self.c(t), "nx_strs" | "nx_i64s") => return,
             TyDef::Array(e) => { let _ = write!(fields, "{}* p;nx_i64 n,c;", self.c(*e)); }
             TyDef::Struct { fields: list, .. } => {

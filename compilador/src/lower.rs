@@ -3,7 +3,7 @@
 use crate::ast::*;
 use crate::check::*;
 use crate::diag::{Diag, R};
-use crate::ir::{self, Arg as IArg, Bin, CapMode, Const, F, Func, Inst, L, Loc, Local, Opnd, Place, Proj, T, Un};
+use crate::ir::{Arg as IArg, Bin, CapMode, Const, F, Func, Inst, L, Loc, Local, Opnd, Place, Proj, T, Un};
 use crate::types::*;
 use std::rc::Rc;
 
@@ -58,7 +58,6 @@ pub struct Lower<'c> {
     targets: Vec<Target>,
     ret: Option<T>,
     gen_item: Option<T>,
-    in_closure: bool,
     dead: bool,
     const_stack: Vec<usize>,
     depth: u32,
@@ -119,7 +118,7 @@ impl<'c> Lower<'c> {
         let file = c.modules[module].file;
         Lower {
             c, module, file, env, locals: vec![], code: vec![], locs: vec![], at: Span::default(), vars: vec![], barrier: 0, cleanup: vec![],
-            borrows: vec![], loops: vec![], targets: vec![], ret: None, gen_item: None, in_closure: false, dead: false, const_stack: vec![], depth: 0,
+            borrows: vec![], loops: vec![], targets: vec![], ret: None, gen_item: None, dead: false, const_stack: vec![], depth: 0,
         }
     }
 
@@ -1149,7 +1148,8 @@ impl<'c> Lower<'c> {
 
     fn call(&mut self, f: &Expr, args: &[Arg], e: &Expr, want: Option<T>, recv: Mode) -> Out<Val> {
         let (f, targs) = match &f.kind { ExprKind::Generic(g, t) => (&**g, t.iter().map(|t| self.ty(t)).collect::<Out<Vec<_>>>()?), _ => (f, vec![]) };
-        let no_recv = |s: &Self| if recv == Mode::View { Ok(()) } else { s.err(e.span, "NX-E0006", "`edit` y `move` delante de una llamada solo valen para el objeto de un método o una closure") };
+        // `move F()` no añade nada: el resultado ya es nuevo.
+        let no_recv = |s: &Self| if recv != Mode::Edit { Ok(()) } else { s.err(e.span, "NX-E0006", "`edit` delante de una llamada solo vale para el objeto de un método o una closure") };
         if let ExprKind::Name(n) = &f.kind && self.var(n).is_none() && self.c.head(self.module, n).is_none() {
             if let Some(t) = self.env.iter().rev().find(|x| x.0 == *n) { let _ = t; return self.err(f.span, "NX-E0111", format!("`{n}` es un parámetro de tipo, no una función")); }
             if let Some(t) = builtin(n) { no_recv(self)?; let t = self.c.types.add(t); return self.convert(t, args, e); }

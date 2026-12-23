@@ -533,6 +533,12 @@ impl Checker {
             self.owners[owner as usize].bounds[i] = bs.iter().map(|b| self.subst_bound(b, outer_owner.unwrap(), &outer_args)).collect();
         }
         self.set_bounds(owner, k, &d.generics, m, &env)?;
+        for g in &d.wheres {
+            let Some(i) = env[..k].iter().position(|x| x.0 == g.name.name) else {
+                return Err(self.diag(m, g.name.span, "NX-E0101", format!("`{}` no es un parámetro de tipo", g.name.name)));
+            };
+            self.set_bounds(owner, i, std::slice::from_ref(g), m, &env)?;
+        }
         let self_ty = self_ty.map(|t| match outer_owner { Some(o) => self.types.subst(t, o, &outer_args).unwrap(), None => t });
         let e = TyEnv { module: m, names: &env };
         let mut params = vec![];
@@ -713,7 +719,7 @@ impl Checker {
         if p.len() == 1 {
             let n = p[0].name.as_str();
             if let Some((_, x)) = e.names.iter().rev().find(|x| x.0 == n) { arity(self, 0)?; return Ok(*x); }
-            if self.modules[e.module].items.get(n).is_none() {
+            if !matches!(self.modules[e.module].items.get(n), Some((Item::Adt(_) | Item::Alias(_) | Item::Module(_), _))) {
                 if let Some(b) = builtin(n) { arity(self, 0)?; return Ok(self.types.add(b)); }
                 if n == "Array" { arity(self, 1)?; let x = self.ty(&args[0], e)?; return Ok(self.types.add(Ty::Array(x))); }
             }

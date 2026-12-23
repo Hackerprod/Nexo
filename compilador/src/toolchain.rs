@@ -178,3 +178,44 @@ fn newest(folder: &Path, probe: &str) -> Option<PathBuf> {
             name.split('.').map(|n| n.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>()
         })
 }
+
+pub const USAGE: &str = "uso: nexo build PROGRAMA.n [-o SALIDA] [--debug] [--cc COMPILADOR] [--emit-c ARCHIVO.c]";
+
+/// Orden `nexo build`. `compile` traduce la fuente a IR y ya habrá mostrado sus errores si da `None`.
+/// Devuelve el código de salida: 0 bien, 1 errores en el programa, 2 uso o entorno.
+pub fn command(args: &[String], compile: impl FnOnce(&str) -> Option<crate::ir::Program>) -> i32 {
+    let (mut file, mut emit, mut options) = (None, None, Options::default());
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        let mut value = || rest.next().cloned().ok_or_else(|| format!("falta el valor de {arg}"));
+        let taken = match arg.as_str() {
+            "-o" | "--output" => value().map(|v| options.output = v.into()),
+            "--cc" => value().map(|v| options.cc = Some(v)),
+            "--emit-c" => value().map(|v| emit = Some(v)),
+            "--debug" => { options.debug = true; Ok(()) }
+            other if other.starts_with('-') => Err(format!("no conozco la opción {other}")),
+            other if file.is_some() => Err(format!("sobra {other}")),
+            other => { file = Some(other.to_owned()); Ok(()) }
+        };
+        if let Err(error) = taken { eprintln!("error: {error}\n{USAGE}"); return 2; }
+    }
+    let Some(file) = file else { eprintln!("{USAGE}"); return 2 };
+    let Some(program) = compile(&file) else { return 1 };
+    let code = crate::cgen::generate(&program);
+    let result = if let Some(path) = emit {
+        std::fs::write(&path, code).map(|()| path.clone()).map_err(|e| format!("no puedo escribir {path}: {e}"))
+    } else {
+        if options.output.as_os_str().is_empty() {
+            // Junto a la fuente, con su nombre.
+            options.output = Path::new(&file).with_extension(std::env::consts::EXE_EXTENSION);
+            if options.output == Path::new(&file) { options.output = "programa".into(); }
+        } else if cfg!(windows) && options.output.extension().is_none() {
+            options.output.set_extension("exe");
+        }
+        build(&code, &options).map(|()| options.output.display().to_string())
+    };
+    match result {
+        Ok(path) => { println!("listo: {path}"); 0 }
+        Err(error) => { eprintln!("error: {error}"); 2 }
+    }
+}

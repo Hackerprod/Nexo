@@ -1,0 +1,79 @@
+//! `nexo run` y el ejecutable de `nexo build` deben dar la misma salida, los mismos errores
+//! y el mismo código en todos los programas del repositorio que compilan.
+//! Junto a `x.n` puede haber `x.in` (entrada), `x.args` (uno por línea) y `x.out` (salida esperada).
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+const NEXO: &str = env!("CARGO_BIN_EXE_nexo");
+
+fn sources() -> Vec<PathBuf> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut found: Vec<_> = ["../corpus/pass", "../corpus/objetivo", "ejemplos", "tests/programas"].iter()
+        .filter_map(|dir| std::fs::read_dir(root.join(dir)).ok())
+        .flat_map(|dir| dir.flatten().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|e| e == "n")).collect();
+    found.sort();
+    found
+}
+
+fn execute(command: &mut Command, input: &[u8]) -> Output {
+    let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let _ = child.stdin.take().unwrap().write_all(input);
+    child.wait_with_output().unwrap()
+}
+
+/// `None` si no compila; si compila, lo que no coincide.
+fn compare(source: &Path, folder: &Path) -> Option<Result<(), String>> {
+    let check = Command::new(NEXO).arg("check").arg(source).output().unwrap();
+    if !check.status.success() { return None; }
+    let side = |ext: &str| std::fs::read(source.with_extension(ext)).ok();
+    let input = side("in").unwrap_or_default();
+    let args = String::from_utf8(side("args").unwrap_or_default()).unwrap();
+    let args: Vec<_> = args.lines().collect();
+    let exe = folder.join(source.file_stem().unwrap()).with_extension("exe");
+    let build = Command::new(NEXO).arg("build").arg(source).arg("-o").arg(&exe).output().unwrap();
+    if !build.status.success() { return Some(Err(String::from_utf8_lossy(&build.stderr).chars().take(2000).collect())); }
+    // Cada motor en su carpeta, porque los programas pueden escribir archivos.
+    let ran = |name: &str, command: &mut Command| {
+        let place = folder.join(format!("{}-{name}", source.file_stem().unwrap().to_string_lossy()));
+        std::fs::create_dir_all(&place).unwrap();
+        execute(command.current_dir(place), &input)
+    };
+    let a = ran("run", Command::new(NEXO).arg("run").arg(source).args(&args));
+    let b = ran("exe", Command::new(&exe).args(&args));
+    let show = |o: &Output| format!("código {:?}\n{}--\n{}", o.status.code(), String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+    if (a.status.code(), &a.stdout, &a.stderr) != (b.status.code(), &b.stdout, &b.stderr) {
+        return Some(Err(format!("intérprete: {}\nejecutable: {}", show(&a), show(&b))));
+    }
+    let clean = |bytes: &[u8]| String::from_utf8_lossy(bytes).replace('\r', "");
+    match side("out") {
+        Some(out) if clean(&out) != clean(&a.stdout) => Some(Err(format!("no es la salida esperada: {}", show(&a)))),
+        _ => Some(Ok(())),
+    }
+}
+
+#[test]
+#[ignore = "espera a la línea de órdenes"]
+fn interpreter_and_executable_agree() {
+    let folder = Path::new(env!("CARGO_TARGET_TMPDIR")).join("comparar");
+    std::fs::create_dir_all(&folder).unwrap();
+    let sources = sources();
+    let (next, results) = (AtomicUsize::new(0), Mutex::new(vec![]));
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| while let Some(source) = sources.get(next.fetch_add(1, Ordering::Relaxed)) {
+                let result = compare(source, &folder);
+                results.lock().unwrap().push((source.file_name().unwrap().to_string_lossy().into_owned(), result));
+            });
+        }
+    });
+    let mut results = results.into_inner().unwrap();
+    results.sort_by(|a, b| a.0.cmp(&b.0));
+    let skipped: Vec<_> = results.iter().filter(|r| r.1.is_none()).map(|r| r.0.as_str()).collect();
+    let failed: Vec<_> = results.iter().filter_map(|(name, r)| Some(format!("== {name}\n{}", r.as_ref()?.as_ref().err()?))).collect();
+    eprintln!("{} iguales, {} distintos, {} no compilan: {}", results.len() - skipped.len() - failed.len(), failed.len(), skipped.len(), skipped.join(" "));
+    assert!(failed.is_empty(), "{}", failed.join("\n"));
+}

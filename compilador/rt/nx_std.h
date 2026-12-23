@@ -953,4 +953,19 @@ static inline int64_t nx_file_write(const nx_res *r, const nx_str *s, bool line)
     return failed || !line ? failed : nx_file_put(f, "\n", 1);
 }
 
+/* ---- Recursos simulados: solo dejan constancia en la salida de errores ---- */
+static int64_t nx_mock_count;
+static inline void nx_mock_event(const char *what, const nx_res *r) {
+    char b[96];
+    int n = snprintf(b, sizeof b, "mock-resource:%s:%lld:%lld\n", what, (long long)r->id - 1, (long long)r->tag);
+    nx_err_bytes(b, n);
+}
+static inline nx_res nx_mock_open(int64_t tag) {
+    nx_res r = { ++nx_mock_count, tag };
+    nx_mock_event("open", &r);
+    return r;
+}
+static inline void nx_mock_inspect(const nx_res *r) { nx_mock_event("inspect", r); }
+static inline void nx_drop_MockResource(nx_res r) { nx_mock_event("close", &r); }
+
 #endif
