@@ -57,6 +57,19 @@ pub struct FnDecl {
     pub external: Option<String>,
     /// `@free("simbolo")`: función de C que libera el texto devuelto.
     pub free: Option<String>,
+    pub test: Option<TestSpec>,
+    pub span: Span,
+}
+
+/// `@test(fails: "motivo", timeout: 5, memory: 200)`: lo que el nombre de una prueba no dice.
+#[derive(Clone, Debug)]
+pub struct TestSpec {
+    /// Tiene que fallar, y con un motivo que lleve este texto.
+    pub fails: Option<String>,
+    /// Segundos.
+    pub timeout: Option<f64>,
+    /// Megabytes.
+    pub memory: Option<u64>,
     pub span: Span,
 }
 

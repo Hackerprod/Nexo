@@ -62,6 +62,17 @@ const TYPES: usize = 11;
 /// Palabras que ya hacen algo en esta versión.
 const WORDS: &[&str] = &["let", "var", "return", "if", "then", "else", "while", "for", "in", "match", "break", "continue", "yield", "fn", "gen", "struct", "enum", "trait", "impl", "extend", "const", "type", "mod", "use", "pub", "with", "where", "comptime", "and", "or", "not", "true", "false", "view", "edit", "move", "copy", "value"];
 
+const ATTRIBUTES: &[(&str, &str)] = &[
+    ("derive", "Escribe por ti `Format`, `PartialEq`, `Eq`, `Order`, `Hash` o `JsonEncode`."),
+    ("test", "Pide algo más a una prueba: que tenga que fallar, o sus propios límites de tiempo o de memoria."),
+    ("extern", "El nombre que una función tiene en C."),
+    ("link", "La librería de C que declara el módulo que sigue."),
+    ("close", "La función de C que cierra este puntero."),
+    ("free", "La función de C que libera el texto devuelto."),
+];
+/// Las opciones de `@test(…)`.
+const TEST: &[(&str, &str)] = &[("fails", "La prueba va bien si falla y el motivo lleva este texto."), ("timeout", "Segundos que puede tardar."), ("memory", "Megas de memoria que puede usar.")];
+
 /// Los tokens de un archivo, con los de los huecos de un texto en su sitio, y dónde está cada hueco.
 fn flat(src: &str) -> (Vec<Token>, Vec<(u32, u32)>) {
     fn go(src: &str, toks: Vec<Token>, out: &mut Vec<Token>, holes: &mut Vec<(u32, u32)>) {
@@ -133,6 +144,7 @@ impl View {
         let name = match &t.tok { Tok::Name(n) => n.as_str(), Tok::Kw(k) => k, _ => return None };
         let sym = |i: usize, s: &str| toks.get(i).is_some_and(|t| matches!(t.tok, Tok::Sym(x) if x == s));
         let member = i > 0 && sym(i - 1, ".");
+        if i > 0 && sym(i - 1, "@") { let k = ATTRIBUTES.iter().find(|k| k.0 == name)?; return Some((t, What::Attribute(k.0, k.1))); }
         if !member {
             let l = self.locals(file, m, at).into_iter().rfind(|l| l.name == name);
             // `F(nombre: x)` nombra un parámetro de otro sitio.
@@ -188,7 +200,7 @@ impl View {
             },
             // Lo que solo tiene tipo lleva a donde se declara ese tipo.
             What::Value(t) => { let Ty::Adt(a, _) = c.types.get(t) else { return None }; spot(c, c.adts[*a].module, c.adts[*a].decl.name.span) }
-            What::Core(..) => None,
+            What::Core(..) | What::Attribute(..) => None,
         }
     }
 
@@ -197,6 +209,7 @@ impl View {
         let (t, w) = self.what(file, at)?;
         let span = Span { start: t.start, end: t.end };
         let text = match w {
+            What::Attribute(name, doc) => format!("{}\n{doc}", code(&format!("@{name}(…)"))),
             What::Core(head, doc) => format!("{}\n{doc}", code(head)),
             What::Value(t) => code(&self.c.tname(t)),
             What::Local(l) => {
@@ -380,7 +393,13 @@ impl View {
             return Some((from, out));
         }
         if sym(0, "@") {
-            for (n, d) in [("derive", "Escribe por ti `Format`, `PartialEq`, `Eq`, `Order`, `Hash` o `JsonEncode`."), ("extern", "El nombre que una función tiene en C."), ("link", "La librería de C que declara el módulo que sigue."), ("close", "La función de C que cierra este puntero."), ("free", "La función de C que libera el texto devuelto.")] { out.push(offer(n, KEYWORD, String::new(), d.into(), 0, Some(true))); }
+            for (n, d) in ATTRIBUTES { out.push(offer(n, KEYWORD, String::new(), (*d).into(), 0, Some(true))); }
+            return Some((from, out));
+        }
+        // `@test(` y `@test(timeout: 5, `
+        let open = before.iter().rposition(|t| matches!(t.tok, Tok::Sym("(" | ")" | "{" | "}")));
+        if (sym(0, "(") || sym(0, ",")) && let Some(i) = open && i > 1 && before[i].tok == Tok::Sym("(") && before[i - 1].tok == Tok::Name("test".into()) && before[i - 2].tok == Tok::Sym("@") {
+            for (n, d) in TEST { out.push(offer(n, FIELD, String::new(), (*d).into(), 0, None)); }
             return Some((from, out));
         }
         // Detrás de `let`, `fn`, `struct`… va un nombre nuevo.
@@ -502,6 +521,6 @@ impl View {
     }
 }
 
-enum What { Named(Named), Local(Local), Core(&'static str, &'static str), Value(T) }
+enum What { Named(Named), Local(Local), Core(&'static str, &'static str), Attribute(&'static str, &'static str), Value(T) }
 
 fn offer(name: &str, kind: u32, detail: String, doc: String, order: u32, call: Option<bool>) -> Offer { Offer { name: name.into(), kind, detail, doc, order, call } }

@@ -11,3 +11,9 @@ fn Main() {
     test.NotEqual([1], [2]);
     test.Check(2 < 1, "dos no es menor");
 }
+
+// Las opciones de una prueba no cambian el programa.
+@test(fails: "dos no es menor", timeout: 5, memory: 200)
+fn TestMenor() {
+    test.Check(2 < 1, "dos no es menor");
+}

@@ -211,6 +211,12 @@ fn hover_and_definition() {
         // La biblioteca se puede abrir y sigue contestando.
         if target != u { e.open(target, &body); let h = e.on("hover", target, &body, body.find("fn ").unwrap() + 4); assert!(h.at("contents.value").str().unwrap().contains("fn "), "{target}"); }
     }
+    let tested = "@test(fails: \"no\")\nfn TestA() { Fail(\"no\"); }\nfn Main() {}\n";
+    let t = uri(&tmp("mirar-prueba").join("b.n"));
+    e.open(&t, tested);
+    assert_eq!(e.errors(&t), vec![]);
+    assert!(e.on("hover", &t, tested, 3).at("contents.value").str().unwrap().contains("tenga que fallar"));
+    assert!(e.on("hover", &t, tested, tested.find("TestA").unwrap()).at("contents.value").str().unwrap().contains("fn TestA()"));
     // Sin nada que explicar.
     for at in ["// Un pu", "3.0 * rad", " fin"] { let i = text.find(at).unwrap() + 2; assert_eq!(e.on("hover", &u, &text, i), Json::Null, "{at}"); }
     e.close();
@@ -249,6 +255,10 @@ fn completion_in_half_written_code() {
         ("extend Punto { fn M(self: view) { self.| } }", &["x", "M"], &[]),
         ("use std.|", &["console", "json"], &["prelude"]),
         ("fn Main() { fs.| }", &["ReadText"], &["Print"]),
+        ("@|\nfn TestA() {}", &["test", "derive"], &["Punto"]),
+        ("@test(|)\nfn TestA() {}", &["fails", "timeout", "memory"], &["Punto"]),
+        ("@test(timeout: 5, |)\nfn TestA() { let x = 1; }", &["fails"], &["Punto"]),
+        ("@test(timeout: 5)\nfn TestA() { let q = Punto(1.0, 2.0); q.| }", &["x"], &[]),
         ("fn G<T: Precio>(x: view T) { x.| }", &["Base"], &["x"]),
     ];
     for (body, yes, no) in cases {

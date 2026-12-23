@@ -10,6 +10,20 @@ fn errors(src: &str) -> Vec<(String, String)> {
 }
 
 const BAD: &[(&str, &str, &str)] = &[
+    // Opciones de una prueba.
+    ("NX-E0002", "solo hace falta para pedir algo más", "@test fn TestA(){} fn Main(){}"),
+    ("NX-E0002", "solo hace falta para pedir algo más", "@test() fn TestA(){} fn Main(){}"),
+    ("NX-E0002", "`Suma` no lo es", "@test(fails: \"a\") fn Suma(){} fn Main(){}"),
+    ("NX-E0002", "no puede ser una prueba: lleva parámetros", "@test(timeout: 1) fn TestA(n:view I64){} fn Main(){}"),
+    ("NX-E0002", "no puede ser una prueba: devuelve otra cosa", "@test(timeout: 1) fn TestA()->I64{return 1;} fn Main(){}"),
+    ("NX-E0002", "`fn` después de `@test`", "@test(timeout: 1) struct TestA{x:I64;} fn Main(){}"),
+    ("NX-E0002", "no de un método", "struct S{x:I64;} extend S{@test(timeout: 1) fn TestA(self:view){}} fn Main(){}"),
+    ("NX-E0002", "una parte del motivo", "@test(fails: \"\") fn TestA(){} fn Main(){}"),
+    ("NX-E0002", "segundos mayor que cero", "@test(timeout: 0) fn TestA(){} fn Main(){}"),
+    ("NX-E0002", "entero de megabytes", "@test(memory: 1.5) fn TestA(){} fn Main(){}"),
+    ("NX-E0002", "no tiene la opción `red`", "@test(red: true) fn TestA(){} fn Main(){}"),
+    ("NX-E0104", "`timeout` repetido", "@test(timeout: 1, timeout: 2) fn TestA(){} fn Main(){}"),
+    ("NX-E0104", "`test` repetido", "@test(timeout: 1) @test(memory: 2) fn TestA(){} fn Main(){}"),
     // Nombres y tipos.
     ("NX-E0101", "no existe `y`", "fn Main(){Print(y);}"),
     ("NX-E0102", "se esperaba `I64` y hay `Bool`", "fn Main(){let x:I64=true;}"),

@@ -1,0 +1,15 @@
+nexo> @test(fails: "por cero", timeout: 5)
+  ... fn TestCero() {
+  ...   Print(1 / (Len([1]) - 1));
+  ... }
+nexo> TestCero()
+fallo: división por cero en entrada 1:3:9
+nexo> @test(timeout: 5) fn Otra() { }
+error[NX-E0002]: `@test` va delante de una prueba, y `Otra` no lo es
+  --> entrada 3:1:2
+  |
+1 | @test(timeout: 5) fn Otra() { }
+  |  ^^^^
+  = ayuda: el nombre de una prueba es `Test` y otra palabra, como `TestSuma`
+nexo> 1 + 1
+2 : I64

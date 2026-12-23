@@ -16,6 +16,7 @@ use std::time::{Duration, Instant};
 const USAGE: &str = "uso: nexo test [archivo.n o carpeta…] [--doc] [--filter TEXTO] [--timeout SEGUNDOS] [--memory MB] [--net] [--json]";
 /// Lo que se guarda de cada salida; de una más larga quedan el principio y el final.
 const KEPT: usize = 1 << 16;
+const RETURNED: &str = "devuelve un error: ";
 
 /// Lo que se deja hacer a una prueba.
 #[derive(Clone, Copy)]
@@ -28,11 +29,30 @@ struct Spot { file: String, line: usize, column: usize }
 struct Done {
     name: String,
     at: Spot,
+    /// El motivo con el que tiene que fallar, si lo pide.
+    fails: Option<String>,
     /// `None` si va bien. Si no, qué clase de fallo, en una palabra, y su explicación.
     wrong: Option<(&'static str, String, Option<Spot>)>,
     stdout: String,
     stderr: String,
     time: Duration,
+}
+
+impl Done {
+    /// Una prueba que debe fallar va bien si falla por lo que dice, y no por otra cosa.
+    fn expect(&mut self) {
+        let Some(want) = &self.fails else { return };
+        self.wrong = match self.wrong.take() {
+            None => Some(("expected", format!("tenía que fallar con `{want}` y acaba bien"), None)),
+            Some((kind @ ("failure" | "error"), why, at)) => {
+                if why.strip_prefix(RETURNED).unwrap_or(&why).contains(want.as_str()) { None } else {
+                    Some(("expected", format!("tenía que fallar con `{want}` y {}{why}", if kind == "error" { "" } else { "falla con otro motivo: " }), at))
+                }
+            }
+            // Colgarse o cerrarse de golpe nunca es lo esperado.
+            other => other,
+        };
+    }
 }
 
 struct Report { json: bool, done: Vec<Done>, errors: Vec<String>, broken: usize, warnings: Vec<String>, file: String }
@@ -100,9 +120,9 @@ fn run_tests(paths: &[PathBuf], filter: &str, limits: Limits, r: &mut Report) ->
             let file = std::fs::canonicalize(&t.program.files[at.file as usize].0).unwrap_or_default();
             (whole || wanted.iter().any(|w| *w == file || file.starts_with(w.with_extension("")))) && seen.insert((file, test.to_owned()))
         };
-        for (n, at) in t.not_tests.iter().filter(|(n, at)| asked(at, n)) {
-            let s = spot(&t.program.files, *at);
-            r.warn(format!("{}:{}:{}: `{n}` no se ejecuta: una prueba no lleva parámetros y devuelve `()` o `Result<(), E>`, con E imprimible", s.file, s.line, s.column));
+        for n in t.not_tests.iter().filter(|n| asked(&n.at, &n.name)) {
+            let s = spot(&t.program.files, n.at);
+            r.warn(format!("{}:{}:{}: `{}` no se ejecuta: {}. Una prueba no lleva parámetros y devuelve `()` o `Result<(), E>`", s.file, s.line, s.column, n.name, n.why));
         }
         let tests: Vec<&Test> = t.tests.iter().filter(|x| x.name.contains(filter) && asked(&x.at, &x.name)).collect();
         if tests.is_empty() { continue; }
@@ -113,12 +133,20 @@ fn run_tests(paths: &[PathBuf], filter: &str, limits: Limits, r: &mut Report) ->
         let place = root.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
         for (i, test) in tests.iter().enumerate() {
             let dir = toolchain::Workspace::new()?;
+            let mut limits = limits;
+            let mut fails = None;
+            if let Some(s) = &test.spec {
+                limits.seconds = s.timeout.unwrap_or(limits.seconds);
+                limits.memory = s.memory.unwrap_or(limits.memory);
+                fails.clone_from(&s.fails);
+            }
             let mut c = match &native {
                 Some(n) => n.command(i, place),
                 None => { let mut c = itself(limits)?; c.arg("fn").arg(&root).arg(&test.name).arg(place); c }
             };
-            let mut done = Done { name: test.name.clone(), at: spot(&t.program.files, test.at), wrong: None, stdout: String::new(), stderr: String::new(), time: Duration::ZERO };
+            let mut done = Done { name: test.name.clone(), at: spot(&t.program.files, test.at), fails, wrong: None, stdout: String::new(), stderr: String::new(), time: Duration::ZERO };
             launch(&mut c, dir.path(), limits, &mut done)?;
+            done.expect();
             r.add(done);
         }
     }
@@ -243,7 +271,7 @@ fn run_docs(paths: &[PathBuf], filter: &str, limits: Limits, r: &mut Report) -> 
         for e in all {
             let name = format!("{file}:{}", e.line);
             if !name.contains(filter) { continue; }
-            let mut done = Done { name, at: Spot { file: file.clone(), line: e.line, column: 1 }, wrong: None, stdout: String::new(), stderr: String::new(), time: Duration::ZERO };
+            let mut done = Done { name, at: Spot { file: file.clone(), line: e.line, column: 1 }, fails: None, wrong: None, stdout: String::new(), stderr: String::new(), time: Duration::ZERO };
             let started = Instant::now();
             example(&path, &file, &e, limits, &mut done)?;
             if done.time == Duration::ZERO { done.time = started.elapsed(); }
@@ -397,7 +425,7 @@ fn launch(c: &mut Command, dir: &Path, limits: Limits, done: &mut Done) -> Resul
             };
             let found = match code {
                 Some(101) => last("fallo: ").map(|(at, m)| (at, match place(&m) { Some((m, s)) => ("failure", m, Some(s)), None => ("failure", m, None) })),
-                Some(1) => last("error: ").map(|(at, m)| (at, ("error", format!("devuelve un error: {m}"), None))),
+                Some(1) => last("error: ").map(|(at, m)| (at, ("error", format!("{RETURNED}{m}"), None))),
                 _ => None,
             };
             match found {
@@ -495,8 +523,8 @@ impl Report {
                 let wrong = d.wrong.as_ref().map_or("null".into(), |(kind, why, at)| {
                     format!("{{\"kind\":{},\"message\":{},{}}}", quote(kind), quote(why), place(at.as_ref().unwrap_or(&d.at)))
                 });
-                format!("{{\"name\":{},{},\"passed\":{},\"failure\":{wrong},\"stdout\":{},\"stderr\":{},\"ms\":{}}}",
-                    quote(&d.name), place(&d.at), d.wrong.is_none(), quote(&d.stdout), quote(&d.stderr), d.time.as_millis())
+                format!("{{\"name\":{},{},\"fails\":{},\"passed\":{},\"failure\":{wrong},\"stdout\":{},\"stderr\":{},\"ms\":{}}}",
+                    quote(&d.name), place(&d.at), d.fails.as_ref().map_or("null".into(), |f| quote(f)), d.wrong.is_none(), quote(&d.stdout), quote(&d.stderr), d.time.as_millis())
             }).collect();
             println!("{{\"passed\":{good},\"failed\":{bad},\"ms\":{},\"tests\":[{}],\"errors\":[{}],\"warnings\":[{}]}}", time.as_millis(),
                 tests.join(","), self.errors.join(","), self.warnings.iter().map(|w| quote(w)).collect::<Vec<_>>().join(","));
