@@ -1,0 +1,92 @@
+// Nodos que se enlazan por número en vez de por puntero: árboles, grafos y escenas.
+//
+//     var nodos = arena.New<Nodo>()
+//     let raiz = edit nodos.Insert(Nodo(nombre: "raíz", hijos: []))
+//     edit nodos.Edit(raiz, fn(n: edit Nodo) { n.nombre = "otra" })
+//
+// Un `Id` deja de valer cuando se borra su nodo, aunque otro ocupe su sitio, y nunca vale en otra
+// arena. `Has`, `Get`, `Edit` y `Remove` lo comprueban siempre.
+struct Slot<T> { turn: I64; value: Option<T>; }
+
+@derive(PartialEq, Eq, Hash, Format)
+pub struct Id<T> { owner: I64; slot: I64; turn: I64; }
+
+pub struct Arena<T> { tag: I64; turns: I64; count: I64; slots: Array<Slot<T>>; free: Array<I64>; }
+// Copiarla daría dos arenas con los mismos identificadores.
+impl<T> Resource for Arena<T> { fn Close(self: edit) { } }
+
+@extern("arena_tag") fn NextTag() -> I64;
+
+// `turns`: cuántas veces se usa un sitio antes de retirarlo, para que un `Id` viejo no vuelva a
+// valer. Solo hace falta cambiarlo en una prueba.
+pub fn New<T>(turns: view I64 = 4294967295) -> Arena<T> {
+    if turns < 1 { Fail("una arena usa cada sitio al menos una vez, y se piden {turns}"); }
+    return Arena(tag: NextTag(), turns: turns, count: 0, slots: [], free: []);
+}
+
+extend Arena<T> {
+    pub fn Insert(self: edit, value: move T) -> Id<T> {
+        self.count += 1;
+        match Pop(edit self.free) {
+            Some(slot) => {
+                self.slots[slot].turn += 1;
+                self.slots[slot].value = Some(move value);
+                return Id(self.tag, slot, self.slots[slot].turn);
+            },
+            None => {
+                Push(edit self.slots, Slot(turn: 1, value: Some(move value)));
+                return Id(self.tag, Len(self.slots) - 1, 1);
+            },
+        }
+    }
+    pub fn Has(self: view, id: view Id<T>) -> Bool {
+        return id.owner == self.tag and self.slots[id.slot].turn == id.turn and self.slots[id.slot].value.IsSome();
+    }
+    // Nodos vivos.
+    pub fn Len(self: view) -> I64 { return self.count; }
+    pub fn IsEmpty(self: view) -> Bool { return self.count == 0; }
+
+    // Copia del nodo, o None si ya no está.
+    pub fn Get(self: view, id: view Id<T>) -> Option<T> where T: Copy {
+        if not self.Has(id) { return None; }
+        return self.slots[id.slot].value;
+    }
+    // Pasa el nodo a `action` para que lo mire. Dice si estaba.
+    pub fn View<F: Call(view T) -> ()>(self: view, id: view Id<T>, action: move F) -> Bool {
+        if not self.Has(id) { return false; }
+        match self.slots[id.slot].value { Some(x) => { action(x); }, None => { } }
+        return true;
+    }
+    // Pasa el nodo a `action` para que lo cambie. Dice si estaba.
+    pub fn Edit<F: CallMut(edit T) -> ()>(self: edit, id: view Id<T>, action: move F) -> Bool {
+        if not self.Has(id) { return false; }
+        match edit self.slots[id.slot].value { Some(edit x) => { edit action(edit x); }, None => { } }
+        return true;
+    }
+    // Pasa dos nodos distintos a la vez. Falso si falta alguno o son el mismo.
+    pub fn EditTwo<F: CallMut(edit T, edit T) -> ()>(self: edit, first: view Id<T>, second: view Id<T>, action: move F) -> Bool {
+        if first == second or not self.Has(first) or not self.Has(second) { return false; }
+        var a = Replace(edit self.slots[first.slot].value, None);
+        var b = Replace(edit self.slots[second.slot].value, None);
+        match edit a { Some(edit x) => { match edit b { Some(edit y) => { edit action(edit x, edit y); }, None => { } } }, None => { } }
+        self.slots[first.slot].value = move a;
+        self.slots[second.slot].value = move b;
+        return true;
+    }
+    pub fn Remove(self: edit, id: view Id<T>) -> Option<T> {
+        if not self.Has(id) { return None; }
+        self.count -= 1;
+        // Un sitio gastado se retira: repetir su número daría por bueno un `Id` viejo.
+        if id.turn < self.turns { Push(edit self.free, id.slot); }
+        return Replace(edit self.slots[id.slot].value, None);
+    }
+    // Los nodos vivos, por orden de sitio.
+    pub fn Ids(self: view) -> Array<Id<T>> {
+        var out: Array<Id<T>> = [];
+        for i in 0..<Len(self.slots) {
+            if self.slots[i].value.IsSome() { Push(edit out, Id(self.tag, i, self.slots[i].turn)); }
+        }
+        return out;
+    }
+    pub fn Clear(self: edit) { for id in self.Ids() { Drop(edit self.Remove(id)); } }
+}

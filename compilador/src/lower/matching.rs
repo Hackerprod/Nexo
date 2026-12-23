@@ -14,7 +14,7 @@ impl Lower<'_> {
     pub(super) fn match_(&mut self, e: &Expr, arms: &[Arm], span: Span, is_expr: bool, want: Option<T>) -> Out<Option<Val>> {
         let bm = self.borrows.len();
         let (own, v) = match &e.kind {
-            ExprKind::Access(Mode::Edit, x) if !matches!(x.kind, ExprKind::Call(..)) => {
+            ExprKind::Access(Mode::Edit, x) if !matches!(&x.kind, ExprKind::Call(f, a) if row_call(f, a).is_none()) => {
                 let v = self.place_expr(x, true)?;
                 let VK::Place(p) = &v.k else { return self.err(x.span, "NX-E0105", "`edit` va delante de una variable, un campo o un elemento"); };
                 self.can_edit(p, x.span)?;

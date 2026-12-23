@@ -1806,7 +1806,7 @@ impl Checker {
             Ty::Adt(a, args) => {
                 let n = &self.adts[*a].decl.name.name;
                 let o = &self.owners[self.adts[*a].owner as usize];
-                let show = |i: usize, x: T| if o.kinds[i].is_some() || Some(*a) == self.special.table && i == 1 { format!("{}: {}", o.names[i], self.tname(x)) } else { self.tname(x) };
+                let show = |i: usize, x: T| if o.kinds[i].is_some() || Some(*a) == self.special.table && i == 1 && !matches!(self.types.get(x), Ty::Param(..)) { format!("{}: {}", o.names[i], self.tname(x)) } else { self.tname(x) };
                 if args.is_empty() { n.clone() } else { format!("{n}<{}>", args.iter().enumerate().map(|(i, x)| show(i, *x)).collect::<Vec<_>>().join(", ")) }
             }
             Ty::Closure(i) => {

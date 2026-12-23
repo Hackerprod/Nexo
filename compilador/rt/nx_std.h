@@ -788,6 +788,8 @@ static inline nx_strs nx_cli_args(void) {
     return out;
 }
 /* Nanosegundos desde un punto fijo cualquiera: solo sirve la diferencia. */
+/* Un número distinto para cada arena. */
+static inline int64_t nx_arena_tag(void) { static int64_t n; return ++n; }
 static inline int64_t nx_time_ticks(void) { return nx_clock(); }
 
 /* ---- Archivos ---- */

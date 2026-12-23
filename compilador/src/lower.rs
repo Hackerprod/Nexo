@@ -1112,6 +1112,10 @@ impl<'c> Lower<'c> {
 
     fn expect(&mut self, v: &Val, t: T, s: Span) -> Out<()> {
         if v.ty == t || v.ty == NEVER { return Ok(()); }
+        if let Ty::Region(k) = *self.c.types.get(v.ty) && k > 0 {
+            let r = self.c.regions[k as usize - 1].clone();
+            return self.err(s, "NX-E1104", format!("esto se crea en la región `{r}`, que acaba antes que lo que se espera aquí")).help2(&format!("créalo en `{}`, o saca una copia con `ToArray()`", self.n(t)));
+        }
         if self.c.erased(v.ty) == self.c.erased(t) {
             let name = |k: Option<u32>| k.filter(|k| *k > 0).map(|k| format!("la región `{}`", self.c.regions[k as usize - 1]));
             let have = name(self.c.region_in(v.ty, &|_| true)).unwrap_or_else(|| "la región que recibe esta función".into());

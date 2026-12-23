@@ -2,6 +2,7 @@
 pub const MODULES: &[(&str, &str)] = &[
     ("prelude", include_str!("../std/prelude.n")),
     ("app", include_str!("../std/app.n")),
+    ("arena", include_str!("../std/arena.n")),
     ("cli", include_str!("../std/cli.n")),
     ("console", include_str!("../std/console.n")),
     ("fs", include_str!("../std/fs.n")),

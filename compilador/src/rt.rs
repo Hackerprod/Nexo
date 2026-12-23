@@ -217,6 +217,8 @@ externs! {
     "time_unix_millis" => |_, _| {
         Ext::Int(SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64))
     };
+    // Un número distinto para cada arena.
+    "arena_tag" => |_, h| { h.arenas += 1; Ext::Int(h.arenas) };
     "time_ticks" => |_, h| Ext::Int(h.started.elapsed().as_nanos() as i64);
     // Archivos. Cada una abre y cierra dentro de la llamada.
     "fs_read_text" => |a, h| { let r = read_text(s(a, 0)).map(|t| string(&t)); h.noted(a, 0, r, 1) };
@@ -456,6 +458,7 @@ pub struct Host {
     /// Respuestas ya usadas de cada cola simulada.
     mock_used: [i64; 4],
     started: Instant,
+    arenas: i64,
     /// Último fallo con su ruta o mensaje, por si `Main` lo devuelve.
     last: (i64, String),
     /// Se puede usar la red.
@@ -514,6 +517,7 @@ impl Host {
             mocks_open: Vec::new(),
             mock_used: [0; 4],
             started: Instant::now(),
+            arenas: 0,
             last: (0, String::new()),
             online: true,
         }
