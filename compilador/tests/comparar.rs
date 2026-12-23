@@ -60,6 +60,9 @@ fn compare(source: &Path, folder: &Path) -> Option<Result<(), String>> {
     };
     let a = ran("run", Command::new(NEXO).arg("run").arg(source).args(&args));
     let b = ran("exe", Command::new(&exe).args(&args));
+    // Un programa que usa el azar o el reloj no repite ni consigo mismo: solo se mira el código.
+    let again = ran("run", Command::new(NEXO).arg("run").arg(source).args(&args));
+    if again.stdout != a.stdout && a.status.code() == b.status.code() { return Some(Ok(())); }
     let show = |o: &Output| format!("código {:?}\n{}--\n{}", o.status.code(), String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
     if (a.status.code(), &a.stdout, &a.stderr) != (b.status.code(), &b.stdout, &b.stderr) {
         return Some(Err(format!("intérprete: {}\nejecutable: {}", show(&a), show(&b))));
