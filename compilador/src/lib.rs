@@ -1,5 +1,17 @@
+//! Nexo: compilador e intérprete. Ver `ARQUITECTURA.md`.
+pub mod ast;
 pub mod cgen;
 #[cfg(test)]
 mod cgen_tests;
+pub mod check;
+pub mod diag;
+pub mod interp;
 pub mod ir;
+pub mod lex;
+pub mod lower;
+pub mod own;
+pub mod parse;
+pub mod rt;
+pub mod stdlib;
 pub mod toolchain;
+pub mod types;

@@ -1,0 +1,36 @@
+// Lo que todo programa ve sin importarlo.
+
+@derive(Format, PartialEq, Order, Hash)
+pub enum Option<T> { None, Some(T) }
+
+@derive(Format, PartialEq, Order, Hash)
+pub enum Result<T, E> { Ok(T), Err(E) }
+
+pub fn JoinArrays<T>(a: view Array<T>, b: view Array<T>) -> Array<T> {
+    var out = a;
+    for x in b { Push(edit out, x); }
+    return out;
+}
+
+// Suma, o `Err(30)` si el resultado no cabe.
+pub fn TryAdd(a: view I64, b: view I64) -> Result<I64, I64> {
+    if b >= 0 {
+        if a > 9223372036854775807 - b { return Err(30); }
+    } else {
+        if a < -9223372036854775808 - b { return Err(30); }
+    }
+    return Ok(a + b);
+}
+
+extend Option<T> {
+    pub fn IsSome(self: view) -> Bool { match self { Some(_) => { return true; }, None => { return false; } } }
+    pub fn IsNone(self: view) -> Bool { return not self.IsSome(); }
+    // El valor, o `other` si no hay.
+    pub fn Or(self: move, other: move T) -> T { match move self { Some(move x) => { return move x; }, None => { return move other; } } }
+}
+
+extend Result<T, E> {
+    pub fn IsOk(self: view) -> Bool { match self { Ok(_) => { return true; }, Err(_) => { return false; } } }
+    pub fn IsErr(self: view) -> Bool { return not self.IsOk(); }
+    pub fn Or(self: move, other: move T) -> T { match move self { Ok(move x) => { return move x; }, Err(_) => { return move other; } } }
+}
