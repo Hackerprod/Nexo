@@ -294,12 +294,8 @@ impl Effects<'_> {
     }
 }
 
-pub fn check_effects(c: &mut Checker) -> Vec<Diag> {
-    if c.promises.is_empty() { return vec![]; }
-    check_promises(c).1
-}
-/// Lo que hace cada función ya concreta, siguiendo sus llamadas, y las promesas rotas.
-pub fn check_promises(c: &mut Checker) -> (Vec<u8>, Vec<Diag>) {
+/// Lo que hace cada función del programa, también por medio de las que llama.
+fn measure(c: &mut Checker) -> Effects<'_> {
     let (mut own, mut calls, mut first) = (vec![], vec![], HashMap::new());
     for k in 0..c.funcs.len() {
         let (mut e, mut to) = (0, vec![]);
@@ -329,9 +325,67 @@ pub fn check_promises(c: &mut Checker) -> (Vec<u8>, Vec<Diag>) {
     let mut fx = Effects { c, own, first, calls, all, drafts: c.drafts.iter().map(|(n, d)| (*n, d.bits)).collect() };
     loop {
         let next: HashMap<Node, u8> = c.drafts.iter().map(|(n, d)| (*n, d.calls.iter().fold(fx.drafts[n], |e, g| e | fx.node(g.0)))).collect();
-        if next == fx.drafts { break; }
+        if next == fx.drafts { return fx; }
         fx.drafts = next;
     }
+}
+
+/// Cada efecto de `who`, y de dónde sale.
+pub fn explain(c: &mut Checker, who: Node) -> Vec<(u8, String)> {
+    let fx = measure(c);
+    [ALLOC, IO, BLOCK, SUSPEND].into_iter().filter(|b| fx.node(who) & b != 0).map(|b| (b, fx.why(who, b))).collect()
+}
+
+/// Un sitio del código que reserva memoria.
+#[derive(PartialEq, Eq)]
+pub struct Site { pub what: &'static str, pub place: String, pub again: bool }
+
+/// Los sitios que pueden reservar al ejecutar `start`, en el orden en que se encuentran.
+pub fn reserves(c: &mut Checker, start: F) -> Vec<Site> {
+    let mut out: Vec<Site> = vec![];
+    let mut work = std::collections::VecDeque::from([(start, false)]);
+    let mut seen: HashMap<F, bool> = HashMap::new();
+    while let Some((k, mut again)) = work.pop_front() {
+        match seen.get(&k) { Some(true) => continue, Some(false) if !again => continue, _ => {} }
+        seen.insert(k, again);
+        let Some(f) = c.funcs[k as usize].clone() else { continue };
+        let dead = doomed(c, &f);
+        again |= f.code.iter().any(|i| matches!(i, Inst::Call(_, g, _) if *g == k));
+        let loops: Vec<(usize, usize)> = f.code.iter().enumerate().filter_map(|(n, i)| if let Inst::Jump(t) = i && *t as usize <= n { Some((*t as usize, n)) } else { None }).collect();
+        for (n, i) in f.code.iter().enumerate() {
+            if dead[n] { continue; }
+            let again = again || loops.iter().any(|(a, b)| (*a..=*b).contains(&n));
+            let mut to = vec![];
+            if effects_of(c, &f.locals, i, &mut to) & ALLOC != 0 {
+                let what = match i {
+                    Inst::Concat(..) => "une textos",
+                    Inst::Format(..) => "pasa un valor a texto",
+                    Inst::Push(..) => "amplía una lista",
+                    Inst::MakeArray(..) => "crea una lista",
+                    Inst::Copy(..) => "copia una lista",
+                    Inst::MakeGen(..) => "crea un generador",
+                    _ => "crea un texto o una lista",
+                };
+                let (file, text) = &c.files[f.locs[n].file as usize];
+                let place = if file.starts_with("std/") || f.locs[n].end == 0 { format!("dentro de `{}`", f.name) } else { format!("en {file}:{}", crate::diag::position(text, f.locs[n].start).0) };
+                match out.iter_mut().find(|s| s.what == what && s.place == place) { Some(s) => s.again |= again, None => out.push(Site { what, place, again }) }
+            }
+            for g in to {
+                match g {
+                    Node::Made(g) => work.push_back((g, again)),
+                    Node::Fn(g) => if let Some(g) = c.instances.get(&(g, vec![])) { work.push_back((*g, again)); },
+                    _ => {}
+                }
+            }
+        }
+    }
+    out
+}
+
+pub fn check_effects(c: &mut Checker) -> Vec<Diag> {
+    if c.promises.is_empty() { return vec![]; }
+    let fx = measure(c);
+    let c = fx.c;
     let mut out: Vec<Diag> = vec![];
     for p in &c.promises {
         let bad = fx.node(p.who) & p.mask;
@@ -354,7 +408,7 @@ pub fn check_promises(c: &mut Checker) -> (Vec<u8>, Vec<Diag>) {
     let mut seen = std::collections::HashSet::new();
     out.retain(|d| seen.insert((d.file, d.start, d.end, d.code)));
     out.sort_by_key(|d| (d.file, d.start));
-    (fx.all, out)
+    out
 }
 /// ¿Copiarlo reserva memoria? Un String comparte la suya.
 fn deep(c: &mut Checker, t: T) -> bool {

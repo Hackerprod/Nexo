@@ -10,7 +10,7 @@ use crate::parse::parse_soft;
 use crate::types::*;
 use std::collections::HashSet;
 
-pub struct View { c: Checker, /** Lo que hace cada función ya concreta, si el programa está bien. */ does: Option<Vec<u8>> }
+pub struct View { c: Checker, /** El programa está bien: se sabe qué hace cada función. */ sound: bool }
 
 /// Un archivo del programa y su texto, con lo que se declara en un sitio suyo.
 pub struct Spot { pub file: u32, pub at: Span }
@@ -97,8 +97,8 @@ fn one_line(s: &str) -> String { s.split_whitespace().collect::<Vec<_>>().join("
 
 impl View {
     pub fn new(mut c: Checker) -> Self {
-        let does = c.errors.is_empty().then(|| crate::own::check_promises(&mut c).0);
-        Self { c, does }
+        let sound = c.errors.is_empty() && crate::own::check_effects(&mut c).is_empty();
+        Self { c, sound }
     }
     pub fn files(&self) -> &[(String, String)] { &self.c.files }
     pub fn file(&self, path: &str) -> Option<u32> { self.c.files.iter().position(|f| f.0 == path).map(|i| i as u32) }
@@ -187,7 +187,7 @@ impl View {
     }
 
     /// El texto que explica lo que hay en `at`, y qué trozo ocupa.
-    pub fn hover(&self, file: u32, at: u32) -> Option<(Span, String)> {
+    pub fn hover(&mut self, file: u32, at: u32) -> Option<(Span, String)> {
         let (t, w) = self.what(file, at)?;
         let span = Span { start: t.start, end: t.end };
         let text = match w {
@@ -207,7 +207,7 @@ impl View {
         };
         Some((span, text))
     }
-    fn explain(&self, n: Named) -> String {
+    fn explain(&mut self, n: Named) -> String {
         let (head, doc, more) = (self.head(n), self.doc(n), match n { Named::Item(Item::Fn(f)) => self.contract(f), _ => String::new() });
         [code(&head), doc, more].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n")
     }
@@ -286,9 +286,10 @@ impl View {
         }
     }
     /// Lo que la función promete, y lo que hace hoy: una cosa es un contrato y la otra, no.
-    fn contract(&self, f: usize) -> String {
-        use crate::own::{ALLOC, BLOCK, IO, mask};
+    fn contract(&mut self, f: usize) -> String {
+        use crate::own::{ALLOC, BLOCK, IO, Node, mask};
         let i = &self.c.fns[f];
+        let (external, body) = (i.decl.external.is_some(), i.decl.body.is_some());
         let list = |bits: u8, yes: bool| {
             let v: Vec<_> = [(ALLOC, "reserva memoria"), (IO, "lee o escribe fuera"), (BLOCK, "puede esperar")].iter().filter(|x| bits & x.0 != 0).map(|x| if yes { x.1.to_owned() } else { format!("no {}", x.1) }).collect();
             v.join(", ")
@@ -297,16 +298,21 @@ impl View {
         let mut out = vec![];
         if promised != 0 {
             // Nadie puede mirar dentro de una función de C.
-            let how = if i.decl.external.is_some() && self.c.modules[i.module].foreign { "Contrato supuesto, porque es código de C" } else if i.decl.body.is_none() && i.decl.external.is_none() { "Contrato que cumple quien lo implementa" } else if self.does.is_some() { "Contrato comprobado" } else { "Contrato sin comprobar, porque el programa tiene errores" };
+            let how = if external && self.c.modules[i.module].foreign { "Contrato supuesto, porque es código de C" } else if !body && !external { "Contrato que cumple quien lo implementa" } else if self.sound { "Contrato comprobado" } else { "Contrato sin comprobar, porque el programa tiene errores" };
             out.push(format!("{how}: {}.", list(promised, false)));
         }
-        let generic = !self.c.owners[i.owner as usize].names.is_empty();
-        if i.decl.body.is_some() && !i.decl.is_gen && !generic && let Some(does) = &self.does && let Some(b) = self.c.instances.get(&(f, vec![])).and_then(|k| does.get(*k as usize)) {
-            let b = b & (ALLOC | IO | BLOCK);
-            let rest = !b & (ALLOC | IO | BLOCK) & !promised;
-            let (yes, no) = (list(b, true), list(rest, false));
-            let all = [yes, no].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("; ");
-            if !all.is_empty() { out.push(format!("Hoy, sin prometerlo: {all}.")); }
+        if body && self.sound {
+            let who = match self.c.instances.get(&(f, vec![])) { Some(k) => Node::Made(*k), None => Node::Fn(f) };
+            let does = crate::own::explain(&mut self.c, who);
+            let bits = does.iter().fold(0, |b, d| b | d.0);
+            let mut lines: Vec<String> = does.iter().map(|d| {
+                // Solo el nombre del archivo: la ruta entera no cabe ni hace falta.
+                let long = self.c.files.iter().filter_map(|f| Some((f.0.as_str(), f.0.rsplit(['/', '\\']).next()?))).find(|(all, _)| d.1.contains(all));
+                format!("- {}", long.map_or_else(|| d.1.clone(), |(all, end)| d.1.replace(all, end)))
+            }).collect();
+            let rest = !bits & (ALLOC | IO | BLOCK) & !promised;
+            if rest != 0 { lines.push(format!("- {}", list(rest, false))); }
+            if !lines.is_empty() { out.push(format!("Lo que hace hoy, sin prometerlo:\n{}", lines.join("\n"))); }
         }
         out.join("\n\n")
     }
@@ -447,7 +453,7 @@ impl View {
         names.sort();
         names.dedup();
         for n in names {
-            let found = self.c.own_method(t, &n).map(|x| x.1)
+            let found = self.c.own_method(m, t, &n).map(|x| x.1)
                 .or_else(|| self.c.extensions(m, t, &n).0.first().map(|x| x.1))
                 .or_else(|| self.c.trait_methods(m, t, &n).first().filter(|k| **k != self.c.lang.resource).map(|k| self.c.traits[*k].methods[&n]))
                 .or_else(|| {

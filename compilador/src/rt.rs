@@ -566,6 +566,19 @@ impl Host {
         self.sockets = Sockets::default();
     }
 
+    /// Falló una entrada de la consola: cierra lo abierto que ninguna variable tiene.
+    pub fn close_except(&mut self, keep: &[(&str, i64)]) {
+        let kept = |kind: &str, id: i64| keep.contains(&(kind, id));
+        for i in (0..self.mocks_open.len()).rev() {
+            let (id, tag) = self.mocks_open[i];
+            if kept("MockResource", id) || kept("MockBlockingResource", id) { continue; }
+            self.mocks_open.remove(i);
+            self.mock_event("close", id, tag);
+        }
+        for id in (1..=self.files.len() as i64).rev() { if !kept("File", id) { let _ = self.close(id); } }
+        for id in (1..=self.sockets.0.len() as i64).rev() { if !kept("RawSocket", id) { self.sockets.close(id); } }
+    }
+
     fn mock_event(&mut self, what: &str, id: i64, tag: i64) {
         let _ = self.print_error(&format!("mock-resource:{what}:{}:{tag}", id - 1));
     }

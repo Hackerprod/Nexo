@@ -1,0 +1,9 @@
+use std.app
+use std.console
+mod red;
+pub struct Punto { pub x: I64; }
+fn Suma(a: view I64, b: view I64) -> I64 { return a + red.Uno(b); }
+fn Main() -> Result<(), app.Error> {
+    console.Println("Total {Suma(1, 2)}")?
+    return Ok(())
+}

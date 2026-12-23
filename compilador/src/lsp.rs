@@ -159,7 +159,7 @@ impl<W: Write> Server<W> {
     /// El archivo por el que empieza el programa en que está `f`.
     fn root(&mut self, f: &Path) -> PathBuf {
         if let Some(r) = self.roots.get(f) { return r.clone(); }
-        let mut s = crate::testing::Sources { open: self.open.clone(), ..Default::default() };
+        let mut s = crate::testing::Sources::with(self.open.clone());
         let r = s.root(f);
         self.roots.insert(f.into(), r.clone());
         r

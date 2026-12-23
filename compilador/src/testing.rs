@@ -127,9 +127,11 @@ fn run_tests(paths: &[PathBuf], filter: &str, limits: Limits, r: &mut Report) ->
 
 /// Los programas de unas carpetas: quién carga a quién.
 #[derive(Default)]
-pub(crate) struct Sources { pub open: crate::check::Open, mods: HashMap<PathBuf, Vec<String>>, roots: HashMap<PathBuf, Option<PathBuf>>, folders: HashMap<PathBuf, Vec<PathBuf>> }
+pub(crate) struct Sources { open: crate::check::Open, mods: HashMap<PathBuf, Vec<String>>, roots: HashMap<PathBuf, Option<PathBuf>>, folders: HashMap<PathBuf, Vec<PathBuf>> }
 
 impl Sources {
+    /// Con textos que valen en vez de los del disco.
+    pub fn with(open: crate::check::Open) -> Self { Self { open, ..Self::default() } }
     fn mods(&mut self, f: &Path) -> &[String] {
         self.mods.entry(f.into()).or_insert_with(|| {
             let src = self.open.get(f).cloned().unwrap_or_else(|| std::fs::read_to_string(f).unwrap_or_default());

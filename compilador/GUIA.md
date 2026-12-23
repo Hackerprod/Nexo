@@ -21,6 +21,7 @@ Hola, Ana
 |---|---|
 | `nexo run hola.n` | Lo ejecuta. Lo que escribas detrás son los argumentos del programa |
 | `nexo check hola.n` | Solo busca errores |
+| `nexo repl` | Abre la consola: escribes código y ves el resultado, como en «Probar cosas en la consola» |
 | `nexo fmt hola.n` | Le da la forma oficial, sin cambiar lo que hace |
 | `nexo test` | Ejecuta las pruebas de la carpeta, como en «Probar tu código» |
 | `nexo build hola.n` | Crea un ejecutable. Necesita un compilador de C; en Windows valen las Build Tools de Visual Studio |
@@ -519,6 +520,53 @@ Una closure que cambia lo que capturó con `copy` o `move` guarda su propio esta
 
 `nexo run` compila antes estos programas, así que necesita un compilador de C. No se admiten funciones con un número
 variable de argumentos ni avisos desde otro hilo: para eso, escribe un archivo `.c` que haga de puente.
+
+## Probar cosas en la consola
+
+`nexo repl` ejecuta lo que escribes al momento, sin archivo ni `Main`. Recuerda tus variables y tus funciones.
+
+```consola
+nexo> let precio = 19.5
+precio : F64
+nexo> precio * 2.0
+39.0 : F64
+nexo> fn Doble(n: view I64) -> I64 {
+  ...     return n * 2;
+  ... }
+nexo> Doble(21)
+42 : I64
+nexo> var xs = [3, 1, 2]
+xs : Array<I64>
+nexo> edit xs.Sort()
+nexo> xs
+[1, 2, 3] : Array<I64>
+nexo> xs[9]
+fallo: índice 9 fuera de rango (longitud 3) en entrada 8:1:1
+nexo> xs.Len()
+3 : I64
+```
+
+- Una expresión sin `;` al final enseña su valor y su tipo. Con `;` no enseña nada.
+- Si queda algo abierto, sigue en la línea siguiente. `else` va en la línea de la llave que cierra: `} else {`.
+- Valen las mismas reglas que en un archivo: lo que entregas con `move` ya no está, y lo que una closure tiene
+  prestado no se toca. `?` también vale: si hay un error, lo escribe y la entrada acaba ahí.
+- Una entrada con errores no se ejecuta. Si falla a mitad, lo que ya hizo queda hecho, sus variables desaparecen, y
+  la consola dice cuáles de las anteriores se pierden por haberse quedado a medias.
+- Puedes declarar otra vez una variable, una función o un tipo. Lo que ya estaba escrito sigue con la versión
+  anterior, y un valor conserva el tipo con el que nació.
+
+| Orden | Qué hace |
+|---|---|
+| `:type Doble(2)` | El tipo, sin ejecutar nada; de una función, su firma |
+| `:effects Doble` | Si reserva memoria, escribe, lee o espera, y por qué; y qué puede prometer con `with` |
+| `:cost Doble(2)` | En qué sitios del código puede reservar memoria. No mide tiempo |
+| `:load hola.n` | Carga un archivo con sus módulos. Después puedes llamar a `Main()` o a cualquier función |
+| `:reset` | Cierra lo que haya abierto y empieza de cero |
+| `:cancel` | Olvida lo que llevas escrito de una entrada |
+| `:quit` | Sale. También vale el final de la entrada: Ctrl+Z e Intro en Windows, Ctrl+D en los demás |
+
+Ctrl+C para lo que se esté ejecutando y conserva la sesión. Con `nexo repl < guion.txt` se ejecuta un guion, sin
+indicadores. La consola no llama a librerías de C.
 
 ## Probar tu código
 

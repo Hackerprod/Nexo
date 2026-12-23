@@ -7,9 +7,13 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::fmt::Write;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use crate::ir::*;
 use crate::rt::{self, Ext, Host};
+
+/// La consola pidió parar lo que se está ejecutando.
+pub static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
 /// Llamadas anidadas antes de dar la pila por agotada.
 const MAX_FRAMES: usize = 1_000_000;
@@ -32,7 +36,8 @@ enum V {
     R(i64, i64),
 }
 
-struct GenFrame { func: F, pc: usize, done: bool, locals: Box<[V]> }
+/// `busy`: su código está en marcha, así que sus locales no casan con `pc`.
+struct GenFrame { func: F, pc: usize, done: bool, busy: bool, locals: Box<[V]> }
 
 struct Frame { func: F, pc: usize, locals: *mut V, dest: *mut V, gen_: *mut GenFrame, chunk: usize, top: usize }
 
@@ -55,6 +60,8 @@ struct Machine<'p, 'h> {
     /// Trabajo que queda: saltos, llamadas y memoria movida. Sin límite al ejecutar.
     fuel: u64,
     frames: usize,
+    /// La sesión de consola se paró en un `Yield`: el tipo de lo que entregó.
+    paused: Option<T>,
 }
 
 /// Valor ya calculado.
@@ -73,7 +80,7 @@ pub fn evaluate(p: &Program, f: F) -> Result<Lit, Failed> {
         p,
         drops: (0..p.types.len()).map(|t| p.needs_drop(t as T)).collect(),
         resources: false,
-        host: &mut host, strings: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: CONST_FUEL, frames: CONST_FRAMES,
+        host: &mut host, strings: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: CONST_FUEL, frames: CONST_FRAMES, paused: None,
     };
     let (mut result, mut at) = (V::Nil, Loc::default());
     let r = m.execute(f, &mut result, &mut at, &mut vec![]);
@@ -83,22 +90,26 @@ pub fn evaluate(p: &Program, f: F) -> Result<Lit, Failed> {
     m.lit(&result, p.funcs[f as usize].ret, &mut left).ok_or(Failed { msg: "el resultado es demasiado grande".into(), limit: true, at })
 }
 
+/// Dónde se señala un fallo: una comprobación de `std.test` falla donde se escribió, no dentro
+/// de la biblioteca.
+fn blamed(p: &Program, at: Loc, stack: &[Frame]) -> Loc {
+    if Some(at.file) != crate::stdlib::test_file(p) { return at; }
+    let callers = stack.iter().rev().filter_map(|f| p.funcs[f.func as usize].locs.get(f.pc.wrapping_sub(1)));
+    callers.copied().find(|l| l.file != at.file).unwrap_or(at)
+}
+
 /// Ejecuta el programa y devuelve su código de salida.
 pub fn run(p: &Program, host: &mut Host) -> i32 {
     let mut m = Machine {
         p,
         drops: (0..p.types.len()).map(|t| p.needs_drop(t as T)).collect(),
         resources: p.types.iter().any(|t| matches!(t, TyDef::Resource(_))),
-        host, strings: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: u64::MAX, frames: MAX_FRAMES,
+        host, strings: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: u64::MAX, frames: MAX_FRAMES, paused: None,
     };
     let (mut result, mut at) = (V::Nil, Loc::default());
     let mut stack = vec![];
     let outcome = m.execute(p.main, &mut result, &mut at, &mut stack);
-    // Una comprobación de `std.test` falla donde se escribió, no dentro de la biblioteca.
-    if outcome.is_err() && Some(at.file) == crate::stdlib::test_file(p) {
-        let callers = stack.iter().rev().filter_map(|f| p.funcs[f.func as usize].locs.get(f.pc.wrapping_sub(1)));
-        if let Some(from) = callers.copied().find(|l| l.file != at.file) { at = from; }
-    }
+    if outcome.is_err() { at = blamed(p, at, &stack); }
     let code = match outcome {
         Err(error) => {
             let (name, text) = &p.files[at.file as usize];
@@ -129,7 +140,144 @@ pub fn run(p: &Program, host: &mut Host) -> i32 {
     code
 }
 
+/// Los valores de una sesión de consola. Cada uno vive siempre en el mismo sitio: una closure
+/// de una entrada puede apuntar a una variable de otra.
+#[derive(Default)]
+pub struct Slots(Vec<*mut V>);
+impl Drop for Slots {
+    // SAFETY: cada puntero salió de `Box::into_raw` en `Slots::grow` y nadie más lo libera.
+    fn drop(&mut self) { for p in self.0.drain(..) { drop(unsafe { Box::from_raw(p) }); } }
+}
+impl Slots {
+    pub fn len(&self) -> usize { self.0.len() }
+    pub fn is_empty(&self) -> bool { self.0.is_empty() }
+    fn grow(&mut self, n: usize) { while self.0.len() < n { self.0.push(Box::into_raw(Box::new(V::Nil))); } }
+    fn shrink(&mut self, n: usize) { for p in self.0.drain(n..) { drop(unsafe { Box::from_raw(p) }); } }
+}
+
+/// Cómo acabó una entrada. Si no fue `Done`, `lost` son las variables que quedaron a medias.
+pub enum Outcome {
+    Done,
+    /// Un `?` encontró un error.
+    Error { text: String, lost: Vec<usize> },
+    Fault { text: String, at: Loc, lost: Vec<usize> },
+}
+
+/// Ejecuta la sesión `p` desde `pc` hasta la siguiente pausa. `vars[i]` es el local de la
+/// variable `i`, que vive en el hueco `i`; las que pasan de `keep` son de esta entrada, y si
+/// falla desaparecen con ella.
+pub fn resume(p: &Program, host: &mut Host, slots: &mut Slots, vars: &[L], keep: usize, pc: usize) -> Outcome {
+    slots.grow(vars.len());
+    let main = &p.funcs[p.main as usize];
+    let mut m = Machine {
+        p,
+        drops: (0..p.types.len()).map(|t| p.needs_drop(t as T)).collect(),
+        resources: p.types.iter().any(|t| matches!(t, TyDef::Resource(_))),
+        host, strings: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: u64::MAX - 1, frames: MAX_FRAMES, paused: None,
+    };
+    for (l, slot) in vars.iter().zip(&slots.0) {
+        let t = main.locals[*l as usize].ty;
+        // Cada programa numera sus funciones a su manera: un generador vivo sigue con la suya.
+        if m.holds_gen(t, &mut vec![]) { m.renumber(t, unsafe { &mut **slot }); }
+    }
+    let (mut result, mut at) = (V::Nil, Loc::default());
+    let mut f = m.frame(p.main, &mut result);
+    f.pc = pc;
+    // SAFETY: los huecos no se mueven mientras dure la sesión, y son lugares como otro cualquiera.
+    for (l, slot) in vars.iter().zip(&slots.0) { unsafe { *f.locals.add(*l as usize) = V::P(*slot) } }
+    // Lo que ya faltaba, entero o por campos, porque se movió antes.
+    let gone: Vec<Vec<Vec<usize>>> = slots.0.iter().map(|s| { let mut out = vec![]; gaps(unsafe { &**s }, &mut vec![], &mut out); out }).collect();
+    let mut stack = vec![];
+    let r = m.go(f, &mut at, &mut stack);
+    if r.is_err() { at = blamed(p, at, &stack); }
+    let error = match (&r, m.paused) {
+        (Ok(()), Some(t)) => match (&result, m.def(t)) {
+            (V::I(code), TyDef::Int(IntKind::I64)) => Some(m.host.report(*code)),
+            (V::S(s), _) => Some(s.to_string()),
+            _ => None,
+        },
+        _ => None,
+    };
+    if r.is_ok() && error.is_none() { return Outcome::Done; }
+    // Lo que haya a medias en las llamadas puede apuntarse entre sí: no se recorre.
+    std::mem::forget(std::mem::take(&mut m.chunks));
+    let (mut lost, mut open) = (vec![], vec![]);
+    for (i, (l, slot)) in vars.iter().zip(&slots.0).enumerate().take(keep) {
+        let (t, v) = (main.locals[*l as usize].ty, unsafe { &mut **slot });
+        if !m.drops[t as usize] { continue; }
+        if m.whole(t, v, Some(&mut vec![]), &gone[i]) { m.opened(t, v, &mut open); } else { lost.push(i); *v = V::Nil; }
+    }
+    m.host.close_except(&open);
+    slots.shrink(keep);
+    match (r, error) {
+        (Err(e), _) => Outcome::Fault { text: e.msg, at, lost },
+        (_, text) => Outcome::Error { text: text.unwrap_or_default(), lost },
+    }
+}
+
+/// Los huecos de un valor, por el camino de campos que lleva a cada uno.
+fn gaps(v: &V, path: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
+    match v {
+        V::Nil => out.push(path.clone()),
+        V::G(items) => for (i, v) in items.iter().enumerate() { path.push(i); gaps(v, path, out); path.pop(); },
+        _ => {}
+    }
+}
+
 impl<'p> Machine<'p, '_> {
+    /// Las partes de un valor con su tipo. Lo que una closure presta es de otro.
+    fn parts(&self, t: T, v: &mut V, f: &mut dyn FnMut(T, &mut V)) {
+        match (v, self.def(t)) {
+            (V::A(items), TyDef::Array(e)) => for v in items.iter_mut() { f(*e, v); },
+            (V::G(items), _) => for (i, v) in items.iter_mut().enumerate() { if !matches!(v, V::P(_)) { f(self.field(t, 0, i), v); } },
+            (V::E(tag, items), _) => for (i, v) in items.iter_mut().enumerate() { f(self.field(t, *tag, i), v); },
+            (V::Gen(g), _) => {
+                let locals = &self.p.funcs[g.func as usize].locals;
+                for (v, l) in g.locals.iter_mut().zip(locals) { if !l.is_ref && !matches!(v, V::Nil) { f(l.ty, v); } }
+            }
+            _ => {}
+        }
+    }
+    fn holds_gen(&self, t: T, seen: &mut Vec<T>) -> bool {
+        if seen.contains(&t) { return false; }
+        seen.push(t);
+        match self.def(t) {
+            TyDef::Gen { .. } => true,
+            TyDef::Array(e) => self.holds_gen(*e, seen),
+            TyDef::Struct { fields, .. } => fields.iter().any(|f| self.holds_gen(f.1, seen)),
+            TyDef::Enum { variants, .. } => variants.iter().flat_map(|v| &v.1).any(|t| self.holds_gen(*t, seen)),
+            TyDef::Closure { caps, .. } => caps.iter().any(|c| c.1 == CapMode::Own && self.holds_gen(c.2, seen)),
+            _ => false,
+        }
+    }
+    fn renumber(&self, t: T, v: &mut V) {
+        if let (V::Gen(g), TyDef::Gen { func, .. }) = (&mut *v, self.def(t)) { g.func = *func; }
+        self.parts(t, v, &mut |t, v| self.renumber(t, v));
+    }
+    /// ¿Está todo en su sitio, menos lo que ya faltaba (`gone`)? `path`: los campos hasta aquí.
+    fn whole(&self, t: T, v: &mut V, mut path: Option<&mut Vec<usize>>, gone: &[Vec<usize>]) -> bool {
+        if matches!(v, V::Nil) { return path.is_some_and(|p| gone.contains(p)); }
+        if matches!(v, V::Gen(g) if g.busy) { return false; }
+        let fields = matches!(v, V::G(_));
+        let (mut ok, mut i) = (true, 0);
+        // Las capturas prestadas no cuentan, pero ocupan su sitio.
+        let at: Vec<usize> = if let V::G(items) = &*v { (0..items.len()).filter(|i| !matches!(items[*i], V::P(_))).collect() } else { vec![] };
+        self.parts(t, v, &mut |t, v| {
+            if !ok { return; }
+            ok = match &mut path {
+                Some(p) if fields => { p.push(at[i]); let ok = self.whole(t, v, Some(p), gone); p.pop(); ok }
+                _ => self.whole(t, v, None, gone),
+            };
+            i += 1;
+        });
+        ok
+    }
+    /// Los recursos del entorno que un valor tiene abiertos.
+    fn opened(&self, t: T, v: &mut V, out: &mut Vec<(&'p str, i64)>) {
+        if let (V::R(id, _), TyDef::Resource(kind)) = (&*v, self.def(t)) { out.push((kind, *id)); }
+        self.parts(t, v, &mut |t, v| self.opened(t, v, out));
+    }
+
     fn def(&self, t: T) -> &'p TyDef { &self.p.types[t as usize] }
 
     fn frame(&mut self, func: F, dest: *mut V) -> Frame {
@@ -153,6 +301,7 @@ impl<'p> Machine<'p, '_> {
 
     #[inline(always)]
     fn burn(&mut self, n: u64) -> R<()> {
+        if self.frames == MAX_FRAMES && INTERRUPTED.load(Relaxed) { return fail("interrumpido"); }
         match self.fuel.checked_sub(n) {
             Some(left) => { self.fuel = left; Ok(()) }
             None => Err(Box::new(Fail { msg: "pasa del límite de trabajo".into(), limit: true })),
@@ -187,8 +336,11 @@ impl<'p> Machine<'p, '_> {
     }
 
     fn execute(&mut self, start: F, result: *mut V, at: &mut Loc, stack: &mut Vec<Frame>) -> R<()> {
-        let mut f = self.frame(start, result);
-        let mut func = &self.p.funcs[start as usize];
+        let f = self.frame(start, result);
+        self.go(f, at, stack)
+    }
+    fn go(&mut self, mut f: Frame, at: &mut Loc, stack: &mut Vec<Frame>) -> R<()> {
+        let mut func = &self.p.funcs[f.func as usize];
         let limited = self.fuel != u64::MAX;
         // SAFETY (en todo el bucle): `f.locals` apunta a los locales vivos de esta llamada,
         // que no se mueven mientras exista, y la IR garantiza que las referencias apuntan
@@ -294,7 +446,7 @@ impl<'p> Machine<'p, '_> {
                     let target = &self.p.funcs[*body as usize];
                     let mut locals: Box<[V]> = target.locals.iter().map(|_| V::Nil).collect();
                     for (i, a) in args.iter().enumerate() { locals[i] = self.arg(&f, func, a, target.locals[i].ty)?; }
-                    set!(d, V::Gen(Box::new(GenFrame { func: *body, pc: 0, done: false, locals })))
+                    set!(d, V::Gen(Box::new(GenFrame { func: *body, pc: 0, done: false, busy: false, locals })))
                 }
                 Inst::Live(d, p) => { let v = truth(!matches!(at!(p), V::Nil)); set!(d, v) }
                 Inst::Tag(d, p) => {
@@ -359,6 +511,7 @@ impl<'p> Machine<'p, '_> {
                         if stack.len() >= self.frames { return self.too_deep(); }
                         let next = Frame { func: g.func, pc: g.pc, locals: g.locals.as_mut_ptr(), dest: l(d), gen_: &mut **g, chunk: 0, top: 0 };
                         func = &self.p.funcs[g.func as usize];
+                        g.busy = true;
                         stack.push(std::mem::replace(&mut f, next));
                     }
                 }
@@ -393,7 +546,7 @@ impl<'p> Machine<'p, '_> {
                 Inst::Ret(o) => {
                     let v = if f.gen_.is_null() { self.val(&f, func, o, func.ret) } else {
                         // SAFETY: el generador sigue en su lugar; quien llamó lo tiene prestado.
-                        unsafe { (*f.gen_).done = true }
+                        unsafe { ((*f.gen_).done, (*f.gen_).busy) = (true, false) }
                         V::E(0, Box::default())
                     };
                     self.release(&f);
@@ -402,9 +555,16 @@ impl<'p> Machine<'p, '_> {
                     f = back;
                     func = &self.p.funcs[f.func as usize];
                 }
+                Inst::Yield(o) if f.gen_.is_null() => {
+                    let t = self.opnd_type(func, o);
+                    self.paused = Some(t);
+                    let v = self.val(&f, func, o, t);
+                    unsafe { *f.dest = v }
+                    return Ok(());
+                }
                 Inst::Yield(o) => {
                     let v = self.val(&f, func, o, func.generator.unwrap_or(func.ret));
-                    unsafe { (*f.gen_).pc = f.pc; *f.dest = V::E(1, Box::new([v])) }
+                    unsafe { ((*f.gen_).pc, (*f.gen_).busy) = (f.pc, false); *f.dest = V::E(1, Box::new([v])) }
                     f = stack.pop().expect("generador sin quien lo reanude");
                     func = &self.p.funcs[f.func as usize];
                 }

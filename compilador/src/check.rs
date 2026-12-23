@@ -21,6 +21,10 @@ pub struct Module {
     uses: Vec<(bool, UseItem)>,
     /// `unsafe mod`: puede declarar funciones de C.
     pub foreign: bool,
+    /// Una entrada de la consola. Su `parent` es la anterior, y ve todo lo suyo.
+    pub cell: bool,
+    /// Los nombres que declara esa entrada.
+    wrote: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -181,7 +185,7 @@ pub struct Checker {
     /// Lo que una guarda hace con valores cuyo tipo puede decidir cómo.
     pub looks: Vec<(crate::hooks::Hook, T, ir::Loc)>,
     /// Por dónde empieza el programa, si no es `Main`.
-    entry: Option<F>,
+    pub entry: Option<F>,
     tests: Vec<Test>,
     not_tests: Vec<(String, ir::Loc)>,
     /// El texto de un archivo que alguien tiene abierto, si no es el del disco.
@@ -204,16 +208,22 @@ pub struct Test {
 
 /// Lo que se quiere del programa.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Want { Main, Check, Tests }
+pub enum Want { Main, Check, Tests }
 
 /// Un programa con sus pruebas, y las funciones que lo parecen y no lo son.
 pub struct Tested { pub program: ir::Program, pub tests: Vec<Test>, pub not_tests: Vec<(String, ir::Loc)> }
 
-pub type Rejected = (Vec<(String, String)>, Vec<Diag>);
-
 pub struct TyEnv<'a> { pub module: usize, pub names: &'a [(String, T)] }
 
 pub const PRELUDE: usize = 0;
+/// Lo primero que se escribió en el módulo más nuevo: solo la consola tiene varios.
+fn newest<X>(all: impl IntoIterator<Item = (usize, X)>) -> Option<X> {
+    let mut best: Option<(usize, X)> = None;
+    for (m, x) in all { if best.as_ref().is_none_or(|b| m > b.0) { best = Some((m, x)); } }
+    best.map(|b| b.1)
+}
+/// Los archivos (nombre y texto) y los errores que hay en ellos.
+pub type Rejected = (Vec<(String, String)>, Vec<Diag>);
 
 /// Carga el programa cuya raíz es `path` y lo baja a IR.
 pub fn compile(path: &str, src: &str, need_main: bool) -> Result<ir::Program, Rejected> {
@@ -227,7 +237,8 @@ pub fn compile_open(path: &str, src: &str, open: Open) -> Result<ir::Program, Re
 pub fn study(path: &str, src: &str, open: Open) -> Checker {
     let mut skip = vec![];
     loop {
-        let mut c = Checker::new(open.clone());
+        let mut c = Checker::new();
+        c.open = open.clone();
         c.notes = Some(RefCell::default());
         c.skip.clone_from(&skip);
         let Err(e) = c.run(path, src, Want::Check) else { return c };
@@ -245,43 +256,47 @@ pub fn study(path: &str, src: &str, open: Open) -> Checker {
 pub fn compile_tests(path: &str, src: &str) -> Result<Tested, Rejected> { build(path, src, Want::Tests, Open::default()) }
 
 fn build(path: &str, src: &str, want: Want, open: Open) -> Result<Tested, Rejected> {
-    let mut c = Checker::new(open);
+    let mut c = Checker::new();
+    c.open = open;
     let r = c.run(path, src, want);
-    if let Err(e) = r { c.errors.push(*e); }
-    if !c.errors.is_empty() {
-        let mut seen = HashSet::new();
-        c.errors.retain(|e| seen.insert((e.file, e.start, e.end, e.msg.clone())));
-        c.errors.sort_by_key(|e| (e.file, e.start));
-        return Err((c.files, c.errors));
-    }
-    let main = c.entry.or_else(|| c.main_fn());
-    let bad = crate::own::check_effects(&mut c);
-    if !bad.is_empty() { return Err((c.files, bad)); }
     let (tests, not_tests) = (std::mem::take(&mut c.tests), std::mem::take(&mut c.not_tests));
-    let types = c.lower_types();
-    let list: Vec<_> = c.consts.iter().filter_map(|k| Some(crate::constants::Pending { func: k.func?, name: k.name.clone(), file: c.modules[k.module].file, at: k.at, value: k.value.span })).collect();
-    let mut p = ir::Program { types, funcs: c.funcs.into_iter().map(Option::unwrap).collect(), main: main.unwrap_or(0), foreign: c.foreign, links: c.links, files: c.files };
-    let bad = crate::constants::evaluate(&mut p, &list);
-    if !bad.is_empty() { return Err((p.files, bad)); }
-    Ok(Tested { program: p, tests, not_tests })
+    Ok(Tested { program: c.program(r)?, tests, not_tests })
 }
 
 type Decls = Vec<(usize, Decl)>;
 
 impl Checker {
-    fn new(open: Open) -> Self {
-        Checker {
-            files: vec![], modules: vec![], types: Types::new(), owners: vec![], fns: vec![], adts: vec![], traits: vec![],
-            consts: vec![], defaults: HashMap::new(), aliases: vec![], methods: vec![], closures: vec![], funcs: vec![], instances: HashMap::new(),
-            queue: VecDeque::new(), errors: vec![], option: 0, result: 0, alias_stack: vec![], promises: vec![], drafts: HashMap::new(), foreign: vec![], links: vec![],
-            lang: Lang::default(), active: vec![], chosen: HashMap::new(), operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), looks: vec![], entry: None, tests: vec![], not_tests: vec![], open, notes: None, skip: vec![],
-        }
-    }
     /// Apunta a qué se refiere un nombre, o de qué tipo es algo, si hay un editor mirando.
     pub fn note(&self, file: u32, s: Span, n: Named) { if let Some(x) = &self.notes { x.borrow_mut().name(file, s, n); } }
     pub fn note_ty(&self, file: u32, s: Span, t: T) { if let Some(x) = &self.notes { x.borrow_mut().ty(file, s, t); } }
     /// Tras un error: `true` si lo guarda y hay que seguir.
     pub fn go_on(&mut self, e: Box<Diag>) -> R<()> { if self.notes.is_some() { self.errors.push(*e); Ok(()) } else { Err(e) } }
+    pub fn new() -> Self { Self {
+        files: vec![], modules: vec![], types: Types::new(), owners: vec![], fns: vec![], adts: vec![], traits: vec![],
+        consts: vec![], defaults: HashMap::new(), aliases: vec![], methods: vec![], closures: vec![], funcs: vec![], instances: HashMap::new(),
+        queue: VecDeque::new(), errors: vec![], option: 0, result: 0, alias_stack: vec![], promises: vec![], drafts: HashMap::new(), foreign: vec![], links: vec![],
+        lang: Lang::default(), active: vec![], chosen: HashMap::new(), operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), looks: vec![], entry: None, tests: vec![], not_tests: vec![], open: Open::default(), notes: None, skip: vec![],
+    } }
+    /// El programa ya comprobado, o sus errores.
+    pub fn program(mut self, r: R<()>) -> Result<ir::Program, Rejected> {
+        if let Err(e) = r { self.errors.push(*e); }
+        if !self.errors.is_empty() {
+            let mut seen = HashSet::new();
+            self.errors.retain(|e| seen.insert((e.file, e.start, e.end, e.msg.clone())));
+            self.errors.sort_by_key(|e| (e.file, e.start));
+            return Err((self.files, self.errors));
+        }
+        let main = self.entry.or_else(|| self.main_fn());
+        let bad = crate::own::check_effects(&mut self);
+        if !bad.is_empty() { return Err((self.files, bad)); }
+        let types = self.lower_types();
+        let c = self;
+        let list: Vec<_> = c.consts.iter().filter_map(|k| Some(crate::constants::Pending { func: k.func?, name: k.name.clone(), file: c.modules[k.module].file, at: k.at, value: k.value.span })).collect();
+        let mut p = ir::Program { types, funcs: c.funcs.into_iter().map(Option::unwrap).collect(), main: main.unwrap_or(0), foreign: c.foreign, links: c.links, files: c.files };
+        let bad = crate::constants::evaluate(&mut p, &list);
+        if !bad.is_empty() { return Err((p.files, bad)); }
+        Ok(p)
+    }
     fn main_fn(&mut self) -> Option<F> {
         let root = self.root();
         match self.modules[root].items.get("Main") { Some((Item::Fn(f), _)) => self.instances.get(&(*f, vec![])).copied(), _ => None }
@@ -294,6 +309,26 @@ impl Checker {
         self.load_std("prelude", &mut decls)?;
         let root = self.new_module("package".into(), None, path, src, &mut decls)?;
         self.load_children(root, path, &mut decls)?;
+        self.define(decls)?;
+        if need_main {
+            let Some((Item::Fn(m), _)) = self.modules[root].items.get("Main") else {
+                return Err(Diag::new(self.modules[root].file, 0, 0, "NX-E0112", "falta la función de entrada `fn Main()`"));
+            };
+            let m = *m;
+            let (sig, d) = (self.fns[m].sig.clone(), self.fns[m].decl.clone());
+            let ok = match self.types.get(sig.ret).clone() {
+                Ty::Unit => true,
+                Ty::Adt(a, args) => a == self.result && args[0] == UNIT && self.has_cap(args[1], Cap::Format),
+                _ => false,
+            };
+            if !sig.params.is_empty() || !ok || d.is_gen || !d.generics.is_empty() {
+                return Err(self.diag(root, d.name.span, "NX-E0112", "`Main` no lleva parámetros y devuelve `()` o `Result<(), E>`, con E imprimible"));
+            }
+        }
+        self.finish(want)
+    }
+    /// Comprueba las declaraciones de todos los módulos cargados.
+    pub fn define(&mut self, mut decls: Decls) -> R<()> {
         crate::derive::expand(&mut decls);
         self.load_used_std(&mut decls)?;
         self.collect(decls)?;
@@ -314,26 +349,15 @@ impl Checker {
             if self.fns[f].decl.body.is_none() { continue; }
             if generic { self.check_generic(f, args); } else { self.instance(f, args); }
         }
-        if need_main {
-            let Some((Item::Fn(m), _)) = self.modules[root].items.get("Main") else {
-                return Err(Diag::new(self.modules[root].file, 0, 0, "NX-E0112", "falta la función de entrada `fn Main()`"));
-            };
-            let m = *m;
-            let (sig, d) = (self.fns[m].sig.clone(), self.fns[m].decl.clone());
-            let ok = match self.types.get(sig.ret).clone() {
-                Ty::Unit => true,
-                Ty::Adt(a, args) => a == self.result && args[0] == UNIT && self.has_cap(args[1], Cap::Format),
-                _ => false,
-            };
-            if !sig.params.is_empty() || !ok || d.is_gen || !d.generics.is_empty() {
-                return Err(self.diag(root, d.name.span, "NX-E0112", "`Main` no lleva parámetros y devuelve `()` o `Result<(), E>`, con E imprimible"));
-            }
-        }
+        Ok(())
+    }
+    /// Baja lo que falta y deja cada función como se ejecuta.
+    pub fn finish(&mut self, want: Want) -> R<()> {
         self.drain()?;
         for (h, t, at) in std::mem::take(&mut self.looks) {
             if let Some(f) = self.hook(h, t) { self.promises.push(Promise { who: Node::Made(f), mask: u8::MAX, at: At::Guard(at) }); }
         }
-        if need_main && self.errors.is_empty() && let Some(m) = self.main_fn() { self.entry = self.wrap_main(m); }
+        if want == Want::Main && self.errors.is_empty() && let Some(m) = self.main_fn() { self.entry = self.wrap_main(m); }
         if want == Want::Tests && self.errors.is_empty() { self.find_tests(); }
         // Las funciones que se hacen aquí pueden pedir otras instancias, y esas, más.
         let mut i = 0;
@@ -451,7 +475,7 @@ impl Checker {
         let file = self.files.len() as u32;
         self.files.push((path.to_owned(), src.to_owned()));
         let id = self.modules.len();
-        self.modules.push(Module { name, parent, file, items: HashMap::new(), uses: vec![], foreign: false });
+        self.modules.push(Module { name, parent, file, items: HashMap::new(), uses: vec![], foreign: false, cell: false, wrote: vec![] });
         if src.len() > u32::MAX as usize / 2 { return Err(Diag::new(file, 0, 0, "NX-E0003", "archivo demasiado grande")); }
         if self.notes.is_some() {
             for (at, d) in crate::parse::parse_soft(file, crate::lex::lex_soft(file, src)) { if !self.skip.iter().any(|s| s.0 == path && s.1 == at) { decls.push((id, d)); } }
@@ -462,10 +486,25 @@ impl Checker {
         Ok(id)
     }
 
-    fn load_children(&mut self, m: usize, path: &str, decls: &mut Decls) -> R<()> {
+    /// Una entrada de la consola, detrás de `parent`. Sus declaraciones aún no están en su módulo.
+    pub fn new_cell(&mut self, name: String, parent: Option<usize>, path: &str, src: &str) -> R<(usize, crate::parse::Entry)> {
+        let id = self.new_module(name, parent, path, "", &mut vec![])?;
+        self.modules[id].cell = true;
+        let file = self.modules[id].file;
+        let src = src.strip_prefix('\u{feff}').unwrap_or(src);
+        self.files[file as usize].1 = src.to_owned();
+        if src.len() > u32::MAX as usize / 2 { return Err(Diag::new(file, 0, 0, "NX-E0003", "entrada demasiado grande")); }
+        let e = crate::parse::parse_entry(file, crate::lex::lex(file, src)?)?;
+        self.modules[id].wrote = e.decls.iter().filter_map(|d| d.name().map(str::to_owned)).collect();
+        Ok((id, e))
+    }
+    /// ¿Declaró ya `n` esta entrada o una anterior?
+    pub fn wrote(&self, m: usize, n: &str) -> bool { self.scopes(m).any(|k| self.modules[k].wrote.iter().any(|x| x == n)) }
+
+    pub fn load_children(&mut self, m: usize, path: &str, decls: &mut Decls) -> R<()> {
         let p = std::path::Path::new(path);
         // La raíz carga `red.n` a su lado; `red.n` carga `red/http.n`.
-        let dir = if self.modules[m].parent.is_none() { p.parent().map(Into::into).unwrap_or_default() } else { p.with_extension("") };
+        let dir = if self.modules[m].parent.is_none() || self.modules[m].cell { p.parent().map(Into::into).unwrap_or_default() } else { p.with_extension("") };
         let mods: Vec<_> = decls.iter().filter_map(|(i, d)| match d { Decl::Mod { name, public, foreign, links } if *i == m => Some((name.clone(), *public, *foreign, links.clone())), _ => None }).collect();
         for (i, (name, ..)) in mods.iter().enumerate() {
             if mods[..i].iter().any(|x| x.0.name == name.name) { return Err(self.diag(m, name.span, "NX-E1321", format!("el módulo `{}` ya está declarado", name.name)).help("basta con un `mod`; para usarlo desde otro sitio, impórtalo con `use`")); }
@@ -493,7 +532,7 @@ impl Checker {
 
     fn std_module(&self, name: &str) -> Option<usize> { self.modules.iter().position(|m| m.name == format!("std.{name}")) }
 
-    fn load_std(&mut self, name: &str, decls: &mut Decls) -> R<Option<usize>> {
+    pub fn load_std(&mut self, name: &str, decls: &mut Decls) -> R<Option<usize>> {
         if let Some(m) = self.std_module(name) { return Ok(Some(m)); }
         let Some((_, src)) = crate::stdlib::MODULES.iter().find(|(n, _)| *n == name) else { return Ok(None) };
         self.new_module(format!("std.{name}"), None, &format!("std/{name}.n"), src, decls).map(Some)
@@ -542,7 +581,7 @@ impl Checker {
     /// `tamano: I64`: una cota que es un número o Bool hace del parámetro un valor constante.
     fn const_kind(&mut self, m: usize, g: &Generic) -> Option<T> {
         let [Bound::Trait(Type { kind: TypeKind::Path(p, a), .. })] = g.bounds.as_slice() else { return None };
-        if p.len() != 1 || !a.is_empty() || self.modules[m].items.contains_key(&p[0].name) { return None; }
+        if p.len() != 1 || !a.is_empty() || self.item(m, &p[0].name).is_some() { return None; }
         let t = builtin(&p[0].name).filter(|t| matches!(t, Ty::Int(_) | Ty::Bool))?;
         Some(self.types.add(t))
     }
@@ -796,6 +835,8 @@ impl Checker {
                     return Err(self.diag(m, ty.span, "NX-E1502", "solo un `struct` o un `enum` tiene limpieza propia").help("guarda el valor dentro de un struct e implementa `Resource` para él"));
                 }
                 if tid == self.lang.resource && let Ty::Adt(a, args) = self.types.get(t).clone() {
+                    // En la consola puede haber ya valores de ese tipo, hechos sin limpieza.
+                    if self.modules[m].cell && self.adts[a].module != m { return Err(self.diag(m, ty.span, "NX-E1502", format!("`{}` ya existe, y su limpieza se decide al declararlo", self.tname(t))).help("escribe otra vez el tipo y su `impl Resource` en la misma entrada")); }
                     // Vale para todo valor del tipo: si no, unos se cerrarían y otros no.
                     let (ao, full) = (self.adts[a].owner, args.iter().map(|x| Some(*x)).collect::<Vec<_>>());
                     let mut free = true;
@@ -1156,7 +1197,7 @@ impl Checker {
         let (n, before) = path.split_last().unwrap();
         if before.is_empty() { return self.lookup(m, &n.name).is_none_or(|x| x.1); }
         if before.len() == 1 && before[0].name == "std" { return true; }
-        match self.resolve_path(m, before) { Ok(Item::Module(k)) => self.modules[k].items.get(&n.name).is_none_or(|x| x.1), _ => true }
+        match self.resolve_path(m, before) { Ok(Item::Module(k)) => self.item(k, &n.name).is_none_or(|x| x.1), _ => true }
     }
     /// Un tipo público no puede nombrar otro que fuera no se ve.
     fn check_exported(&self, m: usize, t: &Type) -> R<()> {
@@ -1216,8 +1257,21 @@ impl Checker {
         }
     }
 
+    /// El módulo y, en la consola, las entradas anteriores: de la más nueva a la más vieja.
+    fn scopes(&self, m: usize) -> impl Iterator<Item = usize> {
+        std::iter::successors(Some(m), |k| self.modules[*k].parent.filter(|_| self.modules[*k].cell))
+    }
+    /// Lo que `m` llama `n`, sin contar lo que todo programa ve.
+    pub fn item(&self, m: usize, n: &str) -> Option<(Item, bool)> { self.scopes(m).find_map(|k| self.modules[k].items.get(n).copied()) }
+    /// Todas las entradas de la consola son un mismo módulo repartido en el tiempo.
+    fn same_module(&self, a: usize, b: usize) -> bool { a == b || self.modules[a].cell && self.modules[b].cell }
+    /// ¿Se escribió `k` después que `m`? Entonces `m` sigue como estaba y no lo ve.
+    fn later(&self, m: usize, k: usize) -> bool {
+        let cell = |x: usize| std::iter::successors(Some(x), |x| self.modules[*x].parent).find(|x| self.modules[*x].cell);
+        matches!((cell(m), cell(k)), (Some(m), Some(k)) if k > m)
+    }
     pub fn lookup(&self, m: usize, n: &str) -> Option<(Item, bool)> {
-        self.modules[m].items.get(n).or_else(|| self.modules[PRELUDE].items.get(n)).copied()
+        self.item(m, n).or_else(|| self.modules[PRELUDE].items.get(n).copied())
     }
     fn inside(&self, mut m: usize, outer: usize) -> bool {
         loop {
@@ -1234,7 +1288,7 @@ impl Checker {
             "super" => self.modules[m].parent.map(Item::Module),
             "package" => {
                 let mut r = m;
-                while let Some(p) = self.modules[r].parent { r = p; }
+                while let Some(p) = self.modules[r].parent.filter(|_| !self.modules[r].cell) { r = p; }
                 Some(Item::Module(r))
             }
             _ => self.lookup(m, n).map(|x| x.0),
@@ -1243,12 +1297,12 @@ impl Checker {
     /// Un paso de ruta: `item.n`.
     pub fn step(&self, from: usize, it: Item, n: &Ident) -> R<Option<Item>> {
         Ok(match it {
-            Item::Module(k) => match self.modules[k].items.get(&n.name) {
+            Item::Module(k) => match self.item(k, &n.name) {
                 Some((i, public)) => {
                     if !public && !self.inside(from, k) {
                         return Err(self.diag(from, n.span, "NX-E1308", format!("`{}` es privado de `{}`", n.name, self.modules[k].name)).help("decláralo con `pub`"));
                     }
-                    Some(*i)
+                    Some(i)
                 }
                 None => return Err(self.diag(from, n.span, "NX-E0101", format!("`{}` no tiene `{}`", self.modules[k].name, n.name))),
             },
@@ -1284,7 +1338,7 @@ impl Checker {
             "str" | "string" => d.help("es `String`"),
             "len" => d.help("es `Len(x)`"),
             "null" | "nil" => d.help("la ausencia de valor es `None`, de tipo `Option<T>`"),
-            _ => match self.modules[m].items.keys().chain(self.modules[PRELUDE].items.keys()).find(|k| k.eq_ignore_ascii_case(&n.name)) {
+            _ => match self.scopes(m).flat_map(|k| self.modules[k].items.keys()).chain(self.modules[PRELUDE].items.keys()).find(|k| k.eq_ignore_ascii_case(&n.name)) {
                 Some(k) => d.help(format!("¿querías decir `{k}`?")),
                 None => d,
             },
@@ -1320,7 +1374,7 @@ impl Checker {
             for a in &p[1..] { x = self.project(x, a, e.module)?; }
             return Ok(x);
         }
-        if p.len() == 1 && !matches!(self.modules[e.module].items.get(n), Some((Item::Adt(_) | Item::Alias(_) | Item::Module(_), _))) {
+        if p.len() == 1 && !matches!(self.item(e.module, n), Some((Item::Adt(_) | Item::Alias(_) | Item::Module(_), _))) {
             if let Some(b) = builtin(n) { none(self)?; return Ok(self.types.add(b)); }
             if n == "Array" {
                 if args.len() != 1 { return Err(self.diag(e.module, t.span, "NX-E0102", format!("`Array` lleva 1 argumentos de tipo y hay {}", args.len()))); }
@@ -1548,25 +1602,35 @@ impl Checker {
     pub fn call_mask(&mut self, t: T) -> Option<u8> { self.bounds_of(t).into_iter().find_map(|b| match b { RBound::Call { mask, .. } => Some(mask), _ => None }) }
 
     /// Un método de `extend`: `(bloque, función, argumentos genéricos ya fijados)`.
-    pub fn own_method(&mut self, t: T, n: &str) -> Option<(usize, usize, Vec<Option<T>>)> {
-        (0..self.methods.len()).filter(|i| self.inherent(*i)).collect::<Vec<_>>().into_iter().find_map(|i| self.method_in(i, t, n).map(|(f, s)| (i, f, s)))
+    /// `m`: desde dónde se mira. En la consola gana el último que ya estaba escrito.
+    pub fn own_method(&mut self, m: usize, t: T, n: &str) -> Option<(usize, usize, Vec<Option<T>>)> {
+        let all: Vec<_> = (0..self.methods.len()).filter(|i| self.inherent(*i) && !self.later(m, self.methods[*i].module)).collect();
+        let found: Vec<_> = all.into_iter().filter_map(|i| self.method_in(i, t, n).map(|(f, s)| (self.methods[i].module, (i, f, s)))).collect();
+        newest(found)
     }
     /// ¿Está el `extend` junto a su tipo? Entonces vale en todas partes.
     fn inherent(&self, i: usize) -> bool {
         let m = &self.methods[i];
-        m.tr.is_none() && m.module == match self.types.get(m.ty) { Ty::Adt(a, _) => self.adts[*a].module, _ => PRELUDE }
+        m.tr.is_none() && self.same_module(m.module, match self.types.get(m.ty) { Ty::Adt(a, _) => self.adts[*a].module, _ => PRELUDE })
     }
     /// Extensiones de otros módulos con ese método: las que `m` ve, y las que no.
     #[allow(clippy::type_complexity)]
     pub fn extensions(&mut self, m: usize, t: T, n: &str) -> (Vec<(usize, usize, Vec<Option<T>>)>, Vec<usize>) {
         let (mut on, mut off) = (vec![], vec![]);
         for i in 0..self.methods.len() {
-            if self.inherent(i) { continue; }
+            if self.inherent(i) || self.later(m, self.methods[i].module) { continue; }
             let Some((f, s)) = self.method_in(i, t, n) else { continue };
             let from = self.methods[i].module;
-            if from == m || self.active[m].iter().any(|(k, x)| *k == from && self.same_head(*x, self.methods[i].ty)) { on.push((i, f, s)); } else { off.push(i); }
+            // En la consola, escribir otra vez el mismo método lo sustituye.
+            if self.modules[from].cell && self.modules[m].cell { on.retain(|x: &(usize, _, _)| !self.modules[self.methods[x.0].module].cell); }
+            if self.same_module(from, m) || self.scopes(m).flat_map(|k| &self.active[k]).any(|(k, x)| *k == from && self.same_head(*x, self.methods[i].ty)) { on.push((i, f, s)); } else { off.push(i); }
         }
         (on, off)
+    }
+    /// En la consola, un trait que otro posterior con su nombre ha tapado.
+    fn hidden(&self, m: usize, tr: usize) -> bool {
+        let t = &self.traits[tr];
+        self.modules[t.module].cell && self.modules[m].cell && matches!(self.item(m, &t.name), Some((Item::Trait(x), _)) if x > tr)
     }
     fn same_head(&self, a: T, b: T) -> bool {
         match (self.types.get(a), self.types.get(b)) { (Ty::Adt(x, _), Ty::Adt(y, _)) => x == y, (Ty::Array(_), Ty::Array(_)) => true, _ => a == b }
@@ -1584,7 +1648,7 @@ impl Checker {
         let bs = self.bounds_of(t);
         let from: Vec<usize> = bs.iter().filter_map(|b| match b { RBound::Trait(tr, ..) if self.traits[*tr].methods.contains_key(n) => Some(*tr), _ => None }).collect();
         if !from.is_empty() { return from; }
-        (0..self.traits.len()).filter(|tr| self.traits[*tr].methods.contains_key(n) && (self.traits[*tr].public || self.sees(m, self.traits[*tr].module))).collect::<Vec<_>>().into_iter().filter(|tr| !self.trait_args(t, *tr).is_empty()).collect()
+        (0..self.traits.len()).filter(|tr| self.traits[*tr].methods.contains_key(n) && !self.later(m, self.traits[*tr].module) && !self.hidden(m, *tr) && (self.traits[*tr].public || self.sees(m, self.traits[*tr].module))).collect::<Vec<_>>().into_iter().filter(|tr| !self.trait_args(t, *tr).is_empty()).collect()
     }
     /// La función que da `tr` para `t`: la de su `impl` o la del propio trait.
     pub fn trait_fn(&mut self, t: T, tr: usize, targs: &[T], n: &str) -> Option<(usize, Vec<Option<T>>)> {
@@ -1598,11 +1662,11 @@ impl Checker {
     }
 
     /// Función sin `self` declarada en un `extend` del tipo `a`: `Tipo.Crear()`.
-    pub fn static_method(&self, a: usize, n: &str) -> Option<(usize, u32, T)> {
-        self.methods.iter().find_map(|m| match self.types.get(m.ty) {
-            Ty::Adt(b, _) if *b == a => m.fns.get(n).filter(|f| self.fns[**f].decl.params.first().is_none_or(|p| p.name.name != "self")).map(|f| (*f, m.owner, m.ty)),
+    pub fn static_method(&self, from: usize, a: usize, n: &str) -> Option<(usize, u32, T)> {
+        newest(self.methods.iter().filter(|m| !self.later(from, m.module)).filter_map(|m| match self.types.get(m.ty) {
+            Ty::Adt(b, _) if *b == a => m.fns.get(n).filter(|f| self.fns[**f].decl.params.first().is_none_or(|p| p.name.name != "self")).map(|f| (m.module, (*f, m.owner, m.ty))),
             _ => None,
-        })
+        }))
     }
 
     pub fn instance(&mut self, f: usize, args: Vec<T>) -> F {

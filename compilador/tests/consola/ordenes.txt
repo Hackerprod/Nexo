@@ -1,0 +1,116 @@
+nexo> fn Id<T: Copy>(x: view T) -> T { return x; }
+nexo> :type Id
+fn Id<T: Copy>(x: view T) -> T
+nexo> :type Id(3)
+I64
+nexo> :type [1.5]
+Array<F64>
+nexo> :type nada
+error[NX-E0101]: no existe `nada`
+  --> :type:1:1
+  |
+1 | nada
+  | ^^^^
+nexo> :type let x = 3
+error[NX-E0002]: aquí va una expresión, sin `;` al final
+  --> :type:1:1
+  |
+1 | let x = 3
+  | ^^^^^^^^^
+nexo> :type
+uso: `:type expresión`
+nexo> :effects Id
+copia un `T`, que puede reservar memoria
+puede prometer: `with no_io, no_block, no_suspend`
+nexo> :effects 1 + 1
+puede prometer: `with no_alloc, no_io, no_block, no_suspend`
+nexo> :effects "a{1}"
+reserva memoria
+puede prometer: `with no_io, no_block, no_suspend`
+nexo> :effects Print(1)
+hace entrada o salida
+puede prometer: `with no_alloc, no_block, no_suspend`
+nexo> use std.fs
+nexo> :effects fs.ReadText("a")
+llama a `ReadText`, que reserva memoria
+llama a `ReadText`, que hace entrada o salida
+llama a `ReadText`, que puede bloquearse
+puede prometer: `with no_suspend`
+nexo> let suma = fn(a: view I64) { return a + 1; }
+suma : fn(view I64) -> I64
+nexo> :type suma
+fn(view I64) -> I64
+nexo> :effects suma
+puede prometer: `with no_alloc, no_io, no_block, no_suspend`
+nexo> :cost 1 + 1
+no reserva memoria; comprobado en todo lo que llama
+nexo> :cost Id
+depende de los tipos: pregunta por una llamada concreta, como `:cost F(1)`
+nexo> :cost Id([1])
+puede reservar memoria en 2 sitios:
+  crea una lista aquí mismo
+  copia una lista en entrada 1:1
+cuánta y cuántas veces depende de los datos, y aquí no se mide
+nexo> fn Lista(n: view I64) -> Array<I64> { var xs: Array<I64> = []; for i in 0..<n { Push(edit xs, i); } return move xs; }
+nexo> :cost Lista
+puede reservar memoria en 1 sitio:
+  amplía una lista en entrada 4:1, y puede repetirse
+cuánta y cuántas veces depende de los datos, y aquí no se mide
+nexo> var m = 1
+m : I64
+nexo> :type MockOpen(1)
+MockResource
+nexo> :cost MockOpen(1)
+no reserva memoria; comprobado en todo lo que llama
+nexo> m
+1 : I64
+nexo> :load CARPETA/aparte/prog.n
+cargado: CARPETA/aparte/prog.n
+nexo> Main()
+Total 103
+nexo> red.P()
+Punto(x: 8) : Punto
+nexo> Suma(1, 1)
+102 : I64
+nexo> :load CARPETA/aparte/roto.n
+error[NX-E0102]: se esperaba `I64` y hay `String`
+  --> CARPETA/aparte/roto.n:2:12
+  |
+2 |     return "a";
+  |            ^^^
+nexo> :load CARPETA/aparte/con_c.n
+cargado: CARPETA/aparte/con_c.n
+nexo> fn Medio() {
+  ... :cancel
+nexo> :nada
+no existe la orden `:nada`; `:help` enseña las que hay
+nexo> let r = MockOpen(1)
+mock-resource:open:0:1
+r : MockResource
+nexo> :reset
+mock-resource:close:0:1
+sesión nueva
+nexo> r
+error[NX-E0101]: no existe `r`
+  --> entrada 1:1:1
+  |
+1 | r
+  | ^
+nexo> m
+error[NX-E0101]: no existe `m`
+  --> entrada 2:1:1
+  |
+1 | m
+  | ^
+nexo> :help
+Escribe Nexo y verás el resultado. Una expresión sin `;` al final enseña su valor y su tipo.
+Si algo queda abierto, sigue en la línea siguiente.
+
+  :type expresión      su tipo, sin ejecutarla; de una función, su firma
+  :effects expresión   si reserva memoria, escribe, lee o espera, y por qué
+  :cost expresión      en qué sitios del código puede reservar memoria
+  :load archivo.n      carga sus declaraciones; luego puedes llamar a `Main()`
+  :reset               cierra lo abierto y empieza de cero
+  :cancel              olvida lo que llevas escrito de una entrada
+  :quit                sale
+nexo> :quit

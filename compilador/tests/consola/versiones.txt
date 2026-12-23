@@ -1,0 +1,81 @@
+nexo> fn Doble(n: view I64) -> I64 { return n * 2; }
+nexo> fn Cuatro(n: view I64) -> I64 { return Doble(Doble(n)); }
+nexo> fn Doble(n: view I64) -> I64 { return n * 200; }
+`Doble` tiene una versión nueva; lo que ya estaba definido sigue con la anterior
+nexo> Doble(1)
+200 : I64
+nexo> Cuatro(1)
+4 : I64
+nexo> struct P { x: I64; }
+nexo> let p = P(3)
+p : P
+nexo> let ps = [p]
+ps : Array<P>
+nexo> struct P { x: String; y: I64; }
+`P` tiene una versión nueva; lo que ya estaba definido sigue con la anterior
+nexo> p
+P(x: 3) : P
+nexo> P("a", 2)
+P(x: a, y: 2) : P
+nexo> p.x + 1
+4 : I64
+nexo> ps
+[P(x: 3)] : Array<P>
+nexo> let q: P = p
+error[NX-E0102]: se esperaba `entrada 9.P` y hay `entrada 6.P`
+  --> entrada 14:1:12
+  |
+1 | let q: P = p
+  |            ^
+nexo> var x = 1
+x : I64
+nexo> let lee = fn [view x]() { return x; }
+lee : fn() -> I64
+nexo> let x = "otra"
+x : String
+nexo> x
+otra : String
+nexo> lee()
+1 : I64
+nexo> extend P { fn Y(self: view) -> I64 { return self.y; } }
+nexo> P("a", 2).Y()
+2 : I64
+nexo> extend P { fn Y(self: view) -> I64 { return self.y * 10; } }
+nexo> P("a", 2).Y()
+20 : I64
+nexo> extend String { fn Grita(self: view) -> String { return "{self}!"; } }
+nexo> extend String { fn Grita(self: view) -> String { return "{self}!!"; } }
+nexo> "a".Grita()
+a!! : String
+nexo> impl Resource for P { fn Close(self: edit) { Print("x"); } }
+error[NX-E1502]: `P` ya existe, y su limpieza se decide al declararlo
+  --> entrada 27:1:19
+  |
+1 | impl Resource for P { fn Close(self: edit) { Print("x"); } }
+  |                   ^
+  = ayuda: escribe otra vez el tipo y su `impl Resource` en la misma entrada
+nexo> impl Format for P { fn Format(self: view) -> String { return "P con {self.x}"; } }
+nexo> P("a", 2)
+P con a : P
+nexo> trait Saluda { fn Hola(self: view) -> I64; }
+nexo> impl Saluda for P { fn Hola(self: view) -> I64 { return 1; } }
+nexo> trait Saluda { fn Hola(self: view) -> I64; }
+`Saluda` tiene una versión nueva; lo que ya estaba definido sigue con la anterior
+nexo> impl Saluda for P { fn Hola(self: view) -> I64 { return 2; } }
+nexo> P("a", 2).Hola()
+2 : I64
+nexo> fn F() {} fn F() {}
+error[NX-E0104]: `F` ya está declarado en este módulo
+  --> entrada 35:1:14
+  |
+1 | fn F() {} fn F() {}
+  |              ^
+nexo> struct Vec2 { x: I64; }
+nexo> impl Mul<F64> for Vec2 { type Output = F64; fn Mul(self: view, k: view F64) -> F64 { return F64(self.x) * k; } }
+nexo> let m = Vec2(2) * 1.5
+m : F64
+nexo> impl Mul<I64> for Vec2 { type Output = I64; fn Mul(self: view, k: view I64) -> I64 { return self.x * k; } }
+nexo> m
+3.0 : F64
+nexo> Vec2(2) * 3
+6 : I64

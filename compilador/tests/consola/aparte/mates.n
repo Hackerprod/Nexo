@@ -1,0 +1,1 @@
+@extern("cos") pub fn Coseno(x: view F64) -> F64;
