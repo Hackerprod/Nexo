@@ -793,7 +793,7 @@ impl P {
             let Ok(t) = self.ty() else { break false };
             out.push(t);
             if self.eat(",") { continue; }
-            break self.eat(">") && (self.is("(") || self.is("."));
+            break self.eat(">") && ["(", ".", ";", ",", ")", "]", "}"].iter().any(|s| self.is(s));
         };
         if ok { return Some(out); }
         if let Some(s) = saved { let n = s.len(); self.toks[i..i + n].clone_from_slice(&s); }

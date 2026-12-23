@@ -500,10 +500,12 @@ impl Checker {
                 if self.fns[*tf].decl.body.is_some() { continue; }
                 return Err(self.diag(m, span, "NX-E1318", format!("falta el método `{n}` que pide `{}`", self.traits[tid].name)));
             };
-            let mut args = vec![Some(self.methods[i].ty)];
-            args.extend(targs.iter().map(|t| Some(*t)));
-            // Los genéricos propios del método se corresponden por posición.
+            // El método tiene sus propios parámetros de tipo: primero van los del `impl`.
             let own = self.own_params(f);
+            let io = self.methods[i].owner;
+            let mine: Vec<_> = own.iter().map(|t| Some(*t)).collect();
+            let mut args = vec![];
+            for t in std::iter::once(self.methods[i].ty).chain(targs.iter().copied()) { args.push(self.types.subst(t, io, &mine)); }
             args.extend(own[self.owners[self.methods[i].owner as usize].names.len()..].iter().map(|t| Some(*t)));
             let (a, b) = (self.fns[*tf].sig.clone(), self.fns[f].sig.clone());
             let o = self.fns[*tf].owner;
@@ -952,6 +954,7 @@ impl Checker {
 
     pub fn tname(&self, t: T) -> String {
         match self.types.get(t) {
+            _ if self.types.is_huge(t) => "…".into(),
             Ty::Never => "nada".into(),
             Ty::Unit => "()".into(),
             Ty::Bool => "Bool".into(),
@@ -1023,7 +1026,7 @@ impl Checker {
                 _ => {}
             }
         }
-        for (d, u) in out.iter_mut().zip(used) { if !u { *d = TyDef::Unit; } }
+        for (d, u) in out.iter_mut().zip(used) { if !u && matches!(d, TyDef::Array(_) | TyDef::Struct { .. } | TyDef::Enum { .. } | TyDef::Closure { .. } | TyDef::Gen { .. }) { *d = TyDef::Unit; } }
         out
     }
 }

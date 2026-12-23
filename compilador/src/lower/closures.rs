@@ -35,7 +35,7 @@ impl Lower<'_> {
                 CapKind::Copy | CapKind::Move => CapMode::Own,
             };
             if mode == CapMode::Ref {
-                self.borrows.push(Borrow { root: v.local, excl: *k == CapKind::Edit, why: "una closure lo tiene prestado", owner: None });
+                self.borrows.push(Borrow { place: Place::local(v.local), excl: *k == CapKind::Edit, why: "una closure lo tiene prestado", owner: None });
                 args.push(IArg::Ref(p));
             } else {
                 let e = Expr { kind: ExprKind::Name(n.name.clone()), span: n.span };

@@ -30,7 +30,10 @@ impl Lower<'_> {
             self.emit(Inst::Store(Place::local(l), o));
             Place::local(l)
         } else { self.place(v) };
-        if own != Own::Owned { self.borrows.push(Borrow { root: p.base, excl: own == Own::Edit, why: "lo está examinando un `match`", owner: None }); }
+        let lent = (own != Own::Owned).then(|| {
+            self.borrows.push(Borrow { place: p.clone(), excl: own == Own::Edit, why: "lo está examinando un `match`", owner: None });
+            self.borrows.len() - 1
+        });
         if is_expr { self.open_target(want); }
         let entry = self.dead;
         let mut all_dead = true;
@@ -53,9 +56,13 @@ impl Lower<'_> {
                 self.pop_scope(inner);
             } else { rows.push(vec![pt]); }
             for b in &binds { self.bind(b, own)?; }
+            // Un brazo que no guarda referencias a lo examinado puede cambiarlo.
+            let free = binds.iter().all(|b| b.mode != Mode::Edit && self.c.types.scalar(b.ty));
+            if let Some(i) = lent && free { self.borrows[i].place.base = L::MAX; }
             if is_expr { self.stmts(&arm.body)?; if !self.dead { return self.err(arm.span, "NX-E0103", "este brazo termina sin entregar un valor").help2("acaba con `value: x;`"); } } else { self.stmts(&arm.body)?; }
             self.at = arm.span;
             self.pop_scope(sc);
+            if let Some(i) = lent { self.borrows[i].place.base = p.base; }
             if !self.dead { all_dead = false; ends.push(self.jump()); }
             open = !fails.is_empty();
             for f in fails { self.patch(f); }
