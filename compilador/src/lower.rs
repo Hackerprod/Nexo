@@ -145,7 +145,7 @@ pub fn lower_const(c: &mut Checker, k: usize) -> R<()> {
     crate::own::check(&f, &l.names)?;
     let file = c.modules[m].file;
     c.funcs[id as usize] = Some(f);
-    c.promises.push(Promise { who: Node::Made(id), mask: crate::own::IO | crate::own::BLOCK | crate::own::SUSPEND, at: At::Const(file, value.span) });
+    c.promises.push(Promise { who: Node::Made(id), mask: crate::own::IO | crate::own::BLOCK, at: At::Const(file, value.span) });
     Ok(())
 }
 
