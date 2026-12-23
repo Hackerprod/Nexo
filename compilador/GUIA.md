@@ -609,6 +609,32 @@ edad.n
 2 pruebas: 1 bien, 1 falla (0.03 s)
 ```
 
+El nombre ya marca la prueba. Si necesita algo más, `@test` lo dice delante de ella:
+
+```nexo
+use std.test;
+
+fn Media(suma: view I64, cuantos: view I64) -> I64 {
+    return suma / cuantos;
+}
+
+@test(fails: "división por cero")
+fn TestMediaDeNada() {
+    Print(Media(10, 0));
+}
+
+@test(timeout: 5, memory: 200)
+fn TestMediaGrande() {
+    test.Check(Media(1000000, 10) > 0);
+}
+```
+
+| Opción | Qué pide |
+|---|---|
+| `fails: "texto"` | Que falle o devuelva un error, y que el motivo lleve ese texto. Si acaba bien o falla por otra cosa, no vale |
+| `timeout: 5` | Como mucho 5 segundos, diga lo que diga la orden |
+| `memory: 200` | Como mucho 200 MB |
+
 | Orden | Qué hace |
 |---|---|
 | `nexo test` | Las pruebas de todos los programas de la carpeta y de las que tiene dentro, menos las ocultas |
@@ -618,7 +644,8 @@ edad.n
 | `nexo test --net` | Deja usar la red, que en las pruebas está cerrada |
 | `nexo test --json` | El resultado para otro programa: qué falló, dónde, por qué y qué escribió |
 
-Termina con código 0 si todo va bien, 1 si algo falla o no compila y 2 si no hay nada que probar.
+Termina con código 0 si todo va bien, 1 si algo falla o no compila y 2 si no hay nada que probar. Una función `Test…` que no
+se puede ejecutar, porque lleva parámetros o devuelve otra cosa, da un aviso.
 
 - `AssertEq(a, b)` y `Fail("motivo")` están siempre. `std.test` añade `Check`, `NotEqual`, `Near` para decimales,
   `Contains`, y `Value` y `Error`, que sacan lo que hay en un `Result` y fallan si es lo contrario.

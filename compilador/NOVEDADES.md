@@ -11,6 +11,8 @@ Ya está en `main`; saldrá con la 0.3.
 
 - `nexo test` ejecuta las pruebas, que son funciones `fn TestAlgo()`, cada una en su propio proceso. Dice qué línea
   falla y por qué, y `--json` lo da para otra herramienta. `std.test` tiene las comprobaciones.
+- `@test(fails: "motivo")` delante de una prueba dice que tiene que fallar, y por qué; `timeout` y `memory` le ponen su
+  propio límite. Es opcional.
 - `nexo test --doc` ejecuta los ejemplos de los `.md` y de los comentarios, y comprueba los que no deben compilar.
   Las dos cosas están en `GUIA.md`, «Probar tu código».
 
@@ -22,10 +24,6 @@ Ya está en `main`; saldrá con la 0.3.
 
 - Buscar en lo escrito y completar nombres con el tabulador. En Windows, las flechas ya recuperan lo anterior.
 - Llamar a librerías de C.
-
-**Pendiente en las pruebas**
-
-- Cómo marcar una prueba que debe fallar, o con su propio límite de tiempo.
 
 **Pendiente en el formateador**
 

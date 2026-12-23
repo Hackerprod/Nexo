@@ -197,9 +197,15 @@ impl P {
     fn decl(&mut self) -> R<Decl> {
         let start = self.start();
         let mut derives = vec![];
-        let (mut external, mut free, mut close, mut links) = (None, None, None, vec![]);
+        let (mut external, mut free, mut close, mut links, mut test) = (None, None, None, vec![], None);
         while self.eat("@") {
-            let a = self.ident("un atributo: `derive`, `extern`, `link`, `close` o `free`")?;
+            let a = self.ident("un atributo: `derive`, `extern`, `link`, `close`, `free` o `test`")?;
+            if a.name == "test" {
+                if test.is_some() { return self.dup(&a, "atributo"); }
+                test = Some(self.test_spec(&a)?);
+                self.mark(Mark::Start);
+                continue;
+            }
             self.need_as("(", Mark::Attach)?;
             match a.name.as_str() {
                 "derive" => loop {
@@ -227,8 +233,9 @@ impl P {
         if close.is_some() && k != "struct" { return self.expected("`struct` después de `@close`"); }
         if (external.is_some() || free.is_some()) && k != "fn" { return self.expected("`fn` después de `@extern`"); }
         if !derives.is_empty() && k != "struct" && k != "enum" { let t = &self.toks[self.i]; return Err(Diag::new(self.file, t.start, t.end, "NX-E1404", "`@derive` va delante de un `struct` o un `enum`")); }
+        if test.is_some() && k != "fn" && k != "gen" { return self.expected("`fn` después de `@test`"); }
         Ok(match k {
-            "fn" | "gen" => Decl::Fn(self.fn_decl(public, external, free, start)?),
+            "fn" | "gen" => Decl::Fn(FnDecl { test, ..self.fn_decl(public, external, free, start)? }),
             "async" => return self.unsupported("`async`"),
             "struct" => {
                 self.bump();
@@ -408,6 +415,7 @@ impl P {
             let (mut external, mut free) = (None, None);
             while self.eat("@") {
                 let a = self.ident("`extern` o `free`")?;
+                if a.name == "test" { return Err(Diag::new(self.file, a.span.start, a.span.end, "NX-E0002", "`@test` va delante de una función del módulo, no de un método")); }
                 self.need_as("(", Mark::Attach)?;
                 match a.name.as_str() {
                     "extern" => external = Some(self.plain_string()?),
@@ -439,7 +447,40 @@ impl P {
         self.where_clause(&mut generics, Some(&mut wheres))?;
         let span = self.span(start);
         let body = if self.is("{") { Some(self.block()?) } else { self.terminator_eof()?; None };
-        Ok(FnDecl { name, public, is_gen, generics, params, ret, with, body, wheres, external, free, span })
+        Ok(FnDecl { name, public, is_gen, generics, params, ret, with, body, wheres, external, free, test: None, span })
+    }
+
+    /// Lo que sigue a `@test`: opciones con nombre, una vez cada una.
+    fn test_spec(&mut self, a: &Ident) -> R<TestSpec> {
+        const SHOW: &str = "`@test(fails: \"motivo\")`, `@test(timeout: 5)` o `@test(memory: 200)`";
+        let mut t = TestSpec { fails: None, timeout: None, memory: None, span: a.span };
+        if !self.is("(") || self.ahead(1).tok == Tok::Sym(")") {
+            return Err(Diag::new(self.file, a.span.start, a.span.end, "NX-E0002", "`@test` solo hace falta para pedir algo más: una función `Test…` ya es una prueba").help(format!("escribe {SHOW}, o quítalo")));
+        }
+        self.need_as("(", Mark::Attach)?;
+        loop {
+            let n = self.ident("una opción: `fails`, `timeout` o `memory`")?;
+            let twice = match n.name.as_str() { "fails" => t.fails.is_some(), "timeout" => t.timeout.is_some(), "memory" => t.memory.is_some(), _ => return Err(Diag::new(self.file, n.span.start, n.span.end, "NX-E0002", format!("`@test` no tiene la opción `{}`", n.name)).help(format!("valen {SHOW}"))) };
+            if twice { return self.dup(&n, "atributo"); }
+            self.need(":")?;
+            match (n.name.as_str(), self.t().clone()) {
+                ("fails", Tok::Str(_)) => {
+                    // Un texto vacío daría por bueno cualquier fallo.
+                    if matches!(self.t(), Tok::Str(p) if p.iter().all(|p| matches!(p, Part::Text(s) if s.trim().is_empty()))) { return self.err_here("escribe una parte del motivo con el que tiene que fallar"); }
+                    t.fails = Some(self.plain_string()?);
+                }
+                ("fails", _) => return self.expected("el motivo del fallo, entre comillas,"),
+                ("timeout", Tok::Int(v)) if v > 0 && v <= 1_000_000 => { t.timeout = Some(v as f64); self.bump(); }
+                ("timeout", Tok::Float(v)) if v > 0.0 && v <= 1e6 => { t.timeout = Some(v); self.bump(); }
+                ("timeout", _) => return self.expected("un número de segundos mayor que cero"),
+                (_, Tok::Int(v)) if v > 0 && v <= 1 << 40 => { t.memory = Some(v as u64); self.bump(); }
+                _ => return self.expected("un número entero de megabytes mayor que cero"),
+            }
+            self.trailing(")");
+            if !self.eat(",") || self.is(")") { break; }
+        }
+        self.need(")")?;
+        Ok(t)
     }
 
     fn params(&mut self, closure: bool) -> R<Vec<Param>> {

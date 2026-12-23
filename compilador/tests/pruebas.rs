@@ -94,13 +94,79 @@ fn failures_say_where_and_why() {
 }
 
 #[test]
+fn expected_failures_and_own_limits() {
+    let dir = folder("opciones", &[("a.n", "@derive(Format)
+enum Fallo { Vacio, Largo(I64) }
+fn Div(a: view I64, b: view I64) -> I64 { return a / b; }
+@test(fails: \"división por cero\")
+fn TestCero() { Print(Div(1, 0)); }
+@test(fails: \"Largo(3)\", timeout: 5)
+fn TestError() -> Result<(), Fallo> { return Err(Fallo.Largo(3)); }
+@test(fails: \"división por cero\")
+fn TestOtroMotivo() { Print([1][Div(4, 2)]); }
+@test(fails: \"error\")
+fn TestOtroError() -> Result<(), Fallo> { return Err(Fallo.Vacio); }
+@test(fails: \"nada\")
+fn TestNoFalla() { }
+@test(fails: \"acaba\", timeout: 0.3)
+fn TestLenta() { while true { } }
+@test(timeout: 5)
+fn TestDeSobra() { }
+")]);
+    // El límite de cada prueba manda sobre el de la orden, que aquí no daría tiempo a nada.
+    let (code, out, err) = nexo(&dir, &["--timeout", "0.3"]);
+    let lines: Vec<_> = out.lines().filter(|l| !l.starts_with("          ") && !l.is_empty()).map(str::trim).collect();
+    assert_eq!(lines, [
+        "a.n", "bien   TestCero", "bien   TestError",
+        "FALLA  TestOtroMotivo", "tenía que fallar con `división por cero` y falla con otro motivo: índice 2 fuera de rango (longitud 1)", "--> a.n:9:23",
+        "FALLA  TestOtroError", "tenía que fallar con `error` y devuelve un error: Fallo.Vacio", "--> a.n:11:4",
+        "FALLA  TestNoFalla", "tenía que fallar con `nada` y acaba bien", "--> a.n:13:4",
+        "FALLA  TestLenta", "no acaba en 0.3 s", "--> a.n:15:4",
+        "bien   TestDeSobra", "7 pruebas: 3 bien, 4 fallan",
+    ], "{out}{err}");
+    assert_eq!(code, 1);
+    let (_, out, _) = nexo(&dir, &["--json", "--filter", "NoFalla"]);
+    assert!(out.contains("\"fails\":\"nada\",\"passed\":false,\"failure\":{\"kind\":\"expected\","), "{out}");
+    let (_, out, _) = nexo(&dir, &["--json", "--filter", "Cero"]);
+    assert!(out.contains("\"fails\":\"división por cero\",\"passed\":true,\"failure\":null"), "{out}");
+    // Con una librería de C son otros procesos, y vale lo mismo.
+    let dir = folder("opciones_c", &[
+        ("a.n", "@link(\"c.c\") unsafe mod c;\n@test(fails: \"por cero\")\nfn TestCero() { Print(1 / c.Cero()); }\n@test(timeout: 0.3)\nfn TestLenta() { while c.Cero() == 0 { } }\n"),
+        ("c.n", "@extern(\"cero\") pub fn Cero() -> I64;\n"), ("c.c", "long long cero(void) { return 0; }\n"),
+    ]);
+    let (_, out, err) = nexo(&dir, &["a.n"]);
+    assert!(out.contains("bien   TestCero") && out.contains("no acaba en 0.3 s"), "{out}{err}");
+}
+
+#[test]
+fn functions_that_cannot_run_are_told() {
+    let dir = folder("no_pruebas", &[("a.n", "struct Mudo { x: I64; }
+fn TestA(n: view I64) { }
+fn TestB<T>() { }
+fn TestC() -> I64 { return 1; }
+fn TestD() -> Result<(), Mudo> { return Ok(()); }
+gen fn TestE() -> I64 { yield 1; }
+fn TestF() { }
+")]);
+    let (code, out, err) = nexo(&dir, &["--filter", "TestF"]);
+    assert_eq!((code, out.as_str()), (0, "a.n\n  bien   TestF\n\n1 prueba: 1 bien\n"));
+    let why: Vec<_> = err.lines().map(|l| l.split(". Una prueba").next().unwrap()).collect();
+    assert_eq!(why, [
+        "aviso: a.n:2:4: `TestA` no se ejecuta: lleva parámetros", "aviso: a.n:3:4: `TestB` no se ejecuta: es genérica",
+        "aviso: a.n:4:4: `TestC` no se ejecuta: devuelve otra cosa",
+        "aviso: a.n:5:4: `TestD` no se ejecuta: su error no se puede imprimir; ponle `@derive(Format)`",
+        "aviso: a.n:6:8: `TestE` no se ejecuta: es un generador",
+    ]);
+}
+
+#[test]
 fn json_has_the_same() {
     let dir = folder("json", &[("suma.n", SUMA), ("mal.n", "fn TestX() { AssertEq(1, \"a\"); }")]);
     let (code, out, _) = nexo(&dir, &["--json", "--filter", "TestR"]);
     assert_eq!(code, 1);
     for part in [
         "{\"passed\":0,\"failed\":1,\"ms\":",
-        "\"tests\":[{\"name\":\"TestResta\",\"file\":\"suma.n\",\"line\":12,\"column\":4,\"passed\":false,\"failure\":{\"kind\":\"failure\",\"message\":\"AssertEq: -1 no es igual a 1\",\"file\":\"suma.n\",\"line\":14,\"column\":5},\"stdout\":\"antes\\n\",\"stderr\":\"\",\"ms\":",
+        "\"tests\":[{\"name\":\"TestResta\",\"file\":\"suma.n\",\"line\":12,\"column\":4,\"fails\":null,\"passed\":false,\"failure\":{\"kind\":\"failure\",\"message\":\"AssertEq: -1 no es igual a 1\",\"file\":\"suma.n\",\"line\":14,\"column\":5},\"stdout\":\"antes\\n\",\"stderr\":\"\",\"ms\":",
         "\"errors\":[{\"code\":\"NX-E0102\",",
         "\"warnings\":[\"suma.n:34:4: ",
     ] { assert!(out.contains(part), "falta {part}\n{out}"); }

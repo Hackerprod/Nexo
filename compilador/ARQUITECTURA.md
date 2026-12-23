@@ -78,6 +78,10 @@ Se decidió lo que no añade sintaxis:
 - Es prueba la función de módulo llamada `Test` y luego mayúscula o número, sin parámetros, que devuelve `()` o
   `Result<(), E>`. `check::compile_tests` las busca. Una que solo falla en la firma da un aviso: si no, nadie sabría que
   no se ejecuta.
+- `@test(fails: …, timeout: …, memory: …)` es opcional y solo añade opciones a esa función; no marca nada por sí solo, y
+  sin opciones es un error. Va con nombres, como los argumentos, y los de los límites son los de la orden. `fails` pide un
+  texto porque «falla» a secas daría por buena una errata; colgarse o cerrarse de golpe nunca cuenta. El
+  analizador mira la forma y `check_specs`, en cualquier orden, que la función pueda ser una prueba.
 - Un proceso por prueba, en serie: comparten la carpeta de trabajo y a la vez se podrían pisar. `testing::case` es la orden
   interna `test-caso`, que vuelve a compilar el programa y empieza por esa función. Con librerías de C se hace un solo
   ejecutable con todas las entradas, y `NEXO_TEST` elige.
