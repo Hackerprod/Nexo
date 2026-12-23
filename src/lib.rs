@@ -5,7 +5,6 @@ pub mod frontend;
 pub mod interp;
 pub mod ir;
 pub mod prelude;
-pub mod stdlib;
 pub mod union;
 
 // Measured Windows minima for valid sources through syntax_nesting=128.

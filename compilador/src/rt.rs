@@ -1,0 +1,570 @@
+//! Funciones externas de `std/*.n` para el intérprete. `rt/nx_std.h` tiene las
+//! mismas en C; las dos deben dar el mismo resultado, y `tests/biblioteca.rs` lo
+//! comprueba. Una externa que puede fallar devuelve un código (0 = bien) y deja el
+//! valor en un parámetro `edit`. Los textos de los códigos están en `std/app.n`.
+use std::fs;
+use std::io::{self, BufRead, BufReader, BufWriter, IsTerminal, Write};
+use std::path::Path;
+use std::rc::Rc;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+/// Valor que cruza entre el intérprete y una externa.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ext {
+    Unit,
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Str(Rc<String>),
+    Strs(Vec<Rc<String>>),
+    Ints(Vec<i64>),
+    /// Recurso: 0 es vacío.
+    Res(u64),
+}
+
+/// Un parámetro `edit` se cambia dentro de `args`; quien llama lo escribe de vuelta.
+pub type ExtFn = fn(&mut [Ext], &mut Host) -> Ext;
+
+/// Códigos de error. `END` no es un fallo: es el final de la entrada.
+pub mod code {
+    pub const END: i64 = 1;
+    pub const CONSOLE_READ: i64 = -9001;
+    pub const CONSOLE_WRITE: i64 = -9002;
+    pub const PARSE_SYNTAX: i64 = -9101;
+    pub const PARSE_RANGE: i64 = -9102;
+    pub const NOT_UTF8: i64 = -9120;
+    pub const NOT_FOUND: i64 = -9201;
+    pub const DENIED: i64 = -9202;
+    pub const EXISTS: i64 = -9203;
+    pub const IS_DIR: i64 = -9204;
+    pub const NOT_DIR: i64 = -9205;
+    pub const BAD_PATH: i64 = -9206;
+    pub const DISK_FULL: i64 = -9207;
+    pub const NOT_EMPTY: i64 = -9208;
+    pub const IN_USE: i64 = -9209;
+    pub const CLOSED: i64 = -9210;
+    pub const OTHER_FILE: i64 = -9299;
+}
+
+macro_rules! externs {
+    ($($name:literal => $body:expr;)*) => {
+        pub fn lookup(name: &str) -> Option<ExtFn> {
+            Some(match name { $($name => $body,)* _ => return None })
+        }
+        pub const NAMES: &[&str] = &[$($name),*];
+    };
+}
+
+externs! {
+    // Texto. Los índices son bytes; std/text.n comprueba rangos y fronteras.
+    "text_byte_len" => |a, _| Ext::Int(s(a, 0).len() as i64);
+    "text_byte_at" => |a, _| {
+        let at = usize::try_from(i(a, 1)).ok();
+        Ext::Int(at.and_then(|at| s(a, 0).as_bytes().get(at)).map_or(-1, |b| i64::from(*b)))
+    };
+    "text_scalar_len" => |a, _| Ext::Int(s(a, 0).chars().count() as i64);
+    "text_is_boundary" => |a, _| {
+        Ext::Bool(usize::try_from(i(a, 1)).is_ok_and(|at| s(a, 0).is_char_boundary(at)))
+    };
+    "text_slice" => |a, _| {
+        let range = usize::try_from(i(a, 1)).unwrap_or(usize::MAX)..usize::try_from(i(a, 2)).unwrap_or(0);
+        string(s(a, 0).get(range).unwrap_or(""))
+    };
+    "text_find" => |a, _| {
+        let from = usize::try_from(i(a, 2)).unwrap_or(usize::MAX);
+        let found = s(a, 0).get(from..).and_then(|rest| rest.find(s(a, 1)));
+        Ext::Int(found.map_or(-1, |at| (at + from) as i64))
+    };
+    "text_find_last" => |a, _| Ext::Int(s(a, 0).rfind(s(a, 1)).map_or(-1, |at| at as i64));
+    "text_starts_with" => |a, _| Ext::Bool(s(a, 0).starts_with(s(a, 1)));
+    "text_ends_with" => |a, _| Ext::Bool(s(a, 0).ends_with(s(a, 1)));
+    "text_append" => |a, _| {
+        let other = str_rc(a, 1);
+        let Ext::Str(target) = &mut a[0] else { bad("String") };
+        Rc::make_mut(target).push_str(&other);
+        Ext::Unit
+    };
+    "text_trim_start" => |a, _| string(s(a, 0).trim_start());
+    "text_trim_end" => |a, _| string(s(a, 0).trim_end());
+    "text_words" => |a, _| strings(s(a, 0).split_whitespace());
+    "text_lines" => |a, _| strings(lines(s(a, 0)));
+    "text_split" => |a, _| {
+        if s(a, 1).is_empty() { strings([s(a, 0)]) } else { strings(s(a, 0).split(s(a, 1))) }
+    };
+    "text_join" => |a, _| {
+        let Ext::Strs(parts) = &a[0] else { bad("Array<String>") };
+        let parts: Vec<&str> = parts.iter().map(|part| part.as_str()).collect();
+        string(&parts.join(s(a, 1)))
+    };
+    "text_replace" => |a, _| {
+        if s(a, 1).is_empty() { a[0].clone() } else { string(&s(a, 0).replace(s(a, 1), s(a, 2))) }
+    };
+    "text_repeat" => |a, _| string(&s(a, 0).repeat(usize::try_from(i(a, 1)).unwrap_or(0)));
+    "text_upper" => |a, _| string(&s(a, 0).chars().map(upper).collect::<String>());
+    "text_lower" => |a, _| string(&s(a, 0).chars().map(lower).collect::<String>());
+    "text_scalars" => |a, _| Ext::Ints(s(a, 0).chars().map(|c| i64::from(u32::from(c))).collect());
+    "text_from_scalars" => |a, _| {
+        let Ext::Ints(codes) = &a[0] else { bad("Array<I64>") };
+        let text: Option<String> =
+            codes.iter().map(|c| u32::try_from(*c).ok().and_then(char::from_u32)).collect();
+        put(a, 1, text.map(|text| string(&text)).ok_or(code::NOT_UTF8))
+    };
+    // Números.
+    "parse_i64" => |a, _| { let r = parse_i64(s(a, 0)).map(Ext::Int); put(a, 1, r) };
+    "parse_f64" => |a, _| { let r = parse_f64(s(a, 0)).map(Ext::Float); put(a, 1, r) };
+    "text_fixed" => |a, _| string(&fixed(f(a, 0), i(a, 1)));
+    "math_floor" => |a, _| Ext::Float(f(a, 0).floor());
+    "math_ceil" => |a, _| Ext::Float(f(a, 0).ceil());
+    "math_round" => |a, _| Ext::Float(f(a, 0).round());
+    "math_sqrt" => |a, _| Ext::Float(f(a, 0).sqrt());
+    "math_pow" => |a, _| Ext::Float(f(a, 0).powf(f(a, 1)));
+    "math_exp" => |a, _| Ext::Float(f(a, 0).exp());
+    "math_ln" => |a, _| Ext::Float(f(a, 0).ln());
+    "math_sin" => |a, _| Ext::Float(f(a, 0).sin());
+    "math_cos" => |a, _| Ext::Float(f(a, 0).cos());
+    "math_atan2" => |a, _| Ext::Float(f(a, 0).atan2(f(a, 1)));
+    // Consola, argumentos y reloj.
+    "console_write" => |a, h| status(h.print(s(a, 0), b(a, 1)));
+    "console_write_error" => |a, h| status(h.print_error(s(a, 0)));
+    "console_read_line" => |a, h| match h.read_line() {
+        Ok(None) => Ext::Int(code::END),
+        Ok(Some(line)) => put(a, 0, Ok(string(&line))),
+        Err(failure) => Ext::Int(failure),
+    };
+    "cli_args" => |_, h| strings(h.args.iter().map(String::as_str));
+    "time_unix_millis" => |_, _| {
+        Ext::Int(SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64))
+    };
+    "time_ticks" => |_, h| Ext::Int(h.started.elapsed().as_nanos() as i64);
+    // Archivos. Cada una abre y cierra dentro de la llamada.
+    "fs_read_text" => |a, _| { let r = read_text(s(a, 0)).map(|t| string(&t)); put(a, 1, r) };
+    "fs_write_text" => |a, _| status(write_text(s(a, 0), s(a, 1), b(a, 2)));
+    "fs_exists" => |a, _| Ext::Bool(exists(s(a, 0)));
+    "fs_is_dir" => |a, _| Ext::Bool(is_dir(s(a, 0)));
+    "fs_size" => |a, _| { let r = size(s(a, 0)).map(Ext::Int); put(a, 1, r) };
+    "fs_list_dir" => |a, _| {
+        let r = list_dir(s(a, 0)).map(|names| strings(names.iter().map(String::as_str)));
+        put(a, 1, r)
+    };
+    "fs_create_dir" => |a, _| status(create_dir(s(a, 0)));
+    "fs_delete" => |a, _| status(delete(s(a, 0)));
+    "fs_delete_dir" => |a, _| status(delete_dir(s(a, 0)));
+    "fs_rename" => |a, _| status(rename(s(a, 0), s(a, 1)));
+    // Archivo abierto: modo 0 leer, 1 escribir, 2 añadir.
+    "file_open" => |a, h| match h.open(s(a, 0), i(a, 1)) {
+        Ok(id) => { a[2] = Ext::Res(id); Ext::Int(0) }
+        Err(failure) => Ext::Int(failure),
+    };
+    "file_read_line" => |a, h| match h.file_read_line(res(a, 0)) {
+        Ok(None) => Ext::Int(code::END),
+        Ok(Some(line)) => put(a, 1, Ok(string(&line))),
+        Err(failure) => Ext::Int(failure),
+    };
+    "file_write" => |a, h| status(h.file_write(res(a, 0), s(a, 1), b(a, 2)));
+    "file_close" => |a, h| {
+        let id = res(a, 0);
+        a[0] = Ext::Res(0);
+        status(h.close(id))
+    };
+}
+
+/// Suelta un recurso. Cerrar uno vacío o ya cerrado no hace nada.
+pub fn drop_resource(_kind: &str, id: u64, host: &mut Host) {
+    let _ = host.close(id);
+}
+
+fn bad(what: &str) -> ! {
+    panic!("externa llamada con otro tipo; esperaba {what}")
+}
+fn s(a: &[Ext], at: usize) -> &str {
+    match &a[at] { Ext::Str(v) => v, _ => bad("String") }
+}
+fn str_rc(a: &[Ext], at: usize) -> Rc<String> {
+    match &a[at] { Ext::Str(v) => v.clone(), _ => bad("String") }
+}
+fn i(a: &[Ext], at: usize) -> i64 {
+    match a[at] { Ext::Int(v) => v, _ => bad("I64") }
+}
+fn f(a: &[Ext], at: usize) -> f64 {
+    match a[at] { Ext::Float(v) => v, _ => bad("F64") }
+}
+fn b(a: &[Ext], at: usize) -> bool {
+    match a[at] { Ext::Bool(v) => v, _ => bad("Bool") }
+}
+fn res(a: &[Ext], at: usize) -> u64 {
+    match a[at] { Ext::Res(v) => v, _ => bad("Resource") }
+}
+fn string(text: &str) -> Ext {
+    Ext::Str(Rc::new(text.to_owned()))
+}
+fn strings<'a>(items: impl IntoIterator<Item = &'a str>) -> Ext {
+    Ext::Strs(items.into_iter().map(|item| Rc::new(item.to_owned())).collect())
+}
+fn put(a: &mut [Ext], at: usize, result: Result<Ext, i64>) -> Ext {
+    match result {
+        Ok(value) => { a[at] = value; Ext::Int(0) }
+        Err(failure) => Ext::Int(failure),
+    }
+}
+fn status(result: Result<(), i64>) -> Ext {
+    Ext::Int(result.err().unwrap_or(0))
+}
+
+/// `-?[0-9]+`. La sintaxis se decide antes que el rango.
+fn parse_i64(text: &str) -> Result<i64, i64> {
+    let digits = text.strip_prefix('-').unwrap_or(text);
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(code::PARSE_SYNTAX);
+    }
+    text.parse().map_err(|_| code::PARSE_RANGE)
+}
+
+/// `-?[0-9]+(.[0-9]+)?([eE][+-]?[0-9]+)?`. Fuera de rango si se hace infinito.
+fn parse_f64(text: &str) -> Result<f64, i64> {
+    fn digits(b: &[u8]) -> usize { b.iter().take_while(|b| b.is_ascii_digit()).count() }
+    let whole = text.as_bytes();
+    let mut rest = whole.strip_prefix(b"-").unwrap_or(whole);
+    let take = |rest: &mut &[u8]| {
+        let n = digits(rest);
+        *rest = &rest[n..];
+        n > 0
+    };
+    let mut good = take(&mut rest);
+    if good && rest.first() == Some(&b'.') {
+        rest = &rest[1..];
+        good = take(&mut rest);
+    }
+    if good && matches!(rest.first(), Some(b'e' | b'E')) {
+        rest = &rest[1..];
+        if matches!(rest.first(), Some(b'+' | b'-')) { rest = &rest[1..]; }
+        good = take(&mut rest);
+    }
+    if !good || !rest.is_empty() { return Err(code::PARSE_SYNTAX); }
+    let value: f64 = text.parse().map_err(|_| code::PARSE_SYNTAX)?;
+    if value.is_finite() { Ok(value) } else { Err(code::PARSE_RANGE) }
+}
+
+/// Decimales fijos, de 0 a 17; redondea el valor exacto, con empate al par, como `printf`.
+fn fixed(value: f64, decimals: i64) -> String {
+    if value.is_nan() { return "NaN".into(); }
+    format!("{:.*}", decimals.clamp(0, 17) as usize, value)
+}
+
+/// Corta por LF o CRLF. Un salto final no abre una línea vacía.
+fn lines(text: &str) -> impl Iterator<Item = &str> {
+    text.split_terminator('\n').map(|line| line.strip_suffix('\r').unwrap_or(line))
+}
+
+fn shift(c: u32, by: i32) -> char {
+    c.checked_add_signed(by)
+        .and_then(char::from_u32)
+        .expect("tabla cerrada")
+}
+
+/// Mayúscula uno a uno para latín, griego y cirílico básicos. El resto de Unicode
+/// queda igual, y así el C no necesita sus tablas.
+fn upper(ch: char) -> char {
+    let c = u32::from(ch);
+    match c {
+        0x61..=0x7A | 0xE0..=0xF6 | 0xF8..=0xFE | 0x430..=0x44F => shift(c, -32),
+        0xFF => '\u{178}',
+        0x100..=0x12F | 0x132..=0x137 | 0x14A..=0x177 if c % 2 == 1 => shift(c, -1),
+        0x139..=0x148 | 0x179..=0x17E if c.is_multiple_of(2) => shift(c, -1),
+        0x3AC => '\u{386}',
+        0x3AD..=0x3AF => shift(c, -37),
+        0x3C2 => '\u{3A3}',
+        0x3B1..=0x3CB => shift(c, -32),
+        0x3CC => '\u{38C}',
+        0x3CD | 0x3CE => shift(c, -63),
+        0x450..=0x45F => shift(c, -80),
+        _ => ch,
+    }
+}
+
+fn lower(ch: char) -> char {
+    let c = u32::from(ch);
+    match c {
+        0x41..=0x5A | 0xC0..=0xD6 | 0xD8..=0xDE | 0x410..=0x42F => shift(c, 32),
+        0x178 => '\u{FF}',
+        0x100..=0x12F | 0x132..=0x137 | 0x14A..=0x177 if c.is_multiple_of(2) => shift(c, 1),
+        0x139..=0x148 | 0x179..=0x17E if c % 2 == 1 => shift(c, 1),
+        0x386 => '\u{3AC}',
+        0x388..=0x38A => shift(c, 37),
+        0x391..=0x3A1 | 0x3A3..=0x3AB => shift(c, 32),
+        0x38C => '\u{3CC}',
+        0x38E | 0x38F => shift(c, 63),
+        0x400..=0x40F => shift(c, 80),
+        _ => ch,
+    }
+}
+
+/// Consola, argumentos y archivos abiertos del programa que se ejecuta.
+pub struct Host {
+    input: Box<dyn BufRead>,
+    output: Box<dyn Write>,
+    errors: Box<dyn Write>,
+    /// Hay una persona mirando: cada escritura se ve al momento.
+    interactive: bool,
+    at_start: bool,
+    args: Vec<String>,
+    files: Vec<Option<OpenFile>>,
+    started: Instant,
+}
+
+enum OpenFile {
+    Read { file: BufReader<fs::File>, at_start: bool },
+    Write(BufWriter<fs::File>),
+}
+
+impl Host {
+    /// La consola de este proceso.
+    pub fn system(args: Vec<String>) -> Self {
+        let interactive = io::stdout().is_terminal();
+        let output = Box::new(BufWriter::with_capacity(1 << 16, io::stdout()));
+        let input = Box::new(BufReader::new(io::stdin()));
+        Self { interactive, ..Self::with_streams(input, output, Box::new(io::stderr()), args) }
+    }
+
+    pub fn with_streams(
+        input: Box<dyn BufRead>,
+        output: Box<dyn Write>,
+        errors: Box<dyn Write>,
+        args: Vec<String>,
+    ) -> Self {
+        Self {
+            input,
+            output,
+            errors,
+            interactive: false,
+            at_start: true,
+            args,
+            files: Vec::new(),
+            started: Instant::now(),
+        }
+    }
+
+    pub fn print(&mut self, text: &str, line: bool) -> Result<(), i64> {
+        let mut write = || {
+            self.output.write_all(text.as_bytes())?;
+            if line {
+                self.output.write_all(b"\n")?;
+            }
+            if self.interactive {
+                self.output.flush()?;
+            }
+            io::Result::Ok(())
+        };
+        write().map_err(|_| code::CONSOLE_WRITE)
+    }
+
+    /// Escribe una línea en la salida de errores, después de la salida pendiente.
+    pub fn print_error(&mut self, text: &str) -> Result<(), i64> {
+        self.output
+            .flush()
+            .and_then(|()| self.errors.write_all(format!("{text}\n").as_bytes()))
+            .map_err(|_| code::CONSOLE_WRITE)
+    }
+
+    pub fn read_line(&mut self) -> Result<Option<String>, i64> {
+        self.output.flush().map_err(|_| code::CONSOLE_WRITE)?;
+        next_line(&mut self.input, &mut self.at_start, code::CONSOLE_READ)
+    }
+
+    /// Muestra lo pendiente. `false` si no se pudo escribir.
+    pub fn flush(&mut self) -> bool {
+        self.output.flush().is_ok()
+    }
+
+    fn open(&mut self, path: &str, mode: i64) -> Result<u64, i64> {
+        check_file(path)?;
+        let file = if mode == 0 {
+            let file = fs::File::open(path).map_err(|e| failure(&e))?;
+            OpenFile::Read { file: BufReader::new(file), at_start: true }
+        } else {
+            OpenFile::Write(BufWriter::new(open_to_write(path, mode == 2)?))
+        };
+        let slot = self.files.iter().position(Option::is_none).unwrap_or(self.files.len());
+        if slot == self.files.len() {
+            self.files.push(None);
+        }
+        self.files[slot] = Some(file);
+        Ok(slot as u64 + 1)
+    }
+
+    fn file(&mut self, id: u64) -> Option<&mut OpenFile> {
+        self.files.get_mut(usize::try_from(id).ok()?.checked_sub(1)?)?.as_mut()
+    }
+
+    fn file_read_line(&mut self, id: u64) -> Result<Option<String>, i64> {
+        match self.file(id) {
+            Some(OpenFile::Read { file, at_start }) => next_line(file, at_start, code::OTHER_FILE),
+            _ => Err(code::CLOSED),
+        }
+    }
+
+    fn file_write(&mut self, id: u64, text: &str, line: bool) -> Result<(), i64> {
+        let Some(OpenFile::Write(file)) = self.file(id) else {
+            return Err(code::CLOSED);
+        };
+        file.write_all(text.as_bytes())
+            .and_then(|()| if line { file.write_all(b"\n") } else { Ok(()) })
+            .map_err(|e| failure(&e))
+    }
+
+    fn close(&mut self, id: u64) -> Result<(), i64> {
+        let slot = usize::try_from(id).ok().and_then(|id| id.checked_sub(1));
+        match slot.and_then(|slot| self.files.get_mut(slot)).and_then(Option::take) {
+            Some(OpenFile::Write(mut file)) => file.flush().map_err(|e| failure(&e)),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Lee hasta LF y quita el LF o CRLF. Al principio de la entrada quita la marca BOM.
+fn next_line(
+    input: &mut dyn BufRead,
+    at_start: &mut bool,
+    on_failure: i64,
+) -> Result<Option<String>, i64> {
+    let mut line = Vec::new();
+    if input.read_until(b'\n', &mut line).map_err(|_| on_failure)? == 0 {
+        return Ok(None);
+    }
+    if line.last() == Some(&b'\n') {
+        line.pop();
+        if line.last() == Some(&b'\r') {
+            line.pop();
+        }
+    }
+    if std::mem::take(at_start) {
+        strip_mark(&mut line);
+    }
+    String::from_utf8(line).map(Some).map_err(|_| code::NOT_UTF8)
+}
+
+fn strip_mark(bytes: &mut Vec<u8>) {
+    if bytes.starts_with(b"\xEF\xBB\xBF") {
+        bytes.drain(..3);
+    }
+}
+
+fn read_text(path: &str) -> Result<String, i64> {
+    check_file(path)?;
+    let mut bytes = fs::read(path).map_err(|e| failure(&e))?;
+    strip_mark(&mut bytes);
+    String::from_utf8(bytes).map_err(|_| code::NOT_UTF8)
+}
+
+fn open_to_write(path: &str, append: bool) -> Result<fs::File, i64> {
+    fs::OpenOptions::new()
+        .create(true)
+        .write(!append)
+        .truncate(!append)
+        .append(append)
+        .open(path)
+        .map_err(|e| failure(&e))
+}
+
+fn write_text(path: &str, text: &str, append: bool) -> Result<(), i64> {
+    check_file(path)?;
+    open_to_write(path, append)?.write_all(text.as_bytes()).map_err(|e| failure(&e))
+}
+
+fn size(path: &str) -> Result<i64, i64> {
+    check_file(path)?;
+    fs::metadata(path).map(|data| data.len() as i64).map_err(|e| failure(&e))
+}
+
+/// Solo los nombres, ordenados por bytes.
+fn list_dir(path: &str) -> Result<Vec<String>, i64> {
+    check_path(path)?;
+    if exists(path) && !is_dir(path) {
+        return Err(code::NOT_DIR);
+    }
+    let mut names = Vec::new();
+    for entry in fs::read_dir(path).map_err(|e| failure(&e))? {
+        let name = entry.map_err(|e| failure(&e))?.file_name();
+        names.push(name.into_string().map_err(|_| code::NOT_UTF8)?);
+    }
+    names.sort_unstable();
+    Ok(names)
+}
+
+/// Crea también las carpetas de en medio. Si ya existe, está bien.
+fn create_dir(path: &str) -> Result<(), i64> {
+    check_path(path)?;
+    if exists(path) && !is_dir(path) {
+        return Err(code::EXISTS);
+    }
+    fs::create_dir_all(path).map_err(|e| failure(&e))
+}
+
+fn delete(path: &str) -> Result<(), i64> {
+    check_file(path)?;
+    fs::remove_file(path).map_err(|e| failure(&e))
+}
+
+/// Solo una carpeta vacía.
+fn delete_dir(path: &str) -> Result<(), i64> {
+    check_path(path)?;
+    if exists(path) && !is_dir(path) {
+        return Err(code::NOT_DIR);
+    }
+    fs::remove_dir(path).map_err(|e| failure(&e))
+}
+
+/// Nunca pisa un destino que ya existe.
+fn rename(from: &str, to: &str) -> Result<(), i64> {
+    check_path(from)?;
+    check_path(to)?;
+    if exists(from) && exists(to) {
+        return Err(code::EXISTS);
+    }
+    fs::rename(from, to).map_err(|e| failure(&e))
+}
+
+fn exists(path: &str) -> bool {
+    check_path(path).is_ok() && Path::new(path).exists()
+}
+fn is_dir(path: &str) -> bool {
+    check_path(path).is_ok() && Path::new(path).is_dir()
+}
+fn check_path(path: &str) -> Result<(), i64> {
+    if path.is_empty() || path.contains('\0') { Err(code::BAD_PATH) } else { Ok(()) }
+}
+fn check_file(path: &str) -> Result<(), i64> {
+    check_path(path)?;
+    if is_dir(path) { Err(code::IS_DIR) } else { Ok(()) }
+}
+
+#[cfg(windows)]
+fn failure(error: &io::Error) -> i64 {
+    match error.raw_os_error() {
+        Some(2 | 3 | 53 | 67) => code::NOT_FOUND,
+        Some(5 | 19) => code::DENIED,
+        Some(32 | 33) => code::IN_USE,
+        Some(39 | 112) => code::DISK_FULL,
+        Some(80 | 183) => code::EXISTS,
+        Some(123 | 161 | 206) => code::BAD_PATH,
+        Some(145) => code::NOT_EMPTY,
+        Some(267) => code::NOT_DIR,
+        _ => code::OTHER_FILE,
+    }
+}
+
+#[cfg(not(windows))]
+fn failure(error: &io::Error) -> i64 {
+    use io::ErrorKind as E;
+    match error.kind() {
+        // Una ruta que atraviesa un archivo no nombra nada; Windows dice lo mismo.
+        E::NotFound | E::NotADirectory => code::NOT_FOUND,
+        E::PermissionDenied | E::ReadOnlyFilesystem => code::DENIED,
+        E::AlreadyExists => code::EXISTS,
+        E::IsADirectory => code::IS_DIR,
+        E::InvalidFilename => code::BAD_PATH,
+        E::StorageFull | E::QuotaExceeded => code::DISK_FULL,
+        E::DirectoryNotEmpty => code::NOT_EMPTY,
+        E::ResourceBusy | E::ExecutableFileBusy => code::IN_USE,
+        _ => code::OTHER_FILE,
+    }
+}
