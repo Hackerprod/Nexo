@@ -134,7 +134,7 @@ impl<'p> Gen<'p> {
                 TyDef::F32 => "float".into(),
                 TyDef::F64 => "double".into(),
                 TyDef::String => "nx_str".into(),
-                TyDef::Resource(_) => "nx_u64".into(),
+                TyDef::Resource(_) => "nx_res".into(),
                 TyDef::Gen { func, .. } => format!("G{func}*"),
                 _ => {
                     let base = format!("nx_t_{}", mangle(&g.text(t as T)));
@@ -161,7 +161,7 @@ impl<'p> Gen<'p> {
             TyDef::Struct { name, .. } | TyDef::Enum { name, .. } => name.clone(),
             TyDef::Closure { func, .. } => format!("Closure{func}"),
             TyDef::Gen { func, .. } => format!("Gen{func}"),
-            TyDef::Resource(name) => format!("Resource_{name}"),
+            TyDef::Resource(name) => name.clone(),
         }
     }
     fn def(&self, t: T) -> &'p TyDef { &self.p.types[t as usize] }
@@ -228,13 +228,15 @@ impl<'p> Gen<'p> {
             TyDef::Enum { .. } => format!("{at}.tag=NX_VACIO;"),
             TyDef::Closure { caps, .. } => caps.iter().enumerate().filter(|(_, c)| c.1 == CapMode::Own)
                 .map(|(i, c)| self.clear(c.2, &format!("{at}.c{i}"))).collect(),
+            TyDef::Resource(_) => format!("{at}.id=0;"),
             _ => format!("{at}=0;"),
         }
     }
     fn eq(&mut self, t: T, a: &str, b: &str) -> String {
         match self.def(t) {
             TyDef::Unit => "1".into(),
-            TyDef::Bool | TyDef::Int(_) | TyDef::F32 | TyDef::F64 | TyDef::Resource(_) | TyDef::Gen { .. } => format!("({a}=={b})"),
+            TyDef::Bool | TyDef::Int(_) | TyDef::F32 | TyDef::F64 | TyDef::Gen { .. } => format!("({a}=={b})"),
+            TyDef::Resource(_) => format!("({a}.id=={b}.id)"),
             TyDef::String => format!("nx_str_eq(&{a},&{b})"),
             _ => format!("{}(&{a},&{b})", self.helper(Helper::Eq, t)),
         }
@@ -253,14 +255,14 @@ impl<'p> Gen<'p> {
         match self.def(t) {
             TyDef::Unit => String::new(),
             TyDef::Int(k) if k.signed() => format!("h=nx_hash_u64(h,(nx_u64)(nx_i64){at});"),
-            TyDef::Bool | TyDef::Int(_) | TyDef::Resource(_) => format!("h=nx_hash_u64(h,(nx_u64){at});"),
+            TyDef::Bool | TyDef::Int(_) => format!("h=nx_hash_u64(h,(nx_u64){at});"),
             TyDef::F32 | TyDef::F64 => format!("h=nx_hash_f64(h,{at});"),
             TyDef::String => format!("h=nx_hash_str(h,&{at});"),
             _ => format!("h={}(h,&{at});", self.helper(Helper::Hash, t)),
         }
     }
     /// Añade el texto del valor al constructor `b` (un puntero).
-    fn format(&mut self, t: T, at: &str, inner: bool, b: &str) -> String {
+    fn format(&mut self, t: T, at: &str, b: &str) -> String {
         match self.def(t) {
             TyDef::Unit => format!("nx_sb_put({b},\"()\",2);"),
             TyDef::Bool => format!("nx_sb_cstr({b},{at}?\"true\":\"false\");"),
@@ -268,7 +270,6 @@ impl<'p> Gen<'p> {
             TyDef::Int(_) => format!("nx_sb_i64({b},{at});"),
             TyDef::F32 => format!("nx_sb_f32({b},{at});"),
             TyDef::F64 => format!("nx_sb_f64({b},{at});"),
-            TyDef::String if inner => format!("nx_sb_quoted({b},&{at});"),
             TyDef::String => format!("nx_sb_put({b},{at}.p,{at}.n);"),
             TyDef::Closure { .. } => format!("nx_sb_cstr({b},\"<closure>\");"),
             TyDef::Gen { .. } => format!("nx_sb_cstr({b},\"<generador>\");"),
@@ -345,20 +346,24 @@ impl<'p> Gen<'p> {
         match self.def(t) {
             TyDef::Array(e) => {
                 let each = self.drop(*e, "a->p[i]");
-                let each = if each.is_empty() { each } else { format!("nx_i64 i;for(i=0;i<a->n;i++){{{each}}}") };
+                let each = if each.is_empty() { each } else { format!("nx_i64 i;for(i=a->n;i-->0;){{{each}}}") };
                 format!("{each}nx_free(a->p);")
             }
-            TyDef::Struct { fields, .. } => fields.iter().enumerate()
+            TyDef::Struct { fields, .. } => fields.iter().enumerate().rev()
                 .map(|(i, (_, t))| self.drop(*t, &format!("a->f{i}"))).collect(),
             TyDef::Enum { variants, .. } => {
-                let cases = self.cases(variants, |g, _, _, t, at| g.drop(t, &format!("a->{at}")));
+                let mut cases = String::new();
+                for (v, (_, payload)) in variants.iter().enumerate() {
+                    let body: String = payload.iter().enumerate().rev().map(|(i, t)| self.drop(*t, &format!("a->u.v{v}.f{i}"))).collect();
+                    if !body.is_empty() { let _ = write!(cases, "case {v}:{body}break;"); }
+                }
                 format!("switch(a->tag){{{cases}default:break;}}")
             }
-            TyDef::Closure { caps, .. } => caps.iter().enumerate().filter(|(_, c)| c.1 == CapMode::Own)
+            TyDef::Closure { caps, .. } => caps.iter().enumerate().rev().filter(|(_, c)| c.1 == CapMode::Own)
                 .map(|(i, c)| self.drop(c.2, &format!("a->c{i}"))).collect(),
             TyDef::Resource(name) => {
-                self.externs.insert(name.clone());
-                format!("if(*a)nx_{name}(*a);")
+                self.externs.insert(format!("drop_{name}"));
+                format!("if(a->id)nx_drop_{name}(*a);")
             }
             TyDef::Gen { func, .. } => {
                 let mut body = format!("G{func}* s=*a;if(!s)return;");
@@ -423,14 +428,14 @@ impl<'p> Gen<'p> {
     fn format_body(&mut self, t: T) -> String {
         match self.def(t) {
             TyDef::Array(e) => {
-                let each = self.format(*e, "a->p[i]", true, "b");
+                let each = self.format(*e, "a->p[i]", "b");
                 format!("nx_i64 i;nx_sb_char(b,'[');for(i=0;i<a->n;i++){{if(i)nx_sb_put(b,\", \",2);{each}}}nx_sb_char(b,']');")
             }
             TyDef::Struct { name, fields } => {
                 let mut body = format!("nx_sb_cstr(b,{});", c_string(&format!("{}(", short_name(name))));
                 for (i, (field, t)) in fields.iter().enumerate() {
                     let label = format!("{}{field}: ", if i == 0 { "" } else { ", " });
-                    let value = self.format(*t, &format!("a->f{i}"), true, "b");
+                    let value = self.format(*t, &format!("a->f{i}"), "b");
                     let _ = write!(body, "nx_sb_cstr(b,{});{value}", c_string(&label));
                 }
                 body + "nx_sb_char(b,')');"
@@ -444,7 +449,7 @@ impl<'p> Gen<'p> {
                     let _ = write!(cases, "case {v}:nx_sb_cstr(b,{});", c_string(&open));
                     for (i, t) in payload.iter().enumerate() {
                         if i > 0 { cases += "nx_sb_put(b,\", \",2);"; }
-                        cases += &self.format(*t, &format!("a->u.v{v}.f{i}"), true, "b");
+                        cases += &self.format(*t, &format!("a->u.v{v}.f{i}"), "b");
                     }
                     cases += if payload.is_empty() { "break;" } else { "nx_sb_char(b,')');break;" };
                 }
@@ -541,7 +546,7 @@ impl<'p> Gen<'p> {
         let body = match self.def(ret) {
             TyDef::Enum { variants, .. } => {
                 let error = variants.get(1).and_then(|(_, payload)| payload.first().copied());
-                let text = error.map_or(String::new(), |t| self.format(t, "r.u.v1.f0", false, "&b"));
+                let text = error.map_or(String::new(), |t| self.format(t, "r.u.v1.f0", "&b"));
                 format!(
                     "{} r={name}();nx_sb b={{0}};if(r.tag==0)return 0;nx_sb_cstr(&b,\"error: \");{text}nx_sb_char(&b,'\\n');nx_err_bytes(b.b->data,b.b->used);return 1;",
                     self.c(ret)
@@ -745,13 +750,13 @@ impl<'p> Gen<'p> {
                 let (p, t) = self.place(p, at);
                 format!("{{nx_u64 h=NX_HASH_SEED;{}{d}=nx_hash_end(h);}}", self.hash(t, &p))
             }
-            Inst::Format(l, p, inner) => {
+            Inst::Format(l, p) => {
                 let (d, _) = dest(self, l);
                 let (p, t) = self.place(p, at);
-                if matches!(self.def(t), TyDef::String) && !inner {
+                if matches!(self.def(t), TyDef::String) {
                     format!("{d}=nx_str_copy(&{p});")
                 } else {
-                    format!("{{nx_sb b={{0}};{}{d}=nx_sb_done(&b);}}", self.format(t, &p, *inner, "&b"))
+                    format!("{{nx_sb b={{0}};{}{d}=nx_sb_done(&b);}}", self.format(t, &p, "&b"))
                 }
             }
             Inst::Concat(l, parts) => {
@@ -835,7 +840,7 @@ impl<'p> Gen<'p> {
                 match self.def(t) {
                     TyDef::String => format!("nx_out_bytes({p}.p,{p}.n);nx_out_bytes(\"\\n\",1);"),
                     TyDef::Int(k) if *k != IntKind::U64 => format!("nx_out_i64({p});nx_out_bytes(\"\\n\",1);"),
-                    _ => self.format(t, &p, false, "&nx_line") + "nx_out_line();",
+                    _ => self.format(t, &p, "&nx_line") + "nx_out_line();",
                 }
             }
             Inst::Jump(to) => if *to as usize == index + 1 { String::new() } else { format!("goto B{to};") },
@@ -852,7 +857,10 @@ impl<'p> Gen<'p> {
                 let v = self.val(o, t);
                 format!("*out={};{}s->at={};return 1;Y{index}:;", v.text, self.emptied(&v), index + 1)
             }
-            Inst::Fault(p) => { let (p, _) = self.place(p, at); format!("nx_fail_str({at},&{p});") }
+            Inst::Fault(o) => {
+                let t = self.opnd_type(o);
+                format!("{{nx_str m={};nx_fail_str({at},&m);}}", self.val(o, t).text)
+            }
         };
         self.o += &text;
     }
