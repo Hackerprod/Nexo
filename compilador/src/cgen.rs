@@ -890,11 +890,14 @@ impl<'p> Gen<'p> {
             return match (op, self.def(t)) {
                 (Bin::Rem, TyDef::F32) => format!("{d}=fmodf({x},{y});"),
                 (Bin::Rem, _) => format!("{d}=fmod({x},{y});"),
+                // MSVC rechaza dividir por un cero literal aunque sea decimal.
+                (Bin::Div, _) if matches!(right, Opnd::Const(_)) => format!("{{{} by={y};{d}={x}/by;}}", self.c(t)),
                 _ => format!("{d}={x}{sign}{y};"),
             };
         };
         let checked = |name: &str, verb: &str| format!("if(NX_UNLIKELY(nx_{name}_{}({x},{y},&{d})))nx_fail({at},\"desbordamiento al {verb}\");", k.name());
         let known = match right { Opnd::Const(Const::Int(v)) => Some(*v), _ => None };
+        if known == Some(0) && matches!(op, Bin::Div | Bin::Rem) { return format!("nx_fail({at},\"división por cero\");"); }
         let zero = if known.is_some_and(|v| v != 0) { String::new() } else { format!("if(NX_UNLIKELY({y}==0))nx_fail({at},\"división por cero\");") };
         let minus = k.signed() && known.is_none_or(|v| v == -1);
         match op {

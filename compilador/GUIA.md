@@ -196,6 +196,54 @@ fn Main() -> Result<(), app.Error> {
 
 Los archivos son texto UTF-8, y las rutas y la consola admiten acentos también en Windows. No hay que cerrar nada.
 
+## JSON y red
+
+`@derive(JsonEncode)` permite convertir un tipo propio. Al leer, `Get` y `At` dan `Null` si algo no está, así que
+se encadenan y se mira el valor al final.
+
+```nexo
+use std.app;
+use std.json;
+
+@derive(JsonEncode)
+struct Libro { titulo: String; paginas: I64; }
+
+fn Main() -> Result<(), app.Error> {
+    Print(json.Encode([Libro("Rayuela", 600)])?);
+    let dato = json.Parse("{{\"autor\": {{\"nombre\": \"Julio\"}}}}")?;
+    Print(dato.Get("autor").Get("nombre").AsText().Or("anónimo"));
+    return Ok(());
+}
+```
+```salida
+[{"titulo":"Rayuela","paginas":600}]
+Julio
+```
+
+Un servidor web es una función que recibe una petición y devuelve una respuesta:
+
+```nexo
+use std.app;
+use std.http;
+
+fn Atender(req: view http.Request) -> Result<http.Response, app.Error> {
+    if req.Path != "/" { return Ok(http.Response.Text(404, "No existe")); }
+    return Ok(http.Response.Text(200, "Hola, {req.Param("nombre").Or("mundo")}"));
+}
+
+fn Main() -> Result<(), app.Error> {
+    http.Serve(http.Bind("127.0.0.1:8080")?, Atender)?;
+    return Ok(());
+}
+```
+
+Para pedir: `http.Get("http://127.0.0.1:8080/?nombre=Ana")?` da una respuesta con `Status`, `Body` y `Header(nombre)`.
+
+- `127.0.0.1` solo atiende a este equipo; `0.0.0.0`, a toda la red.
+- El servidor atiende las peticiones de una en una, y todo tiene un máximo de tamaño y de tiempo que se puede cambiar.
+- Los cuerpos son texto UTF-8: todavía no se pueden enviar ni recibir imágenes. `https://` tampoco está.
+- `std.net` da la conexión TCP sin HTTP. Conexiones y puertos se cierran solos.
+
 ## La biblioteca
 
 | Módulo | Para qué |
@@ -204,20 +252,24 @@ Los archivos son texto UTF-8, y las rutas y la consola admiten acentos también 
 | `std.cli` | Argumentos: `Args`, `Get`, `Positional`, `Require` |
 | `std.fs` | `ReadText`, `ReadLines`, `WriteText`, `WriteLines`, `AppendText`, `Exists`, `IsDir`, `Size`, `ListDir`, `CreateDir`, `Delete`, `DeleteDir`, `Rename` |
 | `std.parse` | De texto a número: `I64`, `F64` |
-| `std.text` | `Join`, `Fixed`, `FromI64`, `FromF64`, `FromScalars` |
+| `std.text` | `Join`, `Fixed`, `FromI64`, `FromF64`, `FromScalars`, `FromBytes` |
 | `std.map` | `New`, para crear un `Map` |
 | `std.math` | `Sqrt`, `Pow`, `Floor`, `Ceil`, `Round`, `Sin`, `Cos`, `Ln`… |
 | `std.time` | `UnixMillis`, `Ticks`, `FromUnixMillis` |
 | `std.random` | Números al azar repetibles: `New`, `Below`, `Between` |
+| `std.json` | `Encode`, `EncodePretty`, `Parse` |
+| `std.http` | `Bind`, `Serve`, `Get`, `Post`, `Send`, `UrlEncode` |
+| `std.net` | Conexiones TCP: `Listen`, `Connect` |
 | `std.app` | Errores: `Error`, `Fail`, `Describe`, `Report` |
 
 Cada función lleva su explicación en `std/<módulo>.n`.
 
 ## Programas de ejemplo
 
-En `ejemplos/` hay cinco: contar palabras, sumar un CSV, una lista de tareas, buscar en carpetas y adivinar un número.
+En `ejemplos/` hay seis: contar palabras, sumar un CSV, una lista de tareas, buscar en carpetas, adivinar un
+número y un servidor web con notas.
 
 ## Lo que todavía no hay
 
-Red, varios hilos, JSON, archivos por partes (se leen enteros) y paquetes de terceros. Un mapa entero no se puede
+HTTPS, varios hilos, archivos por partes (se leen enteros) y paquetes de terceros. Un mapa entero no se puede
 imprimir ni comparar: se recorre con `Entries()`.
