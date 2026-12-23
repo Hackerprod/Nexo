@@ -575,11 +575,12 @@ impl<'p> Gen<'p> {
                 let error = variants.get(1).and_then(|(_, payload)| payload.first().copied());
                 // Un código de la biblioteca se escribe con su explicación.
                 let text = error.map_or(String::new(), |t| match self.def(t) {
-                    TyDef::Int(IntKind::I64) => "{nx_str m=nx_app_report(r.u.v1.f0);nx_sb_put(&b,m.p,m.n);}".into(),
+                    TyDef::Int(IntKind::I64) => "{nx_str m=nx_app_report(r.u.v1.f0);nx_sb_put(&b,m.p,m.n);nx_str_drop(&m);}".into(),
+                    TyDef::String => format!("{}nx_str_drop(&r.u.v1.f0);", self.format(t, "r.u.v1.f0", "&b")),
                     _ => self.format(t, "r.u.v1.f0", "&b"),
                 });
                 format!(
-                    "{} r={name}();nx_sb b={{0}};if(r.tag==0)return 0;nx_sb_cstr(&b,\"error: \");{text}nx_sb_char(&b,'\\n');nx_err_bytes(b.b->data,b.b->used);return 1;",
+                    "{} r={name}();nx_sb b={{0}};if(r.tag==0)return 0;nx_sb_cstr(&b,\"error: \");{text}nx_sb_char(&b,'\\n');nx_err_bytes(b.b->data,b.b->used);nx_free(b.b);return 1;",
                     self.c(ret)
                 )
             }

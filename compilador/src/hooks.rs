@@ -102,11 +102,11 @@ impl Checker {
         matches!(self.types.get(t), Ty::Adt(..)) && matches!(self.conforms(t, r, &[]), Some(Conf::Impl(..)))
     }
 
-    /// Si el error de `Main` se muestra a su manera, una entrada que lo pasa a texto.
+    /// Una entrada que pasa a texto el error de `Main` y lo cierra: así se muestra como su tipo diga.
     pub fn wrap_main(&mut self, main: F) -> Option<F> {
         let ret = self.funcs[main as usize].as_ref()?.ret;
         let Ty::Adt(_, args) = self.types.get(ret).clone() else { return None };
-        if !self.custom(Hook::Format, args[1], &mut HashSet::new()) { return None; }
+        if args[1] == I64 || args[1] == STRING { return None; }
         let out = self.types.add(Ty::Adt(self.result, vec![UNIT, STRING]));
         let mut b = Build::new(0, UNIT, out);
         let (r, tag, c, s, o) = (b.local(ret), b.local(I64), b.local(BOOL), b.local(STRING), b.local(out));
