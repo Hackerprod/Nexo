@@ -234,3 +234,43 @@ pub fn needs_drop(types: &[TyDef], t: T) -> bool {
         }
     }
 }
+
+impl Place {
+    fn visit(&self, f: &mut dyn FnMut(L)) {
+        f(self.base);
+        for p in &self.proj { if let Proj::Index(o) = p { o.visit(f); } }
+    }
+}
+impl Opnd {
+    fn visit(&self, f: &mut dyn FnMut(L)) { if let Opnd::Local(l) = self { f(*l); } }
+}
+impl Inst {
+    /// Local que la instrucción escribe entero.
+    pub fn dst(&self) -> Option<L> {
+        use Inst::*;
+        match self {
+            Const(l, _) | Copy(l, _) | Take(l, _) | Ref(l, _) | Bin(l, ..) | Un(l, ..) | Cast(l, ..) | Eq(l, ..) | Cmp(l, ..)
+            | Hash(l, _) | Format(l, _) | Concat(l, _) | MakeStruct(l, _) | MakeEnum(l, ..) | MakeArray(l, _) | MakeClosure(l, _)
+            | MakeGen(l, _) | Tag(l, _) | Call(l, ..) | CallExt(l, ..) | Next(l, _) | Len(l, _) | Pop(l, _) => Some(*l),
+            Store(p, _) if p.proj.is_empty() => Some(p.base),
+            _ => None,
+        }
+    }
+    /// Locales que lee. No cuenta `Drop`, que vale para un local vacío.
+    pub fn reads(&self, f: &mut dyn FnMut(L)) {
+        use Inst::*;
+        let args = |a: &[Arg], f: &mut dyn FnMut(L)| for a in a { match a { Arg::Val(o) => o.visit(f), Arg::Ref(p) => p.visit(f) } };
+        match self {
+            Const(..) | Drop(_) | Jump(_) => {}
+            Copy(_, p) | Take(_, p) | Ref(_, p) | Hash(_, p) | Format(_, p) | Tag(_, p) | Next(_, p) | Len(_, p) | Pop(_, p) | Print(p) => p.visit(f),
+            Store(p, o) => { if !p.proj.is_empty() { p.visit(f); } o.visit(f); }
+            Bin(_, _, a, b, _) => { a.visit(f); b.visit(f); }
+            Un(_, _, o, _) | Cast(_, o, _) | Br(o, ..) | Ret(o) | Yield(o) | Fault(o) => o.visit(f),
+            Eq(_, a, b) | Cmp(_, a, b) => { a.visit(f); b.visit(f); }
+            Concat(_, v) => for p in v { p.visit(f); },
+            MakeStruct(_, v) | MakeEnum(_, _, v) | MakeArray(_, v) => for o in v { o.visit(f); },
+            MakeClosure(_, a) | MakeGen(_, a) | Call(_, _, a) | CallExt(_, _, a) => args(a, f),
+            Push(p, o) => { p.visit(f); o.visit(f); }
+        }
+    }
+}

@@ -190,7 +190,7 @@ impl P {
                 self.need_kw("for")?;
                 let ty = self.ty()?;
                 let mut generics = generics;
-                self.where_clause(&mut generics)?;
+                self.where_clause(&mut generics, None)?;
                 Decl::Impl { generics, tr, ty, methods: self.methods()? }
             }
             "extend" => {
@@ -286,10 +286,11 @@ impl P {
         let ret = if self.eat("->") { Some(self.ty()?) } else { None };
         self.provenance()?;
         let with = self.with_clause()?;
-        self.where_clause(&mut generics)?;
+        let mut wheres = vec![];
+        self.where_clause(&mut generics, Some(&mut wheres))?;
         let span = self.span(start);
         let body = if self.is("{") { Some(self.block()?) } else { self.terminator_eof()?; None };
-        Ok(FnDecl { name, public, is_gen, generics, params, ret, with, body, external, span })
+        Ok(FnDecl { name, public, is_gen, generics, params, ret, with, body, wheres, external, span })
     }
 
     fn params(&mut self, closure: bool) -> R<Vec<Param>> {
@@ -400,7 +401,7 @@ impl P {
             if !self.eat_kw("and") { return Ok(()); }
         }
     }
-    fn where_clause(&mut self, generics: &mut [Generic]) -> R<()> {
+    fn where_clause(&mut self, generics: &mut [Generic], mut outer: Option<&mut Vec<Generic>>) -> R<()> {
         if !self.eat_kw("where") { return Ok(()); }
         loop {
             let n = self.ident("un parámetro de tipo")?;
@@ -409,7 +410,7 @@ impl P {
             self.bounds(&mut b)?;
             match generics.iter_mut().find(|g| g.name.name == n.name) {
                 Some(g) => g.bounds.extend(b),
-                None => return Err(Diag::new(self.file, n.span.start, n.span.end, "NX-E0101", format!("`{}` no es un parámetro de tipo de esta declaración", n.name))),
+                None => if let Some(o) = &mut outer { o.push(Generic { name: n, bounds: b }); } else { return Err(Diag::new(self.file, n.span.start, n.span.end, "NX-E0101", format!("`{}` no es un parámetro de tipo de esta declaración", n.name))); },
             }
             if !self.eat(",") { return Ok(()); }
         }
