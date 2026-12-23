@@ -6,6 +6,7 @@ use nexo::lsp::edits;
 use nexo::lsp::see::View;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
 const NEXO: &str = env!("CARGO_BIN_EXE_nexo");
@@ -64,7 +65,10 @@ impl Editor {
     fn change(&mut self, u: &str, text: &str) { self.tell("textDocument/didChange", obj([("textDocument", obj([("uri", u.into()), ("version", 2.into())])), ("contentChanges", vec![obj([("text", text.into())])].into())])); }
     /// Los errores de un archivo, cuando lleguen los siguientes.
     fn errors(&mut self, u: &str) -> Vec<Json> {
-        loop { let m = self.receive(); if m.at("params.uri").str() == Some(u) { return m.at("params.diagnostics").items().to_vec(); } }
+        let r = loop { let m = self.receive(); if m.at("params.uri").str() == Some(u) { break m.at("params.diagnostics").items().to_vec(); } };
+        // Con la respuesta a otra cosa ya han llegado los de los demás archivos.
+        self.ask("textDocument/hover", obj([]));
+        r
     }
     fn on(&mut self, what: &str, u: &str, text: &str, at: usize) -> Json {
         let before = &text[..at];
@@ -84,44 +88,54 @@ fn all(dir: &Path, out: &mut Vec<PathBuf>) {
     for p in v { if p.is_dir() { all(&p, out); } else if p.extension().is_some_and(|x| x == "n") { out.push(p); } }
 }
 
+/// El programa en que está un archivo: el de quien lo declara con `mod`.
+fn whole(f: &Path) -> PathBuf {
+    let word = format!("mod {};", f.file_stem().unwrap().to_string_lossy());
+    let dir = f.parent().unwrap();
+    let mut near = vec![dir.with_extension("n")];
+    near.extend(std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()));
+    near.sort();
+    near.into_iter().find(|p| p != f && p.extension().is_some_and(|x| x == "n") && std::fs::read_to_string(p).is_ok_and(|t| t.contains(&word))).map_or_else(|| f.into(), |p| whole(&p))
+}
+
 /// T25: el mismo diagnóstico por la consola y por el editor, y en el sitio que toca.
 #[test]
 fn same_errors_as_check() {
     let mut files = vec![];
     for d in ["contrato", "ejemplos", "tests/programas"] { all(&here().join(d), &mut files); }
     assert!(files.len() > 250);
-    let mut e = Editor::new();
-    let mut wrong = 0;
-    for f in &files {
-        let Ok(text) = std::fs::read_to_string(f) else { continue };
-        let u = uri(f);
-        e.shown.clear();
-        e.open(&u, &text);
-        e.errors(&u);
-        e.tell("textDocument/didClose", obj([("textDocument", obj([("uri", u.as_str().into())]))]));
-        // El cierre limpia lo enseñado: se espera a que lo haya hecho.
-        let seen: Vec<Json> = e.shown.iter().flat_map(|s| s.1.items().to_vec()).collect();
-        // Un módulo suelto se mira desde el programa que lo carga.
-        let root = f.ancestors().skip(1).find_map(|d| { let r = d.join("raiz.n"); (d != f && r.exists() && d.parent().is_some_and(|p| p.parent().is_some_and(|q| q.ends_with("contrato")))).then_some(r) }).unwrap_or_else(|| f.clone());
-        let part = f.starts_with(here().join("tests/programas/partes"));
-        if part { continue; }
-        let o = Command::new(NEXO).args(["check", "--json"]).arg(&root).output().unwrap();
-        let want = json::parse(std::str::from_utf8(&o.stdout).unwrap()).unwrap();
-        let got: Vec<Json> = seen.iter().map(|d| d.get("data").clone()).collect();
-        let name = |j: &Json| j.to_string().replace("\\\\", "/").to_lowercase();
-        let (mut a, mut b): (Vec<_>, Vec<_>) = (got.iter().map(name).collect(), want.items().iter().map(name).collect());
-        a.sort();
-        b.sort();
-        assert_eq!(a, b, "{}", f.display());
-        for d in &seen {
-            wrong += 1;
-            assert_eq!(d.get("code"), d.at("data.code"));
-            assert!(d.get("message").str().unwrap().starts_with(d.at("data.message").str().unwrap()));
-            assert_eq!(range(d)[0] + 1, d.at("data.line").num().unwrap());
-        }
-    }
-    assert!(wrong > 130, "solo {wrong} errores");
-    e.close();
+    let (next, wrong) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    // Casi todo el rato se espera a que el editor deje de escribir: varios a la vez no estorban.
+    std::thread::scope(|s| for _ in 0..12 {
+        s.spawn(|| {
+            let mut e = Editor::new();
+            while let Some(f) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
+                let Ok(text) = std::fs::read_to_string(f) else { continue };
+                let u = uri(f);
+                e.shown.clear();
+                e.open(&u, &text);
+                e.errors(&u);
+                let seen: Vec<Json> = e.shown.iter().flat_map(|s| s.1.items().to_vec()).collect();
+                e.tell("textDocument/didClose", obj([("textDocument", obj([("uri", u.as_str().into())]))]));
+                let o = Command::new(NEXO).args(["check", "--json"]).arg(whole(f)).output().unwrap();
+                let want = json::parse(std::str::from_utf8(&o.stdout).unwrap()).unwrap();
+                // La unidad de Windows puede ir en mayúscula o en minúscula, y la barra, a un lado o al otro.
+                let plain = |j: &Json| j.to_string().replace("\\\\", "/").to_lowercase();
+                let (mut a, mut b): (Vec<_>, Vec<_>) = (seen.iter().map(|d| plain(d.get("data"))).collect(), want.items().iter().map(plain).collect());
+                a.sort();
+                b.sort();
+                assert_eq!(a, b, "{}", f.display());
+                for d in &seen {
+                    wrong.fetch_add(1, Ordering::Relaxed);
+                    assert_eq!(d.get("code"), d.at("data.code"));
+                    assert!(d.get("message").str().unwrap().starts_with(d.at("data.message").str().unwrap()));
+                    assert_eq!(range(d)[0] + 1, d.at("data.line").num().unwrap());
+                }
+            }
+            e.close();
+        });
+    });
+    assert!(wrong.into_inner() > 130);
 }
 
 const PLANE: &str = "use std.map;
@@ -340,7 +354,7 @@ fn protocol_corners() {
     let mut e = Editor::new();
     assert_eq!(e.full("textDocument/rename", obj([])).at("error.code"), &Json::Num(-32601.0));
     // Mensajes rotos y avisos desconocidos no lo cierran.
-    write!(e.to, "Content-Length: 5\r\nContent-Type: x\r\n\r\n{{\"a\"").unwrap();
+    write!(e.to, "Content-Length: 5\r\nContent-Type: x\r\n\r\n{{\"a\":").unwrap();
     assert_eq!(e.receive().at("error.code"), &Json::Num(-32700.0));
     e.tell("$/setTrace", Json::Null);
     e.tell("textDocument/didChange", obj([]));

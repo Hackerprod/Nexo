@@ -133,6 +133,8 @@ const GOOD: &[&str] = &[
     "fn F() with no_alloc,no_io {var x=1;x+=1;} fn Main(){F();}",
     "fn F(a:view I64=3,b:view I64=4)->I64{return a*b;} fn Main(){Print(F(b:2));}",
     "fn Main()->Result<(),String>{return Err(\"x\");}",
+    // Un contrato en un programa con un generador que guarda recursos.
+    "struct R{n:I64} impl Resource for R{fn Close(self:edit){Print(self.n);}} gen fn T(n:view I64)->I64{let r=R(n);yield n;} fn A()->I64 with no_io{return 1;} fn Main(){for x in T(A()){Print(x);break;}}",
     "fn move_(){} fn Main(){let view=1;let edit=2;let value=view+edit;Print(value);}",
 ];
 

@@ -83,6 +83,7 @@ impl Checker {
                 (Proj::Field(i), Ty::Adt(a, args)) => self.parts(a, &args, 0)[*i as usize],
                 (Proj::Payload(v, i), Ty::Adt(a, args)) => self.parts(a, &args, *v as usize)[*i as usize],
                 (Proj::Field(i), Ty::Closure(c)) => self.closures[c].caps[*i as usize].2,
+                (Proj::Field(i), Ty::Gen(f, _)) => self.funcs[f as usize].as_ref().map_or(UNIT, |f| f.locals[*i as usize].ty),
                 (x, t) => unreachable!("proyección {x:?} de {t:?}"),
             };
         }
