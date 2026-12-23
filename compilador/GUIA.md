@@ -167,7 +167,7 @@ fn Main() {
     for nombre in ["Ana", "Luis", "Ana"] {
         edit votos.Set(nombre, votos.GetOr(nombre, 0) + 1);
     }
-    for e in votos.Entries() { Print("{e.key}: {e.value}"); }
+    for e in votos.Entries() { Print("{e.Key}: {e.Value}"); }
     Print(votos.Has("Eva"));
 }
 ```

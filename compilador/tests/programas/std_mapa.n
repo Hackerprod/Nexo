@@ -18,7 +18,7 @@ fn Main() {
     AssertEq(m.Len(), 2);
     edit m.Set("uno", 5);
     AssertEq(m.Keys(), ["dos", "tres", "uno"]);
-    for e in m.Entries() { Print("{e.key}={e.value}"); }
+    for e in m.Entries() { Print("{e.Key}={e.Value}"); }
 
     // Copia independiente.
     var copia = m;

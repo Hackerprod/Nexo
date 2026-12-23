@@ -4,12 +4,12 @@
 @extern("time_ticks") pub fn Ticks() -> I64;
 
 pub struct Date {
-    pub year: I64;
-    pub month: I64;
-    pub day: I64;
-    pub hour: I64;
-    pub minute: I64;
-    pub second: I64;
+    pub Year: I64;
+    pub Month: I64;
+    pub Day: I64;
+    pub Hour: I64;
+    pub Minute: I64;
+    pub Second: I64;
 }
 
 // Milisegundos desde 1970 a fecha UTC.
@@ -40,6 +40,6 @@ fn Two(n: view I64) -> String {
 extend Date {
     // Como 2026-12-23 09:05:00.
     pub fn Text(self: view) -> String {
-        return "{self.year}-{Two(self.month)}-{Two(self.day)} {Two(self.hour)}:{Two(self.minute)}:{Two(self.second)}";
+        return "{self.Year}-{Two(self.Month)}-{Two(self.Day)} {Two(self.Hour)}:{Two(self.Minute)}:{Two(self.Second)}";
     }
 }

@@ -87,7 +87,7 @@ fn Main() {
     edit t.Set("uno", [1]);
     edit t.Set("dos", [2, 2]);
     edit t.Set("uno", [1, 1]);
-    for e in t.Entries() { Print("{e.key} {e.value}"); }
+    for e in t.Entries() { Print("{e.Key} {e.Value}"); }
     Print(t.Get("tres"));
     var orden = [3, 1, 2];
     edit orden.Sort();

@@ -218,8 +218,8 @@ extend Array<T> {
 
 @derive(Format, PartialEq)
 pub struct Entry<K, V> {
-    pub key: K;
-    pub value: V;
+    pub Key: K;
+    pub Value: V;
 }
 
 // Mapa que recuerda el orden en que se añadieron las claves. Se crea con `map.New()`.
@@ -344,7 +344,7 @@ extend Map<K, V> {
         }
         return out;
     }
-    // Pares en orden, para recorrerlos: `for e in m.Entries() { ... e.key ... e.value ... }`.
+    // Pares en orden, para recorrerlos: `for e in m.Entries() { ... e.Key ... e.Value ... }`.
     pub fn Entries(self: view) -> Array<Entry<K, V>> {
         var out: Array<Entry<K, V>> = [];
         for i in 0..<Len(self.keys) {
