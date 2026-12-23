@@ -1,5 +1,5 @@
-use nexo::{cgen, check, diag, interp, ir, rt, toolchain};
-use std::path::PathBuf;
+use nexo::{cgen, check, diag, fmt, interp, ir, naming, rt, toolchain};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const HELP: &str = "\
@@ -7,6 +7,8 @@ Nexo
 
   nexo run programa.n [argumentos…]     ejecuta el programa
   nexo check programa.n [--json]        solo busca errores
+  nexo fmt archivo.n… [--check]         da al código la forma oficial; con una carpeta, a todos sus .n
+        --check        no escribe: falla si algo no la tiene
   nexo build programa.n [-o salida]     crea un ejecutable
         --debug        sin optimizar y con símbolos
         --cc RUTA      compilador de C que se usará
@@ -35,6 +37,88 @@ fn load(path: &str, json: bool, need_main: bool) -> Result<ir::Program, u8> {
     })
 }
 
+/// Los `.n` de una carpeta y de las que tiene dentro, sin seguir enlaces ni entrar en carpetas ocultas.
+fn sources(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
+    let mut all = std::fs::read_dir(dir)?.collect::<Result<Vec<_>, _>>()?;
+    all.sort_by_key(std::fs::DirEntry::file_name);
+    for e in all {
+        let kind = e.file_type()?;
+        if kind.is_dir() { if !e.file_name().to_string_lossy().starts_with('.') { sources(&e.path(), out)?; } }
+        else if kind.is_file() && e.path().extension().is_some_and(|x| x == "n") { out.push(e.path()); }
+    }
+    Ok(())
+}
+
+/// Cambia el archivo de una vez: o queda el texto nuevo entero o sigue el anterior.
+fn replace(path: &Path, old: &[u8], new: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    // Con un enlace se cambia el archivo al que apunta, no el enlace.
+    let path = std::fs::canonicalize(path)?;
+    let rights = std::fs::metadata(&path)?.permissions();
+    if rights.readonly() { return Err(std::io::Error::other("es de solo lectura")); }
+    let name = format!(".{}.nexo-fmt-{}", path.file_name().unwrap_or_default().to_string_lossy(), std::process::id());
+    let temp = path.with_file_name(name);
+    let done = (|| {
+        let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
+        f.write_all(new.as_bytes())?;
+        f.sync_all()?;
+        drop(f);
+        std::fs::set_permissions(&temp, rights)?;
+        if std::fs::read(&path)? != old { return Err(std::io::Error::other("ha cambiado mientras se leía; vuelve a intentarlo")); }
+        std::fs::rename(&temp, &path)
+    })();
+    if done.is_err() { let _ = std::fs::remove_file(&temp); }
+    done
+}
+
+fn format(args: &[String]) -> u8 {
+    let (mut only_check, mut files, mut code) = (false, vec![], 0);
+    for a in args {
+        match a.as_str() {
+            "--check" => only_check = true,
+            x if x.starts_with('-') => { eprintln!("opción desconocida: {x}"); return 2; }
+            x if Path::new(x).is_dir() => if let Err(e) = sources(Path::new(x), &mut files) { eprintln!("error: no puedo leer {x}: {e}"); code = 2; },
+            x => files.push(x.into()),
+        }
+    }
+    if files.is_empty() && code == 0 {
+        if args.iter().all(|a| a.starts_with('-')) { eprintln!("uso: nexo fmt archivo.n… [--check]"); } else { eprintln!("error: no hay ningún archivo .n"); }
+        return 2;
+    }
+    let (mut changed, mut odd, mut wrong) = (0, 0, 0);
+    for path in &files {
+        let name = path.display().to_string();
+        let bytes = match std::fs::read(path) { Ok(b) => b, Err(e) => { eprintln!("error: no puedo leer {name}: {e}"); code = 2; continue; } };
+        let Ok(src) = std::str::from_utf8(&bytes) else { eprintln!("error: {name} no es texto UTF-8"); code = 2; continue };
+        let text = src.strip_prefix('\u{feff}').unwrap_or(src);
+        let new = match fmt::format(0, text) {
+            Ok(n) => n,
+            Err(fmt::Fail::Syntax(d)) => { eprintln!("{}", diag::render(&[(name, text.into())], &d)); wrong += 1; code = code.max(1); continue; }
+            Err(fmt::Fail::Changed) => { eprintln!("error: no sé dar forma a {name} sin cambiar lo que dice, así que lo dejo como está; es un fallo de Nexo"); code = 2; continue; }
+        };
+        for o in naming::check(&new.ast) {
+            let (line, col, _) = diag::position(text, o.span.start);
+            eprintln!("{name}:{line}:{col}: `{}` debería llamarse `{}`", o.name, o.want);
+            odd += 1;
+        }
+        if new.text == src { continue; }
+        changed += 1;
+        if only_check { println!("sin formato: {name}"); continue; }
+        match replace(path, &bytes, &new.text) {
+            Ok(()) => println!("formateado: {name}"),
+            Err(e) => { eprintln!("error: no puedo escribir {name}: {e}"); changed -= 1; code = 2; }
+        }
+    }
+    let count = |n: usize, one: &str, many: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {many}") };
+    let mut parts = vec![count(files.len(), "archivo", "archivos")];
+    parts.push(if only_check { format!("{changed} sin formato") } else { count(changed, "cambiado", "cambiados") });
+    if odd > 0 { parts.push(count(odd, "nombre fuera de la convención", "nombres fuera de la convención")); }
+    if wrong > 0 { parts.push(format!("{wrong} con errores, sin tocar")); }
+    println!("{}", parts.join(", "));
+    if only_check && changed + odd > 0 { code = code.max(1); }
+    code
+}
+
 fn real_main() -> u8 {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(cmd) = args.first() else { print!("{HELP}"); return 0 };
@@ -56,6 +140,7 @@ fn real_main() -> u8 {
             let Some(path) = args[1..].iter().find(|a| !a.starts_with("--")) else { eprintln!("uso: nexo check programa.n [--json]"); return 2 };
             match load(path, json, false) { Ok(_) => { println!("{}", if json { "[]" } else { "sin errores" }); 0 } Err(c) => c }
         }
+        "fmt" => format(&args[1..]),
         "ir" => {
             let p = match load(&args[1], false, true) { Ok(p) => p, Err(c) => return c };
             for (i, f) in p.funcs.iter().enumerate() {
