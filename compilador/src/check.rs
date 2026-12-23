@@ -1517,6 +1517,11 @@ impl Checker {
         }
         (on, off)
     }
+    /// En la consola, un trait que otro posterior con su nombre ha tapado.
+    fn hidden(&self, m: usize, tr: usize) -> bool {
+        let t = &self.traits[tr];
+        self.modules[t.module].cell && self.modules[m].cell && matches!(self.item(m, &t.name), Some((Item::Trait(x), _)) if x > tr)
+    }
     fn same_head(&self, a: T, b: T) -> bool {
         match (self.types.get(a), self.types.get(b)) { (Ty::Adt(x, _), Ty::Adt(y, _)) => x == y, (Ty::Array(_), Ty::Array(_)) => true, _ => a == b }
     }
@@ -1533,7 +1538,7 @@ impl Checker {
         let bs = self.bounds_of(t);
         let from: Vec<usize> = bs.iter().filter_map(|b| match b { RBound::Trait(tr, ..) if self.traits[*tr].methods.contains_key(n) => Some(*tr), _ => None }).collect();
         if !from.is_empty() { return from; }
-        (0..self.traits.len()).filter(|tr| self.traits[*tr].methods.contains_key(n) && !self.later(m, self.traits[*tr].module) && (self.traits[*tr].public || self.sees(m, self.traits[*tr].module))).collect::<Vec<_>>().into_iter().filter(|tr| !self.trait_args(t, *tr).is_empty()).collect()
+        (0..self.traits.len()).filter(|tr| self.traits[*tr].methods.contains_key(n) && !self.later(m, self.traits[*tr].module) && !self.hidden(m, *tr) && (self.traits[*tr].public || self.sees(m, self.traits[*tr].module))).collect::<Vec<_>>().into_iter().filter(|tr| !self.trait_args(t, *tr).is_empty()).collect()
     }
     /// La función que da `tr` para `t`: la de su `impl` o la del propio trait.
     pub fn trait_fn(&mut self, t: T, tr: usize, targs: &[T], n: &str) -> Option<(usize, Vec<Option<T>>)> {

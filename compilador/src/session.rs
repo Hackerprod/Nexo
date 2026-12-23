@@ -140,7 +140,7 @@ impl Session {
     /// Comprueba `src` y, si está bien, lo ejecuta.
     pub fn run(&mut self, name: &str, src: &str, host: &mut Host) -> Result<Report, Errors> {
         let mut cell = Cell { name: name.into(), src: src.into(), failed: false, lost: vec![] };
-        let (ready, again) = self.compile(Some(&cell))?;
+        let (ready, again) = self.compile(Some(&cell)).map_err(|e| self.explain(e))?;
         let whole = |msg: &str, help: &str| Err((vec![(name.to_owned(), src.to_owned())], vec![*Diag::new(0, 0, 0, "NX-E0006", msg).help(help)]));
         if !ready.program.foreign.is_empty() { return whole("la consola no llama a librerías de C", "ponlo en un archivo y ejecútalo con `nexo run`"); }
         let main = &ready.program.funcs[ready.program.main as usize];
@@ -164,6 +164,14 @@ impl Session {
         }
         self.cells.push(cell);
         Ok(report)
+    }
+    /// Lo primero que se intenta en una consola y Nexo no hace: usar una variable dentro de una función.
+    fn explain(&self, (files, mut list): Errors) -> Errors {
+        for d in list.iter_mut().filter(|d| d.code == "NX-E0101" && d.help.is_none()) {
+            let word = files[d.file as usize].1.get(d.start as usize..d.end as usize);
+            if self.last.iter().flat_map(|r| &r.names).any(|n| Some(n.0.as_str()) == word) { d.help = Some("una función no ve las variables de la sesión: pásala como parámetro".into()); }
+        }
+        (files, list)
     }
     /// Los nombres de lo que se perdió, si todavía se podían usar.
     fn fail(&mut self, cell: &mut Cell, lost: Vec<usize>, ready: &Ready) -> Vec<String> {

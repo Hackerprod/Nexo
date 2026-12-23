@@ -41,7 +41,7 @@ pub fn lower_session(c: &mut Checker, said: Vec<Said>, ask: Ask) -> R<(Func, Bod
         l.session = Some(l.cleanup.len());
         l.block_vars = l.vars.len();
         // Una entrada que falló y las anteriores no se vuelven a ejecutar, así que nada queda muerto detrás.
-        l.dead = false;
+        (l.dead, subject) = (false, None);
         if last { before = l.vars.len(); l.names.clear(); }
         let (body, tail) = if e.shows { let (t, b) = e.stmts.split_last().unwrap(); (b, Some(t)) } else { (&e.stmts[..], None) };
         for s in body { l.stmt(s)?; }
@@ -60,7 +60,9 @@ pub fn lower_session(c: &mut Checker, said: Vec<Said>, ask: Ask) -> R<(Func, Bod
 }
 
 impl Lower<'_> {
-    /// Muestra el valor y su tipo. Los que no dicen nada, `()` y `Ok(())`, no se muestran.
+    /// Muestra el valor y su tipo. Los que no dicen nada, `()` y `Ok(())`, no se muestran, y el
+    /// error de algo que no da nada más se cuenta como si llevara `?`: así, `Main()` acaba igual
+    /// que con `nexo run`.
     fn show(&mut self, e: &Expr, ask: Ask) -> Out<Option<Subject>> {
         if ask != Ask::Run {
             // De una función se dice lo suyo, sin elegir sus tipos.
@@ -69,9 +71,12 @@ impl Lower<'_> {
         }
         let (cm, bm) = (self.cleanup.len(), self.borrows.len());
         let v = self.expr(e, None)?;
+        self.dropped(e);
         let t = v.ty;
         if ask == Ask::Run && t != NEVER && t != UNIT {
-            let quiet = matches!(self.c.types.get(t), Ty::Adt(a, x) if *a == self.c.result && x[0] == UNIT);
+            let error = match self.c.types.get(t) { Ty::Adt(a, x) if *a == self.c.result && x[0] == UNIT => Some(x[1]), _ => None };
+            let quiet = error.is_some();
+            let fails = match (error, &v.k) { (Some(x), VK::Tmp(l)) if self.c.has_cap(x, Cap::Format) => Some((x, *l)), _ => None };
             let p = self.place(v);
             self.at = e.span;
             let skip = if quiet {
@@ -80,6 +85,13 @@ impl Lower<'_> {
                 self.emit(Inst::Bin(c, Bin::Eq, Opnd::Local(tag), Opnd::Const(Const::Int(1)), I64));
                 Some(self.br_false(Opnd::Local(c)))
             } else { None };
+            if let Some((x, l)) = fails {
+                self.stop_entry(l, 1, Some((x, e.span)), self.session.unwrap())?;
+                self.patch(skip.unwrap());
+                self.end_temps(cm);
+                self.borrows.truncate(bm);
+                return Ok(Some(Subject::Value(t)));
+            }
             let name = self.n(t);
             let (kind, line) = (self.owned_tmp(STRING), self.owned_tmp(STRING));
             if matches!(self.c.types.get(t), Ty::Closure(_)) { self.emit(Inst::Const(line, Const::Str(name))); } else {

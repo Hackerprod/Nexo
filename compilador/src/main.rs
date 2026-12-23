@@ -144,7 +144,9 @@ fn real_main() -> u8 {
         "fmt" => format(&args[1..]),
         "repl" => {
             if let Some(a) = args.get(1) { eprintln!("`nexo repl` no lleva argumentos y hay `{a}`; un archivo se carga dentro, con `:load`"); return 2; }
-            repl::run(&mut rt::Host::system(vec![]), std::io::IsTerminal::is_terminal(&std::io::stdin()))
+            let person = std::io::IsTerminal::is_terminal(&std::io::stdin());
+            if person { repl::interrupt::listen(); }
+            repl::run(&mut rt::Host::system(vec![]), person)
         }
         "ir" => {
             let p = match load(&args[1], false, true) { Ok(p) => p, Err(c) => return c };

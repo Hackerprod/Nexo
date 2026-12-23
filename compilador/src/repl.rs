@@ -30,7 +30,6 @@ pub fn run(host: &mut Host, prompt: bool) -> u8 {
     let mut r = Repl { host, session: Session::default(), count: 0 };
     if prompt {
         r.say(&format!("Nexo {}. Escribe `:help` para ver las órdenes y `:quit` para salir.", env!("CARGO_PKG_VERSION")));
-        interrupt::listen();
     }
     let mut text = String::new();
     loop {
@@ -142,7 +141,7 @@ static CANCELLED: AtomicBool = AtomicBool::new(false);
 /// Ctrl+C para la entrada que se está ejecutando, no la sesión. La segunda vez, si la entrada
 /// no llega a enterarse (espera a la red, por ejemplo), sale. Sin nada en marcha, olvida lo
 /// que se llevaba escrito.
-mod interrupt {
+pub mod interrupt {
     use super::*;
 
     /// `true`: ya está atendido. Se llama desde una señal: solo toca marcas.

@@ -1,0 +1,138 @@
+nexo> x
+error[NX-E0101]: no existe `x`
+  --> entrada 1:1:1
+  |
+1 | x
+  | ^
+nexo> let x = 1
+x : I64
+nexo> fn F() -> I64 { return x; }
+error[NX-E0101]: no existe `x`
+  --> entrada 3:1:24
+  |
+1 | fn F() -> I64 { return x; }
+  |                        ^
+  = ayuda: una función no ve las variables de la sesión: pásala como parámetro
+nexo> fn Roto() {
+  ...   let y = $;
+  ...   Print("no se ejecuta");
+  ... }
+error[NX-E0001]: carácter no válido `$`
+  --> entrada 4:2:11
+  |
+2 |   let y = $;
+  |           ^
+nexo> Roto()
+error[NX-E0101]: no existe `Roto`
+  --> entrada 5:1:1
+  |
+1 | Roto()
+  | ^^^^
+nexo> let s = "sin cerrar
+error[NX-E0001]: falta cerrar el texto con `"`
+  --> entrada 6:1:9
+  |
+1 | let s = "sin cerrar
+  |         ^^^^^^^^^^^
+nexo> "{"a"}"
+a : String
+nexo> let x: String = 1
+error[NX-E0102]: se esperaba `String` y hay `I64`
+  --> entrada 8:1:17
+  |
+1 | let x: String = 1
+  |                 ^
+  = ayuda: para pasarlo a texto: `"{x}"`
+nexo> return 1
+error[NX-E0002]: `return` sale de una función, y aquí no hay ninguna
+  --> entrada 9:1:1
+  |
+1 | return 1
+  | ^^^^^^^^
+nexo> if true { return; }
+error[NX-E0002]: `return` sale de una función, y aquí no hay ninguna
+  --> entrada 10:1:11
+  |
+1 | if true { return; }
+  |           ^^^^^^^
+nexo> yield 1
+error[NX-E1213]: `yield` solo se usa dentro de `gen fn`
+  --> entrada 11:1:1
+  |
+1 | yield 1
+  | ^^^^^^^
+nexo> break
+error[NX-E1326]: esto solo se usa dentro de un bucle
+  --> entrada 12:1:1
+  |
+1 | break
+  | ^^^^^
+nexo> let v = [1, "a"]
+error[NX-E0102]: se esperaba `I64` y hay `String`
+  --> entrada 13:1:13
+  |
+1 | let v = [1, "a"]
+  |             ^^^
+nexo> parse.I64("1")
+error[NX-E0101]: no existe `parse`
+  --> entrada 14:1:1
+  |
+1 | parse.I64("1")
+  | ^^^^^
+  = ayuda: falta `use std.parse` al principio del archivo
+nexo> use std.nada
+error[NX-E0101]: no existe el módulo `std.nada`
+  --> entrada 15:1:9
+  |
+1 | use std.nada
+  |         ^^^^
+  = ayuda: existen: app, cli, console, fs, http, json, map, math, net, parse, random, text, time
+nexo> use std.parse
+nexo> use std.parse
+nexo> struct Mal { x: Nada; }
+error[NX-E0101]: no existe `Nada`
+  --> entrada 18:1:17
+  |
+1 | struct Mal { x: Nada; }
+  |                 ^^^^
+nexo> Mal(1)
+error[NX-E0101]: no existe `Mal`
+  --> entrada 19:1:1
+  |
+1 | Mal(1)
+  | ^^^
+nexo> }
+error[NX-E0002]: se esperaba una expresión y hay `}`
+  --> entrada 20:1:1
+  |
+1 | }
+  | ^
+nexo> exit
+error[NX-E0101]: no existe `exit`
+  --> entrada 21:1:1
+  |
+1 | exit
+  | ^^^^
+para salir: `:quit`
+nexo> @link("c") unsafe mod nada;
+error[NX-E1321]: no encuentro el archivo del módulo: nada.n
+  --> entrada 22:1:23
+  |
+1 | @link("c") unsafe mod nada;
+  |                       ^^^^
+nexo> let a = 1; let a = 2;
+error[NX-E0104]: `a` ya está declarada en este bloque
+  --> entrada 23:1:16
+  |
+1 | let a = 1; let a = 2;
+  |                ^
+  = ayuda: para darle otro valor: `var` al declararla y luego `x = …`
+nexo> let f = Ok(1)
+error[NX-E0113]: no sé qué tipo es `E` en `Result`
+  --> entrada 24:1:9
+  |
+1 | let f = Ok(1)
+  |         ^^^^^
+  = ayuda: escribe el tipo completo: `let x: Tipo<…> = …`
+nexo> x
+1 : I64

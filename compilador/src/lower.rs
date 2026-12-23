@@ -512,12 +512,7 @@ impl<'c> Lower<'c> {
             StmtKind::Block(b) => self.block(b)?,
             StmtKind::Expr(e) => {
                 let v = self.expr(e, None)?;
-                // Al soltar una closure terminan sus préstamos, hasta el final de este bloque.
-                if let ExprKind::Call(f, args) = &e.kind && matches!(&f.kind, ExprKind::Name(n) if n == "Drop" && self.c.head(self.module, n).is_none())
-                    && let [Arg { value, .. }] = args.as_slice() {
-                    let x = if let ExprKind::Access(_, x) = &value.kind { x } else { value };
-                    if let ExprKind::Name(x) = &x.kind && let Some(l) = self.var(x).map(|v| v.local) { self.released.push(l); }
-                }
+                self.dropped(e);
                 if let Ty::Adt(a, _) = self.c.types.get(v.ty) && *a == self.c.result && !matches!(e.kind, ExprKind::Name(_)) {
                     return self.err(e.span, "NX-E0114", "este `Result` puede ser un error y nadie lo mira").help2("añade `?` para propagarlo, usa `match`, o guárdalo con `let`");
                 }
@@ -527,6 +522,15 @@ impl<'c> Lower<'c> {
         self.end_temps(cm);
         self.borrows.truncate(bm);
         Ok(())
+    }
+
+    /// Al soltar una closure con `Drop(f)` terminan sus préstamos, hasta el final de este bloque.
+    fn dropped(&mut self, e: &Expr) {
+        if let ExprKind::Call(f, args) = &e.kind && matches!(&f.kind, ExprKind::Name(n) if n == "Drop" && self.c.head(self.module, n).is_none())
+            && let [Arg { value, .. }] = args.as_slice() {
+            let x = if let ExprKind::Access(_, x) = &value.kind { x } else { value };
+            if let ExprKind::Name(x) = &x.kind && let Some(l) = self.var(x).map(|v| v.local) { self.released.push(l); }
+        }
     }
 
     /// `return x;` entrega la variable en vez de copiarla: ya no se va a usar.
