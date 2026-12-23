@@ -297,7 +297,7 @@ impl<'c> Lower<'c> {
                         Opnd::Const(Const::Unit)
                     }
                     Some(e) => {
-                        let v = self.expr(e, self.ret)?;
+                        let v = self.last_use(e, self.ret)?;
                         if self.ret.is_none() { self.ret = Some(v.ty); }
                         let t = self.ret.unwrap();
                         self.expect(&v, t, e.span)?;
@@ -390,6 +390,18 @@ impl<'c> Lower<'c> {
         self.end_temps(cm);
         self.borrows.truncate(bm);
         Ok(())
+    }
+
+    /// `return x;` entrega la variable en vez de copiarla: ya no se va a usar.
+    fn last_use(&mut self, e: &Expr, want: Option<T>) -> Out<Val> {
+        if let ExprKind::Name(n) = &e.kind && let Some(v) = self.var(n).cloned()
+            && matches!(v.kind, VarKind::Let | VarKind::Var) && !self.locals[v.local as usize].is_ref && !self.c.types.scalar(v.ty)
+            && !self.borrows.iter().any(|b| b.root == v.local) {
+            let l = self.owned_tmp(v.ty);
+            self.emit(Inst::Take(l, Place::local(v.local)));
+            return Ok(self.val(v.ty, l));
+        }
+        self.expr(e, want)
     }
 
     /// Evalúa una condición, suelta sus temporales y devuelve el salto del caso falso.
@@ -1319,6 +1331,8 @@ impl<'c> Lower<'c> {
             return Ok(self.val(ret, l));
         }
         let ts: Vec<T> = sol.into_iter().map(Option::unwrap).collect();
+        if d.is_gen && ts.iter().any(|t| self.c.has_refs(*t)) { return self.err(e.span, "NX-E1204", "un generador no puede guardar una closure que presta variables").help2("captura con `copy` o `move`"); }
+        if ts.iter().any(|t| self.c.types.too_deep(*t)) { return self.err(e.span, "NX-E0003", format!("`{}` se llama a sí misma con tipos cada vez más grandes", d.name.name)); }
         // Método de trait sin cuerpo sobre un parámetro de tipo: solo se comprueba.
         let id = if d.body.is_some() { self.c.instance(f, ts) } else { 0 };
         if d.is_gen {

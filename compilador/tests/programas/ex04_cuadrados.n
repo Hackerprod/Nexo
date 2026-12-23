@@ -1,0 +1,17 @@
+use std.app
+use std.console
+
+// Para un U32, el cuadrado cabe en U64.
+gen fn Cuadrados(limite: view U32 = 4) -> U64 {
+    for n in 0..<limite {
+        let wide = U64(n)
+        yield wide * wide
+    }
+}
+
+fn Main() -> Result<(), app.Error> {
+    for value in Cuadrados(limite: 4) {
+        console.Println("{value}")?
+    }
+    return Ok(())
+}

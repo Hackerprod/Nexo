@@ -29,22 +29,28 @@ pub const U64: T = 4;
 pub const F64: T = 5;
 pub const STRING: T = 6;
 
-pub struct Types { pub list: Vec<Ty>, map: HashMap<Ty, T> }
+pub struct Types { pub list: Vec<Ty>, map: HashMap<Ty, T>, depth: Vec<u16> }
+
+const MAX_DEPTH: u16 = 60;
 
 impl Types {
     pub fn new() -> Self {
-        let mut s = Self { list: vec![], map: HashMap::new() };
+        let mut s = Self { list: vec![], map: HashMap::new(), depth: vec![] };
         for t in [Ty::Never, Ty::Unit, Ty::Bool, Ty::Int(IntKind::I64), Ty::Int(IntKind::U64), Ty::F64, Ty::String] { s.add(t); }
         s
     }
     pub fn add(&mut self, t: Ty) -> T {
         if let Some(i) = self.map.get(&t) { return *i; }
         let i = self.list.len() as T;
+        let d = |x: &T| self.depth[*x as usize];
+        self.depth.push(1 + match &t { Ty::Array(e) | Ty::Gen(_, e) => d(e), Ty::Adt(_, a) => a.iter().map(d).max().unwrap_or(0), _ => 0 });
         self.list.push(t.clone());
         self.map.insert(t, i);
         i
     }
     pub fn get(&self, t: T) -> &Ty { &self.list[t as usize] }
+    /// Tipo que crece sin fin al desplegarse.
+    pub fn too_deep(&self, t: T) -> bool { self.depth[t as usize] > MAX_DEPTH }
     /// Se pasa y se lee por valor.
     pub fn scalar(&self, t: T) -> bool {
         matches!(self.get(t), Ty::Never | Ty::Unit | Ty::Bool | Ty::Int(_) | Ty::F32 | Ty::F64)
