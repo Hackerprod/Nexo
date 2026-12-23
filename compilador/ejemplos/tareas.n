@@ -38,13 +38,9 @@ fn Guardar(ruta: view String, tareas: view Array<Tarea>) -> Result<(), app.Error
 
 // Posición de la tarea que nombra el usuario, contando desde 1; None si no existe.
 fn Elegida(numero: view String, tareas: view Array<Tarea>) -> Option<I64> {
-    match parse.I64(numero) {
-        Ok(n) => {
-            if n >= 1 and n <= tareas.Len() { return Some(n - 1); }
-            return None;
-        },
-        Err(codigo) => { return None; }
-    }
+    let n = parse.I64(numero).Or(0);
+    if n < 1 or n > tareas.Len() { return None; }
+    return Some(n - 1);
 }
 
 fn Mostrar(tareas: view Array<Tarea>) -> Result<(), app.Error> {
@@ -60,11 +56,8 @@ fn Main() -> Result<(), app.Error> {
     Mostrar(tareas)?;
     while true {
         console.Print("> ")?;
-        var orden = "salir";
-        match move console.ReadLine()? {
-            Some(move linea) => { orden = linea.Trim(); },
-            None => { console.Println("")?; }
-        }
+        let leida = console.ReadLine()?;
+        let orden = leida.Or("salir").Trim();
         let palabras = orden.Words();
         if palabras.IsEmpty() { continue; }
         let resto = orden.RemovePrefix(palabras[0]).Trim();

@@ -27,8 +27,6 @@ pub fn ReadLine() -> Result<Option<String>, I64> {
 // Escribe la pregunta y lee la respuesta. Da un texto vacío si se acaba la entrada.
 pub fn Ask(question: view String) -> Result<String, I64> {
     Print(question)?;
-    match move ReadLine()? {
-        Some(move line) => { return Ok(line); },
-        None => { return Ok(""); }
-    }
+    let answer = ReadLine()?;
+    return Ok(answer.Or(""));
 }
