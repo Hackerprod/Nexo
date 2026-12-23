@@ -1,0 +1,6 @@
+// D10, T21. Interpolación: orden, una sola vez, llaves escapadas y textos dentro.
+//> uno
+//> dos
+//> a1b2 {x} ok
+fn Paso(t: view String, n: view I64) -> I64 { Print(t); return n; }
+fn Main() { Print("a{Paso("uno", 1)}b{Paso("dos", 2)} {{x}} {"ok"}"); }

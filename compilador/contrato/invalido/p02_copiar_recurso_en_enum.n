@@ -1,0 +1,4 @@
+// P02, T02. Un enum que puede llevar un recurso no es copiable, aunque ahora no lo lleve.
+//! NX-E0201 `c`
+enum Caja { Vacia, Llena(MockResource) }
+fn Main() { let c = Caja.Vacia; let otra = c; }

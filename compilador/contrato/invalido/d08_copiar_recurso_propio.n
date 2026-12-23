@@ -1,0 +1,5 @@
+// D08, P02, T02. Un tipo con limpieza propia no se copia.
+//! NX-E0201 `a`
+struct R { n: I64 }
+impl Resource for R { fn Close(self: edit) { } }
+fn Main() { let a = R(1); let b = a; }

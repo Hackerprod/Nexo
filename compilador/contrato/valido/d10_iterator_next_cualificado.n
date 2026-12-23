@@ -1,0 +1,6 @@
+// D10, F0-0003 §12. `Iterator.Next(edit g)` avanza un generador paso a paso.
+//> Some(1)
+//> Some(2)
+//> None
+gen fn Dos() -> I64 { yield 1; yield 2; }
+fn Main() { var g = Dos(); Print(Iterator.Next(edit g)); Print(Iterator.Next(edit g)); Print(Iterator.Next(edit g)); }

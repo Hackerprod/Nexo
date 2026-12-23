@@ -1,0 +1,15 @@
+// D08. `+`, `-`, `*` y el signo menos en un tipo propio, con sus traits.
+//> Vec2(x: 4.0, y: 6.0)
+//> Vec2(x: -2.0, y: -2.0)
+//> Vec2(x: 2.0, y: 4.0)
+//> Vec2(x: -1.0, y: -2.0)
+@derive(Format)
+struct Vec2 { x: F64; y: F64 }
+impl Add<Vec2> for Vec2 { type Output = Vec2; fn Add(self: view, other: view Vec2) -> Vec2 { return Vec2(self.x + other.x, self.y + other.y); } }
+impl Sub<Vec2> for Vec2 { type Output = Vec2; fn Sub(self: view, other: view Vec2) -> Vec2 { return Vec2(self.x - other.x, self.y - other.y); } }
+impl Mul<F64> for Vec2 { type Output = Vec2; fn Mul(self: view, other: view F64) -> Vec2 { return Vec2(self.x * other, self.y * other); } }
+impl Neg for Vec2 { type Output = Vec2; fn Neg(self: view) -> Vec2 { return Vec2(-self.x, -self.y); } }
+fn Main() {
+    let a = Vec2(1.0, 2.0); let b = Vec2(3.0, 4.0);
+    Print(a + b); Print(a - b); Print(a * 2.0); Print(-a);
+}

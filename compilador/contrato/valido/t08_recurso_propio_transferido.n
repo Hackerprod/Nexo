@@ -1,0 +1,9 @@
+// T02, T08. Al transferirlo, lo cierra quien se lo queda; dentro de una lista, también.
+//> cierra 1
+//> sigue
+//> cierra 3
+//> cierra 2
+struct R { n: I64 }
+impl Resource for R { fn Close(self: edit) { Print("cierra {self.n}"); } }
+fn Gastar(r: move R) { }
+fn Main() { let a = R(1); Gastar(move a); let lista = [R(2), R(3)]; Print("sigue"); }

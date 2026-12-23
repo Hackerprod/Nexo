@@ -1,0 +1,5 @@
+// D03. `@derive` va en un struct o un enum.
+//! NX-E1404 `fn`
+@derive(Format)
+fn F() { }
+fn Main() { }

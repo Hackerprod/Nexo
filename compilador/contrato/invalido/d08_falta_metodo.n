@@ -1,0 +1,6 @@
+// D08, T17. Al `impl` le falta un método del trait.
+//! NX-E1502 `S`
+trait Saludo { fn Texto(self: view) -> String; }
+struct S { }
+impl Saludo for S { }
+fn Main() { }

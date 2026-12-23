@@ -1,0 +1,6 @@
+// D13 §10. Repetir un import es redundante.
+//! NX-E1309 `F`
+mod otra;
+use package.otra.F;
+use package.otra.F;
+fn Main() { F(); }

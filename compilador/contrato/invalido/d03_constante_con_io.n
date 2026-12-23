@@ -1,0 +1,5 @@
+// D03, D13 §8. Una constante no puede escribir en la consola.
+//! NX-E1316 `Numero()`
+fn Numero() -> I64 { Print(1); return 1; }
+const r: I64 = comptime Numero();
+fn Main() { }

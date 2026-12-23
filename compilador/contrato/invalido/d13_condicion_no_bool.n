@@ -1,0 +1,3 @@
+// D07, D13. Una condición es Bool: un número no vale.
+//! NX-E0102 `1`
+fn Main() { if 1 { } }

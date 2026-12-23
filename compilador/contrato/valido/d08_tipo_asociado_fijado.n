@@ -1,0 +1,7 @@
+// D08. Una cota puede fijar el tipo asociado.
+//> 14
+trait Fuente { type Dato; fn Leer(self: view) -> Dato; }
+struct Numero { n: I64 }
+impl Fuente for Numero { type Dato = I64; fn Leer(self: view) -> I64 { return self.n; } }
+fn Doble<F: Fuente<Dato: I64>>(f: view F) -> I64 { return f.Leer() * 2; }
+fn Main() { Print(Doble(Numero(7))); }

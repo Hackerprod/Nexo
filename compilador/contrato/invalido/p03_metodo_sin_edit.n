@@ -1,0 +1,5 @@
+// P03, D11 §5. Un método que cambia el objeto se llama con `edit`.
+//! NX-E1107 `c`
+struct C { n: I64 }
+extend C { fn Subir(self: edit) { self.n += 1; } }
+fn Main() { var c = C(1); c.Subir(); }

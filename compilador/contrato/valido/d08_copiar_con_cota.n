@@ -1,0 +1,4 @@
+// D08. Para duplicar un `T` se pide `Copy`.
+//> [4, 4]
+fn Dos<T: Copy>(x: view T) -> Array<T> { return [x, x]; }
+fn Main() { Print(Dos(4)); }

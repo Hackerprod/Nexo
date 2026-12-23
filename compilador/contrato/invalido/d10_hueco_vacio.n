@@ -1,0 +1,3 @@
+// D10, T21. Un hueco lleva una expresión.
+//! NX-E1401 `{}`
+fn Main() { Print("a{}"); }

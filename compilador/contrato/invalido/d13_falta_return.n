@@ -1,0 +1,4 @@
+// D13 §1. La última expresión no se devuelve sola.
+//! NX-E1317 `}`
+fn F() -> I64 { 1; }
+fn Main() { }

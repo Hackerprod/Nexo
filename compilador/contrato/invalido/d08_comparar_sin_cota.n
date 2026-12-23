@@ -1,0 +1,4 @@
+// D08, T17. Comparar dos `T` pide `PartialEq`.
+//! NX-E1403 `==`
+fn Igual<T>(a: view T, b: view T) -> Bool { return a == b; }
+fn Main() { }

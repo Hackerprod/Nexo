@@ -1,0 +1,4 @@
+// D13 §9. Sin `pub`, una función es de su módulo.
+//! NX-E1308 `Oculta`
+mod otra;
+fn Main() { package.otra.Oculta(); }

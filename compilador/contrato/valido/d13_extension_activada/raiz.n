@@ -1,0 +1,5 @@
+// D08, D13 §10. Una extensión de otro módulo se usa después de `use extension`.
+//> 10
+mod extra;
+use extension package.extra.I64;
+fn Main() { Print(5.Doble()); }

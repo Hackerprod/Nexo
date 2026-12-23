@@ -1,0 +1,5 @@
+// D03, T20. El cálculo tiene un presupuesto: si se agota, se dice.
+//! NX-E0003 `Sin()`
+fn Sin() -> I64 { var n = 0; while true { n = 1 - n; } return n; }
+const r: I64 = comptime Sin();
+fn Main() { }

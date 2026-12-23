@@ -1,0 +1,2 @@
+pub struct C { n: I64 }
+pub fn Nuevo() -> C { return C(1); }

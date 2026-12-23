@@ -1,0 +1,12 @@
+// D07, T07. Infinito, NaN y cero negativo siguen IEEE 754.
+//> inf -inf NaN
+//> false true
+//> true -0.0
+fn Main() {
+    let cero = 0.0;
+    let nan = cero / cero;
+    Print("{1.0 / cero} {-1.0 / cero} {nan}");
+    Print("{nan == nan} {nan != nan}");
+    let negativo = -cero;
+    Print("{negativo == cero} {negativo}");
+}

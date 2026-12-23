@@ -1,0 +1,9 @@
+// P03. Varias lecturas a la vez del mismo valor.
+//> 6
+fn Suma(a: view Array<I64>, b: view Array<I64>) -> I64 {
+    var total = 0;
+    for x in a { total += x; }
+    for x in b { total += x; }
+    return total;
+}
+fn Main() { let datos = [1, 2]; Print(Suma(datos, datos)); }

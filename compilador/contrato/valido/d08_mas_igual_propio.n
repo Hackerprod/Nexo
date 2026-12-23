@@ -1,0 +1,12 @@
+// D08. `+=` usa el trait y calcula el lugar una sola vez.
+//> lugar
+//> Euros(centimos: 750)
+@derive(Format)
+struct Euros { centimos: I64 }
+impl Add<Euros> for Euros { type Output = Euros; fn Add(self: view, other: view Euros) -> Euros { return Euros(self.centimos + other.centimos); } }
+fn Lugar() -> I64 { Print("lugar"); return 0; }
+fn Main() {
+    var cuentas = [Euros(500)];
+    cuentas[Lugar()] += Euros(250);
+    Print(cuentas[0]);
+}

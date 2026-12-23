@@ -1,0 +1,5 @@
+// P03. Un valor y uno de sus campos se solapan.
+//! NX-E1105 `s.a`
+struct S { a: Array<I64> }
+fn F(s: edit S, a: edit Array<I64>) { }
+fn Main() { var s = S([1]); F(edit s, edit s.a); }

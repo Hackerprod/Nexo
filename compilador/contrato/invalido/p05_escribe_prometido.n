@@ -1,0 +1,4 @@
+// P05. Promete no hacer entrada ni salida e imprime.
+//! NX-E0415 `no_io`
+fn F() with no_io { Print(1); }
+fn Main() { F(); }

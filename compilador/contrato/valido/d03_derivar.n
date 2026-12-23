@@ -1,0 +1,17 @@
+// D03, T20. Derivar Format, PartialEq, Eq, Order y Hash, también en tipos anidados.
+//> Linea(desde: Punto(x: 1, y: 2), hasta: Punto(x: 3, y: 4))
+//> true
+//> false
+//> true
+@derive(Format, PartialEq, Eq, Order, Hash)
+struct Punto { x: I64; y: I64 }
+@derive(Format, PartialEq, Eq, Order, Hash)
+struct Linea { desde: Punto; hasta: Punto }
+fn Main() {
+    let a = Linea(Punto(1, 2), Punto(3, 4));
+    let b = Linea(Punto(1, 2), Punto(3, 5));
+    Print(a);
+    Print(a == a);
+    Print(a == b);
+    Print(a < b and HashOf(a) == HashOf(a));
+}

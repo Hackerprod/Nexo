@@ -1,0 +1,6 @@
+// D08. `x[clave]` en un tipo propio, con el trait Index.
+//> 5
+struct Matriz { ancho: I64; datos: Array<I64> }
+struct Celda { fila: I64; columna: I64 }
+impl Index<Celda> for Matriz { type Output = I64; fn Index(self: view, key: view Celda) -> I64 { return self.datos[key.fila * self.ancho + key.columna]; } }
+fn Main() { let m = Matriz(2, [1, 2, 3, 5]); Print(m[Celda(1, 1)]); }

@@ -1,0 +1,4 @@
+// D08, T17. Un trait de la biblioteca para un tipo de la biblioteca no es tuyo.
+//! NX-E1312 `Add<String>`
+impl Add<String> for String { type Output = String; fn Add(self: view, other: view String) -> String { return self.Concat(other); } }
+fn Main() { }

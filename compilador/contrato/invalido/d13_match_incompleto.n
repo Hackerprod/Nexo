@@ -1,0 +1,3 @@
+// D13 §4. Falta un caso.
+//! NX-E1304 `match`
+fn Main() { let o = Some(1); match o { Some(x) => { Print(x); } } }

@@ -1,0 +1,5 @@
+// D02. `?` no cambia el tipo del error por su cuenta.
+//! NX-E0102 `F()?`
+fn F() -> Result<I64, String> { return Err("x"); }
+fn G() -> Result<I64, I64> { return Ok(F()?); }
+fn Main() { Print(G()); }

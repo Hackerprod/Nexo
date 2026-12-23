@@ -1,0 +1,10 @@
+// P02, T02, T08. Un tipo propio con limpieza: `Close` corre una vez, en orden inverso.
+//> abre a
+//> abre b
+//> usa a
+//> cierra b
+//> cierra a
+struct Conexion { nombre: String }
+impl Resource for Conexion { fn Close(self: edit) { Print("cierra {self.nombre}"); } }
+fn Abrir(nombre: view String) -> Conexion { Print("abre {nombre}"); return Conexion(nombre); }
+fn Main() { let a = Abrir("a"); let b = Abrir("b"); Print("usa {a.nombre}"); }

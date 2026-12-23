@@ -1,0 +1,5 @@
+// D10, D08. Recorrer pide un `impl Iterator`; tener un método `Next` no basta.
+//! NX-E1501 `S(1)`
+struct S { n: I64 }
+extend S { fn Next(self: edit) -> Option<I64> { return None; } }
+fn Main() { for x in S(1) { Print(x); } }

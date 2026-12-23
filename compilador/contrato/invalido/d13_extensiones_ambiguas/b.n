@@ -1,0 +1,1 @@
+extend I64 { pub fn Doble(self: view) -> I64 { return self + self; } }

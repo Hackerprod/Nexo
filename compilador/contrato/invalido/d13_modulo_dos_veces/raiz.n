@@ -1,0 +1,5 @@
+// D13 §8. Un archivo es un solo módulo.
+//! NX-E1321 `otra`
+mod otra;
+mod otra;
+fn Main() { }

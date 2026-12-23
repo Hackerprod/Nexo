@@ -1,0 +1,4 @@
+// D08. Un tipo sin `Add` no se suma.
+//! NX-E1501 `+`
+struct S { x: I64 }
+fn Main() { let a = S(1); let b = a + a; }

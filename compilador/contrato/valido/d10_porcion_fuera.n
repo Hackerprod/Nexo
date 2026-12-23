@@ -1,0 +1,6 @@
+// D10, T21. Una porción que se sale de la lista es un fallo, como un índice.
+//x 101
+//~ fallo: porción 2..<9 fuera de rango (longitud 3) en d10_porcion_fuera.n:5:27
+fn Main() { let xs = [1, 2, 3]; let n = 9;
+    let parte = 0; Print(xs[2..<n]);
+}

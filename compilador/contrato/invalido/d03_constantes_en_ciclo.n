@@ -1,0 +1,5 @@
+// D03. Dos constantes que se definen una con otra.
+//! NX-E1323 `a`
+const a: I64 = comptime b + 1;
+const b: I64 = comptime a + 1;
+fn Main() { Print(a); }

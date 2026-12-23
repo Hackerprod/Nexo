@@ -1,0 +1,3 @@
+// P02, T02. Tampoco una lista de recursos.
+//! NX-E0201 `rs`
+fn Main() { let rs = [MockOpen(1)]; let otros = rs; }

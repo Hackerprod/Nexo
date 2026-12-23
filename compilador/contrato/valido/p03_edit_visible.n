@@ -1,0 +1,4 @@
+// P03. `edit` cambia el valor de quien llama.
+//> 2
+fn Subir(n: edit I64) { n += 1; }
+fn Main() { var n = 1; Subir(edit n); Print(n); }

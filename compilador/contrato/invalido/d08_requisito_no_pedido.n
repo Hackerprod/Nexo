@@ -1,0 +1,5 @@
+// D08, T17. El cuerpo genérico solo usa lo que piden sus cotas.
+//! NX-E1402 `Texto`
+trait Saludo { fn Texto(self: view) -> String; }
+fn F<T>(x: view T) { Print(x.Texto()); }
+fn Main() { }

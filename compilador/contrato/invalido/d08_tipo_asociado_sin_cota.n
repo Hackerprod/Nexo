@@ -1,0 +1,6 @@
+// D08. El tipo elegido no cumple la cota del tipo asociado.
+//! NX-E1501 `MockResource`
+trait Fuente { type Dato: Format; }
+struct S { }
+impl Fuente for S { type Dato = MockResource; }
+fn Main() { }

@@ -1,0 +1,10 @@
+// P02, T01. La copia de datos anidados es independiente del original.
+//> [[1, 2], [3]]
+//> [[1, 9], [3]]
+fn Main() {
+    let original = [[1, 2], [3]];
+    var copia = original;
+    copia[0][1] = 9;
+    Print(original);
+    Print(copia);
+}

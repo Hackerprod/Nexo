@@ -1,0 +1,14 @@
+// D10, T22. Un tipo propio con Iterator se recorre con `for`.
+//> 3
+//> 2
+//> 1
+struct Atras { n: I64 }
+impl Iterator for Atras {
+    type Item = I64;
+    fn Next(self: edit) -> Option<I64> {
+        if self.n == 0 { return None; }
+        self.n -= 1;
+        return Some(self.n + 1);
+    }
+}
+fn Main() { for x in Atras(3) { Print(x); } }

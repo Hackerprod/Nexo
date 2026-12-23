@@ -1,0 +1,6 @@
+// D10, T21. Argumentos con nombre, por posición y por defecto.
+//> 1-2-3
+//> 1-9-3
+//> 7-8-9
+fn Fecha(d: view I64 = 1, m: view I64 = 2, a: view I64 = 3) -> String { return "{d}-{m}-{a}"; }
+fn Main() { Print(Fecha()); Print(Fecha(m: 9)); Print(Fecha(7, a: 9, m: 8)); }

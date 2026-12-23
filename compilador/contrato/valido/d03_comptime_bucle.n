@@ -1,0 +1,15 @@
+// D03. Bucles, listas y texto en una constante.
+//> [2, 3, 5, 7, 11, 13, 17, 19]
+//> primos: 8
+fn Primos(hasta: view I64) -> Array<I64> {
+    var out: Array<I64> = [];
+    for n in 2..<hasta {
+        var primo = true;
+        for p in out { if n % p == 0 { primo = false; } }
+        if primo { Push(edit out, n); }
+    }
+    return out;
+}
+const primos: Array<I64> = comptime Primos(20);
+const titulo: String = comptime "primos: {Len(primos)}";
+fn Main() { Print(primos); Print(titulo); }

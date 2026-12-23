@@ -1,0 +1,5 @@
+// D03, P02. La copia la decide el compilador: no se deriva.
+//! NX-E0110 `Copy`
+@derive(Copy)
+struct S { x: I64 }
+fn Main() { }

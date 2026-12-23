@@ -1,0 +1,8 @@
+// D08, T17. Un alias no es un tipo nuevo: el `impl` se repite.
+//! NX-E1313 `Otro`
+trait Marca { fn Ver(self: view) -> I64; }
+struct S { }
+type Otro = S;
+impl Marca for S { fn Ver(self: view) -> I64 { return 1; } }
+impl Marca for Otro { fn Ver(self: view) -> I64 { return 2; } }
+fn Main() { }

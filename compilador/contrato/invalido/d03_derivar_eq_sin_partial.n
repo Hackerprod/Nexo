@@ -1,0 +1,5 @@
+// D03, T20. `Eq` necesita `PartialEq`.
+//! NX-E1403 `Eq`
+@derive(Eq)
+struct S { x: I64 }
+fn Main() { }

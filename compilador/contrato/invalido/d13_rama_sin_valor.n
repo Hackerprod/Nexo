@@ -1,0 +1,4 @@
+// D13 §1. Una rama usada como valor entrega uno.
+//! NX-E1302 `{ Print(1); }`
+fn F(b: view Bool) -> I64 { return if b then { Print(1); } else 2; }
+fn Main() { }

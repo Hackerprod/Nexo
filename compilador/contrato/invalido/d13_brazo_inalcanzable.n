@@ -1,0 +1,4 @@
+// D13 §4. Un brazo que nunca puede tocar.
+//! NX-E1304 `Some(x)`
+fn F(o: view Option<I64>) { match o { _ => { }, Some(x) => { Print(x); } } }
+fn Main() { }

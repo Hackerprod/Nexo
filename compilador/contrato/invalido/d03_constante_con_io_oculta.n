@@ -1,0 +1,5 @@
+// D03. Aunque el camino no se tome, una operación impura no vale en `comptime`.
+//! NX-E1316 `Numero()`
+fn Numero() -> I64 { if false { Print(1); } return 1; }
+const r: I64 = comptime Numero();
+fn Main() { Print(r); }

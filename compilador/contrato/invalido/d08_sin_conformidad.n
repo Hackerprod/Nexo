@@ -1,0 +1,7 @@
+// D08, T17. Tener un método con el mismo nombre no es cumplir el trait.
+//! NX-E1501 `Decir(S())`
+trait Saludo { fn Texto(self: view) -> String; }
+struct S { }
+extend S { fn Texto(self: view) -> String { return "hola"; } }
+fn Decir<T: Saludo>(x: view T) { Print(x.Texto()); }
+fn Main() { Decir(S()); }

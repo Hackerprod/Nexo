@@ -1,0 +1,3 @@
+// D13. `break` va dentro de un bucle.
+//! NX-E1326 `break;`
+fn Main() { break; }

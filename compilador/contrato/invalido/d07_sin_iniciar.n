@@ -1,0 +1,3 @@
+// D07. Toda variable nace con un valor.
+//! NX-E0002 `;`
+fn Main() { var n: I64; }

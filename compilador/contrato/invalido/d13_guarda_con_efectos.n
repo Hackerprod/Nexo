@@ -1,0 +1,5 @@
+// D13 §4. Una guarda mira, no hace.
+//! NX-E1305 `Ver(x)`
+fn Ver(x: view I64) -> Bool { Print(x); return true; }
+fn F(o: view I64) { match o { x if Ver(x) => { }, _ => { } } }
+fn Main() { }

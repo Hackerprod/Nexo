@@ -1,0 +1,9 @@
+// D13 §4. Patrones anidados con guarda.
+//> par 4
+//> impar 3
+//> error 1
+//> nada
+fn Ver(x: view Option<Result<I64, I64>>) {
+    match x { Some(Ok(n)) if n % 2 == 0 => { Print("par {n}"); }, Some(Ok(n)) => { Print("impar {n}"); }, Some(Err(e)) => { Print("error {e}"); }, None => { Print("nada"); } }
+}
+fn Main() { Ver(Some(Ok(4))); Ver(Some(Ok(3))); Ver(Some(Err(1))); Ver(None); }

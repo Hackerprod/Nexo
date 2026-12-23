@@ -1,0 +1,8 @@
+// D10, T22. El cuerpo del generador empieza al avanzar, y se cierra una vez al dejarlo a medias.
+//> creado
+//> 1
+//> fin
+//~ mock-resource:open:0:9
+//~ mock-resource:close:0:9
+gen fn G() -> I64 { let r = MockOpen(9); yield 1; Inspect(r); yield 2; }
+fn Main() { var g = G(); Print("creado"); for x in g { Print(x); break; } Drop(g); Print("fin"); }

@@ -1,0 +1,4 @@
+// D02. Un Result que nadie mira no se descarta en silencio.
+//! NX-E0114 `F()`
+fn F() -> Result<I64, I64> { return Err(1); }
+fn Main() { F(); }

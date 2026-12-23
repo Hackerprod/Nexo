@@ -1,0 +1,4 @@
+// P03. El mismo valor no se presta dos veces para cambiarlo.
+//! NX-E1105 `a`
+fn F(a: edit Array<I64>, b: edit Array<I64>) { }
+fn Main() { var a = [1]; F(edit a, edit a); }

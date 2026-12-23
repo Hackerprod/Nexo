@@ -1,0 +1,7 @@
+// D08. Un trait se cumple con `impl` y se pide como cota.
+//> hola, Ana
+trait Saludo { fn Texto(self: view) -> String; }
+struct Persona { nombre: String }
+impl Saludo for Persona { fn Texto(self: view) -> String { return "hola, {self.nombre}"; } }
+fn Decir<T: Saludo>(x: view T) { Print(x.Texto()); }
+fn Main() { Decir(Persona("Ana")); }

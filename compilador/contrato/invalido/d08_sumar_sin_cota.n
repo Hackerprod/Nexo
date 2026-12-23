@@ -1,0 +1,4 @@
+// D08. Sumar dos `T` pide `Add`.
+//! NX-E1501 `+`
+fn Suma<T>(a: view T, b: view T) -> T { return a + b; }
+fn Main() { }

@@ -1,0 +1,5 @@
+// D08, T17. Una función genérica que se llama con tipos cada vez mayores.
+//! NX-E0003 `F(Par(x, x), n - 1)`
+struct Par<A, B> { a: A; b: B }
+fn F<T: Copy>(x: view T, n: view I64) { if n > 0 { F(Par(x, x), n - 1); } }
+fn Main() { F(1, 3); }

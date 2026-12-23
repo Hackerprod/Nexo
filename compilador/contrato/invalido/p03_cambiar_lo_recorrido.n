@@ -1,0 +1,3 @@
+// P03, T22. Mientras un `for` recorre una lista, no se puede cambiar.
+//! NX-E1105 `xs`
+fn Main() { var xs = [1, 2]; for x in xs { Push(edit xs, x); } }

@@ -1,0 +1,7 @@
+// D08. La cota fija el tipo asociado y este tipo tiene otro.
+//! NX-E1501 `F(S())`
+trait Fuente { type Dato; fn Leer(self: view) -> Dato; }
+struct S { }
+impl Fuente for S { type Dato = String; fn Leer(self: view) -> String { return ""; } }
+fn F<T: Fuente<Dato: I64>>(x: view T) { }
+fn Main() { F(S()); }
