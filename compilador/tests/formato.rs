@@ -374,7 +374,7 @@ fn Main() {
 
 #[test]
 fn names_change_in_the_whole_program() {
-    let d = folder("nombres");
+    let d = folder("nombres-programa");
     files(&d, &[
         ("prog.n", NAMES),
         ("red.n", "pub mod http;\n"),
