@@ -1,0 +1,662 @@
+//! Intérprete de la IR: la referencia de comportamiento de `nexo run`.
+//!
+//! Un valor vive en un solo sitio y las referencias son punteros a ese sitio. Es válido
+//! porque la IR garantiza que un lugar prestado no se mueve ni cambia mientras se usa
+//! (ver las reglas de `ir.rs`); es la misma base sobre la que trabaja el C generado.
+use std::cmp::Ordering;
+use std::collections::HashMap;
+use std::fmt::Write;
+use std::rc::Rc;
+
+use crate::ir::*;
+use crate::rt::{self, Ext, Host};
+
+/// Llamadas anidadas antes de dar la pila por agotada.
+const MAX_FRAMES: usize = 1_000_000;
+const CHUNK: usize = 1 << 14;
+
+enum V {
+    /// Vacío: sin iniciar, movido o soltado.
+    Nil,
+    /// Enteros (U64 por sus bits), Bool y Unit.
+    I(i64),
+    F(f64),
+    S(Rc<String>),
+    A(Box<Vec<V>>),
+    /// Struct y entorno de closure.
+    G(Box<[V]>),
+    E(u32, Box<[V]>),
+    /// Referencia a un lugar.
+    P(*mut V),
+    Gen(Box<GenFrame>),
+    R(i64, i64),
+}
+
+struct GenFrame { func: F, pc: usize, done: bool, locals: Box<[V]> }
+
+struct Frame { func: F, pc: usize, locals: *mut V, dest: *mut V, gen_: *mut GenFrame, chunk: usize, top: usize }
+
+/// Fallo del programa: su mensaje.
+struct Fail(String);
+type R<X> = Result<X, Box<Fail>>;
+fn fail<X>(msg: impl Into<String>) -> R<X> { Err(Box::new(Fail(msg.into()))) }
+
+struct Machine<'p, 'h> {
+    p: &'p Program,
+    host: &'h mut Host,
+    /// `needs_drop` de cada tipo.
+    drops: Vec<bool>,
+    /// Hay recursos: soltar tiene efectos y un orden.
+    resources: bool,
+    strings: HashMap<*const u8, Rc<String>>,
+    chunks: Vec<Box<[V]>>,
+    chunk: usize,
+    top: usize,
+}
+
+/// Ejecuta el programa y devuelve su código de salida.
+pub fn run(p: &Program, host: &mut Host) -> i32 {
+    let mut m = Machine {
+        p,
+        drops: (0..p.types.len()).map(|t| p.needs_drop(t as T)).collect(),
+        resources: p.types.iter().any(|t| matches!(t, TyDef::Resource(_))),
+        host, strings: HashMap::new(), chunks: vec![], chunk: 0, top: 0,
+    };
+    let (mut result, mut at) = (V::Nil, Loc::default());
+    let outcome = m.execute(&mut result, &mut at);
+    let code = match outcome {
+        Err(error) => {
+            let (name, text) = &p.files[at.file as usize];
+            let (line, column, _) = crate::diag::position(text, at.start);
+            let _ = m.host.print_error(&format!("fallo: {} en {name}:{line}:{column}", error.0));
+            101
+        }
+        Ok(()) => match (&result, &p.types[p.funcs[p.main as usize].ret as usize]) {
+            (V::E(1, payload), TyDef::Enum { variants, .. }) => {
+                let mut text = "error: ".to_owned();
+                if let (Some(v), Some(t)) = (payload.first(), variants[1].1.first()) { m.format(*t, v, &mut text); }
+                let _ = m.host.print_error(&text);
+                1
+            }
+            _ => 0,
+        },
+    };
+    // Tras un fallo los valores quedan a medias y pueden prestarse entre sí: no se recorren.
+    if code == 101 { std::mem::forget(std::mem::take(&mut m.chunks)); }
+    code
+}
+
+impl<'p> Machine<'p, '_> {
+    fn def(&self, t: T) -> &'p TyDef { &self.p.types[t as usize] }
+
+    fn frame(&mut self, func: F, dest: *mut V) -> Frame {
+        let need = self.p.funcs[func as usize].locals.len();
+        let (chunk, top) = (self.chunk, self.top);
+        if self.chunks.is_empty() || self.top + need > self.chunks[self.chunk].len() {
+            if !self.chunks.is_empty() { self.chunk += 1; }
+            self.top = 0;
+            let size = CHUNK.max(need);
+            let fresh = || (0..size).map(|_| V::Nil).collect::<Box<[V]>>();
+            if self.chunk == self.chunks.len() { self.chunks.push(fresh()); }
+            else if self.chunks[self.chunk].len() < need { self.chunks[self.chunk] = fresh(); }
+        }
+        let locals = self.chunks[self.chunk][self.top..].as_mut_ptr();
+        self.top += need;
+        Frame { func, pc: 0, locals, dest, gen_: std::ptr::null_mut(), chunk, top }
+    }
+    fn release(&mut self, f: &Frame) {
+        if f.gen_.is_null() { self.chunk = f.chunk; self.top = f.top; }
+    }
+
+    fn execute(&mut self, result: *mut V, at: &mut Loc) -> R<()> {
+        let mut stack: Vec<Frame> = vec![];
+        let mut f = self.frame(self.p.main, result);
+        let mut func = &self.p.funcs[self.p.main as usize];
+        // SAFETY (en todo el bucle): `f.locals` apunta a los locales vivos de esta llamada,
+        // que no se mueven mientras exista, y la IR garantiza que las referencias apuntan
+        // a lugares vivos y que ningún destino coincide con un lugar leído a la vez.
+        loop {
+            let pc = f.pc;
+            f.pc = pc + 1;
+            *at = func.locs.get(pc).copied().unwrap_or_default();
+            let l = |x: &L| unsafe { deref(f.locals.add(*x as usize)) };
+            let ty = |x: &L| func.locals[*x as usize].ty;
+            macro_rules! set { ($to:expr, $v:expr) => {{ let v = $v; unsafe { *l($to) = v } }}; }
+            macro_rules! at { ($place:expr) => {{ let (at, _) = self.place(&f, func, $place)?; unsafe { &*at } }}; }
+            match &func.code[pc] {
+                Inst::Const(d, c) => set!(d, self.constant(c, ty(d))),
+                Inst::Copy(d, p) => { let v = clone(at!(p)); set!(d, v) }
+                Inst::Take(d, p) => {
+                    let (from, t) = self.place(&f, func, p)?;
+                    let v = if self.drops[t as usize] { unsafe { std::mem::replace(&mut *from, V::Nil) } } else { clone(unsafe { &*from }) };
+                    set!(d, v)
+                }
+                Inst::Store(p, o) => {
+                    let (to, t) = self.place(&f, func, p)?;
+                    let v = self.val(&f, func, o, t);
+                    unsafe { *to = v }
+                }
+                Inst::Ref(d, p) => { let (to, _) = self.place(&f, func, p)?; unsafe { *f.locals.add(*d as usize) = V::P(to) } }
+                Inst::Drop(p) => {
+                    let (from, t) = self.place(&f, func, p)?;
+                    if self.drops[t as usize] { let v = unsafe { std::mem::replace(&mut *from, V::Nil) }; self.drop(v, t); }
+                }
+                Inst::Bin(d, op, a, b, t) => {
+                    let (a, b) = (self.val(&f, func, a, *t), self.val(&f, func, b, *t));
+                    set!(d, self.binary(*op, a, b, *t)?)
+                }
+                Inst::Un(d, Un::Not, a, t) => { let v = V::I(i64::from(int(&self.val(&f, func, a, *t)) == 0)); set!(d, v) }
+                Inst::Un(d, Un::Neg, a, t) => {
+                    let v = match (self.val(&f, func, a, *t), self.def(*t)) {
+                        (V::F(x), _) => V::F(-x),
+                        (V::I(x), TyDef::Int(k)) => fit(*k, -wide(*k, x), "negar")?,
+                        _ => unreachable!("negación"),
+                    };
+                    set!(d, v)
+                }
+                Inst::Cast(d, a, from) => { let v = self.val(&f, func, a, *from); set!(d, self.cast(v, *from, ty(d))?) }
+                Inst::Eq(d, a, b) => {
+                    let (a, t) = self.place(&f, func, a)?;
+                    let v = V::I(i64::from(self.eq(t, unsafe { &*a }, at!(b))));
+                    set!(d, v)
+                }
+                Inst::Cmp(d, a, b) => {
+                    let (a, t) = self.place(&f, func, a)?;
+                    let v = V::I(self.cmp(t, unsafe { &*a }, at!(b)) as i64);
+                    set!(d, v)
+                }
+                Inst::Hash(d, p) => {
+                    let (at, t) = self.place(&f, func, p)?;
+                    let mut h = Fnv(0xcbf2_9ce4_8422_2325);
+                    self.hash(t, unsafe { &*at }, &mut h);
+                    set!(d, V::I(h.end() as i64))
+                }
+                Inst::Format(d, p) => {
+                    let (at, t) = self.place(&f, func, p)?;
+                    let v = match unsafe { &*at } {
+                        V::S(s) => V::S(s.clone()),
+                        v => { let mut s = String::new(); self.format(t, v, &mut s); V::S(Rc::new(s)) }
+                    };
+                    set!(d, v)
+                }
+                Inst::Concat(d, parts) => {
+                    let mut s = String::new();
+                    for p in parts { s.push_str(text(at!(p))); }
+                    set!(d, V::S(Rc::new(s)))
+                }
+                Inst::MakeStruct(d, ops) => {
+                    let TyDef::Struct { fields, .. } = self.def(ty(d)) else { unreachable!("MakeStruct") };
+                    let v = ops.iter().zip(fields).map(|(o, (_, t))| self.val(&f, func, o, *t)).collect();
+                    set!(d, V::G(v))
+                }
+                Inst::MakeEnum(d, tag, ops) => {
+                    let TyDef::Enum { variants, .. } = self.def(ty(d)) else { unreachable!("MakeEnum") };
+                    let v = ops.iter().zip(&variants[*tag as usize].1).map(|(o, t)| self.val(&f, func, o, *t)).collect();
+                    set!(d, V::E(*tag, v))
+                }
+                Inst::MakeArray(d, ops) => {
+                    let TyDef::Array(e) = self.def(ty(d)) else { unreachable!("MakeArray") };
+                    let v = ops.iter().map(|o| self.val(&f, func, o, *e)).collect();
+                    set!(d, V::A(Box::new(v)))
+                }
+                Inst::MakeClosure(d, args) => {
+                    let TyDef::Closure { caps, .. } = self.def(ty(d)) else { unreachable!("MakeClosure") };
+                    let mut v = Vec::with_capacity(args.len());
+                    for (a, (_, _, t)) in args.iter().zip(caps) { v.push(self.arg(&f, func, a, *t)?); }
+                    set!(d, V::G(v.into()))
+                }
+                Inst::MakeGen(d, args) => {
+                    let TyDef::Gen { func: body, .. } = self.def(ty(d)) else { unreachable!("MakeGen") };
+                    let target = &self.p.funcs[*body as usize];
+                    let mut locals: Box<[V]> = target.locals.iter().map(|_| V::Nil).collect();
+                    for (i, a) in args.iter().enumerate() { locals[i] = self.arg(&f, func, a, target.locals[i].ty)?; }
+                    set!(d, V::Gen(Box::new(GenFrame { func: *body, pc: 0, done: false, locals })))
+                }
+                Inst::Tag(d, p) => {
+                    let V::E(tag, _) = at!(p) else { unreachable!("etiqueta") };
+                    set!(d, V::I(i64::from(*tag)))
+                }
+                Inst::Call(d, callee, args) => {
+                    if stack.len() >= MAX_FRAMES {
+                        *at = self.p.funcs[*callee as usize].locs.first().copied().unwrap_or_default();
+                        return fail("se agotó la pila de llamadas");
+                    }
+                    let target = &self.p.funcs[*callee as usize];
+                    let next = self.frame(*callee, l(d));
+                    for (i, slot) in target.locals.iter().enumerate() {
+                        let v = match args.get(i) { Some(a) => self.arg(&f, func, a, slot.ty)?, None => V::Nil };
+                        unsafe { *next.locals.add(i) = v }
+                    }
+                    stack.push(std::mem::replace(&mut f, next));
+                    func = target;
+                }
+                Inst::CallExt(d, name, args) => {
+                    let mut list = Vec::with_capacity(args.len());
+                    // Un parámetro `edit` sale de su sitio y vuelve: así no se copia.
+                    let mut back = vec![];
+                    for (i, a) in args.iter().enumerate() {
+                        let (v, t) = match a {
+                            Arg::Val(o) => { let t = self.opnd_type(func, o); (self.val(&f, func, o, t), t) }
+                            Arg::Ref(p) => {
+                                let (place, t) = self.place(&f, func, p)?;
+                                let v = unsafe { std::mem::replace(&mut *place, V::Nil) };
+                                back.push((i, place, t));
+                                (v, t)
+                            }
+                        };
+                        list.push(self.to_ext(t, v));
+                    }
+                    let call = rt::lookup(name).unwrap_or_else(|| panic!("falta la externa {name}"));
+                    let r = call(&mut list, self.host);
+                    for (i, place, t) in back {
+                        let v = self.from_ext(t, std::mem::replace(&mut list[i], Ext::Unit));
+                        unsafe { *place = v }
+                    }
+                    let v = self.from_ext(ty(d), r);
+                    set!(d, v)
+                }
+                Inst::Next(d, p) => {
+                    let (place, _) = self.place(&f, func, p)?;
+                    let V::Gen(g) = (unsafe { &mut *place }) else { unreachable!("generador") };
+                    if g.done { set!(d, V::E(0, Box::default())) } else {
+                        if stack.len() >= MAX_FRAMES { return fail("se agotó la pila de llamadas"); }
+                        let next = Frame { func: g.func, pc: g.pc, locals: g.locals.as_mut_ptr(), dest: l(d), gen_: &mut **g, chunk: 0, top: 0 };
+                        func = &self.p.funcs[g.func as usize];
+                        stack.push(std::mem::replace(&mut f, next));
+                    }
+                }
+                Inst::Len(d, p) => {
+                    let V::A(items) = at!(p) else { unreachable!("Len") };
+                    set!(d, V::I(items.len() as i64))
+                }
+                Inst::Push(p, o) => {
+                    let (place, t) = self.place(&f, func, p)?;
+                    let TyDef::Array(e) = self.def(t) else { unreachable!("Push") };
+                    let v = self.val(&f, func, o, *e);
+                    match unsafe { &mut *place } { V::A(items) => items.push(v), slot => *slot = V::A(Box::new(vec![v])) }
+                }
+                Inst::Pop(d, p) => {
+                    let (place, _) = self.place(&f, func, p)?;
+                    let V::A(items) = (unsafe { &mut *place }) else { unreachable!("Pop") };
+                    let v = match items.pop() { Some(v) => V::E(1, Box::new([v])), None => V::E(0, Box::default()) };
+                    set!(d, v)
+                }
+                Inst::Print(p) => {
+                    let (at, t) = self.place(&f, func, p)?;
+                    match unsafe { &*at } {
+                        V::S(s) => { let _ = self.host.print(s, true); }
+                        v => { let mut s = String::new(); self.format(t, v, &mut s); let _ = self.host.print(&s, true); }
+                    }
+                }
+                Inst::Jump(to) => f.pc = *to as usize,
+                Inst::Br(c, yes, no) => {
+                    let c = match c { Opnd::Local(x) => int(unsafe { &*l(x) }) != 0, Opnd::Const(c) => matches!(c, Const::Bool(true)) };
+                    f.pc = if c { *yes } else { *no } as usize;
+                }
+                Inst::Ret(o) => {
+                    let v = if f.gen_.is_null() { self.val(&f, func, o, func.ret) } else {
+                        // SAFETY: el generador sigue en su lugar; quien llamó lo tiene prestado.
+                        unsafe { (*f.gen_).done = true }
+                        V::E(0, Box::default())
+                    };
+                    self.release(&f);
+                    unsafe { *f.dest = v }
+                    let Some(back) = stack.pop() else { return Ok(()) };
+                    f = back;
+                    func = &self.p.funcs[f.func as usize];
+                }
+                Inst::Yield(o) => {
+                    let v = self.val(&f, func, o, func.generator.unwrap_or(func.ret));
+                    unsafe { (*f.gen_).pc = f.pc; *f.dest = V::E(1, Box::new([v])) }
+                    f = stack.pop().expect("generador sin quien lo reanude");
+                    func = &self.p.funcs[f.func as usize];
+                }
+                Inst::Fault(o) => {
+                    let t = self.opnd_type(func, o);
+                    let v = self.val(&f, func, o, t);
+                    return fail(text(&v));
+                }
+            }
+        }
+    }
+
+    fn opnd_type(&self, func: &Func, o: &Opnd) -> T {
+        let find = |want: fn(&TyDef) -> bool| self.p.types.iter().position(want).unwrap_or(0) as T;
+        match o {
+            Opnd::Local(l) => func.locals[*l as usize].ty,
+            Opnd::Const(Const::Unit) => find(|t| matches!(t, TyDef::Unit)),
+            Opnd::Const(Const::Bool(_)) => find(|t| matches!(t, TyDef::Bool)),
+            Opnd::Const(Const::Int(_)) => find(|t| matches!(t, TyDef::Int(IntKind::I64))),
+            Opnd::Const(Const::Float(_)) => find(|t| matches!(t, TyDef::F64)),
+            Opnd::Const(Const::Str(_)) => find(|t| matches!(t, TyDef::String)),
+        }
+    }
+    fn constant(&mut self, c: &Const, t: T) -> V {
+        let float = |x: f64| V::F(if matches!(self.p.types[t as usize], TyDef::F32) { x as f32 as f64 } else { x });
+        match c {
+            Const::Unit => V::I(0),
+            Const::Bool(b) => V::I(i64::from(*b)),
+            Const::Int(v) if matches!(self.def(t), TyDef::F32 | TyDef::F64) => float(*v as f64),
+            Const::Int(v) => V::I(*v as i64),
+            Const::Float(x) => float(*x),
+            Const::Str(s) => V::S(self.strings.entry(s.as_ptr()).or_insert_with(|| Rc::new(s.clone())).clone()),
+        }
+    }
+    fn val(&mut self, f: &Frame, func: &Func, o: &Opnd, t: T) -> V {
+        match o {
+            Opnd::Const(c) => self.constant(c, t),
+            Opnd::Local(l) => {
+                // SAFETY: local vivo de la llamada en curso.
+                let at = unsafe { &mut *deref(f.locals.add(*l as usize)) };
+                match at {
+                    V::I(x) => V::I(*x),
+                    V::F(x) => V::F(*x),
+                    _ if self.drops[func.locals[*l as usize].ty as usize] => std::mem::replace(at, V::Nil),
+                    _ => clone(at),
+                }
+            }
+        }
+    }
+    fn arg(&mut self, f: &Frame, func: &Func, a: &Arg, t: T) -> R<V> {
+        Ok(match a { Arg::Val(o) => self.val(f, func, o, t), Arg::Ref(p) => V::P(self.place(f, func, p)?.0) })
+    }
+    fn place(&mut self, f: &Frame, func: &Func, p: &Place) -> R<(*mut V, T)> {
+        // SAFETY: igual que en `execute`; cada paso baja a un hijo del lugar anterior.
+        let mut at = unsafe { deref(f.locals.add(p.base as usize)) };
+        let mut t = func.locals[p.base as usize].ty;
+        for step in &p.proj {
+            let v = unsafe { &mut *at };
+            (at, t) = match (step, self.def(t)) {
+                (Proj::Field(i), TyDef::Struct { fields, .. }) => (child(v, *i), fields[*i as usize].1),
+                (Proj::Field(i), TyDef::Closure { caps, .. }) => (child(v, *i), caps[*i as usize].2),
+                (Proj::Payload(_, i), TyDef::Enum { variants, .. }) => {
+                    let Proj::Payload(tag, _) = step else { unreachable!() };
+                    (child(v, *i), variants[*tag as usize].1[*i as usize])
+                }
+                (Proj::Index(o), TyDef::Array(e)) => {
+                    let index = match o {
+                        Opnd::Const(Const::Int(x)) => *x,
+                        Opnd::Const(c) => unreachable!("índice {c:?}"),
+                        Opnd::Local(l) => {
+                            let x = int(unsafe { &*deref(f.locals.add(*l as usize)) });
+                            match self.def(func.locals[*l as usize].ty) { TyDef::Int(k) => wide(*k, x), _ => i128::from(x) }
+                        }
+                    };
+                    let empty = &mut vec![];
+                    let items = if let V::A(items) = v { &mut **items } else { empty };
+                    let n = items.len();
+                    match usize::try_from(index).ok().and_then(|i| items.get_mut(i)) {
+                        Some(item) => (item as *mut V, *e),
+                        None => return fail(format!("índice {index} fuera de rango (longitud {n})")),
+                    }
+                }
+                (step, ty) => unreachable!("proyección {step:?} de {ty:?}"),
+            };
+            at = unsafe { deref(at) };
+        }
+        Ok((at, t))
+    }
+
+    fn binary(&self, op: Bin, a: V, b: V, t: T) -> R<V> {
+        if let (V::F(a), V::F(b)) = (&a, &b) {
+            let (a, b) = (*a, *b);
+            let single = matches!(self.def(t), TyDef::F32);
+            let round = |x: f64, y: f32| V::F(if single { f64::from(y) } else { x });
+            let (c, d) = (a as f32, b as f32);
+            return Ok(match op {
+                Bin::Add => round(a + b, c + d), Bin::Sub => round(a - b, c - d), Bin::Mul => round(a * b, c * d),
+                Bin::Div => round(a / b, c / d), Bin::Rem => round(a % b, c % d),
+                Bin::Lt => truth(a < b), Bin::Le => truth(a <= b), Bin::Gt => truth(a > b), Bin::Ge => truth(a >= b),
+                Bin::Eq => truth(a == b), Bin::Ne => truth(a != b),
+            });
+        }
+        let (a, b) = (int(&a), int(&b));
+        let kind = match self.def(t) { TyDef::Int(k) => *k, _ => IntKind::I64 };
+        if kind == IntKind::I64 {
+            let (value, verb) = match op {
+                Bin::Add => (a.checked_add(b), "sumar"),
+                Bin::Sub => (a.checked_sub(b), "restar"),
+                Bin::Mul => (a.checked_mul(b), "multiplicar"),
+                Bin::Div | Bin::Rem if b == 0 => return fail("división por cero"),
+                Bin::Div => (a.checked_div(b), "dividir"),
+                Bin::Rem => (Some(a.wrapping_rem(b)), ""),
+                Bin::Lt => return Ok(truth(a < b)), Bin::Le => return Ok(truth(a <= b)),
+                Bin::Gt => return Ok(truth(a > b)), Bin::Ge => return Ok(truth(a >= b)),
+                Bin::Eq => return Ok(truth(a == b)), Bin::Ne => return Ok(truth(a != b)),
+            };
+            return match value { Some(v) => Ok(V::I(v)), None => fail(format!("desbordamiento al {verb}")) };
+        }
+        let (x, y) = (wide(kind, a), wide(kind, b));
+        Ok(match op {
+            Bin::Add => fit(kind, x + y, "sumar")?,
+            Bin::Sub => fit(kind, x - y, "restar")?,
+            Bin::Mul => match x.checked_mul(y) { Some(v) => fit(kind, v, "multiplicar")?, None => return fail("desbordamiento al multiplicar") },
+            Bin::Div | Bin::Rem if y == 0 => return fail("división por cero"),
+            Bin::Div => fit(kind, x / y, "dividir")?,
+            Bin::Rem => V::I((x % y) as i64),
+            Bin::Lt => truth(x < y), Bin::Le => truth(x <= y), Bin::Gt => truth(x > y), Bin::Ge => truth(x >= y),
+            Bin::Eq => truth(x == y), Bin::Ne => truth(x != y),
+        })
+    }
+    fn cast(&self, v: V, from: T, to: T) -> R<V> {
+        Ok(match (v, self.def(from), self.def(to)) {
+            (V::I(x), TyDef::Int(k), TyDef::Int(to)) => {
+                let x = wide(*k, x);
+                let (lo, hi) = to.range();
+                if x < lo || x > hi { return fail(format!("{x} no cabe en {}", to.name())); }
+                V::I(x as i64)
+            }
+            (V::I(x), TyDef::Int(k), TyDef::F32) => V::F(f64::from(wide(*k, x) as f32)),
+            (V::I(x), TyDef::Int(k), _) => V::F(wide(*k, x) as f64),
+            (V::F(x), from, TyDef::Int(to)) => {
+                let (lo, hi) = to.range();
+                let whole = x.trunc();
+                if !(whole >= lo as f64 && whole < (hi + 1) as f64) {
+                    let x = if matches!(from, TyDef::F32) { format!("{:?}", x as f32) } else { format!("{x:?}") };
+                    return fail(format!("{x} no cabe en {}", to.name()));
+                }
+                V::I(whole as i128 as i64)
+            }
+            (V::F(x), _, TyDef::F32) => V::F(f64::from(x as f32)),
+            (v, ..) => v,
+        })
+    }
+
+    fn eq(&self, t: T, a: &V, b: &V) -> bool {
+        match (a, b) {
+            (V::I(a), V::I(b)) => a == b,
+            (V::F(a), V::F(b)) => a == b,
+            (V::S(a), V::S(b)) => a == b,
+            (V::A(a), V::A(b)) => {
+                let TyDef::Array(e) = self.def(t) else { unreachable!() };
+                a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| self.eq(*e, a, b))
+            }
+            (V::G(a), V::G(b)) => a.iter().zip(b).enumerate().all(|(i, (a, b))| self.eq(self.field(t, 0, i), a, b)),
+            (V::E(x, a), V::E(y, b)) => x == y && a.iter().zip(b).enumerate().all(|(i, (a, b))| self.eq(self.field(t, *x, i), a, b)),
+            (V::P(a), V::P(b)) => std::ptr::eq(*a, *b),
+            (V::R(a, _), V::R(b, _)) => a == b,
+            _ => unreachable!("igualdad"),
+        }
+    }
+    fn field(&self, t: T, tag: u32, i: usize) -> T {
+        match self.def(t) {
+            TyDef::Struct { fields, .. } => fields[i].1,
+            TyDef::Enum { variants, .. } => variants[tag as usize].1[i],
+            TyDef::Closure { caps, .. } => caps[i].2,
+            other => unreachable!("campo de {other:?}"),
+        }
+    }
+    fn cmp(&self, t: T, a: &V, b: &V) -> Ordering {
+        let list = |a: &[V], b: &[V], tag: u32| {
+            a.iter().zip(b).enumerate().map(|(i, (a, b))| self.cmp(self.field(t, tag, i), a, b)).find(|o| o.is_ne()).unwrap_or(Ordering::Equal)
+        };
+        match (a, b) {
+            (V::I(a), V::I(b)) => if matches!(self.def(t), TyDef::Int(IntKind::U64)) { (*a as u64).cmp(&(*b as u64)) } else { a.cmp(b) },
+            (V::F(a), V::F(b)) => a.partial_cmp(b).unwrap_or(Ordering::Equal),
+            (V::S(a), V::S(b)) => a.as_bytes().cmp(b.as_bytes()),
+            (V::A(a), V::A(b)) => {
+                let TyDef::Array(e) = self.def(t) else { unreachable!() };
+                a.iter().zip(b.iter()).map(|(a, b)| self.cmp(*e, a, b)).find(|o| o.is_ne()).unwrap_or_else(|| a.len().cmp(&b.len()))
+            }
+            (V::G(a), V::G(b)) => list(a, b, 0),
+            (V::E(x, a), V::E(y, b)) => x.cmp(y).then_with(|| list(a, b, *x)),
+            _ => unreachable!("orden"),
+        }
+    }
+    fn hash(&self, t: T, v: &V, h: &mut Fnv) {
+        match v {
+            V::I(_) if matches!(self.def(t), TyDef::Unit) => {}
+            V::I(x) => h.word(*x as u64),
+            V::F(x) => h.word(if *x == 0.0 { 0 } else { x.to_bits() }),
+            V::S(s) => { s.bytes().for_each(|b| h.byte(b)); h.byte(0xFF) }
+            V::A(items) => {
+                let TyDef::Array(e) = self.def(t) else { unreachable!() };
+                h.word(items.len() as u64);
+                items.iter().for_each(|v| self.hash(*e, v, h));
+            }
+            V::G(items) => items.iter().enumerate().for_each(|(i, v)| self.hash(self.field(t, 0, i), v, h)),
+            V::E(tag, items) => {
+                h.word(u64::from(*tag));
+                items.iter().enumerate().for_each(|(i, v)| self.hash(self.field(t, *tag, i), v, h));
+            }
+            _ => unreachable!("hash"),
+        }
+    }
+    fn format(&self, t: T, v: &V, o: &mut String) {
+        match (v, self.def(t)) {
+            (_, TyDef::Unit) => o.push_str("()"),
+            (V::I(x), TyDef::Bool) => o.push_str(if *x != 0 { "true" } else { "false" }),
+            (V::I(x), TyDef::Int(k)) => { let _ = write!(o, "{}", wide(*k, *x)); }
+            (V::F(x), TyDef::F32) => { let _ = write!(o, "{:?}", *x as f32); }
+            (V::F(x), _) => { let _ = write!(o, "{x:?}"); }
+            (V::S(s), _) => o.push_str(s),
+            (V::A(items), TyDef::Array(e)) => {
+                o.push('[');
+                for (i, v) in items.iter().enumerate() { if i > 0 { o.push_str(", "); } self.format(*e, v, o); }
+                o.push(']');
+            }
+            (V::G(items), TyDef::Struct { name, fields }) => {
+                let _ = write!(o, "{}(", short_name(name));
+                for (i, (v, (field, t))) in items.iter().zip(fields).enumerate() {
+                    let _ = write!(o, "{}{field}: ", if i > 0 { ", " } else { "" });
+                    self.format(*t, v, o);
+                }
+                o.push(')');
+            }
+            (V::E(tag, items), TyDef::Enum { name, variants }) => {
+                let (variant, types) = &variants[*tag as usize];
+                let short = short_name(name);
+                if !matches!(short, "Option" | "Result") { let _ = write!(o, "{short}."); }
+                o.push_str(variant);
+                if types.is_empty() { return; }
+                o.push('(');
+                for (i, (v, t)) in items.iter().zip(types).enumerate() { if i > 0 { o.push_str(", "); } self.format(*t, v, o); }
+                o.push(')');
+            }
+            (_, TyDef::Closure { .. }) => o.push_str("<closure>"),
+            (_, TyDef::Gen { .. }) => o.push_str("<generador>"),
+            (_, TyDef::Resource(_)) => o.push_str("<recurso>"),
+            (_, ty) => unreachable!("formato de {ty:?}"),
+        }
+    }
+
+    /// Suelta un valor. Con recursos, en el orden de la IR: lo último declarado, primero.
+    fn drop(&mut self, v: V, t: T) {
+        if !self.resources || !self.drops[t as usize] { return; }
+        match (v, self.def(t)) {
+            (V::R(id, tag), TyDef::Resource(kind)) if id != 0 => rt::drop_resource(kind, id, tag, self.host),
+            (V::A(items), TyDef::Array(e)) => for v in items.into_iter().rev() { self.drop(v, *e); },
+            (V::G(items), TyDef::Struct { .. } | TyDef::Closure { .. }) => {
+                for (i, v) in items.into_iter().enumerate().rev() { let t = self.field(t, 0, i); self.drop(v, t); }
+            }
+            (V::E(tag, items), _) => for (i, v) in items.into_iter().enumerate().rev() { let t = self.field(t, tag, i); self.drop(v, t); },
+            (V::Gen(g), _) => {
+                let locals = &self.p.funcs[g.func as usize].locals;
+                for (v, l) in g.locals.into_iter().zip(locals).rev() { if !l.is_ref { self.drop(v, l.ty); } }
+            }
+            _ => {}
+        }
+    }
+
+    fn to_ext(&self, t: T, v: V) -> Ext {
+        match (v, self.def(t)) {
+            (_, TyDef::Unit) => Ext::Unit,
+            (V::I(x), TyDef::Bool) => Ext::Bool(x != 0),
+            (V::I(x), _) => Ext::Int(x),
+            (V::F(x), _) => Ext::Float(x),
+            (V::S(s), _) => Ext::Str(s),
+            (V::R(id, tag), _) => Ext::Res(id, tag),
+            (V::A(items), TyDef::Array(e)) => match self.def(*e) {
+                TyDef::String => Ext::Strs(items.into_iter().map(|v| match v { V::S(s) => s, _ => Rc::default() }).collect()),
+                _ => Ext::Ints(items.iter().map(int).collect()),
+            },
+            // Un lugar vacío que la externa va a llenar.
+            (_, TyDef::String) => Ext::Str(Rc::default()),
+            (_, TyDef::Array(e)) => if matches!(self.def(*e), TyDef::String) { Ext::Strs(vec![]) } else { Ext::Ints(vec![]) },
+            (_, TyDef::Resource(_)) => Ext::Res(0, 0),
+            (_, TyDef::Bool) => Ext::Bool(false),
+            (_, TyDef::F32 | TyDef::F64) => Ext::Float(0.0),
+            (_, TyDef::Int(_)) => Ext::Int(0),
+            (_, ty) => panic!("una externa no puede recibir {ty:?}"),
+        }
+    }
+    fn from_ext(&self, _: T, e: Ext) -> V {
+        match e {
+            Ext::Unit => V::I(0),
+            Ext::Bool(b) => V::I(i64::from(b)),
+            Ext::Int(x) => V::I(x),
+            Ext::Float(x) => V::F(x),
+            Ext::Str(s) => V::S(s),
+            Ext::Strs(items) => V::A(Box::new(items.into_iter().map(V::S).collect())),
+            Ext::Ints(items) => V::A(Box::new(items.into_iter().map(V::I).collect())),
+            Ext::Res(id, tag) => V::R(id, tag),
+        }
+    }
+}
+
+/// Nombre con el que se escribe un struct o enum: sin módulo ni argumentos.
+pub fn short_name(name: &str) -> &str {
+    let head = name.split('<').next().unwrap_or(name);
+    head.rsplit('.').next().unwrap_or(head)
+}
+/// Sigue una referencia. SAFETY: `at` apunta a un valor vivo.
+#[inline(always)]
+unsafe fn deref(at: *mut V) -> *mut V { if let V::P(to) = unsafe { &*at } { *to } else { at } }
+fn child(v: &mut V, i: u32) -> *mut V {
+    match v { V::G(items) | V::E(_, items) => &mut items[i as usize], _ => unreachable!("campo de un valor vacío") }
+}
+fn clone(v: &V) -> V {
+    match v {
+        V::Nil => V::Nil,
+        V::I(x) => V::I(*x),
+        V::F(x) => V::F(*x),
+        V::S(s) => V::S(s.clone()),
+        V::A(items) => V::A(Box::new(items.iter().map(clone).collect())),
+        V::G(items) => V::G(items.iter().map(clone).collect()),
+        V::E(tag, items) => V::E(*tag, items.iter().map(clone).collect()),
+        V::P(at) => V::P(*at),
+        V::Gen(_) | V::R(..) => unreachable!("copia de un valor que no se copia"),
+    }
+}
+#[inline(always)]
+fn int(v: &V) -> i64 { match v { V::I(x) => *x, _ => unreachable!("entero") } }
+fn text(v: &V) -> &str { match v { V::S(s) => s, _ => unreachable!("texto") } }
+fn truth(b: bool) -> V { V::I(i64::from(b)) }
+/// Valor matemático de un entero guardado.
+fn wide(k: IntKind, x: i64) -> i128 { if k == IntKind::U64 { i128::from(x as u64) } else { i128::from(x) } }
+fn fit(k: IntKind, x: i128, verb: &str) -> R<V> {
+    let (lo, hi) = k.range();
+    if x < lo || x > hi { fail(format!("desbordamiento al {verb}")) } else { Ok(V::I(x as i64)) }
+}
+
+struct Fnv(u64);
+impl Fnv {
+    fn byte(&mut self, b: u8) { self.0 = (self.0 ^ u64::from(b)).wrapping_mul(0x100_0000_01b3); }
+    fn word(&mut self, x: u64) { x.to_le_bytes().into_iter().for_each(|b| self.byte(b)); }
+    fn end(self) -> u64 {
+        let mut h = self.0;
+        h ^= h >> 32;
+        h = h.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        h ^ (h >> 29)
+    }
+}
