@@ -23,6 +23,9 @@ impl External {
     }
 }
 
+/// Va tal cual al código generado.
+pub fn c_name(n: &str) -> bool { !n.is_empty() && !n.starts_with(|c: char| c.is_ascii_digit()) && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') }
+
 impl Checker {
     /// `None` si la función tiene cuerpo.
     pub fn external(&mut self, f: usize, args: &[T]) -> Option<External> {
@@ -76,6 +79,9 @@ impl Checker {
         if !self.modules[m].foreign {
             return Err(self.diag(m, d.name.span, "NX-E1601", "las funciones de C se declaran en un módulo aparte, marcado como no comprobado")
                 .help("pon la función en otro archivo, `nombre.n`, y aquí `@link(\"librería\") unsafe mod nombre;`"));
+        }
+        for n in d.external.iter().chain(&d.free) {
+            if !c_name(n) { return Err(self.diag(m, d.name.span, "NX-E1602", format!("`{n}` no es el nombre de una función de C"))); }
         }
         for (i, p) in params.iter().enumerate() {
             let s = d.params[i].ty.as_ref().map_or(d.params[i].name.span, |t| t.span);

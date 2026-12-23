@@ -28,6 +28,7 @@
 #if defined(_MSC_VER) && !defined(__clang__)
 #include <intrin.h>
 #define NX_CL
+#define NX_SYMBOL(s)
 #define NX_NORETURN __declspec(noreturn)
 #define NX_COLD __declspec(noinline)
 #define NX_INLINE static __forceinline

@@ -120,7 +120,9 @@ pub fn build(code: &str, options: &Options) -> Result<(), String> {
         let text = [out.stdout, out.stderr].concat();
         if !options.links.is_empty() {
             let shown = String::from_utf8_lossy(&text);
-            let names = missing_symbols(&shown);
+            // Con cl, el enlazador nombra el alias que pone el generador.
+            let real = |n: &str| code.split_once(&format!("/alternatename:{n}=")).and_then(|(_, r)| r.split('"').next().map(str::to_owned)).unwrap_or_else(|| n.to_owned());
+            let names: Vec<String> = missing_symbols(&shown).into_iter().map(real).collect();
             if !names.is_empty() {
                 let links = options.links.iter().map(|l| l.name.as_str()).collect::<Vec<_>>().join(", ");
                 return Err(format!("no están en las librerías de C ({links}): {}", names.join(", ")));

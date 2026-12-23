@@ -31,13 +31,11 @@ impl Gen<'_> {
     /// Declaraciones de C que usa el programa.
     pub(super) fn foreign_code(&mut self) -> String {
         let mut out = String::new();
-        let mut seen = HashSet::new();
         let p = self.p;
         let mut declare = |name: String, symbol: &str, ret: &str, params: &str| {
             // Con otro nombre no choca con lo que ya declaran las cabeceras del sistema.
-            // cl no sabe hacerlo: usa el nombre real y convierte si se declara dos veces.
-            let real = if seen.insert(symbol.to_owned()) { format!("extern {ret} {symbol}({params});\n#define {name} {symbol}") } else { format!("#define {name} (({ret}(*)({params})){symbol})") };
-            let _ = writeln!(out, "#ifdef NX_CL\n{real}\n#else\nextern {ret} {name}({params}) NX_SYMBOL({});\n#endif", c_string(symbol));
+            let _ = writeln!(out, "extern {ret} {name}({params}) NX_SYMBOL({});", c_string(symbol));
+            let _ = writeln!(out, "#ifdef NX_CL\n#pragma comment(linker,\"/alternatename:{name}={symbol}\")\n#endif");
         };
         for (i, f) in p.foreign.iter().enumerate() {
             let params: Vec<_> = f.params.iter().map(|(m, t)| self.c_type(*m, *t)).collect();

@@ -320,6 +320,9 @@ impl Checker {
                     if matches!(a.body, AdtBody::Handle(_)) && !self.modules[m].foreign {
                         return Err(self.diag(m, a.name.span, "NX-E1601", format!("`struct {};` es un puntero de C y solo se declara en un `unsafe mod`", a.name.name)).help("un struct normal lleva sus campos entre llaves"));
                     }
+                    if let AdtBody::Handle(Some(close)) = &a.body && !crate::foreign::c_name(close) {
+                        return Err(self.diag(m, a.name.span, "NX-E1602", format!("`{close}` no es el nombre de una función de C")));
+                    }
                     let owner = self.new_owner(a.generics.iter().map(|g| g.name.name.clone()).collect());
                     let mut derives = vec![];
                     for x in &a.derives {
