@@ -1,0 +1,933 @@
+//! Generador nativo: IR -> un único `.c` autocontenido.
+//!
+//! El intérprete es la referencia de comportamiento. Cada función de Nexo es una función
+//! de C, cada local una variable y cada instrucción unas pocas sentencias; optimizar es
+//! trabajo del compilador de C. Mover un valor vacía su origen, así que soltarlo después
+//! no hace nada y no hacen falta banderas.
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fmt::Write;
+
+use crate::ir::*;
+
+const CORE: &str = include_str!("../rt/nx_core.h");
+const STD: &str = include_str!("../rt/nx_std.h");
+
+/// Código C completo del programa.
+pub fn generate(program: &Program) -> String {
+    let mut g = Gen::new(program);
+    let mut bodies = String::new();
+    let mut protos = String::new();
+    for f in 0..program.funcs.len() {
+        let signature = g.signature(f as F);
+        let _ = writeln!(protos, "{signature};");
+        g.function(f as F, &signature, &mut bodies);
+    }
+    g.entry(&mut bodies);
+    let (helper_protos, helper_bodies) = g.helper_code();
+    let types = g.type_code();
+    let mut out = String::from("static const char* const nx_files[]={");
+    for (name, _) in &program.files {
+        let _ = write!(out, "{},", c_string(name));
+    }
+    out.push_str("0};\n");
+    out.push_str(CORE);
+    for name in &g.externs {
+        let _ = writeln!(out, "#define NX_USE_{name}");
+    }
+    out += &types;
+    out.push_str(STD);
+    out += &helper_protos;
+    out += &protos;
+    out += &g.strings;
+    out += &helper_bodies;
+    out += &bodies;
+    out
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Helper { Copy, Drop, Eq, Cmp, Hash, Format }
+
+struct Gen<'p> {
+    p: &'p Program,
+    /// Nombre en C de cada tipo.
+    names: Vec<String>,
+    wanted: HashSet<(Helper, T)>,
+    pending: Vec<(Helper, T)>,
+    externs: BTreeSet<String>,
+    strings: String,
+    string_ids: HashMap<String, usize>,
+    lines: Vec<Vec<usize>>,
+    /// Sentencias de la función en curso, y si sus locales viven en un marco.
+    o: String,
+    func: F,
+    framed: bool,
+}
+
+fn mangle(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c);
+        } else if c.is_alphanumeric() {
+            let _ = write!(out, "u{:x}", c as u32);
+        } else if !out.ends_with('_') {
+            out.push('_');
+        }
+    }
+    out.trim_matches('_').to_owned()
+}
+
+/// Literal de C con cualquier contenido, solo en ASCII.
+fn c_string(text: &str) -> String {
+    let mut out = String::from("\"");
+    for b in text.bytes() {
+        match b {
+            b'"' | b'\\' | b'?' => { out.push('\\'); out.push(b as char) }
+            0x20..0x7f => out.push(b as char),
+            _ => { let _ = write!(out, "\\{b:03o}"); }
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Nombre con el que se escribe un struct o enum: sin módulo ni argumentos.
+fn short_name(name: &str) -> &str {
+    let head = name.split('<').next().unwrap_or(name);
+    head.rsplit('.').next().unwrap_or(head)
+}
+
+fn int_c(k: IntKind) -> &'static str {
+    match k {
+        IntKind::I8 => "int8_t", IntKind::I16 => "int16_t", IntKind::I32 => "int32_t", IntKind::I64 => "nx_i64",
+        IntKind::U8 => "uint8_t", IntKind::U16 => "uint16_t", IntKind::U32 => "uint32_t", IntKind::U64 => "nx_u64",
+    }
+}
+
+fn int_literal(k: IntKind, v: i128) -> String {
+    match k {
+        IntKind::I64 if v == i64::MIN as i128 => "INT64_MIN".into(),
+        IntKind::I64 => format!("INT64_C({v})"),
+        IntKind::U64 => format!("UINT64_C({v})"),
+        IntKind::U32 => format!("{v}u"),
+        IntKind::I32 if v == i32::MIN as i128 => "INT32_MIN".into(),
+        _ => format!("({}){v}", int_c(k)),
+    }
+}
+
+/// Un operando ya escrito y, si se movió, el local que hay que vaciar después.
+struct Val { text: String, moved: Option<L> }
+
+impl<'p> Gen<'p> {
+    fn new(p: &'p Program) -> Self {
+        let mut g = Self {
+            p, names: vec![], wanted: HashSet::new(), pending: vec![], externs: BTreeSet::new(),
+            strings: String::new(), string_ids: HashMap::new(), lines: vec![],
+            o: String::new(), func: 0, framed: false,
+        };
+        let mut used = HashSet::new();
+        for t in 0..p.types.len() {
+            let name = match &p.types[t] {
+                TyDef::Unit => "nx_unit".into(),
+                TyDef::Bool => "nx_bool".into(),
+                TyDef::Int(k) => int_c(*k).into(),
+                TyDef::F32 => "float".into(),
+                TyDef::F64 => "double".into(),
+                TyDef::String => "nx_str".into(),
+                TyDef::Resource(_) => "nx_u64".into(),
+                TyDef::Gen { func, .. } => format!("G{func}*"),
+                _ => {
+                    let base = format!("nx_t_{}", mangle(&g.text(t as T)));
+                    if used.insert(base.clone()) { base } else { format!("{base}_{t}") }
+                }
+            };
+            g.names.push(name);
+        }
+        for (_, text) in &p.files {
+            g.lines.push(std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).collect());
+        }
+        g
+    }
+
+    fn text(&self, t: T) -> String {
+        match &self.p.types[t as usize] {
+            TyDef::Unit => "Unit".into(),
+            TyDef::Bool => "Bool".into(),
+            TyDef::Int(k) => k.name().into(),
+            TyDef::F32 => "F32".into(),
+            TyDef::F64 => "F64".into(),
+            TyDef::String => "String".into(),
+            TyDef::Array(e) => format!("Array<{}>", self.text(*e)),
+            TyDef::Struct { name, .. } | TyDef::Enum { name, .. } => name.clone(),
+            TyDef::Closure { func, .. } => format!("Closure{func}"),
+            TyDef::Gen { func, .. } => format!("Gen{func}"),
+            TyDef::Resource(name) => format!("Resource_{name}"),
+        }
+    }
+    fn def(&self, t: T) -> &'p TyDef { &self.p.types[t as usize] }
+    fn c(&self, t: T) -> &str { &self.names[t as usize] }
+    fn droppable(&self, t: T) -> bool { self.p.needs_drop(t) }
+
+    /// Posición empaquetada: archivo, línea y columna.
+    fn at(&self, loc: Loc) -> String {
+        let file = loc.file as usize;
+        let (Some(lines), Some((_, text))) = (self.lines.get(file), self.p.files.get(file)) else {
+            return "0".into();
+        };
+        let start = (loc.start as usize).min(text.len());
+        let line = lines.partition_point(|&at| at <= start);
+        let column = text.get(lines[line - 1]..start).map_or(0, |s| s.chars().count()) + 1;
+        format!("UINT64_C({})", (file as u64) << 48 | (line as u64 & 0xFFF_FFFF) << 20 | (column as u64).min(0xF_FFFF))
+    }
+
+    fn string(&mut self, text: &str) -> String {
+        if text.is_empty() { return "nx_str_lit(\"\")".into(); }
+        let next = self.string_ids.len();
+        let id = *self.string_ids.entry(text.to_owned()).or_insert(next);
+        if id == next {
+            // MSVC limita la longitud de los literales; los largos van byte a byte.
+            if text.len() > 8000 {
+                let bytes: Vec<_> = text.bytes().map(|b| (b as i8).to_string()).collect();
+                let _ = writeln!(self.strings, "static const char d{id}[]={{{}}};\nstatic const nx_str s{id}={{d{id},{},0}};", bytes.join(","), text.len());
+            } else {
+                let _ = writeln!(self.strings, "static const nx_str s{id}=NX_STR({});", c_string(text));
+            }
+        }
+        format!("s{id}")
+    }
+
+    // ---- Operaciones por tipo ----
+
+    fn helper(&mut self, h: Helper, t: T) -> String {
+        if self.wanted.insert((h, t)) { self.pending.push((h, t)); }
+        let kind = match h {
+            Helper::Copy => "copy", Helper::Drop => "drop", Helper::Eq => "eq",
+            Helper::Cmp => "cmp", Helper::Hash => "hash", Helper::Format => "fmt",
+        };
+        format!("nx_{kind}_{t}")
+    }
+    /// Expresión: copia propia del valor en `at` (un lugar).
+    fn copy(&mut self, t: T, at: &str) -> String {
+        if !self.droppable(t) { return at.into(); }
+        if matches!(self.def(t), TyDef::String) { return format!("nx_str_copy(&{at})"); }
+        format!("{}(&{at})", self.helper(Helper::Copy, t))
+    }
+    fn drop(&mut self, t: T, at: &str) -> String {
+        if !self.droppable(t) { return String::new(); }
+        if matches!(self.def(t), TyDef::String) { return format!("nx_str_drop(&{at});"); }
+        format!("{}(&{at});", self.helper(Helper::Drop, t))
+    }
+    /// Deja el lugar de forma que soltarlo no haga nada.
+    fn clear(&self, t: T, at: &str) -> String {
+        if !self.droppable(t) { return String::new(); }
+        match self.def(t) {
+            TyDef::String => format!("{at}.b=0;"),
+            TyDef::Array(_) => format!("{at}.p=0;{at}.n={at}.c=0;"),
+            TyDef::Struct { fields, .. } => fields.iter().enumerate()
+                .map(|(i, (_, t))| self.clear(*t, &format!("{at}.f{i}"))).collect(),
+            TyDef::Enum { .. } => format!("{at}.tag=NX_VACIO;"),
+            TyDef::Closure { caps, .. } => caps.iter().enumerate().filter(|(_, c)| c.1 == CapMode::Own)
+                .map(|(i, c)| self.clear(c.2, &format!("{at}.c{i}"))).collect(),
+            _ => format!("{at}=0;"),
+        }
+    }
+    fn eq(&mut self, t: T, a: &str, b: &str) -> String {
+        match self.def(t) {
+            TyDef::Unit => "1".into(),
+            TyDef::Bool | TyDef::Int(_) | TyDef::F32 | TyDef::F64 | TyDef::Resource(_) | TyDef::Gen { .. } => format!("({a}=={b})"),
+            TyDef::String => format!("nx_str_eq(&{a},&{b})"),
+            _ => format!("{}(&{a},&{b})", self.helper(Helper::Eq, t)),
+        }
+    }
+    fn cmp(&mut self, t: T, a: &str, b: &str) -> String {
+        match self.def(t) {
+            TyDef::Unit => "0".into(),
+            TyDef::String => format!("nx_str_cmp(&{a},&{b})"),
+            TyDef::Array(_) | TyDef::Struct { .. } | TyDef::Enum { .. } | TyDef::Closure { .. } => {
+                format!("{}(&{a},&{b})", self.helper(Helper::Cmp, t))
+            }
+            _ => format!("({a}<{b}?-1:{a}>{b})"),
+        }
+    }
+    fn hash(&mut self, t: T, at: &str) -> String {
+        match self.def(t) {
+            TyDef::Unit => String::new(),
+            TyDef::Int(k) if k.signed() => format!("h=nx_hash_u64(h,(nx_u64)(nx_i64){at});"),
+            TyDef::Bool | TyDef::Int(_) | TyDef::Resource(_) => format!("h=nx_hash_u64(h,(nx_u64){at});"),
+            TyDef::F32 | TyDef::F64 => format!("h=nx_hash_f64(h,{at});"),
+            TyDef::String => format!("h=nx_hash_str(h,&{at});"),
+            _ => format!("h={}(h,&{at});", self.helper(Helper::Hash, t)),
+        }
+    }
+    /// Añade el texto del valor al constructor `b` (un puntero).
+    fn format(&mut self, t: T, at: &str, inner: bool, b: &str) -> String {
+        match self.def(t) {
+            TyDef::Unit => format!("nx_sb_put({b},\"()\",2);"),
+            TyDef::Bool => format!("nx_sb_cstr({b},{at}?\"true\":\"false\");"),
+            TyDef::Int(IntKind::U64) => format!("nx_sb_u64({b},{at});"),
+            TyDef::Int(_) => format!("nx_sb_i64({b},{at});"),
+            TyDef::F32 => format!("nx_sb_f32({b},{at});"),
+            TyDef::F64 => format!("nx_sb_f64({b},{at});"),
+            TyDef::String if inner => format!("nx_sb_quoted({b},&{at});"),
+            TyDef::String => format!("nx_sb_put({b},{at}.p,{at}.n);"),
+            TyDef::Closure { .. } => format!("nx_sb_cstr({b},\"<closure>\");"),
+            TyDef::Gen { .. } => format!("nx_sb_cstr({b},\"<generador>\");"),
+            TyDef::Resource(_) => format!("nx_sb_cstr({b},\"<recurso>\");"),
+            _ => format!("{}({b},&{at});", self.helper(Helper::Format, t)),
+        }
+    }
+
+    fn helper_code(&mut self) -> (String, String) {
+        let (mut protos, mut bodies) = (String::new(), String::new());
+        while let Some((h, t)) = self.pending.pop() {
+            let name = self.helper(h, t);
+            let c = self.c(t).to_owned();
+            let (signature, body) = match h {
+                Helper::Copy => (format!("static {c} {name}(const {c}* a)"), self.copy_body(t, &c)),
+                Helper::Drop => (format!("static void {name}({c}* a)"), self.drop_body(t)),
+                Helper::Eq => (format!("static nx_bool {name}(const {c}* a,const {c}* b)"), self.eq_body(t)),
+                Helper::Cmp => (format!("static int {name}(const {c}* a,const {c}* b)"), self.cmp_body(t)),
+                Helper::Hash => (format!("static nx_u64 {name}(nx_u64 h,const {c}* a)"), self.hash_body(t)),
+                Helper::Format => (format!("static void {name}(nx_sb* b,const {c}* a)"), self.format_body(t)),
+            };
+            let _ = writeln!(protos, "{signature};");
+            let _ = writeln!(bodies, "{signature}{{{body}}}");
+        }
+        (protos, bodies)
+    }
+
+    /// `f(índice de variante, índice de payload, tipo, lugar relativo)` por cada payload.
+    fn cases(&mut self, variants: &[(String, Vec<T>)], mut f: impl FnMut(&mut Self, usize, usize, T, &str) -> String) -> String {
+        let mut out = String::new();
+        for (v, (_, payload)) in variants.iter().enumerate() {
+            let body: String = payload.iter().enumerate()
+                .map(|(i, t)| f(self, v, i, *t, &format!("u.v{v}.f{i}"))).collect();
+            if !body.is_empty() { let _ = write!(out, "case {v}:{body}break;"); }
+        }
+        out
+    }
+    fn copy_body(&mut self, t: T, c: &str) -> String {
+        match self.def(t) {
+            TyDef::Array(e) => {
+                let ec = self.c(*e).to_owned();
+                let fill = if self.droppable(*e) {
+                    let each = self.copy(*e, "a->p[i]");
+                    format!("nx_i64 i;for(i=0;i<a->n;i++)r.p[i]={each};")
+                } else {
+                    format!("memcpy(r.p,a->p,(size_t)a->n*sizeof({ec}));")
+                };
+                format!("{c} r;r.p=0;r.n=r.c=a->n;if(a->n){{r.p=({ec}*)nx_alloc(nx_bytes(a->n,sizeof({ec})));{fill}}}return r;")
+            }
+            TyDef::Struct { fields, .. } => {
+                let mut body = format!("{c} r=*a;");
+                for (i, (_, t)) in fields.iter().enumerate() {
+                    if self.droppable(*t) { let v = self.copy(*t, &format!("a->f{i}")); let _ = write!(body, "r.f{i}={v};"); }
+                }
+                body + "return r;"
+            }
+            TyDef::Enum { variants, .. } => {
+                let cases = self.cases(variants, |g, _, _, t, at| {
+                    if g.droppable(t) { format!("r.{at}={};", g.copy(t, &format!("a->{at}"))) } else { String::new() }
+                });
+                format!("{c} r=*a;switch(a->tag){{{cases}default:break;}}return r;")
+            }
+            TyDef::Closure { caps, .. } => {
+                let mut body = format!("{c} r=*a;");
+                for (i, (_, mode, t)) in caps.iter().enumerate() {
+                    if *mode == CapMode::Own && self.droppable(*t) { let v = self.copy(*t, &format!("a->c{i}")); let _ = write!(body, "r.c{i}={v};"); }
+                }
+                body + "return r;"
+            }
+            other => unreachable!("copia de {other:?}"),
+        }
+    }
+    fn drop_body(&mut self, t: T) -> String {
+        match self.def(t) {
+            TyDef::Array(e) => {
+                let each = self.drop(*e, "a->p[i]");
+                let each = if each.is_empty() { each } else { format!("nx_i64 i;for(i=0;i<a->n;i++){{{each}}}") };
+                format!("{each}nx_free(a->p);")
+            }
+            TyDef::Struct { fields, .. } => fields.iter().enumerate()
+                .map(|(i, (_, t))| self.drop(*t, &format!("a->f{i}"))).collect(),
+            TyDef::Enum { variants, .. } => {
+                let cases = self.cases(variants, |g, _, _, t, at| g.drop(t, &format!("a->{at}")));
+                format!("switch(a->tag){{{cases}default:break;}}")
+            }
+            TyDef::Closure { caps, .. } => caps.iter().enumerate().filter(|(_, c)| c.1 == CapMode::Own)
+                .map(|(i, c)| self.drop(c.2, &format!("a->c{i}"))).collect(),
+            TyDef::Resource(name) => {
+                self.externs.insert(name.clone());
+                format!("if(*a)nx_{name}(*a);")
+            }
+            TyDef::Gen { func, .. } => {
+                let mut body = format!("G{func}* s=*a;if(!s)return;");
+                for (i, local) in self.p.funcs[*func as usize].locals.iter().enumerate().rev() {
+                    if !local.is_ref { body += &self.drop(local.ty, &format!("s->l{i}")); }
+                }
+                body + "nx_free(s);"
+            }
+            other => unreachable!("liberación de {other:?}"),
+        }
+    }
+    fn eq_body(&mut self, t: T) -> String {
+        match self.def(t) {
+            TyDef::Array(e) => {
+                let each = self.eq(*e, "a->p[i]", "b->p[i]");
+                format!("nx_i64 i;if(a->n!=b->n)return 0;for(i=0;i<a->n;i++)if(!{each})return 0;return 1;")
+            }
+            TyDef::Struct { fields, .. } => fields.iter().enumerate()
+                .map(|(i, (_, t))| format!("if(!{})return 0;", self.eq(*t, &format!("a->f{i}"), &format!("b->f{i}")))).collect::<String>() + "return 1;",
+            TyDef::Enum { variants, .. } => {
+                let cases = self.cases(variants, |g, _, _, t, at| format!("if(!{})return 0;", g.eq(t, &format!("a->{at}"), &format!("b->{at}"))));
+                format!("if(a->tag!=b->tag)return 0;switch(a->tag){{{cases}default:break;}}return 1;")
+            }
+            TyDef::Closure { caps, .. } => caps.iter().enumerate().map(|(i, (_, mode, t))| {
+                let (a, b) = (format!("a->c{i}"), format!("b->c{i}"));
+                if *mode == CapMode::Ref { format!("if({a}!={b})return 0;") } else { format!("if(!{})return 0;", self.eq(*t, &a, &b)) }
+            }).collect::<String>() + "return 1;",
+            other => unreachable!("igualdad de {other:?}"),
+        }
+    }
+    fn cmp_body(&mut self, t: T) -> String {
+        match self.def(t) {
+            TyDef::Array(e) => {
+                let each = self.cmp(*e, "a->p[i]", "b->p[i]");
+                format!("nx_i64 i,n=a->n<b->n?a->n:b->n;for(i=0;i<n;i++){{int c={each};if(c)return c;}}return a->n<b->n?-1:a->n>b->n;")
+            }
+            TyDef::Struct { fields, .. } => fields.iter().enumerate().fold("int c;".to_owned(), |out, (i, (_, t))| {
+                out + &format!("c={};if(c)return c;", self.cmp(*t, &format!("a->f{i}"), &format!("b->f{i}")))
+            }) + "return 0;",
+            TyDef::Enum { variants, .. } => {
+                let cases = self.cases(variants, |g, _, _, t, at| format!("c={};if(c)return c;", g.cmp(t, &format!("a->{at}"), &format!("b->{at}"))));
+                format!("int c;if(a->tag!=b->tag)return a->tag<b->tag?-1:1;switch(a->tag){{{cases}default:break;}}return 0;")
+            }
+            other => unreachable!("orden de {other:?}"),
+        }
+    }
+    fn hash_body(&mut self, t: T) -> String {
+        match self.def(t) {
+            TyDef::Array(e) => {
+                let each = self.hash(*e, "a->p[i]");
+                format!("nx_i64 i;h=nx_hash_u64(h,(nx_u64)a->n);for(i=0;i<a->n;i++){{{each}}}return h;")
+            }
+            TyDef::Struct { fields, .. } => fields.iter().enumerate()
+                .map(|(i, (_, t))| self.hash(*t, &format!("a->f{i}"))).collect::<String>() + "return h;",
+            TyDef::Enum { variants, .. } => {
+                let cases = self.cases(variants, |g, _, _, t, at| g.hash(t, &format!("a->{at}")));
+                format!("h=nx_hash_u64(h,a->tag);switch(a->tag){{{cases}default:break;}}return h;")
+            }
+            other => unreachable!("hash de {other:?}"),
+        }
+    }
+    fn format_body(&mut self, t: T) -> String {
+        match self.def(t) {
+            TyDef::Array(e) => {
+                let each = self.format(*e, "a->p[i]", true, "b");
+                format!("nx_i64 i;nx_sb_char(b,'[');for(i=0;i<a->n;i++){{if(i)nx_sb_put(b,\", \",2);{each}}}nx_sb_char(b,']');")
+            }
+            TyDef::Struct { name, fields } => {
+                let mut body = format!("nx_sb_cstr(b,{});", c_string(&format!("{}(", short_name(name))));
+                for (i, (field, t)) in fields.iter().enumerate() {
+                    let label = format!("{}{field}: ", if i == 0 { "" } else { ", " });
+                    let value = self.format(*t, &format!("a->f{i}"), true, "b");
+                    let _ = write!(body, "nx_sb_cstr(b,{});{value}", c_string(&label));
+                }
+                body + "nx_sb_char(b,')');"
+            }
+            TyDef::Enum { name, variants } => {
+                let short = short_name(name);
+                let prefix = if matches!(short, "Option" | "Result") { String::new() } else { format!("{short}.") };
+                let mut cases = String::new();
+                for (v, (variant, payload)) in variants.iter().enumerate() {
+                    let open = format!("{prefix}{variant}{}", if payload.is_empty() { "" } else { "(" });
+                    let _ = write!(cases, "case {v}:nx_sb_cstr(b,{});", c_string(&open));
+                    for (i, t) in payload.iter().enumerate() {
+                        if i > 0 { cases += "nx_sb_put(b,\", \",2);"; }
+                        cases += &self.format(*t, &format!("a->u.v{v}.f{i}"), true, "b");
+                    }
+                    cases += if payload.is_empty() { "break;" } else { "nx_sb_char(b,')');break;" };
+                }
+                format!("switch(a->tag){{{cases}default:break;}}")
+            }
+            other => unreachable!("formato de {other:?}"),
+        }
+    }
+
+    // ---- Declaraciones ----
+
+    fn type_code(&mut self) -> String {
+        let mut out = String::new();
+        for t in 0..self.p.types.len() {
+            match &self.p.types[t] {
+                TyDef::Array(_) | TyDef::Struct { .. } | TyDef::Enum { .. } | TyDef::Closure { .. } => {
+                    let c = &self.names[t];
+                    let _ = writeln!(out, "typedef struct {c} {c};");
+                }
+                TyDef::Gen { func, .. } => { let _ = writeln!(out, "typedef struct G{func} G{func};"); }
+                _ => {}
+            }
+        }
+        let mut done = vec![false; self.p.types.len()];
+        for t in 0..self.p.types.len() { self.define(t as T, &mut done, &mut out); }
+        for (i, f) in self.p.funcs.iter().enumerate() {
+            if f.generator.is_some() {
+                let _ = write!(out, "struct G{i}{{int at;");
+                for (l, local) in f.locals.iter().enumerate() {
+                    let _ = write!(out, "{}{} l{l};", self.c(local.ty), if local.is_ref { "*" } else { "" });
+                }
+                out += "};\n";
+            }
+        }
+        out
+    }
+    /// Define un tipo después de los que contiene por valor.
+    fn define(&self, t: T, done: &mut [bool], out: &mut String) {
+        if std::mem::replace(&mut done[t as usize], true) { return; }
+        let mut fields = String::new();
+        match self.def(t) {
+            TyDef::Array(e) => { let _ = write!(fields, "{}* p;nx_i64 n,c;", self.c(*e)); }
+            TyDef::Struct { fields: list, .. } => {
+                for (i, (_, t)) in list.iter().enumerate() {
+                    self.define(*t, done, out);
+                    let _ = write!(fields, "{} f{i};", self.c(*t));
+                }
+            }
+            TyDef::Enum { variants, .. } => {
+                fields += if variants.len() < 255 { "uint8_t tag;" } else { "uint32_t tag;" };
+                let mut union = String::new();
+                for (v, (_, payload)) in variants.iter().enumerate() {
+                    if payload.is_empty() { continue; }
+                    union += "struct{";
+                    for (i, t) in payload.iter().enumerate() {
+                        self.define(*t, done, out);
+                        let _ = write!(union, "{} f{i};", self.c(*t));
+                    }
+                    let _ = write!(union, "}}v{v};");
+                }
+                if !union.is_empty() { let _ = write!(fields, "union{{{union}}}u;"); }
+            }
+            TyDef::Closure { caps, .. } => {
+                for (i, (_, mode, t)) in caps.iter().enumerate() {
+                    if *mode == CapMode::Own { self.define(*t, done, out); }
+                    let _ = write!(fields, "{}{} c{i};", self.c(*t), if *mode == CapMode::Ref { "*" } else { "" });
+                }
+            }
+            _ => return,
+        }
+        if fields.is_empty() { fields += "char nada;"; }
+        let _ = writeln!(out, "struct {}{{{fields}}};", self.c(t));
+    }
+
+    fn fname(&self, f: F) -> String {
+        let mut name = mangle(&self.p.funcs[f as usize].name);
+        name.truncate(48);
+        format!("f{f}_{name}")
+    }
+    fn signature(&self, f: F) -> String {
+        let func = &self.p.funcs[f as usize];
+        if let Some(item) = func.generator {
+            return format!("static nx_bool {}(G{f}* s,{}* out)", self.fname(f), self.c(item));
+        }
+        let params: Vec<_> = func.locals[..func.params as usize].iter().enumerate()
+            .map(|(i, l)| format!("{}{} l{i}", self.c(l.ty), if l.is_ref { "*" } else { "" })).collect();
+        let params = if params.is_empty() { "void".into() } else { params.join(",") };
+        format!("static {} {}({params})", self.c(func.ret), self.fname(f))
+    }
+
+    fn entry(&mut self, out: &mut String) {
+        let main = &self.p.funcs[self.p.main as usize];
+        let (name, ret) = (self.fname(self.p.main), main.ret);
+        let body = match self.def(ret) {
+            TyDef::Enum { variants, .. } => {
+                let error = variants.get(1).and_then(|(_, payload)| payload.first().copied());
+                let text = error.map_or(String::new(), |t| self.format(t, "r.u.v1.f0", false, "&b"));
+                format!(
+                    "{} r={name}();nx_sb b={{0}};if(r.tag==0)return 0;nx_sb_cstr(&b,\"error: \");{text}nx_sb_char(&b,'\\n');nx_err_bytes(b.b->data,b.b->used);return 1;",
+                    self.c(ret)
+                )
+            }
+            _ => format!("{name}();return 0;"),
+        };
+        let _ = writeln!(out, "static int nx_program(void){{{body}}}");
+    }
+
+    // ---- Funciones ----
+
+    fn function(&mut self, f: F, signature: &str, out: &mut String) {
+        let func = &self.p.funcs[f as usize];
+        self.func = f;
+        self.framed = func.generator.is_some();
+        self.o.clear();
+        let mut targets = vec![false; func.code.len() + 1];
+        let mut calls = false;
+        for ins in &func.code {
+            match ins {
+                Inst::Jump(to) => targets[*to as usize] = true,
+                Inst::Br(_, yes, no) => { targets[*yes as usize] = true; targets[*no as usize] = true; }
+                Inst::Call(..) | Inst::Next(..) => calls = true,
+                _ => {}
+            }
+        }
+        let _ = writeln!(out, "/* {} */\n{signature}{{", func.name.replace("*/", "* /"));
+        if !self.framed {
+            for (i, l) in func.locals.iter().enumerate().skip(func.params as usize) {
+                let zero = if !l.is_ref && self.droppable(l.ty) { "={0}" } else { "" };
+                let _ = write!(out, " {}{} l{i}{zero};", self.c(l.ty), if l.is_ref { "*" } else { "" });
+            }
+            out.push('\n');
+        }
+        if calls {
+            let at = self.at(func.locs.first().copied().unwrap_or_default());
+            let _ = writeln!(out, " if(NX_UNLIKELY(nx_sp()<nx_stack_limit))nx_fail({at},\"se agotó la pila de llamadas\");");
+        }
+        if self.framed {
+            out.push_str(" switch(s->at){case 0:break;");
+            for (i, ins) in func.code.iter().enumerate() {
+                if matches!(ins, Inst::Yield(_)) { let _ = write!(out, "case {}:goto Y{i};", i + 1); }
+            }
+            out.push_str("default:return 0;}\n");
+        }
+        for (i, ins) in func.code.iter().enumerate() {
+            if targets[i] { let _ = writeln!(self.o, "B{i}:;"); }
+            self.o.push(' ');
+            self.inst(i, ins, func.locs.get(i).copied().unwrap_or_default());
+            self.o.push('\n');
+        }
+        if targets[func.code.len()] { let _ = writeln!(self.o, "B{}:;", func.code.len()); }
+        out.push_str(&self.o);
+        out.push_str(" NX_UNREACHABLE();\n}\n");
+    }
+
+    fn local(&self, l: L) -> &'p Local { &self.p.funcs[self.func as usize].locals[l as usize] }
+    fn var(&self, l: L) -> String { if self.framed { format!("s->l{l}") } else { format!("l{l}") } }
+    /// Lugar que nombra un local, siguiendo su puntero si es una referencia.
+    fn base(&self, l: L) -> String { if self.local(l).is_ref { format!("(*{})", self.var(l)) } else { self.var(l) } }
+
+    fn constant(&mut self, c: &Const, t: T) -> String {
+        match (c, self.def(t)) {
+            (Const::Unit, _) => "0".into(),
+            (Const::Bool(b), _) => u8::from(*b).to_string(),
+            (Const::Int(v), TyDef::Int(k)) => int_literal(*k, *v),
+            (Const::Int(v), TyDef::F32) => float_literal(*v as f32 as f64, true),
+            (Const::Int(v), _) => float_literal(*v as f64, false),
+            (Const::Float(v), TyDef::F32) => float_literal(*v, true),
+            (Const::Float(v), _) => float_literal(*v, false),
+            (Const::Str(s), _) => self.string(s),
+        }
+    }
+    fn val(&mut self, o: &Opnd, t: T) -> Val {
+        match o {
+            Opnd::Const(c) => Val { text: self.constant(c, t), moved: None },
+            Opnd::Local(l) => {
+                let moved = !self.local(*l).is_ref && self.droppable(self.local(*l).ty);
+                Val { text: self.base(*l), moved: moved.then_some(*l) }
+            }
+        }
+    }
+    fn emptied(&self, v: &Val) -> String {
+        v.moved.map_or(String::new(), |l| self.clear(self.local(l).ty, &self.var(l)))
+    }
+    /// Escribe las comprobaciones de límites y devuelve el lugar y su tipo.
+    fn place(&mut self, p: &Place, at: &str) -> (String, T) {
+        let (mut text, mut t) = (self.base(p.base), self.local(p.base).ty);
+        for step in &p.proj {
+            match (step, self.def(t)) {
+                (Proj::Field(i), TyDef::Struct { fields, .. }) => { let _ = write!(text, ".f{i}"); t = fields[*i as usize].1; }
+                (Proj::Field(i), TyDef::Closure { caps, .. }) => {
+                    let (_, mode, ty) = &caps[*i as usize];
+                    text = if *mode == CapMode::Ref { format!("(*{text}.c{i})") } else { format!("{text}.c{i}") };
+                    t = *ty;
+                }
+                (Proj::Payload(v, i), TyDef::Enum { variants, .. }) => { let _ = write!(text, ".u.v{v}.f{i}"); t = variants[*v as usize].1[*i as usize]; }
+                (Proj::Index(o), TyDef::Array(e)) => {
+                    let (index, big) = match o {
+                        Opnd::Const(Const::Int(v)) => (int_literal(IntKind::I64, *v), false),
+                        Opnd::Const(c) => unreachable!("índice {c:?}"),
+                        Opnd::Local(l) => (self.base(*l), matches!(self.def(self.local(*l).ty), TyDef::Int(IntKind::U64))),
+                    };
+                    let _ = write!(self.o, "if(NX_UNLIKELY((nx_u64)({index})>=(nx_u64){text}.n))nx_fail_index({at},(nx_i64)({index}),{},{text}.n);", u8::from(big));
+                    let _ = write!(text, ".p[{index}]");
+                    t = *e;
+                }
+                (step, ty) => unreachable!("proyección {step:?} de {ty:?}"),
+            }
+        }
+        (text, t)
+    }
+    /// Argumentos de una llamada y lo que hay que vaciar después de hacerla.
+    fn args(&mut self, args: &[Arg], types: &[T], at: &str) -> (Vec<String>, String) {
+        let (mut list, mut after) = (vec![], String::new());
+        for (i, arg) in args.iter().enumerate() {
+            match arg {
+                Arg::Val(o) => {
+                    let t = types.get(i).copied().unwrap_or_else(|| self.opnd_type(o));
+                    let v = self.val(o, t);
+                    after += &self.emptied(&v);
+                    list.push(v.text);
+                }
+                Arg::Ref(p) => { let (place, _) = self.place(p, at); list.push(format!("&{place}")); }
+            }
+        }
+        (list, after)
+    }
+    /// Tipo de un operando sin destino que lo diga: solo las llamadas externas.
+    fn opnd_type(&self, o: &Opnd) -> T {
+        let find = |want: fn(&TyDef) -> bool| self.p.types.iter().position(want).unwrap_or(0) as T;
+        match o {
+            Opnd::Local(l) => self.local(*l).ty,
+            Opnd::Const(Const::Unit) => find(|t| matches!(t, TyDef::Unit)),
+            Opnd::Const(Const::Bool(_)) => find(|t| matches!(t, TyDef::Bool)),
+            Opnd::Const(Const::Int(_)) => find(|t| matches!(t, TyDef::Int(IntKind::I64))),
+            Opnd::Const(Const::Float(_)) => find(|t| matches!(t, TyDef::F64)),
+            Opnd::Const(Const::Str(_)) => find(|t| matches!(t, TyDef::String)),
+        }
+    }
+
+    fn inst(&mut self, index: usize, ins: &Inst, loc: Loc) {
+        let at = self.at(loc);
+        let at = at.as_str();
+        // `d` es el destino, ya vacío.
+        let dest = |g: &Self, l: &L| (g.base(*l), g.local(*l).ty);
+        let text = match ins {
+            Inst::Const(l, c) => { let (d, t) = dest(self, l); format!("{d}={};", self.constant(c, t)) }
+            Inst::Copy(l, p) => {
+                let (d, _) = dest(self, l);
+                let (p, t) = self.place(p, at);
+                format!("{d}={};", self.copy(t, &p))
+            }
+            Inst::Take(l, p) => {
+                let (d, _) = dest(self, l);
+                let (p, t) = self.place(p, at);
+                format!("{d}={p};{}", self.clear(t, &p))
+            }
+            Inst::Store(p, o) => {
+                let (p, t) = self.place(p, at);
+                let v = self.val(o, t);
+                format!("{p}={};{}", v.text, self.emptied(&v))
+            }
+            Inst::Ref(l, p) => { let (p, _) = self.place(p, at); format!("{}=&{p};", self.var(*l)) }
+            Inst::Drop(p) => {
+                let (p, t) = self.place(p, at);
+                self.drop(t, &p) + &self.clear(t, &p)
+            }
+            Inst::Bin(l, op, a, b, t) => {
+                let (d, _) = dest(self, l);
+                let (x, y) = (self.val(a, *t).text, self.val(b, *t).text);
+                self.binary(&d, *op, &x, &y, b, *t, at)
+            }
+            Inst::Un(l, Un::Not, a, t) => { let (d, _) = dest(self, l); format!("{d}=!{};", self.val(a, *t).text) }
+            Inst::Un(l, Un::Neg, a, t) => {
+                let (d, _) = dest(self, l);
+                let x = self.val(a, *t).text;
+                match self.def(*t) {
+                    TyDef::Int(k) => format!("if(NX_UNLIKELY(nx_sub_{}(0,{x},&{d})))nx_fail({at},\"desbordamiento al negar\");", k.name()),
+                    _ => format!("{d}=-{x};"),
+                }
+            }
+            Inst::Cast(l, a, from) => {
+                let (d, to) = dest(self, l);
+                let x = self.val(a, *from).text;
+                self.cast(&d, to, &x, *from, at)
+            }
+            Inst::Eq(l, a, b) => {
+                let (d, _) = dest(self, l);
+                let ((a, t), (b, _)) = (self.place(a, at), self.place(b, at));
+                format!("{d}={};", self.eq(t, &a, &b))
+            }
+            Inst::Cmp(l, a, b) => {
+                let (d, _) = dest(self, l);
+                let ((a, t), (b, _)) = (self.place(a, at), self.place(b, at));
+                format!("{d}={};", self.cmp(t, &a, &b))
+            }
+            Inst::Hash(l, p) => {
+                let (d, _) = dest(self, l);
+                let (p, t) = self.place(p, at);
+                format!("{{nx_u64 h=NX_HASH_SEED;{}{d}=nx_hash_end(h);}}", self.hash(t, &p))
+            }
+            Inst::Format(l, p, inner) => {
+                let (d, _) = dest(self, l);
+                let (p, t) = self.place(p, at);
+                if matches!(self.def(t), TyDef::String) && !inner {
+                    format!("{d}=nx_str_copy(&{p});")
+                } else {
+                    format!("{{nx_sb b={{0}};{}{d}=nx_sb_done(&b);}}", self.format(t, &p, *inner, "&b"))
+                }
+            }
+            Inst::Concat(l, parts) => {
+                let (d, _) = dest(self, l);
+                let list: Vec<_> = parts.iter().map(|p| format!("&{}", self.place(p, at).0)).collect();
+                if list.is_empty() {
+                    format!("{d}=nx_str_lit(\"\");")
+                } else {
+                    let slots: String = list.iter().enumerate().map(|(i, p)| format!("a[{i}]={p};")).collect();
+                    format!("{{const nx_str* a[{}];{slots}{d}=nx_str_concat({},a);}}", list.len(), list.len())
+                }
+            }
+            Inst::MakeStruct(l, ops) => {
+                let (d, t) = dest(self, l);
+                let TyDef::Struct { fields, .. } = self.def(t) else { unreachable!("MakeStruct") };
+                self.fill(ops.iter().zip(fields.iter().map(|f| f.1)).enumerate().map(|(i, (o, t))| (format!("{d}.f{i}"), o, t)))
+            }
+            Inst::MakeEnum(l, v, ops) => {
+                let (d, t) = dest(self, l);
+                let TyDef::Enum { variants, .. } = self.def(t) else { unreachable!("MakeEnum") };
+                format!("{d}.tag={v};") + &self.fill(ops.iter().zip(variants[*v as usize].1.iter().copied()).enumerate()
+                    .map(|(i, (o, t))| (format!("{d}.u.v{v}.f{i}"), o, t)))
+            }
+            Inst::MakeArray(l, ops) => {
+                let (d, t) = dest(self, l);
+                let TyDef::Array(e) = self.def(t) else { unreachable!("MakeArray") };
+                let (n, c) = (ops.len(), self.c(*e).to_owned());
+                let room = if n == 0 { "0".into() } else { format!("({c}*)nx_alloc({n}*sizeof({c}))") };
+                format!("{d}.p={room};{d}.n={d}.c={n};") + &self.fill(ops.iter().enumerate().map(|(i, o)| (format!("{d}.p[{i}]"), o, *e)))
+            }
+            Inst::MakeClosure(l, args) => {
+                let (d, t) = dest(self, l);
+                let TyDef::Closure { caps, .. } = self.def(t) else { unreachable!("MakeClosure") };
+                let types: Vec<_> = caps.iter().map(|c| c.2).collect();
+                let (list, after) = self.args(args, &types, at);
+                list.iter().enumerate().map(|(i, a)| format!("{d}.c{i}={a};")).collect::<String>() + &after
+            }
+            Inst::MakeGen(l, args) => {
+                let (d, t) = dest(self, l);
+                let TyDef::Gen { func, .. } = self.def(t) else { unreachable!("MakeGen") };
+                let types: Vec<_> = self.p.funcs[*func as usize].locals.iter().map(|l| l.ty).collect();
+                let (list, after) = self.args(args, &types, at);
+                format!("{d}=(G{func}*)nx_zalloc(sizeof(G{func}));")
+                    + &list.iter().enumerate().map(|(i, a)| format!("{d}->l{i}={a};")).collect::<String>() + &after
+            }
+            Inst::Tag(l, p) => { let (d, _) = dest(self, l); let (p, _) = self.place(p, at); format!("{d}={p}.tag;") }
+            Inst::Call(l, f, args) => {
+                let (d, _) = dest(self, l);
+                let types: Vec<_> = self.p.funcs[*f as usize].locals.iter().map(|l| l.ty).collect();
+                let (list, after) = self.args(args, &types, at);
+                format!("{d}={}({});{after}", self.fname(*f), list.join(","))
+            }
+            Inst::CallExt(l, name, args) => {
+                let (d, t) = dest(self, l);
+                self.externs.insert(name.clone());
+                let (list, after) = self.args(args, &[], at);
+                let call = format!("nx_{name}({});", list.join(","));
+                let call = if matches!(self.def(t), TyDef::Unit) { format!("{call}{d}=0;") } else { format!("{d}={call}") };
+                format!("nx_here={at};{call}{after}")
+            }
+            Inst::Next(l, p) => {
+                let (d, _) = dest(self, l);
+                let (p, t) = self.place(p, at);
+                let TyDef::Gen { func, .. } = self.def(t) else { unreachable!("Next") };
+                format!("{d}.tag={}({p},&{d}.u.v1.f0);", self.fname(*func))
+            }
+            Inst::Len(l, p) => { let (d, _) = dest(self, l); let (p, _) = self.place(p, at); format!("{d}={p}.n;") }
+            Inst::Push(p, o) => {
+                let (p, t) = self.place(p, at);
+                let TyDef::Array(e) = self.def(t) else { unreachable!("Push") };
+                let (v, c) = (self.val(o, *e), self.c(*e));
+                format!("if(NX_UNLIKELY({p}.n=={p}.c)){p}.p=({c}*)nx_array_grow({p}.p,&{p}.c,sizeof({c}));{p}.p[{p}.n++]={};{}", v.text, self.emptied(&v))
+            }
+            Inst::Pop(l, p) => {
+                let (d, _) = dest(self, l);
+                let (p, _) = self.place(p, at);
+                format!("if({p}.n){{{d}.tag=1;{d}.u.v1.f0={p}.p[--{p}.n];}}else {d}.tag=0;")
+            }
+            Inst::Print(p) => {
+                let (p, t) = self.place(p, at);
+                match self.def(t) {
+                    TyDef::String => format!("nx_out_bytes({p}.p,{p}.n);nx_out_bytes(\"\\n\",1);"),
+                    TyDef::Int(k) if *k != IntKind::U64 => format!("nx_out_i64({p});nx_out_bytes(\"\\n\",1);"),
+                    _ => self.format(t, &p, false, "&nx_line") + "nx_out_line();",
+                }
+            }
+            Inst::Jump(to) => if *to as usize == index + 1 { String::new() } else { format!("goto B{to};") },
+            Inst::Br(c, yes, no) => {
+                let c = match c { Opnd::Local(l) => self.base(*l), Opnd::Const(Const::Bool(b)) => u8::from(*b).to_string(), Opnd::Const(c) => unreachable!("condición {c:?}") };
+                if *no as usize == index + 1 { format!("if({c})goto B{yes};") }
+                else if *yes as usize == index + 1 { format!("if(!{c})goto B{no};") }
+                else { format!("if({c})goto B{yes};goto B{no};") }
+            }
+            Inst::Ret(_) if self.framed => "s->at=-1;return 0;".into(),
+            Inst::Ret(o) => { let t = self.p.funcs[self.func as usize].ret; format!("return {};", self.val(o, t).text) }
+            Inst::Yield(o) => {
+                let t = self.p.funcs[self.func as usize].generator.unwrap_or(0);
+                let v = self.val(o, t);
+                format!("*out={};{}s->at={};return 1;Y{index}:;", v.text, self.emptied(&v), index + 1)
+            }
+            Inst::Fault(p) => { let (p, _) = self.place(p, at); format!("nx_fail_str({at},&{p});") }
+        };
+        self.o += &text;
+    }
+
+    fn fill<'a>(&mut self, items: impl Iterator<Item = (String, &'a Opnd, T)>) -> String {
+        let (mut set, mut after) = (String::new(), String::new());
+        for (at, o, t) in items {
+            let v = self.val(o, t);
+            let _ = write!(set, "{at}={};", v.text);
+            after += &self.emptied(&v);
+        }
+        set + &after
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn binary(&mut self, d: &str, op: Bin, x: &str, y: &str, right: &Opnd, t: T, at: &str) -> String {
+        let sign = match op {
+            Bin::Lt => "<", Bin::Le => "<=", Bin::Gt => ">", Bin::Ge => ">=", Bin::Eq => "==", Bin::Ne => "!=",
+            Bin::Add => "+", Bin::Sub => "-", Bin::Mul => "*", Bin::Div => "/", Bin::Rem => "%",
+        };
+        if matches!(op, Bin::Lt | Bin::Le | Bin::Gt | Bin::Ge | Bin::Eq | Bin::Ne) { return format!("{d}={x}{sign}{y};"); }
+        let TyDef::Int(k) = self.def(t) else {
+            return match (op, self.def(t)) {
+                (Bin::Rem, TyDef::F32) => format!("{d}=fmodf({x},{y});"),
+                (Bin::Rem, _) => format!("{d}=fmod({x},{y});"),
+                _ => format!("{d}={x}{sign}{y};"),
+            };
+        };
+        let checked = |name: &str, verb: &str| format!("if(NX_UNLIKELY(nx_{name}_{}({x},{y},&{d})))nx_fail({at},\"desbordamiento al {verb}\");", k.name());
+        let known = match right { Opnd::Const(Const::Int(v)) => Some(*v), _ => None };
+        let zero = if known.is_some_and(|v| v != 0) { String::new() } else { format!("if(NX_UNLIKELY({y}==0))nx_fail({at},\"división por cero\");") };
+        let minus = k.signed() && known.is_none_or(|v| v == -1);
+        match op {
+            Bin::Add => checked("add", "sumar"),
+            Bin::Sub => checked("sub", "restar"),
+            Bin::Mul => checked("mul", "multiplicar"),
+            Bin::Div => {
+                let edge = if minus { format!("if(NX_UNLIKELY({y}==-1&&{x}=={}))nx_fail({at},\"desbordamiento al dividir\");", int_literal(*k, k.range().0)) } else { String::new() };
+                format!("{zero}{edge}{d}={x}/{y};")
+            }
+            _ if minus => format!("{zero}{d}={y}==-1?0:{x}%{y};"),
+            _ => format!("{zero}{d}={x}%{y};"),
+        }
+    }
+
+    fn cast(&mut self, d: &str, to: T, x: &str, from: T, at: &str) -> String {
+        match (self.def(from), self.def(to)) {
+            (TyDef::Int(a), TyDef::Int(b)) => {
+                let ((alo, ahi), (blo, bhi)) = (a.range(), b.range());
+                let mut bad = vec![];
+                if alo < blo { bad.push(format!("{x}<{}", int_literal(*a, blo))); }
+                if ahi > bhi { bad.push(format!("{x}>{}", int_literal(*a, bhi))); }
+                let check = if bad.is_empty() { String::new() } else {
+                    format!("if(NX_UNLIKELY({}))nx_fail_cast_i({at},(nx_i64){x},{},\"{}\");", bad.join("||"), u8::from(*a == IntKind::U64), b.name())
+                };
+                format!("{check}{d}=({}){x};", int_c(*b))
+            }
+            (TyDef::F32 | TyDef::F64, TyDef::Int(k)) => {
+                let (lo, hi) = k.range();
+                let single = u8::from(matches!(self.def(from), TyDef::F32));
+                format!(
+                    "{{double v=trunc((double){x});if(NX_UNLIKELY(!(v>={}&&v<{})))nx_fail_cast_f({at},{x},{single},\"{}\");{d}=({})v;}}",
+                    float_literal(lo as f64, false), float_literal((hi + 1) as f64, false), k.name(), int_c(*k)
+                )
+            }
+            _ => format!("{d}=({}){x};", self.c(to)),
+        }
+    }
+}
+
+fn float_literal(v: f64, single: bool) -> String {
+    let c = if single { "float" } else { "double" };
+    if v.is_nan() { return format!("(({c})NAN)"); }
+    let sign = if v.is_sign_negative() { "-" } else { "" };
+    let size = v.abs();
+    if size.is_infinite() || single && (size as f32).is_infinite() { return format!("(({c}){sign}INFINITY)"); }
+    if single { format!("({sign}{:e}f)", size as f32) } else { format!("({sign}{size:e})") }
+}
