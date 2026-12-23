@@ -1,0 +1,6 @@
+// D10, T07. El primer argumento falla antes de llamar al segundo.
+//x 101
+//~ fallo: índice 9 fuera de rango (longitud 1) en d10_fallo_en_su_orden.n:6:34
+fn G() -> String { Print("no llega"); return "g"; }
+fn F(a: view String, b: view String) { }
+fn Main() { let ss = ["a"]; F(ss[9], G()); }

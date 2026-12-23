@@ -86,7 +86,9 @@ impl Lexer<'_> {
             if self.i + 1 < b.len() && b[self.i] == b'.' && b[self.i + 1].is_ascii_digit() {
                 self.i += 1;
                 while self.i < b.len() && b[self.i].is_ascii_digit() { self.i += 1; }
-                Tok::Float(self.src[start..self.i].parse().unwrap())
+                let v: f64 = self.src[start..self.i].parse().unwrap();
+                if v.is_infinite() { return Err(Diag::new(self.file, start as u32, self.i as u32, "NX-E0107", "este número es demasiado grande para `F64`")); }
+                Tok::Float(v)
             } else {
                 match self.src[start..self.i].parse::<i128>() {
                     Ok(n) if n <= u64::MAX as i128 => Tok::Int(n),

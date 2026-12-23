@@ -1,0 +1,7 @@
+// D13 §9. El tipo asociado de algo público también es público.
+//! NX-E1310 `Oculto`
+pub trait T { type S; }
+pub struct Pub { n: I64 }
+struct Oculto { n: I64 }
+impl T for Pub { type S = Oculto; }
+fn Main() { }

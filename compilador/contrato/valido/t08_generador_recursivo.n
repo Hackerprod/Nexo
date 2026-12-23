@@ -1,0 +1,8 @@
+// T08, T22. Un generador que se llama a sí mismo cierra lo suyo aunque se abandone.
+//> 1
+//> cierra 1
+//> fin
+struct R { n: I64 }
+impl Resource for R { fn Close(self: edit) { Print("cierra {self.n}"); } }
+gen fn T(n: view I64) -> I64 { let r = R(n); yield n; if n > 0 { for x in T(n - 1) { yield x; } } }
+fn Main() { for x in T(1) { Print(x); break; } Print("fin"); }

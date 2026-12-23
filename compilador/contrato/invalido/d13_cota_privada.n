@@ -1,0 +1,5 @@
+// D13 §9. Una función pública no puede pedir un trait privado.
+//! NX-E1310 `Priv`
+trait Priv { }
+pub fn Gen<P: Priv>(p: view P) { }
+fn Main() { }

@@ -1,0 +1,5 @@
+// T08, D08. La limpieza de un tipo vale para todos sus valores.
+//! NX-E1502 `Caja<T>`
+struct Caja<T> { v: T }
+impl<T: Format> Resource for Caja<T> { fn Close(self: edit) { Print("{self.v}"); } }
+fn Main() { }

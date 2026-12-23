@@ -1,0 +1,4 @@
+// P05. Cerrar un `T` puede hacer cualquier cosa.
+//! NX-E0415 `no_io`
+fn Soltar<T>(x: move T) with no_io { }
+fn Main() { }

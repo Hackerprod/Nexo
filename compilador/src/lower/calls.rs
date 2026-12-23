@@ -29,7 +29,11 @@ impl Lower<'_> {
         // Lo que depende del tipo esperado va después, cuando el resto ya lo ha fijado. No
         // tiene efectos, así que el orden de evaluación no cambia.
         let mut order: Vec<usize> = (0..args.len()).collect();
-        if sol.iter().any(Option::is_none) { order.sort_by_key(|i| (flexible(&args[*i].value), matches!(args[*i].value.kind, ExprKind::Closure(_)))); }
+        if sol.iter().any(Option::is_none) {
+            // Una closure mira sus capturas al crearse: si detrás algo las puede cambiar, va en su sitio.
+            let fixed = |i: usize| has_closure(&args[i].value) && args[i + 1..].iter().any(|a| has_effects(&a.value));
+            order.sort_by_key(|i| if fixed(*i) { (false, false) } else { (flexible(&args[*i].value), matches!(args[*i].value.kind, ExprKind::Closure(_))) });
+        }
         let mut out: Vec<Option<IArg>> = vec![None; params.len()];
         // Tipos que dependían de otro argumento: se comprueban cuando se saben todos.
         let mut late = vec![];
@@ -69,9 +73,10 @@ impl Lower<'_> {
             if known.is_none() { late.push((*pt, v.clone(), e.span)); }
             if *mode == Mode::View && !v.temp && let VK::Place(p) = &v.k { lent.push((p.clone(), false, e.span)); }
             out[k] = Some(if *mode == Mode::View && !self.c.types.scalar(v.ty) {
-                let temp = v.temp;
-                let p = self.place(v);
+                let (temp, ty) = (v.temp, v.ty);
+                let mut p = self.place(v);
                 if !temp { self.borrows.push(Borrow { place: p.clone(), excl: false, why: "otro argumento lo está leyendo", owner: None }); }
+                if order[n + 1..].iter().any(|j| acts(&args[*j].value)) { p = self.pin(p, ty); }
                 IArg::Ref(p)
             } else { IArg::Val(self.held(v, later, e.span)?) });
         }

@@ -1,0 +1,3 @@
+// T17. Un tipo anidado sin medida se rechaza, y no da por bueno copiar lo que lleva.
+//! NX-E0003 `MockOpen(1)`
+fn Main() { let x = [[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[MockOpen(1)]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]; let y = x; }

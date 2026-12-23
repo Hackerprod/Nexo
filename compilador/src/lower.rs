@@ -90,6 +90,10 @@ pub struct Lower<'c> {
     given: Vec<(T, Span)>,
     /// Lo que llama, dicho por su definición: sirve al comprobar código genérico.
     draft: Draft,
+    /// Cuántas de las primeras variables son parámetros.
+    given_in: L,
+    /// Dónde aparece un valor de un tipo desmesurado.
+    huge: Option<Span>,
 }
 
 type Out<X> = R<X>;
@@ -142,6 +146,7 @@ pub fn lower_const(c: &mut Checker, k: usize) -> R<()> {
     l.at = value.span;
     if !l.dead { l.drops_to(0); l.emit(Inst::Ret(o)); }
     let f = Func { name, params: 0, ret: t, locals: l.locals, code: l.code, locs: l.locs, generator: None };
+    if let Some(s) = l.huge { return Err(c.diag(m, s, "NX-E0003", "el tipo de este valor es demasiado grande")); }
     crate::own::check(&f, &l.names)?;
     let file = c.modules[m].file;
     c.funcs[id as usize] = Some(f);
@@ -162,6 +167,26 @@ fn has_effects(e: &Expr) -> bool {
         ExprKind::If(..) | ExprKind::Match(..) => true,
     }
 }
+/// ¿Llama a algo? Lo que haga puede verse desde fuera.
+fn acts(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Call(..) | ExprKind::If(..) | ExprKind::Match(..) | ExprKind::Try(_) => true,
+        ExprKind::Str(p) => p.iter().any(|p| matches!(p, StrPart::Hole(e) if acts(e))),
+        ExprKind::Array(v) => v.iter().any(acts),
+        ExprKind::Field(e, _) | ExprKind::Neg(e) | ExprKind::Not(e) | ExprKind::Access(_, e) => acts(e),
+        ExprKind::Index(a, b) | ExprKind::Bin(_, a, b, _) => acts(a) || acts(b),
+        ExprKind::Range { lo, hi, .. } => acts(lo) || acts(hi),
+        _ => false,
+    }
+}
+fn has_closure(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Closure(_) => true,
+        ExprKind::Array(v) => v.iter().any(has_closure),
+        ExprKind::Call(_, args) => args.iter().any(|a| has_closure(&a.value)),
+        _ => false,
+    }
+}
 /// ¿Su tipo depende de lo que se espere fuera?
 fn flexible(e: &Expr) -> bool {
     match &e.kind {
@@ -180,7 +205,7 @@ impl<'c> Lower<'c> {
         let file = c.modules[module].file;
         Lower {
             c, module, file, env, locals: vec![], code: vec![], locs: vec![], at: Span::default(), vars: vec![], barrier: 0, cleanup: vec![],
-            borrows: vec![], released: vec![], loops: vec![], targets: vec![], ret: None, gen_item: None, dead: false, depth: 0, block_vars: 0, changes_own: Default::default(), names: vec![], given: vec![], draft: Draft::default(),
+            borrows: vec![], released: vec![], loops: vec![], targets: vec![], ret: None, gen_item: None, dead: false, depth: 0, block_vars: 0, changes_own: Default::default(), names: vec![], given: vec![], draft: Draft::default(), given_in: 0, huge: None,
         }
     }
 
@@ -209,6 +234,7 @@ impl<'c> Lower<'c> {
     fn br_false(&mut self, o: Opnd) -> usize { let h = self.here() + 1; self.emit(Inst::Br(o, h, u32::MAX)) }
 
     fn local(&mut self, ty: T, is_ref: bool, name: Option<String>) -> L {
+        if self.huge.is_none() && self.c.types.too_deep(ty) { self.huge = Some(self.at); }
         self.locals.push(Local { ty, is_ref, name });
         self.locals.len() as L - 1
     }
@@ -258,7 +284,8 @@ impl<'c> Lower<'c> {
             self.vars.push(Var { name: n.clone(), local: l, ty: *t, kind });
         }
         for l in first..self.locals.len() { if !self.locals[l].is_ref && self.needs_drop(self.locals[l].ty) { self.cleanup.push(l as L); } }
-        self.locals.len() as u32
+        self.given_in = self.locals.len() as u32;
+        self.given_in
     }
 
     fn body(mut self, b: &Block, params: u32) -> R<(Func, Draft)> {
@@ -273,6 +300,7 @@ impl<'c> Lower<'c> {
             self.emit(Inst::Fault(Opnd::Const(Const::Str("código inalcanzable".into()))));
         }
         let f = Func { name: String::new(), params, ret: self.ret.unwrap_or(UNIT), locals: self.locals, code: self.code, locs: self.locs, generator: None };
+        if let Some(s) = self.huge { return Err(self.c.diag(self.module, s, "NX-E0003", "el tipo de este valor es demasiado grande")); }
         crate::own::check(&f, &self.names)?;
         let mut draft = self.draft;
         if self.env.open { crate::own::own_effects(self.c, &f, &mut draft); }
@@ -611,6 +639,9 @@ impl<'c> Lower<'c> {
                     let d = self.diag(iter.span, "NX-E1501", format!("`{}` no se puede recorrer con `for`", self.n(ty)));
                     return Err(if ty == STRING { d.help("recorre `texto.Scalars()` o `texto.Lines()`") } else if self.c.types.is_int(ty) { d.help("para contar: `for i in 0..<n`") } else if matches!(self.c.types.get(ty), Ty::Param(..) | Ty::Assoc { .. }) { d.help("pide la capacidad en la firma: `Iterator<Item: Tipo>`") } else { d.help("implementa `Iterator` para él: `type Item = …;` y `fn Next(self: edit) -> Option<…>`") });
                 };
+                if self.c.fns[f].decl.body.is_some() { self.draft.calls.push((Node::Fn(f), iter.span)); } else {
+                    self.draft.unknown(!crate::own::mask(self.c.fns[f].decl.with.as_ref()), iter.span, "llama a `Iterator.Next`, y ese trait no lo promete".into());
+                }
                 call = Some(if self.c.fns[f].decl.body.is_some() { self.c.instance(f, sol.into_iter().map(Option::unwrap).collect()) } else { 0 });
                 item
             }
@@ -669,7 +700,7 @@ impl<'c> Lower<'c> {
             Some(v) if matches!(v.kind, VarKind::Var | VarKind::Edit) => Ok(()),
             Some(v) if v.kind == VarKind::Own => { self.changes_own.set(true); Ok(()) }
             Some(v) => {
-                let h = match v.kind { VarKind::View => "se recibió con `view`; para modificarlo hace falta `edit`", _ => "se declaró con `let`; usa `var` si va a cambiar" };
+                let h = match v.kind { VarKind::View => "se recibió con `view`; para modificarlo hace falta `edit`", VarKind::Let if v.local < self.given_in => "es un parámetro: pásalo a una variable, como en `var y = move x;`, o recórrelo con `for x in move y`", _ => "se declaró con `let`; usa `var` si va a cambiar" };
                 self.err(s, "NX-E0105", format!("`{}` no se puede modificar", v.name)).help2(h)
             }
             None => self.err(s, "NX-E0105", "solo se puede modificar una variable, un campo o un elemento"),
@@ -854,7 +885,7 @@ impl<'c> Lower<'c> {
         Ok(Some(self.val(t, r)))
     }
     fn no_field<X>(&mut self, t: T, n: &Ident) -> Out<X> {
-        let has = self.c.own_method(t, &n.name).is_some() || !self.c.trait_methods(t, &n.name).is_empty();
+        let has = self.c.own_method(t, &n.name).is_some() || !self.c.trait_methods(self.module, t, &n.name).is_empty();
         let d = self.diag(n.span, "NX-E1402", format!("`{}` no tiene un campo `{}`", self.n(t), n.name));
         Err(if has { d.help(format!("`{}` es un método: llámalo con `{}()`", n.name, n.name)) } else { d })
     }
@@ -902,7 +933,8 @@ impl<'c> Lower<'c> {
 
     fn expect(&mut self, v: &Val, t: T, s: Span) -> Out<()> {
         if v.ty == t || v.ty == NEVER { return Ok(()); }
-        let d = self.diag(s, "NX-E0102", format!("se esperaba `{}` y hay `{}`", self.n(t), self.n(v.ty)));
+        let (want, have) = self.c.apart(t, v.ty);
+        let d = self.diag(s, "NX-E0102", format!("se esperaba `{want}` y hay `{have}`"));
         let ty = &self.c.types;
         Err(if ty.is_num(t) && ty.is_num(v.ty) { d.help(format!("conviértelo con `{}(…)`", self.n(t))) }
             else if t == STRING { d.help("para pasarlo a texto: `\"{x}\"`") }
@@ -1127,7 +1159,8 @@ impl<'c> Lower<'c> {
                     self.need_cap(v.ty, Cap::Format, e.span)?;
                     let later = parts[i + 1..].iter().any(|p| matches!(p, StrPart::Hole(e) if has_effects(e)));
                     let ty = v.ty;
-                    let pl = self.place(v);
+                    let mut pl = self.place(v);
+                    if parts[i + 1..].iter().any(|p| matches!(p, StrPart::Hole(e) if acts(e))) { pl = self.pin(pl, ty); }
                     if ty == STRING && !later { places.push(pl); continue; }
                     let l = self.owned_tmp(STRING);
                     self.at = e.span;
@@ -1142,6 +1175,14 @@ impl<'c> Lower<'c> {
         Ok(self.val(STRING, l))
     }
 
+    /// Comprueba ya que el sitio existe, si detrás se ejecuta algo: el fallo sale en su orden.
+    fn pin(&mut self, p: Place, t: T) -> Place {
+        if !p.proj.iter().any(|x| matches!(x, Proj::Index(_))) { return p; }
+        let l = self.local(t, true, None);
+        self.emit(Inst::Ref(l, p));
+        Place::local(l)
+    }
+
     fn need_cap(&mut self, t: T, c: Cap, s: Span) -> Out<()> {
         if t == NEVER || self.c.has_cap(t, c) { return Ok(()); }
         let what = match c { Cap::Format => "mostrar como texto", Cap::PartialEq => "comparar con `==`", Cap::Eq => "comparar con igualdad total", Cap::Order => "ordenar", Cap::Hash => "usar como clave", Cap::Copy => "copiar" };
@@ -1152,6 +1193,7 @@ impl<'c> Lower<'c> {
         let d = self.diag(s, code, m);
         Err(match self.c.types.get(bad) {
             Ty::Adt(a, _) if self.c.modules[self.c.adts[*a].module].name.starts_with("std") => if self.c.adts[*a].decl.name.name == "Map" { d.help("recorre sus datos con `for e in mapa.Entries()`") } else { d },
+            Ty::Adt(..) if c == Cap::Copy => d.help("entrégalo con `move`, o míralo con `view`"),
             Ty::Adt(..) => d.help(format!("añade `@derive({})` delante de su declaración", c.name())),
             Ty::Param(o, i) => d.help(format!("pide la capacidad en la firma: `<{}: {}>`", self.c.owners[*o as usize].names[*i as usize], c.name())),
             Ty::Assoc { .. } => d.help(format!("pide la capacidad en el trait: `type {}: {};`", self.n(bad).rsplit('.').next().unwrap(), c.name())),
@@ -1236,7 +1278,10 @@ impl<'c> Lower<'c> {
     /// Un operador que da un trait: `x + b`, `-x`, `x[b]`.
     fn operate(&mut self, tr: usize, x: Val, b: Option<&Expr>, s: Span, op: Span) -> Out<Val> {
         let t = x.ty;
-        let cands = self.c.trait_args(t, tr);
+        let key = (self.file, op.start, op.end);
+        let saved = if self.env.open || self.env.names.is_empty() { None } else { self.c.operands.get(&key).cloned() };
+        let cands = match saved { Some(c) => c.iter().map(|a| self.concrete(a)).collect(), None => self.c.trait_args(t, tr) };
+        if self.env.open { self.c.operands.insert(key, cands.clone()); }
         let mark = self.borrows.len();
         let x = match b { Some(b) => self.freeze(x, b), None => x };
         if let VK::Place(p) = &x.k && !x.temp { self.borrows.push(Borrow { place: p.clone(), excl: false, why: "este operador lo está leyendo", owner: None }); }
@@ -1587,23 +1632,78 @@ impl<'c> Lower<'c> {
         self.err(n.span, "NX-E1308", format!("`{}` es privado", n.name))
     }
 
+    /// Lo que se decidió al comprobar esta línea con los tipos sin saber.
+    fn before(&self, key: (u32, u32, u32)) -> Option<Chosen> { if self.env.open || self.env.names.is_empty() { None } else { self.c.chosen.get(&key).cloned() } }
+    fn concrete(&mut self, ts: &[T]) -> Vec<T> { ts.iter().map(|t| self.c.subst(*t, self.env.owner, &self.env.args).unwrap_or(*t)).collect() }
+
+    /// `x.Format()`, `x.Equals(y)`, `x.Compare(y)` y `x.Hash()` valen para todo tipo que se pueda
+    /// mostrar, comparar, ordenar o resumir, lo haya escrito alguien o lo dé el lenguaje.
+    fn cap_method(&mut self, v: &Val, n: &Ident, args: &[Arg], e: &Expr, only: Option<usize>) -> Out<Option<Val>> {
+        let c = match n.name.as_str() { "Format" => Cap::Format, "Equals" => Cap::PartialEq, "Compare" => Cap::Order, "Hash" => Cap::Hash, _ => return Ok(None) };
+        let (t, tr, key) = (v.ty, self.c.cap_trait(c), (self.file, n.span.start, n.span.end));
+        match self.before(key) {
+            Some(Chosen::Trait(k, _)) if k == tr => {}
+            Some(_) => return Ok(None),
+            None => match only {
+                Some(k) if k == tr => {}
+                Some(_) => return Ok(None),
+                None => if self.c.own_method(t, &n.name).is_some() || !self.c.extensions(self.module, t, &n.name).0.is_empty() || self.c.trait_methods(self.module, t, &n.name).iter().any(|k| *k != tr) { return Ok(None); },
+            },
+        }
+        if !self.c.has_cap(t, c) { return Ok(None); }
+        let two = matches!(c, Cap::PartialEq | Cap::Order);
+        if args.len() != usize::from(two) { return self.err(e.span, "NX-E0111", if two { format!("`{}` recibe un argumento", n.name) } else { format!("`{}` no lleva argumentos", n.name) }); }
+        if self.env.open { self.c.chosen.insert(key, Chosen::Trait(tr, vec![])); }
+        let mark = self.borrows.len();
+        let v = match args { [a] => self.freeze(v.clone(), &a.value), _ => v.clone() };
+        if let VK::Place(p) = &v.k && !v.temp { self.borrows.push(Borrow { place: p.clone(), excl: false, why: "este método lo está leyendo", owner: None }); }
+        let p = self.place(v);
+        let out = if let [a] = args {
+            let x = if let ExprKind::Access(Mode::View, x) = &a.value.kind { x } else { &a.value };
+            let w = self.expr(x, Some(t))?;
+            if w.ty == NEVER { return Ok(Some(w)); }
+            self.expect(&w, t, a.value.span)?;
+            let q = self.place(w);
+            let l = self.tmp(if c == Cap::PartialEq { BOOL } else { I64 });
+            self.at = e.span;
+            self.emit(if c == Cap::PartialEq { Inst::Eq(l, p, q) } else { Inst::Cmp(l, p, q) });
+            self.val(if c == Cap::PartialEq { BOOL } else { I64 }, l)
+        } else if c == Cap::Format {
+            let l = self.owned_tmp(STRING);
+            self.at = e.span;
+            self.emit(Inst::Format(l, p));
+            self.val(STRING, l)
+        } else {
+            let l = self.tmp(U64);
+            self.at = e.span;
+            self.emit(Inst::Hash(l, p));
+            self.val(U64, l)
+        };
+        self.borrows.truncate(mark);
+        Ok(Some(out))
+    }
+
     /// Qué función es `x.n`: primero las del tipo, luego las de los traits que cumple.
     #[allow(clippy::type_complexity)]
     fn find_method(&mut self, t: T, n: &Ident, only: Option<(usize, Vec<T>)>) -> Out<Option<(usize, Vec<Option<T>>)>> {
         let mut given = vec![];
-        let tr = if let Some((tr, a)) = only {
+        let key = (self.file, n.span.start, n.span.end);
+        let before = self.before(key);
+        let tr = if let Some(Chosen::Trait(tr, a)) = before {
+            // Con las cotas ya se supo cuál: el tipo concreto no lo cambia.
+            given = self.concrete(&a);
+            tr
+        } else if let Some((tr, a)) = only {
             given = a;
             tr
         } else {
-            let key = (self.file, n.span.start, n.span.end);
-            let before = if self.env.open || self.env.names.is_empty() { None } else { self.c.chosen.get(&key).copied() };
             if let Some(Chosen::Own(i)) = before && let Some(m) = self.c.method_in(i, t, &n.name) { return Ok(Some(m)); }
-            if let Some(Chosen::Trait(tr)) = before { tr } else {
+            {
                 if let Some((i, f, sol)) = self.c.own_method(t, &n.name) {
                     if self.env.open { self.c.chosen.insert(key, Chosen::Own(i)); }
                     return Ok(Some((f, sol)));
                 }
-                let trs = self.c.trait_methods(t, &n.name);
+                let trs = self.c.trait_methods(self.module, t, &n.name);
                 let (on, off) = self.c.extensions(self.module, t, &n.name);
                 if let [a, b, ..] = trs.as_slice() {
                     let (a, b) = (self.c.traits[*a].name.clone(), self.c.traits[*b].name.clone());
@@ -1611,19 +1711,21 @@ impl<'c> Lower<'c> {
                 }
                 if trs.len() + on.len() > 1 {
                     let from: Vec<_> = trs.iter().map(|t| format!("el trait `{}`", self.c.traits[*t].name)).chain(on.iter().map(|x| format!("la extensión de `{}`", self.c.modules[self.c.methods[x.0].module].name))).collect();
-                    return self.err(n.span, "NX-E1314", format!("`{}` viene de {}", n.name, from.join(" y "))).help2("quita un `use extension`, o cambia el nombre de uno de los métodos");
+                    return self.err(n.span, "NX-E1314", format!("`{}` viene de dos sitios: {}", n.name, from.join(" y "))).help2("quita un `use extension`, o cambia el nombre de uno de los métodos");
                 }
                 if let Some((i, f, sol)) = on.into_iter().next() {
                     if self.env.open { self.c.chosen.insert(key, Chosen::Own(i)); }
                     return Ok(Some((f, sol)));
                 }
                 let Some(tr) = trs.first().copied() else {
-                    let Some(i) = off.first() else { return Ok(None) };
+                    let Some(i) = off.first() else {
+                        let hidden = (0..self.c.traits.len()).find(|k| self.c.traits[*k].methods.contains_key(&n.name) && !self.c.trait_args(t, *k).is_empty());
+                        return if let Some(k) = hidden { self.err(n.span, "NX-E1308", format!("`{}` es de `{}`, un trait privado de otro módulo", n.name, self.c.traits[k].name)) } else { Ok(None) };
+                    };
                     let m = &self.c.methods[*i];
                     let (from, t) = (self.c.modules[m.module].name.clone(), self.c.tname(m.ty));
                     return self.err(n.span, "NX-E1315", format!("`{}` es una extensión de `{from}` y este módulo no la ha activado", n.name)).help2(&format!("escribe arriba `use extension {from}.{};`", t.split('<').next().unwrap()));
                 };
-                if self.env.open { self.c.chosen.insert(key, Chosen::Trait(tr)); }
                 tr
             }
         };
@@ -1634,7 +1736,10 @@ impl<'c> Lower<'c> {
         let name = self.c.traits[tr].name.clone();
         match cands.as_slice() {
             [] => self.err(n.span, "NX-E1501", format!("`{}` no implementa `{name}`", self.n(t))),
-            [a] => Ok(self.c.trait_fn(t, tr, a, &n.name)),
+            [a] => {
+                if self.env.open { self.c.chosen.insert(key, Chosen::Trait(tr, a.clone())); }
+                Ok(self.c.trait_fn(t, tr, a, &n.name))
+            }
             [a, ..] => {
                 let a = a.iter().map(|t| self.n(*t)).collect::<Vec<_>>().join(", ");
                 self.err(n.span, "NX-E1314", format!("`{}` implementa `{name}` para varios tipos", self.n(t))).help2(&format!("di cuál: `{name}<{a}>.{}(x, …)`", n.name))
@@ -1646,6 +1751,7 @@ impl<'c> Lower<'c> {
     fn method_call(&mut self, b: &Expr, n: &Ident, targs: Vec<T>, args: &[Arg], e: &Expr, want: Option<T>, recv: Mode, only: Option<(usize, Vec<T>)>) -> Out<Val> {
         let v = self.place_expr(b, args.iter().any(|a| has_effects(&a.value)))?;
         if v.ty == NEVER { return Ok(v); }
+        if let Some(r) = self.cap_method(&v, n, args, e, only.as_ref().map(|x| x.0))? { return Ok(r); }
         let Some((f, mut sol)) = self.find_method(v.ty, n, only)? else {
             if let Ty::Int(k) = *self.c.types.get(v.ty) && let Some(r) = self.integer(k, v.clone(), n, args, e.span)? { return Ok(r); }
             if let Ty::Adt(a, _) = self.c.types.get(v.ty) && let AdtBody::Struct(fs) = &self.c.adts[*a].decl.body && fs.iter().any(|x| x.name.name == n.name) {
@@ -1750,7 +1856,7 @@ impl<'c> Lower<'c> {
             return Ok(self.val(ret, l));
         }
         if d.is_gen && ts.iter().any(|t| self.c.has_refs(*t)) { return self.err(s, "NX-E1110", "un generador no puede guardar una closure que presta variables").help2("captura con `copy` o `move`"); }
-        if ts.iter().any(|t| self.c.types.too_deep(*t)) { return self.err(s, "NX-E0003", format!("`{}` se llama a sí misma con tipos cada vez más grandes", d.name.name)); }
+        if ts.iter().any(|t| self.c.types.too_deep(*t)) { return self.err(s, "NX-E0003", format!("`{}` se usa aquí con un tipo demasiado grande: ¿se llama a sí misma con tipos cada vez mayores?", d.name.name)); }
         if d.body.is_some() { self.draft.calls.push((Node::Fn(f), s)); }
         if d.body.is_none() && let Some(tr) = self.c.traits.iter().position(|t| t.methods.values().any(|x| *x == f)) {
             // Lo que cumple el lenguaje: aritmética de números y generadores.

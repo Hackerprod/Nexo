@@ -1,0 +1,7 @@
+// D13 §9. Tampoco vale un tipo privado como argumento de un trait público.
+//! NX-E1310 `Oculto`
+pub trait It<A> { fn G(self: view) -> A; }
+pub struct Pub { n: I64 }
+struct Oculto { n: I64 }
+impl It<Oculto> for Pub { fn G(self: view) -> Oculto { return Oculto(1); } }
+fn Main() { }

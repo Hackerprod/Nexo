@@ -1,0 +1,2 @@
+trait Priv { fn X(self: view); }
+impl Priv for I64 { fn X(self: view) { } }

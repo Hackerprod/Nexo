@@ -1,0 +1,4 @@
+// P05. Lo que pasa antes de un `Fail` también cuenta.
+//! NX-E0415 `no_io`
+fn F(x: view I64) with no_io { Print("escribo"); Fail("a{x}"); }
+fn Main() { F(1); }

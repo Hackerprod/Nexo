@@ -88,6 +88,7 @@ impl AdtInfo {
 pub struct TraitInfo {
     pub name: String,
     pub module: usize,
+    pub public: bool,
     pub owner: u32,
     pub methods: HashMap<String, usize>,
     /// Tipos asociados y sus cotas, escritas sobre `owner`.
@@ -114,8 +115,8 @@ pub enum Conf {
 
 /// A quién llama un método escrito en código genérico. Se decide una vez, con las cotas, y
 /// vale igual para cada tipo concreto.
-#[derive(Clone, Copy, Debug)]
-pub enum Chosen { Trait(usize), Own(usize) }
+#[derive(Clone, Debug)]
+pub enum Chosen { Trait(usize, Vec<T>), Own(usize) }
 
 pub struct ConstInfo {
     pub decl_ty: T,
@@ -168,6 +169,8 @@ pub struct Checker {
     /// Extensiones que cada módulo activó: de qué módulo y para qué tipo.
     active: Vec<Vec<(usize, T)>>,
     pub chosen: HashMap<(u32, u32, u32), Chosen>,
+    /// Con qué puede operar cada operador escrito en código genérico, según sus cotas.
+    pub operands: HashMap<(u32, u32, u32), Vec<Vec<T>>>,
     /// Preguntas «¿cumple este trait?» en curso, para no repetirlas sin fin.
     goals: Vec<(T, usize, Vec<T>)>,
     /// Funciones genéricas con errores: sus instancias no los repiten.
@@ -189,7 +192,7 @@ pub fn compile(path: &str, src: &str, need_main: bool) -> Result<ir::Program, (V
         files: vec![], modules: vec![], types: Types::new(), owners: vec![], fns: vec![], adts: vec![], traits: vec![],
         consts: vec![], defaults: HashMap::new(), aliases: vec![], methods: vec![], closures: vec![], funcs: vec![], instances: HashMap::new(),
         queue: VecDeque::new(), errors: vec![], option: 0, result: 0, alias_stack: vec![], promises: vec![], drafts: HashMap::new(), foreign: vec![], links: vec![],
-        lang: Lang::default(), active: vec![], chosen: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), looks: vec![], entry: None,
+        lang: Lang::default(), active: vec![], chosen: HashMap::new(), operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), looks: vec![], entry: None,
     };
     let r = c.run(path, src, need_main);
     if let Err(e) = r { c.errors.push(*e); }
@@ -548,7 +551,7 @@ impl Checker {
                     names.extend(generics.iter().map(|g| g.name.name.clone()));
                     let owner = self.new_owner(names);
                     kinds.push((owner, 1, generics.clone(), m));
-                    self.traits.push(TraitInfo { name: name.name, module: m, owner, methods: HashMap::new(), assoc: assoc.iter().map(|a| (a.name.name.clone(), vec![])).collect() });
+                    self.traits.push(TraitInfo { name: name.name, module: m, public, owner, methods: HashMap::new(), assoc: assoc.iter().map(|a| (a.name.name.clone(), vec![])).collect() });
                     traits.push((self.traits.len() - 1, generics, assoc, methods));
                 }
                 Decl::Impl { generics, tr, ty, assoc, methods } => blocks.push((m, Some((generics, tr, assoc)), ty, methods)),
@@ -689,6 +692,17 @@ impl Checker {
                 if tid == self.cap_trait(Cap::Copy) { return Err(self.diag(m, ts, "NX-E0110", "`Copy` no se implementa: lo tiene todo valor cuyas partes se pueden copiar")); }
                 if tid == self.lang.resource && !matches!(self.types.get(t), Ty::Adt(a, _) if !matches!(self.adts[*a].decl.body, AdtBody::Handle(_))) {
                     return Err(self.diag(m, ty.span, "NX-E1502", "solo un `struct` o un `enum` tiene limpieza propia").help("guarda el valor dentro de un struct e implementa `Resource` para él"));
+                }
+                if tid == self.lang.resource && let Ty::Adt(a, args) = self.types.get(t).clone() {
+                    // Vale para todo valor del tipo: si no, unos se cerrarían y otros no.
+                    let (ao, full) = (self.adts[a].owner, args.iter().map(|x| Some(*x)).collect::<Vec<_>>());
+                    let mut free = true;
+                    for (i, x) in args.iter().enumerate() {
+                        let Ty::Param(po, k) = *self.types.get(*x) else { free = false; break };
+                        let given: Vec<_> = self.owners[ao as usize].bounds[i].clone().iter().map(|b| format!("{:?}", self.subst_bound(b, ao, &full))).collect();
+                        free &= po == o && !args[..i].contains(x) && self.owners[o as usize].bounds[k as usize].iter().all(|b| given.contains(&format!("{b:?}")));
+                    }
+                    if !free { return Err(self.diag(m, ty.span, "NX-E1502", format!("la limpieza vale para todo `{}`, sin condiciones", self.adts[a].decl.name.name)).help("pon la condición en la declaración del tipo, como en `struct Caja<T: Format>`")); }
                 }
                 if let Some(c) = self.lang.caps.iter().find(|c| c.0 == tid).map(|c| c.1) && matches!(self.types.get(t), Ty::Adt(a, _) if self.adts[*a].derives.contains(&c)) {
                     return Err(self.diag(m, ty.span, "NX-E1313", format!("`{}` ya deriva `{}`", self.tname(t), c.name())).help(format!("quita `{}` de su `@derive`", c.name())));
@@ -1053,6 +1067,24 @@ impl Checker {
         }
         args.iter().try_for_each(|a| self.check_exported(m, a))
     }
+    /// Un trait privado no puede ser requisito de algo público.
+    fn check_bounds(&self, m: usize, bs: &[Bound]) -> R<()> {
+        for b in bs {
+            let Bound::Trait(t) = b else { continue };
+            let TypeKind::Path(p, args) = &t.kind else { continue };
+            if let Ok(Item::Trait(id)) = self.resolve_path(m, p) && !self.traits[id].public {
+                let n = p.last().unwrap();
+                return Err(self.diag(m, n.span, "NX-E1310", format!("`{}` es privado y esta declaración es pública", n.name)).help(format!("declara `{}` con `pub`, o quita el `pub` de aquí", n.name)));
+            }
+            args.iter().try_for_each(|a| self.check_exported(m, a))?;
+        }
+        Ok(())
+    }
+    /// ¿Se ve desde fuera el tipo que nombra `t`?
+    fn shown(&self, m: usize, t: &Type) -> bool {
+        let TypeKind::Path(p, args) = &t.kind else { return true };
+        args.iter().all(|a| self.shown(m, a)) && match self.resolve_path(m, p) { Ok(Item::Adt(a)) => self.adts[a].decl.public, _ => true }
+    }
     fn check_public(&self, m: usize, d: &Decl) -> R<()> {
         let sig = |f: &FnDecl| f.params.iter().filter_map(|p| p.ty.as_ref()).chain(&f.ret).try_for_each(|t| {
             // Un parámetro de tipo tapa a un tipo del mismo nombre.
@@ -1060,14 +1092,19 @@ impl Checker {
             self.check_exported(m, t)
         });
         match d {
-            Decl::Fn(f) if f.public => sig(f),
+            Decl::Fn(f) if f.public => { sig(f)?; f.generics.iter().try_for_each(|g| self.check_bounds(m, &g.bounds)) }
+            // Lo que un `impl` elige para un trait público se ve desde fuera.
+            Decl::Impl { tr, ty, assoc, .. } if self.shown(m, ty) && let TypeKind::Path(p, args) = &tr.kind && matches!(self.resolve_path(m, p), Ok(Item::Trait(t)) if self.traits[t].public) => {
+                { args.iter().try_for_each(|a| self.check_exported(m, a))?; }
+                assoc.iter().filter_map(|a| a.ty.as_ref()).try_for_each(|t| self.check_exported(m, t))
+            }
             Decl::Adt(a) if a.public => match &a.body {
                 AdtBody::Struct(fs) => fs.iter().filter(|f| f.public).try_for_each(|f| self.check_exported(m, &f.ty)),
                 AdtBody::Enum(vs) => vs.iter().flat_map(|v| &v.payload).try_for_each(|t| self.check_exported(m, t)),
                 AdtBody::Handle(_) => Ok(()),
             },
             Decl::Const { public: true, ty, .. } | Decl::Alias { public: true, ty, .. } => self.check_exported(m, ty),
-            Decl::Trait { public: true, methods, .. } => methods.iter().try_for_each(sig),
+            Decl::Trait { public: true, methods, assoc, .. } => { assoc.iter().try_for_each(|a| self.check_bounds(m, &a.bounds))?; methods.iter().try_for_each(sig) }
             Decl::Extend { ty, methods } => match &ty.kind {
                 TypeKind::Path(p, _) if matches!(self.resolve_path(m, p), Ok(Item::Adt(a)) if !self.adts[a].decl.public) => Ok(()),
                 _ => methods.iter().filter(|f| f.public).try_for_each(sig),
@@ -1213,26 +1250,27 @@ impl Checker {
     }
 
     /// Un tipo no puede contenerse a sí mismo sin un Array por medio.
-    fn check_layouts(&self) -> R<()> {
-        fn visit(c: &Checker, a: usize, state: &mut [u8]) -> R<()> {
-            state[a] = 1;
-            for t in c.adts[a].parts.concat() { walk(c, a, t, state)?; }
-            state[a] = 2;
-            Ok(())
-        }
-        fn walk(c: &Checker, from: usize, t: T, state: &mut [u8]) -> R<()> {
-            if let Ty::Adt(b, args) = c.types.get(t) {
-                if state[*b] == 1 {
-                    let d = &c.adts[from];
-                    return Err(c.diag(d.module, d.decl.name.span, "NX-E1323", format!("`{}` se contiene a sí mismo y tendría tamaño infinito", d.decl.name.name)).help("pon la parte recursiva dentro de un `Array<…>`"));
-                }
-                if state[*b] == 0 { visit(c, *b, state)?; }
-                for x in args { walk(c, from, *x, state)?; }
+    fn check_layouts(&mut self) -> R<()> {
+        // `true`: ya mirado; `false`: se está mirando, así que volver a él es contenerse.
+        fn walk(c: &mut Checker, t: T, state: &mut HashMap<T, bool>) -> R<()> {
+            let Ty::Adt(b, args) = c.types.get(t).clone() else { return Ok(()) };
+            let done = state.get(&t).copied();
+            if done == Some(true) { return Ok(()); }
+            if done == Some(false) || c.types.too_deep(t) {
+                let d = &c.adts[b];
+                return Err(c.diag(d.module, d.decl.name.span, "NX-E1323", format!("`{}` se contiene a sí mismo y tendría tamaño infinito", d.decl.name.name)).help("pon la parte recursiva dentro de un `Array<…>`"));
             }
+            state.insert(t, false);
+            for v in 0..c.adts[b].parts.len() { for p in c.parts(b, &args, v) { walk(c, p, state)?; } }
+            state.insert(t, true);
             Ok(())
         }
-        let mut state = vec![0; self.adts.len()];
-        for a in 0..self.adts.len() { if state[a] == 0 { visit(self, a, &mut state)?; } }
+        let mut state = HashMap::new();
+        for a in 0..self.adts.len() {
+            let own: Vec<T> = self.env_of(self.adts[a].owner).into_iter().map(|x| x.1).collect();
+            let t = self.types.add(Ty::Adt(a, own));
+            walk(self, t, &mut state)?;
+        }
         Ok(())
     }
 
@@ -1267,7 +1305,8 @@ impl Checker {
 
     pub fn has_cap(&mut self, t: T, c: Cap) -> bool { self.cap(t, c, &mut HashSet::new()) }
     fn cap(&mut self, t: T, c: Cap, seen: &mut HashSet<T>) -> bool {
-        if self.types.too_deep(t) { return c != Cap::Copy; }
+        // Un valor así no llega a existir: `local` lo rechaza.
+        if self.types.too_deep(t) { return true; }
         match self.types.get(t).clone() {
             Ty::Never | Ty::Unit | Ty::Bool | Ty::Int(_) | Ty::String => true,
             Ty::F32 | Ty::F64 => c != Cap::Eq,
@@ -1427,11 +1466,12 @@ impl Checker {
         self.types.unify(self.methods[i].ty, t, o, &mut sol).then(|| (f, self.pad(f, sol)))
     }
     /// Los traits que dan a `t` un método `n`.
-    pub fn trait_methods(&mut self, t: T, n: &str) -> Vec<usize> {
+    /// `m`: desde dónde se mira; un trait privado de otro módulo no cuenta.
+    pub fn trait_methods(&mut self, m: usize, t: T, n: &str) -> Vec<usize> {
         let bs = self.bounds_of(t);
         let from: Vec<usize> = bs.iter().filter_map(|b| match b { RBound::Trait(tr, ..) if self.traits[*tr].methods.contains_key(n) => Some(*tr), _ => None }).collect();
         if !from.is_empty() { return from; }
-        (0..self.traits.len()).filter(|tr| self.traits[*tr].methods.contains_key(n)).collect::<Vec<_>>().into_iter().filter(|tr| !self.trait_args(t, *tr).is_empty()).collect()
+        (0..self.traits.len()).filter(|tr| self.traits[*tr].methods.contains_key(n) && (self.traits[*tr].public || self.sees(m, self.traits[*tr].module))).collect::<Vec<_>>().into_iter().filter(|tr| !self.trait_args(t, *tr).is_empty()).collect()
     }
     /// La función que da `tr` para `t`: la de su `impl` o la del propio trait.
     pub fn trait_fn(&mut self, t: T, tr: usize, targs: &[T], n: &str) -> Option<(usize, Vec<Option<T>>)> {
@@ -1461,6 +1501,12 @@ impl Checker {
         id
     }
 
+    /// Los nombres de dos tipos distintos; si se llaman igual, con su módulo.
+    pub fn apart(&self, a: T, b: T) -> (String, String) {
+        let (x, y) = (self.tname(a), self.tname(b));
+        let full = |t: T, n: String| if let Ty::Adt(k, _) = self.types.get(t) { format!("{}.{n}", self.modules[self.adts[*k].module].name) } else { n };
+        if x == y { (full(a, x), full(b, y)) } else { (x, y) }
+    }
     pub fn tname(&self, t: T) -> String {
         match self.types.get(t) {
             _ if self.types.is_huge(t) => "…".into(),

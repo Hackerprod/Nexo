@@ -1,0 +1,5 @@
+// P05. Dar otro valor a un campo cierra el que había.
+//! NX-E0415 `no_io`
+struct P { a: MockResource }
+fn F(p: edit P, r: move MockResource) with no_io { p.a = move r; }
+fn Main() { }

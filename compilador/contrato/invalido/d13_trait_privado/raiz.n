@@ -1,0 +1,4 @@
+// D13 §9. Los métodos de un trait privado no se llaman desde otro módulo.
+//! NX-E1308 `X`
+mod otro;
+fn Main() { 3.X(); }
