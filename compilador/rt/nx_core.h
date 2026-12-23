@@ -192,6 +192,43 @@ static NX_COLD void* nx_array_grow(void* p, nx_i64* c, size_t each) {
   *c = *c < 4 ? 4 : *c * 2; return nx_realloc(p, nx_bytes(*c, each));
 }
 
+/* ---- Regiones: un bloque de tamaño fijo que se reparte hacia delante ---- */
+typedef struct { nx_u64 cap, used; char data[1]; } nx_region_s;
+typedef nx_region_s* nx_region;
+/* 16 bytes de cabecera: lo repartido queda alineado como lo que da malloc. */
+#define NX_REGION_HEAD 16
+#define NX_REGION_ALIGN(n) (((n) + 15) & ~(nx_u64)15)
+#define NX_SAME_SIZE(a, b) _Static_assert((a) == (b), "el tamaño no es el previsto")
+static nx_region nx_region_open(nx_u64 at, nx_i64 cap) {
+  nx_region r;
+  if (cap < 0) { char b[64]; snprintf(b, sizeof b, "una región no puede tener %lld bytes", (long long)cap); nx_fail(at, b); }
+  r = (nx_region)nx_alloc(NX_REGION_HEAD + nx_bytes(cap, 1)); r->cap = (nx_u64)cap; r->used = 0; return r;
+}
+static void nx_region_close(nx_region r) { nx_free(r); }
+static nx_u64 nx_region_left(nx_region r) { return r->used < r->cap ? r->cap - r->used : 0; }
+/* Sitio para `extra` elementos más. Amplía donde está si es lo último repartido; si no, se
+   muda, y el hueco viejo se queda sin usar hasta que la región acabe. */
+static nx_bool nx_region_room(nx_region r, void** p, nx_i64* c, nx_i64 n, nx_i64 extra, size_t each) {
+  nx_u64 old, at, want[2]; nx_bool last; int i;
+  if (*c - n >= extra) return 1;
+  if (extra > INT64_MAX - n) return 0;
+  old = NX_REGION_ALIGN((nx_u64)*c * each);
+  last = old && (char*)*p + old == (char*)r + NX_REGION_HEAD + r->used;
+  at = last ? r->used - old : r->used;
+  want[1] = (nx_u64)(n + extra);
+  want[0] = want[1] < 4 ? 4 : want[1];
+  if (want[0] < (nx_u64)*c * 2) want[0] = (nx_u64)*c * 2;
+  for (i = 0; i < 2; i++) if (at <= r->cap && want[i] <= (r->cap - at) / each) {
+    char* to = (char*)r + NX_REGION_HEAD + at;
+    if (!last && n) memcpy(to, *p, (size_t)n * each);
+    *p = to; *c = (nx_i64)want[i]; r->used = at + NX_REGION_ALIGN(want[i] * each); return 1;
+  }
+  return 0;
+}
+static NX_NORETURN NX_COLD void nx_fail_region(nx_u64 at, nx_region r) {
+  char b[96]; snprintf(b, sizeof b, "la región está llena: quedan %llu bytes libres", (unsigned long long)nx_region_left(r)); nx_fail(at, b);
+}
+
 /* Array<String> y Array<I64> tienen nombre fijo porque los usa la biblioteca. */
 typedef struct { nx_str* p; nx_i64 n, c; } nx_strs;
 typedef struct { nx_i64* p; nx_i64 n, c; } nx_i64s;

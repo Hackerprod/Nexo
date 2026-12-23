@@ -3,6 +3,7 @@
 //! Un valor vive en un solo sitio y las referencias son punteros a ese sitio. Es válido
 //! porque la IR garantiza que un lugar prestado no se mueve ni cambia mientras se usa
 //! (ver las reglas de `ir.rs`); es la misma base sobre la que trabaja el C generado.
+use std::cell::Cell;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -34,7 +35,33 @@ enum V {
     P(*mut V),
     Gen(Box<GenFrame>),
     R(i64, i64),
+    /// Una región.
+    Q(Rc<Book>),
+    /// El sitio de una lista en su región.
+    H(Box<Room>),
 }
+
+/// Las cuentas de una región. Los valores viven aparte, pero lo que cabe es lo mismo que en un
+/// ejecutable: mismos tamaños y mismo reparto (`nx_region_room` en `nx_core.h`).
+struct Book { cap: u64, used: Cell<u64> }
+struct Room { book: Rc<Book>, at: u64, room: i64 }
+impl Room {
+    fn find(&mut self, len: i64, extra: i64, each: u64) -> bool {
+        if self.room - len >= extra { return true; }
+        let Some(least) = len.checked_add(extra) else { return false };
+        let old = (self.room as u64 * each).next_multiple_of(16);
+        let last = old > 0 && self.at + old == self.book.used.get();
+        let at = if last { self.at } else { self.book.used.get() };
+        for want in [least.max(4).max(self.room.saturating_mul(2)), least] {
+            let Some(bytes) = (want as u64).checked_mul(each).filter(|b| at <= self.book.cap && *b <= self.book.cap - at) else { continue };
+            (self.at, self.room) = (at, want);
+            self.book.used.set(at + bytes.next_multiple_of(16));
+            return true;
+        }
+        false
+    }
+}
+impl Book { fn left(&self) -> u64 { self.cap.saturating_sub(self.used.get()) } }
 
 /// `busy`: su código está en marcha, así que sus locales no casan con `pc`.
 struct GenFrame { func: F, pc: usize, done: bool, busy: bool, locals: Box<[V]> }
@@ -367,6 +394,39 @@ impl<'p> Machine<'p, '_> {
                     unsafe { *to = v }
                 }
                 Inst::Ref(d, p) => { let (to, _) = self.place(&f, func, p)?; unsafe { *f.locals.add(*d as usize) = V::P(to) } }
+                Inst::Peek(d, p) => { let (to, _) = self.place(&f, func, p)?; unsafe { *f.locals.add(*d as usize) = V::P(to) } }
+                // El struct montado vive en el propio local.
+                Inst::Gather(d, parts) => {
+                    let v = parts.iter().map(|p| Ok(clone(at!(p)))).collect::<R<_>>()?;
+                    unsafe { *f.locals.add(*d as usize) = V::G(v) }
+                }
+                Inst::Scatter(parts, s) => for (i, p) in parts.iter().enumerate() {
+                    let v = clone(unsafe { &*child(&mut *l(s), i as u32) });
+                    let (to, _) = self.place(&f, func, p)?;
+                    unsafe { *to = v }
+                },
+                Inst::OpenRegion(d, o) => {
+                    let t = self.opnd_type(func, o);
+                    let cap = int(&self.val(&f, func, o, t));
+                    if cap < 0 { return fail(format!("una región no puede tener {cap} bytes")); }
+                    set!(d, V::Q(Rc::new(Book { cap: cap as u64, used: Cell::new(0) })))
+                }
+                Inst::MakeRegional(d, p) => {
+                    let V::Q(book) = at!(p) else { unreachable!("región") };
+                    let v = V::G(Box::new([V::A(Box::default()), V::H(Box::new(Room { book: book.clone(), at: 0, room: 0 }))]));
+                    set!(d, v)
+                }
+                Inst::Room(d, p, n) => {
+                    let (place, t) = self.place(&f, func, p)?;
+                    let nt = self.opnd_type(func, n);
+                    let n = int(&self.val(&f, func, n, nt));
+                    let v = truth(self.room(unsafe { &mut *place }, t, n));
+                    set!(d, v)
+                }
+                Inst::Left(d, p) => {
+                    let V::Q(book) = at!(p) else { unreachable!("región") };
+                    set!(d, V::I(book.left() as i64))
+                }
                 Inst::Drop(p) => {
                     let (from, t) = self.place(&f, func, p)?;
                     if self.drops[t as usize] { let v = unsafe { std::mem::replace(&mut *from, V::Nil) }; self.drop(v, t); }
@@ -521,6 +581,15 @@ impl<'p> Machine<'p, '_> {
                 }
                 Inst::Push(p, o) => {
                     let (place, t) = self.place(&f, func, p)?;
+                    if let TyDef::Regional(a) = self.def(t) {
+                        let TyDef::Array(e) = self.def(*a) else { unreachable!("Push") };
+                        let at = unsafe { &mut *place };
+                        if !self.room(at, t, 1) { return fail(self.full(at)); }
+                        let v = self.val(&f, func, o, *e);
+                        let V::A(items) = (unsafe { &mut *child(at, 0) }) else { unreachable!("Push") };
+                        items.push(v);
+                        continue;
+                    }
                     let TyDef::Array(e) = self.def(t) else { unreachable!("Push") };
                     let v = self.val(&f, func, o, *e);
                     match unsafe { &mut *place } { V::A(items) => items.push(v), slot => *slot = V::A(Box::new(vec![v])) }
@@ -634,7 +703,8 @@ impl<'p> Machine<'p, '_> {
                     let Proj::Payload(tag, _) = step else { unreachable!() };
                     (child(v, *i), variants[*tag as usize].1[*i as usize])
                 }
-                (Proj::Index(o), TyDef::Array(e)) => {
+                (Proj::Field(0), TyDef::Regional(a)) => (child(v, 0), *a),
+                (Proj::Index(o) | Proj::At(o), TyDef::Array(e)) => {
                     let index = match o {
                         Opnd::Const(Const::Int(x)) => *x,
                         Opnd::Const(c) => unreachable!("índice {c:?}"),
@@ -656,6 +726,20 @@ impl<'p> Machine<'p, '_> {
             at = unsafe { deref(at) };
         }
         Ok((at, t))
+    }
+
+    /// ¿Caben `extra` elementos más en esta lista de una región?
+    fn room(&self, v: &mut V, t: T, extra: i64) -> bool {
+        let TyDef::Regional(a) = self.def(t) else { unreachable!("región") };
+        let TyDef::Array(e) = self.def(*a) else { unreachable!("región") };
+        let V::G(parts) = v else { unreachable!("región") };
+        let [V::A(items), V::H(room)] = &mut **parts else { unreachable!("región") };
+        room.find(items.len() as i64, extra, layout(&self.p.types, *e).0)
+    }
+    fn full(&self, v: &V) -> String {
+        let V::G(parts) = v else { unreachable!("región") };
+        let V::H(room) = &parts[1] else { unreachable!("región") };
+        format!("la región está llena: quedan {} bytes libres", room.book.left())
     }
 
     fn binary(&self, op: Bin, a: V, b: V, t: T) -> R<V> {
@@ -748,6 +832,7 @@ impl<'p> Machine<'p, '_> {
             TyDef::Struct { fields, .. } => fields[i].1,
             TyDef::Enum { variants, .. } => variants[tag as usize].1[i],
             TyDef::Closure { caps, .. } => caps[i].2,
+            TyDef::Regional(a) => *a,
             other => unreachable!("campo de {other:?}"),
         }
     }
@@ -831,6 +916,7 @@ impl<'p> Machine<'p, '_> {
         match (v, self.def(t)) {
             (V::R(id, tag), TyDef::Resource(kind)) if id != 0 => rt::drop_resource(kind, id, tag, self.host),
             (V::A(items), TyDef::Array(e)) => for v in items.into_iter().rev() { self.drop(v, *e); },
+            (V::G(items), TyDef::Regional(a)) => if let Some(v) = items.into_iter().next() { self.drop(v, *a); },
             (V::G(items), TyDef::Struct { .. } | TyDef::Closure { .. }) => {
                 for (i, v) in items.into_iter().enumerate().rev() { let t = self.field(t, 0, i); self.drop(v, t); }
             }
@@ -900,7 +986,7 @@ fn clone(v: &V) -> V {
         V::G(items) => V::G(items.iter().map(clone).collect()),
         V::E(tag, items) => V::E(*tag, items.iter().map(clone).collect()),
         V::P(at) => V::P(*at),
-        V::Gen(_) | V::R(..) => unreachable!("copia de un valor que no se copia"),
+        V::Gen(_) | V::R(..) | V::Q(_) | V::H(_) => unreachable!("copia de un valor que no se copia"),
     }
 }
 #[inline(always)]

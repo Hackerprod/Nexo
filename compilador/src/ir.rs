@@ -83,6 +83,12 @@ pub enum TyDef {
     Gen { func: F, item: T },
     /// Recurso opaco (dos I64: número y etiqueta; número 0 = vacío) con destructor por nombre.
     Resource(String),
+    /// Bloque de memoria de una `region`. Soltarlo lo devuelve entero.
+    Region,
+    /// Lista que guarda sus elementos en una región: `Field(0)` es una lista normal (el tipo
+    /// dado) que solo se puede leer, cambiar elemento a elemento o acortar. Crece con `Push`
+    /// sobre el valor entero. Soltarla suelta sus elementos; la memoria la recupera la región.
+    Regional(T),
     /// Puntero de una librería de C. Con `close`, soltarlo llama a esa función.
     Handle { name: String, close: Option<String> },
 }
@@ -112,6 +118,8 @@ pub enum Proj {
     Field(u32),
     /// Comprueba límites; fuera de rango es un fallo.
     Index(Opnd),
+    /// Lo mismo, cuando ya se sabe que está dentro.
+    At(Opnd),
     /// Campo `1` de la variante `0`. El código ya comprobó la etiqueta.
     Payload(u32, u32),
 }
@@ -153,6 +161,14 @@ pub enum Inst {
     Store(Place, Opnd),
     /// El local `is_ref` pasa a apuntar al lugar.
     Ref(L, Place),
+    /// El local, de tipo Array y sin nombre, pasa a ser otra vista de esa lista. No la posee:
+    /// nunca se suelta, y mientras se use nadie alarga ni acorta la original.
+    Peek(L, Place),
+    /// El local `is_ref` pasa a apuntar a un struct montado con esos campos, que siguen siendo de
+    /// quien eran: no se suelta. Vale hasta la próxima vez que se ejecute.
+    Gather(L, Vec<Place>),
+    /// Devuelve a su sitio los campos que montó `Gather`, con los cambios.
+    Scatter(Vec<Place>, L),
     Drop(Place),
     /// Operandos escalares del mismo tipo (el del primero); `Lt`… dan Bool.
     Bin(L, Bin, Opnd, Opnd, T),
@@ -189,7 +205,16 @@ pub enum Inst {
     /// Reanuda un generador: el destino es Option<item>.
     Next(L, Place),
     Len(L, Place),
+    /// En una lista de una región falla si no queda sitio.
     Push(Place, Opnd),
+    /// Abre una región de esos bytes (I64). Fallo si es negativo.
+    OpenRegion(L, Opnd),
+    /// Lista vacía en la región.
+    MakeRegional(L, Place),
+    /// Busca sitio en su región para tantos elementos más (I64): dice si lo hay.
+    Room(L, Place, Opnd),
+    /// Bytes libres de una región, como I64.
+    Left(L, Place),
     /// Option<elemento>.
     Pop(L, Place),
     /// Escribe `Format` del valor y un salto de línea en la salida.
@@ -254,7 +279,7 @@ pub fn needs_drop(types: &[TyDef], t: T) -> bool {
         TyDef::Unit | TyDef::Bool | TyDef::Int(_) | TyDef::F32 | TyDef::F64 => false,
         TyDef::Handle { close, .. } => close.is_some(),
         // Un array rompe los ciclos de tipos recursivos, así que esto siempre termina.
-        TyDef::String | TyDef::Array(_) | TyDef::Resource(_) | TyDef::Gen { .. } => true,
+        TyDef::String | TyDef::Array(_) | TyDef::Resource(_) | TyDef::Gen { .. } | TyDef::Region | TyDef::Regional(_) => true,
         TyDef::Struct { fields, close, .. } => *close || fields.iter().any(|(_, t)| needs_drop(types, *t)),
         TyDef::Enum { variants, close, .. } => {
             *close || variants.iter().any(|(_, p)| p.iter().any(|t| needs_drop(types, *t)))
@@ -265,9 +290,43 @@ pub fn needs_drop(types: &[TyDef], t: T) -> bool {
     }
 }
 
+/// Tamaño y alineación en memoria, iguales en todos los destinos de 64 bits. El C generado
+/// comprueba al compilar que son los suyos.
+pub fn layout(types: &[TyDef], t: T) -> (u64, u64) {
+    let all = |ts: &mut dyn Iterator<Item = (u64, u64)>| {
+        let (mut size, mut align) = (0u64, 1);
+        for (s, a) in ts { size = size.next_multiple_of(a) + s; align = align.max(a); }
+        (size.next_multiple_of(align), align)
+    };
+    match &types[t as usize] {
+        TyDef::Unit | TyDef::Bool => (1, 1),
+        TyDef::Int(k) => (u64::from(k.bits() / 8), u64::from(k.bits() / 8)),
+        TyDef::F32 => (4, 4),
+        TyDef::F64 | TyDef::Gen { .. } | TyDef::Handle { .. } | TyDef::Region => (8, 8),
+        TyDef::String | TyDef::Array(_) => (24, 8),
+        TyDef::Regional(_) => (32, 8),
+        TyDef::Resource(_) => (16, 8),
+        TyDef::Struct { fields, close, .. } => {
+            if fields.is_empty() && !close { return (1, 1); }
+            all(&mut close.then_some((1, 1)).into_iter().chain(fields.iter().map(|f| layout(types, f.1))))
+        }
+        TyDef::Enum { variants, close, .. } => {
+            let tag = if variants.len() < 255 { (1, 1) } else { (4, 4) };
+            let (mut size, mut align) = (0, 1);
+            for (_, p) in variants { let (s, a) = all(&mut p.iter().map(|t| layout(types, *t))); size = size.max(s); align = align.max(a); }
+            let body = (size > 0).then(|| (size.next_multiple_of(align), align));
+            all(&mut close.then_some((1, 1)).into_iter().chain([tag]).chain(body))
+        }
+        TyDef::Closure { caps, .. } => {
+            if caps.is_empty() { return (1, 1); }
+            all(&mut caps.iter().map(|(_, m, t)| if *m == CapMode::Ref { (8, 8) } else { layout(types, *t) }))
+        }
+    }
+}
+
 impl Place {
     fn visit(&self, f: &mut dyn FnMut(&Place, bool)) { f(self, false); self.indexes(f); }
-    fn indexes(&self, f: &mut dyn FnMut(&Place, bool)) { for p in &self.proj { if let Proj::Index(o) = p { o.visit(f); } } }
+    fn indexes(&self, f: &mut dyn FnMut(&Place, bool)) { for p in &self.proj { if let Proj::Index(o) | Proj::At(o) = p { o.visit(f); } } }
 }
 impl Opnd {
     fn visit(&self, f: &mut dyn FnMut(&Place, bool)) { if let Opnd::Local(l) = self { f(&Place::local(*l), false); } }
@@ -279,7 +338,7 @@ impl Inst {
         match self {
             Const(l, _) | Copy(l, _) | Take(l, _) | Ref(l, _) | Bin(l, ..) | Un(l, ..) | Cast(l, ..) | Eq(l, ..) | Cmp(l, ..)
             | Hash(l, _) | Format(l, _) | Concat(l, _) | MakeStruct(l, _) | MakeEnum(l, ..) | MakeArray(l, _) | MakeClosure(l, _)
-            | MakeGen(l, _) | Live(l, _) | Tag(l, _) | Call(l, ..) | CallExt(l, ..) | CallC(l, ..) | Next(l, _) | Len(l, _) | Pop(l, _) => Some(*l),
+            | Peek(l, _) | Gather(l, _) | OpenRegion(l, _) | MakeRegional(l, _) | Room(l, ..) | Left(l, _) | MakeGen(l, _) | Live(l, _) | Tag(l, _) | Call(l, ..) | CallExt(l, ..) | CallC(l, ..) | Next(l, _) | Len(l, _) | Pop(l, _) => Some(*l),
             Store(p, _) if p.proj.is_empty() => Some(p.base),
             _ => None,
         }
@@ -289,7 +348,7 @@ impl Inst {
         use Inst::*;
         let f = &mut |p: &Place, _: bool| f(p.base);
         match self {
-            Store(_, o) | Cast(_, o, _) | Ret(o) | Yield(o) | Fault(o) | Push(_, o) => o.visit(f),
+            Store(_, o) | Cast(_, o, _) | Ret(o) | Yield(o) | Fault(o) | Push(_, o) | OpenRegion(_, o) | Room(_, _, o) => o.visit(f),
             MakeStruct(_, v) | MakeEnum(_, _, v) | MakeArray(_, v) => for o in v { o.visit(f); },
             MakeClosure(_, a) | MakeGen(_, a) | Call(_, _, a) | CallExt(_, _, a) | CallC(_, _, a) => for a in a { if let Arg::Val(o) = a { o.visit(f); } },
             _ => {}
@@ -302,15 +361,17 @@ impl Inst {
         let args = |a: &[Arg], f: &mut dyn FnMut(&Place, bool)| for a in a { match a { Arg::Val(o) => o.visit(f), Arg::Ref(p) => p.visit(f) } };
         match self {
             Const(..) | Drop(_) | Jump(_) => {}
-            Copy(_, p) | Take(_, p) | Ref(_, p) | Hash(_, p) | Format(_, p) | Live(_, p) | Tag(_, p) | Next(_, p) | Len(_, p) | Pop(_, p) | Print(p) => p.visit(f),
+            Peek(_, p) | MakeRegional(_, p) | Left(_, p) | Copy(_, p) | Take(_, p) | Ref(_, p) | Hash(_, p) | Format(_, p) | Live(_, p) | Tag(_, p) | Next(_, p) | Len(_, p) | Pop(_, p) | Print(p) => p.visit(f),
             Store(p, o) => { f(p, true); p.indexes(f); o.visit(f); }
             Bin(_, _, a, b, _) => { a.visit(f); b.visit(f); }
             Un(_, _, o, _) | Cast(_, o, _) | Br(o, ..) | Ret(o) | Yield(o) | Fault(o) => o.visit(f),
             Eq(_, a, b) | Cmp(_, a, b) => { a.visit(f); b.visit(f); }
-            Concat(_, v) => for p in v { p.visit(f); },
+            Gather(_, v) | Concat(_, v) => for p in v { p.visit(f); },
             MakeStruct(_, v) | MakeEnum(_, _, v) | MakeArray(_, v) => for o in v { o.visit(f); },
             MakeClosure(_, a) | MakeGen(_, a) | Call(_, _, a) | CallExt(_, _, a) | CallC(_, _, a) => args(a, f),
-            Push(p, o) => { p.visit(f); o.visit(f); }
+            Push(p, o) | Room(_, p, o) => { p.visit(f); o.visit(f); }
+            Scatter(v, l) => { for p in v { f(p, true); p.indexes(f); } f(&Place::local(*l), false); }
+            OpenRegion(_, o) => o.visit(f),
         }
     }
 }
