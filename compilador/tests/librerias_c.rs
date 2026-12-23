@@ -43,7 +43,7 @@ fn compiled_libraries_run() {
 fn mistakes_are_explained() {
     let dir = folder("c_errores");
     let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
-    let mut check = |main: &str, lib: &str, code: &str| {
+    let check = |main: &str, lib: &str, code: &str| {
         write("m.n", main);
         write("lib.n", lib);
         let (exit, _, error) = nexo(&dir, &["check", "m.n"]);

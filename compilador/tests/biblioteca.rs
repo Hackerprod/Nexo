@@ -39,19 +39,17 @@ fn driver() -> &'static Path {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("driver.exe");
         let source = root.join("tests/biblioteca/driver.c");
-        let mut build;
         if cfg!(windows) {
-            // Desde una consola de desarrollo de Visual Studio, donde `cl` está en el PATH.
-            build = Command::new("cl");
-            build.args(["/nologo", "/std:c11", "/utf-8", "/W3", "/WX", "/wd4505", "/Od", "/I"]).arg(root.join("rt"));
-            build.arg(source).arg(format!("/Fe:{}", out.display()));
-            build.current_dir(out.parent().unwrap());
-        } else {
-            build = Command::new(std::env::var("CC").unwrap_or_else(|_| "cc".into()));
-            build.args(["-std=c11", "-g", "-O1", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function"]);
-            build.args(["-fsanitize=address,undefined", "-fno-sanitize-recover", "-I"]).arg(root.join("rt"));
-            build.arg(source).arg("-o").arg(&out).args(["-lm", "-pthread"]);
+            // El mismo buscador que `nexo build`: encuentra Visual Studio sin consola de desarrollo.
+            let code = std::fs::read_to_string(source).unwrap();
+            let extra = vec![format!("-I{}", root.join("rt").display())];
+            nexo::toolchain::build(&code, &nexo::toolchain::Options { output: out.clone(), debug: true, extra, ..Default::default() }).unwrap();
+            return out;
         }
+        let mut build = Command::new(std::env::var("CC").unwrap_or_else(|_| "cc".into()));
+        build.args(["-std=c11", "-g", "-O1", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function"]);
+        build.args(["-fsanitize=address,undefined", "-fno-sanitize-recover", "-I"]).arg(root.join("rt"));
+        build.arg(source).arg("-o").arg(&out).args(["-lm", "-pthread"]);
         assert!(build.status().expect("compilador de C").success());
         out
     })
