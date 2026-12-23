@@ -172,6 +172,9 @@ static inline const char *nx_error_text(int64_t code) {
     case NX_CLOSED: return "el archivo está cerrado o abierto para otra cosa";
     case NX_OTHER_FILE: return "falló la operación de archivo";
     case -9301: return "falta un argumento";
+    case -9401: return "JSON mal escrito";
+    case -9402: return "JSON no admite números infinitos ni NaN";
+    case -9403: return "demasiadas listas u objetos anidados";
     default: return NULL;
     }
 }
@@ -198,6 +201,7 @@ static inline nx_str nx_app_report(int64_t code) {
     return nx_sb_done(&b);
 }
 static inline int64_t nx_app_fail(const nx_str *message) { return nx_note(message, NX_APP); }
+static inline int64_t nx_app_note(const nx_str *message, int64_t code) { return nx_note(message, code); }
 
 /* ---- Texto ---- */
 

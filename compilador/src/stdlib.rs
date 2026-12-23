@@ -5,6 +5,7 @@ pub const MODULES: &[(&str, &str)] = &[
     ("cli", include_str!("../std/cli.n")),
     ("console", include_str!("../std/console.n")),
     ("fs", include_str!("../std/fs.n")),
+    ("json", include_str!("../std/json.n")),
     ("map", include_str!("../std/map.n")),
     ("math", include_str!("../std/math.n")),
     ("parse", include_str!("../std/parse.n")),

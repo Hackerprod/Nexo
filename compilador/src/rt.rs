@@ -70,6 +70,9 @@ pub mod code {
             CLOSED => "el archivo está cerrado o abierto para otra cosa",
             OTHER_FILE => "falló la operación de archivo",
             -9301 => "falta un argumento",
+            -9401 => "JSON mal escrito",
+            -9402 => "JSON no admite números infinitos ni NaN",
+            -9403 => "demasiadas listas u objetos anidados",
             _ => return None,
         })
     }
@@ -159,6 +162,7 @@ externs! {
     };
     "app_report" => |a, h| string(&h.report(i(a, 0)));
     "app_fail" => |a, h| h.note(s(a, 0), code::APP);
+    "app_note" => |a, h| h.note(s(a, 0), i(a, 1));
     // Consola, argumentos y reloj.
     "console_write" => |a, h| status(h.print(s(a, 0), b(a, 1)));
     "console_write_error" => |a, h| status(h.print_error(s(a, 0)));

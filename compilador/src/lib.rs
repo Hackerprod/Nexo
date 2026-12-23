@@ -4,6 +4,7 @@ pub mod cgen;
 #[cfg(test)]
 mod cgen_tests;
 pub mod check;
+pub mod derive;
 pub mod diag;
 pub mod interp;
 pub mod ir;

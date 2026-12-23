@@ -151,6 +151,7 @@ impl Checker {
         self.load_std("prelude", &mut decls)?;
         let root = self.new_module("package".into(), None, path, src, &mut decls)?;
         self.load_children(root, path, &mut decls)?;
+        crate::derive::expand(&mut decls);
         self.load_used_std(&mut decls)?;
         self.collect(decls)?;
         // Cada función se comprueba una vez con sus parámetros de tipo sin resolver.
@@ -313,7 +314,7 @@ impl Checker {
                     for x in &a.derives {
                         match Cap::by_name(&x.name) {
                             Some(c) if c != Cap::Copy && !derives.contains(&c) => derives.push(c),
-                            _ => return Err(self.diag(m, x.span, "NX-E1403", format!("no se puede derivar `{}`", x.name)).help("se derivan Format, PartialEq, Order y Hash, cada uno una vez")),
+                            _ => return Err(self.diag(m, x.span, "NX-E1403", format!("no se puede derivar `{}`", x.name)).help("se derivan Format, PartialEq, Order, Hash y JsonEncode, cada uno una vez")),
                         }
                     }
                     self.add_item(m, &a.name, Item::Adt(self.adts.len()), a.public)?;

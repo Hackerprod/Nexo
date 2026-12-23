@@ -1,0 +1,366 @@
+// JSON: leer y escribir. Los objetos recuerdan el orden de sus campos.
+@extern("text_byte_at") fn byteAt(text: view String, at: view I64) -> I64;
+@extern("text_slice") fn cut(text: view String, start: view I64, end: view I64) -> String;
+@extern("text_from_scalars") fn fromScalars(codes: view Array<I64>, out: edit String) -> I64;
+@extern("parse_i64") fn parseI64(s: view String, out: edit I64) -> I64;
+@extern("parse_f64") fn parseF64(s: view String, out: edit F64) -> I64;
+@extern("app_note") fn note(message: view String, code: view I64) -> I64;
+
+pub enum Json {
+    Null,
+    Bool(Bool),
+    Int(I64),
+    Float(F64),
+    Text(String),
+    List(Array<Json>),
+    Object(Array<Entry<String, Json>>),
+}
+
+// Listas y objetos dentro de otros: más allá de esto es un error, para no agotar la memoria.
+pub const MaxDepth: I64 = comptime 100;
+
+// Lo que se puede convertir a JSON. `@derive(JsonEncode)` lo escribe para un tipo propio:
+// un struct es un objeto con sus campos; una variante sin datos, su nombre.
+pub trait JsonEncode { fn ToJson(self: view) -> Json; }
+
+impl JsonEncode for Json { fn ToJson(self: view) -> Json { return self; } }
+impl JsonEncode for Bool { fn ToJson(self: view) -> Json { return Json.Bool(self); } }
+impl JsonEncode for I64 { fn ToJson(self: view) -> Json { return Json.Int(self); } }
+impl JsonEncode for F64 { fn ToJson(self: view) -> Json { return Json.Float(self); } }
+impl JsonEncode for String { fn ToJson(self: view) -> Json { return Json.Text(self); } }
+impl<T: JsonEncode> JsonEncode for Option<T> {
+    fn ToJson(self: view) -> Json { match self { Some(x) => { return x.ToJson(); }, None => { return Json.Null; } } }
+}
+impl<T: JsonEncode> JsonEncode for Array<T> {
+    fn ToJson(self: view) -> Json {
+        var items: Array<Json> = [];
+        for x in self { Push(edit items, x.ToJson()); }
+        return Json.List(move items);
+    }
+}
+impl<V: JsonEncode> JsonEncode for Map<String, V> {
+    fn ToJson(self: view) -> Json {
+        var fields: Array<Entry<String, Json>> = [];
+        for e in self.Entries() { Push(edit fields, Field(e.Key, e.Value)); }
+        return Json.Object(move fields);
+    }
+}
+
+// Un campo de un objeto: `Json.Object([json.Field("edad", 7), json.Field("nombre", "Ana")])`.
+pub fn Field<T: JsonEncode>(name: view String, value: view T) -> Entry<String, Json> {
+    return Entry(name, value.ToJson());
+}
+
+// En una línea y sin espacios. Falla si hay un número infinito o NaN (-9402) o demasiado anidamiento (-9403).
+pub fn Encode<T: JsonEncode>(value: view T) -> Result<String, I64> {
+    var out = "";
+    write(value.ToJson(), edit out, "", 0)?;
+    return Ok(move out);
+}
+// Con saltos de línea y dos espacios por nivel.
+pub fn EncodePretty<T: JsonEncode>(value: view T) -> Result<String, I64> {
+    var out = "";
+    write(value.ToJson(), edit out, "\n", 0)?;
+    return Ok(move out);
+}
+
+// Lee un documento completo. Falla con -9401 si está mal escrito; `app.Report` dice dónde.
+// Un número sin decimales que cabe en I64 es Int; los demás, Float.
+pub fn Parse(text: view String) -> Result<Json, I64> {
+    var p = Parser(text, text.ByteLen(), 0);
+    let value = edit p.Value(0)?;
+    edit p.Space();
+    if p.at < p.size { return Err(p.Fail("sobra texto")); }
+    return Ok(move value);
+}
+
+extend Json {
+    // El campo de un objeto o el elemento de una lista. Null si no está, así que se pueden encadenar:
+    // `doc.Get("usuario").Get("nombre").AsText()`.
+    pub fn Get(self: view, name: view String) -> Json {
+        match self {
+            Json.Object(fields) => {
+                var i = Len(fields) - 1;
+                while i >= 0 {
+                    if fields[i].Key == name { return fields[i].Value; }
+                    i -= 1;
+                }
+                return Json.Null;
+            },
+            _ => { return Json.Null; }
+        }
+    }
+    pub fn At(self: view, index: view I64) -> Json {
+        match self {
+            Json.List(items) => {
+                if index < 0 or index >= Len(items) { return Json.Null; }
+                return items[index];
+            },
+            _ => { return Json.Null; }
+        }
+    }
+    pub fn IsNull(self: view) -> Bool { match self { Json.Null => { return true; }, _ => { return false; } } }
+
+    // El valor, o None si es de otro tipo.
+    pub fn AsBool(self: view) -> Option<Bool> { match self { Json.Bool(x) => { return Some(x); }, _ => { return None; } } }
+    pub fn AsInt(self: view) -> Option<I64> { match self { Json.Int(x) => { return Some(x); }, _ => { return None; } } }
+    // También un Int.
+    pub fn AsFloat(self: view) -> Option<F64> {
+        match self { Json.Float(x) => { return Some(x); }, Json.Int(x) => { return Some(F64(x)); }, _ => { return None; } }
+    }
+    pub fn AsText(self: view) -> Option<String> { match self { Json.Text(x) => { return Some(x); }, _ => { return None; } } }
+    // Vacíos si es de otro tipo.
+    pub fn Items(self: view) -> Array<Json> { match self { Json.List(x) => { return x; }, _ => { return []; } } }
+    pub fn Fields(self: view) -> Array<Entry<String, Json>> { match self { Json.Object(x) => { return x; }, _ => { return []; } } }
+}
+
+// `line` es "" en compacto; si no, el salto de línea con la sangría del nivel actual.
+fn write(value: view Json, out: edit String, line: view String, depth: view I64) -> Result<(), I64> {
+    if depth > MaxDepth { return Err(-9403); }
+    match value {
+        Json.Null => { edit out.Append("null"); },
+        Json.Bool(x) => { edit out.Append("{x}"); },
+        Json.Int(x) => { edit out.Append("{x}"); },
+        Json.Float(x) => {
+            if x - x != 0.0 { return Err(-9402); }
+            edit out.Append("{x}");
+        },
+        Json.Text(x) => { quote(x, edit out); },
+        Json.List(items) => {
+            let inner = if line == "" then "" else "{line}  ";
+            edit out.Append("[");
+            for i in 0..<Len(items) {
+                if i > 0 { edit out.Append(","); }
+                edit out.Append(inner);
+                write(items[i], edit out, inner, depth + 1)?;
+            }
+            if Len(items) > 0 { edit out.Append(line); }
+            edit out.Append("]");
+        },
+        Json.Object(fields) => {
+            let inner = if line == "" then "" else "{line}  ";
+            edit out.Append("{{");
+            for i in 0..<Len(fields) {
+                if i > 0 { edit out.Append(","); }
+                edit out.Append(inner);
+                quote(fields[i].Key, edit out);
+                edit out.Append(if line == "" then ":" else ": ");
+                write(fields[i].Value, edit out, inner, depth + 1)?;
+            }
+            if Len(fields) > 0 { edit out.Append(line); }
+            edit out.Append("}}");
+        }
+    }
+    return Ok(());
+}
+
+fn quote(text: view String, out: edit String) {
+    edit out.Append("\"");
+    var start = 0;
+    let size = text.ByteLen();
+    for i in 0..<size {
+        let b = byteAt(text, i);
+        if b < 32 or b == 34 or b == 92 {
+            edit out.Append(cut(text, start, i));
+            edit out.Append("\\");
+            start = i + 1;
+            if b == 34 { edit out.Append("\""); }
+            else if b == 92 { edit out.Append("\\"); }
+            else if b == 10 { edit out.Append("n"); }
+            else if b == 13 { edit out.Append("r"); }
+            else if b == 9 { edit out.Append("t"); }
+            else {
+                let digits = "0123456789abcdef";
+                edit out.Append("u00");
+                edit out.Append(cut(digits, b / 16, b / 16 + 1));
+                edit out.Append(cut(digits, b % 16, b % 16 + 1));
+            }
+        }
+    }
+    edit out.Append(cut(text, start, size));
+    edit out.Append("\"");
+}
+
+struct Parser {
+    text: String;
+    size: I64;
+    at: I64;
+}
+
+extend Parser {
+    fn Peek(self: view) -> I64 { return byteAt(self.text, self.at); }
+
+    fn Fail(self: view, what: view String) -> I64 {
+        let before = cut(self.text, 0, self.at);
+        let line = Len(before.Split("\n"));
+        let column = before.ScalarLen() - cut(before, 0, before.LastIndexOf("\n").Or(-1) + 1).ScalarLen() + 1;
+        return note("línea {line}, columna {column}: {what}", -9401);
+    }
+
+    fn Space(self: edit) {
+        while true {
+            let b = self.Peek();
+            if b != 32 and b != 10 and b != 13 and b != 9 { return; }
+            self.at += 1;
+        }
+    }
+
+    fn Word(self: edit, word: view String, value: view Json) -> Result<Json, I64> {
+        let end = self.at + word.ByteLen();
+        if end > self.size or cut(self.text, self.at, end) != word { return Err(self.Fail("valor desconocido")); }
+        self.at = end;
+        return Ok(value);
+    }
+
+    fn Value(self: edit, depth: view I64) -> Result<Json, I64> {
+        edit self.Space();
+        let b = self.Peek();
+        if b == 34 { return Ok(Json.Text(edit self.Text()?)); }
+        if b == 45 or b >= 48 and b <= 57 { return edit self.Number(); }
+        if b == 123 or b == 91 {
+            if depth >= MaxDepth { return Err(-9403); }
+            self.at += 1;
+            if b == 91 { return edit self.List(depth + 1); }
+            return edit self.Object(depth + 1);
+        }
+        if b == 116 { return edit self.Word("true", Json.Bool(true)); }
+        if b == 102 { return edit self.Word("false", Json.Bool(false)); }
+        if b == 110 { return edit self.Word("null", Json.Null); }
+        return Err(self.Fail(if b < 0 then "falta un valor" else "se esperaba un valor"));
+    }
+
+    fn List(self: edit, depth: view I64) -> Result<Json, I64> {
+        var items: Array<Json> = [];
+        edit self.Space();
+        if self.Peek() == 93 { self.at += 1; return Ok(Json.List(move items)); }
+        while true {
+            Push(edit items, edit self.Value(depth)?);
+            edit self.Space();
+            let b = self.Peek();
+            if b != 44 and b != 93 { return Err(self.Fail("se esperaba `,` o `]`")); }
+            self.at += 1;
+            if b == 93 { return Ok(Json.List(move items)); }
+        }
+    }
+
+    fn Object(self: edit, depth: view I64) -> Result<Json, I64> {
+        var fields: Array<Entry<String, Json>> = [];
+        edit self.Space();
+        if self.Peek() == 125 { self.at += 1; return Ok(Json.Object(move fields)); }
+        while true {
+            edit self.Space();
+            if self.Peek() != 34 { return Err(self.Fail("se esperaba el nombre de un campo entre comillas")); }
+            let name = edit self.Text()?;
+            edit self.Space();
+            if self.Peek() != 58 { return Err(self.Fail("se esperaba `:`")); }
+            self.at += 1;
+            Push(edit fields, Entry(move name, edit self.Value(depth)?));
+            edit self.Space();
+            let b = self.Peek();
+            if b != 44 and b != 125 { return Err(self.Fail("se esperaba `,` o `}}`")); }
+            self.at += 1;
+            if b == 125 { return Ok(Json.Object(move fields)); }
+        }
+    }
+
+    fn Digits(self: edit) -> Result<(), I64> {
+        let start = self.at;
+        while self.Peek() >= 48 and self.Peek() <= 57 { self.at += 1; }
+        if self.at == start { return Err(self.Fail("se esperaba una cifra")); }
+        return Ok(());
+    }
+
+    fn Number(self: edit) -> Result<Json, I64> {
+        let start = self.at;
+        if self.Peek() == 45 { self.at += 1; }
+        let first = self.at;
+        edit self.Digits()?;
+        if byteAt(self.text, first) == 48 and self.at > first + 1 { return Err(self.Fail("un número no empieza por 0")); }
+        var whole = true;
+        if self.Peek() == 46 {
+            whole = false;
+            self.at += 1;
+            edit self.Digits()?;
+        }
+        if self.Peek() == 101 or self.Peek() == 69 {
+            whole = false;
+            self.at += 1;
+            if self.Peek() == 43 or self.Peek() == 45 { self.at += 1; }
+            edit self.Digits()?;
+        }
+        let digits = cut(self.text, start, self.at);
+        var n = 0;
+        if whole and parseI64(digits, edit n) == 0 { return Ok(Json.Int(n)); }
+        var x = 0.0;
+        if parseF64(digits, edit x) != 0 { return Err(self.Fail("el número es demasiado grande")); }
+        return Ok(Json.Float(x));
+    }
+
+    fn Text(self: edit) -> Result<String, I64> {
+        self.at += 1;
+        var out = "";
+        var start = self.at;
+        while true {
+            let b = self.Peek();
+            if b < 32 { return Err(self.Fail(if b < 0 then "falta cerrar las comillas" else "carácter de control dentro del texto")); }
+            if b != 34 and b != 92 { self.at += 1; continue; }
+            edit out.Append(cut(self.text, start, self.at));
+            self.at += 1;
+            if b == 34 { return Ok(move out); }
+            edit self.Escape(edit out)?;
+            start = self.at;
+        }
+    }
+
+    fn Escape(self: edit, out: edit String) -> Result<(), I64> {
+        let b = self.Peek();
+        self.at += 1;
+        match b {
+            34 => { edit out.Append("\""); },
+            92 => { edit out.Append("\\"); },
+            47 => { edit out.Append("/"); },
+            110 => { edit out.Append("\n"); },
+            114 => { edit out.Append("\r"); },
+            116 => { edit out.Append("\t"); },
+            98 => { return edit self.Scalar(8, edit out); },
+            102 => { return edit self.Scalar(12, edit out); },
+            117 => {
+                let high = edit self.Hex()?;
+                if high < 55296 or high > 56319 { return edit self.Scalar(high, edit out); }
+                // Los caracteres fuera del plano básico van en dos mitades.
+                if self.Peek() != 92 or byteAt(self.text, self.at + 1) != 117 { return Err(self.Fail("falta la otra mitad del carácter")); }
+                self.at += 2;
+                let low = edit self.Hex()?;
+                if low < 56320 or low > 57343 { return Err(self.Fail("falta la otra mitad del carácter")); }
+                return edit self.Scalar(65536 + (high - 55296) * 1024 + low - 56320, edit out);
+            },
+            _ => {
+                self.at -= 1;
+                return Err(self.Fail("escape desconocido"));
+            }
+        }
+        return Ok(());
+    }
+
+    fn Scalar(self: view, code: view I64, out: edit String) -> Result<(), I64> {
+        var c = "";
+        if fromScalars([code], edit c) != 0 { return Err(self.Fail("carácter no válido")); }
+        edit out.Append(c);
+        return Ok(());
+    }
+
+    fn Hex(self: edit) -> Result<I64, I64> {
+        var n = 0;
+        for _ in 0..<4 {
+            let b = self.Peek();
+            var digit = -1;
+            if b >= 48 and b <= 57 { digit = b - 48; }
+            if b >= 97 and b <= 102 { digit = b - 87; }
+            if b >= 65 and b <= 70 { digit = b - 55; }
+            if digit < 0 { return Err(self.Fail("se esperaban cuatro cifras hexadecimales")); }
+            n = n * 16 + digit;
+            self.at += 1;
+        }
+        return Ok(n);
+    }
+}
