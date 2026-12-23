@@ -40,9 +40,11 @@ Historial: 15/29 en `main@7736e61`; 16/29 en `f5-b4-l08@d24a394`; 17/29 tras res
 | 29 | 29_ex04_generador_roadmap.n | EX04 del roadmap; sec. EX04, u32/u64 y consola sin equivalente completo | programa completo EX04 | NO EJECUTA | NX-E0006/modules_visibility |
 <!-- /tabla-programas -->
 
-## Traducciones pendientes de APIs simuladas
+## Programas del roadmap en sintaxis oficial
 
-- EX01 conserva `std.cli`, `std.fs`, `std.parse` y `std.console` del roadmap porque los ADR no definen reemplazos equivalentes para argumentos, archivos ni texto. La lógica completa se transcribe sin inventar esas operaciones.
-- EX02 conserva las APIs `std.http` y `std.json`: no hay una interfaz simulada de servidor, petición o serialización que permita traducirlas sin añadir semántica.
-- EX03 conserva `Table`, `TableLayout`, `UniqueTableView`, `SoA`, `AoS` y `f32`; los ADR no definen equivalentes simulados para esas APIs ni ese tipo numérico.
-- EX04 conserva `u32`, `u64`, el argumento por defecto y las APIs de texto/consola del roadmap. F0-0003 sec. 11 tiene un objetivo EX04 reducido separado, escrito con las APIs simuladas que sí especifica.
+La tabla mide el prototipo de la raíz. El compilador de `compilador/` ejecuta todos menos EX02 y los
+comprueba en `compilador/tests/comparar.rs`, junto con su `.in`, su `.out` y la carpeta `datos`.
+
+- EX01 y EX04 están en la sintaxis de F0-D15 y usan `std.cli`, `std.fs`, `std.parse` y `std.console`.
+- EX03 usa un `Array` en lugar de `Table`: la tabla de almacenamiento intercambiable es de una fase posterior.
+- EX02 conserva las APIs `std.http` y `std.json` del roadmap y todavía no ejecuta.

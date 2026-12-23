@@ -14,7 +14,10 @@ fn objetivo_files_use_expected_extensions_and_are_indexed() {
         let allowed = name == "INDEX.md"
             || name.ends_with(".n")
             || name.ends_with(".env.json")
-            || name.ends_with(".out");
+            || name.ends_with(".in")
+            || name.ends_with(".out")
+            // Archivos que leen los programas.
+            || name == "datos";
         assert!(allowed, "unexpected objective corpus file: {name}");
         if name.ends_with(".n") {
             assert!(
