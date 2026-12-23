@@ -48,6 +48,23 @@ pub fn generate(program: &Program) -> String {
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Helper { Copy, Drop, Eq, Cmp, Hash, Format }
 
+/// Instrucciones a las que se puede llegar. El resto no se traduce: tras un
+/// `return` puede quedar código cuyos tipos ya no significan nada.
+fn live(code: &[Inst]) -> Vec<bool> {
+    let (mut live, mut todo) = (vec![false; code.len()], vec![0]);
+    while let Some(mut i) = todo.pop() {
+        while i < code.len() && !std::mem::replace(&mut live[i], true) {
+            match code[i] {
+                Inst::Jump(to) => i = to as usize,
+                Inst::Br(_, yes, no) => { todo.push(no as usize); i = yes as usize; }
+                Inst::Ret(_) | Inst::Fault(_) => break,
+                _ => i += 1,
+            }
+        }
+    }
+    live
+}
+
 struct Gen<'p> {
     p: &'p Program,
     /// Nombre en C de cada tipo.
@@ -572,7 +589,8 @@ impl<'p> Gen<'p> {
         self.o.clear();
         let mut targets = vec![false; func.code.len() + 1];
         let mut calls = false;
-        for ins in &func.code {
+        let live = live(&func.code);
+        for (ins, _) in func.code.iter().zip(&live).filter(|(_, live)| **live) {
             match ins {
                 Inst::Jump(to) => targets[*to as usize] = true,
                 Inst::Br(_, yes, no) => { targets[*yes as usize] = true; targets[*no as usize] = true; }
@@ -595,11 +613,12 @@ impl<'p> Gen<'p> {
         if self.framed {
             out.push_str(" switch(s->at){case 0:break;");
             for (i, ins) in func.code.iter().enumerate() {
-                if matches!(ins, Inst::Yield(_)) { let _ = write!(out, "case {}:goto Y{i};", i + 1); }
+                if live[i] && matches!(ins, Inst::Yield(_)) { let _ = write!(out, "case {}:goto Y{i};", i + 1); }
             }
             out.push_str("default:return 0;}\n");
         }
         for (i, ins) in func.code.iter().enumerate() {
+            if !live[i] { continue; }
             if targets[i] { let _ = writeln!(self.o, "B{i}:;"); }
             self.o.push(' ');
             self.inst(i, ins, func.locs.get(i).copied().unwrap_or_default());

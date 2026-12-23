@@ -239,7 +239,14 @@ impl<'c> Lower<'c> {
                 let want = match ty { Some(t) => Some(self.ty(t)?), None => None };
                 let v = self.expr(value, want)?;
                 if let Some(w) = want { self.expect(&v, w, value.span)?; }
-                if v.ty == NEVER { self.end_temps(cm); self.vars.push(Var { name: name.name.clone(), local: 0, ty: want.unwrap_or(UNIT), kind: VarKind::Let }); return Ok(()); }
+                if v.ty == NEVER {
+                    // Nunca llega a tener valor, pero lo que sigue se comprueba igual: necesita su propio hueco.
+                    let t = want.unwrap_or(NEVER);
+                    self.end_temps(cm);
+                    let l = self.local(t, false, Some(name.name.clone()));
+                    self.vars.push(Var { name: name.name.clone(), local: l, ty: t, kind: if *mutable { VarKind::Var } else { VarKind::Let } });
+                    return Ok(());
+                }
                 let t = v.ty;
                 let refs = self.c.has_refs(t);
                 let l = match v.k {
