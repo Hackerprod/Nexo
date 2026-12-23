@@ -3,7 +3,8 @@
 //
 // `AssertEq(a, b)` y `Fail("motivo")` son del lenguaje: no hace falta importar nada para usarlas.
 
-@extern("test_dir") fn folder() -> String;
+@extern("test_dir")
+fn folder() -> String;
 
 pub fn Check(ok: view Bool, message: view String = "la condición no se cumple") {
     if not ok {
