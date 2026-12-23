@@ -4,7 +4,7 @@ static const char* const nx_files[] = {"prueba", 0};
 #include "nx_core.h"
 #include "nx_std.h"
 
-typedef struct { char k; nx_str s; int64_t i; double f; nx_strs ss; nx_i64s is; uint64_t r; } V;
+typedef struct { char k; nx_str s; int64_t i; double f; nx_strs ss; nx_i64s is; nx_res r; } V;
 
 static int hex(int c) { return c <= '9' ? c - '0' : c - 'a' + 10; }
 static nx_str unhex(char **p) {
@@ -21,7 +21,7 @@ static V parse(char *p) {
     case 'f': { uint64_t u = strtoull(p, NULL, 16); memcpy(&v.f, &u, 8); break; }
     case 'S': while (*p == ',') { p++; nx_strs_push(&v.ss, unhex(&p)); } break;
     case 'I': while (*p == ',') { p++; nx_i64s_push(&v.is, strtoll(p, &p, 10)); } break;
-    case 'r': v.r = 0; break;
+    case 'r': break;
     }
     return v;
 }
@@ -35,7 +35,7 @@ static void show(const V *v) {
     case 'f': { uint64_t u; memcpy(&u, &v->f, 8); printf("f%llx", (unsigned long long)u); break; }
     case 'S': printf("S"); for (int64_t i = 0; i < v->ss.n; i++) { printf(","); put_hex(&v->ss.p[i]); } break;
     case 'I': printf("I"); for (int64_t i = 0; i < v->is.n; i++) printf(",%lld", (long long)v->is.p[i]); break;
-    case 'r': printf("r%d", v->r != 0); break;
+    case 'r': printf("r%d", v->r.id != 0); break;
     }
 }
 static V kept[8];
@@ -67,7 +67,7 @@ static int nx_program(void) {
     size_t cap = 1 << 22;
     char *line = malloc(cap);
     while (fgets(line, (int)cap, stdin)) {
-        V a[4] = {0}, r = {0};
+        V a[4] = {{0}}, r = {0};
         int n = 0;
         line[strcspn(line, "\r\n")] = 0;
         char *op = strtok(line, " "), *word;

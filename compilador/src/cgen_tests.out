@@ -1,10 +1,13 @@
 [3, 4, -9223372036854775808]
 false
 -1
-Punto(x: 1, s: "ho\"la\n¿?", h: [])
+Punto(x: 1, s: ho"la
+¿?, h: [])
 ho"la
 ¿?
-Punto(x: 1, s: "ho\"la\n¿?", h: [Punto(x: 1, s: "ho\"la\n¿?", h: [])])
+Punto(x: 1, s: ho"la
+¿?, h: [Punto(x: 1, s: ho"la
+¿?, h: [])])
 3660029339356430524
 Some(0)
 Some(1)

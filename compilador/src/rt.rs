@@ -18,8 +18,8 @@ pub enum Ext {
     Str(Rc<String>),
     Strs(Vec<Rc<String>>),
     Ints(Vec<i64>),
-    /// Recurso: 0 es vacío.
-    Res(u64),
+    /// Recurso: número (0 = vacío) y etiqueta.
+    Res(i64, i64),
 }
 
 /// Un parámetro `edit` se cambia dentro de `args`; quien llama lo escribe de vuelta.
@@ -191,7 +191,7 @@ externs! {
     };
     // Archivo abierto: modo 0 leer, 1 escribir, 2 añadir.
     "file_open" => |a, h| match h.open(s(a, 0), i(a, 1)) {
-        Ok(id) => { a[2] = Ext::Res(id); Ext::Int(0) }
+        Ok(id) => { a[2] = Ext::Res(id, 0); Ext::Int(0) }
         Err(failure) => h.note(s(a, 0), failure),
     };
     "file_read_line" => |a, h| match h.file_read_line(res(a, 0)) {
@@ -202,13 +202,13 @@ externs! {
     "file_write" => |a, h| status(h.file_write(res(a, 0), s(a, 1), b(a, 2)));
     "file_close" => |a, h| {
         let id = res(a, 0);
-        a[0] = Ext::Res(0);
+        a[0] = Ext::Res(0, 0);
         status(h.close(id))
     };
 }
 
 /// Suelta un recurso. Cerrar uno vacío o ya cerrado no hace nada.
-pub fn drop_resource(_kind: &str, id: u64, host: &mut Host) {
+pub fn drop_resource(_kind: &str, id: i64, host: &mut Host) {
     let _ = host.close(id);
 }
 
@@ -230,8 +230,8 @@ fn f(a: &[Ext], at: usize) -> f64 {
 fn b(a: &[Ext], at: usize) -> bool {
     match a[at] { Ext::Bool(v) => v, _ => bad("Bool") }
 }
-fn res(a: &[Ext], at: usize) -> u64 {
-    match a[at] { Ext::Res(v) => v, _ => bad("Resource") }
+fn res(a: &[Ext], at: usize) -> i64 {
+    match a[at] { Ext::Res(v, _) => v, _ => bad("Resource") }
 }
 fn string(text: &str) -> Ext {
     Ext::Str(Rc::new(text.to_owned()))
@@ -444,7 +444,7 @@ impl Host {
         self.output.flush().is_ok()
     }
 
-    fn open(&mut self, path: &str, mode: i64) -> Result<u64, i64> {
+    fn open(&mut self, path: &str, mode: i64) -> Result<i64, i64> {
         check_file(path)?;
         let file = if mode == 0 {
             let file = fs::File::open(path).map_err(|e| failure(&e))?;
@@ -457,21 +457,21 @@ impl Host {
             self.files.push(None);
         }
         self.files[slot] = Some(file);
-        Ok(slot as u64 + 1)
+        Ok(slot as i64 + 1)
     }
 
-    fn file(&mut self, id: u64) -> Option<&mut OpenFile> {
+    fn file(&mut self, id: i64) -> Option<&mut OpenFile> {
         self.files.get_mut(usize::try_from(id).ok()?.checked_sub(1)?)?.as_mut()
     }
 
-    fn file_read_line(&mut self, id: u64) -> Result<Option<String>, i64> {
+    fn file_read_line(&mut self, id: i64) -> Result<Option<String>, i64> {
         match self.file(id) {
             Some(OpenFile::Read { file, at_start }) => next_line(file, at_start, code::OTHER_FILE),
             _ => Err(code::CLOSED),
         }
     }
 
-    fn file_write(&mut self, id: u64, text: &str, line: bool) -> Result<(), i64> {
+    fn file_write(&mut self, id: i64, text: &str, line: bool) -> Result<(), i64> {
         let Some(OpenFile::Write(file)) = self.file(id) else {
             return Err(code::CLOSED);
         };
@@ -480,7 +480,7 @@ impl Host {
             .map_err(|e| failure(&e))
     }
 
-    fn close(&mut self, id: u64) -> Result<(), i64> {
+    fn close(&mut self, id: i64) -> Result<(), i64> {
         let slot = usize::try_from(id).ok().and_then(|id| id.checked_sub(1));
         match slot.and_then(|slot| self.files.get_mut(slot)).and_then(Option::take) {
             Some(OpenFile::Write(mut file)) => file.flush().map_err(|e| failure(&e)),

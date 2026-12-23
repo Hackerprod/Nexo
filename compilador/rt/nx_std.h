@@ -902,23 +902,23 @@ static inline int64_t nx_fs_rename(const nx_str *from, const nx_str *to) {
     return nx_note(failed == NX_EXISTS ? to : from, failed);
 }
 
-/* Archivo abierto: el recurso es el puntero a NxFile. */
+/* Archivo abierto: el número del recurso es el puntero a NxFile. */
 static inline int64_t nx_file_flush(NxFile *f) {
     bool good = nx_os_write(f->h, f->p, f->n);
     f->n = 0;
     return good ? 0 : nx_os_error();
 }
-static inline int64_t nx_file_close(uint64_t *r) {
-    NxFile *f = (NxFile *)(uintptr_t)*r;
-    *r = 0;
+static inline int64_t nx_file_close(nx_res *r) {
+    NxFile *f = (NxFile *)(intptr_t)r->id;
+    r->id = 0;
     if (!f) return 0;
     int64_t failed = f->mode ? nx_file_flush(f) : 0;
     nx_os_close(f->h);
     nx_free(f);
     return failed;
 }
-static inline void nx_drop_File(uint64_t *r) { (void)nx_file_close(r); }
-static inline int64_t nx_file_open(const nx_str *path, int64_t mode, uint64_t *out) {
+static inline void nx_drop_File(nx_res r) { (void)nx_file_close(&r); }
+static inline int64_t nx_file_open(const nx_str *path, int64_t mode, nx_res *out) {
     NxHandle h;
     int64_t failed = nx_note(path, nx_open(path, mode, &h));
     if (failed) return failed;
@@ -927,12 +927,13 @@ static inline int64_t nx_file_open(const nx_str *path, int64_t mode, uint64_t *o
     f->at = f->n = 0;
     f->mode = mode;
     f->started = false;
-    nx_drop_File(out);
-    *out = (uint64_t)(uintptr_t)f;
+    nx_drop_File(*out);
+    out->id = (int64_t)(intptr_t)f;
+    out->tag = 0;
     return 0;
 }
-static inline int64_t nx_file_read_line(const uint64_t *r, nx_str *out) {
-    NxFile *f = (NxFile *)(uintptr_t)*r;
+static inline int64_t nx_file_read_line(const nx_res *r, nx_str *out) {
+    NxFile *f = (NxFile *)(intptr_t)r->id;
     return f && f->mode == 0 ? nx_next_line(f, out, NX_OTHER_FILE) : NX_CLOSED;
 }
 static inline int64_t nx_file_put(NxFile *f, const char *p, int64_t n) {
@@ -945,8 +946,8 @@ static inline int64_t nx_file_put(NxFile *f, const char *p, int64_t n) {
     f->n += n;
     return 0;
 }
-static inline int64_t nx_file_write(const uint64_t *r, const nx_str *s, bool line) {
-    NxFile *f = (NxFile *)(uintptr_t)*r;
+static inline int64_t nx_file_write(const nx_res *r, const nx_str *s, bool line) {
+    NxFile *f = (NxFile *)(intptr_t)r->id;
     if (!f || !f->mode) return NX_CLOSED;
     int64_t failed = nx_file_put(f, s->p, s->n);
     return failed || !line ? failed : nx_file_put(f, "\n", 1);

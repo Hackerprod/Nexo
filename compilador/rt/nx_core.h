@@ -46,6 +46,8 @@ typedef int64_t nx_i64;
 typedef uint64_t nx_u64;
 typedef uint8_t nx_bool;
 typedef uint8_t nx_unit;
+/* Recurso: número (0 = vacío) y etiqueta. Su destructor es nx_drop_<tipo>(nx_res). */
+typedef struct { nx_i64 id, tag; } nx_res;
 #define NX_VACIO 255 /* etiqueta de un enum cuyo contenido ya se movió: soltarlo no hace nada */
 
 static int nx_argc;
@@ -235,15 +237,6 @@ static int nx_float_text(char* out, double x, nx_bool single) { /* out: al menos
 }
 static void nx_sb_f64(nx_sb* s, double x) { char b[64]; nx_sb_put(s, b, nx_float_text(b, x, 0)); }
 static void nx_sb_f32(nx_sb* s, float x) { char b[64]; nx_sb_put(s, b, nx_float_text(b, x, 1)); }
-static void nx_sb_quoted(nx_sb* s, const nx_str* v) {
-  nx_i64 i, from = 0; nx_sb_char(s, '"');
-  for (i = 0; i < v->n; i++) {
-    const char* e = 0;
-    switch (v->p[i]) { case '"': e = "\\\""; break; case '\\': e = "\\\\"; break; case '\n': e = "\\n"; break; case '\r': e = "\\r"; break; case '\t': e = "\\t"; break; default: break; }
-    if (e) { nx_sb_put(s, v->p + from, i - from); nx_sb_put(s, e, 2); from = i + 1; }
-  }
-  nx_sb_put(s, v->p + from, v->n - from); nx_sb_char(s, '"');
-}
 
 /* ---- Hash estructural (fórmula en ARQUITECTURA.md) ---- */
 #define NX_HASH_SEED UINT64_C(0xcbf29ce484222325)

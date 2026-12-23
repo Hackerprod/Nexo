@@ -1,4 +1,5 @@
-mod ast; mod diag; mod ir; mod lex; mod parse;
+mod ast; mod cgen; mod diag; mod ir; mod lex; mod parse; mod toolchain;
+#[cfg(test)] mod cgen_tests;
 fn main() {
     for f in std::env::args().skip(1) {
         let s = std::fs::read_to_string(&f).unwrap();
