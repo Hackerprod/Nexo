@@ -18,6 +18,19 @@ Ya está en `main`; saldrá con la 0.3.
   después de un error, y tiene `:type`, `:effects`, `:cost`, `:load` y `:reset`. Está en `GUIA.md`, «Probar cosas en la
   consola».
 
+- `nexo lsp` ayuda en el editor: errores mientras escribes, los mismos que da `nexo check`; tipo, contrato y lo que hace
+  cada función al pasar el ratón; ir a la definición; completar, y dar forma. `editor/nexo.vsix` es la extensión para VS
+  Code, con colores. Está en `GUIA.md`, «En tu editor».
+
+**Arreglado**
+
+- `nexo check` se caía con un programa que tenía a la vez un `with` y un generador que guarda un recurso.
+
+**Pendiente en el editor**
+
+- Cambiar un nombre en todo el programa, buscar sus usos y aplicar arreglos.
+- Mirar solo lo que cambia: hoy se vuelve a mirar el programa entero, que con 10.000 líneas tarda una décima de segundo.
+
 **Pendiente en la consola**
 
 - Buscar en lo escrito y completar nombres con el tabulador. En Windows, las flechas ya recuperan lo anterior.

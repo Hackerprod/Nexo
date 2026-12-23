@@ -20,6 +20,7 @@ if not exist "%EXE%" (
 if not exist "%DEST%" mkdir "%DEST%"
 copy /y "%EXE%" "%DEST%\nexo.exe" >nul || (echo No puedo escribir en "%DEST%". Cierra Nexo y repite. & exit /b 1)
 copy /y "%AQUI%GUIA.md" "%DEST%\" >nul
+if exist "%AQUI%editor\nexo.vsix" copy /y "%AQUI%editor\nexo.vsix" "%DEST%\" >nul
 xcopy /e /i /y /q "%AQUI%ejemplos" "%DEST%\ejemplos" >nul
 "%DEST%\nexo.exe" version || exit /b 1
 if "%RUTA%"=="0" goto fin

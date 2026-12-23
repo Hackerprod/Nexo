@@ -23,6 +23,7 @@ Hola, Ana
 | `nexo check hola.n` | Solo busca errores |
 | `nexo repl` | Abre la consola: escribes código y ves el resultado, como en «Probar cosas en la consola» |
 | `nexo fmt hola.n` | Le da la forma oficial, sin cambiar lo que hace |
+| `nexo lsp` | Lo usa tu editor para ayudarte mientras escribes, como en «En tu editor» |
 | `nexo test` | Ejecuta las pruebas de la carpeta, como en «Probar tu código» |
 | `nexo build hola.n` | Crea un ejecutable. Necesita un compilador de C; en Windows valen las Build Tools de Visual Studio |
 
@@ -683,6 +684,34 @@ fn Suma(p: view Punto) -> I64 {
 - También avisa de los nombres que no siguen la convención: tipos, funciones y lo público en `PascalCase`;
   variables, parámetros y campos o constantes privados en `camelCase`; módulos en minúsculas. No los cambia, pero
   con `--check` cuentan como fallo. Un `_` delante de una variable que no usas está bien.
+
+## En tu editor
+
+La extensión de VS Code está en `editor/nexo.vsix`, y `instalar.cmd` la deja junto a `nexo.exe`. Para instalarla, abre VS Code, entra en Extensiones, pulsa los tres
+puntos de arriba, elige «Instalar desde VSIX…» y busca ese archivo. O, en una consola:
+
+```
+code --install-extension editor/nexo.vsix
+```
+
+Busca `nexo` en el PATH y donde lo deja `instalar.cmd`. Si está en otro sitio, escribe su ruta en el ajuste `nexo.ruta`.
+Al abrir un `.n`:
+
+| Haz esto | Y verás |
+|---|---|
+| Escribir | Los errores, subrayados: los mismos que da `nexo check`, con su código y su ayuda. Si cambias un módulo, también los de quien lo usa |
+| Pasar el ratón por un nombre | Su declaración, su explicación, el contrato que promete y lo que hace hoy: si reserva memoria, lee, escribe o espera, y por qué |
+| F12, o Ctrl y clic | Dónde se declara, también dentro de la biblioteca |
+| Ctrl+Espacio, o un punto | Lo que puedes escribir ahí: campos, métodos, variables, módulos |
+| Mayús+Alt+F | El archivo con la forma de `nexo fmt` |
+
+- Funciona con el código a medio escribir: un error no quita la ayuda en el resto.
+- Un archivo que otro carga con `mod` se mira dentro de su programa. Vale lo que hay en el editor, aunque no esté guardado.
+- Si algo no contesta, mira «Ver › Salida › Nexo». «Nexo: Reiniciar la ayuda del editor», con Ctrl+Mayús+P, empieza de
+  nuevo.
+
+Para otro editor con LSP, la orden es `nexo lsp`, que habla por la entrada y la salida estándar. Todavía no cambia un
+nombre en todo el programa, ni busca sus usos, ni aplica arreglos.
 
 ## La biblioteca
 

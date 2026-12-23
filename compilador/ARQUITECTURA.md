@@ -15,6 +15,7 @@ fuente .n -> lex -> parse (AST) -> check + lower (nombres, tipos, monomorfizaci�
 | `src/lex.rs`, `parse.rs`, `check.rs`, `lower.rs` y `lower/`, `own.rs`, `interp.rs` | Lenguaje e intérprete | lenguaje |
 | `src/derive.rs`, `hooks.rs`, `constants.rs` | `@derive`, comportamiento propio de un tipo, constantes | lenguaje |
 | `src/fmt.rs`, `naming.rs` | `nexo fmt` y la convención de nombres | herramientas |
+| `src/lsp.rs` y `lsp/`, `json.rs`, `notes.rs`, `lower/soft.rs`, `editor/` | `nexo lsp` y la extensión de VS Code | herramientas |
 | `src/repl.rs`, `session.rs`, `lower/session.rs` | `nexo repl`: el texto y las órdenes; la sesión; su cuerpo en IR | herramientas |
 | `src/testing.rs`, `doc.rs`, `std/test.n` | `nexo test` y los ejemplos de la documentación | herramientas |
 | `src/cgen.rs`, `rt/nx_core.h`, orden `build` | IR a ejecutable; memoria, String y Array en C | nativo |
@@ -68,6 +69,26 @@ La norma es F0-D15 §5. Para lo que llegó después se decidió:
 - Los huecos `{…}` de un texto son parte del literal y no se tocan.
 - Nombres: `n: I64` en `<…>` es un valor y va en `camelCase`; una función `@extern` privada se llama como quiera,
   porque suele acompañar a la pública; un patrón con mayúscula puede ser una variante, así que no se juzga.
+
+## Editor
+
+Los errores salen de `check::compile_open`: es el mismo camino que `nexo check`, con los textos abiertos en vez de los
+del disco. Cada uno lleva en `data` el JSON de `nexo check --json`, y una prueba compara los dos en todos los programas.
+
+Lo demás sale de `check::study`, que mira el programa sin parar en los errores y apunta en `Notes` a qué se refiere cada
+nombre y de qué tipo es cada expresión. Tiene `Checker::notes`; sin él, todo va por el camino de siempre.
+
+- **Leer:** `lex_soft` y `parse_soft` dan por escrito lo que falta y saltan lo que no se entiende, sentencia a sentencia.
+- **Tipos:** uno que no se entiende vale por cualquiera (`NEVER`). Una declaración que no deja seguir se quita y se empieza
+  otra vez sin ella.
+- **Cuerpos:** tras un error, `lower/soft.rs` mira lo que quedó sin mirar. Esa función no se ejecuta ni se comprueba más.
+- **Variables a la vista:** por cómo está escrito el archivo (`lsp/scope.rs`), así que se saben aunque falte su tipo.
+- **Posiciones:** el protocolo cuenta en UTF-16 y el compilador en bytes; solo `lsp/text.rs` pasa de unas a otras.
+- **La biblioteca** va dentro del binario. Para abrirla se copia a la carpeta de caché del usuario, `nexo-std`.
+- **Contratos:** se separa lo que la función promete, y si está comprobado o es una suposición sobre código de C, de lo que
+  hace hoy, que sale de `own::explain`, como `:effects`.
+- No se proponen arreglos automáticos: P09 pide que no debiliten un contrato, y harían falta sus propias pruebas.
+- La extensión no usa ningún paquete de npm. `editor/nexo.vsix` lo escribe `tests/editor.rs` con `NEXO_VSIX=escribir`.
 
 ## Pruebas de los programas
 
@@ -152,6 +173,7 @@ constante con el intérprete, con un máximo de pasos, llamadas y memoria, y dej
 | `tests/compatibilidad.rs` | Lo que una versión publicada aceptaba sigue dando lo mismo |
 | `tests/pruebas.rs` | `nexo test`: qué encuentra, qué dice y cómo aísla |
 | `tests/consola.rs` | La consola da lo mismo que `nexo run`, y las sesiones de `tests/consola/` y de la guía |
+| `tests/editor.rs` | `nexo lsp`, con un editor de mentira y programas a medio escribir; y el paquete de la extensión |
 | `tests/fuzz.rs` | Programas al azar y programas estropeados, en los dos motores. `NEXO_FUZZ=5000` para más |
 | `tests/comparar.rs`, `errores.rs`, `guia.rs` | Los dos motores, los mensajes y la guía |
 
