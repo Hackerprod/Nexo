@@ -257,7 +257,8 @@ Los métodos que `extend` añade a un tipo de otro módulo se activan donde se u
 
 ## Recursos propios
 
-Un tipo con `impl Resource` se cierra solo, una vez, al acabar su ámbito o al soltarlo con `Drop`. No se copia: se
+Un tipo con `impl Resource` se cierra solo, una vez, al acabar su ámbito o al soltarlo con `Drop`. Vale para todos sus
+valores: si `Close` necesita algo de `T`, pídelo en el tipo, como en `struct Caja<T: Format>`. No se copia: se
 presta o se entrega con `move`.
 
 ```nexo
@@ -327,6 +328,9 @@ fn Main() { Print(Media([1.0, 2.0, 6.0])); }
 ```salida
 3.0
 ```
+
+En una función genérica, cerrar un `T` o llamar a un método de su trait cuenta como si pudiera hacer de todo: pide `Copy`
+o recibe el valor con `view`, y escribe la promesa también en el trait.
 
 `no_alloc` es no reservar memoria; `no_io`, no leer ni escribir fuera; `no_block`, no esperar. Sin `with` no se promete
 nada.

@@ -2,7 +2,7 @@
 
 ## 0.2
 
-Los 39 puntos del contrato para el núcleo del lenguaje se cumplen, medidos con 252 programas (`CONTRATO.md`).
+Los 39 puntos del contrato para el núcleo del lenguaje se cumplen, medidos con 276 programas (`CONTRATO.md`).
 
 **Nuevo**
 
@@ -30,9 +30,11 @@ El contrato ya lo prohibía y la 0.1 lo dejaba pasar.
 | Usar métodos que otro módulo añade con `extend` a un tipo ajeno | Añade `use extension modulo.Tipo;` |
 | Un caso de `match` que nunca se alcanza | Bórralo o ponlo antes |
 | Una guarda `if` de `match` que cambia algo o tiene efectos | Haz esa parte dentro del caso |
+| `impl Resource` con condiciones, como `impl<T: Format> Resource for Caja<T>` | Pon la condición en el tipo: `struct Caja<T: Format>` |
+| Comparar, ordenar o resumir (`PartialEq`, `Order`, `Hash`) con código que escribe o espera | Haz solo el cálculo |
 | Un `Result` que nadie mira | Usa `?`, `match`, o `let _ = …` |
 | Recorrer con `for` un tipo que tiene `Next` y no dice que es un iterador | Añade `impl Iterator for Tipo` |
-| Una función pública que enseña un tipo privado | Pon `pub` al tipo |
+| Una función o un `impl` público que enseña un tipo o un trait privado | Ponle `pub` |
 | Importar dos veces lo mismo, o dos cosas con igual nombre | Borra una o usa `as` |
 | Dos traits con el mismo método en un tipo, sin decir cuál | `Trait.Metodo(x)` |
 
