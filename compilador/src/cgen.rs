@@ -135,6 +135,8 @@ impl<'p> Gen<'p> {
                 TyDef::F64 => "double".into(),
                 TyDef::String => "nx_str".into(),
                 TyDef::Resource(_) => "nx_u64".into(),
+                TyDef::Array(e) if p.types[*e as usize] == TyDef::String => "nx_strs".into(),
+                TyDef::Array(e) if p.types[*e as usize] == TyDef::Int(IntKind::I64) => "nx_i64s".into(),
                 TyDef::Gen { func, .. } => format!("G{func}*"),
                 _ => {
                     let base = format!("nx_t_{}", mangle(&g.text(t as T)));
@@ -460,6 +462,7 @@ impl<'p> Gen<'p> {
         let mut out = String::new();
         for t in 0..self.p.types.len() {
             match &self.p.types[t] {
+                TyDef::Array(_) if matches!(self.names[t].as_str(), "nx_strs" | "nx_i64s") => {}
                 TyDef::Array(_) | TyDef::Struct { .. } | TyDef::Enum { .. } | TyDef::Closure { .. } => {
                     let c = &self.names[t];
                     let _ = writeln!(out, "typedef struct {c} {c};");
@@ -486,6 +489,8 @@ impl<'p> Gen<'p> {
         if std::mem::replace(&mut done[t as usize], true) { return; }
         let mut fields = String::new();
         match self.def(t) {
+            // Los define nx_core.h.
+            TyDef::Array(_) if matches!(self.c(t), "nx_strs" | "nx_i64s") => return,
             TyDef::Array(e) => { let _ = write!(fields, "{}* p;nx_i64 n,c;", self.c(*e)); }
             TyDef::Struct { fields: list, .. } => {
                 for (i, (_, t)) in list.iter().enumerate() {

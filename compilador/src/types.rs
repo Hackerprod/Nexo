@@ -1,0 +1,89 @@
+//! Tipos del comprobador. Los índices coinciden con los de `ir::Program::types`.
+use crate::ir::{IntKind, T};
+use std::collections::HashMap;
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum Ty {
+    /// Expresión que no termina normalmente.
+    Never,
+    Unit,
+    Bool,
+    Int(IntKind),
+    F32,
+    F64,
+    String,
+    Array(T),
+    Adt(usize, Vec<T>),
+    Closure(usize),
+    Gen(u32, T),
+    Resource(&'static str),
+    /// Parámetro `idx` de la declaración genérica `owner`.
+    Param(u32, u32),
+}
+
+pub const NEVER: T = 0;
+pub const UNIT: T = 1;
+pub const BOOL: T = 2;
+pub const I64: T = 3;
+pub const U64: T = 4;
+pub const F64: T = 5;
+pub const STRING: T = 6;
+
+pub struct Types { pub list: Vec<Ty>, map: HashMap<Ty, T> }
+
+impl Types {
+    pub fn new() -> Self {
+        let mut s = Self { list: vec![], map: HashMap::new() };
+        for t in [Ty::Never, Ty::Unit, Ty::Bool, Ty::Int(IntKind::I64), Ty::Int(IntKind::U64), Ty::F64, Ty::String] { s.add(t); }
+        s
+    }
+    pub fn add(&mut self, t: Ty) -> T {
+        if let Some(i) = self.map.get(&t) { return *i; }
+        let i = self.list.len() as T;
+        self.list.push(t.clone());
+        self.map.insert(t, i);
+        i
+    }
+    pub fn get(&self, t: T) -> &Ty { &self.list[t as usize] }
+    /// Se pasa y se lee por valor.
+    pub fn scalar(&self, t: T) -> bool {
+        matches!(self.get(t), Ty::Never | Ty::Unit | Ty::Bool | Ty::Int(_) | Ty::F32 | Ty::F64)
+    }
+    pub fn is_int(&self, t: T) -> bool { matches!(self.get(t), Ty::Int(_)) }
+    pub fn is_float(&self, t: T) -> bool { matches!(self.get(t), Ty::F32 | Ty::F64) }
+    pub fn is_num(&self, t: T) -> bool { self.is_int(t) || self.is_float(t) }
+
+    /// Sustituye los parámetros de `owner`. `None` si alguno falta.
+    pub fn subst(&mut self, t: T, owner: u32, args: &[Option<T>]) -> Option<T> {
+        Some(match self.get(t).clone() {
+            Ty::Param(o, i) if o == owner => args.get(i as usize).copied().flatten()?,
+            Ty::Array(e) => { let e = self.subst(e, owner, args)?; self.add(Ty::Array(e)) }
+            Ty::Adt(d, a) => {
+                let a = a.iter().map(|x| self.subst(*x, owner, args)).collect::<Option<Vec<_>>>()?;
+                self.add(Ty::Adt(d, a))
+            }
+            _ => t,
+        })
+    }
+    pub fn has_param(&self, t: T) -> bool {
+        match self.get(t) {
+            Ty::Param(..) => true,
+            Ty::Array(e) => self.has_param(*e),
+            Ty::Adt(_, a) => a.iter().any(|x| self.has_param(*x)),
+            _ => false,
+        }
+    }
+    /// Resuelve los parámetros de `owner` que aparecen en `pat` comparándolo con `actual`.
+    pub fn unify(&self, pat: T, actual: T, owner: u32, sol: &mut [Option<T>]) -> bool {
+        match (self.get(pat), self.get(actual)) {
+            (Ty::Param(o, i), _) if *o == owner => {
+                let slot = &mut sol[*i as usize];
+                match slot { Some(s) => *s == actual, None => { *slot = Some(actual); true } }
+            }
+            _ if pat == actual => true,
+            (Ty::Array(a), Ty::Array(b)) => self.unify(*a, *b, owner, sol),
+            (Ty::Adt(d, a), Ty::Adt(e, b)) if d == e => a.iter().zip(b).all(|(x, y)| self.unify(*x, *y, owner, sol)),
+            _ => false,
+        }
+    }
+}

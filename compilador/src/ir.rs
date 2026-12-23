@@ -15,6 +15,8 @@
 //!   lugar apuntado no se mueve ni cambia de sitio mientras se usa.
 //! * Los enteros desbordan con fallo (`Fault`), igual que índices fuera de rango y la
 //!   división por cero. Un fallo termina el programa con código 101.
+//! * Orden de destrucción: campos y payloads en orden inverso al declarado, elementos de
+//!   Array del último al primero. Solo se nota con recursos.
 //! * Los saltos son índices dentro de `Func::code`.
 
 pub type L = u32;
@@ -68,11 +70,13 @@ pub enum TyDef {
     Struct { name: String, fields: Vec<(String, T)> },
     /// `Option` es {None, Some(T)} y `Result` es {Ok(T), Err(E)}: sin trato especial.
     Enum { name: String, variants: Vec<(String, Vec<T>)> },
-    /// Entorno de una closure. La función recibe el entorno como primer parámetro (ref).
+    /// Entorno de una closure: `Field(i)` es la captura i. Si es `CapMode::Ref`, la captura
+    /// guarda un puntero y `Field(i)` designa directamente el lugar apuntado. La función
+    /// recibe el entorno como primer parámetro (`is_ref`) y se llama con `Call` normal.
     Closure { func: F, caps: Vec<(String, CapMode, T)> },
     /// Marco de un generador creado con `MakeGen`; `Next` lo reanuda.
     Gen { func: F, item: T },
-    /// Recurso opaco de 64 bits (0 = vacío) con destructor por nombre.
+    /// Recurso opaco (dos I64: número y etiqueta; número 0 = vacío) con destructor por nombre.
     Resource(String),
 }
 
@@ -149,8 +153,8 @@ pub enum Inst {
     Cmp(L, Place, Place),
     /// Hash estructural (U64); la fórmula está en `ARQUITECTURA.md`.
     Hash(L, Place),
-    /// Texto de un valor. `true` = dentro de otro valor (los String van entre comillas).
-    Format(L, Place, bool),
+    /// Texto de un valor.
+    Format(L, Place),
     /// Concatena String en orden, sin moverlos.
     Concat(L, Vec<Place>),
     MakeStruct(L, Vec<Opnd>),
@@ -176,8 +180,8 @@ pub enum Inst {
     Ret(Opnd),
     /// Solo en generadores. Al reanudar se sigue en la instrucción siguiente.
     Yield(Opnd),
-    /// Fallo explícito con mensaje (Fail, AssertEq, conversiones…).
-    Fault(Place),
+    /// Fallo explícito con un mensaje String (Fail, AssertEq…).
+    Fault(Opnd),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

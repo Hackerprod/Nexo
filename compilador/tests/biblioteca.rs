@@ -43,14 +43,14 @@ fn driver() -> &'static Path {
         if cfg!(windows) {
             // Desde una consola de desarrollo de Visual Studio, donde `cl` está en el PATH.
             build = Command::new("cl");
-            build.args(["/nologo", "/std:c11", "/utf-8", "/W3", "/WX", "/Od", "/I"]).arg(root.join("rt"));
+            build.args(["/nologo", "/std:c11", "/utf-8", "/W3", "/WX", "/wd4505", "/Od", "/I"]).arg(root.join("rt"));
             build.arg(source).arg(format!("/Fe:{}", out.display()));
             build.current_dir(out.parent().unwrap());
         } else {
             build = Command::new(std::env::var("CC").unwrap_or_else(|_| "cc".into()));
-            build.args(["-std=c11", "-g", "-O1", "-Wall", "-Wextra", "-Werror", "-D_GNU_SOURCE"]);
+            build.args(["-std=c11", "-g", "-O1", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function"]);
             build.args(["-fsanitize=address,undefined", "-fno-sanitize-recover", "-I"]).arg(root.join("rt"));
-            build.arg(source).arg("-o").arg(&out).arg("-lm");
+            build.arg(source).arg("-o").arg(&out).args(["-lm", "-pthread"]);
         }
         assert!(build.status().expect("compilador de C").success());
         out
