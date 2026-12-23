@@ -468,9 +468,11 @@ impl<'p> Gen<'p> {
                     let c = &self.names[t];
                     let _ = writeln!(out, "typedef struct {c} {c};");
                 }
-                TyDef::Gen { func, .. } => { let _ = writeln!(out, "typedef struct G{func} G{func};"); }
                 _ => {}
             }
+        }
+        for (i, f) in self.p.funcs.iter().enumerate() {
+            if f.generator.is_some() { let _ = writeln!(out, "typedef struct G{i} G{i};"); }
         }
         let mut done = vec![false; self.p.types.len()];
         for t in 0..self.p.types.len() { self.define(t as T, &mut done, &mut out); }
