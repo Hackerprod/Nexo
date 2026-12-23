@@ -787,7 +787,13 @@ impl<'p> Gen<'p> {
                 let v = self.val(o, t);
                 format!("{p}={};{}", v.text, self.emptied(&v))
             }
-            Inst::Ref(l, p) => { let (p, _) = self.place(p, at); format!("{}=&{p};", self.var(*l)) }
+            Inst::Ref(l, p) => {
+                let (p, t) = self.place(p, at);
+                // La vista exclusiva de una tabla es la tabla, con otro nombre de tipo.
+                let to = self.local(*l).ty;
+                let cast = if to == t { String::new() } else { format!("({}*)", self.c(to)) };
+                format!("{}={cast}&{p};", self.var(*l))
+            }
             Inst::Peek(l, p) => { let (p, _) = self.place(p, at); format!("{}={p};", self.var(*l)) }
             Inst::Gather(l, parts) => {
                 let b = if self.framed { format!("s->b{l}") } else { format!("b{l}") };

@@ -119,7 +119,7 @@ impl Lower<'_> {
                 Pt::Ctor(usize::from(*b), vec![])
             }
             PatKind::Bind(m, n) => {
-                if *m == Mode::View && let Some(Item::Variant(a, v)) = self.c.head(self.module, &n.name) { return self.ctor(a, v, &[], s, p, ty, fails, binds); }
+                if *m == Mode::View && let Some(it @ Item::Variant(a, v)) = self.c.head(self.module, &n.name) { self.c.note(self.file, n.span, crate::notes::Named::Item(it)); return self.ctor(a, v, &[], s, p, ty, fails, binds); }
                 if *m == Mode::View && let Ty::Adt(a, _) = self.c.types.get(ty) && let AdtBody::Enum(vs) = &self.c.adts[*a].decl.body && vs.iter().any(|v| v.name.name == n.name) {
                     return self.err(s, "NX-E0101", format!("`{}` aquí sería una variable nueva", n.name)).help2(&format!("para la variante escribe `{}.{}`", self.c.adts[*a].decl.name.name, n.name));
                 }

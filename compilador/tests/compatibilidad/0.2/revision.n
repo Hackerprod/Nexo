@@ -1,0 +1,32 @@
+// Casos que una revisión encontró mal: orden de evaluación, préstamos por campos, `impl` genéricos.
+fn Mas(i: edit I64) -> I64 { i += 1; return i; }
+fn F(xs: view Array<I64>, n: view I64) { Print("{xs} {n}"); }
+trait A { fn M(self: view) -> I64; fn Z(self: view, o: view I64) -> I64 { return o; } }
+struct C<T> { x: T }
+impl<T> A for C<T> { fn M(self: view) -> I64 { return 5; } }
+impl<T: A> A for Array<T> { fn M(self: view) -> I64 { var s = 0; for x in self { s += x.M(); } return s; } }
+impl A for I64 { fn M(self: view) -> I64 { return self; } }
+trait Conv<U> { fn A(self: view, u: view U) -> U; }
+impl<T: Copy> Conv<T> for C<T> { fn A(self: view, u: view T) -> T { return self.x; } }
+enum E { A, B }
+struct M { e: E; t: Option<I64>; n: I64 }
+extend M {
+  fn P(self: edit) { match self.e { E.A => { self.e = E.B; }, E.B => { self.e = E.A; self.n += 1; } } }
+  fn Q(self: edit) { match self.t { Some(x) => { if x > 2 { self.t = None; } else { self.t = Some(x + 1); } }, None => { self.t = Some(1); } } }
+}
+struct S { a: Array<I64>; b: Array<I64> }
+extend S { fn Leer(self: edit, o: edit Array<I64>) { Push(edit self.a, 1); Push(edit o, 2); } }
+fn Mover(a: edit Array<I64>, b: edit Array<I64>) { match Pop(edit a) { Some(x) => { Push(edit b, x); }, None => {} } }
+const Max: U64 = comptime 18446744073709551615;
+fn Id<T: Copy>(x: view T) -> T { return x; }
+fn Main() {
+  var v = [1, 2, 3]; Print(move Pop(edit v).Or(0)); Print(v);
+  let m = [[1, 2], [8, 9]]; var i = 0; for x in m[i] { Print(x); i = 1; }
+  i = 0; F(m[i], Mas(edit i));
+  Print(C(1).M() + [C("a"), C("b")].M() + [7].M()); Print(C("q").A("z"));
+  if Max > U64(1) { Print("bien"); } else { Print("mal"); }
+  Print(U64(18446744073709551615) > U64(1));
+  var e = M(E.A, None, 0); for k in 0..<5 { edit e.P(); edit e.Q(); Print("{e.n} {e.t.Or(-1)}"); }
+  var s = S([1], [2]); Mover(edit s.a, edit s.b); Print("{s.a} {s.b}");
+  for x in s.b { Push(edit s.a, x); } Print(s.a);
+}

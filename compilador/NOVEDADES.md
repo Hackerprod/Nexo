@@ -1,24 +1,33 @@
 # Novedades de Nexo
 
-## Próxima versión
+## 0.3
 
-Ya está en `main`; saldrá con la 0.3.
+Herramientas: dar forma, probar y probar cosas sueltas. El lenguaje es el de la 0.2 y tus programas dan lo mismo: 54 de
+las versiones anteriores lo vigilan.
 
 **Nuevo**
 
 - `nexo fmt` da a los programas la forma oficial sin cambiar lo que hacen, y `nexo fmt --check` comprueba que la
   tienen. Está explicado en `GUIA.md`, «Dar forma al código».
-
+- `nexo fmt --fix-names` cambia en todo el programa los nombres fuera de la convención, sin cambiar lo que hace. Si uno
+  choca con otro no cambia nada y dice cuál.
+- `nexo fmt --add-contracts` añade `with unrestricted` a las funciones públicas que no dicen su contrato.
+- Los nombres internos de la biblioteca siguen la convención. Los públicos ya la seguían y no cambia ninguno, así que
+  tus programas no notan nada.
 - `nexo test` ejecuta las pruebas, que son funciones `fn TestAlgo()`, cada una en su propio proceso. Dice qué línea
   falla y por qué, y `--json` lo da para otra herramienta. `std.test` tiene las comprobaciones.
 - `@test(fails: "motivo")` delante de una prueba dice que tiene que fallar, y por qué; `timeout` y `memory` le ponen su
   propio límite. Es opcional.
 - `nexo test --doc` ejecuta los ejemplos de los `.md` y de los comentarios, y comprueba los que no deben compilar.
   Las dos cosas están en `GUIA.md`, «Probar tu código».
-
 - `nexo repl` abre una consola: escribes código y ves el valor y el tipo. Recuerda variables, funciones y tipos, sigue
   después de un error, y tiene `:type`, `:effects`, `:cost`, `:load` y `:reset`. Está en `GUIA.md`, «Probar cosas en la
   consola».
+
+**Corregido**
+
+- `nexo check` se caía con un programa que tenía a la vez un `with` y un generador que guarda un recurso y un texto o
+  una lista.
 
 **Pendiente en la consola**
 
@@ -27,8 +36,8 @@ Ya está en `main`; saldrá con la 0.3.
 
 **Pendiente en el formateador**
 
-- `--fix-names`, que cambie un nombre fuera de la convención en todo el programa. Hoy solo se avisa.
-- Añadir `with unrestricted` a las funciones públicas sin contrato, cuando `with` sea obligatorio.
+- Cambiar el nombre de un módulo, que es cambiar el de su archivo. Hoy lo dice y lo haces tú.
+- `--add-contracts` no completa las funciones que se reciben (`F: Call(…)`), que también llevarán contrato.
 
 ## 0.2
 

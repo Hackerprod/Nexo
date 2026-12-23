@@ -1,0 +1,31 @@
+use std.app
+use std.json
+use std.map
+
+struct Punto { x: I64; y: F64; }
+impl json.JsonEncode for Punto { fn ToJson(self: view) -> json.Json { return json.Json.Object([json.Field("x", self.x), json.Field("y", self.y)]); } }
+
+fn Prueba(t: view String) {
+    match json.Parse(t) {
+        Ok(j) => { Print(json.Encode(j).Or("?")); },
+        Err(e) => { Print("ERR {app.Report(e)}"); }
+    }
+}
+fn Main() -> Result<(), app.Error> {
+    Print(json.Encode([Punto(1, 2.5), Punto(-3, 1.0)])?);
+    var m: Map<String, Array<I64>> = map.New();
+    edit m.Set("a", [1, 2]);
+    edit m.Set("ñ\"\n\t\\", []);
+    Print(json.Encode(m)?);
+    Print(json.EncodePretty(m)?);
+    let d = json.Parse("{{\"u\": {{\"n\": \"Ana\", \"e\": [1, 2.5, true, null]}}}}")?;
+    Print(d.Get("u").Get("n").AsText());
+    Print(d.Get("u").Get("e").At(1).AsFloat());
+    Print(d.Get("no").Get("e").IsNull());
+    Prueba("[1,]"); Prueba("{{\"a\" 1}}"); Prueba("  [ ]  "); Prueba("01"); Prueba("1 2"); Prueba("");
+    Prueba("\"\\u00e1\\ud83d\\ude00\\b\\/\""); Prueba("\"\\ud83d\""); Prueba("[1,\n  tru]"); Prueba("\"ab");
+    Prueba("99999999999999999999"); Prueba("1e999"); Prueba("-0.5E-2"); Prueba("\"\\x\""); Prueba("[".Repeat(101)); Prueba("[".Repeat(100).Concat("]".Repeat(100)));
+    Prueba("{{\"a\":1,\"a\":2}}");
+    Print(json.Encode(1.0 / 0.0));
+    return Ok(());
+}

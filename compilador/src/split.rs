@@ -13,7 +13,7 @@ use std::collections::HashMap;
 
 /// Las columnas de una tabla y el tipo de su fila.
 #[derive(Clone)]
-struct Rows { cols: Vec<Place>, tys: Vec<T>, row: T }
+struct Rows { cols: Vec<Place>, tys: Vec<T>, row: T, table: T }
 enum Spot { Plain(Place), Rows(Rows), Row(Rows, Proj) }
 
 impl Checker {
@@ -74,7 +74,7 @@ impl Split<'_> {
                 Spot::Plain(q) => {
                     if let Some(tys) = self.c.columns(t) {
                         let Ty::Adt(_, args) = self.c.types.get(t) else { unreachable!() };
-                        Spot::Rows(Rows { cols: (0..tys.len()).map(|k| part(&q, Proj::Field(k as u32))).collect(), row: args[0], tys })
+                        Spot::Rows(Rows { cols: (0..tys.len()).map(|k| part(&q, Proj::Field(k as u32))).collect(), row: args[0], tys, table: t })
                     } else { t = self.c.inside_ty(t, x); Spot::Plain(part(&q, x.clone())) }
                 }
                 Spot::Rows(r) => Spot::Row(r, x.clone()),
@@ -135,8 +135,15 @@ impl Split<'_> {
                 Spot::Row(..) => unreachable!("fila"),
             },
             Ref(l, p) => match self.spot(&p) {
-                Spot::Row(r, i) => {
-                    // El índice puede cambiar luego: la fila es la de ahora.
+                Spot::Row(mut r, i) => {
+                    // Los índices pueden cambiar luego: la fila es la de ahora.
+                    if r.cols[0].proj.iter().any(|x| matches!(x, Proj::Index(_) | Proj::At(_))) {
+                        let mut of = r.cols[0].clone();
+                        of.proj.pop();
+                        let k = self.local(r.table, true);
+                        self.emit(Ref(k, of));
+                        r.cols = (0..r.tys.len()).map(|c| Place { base: k, proj: vec![Proj::Field(c as u32)] }).collect();
+                    }
                     let i = match i {
                         Proj::Index(Opnd::Local(x)) | Proj::At(Opnd::Local(x)) => {
                             let j = self.local(self.locals[x as usize].ty, false);

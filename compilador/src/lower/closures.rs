@@ -22,6 +22,7 @@ impl Lower<'_> {
         let mut args = vec![];
         let mut kinds = vec![];
         let mut mutates = false;
+        let mut back = vec![];
         for (k, n) in &list {
             let Some(v) = self.var(&n.name).cloned() else { return self.err(n.span, "NX-E0101", format!("no existe la variable `{}`", n.name)); };
             let p = Place::local(v.local);
@@ -36,7 +37,13 @@ impl Lower<'_> {
             };
             if mode == CapMode::Ref {
                 self.borrows.push(Borrow { place: Place::local(v.local), excl: *k == CapKind::Edit, why: "una closure lo tiene prestado", owner: None });
-                args.push(IArg::Ref(p));
+                // De una fila repartida en columnas captura una montada aparte.
+                if self.row_at(&p) {
+                    let l = self.local(v.ty, true, None);
+                    self.emit(Inst::Gather(l, vec![p.clone()]));
+                    if *k == CapKind::Edit { back.push((l, p)); }
+                    args.push(IArg::Ref(Place::local(l)));
+                } else { args.push(IArg::Ref(p)); }
             } else {
                 let e = Expr { kind: ExprKind::Name(n.name.clone()), span: n.span };
                 let e = if *k == CapKind::Move && !scalar { Expr { kind: ExprKind::Access(Mode::Move, Box::new(e)), span: n.span } } else { e };
@@ -64,6 +71,7 @@ impl Lower<'_> {
         self.c.funcs.push(None);
         self.c.closures.push(ClosureInfo { params: params.iter().map(|p| (p.1, p.2)).collect(), ret: ret.unwrap_or(UNIT), caps: caps.clone(), mutates, func });
         let ct = self.c.types.add(Ty::Closure(id));
+        for (l, p) in back { self.held.push((id, l, p)); }
         let mut w = Lower::new(self.c, self.module, self.env.clone());
         w.at = s;
         w.ret = ret;

@@ -4,7 +4,7 @@
 // `AssertEq(a, b)` y `Fail("motivo")` son del lenguaje: no hace falta importar nada para usarlas.
 
 @extern("test_dir")
-fn folder() -> String;
+fn Folder() -> String;
 
 pub fn Check(ok: view Bool, message: view String = "la condición no se cumple") {
     if not ok {
@@ -58,7 +58,7 @@ pub fn Error<T: Format, E>(result: move Result<T, E>) -> E {
 
 // Carpeta vacía solo para esta prueba. `nexo test` la borra al terminar, vaya bien o mal.
 pub fn TempDir() -> String {
-    let path = folder();
+    let path = Folder();
     if path.IsEmpty() {
         Fail("solo hay carpeta temporal dentro de `nexo test`");
     }

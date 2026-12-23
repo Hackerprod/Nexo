@@ -84,13 +84,16 @@ pub const ALLOC: u8 = 1;
 pub const IO: u8 = 2;
 pub const BLOCK: u8 = 4;
 pub const SUSPEND: u8 = 8;
+/// Ocupar sitio en una región ya abierta: `no_alloc` lo prohíbe y `no_heap_alloc` no.
+pub const REGION: u8 = 16;
+const EACH: [u8; 5] = [ALLOC, IO, BLOCK, SUSPEND, REGION];
 
 fn bit(name: &str) -> u8 {
-    match name { "no_alloc" | "no_heap_alloc" => ALLOC, "no_io" => IO, "no_block" => BLOCK, "no_suspend" => SUSPEND, _ => 0 }
+    match name { "no_alloc" => ALLOC | REGION, "no_heap_alloc" => ALLOC, "no_io" => IO, "no_block" => BLOCK, "no_suspend" => SUSPEND, _ => 0 }
 }
 pub fn mask(w: Option<&With>) -> u8 { w.map_or(0, |w| w.items.iter().fold(0, |m, n| m | bit(&n.name))) }
 pub fn does(b: u8) -> &'static str {
-    match b { b if b & IO != 0 => "hace entrada o salida", ALLOC => "reserva memoria", IO => "hace entrada o salida", BLOCK => "puede bloquearse", _ => "puede suspenderse" }
+    match b { b if b & IO != 0 => "hace entrada o salida", ALLOC => "reserva memoria", REGION => "ocupa sitio en una región", IO => "hace entrada o salida", BLOCK => "puede bloquearse", _ => "puede suspenderse" }
 }
 
 /// De quién se pregunta qué hace.
@@ -109,7 +112,7 @@ pub struct Draft { pub bits: u8, pub calls: Vec<(Node, Span)>, pub why: Vec<(u8,
 impl Draft {
     /// Algo que podría hacer cualquiera de estos efectos.
     pub fn unknown(&mut self, bits: u8, _at: Span, why: String) {
-        let bits = bits & (ALLOC | IO | BLOCK | SUSPEND);
+        let bits = bits & (ALLOC | IO | BLOCK | SUSPEND | REGION);
         if bits != 0 { self.bits |= bits; self.why.push((bits, why)); }
     }
 }
@@ -132,7 +135,9 @@ const ANY: u8 = ALLOC | IO | BLOCK;
 fn effects_of(c: &mut Checker, locals: &[Local], i: &Inst, to: &mut Vec<Node>) -> u8 {
     let ty = |l: &L| locals[*l as usize].ty;
     match i {
-        Inst::Concat(..) | Inst::Push(..) => ALLOC,
+        Inst::Push(p, _) if let Ty::Adt(a, _) = { let t = c.place_ty(locals, p); c.types.get(t).clone() } && Some(a) == c.special.regional => REGION,
+        Inst::MakeRegional(..) | Inst::Room(..) => REGION,
+        Inst::Concat(..) | Inst::Push(..) | Inst::OpenRegion(..) => ALLOC,
         Inst::Format(_, p) => { let t = c.place_ty(locals, p); if c.types.has_param(t) { ANY } else { ALLOC } }
         Inst::Print(p) => { let t = c.place_ty(locals, p); if c.types.has_param(t) { ANY } else { IO } }
         // Comparar llama al código del tipo, que puede reservar; lo demás lo prohíbe el trait.
@@ -304,7 +309,7 @@ fn measure(c: &mut Checker) -> Effects<'_> {
             for (n, i) in f.code.iter().enumerate() {
                 if dead[n] { continue; }
                 let x = effects_of(c, &f.locals, i, &mut to);
-                for b in [ALLOC, IO, BLOCK, SUSPEND] { if x & b != 0 { first.entry((k, b)).or_insert(f.locs[n]); } }
+                for b in EACH { if x & b != 0 { first.entry((k, b)).or_insert(f.locs[n]); } }
                 e |= x;
             }
         }
@@ -333,7 +338,7 @@ fn measure(c: &mut Checker) -> Effects<'_> {
 /// Cada efecto de `who`, y de dónde sale.
 pub fn explain(c: &mut Checker, who: Node) -> Vec<(u8, String)> {
     let fx = measure(c);
-    [ALLOC, IO, BLOCK, SUSPEND].into_iter().filter(|b| fx.node(who) & b != 0).map(|b| (b, fx.why(who, b))).collect()
+    EACH.into_iter().filter(|b| fx.node(who) & b != 0).map(|b| (b, fx.why(who, b))).collect()
 }
 
 /// Un sitio del código que reserva memoria.
@@ -360,6 +365,7 @@ pub fn reserves(c: &mut Checker, start: F) -> Vec<Site> {
                 let what = match i {
                     Inst::Concat(..) => "une textos",
                     Inst::Format(..) => "pasa un valor a texto",
+                    Inst::OpenRegion(..) => "abre una región",
                     Inst::Push(..) => "amplía una lista",
                     Inst::MakeArray(..) => "crea una lista",
                     Inst::Copy(..) => "copia una lista",
@@ -388,15 +394,15 @@ pub fn check_effects(c: &mut Checker) -> Vec<Diag> {
     let c = fx.c;
     let mut out: Vec<Diag> = vec![];
     for p in &c.promises {
-        let bad = fx.node(p.who) & p.mask;
+        // Sin regiones en el programa, nadie puede ocupar sitio en una.
+        let bad = fx.node(p.who) & p.mask & if c.special.region.is_none() { !REGION } else { u8::MAX };
         if bad == 0 { continue; }
-        let first = [IO, BLOCK, SUSPEND, ALLOC].into_iter().find(|b| bad & b != 0).unwrap();
-        let code = |b: u8| match b { ALLOC => "NX-E0412", BLOCK => "NX-E0413", SUSPEND => "NX-E0414", _ => "NX-E0415" };
-        let word = |b: u8| match b { ALLOC => "no_alloc", BLOCK => "no_block", SUSPEND => "no_suspend", _ => "no_io" };
+        let first = [IO, BLOCK, SUSPEND, ALLOC, REGION].into_iter().find(|b| bad & b != 0).unwrap();
+        let code = |b: u8| match b { ALLOC | REGION => "NX-E0412", BLOCK => "NX-E0413", SUSPEND => "NX-E0414", _ => "NX-E0415" };
+        let word = |b: u8| match b { ALLOC | REGION => "no_alloc", BLOCK => "no_block", SUSPEND => "no_suspend", _ => "no_io" };
         match &p.at {
             At::With(m, w) => for n in &w.items {
-                let b = bit(&n.name);
-                if bad & b == 0 { continue; }
+                let Some(b) = EACH.into_iter().find(|b| bad & bit(&n.name) & b != 0) else { continue };
                 let code = if n.name == "no_heap_alloc" { "NX-E0416" } else { code(b) };
                 out.push(*c.diag(*m, n.span, code, format!("se promete `{}` y {}", n.name, fx.why(p.who, b))).help(format!("quita `{}`, o evita esa parte", n.name)));
             },

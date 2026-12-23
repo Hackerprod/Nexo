@@ -1,4 +1,4 @@
-//! La convención de nombres (F0-D15 §2.3). `nexo fmt` avisa y `--check` falla; no renombra.
+//! La convención de nombres (F0-D15 §2.3). `nexo fmt` avisa, `--check` falla y `--fix-names` los cambia (`rename.rs`).
 //! Solo mira declaraciones: quien usa un nombre lo escribe como esté declarado.
 use crate::ast::*;
 
@@ -34,6 +34,11 @@ fn convert(name: &str, style: Style) -> String {
     }
     o
 }
+
+/// Cómo se llamaría una función.
+pub fn function(name: &str) -> String { convert(name, Pascal) }
+/// Un nombre suelto de un patrón que se sabe que es una variable.
+pub fn bound(n: &Ident) -> Option<Odd> { let mut c = Check { out: vec![] }; c.name(n, Camel); c.out.pop() }
 
 struct Check { out: Vec<Odd> }
 impl Check {

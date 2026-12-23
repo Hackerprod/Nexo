@@ -1,10 +1,10 @@
 // JSON: leer y escribir. Los objetos recuerdan el orden de sus campos.
-@extern("text_byte_at") fn byteAt(text: view String, at: view I64) -> I64;
-@extern("text_slice") fn cut(text: view String, start: view I64, end: view I64) -> String;
-@extern("text_from_scalars") fn fromScalars(codes: view Array<I64>, out: edit String) -> I64;
-@extern("parse_i64") fn parseI64(s: view String, out: edit I64) -> I64;
-@extern("parse_f64") fn parseF64(s: view String, out: edit F64) -> I64;
-@extern("app_note") fn note(message: view String, code: view I64) -> I64;
+@extern("text_byte_at") fn ByteAt(text: view String, at: view I64) -> I64;
+@extern("text_slice") fn Cut(text: view String, start: view I64, end: view I64) -> String;
+@extern("text_from_scalars") fn FromScalars(codes: view Array<I64>, out: edit String) -> I64;
+@extern("parse_i64") fn ParseI64(s: view String, out: edit I64) -> I64;
+@extern("parse_f64") fn ParseF64(s: view String, out: edit F64) -> I64;
+@extern("app_note") fn Note(message: view String, code: view I64) -> I64;
 
 pub enum Json {
     Null,
@@ -54,13 +54,13 @@ pub fn Field<T: JsonEncode>(name: view String, value: view T) -> Entry<String, J
 // En una línea y sin espacios. Falla si hay un número infinito o NaN (-9402) o demasiado anidamiento (-9403).
 pub fn Encode<T: JsonEncode>(value: view T) -> Result<String, I64> {
     var out = "";
-    write(value.ToJson(), edit out, "", 0)?;
+    Write(value.ToJson(), edit out, "", 0)?;
     return Ok(move out);
 }
 // Con saltos de línea y dos espacios por nivel.
 pub fn EncodePretty<T: JsonEncode>(value: view T) -> Result<String, I64> {
     var out = "";
-    write(value.ToJson(), edit out, "\n", 0)?;
+    Write(value.ToJson(), edit out, "\n", 0)?;
     return Ok(move out);
 }
 
@@ -115,7 +115,7 @@ extend Json {
 }
 
 // `line` es "" en compacto; si no, el salto de línea con la sangría del nivel actual.
-fn write(value: view Json, out: edit String, line: view String, depth: view I64) -> Result<(), I64> {
+fn Write(value: view Json, out: edit String, line: view String, depth: view I64) -> Result<(), I64> {
     if depth > MaxDepth { return Err(-9403); }
     match value {
         Json.Null => { edit out.Append("null"); },
@@ -125,14 +125,14 @@ fn write(value: view Json, out: edit String, line: view String, depth: view I64)
             if x - x != 0.0 { return Err(-9402); }
             edit out.Append("{x}");
         },
-        Json.Text(x) => { quote(x, edit out); },
+        Json.Text(x) => { Quote(x, edit out); },
         Json.List(items) => {
             let inner = if line == "" then "" else "{line}  ";
             edit out.Append("[");
             for i in 0..<Len(items) {
                 if i > 0 { edit out.Append(","); }
                 edit out.Append(inner);
-                write(items[i], edit out, inner, depth + 1)?;
+                Write(items[i], edit out, inner, depth + 1)?;
             }
             if Len(items) > 0 { edit out.Append(line); }
             edit out.Append("]");
@@ -143,9 +143,9 @@ fn write(value: view Json, out: edit String, line: view String, depth: view I64)
             for i in 0..<Len(fields) {
                 if i > 0 { edit out.Append(","); }
                 edit out.Append(inner);
-                quote(fields[i].Key, edit out);
+                Quote(fields[i].Key, edit out);
                 edit out.Append(if line == "" then ":" else ": ");
-                write(fields[i].Value, edit out, inner, depth + 1)?;
+                Write(fields[i].Value, edit out, inner, depth + 1)?;
             }
             if Len(fields) > 0 { edit out.Append(line); }
             edit out.Append("}}");
@@ -154,14 +154,14 @@ fn write(value: view Json, out: edit String, line: view String, depth: view I64)
     return Ok(());
 }
 
-fn quote(text: view String, out: edit String) {
+fn Quote(text: view String, out: edit String) {
     edit out.Append("\"");
     var start = 0;
     let size = text.ByteLen();
     for i in 0..<size {
-        let b = byteAt(text, i);
+        let b = ByteAt(text, i);
         if b < 32 or b == 34 or b == 92 {
-            edit out.Append(cut(text, start, i));
+            edit out.Append(Cut(text, start, i));
             edit out.Append("\\");
             start = i + 1;
             if b == 34 { edit out.Append("\""); }
@@ -172,12 +172,12 @@ fn quote(text: view String, out: edit String) {
             else {
                 let digits = "0123456789abcdef";
                 edit out.Append("u00");
-                edit out.Append(cut(digits, b / 16, b / 16 + 1));
-                edit out.Append(cut(digits, b % 16, b % 16 + 1));
+                edit out.Append(Cut(digits, b / 16, b / 16 + 1));
+                edit out.Append(Cut(digits, b % 16, b % 16 + 1));
             }
         }
     }
-    edit out.Append(cut(text, start, size));
+    edit out.Append(Cut(text, start, size));
     edit out.Append("\"");
 }
 
@@ -188,13 +188,13 @@ struct Parser {
 }
 
 extend Parser {
-    fn Peek(self: view) -> I64 { return byteAt(self.text, self.at); }
+    fn Peek(self: view) -> I64 { return ByteAt(self.text, self.at); }
 
     fn Fail(self: view, what: view String) -> I64 {
-        let before = cut(self.text, 0, self.at);
+        let before = Cut(self.text, 0, self.at);
         let line = Len(before.Split("\n"));
-        let column = before.ScalarLen() - cut(before, 0, before.LastIndexOf("\n").Or(-1) + 1).ScalarLen() + 1;
-        return note("línea {line}, columna {column}: {what}", -9401);
+        let column = before.ScalarLen() - Cut(before, 0, before.LastIndexOf("\n").Or(-1) + 1).ScalarLen() + 1;
+        return Note("línea {line}, columna {column}: {what}", -9401);
     }
 
     fn Space(self: edit) {
@@ -207,7 +207,7 @@ extend Parser {
 
     fn Word(self: edit, word: view String, value: view Json) -> Result<Json, I64> {
         let end = self.at + word.ByteLen();
-        if end > self.size or cut(self.text, self.at, end) != word { return Err(self.Fail("valor desconocido")); }
+        if end > self.size or Cut(self.text, self.at, end) != word { return Err(self.Fail("valor desconocido")); }
         self.at = end;
         return Ok(value);
     }
@@ -275,7 +275,7 @@ extend Parser {
         if self.Peek() == 45 { self.at += 1; }
         let first = self.at;
         edit self.Digits()?;
-        if byteAt(self.text, first) == 48 and self.at > first + 1 { return Err(self.Fail("un número no empieza por 0")); }
+        if ByteAt(self.text, first) == 48 and self.at > first + 1 { return Err(self.Fail("un número no empieza por 0")); }
         var whole = true;
         if self.Peek() == 46 {
             whole = false;
@@ -288,11 +288,11 @@ extend Parser {
             if self.Peek() == 43 or self.Peek() == 45 { self.at += 1; }
             edit self.Digits()?;
         }
-        let digits = cut(self.text, start, self.at);
+        let digits = Cut(self.text, start, self.at);
         var n = 0;
-        if whole and parseI64(digits, edit n) == 0 { return Ok(Json.Int(n)); }
+        if whole and ParseI64(digits, edit n) == 0 { return Ok(Json.Int(n)); }
         var x = 0.0;
-        if parseF64(digits, edit x) != 0 { return Err(self.Fail("el número es demasiado grande")); }
+        if ParseF64(digits, edit x) != 0 { return Err(self.Fail("el número es demasiado grande")); }
         return Ok(Json.Float(x));
     }
 
@@ -304,7 +304,7 @@ extend Parser {
             let b = self.Peek();
             if b < 32 { return Err(self.Fail(if b < 0 then "falta cerrar las comillas" else "carácter de control dentro del texto")); }
             if b != 34 and b != 92 { self.at += 1; continue; }
-            edit out.Append(cut(self.text, start, self.at));
+            edit out.Append(Cut(self.text, start, self.at));
             self.at += 1;
             if b == 34 { return Ok(move out); }
             edit self.Escape(edit out)?;
@@ -328,7 +328,7 @@ extend Parser {
                 let high = edit self.Hex()?;
                 if high < 55296 or high > 56319 { return edit self.Scalar(high, edit out); }
                 // Los caracteres fuera del plano básico van en dos mitades.
-                if self.Peek() != 92 or byteAt(self.text, self.at + 1) != 117 { return Err(self.Fail("falta la otra mitad del carácter")); }
+                if self.Peek() != 92 or ByteAt(self.text, self.at + 1) != 117 { return Err(self.Fail("falta la otra mitad del carácter")); }
                 self.at += 2;
                 let low = edit self.Hex()?;
                 if low < 56320 or low > 57343 { return Err(self.Fail("falta la otra mitad del carácter")); }
@@ -344,7 +344,7 @@ extend Parser {
 
     fn Scalar(self: view, code: view I64, out: edit String) -> Result<(), I64> {
         var c = "";
-        if fromScalars([code], edit c) != 0 { return Err(self.Fail("carácter no válido")); }
+        if FromScalars([code], edit c) != 0 { return Err(self.Fail("carácter no válido")); }
         edit out.Append(c);
         return Ok(());
     }

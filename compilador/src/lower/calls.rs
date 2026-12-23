@@ -57,17 +57,19 @@ impl Lower<'_> {
                 self.can_edit(&p, x.span)?;
                 self.borrows.push(Borrow { place: p.clone(), excl: false, why: "otro argumento lo va a modificar", owner: None });
                 lent.push((p.clone(), true, x.span));
-                out[k] = Some(IArg::Ref(p));
+                out[k] = Some(self.lend(p));
                 continue;
             }
             let v = match (&e.kind, self.expected_sig(*pt, o, sol)) {
                 (ExprKind::Closure(c), Some(sig)) => self.closure(c, Some(sig), e.span)?,
                 // Lo que se presta queda fijado aunque un argumento posterior cambie el índice.
                 _ if later && *mode == Mode::View && let x = (if let ExprKind::Access(Mode::View, x) = &e.kind { x } else { e })
-                    && matches!(x.kind, ExprKind::Field(..) | ExprKind::Index(..)) && matches!(self.path_item(x), Ok(None)) => self.place_expr(x, true)?,
+                    && (matches!(x.kind, ExprKind::Field(..) | ExprKind::Index(..)) || matches!(&x.kind, ExprKind::Call(f, a) if row_call(f, a).is_some())) && matches!(self.path_item(x), Ok(None)) => self.place_expr(x, true)?,
                 _ => self.expr(e, known)?,
             };
             if v.ty == NEVER { out[k] = Some(IArg::Val(Opnd::Const(Const::Unit))); continue; }
+            // Leer una lista de una región es como leer cualquier otra.
+            let v = if *mode == Mode::View && matches!(self.c.types.get(*pt), Ty::Array(_)) && self.regional(v.ty).is_some() { self.list_in(v) } else { v };
             if matches!(self.c.types.get(v.ty), Ty::Closure(_) | Ty::Param(..)) { self.given.push((v.ty, e.span)); }
             self.matches(&v, *pt, known, o, sol, e.span)?;
             if known.is_none() { late.push((*pt, v.clone(), e.span)); }
@@ -145,6 +147,7 @@ impl Lower<'_> {
                 parts.into_iter().map(|t| (String::new(), Mode::Move, t)).collect()
             }
         };
+        for l in args.iter().filter_map(|a| a.label.as_ref()) { if let Some(i) = params.iter().position(|p| p.0 == l.name) { self.c.note(self.file, l.span, Named::Field(a, i)); } }
         let mark = self.borrows.len();
         let out = self.args_gen(&params, &[], self.module, o, &mut sol, args, e.span)?;
         self.borrows.truncate(mark);
@@ -250,11 +253,12 @@ impl Lower<'_> {
                 Ok(self.never())
             }
             "Len" => {
-                let v = self.expr(&args[0].value, None)?;
+                let mut v = self.expr(&args[0].value, None)?;
                 if v.ty == NEVER { return Ok(v); }
+                if self.regional(v.ty).is_some() { v = self.list_in(v); }
                 if !matches!(self.c.types.get(v.ty), Ty::Array(_)) {
                     let d = self.diag(args[0].value.span, "NX-E0102", format!("`Len` cuenta los elementos de un Array y hay `{}`", self.n(v.ty)));
-                    return Err(if v.ty == STRING { d.help("el tamaño de un texto: `t.ByteLen()` en bytes o `t.ScalarLen()` en caracteres") } else { d });
+                    return Err(if self.is_table(v.ty) || self.is_view(v.ty) { d.help("las filas de una tabla: `tabla.Len()`") } else if v.ty == STRING { d.help("el tamaño de un texto: `t.ByteLen()` en bytes o `t.ScalarLen()` en caracteres") } else { d });
                 }
                 let p = self.place(v);
                 let l = self.tmp(I64);
@@ -278,6 +282,12 @@ impl Lower<'_> {
                     self.emit(Inst::Store(p, o));
                     return Ok(self.val(t, l));
                 }
+                // En una región, `Push` busca sitio en ella; lo demás solo toca lo que ya hay.
+                let (p, t) = match self.regional(t) {
+                    Some(l) if n == "Push" => (p, l),
+                    Some(l) => { let mut p = p; p.proj.push(Proj::Field(0)); (p, l) }
+                    None => (p, t),
+                };
                 let Ty::Array(el) = *self.c.types.get(t) else { return self.err(args[0].value.span, "NX-E0102", format!("`{n}` actúa sobre un Array y hay `{}`", self.n(t))); };
                 let r = match n {
                     "Push" => {
@@ -326,7 +336,8 @@ impl Lower<'_> {
                     let it = self.c.lang.iterator;
                     if self.c.conforms(t, it, &[]).is_none() { return self.err(args[0].value.span, "NX-E0102", format!("`Next` avanza un generador o un `Iterator` y hay `{}`", self.n(t))); }
                     let (f, sol) = self.c.trait_fn(t, it, &[], "Next").unwrap();
-                    return self.invoke(f, sol.into_iter().map(Option::unwrap).collect(), vec![IArg::Ref(p)], s);
+                    let p = self.lend(p);
+                    return self.invoke(f, sol.into_iter().map(Option::unwrap).collect(), vec![p], s);
                 };
                 let r = self.c.mk_option(item);
                 let l = self.owned_tmp(r);
