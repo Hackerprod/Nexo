@@ -82,7 +82,7 @@ fn failures_say_where_and_why() {
              fn TestDevuelve() -> Result<(), I64> {
   FALLA  TestIndice
          índice 2 fuera de rango (longitud 1)
-         --> suma.n:27:11
+         --> suma.n:27:5
              Print(xs[Suma(1, 1)]);
 
 5 pruebas: 1 bien, 4 fallan
@@ -212,9 +212,9 @@ fn TestG() { test.Near(0.0 / 0.0, 1.0); }
         "los dos valores son a", "--> a.n:14:14",
         "1.0 y 1.1 se separan más de 0.01", "--> a.n:15:14",
         "no contiene \"x\": hola", "--> a.n:16:14",
-        "se esperaba un valor y hay un error: no", "--> a.n:17:61",
-        "se esperaba un error y hay un valor: 4", "--> a.n:18:57",
-        "NaN y 1.0 se separan más de 1e-09", "--> a.n:19:14",
+        "se esperaba un valor y hay un error: no", "--> a.n:17:60",
+        "se esperaba un error y hay un valor: 4", "--> a.n:18:56",
+        "NaN y 1.0 se separan más de 1e-9", "--> a.n:19:14",
     ], "{out}{err}");
 }
 

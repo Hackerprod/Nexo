@@ -1,0 +1,13 @@
+use std.test;
+
+// Un fallo de `std.test` se señala aquí, no dentro de la biblioteca.
+fn Main() {
+    let bien: Result<I64, String> = Ok(1);
+    let mal: Result<I64, String> = Err("no");
+    Print(test.Value(bien));
+    Print(test.Error(mal));
+    test.Near(0.1 + 0.2, 0.3);
+    test.Contains("hola", "la");
+    test.NotEqual([1], [2]);
+    test.Check(2 < 1, "dos no es menor");
+}

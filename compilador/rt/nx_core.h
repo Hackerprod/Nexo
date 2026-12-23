@@ -82,7 +82,6 @@ static void nx_err_bytes(const char* p, nx_i64 n) { nx_out_flush(); nx_write_all
 /* ---- Fallos: terminan el proceso con código 101 ----
    Una posición empaqueta archivo (16 bits), línea (28) y columna (20). */
 static nx_u64 nx_here; /* posición de la última llamada a la biblioteca */
-static nx_u64 nx_caller; /* desde dónde se llamó a `std.test`: ahí se señalan sus fallos */
 /* Recursos abiertos, para cerrarlos si el programa falla: del último al primero. */
 typedef struct { nx_res r; void (*drop)(nx_res); } nx_live;
 static nx_live* nx_opened; static size_t nx_open_n, nx_open_c;

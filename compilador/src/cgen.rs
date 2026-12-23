@@ -47,6 +47,7 @@ fn write(program: &Program, tests: Option<&[F]>, online: bool) -> String {
     }
     out.push_str("0};\n");
     out.push_str(CORE);
+    if g.test.is_some() { out.push_str("static nx_u64 nx_caller;\n"); }
     for name in &g.externs {
         let _ = writeln!(out, "#define NX_USE_{name}");
     }
