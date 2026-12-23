@@ -96,6 +96,7 @@ static int nx_program(void) {
         CASE(text_upper) STR(nx_text_upper(S(0)));
         CASE(text_lower) STR(nx_text_lower(S(0)));
         CASE(text_scalars) do { r.k = 'I'; r.is = nx_text_scalars(S(0)); } while (0);
+        CASE(text_from_bytes) INT(nx_text_from_bytes(&a[0].is, S(1)));
         CASE(text_from_scalars) INT(nx_text_from_scalars(&a[0].is, S(1)));
         CASE(parse_i64) INT(nx_parse_i64(S(0), &a[1].i));
         CASE(parse_f64) INT(nx_parse_f64(S(0), &a[1].f));

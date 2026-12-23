@@ -1,10 +1,6 @@
 //! Cada externa debe dar lo mismo en el intérprete (src/rt.rs) y en C (rt/nx_std.h).
 //! Las llamadas se escriben como texto, las ejecutan los dos y se comparan las salidas.
-#[path = "../src/rt.rs"]
-#[allow(dead_code)]
-mod rt;
-
-use rt::{Ext, Host};
+use nexo::rt::{self, Ext, Host};
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -181,10 +177,12 @@ fn text_matches() {
             calls.push(("text_repeat", vec![s(text), Ext::Int(count)]));
         }
         let codes = text.chars().map(|c| i64::from(u32::from(c))).collect();
+        calls.push(("text_from_bytes", vec![Ext::Ints(text.bytes().map(i64::from).collect()), s("")]));
         calls.push(("text_from_scalars", vec![Ext::Ints(codes), s("")]));
     }
     for bad in [-1, 0xD800, 0xDFFF, 0x110000, i64::MIN, 0x1_0000_0041] {
         calls.push(("text_from_scalars", vec![Ext::Ints(vec![65, bad]), s("queda")]));
+        calls.push(("text_from_bytes", vec![Ext::Ints(vec![65, bad]), s("queda")]));
     }
     compare(&calls, &native(&[], script(&calls).as_bytes()), &interpreted(&calls));
 }
