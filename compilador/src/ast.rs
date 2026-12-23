@@ -43,6 +43,8 @@ pub struct FnDecl {
     pub ret: Option<Type>,
     pub with: Option<With>,
     pub body: Option<Block>,
+    /// `where` sobre parámetros del bloque que lo contiene.
+    pub wheres: Vec<Generic>,
     pub external: Option<String>,
     pub span: Span,
 }

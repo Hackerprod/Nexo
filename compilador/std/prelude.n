@@ -1,4 +1,39 @@
-// Disponible en todos los programas, sin `use`: métodos de String y Array, y el tipo Map.
+// Lo que todo programa ve sin importarlo.
+
+@derive(Format, PartialEq, Order, Hash)
+pub enum Option<T> { None, Some(T) }
+
+@derive(Format, PartialEq, Order, Hash)
+pub enum Result<T, E> { Ok(T), Err(E) }
+
+pub fn JoinArrays<T>(a: view Array<T>, b: view Array<T>) -> Array<T> {
+    var out = a;
+    for x in b { Push(edit out, x); }
+    return out;
+}
+
+// Suma, o `Err(30)` si el resultado no cabe.
+pub fn TryAdd(a: view I64, b: view I64) -> Result<I64, I64> {
+    if b >= 0 {
+        if a > 9223372036854775807 - b { return Err(30); }
+    } else {
+        if a < -9223372036854775808 - b { return Err(30); }
+    }
+    return Ok(a + b);
+}
+
+extend Option<T> {
+    pub fn IsSome(self: view) -> Bool { match self { Some(_) => { return true; }, None => { return false; } } }
+    pub fn IsNone(self: view) -> Bool { return not self.IsSome(); }
+    // El valor, o `other` si no hay.
+    pub fn Or(self: move, other: move T) -> T { match move self { Some(move x) => { return move x; }, None => { return move other; } } }
+}
+
+extend Result<T, E> {
+    pub fn IsOk(self: view) -> Bool { match self { Ok(_) => { return true; }, Err(_) => { return false; } } }
+    pub fn IsErr(self: view) -> Bool { return not self.IsOk(); }
+    pub fn Or(self: move, other: move T) -> T { match move self { Ok(move x) => { return move x; }, Err(_) => { return move other; } } }
+}
 
 extend String {
     // Tamaño en bytes. `ScalarLen` cuenta caracteres Unicode.
@@ -84,13 +119,13 @@ extend Array<T> {
     pub fn First(self: view) -> Option<T> { return self.Get(0); }
     pub fn Last(self: view) -> Option<T> { return self.Get(Len(self) - 1); }
 
-    pub fn IndexOf(self: view, value: view T) -> Option<I64> {
+    pub fn IndexOf(self: view, value: view T) -> Option<I64> where T: PartialEq {
         for i in 0..<Len(self) {
             if self[i] == value { return Some(i); }
         }
         return None;
     }
-    pub fn Contains(self: view, value: view T) -> Bool {
+    pub fn Contains(self: view, value: view T) -> Bool where T: PartialEq {
         for item in self {
             if item == value { return true; }
         }
@@ -143,7 +178,7 @@ extend Array<T> {
     }
 
     // De menor a mayor. Los iguales conservan su orden.
-    pub fn Sort(self: edit) {
+    pub fn Sort(self: edit) where T: Order {
         let count = Len(self);
         var width = 1;
         while width < count {
@@ -181,7 +216,7 @@ pub struct Entry<K, V> {
 // Mapa que recuerda el orden en que se añadieron las claves. Se crea con `map.New()`.
 // `slots` es una tabla de dispersión: 0 es libre y n apunta a la entrada n - 1. Una clave
 // borrada deja su entrada con `live` a false hasta que la tabla se rehace.
-pub struct Map<K, V> {
+pub struct Map<K: PartialEq and Hash, V> {
     keys: Array<K>;
     values: Array<Option<V>>;
     live: Array<Bool>;
@@ -189,7 +224,7 @@ pub struct Map<K, V> {
     count: I64;
 }
 
-pub fn NewMap<K, V>() -> Map<K, V> { return Map([], [], [], [], 0); }
+pub fn NewMap<K: PartialEq and Hash, V>() -> Map<K, V> { return Map([], [], [], [], 0); }
 
 extend Map<K, V> {
     pub fn Len(self: view) -> I64 { return self.count; }
