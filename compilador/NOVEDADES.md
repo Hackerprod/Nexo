@@ -1,5 +1,19 @@
 # Novedades de Nexo
 
+## Próxima versión
+
+Ya está en `main`; saldrá con la 0.3.
+
+**Nuevo**
+
+- `nexo fmt` da a los programas la forma oficial sin cambiar lo que hacen, y `nexo fmt --check` comprueba que la
+  tienen. Está explicado en `GUIA.md`, «Dar forma al código».
+
+**Pendiente en el formateador**
+
+- `--fix-names`, que cambie un nombre fuera de la convención en todo el programa. Hoy solo se avisa.
+- Añadir `with unrestricted` a las funciones públicas sin contrato, cuando `with` sea obligatorio.
+
 ## 0.2
 
 Los 39 puntos del contrato para el núcleo del lenguaje se cumplen, medidos con 277 programas (`CONTRATO.md`).

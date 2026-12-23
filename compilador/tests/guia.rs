@@ -11,6 +11,7 @@ fn guide_programs_run() {
         let (program, rest) = block.split_once("```\n").unwrap();
         let source = place.join(format!("guia{count}.n"));
         std::fs::write(&source, program).unwrap();
+        assert!(nexo::fmt::format(0, program).is_ok_and(|n| n.text == program), "sin la forma de `nexo fmt`:\n{program}");
         let expected = rest.strip_prefix("```salida\n").map(|out| out.split_once("```").unwrap().0);
         let order = if expected.is_some() { "run" } else { "check" };
         let out = Command::new(env!("CARGO_BIN_EXE_nexo")).arg(order).arg(&source).output().unwrap();

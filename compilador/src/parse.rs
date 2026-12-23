@@ -5,18 +5,60 @@ use crate::lex::{Part, Tok, Token};
 
 const MAX_DEPTH: u32 = 400;
 
-pub fn parse(file: u32, toks: Vec<Token>) -> R<Vec<Decl>> {
-    let mut p = P { file, toks, i: 0, depth: 0 };
+pub fn parse(file: u32, toks: Vec<Token>) -> R<Vec<Decl>> { Ok(parse_marked(file, toks)?.0) }
+
+/// Lo que el texto no dice por sí solo y el formateador necesita: qué papel tiene un token.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    /// `{` de un bloque: su contenido va en líneas propias. `true` si es el cuerpo de la
+    /// sentencia o declaración, `false` si está dentro de una expresión.
+    Block(bool),
+    /// `(`, `[` o `<` pegados a lo anterior.
+    Attach,
+    /// `<` o `>` de argumentos de tipo. `>=` puede empezar por un cierre.
+    Angle,
+    /// `-` de signo.
+    Unary,
+    /// Empieza una sentencia, un miembro, una variante, un brazo o un atributo.
+    Start,
+    /// Empieza una declaración de módulo; `true` si no lleva cuerpo.
+    Decl(bool),
+    /// Aquí acaba (posición final de un token) algo que lleva `;` y no lo tiene escrito.
+    End,
+    /// Aquí acaba un brazo sin coma y detrás viene otro.
+    Comma,
+    /// Separador que sobra.
+    Drop,
+    /// `,` de un campo, que se escribe `;`.
+    Semi,
+    /// `{` de una rama que solo entrega un valor: dónde está su `}` y dónde acaba el valor.
+    /// `group` si sin llaves necesita paréntesis.
+    Simple { close: u32, end: u32, group: bool },
+}
+
+/// Como `parse`, con las marcas del formateador: posición en el texto y papel.
+pub fn parse_marked(file: u32, toks: Vec<Token>) -> R<(Vec<Decl>, Vec<(u32, Mark)>)> {
+    let mut p = P { file, toks, i: 0, depth: 0, marks: vec![] };
     let mut out = vec![];
-    while !p.at_eof() { out.push(p.decl()?); }
-    Ok(out)
+    while !p.at_eof() {
+        let start = p.start();
+        out.push(p.decl()?);
+        let bare = match out.last().unwrap() {
+            Decl::Fn(f) => f.body.is_none(),
+            Decl::Adt(a) => matches!(a.body, AdtBody::Handle(_)),
+            Decl::Trait { .. } | Decl::Impl { .. } | Decl::Extend { .. } => false,
+            _ => true,
+        };
+        p.marks.push((start, Mark::Decl(bare)));
+    }
+    Ok((out, p.marks))
 }
 
 /// Dónde está escrito un contrato `with`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Contract { Fn, Closure, Bound }
 
-struct P { file: u32, toks: Vec<Token>, i: usize, depth: u32 }
+struct P { file: u32, toks: Vec<Token>, i: usize, depth: u32, marks: Vec<(u32, Mark)> }
 
 fn show(t: &Tok) -> String {
     match t {
@@ -58,6 +100,9 @@ impl P {
         let t = &self.toks[self.i];
         Err(Diag::new(self.file, t.start, t.end, "NX-E0006", format!("{what} todavía no está disponible en esta versión de Nexo")))
     }
+    /// Marca el token en el que estamos.
+    fn mark(&mut self, m: Mark) { self.marks.push((self.start(), m)); }
+    fn need_as(&mut self, s: &str, m: Mark) -> R<()> { self.mark(m); self.need(s) }
     fn need(&mut self, s: &str) -> R<()> { if self.eat(s) { Ok(()) } else { self.expected(&format!("`{s}`")) } }
     fn need_kw(&mut self, s: &str) -> R<()> { if self.eat_kw(s) { Ok(()) } else { self.expected(&format!("`{s}`")) } }
     fn ident(&mut self, what: &str) -> R<Ident> {
@@ -70,6 +115,7 @@ impl P {
     }
     /// Cierra argumentos de tipo; parte `>=` si hace falta.
     fn close_angle(&mut self) -> R<()> {
+        self.mark(Mark::Angle);
         if self.is(">=") {
             let i = self.i;
             self.toks[i].tok = Tok::Sym("=");
@@ -81,7 +127,10 @@ impl P {
     fn terminator(&mut self) -> R<()> {
         if self.eat(";") { return Ok(()); }
         let t = &self.toks[self.i];
-        if t.nl && t.tok != Tok::Eof { return Ok(()); }
+        if t.nl && t.tok != Tok::Eof {
+            self.marks.push((self.prev_end(), Mark::End));
+            return Ok(());
+        }
         Err(Diag::new(self.file, t.start, t.end.max(t.start), "NX-E0005", format!("falta `;` o un salto de línea antes de {}", show(&t.tok))))
     }
     fn enter(&mut self) -> R<()> {
@@ -101,7 +150,7 @@ impl P {
         let (mut external, mut free, mut close, mut links) = (None, None, None, vec![]);
         while self.eat("@") {
             let a = self.ident("un atributo: `derive`, `extern`, `link`, `close` o `free`")?;
-            self.need("(")?;
+            self.need_as("(", Mark::Attach)?;
             match a.name.as_str() {
                 "derive" => loop {
                     let mut p = self.path()?;
@@ -118,6 +167,7 @@ impl P {
                 _ => return Err(Diag::new(self.file, a.span.start, a.span.end, "NX-E0002", format!("no existe el atributo `@{}`", a.name))),
             }
             self.need(")")?;
+            self.mark(Mark::Start);
         }
         let public = self.eat_kw("pub");
         let foreign = self.eat_kw("unsafe");
@@ -139,9 +189,10 @@ impl P {
                     self.terminator_eof()?;
                     return Ok(Decl::Adt(AdtDecl { name, public, generics, derives, body: AdtBody::Handle(close) }));
                 }
-                self.need("{")?;
+                self.need_as("{", Mark::Block(true))?;
                 let mut fields: Vec<Field> = vec![];
                 while !self.eat("}") {
+                    self.mark(Mark::Start);
                     let public = self.eat_kw("pub");
                     let name = self.ident("un campo o `}`")?;
                     if fields.iter().any(|f| f.name.name == name.name) { return self.dup(&name, "campo"); }
@@ -151,6 +202,7 @@ impl P {
                     }
                     let ty = self.ty()?;
                     fields.push(Field { name, public, ty });
+                    if self.is(",") || self.is(";") { self.mark(Mark::Semi); } else { self.marks.push((self.prev_end(), Mark::End)); }
                     if !(self.eat(",") || self.eat(";") || self.is("}") || self.toks[self.i].nl) {
                         return self.expected("`;`, `,` o un salto de línea");
                     }
@@ -161,17 +213,20 @@ impl P {
                 self.bump();
                 let name = self.ident("el nombre del enum")?;
                 let generics = self.generics()?;
-                self.need("{")?;
+                self.need_as("{", Mark::Block(true))?;
                 let mut vs: Vec<Variant> = vec![];
                 while !self.is("}") {
+                    self.mark(Mark::Start);
                     let name = self.ident("una variante o `}`")?;
                     if vs.iter().any(|f| f.name.name == name.name) { return self.dup(&name, "variante"); }
                     let mut payload = vec![];
-                    if self.eat("(") {
+                    if self.is("(") {
+                        self.need_as("(", Mark::Attach)?;
                         loop { payload.push(self.ty()?); if !self.eat(",") { break; } }
                         self.need(")")?;
                     }
                     vs.push(Variant { name, payload });
+                    self.trailing("}");
                     if !self.eat(",") { break; }
                 }
                 self.need("}")?;
@@ -266,7 +321,12 @@ impl P {
         Err(Diag::new(self.file, n.span.start, n.span.end, match what { "método" => "NX-E1322", "captura" => "NX-E1102", _ => "NX-E0104" }, format!("{what} `{}` repetido", n.name)))
     }
     /// En una declaración de módulo, el final del archivo también termina.
-    fn terminator_eof(&mut self) -> R<()> { if self.at_eof() { Ok(()) } else { self.terminator() } }
+    fn terminator_eof(&mut self) -> R<()> { if self.at_eof() { self.marks.push((self.prev_end(), Mark::End)); Ok(()) } else { self.terminator() } }
+
+    /// Una coma justo antes del cierre sobra.
+    fn trailing(&mut self, close: &'static str) {
+        if self.is(",") && self.ahead(1).tok == Tok::Sym(close) { self.mark(Mark::Drop); }
+    }
 
     fn plain_string(&mut self) -> R<String> {
         if let Tok::Str(p) = self.t() && let [Part::Text(s)] = p.as_slice() {
@@ -279,10 +339,11 @@ impl P {
 
     /// Lo que hay entre las llaves de un trait (`Some(false)`), un `impl` (`Some(true)`) o un `extend`.
     fn members(&mut self, assoc: Option<bool>) -> R<(Vec<Assoc>, Vec<FnDecl>)> {
-        self.need("{")?;
+        self.need_as("{", Mark::Block(true))?;
         let mut out: Vec<FnDecl> = vec![];
         let mut types: Vec<Assoc> = vec![];
         while !self.eat("}") {
+            self.mark(Mark::Start);
             let start = self.start();
             if self.kw("type") && let Some(given) = assoc {
                 self.bump();
@@ -297,13 +358,14 @@ impl P {
             let (mut external, mut free) = (None, None);
             while self.eat("@") {
                 let a = self.ident("`extern` o `free`")?;
-                self.need("(")?;
+                self.need_as("(", Mark::Attach)?;
                 match a.name.as_str() {
                     "extern" => external = Some(self.plain_string()?),
                     "free" => free = Some(self.plain_string()?),
                     _ => return self.dup(&a, "atributo no admitido aquí:"),
                 }
                 self.need(")")?;
+                self.mark(Mark::Start);
             }
             let public = self.eat_kw("pub");
             if !self.kw("fn") && !self.kw("gen") { return self.expected("un método `fn` o `}`"); }
@@ -331,7 +393,7 @@ impl P {
     }
 
     fn params(&mut self, closure: bool) -> R<Vec<Param>> {
-        self.need("(")?;
+        self.need_as("(", Mark::Attach)?;
         let mut out: Vec<Param> = vec![];
         if self.eat(")") { return Ok(out); }
         loop {
@@ -380,13 +442,14 @@ impl P {
             while !self.is("}") {
                 let op = self.ident("una operación: `call`")?;
                 if !matches!(op.name.as_str(), "create" | "copy" | "call" | "resume" | "cancel" | "drop") { return Err(Diag::new(self.file, op.span.start, op.span.end, "NX-E0002", format!("no existe la operación `{}`", op.name)).help("se escribe `with { call(no_io) }`")); }
-                self.need("(")?;
+                self.need_as("(", Mark::Attach)?;
                 let mut list = vec![];
                 self.restrictions(&mut list)?;
                 self.need(")")?;
                 if ops.iter().any(|x| x.name == op.name) { return Err(at(self, op.span, format!("`{}` está dos veces", op.name))); }
                 if op.name == "call" { items = list; }
                 ops.push(op);
+                self.trailing("}");
                 if !self.eat(",") { break; }
             }
             self.need("}")?;
@@ -424,7 +487,8 @@ impl P {
 
     fn generics(&mut self) -> R<Vec<Generic>> {
         let mut out: Vec<Generic> = vec![];
-        if !self.eat("<") { return Ok(out); }
+        if !self.is("<") { return Ok(out); }
+        self.need_as("<", Mark::Angle)?;
         loop {
             let name = self.ident("un parámetro de tipo")?;
             if out.iter().any(|g| g.name.name == name.name) { return self.dup(&name, "parámetro de tipo"); }
@@ -445,7 +509,7 @@ impl P {
                 let mutable = self.word("CallMut");
                 if self.word("CallOnce") { return self.unsupported("`CallOnce`"); }
                 self.bump();
-                self.need("(")?;
+                self.need_as("(", Mark::Attach)?;
                 let mut params = vec![];
                 if !self.is(")") {
                     loop {
@@ -505,7 +569,8 @@ impl P {
         } else {
             let p = self.path()?;
             let mut args = vec![];
-            if self.eat("<") {
+            if self.is("<") {
+                self.need_as("<", Mark::Angle)?;
                 loop { args.push(self.type_arg()?); if !self.eat(",") { break; } }
                 self.close_angle()?;
             }
@@ -530,7 +595,7 @@ impl P {
         let kind = match self.t().clone() {
             Tok::Int(n) => { self.bump(); TypeKind::Int(n) }
             Tok::Kw(b @ ("true" | "false")) => { self.bump(); TypeKind::Bool(b == "true") }
-            Tok::Sym("-") if let Tok::Int(n) = self.ahead(1).tok => { self.bump(); self.bump(); TypeKind::Int(-n) }
+            Tok::Sym("-") if let Tok::Int(n) = self.ahead(1).tok => { self.mark(Mark::Unary); self.bump(); self.bump(); TypeKind::Int(-n) }
             _ => self.ty()?.kind,
         };
         let value = Type { kind, span: self.span(at) };
@@ -539,15 +604,17 @@ impl P {
 
     // ---- Sentencias ----
 
-    fn block(&mut self) -> R<Block> {
+    fn block(&mut self) -> R<Block> { self.block_in(true) }
+    fn block_in(&mut self, own: bool) -> R<Block> {
         self.enter()?;
         let start = self.start();
-        self.need("{")?;
+        self.need_as("{", Mark::Block(own))?;
         let mut stmts = vec![];
         loop {
-            while self.eat(";") {}
+            while self.is(";") { self.mark(Mark::Drop); self.bump(); }
             if self.eat("}") { break; }
             if self.at_eof() { return self.expected("`}`"); }
+            self.mark(Mark::Start);
             stmts.push(self.stmt()?);
         }
         self.depth -= 1;
@@ -620,7 +687,7 @@ impl P {
             "match" => {
                 self.bump();
                 let e = self.expr()?;
-                StmtKind::Match(e, self.arms()?)
+                StmtKind::Match(e, self.arms(true)?)
             }
             "{" => StmtKind::Block(self.block()?),
             "region" => return self.unsupported("`region`"),
@@ -656,10 +723,11 @@ impl P {
         Ok(Stmt { kind, span: self.span(start) })
     }
 
-    fn arms(&mut self) -> R<Vec<Arm>> {
-        self.need("{")?;
+    fn arms(&mut self, own: bool) -> R<Vec<Arm>> {
+        self.need_as("{", Mark::Block(own))?;
         let mut out = vec![];
         while !self.eat("}") {
+            self.mark(Mark::Start);
             let start = self.start();
             let pat = self.pattern()?;
             let guard = if self.eat_kw("if") { Some(self.expr()?) } else { None };
@@ -670,6 +738,8 @@ impl P {
             }
             let body = self.block()?;
             out.push(Arm { pat, guard, body, span: self.span(start) });
+            self.trailing("}");
+            if !self.is(",") && !self.is("}") { self.marks.push((self.prev_end(), Mark::Comma)); }
             if !self.eat(",") && !self.is("}") && !self.toks[self.i].nl { return self.expected("`,` o `}`"); }
         }
         Ok(out)
@@ -683,6 +753,7 @@ impl P {
             Tok::Kw(b @ ("true" | "false")) => { self.bump(); PatKind::Bool(b == "true") }
             Tok::Int(n) => { self.bump(); PatKind::Int(n) }
             Tok::Sym("-") => {
+                self.mark(Mark::Unary);
                 self.bump();
                 match self.bump().tok { Tok::Int(n) => PatKind::Int(-n), _ => { self.i -= 1; return self.expected("un número"); } }
             }
@@ -701,7 +772,8 @@ impl P {
             }
             Tok::Name(_) | Tok::Kw("self" | "super" | "package") => {
                 let mut p = self.path()?;
-                if self.eat("(") {
+                if self.is("(") {
+                    self.need_as("(", Mark::Attach)?;
                     let mut args = vec![];
                     loop { args.push(self.pattern()?); if !self.eat(",") { break; } }
                     self.need(")")?;
@@ -729,21 +801,30 @@ impl P {
         let e = if self.eat_kw("if") {
             let c = self.expr()?;
             self.need_kw("then")?;
-            let yes = self.branch()?;
+            let yes = self.branch(false)?;
             self.need_kw("else")?;
             // `… else if …`: otra elección, sin paréntesis.
-            let no = if self.kw("if") { let e = self.expr()?; let span = e.span; Block { stmts: vec![Stmt { kind: StmtKind::Value(e), span }], span } } else { self.branch()? };
+            let no = if self.kw("if") { let e = self.expr()?; let span = e.span; Block { stmts: vec![Stmt { kind: StmtKind::Value(e), span }], span } } else { self.branch(true)? };
             self.mk(start, ExprKind::If(Box::new(c), yes, no))
         } else if self.eat_kw("match") {
             let c = self.expr()?;
-            let arms = self.arms()?;
+            let arms = self.arms(false)?;
             self.mk(start, ExprKind::Match(Box::new(c), arms))
         } else { self.or_expr()? };
         self.depth -= 1;
         Ok(e)
     }
-    fn branch(&mut self) -> R<Block> {
-        if self.is("{") { return self.block(); }
+    fn branch(&mut self, last: bool) -> R<Block> {
+        if self.is("{") {
+            let (i, open) = (self.i, self.start());
+            let b = self.block_in(false)?;
+            let named = matches!(&self.toks[i + 1].tok, Tok::Name(n) if n == "value");
+            if named && let [Stmt { kind: StmtKind::Value(e), .. }] = b.stmts.as_slice() && !(last && matches!(e.kind, ExprKind::If(..))) {
+                let group = matches!(self.toks[i + 3].tok, Tok::Kw("if" | "match"));
+                self.marks.push((open, Mark::Simple { close: self.toks[self.i - 1].start, end: e.span.end, group }));
+            }
+            return Ok(b);
+        }
         let e = self.or_expr()?;
         let span = e.span;
         Ok(Block { stmts: vec![Stmt { kind: StmtKind::Value(e), span }], span })
@@ -821,6 +902,7 @@ impl P {
         if self.is("-") || self.kw("not") {
             self.enter()?;
             let neg = self.is("-");
+            if neg { self.mark(Mark::Unary); }
             self.bump();
             let e = Box::new(self.neg_expr()?);
             self.depth -= 1;
@@ -850,7 +932,8 @@ impl P {
             if self.eat(".") {
                 let n = self.ident("un campo o un método")?;
                 e = self.mk(start, ExprKind::Field(Box::new(e), n));
-            } else if self.eat("[") {
+            } else if self.is("[") {
+                self.need_as("[", Mark::Attach)?;
                 let i = self.expr()?;
                 self.need("]")?;
                 e = self.mk(start, ExprKind::Index(Box::new(e), Box::new(i)));
@@ -866,7 +949,8 @@ impl P {
         }
     }
     fn try_type_args(&mut self) -> Option<Vec<Type>> {
-        let (i, depth) = (self.i, self.depth);
+        let (i, depth, marks) = (self.i, self.depth, self.marks.len());
+        self.mark(Mark::Angle);
         let saved = self.toks.get(i..(i + 64).min(self.toks.len())).map(<[Token]>::to_vec);
         self.bump();
         let mut out = vec![];
@@ -874,16 +958,18 @@ impl P {
             let Ok(t) = self.type_arg() else { break false };
             out.push(t);
             if self.eat(",") { continue; }
+            self.mark(Mark::Angle);
             break self.eat(">") && ["(", ".", ";", ",", ")", "]", "}"].iter().any(|s| self.is(s));
         };
         if ok { return Some(out); }
         if let Some(s) = saved { let n = s.len(); self.toks[i..i + n].clone_from_slice(&s); }
         self.i = i;
         self.depth = depth;
+        self.marks.truncate(marks);
         None
     }
     fn args(&mut self) -> R<Vec<Arg>> {
-        self.need("(")?;
+        self.need_as("(", Mark::Attach)?;
         let mut out: Vec<Arg> = vec![];
         if self.eat(")") { return Ok(out); }
         loop {
@@ -918,7 +1004,7 @@ impl P {
                     out.push(match p {
                         Part::Text(s) => StrPart::Text(s),
                         Part::Hole(toks) => {
-                            let mut sub = P { file: self.file, toks, i: 0, depth: self.depth };
+                            let mut sub = P { file: self.file, toks, i: 0, depth: self.depth, marks: vec![] };
                             let e = sub.expr()?;
                             if !sub.at_eof() { return sub.expected("`}`"); }
                             StrPart::Hole(e)
@@ -963,6 +1049,7 @@ impl P {
                         let n = self.path_head()?;
                         if v.iter().any(|c| c.1.name == n.name) { return self.dup(&n, "captura"); }
                         v.push((k, n));
+                        self.trailing("]");
                         if !self.eat(",") { break; }
                     }
                     self.need("]")?;
@@ -972,7 +1059,7 @@ impl P {
                 let ret = if self.eat("->") { Some(self.ty()?) } else { None };
                 self.provenance()?;
                 let with = self.with_clause(Contract::Closure)?;
-                ExprKind::Closure(Box::new(Closure { captures, params, ret, with, body: self.block()? }))
+                ExprKind::Closure(Box::new(Closure { captures, params, ret, with, body: self.block_in(false)? }))
             }
             Tok::Kw("if" | "match") => return self.err_here("encierra esta expresión entre paréntesis"),
             Tok::Kw("extension") => return self.unsupported("la llamada cualificada a una extensión"),
