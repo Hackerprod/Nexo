@@ -496,7 +496,15 @@ fn create_dir(path: &str) -> Result<(), i64> {
     if exists(path) && !is_dir(path) {
         return Err(code::EXISTS);
     }
-    fs::create_dir_all(path).map_err(|e| failure(&e))
+    // Las de en medio pueden existir ya o ser una unidad: solo cuenta la última.
+    let parents: Vec<&Path> = Path::new(path).ancestors().skip(1).collect();
+    for parent in parents.iter().rev() {
+        let _ = fs::create_dir(parent);
+    }
+    match fs::create_dir(path) {
+        Err(e) if !is_dir(path) => Err(failure(&e)),
+        _ => Ok(()),
+    }
 }
 
 fn delete(path: &str) -> Result<(), i64> {
