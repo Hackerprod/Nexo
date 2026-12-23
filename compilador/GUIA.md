@@ -609,6 +609,32 @@ edad.n
 2 pruebas: 1 bien, 1 falla (0.03 s)
 ```
 
+El nombre ya marca la prueba. Si necesita algo más, `@test` lo dice delante de ella:
+
+```nexo
+use std.test;
+
+fn Media(suma: view I64, cuantos: view I64) -> I64 {
+    return suma / cuantos;
+}
+
+@test(fails: "división por cero")
+fn TestMediaDeNada() {
+    Print(Media(10, 0));
+}
+
+@test(timeout: 5, memory: 200)
+fn TestMediaGrande() {
+    test.Check(Media(1000000, 10) > 0);
+}
+```
+
+| Opción | Qué pide |
+|---|---|
+| `fails: "texto"` | Que falle o devuelva un error, y que el motivo lleve ese texto. Si acaba bien o falla por otra cosa, no vale |
+| `timeout: 5` | Como mucho 5 segundos, diga lo que diga la orden |
+| `memory: 200` | Como mucho 200 MB |
+
 | Orden | Qué hace |
 |---|---|
 | `nexo test` | Las pruebas de todos los programas de la carpeta y de las que tiene dentro, menos las ocultas |
@@ -618,7 +644,8 @@ edad.n
 | `nexo test --net` | Deja usar la red, que en las pruebas está cerrada |
 | `nexo test --json` | El resultado para otro programa: qué falló, dónde, por qué y qué escribió |
 
-Termina con código 0 si todo va bien, 1 si algo falla o no compila y 2 si no hay nada que probar.
+Termina con código 0 si todo va bien, 1 si algo falla o no compila y 2 si no hay nada que probar. Una función `Test…` que no
+se puede ejecutar, porque lleva parámetros o devuelve otra cosa, da un aviso.
 
 - `AssertEq(a, b)` y `Fail("motivo")` están siempre. `std.test` añade `Check`, `NotEqual`, `Near` para decimales,
   `Contains`, y `Value` y `Error`, que sacan lo que hay en un `Result` y fallan si es lo contrario.
@@ -654,6 +681,8 @@ textos y los paréntesis quedan como los escribiste.
 | `nexo fmt a.n b.n` | Da forma a esos archivos |
 | `nexo fmt carpeta` | A todos los `.n` de la carpeta y de las que tiene dentro, menos las ocultas |
 | `nexo fmt carpeta --check` | No escribe nada. Dice cuáles no tienen la forma y termina con código 1 |
+| `nexo fmt a.n --fix-names` | Además cambia los nombres que no siguen la convención, en todo el programa |
+| `nexo fmt a.n --add-contracts` | Además añade `with unrestricted` a las funciones públicas sin contrato |
 
 ```
 struct Punto{x:I64,y:I64}
@@ -681,8 +710,33 @@ fn Suma(p: view Punto) -> I64 {
 - `if a then { value: 1; } else { value: 2; }` se abrevia a `if a then 1 else 2`, salvo que haya un comentario.
 - Los saltos de línea de Windows y la marca UTF-8 inicial se aceptan. El resultado lleva saltos `LF` y va sin marca.
 - También avisa de los nombres que no siguen la convención: tipos, funciones y lo público en `PascalCase`;
-  variables, parámetros y campos o constantes privados en `camelCase`; módulos en minúsculas. No los cambia, pero
-  con `--check` cuentan como fallo. Un `_` delante de una variable que no usas está bien.
+  variables, parámetros y campos o constantes privados en `camelCase`; módulos en minúsculas. No los cambia si no
+  se lo pides, pero con `--check` cuentan como fallo. Un `_` delante de una variable que no usas está bien.
+
+### Corregir los nombres
+
+`nexo fmt principal.n --fix-names` cambia cada nombre donde se declara y donde se usa, también en los módulos, en los
+argumentos con nombre y dentro de `"{…}"`. Dale el archivo principal, o la carpeta. Los comentarios no los toca.
+
+```
+principal.n:3:4: `leer_todo` ahora es `LeerTodo`, en 4 sitios
+```
+
+Antes de escribir vuelve a comprobar el programa: cada nombre tiene que referirse a lo mismo y el código, ser igual.
+Si un nombre nuevo ya existe, taparía a otro o quedaría tapado, no cambia **ningún** archivo y te dice cuál es y con qué
+choca. Cámbialo tú y repite. Tampoco cambia nada si el programa tiene errores, o si un módulo lo usa otro programa que
+no le has dado: pásalos juntos.
+
+Hay nombres que deja como están, y lo dice, porque cambiarlos cambiaría lo que hace el programa:
+
+- Los de un tipo con `@derive(Format)` o `@derive(JsonEncode)`, que salen en pantalla o en el JSON.
+- Una función que pasaría a llamarse `Main`, o `Test…` y sería una prueba.
+- Los módulos: cambia tú el nombre del archivo.
+
+### Añadir los contratos
+
+`with` es opcional por ahora y será obligatorio en las funciones públicas antes de la 1.0. `--add-contracts` escribe
+`with unrestricted` donde falte: no promete nada, así que el programa hace lo mismo. Con `--check` solo dice dónde falta.
 
 ## La biblioteca
 

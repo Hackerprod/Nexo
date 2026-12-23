@@ -94,7 +94,7 @@ impl AdtInfo {
 pub struct TraitInfo {
     pub name: String,
     pub module: usize,
-    pub public: bool,
+    public: bool,
     pub owner: u32,
     pub methods: HashMap<String, usize>,
     /// Tipos asociados y sus cotas, escritas sobre `owner`.
@@ -187,7 +187,7 @@ pub struct Checker {
     /// Por dónde empieza el programa, si no es `Main`.
     pub entry: Option<F>,
     tests: Vec<Test>,
-    not_tests: Vec<(String, ir::Loc)>,
+    not_tests: Vec<NotTest>,
     /// El texto de un archivo que alguien tiene abierto, si no es el del disco.
     open: Open,
     /// Lo que se apunta de cada nombre, si alguien lo pide.
@@ -202,14 +202,21 @@ pub struct Test {
     pub name: String,
     pub at: ir::Loc,
     pub func: F,
+    pub spec: Option<TestSpec>,
 }
+
+/// Una función `Test…` que no se puede ejecutar como prueba, y por qué.
+pub struct NotTest { pub name: String, pub at: ir::Loc, pub why: &'static str }
 
 /// Lo que se quiere del programa.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Want { Main, Check, Tests }
 
 /// Un programa con sus pruebas, y las funciones que lo parecen y no lo son.
-pub struct Tested { pub program: ir::Program, pub tests: Vec<Test>, pub not_tests: Vec<(String, ir::Loc)> }
+pub struct Tested { pub program: ir::Program, pub tests: Vec<Test>, pub not_tests: Vec<NotTest> }
+
+/// El nombre dice qué es una prueba: `Test` y detrás una mayúscula o un número.
+pub fn names_test(name: &str) -> bool { name.strip_prefix("Test").is_some_and(|r| r.starts_with(|c: char| c.is_uppercase() || c.is_ascii_digit())) }
 
 pub struct TyEnv<'a> { pub module: usize, pub names: &'a [(String, T)] }
 
@@ -342,6 +349,7 @@ impl Checker {
             if let Some(f) = self.hook(h, t) { self.promises.push(Promise { who: Node::Made(f), mask: u8::MAX, at: At::Guard(at) }); }
         }
         if want == Want::Main && self.errors.is_empty() && let Some(m) = self.main_fn() { self.entry = self.wrap_main(m); }
+        if self.errors.is_empty() { self.check_specs(); }
         if want == Want::Tests && self.errors.is_empty() { self.find_tests(); }
         // Las funciones que se hacen aquí pueden pedir otras instancias, y esas, más.
         let mut i = 0;
@@ -359,30 +367,46 @@ impl Checker {
         self.promise_traits();
         Ok(())
     }
-    /// El nombre dice qué es una prueba: `Test` y detrás una mayúscula o un número.
+    /// Por qué una función no se puede ejecutar como prueba, si es así.
+    fn unfit(&mut self, f: usize) -> Option<&'static str> {
+        let (sig, d) = (self.fns[f].sig.clone(), self.fns[f].decl.clone());
+        if d.is_gen { return Some("es un generador"); }
+        if !d.generics.is_empty() { return Some("es genérica"); }
+        if !sig.params.is_empty() { return Some("lleva parámetros"); }
+        match self.types.get(sig.ret).clone() {
+            Ty::Unit => None,
+            Ty::Adt(a, args) if a == self.result && args[0] == UNIT => (!self.has_cap(args[1], Cap::Format)).then_some("su error no se puede imprimir; ponle `@derive(Format)`"),
+            _ => Some("devuelve otra cosa"),
+        }
+    }
+    /// `@test` solo dice algo de una función que `nexo test` vaya a ejecutar.
+    fn check_specs(&mut self) {
+        for f in 0..self.fns.len() {
+            let (m, d) = (self.fns[f].module, self.fns[f].decl.clone());
+            let Some(t) = &d.test else { continue };
+            let name = &d.name.name;
+            let e = if !names_test(name) {
+                self.diag(m, t.span, "NX-E0002", format!("`@test` va delante de una prueba, y `{name}` no lo es")).help("el nombre de una prueba es `Test` y otra palabra, como `TestSuma`")
+            } else if let Some(why) = self.unfit(f) {
+                self.diag(m, t.span, "NX-E0002", format!("`{name}` no puede ser una prueba: {why}")).help("una prueba no lleva parámetros y devuelve `()` o `Result<(), E>`")
+            } else { continue };
+            self.errors.push(*e);
+        }
+    }
     fn find_tests(&mut self) {
         for f in 0..self.fns.len() {
             let (m, d) = (self.fns[f].module, self.fns[f].decl.clone());
             let name = &d.name.name;
-            if !name.strip_prefix("Test").is_some_and(|r| r.starts_with(|c: char| c.is_uppercase() || c.is_ascii_digit())) { continue; }
+            if !names_test(name) { continue; }
             // Los métodos y la biblioteca no cuentan.
             let Some(path) = self.modules[m].name.strip_prefix("package") else { continue };
             if !matches!(self.modules[m].items.get(name), Some((Item::Fn(g), _)) if *g == f) || d.body.is_none() { continue; }
             let name = format!("{}{name}", path.strip_prefix('.').map_or(String::new(), |p| format!("{p}.")));
             let at = ir::Loc { file: self.modules[m].file, start: d.name.span.start, end: d.name.span.end };
-            let sig = self.fns[f].sig.clone();
-            let returns = match self.types.get(sig.ret).clone() {
-                Ty::Unit => true,
-                Ty::Adt(a, args) => a == self.result && args[0] == UNIT && self.has_cap(args[1], Cap::Format),
-                _ => false,
-            };
-            match self.instances.get(&(f, vec![])).copied() {
-                Some(func) if sig.params.is_empty() && returns && !d.is_gen => {
-                    let func = self.wrap_main(func).unwrap_or(func);
-                    self.tests.push(Test { name, at, func });
-                }
-                _ => self.not_tests.push((name, at)),
-            }
+            if let Some(why) = self.unfit(f) { self.not_tests.push(NotTest { name, at, why }); continue; }
+            let func = self.instances[&(f, vec![])];
+            let func = self.wrap_main(func).unwrap_or(func);
+            self.tests.push(Test { name, at, func, spec: d.test.clone() });
         }
     }
     /// El método de un `impl` cumple lo que promete el del trait.

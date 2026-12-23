@@ -2,6 +2,9 @@
 //! ningún comentario ni literal. Se prueba con todos los `.n` del repositorio y con esos mismos
 //! programas descolocados al azar, también con comentarios entre dos tokens cualesquiera.
 //!
+//! También, que `--fix-names` y `--add-contracts` no cambian lo que hace (los nombres al azar, en
+//! `src/rename.rs`).
+//!
 //! `NEXO_FUZZ=N` cambia cuántas veces se descoloca cada archivo y `NEXO_SEMILLA=N` por dónde empieza.
 use nexo::fmt::{self, Fail};
 use nexo::lex::{self, Tok, Token};
@@ -329,4 +332,201 @@ fn names() {
     // Sin `--check` solo avisa: no renombra ni falla.
     assert!(nexo(&["fmt", "mal.n"], &dir).status.success());
     assert_eq!(std::fs::read_to_string(dir.join("mal.n")).unwrap(), odd);
+}
+
+// ---- `--fix-names` y `--add-contracts` ----
+
+fn files(dir: &Path, all: &[(&str, &str)]) { for (n, t) in all { let p = dir.join(n); std::fs::create_dir_all(p.parent().unwrap()).unwrap(); std::fs::write(p, t).unwrap(); } }
+fn read(dir: &Path, n: &str) -> String { std::fs::read_to_string(dir.join(n)).unwrap() }
+/// Como `nexo`, ya en texto: código, salida y errores.
+fn ran(dir: &Path, args: &[&str]) -> (i32, String, String) {
+    let o = nexo(args, dir);
+    let text = |b: &[u8]| String::from_utf8(b.to_vec()).unwrap().replace('\r', "").replace('\\', "/");
+    (o.status.code().unwrap(), text(&o.stdout), text(&o.stderr))
+}
+
+const NAMES: &str = r#"mod red;
+mod comun;
+use red.http.leer_todo;
+use red.http.leer_todo as leer;
+use comun.punto;
+
+trait con_area { type salida: Copy; fn area_total(self: view, mi_factor: view F64) -> F64; }
+struct caja<T, N: I64> { pub ancho_max: T; Alto: I64; }
+@derive(Format)
+struct Mostrado { Campo_a: I64; }
+extend caja<T, N> { fn sumar_n(self: view) -> I64 { return self.Alto + N; } }
+impl con_area for punto { type salida = F64; fn area_total(self: view, mi_factor: view F64) -> F64 { return self.X * mi_factor; } }
+fn medir<t: con_area>(Cosa: view t) -> F64 where t: Copy { return Cosa.area_total(mi_factor: 2.0); }
+const LIMITE: I64 = comptime 3;
+fn test_uno() { Print(1); }
+fn Main() {
+    let Mi_caja: caja<I64, N: 4> = caja(ancho_max: 1, Alto: 2);
+    Print("{Mi_caja.sumar_n()} {Mi_caja.ancho_max} {LIMITE}"); // Mi_caja
+    for I in 0..<2 { let F = fn [view I](Otra_x: view I64) { return Otra_x + I; }; Print(F(1)); }
+    Print(leer_todo(5)); Print(leer(6));
+    Print(medir(punto(X: 1.5)));
+    Print(Mostrado(Campo_a: 1));
+    match Some(3) { Some(El_valor) => { Print(El_valor); }, None => {} }
+    test_uno();
+}
+"#;
+
+#[test]
+fn names_change_in_the_whole_program() {
+    let d = folder("nombres");
+    files(&d, &[
+        ("prog.n", NAMES),
+        ("red.n", "pub mod http;\n"),
+        ("red/http.n", "use package.comun;\npub fn leer_todo(cuantas_veces: view I64) -> I64 { return cuantas_veces * comun.doble_de(1); }\n"),
+        // Con marca UTF-8 y saltos de Windows: se quedan.
+        ("comun.n", "\u{feff}@derive(PartialEq)\r\npub struct punto { pub X: F64 }\r\npub fn doble_de(x: view I64) -> I64 { return x * 2; }\r\n"),
+    ]);
+    let before = ran(&d, &["run", "prog.n"]);
+    assert_eq!(before.0, 0, "{before:?}");
+    let old = read(&d, "prog.n");
+    assert_eq!(ran(&d, &["fmt", "--fix-names", "--check", "prog.n"]).0, 1);
+    assert_eq!(read(&d, "prog.n"), old);
+    let (code, out, err) = ran(&d, &["fmt", "--fix-names", "prog.n"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.contains("prog.n:8:8: `caja` ahora es `Caja`, en 4 sitios\n") && out.contains("comun.n:2:12: `punto` ahora es `Punto`, en 4 sitios\n"), "{out}");
+    assert_eq!(err, "prog.n:10:19: `Campo_a` se queda así y no `campoA`: sale al mostrar el valor, por su `@derive`\nprog.n:15:4: `test_uno` se queda así y no `TestUno`: `nexo test` la tomaría por una prueba\n");
+    assert_eq!(ran(&d, &["run", "prog.n"]), before);
+    let new = read(&d, "prog.n");
+    for w in ["use red.http.LeerTodo as leer;", "struct Caja<T, n: I64>", "Caja<I64, n: 4>", "fn Medir<T: ConArea>(cosa: view T) -> F64 where T: Copy", "type Salida = F64;", "cosa.AreaTotal(miFactor: 2.0)", "fn [view i](otraX: view I64)", "Some(elValor)", "// Mi_caja"] { assert!(new.contains(w), "falta {w}:\n{new}"); }
+    assert_eq!(read(&d, "comun.n"), "\u{feff}@derive(PartialEq)\r\npub struct Punto { pub X: F64 }\r\npub fn DobleDe(x: view I64) -> I64 { return x * 2; }\r\n");
+    assert_eq!(std::fs::read_dir(&d).unwrap().count(), 4, "sobran archivos temporales");
+    // Ya no queda nada que cambiar.
+    let (code, out, _) = ran(&d, &["fmt", "--fix-names", "prog.n"]);
+    assert_eq!((code, out.as_str()), (0, "1 archivo, 0 cambiados, 2 nombres fuera de la convención\n"));
+}
+
+#[test]
+fn a_clash_changes_nothing() {
+    let cases = [
+        // Ya hay otro con ese nombre.
+        ("fn suma() -> I64 { return 1; }\nfn Suma() -> I64 { return 2; }\nfn Main() { Print(suma() + Suma()); }\n", "a.n:1:4: `suma` no puede llamarse `Suma`: `Suma` ya está declarado en este módulo (a.n:2)"),
+        ("fn Main() { let mi_dato = 1; let miDato = 2; Print(mi_dato + miDato); }\n", "a.n:1:17: `mi_dato` no puede llamarse `miDato`: `miDato` ya está declarada en este bloque (a.n:1)"),
+        // El de dentro lo taparía.
+        ("fn Main() {\n    let mi_dato = 1;\n    if true {\n        let miDato = 2;\n        Print(mi_dato + miDato);\n    }\n}\n", "a.n:2:9: `mi_dato` no puede llamarse `miDato`: en a.n:5 pasaría a nombrar lo de a.n:4"),
+        // Él taparía al de fuera.
+        ("fn Main() {\n    let miDato = 1;\n    if true {\n        let mi_dato = 2;\n        Print(mi_dato + miDato);\n    }\n}\n", "a.n:4:13: `mi_dato` no puede llamarse `miDato`: en a.n:5 pasaría a nombrar lo de a.n:4"),
+        // Taparía algo que pone el lenguaje, aunque solo se use en otro sitio.
+        ("fn print(x: view I64) { Print(x); }\nfn Main() { print(1); }\n", "a.n:1:4: `print` no puede llamarse `Print`: en a.n:1 pasaría a nombrar lo de a.n:1"),
+        // Dos que acabarían iguales.
+        ("fn una_cosa() {}\nfn unaCosa() {}\nfn Main() { una_cosa(); unaCosa(); }\n", "no puede llamarse `UnaCosa`: `UnaCosa` ya está declarado en este módulo (a.n:2)"),
+    ];
+    for (i, (src, why)) in cases.iter().enumerate() {
+        let d = folder(&format!("choques/{i}"));
+        // Además hay algo que sí podría cambiar, y no cambia.
+        let src = format!("{src}fn otra_mas() {{}}\n");
+        files(&d, &[("a.n", &src)]);
+        assert_eq!(ran(&d, &["check", "a.n"]).0, 0, "{src}");
+        let (code, out, err) = ran(&d, &["fmt", "--fix-names", "a.n"]);
+        assert!(code == 1 && out.is_empty() && err.contains(why) && err.ends_with("no se ha cambiado ningún archivo\n") && !err.contains("otra_mas"), "{src}{out}{err}");
+        assert_eq!(read(&d, "a.n"), src);
+    }
+}
+
+#[test]
+fn what_others_see_keeps_its_name() {
+    let d = folder("se-ve");
+    let src = "use std.json;\n@derive(JsonEncode)\nstruct dato_uno { pub mi_campo: I64; otro_campo: I64 }\n@derive(Format)\nenum color { rojo_claro, Azul }\nfn main() {}\nfn Main() {\n    Print(json.Encode(dato_uno(1, 2)).Or(\"\"));\n    Print(color.rojo_claro);\n    main();\n}\n";
+    files(&d, &[("a.n", src)]);
+    let before = ran(&d, &["run", "a.n"]);
+    let (code, out, err) = ran(&d, &["fmt", "--fix-names", "a.n"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.starts_with("a.n:3:8: `dato_uno` ahora es `DatoUno`, en 2 sitios\nformateado"), "{out}");
+    for w in ["`mi_campo` se queda así y no `MiCampo`: sale en su JSON", "`otro_campo` se queda", "`color` se queda así y no `Color`: sale al mostrar el valor", "`rojo_claro` se queda", "`main` se queda así y no `Main`: el programa empezaría por ella"] { assert!(err.contains(w), "falta {w}:\n{err}"); }
+    assert_eq!(ran(&d, &["run", "a.n"]), before);
+}
+
+#[test]
+fn a_shared_module_changes_with_all_its_programs() {
+    let d = folder("compartido");
+    let all = [("uno.n", "mod comun;\nfn Main() { Print(comun.dar_uno()); }\n"), ("dos.n", "mod comun;\nfn Main() { Print(comun.dar_uno() + 1); }\n"), ("comun.n", "pub fn dar_uno() -> I64 { return 1; }\n")];
+    files(&d, &all);
+    for (given, why) in [("uno.n", "`comun.n` es un módulo de `dos.n`"), ("comun.n", "`comun.n` es un módulo de `dos.n`")] {
+        let (code, _, err) = ran(&d, &["fmt", "--fix-names", given]);
+        assert!(code == 1 && err.contains(why), "{err}");
+    }
+    for (n, t) in all { assert_eq!(read(&d, n), t); }
+    // Un programa con errores tampoco deja cambiar los demás.
+    files(&d, &[("roto.n", "fn Main() { x; }\n")]);
+    let (code, _, err) = ran(&d, &["fmt", "--fix-names", "."]);
+    assert!(code == 1 && err.contains("no existe `x`") && err.contains("no se ha cambiado ningún archivo"), "{err}");
+    std::fs::remove_file(d.join("roto.n")).unwrap();
+    let (code, out, err) = ran(&d, &["fmt", "--fix-names", "."]);
+    assert!(code == 0 && out.contains("`dar_uno` ahora es `DarUno`, en 3 sitios"), "{out}{err}");
+    assert_eq!((ran(&d, &["run", "uno.n"]).1, ran(&d, &["run", "dos.n"]).1), ("1\n".into(), "2\n".into()));
+}
+
+/// Si uno de los archivos no se puede escribir, ninguno cambia.
+#[test]
+fn names_change_in_every_file_or_in_none() {
+    let d = folder("solo-lectura");
+    let all = [("a.n", "mod b;\nfn Main() { b.dar_uno(); }\n"), ("b.n", "pub fn dar_uno() {}\n")];
+    files(&d, &all);
+    let lock = |on| { let mut r = std::fs::metadata(d.join("b.n")).unwrap().permissions(); r.set_readonly(on); std::fs::set_permissions(d.join("b.n"), r).unwrap(); };
+    lock(true);
+    let (code, out, err) = ran(&d, &["fmt", "--fix-names", "a.n"]);
+    lock(false);
+    assert!(code == 2 && out.is_empty() && err.contains("es de solo lectura"), "{out}{err}");
+    for (n, t) in all { assert_eq!(read(&d, n), t); }
+    assert_eq!(std::fs::read_dir(&d).unwrap().count(), 2);
+}
+
+#[test]
+fn contracts_are_added_where_they_are_missing() {
+    let d = folder("contratos");
+    let src = "pub fn A() {}\npub fn B<T: Call(view I64) -> I64 with { call(no_io) }>(f: view T) -> I64 where T: Copy { return f(1); }\npub fn C() -> I64 with no_io { return 1; }\nfn D() {}\npub gen fn G() -> I64 { yield 1; }\npub struct S { pub X: I64 }\nextend S {\n    pub fn M(self: view) -> I64 { return 1; } // nota\n    fn N(self: view) {}\n}\npub trait R { fn F(self: view); }\nfn Main() {}\n";
+    files(&d, &[("a.n", src)]);
+    let (code, _, err) = ran(&d, &["fmt", "--check", "--add-contracts", "a.n"]);
+    assert!(code == 1 && err.contains("a.n:1:8: `A` es pública y no dice su contrato\n") && err.matches("contrato").count() == 4, "{err}");
+    let (code, out, err) = ran(&d, &["fmt", "--add-contracts", "a.n"]);
+    assert_eq!((code, out.as_str(), err.as_str()), (0, "formateado: a.n, con `with unrestricted` en 4 funciones\n1 archivo, 1 cambiado\n", ""));
+    let new = read(&d, "a.n");
+    for w in ["pub fn A() with unrestricted {}", "-> I64 with unrestricted where T: Copy {", "pub fn C() -> I64 with no_io {", "\nfn D() {}", "pub gen fn G() -> I64 with unrestricted {", "    pub fn M(self: view) -> I64 with unrestricted {", "    fn F(self: view);"] { assert!(new.contains(w), "falta {w}:\n{new}"); }
+    assert_eq!(ran(&d, &["check", "a.n"]).0, 0);
+    assert_eq!(ran(&d, &["fmt", "--check", "--add-contracts", "a.n"]).0, 0);
+    // Sin pedirlo, no se añade.
+    files(&d, &[("a.n", "pub fn A() {}\n")]);
+    assert_eq!(ran(&d, &["fmt", "--check", "a.n"]).0, 0);
+}
+
+/// Añadirlos no cambia ningún programa del repositorio, ni la biblioteca deja de poder leerse.
+#[test]
+fn contracts_change_no_program() {
+    deep(|| {
+        let (mut programs, mut functions) = (0, 0);
+        for (path, src) in corpus() {
+            let Ok(new) = nexo::contracts::add(0, &src) else { continue };
+            assert!(nexo::contracts::add(0, &new.text).is_ok_and(|a| a.names.is_empty()), "{}", path.display());
+            functions += new.names.len();
+            if new.names.is_empty() { continue; }
+            let name = path.to_string_lossy();
+            let Ok(old) = nexo::check::compile(&name, &src, false) else { continue };
+            let after = nexo::check::compile(&name, &new.text, false).unwrap_or_else(|e| panic!("{name}: {}", e.1[0].msg));
+            assert!(old.funcs.iter().map(|f| &f.code).eq(after.funcs.iter().map(|f| &f.code)), "{name}");
+            programs += 1;
+        }
+        println!("{functions} funciones en {programs} programas");
+        assert!(functions > 200 && programs > 10, "{functions} y {programs}");
+    });
+}
+
+/// La biblioteca da ejemplo. Las que empiezan por minúscula en el preámbulo se podían llamar
+/// desde un programa, así que siguen con su nombre.
+#[test]
+fn the_library_follows_the_convention() {
+    for e in std::fs::read_dir(here().join("std")).unwrap() {
+        let path = e.unwrap().path();
+        let src = std::fs::read_to_string(&path).unwrap();
+        let ast = parse::parse(0, lex::lex(0, &src).unwrap()).unwrap();
+        assert!(nexo::naming::check(&ast).is_empty(), "{}", path.display());
+        for d in &ast {
+            let Some(n) = d.name() else { continue };
+            assert!(n.starts_with(|c: char| c.is_ascii_uppercase()) || matches!(n, "mockEnv" | "mockNext" | "mockId" | "mockLog" | "mockNumber"), "{}: {n}", path.display());
+        }
+    }
 }

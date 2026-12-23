@@ -120,10 +120,9 @@ fn observed(ast: &[Decl]) -> HashMap<u32, String> {
                 }
             }
             Decl::Fn(f) => {
-                let test = |n: &str| n.strip_prefix("Test").is_some_and(|r| r.starts_with(|c: char| c.is_uppercase() || c.is_ascii_digit()));
                 let new = naming::function(&f.name.name);
                 if new == "Main" { out.insert(f.name.span.start, "el programa empezaría por ella".into()); }
-                else if test(&new) && !test(&f.name.name) { out.insert(f.name.span.start, "`nexo test` la tomaría por una prueba".into()); }
+                else if check::names_test(&new) && !check::names_test(&f.name.name) { out.insert(f.name.span.start, "`nexo test` la tomaría por una prueba".into()); }
             }
             _ => {}
         }
@@ -684,7 +683,8 @@ mod tests {
         let next = std::sync::atomic::AtomicUsize::new(0);
         let tries = std::env::var("NEXO_FUZZ").ok().and_then(|n| n.parse().ok()).unwrap_or(12);
         let work = || {
-            let (mut good, mut refused) = (0, HashMap::<String, usize>::new());
+            // Rechazados: no compila, nombra otra cosa, haría otra cosa.
+            let (mut good, mut refused) = (0, [0; 3]);
             loop {
                 let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                 let Some(p) = paths.get(i) else { return (good, refused) };
@@ -700,7 +700,7 @@ mod tests {
                 let all: BTreeMap<&PathBuf, &str> = s.files.iter().filter(|f| !f.std).map(|f| (&f.path, f.text.as_str())).collect();
                 let text = |p: &Place, end: u32| all[&p.0][p.1 as usize..end as usize].to_owned();
                 let shown: HashSet<Place> = s.files.iter().filter(|f| !f.std).flat_map(|f| observed(&parse::parse(0, lex::lex(0, &f.text).unwrap()).unwrap()).into_keys().map(|k| (f.path.clone(), k))).collect();
-                let own: Vec<(Target, String)> = s.sites.iter().filter(|(p, (end, t))| *t == Target::At((*p).clone()) && !shown.contains(p) && !matches!(text(p, *end).as_str(), "self" | "Main")).map(|(p, (end, t))| (t.clone(), text(p, *end))).collect();
+                let own: Vec<(Target, String)> = s.sites.iter().filter(|(p, (end, t))| *t == Target::At((*p).clone()) && !shown.contains(p) && !matches!(text(p, *end).as_str(), "self" | "Main") && !check::names_test(&text(p, *end))).map(|(p, (end, t))| (t.clone(), text(p, *end))).collect();
                 if own.is_empty() { continue; }
                 // También los de la biblioteca y del lenguaje que usa el programa.
                 let words: Vec<String> = s.sites.iter().map(|(p, (end, _))| text(p, *end)).filter(|w| w != "self" && w != "Main" && w != "package" && w != "super").collect::<BTreeSet<_>>().into_iter().collect();
@@ -708,7 +708,7 @@ mod tests {
                     let mut names = Names::new();
                     for _ in 0..=random(3) { let (t, old) = own[random(own.len())].clone(); names.insert(t, (old, words[random(words.len())].clone())); }
                     match attempt(&one, &all, &names, &names.keys().cloned().collect()) {
-                        Err(why) => *refused.entry(why.split([' ', '`']).filter(|w| !w.is_empty()).take(2).collect::<Vec<_>>().join(" ")).or_default() += 1,
+                        Err(why) => refused[if why.contains("pasaría a nombrar") { 1 } else if why.contains("lo que hace") { 2 } else { 0 }] += 1,
                         Ok(texts) => {
                             let open = one[0].1.files.iter().filter_map(|f| Some((f.name.clone().into(), texts.get(&f.path)?.clone()))).collect::<HashMap<PathBuf, String>>();
                             let src = texts.get(&whole(&root)).cloned().unwrap_or_else(|| std::fs::read_to_string(&root).unwrap());
@@ -722,10 +722,9 @@ mod tests {
         };
         let all: Vec<_> = std::thread::scope(|s| { let t: Vec<_> = (0..4).map(|_| s.spawn(|| deep(work))).collect(); t.into_iter().map(|t| t.join().unwrap()).collect() });
         let good: usize = all.iter().map(|x| x.0).sum();
-        let mut refused = BTreeMap::<String, usize>::new();
-        for (w, n) in all.into_iter().flat_map(|x| x.1) { *refused.entry(w).or_default() += n; }
+        let refused: Vec<usize> = (0..3).map(|k| all.iter().map(|x| x.1[k]).sum()).collect();
         println!("{good} cambios dan lo mismo; rechazados: {refused:?}");
-        assert!(good > 100 && refused.values().sum::<usize>() > 100);
+        assert!(good > 500 && refused[0] > 500 && refused[1] > 10, "{good} {refused:?}");
     }
 
     /// Cada declaración de cada programa del repositorio cambia de nombre, y `attempt` mira que
@@ -747,7 +746,7 @@ mod tests {
                         let f = s.files.iter().find(|f| f.path == p.0).unwrap();
                         let old = &f.text[p.1 as usize..*end as usize];
                         let shown = observed(&parse::parse(0, lex::lex(0, &f.text).unwrap()).unwrap());
-                        if *t != Target::At(p.clone()) || shown.contains_key(&p.1) || matches!(old, "self" | "Main") { continue; }
+                        if *t != Target::At(p.clone()) || shown.contains_key(&p.1) || matches!(old, "self" | "Main") || check::names_test(old) { continue; }
                         // Con y sin mayúscula: el lenguaje no las distingue.
                         let new = format!("{}{}", if n.len() % 2 == 0 { "zq" } else { "Zq" }, n.len());
                         n.insert(t.clone(), (old.to_owned(), new));

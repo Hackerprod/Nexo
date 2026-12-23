@@ -14,7 +14,8 @@ fuente .n -> lex -> parse (AST) -> check + lower (nombres, tipos, monomorfizaci�
 | `src/ir.rs` | La IR y sus reglas. Es el contrato entre las partes | lenguaje |
 | `src/lex.rs`, `parse.rs`, `check.rs`, `lower.rs` y `lower/`, `own.rs`, `interp.rs` | Lenguaje e intérprete | lenguaje |
 | `src/derive.rs`, `hooks.rs`, `constants.rs` | `@derive`, comportamiento propio de un tipo, constantes | lenguaje |
-| `src/fmt.rs`, `naming.rs` | `nexo fmt` y la convención de nombres | herramientas |
+| `src/fmt.rs`, `naming.rs`, `rename.rs`, `contracts.rs` | `nexo fmt`, la convención de nombres, `--fix-names` y `--add-contracts` | herramientas |
+| `src/notes.rs` | A qué se refiere cada nombre escrito, dicho por el comprobador si se le pide | lenguaje |
 | `src/repl.rs`, `session.rs`, `lower/session.rs` | `nexo repl`: el texto y las órdenes; la sesión; su cuerpo en IR | herramientas |
 | `src/testing.rs`, `doc.rs`, `std/test.n` | `nexo test` y los ejemplos de la documentación | herramientas |
 | `src/cgen.rs`, `rt/nx_core.h`, orden `build` | IR a ejecutable; memoria, String y Array en C | nativo |
@@ -69,6 +70,17 @@ La norma es F0-D15 §5. Para lo que llegó después se decidió:
 - Nombres: `n: I64` en `<…>` es un valor y va en `camelCase`; una función `@extern` privada se llama como quiera,
   porque suele acompañar a la pública; un patrón con mayúscula puede ser una variante, así que no se juzga.
 
+`--fix-names` (`rename.rs`) no busca texto. El comprobador apunta en `Notes` qué es cada nombre que resuelve, y un
+recorrido del árbol sigue las variables y los parámetros de tipo por su ámbito. Con eso cada sitio tiene su declaración;
+el método de un `impl` es el mismo nombre que el de su trait. Después de cambiar se vuelve a compilar en memoria y se
+pide que la tabla de sitios sea la misma y el IR igual salvo nombres. Así, un sitio que falte por apuntar impide el
+cambio en vez de romper el programa: **quien añada sintaxis con nombres los añade a `Walk`**, y la prueba que renombra
+todo el repositorio lo dirá. Se decidió:
+
+- Un choque para toda la orden y no se inventan sufijos (D14 §2.3). Para decir cuáles chocan se prueba a mitades.
+- Lo que el programa enseña (`observed`) no se cambia ni impide cambiar el resto.
+- Los archivos se escriben todos o ninguno, y nunca si otro programa del mismo sitio usa el módulo.
+
 ## Pruebas de los programas
 
 El roadmap (§3 «Documentación ejecutable», §6.7 `std.test`, F2) pide aserciones, fixtures, ejemplos, negativos de
@@ -78,6 +90,10 @@ Se decidió lo que no añade sintaxis:
 - Es prueba la función de módulo llamada `Test` y luego mayúscula o número, sin parámetros, que devuelve `()` o
   `Result<(), E>`. `check::compile_tests` las busca. Una que solo falla en la firma da un aviso: si no, nadie sabría que
   no se ejecuta.
+- `@test(fails: …, timeout: …, memory: …)` es opcional y solo añade opciones a esa función; no marca nada por sí solo, y
+  sin opciones es un error. Va con nombres, como los argumentos, y los de los límites son los de la orden. `fails` pide un
+  texto porque «falla» a secas daría por buena una errata; colgarse o cerrarse de golpe nunca cuenta. El
+  analizador mira la forma y `check_specs`, en cualquier orden, que la función pueda ser una prueba.
 - Un proceso por prueba, en serie: comparten la carpeta de trabajo y a la vez se podrían pisar. `testing::case` es la orden
   interna `test-caso`, que vuelve a compilar el programa y empieza por esa función. Con librerías de C se hace un solo
   ejecutable con todas las entradas, y `NEXO_TEST` elige.

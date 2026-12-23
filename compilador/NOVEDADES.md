@@ -8,9 +8,16 @@ Ya está en `main`; saldrá con la 0.3.
 
 - `nexo fmt` da a los programas la forma oficial sin cambiar lo que hacen, y `nexo fmt --check` comprueba que la
   tienen. Está explicado en `GUIA.md`, «Dar forma al código».
+- `nexo fmt --fix-names` cambia en todo el programa los nombres fuera de la convención, sin cambiar lo que hace. Si uno
+  choca con otro no cambia nada y dice cuál.
+- `nexo fmt --add-contracts` añade `with unrestricted` a las funciones públicas que no dicen su contrato.
+- Los nombres internos de la biblioteca siguen la convención. Los públicos ya la seguían y no cambia ninguno, así que
+  tus programas no notan nada.
 
 - `nexo test` ejecuta las pruebas, que son funciones `fn TestAlgo()`, cada una en su propio proceso. Dice qué línea
   falla y por qué, y `--json` lo da para otra herramienta. `std.test` tiene las comprobaciones.
+- `@test(fails: "motivo")` delante de una prueba dice que tiene que fallar, y por qué; `timeout` y `memory` le ponen su
+  propio límite. Es opcional.
 - `nexo test --doc` ejecuta los ejemplos de los `.md` y de los comentarios, y comprueba los que no deben compilar.
   Las dos cosas están en `GUIA.md`, «Probar tu código».
 
@@ -23,14 +30,10 @@ Ya está en `main`; saldrá con la 0.3.
 - Buscar en lo escrito y completar nombres con el tabulador. En Windows, las flechas ya recuperan lo anterior.
 - Llamar a librerías de C.
 
-**Pendiente en las pruebas**
-
-- Cómo marcar una prueba que debe fallar, o con su propio límite de tiempo.
-
 **Pendiente en el formateador**
 
-- `--fix-names`, que cambie un nombre fuera de la convención en todo el programa. Hoy solo se avisa.
-- Añadir `with unrestricted` a las funciones públicas sin contrato, cuando `with` sea obligatorio.
+- Cambiar el nombre de un módulo, que es cambiar el de su archivo. Hoy lo dice y lo haces tú.
+- `--add-contracts` no completa las funciones que se reciben (`F: Call(…)`), que también llevarán contrato.
 
 ## 0.2
 

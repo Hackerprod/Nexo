@@ -31,7 +31,7 @@ pub fn expand(decls: &mut Vec<(usize, Decl)>) {
             params: vec![Param { name: id("self", span), mode: Mode::View, ty: None, default: None }],
             ret: Some(json("Json")), with: None,
             body: Some(Block { stmts: vec![Stmt { kind: StmtKind::Return(Some(body)), span }], span }),
-            wheres: vec![], external: None, free: None, span,
+            wheres: vec![], external: None, free: None, test: None, span,
         };
         new.push((*m, Decl::Impl { generics, tr: json("JsonEncode"), ty: ty(path(&a.name.name), args), assoc: vec![], methods: vec![method] }));
     }

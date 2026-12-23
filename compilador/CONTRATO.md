@@ -66,4 +66,4 @@ Tomada el 23 de diciembre: lo que el contrato prohíbe se rechaza ya, desde la 0
 Tomada el 23 de diciembre: **`with` sigue siendo opcional por ahora**. D13 §9 y D15 §3.3 lo piden en cada `pub fn` y en
 cada cota de función, así que esto es un aplazamiento, no un cambio del contrato: será obligatorio antes de la 1.0.
 Se puede aplazar porque no escribirlo equivale a `with unrestricted`, que no promete nada (`p05_unrestricted_en_todo`).
-El formateador lo añadirá solo donde falte, sin cambiar lo que hace ningún programa. Lo que se promete ya se comprueba.
+`nexo fmt --add-contracts` lo añade donde falte, solo si se pide y sin cambiar lo que hace ningún programa. Lo que se promete ya se comprueba.
