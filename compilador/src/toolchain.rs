@@ -2,6 +2,7 @@
 //!
 //! Orden: `NEXO_CC` (o `--cc`), clang, gcc y, en Windows, el clang y el cl.exe de Visual
 //! Studio o Build Tools aunque no estén en el PATH.
+use crate::ir::Link;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -15,6 +16,53 @@ pub struct Options {
     pub debug: bool,
     /// Argumentos añadidos al final.
     pub extra: Vec<String>,
+    /// Librerías de C que pide el programa.
+    pub links: Vec<Link>,
+    /// Carpetas donde buscarlas, además de la del archivo que las pide.
+    pub folders: Vec<PathBuf>,
+}
+
+/// Lo que se le pasa al compilador por cada librería.
+#[derive(Default)]
+struct Linked {
+    sources: Vec<PathBuf>,
+    /// Archivos ya compilados.
+    files: Vec<PathBuf>,
+    /// Del sistema: las busca el enlazador.
+    system: Vec<String>,
+    /// DLL que tienen que estar junto al ejecutable.
+    beside: Vec<PathBuf>,
+}
+
+fn find_links(o: &Options) -> Result<Linked, String> {
+    let mut out = Linked::default();
+    for link in &o.links {
+        let here = std::path::absolute(&link.dir).map_err(|e| e.to_string())?;
+        let folders: Vec<PathBuf> = std::iter::once(here).chain(o.folders.iter().map(|f| std::path::absolute(f).unwrap_or_else(|_| f.clone()))).collect();
+        let seek = |name: &Path| folders.iter().map(|f| f.join(name)).find(|p| p.is_file());
+        let missing = || format!("no encuentro la librería \"{}\" en {}", link.name, folders.iter().map(|f| f.display().to_string()).collect::<Vec<_>>().join(", "));
+        let path = Path::new(&link.name);
+        let kind = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let found = match kind.as_str() {
+            "c" => { out.sources.push(seek(path).ok_or_else(missing)?); continue; }
+            "dll" if cfg!(windows) => Some(seek(&path.with_extension("lib")).ok_or_else(|| missing() + ": para usar una DLL hace falta también su archivo .lib")?),
+            "lib" | "a" | "o" | "obj" | "so" | "dylib" | "dll" => Some(seek(path).ok_or_else(missing)?),
+            _ => {
+                let (parent, name) = (path.parent().unwrap_or(Path::new("")), path.file_name().unwrap_or_default().to_string_lossy());
+                let names = if cfg!(windows) { vec![format!("{name}.lib")] } else if cfg!(target_os = "macos") { vec![format!("lib{name}.dylib"), format!("lib{name}.a")] } else { vec![format!("lib{name}.so"), format!("lib{name}.a")] };
+                let found = names.iter().find_map(|n| seek(&parent.join(n)));
+                if found.is_none() && !parent.as_os_str().is_empty() { return Err(missing()); }
+                found
+            }
+        };
+        let Some(file) = found else { out.system.push(link.name.clone()); continue };
+        if cfg!(windows) {
+            let dll = file.with_extension("dll");
+            if dll.is_file() { out.beside.push(dll); }
+        }
+        out.files.push(file);
+    }
+    Ok(out)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +83,7 @@ pub const NO_COMPILER: &str = if cfg!(windows) {
 /// Compila `code` y deja el ejecutable en `options.output`.
 pub fn build(code: &str, options: &Options) -> Result<(), String> {
     let compiler = find(options.cc.as_deref()).ok_or(NO_COMPILER)?;
+    let linked = find_links(options)?;
     let folder = Workspace::new()?;
     let source = folder.0.join("programa.c");
     std::fs::write(&source, code).map_err(|e| format!("no puedo escribir {}: {e}", source.display()))?;
@@ -46,26 +95,73 @@ pub fn build(code: &str, options: &Options) -> Result<(), String> {
         Style::Gnu => {
             command.args(["-std=gnu11", "-w", "-fno-strict-aliasing"]);
             command.args(if options.debug { ["-O0", "-g"] } else { ["-O2", "-DNDEBUG"] });
-            command.arg(&source).arg("-o").arg(&made);
+            command.arg(&source).args(&linked.sources).arg("-o").arg(&made).args(&linked.files);
+            command.args(linked.system.iter().map(|n| format!("-l{n}")));
+            if !cfg!(windows) {
+                let mut folders: Vec<_> = linked.files.iter().filter_map(|f| f.parent()).collect();
+                folders.dedup();
+                for f in &folders { command.arg(format!("-Wl,-rpath,{}", f.display())); }
+                if !folders.is_empty() && cfg!(target_os = "linux") { command.arg("-Wl,-rpath,$ORIGIN"); }
+            }
             if !cfg!(windows) { command.args(["-pthread", "-lm"]); }
         }
         Style::Msvc => {
             command.args(["/nologo", "/std:c11", "/utf-8", "/TC", "/w", "/MT"]);
             command.args(if options.debug { ["/Od", "/Z7"] } else { ["/O2", "/DNDEBUG"] });
-            command.arg(&source).arg(format!("/Fe{}", made.display()));
+            command.arg(&source).args(&linked.sources).arg(format!("/Fe{}", made.display()));
         }
     }
     command.args(&options.extra);
+    if compiler.style == Style::Msvc && !(linked.files.is_empty() && linked.system.is_empty()) {
+        command.arg("/link").args(&linked.files).args(linked.system.iter().map(|n| format!("{n}.lib")));
+    }
     let out = command.output().map_err(|e| format!("no puedo ejecutar {}: {e}", compiler.program.display()))?;
     if !out.status.success() {
         let text = [out.stdout, out.stderr].concat();
+        if !options.links.is_empty() {
+            let shown = String::from_utf8_lossy(&text);
+            let names = missing_symbols(&shown);
+            if !names.is_empty() {
+                let links = options.links.iter().map(|l| l.name.as_str()).collect::<Vec<_>>().join(", ");
+                return Err(format!("no están en las librerías de C ({links}): {}", names.join(", ")));
+            }
+            return Err(format!("no pude compilar el programa con sus librerías de C ({}):\n{}", options.links.iter().map(|l| l.name.as_str()).collect::<Vec<_>>().join(", "), String::from_utf8_lossy(&text)));
+        }
         let kept = folder.keep();
         return Err(format!(
             "el compilador de C ({}) rechazó el código generado; es un error de Nexo. El código está en {}\n{}",
             compiler.program.display(), kept.join("programa.c").display(), String::from_utf8_lossy(&text)
         ));
     }
-    install(&made, &options.output)
+    install(&made, &options.output)?;
+    let beside = options.output.parent().unwrap_or(Path::new(""));
+    for dll in &linked.beside {
+        let to = beside.join(dll.file_name().unwrap());
+        if std::path::absolute(&to).ok() != Some(dll.clone()) {
+            std::fs::copy(dll, &to).map_err(|e| format!("no puedo copiar {} junto al ejecutable: {e}", dll.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Compila en una carpeta temporal y ejecuta. Para programas que usan librerías de C.
+pub fn run(code: &str, mut options: Options, args: &[String]) -> Result<i32, String> {
+    let folder = Workspace::new()?;
+    options.output = folder.0.join("programa").with_extension(std::env::consts::EXE_EXTENSION);
+    build(code, &options)?;
+    let status = Command::new(&options.output).args(args).status().map_err(|e| format!("no puedo ejecutar el programa: {e}"))?;
+    status.code().ok_or_else(|| format!("el programa se cerró de golpe ({status})"))
+}
+
+/// Funciones que el enlazador no encontró.
+fn missing_symbols(text: &str) -> Vec<&str> {
+    let mut out: Vec<&str> = vec![];
+    for line in text.lines() {
+        let name = [("undefined reference to `", '\''), ("undefined symbol: ", ' '), ("external symbol ", ' ')].iter()
+            .find_map(|(before, end)| line.split_once(before).map(|(_, rest)| rest.split(*end).next().unwrap_or(rest)));
+        if let Some(name) = name.map(|n| n.trim_start_matches("__imp_")) && !out.contains(&name) { out.push(name); }
+    }
+    out
 }
 
 fn install(made: &Path, output: &Path) -> Result<(), String> {

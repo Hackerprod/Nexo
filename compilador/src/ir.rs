@@ -19,6 +19,8 @@
 //!   Array del último al primero. Solo se nota con recursos.
 //! * Los saltos son índices dentro de `Func::code`.
 
+use crate::ast::Mode;
+
 pub type L = u32;
 pub type T = u32;
 pub type F = u32;
@@ -78,6 +80,8 @@ pub enum TyDef {
     Gen { func: F, item: T },
     /// Recurso opaco (dos I64: número y etiqueta; número 0 = vacío) con destructor por nombre.
     Resource(String),
+    /// Puntero de una librería de C. Con `close`, soltarlo llama a esa función.
+    Handle { name: String, close: Option<String> },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -167,6 +171,8 @@ pub enum Inst {
     Call(L, F, Vec<Arg>),
     /// Función de biblioteca implementada fuera de Nexo (`@extern`).
     CallExt(L, String, Vec<Arg>),
+    /// Función de una librería de C: índice en `Program::foreign`. Solo en nativo.
+    CallC(L, u32, Vec<Arg>),
     /// Reanuda un generador: el destino es Option<item>.
     Next(L, Place),
     Len(L, Place),
@@ -211,9 +217,19 @@ pub struct Program {
     pub funcs: Vec<Func>,
     /// `Main`, sin parámetros; devuelve Unit o Result<(), E>.
     pub main: F,
+    pub foreign: Vec<Foreign>,
+    pub links: Vec<Link>,
     /// (nombre, texto) por índice de `Loc::file`.
     pub files: Vec<(String, String)>,
 }
+
+/// Función de C ya con tipos concretos.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Foreign { pub symbol: String, pub params: Vec<(Mode, T)>, pub ret: T, pub free: Option<String> }
+
+/// Librería pedida con `@link`, y la carpeta del archivo que la pide.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Link { pub name: String, pub dir: std::path::PathBuf }
 
 impl Program {
     /// ¿Hay que soltar los valores de este tipo?
@@ -223,6 +239,7 @@ impl Program {
 pub fn needs_drop(types: &[TyDef], t: T) -> bool {
     match &types[t as usize] {
         TyDef::Unit | TyDef::Bool | TyDef::Int(_) | TyDef::F32 | TyDef::F64 => false,
+        TyDef::Handle { close, .. } => close.is_some(),
         // Un array rompe los ciclos de tipos recursivos, así que esto siempre termina.
         TyDef::String | TyDef::Array(_) | TyDef::Resource(_) | TyDef::Gen { .. } => true,
         TyDef::Struct { fields, .. } => fields.iter().any(|(_, t)| needs_drop(types, *t)),
@@ -251,7 +268,7 @@ impl Inst {
         match self {
             Const(l, _) | Copy(l, _) | Take(l, _) | Ref(l, _) | Bin(l, ..) | Un(l, ..) | Cast(l, ..) | Eq(l, ..) | Cmp(l, ..)
             | Hash(l, _) | Format(l, _) | Concat(l, _) | MakeStruct(l, _) | MakeEnum(l, ..) | MakeArray(l, _) | MakeClosure(l, _)
-            | MakeGen(l, _) | Tag(l, _) | Call(l, ..) | CallExt(l, ..) | Next(l, _) | Len(l, _) | Pop(l, _) => Some(*l),
+            | MakeGen(l, _) | Tag(l, _) | Call(l, ..) | CallExt(l, ..) | CallC(l, ..) | Next(l, _) | Len(l, _) | Pop(l, _) => Some(*l),
             Store(p, _) if p.proj.is_empty() => Some(p.base),
             _ => None,
         }
@@ -269,7 +286,7 @@ impl Inst {
             Eq(_, a, b) | Cmp(_, a, b) => { a.visit(f); b.visit(f); }
             Concat(_, v) => for p in v { p.visit(f); },
             MakeStruct(_, v) | MakeEnum(_, _, v) | MakeArray(_, v) => for o in v { o.visit(f); },
-            MakeClosure(_, a) | MakeGen(_, a) | Call(_, _, a) | CallExt(_, _, a) => args(a, f),
+            MakeClosure(_, a) | MakeGen(_, a) | Call(_, _, a) | CallExt(_, _, a) | CallC(_, _, a) => args(a, f),
             Push(p, o) => { p.visit(f); o.visit(f); }
         }
     }

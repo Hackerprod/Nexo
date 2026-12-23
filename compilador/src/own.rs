@@ -73,6 +73,8 @@ pub fn check_effects(c: &Checker) -> Vec<Diag> {
                 Inst::MakeGen(l, _) => { e |= ALLOC; if let Ty::Gen(g, _) = c.types.get(ty(l)) { to.push(*g); } }
                 Inst::Print(_) => e |= IO,
                 Inst::Call(_, g, _) => to.push(*g),
+                // De una librería de C no se sabe nada.
+                Inst::CallC(..) => e |= ALLOC | IO | BLOCK,
                 Inst::CallExt(l, n, _) => {
                     let host = ["console_", "fs_", "file_", "cli_", "time_", "mock_", "net_", "process_", "env_"].iter().any(|p| n.starts_with(p));
                     if host { e |= IO; }

@@ -10,6 +10,7 @@ Nexo
   nexo build programa.n [-o salida]     crea un ejecutable
         --debug        sin optimizar y con símbolos
         --cc RUTA      compilador de C que se usará
+        -L CARPETA     otra carpeta donde buscar librerías de C
         --emit-c       escribe el C generado en vez de compilarlo
   nexo version
 ";
@@ -43,6 +44,11 @@ fn real_main() -> u8 {
         "run" => {
             let Some(path) = args.get(1) else { eprintln!("uso: nexo run programa.n"); return 2 };
             let p = match load(path, false, true) { Ok(p) => p, Err(c) => return c };
+            if !p.foreign.is_empty() {
+                // El intérprete no llega a las librerías de C: se compila y se ejecuta.
+                let o = toolchain::Options { debug: true, links: p.links.clone(), ..Default::default() };
+                return match toolchain::run(&cgen::generate(&p), o, &args[2..]) { Ok(c) => c as u8, Err(e) => { eprintln!("error: {e}"); 2 } };
+            }
             interp::run(&p, &mut rt::Host::system(args[2..].to_vec())) as u8
         }
         "check" => {
@@ -66,6 +72,7 @@ fn real_main() -> u8 {
                 match a.as_str() {
                     "-o" => match it.next() { Some(x) => o.output = PathBuf::from(x), None => { eprintln!("falta el nombre después de -o"); return 2; } },
                     "--cc" => match it.next() { Some(x) => o.cc = Some(x.clone()), None => { eprintln!("falta la ruta después de --cc"); return 2; } },
+                    "-L" => match it.next() { Some(x) => o.folders.push(x.into()), None => { eprintln!("falta la carpeta después de -L"); return 2; } },
                     "--debug" => o.debug = true,
                     "--emit-c" => emit = true,
                     x if x.starts_with('-') => { eprintln!("opción desconocida: {x}"); return 2; }
@@ -75,6 +82,7 @@ fn real_main() -> u8 {
             let Some(path) = path else { eprintln!("uso: nexo build programa.n [-o salida]"); return 2 };
             let p = match load(&path, false, true) { Ok(p) => p, Err(c) => return c };
             let code = cgen::generate(&p);
+            o.links = p.links.clone();
             if emit {
                 if o.output.as_os_str().is_empty() { print!("{code}"); return 0; }
                 return match std::fs::write(&o.output, code) { Ok(()) => 0, Err(e) => { eprintln!("error: {e}"); 2 } };

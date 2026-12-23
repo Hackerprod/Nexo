@@ -35,6 +35,14 @@ Cada función externa se implementa en `src/rt.rs` (intérprete) y en `rt/nx_std
 - Las externas no son genéricas. Lo genérico (Map, List, ordenación) se escribe en Nexo.
 - `Array<T>` ya es dinámico. `Len`, `Push`, `Pop`, `JoinArrays`, `==`, `<`, `HashOf` y el formato son del lenguaje.
 
+## Librerías de C
+
+En un `unsafe mod`, `@extern` nombra una función de C y no una de la biblioteca. `src/foreign.rs` decide qué puede cruzar
+(tabla en `GUIA.md`), y cada uso queda en `Program::foreign` con tipos concretos; la llamada es `Inst::CallC`.
+`src/cgen/foreign.rs` convierte los argumentos y escribe, por cada closure, la función de C que la llama. Un puntero de C
+es `TyDef::Handle`: con `close` es un recurso, y al cerrarse libera las closures que C se guardó con él. El intérprete no
+llega a C: `nexo run` compila y ejecuta.
+
 ## Closures, generadores y recursos
 
 - **Closure:** cada literal es un tipo propio, `TyDef::Closure`, con sus capturas en línea. `copy` y `move` guardan

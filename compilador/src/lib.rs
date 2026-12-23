@@ -5,6 +5,7 @@ pub mod cgen;
 mod cgen_tests;
 pub mod check;
 pub mod diag;
+pub mod foreign;
 pub mod interp;
 pub mod ir;
 pub mod lex;

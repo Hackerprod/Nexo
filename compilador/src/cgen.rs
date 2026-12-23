@@ -10,6 +10,8 @@ use std::fmt::Write;
 use crate::interp::short_name;
 use crate::ir::*;
 
+mod foreign;
+
 const CORE: &str = include_str!("../rt/nx_core.h");
 const STD: &str = include_str!("../rt/nx_std.h");
 
@@ -24,6 +26,7 @@ pub fn generate(program: &Program) -> String {
         g.function(f as F, &signature, &mut bodies);
     }
     g.entry(&mut bodies);
+    let foreign = g.foreign_code();
     let (helper_protos, helper_bodies) = g.helper_code();
     let types = g.type_code();
     let mut out = String::from("static const char* const nx_files[]={");
@@ -39,6 +42,7 @@ pub fn generate(program: &Program) -> String {
     out.push_str(STD);
     out += &helper_protos;
     out += &protos;
+    out += &foreign;
     out += &g.strings;
     out += &helper_bodies;
     out += &bodies;
@@ -147,6 +151,7 @@ impl<'p> Gen<'p> {
                 TyDef::F64 => "double".into(),
                 TyDef::String => "nx_str".into(),
                 TyDef::Resource(_) => "nx_res".into(),
+                TyDef::Handle { .. } => "nx_ptr".into(),
                 // Con nombre fijo en nx_core.h porque los usa la biblioteca.
                 TyDef::Array(e) if p.types[*e as usize] == TyDef::String => "nx_strs".into(),
                 TyDef::Array(e) if p.types[*e as usize] == TyDef::Int(IntKind::I64) => "nx_i64s".into(),
@@ -176,7 +181,7 @@ impl<'p> Gen<'p> {
             TyDef::Struct { name, .. } | TyDef::Enum { name, .. } => name.clone(),
             TyDef::Closure { func, .. } => format!("Closure{func}"),
             TyDef::Gen { func, .. } => format!("Gen{func}"),
-            TyDef::Resource(name) => name.clone(),
+            TyDef::Resource(name) | TyDef::Handle { name, .. } => name.clone(),
         }
     }
     fn def(&self, t: T) -> &'p TyDef { &self.p.types[t as usize] }
@@ -250,7 +255,7 @@ impl<'p> Gen<'p> {
     fn eq(&mut self, t: T, a: &str, b: &str) -> String {
         match self.def(t) {
             TyDef::Unit => "1".into(),
-            TyDef::Bool | TyDef::Int(_) | TyDef::F32 | TyDef::F64 | TyDef::Gen { .. } => format!("({a}=={b})"),
+            TyDef::Bool | TyDef::Int(_) | TyDef::F32 | TyDef::F64 | TyDef::Gen { .. } | TyDef::Handle { .. } => format!("({a}=={b})"),
             TyDef::Resource(_) => format!("({a}.id=={b}.id)"),
             TyDef::String => format!("nx_str_eq(&{a},&{b})"),
             _ => format!("{}(&{a},&{b})", self.helper(Helper::Eq, t)),
@@ -288,7 +293,7 @@ impl<'p> Gen<'p> {
             TyDef::String => format!("nx_sb_put({b},{at}.p,{at}.n);"),
             TyDef::Closure { .. } => format!("nx_sb_cstr({b},\"<closure>\");"),
             TyDef::Gen { .. } => format!("nx_sb_cstr({b},\"<generador>\");"),
-            TyDef::Resource(_) => format!("nx_sb_cstr({b},\"<recurso>\");"),
+            TyDef::Resource(_) | TyDef::Handle { .. } => format!("nx_sb_cstr({b},\"<recurso>\");"),
             _ => format!("{}({b},&{at});", self.helper(Helper::Format, t)),
         }
     }
@@ -380,6 +385,7 @@ impl<'p> Gen<'p> {
                 self.externs.insert(format!("drop_{name}"));
                 format!("if(a->id)nx_drop_{name}(*a);")
             }
+            TyDef::Handle { .. } => format!("nx_ptr p=*a;if(p){{*a=0;nx_c_go();nxd_{t}(p);nx_c_drop(p);}}"),
             TyDef::Gen { func, .. } => {
                 let mut body = format!("G{func}* s=*a;if(!s)return;");
                 for (i, local) in self.p.funcs[*func as usize].locals.iter().enumerate().rev() {
@@ -842,6 +848,7 @@ impl<'p> Gen<'p> {
                 let call = if matches!(self.def(t), TyDef::Unit) { format!("{call}{d}=0;") } else { format!("{d}={call}") };
                 format!("nx_here={at};{call}{after}")
             }
+            Inst::CallC(l, i, args) => self.call_c(*l, *i, args, at),
             Inst::Next(l, p) => {
                 let (d, _) = dest(self, l);
                 let (p, t) = self.place(p, at);
