@@ -165,6 +165,31 @@ fn fail_corpus_is_rejected() {
     assert_eq!(n, 10);
 }
 
+/// La marca de UTF-8 que añade Windows se salta al principio de cada archivo, y las posiciones no cambian.
+#[test]
+fn utf8_mark_is_skipped() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("marca");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("programa.n");
+    let place = |main: &str, module: &str| {
+        std::fs::write(dir.join("aparte.n"), module).unwrap();
+        compile(path.to_str().unwrap(), main, true).err().map(|(files, e)| nexo::diag::json(&files, &e[0]))
+    };
+    let main = "mod aparte;\nfn Main(){Print(aparte.Doble(4));}";
+    let module = "pub fn Doble(x:view I64)->I64{return x*2;}";
+    let mark = |s: &str| format!("\u{feff}{s}");
+    assert_eq!(place(&mark(main), &mark(module)), None);
+    // Un error en la primera línea, en el programa y en el módulo.
+    for (a, b) in [("fn Main(){Print(y);}", module), (main, "pub fn Doble(x:view I64)->I64{return y;}")] {
+        let plain = place(a, b);
+        assert!(plain.is_some());
+        assert_eq!(place(&mark(a), &mark(b)), plain);
+    }
+    // En otro sitio, o repetida, sigue siendo un carácter no válido.
+    assert!(place("fn Main(){\u{feff}}", module).unwrap().contains("NX-E0001"));
+    assert!(place(&mark(&mark("fn Main(){}")), module).unwrap().contains("NX-E0001"));
+}
+
 /// Ningún recorte ni cambio de un programa hace caer al compilador.
 #[test]
 fn broken_text_never_crashes() {

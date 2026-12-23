@@ -217,6 +217,9 @@ impl Checker {
     // ---- Carga ----
 
     fn new_module(&mut self, name: String, parent: Option<usize>, path: &str, src: &str, decls: &mut Decls) -> R<usize> {
+        // PowerShell y algunos editores de Windows ponen esta marca al guardar en UTF-8. No es parte
+        // del texto: sin ella, las columnas cuentan como en el editor.
+        let src = src.strip_prefix('\u{feff}').unwrap_or(src);
         let file = self.files.len() as u32;
         self.files.push((path.to_owned(), src.to_owned()));
         let id = self.modules.len();
