@@ -7,7 +7,7 @@ impl Lower<'_> {
     /// Evalúa los argumentos en el orden escrito y los devuelve en el de la firma,
     /// resolviendo de paso los parámetros de tipo de `o` en `sol`.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn args_gen(&mut self, params: &[P], defaults: &[Option<Expr>], module: usize, o: u32, sol: &mut Vec<Option<T>>, args: &[Arg], s: Span) -> Out<Vec<IArg>> {
+    pub(super) fn args_gen(&mut self, params: &[P], defaults: &[Absent], module: usize, o: u32, sol: &mut Vec<Option<T>>, args: &[Arg], s: Span) -> Out<Vec<IArg>> {
         let mut slot = vec![None; params.len()];
         let mut of = vec![];
         for (i, a) in args.iter().enumerate() {
@@ -22,7 +22,7 @@ impl Lower<'_> {
             of.push(k);
         }
         for (k, p) in params.iter().enumerate() {
-            if slot[k].is_none() && defaults.get(k).is_none_or(Option::is_none) {
+            if slot[k].is_none() && matches!(defaults.get(k), None | Some(Absent::None)) {
                 return self.err(s, "NX-E0111", if p.0.is_empty() { format!("faltan argumentos: se esperaban {}", params.len()) } else { format!("falta el argumento `{}`", p.0) });
             }
         }
@@ -83,9 +83,12 @@ impl Lower<'_> {
         for (pt, v, s) in late { if let Some(t) = self.c.subst(pt, o, sol) { self.expect(&v, t, s)?; } }
         for (k, p) in params.iter().enumerate() {
             if out[k].is_some() { continue; }
-            let d = defaults[k].as_ref().unwrap();
             let Some(t) = self.c.subst(p.2, o, sol) else { return self.err(s, "NX-E0113", format!("falta el argumento `{}`", p.0)); };
-            let v = self.elsewhere(module, |l| { let v = l.expr(d, Some(t))?; l.expect(&v, t, d.span)?; Ok(v) })?;
+            let v = match &defaults[k] {
+                Absent::Const(c) => self.constant(*c)?,
+                Absent::Literal(d) => self.elsewhere(module, |l| { let v = l.expr(d, Some(t))?; l.expect(&v, t, d.span)?; Ok(v) })?,
+                Absent::None => unreachable!(),
+            };
             out[k] = Some(if by_ref(&self.c.types, p.1, t) { IArg::Ref(self.place(v)) } else { IArg::Val(self.held(v, false, s)?) });
         }
         Ok(out.into_iter().map(Option::unwrap).collect())

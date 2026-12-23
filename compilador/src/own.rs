@@ -72,8 +72,8 @@ pub fn check(f: &Func, names: &[(L, Span)]) -> R<()> {
     let l = ids[k].0;
     let (loc, from) = (f.locs[pc as usize], f.locs[taken[&k] as usize]);
     let name = f.locals[l as usize].name.as_deref().unwrap();
-    let name = if ids[k].1.is_empty() { name.to_owned() } else { format!("{name}` o una parte de `{name}") };
-    let msg = if loc == from { format!("`{name}` se entrega con `move` dentro de un bucle: en la segunda vuelta ya no está") } else { format!("`{name}` ya se entregó con `move`") };
+    let name = if ids[k].1.is_empty() { format!("`{name}`") } else { format!("una parte de `{name}`") };
+    let msg = if loc == from { format!("{name} se entrega con `move` dentro de un bucle: en la segunda vuelta ya no está") } else { format!("{name} ya se entregó con `move`") };
     // La instrucción abarca toda la llamada: dentro de ella, la variable.
     let at = names.iter().map(|x| (x.0, x.1)).find(|(n, s)| *n == l && loc != from && s.start >= loc.start && s.end <= loc.end).map_or(Span { start: loc.start, end: loc.end }, |x| x.1);
     Err(Diag::new(loc.file, at.start, at.end, "NX-E0202", msg).help("entrega una copia, o úsala antes de moverla"))

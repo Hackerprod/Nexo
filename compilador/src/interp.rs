@@ -37,9 +37,9 @@ struct GenFrame { func: F, pc: usize, done: bool, locals: Box<[V]> }
 struct Frame { func: F, pc: usize, locals: *mut V, dest: *mut V, gen_: *mut GenFrame, chunk: usize, top: usize }
 
 /// Fallo del programa: su mensaje.
-struct Fail(String);
+struct Fail { msg: String, /** Se acabó el trabajo permitido, no es culpa del programa. */ limit: bool }
 type R<X> = Result<X, Box<Fail>>;
-fn fail<X>(msg: impl Into<String>) -> R<X> { Err(Box::new(Fail(msg.into()))) }
+fn fail<X>(msg: impl Into<String>) -> R<X> { Err(Box::new(Fail { msg: msg.into(), limit: false })) }
 
 struct Machine<'p, 'h> {
     p: &'p Program,
@@ -52,6 +52,35 @@ struct Machine<'p, 'h> {
     chunks: Vec<Box<[V]>>,
     chunk: usize,
     top: usize,
+    /// Trabajo que queda: saltos, llamadas y memoria movida. Sin límite al ejecutar.
+    fuel: u64,
+    frames: usize,
+}
+
+/// Valor ya calculado.
+pub enum Lit { Const(Const), List(Vec<Lit>), Struct(Vec<Lit>), Enum(u32, Vec<Lit>) }
+pub struct Failed { pub msg: String, pub limit: bool, pub at: Loc }
+
+/// Trabajo de una constante: unos segundos en el peor caso.
+const CONST_FUEL: u64 = 10_000_000;
+const CONST_FRAMES: usize = 10_000;
+const CONST_PARTS: usize = 200_000;
+
+/// Llama a `f`, sin parámetros ni efectos, con un límite de trabajo.
+pub fn evaluate(p: &Program, f: F) -> Result<Lit, Failed> {
+    let mut host = Host::with_streams(Box::new(std::io::empty()), Box::new(std::io::sink()), Box::new(std::io::sink()), vec![]);
+    let mut m = Machine {
+        p,
+        drops: (0..p.types.len()).map(|t| p.needs_drop(t as T)).collect(),
+        resources: false,
+        host: &mut host, strings: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: CONST_FUEL, frames: CONST_FRAMES,
+    };
+    let (mut result, mut at) = (V::Nil, Loc::default());
+    let r = m.execute(f, &mut result, &mut at);
+    if r.is_err() { std::mem::forget(std::mem::take(&mut m.chunks)); }
+    if let Err(e) = r { return Err(Failed { msg: e.msg, limit: e.limit, at }); }
+    let mut left = CONST_PARTS;
+    m.lit(&result, p.funcs[f as usize].ret, &mut left).ok_or(Failed { msg: "el resultado es demasiado grande".into(), limit: true, at })
 }
 
 /// Ejecuta el programa y devuelve su código de salida.
@@ -60,16 +89,16 @@ pub fn run(p: &Program, host: &mut Host) -> i32 {
         p,
         drops: (0..p.types.len()).map(|t| p.needs_drop(t as T)).collect(),
         resources: p.types.iter().any(|t| matches!(t, TyDef::Resource(_))),
-        host, strings: HashMap::new(), chunks: vec![], chunk: 0, top: 0,
+        host, strings: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: u64::MAX, frames: MAX_FRAMES,
     };
     let (mut result, mut at) = (V::Nil, Loc::default());
-    let outcome = m.execute(&mut result, &mut at);
+    let outcome = m.execute(p.main, &mut result, &mut at);
     let code = match outcome {
         Err(error) => {
             let (name, text) = &p.files[at.file as usize];
             let (line, column, _) = crate::diag::position(text, at.start);
             m.host.close_all();
-            let _ = m.host.print_error(&format!("fallo: {} en {name}:{line}:{column}", error.0));
+            let _ = m.host.print_error(&format!("fallo: {} en {name}:{line}:{column}", error.msg));
             101
         }
         Ok(()) => match (&result, &p.types[p.funcs[p.main as usize].ret as usize]) {
@@ -116,10 +145,46 @@ impl<'p> Machine<'p, '_> {
         if f.gen_.is_null() { self.chunk = f.chunk; self.top = f.top; }
     }
 
-    fn execute(&mut self, result: *mut V, at: &mut Loc) -> R<()> {
+    #[inline(always)]
+    fn burn(&mut self, n: u64) -> R<()> {
+        match self.fuel.checked_sub(n) {
+            Some(left) => { self.fuel = left; Ok(()) }
+            None => Err(Box::new(Fail { msg: "pasa del límite de trabajo".into(), limit: true })),
+        }
+    }
+    fn too_deep<X>(&self) -> R<X> {
+        if self.frames == MAX_FRAMES { return fail("se agotó la pila de llamadas"); }
+        Err(Box::new(Fail { msg: format!("más de {} llamadas anidadas", self.frames), limit: true }))
+    }
+    /// Lo que cuesta mover un valor, contado por sus partes.
+    fn weight(v: &V) -> u64 {
+        match v {
+            V::A(items) => items.iter().map(Self::weight).sum::<u64>() + 1,
+            V::G(items) | V::E(_, items) => items.iter().map(Self::weight).sum::<u64>() + 1,
+            _ => 1,
+        }
+    }
+    fn lit(&self, v: &V, t: T, left: &mut usize) -> Option<Lit> {
+        *left = left.checked_sub(1)?;
+        let list = |items: &[V], of: &dyn Fn(usize) -> T, left: &mut usize| items.iter().enumerate().map(|(i, v)| self.lit(v, of(i), left)).collect::<Option<Vec<_>>>();
+        Some(match (v, self.def(t)) {
+            (_, TyDef::Unit) => Lit::Const(Const::Unit),
+            (V::I(x), TyDef::Bool) => Lit::Const(Const::Bool(*x != 0)),
+            (V::I(x), TyDef::Int(k)) => Lit::Const(Const::Int(wide(*k, *x))),
+            (V::F(x), _) => Lit::Const(Const::Float(*x)),
+            (V::S(s), _) => { *left = left.checked_sub(s.len() / 16)?; Lit::Const(Const::Str(s.to_string())) }
+            (V::A(items), TyDef::Array(e)) => Lit::List(list(items, &|_| *e, left)?),
+            (V::G(items), _) => Lit::Struct(list(items, &|i| self.field(t, 0, i), left)?),
+            (V::E(tag, items), _) => Lit::Enum(*tag, list(items, &|i| self.field(t, *tag, i), left)?),
+            _ => return None,
+        })
+    }
+
+    fn execute(&mut self, start: F, result: *mut V, at: &mut Loc) -> R<()> {
         let mut stack: Vec<Frame> = vec![];
-        let mut f = self.frame(self.p.main, result);
-        let mut func = &self.p.funcs[self.p.main as usize];
+        let mut f = self.frame(start, result);
+        let mut func = &self.p.funcs[start as usize];
+        let limited = self.fuel != u64::MAX;
         // SAFETY (en todo el bucle): `f.locals` apunta a los locales vivos de esta llamada,
         // que no se mueven mientras exista, y la IR garantiza que las referencias apuntan
         // a lugares vivos y que ningún destino coincide con un lugar leído a la vez.
@@ -133,7 +198,7 @@ impl<'p> Machine<'p, '_> {
             macro_rules! at { ($place:expr) => {{ let (at, _) = self.place(&f, func, $place)?; unsafe { &*at } }}; }
             match &func.code[pc] {
                 Inst::Const(d, c) => set!(d, self.constant(c, ty(d))),
-                Inst::Copy(d, p) => { let v = clone(at!(p)); set!(d, v) }
+                Inst::Copy(d, p) => { if limited { self.burn(Self::weight(at!(p)))?; } let v = clone(at!(p)); set!(d, v) }
                 Inst::Take(d, p) => {
                     let (from, t) = self.place(&f, func, p)?;
                     let v = if self.drops[t as usize] { unsafe { std::mem::replace(&mut *from, V::Nil) } } else { clone(unsafe { &*from }) };
@@ -190,6 +255,7 @@ impl<'p> Machine<'p, '_> {
                     set!(d, v)
                 }
                 Inst::Concat(d, parts) => {
+                    if limited { let mut n = 1; for p in parts { n += text(at!(p)).len() as u64 / 16; } self.burn(n)?; }
                     let mut s = String::new();
                     // `t = "{t}…"`: si lo siguiente es soltar el primero, se amplía en su sitio.
                     let first = parts.first().filter(|p| p.proj.is_empty() && matches!(func.code.get(pc + 1), Some(Inst::Drop(q)) if q == *p) && !parts[1..].contains(p));
@@ -231,9 +297,10 @@ impl<'p> Machine<'p, '_> {
                     set!(d, V::I(i64::from(*tag)))
                 }
                 Inst::Call(d, callee, args) => {
-                    if stack.len() >= MAX_FRAMES {
+                    if limited { self.burn(1)?; }
+                    if stack.len() >= self.frames {
                         *at = self.p.funcs[*callee as usize].locs.first().copied().unwrap_or_default();
-                        return fail("se agotó la pila de llamadas");
+                        return self.too_deep();
                     }
                     let target = &self.p.funcs[*callee as usize];
                     let next = self.frame(*callee, l(d));
@@ -261,6 +328,16 @@ impl<'p> Machine<'p, '_> {
                         };
                         list.push(self.to_ext(t, v));
                     }
+                    if limited {
+                        // Estas dos multiplican lo que reciben.
+                        let size = |e: &Ext| if let Ext::Str(s) = e { s.len() as u64 } else { 1 };
+                        let n = match (name.as_str(), list.as_slice()) {
+                            ("text_repeat", [s, Ext::Int(n)]) => size(s).saturating_mul((*n).max(0) as u64),
+                            ("text_replace", [s, _, to]) => size(s).saturating_mul(size(to).max(1)),
+                            _ => list.iter().map(size).sum(),
+                        };
+                        self.burn(1 + n / 16)?;
+                    }
                     let call = rt::lookup(name).unwrap_or_else(|| panic!("falta la externa {name}"));
                     let r = call(&mut list, self.host);
                     for (i, place, t) in back {
@@ -274,7 +351,7 @@ impl<'p> Machine<'p, '_> {
                     let (place, _) = self.place(&f, func, p)?;
                     let V::Gen(g) = (unsafe { &mut *place }) else { unreachable!("generador") };
                     if g.done { set!(d, V::E(0, Box::default())) } else {
-                        if stack.len() >= MAX_FRAMES { return fail("se agotó la pila de llamadas"); }
+                        if stack.len() >= self.frames { return self.too_deep(); }
                         let next = Frame { func: g.func, pc: g.pc, locals: g.locals.as_mut_ptr(), dest: l(d), gen_: &mut **g, chunk: 0, top: 0 };
                         func = &self.p.funcs[g.func as usize];
                         stack.push(std::mem::replace(&mut f, next));
@@ -303,7 +380,7 @@ impl<'p> Machine<'p, '_> {
                         v => { let mut s = String::new(); self.format(t, v, &mut s); let _ = self.host.print(&s, true); }
                     }
                 }
-                Inst::Jump(to) => f.pc = *to as usize,
+                Inst::Jump(to) => { if limited { self.burn(1)?; } f.pc = *to as usize }
                 Inst::Br(c, yes, no) => {
                     let c = match c { Opnd::Local(x) => int(unsafe { &*l(x) }) != 0, Opnd::Const(c) => matches!(c, Const::Bool(true)) };
                     f.pc = if c { *yes } else { *no } as usize;

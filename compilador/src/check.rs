@@ -117,7 +117,15 @@ pub enum Conf {
 #[derive(Clone, Copy, Debug)]
 pub enum Chosen { Trait(usize), Own(usize) }
 
-pub struct ConstInfo { pub decl_ty: T, pub value: Rc<Expr>, pub module: usize, pub name: String }
+pub struct ConstInfo {
+    pub decl_ty: T,
+    pub value: Rc<Expr>,
+    pub module: usize,
+    pub name: String,
+    pub at: Span,
+    /// La función que la calcula. `None`: es un literal y se escribe donde se usa.
+    pub func: Option<F>,
+}
 
 pub struct ClosureInfo {
     pub params: Vec<(Mode, T)>,
@@ -137,6 +145,8 @@ pub struct Checker {
     pub adts: Vec<AdtInfo>,
     pub traits: Vec<TraitInfo>,
     pub consts: Vec<ConstInfo>,
+    /// Valores por defecto que hay que calcular: función y parámetro.
+    pub defaults: HashMap<(usize, usize), usize>,
     pub aliases: Vec<(Rc<Type>, usize, Option<T>)>,
     pub methods: Vec<Methods>,
     pub closures: Vec<ClosureInfo>,
@@ -173,7 +183,7 @@ pub const PRELUDE: usize = 0;
 pub fn compile(path: &str, src: &str, need_main: bool) -> Result<ir::Program, (Vec<(String, String)>, Vec<Diag>)> {
     let mut c = Checker {
         files: vec![], modules: vec![], types: Types::new(), owners: vec![], fns: vec![], adts: vec![], traits: vec![],
-        consts: vec![], aliases: vec![], methods: vec![], closures: vec![], funcs: vec![], instances: HashMap::new(),
+        consts: vec![], defaults: HashMap::new(), aliases: vec![], methods: vec![], closures: vec![], funcs: vec![], instances: HashMap::new(),
         queue: VecDeque::new(), errors: vec![], option: 0, result: 0, alias_stack: vec![], promises: vec![], drafts: HashMap::new(), foreign: vec![], links: vec![],
         lang: Lang::default(), active: vec![], chosen: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(),
     };
@@ -189,7 +199,11 @@ pub fn compile(path: &str, src: &str, need_main: bool) -> Result<ir::Program, (V
     let bad = crate::own::check_effects(&c);
     if !bad.is_empty() { return Err((c.files, bad)); }
     let types = c.lower_types();
-    Ok(ir::Program { types, funcs: c.funcs.into_iter().map(Option::unwrap).collect(), main: main.unwrap_or(0), foreign: c.foreign, links: c.links, files: c.files })
+    let list: Vec<_> = c.consts.iter().filter_map(|k| Some(crate::constants::Pending { func: k.func?, name: k.name.clone(), file: c.modules[k.module].file, at: k.at, value: k.value.span })).collect();
+    let mut p = ir::Program { types, funcs: c.funcs.into_iter().map(Option::unwrap).collect(), main: main.unwrap_or(0), foreign: c.foreign, links: c.links, files: c.files };
+    let bad = crate::constants::evaluate(&mut p, &list);
+    if !bad.is_empty() { return Err((p.files, bad)); }
+    Ok(p)
 }
 
 type Decls = Vec<(usize, Decl)>;
@@ -209,6 +223,16 @@ impl Checker {
         crate::derive::expand(&mut decls);
         self.load_used_std(&mut decls)?;
         self.collect(decls)?;
+        self.default_values()?;
+        for k in 0..self.consts.len() {
+            if crate::lower::is_literal(&self.consts[k].value) { continue; }
+            let f = self.funcs.len();
+            self.funcs.push(None);
+            self.consts[k].func = Some(f as F);
+        }
+        for k in 0..self.consts.len() {
+            if let Err(e) = crate::lower::lower_const(self, k) { self.errors.push(*e); }
+        }
         // Cada función se comprueba una vez con sus parámetros de tipo sin resolver.
         for f in 0..self.fns.len() {
             let generic = !self.owners[self.fns[f].owner as usize].names.is_empty();
@@ -275,6 +299,21 @@ impl Checker {
                     }
                     self.errors.push(*e);
                 }
+            }
+        }
+        Ok(())
+    }
+
+    /// Un valor por defecto es una constante sin nombre: no depende de quien llama.
+    fn default_values(&mut self) -> R<()> {
+        for f in 0..self.fns.len() {
+            let (sig, m) = (self.fns[f].sig.clone(), self.fns[f].module);
+            for (i, p) in sig.params.iter().enumerate() {
+                let Some(d) = &p.default else { continue };
+                if crate::lower::is_literal(d) { continue; }
+                if self.types.has_param(p.ty) { return Err(self.diag(m, d.span, "NX-E1316", "un valor por defecto de tipo genérico tiene que ser un literal")); }
+                self.defaults.insert((f, i), self.consts.len());
+                self.consts.push(ConstInfo { decl_ty: p.ty, value: Rc::new(d.clone()), module: m, name: p.name.clone(), at: d.span, func: None });
             }
         }
         Ok(())
@@ -486,7 +525,7 @@ impl Checker {
                 }
                 Decl::Const { name, public, ty, value } => {
                     self.add_item(m, &name, Item::Const(self.consts.len()), public)?;
-                    self.consts.push(ConstInfo { decl_ty: UNIT, value: Rc::new(value), module: m, name: name.name });
+                    self.consts.push(ConstInfo { decl_ty: UNIT, value: Rc::new(value), module: m, name: name.name, at: name.span, func: None });
                     consts.push(ty);
                 }
                 Decl::Alias { name, public, ty } => {

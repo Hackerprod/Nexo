@@ -30,6 +30,9 @@ struct Borrow { place: Place, excl: bool, why: &'static str, owner: Option<L> }
 
 struct Loop { cleanup: usize, breaks: Vec<usize>, conts: Vec<usize> }
 
+/// Valor de un parámetro que no se da.
+enum Absent { None, Literal(Expr), Const(usize) }
+
 /// Destino de `value:`.
 struct Target { ty: Option<T>, want: Option<T>, dst: Option<L>, cleanup: usize, exits: Vec<usize>, loops: usize }
 
@@ -76,7 +79,6 @@ pub struct Lower<'c> {
     ret: Option<T>,
     gen_item: Option<T>,
     dead: bool,
-    const_stack: Vec<usize>,
     depth: u32,
     /// Primera variable del bloque actual.
     block_vars: usize,
@@ -115,6 +117,38 @@ pub fn lower_fn(c: &mut Checker, f: usize, args: &[T], id: F) -> R<Func> {
     Ok(func)
 }
 
+/// Se escribe tal cual donde haga falta: no hay nada que calcular.
+pub fn is_literal(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Unit => true,
+        ExprKind::Str(p) => p.iter().all(|p| matches!(p, StrPart::Text(_))),
+        ExprKind::Neg(x) => matches!(x.kind, ExprKind::Int(_) | ExprKind::Float(_)),
+        ExprKind::Array(v) => v.is_empty(),
+        ExprKind::Name(n) => n == "None",
+        _ => false,
+    }
+}
+/// Baja la función que calcula una constante, o comprueba su literal.
+pub fn lower_const(c: &mut Checker, k: usize) -> R<()> {
+    let (value, m, t, name) = { let k = &c.consts[k]; (k.value.clone(), k.module, k.decl_ty, k.name.clone()) };
+    let func = c.consts[k].func;
+    let mut l = Lower::new(c, m, Rc::default());
+    l.ret = Some(t);
+    let v = l.expr(&value, Some(t))?;
+    l.expect(&v, t, value.span)?;
+    let Some(id) = func else { return Ok(()) };
+    if !l.c.copyable(t) || matches!(l.c.types.get(t), Ty::Closure(_)) { let n = l.n(t); return l.err(value.span, "NX-E1316", format!("`{n}` no puede ser constante: es un valor único que alguien tiene que cerrar")); }
+    let o = if v.ty == NEVER { Opnd::Const(Const::Unit) } else { l.own(v, value.span)? };
+    l.at = value.span;
+    if !l.dead { l.drops_to(0); l.emit(Inst::Ret(o)); }
+    let f = Func { name, params: 0, ret: t, locals: l.locals, code: l.code, locs: l.locs, generator: None };
+    crate::own::check(&f, &l.names)?;
+    let file = c.modules[m].file;
+    c.funcs[id as usize] = Some(f);
+    c.promises.push(Promise { who: Node::Made(id), mask: crate::own::IO | crate::own::BLOCK | crate::own::SUSPEND, at: At::Const(file, value.span) });
+    Ok(())
+}
+
 fn has_effects(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Unit | ExprKind::Name(_) | ExprKind::Generic(..) | ExprKind::Closure(_) => false,
@@ -146,7 +180,7 @@ impl<'c> Lower<'c> {
         let file = c.modules[module].file;
         Lower {
             c, module, file, env, locals: vec![], code: vec![], locs: vec![], at: Span::default(), vars: vec![], barrier: 0, cleanup: vec![],
-            borrows: vec![], released: vec![], loops: vec![], targets: vec![], ret: None, gen_item: None, dead: false, const_stack: vec![], depth: 0, block_vars: 0, changes_own: Default::default(), names: vec![], given: vec![], draft: Draft::default(),
+            borrows: vec![], released: vec![], loops: vec![], targets: vec![], ret: None, gen_item: None, dead: false, depth: 0, block_vars: 0, changes_own: Default::default(), names: vec![], given: vec![], draft: Draft::default(),
         }
     }
 
@@ -1365,7 +1399,7 @@ impl<'c> Lower<'c> {
 
     fn item_value(&mut self, it: Item, targs: &[T], e: &Expr, want: Option<T>) -> Out<Val> {
         match it {
-            Item::Const(c) => self.constant(c, e.span),
+            Item::Const(c) => self.constant(c),
             Item::Variant(a, v) => {
                 if !self.c.adts[a].parts[v].is_empty() {
                     let AdtBody::Enum(vs) = &self.c.adts[a].decl.clone().body else { unreachable!() };
@@ -1428,14 +1462,14 @@ impl<'c> Lower<'c> {
         Ok(self.val(ct, l))
     }
 
-    /// Una constante se evalúa donde se usa, en el contexto de su módulo.
-    fn constant(&mut self, c: usize, s: Span) -> Out<Val> {
-        if self.const_stack.contains(&c) { return self.err(s, "NX-E1323", format!("la constante `{}` se define con ella misma", self.c.consts[c].name)); }
-        self.const_stack.push(c);
-        let (value, m, t) = (self.c.consts[c].value.clone(), self.c.consts[c].module, self.c.consts[c].decl_ty);
-        let v = self.elsewhere(m, |l| { let v = l.expr(&value, Some(t))?; l.expect(&v, t, value.span)?; Ok(v) });
-        self.const_stack.pop();
-        v
+    /// Un literal va donde se usa; lo demás se calcula al compilar y aquí se pide.
+    fn constant(&mut self, c: usize) -> Out<Val> {
+        let k = &self.c.consts[c];
+        let (value, m, t) = (k.value.clone(), k.module, k.decl_ty);
+        let Some(f) = k.func else { return self.elsewhere(m, |l| { let v = l.expr(&value, Some(t))?; l.expect(&v, t, value.span)?; Ok(v) }) };
+        let l = self.owned_tmp(t);
+        self.emit(Inst::Call(l, f, vec![]));
+        Ok(self.val(t, l))
     }
     /// Evalúa algo escrito en otro módulo, sin ver las variables de aquí.
     fn elsewhere<X>(&mut self, m: usize, f: impl FnOnce(&mut Self) -> Out<X>) -> Out<X> {
@@ -1677,7 +1711,7 @@ impl<'c> Lower<'c> {
         }
         self.c.solve_from_bounds(o, &mut sol);
         let params: Vec<_> = sig.params[skip..].iter().map(|p| (p.name.clone(), p.mode, p.ty)).collect();
-        let defaults: Vec<_> = sig.params[skip..].iter().map(|p| p.default.clone()).collect();
+        let defaults: Vec<_> = sig.params.iter().enumerate().skip(skip).map(|(i, p)| match (&p.default, self.c.defaults.get(&(f, i))) { (Some(_), Some(k)) => Absent::Const(*k), (Some(e), None) => Absent::Literal(e.clone()), _ => Absent::None }).collect();
         let mut out = vec![];
         if let Some((a, root)) = recv {
             if let Some((r, excl)) = root { self.borrows.push(Borrow { place: r, excl: false, why: if excl { "este método lo está modificando" } else { "este método lo está leyendo" }, owner: None }); }
