@@ -67,6 +67,8 @@ static void nx_out_bytes(const char* p, nx_i64 len) {
   if (n) memcpy(nx_obuf + nx_olen, p, n);
   nx_olen += n;
 }
+static nx_bool nx_tty; /* hay una persona mirando: cada línea se ve al momento */
+static void nx_out_end(void) { nx_out_bytes("\n", 1); if (nx_tty) nx_out_flush(); }
 static void nx_err_bytes(const char* p, nx_i64 n) { nx_out_flush(); nx_write_all(stderr, p, (size_t)n); fflush(stderr); }
 
 /* ---- Fallos: terminan el proceso con código 101 ----
@@ -160,7 +162,7 @@ static nx_str nx_sb_done(nx_sb* s) {
 
 /* Escribe lo construido en la salida, con salto de línea, y conserva el búfer para la próxima. */
 static nx_sb nx_line;
-static void nx_out_line(void) { nx_sb_char(&nx_line, '\n'); nx_out_bytes(nx_line.b->data, nx_line.b->used); nx_line.b->used = 0; }
+static void nx_out_line(void) { nx_out_bytes(nx_line.b ? nx_line.b->data : "", nx_line.b ? nx_line.b->used : 0); if (nx_line.b) nx_line.b->used = 0; nx_out_end(); }
 static NX_NORETURN NX_COLD void nx_fail_str(nx_u64 at, const nx_str* s) { nx_fail(at, nx_str_cz(s)); }
 
 /* ---- Array<T>: { T* p; nx_i64 n, c; } ---- */
@@ -291,6 +293,7 @@ static DWORD WINAPI nx_thread(LPVOID x) { (void)x; nx_stack_limit = nx_sp() - NX
 int main(int argc, char** argv) {
   HANDLE h; UINT cp;
   nx_argc = argc; nx_argv = argv;
+  nx_tty = _isatty(_fileno(stdout)) != 0;
   _setmode(_fileno(stdout), _O_BINARY); _setmode(_fileno(stderr), _O_BINARY); _setmode(_fileno(stdin), _O_BINARY);
   cp = GetConsoleOutputCP(); SetConsoleOutputCP(CP_UTF8);
   h = CreateThread(NULL, NX_STACK_BYTES, nx_thread, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
@@ -304,7 +307,7 @@ int main(int argc, char** argv) {
 static void* nx_thread(void* x) { (void)x; nx_stack_limit = nx_sp() - NX_STACK_BYTES + NX_STACK_MARGIN; nx_status = nx_program(); return 0; }
 int main(int argc, char** argv) {
   pthread_attr_t a; pthread_t t;
-  nx_argc = argc; nx_argv = argv;
+  nx_argc = argc; nx_argv = argv; nx_tty = isatty(1) != 0;
   if (pthread_attr_init(&a) || pthread_attr_setstacksize(&a, NX_STACK_BYTES) || pthread_create(&t, &a, nx_thread, 0)) {
     fputs("error: no se pudo crear la pila del programa\n", stderr); return 2;
   }

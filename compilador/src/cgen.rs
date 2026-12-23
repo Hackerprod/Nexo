@@ -546,7 +546,11 @@ impl<'p> Gen<'p> {
         let body = match self.def(ret) {
             TyDef::Enum { variants, .. } => {
                 let error = variants.get(1).and_then(|(_, payload)| payload.first().copied());
-                let text = error.map_or(String::new(), |t| self.format(t, "r.u.v1.f0", "&b"));
+                // Un código de la biblioteca se escribe con su explicación.
+                let text = error.map_or(String::new(), |t| match self.def(t) {
+                    TyDef::Int(IntKind::I64) => "{nx_str m=nx_app_report(r.u.v1.f0);nx_sb_put(&b,m.p,m.n);}".into(),
+                    _ => self.format(t, "r.u.v1.f0", "&b"),
+                });
                 format!(
                     "{} r={name}();nx_sb b={{0}};if(r.tag==0)return 0;nx_sb_cstr(&b,\"error: \");{text}nx_sb_char(&b,'\\n');nx_err_bytes(b.b->data,b.b->used);return 1;",
                     self.c(ret)
@@ -838,8 +842,8 @@ impl<'p> Gen<'p> {
             Inst::Print(p) => {
                 let (p, t) = self.place(p, at);
                 match self.def(t) {
-                    TyDef::String => format!("nx_out_bytes({p}.p,{p}.n);nx_out_bytes(\"\\n\",1);"),
-                    TyDef::Int(k) if *k != IntKind::U64 => format!("nx_out_i64({p});nx_out_bytes(\"\\n\",1);"),
+                    TyDef::String => format!("nx_out_bytes({p}.p,{p}.n);nx_out_end();"),
+                    TyDef::Int(k) if *k != IntKind::U64 => format!("nx_out_i64({p});nx_out_end();"),
                     _ => self.format(t, &p, "&nx_line") + "nx_out_line();",
                 }
             }

@@ -74,7 +74,13 @@ pub fn run(p: &Program, host: &mut Host) -> i32 {
         Ok(()) => match (&result, &p.types[p.funcs[p.main as usize].ret as usize]) {
             (V::E(1, payload), TyDef::Enum { variants, .. }) => {
                 let mut text = "error: ".to_owned();
-                if let (Some(v), Some(t)) = (payload.first(), variants[1].1.first()) { m.format(*t, v, &mut text); }
+                if let (Some(v), Some(t)) = (payload.first(), variants[1].1.first()) {
+                    match (v, m.def(*t)) {
+                        // Un código de la biblioteca se escribe con su explicación.
+                        (V::I(code), TyDef::Int(IntKind::I64)) => text += &m.host.report(*code),
+                        _ => m.format(*t, v, &mut text),
+                    }
+                }
                 let _ = m.host.print_error(&text);
                 1
             }
