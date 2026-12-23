@@ -1,13 +1,20 @@
 // Adivina un número del 1 al 100.
-// Uso: nexo run adivina.n
+// Uso: nexo run adivina.n [semilla]
 use std.app;
+use std.cli;
 use std.console;
 use std.parse;
 use std.random;
 use std.time;
 
 fn Main() -> Result<(), app.Error> {
-    var azar = random.New(time.UnixMillis());
+    // Con una semilla escrita sale siempre el mismo número: útil para probar.
+    var semilla = time.UnixMillis();
+    match cli.Get(0) {
+        Some(escrita) => { semilla = parse.I64(escrita)?; },
+        None => { }
+    }
+    var azar = random.New(semilla);
     let secreto = edit azar.Between(1, 100);
     var intentos = 0;
     console.Println("He pensado un número del 1 al 100.")?;

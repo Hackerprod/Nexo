@@ -1,0 +1,39 @@
+// EX05 del roadmap en la sintaxis oficial (F0-D15).
+fn Marcar(cuenta: edit I64) -> Bool {
+    cuenta = cuenta + 1
+    return true
+}
+
+fn Calcular(activo: view Bool, cuenta: edit I64) -> Result<I64, I64> {
+    var base: I64 = 3
+    let sumar = fn [copy base](x: view I64) -> I64 { return base + x; }
+    base = 100
+    let value = if activo and Marcar(edit cuenta) and not (base == 0) then {
+        let temporal: I64 = 5
+        value: temporal
+    } else 2
+    let resultado: Result<I64, I64> = Ok(sumar(value))
+    return match resultado {
+        Ok(n) => { value: Ok(n); },
+        Err(e) => { value: Err(e); }
+    }
+}
+
+fn Main() -> Result<(), I64> {
+    var cuenta: I64 = 0
+    let inactivo = Calcular(false, edit cuenta)?
+    if inactivo != 5 {
+        return Err(1)
+    }
+    if cuenta != 0 {
+        return Err(2)
+    }
+    let resultado = Calcular(true, edit cuenta)?
+    if resultado != 8 {
+        return Err(3)
+    }
+    if cuenta != 1 {
+        return Err(4)
+    }
+    return Ok(())
+}

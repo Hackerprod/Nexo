@@ -1,5 +1,5 @@
 // Suma una columna de importes por categoría en un CSV separado por comas o por punto y coma.
-// Uso: nexo run sumar_csv.n -- gastos.csv categoria importe
+// Uso: nexo run sumar_csv.n gastos.csv categoria importe
 use std.app;
 use std.cli;
 use std.console;
@@ -14,10 +14,11 @@ struct Total {
 }
 
 fn Columna(cabecera: view Array<String>, nombre: view String) -> Result<I64, app.Error> {
-    match cabecera.IndexOf(nombre) {
-        Some(posicion) => { return Ok(posicion); },
-        None => { return Err(app.Fail("no hay una columna «{nombre}»; hay: {text.Join(cabecera, ", ")}")); }
+    let posicion = cabecera.IndexOf(nombre);
+    if posicion.IsNone() {
+        return Err(app.Fail("no hay una columna «{nombre}»; hay: {text.Join(cabecera, ", ")}"));
     }
+    return Ok(posicion.Or(0));
 }
 
 fn Main() -> Result<(), app.Error> {

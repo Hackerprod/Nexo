@@ -1,0 +1,12 @@
+Órdenes: nueva <texto>, hecha <n>, borrar <n>, ver, salir
+No hay tareas.
+> 1. [ ] comprar café
+> 1. [ ] comprar café
+2. [ ] llamar a Íñigo
+> 1. [x] comprar café
+2. [ ] llamar a Íñigo
+> No hay ninguna tarea «9».
+> 1. [x] comprar café
+> No conozco «foo».
+> 1. [x] comprar café
+> 

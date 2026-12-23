@@ -217,6 +217,16 @@ externs! {
         h.mock_event("inspect", id, tag);
         Ext::Unit
     };
+    "mock_env" => |_, _| {
+        string(&std::env::var("NEXO_MOCK_ENV").ok().and_then(|path| read_text(&path).ok()).unwrap_or_default())
+    };
+    "mock_next" => |a, h| {
+        let queue = &mut h.mock_used[i(a, 0) as usize];
+        *queue += 1;
+        Ext::Int(*queue - 1)
+    };
+    "mock_id" => |a, _| Ext::Int(res(a, 0) - 1);
+    "mock_log" => |a, h| { let _ = h.print_error(s(a, 0)); Ext::Unit };
 }
 
 /// Suelta un recurso. Cerrar uno vacío o ya cerrado no hace nada.
@@ -366,6 +376,8 @@ pub struct Host {
     args: Vec<String>,
     files: Vec<Option<OpenFile>>,
     mocks: i64,
+    /// Respuestas ya usadas de cada cola simulada.
+    mock_used: [i64; 4],
     started: Instant,
     /// Último fallo con su ruta o mensaje, por si `Main` lo devuelve.
     last: (i64, String),
@@ -400,6 +412,7 @@ impl Host {
             args,
             files: Vec::new(),
             mocks: 0,
+            mock_used: [0; 4],
             started: Instant::now(),
             last: (0, String::new()),
         }
