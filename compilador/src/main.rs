@@ -1,4 +1,4 @@
-use nexo::{cgen, check, diag, fmt, interp, ir, naming, repl, rt, testing, toolchain};
+use nexo::{cgen, check, contracts, diag, fmt, interp, ir, naming, rename, repl, rt, testing, toolchain};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -10,6 +10,8 @@ Nexo
   nexo repl                             consola interactiva: escribe código y mira el resultado
   nexo fmt archivo.n… [--check]         da al código la forma oficial; con una carpeta, a todos sus .n
         --check        no escribe: falla si algo no la tiene
+        --fix-names    cambia en todo el programa los nombres fuera de la convención
+        --add-contracts  añade `with unrestricted` a las funciones públicas sin contrato
   nexo test [archivo.n o carpeta…]      ejecuta las funciones `fn Test…()`
         --doc          ejecuta los ejemplos de los .md y de los comentarios
         --filter TEXTO solo las que lleven ese texto en el nombre
@@ -54,8 +56,8 @@ fn sources(dir: &Path, out: &mut Vec<PathBuf>) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Cambia el archivo de una vez: o queda el texto nuevo entero o sigue el anterior.
-fn replace(path: &Path, old: &[u8], new: &str) -> std::io::Result<()> {
+/// Escribe al lado el texto nuevo de un archivo. Devuelve dónde está y a cuál sustituye.
+fn stage(path: &Path, old: &[u8], new: &[u8]) -> std::io::Result<(PathBuf, PathBuf)> {
     use std::io::Write;
     // Con un enlace se cambia el archivo al que apunta, no el enlace.
     let path = std::fs::canonicalize(path)?;
@@ -65,59 +67,135 @@ fn replace(path: &Path, old: &[u8], new: &str) -> std::io::Result<()> {
     let temp = path.with_file_name(name);
     let done = (|| {
         let mut f = std::fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
-        f.write_all(new.as_bytes())?;
+        f.write_all(new)?;
         f.sync_all()?;
         drop(f);
         std::fs::set_permissions(&temp, rights)?;
         if std::fs::read(&path)? != old { return Err(std::io::Error::other("ha cambiado mientras se leía; vuelve a intentarlo")); }
-        std::fs::rename(&temp, &path)
+        Ok(())
     })();
-    if done.is_err() { let _ = std::fs::remove_file(&temp); }
-    done
+    if let Err(e) = done { let _ = std::fs::remove_file(&temp); return Err(e); }
+    Ok((temp, path))
+}
+/// Cambia unos archivos: quedan todos con su texto nuevo o siguen todos con el anterior.
+fn replace(list: &[(PathBuf, Vec<u8>, Vec<u8>)]) -> Result<(), (PathBuf, std::io::Error)> {
+    let mut ready = vec![];
+    let undo = |ready: &[(PathBuf, PathBuf)]| for (temp, _) in ready { let _ = std::fs::remove_file(temp); };
+    for (path, old, new) in list {
+        match stage(path, old, new) { Ok(x) => ready.push(x), Err(e) => { undo(&ready); return Err((path.clone(), e)); } }
+    }
+    for i in 0..ready.len() {
+        let Err(e) = std::fs::rename(&ready[i].0, &ready[i].1) else { continue };
+        undo(&ready[i..]);
+        for (path, old, new) in &list[..i] { if let Ok((temp, path)) = stage(path, new, old) { let _ = std::fs::rename(temp, path); } }
+        return Err((list[i].0.clone(), e));
+    }
+    Ok(())
+}
+
+/// Una ruta como la escribiría quien está en esta carpeta.
+fn near(path: &Path) -> String {
+    let here = std::env::current_dir().and_then(std::fs::canonicalize).unwrap_or_default();
+    let text = path.strip_prefix(&here).unwrap_or(path).to_string_lossy().into_owned();
+    text.strip_prefix(r"\\?\").map(str::to_owned).unwrap_or(text)
+}
+fn count(n: usize, one: &str, many: &str) -> String { if n == 1 { format!("1 {one}") } else { format!("{n} {many}") } }
+
+/// `--fix-names`. Con `only_check` solo dice lo que lo impide.
+fn fix_names(files: &[PathBuf], only_check: bool) -> u8 {
+    let (mut code, mut plans) = (0, vec![]);
+    for p in rename::plans(files) {
+        match p {
+            Ok(p) => plans.push(p),
+            Err(rename::Trouble::Errors(e)) => {
+                for d in &e.1 { eprintln!("{}", diag::render(&e.0, d)); }
+                code = 1;
+            }
+            Err(rename::Trouble::Part { module, of }) => {
+                eprintln!("error: `{}` es un módulo de `{}`: da también ese archivo, para cambiar los nombres en los dos", near(&module), near(&of));
+                code = 1;
+            }
+        }
+    }
+    let texts: std::collections::HashMap<PathBuf, String> = plans.iter().flat_map(|p| &p.all).filter_map(|p| Some((p.clone(), std::fs::read_to_string(p).ok()?))).collect();
+    let place = |(path, start): &rename::Place| {
+        let text = texts.get(path).map_or("", |t| t.strip_prefix('\u{feff}').unwrap_or(t));
+        let (line, col, _) = diag::position(text, *start);
+        format!("{}:{line}:{col}", near(path))
+    };
+    for b in plans.iter().flat_map(|p| &p.blocked) { eprintln!("{}: `{}` no puede llamarse `{}`: {}", place(&b.at), b.old, b.new, b.why); code = 1; }
+    for k in plans.iter().flat_map(|p| &p.kept) { eprintln!("{}: `{}` se queda así y no `{}`: {}", place(&k.at), k.old, k.new, k.why); }
+    if only_check { return code; }
+    if code != 0 { eprintln!("no se ha cambiado ningún archivo"); return code; }
+    let mut list = vec![];
+    for (path, old, new) in plans.iter().flat_map(|p| &p.files) {
+        let bytes = std::fs::read(path).unwrap_or_default();
+        let mark = if bytes.starts_with(b"\xEF\xBB\xBF") { "\u{feff}" } else { "" };
+        if bytes[mark.len()..] != *old.as_bytes() { eprintln!("error: {} ha cambiado mientras se leía; vuelve a intentarlo", near(path)); return 2; }
+        list.push((path.clone(), bytes, format!("{mark}{new}").into_bytes()));
+    }
+    if let Err((path, e)) = replace(&list) { eprintln!("error: no puedo escribir {}: {e}\nno se ha cambiado ningún archivo", near(&path)); return 2; }
+    let changes: Vec<_> = plans.iter().flat_map(|p| &p.changes).collect();
+    for c in &changes { println!("{}: `{}` ahora es `{}`, en {}", place(&c.at), c.old, c.new, count(c.sites, "sitio", "sitios")); }
+    0
 }
 
 fn format(args: &[String]) -> u8 {
-    let (mut only_check, mut files, mut code) = (false, vec![], 0);
+    let (mut only_check, mut names, mut contracts, mut files, mut code) = (false, false, false, vec![], 0);
     for a in args {
         match a.as_str() {
             "--check" => only_check = true,
+            "--fix-names" => names = true,
+            "--add-contracts" => contracts = true,
             x if x.starts_with('-') => { eprintln!("opción desconocida: {x}"); return 2; }
             x if Path::new(x).is_dir() => if let Err(e) = sources(Path::new(x), &mut files) { eprintln!("error: no puedo leer {x}: {e}"); code = 2; },
             x => files.push(x.into()),
         }
     }
     if files.is_empty() && code == 0 {
-        if args.iter().all(|a| a.starts_with('-')) { eprintln!("uso: nexo fmt archivo.n… [--check]"); } else { eprintln!("error: no hay ningún archivo .n"); }
+        if args.iter().all(|a| a.starts_with('-')) { eprintln!("uso: nexo fmt archivo.n… [--check] [--fix-names] [--add-contracts]"); } else { eprintln!("error: no hay ningún archivo .n"); }
         return 2;
     }
-    let (mut changed, mut odd, mut wrong) = (0, 0, 0);
+    if names {
+        let c = fix_names(&files, only_check);
+        if c != 0 && !only_check { return c; }
+        code = code.max(c);
+    }
+    let (mut changed, mut odd, mut wrong, mut open) = (0, 0, 0, 0);
     for path in &files {
         let name = path.display().to_string();
         let bytes = match std::fs::read(path) { Ok(b) => b, Err(e) => { eprintln!("error: no puedo leer {name}: {e}"); code = 2; continue; } };
         let Ok(src) = std::str::from_utf8(&bytes) else { eprintln!("error: {name} no es texto UTF-8"); code = 2; continue };
         let text = src.strip_prefix('\u{feff}').unwrap_or(src);
-        let new = match fmt::format(0, text) {
+        let added = if contracts { contracts::add(0, text).ok().filter(|a| !a.names.is_empty()) } else { None };
+        let new = match fmt::format(0, added.as_ref().map_or(text, |a| &a.text)) {
             Ok(n) => n,
             Err(fmt::Fail::Syntax(d)) => { eprintln!("{}", diag::render(&[(name, text.into())], &d)); wrong += 1; code = code.max(1); continue; }
             Err(fmt::Fail::Changed) => { eprintln!("error: no sé dar forma a {name} sin cambiar lo que dice, así que lo dejo como está; es un fallo de Nexo"); code = 2; continue; }
         };
+        let base = added.as_ref().map_or(text, |a| &a.text);
         for o in naming::check(&new.ast) {
-            let (line, col, _) = diag::position(text, o.span.start);
-            eprintln!("{name}:{line}:{col}: `{}` debería llamarse `{}`", o.name, o.want);
             odd += 1;
+            // Con `--fix-names` ya se ha dicho por qué se queda.
+            if names && !only_check { continue; }
+            let (line, col, _) = diag::position(base, o.span.start);
+            eprintln!("{name}:{line}:{col}: `{}` debería llamarse `{}`", o.name, o.want);
         }
+        let functions = added.map_or(vec![], |a| a.names);
+        open += functions.len();
+        if only_check { for f in &functions { let (line, col, _) = diag::position(text, f.span.start); eprintln!("{name}:{line}:{col}: `{}` es pública y no dice su contrato", f.name); } }
         if new.text == src { continue; }
         changed += 1;
         if only_check { println!("sin formato: {name}"); continue; }
-        match replace(path, &bytes, &new.text) {
-            Ok(()) => println!("formateado: {name}"),
-            Err(e) => { eprintln!("error: no puedo escribir {name}: {e}"); changed -= 1; code = 2; }
+        match replace(&[(path.clone(), bytes.clone(), new.text.into_bytes())]) {
+            Ok(()) => println!("formateado: {name}{}", if functions.is_empty() { String::new() } else { format!(", con `with unrestricted` en {}", count(functions.len(), "función", "funciones")) }),
+            Err((_, e)) => { eprintln!("error: no puedo escribir {name}: {e}"); changed -= 1; open -= functions.len(); code = 2; }
         }
     }
-    let count = |n: usize, one: &str, many: &str| if n == 1 { format!("1 {one}") } else { format!("{n} {many}") };
     let mut parts = vec![count(files.len(), "archivo", "archivos")];
     parts.push(if only_check { format!("{changed} sin formato") } else { count(changed, "cambiado", "cambiados") });
     if odd > 0 { parts.push(count(odd, "nombre fuera de la convención", "nombres fuera de la convención")); }
+    if open > 0 && only_check { parts.push(count(open, "función pública sin contrato", "funciones públicas sin contrato")); }
     if wrong > 0 { parts.push(format!("{wrong} con errores, sin tocar")); }
     println!("{}", parts.join(", "));
     if only_check && changed + odd > 0 { code = code.max(1); }

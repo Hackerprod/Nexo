@@ -32,6 +32,7 @@ struct Seen { files: Vec<File>, sites: BTreeMap<Place, (u32, Target)>, wrong: Ve
 /// Textos cambiados, por su ruta completa.
 type Texts = HashMap<PathBuf, String>;
 
+fn bare_text(s: &str) -> &str { s.strip_prefix('\u{feff}').unwrap_or(s) }
 fn whole(path: &str) -> PathBuf { std::fs::canonicalize(path).unwrap_or_else(|_| path.into()) }
 
 /// `known`: los archivos del programa, si ya se saben, para leerlos de `texts`.
@@ -459,35 +460,83 @@ pub struct Plan {
 /// Qué nombre nuevo toma cada declaración.
 type Names = BTreeMap<Target, (String, String)>;
 
-/// Los programas cuyas raíces son `roots`, que comparten archivos: o cambian todos o ninguno.
-pub fn plan(roots: &[String]) -> Result<Plan, Box<check::Rejected>> {
-    let wants = |s: &Seen| -> (Names, Vec<Stay>) {
-        let (mut names, mut kept) = (Names::new(), vec![]);
-        for w in &s.wrong {
-            let (old, new) = (w.odd.name.clone(), w.odd.want.clone());
-            match &w.keep { Some(why) => kept.push(Stay { at: w.at.clone(), old, new, why: why.clone() }), None => { names.insert(w.target.clone(), (old, new)); } }
-        }
-        (names, kept)
-    };
-    rename(roots, wants)
+/// Los módulos que declara un archivo. Vale aunque tenga errores.
+fn declares(path: &Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(path) else { return vec![] };
+    let Ok(toks) = lex::lex(0, bare_text(&text)) else { return vec![] };
+    toks.windows(2).filter_map(|t| match (&t[0].tok, &t[1].tok) { (lex::Tok::Kw("mod"), lex::Tok::Name(n)) => Some(n.clone()), _ => None }).collect()
+}
+/// El archivo de un módulo suyo: al lado si es la raíz de un programa, y si no en su carpeta.
+fn child(path: &Path, name: &str) -> PathBuf {
+    let inner = path.with_extension("").join(format!("{name}.n"));
+    let file = if inner.is_file() { inner } else { path.with_file_name(format!("{name}.n")) };
+    std::fs::canonicalize(&file).unwrap_or(file)
+}
+/// Los archivos que tienen a `path` por módulo.
+fn parents(path: &Path) -> Vec<PathBuf> {
+    let Some(dir) = path.parent() else { return vec![] };
+    let mut near: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().filter_map(|e| Some(e.ok()?.path())).filter(|p| p != path && p.extension().is_some_and(|x| x == "n")).collect();
+    near.push(dir.with_extension("n"));
+    near.retain(|p| declares(p).iter().any(|n| child(p, n) == path));
+    near.sort();
+    near
 }
 
-/// Como `plan`, con los nombres que diga `wants`.
-fn rename(roots: &[String], wants: impl Fn(&Seen) -> (Names, Vec<Stay>)) -> Result<Plan, Box<check::Rejected>> {
-    let seen = roots.iter().map(|r| Ok((r.clone(), see(r, &[], &Texts::new())?))).collect::<Result<Vec<_>, Box<check::Rejected>>>()?;
+/// Un programa que no se puede cambiar: sus errores, o de qué otro archivo es módulo.
+pub enum Trouble { Errors(Box<check::Rejected>), Part { module: PathBuf, of: PathBuf } }
+
+/// Qué cambiar en los programas que forman `files`. Los que comparten un módulo van en un mismo plan.
+pub fn plans(files: &[PathBuf]) -> Vec<Result<Plan, Trouble>> {
+    let given: BTreeSet<PathBuf> = files.iter().map(|f| std::fs::canonicalize(f).unwrap_or_else(|_| f.clone())).collect();
+    let inner: HashSet<PathBuf> = given.iter().flat_map(|f| declares(f).into_iter().map(|n| child(f, &n)).collect::<Vec<_>>()).collect();
+    let mut out = vec![];
+    let mut groups: Vec<(HashSet<PathBuf>, Vec<(String, Seen)>)> = vec![];
+    for f in files {
+        let path = whole(&f.to_string_lossy());
+        if inner.contains(&path) || groups.iter().any(|g| g.1.iter().any(|s| whole(&s.0) == path)) { continue; }
+        if let Some(of) = parents(&path).into_iter().next() { out.push(Err(Trouble::Part { module: path, of })); continue; }
+        let root = f.to_string_lossy().into_owned();
+        let seen = match see(&root, &[], &Texts::new()) { Ok(s) => s, Err(e) => { out.push(Err(Trouble::Errors(e))); continue; } };
+        let mut mine: HashSet<PathBuf> = seen.files.iter().filter(|f| !f.std).map(|f| f.path.clone()).collect();
+        let mut all = vec![];
+        for (paths, programs) in std::mem::take(&mut groups) {
+            if paths.is_disjoint(&mine) { groups.push((paths, programs)); } else { mine.extend(paths); all.extend(programs); }
+        }
+        all.push((root, seen));
+        groups.push((mine, all));
+    }
+    for (_, seen) in groups {
+        let plan = rename(&seen, wanted);
+        // Otro programa que use un módulo de estos dejaría de encontrar sus nombres.
+        let part = plan.files.iter().find_map(|f| Some((f.0.clone(), parents(&f.0).into_iter().find(|p| !plan.all.contains(p))?)));
+        out.push(match part { Some((module, of)) => Err(Trouble::Part { module, of }), None => Ok(plan) });
+    }
+    out
+}
+
+fn wanted(s: &Seen) -> (Names, Vec<Stay>) {
+    let (mut names, mut kept) = (Names::new(), vec![]);
+    for w in &s.wrong {
+        let (old, new) = (w.odd.name.clone(), w.odd.want.clone());
+        match &w.keep { Some(why) => kept.push(Stay { at: w.at.clone(), old, new, why: why.clone() }), None => { names.insert(w.target.clone(), (old, new)); } }
+    }
+    (names, kept)
+}
+
+/// Cambia en unos programas los nombres que diga `wants`: en todos o en ninguno.
+fn rename(seen: &[(String, Seen)], wants: impl Fn(&Seen) -> (Names, Vec<Stay>)) -> Plan {
     let (mut names, mut plan) = (Names::new(), Plan::default());
-    for (_, s) in &seen {
+    for (_, s) in seen {
         let (n, kept) = wants(s);
         names.extend(n);
         for k in kept { if !plan.kept.iter().any(|x| x.at == k.at) { plan.kept.push(k); } }
     }
-    // Lo que se queda en un sitio se queda en todos.
     let all: BTreeMap<&PathBuf, &str> = seen.iter().flat_map(|s| s.1.files.iter().filter(|f| !f.std).map(|f| (&f.path, f.text.as_str()))).collect();
     plan.all = all.keys().map(|p| (*p).clone()).collect();
     let list: Vec<Target> = names.keys().cloned().collect();
     let place = |t: &Target| if let Target::At(p) = t { p.clone() } else { unreachable!() };
 
-    let try_ = |set: &BTreeSet<Target>| attempt(&seen, &all, &names, set);
+    let try_ = |set: &BTreeSet<Target>| attempt(seen, &all, &names, set);
     let mut done = BTreeSet::new();
     let full: BTreeSet<_> = list.iter().cloned().collect();
     match if full.is_empty() { Ok(Texts::new()) } else { try_(&full) } {
@@ -521,7 +570,7 @@ fn rename(roots: &[String], wants: impl Fn(&Seen) -> (Names, Vec<Stay>)) -> Resu
     }
     plan.blocked.sort_by(|a, b| a.at.cmp(&b.at));
     plan.kept.sort_by(|a, b| a.at.cmp(&b.at));
-    Ok(plan)
+    plan
 }
 
 /// Cambia los nombres de `set` y mira que los programas sigan siendo los mismos.
@@ -631,9 +680,9 @@ mod tests {
                     }
                     (n, vec![])
                 };
-                let Ok(plan) = rename(&[root.clone()], wants) else { continue };
+                let Ok(seen) = see(&root, &[], &Texts::new()) else { continue };
+                let plan = rename(&[(root.clone(), seen)], wants);
                 for b in plan.blocked { bad.push(format!("{root}: `{}` {}", b.old, b.why)); }
-                if let Ok(d) = std::env::var("DUMP") { for f in &plan.files { std::fs::write(Path::new(&d).join(f.0.file_name().unwrap()), &f.2).unwrap(); } }
                 programs += 1;
                 names += plan.changes.len();
             }
