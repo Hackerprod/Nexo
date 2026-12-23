@@ -22,10 +22,6 @@ pub fn TryAdd(a: view I64, b: view I64) -> Result<I64, I64> {
     return Ok(a + b);
 }
 
-extend I64 {
-    pub fn TryAdd(self: view, other: view I64) -> Result<I64, I64> { return TryAdd(self, other); }
-}
-
 extend Option<T> {
     pub fn IsSome(self: view) -> Bool { match self { Some(_) => { return true; }, None => { return false; } } }
     pub fn IsNone(self: view) -> Bool { return not self.IsSome(); }
