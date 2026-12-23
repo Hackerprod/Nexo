@@ -1,0 +1,10 @@
+mock-resource:open:0:1
+mock-resource:open:1:2
+mock-resource:open:2:3
+mock-resource:inspect:1:2
+mock-resource:inspect:2:3
+mock-resource:close:2:3
+mock-resource:open:3:4
+mock-resource:close:0:1
+mock-resource:close:1:2
+mock-resource:close:3:4

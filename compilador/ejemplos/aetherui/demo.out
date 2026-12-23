@@ -1,0 +1,6 @@
+reglas: 3
+AetherUI pide medir: Aceptar
+fila: x 0.0, y 0.0, 340.0 x 80.0
+uno: x 20.0, y 20.0, 144.0 x 40.0
+dos: x 176.0, y 20.0, 144.0 x 40.0
+en 200,40 está: dos

@@ -1,0 +1,12 @@
+// Errores. Toda la biblioteca usa el mismo tipo, así que `?` los junta sin conversiones.
+// Los códigos de la biblioteca son negativos; un programa puede usar números positivos o `Fail`.
+pub type Error = I64;
+
+// Texto de un código, por ejemplo «no existe el archivo o la carpeta».
+@extern("app_describe") pub fn Describe(error: view I64) -> String;
+
+// Como Describe, con la ruta o el mensaje si es el último fallo ocurrido.
+@extern("app_report") pub fn Report(error: view I64) -> String;
+
+// Error propio con su mensaje: `return Err(app.Fail("falta el nombre"));`
+@extern("app_fail") pub fn Fail(message: view String) -> I64;

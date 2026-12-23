@@ -1,0 +1,378 @@
+/* Nexo: núcleo de la biblioteca de ejecución. Se incrusta en el .c generado.
+   Compila en gcc, clang y MSVC (/std:c11). Todo es `static` con prefijo nx_. */
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#define _CRT_SECURE_NO_WARNINGS
+#include <windows.h>
+#include <fcntl.h>
+#include <io.h>
+#else
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include <pthread.h>
+#include <unistd.h>
+#endif
+#include <stdint.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#include <float.h>
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+#define NX_CL
+#define NX_SYMBOL(s)
+#define NX_NORETURN __declspec(noreturn)
+#define NX_COLD __declspec(noinline)
+#define NX_INLINE static __forceinline
+#define NX_UNLIKELY(x) (x)
+#define NX_UNREACHABLE() __assume(0)
+#define nx_sp() ((char*)_AddressOfReturnAddress())
+#else
+#ifdef __APPLE__
+#define NX_SYMBOL(s) __asm__("_" s)
+#else
+#define NX_SYMBOL(s) __asm__(s)
+#endif
+#define NX_NORETURN __attribute__((noreturn))
+#define NX_COLD __attribute__((noinline,cold,unused))
+#define NX_INLINE static inline __attribute__((always_inline,unused))
+#define NX_UNLIKELY(x) __builtin_expect(!!(x),0)
+#define NX_UNREACHABLE() __builtin_unreachable()
+#define nx_sp() ((char*)__builtin_frame_address(0))
+#endif
+
+typedef int64_t nx_i64;
+typedef uint64_t nx_u64;
+typedef uint8_t nx_bool;
+typedef uint8_t nx_unit;
+typedef void* nx_ptr; /* de una librería de C; 0 = vacío */
+/* Recurso: número (0 = vacío) y etiqueta. Su destructor es nx_drop_<tipo>(nx_res). */
+typedef struct { nx_i64 id, tag; } nx_res;
+#define NX_VACIO 255 /* etiqueta de un enum cuyo contenido ya se movió: soltarlo no hace nada */
+
+static int nx_argc;
+static char** nx_argv;
+
+/* ---- Salida con búfer ---- */
+static char nx_obuf[65536];
+static size_t nx_olen;
+static void nx_write_all(FILE* f, const char* p, size_t n) { if (n) fwrite(p, 1, n, f); }
+static void nx_out_flush(void) { nx_write_all(stdout, nx_obuf, nx_olen); nx_olen = 0; fflush(stdout); }
+static void nx_out_bytes(const char* p, nx_i64 len) {
+  size_t n = (size_t)len;
+  if (n > sizeof nx_obuf - nx_olen) {
+    nx_write_all(stdout, nx_obuf, nx_olen); nx_olen = 0;
+    if (n >= sizeof nx_obuf) { nx_write_all(stdout, p, n); return; }
+  }
+  if (n) memcpy(nx_obuf + nx_olen, p, n);
+  nx_olen += n;
+}
+static nx_bool nx_tty; /* hay una persona mirando: cada línea se ve al momento */
+static void nx_out_end(void) { nx_out_bytes("\n", 1); if (nx_tty) nx_out_flush(); }
+static void nx_err_bytes(const char* p, nx_i64 n) { nx_out_flush(); nx_write_all(stderr, p, (size_t)n); fflush(stderr); }
+
+/* ---- Fallos: terminan el proceso con código 101 ----
+   Una posición empaqueta archivo (16 bits), línea (28) y columna (20). */
+static nx_u64 nx_here; /* posición de la última llamada a la biblioteca */
+/* Recursos abiertos, para cerrarlos si el programa falla: del último al primero. */
+typedef struct { nx_res r; void (*drop)(nx_res); } nx_live;
+static nx_live* nx_opened; static size_t nx_open_n, nx_open_c;
+static void nx_track(nx_res r, void (*drop)(nx_res)) {
+  if (nx_open_n == nx_open_c) { size_t c = nx_open_c ? nx_open_c * 2 : 16; nx_live* p = (nx_live*)realloc(nx_opened, c * sizeof *p); if (!p) { drop(r); return; } nx_opened = p; nx_open_c = c; }
+  nx_opened[nx_open_n].r = r; nx_opened[nx_open_n++].drop = drop;
+}
+static void nx_untrack(nx_i64 id, void (*drop)(nx_res)) {
+  size_t i; for (i = nx_open_n; i-- > 0;) if (nx_opened[i].r.id == id && nx_opened[i].drop == drop) {
+    memmove(nx_opened + i, nx_opened + i + 1, (--nx_open_n - i) * sizeof *nx_opened); return;
+  }
+}
+static void nx_close_all(void) { while (nx_open_n) { nx_live o = nx_opened[--nx_open_n]; o.drop(o.r); } }
+static NX_NORETURN NX_COLD void nx_fail(nx_u64 at, const char* msg) {
+  nx_out_flush(); nx_close_all();
+  fprintf(stderr, "fallo: %s en %s:%u:%u\n", msg, nx_files[at >> 48], (unsigned)(at >> 20 & 0xFFFFFFF), (unsigned)(at & 0xFFFFF));
+  fflush(stderr); exit(101);
+}
+static NX_NORETURN NX_COLD void nx_panic(const char* msg) { nx_fail(nx_here, msg); }
+static NX_NORETURN NX_COLD void nx_oom(void) { nx_out_flush(); nx_close_all(); fputs("fallo: no queda memoria\n", stderr); fflush(stderr); exit(101); }
+static NX_NORETURN NX_COLD void nx_fail_index(nx_u64 at, nx_i64 i, nx_bool big, nx_i64 n) {
+  char b[128];
+  if (big) snprintf(b, sizeof b, "índice %llu fuera de rango (longitud %lld)", (unsigned long long)i, (long long)n);
+  else snprintf(b, sizeof b, "índice %lld fuera de rango (longitud %lld)", (long long)i, (long long)n);
+  nx_fail(at, b);
+}
+
+/* ---- Memoria ---- */
+static void* nx_alloc(size_t n) { void* p = malloc(n ? n : 1); if (!p) nx_oom(); return p; }
+static void* nx_zalloc(size_t n) { void* p = calloc(1, n ? n : 1); if (!p) nx_oom(); return p; }
+static void* nx_realloc(void* q, size_t n) { void* p = realloc(q, n ? n : 1); if (!p) nx_oom(); return p; }
+static void nx_free(void* p) { free(p); }
+static size_t nx_bytes(nx_i64 n, size_t each) {
+  if (n < 0 || (nx_u64)n > (nx_u64)PTRDIFF_MAX / each) nx_oom();
+  return (size_t)n * each;
+}
+
+/* ---- String: UTF-8 inmutable. Copiar y trocear comparten el búfer ---- */
+typedef struct { nx_i64 rc, used, cap; char data[1]; } nx_strbuf;
+typedef struct { const char* p; nx_i64 n; nx_strbuf* b; } nx_str;
+#define NX_STR(s) { s, (nx_i64)sizeof(s) - 1, 0 }
+static nx_strbuf* nx_strbuf_new(nx_i64 cap) {
+  nx_strbuf* b = (nx_strbuf*)nx_alloc(offsetof(nx_strbuf, data) + nx_bytes(cap, 1));
+  b->rc = 1; b->used = 0; b->cap = cap; return b;
+}
+static nx_str nx_str_lit(const char* s) { nx_str r; r.p = s; r.n = (nx_i64)strlen(s); r.b = 0; return r; }
+static nx_str nx_str_new(const char* p, nx_i64 n) {
+  nx_str r; r.p = ""; r.n = n; r.b = 0;
+  if (n) { r.b = nx_strbuf_new(n); memcpy(r.b->data, p, (size_t)n); r.b->used = n; r.p = r.b->data; }
+  return r;
+}
+NX_INLINE nx_str nx_str_copy(const nx_str* s) { if (s->b) s->b->rc++; return *s; }
+NX_INLINE void nx_str_drop(nx_str* s) { if (s->b && --s->b->rc == 0) nx_free(s->b); }
+static nx_str nx_str_slice(const nx_str* s, nx_i64 from, nx_i64 len) {
+  nx_str r; r.p = s->p + from; r.n = len; r.b = len ? s->b : 0; if (r.b) r.b->rc++; else if (!len) r.p = ""; return r;
+}
+static char* nx_str_cz(const nx_str* s) { char* z = (char*)nx_alloc((size_t)s->n + 1); if (s->n) memcpy(z, s->p, (size_t)s->n); z[s->n] = 0; return z; }
+NX_INLINE nx_bool nx_str_eq(const nx_str* a, const nx_str* b) { return a->n == b->n && (a->n == 0 || a->p == b->p || memcmp(a->p, b->p, (size_t)a->n) == 0); }
+static int nx_str_cmp(const nx_str* a, const nx_str* b) {
+  nx_i64 n = a->n < b->n ? a->n : b->n; int c = n ? memcmp(a->p, b->p, (size_t)n) : 0;
+  return c ? (c < 0 ? -1 : 1) : a->n < b->n ? -1 : a->n > b->n;
+}
+/* Añadir al final de un texto recién construido es amortizado O(1): si su búfer termina
+   justo ahí y le sobra sitio, se escribe detrás sin que nadie más pueda verlo. */
+static nx_str nx_str_concat(int count, const nx_str* const* s) {
+  nx_i64 total = 0; int i; nx_str r; nx_strbuf* b; char* to;
+  for (i = 0; i < count; i++) { if (s[i]->n > INT64_MAX - total) nx_oom(); total += s[i]->n; }
+  if (!total) return nx_str_lit("");
+  b = s[0]->b;
+  if (b && s[0]->p + s[0]->n == b->data + b->used && b->cap - b->used >= total - s[0]->n) {
+    b->rc++; r.p = s[0]->p; to = b->data + b->used; b->used += total - s[0]->n; i = 1;
+  } else {
+    b = nx_strbuf_new(s[0]->b ? (total < INT64_MAX / 2 ? total * 2 : total) : total); b->used = total; r.p = to = b->data; i = 0;
+  }
+  for (; i < count; i++) if (s[i]->n) { memcpy(to, s[i]->p, (size_t)s[i]->n); to += s[i]->n; }
+  r.n = total; r.b = b; return r;
+}
+
+/* Constructor de texto: `nx_sb b = {0};` … `nx_sb_done(&b)`. */
+typedef struct { nx_strbuf* b; } nx_sb;
+static char* nx_sb_room(nx_sb* s, nx_i64 n) {
+  nx_i64 used, cap;
+  if (!s->b) s->b = nx_strbuf_new(n < 64 ? 64 : n);
+  used = s->b->used; cap = s->b->cap;
+  if (cap - used < n) {
+    if (n > INT64_MAX / 4 || cap > INT64_MAX / 4) nx_oom();
+    cap = cap * 2 > used + n ? cap * 2 : used + n;
+    s->b = (nx_strbuf*)nx_realloc(s->b, offsetof(nx_strbuf, data) + nx_bytes(cap, 1)); s->b->cap = cap;
+  }
+  return s->b->data + used;
+}
+static void nx_sb_put(nx_sb* s, const char* p, nx_i64 n) { if (n) { memcpy(nx_sb_room(s, n), p, (size_t)n); s->b->used += n; } }
+static void nx_sb_char(nx_sb* s, char c) { *nx_sb_room(s, 1) = c; s->b->used++; }
+static void nx_sb_cstr(nx_sb* s, const char* p) { nx_sb_put(s, p, (nx_i64)strlen(p)); }
+static nx_str nx_sb_done(nx_sb* s) {
+  nx_str r; if (!s->b || !s->b->used) { nx_free(s->b); s->b = 0; return nx_str_lit(""); }
+  r.p = s->b->data; r.n = s->b->used; r.b = s->b; s->b = 0; return r;
+}
+
+/* Escribe lo construido en la salida, con salto de línea, y conserva el búfer para la próxima. */
+static nx_sb nx_line;
+static void nx_out_line(void) { nx_out_bytes(nx_line.b ? nx_line.b->data : "", nx_line.b ? nx_line.b->used : 0); if (nx_line.b) nx_line.b->used = 0; nx_out_end(); }
+static NX_NORETURN NX_COLD void nx_fail_str(nx_u64 at, const nx_str* s) { nx_fail(at, nx_str_cz(s)); }
+
+/* ---- Array<T>: { T* p; nx_i64 n, c; } ---- */
+static NX_COLD void* nx_array_grow(void* p, nx_i64* c, size_t each) {
+  if (*c > INT64_MAX / 2) nx_oom();
+  *c = *c < 4 ? 4 : *c * 2; return nx_realloc(p, nx_bytes(*c, each));
+}
+
+/* Array<String> y Array<I64> tienen nombre fijo porque los usa la biblioteca. */
+typedef struct { nx_str* p; nx_i64 n, c; } nx_strs;
+typedef struct { nx_i64* p; nx_i64 n, c; } nx_i64s;
+static void nx_strs_push(nx_strs* a, nx_str s) { if (a->n == a->c) a->p = (nx_str*)nx_array_grow(a->p, &a->c, sizeof s); a->p[a->n++] = s; }
+static void nx_i64s_push(nx_i64s* a, nx_i64 v) { if (a->n == a->c) a->p = (nx_i64*)nx_array_grow(a->p, &a->c, sizeof v); a->p[a->n++] = v; }
+static void nx_strs_drop(nx_strs* a) { while (a->n) nx_str_drop(&a->p[--a->n]); nx_free(a->p); a->p = 0; a->c = 0; }
+static void nx_i64s_drop(nx_i64s* a) { nx_free(a->p); a->p = 0; a->n = a->c = 0; }
+
+/* ---- Texto de los valores básicos ---- */
+static int nx_u64_text(char* end, nx_u64 u) { char* p = end; do { *--p = (char)('0' + u % 10); u /= 10; } while (u); return (int)(end - p); }
+static int nx_i64_text(char* end, nx_i64 v) {
+  int n = nx_u64_text(end, v < 0 ? (nx_u64)0 - (nx_u64)v : (nx_u64)v); if (v < 0) end[-++n] = '-'; return n;
+}
+static void nx_sb_i64(nx_sb* s, nx_i64 v) { char b[24]; int n = nx_i64_text(b + 24, v); nx_sb_put(s, b + 24 - n, n); }
+static void nx_sb_u64(nx_sb* s, nx_u64 v) { char b[24]; int n = nx_u64_text(b + 24, v); nx_sb_put(s, b + 24 - n, n); }
+static void nx_out_i64(nx_i64 v) { char b[24]; int n = nx_i64_text(b + 24, v); nx_out_bytes(b + 24 - n, n); }
+static void nx_out_u64(nx_u64 v) { char b[24]; int n = nx_u64_text(b + 24, v); nx_out_bytes(b + 24 - n, n); }
+static nx_bool nx_same_float(const char* t, double x, nx_bool single) { return single ? strtof(t, 0) == (float)x : strtod(t, 0) == x; }
+/* Pasa t = "d.ddde±x" al siguiente número con los mismos dígitos; 0 si no hay. */
+static nx_bool nx_next_digits(char* t, int digits) {
+  char m[24]; int i, n, ex = atoi(strchr(t, 'e') + 1); nx_u64 d = 0;
+  for (i = 0; t[i] != 'e'; i++) if (t[i] >= '0' && t[i] <= '9') d = d * 10 + (nx_u64)(t[i] - '0');
+  n = nx_u64_text(m + 24, d + 1); if (n != digits) return 0;
+  snprintf(t, 40, "%c%s%.*se%d", m[24 - n], n > 1 ? "." : "", n - 1, m + 25 - n, ex); return 1;
+}
+/* Dígitos más cortos que vuelven al mismo valor y, entre ellos, los más próximos; un empate
+   exacto va hacia arriba, como en Rust. x > 0 y finito. Deja "d.ddde±x" en t. */
+static void nx_float_digits(char* t, double x, nx_bool single) {
+  int sure = single ? 6 : 15, most = single ? 9 : 17, p, e;
+  double low = single ? 1.17549435082228751e-38 : 2.2250738585072014e-308;
+  nx_bool uneven = frexp(x, &e) == 0.5; /* potencia de 2: el margen inferior es la mitad */
+  for (p = x < low ? 1 : sure; p <= most; p++) {
+    snprintf(t, 40, "%.*e", p - 1, x);
+    if (p < most && !nx_same_float(t, x, single)) {
+      if (uneven && nx_next_digits(t, p) && nx_same_float(t, x, single)) return;
+      continue;
+    }
+    if (uneven || p > sure) { /* ¿empate exacto entre este y el siguiente? */
+      char big[80], up[40]; int i = p + (p > 1);
+      snprintf(big, sizeof big, "%.*e", p + 24, x);
+      if (p == 1) i = 2;
+      if (big[i] == '5' && strspn(big + i + 1, "0") == 24 && (strcpy(up, t), !strncmp(big, t, (size_t)(p + (p > 1)))) && nx_next_digits(up, p) && nx_same_float(up, x, single)) strcpy(t, up);
+    }
+    return;
+  }
+}
+static int nx_float_text(char* out, double x, nx_bool single) { /* out: al menos 40 bytes */
+  char t[40], d[24]; int n = 0, k = 0, ex, i;
+  if (x != x) { memcpy(out, "NaN", 3); return 3; }
+  if (signbit(x)) { out[k++] = '-'; x = -x; }
+  if (x == 0) { memcpy(out + k, "0.0", 3); return k + 3; }
+  if (x > DBL_MAX) { memcpy(out + k, "inf", 3); return k + 3; }
+  nx_float_digits(t, x, single);
+  ex = atoi(strchr(t, 'e') + 1);
+  for (i = 0; t[i] != 'e'; i++) if (t[i] != '.' && t[i] != ',') d[n++] = t[i];
+  while (n > 1 && d[n - 1] == '0') n--;
+  if ((single ? (float)x < 1e-4f : x < 1e-4) || (single ? (float)x >= 1e16f : x >= 1e16)) {
+    out[k++] = d[0]; if (n > 1) { out[k++] = '.'; memcpy(out + k, d + 1, (size_t)n - 1); k += n - 1; }
+    return k + snprintf(out + k, 8, "e%d", ex);
+  }
+  if (ex < 0) { out[k++] = '0'; out[k++] = '.'; for (i = -1; i > ex; i--) out[k++] = '0'; memcpy(out + k, d, (size_t)n); return k + n; }
+  for (i = 0; i <= ex; i++) out[k++] = i < n ? d[i] : '0';
+  out[k++] = '.';
+  if (n <= ex + 1) out[k++] = '0'; else { memcpy(out + k, d + ex + 1, (size_t)(n - ex - 1)); k += n - ex - 1; }
+  return k;
+}
+static void nx_sb_f64(nx_sb* s, double x) { char b[64]; nx_sb_put(s, b, nx_float_text(b, x, 0)); }
+static void nx_sb_f32(nx_sb* s, float x) { char b[64]; nx_sb_put(s, b, nx_float_text(b, x, 1)); }
+
+/* ---- Hash estructural (fórmula en ARQUITECTURA.md) ---- */
+#define NX_HASH_SEED UINT64_C(0xcbf29ce484222325)
+NX_INLINE nx_u64 nx_hash_byte(nx_u64 h, uint8_t b) { return (h ^ b) * UINT64_C(0x100000001b3); }
+static nx_u64 nx_hash_u64(nx_u64 h, nx_u64 v) { int i; for (i = 0; i < 8; i++) { h = nx_hash_byte(h, (uint8_t)v); v >>= 8; } return h; }
+static nx_u64 nx_hash_f64(nx_u64 h, double x) { nx_u64 v; if (x == 0) x = 0; memcpy(&v, &x, 8); return nx_hash_u64(h, v); }
+static nx_u64 nx_hash_str(nx_u64 h, const nx_str* s) { nx_i64 i; for (i = 0; i < s->n; i++) h = nx_hash_byte(h, (uint8_t)s->p[i]); return nx_hash_byte(h, 0xFF); }
+NX_INLINE nx_u64 nx_hash_end(nx_u64 h) { h ^= h >> 32; h *= UINT64_C(0x9E3779B97F4A7C15); return h ^ (h >> 29); }
+
+/* ---- Aritmética comprobada: nx_<op>_<tipo>(a, b, &r) devuelve 1 si desborda ---- */
+#define NX_SMALL(T, C, LO, HI) \
+  NX_INLINE nx_bool nx_add_##T(C a, C b, C* r) { nx_i64 x = (nx_i64)a + b; *r = (C)x; return x < LO || x > HI; } \
+  NX_INLINE nx_bool nx_sub_##T(C a, C b, C* r) { nx_i64 x = (nx_i64)a - b; *r = (C)x; return x < LO || x > HI; }
+#define NX_SMALL_MUL(T, C, LO, HI) \
+  NX_INLINE nx_bool nx_mul_##T(C a, C b, C* r) { nx_i64 x = (nx_i64)a * b; *r = (C)x; return x < LO || x > HI; }
+NX_SMALL(I8, int8_t, INT8_MIN, INT8_MAX) NX_SMALL_MUL(I8, int8_t, INT8_MIN, INT8_MAX)
+NX_SMALL(I16, int16_t, INT16_MIN, INT16_MAX) NX_SMALL_MUL(I16, int16_t, INT16_MIN, INT16_MAX)
+NX_SMALL(I32, int32_t, INT32_MIN, INT32_MAX) NX_SMALL_MUL(I32, int32_t, INT32_MIN, INT32_MAX)
+NX_SMALL(U8, uint8_t, 0, UINT8_MAX) NX_SMALL_MUL(U8, uint8_t, 0, UINT8_MAX)
+NX_SMALL(U16, uint16_t, 0, UINT16_MAX) NX_SMALL_MUL(U16, uint16_t, 0, UINT16_MAX)
+NX_SMALL(U32, uint32_t, 0, (nx_i64)UINT32_MAX)
+NX_INLINE nx_bool nx_mul_U32(uint32_t a, uint32_t b, uint32_t* r) { nx_u64 x = (nx_u64)a * b; *r = (uint32_t)x; return x > UINT32_MAX; }
+NX_INLINE nx_bool nx_add_U64(nx_u64 a, nx_u64 b, nx_u64* r) { *r = a + b; return *r < a; }
+NX_INLINE nx_bool nx_sub_U64(nx_u64 a, nx_u64 b, nx_u64* r) { *r = a - b; return a < b; }
+#if defined(_MSC_VER) && !defined(__clang__)
+NX_INLINE nx_bool nx_add_I64(nx_i64 a, nx_i64 b, nx_i64* r) { *r = (nx_i64)((nx_u64)a + (nx_u64)b); return ((a ^ *r) & (b ^ *r)) < 0; }
+NX_INLINE nx_bool nx_sub_I64(nx_i64 a, nx_i64 b, nx_i64* r) { *r = (nx_i64)((nx_u64)a - (nx_u64)b); return ((a ^ b) & (a ^ *r)) < 0; }
+NX_INLINE nx_bool nx_mul_I64(nx_i64 a, nx_i64 b, nx_i64* r) { *r = (nx_i64)((nx_u64)a * (nx_u64)b); return __mulh(a, b) != (*r >> 63); }
+NX_INLINE nx_bool nx_mul_U64(nx_u64 a, nx_u64 b, nx_u64* r) { *r = a * b; return __umulh(a, b) != 0; }
+#else
+NX_INLINE nx_bool nx_add_I64(nx_i64 a, nx_i64 b, nx_i64* r) { return __builtin_add_overflow(a, b, r); }
+NX_INLINE nx_bool nx_sub_I64(nx_i64 a, nx_i64 b, nx_i64* r) { return __builtin_sub_overflow(a, b, r); }
+NX_INLINE nx_bool nx_mul_I64(nx_i64 a, nx_i64 b, nx_i64* r) { return __builtin_mul_overflow(a, b, r); }
+NX_INLINE nx_bool nx_mul_U64(nx_u64 a, nx_u64 b, nx_u64* r) { return __builtin_mul_overflow(a, b, r); }
+#endif
+static NX_NORETURN NX_COLD void nx_fail_cast_i(nx_u64 at, nx_i64 v, nx_bool big, const char* to) {
+  char b[96]; if (big) snprintf(b, sizeof b, "%llu no cabe en %s", (unsigned long long)v, to); else snprintf(b, sizeof b, "%lld no cabe en %s", (long long)v, to);
+  nx_fail(at, b);
+}
+static NX_NORETURN NX_COLD void nx_fail_cast_f(nx_u64 at, double v, nx_bool single, const char* to) {
+  char b[96]; int n = nx_float_text(b, v, single); snprintf(b + n, sizeof b - n, " no cabe en %s", to); nx_fail(at, b);
+}
+
+/* ---- Arranque: el programa corre en un hilo con pila grande y límite conocido ---- */
+#define NX_STACK_BYTES ((size_t)256 << 20)
+#define NX_STACK_MARGIN ((size_t)1 << 20)
+static char* nx_stack_limit;
+static int nx_program(void);
+
+/* ---- Librerías de C ---- */
+/* Antes de salir de Nexo, que se vea lo ya escrito: C puede escribir también. */
+#define nx_c_go() do { if (nx_olen) nx_out_flush(); } while (0)
+/* Closures que C se ha guardado; se liberan cuando se cierra su dueño. */
+typedef struct nx_kept { struct nx_kept* next; void* owner; void* env; void (*drop)(void*); } nx_kept;
+static nx_kept* nx_keeps;
+NX_INLINE void nx_c_keep(void* owner, void* env, void (*drop)(void*)) {
+  nx_kept* k = (nx_kept*)nx_alloc(sizeof *k);
+  k->next = nx_keeps; k->owner = owner; k->env = env; k->drop = drop; nx_keeps = k;
+}
+NX_INLINE void nx_c_drop(void* owner) {
+  nx_kept **at = &nx_keeps, *gone = 0, *k;
+  while ((k = *at)) { if (k->owner == owner) { *at = k->next; k->next = gone; gone = k; } else at = &k->next; }
+  while ((k = gone)) { gone = k->next; if (k->drop) k->drop(k->env); nx_free(k->env); nx_free(k); }
+}
+/* C llama a Nexo: solo vale en el hilo del programa. */
+NX_INLINE void nx_c_back(void) {
+  if (NX_UNLIKELY((size_t)(nx_sp() - (nx_stack_limit - NX_STACK_MARGIN)) >= NX_STACK_BYTES)) {
+    fputs("fallo: la librería de C llamó a Nexo desde otro hilo\n", stderr); fflush(stderr); _Exit(101);
+  }
+}
+/* Texto para C. Con un cero dentro llegaría cortado. */
+NX_INLINE char* nx_c_text(nx_u64 at, const nx_str* s) {
+  if (s->n && memchr(s->p, 0, (size_t)s->n)) nx_fail(at, "el texto lleva un carácter nulo y C lo cortaría ahí");
+  return nx_str_cz(s);
+}
+static NX_COLD nx_str nx_c_string(const char* p) {
+  static const char bad[] = "\xEF\xBF\xBD";
+  const unsigned char* s = (const unsigned char*)(p ? p : "");
+  nx_sb b = {0};
+  while (*s) { /* lo que no sea UTF-8 se cambia por el signo de sustitución */
+    int n = *s < 0x80 ? 1 : *s >= 0xC2 && *s < 0xE0 ? 2 : *s >= 0xE0 && *s < 0xF0 ? 3 : *s >= 0xF0 && *s < 0xF5 ? 4 : 0, i;
+    for (i = 1; i < n; i++) if ((s[i] & 0xC0) != 0x80) { n = 0; break; }
+    if ((n == 3 && ((*s == 0xE0 && s[1] < 0xA0) || (*s == 0xED && s[1] > 0x9F))) || (n == 4 && ((*s == 0xF0 && s[1] < 0x90) || (*s == 0xF4 && s[1] > 0x8F)))) n = 0;
+    if (n) { nx_sb_put(&b, (const char*)s, n); s += n; } else { nx_sb_put(&b, bad, 3); s++; }
+  }
+  return nx_sb_done(&b);
+}
+static int nx_status;
+#ifdef _WIN32
+static DWORD WINAPI nx_thread(LPVOID x) { (void)x; nx_stack_limit = nx_sp() - NX_STACK_BYTES + NX_STACK_MARGIN; nx_status = nx_program(); return 0; }
+int main(int argc, char** argv) {
+  HANDLE h; UINT cp;
+  nx_argc = argc; nx_argv = argv;
+  nx_tty = _isatty(_fileno(stdout)) != 0;
+  _setmode(_fileno(stdout), _O_BINARY); _setmode(_fileno(stderr), _O_BINARY); _setmode(_fileno(stdin), _O_BINARY);
+  cp = GetConsoleOutputCP(); SetConsoleOutputCP(CP_UTF8);
+  h = CreateThread(NULL, NX_STACK_BYTES, nx_thread, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+  if (!h) { fputs("error: no se pudo crear la pila del programa\n", stderr); return 2; }
+  WaitForSingleObject(h, INFINITE);
+  nx_out_flush();
+  if (cp) SetConsoleOutputCP(cp);
+  return nx_status;
+}
+#else
+static void* nx_thread(void* x) { (void)x; nx_stack_limit = nx_sp() - NX_STACK_BYTES + NX_STACK_MARGIN; nx_status = nx_program(); return 0; }
+int main(int argc, char** argv) {
+  pthread_attr_t a; pthread_t t;
+  nx_argc = argc; nx_argv = argv; nx_tty = isatty(1) != 0;
+  if (pthread_attr_init(&a) || pthread_attr_setstacksize(&a, NX_STACK_BYTES) || pthread_create(&t, &a, nx_thread, 0)) {
+    fputs("error: no se pudo crear la pila del programa\n", stderr); return 2;
+  }
+  pthread_join(t, 0);
+  nx_out_flush();
+  return nx_status;
+}
+#endif

@@ -3,6 +3,20 @@
 Un lenguaje de programación de propósito general que busca combinar ergonomía,
 control de recursos y costes explícitos. Su identidad no depende de IA.
 
+## Usar Nexo hoy
+
+El compilador que se usa está en [`compilador/`](compilador): ejecuta programas (`nexo run`),
+busca errores (`nexo check`) y crea ejecutables (`nexo build`). Es una primera versión, la 0.1.
+
+- **Aprender:** [guía corta](compilador/GUIA.md) y [ejemplos](compilador/ejemplos).
+- **Compilarlo:** `cd compilador` y `cargo build --release`. Queda en `target/release/nexo`.
+- **Instalarlo en Windows:** después, `compilador\instalar.cmd`. `nexo build` necesita además un
+  compilador de C; valen las Build Tools de Visual Studio.
+- **Por dentro:** [arquitectura](compilador/ARQUITECTURA.md).
+
+El resto de este documento describe el prototipo anterior, en la raíz del repositorio. Se conserva
+como referencia del diseño.
+
 ## Estado real
 
 **F0 en exploración. Ninguna fase aprobada; no hay compilador de producción.**

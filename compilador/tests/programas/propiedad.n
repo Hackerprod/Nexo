@@ -1,0 +1,58 @@
+// Movimientos, préstamos, limpieza en orden y valores que no se copian.
+struct Caja { r: MockResource; n: I64 }
+extend Caja {
+    fn Subir(self: edit) { self.n += 1; }
+    fn Cerrar(self: move) -> I64 { return self.n; }
+}
+enum Estado { Abierto(MockResource), Cerrado }
+fn Tomar(r: move MockResource) { Inspect(r); }
+fn Quizas(c: view Bool) -> Option<Caja> {
+    let caja = Caja(MockOpen(1), 5);
+    if c { return Some(move caja); }
+    return None;
+}
+fn Fallar(n: view I64) -> Result<I64, String> {
+    let r = MockOpen(n);
+    if n > 1 { return Err("alto {n}"); }
+    return Ok(n);
+}
+fn Dos() -> Result<I64, String> {
+    let a = MockOpen(100);
+    let x = Fallar(1)?;
+    let b = MockOpen(101);
+    let y = Fallar(2)?;
+    return Ok(x + y);
+}
+gen fn Cuenta(r: move MockResource, n: view I64) -> String {
+    for i in 0..<n { Inspect(r); yield "v{i}"; }
+}
+fn Main() {
+    match move Quizas(true) {
+        Some(move c) => { var d = move c; edit d.Subir(); Print(move d.Cerrar()); },
+        None => { Print("nada"); }
+    }
+    Print(Quizas(false).IsNone());
+    Print(Dos());
+    let e = Estado.Abierto(MockOpen(7));
+    match move e {
+        Estado.Abierto(move r) => { Tomar(move r); Print("tomado"); },
+        Estado.Cerrado => { }
+    }
+    for s in Cuenta(MockOpen(8), 3) { if s == "v1" { break; } Print(s); }
+    var g = Cuenta(MockOpen(9), 1);
+    Print(Next(edit g));
+    Print(Next(edit g));
+    Print(Next(edit g));
+    var cajas: Array<Caja> = [];
+    for i in 0..<3 { Push(edit cajas, Caja(MockOpen(20 + i), i)); }
+    for edit c in cajas { c.n *= 10; }
+    for c in cajas { Print(c.n); }
+    Swap(edit cajas, 0, 2);
+    let vieja = Replace(edit cajas[1], Caja(MockOpen(30), 0));
+    Print(vieja.n);
+    match move Pop(edit cajas) { Some(move c) => { Print("saco {c.n}"); }, None => {} }
+    let f = fn [move vieja]() -> I64 { return vieja.n + 1; };
+    Print(f());
+    Drop(f);
+    Print("fin");
+}

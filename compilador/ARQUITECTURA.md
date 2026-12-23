@@ -1,0 +1,75 @@
+# Núcleo nuevo de Nexo
+
+`compilador/` es el compilador e intérprete que se usa. El crate de la raíz es el prototipo F0: se conserva
+como referencia y no se toca.
+
+```
+fuente .n -> lex -> parse (AST) -> check (nombres, tipos, monomorfización, bajada) -> IR -> own (propiedad)
+                                                                                      |-> interp  (nexo run)
+                                                                                      |-> cgen    (nexo build)
+```
+
+| Archivo | Qué hace | Quién lo lleva |
+|---|---|---|
+| `src/ir.rs` | La IR y sus reglas. Es el contrato entre las partes | lenguaje |
+| `src/lex.rs`, `parse.rs`, `check*.rs`, `own.rs`, `interp.rs` | Lenguaje e intérprete | lenguaje |
+| `src/cgen.rs`, `rt/nx_core.h`, orden `build` | IR a ejecutable; memoria, String y Array en C | nativo |
+| `std/*.n`, `src/rt.rs`, `rt/nx_std.h` | Biblioteca, y sus funciones externas en Rust y en C | biblioteca |
+
+## Biblioteca
+
+Se escribe en Nexo, en `std/<modulo>.n`, y va dentro del binario. Lo que no se pueda escribir en Nexo se declara
+sin cuerpo:
+
+```nexo
+@extern("text_byte_len") pub fn ByteLen(s: view String) -> I64;
+extend String {
+    @extern("text_trim") pub fn Trim(self: view) -> String;
+}
+```
+
+Cada función externa se implementa en `src/rt.rs` (intérprete) y en `rt/nx_std.h` como `nx_text_byte_len` (nativo).
+
+- Escalares por valor. `view` de un tipo compuesto: puntero de lectura. `edit`: puntero mutable. `move` o resultado:
+  valor propio de quien lo recibe.
+- Las externas no son genéricas. Lo genérico (Map, List, ordenación) se escribe en Nexo.
+- `Array<T>` ya es dinámico. `Len`, `Push`, `Pop`, `JoinArrays`, `==`, `<`, `HashOf` y el formato son del lenguaje.
+
+## Librerías de C
+
+En un `unsafe mod`, `@extern` nombra una función de C y no una de la biblioteca. `src/foreign.rs` decide qué puede cruzar
+(tabla en `GUIA.md`), y cada uso queda en `Program::foreign` con tipos concretos; la llamada es `Inst::CallC`.
+`src/cgen/foreign.rs` convierte los argumentos y escribe, por cada closure, la función de C que la llama. Un puntero de C
+es `TyDef::Handle`: con `close` es un recurso, y al cerrarse libera las closures que C se guardó con él. El intérprete no
+llega a C: `nexo run` compila y ejecuta.
+
+## Closures, generadores y recursos
+
+- **Closure:** cada literal es un tipo propio, `TyDef::Closure`, con sus capturas en línea. `copy` y `move` guardan
+  el valor; `view` y `edit`, un puntero al local de fuera. Se crea con `MakeClosure` y se llama con `Call`: el entorno
+  va como primer parámetro por referencia. No hay llamada indirecta. Una closure con punteros no puede salir del
+  ámbito donde se creó; lo garantiza el comprobador.
+- **Generador:** `gen fn` es una `Func` con `generator: Some(item)`. `MakeGen` crea su marco con los parámetros;
+  `Next` lo reanuda y da `Option<item>`; `Yield` lo suspende. `Drop` de un marco a medias suelta los locales que
+  sigan vivos (los demás están vacíos), así que no hace falta saber dónde se paró.
+- **Recurso:** `TyDef::Resource("MockResource")` no se copia. Se crea con `CallExt("mock_open")` y su destructor
+  corre en `Drop`, en orden inverso al de creación dentro de cada ámbito. Los eventos salen por la salida de
+  errores, con el formato del prototipo: `mock-resource:open:<número desde 0>:<etiqueta>`, `inspect`, `close`.
+
+## Hash estructural
+
+FNV-1a de 64 bits sobre estos bytes y, al final, una mezcla `h ^= h >> 32; h *= 0x9E3779B97F4A7C15; h ^= h >> 29`:
+enteros y Bool, 8 bytes en orden little-endian con extensión de signo; decimales, los 8 bytes de su F64 (-0 cuenta
+como 0); String, sus bytes y luego 0xFF; Array, su longitud y sus elementos; Struct, sus campos; Enum, su etiqueta
+como entero y su payload; Unit, nada.
+
+## Formato
+
+Bool `true`/`false`; Unit `()`; String tal cual, sin comillas, también dentro de otro valor; Array
+`[1, 2]`; struct `Punto(x: 1, y: 2)`; enum `Some(3)`, `None`, `Lectura.Dato(3)`; decimales, la forma más corta que
+vuelve al mismo valor, siempre con punto (`1.0`, `0.1`).
+
+## Salida del programa
+
+`Main` devuelve `()` u `Ok(())`: código 0. `Err(e)`: `error: <formato de e>` en la salida de errores y código 1.
+Un fallo: `fallo: <mensaje> en <archivo>:<línea>:<columna>` y código 101.

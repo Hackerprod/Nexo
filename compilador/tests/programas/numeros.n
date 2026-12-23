@@ -1,0 +1,52 @@
+// Enteros de todos los tamaños, decimales y conversiones.
+const kilo: U32 = comptime 1024;
+const limite: U64 = comptime 18446744073709551615;
+fn Main() {
+    let a: U8 = 250;
+    let b = a + 5;
+    Print(b);
+    let c: I8 = -128;
+    Print(c);
+    Print(I16(c) - 1);
+    Print(kilo * 4);
+    Print(limite);
+    Print(U64(b) + 1);
+    let x: F32 = 0.1;
+    Print(x);
+    Print(F64(x));
+    Print(F64(7) / 2.0);
+    Print(I64(3.99));
+    Print(I64(-3.99));
+    Print(1.0 / 3.0);
+    Print(-7 / 2);
+    Print(-7 % 2);
+    var n: U16 = 1;
+    n *= 300;
+    n += 1;
+    n /= 2;
+    n -= 50;
+    n %= 7;
+    Print(n);
+    let ys: Array<U8> = [1, 2, 255];
+    Print(ys);
+    var s: U64 = 0;
+    for y in ys { s += U64(y); }
+    Print(s);
+    for i in a..=255 { Print(i); }
+    AssertEq(1 + 1 == 2, true);
+    Print(1 < U8(3));
+    let grande = 9223372036854775807;
+    Print(grande);
+    Print(0.1 + 0.2);
+    var xs = [1, 2, 3];
+    xs[0] += xs[1];
+    xs[1] += xs[1];
+    Print(xs);
+    var t = 5;
+    t += t;
+    Print(t);
+    var zs: Array<I64> = [];
+    Push(edit zs, Len(zs));
+    Push(edit zs, Len(zs));
+    Print(zs);
+}

@@ -1,0 +1,13 @@
+[package]
+name = "nexo"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+description = "Compilador e intérprete de Nexo"
+
+[workspace]
+
+[dependencies]
+
+[profile.release]
+debug = 1

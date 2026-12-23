@@ -1,0 +1,20 @@
+15.0
+rectángulo
+forma de área 3.0
+[10, 20, 30]
+[<10>, <20>, <30>]
+[2, 4]
+[2, 4]
+ab
+10
+b
+3
+Par(a: 1, b: true)
+Par(a: x, b: 1)
+Arbol.Nodo(1, [Arbol.Hoja, Arbol.Nodo(2, [])])
+2
+uno [1, 1]
+dos [2, 2]
+None
+[1, 2, 3]
+2

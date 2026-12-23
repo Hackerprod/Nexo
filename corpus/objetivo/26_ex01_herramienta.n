@@ -1,4 +1,4 @@
-// EX01 del roadmap; sec. EX01, CLI/archivo no simulados en los ADR; capacidad: programa completo EX01.
+// EX01 del roadmap en la sintaxis oficial (F0-D15).
 use std.app
 use std.cli
 use std.console
@@ -6,19 +6,17 @@ use std.fs
 use std.parse
 
 fn Main() -> Result<(), app.Error> {
-    let path = cli.positional(0, default: "ventas.txt")?
-    let text = fs.read_text(path)?
-    var total: i64 = 0
-
-    for line in text.lines() {
-        let field = line.trim()
-        if field.is_empty() {
+    let path = cli.Positional(0, default: "ventas.txt")?
+    let text = fs.ReadText(path)?
+    var total: I64 = 0
+    for line in text.Lines() {
+        let field = line.Trim()
+        if field.IsEmpty() {
             continue
         }
-        let value = parse.i64(field)?
-        total = total.try_add(value)?
+        let value = parse.I64(field)?
+        total = total.TryAdd(value)?
     }
-
-    console.println("Total: {total}")?
+    console.Println("Total: {total}")?
     return Ok(())
 }

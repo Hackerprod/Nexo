@@ -1,0 +1,25 @@
+sin panel
+c: abre Ventana ñ
+Caja(origen: Punto2(x: 5.0, y: 7.0), ancho: 30, alto: 20)
+Aceptar
+c: libera texto
+[Cancelar 130x120]
+Aceptar
+nadie
+pulsado: Cancelar 7 1
+true
+pulsado: Cancelar 7 2
+true
+false
+253
+[9, 9, 9]
+20
+50
+17.0
+18.0
+a�b
+3
+c: abre uno
+c: cierra con 1
+-5
+c: cierra con 2
