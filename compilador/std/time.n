@@ -1,0 +1,45 @@
+// Reloj y fechas en UTC.
+@extern("time_unix_millis") pub fn UnixMillis() -> I64;
+// Nanosegundos para medir duraciones: solo vale la diferencia entre dos lecturas.
+@extern("time_ticks") pub fn Ticks() -> I64;
+
+pub struct Date {
+    pub year: I64;
+    pub month: I64;
+    pub day: I64;
+    pub hour: I64;
+    pub minute: I64;
+    pub second: I64;
+}
+
+// Milisegundos desde 1970 a fecha UTC.
+pub fn FromUnixMillis(millis: view I64) -> Date {
+    var seconds = millis / 1000;
+    if millis % 1000 < 0 { seconds -= 1; }
+    var days = seconds / 86400;
+    var rest = seconds % 86400;
+    if rest < 0 { rest += 86400; days -= 1; }
+    // Años que empiezan en marzo, en ciclos de 400 años (146097 días).
+    let shifted = days + 719468;
+    var era = shifted / 146097;
+    var inEra = shifted % 146097;
+    if inEra < 0 { inEra += 146097; era -= 1; }
+    let yearOfEra = (inEra - inEra / 1460 + inEra / 36524 - inEra / 146096) / 365;
+    let dayOfYear = inEra - (365 * yearOfEra + yearOfEra / 4 - yearOfEra / 100);
+    let shiftedMonth = (5 * dayOfYear + 2) / 153;
+    let day = dayOfYear - (153 * shiftedMonth + 2) / 5 + 1;
+    var month = shiftedMonth + 3;
+    var year = yearOfEra + era * 400;
+    if month > 12 { month -= 12; year += 1; }
+    return Date(year, month, day, rest / 3600, rest / 60 % 60, rest % 60);
+}
+fn Two(n: view I64) -> String {
+    if n < 10 { return "0{n}"; }
+    return "{n}";
+}
+extend Date {
+    // Como 2026-12-23 09:05:00.
+    pub fn Text(self: view) -> String {
+        return "{self.year}-{Two(self.month)}-{Two(self.day)} {Two(self.hour)}:{Two(self.minute)}:{Two(self.second)}";
+    }
+}

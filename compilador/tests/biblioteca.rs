@@ -234,6 +234,26 @@ fn numbers_match() {
     compare(&calls, &native(&[], script(&calls).as_bytes()), &interpreted(&calls));
 }
 
+#[test]
+fn errors_match() {
+    let mut calls: Vec<Call> = vec![];
+    for code in (-9310..-8990).chain(-3..45) {
+        calls.push(("app_describe", vec![Ext::Int(code)]));
+        calls.push(("app_report", vec![Ext::Int(code)]));
+    }
+    let report = |code| ("app_report", vec![Ext::Int(code)]);
+    calls.push(("fs_read_text", vec![s("no/existe.txt"), s("")]));
+    calls.extend([report(-9201), report(-9202)]);
+    calls.push(("fs_delete", vec![s("")]));
+    calls.extend([report(-9201), report(-9206)]);
+    calls.push(("app_fail", vec![s("falta el año")]));
+    calls.push(report(-1));
+    let shown = interpreted(&calls);
+    compare(&calls, &native(&[], script(&calls).as_bytes()), &shown);
+    assert!(shown.contains(&hex("no existe el archivo o la carpeta: no/existe.txt (-9201)")));
+    assert!(shown.ends_with(&format!("s{} i-1\n", hex("falta el año"))));
+}
+
 fn file_calls(root: &Path) -> Vec<Call> {
     let p = |name: &str| s(&format!("{}/{name}", root.display()));
     let (no, yes) = (Ext::Bool(false), Ext::Bool(true));

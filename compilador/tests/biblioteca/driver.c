@@ -21,7 +21,7 @@ static V parse(char *p) {
     case 'f': { uint64_t u = strtoull(p, NULL, 16); memcpy(&v.f, &u, 8); break; }
     case 'S': while (*p == ',') { p++; nx_strs_push(&v.ss, unhex(&p)); } break;
     case 'I': while (*p == ',') { p++; nx_i64s_push(&v.is, strtoll(p, &p, 10)); } break;
-    case 'r': v.r.id = 0; break;
+    case 'r': break;
     }
     return v;
 }
@@ -67,7 +67,7 @@ static int nx_program(void) {
     size_t cap = 1 << 22;
     char *line = malloc(cap);
     while (fgets(line, (int)cap, stdin)) {
-        V a[4] = {0}, r = {0};
+        V a[4] = {{0}}, r = {0};
         int n = 0;
         line[strcspn(line, "\r\n")] = 0;
         char *op = strtok(line, " "), *word;
@@ -105,6 +105,9 @@ static int nx_program(void) {
         CASE(math_round) FLT(nx_math_round(a[0].f));
         CASE(math_sqrt) FLT(nx_math_sqrt(a[0].f));
         CASE(math_pow) FLT(nx_math_pow(a[0].f, a[1].f));
+        CASE(app_describe) STR(nx_app_describe(a[0].i));
+        CASE(app_report) STR(nx_app_report(a[0].i));
+        CASE(app_fail) INT(nx_app_fail(S(0)));
         CASE(fs_read_text) INT(nx_fs_read_text(S(0), S(1)));
         CASE(fs_write_text) INT(nx_fs_write_text(S(0), S(1), a[2].i != 0));
         CASE(fs_exists) BOOL(nx_fs_exists(S(0)));

@@ -1,0 +1,34 @@
+// Consola: salida, errores y entrada por líneas.
+@extern("console_write") fn write(s: view String, line: view Bool) -> I64;
+@extern("console_write_error") fn writeError(s: view String) -> I64;
+@extern("console_read_line") fn readLine(out: edit String) -> I64;
+
+fn Done(code: view I64) -> Result<(), I64> {
+    if code != 0 { return Err(code); }
+    return Ok(());
+}
+
+pub fn Println(s: view String) -> Result<(), I64> { return Done(write(s, true)); }
+
+// Sin salto de línea: sirve para preguntar antes de leer.
+pub fn Print(s: view String) -> Result<(), I64> { return Done(write(s, false)); }
+
+pub fn PrintError(s: view String) -> Result<(), I64> { return Done(writeError(s)); }
+
+// Una línea sin su salto, o None cuando se acaba la entrada.
+pub fn ReadLine() -> Result<Option<String>, I64> {
+    var line = "";
+    let code = readLine(edit line);
+    if code == 1 { return Ok(None); }
+    if code != 0 { return Err(code); }
+    return Ok(Some(line));
+}
+
+// Escribe la pregunta y lee la respuesta. Da un texto vacío si se acaba la entrada.
+pub fn Ask(question: view String) -> Result<String, I64> {
+    Print(question)?;
+    match move ReadLine()? {
+        Some(move line) => { return Ok(line); },
+        None => { return Ok(""); }
+    }
+}

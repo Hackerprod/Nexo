@@ -1,0 +1,52 @@
+// Cuenta las palabras de un archivo y enseña las diez más usadas.
+// Uso: nexo run contar_palabras.n -- texto.txt
+use std.app;
+use std.cli;
+use std.console;
+use std.fs;
+use std.map;
+use std.text;
+
+// Quita los signos de los extremos: «¿hola?» cuenta como «hola».
+fn Limpiar(palabra: view String) -> String {
+    var limpia = palabra.ToLower();
+    for signo in [".", ",", ";", ":", "?", "!", "¿", "¡", "(", ")", "\"", "«", "»", "…"] {
+        limpia = limpia.Replace(signo, "");
+    }
+    return limpia;
+}
+
+fn Main() -> Result<(), app.Error> {
+    let ruta = cli.Require(0)?;
+    let texto = fs.ReadText(ruta)?;
+
+    var veces = map.New<String, I64>();
+    var total = 0;
+    for palabra in texto.Words() {
+        let limpia = Limpiar(palabra);
+        if limpia.IsEmpty() { continue; }
+        edit veces.Set(limpia, veces.GetOr(limpia, 0) + 1);
+        total += 1;
+    }
+    console.Println("{total} palabras, {veces.Len()} distintas")?;
+
+    var pares = veces.Entries();
+    // De más a menos usada; con las mismas veces, en el orden en que aparecen.
+    var puesto = 0;
+    while puesto < 10 and puesto < pares.Len() {
+        var mejor = puesto;
+        for i in puesto..<pares.Len() {
+            if pares[i].value > pares[mejor].value { mejor = i; }
+        }
+        let elegido = edit pares.RemoveAt(mejor);
+        match move elegido {
+            Some(move par) => {
+                console.Println("{text.FromI64(par.value).PadStart(6)}  {par.key}")?;
+                Drop(edit pares.Insert(puesto, move par));
+            },
+            None => { }
+        }
+        puesto += 1;
+    }
+    return Ok(());
+}

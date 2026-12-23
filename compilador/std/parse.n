@@ -1,0 +1,18 @@
+// De texto a número. Fallan con -9101 si está mal escrito y -9102 si no cabe.
+@extern("parse_i64") fn parseI64(s: view String, out: edit I64) -> I64;
+@extern("parse_f64") fn parseF64(s: view String, out: edit F64) -> I64;
+
+// Cifras con un `-` delante si es negativo. Sin espacios, `+` ni separadores.
+pub fn I64(s: view String) -> Result<I64, I64> {
+    var value = 0;
+    let code = parseI64(s, edit value);
+    if code != 0 { return Err(code); }
+    return Ok(value);
+}
+// Como `-12.5` o `1.5e3`, siempre con punto.
+pub fn F64(s: view String) -> Result<F64, I64> {
+    var value = 0.0;
+    let code = parseF64(s, edit value);
+    if code != 0 { return Err(code); }
+    return Ok(value);
+}

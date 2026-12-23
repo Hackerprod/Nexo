@@ -361,7 +361,7 @@ impl<'p> Gen<'p> {
                 .map(|(i, c)| self.drop(c.2, &format!("a->c{i}"))).collect(),
             TyDef::Resource(name) => {
                 self.externs.insert(format!("drop_{name}"));
-                format!("if(a->id)nx_drop_{name}(a);")
+                format!("if(a->id)nx_drop_{name}(*a);")
             }
             TyDef::Gen { func, .. } => {
                 let mut body = format!("G{func}* s=*a;if(!s)return;");
