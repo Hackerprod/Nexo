@@ -38,7 +38,7 @@ pub enum Mark {
 
 /// Como `parse`, con las marcas del formateador: posición en el texto y papel.
 pub fn parse_marked(file: u32, toks: Vec<Token>) -> R<(Vec<Decl>, Vec<(u32, Mark)>)> {
-    let mut p = P { file, toks, i: 0, depth: 0, marks: vec![] };
+    let mut p = P { file, toks, i: 0, depth: 0, marks: vec![], loose: false };
     let mut out = vec![];
     while !p.at_eof() {
         let start = p.start();
@@ -54,11 +54,61 @@ pub fn parse_marked(file: u32, toks: Vec<Token>) -> R<(Vec<Decl>, Vec<(u32, Mark
     Ok((out, p.marks))
 }
 
+/// Lo que se escribe de una vez en la consola: declaraciones y sentencias, en cualquier orden.
+pub struct Entry {
+    pub decls: Vec<Decl>,
+    pub stmts: Vec<Stmt>,
+    /// Acaba en una expresión sin `;`: se muestra su valor.
+    pub shows: bool,
+    /// Puede seguir en la línea siguiente: a la última declaración le falta su `{`.
+    pub open: bool,
+}
+
+pub fn parse_entry(file: u32, toks: Vec<Token>) -> R<Entry> {
+    let mut p = P { file, toks, i: 0, depth: 0, marks: vec![], loose: true };
+    let mut out = Entry { decls: vec![], stmts: vec![], shows: false, open: false };
+    loop {
+        while p.eat(";") { out.open = false; }
+        if p.at_eof() { return Ok(out); }
+        (out.shows, out.open) = (false, false);
+        let decl = match p.t() {
+            Tok::Sym("@") | Tok::Kw("gen" | "async" | "struct" | "enum" | "const" | "type" | "trait" | "impl" | "extend" | "mod" | "use" | "pub" | "unsafe") => true,
+            Tok::Kw("fn") => matches!(p.ahead(1).tok, Tok::Name(_)),
+            _ => false,
+        };
+        if decl {
+            let d = p.decl()?;
+            let bare = match &d { Decl::Fn(f) => f.body.is_none() && f.external.is_none(), Decl::Adt(a) => matches!(a.body, AdtBody::Handle(None)), _ => false };
+            out.open = bare && !matches!(p.toks[p.i - 1].tok, Tok::Sym(";"));
+            out.decls.push(d);
+            continue;
+        }
+        // `if … then …` es una expresión, y aquí puede ir sola.
+        let (from, start) = (p.i, p.start());
+        if p.eat_kw("if") {
+            let toks = p.toks.clone();
+            let value = p.expr().is_ok() && p.kw("then");
+            (p.toks, p.i, p.depth) = (toks, from, 0);
+            if value {
+                let e = p.expr()?;
+                p.terminator()?;
+                out.stmts.push(Stmt { kind: StmtKind::Expr(e), span: p.span(start) });
+                out.shows = !matches!(p.toks[p.i - 1].tok, Tok::Sym(";"));
+                continue;
+            }
+        }
+        let s = p.stmt()?;
+        out.shows = matches!(s.kind, StmtKind::Expr(_)) && !matches!(p.toks[p.i - 1].tok, Tok::Sym(";"));
+        out.stmts.push(s);
+    }
+}
+
 /// Dónde está escrito un contrato `with`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Contract { Fn, Closure, Bound }
 
-struct P { file: u32, toks: Vec<Token>, i: usize, depth: u32, marks: Vec<(u32, Mark)> }
+/// `loose`: el final del texto también termina una sentencia.
+struct P { file: u32, toks: Vec<Token>, i: usize, depth: u32, marks: Vec<(u32, Mark)>, loose: bool }
 
 fn show(t: &Tok) -> String {
     match t {
@@ -125,7 +175,7 @@ impl P {
         self.need(">")
     }
     fn terminator(&mut self) -> R<()> {
-        if self.eat(";") { return Ok(()); }
+        if self.eat(";") || self.loose && self.at_eof() { return Ok(()); }
         let t = &self.toks[self.i];
         if t.nl && t.tok != Tok::Eof {
             self.marks.push((self.prev_end(), Mark::End));
@@ -1004,7 +1054,7 @@ impl P {
                     out.push(match p {
                         Part::Text(s) => StrPart::Text(s),
                         Part::Hole(toks) => {
-                            let mut sub = P { file: self.file, toks, i: 0, depth: self.depth, marks: vec![] };
+                            let mut sub = P { file: self.file, toks, i: 0, depth: self.depth, marks: vec![], loose: false };
                             let e = sub.expr()?;
                             if !sub.at_eof() { return sub.expected("`}`"); }
                             StrPart::Hole(e)

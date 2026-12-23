@@ -1,0 +1,103 @@
+nexo> fn Toma(r: move MockResource) { Inspect(r); }
+nexo> let r = MockOpen(1)
+mock-resource:open:0:1
+r : MockResource
+nexo> let s = MockOpen(2)
+mock-resource:open:1:2
+s : MockResource
+nexo> Toma(move r)
+mock-resource:inspect:0:1
+mock-resource:close:0:1
+nexo> r
+error[NX-E0202]: `r` ya se entregó con `move`
+  --> entrada 5:1:1
+  |
+1 | r
+  | ^
+  = ayuda: entrega una copia, o úsala antes de moverla
+nexo> struct Par { a: MockResource; b: MockResource; }
+nexo> let p = Par(MockOpen(3), MockOpen(4))
+mock-resource:open:2:3
+mock-resource:open:3:4
+p : Par
+nexo> Toma(move p.a)
+mock-resource:inspect:2:3
+mock-resource:close:2:3
+nexo> p
+error[NX-E0202]: una parte de `p` ya se entregó con `move`
+  --> entrada 9:1:1
+  |
+1 | p
+  | ^
+  = ayuda: entrega una copia, o úsala antes de moverla
+nexo> p.b
+<recurso> : MockResource
+nexo> 1 / 0
+fallo: división por cero en entrada 11:1:1
+nexo> Inspect(p.b)
+mock-resource:inspect:3:4
+nexo> Drop(s)
+mock-resource:close:1:2
+nexo> s
+error[NX-E0202]: `s` ya se entregó con `move`
+  --> entrada 14:1:1
+  |
+1 | s
+  | ^
+  = ayuda: entrega una copia, o úsala antes de moverla
+nexo> MockOpen(5)
+mock-resource:open:4:5
+<recurso> : MockResource
+mock-resource:close:4:5
+nexo> MockOpen(6);
+mock-resource:open:5:6
+mock-resource:close:5:6
+nexo> let datos = ["a"]
+datos : Array<String>
+nexo> let ver = fn [view datos]() { return Len(datos); }
+ver : fn() -> I64
+nexo> ver()
+1 : I64
+nexo> let tomado = move datos
+error[NX-E1105]: `datos` no se puede modificar ni mover aquí: una closure lo tiene prestado
+  --> entrada 20:1:14
+  |
+1 | let tomado = move datos
+  |              ^^^^^^^^^^
+nexo> Drop(ver)
+nexo> let tomado = move datos
+tomado : Array<String>
+nexo> var total = 0
+total : I64
+nexo> var suma = fn [edit total](n: view I64) { total += n; };
+suma : fn(view I64) -> ()
+nexo> edit suma(3)
+nexo> edit suma(4)
+nexo> total
+error[NX-E1105]: `total` no se puede usar aquí: una closure lo tiene prestado
+  --> entrada 27:1:1
+  |
+1 | total
+  | ^^^^^
+nexo> Drop(suma)
+nexo> total
+7 : I64
+nexo> struct D { n: I64; } impl Resource for D { fn Close(self: edit) { Print("cierra {self.n}"); } }
+nexo> let d = D(1)
+d : D
+nexo> let d = D(2)
+d : D
+nexo> D(3)
+D(n: 3) : D
+cierra 3
+nexo> if true { Drop(d); }
+cierra 2
+nexo> d
+error[NX-E0202]: `d` ya se entregó con `move`
+  --> entrada 35:1:1
+  |
+1 | d
+  | ^
+  = ayuda: entrega una copia, o úsala antes de moverla
+cierra 1
+mock-resource:close:3:4

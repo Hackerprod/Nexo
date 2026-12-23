@@ -98,6 +98,17 @@ pub enum Decl {
     UseExtension(Vec<Ident>),
 }
 
+impl Decl {
+    pub fn name(&self) -> Option<&str> {
+        match self {
+            Decl::Fn(f) => Some(&f.name.name),
+            Decl::Adt(a) => Some(&a.name.name),
+            Decl::Const { name, .. } | Decl::Alias { name, .. } | Decl::Trait { name, .. } => Some(&name.name),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Block { pub stmts: Vec<Stmt>, pub span: Span }
 

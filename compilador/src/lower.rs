@@ -11,6 +11,8 @@ use std::rc::Rc;
 mod calls;
 mod closures;
 mod matching;
+mod session;
+pub use session::{Ask, Body, Said, Subject, lower_session};
 use closures::ExpectedSig;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -94,6 +96,10 @@ pub struct Lower<'c> {
     given_in: L,
     /// Dónde aparece un valor de un tipo desmesurado.
     huge: Option<Span>,
+    /// En la consola: lo que había por soltar al empezar la entrada.
+    session: Option<usize>,
+    /// Variables de la consola que quedaron a medias.
+    lost: Vec<L>,
 }
 
 type Out<X> = R<X>;
@@ -205,7 +211,7 @@ impl<'c> Lower<'c> {
         let file = c.modules[module].file;
         Lower {
             c, module, file, env, locals: vec![], code: vec![], locs: vec![], at: Span::default(), vars: vec![], barrier: 0, cleanup: vec![],
-            borrows: vec![], released: vec![], loops: vec![], targets: vec![], ret: None, gen_item: None, dead: false, depth: 0, block_vars: 0, changes_own: Default::default(), names: vec![], given: vec![], draft: Draft::default(), given_in: 0, huge: None,
+            borrows: vec![], released: vec![], loops: vec![], targets: vec![], ret: None, gen_item: None, dead: false, depth: 0, block_vars: 0, changes_own: Default::default(), names: vec![], given: vec![], draft: Draft::default(), given_in: 0, huge: None, session: None, lost: vec![],
         }
     }
 
@@ -413,6 +419,7 @@ impl<'c> Lower<'c> {
                 }
             }
             StmtKind::Return(e) => {
+                if self.session.is_some() { return self.err(s.span, "NX-E0002", "`return` sale de una función, y aquí no hay ninguna"); }
                 if self.gen_item.is_some() && e.is_some() { return self.err(s.span, "NX-E1324", "un generador termina con `return;`, sin valor"); }
                 let o = match e {
                     None => {
@@ -505,12 +512,7 @@ impl<'c> Lower<'c> {
             StmtKind::Block(b) => self.block(b)?,
             StmtKind::Expr(e) => {
                 let v = self.expr(e, None)?;
-                // Al soltar una closure terminan sus préstamos, hasta el final de este bloque.
-                if let ExprKind::Call(f, args) = &e.kind && matches!(&f.kind, ExprKind::Name(n) if n == "Drop" && self.c.head(self.module, n).is_none())
-                    && let [Arg { value, .. }] = args.as_slice() {
-                    let x = if let ExprKind::Access(_, x) = &value.kind { x } else { value };
-                    if let ExprKind::Name(x) = &x.kind && let Some(l) = self.var(x).map(|v| v.local) { self.released.push(l); }
-                }
+                self.dropped(e);
                 if let Ty::Adt(a, _) = self.c.types.get(v.ty) && *a == self.c.result && !matches!(e.kind, ExprKind::Name(_)) {
                     return self.err(e.span, "NX-E0114", "este `Result` puede ser un error y nadie lo mira").help2("añade `?` para propagarlo, usa `match`, o guárdalo con `let`");
                 }
@@ -520,6 +522,15 @@ impl<'c> Lower<'c> {
         self.end_temps(cm);
         self.borrows.truncate(bm);
         Ok(())
+    }
+
+    /// Al soltar una closure con `Drop(f)` terminan sus préstamos, hasta el final de este bloque.
+    fn dropped(&mut self, e: &Expr) {
+        if let ExprKind::Call(f, args) = &e.kind && matches!(&f.kind, ExprKind::Name(n) if n == "Drop" && self.c.head(self.module, n).is_none())
+            && let [Arg { value, .. }] = args.as_slice() {
+            let x = if let ExprKind::Access(_, x) = &value.kind { x } else { value };
+            if let ExprKind::Name(x) = &x.kind && let Some(l) = self.var(x).map(|v| v.local) { self.released.push(l); }
+        }
     }
 
     /// `return x;` entrega la variable en vez de copiarla: ya no se va a usar.
@@ -681,13 +692,19 @@ impl<'c> Lower<'c> {
     fn root_var(&self, l: L) -> Option<&Var> { self.vars.iter().rev().find(|v| v.local == l) }
 
     fn can_read(&self, p: &Place, s: Span) -> Out<()> {
+        self.intact(p, s)?;
         match self.active().find(|b| b.excl && overlap(&b.place, p)) {
             Some(b) => self.err(s, "NX-E1105", format!("`{}` no se puede usar aquí: {}", self.lname(p.base), b.why)),
             None => Ok(()),
         }
     }
     fn active(&self) -> impl Iterator<Item = &Borrow> { self.borrows.iter().filter(|b| b.owner.is_none_or(|o| !self.released.contains(&o))) }
+    fn intact(&self, p: &Place, s: Span) -> Out<()> {
+        if !self.lost.contains(&p.base) { return Ok(()); }
+        self.err(s, "NX-E0202", format!("`{}` se perdió al fallar una entrada anterior", self.lname(p.base))).help2("vuelve a declararla con `let` o `var`")
+    }
     fn can_write(&self, p: &Place, s: Span) -> Out<()> {
+        self.intact(p, s)?;
         match self.active().find(|b| overlap(&b.place, p)) {
             Some(b) => self.err(s, "NX-E1105", format!("`{}` no se puede modificar ni mover aquí: {}", self.lname(p.base), b.why)),
             None => Ok(()),
@@ -885,7 +902,7 @@ impl<'c> Lower<'c> {
         Ok(Some(self.val(t, r)))
     }
     fn no_field<X>(&mut self, t: T, n: &Ident) -> Out<X> {
-        let has = self.c.own_method(t, &n.name).is_some() || !self.c.trait_methods(self.module, t, &n.name).is_empty();
+        let has = self.c.own_method(self.module, t, &n.name).is_some() || !self.c.trait_methods(self.module, t, &n.name).is_empty();
         let d = self.diag(n.span, "NX-E1402", format!("`{}` no tiene un campo `{}`", self.n(t), n.name));
         Err(if has { d.help(format!("`{}` es un método: llámalo con `{}()`", n.name, n.name)) } else { d })
     }
@@ -1397,7 +1414,7 @@ impl<'c> Lower<'c> {
             Ty::Adt(a, _) => a == self.c.option && !is_res,
             _ => false,
         };
-        if !compatible || self.gen_item.is_some() {
+        if (!compatible || self.gen_item.is_some()) && self.session.is_none() {
             return self.err(e.span, "NX-E0115", format!("`?` devuelve el fallo, así que la función tiene que devolver `{name}`"));
         }
         let vt = v.ty;
@@ -1409,6 +1426,13 @@ impl<'c> Lower<'c> {
         self.emit(Inst::Bin(c, Bin::Eq, Opnd::Local(tag), Opnd::Const(Const::Int(good.into())), I64));
         let h = self.here() + 1;
         let go = self.emit(Inst::Br(Opnd::Local(c), u32::MAX, h));
+        if let Some(mark) = self.session {
+            self.stop_entry(l, bad, is_res.then(|| (args[1], e.span)), mark)?;
+            self.patch(go);
+            let o = self.owned_tmp(ok);
+            self.emit(Inst::Take(o, Place { base: l, proj: vec![Proj::Payload(good, 0)] }));
+            return Ok(self.val(ok, o));
+        }
         let r = self.tmp(ret);
         let payload = if is_res { let x = self.tmp(args[1]); self.emit(Inst::Take(x, Place { base: l, proj: vec![Proj::Payload(bad, 0)] })); vec![Opnd::Local(x)] } else { vec![] };
         self.emit(Inst::MakeEnum(r, bad, payload));
@@ -1431,7 +1455,7 @@ impl<'c> Lower<'c> {
                     Some(i) => Ok(Some(i)),
                     None => {
                         let Item::Adt(a) = it else { unreachable!() };
-                        if self.c.static_method(a, &n.name).is_some() { return Ok(None); }
+                        if self.c.static_method(self.module, a, &n.name).is_some() { return Ok(None); }
                         let kind = if self.c.adts[a].is_enum() { "una variante" } else { "una función" };
                         self.err(n.span, "NX-E0101", format!("`{}` no tiene {kind} `{}`", self.c.adts[a].decl.name.name, n.name))
                     }
@@ -1554,7 +1578,7 @@ impl<'c> Lower<'c> {
             }
         }
         // `Tipo.Funcion()` declarada en un `extend`.
-        if let ExprKind::Field(b, n) = &f.kind && let Some(Item::Adt(a)) = self.adt_of(b)? && self.c.step(self.module, Item::Adt(a), n)?.is_none() && let Some((id, _, _)) = self.c.static_method(a, &n.name) {
+        if let ExprKind::Field(b, n) = &f.kind && let Some(Item::Adt(a)) = self.adt_of(b)? && self.c.step(self.module, Item::Adt(a), n)?.is_none() && let Some((id, _, _)) = self.c.static_method(self.module, a, &n.name) {
             no_recv(self)?;
             self.visible(id, n)?;
             let total = self.c.owners[self.c.fns[id].owner as usize].names.len();
@@ -1647,7 +1671,7 @@ impl<'c> Lower<'c> {
             None => match only {
                 Some(k) if k == tr => {}
                 Some(_) => return Ok(None),
-                None => if self.c.own_method(t, &n.name).is_some() || !self.c.extensions(self.module, t, &n.name).0.is_empty() || self.c.trait_methods(self.module, t, &n.name).iter().any(|k| *k != tr) { return Ok(None); },
+                None => if self.c.own_method(self.module, t, &n.name).is_some() || !self.c.extensions(self.module, t, &n.name).0.is_empty() || self.c.trait_methods(self.module, t, &n.name).iter().any(|k| *k != tr) { return Ok(None); },
             },
         }
         if !self.c.has_cap(t, c) { return Ok(None); }
@@ -1699,7 +1723,7 @@ impl<'c> Lower<'c> {
         } else {
             if let Some(Chosen::Own(i)) = before && let Some(m) = self.c.method_in(i, t, &n.name) { return Ok(Some(m)); }
             {
-                if let Some((i, f, sol)) = self.c.own_method(t, &n.name) {
+                if let Some((i, f, sol)) = self.c.own_method(self.module, t, &n.name) {
                     if self.env.open { self.c.chosen.insert(key, Chosen::Own(i)); }
                     return Ok(Some((f, sol)));
                 }

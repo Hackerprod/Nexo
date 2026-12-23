@@ -1,0 +1,114 @@
+nexo> fn Mal(r: move MockResource) -> I64 { return 1 / 0; }
+nexo> let s = MockOpen(1)
+mock-resource:open:0:1
+s : MockResource
+nexo> let otra = MockOpen(2)
+mock-resource:open:1:2
+otra : MockResource
+nexo> let y = 1; Mal(move s)
+mock-resource:close:0:1
+fallo: división por cero en entrada 1:1:46
+`s` se pierde: la entrada la dejó a medias
+nexo> y
+error[NX-E0101]: no existe `y`
+  --> entrada 5:1:1
+  |
+1 | y
+  | ^
+nexo> s
+error[NX-E0202]: `s` se perdió al fallar una entrada anterior
+  --> entrada 6:1:1
+  |
+1 | s
+  | ^
+  = ayuda: vuelve a declararla con `let` o `var`
+nexo> Inspect(otra)
+mock-resource:inspect:1:2
+nexo> let z = Mal(MockOpen(3))
+mock-resource:open:2:3
+mock-resource:close:2:3
+fallo: división por cero en entrada 1:1:46
+nexo> z
+error[NX-E0101]: no existe `z`
+  --> entrada 9:1:1
+  |
+1 | z
+  | ^
+nexo> let s = MockOpen(4)
+mock-resource:open:3:4
+s : MockResource
+nexo> Inspect(s)
+mock-resource:inspect:3:4
+nexo> var xs = [1, 2, 3]
+xs : Array<I64>
+nexo> fn Rompe(xs: edit Array<I64>) { Push(edit xs, 4); xs[99] = 1; }
+nexo> Rompe(edit xs)
+fallo: índice 99 fuera de rango (longitud 4) en entrada 13:1:51
+nexo> xs
+[1, 2, 3, 4] : Array<I64>
+nexo> gen fn Falla() -> I64 { yield 1; yield 1 / 0; }
+nexo> var h = Falla()
+h : generador de I64
+nexo> Next(edit h)
+Some(1) : Option<I64>
+nexo> Next(edit h)
+fallo: división por cero en entrada 16:1:40
+`h` se pierde: la entrada la dejó a medias
+nexo> Next(edit h)
+error[NX-E0202]: `h` se perdió al fallar una entrada anterior
+  --> entrada 20:1:11
+  |
+1 | Next(edit h)
+  |           ^
+  = ayuda: vuelve a declararla con `let` o `var`
+nexo> var a = Falla()
+a : generador de I64
+nexo> Next(edit a)
+Some(1) : Option<I64>
+nexo> 1 / 0
+fallo: división por cero en entrada 23:1:1
+nexo> fn Buena() -> I64 { return 7; } Buena() / 0
+fallo: división por cero en entrada 24:1:33
+nexo> Buena()
+7 : I64
+nexo> use std.parse
+nexo> let u = MockOpen(5); let v = parse.I64("x")?; Print("no llega");
+mock-resource:open:4:5
+mock-resource:close:4:5
+error: el texto no es un número (-9101)
+nexo> u
+error[NX-E0101]: no existe `u`
+  --> entrada 28:1:1
+  |
+1 | u
+  | ^
+nexo> let nada: Option<I64> = None
+nada : Option<I64>
+nexo> nada?
+error: no hay ningún valor: es `None`
+nexo> use std.fs
+nexo> fs.ReadText("/no/existe.txt")?
+error: no existe el archivo o la carpeta: /no/existe.txt (-9201)
+nexo> Fail("adrede")
+fallo: adrede en entrada 33:1:1
+nexo> fn R(n: view I64) -> I64 { return R(n + 1) + 1; }
+nexo> R(1)
+fallo: se agotó la pila de llamadas en entrada 34:1:37
+nexo> AssertEq(1, 2)
+fallo: AssertEq: 1 no es igual a 2 en entrada 36:1:1
+nexo> use std.test
+nexo> test.Check(1 > 2)
+fallo: la condición no se cumple en entrada 38:1:1
+nexo> struct C { n: I64; } impl Resource for C { fn Close(self: edit) { Print("cierra {self.n}"); Print(1 / (self.n - 2)); } }
+nexo> let c1 = C(1)
+c1 : C
+nexo> let c2 = C(2)
+c2 : C
+nexo> let c3 = C(3)
+c3 : C
+cierra 3
+1
+cierra 2
+mock-resource:close:3:4
+mock-resource:close:1:2
+fallo: división por cero en entrada 39:1:99

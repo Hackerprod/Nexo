@@ -1,0 +1,88 @@
+nexo> 2 + 3
+5 : I64
+nexo> let precio = 19.5
+precio : F64
+nexo> precio * 2.0
+39.0 : F64
+nexo> var n = 1
+n : I64
+nexo> n += 1
+nexo> n
+2 : I64
+nexo> n;
+nexo> "hola {n}"
+hola 2 : String
+nexo> let xs = [1, 2, 3]
+xs : Array<I64>
+nexo> xs
+[1, 2, 3] : Array<I64>
+nexo> xs[0]
+1 : I64
+nexo> if n > 1 then "sí" else "no"
+sí : String
+nexo> let a = 1; let b = 2; a + b
+3 : I64
+a : I64
+b : I64
+nexo> fn Doble(n: view I64) -> I64
+  ... {
+  ... 
+  ...     return n * 2;
+  ... }
+nexo> Doble(21)
+42 : I64
+nexo> Doble
+fn(view I64) -> I64
+nexo> for i in 0..<2 { Print(i); }
+0
+1
+nexo> use std.console
+nexo> console.Println("¡Añó!")
+¡Añó!
+nexo> use std.parse
+nexo> parse.I64("12")
+Ok(12) : Result<I64, I64>
+nexo> parse.I64("44")? + 1
+45 : I64
+nexo> let nada: Option<I64> = None
+nada : Option<I64>
+nexo> nada
+None : Option<I64>
+nexo> // un comentario, y nada más
+nexo> let sigue =
+  ...     40 + 2
+sigue : I64
+nexo> sigue
+42 : I64
+nexo> let corto =
+  ... 
+error[NX-E0002]: se esperaba una expresión y hay el final
+  --> entrada 27:1:12
+  |
+1 | let corto =
+  |            ^
+nexo> struct P { x: I64; y: F64; }
+nexo> P(1, 2.5)
+P(x: 1, y: 2.5) : P
+nexo> extend P { fn Suma(self: view) -> F64 { return F64(self.x) + self.y; } pub fn Cero() -> P { return P(0, 0.0); } }
+nexo> P.Cero().Suma()
+0.0 : F64
+nexo> extend String { fn Grita(self: view) -> String { return "{self}!"; } }
+nexo> "a".Grita()
+a! : String
+nexo> gen fn Cuenta(n: view I64) -> I64 { for i in 0..<n { yield i; } }
+nexo> var g = Cuenta(3)
+g : generador de I64
+nexo> Next(edit g)
+Some(0) : Option<I64>
+nexo> fn Otra() -> I64 { return 5; }
+nexo> Next(edit g)
+Some(1) : Option<I64>
+nexo> for x in g { Print(x); }
+2
+nexo> Next(edit g)
+None : Option<I64>
+nexo> const k: I64 = comptime 3 * 4;
+nexo> k
+12 : I64
+nexo> let _ = 5

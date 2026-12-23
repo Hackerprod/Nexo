@@ -1,0 +1,4 @@
+use package.Punto;
+mod http;
+pub fn Uno(b: view I64) -> I64 { return b + http.Dos(); }
+pub fn P() -> Punto { return Punto(8); }
