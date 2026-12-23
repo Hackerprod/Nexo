@@ -1,4 +1,3 @@
-// EX01 del roadmap en la sintaxis oficial (F0-D15).
 use std.app
 use std.cli
 use std.console

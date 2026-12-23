@@ -1,7 +1,7 @@
 //! `nexo run` y el ejecutable de `nexo build` deben dar la misma salida, los mismos errores
 //! y el mismo código en todos los programas del repositorio que compilan.
 //! La carpeta `datos` que haya al lado se copia donde corre cada programa.
-//! Junto a `x.n` puede haber `x.env.json` (entorno simulado), `x.in` (entrada), `x.args` (uno por línea) y `x.out` (salida esperada).
+//! Junto a `x.n` puede haber `x.env.json` (entorno simulado), `x.in` (entrada), `x.args` (uno por línea) y `x.out` y `x.err` (lo esperado).
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -15,7 +15,9 @@ fn sources() -> Vec<PathBuf> {
     let mut found: Vec<_> = ["../corpus/pass", "../corpus/objetivo", "ejemplos", "tests/programas"].iter()
         .filter_map(|dir| std::fs::read_dir(root.join(dir)).ok())
         .flat_map(|dir| dir.flatten().map(|e| e.path()))
-        .filter(|p| p.extension().is_some_and(|e| e == "n")).collect();
+        .filter(|p| p.extension().is_some_and(|e| e == "n"))
+        // Los módulos no se ejecutan solos.
+        .filter(|p| std::fs::read_to_string(p).is_ok_and(|s| s.contains("fn Main"))).collect();
     found.sort();
     found
 }
@@ -29,11 +31,16 @@ fn execute(command: &mut Command, input: &[u8]) -> Output {
 /// `None` si no compila; si compila, lo que no coincide.
 fn compare(source: &Path, folder: &Path) -> Option<Result<(), String>> {
     let check = Command::new(NEXO).arg("check").arg(source).output().unwrap();
-    if !check.status.success() { return None; }
+    if !check.status.success() {
+        // Solo el corpus del prototipo puede tener programas que aún no compilan.
+        if source.to_string_lossy().contains("corpus") { return None; }
+        return Some(Err(String::from_utf8_lossy(&check.stderr).into_owned()));
+    }
     let side = |ext: &str| std::fs::read(source.with_extension(ext)).ok();
     let input = side("in").unwrap_or_default();
     let args = String::from_utf8(side("args").unwrap_or_default()).unwrap();
-    let args: Vec<_> = args.lines().collect();
+    // `{dir}` es la carpeta del programa.
+    let args: Vec<_> = args.lines().map(|a| a.replace("{dir}", &source.parent().unwrap().to_string_lossy())).collect();
     let exe = folder.join(source.file_stem().unwrap()).with_extension("exe");
     let build = Command::new(NEXO).arg("build").arg(source).arg("-o").arg(&exe).output().unwrap();
     if !build.status.success() { return Some(Err(String::from_utf8_lossy(&build.stderr).chars().take(2000).collect())); }
@@ -56,6 +63,7 @@ fn compare(source: &Path, folder: &Path) -> Option<Result<(), String>> {
         return Some(Err(format!("intérprete: {}\nejecutable: {}", show(&a), show(&b))));
     }
     let clean = |bytes: &[u8]| String::from_utf8_lossy(bytes).replace('\r', "");
+    if let Some(e) = side("err") && clean(&e) != clean(&a.stderr) { return Some(Err(format!("no son los errores esperados: {}", show(&a)))); }
     match side("out") {
         Some(out) if clean(&out) != clean(&a.stdout) => Some(Err(format!("no es la salida esperada: {}", show(&a)))),
         _ => Some(Ok(())),

@@ -21,7 +21,7 @@ impl Lower<'_> {
                 (Own::Edit, v)
             }
             ExprKind::Field(..) | ExprKind::Index(..) | ExprKind::Name(_) => { let v = self.place_expr(e, true)?; (if v.temp { Own::Owned } else { Own::View }, v) }
-            _ => { let v = self.expr(e, None)?; (Own::Owned, v) }
+            _ => { let v = self.expr(e, None)?; (if matches!(v.k, VK::Place(_)) && !v.temp { Own::View } else { Own::Owned }, v) }
         };
         let ty = v.ty;
         let p = if self.c.types.scalar(ty) && own != Own::Edit {

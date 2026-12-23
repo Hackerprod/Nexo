@@ -1,0 +1,43 @@
+// if y match como valor, bloques, sombras, cortocircuito y texto.
+@derive(Format, PartialEq, Order, Hash)
+enum Color { Rojo, Verde, Otro(String, I64) }
+fn Ruido(t: view String, r: view Bool) -> Bool { Print("ruido {t}"); return r; }
+fn Signo(n: view I64) -> String {
+    return match n { 0 => { value: "cero"; }, 1 => { value: "uno"; }, x if x < 0 => { value: "menos {-x}"; }, _ => { value: "muchos"; } };
+}
+fn Nombre(c: view Color) -> String {
+    match c {
+        Color.Rojo => { return "rojo"; },
+        Color.Otro(n, 3) => { return "{n} tres"; },
+        Color.Otro(n, k) => { return "{n}:{k}"; },
+        Color.Verde => { return "verde"; }
+    }
+}
+fn Main() {
+    let a = if 1 < 2 then "sí" else "no";
+    Print(a);
+    let n = if a == "no" then 1 else { let q = 20; value: q + 1; };
+    Print(n);
+    Print(Signo(0)); Print(Signo(-4)); Print(Signo(9));
+    if Ruido("a", false) and Ruido("b", true) { Print("mal"); }
+    if Ruido("c", true) or Ruido("d", true) { Print("bien"); }
+    let x = 1;
+    { let x = x + 1; Print(x); }
+    Print(x);
+    Print("llaves {{}} y {if x == 1 then "uno" else "otro"} y {"{x}{x}"}");
+    let cs = [Color.Verde, Color.Otro("b", 2), Color.Otro("a", 3), Color.Rojo];
+    for c in cs { Print(Nombre(c)); }
+    var ds = cs;
+    edit ds.Sort();
+    Print(ds);
+    AssertEq(HashOf(Color.Otro("b", 2)) == HashOf(cs[1]), true);
+    let s = "Ñandú, café";
+    Print(s.ToUpper()); Print(s.ByteLen()); Print(s.ScalarLen());
+    Print(s.Split(", "));
+    Print(s < "Oso");
+    var i = 0;
+    while true { i += 1; if i == 3 { continue; } if i > 5 { break; } Print(i); }
+    let o: Option<Option<I64>> = Some(None);
+    match o { Some(Some(k)) => { Print(k); }, Some(None) => { Print("vacío dentro"); }, None => { Print("vacío"); } }
+    Print(());
+}
