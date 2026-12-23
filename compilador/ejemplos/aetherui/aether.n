@@ -1,0 +1,96 @@
+// Parte de aether.h (AetherUI). Nada de aquí lo comprueba el compilador.
+@close("aether_doc_destroy") pub struct Doc;
+@close("aether_style_runtime_destroy") pub struct Estilos;
+@close("aether_style_map_destroy") pub struct Mapa;
+@close("aether_layout_destroy") pub struct Motor;
+@close("aether_layout_result_destroy") pub struct Resultado;
+pub struct Nodo;
+pub struct Caja;
+pub struct Estilo;
+pub struct Cambios;
+pub struct Medida { pub Ancho: F32; pub Alto: F32; pub Base: F32 }
+pub struct Punto { pub X: F32; pub Y: F32 }
+struct Opciones { invalido: I32; hilo: I32; hondo: I32; largo: I32 }
+struct Entorno { ancho: F32; alto: F32; escala: F32; letra: F32; color: I32; puntero: I32; movimiento: I32 }
+
+@extern("aether_abi_version") pub fn Version() -> U32;
+@extern("aether_status_message") fn mensaje(e: view I32) -> String;
+fn Bien(e: view I32) -> Result<(), String> { if e < 0 { return Err(mensaje(e)); } return Ok(()); }
+
+@extern("aether_doc_create") fn docCrear(sale: edit Option<Doc>) -> I32;
+@extern("aether_doc_parse_html") fn docLeer(d: edit Doc, html: view String) -> I32;
+@extern("aether_style_runtime_create") fn estilosCrear<F: CallMut(view String, view String, view String, view String) -> ()>(o: view Opciones, e: view Entorno, aviso: move F, sale: edit Option<Estilos>) -> I32;
+@extern("aether_style_runtime_defaults_css") fn cssBase() -> String;
+@extern("aether_style_runtime_add_stylesheet") fn cssPoner(s: edit Estilos, css: view String, capa: view I32, nombre: view String, id: edit I64, reglas: edit I32) -> I32;
+@extern("aether_style_runtime_resolve_subtree") fn resolver(s: edit Estilos, raiz: view Nodo, sale: edit Option<Cambios>) -> I32;
+@extern("aether_style_updates_free") fn cambiosLibera(c: view Option<Cambios>, n: view I32);
+@extern("aether_style_runtime_create_resolved_style_map") fn mapaCrear(s: edit Estilos, d: view Doc, sale: edit Option<Mapa>) -> I32;
+@extern("aether_layout_create") fn motorCrear<F: CallMut(view String, view Estilo, view F32) -> Medida>(medir: move F, sale: edit Option<Motor>) -> I32;
+@extern("aether_layout_layout") fn maquetar<F: CallMut(view Nodo) -> Punto>(m: edit Motor, d: view Doc, s: view Mapa, ancho: view F32, alto: view F32, scroll: view F, sale: edit Option<Resultado>) -> I32;
+
+fn Hecho<T>(estado: view I32, x: move Option<T>) -> Result<T, String> {
+    if estado < 0 { return Err(mensaje(estado)); }
+    return move x.OrErr("no hay resultado");
+}
+
+extend Doc {
+    @extern("aether_doc_get_body") pub fn Cuerpo(self: view) -> Nodo;
+    @extern("aether_doc_get_element_by_id") pub fn Busca(self: view, id: view String) -> Option<Nodo>;
+    pub fn Lee(html: view String) -> Result<Doc, String> {
+        var d: Option<Doc> = None;
+        let e = docCrear(edit d);
+        var doc = Hecho(e, move d)?;
+        Bien(docLeer(edit doc, html))?;
+        return Ok(move doc);
+    }
+}
+extend Estilos {
+    pub fn Nuevo(ancho: view F32, alto: view F32) -> Result<Estilos, String> {
+        var s: Option<Estilos> = None;
+        let e = estilosCrear(Opciones(0, 0, 32, 65536), Entorno(ancho, alto, 1.0, 16.0, 0, 0, 0), fn [](c: view String, p: view String, v: view String, m: view String) -> () { Print("aviso de CSS: {p}: {v}"); }, edit s);
+        var r = Hecho(e, move s)?;
+        edit r.Css(cssBase(), 0)?;
+        return Ok(move r);
+    }
+    pub fn Css(self: edit, css: view String, capa: view I32) -> Result<I32, String> {
+        var id: I64 = 0;
+        var reglas: I32 = 0;
+        Bien(cssPoner(edit self, css, capa, "programa.n", edit id, edit reglas))?;
+        return Ok(reglas);
+    }
+    pub fn Mapa(self: edit, d: view Doc) -> Result<Mapa, String> {
+        var c: Option<Cambios> = None;
+        let n = resolver(edit self, d.Cuerpo(), edit c);
+        Bien(n)?;
+        cambiosLibera(c, n);
+        var m: Option<Mapa> = None;
+        let e = mapaCrear(edit self, d, edit m);
+        return Hecho(e, move m);
+    }
+}
+extend Motor {
+    pub fn Nuevo<F: CallMut(view String, view Estilo, view F32) -> Medida>(medir: move F) -> Result<Motor, String> {
+        var m: Option<Motor> = None;
+        let e = motorCrear(move medir, edit m);
+        return Hecho(e, move m);
+    }
+    pub fn Maqueta(self: edit, d: view Doc, s: view Mapa, ancho: view F32, alto: view F32) -> Result<Resultado, String> {
+        var r: Option<Resultado> = None;
+        let quieto = fn [](n: view Nodo) -> Punto { return Punto(0.0, 0.0); };
+        let e = maquetar(edit self, d, s, ancho, alto, quieto, edit r);
+        return Hecho(e, move r);
+    }
+}
+extend Resultado {
+    @extern("aether_layout_result_find_primary_box") pub fn Caja(self: view, n: view Nodo) -> Option<Caja>;
+    @extern("aether_layout_result_hit_test") pub fn Toca(self: view, x: view F32, y: view F32) -> Option<Nodo>;
+}
+extend Nodo {
+    @extern("aether_element_get_attribute") @free("aether_string_free") pub fn Atributo(self: view, nombre: view String) -> Option<String>;
+}
+extend Caja {
+    @extern("aether_layout_box_get_x") pub fn X(self: view) -> F32;
+    @extern("aether_layout_box_get_y") pub fn Y(self: view) -> F32;
+    @extern("aether_layout_box_get_width") pub fn Ancho(self: view) -> F32;
+    @extern("aether_layout_box_get_height") pub fn Alto(self: view) -> F32;
+}
