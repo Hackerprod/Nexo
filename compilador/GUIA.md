@@ -117,7 +117,7 @@ fn Main() {
 12.0
 ```
 
-- `match` obliga a tratar todos los casos.
+- `match` obliga a tratar todos los casos. También mira números y textos: `"salir" => { … }`, y `_` para el resto.
 - Con `@derive(Format, PartialEq)` delante de un tipo, se puede imprimir y comparar con `==`. `Order` permite
   ordenarlo y `Hash`, usarlo como clave de un mapa.
 
