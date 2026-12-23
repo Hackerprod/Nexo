@@ -96,6 +96,9 @@ nexo> R(1)
 fallo: se agotó la pila de llamadas en entrada 34:1:37
 nexo> AssertEq(1, 2)
 fallo: AssertEq: 1 no es igual a 2 en entrada 36:1:1
+nexo> use std.test
+nexo> test.Check(1 > 2)
+fallo: la condición no se cumple en entrada 38:1:1
 nexo> struct C { n: I64; } impl Resource for C { fn Close(self: edit) { Print("cierra {self.n}"); Print(1 / (self.n - 2)); } }
 nexo> let c1 = C(1)
 c1 : C
@@ -108,4 +111,4 @@ cierra 3
 cierra 2
 mock-resource:close:3:4
 mock-resource:close:1:2
-fallo: división por cero en entrada 37:1:99
+fallo: división por cero en entrada 39:1:99

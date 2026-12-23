@@ -9,6 +9,24 @@ Ya está en `main`; saldrá con la 0.3.
 - `nexo fmt` da a los programas la forma oficial sin cambiar lo que hacen, y `nexo fmt --check` comprueba que la
   tienen. Está explicado en `GUIA.md`, «Dar forma al código».
 
+- `nexo test` ejecuta las pruebas, que son funciones `fn TestAlgo()`, cada una en su propio proceso. Dice qué línea
+  falla y por qué, y `--json` lo da para otra herramienta. `std.test` tiene las comprobaciones.
+- `nexo test --doc` ejecuta los ejemplos de los `.md` y de los comentarios, y comprueba los que no deben compilar.
+  Las dos cosas están en `GUIA.md`, «Probar tu código».
+
+- `nexo repl` abre una consola: escribes código y ves el valor y el tipo. Recuerda variables, funciones y tipos, sigue
+  después de un error, y tiene `:type`, `:effects`, `:cost`, `:load` y `:reset`. Está en `GUIA.md`, «Probar cosas en la
+  consola».
+
+**Pendiente en la consola**
+
+- Buscar en lo escrito y completar nombres con el tabulador. En Windows, las flechas ya recuperan lo anterior.
+- Llamar a librerías de C.
+
+**Pendiente en las pruebas**
+
+- Cómo marcar una prueba que debe fallar, o con su propio límite de tiempo.
+
 **Pendiente en el formateador**
 
 - `--fix-names`, que cambie un nombre fuera de la convención en todo el programa. Hoy solo se avisa.

@@ -1,4 +1,4 @@
-use nexo::{cgen, check, diag, fmt, interp, ir, naming, repl, rt, toolchain};
+use nexo::{cgen, check, diag, fmt, interp, ir, naming, repl, rt, testing, toolchain};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -10,6 +10,10 @@ Nexo
   nexo repl                             consola interactiva: escribe código y mira el resultado
   nexo fmt archivo.n… [--check]         da al código la forma oficial; con una carpeta, a todos sus .n
         --check        no escribe: falla si algo no la tiene
+  nexo test [archivo.n o carpeta…]      ejecuta las funciones `fn Test…()`
+        --doc          ejecuta los ejemplos de los .md y de los comentarios
+        --filter TEXTO solo las que lleven ese texto en el nombre
+        --timeout S, --memory MB, --net, --json
   nexo build programa.n [-o salida]     crea un ejecutable
         --debug        sin optimizar y con símbolos
         --cc RUTA      compilador de C que se usará
@@ -148,6 +152,8 @@ fn real_main() -> u8 {
             if person { repl::interrupt::listen(); }
             repl::run(&mut rt::Host::system(vec![]), person)
         }
+        "test" => testing::main(&args[1..]),
+        "test-caso" => testing::case(&args[1..]),
         "ir" => {
             let p = match load(&args[1], false, true) { Ok(p) => p, Err(c) => return c };
             for (i, f) in p.funcs.iter().enumerate() {

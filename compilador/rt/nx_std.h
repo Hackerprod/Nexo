@@ -185,6 +185,7 @@ static inline const char *nx_error_text(int64_t code) {
     case -9508: return "el sistema no deja usar esa dirección";
     case -9509: return "la dirección no es de este equipo";
     case -9510: return "no hay camino hasta el equipo";
+    case -9511: return "las pruebas no usan la red; ábrela con `nexo test --net`";
     case -9599: return "falló la red";
     case -9601: return "HTTP mal escrito";
     case -9602: return "la URL tiene que ser como `http://equipo/ruta`";
@@ -1004,6 +1005,10 @@ static inline nx_res nx_mock_open(int64_t tag) {
 }
 static inline nx_res nx_mock_blocking_open(int64_t tag) { return nx_mock_open(tag); }
 static inline void nx_mock_inspect(const nx_res *r) { nx_mock_event("inspect", r); }
+static inline nx_str nx_test_dir(void) {
+    const char *path = getenv("NEXO_TEST_DIR");
+    return path ? nx_str_new(path, (int64_t)strlen(path)) : nx_str_lit("");
+}
 static inline nx_str nx_mock_env(void) {
     nx_str text = nx_str_lit("");
     const char *path = getenv("NEXO_MOCK_ENV");

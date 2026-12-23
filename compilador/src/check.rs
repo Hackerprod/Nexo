@@ -184,7 +184,24 @@ pub struct Checker {
     pub looks: Vec<(crate::hooks::Hook, T, ir::Loc)>,
     /// Por dónde empieza el programa, si no es `Main`.
     pub entry: Option<F>,
+    tests: Vec<Test>,
+    not_tests: Vec<(String, ir::Loc)>,
 }
+
+/// Una prueba: función `Test…` de un módulo del programa, sin parámetros.
+pub struct Test {
+    /// Con su módulo delante si no es el principal: `red.http.TestLeer`.
+    pub name: String,
+    pub at: ir::Loc,
+    pub func: F,
+}
+
+/// Lo que se quiere del programa.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Want { Main, Check, Tests }
+
+/// Un programa con sus pruebas, y las funciones que lo parecen y no lo son.
+pub struct Tested { pub program: ir::Program, pub tests: Vec<Test>, pub not_tests: Vec<(String, ir::Loc)> }
 
 pub struct TyEnv<'a> { pub module: usize, pub names: &'a [(String, T)] }
 
@@ -196,13 +213,21 @@ fn newest<X>(all: impl IntoIterator<Item = (usize, X)>) -> Option<X> {
     best.map(|b| b.1)
 }
 /// Los archivos (nombre y texto) y los errores que hay en ellos.
-pub type Errors = (Vec<(String, String)>, Vec<Diag>);
+pub type Rejected = (Vec<(String, String)>, Vec<Diag>);
 
 /// Carga el programa cuya raíz es `path` y lo baja a IR.
-pub fn compile(path: &str, src: &str, need_main: bool) -> Result<ir::Program, Errors> {
+pub fn compile(path: &str, src: &str, need_main: bool) -> Result<ir::Program, Rejected> {
+    build(path, src, if need_main { Want::Main } else { Want::Check }).map(|t| t.program)
+}
+
+/// Como `compile` sin pedir `Main`, y busca las pruebas.
+pub fn compile_tests(path: &str, src: &str) -> Result<Tested, Rejected> { build(path, src, Want::Tests) }
+
+fn build(path: &str, src: &str, want: Want) -> Result<Tested, Rejected> {
     let mut c = Checker::new();
-    let r = c.run(path, src, need_main);
-    c.program(r)
+    let r = c.run(path, src, want);
+    let (tests, not_tests) = (std::mem::take(&mut c.tests), std::mem::take(&mut c.not_tests));
+    Ok(Tested { program: c.program(r)?, tests, not_tests })
 }
 
 type Decls = Vec<(usize, Decl)>;
@@ -212,10 +237,10 @@ impl Checker {
         files: vec![], modules: vec![], types: Types::new(), owners: vec![], fns: vec![], adts: vec![], traits: vec![],
         consts: vec![], defaults: HashMap::new(), aliases: vec![], methods: vec![], closures: vec![], funcs: vec![], instances: HashMap::new(),
         queue: VecDeque::new(), errors: vec![], option: 0, result: 0, alias_stack: vec![], promises: vec![], drafts: HashMap::new(), foreign: vec![], links: vec![],
-        lang: Lang::default(), active: vec![], chosen: HashMap::new(), operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), looks: vec![], entry: None,
+        lang: Lang::default(), active: vec![], chosen: HashMap::new(), operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), looks: vec![], entry: None, tests: vec![], not_tests: vec![],
     } }
     /// El programa ya comprobado, o sus errores.
-    pub fn program(mut self, r: R<()>) -> Result<ir::Program, Errors> {
+    pub fn program(mut self, r: R<()>) -> Result<ir::Program, Rejected> {
         if let Err(e) = r { self.errors.push(*e); }
         if !self.errors.is_empty() {
             let mut seen = HashSet::new();
@@ -240,7 +265,8 @@ impl Checker {
     }
     fn root(&self) -> usize { 1 }
 
-    fn run(&mut self, path: &str, src: &str, need_main: bool) -> R<()> {
+    fn run(&mut self, path: &str, src: &str, want: Want) -> R<()> {
+        let need_main = want == Want::Main;
         let mut decls: Decls = vec![];
         self.load_std("prelude", &mut decls)?;
         let root = self.new_module("package".into(), None, path, src, &mut decls)?;
@@ -261,7 +287,7 @@ impl Checker {
                 return Err(self.diag(root, d.name.span, "NX-E0112", "`Main` no lleva parámetros y devuelve `()` o `Result<(), E>`, con E imprimible"));
             }
         }
-        self.finish(need_main)
+        self.finish(want)
     }
     /// Comprueba las declaraciones de todos los módulos cargados.
     pub fn define(&mut self, mut decls: Decls) -> R<()> {
@@ -287,13 +313,14 @@ impl Checker {
         }
         Ok(())
     }
-    /// Baja lo que falta y deja cada función como se ejecuta. `wrap`: el error de `Main` pasa a texto.
-    pub fn finish(&mut self, wrap: bool) -> R<()> {
+    /// Baja lo que falta y deja cada función como se ejecuta.
+    pub fn finish(&mut self, want: Want) -> R<()> {
         self.drain()?;
         for (h, t, at) in std::mem::take(&mut self.looks) {
             if let Some(f) = self.hook(h, t) { self.promises.push(Promise { who: Node::Made(f), mask: u8::MAX, at: At::Guard(at) }); }
         }
-        if wrap && self.errors.is_empty() && let Some(m) = self.main_fn() { self.entry = self.wrap_main(m); }
+        if want == Want::Main && self.errors.is_empty() && let Some(m) = self.main_fn() { self.entry = self.wrap_main(m); }
+        if want == Want::Tests && self.errors.is_empty() { self.find_tests(); }
         // Las funciones que se hacen aquí pueden pedir otras instancias, y esas, más.
         let mut i = 0;
         while i < self.funcs.len() {
@@ -309,6 +336,32 @@ impl Checker {
         }
         self.promise_traits();
         Ok(())
+    }
+    /// El nombre dice qué es una prueba: `Test` y detrás una mayúscula o un número.
+    fn find_tests(&mut self) {
+        for f in 0..self.fns.len() {
+            let (m, d) = (self.fns[f].module, self.fns[f].decl.clone());
+            let name = &d.name.name;
+            if !name.strip_prefix("Test").is_some_and(|r| r.starts_with(|c: char| c.is_uppercase() || c.is_ascii_digit())) { continue; }
+            // Los métodos y la biblioteca no cuentan.
+            let Some(path) = self.modules[m].name.strip_prefix("package") else { continue };
+            if !matches!(self.modules[m].items.get(name), Some((Item::Fn(g), _)) if *g == f) || d.body.is_none() { continue; }
+            let name = format!("{}{name}", path.strip_prefix('.').map_or(String::new(), |p| format!("{p}.")));
+            let at = ir::Loc { file: self.modules[m].file, start: d.name.span.start, end: d.name.span.end };
+            let sig = self.fns[f].sig.clone();
+            let returns = match self.types.get(sig.ret).clone() {
+                Ty::Unit => true,
+                Ty::Adt(a, args) => a == self.result && args[0] == UNIT && self.has_cap(args[1], Cap::Format),
+                _ => false,
+            };
+            match self.instances.get(&(f, vec![])).copied() {
+                Some(func) if sig.params.is_empty() && returns && !d.is_gen => {
+                    let func = self.wrap_main(func).unwrap_or(func);
+                    self.tests.push(Test { name, at, func });
+                }
+                _ => self.not_tests.push((name, at)),
+            }
+        }
     }
     /// El método de un `impl` cumple lo que promete el del trait.
     fn promise_traits(&mut self) {

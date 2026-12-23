@@ -83,11 +83,19 @@ pub fn evaluate(p: &Program, f: F) -> Result<Lit, Failed> {
         host: &mut host, strings: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: CONST_FUEL, frames: CONST_FRAMES, paused: None,
     };
     let (mut result, mut at) = (V::Nil, Loc::default());
-    let r = m.execute(f, &mut result, &mut at);
+    let r = m.execute(f, &mut result, &mut at, &mut vec![]);
     if r.is_err() { std::mem::forget(std::mem::take(&mut m.chunks)); }
     if let Err(e) = r { return Err(Failed { msg: e.msg, limit: e.limit, at }); }
     let mut left = CONST_PARTS;
     m.lit(&result, p.funcs[f as usize].ret, &mut left).ok_or(Failed { msg: "el resultado es demasiado grande".into(), limit: true, at })
+}
+
+/// Dónde se señala un fallo: una comprobación de `std.test` falla donde se escribió, no dentro
+/// de la biblioteca.
+fn blamed(p: &Program, at: Loc, stack: &[Frame]) -> Loc {
+    if Some(at.file) != crate::stdlib::test_file(p) { return at; }
+    let callers = stack.iter().rev().filter_map(|f| p.funcs[f.func as usize].locs.get(f.pc.wrapping_sub(1)));
+    callers.copied().find(|l| l.file != at.file).unwrap_or(at)
 }
 
 /// Ejecuta el programa y devuelve su código de salida.
@@ -99,7 +107,9 @@ pub fn run(p: &Program, host: &mut Host) -> i32 {
         host, strings: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: u64::MAX, frames: MAX_FRAMES, paused: None,
     };
     let (mut result, mut at) = (V::Nil, Loc::default());
-    let outcome = m.execute(p.main, &mut result, &mut at);
+    let mut stack = vec![];
+    let outcome = m.execute(p.main, &mut result, &mut at, &mut stack);
+    if outcome.is_err() { at = blamed(p, at, &stack); }
     let code = match outcome {
         Err(error) => {
             let (name, text) = &p.files[at.file as usize];
@@ -177,7 +187,9 @@ pub fn resume(p: &Program, host: &mut Host, slots: &mut Slots, vars: &[L], keep:
     for (l, slot) in vars.iter().zip(&slots.0) { unsafe { *f.locals.add(*l as usize) = V::P(*slot) } }
     // Lo que ya faltaba, entero o por campos, porque se movió antes.
     let gone: Vec<Vec<Vec<usize>>> = slots.0.iter().map(|s| { let mut out = vec![]; gaps(unsafe { &**s }, &mut vec![], &mut out); out }).collect();
-    let r = m.go(f, &mut at);
+    let mut stack = vec![];
+    let r = m.go(f, &mut at, &mut stack);
+    if r.is_err() { at = blamed(p, at, &stack); }
     let error = match (&r, m.paused) {
         (Ok(()), Some(t)) => match (&result, m.def(t)) {
             (V::I(code), TyDef::Int(IntKind::I64)) => Some(m.host.report(*code)),
@@ -323,12 +335,11 @@ impl<'p> Machine<'p, '_> {
         })
     }
 
-    fn execute(&mut self, start: F, result: *mut V, at: &mut Loc) -> R<()> {
+    fn execute(&mut self, start: F, result: *mut V, at: &mut Loc, stack: &mut Vec<Frame>) -> R<()> {
         let f = self.frame(start, result);
-        self.go(f, at)
+        self.go(f, at, stack)
     }
-    fn go(&mut self, mut f: Frame, at: &mut Loc) -> R<()> {
-        let mut stack: Vec<Frame> = vec![];
+    fn go(&mut self, mut f: Frame, at: &mut Loc, stack: &mut Vec<Frame>) -> R<()> {
         let mut func = &self.p.funcs[f.func as usize];
         let limited = self.fuel != u64::MAX;
         // SAFETY (en todo el bucle): `f.locals` apunta a los locales vivos de esta llamada,

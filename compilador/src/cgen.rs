@@ -16,7 +16,12 @@ const CORE: &str = include_str!("../rt/nx_core.h");
 const STD: &str = concat!(include_str!("../rt/nx_std.h"), include_str!("../rt/nx_net.h"));
 
 /// Código C completo del programa.
-pub fn generate(program: &Program) -> String {
+pub fn generate(program: &Program) -> String { write(program, None, true) }
+
+/// Un ejecutable con varias entradas: la variable `NEXO_TEST` dice cuál. Sin `online` no abre conexiones.
+pub fn generate_tests(program: &Program, entries: &[F], online: bool) -> String { write(program, Some(entries), online) }
+
+fn write(program: &Program, tests: Option<&[F]>, online: bool) -> String {
     let mut g = Gen::new(program);
     let mut bodies = String::new();
     let mut protos = String::new();
@@ -25,7 +30,14 @@ pub fn generate(program: &Program) -> String {
         let _ = writeln!(protos, "{signature};");
         g.function(f as F, &signature, &mut bodies);
     }
-    g.entry(&mut bodies);
+    let start = match tests {
+        None => g.entry(program.main),
+        Some(list) => {
+            let cases: String = list.iter().enumerate().map(|(i, f)| format!("case {i}:{{{}}}", g.entry(*f))).collect();
+            format!("const char* n=getenv(\"NEXO_TEST\");switch(n?atoi(n):-1){{{cases}}}return 2;")
+        }
+    };
+    let _ = writeln!(bodies, "static int nx_program(void){{{start}}}");
     let foreign = g.foreign_code();
     let (helper_protos, helper_bodies) = g.helper_code();
     let types = g.type_code();
@@ -35,9 +47,11 @@ pub fn generate(program: &Program) -> String {
     }
     out.push_str("0};\n");
     out.push_str(CORE);
+    if g.test.is_some() { out.push_str("static nx_u64 nx_caller;\n"); }
     for name in &g.externs {
         let _ = writeln!(out, "#define NX_USE_{name}");
     }
+    if !online { out.push_str("#define NX_OFFLINE\n"); }
     out += &types;
     out.push_str(STD);
     out += &helper_protos;
@@ -79,6 +93,8 @@ struct Gen<'p> {
     strings: String,
     string_ids: HashMap<String, usize>,
     lines: Vec<Vec<usize>>,
+    /// `std.test`: sus fallos se señalan en quien la llama.
+    test: Option<u32>,
     /// Sentencias de la función en curso, y si sus locales viven en un marco.
     o: String,
     func: F,
@@ -138,7 +154,7 @@ impl<'p> Gen<'p> {
     fn new(p: &'p Program) -> Self {
         let mut g = Self {
             p, names: vec![], wanted: HashSet::new(), pending: vec![], externs: BTreeSet::new(),
-            strings: String::new(), string_ids: HashMap::new(), lines: vec![],
+            strings: String::new(), string_ids: HashMap::new(), lines: vec![], test: crate::stdlib::test_file(p),
             o: String::new(), func: 0, framed: false,
         };
         let mut used = HashSet::new();
@@ -190,6 +206,7 @@ impl<'p> Gen<'p> {
 
     /// Posición empaquetada: archivo, línea y columna.
     fn at(&self, loc: Loc) -> String {
+        if Some(loc.file) == self.test { return "nx_caller".into(); }
         let file = loc.file as usize;
         let (Some(lines), Some((_, text))) = (self.lines.get(file), self.p.files.get(file)) else {
             return "0".into();
@@ -567,10 +584,10 @@ impl<'p> Gen<'p> {
         format!("static {} {}({params})", self.c(func.ret), self.fname(f))
     }
 
-    fn entry(&mut self, out: &mut String) {
-        let main = &self.p.funcs[self.p.main as usize];
-        let (name, ret) = (self.fname(self.p.main), main.ret);
-        let body = match self.def(ret) {
+    /// Llama a `f` y da el código de salida del programa.
+    fn entry(&mut self, f: F) -> String {
+        let (name, ret) = (self.fname(f), self.p.funcs[f as usize].ret);
+        match self.def(ret) {
             TyDef::Enum { variants, .. } => {
                 let error = variants.get(1).and_then(|(_, payload)| payload.first().copied());
                 // Un código de la biblioteca se escribe con su explicación.
@@ -585,8 +602,7 @@ impl<'p> Gen<'p> {
                 )
             }
             _ => format!("{name}();return 0;"),
-        };
-        let _ = writeln!(out, "static int nx_program(void){{{body}}}");
+        }
     }
 
     // ---- Funciones ----
@@ -851,7 +867,9 @@ impl<'p> Gen<'p> {
                 let (d, _) = dest(self, l);
                 let types: Vec<_> = self.p.funcs[*f as usize].locals.iter().map(|l| l.ty).collect();
                 let (list, after) = self.args(args, &types, at);
-                format!("{d}={}({});{after}", self.fname(*f), list.join(","))
+                let into = self.p.funcs[*f as usize].locs.first().map(|l| l.file);
+                let from = if into.is_some() && into == self.test && at != "nx_caller" { format!("nx_caller={at};") } else { String::new() };
+                format!("{from}{d}={}({});{after}", self.fname(*f), list.join(","))
             }
             Inst::CallExt(l, name, args) => {
                 let (d, t) = dest(self, l);

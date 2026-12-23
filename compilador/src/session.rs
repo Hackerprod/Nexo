@@ -3,7 +3,7 @@
 //! Cada entrada se comprueba junto con todas las anteriores, como un programa que crece, y se
 //! ejecuta una sola vez. Si no pasa la comprobación no se ejecuta nada. Si falla a mitad, lo que
 //! ya hizo queda hecho, sus variables desaparecen y se pierden las que dejó a medias.
-use crate::check::{Checker, Errors};
+use crate::check::{Checker, Rejected, Want};
 use crate::diag::Diag;
 use crate::interp::{self, Outcome, Slots};
 use crate::ir::{self, Inst, L, Opnd, T, TyDef};
@@ -95,7 +95,7 @@ pub fn read(src: &str, enough: bool) -> Reading {
 
 impl Session {
     /// Carga y comprueba todo lo escrito, y además `new`.
-    fn check(&self, new: Option<&Cell>, ask: Ask) -> Result<(Checker, Body, Vec<String>), Errors> {
+    fn check(&self, new: Option<&Cell>, ask: Ask) -> Result<(Checker, Body, Vec<String>), Rejected> {
         let mut c = Checker::new();
         let r = self.load(&mut c, new, ask);
         match r {
@@ -123,11 +123,11 @@ impl Session {
         let (f, body) = lower_session(c, said, ask)?;
         c.funcs[id] = Some(f);
         c.entry = Some(id as ir::F);
-        c.finish(false)?;
+        c.finish(Want::Check)?;
         Ok((body, again))
     }
 
-    fn compile(&self, new: Option<&Cell>) -> Result<(Ready, Vec<String>), Errors> {
+    fn compile(&self, new: Option<&Cell>) -> Result<(Ready, Vec<String>), Rejected> {
         let (c, body, again) = self.check(new, Ask::Run)?;
         let names = body.vars.iter().map(|v| (v.0.clone(), c.tname(v.2))).collect();
         let program = c.program(Ok(()))?;
@@ -138,7 +138,7 @@ impl Session {
     }
 
     /// Comprueba `src` y, si está bien, lo ejecuta.
-    pub fn run(&mut self, name: &str, src: &str, host: &mut Host) -> Result<Report, Errors> {
+    pub fn run(&mut self, name: &str, src: &str, host: &mut Host) -> Result<Report, Rejected> {
         let mut cell = Cell { name: name.into(), src: src.into(), failed: false, lost: vec![] };
         let (ready, again) = self.compile(Some(&cell)).map_err(|e| self.explain(e))?;
         let whole = |msg: &str, help: &str| Err((vec![(name.to_owned(), src.to_owned())], vec![*Diag::new(0, 0, 0, "NX-E0006", msg).help(help)]));
@@ -166,7 +166,7 @@ impl Session {
         Ok(report)
     }
     /// Lo primero que se intenta en una consola y Nexo no hace: usar una variable dentro de una función.
-    fn explain(&self, (files, mut list): Errors) -> Errors {
+    fn explain(&self, (files, mut list): Rejected) -> Rejected {
         for d in list.iter_mut().filter(|d| d.code == "NX-E0101" && d.help.is_none()) {
             let word = files[d.file as usize].1.get(d.start as usize..d.end as usize);
             if self.last.iter().flat_map(|r| &r.names).any(|n| Some(n.0.as_str()) == word) { d.help = Some("una función no ve las variables de la sesión: pásala como parámetro".into()); }
@@ -194,7 +194,7 @@ impl Session {
         text
     }
 
-    fn ask(&self, name: &str, src: &str, ask: Ask) -> Result<(Checker, Subject), Errors> {
+    fn ask(&self, name: &str, src: &str, ask: Ask) -> Result<(Checker, Subject), Rejected> {
         let cell = Cell { name: name.into(), src: src.into(), failed: false, lost: vec![] };
         let (c, body, _) = self.check(Some(&cell), ask)?;
         match body.subject {
@@ -203,7 +203,7 @@ impl Session {
         }
     }
     /// El tipo de una expresión, o la firma de una función, sin ejecutar nada.
-    pub fn type_of(&self, name: &str, src: &str) -> Result<String, Errors> {
+    pub fn type_of(&self, name: &str, src: &str) -> Result<String, Rejected> {
         let (c, s) = self.ask(name, src, Ask::Type)?;
         Ok(match s {
             Subject::Value(t) => c.tname(t),
@@ -216,13 +216,13 @@ impl Session {
         })
     }
     /// Qué hace, según el código al que llama: cada efecto, con su camino.
-    pub fn effects(&self, name: &str, src: &str) -> Result<Vec<(u8, String)>, Errors> {
+    pub fn effects(&self, name: &str, src: &str) -> Result<Vec<(u8, String)>, Rejected> {
         let (mut c, s) = self.ask(name, src, Ask::Effects)?;
         let who = subject(&mut c, s);
         Ok(own::explain(&mut c, who))
     }
     /// Dónde puede reservar memoria. `None`: depende de los tipos con que se llame.
-    pub fn cost(&self, name: &str, src: &str) -> Result<Option<Vec<own::Site>>, Errors> {
+    pub fn cost(&self, name: &str, src: &str) -> Result<Option<Vec<own::Site>>, Rejected> {
         let (mut c, s) = self.ask(name, src, Ask::Effects)?;
         let f = match subject(&mut c, s) {
             Node::Made(f) => f,

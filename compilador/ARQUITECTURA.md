@@ -15,6 +15,8 @@ fuente .n -> lex -> parse (AST) -> check + lower (nombres, tipos, monomorfizaci�
 | `src/lex.rs`, `parse.rs`, `check.rs`, `lower.rs` y `lower/`, `own.rs`, `interp.rs` | Lenguaje e intérprete | lenguaje |
 | `src/derive.rs`, `hooks.rs`, `constants.rs` | `@derive`, comportamiento propio de un tipo, constantes | lenguaje |
 | `src/fmt.rs`, `naming.rs` | `nexo fmt` y la convención de nombres | herramientas |
+| `src/repl.rs`, `session.rs`, `lower/session.rs` | `nexo repl`: el texto y las órdenes; la sesión; su cuerpo en IR | herramientas |
+| `src/testing.rs`, `doc.rs`, `std/test.n` | `nexo test` y los ejemplos de la documentación | herramientas |
 | `src/cgen.rs`, `rt/nx_core.h`, orden `build` | IR a ejecutable; memoria, String y Array en C | nativo |
 | `std/*.n`, `src/rt.rs`, `rt/nx_std.h` | Biblioteca, y sus funciones externas en Rust y en C | biblioteca |
 
@@ -67,6 +69,52 @@ La norma es F0-D15 §5. Para lo que llegó después se decidió:
 - Nombres: `n: I64` en `<…>` es un valor y va en `camelCase`; una función `@extern` privada se llama como quiera,
   porque suele acompañar a la pública; un patrón con mayúscula puede ser una variante, así que no se juzga.
 
+## Pruebas de los programas
+
+El roadmap (§3 «Documentación ejecutable», §6.7 `std.test`, F2) pide aserciones, fixtures, ejemplos, negativos de
+compilación, aislamiento y salida estructurada, y que no haya red si no se pide. No dice cómo se escribe una prueba.
+Se decidió lo que no añade sintaxis:
+
+- Es prueba la función de módulo llamada `Test` y luego mayúscula o número, sin parámetros, que devuelve `()` o
+  `Result<(), E>`. `check::compile_tests` las busca. Una que solo falla en la firma da un aviso: si no, nadie sabría que
+  no se ejecuta.
+- Un proceso por prueba, en serie: comparten la carpeta de trabajo y a la vez se podrían pisar. `testing::case` es la orden
+  interna `test-caso`, que vuelve a compilar el programa y empieza por esa función. Con librerías de C se hace un solo
+  ejecutable con todas las entradas, y `NEXO_TEST` elige.
+- El resultado se lee de lo que el proceso ya da: código 0, 1 o 101 y su última línea en la salida de errores. Por eso
+  vale igual para los dos motores.
+- Un fallo dentro de `std/test.n` se señala en quien la llamó, también con `nexo run` y en nativo (`nx_caller`).
+- Un módulo se prueba desde el programa que lo carga, y una sola vez aunque lo carguen varios.
+- Un ejemplo de la documentación ocupa en `Example::source` las mismas líneas y columnas que en su archivo, y así los
+  errores señalan el sitio bueno sin traducir nada. Una palabra desconocida en la valla es un fallo, no se ignora.
+
+## Consola
+
+El contrato es D10 (roadmap, «REPL») y T23. La idea es que no haya reglas nuevas:
+
+- **Una entrada es un módulo** (`Module::cell`) cuyo padre es la entrada anterior. Ve todo lo suyo y puede taparlo. Lo
+  viejo no ve lo nuevo (`Checker::later`), así que sigue con su versión de cada función, tipo, trait y método.
+- **Las sentencias de todas las entradas son un solo cuerpo**, que se vuelve a comprobar entero cada vez. Por eso un
+  `move`, un préstamo o una variable tapada cuentan igual que en un archivo. Cada entrada acaba en una pausa,
+  `Yield(Unit)`, y se ejecuta solo desde la última: nada se repite. Al salir se ejecuta el final del cuerpo, que cierra
+  todo en orden inverso.
+- **Un valor vive en un hueco que no se mueve** (`interp::Slots`), y el local de cada programa apunta a él. Un
+  generador vivo cambia su número de función al del programa nuevo.
+- **Si una entrada falla**, sus sentencias se quitan del cuerpo y sus declaraciones se quedan. Se mira qué variables
+  anteriores quedaron vacías o a medias: esas se marcan como perdidas (`Said::lost`), y se cierran los recursos que ya
+  no tiene nadie. Las demás siguen. Como con `nexo run`, tras un fallo no se llama a los `Close` escritos a mano de lo
+  que se pierde. `?` sí suelta lo de su entrada en orden.
+- **Un valor vivo no cambia de forma.** `impl Resource` va en la entrada que declara el tipo, y antes de ejecutar se
+  compara la forma de cada variable (`session::shape`): si cambiaría, la entrada se rechaza.
+
+Lo que el contrato no decía y se decidió: una función ya escrita no adopta la versión nueva de otra, y la consola lo
+avisa; todo valor se enseña, aunque su tipo no tenga `Format`; `()` y `Ok(())` no se enseñan; un `Result<(), E>` con
+error se cuenta como si llevara `?`; `:cost` dice sitios comprobados en el código y no inventa cantidades. Con llaves
+abiertas se sigue leyendo aunque ya haya un error, para que el resto de una función pegada no se ejecute suelto.
+
+`tests/consola.rs` escribe los programas del repositorio sentencia a sentencia y compara con `nexo run`.
+`tests/consola/*.txt` son sesiones tal como se ven.
+
 ## Closures, generadores y recursos
 
 - **Closure:** cada literal es un tipo propio, `TyDef::Closure`, con sus capturas en línea. `copy` y `move` guardan
@@ -102,6 +150,8 @@ constante con el intérprete, con un máximo de pasos, llamadas y memoria, y dej
 |---|---|
 | `tests/contrato.rs` | Cada regla de `CONTRATO.md`, con los programas de `contrato/` |
 | `tests/compatibilidad.rs` | Lo que una versión publicada aceptaba sigue dando lo mismo |
+| `tests/pruebas.rs` | `nexo test`: qué encuentra, qué dice y cómo aísla |
+| `tests/consola.rs` | La consola da lo mismo que `nexo run`, y las sesiones de `tests/consola/` y de la guía |
 | `tests/fuzz.rs` | Programas al azar y programas estropeados, en los dos motores. `NEXO_FUZZ=5000` para más |
 | `tests/comparar.rs`, `errores.rs`, `guia.rs` | Los dos motores, los mensajes y la guía |
 

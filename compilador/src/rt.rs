@@ -57,6 +57,8 @@ pub mod code {
     pub const PORT_DENIED: i64 = -9508;
     pub const NOT_LOCAL: i64 = -9509;
     pub const UNREACHABLE: i64 = -9510;
+    /// Las pruebas no usan la red si no se pide.
+    pub const NO_NET: i64 = -9511;
     pub const OTHER_NET: i64 = -9599;
 
     pub fn describe(code: i64) -> Option<&'static str> {
@@ -95,6 +97,7 @@ pub mod code {
             PORT_DENIED => "el sistema no deja usar esa dirección",
             NOT_LOCAL => "la dirección no es de este equipo",
             UNREACHABLE => "no hay camino hasta el equipo",
+            NO_NET => "las pruebas no usan la red; ábrela con `nexo test --net`",
             OTHER_NET => "falló la red",
             -9601 => "HTTP mal escrito",
             -9602 => "la URL tiene que ser como `http://equipo/ruta`",
@@ -249,8 +252,8 @@ externs! {
         status(h.close(id))
     };
     // Red. Una conexión que no se pudo abrir es un recurso vacío.
-    "net_listen" => |a, h| { let r = net::listen(s(a, 0), i(a, 1)); h.socket(a, 2, r) };
-    "net_connect" => |a, h| { let r = net::connect(s(a, 0), i(a, 1), i(a, 2)); h.socket(a, 3, r) };
+    "net_listen" => |a, h| { let r = h.net().and_then(|()| net::listen(s(a, 0), i(a, 1))); h.socket(a, 2, r) };
+    "net_connect" => |a, h| { let r = h.net().and_then(|()| net::connect(s(a, 0), i(a, 1), i(a, 2))); h.socket(a, 3, r) };
     "net_accept" => |a, h| {
         // Lo escrito se ve antes de esperar.
         h.flush();
@@ -275,6 +278,8 @@ externs! {
     "net_taken" => |a, h| { let r = h.stream(a).and_then(|c| c.taken()).map(|t| string(&t)); put(a, 1, r) };
     "net_write" => |a, h| status(h.stream(a).and_then(|c| c.write(s(a, 1))));
     "net_finish" => |a, h| { if let Ok(c) = h.stream(a) { c.finish(); } Ext::Unit };
+    // Carpeta de la prueba en curso, o nada fuera de `nexo test`.
+    "test_dir" => |_, _| string(&std::env::var("NEXO_TEST_DIR").unwrap_or_default());
     // Recursos simulados: solo dejan constancia en la salida de errores.
     "mock_open" => |a, h| h.mock_open(i(a, 0));
     "mock_blocking_open" => |a, h| h.mock_open(i(a, 0));
@@ -453,6 +458,8 @@ pub struct Host {
     started: Instant,
     /// Último fallo con su ruta o mensaje, por si `Main` lo devuelve.
     last: (i64, String),
+    /// Se puede usar la red.
+    pub online: bool,
 }
 
 enum OpenFile {
@@ -508,6 +515,7 @@ impl Host {
             mock_used: [0; 4],
             started: Instant::now(),
             last: (0, String::new()),
+            online: true,
         }
     }
 
@@ -532,6 +540,8 @@ impl Host {
             .and_then(|()| self.errors.write_all(format!("{text}\n").as_bytes()))
             .map_err(|_| code::CONSOLE_WRITE)
     }
+
+    fn net(&self) -> Result<(), i64> { if self.online { Ok(()) } else { Err(code::NO_NET) } }
 
     /// Guarda lo abierto y deja el código en `a[at]`.
     fn socket(&mut self, a: &mut [Ext], at: usize, made: Result<net::Socket, i64>) -> Ext {

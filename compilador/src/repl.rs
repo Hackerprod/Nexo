@@ -3,7 +3,7 @@
 //! Lo que un programa lee de la consola y lo que escribe la persona vienen de la misma entrada,
 //! así que una línea nunca se pierde entre los dos. Sin una terminal delante no hay indicadores:
 //! se puede probar con un archivo, `nexo repl < guion.txt`.
-use crate::check::Errors;
+use crate::check::Rejected;
 use crate::diag;
 use crate::interp::INTERRUPTED;
 use crate::own::{self, ALLOC, BLOCK, IO, SUSPEND};
@@ -68,7 +68,7 @@ impl Repl<'_> {
     fn warn(&mut self, s: &str) { let _ = self.host.print_error(s); }
     fn close(&mut self) { if let Some(t) = self.session.close(self.host) { self.warn(&t); } }
 
-    fn errors(&mut self, name: &str, (files, list): Errors) {
+    fn errors(&mut self, name: &str, (files, list): Rejected) {
         if list.iter().all(|d| files[d.file as usize].0 != name && !files[d.file as usize].0.starts_with("std/")) { self.warn("esta entrada no encaja con lo que ya estaba escrito:"); }
         for d in &list { let t = diag::render(&files, d); self.warn(t.trim_end()); }
     }

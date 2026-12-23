@@ -181,9 +181,10 @@ fn install(made: &Path, output: &Path) -> Result<(), String> {
 }
 
 /// Carpeta temporal que se borra al terminar.
-struct Workspace(PathBuf);
+pub struct Workspace(PathBuf);
 impl Workspace {
-    fn new() -> Result<Self, String> {
+    pub fn path(&self) -> &Path { &self.0 }
+    pub fn new() -> Result<Self, String> {
         static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
