@@ -4,17 +4,7 @@
 pub fn Get(index: view I64) -> Option<String> { return Args().Get(index); }
 
 // El argumento, o el valor por defecto si no se dio.
-pub fn Positional(index: view I64, default: view String) -> Result<String, I64> {
-    match Get(index) {
-        Some(move value) => { return Ok(value); },
-        None => { return Ok(default); }
-    }
-}
+pub fn Positional(index: view I64, default: view String) -> Result<String, I64> { return Ok(Get(index).Or(default)); }
 
 // El argumento, o el error -9301 si no se dio.
-pub fn Require(index: view I64) -> Result<String, I64> {
-    match Get(index) {
-        Some(move value) => { return Ok(value); },
-        None => { return Err(-9301); }
-    }
-}
+pub fn Require(index: view I64) -> Result<String, I64> { return Get(index).OrErr(-9301); }

@@ -22,18 +22,25 @@ pub fn TryAdd(a: view I64, b: view I64) -> Result<I64, I64> {
     return Ok(a + b);
 }
 
-
 extend Option<T> {
     pub fn IsSome(self: view) -> Bool { match self { Some(_) => { return true; }, None => { return false; } } }
     pub fn IsNone(self: view) -> Bool { return not self.IsSome(); }
     // El valor, o `other` si no hay.
     pub fn Or(self: move, other: move T) -> T { match move self { Some(move x) => { return move x; }, None => { return move other; } } }
+    // Convierte None en un error, para usarlo con `?`.
+    pub fn OrErr<E>(self: move, error: move E) -> Result<T, E> {
+        match move self { Some(move x) => { return Ok(move x); }, None => { return Err(move error); } }
+    }
 }
 
 extend Result<T, E> {
     pub fn IsOk(self: view) -> Bool { match self { Ok(_) => { return true; }, Err(_) => { return false; } } }
     pub fn IsErr(self: view) -> Bool { return not self.IsOk(); }
     pub fn Or(self: move, other: move T) -> T { match move self { Ok(move x) => { return move x; }, Err(_) => { return move other; } } }
+    // El valor, o None si hubo un error.
+    pub fn Value(self: move) -> Option<T> {
+        match move self { Ok(move x) => { return Some(move x); }, Err(_) => { return None; } }
+    }
 }
 
 extend String {
@@ -209,6 +216,7 @@ extend Array<T> {
     }
 }
 
+@derive(Format, PartialEq)
 pub struct Entry<K, V> {
     pub key: K;
     pub value: V;
@@ -300,10 +308,7 @@ extend Map<K, V> {
         return self.values[entry];
     }
     pub fn GetOr(self: view, key: view K, default: view V) -> V {
-        match self.Get(key) {
-            Some(move value) => { return value; },
-            None => { return default; }
-        }
+        return self.Get(key).Or(default);
     }
     pub fn Remove(self: edit, key: view K) -> Option<V> {
         let entry = self.Find(key);

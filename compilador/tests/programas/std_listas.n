@@ -58,6 +58,17 @@ fn Main() {
     }
     AssertEq(antes, despues);
 
+    // Option y Result.
+    AssertEq(n.First().Or(7), 7);
+    AssertEq(n.First().IsNone(), true);
+    AssertEq(palabras.Last().OrErr("vacía"), Ok("Ñu"));
+    AssertEq(n.Last().OrErr("vacía"), Err("vacía"));
+    let bueno: Result<I64, String> = Ok(4);
+    let malo: Result<I64, String> = Err("no");
+    AssertEq(bueno.Or(1) + malo.Or(1), 5);
+    AssertEq(bueno.IsOk() and malo.IsErr(), true);
+    AssertEq(malo.Value(), None);
+
     var gente = [Persona("Ana", 30), Persona("Íñigo", 25)];
     gente[1].edad += 1;
     match gente.Get(1) {

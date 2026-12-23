@@ -1,0 +1,223 @@
+# Guía corta de Nexo
+
+Nexo es un lenguaje con tipos, sin recolector de basura y con mensajes de error que dicen cómo arreglar el
+código. El mismo programa se puede ejecutar al momento o convertir en un ejecutable.
+
+## Empezar
+
+Guarda esto como `hola.n`:
+
+```nexo
+fn Main() {
+    let nombre = "Ana";
+    Print("Hola, {nombre}");
+}
+```
+```salida
+Hola, Ana
+```
+
+| Orden | Qué hace |
+|---|---|
+| `nexo run hola.n` | Lo ejecuta. Lo que escribas detrás son los argumentos del programa |
+| `nexo check hola.n` | Solo busca errores |
+| `nexo build hola.n` | Crea un ejecutable. Necesita un compilador de C; en Windows valen las Build Tools de Visual Studio |
+
+`run` es cómodo para probar. Para trabajos pesados usa `build`: el ejecutable va muchas veces más rápido.
+
+## Valores y texto
+
+`let` no cambia; `var` sí. El tipo se deduce, salvo en una lista vacía, donde hay que escribirlo.
+
+```nexo
+fn Main() {
+    let precio = 19.5;
+    var unidades = 2;
+    unidades += 1;
+    let compras: Array<String> = [];
+    Print("Total: {precio * F64(unidades)}");
+    Print("Compras: {compras.Len()}");
+    if unidades > 2 and precio < 20.0 { Print("Envío gratis"); } else { Print("Envío aparte"); }
+}
+```
+```salida
+Total: 58.5
+Compras: 0
+Envío gratis
+```
+
+- Los enteros son `I64` y los decimales `F64`. No se mezclan solos: se convierte con `F64(n)` o `I64(x)`.
+- Un entero que se desborda, un índice fuera de rango o dividir por cero paran el programa y dicen la línea.
+- Dentro de un texto, `{...}` admite cualquier expresión. Una llave literal se escribe `{{`.
+
+Métodos de texto: `Trim`, `Split`, `Lines`, `Words`, `Contains`, `StartsWith`, `EndsWith`, `IndexOf`, `Replace`,
+`ToUpper`, `ToLower`, `PadStart`, `PadEnd`, `Repeat`, `RemovePrefix`, `RemoveSuffix`. Están todos en
+`std/prelude.n`.
+
+## Leer, cambiar o quedarse con un valor
+
+Cada parámetro dice qué hace con lo que recibe: `view` lo lee, `edit` lo cambia y `move` se lo queda. Al llamar
+a algo que cambia un valor se escribe `edit`, y así se ve en el código quién puede tocar qué.
+
+```nexo
+fn Doblar(numeros: edit Array<I64>) {
+    for i in 0..<numeros.Len() { numeros[i] *= 2; }
+}
+
+fn Main() {
+    var numeros = [3, 1, 2];
+    Doblar(edit numeros);
+    edit numeros.Push(5);
+    edit numeros.Sort();
+    let copia = numeros;
+    edit numeros.Clear();
+    Print(copia);
+    for n in copia { Print(n); }
+}
+```
+```salida
+[2, 4, 5, 6]
+2
+4
+5
+6
+```
+
+Asignar copia el valor: `copia` no cambia aunque `numeros` se vacíe. `0..<3` va del 0 al 2 y `1..=3`, del 1 al 3.
+
+## Tipos propios
+
+```nexo
+struct Punto {
+    x: F64;
+    y: F64;
+}
+
+enum Forma {
+    Circulo(Punto, F64),
+    Caja(F64, F64)
+}
+
+extend Forma {
+    fn Area(self: view) -> F64 {
+        return match self {
+            Forma.Circulo(centro, radio) => { value: 3.14 * radio * radio; },
+            Forma.Caja(ancho, alto) => { value: ancho * alto; }
+        };
+    }
+}
+
+fn Main() {
+    let formas = [Forma.Circulo(Punto(x: 0.0, y: 0.0), 2.0), Forma.Caja(3.0, 4.0)];
+    for f in formas { Print(f.Area()); }
+}
+```
+```salida
+12.56
+12.0
+```
+
+- `match` obliga a tratar todos los casos.
+- Con `@derive(Format, PartialEq)` delante de un tipo, se puede imprimir y comparar con `==`. `Order` permite
+  ordenarlo y `Hash`, usarlo como clave de un mapa.
+
+## Errores y valores que pueden faltar
+
+Una función que puede fallar devuelve `Result`. El `?` detrás de una llamada saca el valor o, si falló, sale de la
+función con ese error. Lo que puede no estar es un `Option`: `Some(valor)` o `None`.
+
+```nexo
+use std.app;
+use std.parse;
+
+fn Edad(escrito: view String) -> Result<I64, app.Error> {
+    let edad = parse.I64(escrito.Trim())?;
+    if edad < 0 { return Err(app.Fail("la edad no puede ser negativa")); }
+    return Ok(edad);
+}
+
+fn Main() {
+    Print(Edad(" 42 "));
+    Print(Edad("x").Or(18));
+    match Edad("-3") {
+        Ok(edad) => { Print(edad); },
+        Err(error) => { Print(app.Report(error)); }
+    }
+    let nombres = ["Ana", "Luis"];
+    Print(nombres.Get(5).Or("nadie"));
+}
+```
+```salida
+Ok(42)
+18
+la edad no puede ser negativa
+nadie
+```
+
+Si `Main` devuelve un error, el programa lo explica y termina con código 1, por ejemplo
+`error: no existe el archivo o la carpeta: ventas.txt (-9201)`.
+
+## Mapas
+
+```nexo
+use std.map;
+
+fn Main() {
+    var votos = map.New<String, I64>();
+    for nombre in ["Ana", "Luis", "Ana"] {
+        edit votos.Set(nombre, votos.GetOr(nombre, 0) + 1);
+    }
+    for e in votos.Entries() { Print("{e.key}: {e.value}"); }
+    Print(votos.Has("Eva"));
+}
+```
+```salida
+Ana: 2
+Luis: 1
+false
+```
+
+Se recorren en el orden en que se añadieron las claves.
+
+## Consola y archivos
+
+```nexo
+use std.app;
+use std.console;
+use std.fs;
+
+fn Main() -> Result<(), app.Error> {
+    let nombre = console.Ask("¿Cómo te llamas? ")?;
+    fs.AppendText("visitas.txt", "{nombre}\n")?;
+    for linea in fs.ReadLines("visitas.txt")? { console.Println("- {linea}")?; }
+    return Ok(());
+}
+```
+
+Los archivos son texto UTF-8, y las rutas y la consola admiten acentos también en Windows. No hay que cerrar nada.
+
+## La biblioteca
+
+| Módulo | Para qué |
+|---|---|
+| `std.console` | `Println`, `Print`, `PrintError`, `ReadLine`, `Ask` |
+| `std.cli` | Argumentos: `Args`, `Get`, `Positional`, `Require` |
+| `std.fs` | `ReadText`, `ReadLines`, `WriteText`, `WriteLines`, `AppendText`, `Exists`, `IsDir`, `Size`, `ListDir`, `CreateDir`, `Delete`, `DeleteDir`, `Rename` |
+| `std.parse` | De texto a número: `I64`, `F64` |
+| `std.text` | `Join`, `Fixed`, `FromI64`, `FromF64`, `FromScalars` |
+| `std.map` | `New`, para crear un `Map` |
+| `std.math` | `Sqrt`, `Pow`, `Floor`, `Ceil`, `Round`, `Sin`, `Cos`, `Ln`… |
+| `std.time` | `UnixMillis`, `Ticks`, `FromUnixMillis` |
+| `std.random` | Números al azar repetibles: `New`, `Below`, `Between` |
+| `std.app` | Errores: `Error`, `Fail`, `Describe`, `Report` |
+
+Cada función lleva su explicación en `std/<módulo>.n`.
+
+## Programas de ejemplo
+
+En `ejemplos/` hay cinco: contar palabras, sumar un CSV, una lista de tareas, buscar en carpetas y adivinar un número.
+
+## Lo que todavía no hay
+
+Red, varios hilos, JSON, archivos por partes (se leen enteros) y paquetes de terceros. Un mapa entero no se puede
+imprimir ni comparar: se recorre con `Entries()`.
