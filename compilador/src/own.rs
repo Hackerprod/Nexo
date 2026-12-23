@@ -72,6 +72,7 @@ pub fn check_effects(c: &Checker) -> Vec<Diag> {
                 Inst::Copy(l, _) if matches!(c.types.get(ty(l)), Ty::Array(_)) || (matches!(c.types.get(ty(l)), Ty::Adt(..)) && deep(c, ty(l))) => e |= ALLOC,
                 Inst::MakeGen(l, _) => { e |= ALLOC; if let Ty::Gen(g, _) = c.types.get(ty(l)) { to.push(*g); } }
                 Inst::Print(_) => e |= IO,
+                Inst::Drop(p) if p.proj.is_empty() => for r in resources(c, ty(&p.base)) { e |= if r == "MockBlockingResource" { IO | BLOCK } else { IO }; },
                 Inst::Call(_, g, _) => to.push(*g),
                 // De una librería de C no se sabe nada.
                 Inst::CallC(..) => e |= ALLOC | IO | BLOCK,
@@ -103,6 +104,23 @@ pub fn check_effects(c: &Checker) -> Vec<Diag> {
             if effects[*f as usize] & bit != 0 { out.push(*c.diag(*m, n.span, "NX-E0301", format!("la función promete `{}` y {what}", n.name))); }
         }
     }
+    out
+}
+/// Recursos que se cierran al soltarlo.
+fn resources(c: &Checker, t: T) -> Vec<&'static str> {
+    fn go(c: &Checker, t: T, seen: &mut Vec<T>, out: &mut Vec<&'static str>) {
+        if seen.contains(&t) { return; }
+        seen.push(t);
+        match c.types.get(t) {
+            Ty::Resource(n) => out.push(n),
+            Ty::Array(e) => go(c, *e, seen, out),
+            Ty::Closure(i) => for (_, _, t) in &c.closures[*i].caps { go(c, *t, seen, out); },
+            Ty::Adt(a, args) => for t in args.iter().chain(c.adts[*a].parts.iter().flatten()) { go(c, *t, seen, out); },
+            _ => {}
+        }
+    }
+    let mut out = vec![];
+    go(c, t, &mut vec![], &mut out);
     out
 }
 /// ¿Copiarlo reserva memoria? Un String comparte la suya.

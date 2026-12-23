@@ -6,7 +6,7 @@ enum Own { View, Edit, Owned }
 
 /// Patrón normalizado para la exhaustividad.
 #[derive(Clone, Debug)]
-enum Pt { Any, Ctor(usize, Vec<Pt>), Int(i128) }
+enum Pt { Any, Ctor(usize, Vec<Pt>), /** Número o texto, tal como se escribe. */ Lit(String) }
 
 struct Bind { name: Ident, mode: Mode, place: Place, ty: T }
 
@@ -92,7 +92,16 @@ impl Lower<'_> {
                 self.emit(Inst::Copy(x, p.clone()));
                 self.emit(Inst::Bin(c, Bin::Eq, Opnd::Local(x), Opnd::Const(Const::Int(*n)), ty));
                 fails.push(self.br_false(Opnd::Local(c)));
-                Pt::Int(*n)
+                Pt::Lit(n.to_string())
+            }
+            PatKind::Str(x) => {
+                if ty != STRING { return wrong(self, "texto"); }
+                let (k, c) = (self.tmp(STRING), self.tmp(BOOL));
+                self.emit(Inst::Const(k, Const::Str(x.as_str().into())));
+                self.emit(Inst::Eq(c, p.clone(), Place::local(k)));
+                self.emit(Inst::Drop(Place::local(k)));
+                fails.push(self.br_false(Opnd::Local(c)));
+                Pt::Lit(format!("{x:?}"))
             }
             PatKind::Bool(b) => {
                 if ty != BOOL { return wrong(self, "Bool"); }
@@ -199,9 +208,9 @@ impl Lower<'_> {
         }
         let mut seen = vec![];
         for r in rows {
-            if let Pt::Int(n) = r[0] && !seen.contains(&n) {
+            if let Pt::Lit(n) = &r[0] && !seen.contains(&n) {
                 seen.push(n);
-                let sub: Vec<Vec<Pt>> = rows.iter().filter(|r| match r[0] { Pt::Int(m) => m == n, _ => true }).map(|r| r[1..].to_vec()).collect();
+                let sub: Vec<Vec<Pt>> = rows.iter().filter(|r| match &r[0] { Pt::Lit(m) => m == n, _ => true }).map(|r| r[1..].to_vec()).collect();
                 if let Some(w) = self.missing(&sub, rest) { return Some([vec![n.to_string()], w].concat()); }
             }
         }

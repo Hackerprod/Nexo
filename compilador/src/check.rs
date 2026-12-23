@@ -842,6 +842,15 @@ impl Checker {
             Ty::Param(o, i) => c == Cap::Copy || self.owners[o as usize].bounds[i as usize].iter().any(|b| matches!(b, RBound::Cap(x) if *x == c)),
         }
     }
+    /// El tipo de dentro que impide la capacidad.
+    pub fn lacks(&mut self, t: T, c: Cap) -> T {
+        let inner = match self.types.get(t).clone() {
+            Ty::Array(e) => vec![e],
+            Ty::Adt(a, args) if self.adts[a].derives.contains(&c) => (0..self.adts[a].parts.len()).flat_map(|v| self.parts(a, &args, v)).collect(),
+            _ => vec![],
+        };
+        match inner.into_iter().find(|p| *p != t && !self.has_cap(*p, c)) { Some(p) => self.lacks(p, c), None => t }
+    }
     pub fn copyable(&mut self, t: T) -> bool { self.has_cap(t, Cap::Copy) }
     /// ¿Contiene una closure que apunta a variables de fuera?
     pub fn has_refs(&mut self, t: T) -> bool {

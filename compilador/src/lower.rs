@@ -67,6 +67,8 @@ pub struct Lower<'c> {
     dead: bool,
     const_stack: Vec<usize>,
     depth: u32,
+    /// Primera variable del bloque actual.
+    block_vars: usize,
     /// Cambia algo de lo que la closure capturó para ella.
     changes_own: Rc<std::cell::Cell<bool>>,
 }
@@ -126,7 +128,7 @@ impl<'c> Lower<'c> {
         let file = c.modules[module].file;
         Lower {
             c, module, file, env, locals: vec![], code: vec![], locs: vec![], at: Span::default(), vars: vec![], barrier: 0, cleanup: vec![],
-            borrows: vec![], released: vec![], loops: vec![], targets: vec![], ret: None, gen_item: None, dead: false, const_stack: vec![], depth: 0, changes_own: Default::default(),
+            borrows: vec![], released: vec![], loops: vec![], targets: vec![], ret: None, gen_item: None, dead: false, const_stack: vec![], depth: 0, block_vars: 0, changes_own: Default::default(),
         }
     }
 
@@ -236,7 +238,9 @@ impl<'c> Lower<'c> {
     }
     fn stmts(&mut self, b: &Block) -> Out<()> {
         self.depth += 1;
+        let outer = std::mem::replace(&mut self.block_vars, self.vars.len());
         for s in &b.stmts { self.stmt(s)?; }
+        self.block_vars = outer;
         self.depth -= 1;
         Ok(())
     }
@@ -246,6 +250,9 @@ impl<'c> Lower<'c> {
         let (cm, bm) = (self.cleanup.len(), self.borrows.len());
         match &s.kind {
             StmtKind::Let { mutable, name, ty, value } => {
+                if name.name != "_" && self.vars[self.block_vars..].iter().any(|v| v.name == name.name) {
+                    return self.err(name.span, "NX-E0104", format!("`{}` ya está declarada en este bloque", name.name)).help2("para darle otro valor: `var` al declararla y luego `x = …`");
+                }
                 let want = match ty { Some(t) => Some(self.ty(t)?), None => None };
                 let v = self.expr(value, want)?;
                 if let Some(w) = want { self.expect(&v, w, value.span)?; }
@@ -906,8 +913,12 @@ impl<'c> Lower<'c> {
     fn need_cap(&mut self, t: T, c: Cap, s: Span) -> Out<()> {
         if t == NEVER || self.c.has_cap(t, c) { return Ok(()); }
         let what = match c { Cap::Format => "mostrar como texto", Cap::PartialEq => "comparar con `==`", Cap::Order => "ordenar", Cap::Hash => "usar como clave", Cap::Copy => "copiar" };
-        let d = self.diag(s, "NX-E1403", format!("`{}` no se puede {what}", self.n(t)));
-        Err(match self.c.types.get(t) {
+        let bad = self.c.lacks(t, c);
+        let mut m = format!("`{}` no se puede {what}", self.n(t));
+        if bad != t { m += &format!(", porque lleva dentro `{}`", self.n(bad)); }
+        let d = self.diag(s, "NX-E1403", m);
+        Err(match self.c.types.get(bad) {
+            Ty::Adt(a, _) if self.c.modules[self.c.adts[*a].module].name.starts_with("std") => if self.c.adts[*a].decl.name.name == "Map" { d.help("recorre sus datos con `for e in mapa.Entries()`") } else { d },
             Ty::Adt(..) => d.help(format!("añade `@derive({})` delante de su declaración", c.name())),
             Ty::Param(o, i) => d.help(format!("pide la capacidad en la firma: `<{}: {}>`", self.c.owners[*o as usize].names[*i as usize], c.name())),
             _ => d,
@@ -1278,6 +1289,7 @@ impl<'c> Lower<'c> {
             let d = self.diag(n.span, "NX-E0101", format!("`{}` no tiene un método `{}`", self.n(v.ty), n.name));
             let near = self.c.methods.iter().flat_map(|m| m.fns.keys()).find(|k| k.eq_ignore_ascii_case(&n.name)).cloned();
             return Err(match near { Some(k) if k != n.name => d.help(format!("¿querías decir `{k}`?")), _ => match n.name.as_str() {
+                "Len" | "Length" | "Size" | "Count" if v.ty == STRING => d.help("`ScalarLen()` cuenta letras y `ByteLen()`, bytes"),
                 "Len" | "Push" | "Pop" | "push" | "len" if matches!(self.c.types.get(v.ty), Ty::Array(_)) => d.help("en un Array se usan como funciones: `Len(xs)`, `Push(edit xs, x)`, `Pop(edit xs)`"),
                 _ => d,
             } });

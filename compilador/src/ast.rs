@@ -145,6 +145,7 @@ pub struct Arm { pub pat: Pattern, pub guard: Option<Expr>, pub body: Block, pub
 
 #[derive(Clone, Debug)]
 pub enum PatKind {
+    Str(String),
     Any,
     Int(i128),
     Bool(bool),

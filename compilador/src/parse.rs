@@ -641,7 +641,11 @@ impl P {
                     PatKind::Ctor(p, args)
                 } else if p.len() == 1 { PatKind::Bind(Mode::View, p.pop().unwrap()) } else { PatKind::Ctor(p, vec![]) }
             }
-            Tok::Str(_) => return self.unsupported("un patrón de texto; usa un nombre y `if nombre == \"…\"`:"),
+            Tok::Str(p) => match p.as_slice() {
+                [] => { self.bump(); PatKind::Str(String::new()) }
+                [Part::Text(s)] => { self.bump(); PatKind::Str(s.clone()) }
+                _ => return self.unsupported("un patrón de texto con `{…}`"),
+            },
             _ => return self.expected("un patrón"),
         };
         self.depth -= 1;
@@ -756,12 +760,15 @@ impl P {
             (Tok::Name(m), Tok::Name(_) | Tok::Kw("self" | "package" | "super") | Tok::Sym("(")) if m == "move" => Some(Mode::Move),
             _ => None,
         };
-        let mut e = if let Some(m) = mode {
+        let e = if let Some(m) = mode {
             self.bump();
             let e = self.postfix()?;
-            self.mk(start, ExprKind::Access(m, Box::new(e)))
+            // `move F()?` es `(move F())?`.
+            match e.kind {
+                ExprKind::Try(x) => { let x = self.mk(start, ExprKind::Access(m, x)); self.mk(start, ExprKind::Try(Box::new(x))) }
+                _ => self.mk(start, ExprKind::Access(m, Box::new(e))),
+            }
         } else { self.postfix()? };
-        if self.eat("?") { e = self.mk(start, ExprKind::Try(Box::new(e))); }
         Ok(e)
     }
     fn postfix(&mut self) -> R<Expr> {
@@ -781,6 +788,8 @@ impl P {
             } else if self.is("<") && self.start() == self.prev_end() && matches!(e.kind, ExprKind::Name(_) | ExprKind::Field(..)) {
                 let Some(targs) = self.try_type_args() else { return Ok(e) };
                 e = self.mk(start, ExprKind::Generic(Box::new(e), targs));
+            } else if self.eat("?") {
+                e = self.mk(start, ExprKind::Try(Box::new(e)));
             } else { return Ok(e); }
         }
     }
