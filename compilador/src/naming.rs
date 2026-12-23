@@ -37,6 +37,8 @@ fn convert(name: &str, style: Style) -> String {
 
 /// Cómo se llamaría una función.
 pub fn function(name: &str) -> String { convert(name, Pascal) }
+/// Un nombre suelto de un patrón que se sabe que es una variable.
+pub fn bound(n: &Ident) -> Option<Odd> { let mut c = Check { out: vec![] }; c.name(n, Camel); c.out.pop() }
 
 struct Check { out: Vec<Odd> }
 impl Check {

@@ -42,7 +42,7 @@ fn see(root: &str, known: &[File], texts: &Texts) -> Result<Seen, Box<check::Rej
         Some(s) => s.clone(),
         None => std::fs::read_to_string(root).map_err(|e| Box::new((vec![(root.to_owned(), String::new())], vec![*diag::Diag::new(0, 0, 0, "NX-E1321", format!("no puedo leerlo: {e}"))])))?,
     };
-    let (program, (files, sites, wrong)) = check::compile_noted(root, &src, Rc::new(open), look).map_err(Box::new)?;
+    let (program, (files, sites, wrong)) = check::compile_noted(root, &src, false, Rc::new(open), look).map_err(Box::new)?;
     Ok(Seen { files, sites, wrong, program })
 }
 
@@ -71,7 +71,7 @@ fn look(c: &Checker) -> Looked {
         let Some((t, _)) = &m.tr else { continue };
         for (n, f) in &m.fns { if let Some(of) = c.traits[*t].methods.get(n) { index.given.insert(*f, *of); } }
     }
-    let mut w = Walk { x: &index, file: 0, vars: vec![], types: vec![], sites: BTreeMap::new(), generics: vec![], variants: HashSet::new() };
+    let mut w = Walk { x: &index, file: 0, vars: vec![], types: vec![], sites: BTreeMap::new(), generics: vec![], variants: HashSet::new(), bound: vec![] };
     let mut wrong = vec![];
     for (i, f) in files.iter().enumerate().filter(|(_, f)| !f.std) {
         w.file = i as u32;
@@ -79,7 +79,8 @@ fn look(c: &Checker) -> Looked {
         for d in &asts[i] { w.decl(d); }
         w.wheres(&f.text);
         let known = observed(&asts[i]);
-        for odd in naming::check(&asts[i]) {
+        let bound = std::mem::take(&mut w.bound);
+        for odd in naming::check(&asts[i]).into_iter().chain(bound) {
             let at = (f.path.clone(), odd.span.start);
             if w.variants.contains(&(i as u32, odd.span.start)) { continue; }
             if asts[i].iter().any(|d| matches!(d, Decl::Mod { name, .. } if name.span == odd.span)) {
@@ -87,6 +88,7 @@ fn look(c: &Checker) -> Looked {
                 wrong.push(Wrong { target: Target::Other(odd.name.clone()), at, odd, keep });
                 continue;
             }
+            if wrong.iter().any(|w: &Wrong| w.at == at) { continue; }
             let Some((_, target)) = w.sites.get(&at).cloned() else { continue };
             let keep = known.get(&odd.span.start).cloned();
             wrong.push(Wrong { at, odd, target, keep });
@@ -189,6 +191,8 @@ struct Walk<'a> {
     generics: Vec<(u32, String, Target)>,
     /// Nombres sueltos de un patrón que son una variante y no una variable.
     variants: HashSet<(u32, u32)>,
+    /// Los que son una variable y no lo parecen.
+    bound: Vec<Odd>,
 }
 
 impl Walk<'_> {
@@ -390,7 +394,7 @@ impl Walk<'_> {
     }
     fn pattern(&mut self, p: &Pattern) {
         match &p.kind {
-            PatKind::Bind(m, n) => if *m == Mode::View && self.noted(n.span).is_some() { self.variants.insert((self.file, n.span.start)); self.use_(n); } else { self.var(n); },
+            PatKind::Bind(m, n) => if *m == Mode::View && self.noted(n.span).is_some() { self.variants.insert((self.file, n.span.start)); self.use_(n); } else { self.var(n); self.bound.extend(naming::bound(n)); },
             PatKind::Ctor(path, ps) => { for n in path { self.use_(n); } for p in ps { self.pattern(p); } }
             PatKind::Str(_) | PatKind::Any | PatKind::Int(_) | PatKind::Bool(_) | PatKind::Unit => {}
         }
@@ -652,6 +656,76 @@ mod tests {
     }
     fn deep<X: Send>(f: impl FnOnce() -> X + Send) -> X {
         std::thread::scope(|s| std::thread::Builder::new().stack_size(256 << 20).spawn_scoped(s, f).unwrap().join().unwrap())
+    }
+
+    fn seen(root: &str) -> Option<Seen> { see(root, &[], &Texts::new()).ok() }
+    /// Lo que escribe un programa y cómo acaba.
+    fn output(p: &ir::Program) -> (Vec<u8>, i32) {
+        #[derive(Clone, Default)]
+        struct Sink(Rc<std::cell::RefCell<Vec<u8>>>);
+        impl std::io::Write for Sink {
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> { self.0.borrow_mut().extend_from_slice(b); Ok(b.len()) }
+            fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+        }
+        let out = Sink::default();
+        let code = crate::interp::run(p, &mut crate::rt::Host::with_streams(Box::new(std::io::empty()), Box::new(out.clone()), Box::new(Sink::default()), vec![]));
+        (out.0.take(), code)
+    }
+
+    /// Nombres al azar que chocan, tapan o no molestan: lo que se da por bueno escribe lo mismo.
+    #[test]
+    fn a_change_that_is_accepted_does_the_same() {
+        let here = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut paths = vec![];
+        for d in ["ejemplos", "tests/programas", "tests/compatibilidad", "contrato/valido"] { walk(&here.join(d), &mut paths); }
+        paths.sort();
+        // Los que esperan a alguien, agotan la memoria o no dan siempre lo mismo no sirven aquí.
+        paths.retain(|p| { let t = std::fs::read_to_string(p).unwrap(); !["std.http", "std.net", "std.fs", "std.time", "std.random", "std.test", "9000000000"].iter().any(|x| t.contains(x)) && !p.to_string_lossy().contains("sin_memoria") });
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let tries = std::env::var("NEXO_FUZZ").ok().and_then(|n| n.parse().ok()).unwrap_or(12);
+        let work = || {
+            let (mut good, mut refused) = (0, HashMap::<String, usize>::new());
+            loop {
+                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let Some(p) = paths.get(i) else { return (good, refused) };
+                let root = p.to_string_lossy().into_owned();
+                let Some(s) = seen(&root) else { continue };
+                let one = [(root.clone(), s)];
+                let s = &one[0].1;
+                let Ok(main) = check::compile(&root, &std::fs::read_to_string(p).unwrap(), true) else { continue };
+                if !main.foreign.is_empty() { continue; }
+                let before = output(&main);
+                let mut seed = 0x9E37_79B9_7F4A_7C15u64.wrapping_mul(i as u64 + 1);
+                let mut random = |n: usize| { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; (seed >> 20) as usize % n };
+                let all: BTreeMap<&PathBuf, &str> = s.files.iter().filter(|f| !f.std).map(|f| (&f.path, f.text.as_str())).collect();
+                let text = |p: &Place, end: u32| all[&p.0][p.1 as usize..end as usize].to_owned();
+                let shown: HashSet<Place> = s.files.iter().filter(|f| !f.std).flat_map(|f| observed(&parse::parse(0, lex::lex(0, &f.text).unwrap()).unwrap()).into_keys().map(|k| (f.path.clone(), k))).collect();
+                let own: Vec<(Target, String)> = s.sites.iter().filter(|(p, (end, t))| *t == Target::At((*p).clone()) && !shown.contains(p) && !matches!(text(p, *end).as_str(), "self" | "Main")).map(|(p, (end, t))| (t.clone(), text(p, *end))).collect();
+                if own.is_empty() { continue; }
+                // También los de la biblioteca y del lenguaje que usa el programa.
+                let words: Vec<String> = s.sites.iter().map(|(p, (end, _))| text(p, *end)).filter(|w| w != "self" && w != "Main" && w != "package" && w != "super").collect::<BTreeSet<_>>().into_iter().collect();
+                for _ in 0..tries {
+                    let mut names = Names::new();
+                    for _ in 0..=random(3) { let (t, old) = own[random(own.len())].clone(); names.insert(t, (old, words[random(words.len())].clone())); }
+                    match attempt(&one, &all, &names, &names.keys().cloned().collect()) {
+                        Err(why) => *refused.entry(why.split([' ', '`']).filter(|w| !w.is_empty()).take(2).collect::<Vec<_>>().join(" ")).or_default() += 1,
+                        Ok(texts) => {
+                            let open = one[0].1.files.iter().filter_map(|f| Some((f.name.clone().into(), texts.get(&f.path)?.clone()))).collect::<HashMap<PathBuf, String>>();
+                            let src = texts.get(&whole(&root)).cloned().unwrap_or_else(|| std::fs::read_to_string(&root).unwrap());
+                            let Ok((after, _)) = check::compile_noted(&root, &src, true, Rc::new(open), |_| ()) else { panic!("{root}: {names:?}") };
+                            assert_eq!(output(&after), before, "{root}: {names:?}");
+                            good += 1;
+                        }
+                    }
+                }
+            }
+        };
+        let all: Vec<_> = std::thread::scope(|s| { let t: Vec<_> = (0..4).map(|_| s.spawn(|| deep(work))).collect(); t.into_iter().map(|t| t.join().unwrap()).collect() });
+        let good: usize = all.iter().map(|x| x.0).sum();
+        let mut refused = BTreeMap::<String, usize>::new();
+        for (w, n) in all.into_iter().flat_map(|x| x.1) { *refused.entry(w).or_default() += n; }
+        println!("{good} cambios dan lo mismo; rechazados: {refused:?}");
+        assert!(good > 100 && refused.values().sum::<usize>() > 100);
     }
 
     /// Cada declaración de cada programa del repositorio cambia de nombre, y `attempt` mira que

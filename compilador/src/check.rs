@@ -227,13 +227,13 @@ pub type Rejected = (Vec<(String, String)>, Vec<Diag>);
 pub fn compile(path: &str, src: &str, need_main: bool) -> Result<ir::Program, Rejected> {
     build(path, src, if need_main { Want::Main } else { Want::Check }, Open::default()).map(|t| t.program)
 }
-/// Como `compile` sin pedir `Main`, con los textos de `open` en vez de los del disco. A `look` le
+/// Como `compile`, con los textos de `open` en vez de los del disco. A `look` le
 /// da el programa ya comprobado y a qué se refiere cada nombre.
-pub fn compile_noted<X>(path: &str, src: &str, open: Open, look: impl FnOnce(&Checker) -> X) -> Result<(ir::Program, X), Rejected> {
+pub fn compile_noted<X>(path: &str, src: &str, need_main: bool, open: Open, look: impl FnOnce(&Checker) -> X) -> Result<(ir::Program, X), Rejected> {
     let mut c = Checker::new();
     c.open = open;
     c.notes = Some(RefCell::default());
-    let r = c.run(path, src, Want::Check);
+    let r = c.run(path, src, if need_main { Want::Main } else { Want::Check });
     let seen = if r.is_ok() && c.errors.is_empty() { Some(look(&c)) } else { None };
     // Los errores que solo salen al final no dejan programa.
     c.program(r).map(|p| (p, seen.unwrap()))
