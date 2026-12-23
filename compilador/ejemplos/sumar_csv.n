@@ -53,7 +53,7 @@ fn Main() -> Result<(), app.Error> {
     }
 
     for e in totales.Entries() {
-        console.Println("{e.key.PadEnd(16)}{text.FromI64(e.value.filas).PadStart(5)}{text.Fixed(e.value.suma, 2).PadStart(12)}")?;
+        console.Println("{e.Key.PadEnd(16)}{text.FromI64(e.Value.filas).PadStart(5)}{text.Fixed(e.Value.suma, 2).PadStart(12)}")?;
     }
     console.Println("{"TOTAL".PadEnd(21)}{text.Fixed(general, 2).PadStart(12)}")?;
     return Ok(());
