@@ -12,6 +12,7 @@ use std::rc::Rc;
 mod calls;
 mod closures;
 mod matching;
+mod soft;
 mod session;
 pub use session::{Ask, Body, Said, Subject, lower_session};
 use closures::ExpectedSig;
@@ -99,6 +100,10 @@ pub struct Lower<'c> {
     huge: Option<Span>,
     /// Hubo un error y se siguió: lo bajado no vale.
     failed: bool,
+    /// Para el editor: bloques ya mirados, por dónde empiezan.
+    seen: std::collections::HashSet<u32>,
+    /// Trozos que aún se pueden volver a mirar en esta función.
+    spare: u32,
     /// En la consola: lo que había por soltar al empezar la entrada.
     session: Option<usize>,
     /// Variables de la consola que quedaron a medias.
@@ -214,7 +219,7 @@ impl<'c> Lower<'c> {
         let file = c.modules[module].file;
         Lower {
             c, module, file, env, locals: vec![], code: vec![], locs: vec![], at: Span::default(), vars: vec![], barrier: 0, cleanup: vec![],
-            borrows: vec![], released: vec![], loops: vec![], targets: vec![], ret: None, gen_item: None, dead: false, depth: 0, block_vars: 0, changes_own: Default::default(), names: vec![], given: vec![], draft: Draft::default(), given_in: 0, huge: None, session: None, lost: vec![], failed: false,
+            borrows: vec![], released: vec![], loops: vec![], targets: vec![], ret: None, gen_item: None, dead: false, depth: 0, block_vars: 0, changes_own: Default::default(), names: vec![], given: vec![], draft: Draft::default(), given_in: 0, huge: None, session: None, lost: vec![], failed: false, seen: Default::default(), spare: 2000,
         }
     }
 
@@ -334,35 +339,13 @@ impl<'c> Lower<'c> {
     fn stmts(&mut self, b: &Block) -> Out<()> {
         self.depth += 1;
         let outer = std::mem::replace(&mut self.block_vars, self.vars.len());
+        if self.c.notes.is_some() { self.seen.insert(b.span.start); }
         for s in &b.stmts { if self.c.notes.is_some() { self.stmt_soft(s)?; } else { self.stmt(s)?; } }
         self.block_vars = outer;
         self.depth -= 1;
         Ok(())
     }
 
-    /// Para el editor: una sentencia con un error no impide mirar las demás.
-    fn stmt_soft(&mut self, s: &Stmt) -> Out<()> {
-        let sc = self.push_scope();
-        let (loops, targets, depth, block, dead) = (self.loops.len(), self.targets.len(), self.depth, self.block_vars, self.dead);
-        let Err(e) = self.stmt(s) else { return Ok(()) };
-        self.failed = true;
-        self.c.go_on(e)?;
-        self.cleanup.truncate(sc.cleanup);
-        self.vars.truncate(sc.vars);
-        self.borrows.truncate(sc.borrows);
-        self.released.truncate(sc.released);
-        self.loops.truncate(loops);
-        self.targets.truncate(targets);
-        (self.depth, self.block_vars, self.dead) = (depth, block, dead);
-        if let StmtKind::Let { mutable, name, ty, .. } = &s.kind {
-            // La variable existe para lo que sigue, aunque su valor no se entienda.
-            let t = ty.as_ref().and_then(|t| self.ty(t).ok()).unwrap_or(NEVER);
-            let l = self.local(t, false, Some(name.name.clone()));
-            self.c.note_ty(self.file, name.span, t);
-            self.vars.push(Var { name: name.name.clone(), local: l, ty: t, kind: if *mutable { VarKind::Var } else { VarKind::Let } });
-        }
-        Ok(())
-    }
     fn stmt(&mut self, s: &Stmt) -> Out<()> {
         self.at = s.span;
         let (cm, bm) = (self.cleanup.len(), self.borrows.len());
@@ -794,6 +777,7 @@ impl<'c> Lower<'c> {
                 }
                 let ty = self.c.parts(a, &args, 0)[i];
                 self.c.note(self.file, n.span, Named::Field(a, i));
+                self.c.note_ty(self.file, n.span, ty);
                 let temp = v.temp;
                 let mut p = self.place(v);
                 p.proj.push(Proj::Field(i as u32));
@@ -1453,7 +1437,12 @@ impl<'c> Lower<'c> {
             _ => false,
         };
         if (!compatible || self.gen_item.is_some()) && self.session.is_none() {
-            return self.err(e.span, "NX-E0115", format!("`?` devuelve el fallo, así que la función tiene que devolver `{name}`"));
+            let d = self.diag(e.span, "NX-E0115", format!("`?` devuelve el fallo, así que la función tiene que devolver `{name}`"));
+            // El valor de dentro se sabe igual.
+            self.c.go_on(d)?;
+            self.failed = true;
+            let l = self.tmp(ok);
+            return Ok(self.val(ok, l));
         }
         let vt = v.ty;
         let l = match v.k { VK::Tmp(l) => l, _ => { let o = self.own(v, x.span)?; let l = self.owned_tmp(vt); self.emit(Inst::Store(Place::local(l), o)); l } };

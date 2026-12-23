@@ -269,7 +269,9 @@ impl Checker {
     /// Apunta a qué se refiere un nombre, o de qué tipo es algo, si hay un editor mirando.
     pub fn note(&self, file: u32, s: Span, n: Named) { if let Some(x) = &self.notes { x.borrow_mut().name(file, s, n); } }
     pub fn note_ty(&self, file: u32, s: Span, t: T) { if let Some(x) = &self.notes { x.borrow_mut().ty(file, s, t); } }
-    /// Tras un error: `true` si lo guarda y hay que seguir.
+    pub fn noted(&self, file: u32, s: Span) -> Option<T> { self.notes.as_ref()?.borrow().types.get(&(file, s.start, s.end)).copied() }
+    pub fn named(&self, file: u32, s: Span) -> Option<Named> { self.notes.as_ref()?.borrow().names.get(&(file, s.start, s.end)).copied() }
+    /// Tras un error: lo guarda y se sigue si hay un editor mirando; si no, lo devuelve.
     pub fn go_on(&mut self, e: Box<Diag>) -> R<()> { if self.notes.is_some() { self.errors.push(*e); Ok(()) } else { Err(e) } }
     pub fn new() -> Self { Self {
         files: vec![], modules: vec![], types: Types::new(), owners: vec![], fns: vec![], adts: vec![], traits: vec![],

@@ -8,9 +8,12 @@ use crate::lex::{Part, Tok, Token, lex_soft};
 use crate::notes::Named;
 use crate::parse::parse_soft;
 use crate::types::*;
-use std::collections::HashSet;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
-pub struct View { c: Checker, /** El programa está bien: se sabe qué hace cada función. */ sound: bool }
+pub struct View { c: Checker, /** El programa está bien: se sabe qué hace cada función. */ sound: bool, asts: RefCell<HashMap<u32, Ast>> }
+type Ast = Rc<Vec<(u32, Decl)>>;
 
 /// Un archivo del programa y su texto, con lo que se declara en un sitio suyo.
 pub struct Spot { pub file: u32, pub at: Span }
@@ -95,19 +98,22 @@ fn comment(src: &str, at: u32) -> String {
 fn code(text: &str) -> String { format!("```nexo\n{text}\n```") }
 fn one_line(s: &str) -> String { s.split_whitespace().collect::<Vec<_>>().join(" ") }
 
+/// La primera línea de una declaración.
+fn brief(head: &str) -> String { head.lines().find(|l| !l.starts_with("//")).unwrap_or("").trim_end_matches(" {").to_owned() }
+
 impl View {
     pub fn new(mut c: Checker) -> Self {
         let sound = c.errors.is_empty() && crate::own::check_effects(&mut c).is_empty();
-        Self { c, sound }
+        Self { c, sound, asts: RefCell::default() }
     }
     pub fn files(&self) -> &[(String, String)] { &self.c.files }
     pub fn file(&self, path: &str) -> Option<u32> { self.c.files.iter().position(|f| f.0 == path).map(|i| i as u32) }
     fn src(&self, file: u32) -> &str { &self.c.files[file as usize].1 }
     fn cut(&self, m: usize, a: u32, b: u32) -> String { one_line(&self.src(self.c.modules[m].file)[a as usize..b as usize]) }
-    fn ast(&self, file: u32) -> Vec<(u32, Decl)> { parse_soft(file, lex_soft(file, self.src(file))) }
+    fn ast(&self, file: u32) -> Ast { self.asts.borrow_mut().entry(file).or_insert_with(|| Rc::new(parse_soft(file, lex_soft(file, self.src(file))))).clone() }
     fn module(&self, file: u32) -> Option<usize> { self.c.modules.iter().position(|m| m.file == file) }
-    fn named(&self, file: u32, s: Span) -> Option<Named> { self.c.notes.as_ref()?.borrow().names.get(&(file, s.start, s.end)).copied() }
-    fn typed(&self, file: u32, s: Span) -> Option<T> { self.c.notes.as_ref()?.borrow().types.get(&(file, s.start, s.end)).copied() }
+    fn named(&self, file: u32, s: Span) -> Option<Named> { self.c.named(file, s) }
+    fn typed(&self, file: u32, s: Span) -> Option<T> { self.c.noted(file, s) }
     /// Las variables a la vista. Un tipo de verdad en `extend Caja<I64>` no es un parámetro.
     fn locals(&self, file: u32, m: usize, at: u32) -> Vec<Local> {
         let mut v = scope::locals(&self.ast(file), at);
@@ -203,6 +209,12 @@ impl View {
                     Kind::Generic(end) => format!("{}\nParámetro de tipo.", code(&one_line(&self.src(file)[l.at.start as usize..end as usize]))),
                 }
             }
+            // El tipo que tiene aquí, que en un genérico no es el escrito.
+            What::Named(n @ Named::Field(a, i)) if let Some(t) = self.typed(file, span) => {
+                let AdtBody::Struct(fs) = &self.c.adts[a].decl.body else { return None };
+                let doc = self.doc(n);
+                format!("{}{}{doc}", code(&format!("{}: {}", fs[i].name.name, self.c.tname(t))), if doc.is_empty() { "" } else { "\n\n" })
+            }
             What::Named(n) => self.explain(n),
         };
         Some((span, text))
@@ -290,16 +302,13 @@ impl View {
         use crate::own::{ALLOC, BLOCK, IO, Node, mask};
         let i = &self.c.fns[f];
         let (external, body) = (i.decl.external.is_some(), i.decl.body.is_some());
-        let list = |bits: u8, yes: bool| {
-            let v: Vec<_> = [(ALLOC, "reserva memoria"), (IO, "lee o escribe fuera"), (BLOCK, "puede esperar")].iter().filter(|x| bits & x.0 != 0).map(|x| if yes { x.1.to_owned() } else { format!("no {}", x.1) }).collect();
-            v.join(", ")
-        };
+        let none = |bits: u8| [(ALLOC, "no reserva memoria"), (IO, "no lee ni escribe fuera"), (BLOCK, "no espera")].iter().filter(|x| bits & x.0 != 0).map(|x| x.1).collect::<Vec<_>>().join(", ");
         let promised = mask(i.decl.with.as_ref()) & (ALLOC | IO | BLOCK);
         let mut out = vec![];
         if promised != 0 {
             // Nadie puede mirar dentro de una función de C.
             let how = if external && self.c.modules[i.module].foreign { "Contrato supuesto, porque es código de C" } else if !body && !external { "Contrato que cumple quien lo implementa" } else if self.sound { "Contrato comprobado" } else { "Contrato sin comprobar, porque el programa tiene errores" };
-            out.push(format!("{how}: {}.", list(promised, false)));
+            out.push(format!("{how}: {}.", none(promised)));
         }
         if body && self.sound {
             let who = match self.c.instances.get(&(f, vec![])) { Some(k) => Node::Made(*k), None => Node::Fn(f) };
@@ -311,7 +320,9 @@ impl View {
                 format!("- {}", long.map_or_else(|| d.1.clone(), |(all, end)| d.1.replace(all, end)))
             }).collect();
             let rest = !bits & (ALLOC | IO | BLOCK) & !promised;
-            if rest != 0 { lines.push(format!("- {}", list(rest, false))); }
+            let mut seen = HashSet::new();
+            lines.retain(|l| seen.insert(l.clone()));
+            if rest != 0 { lines.push(format!("- {}", none(rest))); }
             if !lines.is_empty() { out.push(format!("Lo que hace hoy, sin prometerlo:\n{}", lines.join("\n"))); }
         }
         out.join("\n\n")
@@ -350,6 +361,13 @@ impl View {
                 return Some((from, out));
             }
             if let Some(Named::Item(it)) = self.named(file, span) && !matches!(it, Item::Const(_) | Item::Fn(_)) { self.inside(it, m, &mut out); return Some((from, out)); }
+            if using && let Some(n) = name(1) && name(3) == Some("std") && let Some((_, src)) = crate::stdlib::MODULES.iter().find(|x| x.0 == n) {
+                for (_, d) in parse_soft(0, lex_soft(0, src)) {
+                    let (n, kind) = match &d { Decl::Fn(f) if f.public => (&f.name, FUNCTION), Decl::Adt(a) if a.public => (&a.name, STRUCT), Decl::Const { name, public: true, .. } => (name, CONSTANT), Decl::Alias { name, public: true, .. } => (name, STRUCT), _ => continue };
+                    out.push(offer(&n.name, kind, String::new(), String::new(), 0, None));
+                }
+                return Some((from, out));
+            }
             // La expresión que acaba ante el punto: la más larga.
             let t = { let notes = self.c.notes.as_ref()?.borrow(); notes.types.iter().filter(|(p, t)| p.0 == file && p.2 == span.end && p.1 <= span.start.max(p.1) && **t != NEVER).min_by_key(|(p, _)| p.1).map(|(_, t)| *t) }?;
             self.members(t, m, &mut out);
@@ -417,7 +435,7 @@ impl View {
             Item::Trait(_) => (INTERFACE, None),
             Item::Variant(a, v) => (VARIANT, (!c.adts[a].parts.get(v).is_none_or(Vec::is_empty)).then_some(true)),
         };
-        out.push(offer(n, kind, self.head(Named::Item(i)), self.doc(Named::Item(i)), order, call));
+        out.push(offer(n, kind, brief(&self.head(Named::Item(i))), self.doc(Named::Item(i)), order, call));
     }
     /// Lo que va detrás de `modulo.`, `Tipo.` o `Trait.`.
     fn inside(&self, it: Item, m: usize, out: &mut Vec<Offer>) {
@@ -467,8 +485,10 @@ impl View {
             let shared = self.c.traits.iter().any(|x| x.methods.values().any(|x| *x == f));
             if i.decl.params.first().is_none_or(|p| p.name.name != "self") || !(i.decl.public || shared || self.c.sees(m, i.module)) { continue; }
             let args = i.decl.params.len() > 1;
+            // Los del lenguaje se usan casi siempre por su operador: van detrás.
+            let order = if shared && i.module == PRELUDE { 2 } else { 1 };
             let n = Named::Item(Item::Fn(f));
-            out.push(offer(&self.c.fns[f].decl.name.name.clone(), METHOD, self.head(n).rsplit('\n').next().unwrap().into(), self.doc(n), 1, Some(args)));
+            out.push(offer(&self.c.fns[f].decl.name.name.clone(), METHOD, brief(&self.head(n)), self.doc(n), order, Some(args)));
         }
         if self.c.types.is_int(t) {
             for how in ["Try", "Wrapping", "Saturating"] {
