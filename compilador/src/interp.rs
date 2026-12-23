@@ -190,7 +190,10 @@ impl<'p> Machine<'p, '_> {
                 }
                 Inst::Concat(d, parts) => {
                     let mut s = String::new();
-                    for p in parts { s.push_str(text(at!(p))); }
+                    // `t = "{t}…"`: si lo siguiente es soltar el primero, se amplía en su sitio.
+                    let first = parts.first().filter(|p| p.proj.is_empty() && matches!(func.code.get(pc + 1), Some(Inst::Drop(q)) if q == *p) && !parts[1..].contains(p));
+                    if let Some(p) = first && let V::S(own) = unsafe { &mut *l(&p.base) } && let Some(own) = Rc::get_mut(own) { s = std::mem::take(own); }
+                    for p in &parts[usize::from(!s.is_empty())..] { s.push_str(text(at!(p))); }
                     set!(d, V::S(Rc::new(s)))
                 }
                 Inst::MakeStruct(d, ops) => {
