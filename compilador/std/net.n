@@ -1,30 +1,30 @@
 // Conexiones TCP con texto UTF-8. Una dirección es `equipo:puerto`: "127.0.0.1:8080", "localhost:80", "[::1]:80".
 // Conexiones y puertos se cierran solos al acabar el bloque que los tiene; `Drop(move conexion)` los cierra antes.
-@extern("net_listen") fn listen(host: view String, port: view I64, code: edit I64) -> RawSocket;
-@extern("net_connect") fn connect(host: view String, port: view I64, timeoutMs: view I64, code: edit I64) -> RawSocket;
-@extern("net_accept") fn accept(listener: view RawSocket, timeoutMs: view I64, from: edit String, code: edit I64) -> RawSocket;
-@extern("net_next") fn next(listener: view RawSocket, timeoutMs: view I64, maxWaiting: view I64, idleMs: view I64, from: edit String, code: edit I64) -> RawSocket;
-@extern("net_port") fn port(socket: view RawSocket) -> I64;
-@extern("net_times") fn times(socket: view RawSocket, timeoutMs: view I64, limitMs: view I64);
-@extern("net_read_line") fn readLine(socket: view RawSocket, maxBytes: view I64, out: edit String) -> I64;
-@extern("net_take") fn take(socket: view RawSocket, bytes: view I64, maxBytes: view I64) -> I64;
-@extern("net_taken") fn taken(socket: view RawSocket, out: edit String) -> I64;
-@extern("net_write") fn write(socket: view RawSocket, text: view String) -> I64;
-@extern("net_finish") fn finish(socket: view RawSocket);
-@extern("parse_i64") fn parseI64(s: view String, out: edit I64) -> I64;
-@extern("app_note") fn note(message: view String, code: view I64) -> I64;
+@extern("net_listen") fn RawListen(host: view String, port: view I64, code: edit I64) -> RawSocket;
+@extern("net_connect") fn RawConnect(host: view String, port: view I64, timeoutMs: view I64, code: edit I64) -> RawSocket;
+@extern("net_accept") fn RawAccept(listener: view RawSocket, timeoutMs: view I64, from: edit String, code: edit I64) -> RawSocket;
+@extern("net_next") fn RawNext(listener: view RawSocket, timeoutMs: view I64, maxWaiting: view I64, idleMs: view I64, from: edit String, code: edit I64) -> RawSocket;
+@extern("net_port") fn RawPort(socket: view RawSocket) -> I64;
+@extern("net_times") fn RawTimes(socket: view RawSocket, timeoutMs: view I64, limitMs: view I64);
+@extern("net_read_line") fn RawReadLine(socket: view RawSocket, maxBytes: view I64, out: edit String) -> I64;
+@extern("net_take") fn RawTake(socket: view RawSocket, bytes: view I64, maxBytes: view I64) -> I64;
+@extern("net_taken") fn RawTaken(socket: view RawSocket, out: edit String) -> I64;
+@extern("net_write") fn RawWrite(socket: view RawSocket, text: view String) -> I64;
+@extern("net_finish") fn RawFinish(socket: view RawSocket);
+@extern("parse_i64") fn ParseI64(s: view String, out: edit I64) -> I64;
+@extern("app_note") fn Note(message: view String, code: view I64) -> I64;
 
 struct Address { host: String; port: I64; }
 
-fn split(address: view String) -> Result<Address, I64> {
+fn Split(address: view String) -> Result<Address, I64> {
     let at = address.LastIndexOf(":").Or(0);
     var host = address.SliceBytes(0, at)?;
     if host.StartsWith("[") and host.EndsWith("]") { host = host.RemovePrefix("[").RemoveSuffix("]"); }
     else if host.Contains(":") { host = ""; }
     var number = -1;
     let digits = address.SliceBytes(at, address.ByteLen())?;
-    let code = parseI64(digits.RemovePrefix(":"), edit number);
-    if host == "" or code != 0 or number < 0 or number > 65535 { return Err(note(address, -9501)); }
+    let code = ParseI64(digits.RemovePrefix(":"), edit number);
+    if host == "" or code != 0 or number < 0 or number > 65535 { return Err(Note(address, -9501)); }
     return Ok(Address(host, number));
 }
 
@@ -40,30 +40,30 @@ pub struct Connection {
 // Abre un puerto para recibir conexiones. Con el puerto 0 el sistema elige uno libre: `Port` dice cuál.
 // "127.0.0.1:…" solo atiende a este equipo; "0.0.0.0:…", a toda la red.
 pub fn Listen(address: view String) -> Result<Listener, I64> {
-    let a = split(address)?;
+    let a = Split(address)?;
     var code = 0;
-    let socket = listen(a.host, a.port, edit code);
-    if code != 0 { return Err(note(address, code)); }
+    let socket = RawListen(a.host, a.port, edit code);
+    if code != 0 { return Err(Note(address, code)); }
     return Ok(Listener(move socket));
 }
 
 // `timeoutMs` vale para conectar y después para cada lectura o escritura; 0 es sin máximo.
 pub fn Connect(address: view String, timeoutMs: view I64 = 10000) -> Result<Connection, I64> {
-    let a = split(address)?;
+    let a = Split(address)?;
     var code = 0;
-    let socket = connect(a.host, a.port, timeoutMs, edit code);
-    if code != 0 { return Err(note(address, code)); }
+    let socket = RawConnect(a.host, a.port, timeoutMs, edit code);
+    if code != 0 { return Err(Note(address, code)); }
     return Ok(Connection(move socket, timeoutMs, address));
 }
 
 extend Listener {
-    pub fn Port(self: view) -> I64 { return port(self.socket); }
+    pub fn Port(self: view) -> I64 { return RawPort(self.socket); }
 
     // Espera a que llegue una conexión, el tiempo que haga falta.
     pub fn Accept(self: view, timeoutMs: view I64 = 10000) -> Result<Connection, I64> {
         var code = 0;
         var from = "";
-        let socket = accept(self.socket, timeoutMs, edit from, edit code);
+        let socket = RawAccept(self.socket, timeoutMs, edit from, edit code);
         if code != 0 { return Err(code); }
         return Ok(Connection(move socket, timeoutMs, move from));
     }
@@ -72,7 +72,7 @@ extend Listener {
     pub fn AcceptReady(self: view, maxWaiting: view I64 = 64, idleMs: view I64 = 5000, timeoutMs: view I64 = 10000) -> Result<Connection, I64> {
         var code = 0;
         var from = "";
-        let socket = next(self.socket, timeoutMs, maxWaiting, idleMs, edit from, edit code);
+        let socket = RawNext(self.socket, timeoutMs, maxWaiting, idleMs, edit from, edit code);
         if code != 0 { return Err(code); }
         return Ok(Connection(move socket, timeoutMs, move from));
     }
@@ -81,12 +81,12 @@ extend Listener {
 extend Connection {
     // Todo lo que venga a partir de ahora, junto, tiene que acabar en `ms`; 0 lo quita.
     // Evita que alguien ocupe la conexión enviando byte a byte.
-    pub fn Limit(self: edit, ms: view I64) { times(self.socket, self.timeout, ms); }
+    pub fn Limit(self: edit, ms: view I64) { RawTimes(self.socket, self.timeout, ms); }
 
     // Una línea sin su salto, o None si el otro lado terminó. Falla con -9507 si pasa de `maxBytes`.
     pub fn ReadLine(self: edit, maxBytes: view I64 = 65536) -> Result<Option<String>, I64> {
         var line = "";
-        let code = readLine(self.socket, maxBytes, edit line);
+        let code = RawReadLine(self.socket, maxBytes, edit line);
         if code == 1 { return Ok(None); }
         if code != 0 { return Err(code); }
         return Ok(Some(move line));
@@ -103,22 +103,22 @@ extend Connection {
     }
     // Para juntar un texto que llega en trozos: `Take` va guardando y `Taken` lo entrega todo.
     pub fn Take(self: edit, bytes: view I64, maxBytes: view I64) -> Result<(), I64> {
-        let code = take(self.socket, bytes, maxBytes);
+        let code = RawTake(self.socket, bytes, maxBytes);
         if code != 0 { return Err(code); }
         return Ok(());
     }
     pub fn Taken(self: edit) -> Result<String, I64> {
         var text = "";
-        let code = taken(self.socket, edit text);
+        let code = RawTaken(self.socket, edit text);
         if code != 0 { return Err(code); }
         return Ok(move text);
     }
 
     pub fn Write(self: edit, text: view String) -> Result<(), I64> {
-        let code = write(self.socket, text);
+        let code = RawWrite(self.socket, text);
         if code != 0 { return Err(code); }
         return Ok(());
     }
     // Avisa de que no vas a escribir más; el otro lado ve el final. Descarta lo que aún llegue.
-    pub fn Finish(self: move) { finish(self.socket); }
+    pub fn Finish(self: move) { RawFinish(self.socket); }
 }

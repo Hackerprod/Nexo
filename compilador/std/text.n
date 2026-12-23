@@ -1,6 +1,6 @@
 // Funciones que crean texto. Las que parten de un texto son métodos de String.
-@extern("text_from_bytes") fn fromBytes(bytes: view Array<I64>, out: edit String) -> I64;
-@extern("text_from_scalars") fn fromScalars(codes: view Array<I64>, out: edit String) -> I64;
+@extern("text_from_bytes") fn RawFromBytes(bytes: view Array<I64>, out: edit String) -> I64;
+@extern("text_from_scalars") fn RawFromScalars(codes: view Array<I64>, out: edit String) -> I64;
 
 pub fn FromI64(n: view I64) -> String { return "{n}"; }
 pub fn FromF64(x: view F64) -> String { return "{x}"; }
@@ -11,14 +11,14 @@ pub fn FromF64(x: view F64) -> String { return "{x}"; }
 
 pub fn FromScalars(codes: view Array<I64>) -> Result<String, I64> {
     var text = "";
-    let code = fromScalars(codes, edit text);
+    let code = RawFromScalars(codes, edit text);
     if code != 0 { return Err(code); }
     return Ok(text);
 }
 // Bytes de un texto UTF-8, de 0 a 255 cada uno. Falla con -9120 si no lo son.
 pub fn FromBytes(bytes: view Array<I64>) -> Result<String, I64> {
     var text = "";
-    let code = fromBytes(bytes, edit text);
+    let code = RawFromBytes(bytes, edit text);
     if code != 0 { return Err(code); }
     return Ok(text);
 }
