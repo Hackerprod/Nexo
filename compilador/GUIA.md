@@ -21,6 +21,7 @@ Hola, Ana
 |---|---|
 | `nexo run hola.n` | Lo ejecuta. Lo que escribas detrás son los argumentos del programa |
 | `nexo check hola.n` | Solo busca errores |
+| `nexo fmt hola.n` | Le da la forma oficial, sin cambiar lo que hace |
 | `nexo build hola.n` | Crea un ejecutable. Necesita un compilador de C; en Windows valen las Build Tools de Visual Studio |
 
 `run` es cómodo para probar. Para trabajos pesados usa `build`: el ejecutable va muchas veces más rápido.
@@ -37,7 +38,11 @@ fn Main() {
     let compras: Array<String> = [];
     Print("Total: {precio * F64(unidades)}");
     Print("Compras: {compras.Len()}");
-    if unidades > 2 and precio < 20.0 { Print("Envío gratis"); } else { Print("Envío aparte"); }
+    if unidades > 2 and precio < 20.0 {
+        Print("Envío gratis");
+    } else {
+        Print("Envío aparte");
+    }
 }
 ```
 ```salida
@@ -61,7 +66,9 @@ a algo que cambia un valor se escribe `edit`, y así se ve en el código quién 
 
 ```nexo
 fn Doblar(numeros: edit Array<I64>) {
-    for i in 0..<numeros.Len() { numeros[i] *= 2; }
+    for i in 0..<numeros.Len() {
+        numeros[i] *= 2;
+    }
 }
 
 fn Main() {
@@ -72,7 +79,9 @@ fn Main() {
     let copia = numeros;
     edit numeros.Clear();
     Print(copia);
-    for n in copia { Print(n); }
+    for n in copia {
+        Print(n);
+    }
 }
 ```
 ```salida
@@ -101,15 +110,21 @@ enum Forma {
 extend Forma {
     fn Area(self: view) -> F64 {
         return match self {
-            Forma.Circulo(centro, radio) => { value: 3.14 * radio * radio; },
-            Forma.Caja(ancho, alto) => { value: ancho * alto; }
+            Forma.Circulo(centro, radio) => {
+                value: 3.14 * radio * radio;
+            },
+            Forma.Caja(ancho, alto) => {
+                value: ancho * alto;
+            }
         };
     }
 }
 
 fn Main() {
     let formas = [Forma.Circulo(Punto(x: 0.0, y: 0.0), 2.0), Forma.Caja(3.0, 4.0)];
-    for f in formas { Print(f.Area()); }
+    for f in formas {
+        Print(f.Area());
+    }
 }
 ```
 ```salida
@@ -132,7 +147,9 @@ use std.parse;
 
 fn Edad(escrito: view String) -> Result<I64, app.Error> {
     let edad = parse.I64(escrito.Trim())?;
-    if edad < 0 { return Err(app.Fail("la edad no puede ser negativa")); }
+    if edad < 0 {
+        return Err(app.Fail("la edad no puede ser negativa"));
+    }
     return Ok(edad);
 }
 
@@ -140,8 +157,12 @@ fn Main() {
     Print(Edad(" 42 "));
     Print(Edad("x").Or(18));
     match Edad("-3") {
-        Ok(edad) => { Print(edad); },
-        Err(error) => { Print(app.Report(error)); }
+        Ok(edad) => {
+            Print(edad);
+        },
+        Err(error) => {
+            Print(app.Report(error));
+        }
     }
     let nombres = ["Ana", "Luis"];
     Print(nombres.Get(5).Or("nadie"));
@@ -167,7 +188,9 @@ fn Main() {
     for nombre in ["Ana", "Luis", "Ana"] {
         edit votos.Set(nombre, votos.GetOr(nombre, 0) + 1);
     }
-    for e in votos.Entries() { Print("{e.Key}: {e.Value}"); }
+    for e in votos.Entries() {
+        Print("{e.Key}: {e.Value}");
+    }
     Print(votos.Has("Eva"));
 }
 ```
@@ -187,19 +210,32 @@ Un trait dice qué sabe hacer un tipo. `T: Precio` acepta cualquier tipo que lo 
 ```nexo
 trait Precio {
     fn Base(self: view) -> I64;
-    fn ConIva(self: view) -> I64 { return self.Base() * 121 / 100; }
+    fn ConIva(self: view) -> I64 {
+        return self.Base() * 121 / 100;
+    }
 }
 
-struct Libro { precio: I64 }
-impl Precio for Libro { fn Base(self: view) -> I64 { return self.precio; } }
+struct Libro {
+    precio: I64;
+}
+
+impl Precio for Libro {
+    fn Base(self: view) -> I64 {
+        return self.precio;
+    }
+}
 
 fn Total<T: Precio>(cosas: view Array<T>) -> I64 {
     var suma = 0;
-    for c in cosas { suma += c.ConIva(); }
+    for c in cosas {
+        suma += c.ConIva();
+    }
     return suma;
 }
 
-fn Mayor<T: Order and Copy>(a: view T, b: view T) -> T { return if a < b then b else a; }
+fn Mayor<T: Order and Copy>(a: view T, b: view T) -> T {
+    return if a < b then b else a;
+}
 
 fn Main() {
     Print(Total([Libro(100), Libro(200)]));
@@ -223,19 +259,28 @@ Los traits del lenguaje hacen que tus tipos se usen como los demás:
 
 ```nexo
 @derive(Format)
-struct Vector { x: I64; y: I64 }
+struct Vector {
+    x: I64;
+    y: I64;
+}
 
 impl Add<Vector> for Vector {
     type Output = Vector;
-    fn Add(self: view, otro: view Vector) -> Vector { return Vector(self.x + otro.x, self.y + otro.y); }
+    fn Add(self: view, otro: view Vector) -> Vector {
+        return Vector(self.x + otro.x, self.y + otro.y);
+    }
 }
 
-struct Cuenta { n: I64 }
+struct Cuenta {
+    n: I64;
+}
 
 impl Iterator for Cuenta {
     type Item = I64;
     fn Next(self: edit) -> Option<I64> {
-        if self.n == 0 { return None; }
+        if self.n == 0 {
+            return None;
+        }
         self.n -= 1;
         return Some(self.n + 1);
     }
@@ -243,7 +288,9 @@ impl Iterator for Cuenta {
 
 fn Main() {
     Print(Vector(1, 2) + Vector(10, 20));
-    for n in Cuenta(3) { Print(n); }
+    for n in Cuenta(3) {
+        Print(n);
+    }
 }
 ```
 ```salida
@@ -262,10 +309,19 @@ valores: si `Close` necesita algo de `T`, pídelo en el tipo, como en `struct Ca
 presta o se entrega con `move`.
 
 ```nexo
-struct Tarea { nombre: String }
-impl Resource for Tarea { fn Close(self: edit) { Print("acaba {self.nombre}"); } }
+struct Tarea {
+    nombre: String;
+}
 
-fn Terminar(t: move Tarea) { Print("termino {t.nombre}"); }
+impl Resource for Tarea {
+    fn Close(self: edit) {
+        Print("acaba {self.nombre}");
+    }
+}
+
+fn Terminar(t: move Tarea) {
+    Print("termino {t.nombre}");
+}
 
 fn Main() {
     let a = Tarea("a");
@@ -286,7 +342,9 @@ acaba b
 ```nexo
 fn Tabla() -> Array<I64> {
     var t: Array<I64> = [];
-    for i in 1..=4 { edit t.Push(i * i); }
+    for i in 1..=4 {
+        edit t.Push(i * i);
+    }
     return t;
 }
 
@@ -319,11 +377,15 @@ Err(30)
 ```nexo
 fn Media(xs: view Array<F64>) -> F64 with no_alloc, no_io {
     var suma = 0.0;
-    for x in xs { suma += x; }
+    for x in xs {
+        suma += x;
+    }
     return suma / F64(xs.Len());
 }
 
-fn Main() { Print(Media([1.0, 2.0, 6.0])); }
+fn Main() {
+    Print(Media([1.0, 2.0, 6.0]));
+}
 ```
 ```salida
 3.0
@@ -345,7 +407,9 @@ use std.fs;
 fn Main() -> Result<(), app.Error> {
     let nombre = console.Ask("¿Cómo te llamas? ")?;
     fs.AppendText("visitas.txt", "{nombre}\n")?;
-    for linea in fs.ReadLines("visitas.txt")? { console.Println("- {linea}")?; }
+    for linea in fs.ReadLines("visitas.txt")? {
+        console.Println("- {linea}")?;
+    }
     return Ok(());
 }
 ```
@@ -362,7 +426,10 @@ use std.app;
 use std.json;
 
 @derive(JsonEncode)
-struct Libro { titulo: String; paginas: I64; }
+struct Libro {
+    titulo: String;
+    paginas: I64;
+}
 
 fn Main() -> Result<(), app.Error> {
     Print(json.Encode([Libro("Rayuela", 600)])?);
@@ -383,7 +450,9 @@ use std.app;
 use std.http;
 
 fn Atender(req: view http.Request) -> Result<http.Response, app.Error> {
-    if req.Path != "/" { return Ok(http.Response.Text(404, "No existe")); }
+    if req.Path != "/" {
+        return Ok(http.Response.Text(404, "No existe"));
+    }
     return Ok(http.Response.Text(200, "Hola, {req.Param("nombre").Or("mundo")}"));
 }
 
@@ -449,6 +518,47 @@ Una closure que cambia lo que capturó con `copy` o `move` guarda su propio esta
 
 `nexo run` compila antes estos programas, así que necesita un compilador de C. No se admiten funciones con un número
 variable de argumentos ni avisos desde otro hilo: para eso, escribe un archivo `.c` que haga de puente.
+
+## Dar forma al código
+
+`nexo fmt` escribe todos los programas igual: sangría de cuatro espacios, una sentencia por línea y `;` donde
+toca. Solo cambia espacios y puntuación que no significa nada: los comentarios, los nombres, los números, los
+textos y los paréntesis quedan como los escribiste.
+
+| Orden | Qué hace |
+|---|---|
+| `nexo fmt a.n b.n` | Da forma a esos archivos |
+| `nexo fmt carpeta` | A todos los `.n` de la carpeta y de las que tiene dentro, menos las ocultas |
+| `nexo fmt carpeta --check` | No escribe nada. Dice cuáles no tienen la forma y termina con código 1 |
+
+```
+struct Punto{x:I64,y:I64}
+fn Suma(p:view Punto)->I64{return p.x+p.y;}   // las dos
+```
+
+pasa a ser
+
+```nexo
+struct Punto {
+    x: I64;
+    y: I64;
+}
+
+fn Suma(p: view Punto) -> I64 {
+    return p.x + p.y;
+} // las dos
+```
+
+- Un archivo con errores de sintaxis no se toca, y ves el error de siempre.
+- No se parte ni se mira el ancho de las líneas: una lista escrita en varias vuelve a una sola. Si quieres
+  conservarla por filas, pon un comentario al final de una fila o encima.
+- Entre declaraciones queda una línea vacía; varias `use` o `const` seguidas pueden ir juntas. Dentro de un
+  bloque se respetan las líneas vacías que pongas, de una en una.
+- `if a then { value: 1; } else { value: 2; }` se abrevia a `if a then 1 else 2`, salvo que haya un comentario.
+- Los saltos de línea de Windows y la marca UTF-8 inicial se aceptan. El resultado lleva saltos `LF` y va sin marca.
+- También avisa de los nombres que no siguen la convención: tipos, funciones y lo público en `PascalCase`;
+  variables, parámetros y campos o constantes privados en `camelCase`; módulos en minúsculas. No los cambia, pero
+  con `--check` cuentan como fallo. Un `_` delante de una variable que no usas está bien.
 
 ## La biblioteca
 

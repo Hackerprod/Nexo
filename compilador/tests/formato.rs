@@ -1,0 +1,332 @@
+//! `nexo fmt`: el programa sigue siendo el mismo, formatear dos veces da igual y no se pierde
+//! ningún comentario ni literal. Se prueba con todos los `.n` del repositorio y con esos mismos
+//! programas descolocados al azar, también con comentarios entre dos tokens cualesquiera.
+//!
+//! `NEXO_FUZZ=N` cambia cuántas veces se descoloca cada archivo y `NEXO_SEMILLA=N` por dónde empieza.
+use nexo::fmt::{self, Fail};
+use nexo::lex::{self, Tok, Token};
+use nexo::parse;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+const NEXO: &str = env!("CARGO_BIN_EXE_nexo");
+
+fn here() -> &'static Path { Path::new(env!("CARGO_MANIFEST_DIR")) }
+fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(all) = std::fs::read_dir(dir) else { return };
+    for p in all.map(|e| e.unwrap().path()) {
+        if p.is_dir() { if !p.ends_with("target") { walk(&p, out); } } else if p.extension().is_some_and(|x| x == "n") { out.push(p); }
+    }
+}
+/// Todos los programas del repositorio, con saltos de línea de una sola clase.
+fn corpus() -> Vec<(PathBuf, String)> {
+    let mut paths = vec![];
+    for d in ["std", "ejemplos", "contrato", "tests", "../corpus", "../tests", "../docs"] { walk(&here().join(d), &mut paths); }
+    paths.sort();
+    paths.into_iter().map(|p| { let s = std::fs::read_to_string(&p).unwrap(); (p, s.replace("\r\n", "\n")) }).collect()
+}
+fn deep<X: Send>(f: impl FnOnce() -> X + Send) -> X {
+    std::thread::scope(|s| std::thread::Builder::new().stack_size(256 << 20).spawn_scoped(s, f).unwrap().join().unwrap())
+}
+fn folder(name: &str) -> PathBuf {
+    let p = Path::new(env!("CARGO_TARGET_TMPDIR")).join("formato").join(name);
+    let _ = std::fs::remove_dir_all(&p);
+    std::fs::create_dir_all(&p).unwrap();
+    p
+}
+
+/// Los comentarios, sin el espacio que lleven al final. Cuenta con el analizador léxico, no con `fmt`.
+fn comments(src: &str) -> Vec<String> {
+    let (mut out, mut from) = (vec![], 0);
+    for t in lex::lex(0, src).unwrap() {
+        for l in src[from..t.start as usize].split(['\n', '\r']) { if let Some(i) = l.find("//") { out.push(l[i..].trim_end().to_owned()); } }
+        from = t.end as usize;
+    }
+    out
+}
+/// Nombres, números, textos y palabras tal como están escritos.
+fn words(src: &str) -> Vec<&str> {
+    lex::lex(0, src).unwrap().iter().filter(|t| !matches!(t.tok, Tok::Sym(_) | Tok::Eof)).map(|t| &src[t.start as usize..t.end as usize]).filter(|w| *w != "value").collect()
+}
+fn tree(src: &str) -> Option<String> { Some(fmt::bare(&parse::parse(0, lex::lex(0, src).ok()?).ok()?)) }
+
+/// Lo que se le pide a cada resultado. `None` si el programa no se puede leer.
+fn formatted(src: &str) -> Result<Option<String>, String> {
+    let before = lex::lex(0, src).and_then(|t| parse::parse(0, t));
+    let new = match (fmt::format(0, src), &before) {
+        (Ok(n), Ok(_)) => n.text,
+        (Err(Fail::Syntax(a)), Err(b)) => return if a == *b { Ok(None) } else { Err("da otro error que el analizador".into()) },
+        (Err(Fail::Changed), _) => return Err("no sabe escribirlo".into()),
+        _ => return Err("no coincide con el analizador en si es válido".into()),
+    };
+    let fail = |m: &str| Err(format!("{m}:\n{new}"));
+    if tree(&new) != Some(fmt::bare(before.as_ref().unwrap())) { return fail("cambia el programa"); }
+    if comments(&new) != comments(src) { return fail("cambia los comentarios"); }
+    if words(&new) != words(src) { return fail("cambia nombres o literales"); }
+    match fmt::format(0, &new) { Ok(n) if n.text == new => {} _ => return fail("la segunda vez cambia") }
+    if new.lines().any(|l| l.ends_with(char::is_whitespace) || l.trim_start_matches(' ').starts_with('\t')) || new.contains("\n\n\n") || new.contains('\r') { return fail("espacios de más"); }
+    if !new.is_empty() && (!new.ends_with('\n') || new.ends_with("\n\n") || new.starts_with('\n')) { return fail("mal principio o final"); }
+    Ok(Some(new))
+}
+
+#[test]
+fn every_program_in_the_repository() {
+    deep(|| {
+        let (mut good, mut bad) = (0, 0);
+        for (path, src) in corpus() {
+            match formatted(&src) { Ok(Some(_)) => good += 1, Ok(None) => bad += 1, Err(e) => panic!("{}: {e}", path.display()) }
+        }
+        println!("{good} programas con forma, {bad} con errores de sintaxis");
+        assert!(good > 300 && bad > 5, "{good} y {bad}");
+    });
+}
+
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 { self.0 = self.0.wrapping_add(0x9e3779b97f4a7c15); let mut z = self.0; z = (z ^ z >> 30).wrapping_mul(0xbf58476d1ce4e5b9); z = (z ^ z >> 27).wrapping_mul(0x94d049bb133111eb); z ^ z >> 31 }
+    fn below(&mut self, n: usize) -> usize { (self.next() % n as u64) as usize }
+}
+
+/// El mismo programa con otros espacios y, si `notes`, con comentarios en cualquier sitio.
+fn scramble(r: &mut Rng, src: &str, toks: &[Token], notes: usize) -> String {
+    let (mut out, mut from) = (String::new(), 0);
+    for (i, t) in toks.iter().enumerate() {
+        let gap = &src[from..t.start as usize];
+        if gap.contains("//") || t.tok == Tok::Eof { out.push_str(gap); } else {
+            // Una palabra no puede tocar a otra, y `<` pegado o suelto significa cosas distintas.
+            let kept = |s: &str| if s.is_empty() { "" } else { " " };
+            match r.below(6) {
+                0 => out.push_str(["\t ", "   ", "\u{a0}"][r.below(3)]),
+                1 if t.nl => out.push_str(["\n", "\r\n", "\n\n\n", "\r", " \n\t\n  "][r.below(5)]),
+                1 => out.push_str(["\n", "\r\n\t"][r.below(2)]),
+                2 => out.push_str(kept(gap)),
+                _ => out.push_str(gap),
+            }
+            if t.tok == Tok::Sym("<") && gap.is_empty() { out.truncate(out.trim_end().len()); }
+            if r.below(100) < notes { out.push_str(&[format!(" // nota {i} \t\n"), format!("\n  //nota {i}\r\n"), format!("\n\n/// nota {i}\n\n//\n")][r.below(3)]); }
+        }
+        out.push_str(&src[t.start as usize..t.end as usize]);
+        from = t.end as usize;
+    }
+    out
+}
+
+#[test]
+fn scrambled_programs() {
+    let get = |n: &str, d: u64| std::env::var(n).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+    let (times, seed) = (get("NEXO_FUZZ", 6), get("NEXO_SEMILLA", 0));
+    let all = corpus();
+    let (mut same, mut other) = (0, 0);
+    let threads = std::thread::available_parallelism().map_or(2, |n| n.get());
+    let counts: Vec<(usize, usize)> = std::thread::scope(|s| {
+        let work: Vec<_> = (0..threads).map(|k| {
+            let all = &all;
+            std::thread::Builder::new().stack_size(256 << 20).spawn_scoped(s, move || {
+                let (mut same, mut other) = (0, 0);
+                for (i, (path, src)) in all.iter().enumerate().filter(|(i, _)| i % threads == k) {
+                    let (Some(before), Ok(toks)) = (tree(src), lex::lex(0, src)) else { continue };
+                    let plain = comments(src).is_empty().then(|| fmt::format(0, src).ok().unwrap().text.replace("\n\n", "\n"));
+                    for n in 0..times {
+                        let mut r = Rng((seed + n) << 20 | i as u64);
+                        let notes = [0, 2, 15, 60][r.below(4)];
+                        let text = scramble(&mut r, src, &toks, notes);
+                        let new = match formatted(&text) { Ok(Some(new)) => new, Ok(None) => { other += 1; continue } Err(e) => panic!("{} semilla {}: {e}\n--- de:\n{text}", path.display(), seed + n) };
+                        // Un salto de línea de más puede cambiar el programa; si no, la forma es una sola.
+                        if tree(&text).as_ref() != Some(&before) { other += 1; continue; }
+                        same += 1;
+                        if notes == 0 && let Some(plain) = &plain { assert_eq!(new.replace("\n\n", "\n"), *plain, "{} semilla {}: dos formas para el mismo programa\n--- de:\n{text}", path.display(), seed + n); }
+                    }
+                }
+                (same, other)
+            }).unwrap()
+        }).collect();
+        work.into_iter().map(|w| w.join().unwrap()).collect()
+    });
+    for (a, b) in counts { same += a; other += b; }
+    println!("{same} descolocados que son el mismo programa, {other} que ya no");
+    assert!(same > other / 4 && same > 100, "{same} y {other}");
+}
+
+fn nexo(args: &[&str], dir: &Path) -> Output { Command::new(NEXO).args(args).current_dir(dir).stdin(std::process::Stdio::null()).output().unwrap() }
+fn text(b: &[u8]) -> String { String::from_utf8_lossy(b).replace('\r', "") }
+
+/// Los programas formateados se ejecutan y hacen lo mismo que los originales.
+#[test]
+fn formatted_programs_behave_the_same() {
+    let dir = folder("ejecutar");
+    let mut runs = vec![];
+    for kind in ["contrato/valido", "tests/compatibilidad/0.1"] {
+        let mut all = vec![];
+        walk(&here().join(kind), &mut all);
+        for p in all {
+            let to = dir.join(p.strip_prefix(here()).unwrap());
+            std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+            std::fs::copy(&p, &to).unwrap();
+            if std::fs::read_to_string(&p).unwrap().contains("fn Main") { runs.push((p, to)); }
+        }
+    }
+    let o = nexo(&["fmt", "."], &dir);
+    assert!(o.status.success(), "{}{}", text(&o.stdout), text(&o.stderr));
+    assert!(runs.len() > 120, "{}", runs.len());
+    std::thread::scope(|s| for part in runs.chunks(runs.len().div_ceil(8)) {
+        s.spawn(move || for (a, b) in part {
+            let run = |p: &Path| { let o = nexo(&["run", p.file_name().unwrap().to_str().unwrap()], p.parent().unwrap()); (text(&o.stdout), o.status.code()) };
+            assert_eq!(run(a), run(b), "{}", a.display());
+        });
+    });
+}
+
+fn case(from: &str, to: &str) {
+    match fmt::format(0, from) {
+        Ok(n) => assert_eq!(n.text, to, "\nde:\n{from}"),
+        Err(Fail::Syntax(d)) => panic!("{}\n{from}", d.msg),
+        Err(Fail::Changed) => panic!("no sabe escribirlo:\n{from}"),
+    }
+}
+
+#[test]
+fn spaces_and_punctuation() {
+    case("", "");
+    case("\n\n", "");
+    case("// solo\n\n\n\n// notas  ", "// solo\n\n// notas\n");
+    case("use std.fs\nuse std.table.{Table,Row as Fila}\n\n\nmod red\n", "use std.fs;\nuse std.table.{Table, Row as Fila};\n\nmod red;\n");
+    case("const a:I64=comptime - 5+3*2\nfn F(){}\nfn G(){}", "const a: I64 = comptime -5 + 3 * 2;\n\nfn F() {}\n\nfn G() {}\n");
+    case("@derive(Format,Copy) pub struct P<T:Copy and Format,n:I64>{pub X:T,y:Array<Array<T>>}", "@derive(Format, Copy)\npub struct P<T: Copy and Format, n: I64> {\n    pub X: T;\n    y: Array<Array<T>>;\n}\n");
+    case("enum E{A,B(I64,Bool),}", "enum E {\n    A,\n    B(I64, Bool)\n}\n");
+    case("trait T{type Item:Copy;fn F(self:view)->I64;}\nimpl T for I64{type Item=I64;fn F(self:view)->I64{return self;}}",
+        "trait T {\n    type Item: Copy;\n    fn F(self: view) -> I64;\n}\n\nimpl T for I64 {\n    type Item = I64;\n    fn F(self: view) -> I64 {\n        return self;\n    }\n}\n");
+    case("@link(\"m\") unsafe mod c;\n@close(\"cerrar\") struct Nodo;", "@link(\"m\")\nunsafe mod c;\n@close(\"cerrar\")\nstruct Nodo;\n");
+    case("fn F<T>(f:edit T,n:view I64=4)->Result<(),I64> with no_io,no_alloc where T:CallMut(x:view I64)->I64 with{call(no_io,no_block)}{}",
+        "fn F<T>(f: edit T, n: view I64 = 4) -> Result<(), I64> with no_io, no_alloc where T: CallMut(x: view I64) -> I64 with {call(no_io, no_block)} {}\n");
+    case("type R=B<I64,tamano:-4>\nfn F(){let a:Array<I64>=[]\nlet b=a[0]<b and c>d;let f=G<I64>(1);let c:B<Array<I64>>=x}\n".replace("=x}", "=x;}").as_str(),
+        "type R = B<I64, tamano: -4>;\n\nfn F() {\n    let a: Array<I64> = [];\n    let b = a[0] < b and c > d;\n    let f = G<I64>(1);\n    let c: B<Array<I64>> = x;\n}\n");
+}
+
+#[test]
+fn statements_and_expressions() {
+    case("fn F(){;;x+=1;;if a{G();}else if not b{}else{H();};while(a){break;}for edit p in 0..<-n{continue}}".replace("continue}", "continue;}").as_str(),
+        "fn F() {\n    x += 1;\n    if a {\n        G();\n    } else if not b {} else {\n        H();\n    }\n    while (a) {\n        break;\n    }\n    for edit p in 0..<-n {\n        continue;\n    }\n}\n");
+    // Las líneas vacías que separan partes se conservan, de una en una.
+    case("fn F(){\n\n\n  A()\n\n\n\n  B()\n  C()\n\n}", "fn F() {\n    A();\n\n    B();\n    C();\n}\n");
+    case("fn F(){match x{Some(move n)if n>-3=>{return}\nOtro.Mas(-1,\"a\")=>{},}}".replace("return}", "return;}").as_str(),
+        "fn F() {\n    match x {\n        Some(move n) if n > -3 => {\n            return;\n        },\n        Otro.Mas(-1, \"a\") => {}\n    }\n}\n");
+    case("fn F(){xs.Map(fn[copy a,edit b](x:view I64)->I64{return a+x;}).Each(fn(x:view){P(x);},1);}",
+        "fn F() {\n    xs.Map(fn [copy a, edit b](x: view I64) -> I64 {\n        return a + x;\n    }).Each(fn(x: view) {\n        P(x);\n    }, 1);\n}\n");
+    // Los paréntesis y los literales son los escritos, también dentro de un texto.
+    case("fn F(){((a))+(b.c)(1)?[007];\"{ a+b }  {{x}}\\t\";(move)(x);move(x);edit x.M();1.50;}",
+        "fn F() {\n    ((a)) + (b.c)(1)?[007];\n    \"{ a+b }  {{x}}\\t\";\n    (move)(x);\n    move (x);\n    edit x.M();\n    1.50;\n}\n");
+    // Un salto a mitad de una expresión no es su final.
+    case("fn F(){let a=b\n.C()\n+ d\nreturn\n}", "fn F() {\n    let a = b.C() + d;\n    return;\n}\n");
+}
+
+#[test]
+fn branches_that_only_give_a_value() {
+    let f = |a: &str, b: &str| case(&format!("fn F(){{let x={a};}}"), &format!("fn F() {{\n    let x = {b};\n}}\n"));
+    f("if a then{value:1;}else{value:2;}", "if a then 1 else 2");
+    f("if a then{value:if b then 1 else 2;}else 3", "if a then (if b then 1 else 2) else 3");
+    f("if a then{value:(match b{_=>{value:1;}});}else 3", "if a then (match b {\n        _ => {\n            value: 1;\n        }\n    }) else 3");
+    f("if a then 1 else if b then 2 else 3", "if a then 1 else if b then 2 else 3");
+    f("if a then 1 else(if b then 2 else 3)", "if a then 1 else (if b then 2 else 3)");
+    // Con un comentario, o si al quitar las llaves se leyera otra cosa, se quedan.
+    f("if a then{value:1;//uno\n}else{value:(if b then 2 else 3);}", "if a then {\n        value: 1; //uno\n    } else {\n        value: (if b then 2 else 3);\n    }");
+    f("if a then{G();value:1;}else{return;}", "if a then {\n        G();\n        value: 1;\n    } else {\n        return;\n    }");
+}
+
+#[test]
+fn comments_stay_in_place() {
+    case("// arriba\nfn F(){}// cola\n// abajo\nfn G(){}\n// final", "// arriba\nfn F() {} // cola\n\n// abajo\nfn G() {}\n// final\n");
+    case("fn F(){}\n// parte\n\n// de G\nfn G(){}", "fn F() {}\n// parte\n\n// de G\nfn G() {}\n");
+    case("fn F(){// abre\nA()// uno\n// dos\n;B();// tres\n// cierra\n}", "fn F() { // abre\n    A(); // uno\n    // dos\n    B(); // tres\n    // cierra\n}\n");
+    case("fn F(){\n// nada\n}", "fn F() {\n    // nada\n}\n");
+    // Una tabla escrita por filas sigue por filas si cada una lleva su comentario.
+    case("fn F(){let t=[1,2,// a\n3,4 // b\n,5];}", "fn F() {\n    let t = [\n        1, 2, // a\n        3, 4, // b\n        5\n    ];\n}\n");
+    case("fn F(a:view I64,// uno\nb:view I64// dos\n){}", "fn F(\n    a: view I64, // uno\n    b: view I64 // dos\n) {}\n");
+    case("fn F(){xs\n// filtra\n.A(fn(x:view){B();})\n// suma\n.C();D();}", "fn F() {\n    xs\n        // filtra\n        .A(fn(x: view) {\n            B();\n        })\n        // suma\n        .C();\n    D();\n}\n");
+    case("fn F(){if a// k\nand b{A();}// si\n// no\nelse{B();}}", "fn F() {\n    if a // k\n        and b {\n        A();\n    } // si\n    // no\n    else {\n        B();\n    }\n}\n");
+}
+
+#[test]
+fn command_line() {
+    let dir = folder("orden");
+    let put = |n: &str, s: &str| { let p = dir.join(n); std::fs::create_dir_all(p.parent().unwrap()).unwrap(); std::fs::write(&p, s).unwrap(); p };
+    let get = |n: &str| std::fs::read_to_string(dir.join(n)).unwrap();
+    // Windows: marca UTF-8 y saltos CRLF a la entrada; a la salida, ni una ni otros.
+    put("win.n", "\u{feff}fn Main(){\r\n  Print(\"ñ\") // eñe \r\n}\r\n");
+    let bad = "fn Main() {\n  let = 1\n}\n";
+    put("mal.n", bad);
+    put("dentro/otro.n", "fn F() {}\n");
+    put(".oculta/no.n", "fn  F(){}");
+    put("nota.txt", "fn  F(){}");
+    // `--check` no escribe.
+    let o = nexo(&["fmt", "--check", "."], &dir);
+    assert_eq!(o.status.code(), Some(1));
+    assert!(text(&o.stdout).contains("win.n") && !text(&o.stdout).contains("otro.n"), "{}", text(&o.stdout));
+    assert!(get("win.n").starts_with('\u{feff}'));
+    // Un archivo con errores no se toca, da el error de siempre y no impide formatear los demás.
+    let o = nexo(&["fmt", "win.n", "mal.n", "dentro"], &dir);
+    assert_eq!(o.status.code(), Some(1));
+    assert_eq!(get("win.n"), "fn Main() {\n    Print(\"ñ\"); // eñe\n}\n");
+    assert_eq!(get("mal.n"), bad);
+    let usual = text(&nexo(&["check", "mal.n"], &dir).stderr);
+    assert!(text(&o.stderr).trim_end() == usual.trim_end().trim_end_matches("1 error").trim_end(), "{}\n{usual}", text(&o.stderr));
+    assert_eq!(get(".oculta/no.n"), "fn  F(){}");
+    // Ya con su forma no se vuelve a escribir.
+    let when = std::fs::metadata(dir.join("win.n")).unwrap().modified().unwrap();
+    let o = nexo(&["fmt", "win.n"], &dir);
+    assert_eq!((o.status.code(), text(&o.stdout).trim_end()), (Some(0), "1 archivo, 0 cambiados"));
+    assert_eq!(std::fs::metadata(dir.join("win.n")).unwrap().modified().unwrap(), when);
+    assert_eq!(nexo(&["fmt", "--check", "win.n"], &dir).status.code(), Some(0));
+    // De solo lectura: no se cambia, y no quedan restos.
+    let p = put("fijo.n", "fn  F(){}");
+    let mut rights = std::fs::metadata(&p).unwrap().permissions();
+    rights.set_readonly(true);
+    std::fs::set_permissions(&p, rights.clone()).unwrap();
+    assert_eq!(nexo(&["fmt", "fijo.n"], &dir).status.code(), Some(2));
+    assert_eq!(get("fijo.n"), "fn  F(){}");
+    #[allow(clippy::permissions_set_readonly_false)]
+    rights.set_readonly(false);
+    std::fs::set_permissions(&p, rights).unwrap();
+    assert!(!std::fs::read_dir(&dir).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().contains("nexo-fmt")));
+    // Lo que no es un programa.
+    std::fs::write(dir.join("binario.n"), [0xff, 0xfe, 0]).unwrap();
+    for args in [&["fmt", "binario.n"][..], &["fmt", "falta.n"], &["fmt"], &["fmt", "--otra", "win.n"]] { assert_eq!(nexo(args, &dir).status.code(), Some(2), "{args:?}"); }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_write_leaves_the_file() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let dir = folder("fallo");
+    let real = dir.join("real.n");
+    std::fs::write(&real, "fn  F(){}").unwrap();
+    std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o640)).unwrap();
+    // El archivo temporal no se puede crear: su nombre no cabe.
+    let long = format!("{}.n", "x".repeat(250));
+    std::fs::write(dir.join(&long), "fn  F(){}").unwrap();
+    assert_eq!(nexo(&["fmt", &long], &dir).status.code(), Some(2));
+    assert_eq!(std::fs::read_to_string(dir.join(&long)).unwrap(), "fn  F(){}");
+    // Un enlace sigue siendo un enlace, y los permisos no cambian.
+    symlink("real.n", dir.join("enlace.n")).unwrap();
+    assert!(nexo(&["fmt", "enlace.n"], &dir).status.success());
+    assert!(std::fs::symlink_metadata(dir.join("enlace.n")).unwrap().is_symlink());
+    assert_eq!(std::fs::read_to_string(&real).unwrap(), "fn F() {}\n");
+    assert_eq!(std::fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o640);
+}
+
+#[test]
+fn names() {
+    let dir = folder("nombres");
+    let good = "use std.fs;\n\n@extern(\"x\")\nfn leer(a: view I64) -> I64;\n\npub const Total: I64 = comptime 1;\nconst limite: I64 = comptime 1;\n\nstruct Caja<T, n: I64> {\n    pub Valor: T;\n    dato: T;\n}\n\nfn F(_x: view I64) {\n    let _ = 1;\n    match x {\n        None => {},\n        otro => {}\n    }\n}\n";
+    std::fs::write(dir.join("bien.n"), good).unwrap();
+    let o = nexo(&["fmt", "--check", "bien.n"], &dir);
+    assert!(o.status.success(), "{}{}", text(&o.stdout), text(&o.stderr));
+    let odd = "struct caja {\n    pub valor: I64;\n    Dato: I64;\n}\n\nenum E {\n    uno\n}\n\nfn hacer<t>(Mi_dato: view I64) {\n    for I in x {\n        let a_b = fn(Y: view) {};\n    }\n}\n";
+    std::fs::write(dir.join("mal.n"), odd).unwrap();
+    let o = nexo(&["fmt", "--check", "mal.n"], &dir);
+    assert_eq!(o.status.code(), Some(1));
+    let seen: Vec<_> = text(&o.stderr).lines().map(|l| l.rsplit('`').nth(1).unwrap().to_owned()).collect();
+    assert_eq!(seen, ["Caja", "Valor", "dato", "Uno", "Hacer", "T", "miDato", "i", "aB", "y"]);
+    // Sin `--check` solo avisa: no renombra ni falla.
+    assert!(nexo(&["fmt", "mal.n"], &dir).status.success());
+    assert_eq!(std::fs::read_to_string(dir.join("mal.n")).unwrap(), odd);
+}

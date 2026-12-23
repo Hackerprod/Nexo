@@ -8,7 +8,7 @@ use crate::ast::Decl;
 use crate::diag::Diag;
 use crate::lex::{self, Tok, Token};
 use crate::parse::{self, Mark};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub struct Formatted { pub text: String, pub ast: Vec<Decl> }
 
@@ -101,13 +101,13 @@ impl<'a> Sheet<'a> {
 
         // Ramas que se abrevian: qué se escribe en lugar de cada token (`""`, nada).
         let mut instead: HashMap<usize, &'a str> = HashMap::new();
-        let mut ended: Vec<u32> = vec![];
+        let mut ended = HashSet::new();
         for (&p, ms) in &at {
             for m in ms {
                 let Mark::Simple { close, end, group } = *m else { continue };
                 let (a, b) = (index[&p], index[&close]);
                 if gaps[a..=b].iter().any(|g| !g.0.is_empty()) { continue; }
-                ended.push(end);
+                ended.insert(end);
                 instead.insert(a, if group { "(" } else { "" });
                 instead.insert(b, if group { ")" } else { "" });
                 instead.insert(a + 1, "");
@@ -268,10 +268,9 @@ fn space(a: &Out, b: &Out) -> bool {
 /// llaves de una rama abreviada, y mismos comentarios.
 fn same(file: u32, sheet: &Sheet, ast: &[Decl], text: &str) -> bool {
     let Ok(toks) = lex::lex(file, text) else { return false };
-    let Ok((again, marks)) = parse::parse_marked(file, toks.clone()) else { if std::env::var("NEXO_FMT_DBG").is_ok() { eprintln!("NOPARSE\n{text}"); } return false };
+    let Ok((again, marks)) = parse::parse_marked(file, toks.clone()) else { return false };
     let new = Sheet::new(text, toks, marks);
     let words = |s: &Sheet| s.out.iter().map(|o| o.text.to_owned()).collect::<Vec<_>>();
-    if std::env::var("NEXO_FMT_DBG").is_ok() { eprintln!("{} {} {} {}\n{text}\n----{}", new.all == sheet.all, words(&new) == words(sheet), bare(&again) == bare(ast), print(&new.out, &new.rest) == text, print(&new.out, &new.rest)); }
     new.all == sheet.all && words(&new) == words(sheet) && bare(&again) == bare(ast) && print(&new.out, &new.rest) == text
 }
 

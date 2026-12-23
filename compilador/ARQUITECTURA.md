@@ -14,6 +14,7 @@ fuente .n -> lex -> parse (AST) -> check + lower (nombres, tipos, monomorfizaci�
 | `src/ir.rs` | La IR y sus reglas. Es el contrato entre las partes | lenguaje |
 | `src/lex.rs`, `parse.rs`, `check.rs`, `lower.rs` y `lower/`, `own.rs`, `interp.rs` | Lenguaje e intérprete | lenguaje |
 | `src/derive.rs`, `hooks.rs`, `constants.rs` | `@derive`, comportamiento propio de un tipo, constantes | lenguaje |
+| `src/fmt.rs`, `naming.rs` | `nexo fmt` y la convención de nombres | herramientas |
 | `src/cgen.rs`, `rt/nx_core.h`, orden `build` | IR a ejecutable; memoria, String y Array en C | nativo |
 | `std/*.n`, `src/rt.rs`, `rt/nx_std.h` | Biblioteca, y sus funciones externas en Rust y en C | biblioteca |
 
@@ -43,6 +44,28 @@ En un `unsafe mod`, `@extern` nombra una función de C y no una de la biblioteca
 `src/cgen/foreign.rs` convierte los argumentos y escribe, por cada closure, la función de C que la llama. Un puntero de C
 es `TyDef::Handle`: con `close` es un recurso, y al cerrarse libera las closures que C se guardó con él. El intérprete no
 llega a C: `nexo run` compila y ejecuta.
+
+## Formateador
+
+`fmt.rs` no imprime el árbol. `parse_marked` apunta, además del árbol, qué papel tiene cada token que el texto no
+aclara (`Mark`: `<` de tipos o de comparar, dónde acaba una sentencia sin `;`…), y el formateador recorre los tokens
+con esas marcas. Quien añada sintaxis al analizador pone ahí sus marcas; `tests/formato.rs` lo comprueba con todos los
+programas del repositorio. Antes de dar un resultado lo vuelve a leer: si el árbol, los tokens o los comentarios no
+son los mismos, no escribe nada.
+
+La norma es F0-D15 §5. Para lo que llegó después se decidió:
+
+- Campos, variantes, brazos y miembros van uno por línea; campos con `;`, variantes y brazos con `,` menos el último.
+- Un cuerpo de closure, o un `match` con valor, se sangra desde la línea en que empieza.
+- Un comentario dentro de una lista la parte: los corchetes o paréntesis van en su línea y cada salto es el del
+  comentario. Fuera de una lista, lo que sigue al comentario lleva una sangría más.
+- Un comentario ante un `;` o una `,` pasa detrás.
+- Se quedan los paréntesis escritos, también en `else (if …)`; `else if …` sin ellos es igual de bueno. No se quitan
+  pares repetidos, aunque §5.1 deje uno solo tras `else`.
+- Las declaraciones de una línea seguidas no se separan. Dentro de un bloque se conserva una línea vacía escrita.
+- Los huecos `{…}` de un texto son parte del literal y no se tocan.
+- Nombres: `n: I64` en `<…>` es un valor y va en `camelCase`; una función `@extern` privada se llama como quiera,
+  porque suele acompañar a la pública; un patrón con mayúscula puede ser una variante, así que no se juzga.
 
 ## Closures, generadores y recursos
 

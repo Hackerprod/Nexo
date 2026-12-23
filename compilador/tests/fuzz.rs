@@ -420,7 +420,11 @@ fn random_programs_agree() {
     many("generados", 60, |seed, tmp| {
         let src = Gen::program(seed);
         if let Err((files, errors)) = nexo::check::compile("p.n", &src, true) { std::fs::write(tmp.join(format!("{seed}.n")), &src).unwrap(); return Err(format!("se rechaza: {}", nexo::diag::render(&files, &errors[0]))); }
-        both(&src, tmp, &seed.to_string())
+        // Se ejecuta con la forma de `nexo fmt`, que no cambia el árbol y a la segunda no cambia nada.
+        let Ok(new) = nexo::fmt::format(0, &src) else { return Err("`fmt` no sabe escribirlo".into()) };
+        let again = nexo::fmt::format(0, &new.text).ok().map(|n| n.text);
+        if again.as_ref() != Some(&new.text) { return Err("`fmt` lo cambia dos veces".into()); }
+        both(&new.text, tmp, &seed.to_string())
     });
 }
 
