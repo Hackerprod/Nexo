@@ -76,7 +76,7 @@ pub fn evaluate(p: &Program, f: F) -> Result<Lit, Failed> {
         host: &mut host, strings: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: CONST_FUEL, frames: CONST_FRAMES,
     };
     let (mut result, mut at) = (V::Nil, Loc::default());
-    let r = m.execute(f, &mut result, &mut at);
+    let r = m.execute(f, &mut result, &mut at, &mut vec![]);
     if r.is_err() { std::mem::forget(std::mem::take(&mut m.chunks)); }
     if let Err(e) = r { return Err(Failed { msg: e.msg, limit: e.limit, at }); }
     let mut left = CONST_PARTS;
@@ -92,7 +92,13 @@ pub fn run(p: &Program, host: &mut Host) -> i32 {
         host, strings: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: u64::MAX, frames: MAX_FRAMES,
     };
     let (mut result, mut at) = (V::Nil, Loc::default());
-    let outcome = m.execute(p.main, &mut result, &mut at);
+    let mut stack = vec![];
+    let outcome = m.execute(p.main, &mut result, &mut at, &mut stack);
+    // Una comprobación de `std.test` falla donde se escribió, no dentro de la biblioteca.
+    if outcome.is_err() && Some(at.file) == crate::stdlib::test_file(p) {
+        let callers = stack.iter().rev().filter_map(|f| p.funcs[f.func as usize].locs.get(f.pc.wrapping_sub(1)));
+        if let Some(from) = callers.copied().find(|l| l.file != at.file) { at = from; }
+    }
     let code = match outcome {
         Err(error) => {
             let (name, text) = &p.files[at.file as usize];
@@ -180,8 +186,7 @@ impl<'p> Machine<'p, '_> {
         })
     }
 
-    fn execute(&mut self, start: F, result: *mut V, at: &mut Loc) -> R<()> {
-        let mut stack: Vec<Frame> = vec![];
+    fn execute(&mut self, start: F, result: *mut V, at: &mut Loc, stack: &mut Vec<Frame>) -> R<()> {
         let mut f = self.frame(start, result);
         let mut func = &self.p.funcs[start as usize];
         let limited = self.fuel != u64::MAX;

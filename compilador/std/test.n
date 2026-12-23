@@ -1,0 +1,65 @@
+// Comprobaciones para las pruebas que ejecuta `nexo test`. Si una no se cumple, la prueba acaba
+// ahí y se señala la línea que llamó a la comprobación.
+//
+// `AssertEq(a, b)` y `Fail("motivo")` son del lenguaje: no hace falta importar nada para usarlas.
+
+@extern("test_dir") fn folder() -> String;
+
+pub fn Check(ok: view Bool, message: view String = "la condición no se cumple") {
+    if not ok {
+        Fail(message);
+    }
+}
+
+pub fn NotEqual<T: PartialEq and Format>(a: view T, b: view T) {
+    if a == b {
+        Fail("los dos valores son {a}");
+    }
+}
+
+// Para decimales: `a` y `b` se separan como mucho `margin`.
+pub fn Near(a: view F64, b: view F64, margin: view F64 = 0.000000001) {
+    let apart = if a < b then b - a else a - b;
+    if a != b and not (apart <= margin) {
+        Fail("{a} y {b} se separan más de {margin}");
+    }
+}
+
+pub fn Contains(text: view String, part: view String) {
+    if not text.Contains(part) {
+        Fail("no contiene \"{part}\": {text}");
+    }
+}
+
+// El valor de un `Result` que tiene que ir bien.
+pub fn Value<T, E: Format>(result: move Result<T, E>) -> T {
+    match move result {
+        Ok(move value) => {
+            return move value;
+        },
+        Err(error) => {
+            Fail("se esperaba un valor y hay un error: {error}");
+        }
+    }
+}
+
+// El error de un `Result` que tiene que fallar.
+pub fn Error<T: Format, E>(result: move Result<T, E>) -> E {
+    match move result {
+        Ok(value) => {
+            Fail("se esperaba un error y hay un valor: {value}");
+        },
+        Err(move error) => {
+            return move error;
+        }
+    }
+}
+
+// Carpeta vacía solo para esta prueba. `nexo test` la borra al terminar, vaya bien o mal.
+pub fn TempDir() -> String {
+    let path = folder();
+    if path.IsEmpty() {
+        Fail("solo hay carpeta temporal dentro de `nexo test`");
+    }
+    return path;
+}

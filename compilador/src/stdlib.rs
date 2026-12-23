@@ -12,6 +12,13 @@ pub const MODULES: &[(&str, &str)] = &[
     ("net", include_str!("../std/net.n")),
     ("parse", include_str!("../std/parse.n")),
     ("random", include_str!("../std/random.n")),
+    ("test", include_str!("../std/test.n")),
     ("text", include_str!("../std/text.n")),
     ("time", include_str!("../std/time.n")),
 ];
+
+/// El archivo de `std.test`, si el programa lo usa.
+pub fn test_file(p: &crate::ir::Program) -> Option<u32> {
+    let (_, text) = MODULES.iter().find(|m| m.0 == "test")?;
+    p.files.iter().position(|(name, src)| name == "std/test.n" && src == text).map(|i| i as u32)
+}

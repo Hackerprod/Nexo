@@ -47,6 +47,7 @@ enum {
     NX_PORT_DENIED = -9508,
     NX_NOT_LOCAL = -9509,
     NX_UNREACHABLE = -9510,
+    NX_NO_NET = -9511,
     NX_OTHER_NET = -9599
 };
 
@@ -150,6 +151,9 @@ static inline void nx_net_free_wait(NxSocket s) {
 static inline int64_t nx_net_resolve(const nx_str *host, int64_t port, struct addrinfo **out) {
     char service[8];
     struct addrinfo hints;
+#ifdef NX_OFFLINE
+    return NX_NO_NET;
+#endif
     if (port < 0 || port > 65535) return NX_BAD_ADDRESS;
     if (memchr(host->p, 0, (size_t)host->n)) return NX_NO_HOST;
     char *name = (char *)nx_alloc((size_t)host->n + 1);
