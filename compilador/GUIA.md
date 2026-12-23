@@ -445,8 +445,9 @@ fn Main() {
 - También hay `Len`, `IsEmpty`, `Push`, `Pop` y `ToArray`, y `table.New<T, Soa>()` da una vacía. Las filas tienen que poder copiarse.
 
 **Cuál elegir.** `Soa` si recorres muchas filas mirando pocos campos; `Aos` si usas cada fila entera o saltas de una a
-otra. Con diez campos `F32`, cambiar uno a partir de otro en todas las filas fue entre 4 y 7 veces más rápido por columnas
-en Linux; leer filas enteras a saltos, parecido o hasta un 12 % más lento. Mídelo con tus datos: `medidas/tabla.n` es ese programa.
+otra. Con un millón de filas de diez campos `F32`, cambiar uno a partir de otro fue entre 4 y 6 veces más rápido por
+columnas, en Linux y en Windows. Con mil filas, que caben en la caché, fue 6 veces más rápido en Linux e igual en Windows. Usando los
+diez campos la ventaja es menor, y en Windows con mil filas gana `Aos`. Mídelo con tus datos: `medidas/tabla.n` es ese programa.
 
 ## Regiones: memoria que acaba con su bloque
 
