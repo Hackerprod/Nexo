@@ -370,6 +370,7 @@ impl Checker {
             self.adts[a].parts = parts;
         }
         self.check_layouts()?;
+        for a in 0..self.adts.len() { self.check_growth(a)?; }
         for a in 0..self.adts.len() {
             let (d, m) = (self.adts[a].decl.clone(), self.adts[a].module);
             let types: Vec<(T, Span)> = match &d.body {
@@ -770,6 +771,26 @@ impl Checker {
         Ok(())
     }
 
+    /// `struct L<T> { x: Array<L<L<T>>> }` necesitaría infinitos tipos distintos.
+    fn check_growth(&mut self, a: usize) -> R<()> {
+        let own: Vec<T> = self.env_of(self.adts[a].owner).into_iter().map(|x| x.1).collect();
+        let first = self.types.add(Ty::Adt(a, own));
+        let (mut seen, mut work) = (HashSet::from([first]), vec![first]);
+        while let Some(t) = work.pop() {
+            if self.types.too_deep(t) {
+                let d = &self.adts[a];
+                return Err(self.diag(d.module, d.decl.name.span, "NX-E1323", format!("`{}` se contiene con argumentos de tipo cada vez más grandes", d.decl.name.name)));
+            }
+            let next = match self.types.get(t).clone() {
+                Ty::Array(e) => vec![e],
+                Ty::Adt(b, args) => (0..self.adts[b].parts.len()).flat_map(|v| self.parts(b, &args, v)).collect(),
+                _ => vec![],
+            };
+            for n in next { if seen.insert(n) { work.push(n); } }
+        }
+        Ok(())
+    }
+
     /// Tipos de los campos (struct) o de los datos de la variante `v`, ya sustituidos.
     pub fn parts(&mut self, a: usize, args: &[T], v: usize) -> Vec<T> {
         let o = self.adts[a].owner;
@@ -781,6 +802,7 @@ impl Checker {
 
     pub fn has_cap(&mut self, t: T, c: Cap) -> bool { self.cap(t, c, &mut HashSet::new()) }
     fn cap(&mut self, t: T, c: Cap, seen: &mut HashSet<T>) -> bool {
+        if self.types.too_deep(t) { return true; }
         match self.types.get(t).clone() {
             Ty::Never | Ty::Unit | Ty::Bool | Ty::Int(_) | Ty::String => true,
             Ty::F32 | Ty::F64 => true,
@@ -936,11 +958,10 @@ impl Checker {
         let mut i = 0;
         // La lista puede crecer mientras se sustituyen campos.
         while i < self.types.list.len() {
-            assert!(i < 5_000_000, "tipos sin fin");
             let t = self.types.list[i].clone();
             let generic = self.types.has_param(i as T);
             out.push(match t {
-                _ if generic => TyDef::Unit,
+                _ if generic || self.types.too_deep(i as T) => TyDef::Unit,
                 Ty::Never | Ty::Unit | Ty::Param(..) => TyDef::Unit,
                 Ty::Bool => TyDef::Bool,
                 Ty::Int(k) => TyDef::Int(k),

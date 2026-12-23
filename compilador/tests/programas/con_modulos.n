@@ -1,0 +1,19 @@
+// Módulos en archivos, visibilidad, alias, constantes y extensiones entre módulos.
+mod partes;
+use partes.{Contador, Nuevo as NuevoContador};
+use partes.red.http as h;
+use package.partes.red;
+use extension partes.Contador;
+type Numeros = Array<I64>;
+extend Contador { fn Doble(self: view) -> I64 { return self.Valor() * 2; } }
+fn Main() {
+    var c = NuevoContador();
+    edit c.Subir(partes.PASO);
+    Print(c.Valor());
+    Print(c.Doble());
+    Print(c.nombre);
+    let xs: Numeros = [1, 2];
+    Print(h.Peticion.Get(xs[1]));
+    Print(red.http.Codigo(h.Peticion.Post));
+    Print(partes.Contador.Cero().Valor());
+}
