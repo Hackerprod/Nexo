@@ -35,6 +35,19 @@ Cada función externa se implementa en `src/rt.rs` (intérprete) y en `rt/nx_std
 - Las externas no son genéricas. Lo genérico (Map, List, ordenación) se escribe en Nexo.
 - `Array<T>` ya es dinámico. `Len`, `Push`, `Pop`, `JoinArrays`, `==`, `<`, `HashOf` y el formato son del lenguaje.
 
+## Closures, generadores y recursos
+
+- **Closure:** cada literal es un tipo propio, `TyDef::Closure`, con sus capturas en línea. `copy` y `move` guardan
+  el valor; `view` y `edit`, un puntero al local de fuera. Se crea con `MakeClosure` y se llama con `Call`: el entorno
+  va como primer parámetro por referencia. No hay llamada indirecta. Una closure con punteros no puede salir del
+  ámbito donde se creó; lo garantiza el comprobador.
+- **Generador:** `gen fn` es una `Func` con `generator: Some(item)`. `MakeGen` crea su marco con los parámetros;
+  `Next` lo reanuda y da `Option<item>`; `Yield` lo suspende. `Drop` de un marco a medias suelta los locales que
+  sigan vivos (los demás están vacíos), así que no hace falta saber dónde se paró.
+- **Recurso:** `TyDef::Resource("MockResource")` no se copia. Se crea con `CallExt("mock_open")` y su destructor
+  corre en `Drop`, en orden inverso al de creación dentro de cada ámbito. Los eventos salen por la salida de
+  errores, con el formato del prototipo: `mock-resource:open:<número desde 0>:<etiqueta>`, `inspect`, `close`.
+
 ## Hash estructural
 
 FNV-1a de 64 bits sobre estos bytes y, al final, una mezcla `h ^= h >> 32; h *= 0x9E3779B97F4A7C15; h ^= h >> 29`:
@@ -44,7 +57,7 @@ como entero y su payload; Unit, nada.
 
 ## Formato
 
-Bool `true`/`false`; Unit `()`; String tal cual, y entre comillas con escapes si está dentro de otro valor; Array
+Bool `true`/`false`; Unit `()`; String tal cual, sin comillas, también dentro de otro valor; Array
 `[1, 2]`; struct `Punto(x: 1, y: 2)`; enum `Some(3)`, `None`, `Lectura.Dato(3)`; decimales, la forma más corta que
 vuelve al mismo valor, siempre con punto (`1.0`, `0.1`).
 
