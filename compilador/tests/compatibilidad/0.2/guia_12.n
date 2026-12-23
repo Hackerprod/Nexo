@@ -1,0 +1,12 @@
+use std.app;
+use std.json;
+
+@derive(JsonEncode)
+struct Libro { titulo: String; paginas: I64; }
+
+fn Main() -> Result<(), app.Error> {
+    Print(json.Encode([Libro("Rayuela", 600)])?);
+    let dato = json.Parse("{{\"autor\": {{\"nombre\": \"Julio\"}}}}")?;
+    Print(dato.Get("autor").Get("nombre").AsText().Or("anónimo"));
+    return Ok(());
+}

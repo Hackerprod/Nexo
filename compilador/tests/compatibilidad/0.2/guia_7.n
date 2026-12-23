@@ -1,0 +1,23 @@
+@derive(Format)
+struct Vector { x: I64; y: I64 }
+
+impl Add<Vector> for Vector {
+    type Output = Vector;
+    fn Add(self: view, otro: view Vector) -> Vector { return Vector(self.x + otro.x, self.y + otro.y); }
+}
+
+struct Cuenta { n: I64 }
+
+impl Iterator for Cuenta {
+    type Item = I64;
+    fn Next(self: edit) -> Option<I64> {
+        if self.n == 0 { return None; }
+        self.n -= 1;
+        return Some(self.n + 1);
+    }
+}
+
+fn Main() {
+    Print(Vector(1, 2) + Vector(10, 20));
+    for n in Cuenta(3) { Print(n); }
+}

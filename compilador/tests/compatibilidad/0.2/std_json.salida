@@ -1,0 +1,32 @@
+codigo 0
+[{"x":1,"y":2.5},{"x":-3,"y":1.0}]
+{"a":[1,2],"ñ\"\n\t\\":[]}
+{
+  "a": [
+    1,
+    2
+  ],
+  "ñ\"\n\t\\": []
+}
+Some(Ana)
+Some(2.5)
+true
+ERR JSON mal escrito: línea 1, columna 4: se esperaba un valor (-9401)
+ERR JSON mal escrito: línea 1, columna 6: se esperaba `:` (-9401)
+[]
+ERR JSON mal escrito: línea 1, columna 3: un número no empieza por 0 (-9401)
+ERR JSON mal escrito: línea 1, columna 3: sobra texto (-9401)
+ERR JSON mal escrito: línea 1, columna 1: falta un valor (-9401)
+"á😀\u0008/"
+ERR JSON mal escrito: línea 1, columna 8: falta la otra mitad del carácter (-9401)
+ERR JSON mal escrito: línea 2, columna 3: valor desconocido (-9401)
+ERR JSON mal escrito: línea 1, columna 4: falta cerrar las comillas (-9401)
+1e20
+ERR JSON mal escrito: línea 1, columna 6: el número es demasiado grande (-9401)
+-0.005
+ERR JSON mal escrito: línea 1, columna 3: escape desconocido (-9401)
+ERR demasiadas listas u objetos anidados (-9403)
+[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[[]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]
+{"a":1,"a":2}
+Err(-9402)
+--- errores
