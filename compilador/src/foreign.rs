@@ -55,7 +55,7 @@ impl Checker {
         if t == NEVER || t == UNIT { return false; }
         if self.types.scalar(t) || self.handle(t) == Some(false) { return true; }
         let Ty::Adt(a, args) = self.types.get(t).clone() else { return false };
-        if !matches!(self.adts[a].decl.body, AdtBody::Struct(_)) { return false; }
+        if self.closes(t) || !matches!(self.adts[a].decl.body, AdtBody::Struct(_)) { return false; }
         let fields = self.parts(a, &args, 0);
         !fields.is_empty() && fields.into_iter().all(|t| self.plain(t))
     }

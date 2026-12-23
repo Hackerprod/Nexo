@@ -243,8 +243,8 @@ impl<'p> Gen<'p> {
         match self.def(t) {
             TyDef::String => format!("{at}.b=0;"),
             TyDef::Array(_) => format!("{at}.p=0;{at}.n={at}.c=0;"),
-            TyDef::Struct { fields, .. } => fields.iter().enumerate()
-                .map(|(i, (_, t))| self.clear(*t, &format!("{at}.f{i}"))).collect(),
+            TyDef::Struct { fields, close, .. } => fields.iter().enumerate()
+                .map(|(i, (_, t))| self.clear(*t, &format!("{at}.f{i}"))).collect::<String>() + &if *close { format!("{at}.vivo=0;") } else { String::new() },
             TyDef::Enum { .. } => format!("{at}.tag=NX_VACIO;"),
             TyDef::Closure { caps, .. } => caps.iter().enumerate().filter(|(_, c)| c.1 == CapMode::Own)
                 .map(|(i, c)| self.clear(c.2, &format!("{at}.c{i}"))).collect(),
@@ -452,7 +452,7 @@ impl<'p> Gen<'p> {
                 let each = self.format(*e, "a->p[i]", "b");
                 format!("nx_i64 i;nx_sb_char(b,'[');for(i=0;i<a->n;i++){{if(i)nx_sb_put(b,\", \",2);{each}}}nx_sb_char(b,']');")
             }
-            TyDef::Struct { name, fields } => {
+            TyDef::Struct { name, fields, .. } => {
                 let mut body = format!("nx_sb_cstr(b,{});", c_string(&format!("{}(", short_name(name))));
                 for (i, (field, t)) in fields.iter().enumerate() {
                     let label = format!("{}{field}: ", if i == 0 { "" } else { ", " });
@@ -517,7 +517,8 @@ impl<'p> Gen<'p> {
         match self.def(t) {
             TyDef::Array(_) if matches!(self.c(t), "nx_strs" | "nx_i64s") => return,
             TyDef::Array(e) => { let _ = write!(fields, "{}* p;nx_i64 n,c;", self.c(*e)); }
-            TyDef::Struct { fields: list, .. } => {
+            TyDef::Struct { fields: list, close, .. } => {
+                if *close { fields += "nx_bool vivo;"; }
                 for (i, (_, t)) in list.iter().enumerate() {
                     self.define(*t, done, out);
                     let _ = write!(fields, "{} f{i};", self.c(*t));
@@ -675,6 +676,7 @@ impl<'p> Gen<'p> {
                     text = if *mode == CapMode::Ref { format!("(*{text}.c{i})") } else { format!("{text}.c{i}") };
                     t = *ty;
                 }
+                (Proj::Field(i), TyDef::Gen { func, .. }) => { text = format!("{text}->l{i}"); t = self.p.funcs[*func as usize].locals[*i as usize].ty; }
                 (Proj::Payload(v, i), TyDef::Enum { variants, .. }) => { let _ = write!(text, ".u.v{v}.f{i}"); t = variants[*v as usize].1[*i as usize]; }
                 (Proj::Index(o), TyDef::Array(e)) => {
                     let (index, big) = match o {
@@ -802,8 +804,8 @@ impl<'p> Gen<'p> {
             }
             Inst::MakeStruct(l, ops) => {
                 let (d, t) = dest(self, l);
-                let TyDef::Struct { fields, .. } = self.def(t) else { unreachable!("MakeStruct") };
-                self.fill(ops.iter().zip(fields.iter().map(|f| f.1)).enumerate().map(|(i, (o, t))| (format!("{d}.f{i}"), o, t)))
+                let TyDef::Struct { fields, close, .. } = self.def(t) else { unreachable!("MakeStruct") };
+                (if *close { format!("{d}.vivo=1;") } else { String::new() }) + &self.fill(ops.iter().zip(fields.iter().map(|f| f.1)).enumerate().map(|(i, (o, t))| (format!("{d}.f{i}"), o, t)))
             }
             Inst::MakeEnum(l, v, ops) => {
                 let (d, t) = dest(self, l);
@@ -832,6 +834,15 @@ impl<'p> Gen<'p> {
                 let (list, after) = self.args(args, &types, at);
                 format!("{d}=(G{func}*)nx_zalloc(sizeof(G{func}));")
                     + &list.iter().enumerate().map(|(i, a)| format!("{d}->l{i}={a};")).collect::<String>() + &after
+            }
+            Inst::Live(l, p) => {
+                let (d, _) = dest(self, l);
+                let (p, t) = self.place(p, at);
+                match self.def(t) {
+                    TyDef::Struct { close: true, .. } => format!("{d}={p}.vivo;"),
+                    TyDef::Gen { .. } => format!("{d}={p}!=0;"),
+                    _ => format!("{d}=1;"),
+                }
             }
             Inst::Tag(l, p) => { let (d, _) = dest(self, l); let (p, _) = self.place(p, at); format!("{d}={p}.tag;") }
             Inst::Call(l, f, args) => {

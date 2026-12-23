@@ -175,6 +175,7 @@ impl<'c> Lower<'c> {
         match self.c.types.get(t).clone() {
             Ty::String | Ty::Array(_) | Ty::Gen(..) | Ty::Resource(_) | Ty::Param(..) | Ty::Assoc { .. } => true,
             Ty::Adt(a, _) if let AdtBody::Handle(close) = &self.c.adts[a].decl.body => close.is_some(),
+            Ty::Adt(..) if self.c.closes(t) => true,
             Ty::Adt(a, args) => (0..self.c.adts[a].parts.len()).any(|v| self.c.parts(a, &args, v).into_iter().any(|p| self.needs_drop(p))),
             Ty::Closure(i) => self.c.closures[i].caps.clone().into_iter().any(|(_, m, t)| m == CapMode::Own && self.needs_drop(t)),
             _ => false,
@@ -1443,6 +1444,7 @@ impl<'c> Lower<'c> {
                 tr
             }
         };
+        if tr == self.c.lang.resource { return self.err(n.span, "NX-E0110", "`Close` no se llama a mano: se ejecuta sola cuando el valor deja de usarse").help2("para cerrarlo antes: `Drop(x)`"); }
         let mut cands = self.c.trait_args(t, tr);
         cands.dedup();
         if !given.is_empty() { cands.retain(|c| *c == given); }

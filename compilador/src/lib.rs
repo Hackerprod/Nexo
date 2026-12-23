@@ -7,6 +7,7 @@ pub mod check;
 pub mod derive;
 pub mod diag;
 pub mod foreign;
+mod hooks;
 pub mod interp;
 pub mod ir;
 pub mod lex;

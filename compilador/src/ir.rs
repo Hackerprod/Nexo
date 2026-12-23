@@ -15,6 +15,8 @@
 //!   lugar apuntado no se mueve ni cambia de sitio mientras se usa.
 //! * Los enteros desbordan con fallo (`Fault`), igual que índices fuera de rango y la
 //!   división por cero. Un fallo termina el programa con código 101.
+//! * Un struct con `close` tiene limpieza propia. Quien la llama es código de la IR
+//!   (`hooks.rs`); aquí solo hace falta saber si el valor sigue ahí (`Inst::Live`).
 //! * Orden de destrucción: campos y payloads en orden inverso al declarado, elementos de
 //!   Array del último al primero. Solo se nota con recursos.
 //! * Los saltos son índices dentro de `Func::code`.
@@ -69,7 +71,8 @@ pub enum TyDef {
     String,
     /// Vector dinámico con valores en línea. La copia es profunda.
     Array(T),
-    Struct { name: String, fields: Vec<(String, T)> },
+    /// `close`: tiene limpieza propia, así que hay que saber si ya se entregó.
+    Struct { name: String, fields: Vec<(String, T)>, close: bool },
     /// `Option` es {None, Some(T)} y `Result` es {Ok(T), Err(E)}: sin trato especial.
     Enum { name: String, variants: Vec<(String, Vec<T>)> },
     /// Entorno de una closure: `Field(i)` es la captura i. Si es `CapMode::Ref`, la captura
@@ -105,6 +108,7 @@ pub enum Opnd {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Proj {
+    /// Campo de un struct, captura de una closure o variable de un generador parado.
     Field(u32),
     /// Comprueba límites; fuera de rango es un fallo.
     Index(Opnd),
@@ -166,6 +170,9 @@ pub enum Inst {
     MakeArray(L, Vec<Opnd>),
     MakeClosure(L, Vec<Arg>),
     MakeGen(L, Vec<Arg>),
+    /// ¿El lugar tiene un valor? Falso solo si se movió o se soltó. En un tipo sin `close`
+    /// puede decir que sí aunque esté vacío, y entonces sus partes también lo están.
+    Live(L, Place),
     /// Etiqueta de variante, como I64.
     Tag(L, Place),
     Call(L, F, Vec<Arg>),
@@ -242,7 +249,7 @@ pub fn needs_drop(types: &[TyDef], t: T) -> bool {
         TyDef::Handle { close, .. } => close.is_some(),
         // Un array rompe los ciclos de tipos recursivos, así que esto siempre termina.
         TyDef::String | TyDef::Array(_) | TyDef::Resource(_) | TyDef::Gen { .. } => true,
-        TyDef::Struct { fields, .. } => fields.iter().any(|(_, t)| needs_drop(types, *t)),
+        TyDef::Struct { fields, close, .. } => *close || fields.iter().any(|(_, t)| needs_drop(types, *t)),
         TyDef::Enum { variants, .. } => {
             variants.iter().any(|(_, p)| p.iter().any(|t| needs_drop(types, *t)))
         }
@@ -268,9 +275,19 @@ impl Inst {
         match self {
             Const(l, _) | Copy(l, _) | Take(l, _) | Ref(l, _) | Bin(l, ..) | Un(l, ..) | Cast(l, ..) | Eq(l, ..) | Cmp(l, ..)
             | Hash(l, _) | Format(l, _) | Concat(l, _) | MakeStruct(l, _) | MakeEnum(l, ..) | MakeArray(l, _) | MakeClosure(l, _)
-            | MakeGen(l, _) | Tag(l, _) | Call(l, ..) | CallExt(l, ..) | CallC(l, ..) | Next(l, _) | Len(l, _) | Pop(l, _) => Some(*l),
+            | MakeGen(l, _) | Live(l, _) | Tag(l, _) | Call(l, ..) | CallExt(l, ..) | CallC(l, ..) | Next(l, _) | Len(l, _) | Pop(l, _) => Some(*l),
             Store(p, _) if p.proj.is_empty() => Some(p.base),
             _ => None,
+        }
+    }
+    /// Locales que entrega como operando: si su tipo tiene `needs_drop`, quedan vacíos.
+    pub fn moves(&self, f: &mut dyn FnMut(L)) {
+        use Inst::*;
+        match self {
+            Store(_, o) | Cast(_, o, _) | Ret(o) | Yield(o) | Fault(o) | Push(_, o) => o.visit(f),
+            MakeStruct(_, v) | MakeEnum(_, _, v) | MakeArray(_, v) => for o in v { o.visit(f); },
+            MakeClosure(_, a) | MakeGen(_, a) | Call(_, _, a) | CallExt(_, _, a) | CallC(_, _, a) => for a in a { if let Arg::Val(o) = a { o.visit(f); } },
+            _ => {}
         }
     }
     /// Locales que lee. No cuenta `Drop`, que vale para un local vacío.
@@ -279,7 +296,7 @@ impl Inst {
         let args = |a: &[Arg], f: &mut dyn FnMut(L)| for a in a { match a { Arg::Val(o) => o.visit(f), Arg::Ref(p) => p.visit(f) } };
         match self {
             Const(..) | Drop(_) | Jump(_) => {}
-            Copy(_, p) | Take(_, p) | Ref(_, p) | Hash(_, p) | Format(_, p) | Tag(_, p) | Next(_, p) | Len(_, p) | Pop(_, p) | Print(p) => p.visit(f),
+            Copy(_, p) | Take(_, p) | Ref(_, p) | Hash(_, p) | Format(_, p) | Live(_, p) | Tag(_, p) | Next(_, p) | Len(_, p) | Pop(_, p) | Print(p) => p.visit(f),
             Store(p, o) => { if !p.proj.is_empty() { p.visit(f); } o.visit(f); }
             Bin(_, _, a, b, _) => { a.visit(f); b.visit(f); }
             Un(_, _, o, _) | Cast(_, o, _) | Br(o, ..) | Ret(o) | Yield(o) | Fault(o) => o.visit(f),

@@ -155,6 +155,7 @@ pub struct Checker {
     goals: Vec<(T, usize, Vec<T>)>,
     /// Funciones genéricas con errores: sus instancias no los repiten.
     broken: HashSet<usize>,
+    pub hooks: crate::hooks::Hooks,
 }
 
 pub struct TyEnv<'a> { pub module: usize, pub names: &'a [(String, T)] }
@@ -167,7 +168,7 @@ pub fn compile(path: &str, src: &str, need_main: bool) -> Result<ir::Program, (V
         files: vec![], modules: vec![], types: Types::new(), owners: vec![], fns: vec![], adts: vec![], traits: vec![],
         consts: vec![], aliases: vec![], methods: vec![], closures: vec![], funcs: vec![], instances: HashMap::new(),
         queue: VecDeque::new(), errors: vec![], option: 0, result: 0, alias_stack: vec![], with_checks: vec![], foreign: vec![], links: vec![],
-        lang: Lang::default(), chosen: HashMap::new(), goals: vec![], broken: HashSet::new(),
+        lang: Lang::default(), chosen: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(),
     };
     let r = c.run(path, src, need_main);
     if let Err(e) = r { c.errors.push(*e); }
@@ -223,6 +224,23 @@ impl Checker {
                 return Err(self.diag(root, d.name.span, "NX-E0109", "`Main` no lleva parámetros y devuelve `()` o `Result<(), E>`, con E imprimible"));
             }
         }
+        self.drain()?;
+        // Las funciones que se hacen aquí pueden pedir otras instancias, y esas, más.
+        let mut i = 0;
+        while i < self.funcs.len() {
+            if self.errors.is_empty() {
+                if let Some(mut f) = self.funcs[i].take() {
+                    crate::hooks::prune(&mut f, &mut |t| !self.types.scalar(t));
+                    self.funcs[i] = Some(f);
+                }
+                self.apply_hooks(i);
+                self.drain()?;
+            }
+            i += 1;
+        }
+        Ok(())
+    }
+    fn drain(&mut self) -> R<()> {
         while let Some((f, args, id)) = self.queue.pop_front() {
             if self.funcs.len() > 60_000 {
                 return Err(self.diag(self.fns[f].module, self.fns[f].decl.name.span, "NX-E0003", "demasiadas instancias de funciones genéricas: ¿se llama a sí misma con tipos cada vez mayores?"));
@@ -603,7 +621,15 @@ impl Checker {
             }
             if let Some((tid, targs)) = &tr2 {
                 let tid = *tid;
-                self.check_orphan(tid, t, m, tr.as_ref().unwrap().1.span)?;
+                let ts = tr.as_ref().unwrap().1.span;
+                self.check_orphan(tid, t, m, ts)?;
+                if tid == self.cap_trait(Cap::Copy) { return Err(self.diag(m, ts, "NX-E0110", "`Copy` no se implementa: lo tiene todo valor cuyas partes se pueden copiar")); }
+                if tid == self.lang.resource && !matches!(self.types.get(t), Ty::Adt(a, _) if matches!(self.adts[*a].decl.body, AdtBody::Struct(_))) {
+                    return Err(self.diag(m, ty.span, "NX-E1502", "solo un `struct` tiene limpieza propia").help("guarda el valor dentro de un struct e implementa `Resource` para él"));
+                }
+                if let Some(c) = self.lang.caps.iter().find(|c| c.0 == tid).map(|c| c.1) && matches!(self.types.get(t), Ty::Adt(a, _) if self.adts[*a].derives.contains(&c)) {
+                    return Err(self.diag(m, ty.span, "NX-E1313", format!("`{}` ya deriva `{}`", self.tname(t), c.name())).help(format!("quita `{}` de su `@derive`", c.name())));
+                }
                 for other in &self.methods {
                     if other.tr.as_ref().is_some_and(|x| x.0 == tid && x.1.iter().zip(targs).all(|(a, b)| self.overlap(*a, *b))) && self.overlap(other.ty, t) {
                         return Err(self.diag(m, ty.span, "NX-E1313", format!("`{}` ya implementa `{}`", self.tname(t), self.traits[tid].name)));
@@ -1090,6 +1116,7 @@ impl Checker {
             Ty::Adt(a, args) => {
                 if !seen.insert(t) { return true; }
                 if let AdtBody::Handle(close) = &self.adts[a].decl.body { return close.is_none() && matches!(c, Cap::Copy | Cap::PartialEq); }
+                if c == Cap::Copy && self.closes(t) { return false; }
                 if c != Cap::Copy && !self.adts[a].derives.contains(&c) { let tr = self.cap_trait(c); return self.conforms(t, tr, &[]).is_some(); }
                 (0..self.adts[a].parts.len()).all(|v| self.parts(a, &args, v).into_iter().all(|p| self.cap(p, c, seen)))
             }
@@ -1304,7 +1331,7 @@ impl Checker {
                     let d = self.adts[a].decl.clone();
                     let name = d.name.name.clone();
                     match &d.body {
-                        AdtBody::Struct(fs) => TyDef::Struct { name, fields: fs.iter().map(|f| f.name.name.clone()).zip(self.parts(a, &args, 0)).collect() },
+                        AdtBody::Struct(fs) => TyDef::Struct { name, fields: fs.iter().map(|f| f.name.name.clone()).zip(self.parts(a, &args, 0)).collect(), close: self.closes(i as T) },
                         AdtBody::Handle(close) => TyDef::Handle { name, close: close.clone() },
                         AdtBody::Enum(vs) => TyDef::Enum { name, variants: vs.iter().enumerate().map(|(v, x)| (x.name.name.clone(), self.parts(a, &args, v))).collect() },
                     }

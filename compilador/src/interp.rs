@@ -225,6 +225,7 @@ impl<'p> Machine<'p, '_> {
                     for (i, a) in args.iter().enumerate() { locals[i] = self.arg(&f, func, a, target.locals[i].ty)?; }
                     set!(d, V::Gen(Box::new(GenFrame { func: *body, pc: 0, done: false, locals })))
                 }
+                Inst::Live(d, p) => { let v = truth(!matches!(at!(p), V::Nil)); set!(d, v) }
                 Inst::Tag(d, p) => {
                     let V::E(tag, _) = at!(p) else { unreachable!("etiqueta") };
                     set!(d, V::I(i64::from(*tag)))
@@ -383,6 +384,10 @@ impl<'p> Machine<'p, '_> {
             (at, t) = match (step, self.def(t)) {
                 (Proj::Field(i), TyDef::Struct { fields, .. }) => (child(v, *i), fields[*i as usize].1),
                 (Proj::Field(i), TyDef::Closure { caps, .. }) => (child(v, *i), caps[*i as usize].2),
+                (Proj::Field(i), TyDef::Gen { func, .. }) => {
+                    let V::Gen(g) = v else { unreachable!("generador") };
+                    (&mut g.locals[*i as usize] as *mut V, self.p.funcs[*func as usize].locals[*i as usize].ty)
+                }
                 (Proj::Payload(_, i), TyDef::Enum { variants, .. }) => {
                     let Proj::Payload(tag, _) = step else { unreachable!() };
                     (child(v, *i), variants[*tag as usize].1[*i as usize])
@@ -549,7 +554,7 @@ impl<'p> Machine<'p, '_> {
                 for (i, v) in items.iter().enumerate() { if i > 0 { o.push_str(", "); } self.format(*e, v, o); }
                 o.push(']');
             }
-            (V::G(items), TyDef::Struct { name, fields }) => {
+            (V::G(items), TyDef::Struct { name, fields, .. }) => {
                 let _ = write!(o, "{}(", short_name(name));
                 for (i, (v, (field, t))) in items.iter().zip(fields).enumerate() {
                     let _ = write!(o, "{}{field}: ", if i > 0 { ", " } else { "" });
