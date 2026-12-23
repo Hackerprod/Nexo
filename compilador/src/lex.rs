@@ -27,7 +27,7 @@ pub const KEYWORDS: &[&str] = &[
     "fn", "let", "var", "return", "if", "then", "else", "while", "true", "false", "with", "and", "or",
     "not", "match", "for", "break", "continue", "gen", "yield", "async", "await", "region", "struct",
     "enum", "type", "trait", "impl", "where", "dyn", "mod", "use", "pub", "extend", "extension",
-    "comptime", "const", "self", "super", "package",
+    "comptime", "const", "self", "super", "package", "unsafe",
 ];
 
 const SYMBOLS: &[&str] = &[

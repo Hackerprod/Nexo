@@ -1,0 +1,36 @@
+// Funciones de panel.c. Nada de lo que hay aquí lo comprueba el compilador.
+@close("panel_cerrar") pub struct Panel;
+pub struct Boton;
+pub struct Punto { pub x: F32; pub y: F32 }
+@derive(Format) pub struct Caja { pub origen: Punto2; pub ancho: I32; pub alto: I32 }
+@derive(Format) pub struct Punto2 { pub x: F32; pub y: F32 }
+
+@extern("panel_abrir") pub fn Abrir(titulo: view String) -> Option<Panel>;
+@extern("panel_abrir") pub fn AbrirSiempre(titulo: view String) -> Panel;
+@extern("panel_abrir_en") fn abrirEn(titulo: view String, sale: edit Option<Panel>) -> I32;
+pub fn AbrirEn(titulo: view String) -> Result<Panel, I64> {
+    var p: Option<Panel> = None;
+    let codigo = abrirEn(titulo, edit p);
+    return match move p { Some(move x) => { value: Ok(move x); }, None => { value: Err(I64(codigo)); } };
+}
+
+extend Panel {
+    @extern("panel_boton") pub fn Boton(self: edit, texto: view String, donde: view Caja) -> Boton;
+    @extern("panel_al_pulsar") pub fn AlPulsar<F: CallMut(view Boton, view I32) -> ()>(self: edit, aviso: move F);
+    @extern("panel_pulsar") pub fn Pulsar(self: edit, x: view F32, y: view F32) -> Bool;
+}
+extend Boton {
+    @extern("boton_texto") pub fn Texto(self: view) -> String;
+    @extern("boton_describir") @free("texto_liberar") pub fn Describir(self: view) -> String;
+    @extern("boton_siguiente") pub fn Siguiente(self: view) -> Option<Boton>;
+}
+@extern("caja_mover") pub fn Mover(c: move Caja, d: move Punto) -> Caja;
+@extern("caja_crecer") pub fn Crecer(c: edit Caja, n: view I32);
+@extern("bytes_sumar") fn sumar(p: view Array<U8>, n: view U64) -> U32;
+pub fn Sumar(p: view Array<U8>) -> U32 { return sumar(p, U64(Len(p))); }
+@extern("bytes_llenar") fn llenar(p: edit Array<U8>, n: view U64, v: view U8);
+pub fn Llenar(p: edit Array<U8>, v: view U8) { llenar(edit p, U64(Len(p)), v); }
+@extern("repetir") pub fn Repetir<F: CallMut(view I32) -> I64>(n: view I32, f: edit F) -> I64;
+@extern("medir") pub fn Medir<F: Call(view String, view F32) -> Punto>(a: view String, b: view Option<String>, m: view F) -> F32;
+@extern("nombre_roto") pub fn NombreRoto() -> String;
+@extern("minimo") pub fn Minimo(a: view I64, b: view I64, sale: edit I64);

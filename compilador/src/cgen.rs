@@ -10,6 +10,8 @@ use std::fmt::Write;
 use crate::interp::short_name;
 use crate::ir::*;
 
+mod foreign;
+
 const CORE: &str = include_str!("../rt/nx_core.h");
 const STD: &str = include_str!("../rt/nx_std.h");
 
@@ -24,6 +26,7 @@ pub fn generate(program: &Program) -> String {
         g.function(f as F, &signature, &mut bodies);
     }
     g.entry(&mut bodies);
+    let foreign = g.foreign_code();
     let (helper_protos, helper_bodies) = g.helper_code();
     let types = g.type_code();
     let mut out = String::from("static const char* const nx_files[]={");
@@ -39,6 +42,7 @@ pub fn generate(program: &Program) -> String {
     out.push_str(STD);
     out += &helper_protos;
     out += &protos;
+    out += &foreign;
     out += &g.strings;
     out += &helper_bodies;
     out += &bodies;
@@ -47,6 +51,23 @@ pub fn generate(program: &Program) -> String {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Helper { Copy, Drop, Eq, Cmp, Hash, Format }
+
+/// Instrucciones a las que se puede llegar. El resto no se traduce: tras un
+/// `return` puede quedar código cuyos tipos ya no significan nada.
+fn live(code: &[Inst]) -> Vec<bool> {
+    let (mut live, mut todo) = (vec![false; code.len()], vec![0]);
+    while let Some(mut i) = todo.pop() {
+        while i < code.len() && !std::mem::replace(&mut live[i], true) {
+            match code[i] {
+                Inst::Jump(to) => i = to as usize,
+                Inst::Br(_, yes, no) => { todo.push(no as usize); i = yes as usize; }
+                Inst::Ret(_) | Inst::Fault(_) => break,
+                _ => i += 1,
+            }
+        }
+    }
+    live
+}
 
 struct Gen<'p> {
     p: &'p Program,
@@ -130,6 +151,7 @@ impl<'p> Gen<'p> {
                 TyDef::F64 => "double".into(),
                 TyDef::String => "nx_str".into(),
                 TyDef::Resource(_) => "nx_res".into(),
+                TyDef::Handle { .. } => "nx_ptr".into(),
                 // Con nombre fijo en nx_core.h porque los usa la biblioteca.
                 TyDef::Array(e) if p.types[*e as usize] == TyDef::String => "nx_strs".into(),
                 TyDef::Array(e) if p.types[*e as usize] == TyDef::Int(IntKind::I64) => "nx_i64s".into(),
@@ -159,7 +181,7 @@ impl<'p> Gen<'p> {
             TyDef::Struct { name, .. } | TyDef::Enum { name, .. } => name.clone(),
             TyDef::Closure { func, .. } => format!("Closure{func}"),
             TyDef::Gen { func, .. } => format!("Gen{func}"),
-            TyDef::Resource(name) => name.clone(),
+            TyDef::Resource(name) | TyDef::Handle { name, .. } => name.clone(),
         }
     }
     fn def(&self, t: T) -> &'p TyDef { &self.p.types[t as usize] }
@@ -233,7 +255,7 @@ impl<'p> Gen<'p> {
     fn eq(&mut self, t: T, a: &str, b: &str) -> String {
         match self.def(t) {
             TyDef::Unit => "1".into(),
-            TyDef::Bool | TyDef::Int(_) | TyDef::F32 | TyDef::F64 | TyDef::Gen { .. } => format!("({a}=={b})"),
+            TyDef::Bool | TyDef::Int(_) | TyDef::F32 | TyDef::F64 | TyDef::Gen { .. } | TyDef::Handle { .. } => format!("({a}=={b})"),
             TyDef::Resource(_) => format!("({a}.id=={b}.id)"),
             TyDef::String => format!("nx_str_eq(&{a},&{b})"),
             _ => format!("{}(&{a},&{b})", self.helper(Helper::Eq, t)),
@@ -271,7 +293,7 @@ impl<'p> Gen<'p> {
             TyDef::String => format!("nx_sb_put({b},{at}.p,{at}.n);"),
             TyDef::Closure { .. } => format!("nx_sb_cstr({b},\"<closure>\");"),
             TyDef::Gen { .. } => format!("nx_sb_cstr({b},\"<generador>\");"),
-            TyDef::Resource(_) => format!("nx_sb_cstr({b},\"<recurso>\");"),
+            TyDef::Resource(_) | TyDef::Handle { .. } => format!("nx_sb_cstr({b},\"<recurso>\");"),
             _ => format!("{}({b},&{at});", self.helper(Helper::Format, t)),
         }
     }
@@ -363,6 +385,7 @@ impl<'p> Gen<'p> {
                 self.externs.insert(format!("drop_{name}"));
                 format!("if(a->id)nx_drop_{name}(*a);")
             }
+            TyDef::Handle { .. } => format!("nx_ptr p=*a;if(p){{*a=0;nx_c_go();nxd_{t}(p);nx_c_drop(p);}}"),
             TyDef::Gen { func, .. } => {
                 let mut body = format!("G{func}* s=*a;if(!s)return;");
                 for (i, local) in self.p.funcs[*func as usize].locals.iter().enumerate().rev() {
@@ -468,9 +491,11 @@ impl<'p> Gen<'p> {
                     let c = &self.names[t];
                     let _ = writeln!(out, "typedef struct {c} {c};");
                 }
-                TyDef::Gen { func, .. } => { let _ = writeln!(out, "typedef struct G{func} G{func};"); }
                 _ => {}
             }
+        }
+        for (i, f) in self.p.funcs.iter().enumerate() {
+            if f.generator.is_some() { let _ = writeln!(out, "typedef struct G{i} G{i};"); }
         }
         let mut done = vec![false; self.p.types.len()];
         for t in 0..self.p.types.len() { self.define(t as T, &mut done, &mut out); }
@@ -570,7 +595,8 @@ impl<'p> Gen<'p> {
         self.o.clear();
         let mut targets = vec![false; func.code.len() + 1];
         let mut calls = false;
-        for ins in &func.code {
+        let live = live(&func.code);
+        for (ins, _) in func.code.iter().zip(&live).filter(|(_, live)| **live) {
             match ins {
                 Inst::Jump(to) => targets[*to as usize] = true,
                 Inst::Br(_, yes, no) => { targets[*yes as usize] = true; targets[*no as usize] = true; }
@@ -593,11 +619,12 @@ impl<'p> Gen<'p> {
         if self.framed {
             out.push_str(" switch(s->at){case 0:break;");
             for (i, ins) in func.code.iter().enumerate() {
-                if matches!(ins, Inst::Yield(_)) { let _ = write!(out, "case {}:goto Y{i};", i + 1); }
+                if live[i] && matches!(ins, Inst::Yield(_)) { let _ = write!(out, "case {}:goto Y{i};", i + 1); }
             }
             out.push_str("default:return 0;}\n");
         }
         for (i, ins) in func.code.iter().enumerate() {
+            if !live[i] { continue; }
             if targets[i] { let _ = writeln!(self.o, "B{i}:;"); }
             self.o.push(' ');
             self.inst(i, ins, func.locs.get(i).copied().unwrap_or_default());
@@ -821,6 +848,7 @@ impl<'p> Gen<'p> {
                 let call = if matches!(self.def(t), TyDef::Unit) { format!("{call}{d}=0;") } else { format!("{d}={call}") };
                 format!("nx_here={at};{call}{after}")
             }
+            Inst::CallC(l, i, args) => self.call_c(*l, *i, args, at),
             Inst::Next(l, p) => {
                 let (d, _) = dest(self, l);
                 let (p, t) = self.place(p, at);

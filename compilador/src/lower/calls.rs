@@ -119,6 +119,7 @@ impl Lower<'_> {
                 }
                 fs.iter().zip(parts).map(|(f, t)| (f.name.name.clone(), Mode::Move, t)).collect()
             }
+            AdtBody::Handle(_) => return self.err(e.span, "NX-E1601", format!("`{}` es un puntero de C: solo lo crea una función de C", d.name.name)),
             AdtBody::Enum(vs) => {
                 if parts.is_empty() { return self.err(e.span, "NX-E0111", format!("`{}` no lleva datos: escríbela sin paréntesis", vs[v].name.name)); }
                 if let Some(l) = args.iter().find_map(|a| a.label.as_ref()) { return self.err(l.span, "NX-E0111", "los datos de una variante no llevan nombre"); }

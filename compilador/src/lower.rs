@@ -13,7 +13,11 @@ mod matching;
 use closures::ExpectedSig;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum VarKind { Let, Var, View, Edit }
+enum VarKind {
+    Let, Var, View, Edit,
+    /// Lo que una closure capturó con `copy` o `move`: es suyo y puede cambiarlo.
+    Own,
+}
 
 #[derive(Clone, Debug)]
 struct Var { name: String, local: L, ty: T, kind: VarKind }
@@ -61,6 +65,8 @@ pub struct Lower<'c> {
     dead: bool,
     const_stack: Vec<usize>,
     depth: u32,
+    /// Cambia algo de lo que la closure capturó para ella.
+    changes_own: Rc<std::cell::Cell<bool>>,
 }
 
 type Out<X> = R<X>;
@@ -118,7 +124,7 @@ impl<'c> Lower<'c> {
         let file = c.modules[module].file;
         Lower {
             c, module, file, env, locals: vec![], code: vec![], locs: vec![], at: Span::default(), vars: vec![], barrier: 0, cleanup: vec![],
-            borrows: vec![], loops: vec![], targets: vec![], ret: None, gen_item: None, dead: false, const_stack: vec![], depth: 0,
+            borrows: vec![], loops: vec![], targets: vec![], ret: None, gen_item: None, dead: false, const_stack: vec![], depth: 0, changes_own: Default::default(),
         }
     }
 
@@ -154,6 +160,7 @@ impl<'c> Lower<'c> {
     fn needs_drop(&mut self, t: T) -> bool {
         match self.c.types.get(t).clone() {
             Ty::String | Ty::Array(_) | Ty::Gen(..) | Ty::Resource(_) | Ty::Param(..) => true,
+            Ty::Adt(a, _) if let AdtBody::Handle(close) = &self.c.adts[a].decl.body => close.is_some(),
             Ty::Adt(a, args) => (0..self.c.adts[a].parts.len()).any(|v| self.c.parts(a, &args, v).into_iter().any(|p| self.needs_drop(p))),
             Ty::Closure(i) => self.c.closures[i].caps.clone().into_iter().any(|(_, m, t)| m == CapMode::Own && self.needs_drop(t)),
             _ => false,
@@ -239,7 +246,14 @@ impl<'c> Lower<'c> {
                 let want = match ty { Some(t) => Some(self.ty(t)?), None => None };
                 let v = self.expr(value, want)?;
                 if let Some(w) = want { self.expect(&v, w, value.span)?; }
-                if v.ty == NEVER { self.end_temps(cm); self.vars.push(Var { name: name.name.clone(), local: 0, ty: want.unwrap_or(UNIT), kind: VarKind::Let }); return Ok(()); }
+                if v.ty == NEVER {
+                    // Nunca llega a tener valor, pero lo que sigue se comprueba igual: necesita su propio hueco.
+                    let t = want.unwrap_or(NEVER);
+                    self.end_temps(cm);
+                    let l = self.local(t, false, Some(name.name.clone()));
+                    self.vars.push(Var { name: name.name.clone(), local: l, ty: t, kind: if *mutable { VarKind::Var } else { VarKind::Let } });
+                    return Ok(());
+                }
                 let t = v.ty;
                 let refs = self.c.has_refs(t);
                 let l = match v.k {
@@ -563,6 +577,7 @@ impl<'c> Lower<'c> {
         self.can_write(p, s)?;
         match self.root_var(p.base) {
             Some(v) if matches!(v.kind, VarKind::Var | VarKind::Edit) => Ok(()),
+            Some(v) if v.kind == VarKind::Own => { self.changes_own.set(true); Ok(()) }
             Some(v) => {
                 let h = match v.kind { VarKind::View => "se recibió con `view`; para modificarlo hace falta `edit`", _ => "se declaró con `let`; usa `var` si va a cambiar" };
                 self.err(s, "NX-E0203", format!("`{}` no se puede modificar", v.name)).help2(h)
@@ -767,6 +782,7 @@ impl<'c> Lower<'c> {
                     self.can_write(p, e.span)?;
                     match self.root_var(p.base).map(|v| v.kind) {
                         Some(VarKind::View) => return self.err(e.span, "NX-E0202", format!("`{}` se recibió con `view`: no es tuyo para moverlo", self.lname(p.base))),
+                        Some(VarKind::Own) => return self.err(e.span, "NX-E0202", format!("`{}` es de la closure, que puede llamarse otra vez: no se puede dejar vacío", self.lname(p.base))).help2("usa `Replace(edit x, nuevo)`, o entrega una copia"),
                         Some(VarKind::Edit) => return self.err(e.span, "NX-E0202", format!("`{}` se recibió con `edit`: no se puede dejar vacío", self.lname(p.base))).help2("usa `Replace(edit x, nuevo)`"),
                         _ => {}
                     }
@@ -1124,8 +1140,8 @@ impl<'c> Lower<'c> {
             args.push(if r { IArg::Ref(Place::local(l)) } else { IArg::Val(Opnd::Local(l)) });
         }
         let r = w.tmp(ret);
-        let ext = w.c.fns[f].decl.external.clone();
-        let i = match ext { Some(n) => Inst::CallExt(r, n, args), None => { let g = w.c.instance(f, targs.to_vec()); Inst::Call(r, g, args) } };
+        let ext = w.c.external(f, targs);
+        let i = match ext { Some(x) => x.call(r, args), None => { let g = w.c.instance(f, targs.to_vec()); Inst::Call(r, g, args) } };
         w.emit(i);
         w.emit(Inst::Ret(Opnd::Local(r)));
         let (locals, code, locs) = (w.locals, w.code, w.locs);
@@ -1229,7 +1245,7 @@ impl<'c> Lower<'c> {
     }
     fn can_edit_closure(&self, p: &Place, s: Span) -> Out<()> {
         // Una closure en `let` puede llamarse con `edit`: lo que cambia es lo capturado.
-        match self.root_var(p.base) { Some(v) if v.kind == VarKind::View => self.can_edit(p, s), _ => self.can_write(p, s) }
+        match self.root_var(p.base) { Some(v) if matches!(v.kind, VarKind::View | VarKind::Own) => self.can_edit(p, s), _ => self.can_write(p, s) }
     }
     fn adt_of(&mut self, e: &Expr) -> Out<Option<Item>> {
         match &e.kind { ExprKind::Generic(g, _) => self.path_item(g), ExprKind::Name(_) | ExprKind::Field(..) => match self.path_item(e) { Ok(x) => Ok(x), Err(_) => Ok(None) }, _ => Ok(None) }
@@ -1325,9 +1341,15 @@ impl<'c> Lower<'c> {
         let ret = self.c.types.subst(sig.ret, o, &sol).unwrap();
         for a in &out { if let IArg::Val(v) = a { self.release(v); } }
         self.at = e.span;
-        if let Some(x) = &d.external {
+        if d.external.is_some() {
+            let ts: Vec<T> = sol.into_iter().map(Option::unwrap).collect();
+            for (p, a) in sig.params.iter().zip(&modes) {
+                let t = self.c.types.subst(p.ty, o, &ts.iter().map(|t| Some(*t)).collect::<Vec<_>>()).unwrap();
+                if *a == Mode::Move && self.c.has_refs(t) { return self.err(e.span, "NX-E1204", "la librería de C guarda esta closure, y presta variables que pueden acabar antes").help2("captura con `copy` o `move`"); }
+            }
             let l = self.owned_tmp(ret);
-            self.emit(Inst::CallExt(l, x.clone(), out));
+            let x = self.c.external(f, &ts).unwrap();
+            self.emit(x.call(l, out));
             return Ok(self.val(ret, l));
         }
         let ts: Vec<T> = sol.into_iter().map(Option::unwrap).collect();

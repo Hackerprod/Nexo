@@ -16,6 +16,8 @@ pub struct Module {
     /// nombre -> (elemento, es público)
     pub items: HashMap<String, (Item, bool)>,
     uses: Vec<(bool, UseItem)>,
+    /// `unsafe mod`: puede declarar funciones de C.
+    pub foreign: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -109,6 +111,8 @@ pub struct Checker {
     alias_stack: Vec<usize>,
     /// Funciones con `with …`, para comprobar sus efectos al final.
     pub with_checks: Vec<(F, With, usize)>,
+    pub foreign: Vec<ir::Foreign>,
+    links: Vec<ir::Link>,
 }
 
 pub struct TyEnv<'a> { pub module: usize, pub names: &'a [(String, T)] }
@@ -120,7 +124,7 @@ pub fn compile(path: &str, src: &str, need_main: bool) -> Result<ir::Program, (V
     let mut c = Checker {
         files: vec![], modules: vec![], types: Types::new(), owners: vec![], fns: vec![], adts: vec![], traits: vec![],
         consts: vec![], aliases: vec![], methods: vec![], closures: vec![], funcs: vec![], instances: HashMap::new(),
-        queue: VecDeque::new(), errors: vec![], option: 0, result: 0, alias_stack: vec![], with_checks: vec![],
+        queue: VecDeque::new(), errors: vec![], option: 0, result: 0, alias_stack: vec![], with_checks: vec![], foreign: vec![], links: vec![],
     };
     let r = c.run(path, src, need_main);
     if let Err(e) = r { c.errors.push(*e); }
@@ -134,7 +138,7 @@ pub fn compile(path: &str, src: &str, need_main: bool) -> Result<ir::Program, (V
     let bad = crate::own::check_effects(&c);
     if !bad.is_empty() { return Err((c.files, bad)); }
     let types = c.lower_types();
-    Ok(ir::Program { types, funcs: c.funcs.into_iter().map(Option::unwrap).collect(), main: main.unwrap_or(0), files: c.files })
+    Ok(ir::Program { types, funcs: c.funcs.into_iter().map(Option::unwrap).collect(), main: main.unwrap_or(0), foreign: c.foreign, links: c.links, files: c.files })
 }
 
 type Decls = Vec<(usize, Decl)>;
@@ -216,7 +220,7 @@ impl Checker {
         let file = self.files.len() as u32;
         self.files.push((path.to_owned(), src.to_owned()));
         let id = self.modules.len();
-        self.modules.push(Module { name, parent, file, items: HashMap::new(), uses: vec![] });
+        self.modules.push(Module { name, parent, file, items: HashMap::new(), uses: vec![], foreign: false });
         if src.len() > u32::MAX as usize / 2 { return Err(Diag::new(file, 0, 0, "NX-E0003", "archivo demasiado grande")); }
         let toks = crate::lex::lex(file, src)?;
         for d in crate::parse::parse(file, toks)? { decls.push((id, d)); }
@@ -227,14 +231,19 @@ impl Checker {
         let p = std::path::Path::new(path);
         // La raíz carga `red.n` a su lado; `red.n` carga `red/http.n`.
         let dir = if self.modules[m].parent.is_none() { p.parent().map(Into::into).unwrap_or_default() } else { p.with_extension("") };
-        let mods: Vec<_> = decls.iter().filter_map(|(i, d)| match d { Decl::Mod { name, public } if *i == m => Some((name.clone(), *public)), _ => None }).collect();
-        for (name, public) in mods {
+        let mods: Vec<_> = decls.iter().filter_map(|(i, d)| match d { Decl::Mod { name, public, foreign, links } if *i == m => Some((name.clone(), *public, *foreign, links.clone())), _ => None }).collect();
+        for (name, public, foreign, links) in mods {
             let file = dir.join(format!("{}.n", name.name));
             let Ok(src) = std::fs::read_to_string(&file) else {
                 return Err(self.diag(m, name.span, "NX-E1321", format!("no encuentro el archivo del módulo: {}", file.display())));
             };
             let full = format!("{}.{}", self.modules[m].name, name.name);
             let child = self.new_module(full, Some(m), &file.to_string_lossy(), &src, decls)?;
+            self.modules[child].foreign = foreign;
+            for name in links {
+                let link = ir::Link { name, dir: p.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(std::path::Path::new(".")).into() };
+                if !self.links.contains(&link) { self.links.push(link); }
+            }
             self.add_item(m, &name, Item::Module(child), public)?;
             self.load_children(child, &file.to_string_lossy(), decls)?;
         }
@@ -308,6 +317,12 @@ impl Checker {
                     fns.push(id);
                 }
                 Decl::Adt(a) => {
+                    if matches!(a.body, AdtBody::Handle(_)) && !self.modules[m].foreign {
+                        return Err(self.diag(m, a.name.span, "NX-E1601", format!("`struct {};` es un puntero de C y solo se declara en un `unsafe mod`", a.name.name)).help("un struct normal lleva sus campos entre llaves"));
+                    }
+                    if let AdtBody::Handle(Some(close)) = &a.body && !crate::foreign::c_name(close) {
+                        return Err(self.diag(m, a.name.span, "NX-E1602", format!("`{close}` no es el nombre de una función de C")));
+                    }
                     let owner = self.new_owner(a.generics.iter().map(|g| g.name.name.clone()).collect());
                     let mut derives = vec![];
                     for x in &a.derives {
@@ -365,6 +380,7 @@ impl Checker {
             let mut parts = vec![];
             match &d.body {
                 AdtBody::Struct(fs) => parts.push(fs.iter().map(|f| self.ty(&f.ty, &e)).collect::<R<Vec<_>>>()?),
+                AdtBody::Handle(_) => parts.push(vec![]),
                 AdtBody::Enum(vs) => for v in vs { parts.push(v.payload.iter().map(|t| self.ty(t, &e)).collect::<R<Vec<_>>>()?); }
             }
             self.adts[a].parts = parts;
@@ -375,6 +391,7 @@ impl Checker {
             let (d, m) = (self.adts[a].decl.clone(), self.adts[a].module);
             let types: Vec<(T, Span)> = match &d.body {
                 AdtBody::Struct(fs) => self.adts[a].parts[0].iter().copied().zip(fs.iter().map(|f| f.ty.span)).collect(),
+                AdtBody::Handle(_) => vec![],
                 AdtBody::Enum(vs) => self.adts[a].parts.concat().into_iter().zip(vs.iter().flat_map(|v| v.payload.iter().map(|t| t.span))).collect(),
             };
             for (t, s) in types {
@@ -563,6 +580,7 @@ impl Checker {
         if d.external.is_some() == d.body.is_some() && (d.external.is_some() || self.traits.iter().all(|t| Some(t.owner) != outer_owner)) {
             return Err(self.diag(m, d.name.span, "NX-E0002", if d.body.is_some() { "una función `@extern` no lleva cuerpo" } else { "falta el cuerpo de la función" }));
         }
+        if d.external.is_some() { self.check_foreign(m, &d, &params, ret)?; }
         let f = &mut self.fns[id];
         f.owner = owner;
         f.sig = Rc::new(Sig { params, ret });
@@ -576,6 +594,9 @@ impl Checker {
             self.owners[owner as usize].bounds[from + i].extend(out);
         }
         Ok(())
+    }
+    pub fn call_bound(&self, o: u32, i: u32) -> Option<RBound> {
+        self.owners[o as usize].bounds[i as usize].iter().find(|b| matches!(b, RBound::Call { .. })).cloned()
     }
     fn trait_ref(&mut self, t: &Type, e: &TyEnv) -> R<(usize, Vec<T>)> {
         if let TypeKind::Path(p, args) = &t.kind && let Item::Trait(id) = self.resolve_path(e.module, p)? {
@@ -674,7 +695,7 @@ impl Checker {
             },
             Item::Adt(a) => match &self.adts[a].decl.body {
                 AdtBody::Enum(vs) => vs.iter().position(|v| v.name.name == n.name).map(|i| Item::Variant(a, i)),
-                AdtBody::Struct(_) => None,
+                AdtBody::Struct(_) | AdtBody::Handle(_) => None,
             },
             _ => None,
         })
@@ -809,6 +830,7 @@ impl Checker {
             Ty::Array(e) => !seen.insert(t) || self.cap(e, c, seen),
             Ty::Adt(a, args) => {
                 if !seen.insert(t) { return true; }
+                if let AdtBody::Handle(close) = &self.adts[a].decl.body { return close.is_none() && matches!(c, Cap::Copy | Cap::PartialEq); }
                 if c != Cap::Copy && !self.adts[a].derives.contains(&c) { return false; }
                 (0..self.adts[a].parts.len()).all(|v| self.parts(a, &args, v).into_iter().all(|p| self.cap(p, c, seen)))
             }
@@ -974,6 +996,7 @@ impl Checker {
                     let name = d.name.name.clone();
                     match &d.body {
                         AdtBody::Struct(fs) => TyDef::Struct { name, fields: fs.iter().map(|f| f.name.name.clone()).zip(self.parts(a, &args, 0)).collect() },
+                        AdtBody::Handle(close) => TyDef::Handle { name, close: close.clone() },
                         AdtBody::Enum(vs) => TyDef::Enum { name, variants: vs.iter().enumerate().map(|(v, x)| (x.name.name.clone(), self.parts(a, &args, v))).collect() },
                     }
                 }
@@ -989,6 +1012,7 @@ impl Checker {
         // Lo que ninguna función usa (restos de comprobar genéricos) queda como Unit.
         let mut used = vec![false; out.len()];
         let mut stack: Vec<T> = self.funcs.iter().flatten().flat_map(|f| f.locals.iter().map(|l| l.ty).chain([f.ret]).chain(f.generator)).collect();
+        stack.extend(self.foreign.iter().flat_map(|f| f.params.iter().map(|p| p.1).chain([f.ret])));
         while let Some(t) = stack.pop() {
             if std::mem::replace(&mut used[t as usize], true) { continue; }
             match &out[t as usize] {
