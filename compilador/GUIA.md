@@ -22,6 +22,7 @@ Hola, Ana
 | `nexo run hola.n` | Lo ejecuta. Lo que escribas detrás son los argumentos del programa |
 | `nexo check hola.n` | Solo busca errores |
 | `nexo fmt hola.n` | Le da la forma oficial, sin cambiar lo que hace |
+| `nexo test` | Ejecuta las pruebas de la carpeta, como en «Probar tu código» |
 | `nexo build hola.n` | Crea un ejecutable. Necesita un compilador de C; en Windows valen las Build Tools de Visual Studio |
 
 `run` es cómodo para probar. Para trabajos pesados usa `build`: el ejecutable va muchas veces más rápido.
@@ -445,7 +446,7 @@ Julio
 
 Un servidor web es una función que recibe una petición y devuelve una respuesta:
 
-```nexo
+```nexo no_run
 use std.app;
 use std.http;
 
@@ -519,6 +520,81 @@ Una closure que cambia lo que capturó con `copy` o `move` guarda su propio esta
 `nexo run` compila antes estos programas, así que necesita un compilador de C. No se admiten funciones con un número
 variable de argumentos ni avisos desde otro hilo: para eso, escribe un archivo `.c` que haga de puente.
 
+## Probar tu código
+
+Una prueba es una función sin parámetros cuyo nombre empieza por `Test`. Va junto al código que prueba, en cualquier
+archivo o módulo, y por eso puede usar también lo privado. Falla si algo de dentro falla o si devuelve un error.
+
+```nexo
+use std.app;
+use std.parse;
+use std.test;
+
+fn Edad(escrito: view String) -> Result<I64, app.Error> {
+    let edad = parse.I64(escrito.Trim())?;
+    if edad < 0 {
+        return Err(app.Fail("la edad no puede ser negativa"));
+    }
+    return Ok(edad);
+}
+
+fn TestEdad() -> Result<(), app.Error> {
+    AssertEq(Edad(" 42 ")?, 42);
+    test.Check(Edad("-3").IsErr(), "admite edades negativas");
+    return Ok(());
+}
+
+fn TestEdadVacia() {
+    AssertEq(Edad(""), Ok(0));
+}
+```
+
+```
+$ nexo test edad.n
+edad.n
+  bien   TestEdad
+  FALLA  TestEdadVacia
+         AssertEq: Err(-9101) no es igual a Ok(0)
+         --> edad.n:20:5
+             AssertEq(Edad(""), Ok(0));
+
+2 pruebas: 1 bien, 1 falla (0.03 s)
+```
+
+| Orden | Qué hace |
+|---|---|
+| `nexo test` | Las pruebas de todos los programas de la carpeta y de las que tiene dentro, menos las ocultas |
+| `nexo test a.n carpeta` | Las de ese programa con sus módulos, y las de esa carpeta. También vale un módulo suelto |
+| `nexo test --filter Edad` | Solo las que llevan `Edad` en el nombre |
+| `nexo test --timeout 5 --memory 200` | Para la prueba que pase de 5 segundos o de 200 MB. Sin decirlo, 60 s y 1024 MB |
+| `nexo test --net` | Deja usar la red, que en las pruebas está cerrada |
+| `nexo test --json` | El resultado para otro programa: qué falló, dónde, por qué y qué escribió |
+
+Termina con código 0 si todo va bien, 1 si algo falla o no compila y 2 si no hay nada que probar.
+
+- `AssertEq(a, b)` y `Fail("motivo")` están siempre. `std.test` añade `Check`, `NotEqual`, `Near` para decimales,
+  `Contains`, y `Value` y `Error`, que sacan lo que hay en un `Result` y fallan si es lo contrario.
+- Cada prueba corre en su propio proceso, una detrás de otra, sin nada en la entrada. Si una se cuelga o se cierra de
+  golpe, las demás siguen. Lo que escribe solo se enseña si falla.
+- Las rutas parten de la carpeta del archivo principal del programa. Para escribir archivos, `test.TempDir()` da una
+  carpeta vacía que se borra al acabar.
+- Lo que varias pruebas necesiten preparar va en una función normal que lo devuelva; si hay que recogerlo después,
+  en un tipo con `impl Resource`.
+- Los programas con librerías de C se compilan antes, y una librería de C no tiene cerrada la red. En macOS no se
+  vigila la memoria.
+
+`nexo test --doc` comprueba los ejemplos de la documentación: los bloques ```` ```nexo ```` de los `.md` y de los
+comentarios de los `.n`. Cada uno es un programa completo. Si detrás hay un bloque ```` ```salida ````, tiene que
+escribir justo eso; si no tiene `Main`, solo se comprueba que compile. Detrás de `nexo` se puede poner:
+
+| Palabra | Qué pide |
+|---|---|
+| `compile_fail NX-E0102` | Que no compile, y por ese error |
+| `no_run` | Que compile, sin ejecutarlo |
+| `net`, `timeout=5`, `memory=200` | Lo mismo que las opciones, solo para ese ejemplo |
+
+Los ejemplos de esta guía se comprueban así.
+
 ## Dar forma al código
 
 `nexo fmt` escribe todos los programas igual: sangría de cuatro espacios, una sentencia por línea y `;` donde
@@ -576,6 +652,7 @@ fn Suma(p: view Punto) -> I64 {
 | `std.json` | `Encode`, `EncodePretty`, `Parse` |
 | `std.http` | `Bind`, `Serve`, `Get`, `Post`, `Send`, `UrlEncode` |
 | `std.net` | Conexiones TCP: `Listen`, `Connect` |
+| `std.test` | Pruebas: `Check`, `NotEqual`, `Near`, `Contains`, `Value`, `Error`, `TempDir` |
 | `std.app` | Errores: `Error`, `Fail`, `Describe`, `Report` |
 
 Cada función lleva su explicación en `std/<módulo>.n`.

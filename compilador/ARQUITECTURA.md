@@ -15,6 +15,7 @@ fuente .n -> lex -> parse (AST) -> check + lower (nombres, tipos, monomorfizaci�
 | `src/lex.rs`, `parse.rs`, `check.rs`, `lower.rs` y `lower/`, `own.rs`, `interp.rs` | Lenguaje e intérprete | lenguaje |
 | `src/derive.rs`, `hooks.rs`, `constants.rs` | `@derive`, comportamiento propio de un tipo, constantes | lenguaje |
 | `src/fmt.rs`, `naming.rs` | `nexo fmt` y la convención de nombres | herramientas |
+| `src/testing.rs`, `doc.rs`, `std/test.n` | `nexo test` y los ejemplos de la documentación | herramientas |
 | `src/cgen.rs`, `rt/nx_core.h`, orden `build` | IR a ejecutable; memoria, String y Array en C | nativo |
 | `std/*.n`, `src/rt.rs`, `rt/nx_std.h` | Biblioteca, y sus funciones externas en Rust y en C | biblioteca |
 
@@ -67,6 +68,25 @@ La norma es F0-D15 §5. Para lo que llegó después se decidió:
 - Nombres: `n: I64` en `<…>` es un valor y va en `camelCase`; una función `@extern` privada se llama como quiera,
   porque suele acompañar a la pública; un patrón con mayúscula puede ser una variante, así que no se juzga.
 
+## Pruebas de los programas
+
+El roadmap (§3 «Documentación ejecutable», §6.7 `std.test`, F2) pide aserciones, fixtures, ejemplos, negativos de
+compilación, aislamiento y salida estructurada, y que no haya red si no se pide. No dice cómo se escribe una prueba.
+Se decidió lo que no añade sintaxis:
+
+- Es prueba la función de módulo llamada `Test` y luego mayúscula o número, sin parámetros, que devuelve `()` o
+  `Result<(), E>`. `check::compile_tests` las busca. Una que solo falla en la firma da un aviso: si no, nadie sabría que
+  no se ejecuta.
+- Un proceso por prueba, en serie: comparten la carpeta de trabajo y a la vez se podrían pisar. `testing::case` es la orden
+  interna `test-caso`, que vuelve a compilar el programa y empieza por esa función. Con librerías de C se hace un solo
+  ejecutable con todas las entradas, y `NEXO_TEST` elige.
+- El resultado se lee de lo que el proceso ya da: código 0, 1 o 101 y su última línea en la salida de errores. Por eso
+  vale igual para los dos motores.
+- Un fallo dentro de `std/test.n` se señala en quien la llamó, también con `nexo run` y en nativo (`nx_caller`).
+- Un módulo se prueba desde el programa que lo carga, y una sola vez aunque lo carguen varios.
+- Un ejemplo de la documentación ocupa en `Example::source` las mismas líneas y columnas que en su archivo, y así los
+  errores señalan el sitio bueno sin traducir nada. Una palabra desconocida en la valla es un fallo, no se ignora.
+
 ## Closures, generadores y recursos
 
 - **Closure:** cada literal es un tipo propio, `TyDef::Closure`, con sus capturas en línea. `copy` y `move` guardan
@@ -102,6 +122,7 @@ constante con el intérprete, con un máximo de pasos, llamadas y memoria, y dej
 |---|---|
 | `tests/contrato.rs` | Cada regla de `CONTRATO.md`, con los programas de `contrato/` |
 | `tests/compatibilidad.rs` | Lo que una versión publicada aceptaba sigue dando lo mismo |
+| `tests/pruebas.rs` | `nexo test`: qué encuentra, qué dice y cómo aísla |
 | `tests/fuzz.rs` | Programas al azar y programas estropeados, en los dos motores. `NEXO_FUZZ=5000` para más |
 | `tests/comparar.rs`, `errores.rs`, `guia.rs` | Los dos motores, los mensajes y la guía |
 
