@@ -1,0 +1,5 @@
+// D13 §10. Activar una extensión que no existe es un error.
+//! NX-E0101 `Bool`
+mod extra;
+use extension package.extra.Bool;
+fn Main() { }

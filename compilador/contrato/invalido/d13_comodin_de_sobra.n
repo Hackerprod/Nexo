@@ -1,0 +1,4 @@
+// D13 §4. Con todo cubierto, `_` no se alcanza.
+//! NX-E1304 `_`
+fn F(o: view Option<I64>) { match o { Some(x) => { Print(x); }, None => { }, _ => { } } }
+fn Main() { }

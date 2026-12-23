@@ -1,0 +1,11 @@
+// D07. En U64 dan la vuelta por los dos lados.
+//> 0
+//> 18446744073709551615
+//> 1
+fn Main() {
+    let alto: U64 = 18446744073709551615;
+    Print(alto.WrappingAdd(1));
+    let cero: U64 = 0;
+    Print(cero.WrappingSub(1));
+    Print(alto.WrappingMul(alto));
+}

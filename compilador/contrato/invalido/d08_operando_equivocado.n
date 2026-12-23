@@ -1,0 +1,5 @@
+// D08. El operador existe, pero no con ese tipo.
+//! NX-E0102 `2`
+struct E { n: I64 }
+impl Add<E> for E { type Output = E; fn Add(self: view, o: view E) -> E { return E(self.n + o.n); } }
+fn Main() { let x = E(1) + 2; }

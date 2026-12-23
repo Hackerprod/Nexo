@@ -1,0 +1,6 @@
+// D03. Una constante usa otra, y el orden en que se escriben da igual.
+//> 21
+const total: I64 = comptime base * 2 + 1;
+const base: I64 = comptime Diez();
+fn Diez() -> I64 { return 10; }
+fn Main() { Print(total); }

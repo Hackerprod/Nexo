@@ -1,0 +1,8 @@
+// D10, T08. Lo que un generador ya creó y no entregó también se cierra.
+//> recibe 1
+//> cierra 1
+//> cierra 9
+struct R { n: I64 }
+impl Resource for R { fn Close(self: edit) { Print("cierra {self.n}"); } }
+gen fn Dar() -> R { let propio = R(9); yield R(1); yield R(2); }
+fn Main() { for r in Dar() { Print("recibe {r.n}"); break; } }

@@ -1,0 +1,5 @@
+// D03, T20. El orden derivado va por variante y luego por sus datos.
+//> [Nivel.Bajo, Nivel.Medio(1), Nivel.Medio(5), Nivel.Alto(a)]
+@derive(Format, PartialEq, Order)
+enum Nivel { Bajo, Medio(I64), Alto(String) }
+fn Main() { var xs = [Nivel.Alto("a"), Nivel.Medio(5), Nivel.Bajo, Nivel.Medio(1)]; edit xs.Sort(); Print(xs); }

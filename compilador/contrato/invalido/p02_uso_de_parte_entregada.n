@@ -1,0 +1,5 @@
+// P02. Un campo entregado ya no se lee.
+//! NX-E0202 `p`
+struct P { r: MockResource }
+fn Gastar(r: move MockResource) { }
+fn Main() { let p = P(MockOpen(1)); Gastar(move p.r); Inspect(p.r); }

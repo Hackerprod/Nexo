@@ -1,0 +1,4 @@
+// P03. Una closure presta lo que captura, y al soltarla el préstamo termina.
+//> 1
+//> [1, 2]
+fn Main() { var xs = [1]; let ver = fn() -> I64 { return Len(xs); }; Print(ver()); Drop(ver); Push(edit xs, 2); Print(xs); }

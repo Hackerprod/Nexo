@@ -1,0 +1,5 @@
+// D10, D08. El `Next` de un Iterator da `Option` de su `Item`.
+//! NX-E1502 `Next`
+struct S { }
+impl Iterator for S { type Item = I64; fn Next(self: edit) -> Option<String> { return None; } }
+fn Main() { }

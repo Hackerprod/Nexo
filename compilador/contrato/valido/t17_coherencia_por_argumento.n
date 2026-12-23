@@ -1,0 +1,6 @@
+// T17. Dos implementaciones para argumentos distintos del trait no chocan.
+//> 3 6.0
+struct K { n: I64 }
+impl Mul<I64> for K { type Output = I64; fn Mul(self: view, o: view I64) -> I64 { return self.n * o; } }
+impl Mul<F64> for K { type Output = F64; fn Mul(self: view, o: view F64) -> F64 { return F64(self.n) * o; } }
+fn Main() { let k = K(3); Print("{k * 1} {k * 2.0}"); }

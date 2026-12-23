@@ -1,0 +1,7 @@
+// D08. Un método por defecto se apoya en los que cada tipo define.
+//> area 12 (grande)
+//> area 2 (chica)
+trait Forma { fn Area(self: view) -> I64; fn Talla(self: view) -> String { if self.Area() > 10 { return "grande"; } return "chica"; } fn Texto(self: view) -> String { return "area {self.Area()} ({self.Talla()})"; } }
+struct Rect { a: I64; b: I64 }
+impl Forma for Rect { fn Area(self: view) -> I64 { return self.a * self.b; } }
+fn Main() { Print(Rect(3, 4).Texto()); Print(Rect(1, 2).Texto()); }

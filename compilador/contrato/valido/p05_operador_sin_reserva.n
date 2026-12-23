@@ -1,0 +1,6 @@
+// P05, D08. Un operador propio que no reserva sirve en código `no_alloc`.
+//> 4.0
+struct V { x: F64; y: F64 }
+impl Add<V> for V { type Output = V; fn Add(self: view, o: view V) -> V { return V(self.x + o.x, self.y + o.y); } }
+fn Suma(a: view V, b: view V) -> F64 with no_alloc, no_io { return (a + b).x; }
+fn Main() { Print(Suma(V(1.5, 0.0), V(2.5, 0.0))); }

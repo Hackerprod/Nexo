@@ -1,0 +1,6 @@
+// D10, D03. Un valor por defecto se calcula una vez, al compilar.
+//> 12
+//> 3
+fn Doce() -> I64 { return 3 * 4; }
+fn F(n: view I64 = Doce()) -> I64 { return n; }
+fn Main() { Print(F()); Print(F(3)); }

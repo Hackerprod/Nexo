@@ -1,0 +1,8 @@
+// D08. `impl Order` decide `<`, `Sort` y todo lo que ordene.
+//> true
+//> [z, bb, aaa]
+struct Palabra { t: String }
+impl PartialEq for Palabra { fn Equals(self: view, o: view Palabra) -> Bool { return self.t == o.t; } }
+impl Order for Palabra { fn Compare(self: view, o: view Palabra) -> I64 { return self.t.ByteLen() - o.t.ByteLen(); } }
+impl Format for Palabra { fn Format(self: view) -> String { return self.t; } }
+fn Main() { Print(Palabra("zz") < Palabra("aaa")); var xs = [Palabra("aaa"), Palabra("z"), Palabra("bb")]; edit xs.Sort(); Print(xs); }

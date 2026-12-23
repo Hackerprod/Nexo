@@ -1,0 +1,4 @@
+// P05, D15 §3.3. Un contrato vacío no dice nada.
+//! NX-E0417 `{}`
+fn F() with {} { }
+fn Main() { F(); }

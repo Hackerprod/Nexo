@@ -1,0 +1,5 @@
+// D08. Un tipo asociado se elige una vez.
+//! NX-E0104 `Item`
+struct S { }
+impl Iterator for S { type Item = I64; type Item = I64; fn Next(self: edit) -> Option<I64> { return None; } }
+fn Main() { }

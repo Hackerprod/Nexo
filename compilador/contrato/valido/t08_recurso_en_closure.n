@@ -1,0 +1,7 @@
+// T08. Una closure que se lleva un recurso lo cierra al soltarse.
+//> 3
+//> cierra 3
+//> fin
+struct R { n: I64 }
+impl Resource for R { fn Close(self: edit) { Print("cierra {self.n}"); } }
+fn Main() { let r = R(3); let f = fn [move r]() -> I64 { return r.n; }; Print(f()); Drop(f); Print("fin"); }

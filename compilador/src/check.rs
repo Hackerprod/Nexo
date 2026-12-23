@@ -173,6 +173,8 @@ pub struct Checker {
     /// Funciones genéricas con errores: sus instancias no los repiten.
     broken: HashSet<usize>,
     pub hooks: crate::hooks::Hooks,
+    /// Por dónde empieza el programa, si no es `Main`.
+    entry: Option<F>,
 }
 
 pub struct TyEnv<'a> { pub module: usize, pub names: &'a [(String, T)] }
@@ -185,7 +187,7 @@ pub fn compile(path: &str, src: &str, need_main: bool) -> Result<ir::Program, (V
         files: vec![], modules: vec![], types: Types::new(), owners: vec![], fns: vec![], adts: vec![], traits: vec![],
         consts: vec![], defaults: HashMap::new(), aliases: vec![], methods: vec![], closures: vec![], funcs: vec![], instances: HashMap::new(),
         queue: VecDeque::new(), errors: vec![], option: 0, result: 0, alias_stack: vec![], promises: vec![], drafts: HashMap::new(), foreign: vec![], links: vec![],
-        lang: Lang::default(), active: vec![], chosen: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(),
+        lang: Lang::default(), active: vec![], chosen: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), entry: None,
     };
     let r = c.run(path, src, need_main);
     if let Err(e) = r { c.errors.push(*e); }
@@ -195,7 +197,7 @@ pub fn compile(path: &str, src: &str, need_main: bool) -> Result<ir::Program, (V
         c.errors.sort_by_key(|e| (e.file, e.start));
         return Err((c.files, c.errors));
     }
-    let main = c.main_fn();
+    let main = c.entry.or_else(|| c.main_fn());
     let bad = crate::own::check_effects(&c);
     if !bad.is_empty() { return Err((c.files, bad)); }
     let types = c.lower_types();
@@ -257,6 +259,7 @@ impl Checker {
         }
         self.drain()?;
         self.promise_traits();
+        if need_main && self.errors.is_empty() && let Some(m) = self.main_fn() { self.entry = self.wrap_main(m); }
         // Las funciones que se hacen aquí pueden pedir otras instancias, y esas, más.
         let mut i = 0;
         while i < self.funcs.len() {

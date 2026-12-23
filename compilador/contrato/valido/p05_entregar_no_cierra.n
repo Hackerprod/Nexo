@@ -1,0 +1,7 @@
+// P05. Quien entrega un recurso no lo cierra: puede prometer `no_io`.
+//> 4
+//> cierra 4
+struct R { n: I64 }
+impl Resource for R { fn Close(self: edit) { Print("cierra {self.n}"); } }
+fn Pasar(r: move R) -> R with no_io { return move r; }
+fn Main() { let r = Pasar(R(4)); Print(r.n); }

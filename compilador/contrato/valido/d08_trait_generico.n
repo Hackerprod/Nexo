@@ -1,0 +1,7 @@
+// D08. Un tipo puede cumplir un trait genérico para varios tipos.
+//> 5 cinco
+trait Desde<T> { fn Crear(self: view, x: view T) -> String; }
+struct Taller { }
+impl Desde<I64> for Taller { fn Crear(self: view, x: view I64) -> String { return "{x}"; } }
+impl Desde<String> for Taller { fn Crear(self: view, x: view String) -> String { return x; } }
+fn Main() { let t = Taller(); Print("{Desde<I64>.Crear(t, 5)} {Desde<String>.Crear(t, "cinco")}"); }

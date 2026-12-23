@@ -1,0 +1,6 @@
+// P05, D08. Mostrar un tipo propio llama a su código, y cuenta.
+//! NX-E0415 `no_io`
+struct S { n: I64 }
+impl PartialEq for S { fn Equals(self: view, o: view S) -> Bool { Print("mira"); return true; } }
+fn F(a: view S, b: view S) -> Bool with no_io { return [a] == [b]; }
+fn Main() { Print(F(S(1), S(2))); }

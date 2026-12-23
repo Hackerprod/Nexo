@@ -1,0 +1,4 @@
+// D13 §10. Una extensión escrita en este mismo módulo ya está activa.
+//> 6
+extend I64 { fn Doble(self: view) -> I64 { return self * 2; } }
+fn Main() { Print(3.Doble()); }

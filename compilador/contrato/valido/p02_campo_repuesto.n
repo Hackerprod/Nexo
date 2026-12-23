@@ -1,0 +1,5 @@
+// P02. Tras entregar un campo, darle otro valor lo vuelve a completar.
+//> [1]
+//> [2, 3]
+struct Caja { xs: Array<I64>; n: I64 }
+fn Main() { var c = Caja([1], 0); let viejo = move c.xs; c.xs = [2, 3]; let toda = move c; Print(viejo); Print(toda.xs); }

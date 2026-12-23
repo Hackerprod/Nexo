@@ -102,6 +102,29 @@ impl Checker {
         matches!(self.types.get(t), Ty::Adt(..)) && matches!(self.conforms(t, r, &[]), Some(Conf::Impl(..)))
     }
 
+    /// Si el error de `Main` se muestra a su manera, una entrada que lo pasa a texto.
+    pub fn wrap_main(&mut self, main: F) -> Option<F> {
+        let ret = self.funcs[main as usize].as_ref()?.ret;
+        let Ty::Adt(_, args) = self.types.get(ret).clone() else { return None };
+        if !self.custom(Hook::Format, args[1], &mut HashSet::new()) { return None; }
+        let out = self.types.add(Ty::Adt(self.result, vec![UNIT, STRING]));
+        let mut b = Build::new(0, UNIT, out);
+        let (r, tag, c, s, o) = (b.local(ret), b.local(I64), b.local(BOOL), b.local(STRING), b.local(out));
+        b.emit(Inst::Call(r, main, vec![]));
+        b.emit(Inst::Tag(tag, Place::local(r)));
+        b.emit(Inst::Bin(c, Bin::Eq, num(tag), konst(1), I64));
+        let fine = b.unless(c);
+        b.emit(Inst::Format(s, part(&Place::local(r), Proj::Payload(1, 0))));
+        b.emit(Inst::Drop(Place::local(r)));
+        b.emit(Inst::MakeEnum(o, 1, vec![num(s)]));
+        b.ret(num(o));
+        b.land(fine);
+        b.emit(Inst::MakeEnum(o, 0, vec![Opnd::Const(Const::Unit)]));
+        b.ret(num(o));
+        self.funcs.push(Some(b.finish("Main.texto".into())));
+        Some(self.funcs.len() as F - 1)
+    }
+
     /// Las partes de un valor que `h` recorre: por variante, con su lugar.
     fn pieces(&mut self, h: Hook, t: T) -> Vec<Vec<(Proj, T)>> {
         match self.types.get(t).clone() {

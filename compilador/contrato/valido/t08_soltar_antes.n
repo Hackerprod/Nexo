@@ -1,0 +1,6 @@
+// T08. `Drop` cierra ya, y no se vuelve a cerrar al final.
+//> cierra 1
+//> fin
+struct R { n: I64 }
+impl Resource for R { fn Close(self: edit) { Print("cierra {self.n}"); } }
+fn Main() { let r = R(1); Drop(r); Print("fin"); }

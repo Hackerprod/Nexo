@@ -1,0 +1,7 @@
+// T08, D13. `match move` saca el recurso del enum y lo entrega entero.
+//> saca 5
+//> cierra 5
+struct R { n: I64 }
+impl Resource for R { fn Close(self: edit) { Print("cierra {self.n}"); } }
+enum Hueco { Vacio, Lleno(R) }
+fn Main() { let h = Hueco.Lleno(R(5)); match move h { Hueco.Lleno(move r) => { Print("saca {r.n}"); }, Hueco.Vacio => { } } }

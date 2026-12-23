@@ -1,0 +1,8 @@
+// D10. Salir de un `for` cierra el iterador en ese momento.
+//> 1
+//> cierra
+//> fin
+struct Cuenta { n: I64 }
+impl Iterator for Cuenta { type Item = I64; fn Next(self: edit) -> Option<I64> { self.n += 1; return Some(self.n); } }
+impl Resource for Cuenta { fn Close(self: edit) { Print("cierra"); } }
+fn Main() { for x in Cuenta(0) { Print(x); break; } Print("fin"); }

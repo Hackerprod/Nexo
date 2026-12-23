@@ -1,0 +1,11 @@
+// D07. En I64 y U64 se quedan en el máximo o el mínimo.
+//> 9223372036854775807 -9223372036854775808
+//> -9223372036854775808 9223372036854775807
+//> 18446744073709551615 0
+fn Main() {
+    let a: I64 = 9223372036854775807; let b: I64 = -9223372036854775808; let c: U64 = 18446744073709551615;
+    Print("{a.SaturatingAdd(1)} {b.SaturatingSub(1)}");
+    Print("{a.SaturatingMul(-2)} {b.SaturatingMul(-1)}");
+    let uno: U64 = 1;
+    Print("{c.SaturatingMul(2)} {uno.SaturatingSub(2)}");
+}

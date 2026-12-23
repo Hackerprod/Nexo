@@ -1,0 +1,6 @@
+// D02. Un `Result` se mira con `match`, por valor y por texto.
+//> bien 4
+//> mal: impar
+fn Mitad(n: view I64) -> Result<I64, String> { if n % 2 != 0 { return Err("impar"); } return Ok(n / 2); }
+fn Ver(n: view I64) { match Mitad(n) { Ok(x) => { Print("bien {x}"); }, Err(e) => { Print("mal: {e}"); } } }
+fn Main() { Ver(8); Ver(7); }

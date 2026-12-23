@@ -731,7 +731,8 @@ impl P {
             self.need_kw("then")?;
             let yes = self.branch()?;
             self.need_kw("else")?;
-            let no = self.branch()?;
+            // `… else if …`: otra elección, sin paréntesis.
+            let no = if self.kw("if") { let e = self.expr()?; let span = e.span; Block { stmts: vec![Stmt { kind: StmtKind::Value(e), span }], span } } else { self.branch()? };
             self.mk(start, ExprKind::If(Box::new(c), yes, no))
         } else if self.eat_kw("match") {
             let c = self.expr()?;

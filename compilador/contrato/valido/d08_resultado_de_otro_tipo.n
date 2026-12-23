@@ -1,0 +1,5 @@
+// D08. `Output` puede ser otro tipo: restar dos fechas da días.
+//> 3
+struct Dia { n: I64 }
+impl Sub<Dia> for Dia { type Output = I64; fn Sub(self: view, o: view Dia) -> I64 { return self.n - o.n; } }
+fn Main() { Print(Dia(10) - Dia(7)); }

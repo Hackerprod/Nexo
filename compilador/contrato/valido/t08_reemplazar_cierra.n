@@ -1,0 +1,7 @@
+// T08. Al asignar encima, el valor anterior se cierra en ese momento.
+//> cierra 1
+//> cambiado
+//> cierra 2
+struct R { n: I64 }
+impl Resource for R { fn Close(self: edit) { Print("cierra {self.n}"); } }
+fn Main() { var r = R(1); r = R(2); Print("cambiado"); }
