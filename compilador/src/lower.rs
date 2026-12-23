@@ -225,7 +225,7 @@ impl<'c> Lower<'c> {
         if !self.dead {
             match self.ret {
                 None | Some(UNIT) => { self.ret = Some(UNIT); self.drops_to(0); self.emit(Inst::Ret(Opnd::Const(Const::Unit))); }
-                Some(t) => return self.err(self.at, "NX-E0103", format!("falta `return` al final: la función devuelve `{}`", self.n(t))),
+                Some(t) => return self.err(self.at, "NX-E1317", format!("falta `return` al final: la función devuelve `{}`", self.n(t))),
             }
         } else if self.code.is_empty() || self.jumps_to_end() {
             self.emit(Inst::Fault(Opnd::Const(Const::Str("código inalcanzable".into()))));
@@ -297,7 +297,7 @@ impl<'c> Lower<'c> {
                 let (pl, t) = self.target_place(p, has_effects(v))?;
                 let val = self.expr(v, Some(t))?;
                 self.expect(&val, t, v.span)?;
-                if self.c.has_refs(t) { return self.err(v.span, "NX-E1204", "una closure que presta variables no puede guardarse en otra variable"); }
+                if self.c.has_refs(t) { return self.err(v.span, "NX-E1104", "una closure que presta variables no puede guardarse en otra variable"); }
                 self.can_write(&pl, p.span)?;
                 let o = self.own(val, v.span)?;
                 self.at = s.span;
@@ -339,10 +339,10 @@ impl<'c> Lower<'c> {
                 }
             }
             StmtKind::Return(e) => {
-                if self.gen_item.is_some() && let Some(e) = e { return self.err(e.span, "NX-E1204", "un generador termina con `return;`, sin valor"); }
+                if self.gen_item.is_some() && let Some(e) = e { return self.err(e.span, "NX-E1324", "un generador termina con `return;`, sin valor"); }
                 let o = match e {
                     None => {
-                        match self.ret { None => self.ret = Some(UNIT), Some(UNIT) => {}, Some(t) => return self.err(s.span, "NX-E0103", format!("falta el valor: la función devuelve `{}`", self.n(t))) }
+                        match self.ret { None => self.ret = Some(UNIT), Some(UNIT) => {}, Some(t) => return self.err(s.span, "NX-E1317", format!("falta el valor: la función devuelve `{}`", self.n(t))) }
                         Opnd::Const(Const::Unit)
                     }
                     Some(e) => {
@@ -350,7 +350,7 @@ impl<'c> Lower<'c> {
                         if self.ret.is_none() { self.ret = Some(v.ty); }
                         let t = self.ret.unwrap();
                         self.expect(&v, t, e.span)?;
-                        if self.c.has_refs(t) { return self.err(e.span, "NX-E1204", "no se puede devolver una closure que presta variables locales").help2("captura con `copy` o `move`: `fn [copy x]() { … }`"); }
+                        if self.c.has_refs(t) { return self.err(e.span, "NX-E1104", "no se puede devolver una closure que presta variables locales").help2("captura con `copy` o `move`: `fn [copy x]() { … }`"); }
                         if v.ty == NEVER { self.end_temps(cm); return Ok(()); }
                         self.own(v, e.span)?
                     }
@@ -361,14 +361,14 @@ impl<'c> Lower<'c> {
                 self.dead = true;
             }
             StmtKind::Value(e) => {
-                let Some(t) = self.targets.last() else { return self.err(s.span, "NX-E0002", "`value:` solo entrega el valor de una rama de `if … then … else` o de un `match` usado como expresión"); };
-                if t.loops != self.loops.len() { return self.err(s.span, "NX-E0002", "`value:` no puede salir de un bucle"); }
+                let Some(t) = self.targets.last() else { return self.err(s.span, "NX-E1302", "`value:` solo entrega el valor de una rama de `if … then … else` o de un `match` usado como expresión"); };
+                if t.loops != self.loops.len() { return self.err(s.span, "NX-E1302", "`value:` no puede salir de un bucle"); }
                 let want = t.ty.or(t.want);
                 let v = self.expr(e, want)?;
                 if v.ty == NEVER { self.end_temps(cm); return Ok(()); }
                 let ty = self.targets.last().unwrap().ty.unwrap_or(v.ty);
                 self.expect(&v, ty, e.span)?;
-                if self.c.has_refs(ty) { return self.err(e.span, "NX-E1204", "una closure que presta variables no puede salir de su bloque"); }
+                if self.c.has_refs(ty) { return self.err(e.span, "NX-E1104", "una closure que presta variables no puede salir de su bloque"); }
                 let dst = match self.targets.last().unwrap().dst { Some(d) => d, None => self.tmp(ty) };
                 let o = self.own(v, e.span)?;
                 self.emit(Inst::Store(Place::local(dst), o));
@@ -383,7 +383,7 @@ impl<'c> Lower<'c> {
                 self.dead = true;
             }
             StmtKind::Yield(e) => {
-                let Some(item) = self.gen_item else { return self.err(s.span, "NX-E1204", "`yield` solo se usa dentro de `gen fn`"); };
+                let Some(item) = self.gen_item else { return self.err(s.span, "NX-E1213", "`yield` solo se usa dentro de `gen fn`"); };
                 let v = self.expr(e, Some(item))?;
                 self.expect(&v, item, e.span)?;
                 let o = self.own(v, e.span)?;
@@ -418,7 +418,7 @@ impl<'c> Lower<'c> {
             }
             StmtKind::For { edit, name, iter, body } => self.for_stmt(*edit, name, iter, body)?,
             StmtKind::Break | StmtKind::Continue => {
-                let Some(l) = self.loops.last() else { return self.err(s.span, "NX-E0002", "esto solo se usa dentro de un bucle"); };
+                let Some(l) = self.loops.last() else { return self.err(s.span, "NX-E1326", "esto solo se usa dentro de un bucle"); };
                 let mark = l.cleanup;
                 self.drops_to(mark);
                 let j = self.jump();
@@ -437,7 +437,7 @@ impl<'c> Lower<'c> {
                     if let ExprKind::Name(x) = &x.kind && let Some(l) = self.var(x).map(|v| v.local) { self.released.push(l); }
                 }
                 if let Ty::Adt(a, _) = self.c.types.get(v.ty) && *a == self.c.result && !matches!(e.kind, ExprKind::Name(_)) {
-                    return self.err(e.span, "NX-E0104", "este `Result` puede ser un error y nadie lo mira").help2("añade `?` para propagarlo, usa `match`, o guárdalo con `let`");
+                    return self.err(e.span, "NX-E0114", "este `Result` puede ser un error y nadie lo mira").help2("añade `?` para propagarlo, usa `match`, o guárdalo con `let`");
                 }
             }
         }
@@ -604,14 +604,14 @@ impl<'c> Lower<'c> {
 
     fn can_read(&self, p: &Place, s: Span) -> Out<()> {
         match self.active().find(|b| b.excl && overlap(&b.place, p)) {
-            Some(b) => self.err(s, "NX-E0204", format!("`{}` no se puede usar aquí: {}", self.lname(p.base), b.why)),
+            Some(b) => self.err(s, "NX-E1105", format!("`{}` no se puede usar aquí: {}", self.lname(p.base), b.why)),
             None => Ok(()),
         }
     }
     fn active(&self) -> impl Iterator<Item = &Borrow> { self.borrows.iter().filter(|b| b.owner.is_none_or(|o| !self.released.contains(&o))) }
     fn can_write(&self, p: &Place, s: Span) -> Out<()> {
         match self.active().find(|b| overlap(&b.place, p)) {
-            Some(b) => self.err(s, "NX-E0204", format!("`{}` no se puede modificar ni mover aquí: {}", self.lname(p.base), b.why)),
+            Some(b) => self.err(s, "NX-E1105", format!("`{}` no se puede modificar ni mover aquí: {}", self.lname(p.base), b.why)),
             None => Ok(()),
         }
     }
@@ -623,9 +623,9 @@ impl<'c> Lower<'c> {
             Some(v) if v.kind == VarKind::Own => { self.changes_own.set(true); Ok(()) }
             Some(v) => {
                 let h = match v.kind { VarKind::View => "se recibió con `view`; para modificarlo hace falta `edit`", _ => "se declaró con `let`; usa `var` si va a cambiar" };
-                self.err(s, "NX-E0203", format!("`{}` no se puede modificar", v.name)).help2(h)
+                self.err(s, "NX-E0105", format!("`{}` no se puede modificar", v.name)).help2(h)
             }
-            None => self.err(s, "NX-E0203", "solo se puede modificar una variable, un campo o un elemento"),
+            None => self.err(s, "NX-E0105", "solo se puede modificar una variable, un campo o un elemento"),
         }
     }
     fn can_edit_or_temp(&self, p: &Place, s: Span) -> Out<()> { if self.root_var(p.base).is_none() { Ok(()) } else { self.can_edit(p, s) } }
@@ -635,7 +635,7 @@ impl<'c> Lower<'c> {
         let v = self.place_expr(e, snapshot)?;
         match v.k {
             VK::Place(p) if !v.temp => { self.can_edit(&p, e.span)?; Ok((p, v.ty)) }
-            _ => self.err(e.span, "NX-E0203", "a la izquierda de `=` va una variable, un campo o un elemento"),
+            _ => self.err(e.span, "NX-E0105", "a la izquierda de `=` va una variable, un campo o un elemento"),
         }
     }
 
@@ -671,13 +671,13 @@ impl<'c> Lower<'c> {
                 if v.ty == NEVER { return Ok(v); }
                 let tr = self.c.lang.index;
                 if !matches!(self.c.types.get(v.ty), Ty::Array(_)) && !self.c.trait_args(v.ty, tr).is_empty() { return self.operate(tr, v, Some(i), e.span, e.span); }
+                if let (Ty::Array(el), ExprKind::Range { lo, hi, inclusive }) = (self.c.types.get(v.ty).clone(), &i.kind) { return self.slice(v, el, lo, hi, *inclusive, e.span); }
                 let Ty::Array(el) = *self.c.types.get(v.ty) else {
                     let d = self.diag(b.span, "NX-E0102", format!("`{}` no se puede indexar", self.n(v.ty)));
                     return Err(if v.ty == STRING { d.help("usa `texto.SliceBytes(a, b)` o `texto.Scalars()`") } else { d });
                 };
                 let temp = v.temp;
                 let mut p = self.place(v);
-                if let ExprKind::Range { .. } = i.kind { return self.err(i.span, "NX-E0006", "tomar un trozo con un rango todavía no está disponible"); }
                 let iv = self.expr(i, Some(I64))?;
                 self.expect(&iv, I64, i.span)?;
                 if iv.ty == NEVER { return Ok(iv); }
@@ -693,9 +693,121 @@ impl<'c> Lower<'c> {
             _ => self.expr(e, None),
         }
     }
+    /// `xs[a..<b]`: una copia de esos elementos, o un fallo si alguno no existe.
+    fn slice(&mut self, v: Val, el: T, lo: &Expr, hi: &Expr, inclusive: bool, s: Span) -> Out<Val> {
+        if !self.c.copyable(el) { return self.err(s, "NX-E0201", format!("`{}` no se puede copiar, y una porción es una copia", self.n(el))).help2("recorre la lista con `for`, o saca los elementos con `Pop`"); }
+        let (t, mark) = (v.ty, self.borrows.len());
+        let temp = v.temp;
+        let p = self.place(v);
+        if !temp { self.borrows.push(Borrow { place: p.clone(), excl: false, why: "se está leyendo una parte", owner: None }); }
+        let mut ends = vec![];
+        for x in [lo, hi] {
+            let v = self.expr(x, Some(I64))?;
+            self.expect(&v, I64, x.span)?;
+            if v.ty == NEVER { return Ok(v); }
+            ends.push(self.held(v, true, x.span)?);
+        }
+        self.borrows.truncate(mark);
+        self.at = s;
+        let (a, b) = (ends[0].clone(), ends[1].clone());
+        let (n, c) = (self.tmp(I64), self.tmp(BOOL));
+        self.emit(Inst::Len(n, p.clone()));
+        // Dentro: 0 <= a <= fin <= n, donde el fin de `a..=b` es b + 1.
+        let mut bad = vec![];
+        let zero = Opnd::Const(Const::Int(0));
+        let one = Opnd::Const(Const::Int(1));
+        let end = self.tmp(I64);
+        for (op, x, y) in [(Bin::Ge, a.clone(), zero), (if inclusive { Bin::Lt } else { Bin::Le }, b.clone(), Opnd::Local(n))] {
+            self.emit(Inst::Bin(c, op, x, y, I64));
+            bad.push(self.br_false(Opnd::Local(c)));
+        }
+        // `a..=a-1` está vacía. `b` no llega al máximo: ya se vio que es menor que la longitud.
+        if inclusive { self.emit(Inst::Bin(end, Bin::WrapAdd, b.clone(), one.clone(), I64)); } else { self.emit(Inst::Store(Place::local(end), b.clone())); }
+        self.emit(Inst::Bin(c, Bin::Le, a.clone(), Opnd::Local(end), I64));
+        bad.push(self.br_false(Opnd::Local(c)));
+        let ok = self.jump();
+        for x in bad { self.patch(x); }
+        let mut text = vec![];
+        for (t, x) in [("porción ", None), ("", Some(a.clone())), (if inclusive { "..=" } else { "..<" }, None), ("", Some(b)), (" fuera de rango (longitud ", None), ("", Some(Opnd::Local(n))), (")", None)] {
+            let l = self.tmp(STRING);
+            match x { None => { self.emit(Inst::Const(l, Const::Str(t.into()))); } Some(x) => { let k = self.tmp(I64); self.emit(Inst::Store(Place::local(k), x)); self.emit(Inst::Format(l, Place::local(k))); } }
+            text.push(Place::local(l));
+        }
+        let m = self.tmp(STRING);
+        self.emit(Inst::Concat(m, text));
+        self.emit(Inst::Fault(Opnd::Local(m)));
+        self.patch(ok);
+        let l = self.owned_tmp(t);
+        self.emit(Inst::MakeArray(l, vec![]));
+        let (i, x) = (self.tmp(I64), self.tmp(el));
+        self.emit(Inst::Store(Place::local(i), a));
+        let top = self.here();
+        self.emit(Inst::Bin(c, Bin::Lt, Opnd::Local(i), Opnd::Local(end), I64));
+        let out = self.br_false(Opnd::Local(c));
+        let mut q = p;
+        q.proj.push(Proj::Index(Opnd::Local(i)));
+        self.emit(Inst::Copy(x, q));
+        self.emit(Inst::Push(Place::local(l), Opnd::Local(x)));
+        self.emit(Inst::Bin(i, Bin::Add, Opnd::Local(i), one, I64));
+        self.emit(Inst::Jump(top));
+        self.patch(out);
+        Ok(self.val(t, l))
+    }
+    /// `a.TryAdd(b)`, `a.WrappingAdd(b)`, `a.SaturatingAdd(b)`: enteros que no fallan al salirse.
+    fn integer(&mut self, k: crate::ir::IntKind, v: Val, n: &Ident, args: &[Arg], s: Span) -> Out<Option<Val>> {
+        let Some((kind, op)) = ["Try", "Wrapping", "Saturating"].into_iter().find_map(|p| n.name.strip_prefix(p).map(|o| (p, o))) else { return Ok(None) };
+        let (wrap, over) = match op { "Add" => (Bin::WrapAdd, Bin::OverAdd), "Sub" => (Bin::WrapSub, Bin::OverSub), "Mul" => (Bin::WrapMul, Bin::OverMul), _ => return Ok(None) };
+        let [Arg { label: None, value }] = args else { return self.err(s, "NX-E0111", format!("`{}` lleva un argumento", n.name)); };
+        let t = v.ty;
+        let v = self.freeze(v, value);
+        let y = self.expr(value, Some(t))?;
+        self.expect(&y, t, value.span)?;
+        if y.ty == NEVER { return Ok(Some(y)); }
+        let (a, b) = (self.scalar(v), self.scalar(y));
+        self.at = s;
+        let r = self.tmp(t);
+        self.emit(Inst::Bin(r, wrap, a.clone(), b.clone(), t));
+        if kind == "Wrapping" { return Ok(Some(self.val(t, r))); }
+        let c = self.tmp(BOOL);
+        self.emit(Inst::Bin(c, over, a.clone(), b.clone(), t));
+        let zero = Opnd::Const(Const::Int(0));
+        if kind == "Try" {
+            let rt = self.c.types.add(Ty::Adt(self.c.result, vec![t, I64]));
+            let out = self.owned_tmp(rt);
+            let fits = self.br_false(Opnd::Local(c));
+            self.emit(Inst::MakeEnum(out, 1, vec![Opnd::Const(Const::Int(30))]));
+            let end = self.jump();
+            self.patch(fits);
+            self.emit(Inst::MakeEnum(out, 0, vec![Opnd::Local(r)]));
+            self.patch(end);
+            return Ok(Some(self.val(rt, out)));
+        }
+        let fits = self.br_false(Opnd::Local(c));
+        // ¿Se sale por abajo?
+        let (low, high) = k.range();
+        match (op, k.signed()) {
+            ("Add", true) => { self.emit(Inst::Bin(c, Bin::Lt, b, zero, t)); }
+            ("Sub", true) => { self.emit(Inst::Bin(c, Bin::Gt, b, zero, t)); }
+            ("Mul", true) => {
+                let (x, y) = (self.tmp(BOOL), self.tmp(BOOL));
+                self.emit(Inst::Bin(x, Bin::Lt, a, zero.clone(), t));
+                self.emit(Inst::Bin(y, Bin::Lt, b, zero, t));
+                self.emit(Inst::Bin(c, Bin::Ne, Opnd::Local(x), Opnd::Local(y), BOOL));
+            }
+            (op, _) => { self.emit(Inst::Const(c, Const::Bool(op == "Sub"))); }
+        }
+        let up = self.br_false(Opnd::Local(c));
+        self.emit(Inst::Const(r, Const::Int(low)));
+        let end = self.jump();
+        self.patch(up);
+        self.emit(Inst::Const(r, Const::Int(high)));
+        self.patch(end);
+        self.patch(fits);
+        Ok(Some(self.val(t, r)))
+    }
     fn no_field<X>(&mut self, t: T, n: &Ident) -> Out<X> {
         let has = self.c.own_method(t, &n.name).is_some() || !self.c.trait_methods(t, &n.name).is_empty();
-        let d = self.diag(n.span, "NX-E0101", format!("`{}` no tiene un campo `{}`", self.n(t), n.name));
+        let d = self.diag(n.span, "NX-E1402", format!("`{}` no tiene un campo `{}`", self.n(t), n.name));
         Err(if has { d.help(format!("`{}` es un método: llámalo con `{}()`", n.name, n.name)) } else { d })
     }
 
@@ -824,7 +936,7 @@ impl<'c> Lower<'c> {
                 if el.is_none() {
                     // El primer elemento con tipo propio decide.
                     if items.is_empty() {
-                        return self.err(e.span, "NX-E0105", "no sé de qué tipo es este `[]`").help2("escribe el tipo: `var xs: Array<I64> = []`");
+                        return self.err(e.span, "NX-E0103", "no sé de qué tipo es este `[]`").help2("escribe el tipo: `var xs: Array<I64> = []`");
                     }
                 }
                 let snap: Vec<bool> = (0..items.len()).map(|i| items[i + 1..].iter().any(has_effects)).collect();
@@ -832,7 +944,7 @@ impl<'c> Lower<'c> {
                 for (i, x) in items.iter().enumerate() {
                     let v = self.expr(x, el)?;
                     if let Some(t) = el { self.expect(&v, t, x.span)?; } else if v.ty != NEVER { el = Some(v.ty); }
-                    if self.c.has_refs(v.ty) { return self.err(x.span, "NX-E1204", "una closure que presta variables no puede guardarse en un Array"); }
+                    if self.c.has_refs(v.ty) { return self.err(x.span, "NX-E1104", "una closure que presta variables no puede guardarse en un Array"); }
                     ops.push(self.held(v, snap[i], x.span)?);
                 }
                 let t = self.c.array(el.unwrap_or(UNIT));
@@ -859,9 +971,9 @@ impl<'c> Lower<'c> {
                     }
                     self.can_write(p, e.span)?;
                     match self.root_var(p.base).map(|v| v.kind) {
-                        Some(VarKind::View) => return self.err(e.span, "NX-E0202", format!("`{}` se recibió con `view`: no es tuyo para moverlo", self.lname(p.base))),
-                        Some(VarKind::Own) => return self.err(e.span, "NX-E0202", format!("`{}` es de la closure, que puede llamarse otra vez: no se puede dejar vacío", self.lname(p.base))).help2("usa `Replace(edit x, nuevo)`, o entrega una copia"),
-                        Some(VarKind::Edit) => return self.err(e.span, "NX-E0202", format!("`{}` se recibió con `edit`: no se puede dejar vacío", self.lname(p.base))).help2("usa `Replace(edit x, nuevo)`"),
+                        Some(VarKind::View) => return self.err(e.span, "NX-E1105", format!("`{}` se recibió con `view`: no es tuyo para moverlo", self.lname(p.base))),
+                        Some(VarKind::Own) => return self.err(e.span, "NX-E1105", format!("`{}` es de la closure, que puede llamarse otra vez: no se puede dejar vacío", self.lname(p.base))).help2("usa `Replace(edit x, nuevo)`, o entrega una copia"),
+                        Some(VarKind::Edit) => return self.err(e.span, "NX-E1105", format!("`{}` se recibió con `edit`: no se puede dejar vacío", self.lname(p.base))).help2("usa `Replace(edit x, nuevo)`"),
                         _ => {}
                     }
                     if self.c.types.scalar(v.ty) { return Ok(v); }
@@ -924,7 +1036,7 @@ impl<'c> Lower<'c> {
     fn arm_body(&mut self, b: &Block) -> Out<()> {
         self.block(b)?;
         if !self.dead {
-            return self.err(b.span, "NX-E0103", "esta rama termina sin entregar un valor").help2("acaba con `value: x;`");
+            return self.err(b.span, "NX-E1302", "esta rama termina sin entregar un valor").help2("acaba con `value: x;`");
         }
         Ok(())
     }
@@ -1163,7 +1275,7 @@ impl<'c> Lower<'c> {
     }
 
     fn try_(&mut self, x: &Expr, e: &Expr, want: Option<T>) -> Out<Val> {
-        let Some(ret) = self.ret else { return self.err(e.span, "NX-E0105", "para usar `?` en una closure, escribe lo que devuelve: `fn() -> Result<…> { … }`"); };
+        let Some(ret) = self.ret else { return self.err(e.span, "NX-E1111", "para usar `?` en una closure, escribe lo que devuelve: `fn() -> Result<…> { … }`"); };
         let w = want.and_then(|w| match self.c.types.get(ret).clone() {
             Ty::Adt(a, r) if a == self.c.result => Some(self.c.types.add(Ty::Adt(a, vec![w, r[1]]))),
             _ => None,
@@ -1185,7 +1297,7 @@ impl<'c> Lower<'c> {
             _ => false,
         };
         if !compatible || self.gen_item.is_some() {
-            return self.err(e.span, "NX-E0103", format!("`?` devuelve el fallo, así que la función tiene que devolver `{name}`"));
+            return self.err(e.span, "NX-E0115", format!("`?` devuelve el fallo, así que la función tiene que devolver `{name}`"));
         }
         let vt = v.ty;
         let l = match v.k { VK::Tmp(l) => l, _ => { let o = self.own(v, x.span)?; let l = self.owned_tmp(vt); self.emit(Inst::Store(Place::local(l), o)); l } };
@@ -1243,7 +1355,7 @@ impl<'c> Lower<'c> {
                         Some(Ty::Adt(b, args)) if a == b => args,
                         _ => {
                             let t = self.c.adts[a].decl.name.name.clone();
-                            return self.err(e.span, "NX-E0105", format!("no sé qué `{t}<…>` es")).help2(&format!("escribe el tipo: `let x: {t}<…> = …`"));
+                            return self.err(e.span, "NX-E0113", format!("no sé qué `{t}<…>` es")).help2(&format!("escribe el tipo: `let x: {t}<…> = …`"));
                         }
                     }
                 };
@@ -1262,7 +1374,7 @@ impl<'c> Lower<'c> {
     /// Una función usada como valor: closure sin capturas que la llama.
     fn fn_value(&mut self, f: usize, targs: &[T], s: Span) -> Out<Val> {
         let (sig, o) = (self.c.fns[f].sig.clone(), self.c.fns[f].owner);
-        if targs.len() != self.c.owners[o as usize].names.len() { return self.err(s, "NX-E0105", "indica los argumentos de tipo: `F<I64>`"); }
+        if targs.len() != self.c.owners[o as usize].names.len() { return self.err(s, "NX-E0113", "indica los argumentos de tipo: `F<I64>`"); }
         if self.c.fns[f].decl.is_gen { return self.err(s, "NX-E0102", "un generador no se puede pasar como función"); }
         let full: Vec<_> = targs.iter().map(|t| Some(*t)).collect();
         let params: Vec<_> = sig.params.iter().map(|p| (p.mode, self.c.subst(p.ty, o, &full).unwrap())).collect();
@@ -1464,10 +1576,11 @@ impl<'c> Lower<'c> {
         let v = self.place_expr(b, args.iter().any(|a| has_effects(&a.value)))?;
         if v.ty == NEVER { return Ok(v); }
         let Some((f, mut sol)) = self.find_method(v.ty, n, only)? else {
+            if let Ty::Int(k) = *self.c.types.get(v.ty) && let Some(r) = self.integer(k, v.clone(), n, args, e.span)? { return Ok(r); }
             if let Ty::Adt(a, _) = self.c.types.get(v.ty) && let AdtBody::Struct(fs) = &self.c.adts[*a].decl.body && fs.iter().any(|x| x.name.name == n.name) {
                 return self.err(n.span, "NX-E0101", format!("`{}` es un campo; para llamarlo: `(x.{})(…)`", n.name, n.name));
             }
-            let d = self.diag(n.span, "NX-E0101", format!("`{}` no tiene un método `{}`", self.n(v.ty), n.name));
+            let d = self.diag(n.span, "NX-E1402", format!("`{}` no tiene un método `{}`", self.n(v.ty), n.name));
             let near = self.c.methods.iter().flat_map(|m| m.fns.keys()).find(|k| k.eq_ignore_ascii_case(&n.name)).cloned();
             return Err(match near { Some(k) if k != n.name => d.help(format!("¿querías decir `{k}`?")), _ => match n.name.as_str() {
                 "Len" | "Length" | "Size" | "Count" if v.ty == STRING => d.help("`ScalarLen()` cuenta letras y `ByteLen()`, bytes"),
@@ -1490,7 +1603,7 @@ impl<'c> Lower<'c> {
             Mode::Edit => {
                 let temp = v.temp || !matches!(v.k, VK::Place(_));
                 if temp && matches!(b.kind, ExprKind::Name(_) | ExprKind::Field(..)) && let Ok(Some(Item::Const(_))) = self.path_item(b) {
-                    return self.err(e.span, "NX-E0203", format!("`{}` cambiaría una constante", n.name)).help2("cópiala antes: `var x = …`");
+                    return self.err(e.span, "NX-E0105", format!("`{}` cambiaría una constante", n.name)).help2("cópiala antes: `var x = …`");
                 }
                 let p = self.place(v);
                 if !temp {
@@ -1541,7 +1654,7 @@ impl<'c> Lower<'c> {
         let names = self.c.owners[o as usize].names.clone();
         for (i, s) in sol.iter().enumerate() {
             if s.is_none() {
-                return self.err(e.span, "NX-E0105", format!("no puedo deducir `{}` de `{}`", names[i], d.name.name)).help2("escribe el tipo del resultado (`let x: Tipo = …`) o los argumentos: `F<I64>(…)`");
+                return self.err(e.span, "NX-E0113", format!("no puedo deducir `{}` de `{}`", names[i], d.name.name)).help2("escribe el tipo del resultado (`let x: Tipo = …`) o los argumentos: `F<I64>(…)`");
             }
         }
         self.check_bounds(o, &sol, e.span)?;
@@ -1558,14 +1671,14 @@ impl<'c> Lower<'c> {
         if d.external.is_some() {
             for p in &sig.params {
                 let t = self.c.subst(p.ty, o, &sol).unwrap();
-                if p.mode == Mode::Move && self.c.has_refs(t) { return self.err(s, "NX-E1204", "la librería de C guarda esta closure, y presta variables que pueden acabar antes").help2("captura con `copy` o `move`"); }
+                if p.mode == Mode::Move && self.c.has_refs(t) { return self.err(s, "NX-E1104", "la librería de C guarda esta closure, y presta variables que pueden acabar antes").help2("captura con `copy` o `move`"); }
             }
             let l = self.owned_tmp(ret);
             let x = self.c.external(f, &ts).unwrap();
             self.emit(x.call(l, out));
             return Ok(self.val(ret, l));
         }
-        if d.is_gen && ts.iter().any(|t| self.c.has_refs(*t)) { return self.err(s, "NX-E1204", "un generador no puede guardar una closure que presta variables").help2("captura con `copy` o `move`"); }
+        if d.is_gen && ts.iter().any(|t| self.c.has_refs(*t)) { return self.err(s, "NX-E1110", "un generador no puede guardar una closure que presta variables").help2("captura con `copy` o `move`"); }
         if ts.iter().any(|t| self.c.types.too_deep(*t)) { return self.err(s, "NX-E0003", format!("`{}` se llama a sí misma con tipos cada vez más grandes", d.name.name)); }
         if d.body.is_none() && let Some(tr) = self.c.traits.iter().position(|t| t.methods.values().any(|x| *x == f)) {
             // Lo que cumple el lenguaje: aritmética de números y generadores.
@@ -1628,7 +1741,7 @@ impl<'c> Lower<'c> {
         for (i, (p, x)) in refs.iter().enumerate() {
             for (q, y) in &refs[i + 1..] {
                 if !(*x || *y) || !overlap(p, q) { continue; }
-                return self.err(s, "NX-E0204", format!("`{}` se pasa con `edit` y otra vez en la misma llamada", self.lname(p.base)));
+                return self.err(s, "NX-E1105", format!("`{}` se pasa con `edit` y otra vez en la misma llamada", self.lname(p.base)));
             }
         }
         Ok(())

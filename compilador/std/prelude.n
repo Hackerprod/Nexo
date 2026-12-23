@@ -385,33 +385,6 @@ extend Map<K, V> {
     }
 }
 
-// Aritmética que avisa en vez de parar el programa: Err(30) si el resultado no cabe.
-extend I64 {
-    pub fn TryAdd(self: view, other: view I64) -> Result<I64, I64> { return TryAdd(self, other); }
-    pub fn TrySub(self: view, other: view I64) -> Result<I64, I64> {
-        if other < 0 and self > 9223372036854775807 + other { return Err(30); }
-        if other > 0 and self < -9223372036854775808 + other { return Err(30); }
-        return Ok(self - other);
-    }
-    pub fn TryMul(self: view, other: view I64) -> Result<I64, I64> {
-        if self == 0 or other == 0 { return Ok(0); }
-        let low = -9223372036854775808;
-        if self == low or other == low {
-            if self == 1 or other == 1 { return Ok(low); }
-            return Err(30);
-        }
-        // Con los dos signos fuera, el producto cabe si no pasa del máximo.
-        var a = self;
-        var b = other;
-        if a < 0 { a = -a; }
-        if b < 0 { b = -b; }
-        if a <= 9223372036854775807 / b { return Ok(self * other); }
-        // Un caso queda justo fuera: el mínimo.
-        if (self < 0) != (other < 0) and a - 1 == 9223372036854775807 / b and b * (a - 1) == 9223372036854775807 - (b - 1) { return Ok(low); }
-        return Err(30);
-    }
-}
-
 // Entorno simulado para pruebas. Las respuestas salen del archivo JSON que nombra la variable
 // NEXO_MOCK_ENV; sin él, o cuando se acaban, dan Err(-9000).
 @extern("mock_env") fn mockEnv() -> String;

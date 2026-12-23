@@ -427,10 +427,12 @@ impl<'p> Machine<'p, '_> {
                 Bin::Div => round(a / b, c / d), Bin::Rem => round(a % b, c % d),
                 Bin::Lt => truth(a < b), Bin::Le => truth(a <= b), Bin::Gt => truth(a > b), Bin::Ge => truth(a >= b),
                 Bin::Eq => truth(a == b), Bin::Ne => truth(a != b),
+                _ => unreachable!("solo enteros"),
             });
         }
         let (a, b) = (int(&a), int(&b));
         let kind = match self.def(t) { TyDef::Int(k) => *k, _ => IntKind::I64 };
+        if let Some(v) = modular(op, kind, a, b) { return Ok(v); }
         if kind == IntKind::I64 {
             let (value, verb) = match op {
                 Bin::Add => (a.checked_add(b), "sumar"),
@@ -442,6 +444,7 @@ impl<'p> Machine<'p, '_> {
                 Bin::Lt => return Ok(truth(a < b)), Bin::Le => return Ok(truth(a <= b)),
                 Bin::Gt => return Ok(truth(a > b)), Bin::Ge => return Ok(truth(a >= b)),
                 Bin::Eq => return Ok(truth(a == b)), Bin::Ne => return Ok(truth(a != b)),
+                _ => unreachable!(),
             };
             return match value { Some(v) => Ok(V::I(v)), None => fail(format!("desbordamiento al {verb}")) };
         }
@@ -455,6 +458,7 @@ impl<'p> Machine<'p, '_> {
             Bin::Rem => V::I((x % y) as i64),
             Bin::Lt => truth(x < y), Bin::Le => truth(x <= y), Bin::Gt => truth(x > y), Bin::Ge => truth(x >= y),
             Bin::Eq => truth(x == y), Bin::Ne => truth(x != y),
+            _ => unreachable!(),
         })
     }
     fn cast(&self, v: V, from: T, to: T) -> R<V> {
@@ -562,7 +566,7 @@ impl<'p> Machine<'p, '_> {
                 }
                 o.push(')');
             }
-            (V::E(tag, items), TyDef::Enum { name, variants }) => {
+            (V::E(tag, items), TyDef::Enum { name, variants, .. }) => {
                 let (variant, types) = &variants[*tag as usize];
                 let short = short_name(name);
                 if !matches!(short, "Option" | "Result") { let _ = write!(o, "{short}."); }
@@ -661,6 +665,20 @@ fn clone(v: &V) -> V {
 fn int(v: &V) -> i64 { match v { V::I(x) => *x, _ => unreachable!("entero") } }
 fn text(v: &V) -> &str { match v { V::S(s) => s, _ => unreachable!("texto") } }
 fn truth(b: bool) -> V { V::I(i64::from(b)) }
+/// Las operaciones que dan la vuelta, y las que dicen si haría falta.
+fn modular(op: Bin, k: IntKind, a: i64, b: i64) -> Option<V> {
+    let (x, y) = (wide(k, a), wide(k, b));
+    let exact = match op {
+        Bin::WrapAdd | Bin::OverAdd => Some(x + y),
+        Bin::WrapSub | Bin::OverSub => Some(x - y),
+        Bin::WrapMul | Bin::OverMul => x.checked_mul(y),
+        _ => return None,
+    };
+    if matches!(op, Bin::OverAdd | Bin::OverSub | Bin::OverMul) { return Some(truth(exact.is_none_or(|v| v < k.range().0 || v > k.range().1))); }
+    let low = exact.unwrap_or_else(|| x.wrapping_mul(y)) as u64;
+    let shift = 64 - k.bits();
+    Some(V::I(if k.signed() { ((low << shift) as i64) >> shift } else { ((low << shift) >> shift) as i64 }))
+}
 /// Valor matemático de un entero guardado.
 fn wide(k: IntKind, x: i64) -> i128 { if k == IntKind::U64 { i128::from(x as u64) } else { i128::from(x) } }
 fn fit(k: IntKind, x: i128, verb: &str) -> R<V> {

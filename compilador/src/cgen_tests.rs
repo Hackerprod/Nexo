@@ -6,8 +6,8 @@ use std::{cell::RefCell,process::Command,rc::Rc};
 fn every_instruction_compiles_and_runs() {
 
  let types=vec![TyDef::Unit,TyDef::Bool,TyDef::Int(IntKind::I64),TyDef::F64,TyDef::String,TyDef::Array(2),
-  TyDef::Enum{name:"Option<I64>".into(),variants:vec![("None".into(),vec![]),("Some".into(),vec![2])]},
-  TyDef::Gen{func:1,item:2},TyDef::Struct{name:"m.Punto".into(),fields:vec![("x".into(),2),("s".into(),4),("h".into(),9)]},TyDef::Array(8),
+  TyDef::Enum{name:"Option<I64>".into(),variants:vec![("None".into(),vec![]),("Some".into(),vec![2])],close:false},
+  TyDef::Gen{func:1,item:2},TyDef::Struct{name:"m.Punto".into(),fields:vec![("x".into(),2),("s".into(),4),("h".into(),9)],close:false},TyDef::Array(8),
   TyDef::Closure{func:2,caps:vec![("a".into(),CapMode::Ref,5),("k".into(),CapMode::Own,4)]},TyDef::Int(IntKind::I8),TyDef::Int(IntKind::U64),TyDef::F32];
  let l=|t|Local{ty:t,is_ref:false,name:None}; let r=|t|Local{ty:t,is_ref:true,name:None};
  let p=Place::local; let lo=Opnd::Local; let ci=|v|Opnd::Const(Const::Int(v)); let f=|b,i|Place{base:b,proj:vec![Proj::Field(i)]};
@@ -85,8 +85,8 @@ fn random_program(seed:u64)->Program{
   let (a,b,c)=(pick(),pick(),pick());
   types.push(match i%3{
    0=>TyDef::Array(a),
-   1=>TyDef::Struct{name:format!("m.S{i}<x>"),fields:vec![("a".into(),a),("b".into(),b)]},
-   _=>TyDef::Enum{name:format!("E{i}"),variants:vec![("Nada".into(),vec![]),("Uno".into(),vec![a]),("Dos".into(),vec![b,c])]},
+   1=>TyDef::Struct{name:format!("m.S{i}<x>"),fields:vec![("a".into(),a),("b".into(),b)],close:false},
+   _=>TyDef::Enum{name:format!("E{i}"),variants:vec![("Nada".into(),vec![]),("Uno".into(),vec![a]),("Dos".into(),vec![b,c])],close:false},
   });
  }
  let mut g=Builder{r,types,locals:vec![],code:vec![]};
@@ -100,8 +100,8 @@ fn random_program(seed:u64)->Program{
   let x=g.local(3);g.code.push(Inst::Cmp(x,Place::local(a),Place::local(b)));g.code.push(Inst::Print(Place::local(x)));
   let x=g.local(7);g.code.push(Inst::Hash(x,Place::local(a)));g.code.push(Inst::Print(Place::local(x)));
   if t<10{
-   let op=[Bin::Add,Bin::Sub,Bin::Mul,Bin::Div,Bin::Rem,Bin::Lt,Bin::Le,Bin::Gt,Bin::Ge,Bin::Eq,Bin::Ne][g.r.next(11)];
-   let compare=matches!(op,Bin::Lt|Bin::Le|Bin::Gt|Bin::Ge|Bin::Eq|Bin::Ne);
+   let op=[Bin::Add,Bin::Sub,Bin::Mul,Bin::Div,Bin::Rem,Bin::Lt,Bin::Le,Bin::Gt,Bin::Ge,Bin::Eq,Bin::Ne,Bin::WrapAdd,Bin::WrapSub,Bin::WrapMul,Bin::OverAdd,Bin::OverSub,Bin::OverMul][g.r.next(if t<8{17}else{11})];
+   let compare=matches!(op,Bin::Lt|Bin::Le|Bin::Gt|Bin::Ge|Bin::Eq|Bin::Ne|Bin::OverAdd|Bin::OverSub|Bin::OverMul);
    let x=g.local(if compare{10}else{t});
    let right=if t<8&&g.r.next(3)==0{Opnd::Const(Const::Int(g.r.integer(INTS[t as usize])))}else{Opnd::Local(b)};
    g.code.push(Inst::Bin(x,op,Opnd::Local(a),right,t));g.code.push(Inst::Print(Place::local(x)));

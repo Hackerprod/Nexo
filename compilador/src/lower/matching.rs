@@ -16,7 +16,7 @@ impl Lower<'_> {
         let (own, v) = match &e.kind {
             ExprKind::Access(Mode::Edit, x) if !matches!(x.kind, ExprKind::Call(..)) => {
                 let v = self.place_expr(x, true)?;
-                let VK::Place(p) = &v.k else { return self.err(x.span, "NX-E0203", "`edit` va delante de una variable, un campo o un elemento"); };
+                let VK::Place(p) = &v.k else { return self.err(x.span, "NX-E0105", "`edit` va delante de una variable, un campo o un elemento"); };
                 self.can_edit(p, x.span)?;
                 (Own::Edit, v)
             }
@@ -46,7 +46,7 @@ impl Lower<'_> {
             let (mut fails, mut binds) = (vec![], vec![]);
             let pt = self.test(&arm.pat, &p, ty, &mut fails, &mut binds)?;
             for (i, b) in binds.iter().enumerate() {
-                if binds[..i].iter().any(|c| c.name.name == b.name.name) { return self.err(b.name.span, "NX-E0110", format!("`{}` aparece dos veces en el patrón", b.name.name)); }
+                if binds[..i].iter().any(|c| c.name.name == b.name.name) { return self.err(b.name.span, "NX-E0104", format!("`{}` aparece dos veces en el patrón", b.name.name)); }
             }
             let sc = self.push_scope();
             if let Some(g) = &arm.guard {
@@ -59,7 +59,7 @@ impl Lower<'_> {
             // Un brazo que no guarda referencias a lo examinado puede cambiarlo.
             let free = binds.iter().all(|b| b.mode != Mode::Edit && self.c.types.scalar(b.ty));
             if let Some(i) = lent && free { self.borrows[i].place.base = L::MAX; }
-            if is_expr { self.stmts(&arm.body)?; if !self.dead { return self.err(arm.span, "NX-E0103", "este brazo termina sin entregar un valor").help2("acaba con `value: x;`"); } } else { self.stmts(&arm.body)?; }
+            if is_expr { self.stmts(&arm.body)?; if !self.dead { return self.err(arm.span, "NX-E1302", "este brazo termina sin entregar un valor").help2("acaba con `value: x;`"); } } else { self.stmts(&arm.body)?; }
             self.at = arm.span;
             self.pop_scope(sc);
             if let Some(i) = lent { self.borrows[i].place.base = p.base; }
@@ -68,7 +68,7 @@ impl Lower<'_> {
             for f in fails { self.patch(f); }
         }
         if ty != NEVER && let Some(w) = self.missing(&rows, &[ty]) {
-            return self.err(span, "NX-E1303", format!("este `match` no contempla `{}`", w[0])).help2("añade ese caso, o `_ => { … }` para el resto");
+            return self.err(span, "NX-E1304", format!("este `match` no contempla `{}`", w[0])).help2("añade ese caso, o `_ => { … }` para el resto");
         }
         self.at = span;
         if open || arms.is_empty() { self.emit(Inst::Fault(Opnd::Const(Const::Str("match sin caso".into())))); }
@@ -142,10 +142,14 @@ impl Lower<'_> {
             fails.push(self.br_false(Opnd::Local(c)));
         }
         let mut sub = vec![];
+        let first = binds.len();
         for (i, (x, t)) in ps.iter().zip(parts).enumerate() {
             let mut q = p.clone();
             q.proj.push(Proj::Payload(v as u32, i as u32));
             sub.push(self.test(x, &q, t, fails, binds)?);
+        }
+        if self.c.closes(ty) && let Some(b) = binds[first..].iter().find(|b| b.mode == Mode::Move && !self.c.types.scalar(b.ty)) {
+            return self.err(b.name.span, "NX-E0202", format!("`{}` tiene limpieza propia: no se le puede quitar una parte", self.n(ty))).help2("cópiala, o cámbiala por otra con `Replace(edit x, nuevo)`");
         }
         Ok(Pt::Ctor(v, sub))
     }
@@ -161,12 +165,12 @@ impl Lower<'_> {
         match b.mode {
             Mode::View => self.bind_ref(b, VarKind::View),
             Mode::Edit => {
-                if own == Own::View { return self.err(b.name.span, "NX-E0203", "para modificar lo que hay dentro: `match edit x { … }`"); }
+                if own == Own::View { return self.err(b.name.span, "NX-E0105", "para modificar lo que hay dentro: `match edit x { … }`"); }
                 self.bind_ref(b, VarKind::Edit);
             }
             Mode::Move => {
                 if self.c.types.scalar(b.ty) { self.bind_ref(b, VarKind::View); return Ok(()); }
-                if own != Own::Owned { return self.err(b.name.span, "NX-E0202", "este `match` solo mira el valor, no puede sacarle partes").help2("consúmelo: `match move x { … }`"); }
+                if own != Own::Owned { return self.err(b.name.span, "NX-E1105", "este `match` solo mira el valor, no puede sacarle partes").help2("consúmelo: `match move x { … }`"); }
                 let l = self.local(b.ty, false, Some(b.name.name.clone()));
                 self.emit(Inst::Take(l, b.place.clone()));
                 if self.needs_drop(b.ty) { self.cleanup.push(l); }

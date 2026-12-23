@@ -245,7 +245,7 @@ impl<'p> Gen<'p> {
             TyDef::Array(_) => format!("{at}.p=0;{at}.n={at}.c=0;"),
             TyDef::Struct { fields, close, .. } => fields.iter().enumerate()
                 .map(|(i, (_, t))| self.clear(*t, &format!("{at}.f{i}"))).collect::<String>() + &if *close { format!("{at}.vivo=0;") } else { String::new() },
-            TyDef::Enum { .. } => format!("{at}.tag=NX_VACIO;"),
+            TyDef::Enum { close, .. } => format!("{at}.tag=NX_VACIO;") + &if *close { format!("{at}.vivo=0;") } else { String::new() },
             TyDef::Closure { caps, .. } => caps.iter().enumerate().filter(|(_, c)| c.1 == CapMode::Own)
                 .map(|(i, c)| self.clear(c.2, &format!("{at}.c{i}"))).collect(),
             TyDef::Resource(_) => format!("{at}.id=0;"),
@@ -461,7 +461,7 @@ impl<'p> Gen<'p> {
                 }
                 body + "nx_sb_char(b,')');"
             }
-            TyDef::Enum { name, variants } => {
+            TyDef::Enum { name, variants, .. } => {
                 let short = short_name(name);
                 let prefix = if matches!(short, "Option" | "Result") { String::new() } else { format!("{short}.") };
                 let mut cases = String::new();
@@ -524,7 +524,8 @@ impl<'p> Gen<'p> {
                     let _ = write!(fields, "{} f{i};", self.c(*t));
                 }
             }
-            TyDef::Enum { variants, .. } => {
+            TyDef::Enum { variants, close, .. } => {
+                if *close { fields += "nx_bool vivo;"; }
                 fields += if variants.len() < 255 { "uint8_t tag;" } else { "uint32_t tag;" };
                 let mut union = String::new();
                 for (v, (_, payload)) in variants.iter().enumerate() {
@@ -809,8 +810,8 @@ impl<'p> Gen<'p> {
             }
             Inst::MakeEnum(l, v, ops) => {
                 let (d, t) = dest(self, l);
-                let TyDef::Enum { variants, .. } = self.def(t) else { unreachable!("MakeEnum") };
-                format!("{d}.tag={v};") + &self.fill(ops.iter().zip(variants[*v as usize].1.iter().copied()).enumerate()
+                let TyDef::Enum { variants, close, .. } = self.def(t) else { unreachable!("MakeEnum") };
+                format!("{d}.tag={v};{}", if *close { format!("{d}.vivo=1;") } else { String::new() }) + &self.fill(ops.iter().zip(variants[*v as usize].1.iter().copied()).enumerate()
                     .map(|(i, (o, t))| (format!("{d}.u.v{v}.f{i}"), o, t)))
             }
             Inst::MakeArray(l, ops) => {
@@ -839,7 +840,7 @@ impl<'p> Gen<'p> {
                 let (d, _) = dest(self, l);
                 let (p, t) = self.place(p, at);
                 match self.def(t) {
-                    TyDef::Struct { close: true, .. } => format!("{d}={p}.vivo;"),
+                    TyDef::Struct { close: true, .. } | TyDef::Enum { close: true, .. } => format!("{d}={p}.vivo;"),
                     TyDef::Gen { .. } => format!("{d}={p}!=0;"),
                     _ => format!("{d}=1;"),
                 }
@@ -922,6 +923,7 @@ impl<'p> Gen<'p> {
     fn binary(&mut self, d: &str, op: Bin, x: &str, y: &str, right: &Opnd, t: T, at: &str) -> String {
         let sign = match op {
             Bin::Lt => "<", Bin::Le => "<=", Bin::Gt => ">", Bin::Ge => ">=", Bin::Eq => "==", Bin::Ne => "!=",
+            Bin::WrapAdd | Bin::WrapSub | Bin::WrapMul | Bin::OverAdd | Bin::OverSub | Bin::OverMul => "",
             Bin::Add => "+", Bin::Sub => "-", Bin::Mul => "*", Bin::Div => "/", Bin::Rem => "%",
         };
         if matches!(op, Bin::Lt | Bin::Le | Bin::Gt | Bin::Ge | Bin::Eq | Bin::Ne) { return format!("{d}={x}{sign}{y};"); }
@@ -939,7 +941,14 @@ impl<'p> Gen<'p> {
         if known == Some(0) && matches!(op, Bin::Div | Bin::Rem) { return format!("nx_fail({at},\"división por cero\");"); }
         let zero = if known.is_some_and(|v| v != 0) { String::new() } else { format!("if(NX_UNLIKELY({y}==0))nx_fail({at},\"división por cero\");") };
         let minus = k.signed() && known.is_none_or(|v| v == -1);
+        let (c, n) = (int_c(*k), k.name());
         match op {
+            Bin::WrapAdd => format!("(void)nx_add_{n}({x},{y},&{d});"),
+            Bin::WrapSub => format!("(void)nx_sub_{n}({x},{y},&{d});"),
+            Bin::WrapMul => format!("(void)nx_mul_{n}({x},{y},&{d});"),
+            Bin::OverAdd => format!("{{{c} r;{d}=nx_add_{n}({x},{y},&r);}}"),
+            Bin::OverSub => format!("{{{c} r;{d}=nx_sub_{n}({x},{y},&r);}}"),
+            Bin::OverMul => format!("{{{c} r;{d}=nx_mul_{n}({x},{y},&r);}}"),
             Bin::Add => checked("add", "sumar"),
             Bin::Sub => checked("sub", "restar"),
             Bin::Mul => checked("mul", "multiplicar"),

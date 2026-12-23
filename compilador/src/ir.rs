@@ -74,7 +74,7 @@ pub enum TyDef {
     /// `close`: tiene limpieza propia, así que hay que saber si ya se entregó.
     Struct { name: String, fields: Vec<(String, T)>, close: bool },
     /// `Option` es {None, Some(T)} y `Result` es {Ok(T), Err(E)}: sin trato especial.
-    Enum { name: String, variants: Vec<(String, Vec<T>)> },
+    Enum { name: String, variants: Vec<(String, Vec<T>)>, close: bool },
     /// Entorno de una closure: `Field(i)` es la captura i. Si es `CapMode::Ref`, la captura
     /// guarda un puntero y `Field(i)` designa directamente el lugar apuntado. La función
     /// recibe el entorno como primer parámetro (`is_ref`) y se llama con `Call` normal.
@@ -131,7 +131,13 @@ pub enum Arg {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Bin { Add, Sub, Mul, Div, Rem, Lt, Le, Gt, Ge, Eq, Ne }
+pub enum Bin {
+    Add, Sub, Mul, Div, Rem, Lt, Le, Gt, Ge, Eq, Ne,
+    /// Enteros que dan la vuelta en vez de fallar.
+    WrapAdd, WrapSub, WrapMul,
+    /// ¿Se sale el resultado? Dan Bool.
+    OverAdd, OverSub, OverMul,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Un { Neg, Not }
@@ -250,8 +256,8 @@ pub fn needs_drop(types: &[TyDef], t: T) -> bool {
         // Un array rompe los ciclos de tipos recursivos, así que esto siempre termina.
         TyDef::String | TyDef::Array(_) | TyDef::Resource(_) | TyDef::Gen { .. } => true,
         TyDef::Struct { fields, close, .. } => *close || fields.iter().any(|(_, t)| needs_drop(types, *t)),
-        TyDef::Enum { variants, .. } => {
-            variants.iter().any(|(_, p)| p.iter().any(|t| needs_drop(types, *t)))
+        TyDef::Enum { variants, close, .. } => {
+            *close || variants.iter().any(|(_, p)| p.iter().any(|t| needs_drop(types, *t)))
         }
         TyDef::Closure { caps, .. } => {
             caps.iter().any(|(_, m, t)| *m == CapMode::Own && needs_drop(types, *t))

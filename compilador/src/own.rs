@@ -50,7 +50,7 @@ pub fn check(f: &Func) -> R<()> {
     let (loc, from) = (f.locs[pc as usize], f.locs[taken[&ids[&l]] as usize]);
     let name = f.locals[l as usize].name.as_deref().unwrap();
     let msg = if loc == from { format!("`{name}` se entrega con `move` dentro de un bucle: en la segunda vuelta ya no está") } else { format!("`{name}` ya se entregó con `move`") };
-    Err(Diag::new(loc.file, loc.start, loc.end, "NX-E0201", msg))
+    Err(Diag::new(loc.file, loc.start, loc.end, "NX-E0202", msg))
 }
 
 const ALLOC: u8 = 1;

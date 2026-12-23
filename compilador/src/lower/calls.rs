@@ -40,14 +40,14 @@ impl Lower<'_> {
             let known = self.c.subst(*pt, o, sol);
             if *mode == Mode::Edit {
                 let ExprKind::Access(Mode::Edit, x) = &e.kind else {
-                    return self.err(e.span, "NX-E1107", "esta función modifica el argumento").help2("escribe `edit` delante");
+                    return self.err(e.span, "NX-E0111", "esta función modifica el argumento").help2("escribe `edit` delante");
                 };
                 let v = self.place_expr(x, later)?;
                 if v.ty == NEVER { out[k] = Some(IArg::Val(Opnd::Const(Const::Unit))); continue; }
                 self.matches(&v, *pt, known, o, sol, e.span)?;
                 if known.is_none() { late.push((*pt, v.clone(), e.span)); }
-                let VK::Place(p) = v.k else { return self.err(x.span, "NX-E0203", "`edit` va delante de una variable, un campo o un elemento"); };
-                if v.temp { return self.err(x.span, "NX-E0203", "`edit` va delante de una variable, un campo o un elemento"); }
+                let VK::Place(p) = v.k else { return self.err(x.span, "NX-E0105", "`edit` va delante de una variable, un campo o un elemento"); };
+                if v.temp { return self.err(x.span, "NX-E0105", "`edit` va delante de una variable, un campo o un elemento"); }
                 self.can_edit(&p, x.span)?;
                 self.borrows.push(Borrow { place: p.clone(), excl: false, why: "otro argumento lo va a modificar", owner: None });
                 out[k] = Some(IArg::Ref(p));
@@ -74,7 +74,7 @@ impl Lower<'_> {
         for (k, p) in params.iter().enumerate() {
             if out[k].is_some() { continue; }
             let d = defaults[k].as_ref().unwrap();
-            let Some(t) = self.c.subst(p.2, o, sol) else { return self.err(s, "NX-E0105", format!("falta el argumento `{}`", p.0)); };
+            let Some(t) = self.c.subst(p.2, o, sol) else { return self.err(s, "NX-E0113", format!("falta el argumento `{}`", p.0)); };
             let v = self.elsewhere(module, |l| { let v = l.expr(d, Some(t))?; l.expect(&v, t, d.span)?; Ok(v) })?;
             out[k] = Some(if by_ref(&self.c.types, p.1, t) { IArg::Ref(self.place(v)) } else { IArg::Val(self.held(v, false, s)?) });
         }
@@ -131,11 +131,11 @@ impl Lower<'_> {
         let out = self.args_gen(&params, &[], self.module, o, &mut sol, args, e.span)?;
         self.borrows.truncate(mark);
         if let Some(i) = sol.iter().position(Option::is_none) {
-            return self.err(e.span, "NX-E0105", format!("no sé qué tipo es `{}` en `{}`", d.generics[i].name.name, d.name.name)).help2("escribe el tipo completo: `let x: Tipo<…> = …`");
+            return self.err(e.span, "NX-E0113", format!("no sé qué tipo es `{}` en `{}`", d.generics[i].name.name, d.name.name)).help2("escribe el tipo completo: `let x: Tipo<…> = …`");
         }
         self.check_bounds(o, &sol, e.span)?;
         let t = self.c.types.add(Ty::Adt(a, sol.into_iter().map(Option::unwrap).collect()));
-        if self.c.has_refs(t) { return self.err(e.span, "NX-E1204", "una closure que presta variables no puede guardarse dentro de otro valor").help2("captura con `copy` o `move`"); }
+        if self.c.has_refs(t) { return self.err(e.span, "NX-E1104", "una closure que presta variables no puede guardarse dentro de otro valor").help2("captura con `copy` o `move`"); }
         let ops: Vec<_> = out.into_iter().map(|a| if let IArg::Val(o) = a { o } else { unreachable!() }).collect();
         for x in &ops { self.release(x); }
         self.at = e.span;
@@ -167,10 +167,10 @@ impl Lower<'_> {
     }
 
     fn edit_arg(&mut self, a: &Arg, snapshot: bool, s: Span) -> Out<(Place, T)> {
-        let ExprKind::Access(Mode::Edit, x) = &a.value.kind else { return self.err(a.value.span, "NX-E1107", "esta función modifica su primer argumento").help2("escribe `edit` delante"); };
+        let ExprKind::Access(Mode::Edit, x) = &a.value.kind else { return self.err(a.value.span, "NX-E0111", "esta función modifica su primer argumento").help2("escribe `edit` delante"); };
         let v = self.place_expr(x, snapshot)?;
-        let VK::Place(p) = v.k else { return self.err(s, "NX-E0203", "`edit` va delante de una variable, un campo o un elemento"); };
-        if v.temp { return self.err(x.span, "NX-E0203", "`edit` va delante de una variable, un campo o un elemento"); }
+        let VK::Place(p) = v.k else { return self.err(s, "NX-E0105", "`edit` va delante de una variable, un campo o un elemento"); };
+        if v.temp { return self.err(x.span, "NX-E0105", "`edit` va delante de una variable, un campo o un elemento"); }
         self.can_edit(&p, x.span)?;
         Ok((p, v.ty))
     }
@@ -265,7 +265,7 @@ impl Lower<'_> {
                     "Push" => {
                         let v = self.expr(&args[1].value, Some(el))?;
                         self.expect(&v, el, args[1].value.span)?;
-                        if self.c.has_refs(el) { return self.err(args[1].value.span, "NX-E1204", "una closure que presta variables no puede guardarse en un Array"); }
+                        if self.c.has_refs(el) { return self.err(args[1].value.span, "NX-E1104", "una closure que presta variables no puede guardarse en un Array"); }
                         let o = self.own(v, args[1].value.span)?;
                         self.at = s;
                         self.emit(Inst::Push(p, o));

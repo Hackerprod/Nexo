@@ -12,7 +12,7 @@ impl Lower<'_> {
         let list: Vec<(CapKind, Ident)> = match &c.captures {
             Some(l) => {
                 if let Some(n) = free.iter().find(|n| !l.iter().any(|c| c.1.name == n.name)) {
-                    return self.err(n.span, "NX-E0101", format!("la closure usa `{}` y no lo captura", n.name)).help2(&format!("añádelo a la lista: `fn [view {}]`", n.name));
+                    return self.err(n.span, "NX-E1101", format!("la closure usa `{}` y no lo captura", n.name)).help2(&format!("añádelo a la lista: `fn [view {}]`", n.name));
                 }
                 l.clone()
             }
@@ -41,7 +41,7 @@ impl Lower<'_> {
                 let e = Expr { kind: ExprKind::Name(n.name.clone()), span: n.span };
                 let e = if *k == CapKind::Move && !scalar { Expr { kind: ExprKind::Access(Mode::Move, Box::new(e)), span: n.span } } else { e };
                 let x = self.expr(&e, None)?;
-                if self.c.has_refs(x.ty) { return self.err(n.span, "NX-E1204", "no se puede capturar una closure que presta variables"); }
+                if self.c.has_refs(x.ty) { return self.err(n.span, "NX-E1104", "no se puede capturar una closure que presta variables"); }
                 let o = self.held(x, true, n.span)?;
                 args.push(IArg::Val(o));
             }
@@ -54,7 +54,7 @@ impl Lower<'_> {
             let t = match (&p.ty, hint) {
                 (Some(t), _) => self.ty(t)?,
                 (None, Some(t)) => t,
-                _ => return self.err(p.name.span, "NX-E0105", format!("no sé de qué tipo es `{}`", p.name.name)).help2(&format!("escríbelo: `{}: {} Tipo`", p.name.name, mode_name(p.mode))),
+                _ => return self.err(p.name.span, "NX-E0113", format!("no sé de qué tipo es `{}`", p.name.name)).help2(&format!("escríbelo: `{}: {} Tipo`", p.name.name, mode_name(p.mode))),
             };
             params.push((p.name.name.clone(), p.mode, t));
         }

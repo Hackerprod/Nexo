@@ -211,7 +211,7 @@ impl Checker {
         }
         if need_main {
             let Some((Item::Fn(m), _)) = self.modules[root].items.get("Main") else {
-                return Err(Diag::new(self.modules[root].file, 0, 0, "NX-E0109", "falta la función de entrada `fn Main()`"));
+                return Err(Diag::new(self.modules[root].file, 0, 0, "NX-E0112", "falta la función de entrada `fn Main()`"));
             };
             let m = *m;
             let (sig, d) = (self.fns[m].sig.clone(), self.fns[m].decl.clone());
@@ -221,7 +221,7 @@ impl Checker {
                 _ => false,
             };
             if !sig.params.is_empty() || !ok || d.is_gen || !d.generics.is_empty() {
-                return Err(self.diag(root, d.name.span, "NX-E0109", "`Main` no lleva parámetros y devuelve `()` o `Result<(), E>`, con E imprimible"));
+                return Err(self.diag(root, d.name.span, "NX-E0112", "`Main` no lleva parámetros y devuelve `()` o `Result<(), E>`, con E imprimible"));
             }
         }
         self.drain()?;
@@ -351,7 +351,7 @@ impl Checker {
 
     fn add_item(&mut self, m: usize, n: &Ident, it: Item, public: bool) -> R<()> {
         if self.modules[m].items.insert(n.name.clone(), (it, public)).is_some() {
-            return Err(self.diag(m, n.span, "NX-E0110", format!("`{}` ya está declarado en este módulo", n.name)));
+            return Err(self.diag(m, n.span, "NX-E0104", format!("`{}` ya está declarado en este módulo", n.name)));
         }
         Ok(())
     }
@@ -515,21 +515,6 @@ impl Checker {
         }
         self.check_layouts()?;
         for a in 0..self.adts.len() { self.check_growth(a)?; }
-        for a in 0..self.adts.len() {
-            let (d, m) = (self.adts[a].decl.clone(), self.adts[a].module);
-            let types: Vec<(T, Span)> = match &d.body {
-                AdtBody::Struct(fs) => self.adts[a].parts[0].iter().copied().zip(fs.iter().map(|f| f.ty.span)).collect(),
-                AdtBody::Handle(_) => vec![],
-                AdtBody::Enum(vs) => self.adts[a].parts.concat().into_iter().zip(vs.iter().flat_map(|v| v.payload.iter().map(|t| t.span))).collect(),
-            };
-            for (t, s) in types {
-                for c in self.adts[a].derives.clone() {
-                    if !self.types.has_param(t) && !self.has_cap(t, c) {
-                        return Err(self.diag(m, s, "NX-E1403", format!("no se puede derivar {}: `{}` no lo tiene", c.name(), self.tname(t))));
-                    }
-                }
-            }
-        }
         for (i, ty) in consts.iter().enumerate() {
             let m = self.consts[i].module;
             self.consts[i].decl_ty = self.ty(ty, &TyEnv { module: m, names: &[] })?;
@@ -624,8 +609,8 @@ impl Checker {
                 let ts = tr.as_ref().unwrap().1.span;
                 self.check_orphan(tid, t, m, ts)?;
                 if tid == self.cap_trait(Cap::Copy) { return Err(self.diag(m, ts, "NX-E0110", "`Copy` no se implementa: lo tiene todo valor cuyas partes se pueden copiar")); }
-                if tid == self.lang.resource && !matches!(self.types.get(t), Ty::Adt(a, _) if matches!(self.adts[*a].decl.body, AdtBody::Struct(_))) {
-                    return Err(self.diag(m, ty.span, "NX-E1502", "solo un `struct` tiene limpieza propia").help("guarda el valor dentro de un struct e implementa `Resource` para él"));
+                if tid == self.lang.resource && !matches!(self.types.get(t), Ty::Adt(a, _) if !matches!(self.adts[*a].decl.body, AdtBody::Handle(_))) {
+                    return Err(self.diag(m, ty.span, "NX-E1502", "solo un `struct` o un `enum` tiene limpieza propia").help("guarda el valor dentro de un struct e implementa `Resource` para él"));
                 }
                 if let Some(c) = self.lang.caps.iter().find(|c| c.0 == tid).map(|c| c.1) && matches!(self.types.get(t), Ty::Adt(a, _) if self.adts[*a].derives.contains(&c)) {
                     return Err(self.diag(m, ty.span, "NX-E1313", format!("`{}` ya deriva `{}`", self.tname(t), c.name())).help(format!("quita `{}` de su `@derive`", c.name())));
@@ -640,6 +625,21 @@ impl Checker {
             self.methods.push(Methods { owner: o, ty: t, module: m, tr: tr2, assoc: chosen, fns });
         }
         for (i, m, span) in late { self.check_impl(i, m, span)?; }
+        for a in 0..self.adts.len() {
+            let (d, m) = (self.adts[a].decl.clone(), self.adts[a].module);
+            let types: Vec<(T, Span)> = match &d.body {
+                AdtBody::Struct(fs) => self.adts[a].parts[0].iter().copied().zip(fs.iter().map(|f| f.ty.span)).collect(),
+                AdtBody::Handle(_) => vec![],
+                AdtBody::Enum(vs) => self.adts[a].parts.concat().into_iter().zip(vs.iter().flat_map(|v| v.payload.iter().map(|t| t.span))).collect(),
+            };
+            for (t, s) in types {
+                for c in self.adts[a].derives.clone() {
+                    if !self.types.has_param(t) && !self.has_cap(t, c) {
+                        return Err(self.diag(m, s, "NX-E1403", format!("no se puede derivar {}: `{}` no lo tiene", c.name(), self.tname(t))));
+                    }
+                }
+            }
+        }
         Ok(())
     }
 
@@ -660,7 +660,7 @@ impl Checker {
         for (n, tf) in &want {
             let Some(f) = self.methods[i].fns.get(n).copied() else {
                 if self.fns[*tf].decl.body.is_some() { continue; }
-                return Err(self.diag(m, span, "NX-E1318", format!("falta el método `{n}` que pide `{}`", self.traits[tid].name)));
+                return Err(self.diag(m, span, "NX-E1502", format!("falta el método `{n}` que pide `{}`", self.traits[tid].name)));
             };
             // El método tiene sus propios parámetros de tipo: primero van los del `impl`.
             let own = self.own_params(f);
@@ -676,12 +676,12 @@ impl Checker {
                 && a.params.iter().zip(&b.params).all(|(x, y)| x.mode == y.mode && self.subst(x.ty, o, &args) == Some(y.ty))
                 && self.subst(a.ret, o, &args) == Some(b.ret);
             if !same {
-                return Err(self.diag(self.fns[f].module, self.fns[f].decl.name.span, "NX-E1318", format!("la firma de `{n}` no coincide con la de `{}`", self.traits[tid].name)));
+                return Err(self.diag(self.fns[f].module, self.fns[f].decl.name.span, "NX-E1502", format!("la firma de `{n}` no coincide con la de `{}`", self.traits[tid].name)));
             }
         }
         for (n, f) in &self.methods[i].fns {
             if !want.iter().any(|w| w.0 == *n) {
-                return Err(self.diag(m, self.fns[*f].decl.name.span, "NX-E1318", format!("`{}` no tiene un método `{n}`", self.traits[tid].name)));
+                return Err(self.diag(m, self.fns[*f].decl.name.span, "NX-E1502", format!("`{}` no tiene un método `{n}`", self.traits[tid].name)));
             }
         }
         Ok(())
@@ -741,13 +741,13 @@ impl Checker {
                 },
             };
             if d.is_gen && !(p.mode == Mode::Move || p.mode == Mode::View && self.types.scalar(ty)) {
-                return Err(self.diag(m, p.name.span, "NX-E1204", "un generador guarda sus parámetros: usa `move` para los valores que no son números ni Bool"));
+                return Err(self.diag(m, p.name.span, "NX-E1110", "un generador guarda sus parámetros: usa `move` para los valores que no son números ni Bool"));
             }
             params.push(PSig { name: p.name.name.clone(), mode: p.mode, ty, default: p.default.clone() });
         }
         let ret = match &d.ret { Some(t) => self.ty(t, &e)?, None => UNIT };
         if d.is_gen && d.ret.is_none() {
-            return Err(self.diag(m, d.name.span, "NX-E1204", "un generador declara lo que produce: `gen fn F() -> I64`"));
+            return Err(self.diag(m, d.name.span, "NX-E1110", "un generador declara lo que produce: `gen fn F() -> I64`"));
         }
         if d.external.is_some() == d.body.is_some() && (d.external.is_some() || self.traits.iter().all(|t| Some(t.owner) != outer_owner)) {
             return Err(self.diag(m, d.name.span, "NX-E0002", if d.body.is_some() { "una función `@extern` no lleva cuerpo" } else { "falta el cuerpo de la función" }));
@@ -904,7 +904,7 @@ impl Checker {
                 match self.resolve_path(m, &u.path) {
                     Ok(it) => {
                         if self.modules[m].items.get(&u.alias.name).is_some_and(|x| x.0 == it) {
-                            return Err(self.diag(m, u.alias.span, "NX-E0110", format!("`{}` ya está importado", u.alias.name)));
+                            return Err(self.diag(m, u.alias.span, "NX-E1309", format!("`{}` ya está importado", u.alias.name)));
                         }
                         self.add_item(m, &u.alias, it, p)?;
                     }
@@ -1333,7 +1333,7 @@ impl Checker {
                     match &d.body {
                         AdtBody::Struct(fs) => TyDef::Struct { name, fields: fs.iter().map(|f| f.name.name.clone()).zip(self.parts(a, &args, 0)).collect(), close: self.closes(i as T) },
                         AdtBody::Handle(close) => TyDef::Handle { name, close: close.clone() },
-                        AdtBody::Enum(vs) => TyDef::Enum { name, variants: vs.iter().enumerate().map(|(v, x)| (x.name.name.clone(), self.parts(a, &args, v))).collect() },
+                        AdtBody::Enum(vs) => TyDef::Enum { name, variants: vs.iter().enumerate().map(|(v, x)| (x.name.name.clone(), self.parts(a, &args, v))).collect(), close: self.closes(i as T) },
                     }
                 }
                 Ty::Closure(c) => {
