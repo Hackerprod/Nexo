@@ -64,6 +64,7 @@ impl Lower<'_> {
                 _ => self.expr(e, known)?,
             };
             if v.ty == NEVER { out[k] = Some(IArg::Val(Opnd::Const(Const::Unit))); continue; }
+            if matches!(self.c.types.get(v.ty), Ty::Closure(_) | Ty::Param(..)) { self.given.push((v.ty, e.span)); }
             self.matches(&v, *pt, known, o, sol, e.span)?;
             if known.is_none() { late.push((*pt, v.clone(), e.span)); }
             if *mode == Mode::View && !v.temp && let VK::Place(p) = &v.k { lent.push((p.clone(), false, e.span)); }

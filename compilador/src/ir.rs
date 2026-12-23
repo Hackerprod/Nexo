@@ -266,13 +266,11 @@ pub fn needs_drop(types: &[TyDef], t: T) -> bool {
 }
 
 impl Place {
-    fn visit(&self, f: &mut dyn FnMut(L)) {
-        f(self.base);
-        for p in &self.proj { if let Proj::Index(o) = p { o.visit(f); } }
-    }
+    fn visit(&self, f: &mut dyn FnMut(&Place, bool)) { f(self, false); self.indexes(f); }
+    fn indexes(&self, f: &mut dyn FnMut(&Place, bool)) { for p in &self.proj { if let Proj::Index(o) = p { o.visit(f); } } }
 }
 impl Opnd {
-    fn visit(&self, f: &mut dyn FnMut(L)) { if let Opnd::Local(l) = self { f(*l); } }
+    fn visit(&self, f: &mut dyn FnMut(&Place, bool)) { if let Opnd::Local(l) = self { f(&Place::local(*l), false); } }
 }
 impl Inst {
     /// Local que la instrucción escribe entero.
@@ -289,6 +287,7 @@ impl Inst {
     /// Locales que entrega como operando: si su tipo tiene `needs_drop`, quedan vacíos.
     pub fn moves(&self, f: &mut dyn FnMut(L)) {
         use Inst::*;
+        let f = &mut |p: &Place, _: bool| f(p.base);
         match self {
             Store(_, o) | Cast(_, o, _) | Ret(o) | Yield(o) | Fault(o) | Push(_, o) => o.visit(f),
             MakeStruct(_, v) | MakeEnum(_, _, v) | MakeArray(_, v) => for o in v { o.visit(f); },
@@ -296,14 +295,15 @@ impl Inst {
             _ => {}
         }
     }
-    /// Locales que lee. No cuenta `Drop`, que vale para un local vacío.
-    pub fn reads(&self, f: &mut dyn FnMut(L)) {
+    /// Lugares que usa; el segundo dato dice si solo escribe en él. No cuenta `Drop`, que
+    /// vale para un lugar vacío.
+    pub fn places(&self, f: &mut dyn FnMut(&Place, bool)) {
         use Inst::*;
-        let args = |a: &[Arg], f: &mut dyn FnMut(L)| for a in a { match a { Arg::Val(o) => o.visit(f), Arg::Ref(p) => p.visit(f) } };
+        let args = |a: &[Arg], f: &mut dyn FnMut(&Place, bool)| for a in a { match a { Arg::Val(o) => o.visit(f), Arg::Ref(p) => p.visit(f) } };
         match self {
             Const(..) | Drop(_) | Jump(_) => {}
             Copy(_, p) | Take(_, p) | Ref(_, p) | Hash(_, p) | Format(_, p) | Live(_, p) | Tag(_, p) | Next(_, p) | Len(_, p) | Pop(_, p) | Print(p) => p.visit(f),
-            Store(p, o) => { if !p.proj.is_empty() { p.visit(f); } o.visit(f); }
+            Store(p, o) => { f(p, true); p.indexes(f); o.visit(f); }
             Bin(_, _, a, b, _) => { a.visit(f); b.visit(f); }
             Un(_, _, o, _) | Cast(_, o, _) | Br(o, ..) | Ret(o) | Yield(o) | Fault(o) => o.visit(f),
             Eq(_, a, b) | Cmp(_, a, b) => { a.visit(f); b.visit(f); }

@@ -80,9 +80,11 @@ impl Lower<'_> {
         }
         w.vars.extend(own);
         let changes = w.changes_own.clone();
-        let mut f = w.body(&c.body, params.len() as u32 + 1)?;
+        let open = w.env.open;
+        let (mut f, draft) = w.body(&c.body, params.len() as u32 + 1)?;
         f.name = format!("closure#{id}");
-        crate::own::check(&f)?;
+        if open { self.c.drafts.insert(Node::Closure(id), draft); }
+        if let Some(x) = &c.with { self.c.promises.push(Promise { who: Node::Closure(id), mask: crate::own::mask(Some(x)), at: At::With(self.module, x.clone()) }); }
         self.c.closures[id].mutates |= changes.get();
         self.c.closures[id].ret = f.ret;
         self.c.funcs[func as usize] = Some(f);

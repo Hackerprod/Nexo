@@ -12,6 +12,10 @@ pub fn parse(file: u32, toks: Vec<Token>) -> R<Vec<Decl>> {
     Ok(out)
 }
 
+/// Dónde está escrito un contrato `with`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Contract { Fn, Closure, Bound }
+
 struct P { file: u32, toks: Vec<Token>, i: usize, depth: u32 }
 
 fn show(t: &Tok) -> String {
@@ -318,7 +322,7 @@ impl P {
         let params = self.params(false)?;
         let ret = if self.eat("->") { Some(self.ty()?) } else { None };
         self.provenance()?;
-        let with = self.with_clause()?;
+        let with = self.with_clause(Contract::Fn)?;
         let mut wheres = vec![];
         self.where_clause(&mut generics, Some(&mut wheres))?;
         let span = self.span(start);
@@ -364,20 +368,46 @@ impl P {
         Ok(())
     }
 
-    fn with_clause(&mut self) -> R<Option<With>> {
+    fn with_clause(&mut self, place: Contract) -> R<Option<With>> {
         let start = self.start();
         if !self.eat_kw("with") { return Ok(None); }
         let mut items = vec![];
-        if self.eat("{") {
+        let at = |g: &Self, s: Span, m: String| Diag::new(g.file, s.start, s.end, "NX-E0417", m);
+        if self.is("{") {
+            let open = self.start();
+            self.bump();
+            let mut ops: Vec<Ident> = vec![];
             while !self.is("}") {
-                self.ident("una operación")?;
+                let op = self.ident("una operación: `call`")?;
+                if !matches!(op.name.as_str(), "create" | "copy" | "call" | "resume" | "cancel" | "drop") { return Err(Diag::new(self.file, op.span.start, op.span.end, "NX-E0002", format!("no existe la operación `{}`", op.name)).help("se escribe `with { call(no_io) }`")); }
                 self.need("(")?;
-                self.restrictions(&mut items)?;
+                let mut list = vec![];
+                self.restrictions(&mut list)?;
                 self.need(")")?;
+                if ops.iter().any(|x| x.name == op.name) { return Err(at(self, op.span, format!("`{}` está dos veces", op.name))); }
+                if op.name == "call" { items = list; }
+                ops.push(op);
                 if !self.eat(",") { break; }
             }
             self.need("}")?;
-        } else { self.restrictions(&mut items)?; }
+            let whole = self.span(open);
+            if ops.is_empty() { return Err(at(self, whole, "este contrato está vacío".into()).help("di qué promete: `with { call(no_io) }`")); }
+            for op in &ops {
+                match (op.name.as_str(), place) {
+                    ("call", _) => {}
+                    ("resume" | "cancel", _) | (_, Contract::Fn) => return Err(at(self, op.span, format!("`{}` no es una operación de {}", op.name, if place == Contract::Fn { "una función" } else { "una closure" })).help("aquí solo cabe `call`")),
+                    _ => { self.i -= 1; return Err(Diag::new(self.file, op.span.start, op.span.end, "NX-E0006", format!("el contrato de `{}` todavía no está disponible en esta versión de Nexo", op.name))); }
+                }
+            }
+            if !ops.iter().any(|x| x.name == "call") { return Err(at(self, whole, "falta decir qué promete `call`".into())); }
+        } else {
+            self.restrictions(&mut items)?;
+            if place == Contract::Bound { return Err(at(self, self.span(start), "el contrato de una función recibida dice a qué operación se refiere".into()).help("escribe `with { call(…) }`")); }
+        }
+        for (i, x) in items.iter().enumerate() {
+            if items[..i].iter().any(|y| y.name == x.name) { return Err(at(self, x.span, format!("`{}` está dos veces", x.name))); }
+        }
+        if items.len() > 1 && let Some(x) = items.iter().find(|x| x.name == "unrestricted") { return Err(at(self, x.span, "`unrestricted` no promete nada: va solo".into()).help("quítalo, o quita las demás")); }
         Ok(Some(With { items, span: self.span(start) }))
     }
     fn restrictions(&mut self, out: &mut Vec<Ident>) -> R<()> {
@@ -428,8 +458,8 @@ impl P {
                 }
                 self.need(")")?;
                 let ret = if self.eat("->") { self.ty()? } else { Type { kind: TypeKind::Unit, span: self.span(start) } };
-                self.with_clause()?;
-                out.push(Bound::Call { mutable, params, ret, span: self.span(start) });
+                let with = self.with_clause(Contract::Bound)?;
+                out.push(Bound::Call { mutable, params, ret, with, span: self.span(start) });
             } else { out.push(Bound::Trait(self.ty()?)); }
             if !self.eat_kw("and") { return Ok(()); }
         }
@@ -940,8 +970,8 @@ impl P {
                 let params = self.params(true)?;
                 let ret = if self.eat("->") { Some(self.ty()?) } else { None };
                 self.provenance()?;
-                self.with_clause()?;
-                ExprKind::Closure(Box::new(Closure { captures, params, ret, body: self.block()? }))
+                let with = self.with_clause(Contract::Closure)?;
+                ExprKind::Closure(Box::new(Closure { captures, params, ret, with, body: self.block()? }))
             }
             Tok::Kw("if" | "match") => return self.err_here("encierra esta expresión entre paréntesis"),
             Tok::Kw("extension") => return self.unsupported("la llamada cualificada a una extensión"),

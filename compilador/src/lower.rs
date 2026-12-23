@@ -4,6 +4,7 @@ use crate::ast::*;
 use crate::check::*;
 use crate::diag::{Diag, R};
 use crate::ir::{Arg as IArg, Bin, CapMode, Const, F, Func, Inst, L, Loc, Local, Opnd, Place, Proj, T, Un};
+use crate::own::{At, Draft, Node, Promise};
 use crate::types::*;
 use std::rc::Rc;
 
@@ -81,6 +82,12 @@ pub struct Lower<'c> {
     block_vars: usize,
     /// Cambia algo de lo que la closure capturó para ella.
     changes_own: Rc<std::cell::Cell<bool>>,
+    /// Dónde se nombra cada variable, para señalarla en un error.
+    names: Vec<(L, Span)>,
+    /// Funciones pasadas como argumento, y dónde.
+    given: Vec<(T, Span)>,
+    /// Lo que llama, dicho por su definición: sirve al comprobar código genérico.
+    draft: Draft,
 }
 
 type Out<X> = R<X>;
@@ -93,17 +100,18 @@ pub fn lower_fn(c: &mut Checker, f: usize, args: &[T], id: F) -> R<Func> {
     let ret = c.subst(sig.ret, owner, &full).unwrap();
     let mut name = format!("{}{}", c.fns[f].prefix, d.name.name);
     if !args.is_empty() { name = format!("{name}<{}>", args.iter().map(|a| c.tname(*a)).collect::<Vec<_>>().join(", ")); }
+    let open = env.open;
     let mut l = Lower::new(c, module, Rc::new(env));
     l.at = d.name.span;
     let mut params = vec![];
     for p in &sig.params { params.push((p.name.clone(), p.mode, l.c.subst(p.ty, owner, &full).unwrap())); }
     if d.is_gen { l.gen_item = Some(ret); l.ret = Some(UNIT); } else { l.ret = Some(ret); }
     let n = l.params(&params, d.is_gen);
-    let mut func = l.body(d.body.as_ref().unwrap(), n)?;
+    let (mut func, draft) = l.body(d.body.as_ref().unwrap(), n)?;
     func.name = name;
     if d.is_gen { func.generator = Some(ret); func.ret = UNIT; }
-    crate::own::check(&func)?;
-    if let Some(w) = &d.with { c.with_checks.push((id, w.clone(), module)); }
+    if let Some(w) = &d.with { c.promises.push(Promise { who: if open { Node::Fn(f) } else { Node::Made(id) }, mask: crate::own::mask(Some(w)), at: At::With(module, w.clone()) }); }
+    if open { c.drafts.insert(Node::Fn(f), draft); }
     Ok(func)
 }
 
@@ -138,7 +146,7 @@ impl<'c> Lower<'c> {
         let file = c.modules[module].file;
         Lower {
             c, module, file, env, locals: vec![], code: vec![], locs: vec![], at: Span::default(), vars: vec![], barrier: 0, cleanup: vec![],
-            borrows: vec![], released: vec![], loops: vec![], targets: vec![], ret: None, gen_item: None, dead: false, const_stack: vec![], depth: 0, block_vars: 0, changes_own: Default::default(),
+            borrows: vec![], released: vec![], loops: vec![], targets: vec![], ret: None, gen_item: None, dead: false, const_stack: vec![], depth: 0, block_vars: 0, changes_own: Default::default(), names: vec![], given: vec![], draft: Draft::default(),
         }
     }
 
@@ -219,7 +227,7 @@ impl<'c> Lower<'c> {
         self.locals.len() as u32
     }
 
-    fn body(mut self, b: &Block, params: u32) -> R<Func> {
+    fn body(mut self, b: &Block, params: u32) -> R<(Func, Draft)> {
         self.stmts(b)?;
         self.at = Span { start: b.span.end.saturating_sub(1), end: b.span.end };
         if !self.dead {
@@ -230,7 +238,11 @@ impl<'c> Lower<'c> {
         } else if self.code.is_empty() || self.jumps_to_end() {
             self.emit(Inst::Fault(Opnd::Const(Const::Str("código inalcanzable".into()))));
         }
-        Ok(Func { name: String::new(), params, ret: self.ret.unwrap_or(UNIT), locals: self.locals, code: self.code, locs: self.locs, generator: None })
+        let f = Func { name: String::new(), params, ret: self.ret.unwrap_or(UNIT), locals: self.locals, code: self.code, locs: self.locs, generator: None };
+        crate::own::check(&f, &self.names)?;
+        let mut draft = self.draft;
+        if self.env.open { draft.bits |= crate::own::own_effects(self.c, &f); }
+        Ok((f, draft))
     }
     fn jumps_to_end(&self) -> bool {
         let h = self.here();
@@ -645,6 +657,7 @@ impl<'c> Lower<'c> {
         match &e.kind {
             ExprKind::Name(n) if let Some(v) = self.var(n).cloned() => {
                 let p = Place::local(v.local);
+                self.names.push((v.local, e.span));
                 self.can_read(&p, e.span)?;
                 Ok(Val { ty: v.ty, k: VK::Place(p), temp: false })
             }
@@ -843,7 +856,7 @@ impl<'c> Lower<'c> {
                 let l = self.tmp(v.ty);
                 if v.temp { self.emit(Inst::Take(l, p)); } else {
                     if !self.c.copyable(v.ty) {
-                        let h = if matches!(self.c.types.get(v.ty), Ty::Param(..) | Ty::Assoc { .. }) { format!("pide que se pueda copiar, `{}: Copy`, o entrégalo con `move`", self.n(v.ty)) } else if p.proj.is_empty() { format!("para entregarlo escribe `move {}`", self.lname(p.base)) } else { "sácalo con `Replace`, o recíbelo con `view`".into() };
+                        let h = if matches!(self.c.types.get(v.ty), Ty::Param(..) | Ty::Assoc { .. }) { format!("pide que se pueda copiar, `{}: Copy`, o entrégalo con `move`", self.n(v.ty)) } else if p.proj.is_empty() { format!("para entregarlo escribe `move {}`", self.lname(p.base)) } else if p.proj.iter().all(|x| matches!(x, Proj::Field(_))) { "para llevárselo escribe `move` delante; si se queda donde está, recíbelo con `view`".into() } else { "sácalo con `Replace` o `Pop`, o recíbelo con `view`".into() };
                         return self.err(s, "NX-E0201", format!("`{}` no se puede copiar", self.n(v.ty))).help2(&h);
                     }
                     self.emit(Inst::Copy(l, p));
@@ -967,8 +980,16 @@ impl<'c> Lower<'c> {
                 Mode::Move => {
                     let v = self.place_expr(x, false)?;
                     let VK::Place(p) = &v.k else { return self.err(e.span, "NX-E0002", "`move` va delante de una variable; un valor recién creado ya se entrega solo"); };
+                    if p.proj.iter().any(|x| !matches!(x, Proj::Field(_))) {
+                        return self.err(e.span, "NX-E0006", "no se puede sacar así un elemento de una lista").help2("usa `Pop`, `Replace(edit xs[i], nuevo)` o copia el elemento");
+                    }
+                    // Un tipo con limpieza propia la necesita entera.
                     if !p.proj.is_empty() {
-                        return self.err(e.span, "NX-E0006", "no se puede sacar solo una parte de un valor").help2("usa `Replace(edit x.campo, nuevo)`, `Pop` o copia la parte");
+                        let mut t = self.locals[p.base as usize].ty;
+                        for x in &p.proj {
+                            if self.c.closes(t) { return self.err(e.span, "NX-E0202", format!("`{}` tiene limpieza propia: no se le puede quitar una parte", self.n(t))).help2("cópiala, o cámbiala por otra con `Replace(edit x.campo, nuevo)`"); }
+                            if let (Ty::Adt(a, args), Proj::Field(i)) = (self.c.types.get(t).clone(), x) { t = self.c.parts(a, &args, 0)[*i as usize]; }
+                        }
                     }
                     self.can_write(p, e.span)?;
                     match self.root_var(p.base).map(|v| v.kind) {
@@ -1513,7 +1534,8 @@ impl<'c> Lower<'c> {
         for x in &a { if let IArg::Val(v) = x { self.release(v); } }
         let l = self.owned_tmp(ret);
         self.at = e.span;
-        let func = match *self.c.types.get(ct) { Ty::Closure(i) => self.c.closures[i].func, _ => 0 };
+        let func = match *self.c.types.get(ct) { Ty::Closure(i) => { self.draft.calls.push((Node::Closure(i), e.span)); self.c.closures[i].func } _ => 0 };
+        if let Some(m) = self.c.call_mask(ct) { self.draft.unknown(!m, e.span, format!("llama a una función recibida que no lo promete: pídelo en su cota con `with {{ call(…) }}`")); }
         self.emit(Inst::Call(l, func, a));
         Ok(self.val(ret, l))
     }
@@ -1695,6 +1717,7 @@ impl<'c> Lower<'c> {
         }
         if d.is_gen && ts.iter().any(|t| self.c.has_refs(*t)) { return self.err(s, "NX-E1110", "un generador no puede guardar una closure que presta variables").help2("captura con `copy` o `move`"); }
         if ts.iter().any(|t| self.c.types.too_deep(*t)) { return self.err(s, "NX-E0003", format!("`{}` se llama a sí misma con tipos cada vez más grandes", d.name.name)); }
+        if d.body.is_some() { self.draft.calls.push((Node::Fn(f), s)); }
         if d.body.is_none() && let Some(tr) = self.c.traits.iter().position(|t| t.methods.values().any(|x| *x == f)) {
             // Lo que cumple el lenguaje: aritmética de números y generadores.
             let l = self.owned_tmp(ret);
@@ -1703,7 +1726,11 @@ impl<'c> Lower<'c> {
                 (Some(i), [IArg::Val(a), IArg::Val(b)]) if num => { self.emit(Inst::Bin(l, [Bin::Add, Bin::Sub, Bin::Mul, Bin::Div, Bin::Rem][i], a.clone(), b.clone(), ts[0])); }
                 (None, [IArg::Val(a)]) if num && tr == self.c.lang.neg => { self.emit(Inst::Un(l, Un::Neg, a.clone(), ts[0])); }
                 (None, [IArg::Ref(p)]) if matches!(self.c.types.get(ts[0]), Ty::Gen(..)) => { self.emit(Inst::Next(l, p.clone())); }
-                _ => { self.emit(Inst::Call(l, 0, out)); }
+                _ => {
+                    let n = format!("llama a `{}.{}`, y ese trait no lo promete: escríbelo en su firma con `with`", self.c.traits[tr].name, d.name.name);
+                    self.draft.unknown(!crate::own::mask(d.with.as_ref()), s, n);
+                    self.emit(Inst::Call(l, 0, out));
+                }
             }
             return Ok(self.val(ret, l));
         }
@@ -1726,7 +1753,19 @@ impl<'c> Lower<'c> {
             for b in bs {
                 let b = self.c.subst_bound(b, o, sol);
                 let t = sol[i].unwrap();
-                if self.c.satisfies(t, &b) { continue; }
+                if self.c.satisfies(t, &b) {
+                    if let RBound::Call { mask, .. } = b && mask != 0 {
+                        let at = At::Span(self.file, self.given.iter().rev().find(|x| x.0 == t).map_or(s, |x| x.1));
+                        match *self.c.types.get(t) {
+                            Ty::Closure(i) => self.c.promises.push(Promise { who: Node::Closure(i), mask, at }),
+                            _ => if let Some(m) = self.c.call_mask(t) && mask & !m != 0 {
+                                let who = Node::Bits(mask & !m);
+                                self.c.promises.push(Promise { who, mask, at });
+                            },
+                        }
+                    }
+                    continue;
+                }
                 match &b {
                     RBound::Cap(c) => self.need_cap(t, *c, s)?,
                     RBound::Trait(tr, args, eqs) => {

@@ -52,7 +52,10 @@ impl Lower<'_> {
             if let Some(g) = &arm.guard {
                 let inner = self.push_scope();
                 for b in &binds { self.bind_ref(b, VarKind::View); }
+                self.guard_shape(g)?;
+                let from = self.code.len();
                 if let Some(f) = self.cond(g)? { fails.push(f); }
+                self.guard_effects(from)?;
                 self.pop_scope(inner);
             }
             if ty != NEVER && !self.useful(&rows, std::slice::from_ref(&pt), &[ty]) {
@@ -156,6 +159,34 @@ impl Lower<'_> {
             return self.err(b.name.span, "NX-E0202", format!("`{}` tiene limpieza propia: no se le puede quitar una parte", self.n(ty))).help2("cópiala, o cámbiala por otra con `Replace(edit x, nuevo)`");
         }
         Ok(Pt::Ctor(v, sub))
+    }
+
+    /// Una guarda no modifica, no se queda con nada y no sale de la función.
+    fn guard_shape(&self, e: &Expr) -> Out<()> {
+        let bad = |s: Span, m: &str| self.err(s, "NX-E1305", format!("la condición de un caso solo mira: {m}")).help2("hazlo dentro del caso, o antes del `match`");
+        match &e.kind {
+            ExprKind::Access(Mode::Edit, _) => bad(e.span, "no puede modificar nada con `edit`"),
+            ExprKind::Access(Mode::Move, _) => bad(e.span, "no puede llevarse nada con `move`"),
+            ExprKind::Try(_) => bad(e.span, "`?` saldría de la función"),
+            ExprKind::Call(f, args) => {
+                if matches!(&f.kind, ExprKind::Name(n) if n == "Drop" && self.var(n).is_none()) { return bad(e.span, "no puede soltar un valor"); }
+                self.guard_shape(f)?;
+                args.iter().try_for_each(|a| self.guard_shape(&a.value))
+            }
+            ExprKind::Str(ps) => ps.iter().try_for_each(|p| if let StrPart::Hole(e) = p { self.guard_shape(e) } else { Ok(()) }),
+            ExprKind::Array(v) => v.iter().try_for_each(|e| self.guard_shape(e)),
+            ExprKind::Field(a, _) | ExprKind::Generic(a, _) | ExprKind::Neg(a) | ExprKind::Not(a) | ExprKind::Access(Mode::View, a) => self.guard_shape(a),
+            ExprKind::Index(a, b) | ExprKind::Bin(_, a, b, _) => { self.guard_shape(a)?; self.guard_shape(b) }
+            ExprKind::Range { lo, hi, .. } => { self.guard_shape(lo)?; self.guard_shape(hi) }
+            _ => Ok(()),
+        }
+    }
+    fn guard_effects(&mut self, from: usize) -> Out<()> {
+        if self.env.open { return Ok(()); }
+        let (own, calls) = crate::own::guard(self.c, &self.locals, &self.code, &self.locs, from);
+        if let Some((b, at)) = own { return self.err(Span { start: at.start, end: at.end }, "NX-E1305", format!("la condición de un caso solo mira, y {}", crate::own::does(b))).help2("calcula el valor antes del `match`, o hazlo dentro del caso"); }
+        for (f, at) in calls { self.c.promises.push(Promise { who: Node::Made(f), mask: u8::MAX, at: At::Guard(at) }); }
+        Ok(())
     }
 
     fn bind_ref(&mut self, b: &Bind, kind: VarKind) {

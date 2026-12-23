@@ -29,7 +29,7 @@ pub struct Type { pub kind: TypeKind, pub span: Span }
 #[derive(Clone, Debug)]
 pub enum Bound {
     Trait(Type),
-    Call { mutable: bool, params: Vec<(Mode, Type)>, ret: Type, span: Span },
+    Call { mutable: bool, params: Vec<(Mode, Type)>, ret: Type, with: Option<With>, span: Span },
 }
 #[derive(Clone, Debug)]
 pub struct Generic { pub name: Ident, pub bounds: Vec<Bound> }
@@ -60,7 +60,7 @@ pub struct FnDecl {
     pub span: Span,
 }
 
-/// Restricciones de efectos de la firma.
+/// Lo que se promete no hacer al llamar.
 #[derive(Clone, Debug)]
 pub struct With { pub items: Vec<Ident>, pub span: Span }
 
@@ -116,6 +116,7 @@ pub struct Closure {
     pub captures: Option<Vec<(CapKind, Ident)>>,
     pub params: Vec<Param>,
     pub ret: Option<Type>,
+    pub with: Option<With>,
     pub body: Block,
 }
 

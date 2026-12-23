@@ -7,7 +7,7 @@ impl<T> A for C<T> { fn M(self: view) -> I64 { return 5; } }
 impl<T: A> A for Array<T> { fn M(self: view) -> I64 { var s = 0; for x in self { s += x.M(); } return s; } }
 impl A for I64 { fn M(self: view) -> I64 { return self; } }
 trait Conv<U> { fn A(self: view, u: view U) -> U; }
-impl<T> Conv<T> for C<T> { fn A(self: view, u: view T) -> T { return self.x; } }
+impl<T: Copy> Conv<T> for C<T> { fn A(self: view, u: view T) -> T { return self.x; } }
 enum E { A, B }
 struct M { e: E; t: Option<I64>; n: I64 }
 extend M {
@@ -18,7 +18,7 @@ struct S { a: Array<I64>; b: Array<I64> }
 extend S { fn Leer(self: edit, o: edit Array<I64>) { Push(edit self.a, 1); Push(edit o, 2); } }
 fn Mover(a: edit Array<I64>, b: edit Array<I64>) { match Pop(edit a) { Some(x) => { Push(edit b, x); }, None => {} } }
 const Max: U64 = comptime 18446744073709551615;
-fn Id<T>(x: view T) -> T { return x; }
+fn Id<T: Copy>(x: view T) -> T { return x; }
 fn Main() {
   var v = [1, 2, 3]; Print(move Pop(edit v).Or(0)); Print(v);
   let m = [[1, 2], [8, 9]]; var i = 0; for x in m[i] { Print(x); i = 1; }

@@ -1,5 +1,6 @@
 //! Módulos, declaraciones, firmas e instancias. La bajada de cuerpos está en `lower.rs`.
 use crate::ast::*;
+use crate::own::{At, Draft, Node, Promise};
 use crate::diag::{Diag, R};
 use crate::ir::{self, CapMode, F, IntKind, T, TyDef};
 use crate::types::*;
@@ -44,7 +45,8 @@ pub enum RBound {
     Cap(Cap),
     /// Trait, sus argumentos y los tipos asociados que la cota fija.
     Trait(usize, Vec<T>, Vec<(u32, T)>),
-    Call { mutable: bool, params: Vec<(Mode, T)>, ret: T },
+    /// `mask`: los efectos que promete no tener.
+    Call { mutable: bool, params: Vec<(Mode, T)>, ret: T, mask: u8 },
 }
 
 /// Parámetros genéricos de una declaración: nombres y cotas. Su índice en
@@ -139,14 +141,17 @@ pub struct Checker {
     pub methods: Vec<Methods>,
     pub closures: Vec<ClosureInfo>,
     pub funcs: Vec<Option<ir::Func>>,
-    instances: HashMap<(usize, Vec<T>), F>,
+    pub instances: HashMap<(usize, Vec<T>), F>,
     queue: VecDeque<(usize, Vec<T>, F)>,
     pub errors: Vec<Diag>,
     pub option: usize,
     pub result: usize,
     alias_stack: Vec<usize>,
     /// Funciones con `with …`, para comprobar sus efectos al final.
-    pub with_checks: Vec<(F, With, usize)>,
+    /// Promesas por comprobar cuando se conozcan todas las funciones.
+    pub promises: Vec<Promise>,
+    /// Lo que hace cada función genérica según su definición, y cada closure escrita en una.
+    pub drafts: HashMap<Node, Draft>,
     pub foreign: Vec<ir::Foreign>,
     links: Vec<ir::Link>,
     pub lang: Lang,
@@ -169,7 +174,7 @@ pub fn compile(path: &str, src: &str, need_main: bool) -> Result<ir::Program, (V
     let mut c = Checker {
         files: vec![], modules: vec![], types: Types::new(), owners: vec![], fns: vec![], adts: vec![], traits: vec![],
         consts: vec![], aliases: vec![], methods: vec![], closures: vec![], funcs: vec![], instances: HashMap::new(),
-        queue: VecDeque::new(), errors: vec![], option: 0, result: 0, alias_stack: vec![], with_checks: vec![], foreign: vec![], links: vec![],
+        queue: VecDeque::new(), errors: vec![], option: 0, result: 0, alias_stack: vec![], promises: vec![], drafts: HashMap::new(), foreign: vec![], links: vec![],
         lang: Lang::default(), active: vec![], chosen: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(),
     };
     let r = c.run(path, src, need_main);
@@ -227,6 +232,7 @@ impl Checker {
             }
         }
         self.drain()?;
+        self.promise_traits();
         // Las funciones que se hacen aquí pueden pedir otras instancias, y esas, más.
         let mut i = 0;
         while i < self.funcs.len() {
@@ -241,6 +247,18 @@ impl Checker {
             i += 1;
         }
         Ok(())
+    }
+    /// El método de un `impl` cumple lo que promete el del trait.
+    fn promise_traits(&mut self) {
+        for i in 0..self.methods.len() {
+            let Some((tr, _)) = self.methods[i].tr else { continue };
+            for (n, tf) in self.traits[tr].methods.clone() {
+                let mask = crate::own::mask(self.fns[tf].decl.with.as_ref());
+                let Some(f) = self.methods[i].fns.get(&n).copied().filter(|_| mask != 0) else { continue };
+                let at = At::Span(self.modules[self.fns[f].module].file, self.fns[f].decl.name.span);
+                self.promises.push(Promise { who: Node::Fn(f), mask, at });
+            }
+        }
     }
     fn drain(&mut self) -> R<()> {
         while let Some((f, args, id)) = self.queue.pop_front() {
@@ -263,12 +281,11 @@ impl Checker {
     }
 
     fn check_generic(&mut self, f: usize, args: Vec<T>) {
-        let (n, q, c, w) = (self.funcs.len(), std::mem::take(&mut self.queue), self.closures.len(), self.with_checks.len());
+        let (n, q, c) = (self.funcs.len(), std::mem::take(&mut self.queue), self.closures.len());
         let saved = self.instances.clone();
         self.funcs.push(None);
         if let Err(e) = crate::lower::lower_fn(self, f, &args, n as F) { self.errors.push(*e); self.broken.insert(f); }
         self.funcs.truncate(n);
-        self.with_checks.truncate(w);
         for x in &mut self.closures[c..] { x.func = F::MAX; }
         self.queue = q;
         self.instances = saved;
@@ -915,7 +932,8 @@ impl Checker {
     }
     fn bound(&mut self, b: &Bound, e: &TyEnv) -> R<RBound> {
         Ok(match b {
-            Bound::Call { mutable, params, ret, .. } => RBound::Call {
+            Bound::Call { mutable, params, ret, with, .. } => RBound::Call {
+                mask: crate::own::mask(with.as_ref()),
                 mutable: *mutable,
                 params: params.iter().map(|(m, t)| Ok((*m, self.ty(t, e)?))).collect::<R<_>>()?,
                 ret: self.ty(ret, e)?,
@@ -931,7 +949,7 @@ impl Checker {
         match b {
             RBound::Cap(c) => RBound::Cap(*c),
             RBound::Trait(t, a, eqs) => RBound::Trait(*t, a.iter().map(|x| s(*x)).collect(), eqs.iter().map(|(i, x)| (*i, s(*x))).collect()),
-            RBound::Call { mutable, params, ret } => RBound::Call { mutable: *mutable, params: params.iter().map(|(m, t)| (*m, s(*t))).collect(), ret: s(*ret) },
+            RBound::Call { mutable, params, ret, mask } => RBound::Call { mask: *mask, mutable: *mutable, params: params.iter().map(|(m, t)| (*m, s(*t))).collect(), ret: s(*ret) },
         }
     }
 
@@ -1242,7 +1260,7 @@ impl Checker {
         match b {
             RBound::Cap(c) => self.has_cap(t, *c),
             RBound::Trait(id, args, eqs) => self.conforms(t, *id, args).is_some() && eqs.iter().all(|(i, want)| self.assoc(t, *id, args.clone(), *i) == *want),
-            RBound::Call { mutable, params, ret } => match self.callable(t) {
+            RBound::Call { mutable, params, ret, .. } => match self.callable(t) {
                 Some((p, r, m)) => p == *params && r == *ret && (*mutable || !m),
                 None => false,
             },
@@ -1323,8 +1341,10 @@ impl Checker {
     /// Parámetros, resultado y si necesita `edit` para llamarse.
     pub fn callable(&mut self, t: T) -> Option<(Vec<(Mode, T)>, T, bool)> {
         if let Ty::Closure(i) = self.types.get(t) { let c = &self.closures[*i]; return Some((c.params.clone(), c.ret, c.mutates)); }
-        self.bounds_of(t).into_iter().find_map(|b| match b { RBound::Call { mutable, params, ret } => Some((params, ret, mutable)), _ => None })
+        self.bounds_of(t).into_iter().find_map(|b| match b { RBound::Call { mutable, params, ret, .. } => Some((params, ret, mutable)), _ => None })
     }
+    /// Lo que promete llamar a `t`, si es una función recibida.
+    pub fn call_mask(&mut self, t: T) -> Option<u8> { self.bounds_of(t).into_iter().find_map(|b| match b { RBound::Call { mask, .. } => Some(mask), _ => None }) }
 
     /// Un método de `extend`: `(bloque, función, argumentos genéricos ya fijados)`.
     pub fn own_method(&mut self, t: T, n: &str) -> Option<(usize, usize, Vec<Option<T>>)> {
