@@ -150,6 +150,8 @@ pub struct Checker {
     pub foreign: Vec<ir::Foreign>,
     links: Vec<ir::Link>,
     pub lang: Lang,
+    /// Extensiones que cada módulo activó: de qué módulo y para qué tipo.
+    active: Vec<Vec<(usize, T)>>,
     pub chosen: HashMap<(u32, u32, u32), Chosen>,
     /// Preguntas «¿cumple este trait?» en curso, para no repetirlas sin fin.
     goals: Vec<(T, usize, Vec<T>)>,
@@ -168,7 +170,7 @@ pub fn compile(path: &str, src: &str, need_main: bool) -> Result<ir::Program, (V
         files: vec![], modules: vec![], types: Types::new(), owners: vec![], fns: vec![], adts: vec![], traits: vec![],
         consts: vec![], aliases: vec![], methods: vec![], closures: vec![], funcs: vec![], instances: HashMap::new(),
         queue: VecDeque::new(), errors: vec![], option: 0, result: 0, alias_stack: vec![], with_checks: vec![], foreign: vec![], links: vec![],
-        lang: Lang::default(), chosen: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(),
+        lang: Lang::default(), active: vec![], chosen: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(),
     };
     let r = c.run(path, src, need_main);
     if let Err(e) = r { c.errors.push(*e); }
@@ -298,6 +300,9 @@ impl Checker {
         // La raíz carga `red.n` a su lado; `red.n` carga `red/http.n`.
         let dir = if self.modules[m].parent.is_none() { p.parent().map(Into::into).unwrap_or_default() } else { p.with_extension("") };
         let mods: Vec<_> = decls.iter().filter_map(|(i, d)| match d { Decl::Mod { name, public, foreign, links } if *i == m => Some((name.clone(), *public, *foreign, links.clone())), _ => None }).collect();
+        for (i, (name, ..)) in mods.iter().enumerate() {
+            if mods[..i].iter().any(|x| x.0.name == name.name) { return Err(self.diag(m, name.span, "NX-E1321", format!("el módulo `{}` ya está declarado", name.name)).help("basta con un `mod`; para usarlo desde otro sitio, impórtalo con `use`")); }
+        }
         for (name, public, foreign, links) in mods {
             let file = dir.join(format!("{}.n", name.name));
             let Ok(src) = std::fs::read_to_string(&file) else {
@@ -432,6 +437,7 @@ impl Checker {
         let mut traits = vec![];
         let mut extensions = vec![];
         let mut kinds = vec![];
+        let all = decls.clone();
         for (m, d) in decls {
             match d {
                 Decl::Fn(f) => {
@@ -452,8 +458,10 @@ impl Checker {
                     let mut derives = vec![];
                     for x in &a.derives {
                         match Cap::by_name(&x.name) {
-                            Some(c) if c != Cap::Copy && !derives.contains(&c) => derives.push(c),
-                            _ => return Err(self.diag(m, x.span, "NX-E1403", format!("no se puede derivar `{}`", x.name)).help("se derivan Format, PartialEq, Order, Hash y JsonEncode, cada uno una vez")),
+                            Some(Cap::Copy) => return Err(self.diag(m, x.span, "NX-E0110", "`Copy` no se deriva: lo tiene todo valor cuyas partes se pueden copiar").help("quítalo de la lista")),
+                            Some(c) if derives.contains(&c) => return Err(self.diag(m, x.span, "NX-E1404", format!("`{}` está dos veces", x.name))),
+                            Some(c) => derives.push(c),
+                            _ => return Err(self.diag(m, x.span, "NX-E1404", format!("no se puede derivar `{}`", x.name)).help("se derivan Format, PartialEq, Eq, Order, Hash y JsonEncode")),
                         }
                     }
                     self.add_item(m, &a.name, Item::Adt(self.adts.len()), a.public)?;
@@ -495,9 +503,13 @@ impl Checker {
         self.resolve_uses()?;
         for (o, from, gs, m) in kinds { self.set_kinds(o, from, &gs, m); }
         self.lang = self.find_lang();
-        for (m, p) in extensions {
-            // Las extensiones de un tipo ya son visibles; solo se comprueba que la ruta exista.
-            self.resolve_path(m, &p)?;
+        for (m, d) in &all { self.check_public(*m, d)?; }
+        for i in 0..self.aliases.len() {
+            let (t, m, _) = self.aliases[i].clone();
+            if let Err(mut e) = self.ty(&t, &TyEnv { module: m, names: &[] }) {
+                if e.code == "NX-E1323" { (e.file, e.start, e.end) = (self.modules[m].file, t.span.start, t.span.end); }
+                return Err(e);
+            }
         }
         // Cotas y campos de los tipos.
         for a in 0..self.adts.len() {
@@ -597,7 +609,7 @@ impl Checker {
                 self.finish_fn(id, &[o], Some(t))?;
                 if tr2.is_none() {
                     for other in &self.methods {
-                        if other.tr.is_none() && other.fns.contains_key(&n.name) && self.overlap(other.ty, t) {
+                        if other.tr.is_none() && other.module == m && other.fns.contains_key(&n.name) && self.overlap(other.ty, t) {
                             return Err(self.diag(m, n.span, "NX-E1322", format!("`{}` ya tiene un método `{}`", self.tname(t), n.name)));
                         }
                     }
@@ -620,11 +632,29 @@ impl Checker {
                         return Err(self.diag(m, ty.span, "NX-E1313", format!("`{}` ya implementa `{}`", self.tname(t), self.traits[tid].name)));
                     }
                 }
-                late.push((self.methods.len(), m, ty.span));
+                late.push((self.methods.len(), m, ty.span, tr.as_ref().unwrap().2.iter().map(|a| (a.name.name.clone(), a.ty.as_ref().unwrap().span)).collect::<Vec<_>>()));
             }
             self.methods.push(Methods { owner: o, ty: t, module: m, tr: tr2, assoc: chosen, fns });
         }
-        for (i, m, span) in late { self.check_impl(i, m, span)?; }
+        self.active = vec![vec![]; self.modules.len()];
+        for (m, p) in extensions {
+            // `modulo.Tipo`: las extensiones que `modulo` declara para `Tipo`.
+            let (last, before) = p.split_last().unwrap();
+            let from = match before { [] => m, _ => match self.resolve_path(m, before)? { Item::Module(k) => k, _ => return Err(self.diag(m, before.last().unwrap().span, "NX-E0101", "aquí va un módulo").help("`use extension modulo.Tipo;`")) } };
+            let own = if last.name == "Array" { Some(Ty::Array(UNIT)) } else { builtin(&last.name) };
+            let t = match own {
+                Some(t) => self.types.add(t),
+                None => match self.resolve_path(from, std::slice::from_ref(last)).map_err(|mut e| { e.file = self.modules[m].file; e })? {
+                    Item::Adt(a) => { let o = self.adts[a].owner; let ps = (0..self.owners[o as usize].names.len()).map(|i| self.types.add(Ty::Param(o, i as u32))).collect(); self.types.add(Ty::Adt(a, ps)) }
+                    _ => return Err(self.diag(m, last.span, "NX-E0102", format!("`{}` no es un tipo", last.name))),
+                },
+            };
+            if !self.methods.iter().any(|x| x.tr.is_none() && x.module == from && self.same_head(x.ty, t)) {
+                return Err(self.diag(m, last.span, "NX-E0101", format!("`{}` no tiene ningún `extend` para `{}`", self.modules[from].name, last.name)));
+            }
+            self.active[m].push((from, t));
+        }
+        for (i, m, span, spans) in late { self.check_impl(i, m, span, &spans)?; }
         for a in 0..self.adts.len() {
             let (d, m) = (self.adts[a].decl.clone(), self.adts[a].module);
             let types: Vec<(T, Span)> = match &d.body {
@@ -632,6 +662,10 @@ impl Checker {
                 AdtBody::Handle(_) => vec![],
                 AdtBody::Enum(vs) => self.adts[a].parts.concat().into_iter().zip(vs.iter().flat_map(|v| v.payload.iter().map(|t| t.span))).collect(),
             };
+            if self.adts[a].derives.contains(&Cap::Eq) && !self.adts[a].derives.contains(&Cap::PartialEq) {
+                let s = d.derives.iter().find(|x| x.name == "Eq").unwrap().span;
+                return Err(self.diag(m, s, "NX-E1403", "`Eq` pide también `PartialEq`").help("escribe `@derive(PartialEq, Eq)`"));
+            }
             for (t, s) in types {
                 for c in self.adts[a].derives.clone() {
                     if !self.types.has_param(t) && !self.has_cap(t, c) {
@@ -653,8 +687,20 @@ impl Checker {
         }
     }
 
-    fn check_impl(&mut self, i: usize, m: usize, span: Span) -> R<()> {
+    fn check_impl(&mut self, i: usize, m: usize, span: Span, spans: &[(String, Span)]) -> R<()> {
         let (tid, targs) = self.methods[i].tr.clone().unwrap();
+        for (k, t) in self.methods[i].assoc.clone().into_iter().enumerate() {
+            let (n, bs) = self.traits[tid].assoc[k].clone();
+            let full: Vec<_> = std::iter::once(self.methods[i].ty).chain(targs.iter().copied()).map(Some).collect();
+            let o = self.traits[tid].owner;
+            for b in bs {
+                let b = self.subst_bound(&b, o, &full);
+                if self.satisfies(t, &b) { continue; }
+                let s = spans.iter().find(|x| x.0 == n).map_or(span, |x| x.1);
+                let what = match &b { RBound::Cap(c) => c.name().to_owned(), RBound::Trait(tr, ..) => self.traits[*tr].name.clone(), RBound::Call { .. } => "la llamada que pide".into() };
+                return Err(self.diag(m, s, "NX-E1501", format!("`{}` no cumple `{what}`, que `{}` pide para su tipo `{n}`", self.tname(t), self.traits[tid].name)));
+            }
+        }
         let mut want: Vec<_> = self.traits[tid].methods.iter().map(|(n, f)| (n.clone(), *f)).collect();
         want.sort();
         for (n, tf) in &want {
@@ -903,8 +949,12 @@ impl Checker {
             for (m, p, u) in pending {
                 match self.resolve_path(m, &u.path) {
                     Ok(it) => {
-                        if self.modules[m].items.get(&u.alias.name).is_some_and(|x| x.0 == it) {
-                            return Err(self.diag(m, u.alias.span, "NX-E1309", format!("`{}` ya está importado", u.alias.name)));
+                        if let Some(x) = self.modules[m].items.get(&u.alias.name) {
+                            let same = x.0 == it;
+                            return Err(self.diag(m, u.alias.span, "NX-E1309", format!("`{}` ya {}", u.alias.name, if same { "está importado" } else { "nombra otra cosa en este módulo" })).help(if same { "quita la línea repetida" } else { "dale otro nombre: `use ruta.Nombre as OtroNombre;`" }));
+                        }
+                        if p && !self.exported(m, &u.path) {
+                            return Err(self.diag(m, u.path.last().unwrap().span, "NX-E1308", format!("`{}` es privado: `pub use` no puede hacerlo público", u.path.last().unwrap().name)).help("declara el original con `pub`"));
                         }
                         self.add_item(m, &u.alias, it, p)?;
                     }
@@ -914,6 +964,48 @@ impl Checker {
             if left.is_empty() { return Ok(()); }
             if left.len() == n { let (m, _, u) = &left[0]; return self.resolve_path(*m, &u.path).map(|_| ()); }
             pending = left;
+        }
+    }
+
+    /// ¿Es público lo que nombra la ruta?
+    fn exported(&self, m: usize, path: &[Ident]) -> bool {
+        let (n, before) = path.split_last().unwrap();
+        if before.is_empty() { return self.lookup(m, &n.name).is_none_or(|x| x.1); }
+        if before.len() == 1 && before[0].name == "std" { return true; }
+        match self.resolve_path(m, before) { Ok(Item::Module(k)) => self.modules[k].items.get(&n.name).is_none_or(|x| x.1), _ => true }
+    }
+    /// Un tipo público no puede nombrar otro que fuera no se ve.
+    fn check_exported(&self, m: usize, t: &Type) -> R<()> {
+        let TypeKind::Path(p, args) = &t.kind else {
+            if let TypeKind::Named(_, v) = &t.kind { return self.check_exported(m, v); }
+            return Ok(());
+        };
+        if let Ok(Item::Adt(a)) = self.resolve_path(m, p) && !self.adts[a].decl.public {
+            let n = p.last().unwrap();
+            return Err(self.diag(m, n.span, "NX-E1310", format!("`{}` es privado y esta declaración es pública", n.name)).help(format!("declara `{}` con `pub`, o quita el `pub` de aquí", n.name)));
+        }
+        args.iter().try_for_each(|a| self.check_exported(m, a))
+    }
+    fn check_public(&self, m: usize, d: &Decl) -> R<()> {
+        let sig = |f: &FnDecl| f.params.iter().filter_map(|p| p.ty.as_ref()).chain(&f.ret).try_for_each(|t| {
+            // Un parámetro de tipo tapa a un tipo del mismo nombre.
+            if let TypeKind::Path(p, _) = &t.kind && p.len() == 1 && f.generics.iter().any(|g| g.name.name == p[0].name) { return Ok(()); }
+            self.check_exported(m, t)
+        });
+        match d {
+            Decl::Fn(f) if f.public => sig(f),
+            Decl::Adt(a) if a.public => match &a.body {
+                AdtBody::Struct(fs) => fs.iter().filter(|f| f.public).try_for_each(|f| self.check_exported(m, &f.ty)),
+                AdtBody::Enum(vs) => vs.iter().flat_map(|v| &v.payload).try_for_each(|t| self.check_exported(m, t)),
+                AdtBody::Handle(_) => Ok(()),
+            },
+            Decl::Const { public: true, ty, .. } | Decl::Alias { public: true, ty, .. } => self.check_exported(m, ty),
+            Decl::Trait { public: true, methods, .. } => methods.iter().try_for_each(sig),
+            Decl::Extend { ty, methods } => match &ty.kind {
+                TypeKind::Path(p, _) if matches!(self.resolve_path(m, p), Ok(Item::Adt(a)) if !self.adts[a].decl.public) => Ok(()),
+                _ => methods.iter().filter(|f| f.public).try_for_each(sig),
+            },
+            _ => Ok(()),
         }
     }
 
@@ -1123,8 +1215,7 @@ impl Checker {
             Ty::Closure(i) => c == Cap::Copy && !self.closures[i].mutates && self.closures[i].caps.clone().into_iter().all(|(_, m, t)| m == CapMode::Own && self.cap(t, c, seen)),
             Ty::Gen(..) | Ty::Resource(_) => false,
             Ty::Val(..) => true,
-            // Un `T` sin cota se copia; si el tipo real no puede, se avisa al usarlo.
-            Ty::Param(..) | Ty::Assoc { .. } => c == Cap::Copy || self.bounds_of(t).iter().any(|b| matches!(b, RBound::Cap(x) if *x == c)),
+            Ty::Param(..) | Ty::Assoc { .. } => self.bounds_of(t).iter().any(|b| matches!(b, RBound::Cap(x) if *x == c)),
         }
     }
     /// El tipo de dentro que impide la capacidad.
@@ -1237,7 +1328,27 @@ impl Checker {
 
     /// Un método de `extend`: `(bloque, función, argumentos genéricos ya fijados)`.
     pub fn own_method(&mut self, t: T, n: &str) -> Option<(usize, usize, Vec<Option<T>>)> {
-        (0..self.methods.len()).find_map(|i| self.method_in(i, t, n).map(|(f, s)| (i, f, s)))
+        (0..self.methods.len()).filter(|i| self.inherent(*i)).collect::<Vec<_>>().into_iter().find_map(|i| self.method_in(i, t, n).map(|(f, s)| (i, f, s)))
+    }
+    /// ¿Está el `extend` junto a su tipo? Entonces vale en todas partes.
+    fn inherent(&self, i: usize) -> bool {
+        let m = &self.methods[i];
+        m.tr.is_none() && m.module == match self.types.get(m.ty) { Ty::Adt(a, _) => self.adts[*a].module, _ => PRELUDE }
+    }
+    /// Extensiones de otros módulos con ese método: las que `m` ve, y las que no.
+    #[allow(clippy::type_complexity)]
+    pub fn extensions(&mut self, m: usize, t: T, n: &str) -> (Vec<(usize, usize, Vec<Option<T>>)>, Vec<usize>) {
+        let (mut on, mut off) = (vec![], vec![]);
+        for i in 0..self.methods.len() {
+            if self.inherent(i) { continue; }
+            let Some((f, s)) = self.method_in(i, t, n) else { continue };
+            let from = self.methods[i].module;
+            if from == m || self.active[m].iter().any(|(k, x)| *k == from && self.same_head(*x, self.methods[i].ty)) { on.push((i, f, s)); } else { off.push(i); }
+        }
+        (on, off)
+    }
+    fn same_head(&self, a: T, b: T) -> bool {
+        match (self.types.get(a), self.types.get(b)) { (Ty::Adt(x, _), Ty::Adt(y, _)) => x == y, (Ty::Array(_), Ty::Array(_)) => true, _ => a == b }
     }
     pub fn method_in(&mut self, i: usize, t: T, n: &str) -> Option<(usize, Vec<Option<T>>)> {
         let f = self.methods[i].fns.get(n).copied()?;

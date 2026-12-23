@@ -339,7 +339,7 @@ impl<'c> Lower<'c> {
                 }
             }
             StmtKind::Return(e) => {
-                if self.gen_item.is_some() && let Some(e) = e { return self.err(e.span, "NX-E1324", "un generador termina con `return;`, sin valor"); }
+                if self.gen_item.is_some() && e.is_some() { return self.err(s.span, "NX-E1324", "un generador termina con `return;`, sin valor"); }
                 let o = match e {
                     None => {
                         match self.ret { None => self.ret = Some(UNIT), Some(UNIT) => {}, Some(t) => return self.err(s.span, "NX-E1317", format!("falta el valor: la función devuelve `{}`", self.n(t))) }
@@ -367,6 +367,7 @@ impl<'c> Lower<'c> {
                 let v = self.expr(e, want)?;
                 if v.ty == NEVER { self.end_temps(cm); return Ok(()); }
                 let ty = self.targets.last().unwrap().ty.unwrap_or(v.ty);
+                if self.targets.last().unwrap().ty.is_some() && v.ty != ty { return self.err(e.span, "NX-E1303", format!("esta rama entrega `{}` y la anterior `{}`", self.n(v.ty), self.n(ty))).help2("las dos ramas entregan el mismo tipo"); }
                 self.expect(&v, ty, e.span)?;
                 if self.c.has_refs(ty) { return self.err(e.span, "NX-E1104", "una closure que presta variables no puede salir de su bloque"); }
                 let dst = match self.targets.last().unwrap().dst { Some(d) => d, None => self.tmp(ty) };
@@ -554,14 +555,14 @@ impl<'c> Lower<'c> {
             Ty::Gen(_, i) => i,
             _ => {
                 let it = self.c.lang.iterator;
-                let m = if self.c.conforms(ty, it, &[]).is_some() { self.c.trait_fn(ty, it, &[], "Next") } else { self.c.own_method(ty, "Next").map(|x| (x.1, x.2)) };
+                let m = if self.c.conforms(ty, it, &[]).is_some() { self.c.trait_fn(ty, it, &[], "Next") } else { None };
                 let mut ok = None;
                 if let Some((f, sol)) = m {
                     let (sig, o) = (self.c.fns[f].sig.clone(), self.c.fns[f].owner);
                     if let Some(r) = self.c.subst(sig.ret, o, &sol) && let Ty::Adt(a, x) = self.c.types.get(r) && *a == self.c.option && sig.params.len() == 1 && sig.params[0].mode == Mode::Edit { ok = Some((f, sol, x[0])); }
                 }
                 let Some((f, sol, item)) = ok else {
-                    let d = self.diag(iter.span, "NX-E0102", format!("`{}` no se puede recorrer con `for`", self.n(ty)));
+                    let d = self.diag(iter.span, "NX-E1501", format!("`{}` no se puede recorrer con `for`", self.n(ty)));
                     return Err(if ty == STRING { d.help("recorre `texto.Scalars()` o `texto.Lines()`") } else if self.c.types.is_int(ty) { d.help("para contar: `for i in 0..<n`") } else if matches!(self.c.types.get(ty), Ty::Param(..) | Ty::Assoc { .. }) { d.help("pide la capacidad en la firma: `Iterator<Item: Tipo>`") } else { d.help("implementa `Iterator` para él: `type Item = …;` y `fn Next(self: edit) -> Option<…>`") });
                 };
                 call = Some(if self.c.fns[f].decl.body.is_some() { self.c.instance(f, sol.into_iter().map(Option::unwrap).collect()) } else { 0 });
@@ -842,7 +843,7 @@ impl<'c> Lower<'c> {
                 let l = self.tmp(v.ty);
                 if v.temp { self.emit(Inst::Take(l, p)); } else {
                     if !self.c.copyable(v.ty) {
-                        let h = if p.proj.is_empty() { format!("para entregarlo escribe `move {}`", self.lname(p.base)) } else { "sácalo con `Replace`, o recíbelo con `view`".into() };
+                        let h = if matches!(self.c.types.get(v.ty), Ty::Param(..) | Ty::Assoc { .. }) { format!("pide que se pueda copiar, `{}: Copy`, o entrégalo con `move`", self.n(v.ty)) } else if p.proj.is_empty() { format!("para entregarlo escribe `move {}`", self.lname(p.base)) } else { "sácalo con `Replace`, o recíbelo con `view`".into() };
                         return self.err(s, "NX-E0201", format!("`{}` no se puede copiar", self.n(v.ty))).help2(&h);
                     }
                     self.emit(Inst::Copy(l, p));
@@ -976,7 +977,6 @@ impl<'c> Lower<'c> {
                         Some(VarKind::Edit) => return self.err(e.span, "NX-E1105", format!("`{}` se recibió con `edit`: no se puede dejar vacío", self.lname(p.base))).help2("usa `Replace(edit x, nuevo)`"),
                         _ => {}
                     }
-                    if self.c.types.scalar(v.ty) { return Ok(v); }
                     let l = self.owned_tmp(v.ty);
                     self.at = e.span;
                     let p = p.clone();
@@ -1092,8 +1092,9 @@ impl<'c> Lower<'c> {
         let what = match c { Cap::Format => "mostrar como texto", Cap::PartialEq => "comparar con `==`", Cap::Eq => "comparar con igualdad total", Cap::Order => "ordenar", Cap::Hash => "usar como clave", Cap::Copy => "copiar" };
         let bad = self.c.lacks(t, c);
         let mut m = format!("`{}` no se puede {what}", self.n(t));
+        let code = if c == Cap::Copy { "NX-E0201" } else { "NX-E1403" };
         if bad != t { m += &format!(", porque lleva dentro `{}`", self.n(bad)); }
-        let d = self.diag(s, "NX-E1403", m);
+        let d = self.diag(s, code, m);
         Err(match self.c.types.get(bad) {
             Ty::Adt(a, _) if self.c.modules[self.c.adts[*a].module].name.starts_with("std") => if self.c.adts[*a].decl.name.name == "Map" { d.help("recorre sus datos con `for e in mapa.Entries()`") } else { d },
             Ty::Adt(..) => d.help(format!("añade `@derive({})` delante de su declaración", c.name())),
@@ -1168,7 +1169,7 @@ impl<'c> Lower<'c> {
 
     fn no_operator<X>(&mut self, t: T, sign: &str, tr: usize, s: Span) -> Out<X> {
         let n = self.c.traits[tr].name.clone();
-        let d = self.diag(s, "NX-E1403", format!("`{}` no tiene el operador `{sign}`", self.n(t)));
+        let d = self.diag(s, "NX-E1501", format!("`{}` no tiene el operador `{sign}`", self.n(t)));
         Err(if t == STRING && sign == "+" { d.help("para unir textos: `\"{a}{b}\"` o `a.Concat(b)`") } else {
             match self.c.types.get(t) {
                 Ty::Param(..) | Ty::Assoc { .. } => d.help(format!("pide la capacidad en la firma: `{n}{}`", if sign == "-" && tr == self.c.lang.neg { "<Output: T>" } else { "<T, Output: T>" })),
@@ -1231,7 +1232,7 @@ impl<'c> Lower<'c> {
             let x = self.expr(a, w)?;
             if x.ty != NEVER && !self.c.types.is_num(x.ty) {
                 let tr = self.c.lang.ops[op_index(op)];
-                if self.c.trait_args(x.ty, tr).is_empty() { return self.no_operator(x.ty, sign(op), tr, e.span); }
+                if self.c.trait_args(x.ty, tr).is_empty() { return self.no_operator(x.ty, sign(op), tr, os); }
                 return self.operate(tr, x, Some(b), e.span, os);
             }
             self.two_from(x, b, w)?
@@ -1254,7 +1255,7 @@ impl<'c> Lower<'c> {
             return Ok(self.val(t, l));
         }
         let eq = matches!(op, BinOp::Eq | BinOp::Ne);
-        self.need_cap(t, if eq { Cap::PartialEq } else { Cap::Order }, e.span)?;
+        self.need_cap(t, if eq { Cap::PartialEq } else { Cap::Order }, os)?;
         let l = self.tmp(BOOL);
         if self.c.types.scalar(t) && t != UNIT {
             let (p, q) = (self.scalar(x), self.scalar(y));
@@ -1498,7 +1499,7 @@ impl<'c> Lower<'c> {
         let temp = v.temp;
         let p = self.place(v);
         if mutates && !temp {
-            if recv == Mode::View { return self.err(e.span, "NX-E1107", "esta closure modifica lo que capturó: llámala con `edit f(…)`"); }
+            if recv == Mode::View { return self.err(f.span, "NX-E1107", "esta closure modifica lo que capturó: llámala con `edit f(…)`"); }
             self.can_edit_closure(&p, e.span)?;
         }
         let sig: Vec<_> = params.iter().map(|(m, t)| (String::new(), *m, *t)).collect();
@@ -1547,11 +1548,25 @@ impl<'c> Lower<'c> {
                     return Ok(Some((f, sol)));
                 }
                 let trs = self.c.trait_methods(t, &n.name);
+                let (on, off) = self.c.extensions(self.module, t, &n.name);
                 if let [a, b, ..] = trs.as_slice() {
                     let (a, b) = (self.c.traits[*a].name.clone(), self.c.traits[*b].name.clone());
                     return self.err(n.span, "NX-E1314", format!("`{}` viene de dos traits: `{a}` y `{b}`", n.name)).help2(&format!("di cuál: `{a}.{}(x)`", n.name));
                 }
-                let Some(tr) = trs.first().copied() else { return Ok(None) };
+                if trs.len() + on.len() > 1 {
+                    let from: Vec<_> = trs.iter().map(|t| format!("el trait `{}`", self.c.traits[*t].name)).chain(on.iter().map(|x| format!("la extensión de `{}`", self.c.modules[self.c.methods[x.0].module].name))).collect();
+                    return self.err(n.span, "NX-E1314", format!("`{}` viene de {}", n.name, from.join(" y "))).help2("quita un `use extension`, o cambia el nombre de uno de los métodos");
+                }
+                if let Some((i, f, sol)) = on.into_iter().next() {
+                    if self.env.open { self.c.chosen.insert(key, Chosen::Own(i)); }
+                    return Ok(Some((f, sol)));
+                }
+                let Some(tr) = trs.first().copied() else {
+                    let Some(i) = off.first() else { return Ok(None) };
+                    let m = &self.c.methods[*i];
+                    let (from, t) = (self.c.modules[m.module].name.clone(), self.c.tname(m.ty));
+                    return self.err(n.span, "NX-E1315", format!("`{}` es una extensión de `{from}` y este módulo no la ha activado", n.name)).help2(&format!("escribe arriba `use extension {from}.{};`", t.split('<').next().unwrap()));
+                };
                 if self.env.open { self.c.chosen.insert(key, Chosen::Trait(tr)); }
                 tr
             }
@@ -1607,7 +1622,7 @@ impl<'c> Lower<'c> {
                 }
                 let p = self.place(v);
                 if !temp {
-                    if recv != Mode::Edit { return self.err(e.span, "NX-E1107", format!("`{}` modifica el objeto: llámalo con `edit {}…`", n.name, self.lname(p.base))); }
+                    if recv != Mode::Edit { return self.err(b.span, "NX-E1107", format!("`{}` modifica el objeto: llámalo con `edit {}…`", n.name, self.lname(p.base))); }
                     self.can_edit(&p, b.span)?;
                 }
                 let root = p.clone();
@@ -1615,7 +1630,7 @@ impl<'c> Lower<'c> {
             }
             Mode::Move => {
                 let m = if recv == Mode::Move && !v.temp { self.expr(&Expr { kind: ExprKind::Access(Mode::Move, Box::new(b.clone())), span: b.span }, None)? } else {
-                    if !v.temp && !self.c.copyable(ty) { return self.err(e.span, "NX-E1107", format!("`{}` consume el objeto: llámalo con `move {}…`", n.name, if let VK::Place(p) = &v.k { self.lname(p.base) } else { "x".into() })); }
+                    if !v.temp && !self.c.copyable(ty) { return self.err(b.span, "NX-E1107", format!("`{}` consume el objeto: llámalo con `move {}…`", n.name, if let VK::Place(p) = &v.k { self.lname(p.base) } else { "x".into() })); }
                     v
                 };
                 let o = self.held(m, false, b.span)?;

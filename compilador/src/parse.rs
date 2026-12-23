@@ -122,7 +122,7 @@ impl P {
         if !links.is_empty() && !foreign { return self.expected("`unsafe mod` después de `@link`"); }
         if close.is_some() && k != "struct" { return self.expected("`struct` después de `@close`"); }
         if (external.is_some() || free.is_some()) && k != "fn" { return self.expected("`fn` después de `@extern`"); }
-        if !derives.is_empty() && k != "struct" && k != "enum" { return self.expected("`struct` o `enum` después de `@derive`"); }
+        if !derives.is_empty() && k != "struct" && k != "enum" { let t = &self.toks[self.i]; return Err(Diag::new(self.file, t.start, t.end, "NX-E1404", "`@derive` va delante de un `struct` o un `enum`")); }
         Ok(match k {
             "fn" | "gen" => Decl::Fn(self.fn_decl(public, external, free, start)?),
             "async" => return self.unsupported("`async`"),
@@ -259,7 +259,7 @@ impl P {
         })
     }
     fn dup<X>(&self, n: &Ident, what: &str) -> R<X> {
-        Err(Diag::new(self.file, n.span.start, n.span.end, "NX-E1322", format!("{what} `{}` repetido", n.name)))
+        Err(Diag::new(self.file, n.span.start, n.span.end, match what { "método" => "NX-E1322", "captura" => "NX-E1102", _ => "NX-E0104" }, format!("{what} `{}` repetido", n.name)))
     }
     /// En una declaración de módulo, el final del archivo también termina.
     fn terminator_eof(&mut self) -> R<()> { if self.at_eof() { Ok(()) } else { self.terminator() } }
@@ -862,7 +862,8 @@ impl P {
                 Some(l)
             } else { None };
             if label.is_none() && out.last().is_some_and(|a| a.label.is_some()) {
-                return self.err_here("después de un argumento con nombre, los demás también lo llevan");
+                let e = self.expr()?;
+                return Err(Diag::new(self.file, e.span.start, e.span.end, "NX-E0111", "después de un argumento con nombre, los demás también lo llevan"));
             }
             out.push(Arg { label, value: self.expr()? });
             if !self.eat(",") { break; }

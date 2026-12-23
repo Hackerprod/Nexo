@@ -54,7 +54,11 @@ impl Lower<'_> {
                 for b in &binds { self.bind_ref(b, VarKind::View); }
                 if let Some(f) = self.cond(g)? { fails.push(f); }
                 self.pop_scope(inner);
-            } else { rows.push(vec![pt]); }
+            }
+            if ty != NEVER && !self.useful(&rows, std::slice::from_ref(&pt), &[ty]) {
+                return self.err(arm.pat.span, "NX-E1304", "este caso no se alcanza nunca: los anteriores ya cubren todos sus valores").help2("quítalo, o ponlo antes");
+            }
+            if arm.guard.is_none() { rows.push(vec![pt]); }
             for b in &binds { self.bind(b, own)?; }
             // Un brazo que no guarda referencias a lo examinado puede cambiarlo.
             let free = binds.iter().all(|b| b.mode != Mode::Edit && self.c.types.scalar(b.ty));
@@ -68,7 +72,7 @@ impl Lower<'_> {
             for f in fails { self.patch(f); }
         }
         if ty != NEVER && let Some(w) = self.missing(&rows, &[ty]) {
-            return self.err(span, "NX-E1304", format!("este `match` no contempla `{}`", w[0])).help2("añade ese caso, o `_ => { … }` para el resto");
+            return self.err(Span { start: span.start, end: span.start + 5 }, "NX-E1304", format!("este `match` no contempla `{}`", w[0])).help2("añade ese caso, o `_ => { … }` para el resto");
         }
         self.at = span;
         if open || arms.is_empty() { self.emit(Inst::Fault(Opnd::Const(Const::Str("match sin caso".into())))); }
@@ -178,6 +182,42 @@ impl Lower<'_> {
             }
         }
         Ok(())
+    }
+
+    /// ¿Acepta `row` algún valor que ninguna fila de `rows` cubre?
+    fn useful(&mut self, rows: &[Vec<Pt>], row: &[Pt], tys: &[T]) -> bool {
+        let (Some((head, tail)), Some((&t, rest))) = (row.split_first(), tys.split_first()) else { return rows.is_empty() };
+        match head {
+            Pt::Any => {
+                // Basta con que falte un valor de los que quedan: se prueba cada constructor.
+                let all: Option<Vec<Vec<T>>> = match self.c.types.get(t).clone() {
+                    Ty::Bool => Some(vec![vec![], vec![]]),
+                    Ty::Adt(a, args) if self.c.adts[a].is_enum() && rows.iter().any(|r| !matches!(r[0], Pt::Any)) => Some((0..self.c.adts[a].parts.len()).map(|v| self.c.parts(a, &args, v)).collect()),
+                    _ => None,
+                };
+                if let Some(all) = all { return all.into_iter().enumerate().any(|(i, ps)| { let n = ps.len(); self.useful_in(rows, i, vec![Pt::Any; n], ps, tail, rest) }); }
+                let sub: Vec<_> = rows.iter().filter(|r| matches!(r[0], Pt::Any)).map(|r| r[1..].to_vec()).collect();
+                self.useful(&sub, tail, rest)
+            }
+            Pt::Ctor(i, ps) => {
+                let ts = match self.c.types.get(t).clone() { Ty::Adt(a, args) => self.c.parts(a, &args, *i), _ => vec![] };
+                self.useful_in(rows, *i, ps.clone(), ts, tail, rest)
+            }
+            Pt::Lit(n) => {
+                let sub: Vec<_> = rows.iter().filter(|r| match &r[0] { Pt::Any => true, Pt::Lit(m) => m == n, _ => false }).map(|r| r[1..].to_vec()).collect();
+                self.useful(&sub, tail, rest)
+            }
+        }
+    }
+    fn useful_in(&mut self, rows: &[Vec<Pt>], i: usize, ps: Vec<Pt>, ts: Vec<T>, tail: &[Pt], rest: &[T]) -> bool {
+        let sub: Vec<Vec<Pt>> = rows.iter().filter_map(|r| match &r[0] {
+            Pt::Any => Some(vec![Pt::Any; ps.len()].into_iter().chain(r[1..].iter().cloned()).collect()),
+            Pt::Ctor(j, qs) if i == *j => Some(qs.iter().chain(&r[1..]).cloned().collect()),
+            _ => None,
+        }).collect();
+        let row: Vec<_> = ps.iter().chain(tail).cloned().collect();
+        let tys: Vec<_> = ts.iter().chain(rest).copied().collect();
+        self.useful(&sub, &row, &tys)
     }
 
     /// Un valor que ninguna fila cubre, si lo hay.

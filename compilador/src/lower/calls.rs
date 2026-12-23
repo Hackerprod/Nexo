@@ -18,7 +18,7 @@ impl Lower<'_> {
                     None => return self.err(l.span, "NX-E0111", format!("no hay ningún parámetro `{}`", l.name)).help2(&format!("existen: {}", params.iter().map(|p| p.0.as_str()).collect::<Vec<_>>().join(", "))),
                 },
             };
-            if slot[k].replace(i).is_some() { return self.err(a.value.span, "NX-E0111", format!("`{}` se da dos veces", params[k].0)); }
+            if slot[k].replace(i).is_some() { return self.err(a.label.as_ref().map_or(a.value.span, |l| l.span), "NX-E0111", format!("`{}` se da dos veces", params[k].0)); }
             of.push(k);
         }
         for (k, p) in params.iter().enumerate() {
@@ -33,6 +33,8 @@ impl Lower<'_> {
         let mut out: Vec<Option<IArg>> = vec![None; params.len()];
         // Tipos que dependían de otro argumento: se comprueban cuando se saben todos.
         let mut late = vec![];
+        // Lo que cada argumento lee o modifica en su sitio, también si es un número.
+        let mut lent: Vec<(Place, bool, Span)> = vec![];
         for (n, &i) in order.iter().enumerate() {
             let k = of[i];
             let (e, (_, mode, pt)) = (&args[i].value, &params[k]);
@@ -50,6 +52,7 @@ impl Lower<'_> {
                 if v.temp { return self.err(x.span, "NX-E0105", "`edit` va delante de una variable, un campo o un elemento"); }
                 self.can_edit(&p, x.span)?;
                 self.borrows.push(Borrow { place: p.clone(), excl: false, why: "otro argumento lo va a modificar", owner: None });
+                lent.push((p.clone(), true, x.span));
                 out[k] = Some(IArg::Ref(p));
                 continue;
             }
@@ -63,12 +66,18 @@ impl Lower<'_> {
             if v.ty == NEVER { out[k] = Some(IArg::Val(Opnd::Const(Const::Unit))); continue; }
             self.matches(&v, *pt, known, o, sol, e.span)?;
             if known.is_none() { late.push((*pt, v.clone(), e.span)); }
+            if *mode == Mode::View && !v.temp && let VK::Place(p) = &v.k { lent.push((p.clone(), false, e.span)); }
             out[k] = Some(if *mode == Mode::View && !self.c.types.scalar(v.ty) {
                 let temp = v.temp;
                 let p = self.place(v);
                 if !temp { self.borrows.push(Borrow { place: p.clone(), excl: false, why: "otro argumento lo está leyendo", owner: None }); }
                 IArg::Ref(p)
             } else { IArg::Val(self.held(v, later, e.span)?) });
+        }
+        for (i, (p, x, _)) in lent.iter().enumerate() {
+            for (q, y, s) in &lent[i + 1..] {
+                if (*x || *y) && overlap(p, q) { return self.err(*s, "NX-E1105", format!("`{}` se pasa con `edit` y otra vez en la misma llamada", self.lname(p.base))).help2("guarda antes una copia: `let copia = …;`"); }
+            }
         }
         for (pt, v, s) in late { if let Some(t) = self.c.subst(pt, o, sol) { self.expect(&v, t, s)?; } }
         for (k, p) in params.iter().enumerate() {

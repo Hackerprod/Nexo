@@ -38,7 +38,7 @@ impl<T: JsonEncode> JsonEncode for Array<T> {
         return Json.List(move items);
     }
 }
-impl<V: JsonEncode> JsonEncode for Map<String, V> {
+impl<V: JsonEncode and Copy> JsonEncode for Map<String, V> {
     fn ToJson(self: view) -> Json {
         var fields: Array<Entry<String, Json>> = [];
         for e in self.Entries() { Push(edit fields, Field(e.Key, e.Value)); }
