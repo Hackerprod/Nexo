@@ -1,0 +1,6 @@
+// D08. La firma del método tiene que ser la del trait.
+//! NX-E1502 `Texto`
+trait Saludo { fn Texto(self: view) -> String; }
+struct S { }
+impl Saludo for S { fn Texto(self: edit) -> String { return ""; } }
+fn Main() { }

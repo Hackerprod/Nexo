@@ -1,0 +1,5 @@
+// D10. Los límites de una porción son expresiones, y la porción no toca la original.
+//> [3, 4]
+//> [1, 2]
+//> 4
+fn Main() { let xs = [1, 2, 3, 4]; let m = Len(xs) / 2; Print(xs[m..<Len(xs)]); Print(xs[0..<m]); Print(Len(xs)); }

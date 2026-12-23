@@ -1,0 +1,5 @@
+// D08. `+=` modifica: necesita una variable.
+//! NX-E0105 `a`
+struct S { x: I64 }
+impl Add<S> for S { type Output = S; fn Add(self: view, other: view S) -> S { return S(self.x + other.x); } }
+fn Main() { let a = S(1); a += S(2); }

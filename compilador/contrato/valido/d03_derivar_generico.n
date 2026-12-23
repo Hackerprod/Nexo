@@ -1,0 +1,6 @@
+// D03. Un tipo genérico deriva lo que tengan sus argumentos.
+//> Par(a: 1, b: dos)
+//> true
+@derive(Format, PartialEq)
+struct Par<A, B> { a: A; b: B }
+fn Main() { let p = Par(1, "dos"); Print(p); Print(p == Par(1, "dos")); }

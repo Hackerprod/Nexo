@@ -1,0 +1,4 @@
+// P05, D15 §3.3. `unrestricted` va solo.
+//! NX-E0417 `unrestricted`
+fn F() with unrestricted, no_io { }
+fn Main() { F(); }

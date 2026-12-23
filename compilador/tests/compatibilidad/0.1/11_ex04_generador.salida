@@ -1,0 +1,14 @@
+codigo 0
+0
+1
+4
+--- errores
+mock-io:request:ok:3
+mock-resource:open:0:4
+mock-resource:inspect:0:4
+mock-io:write_i64:0:ok
+mock-resource:inspect:0:4
+mock-io:write_i64:1:ok
+mock-resource:inspect:0:4
+mock-io:write_i64:4:ok
+mock-resource:close:0:4

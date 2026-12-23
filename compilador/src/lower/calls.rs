@@ -7,7 +7,7 @@ impl Lower<'_> {
     /// Evalúa los argumentos en el orden escrito y los devuelve en el de la firma,
     /// resolviendo de paso los parámetros de tipo de `o` en `sol`.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn args_gen(&mut self, params: &[P], defaults: &[Option<Expr>], module: usize, o: u32, sol: &mut Vec<Option<T>>, args: &[Arg], s: Span) -> Out<Vec<IArg>> {
+    pub(super) fn args_gen(&mut self, params: &[P], defaults: &[Absent], module: usize, o: u32, sol: &mut Vec<Option<T>>, args: &[Arg], s: Span) -> Out<Vec<IArg>> {
         let mut slot = vec![None; params.len()];
         let mut of = vec![];
         for (i, a) in args.iter().enumerate() {
@@ -18,35 +18,45 @@ impl Lower<'_> {
                     None => return self.err(l.span, "NX-E0111", format!("no hay ningún parámetro `{}`", l.name)).help2(&format!("existen: {}", params.iter().map(|p| p.0.as_str()).collect::<Vec<_>>().join(", "))),
                 },
             };
-            if slot[k].replace(i).is_some() { return self.err(a.value.span, "NX-E0111", format!("`{}` se da dos veces", params[k].0)); }
+            if slot[k].replace(i).is_some() { return self.err(a.label.as_ref().map_or(a.value.span, |l| l.span), "NX-E0111", format!("`{}` se da dos veces", params[k].0)); }
             of.push(k);
         }
         for (k, p) in params.iter().enumerate() {
-            if slot[k].is_none() && defaults.get(k).is_none_or(Option::is_none) {
+            if slot[k].is_none() && matches!(defaults.get(k), None | Some(Absent::None)) {
                 return self.err(s, "NX-E0111", if p.0.is_empty() { format!("faltan argumentos: se esperaban {}", params.len()) } else { format!("falta el argumento `{}`", p.0) });
             }
         }
         // Lo que depende del tipo esperado va después, cuando el resto ya lo ha fijado. No
         // tiene efectos, así que el orden de evaluación no cambia.
         let mut order: Vec<usize> = (0..args.len()).collect();
-        if sol.iter().any(Option::is_none) { order.sort_by_key(|i| (flexible(&args[*i].value), matches!(args[*i].value.kind, ExprKind::Closure(_)))); }
+        if sol.iter().any(Option::is_none) {
+            // Una closure mira sus capturas al crearse: si detrás algo las puede cambiar, va en su sitio.
+            let fixed = |i: usize| has_closure(&args[i].value) && args[i + 1..].iter().any(|a| has_effects(&a.value));
+            order.sort_by_key(|i| if fixed(*i) { (false, false) } else { (flexible(&args[*i].value), matches!(args[*i].value.kind, ExprKind::Closure(_))) });
+        }
         let mut out: Vec<Option<IArg>> = vec![None; params.len()];
+        // Tipos que dependían de otro argumento: se comprueban cuando se saben todos.
+        let mut late = vec![];
+        // Lo que cada argumento lee o modifica en su sitio, también si es un número.
+        let mut lent: Vec<(Place, bool, Span)> = vec![];
         for (n, &i) in order.iter().enumerate() {
             let k = of[i];
             let (e, (_, mode, pt)) = (&args[i].value, &params[k]);
             let later = order[n + 1..].iter().any(|j| has_effects(&args[*j].value));
-            let known = self.c.types.subst(*pt, o, sol);
+            let known = self.c.subst(*pt, o, sol);
             if *mode == Mode::Edit {
                 let ExprKind::Access(Mode::Edit, x) = &e.kind else {
-                    return self.err(e.span, "NX-E1107", "esta función modifica el argumento").help2("escribe `edit` delante");
+                    return self.err(e.span, "NX-E0111", "esta función modifica el argumento").help2("escribe `edit` delante");
                 };
                 let v = self.place_expr(x, later)?;
                 if v.ty == NEVER { out[k] = Some(IArg::Val(Opnd::Const(Const::Unit))); continue; }
                 self.matches(&v, *pt, known, o, sol, e.span)?;
-                let VK::Place(p) = v.k else { return self.err(x.span, "NX-E0203", "`edit` va delante de una variable, un campo o un elemento"); };
-                if v.temp { return self.err(x.span, "NX-E0203", "`edit` va delante de una variable, un campo o un elemento"); }
+                if known.is_none() { late.push((*pt, v.clone(), e.span)); }
+                let VK::Place(p) = v.k else { return self.err(x.span, "NX-E0105", "`edit` va delante de una variable, un campo o un elemento"); };
+                if v.temp { return self.err(x.span, "NX-E0105", "`edit` va delante de una variable, un campo o un elemento"); }
                 self.can_edit(&p, x.span)?;
                 self.borrows.push(Borrow { place: p.clone(), excl: false, why: "otro argumento lo va a modificar", owner: None });
+                lent.push((p.clone(), true, x.span));
                 out[k] = Some(IArg::Ref(p));
                 continue;
             }
@@ -58,19 +68,32 @@ impl Lower<'_> {
                 _ => self.expr(e, known)?,
             };
             if v.ty == NEVER { out[k] = Some(IArg::Val(Opnd::Const(Const::Unit))); continue; }
+            if matches!(self.c.types.get(v.ty), Ty::Closure(_) | Ty::Param(..)) { self.given.push((v.ty, e.span)); }
             self.matches(&v, *pt, known, o, sol, e.span)?;
+            if known.is_none() { late.push((*pt, v.clone(), e.span)); }
+            if *mode == Mode::View && !v.temp && let VK::Place(p) = &v.k { lent.push((p.clone(), false, e.span)); }
             out[k] = Some(if *mode == Mode::View && !self.c.types.scalar(v.ty) {
-                let temp = v.temp;
-                let p = self.place(v);
+                let (temp, ty) = (v.temp, v.ty);
+                let mut p = self.place(v);
                 if !temp { self.borrows.push(Borrow { place: p.clone(), excl: false, why: "otro argumento lo está leyendo", owner: None }); }
+                if order[n + 1..].iter().any(|j| acts(&args[*j].value)) { p = self.pin(p, ty); }
                 IArg::Ref(p)
             } else { IArg::Val(self.held(v, later, e.span)?) });
         }
+        for (i, (p, x, _)) in lent.iter().enumerate() {
+            for (q, y, s) in &lent[i + 1..] {
+                if (*x || *y) && overlap(p, q) { return self.err(*s, "NX-E1105", format!("`{}` se pasa con `edit` y otra vez en la misma llamada", self.lname(p.base))).help2("guarda antes una copia: `let copia = …;`"); }
+            }
+        }
+        for (pt, v, s) in late { if let Some(t) = self.c.subst(pt, o, sol) { self.expect(&v, t, s)?; } }
         for (k, p) in params.iter().enumerate() {
             if out[k].is_some() { continue; }
-            let d = defaults[k].as_ref().unwrap();
-            let Some(t) = self.c.types.subst(p.2, o, sol) else { return self.err(s, "NX-E0105", format!("falta el argumento `{}`", p.0)); };
-            let v = self.elsewhere(module, |l| { let v = l.expr(d, Some(t))?; l.expect(&v, t, d.span)?; Ok(v) })?;
+            let Some(t) = self.c.subst(p.2, o, sol) else { return self.err(s, "NX-E0113", format!("falta el argumento `{}`", p.0)); };
+            let v = match &defaults[k] {
+                Absent::Const(c) => self.constant(*c)?,
+                Absent::Literal(d) => self.elsewhere(module, |l| { let v = l.expr(d, Some(t))?; l.expect(&v, t, d.span)?; Ok(v) })?,
+                Absent::None => unreachable!(),
+            };
             out[k] = Some(if by_ref(&self.c.types, p.1, t) { IArg::Ref(self.place(v)) } else { IArg::Val(self.held(v, false, s)?) });
         }
         Ok(out.into_iter().map(Option::unwrap).collect())
@@ -81,15 +104,8 @@ impl Lower<'_> {
         if !self.c.types.unify(pt, v.ty, o, sol) {
             return self.err(s, "NX-E0102", format!("se esperaba `{}` y hay `{}`", self.n(pt), self.n(v.ty)));
         }
-        // De una función pasada como argumento salen también sus propios tipos.
-        if let Ty::Param(po, i) = *self.c.types.get(pt) && po == o && let Some((ps, ret, _)) = self.c.callable(v.ty) {
-            for b in self.c.owners[o as usize].bounds[i as usize].clone() {
-                if let RBound::Call { params, ret: r, .. } = b && params.len() == ps.len() {
-                    for (a, b) in params.iter().zip(&ps) { self.c.types.unify(a.1, b.1, o, sol); }
-                    self.c.types.unify(r, ret, o, sol);
-                }
-            }
-        }
+        // De una función pasada como argumento, o de un tipo asociado, salen otros tipos.
+        self.c.solve_from_bounds(o, sol);
         Ok(())
     }
     fn expected_sig(&mut self, pt: T, o: u32, sol: &[Option<T>]) -> Option<ExpectedSig> {
@@ -97,8 +113,8 @@ impl Lower<'_> {
         if po != o { return None; }
         self.c.owners[o as usize].bounds[i as usize].clone().into_iter().find_map(|b| match b {
             RBound::Call { params, ret, .. } => Some(ExpectedSig {
-                params: params.iter().map(|(m, t)| (*m, self.c.types.subst(*t, o, sol))).collect(),
-                ret: self.c.types.subst(ret, o, sol),
+                params: params.iter().map(|(m, t)| (*m, self.c.subst(*t, o, sol))).collect(),
+                ret: self.c.subst(ret, o, sol),
             }),
             _ => None,
         })
@@ -133,11 +149,11 @@ impl Lower<'_> {
         let out = self.args_gen(&params, &[], self.module, o, &mut sol, args, e.span)?;
         self.borrows.truncate(mark);
         if let Some(i) = sol.iter().position(Option::is_none) {
-            return self.err(e.span, "NX-E0105", format!("no sé qué tipo es `{}` en `{}`", d.generics[i].name.name, d.name.name)).help2("escribe el tipo completo: `let x: Tipo<…> = …`");
+            return self.err(e.span, "NX-E0113", format!("no sé qué tipo es `{}` en `{}`", d.generics[i].name.name, d.name.name)).help2("escribe el tipo completo: `let x: Tipo<…> = …`");
         }
         self.check_bounds(o, &sol, e.span)?;
         let t = self.c.types.add(Ty::Adt(a, sol.into_iter().map(Option::unwrap).collect()));
-        if self.c.has_refs(t) { return self.err(e.span, "NX-E1204", "una closure que presta variables no puede guardarse dentro de otro valor").help2("captura con `copy` o `move`"); }
+        if self.c.has_refs(t) { return self.err(e.span, "NX-E1104", "una closure que presta variables no puede guardarse dentro de otro valor").help2("captura con `copy` o `move`"); }
         let ops: Vec<_> = out.into_iter().map(|a| if let IArg::Val(o) = a { o } else { unreachable!() }).collect();
         for x in &ops { self.release(x); }
         self.at = e.span;
@@ -169,10 +185,10 @@ impl Lower<'_> {
     }
 
     fn edit_arg(&mut self, a: &Arg, snapshot: bool, s: Span) -> Out<(Place, T)> {
-        let ExprKind::Access(Mode::Edit, x) = &a.value.kind else { return self.err(a.value.span, "NX-E1107", "esta función modifica su primer argumento").help2("escribe `edit` delante"); };
+        let ExprKind::Access(Mode::Edit, x) = &a.value.kind else { return self.err(a.value.span, "NX-E0111", "esta función modifica su primer argumento").help2("escribe `edit` delante"); };
         let v = self.place_expr(x, snapshot)?;
-        let VK::Place(p) = v.k else { return self.err(s, "NX-E0203", "`edit` va delante de una variable, un campo o un elemento"); };
-        if v.temp { return self.err(x.span, "NX-E0203", "`edit` va delante de una variable, un campo o un elemento"); }
+        let VK::Place(p) = v.k else { return self.err(s, "NX-E0105", "`edit` va delante de una variable, un campo o un elemento"); };
+        if v.temp { return self.err(x.span, "NX-E0105", "`edit` va delante de una variable, un campo o un elemento"); }
         self.can_edit(&p, x.span)?;
         Ok((p, v.ty))
     }
@@ -267,7 +283,7 @@ impl Lower<'_> {
                     "Push" => {
                         let v = self.expr(&args[1].value, Some(el))?;
                         self.expect(&v, el, args[1].value.span)?;
-                        if self.c.has_refs(el) { return self.err(args[1].value.span, "NX-E1204", "una closure que presta variables no puede guardarse en un Array"); }
+                        if self.c.has_refs(el) { return self.err(args[1].value.span, "NX-E1104", "una closure que presta variables no puede guardarse en un Array"); }
                         let o = self.own(v, args[1].value.span)?;
                         self.at = s;
                         self.emit(Inst::Push(p, o));
@@ -306,7 +322,12 @@ impl Lower<'_> {
             }
             "Next" => {
                 let (p, t) = self.edit_arg(&args[0], false, s)?;
-                let Ty::Gen(_, item) = *self.c.types.get(t) else { return self.err(args[0].value.span, "NX-E0102", format!("`Next` avanza un generador y hay `{}`", self.n(t))); };
+                let Ty::Gen(_, item) = *self.c.types.get(t) else {
+                    let it = self.c.lang.iterator;
+                    if self.c.conforms(t, it, &[]).is_none() { return self.err(args[0].value.span, "NX-E0102", format!("`Next` avanza un generador o un `Iterator` y hay `{}`", self.n(t))); }
+                    let (f, sol) = self.c.trait_fn(t, it, &[], "Next").unwrap();
+                    return self.invoke(f, sol.into_iter().map(Option::unwrap).collect(), vec![IArg::Ref(p)], s);
+                };
                 let r = self.c.mk_option(item);
                 let l = self.owned_tmp(r);
                 self.at = s;

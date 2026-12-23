@@ -1,0 +1,3 @@
+// D07, T07. Un literal que no cabe en su tipo.
+//! NX-E0107 `256`
+fn Main() { let a: U8 = 256; }

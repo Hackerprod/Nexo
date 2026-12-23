@@ -1,0 +1,5 @@
+// D08, P02. Las propiedades de seguridad no se declaran a mano.
+//! NX-E0110 `Copy`
+struct S { r: MockResource }
+impl Copy for S { }
+fn Main() { }

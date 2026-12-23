@@ -1,0 +1,6 @@
+// D08, D10. Un tipo decide cómo se muestra con `impl Format`.
+//> 21.5 grados
+//> [1.0 grados, 2.0 grados]
+struct Grados { valor: F64 }
+impl Format for Grados { fn Format(self: view) -> String { return "{self.valor} grados"; } }
+fn Main() { Print(Grados(21.5)); Print([Grados(1.0), Grados(2.0)]); }

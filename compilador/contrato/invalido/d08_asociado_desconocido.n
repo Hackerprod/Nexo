@@ -1,0 +1,4 @@
+// D08. El trait no tiene ese tipo asociado.
+//! NX-E1402 `Dato`
+fn F<I: Iterator<Dato: I64>>(it: edit I) { }
+fn Main() { }

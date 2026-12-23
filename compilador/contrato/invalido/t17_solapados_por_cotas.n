@@ -1,0 +1,8 @@
+// D08, T17. Dos cotas distintas no prueban que los tipos no coincidan.
+//! NX-E1313 `T`
+trait Marca { fn Ver(self: view) -> I64; }
+trait A { }
+trait B { }
+impl<T: A> Marca for T { fn Ver(self: view) -> I64 { return 1; } }
+impl<T: B> Marca for T { fn Ver(self: view) -> I64 { return 2; } }
+fn Main() { }

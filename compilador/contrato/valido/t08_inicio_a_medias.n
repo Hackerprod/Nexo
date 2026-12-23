@@ -1,0 +1,8 @@
+// T08. Si falla la construcción de un valor, se cierra lo que ya estaba hecho.
+//> Err(3)
+//~ mock-resource:open:0:1
+//~ mock-resource:close:0:1
+struct Par { a: MockResource; b: I64 }
+fn Mal() -> Result<I64, I64> { return Err(3); }
+fn Crear() -> Result<Par, I64> { return Ok(Par(MockOpen(1), Mal()?)); }
+fn Main() { match Crear() { Ok(p) => { Print("ok"); }, Err(e) => { Print("Err({e})"); } } }

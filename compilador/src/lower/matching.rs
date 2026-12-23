@@ -16,7 +16,7 @@ impl Lower<'_> {
         let (own, v) = match &e.kind {
             ExprKind::Access(Mode::Edit, x) if !matches!(x.kind, ExprKind::Call(..)) => {
                 let v = self.place_expr(x, true)?;
-                let VK::Place(p) = &v.k else { return self.err(x.span, "NX-E0203", "`edit` va delante de una variable, un campo o un elemento"); };
+                let VK::Place(p) = &v.k else { return self.err(x.span, "NX-E0105", "`edit` va delante de una variable, un campo o un elemento"); };
                 self.can_edit(p, x.span)?;
                 (Own::Edit, v)
             }
@@ -46,20 +46,27 @@ impl Lower<'_> {
             let (mut fails, mut binds) = (vec![], vec![]);
             let pt = self.test(&arm.pat, &p, ty, &mut fails, &mut binds)?;
             for (i, b) in binds.iter().enumerate() {
-                if binds[..i].iter().any(|c| c.name.name == b.name.name) { return self.err(b.name.span, "NX-E0110", format!("`{}` aparece dos veces en el patrón", b.name.name)); }
+                if binds[..i].iter().any(|c| c.name.name == b.name.name) { return self.err(b.name.span, "NX-E0104", format!("`{}` aparece dos veces en el patrón", b.name.name)); }
             }
             let sc = self.push_scope();
             if let Some(g) = &arm.guard {
                 let inner = self.push_scope();
                 for b in &binds { self.bind_ref(b, VarKind::View); }
+                self.guard_shape(g)?;
+                let (from, drafted) = (self.code.len(), self.draft.calls.len());
                 if let Some(f) = self.cond(g)? { fails.push(f); }
+                self.guard_effects(from, drafted)?;
                 self.pop_scope(inner);
-            } else { rows.push(vec![pt]); }
+            }
+            if ty != NEVER && !self.useful(&rows, std::slice::from_ref(&pt), &[ty]) {
+                return self.err(arm.pat.span, "NX-E1304", "este caso no se alcanza nunca: los anteriores ya cubren todos sus valores").help2("quítalo, o ponlo antes");
+            }
+            if arm.guard.is_none() { rows.push(vec![pt]); }
             for b in &binds { self.bind(b, own)?; }
             // Un brazo que no guarda referencias a lo examinado puede cambiarlo.
             let free = binds.iter().all(|b| b.mode != Mode::Edit && self.c.types.scalar(b.ty));
             if let Some(i) = lent && free { self.borrows[i].place.base = L::MAX; }
-            if is_expr { self.stmts(&arm.body)?; if !self.dead { return self.err(arm.span, "NX-E0103", "este brazo termina sin entregar un valor").help2("acaba con `value: x;`"); } } else { self.stmts(&arm.body)?; }
+            if is_expr { self.stmts(&arm.body)?; if !self.dead { return self.err(arm.span, "NX-E1302", "este brazo termina sin entregar un valor").help2("acaba con `value: x;`"); } } else { self.stmts(&arm.body)?; }
             self.at = arm.span;
             self.pop_scope(sc);
             if let Some(i) = lent { self.borrows[i].place.base = p.base; }
@@ -68,7 +75,7 @@ impl Lower<'_> {
             for f in fails { self.patch(f); }
         }
         if ty != NEVER && let Some(w) = self.missing(&rows, &[ty]) {
-            return self.err(span, "NX-E1303", format!("este `match` no contempla `{}`", w[0])).help2("añade ese caso, o `_ => { … }` para el resto");
+            return self.err(Span { start: span.start, end: span.start + 5 }, "NX-E1304", format!("este `match` no contempla `{}`", w[0])).help2("añade ese caso, o `_ => { … }` para el resto");
         }
         self.at = span;
         if open || arms.is_empty() { self.emit(Inst::Fault(Opnd::Const(Const::Str("match sin caso".into())))); }
@@ -142,12 +149,69 @@ impl Lower<'_> {
             fails.push(self.br_false(Opnd::Local(c)));
         }
         let mut sub = vec![];
+        let first = binds.len();
         for (i, (x, t)) in ps.iter().zip(parts).enumerate() {
             let mut q = p.clone();
             q.proj.push(Proj::Payload(v as u32, i as u32));
             sub.push(self.test(x, &q, t, fails, binds)?);
         }
+        if self.c.closes(ty) && let Some(b) = binds[first..].iter().find(|b| b.mode == Mode::Move && !self.c.types.scalar(b.ty)) {
+            return self.err(b.name.span, "NX-E0202", format!("`{}` tiene limpieza propia: no se le puede quitar una parte", self.n(ty))).help2("cópiala, o cámbiala por otra con `Replace(edit x, nuevo)`");
+        }
         Ok(Pt::Ctor(v, sub))
+    }
+
+    /// Una guarda no modifica, no se queda con nada y no sale de la función.
+    fn guard_shape(&self, e: &Expr) -> Out<()> {
+        let bad = |s: Span, m: &str| self.err(s, "NX-E1305", format!("la condición de un caso solo mira: {m}")).help2("hazlo dentro del caso, o antes del `match`");
+        match &e.kind {
+            ExprKind::Access(Mode::Edit, _) => bad(e.span, "no puede modificar nada con `edit`"),
+            ExprKind::Access(Mode::Move, _) => bad(e.span, "no puede llevarse nada con `move`"),
+            ExprKind::Try(_) => bad(e.span, "`?` saldría de la función"),
+            ExprKind::Call(f, args) => {
+                if matches!(&f.kind, ExprKind::Name(n) if n == "Drop" && self.var(n).is_none()) { return bad(e.span, "no puede soltar un valor"); }
+                self.guard_shape(f)?;
+                args.iter().try_for_each(|a| self.guard_shape(&a.value))
+            }
+            ExprKind::Str(ps) => ps.iter().try_for_each(|p| if let StrPart::Hole(e) = p { self.guard_shape(e) } else { Ok(()) }),
+            ExprKind::Array(v) => v.iter().try_for_each(|e| self.guard_shape(e)),
+            ExprKind::Field(a, _) | ExprKind::Generic(a, _) | ExprKind::Neg(a) | ExprKind::Not(a) | ExprKind::Access(Mode::View, a) => self.guard_shape(a),
+            ExprKind::Index(a, b) | ExprKind::Bin(_, a, b, _) => { self.guard_shape(a)?; self.guard_shape(b) }
+            ExprKind::Range { lo, hi, .. } => { self.guard_shape(lo)?; self.guard_shape(hi) }
+            ExprKind::If(c, a, b) => { self.guard_shape(c)?; self.guard_block(a)?; self.guard_block(b) }
+            ExprKind::Match(x, arms) => {
+                self.guard_shape(x)?;
+                arms.iter().try_for_each(|a| { if let Some(g) = &a.guard { self.guard_shape(g)?; } self.guard_block(&a.body) })
+            }
+            _ => Ok(()),
+        }
+    }
+    /// Dentro de una guarda, una rama solo entrega su valor.
+    fn guard_block(&self, b: &Block) -> Out<()> {
+        b.stmts.iter().try_for_each(|s| match &s.kind {
+            StmtKind::Value(e) => self.guard_shape(e),
+            _ => self.err(s.span, "NX-E1305", "la condición de un caso solo mira: sus ramas solo pueden dar un valor").help2("hazlo dentro del caso, o antes del `match`"),
+        })
+    }
+    fn guard_effects(&mut self, from: usize, drafted: usize) -> Out<()> {
+        let (own, mut calls) = crate::own::guard(self.c, &self.locals, &self.code, &self.locs, from);
+        if let Some((b, at)) = own { return self.err(Span { start: at.start, end: at.end }, "NX-E1305", format!("la condición de un caso solo mira, y {}", crate::own::does(b))).help2("calcula el valor antes del `match`, o hazlo dentro del caso"); }
+        if self.env.open {
+            // Se pregunta a las definiciones; lo concreto no existe todavía.
+            let file = self.file;
+            calls = self.draft.calls[drafted..].iter().map(|(n, s)| (*n, Loc { file, start: s.start, end: s.end })).collect();
+        }
+        for (who, at) in calls { self.c.promises.push(Promise { who, mask: u8::MAX, at: At::Guard(at) }); }
+        for k in from..self.code.len() {
+            use crate::hooks::Hook;
+            let (h, p) = match &self.code[k] {
+                Inst::Eq(_, p, _) => (Hook::Eq, p), Inst::Cmp(_, p, _) => (Hook::Cmp, p), Inst::Hash(_, p) => (Hook::Hash, p),
+                Inst::Format(_, p) => (Hook::Format, p), Inst::Drop(p) => (Hook::Close, p), _ => continue,
+            };
+            let t = self.c.place_ty(&self.locals, p);
+            if !self.c.types.has_param(t) { self.c.looks.push((h, t, self.locs[k])); }
+        }
+        Ok(())
     }
 
     fn bind_ref(&mut self, b: &Bind, kind: VarKind) {
@@ -161,12 +225,12 @@ impl Lower<'_> {
         match b.mode {
             Mode::View => self.bind_ref(b, VarKind::View),
             Mode::Edit => {
-                if own == Own::View { return self.err(b.name.span, "NX-E0203", "para modificar lo que hay dentro: `match edit x { … }`"); }
+                if own == Own::View { return self.err(b.name.span, "NX-E0105", "para modificar lo que hay dentro: `match edit x { … }`"); }
                 self.bind_ref(b, VarKind::Edit);
             }
             Mode::Move => {
                 if self.c.types.scalar(b.ty) { self.bind_ref(b, VarKind::View); return Ok(()); }
-                if own != Own::Owned { return self.err(b.name.span, "NX-E0202", "este `match` solo mira el valor, no puede sacarle partes").help2("consúmelo: `match move x { … }`"); }
+                if own != Own::Owned { return self.err(b.name.span, "NX-E1105", "este `match` solo mira el valor, no puede sacarle partes").help2("consúmelo: `match move x { … }`"); }
                 let l = self.local(b.ty, false, Some(b.name.name.clone()));
                 self.emit(Inst::Take(l, b.place.clone()));
                 if self.needs_drop(b.ty) { self.cleanup.push(l); }
@@ -174,6 +238,43 @@ impl Lower<'_> {
             }
         }
         Ok(())
+    }
+
+    /// ¿Acepta `row` algún valor que ninguna fila de `rows` cubre?
+    fn useful(&mut self, rows: &[Vec<Pt>], row: &[Pt], tys: &[T]) -> bool {
+        let (Some((head, tail)), Some((&t, rest))) = (row.split_first(), tys.split_first()) else { return rows.is_empty() };
+        match head {
+            Pt::Any => {
+                // Basta con que falte un valor de los que quedan: se prueba cada constructor.
+                let all: Option<Vec<Vec<T>>> = match self.c.types.get(t).clone() {
+                    // Si ninguna fila mira esta columna, no hace falta partirla.
+                    Ty::Bool if rows.iter().any(|r| !matches!(r[0], Pt::Any)) => Some(vec![vec![], vec![]]),
+                    Ty::Adt(a, args) if self.c.adts[a].is_enum() && rows.iter().any(|r| !matches!(r[0], Pt::Any)) => Some((0..self.c.adts[a].parts.len()).map(|v| self.c.parts(a, &args, v)).collect()),
+                    _ => None,
+                };
+                if let Some(all) = all { return all.into_iter().enumerate().any(|(i, ps)| { let n = ps.len(); self.useful_in(rows, i, vec![Pt::Any; n], ps, tail, rest) }); }
+                let sub: Vec<_> = rows.iter().filter(|r| matches!(r[0], Pt::Any)).map(|r| r[1..].to_vec()).collect();
+                self.useful(&sub, tail, rest)
+            }
+            Pt::Ctor(i, ps) => {
+                let ts = match self.c.types.get(t).clone() { Ty::Adt(a, args) => self.c.parts(a, &args, *i), _ => vec![] };
+                self.useful_in(rows, *i, ps.clone(), ts, tail, rest)
+            }
+            Pt::Lit(n) => {
+                let sub: Vec<_> = rows.iter().filter(|r| match &r[0] { Pt::Any => true, Pt::Lit(m) => m == n, _ => false }).map(|r| r[1..].to_vec()).collect();
+                self.useful(&sub, tail, rest)
+            }
+        }
+    }
+    fn useful_in(&mut self, rows: &[Vec<Pt>], i: usize, ps: Vec<Pt>, ts: Vec<T>, tail: &[Pt], rest: &[T]) -> bool {
+        let sub: Vec<Vec<Pt>> = rows.iter().filter_map(|r| match &r[0] {
+            Pt::Any => Some(vec![Pt::Any; ps.len()].into_iter().chain(r[1..].iter().cloned()).collect()),
+            Pt::Ctor(j, qs) if i == *j => Some(qs.iter().chain(&r[1..]).cloned().collect()),
+            _ => None,
+        }).collect();
+        let row: Vec<_> = ps.iter().chain(tail).cloned().collect();
+        let tys: Vec<_> = ts.iter().chain(rest).copied().collect();
+        self.useful(&sub, &row, &tys)
     }
 
     /// Un valor que ninguna fila cubre, si lo hay.

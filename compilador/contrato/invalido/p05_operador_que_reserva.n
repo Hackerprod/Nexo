@@ -1,0 +1,6 @@
+// P05, D08, T17. Un `+` de un tipo propio conserva sus efectos.
+//! NX-E0412 `no_alloc`
+struct L { xs: Array<I64> }
+impl Add<L> for L { type Output = L; fn Add(self: view, other: view L) -> L { return L(JoinArrays(self.xs, other.xs)); } }
+fn F(a: view L, b: view L) -> I64 with no_alloc { return Len((a + b).xs); }
+fn Main() { Print(F(L([1]), L([2]))); }

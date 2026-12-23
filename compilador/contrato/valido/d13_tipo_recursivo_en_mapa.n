@@ -1,0 +1,5 @@
+// D13. Un tipo se puede contener a través de cualquier colección que guarde listas.
+//> 1
+use std.map;
+struct Nodo { nombre: String; hijos: Map<String, Nodo> }
+fn Main() { var raiz = Nodo("a", map.New()); edit raiz.hijos.Set("b", Nodo("b", map.New())); Print(raiz.hijos.Len()); }

@@ -1,0 +1,5 @@
+// P02, T02. No se puede sacar una copia de un campo que es un recurso.
+//! NX-E0201 `s.r`
+struct S { r: MockResource }
+fn Sacar(s: view S) -> MockResource { return s.r; }
+fn Main() { }

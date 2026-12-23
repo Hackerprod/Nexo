@@ -1,0 +1,6 @@
+// D08, T20. O se deriva o se escribe, no las dos.
+//! NX-E1313 `S`
+@derive(PartialEq)
+struct S { n: I64 }
+impl PartialEq for S { fn Equals(self: view, o: view S) -> Bool { return true; } }
+fn Main() { }

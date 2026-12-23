@@ -1,0 +1,13 @@
+// D07. Las operaciones `Try` devuelven el desborde como error.
+//> Ok(120) Err(30)
+//> Ok(0) Err(30)
+//> Ok(100) Err(30)
+//> Ok(9223372036854775807) Err(30)
+fn Main() {
+    let a: U8 = 100;
+    Print("{a.TryAdd(20)} {a.TryAdd(200)}");
+    Print("{a.TrySub(100)} {a.TrySub(101)}");
+    Print("{a.TryMul(1)} {a.TryMul(3)}");
+    let b = 9223372036854775806;
+    Print("{b.TryAdd(1)} {b.TryAdd(2)}");
+}

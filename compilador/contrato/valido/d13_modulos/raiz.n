@@ -1,0 +1,6 @@
+// D13 §8–10. Módulos en archivos, importación con grupo y alias, y reexportación.
+//> 12
+//> 5
+mod geometria;
+use package.geometria.{Area, lado as unidad};
+fn Main() { Print(Area(3, 4)); Print(unidad); }

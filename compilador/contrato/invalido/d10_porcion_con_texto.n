@@ -1,0 +1,3 @@
+// D10. Los límites de una porción son enteros.
+//! NX-E0102 `"a"`
+fn Main() { let xs = [1]; Print(xs["a"..<1]); }

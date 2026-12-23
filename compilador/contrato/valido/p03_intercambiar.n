@@ -1,0 +1,11 @@
+// P03. `Swap` y `Replace` cambian valores sin copiarlos.
+//> 2 1
+//> viejo nuevo
+fn Main() {
+    var xs = [1, 2];
+    Swap(edit xs, 0, 1);
+    Print("{xs[0]} {xs[1]}");
+    var t = "viejo";
+    let antes = Replace(edit t, "nuevo");
+    Print("{antes} {t}");
+}

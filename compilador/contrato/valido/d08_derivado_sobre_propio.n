@@ -1,0 +1,9 @@
+// D08, T20. Lo derivado usa lo que cada parte decidió.
+//> Ficha(n: <Ana>, edad: 3)
+//> true
+struct Nombre { t: String }
+impl Format for Nombre { fn Format(self: view) -> String { return "<{self.t}>"; } }
+impl PartialEq for Nombre { fn Equals(self: view, o: view Nombre) -> Bool { return self.t.ToLower() == o.t.ToLower(); } }
+@derive(Format, PartialEq)
+struct Ficha { n: Nombre; edad: I64 }
+fn Main() { Print(Ficha(Nombre("Ana"), 3)); Print(Some(Ficha(Nombre("Ana"), 3)) == Some(Ficha(Nombre("ANA"), 3))); }

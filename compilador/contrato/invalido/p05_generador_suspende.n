@@ -1,0 +1,5 @@
+// P05, D10. Avanzar un generador suspende: no se puede prometer `no_suspend`.
+//! NX-E0414 `no_suspend`
+gen fn G() -> I64 { yield 1; }
+fn F() -> I64 with no_suspend { var t = 0; for x in G() { t += x; } return t; }
+fn Main() { Print(F()); }

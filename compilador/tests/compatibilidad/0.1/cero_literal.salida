@@ -1,0 +1,7 @@
+codigo 101
+inf
+-inf
+inf
+1
+--- errores
+fallo: división por cero en cero_literal.n:11:11

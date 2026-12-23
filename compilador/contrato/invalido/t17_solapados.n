@@ -1,0 +1,7 @@
+// D08, T17. Un `impl` para todo choca con el de un tipo concreto.
+//! NX-E1313 `S`
+trait Marca { fn Ver(self: view) -> I64; }
+struct S { }
+impl<T> Marca for T { fn Ver(self: view) -> I64 { return 1; } }
+impl Marca for S { fn Ver(self: view) -> I64 { return 2; } }
+fn Main() { }

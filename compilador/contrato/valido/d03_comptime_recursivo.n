@@ -1,0 +1,5 @@
+// D03. Una constante se calcula al compilar, también con llamadas recursivas.
+//> 3628800
+fn Factorial(n: view I64) -> I64 { if n < 2 { return 1; } return n * Factorial(n - 1); }
+const f10: I64 = comptime Factorial(10);
+fn Main() { Print(f10); }

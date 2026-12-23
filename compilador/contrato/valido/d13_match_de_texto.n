@@ -1,0 +1,4 @@
+// D13. `match` sobre textos y números, con valor.
+//> 1 -1
+fn Num(t: view String) -> I64 { return match t { "uno" => { value: 1; }, _ => { value: -1; } }; }
+fn Main() { Print("{Num("uno")} {Num("dos")}"); }

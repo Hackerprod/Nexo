@@ -1,0 +1,6 @@
+// D02, D08. Un error propio se muestra como su tipo dice.
+//x 1
+//~ error: falta el archivo datos.txt
+enum Fallo { Falta(String), Otro }
+impl Format for Fallo { fn Format(self: view) -> String { match self { Fallo.Falta(n) => { return "falta el archivo {n}"; }, Fallo.Otro => { return "otro"; } } } }
+fn Main() -> Result<(), Fallo> { return Err(Fallo.Falta("datos.txt")); }

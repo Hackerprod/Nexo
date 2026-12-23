@@ -1,0 +1,12 @@
+// D02, T08. `?` sale con el error y cierra lo abierto una vez.
+//> Err(7)
+//~ mock-resource:open:0:1
+//~ mock-resource:close:0:1
+fn Falla() -> Result<I64, I64> { return Err(7); }
+fn Usar() -> Result<I64, I64> {
+    let r = MockOpen(1);
+    let n = Falla()?;
+    Inspect(r);
+    return Ok(n);
+}
+fn Main() { Print(Usar()); }

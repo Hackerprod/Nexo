@@ -1,0 +1,6 @@
+// D08. El `impl` tiene que elegir el tipo asociado.
+//! NX-E1502 `S`
+trait Fuente { type Dato; fn Leer(self: view) -> I64; }
+struct S { }
+impl Fuente for S { fn Leer(self: view) -> I64 { return 1; } }
+fn Main() { }

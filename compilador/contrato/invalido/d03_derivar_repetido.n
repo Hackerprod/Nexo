@@ -1,0 +1,5 @@
+// D03. Cada capacidad se deriva una vez.
+//! NX-E1404 `Format`
+@derive(Format, Format)
+struct S { x: I64 }
+fn Main() { }

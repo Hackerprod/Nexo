@@ -1,0 +1,4 @@
+// D02. Si Main devuelve un error, el programa lo muestra y termina con código 1.
+//x 1
+//~ error: sin datos
+fn Main() -> Result<(), String> { return Err("sin datos"); }

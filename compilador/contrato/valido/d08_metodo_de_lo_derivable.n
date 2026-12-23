@@ -1,0 +1,7 @@
+// D08. `T: Format` y compañía dan también su método.
+//> uno 3 true -1
+struct A { }
+impl Format for A { fn Format(self: view) -> String { return "uno"; } }
+fn G<T: Format>(x: view T) -> String { return x.Format(); }
+fn H<T: PartialEq>(x: view T) -> Bool { return PartialEq.Equals(x, x); }
+fn Main() { Print("{G(A())} {G(3)} {H("a")} {1.Compare(2)}"); }

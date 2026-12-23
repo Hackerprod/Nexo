@@ -1,0 +1,4 @@
+// P03. Lo recibido con `view` no se modifica.
+//! NX-E0105 `a`
+fn F(a: view Array<I64>) { Push(edit a, 1); }
+fn Main() { }

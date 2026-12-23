@@ -1,0 +1,4 @@
+// D10, T21. El nombre del parámetro es parte de la función.
+//! NX-E0111 `base`
+fn F(ancho: view I64) { }
+fn Main() { F(base: 1); }

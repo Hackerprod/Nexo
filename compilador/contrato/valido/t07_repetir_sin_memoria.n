@@ -1,0 +1,4 @@
+// T07. Pedir más memoria de la que hay es un fallo, no una caída.
+//x 101
+//~ fallo: no queda memoria
+fn Main() { Print("ab".Repeat(9223372036854775807)); }

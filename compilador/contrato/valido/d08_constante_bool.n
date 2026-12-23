@@ -1,0 +1,6 @@
+// D08. Un parámetro constante también puede ser Bool.
+//> ABC
+//> abc
+struct Texto<mayus: Bool> { t: String }
+extend Texto<mayus> { fn Ver(self: view) -> String { if mayus { return self.t.ToUpper(); } return self.t; } }
+fn Main() { let a: Texto<mayus: true> = Texto("abc"); let b: Texto<mayus: false> = Texto("abc"); Print(a.Ver()); Print(b.Ver()); }

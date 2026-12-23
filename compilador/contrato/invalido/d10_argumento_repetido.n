@@ -1,0 +1,4 @@
+// D10, T21. Un argumento no se da dos veces.
+//! NX-E0111 `a`
+fn F(a: view I64, b: view I64) { }
+fn Main() { F(1, a: 2); }

@@ -1,0 +1,9 @@
+// D08. `Trait.Metodo(x)` elige el trait cuando dos tienen un método igual.
+//> uno
+//> dos
+trait A { fn Decir(self: view) -> String; }
+trait B { fn Decir(self: view) -> String; }
+struct S { }
+impl A for S { fn Decir(self: view) -> String { return "uno"; } }
+impl B for S { fn Decir(self: view) -> String { return "dos"; } }
+fn Main() { let s = S(); Print(A.Decir(s)); Print(B.Decir(s)); }

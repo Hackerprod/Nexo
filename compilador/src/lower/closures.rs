@@ -12,7 +12,7 @@ impl Lower<'_> {
         let list: Vec<(CapKind, Ident)> = match &c.captures {
             Some(l) => {
                 if let Some(n) = free.iter().find(|n| !l.iter().any(|c| c.1.name == n.name)) {
-                    return self.err(n.span, "NX-E0101", format!("la closure usa `{}` y no lo captura", n.name)).help2(&format!("añádelo a la lista: `fn [view {}]`", n.name));
+                    return self.err(n.span, "NX-E1101", format!("la closure usa `{}` y no lo captura", n.name)).help2(&format!("añádelo a la lista: `fn [view {}]`", n.name));
                 }
                 l.clone()
             }
@@ -41,7 +41,7 @@ impl Lower<'_> {
                 let e = Expr { kind: ExprKind::Name(n.name.clone()), span: n.span };
                 let e = if *k == CapKind::Move && !scalar { Expr { kind: ExprKind::Access(Mode::Move, Box::new(e)), span: n.span } } else { e };
                 let x = self.expr(&e, None)?;
-                if self.c.has_refs(x.ty) { return self.err(n.span, "NX-E1204", "no se puede capturar una closure que presta variables"); }
+                if self.c.has_refs(x.ty) { return self.err(n.span, "NX-E1104", "no se puede capturar una closure que presta variables"); }
                 let o = self.held(x, true, n.span)?;
                 args.push(IArg::Val(o));
             }
@@ -54,7 +54,7 @@ impl Lower<'_> {
             let t = match (&p.ty, hint) {
                 (Some(t), _) => self.ty(t)?,
                 (None, Some(t)) => t,
-                _ => return self.err(p.name.span, "NX-E0105", format!("no sé de qué tipo es `{}`", p.name.name)).help2(&format!("escríbelo: `{}: {} Tipo`", p.name.name, mode_name(p.mode))),
+                _ => return self.err(p.name.span, "NX-E0113", format!("no sé de qué tipo es `{}`", p.name.name)).help2(&format!("escríbelo: `{}: {} Tipo`", p.name.name, mode_name(p.mode))),
             };
             params.push((p.name.name.clone(), p.mode, t));
         }
@@ -80,9 +80,11 @@ impl Lower<'_> {
         }
         w.vars.extend(own);
         let changes = w.changes_own.clone();
-        let mut f = w.body(&c.body, params.len() as u32 + 1)?;
+        let open = w.env.open;
+        let (mut f, draft) = w.body(&c.body, params.len() as u32 + 1)?;
         f.name = format!("closure#{id}");
-        crate::own::check(&f)?;
+        if open { self.c.drafts.insert(Node::Closure(id), draft); }
+        if let Some(x) = &c.with { self.c.promises.push(Promise { who: Node::Closure(id), mask: crate::own::mask(Some(x)), at: At::With(self.module, x.clone()) }); }
         self.c.closures[id].mutates |= changes.get();
         self.c.closures[id].ret = f.ret;
         self.c.funcs[func as usize] = Some(f);
@@ -101,7 +103,7 @@ fn names_block(b: &Block, bound: &mut Vec<String>, out: &mut Vec<Ident>) {
     for s in &b.stmts {
         match &s.kind {
             StmtKind::Let { name, value, .. } => { names(value, bound, out); bound.push(name.name.clone()); }
-            StmtKind::Assign(a, b) | StmtKind::Compound(_, a, b) => { names(a, bound, out); names(b, bound, out); }
+            StmtKind::Assign(a, b) | StmtKind::Compound(_, a, b, _) => { names(a, bound, out); names(b, bound, out); }
             StmtKind::Return(Some(e)) | StmtKind::Value(e) | StmtKind::Yield(e) | StmtKind::Expr(e) => names(e, bound, out),
             StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => {}
             StmtKind::If(c, y, n) => { names(c, bound, out); names_block(y, bound, out); if let Some(n) = n { names_block(n, bound, out); } }
@@ -133,7 +135,7 @@ fn names(e: &Expr, bound: &mut Vec<String>, out: &mut Vec<Ident>) {
         ExprKind::Str(ps) => for p in ps { if let StrPart::Hole(e) = p { names(e, bound, out); } },
         ExprKind::Array(v) => for e in v { names(e, bound, out); },
         ExprKind::Generic(e, _) | ExprKind::Field(e, _) | ExprKind::Access(_, e) | ExprKind::Try(e) | ExprKind::Neg(e) | ExprKind::Not(e) => names(e, bound, out),
-        ExprKind::Index(a, b) | ExprKind::Bin(_, a, b) => { names(a, bound, out); names(b, bound, out); }
+        ExprKind::Index(a, b) | ExprKind::Bin(_, a, b, _) => { names(a, bound, out); names(b, bound, out); }
         ExprKind::Range { lo, hi, .. } => { names(lo, bound, out); names(hi, bound, out); }
         ExprKind::Call(f, args) => { names(f, bound, out); for a in args { names(&a.value, bound, out); } }
         ExprKind::If(c, y, n) => { names(c, bound, out); names_block(y, bound, out); names_block(n, bound, out); }

@@ -1,0 +1,5 @@
+// P02, T08. Un tipo con limpieza propia no se vacía por partes.
+//! NX-E0202 `move r.xs`
+struct R { xs: Array<I64> }
+impl Resource for R { fn Close(self: edit) { Print(self.xs); } }
+fn Main() { let r = R([1]); let xs = move r.xs; Print(xs); }

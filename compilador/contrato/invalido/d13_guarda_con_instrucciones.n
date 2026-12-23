@@ -1,0 +1,3 @@
+// D13 §4. Un `if` dentro de una guarda solo da un valor.
+//! NX-E1305 `n = 7;`
+fn Main() { var n = 0; match 3 { x if (if x == 3 then { n = 7; value: false; } else false) => { }, _ => { Print(n); } } }

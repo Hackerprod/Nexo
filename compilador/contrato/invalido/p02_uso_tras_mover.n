@@ -1,0 +1,4 @@
+// P02, T02. Después de `move`, la variable ya no está.
+//! NX-E0202 `r`
+fn Gastar(r: move MockResource) { }
+fn Main() { let r = MockOpen(1); Gastar(move r); Inspect(r); }

@@ -1,0 +1,7 @@
+// D13. Una guarda puede llamar a funciones que solo calculan.
+//> par grande
+//> par
+//> impar
+fn Par(n: view I64) -> Bool { return n % 2 == 0; }
+fn Ver(n: view I64) { match n { x if Par(x) and x > 10 => { Print("par grande"); }, x if Par(x) => { Print("par"); }, _ => { Print("impar"); } } }
+fn Main() { Ver(12); Ver(4); Ver(5); }

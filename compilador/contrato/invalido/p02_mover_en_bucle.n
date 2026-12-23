@@ -1,0 +1,4 @@
+// P02, T02. En la segunda vuelta ya no está.
+//! NX-E0202 `move r`
+fn Gastar(r: move MockResource) { }
+fn Main() { let r = MockOpen(1); for i in 0..<2 { Gastar(move r); } }

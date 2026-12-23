@@ -1,0 +1,4 @@
+mod medidas;
+pub use self.medidas.lado;
+pub fn Area(a: view I64, b: view I64) -> I64 { return Producto(a, b); }
+fn Producto(a: view I64, b: view I64) -> I64 { return a * b; }

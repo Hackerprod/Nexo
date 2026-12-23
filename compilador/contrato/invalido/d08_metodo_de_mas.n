@@ -1,0 +1,6 @@
+// D08. El `impl` no añade métodos que el trait no tiene.
+//! NX-E1502 `Otro`
+trait Saludo { fn Texto(self: view) -> String; }
+struct S { }
+impl Saludo for S { fn Texto(self: view) -> String { return ""; } fn Otro(self: view) { } }
+fn Main() { }

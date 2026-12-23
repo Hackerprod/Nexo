@@ -1,0 +1,7 @@
+// T08. Los recursos se cierran en orden inverso, una vez, también con un retorno a mitad.
+//~ mock-resource:open:0:1
+//~ mock-resource:open:1:2
+//~ mock-resource:close:1:2
+//~ mock-resource:close:0:1
+fn F(salir: view Bool) { let a = MockOpen(1); let b = MockOpen(2); if salir { return; } Inspect(a); Inspect(b); }
+fn Main() { F(true); }

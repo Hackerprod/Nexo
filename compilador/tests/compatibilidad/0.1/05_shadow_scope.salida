@@ -1,0 +1,5 @@
+codigo 0
+--- errores
+mock-resource:open:0:7
+mock-resource:inspect:0:7
+mock-resource:close:0:7

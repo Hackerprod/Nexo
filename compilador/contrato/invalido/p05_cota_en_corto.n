@@ -1,0 +1,4 @@
+// P05, D15 §3.3. En la cota de una función el contrato dice de qué operación habla.
+//! NX-E0417 `with no_io`
+fn F<G: Call() -> () with no_io>(g: view G) { g(); }
+fn Main() { }

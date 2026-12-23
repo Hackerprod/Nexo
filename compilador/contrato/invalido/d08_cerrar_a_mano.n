@@ -1,0 +1,5 @@
+// D08, T08. `Close` no se llama directamente: se cerraría dos veces. Para adelantarlo, `Drop(a)`.
+//! NX-E0110 `Close`
+struct R { n: I64 }
+impl Resource for R { fn Close(self: edit) { } }
+fn Main() { var a = R(1); edit a.Close(); }

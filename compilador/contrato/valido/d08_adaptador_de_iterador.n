@@ -1,0 +1,11 @@
+// D08, D10. Un iterador que envuelve a otro y cambia lo que da.
+//> 1
+//> 4
+//> 9
+struct Con<I, F> { dentro: I; f: F }
+impl<I: Iterator<Item: I64>, F: Call(view I64) -> I64> Iterator for Con<I, F> {
+    type Item = I64;
+    fn Next(self: edit) -> Option<I64> { match Next(edit self.dentro) { Some(x) => { return Some((self.f)(x)); }, None => { return None; } } }
+}
+gen fn Contar(n: view I64) -> I64 { for i in 1..=n { yield i; } }
+fn Main() { for x in Con(Contar(3), fn(n: view I64) -> I64 { return n * n; }) { Print(x); } }

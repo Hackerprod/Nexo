@@ -1,0 +1,6 @@
+// P05, T14. La reserva está dos llamadas más abajo.
+//! NX-E0412 `no_alloc`
+fn C(n: view I64) -> String { return "{n}"; }
+fn B(n: view I64) -> I64 { return C(n).ByteLen(); }
+fn A(n: view I64) -> I64 with no_alloc { return B(n); }
+fn Main() { Print(A(1)); }

@@ -1,0 +1,8 @@
+// D07, T07. Un entero que no cabe para el programa y dice dónde.
+//x 101
+//~ fallo: desbordamiento al sumar en d02_fallo_desborde.n:7:11
+fn Main() {
+    var n = 9223372036854775807;
+    // La suma no se puede hacer.
+    Print(n + 1);
+}

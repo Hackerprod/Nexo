@@ -1,0 +1,9 @@
+// D08. Un trait puede dar el cuerpo de un método, y un tipo puede cambiarlo.
+//> <uno>
+//> [dos]
+trait Marca { fn Nombre(self: view) -> String; fn Marcado(self: view) -> String { return "<{self.Nombre()}>"; } }
+struct A { }
+struct B { }
+impl Marca for A { fn Nombre(self: view) -> String { return "uno"; } }
+impl Marca for B { fn Nombre(self: view) -> String { return "dos"; } fn Marcado(self: view) -> String { return "[{self.Nombre()}]"; } }
+fn Main() { Print(A().Marcado()); Print(B().Marcado()); }

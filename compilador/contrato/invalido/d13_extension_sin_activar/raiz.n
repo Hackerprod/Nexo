@@ -1,0 +1,4 @@
+// D08, D13 §10. Una extensión de otro módulo no se activa sola.
+//! NX-E1315 `Doble`
+mod extra;
+fn Main() { Print(5.Doble()); }

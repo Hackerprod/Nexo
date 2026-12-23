@@ -1,0 +1,4 @@
+// P02, T17. Un recurso no cumple `Copy`.
+//! NX-E0201 `Dos(r)`
+fn Dos<T: Copy>(x: view T) -> T { return x; }
+fn Main() { let r = MockOpen(1); let s = Dos(r); }

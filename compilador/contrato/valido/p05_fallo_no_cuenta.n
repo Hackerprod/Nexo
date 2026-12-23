@@ -1,0 +1,4 @@
+// P05. Preparar el mensaje de un fallo no incumple `no_alloc`: ahí el programa ya acaba.
+//> 5
+fn Mitad(n: view I64) -> I64 with no_alloc { if n % 2 != 0 { Fail("{n} es impar"); } return n / 2; }
+fn Main() { Print(Mitad(10)); }

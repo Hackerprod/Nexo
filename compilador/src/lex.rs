@@ -52,19 +52,20 @@ impl Lexer<'_> {
     fn err<X>(&self, a: usize, b: usize, m: impl Into<String>) -> R<X> {
         Err(Diag::new(self.file, a as u32, b as u32, "NX-E0001", m))
     }
+    fn hole<X>(&self, a: usize, b: usize, m: &str) -> R<X> { Err(Diag::new(self.file, a as u32, b as u32, "NX-E1401", m)) }
     fn peek(&self) -> Option<char> { self.src[self.i..].chars().next() }
 
     fn next(&mut self, hole: bool) -> R<Token> {
         let mut nl = false;
         while let Some(c) = self.peek() {
             if c == '\n' || c == '\r' {
-                if hole { return self.err(self.i, self.i + 1, "un hueco `{…}` no puede ocupar varias líneas"); }
+                if hole { return self.hole(self.i, self.i + 1, "un hueco `{…}` no puede ocupar varias líneas"); }
                 nl = true;
                 self.i += 1;
             } else if c.is_whitespace() {
                 self.i += c.len_utf8();
             } else if self.src[self.i..].starts_with("//") {
-                if hole { return self.err(self.i, self.i + 2, "no se admite un comentario dentro de `{…}`"); }
+                if hole { return self.hole(self.i, self.i + 2, "no se admite un comentario dentro de `{…}`"); }
                 while let Some(c) = self.peek() {
                     if c == '\n' || c == '\r' { break; }
                     self.i += c.len_utf8();
@@ -85,7 +86,9 @@ impl Lexer<'_> {
             if self.i + 1 < b.len() && b[self.i] == b'.' && b[self.i + 1].is_ascii_digit() {
                 self.i += 1;
                 while self.i < b.len() && b[self.i].is_ascii_digit() { self.i += 1; }
-                Tok::Float(self.src[start..self.i].parse().unwrap())
+                let v: f64 = self.src[start..self.i].parse().unwrap();
+                if v.is_infinite() { return Err(Diag::new(self.file, start as u32, self.i as u32, "NX-E0107", "este número es demasiado grande para `F64`")); }
+                Tok::Float(v)
             } else {
                 match self.src[start..self.i].parse::<i128>() {
                     Ok(n) if n <= u64::MAX as i128 => Tok::Int(n),
@@ -138,7 +141,7 @@ impl Lexer<'_> {
                 }
                 '{' if self.peek() == Some('{') => { self.i += 1; text.push('{'); }
                 '}' if self.peek() == Some('}') => { self.i += 1; text.push('}'); }
-                '}' => return self.err(at, at + 1, "una `}` literal se escribe `}}`"),
+                '}' => return self.hole(at, at + 1, "una `}` literal se escribe `}}`"),
                 '{' => {
                     if !text.is_empty() { parts.push(Part::Text(std::mem::take(&mut text))); }
                     let mut toks = vec![];
@@ -146,10 +149,10 @@ impl Lexer<'_> {
                     loop {
                         let t = self.next(true)?;
                         match &t.tok {
-                            Tok::Eof => return self.err(at, at + 1, "falta cerrar el hueco con `}`"),
+                            Tok::Eof => return self.hole(at, at + 1, "falta cerrar el hueco con `}`"),
                             Tok::Sym("{") => depth += 1,
                             Tok::Sym("}") if depth == 0 => {
-                                if toks.is_empty() { return self.err(at, self.i, "hueco vacío: escribe una expresión entre las llaves"); }
+                                if toks.is_empty() { return self.hole(at, self.i, "hueco vacío: escribe una expresión entre las llaves"); }
                                 toks.push(Token { tok: Tok::Eof, start: t.start, end: t.start, nl: false });
                                 break;
                             }

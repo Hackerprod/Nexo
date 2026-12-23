@@ -1,0 +1,5 @@
+// D13 §4. Una guarda no crea y cierra un recurso.
+//! NX-E1305 `R(1).n == 2`
+struct R { n: I64 }
+impl Resource for R { fn Close(self: edit) { Print("c"); } }
+fn Main() { match 3 { x if R(1).n == 2 => { }, _ => { } } }

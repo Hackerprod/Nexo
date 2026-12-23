@@ -1,0 +1,4 @@
+// P03. La regla es la misma con números.
+//! NX-E1105 `n`
+fn F(a: edit I64, b: view I64) { }
+fn Main() { var n = 1; F(edit n, n); }

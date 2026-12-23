@@ -1,0 +1,19 @@
+use std.app;
+use std.parse;
+
+fn Edad(escrito: view String) -> Result<I64, app.Error> {
+    let edad = parse.I64(escrito.Trim())?;
+    if edad < 0 { return Err(app.Fail("la edad no puede ser negativa")); }
+    return Ok(edad);
+}
+
+fn Main() {
+    Print(Edad(" 42 "));
+    Print(Edad("x").Or(18));
+    match Edad("-3") {
+        Ok(edad) => { Print(edad); },
+        Err(error) => { Print(app.Report(error)); }
+    }
+    let nombres = ["Ana", "Luis"];
+    Print(nombres.Get(5).Or("nadie"));
+}

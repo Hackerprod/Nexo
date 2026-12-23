@@ -1,0 +1,8 @@
+// T08. Un recurso propio se cierra al salir con `?`.
+//> cierra 4
+//> Err(8)
+struct R { n: I64 }
+impl Resource for R { fn Close(self: edit) { Print("cierra {self.n}"); } }
+fn Falla() -> Result<(), I64> { return Err(8); }
+fn F() -> Result<(), I64> { let r = R(4); Falla()?; Print("no llega"); return Ok(()); }
+fn Main() { Print(F()); }

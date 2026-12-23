@@ -1,0 +1,8 @@
+// D08. La cota ya dice cuál de los dos `impl` se usa.
+//> entero
+trait Tr<X> { fn L(self: view, x: view X) -> String; }
+struct K { }
+impl Tr<I64> for K { fn L(self: view, x: view I64) -> String { return "entero"; } }
+impl Tr<F64> for K { fn L(self: view, x: view F64) -> String { return "decimal"; } }
+fn G<T: Tr<I64>>(t: view T) -> String { return t.L(3); }
+fn Main() { Print(G(K())); }

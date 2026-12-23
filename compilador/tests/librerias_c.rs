@@ -63,7 +63,7 @@ fn mistakes_are_explained() {
     // Un recurso de C no se copia, y lo que C guarda no puede prestar variables.
     let panel = "@close(\"cerrar\") pub struct P;\n@extern(\"abrir\") pub fn Abrir() -> P;\nextend P { @extern(\"avisa\") pub fn Avisa<F: CallMut() -> ()>(self: edit, f: move F); }";
     check("unsafe mod lib;\nfn Main() { let p = lib.Abrir(); let q = p; }\n", panel, "NX-E0201");
-    check("unsafe mod lib;\nfn Main() { var p = lib.Abrir(); var n = 0; edit p.Avisa(fn [edit n]() { n += 1; }); }\n", panel, "NX-E1204");
+    check("unsafe mod lib;\nfn Main() { var p = lib.Abrir(); var n = 0; edit p.Avisa(fn [edit n]() { n += 1; }); }\n", panel, "NX-E1104");
 }
 
 #[test]

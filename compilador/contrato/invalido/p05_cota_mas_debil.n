@@ -1,0 +1,5 @@
+// P05. Una función recibida sin promesa no sirve donde se exige.
+//! NX-E0415 `f`
+fn Estricta<F: Call() -> () with { call(no_io) }>(f: view F) { f(); }
+fn Suelta<F: Call() -> () with { call(unrestricted) }>(f: view F) { Estricta(f); }
+fn Main() { }

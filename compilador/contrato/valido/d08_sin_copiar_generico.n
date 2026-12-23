@@ -1,0 +1,7 @@
+// D08. Un `T` sin cotas se puede recibir, prestar y transferir, también si es un recurso.
+//> 1
+//~ mock-resource:open:0:5
+//~ mock-resource:close:0:5
+struct Caja<T> { dentro: T }
+fn Guardar<T>(x: move T) -> Caja<T> { return Caja(move x); }
+fn Main() { let c = Guardar(MockOpen(5)); Print(1); Drop(c); }

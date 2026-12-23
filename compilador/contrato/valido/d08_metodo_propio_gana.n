@@ -1,0 +1,8 @@
+// D08. El método propio del tipo gana al de un trait.
+//> propio
+//> trait
+trait A { fn Decir(self: view) -> String; }
+struct S { }
+extend S { fn Decir(self: view) -> String { return "propio"; } }
+impl A for S { fn Decir(self: view) -> String { return "trait"; } }
+fn Main() { let s = S(); Print(s.Decir()); Print(A.Decir(s)); }

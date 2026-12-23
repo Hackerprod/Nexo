@@ -1,0 +1,5 @@
+// D07. Las operaciones `Try` se encadenan con `?`.
+//> Ok(7)
+//> Err(30)
+fn Calcular(a: view I32, b: view I32) -> Result<I32, I64> { return Ok(a.TryMul(b)?.TryAdd(1)?); }
+fn Main() { Print(Calcular(2, 3)); Print(Calcular(2147483647, 2)); }

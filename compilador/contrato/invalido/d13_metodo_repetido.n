@@ -1,0 +1,6 @@
+// D13 §10. Dos `extend` del mismo tipo no repiten un método.
+//! NX-E1322 `Ver`
+struct S { }
+extend S { fn Ver(self: view) { } }
+extend S { fn Ver(self: view) { } }
+fn Main() { }

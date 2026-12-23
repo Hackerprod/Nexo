@@ -1,0 +1,4 @@
+// P02, T02. Envolver un recurso en un struct no lo hace copiable.
+//! NX-E0201 `s`
+struct S { r: MockResource }
+fn Main() { let s = S(MockOpen(1)); let otro = s; }

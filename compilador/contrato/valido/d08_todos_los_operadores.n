@@ -1,0 +1,12 @@
+// D08. Los cinco operadores, el signo y la mezcla con un número.
+//> M(v: 9) M(v: 5) M(v: 14) M(v: 3) M(v: 1) M(v: -7) M(v: 70)
+@derive(Format)
+struct M { v: I64 }
+impl Add<M> for M { type Output = M; fn Add(self: view, o: view M) -> M { return M(self.v + o.v); } }
+impl Sub<M> for M { type Output = M; fn Sub(self: view, o: view M) -> M { return M(self.v - o.v); } }
+impl Mul<M> for M { type Output = M; fn Mul(self: view, o: view M) -> M { return M(self.v * o.v); } }
+impl Mul<I64> for M { type Output = M; fn Mul(self: view, o: view I64) -> M { return M(self.v * o * 10); } }
+impl Div<M> for M { type Output = M; fn Div(self: view, o: view M) -> M { return M(self.v / o.v); } }
+impl Rem<M> for M { type Output = M; fn Rem(self: view, o: view M) -> M { return M(self.v % o.v); } }
+impl Neg for M { type Output = M; fn Neg(self: view) -> M { return M(-self.v); } }
+fn Main() { let a = M(7); let b = M(2); Print("{a + b} {a - b} {a * b} {a / b} {a % b} {-a} {a * 1}"); }

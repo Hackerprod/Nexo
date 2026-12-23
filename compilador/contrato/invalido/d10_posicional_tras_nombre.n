@@ -1,0 +1,4 @@
+// D10, T21. Después de un argumento con nombre, los demás también lo llevan.
+//! NX-E0111 `2`
+fn F(a: view I64, b: view I64) { }
+fn Main() { F(a: 1, 2); }

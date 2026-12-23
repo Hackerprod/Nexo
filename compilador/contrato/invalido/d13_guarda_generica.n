@@ -1,0 +1,5 @@
+// D13 §4, D08. Una guarda genérica se comprueba en su definición.
+//! NX-E1305 `Ver(x)`
+fn Ver<T: Format>(x: view T) -> Bool { Print(x); return true; }
+fn F<T: Format>(o: view Option<T>) { match o { Some(x) if Ver(x) => { }, _ => { } } }
+fn Main() { }

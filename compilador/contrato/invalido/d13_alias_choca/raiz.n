@@ -1,0 +1,7 @@
+// D13 §10. Dos nombres importados iguales chocan.
+//! NX-E1309 `F`
+mod a;
+mod b;
+use package.a.F;
+use package.b.F;
+fn Main() { F(); }

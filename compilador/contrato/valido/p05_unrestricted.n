@@ -1,0 +1,4 @@
+// P05. `unrestricted` dice en voz alta que no se promete nada.
+//> hola
+fn Saludar() with unrestricted { Print("hola"); }
+fn Main() { Saludar(); }

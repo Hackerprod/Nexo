@@ -1,0 +1,6 @@
+// D13 §8. Un alias que se define con él mismo.
+//! NX-E1323 `B`
+type A = B;
+type B = A;
+fn F(x: view A) { }
+fn Main() { }

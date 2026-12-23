@@ -1,0 +1,4 @@
+// D13 §9. `pub use` ofrece desde aquí algo público de otro módulo.
+//> 7
+mod fachada;
+fn Main() { Print(fachada.Siete()); }

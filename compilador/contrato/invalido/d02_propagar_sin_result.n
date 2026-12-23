@@ -1,0 +1,4 @@
+// D02. `?` solo cabe donde la función puede devolver el fallo.
+//! NX-E0115 `F()?`
+fn F() -> Result<I64, I64> { return Ok(1); }
+fn Main() { Print(F()?); }

@@ -1,0 +1,4 @@
+// D13. `if` como expresión, anidado.
+//> medio
+fn Talla(n: view I64) -> String { return if n < 3 then "corto" else if n < 6 then "medio" else "largo"; }
+fn Main() { Print(Talla(4)); }

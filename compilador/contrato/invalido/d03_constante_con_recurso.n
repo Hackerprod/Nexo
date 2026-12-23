@@ -1,0 +1,5 @@
+// D03. Tampoco puede abrir un recurso.
+//! NX-E1316 `Abrir()`
+fn Abrir() -> I64 { let r = MockOpen(1); return 1; }
+const r: I64 = comptime Abrir();
+fn Main() { }

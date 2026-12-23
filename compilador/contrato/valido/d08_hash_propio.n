@@ -1,0 +1,8 @@
+// D08. Una clave propia decide qué claves son la misma.
+//> 1
+//> Some(2)
+use std.map;
+struct Clave { t: String }
+impl PartialEq for Clave { fn Equals(self: view, o: view Clave) -> Bool { return self.t.ToLower() == o.t.ToLower(); } }
+impl Hash for Clave { fn Hash(self: view) -> U64 { return HashOf(self.t.ToLower()); } }
+fn Main() { var m: Map<Clave, I64> = map.New(); edit m.Set(Clave("Ana"), 1); edit m.Set(Clave("ANA"), 2); Print(m.Len()); Print(m.Get(Clave("ana"))); }

@@ -1,0 +1,6 @@
+// D03. Al compilar también funcionan generadores, closures y métodos.
+//> 30
+gen fn Cuadrados(n: view I64) -> I64 { for i in 1..=n { yield i * i; } }
+fn Sumar() -> I64 { var s = 0; let mas = fn(x: view I64) -> I64 { return x; }; for c in Cuadrados(4) { s += mas(c); } return s; }
+const suma: I64 = comptime Sumar();
+fn Main() { Print(suma); }

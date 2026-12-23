@@ -1,0 +1,3 @@
+// P02, T02. `Drop` también entrega la variable.
+//! NX-E0202 `r`
+fn Main() { let r = MockOpen(1); Drop(r); Inspect(r); }

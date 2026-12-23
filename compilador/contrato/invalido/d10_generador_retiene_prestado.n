@@ -1,0 +1,4 @@
+// D10, T22. Un generador guarda valores propios, no préstamos.
+//! NX-E1110 `xs`
+gen fn G(xs: view Array<I64>) -> I64 { for x in xs { yield x; } }
+fn Main() { }

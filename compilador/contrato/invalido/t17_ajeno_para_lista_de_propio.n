@@ -1,0 +1,5 @@
+// D08, T17. Una lista de un tipo tuyo sigue siendo un tipo de la biblioteca.
+//! NX-E1312 `Iterator`
+struct S { }
+impl Iterator for Array<S> { type Item = S; fn Next(self: edit) -> Option<S> { return Pop(edit self); } }
+fn Main() { }

@@ -1,0 +1,7 @@
+// D07, T07. Los argumentos se evalúan en el orden en que se escriben.
+//> primero
+//> segundo
+//> 21
+fn Decir(texto: view String, n: view I64) -> I64 { Print(texto); return n; }
+fn Juntar(a: view I64, b: view I64) -> I64 { return a * 10 + b; }
+fn Main() { Print(Juntar(b: Decir("primero", 1), a: Decir("segundo", 2))); }

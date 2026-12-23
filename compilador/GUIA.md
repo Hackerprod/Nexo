@@ -179,6 +179,162 @@ false
 
 Se recorren en el orden en que se añadieron las claves.
 
+## Genéricos y traits
+
+Un trait dice qué sabe hacer un tipo. `T: Precio` acepta cualquier tipo que lo cumpla, y varias condiciones se unen con
+`and`. Copiar un `T` hay que pedirlo: `T: Copy`.
+
+```nexo
+trait Precio {
+    fn Base(self: view) -> I64;
+    fn ConIva(self: view) -> I64 { return self.Base() * 121 / 100; }
+}
+
+struct Libro { precio: I64 }
+impl Precio for Libro { fn Base(self: view) -> I64 { return self.precio; } }
+
+fn Total<T: Precio>(cosas: view Array<T>) -> I64 {
+    var suma = 0;
+    for c in cosas { suma += c.ConIva(); }
+    return suma;
+}
+
+fn Mayor<T: Order and Copy>(a: view T, b: view T) -> T { return if a < b then b else a; }
+
+fn Main() {
+    Print(Total([Libro(100), Libro(200)]));
+    Print(Mayor("pera", "uva"));
+}
+```
+```salida
+363
+uva
+```
+
+Los traits del lenguaje hacen que tus tipos se usen como los demás:
+
+| Trait | Qué permite |
+|---|---|
+| `Add`, `Sub`, `Mul`, `Div`, `Rem`, `Neg` | `a + b`, `a - b`, `a * b`, `a / b`, `a % b`, `-a` |
+| `Index` | `a[i]` |
+| `Iterator` | recorrerlo con `for` |
+| `PartialEq`, `Order`, `Hash`, `Format` | `==`, `<` y `Sort`, clave de un mapa, texto. `@derive` los escribe por ti |
+| `Resource` | hacer algo al cerrarse, como en «Recursos propios» |
+
+```nexo
+@derive(Format)
+struct Vector { x: I64; y: I64 }
+
+impl Add<Vector> for Vector {
+    type Output = Vector;
+    fn Add(self: view, otro: view Vector) -> Vector { return Vector(self.x + otro.x, self.y + otro.y); }
+}
+
+struct Cuenta { n: I64 }
+
+impl Iterator for Cuenta {
+    type Item = I64;
+    fn Next(self: edit) -> Option<I64> {
+        if self.n == 0 { return None; }
+        self.n -= 1;
+        return Some(self.n + 1);
+    }
+}
+
+fn Main() {
+    Print(Vector(1, 2) + Vector(10, 20));
+    for n in Cuenta(3) { Print(n); }
+}
+```
+```salida
+Vector(x: 11, y: 22)
+3
+2
+1
+```
+
+Los métodos que `extend` añade a un tipo de otro módulo se activan donde se usan: `use extension mimodulo.I64;`.
+
+## Recursos propios
+
+Un tipo con `impl Resource` se cierra solo, una vez, al acabar su ámbito o al soltarlo con `Drop`. Vale para todos sus
+valores: si `Close` necesita algo de `T`, pídelo en el tipo, como en `struct Caja<T: Format>`. No se copia: se
+presta o se entrega con `move`.
+
+```nexo
+struct Tarea { nombre: String }
+impl Resource for Tarea { fn Close(self: edit) { Print("acaba {self.nombre}"); } }
+
+fn Terminar(t: move Tarea) { Print("termino {t.nombre}"); }
+
+fn Main() {
+    let a = Tarea("a");
+    let b = Tarea("b");
+    Terminar(move a);
+    Print("fin");
+}
+```
+```salida
+termino a
+acaba a
+fin
+acaba b
+```
+
+## Porciones, enteros y constantes
+
+```nexo
+fn Tabla() -> Array<I64> {
+    var t: Array<I64> = [];
+    for i in 1..=4 { edit t.Push(i * i); }
+    return t;
+}
+
+const cuadrados: Array<I64> = comptime Tabla();
+
+fn Main() {
+    Print(cuadrados[1..<3]);
+    let tope: U8 = 250;
+    Print(tope.TryAdd(10));
+    Print(tope.WrappingAdd(10));
+    Print(tope.SaturatingAdd(10));
+}
+```
+```salida
+[4, 9]
+Err(30)
+4
+255
+```
+
+- Una porción es una lista nueva. Salirse de la lista para el programa.
+- `Try` da un `Result` (el 30 es el código de «no cabe»), `Wrapping` da la vuelta y `Saturating` se queda en el límite. Los tres valen para sumar, restar
+  y multiplicar cualquier entero.
+- Una constante se calcula al compilar. Por eso no puede leer archivos, escribir ni mirar la hora.
+
+## Promesas de una función
+
+`with` promete lo que una función no hará, y el compilador lo comprueba también en todo lo que llame.
+
+```nexo
+fn Media(xs: view Array<F64>) -> F64 with no_alloc, no_io {
+    var suma = 0.0;
+    for x in xs { suma += x; }
+    return suma / F64(xs.Len());
+}
+
+fn Main() { Print(Media([1.0, 2.0, 6.0])); }
+```
+```salida
+3.0
+```
+
+En una función genérica, cerrar un `T` o llamar a un método de su trait cuenta como si pudiera hacer de todo: pide `Copy`
+o recibe el valor con `view`, y escribe la promesa también en el trait.
+
+`no_alloc` es no reservar memoria; `no_io`, no leer ni escribir fuera; `no_block`, no esperar. Sin `with` no se promete
+nada.
+
 ## Consola y archivos
 
 ```nexo

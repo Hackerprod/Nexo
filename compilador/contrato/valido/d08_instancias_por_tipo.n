@@ -1,0 +1,6 @@
+// D08. Cada tipo concreto tiene su propia versión de una función genérica.
+//> 1
+//> true
+//> uno
+fn Mostrar<T: Format>(x: view T) { Print(x); }
+fn Main() { Mostrar(1); Mostrar(true); Mostrar("uno"); }

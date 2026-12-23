@@ -1,0 +1,4 @@
+// D13 §8. Un tipo que se contiene a sí mismo no tiene tamaño.
+//! NX-E1323 `Nodo`
+struct Nodo { siguiente: Option<Nodo> }
+fn Main() { }

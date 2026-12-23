@@ -159,7 +159,13 @@ externs! {
     "text_replace" => |a, _| {
         if s(a, 1).is_empty() { a[0].clone() } else { string(&s(a, 0).replace(s(a, 1), s(a, 2))) }
     };
-    "text_repeat" => |a, _| string(&s(a, 0).repeat(usize::try_from(i(a, 1)).unwrap_or(0)));
+    "text_repeat" => |a, host| {
+        let (text, times) = (s(a, 0), usize::try_from(i(a, 1)).unwrap_or(0));
+        let mut out = String::new();
+        if text.len().checked_mul(times).is_none_or(|n| out.try_reserve_exact(n).is_err()) { host.out_of_memory(); }
+        for _ in 0..if text.is_empty() { 0 } else { times } { out.push_str(text); }
+        string(&out)
+    };
     "text_upper" => |a, _| string(&s(a, 0).chars().map(upper).collect::<String>());
     "text_lower" => |a, _| string(&s(a, 0).chars().map(lower).collect::<String>());
     "text_scalars" => |a, _| Ext::Ints(s(a, 0).chars().map(|c| i64::from(u32::from(c))).collect());
@@ -584,6 +590,13 @@ impl Host {
     }
 
     /// Muestra lo pendiente. `false` si no se pudo escribir.
+    /// Como en el ejecutable: el programa acaba aquí.
+    fn out_of_memory(&mut self) -> ! {
+        self.flush();
+        let _ = self.errors.write_all("fallo: no queda memoria\n".as_bytes());
+        let _ = self.errors.flush();
+        std::process::exit(101)
+    }
     pub fn flush(&mut self) -> bool {
         self.output.flush().is_ok()
     }

@@ -1,0 +1,10 @@
+// P02, T02. Un campo se puede entregar solo; lo que queda sigue vivo y se cierra una vez.
+//> usa 1
+//> queda 2
+//~ mock-resource:open:0:1
+//~ mock-resource:open:1:2
+//~ mock-resource:close:0:1
+//~ mock-resource:close:1:2
+struct Par { a: MockResource; b: MockResource; n: I64 }
+fn Gastar(r: move MockResource) { Print("usa 1"); }
+fn Main() { let p = Par(MockOpen(1), MockOpen(2), 2); Gastar(move p.a); Print("queda {p.n}"); }

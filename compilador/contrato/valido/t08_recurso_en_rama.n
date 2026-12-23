@@ -1,0 +1,11 @@
+// T08, P02. Si solo una rama entrega el recurso, la otra lo cierra al salir.
+//> toma 1
+//> cierra 1
+//> fin
+//> fin
+//> cierra 2
+struct R { n: I64 }
+impl Resource for R { fn Close(self: edit) { Print("cierra {self.n}"); } }
+fn Tomar(r: move R) { Print("toma {r.n}"); }
+fn F(n: view I64) { let r = R(n); if n == 1 { Tomar(move r); } Print("fin"); }
+fn Main() { F(1); F(2); }

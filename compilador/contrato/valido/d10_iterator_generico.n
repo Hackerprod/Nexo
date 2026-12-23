@@ -1,0 +1,8 @@
+// D10. Una función acepta cualquier Iterator: uno propio o un generador.
+//> 6
+//> 10
+struct Hasta { i: I64; fin: I64 }
+impl Iterator for Hasta { type Item = I64; fn Next(self: edit) -> Option<I64> { if self.i == self.fin { return None; } self.i += 1; return Some(self.i); } }
+gen fn Contar(n: view I64) -> I64 { for i in 1..=n { yield i; } }
+fn Sumar<I: Iterator<Item: I64>>(it: edit I) -> I64 { var total = 0; for x in it { total += x; } return total; }
+fn Main() { var a = Hasta(0, 3); Print(Sumar(edit a)); var b = Contar(4); Print(Sumar(edit b)); }

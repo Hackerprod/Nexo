@@ -1,0 +1,5 @@
+// D03. Una constante no puede pedir memoria sin medida.
+//! NX-E0003 `Crecer()`
+fn Crecer() -> String { var t = "ab"; for i in 0..<60 { t = "{t}{t}"; } return t; }
+const t: String = comptime Crecer();
+fn Main() { }

@@ -1,0 +1,4 @@
+// P02, D15. `move` entrega también un número: el nombre deja de valer.
+//! NX-E0202 `n`
+fn F(n: move I64) { }
+fn Main() { let n = 1; F(move n); Print(n); }

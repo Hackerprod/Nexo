@@ -22,7 +22,7 @@ fn Mapear<T, U, F: Call(view T) -> U>(xs: view Array<T>, f: view F) -> Array<U> 
     for x in xs { Push(edit out, f(x)); }
     return out;
 }
-fn Filtrar<T, F: Call(view T) -> Bool>(xs: view Array<T>, f: view F) -> Array<T> {
+fn Filtrar<T: Copy, F: Call(view T) -> Bool>(xs: view Array<T>, f: view F) -> Array<T> {
     var out: Array<T> = [];
     for x in xs { if f(x) { Push(edit out, x); } }
     return out;
@@ -34,13 +34,13 @@ fn Plegar<T, A, F: Call(move A, view T) -> A>(xs: view Array<T>, inicio: move A,
 }
 fn CadaUno<F: CallMut(view I64)>(n: view I64, f: edit F) { for i in 0..<n { edit f(i); } }
 fn Doble(x: view I64) -> I64 { return x * 2; }
-fn Max<T: Order>(a: view T, b: view T) -> T { if a < b { return b; } return a; }
+fn Max<T: Order and Copy>(a: view T, b: view T) -> T { if a < b { return b; } return a; }
 
 @derive(Format, PartialEq)
 struct Par<A, B> { a: A; b: B }
 extend Par<A, B> {
-    fn Girar(self: move) -> Par<B, A> { return Par(self.b, self.a); }
-    fn Con<C>(self: view, c: move C) -> Par<A, C> { return Par(self.a, move c); }
+    fn Girar(self: move) -> Par<B, A> { return Par(move self.b, move self.a); }
+    fn Con<C>(self: view, c: move C) -> Par<A, C> where A: Copy { return Par(self.a, move c); }
 }
 @derive(Format)
 enum Arbol<T> { Hoja, Nodo(T, Array<Arbol<T>>) }

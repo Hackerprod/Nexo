@@ -1,0 +1,5 @@
+// D13 §10. `pub use` no hace público lo privado.
+//! NX-E1308 `Oculta`
+fn Oculta() { }
+mod otra;
+fn Main() { }

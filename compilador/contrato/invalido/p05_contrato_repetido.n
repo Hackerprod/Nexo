@@ -1,0 +1,4 @@
+// P05, D15 §3.3. Una restricción se escribe una vez.
+//! NX-E0417 `no_io`
+fn F() with no_io, no_io { }
+fn Main() { F(); }

@@ -34,7 +34,7 @@ impl Checker {
         if !self.modules[self.fns[f].module].foreign { return Some(External::Std(symbol)); }
         let (sig, o) = (self.fns[f].sig.clone(), self.fns[f].owner);
         let full: Vec<_> = args.iter().map(|t| Some(*t)).collect();
-        let params: Vec<_> = sig.params.iter().map(|p| (p.mode, self.types.subst(p.ty, o, &full).unwrap())).collect();
+        let params: Vec<_> = sig.params.iter().map(|p| (p.mode, self.subst(p.ty, o, &full).unwrap())).collect();
         // Dentro de una función genérica aún no hay tipos: esa versión no se genera.
         if params.iter().any(|p| self.types.has_param(p.1)) { return Some(External::C(u32::MAX)); }
         let new = Foreign { symbol, params, ret: sig.ret, free: d.free.clone() };
@@ -55,7 +55,7 @@ impl Checker {
         if t == NEVER || t == UNIT { return false; }
         if self.types.scalar(t) || self.handle(t) == Some(false) { return true; }
         let Ty::Adt(a, args) = self.types.get(t).clone() else { return false };
-        if !matches!(self.adts[a].decl.body, AdtBody::Struct(_)) { return false; }
+        if self.closes(t) || !matches!(self.adts[a].decl.body, AdtBody::Struct(_)) { return false; }
         let fields = self.parts(a, &args, 0);
         !fields.is_empty() && fields.into_iter().all(|t| self.plain(t))
     }

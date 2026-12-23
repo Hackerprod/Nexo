@@ -1,0 +1,5 @@
+// P02, T02. Basta con que se haya entregado por un camino.
+//! NX-E0202 `r`
+fn Gastar(r: move MockResource) { }
+fn F(si: view Bool) { let r = MockOpen(1); if si { Gastar(move r); } Inspect(r); }
+fn Main() { F(true); }

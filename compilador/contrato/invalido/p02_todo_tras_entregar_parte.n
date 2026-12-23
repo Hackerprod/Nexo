@@ -1,0 +1,6 @@
+// P02. Con una parte entregada, el valor entero ya no se puede entregar.
+//! NX-E0202 `p`
+struct P { r: MockResource; n: I64 }
+fn Gastar(r: move MockResource) { }
+fn Tomar(p: move P) { }
+fn Main() { let p = P(MockOpen(1), 2); Gastar(move p.r); Tomar(move p); }

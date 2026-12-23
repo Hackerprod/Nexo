@@ -1,0 +1,13 @@
+// P02, T02. Un enum que puede llevar un recurso no se copia, pero se transfiere.
+//> nada
+enum Caja { Vacia, Llena(MockResource) }
+
+fn Mirar(c: view Caja) {
+    match c { Caja.Vacia => { Print("nada"); }, Caja.Llena(r) => { Inspect(r); } }
+}
+
+fn Main() {
+    let caja = Caja.Vacia;
+    let otra = move caja;
+    Mirar(otra);
+}

@@ -1,0 +1,4 @@
+// P05. Recorrer un iterador ejecuta su código.
+//! NX-E0415 `no_io`
+fn F<I: Iterator<Item: I64>>(it: edit I) with no_io { for x in it { } }
+fn Main() { }

@@ -1,0 +1,5 @@
+// D03, D07. Un fallo al calcular la constante es un error al compilar.
+//! NX-E1327 `Dividir(0)`
+fn Dividir(n: view I64) -> I64 { return 1 / n; }
+const r: I64 = comptime Dividir(0);
+fn Main() { }

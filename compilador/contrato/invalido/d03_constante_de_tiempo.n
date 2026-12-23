@@ -1,0 +1,5 @@
+// D03. Leer la hora no es calcular.
+//! NX-E1316 `time.UnixMillis()`
+use std.time;
+const ahora: I64 = comptime time.UnixMillis();
+fn Main() { }

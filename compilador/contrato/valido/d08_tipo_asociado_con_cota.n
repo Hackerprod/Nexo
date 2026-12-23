@@ -1,0 +1,7 @@
+// D08. El tipo asociado puede llevar cotas, y el código genérico cuenta con ellas.
+//> dato: 5
+trait Fuente { type Dato: Format; fn Leer(self: view) -> Dato; }
+struct Numero { }
+impl Fuente for Numero { type Dato = I64; fn Leer(self: view) -> I64 { return 5; } }
+fn Mostrar<F: Fuente>(f: view F) { Print("dato: {f.Leer()}"); }
+fn Main() { Mostrar(Numero()); }

@@ -1,0 +1,4 @@
+// P02, T17. Duplicar un `T` sin pedir `Copy` se rechaza en la función genérica, aunque nadie la llame.
+//! NX-E0201 `x`
+fn Dos<T>(x: view T) -> T { return x; }
+fn Main() { }

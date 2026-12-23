@@ -1,0 +1,5 @@
+// D02. `?` también corta con `None`.
+//> Some(3)
+//> None
+fn Buscar(xs: view Array<I64>, i: view I64) -> Option<I64> { let x = xs.Get(i)?; return Some(x + 1); }
+fn Main() { Print(Buscar([1, 2], 1)); Print(Buscar([1, 2], 5)); }

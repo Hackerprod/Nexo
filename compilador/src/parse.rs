@@ -12,6 +12,10 @@ pub fn parse(file: u32, toks: Vec<Token>) -> R<Vec<Decl>> {
     Ok(out)
 }
 
+/// Dónde está escrito un contrato `with`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Contract { Fn, Closure, Bound }
+
 struct P { file: u32, toks: Vec<Token>, i: usize, depth: u32 }
 
 fn show(t: &Tok) -> String {
@@ -122,7 +126,7 @@ impl P {
         if !links.is_empty() && !foreign { return self.expected("`unsafe mod` después de `@link`"); }
         if close.is_some() && k != "struct" { return self.expected("`struct` después de `@close`"); }
         if (external.is_some() || free.is_some()) && k != "fn" { return self.expected("`fn` después de `@extern`"); }
-        if !derives.is_empty() && k != "struct" && k != "enum" { return self.expected("`struct` o `enum` después de `@derive`"); }
+        if !derives.is_empty() && k != "struct" && k != "enum" { let t = &self.toks[self.i]; return Err(Diag::new(self.file, t.start, t.end, "NX-E1404", "`@derive` va delante de un `struct` o un `enum`")); }
         Ok(match k {
             "fn" | "gen" => Decl::Fn(self.fn_decl(public, external, free, start)?),
             "async" => return self.unsupported("`async`"),
@@ -197,7 +201,8 @@ impl P {
                 self.bump();
                 let name = self.ident("el nombre del trait")?;
                 let generics = self.generics()?;
-                Decl::Trait { name, public, generics, methods: self.methods()? }
+                let (assoc, methods) = self.members(Some(false))?;
+                Decl::Trait { name, public, generics, assoc, methods }
             }
             "impl" => {
                 self.bump();
@@ -207,12 +212,13 @@ impl P {
                 let ty = self.ty()?;
                 let mut generics = generics;
                 self.where_clause(&mut generics, None)?;
-                Decl::Impl { generics, tr, ty, methods: self.methods()? }
+                let (assoc, methods) = self.members(Some(true))?;
+                Decl::Impl { generics, tr, ty, assoc, methods }
             }
             "extend" => {
                 self.bump();
                 let ty = self.ty()?;
-                Decl::Extend { ty, methods: self.methods()? }
+                Decl::Extend { ty, methods: self.members(None)?.1 }
             }
             "mod" => {
                 self.bump();
@@ -257,7 +263,7 @@ impl P {
         })
     }
     fn dup<X>(&self, n: &Ident, what: &str) -> R<X> {
-        Err(Diag::new(self.file, n.span.start, n.span.end, "NX-E1322", format!("{what} `{}` repetido", n.name)))
+        Err(Diag::new(self.file, n.span.start, n.span.end, match what { "método" => "NX-E1322", "captura" => "NX-E1102", _ => "NX-E0104" }, format!("{what} `{}` repetido", n.name)))
     }
     /// En una declaración de módulo, el final del archivo también termina.
     fn terminator_eof(&mut self) -> R<()> { if self.at_eof() { Ok(()) } else { self.terminator() } }
@@ -271,11 +277,23 @@ impl P {
         self.expected("un texto")
     }
 
-    fn methods(&mut self) -> R<Vec<FnDecl>> {
+    /// Lo que hay entre las llaves de un trait (`Some(false)`), un `impl` (`Some(true)`) o un `extend`.
+    fn members(&mut self, assoc: Option<bool>) -> R<(Vec<Assoc>, Vec<FnDecl>)> {
         self.need("{")?;
         let mut out: Vec<FnDecl> = vec![];
+        let mut types: Vec<Assoc> = vec![];
         while !self.eat("}") {
             let start = self.start();
+            if self.kw("type") && let Some(given) = assoc {
+                self.bump();
+                let name = self.ident("el nombre del tipo asociado")?;
+                if types.iter().any(|t| t.name.name == name.name) { return self.dup(&name, "tipo asociado"); }
+                let (mut bounds, mut ty) = (vec![], None);
+                if given { self.need("=")?; ty = Some(self.ty()?); } else if self.eat(":") { self.bounds(&mut bounds)?; }
+                self.terminator()?;
+                types.push(Assoc { name, bounds, ty });
+                continue;
+            }
             let (mut external, mut free) = (None, None);
             while self.eat("@") {
                 let a = self.ident("`extern` o `free`")?;
@@ -293,7 +311,7 @@ impl P {
             if out.iter().any(|g| g.name.name == f.name.name) { return self.dup(&f.name, "método"); }
             out.push(f);
         }
-        Ok(out)
+        Ok((types, out))
     }
 
     fn fn_decl(&mut self, public: bool, external: Option<String>, free: Option<String>, start: u32) -> R<FnDecl> {
@@ -304,7 +322,7 @@ impl P {
         let params = self.params(false)?;
         let ret = if self.eat("->") { Some(self.ty()?) } else { None };
         self.provenance()?;
-        let with = self.with_clause()?;
+        let with = self.with_clause(Contract::Fn)?;
         let mut wheres = vec![];
         self.where_clause(&mut generics, Some(&mut wheres))?;
         let span = self.span(start);
@@ -350,20 +368,46 @@ impl P {
         Ok(())
     }
 
-    fn with_clause(&mut self) -> R<Option<With>> {
+    fn with_clause(&mut self, place: Contract) -> R<Option<With>> {
         let start = self.start();
         if !self.eat_kw("with") { return Ok(None); }
         let mut items = vec![];
-        if self.eat("{") {
+        let at = |g: &Self, s: Span, m: String| Diag::new(g.file, s.start, s.end, "NX-E0417", m);
+        if self.is("{") {
+            let open = self.start();
+            self.bump();
+            let mut ops: Vec<Ident> = vec![];
             while !self.is("}") {
-                self.ident("una operación")?;
+                let op = self.ident("una operación: `call`")?;
+                if !matches!(op.name.as_str(), "create" | "copy" | "call" | "resume" | "cancel" | "drop") { return Err(Diag::new(self.file, op.span.start, op.span.end, "NX-E0002", format!("no existe la operación `{}`", op.name)).help("se escribe `with { call(no_io) }`")); }
                 self.need("(")?;
-                self.restrictions(&mut items)?;
+                let mut list = vec![];
+                self.restrictions(&mut list)?;
                 self.need(")")?;
+                if ops.iter().any(|x| x.name == op.name) { return Err(at(self, op.span, format!("`{}` está dos veces", op.name))); }
+                if op.name == "call" { items = list; }
+                ops.push(op);
                 if !self.eat(",") { break; }
             }
             self.need("}")?;
-        } else { self.restrictions(&mut items)?; }
+            let whole = self.span(open);
+            if ops.is_empty() { return Err(at(self, whole, "este contrato está vacío".into()).help("di qué promete: `with { call(no_io) }`")); }
+            for op in &ops {
+                match (op.name.as_str(), place) {
+                    ("call", _) => {}
+                    ("resume" | "cancel", _) | (_, Contract::Fn) => return Err(at(self, op.span, format!("`{}` no es una operación de {}", op.name, if place == Contract::Fn { "una función" } else { "una closure" })).help("aquí solo cabe `call`")),
+                    _ => { self.i -= 1; return Err(Diag::new(self.file, op.span.start, op.span.end, "NX-E0006", format!("el contrato de `{}` todavía no está disponible en esta versión de Nexo", op.name))); }
+                }
+            }
+            if !ops.iter().any(|x| x.name == "call") { return Err(at(self, whole, "falta decir qué promete `call`".into())); }
+        } else {
+            self.restrictions(&mut items)?;
+            if place == Contract::Bound { return Err(at(self, self.span(start), "el contrato de una función recibida dice a qué operación se refiere".into()).help("escribe `with { call(…) }`")); }
+        }
+        for (i, x) in items.iter().enumerate() {
+            if items[..i].iter().any(|y| y.name == x.name) { return Err(at(self, x.span, format!("`{}` está dos veces", x.name))); }
+        }
+        if items.len() > 1 && let Some(x) = items.iter().find(|x| x.name == "unrestricted") { return Err(at(self, x.span, "`unrestricted` no promete nada: va solo".into()).help("quítalo, o quita las demás")); }
         Ok(Some(With { items, span: self.span(start) }))
     }
     fn restrictions(&mut self, out: &mut Vec<Ident>) -> R<()> {
@@ -414,8 +458,8 @@ impl P {
                 }
                 self.need(")")?;
                 let ret = if self.eat("->") { self.ty()? } else { Type { kind: TypeKind::Unit, span: self.span(start) } };
-                self.with_clause()?;
-                out.push(Bound::Call { mutable, params, ret, span: self.span(start) });
+                let with = self.with_clause(Contract::Bound)?;
+                out.push(Bound::Call { mutable, params, ret, with, span: self.span(start) });
             } else { out.push(Bound::Trait(self.ty()?)); }
             if !self.eat_kw("and") { return Ok(()); }
         }
@@ -462,13 +506,35 @@ impl P {
             let p = self.path()?;
             let mut args = vec![];
             if self.eat("<") {
-                loop { args.push(self.ty()?); if !self.eat(",") { break; } }
+                loop { args.push(self.type_arg()?); if !self.eat(",") { break; } }
                 self.close_angle()?;
             }
             TypeKind::Path(p, args)
         };
         self.depth -= 1;
         Ok(Type { kind, span: self.span(start) })
+    }
+
+    /// Un tipo, `Item: I64` o `tamano: 4`.
+    fn type_arg(&mut self) -> R<Type> {
+        let start = self.start();
+        if !(matches!(self.t(), Tok::Name(_)) && self.ahead(1).tok == Tok::Sym(":")) {
+            if matches!(self.t(), Tok::Int(_) | Tok::Kw("true" | "false") | Tok::Sym("-")) {
+                return self.err_here("el valor de un parámetro constante lleva su nombre").map_err(|d| d.help("por ejemplo `Bloque<I64, tamano: 4>`"));
+            }
+            return self.ty();
+        }
+        let name = self.ident("")?;
+        self.bump();
+        let at = self.start();
+        let kind = match self.t().clone() {
+            Tok::Int(n) => { self.bump(); TypeKind::Int(n) }
+            Tok::Kw(b @ ("true" | "false")) => { self.bump(); TypeKind::Bool(b == "true") }
+            Tok::Sym("-") if let Tok::Int(n) = self.ahead(1).tok => { self.bump(); self.bump(); TypeKind::Int(-n) }
+            _ => self.ty()?.kind,
+        };
+        let value = Type { kind, span: self.span(at) };
+        Ok(Type { kind: TypeKind::Named(name, Box::new(value)), span: self.span(start) })
     }
 
     // ---- Sentencias ----
@@ -579,10 +645,11 @@ impl P {
                     _ => None,
                 };
                 if let Some(op) = op {
-                    self.bump();
+                    let sign = self.bump();
+                    let sign = Span { start: sign.start, end: sign.end };
                     let v = self.expr()?;
                     self.terminator()?;
-                    match op { None => StmtKind::Assign(e, v), Some(op) => StmtKind::Compound(op, e, v) }
+                    match op { None => StmtKind::Assign(e, v), Some(op) => StmtKind::Compound(op, e, v, sign) }
                 } else { self.terminator()?; StmtKind::Expr(e) }
             }
         };
@@ -664,7 +731,8 @@ impl P {
             self.need_kw("then")?;
             let yes = self.branch()?;
             self.need_kw("else")?;
-            let no = self.branch()?;
+            // `… else if …`: otra elección, sin paréntesis.
+            let no = if self.kw("if") { let e = self.expr()?; let span = e.span; Block { stmts: vec![Stmt { kind: StmtKind::Value(e), span }], span } } else { self.branch()? };
             self.mk(start, ExprKind::If(Box::new(c), yes, no))
         } else if self.eat_kw("match") {
             let c = self.expr()?;
@@ -683,21 +751,25 @@ impl P {
     fn or_expr(&mut self) -> R<Expr> {
         let start = self.start();
         let mut a = self.and_expr()?;
-        while self.eat_kw("or") {
+        while self.kw("or") {
+            let s = self.sign();
             let b = self.and_expr()?;
-            a = self.mk(start, ExprKind::Bin(BinOp::Or, Box::new(a), Box::new(b)));
+            a = self.mk(start, ExprKind::Bin(BinOp::Or, Box::new(a), Box::new(b), s));
         }
         Ok(a)
     }
     fn and_expr(&mut self) -> R<Expr> {
         let start = self.start();
         let mut a = self.cmp_expr()?;
-        while self.eat_kw("and") {
+        while self.kw("and") {
+            let s = self.sign();
             let b = self.cmp_expr()?;
-            a = self.mk(start, ExprKind::Bin(BinOp::And, Box::new(a), Box::new(b)));
+            a = self.mk(start, ExprKind::Bin(BinOp::And, Box::new(a), Box::new(b), s));
         }
         Ok(a)
     }
+    /// Pasa el signo de una operación y dice dónde está.
+    fn sign(&mut self) -> Span { let t = self.bump(); Span { start: t.start, end: t.end } }
     fn cmp_op(&self) -> Option<BinOp> {
         Some(match self.t() {
             Tok::Sym("<") => BinOp::Lt, Tok::Sym("<=") => BinOp::Le, Tok::Sym(">") => BinOp::Gt,
@@ -709,10 +781,10 @@ impl P {
         let start = self.start();
         let a = self.range_expr()?;
         let Some(op) = self.cmp_op() else { return Ok(a) };
-        self.bump();
+        let s = self.sign();
         let b = self.range_expr()?;
         if self.cmp_op().is_some() { return self.err_here("las comparaciones no se encadenan; une dos con `and`"); }
-        Ok(self.mk(start, ExprKind::Bin(op, Box::new(a), Box::new(b))))
+        Ok(self.mk(start, ExprKind::Bin(op, Box::new(a), Box::new(b), s)))
     }
     fn range_expr(&mut self) -> R<Expr> {
         let start = self.start();
@@ -729,9 +801,9 @@ impl P {
         let mut a = self.mul_expr()?;
         loop {
             let op = if self.is("+") { BinOp::Add } else if self.is("-") { BinOp::Sub } else { return Ok(a) };
-            self.bump();
+            let s = self.sign();
             let b = self.mul_expr()?;
-            a = self.mk(start, ExprKind::Bin(op, Box::new(a), Box::new(b)));
+            a = self.mk(start, ExprKind::Bin(op, Box::new(a), Box::new(b), s));
         }
     }
     fn mul_expr(&mut self) -> R<Expr> {
@@ -739,9 +811,9 @@ impl P {
         let mut a = self.neg_expr()?;
         loop {
             let op = if self.is("*") { BinOp::Mul } else if self.is("/") { BinOp::Div } else if self.is("%") { BinOp::Rem } else { return Ok(a) };
-            self.bump();
+            let s = self.sign();
             let b = self.neg_expr()?;
-            a = self.mk(start, ExprKind::Bin(op, Box::new(a), Box::new(b)));
+            a = self.mk(start, ExprKind::Bin(op, Box::new(a), Box::new(b), s));
         }
     }
     fn neg_expr(&mut self) -> R<Expr> {
@@ -799,7 +871,7 @@ impl P {
         self.bump();
         let mut out = vec![];
         let ok = loop {
-            let Ok(t) = self.ty() else { break false };
+            let Ok(t) = self.type_arg() else { break false };
             out.push(t);
             if self.eat(",") { continue; }
             break self.eat(">") && ["(", ".", ";", ",", ")", "]", "}"].iter().any(|s| self.is(s));
@@ -821,7 +893,8 @@ impl P {
                 Some(l)
             } else { None };
             if label.is_none() && out.last().is_some_and(|a| a.label.is_some()) {
-                return self.err_here("después de un argumento con nombre, los demás también lo llevan");
+                let e = self.expr()?;
+                return Err(Diag::new(self.file, e.span.start, e.span.end, "NX-E0111", "después de un argumento con nombre, los demás también lo llevan"));
             }
             out.push(Arg { label, value: self.expr()? });
             if !self.eat(",") { break; }
@@ -898,8 +971,8 @@ impl P {
                 let params = self.params(true)?;
                 let ret = if self.eat("->") { Some(self.ty()?) } else { None };
                 self.provenance()?;
-                self.with_clause()?;
-                ExprKind::Closure(Box::new(Closure { captures, params, ret, body: self.block()? }))
+                let with = self.with_clause(Contract::Closure)?;
+                ExprKind::Closure(Box::new(Closure { captures, params, ret, with, body: self.block()? }))
             }
             Tok::Kw("if" | "match") => return self.err_here("encierra esta expresión entre paréntesis"),
             Tok::Kw("extension") => return self.unsupported("la llamada cualificada a una extensión"),

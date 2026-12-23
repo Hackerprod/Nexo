@@ -1,12 +1,41 @@
 // Lo que todo programa ve sin importarlo.
 
+// ---- Traits que el lenguaje conoce ----
+
+// Lo que recorre un `for`. Los generadores lo cumplen.
+pub trait Iterator { type Item; fn Next(self: edit) -> Option<Item>; }
+
+// `a + b` y los demás operadores. Los números los cumplen consigo mismos.
+pub trait Add<R> { type Output; fn Add(self: view, other: view R) -> Output; }
+pub trait Sub<R> { type Output; fn Sub(self: view, other: view R) -> Output; }
+pub trait Mul<R> { type Output; fn Mul(self: view, other: view R) -> Output; }
+pub trait Div<R> { type Output; fn Div(self: view, other: view R) -> Output; }
+pub trait Rem<R> { type Output; fn Rem(self: view, other: view R) -> Output; }
+pub trait Neg { type Output; fn Neg(self: view) -> Output; }
+// `a[clave]`, para leer.
+pub trait Index<K> { type Output; fn Index(self: view, key: view K) -> Output; }
+
+// Se piden con `@derive` o se escriben a mano. `Compare` da un número negativo, 0 o positivo.
+pub trait Format { fn Format(self: view) -> String; }
+// Comparar no escribe, no lee nada de fuera y no espera.
+pub trait PartialEq { fn Equals(self: view, other: view Self) -> Bool with no_io, no_block; }
+pub trait Order { fn Compare(self: view, other: view Self) -> I64 with no_io, no_block; }
+pub trait Hash { fn Hash(self: view) -> U64 with no_io, no_block; }
+// La igualdad vale para todos sus valores: `a == a` siempre. F32 y F64 no lo cumplen.
+pub trait Eq { }
+// El valor se puede duplicar. Lo decide el lenguaje.
+pub trait Copy { }
+
+// Limpieza propia: `Close` se llama una vez, cuando el valor deja de usarse.
+pub trait Resource { fn Close(self: edit); }
+
 @derive(Format, PartialEq, Order, Hash)
 pub enum Option<T> { None, Some(T) }
 
 @derive(Format, PartialEq, Order, Hash)
 pub enum Result<T, E> { Ok(T), Err(E) }
 
-pub fn JoinArrays<T>(a: view Array<T>, b: view Array<T>) -> Array<T> {
+pub fn JoinArrays<T: Copy>(a: view Array<T>, b: view Array<T>) -> Array<T> {
     var out = a;
     for x in b { Push(edit out, x); }
     return out;
@@ -120,12 +149,12 @@ extend Array<T> {
     pub fn Pop(self: edit) -> Option<T> { return Pop(edit self); }
 
     // Copia del elemento, o None si no existe.
-    pub fn Get(self: view, index: view I64) -> Option<T> {
+    pub fn Get(self: view, index: view I64) -> Option<T> where T: Copy {
         if index < 0 or index >= Len(self) { return None; }
         return Some(self[index]);
     }
-    pub fn First(self: view) -> Option<T> { return self.Get(0); }
-    pub fn Last(self: view) -> Option<T> { return self.Get(Len(self) - 1); }
+    pub fn First(self: view) -> Option<T> where T: Copy { return self.Get(0); }
+    pub fn Last(self: view) -> Option<T> where T: Copy { return self.Get(Len(self) - 1); }
 
     pub fn IndexOf(self: view, value: view T) -> Option<I64> where T: PartialEq {
         for i in 0..<Len(self) {
@@ -141,7 +170,7 @@ extend Array<T> {
     }
 
     // Elementos de `start` a `end`, sin incluir `end`. Lo que se salga no cuenta.
-    pub fn Slice(self: view, start: view I64, end: view I64) -> Array<T> {
+    pub fn Slice(self: view, start: view I64, end: view I64) -> Array<T> where T: Copy {
         var out: Array<T> = [];
         for i in 0..<Len(self) {
             if i >= start and i < end { Push(edit out, self[i]); }
@@ -156,19 +185,15 @@ extend Array<T> {
         Push(edit self, move value);
         var at = Len(self) - 1;
         while at > index {
-            let previous = self[at - 1];
-            self[at - 1] = self[at];
-            self[at] = previous;
+            Swap(edit self, at - 1, at);
             at -= 1;
         }
         return true;
     }
     pub fn RemoveAt(self: edit, index: view I64) -> Option<T> {
         if index < 0 or index >= Len(self) { return None; }
-        let removed = self[index];
-        for i in index..<Len(self) - 1 { self[i] = self[i + 1]; }
-        Drop(Pop(edit self));
-        return Some(removed);
+        for i in index..<Len(self) - 1 { Swap(edit self, i, i + 1); }
+        return Pop(edit self);
     }
     pub fn Clear(self: edit) {
         while Len(self) > 0 { Drop(Pop(edit self)); }
@@ -177,16 +202,14 @@ extend Array<T> {
         var low = 0;
         var high = Len(self) - 1;
         while low < high {
-            let kept = self[low];
-            self[low] = self[high];
-            self[high] = kept;
+            Swap(edit self, low, high);
             low += 1;
             high -= 1;
         }
     }
 
     // De menor a mayor. Los iguales conservan su orden.
-    pub fn Sort(self: edit) where T: Order {
+    pub fn Sort(self: edit) where T: Order and Copy {
         let count = Len(self);
         var width = 1;
         while width < count {
@@ -264,16 +287,18 @@ extend Map<K, V> {
     // Quita las entradas borradas y deja sitio para crecer.
     fn Rebuild(self: edit) {
         if self.count < Len(self.keys) {
-            var keys: Array<K> = [];
-            var values: Array<Option<V>> = [];
+            var kept = 0;
             for i in 0..<Len(self.keys) {
                 if self.live[i] {
-                    Push(edit keys, self.keys[i]);
-                    Push(edit values, self.values[i]);
+                    Swap(edit self.keys, i, kept);
+                    Swap(edit self.values, i, kept);
+                    kept += 1;
                 }
             }
-            self.keys = move keys;
-            self.values = move values;
+            while Len(self.keys) > kept {
+                Drop(Pop(edit self.keys));
+                Drop(Pop(edit self.values));
+            }
         }
         var live: Array<Bool> = [];
         for i in 0..<self.count { Push(edit live, true); }
@@ -302,19 +327,18 @@ extend Map<K, V> {
     }
     pub fn Has(self: view, key: view K) -> Bool { return self.Find(key) >= 0; }
     // Copia del valor, o None si no está la clave.
-    pub fn Get(self: view, key: view K) -> Option<V> {
+    pub fn Get(self: view, key: view K) -> Option<V> where V: Copy {
         let entry = self.Find(key);
         if entry < 0 { return None; }
         return self.values[entry];
     }
-    pub fn GetOr(self: view, key: view K, default: view V) -> V {
+    pub fn GetOr(self: view, key: view K, default: view V) -> V where V: Copy {
         return self.Get(key).Or(default);
     }
     pub fn Remove(self: edit, key: view K) -> Option<V> {
         let entry = self.Find(key);
         if entry < 0 { return None; }
-        let removed = self.values[entry];
-        self.values[entry] = None;
+        let removed = Replace(edit self.values[entry], None);
         self.live[entry] = false;
         self.count -= 1;
         return removed;
@@ -327,14 +351,14 @@ extend Map<K, V> {
         self.slots = [];
     }
 
-    pub fn Keys(self: view) -> Array<K> {
+    pub fn Keys(self: view) -> Array<K> where K: Copy {
         var out: Array<K> = [];
         for i in 0..<Len(self.keys) {
             if self.live[i] { Push(edit out, self.keys[i]); }
         }
         return out;
     }
-    pub fn Values(self: view) -> Array<V> {
+    pub fn Values(self: view) -> Array<V> where V: Copy {
         var out: Array<V> = [];
         for value in self.values {
             match value {
@@ -345,7 +369,7 @@ extend Map<K, V> {
         return out;
     }
     // Pares en orden, para recorrerlos: `for e in m.Entries() { ... e.Key ... e.Value ... }`.
-    pub fn Entries(self: view) -> Array<Entry<K, V>> {
+    pub fn Entries(self: view) -> Array<Entry<K, V>> where K: Copy, V: Copy {
         var out: Array<Entry<K, V>> = [];
         for i in 0..<Len(self.keys) {
             match self.values[i] {
@@ -354,33 +378,6 @@ extend Map<K, V> {
             }
         }
         return out;
-    }
-}
-
-// Aritmética que avisa en vez de parar el programa: Err(30) si el resultado no cabe.
-extend I64 {
-    pub fn TryAdd(self: view, other: view I64) -> Result<I64, I64> { return TryAdd(self, other); }
-    pub fn TrySub(self: view, other: view I64) -> Result<I64, I64> {
-        if other < 0 and self > 9223372036854775807 + other { return Err(30); }
-        if other > 0 and self < -9223372036854775808 + other { return Err(30); }
-        return Ok(self - other);
-    }
-    pub fn TryMul(self: view, other: view I64) -> Result<I64, I64> {
-        if self == 0 or other == 0 { return Ok(0); }
-        let low = -9223372036854775808;
-        if self == low or other == low {
-            if self == 1 or other == 1 { return Ok(low); }
-            return Err(30);
-        }
-        // Con los dos signos fuera, el producto cabe si no pasa del máximo.
-        var a = self;
-        var b = other;
-        if a < 0 { a = -a; }
-        if b < 0 { b = -b; }
-        if a <= 9223372036854775807 / b { return Ok(self * other); }
-        // Un caso queda justo fuera: el mínimo.
-        if (self < 0) != (other < 0) and a - 1 == 9223372036854775807 / b and b * (a - 1) == 9223372036854775807 - (b - 1) { return Ok(low); }
-        return Err(30);
     }
 }
 

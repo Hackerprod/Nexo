@@ -1,0 +1,5 @@
+// P05, D08. Comparar no escribe nada: lo promete `PartialEq`.
+//! NX-E0415 `Equals`
+struct K { n: I64 }
+impl PartialEq for K { fn Equals(self: view, o: view K) -> Bool { Print("x"); return true; } }
+fn Main() { }

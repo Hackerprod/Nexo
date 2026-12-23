@@ -1,0 +1,6 @@
+// P05, D08. Mostrar un tipo propio llama a su código, y cuenta.
+//! NX-E0415 `no_io`
+struct S { n: I64 }
+impl Format for S { fn Format(self: view) -> String { Print("mira"); return "s"; } }
+fn F(a: view S) -> String with no_io { return "{[a]}"; }
+fn Main() { Print(F(S(1))); }

@@ -1,0 +1,3 @@
+// P02, T02. Un recurso no se duplica al asignarlo.
+//! NX-E0201 `r`
+fn Main() { let r = MockOpen(1); let otro = r; }

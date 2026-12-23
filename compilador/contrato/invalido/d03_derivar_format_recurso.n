@@ -1,0 +1,5 @@
+// D03, T20. No se deriva lo que un campo no tiene.
+//! NX-E1403 `MockResource`
+@derive(Format)
+struct S { r: MockResource }
+fn Main() { }

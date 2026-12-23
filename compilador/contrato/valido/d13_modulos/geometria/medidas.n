@@ -1,0 +1,1 @@
+pub const lado: I64 = comptime 5;

@@ -4,15 +4,16 @@
 como referencia y no se toca.
 
 ```
-fuente .n -> lex -> parse (AST) -> check (nombres, tipos, monomorfización, bajada) -> IR -> own (propiedad)
-                                                                                      |-> interp  (nexo run)
-                                                                                      |-> cgen    (nexo build)
+fuente .n -> lex -> parse (AST) -> check + lower (nombres, tipos, monomorfización) -> IR
+             IR -> own (propiedad y contratos) -> hooks -> constants -> interp  (nexo run)
+                                                                     -> cgen    (nexo build)
 ```
 
 | Archivo | Qué hace | Quién lo lleva |
 |---|---|---|
 | `src/ir.rs` | La IR y sus reglas. Es el contrato entre las partes | lenguaje |
-| `src/lex.rs`, `parse.rs`, `check*.rs`, `own.rs`, `interp.rs` | Lenguaje e intérprete | lenguaje |
+| `src/lex.rs`, `parse.rs`, `check.rs`, `lower.rs` y `lower/`, `own.rs`, `interp.rs` | Lenguaje e intérprete | lenguaje |
+| `src/derive.rs`, `hooks.rs`, `constants.rs` | `@derive`, comportamiento propio de un tipo, constantes | lenguaje |
 | `src/cgen.rs`, `rt/nx_core.h`, orden `build` | IR a ejecutable; memoria, String y Array en C | nativo |
 | `std/*.n`, `src/rt.rs`, `rt/nx_std.h` | Biblioteca, y sus funciones externas en Rust y en C | biblioteca |
 
@@ -55,6 +56,31 @@ llega a C: `nexo run` compila y ejecuta.
 - **Recurso:** `TyDef::Resource("MockResource")` no se copia. Se crea con `CallExt("mock_open")` y su destructor
   corre en `Drop`, en orden inverso al de creación dentro de cada ámbito. Los eventos salen por la salida de
   errores, con el formato del prototipo: `mock-resource:open:<número desde 0>:<etiqueta>`, `inspect`, `close`.
+
+## Traits
+
+- `conforms` responde si un tipo cumple un trait: por un `impl`, por una cota del genérico o porque el lenguaje lo da.
+  Un tipo asociado sin resolver es `Ty::Assoc`, y `subst` lo resuelve en cuanto se sabe el tipo.
+- Un genérico se comprueba una vez con sus cotas. Qué método llama se decide ahí y se guarda en `chosen`: al
+  especializarlo no puede cambiar porque el tipo concreto tenga otro con el mismo nombre.
+- `Close`, `Equals`, `Compare`, `Hash` y `Format` propios: la bajada escribe siempre la instrucción estructural (`Drop`,
+  `Eq`…), y `hooks.rs` la cambia por una llamada donde el tipo, o algo de dentro, lo define. Los motores no saben de traits.
+- Un tipo con `Close` lleva la marca `close` en su `TyDef`: guarda si sigue vivo, y así se cierra una sola vez.
+
+## Contratos y constantes
+
+`own.rs` resume qué hace cada función (reserva, E/S, espera) siguiendo sus llamadas, y comprueba cada `with`, cada guarda
+y cada constante contra ese resumen. El código que solo prepara un fallo no cuenta. `constants.rs` ejecuta cada
+constante con el intérprete, con un máximo de pasos, llamadas y memoria, y deja su valor como literal.
+
+## Pruebas
+
+| Archivo | Qué comprueba |
+|---|---|
+| `tests/contrato.rs` | Cada regla de `CONTRATO.md`, con los programas de `contrato/` |
+| `tests/compatibilidad.rs` | Lo que una versión publicada aceptaba sigue dando lo mismo |
+| `tests/fuzz.rs` | Programas al azar y programas estropeados, en los dos motores. `NEXO_FUZZ=5000` para más |
+| `tests/comparar.rs`, `errores.rs`, `guia.rs` | Los dos motores, los mensajes y la guía |
 
 ## Hash estructural
 

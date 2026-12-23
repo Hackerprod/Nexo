@@ -1,0 +1,4 @@
+// D13 §9. Los campos sin `pub` son del módulo que define el tipo.
+//! NX-E1308 `n`
+mod otra;
+fn Main() { let c = package.otra.Nuevo(); Print(c.n); }

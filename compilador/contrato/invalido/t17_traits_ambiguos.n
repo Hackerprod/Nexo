@@ -1,0 +1,8 @@
+// D08, T17. Dos traits dan el mismo método: hay que decir cuál.
+//! NX-E1314 `Decir`
+trait A { fn Decir(self: view) -> I64; }
+trait B { fn Decir(self: view) -> I64; }
+struct S { }
+impl A for S { fn Decir(self: view) -> I64 { return 1; } }
+impl B for S { fn Decir(self: view) -> I64 { return 2; } }
+fn Main() { Print(S().Decir()); }

@@ -1,0 +1,10 @@
+// D08. Un `impl` genérico con cotas: vale solo para los argumentos que las cumplen.
+//> 3
+trait Peso { fn Pesar(self: view) -> I64; }
+struct Kilo { n: I64 }
+struct Bolsa<T> { cosas: Array<T> }
+impl Peso for Kilo { fn Pesar(self: view) -> I64 { return self.n; } }
+impl<T: Peso> Peso for Bolsa<T> {
+    fn Pesar(self: view) -> I64 { var total = 0; for c in self.cosas { total += c.Pesar(); } return total; }
+}
+fn Main() { Print(Bolsa([Kilo(1), Kilo(2)]).Pesar()); }

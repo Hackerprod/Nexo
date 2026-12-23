@@ -1,0 +1,7 @@
+// D08, T17. Dos extensiones activas con el mismo método: hay que calificar.
+//! NX-E1314 `Doble`
+mod a;
+mod b;
+use extension package.a.I64;
+use extension package.b.I64;
+fn Main() { Print(5.Doble()); }

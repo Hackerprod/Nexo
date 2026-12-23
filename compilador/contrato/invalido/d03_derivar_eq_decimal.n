@@ -1,0 +1,5 @@
+// D03, T20. `Eq` no vale para decimales: NaN no es igual a sí mismo.
+//! NX-E1403 `F64`
+@derive(PartialEq, Eq)
+struct S { x: F64 }
+fn Main() { }

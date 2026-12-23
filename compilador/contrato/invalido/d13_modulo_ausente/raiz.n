@@ -1,0 +1,4 @@
+// D13 §8. `mod` pide un archivo.
+//! NX-E1321 `ausente`
+mod ausente;
+fn Main() { }

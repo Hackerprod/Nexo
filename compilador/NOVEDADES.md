@@ -1,0 +1,49 @@
+# Novedades de Nexo
+
+## 0.2
+
+Los 39 puntos del contrato para el núcleo del lenguaje se cumplen, medidos con 276 programas (`CONTRATO.md`).
+
+**Nuevo**
+
+- JSON, TCP y HTTP: `std.json`, `std.net` y `std.http`.
+- Tipos asociados en los traits, y parámetros constantes: `struct Bloque<n: I64>`.
+- Operadores, `a[i]` y `for` para tus propios tipos, con `Add`, `Index`, `Iterator` y los demás traits.
+- Igualdad, orden, hash y texto propios de un tipo, escritos a mano o con `@derive`.
+- Recursos propios: `impl Resource` se cierra solo y una vez.
+- Entregar un solo campo con `move x.campo`.
+- Porciones de lista: `xs[1..<3]`.
+- `TryAdd`, `WrappingAdd`, `SaturatingAdd` y sus restas y productos en todos los enteros.
+- Constantes y valores por defecto calculados al compilar.
+- Contratos `with` también en traits, closures y funciones que se reciben.
+- `if … else if …` con valor, sin paréntesis.
+
+**Ahora se rechaza**
+
+El contrato ya lo prohibía y la 0.1 lo dejaba pasar.
+
+| Qué | Cómo arreglarlo |
+|---|---|
+| Copiar un `T` en un genérico que no lo pide, como en `fn Id<T>(x: view T) -> T { return x; }` | Añade `T: Copy`, o recibe el valor con `move` y entrégalo con `move` |
+| Una constante o un valor por defecto que escribe, lee o mira la hora | Llama a esa función desde el programa |
+| Un `with` que un trait o una closure promete y su código no cumple | Quita la promesa o lo que la rompe; el error dice qué llamada es |
+| Usar métodos que otro módulo añade con `extend` a un tipo ajeno | Añade `use extension modulo.Tipo;` |
+| Un caso de `match` que nunca se alcanza | Bórralo o ponlo antes |
+| Una guarda `if` de `match` que cambia algo o tiene efectos | Haz esa parte dentro del caso |
+| `impl Resource` con condiciones, como `impl<T: Format> Resource for Caja<T>` | Pon la condición en el tipo: `struct Caja<T: Format>` |
+| Comparar, ordenar o resumir (`PartialEq`, `Order`, `Hash`) con código que escribe o espera | Haz solo el cálculo |
+| Un `Result` que nadie mira | Usa `?`, `match`, o `let _ = …` |
+| Recorrer con `for` un tipo que tiene `Next` y no dice que es un iterador | Añade `impl Iterator for Tipo` |
+| Una función o un `impl` público que enseña un tipo o un trait privado | Ponle `pub` |
+| Importar dos veces lo mismo, o dos cosas con igual nombre | Borra una o usa `as` |
+| Dos traits con el mismo método en un tipo, sin decir cuál | `Trait.Metodo(x)` |
+
+Muchos errores tienen ahora el código exacto del catálogo (`docs/adr/F0-CODIGOS.md`). Si una herramienta tuya mira
+esos códigos, revísala.
+
+De los programas del repositorio, solo dos de prueba necesitaron cambios, por la copia de `T`. Los otros 44 de la 0.1
+dan lo mismo que daban, y ahora una prueba lo vigila.
+
+## 0.1
+
+El compilador nuevo: `nexo run`, `check` y `build`, la biblioteca básica y las librerías de C.

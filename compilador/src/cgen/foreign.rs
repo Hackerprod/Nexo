@@ -8,7 +8,7 @@ impl Gen<'_> {
     fn closes(&self, t: T) -> bool { self.handle(t) && self.droppable(t) }
     /// Contenido de un `Option`.
     fn inner(&self, t: T) -> Option<T> {
-        match self.def(t) { TyDef::Enum { name, variants } if short_name(name) == "Option" && variants.len() == 2 => variants[1].1.first().copied(), _ => None }
+        match self.def(t) { TyDef::Enum { name, variants, .. } if short_name(name) == "Option" && variants.len() == 2 => variants[1].1.first().copied(), _ => None }
     }
     fn c_type(&self, mode: Mode, t: T) -> String {
         match self.def(t) {

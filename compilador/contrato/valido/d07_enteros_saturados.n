@@ -1,0 +1,6 @@
+// D07. Las operaciones `Saturating` se quedan en el límite.
+//> 255 0 127 -128
+fn Main() {
+    let a: U8 = 200; let b: I8 = -100;
+    Print("{a.SaturatingAdd(100)} {a.SaturatingSub(201)} {b.SaturatingMul(-2)} {b.SaturatingSub(100)}");
+}

@@ -1,0 +1,58 @@
+// Métodos de String y std.text.
+use std.text;
+
+fn Main() -> Result<(), I64> {
+    let frase = "  ¿Qué tal, señor Ñandú?  ";
+    AssertEq(frase.Trim(), "¿Qué tal, señor Ñandú?");
+    AssertEq(frase.TrimStart().EndsWith("  "), true);
+    AssertEq(frase.TrimEnd().StartsWith("  "), true);
+    AssertEq(frase.ToUpper().Trim(), "¿QUÉ TAL, SEÑOR ÑANDÚ?");
+    AssertEq("ÁRBOL".ToLower(), "árbol");
+    AssertEq("año".ByteLen(), 4);
+    AssertEq("año".ScalarLen(), 3);
+    AssertEq("".IsEmpty(), true);
+    AssertEq("a,b,,c".Split(","), ["a", "b", "", "c"]);
+    AssertEq("uno\ndos\r\ntres\n".Lines(), ["uno", "dos", "tres"]);
+    AssertEq("  uno   dos\ttres ".Words(), ["uno", "dos", "tres"]);
+    AssertEq(text.Join(["a", "b", "c"], " - "), "a - b - c");
+    AssertEq("banana".IndexOf("na"), Some(2));
+    AssertEq("banana".LastIndexOf("na"), Some(4));
+    AssertEq("banana".IndexOf("x"), None);
+    AssertEq("banana".Contains("nan"), true);
+    AssertEq("banana".Replace("an", "ón"), "bónóna");
+    AssertEq("ab".Repeat(3), "ababab");
+    AssertEq("7".PadStart(3), "  7");
+    AssertEq("ñu".PadEnd(4), "ñu  ");
+    AssertEq("largo".PadStart(2), "largo");
+    AssertEq("prefijo-x".RemovePrefix("prefijo-"), "x");
+    AssertEq("x.txt".RemoveSuffix(".txt"), "x");
+    AssertEq("x".RemoveSuffix(".txt"), "x");
+    AssertEq("año".SliceBytes(0, 3), Ok("añ"));
+    AssertEq("año".SliceBytes(0, 2), Err(-9111));
+    AssertEq("año".SliceBytes(2, 9), Err(-9110));
+    AssertEq("año".SliceBytes(4, 4), Ok(""));
+    AssertEq("é🙂".Scalars(), [233, 128578]);
+    AssertEq(text.FromScalars([72, 243, 128578])?, "Hó🙂");
+    AssertEq(text.FromScalars([55296]), Err(-9120));
+    AssertEq(text.FromI64(-15), "-15");
+    AssertEq(text.FromF64(0.5), "0.5");
+    AssertEq(text.Fixed(2.5, 2), "2.50");
+    AssertEq(text.Fixed(1.0 / 3.0, 3), "0.333");
+    AssertEq("a".Concat("b"), "ab");
+    AssertEq("abc" < "abd", true);
+
+    // Añadir en un bucle, con una copia que no debe cambiar.
+    var largo = "";
+    var copia = "";
+    for i in 0..<20000 {
+        edit largo.Append("ñ");
+        if i == 9999 { copia = largo; }
+    }
+    edit copia.Append("fin");
+    AssertEq(largo.ByteLen(), 40000);
+    AssertEq(copia.ByteLen(), 20003);
+    AssertEq(copia.EndsWith("ñfin"), true);
+    AssertEq(largo.EndsWith("ññ"), true);
+    Print("texto bien");
+    return Ok(());
+}

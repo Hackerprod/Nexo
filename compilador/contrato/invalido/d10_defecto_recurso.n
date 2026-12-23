@@ -1,0 +1,4 @@
+// D10, T21. Un valor por defecto no abre recursos.
+//! NX-E1316 `MockOpen(1)`
+fn F(a: move MockResource = MockOpen(1)) { }
+fn Main() { F(); }

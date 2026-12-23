@@ -1,0 +1,14 @@
+// P02, T01. Copiar un struct copia también lo que lleva dentro.
+//> Equipo(nombre: rojo, puntos: [1, 2])
+//> Equipo(nombre: azul, puntos: [1, 2, 3])
+@derive(Format)
+struct Equipo { nombre: String; puntos: Array<I64> }
+
+fn Main() {
+    let rojo = Equipo("rojo", [1, 2]);
+    var azul = rojo;
+    azul.nombre = "azul";
+    Push(edit azul.puntos, 3);
+    Print(rojo);
+    Print(azul);
+}

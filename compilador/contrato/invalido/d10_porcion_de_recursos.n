@@ -1,0 +1,3 @@
+// D10, P02. Una porción es una copia: de recursos no se puede.
+//! NX-E0201 `rs[0..<1]`
+fn Main() { let rs = [MockOpen(1)]; let x = rs[0..<1]; }

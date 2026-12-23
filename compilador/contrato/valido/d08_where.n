@@ -1,0 +1,4 @@
+// D08. Cotas en una cláusula `where`.
+//> true
+fn Igual<A, B>(a: view A, b: view A, c: view B) -> Bool where A: PartialEq, B: Format { return "{c}" == "3" and a == b; }
+fn Main() { Print(Igual("x", "x", 3)); }

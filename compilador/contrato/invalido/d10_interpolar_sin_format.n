@@ -1,0 +1,4 @@
+// D10, T21. Interpolar pide `Format`.
+//! NX-E1403 `s`
+struct S { x: I64 }
+fn Main() { let s = S(1); Print("{s}"); }

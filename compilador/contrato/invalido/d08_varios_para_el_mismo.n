@@ -1,0 +1,7 @@
+// D08. Con varias versiones de un trait genérico hay que decir cuál.
+//! NX-E1314 `Ver`
+trait Ve<T> { fn Ver(self: view, x: view T); }
+struct S { }
+impl Ve<I64> for S { fn Ver(self: view, x: view I64) { } }
+impl Ve<String> for S { fn Ver(self: view, x: view String) { } }
+fn Main() { S().Ver(1); }

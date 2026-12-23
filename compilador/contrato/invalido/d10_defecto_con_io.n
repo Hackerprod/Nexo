@@ -1,0 +1,5 @@
+// D10, T21. Un valor por defecto es puro.
+//! NX-E1316 `Leer()`
+fn Leer() -> I64 { Print("leo"); return 1; }
+fn F(a: view I64 = Leer()) { }
+fn Main() { F(); }

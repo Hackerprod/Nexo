@@ -1,18 +1,32 @@
 //! Uso después de mover, y efectos prometidos con `with`. Trabajan sobre la IR, aparte
 //! de quien la genera.
+use crate::ast::{Span, With};
 use crate::check::Checker;
 use crate::diag::{Diag, R};
 use crate::ir::*;
-use crate::types::Ty;
+use crate::types::*;
 use std::collections::HashMap;
 
-/// Rechaza leer una variable que por algún camino ya se entregó con `move`.
-pub fn check(f: &Func) -> R<()> {
-    let mut ids: HashMap<L, usize> = HashMap::new();
+/// Un sitio que se puede entregar: una variable o un campo suyo.
+type Spot = (L, Vec<u32>);
+/// El sitio más concreto que nombra un lugar sin entrar en listas ni variantes.
+fn spot(p: &Place) -> Spot { (p.base, p.proj.iter().map_while(|x| if let Proj::Field(i) = x { Some(*i) } else { None }).collect()) }
+fn touches(a: &Spot, b: &Spot) -> bool { a.0 == b.0 && a.1.iter().zip(&b.1).all(|(x, y)| x == y) }
+
+/// Rechaza leer una variable que por algún camino ya se entregó con `move`, entera o en parte.
+/// `names`: dónde se escribe cada variable.
+pub fn check(f: &Func, names: &[(L, Span)]) -> R<()> {
+    let mut ids: Vec<Spot> = vec![];
     for i in &f.code {
-        if let Inst::Take(_, p) = i && p.proj.is_empty() && f.locals[p.base as usize].name.is_some() { let n = ids.len(); ids.entry(p.base).or_insert(n); }
+        if let Inst::Take(_, p) = i && p.proj.iter().all(|x| matches!(x, Proj::Field(_))) && f.locals[p.base as usize].name.is_some() && !f.locals[p.base as usize].is_ref {
+            let s = spot(p);
+            if !ids.contains(&s) { ids.push(s); }
+        }
     }
     if ids.is_empty() { return Ok(()); }
+    let mut by_local: HashMap<L, Vec<usize>> = HashMap::new();
+    for (k, s) in ids.iter().enumerate() { by_local.entry(s.0).or_default().push(k); }
+    let of = |s: &Spot| -> Vec<usize> { by_local.get(&s.0).map_or(vec![], |v| v.iter().copied().filter(|k| touches(&ids[*k], s)).collect()) };
     let words = ids.len().div_ceil(64);
     // Estado a la entrada de cada instrucción a la que se salta.
     let mut at: HashMap<u32, Vec<u64>> = HashMap::from([(0, vec![0; words])]);
@@ -21,7 +35,7 @@ pub fn check(f: &Func) -> R<()> {
     for i in &f.code { match i { Inst::Jump(t) => targets[*t as usize] = true, Inst::Br(_, a, b) => { targets[*a as usize] = true; targets[*b as usize] = true; } _ => {} } }
     let mut work = vec![0u32];
     let mut taken: HashMap<usize, u32> = HashMap::new();
-    let mut bad: Option<(u32, L)> = None;
+    let mut bad: Option<(u32, usize)> = None;
     while let Some(start) = work.pop() {
         let mut s = at[&start].clone();
         let mut pc = start;
@@ -33,9 +47,17 @@ pub fn check(f: &Func) -> R<()> {
         };
         loop {
             let Some(i) = f.code.get(pc as usize) else { break };
-            i.reads(&mut |l| if let Some(k) = ids.get(&l) && s[k / 64] >> (k % 64) & 1 == 1 && bad.is_none_or(|b| pc < b.0) { bad = Some((pc, l)); });
-            if let Inst::Take(_, p) = i && p.proj.is_empty() && let Some(k) = ids.get(&p.base) { s[k / 64] |= 1 << (k % 64); taken.entry(*k).or_insert(pc); }
-            if let Some(k) = i.dst().and_then(|l| ids.get(&l)) { s[k / 64] &= !(1 << (k % 64)); }
+            let set = |s: &[u64], k: usize| s[k / 64] >> (k % 64) & 1 == 1;
+            i.places(&mut |p, write| {
+                let to = spot(p);
+                for k in of(&to) {
+                    // Escribir en un campo solo pide que siga estando lo que lo contiene.
+                    if set(&s, k) && (!write || ids[k].1.len() < to.1.len() || p.proj.len() > to.1.len()) && bad.is_none_or(|b| pc < b.0) { bad = Some((pc, k)); }
+                }
+            });
+            if let Inst::Take(_, p) = i && let Some(k) = ids.iter().position(|x| *x == spot(p)).filter(|_| p.proj.len() == spot(p).1.len()) { s[k / 64] |= 1 << (k % 64); taken.entry(k).or_insert(pc); }
+            let whole = match i { Inst::Store(p, _) if p.proj.len() == spot(p).1.len() => Some(spot(p)), _ => i.dst().map(|l| (l, vec![])) };
+            if let Some(w) = whole { for k in of(&w) { if ids[k].1.len() >= w.1.len() { s[k / 64] &= !(1 << (k % 64)); } } }
             match i {
                 Inst::Jump(t) => { flow(*t, &s, &mut work); break; }
                 Inst::Br(_, a, b) => { flow(*a, &s, &mut work); flow(*b, &s, &mut work); break; }
@@ -46,88 +68,301 @@ pub fn check(f: &Func) -> R<()> {
             if targets[pc as usize] { flow(pc, &s, &mut work); break; }
         }
     }
-    let Some((pc, l)) = bad else { return Ok(()) };
-    let (loc, from) = (f.locs[pc as usize], f.locs[taken[&ids[&l]] as usize]);
+    let Some((pc, k)) = bad else { return Ok(()) };
+    let l = ids[k].0;
+    let (loc, from) = (f.locs[pc as usize], f.locs[taken[&k] as usize]);
     let name = f.locals[l as usize].name.as_deref().unwrap();
-    let msg = if loc == from { format!("`{name}` se entrega con `move` dentro de un bucle: en la segunda vuelta ya no está") } else { format!("`{name}` ya se entregó con `move`") };
-    Err(Diag::new(loc.file, loc.start, loc.end, "NX-E0201", msg))
+    let name = if ids[k].1.is_empty() { format!("`{name}`") } else { format!("una parte de `{name}`") };
+    let msg = if loc == from { format!("{name} se entrega con `move` dentro de un bucle: en la segunda vuelta ya no está") } else { format!("{name} ya se entregó con `move`") };
+    // La instrucción abarca toda la llamada: dentro de ella, la variable.
+    let at = names.iter().map(|x| (x.0, x.1)).find(|(n, s)| *n == l && loc != from && s.start >= loc.start && s.end <= loc.end).map_or(Span { start: loc.start, end: loc.end }, |x| x.1);
+    Err(Diag::new(loc.file, at.start, at.end, "NX-E0202", msg).help("entrega una copia, o úsala antes de moverla"))
 }
 
-const ALLOC: u8 = 1;
-const IO: u8 = 2;
-const BLOCK: u8 = 4;
+/// Efectos que un contrato puede excluir.
+pub const ALLOC: u8 = 1;
+pub const IO: u8 = 2;
+pub const BLOCK: u8 = 4;
+pub const SUSPEND: u8 = 8;
 
-pub fn check_effects(c: &Checker) -> Vec<Diag> {
-    if c.with_checks.is_empty() { return vec![]; }
-    let heap = |t: T| matches!(c.types.get(t), Ty::String | Ty::Array(_) | Ty::Adt(..) | Ty::Gen(..));
-    let mut effects: Vec<u8> = vec![];
-    let mut calls: Vec<Vec<F>> = vec![];
-    for f in &c.funcs {
-        let (mut e, mut to) = (0, vec![]);
-        for i in f.iter().flat_map(|f| &f.code) {
-            let ty = |l: &L| f.as_ref().unwrap().locals[*l as usize].ty;
-            match i {
-                Inst::Concat(..) | Inst::Format(..) | Inst::Push(..) => e |= ALLOC,
-                Inst::MakeArray(_, v) if !v.is_empty() => e |= ALLOC,
-                Inst::Copy(l, _) if matches!(c.types.get(ty(l)), Ty::Array(_)) || (matches!(c.types.get(ty(l)), Ty::Adt(..)) && deep(c, ty(l))) => e |= ALLOC,
-                Inst::MakeGen(l, _) => { e |= ALLOC; if let Ty::Gen(g, _) = c.types.get(ty(l)) { to.push(*g); } }
-                Inst::Print(_) => e |= IO,
-                Inst::Drop(p) if p.proj.is_empty() => for r in resources(c, ty(&p.base)) { e |= if r == "MockBlockingResource" { IO | BLOCK } else { IO }; },
-                Inst::Call(_, g, _) => to.push(*g),
-                // De una librería de C no se sabe nada.
-                Inst::CallC(..) => e |= ALLOC | IO | BLOCK,
-                Inst::CallExt(l, n, _) => {
-                    let host = ["console_", "fs_", "file_", "cli_", "time_", "mock_", "net_", "process_", "env_"].iter().any(|p| n.starts_with(p));
-                    if host { e |= IO; }
-                    if ["console_read", "fs_", "file_", "net_", "process_", "mock_blocking"].iter().any(|p| n.starts_with(p)) { e |= BLOCK; }
-                    if heap(ty(l)) || n == "text_append" || n.contains("read") { e |= ALLOC; }
+fn bit(name: &str) -> u8 {
+    match name { "no_alloc" | "no_heap_alloc" => ALLOC, "no_io" => IO, "no_block" => BLOCK, "no_suspend" => SUSPEND, _ => 0 }
+}
+pub fn mask(w: Option<&With>) -> u8 { w.map_or(0, |w| w.items.iter().fold(0, |m, n| m | bit(&n.name))) }
+pub fn does(b: u8) -> &'static str {
+    match b { b if b & IO != 0 => "hace entrada o salida", ALLOC => "reserva memoria", IO => "hace entrada o salida", BLOCK => "puede bloquearse", _ => "puede suspenderse" }
+}
+
+/// De quién se pregunta qué hace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Node {
+    /// La definición de una función: genérica, o la única versión que tiene.
+    Fn(usize),
+    Closure(usize),
+    /// Una función ya concreta.
+    Made(F),
+    Bits(u8),
+}
+/// Lo que hace un cuerpo genérico, sin saber sus tipos.
+#[derive(Default, Clone, Debug)]
+pub struct Draft { pub bits: u8, pub calls: Vec<(Node, Span)>, pub why: Vec<(u8, String)> }
+impl Draft {
+    /// Algo que podría hacer cualquiera de estos efectos.
+    pub fn unknown(&mut self, bits: u8, _at: Span, why: String) {
+        let bits = bits & (ALLOC | IO | BLOCK | SUSPEND);
+        if bits != 0 { self.bits |= bits; self.why.push((bits, why)); }
+    }
+}
+/// Dónde se señala una promesa rota.
+#[derive(Clone, Debug)]
+pub enum At {
+    /// En la restricción escrita.
+    With(usize, With),
+    Span(u32, Span),
+    /// Una constante o un valor por defecto.
+    Const(u32, Span),
+    Guard(Loc),
+}
+#[derive(Clone, Debug)]
+pub struct Promise { pub who: Node, pub mask: u8, pub at: At }
+
+const ANY: u8 = ALLOC | IO | BLOCK;
+
+/// Efectos de una instrucción por sí misma, y a quién llama.
+fn effects_of(c: &mut Checker, locals: &[Local], i: &Inst, to: &mut Vec<Node>) -> u8 {
+    let ty = |l: &L| locals[*l as usize].ty;
+    match i {
+        Inst::Concat(..) | Inst::Push(..) => ALLOC,
+        Inst::Format(_, p) => { let t = c.place_ty(locals, p); if c.types.has_param(t) { ANY } else { ALLOC } }
+        Inst::Print(p) => { let t = c.place_ty(locals, p); if c.types.has_param(t) { ANY } else { IO } }
+        // Comparar llama al código del tipo, que puede reservar; lo demás lo prohíbe el trait.
+        Inst::Eq(_, p, _) | Inst::Cmp(_, p, _) | Inst::Hash(_, p) => { let t = c.place_ty(locals, p); if c.types.has_param(t) { ALLOC } else { 0 } }
+        Inst::MakeArray(_, v) if !v.is_empty() => ALLOC,
+        Inst::Copy(l, _) if deep(c, ty(l)) => ALLOC,
+        Inst::MakeGen(..) => ALLOC,
+        // Avanzar un generador ejecuta su cuerpo.
+        Inst::Next(_, p) => { let t = c.place_ty(locals, p); if let Ty::Gen(g, _) = *c.types.get(t) { to.push(Node::Made(g)); } SUSPEND }
+        Inst::Yield(_) => SUSPEND,
+        Inst::Drop(p) => { let t = c.place_ty(locals, p); closing(c, t, &mut vec![], to) }
+        Inst::Call(_, g, _) => { to.push(Node::Made(*g)); 0 }
+        // De una librería de C no se sabe nada.
+        Inst::CallC(..) => ANY,
+        Inst::CallExt(l, n, _) => {
+            let any = |ps: &[&str]| ps.iter().any(|p| n.starts_with(p));
+            let mut e = 0;
+            if any(&["console_", "fs_", "file_", "cli_", "time_", "mock_", "net_", "process_", "env_", "app_"]) { e |= IO; }
+            if any(&["console_read", "fs_", "file_", "net_", "process_", "mock_blocking"]) { e |= BLOCK; }
+            if matches!(c.types.get(ty(l)), Ty::String | Ty::Array(_) | Ty::Adt(..) | Ty::Gen(..)) || n == "text_append" || n.contains("read") { e |= ALLOC; }
+            e
+        }
+        _ => 0,
+    }
+}
+/// Lo que puede pasar al cerrar un valor de tipo `t`.
+fn closing(c: &mut Checker, t: T, seen: &mut Vec<T>, to: &mut Vec<Node>) -> u8 {
+    if seen.contains(&t) { return 0; }
+    seen.push(t);
+    let inner = match c.types.get(t).clone() {
+        Ty::Resource("MockBlockingResource") => return IO | BLOCK,
+        Ty::Resource(_) => return IO,
+        // Lo cierra una función de C.
+        Ty::Adt(a, _) if let crate::ast::AdtBody::Handle(close) = &c.adts[a].decl.body => return if close.is_some() { ANY } else { 0 },
+        Ty::Param(..) | Ty::Assoc { .. } => return if c.copyable(t) { 0 } else { ANY },
+        Ty::Array(e) => vec![e],
+        Ty::Closure(i) => c.closures[i].caps.iter().filter(|x| x.1 == CapMode::Own).map(|x| x.2).collect(),
+        Ty::Gen(g, _) => c.funcs.get(g as usize).and_then(Option::as_ref).map_or(vec![], |f| f.locals.iter().filter(|l| !l.is_ref).map(|l| l.ty).collect()),
+        Ty::Adt(a, args) => {
+            if let Some(f) = c.closer(t) { to.push(f); }
+            (0..c.adts[a].parts.len()).flat_map(|v| c.parts(a, &args, v)).collect()
+        }
+        _ => return 0,
+    };
+    inner.into_iter().fold(0, |e, t| e | closing(c, t, seen, to))
+}
+/// Instrucciones que solo preparan el mensaje de un fallo: ahí ya no se promete nada.
+fn doomed(c: &mut Checker, f: &Func) -> Vec<bool> {
+    let mut target = vec![false; f.code.len() + 1];
+    for i in &f.code { match i { Inst::Jump(t) => target[*t as usize] = true, Inst::Br(_, a, b) => { target[*a as usize] = true; target[*b as usize] = true; } _ => {} } }
+    let mut quiet = |i: &Inst| match i {
+        Inst::Const(..) | Inst::Concat(..) | Inst::Format(..) | Inst::Bin(..) | Inst::Cast(..) | Inst::Len(..) | Inst::Tag(..) | Inst::Ref(..) => true,
+        Inst::Copy(l, _) => !deep(c, f.locals[*l as usize].ty),
+        Inst::Drop(p) => p.proj.is_empty() && matches!(c.types.get(f.locals[p.base as usize].ty), Ty::String),
+        _ => false,
+    };
+    let mut out = vec![false; f.code.len()];
+    for (n, i) in f.code.iter().enumerate() {
+        if !matches!(i, Inst::Fault(_)) { continue; }
+        let mut k = n;
+        out[k] = true;
+        while k > 0 && !target[k] && quiet(&f.code[k - 1]) { k -= 1; out[k] = true; }
+    }
+    out
+}
+/// Los efectos que un cuerpo genérico tiene por sí mismo, sin contar lo que llama.
+pub fn own_effects(c: &mut Checker, f: &Func, draft: &mut Draft) {
+    let mut f = f.clone();
+    crate::hooks::prune(&mut f, &mut |t| !c.types.scalar(t));
+    let dead = doomed(c, &f);
+    for (k, i) in f.code.iter().enumerate() {
+        if dead[k] { continue; }
+        let mut to = vec![];
+        let e = effects_of(c, &f.locals, i, &mut to);
+        let at = Span { start: f.locs[k].start, end: f.locs[k].end };
+        draft.calls.extend(to.into_iter().filter(|n| !matches!(n, Node::Made(_))).map(|n| (n, at)));
+        let subject = match i { Inst::Drop(p) | Inst::Format(_, p) | Inst::Print(p) | Inst::Eq(_, p, _) | Inst::Cmp(_, p, _) | Inst::Hash(_, p) => Some(c.place_ty(&f.locals, p)), Inst::Copy(l, _) => Some(f.locals[*l as usize].ty), _ => None };
+        match subject {
+            Some(t) if e != 0 && c.types.has_param(t) => {
+                let n = c.tname(t);
+                draft.unknown(e, at, match i {
+                    Inst::Drop(_) => format!("cierra un `{n}`, y no se sabe qué hace al cerrarse: pide `Copy` en su cota, o recíbelo con `view`"),
+                    Inst::Copy(..) => format!("copia un `{n}`, que puede reservar memoria"),
+                    Inst::Format(..) | Inst::Print(_) => format!("muestra un `{n}` con el código de su tipo"),
+                    _ => format!("compara un `{n}` con el código de su tipo"),
+                });
+            }
+            _ => draft.bits |= e,
+        }
+    }
+}
+/// Lo que hacen las instrucciones desde `from`, dentro de una guarda.
+pub fn guard(c: &mut Checker, locals: &[Local], code: &[Inst], locs: &[Loc], from: usize) -> (Option<(u8, Loc)>, Vec<(Node, Loc)>) {
+    let (mut own, mut calls) = (None, vec![]);
+    for (i, at) in code.iter().zip(locs).skip(from) {
+        let mut to = vec![];
+        let mut e = effects_of(c, locals, i, &mut to);
+        // Con qué compara un `T` se mira al saber su tipo.
+        let t = subject_ty(c, locals, i);
+        if c.types.has_param(t) { e = 0; }
+        if e != 0 && own.is_none() { own = Some((e, *at)); }
+        calls.extend(to.into_iter().map(|g| (g, *at)));
+    }
+    (own, calls)
+}
+fn subject_ty(c: &mut Checker, locals: &[Local], i: &Inst) -> T {
+    match i { Inst::Eq(_, p, _) | Inst::Cmp(_, p, _) | Inst::Hash(_, p) => c.place_ty(locals, p), Inst::Copy(l, _) => locals[*l as usize].ty, _ => UNIT }
+}
+
+struct Effects<'c> { c: &'c Checker, own: Vec<u8>, first: HashMap<(usize, u8), Loc>, calls: Vec<Vec<F>>, all: Vec<u8>, drafts: HashMap<Node, u8> }
+
+impl Effects<'_> {
+    fn node(&self, n: Node) -> u8 {
+        match n {
+            Node::Bits(b) => b,
+            Node::Made(f) => self.all.get(f as usize).copied().unwrap_or(0),
+            Node::Closure(i) if (self.c.closures[i].func as usize) < self.all.len() => self.all[self.c.closures[i].func as usize],
+            Node::Fn(f) if !self.drafts.contains_key(&n) => self.c.instances.get(&(f, vec![])).map_or(0, |i| self.all[*i as usize]),
+            _ => self.drafts.get(&n).copied().unwrap_or(0),
+        }
+    }
+    fn name(&self, n: Node) -> String {
+        let quote = |s: &str| if s.starts_with("closure#") { "una closure".to_owned() } else { format!("`{s}`") };
+        match n {
+            Node::Made(f) => self.c.funcs[f as usize].as_ref().map_or(String::new(), |f| quote(&f.name)),
+            Node::Fn(f) => format!("`{}{}`", self.c.fns[f].prefix, self.c.fns[f].decl.name.name),
+            Node::Closure(_) => "una closure".into(),
+            Node::Bits(_) => "lo que recibe".into(),
+        }
+    }
+    /// El camino hasta quien tiene el efecto: «llama a `B`, que llama a `C`, que reserva memoria en x.n:3».
+    fn why(&self, from: Node, b: u8) -> String {
+        let concrete = |n: Node| match n {
+            Node::Made(f) => Some(f),
+            Node::Closure(i) if (self.c.closures[i].func as usize) < self.all.len() => Some(self.c.closures[i].func),
+            Node::Fn(f) if !self.drafts.contains_key(&n) => self.c.instances.get(&(f, vec![])).copied(),
+            _ => None,
+        };
+        let mut queue = std::collections::VecDeque::from([(from, String::new())]);
+        let mut seen = std::collections::HashSet::new();
+        while let Some((n, path)) = queue.pop_front() {
+            if !seen.insert(n) { continue; }
+            let link = |x: &str| if path.is_empty() { x.to_owned() } else { format!("{path}, que {x}") };
+            if let Some(f) = concrete(n) {
+                if self.own[f as usize] & b != 0 {
+                    let at = self.first[&(f as usize, b)];
+                    let (file, text) = &self.c.files[at.file as usize];
+                    let place = if at.end > 0 && !file.starts_with("std/") { format!(" en {file}:{}", crate::diag::position(text, at.start).0) } else { String::new() };
+                    return link(&format!("{}{place}", does(b)));
                 }
-                _ => {}
+                for g in &self.calls[f as usize] { if self.all[*g as usize] & b != 0 { queue.push_back((Node::Made(*g), link(&format!("llama a {}", self.name(Node::Made(*g)))))); } }
+            } else if let Some(d) = self.c.drafts.get(&n) {
+                if let Some(w) = d.why.iter().find(|w| w.0 & b != 0) { return link(&w.1); }
+                if d.bits & b != 0 { return link(does(b)); }
+                for (g, _) in &d.calls { if self.node(*g) & b != 0 { queue.push_back((*g, link(&format!("llama a {}", self.name(*g))))); } }
             }
         }
-        effects.push(e);
-        calls.push(to);
+        does(b).into()
     }
+}
+
+pub fn check_effects(c: &mut Checker) -> Vec<Diag> {
+    if c.promises.is_empty() { return vec![]; }
+    let (mut own, mut calls, mut first) = (vec![], vec![], HashMap::new());
+    for k in 0..c.funcs.len() {
+        let (mut e, mut to) = (0, vec![]);
+        if let Some(f) = c.funcs[k].clone() {
+            let dead = doomed(c, &f);
+            for (n, i) in f.code.iter().enumerate() {
+                if dead[n] { continue; }
+                let x = effects_of(c, &f.locals, i, &mut to);
+                for b in [ALLOC, IO, BLOCK, SUSPEND] { if x & b != 0 { first.entry((k, b)).or_insert(f.locs[n]); } }
+                e |= x;
+            }
+        }
+        own.push(e);
+        calls.push(to.into_iter().filter_map(|n| if let Node::Made(f) = n { Some(f) } else { None }).collect::<Vec<_>>());
+    }
+    let c = &*c;
+    let mut all = own.clone();
     loop {
         let mut changed = false;
-        for i in 0..effects.len() {
-            let e = calls[i].iter().fold(effects[i], |e, g| e | effects.get(*g as usize).copied().unwrap_or(0));
-            changed |= e != effects[i];
-            effects[i] = e;
+        for i in 0..all.len() {
+            let e = calls[i].iter().fold(all[i], |e, g| e | all.get(*g as usize).copied().unwrap_or(0));
+            changed |= e != all[i];
+            all[i] = e;
         }
         if !changed { break; }
     }
-    let mut out = vec![];
-    for (f, w, m) in &c.with_checks {
-        for n in &w.items {
-            let (bit, what) = match n.name.as_str() { "no_alloc" | "no_heap_alloc" => (ALLOC, "reserva memoria"), "no_io" => (IO, "hace entrada o salida"), "no_block" => (BLOCK, "puede bloquearse"), _ => continue };
-            if effects[*f as usize] & bit != 0 { out.push(*c.diag(*m, n.span, "NX-E0301", format!("la función promete `{}` y {what}", n.name))); }
+    let mut fx = Effects { c, own, first, calls, all, drafts: c.drafts.iter().map(|(n, d)| (*n, d.bits)).collect() };
+    loop {
+        let next: HashMap<Node, u8> = c.drafts.iter().map(|(n, d)| (*n, d.calls.iter().fold(fx.drafts[n], |e, g| e | fx.node(g.0)))).collect();
+        if next == fx.drafts { break; }
+        fx.drafts = next;
+    }
+    let mut out: Vec<Diag> = vec![];
+    for p in &c.promises {
+        let bad = fx.node(p.who) & p.mask;
+        if bad == 0 { continue; }
+        let first = [IO, BLOCK, SUSPEND, ALLOC].into_iter().find(|b| bad & b != 0).unwrap();
+        let code = |b: u8| match b { ALLOC => "NX-E0412", BLOCK => "NX-E0413", SUSPEND => "NX-E0414", _ => "NX-E0415" };
+        let word = |b: u8| match b { ALLOC => "no_alloc", BLOCK => "no_block", SUSPEND => "no_suspend", _ => "no_io" };
+        match &p.at {
+            At::With(m, w) => for n in &w.items {
+                let b = bit(&n.name);
+                if bad & b == 0 { continue; }
+                let code = if n.name == "no_heap_alloc" { "NX-E0416" } else { code(b) };
+                out.push(*c.diag(*m, n.span, code, format!("se promete `{}` y {}", n.name, fx.why(p.who, b))).help(format!("quita `{}`, o evita esa parte", n.name)));
+            },
+            At::Span(file, s) => out.push(*Diag::new(*file, s.start, s.end, code(first), format!("aquí se exige `{}` y {}", word(first), fx.why(p.who, first))).help(format!("evita esa parte, o quita `{}` de donde se exige", word(first)))),
+            At::Const(file, s) => out.push(*Diag::new(*file, s.start, s.end, "NX-E1316", format!("esto se calcula al compilar y {}", fx.why(p.who, first))).help("una constante solo puede calcular: ni escribe, ni lee, ni abre nada")),
+            At::Guard(at) => out.push(*Diag::new(at.file, at.start, at.end, "NX-E1305", format!("la condición de un caso solo mira, y {}", fx.why(p.who, first))).help("calcula el valor antes del `match`, o hazlo dentro del caso")),
         }
     }
-    out
-}
-/// Recursos que se cierran al soltarlo.
-fn resources(c: &Checker, t: T) -> Vec<&'static str> {
-    fn go(c: &Checker, t: T, seen: &mut Vec<T>, out: &mut Vec<&'static str>) {
-        if seen.contains(&t) { return; }
-        seen.push(t);
-        match c.types.get(t) {
-            Ty::Resource(n) => out.push(n),
-            Ty::Array(e) => go(c, *e, seen, out),
-            Ty::Closure(i) => for (_, _, t) in &c.closures[*i].caps { go(c, *t, seen, out); },
-            Ty::Adt(a, args) => for t in args.iter().chain(c.adts[*a].parts.iter().flatten()) { go(c, *t, seen, out); },
-            _ => {}
-        }
-    }
-    let mut out = vec![];
-    go(c, t, &mut vec![], &mut out);
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|d| seen.insert((d.file, d.start, d.end, d.code)));
+    out.sort_by_key(|d| (d.file, d.start));
     out
 }
 /// ¿Copiarlo reserva memoria? Un String comparte la suya.
-fn deep(c: &Checker, t: T) -> bool {
-    match c.types.get(t) {
-        Ty::Array(_) => true,
-        Ty::Adt(a, args) => args.iter().any(|x| deep(c, *x)) || c.adts[*a].parts.concat().iter().any(|p| deep(c, *p)),
-        _ => false,
+fn deep(c: &mut Checker, t: T) -> bool {
+    fn go(c: &mut Checker, t: T, seen: &mut Vec<T>) -> bool {
+        if seen.contains(&t) { return false; }
+        seen.push(t);
+        match c.types.get(t).clone() {
+            Ty::Array(_) | Ty::Param(..) | Ty::Assoc { .. } => true,
+            Ty::Adt(a, args) => (0..c.adts[a].parts.len()).any(|v| c.parts(a, &args, v).into_iter().any(|p| go(c, p, seen))),
+            Ty::Closure(i) => c.closures[i].caps.clone().into_iter().any(|(_, m, t)| m == CapMode::Own && go(c, t, seen)),
+            _ => false,
+        }
     }
+    go(c, t, &mut vec![])
 }

@@ -1,0 +1,4 @@
+// P05, T14. Soltar el recurso bloquea, aunque no se vea ninguna llamada.
+//! NX-E0413 `no_block`
+fn F(r: move MockBlockingResource) with no_block { }
+fn Main() { F(MockBlockingOpen(1)); }

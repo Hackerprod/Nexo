@@ -1,0 +1,9 @@
+// D08. Una función genérica que suma cualquier cosa que tenga `Add`.
+//> 6
+//> 4.0
+fn Sumar<T: Add<T, Output: T> and Copy>(xs: view Array<T>, cero: view T) -> T {
+    var total = cero;
+    for x in xs { total = total + x; }
+    return total;
+}
+fn Main() { Print(Sumar([1, 2, 3], 0)); Print(Sumar([1.5, 2.5], 0.0)); }

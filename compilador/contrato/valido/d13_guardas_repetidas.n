@@ -1,0 +1,5 @@
+// D13. Un caso con guarda no cubre a los que vienen detrás.
+//> cero
+//> otro
+fn Ver(o: view Option<I64>) { match o { Some(x) if x == 0 => { Print("cero"); }, Some(_) => { Print("otro"); }, None => { } } }
+fn Main() { Ver(Some(0)); Ver(Some(1)); }

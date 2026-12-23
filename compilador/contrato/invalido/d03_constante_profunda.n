@@ -1,0 +1,5 @@
+// D03, T20. También en profundidad de llamadas.
+//! NX-E0003 `Hondo(0)`
+fn Hondo(n: view I64) -> I64 { return Hondo(n + 1); }
+const r: I64 = comptime Hondo(0);
+fn Main() { }

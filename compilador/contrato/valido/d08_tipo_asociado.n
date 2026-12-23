@@ -1,0 +1,10 @@
+// D08. Un trait con un tipo asociado que cada `impl` elige.
+//> 7
+//> siete
+trait Fuente { type Dato; fn Leer(self: view) -> Dato; }
+struct Numero { }
+struct Texto { }
+impl Fuente for Numero { type Dato = I64; fn Leer(self: view) -> I64 { return 7; } }
+impl Fuente for Texto { type Dato = String; fn Leer(self: view) -> String { return "siete"; } }
+fn Sacar<F: Fuente>(f: view F) -> F.Dato { return f.Leer(); }
+fn Main() { Print(Sacar(Numero())); Print(Sacar(Texto())); }

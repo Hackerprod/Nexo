@@ -1,0 +1,9 @@
+// D08. Un tipo decide su igualdad con `impl PartialEq`, y vale también dentro de una lista.
+//> true false
+//> true
+struct Nombre { texto: String }
+impl PartialEq for Nombre { fn Equals(self: view, other: view Nombre) -> Bool { return self.texto.ToLower() == other.texto.ToLower(); } }
+fn Main() {
+    Print("{Nombre("Ana") == Nombre("ANA")} {Nombre("Ana") == Nombre("Eva")}");
+    Print([Nombre("a"), Nombre("B")] == [Nombre("A"), Nombre("b")]);
+}

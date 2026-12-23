@@ -1,0 +1,5 @@
+// D08. El resultado de un índice propio se puede seguir usando.
+//> 6
+struct Matriz { filas: Array<Array<I64>> }
+impl Index<I64> for Matriz { type Output = Array<I64>; fn Index(self: view, i: view I64) -> Array<I64> { return self.filas[i]; } }
+fn Main() { let m = Matriz([[1, 2], [3, 6]]); Print(m[1][1]); }

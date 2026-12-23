@@ -1,0 +1,4 @@
+// D10. Un generador termina con `return;`, sin valor.
+//! NX-E1324 `return 1;`
+gen fn G() -> I64 { yield 1; return 1; }
+fn Main() { }

@@ -1,0 +1,4 @@
+// D13 §4. Falta un caso de dentro.
+//! NX-E1304 `match`
+fn F(o: view Option<Bool>) { match o { Some(true) => { }, None => { } } }
+fn Main() { }

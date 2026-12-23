@@ -1,0 +1,9 @@
+// P05, D08. Un contrato vale también a través de otras funciones y de un trait.
+//> 6.0
+trait Medida { fn Valor(self: view) -> F64 with no_alloc, no_block, no_suspend, no_io; }
+struct Distancia { metros: F64 }
+impl Medida for Distancia {
+    fn Valor(self: view) -> F64 with no_alloc, no_block, no_suspend, no_io { return self.metros; }
+}
+fn Doble<T: Medida>(dato: view T) -> F64 with no_alloc, no_block, no_suspend, no_io { return dato.Valor() * 2.0; }
+fn Main() { Print(Doble(Distancia(3.0))); }

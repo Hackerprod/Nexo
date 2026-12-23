@@ -1,0 +1,4 @@
+// D10. `yield` solo se usa en un `gen fn`.
+//! NX-E1213 `yield 1;`
+fn F() { yield 1; }
+fn Main() { }

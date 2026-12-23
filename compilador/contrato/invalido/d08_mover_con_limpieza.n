@@ -1,0 +1,5 @@
+// D08, T08. No se saca una parte de un tipo que tiene su propia limpieza.
+//! NX-E0202 `x`
+enum Caja { Llena(Array<I64>) }
+impl Resource for Caja { fn Close(self: edit) { Print("cierra"); } }
+fn Main() { let c = Caja.Llena([1]); match move c { Caja.Llena(move x) => { Print(x); } } }
