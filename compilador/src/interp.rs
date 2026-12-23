@@ -243,6 +243,7 @@ impl<'p> Machine<'p, '_> {
                     stack.push(std::mem::replace(&mut f, next));
                     func = target;
                 }
+                Inst::CallC(..) => unreachable!("las librerías de C solo van en nativo"),
                 Inst::CallExt(d, name, args) => {
                     let mut list = Vec::with_capacity(args.len());
                     // Un parámetro `edit` sale de su sitio y vuelve: así no se copia.
@@ -568,7 +569,7 @@ impl<'p> Machine<'p, '_> {
             }
             (_, TyDef::Closure { .. }) => o.push_str("<closure>"),
             (_, TyDef::Gen { .. }) => o.push_str("<generador>"),
-            (_, TyDef::Resource(_)) => o.push_str("<recurso>"),
+            (_, TyDef::Resource(_) | TyDef::Handle { .. }) => o.push_str("<recurso>"),
             (_, ty) => unreachable!("formato de {ty:?}"),
         }
     }

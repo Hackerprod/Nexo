@@ -27,6 +27,8 @@
 #include <float.h>
 #if defined(_MSC_VER) && !defined(__clang__)
 #include <intrin.h>
+#define NX_CL
+#define NX_SYMBOL(s)
 #define NX_NORETURN __declspec(noreturn)
 #define NX_COLD __declspec(noinline)
 #define NX_INLINE static __forceinline
@@ -34,6 +36,11 @@
 #define NX_UNREACHABLE() __assume(0)
 #define nx_sp() ((char*)_AddressOfReturnAddress())
 #else
+#ifdef __APPLE__
+#define NX_SYMBOL(s) __asm__("_" s)
+#else
+#define NX_SYMBOL(s) __asm__(s)
+#endif
 #define NX_NORETURN __attribute__((noreturn))
 #define NX_COLD __attribute__((noinline,cold,unused))
 #define NX_INLINE static inline __attribute__((always_inline,unused))
@@ -46,6 +53,7 @@ typedef int64_t nx_i64;
 typedef uint64_t nx_u64;
 typedef uint8_t nx_bool;
 typedef uint8_t nx_unit;
+typedef void* nx_ptr; /* de una librería de C; 0 = vacío */
 /* Recurso: número (0 = vacío) y etiqueta. Su destructor es nx_drop_<tipo>(nx_res). */
 typedef struct { nx_i64 id, tag; } nx_res;
 #define NX_VACIO 255 /* etiqueta de un enum cuyo contenido ya se movió: soltarlo no hace nada */
@@ -300,6 +308,45 @@ static NX_NORETURN NX_COLD void nx_fail_cast_f(nx_u64 at, double v, nx_bool sing
 #define NX_STACK_MARGIN ((size_t)1 << 20)
 static char* nx_stack_limit;
 static int nx_program(void);
+
+/* ---- Librerías de C ---- */
+/* Antes de salir de Nexo, que se vea lo ya escrito: C puede escribir también. */
+#define nx_c_go() do { if (nx_olen) nx_out_flush(); } while (0)
+/* Closures que C se ha guardado; se liberan cuando se cierra su dueño. */
+typedef struct nx_kept { struct nx_kept* next; void* owner; void* env; void (*drop)(void*); } nx_kept;
+static nx_kept* nx_keeps;
+NX_INLINE void nx_c_keep(void* owner, void* env, void (*drop)(void*)) {
+  nx_kept* k = (nx_kept*)nx_alloc(sizeof *k);
+  k->next = nx_keeps; k->owner = owner; k->env = env; k->drop = drop; nx_keeps = k;
+}
+NX_INLINE void nx_c_drop(void* owner) {
+  nx_kept **at = &nx_keeps, *gone = 0, *k;
+  while ((k = *at)) { if (k->owner == owner) { *at = k->next; k->next = gone; gone = k; } else at = &k->next; }
+  while ((k = gone)) { gone = k->next; if (k->drop) k->drop(k->env); nx_free(k->env); nx_free(k); }
+}
+/* C llama a Nexo: solo vale en el hilo del programa. */
+NX_INLINE void nx_c_back(void) {
+  if (NX_UNLIKELY((size_t)(nx_sp() - (nx_stack_limit - NX_STACK_MARGIN)) >= NX_STACK_BYTES)) {
+    fputs("fallo: la librería de C llamó a Nexo desde otro hilo\n", stderr); fflush(stderr); _Exit(101);
+  }
+}
+/* Texto para C. Con un cero dentro llegaría cortado. */
+NX_INLINE char* nx_c_text(nx_u64 at, const nx_str* s) {
+  if (s->n && memchr(s->p, 0, (size_t)s->n)) nx_fail(at, "el texto lleva un carácter nulo y C lo cortaría ahí");
+  return nx_str_cz(s);
+}
+static NX_COLD nx_str nx_c_string(const char* p) {
+  static const char bad[] = "\xEF\xBF\xBD";
+  const unsigned char* s = (const unsigned char*)(p ? p : "");
+  nx_sb b = {0};
+  while (*s) { /* lo que no sea UTF-8 se cambia por el signo de sustitución */
+    int n = *s < 0x80 ? 1 : *s >= 0xC2 && *s < 0xE0 ? 2 : *s >= 0xE0 && *s < 0xF0 ? 3 : *s >= 0xF0 && *s < 0xF5 ? 4 : 0, i;
+    for (i = 1; i < n; i++) if ((s[i] & 0xC0) != 0x80) { n = 0; break; }
+    if ((n == 3 && ((*s == 0xE0 && s[1] < 0xA0) || (*s == 0xED && s[1] > 0x9F))) || (n == 4 && ((*s == 0xF0 && s[1] < 0x90) || (*s == 0xF4 && s[1] > 0x8F)))) n = 0;
+    if (n) { nx_sb_put(&b, (const char*)s, n); s += n; } else { nx_sb_put(&b, bad, 3); s++; }
+  }
+  return nx_sb_done(&b);
+}
 static int nx_status;
 #ifdef _WIN32
 static DWORD WINAPI nx_thread(LPVOID x) { (void)x; nx_stack_limit = nx_sp() - NX_STACK_BYTES + NX_STACK_MARGIN; nx_status = nx_program(); return 0; }

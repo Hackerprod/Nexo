@@ -35,7 +35,7 @@ impl Lower<'_> {
                 CapKind::Copy | CapKind::Move => CapMode::Own,
             };
             if mode == CapMode::Ref {
-                self.borrows.push(Borrow { root: v.local, excl: *k == CapKind::Edit, why: "una closure lo tiene prestado", owner: None });
+                self.borrows.push(Borrow { place: Place::local(v.local), excl: *k == CapKind::Edit, why: "una closure lo tiene prestado", owner: None });
                 args.push(IArg::Ref(p));
             } else {
                 let e = Expr { kind: ExprKind::Name(n.name.clone()), span: n.span };
@@ -46,7 +46,7 @@ impl Lower<'_> {
                 args.push(IArg::Val(o));
             }
             caps.push((n.name.clone(), mode, v.ty));
-            kinds.push(if *k == CapKind::Edit { VarKind::Edit } else { VarKind::View });
+            kinds.push(match k { CapKind::Edit => VarKind::Edit, CapKind::View => VarKind::View, _ => VarKind::Own });
         }
         let mut params = vec![];
         for (i, p) in c.params.iter().enumerate() {
@@ -79,9 +79,11 @@ impl Lower<'_> {
             w.vars.push(Var { name: n.clone(), local: l, ty: *t, kind: if by_value { VarKind::Let } else { *kind } });
         }
         w.vars.extend(own);
+        let changes = w.changes_own.clone();
         let mut f = w.body(&c.body, params.len() as u32 + 1)?;
         f.name = format!("closure#{id}");
         crate::own::check(&f)?;
+        self.c.closures[id].mutates |= changes.get();
         self.c.closures[id].ret = f.ret;
         self.c.funcs[func as usize] = Some(f);
         for a in &args { if let IArg::Val(o) = a { self.release(o); } }

@@ -13,15 +13,19 @@ mod matching;
 use closures::ExpectedSig;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum VarKind { Let, Var, View, Edit }
+enum VarKind {
+    Let, Var, View, Edit,
+    /// Lo que una closure capturó con `copy` o `move`: es suyo y puede cambiarlo.
+    Own,
+}
 
 #[derive(Clone, Debug)]
 struct Var { name: String, local: L, ty: T, kind: VarKind }
 
-struct Scope { vars: usize, cleanup: usize, borrows: usize }
+struct Scope { vars: usize, cleanup: usize, borrows: usize, released: usize }
 
 #[derive(Clone, Debug)]
-struct Borrow { root: L, excl: bool, why: &'static str, owner: Option<L> }
+struct Borrow { place: Place, excl: bool, why: &'static str, owner: Option<L> }
 
 struct Loop { cleanup: usize, breaks: Vec<usize>, conts: Vec<usize> }
 
@@ -54,6 +58,8 @@ pub struct Lower<'c> {
     barrier: usize,
     cleanup: Vec<L>,
     borrows: Vec<Borrow>,
+    /// Closures ya soltadas en este ámbito: sus préstamos terminaron, pero solo por este camino.
+    released: Vec<L>,
     loops: Vec<Loop>,
     targets: Vec<Target>,
     ret: Option<T>,
@@ -61,6 +67,10 @@ pub struct Lower<'c> {
     dead: bool,
     const_stack: Vec<usize>,
     depth: u32,
+    /// Primera variable del bloque actual.
+    block_vars: usize,
+    /// Cambia algo de lo que la closure capturó para ella.
+    changes_own: Rc<std::cell::Cell<bool>>,
 }
 
 type Out<X> = R<X>;
@@ -118,7 +128,7 @@ impl<'c> Lower<'c> {
         let file = c.modules[module].file;
         Lower {
             c, module, file, env, locals: vec![], code: vec![], locs: vec![], at: Span::default(), vars: vec![], barrier: 0, cleanup: vec![],
-            borrows: vec![], loops: vec![], targets: vec![], ret: None, gen_item: None, dead: false, const_stack: vec![], depth: 0,
+            borrows: vec![], released: vec![], loops: vec![], targets: vec![], ret: None, gen_item: None, dead: false, const_stack: vec![], depth: 0, block_vars: 0, changes_own: Default::default(),
         }
     }
 
@@ -154,6 +164,7 @@ impl<'c> Lower<'c> {
     fn needs_drop(&mut self, t: T) -> bool {
         match self.c.types.get(t).clone() {
             Ty::String | Ty::Array(_) | Ty::Gen(..) | Ty::Resource(_) | Ty::Param(..) => true,
+            Ty::Adt(a, _) if let AdtBody::Handle(close) = &self.c.adts[a].decl.body => close.is_some(),
             Ty::Adt(a, args) => (0..self.c.adts[a].parts.len()).any(|v| self.c.parts(a, &args, v).into_iter().any(|p| self.needs_drop(p))),
             Ty::Closure(i) => self.c.closures[i].caps.clone().into_iter().any(|(_, m, t)| m == CapMode::Own && self.needs_drop(t)),
             _ => false,
@@ -176,11 +187,12 @@ impl<'c> Lower<'c> {
         if !self.dead { self.drops_to(mark); }
         self.cleanup.truncate(mark);
     }
-    fn push_scope(&mut self) -> Scope { Scope { vars: self.vars.len(), cleanup: self.cleanup.len(), borrows: self.borrows.len() } }
+    fn push_scope(&mut self) -> Scope { Scope { vars: self.vars.len(), cleanup: self.cleanup.len(), borrows: self.borrows.len(), released: self.released.len() } }
     fn pop_scope(&mut self, s: Scope) {
         self.end_temps(s.cleanup);
         self.vars.truncate(s.vars);
         self.borrows.truncate(s.borrows);
+        self.released.truncate(s.released);
     }
 
     /// Declara los parámetros; devuelve cuántos locales ocupan.
@@ -226,7 +238,9 @@ impl<'c> Lower<'c> {
     }
     fn stmts(&mut self, b: &Block) -> Out<()> {
         self.depth += 1;
+        let outer = std::mem::replace(&mut self.block_vars, self.vars.len());
         for s in &b.stmts { self.stmt(s)?; }
+        self.block_vars = outer;
         self.depth -= 1;
         Ok(())
     }
@@ -236,10 +250,20 @@ impl<'c> Lower<'c> {
         let (cm, bm) = (self.cleanup.len(), self.borrows.len());
         match &s.kind {
             StmtKind::Let { mutable, name, ty, value } => {
+                if name.name != "_" && self.vars[self.block_vars..].iter().any(|v| v.name == name.name) {
+                    return self.err(name.span, "NX-E0104", format!("`{}` ya está declarada en este bloque", name.name)).help2("para darle otro valor: `var` al declararla y luego `x = …`");
+                }
                 let want = match ty { Some(t) => Some(self.ty(t)?), None => None };
                 let v = self.expr(value, want)?;
                 if let Some(w) = want { self.expect(&v, w, value.span)?; }
-                if v.ty == NEVER { self.end_temps(cm); self.vars.push(Var { name: name.name.clone(), local: 0, ty: want.unwrap_or(UNIT), kind: VarKind::Let }); return Ok(()); }
+                if v.ty == NEVER {
+                    // Nunca llega a tener valor, pero lo que sigue se comprueba igual: necesita su propio hueco.
+                    let t = want.unwrap_or(NEVER);
+                    self.end_temps(cm);
+                    let l = self.local(t, false, Some(name.name.clone()));
+                    self.vars.push(Var { name: name.name.clone(), local: l, ty: t, kind: if *mutable { VarKind::Var } else { VarKind::Let } });
+                    return Ok(());
+                }
                 let t = v.ty;
                 let refs = self.c.has_refs(t);
                 let l = match v.k {
@@ -381,6 +405,12 @@ impl<'c> Lower<'c> {
             StmtKind::Block(b) => self.block(b)?,
             StmtKind::Expr(e) => {
                 let v = self.expr(e, None)?;
+                // Al soltar una closure terminan sus préstamos, hasta el final de este bloque.
+                if let ExprKind::Call(f, args) = &e.kind && matches!(&f.kind, ExprKind::Name(n) if n == "Drop" && self.c.head(self.module, n).is_none())
+                    && let [Arg { value, .. }] = args.as_slice() {
+                    let x = if let ExprKind::Access(_, x) = &value.kind { x } else { value };
+                    if let ExprKind::Name(x) = &x.kind && let Some(l) = self.var(x).map(|v| v.local) { self.released.push(l); }
+                }
                 if let Ty::Adt(a, _) = self.c.types.get(v.ty) && *a == self.c.result && !matches!(e.kind, ExprKind::Name(_)) {
                     return self.err(e.span, "NX-E0104", "este `Result` puede ser un error y nadie lo mira").help2("añade `?` para propagarlo, usa `match`, o guárdalo con `let`");
                 }
@@ -396,7 +426,7 @@ impl<'c> Lower<'c> {
     fn last_use(&mut self, e: &Expr, want: Option<T>) -> Out<Val> {
         if let ExprKind::Name(n) = &e.kind && let Some(v) = self.var(n).cloned()
             && matches!(v.kind, VarKind::Let | VarKind::Var) && !self.locals[v.local as usize].is_ref && !self.c.types.scalar(v.ty)
-            && !self.borrows.iter().any(|b| b.root == v.local) {
+            && !self.active().any(|b| b.place.base == v.local) {
             let l = self.owned_tmp(v.ty);
             self.emit(Inst::Take(l, Place::local(v.local)));
             return Ok(self.val(v.ty, l));
@@ -459,13 +489,13 @@ impl<'c> Lower<'c> {
             return Ok(());
         }
         // `for edit x in xs` admite también `for edit x in edit xs`.
-        let src = match &iter.kind { ExprKind::Access(Mode::Edit, e) if edit => e, _ => iter };
-        let v = self.expr(src, None)?;
+        let src = match &iter.kind { ExprKind::Access(Mode::Edit, e) if edit => e, ExprKind::Access(Mode::View, e) => e, _ => iter };
+        let v = self.place_expr(src, true)?;
         let ty = v.ty;
         let pl = self.place(v);
         if let Ty::Array(e) = *self.c.types.get(ty) {
             if edit { self.can_edit(&pl, iter.span)?; }
-            self.borrows.push(Borrow { root: pl.base, excl: edit, why: "lo está recorriendo un `for`", owner: None });
+            self.borrows.push(Borrow { place: pl.clone(), excl: edit, why: "lo está recorriendo un `for`", owner: None });
             let i = self.tmp(I64);
             self.emit(Inst::Const(i, Const::Int(0)));
             let (n, c) = (self.tmp(I64), self.tmp(BOOL));
@@ -513,7 +543,7 @@ impl<'c> Lower<'c> {
             }
         };
         self.can_edit_or_temp(&pl, iter.span)?;
-        self.borrows.push(Borrow { root: pl.base, excl: true, why: "lo está recorriendo un `for`", owner: None });
+        self.borrows.push(Borrow { place: pl.clone(), excl: true, why: "lo está recorriendo un `for`", owner: None });
         let opt = self.c.mk_option(item);
         let (o, tag) = (self.tmp(opt), self.tmp(I64));
         let top = self.here();
@@ -547,13 +577,14 @@ impl<'c> Lower<'c> {
     fn root_var(&self, l: L) -> Option<&Var> { self.vars.iter().rev().find(|v| v.local == l) }
 
     fn can_read(&self, p: &Place, s: Span) -> Out<()> {
-        match self.borrows.iter().find(|b| b.excl && b.root == p.base) {
+        match self.active().find(|b| b.excl && overlap(&b.place, p)) {
             Some(b) => self.err(s, "NX-E0204", format!("`{}` no se puede usar aquí: {}", self.lname(p.base), b.why)),
             None => Ok(()),
         }
     }
+    fn active(&self) -> impl Iterator<Item = &Borrow> { self.borrows.iter().filter(|b| b.owner.is_none_or(|o| !self.released.contains(&o))) }
     fn can_write(&self, p: &Place, s: Span) -> Out<()> {
-        match self.borrows.iter().find(|b| b.root == p.base) {
+        match self.active().find(|b| overlap(&b.place, p)) {
             Some(b) => self.err(s, "NX-E0204", format!("`{}` no se puede modificar ni mover aquí: {}", self.lname(p.base), b.why)),
             None => Ok(()),
         }
@@ -563,6 +594,7 @@ impl<'c> Lower<'c> {
         self.can_write(p, s)?;
         match self.root_var(p.base) {
             Some(v) if matches!(v.kind, VarKind::Var | VarKind::Edit) => Ok(()),
+            Some(v) if v.kind == VarKind::Own => { self.changes_own.set(true); Ok(()) }
             Some(v) => {
                 let h = match v.kind { VarKind::View => "se recibió con `view`; para modificarlo hace falta `edit`", _ => "se declaró con `let`; usa `var` si va a cambiar" };
                 self.err(s, "NX-E0203", format!("`{}` no se puede modificar", v.name)).help2(h)
@@ -767,6 +799,7 @@ impl<'c> Lower<'c> {
                     self.can_write(p, e.span)?;
                     match self.root_var(p.base).map(|v| v.kind) {
                         Some(VarKind::View) => return self.err(e.span, "NX-E0202", format!("`{}` se recibió con `view`: no es tuyo para moverlo", self.lname(p.base))),
+                        Some(VarKind::Own) => return self.err(e.span, "NX-E0202", format!("`{}` es de la closure, que puede llamarse otra vez: no se puede dejar vacío", self.lname(p.base))).help2("usa `Replace(edit x, nuevo)`, o entrega una copia"),
                         Some(VarKind::Edit) => return self.err(e.span, "NX-E0202", format!("`{}` se recibió con `edit`: no se puede dejar vacío", self.lname(p.base))).help2("usa `Replace(edit x, nuevo)`"),
                         _ => {}
                     }
@@ -880,8 +913,12 @@ impl<'c> Lower<'c> {
     fn need_cap(&mut self, t: T, c: Cap, s: Span) -> Out<()> {
         if t == NEVER || self.c.has_cap(t, c) { return Ok(()); }
         let what = match c { Cap::Format => "mostrar como texto", Cap::PartialEq => "comparar con `==`", Cap::Order => "ordenar", Cap::Hash => "usar como clave", Cap::Copy => "copiar" };
-        let d = self.diag(s, "NX-E1403", format!("`{}` no se puede {what}", self.n(t)));
-        Err(match self.c.types.get(t) {
+        let bad = self.c.lacks(t, c);
+        let mut m = format!("`{}` no se puede {what}", self.n(t));
+        if bad != t { m += &format!(", porque lleva dentro `{}`", self.n(bad)); }
+        let d = self.diag(s, "NX-E1403", m);
+        Err(match self.c.types.get(bad) {
+            Ty::Adt(a, _) if self.c.modules[self.c.adts[*a].module].name.starts_with("std") => if self.c.adts[*a].decl.name.name == "Map" { d.help("recorre sus datos con `for e in mapa.Entries()`") } else { d },
             Ty::Adt(..) => d.help(format!("añade `@derive({})` delante de su declaración", c.name())),
             Ty::Param(o, i) => d.help(format!("pide la capacidad en la firma: `<{}: {}>`", self.c.owners[*o as usize].names[*i as usize], c.name())),
             _ => d,
@@ -1124,8 +1161,8 @@ impl<'c> Lower<'c> {
             args.push(if r { IArg::Ref(Place::local(l)) } else { IArg::Val(Opnd::Local(l)) });
         }
         let r = w.tmp(ret);
-        let ext = w.c.fns[f].decl.external.clone();
-        let i = match ext { Some(n) => Inst::CallExt(r, n, args), None => { let g = w.c.instance(f, targs.to_vec()); Inst::Call(r, g, args) } };
+        let ext = w.c.external(f, targs);
+        let i = match ext { Some(x) => x.call(r, args), None => { let g = w.c.instance(f, targs.to_vec()); Inst::Call(r, g, args) } };
         w.emit(i);
         w.emit(Inst::Ret(Opnd::Local(r)));
         let (locals, code, locs) = (w.locals, w.code, w.locs);
@@ -1214,7 +1251,7 @@ impl<'c> Lower<'c> {
         }
         let sig: Vec<_> = params.iter().map(|(m, t)| (String::new(), *m, *t)).collect();
         let mark = self.borrows.len();
-        self.borrows.push(Borrow { root: p.base, excl: false, why: "se está llamando", owner: None });
+        self.borrows.push(Borrow { place: p.clone(), excl: false, why: "se está llamando", owner: None });
         let mut a = vec![IArg::Ref(p)];
         a.extend(self.args_gen(&sig, &[], self.module, u32::MAX, &mut vec![], args, e.span)?);
         self.borrows.truncate(mark);
@@ -1229,7 +1266,7 @@ impl<'c> Lower<'c> {
     }
     fn can_edit_closure(&self, p: &Place, s: Span) -> Out<()> {
         // Una closure en `let` puede llamarse con `edit`: lo que cambia es lo capturado.
-        match self.root_var(p.base) { Some(v) if v.kind == VarKind::View => self.can_edit(p, s), _ => self.can_write(p, s) }
+        match self.root_var(p.base) { Some(v) if matches!(v.kind, VarKind::View | VarKind::Own) => self.can_edit(p, s), _ => self.can_write(p, s) }
     }
     fn adt_of(&mut self, e: &Expr) -> Out<Option<Item>> {
         match &e.kind { ExprKind::Generic(g, _) => self.path_item(g), ExprKind::Name(_) | ExprKind::Field(..) => match self.path_item(e) { Ok(x) => Ok(x), Err(_) => Ok(None) }, _ => Ok(None) }
@@ -1252,6 +1289,7 @@ impl<'c> Lower<'c> {
             let d = self.diag(n.span, "NX-E0101", format!("`{}` no tiene un método `{}`", self.n(v.ty), n.name));
             let near = self.c.methods.iter().flat_map(|m| m.fns.keys()).find(|k| k.eq_ignore_ascii_case(&n.name)).cloned();
             return Err(match near { Some(k) if k != n.name => d.help(format!("¿querías decir `{k}`?")), _ => match n.name.as_str() {
+                "Len" | "Length" | "Size" | "Count" if v.ty == STRING => d.help("`ScalarLen()` cuenta letras y `ByteLen()`, bytes"),
                 "Len" | "Push" | "Pop" | "push" | "len" if matches!(self.c.types.get(v.ty), Ty::Array(_)) => d.help("en un Array se usan como funciones: `Len(xs)`, `Push(edit xs, x)`, `Pop(edit xs)`"),
                 _ => d,
             } });
@@ -1265,21 +1303,24 @@ impl<'c> Lower<'c> {
         let ty = v.ty;
         let recv_arg = match mode {
             Mode::View => {
-                if recv == Mode::Move { let m = self.expr(&Expr { kind: ExprKind::Access(Mode::Move, Box::new(b.clone())), span: b.span }, None)?; (self.ref_arg(m, ty), None) }
-                else { let root = if let VK::Place(p) = &v.k { Some((p.base, false)) } else { None }; (self.ref_arg(v, ty), root) }
+                if recv == Mode::Move && !v.temp { let m = self.expr(&Expr { kind: ExprKind::Access(Mode::Move, Box::new(b.clone())), span: b.span }, None)?; (self.ref_arg(m, ty), None) }
+                else { let root = if let VK::Place(p) = &v.k { Some((p.clone(), false)) } else { None }; (self.ref_arg(v, ty), root) }
             }
             Mode::Edit => {
                 let temp = v.temp || !matches!(v.k, VK::Place(_));
+                if temp && matches!(b.kind, ExprKind::Name(_) | ExprKind::Field(..)) && let Ok(Some(Item::Const(_))) = self.path_item(b) {
+                    return self.err(e.span, "NX-E0203", format!("`{}` cambiaría una constante", n.name)).help2("cópiala antes: `var x = …`");
+                }
                 let p = self.place(v);
                 if !temp {
                     if recv != Mode::Edit { return self.err(e.span, "NX-E1107", format!("`{}` modifica el objeto: llámalo con `edit {}…`", n.name, self.lname(p.base))); }
                     self.can_edit(&p, b.span)?;
                 }
-                let root = p.base;
+                let root = p.clone();
                 (IArg::Ref(p), Some((root, true)))
             }
             Mode::Move => {
-                let m = if recv == Mode::Move { self.expr(&Expr { kind: ExprKind::Access(Mode::Move, Box::new(b.clone())), span: b.span }, None)? } else {
+                let m = if recv == Mode::Move && !v.temp { self.expr(&Expr { kind: ExprKind::Access(Mode::Move, Box::new(b.clone())), span: b.span }, None)? } else {
                     if !v.temp && !self.c.copyable(ty) { return self.err(e.span, "NX-E1107", format!("`{}` consume el objeto: llámalo con `move {}…`", n.name, if let VK::Place(p) = &v.k { self.lname(p.base) } else { "x".into() })); }
                     v
                 };
@@ -1294,7 +1335,7 @@ impl<'c> Lower<'c> {
     }
 
     /// Llama a una función con nombre. `recv`: el `self` ya evaluado y lo que presta.
-    fn call_fn(&mut self, f: usize, mut sol: Vec<Option<T>>, recv: Option<(IArg, Option<(L, bool)>)>, args: &[Arg], e: &Expr, want: Option<T>) -> Out<Val> {
+    fn call_fn(&mut self, f: usize, mut sol: Vec<Option<T>>, recv: Option<(IArg, Option<(Place, bool)>)>, args: &[Arg], e: &Expr, want: Option<T>) -> Out<Val> {
         let (sig, o, d) = (self.c.fns[f].sig.clone(), self.c.fns[f].owner, self.c.fns[f].decl.clone());
         let mark = self.borrows.len();
         let skip = usize::from(recv.is_some());
@@ -1307,7 +1348,7 @@ impl<'c> Lower<'c> {
         let defaults: Vec<_> = sig.params[skip..].iter().map(|p| p.default.clone()).collect();
         let mut out = vec![];
         if let Some((a, root)) = recv {
-            if let Some((r, excl)) = root { self.borrows.push(Borrow { root: r, excl: false, why: if excl { "este método lo está modificando" } else { "este método lo está leyendo" }, owner: None }); }
+            if let Some((r, excl)) = root { self.borrows.push(Borrow { place: r, excl: false, why: if excl { "este método lo está modificando" } else { "este método lo está leyendo" }, owner: None }); }
             out.push(a);
         }
         let module = self.c.fns[f].module;
@@ -1325,9 +1366,15 @@ impl<'c> Lower<'c> {
         let ret = self.c.types.subst(sig.ret, o, &sol).unwrap();
         for a in &out { if let IArg::Val(v) = a { self.release(v); } }
         self.at = e.span;
-        if let Some(x) = &d.external {
+        if d.external.is_some() {
+            let ts: Vec<T> = sol.into_iter().map(Option::unwrap).collect();
+            for (p, a) in sig.params.iter().zip(&modes) {
+                let t = self.c.types.subst(p.ty, o, &ts.iter().map(|t| Some(*t)).collect::<Vec<_>>()).unwrap();
+                if *a == Mode::Move && self.c.has_refs(t) { return self.err(e.span, "NX-E1204", "la librería de C guarda esta closure, y presta variables que pueden acabar antes").help2("captura con `copy` o `move`"); }
+            }
             let l = self.owned_tmp(ret);
-            self.emit(Inst::CallExt(l, x.clone(), out));
+            let x = self.c.external(f, &ts).unwrap();
+            self.emit(x.call(l, out));
             return Ok(self.val(ret, l));
         }
         let ts: Vec<T> = sol.into_iter().map(Option::unwrap).collect();
@@ -1371,13 +1418,17 @@ impl<'c> Lower<'c> {
         let refs: Vec<_> = args.iter().zip(modes).filter_map(|(a, m)| if let IArg::Ref(p) = a { Some((p, *m == Mode::Edit)) } else { None }).collect();
         for (i, (p, x)) in refs.iter().enumerate() {
             for (q, y) in &refs[i + 1..] {
-                if p.base != q.base || !(*x || *y) { continue; }
-                if p.proj.iter().zip(&q.proj).any(|(a, b)| matches!((a, b), (Proj::Field(x), Proj::Field(y)) if x != y)) { continue; }
+                if !(*x || *y) || !overlap(p, q) { continue; }
                 return self.err(s, "NX-E0204", format!("`{}` se pasa con `edit` y otra vez en la misma llamada", self.lname(p.base)));
             }
         }
         Ok(())
     }
+}
+
+/// ¿Pueden tocarse? Dos campos distintos del mismo valor no.
+fn overlap(p: &Place, q: &Place) -> bool {
+    p.base == q.base && !p.proj.iter().zip(&q.proj).any(|(a, b)| matches!((a, b), (Proj::Field(x), Proj::Field(y)) if x != y))
 }
 
 fn expr_type(e: &Expr) -> Type {

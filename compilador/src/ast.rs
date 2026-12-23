@@ -46,6 +46,8 @@ pub struct FnDecl {
     /// `where` sobre parámetros del bloque que lo contiene.
     pub wheres: Vec<Generic>,
     pub external: Option<String>,
+    /// `@free("simbolo")`: función de C que libera el texto devuelto.
+    pub free: Option<String>,
     pub span: Span,
 }
 
@@ -59,7 +61,12 @@ pub struct Field { pub name: Ident, pub public: bool, pub ty: Type }
 pub struct Variant { pub name: Ident, pub payload: Vec<Type> }
 
 #[derive(Clone, Debug)]
-pub enum AdtBody { Struct(Vec<Field>), Enum(Vec<Variant>) }
+pub enum AdtBody {
+    Struct(Vec<Field>),
+    Enum(Vec<Variant>),
+    /// `struct Nodo;`: puntero de una librería de C. Con `@close("simbolo")` es un recurso.
+    Handle(Option<String>),
+}
 
 #[derive(Clone, Debug)]
 pub struct AdtDecl { pub name: Ident, pub public: bool, pub generics: Vec<Generic>, pub derives: Vec<Ident>, pub body: AdtBody }
@@ -76,7 +83,8 @@ pub enum Decl {
     Trait { name: Ident, public: bool, generics: Vec<Generic>, methods: Vec<FnDecl> },
     Impl { generics: Vec<Generic>, tr: Type, ty: Type, methods: Vec<FnDecl> },
     Extend { ty: Type, methods: Vec<FnDecl> },
-    Mod { name: Ident, public: bool },
+    /// `@link("librería") unsafe mod m;`: solo ahí se declaran funciones de C.
+    Mod { name: Ident, public: bool, foreign: bool, links: Vec<String> },
     Use { public: bool, items: Vec<UseItem> },
     UseExtension(Vec<Ident>),
 }
@@ -137,6 +145,7 @@ pub struct Arm { pub pat: Pattern, pub guard: Option<Expr>, pub body: Block, pub
 
 #[derive(Clone, Debug)]
 pub enum PatKind {
+    Str(String),
     Any,
     Int(i128),
     Bool(bool),

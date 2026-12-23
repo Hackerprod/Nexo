@@ -31,7 +31,7 @@ fn every_instruction_compiles_and_runs() {
   Func{name:"Gen".into(),params:1,ret:0,locals:vec![l(2),l(2),l(1)],code:vec![Inst::Const(1,Const::Int(0)),Inst::Bin(2,Bin::Lt,lo(1),lo(0),2),Inst::Br(lo(2),3,6),Inst::Yield(lo(1)),Inst::Bin(1,Bin::Add,lo(1),ci(1),2),Inst::Jump(1),Inst::Ret(Opnd::Const(Const::Unit))],locs:vec![Loc::default();7],generator:Some(2)},
   Func{name:"$c".into(),params:2,ret:2,locals:vec![r(10),l(2),l(2),l(2)],code:vec![Inst::Push(f(0,0),lo(1)),Inst::Len(2,f(0,0)),Inst::Print(f(0,1)),Inst::Bin(3,Bin::Mul,lo(1),lo(2),2),Inst::Ret(lo(3))],locs:vec![Loc::default();5],generator:None},
  ];
- let prog=Program{types,funcs:fs,main:0,files:vec![("a.n".into(),"x\n".repeat(200))]};
+ let prog=Program{types,funcs:fs,main:0,foreign:vec![],links:vec![],files:vec![("a.n".into(),"x\n".repeat(200))]};
 
  let expected=(include_str!("cgen_tests.out").to_owned(),"fallo: -9223372036854775808 no cabe en I8 en a.n:47:2\n".to_owned(),101);
  assert_eq!(interpreted(&prog),expected);
@@ -124,13 +124,13 @@ fn random_program(seed:u64)->Program{
  g.code.push(Inst::Ret(Opnd::Const(Const::Unit)));
  let n=g.code.len() as u32;
  let main=Func{name:"Main".into(),params:0,ret:11,locals:g.locals,code:g.code,locs:(0..n).map(|i|Loc{file:0,start:i*2,end:0}).collect(),generator:None};
- Program{types:g.types,funcs:vec![main],main:0,files:vec![("r.n".into(),"x\n".repeat(n as usize))]}
+ Program{types:g.types,funcs:vec![main],main:0,foreign:vec![],links:vec![],files:vec![("r.n".into(),"x\n".repeat(n as usize))]}
 }
 struct Builder{r:Random,types:Vec<TyDef>,locals:Vec<Local>,code:Vec<Inst>}
 impl Builder{
  fn local(&mut self,t:T)->L{self.locals.push(Local{ty:t,is_ref:false,name:None});self.locals.len() as L-1}
  fn make(&mut self,t:T,depth:u32)->L{
-  let mut parts=|g:&mut Self,list:&[T]|list.iter().map(|t|Opnd::Local(g.make(*t,depth+1))).collect::<Vec<_>>();
+  let parts=|g:&mut Self,list:&[T]|list.iter().map(|t|Opnd::Local(g.make(*t,depth+1))).collect::<Vec<_>>();
   let ins:Box<dyn FnOnce(L)->Inst>=match self.types[t as usize].clone(){
    TyDef::Int(k)=>{let v=self.r.integer(k);Box::new(move|l|Inst::Const(l,Const::Int(v)))}
    TyDef::F32|TyDef::F64=>{let v=[0.0,-0.0,1.5,-2.25,0.1,1e16,3e9,1e-7,f64::NAN,f64::INFINITY,255.9,-128.5,1e300,18446744073709549568.0][self.r.next(14)];Box::new(move|l|Inst::Const(l,Const::Float(v)))}

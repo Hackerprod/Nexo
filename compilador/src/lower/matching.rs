@@ -6,7 +6,7 @@ enum Own { View, Edit, Owned }
 
 /// Patrón normalizado para la exhaustividad.
 #[derive(Clone, Debug)]
-enum Pt { Any, Ctor(usize, Vec<Pt>), Int(i128) }
+enum Pt { Any, Ctor(usize, Vec<Pt>), /** Número o texto, tal como se escribe. */ Lit(String) }
 
 struct Bind { name: Ident, mode: Mode, place: Place, ty: T }
 
@@ -30,7 +30,10 @@ impl Lower<'_> {
             self.emit(Inst::Store(Place::local(l), o));
             Place::local(l)
         } else { self.place(v) };
-        if own != Own::Owned { self.borrows.push(Borrow { root: p.base, excl: own == Own::Edit, why: "lo está examinando un `match`", owner: None }); }
+        let lent = (own != Own::Owned).then(|| {
+            self.borrows.push(Borrow { place: p.clone(), excl: own == Own::Edit, why: "lo está examinando un `match`", owner: None });
+            self.borrows.len() - 1
+        });
         if is_expr { self.open_target(want); }
         let entry = self.dead;
         let mut all_dead = true;
@@ -53,9 +56,13 @@ impl Lower<'_> {
                 self.pop_scope(inner);
             } else { rows.push(vec![pt]); }
             for b in &binds { self.bind(b, own)?; }
+            // Un brazo que no guarda referencias a lo examinado puede cambiarlo.
+            let free = binds.iter().all(|b| b.mode != Mode::Edit && self.c.types.scalar(b.ty));
+            if let Some(i) = lent && free { self.borrows[i].place.base = L::MAX; }
             if is_expr { self.stmts(&arm.body)?; if !self.dead { return self.err(arm.span, "NX-E0103", "este brazo termina sin entregar un valor").help2("acaba con `value: x;`"); } } else { self.stmts(&arm.body)?; }
             self.at = arm.span;
             self.pop_scope(sc);
+            if let Some(i) = lent { self.borrows[i].place.base = p.base; }
             if !self.dead { all_dead = false; ends.push(self.jump()); }
             open = !fails.is_empty();
             for f in fails { self.patch(f); }
@@ -85,7 +92,16 @@ impl Lower<'_> {
                 self.emit(Inst::Copy(x, p.clone()));
                 self.emit(Inst::Bin(c, Bin::Eq, Opnd::Local(x), Opnd::Const(Const::Int(*n)), ty));
                 fails.push(self.br_false(Opnd::Local(c)));
-                Pt::Int(*n)
+                Pt::Lit(n.to_string())
+            }
+            PatKind::Str(x) => {
+                if ty != STRING { return wrong(self, "texto"); }
+                let (k, c) = (self.tmp(STRING), self.tmp(BOOL));
+                self.emit(Inst::Const(k, Const::Str(x.as_str().into())));
+                self.emit(Inst::Eq(c, p.clone(), Place::local(k)));
+                self.emit(Inst::Drop(Place::local(k)));
+                fails.push(self.br_false(Opnd::Local(c)));
+                Pt::Lit(format!("{x:?}"))
             }
             PatKind::Bool(b) => {
                 if ty != BOOL { return wrong(self, "Bool"); }
@@ -192,9 +208,9 @@ impl Lower<'_> {
         }
         let mut seen = vec![];
         for r in rows {
-            if let Pt::Int(n) = r[0] && !seen.contains(&n) {
+            if let Pt::Lit(n) = &r[0] && !seen.contains(&n) {
                 seen.push(n);
-                let sub: Vec<Vec<Pt>> = rows.iter().filter(|r| match r[0] { Pt::Int(m) => m == n, _ => true }).map(|r| r[1..].to_vec()).collect();
+                let sub: Vec<Vec<Pt>> = rows.iter().filter(|r| match &r[0] { Pt::Lit(m) => m == n, _ => true }).map(|r| r[1..].to_vec()).collect();
                 if let Some(w) = self.missing(&sub, rest) { return Some([vec![n.to_string()], w].concat()); }
             }
         }

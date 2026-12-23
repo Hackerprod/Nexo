@@ -46,12 +46,15 @@ impl Lower<'_> {
                 let VK::Place(p) = v.k else { return self.err(x.span, "NX-E0203", "`edit` va delante de una variable, un campo o un elemento"); };
                 if v.temp { return self.err(x.span, "NX-E0203", "`edit` va delante de una variable, un campo o un elemento"); }
                 self.can_edit(&p, x.span)?;
-                self.borrows.push(Borrow { root: p.base, excl: false, why: "otro argumento lo va a modificar", owner: None });
+                self.borrows.push(Borrow { place: p.clone(), excl: false, why: "otro argumento lo va a modificar", owner: None });
                 out[k] = Some(IArg::Ref(p));
                 continue;
             }
             let v = match (&e.kind, self.expected_sig(*pt, o, sol)) {
                 (ExprKind::Closure(c), Some(sig)) => self.closure(c, Some(sig), e.span)?,
+                // Lo que se presta queda fijado aunque un argumento posterior cambie el índice.
+                _ if later && *mode == Mode::View && let x = (if let ExprKind::Access(Mode::View, x) = &e.kind { x } else { e })
+                    && matches!(x.kind, ExprKind::Field(..) | ExprKind::Index(..)) && matches!(self.path_item(x), Ok(None)) => self.place_expr(x, true)?,
                 _ => self.expr(e, known)?,
             };
             if v.ty == NEVER { out[k] = Some(IArg::Val(Opnd::Const(Const::Unit))); continue; }
@@ -59,7 +62,7 @@ impl Lower<'_> {
             out[k] = Some(if *mode == Mode::View && !self.c.types.scalar(v.ty) {
                 let temp = v.temp;
                 let p = self.place(v);
-                if !temp { self.borrows.push(Borrow { root: p.base, excl: false, why: "otro argumento lo está leyendo", owner: None }); }
+                if !temp { self.borrows.push(Borrow { place: p.clone(), excl: false, why: "otro argumento lo está leyendo", owner: None }); }
                 IArg::Ref(p)
             } else { IArg::Val(self.held(v, later, e.span)?) });
         }
@@ -119,6 +122,7 @@ impl Lower<'_> {
                 }
                 fs.iter().zip(parts).map(|(f, t)| (f.name.name.clone(), Mode::Move, t)).collect()
             }
+            AdtBody::Handle(_) => return self.err(e.span, "NX-E1601", format!("`{}` es un puntero de C: solo lo crea una función de C", d.name.name)),
             AdtBody::Enum(vs) => {
                 if parts.is_empty() { return self.err(e.span, "NX-E0111", format!("`{}` no lleva datos: escríbela sin paréntesis", vs[v].name.name)); }
                 if let Some(l) = args.iter().find_map(|a| a.label.as_ref()) { return self.err(l.span, "NX-E0111", "los datos de una variante no llevan nombre"); }
@@ -216,11 +220,6 @@ impl Lower<'_> {
                 let a = &args[0].value;
                 let is_place = matches!(a.kind, ExprKind::Name(_) | ExprKind::Field(..) | ExprKind::Index(..)) && self.path_item(a)?.is_none();
                 let v = if is_place { self.expr(&Expr { kind: ExprKind::Access(Mode::Move, Box::new(a.clone())), span: a.span }, None)? } else { self.expr(a, None)? };
-                let inner = if let ExprKind::Access(_, x) = &a.kind { x } else { a };
-                if let ExprKind::Name(x) = &inner.kind && let Some(l) = self.var(x).map(|v| v.local) {
-                    // Al soltar una closure terminan sus préstamos.
-                    self.borrows.retain(|b| b.owner != Some(l));
-                }
                 if let VK::Tmp(l) = v.k { self.emit(Inst::Drop(Place::local(l))); self.cleanup.retain(|x| *x != l); }
                 Ok(unit)
             }
@@ -251,7 +250,7 @@ impl Lower<'_> {
                 let snap = args[1..].iter().any(|a| has_effects(&a.value));
                 let (p, t) = self.edit_arg(&args[0], snap, s)?;
                 let mark = self.borrows.len();
-                self.borrows.push(Borrow { root: p.base, excl: false, why: "esta llamada lo va a modificar", owner: None });
+                self.borrows.push(Borrow { place: p.clone(), excl: false, why: "esta llamada lo va a modificar", owner: None });
                 if n == "Replace" {
                     let v = self.expr(&args[1].value, Some(t))?;
                     self.expect(&v, t, args[1].value.span)?;

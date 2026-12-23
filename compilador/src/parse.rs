@@ -94,9 +94,9 @@ impl P {
     fn decl(&mut self) -> R<Decl> {
         let start = self.start();
         let mut derives = vec![];
-        let mut external = None;
+        let (mut external, mut free, mut close, mut links) = (None, None, None, vec![]);
         while self.eat("@") {
-            let a = self.ident("`derive` o `extern`")?;
+            let a = self.ident("un atributo: `derive`, `extern`, `link`, `close` o `free`")?;
             self.need("(")?;
             match a.name.as_str() {
                 "derive" => loop {
@@ -105,20 +105,36 @@ impl P {
                     if !self.eat(",") { break; }
                 },
                 "extern" => external = Some(self.plain_string()?),
+                "free" => free = Some(self.plain_string()?),
+                "close" => close = Some(self.plain_string()?),
+                "link" => loop {
+                    links.push(self.plain_string()?);
+                    if !self.eat(",") { break; }
+                },
                 _ => return Err(Diag::new(self.file, a.span.start, a.span.end, "NX-E0002", format!("no existe el atributo `@{}`", a.name))),
             }
             self.need(")")?;
         }
         let public = self.eat_kw("pub");
+        let foreign = self.eat_kw("unsafe");
         let k = match self.t() { Tok::Kw(k) => *k, _ => "" };
+        if foreign && k != "mod" { return self.expected("`mod` después de `unsafe`"); }
+        if !links.is_empty() && !foreign { return self.expected("`unsafe mod` después de `@link`"); }
+        if close.is_some() && k != "struct" { return self.expected("`struct` después de `@close`"); }
+        if (external.is_some() || free.is_some()) && k != "fn" { return self.expected("`fn` después de `@extern`"); }
         if !derives.is_empty() && k != "struct" && k != "enum" { return self.expected("`struct` o `enum` después de `@derive`"); }
         Ok(match k {
-            "fn" | "gen" => Decl::Fn(self.fn_decl(public, external, start)?),
+            "fn" | "gen" => Decl::Fn(self.fn_decl(public, external, free, start)?),
             "async" => return self.unsupported("`async`"),
             "struct" => {
                 self.bump();
                 let name = self.ident("el nombre del struct")?;
                 let generics = self.generics()?;
+                if close.is_some() || (generics.is_empty() && !self.is("{")) {
+                    if self.is("{") { return self.err_here("un `struct` con `@close` es un puntero de C: no lleva campos"); }
+                    self.terminator_eof()?;
+                    return Ok(Decl::Adt(AdtDecl { name, public, generics, derives, body: AdtBody::Handle(close) }));
+                }
                 self.need("{")?;
                 let mut fields: Vec<Field> = vec![];
                 while !self.eat("}") {
@@ -202,7 +218,7 @@ impl P {
                 self.bump();
                 let name = self.ident("el nombre del módulo")?;
                 self.terminator_eof()?;
-                Decl::Mod { name, public }
+                Decl::Mod { name, public, foreign, links }
             }
             "use" => {
                 self.bump();
@@ -260,24 +276,27 @@ impl P {
         let mut out: Vec<FnDecl> = vec![];
         while !self.eat("}") {
             let start = self.start();
-            let mut external = None;
-            if self.eat("@") {
-                let a = self.ident("`extern`")?;
-                if a.name != "extern" { return self.dup(&a, "atributo no admitido aquí:"); }
+            let (mut external, mut free) = (None, None);
+            while self.eat("@") {
+                let a = self.ident("`extern` o `free`")?;
                 self.need("(")?;
-                external = Some(self.plain_string()?);
+                match a.name.as_str() {
+                    "extern" => external = Some(self.plain_string()?),
+                    "free" => free = Some(self.plain_string()?),
+                    _ => return self.dup(&a, "atributo no admitido aquí:"),
+                }
                 self.need(")")?;
             }
             let public = self.eat_kw("pub");
             if !self.kw("fn") && !self.kw("gen") { return self.expected("un método `fn` o `}`"); }
-            let f = self.fn_decl(public, external, start)?;
+            let f = self.fn_decl(public, external, free, start)?;
             if out.iter().any(|g| g.name.name == f.name.name) { return self.dup(&f.name, "método"); }
             out.push(f);
         }
         Ok(out)
     }
 
-    fn fn_decl(&mut self, public: bool, external: Option<String>, start: u32) -> R<FnDecl> {
+    fn fn_decl(&mut self, public: bool, external: Option<String>, free: Option<String>, start: u32) -> R<FnDecl> {
         let is_gen = self.eat_kw("gen");
         self.need_kw("fn")?;
         let name = self.ident("el nombre de la función")?;
@@ -290,7 +309,7 @@ impl P {
         self.where_clause(&mut generics, Some(&mut wheres))?;
         let span = self.span(start);
         let body = if self.is("{") { Some(self.block()?) } else { self.terminator_eof()?; None };
-        Ok(FnDecl { name, public, is_gen, generics, params, ret, with, body, wheres, external, span })
+        Ok(FnDecl { name, public, is_gen, generics, params, ret, with, body, wheres, external, free, span })
     }
 
     fn params(&mut self, closure: bool) -> R<Vec<Param>> {
@@ -622,7 +641,11 @@ impl P {
                     PatKind::Ctor(p, args)
                 } else if p.len() == 1 { PatKind::Bind(Mode::View, p.pop().unwrap()) } else { PatKind::Ctor(p, vec![]) }
             }
-            Tok::Str(_) => return self.unsupported("un patrón de texto; usa un nombre y `if nombre == \"…\"`:"),
+            Tok::Str(p) => match p.as_slice() {
+                [] => { self.bump(); PatKind::Str(String::new()) }
+                [Part::Text(s)] => { self.bump(); PatKind::Str(s.clone()) }
+                _ => return self.unsupported("un patrón de texto con `{…}`"),
+            },
             _ => return self.expected("un patrón"),
         };
         self.depth -= 1;
@@ -737,12 +760,15 @@ impl P {
             (Tok::Name(m), Tok::Name(_) | Tok::Kw("self" | "package" | "super") | Tok::Sym("(")) if m == "move" => Some(Mode::Move),
             _ => None,
         };
-        let mut e = if let Some(m) = mode {
+        let e = if let Some(m) = mode {
             self.bump();
             let e = self.postfix()?;
-            self.mk(start, ExprKind::Access(m, Box::new(e)))
+            // `move F()?` es `(move F())?`.
+            match e.kind {
+                ExprKind::Try(x) => { let x = self.mk(start, ExprKind::Access(m, x)); self.mk(start, ExprKind::Try(Box::new(x))) }
+                _ => self.mk(start, ExprKind::Access(m, Box::new(e))),
+            }
         } else { self.postfix()? };
-        if self.eat("?") { e = self.mk(start, ExprKind::Try(Box::new(e))); }
         Ok(e)
     }
     fn postfix(&mut self) -> R<Expr> {
@@ -762,6 +788,8 @@ impl P {
             } else if self.is("<") && self.start() == self.prev_end() && matches!(e.kind, ExprKind::Name(_) | ExprKind::Field(..)) {
                 let Some(targs) = self.try_type_args() else { return Ok(e) };
                 e = self.mk(start, ExprKind::Generic(Box::new(e), targs));
+            } else if self.eat("?") {
+                e = self.mk(start, ExprKind::Try(Box::new(e)));
             } else { return Ok(e); }
         }
     }
@@ -774,7 +802,7 @@ impl P {
             let Ok(t) = self.ty() else { break false };
             out.push(t);
             if self.eat(",") { continue; }
-            break self.eat(">") && (self.is("(") || self.is("."));
+            break self.eat(">") && ["(", ".", ";", ",", ")", "]", "}"].iter().any(|s| self.is(s));
         };
         if ok { return Some(out); }
         if let Some(s) = saved { let n = s.len(); self.toks[i..i + n].clone_from_slice(&s); }

@@ -117,7 +117,7 @@ fn Main() {
 12.0
 ```
 
-- `match` obliga a tratar todos los casos.
+- `match` obliga a tratar todos los casos. También mira números y textos: `"salir" => { … }`, y `_` para el resto.
 - Con `@derive(Format, PartialEq)` delante de un tipo, se puede imprimir y comparar con `==`. `Order` permite
   ordenarlo y `Hash`, usarlo como clave de un mapa.
 
@@ -243,6 +243,56 @@ Para pedir: `http.Get("http://127.0.0.1:8080/?nombre=Ana")?` da una respuesta co
 - El servidor atiende las peticiones de una en una, y todo tiene un máximo de tamaño y de tiempo que se puede cambiar.
 - Los cuerpos son texto UTF-8: todavía no se pueden enviar ni recibir imágenes. `https://` tampoco está.
 - `std.net` da la conexión TCP sin HTTP. Conexiones y puertos se cierran solos.
+
+## Librerías de C
+
+Las funciones de C van en un archivo aparte, y ese archivo se declara con `unsafe mod`: ahí el compilador se fía de lo
+que escribes. El resto del programa sigue comprobado.
+
+```
+// main.n
+@link("panel") unsafe mod panel;
+
+fn Main() {
+    var p = panel.Abrir("Hola");
+    edit p.AlPulsar(fn [](boton: view I32) -> () { Print("botón {boton}"); });
+}                                   // aquí se cierra solo
+```
+
+```
+// panel.n
+@close("panel_cerrar") pub struct Panel;                     // puntero de C que se cierra solo
+pub struct Boton;                                            // puntero de C que no hay que cerrar
+
+@extern("panel_abrir") pub fn Abrir(titulo: view String) -> Panel;
+extend Panel {
+    @extern("panel_al_pulsar") pub fn AlPulsar<F: CallMut(view I32) -> ()>(self: edit, aviso: move F);
+}
+```
+
+`@link("panel")` busca `panel.lib` o `libpanel.so`/`.a` junto al archivo, en las carpetas de `-L` y en el sistema. Una
+DLL se copia junto al ejecutable. También vale un archivo de C: `@link("panel.c")`.
+
+| En Nexo | En C |
+|---|---|
+| `view I32`, `view F32`, `view Bool`… | `int32_t`, `float`, `bool`… |
+| `edit I32` | `int32_t*` |
+| `view` o `edit` de un struct de números | puntero al struct |
+| `move` de un struct de números, o devolverlo | el struct por valor |
+| `struct Panel;` | puntero opaco |
+| `view String` | `const char*` en UTF-8, acabado en cero |
+| `-> String` | copia el texto; con `@free("f")`, luego llama a `f` con él |
+| `view Array<U8>` | `const uint8_t*`; el tamaño se pasa aparte |
+| `Option<Panel>`, `Option<String>` | lo mismo, y `None` es `NULL` |
+| `edit Option<Panel>` | `panel**`, donde C deja el puntero |
+| `view F` o `edit F` de una closure | función y `void*`, para usarla durante la llamada |
+| `move F` de una closure | igual, y C se la queda hasta que se cierre el recurso que crea o recibe esa función |
+
+C recibe la closure como dos argumentos seguidos, la función y un `void*`, y devuelve ese `void*` como último argumento.
+Una closure que cambia lo que capturó con `copy` o `move` guarda su propio estado entre avisos.
+
+`nexo run` compila antes estos programas, así que necesita un compilador de C. No se admiten funciones con un número
+variable de argumentos ni avisos desde otro hilo: para eso, escribe un archivo `.c` que haga de puente.
 
 ## La biblioteca
 

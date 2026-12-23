@@ -1,0 +1,51 @@
+@link("panel.c") unsafe mod panel;
+use panel.Caja;
+use panel.Punto;
+use panel.Punto2;
+
+fn Cuenta() -> Result<I64, I64> {
+    var p = panel.AbrirEn("uno")?;
+    let a = edit p.Boton("Aceptar", Caja(Punto2(0.0, 0.0), 10, 10));
+    return Err(5);
+}
+
+fn Main() {
+    if let_none() { Print("sin panel"); }
+    var p = panel.AbrirSiempre("Ventana ñ");
+    let caja = panel.Mover(Caja(Punto2(1.0, 2.0), 30, 20), Punto(4.0, 5.0));
+    Print(caja);
+    let ok = edit p.Boton("Aceptar", caja);
+    var otra = caja;
+    panel.Crecer(edit otra, 100);
+    let no = edit p.Boton("Cancelar", otra);
+    Print(ok.Texto());
+    Print(no.Describir());
+    Print(match no.Siguiente() { Some(b) => { value: b.Texto(); }, None => { value: "nadie"; } });
+    Print(match ok.Siguiente() { Some(b) => { value: b.Texto(); }, None => { value: "nadie"; } });
+    var veces = 0;
+    let quien = "pulsado";
+    edit p.AlPulsar(fn [copy quien, copy veces](b: view panel.Boton, n: view I32) -> () { veces += 1; Print("{quien}: {b.Texto()} {n} {veces}"); });
+    Print(edit p.Pulsar(6.0, 8.0));
+    Print(edit p.Pulsar(100.0, 100.0));
+    Print(edit p.Pulsar(500.0, 0.0));
+    var datos: Array<U8> = [1, 2, 250];
+    Print(panel.Sumar(datos));
+    panel.Llenar(edit datos, 9);
+    Print(datos);
+    var total = 0;
+    {
+    var doble = fn [edit total](i: view I32) -> I64 { total += 10; return I64(i) * 2; };
+    let suma = panel.Repetir(5, edit doble);
+    Print(suma);
+    }
+    Print(total);
+    let ancho = 3.0;
+    Print(panel.Medir("hola", None, fn(s: view String, e: view F32) -> Punto { return Punto(F32(s.ByteLen()) * e, 1.0); }));
+    Print(panel.Medir("hola", Some("tú"), fn(s: view String, e: view F32) -> Punto { return Punto(F32(s.ByteLen()) * e, 1.0); }));
+    Print(panel.NombreRoto());
+    var m = 0;
+    panel.Minimo(8, 3, edit m);
+    Print(m);
+    Print(match Cuenta() { Ok(n) => { value: n; }, Err(e) => { value: -e; } });
+}
+fn let_none() -> Bool { return match panel.Abrir("") { Some(p) => { value: false; }, None => { value: true; } }; }

@@ -54,7 +54,7 @@ const BAD: &[(&str, &str, &str)] = &[
     ("NX-E0203", "no se puede modificar", "fn F(a:view Array<I64>){a[0]=1;} fn Main(){}"),
     ("NX-E0203", "no se puede modificar", "fn Main(){let a=[1];Push(edit a,2);}"),
     ("NX-E0203", "no se puede modificar", "fn Main(){for x in [1]{x=2;}}"),
-    ("NX-E0204", "dos veces|otra vez", "fn F(a:edit Array<I64>,b:view Array<I64>){} fn Main(){var a=[1];F(edit a,a);}"),
+    ("NX-E0204", "otra vez", "fn F(a:edit Array<I64>,b:view Array<I64>){} fn Main(){var a=[1];F(edit a,a);}"),
     ("NX-E0204", "modificar", "fn F(a:edit Array<I64>,b:edit Array<I64>){} fn Main(){var a=[1];F(edit a,edit a);}"),
     ("NX-E0204", "for", "fn Main(){var a=[1];for x in a{Push(edit a,x);}}"),
     ("NX-E0204", "for", "fn Main(){var a=[[1]];for x in a{a=[];}}"),
@@ -100,9 +100,23 @@ const BAD: &[(&str, &str, &str)] = &[
     ("NX-E0301", "no_alloc", "fn G()->String{return \"{1}\";} fn F() with no_alloc {Print(G());} fn Main(){F();}"),
     ("NX-E1308", "privado", "use std.fs; fn Main(){fs.Done(1);}"),
     ("NX-E0110", "dos veces", "enum E{A(I64,I64)} fn Main(){match E.A(1,2){E.A(x,x)=>{}}}"),
+    // De la revisión.
+    ("NX-E0204", "closure", "fn P(n:view I64){let r=MockOpen(n);let f=fn[view r](){Inspect(r);};if n==0{Drop(f);}else{Drop(r);f();}} fn Main(){P(1);}"),
+    ("NX-E0204", "closure", "fn P(n:view I64){var a=[1];let f=fn[view a](){Print(a);};while n>9{Drop(f);break;}Push(edit a,2);f();} fn Main(){P(1);}"),
+    ("NX-E0204", "match", "fn Main(){var o=Some(\"a\");match o{Some(x)=>{o=None;Print(x);},None=>{}}}"),
+    ("NX-E0204", "otra vez|otro argumento", "struct S{a:Array<I64>} fn F(a:edit Array<I64>,b:edit S){} fn Main(){var s=S([1]);F(edit s.a,edit s);}"),
+    ("NX-E0003", "cada vez más grandes", "struct Par<A,B>{a:A;b:B} fn F<T>(x:view T,n:view I64){if n>0{F(Par(x,x),n-1);}} fn Main(){F(1,3);}"),
+    ("NX-E0203", "constante", "const L:Array<I64>=comptime [1];fn Main(){edit L.Push(2);}"),
+    ("NX-E1318", "no coincide", "trait A{fn M(self:view)->I64;} struct C<T>{x:T} impl<T> A for C<T>{fn M(self:view)->Bool{return true;}} fn Main(){}"),
+    ("NX-E0104", "ya está declarada", "fn Main(){let x=1;let x=2;Print(x);}"),
+    ("NX-E1403", "porque lleva dentro `P`", "struct P{x:I64} fn Main(){Print([P(1)]);}"),
+    ("NX-E1303", "no contempla", "fn Main(){let x=\"a\";match x{\"a\"=>{},\"b\"=>{}}}"),
+    ("NX-E0301", "no_io", "fn G(r:move MockResource) with no_io {} fn Main(){G(MockOpen(2));}"),
 ];
 
 const GOOD: &[&str] = &[
+    "fn Main(){let y=1;{let y=2;Print(y);}Print(y);let _=1;let _=2;}",
+    "enum E{A,B} struct M{e:E} extend M{fn P(self:edit){match self.e{E.A=>{self.e=E.B;},E.B=>{self.e=E.A;}}}} fn Main(){}",
     "fn F(r:move MockResource){} fn Main(){let r=MockOpen(1);while true{F(move r);break;}}",
     "fn F(r:move MockResource){} fn Main(){var r=MockOpen(1);for i in 0..<3{F(move r);r=MockOpen(i);}}",
     "fn F(b:view Bool)->I64{if b{return 1;}else{return 2;}} fn Main(){Print(F(true));}",
@@ -136,6 +150,46 @@ fn wrong_programs_are_rejected() {
 fn right_programs_are_accepted() {
     let bad: Vec<_> = GOOD.iter().map(|s| (s, errors(s))).filter(|x| !x.1.is_empty()).map(|(s, e)| format!("{s}\n  {e:?}")).collect();
     assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// Los programas incorrectos del repositorio se rechazan. `nested_resource.n` dejó de serlo: el
+/// prototipo no sabía guardar recursos en un Array; ahora cada uno se cierra una vez, del último
+/// al primero (tests/programas/recursos_array.n).
+#[test]
+fn fail_corpus_is_rejected() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../corpus/fail");
+    let mut n = 0;
+    for p in std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().path()) {
+        let src = std::fs::read_to_string(&p).unwrap();
+        assert_eq!(errors(&src).is_empty(), p.ends_with("nested_resource.n"), "{}", p.display());
+        n += 1;
+    }
+    assert_eq!(n, 10);
+}
+
+/// La marca de UTF-8 que añade Windows se salta al principio de cada archivo, y las posiciones no cambian.
+#[test]
+fn utf8_mark_is_skipped() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("marca");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("programa.n");
+    let place = |main: &str, module: &str| {
+        std::fs::write(dir.join("aparte.n"), module).unwrap();
+        compile(path.to_str().unwrap(), main, true).err().map(|(files, e)| nexo::diag::json(&files, &e[0]))
+    };
+    let main = "mod aparte;\nfn Main(){Print(aparte.Doble(4));}";
+    let module = "pub fn Doble(x:view I64)->I64{return x*2;}";
+    let mark = |s: &str| format!("\u{feff}{s}");
+    assert_eq!(place(&mark(main), &mark(module)), None);
+    // Un error en la primera línea, en el programa y en el módulo.
+    for (a, b) in [("fn Main(){Print(y);}", module), (main, "pub fn Doble(x:view I64)->I64{return y;}")] {
+        let plain = place(a, b);
+        assert!(plain.is_some());
+        assert_eq!(place(&mark(a), &mark(b)), plain);
+    }
+    // En otro sitio, o repetida, sigue siendo un carácter no válido.
+    assert!(place("fn Main(){\u{feff}}", module).unwrap().contains("NX-E0001"));
+    assert!(place(&mark(&mark("fn Main(){}")), module).unwrap().contains("NX-E0001"));
 }
 
 /// Ningún recorte ni cambio de un programa hace caer al compilador.

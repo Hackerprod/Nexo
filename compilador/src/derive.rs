@@ -10,6 +10,8 @@ pub fn expand(decls: &mut Vec<(usize, Decl)>) {
     let mut ready = std::collections::HashSet::new();
     for (m, d) in decls.iter_mut() {
         let Decl::Adt(a) = d else { continue };
+        // Un puntero de C no tiene nada que escribir: el comprobador dirá que no se puede.
+        if matches!(a.body, AdtBody::Handle(_)) { continue; }
         let Some(at) = a.derives.iter().position(|x| x.name == "JsonEncode") else { continue };
         let span = a.derives.remove(at).span;
         let path = |n: &str| vec![id(n, span)];
@@ -22,13 +24,14 @@ pub fn expand(decls: &mut Vec<(usize, Decl)>) {
         let body = match &a.body {
             AdtBody::Struct(fs) => object(fs.iter().map(|f| field(&f.name.name, ex(ExprKind::Field(Box::new(name("self", f.ty.span)), f.name.clone()), f.ty.span))).collect(), span),
             AdtBody::Enum(vs) => ex(ExprKind::Match(Box::new(name("self", span)), vs.iter().map(|v| arm(&a.name, v, span)).collect()), span),
+            AdtBody::Handle(_) => unreachable!(),
         };
         let method = FnDecl {
             name: id("ToJson", span), public: false, is_gen: false, generics: vec![],
             params: vec![Param { name: id("self", span), mode: Mode::View, ty: None, default: None }],
             ret: Some(json("Json")), with: None,
             body: Some(Block { stmts: vec![Stmt { kind: StmtKind::Return(Some(body)), span }], span }),
-            wheres: vec![], external: None, span,
+            wheres: vec![], external: None, free: None, span,
         };
         new.push((*m, Decl::Impl { generics, tr: json("JsonEncode"), ty: ty(path(&a.name.name), args), methods: vec![method] }));
     }
