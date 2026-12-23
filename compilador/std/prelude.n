@@ -1,5 +1,33 @@
 // Lo que todo programa ve sin importarlo.
 
+// ---- Traits que el lenguaje conoce ----
+
+// Lo que recorre un `for`. Los generadores lo cumplen.
+pub trait Iterator { type Item; fn Next(self: edit) -> Option<Item>; }
+
+// `a + b` y los demás operadores. Los números los cumplen consigo mismos.
+pub trait Add<R> { type Output; fn Add(self: view, other: view R) -> Output; }
+pub trait Sub<R> { type Output; fn Sub(self: view, other: view R) -> Output; }
+pub trait Mul<R> { type Output; fn Mul(self: view, other: view R) -> Output; }
+pub trait Div<R> { type Output; fn Div(self: view, other: view R) -> Output; }
+pub trait Rem<R> { type Output; fn Rem(self: view, other: view R) -> Output; }
+pub trait Neg { type Output; fn Neg(self: view) -> Output; }
+// `a[clave]`, para leer.
+pub trait Index<K> { type Output; fn Index(self: view, key: view K) -> Output; }
+
+// Se piden con `@derive` o se escriben a mano. `Compare` da un número negativo, 0 o positivo.
+pub trait Format { fn Format(self: view) -> String; }
+pub trait PartialEq { fn Equals(self: view, other: view Self) -> Bool; }
+pub trait Order { fn Compare(self: view, other: view Self) -> I64; }
+pub trait Hash { fn Hash(self: view) -> U64; }
+// La igualdad vale para todos sus valores: `a == a` siempre. F32 y F64 no lo cumplen.
+pub trait Eq { }
+// El valor se puede duplicar. Lo decide el lenguaje.
+pub trait Copy { }
+
+// Limpieza propia: `Close` se llama una vez, cuando el valor deja de usarse.
+pub trait Resource { fn Close(self: edit); }
+
 @derive(Format, PartialEq, Order, Hash)
 pub enum Option<T> { None, Some(T) }
 

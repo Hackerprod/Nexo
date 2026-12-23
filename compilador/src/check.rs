@@ -21,12 +21,13 @@ pub struct Module {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Cap { Format, PartialEq, Order, Hash, Copy }
+pub enum Cap { Format, PartialEq, Eq, Order, Hash, Copy }
 impl Cap {
     fn by_name(n: &str) -> Option<Self> {
         Some(match n {
             "Format" => Self::Format,
             "PartialEq" => Self::PartialEq,
+            "Eq" => Self::Eq,
             "Order" => Self::Order,
             "Hash" => Self::Hash,
             "Copy" => Self::Copy,
@@ -34,21 +35,29 @@ impl Cap {
         })
     }
     pub fn name(self) -> &'static str {
-        match self { Self::Format => "Format", Self::PartialEq => "PartialEq", Self::Order => "Order", Self::Hash => "Hash", Self::Copy => "Copy" }
+        match self { Self::Format => "Format", Self::PartialEq => "PartialEq", Self::Eq => "Eq", Self::Order => "Order", Self::Hash => "Hash", Self::Copy => "Copy" }
     }
 }
 
 #[derive(Clone, Debug)]
 pub enum RBound {
     Cap(Cap),
-    Trait(usize, Vec<T>),
+    /// Trait, sus argumentos y los tipos asociados que la cota fija.
+    Trait(usize, Vec<T>, Vec<(u32, T)>),
     Call { mutable: bool, params: Vec<(Mode, T)>, ret: T },
 }
 
 /// Parámetros genéricos de una declaración: nombres y cotas. Su índice en
 /// `Checker::owners` es el `owner` de `Ty::Param`.
 #[derive(Default, Clone)]
-pub struct Owner { pub names: Vec<String>, pub bounds: Vec<Vec<RBound>> }
+pub struct Owner {
+    pub names: Vec<String>,
+    pub bounds: Vec<Vec<RBound>>,
+    /// Tipo de los parámetros que son un valor constante.
+    pub kinds: Vec<Option<T>>,
+    /// Otros nombres de tipo que se ven: los asociados del trait o del `impl`.
+    pub extra: Vec<(String, T)>,
+}
 
 pub struct PSig { pub name: String, pub mode: Mode, pub ty: T, pub default: Option<Expr> }
 pub struct Sig { pub params: Vec<PSig>, pub ret: T }
@@ -74,10 +83,37 @@ impl AdtInfo {
     pub fn is_enum(&self) -> bool { matches!(self.decl.body, AdtBody::Enum(_)) }
 }
 
-pub struct TraitInfo { pub name: String, pub module: usize, pub owner: u32, pub methods: HashMap<String, usize> }
+pub struct TraitInfo {
+    pub name: String,
+    pub module: usize,
+    pub owner: u32,
+    pub methods: HashMap<String, usize>,
+    /// Tipos asociados y sus cotas, escritas sobre `owner`.
+    pub assoc: Vec<(String, Vec<RBound>)>,
+}
 
 /// Métodos de `extend` o `impl` para un tipo (con parámetros de `owner`).
-pub struct Methods { pub owner: u32, pub ty: T, pub tr: Option<(usize, Vec<T>)>, pub fns: HashMap<String, usize> }
+pub struct Methods { pub owner: u32, pub ty: T, pub module: usize, pub tr: Option<(usize, Vec<T>)>, pub assoc: Vec<T>, pub fns: HashMap<String, usize> }
+
+/// Traits que el lenguaje conoce por su nombre en el preámbulo.
+#[derive(Default)]
+pub struct Lang { pub iterator: usize, pub resource: usize, pub neg: usize, pub index: usize, pub ops: Vec<usize>, pub caps: Vec<(usize, Cap)> }
+
+/// Qué implementación da un trait a un tipo.
+#[derive(Clone, Debug)]
+pub enum Conf {
+    /// `Checker::methods[i]` con sus parámetros resueltos.
+    Impl(usize, Vec<T>),
+    /// Una cota lo promete.
+    Bound(Vec<T>),
+    /// Lo da el lenguaje: sus tipos asociados.
+    Builtin(Vec<T>),
+}
+
+/// A quién llama un método escrito en código genérico. Se decide una vez, con las cotas, y
+/// vale igual para cada tipo concreto.
+#[derive(Clone, Copy, Debug)]
+pub enum Chosen { Trait(usize), Own(usize) }
 
 pub struct ConstInfo { pub decl_ty: T, pub value: Rc<Expr>, pub module: usize, pub name: String }
 
@@ -113,11 +149,17 @@ pub struct Checker {
     pub with_checks: Vec<(F, With, usize)>,
     pub foreign: Vec<ir::Foreign>,
     links: Vec<ir::Link>,
+    pub lang: Lang,
+    pub chosen: HashMap<(u32, u32, u32), Chosen>,
+    /// Preguntas «¿cumple este trait?» en curso, para no repetirlas sin fin.
+    goals: Vec<(T, usize, Vec<T>)>,
+    /// Funciones genéricas con errores: sus instancias no los repiten.
+    broken: HashSet<usize>,
 }
 
 pub struct TyEnv<'a> { pub module: usize, pub names: &'a [(String, T)] }
 
-const PRELUDE: usize = 0;
+pub const PRELUDE: usize = 0;
 
 /// Carga el programa cuya raíz es `path` y lo baja a IR.
 pub fn compile(path: &str, src: &str, need_main: bool) -> Result<ir::Program, (Vec<(String, String)>, Vec<Diag>)> {
@@ -125,6 +167,7 @@ pub fn compile(path: &str, src: &str, need_main: bool) -> Result<ir::Program, (V
         files: vec![], modules: vec![], types: Types::new(), owners: vec![], fns: vec![], adts: vec![], traits: vec![],
         consts: vec![], aliases: vec![], methods: vec![], closures: vec![], funcs: vec![], instances: HashMap::new(),
         queue: VecDeque::new(), errors: vec![], option: 0, result: 0, alias_stack: vec![], with_checks: vec![], foreign: vec![], links: vec![],
+        lang: Lang::default(), chosen: HashMap::new(), goals: vec![], broken: HashSet::new(),
     };
     let r = c.run(path, src, need_main);
     if let Err(e) = r { c.errors.push(*e); }
@@ -184,6 +227,7 @@ impl Checker {
             if self.funcs.len() > 60_000 {
                 return Err(self.diag(self.fns[f].module, self.fns[f].decl.name.span, "NX-E0003", "demasiadas instancias de funciones genéricas: ¿se llama a sí misma con tipos cada vez mayores?"));
             }
+            if self.broken.contains(&f) { continue; }
             match crate::lower::lower_fn(self, f, &args, id) {
                 Ok(func) => self.funcs[id as usize] = Some(func),
                 Err(mut e) => {
@@ -202,7 +246,7 @@ impl Checker {
         let (n, q, c, w) = (self.funcs.len(), std::mem::take(&mut self.queue), self.closures.len(), self.with_checks.len());
         let saved = self.instances.clone();
         self.funcs.push(None);
-        if let Err(e) = crate::lower::lower_fn(self, f, &args, n as F) { self.errors.push(*e); }
+        if let Err(e) = crate::lower::lower_fn(self, f, &args, n as F) { self.errors.push(*e); self.broken.insert(f); }
         self.funcs.truncate(n);
         self.with_checks.truncate(w);
         for x in &mut self.closures[c..] { x.func = F::MAX; }
@@ -298,12 +342,69 @@ impl Checker {
 
     fn new_owner(&mut self, names: Vec<String>) -> u32 {
         let bounds = names.iter().map(|_| vec![]).collect();
-        self.owners.push(Owner { names, bounds });
+        let kinds = vec![None; names.len()];
+        self.owners.push(Owner { names, bounds, kinds, extra: vec![] });
         self.owners.len() as u32 - 1
+    }
+    /// `tamano: I64`: una cota que es un número o Bool hace del parámetro un valor constante.
+    fn const_kind(&mut self, m: usize, g: &Generic) -> Option<T> {
+        let [Bound::Trait(Type { kind: TypeKind::Path(p, a), .. })] = g.bounds.as_slice() else { return None };
+        if p.len() != 1 || !a.is_empty() || self.modules[m].items.contains_key(&p[0].name) { return None; }
+        let t = builtin(&p[0].name).filter(|t| matches!(t, Ty::Int(_) | Ty::Bool))?;
+        Some(self.types.add(t))
+    }
+    fn set_kinds(&mut self, owner: u32, from: usize, gs: &[Generic], m: usize) {
+        for (i, g) in gs.iter().enumerate() { let k = self.const_kind(m, g); self.owners[owner as usize].kinds[from + i] = k; }
     }
     pub fn env_of(&mut self, owner: u32) -> Vec<(String, T)> {
         let names = self.owners[owner as usize].names.clone();
-        names.into_iter().enumerate().map(|(i, n)| (n, self.types.add(Ty::Param(owner, i as u32)))).collect()
+        let extra = self.owners[owner as usize].extra.clone();
+        extra.into_iter().chain(names.into_iter().enumerate().map(|(i, n)| (n, self.types.add(Ty::Param(owner, i as u32))))).collect()
+    }
+    /// Cambia los parámetros de `owner` por `args`. `None` si alguno falta.
+    pub fn subst(&mut self, t: T, owner: u32, args: &[Option<T>]) -> Option<T> {
+        Some(match self.types.get(t).clone() {
+            Ty::Param(o, i) if o == owner => args.get(i as usize).copied().flatten()?,
+            Ty::Array(e) => { let e = self.subst(e, owner, args)?; self.types.add(Ty::Array(e)) }
+            Ty::Adt(d, a) => {
+                let a = a.iter().map(|x| self.subst(*x, owner, args)).collect::<Option<Vec<_>>>()?;
+                self.types.add(Ty::Adt(d, a))
+            }
+            Ty::Assoc { base, tr, args: a, idx } => {
+                let base = self.subst(base, owner, args)?;
+                let a = a.iter().map(|x| self.subst(*x, owner, args)).collect::<Option<Vec<_>>>()?;
+                self.assoc(base, tr as usize, a, idx)
+            }
+            _ => t,
+        })
+    }
+    /// El tipo asociado `idx` de `tr` para `base`: el que eligió su `impl` o el que fija una cota.
+    pub fn assoc(&mut self, base: T, tr: usize, args: Vec<T>, idx: u32) -> T {
+        for b in self.bounds_of(base) {
+            if let RBound::Trait(x, a, eqs) = b && x == tr && a == args && let Some(e) = eqs.iter().find(|e| e.0 == idx) { return e.1; }
+        }
+        match self.conforms(base, tr, &args) {
+            Some(Conf::Impl(i, sol)) if (idx as usize) < self.methods[i].assoc.len() => {
+                let (t, o) = (self.methods[i].assoc[idx as usize], self.methods[i].owner);
+                let sol: Vec<_> = sol.into_iter().map(Some).collect();
+                self.subst(t, o, &sol).unwrap_or(t)
+            }
+            Some(Conf::Builtin(a)) => a[idx as usize],
+            _ => self.types.add(Ty::Assoc { base, tr: tr as u32, args, idx }),
+        }
+    }
+    /// Lo que se sabe de un tipo sin resolver: sus cotas.
+    pub fn bounds_of(&mut self, t: T) -> Vec<RBound> {
+        match self.types.get(t).clone() {
+            Ty::Param(o, i) => self.owners[o as usize].bounds[i as usize].clone(),
+            Ty::Assoc { base, tr, args, idx } => {
+                let o = self.traits[tr as usize].owner;
+                let full: Vec<_> = std::iter::once(base).chain(args).map(Some).collect();
+                let bs = self.traits[tr as usize].assoc[idx as usize].1.clone();
+                bs.iter().map(|b| self.subst_bound(b, o, &full)).collect()
+            }
+            _ => vec![],
+        }
     }
 
     fn collect(&mut self, decls: Decls) -> R<()> {
@@ -312,6 +413,7 @@ impl Checker {
         let mut blocks = vec![];
         let mut traits = vec![];
         let mut extensions = vec![];
+        let mut kinds = vec![];
         for (m, d) in decls {
             match d {
                 Decl::Fn(f) => {
@@ -328,6 +430,7 @@ impl Checker {
                         return Err(self.diag(m, a.name.span, "NX-E1602", format!("`{close}` no es el nombre de una función de C")));
                     }
                     let owner = self.new_owner(a.generics.iter().map(|g| g.name.name.clone()).collect());
+                    kinds.push((owner, 0, a.generics.clone(), m));
                     let mut derives = vec![];
                     for x in &a.derives {
                         match Cap::by_name(&x.name) {
@@ -347,15 +450,16 @@ impl Checker {
                     self.add_item(m, &name, Item::Alias(self.aliases.len()), public)?;
                     self.aliases.push((Rc::new(ty), m, None));
                 }
-                Decl::Trait { name, public, generics, methods } => {
+                Decl::Trait { name, public, generics, assoc, methods } => {
                     self.add_item(m, &name, Item::Trait(self.traits.len()), public)?;
                     let mut names = vec!["Self".to_owned()];
                     names.extend(generics.iter().map(|g| g.name.name.clone()));
                     let owner = self.new_owner(names);
-                    self.traits.push(TraitInfo { name: name.name, module: m, owner, methods: HashMap::new() });
-                    traits.push((self.traits.len() - 1, generics, methods));
+                    kinds.push((owner, 1, generics.clone(), m));
+                    self.traits.push(TraitInfo { name: name.name, module: m, owner, methods: HashMap::new(), assoc: assoc.iter().map(|a| (a.name.name.clone(), vec![])).collect() });
+                    traits.push((self.traits.len() - 1, generics, assoc, methods));
                 }
-                Decl::Impl { generics, tr, ty, methods } => blocks.push((m, Some((generics, tr)), ty, methods)),
+                Decl::Impl { generics, tr, ty, assoc, methods } => blocks.push((m, Some((generics, tr, assoc)), ty, methods)),
                 Decl::Extend { ty, methods } => blocks.push((m, None, ty, methods)),
                 Decl::Mod { .. } => {}
                 Decl::Use { public, items } => self.modules[m].uses.extend(items.into_iter().map(|i| (public, i))),
@@ -371,6 +475,8 @@ impl Checker {
             for (i, v) in vs.iter().enumerate() { self.modules[PRELUDE].items.insert(v.name.name.clone(), (Item::Variant(a, i), true)); }
         }
         self.resolve_uses()?;
+        for (o, from, gs, m) in kinds { self.set_kinds(o, from, &gs, m); }
+        self.lang = self.find_lang();
         for (m, p) in extensions {
             // Las extensiones de un tipo ya son visibles; solo se comprueba que la ruta exista.
             self.resolve_path(m, &p)?;
@@ -410,18 +516,30 @@ impl Checker {
             let m = self.consts[i].module;
             self.consts[i].decl_ty = self.ty(ty, &TyEnv { module: m, names: &[] })?;
         }
-        for id in fns { self.finish_fn(id, &[], None)?; }
-        for (t, generics, methods) in traits {
-            let (m, o) = (self.traits[t].module, self.traits[t].owner);
+        // Las firmas pueden fijar tipos asociados: antes hacen falta las cotas de los traits.
+        for (t, generics, assoc, _) in &traits {
+            let (m, o) = (self.traits[*t].module, self.traits[*t].owner);
             let env = self.env_of(o);
-            self.set_bounds(o, 1, &generics, m, &env)?;
             let args: Vec<T> = env[1..].iter().map(|x| x.1).collect();
-            self.owners[o as usize].bounds[0].push(RBound::Trait(t, args));
+            let extra: Vec<_> = assoc.iter().enumerate().map(|(i, a)| (a.name.name.clone(), self.types.add(Ty::Assoc { base: env[0].1, tr: *t as u32, args: args.clone(), idx: i as u32 }))).collect();
+            self.owners[o as usize].extra = extra;
+            let env = self.env_of(o);
+            self.set_bounds(o, 1, generics, m, &env)?;
+            self.owners[o as usize].bounds[0].push(RBound::Trait(*t, args, vec![]));
+            for (i, a) in assoc.iter().enumerate() {
+                let bs = a.bounds.iter().map(|b| self.bound(b, &TyEnv { module: m, names: &env })).collect::<R<_>>()?;
+                self.traits[*t].assoc[i].1 = bs;
+            }
+        }
+        for id in fns { self.finish_fn(id, &[], None)?; }
+        for (t, _, _, methods) in traits {
+            let (m, o) = (self.traits[t].module, self.traits[t].owner);
+            let me = self.types.add(Ty::Param(o, 0));
             let prefix = format!("{}.", self.traits[t].name);
             for f in methods {
                 let id = self.placeholder_fn(m, f, prefix.clone());
                 let n = self.fns[id].decl.name.name.clone();
-                self.finish_fn(id, &[o], Some(env[0].1))?;
+                self.finish_fn(id, &[o], Some(me))?;
                 self.traits[t].methods.insert(n, id);
             }
         }
@@ -431,7 +549,7 @@ impl Checker {
             let mut names = vec![];
             let mut generics = vec![];
             match &tr {
-                Some((g, _)) => { names.extend(g.iter().map(|x| x.name.name.clone())); generics = g.clone(); }
+                Some((g, ..)) => { names.extend(g.iter().map(|x| x.name.name.clone())); generics = g.clone(); }
                 None => if let TypeKind::Path(_, args) = &ty.kind {
                     for a in args {
                         if let TypeKind::Path(p, sub) = &a.kind && p.len() == 1 && sub.is_empty() && !self.is_type_name(m, &p[0].name) { names.push(p[0].name.clone()); }
@@ -439,6 +557,8 @@ impl Checker {
                 }
             }
             let o = self.new_owner(names);
+            self.set_kinds(o, 0, &generics, m);
+            if tr.is_none() { self.header_kinds(o, m, &ty); }
             let env = self.env_of(o);
             self.set_bounds(o, 0, &generics, m, &env)?;
             let e = TyEnv { module: m, names: &env };
@@ -455,7 +575,17 @@ impl Checker {
                     }
                 }
             }
-            let tr2 = match &tr { Some((_, tr)) => Some(self.trait_ref(tr, &e)?), None => None };
+            let mut chosen = vec![];
+            let tr2 = match &tr {
+                Some((_, tr, assoc)) => {
+                    let (id, args, eqs) = self.trait_ref(tr, &e)?;
+                    if !eqs.is_empty() { return Err(self.diag(m, tr.span, "NX-E1502", "el tipo asociado se elige dentro del `impl`").help("escribe `type Nombre = Tipo;` entre las llaves")); }
+                    chosen = self.impl_assoc(id, assoc, &e, ty.span)?;
+                    self.owners[o as usize].extra = self.traits[id].assoc.iter().map(|a| a.0.clone()).zip(chosen.iter().copied()).collect();
+                    Some((id, args))
+                }
+                None => None,
+            };
             let mut fns = HashMap::new();
             let prefix = format!("{}.", self.tname(t));
             for f in methods {
@@ -471,15 +601,17 @@ impl Checker {
                 }
                 fns.insert(n.name, id);
             }
-            if let Some((tid, _)) = tr2 {
+            if let Some((tid, targs)) = &tr2 {
+                let tid = *tid;
+                self.check_orphan(tid, t, m, tr.as_ref().unwrap().1.span)?;
                 for other in &self.methods {
-                    if other.tr.as_ref().is_some_and(|x| x.0 == tid) && self.overlap(other.ty, t) {
-                        return Err(self.diag(m, ty.span, "NX-E1322", format!("`{}` ya implementa `{}`", self.tname(t), self.traits[tid].name)));
+                    if other.tr.as_ref().is_some_and(|x| x.0 == tid && x.1.iter().zip(targs).all(|(a, b)| self.overlap(*a, *b))) && self.overlap(other.ty, t) {
+                        return Err(self.diag(m, ty.span, "NX-E1313", format!("`{}` ya implementa `{}`", self.tname(t), self.traits[tid].name)));
                     }
                 }
                 late.push((self.methods.len(), m, ty.span));
             }
-            self.methods.push(Methods { owner: o, ty: t, tr: tr2, fns });
+            self.methods.push(Methods { owner: o, ty: t, module: m, tr: tr2, assoc: chosen, fns });
         }
         for (i, m, span) in late { self.check_impl(i, m, span)?; }
         Ok(())
@@ -509,13 +641,14 @@ impl Checker {
             let io = self.methods[i].owner;
             let mine: Vec<_> = own.iter().map(|t| Some(*t)).collect();
             let mut args = vec![];
-            for t in std::iter::once(self.methods[i].ty).chain(targs.iter().copied()) { args.push(self.types.subst(t, io, &mine)); }
+            let of = self.methods[i].ty;
+            for t in std::iter::once(of).chain(targs.iter().copied()) { args.push(self.subst(t, io, &mine)); }
             args.extend(own[self.owners[self.methods[i].owner as usize].names.len()..].iter().map(|t| Some(*t)));
             let (a, b) = (self.fns[*tf].sig.clone(), self.fns[f].sig.clone());
             let o = self.fns[*tf].owner;
             let same = a.params.len() == b.params.len()
-                && a.params.iter().zip(&b.params).all(|(x, y)| x.mode == y.mode && self.types.subst(x.ty, o, &args) == Some(y.ty))
-                && self.types.subst(a.ret, o, &args) == Some(b.ret);
+                && a.params.iter().zip(&b.params).all(|(x, y)| x.mode == y.mode && self.subst(x.ty, o, &args) == Some(y.ty))
+                && self.subst(a.ret, o, &args) == Some(b.ret);
             if !same {
                 return Err(self.diag(self.fns[f].module, self.fns[f].decl.name.span, "NX-E1318", format!("la firma de `{n}` no coincide con la de `{}`", self.traits[tid].name)));
             }
@@ -543,27 +676,34 @@ impl Checker {
         let mut names = vec![];
         let mut bounds = vec![];
         let mut outer_owner = None;
+        let (mut kinds, mut extra) = (vec![], vec![]);
         for o in outer {
             names.extend(self.owners[*o as usize].names.clone());
             bounds.extend(self.owners[*o as usize].bounds.clone());
+            kinds.extend(self.owners[*o as usize].kinds.clone());
+            extra.extend(self.owners[*o as usize].extra.clone());
             outer_owner = Some(*o);
         }
         let k = names.len();
         names.extend(d.generics.iter().map(|g| g.name.name.clone()));
         let owner = self.new_owner(names);
+        self.owners[owner as usize].kinds[..k].clone_from_slice(&kinds);
+        self.set_kinds(owner, k, &d.generics, m);
+        let outer_args: Vec<_> = (0..k).map(|i| Some(self.types.add(Ty::Param(owner, i as u32)))).collect();
+        for (n, t) in extra { let t = self.subst(t, outer_owner.unwrap(), &outer_args).unwrap(); self.owners[owner as usize].extra.push((n, t)); }
         let env = self.env_of(owner);
-        let outer_args: Vec<_> = env[..k].iter().map(|x| Some(x.1)).collect();
+        let own = &env[env.len() - self.owners[owner as usize].names.len()..];
         for (i, bs) in bounds.iter().enumerate() {
             self.owners[owner as usize].bounds[i] = bs.iter().map(|b| self.subst_bound(b, outer_owner.unwrap(), &outer_args)).collect();
         }
         self.set_bounds(owner, k, &d.generics, m, &env)?;
         for g in &d.wheres {
-            let Some(i) = env[..k].iter().position(|x| x.0 == g.name.name) else {
+            let Some(i) = own[..k].iter().position(|x| x.0 == g.name.name) else {
                 return Err(self.diag(m, g.name.span, "NX-E0101", format!("`{}` no es un parámetro de tipo", g.name.name)));
             };
             self.set_bounds(owner, i, std::slice::from_ref(g), m, &env)?;
         }
-        let self_ty = self_ty.map(|t| match outer_owner { Some(o) => self.types.subst(t, o, &outer_args).unwrap(), None => t });
+        let self_ty = self_ty.map(|t| match outer_owner { Some(o) => self.subst(t, o, &outer_args).unwrap(), None => t });
         let e = TyEnv { module: m, names: &env };
         let mut params = vec![];
         for (i, p) in d.params.iter().enumerate() {
@@ -596,6 +736,7 @@ impl Checker {
     fn set_bounds(&mut self, owner: u32, from: usize, gs: &[Generic], m: usize, env: &[(String, T)]) -> R<()> {
         for (i, g) in gs.iter().enumerate() {
             let mut out = vec![];
+            if self.owners[owner as usize].kinds[from + i].is_some() { continue; }
             for b in &g.bounds { out.push(self.bound(b, &TyEnv { module: m, names: env })?); }
             self.owners[owner as usize].bounds[from + i].extend(out);
         }
@@ -604,13 +745,101 @@ impl Checker {
     pub fn call_bound(&self, o: u32, i: u32) -> Option<RBound> {
         self.owners[o as usize].bounds[i as usize].iter().find(|b| matches!(b, RBound::Call { .. })).cloned()
     }
-    fn trait_ref(&mut self, t: &Type, e: &TyEnv) -> R<(usize, Vec<T>)> {
+    /// Argumentos de una declaración genérica en su orden, y los que llevan un nombre que no es suyo.
+    pub fn generic_args(&mut self, owner: u32, skip: usize, args: &[Type], e: &TyEnv, span: Span, what: &str) -> R<(Vec<T>, Vec<(Ident, Type)>)> {
+        let (names, kinds) = { let o = &self.owners[owner as usize]; (o.names[skip..].to_vec(), o.kinds[skip..].to_vec()) };
+        let mut slot = vec![None; names.len()];
+        let mut left = vec![];
+        for a in args {
+            let (i, v) = match &a.kind {
+                TypeKind::Named(n, v) => match names.iter().position(|x| *x == n.name) {
+                    Some(i) if kinds[i].is_some() => (i, &**v),
+                    Some(_) => return Err(self.diag(e.module, n.span, "NX-E0102", format!("`{}` es un tipo: se escribe sin su nombre", n.name))),
+                    None => { left.push((n.clone(), (**v).clone())); continue; }
+                },
+                _ => match slot.iter().position(Option::is_none) {
+                    Some(i) => (i, a),
+                    None => return Err(self.diag(e.module, span, "NX-E0102", format!("`{what}` lleva {} argumentos de tipo y hay más", names.len()))),
+                },
+            };
+            if slot[i].is_some() { return Err(self.diag(e.module, a.span, "NX-E0102", format!("`{}` se da dos veces", names[i]))); }
+            slot[i] = Some(match kinds[i] { Some(k) => self.const_arg(v, k, e, &names[i])?, None => self.ty(v, e)? });
+        }
+        let have = slot.iter().flatten().count();
+        if have < names.len() { return Err(self.diag(e.module, span, "NX-E0102", format!("`{what}` lleva {} argumentos de tipo y hay {have}", names.len()))); }
+        Ok((slot.into_iter().flatten().collect(), left))
+    }
+    /// El valor de un parámetro constante de tipo `kind`.
+    fn const_arg(&mut self, t: &Type, kind: T, e: &TyEnv, name: &str) -> R<T> {
+        let wrong = |s: &Self| Err(s.diag(e.module, t.span, "NX-E0102", format!("`{name}` es un valor de tipo `{}`", s.tname(kind))).help(format!("por ejemplo `{name}: {}`", if kind == BOOL { "true" } else { "4" })));
+        match (&t.kind, self.types.get(kind).clone()) {
+            (TypeKind::Int(n), Ty::Int(k)) => {
+                if *n < k.range().0 || *n > k.range().1 { return Err(self.diag(e.module, t.span, "NX-E0107", format!("{n} no cabe en `{}`", k.name()))); }
+                Ok(self.types.add(Ty::Val(kind, *n)))
+            }
+            (TypeKind::Bool(b), Ty::Bool) => Ok(self.types.add(Ty::Val(kind, i128::from(*b)))),
+            (TypeKind::Path(p, a), _) if p.len() == 1 && a.is_empty() => match e.names.iter().rev().find(|x| x.0 == p[0].name).map(|x| (x.1, self.types.get(x.1).clone())) {
+                Some((t, Ty::Param(o, i))) if self.owners[o as usize].kinds[i as usize] == Some(kind) => Ok(t),
+                None if matches!(self.lookup(e.module, &p[0].name), Some((Item::Const(_), _))) => Err(self.diag(e.module, t.span, "NX-E0006", "usar una constante con nombre como argumento de tipo todavía no está disponible").help("escribe su valor")),
+                _ => wrong(self),
+            },
+            _ => wrong(self),
+        }
+    }
+    /// En `extend Bloque<T, tamano>`, los nombres toman la clase del parámetro que ocupan.
+    fn header_kinds(&mut self, o: u32, m: usize, ty: &Type) {
+        let TypeKind::Path(p, args) = &ty.kind else { return };
+        let Ok(Item::Adt(a)) = self.resolve_path(m, p) else { return };
+        let kinds = self.owners[self.adts[a].owner as usize].kinds.clone();
+        for (x, k) in args.iter().zip(kinds) {
+            if let TypeKind::Path(n, _) = &x.kind && let Some(i) = self.owners[o as usize].names.iter().position(|y| *y == n[0].name) { self.owners[o as usize].kinds[i] = k; }
+        }
+    }
+    #[allow(clippy::type_complexity)]
+    fn trait_ref(&mut self, t: &Type, e: &TyEnv) -> R<(usize, Vec<T>, Vec<(u32, T)>)> {
         if let TypeKind::Path(p, args) = &t.kind && let Item::Trait(id) = self.resolve_path(e.module, p)? {
-            let n = self.owners[self.traits[id].owner as usize].names.len() - 1;
-            if args.len() != n { return Err(self.diag(e.module, t.span, "NX-E0102", format!("`{}` lleva {n} argumentos de tipo", self.traits[id].name))); }
-            return Ok((id, args.iter().map(|a| self.ty(a, e)).collect::<R<_>>()?));
+            let name = self.traits[id].name.clone();
+            let (args, named) = self.generic_args(self.traits[id].owner, 1, args, e, t.span, &name)?;
+            let mut eqs = vec![];
+            for (n, v) in named {
+                let Some(i) = self.traits[id].assoc.iter().position(|a| a.0 == n.name) else { return Err(self.diag(e.module, n.span, "NX-E1402", format!("`{name}` no tiene un tipo asociado `{}`", n.name))); };
+                if eqs.iter().any(|x: &(u32, T)| x.0 == i as u32) { return Err(self.diag(e.module, n.span, "NX-E0102", format!("`{}` se da dos veces", n.name))); }
+                let v = self.ty(&v, e)?;
+                eqs.push((i as u32, v));
+            }
+            return Ok((id, args, eqs));
         }
         Err(self.diag(e.module, t.span, "NX-E0101", "se esperaba un trait"))
+    }
+    fn find_lang(&self) -> Lang {
+        let id = |n: &str| match self.modules[PRELUDE].items.get(n) { Some((Item::Trait(t), _)) => *t, _ => unreachable!("falta el trait {n} en el preámbulo") };
+        let caps = [Cap::Format, Cap::PartialEq, Cap::Eq, Cap::Order, Cap::Hash, Cap::Copy];
+        Lang { iterator: id("Iterator"), resource: id("Resource"), neg: id("Neg"), index: id("Index"), ops: ["Add", "Sub", "Mul", "Div", "Rem"].map(id).to_vec(), caps: caps.map(|c| (id(c.name()), c)).to_vec() }
+    }
+    pub fn cap_trait(&self, c: Cap) -> usize { self.lang.caps.iter().find(|x| x.1 == c).unwrap().0 }
+    fn impl_assoc(&mut self, id: usize, given: &[Assoc], e: &TyEnv, span: Span) -> R<Vec<T>> {
+        let want: Vec<_> = self.traits[id].assoc.iter().map(|a| a.0.clone()).collect();
+        if let Some(a) = given.iter().find(|a| !want.contains(&a.name.name)) {
+            return Err(self.diag(e.module, a.name.span, "NX-E1502", format!("`{}` no tiene un tipo asociado `{}`", self.traits[id].name, a.name.name)));
+        }
+        let mut out = vec![];
+        for n in want {
+            let Some(a) = given.iter().find(|a| a.name.name == n) else { return Err(self.diag(e.module, span, "NX-E1502", format!("falta elegir el tipo `{n}` que pide `{}`", self.traits[id].name)).help(format!("escribe `type {n} = …;` dentro del `impl`"))); };
+            out.push(self.ty(a.ty.as_ref().unwrap(), e)?);
+        }
+        Ok(out)
+    }
+    /// Paquete de un módulo: su raíz. Toda la biblioteca es uno solo.
+    pub fn package(&self, mut m: usize) -> usize {
+        while let Some(p) = self.modules[m].parent { m = p; }
+        if self.modules[m].name.starts_with("std.") { PRELUDE } else { m }
+    }
+    /// Un paquete implementa sus traits, o cualquiera para un tipo que él declara.
+    fn check_orphan(&self, tr: usize, t: T, m: usize, span: Span) -> R<()> {
+        let mine = self.package(m);
+        if self.package(self.traits[tr].module) == mine { return Ok(()); }
+        if let Ty::Adt(a, _) = self.types.get(t) && self.package(self.adts[*a].module) == mine { return Ok(()); }
+        Err(self.diag(m, span, "NX-E1312", format!("ni `{}` ni `{}` son de este paquete", self.traits[tr].name, self.tname(t))).help("envuelve el valor en un struct tuyo e implementa el trait para él"))
     }
     fn bound(&mut self, b: &Bound, e: &TyEnv) -> R<RBound> {
         Ok(match b {
@@ -620,17 +849,16 @@ impl Checker {
                 ret: self.ty(ret, e)?,
             },
             Bound::Trait(t) => {
-                if let TypeKind::Path(p, a) = &t.kind && p.len() == 1 && a.is_empty() && self.lookup(e.module, &p[0].name).is_none() && let Some(c) = Cap::by_name(&p[0].name) { return Ok(RBound::Cap(c)); }
-                let (id, args) = self.trait_ref(t, e)?;
-                RBound::Trait(id, args)
+                let (id, args, eqs) = self.trait_ref(t, e)?;
+                match self.lang.caps.iter().find(|c| c.0 == id) { Some(c) => RBound::Cap(c.1), None => RBound::Trait(id, args, eqs) }
             }
         })
     }
     pub fn subst_bound(&mut self, b: &RBound, o: u32, args: &[Option<T>]) -> RBound {
-        let mut s = |t: T| self.types.subst(t, o, args).unwrap_or(t);
+        let mut s = |t: T| self.subst(t, o, args).unwrap_or(t);
         match b {
             RBound::Cap(c) => RBound::Cap(*c),
-            RBound::Trait(t, a) => RBound::Trait(*t, a.iter().map(|x| s(*x)).collect()),
+            RBound::Trait(t, a, eqs) => RBound::Trait(*t, a.iter().map(|x| s(*x)).collect(), eqs.iter().map(|(i, x)| (*i, s(*x))).collect()),
             RBound::Call { mutable, params, ret } => RBound::Call { mutable: *mutable, params: params.iter().map(|(m, t)| (*m, s(*t))).collect(), ret: s(*ret) },
         }
     }
@@ -740,26 +968,39 @@ impl Checker {
     // ---- Tipos ----
 
     pub fn ty(&mut self, t: &Type, e: &TyEnv) -> R<T> {
-        let (p, args) = match &t.kind { TypeKind::Unit => return Ok(UNIT), TypeKind::Path(p, a) => (p, a) };
-        let arity = |s: &Self, n: usize| if args.len() == n { Ok(()) } else {
-            Err(s.diag(e.module, t.span, "NX-E0102", format!("`{}` lleva {n} argumentos de tipo y hay {}", p.last().unwrap().name, args.len())))
+        let (p, args) = match &t.kind {
+            TypeKind::Unit => return Ok(UNIT),
+            TypeKind::Path(p, a) => (p, a),
+            TypeKind::Int(_) | TypeKind::Bool(_) => return Err(self.diag(e.module, t.span, "NX-E0102", "aquí va un tipo, no un valor")),
+            TypeKind::Named(n, _) => return Err(self.diag(e.module, n.span, "NX-E0102", format!("aquí no hay ningún parámetro `{}`", n.name))),
         };
-        if p.len() == 1 {
-            let n = p[0].name.as_str();
-            if let Some((_, x)) = e.names.iter().rev().find(|x| x.0 == n) { arity(self, 0)?; return Ok(*x); }
-            if !matches!(self.modules[e.module].items.get(n), Some((Item::Adt(_) | Item::Alias(_) | Item::Module(_), _))) {
-                if let Some(b) = builtin(n) { arity(self, 0)?; return Ok(self.types.add(b)); }
-                if n == "Array" { arity(self, 1)?; let x = self.ty(&args[0], e)?; return Ok(self.types.add(Ty::Array(x))); }
+        let none = |s: &Self| if args.is_empty() { Ok(()) } else {
+            Err(s.diag(e.module, t.span, "NX-E0102", format!("`{}` lleva 0 argumentos de tipo y hay {}", p.last().unwrap().name, args.len())))
+        };
+        let n = p[0].name.as_str();
+        if let Some((_, x)) = e.names.iter().rev().find(|x| x.0 == n) {
+            none(self)?;
+            let mut x = *x;
+            if let Ty::Param(o, i) = *self.types.get(x) && self.owners[o as usize].kinds[i as usize].is_some() { return Err(self.diag(e.module, t.span, "NX-E0102", format!("`{n}` es un valor constante, no un tipo"))); }
+            for a in &p[1..] { x = self.project(x, a, e.module)?; }
+            return Ok(x);
+        }
+        if p.len() == 1 && !matches!(self.modules[e.module].items.get(n), Some((Item::Adt(_) | Item::Alias(_) | Item::Module(_), _))) {
+            if let Some(b) = builtin(n) { none(self)?; return Ok(self.types.add(b)); }
+            if n == "Array" {
+                if args.len() != 1 { return Err(self.diag(e.module, t.span, "NX-E0102", format!("`Array` lleva 1 argumentos de tipo y hay {}", args.len()))); }
+                let x = self.ty(&args[0], e)?;
+                return Ok(self.types.add(Ty::Array(x)));
             }
         }
         match self.resolve_path(e.module, p)? {
             Item::Adt(a) => {
-                arity(self, self.adts[a].decl.generics.len())?;
-                let v = args.iter().map(|x| self.ty(x, e)).collect::<R<Vec<_>>>()?;
+                let (v, left) = self.generic_args(self.adts[a].owner, 0, args, e, t.span, &p.last().unwrap().name)?;
+                if let Some((n, _)) = left.first() { return Err(self.diag(e.module, n.span, "NX-E0102", format!("`{}` no tiene un parámetro `{}`", p.last().unwrap().name, n.name))); }
                 Ok(self.types.add(Ty::Adt(a, v)))
             }
             Item::Alias(i) => {
-                arity(self, 0)?;
+                none(self)?;
                 if let Some(t) = self.aliases[i].2 { return Ok(t); }
                 if self.alias_stack.contains(&i) { return Err(self.diag(e.module, t.span, "NX-E1323", "este alias se define con él mismo")); }
                 self.alias_stack.push(i);
@@ -771,6 +1012,18 @@ impl Checker {
             }
             Item::Trait(_) => Err(self.diag(e.module, t.span, "NX-E0102", format!("`{}` es un trait, no un tipo", p.last().unwrap().name)).help("úsalo como cota: `fn F<T: Trait>(x: view T)`")),
             _ => Err(self.diag(e.module, t.span, "NX-E0102", format!("`{}` no es un tipo", p.last().unwrap().name))),
+        }
+    }
+    /// `F.Item`: el tipo asociado de un trait que `F` promete.
+    fn project(&mut self, base: T, n: &Ident, m: usize) -> R<T> {
+        let mut found = vec![];
+        for b in self.bounds_of(base) {
+            if let RBound::Trait(tr, args, _) = b && let Some(i) = self.traits[tr].assoc.iter().position(|a| a.0 == n.name) && !found.contains(&(tr, args.clone(), i)) { found.push((tr, args, i)); }
+        }
+        match found.len() {
+            1 => { let (tr, args, i) = found.pop().unwrap(); Ok(self.assoc(base, tr, args, i as u32)) }
+            0 => Err(self.diag(m, n.span, "NX-E1402", format!("`{}` no tiene un tipo asociado `{}`", self.tname(base), n.name)).help(format!("pide en su cota un trait que lo declare: `{}: Trait`", self.tname(base)))),
+            _ => Err(self.diag(m, n.span, "NX-E1314", format!("dos cotas de `{}` tienen un tipo asociado `{}`", self.tname(base), n.name))),
         }
     }
 
@@ -822,7 +1075,7 @@ impl Checker {
     pub fn parts(&mut self, a: usize, args: &[T], v: usize) -> Vec<T> {
         let o = self.adts[a].owner;
         let full: Vec<_> = args.iter().map(|x| Some(*x)).collect();
-        self.adts[a].parts[v].clone().into_iter().map(|t| self.types.subst(t, o, &full).unwrap()).collect()
+        self.adts[a].parts[v].clone().into_iter().map(|t| self.subst(t, o, &full).unwrap()).collect()
     }
     pub fn mk_option(&mut self, t: T) -> T { let o = self.option; self.types.add(Ty::Adt(o, vec![t])) }
     pub fn array(&mut self, t: T) -> T { self.types.add(Ty::Array(t)) }
@@ -832,18 +1085,19 @@ impl Checker {
         if self.types.too_deep(t) { return true; }
         match self.types.get(t).clone() {
             Ty::Never | Ty::Unit | Ty::Bool | Ty::Int(_) | Ty::String => true,
-            Ty::F32 | Ty::F64 => true,
+            Ty::F32 | Ty::F64 => c != Cap::Eq,
             Ty::Array(e) => !seen.insert(t) || self.cap(e, c, seen),
             Ty::Adt(a, args) => {
                 if !seen.insert(t) { return true; }
                 if let AdtBody::Handle(close) = &self.adts[a].decl.body { return close.is_none() && matches!(c, Cap::Copy | Cap::PartialEq); }
-                if c != Cap::Copy && !self.adts[a].derives.contains(&c) { return false; }
+                if c != Cap::Copy && !self.adts[a].derives.contains(&c) { let tr = self.cap_trait(c); return self.conforms(t, tr, &[]).is_some(); }
                 (0..self.adts[a].parts.len()).all(|v| self.parts(a, &args, v).into_iter().all(|p| self.cap(p, c, seen)))
             }
             Ty::Closure(i) => c == Cap::Copy && !self.closures[i].mutates && self.closures[i].caps.clone().into_iter().all(|(_, m, t)| m == CapMode::Own && self.cap(t, c, seen)),
             Ty::Gen(..) | Ty::Resource(_) => false,
+            Ty::Val(..) => true,
             // Un `T` sin cota se copia; si el tipo real no puede, se avisa al usarlo.
-            Ty::Param(o, i) => c == Cap::Copy || self.owners[o as usize].bounds[i as usize].iter().any(|b| matches!(b, RBound::Cap(x) if *x == c)),
+            Ty::Param(..) | Ty::Assoc { .. } => c == Cap::Copy || self.bounds_of(t).iter().any(|b| matches!(b, RBound::Cap(x) if *x == c)),
         }
     }
     /// El tipo de dentro que impide la capacidad.
@@ -869,79 +1123,114 @@ impl Checker {
     pub fn satisfies(&mut self, t: T, b: &RBound) -> bool {
         match b {
             RBound::Cap(c) => self.has_cap(t, *c),
-            RBound::Trait(id, args) => match self.types.get(t).clone() {
-                Ty::Param(o, i) => self.owners[o as usize].bounds[i as usize].iter().any(|b| matches!(b, RBound::Trait(x, a) if x == id && a == args)),
-                _ => self.find_impl(t, *id, args).is_some(),
-            },
+            RBound::Trait(id, args, eqs) => self.conforms(t, *id, args).is_some() && eqs.iter().all(|(i, want)| self.assoc(t, *id, args.clone(), *i) == *want),
             RBound::Call { mutable, params, ret } => match self.callable(t) {
                 Some((p, r, m)) => p == *params && r == *ret && (*mutable || !m),
                 None => false,
             },
         }
     }
-    pub fn find_impl(&mut self, t: T, tr: usize, targs: &[T]) -> Option<(usize, Vec<T>)> {
+    /// Cómo cumple `t` un trait, si lo cumple.
+    pub fn conforms(&mut self, t: T, tr: usize, targs: &[T]) -> Option<Conf> {
+        for b in self.bounds_of(t) {
+            if let RBound::Trait(x, a, _) = b && x == tr && a == targs { return Some(Conf::Bound(a)); }
+        }
+        if tr == self.lang.iterator && let Ty::Gen(_, item) = *self.types.get(t) { return Some(Conf::Builtin(vec![item])); }
+        if self.types.is_num(t) && (tr == self.lang.neg || targs == [t] && self.lang.ops.contains(&tr)) {
+            let sign = !matches!(self.types.get(t), Ty::Int(k) if !k.signed());
+            if (tr != self.lang.neg || sign) && !(self.types.is_float(t) && tr == self.lang.ops[4]) { return Some(Conf::Builtin(vec![t])); }
+        }
+        let goal = (t, tr, targs.to_vec());
+        if self.goals.contains(&goal) { return None; }
+        self.goals.push(goal);
+        let r = self.find_impl(t, tr, targs);
+        self.goals.pop();
+        r.map(|(i, sol)| Conf::Impl(i, sol))
+    }
+    fn find_impl(&mut self, t: T, tr: usize, targs: &[T]) -> Option<(usize, Vec<T>)> {
         for i in 0..self.methods.len() {
             let Some((x, a)) = &self.methods[i].tr else { continue };
             if *x != tr { continue; }
             let o = self.methods[i].owner;
             let mut sol = vec![None; self.owners[o as usize].names.len()];
             let a = a.clone();
-            if self.types.unify(self.methods[i].ty, t, o, &mut sol) && a.iter().zip(targs).all(|(p, q)| self.types.unify(*p, *q, o, &mut sol)) && self.bounds_ok(o, &sol) {
+            if self.types.unify(self.methods[i].ty, t, o, &mut sol) && a.iter().zip(targs).all(|(p, q)| self.types.unify(*p, *q, o, &mut sol)) && self.bounds_ok(o, &mut sol) {
                 return Some((i, sol.into_iter().map(|x| x.unwrap_or(UNIT)).collect()));
             }
         }
         None
     }
-    fn bounds_ok(&mut self, o: u32, sol: &[Option<T>]) -> bool {
+    /// Los argumentos con los que `t` cumple un trait genérico: `Vec2` con `Mul` da `[[F64]]`.
+    pub fn trait_args(&mut self, t: T, tr: usize) -> Vec<Vec<T>> {
+        let mut out: Vec<Vec<T>> = self.bounds_of(t).into_iter().filter_map(|b| match b { RBound::Trait(x, a, _) if x == tr => Some(a), _ => None }).collect();
+        let own = if self.lang.ops.contains(&tr) { vec![t] } else { vec![] };
+        if matches!(self.conforms(t, tr, &own), Some(Conf::Builtin(_))) { out.push(own); }
+        for i in 0..self.methods.len() {
+            let Some((x, a)) = self.methods[i].tr.clone() else { continue };
+            let o = self.methods[i].owner;
+            let mut sol = vec![None; self.owners[o as usize].names.len()];
+            if x != tr || !self.types.unify(self.methods[i].ty, t, o, &mut sol) || !self.bounds_ok(o, &mut sol) { continue; }
+            if let Some(a) = a.iter().map(|a| self.subst(*a, o, &sol)).collect::<Option<Vec<_>>>() { out.push(a); }
+        }
+        out
+    }
+    fn bounds_ok(&mut self, o: u32, sol: &mut [Option<T>]) -> bool {
+        self.solve_from_bounds(o, sol);
         let bs = self.owners[o as usize].bounds.clone();
-        bs.iter().zip(sol).all(|(bs, t)| t.is_none() || bs.iter().all(|b| { let b = self.subst_bound(b, o, sol); self.satisfies(t.unwrap(), &b) }))
+        bs.iter().zip(sol.iter()).all(|(bs, t)| t.is_none() || bs.iter().all(|b| { let b = self.subst_bound(b, o, sol); self.satisfies(t.unwrap(), &b) }))
+    }
+    /// De un parámetro ya resuelto salen otros: lo que devuelve una función o su tipo asociado.
+    pub fn solve_from_bounds(&mut self, o: u32, sol: &mut [Option<T>]) {
+        if sol.iter().all(Option::is_some) { return; }
+        for i in 0..sol.len() {
+            let Some(t) = sol[i] else { continue };
+            for b in self.owners[o as usize].bounds[i].clone() {
+                match b {
+                    RBound::Call { params, ret, .. } => if let Some((ps, r, _)) = self.callable(t) && ps.len() == params.len() {
+                        for (a, b) in params.iter().zip(&ps) { self.types.unify(a.1, b.1, o, sol); }
+                        self.types.unify(ret, r, o, sol);
+                    },
+                    RBound::Trait(tr, args, eqs) => {
+                        let Some(args) = args.iter().map(|a| self.subst(*a, o, sol)).collect::<Option<Vec<_>>>() else { continue };
+                        for (k, e) in eqs {
+                            let have = self.assoc(t, tr, args.clone(), k);
+                            self.types.unify(e, have, o, sol);
+                        }
+                    }
+                    RBound::Cap(_) => {}
+                }
+            }
+        }
     }
     /// Parámetros, resultado y si necesita `edit` para llamarse.
     pub fn callable(&mut self, t: T) -> Option<(Vec<(Mode, T)>, T, bool)> {
-        match self.types.get(t).clone() {
-            Ty::Closure(i) => { let c = &self.closures[i]; Some((c.params.clone(), c.ret, c.mutates)) }
-            Ty::Param(o, i) => self.owners[o as usize].bounds[i as usize].iter().find_map(|b| match b {
-                RBound::Call { mutable, params, ret } => Some((params.clone(), *ret, *mutable)),
-                _ => None,
-            }),
-            _ => None,
-        }
+        if let Ty::Closure(i) = self.types.get(t) { let c = &self.closures[*i]; return Some((c.params.clone(), c.ret, c.mutates)); }
+        self.bounds_of(t).into_iter().find_map(|b| match b { RBound::Call { mutable, params, ret } => Some((params, ret, mutable)), _ => None })
     }
 
-    /// Busca un método: `(función, argumentos genéricos ya fijados)`.
-    pub fn method(&mut self, t: T, n: &str) -> Option<(usize, Vec<Option<T>>)> {
-        for i in 0..self.methods.len() {
-            let Some(f) = self.methods[i].fns.get(n).copied() else { continue };
-            if self.methods[i].tr.is_some() { continue; }
-            let o = self.methods[i].owner;
-            let mut sol = vec![None; self.owners[o as usize].names.len()];
-            if self.types.unify(self.methods[i].ty, t, o, &mut sol) { return Some((f, self.pad(f, sol))); }
-        }
-        if let Ty::Param(o, i) = *self.types.get(t) {
-            for b in self.owners[o as usize].bounds[i as usize].clone() {
-                if let RBound::Trait(tr, args) = b && let Some(f) = self.traits[tr].methods.get(n).copied() {
-                    let mut sol = vec![Some(t)];
-                    sol.extend(args.iter().map(|a| Some(*a)));
-                    return Some((f, self.pad(f, sol)));
-                }
-            }
-            return None;
-        }
-        for tr in 0..self.traits.len() {
-            let Some(tf) = self.traits[tr].methods.get(n).copied() else { continue };
-            for i in 0..self.methods.len() {
-                let Some((x, targs)) = self.methods[i].tr.clone() else { continue };
-                let o = self.methods[i].owner;
-                let mut sol = vec![None; self.owners[o as usize].names.len()];
-                if x != tr || !self.types.unify(self.methods[i].ty, t, o, &mut sol) || !self.bounds_ok(o, &sol) { continue; }
-                if let Some(f) = self.methods[i].fns.get(n).copied() { return Some((f, self.pad(f, sol))); }
-                // Método con cuerpo en el propio trait.
-                let mut s = vec![Some(t)];
-                for a in targs { s.push(self.types.subst(a, o, &sol)); }
-                return Some((tf, self.pad(tf, s)));
-            }
-        }
-        None
+    /// Un método de `extend`: `(bloque, función, argumentos genéricos ya fijados)`.
+    pub fn own_method(&mut self, t: T, n: &str) -> Option<(usize, usize, Vec<Option<T>>)> {
+        (0..self.methods.len()).find_map(|i| self.method_in(i, t, n).map(|(f, s)| (i, f, s)))
+    }
+    pub fn method_in(&mut self, i: usize, t: T, n: &str) -> Option<(usize, Vec<Option<T>>)> {
+        let f = self.methods[i].fns.get(n).copied()?;
+        if self.methods[i].tr.is_some() { return None; }
+        let o = self.methods[i].owner;
+        let mut sol = vec![None; self.owners[o as usize].names.len()];
+        self.types.unify(self.methods[i].ty, t, o, &mut sol).then(|| (f, self.pad(f, sol)))
+    }
+    /// Los traits que dan a `t` un método `n`.
+    pub fn trait_methods(&mut self, t: T, n: &str) -> Vec<usize> {
+        let bs = self.bounds_of(t);
+        let from: Vec<usize> = bs.iter().filter_map(|b| match b { RBound::Trait(tr, ..) if self.traits[*tr].methods.contains_key(n) => Some(*tr), _ => None }).collect();
+        if !from.is_empty() { return from; }
+        (0..self.traits.len()).filter(|tr| self.traits[*tr].methods.contains_key(n)).collect::<Vec<_>>().into_iter().filter(|tr| !self.trait_args(t, *tr).is_empty()).collect()
+    }
+    /// La función que da `tr` para `t`: la de su `impl` o la del propio trait.
+    pub fn trait_fn(&mut self, t: T, tr: usize, targs: &[T], n: &str) -> Option<(usize, Vec<Option<T>>)> {
+        let tf = self.traits[tr].methods.get(n).copied()?;
+        if let Conf::Impl(i, sol) = self.conforms(t, tr, targs)? && let Some(f) = self.methods[i].fns.get(n).copied() { return Some((f, self.pad(f, sol.into_iter().map(Some).collect()))); }
+        Some((tf, self.pad(tf, std::iter::once(t).chain(targs.iter().copied()).map(Some).collect())))
     }
     fn pad(&self, f: usize, mut sol: Vec<Option<T>>) -> Vec<Option<T>> {
         sol.resize(self.owners[self.fns[f].owner as usize].names.len(), None);
@@ -978,7 +1267,9 @@ impl Checker {
             Ty::Array(e) => format!("Array<{}>", self.tname(*e)),
             Ty::Adt(a, args) => {
                 let n = &self.adts[*a].decl.name.name;
-                if args.is_empty() { n.clone() } else { format!("{n}<{}>", args.iter().map(|x| self.tname(*x)).collect::<Vec<_>>().join(", ")) }
+                let o = &self.owners[self.adts[*a].owner as usize];
+                let show = |i: usize, x: T| if o.kinds[i].is_some() { format!("{}: {}", o.names[i], self.tname(x)) } else { self.tname(x) };
+                if args.is_empty() { n.clone() } else { format!("{n}<{}>", args.iter().enumerate().map(|(i, x)| show(i, *x)).collect::<Vec<_>>().join(", ")) }
             }
             Ty::Closure(i) => {
                 let c = &self.closures[*i];
@@ -988,6 +1279,8 @@ impl Checker {
             Ty::Gen(_, i) => format!("generador de {}", self.tname(*i)),
             Ty::Resource(n) => (*n).into(),
             Ty::Param(o, i) => self.owners[*o as usize].names[*i as usize].clone(),
+            Ty::Assoc { base, tr, idx, .. } => format!("{}.{}", self.tname(*base), self.traits[*tr as usize].assoc[*idx as usize].0),
+            Ty::Val(k, v) => if *k == BOOL { (*v != 0).to_string() } else { v.to_string() },
         }
     }
 
@@ -1000,7 +1293,7 @@ impl Checker {
             let generic = self.types.has_param(i as T);
             out.push(match t {
                 _ if generic || self.types.too_deep(i as T) => TyDef::Unit,
-                Ty::Never | Ty::Unit | Ty::Param(..) => TyDef::Unit,
+                Ty::Never | Ty::Unit | Ty::Param(..) | Ty::Assoc { .. } | Ty::Val(..) => TyDef::Unit,
                 Ty::Bool => TyDef::Bool,
                 Ty::Int(k) => TyDef::Int(k),
                 Ty::F32 => TyDef::F32,

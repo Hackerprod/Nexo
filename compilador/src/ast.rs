@@ -17,6 +17,11 @@ pub enum TypeKind {
     Unit,
     /// Ruta con puntos y argumentos.
     Path(Vec<Ident>, Vec<Type>),
+    /// Solo como argumento: `Item: I64` o `tamano: 4`.
+    Named(Ident, Box<Type>),
+    /// Valor de un parámetro constante.
+    Int(i128),
+    Bool(bool),
 }
 #[derive(Clone, Debug)]
 pub struct Type { pub kind: TypeKind, pub span: Span }
@@ -28,6 +33,10 @@ pub enum Bound {
 }
 #[derive(Clone, Debug)]
 pub struct Generic { pub name: Ident, pub bounds: Vec<Bound> }
+
+/// `type Item: Cota;` en un trait, o `type Item = Tipo;` en un `impl`.
+#[derive(Clone, Debug)]
+pub struct Assoc { pub name: Ident, pub bounds: Vec<Bound>, pub ty: Option<Type> }
 
 #[derive(Clone, Debug)]
 pub struct Param { pub name: Ident, pub mode: Mode, pub ty: Option<Type>, pub default: Option<Expr> }
@@ -80,8 +89,8 @@ pub enum Decl {
     Adt(AdtDecl),
     Const { name: Ident, public: bool, ty: Type, value: Expr },
     Alias { name: Ident, public: bool, ty: Type },
-    Trait { name: Ident, public: bool, generics: Vec<Generic>, methods: Vec<FnDecl> },
-    Impl { generics: Vec<Generic>, tr: Type, ty: Type, methods: Vec<FnDecl> },
+    Trait { name: Ident, public: bool, generics: Vec<Generic>, assoc: Vec<Assoc>, methods: Vec<FnDecl> },
+    Impl { generics: Vec<Generic>, tr: Type, ty: Type, assoc: Vec<Assoc>, methods: Vec<FnDecl> },
     Extend { ty: Type, methods: Vec<FnDecl> },
     /// `@link("librería") unsafe mod m;`: solo ahí se declaran funciones de C.
     Mod { name: Ident, public: bool, foreign: bool, links: Vec<String> },
@@ -130,7 +139,8 @@ pub enum ExprKind {
     Try(Box<Expr>),
     Neg(Box<Expr>),
     Not(Box<Expr>),
-    Bin(BinOp, Box<Expr>, Box<Expr>),
+    /// Con el lugar del signo.
+    Bin(BinOp, Box<Expr>, Box<Expr>, Span),
     Range { lo: Box<Expr>, hi: Box<Expr>, inclusive: bool },
     /// Las ramas simples llegan como bloque con `value:`.
     If(Box<Expr>, Block, Block),
@@ -161,7 +171,7 @@ pub struct Pattern { pub kind: PatKind, pub span: Span }
 pub enum StmtKind {
     Let { mutable: bool, name: Ident, ty: Option<Type>, value: Expr },
     Assign(Expr, Expr),
-    Compound(BinOp, Expr, Expr),
+    Compound(BinOp, Expr, Expr, Span),
     Return(Option<Expr>),
     Value(Expr),
     Yield(Expr),

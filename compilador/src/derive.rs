@@ -33,7 +33,7 @@ pub fn expand(decls: &mut Vec<(usize, Decl)>) {
             body: Some(Block { stmts: vec![Stmt { kind: StmtKind::Return(Some(body)), span }], span }),
             wheres: vec![], external: None, free: None, span,
         };
-        new.push((*m, Decl::Impl { generics, tr: json("JsonEncode"), ty: ty(path(&a.name.name), args), methods: vec![method] }));
+        new.push((*m, Decl::Impl { generics, tr: json("JsonEncode"), ty: ty(path(&a.name.name), args), assoc: vec![], methods: vec![method] }));
     }
     decls.extend(new);
 }

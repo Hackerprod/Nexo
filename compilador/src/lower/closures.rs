@@ -101,7 +101,7 @@ fn names_block(b: &Block, bound: &mut Vec<String>, out: &mut Vec<Ident>) {
     for s in &b.stmts {
         match &s.kind {
             StmtKind::Let { name, value, .. } => { names(value, bound, out); bound.push(name.name.clone()); }
-            StmtKind::Assign(a, b) | StmtKind::Compound(_, a, b) => { names(a, bound, out); names(b, bound, out); }
+            StmtKind::Assign(a, b) | StmtKind::Compound(_, a, b, _) => { names(a, bound, out); names(b, bound, out); }
             StmtKind::Return(Some(e)) | StmtKind::Value(e) | StmtKind::Yield(e) | StmtKind::Expr(e) => names(e, bound, out),
             StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => {}
             StmtKind::If(c, y, n) => { names(c, bound, out); names_block(y, bound, out); if let Some(n) = n { names_block(n, bound, out); } }
@@ -133,7 +133,7 @@ fn names(e: &Expr, bound: &mut Vec<String>, out: &mut Vec<Ident>) {
         ExprKind::Str(ps) => for p in ps { if let StrPart::Hole(e) = p { names(e, bound, out); } },
         ExprKind::Array(v) => for e in v { names(e, bound, out); },
         ExprKind::Generic(e, _) | ExprKind::Field(e, _) | ExprKind::Access(_, e) | ExprKind::Try(e) | ExprKind::Neg(e) | ExprKind::Not(e) => names(e, bound, out),
-        ExprKind::Index(a, b) | ExprKind::Bin(_, a, b) => { names(a, bound, out); names(b, bound, out); }
+        ExprKind::Index(a, b) | ExprKind::Bin(_, a, b, _) => { names(a, bound, out); names(b, bound, out); }
         ExprKind::Range { lo, hi, .. } => { names(lo, bound, out); names(hi, bound, out); }
         ExprKind::Call(f, args) => { names(f, bound, out); for a in args { names(&a.value, bound, out); } }
         ExprKind::If(c, y, n) => { names(c, bound, out); names_block(y, bound, out); names_block(n, bound, out); }

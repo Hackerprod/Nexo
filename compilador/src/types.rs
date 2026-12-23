@@ -19,6 +19,10 @@ pub enum Ty {
     Resource(&'static str),
     /// Parámetro `idx` de la declaración genérica `owner`.
     Param(u32, u32),
+    /// Tipo asociado `idx` del trait `tr` para `base`, que todavía es un parámetro.
+    Assoc { base: T, tr: u32, args: Vec<T>, idx: u32 },
+    /// Valor de un parámetro constante, con su tipo.
+    Val(T, i128),
 }
 
 pub const NEVER: T = 0;
@@ -44,9 +48,9 @@ impl Types {
         if let Some(i) = self.map.get(&t) { return *i; }
         let i = self.list.len() as T;
         let d = |x: &T| self.depth[*x as usize];
-        self.depth.push(1 + match &t { Ty::Array(e) | Ty::Gen(_, e) => d(e), Ty::Adt(_, a) => a.iter().map(d).max().unwrap_or(0), _ => 0 });
+        self.depth.push(1 + match &t { Ty::Array(e) | Ty::Gen(_, e) => d(e), Ty::Adt(_, a) => a.iter().map(d).max().unwrap_or(0), Ty::Assoc { base, .. } => d(base), _ => 0 });
         let z = |x: &T| self.size[*x as usize];
-        self.size.push(1u32.saturating_add(match &t { Ty::Array(e) | Ty::Gen(_, e) => z(e), Ty::Adt(_, a) => a.iter().map(z).fold(0, u32::saturating_add), _ => 0 }));
+        self.size.push(1u32.saturating_add(match &t { Ty::Array(e) | Ty::Gen(_, e) => z(e), Ty::Adt(_, a) => a.iter().map(z).fold(0, u32::saturating_add), Ty::Assoc { base, .. } => z(base), _ => 0 }));
         self.list.push(t.clone());
         self.map.insert(t, i);
         i
@@ -64,21 +68,18 @@ impl Types {
     pub fn is_float(&self, t: T) -> bool { matches!(self.get(t), Ty::F32 | Ty::F64) }
     pub fn is_num(&self, t: T) -> bool { self.is_int(t) || self.is_float(t) }
 
-    /// Sustituye los parámetros de `owner`. `None` si alguno falta.
-    pub fn subst(&mut self, t: T, owner: u32, args: &[Option<T>]) -> Option<T> {
-        Some(match self.get(t).clone() {
-            Ty::Param(o, i) if o == owner => args.get(i as usize).copied().flatten()?,
-            Ty::Array(e) => { let e = self.subst(e, owner, args)?; self.add(Ty::Array(e)) }
-            Ty::Adt(d, a) => {
-                let a = a.iter().map(|x| self.subst(*x, owner, args)).collect::<Option<Vec<_>>>()?;
-                self.add(Ty::Adt(d, a))
-            }
-            _ => t,
-        })
+    fn mentions(&self, t: T, owner: u32) -> bool {
+        match self.get(t) {
+            Ty::Param(o, _) => *o == owner,
+            Ty::Array(e) => self.mentions(*e, owner),
+            Ty::Adt(_, a) => a.iter().any(|x| self.mentions(*x, owner)),
+            Ty::Assoc { base, args, .. } => self.mentions(*base, owner) || args.iter().any(|x| self.mentions(*x, owner)),
+            _ => false,
+        }
     }
     pub fn has_param(&self, t: T) -> bool {
         match self.get(t) {
-            Ty::Param(..) => true,
+            Ty::Param(..) | Ty::Assoc { .. } => true,
             Ty::Array(e) => self.has_param(*e),
             Ty::Adt(_, a) => a.iter().any(|x| self.has_param(*x)),
             _ => false,
@@ -92,6 +93,8 @@ impl Types {
                 match slot { Some(s) => *s == actual, None => { *slot = Some(actual); true } }
             }
             _ if pat == actual => true,
+            // No se puede despejar: se comprueba después de sustituir.
+            (Ty::Assoc { base, .. }, _) if self.mentions(*base, owner) => true,
             (Ty::Array(a), Ty::Array(b)) => self.unify(*a, *b, owner, sol),
             (Ty::Adt(d, a), Ty::Adt(e, b)) if d == e => a.iter().zip(b).all(|(x, y)| self.unify(*x, *y, owner, sol)),
             _ => false,

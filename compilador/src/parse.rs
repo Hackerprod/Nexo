@@ -197,7 +197,8 @@ impl P {
                 self.bump();
                 let name = self.ident("el nombre del trait")?;
                 let generics = self.generics()?;
-                Decl::Trait { name, public, generics, methods: self.methods()? }
+                let (assoc, methods) = self.members(Some(false))?;
+                Decl::Trait { name, public, generics, assoc, methods }
             }
             "impl" => {
                 self.bump();
@@ -207,12 +208,13 @@ impl P {
                 let ty = self.ty()?;
                 let mut generics = generics;
                 self.where_clause(&mut generics, None)?;
-                Decl::Impl { generics, tr, ty, methods: self.methods()? }
+                let (assoc, methods) = self.members(Some(true))?;
+                Decl::Impl { generics, tr, ty, assoc, methods }
             }
             "extend" => {
                 self.bump();
                 let ty = self.ty()?;
-                Decl::Extend { ty, methods: self.methods()? }
+                Decl::Extend { ty, methods: self.members(None)?.1 }
             }
             "mod" => {
                 self.bump();
@@ -271,11 +273,23 @@ impl P {
         self.expected("un texto")
     }
 
-    fn methods(&mut self) -> R<Vec<FnDecl>> {
+    /// Lo que hay entre las llaves de un trait (`Some(false)`), un `impl` (`Some(true)`) o un `extend`.
+    fn members(&mut self, assoc: Option<bool>) -> R<(Vec<Assoc>, Vec<FnDecl>)> {
         self.need("{")?;
         let mut out: Vec<FnDecl> = vec![];
+        let mut types: Vec<Assoc> = vec![];
         while !self.eat("}") {
             let start = self.start();
+            if self.kw("type") && let Some(given) = assoc {
+                self.bump();
+                let name = self.ident("el nombre del tipo asociado")?;
+                if types.iter().any(|t| t.name.name == name.name) { return self.dup(&name, "tipo asociado"); }
+                let (mut bounds, mut ty) = (vec![], None);
+                if given { self.need("=")?; ty = Some(self.ty()?); } else if self.eat(":") { self.bounds(&mut bounds)?; }
+                self.terminator()?;
+                types.push(Assoc { name, bounds, ty });
+                continue;
+            }
             let (mut external, mut free) = (None, None);
             while self.eat("@") {
                 let a = self.ident("`extern` o `free`")?;
@@ -293,7 +307,7 @@ impl P {
             if out.iter().any(|g| g.name.name == f.name.name) { return self.dup(&f.name, "método"); }
             out.push(f);
         }
-        Ok(out)
+        Ok((types, out))
     }
 
     fn fn_decl(&mut self, public: bool, external: Option<String>, free: Option<String>, start: u32) -> R<FnDecl> {
@@ -462,13 +476,35 @@ impl P {
             let p = self.path()?;
             let mut args = vec![];
             if self.eat("<") {
-                loop { args.push(self.ty()?); if !self.eat(",") { break; } }
+                loop { args.push(self.type_arg()?); if !self.eat(",") { break; } }
                 self.close_angle()?;
             }
             TypeKind::Path(p, args)
         };
         self.depth -= 1;
         Ok(Type { kind, span: self.span(start) })
+    }
+
+    /// Un tipo, `Item: I64` o `tamano: 4`.
+    fn type_arg(&mut self) -> R<Type> {
+        let start = self.start();
+        if !(matches!(self.t(), Tok::Name(_)) && self.ahead(1).tok == Tok::Sym(":")) {
+            if matches!(self.t(), Tok::Int(_) | Tok::Kw("true" | "false") | Tok::Sym("-")) {
+                return self.err_here("el valor de un parámetro constante lleva su nombre").map_err(|d| d.help("por ejemplo `Bloque<I64, tamano: 4>`"));
+            }
+            return self.ty();
+        }
+        let name = self.ident("")?;
+        self.bump();
+        let at = self.start();
+        let kind = match self.t().clone() {
+            Tok::Int(n) => { self.bump(); TypeKind::Int(n) }
+            Tok::Kw(b @ ("true" | "false")) => { self.bump(); TypeKind::Bool(b == "true") }
+            Tok::Sym("-") if let Tok::Int(n) = self.ahead(1).tok => { self.bump(); self.bump(); TypeKind::Int(-n) }
+            _ => self.ty()?.kind,
+        };
+        let value = Type { kind, span: self.span(at) };
+        Ok(Type { kind: TypeKind::Named(name, Box::new(value)), span: self.span(start) })
     }
 
     // ---- Sentencias ----
@@ -579,10 +615,11 @@ impl P {
                     _ => None,
                 };
                 if let Some(op) = op {
-                    self.bump();
+                    let sign = self.bump();
+                    let sign = Span { start: sign.start, end: sign.end };
                     let v = self.expr()?;
                     self.terminator()?;
-                    match op { None => StmtKind::Assign(e, v), Some(op) => StmtKind::Compound(op, e, v) }
+                    match op { None => StmtKind::Assign(e, v), Some(op) => StmtKind::Compound(op, e, v, sign) }
                 } else { self.terminator()?; StmtKind::Expr(e) }
             }
         };
@@ -683,21 +720,25 @@ impl P {
     fn or_expr(&mut self) -> R<Expr> {
         let start = self.start();
         let mut a = self.and_expr()?;
-        while self.eat_kw("or") {
+        while self.kw("or") {
+            let s = self.sign();
             let b = self.and_expr()?;
-            a = self.mk(start, ExprKind::Bin(BinOp::Or, Box::new(a), Box::new(b)));
+            a = self.mk(start, ExprKind::Bin(BinOp::Or, Box::new(a), Box::new(b), s));
         }
         Ok(a)
     }
     fn and_expr(&mut self) -> R<Expr> {
         let start = self.start();
         let mut a = self.cmp_expr()?;
-        while self.eat_kw("and") {
+        while self.kw("and") {
+            let s = self.sign();
             let b = self.cmp_expr()?;
-            a = self.mk(start, ExprKind::Bin(BinOp::And, Box::new(a), Box::new(b)));
+            a = self.mk(start, ExprKind::Bin(BinOp::And, Box::new(a), Box::new(b), s));
         }
         Ok(a)
     }
+    /// Pasa el signo de una operación y dice dónde está.
+    fn sign(&mut self) -> Span { let t = self.bump(); Span { start: t.start, end: t.end } }
     fn cmp_op(&self) -> Option<BinOp> {
         Some(match self.t() {
             Tok::Sym("<") => BinOp::Lt, Tok::Sym("<=") => BinOp::Le, Tok::Sym(">") => BinOp::Gt,
@@ -709,10 +750,10 @@ impl P {
         let start = self.start();
         let a = self.range_expr()?;
         let Some(op) = self.cmp_op() else { return Ok(a) };
-        self.bump();
+        let s = self.sign();
         let b = self.range_expr()?;
         if self.cmp_op().is_some() { return self.err_here("las comparaciones no se encadenan; une dos con `and`"); }
-        Ok(self.mk(start, ExprKind::Bin(op, Box::new(a), Box::new(b))))
+        Ok(self.mk(start, ExprKind::Bin(op, Box::new(a), Box::new(b), s)))
     }
     fn range_expr(&mut self) -> R<Expr> {
         let start = self.start();
@@ -729,9 +770,9 @@ impl P {
         let mut a = self.mul_expr()?;
         loop {
             let op = if self.is("+") { BinOp::Add } else if self.is("-") { BinOp::Sub } else { return Ok(a) };
-            self.bump();
+            let s = self.sign();
             let b = self.mul_expr()?;
-            a = self.mk(start, ExprKind::Bin(op, Box::new(a), Box::new(b)));
+            a = self.mk(start, ExprKind::Bin(op, Box::new(a), Box::new(b), s));
         }
     }
     fn mul_expr(&mut self) -> R<Expr> {
@@ -739,9 +780,9 @@ impl P {
         let mut a = self.neg_expr()?;
         loop {
             let op = if self.is("*") { BinOp::Mul } else if self.is("/") { BinOp::Div } else if self.is("%") { BinOp::Rem } else { return Ok(a) };
-            self.bump();
+            let s = self.sign();
             let b = self.neg_expr()?;
-            a = self.mk(start, ExprKind::Bin(op, Box::new(a), Box::new(b)));
+            a = self.mk(start, ExprKind::Bin(op, Box::new(a), Box::new(b), s));
         }
     }
     fn neg_expr(&mut self) -> R<Expr> {
@@ -799,7 +840,7 @@ impl P {
         self.bump();
         let mut out = vec![];
         let ok = loop {
-            let Ok(t) = self.ty() else { break false };
+            let Ok(t) = self.type_arg() else { break false };
             out.push(t);
             if self.eat(",") { continue; }
             break self.eat(">") && ["(", ".", ";", ",", ")", "]", "}"].iter().any(|s| self.is(s));
