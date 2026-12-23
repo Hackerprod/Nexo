@@ -1,6 +1,6 @@
 //! IR escrita a mano: cada instrucción del generador, compilada y ejecutada de verdad.
 use crate::ir::*;
-use std::process::Command;
+use std::{cell::RefCell,process::Command,rc::Rc};
 
 #[test]
 fn every_instruction_compiles_and_runs() {
@@ -33,13 +33,32 @@ fn every_instruction_compiles_and_runs() {
  ];
  let prog=Program{types,funcs:fs,main:0,files:vec![("a.n".into(),"x\n".repeat(200))]};
 
- let code=crate::cgen::generate(&prog);
+ let expected=(include_str!("cgen_tests.out").to_owned(),"fallo: -9223372036854775808 no cabe en I8 en a.n:47:2\n".to_owned(),101);
+ assert_eq!(interpreted(&prog),expected);
+ assert_eq!(compiled(&prog),expected);
+}
+
+/// Salida, errores y código de salida.
+type Ran=(String,String,i32);
+
+fn interpreted(p:&Program)->Ran{
+ #[derive(Clone,Default)] struct Sink(Rc<RefCell<Vec<u8>>>);
+ impl std::io::Write for Sink{
+  fn write(&mut self,b:&[u8])->std::io::Result<usize>{self.0.borrow_mut().extend_from_slice(b);Ok(b.len())}
+  fn flush(&mut self)->std::io::Result<()>{Ok(())}
+ }
+ let (out,err)=(Sink::default(),Sink::default());
+ let mut host=crate::rt::Host::with_streams(Box::new(std::io::empty()),Box::new(out.clone()),Box::new(err.clone()),vec![]);
+ let code=crate::interp::run(p,&mut host);
+ let text=|s:&Sink|String::from_utf8(s.0.borrow().clone()).unwrap();
+ (text(&out),text(&err),code)
+}
+
+fn compiled(p:&Program)->Ran{
  let output=std::env::temp_dir().join(format!("nexo-prueba-{}{}",std::process::id(),std::env::consts::EXE_SUFFIX));
  let options=crate::toolchain::Options{output:output.clone(),..Default::default()};
- crate::toolchain::build(&code,&options).unwrap();
+ crate::toolchain::build(&crate::cgen::generate(p),&options).unwrap();
  let run=Command::new(&output).output().unwrap();
  let _=std::fs::remove_file(&output);
- assert_eq!(String::from_utf8_lossy(&run.stdout),include_str!("cgen_tests.out"));
- assert_eq!(String::from_utf8_lossy(&run.stderr),"fallo: -9223372036854775808 no cabe en I8 en a.n:47:2\n");
- assert_eq!(run.status.code(),Some(101));
+ (String::from_utf8(run.stdout).unwrap(),String::from_utf8(run.stderr).unwrap(),run.status.code().unwrap())
 }

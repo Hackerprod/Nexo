@@ -1,17 +1,16 @@
 /* Ejecuta externas de rt/nx_std.h leídas de la entrada, una por línea, y escribe el
  * resultado y los argumentos tal como quedan. Lo compara tests/biblioteca.rs. */
-#ifdef _MSC_VER
-#define _CRT_SECURE_NO_WARNINGS
-#endif
+static const char* const nx_files[] = {"prueba", 0};
+#include "nx_core.h"
 #include "nx_std.h"
 
-typedef struct { char k; NxStr s; int64_t i; double f; NxStrArray ss; NxI64Array is; uint64_t r; } V;
+typedef struct { char k; nx_str s; int64_t i; double f; nx_strs ss; nx_i64s is; nx_res r; } V;
 
 static int hex(int c) { return c <= '9' ? c - '0' : c - 'a' + 10; }
-static NxStr unhex(char **p) {
-    NxBuf b = {0};
-    while (**p && **p != ',' && **p != ' ') { char c = (char)(hex((*p)[0]) << 4 | hex((*p)[1])); nx_buf_add(&b, &c, 1); *p += 2; }
-    return nx_buf_take(&b);
+static nx_str unhex(char **p) {
+    nx_sb b = {0};
+    while (**p && **p != ',' && **p != ' ') { char c = (char)(hex((*p)[0]) << 4 | hex((*p)[1])); nx_sb_put(&b, &c, 1); *p += 2; }
+    return nx_sb_done(&b);
 }
 static V parse(char *p) {
     V v = {0};
@@ -22,11 +21,11 @@ static V parse(char *p) {
     case 'f': { uint64_t u = strtoull(p, NULL, 16); memcpy(&v.f, &u, 8); break; }
     case 'S': while (*p == ',') { p++; nx_strs_push(&v.ss, unhex(&p)); } break;
     case 'I': while (*p == ',') { p++; nx_i64s_push(&v.is, strtoll(p, &p, 10)); } break;
-    case 'r': v.r = 0; break;
+    case 'r': v.r.id = 0; break;
     }
     return v;
 }
-static void put_hex(const NxStr *s) { for (int64_t i = 0; i < nx_str_len(s); i++) printf("%02x", (unsigned char)nx_str_ptr(s)[i]); }
+static void put_hex(const nx_str *s) { for (int64_t i = 0; i < s->n; i++) printf("%02x", (unsigned char)s->p[i]); }
 static void show(const V *v) {
     switch (v->k) {
     case 'u': printf("u"); break;
@@ -36,7 +35,7 @@ static void show(const V *v) {
     case 'f': { uint64_t u; memcpy(&u, &v->f, 8); printf("f%llx", (unsigned long long)u); break; }
     case 'S': printf("S"); for (int64_t i = 0; i < v->ss.n; i++) { printf(","); put_hex(&v->ss.p[i]); } break;
     case 'I': printf("I"); for (int64_t i = 0; i < v->is.n; i++) printf(",%lld", (long long)v->is.p[i]); break;
-    case 'r': printf("r%d", v->r != 0); break;
+    case 'r': printf("r%d", v->r.id != 0); break;
     }
 }
 static V kept[8];
@@ -49,15 +48,15 @@ static V kept[8];
 #define STRS(e) do { r.k = 'S'; r.ss = (e); } while (0)
 #define FLT(e) do { r.k = 'f'; r.f = (e); } while (0)
 
-int main(int argc, char **argv) {
-    nx_std_start(argc, argv);
-    if (argc > 1 && strcmp(argv[1], "eco") == 0) {
-        NxStrArray args = nx_cli_args();
+static int nx_program(void) {
+    nx_strs args = nx_cli_args();
+    if (args.n) {
         for (int64_t i = 0; i < args.n; i++) nx_console_write(&args.p[i], true);
         for (;;) {
-            NxStr line = nx_str_from("", 0);
+            nx_str line = nx_str_lit("");
             int64_t code = nx_console_read_line(&line);
-            printf("%lld ", (long long)code);
+            nx_out_i64(code);
+            nx_out_bytes(" ", 1);
             nx_console_write(&line, true);
             nx_str_drop(&line);
             if (code == NX_END) break;

@@ -81,6 +81,7 @@ pub fn run(p: &Program, host: &mut Host) -> i32 {
             _ => 0,
         },
     };
+    m.host.flush();
     // Tras un fallo los valores quedan a medias y pueden prestarse entre sí: no se recorren.
     if code == 101 { std::mem::forget(std::mem::take(&mut m.chunks)); }
     code
@@ -157,12 +158,14 @@ impl<'p> Machine<'p, '_> {
                 Inst::Cast(d, a, from) => { let v = self.val(&f, func, a, *from); set!(d, self.cast(v, *from, ty(d))?) }
                 Inst::Eq(d, a, b) => {
                     let (a, t) = self.place(&f, func, a)?;
-                    let v = V::I(i64::from(self.eq(t, unsafe { &*a }, at!(b))));
+                    let b = at!(b);
+                    let v = V::I(i64::from(self.eq(t, unsafe { &*a }, b)));
                     set!(d, v)
                 }
                 Inst::Cmp(d, a, b) => {
                     let (a, t) = self.place(&f, func, a)?;
-                    let v = V::I(self.cmp(t, unsafe { &*a }, at!(b)) as i64);
+                    let b = at!(b);
+                    let v = V::I(self.cmp(t, unsafe { &*a }, b) as i64);
                     set!(d, v)
                 }
                 Inst::Hash(d, p) => {
@@ -360,7 +363,7 @@ impl<'p> Machine<'p, '_> {
     fn arg(&mut self, f: &Frame, func: &Func, a: &Arg, t: T) -> R<V> {
         Ok(match a { Arg::Val(o) => self.val(f, func, o, t), Arg::Ref(p) => V::P(self.place(f, func, p)?.0) })
     }
-    fn place(&mut self, f: &Frame, func: &Func, p: &Place) -> R<(*mut V, T)> {
+    fn place(&self, f: &Frame, func: &Func, p: &Place) -> R<(*mut V, T)> {
         // SAFETY: igual que en `execute`; cada paso baja a un hijo del lugar anterior.
         let mut at = unsafe { deref(f.locals.add(p.base as usize)) };
         let mut t = func.locals[p.base as usize].ty;

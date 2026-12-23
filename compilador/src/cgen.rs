@@ -7,6 +7,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 
+use crate::interp::short_name;
 use crate::ir::*;
 
 const CORE: &str = include_str!("../rt/nx_core.h");
@@ -91,12 +92,6 @@ fn c_string(text: &str) -> String {
     out
 }
 
-/// Nombre con el que se escribe un struct o enum: sin módulo ni argumentos.
-fn short_name(name: &str) -> &str {
-    let head = name.split('<').next().unwrap_or(name);
-    head.rsplit('.').next().unwrap_or(head)
-}
-
 fn int_c(k: IntKind) -> &'static str {
     match k {
         IntKind::I8 => "int8_t", IntKind::I16 => "int16_t", IntKind::I32 => "int32_t", IntKind::I64 => "nx_i64",
@@ -135,6 +130,9 @@ impl<'p> Gen<'p> {
                 TyDef::F64 => "double".into(),
                 TyDef::String => "nx_str".into(),
                 TyDef::Resource(_) => "nx_res".into(),
+                // Con nombre fijo en nx_core.h porque los usa la biblioteca.
+                TyDef::Array(e) if p.types[*e as usize] == TyDef::String => "nx_strs".into(),
+                TyDef::Array(e) if p.types[*e as usize] == TyDef::Int(IntKind::I64) => "nx_i64s".into(),
                 TyDef::Gen { func, .. } => format!("G{func}*"),
                 _ => {
                     let base = format!("nx_t_{}", mangle(&g.text(t as T)));
@@ -363,7 +361,7 @@ impl<'p> Gen<'p> {
                 .map(|(i, c)| self.drop(c.2, &format!("a->c{i}"))).collect(),
             TyDef::Resource(name) => {
                 self.externs.insert(format!("drop_{name}"));
-                format!("if(a->id)nx_drop_{name}(*a);")
+                format!("if(a->id)nx_drop_{name}(a);")
             }
             TyDef::Gen { func, .. } => {
                 let mut body = format!("G{func}* s=*a;if(!s)return;");
@@ -465,6 +463,7 @@ impl<'p> Gen<'p> {
         let mut out = String::new();
         for t in 0..self.p.types.len() {
             match &self.p.types[t] {
+                TyDef::Array(_) if matches!(self.names[t].as_str(), "nx_strs" | "nx_i64s") => {}
                 TyDef::Array(_) | TyDef::Struct { .. } | TyDef::Enum { .. } | TyDef::Closure { .. } => {
                     let c = &self.names[t];
                     let _ = writeln!(out, "typedef struct {c} {c};");
@@ -491,6 +490,7 @@ impl<'p> Gen<'p> {
         if std::mem::replace(&mut done[t as usize], true) { return; }
         let mut fields = String::new();
         match self.def(t) {
+            TyDef::Array(_) if matches!(self.c(t), "nx_strs" | "nx_i64s") => return,
             TyDef::Array(e) => { let _ = write!(fields, "{}* p;nx_i64 n,c;", self.c(*e)); }
             TyDef::Struct { fields: list, .. } => {
                 for (i, (_, t)) in list.iter().enumerate() {

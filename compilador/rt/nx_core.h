@@ -46,7 +46,7 @@ typedef int64_t nx_i64;
 typedef uint64_t nx_u64;
 typedef uint8_t nx_bool;
 typedef uint8_t nx_unit;
-/* Recurso: número (0 = vacío) y etiqueta. Su destructor es nx_drop_<tipo>(nx_res). */
+/* Recurso: número (0 = vacío) y etiqueta. Su destructor es nx_drop_<tipo>(nx_res*). */
 typedef struct { nx_i64 id, tag; } nx_res;
 #define NX_VACIO 255 /* etiqueta de un enum cuyo contenido ya se movió: soltarlo no hace nada */
 
@@ -168,6 +168,14 @@ static NX_COLD void* nx_array_grow(void* p, nx_i64* c, size_t each) {
   if (*c > INT64_MAX / 2) nx_oom();
   *c = *c < 4 ? 4 : *c * 2; return nx_realloc(p, nx_bytes(*c, each));
 }
+
+/* Array<String> y Array<I64> tienen nombre fijo porque los usa la biblioteca. */
+typedef struct { nx_str* p; nx_i64 n, c; } nx_strs;
+typedef struct { nx_i64* p; nx_i64 n, c; } nx_i64s;
+static void nx_strs_push(nx_strs* a, nx_str s) { if (a->n == a->c) a->p = (nx_str*)nx_array_grow(a->p, &a->c, sizeof s); a->p[a->n++] = s; }
+static void nx_i64s_push(nx_i64s* a, nx_i64 v) { if (a->n == a->c) a->p = (nx_i64*)nx_array_grow(a->p, &a->c, sizeof v); a->p[a->n++] = v; }
+static void nx_strs_drop(nx_strs* a) { while (a->n) nx_str_drop(&a->p[--a->n]); nx_free(a->p); a->p = 0; a->c = 0; }
+static void nx_i64s_drop(nx_i64s* a) { nx_free(a->p); a->p = 0; a->n = a->c = 0; }
 
 /* ---- Texto de los valores básicos ---- */
 static int nx_u64_text(char* end, nx_u64 u) { char* p = end; do { *--p = (char)('0' + u % 10); u /= 10; } while (u); return (int)(end - p); }

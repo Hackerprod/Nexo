@@ -1,4 +1,4 @@
-mod ast; mod cgen; mod diag; mod ir; mod lex; mod parse; mod toolchain;
+mod ast; mod cgen; mod diag; mod interp; mod ir; mod lex; mod parse; mod rt; mod toolchain;
 #[cfg(test)] mod cgen_tests;
 fn main() {
     for f in std::env::args().skip(1) {

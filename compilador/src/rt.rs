@@ -18,8 +18,8 @@ pub enum Ext {
     Str(Rc<String>),
     Strs(Vec<Rc<String>>),
     Ints(Vec<i64>),
-    /// Recurso: 0 es vacío.
-    Res(u64),
+    /// Recurso: número (0 = vacío) y etiqueta.
+    Res(i64, i64),
 }
 
 /// Un parámetro `edit` se cambia dentro de `args`; quien llama lo escribe de vuelta.
@@ -152,7 +152,7 @@ externs! {
     "fs_rename" => |a, _| status(rename(s(a, 0), s(a, 1)));
     // Archivo abierto: modo 0 leer, 1 escribir, 2 añadir.
     "file_open" => |a, h| match h.open(s(a, 0), i(a, 1)) {
-        Ok(id) => { a[2] = Ext::Res(id); Ext::Int(0) }
+        Ok(id) => { a[2] = Ext::Res(id as i64, 0); Ext::Int(0) }
         Err(failure) => Ext::Int(failure),
     };
     "file_read_line" => |a, h| match h.file_read_line(res(a, 0)) {
@@ -163,14 +163,29 @@ externs! {
     "file_write" => |a, h| status(h.file_write(res(a, 0), s(a, 1), b(a, 2)));
     "file_close" => |a, h| {
         let id = res(a, 0);
-        a[0] = Ext::Res(0);
+        a[0] = Ext::Res(0, 0);
         status(h.close(id))
+    };
+    // Recursos simulados: solo dejan constancia en la salida de errores.
+    "mock_open" => |a, h| {
+        h.mocks += 1;
+        let (id, tag) = (h.mocks, i(a, 0));
+        h.mock_event("open", id, tag);
+        Ext::Res(id, tag)
+    };
+    "mock_inspect" => |a, h| {
+        let Ext::Res(id, tag) = a[0] else { bad("MockResource") };
+        h.mock_event("inspect", id, tag);
+        Ext::Unit
     };
 }
 
 /// Suelta un recurso. Cerrar uno vacío o ya cerrado no hace nada.
-pub fn drop_resource(_kind: &str, id: u64, host: &mut Host) {
-    let _ = host.close(id);
+pub fn drop_resource(kind: &str, id: i64, tag: i64, host: &mut Host) {
+    match kind {
+        "File" => { let _ = host.close(id as u64); }
+        _ => host.mock_event("close", id, tag),
+    }
 }
 
 fn bad(what: &str) -> ! {
@@ -192,7 +207,7 @@ fn b(a: &[Ext], at: usize) -> bool {
     match a[at] { Ext::Bool(v) => v, _ => bad("Bool") }
 }
 fn res(a: &[Ext], at: usize) -> u64 {
-    match a[at] { Ext::Res(v) => v, _ => bad("Resource") }
+    match a[at] { Ext::Res(v, _) => v as u64, _ => bad("Resource") }
 }
 fn string(text: &str) -> Ext {
     Ext::Str(Rc::new(text.to_owned()))
@@ -308,6 +323,7 @@ pub struct Host {
     at_start: bool,
     args: Vec<String>,
     files: Vec<Option<OpenFile>>,
+    mocks: i64,
     started: Instant,
 }
 
@@ -339,6 +355,7 @@ impl Host {
             at_start: true,
             args,
             files: Vec::new(),
+            mocks: 0,
             started: Instant::now(),
         }
     }
@@ -363,6 +380,10 @@ impl Host {
             .flush()
             .and_then(|()| self.errors.write_all(format!("{text}\n").as_bytes()))
             .map_err(|_| code::CONSOLE_WRITE)
+    }
+
+    fn mock_event(&mut self, what: &str, id: i64, tag: i64) {
+        let _ = self.print_error(&format!("mock-resource:{what}:{}:{tag}", id - 1));
     }
 
     pub fn read_line(&mut self) -> Result<Option<String>, i64> {

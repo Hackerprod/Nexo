@@ -25,7 +25,7 @@ fn write(value: &Ext) -> String {
         Ext::Str(v) => format!("s{}", hex(v)),
         Ext::Strs(v) => list("S", v.iter().map(|s| hex(s)).collect()),
         Ext::Ints(v) => list("I", v.iter().map(i64::to_string).collect()),
-        Ext::Res(v) => format!("r{}", i32::from(*v != 0)),
+        Ext::Res(v, _) => format!("r{}", i32::from(*v != 0)),
     }
 }
 
@@ -43,14 +43,14 @@ fn driver() -> &'static Path {
         if cfg!(windows) {
             // Desde una consola de desarrollo de Visual Studio, donde `cl` está en el PATH.
             build = Command::new("cl");
-            build.args(["/nologo", "/std:c11", "/utf-8", "/W3", "/WX", "/Od", "/I"]).arg(root.join("rt"));
+            build.args(["/nologo", "/std:c11", "/utf-8", "/W3", "/WX", "/wd4505", "/Od", "/I"]).arg(root.join("rt"));
             build.arg(source).arg(format!("/Fe:{}", out.display()));
             build.current_dir(out.parent().unwrap());
         } else {
             build = Command::new(std::env::var("CC").unwrap_or_else(|_| "cc".into()));
-            build.args(["-std=c11", "-g", "-O1", "-Wall", "-Wextra", "-Werror", "-D_GNU_SOURCE"]);
+            build.args(["-std=c11", "-g", "-O1", "-Wall", "-Wextra", "-Werror", "-Wno-unused-function"]);
             build.args(["-fsanitize=address,undefined", "-fno-sanitize-recover", "-I"]).arg(root.join("rt"));
-            build.arg(source).arg("-o").arg(&out).arg("-lm");
+            build.arg(source).arg("-o").arg(&out).args(["-lm", "-pthread"]);
         }
         assert!(build.status().expect("compilador de C").success());
         out
@@ -88,7 +88,7 @@ fn interpreted(calls: &[Call]) -> String {
     for (name, args) in calls {
         let mut args = args.clone();
         for arg in &mut args {
-            if let Ext::Res(id) = arg {
+            if let Ext::Res(id, _) = arg {
                 *id = open;
             }
         }
@@ -96,7 +96,7 @@ fn interpreted(calls: &[Call]) -> String {
         out += &write(&result);
         for arg in &args {
             out += &format!(" {}", write(arg));
-            if let Ext::Res(id) = arg {
+            if let Ext::Res(id, _) = arg {
                 open = *id;
             }
         }
@@ -290,7 +290,7 @@ fn file_calls(root: &Path) -> Vec<Call> {
         calls.push(("fs_rename", vec![p("marca.txt"), s(bad)]));
     }
     // Archivos abiertos: escribir, añadir y leer por líneas, con una más larga que el búfer.
-    let file = || Ext::Res(0);
+    let file = || Ext::Res(0, 0);
     let long = "ñ".repeat(100_000);
     calls.push(("file_open", vec![p("abierto.txt"), Ext::Int(1), file()]));
     for line in ["uno", "", "\u{feff}no es marca", &long, "fin"] {
