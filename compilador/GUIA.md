@@ -396,8 +396,149 @@ fn Main() {
 En una función genérica, cerrar un `T` o llamar a un método de su trait cuenta como si pudiera hacer de todo: pide `Copy`
 o recibe el valor con `view`, y escribe la promesa también en el trait.
 
-`no_alloc` es no reservar memoria; `no_io`, no leer ni escribir fuera; `no_block`, no esperar. Sin `with` no se promete
+`no_alloc` es no reservar memoria; `no_heap_alloc`, lo mismo pero deja usar una región ya abierta; `no_io`, no leer ni escribir fuera; `no_block`, no esperar. Sin `with` no se promete
 nada.
+
+## Tablas: por filas o por columnas
+
+Una `Table` es una lista de structs que se guarda de dos maneras. `Aos` pone las filas una detrás de otra, como un
+`Array`. `Soa` pone cada campo en su propia lista. Se elige en el tipo y el resto del programa no cambia.
+
+```nexo
+use std.table.{Soa, Table, TableLayout, UniqueTableView};
+
+struct Particula { x: F64; vx: F64; }
+
+fn Avanzar<L: TableLayout>(ps: edit UniqueTableView<Particula, L>, dt: view F64) with no_alloc, no_io {
+    for edit p in ps {
+        p.x += p.vx * dt;
+    }
+}
+
+fn Main() {
+    var ps = Table<Particula, layout: Soa>.FromValues([Particula(x: 0.0, vx: 1.0), Particula(x: 2.0, vx: -1.0)]);
+    edit ps.Push(Particula(x: 5.0, vx: 0.0));
+    with ps.PrepareUnique() as v {
+        Avanzar(edit v, dt: 0.5);
+        v.Row(2).vx = 9.0;
+    }
+    for p in ps {
+        Print("{p.x} {p.vx}");
+    }
+    Print(ps.Row(0).x);
+}
+```
+```salida
+0.5 1.0
+1.5 -1.0
+5.0 9.0
+0.5
+```
+
+- `ps.Row(i)` lee la fila `i`. No la cambia: para eso está `edit ps.Set(i, fila)`, o la vista exclusiva.
+- `with ps.PrepareUnique() as v { … }` da la tabla entera a `v` hasta el final del bloque. Ahí se cambian campos sueltos
+  con `for edit p in v` y `v.Row(i).campo = x`. No reserva memoria, y mientras dura nadie más toca `ps`.
+- `v` se pasa con `edit` a quien recibe `edit UniqueTableView<T, L>`. No se copia ni se guarda.
+- También hay `Len`, `IsEmpty`, `Push`, `Pop` y `ToArray`, y `table.New<T, Soa>()` da una vacía. Las filas tienen que poder copiarse.
+
+**Cuál elegir.** `Soa` si recorres muchas filas mirando pocos campos; `Aos` si usas cada fila entera o saltas de una a
+otra. Con diez campos `F32`, cambiar uno a partir de otro en todas las filas fue entre 4 y 7 veces más rápido por columnas
+en Linux; leer filas enteras a saltos, parecido o hasta un 12 % más lento. Mídelo con tus datos: `medidas/tabla.n` es ese programa.
+
+## Regiones: memoria que acaba con su bloque
+
+`region r(capacity: bytes) { … }` pide un bloque de memoria y lo devuelve entero al salir, sea como sea que se salga. Las
+listas que se crean en ella no vuelven a pedir memoria al sistema.
+
+```nexo
+use std.memory;
+use std.memory.{Region, RegionArray};
+
+fn Pares<R: Region>(xs: view Array<I64>, using: view R) -> RegionArray<I64, R> {
+    var out = memory.NewArray<I64>(using: using);
+    for x in xs {
+        if x % 2 == 0 {
+            Push(edit out, x);
+        }
+    }
+    return move out;
+}
+
+fn Resumen(xs: view Array<I64>) -> Array<I64> {
+    region r(capacity: 4096) {
+        var ps = Pares(xs, using: r);
+        ps[0] = 100;
+        Print("{Len(ps)} pares, quedan {memory.Free(using: r)} bytes");
+        return ps.ToArray();
+    }
+}
+
+fn Main() {
+    Print(Resumen([1, 2, 3, 4, 5, 6]));
+}
+```
+```salida
+3 pares, quedan 4064 bytes
+[100, 4, 6]
+```
+
+- Una `RegionArray` se usa como un `Array`: `xs[i]`, `for`, `Len`, `Push`, `Pop`, `Swap`, y se pasa a quien recibe
+  `view Array<T>`. `memory.CopyArray(xs, using: r)` crea una con esos valores.
+- **Nada de la región sale de ella**: ni la lista, ni un struct, un error o una closure que la lleve dentro. Es un error al
+  compilar (NX-E1104). Lo que sí sale es una copia, `xs.ToArray()`, o un número.
+- La capacidad es fija. `Push` para el programa si no cabe; `TryPush` da `Err(30)` y `Reserve(n)` dice si caben `n` más.
+- Una lista que crece se muda dentro de la región y su sitio viejo no se reutiliza. `Reserve` al principio lo evita.
+- `no_alloc` prohíbe también ocupar sitio en una región; `no_heap_alloc` lo permite.
+- Un generador no puede abrir una región ni quedarse algo de una.
+
+## Arenas: nodos que se enlazan
+
+Para árboles, grafos y escenas: los nodos viven juntos en una `Arena` y se enlazan con un `Id`. Cuando se borra un
+nodo sus `Id` dejan de valer, aunque otro ocupe su sitio.
+
+```nexo
+use std.arena;
+use std.arena.{Arena, Id};
+
+struct Nodo { nombre: String; hijos: Array<Id<Nodo>>; }
+
+fn Pintar(nodos: view Arena<Nodo>, id: view Id<Nodo>, nivel: view I64) {
+    match nodos.Get(id) {
+        Some(n) => {
+            Print("{"  ".Repeat(nivel)}{n.nombre}");
+            for h in n.hijos {
+                Pintar(nodos, h, nivel + 1);
+            }
+        },
+        None => {
+            Print("(borrado)");
+        },
+    }
+}
+
+fn Main() {
+    var nodos = arena.New<Nodo>();
+    let puerta = edit nodos.Insert(Nodo("puerta", []));
+    let mesa = edit nodos.Insert(Nodo("mesa", []));
+    let casa = edit nodos.Insert(Nodo("casa", [puerta, mesa]));
+    edit nodos.EditTwo(casa, mesa, fn(c: edit Nodo, m: edit Nodo) {
+        m.nombre = "{m.nombre} de la {c.nombre}";
+    });
+    edit nodos.Remove(puerta);
+    let silla = edit nodos.Insert(Nodo("silla", []));
+    Print("{nodos.Has(puerta)} {nodos.Has(silla)}");
+    Pintar(nodos, casa, 0);
+}
+```
+```salida
+false true
+casa
+(borrado)
+  mesa de la casa
+```
+
+`Get` da una copia; `View(id, fn(n: view T) { … })` y `Edit(id, fn(n: edit T) { … })` lo miran o lo cambian en su sitio, y
+dicen si estaba. `EditTwo` cambia dos distintos a la vez. `Ids()` da los vivos.
 
 ## Consola y archivos
 
@@ -748,6 +889,9 @@ Hay nombres que deja como están, y lo dice, porque cambiarlos cambiaría lo que
 | `std.parse` | De texto a número: `I64`, `F64` |
 | `std.text` | `Join`, `Fixed`, `FromI64`, `FromF64`, `FromScalars`, `FromBytes` |
 | `std.map` | `New`, para crear un `Map` |
+| `std.table` | `Table`, por filas (`Aos`) o por columnas (`Soa`) |
+| `std.memory` | Listas en una región: `NewArray`, `CopyArray`, `Free` |
+| `std.arena` | Nodos con identificadores que caducan: `New`, `Insert`, `Get`, `Edit`, `EditTwo`, `Remove` |
 | `std.math` | `Sqrt`, `Pow`, `Floor`, `Ceil`, `Round`, `Sin`, `Cos`, `Ln`… |
 | `std.time` | `UnixMillis`, `Ticks`, `FromUnixMillis` |
 | `std.random` | Números al azar repetibles: `New`, `Below`, `Between` |

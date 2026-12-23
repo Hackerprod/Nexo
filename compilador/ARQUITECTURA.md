@@ -5,8 +5,8 @@ como referencia y no se toca.
 
 ```
 fuente .n -> lex -> parse (AST) -> check + lower (nombres, tipos, monomorfización) -> IR
-             IR -> own (propiedad y contratos) -> hooks -> constants -> interp  (nexo run)
-                                                                     -> cgen    (nexo build)
+             IR -> own (propiedad y contratos) -> split -> hooks -> constants -> interp  (nexo run)
+                                                                              -> cgen    (nexo build)
 ```
 
 | Archivo | Qué hace | Quién lo lleva |
@@ -14,6 +14,7 @@ fuente .n -> lex -> parse (AST) -> check + lower (nombres, tipos, monomorfizaci�
 | `src/ir.rs` | La IR y sus reglas. Es el contrato entre las partes | lenguaje |
 | `src/lex.rs`, `parse.rs`, `check.rs`, `lower.rs` y `lower/`, `own.rs`, `interp.rs` | Lenguaje e intérprete | lenguaje |
 | `src/derive.rs`, `hooks.rs`, `constants.rs` | `@derive`, comportamiento propio de un tipo, constantes | lenguaje |
+| `src/split.rs`, `std/table.n` | Tablas por columnas | lenguaje |
 | `src/fmt.rs`, `naming.rs`, `rename.rs`, `contracts.rs` | `nexo fmt`, la convención de nombres, `--fix-names` y `--add-contracts` | herramientas |
 | `src/notes.rs` | A qué se refiere cada nombre escrito, dicho por el comprobador si se le pide | lenguaje |
 | `src/repl.rs`, `session.rs`, `lower/session.rs` | `nexo repl`: el texto y las órdenes; la sesión; su cuerpo en IR | herramientas |
@@ -153,6 +154,22 @@ abiertas se sigue leyendo aunque ya haya un error, para que el resto de una func
 - `Close`, `Equals`, `Compare`, `Hash` y `Format` propios: la bajada escribe siempre la instrucción estructural (`Drop`,
   `Eq`…), y `hooks.rs` la cambia por una llamada donde el tipo, o algo de dentro, lo define. Los motores no saben de traits.
 - Un tipo con `Close` lleva la marca `close` en su `TyDef`: guarda si sigue vivo, y así se cierra una sola vez.
+
+## Tablas y regiones
+
+- **Tablas:** se comprueban como si `Table<T, L>` fuera siempre `struct { rows: Array<T> }`, así que préstamos, contratos y
+  errores no dependen de la disposición. Con `Soa` y un struct, `split.rs` cambia al final cada `rows[i].campo` por
+  `columna[i]`; desde ahí `Checker::physical` hace que `parts` dé las columnas. Solo se reparte el primer nivel.
+- Una fila entera no existe en memoria: `Gather` la monta aparte para leerla o prestarla, sin reservar, y `Scatter` la
+  devuelve tras la llamada si iba con `edit`, o tras cada llamada a la closure que la capturó.
+- `UniqueTableView` es la misma tabla con otro nombre: `with … as` toma un `Ref` y un préstamo exclusivo. No comprueba
+  nada al ejecutar, porque una lista de Nexo tiene siempre un solo dueño.
+- **Regiones:** cada `region` del programa crea un tipo, `Ty::Region(n)`, y `RegionArray<T, R>` lo lleva dentro. Lo que
+  escaparía no encaja de tipo; lo que se deduce (`return` en una closure, `value:`, generadores) se mira en
+  `Lower::stays`. Al acabar, `erase_regions` los hace todos iguales, y una función genérica vale para todas.
+- En la IR, `TyDef::Regional` es una lista normal más su región. Se lee como la lista; solo `Push` y `Room` saben buscar
+  sitio. El intérprete no guarda ahí los valores, pero lleva las mismas cuentas (`ir::layout`): se llena en el mismo punto.
+- **Arenas:** Nexo corriente. Lo único de fuera es un número distinto para cada una, `arena_tag`.
 
 ## Contratos y constantes
 

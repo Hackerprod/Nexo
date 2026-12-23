@@ -1,5 +1,30 @@
 # Novedades de Nexo
 
+## 0.4
+
+Control de la memoria: tablas por columnas, regiones y arenas. Tus programas dan lo mismo que con la 0.3.
+
+**Nuevo**
+
+- `std.table`: `Table<T, layout: Aos>` guarda las filas una detrás de otra y `Table<T, layout: Soa>`, cada campo en su
+  lista. El programa es el mismo con las dos. EX03, el tercer objetivo del contrato, se cumple ya con las dos.
+- `with tabla.PrepareUnique() as v { … }`: la tabla entera para `v` mientras dura el bloque, sin reservar memoria.
+- `region r(capacity: bytes) { … }` y `std.memory`: listas en un bloque de tamaño fijo que se devuelve entero al salir. El
+  compilador rechaza todo lo que intente salir de él.
+- `std.arena`: nodos que se enlazan por identificadores. Uno viejo no llega nunca al nodo que ocupa su sitio, ni a otra arena.
+- `no_alloc` prohíbe también ocupar sitio en una región; `no_heap_alloc` lo permite. Sin regiones siguen siendo lo mismo.
+- Un `for` sobre una lista mira su longitud una vez y no comprueba cada índice: hace menos trabajo por vuelta.
+- Está en `GUIA.md`: «Tablas», «Regiones» y «Arenas».
+
+**Cambia**
+
+- Tres nombres más en la biblioteca, `std.arena`, `std.memory` y `std.table`. Un archivo tuyo que se llame igual sigue siendo tuyo.
+
+**Pendiente en regiones**
+
+- Abrir una región dentro de un generador, `executor:` y las tareas, que llegan con la concurrencia.
+- Mapas y textos dentro de una región: hoy los textos de una lista de región se guardan fuera de ella.
+
 ## 0.3
 
 Herramientas: dar forma, probar y probar cosas sueltas. El lenguaje es el de la 0.2 y tus programas dan lo mismo: 54 de

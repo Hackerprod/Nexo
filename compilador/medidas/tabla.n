@@ -1,0 +1,83 @@
+// Lo mismo sobre una tabla por filas y otra por columnas. `Avanzar` mira dos de los diez campos;
+// `Repasar`, los diez; `Saltar`, una fila entera cada vez, en desorden.
+use std.console;
+use std.table.{Aos, Soa, Table, TableLayout, UniqueTableView};
+use std.time;
+
+struct Particula {
+    x: F32;
+    vx: F32;
+    y: F32;
+    vy: F32;
+    z: F32;
+    vz: F32;
+    masa: F32;
+    carga: F32;
+    vida: F32;
+    color: F32;
+}
+
+fn Avanzar<L: TableLayout>(ps: edit UniqueTableView<Particula, L>, dt: view F32) with no_alloc, no_block, no_suspend, no_io {
+    for edit p in ps {
+        p.x += p.vx * dt;
+    }
+}
+
+fn Repasar<L: TableLayout>(ps: edit UniqueTableView<Particula, L>, dt: view F32) with no_alloc, no_block, no_suspend, no_io {
+    for edit p in ps {
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.z += p.vz * dt;
+        p.vida -= dt * p.masa;
+        p.color = p.carga * p.vida;
+    }
+}
+
+fn Saltar<L: TableLayout>(ps: view Table<Particula, L>, veces: view I64) -> F32 {
+    var total: F32 = 0.0;
+    var i = 0;
+    for _ in 0..<veces {
+        i = (i * 1103515245 + 12345) % ps.Len();
+        let p = ps.Row(i);
+        total += p.x + p.vx + p.y + p.vy + p.z + p.vz + p.masa + p.carga + p.vida + p.color;
+    }
+    return total;
+}
+
+fn Medir<L: TableLayout>(nombre: view String, filas: view Array<Particula>, vueltas: view I64) -> Result<(), I64> {
+    var ps = Table<Particula, L>.FromValues(filas);
+    let a = time.Ticks();
+    with ps.PrepareUnique() as v {
+        for _ in 0..<vueltas {
+            Avanzar(edit v, 0.001);
+        }
+    }
+    let b = time.Ticks();
+    with ps.PrepareUnique() as v {
+        for _ in 0..<vueltas {
+            Repasar(edit v, 0.001);
+        }
+    }
+    let c = time.Ticks();
+    let total = Saltar(ps, Len(filas) * vueltas / 10);
+    let d = time.Ticks();
+    let n = Len(filas) * vueltas;
+    // El resultado se escribe para que nadie se ahorre el trabajo, y para ver que es el mismo.
+    console.Println("{nombre}: dos campos {(b - a) * 1000 / n} ps/fila, diez {(c - b) * 1000 / n}, a saltos {(d - c) * 10000 / n} ({total})")?;
+    return Ok(());
+}
+
+fn Main() -> Result<(), I64> {
+    for cuantas in [1000, 1000000] {
+        var filas: Array<Particula> = [];
+        for i in 0..<cuantas {
+            let f = F32(i % 100);
+            Push(edit filas, Particula(f, 1.0, f, 2.0, f, 3.0, 0.5, 0.25, 9.0, 0.0));
+        }
+        let vueltas = 50000000 / cuantas;
+        console.Println("{cuantas} filas")?;
+        Medir<Aos>("  por filas   ", filas, vueltas)?;
+        Medir<Soa>("  por columnas", filas, vueltas)?;
+    }
+    return Ok(());
+}

@@ -1,6 +1,6 @@
-# Contrato de F1 frente a la realidad
+# El contrato frente a la realidad
 
-Qué pide el [roadmap](../docs/baseline/Nexo_ROADMAP_rev0.2.md) al núcleo del lenguaje (principios P, decisiones D y pruebas
+Qué pide el [roadmap](../docs/baseline/Nexo_ROADMAP_rev0.2.md) al núcleo del lenguaje (F1) y al control de la memoria (F3) (principios P, decisiones D y pruebas
 T) y qué hace hoy el compilador. El estado de cada regla sale de ejecutar los programas de `contrato/`: los válidos
 en el intérprete y como ejecutable, y los inválidos con el error y el lugar exactos. `cargo test --test contrato` falla
 si esta tabla no dice la verdad. La sintaxis es la de [F0-D15](../docs/adr/F0-D15-sintaxis-oficial.md), y los códigos, los del
@@ -50,11 +50,41 @@ CUMPLE: pasan todos sus programas. PARCIAL: pasa una parte. FALTA: no pasa ningu
 | D13 | Lo privado no sale de su módulo | CUMPLE | `d13_privado` `d13_campo_privado` `d13_reexportar_privado` `d13_tipo_no_exportado` `d13_reexportar` `d13_asociado_privado` `d13_cota_privada` `d13_trait_privado` `d13_argumento_privado` |
 | D13 | Definiciones sin principio | CUMPLE | `d13_alias_en_ciclo` `d13_tamano_infinito` `d13_tipo_recursivo_en_mapa` |
 
+## F3: control de la memoria
+
+Lo que el roadmap pide a esta fase y ya se ha hecho. Lo que falta está detrás.
+
+| Regla | Qué exige | Estado | Programas |
+|---|---|---|---|
+| EX03 | El programa oficial completo, por filas y por columnas, sin cambiar el algoritmo | FALTA | `ex03_por_columnas` `ex03_por_filas` |
+| T12 | Las dos disposiciones dan lo mismo: vacías, filas enteras, campos sueltos, salidas a medias y filas que no son struct | FALTA | `t12_tabla_vacia` `t12_fila_fuera` `t12_fila_entera` `t12_filas_y_salidas` `t12_tipos_en_filas` |
+| T12 | Las filas solo se cambian teniendo la tabla entera, y los errores lo explican | FALTA | `t12_cambiar_sin_vista` `t12_cambiar_por_row` `t12_prestar_row_con_edit` `t12_crecer_al_recorrer` `t12_disposiciones_distintas` `t12_indexar_tabla` `t12_disposicion_inventada` `t12_tabla_de_recursos` |
+| T11 | Una vista exclusiva: nadie más mira la tabla, y la vista no sale de su bloque | FALTA | `t11_copia_independiente` `t11_leer_durante_la_vista` `t11_dos_vistas` `t11_crecer_durante_la_vista` `t11_vista_que_escapa` `t11_entregar_la_vista` `t11_closure_que_guarda_la_vista` `t11_vista_de_let` `t11_vista_sin_with` `t11_with_de_otra_cosa` |
+| T04 y T11 | Preparar la vista y cambiar por ella no reserva; crecer sí, y `no_alloc` lo rechaza | FALTA | `t11_vista_sin_reserva` `t04_tabla_que_crece_sin_reservar` |
+| T10 | Regiones por bloque: se leen como un Array, se devuelven enteras y la capacidad agotada se ve | FALTA | `t10_region` `t10_region_con_textos` `t10_region_llena` `t10_region_negativa` `t10_regiones_anidadas` |
+| T10 | Nada de una región sale de ella: directo, en un campo, un error, una closure, un `value:`, un generador u otra región | FALTA | `t10_escape_directo` `t10_escape_a_region_ajena` `t10_escape_en_campo` `t10_escape_en_error` `t10_escape_en_closure` `t10_closure_que_presta` `t10_escape_en_valor` `t10_generador_con_region` `t10_mezclar_regiones` `t10_guardar_la_region` `t10_soltar_la_region` `t10_lista_que_no_es_array` `t10_dos_veces_la_misma` `t10_region_inventada` |
+| T10 y P05 | `no_alloc` cuenta las regiones y `no_heap_alloc` no | FALTA | `t10_region_sin_monton` `t10_no_alloc_en_region` `t10_abrir_sin_reservar` |
+| T03 | Arenas: un identificador viejo o de otra arena no llega a ningún nodo, tampoco al agotar las generaciones | FALTA | `t03_arena` `t03_generaciones_agotadas` `t03_fabricar_identificador` `t03_identificador_de_otro_tipo` `t03_copiar_arena` `t03_cambiar_dentro_de_edit` |
+
+Lo que falta de F3, por lo que más aporta:
+
+1. Rayos X de costes: que `nexo check` diga dónde reserva cada función. En la consola ya lo dice `:cost`.
+2. `dyn`: guardar juntos valores de tipos distintos que cumplen un trait.
+3. Derivación en `comptime` completa: leer JSON a un struct propio, límites y nombres de campo.
+4. Secuencia y mapa persistentes, e historial con deshacer y límite de versiones (T13).
+5. Clonar una escena entera de una arena a otra, con sus enlaces corregidos.
+6. SIMD escrito a mano. En `Soa` el compilador de C ya junta varias filas por instrucción cuando puede.
+7. La alternativa sin reserva de la unicidad: solo hará falta si las listas llegan a compartir memoria (D09).
+
+De F2 faltan los paquetes locales con su manifiesto, el puente con Python, `nexo doc`, el servidor para editores (hecho a
+medias y aplazado) y las listas que se copian solo al cambiarlas (D09). Los generadores, `fmt`, `test` y la consola ya
+están. Nada de eso hace falta para tablas y regiones: por eso se han hecho antes.
+
 ## Lo que no se mide aquí
 
 | Qué | Por qué |
 |---|---|
-| `dyn`, `region`, vistas prestadas (`from`, `retains`) y `Table` con almacenamiento intercambiable | F3. El objetivo EX03 corre con un `Array`: no cuenta como cumplido |
+| `dyn` y vistas prestadas (`from`, `retains`) | F3 |
 | `async` y tareas | F5 |
 | `add_proven` (D07) | No existe. Si se añade, tendrá que exigir una prueba, no una afirmación |
 | Dos revisores del corpus de F0, comprensión de los mensajes y aprobar F1 | Lo hacen personas. Pendiente |
