@@ -1,0 +1,54 @@
+// std.fs, std.cli y std.app, con nombres con acentos.
+use std.app;
+use std.cli;
+use std.console;
+use std.fs;
+
+fn Main() -> Result<(), app.Error> {
+    let base = "carpeta ñandú";
+    if fs.Exists(base) {
+        for nombre in fs.ListDir(base)? {
+            if not fs.IsDir("{base}/{nombre}") { fs.Delete("{base}/{nombre}")?; }
+        }
+    }
+    fs.CreateDir("{base}/dentro/más")?;
+    AssertEq(fs.IsDir(base), true);
+    let ruta = "{base}/año 🙂.txt";
+    fs.WriteText(ruta, "hola\r\n")?;
+    fs.AppendText(ruta, "adiós")?;
+    AssertEq(fs.ReadText(ruta)?, "hola\r\nadiós");
+    AssertEq(fs.ReadLines(ruta)?, ["hola", "adiós"]);
+    AssertEq(fs.Size(ruta)?, 12);
+    fs.WriteLines("{base}/b.txt", ["uno", "dos"])?;
+    AssertEq(fs.ReadText("{base}/b.txt")?, "uno\ndos\n");
+    AssertEq(fs.ListDir(base)?, ["año 🙂.txt", "b.txt", "dentro"]);
+    AssertEq(fs.Rename("{base}/b.txt", ruta), Err(-9203));
+    fs.Rename("{base}/b.txt", "{base}/c.txt")?;
+    AssertEq(fs.Exists("{base}/b.txt"), false);
+    AssertEq(fs.DeleteDir(base), Err(-9208));
+    AssertEq(fs.Delete(base), Err(-9204));
+    AssertEq(fs.ReadText("no hay"), Err(-9201));
+    AssertEq(app.Describe(-9201), "no existe el archivo o la carpeta");
+    AssertEq(app.Report(-9201), "no existe el archivo o la carpeta: no hay (-9201)");
+    AssertEq(app.Fail("mal"), -1);
+    AssertEq(app.Report(-1), "mal");
+    fs.Delete("{base}/c.txt")?;
+    fs.Delete(ruta)?;
+    fs.DeleteDir("{base}/dentro/más")?;
+    fs.DeleteDir("{base}/dentro")?;
+    fs.DeleteDir(base)?;
+
+    AssertEq(cli.Args(), ["uno", "dos y tres", "ñ"]);
+    AssertEq(cli.Get(1), Some("dos y tres"));
+    AssertEq(cli.Get(3), None);
+    AssertEq(cli.Require(3), Err(-9301));
+    AssertEq(cli.Positional(3, default: "x")?, "x");
+    AssertEq(console.Ask("¿nombre? ")?, "Íñigo");
+    AssertEq(console.ReadLine()?, Some(""));
+    AssertEq(console.ReadLine()?, Some("última"));
+    AssertEq(console.ReadLine()?, None);
+    console.PrintError("aviso")?;
+    let texto = fs.ReadText("no hay/años.txt")?;
+    Print(texto);
+    return Ok(());
+}

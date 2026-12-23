@@ -68,6 +68,7 @@ pub fn run(p: &Program, host: &mut Host) -> i32 {
         Err(error) => {
             let (name, text) = &p.files[at.file as usize];
             let (line, column, _) = crate::diag::position(text, at.start);
+            m.host.close_all();
             let _ = m.host.print_error(&format!("fallo: {} en {name}:{line}:{column}", error.0));
             101
         }

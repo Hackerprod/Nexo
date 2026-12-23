@@ -1,6 +1,7 @@
 //! `nexo run` y el ejecutable de `nexo build` deben dar la misma salida, los mismos errores
 //! y el mismo código en todos los programas del repositorio que compilan.
-//! Junto a `x.n` puede haber `x.in` (entrada), `x.args` (uno por línea) y `x.out` y `x.err` (lo esperado).
+//! La carpeta `datos` que haya al lado se copia donde corre cada programa.
+//! Junto a `x.n` puede haber `x.env.json` (entorno simulado), `x.in` (entrada), `x.args` (uno por línea) `x.out` y `x.err` (lo esperado).
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -46,9 +47,15 @@ fn compare(source: &Path, folder: &Path) -> Option<Result<(), String>> {
     let build = Command::new(NEXO).arg("build").arg(source).arg("-o").arg(&exe).output().unwrap();
     if !build.status.success() { return Some(Err(String::from_utf8_lossy(&build.stderr).chars().take(2000).collect())); }
     // Cada motor en su carpeta, porque los programas pueden escribir archivos.
+    let mocks = source.with_extension("env.json");
     let ran = |name: &str, command: &mut Command| {
+        if mocks.exists() { command.env("NEXO_MOCK_ENV", &mocks); }
         let place = folder.join(format!("{}-{name}", source.file_stem().unwrap().to_string_lossy()));
+        let _ = std::fs::remove_dir_all(&place);
         std::fs::create_dir_all(&place).unwrap();
+        for file in std::fs::read_dir(source.with_file_name("datos")).into_iter().flatten().flatten() {
+            std::fs::copy(file.path(), place.join(file.file_name())).unwrap();
+        }
         execute(command.current_dir(place), &input)
     };
     let a = ran("run", Command::new(NEXO).arg("run").arg(source).args(&args));
@@ -87,5 +94,8 @@ fn interpreter_and_executable_agree() {
     let skipped: Vec<_> = results.iter().filter(|r| r.1.is_none()).map(|r| r.0.as_str()).collect();
     let failed: Vec<_> = results.iter().filter_map(|(name, r)| Some(format!("== {name}\n{}", r.as_ref()?.as_ref().err()?))).collect();
     eprintln!("{} iguales, {} distintos, {} no compilan: {}", results.len() - skipped.len() - failed.len(), failed.len(), skipped.len(), skipped.join(" "));
+    // Los que siguen en una sintaxis anterior o piden bibliotecas que no existen.
+    let expected = ["26_ex01_herramienta.n", "27_ex02_http_json.n", "28_ex03_simulacion.n", "29_ex04_generador_roadmap.n"];
+    assert!(skipped.iter().all(|name| expected.contains(name)), "no compilan: {}", skipped.join(" "));
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }

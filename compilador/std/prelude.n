@@ -22,9 +22,6 @@ pub fn TryAdd(a: view I64, b: view I64) -> Result<I64, I64> {
     return Ok(a + b);
 }
 
-extend I64 {
-    pub fn TryAdd(self: view, other: view I64) -> Result<I64, I64> { return TryAdd(self, other); }
-}
 
 extend Option<T> {
     pub fn IsSome(self: view) -> Bool { match self { Some(_) => { return true; }, None => { return false; } } }
@@ -353,4 +350,132 @@ extend Map<K, V> {
         }
         return out;
     }
+}
+
+// Aritmética que avisa en vez de parar el programa: Err(30) si el resultado no cabe.
+extend I64 {
+    pub fn TryAdd(self: view, other: view I64) -> Result<I64, I64> { return TryAdd(self, other); }
+    pub fn TrySub(self: view, other: view I64) -> Result<I64, I64> {
+        if other < 0 and self > 9223372036854775807 + other { return Err(30); }
+        if other > 0 and self < -9223372036854775808 + other { return Err(30); }
+        return Ok(self - other);
+    }
+    pub fn TryMul(self: view, other: view I64) -> Result<I64, I64> {
+        if self == 0 or other == 0 { return Ok(0); }
+        let low = -9223372036854775808;
+        if self == low or other == low {
+            if self == 1 or other == 1 { return Ok(low); }
+            return Err(30);
+        }
+        // Con los dos signos fuera, el producto cabe si no pasa del máximo.
+        var a = self;
+        var b = other;
+        if a < 0 { a = -a; }
+        if b < 0 { b = -b; }
+        if a <= 9223372036854775807 / b { return Ok(self * other); }
+        // Un caso queda justo fuera: el mínimo.
+        if (self < 0) != (other < 0) and a - 1 == 9223372036854775807 / b and b * (a - 1) == 9223372036854775807 - (b - 1) { return Ok(low); }
+        return Err(30);
+    }
+}
+
+// Entorno simulado para pruebas. Las respuestas salen del archivo JSON que nombra la variable
+// NEXO_MOCK_ENV; sin él, o cuando se acaban, dan Err(-9000).
+@extern("mock_env") fn mockEnv() -> String;
+@extern("mock_next") fn mockNext(queue: view I64) -> I64;
+@extern("mock_id") fn mockId(r: view MockResource) -> I64;
+@extern("mock_log") fn mockLog(event: view String);
+@extern("parse_i64") fn mockNumber(s: view String, out: edit I64) -> I64;
+
+// Objetos `{...}` del primer nivel que hay en `text` hasta que se cierra la lista.
+fn MockObjects(text: view String) -> Array<String> {
+    var found: Array<String> = [];
+    var depth = 0;
+    var start = 0;
+    for at in 0..<text.ByteLen() {
+        let byte = text.ByteAt(at);
+        if byte == 123 {
+            if depth == 0 { start = at; }
+            depth += 1;
+        }
+        if byte == 125 {
+            depth -= 1;
+            if depth == 0 { Push(edit found, text.Cut(start, at + 1)); }
+        }
+        if byte == 93 and depth == 0 { break; }
+    }
+    return found;
+}
+// Siguiente respuesta de una cola, sin espacios: `{"ok":"12"}`.
+fn MockTake(key: view String, queue: view I64) -> String {
+    let env = mockEnv().Replace(" ", "").Replace("\n", "").Replace("\r", "").Replace("\t", "");
+    let head = "\"{key}\":[";
+    let at = env.Find(head, 0);
+    if at < 0 { return ""; }
+    let replies = MockObjects(env.Cut(at + head.ByteLen(), env.ByteLen()));
+    let next = mockNext(queue);
+    if next >= Len(replies) { return ""; }
+    return replies[next];
+}
+fn MockScalar(reply: view String) -> Result<I64, I64> {
+    var value = 0;
+    if reply.StartsWith("{{\"ok\":\"") {
+        Drop(mockNumber(reply.RemovePrefix("{{\"ok\":\"").RemoveSuffix("\"}}"), edit value));
+        return Ok(value);
+    }
+    if reply.StartsWith("{{\"ok\":") { return Ok(0); }
+    value = -9000;
+    Drop(mockNumber(reply.RemovePrefix("{{\"err\":\"").RemoveSuffix("\"}}"), edit value));
+    return Err(value);
+}
+
+pub fn MockRequest() -> Result<I64, I64> {
+    let reply = MockScalar(MockTake("mock_request", 0));
+    match reply {
+        Ok(value) => { mockLog("mock-io:request:ok:{value}"); },
+        Err(error) => { mockLog("mock-io:request:err:{error}"); }
+    }
+    return reply;
+}
+pub fn MockWriteI64(n: view I64) -> Result<(), I64> {
+    match MockScalar(MockTake("mock_write_i64", 1)) {
+        Ok(value) => {
+            mockLog("mock-io:write_i64:{n}:ok");
+            Print(n);
+            return Ok(());
+        },
+        Err(error) => {
+            mockLog("mock-io:write_i64:{n}:err:{error}");
+            return Err(error);
+        }
+    }
+}
+pub fn MockReply(status: view I64) -> Result<(), I64> {
+    match MockScalar(MockTake("mock_reply", 2)) {
+        Ok(value) => {
+            mockLog("mock-io:reply:{status}:ok");
+            return Ok(());
+        },
+        Err(error) => {
+            mockLog("mock-io:reply:{status}:err:{error}");
+            return Err(error);
+        }
+    }
+}
+pub fn MockReadRecords(r: view MockResource) -> Result<Array<Result<I64, I64>>, I64> {
+    let reply = MockTake("mock_read_records", 3);
+    let id = mockId(r);
+    if not reply.StartsWith("{{\"ok\":[") {
+        match MockScalar(reply) {
+            Ok(value) => { return Err(-9000); },
+            Err(error) => {
+                mockLog("mock-io:read_records:{id}:err:{error}");
+                return Err(error);
+            }
+        }
+    }
+    var records: Array<Result<I64, I64>> = [];
+    for record in MockObjects(reply.RemovePrefix("{{\"ok\":[")) { Push(edit records, MockScalar(record)); }
+    mockLog("mock-io:read_records:{id}:ok:{Len(records)}");
+    return Ok(records);
 }

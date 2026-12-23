@@ -1,0 +1,68 @@
+// Métodos de Array.
+struct Persona {
+    nombre: String;
+    edad: I64;
+}
+
+fn Main() {
+    var n = [5, 3, 9, 3];
+    AssertEq(n.Len(), 4);
+    AssertEq(n.Get(2), Some(9));
+    AssertEq(n.Get(4), None);
+    AssertEq(n.Get(-1), None);
+    AssertEq(n.First(), Some(5));
+    AssertEq(n.Last(), Some(3));
+    AssertEq(n.IndexOf(3), Some(1));
+    AssertEq(n.IndexOf(4), None);
+    AssertEq(n.Contains(9), true);
+    edit n.Sort();
+    AssertEq(n, [3, 3, 5, 9]);
+    edit n.Reverse();
+    AssertEq(n, [9, 5, 3, 3]);
+    AssertEq(edit n.Insert(1, 7), true);
+    AssertEq(edit n.Insert(5, 1), true);
+    AssertEq(edit n.Insert(0, 10), true);
+    AssertEq(edit n.Insert(99, 0), false);
+    AssertEq(n, [10, 9, 7, 5, 3, 3, 1]);
+    AssertEq(edit n.RemoveAt(0), Some(10));
+    AssertEq(edit n.RemoveAt(5), Some(1));
+    AssertEq(edit n.RemoveAt(5), None);
+    AssertEq(n, [9, 7, 5, 3, 3]);
+    AssertEq(n.Slice(1, 3), [7, 5]);
+    AssertEq(n.Slice(3, 99), [3, 3]);
+    edit n.Push(2);
+    AssertEq(edit n.Pop(), Some(2));
+    edit n.Clear();
+    AssertEq(n.IsEmpty(), true);
+    AssertEq(edit n.Pop(), None);
+    edit n.Sort();
+
+    var palabras = ["pera", "Ñu", "ajo", "uva", "", "pera"];
+    edit palabras.Sort();
+    AssertEq(palabras, ["", "ajo", "pera", "pera", "uva", "Ñu"]);
+
+    // Ordenar muchos: cada uno no mayor que el siguiente, y la suma no cambia.
+    var muchos: Array<I64> = [];
+    var x = 12345;
+    var antes = 0;
+    for i in 0..<3000 {
+        x = (x * 1103515245 + 12345) % 2147483648;
+        Push(edit muchos, x % 1000);
+        antes += x % 1000;
+    }
+    edit muchos.Sort();
+    var despues = muchos[0];
+    for i in 1..<muchos.Len() {
+        AssertEq(muchos[i - 1] <= muchos[i], true);
+        despues += muchos[i];
+    }
+    AssertEq(antes, despues);
+
+    var gente = [Persona("Ana", 30), Persona("Íñigo", 25)];
+    gente[1].edad += 1;
+    match gente.Get(1) {
+        Some(p) => { Print("{p.nombre} {p.edad}"); },
+        None => { Fail(); }
+    }
+    Print("listas bien");
+}

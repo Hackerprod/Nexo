@@ -1,5 +1,5 @@
 // Lista de tareas en la consola, guardada en un archivo de texto.
-// Uso: nexo run tareas.n -- [tareas.txt]
+// Uso: nexo run tareas.n [tareas.txt]
 use std.app;
 use std.cli;
 use std.console;

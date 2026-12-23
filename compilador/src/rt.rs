@@ -206,24 +206,33 @@ externs! {
         status(h.close(id))
     };
     // Recursos simulados: solo dejan constancia en la salida de errores.
-    "mock_open" => |a, h| {
-        h.mocks += 1;
-        let (id, tag) = (h.mocks, i(a, 0));
-        h.mock_event("open", id, tag);
-        Ext::Res(id, tag)
-    };
+    "mock_open" => |a, h| h.mock_open(i(a, 0));
+    "mock_blocking_open" => |a, h| h.mock_open(i(a, 0));
     "mock_inspect" => |a, h| {
         let Ext::Res(id, tag) = a[0] else { bad("MockResource") };
         h.mock_event("inspect", id, tag);
         Ext::Unit
     };
+    "mock_env" => |_, _| {
+        string(&std::env::var("NEXO_MOCK_ENV").ok().and_then(|path| read_text(&path).ok()).unwrap_or_default())
+    };
+    "mock_next" => |a, h| {
+        let queue = &mut h.mock_used[i(a, 0) as usize];
+        *queue += 1;
+        Ext::Int(*queue - 1)
+    };
+    "mock_id" => |a, _| Ext::Int(res(a, 0) - 1);
+    "mock_log" => |a, h| { let _ = h.print_error(s(a, 0)); Ext::Unit };
 }
 
 /// Suelta un recurso. Cerrar uno vacío o ya cerrado no hace nada.
 pub fn drop_resource(kind: &str, id: i64, tag: i64, host: &mut Host) {
     match kind {
         "File" => { let _ = host.close(id); }
-        _ => host.mock_event("close", id, tag),
+        _ => {
+            host.mocks_open.retain(|m| m.0 != id);
+            host.mock_event("close", id, tag);
+        }
     }
 }
 
@@ -366,6 +375,9 @@ pub struct Host {
     args: Vec<String>,
     files: Vec<Option<OpenFile>>,
     mocks: i64,
+    mocks_open: Vec<(i64, i64)>,
+    /// Respuestas ya usadas de cada cola simulada.
+    mock_used: [i64; 4],
     started: Instant,
     /// Último fallo con su ruta o mensaje, por si `Main` lo devuelve.
     last: (i64, String),
@@ -400,6 +412,8 @@ impl Host {
             args,
             files: Vec::new(),
             mocks: 0,
+            mocks_open: Vec::new(),
+            mock_used: [0; 4],
             started: Instant::now(),
             last: (0, String::new()),
         }
@@ -425,6 +439,19 @@ impl Host {
             .flush()
             .and_then(|()| self.errors.write_all(format!("{text}\n").as_bytes()))
             .map_err(|_| code::CONSOLE_WRITE)
+    }
+
+    fn mock_open(&mut self, tag: i64) -> Ext {
+        self.mocks += 1;
+        self.mock_event("open", self.mocks, tag);
+        self.mocks_open.push((self.mocks, tag));
+        Ext::Res(self.mocks, tag)
+    }
+
+    /// El programa falló: cierra lo que quedó abierto, del último al primero.
+    pub fn close_all(&mut self) {
+        while let Some((id, tag)) = self.mocks_open.pop() { self.mock_event("close", id, tag); }
+        for id in (1..=self.files.len() as i64).rev() { let _ = self.close(id); }
     }
 
     fn mock_event(&mut self, what: &str, id: i64, tag: i64) {

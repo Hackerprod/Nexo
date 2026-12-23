@@ -1,5 +1,5 @@
 // Busca un texto en los archivos de una carpeta y sus subcarpetas.
-// Uso: nexo run buscar.n -- texto [carpeta]
+// Uso: nexo run buscar.n texto [carpeta]
 use std.app;
 use std.cli;
 use std.console;
