@@ -74,13 +74,26 @@ static void nx_err_bytes(const char* p, nx_i64 n) { nx_out_flush(); nx_write_all
 /* ---- Fallos: terminan el proceso con código 101 ----
    Una posición empaqueta archivo (16 bits), línea (28) y columna (20). */
 static nx_u64 nx_here; /* posición de la última llamada a la biblioteca */
+/* Recursos abiertos, para cerrarlos si el programa falla: del último al primero. */
+typedef struct { nx_res r; void (*drop)(nx_res); } nx_live;
+static nx_live* nx_opened; static size_t nx_open_n, nx_open_c;
+static void nx_track(nx_res r, void (*drop)(nx_res)) {
+  if (nx_open_n == nx_open_c) { size_t c = nx_open_c ? nx_open_c * 2 : 16; nx_live* p = (nx_live*)realloc(nx_opened, c * sizeof *p); if (!p) { drop(r); return; } nx_opened = p; nx_open_c = c; }
+  nx_opened[nx_open_n].r = r; nx_opened[nx_open_n++].drop = drop;
+}
+static void nx_untrack(nx_i64 id, void (*drop)(nx_res)) {
+  size_t i; for (i = nx_open_n; i-- > 0;) if (nx_opened[i].r.id == id && nx_opened[i].drop == drop) {
+    memmove(nx_opened + i, nx_opened + i + 1, (--nx_open_n - i) * sizeof *nx_opened); return;
+  }
+}
+static void nx_close_all(void) { while (nx_open_n) { nx_live o = nx_opened[--nx_open_n]; o.drop(o.r); } }
 static NX_NORETURN NX_COLD void nx_fail(nx_u64 at, const char* msg) {
-  nx_out_flush();
+  nx_out_flush(); nx_close_all();
   fprintf(stderr, "fallo: %s en %s:%u:%u\n", msg, nx_files[at >> 48], (unsigned)(at >> 20 & 0xFFFFFFF), (unsigned)(at & 0xFFFFF));
   fflush(stderr); exit(101);
 }
 static NX_NORETURN NX_COLD void nx_panic(const char* msg) { nx_fail(nx_here, msg); }
-static NX_NORETURN NX_COLD void nx_oom(void) { nx_out_flush(); fputs("fallo: no queda memoria\n", stderr); fflush(stderr); exit(101); }
+static NX_NORETURN NX_COLD void nx_oom(void) { nx_out_flush(); nx_close_all(); fputs("fallo: no queda memoria\n", stderr); fflush(stderr); exit(101); }
 static NX_NORETURN NX_COLD void nx_fail_index(nx_u64 at, nx_i64 i, nx_bool big, nx_i64 n) {
   char b[128];
   if (big) snprintf(b, sizeof b, "índice %llu fuera de rango (longitud %lld)", (unsigned long long)i, (long long)n);

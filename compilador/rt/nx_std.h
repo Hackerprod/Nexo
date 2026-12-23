@@ -908,10 +908,12 @@ static inline int64_t nx_file_flush(NxFile *f) {
     f->n = 0;
     return good ? 0 : nx_os_error();
 }
+static inline void nx_drop_File(nx_res r);
 static inline int64_t nx_file_close(nx_res *r) {
     NxFile *f = (NxFile *)(intptr_t)r->id;
-    r->id = 0;
     if (!f) return 0;
+    nx_untrack(r->id, nx_drop_File);
+    r->id = 0;
     int64_t failed = f->mode ? nx_file_flush(f) : 0;
     nx_os_close(f->h);
     nx_free(f);
@@ -930,6 +932,7 @@ static inline int64_t nx_file_open(const nx_str *path, int64_t mode, nx_res *out
     nx_drop_File(*out);
     out->id = (int64_t)(intptr_t)f;
     out->tag = 0;
+    nx_track(*out, nx_drop_File);
     return 0;
 }
 static inline int64_t nx_file_read_line(const nx_res *r, nx_str *out) {
@@ -960,13 +963,16 @@ static inline void nx_mock_event(const char *what, const nx_res *r) {
     int n = snprintf(b, sizeof b, "mock-resource:%s:%lld:%lld\n", what, (long long)r->id - 1, (long long)r->tag);
     nx_err_bytes(b, n);
 }
+static inline void nx_drop_MockResource(nx_res r) { nx_untrack(r.id, nx_drop_MockResource); nx_mock_event("close", &r); }
+static inline void nx_drop_MockBlockingResource(nx_res r) { nx_drop_MockResource(r); }
 static inline nx_res nx_mock_open(int64_t tag) {
     nx_res r = { ++nx_mock_count, tag };
     nx_mock_event("open", &r);
+    nx_track(r, nx_drop_MockResource);
     return r;
 }
+static inline nx_res nx_mock_blocking_open(int64_t tag) { return nx_mock_open(tag); }
 static inline void nx_mock_inspect(const nx_res *r) { nx_mock_event("inspect", r); }
-static inline void nx_drop_MockResource(nx_res r) { nx_mock_event("close", &r); }
 static inline nx_str nx_mock_env(void) {
     nx_str text = nx_str_lit("");
     const char *path = getenv("NEXO_MOCK_ENV");

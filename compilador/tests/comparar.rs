@@ -1,7 +1,7 @@
 //! `nexo run` y el ejecutable de `nexo build` deben dar la misma salida, los mismos errores
 //! y el mismo código en todos los programas del repositorio que compilan.
 //! La carpeta `datos` que haya al lado se copia donde corre cada programa.
-//! Junto a `x.n` puede haber `x.env.json` (entorno simulado), `x.in` (entrada), `x.args` (uno por línea) y `x.out` y `x.err` (lo esperado).
+//! Junto a `x.n` puede haber `x.env.json` (entorno simulado), `x.in` (entrada), `x.args` (uno por línea) `x.out` y `x.err` (lo esperado).
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -16,6 +16,8 @@ fn sources() -> Vec<PathBuf> {
         .filter_map(|dir| std::fs::read_dir(root.join(dir)).ok())
         .flat_map(|dir| dir.flatten().map(|e| e.path()))
         .filter(|p| p.extension().is_some_and(|e| e == "n"))
+        // Uno pide entrada (su copia con `.in` está en tests/programas) y otro usa azar.
+        .filter(|p| !p.ends_with("21_aplicacion_registros.n") && !p.ends_with("adivina.n"))
         // Los módulos no se ejecutan solos.
         .filter(|p| std::fs::read_to_string(p).is_ok_and(|s| s.contains("fn Main"))).collect();
     found.sort();
@@ -58,6 +60,9 @@ fn compare(source: &Path, folder: &Path) -> Option<Result<(), String>> {
     };
     let a = ran("run", Command::new(NEXO).arg("run").arg(source).args(&args));
     let b = ran("exe", Command::new(&exe).args(&args));
+    // Un programa que usa el azar o el reloj no repite ni consigo mismo: solo se mira el código.
+    let again = ran("run", Command::new(NEXO).arg("run").arg(source).args(&args));
+    if again.stdout != a.stdout && a.status.code() == b.status.code() { return Some(Ok(())); }
     let show = |o: &Output| format!("código {:?}\n{}--\n{}", o.status.code(), String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
     if (a.status.code(), &a.stdout, &a.stderr) != (b.status.code(), &b.stdout, &b.stderr) {
         return Some(Err(format!("intérprete: {}\nejecutable: {}", show(&a), show(&b))));
