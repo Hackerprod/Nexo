@@ -4,6 +4,8 @@ use crate::own::{At, Draft, Node, Promise};
 use crate::diag::{Diag, R};
 use crate::ir::{self, CapMode, F, IntKind, T, TyDef};
 use crate::types::*;
+use crate::notes::{Named, Notes};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
@@ -182,7 +184,15 @@ pub struct Checker {
     entry: Option<F>,
     tests: Vec<Test>,
     not_tests: Vec<(String, ir::Loc)>,
+    /// El texto de un archivo que alguien tiene abierto, si no es el del disco.
+    open: Open,
+    /// Para el editor: sigue tras un error y apunta lo que ve.
+    pub notes: Option<RefCell<Notes>>,
+    /// Declaraciones que no dejaban seguir: su archivo y dónde empiezan.
+    skip: Vec<(String, u32)>,
 }
+/// Textos que valen en vez de los del disco.
+pub type Open = Rc<HashMap<std::path::PathBuf, String>>;
 
 /// Una prueba: función `Test…` de un módulo del programa, sin parámetros.
 pub struct Test {
@@ -207,19 +217,35 @@ pub const PRELUDE: usize = 0;
 
 /// Carga el programa cuya raíz es `path` y lo baja a IR.
 pub fn compile(path: &str, src: &str, need_main: bool) -> Result<ir::Program, Rejected> {
-    build(path, src, if need_main { Want::Main } else { Want::Check }).map(|t| t.program)
+    build(path, src, if need_main { Want::Main } else { Want::Check }, Open::default()).map(|t| t.program)
+}
+/// Los errores que da `nexo check`, con los textos de `open` en vez de los del disco.
+pub fn compile_open(path: &str, src: &str, open: Open) -> Result<ir::Program, Rejected> { build(path, src, Want::Check, open).map(|t| t.program) }
+
+/// Mira un programa que quizá está a medio escribir, para contestar al editor. Sigue tras cada
+/// error, así que los suyos no se enseñan: los buenos son los de `compile_open`.
+pub fn study(path: &str, src: &str, open: Open) -> Checker {
+    let mut skip = vec![];
+    loop {
+        let mut c = Checker::new(open.clone());
+        c.notes = Some(RefCell::default());
+        c.skip.clone_from(&skip);
+        let Err(e) = c.run(path, src, Want::Check) else { return c };
+        // Una declaración que no deja seguir se quita, y se vuelve a mirar el resto.
+        let text = c.files[e.file as usize].1.as_str();
+        let (name, starts) = (c.files[e.file as usize].0.clone(), crate::parse::parse_soft(e.file, crate::lex::lex_soft(e.file, text)));
+        let at = starts.iter().map(|d| d.0).rfind(|s| *s <= e.start).unwrap_or(0);
+        c.errors.push(*e);
+        if skip.len() >= 20 || skip.contains(&(name.clone(), at)) { return c; }
+        skip.push((name, at));
+    }
 }
 
 /// Como `compile` sin pedir `Main`, y busca las pruebas.
-pub fn compile_tests(path: &str, src: &str) -> Result<Tested, Rejected> { build(path, src, Want::Tests) }
+pub fn compile_tests(path: &str, src: &str) -> Result<Tested, Rejected> { build(path, src, Want::Tests, Open::default()) }
 
-fn build(path: &str, src: &str, want: Want) -> Result<Tested, Rejected> {
-    let mut c = Checker {
-        files: vec![], modules: vec![], types: Types::new(), owners: vec![], fns: vec![], adts: vec![], traits: vec![],
-        consts: vec![], defaults: HashMap::new(), aliases: vec![], methods: vec![], closures: vec![], funcs: vec![], instances: HashMap::new(),
-        queue: VecDeque::new(), errors: vec![], option: 0, result: 0, alias_stack: vec![], promises: vec![], drafts: HashMap::new(), foreign: vec![], links: vec![],
-        lang: Lang::default(), active: vec![], chosen: HashMap::new(), operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), looks: vec![], entry: None, tests: vec![], not_tests: vec![],
-    };
+fn build(path: &str, src: &str, want: Want, open: Open) -> Result<Tested, Rejected> {
+    let mut c = Checker::new(open);
     let r = c.run(path, src, want);
     if let Err(e) = r { c.errors.push(*e); }
     if !c.errors.is_empty() {
@@ -243,6 +269,19 @@ fn build(path: &str, src: &str, want: Want) -> Result<Tested, Rejected> {
 type Decls = Vec<(usize, Decl)>;
 
 impl Checker {
+    fn new(open: Open) -> Self {
+        Checker {
+            files: vec![], modules: vec![], types: Types::new(), owners: vec![], fns: vec![], adts: vec![], traits: vec![],
+            consts: vec![], defaults: HashMap::new(), aliases: vec![], methods: vec![], closures: vec![], funcs: vec![], instances: HashMap::new(),
+            queue: VecDeque::new(), errors: vec![], option: 0, result: 0, alias_stack: vec![], promises: vec![], drafts: HashMap::new(), foreign: vec![], links: vec![],
+            lang: Lang::default(), active: vec![], chosen: HashMap::new(), operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), looks: vec![], entry: None, tests: vec![], not_tests: vec![], open, notes: None, skip: vec![],
+        }
+    }
+    /// Apunta a qué se refiere un nombre, o de qué tipo es algo, si hay un editor mirando.
+    pub fn note(&self, file: u32, s: Span, n: Named) { if let Some(x) = &self.notes { x.borrow_mut().name(file, s, n); } }
+    pub fn note_ty(&self, file: u32, s: Span, t: T) { if let Some(x) = &self.notes { x.borrow_mut().ty(file, s, t); } }
+    /// Tras un error: `true` si lo guarda y hay que seguir.
+    pub fn go_on(&mut self, e: Box<Diag>) -> R<()> { if self.notes.is_some() { self.errors.push(*e); Ok(()) } else { Err(e) } }
     fn main_fn(&mut self) -> Option<F> {
         let root = self.root();
         match self.modules[root].items.get("Main") { Some((Item::Fn(f), _)) => self.instances.get(&(*f, vec![])).copied(), _ => None }
@@ -414,6 +453,10 @@ impl Checker {
         let id = self.modules.len();
         self.modules.push(Module { name, parent, file, items: HashMap::new(), uses: vec![], foreign: false });
         if src.len() > u32::MAX as usize / 2 { return Err(Diag::new(file, 0, 0, "NX-E0003", "archivo demasiado grande")); }
+        if self.notes.is_some() {
+            for (at, d) in crate::parse::parse_soft(file, crate::lex::lex_soft(file, src)) { if !self.skip.iter().any(|s| s.0 == path && s.1 == at) { decls.push((id, d)); } }
+            return Ok(id);
+        }
         let toks = crate::lex::lex(file, src)?;
         for d in crate::parse::parse(file, toks)? { decls.push((id, d)); }
         Ok(id)
@@ -429,12 +472,15 @@ impl Checker {
         }
         for (name, public, foreign, links) in mods {
             let file = dir.join(format!("{}.n", name.name));
-            let Ok(src) = std::fs::read_to_string(&file) else {
-                return Err(self.diag(m, name.span, "NX-E1321", format!("no encuentro el archivo del módulo: {}", file.display())));
+            let src = match self.open.get(&file) { Some(s) => Ok(s.clone()), None => std::fs::read_to_string(&file) };
+            let Ok(src) = src else {
+                self.go_on(self.diag(m, name.span, "NX-E1321", format!("no encuentro el archivo del módulo: {}", file.display())))?;
+                continue;
             };
             let full = format!("{}.{}", self.modules[m].name, name.name);
             let child = self.new_module(full, Some(m), &file.to_string_lossy(), &src, decls)?;
             self.modules[child].foreign = foreign;
+            self.note(self.modules[m].file, name.span, Named::Item(Item::Module(child)));
             for name in links {
                 let link = ir::Link { name, dir: p.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(std::path::Path::new(".")).into() };
                 if !self.links.contains(&link) { self.links.push(link); }
@@ -555,6 +601,7 @@ impl Checker {
     }
 
     fn collect(&mut self, decls: Decls) -> R<()> {
+        self.active = vec![vec![]; self.modules.len()];
         let mut fns = vec![];
         let mut consts = vec![];
         let mut blocks = vec![];
@@ -924,6 +971,7 @@ impl Checker {
             if d.is_gen && !(p.mode == Mode::Move || p.mode == Mode::View && self.types.scalar(ty)) {
                 return Err(self.diag(m, p.name.span, "NX-E1110", "un generador guarda sus parámetros: usa `move` para los valores que no son números ni Bool"));
             }
+            self.note_ty(self.modules[m].file, p.name.span, ty);
             params.push(PSig { name: p.name.name.clone(), mode: p.mode, ty, default: p.default.clone() });
         }
         let ret = match &d.ret { Some(t) => self.ty(t, &e)?, None => UNIT };
@@ -1219,8 +1267,9 @@ impl Checker {
         } else {
             match self.head(m, &p[0].name) { Some(i) => i, None => return Err(self.unknown(m, &p[0])) }
         };
+        self.note(self.modules[m].file, p[start - 1].span, Named::Item(it));
         for n in &p[start..] {
-            it = match self.step(m, it, n)? { Some(i) => i, None => return Err(self.diag(m, n.span, "NX-E0101", format!("no existe `{}` ahí", n.name))) };
+            it = match self.step(m, it, n)? { Some(i) => { self.note(self.modules[m].file, n.span, Named::Item(i)); i } None => return Err(self.diag(m, n.span, "NX-E0101", format!("no existe `{}` ahí", n.name))) };
         }
         Ok(it)
     }
@@ -1245,6 +1294,15 @@ impl Checker {
     // ---- Tipos ----
 
     pub fn ty(&mut self, t: &Type, e: &TyEnv) -> R<T> {
+        let r = self.ty_(t, e);
+        if self.notes.is_none() { return r; }
+        match r {
+            Ok(x) => { self.note_ty(self.modules[e.module].file, t.span, x); Ok(x) }
+            // Un tipo que no se entiende vale por cualquiera: el resto se mira igual.
+            Err(d) => { self.go_on(d)?; Ok(NEVER) }
+        }
+    }
+    fn ty_(&mut self, t: &Type, e: &TyEnv) -> R<T> {
         let (p, args) = match &t.kind {
             TypeKind::Unit => return Ok(UNIT),
             TypeKind::Path(p, a) => (p, a),

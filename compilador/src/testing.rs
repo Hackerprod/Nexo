@@ -127,18 +127,18 @@ fn run_tests(paths: &[PathBuf], filter: &str, limits: Limits, r: &mut Report) ->
 
 /// Los programas de unas carpetas: quién carga a quién.
 #[derive(Default)]
-struct Sources { mods: HashMap<PathBuf, Vec<String>>, roots: HashMap<PathBuf, Option<PathBuf>>, folders: HashMap<PathBuf, Vec<PathBuf>> }
+pub(crate) struct Sources { pub open: crate::check::Open, mods: HashMap<PathBuf, Vec<String>>, roots: HashMap<PathBuf, Option<PathBuf>>, folders: HashMap<PathBuf, Vec<PathBuf>> }
 
 impl Sources {
     fn mods(&mut self, f: &Path) -> &[String] {
         self.mods.entry(f.into()).or_insert_with(|| {
-            let src = std::fs::read_to_string(f).unwrap_or_default();
-            let decls = crate::lex::lex(0, src.strip_prefix('\u{feff}').unwrap_or(&src)).and_then(|t| crate::parse::parse(0, t)).unwrap_or_default();
-            decls.into_iter().filter_map(|d| match d { crate::ast::Decl::Mod { name, .. } => Some(name.name), _ => None }).collect()
+            let src = self.open.get(f).cloned().unwrap_or_else(|| std::fs::read_to_string(f).unwrap_or_default());
+            let decls = crate::parse::parse_soft(0, crate::lex::lex_soft(0, src.strip_prefix('\u{feff}').unwrap_or(&src)));
+            decls.into_iter().filter_map(|(_, d)| match d { crate::ast::Decl::Mod { name, .. } => Some(name.name), _ => None }).collect()
         })
     }
     /// El archivo principal del programa en que está `f`. Es `f` si nadie lo carga.
-    fn root(&mut self, f: &Path) -> PathBuf { self.parent(f).map_or_else(|| f.into(), |p| self.root(&p)) }
+    pub fn root(&mut self, f: &Path) -> PathBuf { self.parent(f).map_or_else(|| f.into(), |p| self.root(&p)) }
     /// Quién lo declara: un programa principal de su carpeta, o `red.n` para `red/http.n`.
     fn parent(&mut self, f: &Path) -> Option<PathBuf> {
         if let Some(known) = self.roots.get(f) { return known.clone(); }

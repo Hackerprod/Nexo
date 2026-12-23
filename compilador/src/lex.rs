@@ -35,20 +35,31 @@ const SYMBOLS: &[&str] = &[
     "}", "[", "]", ",", ":", ";", "?", "+", "-", "<", ">", "=", "@", ".", "*", "/", "%",
 ];
 
-pub fn lex(file: u32, src: &str) -> R<Vec<Token>> {
-    let mut lx = Lexer { file, src, i: 0 };
-    let mut out = vec![];
-    loop {
-        let t = lx.next(false)?;
-        let end = t.tok == Tok::Eof;
-        out.push(t);
-        if end { return Ok(out); }
-    }
-}
+pub fn lex(file: u32, src: &str) -> R<Vec<Token>> { Lexer { file, src, i: 0, soft: false }.all() }
+/// Para el editor: lo que no se entiende se salta, y un texto sin cerrar acaba con su línea.
+pub fn lex_soft(file: u32, src: &str) -> Vec<Token> { Lexer { file, src, i: 0, soft: true }.all().unwrap_or_default() }
 
-struct Lexer<'a> { file: u32, src: &'a str, i: usize }
+struct Lexer<'a> { file: u32, src: &'a str, i: usize, soft: bool }
 
 impl Lexer<'_> {
+    fn all(&mut self) -> R<Vec<Token>> {
+        let (mut out, mut nl) = (vec![], false);
+        loop {
+            let from = self.i;
+            let mut t = match self.next(false) {
+                Err(_) if self.soft => {
+                    nl |= self.src[from..self.i].contains(['\n', '\r']);
+                    if self.i == from { self.i += self.peek().map_or(0, char::len_utf8); }
+                    continue;
+                }
+                t => t?,
+            };
+            t.nl |= std::mem::take(&mut nl);
+            let end = t.tok == Tok::Eof;
+            out.push(t);
+            if end { return Ok(out); }
+        }
+    }
     fn err<X>(&self, a: usize, b: usize, m: impl Into<String>) -> R<X> {
         Err(Diag::new(self.file, a as u32, b as u32, "NX-E0001", m))
     }
@@ -119,6 +130,7 @@ impl Lexer<'_> {
         let mut text = String::new();
         loop {
             let at = self.i;
+            if self.soft && self.peek().is_none_or(|c| matches!(c, '\n' | '\r')) { parts.push(Part::Text(text)); return Ok(parts); }
             let Some(c) = self.peek() else { return self.err(open, self.i, "falta cerrar el texto con `\"`"); };
             self.i += c.len_utf8();
             match c {
@@ -136,23 +148,33 @@ impl Lexer<'_> {
                         Some('t') => '\t',
                         Some('"') => '"',
                         Some('\\') => '\\',
+                        _ if self.soft => { self.i = at + 1; '\\' }
                         _ => return self.err(at, self.i, "escape no válido; existen \\\" \\\\ \\n \\r \\t"),
                     });
                 }
                 '{' if self.peek() == Some('{') => { self.i += 1; text.push('{'); }
                 '}' if self.peek() == Some('}') => { self.i += 1; text.push('}'); }
+                '}' if self.soft => text.push('}'),
                 '}' => return self.hole(at, at + 1, "una `}` literal se escribe `}}`"),
                 '{' => {
                     if !text.is_empty() { parts.push(Part::Text(std::mem::take(&mut text))); }
                     let mut toks = vec![];
                     let mut depth = 0;
                     loop {
-                        let t = self.next(true)?;
+                        let t = match self.next(true) {
+                            Err(_) if self.soft => {
+                                // El hueco acaba aquí si acaba la línea; si no, se salta lo que sobra.
+                                match self.peek() { None | Some('\n' | '\r' | '/') => {} Some(c) => { self.i += c.len_utf8(); continue; } }
+                                Token { tok: Tok::Eof, start: self.i as u32, end: self.i as u32, nl: false }
+                            }
+                            t => t?,
+                        };
                         match &t.tok {
+                            Tok::Eof if self.soft => { toks.push(t); break; }
                             Tok::Eof => return self.hole(at, at + 1, "falta cerrar el hueco con `}`"),
                             Tok::Sym("{") => depth += 1,
                             Tok::Sym("}") if depth == 0 => {
-                                if toks.is_empty() { return self.hole(at, self.i, "hueco vacío: escribe una expresión entre las llaves"); }
+                                if toks.is_empty() && !self.soft { return self.hole(at, self.i, "hueco vacío: escribe una expresión entre las llaves"); }
                                 toks.push(Token { tok: Tok::Eof, start: t.start, end: t.start, nl: false });
                                 break;
                             }

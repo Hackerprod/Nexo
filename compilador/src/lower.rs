@@ -4,6 +4,7 @@ use crate::ast::*;
 use crate::check::*;
 use crate::diag::{Diag, R};
 use crate::ir::{Arg as IArg, Bin, CapMode, Const, F, Func, Inst, L, Loc, Local, Opnd, Place, Proj, T, Un};
+use crate::notes::Named;
 use crate::own::{At, Draft, Node, Promise};
 use crate::types::*;
 use std::rc::Rc;
@@ -94,6 +95,8 @@ pub struct Lower<'c> {
     given_in: L,
     /// Dónde aparece un valor de un tipo desmesurado.
     huge: Option<Span>,
+    /// Hubo un error y se siguió: lo bajado no vale.
+    failed: bool,
 }
 
 type Out<X> = R<X>;
@@ -205,7 +208,7 @@ impl<'c> Lower<'c> {
         let file = c.modules[module].file;
         Lower {
             c, module, file, env, locals: vec![], code: vec![], locs: vec![], at: Span::default(), vars: vec![], barrier: 0, cleanup: vec![],
-            borrows: vec![], released: vec![], loops: vec![], targets: vec![], ret: None, gen_item: None, dead: false, depth: 0, block_vars: 0, changes_own: Default::default(), names: vec![], given: vec![], draft: Draft::default(), given_in: 0, huge: None,
+            borrows: vec![], released: vec![], loops: vec![], targets: vec![], ret: None, gen_item: None, dead: false, depth: 0, block_vars: 0, changes_own: Default::default(), names: vec![], given: vec![], draft: Draft::default(), given_in: 0, huge: None, failed: false,
         }
     }
 
@@ -290,6 +293,7 @@ impl<'c> Lower<'c> {
 
     fn body(mut self, b: &Block, params: u32) -> R<(Func, Draft)> {
         self.stmts(b)?;
+        if self.failed { return Ok((Func { name: String::new(), params, ret: self.ret.unwrap_or(UNIT), locals: self.locals, code: vec![Inst::Fault(Opnd::Const(Const::Str("".into())))], locs: vec![Loc { file: self.file, start: b.span.start, end: b.span.end }], generator: None }, self.draft)); }
         self.at = Span { start: b.span.end.saturating_sub(1), end: b.span.end };
         if !self.dead {
             match self.ret {
@@ -324,12 +328,35 @@ impl<'c> Lower<'c> {
     fn stmts(&mut self, b: &Block) -> Out<()> {
         self.depth += 1;
         let outer = std::mem::replace(&mut self.block_vars, self.vars.len());
-        for s in &b.stmts { self.stmt(s)?; }
+        for s in &b.stmts { if self.c.notes.is_some() { self.stmt_soft(s)?; } else { self.stmt(s)?; } }
         self.block_vars = outer;
         self.depth -= 1;
         Ok(())
     }
 
+    /// Para el editor: una sentencia con un error no impide mirar las demás.
+    fn stmt_soft(&mut self, s: &Stmt) -> Out<()> {
+        let sc = self.push_scope();
+        let (loops, targets, depth, block, dead) = (self.loops.len(), self.targets.len(), self.depth, self.block_vars, self.dead);
+        let Err(e) = self.stmt(s) else { return Ok(()) };
+        self.failed = true;
+        self.c.go_on(e)?;
+        self.cleanup.truncate(sc.cleanup);
+        self.vars.truncate(sc.vars);
+        self.borrows.truncate(sc.borrows);
+        self.released.truncate(sc.released);
+        self.loops.truncate(loops);
+        self.targets.truncate(targets);
+        (self.depth, self.block_vars, self.dead) = (depth, block, dead);
+        if let StmtKind::Let { mutable, name, ty, .. } = &s.kind {
+            // La variable existe para lo que sigue, aunque su valor no se entienda.
+            let t = ty.as_ref().and_then(|t| self.ty(t).ok()).unwrap_or(NEVER);
+            let l = self.local(t, false, Some(name.name.clone()));
+            self.c.note_ty(self.file, name.span, t);
+            self.vars.push(Var { name: name.name.clone(), local: l, ty: t, kind: if *mutable { VarKind::Var } else { VarKind::Let } });
+        }
+        Ok(())
+    }
     fn stmt(&mut self, s: &Stmt) -> Out<()> {
         self.at = s.span;
         let (cm, bm) = (self.cleanup.len(), self.borrows.len());
@@ -341,6 +368,7 @@ impl<'c> Lower<'c> {
                 let want = match ty { Some(t) => Some(self.ty(t)?), None => None };
                 let v = self.expr(value, want)?;
                 if let Some(w) = want { self.expect(&v, w, value.span)?; }
+                self.c.note_ty(self.file, name.span, want.unwrap_or(v.ty));
                 if v.ty == NEVER {
                     // Nunca llega a tener valor, pero lo que sigue se comprueba igual: necesita su propio hueco.
                     let t = want.unwrap_or(NEVER);
@@ -556,6 +584,7 @@ impl<'c> Lower<'c> {
             if edit { return self.err(name.span, "NX-E0102", "un rango no se puede recorrer con `edit`"); }
             let (a, b, t) = self.pair(lo, hi)?;
             if !self.c.types.is_int(t) { return self.err(iter.span, "NX-E0102", format!("un rango es de enteros, no de `{}`", self.n(t))); }
+            self.c.note_ty(self.file, name.span, t);
             let i = self.local(t, false, Some(name.name.clone()));
             self.emit(Inst::Store(Place::local(i), a));
             let h = match b { Opnd::Const(_) => b, _ => { let h = self.tmp(t); self.emit(Inst::Store(Place::local(h), b)); Opnd::Local(h) } };
@@ -606,6 +635,7 @@ impl<'c> Lower<'c> {
             let mut el = pl;
             el.proj.push(Proj::Index(Opnd::Local(i)));
             let scalar = self.c.types.scalar(e) && !edit;
+            self.c.note_ty(self.file, name.span, e);
             let x = self.local(e, !scalar, Some(name.name.clone()));
             self.emit(if scalar { Inst::Copy(x, el) } else { Inst::Ref(x, el) });
             self.vars.push(Var { name: name.name.clone(), local: x, ty: e, kind: if edit { VarKind::Edit } else if scalar { VarKind::Let } else { VarKind::View } });
@@ -658,6 +688,7 @@ impl<'c> Lower<'c> {
         let out = self.br_false(Opnd::Local(c));
         self.loops.push(Loop { cleanup: self.cleanup.len(), breaks: vec![], conts: vec![] });
         let inner = self.push_scope();
+        self.c.note_ty(self.file, name.span, item);
         let x = self.local(item, false, Some(name.name.clone()));
         self.emit(Inst::Take(x, Place { base: o, proj: vec![Proj::Payload(1, 0)] }));
         if self.needs_drop(item) { self.cleanup.push(x); }
@@ -719,6 +750,11 @@ impl<'c> Lower<'c> {
 
     /// Nombre, campo o índice. `snapshot`: congela los índices porque luego pueden cambiar.
     fn place_expr(&mut self, e: &Expr, snapshot: bool) -> Out<Val> {
+        let v = self.place_expr_(e, snapshot)?;
+        self.c.note_ty(self.file, e.span, v.ty);
+        Ok(v)
+    }
+    fn place_expr_(&mut self, e: &Expr, snapshot: bool) -> Out<Val> {
         match &e.kind {
             ExprKind::Name(n) if let Some(v) = self.var(n).cloned() => {
                 let p = Place::local(v.local);
@@ -740,6 +776,7 @@ impl<'c> Lower<'c> {
                     return self.err(n.span, "NX-E1308", format!("el campo `{}` es privado", n.name));
                 }
                 let ty = self.c.parts(a, &args, 0)[i];
+                self.c.note(self.file, n.span, Named::Field(a, i));
                 let temp = v.temp;
                 let mut p = self.place(v);
                 p.proj.push(Proj::Field(i as u32));
@@ -983,6 +1020,7 @@ impl<'c> Lower<'c> {
         if self.depth > 2000 { return self.err(e.span, "NX-E0003", "expresión demasiado anidada"); }
         let v = self.expr_(e, want);
         self.depth -= 1;
+        if let Ok(v) = &v { self.c.note_ty(self.file, e.span, v.ty); }
         v
     }
     fn expr_(&mut self, e: &Expr, want: Option<T>) -> Out<Val> {
@@ -998,7 +1036,7 @@ impl<'c> Lower<'c> {
                 if let Some(v) = self.const_param(n) { return Ok(v); }
                 let id = Ident { name: n.clone(), span: e.span };
                 match self.c.head(self.module, n) {
-                    Some(it) => self.item_value(it, &[], e, want)?,
+                    Some(it) => { self.c.note(self.file, e.span, Named::Item(it)); self.item_value(it, &[], e, want)? }
                     None => {
                         if self.vars.iter().any(|v| v.name == *n) { return self.err(e.span, "NX-E0101", format!("`{n}` no se puede usar en un valor `comptime`")); }
                         if INTRINSICS.contains(&n.as_str()) || builtin(n).is_some() { return self.err(e.span, "NX-E0101", format!("`{n}` se usa llamándolo: `{n}(…)`")); }
@@ -1425,10 +1463,14 @@ impl<'c> Lower<'c> {
     /// Si la expresión es una ruta (`modulo.X`, `Tipo.Variante`), a qué se refiere.
     fn path_item(&mut self, e: &Expr) -> Out<Option<Item>> {
         match &e.kind {
-            ExprKind::Name(n) => Ok(if self.var(n).is_some() || self.env.names.iter().any(|x| x.0 == *n) { None } else { self.c.head(self.module, n) }),
+            ExprKind::Name(n) => {
+                let it = if self.var(n).is_some() || self.env.names.iter().any(|x| x.0 == *n) { None } else { self.c.head(self.module, n) };
+                if let Some(it) = it { self.c.note(self.file, e.span, Named::Item(it)); }
+                Ok(it)
+            }
             ExprKind::Field(b, n) => match self.path_item(b)? {
                 Some(it @ (Item::Module(_) | Item::Adt(_))) => match self.c.step(self.module, it, n)? {
-                    Some(i) => Ok(Some(i)),
+                    Some(i) => { self.c.note(self.file, n.span, Named::Item(i)); Ok(Some(i)) }
                     None => {
                         let Item::Adt(a) = it else { unreachable!() };
                         if self.c.static_method(a, &n.name).is_some() { return Ok(None); }
@@ -1556,6 +1598,7 @@ impl<'c> Lower<'c> {
         // `Tipo.Funcion()` declarada en un `extend`.
         if let ExprKind::Field(b, n) = &f.kind && let Some(Item::Adt(a)) = self.adt_of(b)? && self.c.step(self.module, Item::Adt(a), n)?.is_none() && let Some((id, _, _)) = self.c.static_method(a, &n.name) {
             no_recv(self)?;
+            self.c.note(self.file, n.span, Named::Item(Item::Fn(id)));
             self.visible(id, n)?;
             let total = self.c.owners[self.c.fns[id].owner as usize].names.len();
             let bt: Vec<T> = match &b.kind { ExprKind::Generic(_, t) => self.item_targs(&Item::Adt(a), t, b.span)?, _ => vec![] };
@@ -1654,6 +1697,7 @@ impl<'c> Lower<'c> {
         let two = matches!(c, Cap::PartialEq | Cap::Order);
         if args.len() != usize::from(two) { return self.err(e.span, "NX-E0111", if two { format!("`{}` recibe un argumento", n.name) } else { format!("`{}` no lleva argumentos", n.name) }); }
         if self.env.open { self.c.chosen.insert(key, Chosen::Trait(tr, vec![])); }
+        if let Some(f) = self.c.traits[tr].methods.get(&n.name) { self.c.note(self.file, n.span, Named::Item(Item::Fn(*f))); }
         let mark = self.borrows.len();
         let v = match args { [a] => self.freeze(v.clone(), &a.value), _ => v.clone() };
         if let VK::Place(p) = &v.k && !v.temp { self.borrows.push(Borrow { place: p.clone(), excl: false, why: "este método lo está leyendo", owner: None }); }
@@ -1765,6 +1809,7 @@ impl<'c> Lower<'c> {
                 _ => d,
             } });
         };
+        self.c.note(self.file, n.span, Named::Item(Item::Fn(f)));
         self.visible(f, n)?;
         let known = sol.iter().take_while(|x| x.is_some()).count();
         for (i, t) in targs.into_iter().enumerate() { if let Some(s) = sol.get_mut(known + i) { *s = Some(t); } else { return self.err(n.span, "NX-E0102", "sobran argumentos de tipo"); } }

@@ -38,7 +38,7 @@ pub enum Mark {
 
 /// Como `parse`, con las marcas del formateador: posición en el texto y papel.
 pub fn parse_marked(file: u32, toks: Vec<Token>) -> R<(Vec<Decl>, Vec<(u32, Mark)>)> {
-    let mut p = P { file, toks, i: 0, depth: 0, marks: vec![] };
+    let mut p = P { file, toks, i: 0, depth: 0, marks: vec![], soft: None };
     let mut out = vec![];
     while !p.at_eof() {
         let start = p.start();
@@ -54,11 +54,36 @@ pub fn parse_marked(file: u32, toks: Vec<Token>) -> R<(Vec<Decl>, Vec<(u32, Mark
     Ok((out, p.marks))
 }
 
+/// Para el editor: lo que se entiende de un archivo a medio escribir. Cada declaración va con
+/// dónde empieza. No da errores: esos son los de `parse`.
+pub fn parse_soft(file: u32, toks: Vec<Token>) -> Vec<(u32, Decl)> {
+    let mut p = P { file, toks, i: 0, depth: 0, marks: vec![], soft: Some(Soft::default()) };
+    let mut out = vec![];
+    while !p.at_eof() {
+        let (i, start) = (p.i, p.start());
+        p.depth = 0;
+        match p.decl() {
+            Ok(d) => out.push((start, d)),
+            Err(_) => {
+                if p.i == i { p.bump(); }
+                while !p.at_eof() && !(p.toks[p.i].nl && p.starts_decl()) { p.bump(); }
+            }
+        }
+    }
+    out
+}
+/// Cuántas veces seguidas se ha dado por escrito algo que falta en un mismo sitio.
+#[derive(Default)]
+struct Soft { at: usize, count: u32 }
+
 /// Dónde está escrito un contrato `with`.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Contract { Fn, Closure, Bound }
 
-struct P { file: u32, toks: Vec<Token>, i: usize, depth: u32, marks: Vec<(u32, Mark)> }
+struct P { file: u32, toks: Vec<Token>, i: usize, depth: u32, marks: Vec<(u32, Mark)>,
+    /// Sigue aunque falte algo.
+    soft: Option<Soft>,
+}
 
 fn show(t: &Tok) -> String {
     match t {
@@ -100,12 +125,34 @@ impl P {
         let t = &self.toks[self.i];
         Err(Diag::new(self.file, t.start, t.end, "NX-E0006", format!("{what} todavía no está disponible en esta versión de Nexo")))
     }
+    /// ¿Se puede seguir como si lo que falta estuviera? Unas pocas veces en cada sitio, para no quedarse ahí.
+    fn missing(&mut self) -> bool {
+        let i = self.i;
+        let Some(s) = &mut self.soft else { return false };
+        if s.at != i { *s = Soft { at: i, count: 0 }; }
+        s.count += 1;
+        s.count <= 6
+    }
+    /// ¿Empieza aquí una declaración? Dentro de una función estas palabras no abren nada.
+    fn starts_decl(&self) -> bool {
+        match self.t() {
+            Tok::Kw("fn" | "gen") => matches!(self.ahead(1).tok, Tok::Name(_) | Tok::Kw("fn")),
+            Tok::Kw("pub" | "struct" | "enum" | "trait" | "impl" | "extend" | "use" | "mod" | "const" | "type" | "unsafe") | Tok::Sym("@") => true,
+            _ => false,
+        }
+    }
     /// Marca el token en el que estamos.
     fn mark(&mut self, m: Mark) { self.marks.push((self.start(), m)); }
     fn need_as(&mut self, s: &str, m: Mark) -> R<()> { self.mark(m); self.need(s) }
-    fn need(&mut self, s: &str) -> R<()> { if self.eat(s) { Ok(()) } else { self.expected(&format!("`{s}`")) } }
-    fn need_kw(&mut self, s: &str) -> R<()> { if self.eat_kw(s) { Ok(()) } else { self.expected(&format!("`{s}`")) } }
+    fn need(&mut self, s: &str) -> R<()> { if self.eat(s) || self.missing() { Ok(()) } else { self.expected(&format!("`{s}`")) } }
+    fn need_kw(&mut self, s: &str) -> R<()> { if self.eat_kw(s) || self.missing() { Ok(()) } else { self.expected(&format!("`{s}`")) } }
     fn ident(&mut self, what: &str) -> R<Ident> {
+        if self.soft.is_some() {
+            // `x.` al final de una línea: lo de la siguiente no es el nombre que falta.
+            let t = &self.toks[self.i];
+            let dot = t.nl && self.i > 0 && match self.toks[self.i - 1].tok { Tok::Sym(".") => true, Tok::Sym(":") => self.ahead(1).tok == Tok::Sym(":"), _ => false };
+            if (dot || !matches!(t.tok, Tok::Name(_))) && self.missing() { let at = self.prev_end(); return Ok(Ident { name: String::new(), span: Span { start: at, end: at } }); }
+        }
         let t = &self.toks[self.i];
         let span = Span { start: t.start, end: t.end };
         match &t.tok {
@@ -127,6 +174,7 @@ impl P {
     fn terminator(&mut self) -> R<()> {
         if self.eat(";") { return Ok(()); }
         let t = &self.toks[self.i];
+        if self.soft.is_some() && (t.nl || matches!(t.tok, Tok::Eof | Tok::Sym("}"))) { return Ok(()); }
         if t.nl && t.tok != Tok::Eof {
             self.marks.push((self.prev_end(), Mark::End));
             return Ok(());
@@ -613,12 +661,34 @@ impl P {
         loop {
             while self.is(";") { self.mark(Mark::Drop); self.bump(); }
             if self.eat("}") { break; }
+            if self.soft.is_some() && (self.at_eof() || self.toks[self.i].nl && self.starts_decl()) {
+                // Falta su `}`: acaba donde empieza lo siguiente.
+                self.depth -= 1;
+                return Ok(Block { stmts, span: Span { start, end: self.start() } });
+            }
             if self.at_eof() { return self.expected("`}`"); }
             self.mark(Mark::Start);
-            stmts.push(self.stmt()?);
+            if self.soft.is_none() { stmts.push(self.stmt()?); continue; }
+            let (i, depth) = (self.i, self.depth);
+            match self.stmt() {
+                Ok(s) => { stmts.push(s); if self.i == i { self.bump(); } }
+                Err(_) => { self.depth = depth; self.skip_stmt(i); }
+            }
         }
         self.depth -= 1;
         Ok(Block { stmts, span: self.span(start) })
+    }
+
+    /// Pasa a la sentencia siguiente a la que empezaba en `from`, que no se entendió.
+    fn skip_stmt(&mut self, from: usize) {
+        if self.i == from { self.bump(); }
+        let mut open = 0;
+        while !self.at_eof() {
+            let t = &self.toks[self.i];
+            if t.nl && (open <= 0 || self.starts_decl()) { return; }
+            match t.tok { Tok::Sym("{") => open += 1, Tok::Sym("}") if open == 0 => return, Tok::Sym("}") => open -= 1, Tok::Sym(";") if open == 0 => return, _ => {} }
+            self.bump();
+        }
     }
 
     fn stmt(&mut self) -> R<Stmt> {
@@ -732,6 +802,12 @@ impl P {
             let pat = self.pattern()?;
             let guard = if self.eat_kw("if") { Some(self.expr()?) } else { None };
             self.need("=>")?;
+            if !self.is("{") && self.missing() {
+                let at = self.prev_end();
+                out.push(Arm { pat, guard, body: Block { stmts: vec![], span: Span { start: at, end: at } }, span: self.span(start) });
+                self.eat(",");
+                continue;
+            }
             if !self.is("{") {
                 return Err(Diag::new(self.file, self.start(), self.toks[self.i].end, "NX-E0002", "el cuerpo de un brazo de `match` va entre llaves")
                     .help("escribe `=> { … }`; para entregar un valor, `=> { value: x; }`"));
@@ -951,6 +1027,8 @@ impl P {
     fn try_type_args(&mut self) -> Option<Vec<Type>> {
         let (i, depth, marks) = (self.i, self.depth, self.marks.len());
         self.mark(Mark::Angle);
+        // Aquí un fallo quiere decir que era un «menor que».
+        let soft = self.soft.take();
         let saved = self.toks.get(i..(i + 64).min(self.toks.len())).map(<[Token]>::to_vec);
         self.bump();
         let mut out = vec![];
@@ -961,6 +1039,7 @@ impl P {
             self.mark(Mark::Angle);
             break self.eat(">") && ["(", ".", ";", ",", ")", "]", "}"].iter().any(|s| self.is(s));
         };
+        self.soft = soft;
         if ok { return Some(out); }
         if let Some(s) = saved { let n = s.len(); self.toks[i..i + n].clone_from_slice(&s); }
         self.i = i;
@@ -1004,9 +1083,9 @@ impl P {
                     out.push(match p {
                         Part::Text(s) => StrPart::Text(s),
                         Part::Hole(toks) => {
-                            let mut sub = P { file: self.file, toks, i: 0, depth: self.depth, marks: vec![] };
+                            let mut sub = P { file: self.file, toks, i: 0, depth: self.depth, marks: vec![], soft: self.soft.as_ref().map(|_| Soft::default()) };
                             let e = sub.expr()?;
-                            if !sub.at_eof() { return sub.expected("`}`"); }
+                            if !sub.at_eof() && sub.soft.is_none() { return sub.expected("`}`"); }
                             StrPart::Hole(e)
                         }
                     });
@@ -1063,6 +1142,7 @@ impl P {
             }
             Tok::Kw("if" | "match") => return self.err_here("encierra esta expresión entre paréntesis"),
             Tok::Kw("extension") => return self.unsupported("la llamada cualificada a una extensión"),
+            _ if self.missing() => { let at = self.prev_end(); return Ok(Expr { kind: ExprKind::Name(String::new()), span: Span { start: at, end: at } }); }
             _ => return self.expected("una expresión"),
         };
         Ok(self.mk(start, kind))

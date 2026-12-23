@@ -1,4 +1,4 @@
-use nexo::{cgen, check, diag, fmt, interp, ir, naming, rt, testing, toolchain};
+use nexo::{cgen, check, diag, fmt, interp, ir, lsp, naming, rt, testing, toolchain};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -13,6 +13,7 @@ Nexo
         --doc          ejecuta los ejemplos de los .md y de los comentarios
         --filter TEXTO solo las que lleven ese texto en el nombre
         --timeout S, --memory MB, --net, --json
+  nexo lsp                              ayuda para editores: habla LSP por la entrada y la salida
   nexo build programa.n [-o salida]     crea un ejecutable
         --debug        sin optimizar y con símbolos
         --cc RUTA      compilador de C que se usará
@@ -146,6 +147,7 @@ fn real_main() -> u8 {
         }
         "fmt" => format(&args[1..]),
         "test" => testing::main(&args[1..]),
+        "lsp" => lsp::main(),
         "test-caso" => testing::case(&args[1..]),
         "ir" => {
             let p = match load(&args[1], false, true) { Ok(p) => p, Err(c) => return c };

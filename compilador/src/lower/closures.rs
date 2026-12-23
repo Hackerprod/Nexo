@@ -56,6 +56,7 @@ impl Lower<'_> {
                 (None, Some(t)) => t,
                 _ => return self.err(p.name.span, "NX-E0113", format!("no sé de qué tipo es `{}`", p.name.name)).help2(&format!("escríbelo: `{}: {} Tipo`", p.name.name, mode_name(p.mode))),
             };
+            self.c.note_ty(self.file, p.name.span, t);
             params.push((p.name.name.clone(), p.mode, t));
         }
         let ret = match &c.ret { Some(t) => Some(self.ty(t)?), None => sig.and_then(|s| s.ret) };

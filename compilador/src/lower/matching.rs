@@ -40,11 +40,16 @@ impl Lower<'_> {
         let mut ends = vec![];
         let mut rows: Vec<Vec<Pt>> = vec![];
         let mut open = true;
+        // Un caso que no se entiende, con el editor mirando: ya no se sabe cuáles faltan ni sobran.
+        let mut unclear = false;
         for arm in arms {
             self.dead = entry;
             self.at = arm.pat.span;
             let (mut fails, mut binds) = (vec![], vec![]);
-            let pt = self.test(&arm.pat, &p, ty, &mut fails, &mut binds)?;
+            let pt = match self.test(&arm.pat, &p, ty, &mut fails, &mut binds) {
+                Ok(pt) => pt,
+                Err(e) => { self.c.go_on(e)?; self.failed = true; unclear = true; Pt::Any }
+            };
             for (i, b) in binds.iter().enumerate() {
                 if binds[..i].iter().any(|c| c.name.name == b.name.name) { return self.err(b.name.span, "NX-E0104", format!("`{}` aparece dos veces en el patrón", b.name.name)); }
             }
@@ -58,7 +63,7 @@ impl Lower<'_> {
                 self.guard_effects(from, drafted)?;
                 self.pop_scope(inner);
             }
-            if ty != NEVER && !self.useful(&rows, std::slice::from_ref(&pt), &[ty]) {
+            if ty != NEVER && !unclear && !self.useful(&rows, std::slice::from_ref(&pt), &[ty]) {
                 return self.err(arm.pat.span, "NX-E1304", "este caso no se alcanza nunca: los anteriores ya cubren todos sus valores").help2("quítalo, o ponlo antes");
             }
             if arm.guard.is_none() { rows.push(vec![pt]); }
@@ -74,7 +79,7 @@ impl Lower<'_> {
             open = !fails.is_empty();
             for f in fails { self.patch(f); }
         }
-        if ty != NEVER && let Some(w) = self.missing(&rows, &[ty]) {
+        if ty != NEVER && !unclear && let Some(w) = self.missing(&rows, &[ty]) {
             return self.err(Span { start: span.start, end: span.start + 5 }, "NX-E1304", format!("este `match` no contempla `{}`", w[0])).help2("añade ese caso, o `_ => { … }` para el resto");
         }
         self.at = span;
@@ -119,10 +124,11 @@ impl Lower<'_> {
                 Pt::Ctor(usize::from(*b), vec![])
             }
             PatKind::Bind(m, n) => {
-                if *m == Mode::View && let Some(Item::Variant(a, v)) = self.c.head(self.module, &n.name) { return self.ctor(a, v, &[], s, p, ty, fails, binds); }
+                if *m == Mode::View && let Some(it @ Item::Variant(a, v)) = self.c.head(self.module, &n.name) { self.c.note(self.file, n.span, Named::Item(it)); return self.ctor(a, v, &[], s, p, ty, fails, binds); }
                 if *m == Mode::View && let Ty::Adt(a, _) = self.c.types.get(ty) && let AdtBody::Enum(vs) = &self.c.adts[*a].decl.body && vs.iter().any(|v| v.name.name == n.name) {
                     return self.err(s, "NX-E0101", format!("`{}` aquí sería una variable nueva", n.name)).help2(&format!("para la variante escribe `{}.{}`", self.c.adts[*a].decl.name.name, n.name));
                 }
+                self.c.note_ty(self.file, n.span, ty);
                 binds.push(Bind { name: n.clone(), mode: *m, place: p.clone(), ty });
                 Pt::Any
             }

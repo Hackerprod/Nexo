@@ -296,6 +296,10 @@ impl Effects<'_> {
 
 pub fn check_effects(c: &mut Checker) -> Vec<Diag> {
     if c.promises.is_empty() { return vec![]; }
+    check_promises(c).1
+}
+/// Lo que hace cada función ya concreta, siguiendo sus llamadas, y las promesas rotas.
+pub fn check_promises(c: &mut Checker) -> (Vec<u8>, Vec<Diag>) {
     let (mut own, mut calls, mut first) = (vec![], vec![], HashMap::new());
     for k in 0..c.funcs.len() {
         let (mut e, mut to) = (0, vec![]);
@@ -350,7 +354,7 @@ pub fn check_effects(c: &mut Checker) -> Vec<Diag> {
     let mut seen = std::collections::HashSet::new();
     out.retain(|d| seen.insert((d.file, d.start, d.end, d.code)));
     out.sort_by_key(|d| (d.file, d.start));
-    out
+    (fx.all, out)
 }
 /// ¿Copiarlo reserva memoria? Un String comparte la suya.
 fn deep(c: &mut Checker, t: T) -> bool {
