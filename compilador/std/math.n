@@ -1,0 +1,14 @@
+// Matemáticas con F64.
+@extern("math_floor") pub fn Floor(x: view F64) -> F64;
+@extern("math_ceil") pub fn Ceil(x: view F64) -> F64;
+// Al entero más próximo; la mitad se aleja del cero.
+@extern("math_round") pub fn Round(x: view F64) -> F64;
+@extern("math_sqrt") pub fn Sqrt(x: view F64) -> F64;
+@extern("math_pow") pub fn Pow(base: view F64, exponent: view F64) -> F64;
+@extern("math_exp") pub fn Exp(x: view F64) -> F64;
+@extern("math_ln") pub fn Ln(x: view F64) -> F64;
+@extern("math_sin") pub fn Sin(x: view F64) -> F64;
+@extern("math_cos") pub fn Cos(x: view F64) -> F64;
+@extern("math_atan2") pub fn Atan2(y: view F64, x: view F64) -> F64;
+
+pub fn Pi() -> F64 { return 3.141592653589793; }

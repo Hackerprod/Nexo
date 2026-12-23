@@ -1,0 +1,16 @@
+// Funciones que crean texto. Las que parten de un texto son métodos de String.
+@extern("text_from_scalars") fn fromScalars(codes: view Array<I64>, out: edit String) -> I64;
+
+pub fn FromI64(n: view I64) -> String { return "{n}"; }
+pub fn FromF64(x: view F64) -> String { return "{x}"; }
+// Con un número fijo de decimales, de 0 a 17: `text.Fixed(2.5, 2)` es "2.50".
+@extern("text_fixed") pub fn Fixed(x: view F64, decimals: view I64) -> String;
+
+@extern("text_join") pub fn Join(parts: view Array<String>, separator: view String) -> String;
+
+pub fn FromScalars(codes: view Array<I64>) -> Result<String, I64> {
+    var text = "";
+    let code = fromScalars(codes, edit text);
+    if code != 0 { return Err(code); }
+    return Ok(text);
+}

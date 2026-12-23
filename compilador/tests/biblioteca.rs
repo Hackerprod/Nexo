@@ -25,7 +25,7 @@ fn write(value: &Ext) -> String {
         Ext::Str(v) => format!("s{}", hex(v)),
         Ext::Strs(v) => list("S", v.iter().map(|s| hex(s)).collect()),
         Ext::Ints(v) => list("I", v.iter().map(i64::to_string).collect()),
-        Ext::Res(v) => format!("r{}", i32::from(*v != 0)),
+        Ext::Res(v, _) => format!("r{}", i32::from(*v != 0)),
     }
 }
 
@@ -88,7 +88,7 @@ fn interpreted(calls: &[Call]) -> String {
     for (name, args) in calls {
         let mut args = args.clone();
         for arg in &mut args {
-            if let Ext::Res(id) = arg {
+            if let Ext::Res(id, _) = arg {
                 *id = open;
             }
         }
@@ -96,7 +96,7 @@ fn interpreted(calls: &[Call]) -> String {
         out += &write(&result);
         for arg in &args {
             out += &format!(" {}", write(arg));
-            if let Ext::Res(id) = arg {
+            if let Ext::Res(id, _) = arg {
                 open = *id;
             }
         }
@@ -234,6 +234,26 @@ fn numbers_match() {
     compare(&calls, &native(&[], script(&calls).as_bytes()), &interpreted(&calls));
 }
 
+#[test]
+fn errors_match() {
+    let mut calls: Vec<Call> = vec![];
+    for code in (-9310..-8990).chain(-3..45) {
+        calls.push(("app_describe", vec![Ext::Int(code)]));
+        calls.push(("app_report", vec![Ext::Int(code)]));
+    }
+    let report = |code| ("app_report", vec![Ext::Int(code)]);
+    calls.push(("fs_read_text", vec![s("no/existe.txt"), s("")]));
+    calls.extend([report(-9201), report(-9202)]);
+    calls.push(("fs_delete", vec![s("")]));
+    calls.extend([report(-9201), report(-9206)]);
+    calls.push(("app_fail", vec![s("falta el año")]));
+    calls.push(report(-1));
+    let shown = interpreted(&calls);
+    compare(&calls, &native(&[], script(&calls).as_bytes()), &shown);
+    assert!(shown.contains(&hex("no existe el archivo o la carpeta: no/existe.txt (-9201)")));
+    assert!(shown.ends_with(&format!("s{} i-1\n", hex("falta el año"))));
+}
+
 fn file_calls(root: &Path) -> Vec<Call> {
     let p = |name: &str| s(&format!("{}/{name}", root.display()));
     let (no, yes) = (Ext::Bool(false), Ext::Bool(true));
@@ -290,7 +310,7 @@ fn file_calls(root: &Path) -> Vec<Call> {
         calls.push(("fs_rename", vec![p("marca.txt"), s(bad)]));
     }
     // Archivos abiertos: escribir, añadir y leer por líneas, con una más larga que el búfer.
-    let file = || Ext::Res(0);
+    let file = || Ext::Res(0, 0);
     let long = "ñ".repeat(100_000);
     calls.push(("file_open", vec![p("abierto.txt"), Ext::Int(1), file()]));
     for line in ["uno", "", "\u{feff}no es marca", &long, "fin"] {

@@ -104,14 +104,14 @@ impl Drop for Workspace {
 fn find(chosen: Option<&str>) -> Option<Compiler> {
     let chosen = chosen.map(str::to_owned).or_else(|| std::env::var("NEXO_CC").ok()).filter(|s| !s.is_empty());
     if let Some(name) = chosen {
-        let program = in_path(&name).unwrap_or_else(|| name.into());
-        let stem = program.file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let found = in_path(&name);
+        let stem = Path::new(&name).file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
         if matches!(stem.as_str(), "cl" | "clang-cl") {
-            let env = if std::env::var_os("INCLUDE").is_some() { vec![] } else {
-                msvc_roots().iter().find_map(|root| msvc(root)).map_or(vec![], |c| c.env)
-            };
-            return Some(Compiler { program, style: Style::Msvc, env });
+            let studio = if std::env::var_os("INCLUDE").is_some() { None } else { msvc_roots().iter().find_map(|root| msvc(root)) };
+            let program = found.or_else(|| studio.as_ref().filter(|_| stem == "cl").map(|c| c.program.clone())).unwrap_or_else(|| name.into());
+            return Some(Compiler { program, style: Style::Msvc, env: studio.map_or(vec![], |c| c.env) });
         }
+        let program = found.unwrap_or_else(|| name.into());
         return Some(gnu(program));
     }
     if let Some(found) = ["clang", "gcc", "cc"].iter().find_map(|name| in_path(name)) { return Some(gnu(found)); }

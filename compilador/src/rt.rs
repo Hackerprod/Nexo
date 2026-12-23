@@ -1,7 +1,7 @@
 //! Funciones externas de `std/*.n` para el intérprete. `rt/nx_std.h` tiene las
 //! mismas en C; las dos deben dar el mismo resultado, y `tests/biblioteca.rs` lo
 //! comprueba. Una externa que puede fallar devuelve un código (0 = bien) y deja el
-//! valor en un parámetro `edit`. Los textos de los códigos están en `std/app.n`.
+//! valor en un parámetro `edit`.
 use std::fs;
 use std::io::{self, BufRead, BufReader, BufWriter, IsTerminal, Write};
 use std::path::Path;
@@ -18,8 +18,8 @@ pub enum Ext {
     Str(Rc<String>),
     Strs(Vec<Rc<String>>),
     Ints(Vec<i64>),
-    /// Recurso: 0 es vacío.
-    Res(u64),
+    /// Recurso: número (0 = vacío) y etiqueta.
+    Res(i64, i64),
 }
 
 /// Un parámetro `edit` se cambia dentro de `args`; quien llama lo escribe de vuelta.
@@ -28,6 +28,8 @@ pub type ExtFn = fn(&mut [Ext], &mut Host) -> Ext;
 /// Códigos de error. `END` no es un fallo: es el final de la entrada.
 pub mod code {
     pub const END: i64 = 1;
+    /// `app.Fail(mensaje)`.
+    pub const APP: i64 = -1;
     pub const CONSOLE_READ: i64 = -9001;
     pub const CONSOLE_WRITE: i64 = -9002;
     pub const PARSE_SYNTAX: i64 = -9101;
@@ -44,6 +46,33 @@ pub mod code {
     pub const IN_USE: i64 = -9209;
     pub const CLOSED: i64 = -9210;
     pub const OTHER_FILE: i64 = -9299;
+
+    pub fn describe(code: i64) -> Option<&'static str> {
+        Some(match code {
+            APP => "error del programa",
+            30 => "el resultado no cabe en I64",
+            CONSOLE_READ => "no se pudo leer de la consola",
+            CONSOLE_WRITE => "no se pudo escribir en la consola",
+            PARSE_SYNTAX => "el texto no es un número",
+            PARSE_RANGE => "el número no cabe en su tipo",
+            -9110 => "el corte se sale del texto",
+            -9111 => "el corte parte un carácter",
+            NOT_UTF8 => "el contenido no es texto UTF-8",
+            NOT_FOUND => "no existe el archivo o la carpeta",
+            DENIED => "no hay permiso",
+            EXISTS => "ya existe",
+            IS_DIR => "es una carpeta, no un archivo",
+            NOT_DIR => "no es una carpeta",
+            BAD_PATH => "la ruta no es válida",
+            DISK_FULL => "no queda espacio en el disco",
+            NOT_EMPTY => "la carpeta no está vacía",
+            IN_USE => "otro programa está usando el archivo",
+            CLOSED => "el archivo está cerrado o abierto para otra cosa",
+            OTHER_FILE => "falló la operación de archivo",
+            -9301 => "falta un argumento",
+            _ => return None,
+        })
+    }
 }
 
 macro_rules! externs {
@@ -123,6 +152,13 @@ externs! {
     "math_sin" => |a, _| Ext::Float(f(a, 0).sin());
     "math_cos" => |a, _| Ext::Float(f(a, 0).cos());
     "math_atan2" => |a, _| Ext::Float(f(a, 0).atan2(f(a, 1)));
+    // Errores.
+    "app_describe" => |a, _| match code::describe(i(a, 0)) {
+        Some(text) => string(text),
+        None => string(&format!("error {}", i(a, 0))),
+    };
+    "app_report" => |a, h| string(&h.report(i(a, 0)));
+    "app_fail" => |a, h| h.note(s(a, 0), code::APP);
     // Consola, argumentos y reloj.
     "console_write" => |a, h| status(h.print(s(a, 0), b(a, 1)));
     "console_write_error" => |a, h| status(h.print_error(s(a, 0)));
@@ -137,23 +173,26 @@ externs! {
     };
     "time_ticks" => |_, h| Ext::Int(h.started.elapsed().as_nanos() as i64);
     // Archivos. Cada una abre y cierra dentro de la llamada.
-    "fs_read_text" => |a, _| { let r = read_text(s(a, 0)).map(|t| string(&t)); put(a, 1, r) };
-    "fs_write_text" => |a, _| status(write_text(s(a, 0), s(a, 1), b(a, 2)));
+    "fs_read_text" => |a, h| { let r = read_text(s(a, 0)).map(|t| string(&t)); h.noted(a, 0, r, 1) };
+    "fs_write_text" => |a, h| h.note(s(a, 0), code_of(write_text(s(a, 0), s(a, 1), b(a, 2))));
     "fs_exists" => |a, _| Ext::Bool(exists(s(a, 0)));
     "fs_is_dir" => |a, _| Ext::Bool(is_dir(s(a, 0)));
-    "fs_size" => |a, _| { let r = size(s(a, 0)).map(Ext::Int); put(a, 1, r) };
-    "fs_list_dir" => |a, _| {
+    "fs_size" => |a, h| { let r = size(s(a, 0)).map(Ext::Int); h.noted(a, 0, r, 1) };
+    "fs_list_dir" => |a, h| {
         let r = list_dir(s(a, 0)).map(|names| strings(names.iter().map(String::as_str)));
-        put(a, 1, r)
+        h.noted(a, 0, r, 1)
     };
-    "fs_create_dir" => |a, _| status(create_dir(s(a, 0)));
-    "fs_delete" => |a, _| status(delete(s(a, 0)));
-    "fs_delete_dir" => |a, _| status(delete_dir(s(a, 0)));
-    "fs_rename" => |a, _| status(rename(s(a, 0), s(a, 1)));
+    "fs_create_dir" => |a, h| h.note(s(a, 0), code_of(create_dir(s(a, 0))));
+    "fs_delete" => |a, h| h.note(s(a, 0), code_of(delete(s(a, 0))));
+    "fs_delete_dir" => |a, h| h.note(s(a, 0), code_of(delete_dir(s(a, 0))));
+    "fs_rename" => |a, h| {
+        let failed = code_of(rename(s(a, 0), s(a, 1)));
+        h.note(s(a, if failed == code::EXISTS { 1 } else { 0 }), failed)
+    };
     // Archivo abierto: modo 0 leer, 1 escribir, 2 añadir.
     "file_open" => |a, h| match h.open(s(a, 0), i(a, 1)) {
-        Ok(id) => { a[2] = Ext::Res(id); Ext::Int(0) }
-        Err(failure) => Ext::Int(failure),
+        Ok(id) => { a[2] = Ext::Res(id, 0); Ext::Int(0) }
+        Err(failure) => h.note(s(a, 0), failure),
     };
     "file_read_line" => |a, h| match h.file_read_line(res(a, 0)) {
         Ok(None) => Ext::Int(code::END),
@@ -163,13 +202,13 @@ externs! {
     "file_write" => |a, h| status(h.file_write(res(a, 0), s(a, 1), b(a, 2)));
     "file_close" => |a, h| {
         let id = res(a, 0);
-        a[0] = Ext::Res(0);
+        a[0] = Ext::Res(0, 0);
         status(h.close(id))
     };
 }
 
 /// Suelta un recurso. Cerrar uno vacío o ya cerrado no hace nada.
-pub fn drop_resource(_kind: &str, id: u64, host: &mut Host) {
+pub fn drop_resource(_kind: &str, id: i64, host: &mut Host) {
     let _ = host.close(id);
 }
 
@@ -191,8 +230,8 @@ fn f(a: &[Ext], at: usize) -> f64 {
 fn b(a: &[Ext], at: usize) -> bool {
     match a[at] { Ext::Bool(v) => v, _ => bad("Bool") }
 }
-fn res(a: &[Ext], at: usize) -> u64 {
-    match a[at] { Ext::Res(v) => v, _ => bad("Resource") }
+fn res(a: &[Ext], at: usize) -> i64 {
+    match a[at] { Ext::Res(v, _) => v, _ => bad("Resource") }
 }
 fn string(text: &str) -> Ext {
     Ext::Str(Rc::new(text.to_owned()))
@@ -206,8 +245,11 @@ fn put(a: &mut [Ext], at: usize, result: Result<Ext, i64>) -> Ext {
         Err(failure) => Ext::Int(failure),
     }
 }
+fn code_of(result: Result<(), i64>) -> i64 {
+    result.err().unwrap_or(0)
+}
 fn status(result: Result<(), i64>) -> Ext {
-    Ext::Int(result.err().unwrap_or(0))
+    Ext::Int(code_of(result))
 }
 
 /// `-?[0-9]+`. La sintaxis se decide antes que el rango.
@@ -309,6 +351,8 @@ pub struct Host {
     args: Vec<String>,
     files: Vec<Option<OpenFile>>,
     started: Instant,
+    /// Último fallo con su ruta o mensaje, por si `Main` lo devuelve.
+    last: (i64, String),
 }
 
 enum OpenFile {
@@ -340,6 +384,7 @@ impl Host {
             args,
             files: Vec::new(),
             started: Instant::now(),
+            last: (0, String::new()),
         }
     }
 
@@ -370,12 +415,36 @@ impl Host {
         next_line(&mut self.input, &mut self.at_start, code::CONSOLE_READ)
     }
 
+    fn note(&mut self, detail: &str, failed: i64) -> Ext {
+        if failed != 0 {
+            self.last = (failed, detail.to_owned());
+        }
+        Ext::Int(failed)
+    }
+    fn noted(&mut self, a: &mut [Ext], path: usize, result: Result<Ext, i64>, out: usize) -> Ext {
+        match result {
+            Err(failed) => self.note(s(a, path), failed),
+            value => put(a, out, value),
+        }
+    }
+
+    /// Lo que sigue a `error: ` cuando `Main` devuelve `Err(failed)`.
+    pub fn report(&self, failed: i64) -> String {
+        let detail = (self.last.0 == failed).then_some(self.last.1.as_str());
+        match (code::describe(failed), detail) {
+            (_, Some(message)) if failed == code::APP => message.to_owned(),
+            (Some(text), Some(path)) => format!("{text}: {path} ({failed})"),
+            (Some(text), None) => format!("{text} ({failed})"),
+            (None, _) => failed.to_string(),
+        }
+    }
+
     /// Muestra lo pendiente. `false` si no se pudo escribir.
     pub fn flush(&mut self) -> bool {
         self.output.flush().is_ok()
     }
 
-    fn open(&mut self, path: &str, mode: i64) -> Result<u64, i64> {
+    fn open(&mut self, path: &str, mode: i64) -> Result<i64, i64> {
         check_file(path)?;
         let file = if mode == 0 {
             let file = fs::File::open(path).map_err(|e| failure(&e))?;
@@ -388,21 +457,21 @@ impl Host {
             self.files.push(None);
         }
         self.files[slot] = Some(file);
-        Ok(slot as u64 + 1)
+        Ok(slot as i64 + 1)
     }
 
-    fn file(&mut self, id: u64) -> Option<&mut OpenFile> {
+    fn file(&mut self, id: i64) -> Option<&mut OpenFile> {
         self.files.get_mut(usize::try_from(id).ok()?.checked_sub(1)?)?.as_mut()
     }
 
-    fn file_read_line(&mut self, id: u64) -> Result<Option<String>, i64> {
+    fn file_read_line(&mut self, id: i64) -> Result<Option<String>, i64> {
         match self.file(id) {
             Some(OpenFile::Read { file, at_start }) => next_line(file, at_start, code::OTHER_FILE),
             _ => Err(code::CLOSED),
         }
     }
 
-    fn file_write(&mut self, id: u64, text: &str, line: bool) -> Result<(), i64> {
+    fn file_write(&mut self, id: i64, text: &str, line: bool) -> Result<(), i64> {
         let Some(OpenFile::Write(file)) = self.file(id) else {
             return Err(code::CLOSED);
         };
@@ -411,7 +480,7 @@ impl Host {
             .map_err(|e| failure(&e))
     }
 
-    fn close(&mut self, id: u64) -> Result<(), i64> {
+    fn close(&mut self, id: i64) -> Result<(), i64> {
         let slot = usize::try_from(id).ok().and_then(|id| id.checked_sub(1));
         match slot.and_then(|slot| self.files.get_mut(slot)).and_then(Option::take) {
             Some(OpenFile::Write(mut file)) => file.flush().map_err(|e| failure(&e)),

@@ -1,0 +1,59 @@
+// Suma una columna de importes por categoría en un CSV separado por comas o por punto y coma.
+// Uso: nexo run sumar_csv.n -- gastos.csv categoria importe
+use std.app;
+use std.cli;
+use std.console;
+use std.fs;
+use std.map;
+use std.parse;
+use std.text;
+
+struct Total {
+    filas: I64;
+    suma: F64;
+}
+
+fn Columna(cabecera: view Array<String>, nombre: view String) -> Result<I64, app.Error> {
+    match cabecera.IndexOf(nombre) {
+        Some(posicion) => { return Ok(posicion); },
+        None => { return Err(app.Fail("no hay una columna «{nombre}»; hay: {text.Join(cabecera, ", ")}")); }
+    }
+}
+
+fn Main() -> Result<(), app.Error> {
+    let ruta = cli.Positional(0, default: "gastos.csv")?;
+    let categoria = cli.Positional(1, default: "categoria")?;
+    let importe = cli.Positional(2, default: "importe")?;
+
+    let lineas = fs.ReadLines(ruta)?;
+    if lineas.IsEmpty() { return Err(app.Fail("{ruta} está vacío")); }
+    var separador = ",";
+    if lineas[0].Contains(";") { separador = ";"; }
+
+    let cabecera = lineas[0].Split(separador);
+    let donde = Columna(cabecera, categoria)?;
+    let cuanto = Columna(cabecera, importe)?;
+
+    var totales = map.New<String, Total>();
+    var general = 0.0;
+    for n in 1..<lineas.Len() {
+        if lineas[n].Trim().IsEmpty() { continue; }
+        let campos = lineas[n].Split(separador);
+        if campos.Len() != cabecera.Len() {
+            return Err(app.Fail("la línea {n + 1} tiene {campos.Len()} campos y se esperaban {cabecera.Len()}"));
+        }
+        // Acepta la coma decimal cuando el separador es otro.
+        let valor = parse.F64(campos[cuanto].Trim().Replace(",", "."))?;
+        var total = totales.GetOr(campos[donde], Total(0, 0.0));
+        total.filas += 1;
+        total.suma += valor;
+        edit totales.Set(campos[donde], move total);
+        general += valor;
+    }
+
+    for e in totales.Entries() {
+        console.Println("{e.key.PadEnd(16)}{text.FromI64(e.value.filas).PadStart(5)}{text.Fixed(e.value.suma, 2).PadStart(12)}")?;
+    }
+    console.Println("{"TOTAL".PadEnd(21)}{text.Fixed(general, 2).PadStart(12)}")?;
+    return Ok(());
+}

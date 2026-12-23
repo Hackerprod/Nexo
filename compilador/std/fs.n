@@ -1,0 +1,66 @@
+// Archivos y carpetas. Cada función abre y cierra dentro de la llamada, también si falla.
+@extern("fs_read_text") fn readText(path: view String, out: edit String) -> I64;
+@extern("fs_write_text") fn writeText(path: view String, text: view String, append: view Bool) -> I64;
+@extern("fs_size") fn size(path: view String, out: edit I64) -> I64;
+@extern("fs_list_dir") fn listDir(path: view String, out: edit Array<String>) -> I64;
+@extern("fs_create_dir") fn createDir(path: view String) -> I64;
+@extern("fs_delete") fn delete(path: view String) -> I64;
+@extern("fs_delete_dir") fn deleteDir(path: view String) -> I64;
+@extern("fs_rename") fn rename(from: view String, to: view String) -> I64;
+
+fn Done(code: view I64) -> Result<(), I64> {
+    if code != 0 { return Err(code); }
+    return Ok(());
+}
+
+// Todo el archivo, que tiene que ser UTF-8. Quita la marca inicial (BOM) si la hay.
+pub fn ReadText(path: view String) -> Result<String, I64> {
+    var text = "";
+    let code = readText(path, edit text);
+    if code != 0 { return Err(code); }
+    return Ok(text);
+}
+pub fn ReadLines(path: view String) -> Result<Array<String>, I64> {
+    let text = ReadText(path)?;
+    return Ok(text.Lines());
+}
+
+// Crea el archivo o reemplaza su contenido.
+pub fn WriteText(path: view String, text: view String) -> Result<(), I64> { return Done(writeText(path, text, false)); }
+// Escribe cada línea con su salto.
+pub fn WriteLines(path: view String, lines: view Array<String>) -> Result<(), I64> {
+    var text = "";
+    for line in lines {
+        edit text.Append(line);
+        edit text.Append("\n");
+    }
+    return WriteText(path, text);
+}
+// Añade al final; crea el archivo si no existe.
+pub fn AppendText(path: view String, text: view String) -> Result<(), I64> { return Done(writeText(path, text, true)); }
+
+@extern("fs_exists") pub fn Exists(path: view String) -> Bool;
+@extern("fs_is_dir") pub fn IsDir(path: view String) -> Bool;
+
+// Tamaño en bytes.
+pub fn Size(path: view String) -> Result<I64, I64> {
+    var bytes = 0;
+    let code = size(path, edit bytes);
+    if code != 0 { return Err(code); }
+    return Ok(bytes);
+}
+
+// Nombres de lo que hay dentro, ordenados, sin la ruta.
+pub fn ListDir(path: view String) -> Result<Array<String>, I64> {
+    var names: Array<String> = [];
+    let code = listDir(path, edit names);
+    if code != 0 { return Err(code); }
+    return Ok(names);
+}
+// Crea también las carpetas de en medio. Si ya existe, no pasa nada.
+pub fn CreateDir(path: view String) -> Result<(), I64> { return Done(createDir(path)); }
+pub fn Delete(path: view String) -> Result<(), I64> { return Done(delete(path)); }
+// Solo si está vacía.
+pub fn DeleteDir(path: view String) -> Result<(), I64> { return Done(deleteDir(path)); }
+// Cambia el nombre o mueve. Falla si el destino ya existe.
+pub fn Rename(from: view String, to: view String) -> Result<(), I64> { return Done(rename(from, to)); }
