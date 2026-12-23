@@ -483,11 +483,12 @@ impl Checker {
                 if self.fns[*tf].decl.body.is_some() { continue; }
                 return Err(self.diag(m, span, "NX-E1318", format!("falta el método `{n}` que pide `{}`", self.traits[tid].name)));
             };
-            let mut args = vec![Some(self.methods[i].ty)];
-            args.extend(targs.iter().map(|t| Some(*t)));
-            // Los genéricos propios del método se corresponden por posición.
-            let own = self.own_params(f);
-            args.extend(own[self.owners[self.methods[i].owner as usize].names.len()..].iter().map(|t| Some(*t)));
+            // La firma del método nombra los parámetros del bloque con los suyos; los propios van por posición.
+            let own: Vec<_> = self.own_params(f).into_iter().map(Some).collect();
+            let block = self.methods[i].owner;
+            let (outer, rest) = own.split_at(self.owners[block as usize].names.len());
+            let mut args: Vec<_> = [self.methods[i].ty].iter().chain(&targs).map(|t| self.types.subst(*t, block, outer)).collect();
+            args.extend(rest);
             let (a, b) = (self.fns[*tf].sig.clone(), self.fns[f].sig.clone());
             let o = self.fns[*tf].owner;
             let same = a.params.len() == b.params.len()
