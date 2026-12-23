@@ -1,0 +1,13 @@
+// `match` con textos y métodos detrás de `?`.
+fn F(x: view String) -> Result<String, I64> { if x == "" { return Err(3); } return Ok(" {x} "); }
+fn Orden(o: view String) -> I64 { match o { "salir" => { return 0; }, "" => { return 1; }, s if s.StartsWith("a") => { return 2; }, _ => { return 3; } } }
+fn G() -> Result<I64, I64> { return Ok(move F("abc")?.Trim().ScalarLen() + F("z")?.Trim().ScalarLen()); }
+struct P { x: I64; }
+fn H() -> Result<Array<I64>, I64> { return Ok([4, 5]); }
+fn Main() -> Result<(), I64> {
+  Print(Orden("salir")); Print(Orden("")); Print(Orden("ab")); Print(Orden("b"));
+  Print(F("k")?.Trim()); Print(H()?[1]);
+  let o = Some("ñ"); match o { Some("ñ") => { Print("si"); }, Some(x) => { Print(x); }, None => {} }
+  let x = move F("q")?; Print(x);
+  return Ok(());
+}

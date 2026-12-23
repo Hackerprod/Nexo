@@ -1,0 +1,65 @@
+// Map: orden, borrado, crecimiento y claves de varios tipos.
+use std.map;
+
+fn Main() {
+    var m = map.New<String, I64>();
+    AssertEq(m.IsEmpty(), true);
+    AssertEq(m.Get("a"), None);
+    AssertEq(edit m.Remove("a"), None);
+    edit m.Set("uno", 1);
+    edit m.Set("dos", 2);
+    edit m.Set("tres", 3);
+    edit m.Set("uno", 11);
+    AssertEq(m.Keys(), ["uno", "dos", "tres"]);
+    AssertEq(m.Values(), [11, 2, 3]);
+    AssertEq(m.GetOr("cuatro", -1), -1);
+    AssertEq(edit m.Remove("uno"), Some(11));
+    AssertEq(m.Has("uno"), false);
+    AssertEq(m.Len(), 2);
+    edit m.Set("uno", 5);
+    AssertEq(m.Keys(), ["dos", "tres", "uno"]);
+    for e in m.Entries() { Print("{e.Key}={e.Value}"); }
+
+    // Copia independiente.
+    var copia = m;
+    edit copia.Set("dos", 0);
+    AssertEq(m.Get("dos"), Some(2));
+    edit m.Clear();
+    AssertEq(m.Len(), 0);
+    AssertEq(copia.Len(), 3);
+    edit m.Set("otra", 1);
+    AssertEq(m.Get("otra"), Some(1));
+
+    // Muchas altas y bajas contra un array que hace de modelo.
+    var modelo: Array<I64> = [];
+    for i in 0..<200 { Push(edit modelo, -1); }
+    var numeros = map.New<I64, I64>();
+    var x = 7;
+    for paso in 0..<5000 {
+        x = (x * 1103515245 + 12345) % 2147483648;
+        let clave = x / 8 % 200;
+        if x / 4096 % 3 == 0 {
+            let quitado = edit numeros.Remove(clave - 100);
+            if modelo[clave] < 0 { AssertEq(quitado, None); } else { AssertEq(quitado, Some(modelo[clave])); }
+            modelo[clave] = -1;
+        } else {
+            edit numeros.Set(clave - 100, paso);
+            modelo[clave] = paso;
+        }
+    }
+    var vivos = 0;
+    for i in 0..<200 {
+        AssertEq(numeros.GetOr(i - 100, -1), modelo[i]);
+        if modelo[i] >= 0 { vivos += 1; }
+    }
+    AssertEq(numeros.Len(), vivos);
+    AssertEq(numeros.Keys().Len(), vivos);
+
+    var listas = map.New<Bool, Array<String>>();
+    edit listas.Set(true, ["sí"]);
+    var lista = listas.GetOr(true, []);
+    Push(edit lista, "claro");
+    edit listas.Set(true, lista);
+    AssertEq(listas.Get(true), Some(["sí", "claro"]));
+    Print("mapa bien");
+}

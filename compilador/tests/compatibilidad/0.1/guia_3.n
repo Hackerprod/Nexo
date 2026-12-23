@@ -1,0 +1,23 @@
+struct Punto {
+    x: F64;
+    y: F64;
+}
+
+enum Forma {
+    Circulo(Punto, F64),
+    Caja(F64, F64)
+}
+
+extend Forma {
+    fn Area(self: view) -> F64 {
+        return match self {
+            Forma.Circulo(centro, radio) => { value: 3.14 * radio * radio; },
+            Forma.Caja(ancho, alto) => { value: ancho * alto; }
+        };
+    }
+}
+
+fn Main() {
+    let formas = [Forma.Circulo(Punto(x: 0.0, y: 0.0), 2.0), Forma.Caja(3.0, 4.0)];
+    for f in formas { Print(f.Area()); }
+}

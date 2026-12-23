@@ -1,0 +1,4 @@
+fn Main() {
+    let nombre = "Ana";
+    Print("Hola, {nombre}");
+}
