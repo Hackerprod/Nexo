@@ -238,7 +238,7 @@ DLL se copia junto al ejecutable. También vale un archivo de C: `@link("panel.c
 | `Option<Panel>`, `Option<String>` | lo mismo, y `None` es `NULL` |
 | `edit Option<Panel>` | `panel**`, donde C deja el puntero |
 | `view F` o `edit F` de una closure | función y `void*`, para usarla durante la llamada |
-| `move F` de una closure | igual, y C se la queda hasta que se cierre el recurso al que se la das |
+| `move F` de una closure | igual, y C se la queda hasta que se cierre el recurso que crea o recibe esa función |
 
 C recibe la closure como dos argumentos seguidos, la función y un `void*`, y devuelve ese `void*` como último argumento.
 Una closure que cambia lo que capturó con `copy` o `move` guarda su propio estado entre avisos.

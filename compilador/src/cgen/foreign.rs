@@ -90,6 +90,8 @@ impl Gen<'_> {
         let f = &self.p.foreign[i as usize];
         let d = self.base(l);
         let (mut before, mut list, mut after, mut owner) = (String::new(), vec![], String::new(), None);
+        // Dueño de lo que C se guarde: el recurso que crea la función o, si no crea, el que recibe.
+        let mut made = self.closes(self.inner(f.ret).unwrap_or(f.ret)).then(|| "r".to_owned());
         let mut kept = vec![];
         for (k, (arg, (mode, t))) in args.iter().zip(&f.params).enumerate() {
             // `x`: el lugar, o el valor si se entrega.
@@ -124,6 +126,7 @@ impl Gen<'_> {
                             format!("k{k}")
                         }
                         _ if *mode == Mode::Edit => {
+                            if self.closes(self.inner(*t).unwrap()) && made.is_none() { made = Some(format!("k{k}")); }
                             let _ = write!(before, "void* k{k}={x}.tag==1?{some}:0;");
                             let _ = write!(after, "{x}.tag=k{k}!=0;{some}=k{k};");
                             format!("&k{k}")
@@ -150,8 +153,7 @@ impl Gen<'_> {
             TyDef::Enum { .. } => format!("void* r={call};{d}.tag=r!=0;{d}.u.v1.f0=r;"),
             _ => format!("{d}={call};"),
         };
-        // Lo que C se guarda vive tanto como el recurso al que se le dio.
-        let owner = owner.unwrap_or_else(|| if self.closes(self.inner(f.ret).unwrap_or(f.ret)) { "r".into() } else { "0".into() });
+        let owner = made.or(owner).unwrap_or_else(|| "0".into());
         let kept: String = kept.iter().map(|k| format!("nx_c_keep({owner},{k});")).collect();
         format!("nx_here={at};nx_c_go();{{{before}{result}{kept}{after}}}")
     }

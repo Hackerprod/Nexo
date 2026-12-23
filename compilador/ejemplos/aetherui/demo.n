@@ -1,0 +1,29 @@
+@link("aether_core") unsafe mod aether;
+use std.fs;
+use aether.Doc;
+use aether.Estilos;
+use aether.Motor;
+use aether.Medida;
+
+fn Main() -> Result<(), String> {
+    let doc = Doc.Lee("<body><div id='fila'><button id='uno'>Aceptar</button><button id='dos'>Cancelar</button></div></body>")?;
+    var estilos = Estilos.Nuevo(400.0, 300.0)?;
+    let css = fs.ReadText("estilo.css").Value().OrErr("no puedo leer estilo.css")?;
+    let reglas = edit estilos.Css(css, 2)?;
+    Print("reglas: {reglas}");
+    let mapa = edit estilos.Mapa(doc)?;
+    let veces = 0;
+    var motor = Motor.Nuevo(fn [copy veces](t: view String, e: view aether.Estilo, max: view F32) -> Medida {
+        veces += 1;
+        if veces == 1 { Print("AetherUI pide medir: {t}"); }
+        return Medida(F32(t.ScalarLen()) * 8.0, 16.0, 12.0);
+    })?;
+    let r = edit motor.Maqueta(doc, mapa, 400.0, 300.0)?;
+    for id in ["fila", "uno", "dos"] {
+        let caja = r.Caja(doc.Busca(id).OrErr("no está {id}")?).OrErr("sin caja {id}")?;
+        Print("{id}: x {caja.X()}, y {caja.Y()}, {caja.Ancho()} x {caja.Alto()}");
+    }
+    let tocado = r.Toca(200.0, 40.0).OrErr("nada ahí")?;
+    Print("en 200,40 está: {tocado.Atributo("id").Or("?")}");
+    return Ok(());
+}
