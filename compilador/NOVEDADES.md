@@ -20,6 +20,11 @@ Ya está en `main`; saldrá con la 0.3.
   después de un error, y tiene `:type`, `:effects`, `:cost`, `:load` y `:reset`. Está en `GUIA.md`, «Probar cosas en la
   consola».
 
+**Corregido**
+
+- `nexo check` se caía con un programa que tenía a la vez un `with` y un generador que guarda un recurso y un texto o
+  una lista.
+
 **Pendiente en la consola**
 
 - Buscar en lo escrito y completar nombres con el tabulador. En Windows, las flechas ya recuperan lo anterior.
