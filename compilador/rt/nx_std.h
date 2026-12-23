@@ -175,6 +175,22 @@ static inline const char *nx_error_text(int64_t code) {
     case -9401: return "JSON mal escrito";
     case -9402: return "JSON no admite números infinitos ni NaN";
     case -9403: return "demasiadas listas u objetos anidados";
+    case -9501: return "la dirección tiene que ser `equipo:puerto`";
+    case -9502: return "no se encuentra el equipo";
+    case -9503: return "nadie atiende en esa dirección";
+    case -9504: return "se agotó el tiempo de espera";
+    case -9505: return "la conexión se cortó";
+    case -9506: return "el puerto ya está en uso";
+    case -9507: return "lo recibido pasa del tamaño permitido";
+    case -9508: return "el sistema no deja usar esa dirección";
+    case -9509: return "la dirección no es de este equipo";
+    case -9510: return "no hay camino hasta el equipo";
+    case -9599: return "falló la red";
+    case -9601: return "HTTP mal escrito";
+    case -9602: return "la URL tiene que ser como `http://equipo/ruta`";
+    case -9603: return "https:// todavía no está disponible";
+    case -9604: return "encabezado no válido";
+    case -9605: return "demasiados encabezados";
     default: return NULL;
     }
 }

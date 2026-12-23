@@ -10,6 +10,7 @@ pub mod interp;
 pub mod ir;
 pub mod lex;
 pub mod lower;
+pub mod net;
 pub mod own;
 pub mod parse;
 pub mod rt;

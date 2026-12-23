@@ -1013,6 +1013,8 @@ pub fn builtin(n: &str) -> Option<Ty> {
         "U8" => Ty::Int(IntKind::U8), "U16" => Ty::Int(IntKind::U16), "U32" => Ty::Int(IntKind::U32), "U64" => Ty::Int(IntKind::U64),
         "F32" => Ty::F32, "F64" => Ty::F64, "String" => Ty::String,
         "MockResource" => Ty::Resource("MockResource"), "MockBlockingResource" => Ty::Resource("MockBlockingResource"),
+        // Los envuelve la biblioteca: `net.Connection`, `net.Listener`.
+        "RawSocket" => Ty::Resource("RawSocket"),
         _ => return None,
     })
 }

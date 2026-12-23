@@ -8,6 +8,7 @@ pub const MODULES: &[(&str, &str)] = &[
     ("json", include_str!("../std/json.n")),
     ("map", include_str!("../std/map.n")),
     ("math", include_str!("../std/math.n")),
+    ("net", include_str!("../std/net.n")),
     ("parse", include_str!("../std/parse.n")),
     ("random", include_str!("../std/random.n")),
     ("text", include_str!("../std/text.n")),

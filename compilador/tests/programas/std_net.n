@@ -1,0 +1,56 @@
+// Un programa que habla consigo mismo: la conexión espera en la cola hasta que se atiende.
+use std.app
+use std.net
+
+fn Falla(address: view String) {
+    match net.Connect(address, timeoutMs: 3000) {
+        Ok(_) => { Print("conectado"); },
+        Err(e) => { Print(app.Report(e)); }
+    }
+}
+
+fn Main() -> Result<(), app.Error> {
+    let puerta = net.Listen("127.0.0.1:0")?;
+    let address = "127.0.0.1:{puerta.Port()}";
+    var cliente = net.Connect(address)?;
+    var servidor = puerta.Accept()?;
+    Print(servidor.Peer);
+
+    edit cliente.Write("hola ñandú\r\nsegunda\n\nresto€ y más")?;
+    Print(edit servidor.ReadLine()?);
+    Print(edit servidor.ReadLine()?);
+    Print(edit servidor.ReadLine()?);
+    Print(edit servidor.ReadBytes(5)?);
+    Print(edit servidor.ReadBytes(3)?);
+    // Un carácter partido entre dos trozos.
+    edit servidor.Take(5, 100)?;
+    edit cliente.Write("á!")?;
+    edit servidor.Take(5, 100)?;
+    Print(edit servidor.Taken()?);
+
+    // Límites de tamaño y de tiempo.
+    edit servidor.Write("0123456789\n")?;
+    Print((edit cliente.ReadLine(maxBytes: 5)).IsErr());
+    Print(edit cliente.ReadLine(maxBytes: 10)?);
+    edit cliente.Limit(50);
+    match edit cliente.ReadLine() { Err(e) => { Print(app.Report(e)); }, Ok(_) => { Print("?"); } }
+    edit cliente.Limit(0);
+
+    // Mucho texto de una vez, y el final de la conexión.
+    edit servidor.Write("x".Repeat(100000))?;
+    edit servidor.Write("\nfin")?;
+    Drop(move servidor);
+    match edit cliente.ReadLine(maxBytes: 200000)? { Some(x) => { Print(x.ByteLen()); }, None => { Print("?"); } }
+    Print(edit cliente.ReadAll()?);
+    Print(edit cliente.ReadLine()?);
+
+    Falla("sin puerto");
+    Falla("127.0.0.1:99999");
+    Falla("::1:80");
+    let otra = net.Listen("127.0.0.1:0")?;
+    let cerrado = otra.Port();
+    Drop(move otra);
+    match net.Connect("127.0.0.1:{cerrado}", timeoutMs: 5000) { Err(e) => { Print(app.Describe(e)); }, Ok(_) => { Print("?"); } }
+    match net.Listen(address) { Err(e) => { Print(app.Describe(e)); }, Ok(_) => { Print("?"); } }
+    return Ok(());
+}

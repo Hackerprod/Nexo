@@ -47,7 +47,7 @@ pub fn build(code: &str, options: &Options) -> Result<(), String> {
             command.args(["-std=gnu11", "-w", "-fno-strict-aliasing"]);
             command.args(if options.debug { ["-O0", "-g"] } else { ["-O2", "-DNDEBUG"] });
             command.arg(&source).arg("-o").arg(&made);
-            if !cfg!(windows) { command.args(["-pthread", "-lm"]); }
+            command.args(if cfg!(windows) { &["-lws2_32"][..] } else { &["-pthread", "-lm"] });
         }
         Style::Msvc => {
             command.args(["/nologo", "/std:c11", "/utf-8", "/TC", "/w", "/MT"]);

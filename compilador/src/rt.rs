@@ -2,6 +2,7 @@
 //! mismas en C; las dos deben dar el mismo resultado, y `tests/biblioteca.rs` lo
 //! comprueba. Una externa que puede fallar devuelve un código (0 = bien) y deja el
 //! valor en un parámetro `edit`.
+use crate::net;
 use std::fs;
 use std::io::{self, BufRead, BufReader, BufWriter, IsTerminal, Write};
 use std::path::Path;
@@ -46,6 +47,17 @@ pub mod code {
     pub const IN_USE: i64 = -9209;
     pub const CLOSED: i64 = -9210;
     pub const OTHER_FILE: i64 = -9299;
+    pub const BAD_ADDRESS: i64 = -9501;
+    pub const NO_HOST: i64 = -9502;
+    pub const REFUSED: i64 = -9503;
+    pub const TIMEOUT: i64 = -9504;
+    pub const CUT: i64 = -9505;
+    pub const PORT_IN_USE: i64 = -9506;
+    pub const TOO_LONG: i64 = -9507;
+    pub const PORT_DENIED: i64 = -9508;
+    pub const NOT_LOCAL: i64 = -9509;
+    pub const UNREACHABLE: i64 = -9510;
+    pub const OTHER_NET: i64 = -9599;
 
     pub fn describe(code: i64) -> Option<&'static str> {
         Some(match code {
@@ -73,6 +85,22 @@ pub mod code {
             -9401 => "JSON mal escrito",
             -9402 => "JSON no admite números infinitos ni NaN",
             -9403 => "demasiadas listas u objetos anidados",
+            BAD_ADDRESS => "la dirección tiene que ser `equipo:puerto`",
+            NO_HOST => "no se encuentra el equipo",
+            REFUSED => "nadie atiende en esa dirección",
+            TIMEOUT => "se agotó el tiempo de espera",
+            CUT => "la conexión se cortó",
+            PORT_IN_USE => "el puerto ya está en uso",
+            TOO_LONG => "lo recibido pasa del tamaño permitido",
+            PORT_DENIED => "el sistema no deja usar esa dirección",
+            NOT_LOCAL => "la dirección no es de este equipo",
+            UNREACHABLE => "no hay camino hasta el equipo",
+            OTHER_NET => "falló la red",
+            -9601 => "HTTP mal escrito",
+            -9602 => "la URL tiene que ser como `http://equipo/ruta`",
+            -9603 => "https:// todavía no está disponible",
+            -9604 => "encabezado no válido",
+            -9605 => "demasiados encabezados",
             _ => return None,
         })
     }
@@ -209,6 +237,27 @@ externs! {
         a[0] = Ext::Res(0, 0);
         status(h.close(id))
     };
+    // Red. Una conexión que no se pudo abrir es un recurso vacío.
+    "net_listen" => |a, h| { let r = net::listen(s(a, 0), i(a, 1)); h.socket(a, 2, r) };
+    "net_connect" => |a, h| { let r = net::connect(s(a, 0), i(a, 1), i(a, 2)); h.socket(a, 3, r) };
+    "net_accept" => |a, h| {
+        // Lo escrito se ve antes de esperar.
+        h.flush();
+        let r = h.sockets.get(res(a, 0)).ok_or(code::OTHER_NET).and_then(|l| l.accept(i(a, 1)));
+        let r = r.map(|(socket, from)| { a[2] = string(&from); socket });
+        h.socket(a, 3, r)
+    };
+    "net_port" => |a, h| Ext::Int(h.sockets.get(res(a, 0)).map_or(0, |x| x.port()));
+    "net_times" => |a, h| { if let Ok(c) = h.stream(a) { c.set_times(i(a, 1), i(a, 2)); } Ext::Unit };
+    "net_read_line" => |a, h| match h.stream(a).and_then(|c| c.read_line(i(a, 1))) {
+        Ok(None) => Ext::Int(code::END),
+        Ok(Some(line)) => put(a, 2, Ok(string(&line))),
+        Err(failure) => Ext::Int(failure),
+    };
+    "net_take" => |a, h| status(h.stream(a).and_then(|c| c.take(i(a, 1), i(a, 2))));
+    "net_taken" => |a, h| { let r = h.stream(a).and_then(|c| c.taken()).map(|t| string(&t)); put(a, 1, r) };
+    "net_write" => |a, h| status(h.stream(a).and_then(|c| c.write(s(a, 1))));
+    "net_finish" => |a, h| { if let Ok(c) = h.stream(a) { c.finish(); } Ext::Unit };
     // Recursos simulados: solo dejan constancia en la salida de errores.
     "mock_open" => |a, h| h.mock_open(i(a, 0));
     "mock_blocking_open" => |a, h| h.mock_open(i(a, 0));
@@ -233,6 +282,7 @@ externs! {
 pub fn drop_resource(kind: &str, id: i64, tag: i64, host: &mut Host) {
     match kind {
         "File" => { let _ = host.close(id); }
+        "RawSocket" => host.sockets.close(id),
         _ => {
             host.mocks_open.retain(|m| m.0 != id);
             host.mock_event("close", id, tag);
@@ -378,6 +428,7 @@ pub struct Host {
     at_start: bool,
     args: Vec<String>,
     files: Vec<Option<OpenFile>>,
+    sockets: Sockets,
     mocks: i64,
     mocks_open: Vec<(i64, i64)>,
     /// Respuestas ya usadas de cada cola simulada.
@@ -390,6 +441,25 @@ pub struct Host {
 enum OpenFile {
     Read { file: BufReader<fs::File>, at_start: bool },
     Write(BufWriter<fs::File>),
+}
+
+/// Conexiones abiertas; el número del recurso es su posición más uno.
+#[derive(Default)]
+struct Sockets(Vec<Option<net::Socket>>);
+
+impl Sockets {
+    fn add(&mut self, socket: net::Socket) -> i64 {
+        let slot = self.0.iter().position(Option::is_none).unwrap_or(self.0.len());
+        if slot == self.0.len() { self.0.push(None); }
+        self.0[slot] = Some(socket);
+        slot as i64 + 1
+    }
+    fn get(&mut self, id: i64) -> Option<&mut net::Socket> {
+        self.0.get_mut(usize::try_from(id).ok()?.checked_sub(1)?)?.as_mut()
+    }
+    fn close(&mut self, id: i64) {
+        if let Some(slot) = usize::try_from(id).ok().and_then(|id| id.checked_sub(1)).and_then(|i| self.0.get_mut(i)) { *slot = None; }
+    }
 }
 
 impl Host {
@@ -415,6 +485,7 @@ impl Host {
             at_start: true,
             args,
             files: Vec::new(),
+            sockets: Sockets::default(),
             mocks: 0,
             mocks_open: Vec::new(),
             mock_used: [0; 4],
@@ -445,6 +516,15 @@ impl Host {
             .map_err(|_| code::CONSOLE_WRITE)
     }
 
+    /// Guarda lo abierto y deja el código en `a[at]`.
+    fn socket(&mut self, a: &mut [Ext], at: usize, made: Result<net::Socket, i64>) -> Ext {
+        a[at] = Ext::Int(made.as_ref().err().copied().unwrap_or(0));
+        Ext::Res(made.map_or(0, |x| self.sockets.add(x)), 0)
+    }
+    fn stream(&mut self, a: &[Ext]) -> Result<&mut net::Stream, i64> {
+        self.sockets.get(res(a, 0)).and_then(net::Socket::stream).ok_or(code::OTHER_NET)
+    }
+
     fn mock_open(&mut self, tag: i64) -> Ext {
         self.mocks += 1;
         self.mock_event("open", self.mocks, tag);
@@ -456,6 +536,7 @@ impl Host {
     pub fn close_all(&mut self) {
         while let Some((id, tag)) = self.mocks_open.pop() { self.mock_event("close", id, tag); }
         for id in (1..=self.files.len() as i64).rev() { let _ = self.close(id); }
+        self.sockets = Sockets::default();
     }
 
     fn mock_event(&mut self, what: &str, id: i64, tag: i64) {

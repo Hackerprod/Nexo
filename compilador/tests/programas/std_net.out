@@ -1,0 +1,18 @@
+127.0.0.1
+Some(hola ñandú)
+Some(segunda)
+Some()
+resto
+€
+ y másá!
+true
+Some(0123456789)
+se agotó el tiempo de espera (-9504)
+100000
+fin
+None
+la dirección tiene que ser `equipo:puerto`: sin puerto (-9501)
+la dirección tiene que ser `equipo:puerto`: 127.0.0.1:99999 (-9501)
+la dirección tiene que ser `equipo:puerto`: ::1:80 (-9501)
+nadie atiende en esa dirección
+el puerto ya está en uso
