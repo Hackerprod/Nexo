@@ -4,6 +4,8 @@ use crate::own::{At, Draft, Node, Promise};
 use crate::diag::{Diag, R};
 use crate::ir::{self, CapMode, F, IntKind, T, TyDef};
 use crate::types::*;
+use crate::notes::{Named, Notes};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
 
@@ -186,7 +188,13 @@ pub struct Checker {
     pub entry: Option<F>,
     tests: Vec<Test>,
     not_tests: Vec<(String, ir::Loc)>,
+    /// El texto de un archivo que alguien tiene abierto, si no es el del disco.
+    open: Open,
+    /// Lo que se apunta de cada nombre, si alguien lo pide.
+    pub notes: Option<RefCell<Notes>>,
 }
+/// Textos que valen en vez de los del disco.
+pub type Open = Rc<HashMap<std::path::PathBuf, String>>;
 
 /// Una prueba: función `Test…` de un módulo del programa, sin parámetros.
 pub struct Test {
@@ -217,14 +225,26 @@ pub type Rejected = (Vec<(String, String)>, Vec<Diag>);
 
 /// Carga el programa cuya raíz es `path` y lo baja a IR.
 pub fn compile(path: &str, src: &str, need_main: bool) -> Result<ir::Program, Rejected> {
-    build(path, src, if need_main { Want::Main } else { Want::Check }).map(|t| t.program)
+    build(path, src, if need_main { Want::Main } else { Want::Check }, Open::default()).map(|t| t.program)
+}
+/// Como `compile` sin pedir `Main`, con los textos de `open` en vez de los del disco. A `look` le
+/// da el programa ya comprobado y a qué se refiere cada nombre.
+pub fn compile_noted<X>(path: &str, src: &str, open: Open, look: impl FnOnce(&Checker) -> X) -> Result<(ir::Program, X), Rejected> {
+    let mut c = Checker::new();
+    c.open = open;
+    c.notes = Some(RefCell::default());
+    let r = c.run(path, src, Want::Check);
+    let seen = if r.is_ok() && c.errors.is_empty() { Some(look(&c)) } else { None };
+    // Los errores que solo salen al final no dejan programa.
+    c.program(r).map(|p| (p, seen.unwrap()))
 }
 
 /// Como `compile` sin pedir `Main`, y busca las pruebas.
-pub fn compile_tests(path: &str, src: &str) -> Result<Tested, Rejected> { build(path, src, Want::Tests) }
+pub fn compile_tests(path: &str, src: &str) -> Result<Tested, Rejected> { build(path, src, Want::Tests, Open::default()) }
 
-fn build(path: &str, src: &str, want: Want) -> Result<Tested, Rejected> {
+fn build(path: &str, src: &str, want: Want, open: Open) -> Result<Tested, Rejected> {
     let mut c = Checker::new();
+    c.open = open;
     let r = c.run(path, src, want);
     let (tests, not_tests) = (std::mem::take(&mut c.tests), std::mem::take(&mut c.not_tests));
     Ok(Tested { program: c.program(r)?, tests, not_tests })
@@ -233,11 +253,13 @@ fn build(path: &str, src: &str, want: Want) -> Result<Tested, Rejected> {
 type Decls = Vec<(usize, Decl)>;
 
 impl Checker {
+    /// Apunta a qué se refiere un nombre.
+    pub fn note(&self, file: u32, s: Span, n: Named) { if let Some(x) = &self.notes { x.borrow_mut().name(file, s, n); } }
     pub fn new() -> Self { Self {
         files: vec![], modules: vec![], types: Types::new(), owners: vec![], fns: vec![], adts: vec![], traits: vec![],
         consts: vec![], defaults: HashMap::new(), aliases: vec![], methods: vec![], closures: vec![], funcs: vec![], instances: HashMap::new(),
         queue: VecDeque::new(), errors: vec![], option: 0, result: 0, alias_stack: vec![], promises: vec![], drafts: HashMap::new(), foreign: vec![], links: vec![],
-        lang: Lang::default(), active: vec![], chosen: HashMap::new(), operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), looks: vec![], entry: None, tests: vec![], not_tests: vec![],
+        lang: Lang::default(), active: vec![], chosen: HashMap::new(), operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), looks: vec![], entry: None, tests: vec![], not_tests: vec![], open: Open::default(), notes: None,
     } }
     /// El programa ya comprobado, o sus errores.
     pub fn program(mut self, r: R<()>) -> Result<ir::Program, Rejected> {
@@ -469,12 +491,14 @@ impl Checker {
         }
         for (name, public, foreign, links) in mods {
             let file = dir.join(format!("{}.n", name.name));
-            let Ok(src) = std::fs::read_to_string(&file) else {
+            let src = match self.open.get(&file) { Some(s) => Ok(s.clone()), None => std::fs::read_to_string(&file) };
+            let Ok(src) = src else {
                 return Err(self.diag(m, name.span, "NX-E1321", format!("no encuentro el archivo del módulo: {}", file.display())));
             };
             let full = format!("{}.{}", self.modules[m].name, name.name);
             let child = self.new_module(full, Some(m), &file.to_string_lossy(), &src, decls)?;
             self.modules[child].foreign = foreign;
+            self.note(self.modules[m].file, name.span, Named::Item(Item::Module(child)));
             for name in links {
                 let link = ir::Link { name, dir: p.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(std::path::Path::new(".")).into() };
                 if !self.links.contains(&link) { self.links.push(link); }
@@ -821,7 +845,7 @@ impl Checker {
             let own = if last.name == "Array" { Some(Ty::Array(UNIT)) } else { builtin(&last.name) };
             let t = match own {
                 Some(t) => self.types.add(t),
-                None => match self.resolve_path(from, std::slice::from_ref(last)).map_err(|mut e| { e.file = self.modules[m].file; e })? {
+                None => match self.named_in(from, last, m)? {
                     Item::Adt(a) => { let o = self.adts[a].owner; let ps = (0..self.owners[o as usize].names.len()).map(|i| self.types.add(Ty::Param(o, i as u32))).collect(); self.types.add(Ty::Adt(a, ps)) }
                     _ => return Err(self.diag(m, last.span, "NX-E0102", format!("`{}` no es un tipo", last.name))),
                 },
@@ -1002,7 +1026,10 @@ impl Checker {
         for a in args {
             let (i, v) = match &a.kind {
                 TypeKind::Named(n, v) => match names.iter().position(|x| *x == n.name) {
-                    Some(i) if kinds[i].is_some() => (i, &**v),
+                    Some(i) if kinds[i].is_some() => {
+                        if let Some(x) = &self.notes { x.borrow_mut().generics.entry((self.modules[e.module].file, n.span.start)).or_insert((owner, skip + i)); }
+                        (i, &**v)
+                    }
                     Some(_) => return Err(self.diag(e.module, n.span, "NX-E0102", format!("`{}` es un tipo: se escribe sin su nombre", n.name))),
                     None => { left.push((n.clone(), (**v).clone())); continue; }
                 },
@@ -1052,6 +1079,7 @@ impl Checker {
             let mut eqs = vec![];
             for (n, v) in named {
                 let Some(i) = self.traits[id].assoc.iter().position(|a| a.0 == n.name) else { return Err(self.diag(e.module, n.span, "NX-E1402", format!("`{name}` no tiene un tipo asociado `{}`", n.name))); };
+                self.note_assoc(e.module, &n, id, i);
                 if eqs.iter().any(|x: &(u32, T)| x.0 == i as u32) { return Err(self.diag(e.module, n.span, "NX-E0102", format!("`{}` se da dos veces", n.name))); }
                 let v = self.ty(&v, e)?;
                 eqs.push((i as u32, v));
@@ -1274,9 +1302,19 @@ impl Checker {
         } else {
             match self.head(m, &p[0].name) { Some(i) => i, None => return Err(self.unknown(m, &p[0])) }
         };
+        self.note(self.modules[m].file, p[start - 1].span, Named::Item(it));
         for n in &p[start..] {
-            it = match self.step(m, it, n)? { Some(i) => i, None => return Err(self.diag(m, n.span, "NX-E0101", format!("no existe `{}` ahí", n.name))) };
+            it = match self.step(m, it, n)? { Some(i) => { self.note(self.modules[m].file, n.span, Named::Item(i)); i } None => return Err(self.diag(m, n.span, "NX-E0101", format!("no existe `{}` ahí", n.name))) };
         }
+        Ok(it)
+    }
+    /// Lo que `from` llama `n`, cuando está escrito en `m`.
+    fn named_in(&mut self, from: usize, n: &Ident, m: usize) -> R<Item> {
+        let notes = self.notes.take();
+        let it = self.resolve_path(from, std::slice::from_ref(n));
+        self.notes = notes;
+        let it = it.map_err(|mut e| { e.file = self.modules[m].file; e })?;
+        self.note(self.modules[m].file, n.span, Named::Item(it));
         Ok(it)
     }
     pub fn unknown(&self, m: usize, n: &Ident) -> Box<Diag> {
@@ -1346,6 +1384,7 @@ impl Checker {
             _ => Err(self.diag(e.module, t.span, "NX-E0102", format!("`{}` no es un tipo", p.last().unwrap().name))),
         }
     }
+    fn note_assoc(&self, m: usize, n: &Ident, tr: usize, i: usize) { if let Some(x) = &self.notes { x.borrow_mut().assocs.entry((self.modules[m].file, n.span.start)).or_insert((tr, i)); } }
     /// `F.Item`: el tipo asociado de un trait que `F` promete.
     fn project(&mut self, base: T, n: &Ident, m: usize) -> R<T> {
         let mut found = vec![];
@@ -1353,7 +1392,7 @@ impl Checker {
             if let RBound::Trait(tr, args, _) = b && let Some(i) = self.traits[tr].assoc.iter().position(|a| a.0 == n.name) && !found.contains(&(tr, args.clone(), i)) { found.push((tr, args, i)); }
         }
         match found.len() {
-            1 => { let (tr, args, i) = found.pop().unwrap(); Ok(self.assoc(base, tr, args, i as u32)) }
+            1 => { let (tr, args, i) = found.pop().unwrap(); self.note_assoc(m, n, tr, i); Ok(self.assoc(base, tr, args, i as u32)) }
             0 => Err(self.diag(m, n.span, "NX-E1402", format!("`{}` no tiene un tipo asociado `{}`", self.tname(base), n.name)).help(format!("pide en su cota un trait que lo declare: `{}: Trait`", self.tname(base)))),
             _ => Err(self.diag(m, n.span, "NX-E1314", format!("dos cotas de `{}` tienen un tipo asociado `{}`", self.tname(base), n.name))),
         }

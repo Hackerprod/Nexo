@@ -6,6 +6,7 @@ use crate::diag::{Diag, R};
 use crate::ir::{Arg as IArg, Bin, CapMode, Const, F, Func, Inst, L, Loc, Local, Opnd, Place, Proj, T, Un};
 use crate::own::{At, Draft, Node, Promise};
 use crate::types::*;
+use crate::notes::Named;
 use std::rc::Rc;
 
 mod calls;
@@ -756,6 +757,7 @@ impl<'c> Lower<'c> {
                 if !fs[i].public && !self.c.sees(self.module, self.c.adts[a].module) {
                     return self.err(n.span, "NX-E1308", format!("el campo `{}` es privado", n.name));
                 }
+                self.c.note(self.file, n.span, Named::Field(a, i));
                 let ty = self.c.parts(a, &args, 0)[i];
                 let temp = v.temp;
                 let mut p = self.place(v);
@@ -1015,7 +1017,7 @@ impl<'c> Lower<'c> {
                 if let Some(v) = self.const_param(n) { return Ok(v); }
                 let id = Ident { name: n.clone(), span: e.span };
                 match self.c.head(self.module, n) {
-                    Some(it) => self.item_value(it, &[], e, want)?,
+                    Some(it) => { self.c.note(self.file, e.span, Named::Item(it)); self.item_value(it, &[], e, want)? }
                     None => {
                         if self.vars.iter().any(|v| v.name == *n) { return self.err(e.span, "NX-E0101", format!("`{n}` no se puede usar en un valor `comptime`")); }
                         if INTRINSICS.contains(&n.as_str()) || builtin(n).is_some() { return self.err(e.span, "NX-E0101", format!("`{n}` se usa llamándolo: `{n}(…)`")); }
@@ -1449,10 +1451,14 @@ impl<'c> Lower<'c> {
     /// Si la expresión es una ruta (`modulo.X`, `Tipo.Variante`), a qué se refiere.
     fn path_item(&mut self, e: &Expr) -> Out<Option<Item>> {
         match &e.kind {
-            ExprKind::Name(n) => Ok(if self.var(n).is_some() || self.env.names.iter().any(|x| x.0 == *n) { None } else { self.c.head(self.module, n) }),
+            ExprKind::Name(n) => {
+                let it = if self.var(n).is_some() || self.env.names.iter().any(|x| x.0 == *n) { None } else { self.c.head(self.module, n) };
+                if let Some(it) = it { self.c.note(self.file, e.span, Named::Item(it)); }
+                Ok(it)
+            }
             ExprKind::Field(b, n) => match self.path_item(b)? {
                 Some(it @ (Item::Module(_) | Item::Adt(_))) => match self.c.step(self.module, it, n)? {
-                    Some(i) => Ok(Some(i)),
+                    Some(i) => { self.c.note(self.file, n.span, Named::Item(i)); Ok(Some(i)) }
                     None => {
                         let Item::Adt(a) = it else { unreachable!() };
                         if self.c.static_method(self.module, a, &n.name).is_some() { return Ok(None); }
@@ -1580,6 +1586,7 @@ impl<'c> Lower<'c> {
         // `Tipo.Funcion()` declarada en un `extend`.
         if let ExprKind::Field(b, n) = &f.kind && let Some(Item::Adt(a)) = self.adt_of(b)? && self.c.step(self.module, Item::Adt(a), n)?.is_none() && let Some((id, _, _)) = self.c.static_method(self.module, a, &n.name) {
             no_recv(self)?;
+            self.c.note(self.file, n.span, Named::Item(Item::Fn(id)));
             self.visible(id, n)?;
             let total = self.c.owners[self.c.fns[id].owner as usize].names.len();
             let bt: Vec<T> = match &b.kind { ExprKind::Generic(_, t) => self.item_targs(&Item::Adt(a), t, b.span)?, _ => vec![] };
@@ -1678,6 +1685,7 @@ impl<'c> Lower<'c> {
         let two = matches!(c, Cap::PartialEq | Cap::Order);
         if args.len() != usize::from(two) { return self.err(e.span, "NX-E0111", if two { format!("`{}` recibe un argumento", n.name) } else { format!("`{}` no lleva argumentos", n.name) }); }
         if self.env.open { self.c.chosen.insert(key, Chosen::Trait(tr, vec![])); }
+        if let Some(f) = self.c.traits[tr].methods.get(&n.name) { self.c.note(self.file, n.span, Named::Item(Item::Fn(*f))); }
         let mark = self.borrows.len();
         let v = match args { [a] => self.freeze(v.clone(), &a.value), _ => v.clone() };
         if let VK::Place(p) = &v.k && !v.temp { self.borrows.push(Borrow { place: p.clone(), excl: false, why: "este método lo está leyendo", owner: None }); }
@@ -1789,6 +1797,7 @@ impl<'c> Lower<'c> {
                 _ => d,
             } });
         };
+        self.c.note(self.file, n.span, Named::Item(Item::Fn(f)));
         self.visible(f, n)?;
         let known = sol.iter().take_while(|x| x.is_some()).count();
         for (i, t) in targs.into_iter().enumerate() { if let Some(s) = sol.get_mut(known + i) { *s = Some(t); } else { return self.err(n.span, "NX-E0102", "sobran argumentos de tipo"); } }
@@ -1846,6 +1855,9 @@ impl<'c> Lower<'c> {
         if let Some((a, root)) = recv {
             if let Some((r, excl)) = root { self.borrows.push(Borrow { place: r, excl: false, why: if excl { "este método lo está modificando" } else { "este método lo está leyendo" }, owner: None }); }
             out.push(a);
+        }
+        if let Some(x) = &self.c.notes {
+            for l in args.iter().filter_map(|a| a.label.as_ref()) { if let Some(i) = params.iter().position(|p| p.0 == l.name) { x.borrow_mut().labels.entry((self.file, l.span.start)).or_insert((f, skip + i)); } }
         }
         let module = self.c.fns[f].module;
         out.extend(self.args_gen(&params, &defaults, module, o, &mut sol, args, e.span)?);

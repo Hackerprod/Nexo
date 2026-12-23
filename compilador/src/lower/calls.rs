@@ -145,6 +145,7 @@ impl Lower<'_> {
                 parts.into_iter().map(|t| (String::new(), Mode::Move, t)).collect()
             }
         };
+        for l in args.iter().filter_map(|a| a.label.as_ref()) { if let Some(i) = params.iter().position(|p| p.0 == l.name) { self.c.note(self.file, l.span, Named::Field(a, i)); } }
         let mark = self.borrows.len();
         let out = self.args_gen(&params, &[], self.module, o, &mut sol, args, e.span)?;
         self.borrows.truncate(mark);
