@@ -1,4 +1,4 @@
-use nexo::{cgen, check, diag, fmt, interp, ir, naming, rt, toolchain};
+use nexo::{cgen, check, diag, fmt, interp, ir, naming, repl, rt, toolchain};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -7,6 +7,7 @@ Nexo
 
   nexo run programa.n [argumentos…]     ejecuta el programa
   nexo check programa.n [--json]        solo busca errores
+  nexo repl                             consola interactiva: escribe código y mira el resultado
   nexo fmt archivo.n… [--check]         da al código la forma oficial; con una carpeta, a todos sus .n
         --check        no escribe: falla si algo no la tiene
   nexo build programa.n [-o salida]     crea un ejecutable
@@ -141,6 +142,10 @@ fn real_main() -> u8 {
             match load(path, json, false) { Ok(_) => { println!("{}", if json { "[]" } else { "sin errores" }); 0 } Err(c) => c }
         }
         "fmt" => format(&args[1..]),
+        "repl" => {
+            if let Some(a) = args.get(1) { eprintln!("`nexo repl` no lleva argumentos y hay `{a}`; un archivo se carga dentro, con `:load`"); return 2; }
+            repl::run(&mut rt::Host::system(vec![]), std::io::IsTerminal::is_terminal(&std::io::stdin()))
+        }
         "ir" => {
             let p = match load(&args[1], false, true) { Ok(p) => p, Err(c) => return c };
             for (i, f) in p.funcs.iter().enumerate() {
