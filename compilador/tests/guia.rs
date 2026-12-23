@@ -1,26 +1,16 @@
-//! Los programas de GUIA.md se ejecutan y dan la salida que la guía enseña.
+//! Los ejemplos de GUIA.md se ejecutan con `nexo test --doc`, dan la salida que la guía enseña y
+//! tienen la forma de `nexo fmt`.
 use std::process::Command;
 
 #[test]
 fn guide_programs_run() {
     let guide = include_str!("../GUIA.md").replace('\r', "");
-    let place = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("guia");
-    std::fs::create_dir_all(&place).unwrap();
-    let mut count = 0;
-    for block in guide.split("```nexo\n").skip(1) {
-        let (program, rest) = block.split_once("```\n").unwrap();
-        let source = place.join(format!("guia{count}.n"));
-        std::fs::write(&source, program).unwrap();
+    let examples = nexo::doc::examples(&guide, false);
+    assert!(examples.len() >= 15);
+    for e in &examples {
+        let program = e.source.trim_start_matches('\n');
         assert!(nexo::fmt::format(0, program).is_ok_and(|n| n.text == program), "sin la forma de `nexo fmt`:\n{program}");
-        let expected = rest.strip_prefix("```salida\n").map(|out| out.split_once("```").unwrap().0);
-        let order = if expected.is_some() { "run" } else { "check" };
-        let out = Command::new(env!("CARGO_BIN_EXE_nexo")).arg(order).arg(&source).output().unwrap();
-        let shown = String::from_utf8(out.stdout).unwrap();
-        assert!(out.status.success(), "{program}\n{}", String::from_utf8_lossy(&out.stderr));
-        if let Some(expected) = expected {
-            assert_eq!(shown, expected, "{program}");
-        }
-        count += 1;
     }
-    assert!(count >= 7);
+    let o = Command::new(env!("CARGO_BIN_EXE_nexo")).current_dir(env!("CARGO_MANIFEST_DIR")).args(["test", "--doc", "GUIA.md"]).output().unwrap();
+    assert!(o.status.success(), "{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
 }
