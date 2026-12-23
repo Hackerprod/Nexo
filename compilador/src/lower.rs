@@ -275,7 +275,7 @@ impl<'c> Lower<'c> {
         let f = Func { name: String::new(), params, ret: self.ret.unwrap_or(UNIT), locals: self.locals, code: self.code, locs: self.locs, generator: None };
         crate::own::check(&f, &self.names)?;
         let mut draft = self.draft;
-        if self.env.open { draft.bits |= crate::own::own_effects(self.c, &f); }
+        if self.env.open { crate::own::own_effects(self.c, &f, &mut draft); }
         Ok((f, draft))
     }
     fn jumps_to_end(&self) -> bool {

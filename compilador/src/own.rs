@@ -4,7 +4,7 @@ use crate::ast::{Span, With};
 use crate::check::Checker;
 use crate::diag::{Diag, R};
 use crate::ir::*;
-use crate::types::Ty;
+use crate::types::*;
 use std::collections::HashMap;
 
 /// Un sitio que se puede entregar: una variable o un campo suyo.
@@ -126,20 +126,27 @@ pub enum At {
 #[derive(Clone, Debug)]
 pub struct Promise { pub who: Node, pub mask: u8, pub at: At }
 
+const ANY: u8 = ALLOC | IO | BLOCK;
+
 /// Efectos de una instrucción por sí misma, y a quién llama.
-fn effects_of(c: &Checker, locals: &[Local], i: &Inst, to: &mut Vec<F>) -> u8 {
+fn effects_of(c: &mut Checker, locals: &[Local], i: &Inst, to: &mut Vec<Node>) -> u8 {
     let ty = |l: &L| locals[*l as usize].ty;
     match i {
-        Inst::Concat(..) | Inst::Format(..) | Inst::Push(..) => ALLOC,
+        Inst::Concat(..) | Inst::Push(..) => ALLOC,
+        Inst::Format(_, p) => { let t = c.place_ty(locals, p); if c.types.has_param(t) { ANY } else { ALLOC } }
+        Inst::Print(p) => { let t = c.place_ty(locals, p); if c.types.has_param(t) { ANY } else { IO } }
+        // Comparar llama al código del tipo, que puede reservar; lo demás lo prohíbe el trait.
+        Inst::Eq(_, p, _) | Inst::Cmp(_, p, _) | Inst::Hash(_, p) => { let t = c.place_ty(locals, p); if c.types.has_param(t) { ALLOC } else { 0 } }
         Inst::MakeArray(_, v) if !v.is_empty() => ALLOC,
-        Inst::Copy(l, _) if matches!(c.types.get(ty(l)), Ty::Array(_)) || (matches!(c.types.get(ty(l)), Ty::Adt(..)) && deep(c, ty(l))) => ALLOC,
-        Inst::MakeGen(l, _) => { if let Ty::Gen(g, _) = c.types.get(ty(l)) { to.push(*g); } ALLOC }
-        Inst::Next(..) | Inst::Yield(_) => SUSPEND,
-        Inst::Print(_) => IO,
-        Inst::Drop(p) if p.proj.is_empty() => resources(c, ty(&p.base)).iter().fold(0, |e, r| e | if *r == "MockBlockingResource" { IO | BLOCK } else { IO }),
-        Inst::Call(_, g, _) => { to.push(*g); 0 }
+        Inst::Copy(l, _) if deep(c, ty(l)) => ALLOC,
+        Inst::MakeGen(..) => ALLOC,
+        // Avanzar un generador ejecuta su cuerpo.
+        Inst::Next(_, p) => { let t = c.place_ty(locals, p); if let Ty::Gen(g, _) = *c.types.get(t) { to.push(Node::Made(g)); } SUSPEND }
+        Inst::Yield(_) => SUSPEND,
+        Inst::Drop(p) => { let t = c.place_ty(locals, p); closing(c, t, &mut vec![], to) }
+        Inst::Call(_, g, _) => { to.push(Node::Made(*g)); 0 }
         // De una librería de C no se sabe nada.
-        Inst::CallC(..) => ALLOC | IO | BLOCK,
+        Inst::CallC(..) => ANY,
         Inst::CallExt(l, n, _) => {
             let any = |ps: &[&str]| ps.iter().any(|p| n.starts_with(p));
             let mut e = 0;
@@ -151,40 +158,91 @@ fn effects_of(c: &Checker, locals: &[Local], i: &Inst, to: &mut Vec<F>) -> u8 {
         _ => 0,
     }
 }
-/// Instrucciones que solo preparan un fallo: ahí ya no se promete nada.
-fn doomed(f: &Func) -> Vec<bool> {
+/// Lo que puede pasar al cerrar un valor de tipo `t`.
+fn closing(c: &mut Checker, t: T, seen: &mut Vec<T>, to: &mut Vec<Node>) -> u8 {
+    if seen.contains(&t) { return 0; }
+    seen.push(t);
+    let inner = match c.types.get(t).clone() {
+        Ty::Resource("MockBlockingResource") => return IO | BLOCK,
+        Ty::Resource(_) => return IO,
+        // Lo cierra una función de C.
+        Ty::Adt(a, _) if let crate::ast::AdtBody::Handle(close) = &c.adts[a].decl.body => return if close.is_some() { ANY } else { 0 },
+        Ty::Param(..) | Ty::Assoc { .. } => return if c.copyable(t) { 0 } else { ANY },
+        Ty::Array(e) => vec![e],
+        Ty::Closure(i) => c.closures[i].caps.iter().filter(|x| x.1 == CapMode::Own).map(|x| x.2).collect(),
+        Ty::Gen(g, _) => c.funcs.get(g as usize).and_then(Option::as_ref).map_or(vec![], |f| f.locals.iter().filter(|l| !l.is_ref).map(|l| l.ty).collect()),
+        Ty::Adt(a, args) => {
+            if let Some(f) = c.closer(t) { to.push(f); }
+            (0..c.adts[a].parts.len()).flat_map(|v| c.parts(a, &args, v)).collect()
+        }
+        _ => return 0,
+    };
+    inner.into_iter().fold(0, |e, t| e | closing(c, t, seen, to))
+}
+/// Instrucciones que solo preparan el mensaje de un fallo: ahí ya no se promete nada.
+fn doomed(c: &mut Checker, f: &Func) -> Vec<bool> {
     let mut target = vec![false; f.code.len() + 1];
     for i in &f.code { match i { Inst::Jump(t) => target[*t as usize] = true, Inst::Br(_, a, b) => { target[*a as usize] = true; target[*b as usize] = true; } _ => {} } }
+    let mut quiet = |i: &Inst| match i {
+        Inst::Const(..) | Inst::Concat(..) | Inst::Format(..) | Inst::Bin(..) | Inst::Cast(..) | Inst::Len(..) | Inst::Tag(..) | Inst::Ref(..) => true,
+        Inst::Copy(l, _) => !deep(c, f.locals[*l as usize].ty),
+        Inst::Drop(p) => p.proj.is_empty() && matches!(c.types.get(f.locals[p.base as usize].ty), Ty::String),
+        _ => false,
+    };
     let mut out = vec![false; f.code.len()];
     for (n, i) in f.code.iter().enumerate() {
         if !matches!(i, Inst::Fault(_)) { continue; }
         let mut k = n;
-        loop {
-            out[k] = true;
-            if k == 0 || target[k] || matches!(f.code[k - 1], Inst::Jump(_) | Inst::Br(..) | Inst::Ret(_) | Inst::Yield(_) | Inst::Call(..) | Inst::CallExt(..) | Inst::CallC(..)) { break; }
-            k -= 1;
-        }
+        out[k] = true;
+        while k > 0 && !target[k] && quiet(&f.code[k - 1]) { k -= 1; out[k] = true; }
     }
     out
 }
-/// Los efectos que el cuerpo tiene por sí mismo, sin contar lo que llama.
-pub fn own_effects(c: &Checker, f: &Func) -> u8 {
-    let dead = doomed(f);
-    f.code.iter().zip(dead).filter(|x| !x.1).fold(0, |e, (i, _)| e | effects_of(c, &f.locals, i, &mut vec![]))
+/// Los efectos que un cuerpo genérico tiene por sí mismo, sin contar lo que llama.
+pub fn own_effects(c: &mut Checker, f: &Func, draft: &mut Draft) {
+    let mut f = f.clone();
+    crate::hooks::prune(&mut f, &mut |t| !c.types.scalar(t));
+    let dead = doomed(c, &f);
+    for (k, i) in f.code.iter().enumerate() {
+        if dead[k] { continue; }
+        let mut to = vec![];
+        let e = effects_of(c, &f.locals, i, &mut to);
+        let at = Span { start: f.locs[k].start, end: f.locs[k].end };
+        draft.calls.extend(to.into_iter().filter(|n| !matches!(n, Node::Made(_))).map(|n| (n, at)));
+        let subject = match i { Inst::Drop(p) | Inst::Format(_, p) | Inst::Print(p) | Inst::Eq(_, p, _) | Inst::Cmp(_, p, _) | Inst::Hash(_, p) => Some(c.place_ty(&f.locals, p)), Inst::Copy(l, _) => Some(f.locals[*l as usize].ty), _ => None };
+        match subject {
+            Some(t) if e != 0 && c.types.has_param(t) => {
+                let n = c.tname(t);
+                draft.unknown(e, at, match i {
+                    Inst::Drop(_) => format!("cierra un `{n}`, y no se sabe qué hace al cerrarse: pide `Copy` en su cota, o recíbelo con `view`"),
+                    Inst::Copy(..) => format!("copia un `{n}`, que puede reservar memoria"),
+                    Inst::Format(..) | Inst::Print(_) => format!("muestra un `{n}` con el código de su tipo"),
+                    _ => format!("compara un `{n}` con el código de su tipo"),
+                });
+            }
+            _ => draft.bits |= e,
+        }
+    }
 }
 /// Lo que hacen las instrucciones desde `from`, dentro de una guarda.
-pub fn guard(c: &Checker, locals: &[Local], code: &[Inst], locs: &[Loc], from: usize) -> (Option<(u8, Loc)>, Vec<(F, Loc)>) {
+pub fn guard(c: &mut Checker, locals: &[Local], code: &[Inst], locs: &[Loc], from: usize) -> (Option<(u8, Loc)>, Vec<(Node, Loc)>) {
     let (mut own, mut calls) = (None, vec![]);
     for (i, at) in code.iter().zip(locs).skip(from) {
         let mut to = vec![];
-        let e = effects_of(c, locals, i, &mut to);
+        let mut e = effects_of(c, locals, i, &mut to);
+        // Con qué compara un `T` se mira al saber su tipo.
+        let t = subject_ty(c, locals, i);
+        if c.types.has_param(t) { e = 0; }
         if e != 0 && own.is_none() { own = Some((e, *at)); }
         calls.extend(to.into_iter().map(|g| (g, *at)));
     }
     (own, calls)
 }
+fn subject_ty(c: &mut Checker, locals: &[Local], i: &Inst) -> T {
+    match i { Inst::Eq(_, p, _) | Inst::Cmp(_, p, _) | Inst::Hash(_, p) => c.place_ty(locals, p), Inst::Copy(l, _) => locals[*l as usize].ty, _ => UNIT }
+}
 
-struct Effects<'c> { c: &'c Checker, own: Vec<u8>, calls: Vec<Vec<F>>, all: Vec<u8>, drafts: HashMap<Node, u8> }
+struct Effects<'c> { c: &'c Checker, own: Vec<u8>, first: HashMap<(usize, u8), Loc>, calls: Vec<Vec<F>>, all: Vec<u8>, drafts: HashMap<Node, u8> }
 
 impl Effects<'_> {
     fn node(&self, n: Node) -> u8 {
@@ -220,10 +278,7 @@ impl Effects<'_> {
             let link = |x: &str| if path.is_empty() { x.to_owned() } else { format!("{path}, que {x}") };
             if let Some(f) = concrete(n) {
                 if self.own[f as usize] & b != 0 {
-                    let func = self.c.funcs[f as usize].as_ref().unwrap();
-                    let dead = doomed(func);
-                    let k = func.code.iter().enumerate().position(|(k, i)| !dead[k] && effects_of(self.c, &func.locals, i, &mut vec![]) & b != 0).unwrap();
-                    let at = func.locs[k];
+                    let at = self.first[&(f as usize, b)];
                     let (file, text) = &self.c.files[at.file as usize];
                     let place = if at.end > 0 && !file.starts_with("std/") { format!(" en {file}:{}", crate::diag::position(text, at.start).0) } else { String::new() };
                     return link(&format!("{}{place}", does(b)));
@@ -239,18 +294,24 @@ impl Effects<'_> {
     }
 }
 
-pub fn check_effects(c: &Checker) -> Vec<Diag> {
+pub fn check_effects(c: &mut Checker) -> Vec<Diag> {
     if c.promises.is_empty() { return vec![]; }
-    let (mut own, mut calls) = (vec![], vec![]);
-    for f in &c.funcs {
+    let (mut own, mut calls, mut first) = (vec![], vec![], HashMap::new());
+    for k in 0..c.funcs.len() {
         let (mut e, mut to) = (0, vec![]);
-        if let Some(f) = f {
-            let dead = doomed(f);
-            for (i, _) in f.code.iter().zip(dead).filter(|x| !x.1) { e |= effects_of(c, &f.locals, i, &mut to); }
+        if let Some(f) = c.funcs[k].clone() {
+            let dead = doomed(c, &f);
+            for (n, i) in f.code.iter().enumerate() {
+                if dead[n] { continue; }
+                let x = effects_of(c, &f.locals, i, &mut to);
+                for b in [ALLOC, IO, BLOCK, SUSPEND] { if x & b != 0 { first.entry((k, b)).or_insert(f.locs[n]); } }
+                e |= x;
+            }
         }
         own.push(e);
-        calls.push(to);
+        calls.push(to.into_iter().filter_map(|n| if let Node::Made(f) = n { Some(f) } else { None }).collect::<Vec<_>>());
     }
+    let c = &*c;
     let mut all = own.clone();
     loop {
         let mut changed = false;
@@ -261,7 +322,7 @@ pub fn check_effects(c: &Checker) -> Vec<Diag> {
         }
         if !changed { break; }
     }
-    let mut fx = Effects { c, own, calls, all, drafts: c.drafts.iter().map(|(n, d)| (*n, d.bits)).collect() };
+    let mut fx = Effects { c, own, first, calls, all, drafts: c.drafts.iter().map(|(n, d)| (*n, d.bits)).collect() };
     loop {
         let next: HashMap<Node, u8> = c.drafts.iter().map(|(n, d)| (*n, d.calls.iter().fold(fx.drafts[n], |e, g| e | fx.node(g.0)))).collect();
         if next == fx.drafts { break; }
@@ -291,28 +352,17 @@ pub fn check_effects(c: &Checker) -> Vec<Diag> {
     out.sort_by_key(|d| (d.file, d.start));
     out
 }
-/// Recursos que se cierran al soltarlo.
-fn resources(c: &Checker, t: T) -> Vec<&'static str> {
-    fn go(c: &Checker, t: T, seen: &mut Vec<T>, out: &mut Vec<&'static str>) {
-        if seen.contains(&t) { return; }
+/// ¿Copiarlo reserva memoria? Un String comparte la suya.
+fn deep(c: &mut Checker, t: T) -> bool {
+    fn go(c: &mut Checker, t: T, seen: &mut Vec<T>) -> bool {
+        if seen.contains(&t) { return false; }
         seen.push(t);
-        match c.types.get(t) {
-            Ty::Resource(n) => out.push(n),
-            Ty::Array(e) => go(c, *e, seen, out),
-            Ty::Closure(i) => for (_, _, t) in &c.closures[*i].caps { go(c, *t, seen, out); },
-            Ty::Adt(a, args) => for t in args.iter().chain(c.adts[*a].parts.iter().flatten()) { go(c, *t, seen, out); },
-            _ => {}
+        match c.types.get(t).clone() {
+            Ty::Array(_) | Ty::Param(..) | Ty::Assoc { .. } => true,
+            Ty::Adt(a, args) => (0..c.adts[a].parts.len()).any(|v| c.parts(a, &args, v).into_iter().any(|p| go(c, p, seen))),
+            Ty::Closure(i) => c.closures[i].caps.clone().into_iter().any(|(_, m, t)| m == CapMode::Own && go(c, t, seen)),
+            _ => false,
         }
     }
-    let mut out = vec![];
-    go(c, t, &mut vec![], &mut out);
-    out
-}
-/// ¿Copiarlo reserva memoria? Un String comparte la suya.
-fn deep(c: &Checker, t: T) -> bool {
-    match c.types.get(t) {
-        Ty::Array(_) => true,
-        Ty::Adt(a, args) => args.iter().any(|x| deep(c, *x)) || c.adts[*a].parts.concat().iter().any(|p| deep(c, *p)),
-        _ => false,
-    }
+    go(c, t, &mut vec![])
 }

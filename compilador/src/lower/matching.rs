@@ -53,9 +53,9 @@ impl Lower<'_> {
                 let inner = self.push_scope();
                 for b in &binds { self.bind_ref(b, VarKind::View); }
                 self.guard_shape(g)?;
-                let from = self.code.len();
+                let (from, drafted) = (self.code.len(), self.draft.calls.len());
                 if let Some(f) = self.cond(g)? { fails.push(f); }
-                self.guard_effects(from)?;
+                self.guard_effects(from, drafted)?;
                 self.pop_scope(inner);
             }
             if ty != NEVER && !self.useful(&rows, std::slice::from_ref(&pt), &[ty]) {
@@ -178,14 +178,39 @@ impl Lower<'_> {
             ExprKind::Field(a, _) | ExprKind::Generic(a, _) | ExprKind::Neg(a) | ExprKind::Not(a) | ExprKind::Access(Mode::View, a) => self.guard_shape(a),
             ExprKind::Index(a, b) | ExprKind::Bin(_, a, b, _) => { self.guard_shape(a)?; self.guard_shape(b) }
             ExprKind::Range { lo, hi, .. } => { self.guard_shape(lo)?; self.guard_shape(hi) }
+            ExprKind::If(c, a, b) => { self.guard_shape(c)?; self.guard_block(a)?; self.guard_block(b) }
+            ExprKind::Match(x, arms) => {
+                self.guard_shape(x)?;
+                arms.iter().try_for_each(|a| { if let Some(g) = &a.guard { self.guard_shape(g)?; } self.guard_block(&a.body) })
+            }
             _ => Ok(()),
         }
     }
-    fn guard_effects(&mut self, from: usize) -> Out<()> {
-        if self.env.open { return Ok(()); }
-        let (own, calls) = crate::own::guard(self.c, &self.locals, &self.code, &self.locs, from);
+    /// Dentro de una guarda, una rama solo entrega su valor.
+    fn guard_block(&self, b: &Block) -> Out<()> {
+        b.stmts.iter().try_for_each(|s| match &s.kind {
+            StmtKind::Value(e) => self.guard_shape(e),
+            _ => self.err(s.span, "NX-E1305", "la condición de un caso solo mira: sus ramas solo pueden dar un valor").help2("hazlo dentro del caso, o antes del `match`"),
+        })
+    }
+    fn guard_effects(&mut self, from: usize, drafted: usize) -> Out<()> {
+        let (own, mut calls) = crate::own::guard(self.c, &self.locals, &self.code, &self.locs, from);
         if let Some((b, at)) = own { return self.err(Span { start: at.start, end: at.end }, "NX-E1305", format!("la condición de un caso solo mira, y {}", crate::own::does(b))).help2("calcula el valor antes del `match`, o hazlo dentro del caso"); }
-        for (f, at) in calls { self.c.promises.push(Promise { who: Node::Made(f), mask: u8::MAX, at: At::Guard(at) }); }
+        if self.env.open {
+            // Se pregunta a las definiciones; lo concreto no existe todavía.
+            let file = self.file;
+            calls = self.draft.calls[drafted..].iter().map(|(n, s)| (*n, Loc { file, start: s.start, end: s.end })).collect();
+        }
+        for (who, at) in calls { self.c.promises.push(Promise { who, mask: u8::MAX, at: At::Guard(at) }); }
+        for k in from..self.code.len() {
+            use crate::hooks::Hook;
+            let (h, p) = match &self.code[k] {
+                Inst::Eq(_, p, _) => (Hook::Eq, p), Inst::Cmp(_, p, _) => (Hook::Cmp, p), Inst::Hash(_, p) => (Hook::Hash, p),
+                Inst::Format(_, p) => (Hook::Format, p), Inst::Drop(p) => (Hook::Close, p), _ => continue,
+            };
+            let t = self.c.place_ty(&self.locals, p);
+            if !self.c.types.has_param(t) { self.c.looks.push((h, t, self.locs[k])); }
+        }
         Ok(())
     }
 
@@ -222,7 +247,8 @@ impl Lower<'_> {
             Pt::Any => {
                 // Basta con que falte un valor de los que quedan: se prueba cada constructor.
                 let all: Option<Vec<Vec<T>>> = match self.c.types.get(t).clone() {
-                    Ty::Bool => Some(vec![vec![], vec![]]),
+                    // Si ninguna fila mira esta columna, no hace falta partirla.
+                    Ty::Bool if rows.iter().any(|r| !matches!(r[0], Pt::Any)) => Some(vec![vec![], vec![]]),
                     Ty::Adt(a, args) if self.c.adts[a].is_enum() && rows.iter().any(|r| !matches!(r[0], Pt::Any)) => Some((0..self.c.adts[a].parts.len()).map(|v| self.c.parts(a, &args, v)).collect()),
                     _ => None,
                 };

@@ -17,9 +17,10 @@ pub trait Index<K> { type Output; fn Index(self: view, key: view K) -> Output; }
 
 // Se piden con `@derive` o se escriben a mano. `Compare` da un número negativo, 0 o positivo.
 pub trait Format { fn Format(self: view) -> String; }
-pub trait PartialEq { fn Equals(self: view, other: view Self) -> Bool; }
-pub trait Order { fn Compare(self: view, other: view Self) -> I64; }
-pub trait Hash { fn Hash(self: view) -> U64; }
+// Comparar no escribe, no lee nada de fuera y no espera.
+pub trait PartialEq { fn Equals(self: view, other: view Self) -> Bool with no_io, no_block; }
+pub trait Order { fn Compare(self: view, other: view Self) -> I64 with no_io, no_block; }
+pub trait Hash { fn Hash(self: view) -> U64 with no_io, no_block; }
 // La igualdad vale para todos sus valores: `a == a` siempre. F32 y F64 no lo cumplen.
 pub trait Eq { }
 // El valor se puede duplicar. Lo decide el lenguaje.

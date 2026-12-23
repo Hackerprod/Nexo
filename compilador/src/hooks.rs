@@ -5,6 +5,7 @@
 use crate::ast::AdtBody;
 use crate::check::*;
 use crate::ir::*;
+use crate::own::Node;
 use crate::types::*;
 use std::collections::{HashMap, HashSet};
 
@@ -48,9 +49,11 @@ impl Checker {
     /// Cambia en `f` las operaciones que un tipo decide por su cuenta.
     pub fn apply_hooks(&mut self, f: usize) {
         if self.hooks.done.contains(&(f as F)) { return; }
-        let Some(mut func) = self.funcs[f].take() else { return };
-        for i in 0..func.code.len() {
-            let (h, l, args) = match &func.code[i] {
+        let Some(func) = &mut self.funcs[f] else { return };
+        // El resto de la función sigue a la vista: un generador recursivo se contiene a sí mismo.
+        let (mut code, mut locals) = (std::mem::take(&mut func.code), func.locals.clone());
+        for inst in &mut code {
+            let (h, l, args) = match &*inst {
                 Inst::Drop(p) => (Hook::Close, None, vec![p.clone()]),
                 Inst::Eq(l, p, q) => (Hook::Eq, Some(*l), vec![p.clone(), q.clone()]),
                 Inst::Cmp(l, p, q) => (Hook::Cmp, Some(*l), vec![p.clone(), q.clone()]),
@@ -59,16 +62,21 @@ impl Checker {
                 Inst::Print(p) => (Hook::Print, None, vec![p.clone()]),
                 _ => continue,
             };
-            let t = self.place_ty(&func, &args[0]);
+            let t = self.place_ty(&locals, &args[0]);
             let Some(g) = self.hook(h, t) else { continue };
-            let l = l.unwrap_or_else(|| { func.locals.push(Local { ty: UNIT, is_ref: false, name: None }); func.locals.len() as L - 1 });
-            func.code[i] = Inst::Call(l, g, args.into_iter().map(Arg::Ref).collect());
+            let l = l.unwrap_or_else(|| { locals.push(Local { ty: UNIT, is_ref: false, name: None }); locals.len() as L - 1 });
+            *inst = Inst::Call(l, g, args.into_iter().map(Arg::Ref).collect());
         }
-        self.funcs[f] = Some(func);
+        let func = self.funcs[f].as_mut().unwrap();
+        (func.code, func.locals) = (code, locals);
+    }
+    /// La función que cierra un `t`, si su tipo la escribió.
+    pub fn closer(&mut self, t: T) -> Option<Node> {
+        match self.conforms(t, self.lang.resource, &[]) { Some(Conf::Impl(i, _)) => self.methods[i].fns.get("Close").map(|f| Node::Fn(*f)), _ => None }
     }
 
-    fn place_ty(&mut self, f: &Func, p: &Place) -> T {
-        let mut t = f.locals[p.base as usize].ty;
+    pub fn place_ty(&mut self, locals: &[Local], p: &Place) -> T {
+        let mut t = locals[p.base as usize].ty;
         for x in &p.proj {
             t = match (x, self.types.get(t).clone()) {
                 (Proj::Index(_), Ty::Array(e)) => e,

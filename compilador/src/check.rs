@@ -173,6 +173,8 @@ pub struct Checker {
     /// Funciones genéricas con errores: sus instancias no los repiten.
     broken: HashSet<usize>,
     pub hooks: crate::hooks::Hooks,
+    /// Lo que una guarda hace con valores cuyo tipo puede decidir cómo.
+    pub looks: Vec<(crate::hooks::Hook, T, ir::Loc)>,
     /// Por dónde empieza el programa, si no es `Main`.
     entry: Option<F>,
 }
@@ -187,7 +189,7 @@ pub fn compile(path: &str, src: &str, need_main: bool) -> Result<ir::Program, (V
         files: vec![], modules: vec![], types: Types::new(), owners: vec![], fns: vec![], adts: vec![], traits: vec![],
         consts: vec![], defaults: HashMap::new(), aliases: vec![], methods: vec![], closures: vec![], funcs: vec![], instances: HashMap::new(),
         queue: VecDeque::new(), errors: vec![], option: 0, result: 0, alias_stack: vec![], promises: vec![], drafts: HashMap::new(), foreign: vec![], links: vec![],
-        lang: Lang::default(), active: vec![], chosen: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), entry: None,
+        lang: Lang::default(), active: vec![], chosen: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), looks: vec![], entry: None,
     };
     let r = c.run(path, src, need_main);
     if let Err(e) = r { c.errors.push(*e); }
@@ -198,7 +200,7 @@ pub fn compile(path: &str, src: &str, need_main: bool) -> Result<ir::Program, (V
         return Err((c.files, c.errors));
     }
     let main = c.entry.or_else(|| c.main_fn());
-    let bad = crate::own::check_effects(&c);
+    let bad = crate::own::check_effects(&mut c);
     if !bad.is_empty() { return Err((c.files, bad)); }
     let types = c.lower_types();
     let list: Vec<_> = c.consts.iter().filter_map(|k| Some(crate::constants::Pending { func: k.func?, name: k.name.clone(), file: c.modules[k.module].file, at: k.at, value: k.value.span })).collect();
@@ -258,7 +260,9 @@ impl Checker {
             }
         }
         self.drain()?;
-        self.promise_traits();
+        for (h, t, at) in std::mem::take(&mut self.looks) {
+            if let Some(f) = self.hook(h, t) { self.promises.push(Promise { who: Node::Made(f), mask: u8::MAX, at: At::Guard(at) }); }
+        }
         if need_main && self.errors.is_empty() && let Some(m) = self.main_fn() { self.entry = self.wrap_main(m); }
         // Las funciones que se hacen aquí pueden pedir otras instancias, y esas, más.
         let mut i = 0;
@@ -273,6 +277,7 @@ impl Checker {
             }
             i += 1;
         }
+        self.promise_traits();
         Ok(())
     }
     /// El método de un `impl` cumple lo que promete el del trait.
@@ -283,7 +288,9 @@ impl Checker {
                 let mask = crate::own::mask(self.fns[tf].decl.with.as_ref());
                 let Some(f) = self.methods[i].fns.get(&n).copied().filter(|_| mask != 0) else { continue };
                 let at = At::Span(self.modules[self.fns[f].module].file, self.fns[f].decl.name.span);
-                self.promises.push(Promise { who: Node::Fn(f), mask, at });
+                // La definición, y cada tipo concreto con el que se usa.
+                let made: Vec<_> = self.instances.iter().filter(|(k, _)| k.0 == f && !k.1.is_empty()).map(|(_, i)| Node::Made(*i)).collect();
+                for who in std::iter::once(Node::Fn(f)).chain(made) { self.promises.push(Promise { who, mask, at: at.clone() }); }
             }
         }
     }
@@ -1260,7 +1267,7 @@ impl Checker {
 
     pub fn has_cap(&mut self, t: T, c: Cap) -> bool { self.cap(t, c, &mut HashSet::new()) }
     fn cap(&mut self, t: T, c: Cap, seen: &mut HashSet<T>) -> bool {
-        if self.types.too_deep(t) { return true; }
+        if self.types.too_deep(t) { return c != Cap::Copy; }
         match self.types.get(t).clone() {
             Ty::Never | Ty::Unit | Ty::Bool | Ty::Int(_) | Ty::String => true,
             Ty::F32 | Ty::F64 => c != Cap::Eq,
