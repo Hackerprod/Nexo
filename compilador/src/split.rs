@@ -75,7 +75,7 @@ impl Split<'_> {
                     if let Some(tys) = self.c.columns(t) {
                         let Ty::Adt(_, args) = self.c.types.get(t) else { unreachable!() };
                         Spot::Rows(Rows { cols: (0..tys.len()).map(|k| part(&q, Proj::Field(k as u32))).collect(), row: args[0], tys })
-                    } else { t = self.c.step(t, x); Spot::Plain(part(&q, x.clone())) }
+                    } else { t = self.c.inside_ty(t, x); Spot::Plain(part(&q, x.clone())) }
                 }
                 Spot::Rows(r) => Spot::Row(r, x.clone()),
                 Spot::Row(r, i) => {

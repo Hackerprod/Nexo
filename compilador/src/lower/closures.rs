@@ -109,6 +109,7 @@ fn names_block(b: &Block, bound: &mut Vec<String>, out: &mut Vec<Ident>) {
             StmtKind::If(c, y, n) => { names(c, bound, out); names_block(y, bound, out); if let Some(n) = n { names_block(n, bound, out); } }
             StmtKind::While(c, b) => { names(c, bound, out); names_block(b, bound, out); }
             StmtKind::For { name, iter, body, .. } => { names(iter, bound, out); bound.push(name.name.clone()); names_block(body, bound, out); bound.pop(); }
+            StmtKind::Region { name, capacity: e, body } | StmtKind::Guard { name, value: e, body } => { names(e, bound, out); bound.push(name.name.clone()); names_block(body, bound, out); bound.pop(); }
             StmtKind::Match(e, arms) => names_arms(e, arms, bound, out),
             StmtKind::Block(b) => names_block(b, bound, out),
         }

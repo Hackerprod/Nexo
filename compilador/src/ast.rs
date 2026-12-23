@@ -206,6 +206,10 @@ pub enum StmtKind {
     Break,
     Continue,
     Match(Expr, Vec<Arm>),
+    /// `region r(capacity: bytes) { … }`
+    Region { name: Ident, capacity: Expr, body: Block },
+    /// `with x.Preparar() as y { … }`
+    Guard { value: Expr, name: Ident, body: Block },
     Block(Block),
     Expr(Expr),
 }

@@ -21,6 +21,9 @@ pub enum Ty {
     Param(u32, u32),
     /// Tipo asociado `idx` del trait `tr` para `base`, que todavía es un parámetro.
     Assoc { base: T, tr: u32, args: Vec<T>, idx: u32 },
+    /// El de una `region` abierta. Cada una tiene el suyo: así nada suyo encaja fuera. 0: una
+    /// cualquiera, dentro de una función que sirve para todas.
+    Region(u32),
     /// Valor de un parámetro constante, con su tipo.
     Val(T, i128),
 }

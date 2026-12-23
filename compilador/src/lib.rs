@@ -21,6 +21,7 @@ pub mod own;
 pub mod parse;
 pub mod repl;
 pub mod rt;
+mod split;
 pub mod session;
 pub mod stdlib;
 pub mod testing;

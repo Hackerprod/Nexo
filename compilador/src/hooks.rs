@@ -76,17 +76,17 @@ impl Checker {
     }
 
     pub fn place_ty(&mut self, locals: &[Local], p: &Place) -> T {
-        let mut t = locals[p.base as usize].ty;
-        for x in &p.proj {
-            t = match (x, self.types.get(t).clone()) {
-                (Proj::Index(_), Ty::Array(e)) => e,
-                (Proj::Field(i), Ty::Adt(a, args)) => self.parts(a, &args, 0)[*i as usize],
-                (Proj::Payload(v, i), Ty::Adt(a, args)) => self.parts(a, &args, *v as usize)[*i as usize],
-                (Proj::Field(i), Ty::Closure(c)) => self.closures[c].caps[*i as usize].2,
-                (x, t) => unreachable!("proyección {x:?} de {t:?}"),
-            };
+        p.proj.iter().fold(locals[p.base as usize].ty, |t, x| self.inside_ty(t, x))
+    }
+    /// El tipo de una parte de un `t`.
+    pub fn inside_ty(&mut self, t: T, x: &Proj) -> T {
+        match (x, self.types.get(t).clone()) {
+            (Proj::Index(_) | Proj::At(_), Ty::Array(e)) => e,
+            (Proj::Field(i), Ty::Adt(a, args)) => self.parts(a, &args, 0)[*i as usize],
+            (Proj::Payload(v, i), Ty::Adt(a, args)) => self.parts(a, &args, *v as usize)[*i as usize],
+            (Proj::Field(i), Ty::Closure(c)) => self.closures[c].caps[*i as usize].2,
+            (x, t) => unreachable!("proyección {x:?} de {t:?}"),
         }
-        t
     }
 
     /// El trait que manda en `h` para `t`, si el tipo lo escribió a mano.

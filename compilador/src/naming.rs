@@ -80,6 +80,8 @@ impl Check {
             // `n: I64` es un valor constante, no un tipo.
             let value = matches!(g.bounds.as_slice(), [Bound::Trait(Type { kind: TypeKind::Path(p, a), .. })]
                 if a.is_empty() && p.len() == 1 && matches!(p[0].name.as_str(), "Bool" | "I8" | "I16" | "I32" | "I64" | "U8" | "U16" | "U32" | "U64"));
+            // La disposición de una tabla se escribe de las dos formas: `L` y `layout`.
+            if matches!(g.bounds.as_slice(), [Bound::Trait(Type { kind: TypeKind::Path(p, _), .. })] if p.last().unwrap().name == "TableLayout") { continue; }
             self.name(&g.name, if value { Camel } else { Pascal });
         }
     }
@@ -103,6 +105,7 @@ impl Check {
             StmtKind::If(c, a, b) => { self.expr(c); self.block(a); if let Some(b) = b { self.block(b); } }
             StmtKind::While(c, b) => { self.expr(c); self.block(b); }
             StmtKind::For { name, iter, body, .. } => { self.name(name, Camel); self.expr(iter); self.block(body); }
+            StmtKind::Region { name, capacity: e, body } | StmtKind::Guard { name, value: e, body } => { self.name(name, Camel); self.expr(e); self.block(body); }
             StmtKind::Break | StmtKind::Continue => {}
             StmtKind::Match(e, arms) => { self.expr(e); self.arms(arms); }
             StmtKind::Block(b) => self.block(b),

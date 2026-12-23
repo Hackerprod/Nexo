@@ -106,6 +106,20 @@ pub struct Methods { pub owner: u32, pub ty: T, pub module: usize, pub tr: Optio
 #[derive(Default)]
 pub struct Lang { pub iterator: usize, pub resource: usize, pub neg: usize, pub index: usize, pub ops: Vec<usize>, pub caps: Vec<(usize, Cap)> }
 
+/// Lo que el lenguaje conoce de `std.table` y `std.memory`, si el programa los usa.
+#[derive(Clone, Copy, Default)]
+pub struct Special {
+    pub table: Option<usize>,
+    /// `UniqueTableView`: la tabla, mientras una guarda la tiene entera.
+    pub view: Option<usize>,
+    pub soa: Option<usize>,
+    pub layout: Option<usize>,
+    /// `RegionArray`.
+    pub regional: Option<usize>,
+    pub region: Option<usize>,
+}
+impl Special { pub fn has(&self, a: usize) -> bool { [self.table, self.view, self.regional].contains(&Some(a)) } }
+
 /// Qué implementación da un trait a un tipo.
 #[derive(Clone, Debug)]
 pub enum Conf {
@@ -184,6 +198,11 @@ pub struct Checker {
     pub looks: Vec<(crate::hooks::Hook, T, ir::Loc)>,
     /// Por dónde empieza el programa, si no es `Main`.
     pub entry: Option<F>,
+    pub special: Special,
+    /// Ya se repartieron las tablas en columnas: los campos de una son esos.
+    pub physical: bool,
+    /// El nombre de cada región abierta en el programa, por su número.
+    pub regions: Vec<String>,
     tests: Vec<Test>,
     not_tests: Vec<NotTest>,
 }
@@ -244,7 +263,7 @@ impl Checker {
         files: vec![], modules: vec![], types: Types::new(), owners: vec![], fns: vec![], adts: vec![], traits: vec![],
         consts: vec![], defaults: HashMap::new(), aliases: vec![], methods: vec![], closures: vec![], funcs: vec![], instances: HashMap::new(),
         queue: VecDeque::new(), errors: vec![], option: 0, result: 0, alias_stack: vec![], promises: vec![], drafts: HashMap::new(), foreign: vec![], links: vec![],
-        lang: Lang::default(), active: vec![], chosen: HashMap::new(), operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), looks: vec![], entry: None, tests: vec![], not_tests: vec![],
+        lang: Lang::default(), active: vec![], chosen: HashMap::new(), operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), looks: vec![], entry: None, special: Special::default(), physical: false, regions: vec![], tests: vec![], not_tests: vec![],
     } }
     /// El programa ya comprobado, o sus errores.
     pub fn program(mut self, r: R<()>) -> Result<ir::Program, Rejected> {
@@ -298,6 +317,7 @@ impl Checker {
     }
     /// Comprueba las declaraciones de todos los módulos cargados.
     pub fn define(&mut self, mut decls: Decls) -> R<()> {
+        self.physical = false;
         crate::derive::expand(&mut decls);
         self.load_used_std(&mut decls)?;
         self.collect(decls)?;
@@ -330,9 +350,11 @@ impl Checker {
         if self.errors.is_empty() { self.check_specs(); }
         if want == Want::Tests && self.errors.is_empty() { self.find_tests(); }
         // Las funciones que se hacen aquí pueden pedir otras instancias, y esas, más.
+        self.physical = true;
         let mut i = 0;
         while i < self.funcs.len() {
             if self.errors.is_empty() {
+                self.split_tables(i);
                 if let Some(mut f) = self.funcs[i].take() {
                     crate::hooks::prune(&mut f, &mut |t| !self.types.scalar(t));
                     self.funcs[i] = Some(f);
@@ -343,6 +365,7 @@ impl Checker {
             i += 1;
         }
         self.promise_traits();
+        self.erase_regions();
         Ok(())
     }
     /// Por qué una función no se puede ejecutar como prueba, si es así.
@@ -402,6 +425,12 @@ impl Checker {
         }
     }
     fn drain(&mut self) -> R<()> {
+        let physical = std::mem::replace(&mut self.physical, false);
+        let r = self.drain_queue();
+        self.physical = physical;
+        r
+    }
+    fn drain_queue(&mut self) -> R<()> {
         while let Some((f, args, id)) = self.queue.pop_front() {
             if self.funcs.len() > 60_000 {
                 return Err(self.diag(self.fns[f].module, self.fns[f].decl.name.span, "NX-E0003", "demasiadas instancias de funciones genéricas: ¿se llama a sí misma con tipos cada vez mayores?"));
@@ -691,6 +720,7 @@ impl Checker {
         self.resolve_uses()?;
         for (o, from, gs, m) in kinds { self.set_kinds(o, from, &gs, m); }
         self.lang = self.find_lang();
+        self.special = self.find_special();
         for (m, d) in &all { self.check_public(*m, d)?; }
         for i in 0..self.aliases.len() {
             let (t, m, _) = self.aliases[i].clone();
@@ -808,6 +838,7 @@ impl Checker {
                 let tid = *tid;
                 let ts = tr.as_ref().unwrap().1.span;
                 self.check_orphan(tid, t, m, ts)?;
+                if [self.special.layout, self.special.region].contains(&Some(tid)) && m != self.traits[tid].module { return Err(self.diag(m, ts, "NX-E0110", format!("`{}` no se implementa: sus tipos los pone el lenguaje", self.traits[tid].name))); }
                 if tid == self.cap_trait(Cap::Copy) { return Err(self.diag(m, ts, "NX-E0110", "`Copy` no se implementa: lo tiene todo valor cuyas partes se pueden copiar")); }
                 if tid == self.lang.resource && !matches!(self.types.get(t), Ty::Adt(a, _) if !matches!(self.adts[*a].decl.body, AdtBody::Handle(_))) {
                     return Err(self.diag(m, ty.span, "NX-E1502", "solo un `struct` o un `enum` tiene limpieza propia").help("guarda el valor dentro de un struct e implementa `Resource` para él"));
@@ -1019,6 +1050,7 @@ impl Checker {
         self.owners[o as usize].bounds[i as usize].iter().find(|b| matches!(b, RBound::Call { .. })).cloned()
     }
     /// Argumentos de una declaración genérica en su orden, y los que llevan un nombre que no es suyo.
+    /// De una función pueden faltar al final las regiones: las dicen los argumentos.
     pub fn generic_args(&mut self, owner: u32, skip: usize, args: &[Type], e: &TyEnv, span: Span, what: &str) -> R<(Vec<T>, Vec<(Ident, Type)>)> {
         let (names, kinds) = { let o = &self.owners[owner as usize]; (o.names[skip..].to_vec(), o.kinds[skip..].to_vec()) };
         let mut slot = vec![None; names.len()];
@@ -1026,7 +1058,7 @@ impl Checker {
         for a in args {
             let (i, v) = match &a.kind {
                 TypeKind::Named(n, v) => match names.iter().position(|x| *x == n.name) {
-                    Some(i) if kinds[i].is_some() => (i, &**v),
+                    Some(i) if kinds[i].is_some() || self.special.table.is_some_and(|t| self.adts[t].owner == owner) && n.name == "layout" => (i, &**v),
                     Some(_) => return Err(self.diag(e.module, n.span, "NX-E0102", format!("`{}` es un tipo: se escribe sin su nombre", n.name))),
                     None => { left.push((n.clone(), (**v).clone())); continue; }
                 },
@@ -1039,7 +1071,8 @@ impl Checker {
             slot[i] = Some(match kinds[i] { Some(k) => self.const_arg(v, k, e, &names[i])?, None => self.ty(v, e)? });
         }
         let have = slot.iter().flatten().count();
-        if have < names.len() { return Err(self.diag(e.module, span, "NX-E0102", format!("`{what}` lleva {} argumentos de tipo y hay {have}", names.len()))); }
+        let rest = have < names.len() && slot[..have].iter().all(Option::is_some) && self.owners[owner as usize].bounds[skip + have..].iter().all(|b| b.iter().any(|b| matches!(b, RBound::Trait(t, ..) if Some(*t) == self.special.region)));
+        if have < names.len() && !(rest && self.adts.iter().all(|a| a.owner != owner)) { return Err(self.diag(e.module, span, "NX-E0102", format!("`{what}` lleva {} argumentos de tipo y hay {have}", names.len()))); }
         Ok((slot.into_iter().flatten().collect(), left))
     }
     /// El valor de un parámetro constante de tipo `kind`.
@@ -1088,6 +1121,15 @@ impl Checker {
         let id = |n: &str| match self.modules[PRELUDE].items.get(n) { Some((Item::Trait(t), _)) => *t, _ => unreachable!("falta el trait {n} en el preámbulo") };
         let caps = [Cap::Format, Cap::PartialEq, Cap::Eq, Cap::Order, Cap::Hash, Cap::Copy];
         Lang { iterator: id("Iterator"), resource: id("Resource"), neg: id("Neg"), index: id("Index"), ops: ["Add", "Sub", "Mul", "Div", "Rem"].map(id).to_vec(), caps: caps.map(|c| (id(c.name()), c)).to_vec() }
+    }
+    fn find_special(&self) -> Special {
+        let of = |m: &str, n: &str| self.std_module(m).and_then(|m| self.modules[m].items.get(n)).map(|x| x.0);
+        let adt = |m: &str, n: &str| match of(m, n) { Some(Item::Adt(a)) => Some(a), _ => None };
+        let tr = |m: &str, n: &str| match of(m, n) { Some(Item::Trait(t)) => Some(t), _ => None };
+        Special {
+            table: adt("table", "Table"), view: adt("table", "UniqueTableView"), soa: adt("table", "Soa"), layout: tr("table", "TableLayout"),
+            regional: adt("memory", "RegionArray"), region: tr("memory", "Region"),
+        }
     }
     pub fn cap_trait(&self, c: Cap) -> usize { self.lang.caps.iter().find(|x| x.1 == c).unwrap().0 }
     fn impl_assoc(&mut self, id: usize, given: &[Assoc], e: &TyEnv, span: Span) -> R<Vec<T>> {
@@ -1430,6 +1472,10 @@ impl Checker {
 
     /// Tipos de los campos (struct) o de los datos de la variante `v`, ya sustituidos.
     pub fn parts(&mut self, a: usize, args: &[T], v: usize) -> Vec<T> {
+        if self.physical && self.special.table.is_some() {
+            let t = self.types.add(Ty::Adt(a, args.to_vec()));
+            if let Some(tys) = self.columns(t) { return tys.into_iter().map(|t| self.array(t)).collect(); }
+        }
         let o = self.adts[a].owner;
         let full: Vec<_> = args.iter().map(|x| Some(*x)).collect();
         self.adts[a].parts[v].clone().into_iter().map(|t| self.subst(t, o, &full).unwrap()).collect()
@@ -1448,12 +1494,12 @@ impl Checker {
             Ty::Adt(a, args) => {
                 if !seen.insert(t) { return true; }
                 if let AdtBody::Handle(close) = &self.adts[a].decl.body { return close.is_none() && matches!(c, Cap::Copy | Cap::PartialEq); }
-                if c == Cap::Copy && self.closes(t) { return false; }
+                if c == Cap::Copy && (self.closes(t) || [self.special.view, self.special.regional].contains(&Some(a))) { return false; }
                 if c != Cap::Copy && !self.adts[a].derives.contains(&c) { let tr = self.cap_trait(c); return self.conforms(t, tr, &[]).is_some(); }
                 (0..self.adts[a].parts.len()).all(|v| self.parts(a, &args, v).into_iter().all(|p| self.cap(p, c, seen)))
             }
             Ty::Closure(i) => c == Cap::Copy && !self.closures[i].mutates && self.closures[i].caps.clone().into_iter().all(|(_, m, t)| m == CapMode::Own && self.cap(t, c, seen)),
-            Ty::Gen(..) | Ty::Resource(_) => false,
+            Ty::Gen(..) | Ty::Resource(_) | Ty::Region(_) => false,
             Ty::Val(..) => true,
             Ty::Param(..) | Ty::Assoc { .. } => self.bounds_of(t).iter().any(|b| matches!(b, RBound::Cap(x) if *x == c)),
         }
@@ -1478,6 +1524,48 @@ impl Checker {
         }
     }
 
+    /// Una región de las que cumplen `which` y de la que cuelga un valor de tipo `t`.
+    pub fn region_in(&self, t: T, which: &dyn Fn(u32) -> bool) -> Option<u32> {
+        if self.regions.is_empty() { return None; }
+        let any = |ts: &mut dyn Iterator<Item = T>| ts.find_map(|t| self.region_in(t, which));
+        match self.types.get(t) {
+            Ty::Region(k) => which(*k).then_some(*k),
+            Ty::Array(e) | Ty::Gen(_, e) => self.region_in(*e, which),
+            Ty::Adt(_, a) => any(&mut a.iter().copied()),
+            Ty::Closure(i) => { let c = &self.closures[*i]; any(&mut c.caps.iter().map(|c| c.2).chain(c.params.iter().map(|p| p.1)).chain([c.ret])) }
+            _ => None,
+        }
+    }
+    /// El mismo tipo, sin decir de qué región.
+    pub fn erased(&mut self, t: T) -> T {
+        match self.types.get(t).clone() {
+            Ty::Region(_) => self.types.add(Ty::Region(0)),
+            Ty::Array(e) => { let e = self.erased(e); self.types.add(Ty::Array(e)) }
+            Ty::Gen(f, e) => { let e = self.erased(e); self.types.add(Ty::Gen(f, e)) }
+            Ty::Adt(a, args) => { let args = args.into_iter().map(|t| self.erased(t)).collect(); self.types.add(Ty::Adt(a, args)) }
+            _ => t,
+        }
+    }
+    /// La región solo cuenta al comprobar. Para ejecutar, dos listas de lo mismo son del mismo tipo.
+    fn erase_regions(&mut self) {
+        if self.regions.is_empty() { return; }
+        for k in 0..self.funcs.len() {
+            let Some(mut f) = self.funcs[k].take() else { continue };
+            for l in &mut f.locals { l.ty = self.erased(l.ty); }
+            f.ret = self.erased(f.ret);
+            f.generator = f.generator.map(|t| self.erased(t));
+            self.funcs[k] = Some(f);
+        }
+        for k in 0..self.closures.len() {
+            let (mut caps, mut params, ret) = (std::mem::take(&mut self.closures[k].caps), std::mem::take(&mut self.closures[k].params), self.closures[k].ret);
+            for c in &mut caps { c.2 = self.erased(c.2); }
+            for p in &mut params { p.1 = self.erased(p.1); }
+            let ret = self.erased(ret);
+            let c = &mut self.closures[k];
+            (c.caps, c.params, c.ret) = (caps, params, ret);
+        }
+    }
+
     pub fn satisfies(&mut self, t: T, b: &RBound) -> bool {
         match b {
             RBound::Cap(c) => self.has_cap(t, *c),
@@ -1493,6 +1581,7 @@ impl Checker {
         for b in self.bounds_of(t) {
             if let RBound::Trait(x, a, _) = b && x == tr && a == targs { return Some(Conf::Bound(a)); }
         }
+        if Some(tr) == self.special.region && matches!(self.types.get(t), Ty::Region(_)) { return Some(Conf::Builtin(vec![])); }
         if tr == self.lang.iterator && let Ty::Gen(_, item) = *self.types.get(t) { return Some(Conf::Builtin(vec![item])); }
         if self.types.is_num(t) && (tr == self.lang.neg || targs == [t] && self.lang.ops.contains(&tr)) {
             let sign = !matches!(self.types.get(t), Ty::Int(k) if !k.signed());
@@ -1636,7 +1725,11 @@ impl Checker {
         }))
     }
 
-    pub fn instance(&mut self, f: usize, args: Vec<T>) -> F {
+    pub fn instance(&mut self, f: usize, mut args: Vec<T>) -> F {
+        // Una función vale para todas las regiones. Una closure, en cambio, dice de cuál es.
+        if !self.regions.is_empty() && args.iter().all(|t| !matches!(self.types.get(*t), Ty::Closure(_)) || self.region_in(*t, &|_| true).is_none()) {
+            for t in &mut args { *t = self.erased(*t); }
+        }
         if let Some(i) = self.instances.get(&(f, args.clone())) { return *i; }
         let id = self.funcs.len() as F;
         self.funcs.push(None);
@@ -1665,7 +1758,7 @@ impl Checker {
             Ty::Adt(a, args) => {
                 let n = &self.adts[*a].decl.name.name;
                 let o = &self.owners[self.adts[*a].owner as usize];
-                let show = |i: usize, x: T| if o.kinds[i].is_some() { format!("{}: {}", o.names[i], self.tname(x)) } else { self.tname(x) };
+                let show = |i: usize, x: T| if o.kinds[i].is_some() || Some(*a) == self.special.table && i == 1 { format!("{}: {}", o.names[i], self.tname(x)) } else { self.tname(x) };
                 if args.is_empty() { n.clone() } else { format!("{n}<{}>", args.iter().enumerate().map(|(i, x)| show(i, *x)).collect::<Vec<_>>().join(", ")) }
             }
             Ty::Closure(i) => {
@@ -1675,6 +1768,8 @@ impl Checker {
             }
             Ty::Gen(_, i) => format!("generador de {}", self.tname(*i)),
             Ty::Resource(n) => (*n).into(),
+            Ty::Region(0) => "una región".into(),
+            Ty::Region(k) => self.regions[*k as usize - 1].clone(),
             Ty::Param(o, i) => self.owners[*o as usize].names[*i as usize].clone(),
             Ty::Assoc { base, tr, idx, .. } => format!("{}.{}", self.tname(*base), self.traits[*tr as usize].assoc[*idx as usize].0),
             Ty::Val(k, v) => if *k == BOOL { (*v != 0).to_string() } else { v.to_string() },
@@ -1697,6 +1792,13 @@ impl Checker {
                 Ty::F64 => TyDef::F64,
                 Ty::String => TyDef::String,
                 Ty::Array(e) => TyDef::Array(e),
+                Ty::Region(_) => TyDef::Region,
+                Ty::Adt(a, args) if Some(a) == self.special.regional => TyDef::Regional(self.array(args[0])),
+                Ty::Adt(a, args) if let Some(cols) = self.columns(i as T) => {
+                    let Ty::Adt(row, _) = *self.types.get(args[0]) else { unreachable!() };
+                    let AdtBody::Struct(fs) = &self.adts[row].decl.clone().body else { unreachable!() };
+                    TyDef::Struct { name: self.adts[a].decl.name.name.clone(), fields: fs.iter().map(|f| f.name.name.clone()).zip(cols.into_iter().map(|t| self.array(t))).collect(), close: false }
+                }
                 Ty::Adt(a, args) => {
                     let d = self.adts[a].decl.clone();
                     let name = d.name.name.clone();
@@ -1722,14 +1824,14 @@ impl Checker {
         while let Some(t) = stack.pop() {
             if std::mem::replace(&mut used[t as usize], true) { continue; }
             match &out[t as usize] {
-                TyDef::Array(e) | TyDef::Gen { item: e, .. } => stack.push(*e),
+                TyDef::Array(e) | TyDef::Gen { item: e, .. } | TyDef::Regional(e) => stack.push(*e),
                 TyDef::Struct { fields, .. } => stack.extend(fields.iter().map(|f| f.1)),
                 TyDef::Enum { variants, .. } => stack.extend(variants.iter().flat_map(|v| v.1.iter().copied())),
                 TyDef::Closure { caps, .. } => stack.extend(caps.iter().map(|c| c.2)),
                 _ => {}
             }
         }
-        for (d, u) in out.iter_mut().zip(used) { if !u && matches!(d, TyDef::Array(_) | TyDef::Struct { .. } | TyDef::Enum { .. } | TyDef::Closure { .. } | TyDef::Gen { .. }) { *d = TyDef::Unit; } }
+        for (d, u) in out.iter_mut().zip(used) { if !u && matches!(d, TyDef::Array(_) | TyDef::Struct { .. } | TyDef::Enum { .. } | TyDef::Closure { .. } | TyDef::Gen { .. } | TyDef::Regional(_)) { *d = TyDef::Unit; } }
         out
     }
 }

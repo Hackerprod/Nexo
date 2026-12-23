@@ -781,8 +781,27 @@ impl P {
                 StmtKind::Match(e, self.arms(true)?)
             }
             "{" => StmtKind::Block(self.block()?),
-            "region" => return self.unsupported("`region`"),
-            "with" => return self.unsupported("`with … as`"),
+            "region" => {
+                self.bump();
+                let name = self.ident("el nombre de la región")?;
+                self.need_as("(", Mark::Attach)?;
+                if !self.word("capacity") { return self.expected("`capacity: bytes`"); }
+                self.bump();
+                self.need(":")?;
+                let capacity = self.expr()?;
+                if self.is(",") && self.ahead(1).tok == Tok::Name("executor".into()) { self.bump(); return self.unsupported("`executor`"); }
+                self.trailing(")");
+                self.eat(",");
+                self.need(")")?;
+                StmtKind::Region { name, capacity, body: self.block()? }
+            }
+            "with" => {
+                self.bump();
+                let value = self.expr()?;
+                if !self.eat_word("as") { return self.expected("`as` y un nombre"); }
+                let name = self.ident("un nombre")?;
+                StmtKind::Guard { value, name, body: self.block()? }
+            }
             _ => {
                 if self.word("value") && self.ahead(1).tok == Tok::Sym(":") && !self.ahead(1).nl {
                     self.bump();
