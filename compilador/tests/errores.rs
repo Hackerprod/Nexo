@@ -83,7 +83,7 @@ const BAD: &[(&str, &str, &str)] = &[
     ("NX-E1502", "no coincide", "trait A{fn M(self:view)->I64;} struct S{} impl A for S{fn M(self:view){}} fn Main(){}"),
     ("NX-E1322", "ya tiene un método", "struct S{} extend S{fn M(self:view){}} extend S{fn M(self:view){}} fn Main(){}"),
     ("NX-E1323", "tamaño infinito", "struct S{s:Option<S>} fn Main(){}"),
-    ("NX-E1323", "demasiado grande", "struct L<T>{x:Array<L<L<T>>>} fn Main(){}"),
+    ("NX-E1323", "cada vez más grandes", "struct L<T>{x:Array<L<L<T>>>} fn Main(){}"),
     ("NX-E0003", "demasiado grande", "fn F<T:Copy>(x:view T,n:view I64){if n>0{F([x],n-1);}} fn Main(){F(1,2);}"),
     ("NX-E1105", "solo mira", "struct S{o:Option<Array<I64>>} fn Main(){let s=S(Some([1]));match (s.o){Some(move x)=>{},None=>{}}}"),
     ("NX-E1110", "generador", "gen fn G<F:Call()->I64>(f:move F)->I64{yield f();} fn Main(){var a=[1];for x in G(fn(){return a[0];}){Print(x);}}"),
