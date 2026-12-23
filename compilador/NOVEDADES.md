@@ -2,7 +2,7 @@
 
 ## 0.2
 
-Los 39 puntos del contrato para el núcleo del lenguaje se cumplen, medidos con 276 programas (`CONTRATO.md`).
+Los 39 puntos del contrato para el núcleo del lenguaje se cumplen, medidos con 277 programas (`CONTRATO.md`).
 
 **Nuevo**
 

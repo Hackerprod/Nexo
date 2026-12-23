@@ -1,0 +1,35 @@
+// P05, D13 §9, D15 §3.3. `with unrestricted` vale en cada sitio que admite contrato y no cambia nada:
+// el programa hace lo mismo que sin escribirlo.
+//> suelta
+//> cierra 1
+//> 1
+//> f
+//> 2
+//> f
+//> 3
+//> g
+//> 3
+//> algo
+//> 5
+//> cierra 5
+//> da
+//> 0
+//> da
+//> 1
+pub struct R { n: I64 }
+impl Resource for R { fn Close(self: edit) with unrestricted { Print("cierra {self.n}"); } }
+pub trait Hace { fn Algo(self: view) -> I64 with unrestricted; }
+impl Hace for R { fn Algo(self: view) -> I64 { Print("algo"); return self.n; } }
+pub fn Suelta(r: move R) -> I64 with unrestricted { Print("suelta"); return r.n; }
+pub fn Llama<F: Call(view I64) -> I64 with { call(unrestricted) }>(f: view F, n: view I64) -> I64 with unrestricted { return f(n); }
+pub fn Igual<F: Call(view I64) -> I64>(f: view F, n: view I64) -> I64 { return Llama(f, n); }
+pub gen fn Da(n: view I64) -> I64 with unrestricted { for i in 0..<n { Print("da"); yield i; } }
+pub fn Gen<T: Hace>(x: view T) -> I64 with unrestricted { return x.Algo(); }
+fn Main() with unrestricted {
+    Print(Suelta(R(1)));
+    let f = fn(n: view I64) -> I64 { Print("f"); return n + 1; };
+    Print(Llama(f, 1)); Print(Igual(f, 2));
+    let g = fn(n: view I64) -> I64 with unrestricted { Print("g"); return n; };
+    Print(Igual(g, 3)); Print(Gen(R(5)));
+    for x in Da(2) { Print(x); }
+}

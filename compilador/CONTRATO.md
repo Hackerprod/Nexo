@@ -17,7 +17,7 @@ CUMPLE: pasan todos sus programas. PARCIAL: pasa una parte. FALTA: no pasa ningu
 | P03 | Leer se comparte; cambiar es exclusivo | CUMPLE | `p03_lectura_repetida` `p03_campos_distintos` `p03_edit_visible` `p03_dos_edit` `p03_edit_y_view` `p03_edit_y_view_numero` `p03_edit_del_todo_y_de_la_parte` `p03_cambiar_lo_recorrido` `p03_cambiar_en_match` `p03_cambiar_lo_capturado` `p03_intercambiar` |
 | P03 | El permiso para cambiar se ve y no se inventa | CUMPLE | `p03_let_no_cambia` `p03_view_no_cambia` `p03_view_no_se_mueve` `p03_edit_no_se_vacia` `p03_falta_edit_al_llamar` `p03_metodo_sin_edit` `p03_entregar_captura` |
 | P03 | Un préstamo no sobrevive a lo que presta | CUMPLE | `p03_escapa_prestamo` `p03_closure_presta` `p03_guardar_closure_prestada` |
-| P05 | `no_alloc`, `no_io` y `no_block` se comprueban a través de las llamadas | CUMPLE | `p05_no_alloc_transitivo` `p05_contrato_en_mapa` `p05_reserva_prometida` `p05_reserva_transitiva` `p05_escribe_prometido` `p05_bloqueo_al_soltar` `p05_fallo_no_cuenta` `p05_entregar_no_cierra` `p05_unrestricted` `p05_escribe_antes_de_fallar` `p05_cambiar_campo_que_cierra` |
+| P05 | `no_alloc`, `no_io` y `no_block` se comprueban a través de las llamadas | CUMPLE | `p05_no_alloc_transitivo` `p05_contrato_en_mapa` `p05_reserva_prometida` `p05_reserva_transitiva` `p05_escribe_prometido` `p05_bloqueo_al_soltar` `p05_fallo_no_cuenta` `p05_entregar_no_cierra` `p05_unrestricted` `p05_unrestricted_en_todo` `p05_escribe_antes_de_fallar` `p05_cambiar_campo_que_cierra` |
 | P05 y D10 | `no_suspend` incluye avanzar un generador | CUMPLE | `p05_generador_suspende` |
 | P05 y T17 | Los contratos de traits, closures y cotas obligan | CUMPLE | `p05_closure_con_contrato` `p05_impl_incumple_trait` `p05_trait_sin_contrato` `p05_operador_que_reserva` `p05_closure_incumple_cota` `p05_closure_incumple_su_contrato` `p05_operador_sin_reserva` `p05_cota_mas_debil` `p05_format_propio_reserva` `p05_cerrar_lo_generico` `p05_recorrer_generador` `p05_igualdad_que_escribe` |
 | P05 | Un contrato mal escrito se rechaza | CUMPLE | `p05_contrato_repetido` `p05_contrato_mezclado` `p05_operacion_inadmisible` `p05_cota_en_corto` `p05_contrato_vacio` |
@@ -63,5 +63,7 @@ CUMPLE: pasan todos sus programas. PARCIAL: pasa una parte. FALTA: no pasa ningu
 
 Tomada el 23 de diciembre: lo que el contrato prohíbe se rechaza ya, desde la 0.2.
 
-Falta una. **`with` obligatorio**: D13 §9 y D15 §3.3 lo piden en cada `pub fn` y en cada cota de función. Hoy no
-escribirlo significa no prometer nada, y quien sí promete lo comprueba igual.
+Tomada el 23 de diciembre: **`with` sigue siendo opcional por ahora**. D13 §9 y D15 §3.3 lo piden en cada `pub fn` y en
+cada cota de función, así que esto es un aplazamiento, no un cambio del contrato: será obligatorio antes de la 1.0.
+Se puede aplazar porque no escribirlo equivale a `with unrestricted`, que no promete nada (`p05_unrestricted_en_todo`).
+El formateador lo añadirá solo donde falte, sin cambiar lo que hace ningún programa. Lo que se promete ya se comprueba.
