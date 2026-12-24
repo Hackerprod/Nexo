@@ -37,7 +37,8 @@ pub fn report() -> String {
     line("total", c.parts.iter().map(|p| p.1).sum());
     let (own, others) = memory();
     if own > 0 { let _ = writeln!(out, "  memoria de nexo: {} MB", own >> 20); }
-    if others > 0 { let _ = writeln!(out, "  memoria del compilador de C: {} MB", others >> 20); }
+    // Lo que se lanza empieza con el tamaño de quien lo lanza: si no lo pasó, no se sabe cuánto ocupó.
+    if others > own { let _ = writeln!(out, "  memoria del compilador de C: {} MB", others >> 20); }
     out
 }
 
