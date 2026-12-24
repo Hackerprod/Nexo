@@ -1,0 +1,7 @@
+[package]
+name = "recibo"
+version = "0.1.0"
+root = "main.n"
+
+[dependencies]
+dinero = { path = "../dinero" }

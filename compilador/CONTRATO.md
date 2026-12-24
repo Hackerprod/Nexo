@@ -78,9 +78,9 @@ Lo que falta de F3, por lo que más aporta:
 6. SIMD escrito a mano. En `Soa` el compilador de C ya junta varias filas por instrucción cuando puede.
 7. La alternativa sin reserva de la unicidad: solo hará falta si las listas llegan a compartir memoria (D09).
 
-De F2 faltan los paquetes locales con su manifiesto, el puente con Python, `nexo doc`, el servidor para editores (hecho a
-medias y aplazado) y las listas que se copian solo al cambiarlas (D09). Los generadores, `fmt`, `test` y la consola ya
-están. Nada de eso hace falta para tablas y regiones: por eso se han hecho antes.
+De F2 faltan el puente con Python, el servidor para editores (hecho a
+medias y aplazado) y las listas que se copian solo al cambiarlas (D09). Los generadores, los paquetes
+locales, `fmt`, `test`, `doc` y la consola ya están. Nada de eso hace falta para tablas y regiones: por eso se han hecho antes.
 
 ## Lo que no se mide aquí
 

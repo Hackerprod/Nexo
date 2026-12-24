@@ -1,5 +1,22 @@
 # Novedades de Nexo
 
+## 0.5 (en preparación)
+
+**Nuevo**
+
+- **Proyectos y librerías propias.** Con un `nexo.toml`, un programa usa otros proyectos de tu disco: `dinero = { path =
+  "../dinero" }` y en el código `dinero.De(12, 5)`. Todas las órdenes lo entienden y valen sin decir el archivo. Los círculos,
+  las carpetas que faltan, los nombres repetidos, las versiones que no cuadran y los traits implementados dos veces se rechazan
+  diciendo qué escribir.
+- `nexo.lock` guarda la versión de cada dependencia. Si una cambia de versión, el programa no compila hasta que lo aceptas con
+  `nexo lock`; `nexo lock --check` dice si algo ha cambiado.
+- `nexo doc` enseña lo que publica un programa, una dependencia o la biblioteca, con firmas, promesas y comentarios:
+  `nexo doc std.json.Parse`. Con `--json`, para agentes.
+- Cuando dos `impl` chocan, el error dice dónde está el otro.
+- Está en `GUIA.md`: «Varios archivos y otros proyectos» y «Leer la documentación».
+
+Los programas sin `nexo.toml` no cambian en nada.
+
 ## 0.4
 
 Control de la memoria: tablas por columnas, regiones y arenas. Tus programas dan lo mismo que con la 0.3.

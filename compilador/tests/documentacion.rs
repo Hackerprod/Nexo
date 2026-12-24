@@ -82,7 +82,7 @@ formas
       Es formas.color.Color.
       Un color.
 
-  pub fn Medir(x: view F64) -> F64
+  pub fn Medida(x: view F64) -> F64
       Es formas.oculto.Medir.
       Mide algo.
 

@@ -205,6 +205,22 @@ fn renaming_stays_in_the_given_packages() {
     assert_eq!(nexo(&dir, &["run", "app"]).1, "4\n");
 }
 
+/// El ejemplo de la guía es el de `ejemplos/paquetes`, y hace lo que dice.
+#[test]
+fn the_example_of_the_guide() {
+    let from = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let guide = read(from, "GUIA.md");
+    let files: Vec<_> = ["dinero/nexo.toml", "dinero/dinero.n", "dinero/moneda.n", "recibo/nexo.toml", "recibo/main.n", "recibo/nexo.lock"].map(|f| (f, read(&from.join("ejemplos/paquetes"), f))).into();
+    for (f, text) in &files { if !f.starts_with("dinero/") && !f.ends_with("lock") || f.ends_with("toml") { assert!(guide.contains(&format!("```\n{text}```")), "la guía no enseña {f}"); } }
+    let dir = folder("guia", &files.iter().map(|(f, t)| (*f, t.as_str())).collect::<Vec<_>>());
+    assert_eq!(nexo(&dir, &["run", "recibo"]), (0, "Total: 16,04 €\n".into(), String::new()));
+    assert_eq!(nexo(&dir, &["lock", "recibo", "--check"]).0, 0);
+    assert_eq!(nexo(&dir, &["test"]).0, 0);
+    assert_eq!(nexo(&dir, &["fmt", ".", "--check"]).0, 0);
+    let (_, out, _) = nexo(&dir.join("recibo"), &["doc", "dinero.De"]);
+    assert!(guide.contains(&format!("$ nexo doc dinero.De\n{out}```")), "{out}");
+}
+
 #[test]
 fn a_dependency_can_bring_its_c_code() {
     let dir = folder("con_c", &[
