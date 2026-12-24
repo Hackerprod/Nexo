@@ -151,7 +151,7 @@ static inline int64_t nx_net_settle(NxNet *c, int64_t code) {
 
 static inline void nx_net_start(void) {
 #ifdef _WIN32
-    static bool started;
+    static NX_LOCAL bool started;
     WSADATA data;
     if (!started) { started = true; (void)WSAStartup(MAKEWORD(2, 2), &data); }
 #endif
@@ -308,9 +308,9 @@ static inline nx_res nx_net_next(const nx_res *r, int64_t timeout, int64_t most,
     if (most < 1) most = 1;
     if (most > 1024) most = 1024;
 #ifdef _WIN32
-    static WSAPOLLFD all[1025];
+    static NX_LOCAL WSAPOLLFD all[1025];
 #else
-    static struct pollfd all[1025];
+    static NX_LOCAL struct pollfd all[1025];
 #endif
     for (;;) {
         int64_t n = l->quiet_n, now = nx_net_now(), wait = -1;
@@ -610,8 +610,25 @@ typedef WSAPOLLFD nx_pollfd;
 typedef struct pollfd nx_pollfd;
 #define nx_poll(p, n, ms) poll(p, (nfds_t)(n), ms)
 #endif
-static nx_pollfd *nx_polled; /* lo prepara nx_net_watch */
-static nx_i64 nx_polled_room;
+static NX_LOCAL nx_pollfd *nx_polled; /* lo prepara nx_net_watch */
+static NX_LOCAL nx_i64 nx_polled_room;
+#ifdef NX_THREADS
+/* Mientras un hilo mira conexiones, un recado de otro lo despierta por una más: un UDP que se escribe a sí mismo. */
+static NX_LOCAL NxSocket nx_shaker = NX_NO_SOCKET;
+static void nx_net_shake(struct nx_home *h) { char b = 0; (void)send((NxSocket)h->fd, &b, 1, NX_SEND_FLAGS); }
+static void nx_net_shaker(void) {
+    struct sockaddr_in a;
+    socklen_t size = sizeof a;
+    memset(&a, 0, sizeof a);
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    nx_shaker = socket(AF_INET, SOCK_DGRAM, 0);
+    if (nx_shaker == NX_NO_SOCKET || bind(nx_shaker, (struct sockaddr *)&a, sizeof a) != 0
+        || getsockname(nx_shaker, (struct sockaddr *)&a, &size) != 0 || connect(nx_shaker, (struct sockaddr *)&a, size) != 0)
+        nx_panic("el sistema no da más conexiones");
+    nx_net_free_wait(nx_shaker);
+}
+#endif
 /* Espera a que alguna conexión de las que miran las tareas pueda seguir, `ms` como mucho; -1 es sin máximo. */
 static void nx_net_doze(nx_i64 ms) {
     nx_pollfd *all = nx_polled;
@@ -632,20 +649,46 @@ static void nx_net_doze(nx_i64 ms) {
 #ifdef _WIN32
     if (!n) { Sleep((DWORD)ms); return; }
 #endif
+#ifdef NX_THREADS
+    struct nx_home *me = nx_homes + nx_tk.home;
+    bool shared = NX_READ(&nx_home_n) != 0;
+    if (shared) {
+        if (nx_shaker == NX_NO_SOCKET) nx_net_shaker();
+        nx_gate_close();
+        if (me->first) ms = 0; else { me->fd = (nx_i64)nx_shaker; me->shake = nx_net_shake; me->polling = 1; }
+        nx_gate_open();
+        memset(all + n, 0, sizeof *all);
+        all[n].fd = nx_shaker;
+        all[n].events = POLLIN;
+    }
+    if (nx_poll(all, n + shared, (int)ms) < 0) for (i = 0; i < n; i++) all[i].revents = 0;
+    if (shared) {
+        char b[64];
+        nx_gate_close(); me->polling = 0; nx_gate_open();
+        while (recv(nx_shaker, b, sizeof b, 0) > 0) {}
+    }
+#else
     if (nx_poll(all, n, (int)ms) < 0) for (i = 0; i < n; i++) all[i].revents = 0;
+#endif
     now = nx_net_now();
     for (i = 0; i < n; i++) {
         nx_task *t = nx_task_slot(v->watched[i]);
         if (all[i].revents || (t->due && t->due <= now)) nx_task_wake(v->watched[i]);
     }
 }
+#ifdef NX_THREADS
+static void nx_net_leave(void) { if (nx_shaker != NX_NO_SOCKET) nx_net_shut(nx_shaker); nx_free(nx_polled); }
+#endif
 /* La tarea que avanza ahora sigue cuando se pueda leer, o escribir, en esta conexión. */
 static inline void nx_net_watch(const nx_res *r, nx_bool write) {
     NxNet *c = nx_net_of(r);
     if (!c) { nx_task_wake(nx_task_current()); return; }
     nx_tk.doze = nx_net_doze;
+#ifdef NX_THREADS
+    nx_tk.leave = nx_net_leave;
+#endif
     nx_task_look((nx_i64)c->s, write ? 2 : 1, c->due);
-    if (nx_tk.top->wn > nx_polled_room) {
+    if (nx_tk.top->wn >= nx_polled_room) {
         nx_polled_room = nx_tk.top->wn < 32 ? 64 : nx_tk.top->wn * 2;
         nx_polled = (nx_pollfd *)nx_realloc(nx_polled, (size_t)nx_polled_room * sizeof *nx_polled);
     }

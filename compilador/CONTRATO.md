@@ -168,11 +168,11 @@ El SIMD lo pone el compilador de C, que en `Soa` junta varias filas por instrucc
 instrucciones escritas a mano: el contrato pide que se admita, no una forma de escribirlo.
 
 De D09, un `Array` tiene siempre un solo dueño: copiarlo lo copia, y cambiarlo nunca reserva por sorpresa. Quien quiere
-compartir lo dice con `Shared`, que lleva la cuenta sin atómicos porque todas las tareas van en un hilo.
+compartir lo dice con `Shared`, que lleva la cuenta sin atómicos salvo en los programas con varios hilos.
 
 ## F5: concurrencia
 
-Tareas, canales, actores y servidor, todo en un hilo. El roadmap pide además repartir tareas entre varios; está detrás.
+Tareas, canales, actores, servidor y reparto entre hilos.
 
 | Regla | Qué exige | Estado | Programas |
 |---|---|---|---|
@@ -185,6 +185,9 @@ Tareas, canales, actores y servidor, todo en un hilo. El roadmap pide además re
 | T16 | Cancelar en cada parada posible, una por una, y cuatro mil tareas con canales y cancelaciones al azar: todo se cierra una vez y las cuentas cuadran | CUMPLE | `t16_cancelar_en_cada_parada` |
 | T06 | El mismo estado mutable no llega a dos tareas, tampoco por una captura indirecta | CUMPLE | `t06_prestar_a_tareas` `t06_dos_tareas_cambian_lo_mismo` `t06_dos_capturas_cambian_lo_mismo` `t06_captura_indirecta` |
 | T06 | Compartir es explícito: `Mutex`, que no queda abierto al esperar | CUMPLE | `t06_mutex` `t06_mutex_abierto_dos_veces` `t06_guarda_abierta_al_esperar` `d12_guarda_abierta_al_entregar` |
+| D09 y T18 | Datos publicados entre hilos: grafos con partes compartidas, versiones y textos que varios leen, copian, cambian y sueltan a la vez | CUMPLE | `t18_publicar` `d09_compartir_en_generador` |
+| T06 y T18 | Canales, `Mutex`, cancelación y regiones anidadas entre hilos; si nadie puede seguir o algo falla en otro hilo, se dice | CUMPLE | `t18_entre_hilos` `t18_nadie_despierta` `t18_fallo_en_otro_hilo` `t18_red_y_calculo` |
+| D09 y T18 | A otro hilo no va lo que es de este: librerías de C, tareas, un `Future` o un `dyn` que no se sabe qué lleva; tampoco dentro de otro valor | CUMPLE | `t18_libreria_de_c_a_otro_hilo` `t18_tarea_de_otra_region` `t18_futuro_a_otro_hilo` `t18_dyn_a_otro_hilo` `t18_generico_a_otro_hilo` `t18_capturar_para_otro_hilo` |
 | F5 | Canales con sitio limitado: esperar si están llenos, cerrar y cancelar a quien espera | CUMPLE | `d12_canal` `d12_canal_y_cancelacion` |
 | F5 | Actores | CUMPLE | `d12_actor` |
 | F5 | El reparto dice si nadie puede seguir, y se puede abrir otro dentro | CUMPLE | `d12_nadie_despierta` `d12_run_dentro` |
@@ -199,6 +202,13 @@ cierre con Ctrl+C y con la señal de terminar.
 Medido en Linux con `medidas/http_servidor.n` y su cliente en la misma máquina, unas 80.000 peticiones por
 segundo con 50 conexiones y 30.000 con 1.500, y 12 MB de memoria.
 
+Los programas de tareas se han pasado además con todas sus regiones en varios hilos y con ThreadSanitizer y AddressSanitizer:
+ni una carrera ni una fuga. Contar primos con 4 procesadores tarda 3,3 veces menos que con uno.
+
+De D09 se toma el camino más simple de los que admite: en un programa que reparte entre hilos todas las cuentas son atómicas, y
+en los demás, ninguna. Así una cuenta nunca se toca de las dos formas, y publicar no copia nada. Lo que cuesta está medido arriba, en F2.
+Un `Array` se copia al dárselo a una tarea, o se presta, o se entrega con `move`, que no copia.
+
 Donde esto se aparta de D12:
 
 - Una función `async` admite parámetros `edit`. La regla inicial de D12 §9 no deja pasar ningún préstamo para cambiar por un
@@ -210,8 +220,7 @@ Donde esto se aparta de D12:
 
 Lo que falta de F5:
 
-- `executor: migrable`, tareas repartidas entre varios hilos, y con ello publicar datos entre ellos (D09 y T18). Se acepta la
-  palabra y se ejecuta en el mismo hilo.
+- En el intérprete, `executor: migrable` se hace en el mismo hilo.
 - De §6.7, cuerpos HTTP por partes a medida que llegan, rutas y TLS.
 
 ## Lo que no se mide aquí

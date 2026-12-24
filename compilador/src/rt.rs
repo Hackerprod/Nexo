@@ -254,6 +254,11 @@ externs! {
     "task_stopping" => |_, h| { let id = h.tasks.current(); Ext::Bool(h.tasks.stopped(id)) };
     "task_watch" => |a, h| { h.tasks.watch(i(a, 0)); Ext::Unit };
     "task_wake" => |a, h| { h.tasks.wake(i(a, 0)); Ext::Unit };
+    // Un solo hilo: `executor: migrable` se hace aquí mismo.
+    "task_short" => |_, _| Ext::Bool(false);
+    "task_hire" => |_, _| Ext::Unit;
+    "task_send" => |a, h| { h.tasks.wake(i(a, 0)); Ext::Unit };
+    "task_settle" => |_, _| Ext::Unit;
     "task_alarm" => |a, h| { h.tasks.alarm(i(a, 0)); Ext::Unit };
     "task_clock" => |_, h| Ext::Int(h.tasks.clock());
     "time_ticks" => |_, h| Ext::Int(h.started.elapsed().as_nanos() as i64);

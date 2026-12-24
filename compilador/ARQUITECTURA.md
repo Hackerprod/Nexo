@@ -198,7 +198,7 @@ abiertas se sigue leyendo aunque ya haya un error, para que el resto de una func
 
 ## Tareas
 
-Un solo hilo y ninguna magia en los motores: una función `async` es un generador que entrega `()` cada vez que se para, y el
+Ninguna magia en los motores: una función `async` es un generador que entrega `()` cada vez que se para, y el
 reparto está escrito en Nexo, en `std/task.n`.
 
 - **Función `async`:** una `Func` con `task: Some(Task)`. `MakeFuture` crea su marco sin empezarlo; `Poll` lo avanza hasta que
@@ -222,6 +222,17 @@ reparto está escrito en Nexo, en `std/task.n`.
 - **Red:** los sockets de una tarea contestan `LATER` en vez de esperar. La operación guarda lo que lleva hecho y se vuelve a
   llamar igual. Cuando no queda ninguna tarea lista, el reparto espera con `poll` a la primera conexión o al primer
   despertador. El intérprete conecta esperando, porque la biblioteca de Rust no da otra cosa; el ejecutable, no.
+- **Varios hilos** (`rt/nx_task.h`, solo si el programa usa `executor: migrable`): cada hilo tiene su reparto entero y nadie
+  toca el de otro. Una tarea que se manda se queda en su hilo hasta el final; aquí queda un resguardo, un sitio sin trabajo que
+  recibe el marco con el resultado dentro. Entre hilos solo hay recados: hazla, párala, despierta, está hecha. Al salir de
+  la región se espera a que suelten las que quedan (`task_settle`), y mientras se siguen atendiendo recados: si dos hilos se
+  esperan el uno al otro, los dos avanzan.
+- **Contar sin mezclar:** en esos programas todas las cuentas son atómicas (`NX_ATOMIC`), y en los demás, ninguna. No hay que
+  convertir nada al publicarlo ni saber quién lo comparte. Por lo mismo, el préstamo a una tarea de otro hilo es el de siempre:
+  leer a la vez es seguro, y cambiar es de uno solo hasta el final de la región.
+- Quien trabaja en otro hilo ejecuta `Labor`, de `std/task.n`, que es el mismo bucle que `Run`. Un hilo que mira conexiones se
+  despierta con un UDP que se escribe a sí mismo: es lo único que `poll` mira igual en Linux y en Windows.
+- El intérprete hace esas regiones en el mismo hilo: sus valores llevan cuentas sin atómicos.
 - **HTTP:** una tarea recibe conexiones y hasta `maxConnections` las atienden, y se hacen según hacen falta. La función del
   usuario la llama siempre la primera: por eso puede capturar con `edit`. Al cerrar se cancelan las que no piden nada, se espera a
   las demás `graceMs` y la región hace el resto.

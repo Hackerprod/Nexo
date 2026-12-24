@@ -1,0 +1,2 @@
+@close("cerrar") pub struct Panel;
+@extern("abrir") pub fn Abrir() -> Panel;

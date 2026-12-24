@@ -1,0 +1,64 @@
+// F5. Un servidor que calcula cada respuesta en otro hilo sigue contestando mientras a los demás.
+//> Completed(/largo 196418)
+//> Completed(/corto 55)
+//> Completed(/corto 55)
+//> Completed(/corto 55)
+//> Completed(/corto 55)
+//> Completed(/largo 196418)
+//> Completed(/corto 55)
+//> Completed(/corto 55)
+//> Completed(/corto 55)
+//> Completed(/corto 55)
+//> Completed(/largo 196418)
+//> Completed(/corto 55)
+//> Completed(/corto 55)
+//> Completed(/corto 55)
+//> Completed(/corto 55)
+//> Completed(/largo 196418)
+//> Completed(/corto 55)
+//> Completed(/corto 55)
+//> Completed(/corto 55)
+//> Completed(/corto 55)
+//> Completed(/largo 196418)
+//> Completed(/corto 55)
+//> Completed(/corto 55)
+//> Completed(/corto 55)
+//> Completed(/corto 55)
+//> Completed(/largo 196418)
+//> Completed(/corto 55)
+//> Completed(/corto 55)
+//> Completed(/corto 55)
+//> Completed(/corto 55)
+//> Completed(Ok(()))
+use std.http
+use std.task
+
+fn Fib(n: view I64) -> I64 { if n < 2 { return n; } return Fib(n - 1) + Fib(n - 2); }
+async fn Calcular(n: move I64) -> I64 { return Fib(n); }
+async fn Atender(req: move http.Request) -> Result<http.Response, I64> {
+    region r(capacity: 0, executor: migrable) {
+        let h = r.Spawn(Calcular(if req.Path == "/largo" then 27 else 10));
+        match await move h {
+            Completed(n) => { return Ok(http.Response.Text(200, "{req.Path} {n}")); },
+            Cancelled => { return Err(1); }
+        }
+    }
+}
+async fn Pedir(base: view String, ruta: move String) -> String {
+    match await http.GetAsync("{base}{ruta}") { Ok(r) => { return r.Body; }, Err(e) => { return "error {e}"; } }
+}
+async fn Programa() -> Result<(), I64> {
+    let server = http.Bind("127.0.0.1:0")?;
+    let base = "http://127.0.0.1:{server.Port()}";
+    let cierre = server.Stopper();
+    region r(capacity: 0) {
+        let s = r.Spawn(http.AttendAsync(move server, Atender));
+        var hs: Array<TaskHandle<String>> = [];
+        for i in 0..<30 { Push(edit hs, r.Spawn(Pedir(base, if i % 5 == 0 then "/largo" else "/corto"))); }
+        for x in await task.All(move hs) { Print(x); }
+        cierre.Stop();
+        Print(await move s);
+    }
+    return Ok(());
+}
+fn Main() -> Result<(), I64> { return task.Run(Programa()); }

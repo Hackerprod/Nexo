@@ -65,10 +65,11 @@ fn write(program: &Program, start: Start, online: bool, marks: &[Vec<Mark>]) -> 
     }
     out.push_str("0};\n");
     if !marks.is_empty() { out.push_str("#define NX_AUDIT\n"); }
+    if g.externs.contains("task_send") { out.push_str("#define NX_THREADS\n"); }
     if let Start::Python(m) = start { let _ = writeln!(out, "#define NX_PYTHON\n#define NX_PY_NAME \"{}\"", m.name); }
     out.push_str(CORE);
     if let Start::Python(_) = start { out.push_str(python::RUNTIME); }
-    if g.library.contains(&true) { out.push_str("static nx_u64 nx_caller;\n"); }
+    if g.library.contains(&true) { out.push_str("static NX_LOCAL nx_u64 nx_caller;\n"); }
     for name in &g.externs {
         let _ = writeln!(out, "#define NX_USE_{name}");
     }
@@ -1056,7 +1057,7 @@ impl<'p> Gen<'p> {
                 let (p, t) = self.place(p, at);
                 let TyDef::Shared(e) = self.def(t) else { unreachable!("Unique") };
                 let own = self.copy(*e, &format!("{p}->v"));
-                { let drop = self.drop(t, &p); format!("if(!NX_ALONE({p}->rc)){{S{t}* s=(S{t}*)nx_alloc(sizeof(S{t}));s->rc=1;s->v={own};{drop}{p}=s;}}") }
+                { let drop = self.drop(t, &p); format!("if(!NX_ALONE({p}->rc)){{S{t}* u=(S{t}*)nx_alloc(sizeof(S{t}));u->rc=1;u->v={own};{drop}{p}=u;}}") }
             }
             Inst::Alone(l, p) => { let (d, _) = dest(self, l); let (p, _) = self.place(p, at); format!("{d}=NX_ALONE({p}->rc);") }
             Inst::Len(l, p) => { let (d, _) = dest(self, l); let (p, _) = self.place(p, at); format!("{d}={p}.n;") }

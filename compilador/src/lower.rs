@@ -138,6 +138,8 @@ pub struct Lower<'c> {
     origins: std::collections::HashMap<L, L>,
     /// Qué función ejecuta cada futuro, si se sabe.
     futures: std::collections::HashMap<L, (F, Node)>,
+    /// Los tipos de lo que se lleva cada uno.
+    carries: std::collections::HashMap<L, Vec<T>>,
     /// Cuántas variables había al abrir cada ámbito.
     marks: Vec<usize>,
     /// Lo que mira cada closure: su número, qué y dónde se nombra.
@@ -274,7 +276,7 @@ impl<'c> Lower<'c> {
             c, module, file, env, locals: vec![], code: vec![], locs: vec![], at: Span::default(), vars: vec![], barrier: 0, cleanup: vec![],
             borrows: vec![], released: vec![], loops: vec![], targets: vec![], ret: None, gen_item: None, dead: false, first: None, tainted: false, captured: 0, building: false, depth: 0, block_vars: 0, changes_own: Default::default(), names: vec![], given: vec![], draft: Draft::default(), given_in: 0, huge: None, session: None, lost: vec![],
             regions: vec![], rows: vec![], all_rows: vec![], lent: vec![], held: vec![], wrapped: vec![], loans: vec![],
-            task: None, lax: false, crews: vec![], spawned: vec![], fixed: Default::default(), origins: Default::default(), futures: Default::default(), marks: vec![],
+            task: None, lax: false, crews: vec![], spawned: vec![], fixed: Default::default(), origins: Default::default(), futures: Default::default(), carries: Default::default(), marks: vec![],
         }
     }
 
@@ -746,8 +748,8 @@ impl<'c> Lower<'c> {
                 self.cleanup.push(l);
                 self.vars.push(Var { name: name.name.clone(), local: l, ty: t, kind: VarKind::Region });
                 self.regions.push(id);
-                let _ = executor;
-                if self.task.is_some() { self.open_crew(id); }
+                let far = executor.as_ref().is_some_and(|e| e.name == "migrable");
+                if self.task.is_some() { self.open_crew(id, far); }
                 self.block(body)?;
                 self.regions.pop();
                 self.pop_scope(sc);
@@ -1405,7 +1407,7 @@ impl<'c> Lower<'c> {
                     let l = self.owned_tmp(v.ty);
                     self.at = e.span;
                     let p = p.clone();
-                    if p.proj.is_empty() && let Some(f) = self.futures.get(&p.base).copied() { self.futures.insert(l, f); }
+                    if p.proj.is_empty() && let Some(f) = self.futures.get(&p.base).copied() { self.futures.insert(l, f); if let Some(c) = self.carries.get(&p.base).cloned() { self.carries.insert(l, c); } }
                     self.emit(Inst::Take(l, p));
                     self.val(v.ty, l)
                 }
@@ -2350,7 +2352,7 @@ impl<'c> Lower<'c> {
             return Ok(self.val(gt, l));
         }
         let l = self.owned_tmp(ret);
-        if d.is_async { if d.body.is_some() { self.futures.insert(l, (id, node)); } self.emit(Inst::MakeFuture(l, id, out)); return Ok(self.val(ret, l)); }
+        if d.is_async { if d.body.is_some() { self.futures.insert(l, (id, node)); let ts = sig.params.iter().filter_map(|p| self.c.subst(p.ty, o, &sol)).collect(); self.carries.insert(l, ts); } self.emit(Inst::MakeFuture(l, id, out)); return Ok(self.val(ret, l)); }
         self.emit(Inst::Call(l, id, out));
         Ok(self.val(ret, l))
     }

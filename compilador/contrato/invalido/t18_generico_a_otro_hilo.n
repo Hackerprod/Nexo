@@ -1,0 +1,8 @@
+// T18. En una función genérica se mira con el tipo de verdad.
+//! NX-E1109 `Usar(x)`
+use std.task
+trait Pieza { fn Peso(self: view) -> I64; }
+impl Pieza for I64 { fn Peso(self: view) -> I64 { return 1; } }
+async fn Usar<T: Copy>(x: move T) -> I64 { return 1; }
+async fn Caso<T: Copy>(x: move T) { region r(capacity: 0, executor: migrable) { let h = r.Spawn(Usar(x)); await move h; } }
+fn Main() { let d: dyn (Pieza and Copy) = 3; task.Run(Caso(3)); task.Run(Caso(d)); }

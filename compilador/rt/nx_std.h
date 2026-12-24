@@ -140,7 +140,8 @@ static inline uint32_t nx_lower(uint32_t c) {
 /* ---- Errores ---- */
 
 /* Último fallo con su ruta o mensaje, por si Main lo devuelve. */
-static struct { int64_t code; nx_str detail; } nx_last;
+typedef struct { int64_t code; nx_str detail; } nx_note_s;
+static NX_LOCAL nx_note_s nx_last;
 
 static inline int64_t nx_note(const nx_str *detail, int64_t failed) {
     if (failed) {
@@ -226,7 +227,8 @@ static inline nx_str nx_app_report(int64_t code) {
 static inline int64_t nx_app_fail(const nx_str *message) { return nx_note(message, NX_APP); }
 static inline int64_t nx_app_note(const nx_str *message, int64_t code) { return nx_note(message, code); }
 /* `cli.Exit`: el código de salida y si el mensaje va a la salida normal. */
-static struct { int64_t status; bool out; } nx_exit = {1, false};
+typedef struct { int64_t status; bool out; } nx_exit_s;
+static NX_LOCAL nx_exit_s nx_exit = {1, false};
 /* Ctrl+C y la señal de terminar. 1: desde ahora avisa; 0: vuelve a cerrar el programa; 2: ¿lo han pedido?
  * La segunda vez cierra sin esperar. */
 #ifdef NX_USE_app_interrupt
@@ -841,7 +843,7 @@ static inline int64_t nx_next_line(NxFile *f, nx_str *out, int64_t on_failure) {
 /* ---- Consola, argumentos y reloj ---- */
 
 static inline bool nx_interactive(void) {
-    static int known = -1;
+    static NX_LOCAL int known = -1;
 #ifdef _WIN32
     if (known < 0) known = _isatty(_fileno(stdout)) != 0;
 #else
@@ -912,7 +914,7 @@ static inline nx_strs nx_cli_args(void) {
 }
 /* Nanosegundos desde un punto fijo cualquiera: solo sirve la diferencia. */
 /* Un número distinto para cada arena. */
-static inline int64_t nx_arena_tag(void) { static int64_t n; return ++n; }
+static inline int64_t nx_arena_tag(void) { static int64_t n; return NX_ADD(&n, 1); }
 static inline int64_t nx_time_ticks(void) { return nx_clock(); }
 
 /* ---- Archivos ---- */
@@ -1146,7 +1148,7 @@ static inline void nx_mock_event(const char *what, const nx_res *r) {
 static inline void nx_drop_MockResource(nx_res r) { nx_untrack(r.id, nx_drop_MockResource); nx_mock_event("close", &r); }
 static inline void nx_drop_MockBlockingResource(nx_res r) { nx_drop_MockResource(r); }
 static inline nx_res nx_mock_open(int64_t tag) {
-    nx_res r = { ++nx_mock_count, tag };
+    nx_res r = { NX_ADD(&nx_mock_count, 1), tag };
     nx_mock_event("open", &r);
     nx_track(r, nx_drop_MockResource);
     return r;
@@ -1173,8 +1175,10 @@ static inline int64_t nx_mock_next(int64_t queue) {
 }
 static inline int64_t nx_mock_id(const nx_res *r) { return r->id - 1; }
 static inline void nx_mock_log(const nx_str *event) {
+    nx_gate_close();
     nx_err_bytes(event->p, event->n);
     nx_err_bytes("\n", 1);
+    nx_gate_open();
 }
 
 #endif
