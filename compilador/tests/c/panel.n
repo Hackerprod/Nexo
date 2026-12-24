@@ -5,32 +5,32 @@ pub struct Punto { pub x: F32; pub y: F32 }
 @derive(Format) pub struct Caja { pub origen: Punto2; pub ancho: I32; pub alto: I32 }
 @derive(Format) pub struct Punto2 { pub x: F32; pub y: F32 }
 
-@extern("panel_abrir") pub fn Abrir(titulo: view String) -> Option<Panel>;
-@extern("panel_abrir") pub fn AbrirSiempre(titulo: view String) -> Panel;
+@extern("panel_abrir") pub fn Abrir(titulo: view String) -> Option<Panel> with unrestricted;
+@extern("panel_abrir") pub fn AbrirSiempre(titulo: view String) -> Panel with unrestricted;
 @extern("panel_abrir_en") fn abrirEn(titulo: view String, sale: edit Option<Panel>) -> I32;
-pub fn AbrirEn(titulo: view String) -> Result<Panel, I64> {
+pub fn AbrirEn(titulo: view String) -> Result<Panel, I64> with unrestricted {
     var p: Option<Panel> = None;
     let codigo = abrirEn(titulo, edit p);
     return match move p { Some(move x) => { value: Ok(move x); }, None => { value: Err(I64(codigo)); } };
 }
 
 extend Panel {
-    @extern("panel_boton") pub fn Boton(self: edit, texto: view String, donde: view Caja) -> Boton;
-    @extern("panel_al_pulsar") pub fn AlPulsar<F: CallMut(view Boton, view I32) -> ()>(self: edit, aviso: move F);
-    @extern("panel_pulsar") pub fn Pulsar(self: edit, x: view F32, y: view F32) -> Bool;
+    @extern("panel_boton") pub fn Boton(self: edit, texto: view String, donde: view Caja) -> Boton with unrestricted;
+    @extern("panel_al_pulsar") pub fn AlPulsar<F: CallMut(view Boton, view I32) -> () with { create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted) }>(self: edit, aviso: move F) with unrestricted;
+    @extern("panel_pulsar") pub fn Pulsar(self: edit, x: view F32, y: view F32) -> Bool with unrestricted;
 }
 extend Boton {
-    @extern("boton_texto") pub fn Texto(self: view) -> String;
-    @extern("boton_describir") @free("texto_liberar") pub fn Describir(self: view) -> String;
-    @extern("boton_siguiente") pub fn Siguiente(self: view) -> Option<Boton>;
+    @extern("boton_texto") pub fn Texto(self: view) -> String with unrestricted;
+    @extern("boton_describir") @free("texto_liberar") pub fn Describir(self: view) -> String with unrestricted;
+    @extern("boton_siguiente") pub fn Siguiente(self: view) -> Option<Boton> with unrestricted;
 }
-@extern("caja_mover") pub fn Mover(c: move Caja, d: move Punto) -> Caja;
-@extern("caja_crecer") pub fn Crecer(c: edit Caja, n: view I32);
+@extern("caja_mover") pub fn Mover(c: move Caja, d: move Punto) -> Caja with unrestricted;
+@extern("caja_crecer") pub fn Crecer(c: edit Caja, n: view I32) with unrestricted;
 @extern("bytes_sumar") fn sumar(p: view List<U8>, n: view U64) -> U32;
-pub fn Sumar(p: view List<U8>) -> U32 { return sumar(p, U64(Len(p))); }
+pub fn Sumar(p: view List<U8>) -> U32 with unrestricted { return sumar(p, U64(Len(p))); }
 @extern("bytes_llenar") fn llenar(p: edit List<U8>, n: view U64, v: view U8);
-pub fn Llenar(p: edit List<U8>, v: view U8) { llenar(edit p, U64(Len(p)), v); }
-@extern("repetir") pub fn Repetir<F: CallMut(view I32) -> I64>(n: view I32, f: edit F) -> I64;
-@extern("medir") pub fn Medir<F: Call(view String, view F32) -> Punto>(a: view String, b: view Option<String>, m: view F) -> F32;
-@extern("nombre_roto") pub fn NombreRoto() -> String;
-@extern("minimo") pub fn Minimo(a: view I64, b: view I64, sale: edit I64);
+pub fn Llenar(p: edit List<U8>, v: view U8) with unrestricted { llenar(edit p, U64(Len(p)), v); }
+@extern("repetir") pub fn Repetir<F: CallMut(view I32) -> I64 with { create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted) }>(n: view I32, f: edit F) -> I64 with unrestricted;
+@extern("medir") pub fn Medir<F: Call(view String, view F32) -> Punto with { create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted) }>(a: view String, b: view Option<String>, m: view F) -> F32 with unrestricted;
+@extern("nombre_roto") pub fn NombreRoto() -> String with unrestricted;
+@extern("minimo") pub fn Minimo(a: view I64, b: view I64, sale: edit I64) with unrestricted;

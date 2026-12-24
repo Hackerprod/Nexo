@@ -17,22 +17,22 @@ fn Total<T: Forma>(xs: view List<T>) -> F64 {
     for x in xs { t += x.Area(); }
     return t;
 }
-fn Mapear<T, U, F: Call(view T) -> U>(xs: view List<T>, f: view F) -> List<U> {
+fn Mapear<T, U, F: Call(view T) -> U with { call(unrestricted) }>(xs: view List<T>, f: view F) -> List<U> {
     var out: List<U> = [];
     for x in xs { Push(edit out, f(x)); }
     return out;
 }
-fn Filtrar<T: Copy, F: Call(view T) -> Bool>(xs: view List<T>, f: view F) -> List<T> {
+fn Filtrar<T: Copy, F: Call(view T) -> Bool with { call(unrestricted) }>(xs: view List<T>, f: view F) -> List<T> {
     var out: List<T> = [];
     for x in xs { if f(x) { Push(edit out, x); } }
     return out;
 }
-fn Plegar<T, A, F: Call(move A, view T) -> A>(xs: view List<T>, inicio: move A, f: view F) -> A {
+fn Plegar<T, A, F: Call(move A, view T) -> A with { call(unrestricted) }>(xs: view List<T>, inicio: move A, f: view F) -> A {
     var a = move inicio;
     for x in xs { a = f(move a, x); }
     return a;
 }
-fn CadaUno<F: CallMut(view I64)>(n: view I64, f: edit F) { for i in 0..<n { edit f(i); } }
+fn CadaUno<F: CallMut(view I64) with { call(unrestricted) }>(n: view I64, f: edit F) { for i in 0..<n { edit f(i); } }
 fn Doble(x: view I64) -> I64 { return x * 2; }
 fn Max<T: Order and Copy>(a: view T, b: view T) -> T { if a < b { return b; } return a; }
 

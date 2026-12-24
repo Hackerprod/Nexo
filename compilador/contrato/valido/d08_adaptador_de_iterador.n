@@ -3,7 +3,7 @@
 //> 4
 //> 9
 struct Con<I, F> { dentro: I; f: F }
-impl<I: Iterator<Item: I64>, F: Call(view I64) -> I64> Iterator for Con<I, F> {
+impl<I: Iterator<Item: I64>, F: Call(view I64) -> I64 with { call(unrestricted) }> Iterator for Con<I, F> {
     type Item = I64;
     fn Next(self: edit) -> Option<I64> { match Next(edit self.dentro) { Some(x) => { return Some((self.f)(x)); }, None => { return None; } } }
 }

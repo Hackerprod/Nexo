@@ -115,7 +115,7 @@ struct Matriz {
     datos: List<F64>;
 }
 
-fn CrearMatriz<F: Call(view I64, view I64) -> F64>(lado: view I64, f: view F) -> Matriz {
+fn CrearMatriz<F: Call(view I64, view I64) -> F64 with { call(unrestricted) }>(lado: view I64, f: view F) -> Matriz {
     var datos: List<F64> = [];
     for i in 0..<lado {
         for j in 0..<lado {
@@ -333,7 +333,7 @@ fn Calor<L: TableLayout>(ancho: view I64, pasos: view I64) -> F64 {
 
 // ---------- Programa ----------
 
-fn Medir<F: Call() -> String>(nombre: view String, trabajo: view F) {
+fn Medir<F: Call() -> String with { call(unrestricted) }>(nombre: view String, trabajo: view F) {
     let antes = time.Ticks();
     let resultado = trabajo();
     let tiempo = if cli.Args().Contains("--tiempos") then " ({(time.Ticks() - antes) / 1000000} ms)" else "";

@@ -26,8 +26,8 @@ fn main(){ std::thread::Builder::new().stack_size(1<<28).spawn(||{
    jobs.push((n.into(),t.clone(),k.iter().filter(|x|x.0.0==i).map(|x|(x.0.1,x.1.clone())).collect(),name)); }
  } else { for a in &args { let src=std::fs::read_to_string(a).unwrap();
   let mut c=check::Checker::new(); 
-  if let Err(e)=c.run(a,&src,check::Want::Check) { eprintln!("{a}: {}",e.msg); continue }
-  if !c.errors.is_empty() { eprintln!("{a}: {}",c.errors[0].msg); continue }
+  if let Err(e)=c.run(a,&src,check::Want::Check) { eprintln!("{a}: {}",e.msg); let x=contracts::add(0,&src); if let Ok(x)=x { if !x.gaps.is_empty() && !src.contains("super.") { std::fs::write(a,x.text).unwrap(); println!("{a}: a secas"); } } continue }
+  if !c.errors.is_empty() { eprintln!("{a}: {}",c.errors[0].msg); if let Ok(x)=contracts::add(0,&src) { if !x.gaps.is_empty() { std::fs::write(a,x.text).unwrap(); println!("{a}: a secas"); } } continue }
   let k=own::kept(&mut c);
   for (i,m) in c.modules.iter().enumerate() { let (n,t)=&c.files[m.file as usize]; if n.starts_with("std/"){continue}
    jobs.push((n.into(),t.clone(),k.iter().filter(|x|x.0.0==i).map(|x|(x.0.1,x.1.clone())).collect(),String::new())); } } }

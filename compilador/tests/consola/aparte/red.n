@@ -1,4 +1,4 @@
 use package.Punto;
 mod http;
-pub fn Uno(b: view I64) -> I64 { return b + http.Dos(); }
-pub fn P() -> Punto { return Punto(8); }
+pub fn Uno(b: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io { return b + http.Dos(); }
+pub fn P() -> Punto with no_alloc, no_block, no_suspend, no_io { return Punto(8); }
