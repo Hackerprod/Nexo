@@ -11,8 +11,8 @@ pub struct Fila {
 }
 
 pub struct Tabla {
-    pub Cabecera: Array<String>;
-    pub Filas: Array<Fila>;
+    pub Cabecera: List<String>;
+    pub Filas: List<Fila>;
 }
 
 extend Fila {
@@ -22,8 +22,8 @@ extend Fila {
 }
 
 // Parte una línea en celdas. `""` dentro de comillas es una comilla.
-fn Celdas(linea: view String) -> Array<String> {
-    var salida: Array<String> = [];
+fn Celdas(linea: view String) -> List<String> {
+    var salida: List<String> = [];
     var celda = "";
     var dentro = false;
     let letras = linea.Graphemes();
@@ -86,7 +86,7 @@ pub fn Escapar(celda: view String) -> String {
     return celda;
 }
 
-pub fn Linea(celdas: view Array<String>) -> String {
+pub fn Linea(celdas: view List<String>) -> String {
     return text.Join(celdas.Map(Escapar), ",");
 }
 

@@ -41,7 +41,7 @@ impl Valorable for Articulo {
 
 pub struct Almacen {
     articulos: Map<String, Articulo>;
-    pub Rechazados: Array<String>;
+    pub Rechazados: List<String>;
 }
 
 impl Valorable for Almacen {
@@ -50,7 +50,7 @@ impl Valorable for Almacen {
     }
 }
 
-pub fn Suma<T: Valorable>(cosas: view Array<T>) -> I64 {
+pub fn Suma<T: Valorable>(cosas: view List<T>) -> I64 {
     var total = 0;
     for c in cosas {
         total += c.Valor();
@@ -100,7 +100,7 @@ extend Almacen {
         return Ok(());
     }
 
-    pub fn Todos(self: view) -> Array<Articulo> {
+    pub fn Todos(self: view) -> List<Articulo> {
         return self.articulos.Values();
     }
 }

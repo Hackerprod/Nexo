@@ -15,11 +15,11 @@ fn Main() {
     Print("{a[1234]} {b[1234]} {a[0]} {b[0]} {a.Len()} {a[4999]}");
     var s = 0;
     for x in b.Items() { s += x; }
-    Print("{s} {a == b} {b == PersistentList.FromArray(b.ToArray())}");
+    Print("{s} {a == b} {b == PersistentList.FromList(b.ToList())}");
     var n = 0;
     while a.Len() > 0 { match edit a.Pop() { Some(x) => { n += x; }, None => { } } }
     Print("{n} {a} {b.Len()}");
-    Print("{b.Get(5000)} {PersistentList.FromArray(["a", "b"])}");
+    Print("{b.Get(5000)} {PersistentList.FromList(["a", "b"])}");
     var m = PersistentMap<String, I64>.New();
     for i in 0..<3000 { edit m.Set("k{i}", i); }
     let antes = m;

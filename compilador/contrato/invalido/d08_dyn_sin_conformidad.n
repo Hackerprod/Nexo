@@ -4,4 +4,4 @@ trait Forma { fn Area(self: view) -> I64; }
 struct Cuadro { lado: I64; }
 impl Forma for Cuadro { fn Area(self: view) -> I64 { return self.lado * self.lado; } }
 struct Otro { n: I64; }
-fn Main() { let xs: Array<dyn Forma> = [Cuadro(1), Otro(1)]; Print(xs[0].Area()); }
+fn Main() { let xs: List<dyn Forma> = [Cuadro(1), Otro(1)]; Print(xs[0].Area()); }

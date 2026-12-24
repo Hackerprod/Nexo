@@ -5,16 +5,16 @@ use std::{cell::RefCell,process::Command,rc::Rc};
 #[test]
 fn every_instruction_compiles_and_runs() {
 
- let types=vec![TyDef::Unit,TyDef::Bool,TyDef::Int(IntKind::I64),TyDef::F64,TyDef::String,TyDef::Array(2),
+ let types=vec![TyDef::Unit,TyDef::Bool,TyDef::Int(IntKind::I64),TyDef::F64,TyDef::String,TyDef::List(2),
   TyDef::Enum{name:"Option<I64>".into(),variants:vec![("None".into(),vec![]),("Some".into(),vec![2])],close:false},
-  TyDef::Gen{func:1,item:2},TyDef::Struct{name:"m.Punto".into(),fields:vec![("x".into(),2),("s".into(),4),("h".into(),9)],close:false},TyDef::Array(8),
+  TyDef::Gen{func:1,item:2},TyDef::Struct{name:"m.Punto".into(),fields:vec![("x".into(),2),("s".into(),4),("h".into(),9)],close:false},TyDef::List(8),
   TyDef::Closure{func:2,caps:vec![("a".into(),CapMode::Ref,5),("k".into(),CapMode::Own,4)]},TyDef::Int(IntKind::I8),TyDef::Int(IntKind::U64),TyDef::F32];
  let l=|t|Local{ty:t,is_ref:false,name:None}; let r=|t|Local{ty:t,is_ref:true,name:None};
  let p=Place::local; let lo=Opnd::Local; let ci=|v|Opnd::Const(Const::Int(v)); let f=|b,i|Place{base:b,proj:vec![Proj::Field(i)]};
  let mut main=vec![
-  Inst::MakeArray(0,vec![ci(3),ci(4)]), Inst::Push(p(0),ci(i64::MIN as i128)), Inst::Print(p(0)),
+  Inst::MakeList(0,vec![ci(3),ci(4)]), Inst::Push(p(0),ci(i64::MIN as i128)), Inst::Print(p(0)),
   Inst::Copy(1,p(0)), Inst::Store(Place{base:1,proj:vec![Proj::Index(ci(0))]},ci(9)), Inst::Eq(2,p(0),p(1)), Inst::Print(p(2)), Inst::Cmp(3,p(0),p(1)), Inst::Print(p(3)),
-  Inst::Const(4,Const::Str("ho\"la\n¿?".into())), Inst::MakeArray(5,vec![]), Inst::MakeStruct(6,vec![ci(1),lo(4),lo(5)]), Inst::Print(p(6)), Inst::Print(f(6,1)),
+  Inst::Const(4,Const::Str("ho\"la\n¿?".into())), Inst::MakeList(5,vec![]), Inst::MakeStruct(6,vec![ci(1),lo(4),lo(5)]), Inst::Print(p(6)), Inst::Print(f(6,1)),
   Inst::Copy(7,p(6)), Inst::Push(f(6,2),lo(7)), Inst::Print(p(6)), Inst::Hash(8,p(6)), Inst::Print(p(8)),
   Inst::MakeGen(9,vec![Arg::Val(ci(3))]), // 19
   Inst::Next(10,p(9)), Inst::Print(p(10)), Inst::Tag(3,p(10)), Inst::Bin(2,Bin::Eq,lo(3),ci(1),2), Inst::Br(lo(2),20,25),
@@ -84,13 +84,13 @@ fn random_program(seed:u64)->Program{
   let mut pick=||r.next(types.len()) as T;
   let (a,b,c)=(pick(),pick(),pick());
   types.push(match i%3{
-   0=>TyDef::Array(a),
+   0=>TyDef::List(a),
    1=>TyDef::Struct{name:format!("m.S{i}<x>"),fields:vec![("a".into(),a),("b".into(),b)],close:false},
    _=>TyDef::Enum{name:format!("E{i}"),variants:vec![("Nada".into(),vec![]),("Uno".into(),vec![a]),("Dos".into(),vec![b,c])],close:false},
   });
  }
  let mut g=Builder{r,types,locals:vec![],code:vec![]};
- // Array duplicado = mismo tipo con otro índice: no rompe nada, cada uno tiene su struct.
+ // List duplicado = mismo tipo con otro índice: no rompe nada, cada uno tiene su struct.
  for _ in 0..10{
   let t=g.r.next(g.types.len()) as T;
   let a=g.make(t,0);
@@ -108,7 +108,7 @@ fn random_program(seed:u64)->Program{
    if g.r.next(4)==0{let x=g.local(t);g.code.push(Inst::Un(x,Un::Neg,Opnd::Local(a),t));g.code.push(Inst::Print(Place::local(x)));}
    if g.r.next(3)==0{let to=g.r.next(10) as T;let x=g.local(to);g.code.push(Inst::Cast(x,Opnd::Local(a),t));g.code.push(Inst::Print(Place::local(x)));}
   }
-  if let TyDef::Array(e)=g.types[t as usize].clone(){
+  if let TyDef::List(e)=g.types[t as usize].clone(){
    let v=g.make(e,1);g.code.push(Inst::Push(Place::local(a),Opnd::Local(v)));
    let i=g.local(3);g.code.push(Inst::Const(i,Const::Int(if g.r.next(8)==0{g.r.next(9) as i128-4}else{0})));
    let at=Place{base:a,proj:vec![Proj::Index(Opnd::Local(i))]};
@@ -137,7 +137,7 @@ impl Builder{
    TyDef::Bool=>{let v=self.r.next(2)==0;Box::new(move|l|Inst::Const(l,Const::Bool(v)))}
    TyDef::Unit=>Box::new(|l|Inst::Const(l,Const::Unit)),
    TyDef::String=>{let v=["","a","ñandú","b\"\\\n","??/ trigrafo"][self.r.next(5)].to_owned();Box::new(move|l|Inst::Const(l,Const::Str(v)))}
-   TyDef::Array(e)=>{let n=if depth>2{0}else{self.r.next(4)};let v=parts(self,&vec![e;n]);Box::new(move|l|Inst::MakeArray(l,v))}
+   TyDef::List(e)=>{let n=if depth>2{0}else{self.r.next(4)};let v=parts(self,&vec![e;n]);Box::new(move|l|Inst::MakeList(l,v))}
    TyDef::Struct{fields,..}=>{let v=parts(self,&fields.iter().map(|f|f.1).collect::<Vec<_>>());Box::new(move|l|Inst::MakeStruct(l,v))}
    TyDef::Enum{variants,..}=>{let i=self.r.next(3);let v=parts(self,&variants[i].1);Box::new(move|l|Inst::MakeEnum(l,i as u32,v))}
    _=>unreachable!(),

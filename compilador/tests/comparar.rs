@@ -8,12 +8,15 @@ use std::process::{Command, Output, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+mod ayuda;
+
 const NEXO: &str = env!("CARGO_BIN_EXE_nexo");
 
 fn sources() -> Vec<PathBuf> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut found: Vec<_> = ["../corpus/pass", "../corpus/objetivo", "ejemplos", "tests/programas"].iter()
-        .filter_map(|dir| std::fs::read_dir(root.join(dir)).ok())
+    let old = ayuda::migrated(&root.join("../corpus/objetivo"), "corpus-comparar");
+    let mut found: Vec<_> = [root.join("../corpus/pass"), old, root.join("ejemplos"), root.join("tests/programas")].iter()
+        .filter_map(|dir| std::fs::read_dir(dir).ok())
         // Un ejemplo de varios archivos es una carpeta con su `main.n`.
         .flat_map(|dir| dir.flatten().map(|e| e.path()).map(|p| if p.join("main.n").exists() { p.join("main.n") } else { p }))
         .filter(|p| p.extension().is_some_and(|e| e == "n"))

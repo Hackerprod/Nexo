@@ -2,8 +2,8 @@ nexo> trait Forma { fn Area(self: view) -> I64; }
 nexo> struct Cuadro { lado: I64; }
 nexo> impl Forma for Cuadro { fn Area(self: view) -> I64 { return self.lado * self.lado; } }
 nexo> impl Forma for I64 { fn Area(self: view) -> I64 { return self; } }
-nexo> var xs: Array<dyn Forma> = [Cuadro(3)]
-xs : Array<dyn Forma>
+nexo> var xs: List<dyn Forma> = [Cuadro(3)]
+xs : List<dyn Forma>
 nexo> xs[0].Area()
 9 : I64
 nexo> Push(edit xs, 5)
@@ -42,14 +42,14 @@ nexo> z.Area()
 0 : I64
 nexo> let f: dyn (Call(view I64) -> I64) = fn(x: view I64) { return x + 1; }
 f : dyn (Call(view I64) -> I64)
-nexo> var fs: Array<dyn (Call(view I64) -> I64)> = [move f]
-fs : Array<dyn (Call(view I64) -> I64)>
+nexo> var fs: List<dyn (Call(view I64) -> I64)> = [move f]
+fs : List<dyn (Call(view I64) -> I64)>
 nexo> Push(edit fs, fn(x: view I64) { return x * 10; })
 nexo> for f in fs { Print(f(4)); }
 5
 40
 nexo> :type fs
-Array<dyn (Call(view I64) -> I64)>
+List<dyn (Call(view I64) -> I64)>
 nexo> :effects z.Area()
 llama a `Forma.Area`, y ese trait no lo promete: escríbelo en su firma con `with`
 no puede prometer nada con `with`

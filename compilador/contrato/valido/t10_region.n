@@ -13,9 +13,9 @@
 //> Some(81)
 //> [1, 0, 4, 100, 16, 25, 36, 49, 64]
 use std.memory;
-use std.memory.{Region, RegionArray};
+use std.memory.{Region, RegionList};
 
-fn Suma(xs: view Array<I64>) -> I64 {
+fn Suma(xs: view List<I64>) -> I64 {
     var t = 0;
     for x in xs {
         t += x;
@@ -23,8 +23,8 @@ fn Suma(xs: view Array<I64>) -> I64 {
     return t;
 }
 
-fn Pares<R: Region>(xs: view Array<I64>, using: view R) -> RegionArray<I64, R> {
-    var out = memory.NewArray<I64>(using: using);
+fn Pares<R: Region>(xs: view List<I64>, using: view R) -> RegionList<I64, R> {
+    var out = memory.NewList<I64>(using: using);
     for x in xs {
         if x % 2 == 0 {
             Push(edit out, x);
@@ -33,9 +33,9 @@ fn Pares<R: Region>(xs: view Array<I64>, using: view R) -> RegionArray<I64, R> {
     return move out;
 }
 
-fn Fuera() -> Array<I64> {
+fn Fuera() -> List<I64> {
     region r(capacity: 4096) {
-        var xs = memory.NewArray<I64>(using: r);
+        var xs = memory.NewList<I64>(using: r);
         for i in 0..<10 {
             Push(edit xs, i * i);
         }
@@ -51,7 +51,7 @@ fn Fuera() -> Array<I64> {
         }
         Swap(edit xs, 0, 1);
         Print(Pop(edit xs));
-        return xs.ToArray();
+        return xs.ToList();
     }
 }
 

@@ -49,7 +49,7 @@ pub fn cause(c: &mut Checker, locals: &[Local], i: &Inst, e: u8) -> Option<Cause
         Inst::OpenRegion(..) => is("open_region", "abre una región", "abrir una región", Verified, Some(1)),
         Inst::Raw(..) => is("block", "pide un bloque de memoria", "pedir un bloque de memoria", Estimated, Some(1)),
         Inst::Push(..) => is("grow_list", "amplía una lista", "ampliar una lista", Estimated, Some(1)),
-        Inst::MakeArray(..) => is("new_list", "crea una lista", "crear una lista", Verified, Some(1)),
+        Inst::MakeList(..) => is("new_list", "crea una lista", "crear una lista", Verified, Some(1)),
         Inst::MakeStruct(..) => is("new_shared", "pone un valor en memoria compartida", "poner un valor en memoria compartida", Verified, Some(1)),
         Inst::Unique(p) => {
             let t = c.place_ty(locals, p);
@@ -60,13 +60,13 @@ pub fn cause(c: &mut Checker, locals: &[Local], i: &Inst, e: u8) -> Option<Cause
         Inst::MakeFuture(..) => is("new_future", "guarda una llamada `async` para hacerla después", "guardar una llamada `async` para hacerla después", Verified, Some(1)),
         Inst::Copy(l, _) => {
             // Copiar una lista de valores sueltos es un solo bloque.
-            let flat = matches!(c.types.get(locals[*l as usize].ty).clone(), Ty::Array(x) if !own::deep(c, x));
+            let flat = matches!(c.types.get(locals[*l as usize].ty).clone(), Ty::List(x) if !own::deep(c, x));
             is("copy_list", "copia una lista", "copiar una lista", Estimated, flat.then_some(1))
         }
         Inst::CallExt(l, n, _) => match c.types.get(locals[*l as usize].ty) {
             _ if n.starts_with("fs_") || n.starts_with("net_") => is("system", "prepara una petición al sistema", "preparar una petición al sistema", Estimated, None),
             _ if n.starts_with("task_") => is("task", "apunta una tarea en el reparto", "apuntar una tarea en el reparto", Estimated, None),
-            Ty::Array(_) => is("library_list", "crea una lista", "crear una lista", Estimated, None),
+            Ty::List(_) => is("library_list", "crea una lista", "crear una lista", Estimated, None),
             _ => is("library_text", "crea un texto", "crear un texto", Estimated, None),
         },
         Inst::CallC(..) => is("foreign", "llama a una función de C, y no se sabe qué hace", "", Unknown, None),
@@ -84,7 +84,7 @@ fn constant() -> Cause { Cause { kind: "constant", says: "crea el valor de una c
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Point {
     pub at: Loc,
-    /// A quién se llama hasta llegar: `Cargar`, `Array<I64>.Sort`…
+    /// A quién se llama hasta llegar: `Cargar`, `List<I64>.Sort`…
     pub calls: Vec<String>,
     pub cause: Cause,
     /// El sitio que reserva, si no es este ni está en la biblioteca.

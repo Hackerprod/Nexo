@@ -1,6 +1,6 @@
 // D09, T04. `PrepareUnique` puede copiar, así que no cabe en `no_alloc`.
 //! NX-E0412 `no_alloc`
 use std.shared.{Shared}
-struct D { x: Array<I64> }
+struct D { x: List<I64> }
 fn F(a: edit Shared<D>) with no_alloc { with a.PrepareUnique() as v { v.x[0] = 1; } }
 fn Main() { }

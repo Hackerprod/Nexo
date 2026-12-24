@@ -184,7 +184,7 @@ impl Lower<'_> {
                 args.iter().try_for_each(|a| self.guard_shape(&a.value))
             }
             ExprKind::Str(ps) => ps.iter().try_for_each(|p| if let StrPart::Hole(e) = p { self.guard_shape(e) } else { Ok(()) }),
-            ExprKind::Array(v) => v.iter().try_for_each(|e| self.guard_shape(e)),
+            ExprKind::List(v) => v.iter().try_for_each(|e| self.guard_shape(e)),
             ExprKind::Field(a, _) | ExprKind::Generic(a, _) | ExprKind::Neg(a) | ExprKind::Not(a) | ExprKind::Access(Mode::View, a) => self.guard_shape(a),
             ExprKind::Index(a, b) | ExprKind::Bin(_, a, b, _) => { self.guard_shape(a)?; self.guard_shape(b) }
             ExprKind::Range { lo, hi, .. } => { self.guard_shape(lo)?; self.guard_shape(hi) }

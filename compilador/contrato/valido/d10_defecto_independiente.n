@@ -1,5 +1,5 @@
 // D10, T21. Cada llamada recibe su propio valor por defecto.
 //> [1]
 //> [1]
-fn Con(lista: move Array<I64> = []) -> Array<I64> { var l = move lista; Push(edit l, 1); return l; }
+fn Con(lista: move List<I64> = []) -> List<I64> { var l = move lista; Push(edit l, 1); return l; }
 fn Main() { Print(Con()); Print(Con()); }

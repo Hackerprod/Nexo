@@ -4,7 +4,7 @@ use std.task;
 
 pub struct Nodo { v: I64; hijos: RawAllocation<Nodo>; }
 pub enum Arbol { Hoja, Rama(RawAllocation<Arbol>, I64) }
-pub struct Punto { x: I64; ns: Array<I64>; nombre: String; }
+pub struct Punto { x: I64; ns: List<I64>; nombre: String; }
 
 fn Suma(n: view Nodo) -> I64 {
     var s = n.v;

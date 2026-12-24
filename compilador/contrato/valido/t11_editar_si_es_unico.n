@@ -3,9 +3,9 @@
 //> false [9, 2]
 //> true [8, 2] [9, 2]
 use std.shared.{Shared}
-fn Poner(a: edit Shared<Array<I64>>, x: view I64) -> Bool with no_alloc { return edit a.TryEdit(fn(v: edit Array<I64>) { v[0] = x; }); }
+fn Poner(a: edit Shared<List<I64>>, x: view I64) -> Bool with no_alloc { return edit a.TryEdit(fn(v: edit List<I64>) { v[0] = x; }); }
 // Copiar el que lo comparte tampoco reserva.
-fn Otra(a: view Shared<Array<I64>>) -> Shared<Array<I64>> with no_alloc { return a; }
+fn Otra(a: view Shared<List<I64>>) -> Shared<List<I64>> with no_alloc { return a; }
 fn Main() {
     var a = Shared([1, 2]);
     Print("{Poner(edit a, 9)} {a}");

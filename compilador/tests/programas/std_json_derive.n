@@ -5,7 +5,7 @@ enum Figura { Punto, Circulo(F64), Caja(I64, String) }
 @derive(JsonEncode, PartialEq)
 struct Par<T> { izq: T; der: Option<T>; }
 @derive(JsonEncode)
-struct Todo { pub Figuras: Array<Figura>; par: Par<String>; vacio: Array<I64>; }
+struct Todo { pub Figuras: List<Figura>; par: Par<String>; vacio: List<I64>; }
 fn Main() -> Result<(), app.Error> {
     Print(json.Encode(Todo([Figura.Punto, Figura.Circulo(2.0), Figura.Caja(1, "x")], Par("a", None), []))?);
     return Ok(());

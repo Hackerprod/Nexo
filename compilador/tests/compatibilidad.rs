@@ -3,15 +3,20 @@
 //! `tests/compatibilidad/<versión>/x.salida` es lo que escribió aquella versión: el código, la
 //! salida y, detrás de `--- errores`, la de errores. No se vuelve a generar. Los programas que
 //! incumplían el contrato y ahora se rechazan no están aquí: van en `NOVEDADES.md`.
+//!
+//! Los de antes de la 0.8 llaman `Array` a la lista: primero los pone al día `nexo fmt --migrate`, como haría su
+//! autor, y así se comprueba también esa orden.
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
+
+mod ayuda;
 
 #[test]
 fn old_programs_still_do_the_same() {
     let (mut count, mut wrong) = (0, vec![]);
     for version in std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/compatibilidad")).unwrap() {
-        let folder = version.unwrap().path();
+        let folder = ayuda::migrated(&version.unwrap().path(), "compatibilidad");
         for e in std::fs::read_dir(&folder).unwrap() {
             let path = e.unwrap().path();
             if path.extension().is_none_or(|x| x != "n") { continue; }
@@ -25,7 +30,9 @@ fn old_programs_still_do_the_same() {
             let o = child.wait_with_output().unwrap();
             let text = |b: &[u8]| String::from_utf8_lossy(b).replace('\r', "");
             let got = format!("codigo {}\n{}--- errores\n{}", o.status.code().unwrap_or(-1), text(&o.stdout), text(&o.stderr));
-            if got != text(&std::fs::read(path.with_extension("salida")).unwrap()) { wrong.push(format!("{}:\n{got}", path.display())); }
+            // Un nombre más corto delante mueve la columna de un fallo, no su línea.
+            let loose = |s: &str| s.lines().map(|l| match l.rsplit_once(':') { Some((a, n)) if l.starts_with("fallo:") && n.parse::<u32>().is_ok() => a, _ => l }.to_owned() + "\n").collect::<String>();
+            if loose(&got) != loose(&text(&std::fs::read(path.with_extension("salida")).unwrap())) { wrong.push(format!("{}:\n{got}", path.display())); }
             count += 1;
         }
     }

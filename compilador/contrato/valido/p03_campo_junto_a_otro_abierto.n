@@ -3,7 +3,7 @@
 //> [11, 12]
 //> 6
 use std.task;
-struct Caja { cuenta: task.Mutex<I64>; paso: I64; xs: Array<I64>; }
+struct Caja { cuenta: task.Mutex<I64>; paso: I64; xs: List<I64>; }
 extend Caja {
     fn Sumar(self: view) -> I64 { with self.cuenta.Lock() as n { n += self.paso; return n + self.xs[0]; } }
     fn Mover(self: edit) { for edit x in self.xs { x += self.paso; } }

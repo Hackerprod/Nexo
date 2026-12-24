@@ -31,7 +31,7 @@ fn Main() {
     AssertEq(m.Get("otra"), Some(1));
 
     // Muchas altas y bajas contra un array que hace de modelo.
-    var modelo: Array<I64> = [];
+    var modelo: List<I64> = [];
     for i in 0..<200 { Push(edit modelo, -1); }
     var numeros = map.New<I64, I64>();
     var x = 7;
@@ -55,7 +55,7 @@ fn Main() {
     AssertEq(numeros.Len(), vivos);
     AssertEq(numeros.Keys().Len(), vivos);
 
-    var listas = map.New<Bool, Array<String>>();
+    var listas = map.New<Bool, List<String>>();
     edit listas.Set(true, ["sí"]);
     var lista = listas.GetOr(true, []);
     Push(edit lista, "claro");

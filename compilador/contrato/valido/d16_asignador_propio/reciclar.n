@@ -2,7 +2,7 @@ use std.alloc.Allocator;
 use std.mem;
 use std.mem.RawAllocation;
 
-struct Reciclador<T> { libres: Array<RawAllocation<T>>; nuevos: I64; }
+struct Reciclador<T> { libres: List<RawAllocation<T>>; nuevos: I64; }
 
 impl<T> Allocator<T> for Reciclador<T> {
     fn Allocate(self: edit, count: view I64) -> Result<RawAllocation<T>, I64> with no_io, no_suspend {

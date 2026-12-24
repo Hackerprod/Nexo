@@ -31,7 +31,7 @@ struct Plan {
     pasos: I64;
     cada: I64;
     mundo: Mundo;
-    cortes: Array<Corte>;
+    cortes: List<Corte>;
 }
 
 /// `200:10,7` es cortar en el paso 200 el punto que nació en la columna 10 de la fila 7.
@@ -52,7 +52,7 @@ fn LeerCorte(escrito: view String, ancho: view I64, alto: view I64) -> Result<Co
 /// Un momento de la tela, para dibujarlo mientras el cálculo sigue. Es suyo: nadie lo cambia después.
 struct Cuadro {
     paso: I64;
-    puntos: Array<Punto>;
+    puntos: List<Punto>;
 }
 
 async fn Calcular<L: TableLayout>(plan: move Plan, cuadros: move Channel<Cuadro>, hecho: move Mutex<Cuadro>) -> Result<(), Fallo> {
@@ -107,7 +107,7 @@ fn Pintar(c: view Cuadro, lado: view I64) -> Bytes {
             pixeles[y * lado + x] = if luz == 0 then 120 else luz.SaturatingAdd(60);
         }
     }
-    return JoinArrays("P5\n{lado} {lado}\n255\n".ToBytes(), pixeles);
+    return JoinLists("P5\n{lado} {lado}\n255\n".ToBytes(), pixeles);
 }
 
 /// Cierra el canal al irse quien recibe, también si se va por un error: si no, quien envía esperaría para siempre.
@@ -194,7 +194,7 @@ fn Main() -> Result<(), app.Error> {
     edit orden.Int("tiempo", "milisegundos que puede tardar", default: Some(600000), min: Some(1));
     edit orden.Flag("cronometro", "dice cuánto ha tardado");
     let args = orden.Parse()?;
-    var cortes: Array<Corte> = [];
+    var cortes: List<Corte> = [];
     for c in args.List("cortar") {
         edit cortes.Push(LeerCorte(c, args.Int("ancho"), args.Int("alto"))?);
     }

@@ -3,7 +3,7 @@
 use std.map;
 use std.math;
 use std.memory;
-use std.memory.{Region, RegionArray};
+use std.memory.{Region, RegionList};
 
 // ---------- Un registro ----------
 
@@ -29,7 +29,7 @@ pub struct Envio {
     pub Entregado: Bool;
 }
 
-pub const Paises: Array<String> = comptime ["AR", "BR", "CL", "CO", "CU", "DO", "EC", "GT", "HN", "MX", "PE", "VE"];
+pub const Paises: List<String> = comptime ["AR", "BR", "CL", "CO", "CU", "DO", "EC", "GT", "HN", "MX", "PE", "VE"];
 
 const pesoMaximo: I64 = comptime 70000;
 
@@ -82,7 +82,7 @@ const puntoYComa: U8 = comptime 59;
 
 /// Lo más corto de escribir: una lista nueva por línea.
 pub struct EnLista {
-    partes: Array<Bytes>;
+    partes: List<Bytes>;
     largo: I64;
 }
 
@@ -124,8 +124,8 @@ impl Campos for EnLista {
 /// Los mismos campos en una región: las letras de la línea y dónde empieza cada campo. Se vacía y se vuelve a usar, así que
 /// leer un millón de líneas no pide más memoria que leer una.
 pub struct EnRegion<R: Region> {
-    letras: RegionArray<U8, R>;
-    cortes: RegionArray<I64, R>;
+    letras: RegionList<U8, R>;
+    cortes: RegionList<I64, R>;
 }
 
 /// Lo que ocupa en la región un `Temporal` para líneas de hasta `largo` bytes.
@@ -134,8 +134,8 @@ pub fn Capacidad(largo: view I64) -> I64 {
 }
 
 pub fn Temporal<R: Region>(largo: view I64, using: view R) -> EnRegion<R> {
-    var letras = memory.NewArray<U8>(using: using);
-    var cortes = memory.NewArray<I64>(using: using);
+    var letras = memory.NewList<U8>(using: using);
+    var cortes = memory.NewList<I64>(using: using);
     edit letras.Reserve(largo);
     edit cortes.Reserve(largo + 2);
     return EnRegion(move letras, move cortes);
@@ -167,7 +167,7 @@ impl<R: Region> Campos for EnRegion<R> {
 }
 
 /// Un entero escrito en `letras[desde..<hasta]`, con espacios a los lados o sin ellos.
-fn LeerEntero(letras: view Array<U8>, desde: view I64, hasta: view I64) -> Option<I64> with no_alloc {
+fn LeerEntero(letras: view List<U8>, desde: view I64, hasta: view I64) -> Option<I64> with no_alloc {
     var a = desde;
     var b = hasta;
     while a < b and letras[a] == 32 {
@@ -221,7 +221,7 @@ pub struct Resumen {
     grupos: Map<String, Grupo>;
     vistas: Map<String, I64>;
     tope: I64;
-    pub Rechazos: Array<Rechazo>;
+    pub Rechazos: List<Rechazo>;
     pub Leidas: I64;
 }
 
@@ -289,7 +289,7 @@ extend Resumen {
     }
 
     /// Los países, del que más ingresa al que menos.
-    pub fn Grupos(self: view) -> Array<Grupo> {
+    pub fn Grupos(self: view) -> List<Grupo> {
         var todos = self.grupos.Values();
         edit todos.SortBy(fn(g: view) {
             return g.Pais;

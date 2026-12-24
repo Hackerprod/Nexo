@@ -47,8 +47,8 @@ extend Identity {
 struct Block { label: String; der: Bytes; }
 
 // Cada `-----BEGIN X-----` con lo que lleva dentro. Lo de fuera son comentarios.
-fn Blocks(pem: view String) -> Result<Array<Block>, I64> {
-    var out: Array<Block> = [];
+fn Blocks(pem: view String) -> Result<List<Block>, I64> {
+    var out: List<Block> = [];
     var first = true;
     for part in pem.Split("-----BEGIN ") {
         if first { first = false; continue; }

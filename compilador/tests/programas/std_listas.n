@@ -1,4 +1,4 @@
-// Métodos de Array.
+// Métodos de List.
 struct Persona {
     nombre: String;
     edad: I64;
@@ -42,7 +42,7 @@ fn Main() {
     AssertEq(palabras, ["", "ajo", "pera", "pera", "uva", "Ñu"]);
 
     // Ordenar muchos: cada uno no mayor que el siguiente, y la suma no cambia.
-    var muchos: Array<I64> = [];
+    var muchos: List<I64> = [];
     var x = 12345;
     var antes = 0;
     for i in 0..<3000 {

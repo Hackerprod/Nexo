@@ -11,7 +11,7 @@ struct Particula {
 }
 
 // Una parte del estado siguiente. No reserva: escribe en lo que ya hay.
-fn Avanzar(antes: view Array<Particula>, desde: view I64, parte: edit Array<Particula>) with no_alloc {
+fn Avanzar(antes: view List<Particula>, desde: view I64, parte: edit List<Particula>) with no_alloc {
     for i in 0..<Len(parte) {
         var p = antes[desde + i];
         for otra in antes {
@@ -33,23 +33,23 @@ fn Avanzar(antes: view Array<Particula>, desde: view I64, parte: edit Array<Part
     }
 }
 
-async fn Parte(antes: view Array<Particula>, desde: move I64, parte: move Array<Particula>) -> Array<Particula> {
+async fn Parte(antes: view List<Particula>, desde: move I64, parte: move List<Particula>) -> List<Particula> {
     var nueva = move parte;
     Avanzar(antes, desde, edit nueva);
     return move nueva;
 }
 
-async fn Simular(cuantas: move I64, pasos: move I64) -> Array<Particula> {
-    var estado: Array<Particula> = [];
+async fn Simular(cuantas: move I64, pasos: move I64) -> List<Particula> {
+    var estado: List<Particula> = [];
     for i in 0..<cuantas {
         let t = F64(i) / F64(cuantas);
         Push(edit estado, Particula(t, 1.0 - t, 0.01 * t, 0.005));
     }
     let bloque = 50;
     for paso in 0..<pasos {
-        var nuevo: Array<Particula> = [];
+        var nuevo: List<Particula> = [];
         region r(capacity: 0, executor: migrable) {
-            var partes: Array<TaskHandle<Array<Particula>>> = [];
+            var partes: List<TaskHandle<List<Particula>>> = [];
             var desde = 0;
             while desde < cuantas {
                 let hasta = if desde + bloque < cuantas then desde + bloque else cuantas;

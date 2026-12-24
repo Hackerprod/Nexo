@@ -25,7 +25,7 @@ use std.arena.{Id};
 
 fn Main() {
     var a = arena.New<I64>(turns: 3);
-    var vistos: Array<Id<I64>> = [];
+    var vistos: List<Id<I64>> = [];
     for i in 0..<20 {
         let id = edit a.Insert(i);
         for v in vistos {

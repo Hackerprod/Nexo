@@ -1,5 +1,5 @@
 // D08. Nadie sabe qué tipo devolvería.
 //! NX-E1503 `dyn Forma`
 trait Forma { fn Doble(self: view) -> Option<Self>; }
-struct Caja { x: Array<dyn Forma>; }
+struct Caja { x: List<dyn Forma>; }
 fn Main() { }

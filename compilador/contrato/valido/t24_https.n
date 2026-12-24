@@ -26,7 +26,7 @@ async fn Eco(x: move http.Exchange) -> Result<(), I64> {
     var e = move x;
     var total: Bytes = [];
     while true {
-        match await edit e.Read()? { Some(parte) => { total = JoinArrays(total, parte); }, None => { break; } }
+        match await edit e.Read()? { Some(parte) => { total = JoinLists(total, parte); }, None => { break; } }
     }
     if e.Request.Path == "/partes" {
         await edit e.Start(200)?;
@@ -48,7 +48,7 @@ async fn Pedir(p: view I64, trust: view tls.Trust) -> Result<(), I64> {
     var baja = await (move sube).Answer()?;
     var total: Bytes = [];
     while true {
-        match await edit baja.Read()? { Some(parte) => { total = JoinArrays(total, parte); }, None => { break; } }
+        match await edit baja.Read()? { Some(parte) => { total = JoinLists(total, parte); }, None => { break; } }
     }
     let todo = total.ToText()?;
     Print("  por partes: {baja.Status} {Len(total)} bytes, '{todo.SliceBytes(0, 1)?}' y '{todo.SliceBytes(Len(total) - 1, Len(total))?}'");

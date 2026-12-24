@@ -6,7 +6,7 @@
 //> 3 (otra (a) (b))
 use std.arena
 use std.arena.{Arena, Id, IdMap}
-struct Nodo { nombre: String; padre: Option<Id<Nodo>>; hijos: Array<Id<Nodo>> }
+struct Nodo { nombre: String; padre: Option<Id<Nodo>>; hijos: List<Id<Nodo>> }
 fn Texto(a: view Arena<Nodo>, id: view Id<Nodo>) -> String {
     match a.Get(id) { Some(n) => { var t = n.nombre; for h in n.hijos { t = "{t} {Texto(a, h)}"; } return "({t})"; }, None => { return "?"; } }
 }

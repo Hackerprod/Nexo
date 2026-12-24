@@ -173,7 +173,7 @@ pub enum ExprKind {
     Name(String),
     /// Nombre con argumentos de tipo: `F<I64>`.
     Generic(Box<Expr>, Vec<Type>),
-    Array(Vec<Expr>),
+    List(Vec<Expr>),
     Field(Box<Expr>, Ident),
     Index(Box<Expr>, Box<Expr>),
     Call(Box<Expr>, Vec<Arg>),

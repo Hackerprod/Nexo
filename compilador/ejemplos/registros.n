@@ -117,7 +117,7 @@ struct PorRuta {
 }
 
 struct Informe {
-    apuntes: Array<Apunte>;
+    apuntes: List<Apunte>;
     malas: Map<String, I64>;
 }
 
@@ -140,7 +140,7 @@ fn Leer(contenido: view String) -> Informe {
 }
 
 extend Informe {
-    fn Rutas(self: view) -> Array<PorRuta> {
+    fn Rutas(self: view) -> List<PorRuta> {
         var por = map.New<String, PorRuta>();
         for a in self.apuntes {
             edit por.EditOr(a.ruta, PorRuta(a.ruta, 0, 0, 0), fn(r: edit) {
@@ -158,12 +158,12 @@ extend Informe {
         return rutas;
     }
 
-    fn PorMinuto(self: view) -> Array<I64> {
+    fn PorMinuto(self: view) -> List<I64> {
         if self.apuntes.IsEmpty() {
             return [];
         }
         let primero = self.apuntes[0].milis / 60000;
-        var cuentas: Array<I64> = [];
+        var cuentas: List<I64> = [];
         for a in self.apuntes {
             let minuto = a.milis / 60000 - primero;
             while cuentas.Len() <= minuto {
@@ -183,7 +183,7 @@ fn Barra(n: view I64, tope: view I64, ancho: view I64 = 30) -> String {
 
 enum Nodo {
     Hoja(I64),
-    Rama(Array<Nodo>)
+    Rama(List<Nodo>)
 }
 
 struct Pendiente {
@@ -192,7 +192,7 @@ struct Pendiente {
     nodo: Nodo;
 }
 
-fn Contar(letras: view Array<I64>) -> Map<I64, I64> {
+fn Contar(letras: view List<I64>) -> Map<I64, I64> {
     var veces = map.New<I64, I64>();
     for c in letras {
         edit veces.EditOr(c, 0, fn(n: edit) {
@@ -203,7 +203,7 @@ fn Contar(letras: view Array<I64>) -> Map<I64, I64> {
 }
 
 fn Plantar(veces: view Map<I64, I64>) -> Option<Nodo> {
-    var bosque: Array<Pendiente> = [];
+    var bosque: List<Pendiente> = [];
     var orden = 0;
     for e in veces.Entries() {
         edit bosque.Push(Pendiente(e.Value, orden, Nodo.Hoja(e.Key)));
@@ -291,7 +291,7 @@ fn Comprimir(contenido: view String) -> Option<Comprimido> {
     var codigos = map.New<I64, String>();
     Codigos(raiz, "", edit codigos);
     // Los códigos, ya como listas de bits: buscar en texto por cada bit sería lento.
-    var listas = map.New<I64, Array<Bool>>();
+    var listas = map.New<I64, List<Bool>>();
     for e in codigos.Entries() {
         edit listas.Set(e.Key, e.Value.Graphemes().Map(fn(c: view) {
             return c == "1";
@@ -309,10 +309,10 @@ fn Comprimir(contenido: view String) -> Option<Comprimido> {
 // El árbol, en una lista: cada nodo dice dónde están sus hijos. Bajar por `Nodo` copiaría medio árbol en cada paso.
 struct Plano {
     letra: I64;
-    hijos: Array<I64>;
+    hijos: List<I64>;
 }
 
-fn Aplanar(nodo: view Nodo, salida: edit Array<Plano>) -> I64 {
+fn Aplanar(nodo: view Nodo, salida: edit List<Plano>) -> I64 {
     let aqui = salida.Len();
     match nodo {
         Nodo.Hoja(letra) => {
@@ -330,9 +330,9 @@ fn Aplanar(nodo: view Nodo, salida: edit Array<Plano>) -> I64 {
 }
 
 fn Descomprimir(bits: view Bits, raiz: view Nodo) -> String {
-    var arbol: Array<Plano> = [];
+    var arbol: List<Plano> = [];
     Aplanar(raiz, edit arbol);
-    var letras: Array<I64> = [];
+    var letras: List<I64> = [];
     var i = 0;
     while i < bits.total {
         var n = 0;

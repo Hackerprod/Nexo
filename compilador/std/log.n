@@ -122,22 +122,22 @@ pub struct Logger {
     level: Level;
     style: Style;
     clock: Bool;
-    hide: Array<String>;
+    hide: List<String>;
     whenFails: WhenFails;
-    targets: Array<Target>;
-    memory: Array<Array<String>>;
+    targets: List<Target>;
+    memory: List<List<String>>;
     failed: I64;
     firstError: I64;
     warned: Bool;
     dropped: I64;
 }
 
-fn Made(level: view Level, style: view Style, clock: view Bool, hide: view Array<String>, whenFails: view WhenFails, target: move Target) -> Logger {
-    var lowered: Array<String> = [];
+fn Made(level: view Level, style: view Style, clock: view Bool, hide: view List<String>, whenFails: view WhenFails, target: move Target) -> Logger {
+    var lowered: List<String> = [];
     for h in hide {
         edit lowered.Push(h.ToLower());
     }
-    var memory: Array<Array<String>> = [];
+    var memory: List<List<String>> = [];
     match target {
         Target.Memory(_, _, _) => {
             edit memory.Push([]);
@@ -149,20 +149,20 @@ fn Made(level: view Level, style: view Style, clock: view Bool, hide: view Array
 
 // A la salida de errores. `hide` son nombres de campo cuyo valor no se escribe, sin mirar mayúsculas; `clock: false`
 // quita la hora, para que la salida sea siempre la misma.
-pub fn Console(level: view Level = Level.Info, style: view Style = Style.Text, clock: view Bool = true, hide: view Array<String> = [],
+pub fn Console(level: view Level = Level.Info, style: view Style = Style.Text, clock: view Bool = true, hide: view List<String> = [],
     whenFails: view WhenFails = WhenFails.Count) -> Logger {
     return Made(level, style, clock, hide, whenFails, Target.Console);
 }
 
 // Al final de un archivo, que se crea si no existe.
 pub fn File(path: view String, level: view Level = Level.Info, style: view Style = Style.Text, clock: view Bool = true,
-    hide: view Array<String> = [], whenFails: view WhenFails = WhenFails.Count) -> Logger {
+    hide: view List<String> = [], whenFails: view WhenFails = WhenFails.Count) -> Logger {
     return Made(level, style, clock, hide, whenFails, Target.File(path));
 }
 
 // En memoria, como mucho `capacity` líneas; `Lines` las da. Sirve para probar y para guardar lo último.
 pub fn Memory(capacity: view I64, whenFull: view WhenFull = WhenFull.Error, level: view Level = Level.Info, style: view Style = Style.Text,
-    clock: view Bool = true, hide: view Array<String> = [], whenFails: view WhenFails = WhenFails.Count) -> Logger {
+    clock: view Bool = true, hide: view List<String> = [], whenFails: view WhenFails = WhenFails.Count) -> Logger {
     CheckCapacity(capacity);
     return Made(level, style, clock, hide, whenFails, Target.Memory(0, capacity, whenFull));
 }
@@ -174,7 +174,7 @@ fn CheckCapacity(capacity: view I64) {
 }
 
 // Los nombres de los niveles, para una opción de `std.cli`: `edit orden.Choice("registro", log.LevelNames())`.
-pub fn LevelNames() -> Array<String> {
+pub fn LevelNames() -> List<String> {
     return ["debug", "info", "warn", "error"];
 }
 
@@ -238,23 +238,23 @@ extend Logger {
         return level >= self.level;
     }
 
-    pub fn Debug(self: edit, message: view String, fields: view Array<Field> = []) {
+    pub fn Debug(self: edit, message: view String, fields: view List<Field> = []) {
         edit self.Log(Level.Debug, message, fields);
     }
 
-    pub fn Info(self: edit, message: view String, fields: view Array<Field> = []) {
+    pub fn Info(self: edit, message: view String, fields: view List<Field> = []) {
         edit self.Log(Level.Info, message, fields);
     }
 
-    pub fn Warn(self: edit, message: view String, fields: view Array<Field> = []) {
+    pub fn Warn(self: edit, message: view String, fields: view List<Field> = []) {
         edit self.Log(Level.Warn, message, fields);
     }
 
-    pub fn Error(self: edit, message: view String, fields: view Array<Field> = []) {
+    pub fn Error(self: edit, message: view String, fields: view List<Field> = []) {
         edit self.Log(Level.Error, message, fields);
     }
 
-    pub fn Log(self: edit, level: view Level, message: view String, fields: view Array<Field> = []) {
+    pub fn Log(self: edit, level: view Level, message: view String, fields: view List<Field> = []) {
         if level < self.level {
             return;
         }
@@ -265,8 +265,8 @@ extend Logger {
     }
 
     // Las líneas guardadas en memoria, de la más vieja a la más nueva.
-    pub fn Lines(self: view) -> Array<String> {
-        var out: Array<String> = [];
+    pub fn Lines(self: view) -> List<String> {
+        var out: List<String> = [];
         for lines in self.memory {
             for l in lines {
                 edit out.Push(l);
@@ -343,7 +343,7 @@ extend Logger {
         }
     }
 
-    fn Line(self: view, level: view Level, message: view String, fields: view Array<Field>) -> String {
+    fn Line(self: view, level: view Level, message: view String, fields: view List<Field>) -> String {
         var stamp = "";
         if self.clock {
             let now = time.UnixMillis();
@@ -355,8 +355,8 @@ extend Logger {
             stamp = "{d.Year}-{Two(d.Month)}-{Two(d.Day)}T{Two(d.Hour)}:{Two(d.Minute)}:{Two(d.Second)}.{Three(ms)}Z";
         }
         if self.style == Style.Json {
-            var entries: Array<Entry<String, json.Json>> = [];
-            var used: Array<String> = ["time", "level", "message"];
+            var entries: List<Entry<String, json.Json>> = [];
+            var used: List<String> = ["time", "level", "message"];
             if self.clock {
                 edit entries.Push(Entry("time", json.Json.Text(stamp)));
             }

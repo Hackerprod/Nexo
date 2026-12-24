@@ -4,7 +4,7 @@ fn Id<T: Copy>(x: view T) -> T
 nexo> :type Id(3)
 I64
 nexo> :type [1.5]
-Array<F64>
+List<F64>
 nexo> :type nada
 error[NX-E0101]: no existe `nada`
   --> :type:1:1
@@ -51,7 +51,7 @@ puede reservar memoria en 2 sitios:
   crea una lista aquí mismo
   copia una lista en entrada 1:1
 cuánta y cuántas veces depende de los datos, y aquí no se mide
-nexo> fn Lista(n: view I64) -> Array<I64> { var xs: Array<I64> = []; for i in 0..<n { Push(edit xs, i); } return move xs; }
+nexo> fn Lista(n: view I64) -> List<I64> { var xs: List<I64> = []; for i in 0..<n { Push(edit xs, i); } return move xs; }
 nexo> :cost Lista
 puede reservar memoria en 1 sitio:
   amplía una lista en entrada 4:1, y puede repetirse

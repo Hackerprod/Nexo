@@ -11,7 +11,7 @@ struct Nota { id: I64; texto: String; }
 
 const pagina: String = comptime "<!doctype html><meta charset=utf-8><title>Notas</title><h1>Notas</h1><form><input name=q><button>Saludar</button></form>";
 
-fn Atender(notas: edit Array<Nota>, req: view http.Request) -> Result<http.Response, app.Error> {
+fn Atender(notas: edit List<Nota>, req: view http.Request) -> Result<http.Response, app.Error> {
     if req.Path == "/" {
         let saludo = match req.Param("q") { Some(q) => { value: "<p>Hola, {Limpio(q)}</p>"; }, None => { value: ""; } };
         return Ok(http.Response.Html(200, "{pagina}{saludo}"));
@@ -43,7 +43,7 @@ fn Main() -> Result<(), app.Error> {
     let puerto = match cli.Args().Get(0) { Some(x) => { value: parse.I64(x)?; }, None => { value: 8080; } };
     let server = http.Bind("127.0.0.1:{puerto}")?;
     Print("Atendiendo en http://127.0.0.1:{server.Port()}");
-    var notas: Array<Nota> = [];
+    var notas: List<Nota> = [];
     http.Serve(move server, fn [edit notas](req: view http.Request) -> Result<http.Response, app.Error> {
         return Atender(edit notas, req);
     })?;

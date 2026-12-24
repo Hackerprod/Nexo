@@ -183,7 +183,7 @@ externs! {
         if s(a, 1).is_empty() { strings([s(a, 0)]) } else { strings(s(a, 0).split(s(a, 1))) }
     };
     "text_join" => |a, _| {
-        let Ext::Strs(parts) = &a[0] else { bad("Array<String>") };
+        let Ext::Strs(parts) = &a[0] else { bad("List<String>") };
         let parts: Vec<&str> = parts.iter().map(|part| part.as_str()).collect();
         string(&parts.join(s(a, 1)))
     };
@@ -202,13 +202,13 @@ externs! {
     "text_scalars" => |a, _| Ext::Ints(s(a, 0).chars().map(|c| i64::from(u32::from(c))).collect());
     "text_graphemes" => |a, _| strings(graphemes(s(a, 0)));
     "text_from_scalars" => |a, _| {
-        let Ext::Ints(codes) = &a[0] else { bad("Array<I64>") };
+        let Ext::Ints(codes) = &a[0] else { bad("List<I64>") };
         let text: Option<String> =
             codes.iter().map(|c| u32::try_from(*c).ok().and_then(char::from_u32)).collect();
         put(a, 1, text.map(|text| string(&text)).ok_or(code::NOT_UTF8))
     };
     "text_from_bytes" => |a, _| {
-        let Ext::Ints(bytes) = &a[0] else { bad("Array<I64>") };
+        let Ext::Ints(bytes) = &a[0] else { bad("List<I64>") };
         let bytes: Option<Vec<u8>> = bytes.iter().map(|b| u8::try_from(*b).ok()).collect();
         put(a, 1, bytes.and_then(|b| String::from_utf8(b).ok()).map(|text| string(&text)).ok_or(code::NOT_UTF8))
     };

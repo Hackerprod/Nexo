@@ -12,7 +12,7 @@ pub fn Enlace(ruta: view String, texto: view String) -> String {
     return "<a href=\"{ruta}\">{markdown.Escapar(texto)}</a>";
 }
 
-pub fn Lista<T, F: Call(view T) -> String>(cosas: view Array<T>, escribir: view F) -> String {
+pub fn Lista<T, F: Call(view T) -> String>(cosas: view List<T>, escribir: view F) -> String {
     var html = "<ul>\n";
     for c in cosas {
         edit html.Append("  <li>{escribir(c)}</li>\n");

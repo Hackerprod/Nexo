@@ -1,4 +1,4 @@
-// Memoria sin iniciar, para escribir colecciones propias. Es la capa baja: quien solo quiere una lista usa `Array`.
+// Memoria sin iniciar, para escribir colecciones propias. Es la capa baja: quien solo quiere una lista usa `List`.
 //
 // Un `RawAllocation<T>` es un bloque con un número fijo de sitios. Al darlo, ninguno tiene valor: `Init` lo mete,
 // `Take` lo saca y `bloque[i]` lo lee, lo presta con `edit bloque[i]` o lo cambia por otro. Nada de eso se fía de quien
@@ -14,7 +14,7 @@
 // Todo lo que recibe o da un bloque solo se puede usar en un `unsafe mod`. `SizeOf` y `AlignOf`, en cualquiera.
 
 // Un bloque de memoria con sitio para `mem.Capacity(b)` valores.
-pub struct RawAllocation<T> { items: Array<T>; }
+pub struct RawAllocation<T> { items: List<T>; }
 
 @extern("mem_none") fn RawNone<T>() -> RawAllocation<T>;
 @extern("mem_reserve") fn RawReserve<T>(block: edit RawAllocation<T>, count: view I64, align: view I64) -> Bool;

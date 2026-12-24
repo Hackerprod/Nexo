@@ -6,16 +6,16 @@ use std.text;
 pub enum Bloque {
     Titulo(I64, String),
     Parrafo(String),
-    Lista(Bool, Array<String>),
-    Cita(Array<Bloque>),
+    Lista(Bool, List<String>),
+    Cita(List<Bloque>),
     Codigo(String, String),
-    Tabla(Array<String>, Array<Array<String>>),
+    Tabla(List<String>, List<List<String>>),
     Raya
 }
 
 pub struct Documento {
     meta: Map<String, String>;
-    pub Bloques: Array<Bloque>;
+    pub Bloques: List<Bloque>;
 }
 
 extend Documento {
@@ -44,7 +44,7 @@ pub fn Escapar(s: view String) -> String {
     return s.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;");
 }
 
-fn Unir(bloques: view Array<Bloque>) -> String {
+fn Unir(bloques: view List<Bloque>) -> String {
     var html = "";
     for b in bloques {
         edit html.Append(b.Html());
@@ -52,7 +52,7 @@ fn Unir(bloques: view Array<Bloque>) -> String {
     return html;
 }
 
-fn Fila(celdas: view Array<String>, etiqueta: view String) -> String {
+fn Fila(celdas: view List<String>, etiqueta: view String) -> String {
     var html = "<tr>";
     for c in celdas {
         edit html.Append("<{etiqueta}>{EnLinea(c)}</{etiqueta}>");
@@ -163,8 +163,8 @@ pub fn EnLinea(s: view String) -> String {
     return html;
 }
 
-fn CeldasDe(linea: view String) -> Array<String> {
-    var salida: Array<String> = [];
+fn CeldasDe(linea: view String) -> List<String> {
+    var salida: List<String> = [];
     for c in linea.Trim().RemovePrefix("|").RemoveSuffix("|").Split("|") {
         edit salida.Push(c.Trim());
     }
@@ -193,7 +193,7 @@ fn NivelDe(linea: view String) -> I64 {
 }
 
 struct Lector {
-    lineas: Array<String>;
+    lineas: List<String>;
     i: I64;
 }
 
@@ -203,8 +203,8 @@ extend Lector {
     }
 
     // Junta las líneas seguidas que cumplen algo.
-    fn Mientras<F: Call(view String) -> Bool>(self: edit, vale: view F) -> Array<String> {
-        var salida: Array<String> = [];
+    fn Mientras<F: Call(view String) -> Bool>(self: edit, vale: view F) -> List<String> {
+        var salida: List<String> = [];
         while self.Hay() and vale(self.lineas[self.i]) {
             edit salida.Push(self.lineas[self.i]);
             self.i += 1;
@@ -238,7 +238,7 @@ extend Lector {
             return Some(Bloque.Codigo(linea.RemovePrefix("```").Trim(), text.Join(dentro, "\n")));
         }
         if linea.StartsWith(">") {
-            var dentro: Array<String> = [];
+            var dentro: List<String> = [];
             for l in edit self.Mientras(fn(l: view String) -> Bool {
                 return l.StartsWith(">");
             }) {
@@ -248,7 +248,7 @@ extend Lector {
         }
         if linea.StartsWith("- ") or EsNumerada(linea) {
             let numerada = not linea.StartsWith("- ");
-            var cosas: Array<String> = [];
+            var cosas: List<String> = [];
             for l in edit self.Mientras(fn(l: view String) -> Bool {
                 return if numerada then EsNumerada(l) else l.StartsWith("- ");
             }) {
@@ -261,7 +261,7 @@ extend Lector {
             let filas = edit self.Mientras(fn(l: view String) -> Bool {
                 return l.StartsWith("|");
             });
-            var cuerpo: Array<Array<String>> = [];
+            var cuerpo: List<List<String>> = [];
             for j in 2..<filas.Len() {
                 edit cuerpo.Push(CeldasDe(filas[j]));
             }
@@ -274,9 +274,9 @@ extend Lector {
     }
 }
 
-fn Bloques(lineas: view Array<String>) -> Array<Bloque> {
+fn Bloques(lineas: view List<String>) -> List<Bloque> {
     var lector = Lector(lineas, 0);
-    var salida: Array<Bloque> = [];
+    var salida: List<Bloque> = [];
     while true {
         match edit lector.Bloque() {
             Some(b) => {

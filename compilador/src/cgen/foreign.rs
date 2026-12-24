@@ -15,7 +15,7 @@ impl Gen<'_> {
             TyDef::Unit => "void".into(),
             TyDef::String => "const char*".into(),
             TyDef::Handle { .. } => "void*".into(),
-            TyDef::Array(e) => format!("{}*", self.c(*e)),
+            TyDef::List(e) => format!("{}*", self.c(*e)),
             TyDef::Closure { .. } => "void*,void*".into(),
             TyDef::Enum { .. } => match (mode, self.inner(t)) {
                 (Mode::Edit, _) => "void**".into(),
@@ -134,7 +134,7 @@ impl Gen<'_> {
                         _ => format!("({x}.tag==1?{some}:0)"),
                     }
                 }
-                TyDef::Array(_) => format!("{x}.p"),
+                TyDef::List(_) => format!("{x}.p"),
                 TyDef::Handle { .. } => x,
                 _ if by_ref => format!("&{x}"),
                 _ => x,

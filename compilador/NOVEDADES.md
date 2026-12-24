@@ -1,5 +1,15 @@
 # Novedades de Nexo
 
+## Siguiente versión
+
+**Cambia**
+
+- **La lista que crece se llama `List<T>`.** Antes era `Array<T>`, que ahora es un error, `NX-E0111`: ese nombre queda para lo que
+  tiene un tamaño fijo. También cambian `JoinLists`, `memory.RegionList`, `memory.NewList` y `memory.CopyList`, `x.ToList()` y
+  `PersistentList.FromList`, que acababan en `Array`. `[1, 2, 3]` se escribe igual. Arreglo: `nexo fmt --migrate programa.n`, o
+  con la carpeta, lo cambia todo de una vez en el programa y en sus módulos, sin tocar textos, comentarios ni la forma. Antes de
+  escribir comprueba que el programa hace lo mismo. Guía: «Poner al día un programa».
+
 ## 0.7
 
 Tres aplicaciones enteras escritas con Nexo, y lo que hubo que arreglar para que funcionaran bien con mucha carga. Todo lo que la 0.6

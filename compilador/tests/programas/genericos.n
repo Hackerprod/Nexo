@@ -12,22 +12,22 @@ impl Forma for Rect {
     fn Area(self: view) -> F64 { return self.ancho * self.alto; }
     fn Nombre(self: view) -> String { return "rectángulo"; }
 }
-fn Total<T: Forma>(xs: view Array<T>) -> F64 {
+fn Total<T: Forma>(xs: view List<T>) -> F64 {
     var t = 0.0;
     for x in xs { t += x.Area(); }
     return t;
 }
-fn Mapear<T, U, F: Call(view T) -> U>(xs: view Array<T>, f: view F) -> Array<U> {
-    var out: Array<U> = [];
+fn Mapear<T, U, F: Call(view T) -> U>(xs: view List<T>, f: view F) -> List<U> {
+    var out: List<U> = [];
     for x in xs { Push(edit out, f(x)); }
     return out;
 }
-fn Filtrar<T: Copy, F: Call(view T) -> Bool>(xs: view Array<T>, f: view F) -> Array<T> {
-    var out: Array<T> = [];
+fn Filtrar<T: Copy, F: Call(view T) -> Bool>(xs: view List<T>, f: view F) -> List<T> {
+    var out: List<T> = [];
     for x in xs { if f(x) { Push(edit out, x); } }
     return out;
 }
-fn Plegar<T, A, F: Call(move A, view T) -> A>(xs: view Array<T>, inicio: move A, f: view F) -> A {
+fn Plegar<T, A, F: Call(move A, view T) -> A>(xs: view List<T>, inicio: move A, f: view F) -> A {
     var a = move inicio;
     for x in xs { a = f(move a, x); }
     return a;
@@ -43,7 +43,7 @@ extend Par<A, B> {
     fn Con<C>(self: view, c: move C) -> Par<A, C> where A: Copy { return Par(self.a, move c); }
 }
 @derive(Format)
-enum Arbol<T> { Hoja, Nodo(T, Array<Arbol<T>>) }
+enum Arbol<T> { Hoja, Nodo(T, List<Arbol<T>>) }
 extend Arbol<T> {
     fn Suma(self: view) -> I64 {
         match self {
@@ -56,7 +56,7 @@ extend Arbol<T> {
         }
     }
 }
-type Tabla = Map<String, Array<I64>>;
+type Tabla = Map<String, List<I64>>;
 fn Main() {
     Print(Total([Circulo(1.0), Circulo(2.0)]));
     Print(Rect(2.0, 3.0).Nombre());

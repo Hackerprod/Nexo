@@ -13,7 +13,7 @@ use std.table.{Table, TableLayout, Soa, Aos};
 @derive(Format, PartialEq)
 struct Nota {
     texto: String;
-    marcas: Array<I64>;
+    marcas: List<I64>;
 }
 
 fn Todo<L: TableLayout>(t: view Table<Nota, L>) {

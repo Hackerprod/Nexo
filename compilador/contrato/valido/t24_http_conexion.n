@@ -59,7 +59,7 @@ fn Eco(req: view http.Request) -> Result<http.Response, I64> {
     if req.Path == "/nada" { return Ok(http.Response(204, [], "no se envía")); }
     return Ok(http.Response(200, [], "{req.Method.Name()} {req.Path} {req.Param("q")} [{req.Body}]"));
 }
-async fn Hablar(p: view I64, partes: move Array<String>) -> Result<(), I64> {
+async fn Hablar(p: view I64, partes: move List<String>) -> Result<(), I64> {
     var c = await net.Open("127.0.0.1:{p}")?;
     for x in partes { await edit c.Write(x)?; await task.Sleep(5); }
     let todo = await edit c.ReadAll()?;

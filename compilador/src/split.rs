@@ -123,7 +123,7 @@ impl Split<'_> {
             Peek(l, p) => match self.spot(&p) {
                 Spot::Rows(mut r) => {
                     for (c, t) in r.cols.iter_mut().zip(&r.tys) {
-                        let t = self.c.array(*t);
+                        let t = self.c.list(*t);
                         let h = self.local(t, false);
                         self.emit(Peek(h, c.clone()));
                         *c = Place::local(h);
@@ -221,7 +221,7 @@ impl Split<'_> {
             Call(l, f, a) => { let a = self.args(a); Call(l, f, a) }
             CallExt(l, n, a) => { let a = self.args(a); CallExt(l, n, a) }
             CallC(l, n, a) => { let a = self.args(a); CallC(l, n, a) }
-            i @ (Const(..) | Bin(..) | Un(..) | Cast(..) | Trunc(..) | MakeEnum(..) | MakeArray(..) | OpenRegion(..) | Ret(_) | Yield(_) | Fault(_) | Keep(..) | Fetch(..) | Runs(..)) => i,
+            i @ (Const(..) | Bin(..) | Un(..) | Cast(..) | Trunc(..) | MakeEnum(..) | MakeList(..) | OpenRegion(..) | Ret(_) | Yield(_) | Fault(_) | Keep(..) | Fetch(..) | Runs(..)) => i,
         };
         self.emit(out);
     }
@@ -247,7 +247,7 @@ impl Split<'_> {
     /// Hace la tabla `l` con las filas de la lista `from`, que se gasta.
     fn transpose(&mut self, l: L, from: &Opnd, tys: Vec<T>) {
         let Opnd::Local(from) = *from else { unreachable!("filas") };
-        let cols: Vec<L> = tys.iter().map(|t| { let a = self.c.array(*t); let c = self.local(a, false); self.emit(Inst::MakeArray(c, vec![])); c }).collect();
+        let cols: Vec<L> = tys.iter().map(|t| { let a = self.c.list(*t); let c = self.local(a, false); self.emit(Inst::MakeList(c, vec![])); c }).collect();
         let (i, n, c) = (self.local(I64, false), self.local(I64, false), self.local(BOOL, false));
         self.emit(Inst::Len(n, Place::local(from)));
         self.emit(Inst::Const(i, Const::Int(0)));

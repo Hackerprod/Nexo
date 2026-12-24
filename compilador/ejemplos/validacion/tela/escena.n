@@ -28,10 +28,10 @@ pub struct Tela<L: TableLayout> {
     puntos: Table<Punto, L>;
     nodos: Arena<Nodo>;
     /// De quién es cada fila.
-    duenos: Array<Id<Nodo>>;
-    cuerdas: Array<Cuerda>;
+    duenos: List<Id<Nodo>>;
+    cuerdas: List<Cuerda>;
     /// Las cuerdas con sus filas ya buscadas, para que el bucle no busque nada.
-    muelles: Array<Muelle>;
+    muelles: List<Muelle>;
     pub Pasos: I64;
 }
 
@@ -41,7 +41,7 @@ pub fn Tejer<L: TableLayout>(ancho: view I64, alto: view I64, maximo: view I64) 
     }
     let puntos = nucleo.Puntos(ancho, alto);
     var nodos = arena.New<Nodo>();
-    var duenos: Array<Id<Nodo>> = [];
+    var duenos: List<Id<Nodo>> = [];
     for i in 0..<puntos.Len() {
         edit duenos.Push(edit nodos.Insert(Nodo(i)));
     }
@@ -70,8 +70,8 @@ extend Tela<L> {
         return Ok(self.puntos.Row(self.nodos.Get(id).OrErr(Fallo.NoEsta)?.fila));
     }
 
-    pub fn Todos(self: view) -> Array<Punto> {
-        return self.puntos.ToArray();
+    pub fn Todos(self: view) -> List<Punto> {
+        return self.puntos.ToList();
     }
 
     /// Quita un punto y lo que lo sujetaba. El último de la tabla pasa a su fila, y sus cuerdas lo siguen encontrando.
@@ -124,7 +124,7 @@ extend Tela<L> {
 
 // ---------- Pruebas ----------
 
-fn Cortada<L: TableLayout>() -> Result<Array<Punto>, Fallo> {
+fn Cortada<L: TableLayout>() -> Result<List<Punto>, Fallo> {
     var t = Tejer<L>(6, 5, 1000)?;
     AssertEq(t.Muelles(), 49);
     edit t.Avanzar(50, nucleo.Normal())?;
