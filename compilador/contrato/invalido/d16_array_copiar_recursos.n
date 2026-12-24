@@ -1,0 +1,5 @@
+// D16 R06. Un `Array` con recursos no se copia.
+//! NX-E0201 `rs`
+struct R { id: I64 }
+impl Resource for R { fn Close(self: edit) { } }
+fn Main() { let rs: Array<R, length: 1> = [R(1)]; let otro = rs; }

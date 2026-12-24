@@ -1,0 +1,3 @@
+// D16 R06. No hay conversión de una lista a un `Array`: su tamaño no se sabe.
+//! NX-E0102 `xs`
+fn Main() { let xs = [1, 2]; let a: Array<I64, length: 2> = xs; }

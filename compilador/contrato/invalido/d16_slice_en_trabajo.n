@@ -1,0 +1,5 @@
+// D16 R06 y D12. Lo que mira un trabajo sin acabar tampoco cambia.
+//! NX-E1105 `xs`
+async fn T(s: view Slice<I64>) -> I64 { return s[0]; }
+async fn A() { var xs = [1]; let f = T(xs[0..<1]); Push(edit xs, 2); Print(await move f); }
+fn Main() { }

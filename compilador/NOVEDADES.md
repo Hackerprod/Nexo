@@ -36,6 +36,20 @@
 **Arreglado**
 
 - Con `executor: migrable`, dos tareas que añadían texto a copias del mismo `String` podían escribir una encima de la otra.
+- Una función o un método de la biblioteca que mira una parte de una lista, `xs[a..<b].IndexOf(x)`, y `for x in xs[a..<b]` ya no la
+  copian: mientras tanto `xs` no se puede cambiar. Arreglo: guarda antes la parte, `let parte = xs[a..<b];`.
+
+**Lenguaje y biblioteca**
+
+- **`Array<T, length: N>`**, con N elementos dentro del propio valor: ni crece ni reserva memoria. `let m: Array<F64, length: 9> = […]`
+  tiene que llevar justo nueve. `core.FillArray`, `core.MakeArray` y `core.CopyArray` lo crean sin escribirlos. Una matriz de 3 por 3
+  se multiplica nueve veces más rápido que con una lista. Va y viene de JSON.
+- **`Slice<T>`**, una vista de una lista, de un `Array` o de una parte: `fn Suma(xs: view Slice<I64>)` recibe `xs`, `a` y
+  `xs[1..<4]` sin copiar nada, y con `edit` los cambia donde están. Mientras existe, lo que mira no se puede cambiar. Todavía no se
+  puede devolver ni guardar. Guía: «Tamaño fijo y vistas».
+- Los métodos que no cambian cuántos elementos hay, como `Sort` o `Map`, valen también para un `Array` y para una parte:
+  `edit xs[0..<10].Sort()`.
+- Un programa que se queda sin pila con valores grandes lo dice y no se cae.
 - `nexo fmt --fix-names` se negaba a cambiar nombres en un programa con una constante que no es un número, como `0.0 / 0.0`.
 
 ## 0.7

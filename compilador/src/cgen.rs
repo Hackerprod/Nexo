@@ -329,6 +329,8 @@ impl<'p> Gen<'p> {
             TyDef::F64 => "F64".into(),
             TyDef::String => "String".into(),
             TyDef::List(e) => format!("List<{}>", self.text(*e)),
+            TyDef::Slice(e) => format!("Slice<{}>", self.text(*e)),
+            TyDef::Array(e, n) => format!("Array<{}, length: {n}>", self.text(*e)),
             TyDef::Struct { name, .. } | TyDef::Enum { name, .. } => name.clone(),
             TyDef::Closure { func, .. } => format!("Closure{func}"),
             TyDef::Gen { func, .. } => format!("Gen{func}"),
@@ -382,13 +384,18 @@ impl<'p> Gen<'p> {
         let name = format!("sk{g}");
         if self.tables.insert(g) {
             let f = &self.p.funcs[g as usize];
-            let (Some(Inst::MakeList(_, items)), TyDef::List(e)) = (f.code.first(), self.def(f.ret)) else { unreachable!("constante sin calcular") };
+            let (Some(Inst::MakeList(_, items) | Inst::MakeStruct(_, items)), d @ (TyDef::List(e) | TyDef::Array(e, _))) = (f.code.first(), self.def(f.ret)) else { unreachable!("constante sin calcular") };
             let (list, item) = (self.c(f.ret).to_owned(), self.c(*e).to_owned());
             let parts: Vec<String> = items.iter().map(|o| match o {
                 Opnd::Const(Const::Str(s)) => format!("{{{},{},0}}", c_string(s), s.len()),
                 Opnd::Const(c) => self.constant(c, *e),
                 Opnd::Local(_) => unreachable!("constante sin calcular"),
             }).collect();
+            if let TyDef::Array(..) = d {
+                let data = if parts.is_empty() { "0".into() } else { format!("{{{}}}", parts.join(",")) };
+                self.strings.push((name.clone(), format!("static const {list} {name}={{{data}}};\n")));
+                return name;
+            }
             let data = if parts.is_empty() { "0".into() } else { format!("({item}*)(const {item}[]){{{}}}", parts.join(",")) };
             self.strings.push((name.clone(), format!("static const {list} {name}={{{data},{0},{0}}};\n", items.len())));
         }
@@ -422,6 +429,7 @@ impl<'p> Gen<'p> {
         match self.def(t) {
             TyDef::String => format!("{at}.b=0;"),
             TyDef::List(_) | TyDef::Raw(_) => format!("{at}.p=0;{at}.n={at}.c=0;"),
+            TyDef::Array(..) => format!("memset(&{at},0,sizeof({at}));"),
             TyDef::Regional(_) => format!("{at}.f0.p=0;{at}.f0.n={at}.f0.c=0;"),
             TyDef::Struct { fields, close, .. } => fields.iter().enumerate()
                 .map(|(i, (_, t))| self.clear(*t, &format!("{at}.f{i}"))).collect::<String>() + &if *close { format!("{at}.vivo=0;") } else { String::new() },
@@ -445,7 +453,7 @@ impl<'p> Gen<'p> {
         match self.def(t) {
             TyDef::Unit => "0".into(),
             TyDef::String => format!("nx_str_cmp(&{a},&{b})"),
-            TyDef::List(_) | TyDef::Shared(_) | TyDef::Struct { .. } | TyDef::Enum { .. } | TyDef::Closure { .. } => {
+            TyDef::List(_) | TyDef::Slice(_) | TyDef::Array(..) | TyDef::Shared(_) | TyDef::Struct { .. } | TyDef::Enum { .. } | TyDef::Closure { .. } => {
                 format!("{}(&{a},&{b})", self.helper(Helper::Cmp, t))
             }
             _ => format!("({a}<{b}?-1:{a}>{b})"),
@@ -518,6 +526,7 @@ impl<'p> Gen<'p> {
                 };
                 format!("{c} r;r.p=0;r.n=r.c=a->n;if(a->n){{r.p=({ec}*)nx_alloc(nx_bytes(a->n,sizeof({ec})));{fill}}}return r;")
             }
+            TyDef::Array(e, n) => { let each = self.copy(*e, "a->a[i]"); format!("{c} r;nx_i64 i;for(i=0;i<{n};i++)r.a[i]={each};return r;") }
             TyDef::Struct { fields, .. } => {
                 let mut body = format!("{c} r=*a;");
                 for (i, (_, t)) in fields.iter().enumerate() {
@@ -549,6 +558,7 @@ impl<'p> Gen<'p> {
                 let each = if each.is_empty() { each } else { format!("nx_i64 i;for(i=a->n;i-->0;){{{each}}}") };
                 format!("{each}nx_free(a->p);")
             }
+            TyDef::Array(e, n) => format!("nx_i64 i;for(i={n};i-->0;){{{}}}", self.drop(*e, "a->a[i]")),
             // La memoria es de la región.
             TyDef::Regional(a) => {
                 let TyDef::List(e) = self.def(*a) else { unreachable!("región") };
@@ -591,10 +601,11 @@ impl<'p> Gen<'p> {
     }
     fn eq_body(&mut self, t: T) -> String {
         match self.def(t) {
-            TyDef::List(e) => {
+            TyDef::List(e) | TyDef::Slice(e) => {
                 let each = self.eq(*e, "a->p[i]", "b->p[i]");
                 format!("nx_i64 i;if(a->n!=b->n)return 0;for(i=0;i<a->n;i++)if(!{each})return 0;return 1;")
             }
+            TyDef::Array(e, n) => { let each = self.eq(*e, "a->a[i]", "b->a[i]"); format!("nx_i64 i;for(i=0;i<{n};i++)if(!{each})return 0;return 1;") }
             TyDef::Struct { fields, .. } => fields.iter().enumerate()
                 .map(|(i, (_, t))| format!("if(!{})return 0;", self.eq(*t, &format!("a->f{i}"), &format!("b->f{i}")))).collect::<String>() + "return 1;",
             TyDef::Enum { variants, .. } => {
@@ -611,10 +622,11 @@ impl<'p> Gen<'p> {
     }
     fn cmp_body(&mut self, t: T) -> String {
         match self.def(t) {
-            TyDef::List(e) => {
+            TyDef::List(e) | TyDef::Slice(e) => {
                 let each = self.cmp(*e, "a->p[i]", "b->p[i]");
                 format!("nx_i64 i,n=a->n<b->n?a->n:b->n;for(i=0;i<n;i++){{int c={each};if(c)return c;}}return a->n<b->n?-1:a->n>b->n;")
             }
+            TyDef::Array(e, n) => { let each = self.cmp(*e, "a->a[i]", "b->a[i]"); format!("nx_i64 i;for(i=0;i<{n};i++){{int c={each};if(c)return c;}}return 0;") }
             TyDef::Struct { fields, .. } => fields.iter().enumerate().fold("int c;".to_owned(), |out, (i, (_, t))| {
                 out + &format!("c={};if(c)return c;", self.cmp(*t, &format!("a->f{i}"), &format!("b->f{i}")))
             }) + "return 0;",
@@ -628,10 +640,11 @@ impl<'p> Gen<'p> {
     }
     fn hash_body(&mut self, t: T) -> String {
         match self.def(t) {
-            TyDef::List(e) => {
+            TyDef::List(e) | TyDef::Slice(e) => {
                 let each = self.hash(*e, "a->p[i]");
                 format!("nx_i64 i;h=nx_hash_u64(h,(nx_u64)a->n);for(i=0;i<a->n;i++){{{each}}}return h;")
             }
+            TyDef::Array(e, n) => { let each = self.hash(*e, "a->a[i]"); format!("nx_i64 i;h=nx_hash_u64(h,(nx_u64){n});for(i=0;i<{n};i++){{{each}}}return h;") }
             TyDef::Struct { fields, .. } => fields.iter().enumerate()
                 .map(|(i, (_, t))| self.hash(*t, &format!("a->f{i}"))).collect::<String>() + "return h;",
             TyDef::Enum { variants, .. } => {
@@ -644,10 +657,11 @@ impl<'p> Gen<'p> {
     }
     fn format_body(&mut self, t: T) -> String {
         match self.def(t) {
-            TyDef::List(e) => {
+            TyDef::List(e) | TyDef::Slice(e) => {
                 let each = self.format(*e, "a->p[i]", "b");
                 format!("nx_i64 i;nx_sb_char(b,'[');for(i=0;i<a->n;i++){{if(i)nx_sb_put(b,\", \",2);{each}}}nx_sb_char(b,']');")
             }
+            TyDef::Array(e, n) => { let each = self.format(*e, "a->a[i]", "b"); format!("nx_i64 i;nx_sb_char(b,'[');for(i=0;i<{n};i++){{if(i)nx_sb_put(b,\", \",2);{each}}}nx_sb_char(b,']');") }
             TyDef::Struct { name, fields, .. } => {
                 let mut body = format!("nx_sb_cstr(b,{});", c_string(&format!("{}(", short_name(name))));
                 for (i, (field, t)) in fields.iter().enumerate() {
@@ -684,7 +698,7 @@ impl<'p> Gen<'p> {
         for t in 0..self.p.types.len() {
             match &self.p.types[t] {
                 TyDef::List(_) if matches!(self.names[t].as_str(), "nx_strs" | "nx_i64s" | "nx_u8s") => {}
-                TyDef::List(_) | TyDef::Raw(_) | TyDef::Regional(_) | TyDef::Struct { .. } | TyDef::Enum { .. } | TyDef::Closure { .. } => {
+                TyDef::List(_) | TyDef::Raw(_) | TyDef::Slice(_) | TyDef::Array(..) | TyDef::Regional(_) | TyDef::Struct { .. } | TyDef::Enum { .. } | TyDef::Closure { .. } => {
                     let c = &self.names[t];
                     to.forwards.push((vec![c.clone()], format!("typedef struct {c} {c};\n")));
                 }
@@ -722,6 +736,9 @@ impl<'p> Gen<'p> {
         match self.def(t) {
             TyDef::List(_) if matches!(self.c(t), "nx_strs" | "nx_i64s" | "nx_u8s") => return,
             TyDef::List(e) | TyDef::Raw(e) => { let _ = write!(fields, "{}* p;nx_i64 n,c;", self.c(*e)); }
+            TyDef::Slice(e) => { let _ = write!(fields, "{}* p;nx_i64 n;", self.c(*e)); }
+            // C no tiene arrays de cero.
+            TyDef::Array(e, n) => { self.define(*e, done, to); let _ = write!(fields, "{} a[{}];", self.c(*e), n.max(&1)); }
             TyDef::Regional(a) => {
                 self.define(*a, done, to);
                 let _ = write!(fields, "{} f0;nx_region r;", self.c(*a));
@@ -918,7 +935,8 @@ impl<'p> Gen<'p> {
                 (Proj::Payload(v, i), TyDef::Enum { variants, .. }) => { let _ = write!(text, ".u.v{v}.f{i}"); t = variants[*v as usize].1[*i as usize]; }
                 (Proj::Field(0), TyDef::Regional(a)) => { text += ".f0"; t = *a; }
                 (Proj::Field(0), TyDef::Shared(e) | TyDef::Held(e) | TyDef::Common(e)) => { text += "->v"; t = *e; }
-                (Proj::Index(o) | Proj::At(o), TyDef::List(e) | TyDef::Raw(e)) => {
+                (Proj::Index(o) | Proj::At(o), d @ (TyDef::List(e) | TyDef::Raw(e) | TyDef::Slice(e) | TyDef::Array(e, _))) => {
+                    let (items, len) = match d { TyDef::Array(_, n) => ("a", n.to_string()), _ => ("p", format!("{text}.n")) };
                     let (index, big) = match o {
                         Opnd::Const(Const::Int(v)) => (int_literal(IntKind::I64, *v), false),
                         Opnd::Const(c) => unreachable!("índice {c:?}"),
@@ -927,11 +945,11 @@ impl<'p> Gen<'p> {
                     if matches!(self.def(t), TyDef::Raw(_)) { text = self.raw_at(step, o, at, &text, &index); t = *e; continue; }
                     if matches!(step, Proj::Index(_)) {
                         let sum = self.waiting.iter().find(|w| *o == Opnd::Local(w.0)).map_or("", |w| w.1.as_str());
-                        let fail = self.fail(format!("nx_fail_index({at},(nx_i64)({index}),{},{text}.n);", u8::from(big)));
-                        let _ = write!(self.o, "if(NX_UNLIKELY({sum}(nx_u64)({index})>=(nx_u64){text}.n)){fail}");
+                        let fail = self.fail(format!("nx_fail_index({at},(nx_i64)({index}),{},{len});", u8::from(big)));
+                        let _ = write!(self.o, "if(NX_UNLIKELY({sum}(nx_u64)({index})>=(nx_u64){len})){fail}");
                         self.waiting.retain(|w| *o != Opnd::Local(w.0));
                     }
-                    let _ = write!(text, ".p[{index}]");
+                    let _ = write!(text, ".{items}[{index}]");
                     t = *e;
                 }
                 (step, ty) => unreachable!("proyección {step:?} de {ty:?}"),
@@ -996,6 +1014,13 @@ impl<'p> Gen<'p> {
                 let to = self.local(*l).ty;
                 let cast = if to == t { String::new() } else { format!("({}*)", self.c(to)) };
                 format!("{}={cast}&{p};", self.var(*l))
+            }
+            Inst::Slice(l, p, a, n) => {
+                let (d, _) = dest(self, l);
+                let (p, t) = self.place(p, at);
+                let from = if matches!(self.def(t), TyDef::Array(..)) { "a" } else { "p" };
+                let first = if matches!(a, Opnd::Const(Const::Int(0))) { format!("{p}.{from}") } else { format!("{p}.{from}+{}", self.val(a, crate::types::I64).text) };
+                format!("{d}.p={first};{d}.n={};", self.val(n, crate::types::I64).text)
             }
             Inst::Static(l, g) => { let list = self.table(*g); format!("{}=({}*)&{list};", self.var(*l), self.c(self.p.funcs[*g as usize].ret).to_owned()) }
             Inst::Peek(l, p) => { let (p, _) = self.place(p, at); format!("{}={p};", self.var(*l)) }
@@ -1099,6 +1124,10 @@ impl<'p> Gen<'p> {
             Inst::MakeStruct(l, ops) if let TyDef::Common(e) = self.def(self.local(*l).ty) => {
                 let (d, _) = dest(self, l);
                 format!("{d}=(K{e}*)nx_zalloc(sizeof(K{e}));{d}->rc=1;") + &self.fill([(format!("{d}->v"), &ops[0], *e)].into_iter())
+            }
+            Inst::MakeStruct(l, ops) if let TyDef::Array(e, _) = self.def(self.local(*l).ty) => {
+                let (d, _) = dest(self, l);
+                if ops.is_empty() { format!("memset(&{d},0,sizeof({d}));") } else { self.fill(ops.iter().enumerate().map(|(i, o)| (format!("{d}.a[{i}]"), o, *e))) }
             }
             Inst::MakeStruct(l, ops) => {
                 let (d, t) = dest(self, l);
@@ -1206,7 +1235,7 @@ impl<'p> Gen<'p> {
                 { let drop = self.drop(t, &p); format!("if(!NX_ALONE({p}->rc)){{S{t}* u=(S{t}*)nx_alloc(sizeof(S{t}));u->rc=1;u->v={own};{drop}{p}=u;}}") }
             }
             Inst::Alone(l, p) => { let (d, _) = dest(self, l); let (p, _) = self.place(p, at); format!("{d}=NX_ALONE({p}->rc);") }
-            Inst::Len(l, p) => { let (d, _) = dest(self, l); let (p, _) = self.place(p, at); format!("{d}={p}.n;") }
+            Inst::Len(l, p) => { let (d, _) = dest(self, l); let (p, t) = self.place(p, at); if let TyDef::Array(_, n) = self.def(t) { format!("{d}={n};") } else { format!("{d}={p}.n;") } }
             Inst::Push(p, o) => {
                 let (p, t) = self.place(p, at);
                 if let TyDef::Regional(a) = self.def(t) {

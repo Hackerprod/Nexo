@@ -274,7 +274,7 @@ fn holds(p: &ir::Program, t: T, which: &[T], seen: &mut Vec<T>) -> bool {
     seen.push(t);
     let mut any = |ts: Vec<T>| ts.into_iter().any(|t| holds(p, t, which, seen));
     match &p.types[t as usize] {
-        TyDef::List(e) | TyDef::Raw(e) => any(vec![*e]),
+        TyDef::List(e) | TyDef::Slice(e) | TyDef::Array(e, _) | TyDef::Raw(e) => any(vec![*e]),
         TyDef::Struct { fields, .. } => any(fields.iter().map(|f| f.1).collect()),
         TyDef::Enum { variants, .. } => any(variants.iter().flat_map(|v| v.1.clone()).collect()),
         TyDef::Closure { caps, .. } => any(caps.iter().map(|c| c.2).collect()),
@@ -290,6 +290,7 @@ fn shape(p: &ir::Program, t: T) -> String {
         use std::fmt::Write;
         if let Some(i) = seen.iter().position(|x| *x == t) { let _ = write!(o, "^{i}"); return; }
         match &p.types[t as usize] {
+            TyDef::Array(e, n) => { seen.push(t); let _ = write!(o, "[{n}:"); go(p, *e, seen, o); o.push(']'); }
             TyDef::List(e) => { seen.push(t); o.push('['); go(p, *e, seen, o); o.push(']'); }
             TyDef::Raw(e) => { seen.push(t); o.push_str("raw["); go(p, *e, seen, o); o.push(']'); }
             TyDef::Struct { name, fields, close } => { seen.push(t); let _ = write!(o, "{name}{close}("); for f in fields { let _ = write!(o, "{}:", f.0); go(p, f.1, seen, o); } o.push(')'); }

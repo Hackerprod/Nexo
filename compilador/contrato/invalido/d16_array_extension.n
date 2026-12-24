@@ -1,0 +1,3 @@
+// D16 R06. Un literal donde se espera un `Array` lleva justo sus elementos.
+//! NX-E0102 `[1, 2]`
+fn Main() { let a: Array<I64, length: 3> = [1, 2]; }

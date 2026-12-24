@@ -1,0 +1,19 @@
+// D16 R06 y D12. Un trabajo `async` puede mirar una parte: lo que mira sigue prestado hasta que acabe.
+//> 3 7
+//> [1, 2, 13, 14]
+use std.task;
+async fn Suma(xs: view Slice<I64>) -> I64 {
+    var t = 0;
+    for x in xs { await task.Yield(); t += x; }
+    return t;
+}
+async fn Subir(xs: edit Slice<I64>) { await task.Yield(); for edit x in xs { x += 10; } }
+async fn Todo() {
+    var xs = [1, 2, 3, 4];
+    let a = Suma(xs[0..<2]);
+    let b = Suma(xs[2..<4]);
+    Print("{await move a} {await move b}");
+    await Subir(edit xs[2..<4]);
+    Print(xs);
+}
+fn Main() { task.Run(Todo()); }

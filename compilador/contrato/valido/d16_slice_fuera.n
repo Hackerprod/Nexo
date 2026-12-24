@@ -1,0 +1,5 @@
+// D16 R06. Los límites de una vista se comprueban al hacerla, y los suyos al usarla.
+//x 101
+//~ fallo: índice 2 fuera de rango (longitud 2) en d16_slice_fuera.n:4:47
+fn Ultimo(xs: view Slice<I64>, n: view I64) { Print(xs[n]); }
+fn Main() { Ultimo([1, 2, 3, 4][1..<3], 2); }

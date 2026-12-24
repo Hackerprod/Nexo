@@ -1,0 +1,5 @@
+// D16 R06. No se saca un elemento dejando un hueco: se cambia por otro con `Replace`.
+//! NX-E0006 `move a[0]`
+struct R { id: I64 }
+impl Resource for R { fn Close(self: edit) { } }
+fn Main() { var a: Array<R, length: 1> = [R(1)]; let r = move a[0]; }
