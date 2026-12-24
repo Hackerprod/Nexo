@@ -886,7 +886,7 @@ impl P {
         let start = self.start();
         if !(matches!(self.t(), Tok::Name(_)) && self.ahead(1).tok == Tok::Sym(":")) {
             if matches!(self.t(), Tok::Int(_) | Tok::Kw("true" | "false") | Tok::Sym("-")) {
-                return self.err_here("el valor de un parámetro constante lleva su nombre").map_err(|d| d.help("por ejemplo `Bloque<I64, tamano: 4>`"));
+                return self.err_here("el valor de un parámetro constante lleva su nombre").map_err(|d| d.help("por ejemplo `Array<I64, length: 4>`"));
             }
             return self.ty();
         }

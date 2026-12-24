@@ -1,5 +1,5 @@
 // D13 §6 y D16. La lista propia sigue después de lo que miran sus closures.
-//! NX-E1104 `Push(mk(b))`
+//! NX-E1104 `fs.Push(mk(b))`
 unsafe mod lista;
 use std.alloc;
 

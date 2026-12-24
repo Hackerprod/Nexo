@@ -44,14 +44,14 @@ pub const U64: T = 4;
 pub const F64: T = 5;
 pub const STRING: T = 6;
 
-pub struct Types { pub list: Vec<Ty>, map: HashMap<Ty, T>, depth: Vec<u16>, size: Vec<u32> }
+pub struct Types { /** `Slice`, del preámbulo. */ pub slice: Option<usize>, pub list: Vec<Ty>, map: HashMap<Ty, T>, depth: Vec<u16>, size: Vec<u32> }
 
 const MAX_DEPTH: u16 = 60;
 const MAX_SIZE: u32 = 2000;
 
 impl Types {
     pub fn new() -> Self {
-        let mut s = Self { list: vec![], map: HashMap::new(), depth: vec![], size: vec![] };
+        let mut s = Self { slice: None, list: vec![], map: HashMap::new(), depth: vec![], size: vec![] };
         for t in [Ty::Never, Ty::Unit, Ty::Bool, Ty::Int(IntKind::I64), Ty::Int(IntKind::U64), Ty::F64, Ty::String] { s.add(t); }
         s
     }
@@ -67,6 +67,7 @@ impl Types {
         i
     }
     pub fn get(&self, t: T) -> &Ty { &self.list[t as usize] }
+    pub fn is_slice(&self, t: T) -> bool { matches!(self.get(t), Ty::Adt(a, _) if Some(*a) == self.slice) }
     /// Tipo que crece sin fin al desplegarse.
     pub fn too_deep(&self, t: T) -> bool { self.depth[t as usize] > MAX_DEPTH || self.size[t as usize] > MAX_SIZE }
     /// Demasiado largo para enseñarlo en un mensaje.

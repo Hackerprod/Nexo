@@ -1,4 +1,4 @@
 // D12 A31. Un generador tampoco se para con algo prestado para cambiarlo.
-//! NX-E1204 `yield 1;`
+//! NX-E1204 `1`
 gen fn Caso() -> I64 { var x = 0; var guarda = fn [edit x]() { x = 1; }; yield 1; edit guarda(); }
 fn Main() { }

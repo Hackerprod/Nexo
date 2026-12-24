@@ -81,6 +81,8 @@ pub struct Facts {
     pub edits: Vec<bool>,
     /// Los que tienen una constante, que dura siempre.
     pub fixed: HashSet<L>,
+    /// Las vistas que son para cambiar lo que miran.
+    pub cuts: HashSet<L>,
     /// Es un generador.
     pub gen_fn: bool,
     /// Sus tipos no se saben todavía.
@@ -126,6 +128,7 @@ impl Checker {
         match self.types.get(t).clone() {
             Ty::Closure(i) => self.closures[i].caps.clone().iter().any(|(_, m, t)| *m == CapMode::Ref || self.lends_in(*t, open, seen, cut)),
             Ty::Future(_, true) => true,
+            Ty::Adt(..) if self.is_slice(t) => true,
             Ty::List(e) | Ty::Future(e, _) | Ty::Held(e) => self.lends_in(e, open, seen, cut),
             Ty::Adt(a, args) if self.types.too_deep(t) || self.special.has(a) || [self.special.shared, self.special.common].contains(&Some(a)) => args.iter().any(|x| self.lends_in(*x, open, seen, cut)),
             Ty::Adt(a, args) => (0..self.adts[a].parts.len()).any(|v| self.parts(a, &args, v).into_iter().any(|p| self.lends_in(p, open, seen, cut))),
@@ -483,6 +486,13 @@ impl Pass<'_> {
             Ref(l, _) | Peek(l, _) | Wrap(l, ..) | Gather(l, _) if self.alias.contains_key(l) => {}
             Copy(l, p) => { let v = if self.holds[*l as usize] { self.inside(s, p) } else { Set::new() }; self.set(s, *l, v); }
             Lock(l, _) => { s.remove(l); }
+            // Una vista de otra mira lo que miraba esa.
+            Slice(l, p, ..) => {
+                let t = self.c.place_ty(&self.f.locals, p);
+                let mut v = self.inside(s, p);
+                if !self.c.is_slice(t) && !self.x.fixed.contains(&p.base) && !self.lasting.contains(&self.spot(p).0) { let (b, path) = self.spot(p); v.insert(self.loan(What::Place(b, path), self.x.cuts.contains(l), false)); }
+                self.set(s, *l, v);
+            }
             Take(l, p) => {
                 let v = self.inside(s, p);
                 let (b, path) = self.spot(p);
@@ -565,6 +575,7 @@ impl Pass<'_> {
                 return;
             }
             Ref(..) | Peek(..) | Scatter(..) | Raw(_, RawOp::Empty | RawOp::Size | RawOp::Align, ..) => return,
+            Slice(l, p, ..) => list.push((p.clone(), self.x.cuts.contains(l))),
             Raw(_, op, Some(p), v) => {
                 list.push((p.clone(), !matches!(op, RawOp::Capacity | RawOp::IsLive | RawOp::Filled | RawOp::Source)));
                 for o in v { if let Opnd::Local(l) = o { list.push((Place::local(*l), false)); } }

@@ -1,5 +1,5 @@
 // D12 y T10. Un trabajo que cambia de variable sigue teniendo prestado lo suyo.
-//! NX-E1205 `move u`
+//! NX-E1205 `r.Spawn(move u)`
 use std.task;
 async fn Largo(xs: view List<I64>) -> I64 { await task.Sleep(5); return xs.Len(); }
 async fn P() {

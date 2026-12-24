@@ -45,6 +45,11 @@ impl Lower<'_> {
                     let proj = if base == p.base { p.proj.clone() } else { vec![] };
                     kept.push(Borrow { place: Place { base, proj }, excl: *m == Mode::Edit, why: PENDING, owner: None });
                 }
+                _ if let Some((_, p, _)) = self.seen(a).cloned() => {
+                    let base = self.root(p.base);
+                    let proj = if base == p.base { p.proj } else { vec![] };
+                    kept.push(Borrow { place: Place { base, proj }, excl: *m == Mode::Edit, why: PENDING, owner: None });
+                }
                 IArg::Val(Opnd::Local(l)) => {
                     let t = self.locals[*l as usize].ty;
                     if let Some(k) = self.c.region_in(t, &|k| k > 0) && let Some(r) = self.vars.iter().rev().find(|v| matches!(self.c.types.get(v.ty), Ty::Region(x) if *x == k)) {
@@ -86,7 +91,7 @@ impl Lower<'_> {
         let Some(b) = bad else { return Ok(()) };
         // Un generador que se está recorriendo es solo de esta función.
         let t = self.c.place_ty(&self.locals, &b.place);
-        if b.why.ends_with("un `for`") && !matches!(self.c.types.get(t), Ty::List(_)) { return Ok(()); }
+        if b.why.ends_with("un `for`") && self.c.items(t).is_none() { return Ok(()); }
         let d = self.diag(s, "NX-E1204", format!("`{}` está prestado para cambiarlo y aquí se para {what}: {}", self.lname(b.place.base), b.why));
         Err(match b.owner { Some(_) => self.how_to_free(&b, d), None => d.help("acaba ese bloque antes de esperar") })
     }

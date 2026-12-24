@@ -1,0 +1,4 @@
+// D16 R06 y P03. Dos partes de la misma lista no van juntas si una se cambia.
+//! NX-E1105 `xs[1..<2]`
+fn F(a: edit Slice<I64>, b: view Slice<I64>) { }
+fn Main() { var xs = [1, 2]; F(edit xs[0..<2], xs[1..<2]); }

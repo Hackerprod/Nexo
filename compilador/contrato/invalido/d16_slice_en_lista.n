@@ -1,0 +1,3 @@
+// D16 R06. Ni dentro de una lista.
+//! NX-E1104 `s`
+fn Main() { let xs = [1]; let s: Slice<I64> = xs; let guardada = [s]; }
