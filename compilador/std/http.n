@@ -543,7 +543,11 @@ async fn Work<A: Answer>(limits: view Limits, door: view task.Mutex<Door>, inbox
 async fn Converse<A: Answer>(limits: view Limits, door: view task.Mutex<Door>, me: view I64, c: move net.Stream, answer: view A) {
     var s = move c;
     while true {
-        with door.Lock() as d { d.quiet[me] = true; }
+        with door.Lock() as d {
+            // Si se cerró mientras contestaba, no espera otra.
+            if d.closing { return; }
+            d.quiet[me] = true;
+        }
         edit s.Limit(limits.idle);
         let more = (await edit s.Ready()).Or(false);
         var last = false;

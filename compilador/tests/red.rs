@@ -223,3 +223,33 @@ fn example_board_serves_itself() {
         assert_eq!(ask(&port, &["lista"]), (0, "[x] 1. Comprar piñones (!)\n".into()));
     }
 }
+
+/// Con la señal de terminar, el servidor deja acabar la petición que tiene a medias y sale con código 0.
+#[cfg(unix)]
+#[test]
+fn asked_to_stop_it_finishes_first() {
+    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let text = std::fs::read_to_string(source("../corpus/objetivo/27_ex02_http_json.n")).unwrap();
+    let copy = Path::new(env!("CARGO_TARGET_TMPDIR")).join("salud_cierre.n");
+    std::fs::write(&copy, text.replace("8080", &port.to_string())).unwrap();
+    for (mut engine, signal) in engines(&copy).into_iter().zip(["-INT", "-TERM"]) {
+        let mut server = Running(engine.spawn().unwrap());
+        wait_for(port);
+        let mut half = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        half.write_all(b"GET /salud HTTP/1.1\r\nHo").unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(Command::new("kill").args([signal, &server.0.id().to_string()]).status().unwrap().success());
+        // Ya no entra nadie, y la que estaba a medias acaba.
+        let start = Instant::now();
+        while TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            assert!(start.elapsed() < Duration::from_secs(5), "el puerto sigue abierto");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(server.0.try_wait().unwrap().is_none(), "no espera a la petición en curso");
+        half.write_all(b"st: a\r\n\r\n").unwrap();
+        let mut out = String::new();
+        half.read_to_string(&mut out).unwrap();
+        assert!(out.ends_with("{\"estado\":\"ok\"}"), "{out}");
+        assert!(server.0.wait().unwrap().success());
+    }
+}

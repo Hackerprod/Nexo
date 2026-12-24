@@ -56,6 +56,14 @@
   para cada prueba y los suelta al acabar, con su `Close` si lo tienen. Y un archivo que empieza por `// compile_fail
   NX-E0412` es una prueba de que ese programa no compila, y por ese error. Está en `GUIA.md`, «Probar tu código».
 
+- **Varias cosas a la vez.** `async fn` y `await`, y tareas que se lanzan en una región con `r.Spawn(…)`: al salir de ella
+  ninguna queda suelta, y lo que tenían se cierra. Se pueden cancelar y poner un tiempo límite. El compilador rechaza que
+  dos tareas cambien lo mismo, también a través de una closure; para compartir hay `task.Mutex`, canales con sitio limitado y
+  actores. Está en `GUIA.md`, «Varias cosas a la vez».
+- **El servidor HTTP atiende muchas conexiones a la vez**, mantiene abierta la de quien pide varias cosas y se cierra bien: con
+  Ctrl+C o `server.Stopper()` deja acabar lo que está en curso y vuelve. Con `http.AttendAsync`, tu función puede esperar
+  a otro servidor mientras se contesta a los demás. Los programas que ya usaban `http.Serve` no cambian.
+
 Los programas sin `nexo.toml` no cambian en nada.
 
 **Corregido**

@@ -194,6 +194,36 @@ abiertas se sigue leyendo aunque ya haya un error, para que el resto de una func
   corre en `Drop`, en orden inverso al de creación dentro de cada ámbito. Los eventos salen por la salida de
   errores, con el formato del prototipo: `mock-resource:open:<número desde 0>:<etiqueta>`, `inspect`, `close`.
 
+## Tareas
+
+Un solo hilo y ninguna magia en los motores: una función `async` es un generador que entrega `()` cada vez que se para, y el
+reparto está escrito en Nexo, en `std/task.n`.
+
+- **Función `async`:** una `Func` con `task: Some(Task)`. `MakeFuture` crea su marco sin empezarlo; `Poll` lo avanza hasta que
+  se para o acaba, y `Finish` saca el resultado, que vive en un local del marco. `Ty::Future(T, presta)` es un puntero sin tipo a un
+  marco cualquiera: en C, los tres primeros campos son `run`, `drop` y dónde está el resultado.
+- **`await`** es un bucle: `Poll`; si se paró, `Yield`. Así, parar una función para a todas las que la esperan hasta la tarea.
+- **Soltar a medias:** `make_closers` escribe para cada función `async` otra, `Nombre.soltar`, que suelta lo que siga vivo en su
+  marco. Es IR corriente: sus efectos son los de `cancel` y `drop` en el contrato, y los comprueba el de siempre.
+- **Región:** si alguien lanza algo en ella, lleva un `task.Group`, un recurso que se cierra antes que lo que usan las tareas. Todo
+  lo que ya hacía salir de un bloque cerrando recursos (`return`, `?`, `break`, cancelar) vale para las tareas sin más código.
+- **Reparto:** `src/tasks.rs` y `rt/nx_task.h` solo saben de números: qué tarea está lista, cuál espera a cuál, los despertadores y
+  las conexiones que se miran. El orden es una fila, así que los dos motores dan la misma salida. Un `task.Run` dentro de otro
+  abre un reparto aparte (`Level`) y el de fuera se queda parado.
+- **Cancelar** marca la tarea y la despierta. No se ejecuta nada suyo: en su turno, `Step` suelta el marco.
+- **Préstamos** (`lower/tasks.rs`): lo que un futuro tiene prestado sigue prestado mientras exista. Al lanzarlo, hasta el final
+  de la región, y tiene que estar declarado fuera de ella: por eso no hacen falta marcas de duración ni comprobar nada al
+  ejecutar. Lo abierto para cambiarlo (una closure con `edit`, un `with`) no puede seguir abierto en un `await`.
+- **`Mutex`** es `Ty::Common`: un valor con cuenta y una marca de abierto. `with m.Lock() as v` da un `Held`, que la quita al
+  acabar. Los canales y los actores son Nexo corriente encima. Quien espera en un canal se apunta y vuelve a mirar al
+  despertar; se despierta a todos, porque avisar solo a uno que justo se cancela perdería el aviso.
+- **Red:** los sockets de una tarea contestan `LATER` en vez de esperar. La operación guarda lo que lleva hecho y se vuelve a
+  llamar igual. Cuando no queda ninguna tarea lista, el reparto espera con `poll` a la primera conexión o al primer
+  despertador. El intérprete conecta esperando, porque la biblioteca de Rust no da otra cosa; el ejecutable, no.
+- **HTTP:** una tarea recibe conexiones y hasta `maxConnections` las atienden, y se hacen según hacen falta. La función del
+  usuario la llama siempre la primera: por eso puede capturar con `edit`. Al cerrar se cancelan las que no piden nada, se espera a
+  las demás `graceMs` y la región hace el resto.
+
 ## Traits
 
 - `conforms` responde si un tipo cumple un trait: por un `impl`, por una cota del genérico o porque el lenguaje lo da.
