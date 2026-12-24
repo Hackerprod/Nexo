@@ -1308,8 +1308,47 @@ lo demás, `http.Send(http.Method.Put, url, [], cuerpo)?`.
 - `Serve` vuelve cuando se pide cerrar: con Ctrl+C, con la señal de terminar o con `server.Stopper()`, que da algo que se puede
   llevar a cualquier parte y tiene `Stop()`. Deja de admitir conexiones y espera a las respuestas en curso, `graceMs` como mucho.
 - Los cuerpos son texto UTF-8. Para imágenes, archivos grandes o respuestas que se van haciendo, se leen y escriben por partes,
-  como se explica abajo. `https://` todavía no está.
+  como se explica abajo.
 - `std.net` da la conexión TCP sin HTTP. Conexiones y puertos se cierran solos.
+
+**HTTPS.** Pedir es igual, con `https://`: `http.Get("https://ejemplo.org")?`. Antes de enviar nada se comprueba que el
+certificado vale, que lo firma alguien en quien confía el sistema y que es de ese equipo. Si no, es un error que dice cuál de
+las tres cosas falla, y no se puede desactivar. Para una autoridad propia, o para un servidor de pruebas que se firma su
+certificado, se dice en quién se confía:
+
+```nexo no_run
+use std.fs;
+use std.http;
+use std.tls;
+
+fn Atender(req: view http.Request) -> Result<http.Response, I64> {
+    return Ok(http.Response.Text(200, "hola"));
+}
+
+fn Servir() -> Result<(), I64> {
+    var server = http.Bind("0.0.0.0:443")?;
+    edit server.Secure(tls.Identity.Load("servidor.pem", "servidor.clave.pem")?)?;
+    return http.Serve(move server, Atender);
+}
+
+fn Main() -> Result<(), I64> {
+    let nuestra = tls.Trust.Only(fs.ReadText("autoridad.pem")?)?;
+    Print(http.Get("https://servidor.interno/", trust: nuestra)?.Body);
+    return Ok(());
+}
+```
+
+- Para servir basta con `Secure`, antes de empezar a atender. Los dos archivos van en PEM, como los da cualquier autoridad: el
+  certificado, seguido de los que haya entre él y la raíz, y la clave, sin contraseña. Renovarlos es cosa tuya.
+- `trust` está en todas las funciones que piden. `tls.Trust.Only` deja de confiar en las demás autoridades.
+- Un certificado de pruebas: `openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj /CN=localhost -addext
+  "subjectAltName=DNS:localhost" -keyout clave.pem -out cert.pem`. Quien llame confía en él con el propio `cert.pem`.
+- El cifrado lo pone el sistema: Windows ya lo trae, y en Linux hace falta OpenSSL 3 o 1.1, que casi siempre está. Es siempre TLS 1.2 o
+  1.3. Un programa que no lo usa no lo necesita, tampoco para construirse.
+- En `std.net`, `edit c.Secure("ejemplo.org")?` cifra una conexión ya abierta, y `edit puerto.Secure(identidad)?`, todas las
+  que lleguen. Después se lee y se escribe igual. Si cortan sin despedirse, leer es un error y no un final.
+- No se mira si un certificado está revocado. En Windows, mientras el puerto está abierto, la clave está en el almacén de
+  claves del usuario, que es la única forma de que el sistema la use, y se borra al cerrarlo.
 
 **Rutas.** `Match` dice si es esa petición y da lo que hay en los huecos: `:id` es una parte de la ruta y `*archivo`, al final,
 todo lo que quede. Un `..` no entra en ningún hueco, así que nadie sale de la carpeta que sirves:
@@ -2113,8 +2152,8 @@ y en `ejemplos/python`, un módulo para Python.
 
 ## Lo que todavía no hay
 
-En la biblioteca: HTTPS, archivos por partes (se leen enteros) y un sitio de donde bajar paquetes: las
-dependencias son carpetas de tu disco. Por la red solo van textos. Un mapa entero no se puede imprimir ni comparar: se
+En la biblioteca: archivos por partes (se leen enteros) y un sitio de donde bajar paquetes: las
+dependencias son carpetas de tu disco. Un mapa entero no se puede imprimir ni comparar: se
 recorre con `Entries()`.
 
 En el lenguaje: tuplas, textos de varias líneas, números en hexadecimal y `%` con decimales.

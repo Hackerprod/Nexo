@@ -240,6 +240,25 @@ reparto está escrito en Nexo, en `std/task.n`.
   Quien lee o escribe se lo lleva entero y lo devuelve al acabar: si se cancela a medias, la conexión se cierra sola. La espera
   a quien va despacio no necesita nada más, porque escribir ya espera a que quepa.
 
+## Cifrado
+
+`std/tls.n` lee PEM y DER; `src/tls.rs` y `rt/nx_tls.h` hablan con el proveedor del sistema. Se decidió:
+
+- **OpenSSL en Linux y Schannel en Windows**, buscados al ejecutar (`dlopen`, `LoadLibrary`) la primera vez que se cifra algo.
+  Así construir no pide cabeceras ni librerías, nada cambia en `toolchain.rs`, y quien no lo usa no lo carga. El C solo va en el
+  ejecutable si el programa puede llegar a `net_secure` o `net_identity`: uno que solo sirve sin cifrar no lo lleva, y uno que
+  pide páginas sí, porque la dirección no se conoce hasta ejecutar.
+- **El cifrado no ve la conexión.** Lo que llega se le da (`feed`) y lo que hay que enviar queda en `out`. Lo usan solo las dos
+  funciones que reciben y envían en `nx_net.h` y `net.rs`, y así todo lo de encima (líneas, plazos, tareas, HTTP) es lo de siempre.
+  Leer puede tener que enviar, y al revés: `net_watch` mira lo que de verdad falta (`writing`).
+- **Un puerto lleva la identidad** y la da a cada conexión que acepta. El acuerdo se hace al leer o escribir por primera vez,
+  dentro del plazo de esa operación: quien se conecta y calla no para a nadie.
+- **Validar no es opcional.** En Windows se hace a mano al acabar el acuerdo (`verify`), porque es la única forma de elegir en quién
+  se confía, sin tocar los almacenes del sistema. Los códigos de error son los mismos en los dos.
+- **Cortar sin despedirse es un error**, no un final. Al cerrar se despide sin esperar, menos si algo quedó a medio enviar.
+- **La clave, en Windows,** no puede estar solo en la memoria: Schannel trabaja en otro proceso. Se guarda con un nombre que lleva el
+  número del programa y se borra al cerrar el puerto; las que dejó un programa que se cortó las borra el siguiente.
+
 ## Traits
 
 - `conforms` responde si un tipo cumple un trait: por un `impl`, por una cota del genérico o porque el lenguaje lo da.

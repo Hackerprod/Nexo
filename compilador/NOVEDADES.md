@@ -15,7 +15,8 @@ Varias cosas a la vez, letras, datos que no son texto, bits, y listas y mapas co
 - `std.core` es de la biblioteca. Un archivo tuyo que se llame igual sigue siendo tuyo.
 - El servidor ya no corta la conexión después de cada respuesta, salvo que se lo pidan con `Connection: close`. Un cliente
   hecho a mano que leía hasta el corte tiene que mandarlo, o mirar `Content-Length`.
-- Hay un módulo nuevo, `std.task`. Un archivo tuyo que se llame igual sigue siendo tuyo.
+- Hay dos módulos nuevos, `std.task` y `std.tls`. Un archivo tuyo que se llame igual sigue siendo tuyo.
+- `http.Get("https://…")` ya no da el error -9603: hace la petición.
 
 **Concurrencia y red**
 
@@ -28,6 +29,9 @@ Varias cosas a la vez, letras, datos que no son texto, bits, y listas y mapas co
 - **El servidor HTTP atiende muchas conexiones a la vez**, mantiene abierta la de quien pide varias cosas y se cierra bien: con
   Ctrl+C o `server.Stopper()` deja acabar lo que está en curso y vuelve. Con `http.AttendAsync`, tu función puede esperar
   a otro servidor mientras se contesta a los demás. Los programas que ya usaban `http.Serve` no hay que tocarlos.
+- **HTTPS.** `http.Get("https://…")` y las demás funciones, comprobando siempre quién contesta, y `edit server.Secure(identidad)?`
+  para servirlo con tu certificado. El cifrado es el del sistema: Schannel en Windows y OpenSSL en Linux. `std.tls` lee los
+  certificados, y `Secure` cifra también las conexiones de `std.net`. Guía: «HTTPS».
 - **HTTP por partes.** `http.AttendParts`, `http.Open` y `http.Upload` leen y escriben cuerpos a trozos, también de bytes, sin
   tenerlos enteros en memoria. En `std.net`, `Read` y `WriteBytes` hacen lo mismo sin HTTP.
 - **Rutas.** `req.Match(http.Method.Get, "/libros/:id")` da lo que hay en cada hueco.
