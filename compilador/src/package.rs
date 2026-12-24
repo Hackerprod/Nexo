@@ -398,7 +398,7 @@ fn checksum(p: &Package) -> String {
 }
 
 /// SHA-256 (FIPS 180-4), en hexadecimal.
-fn sha256(data: &[u8]) -> String {
+pub fn sha256(data: &[u8]) -> String {
     // Raíces cuadradas y cúbicas de los primeros primos: sus primeros 32 bits decimales.
     let primes: Vec<u64> = (2..).filter(|n| (2..*n).take_while(|d| d * d <= *n).all(|d| n % d != 0)).take(64).collect();
     let root = |n: u64, power: u32| {

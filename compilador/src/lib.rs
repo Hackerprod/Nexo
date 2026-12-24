@@ -1,5 +1,6 @@
 //! Nexo: compilador e intérprete. Ver `ARQUITECTURA.md`.
 pub mod ast;
+mod cache;
 pub mod cgen;
 #[cfg(test)]
 mod cgen_tests;

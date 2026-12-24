@@ -2,9 +2,13 @@
 //!
 //! Orden: `NEXO_CC` (o `--cc`), clang, gcc y, en Windows, el clang y el cl.exe de Visual
 //! Studio o Build Tools aunque no estén en el PATH.
-use crate::ir::Link;
+use crate::cache::Cache;
+use crate::ir::{Link, Program};
+use crate::times::part;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Clone, Debug, Default)]
 pub struct Options {
@@ -72,6 +76,13 @@ enum Style { Gnu, Msvc }
 
 #[derive(Clone, Debug)]
 struct Compiler { program: PathBuf, style: Style, env: Vec<(&'static str, String)> }
+impl Compiler {
+    fn command(&self, folder: &Path) -> Command {
+        let mut c = Command::new(&self.program);
+        c.current_dir(folder).envs(self.env.iter().map(|(k, v)| (*k, v.as_str())));
+        c
+    }
+}
 
 pub const NO_COMPILER: &str = if cfg!(windows) {
     "no encuentro un compilador de C. Instala \"Build Tools para Visual Studio\" con la carga \
@@ -82,29 +93,116 @@ pub const NO_COMPILER: &str = if cfg!(windows) {
      Si ya tienes uno en otra carpeta, indícalo con --cc RUTA"
 };
 
+/// Lo que ocupa en C, sin contar la biblioteca, cada parte en que se divide un programa grande.
+const UNIT: usize = 400_000;
+
+/// Crea el ejecutable de un programa. Sin optimizar y si es grande, por partes: a la vez, y solo las que han cambiado.
+/// Optimizado va siempre en un solo `.c`, para que el compilador de C pueda meter unas funciones en otras.
+pub fn build_program(p: &Program, options: &Options) -> Result<(), String> {
+    let limit = std::env::var("NEXO_UNIT").ok().and_then(|v| v.parse().ok()).unwrap_or(UNIT);
+    match if options.debug && !options.shared { crate::cgen::units::units(p, limit) } else { None } {
+        Some(units) => build_units(&units, options),
+        None => build(&crate::cgen::generate(p), options),
+    }
+}
+
+/// Las opciones de compilar, iguales con un `.c` y con muchos.
+fn flags(style: Style, o: &Options) -> Vec<&'static str> {
+    match style {
+        Style::Gnu => {
+            let mut v = vec!["-std=gnu11", "-w", "-fno-strict-aliasing"];
+            v.extend(if o.debug { ["-O0", "-g"] } else { ["-O2", "-DNDEBUG"] });
+            v
+        }
+        Style::Msvc => {
+            let mut v = vec!["/nologo", "/std:c11", "/utf-8", "/TC", "/w", "/MT"];
+            v.extend(if o.debug { ["/Od", "/Z7"] } else { ["/O2", "/DNDEBUG"] });
+            v
+        }
+    }
+}
+
 /// Compila `code` y deja el ejecutable en `options.output`.
 pub fn build(code: &str, options: &Options) -> Result<(), String> {
-    let _t = crate::times::part("compilar C");
+    let _t = part("compilar C");
     let compiler = find(options.cc.as_deref()).ok_or(NO_COMPILER)?;
-    let linked = find_links(options)?;
     let folder = Workspace::new()?;
     let source = folder.0.join("programa.c");
     std::fs::write(&source, code).map_err(|e| format!("no puedo escribir {}: {e}", source.display()))?;
+    finish(&compiler, folder, &[source], options, code)
+}
+
+/// Compila cada parte que no esté ya compilada, y las une. La primera es la que tiene `main`.
+fn build_units(units: &[String], options: &Options) -> Result<(), String> {
+    let t = part("compilar C");
+    let compiler = find(options.cc.as_deref()).ok_or(NO_COMPILER)?;
+    let folder = Workspace::new()?;
+    let cache = Cache::open();
+    // Con qué se compila. Un compilador que se actualiza cambia de fecha o de tamaño.
+    let real = std::fs::canonicalize(&compiler.program).unwrap_or_else(|_| compiler.program.clone());
+    let stamp = std::fs::metadata(&real).map(|m| (m.len(), m.modified().ok())).ok();
+    let with = format!("{} {real:?} {stamp:?} {:?} {:?} {:?}\n", env!("CARGO_PKG_VERSION"), compiler.env, flags(compiler.style, options), options.extra);
+    let compile = |i: usize, fresh: bool| -> Result<(PathBuf, String), String> {
+        let key = crate::package::sha256(format!("{with}{}", units[i]).as_bytes());
+        if !fresh && let Some(old) = cache.get(&key) { return Ok((old, key)); }
+        let (source, made) = (folder.0.join(format!("parte{i}.c")), folder.0.join(format!("parte{i}.o")));
+        std::fs::write(&source, &units[i]).map_err(|e| format!("no puedo escribir {}: {e}", source.display()))?;
+        let mut command = compiler.command(&folder.0);
+        command.args(flags(compiler.style, options));
+        match compiler.style { Style::Gnu => { command.arg("-c").arg(&source).arg("-o").arg(&made); } Style::Msvc => { command.arg("/c").arg(&source).arg(format!("/Fo{}", made.display())); } }
+        let out = command.args(&options.extra).output().map_err(|e| format!("no puedo ejecutar {}: {e}", compiler.program.display()))?;
+        if !out.status.success() { return Err(String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned()); }
+        cache.put(&key, &made);
+        Ok((made, key))
+    };
+    let all = |fresh: bool| -> Result<Vec<(PathBuf, String)>, String> {
+        let (next, done) = (AtomicUsize::new(0), Mutex::new(vec![]));
+        std::thread::scope(|s| for _ in 0..crate::cgen::units::threads().min(units.len()) { s.spawn(|| loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            if i >= units.len() { return; }
+            let r = compile(i, fresh);
+            if r.is_err() { next.store(units.len(), Ordering::Relaxed); }
+            done.lock().unwrap().push((i, r));
+        }); });
+        let mut done = done.into_inner().unwrap();
+        done.sort_by_key(|x| x.0);
+        done.into_iter().map(|x| x.1).collect()
+    };
+    let made = match all(false) { Ok(m) => m, Err(text) => return Err(rejected(&compiler, folder.keep().join("parte*.c"), &text)) };
+    drop(t);
+    let _t = part("enlazar");
+    let files = |m: &[(PathBuf, String)]| m.iter().map(|x| x.0.clone()).collect::<Vec<_>>();
+    let reused = made.iter().any(|x| !x.0.starts_with(&folder.0));
+    cache.trim();
+    let code = units.join("\n");
+    if !reused { return finish(&compiler, folder, &files(&made), options, &code); }
+    if finish(&compiler, Workspace::new()?, &files(&made), options, &code).is_ok() { return Ok(()); }
+    // Algo de lo guardado puede estar roto, o haberse borrado mientras tanto.
+    for (_, key) in &made { cache.forget(key); }
+    match all(true) { Ok(m) => { let f = files(&m); finish(&compiler, folder, &f, options, &code) } Err(text) => Err(rejected(&compiler, folder.keep().join("parte*.c"), &text)) }
+}
+
+fn rejected(compiler: &Compiler, code: PathBuf, text: &str) -> String {
+    format!("el compilador de C ({}) rechazó el código generado; es un error de Nexo. El código está en {}\n{text}", compiler.program.display(), code.display())
+}
+
+/// Une lo que haya en `sources`, `.c` o ya compilado, con las librerías que pide el programa. `code` es su C.
+fn finish(compiler: &Compiler, folder: Workspace, sources: &[PathBuf], options: &Options, code: &str) -> Result<(), String> {
+    let linked = find_links(options)?;
     // Se compila aparte y se mueve al final: un fallo no estropea el ejecutable anterior.
     let made = folder.0.join(if cfg!(windows) { "programa.exe" } else { "programa" });
-    let mut command = Command::new(&compiler.program);
-    command.current_dir(&folder.0).envs(compiler.env.iter().map(|(k, v)| (*k, v.as_str())));
+    let mut command = compiler.command(&folder.0);
+    let ready = sources.first().is_some_and(|s| s.extension().is_some_and(|e| e == "o"));
+    command.args(flags(compiler.style, options).into_iter().filter(|f| !ready || *f != "/TC"));
     match compiler.style {
         Style::Gnu => {
-            command.args(["-std=gnu11", "-w", "-fno-strict-aliasing"]);
-            command.args(if options.debug { ["-O0", "-g"] } else { ["-O2", "-DNDEBUG"] });
             if options.shared {
                 command.args(["-shared", "-fvisibility=hidden"]);
                 if !cfg!(windows) { command.arg("-fPIC"); }
                 // Lo que falte se dice ahora, y no al cargarla.
                 command.args(if cfg!(target_os = "macos") { &["-undefined", "dynamic_lookup"][..] } else if cfg!(windows) { &[][..] } else { &["-Wl,-z,defs"][..] });
             }
-            command.arg(&source).args(&linked.sources).arg("-o").arg(&made).args(&linked.files);
+            command.args(sources).args(&linked.sources).arg("-o").arg(&made).args(&linked.files);
             command.args(linked.system.iter().map(|n| format!("-l{n}")));
             if !cfg!(windows) {
                 let mut folders: Vec<_> = linked.files.iter().filter_map(|f| f.parent()).collect();
@@ -115,10 +213,8 @@ pub fn build(code: &str, options: &Options) -> Result<(), String> {
             command.args(if cfg!(windows) { &["-lws2_32"][..] } else { &["-pthread", "-lm"] });
         }
         Style::Msvc => {
-            command.args(["/nologo", "/std:c11", "/utf-8", "/TC", "/w", "/MT"]);
-            command.args(if options.debug { ["/Od", "/Z7"] } else { ["/O2", "/DNDEBUG"] });
             if options.shared { command.arg("/LD"); }
-            command.arg(&source).args(&linked.sources).arg(format!("/Fe{}", made.display()));
+            command.args(sources).args(&linked.sources).arg(format!("/Fe{}", made.display()));
         }
     }
     command.args(&options.extra);
@@ -139,11 +235,7 @@ pub fn build(code: &str, options: &Options) -> Result<(), String> {
             }
             return Err(format!("no pude compilar el programa con sus librerías de C ({}):\n{}", options.links.iter().map(|l| l.name.as_str()).collect::<Vec<_>>().join(", "), String::from_utf8_lossy(&text)));
         }
-        let kept = folder.keep();
-        return Err(format!(
-            "el compilador de C ({}) rechazó el código generado; es un error de Nexo. El código está en {}\n{}",
-            compiler.program.display(), kept.join("programa.c").display(), String::from_utf8_lossy(&text)
-        ));
+        return Err(rejected(compiler, folder.keep().join("programa.c"), &String::from_utf8_lossy(&text)));
     }
     install(&made, &options.output)?;
     let beside = options.output.parent().unwrap_or(Path::new(""));
@@ -157,10 +249,10 @@ pub fn build(code: &str, options: &Options) -> Result<(), String> {
 }
 
 /// Compila en una carpeta temporal y ejecuta. Para programas que usan librerías de C.
-pub fn run(code: &str, mut options: Options, args: &[String]) -> Result<i32, String> {
+pub fn run(p: &Program, mut options: Options, args: &[String]) -> Result<i32, String> {
     let folder = Workspace::new()?;
     options.output = folder.0.join("programa").with_extension(std::env::consts::EXE_EXTENSION);
-    build(code, &options)?;
+    build_program(p, &options)?;
     let status = Command::new(&options.output).args(args).status().map_err(|e| format!("no puedo ejecutar el programa: {e}"))?;
     status.code().ok_or_else(|| format!("el programa se cerró de golpe ({status})"))
 }
