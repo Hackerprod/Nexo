@@ -7,15 +7,15 @@ fn Done(code: view I64) -> Result<(), I64> {
     return Ok(());
 }
 
-pub fn Println(s: view String) -> Result<(), I64> { return Done(RawWrite(s, true)); }
+pub fn Println(s: view String) -> Result<(), I64> with no_alloc, no_suspend { return Done(RawWrite(s, true)); }
 
 // Sin salto de línea: sirve para preguntar antes de leer.
-pub fn Print(s: view String) -> Result<(), I64> { return Done(RawWrite(s, false)); }
+pub fn Print(s: view String) -> Result<(), I64> with no_alloc, no_suspend { return Done(RawWrite(s, false)); }
 
-pub fn PrintError(s: view String) -> Result<(), I64> { return Done(RawWriteError(s)); }
+pub fn PrintError(s: view String) -> Result<(), I64> with no_alloc, no_suspend { return Done(RawWriteError(s)); }
 
 // Una línea sin su salto, o None cuando se acaba la entrada.
-pub fn ReadLine() -> Result<Option<String>, I64> {
+pub fn ReadLine() -> Result<Option<String>, I64> with no_suspend {
     var line = "";
     let code = RawReadLine(edit line);
     if code == 1 { return Ok(None); }
@@ -24,7 +24,7 @@ pub fn ReadLine() -> Result<Option<String>, I64> {
 }
 
 // Escribe la pregunta y lee la respuesta. Da un texto vacío si se acaba la entrada.
-pub fn Ask(question: view String) -> Result<String, I64> {
+pub fn Ask(question: view String) -> Result<String, I64> with no_suspend {
     Print(question)?;
     let answer = ReadLine()?;
     return Ok(answer.Or(""));

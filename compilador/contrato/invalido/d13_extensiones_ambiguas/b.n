@@ -1,1 +1,1 @@
-extend I64 { pub fn Doble(self: view) -> I64 { return self + self; } }
+extend I64 { pub fn Doble(self: view) -> I64 with no_alloc, no_block, no_suspend, no_io { return self + self; } }

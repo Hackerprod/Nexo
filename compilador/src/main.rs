@@ -15,8 +15,9 @@ Nexo
   nexo fmt archivo.n… [--check]         da al código la forma oficial; con una carpeta, a todos sus .n
         --check        no escribe: falla si algo no la tiene
         --fix-names    cambia en todo el programa los nombres fuera de la convención
-        --add-contracts  añade `with unrestricted` a las funciones públicas sin contrato
-        --migrate      pone al día un programa de antes de la 0.8: `Array<T>` pasa a `List<T>`
+        --add-contracts  escribe los contratos que faltan, sin prometer nada
+        --migrate      pone al día un programa de antes de la 0.8: `Array<T>` pasa a `List<T>`,
+                       y escribe los contratos que faltan
   nexo test [archivo.n o carpeta…]      ejecuta las funciones `fn Test…()`
         --doc          ejecuta los ejemplos de los .md y de los comentarios
         --filter TEXTO solo las que lleven ese texto en el nombre
@@ -252,7 +253,7 @@ fn format(args: &[String]) -> u8 {
         let bytes = match std::fs::read(path) { Ok(b) => b, Err(e) => { eprintln!("error: no puedo leer {name}: {e}"); code = 2; continue; } };
         let Ok(src) = std::str::from_utf8(&bytes) else { eprintln!("error: {name} no es texto UTF-8"); code = 2; continue };
         let text = src.strip_prefix('\u{feff}').unwrap_or(src);
-        let added = if contracts { contracts::add(0, text).ok().filter(|a| !a.names.is_empty()) } else { None };
+        let added = if contracts { contracts::add(0, text).ok().filter(|a| !a.gaps.is_empty()) } else { None };
         let new = match fmt::format(0, added.as_ref().map_or(text, |a| &a.text)) {
             Ok(n) => n,
             Err(fmt::Fail::Syntax(d)) => { eprintln!("{}", diag::render(&[(name, text.into())], &d)); wrong += 1; code = code.max(1); continue; }
@@ -266,21 +267,21 @@ fn format(args: &[String]) -> u8 {
             let (line, col, _) = diag::position(base, o.span.start);
             eprintln!("{name}:{line}:{col}: `{}` debería llamarse `{}`", o.name, o.want);
         }
-        let functions = added.map_or(vec![], |a| a.names);
-        open += functions.len();
-        if only_check { for f in &functions { let (line, col, _) = diag::position(text, f.span.start); eprintln!("{name}:{line}:{col}: `{}` es pública y no dice su contrato", f.name); } }
+        let lacking = added.map_or(vec![], |a| a.gaps);
+        open += lacking.len();
+        if only_check { for (s, why) in &lacking { let (line, col, _) = diag::position(text, s.start); eprintln!("{name}:{line}:{col}: {why}"); } }
         if new.text == src { continue; }
         changed += 1;
         if only_check { println!("sin formato: {name}"); continue; }
         match replace(&[(path.clone(), bytes.clone(), new.text.into_bytes())]) {
-            Ok(()) => println!("formateado: {name}{}", if functions.is_empty() { String::new() } else { format!(", con `with unrestricted` en {}", count(functions.len(), "función", "funciones")) }),
-            Err((_, e)) => { eprintln!("error: no puedo escribir {name}: {e}"); changed -= 1; open -= functions.len(); code = 2; }
+            Ok(()) => println!("formateado: {name}{}", if lacking.is_empty() { String::new() } else { format!(", con {}", count(lacking.len(), "contrato más", "contratos más")) }),
+            Err((_, e)) => { eprintln!("error: no puedo escribir {name}: {e}"); changed -= 1; open -= lacking.len(); code = 2; }
         }
     }
     let mut parts = vec![count(files.len(), "archivo", "archivos")];
     parts.push(if only_check { format!("{changed} sin formato") } else { count(changed, "cambiado", "cambiados") });
     if odd > 0 { parts.push(count(odd, "nombre fuera de la convención", "nombres fuera de la convención")); }
-    if open > 0 && only_check { parts.push(count(open, "función pública sin contrato", "funciones públicas sin contrato")); }
+    if open > 0 && only_check { parts.push(count(open, "contrato que falta", "contratos que faltan")); }
     if wrong > 0 { parts.push(format!("{wrong} con errores, sin tocar")); }
     println!("{}", parts.join(", "));
     if only_check && changed + odd > 0 { code = code.max(1); }

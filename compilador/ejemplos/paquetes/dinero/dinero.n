@@ -21,7 +21,7 @@ impl Add<Dinero> for Dinero {
 
 extend Dinero {
     // Con dos decimales y su moneda: `12,05 €`.
-    pub fn Texto(self: view, en: view moneda.Moneda) -> String {
+    pub fn Texto(self: view, en: view moneda.Moneda) -> String with no_block, no_suspend, no_io {
         let resto = "{self.Centimos % 100 + 100}".RemovePrefix("1");
         return "{self.Centimos / 100},{resto} {en.Signo()}";
     }

@@ -1,4 +1,4 @@
 // P05, D15 §3.3. Una función solo tiene la operación `call`.
 //! NX-E0417 `resume`
-fn F() with { call(no_io), resume(no_io) } { }
+fn F() with {call(no_io), resume(no_io)} { }
 fn Main() { F(); }

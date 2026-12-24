@@ -70,9 +70,11 @@ impl Checker {
                 let t = &self.traits[*t];
                 format!("{}{}", t.name, list(a.iter().map(|x| self.tname(*x)).chain(eqs.iter().map(|(i, x)| format!("{}: {}", t.assoc[*i as usize].0, self.tname(*x)))).collect()))
             }
-            RBound::Call { calls, params, ret, .. } => {
+            RBound::Call { calls, params, ret, mask, rest } => {
                 let p: Vec<_> = params.iter().map(|(m, t)| format!("{} {}", mode_name(*m), self.tname(*t))).collect();
-                format!("{}({}) -> {}", calls.name(), p.join(", "), self.tname(*ret))
+                // Dos que prometen cosas distintas son tipos distintos: que se vea.
+                let kept: Vec<_> = [("create", rest.create), ("copy", rest.copy), ("call", *mask), ("drop", rest.drop)].into_iter().filter(|x| x.1 != 0).map(|(op, m)| format!("{op}({})", crate::own::words(!m))).collect();
+                format!("{}({}) -> {}{}", calls.name(), p.join(", "), self.tname(*ret), if kept.is_empty() { String::new() } else { format!(" with {{ {} }}", kept.join(", ")) })
             }
         };
         match bs { [b @ (RBound::Trait(..) | RBound::Cap(_))] => format!("dyn {}", one(b)), _ => format!("dyn ({})", bs.iter().map(one).collect::<Vec<_>>().join(" and ")) }
@@ -231,7 +233,7 @@ impl Checker {
             }
             What::Work(tr, m) => (ALL & !mask(self.fns[self.traits[*tr].methods[m]].decl.with.as_ref()), format!("espera a `{}.{m}`, y ese trait no lo promete: escríbelo en su firma con `with`", self.traits[*tr].name)),
             What::Call => (ALL & !self.call_mask(t).unwrap_or(0), format!("llama a la función de un `{n}`, que no lo promete: pídelo en su cota con `with {{ call(…) }}`")),
-            What::Hook(Hook::Close) => (if self.copyable(t) { 0 } else { ALLOC | IO | BLOCK }, format!("cierra un `{n}`, y no se sabe qué hace al cerrarse: añade `Copy` a sus cotas, o recíbelo con `view`")),
+            What::Hook(Hook::Close) => (if self.copyable(t) { 0 } else { (ALLOC | IO | BLOCK) & !self.call_rest(t).drop }, format!("cierra un `{n}`, y no se sabe qué hace al cerrarse: añade `Copy` a sus cotas, o recíbelo con `view`")),
             What::Hook(_) => (ALLOC | IO | BLOCK, format!("muestra un `{n}` con el código de su tipo")),
         };
         self.dyns.made.push(Dispatch { func, ty: t, what, seen: None, bits, why });

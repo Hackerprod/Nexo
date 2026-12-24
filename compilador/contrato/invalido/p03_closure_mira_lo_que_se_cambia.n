@@ -1,4 +1,4 @@
 // P03. Una closure no mira lo que la misma llamada está cambiando.
 //! NX-E1105 `xs`
-fn Mientras<F: Call() -> I64>(lista: edit List<I64>, mira: view F) { edit lista.Push(mira()); }
+fn Mientras<F: Call() -> I64 with {call(unrestricted)}>(lista: edit List<I64>, mira: view F) { edit lista.Push(mira()); }
 fn Main() { var xs = [1]; Mientras(edit xs, fn() { return xs[0]; }); }

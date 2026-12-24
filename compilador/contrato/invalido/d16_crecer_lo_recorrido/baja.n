@@ -1,5 +1,5 @@
 use std.mem;
-pub fn Probar() {
+pub fn Probar() with unrestricted {
     var b = mem.Allocate<List<I64>>(1);
     mem.Init(edit b, 0, [1, 2]);
     for x in b[0] { match mem.TryResize(edit b, x) { Ok(_) => { }, Err(_) => { } } }

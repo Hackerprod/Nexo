@@ -4,6 +4,13 @@
 
 **Cambia**
 
+- **`with` es obligatorio en toda función `pub`.** Una que no lo lleva es un error, `NX-E1310`, y el error dice lo que cumple hoy:
+  «escribe `with no_block, no_suspend, no_io`». Si no se quiere prometer nada, `with unrestricted`. En lo que no es `pub`, y en los
+  métodos de un trait, sigue siendo opcional.
+- **También en una función recibida o guardada**, sea pública o no: `F: Call(view I64) -> I64 with {call(unrestricted)}`, y lo mismo en un
+  `dyn (Call(…) -> …)`. Si es parte de algo `pub`, dice las cuatro operaciones, `create`, `copy`, `call` y `drop`. Y una `async` que es
+  `pub`, las suyas: `create`, `resume`, `cancel` y `drop`.
+- Arreglo para las tres cosas: `nexo fmt --add-contracts`, con un archivo o la carpeta, escribe los que faltan sin prometer nada.
 - **La lista que crece se llama `List<T>`.** Antes era `Array<T>`, que ahora es un error, `NX-E0111`: ese nombre queda para lo que
   tiene un tamaño fijo. También cambian `JoinLists`, `memory.RegionList`, `memory.NewList` y `memory.CopyList`, `x.ToList()` y
   `PersistentList.FromList`, que acababan en `Array`. `[1, 2, 3]` se escribe igual. Arreglo: `nexo fmt --migrate programa.n`, o
@@ -59,6 +66,14 @@
 
 - Con `executor: migrable`, dos tareas que añadían texto a copias del mismo `String` podían escribir una encima de la otra.
 - `nexo fmt --fix-names` se negaba a cambiar nombres en un programa con una constante que no es un número, como `0.0 / 0.0`.
+
+**Contratos**
+
+- La biblioteca dice qué promete cada una de sus funciones: se ve con `nexo doc std.json.Parse`.
+- Al recibir una función se puede exigir algo de crearla, copiarla y soltarla, no solo de llamarla. Con `drop(no_io)`, quien la recibe
+  con `move` ya puede prometer `no_io`. Una closure puede prometer lo mismo de sí misma.
+- El contrato de una función de C cuenta: con `with no_io` en su `unsafe mod`, quien la llama puede prometerlo también.
+- Guía: «Promesas de una función».
 
 ## 0.7
 

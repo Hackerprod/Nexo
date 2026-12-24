@@ -6,7 +6,7 @@ pub enum Moneda {
 }
 
 extend Moneda {
-    pub fn Signo(self: view) -> String {
+    pub fn Signo(self: view) -> String with no_alloc, no_block, no_suspend, no_io {
         return match self {
             Moneda.Euro => {
                 value: "€";

@@ -181,7 +181,7 @@ pub struct Connection {
 
 // Abre un puerto para recibir conexiones. Con el puerto 0 el sistema elige uno libre: `Port` dice cuál.
 // "127.0.0.1:…" solo atiende a este equipo; "0.0.0.0:…", a toda la red.
-pub fn Listen(address: view String) -> Result<Listener, I64> {
+pub fn Listen(address: view String) -> Result<Listener, I64> with no_suspend {
     let to = Split(address)?;
     var code = later;
     for ip in Find(address, to.host)? {
@@ -192,7 +192,7 @@ pub fn Listen(address: view String) -> Result<Listener, I64> {
 }
 
 // `timeoutMs` vale para conectar y después para cada lectura o escritura; 0 es sin máximo.
-pub fn Connect(address: view String, timeoutMs: view I64 = 10000) -> Result<Connection, I64> {
+pub fn Connect(address: view String, timeoutMs: view I64 = 10000) -> Result<Connection, I64> with no_suspend {
     let to = Split(address)?;
     let end = Until(timeoutMs);
     var code = later;
@@ -211,16 +211,16 @@ pub fn Connect(address: view String, timeoutMs: view I64 = 10000) -> Result<Conn
 }
 
 extend Listener {
-    pub fn Port(self: view) -> I64 { return RawPort(self.socket); }
+    pub fn Port(self: view) -> I64 with no_suspend { return RawPort(self.socket); }
     // Desde ahora solo se habla cifrado con quien llame. Lo que lean y escriban las conexiones no cambia.
-    pub fn Secure(self: edit, identity: view tls.Identity) -> Result<(), I64> {
+    pub fn Secure(self: edit, identity: view tls.Identity) -> Result<(), I64> with no_suspend {
         let code = RawIdentity(self.socket, identity.Certificates, identity.Key);
         if code != 0 { return Err(code); }
         return Ok(());
     }
 
     // Espera a que llegue una conexión, el tiempo que haga falta.
-    pub fn Accept(self: view, timeoutMs: view I64 = 10000) -> Result<Connection, I64> {
+    pub fn Accept(self: view, timeoutMs: view I64 = 10000) -> Result<Connection, I64> with no_suspend {
         while true {
             var code = 0;
             var from = "";
@@ -232,7 +232,7 @@ extend Listener {
     }
     // Como `Accept`, pero entrega la primera conexión que ya haya enviado algo. Mientras, mantiene hasta
     // `maxWaiting` calladas y cierra las que pasan `idleMs` sin enviar nada: así una no para a las demás.
-    pub fn AcceptReady(self: edit, maxWaiting: view I64 = 64, idleMs: view I64 = 5000, timeoutMs: view I64 = 10000) -> Result<Connection, I64> {
+    pub fn AcceptReady(self: edit, maxWaiting: view I64 = 64, idleMs: view I64 = 5000, timeoutMs: view I64 = 10000) -> Result<Connection, I64> with no_suspend {
         let most = if maxWaiting < 1 then 1 else if maxWaiting > 1024 then 1024 else maxWaiting;
         while true {
             // Lo que falta para cerrar la más antigua, que es la primera.
@@ -265,11 +265,11 @@ extend Listener {
 extend Connection {
     // Todo lo que venga a partir de ahora, junto, tiene que acabar en `ms`; 0 lo quita.
     // Evita que alguien ocupe la conexión enviando byte a byte.
-    pub fn Limit(self: edit, ms: view I64) { self.pipe.limit = Until(ms); }
+    pub fn Limit(self: edit, ms: view I64) with no_suspend { self.pipe.limit = Until(ms); }
 
     // Cifra la conexión y comprueba que quien contesta es `host`: "ejemplo.org", sin el puerto, o una IP. Si no lo es, falla
     // y la conexión no sirve para nada más.
-    pub fn Secure(self: edit, host: view String, trust: view tls.Trust = tls.Trust.System()) -> Result<(), I64> {
+    pub fn Secure(self: edit, host: view String, trust: view tls.Trust = tls.Trust.System()) -> Result<(), I64> with no_suspend {
         let end = self.pipe.End();
         // Lo que ya hubiera llegado sin cifrar no puede pasar por cifrado.
         var code = if self.pipe.at < Len(self.pipe.inbox) then refused else RawSecure(self.pipe.socket, host, trust.Roots, Len(trust.Roots) > 0);
@@ -285,7 +285,7 @@ extend Connection {
     }
 
     // Una línea sin su salto, o None si el otro lado terminó. Falla con -9507 si pasa de `maxBytes`.
-    pub fn ReadLine(self: edit, maxBytes: view I64 = 65536) -> Result<Option<String>, I64> {
+    pub fn ReadLine(self: edit, maxBytes: view I64 = 65536) -> Result<Option<String>, I64> with no_suspend {
         let end = self.pipe.End();
         var seen = 0;
         var line = "";
@@ -307,17 +307,17 @@ extend Connection {
         }
     }
     // Todo hasta que el otro lado termine.
-    pub fn ReadAll(self: edit, maxBytes: view I64 = 16777216) -> Result<String, I64> {
+    pub fn ReadAll(self: edit, maxBytes: view I64 = 16777216) -> Result<String, I64> with no_suspend {
         edit self.Take(-1, maxBytes)?;
         return edit self.Taken();
     }
     // Esos bytes justos. Falla con -9505 si se corta antes.
-    pub fn ReadBytes(self: edit, bytes: view I64) -> Result<String, I64> {
+    pub fn ReadBytes(self: edit, bytes: view I64) -> Result<String, I64> with no_suspend {
         if bytes > 0 { edit self.Take(bytes, bytes)?; }
         return edit self.Taken();
     }
     // Para juntar un texto que llega en trozos: `Take` va guardando y `Taken` lo entrega todo.
-    pub fn Take(self: edit, bytes: view I64, maxBytes: view I64) -> Result<(), I64> {
+    pub fn Take(self: edit, bytes: view I64, maxBytes: view I64) -> Result<(), I64> with no_suspend {
         let end = self.pipe.End();
         var want = bytes;
         while true {
@@ -334,9 +334,9 @@ extend Connection {
             return if want < 0 then Ok(()) else Err(cut);
         }
     }
-    pub fn Taken(self: edit) -> Result<String, I64> { return edit self.pipe.Taken(); }
+    pub fn Taken(self: edit) -> Result<String, I64> with no_suspend { return edit self.pipe.Taken(); }
 
-    pub fn Write(self: edit, text: view String) -> Result<(), I64> {
+    pub fn Write(self: edit, text: view String) -> Result<(), I64> with no_suspend {
         let end = self.pipe.End();
         var at = 0;
         while true {
@@ -350,7 +350,7 @@ extend Connection {
             return Err(code);
         }
     }
-    pub fn WriteBytes(self: edit, bytes: view Bytes) -> Result<(), I64> {
+    pub fn WriteBytes(self: edit, bytes: view Bytes) -> Result<(), I64> with no_suspend {
         let end = self.pipe.End();
         var at = 0;
         while true {
@@ -365,7 +365,7 @@ extend Connection {
         }
     }
     // Lo que haya llegado, como mucho `maxBytes`; si no hay nada, espera. `None`: el otro lado terminó.
-    pub fn Read(self: edit, maxBytes: view I64 = 65536) -> Result<Option<Bytes>, I64> {
+    pub fn Read(self: edit, maxBytes: view I64 = 65536) -> Result<Option<Bytes>, I64> with no_suspend {
         if not edit self.Ready()? { return Ok(None); }
         return Ok(Some(edit self.pipe.Some(maxBytes)));
     }
@@ -384,9 +384,9 @@ extend Connection {
         return Ok(true);
     }
     // La misma conexión, para usarla en funciones `async`.
-    pub fn Async(self: move) -> Stream { return Stream(move self.pipe, self.Peer); }
+    pub fn Async(self: move) -> Stream with no_suspend { return Stream(move self.pipe, self.Peer); }
     // Avisa de que no vas a escribir más; el otro lado ve el final. Descarta lo que aún llegue.
-    pub fn Finish(self: move) {
+    pub fn Finish(self: move) with no_suspend {
         var pipe = move self.pipe;
         if RawShutWrite(pipe.socket) != 0 { return; }
         let end = Until(500);
@@ -413,7 +413,7 @@ pub struct Stream {
 }
 
 // Como `Connect`. Buscar el nombre del equipo, si no es un número, sí para a las demás tareas.
-pub async fn Open(address: view String, timeoutMs: view I64 = 10000) -> Result<Stream, I64> {
+pub async fn Open(address: view String, timeoutMs: view I64 = 10000) -> Result<Stream, I64> with {create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
     let to = Split(address)?;
     let end = Until(timeoutMs);
     var code = later;
@@ -432,7 +432,7 @@ pub async fn Open(address: view String, timeoutMs: view I64 = 10000) -> Result<S
 
 extend Listener {
     // Como `Accept`, para una función `async`.
-    pub async fn Next(self: view, timeoutMs: view I64 = 10000) -> Result<Stream, I64> {
+    pub async fn Next(self: view, timeoutMs: view I64 = 10000) -> Result<Stream, I64> with {create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
         while true {
             match self.TryNext(timeoutMs)? { Some(move c) => { return Ok(move c); }, None => {} }
             RawWatch(self.socket, false, -1);
@@ -440,7 +440,7 @@ extend Listener {
         }
     }
     // La conexión que ya haya llegado, sin esperar.
-    pub fn TryNext(self: view, timeoutMs: view I64 = 10000) -> Result<Option<Stream>, I64> {
+    pub fn TryNext(self: view, timeoutMs: view I64 = 10000) -> Result<Option<Stream>, I64> with no_suspend {
         var code = 0;
         var from = "";
         let socket = RawAccept(self.socket, edit from, edit code);
@@ -449,13 +449,13 @@ extend Listener {
         return Ok(Some(Stream(NewPipe(move socket, timeoutMs), move from)));
     }
     // La tarea que avanza ahora despertará cuando llegue una conexión.
-    pub fn WakeOnNext(self: view) { RawWatch(self.socket, false, -1); }
+    pub fn WakeOnNext(self: view) with no_suspend { RawWatch(self.socket, false, -1); }
 }
 
 extend Stream {
-    pub fn Limit(self: edit, ms: view I64) { self.pipe.limit = Until(ms); }
+    pub fn Limit(self: edit, ms: view I64) with no_suspend { self.pipe.limit = Until(ms); }
 
-    pub async fn Secure(self: edit, host: view String, trust: view tls.Trust = tls.Trust.System()) -> Result<(), I64> {
+    pub async fn Secure(self: edit, host: view String, trust: view tls.Trust = tls.Trust.System()) -> Result<(), I64> with {create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
         let end = self.pipe.End();
         // Lo que ya hubiera llegado sin cifrar no puede pasar por cifrado.
         var code = if self.pipe.at < Len(self.pipe.inbox) then refused else RawSecure(self.pipe.socket, host, trust.Roots, Len(trust.Roots) > 0);
@@ -471,7 +471,7 @@ extend Stream {
     }
 
     // Espera a que haya algo que leer. `false`: el otro lado terminó.
-    pub async fn Ready(self: edit) -> Result<Bool, I64> {
+    pub async fn Ready(self: edit) -> Result<Bool, I64> with {create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
         let end = self.pipe.End();
         while self.pipe.at == Len(self.pipe.inbox) {
             var code = edit self.pipe.Fill();
@@ -484,7 +484,7 @@ extend Stream {
         }
         return Ok(true);
     }
-    pub async fn ReadLine(self: edit, maxBytes: view I64 = 65536) -> Result<Option<String>, I64> {
+    pub async fn ReadLine(self: edit, maxBytes: view I64 = 65536) -> Result<Option<String>, I64> with {create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
         let end = self.pipe.End();
         var seen = 0;
         var line = "";
@@ -505,15 +505,15 @@ extend Stream {
             return if code == 0 then Ok(Some(move line)) else Err(code);
         }
     }
-    pub async fn ReadAll(self: edit, maxBytes: view I64 = 16777216) -> Result<String, I64> {
+    pub async fn ReadAll(self: edit, maxBytes: view I64 = 16777216) -> Result<String, I64> with {create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
         await edit self.Take(-1, maxBytes)?;
         return edit self.Taken();
     }
-    pub async fn ReadBytes(self: edit, bytes: view I64) -> Result<String, I64> {
+    pub async fn ReadBytes(self: edit, bytes: view I64) -> Result<String, I64> with {create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
         if bytes > 0 { await edit self.Take(bytes, bytes)?; }
         return edit self.Taken();
     }
-    pub async fn Take(self: edit, bytes: view I64, maxBytes: view I64) -> Result<(), I64> {
+    pub async fn Take(self: edit, bytes: view I64, maxBytes: view I64) -> Result<(), I64> with {create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
         let end = self.pipe.End();
         var want = bytes;
         while true {
@@ -530,8 +530,8 @@ extend Stream {
             return if want < 0 then Ok(()) else Err(cut);
         }
     }
-    pub fn Taken(self: edit) -> Result<String, I64> { return edit self.pipe.Taken(); }
-    pub async fn Write(self: edit, text: view String) -> Result<(), I64> {
+    pub fn Taken(self: edit) -> Result<String, I64> with no_suspend { return edit self.pipe.Taken(); }
+    pub async fn Write(self: edit, text: view String) -> Result<(), I64> with {create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
         let end = self.pipe.End();
         var at = 0;
         while true {
@@ -545,7 +545,7 @@ extend Stream {
             return Err(code);
         }
     }
-    pub async fn WriteBytes(self: edit, bytes: view Bytes) -> Result<(), I64> {
+    pub async fn WriteBytes(self: edit, bytes: view Bytes) -> Result<(), I64> with {create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
         let end = self.pipe.End();
         var at = 0;
         while true {
@@ -559,11 +559,11 @@ extend Stream {
             return Err(code);
         }
     }
-    pub async fn Read(self: edit, maxBytes: view I64 = 65536) -> Result<Option<Bytes>, I64> {
+    pub async fn Read(self: edit, maxBytes: view I64 = 65536) -> Result<Option<Bytes>, I64> with {create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
         if not (await edit self.Ready()?) { return Ok(None); }
         return Ok(Some(edit self.pipe.Some(maxBytes)));
     }
-    pub async fn Finish(self: move) {
+    pub async fn Finish(self: move) with {create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
         var pipe = move self.pipe;
         if RawShutWrite(pipe.socket) != 0 { return; }
         let end = Until(500);

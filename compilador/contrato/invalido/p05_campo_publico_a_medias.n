@@ -1,0 +1,4 @@
+// P05, D11 §5.2. Un campo público es parte de lo que se publica.
+//! NX-E1112 `with {call(no_io)}`
+pub struct Boton { pub Accion: dyn (Call() -> () with {call(no_io)}); }
+fn Main() { }

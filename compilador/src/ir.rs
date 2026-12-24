@@ -409,7 +409,7 @@ pub struct Program {
 
 /// Función de C ya con tipos concretos.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Foreign { pub symbol: String, pub params: Vec<(Mode, T)>, pub ret: T, pub free: Option<String> }
+pub struct Foreign { pub symbol: String, pub params: Vec<(Mode, T)>, pub ret: T, pub free: Option<String>, /** Los efectos que su contrato dice que no tiene. */ pub mask: u8 }
 
 /// Librería pedida con `@link`, y la carpeta del archivo que la pide.
 #[derive(Clone, Debug, PartialEq, Eq)]

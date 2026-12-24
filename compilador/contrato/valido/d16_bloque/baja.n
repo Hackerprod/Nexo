@@ -14,7 +14,7 @@ fn Cambiar(s: edit String) {
     s = "{s}!";
 }
 
-pub fn Textos() {
+pub fn Textos() with no_block, no_suspend {
     var b = mem.Allocate<String>(4);
     Print("{mem.Capacity(b)} {mem.Filled(b)} {mem.IsLive(b, 0)} {mem.IsLive(b, 99)}");
     mem.Init(edit b, 0, "uno");
@@ -31,7 +31,7 @@ pub fn Textos() {
     mem.Free(move b);
 }
 
-pub fn Recursos() {
+pub fn Recursos() with no_block, no_suspend {
     var c = mem.Allocate<Aviso>(3);
     mem.Init(edit c, 2, Aviso("c"));
     mem.Init(edit c, 0, Aviso("a"));

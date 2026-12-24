@@ -1,4 +1,4 @@
 // P05, D15 §3.3. El contrato también se puede escribir como mapa de operaciones.
 //> 3
-fn Suma(a: view I64, b: view I64) -> I64 with { call(no_alloc, no_io) } { return a + b; }
+fn Suma(a: view I64, b: view I64) -> I64 with {call(no_alloc, no_io)} { return a + b; }
 fn Main() { Print(Suma(1, 2)); }

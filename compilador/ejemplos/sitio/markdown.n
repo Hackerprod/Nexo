@@ -19,11 +19,11 @@ pub struct Documento {
 }
 
 extend Documento {
-    pub fn Meta(self: view, clave: view String) -> Option<String> {
+    pub fn Meta(self: view, clave: view String) -> Option<String> with no_alloc, no_block, no_suspend, no_io {
         return self.meta.Get(clave);
     }
 
-    pub fn Titulo(self: view) -> String {
+    pub fn Titulo(self: view) -> String with no_alloc, no_block, no_suspend, no_io {
         for b in self.Bloques {
             match b {
                 Bloque.Titulo(_, texto) => {
@@ -35,12 +35,12 @@ extend Documento {
         return self.Meta("titulo").Or("Sin título");
     }
 
-    pub fn Html(self: view) -> String {
+    pub fn Html(self: view) -> String with no_block, no_suspend, no_io {
         return Unir(self.Bloques);
     }
 }
 
-pub fn Escapar(s: view String) -> String {
+pub fn Escapar(s: view String) -> String with no_block, no_suspend, no_io {
     return s.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;");
 }
 
@@ -61,7 +61,7 @@ fn Fila(celdas: view List<String>, etiqueta: view String) -> String {
 }
 
 extend Bloque {
-    pub fn Html(self: view) -> String {
+    pub fn Html(self: view) -> String with no_block, no_suspend, no_io {
         match self {
             Bloque.Titulo(nivel, texto) => {
                 return "<h{nivel}>{EnLinea(texto)}</h{nivel}>\n";
@@ -110,7 +110,7 @@ fn Hallar(s: view String, marca: view String, desde: view I64) -> Option<I64> {
     };
 }
 
-pub fn EnLinea(s: view String) -> String {
+pub fn EnLinea(s: view String) -> String with no_block, no_suspend, no_io {
     let parejas = [["**", "strong"], ["*", "em"], ["`", "code"]];
     var html = "";
     var i = 0;
@@ -203,7 +203,7 @@ extend Lector {
     }
 
     // Junta las líneas seguidas que cumplen algo.
-    fn Mientras<F: Call(view String) -> Bool>(self: edit, vale: view F) -> List<String> {
+    fn Mientras<F: Call(view String) -> Bool with {call(unrestricted)}>(self: edit, vale: view F) -> List<String> {
         var salida: List<String> = [];
         while self.Hay() and vale(self.lineas[self.i]) {
             edit salida.Push(self.lineas[self.i]);
@@ -289,7 +289,7 @@ fn Bloques(lineas: view List<String>) -> List<Bloque> {
     }
 }
 
-pub fn Analizar(contenido: view String) -> Documento {
+pub fn Analizar(contenido: view String) -> Documento with no_block, no_suspend, no_io {
     var lineas = contenido.Lines();
     var meta = map.New<String, String>();
     if lineas.Get(0) == Some("---") {

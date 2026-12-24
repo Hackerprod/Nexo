@@ -1,15 +1,15 @@
 // Matemáticas con F64. Dan lo mismo en todos los sistemas, en `nexo run` y en `nexo build`: el decimal más cercano al valor exacto o, a veces, el de al lado.
 
-pub fn Floor(x: view F64) -> F64 {
+pub fn Floor(x: view F64) -> F64 with no_alloc, no_block, no_suspend, no_io {
     let all = BitsOf(x);
     return if all < negative then Whole(all, false) else -Whole(all - negative, true);
 }
-pub fn Ceil(x: view F64) -> F64 {
+pub fn Ceil(x: view F64) -> F64 with no_alloc, no_block, no_suspend, no_io {
     let all = BitsOf(x);
     return if all < negative then Whole(all, true) else -Whole(all - negative, false);
 }
 // Al entero más próximo; la mitad se aleja del cero.
-pub fn Round(x: view F64) -> F64 {
+pub fn Round(x: view F64) -> F64 with no_alloc, no_block, no_suspend, no_io {
     let all = BitsOf(x);
     let size = if all < negative then all else all - negative;
     var out = x;
@@ -34,17 +34,17 @@ fn Whole(size: view U64, up: view Bool) -> F64 {
     return OfBits(if up and whole < size then whole + one.ShiftLeft(below) else whole);
 }
 
-@extern("math_sqrt") pub fn Sqrt(x: view F64) -> F64;
+@extern("math_sqrt") pub fn Sqrt(x: view F64) -> F64 with no_alloc, no_block, no_suspend, no_io;
 
-pub fn Exp(x: view F64) -> F64 { return Raise(x, 0.0); }
+pub fn Exp(x: view F64) -> F64 with no_alloc, no_block, no_suspend, no_io { return Raise(x, 0.0); }
 
-pub fn Ln(x: view F64) -> F64 {
+pub fn Ln(x: view F64) -> F64 with no_alloc, no_block, no_suspend, no_io {
     if x > 0.0 { return if x < infinity then Log(x).high else x; }
     return if x == 0.0 then -infinity else notNumber;
 }
 
 // Sigue las reglas de IEEE 754: `Pow(x, 0.0)` y `Pow(1.0, y)` son 1 siempre, y un negativo solo se eleva a un entero.
-pub fn Pow(base: view F64, exponent: view F64) -> F64 {
+pub fn Pow(base: view F64, exponent: view F64) -> F64 with no_alloc, no_block, no_suspend, no_io {
     if exponent == 0.0 or base == 1.0 { return 1.0; }
     if base != base or exponent != exponent { return notNumber; }
     let grows = exponent > 0.0;
@@ -80,20 +80,20 @@ fn Parity(x: view F64) -> I64 {
     return if digits.ShiftRight(below) % 2 == 1 then 1 else 2;
 }
 
-pub fn Sin(x: view F64) -> F64 {
+pub fn Sin(x: view F64) -> F64 with no_alloc, no_block, no_suspend, no_io {
     if x == 0.0 { return x; }
     let turn = Reduce(x);
     let out = if turn.quarter % 2 == 0 then SinOf(turn.high, turn.low) else CosOf(turn.high, turn.low);
     return if turn.quarter < 2 then out else -out;
 }
-pub fn Cos(x: view F64) -> F64 {
+pub fn Cos(x: view F64) -> F64 with no_alloc, no_block, no_suspend, no_io {
     let turn = Reduce(x);
     let out = if turn.quarter % 2 == 0 then CosOf(turn.high, turn.low) else SinOf(turn.high, turn.low);
     return if turn.quarter == 0 or turn.quarter == 3 then out else -out;
 }
 
 // El ángulo del punto `(x, y)`, de -Pi a Pi.
-pub fn Atan2(y: view F64, x: view F64) -> F64 {
+pub fn Atan2(y: view F64, x: view F64) -> F64 with no_alloc, no_block, no_suspend, no_io {
     if x != x or y != y { return notNumber; }
     let a = if y < 0.0 then -y else y;
     let b = if x < 0.0 then -x else x;
@@ -150,11 +150,11 @@ pub fn Atan2(y: view F64, x: view F64) -> F64 {
 }
 
 // Para enteros y decimales. `Min` y `Max` valen para todo lo que se ordena.
-pub fn Min<T: Order and Copy>(a: view T, b: view T) -> T { return if b < a then b else a; }
-pub fn Max<T: Order and Copy>(a: view T, b: view T) -> T { return if a < b then b else a; }
-pub fn Abs<T: Order and Copy and Neg<Output: T>>(x: view T) -> T { return if x < -x then -x else x; }
+pub fn Min<T: Order and Copy>(a: view T, b: view T) -> T with no_block, no_suspend, no_io { return if b < a then b else a; }
+pub fn Max<T: Order and Copy>(a: view T, b: view T) -> T with no_block, no_suspend, no_io { return if a < b then b else a; }
+pub fn Abs<T: Order and Copy and Neg<Output: T>>(x: view T) -> T with unrestricted { return if x < -x then -x else x; }
 
-pub fn Pi() -> F64 { return 3.141592653589793; }
+pub fn Pi() -> F64 with no_alloc, no_block, no_suspend, no_io { return 3.141592653589793; }
 
 // Lo de dentro. Un valor va en dos partes, `high + low`, cuando un F64 se queda corto. Las tablas guardan los bits de cada decimal,
 // calculados con 1600 bits de precisión.

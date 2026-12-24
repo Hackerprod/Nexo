@@ -1,10 +1,10 @@
 // Funciones que crean texto. Las que parten de un texto son métodos de String.
 
-pub fn FromI64(n: view I64) -> String { return "{n}"; }
-pub fn FromF64(x: view F64) -> String { return "{x}"; }
+pub fn FromI64(n: view I64) -> String with no_block, no_suspend, no_io { return "{n}"; }
+pub fn FromF64(x: view F64) -> String with no_block, no_suspend, no_io { return "{x}"; }
 // Con un número fijo de decimales, de 0 a 17: `text.Fixed(2.5, 2)` es "2.50".
 // Redondea el valor exacto y, en el empate, al par.
-pub fn Fixed(x: view F64, decimals: view I64) -> String {
+pub fn Fixed(x: view F64, decimals: view I64) -> String with no_block, no_suspend, no_io {
     let bits = BitsOf(x);
     let fraction = bits.BitAnd(4503599627370495);
     let power = I64(bits.ShiftRight(52).BitAnd(2047));
@@ -68,7 +68,7 @@ fn BigText(digits: view U64, up: view I64) -> String {
     return out;
 }
 
-pub fn Join(parts: view List<String>, separator: view String) -> String {
+pub fn Join(parts: view List<String>, separator: view String) -> String with no_block, no_suspend, no_io {
     var out = "";
     for i in 0..<Len(parts) {
         if i > 0 { edit out.Append(separator); }
@@ -78,7 +78,7 @@ pub fn Join(parts: view List<String>, separator: view String) -> String {
 }
 
 // El texto que forman esos caracteres, o Err(-9120) si alguno no lo es.
-pub fn FromScalars(codes: view List<I64>) -> Result<String, I64> {
+pub fn FromScalars(codes: view List<I64>) -> Result<String, I64> with no_block, no_suspend, no_io {
     var out: Bytes = [];
     for c in codes {
         if c < 0 or c > 1114111 { return Err(-9120); }
@@ -87,7 +87,7 @@ pub fn FromScalars(codes: view List<I64>) -> Result<String, I64> {
     return out.ToText();
 }
 // Bytes de un texto UTF-8, de 0 a 255 cada uno. Falla con -9120 si no lo son.
-pub fn FromBytes(bytes: view List<I64>) -> Result<String, I64> {
+pub fn FromBytes(bytes: view List<I64>) -> Result<String, I64> with no_block, no_suspend, no_io {
     var out: Bytes = [];
     for b in bytes {
         if b < 0 or b > 255 { return Err(-9120); }
@@ -99,7 +99,7 @@ pub fn FromBytes(bytes: view List<I64>) -> Result<String, I64> {
 // ---- Leer un decimal ----
 
 // Lo mismo que `parse.F64`.
-pub fn ToF64(s: view String) -> Result<F64, I64> {
+pub fn ToF64(s: view String) -> Result<F64, I64> with no_block, no_suspend, no_io {
     let sign = if ByteAt(s, 0) == 45 then 1 else 0;
     // Hasta 19 cifras caben en `digits`; de las demás solo cuenta cuántas son y si alguna no es cero.
     var digits: U64 = 0;

@@ -18,7 +18,7 @@ fn Soltar<A: Allocator<I64>>(a: edit A, b: move mem.RawAllocation<I64>) {
     edit a.Free(move b);
 }
 
-pub fn Probar() {
+pub fn Probar() with no_suspend {
     let tope = task.NewMutex(alloc.NewBudget(100));
     var a = tope;
     var b = tope;

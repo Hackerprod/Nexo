@@ -11,7 +11,7 @@ async fn Sumar(xs: view List<I64>, desde: view I64) -> I64 {
     return t;
 }
 async fn Llenar(xs: edit List<I64>, n: view I64) { for i in 0..<n { Push(edit xs, i); await task.Yield(); } }
-async fn Usar<F: CallMut(view I64) -> ()>(f: move F) { var g = move f; for i in 1..=3 { edit g(i); await task.Yield(); } }
+async fn Usar<F: CallMut(view I64) -> () with {call(unrestricted)}>(f: move F) { var g = move f; for i in 1..=3 { edit g(i); await task.Yield(); } }
 async fn Programa() {
     var xs: List<I64> = [];
     var total = 0;

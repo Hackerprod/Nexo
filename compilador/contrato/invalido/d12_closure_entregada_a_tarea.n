@@ -1,7 +1,7 @@
 // D12 y T10. Una closure que presta, entregada al trabajo de una tarea, también tiene que durar.
 //! NX-E1205 `Usa(move g)`
 use std.task;
-async fn Usa<F: Call() -> I64>(f: move F) -> I64 { await task.Sleep(5); return f(); }
+async fn Usa<F: Call() -> I64 with {call(unrestricted)}>(f: move F) -> I64 { await task.Sleep(5); return f(); }
 async fn P() {
     region r(capacity: 0) {
         if true {

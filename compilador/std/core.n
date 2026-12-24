@@ -3,34 +3,34 @@
 // `x.SaturatingU8()`. `U8(x)`, sin nada delante, para el programa si no cabe.
 
 // De -128 a 127.
-pub fn I8(n: view I64) -> Result<I8, I64> { return n.TryI8(); }
+pub fn I8(n: view I64) -> Result<I8, I64> with no_alloc, no_block, no_suspend, no_io { return n.TryI8(); }
 // De -32768 a 32767.
-pub fn I16(n: view I64) -> Result<I16, I64> { return n.TryI16(); }
+pub fn I16(n: view I64) -> Result<I16, I64> with no_alloc, no_block, no_suspend, no_io { return n.TryI16(); }
 // De -2147483648 a 2147483647.
-pub fn I32(n: view I64) -> Result<I32, I64> { return n.TryI32(); }
+pub fn I32(n: view I64) -> Result<I32, I64> with no_alloc, no_block, no_suspend, no_io { return n.TryI32(); }
 // De 0 a 255.
-pub fn U8(n: view I64) -> Result<U8, I64> { return n.TryU8(); }
+pub fn U8(n: view I64) -> Result<U8, I64> with no_alloc, no_block, no_suspend, no_io { return n.TryU8(); }
 // De 0 a 65535.
-pub fn U16(n: view I64) -> Result<U16, I64> { return n.TryU16(); }
+pub fn U16(n: view I64) -> Result<U16, I64> with no_alloc, no_block, no_suspend, no_io { return n.TryU16(); }
 // De 0 a 4294967295.
-pub fn U32(n: view I64) -> Result<U32, I64> { return n.TryU32(); }
+pub fn U32(n: view I64) -> Result<U32, I64> with no_alloc, no_block, no_suspend, no_io { return n.TryU32(); }
 // De 0 en adelante.
-pub fn U64(n: view I64) -> Result<U64, I64> { return n.TryU64(); }
+pub fn U64(n: view I64) -> Result<U64, I64> with no_alloc, no_block, no_suspend, no_io { return n.TryU64(); }
 
 // Un `Array` con el mismo valor en todos sus sitios: `let ceros: Array<I64, length: 8> = core.FillArray(0);`.
-pub fn FillArray<T: Copy, length: I64>(value: view T) -> Array<T, length> {
+pub fn FillArray<T: Copy, length: I64>(value: view T) -> Array<T, length> with no_block, no_suspend, no_io {
     var out: Array<T, length> = [];
     for i in 0..<length { out[i] = value; }
     return out;
 }
 // Un `Array` con lo que dé `make` para cada posición, desde 0.
-pub fn MakeArray<T, length: I64, F: CallMut(view I64) -> T>(make: move F) -> Array<T, length> {
+pub fn MakeArray<T, length: I64, F: CallMut(view I64) -> T with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(make: move F) -> Array<T, length> with unrestricted {
     var out: Array<T, length> = [];
     for i in 0..<length { out[i] = edit make(i); }
     return out;
 }
 // Una copia de esos elementos, o None si no son justo los que caben: `let a: Option<Array<I64, length: 3>> = core.CopyArray(xs);`.
-pub fn CopyArray<T: Copy, length: I64>(items: view Slice<T>) -> Option<Array<T, length>> {
+pub fn CopyArray<T: Copy, length: I64>(items: view Slice<T>) -> Option<Array<T, length>> with no_block, no_suspend, no_io {
     if Len(items) != length { return None; }
     var out: Array<T, length> = [];
     for i in 0..<length { out[i] = items[i]; }

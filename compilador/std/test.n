@@ -14,7 +14,7 @@ pub trait Fixture {
 }
 
 // La usa `nexo test` para preparar un parámetro: si `Prepare` falla, la prueba falla y lo dice.
-pub fn Prepared<T: Fixture>(name: view String) -> T {
+pub fn Prepared<T: Fixture>(name: view String) -> T with unrestricted {
     match T.Prepare() {
         Ok(move value) => {
             return move value;
@@ -25,34 +25,34 @@ pub fn Prepared<T: Fixture>(name: view String) -> T {
     }
 }
 
-pub fn Check(ok: view Bool, message: view String = "la condición no se cumple") {
+pub fn Check(ok: view Bool, message: view String = "la condición no se cumple") with no_block, no_suspend, no_io {
     if not ok {
         Fail(message);
     }
 }
 
-pub fn NotEqual<T: PartialEq and Format>(a: view T, b: view T) {
+pub fn NotEqual<T: PartialEq and Format>(a: view T, b: view T) with no_block, no_suspend, no_io {
     if a == b {
         Fail("los dos valores son {a}");
     }
 }
 
 // Para decimales: `a` y `b` se separan como mucho `margin`.
-pub fn Near(a: view F64, b: view F64, margin: view F64 = 0.000000001) {
+pub fn Near(a: view F64, b: view F64, margin: view F64 = 0.000000001) with no_block, no_suspend, no_io {
     let apart = if a < b then b - a else a - b;
     if a != b and not (apart <= margin) {
         Fail("{a} y {b} se separan más de {margin}");
     }
 }
 
-pub fn Contains(text: view String, part: view String) {
+pub fn Contains(text: view String, part: view String) with no_block, no_suspend, no_io {
     if not text.Contains(part) {
         Fail("no contiene \"{part}\": {text}");
     }
 }
 
 // El valor de un `Result` que tiene que ir bien.
-pub fn Value<T, E: Format>(result: move Result<T, E>) -> T {
+pub fn Value<T, E: Format>(result: move Result<T, E>) -> T with no_suspend {
     match move result {
         Ok(move value) => {
             return move value;
@@ -64,7 +64,7 @@ pub fn Value<T, E: Format>(result: move Result<T, E>) -> T {
 }
 
 // El error de un `Result` que tiene que fallar.
-pub fn Error<T: Format, E>(result: move Result<T, E>) -> E {
+pub fn Error<T: Format, E>(result: move Result<T, E>) -> E with no_suspend {
     match move result {
         Ok(value) => {
             Fail("se esperaba un error y hay un valor: {value}");
@@ -76,7 +76,7 @@ pub fn Error<T: Format, E>(result: move Result<T, E>) -> E {
 }
 
 // Carpeta vacía solo para esta prueba. `nexo test` la borra al terminar, vaya bien o mal.
-pub fn TempDir() -> String {
+pub fn TempDir() -> String with no_block, no_suspend, no_io {
     let path = Folder();
     if path.IsEmpty() {
         Fail("solo hay carpeta temporal dentro de `nexo test`");

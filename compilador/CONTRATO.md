@@ -17,9 +17,12 @@ CUMPLE: pasan todos sus programas. PARCIAL: pasa una parte. FALTA: no pasa ningu
 | P03 | Leer se comparte; cambiar es exclusivo | CUMPLE | `p03_lectura_repetida` `p03_campos_distintos` `p03_edit_visible` `p03_dos_edit` `p03_edit_y_view` `p03_edit_y_view_numero` `p03_edit_del_todo_y_de_la_parte` `p03_cambiar_lo_recorrido` `p03_cambiar_en_match` `p03_cambiar_lo_capturado` `p03_intercambiar` `p03_campo_junto_a_otro_abierto` `p03_mismo_campo_abierto` `p03_todo_con_campo_recorrido` |
 | P03 | El permiso para cambiar se ve y no se inventa | CUMPLE | `p03_let_no_cambia` `p03_view_no_cambia` `p03_view_no_se_mueve` `p03_edit_no_se_vacia` `p03_falta_edit_al_llamar` `p03_metodo_sin_edit` `p03_entregar_captura` |
 | P03 | Un préstamo no sobrevive a lo que presta | CUMPLE | `p03_escapa_prestamo` `p03_closure_presta` `p03_guardar_closure_prestada` `p03_closure_mira_lo_que_se_cambia` `p03_closure_mira_otra_cosa` |
-| P05 | `no_alloc`, `no_io` y `no_block` se comprueban a través de las llamadas | CUMPLE | `p05_no_alloc_transitivo` `p05_contrato_en_mapa` `p05_reserva_prometida` `p05_reserva_transitiva` `p05_escribe_prometido` `p05_bloqueo_al_soltar` `p05_fallo_no_cuenta` `p05_entregar_no_cierra` `p05_unrestricted` `p05_unrestricted_en_todo` `p05_escribe_antes_de_fallar` `p05_cambiar_campo_que_cierra` |
+| P05 | `no_alloc`, `no_io` y `no_block` se comprueban a través de las llamadas | CUMPLE | `p05_no_alloc_transitivo` `p05_contrato_en_mapa` `p05_reserva_prometida` `p05_reserva_transitiva` `p05_escribe_prometido` `p05_bloqueo_al_soltar` `p05_fallo_no_cuenta` `p05_entregar_no_cierra` `p05_unrestricted` `p05_escribe_antes_de_fallar` `p05_cambiar_campo_que_cierra` |
 | P05 y D10 | `no_suspend` incluye avanzar un generador | CUMPLE | `p05_generador_suspende` |
 | P05 y T17 | Los contratos de traits, closures y cotas obligan | CUMPLE | `p05_closure_con_contrato` `p05_impl_incumple_trait` `p05_trait_sin_contrato` `p05_operador_que_reserva` `p05_closure_incumple_cota` `p05_closure_incumple_su_contrato` `p05_operador_sin_reserva` `p05_cota_mas_debil` `p05_format_propio_reserva` `p05_cerrar_lo_generico` `p05_recorrer_generador` `p05_igualdad_que_escribe` |
+| P05, D13 y D15 | Lo público dice siempre qué promete, aunque sea nada; lo privado y los métodos de un trait pueden callarlo | CUMPLE | `p05_contratos_publicos` `p05_unrestricted_en_todo` `p05_publica_sin_contrato` `p05_metodo_publico_sin_contrato` `d12_async_publica_sin_contrato` `d12_async_publica_en_corto` |
+| P05 y D11 | Una función recibida o guardada dice qué promete: `call`, y si es parte de algo público, las cuatro operaciones | CUMPLE | `p05_cota_sin_contrato` `p05_dyn_sin_contrato` `p05_cota_sin_call` `p05_cota_publica_a_medias` `p05_campo_publico_a_medias` |
+| P05 y D11 | Crear, copiar y soltar una función recibida también se comprueban | CUMPLE | `p05_operaciones_de_una_funcion` `p05_crear_reserva` `p05_copiar_reserva` `p05_soltar_cierra` `p05_soltar_sin_promesa` `p05_closure_suelta_y_cierra` |
 | P05 | Un contrato mal escrito se rechaza | CUMPLE | `p05_contrato_repetido` `p05_contrato_mezclado` `p05_operacion_inadmisible` `p05_cota_en_corto` `p05_contrato_vacio` |
 | D02 y T08 | `Result` y `?`: el error se ve, no se convierte solo y no se pierde | CUMPLE | `d02_propagar_error` `d02_error_de_main` `d02_result_ignorado` `d02_propagar_otro_error` `d02_propagar_sin_result` `d02_resultado_en_match` `d02_option_con_pregunta` `d02_error_propio_de_main` |
 | D03 | `comptime` calcula con funciones, bucles, listas y texto | CUMPLE | `d03_comptime_recursivo` `d03_comptime_bucle` `d03_constantes_en_ciclo` `d03_constante_struct` `d03_constante_de_otra` `d03_constante_con_generador` |
@@ -518,7 +521,17 @@ Tomada por el propietario el 24 de diciembre: no se dedica más tiempo a que otr
 
 Tomada el 23 de diciembre: lo que el contrato prohíbe se rechaza ya, desde la 0.2.
 
-Tomada el 23 de diciembre: **`with` sigue siendo opcional por ahora**. D13 §9 y D15 §3.3 lo piden en cada `pub fn` y en
-cada cota de función, así que esto es un aplazamiento, no un cambio del contrato: será obligatorio antes de la 1.0.
-Se puede aplazar porque no escribirlo equivale a `with unrestricted`, que no promete nada (`p05_unrestricted_en_todo`).
-`nexo fmt --add-contracts` lo añade donde falte, solo si se pide y sin cambiar lo que hace ningún programa. Lo que se promete ya se comprueba.
+Del 24 de diciembre: **`with` es obligatorio** en cada función pública y en cada función recibida, sin fase de avisos, como piden D13 §9,
+D11 §5.2 y D15 §3.3. Antes, el 23, se había aplazado. Lo que esos documentos no dicen y se decidió:
+
+- **Qué es público** lo dice el texto: lo que lleva `pub`, sea o no alcanzable desde fuera, y en un trait, un struct, un enum o un `type`
+  públicos, los tipos que se ven. Un `impl` no lo es: su trait ya dice lo suyo.
+- **Los métodos de un trait** no llevan `pub`, y D13 no los nombra. Sin `with` no prometen nada, y quien los usa en genérico tampoco puede.
+- **El error dice lo que la función cumple hoy**, y no lo escribe por nadie: puede ser más de lo que se quiera mantener.
+- **En la biblioteca**, `unrestricted` queda para lo que ejecuta código de quien llama. `no_alloc` se promete en lo que solo mira o calcula, y no
+  al crear cosas: ahí puede cambiar. Una prueba comprueba que todo lo prometido es verdad, también en lo escrito en Rust y C.
+- **Una función de C** hace lo que diga su contrato. En un `unsafe mod` el compilador ya se fiaba de lo escrito.
+- **Un `Future<T>` escrito en una cota** no lleva todavía su propio contrato, `(Future<T> with { … })`: el analizador no tiene esa forma. Esperarlo
+  cuenta como si pudiera hacer de todo, así que no se cree nada falso.
+- **Quien llama sigue viendo el cuerpo**: `no_alloc` en una función se comprueba con lo que hacen de verdad las que llama, no solo con lo que
+  prometen. Así `xs.Map(f)` vale en `no_io` si `f` no escribe. Fiarse solo del contrato perdería eso, porque no hay forma de decir «lo que haga `f`».

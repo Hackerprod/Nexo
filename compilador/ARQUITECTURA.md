@@ -39,7 +39,7 @@ al sistema o toca la memoria de un valor, se declara sin cuerpo:
 
 ```nexo
 extend String {
-    @extern("text_byte_len") pub fn ByteLen(self: view) -> I64;
+    @extern("text_byte_len") pub fn ByteLen(self: view) -> I64 with no_alloc, no_block, no_suspend, no_io;
 }
 ```
 
@@ -229,6 +229,16 @@ abiertas se sigue leyendo aunque ya haya un error, para que el resto de una func
 - **Recurso:** `TyDef::Resource("MockResource")` no se copia. Se crea con `CallExt("mock_open")` y su destructor
   corre en `Drop`, en orden inverso al de creación dentro de cada ámbito. Los eventos salen por la salida de
   errores, con el formato del prototipo: `mock-resource:open:<número desde 0>:<etiqueta>`, `inspect`, `close`.
+
+## Contratos
+
+- **Los que faltan los apunta el analizador** (`parse::Gap`): qué falta, dónde y el texto exacto que lo arregla. El comprobador los da
+  como errores al final, con lo que la función cumple hoy (`own::kept`); `contracts.rs` los escribe. Es una sola lista para los dos.
+- Un contrato que falta no corta nada: el resto del programa se comprueba igual y todo sale junto.
+- **Una función recibida** lleva en su cota cuatro máscaras: `mask`, de llamarla, y `Rest`, de crearla, copiarla y soltarla.
+  `Lower::meets_rest` mira la que se entrega. En un cuerpo genérico, `own::closing` y `own::deep` descuentan lo que la cota promete.
+- **La biblioteca** no puede callar el suyo: `tests/formato.rs` pide que no falte ninguno y que cada uno sea verdad. Lo que hacen las
+  funciones escritas en Rust y C está en `own::outside`, por su nombre: **quien añada una lo mira ahí**.
 
 ## Tareas
 

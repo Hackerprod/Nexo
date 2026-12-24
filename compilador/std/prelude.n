@@ -48,14 +48,14 @@ pub struct Array<T, length: I64> { items: T; }
 @derive(Format, PartialEq, Order, Hash)
 pub struct Slice<T> { items: List<T>; }
 
-pub fn JoinLists<T: Copy>(a: view List<T>, b: view List<T>) -> List<T> {
+pub fn JoinLists<T: Copy>(a: view List<T>, b: view List<T>) -> List<T> with no_block, no_suspend, no_io {
     var out = a;
     for x in b { Push(edit out, x); }
     return out;
 }
 
 // Suma, o `Err(30)` si el resultado no cabe.
-pub fn TryAdd(a: view I64, b: view I64) -> Result<I64, I64> {
+pub fn TryAdd(a: view I64, b: view I64) -> Result<I64, I64> with no_alloc, no_block, no_suspend, no_io {
     if b >= 0 {
         if a > 9223372036854775807 - b { return Err(30); }
     } else {
@@ -65,26 +65,26 @@ pub fn TryAdd(a: view I64, b: view I64) -> Result<I64, I64> {
 }
 
 extend Option<T> {
-    pub fn IsSome(self: view) -> Bool { match self { Some(_) => { return true; }, None => { return false; } } }
-    pub fn IsNone(self: view) -> Bool { return not self.IsSome(); }
+    pub fn IsSome(self: view) -> Bool with no_alloc, no_block, no_suspend, no_io { match self { Some(_) => { return true; }, None => { return false; } } }
+    pub fn IsNone(self: view) -> Bool with no_alloc, no_block, no_suspend, no_io { return not self.IsSome(); }
     // El valor, o `other` si no hay.
-    pub fn Or(self: move, other: move T) -> T { match move self { Some(move x) => { return move x; }, None => { return move other; } } }
+    pub fn Or(self: move, other: move T) -> T with no_suspend { match move self { Some(move x) => { return move x; }, None => { return move other; } } }
     // Convierte None en un error, para usarlo con `?`.
-    pub fn OrErr<E>(self: move, error: move E) -> Result<T, E> {
+    pub fn OrErr<E>(self: move, error: move E) -> Result<T, E> with no_suspend {
         match move self { Some(move x) => { return Ok(move x); }, None => { return Err(move error); } }
     }
 }
 
 extend Result<T, E> {
-    pub fn IsOk(self: view) -> Bool { match self { Ok(_) => { return true; }, Err(_) => { return false; } } }
-    pub fn IsErr(self: view) -> Bool { return not self.IsOk(); }
-    pub fn Or(self: move, other: move T) -> T { match move self { Ok(move x) => { return move x; }, Err(_) => { return move other; } } }
+    pub fn IsOk(self: view) -> Bool with no_alloc, no_block, no_suspend, no_io { match self { Ok(_) => { return true; }, Err(_) => { return false; } } }
+    pub fn IsErr(self: view) -> Bool with no_alloc, no_block, no_suspend, no_io { return not self.IsOk(); }
+    pub fn Or(self: move, other: move T) -> T with no_suspend { match move self { Ok(move x) => { return move x; }, Err(_) => { return move other; } } }
     // Cambia el error por `error`, para usarlo con `?` en una función que da otro: `parse.I64(t).OrErr(Fallo.NoEsNumero)?`.
-    pub fn OrErr<F>(self: move, error: move F) -> Result<T, F> {
+    pub fn OrErr<F>(self: move, error: move F) -> Result<T, F> with no_suspend {
         match move self { Ok(move x) => { return Ok(move x); }, Err(_) => { return Err(move error); } }
     }
     // El valor, o None si hubo un error.
-    pub fn Value(self: move) -> Option<T> {
+    pub fn Value(self: move) -> Option<T> with no_suspend {
         match move self { Ok(move x) => { return Some(move x); }, Err(_) => { return None; } }
     }
 }
@@ -177,8 +177,8 @@ fn LowerOf(c: view I64) -> I64 {
 
 extend String {
     // Tamaño en bytes. `ScalarLen` cuenta caracteres Unicode.
-    @extern("text_byte_len") pub fn ByteLen(self: view) -> I64;
-    pub fn ScalarLen(self: view) -> I64 {
+    @extern("text_byte_len") pub fn ByteLen(self: view) -> I64 with no_alloc, no_block, no_suspend, no_io;
+    pub fn ScalarLen(self: view) -> I64 with no_alloc, no_block, no_suspend, no_io {
         var count = 0;
         for at in 0..<self.ByteLen() {
             if not Follows(ByteAt(self, at)) { count += 1; }
@@ -219,47 +219,47 @@ extend String {
         return -1;
     }
 
-    pub fn IsEmpty(self: view) -> Bool { return self.ByteLen() == 0; }
+    pub fn IsEmpty(self: view) -> Bool with no_alloc, no_block, no_suspend, no_io { return self.ByteLen() == 0; }
 
-    pub fn StartsWith(self: view, part: view String) -> Bool {
+    pub fn StartsWith(self: view, part: view String) -> Bool with no_alloc, no_block, no_suspend, no_io {
         return self.ByteLen() >= part.ByteLen() and self.IsAt(part, 0);
     }
-    pub fn EndsWith(self: view, part: view String) -> Bool {
+    pub fn EndsWith(self: view, part: view String) -> Bool with no_alloc, no_block, no_suspend, no_io {
         return self.ByteLen() >= part.ByteLen() and self.IsAt(part, self.ByteLen() - part.ByteLen());
     }
-    pub fn Contains(self: view, part: view String) -> Bool { return self.Find(part, 0) >= 0; }
+    pub fn Contains(self: view, part: view String) -> Bool with no_alloc, no_block, no_suspend, no_io { return self.Find(part, 0) >= 0; }
 
     // Posición en bytes de la primera o la última aparición.
-    pub fn IndexOf(self: view, part: view String) -> Option<I64> {
+    pub fn IndexOf(self: view, part: view String) -> Option<I64> with no_alloc, no_block, no_suspend, no_io {
         let at = self.Find(part, 0);
         if at < 0 { return None; }
         return Some(at);
     }
-    pub fn LastIndexOf(self: view, part: view String) -> Option<I64> {
+    pub fn LastIndexOf(self: view, part: view String) -> Option<I64> with no_alloc, no_block, no_suspend, no_io {
         let at = self.FindLast(part);
         if at < 0 { return None; }
         return Some(at);
     }
 
     // Bytes de `start` a `end`, sin incluir `end`. Falla si se sale (-9110) o parte un carácter (-9111).
-    pub fn SliceBytes(self: view, start: view I64, end: view I64) -> Result<String, I64> {
+    pub fn SliceBytes(self: view, start: view I64, end: view I64) -> Result<String, I64> with no_block, no_suspend, no_io {
         if start < 0 or start > end or end > self.ByteLen() { return Err(-9110); }
         if not self.IsBoundary(start) or not self.IsBoundary(end) { return Err(-9111); }
         return Ok(Cut(self, start, end));
     }
     // Lo que queda sin el principio o el final indicado; igual si no lo tiene.
-    pub fn RemovePrefix(self: view, prefix: view String) -> String {
+    pub fn RemovePrefix(self: view, prefix: view String) -> String with no_block, no_suspend, no_io {
         if not self.StartsWith(prefix) { return self; }
         return Cut(self, prefix.ByteLen(), self.ByteLen());
     }
-    pub fn RemoveSuffix(self: view, suffix: view String) -> String {
+    pub fn RemoveSuffix(self: view, suffix: view String) -> String with no_block, no_suspend, no_io {
         if not self.EndsWith(suffix) { return self; }
         return Cut(self, 0, self.ByteLen() - suffix.ByteLen());
     }
 
-    pub fn Concat(self: view, other: view String) -> String { return "{self}{other}"; }
-    @extern("text_append") pub fn Append(self: edit, other: view String);
-    pub fn Repeat(self: view, count: view I64) -> String {
+    pub fn Concat(self: view, other: view String) -> String with no_block, no_suspend, no_io { return "{self}{other}"; }
+    @extern("text_append") pub fn Append(self: edit, other: view String) with no_block, no_suspend, no_io;
+    pub fn Repeat(self: view, count: view I64) -> String with no_block, no_suspend, no_io {
         var out = "";
         if count <= 0 or self.IsEmpty() { return out; }
         Room(edit out, self.ByteLen().SaturatingMul(count));
@@ -275,7 +275,7 @@ extend String {
         return out;
     }
     // Cambia cada `from` por `to`. Con `from` vacío no cambia nada.
-    pub fn Replace(self: view, from: view String, to: view String) -> String {
+    pub fn Replace(self: view, from: view String, to: view String) -> String with no_block, no_suspend, no_io {
         if from.IsEmpty() { return self; }
         var out = "";
         var start = 0;
@@ -289,13 +289,13 @@ extend String {
         edit out.Append(Cut(self, start, self.ByteLen()));
         return out;
     }
-    pub fn ToUpper(self: view) -> String {
+    pub fn ToUpper(self: view) -> String with no_block, no_suspend, no_io {
         return self.Changed(UpperOf);
     }
-    pub fn ToLower(self: view) -> String {
+    pub fn ToLower(self: view) -> String with no_block, no_suspend, no_io {
         return self.Changed(LowerOf);
     }
-    fn Changed<F: Call(view I64) -> I64>(self: view, change: view F) -> String {
+    fn Changed<F: Call(view I64) -> I64 with {call(no_block, no_suspend, no_io)}>(self: view, change: view F) -> String {
         var at = 0;
         // Lo del principio que no cambia, muchas veces todo, se deja como está.
         while at < self.ByteLen() {
@@ -358,23 +358,23 @@ extend String {
         }
         return end;
     }
-    pub fn TrimStart(self: view) -> String { return Cut(self, self.TextStart(), self.ByteLen()); }
-    pub fn TrimEnd(self: view) -> String { return Cut(self, 0, self.TextEnd(0)); }
-    pub fn Trim(self: view) -> String {
+    pub fn TrimStart(self: view) -> String with no_block, no_suspend, no_io { return Cut(self, self.TextStart(), self.ByteLen()); }
+    pub fn TrimEnd(self: view) -> String with no_block, no_suspend, no_io { return Cut(self, 0, self.TextEnd(0)); }
+    pub fn Trim(self: view) -> String with no_block, no_suspend, no_io {
         let start = self.TextStart();
         return Cut(self, start, self.TextEnd(start));
     }
 
     // Rellena con espacios hasta `width` caracteres.
-    pub fn PadStart(self: view, width: view I64) -> String {
+    pub fn PadStart(self: view, width: view I64) -> String with no_block, no_suspend, no_io {
         return " ".Repeat(width - self.ScalarLen()).Concat(self);
     }
-    pub fn PadEnd(self: view, width: view I64) -> String {
+    pub fn PadEnd(self: view, width: view I64) -> String with no_block, no_suspend, no_io {
         return self.Concat(" ".Repeat(width - self.ScalarLen()));
     }
 
     // `Lines` corta por LF o CRLF; `Words`, por espacios; `Split`, por el separador exacto.
-    pub fn Lines(self: view) -> List<String> {
+    pub fn Lines(self: view) -> List<String> with no_block, no_suspend, no_io {
         var out: List<String> = [];
         var start = 0;
         while start < self.ByteLen() {
@@ -386,7 +386,7 @@ extend String {
         }
         return out;
     }
-    pub fn Words(self: view) -> List<String> {
+    pub fn Words(self: view) -> List<String> with no_block, no_suspend, no_io {
         var out: List<String> = [];
         var start = 0;
         var at = 0;
@@ -401,7 +401,7 @@ extend String {
         if at > start { Push(edit out, Cut(self, start, at)); }
         return out;
     }
-    pub fn Split(self: view, separator: view String) -> List<String> {
+    pub fn Split(self: view, separator: view String) -> List<String> with no_block, no_suspend, no_io {
         var out: List<String> = [];
         var start = 0;
         while not separator.IsEmpty() {
@@ -413,7 +413,7 @@ extend String {
         Push(edit out, Cut(self, start, self.ByteLen()));
         return out;
     }
-    pub fn Scalars(self: view) -> List<I64> {
+    pub fn Scalars(self: view) -> List<I64> with no_block, no_suspend, no_io {
         var out: List<I64> = [];
         var at = 0;
         while at < self.ByteLen() {
@@ -425,7 +425,7 @@ extend String {
     }
     // Las letras tal como se ven, cada una como texto: `for letra in t.Graphemes()`. Un acento, una bandera o un emoji
     // de varias piezas van juntos. Sigue Unicode 18 (UAX #29).
-    pub fn Graphemes(self: view) -> List<String> {
+    pub fn Graphemes(self: view) -> List<String> with no_block, no_suspend, no_io {
         var out: List<String> = [];
         var at = 0;
         var start = 0;
@@ -462,7 +462,7 @@ extend String {
         return out;
     }
     // Sus bytes en UTF-8. La vuelta es `bytes.ToText()`.
-    @extern("text_to_bytes") pub fn ToBytes(self: view) -> Bytes;
+    @extern("text_to_bytes") pub fn ToBytes(self: view) -> Bytes with no_block, no_suspend, no_io;
 }
 
 // Cómo se une un carácter con sus vecinos para formar una letra. 0 suelto, 1 CR, 2 LF, 3 control, 4 se une a lo anterior,
@@ -550,7 +550,7 @@ fn AddPart(text: edit String, broken: edit Bytes, part: view Slice<U8>) -> Bool 
 
 extend List<U8> {
     // El texto que forman, o Err(-9120) si no es UTF-8.
-    pub fn ToText(self: view) -> Result<String, I64> {
+    pub fn ToText(self: view) -> Result<String, I64> with no_block, no_suspend, no_io {
         var text = "";
         let good = AddBytes(edit text, self);
         if not good { return Err(-9120); }
@@ -559,18 +559,18 @@ extend List<U8> {
 }
 
 extend List<T> {
-    pub fn Len(self: view) -> I64 { return Len(self); }
-    pub fn IsEmpty(self: view) -> Bool { return Len(self) == 0; }
-    pub fn Push(self: edit, value: move T) { Push(edit self, move value); }
-    pub fn Pop(self: edit) -> Option<T> { return Pop(edit self); }
+    pub fn Len(self: view) -> I64 with no_alloc, no_block, no_suspend, no_io { return Len(self); }
+    pub fn IsEmpty(self: view) -> Bool with no_alloc, no_block, no_suspend, no_io { return Len(self) == 0; }
+    pub fn Push(self: edit, value: move T) with no_block, no_suspend, no_io { Push(edit self, move value); }
+    pub fn Pop(self: edit) -> Option<T> with no_alloc, no_block, no_suspend, no_io { return Pop(edit self); }
 
     // Copia del elemento, o None si no existe.
-    pub fn Get(self: view, index: view I64) -> Option<T> where T: Copy {
+    pub fn Get(self: view, index: view I64) -> Option<T> with no_block, no_suspend, no_io where T: Copy {
         if index < 0 or index >= Len(self) { return None; }
         return Some(self[index]);
     }
     // Elementos de `start` a `end`, sin incluir `end`. Lo que se salga no cuenta.
-    pub fn Slice(self: view, start: view I64, end: view I64) -> List<T> where T: Copy {
+    pub fn Slice(self: view, start: view I64, end: view I64) -> List<T> with no_block, no_suspend, no_io where T: Copy {
         var out: List<T> = [];
         for i in 0..<Len(self) {
             if i >= start and i < end { Push(edit out, self[i]); }
@@ -580,7 +580,7 @@ extend List<T> {
 
     // Pone `value` en `index` y corre el resto. Con `index` igual a la longitud, añade al final.
     // Devuelve false, sin cambiar nada, si `index` se sale.
-    pub fn Insert(self: edit, index: view I64, value: move T) -> Bool {
+    pub fn Insert(self: edit, index: view I64, value: move T) -> Bool with no_suspend {
         if index < 0 or index > Len(self) { return false; }
         Push(edit self, move value);
         var at = Len(self) - 1;
@@ -590,12 +590,12 @@ extend List<T> {
         }
         return true;
     }
-    pub fn RemoveAt(self: edit, index: view I64) -> Option<T> {
+    pub fn RemoveAt(self: edit, index: view I64) -> Option<T> with no_alloc, no_block, no_suspend, no_io {
         if index < 0 or index >= Len(self) { return None; }
         for i in index..<Len(self) - 1 { Swap(edit self, i, i + 1); }
         return Pop(edit self);
     }
-    pub fn Clear(self: edit) {
+    pub fn Clear(self: edit) with no_suspend {
         while Len(self) > 0 { Drop(Pop(edit self)); }
     }
 }
@@ -603,37 +603,37 @@ extend List<T> {
 // Lo que se hace con los elementos sin que cambie cuántos hay. Vale igual para una lista, para un `Array` y para una parte
 // de cualquiera de los dos: `edit xs[2..<5].Sort()`.
 extend Slice<T> {
-    pub fn Len(self: view) -> I64 { return Len(self); }
-    pub fn IsEmpty(self: view) -> Bool { return Len(self) == 0; }
+    pub fn Len(self: view) -> I64 with no_alloc, no_block, no_suspend, no_io { return Len(self); }
+    pub fn IsEmpty(self: view) -> Bool with no_alloc, no_block, no_suspend, no_io { return Len(self) == 0; }
     // Una lista nueva con lo que mira.
-    pub fn ToList(self: view) -> List<T> where T: Copy {
+    pub fn ToList(self: view) -> List<T> with no_block, no_suspend, no_io where T: Copy {
         var out: List<T> = [];
         for item in self { Push(edit out, item); }
         return out;
     }
 
     // Copia del elemento, o None si no existe.
-    pub fn Get(self: view, index: view I64) -> Option<T> where T: Copy {
+    pub fn Get(self: view, index: view I64) -> Option<T> with no_block, no_suspend, no_io where T: Copy {
         if index < 0 or index >= Len(self) { return None; }
         return Some(self[index]);
     }
-    pub fn First(self: view) -> Option<T> where T: Copy { return self.Get(0); }
-    pub fn Last(self: view) -> Option<T> where T: Copy { return self.Get(Len(self) - 1); }
+    pub fn First(self: view) -> Option<T> with no_block, no_suspend, no_io where T: Copy { return self.Get(0); }
+    pub fn Last(self: view) -> Option<T> with no_block, no_suspend, no_io where T: Copy { return self.Get(Len(self) - 1); }
 
-    pub fn IndexOf(self: view, value: view T) -> Option<I64> where T: PartialEq {
+    pub fn IndexOf(self: view, value: view T) -> Option<I64> with no_block, no_suspend, no_io where T: PartialEq {
         for i in 0..<Len(self) {
             if self[i] == value { return Some(i); }
         }
         return None;
     }
-    pub fn Contains(self: view, value: view T) -> Bool where T: PartialEq {
+    pub fn Contains(self: view, value: view T) -> Bool with no_block, no_suspend, no_io where T: PartialEq {
         for item in self {
             if item == value { return true; }
         }
         return false;
     }
 
-    pub fn Reverse(self: edit) {
+    pub fn Reverse(self: edit) with no_alloc, no_block, no_suspend, no_io {
         var low = 0;
         var high = Len(self) - 1;
         while low < high {
@@ -644,7 +644,7 @@ extend Slice<T> {
     }
 
     // De menor a mayor. Los iguales conservan su orden.
-    pub fn Sort(self: edit) where T: Order and Copy {
+    pub fn Sort(self: edit) with no_block, no_suspend, no_io where T: Order and Copy {
         let count = Len(self);
         var width = 1;
         while width < count {
@@ -675,7 +675,7 @@ extend Slice<T> {
 
     // De menor a mayor según lo que dé `key` de cada elemento, o al revés con `descending`. Los iguales conservan su orden.
     // Pide la clave una vez por elemento y no copia ninguno.
-    pub fn SortBy<K: Order, F: Call(view T) -> K>(self: edit, key: view F, descending: view Bool = false) {
+    pub fn SortBy<K: Order, F: Call(view T) -> K with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: edit, key: view F, descending: view Bool = false) with unrestricted {
         var keys: List<K> = [];
         for item in self { Push(edit keys, key(item)); }
         let count = Len(self);
@@ -720,13 +720,13 @@ extend Slice<T> {
     }
 
     // Una lista con lo que dé `change` de cada elemento.
-    pub fn Map<U, F: Call(view T) -> U>(self: view, change: view F) -> List<U> {
+    pub fn Map<U, F: Call(view T) -> U with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: view, change: view F) -> List<U> with unrestricted {
         var out: List<U> = [];
         for item in self { Push(edit out, change(item)); }
         return out;
     }
     // Una lista con los que cumplen `keep`, en el mismo orden.
-    pub fn Filter<F: Call(view T) -> Bool>(self: view, keep: view F) -> List<T> where T: Copy {
+    pub fn Filter<F: Call(view T) -> Bool with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: view, keep: view F) -> List<T> with unrestricted where T: Copy {
         var out: List<T> = [];
         for item in self {
             if keep(item) { Push(edit out, item); }
@@ -752,11 +752,11 @@ pub struct Map<K: PartialEq and Hash, V> {
     count: I64;
 }
 
-pub fn NewMap<K: PartialEq and Hash, V>() -> Map<K, V> { return Map([], [], [], [], 0); }
+pub fn NewMap<K: PartialEq and Hash, V>() -> Map<K, V> with no_block, no_suspend, no_io { return Map([], [], [], [], 0); }
 
 extend Map<K, V> {
-    pub fn Len(self: view) -> I64 { return self.count; }
-    pub fn IsEmpty(self: view) -> Bool { return self.count == 0; }
+    pub fn Len(self: view) -> I64 with no_alloc, no_block, no_suspend, no_io { return self.count; }
+    pub fn IsEmpty(self: view) -> Bool with no_alloc, no_block, no_suspend, no_io { return self.count == 0; }
 
     // Entrada viva de la clave, o -1.
     fn Find(self: view, key: view K) -> I64 {
@@ -808,7 +808,7 @@ extend Map<K, V> {
     }
 
     // Añade la clave o cambia su valor sin moverla de sitio.
-    pub fn Set(self: edit, key: move K, value: move V) {
+    pub fn Set(self: edit, key: move K, value: move V) with no_suspend {
         let entry = self.Find(key);
         if entry >= 0 {
             self.values[entry] = Some(move value);
@@ -821,31 +821,31 @@ extend Map<K, V> {
         self.count += 1;
         edit self.Link(Len(self.keys) - 1);
     }
-    pub fn Has(self: view, key: view K) -> Bool { return self.Find(key) >= 0; }
+    pub fn Has(self: view, key: view K) -> Bool with no_block, no_suspend, no_io { return self.Find(key) >= 0; }
     // Copia del valor, o None si no está la clave.
-    pub fn Get(self: view, key: view K) -> Option<V> where V: Copy {
+    pub fn Get(self: view, key: view K) -> Option<V> with no_block, no_suspend, no_io where V: Copy {
         let entry = self.Find(key);
         if entry < 0 { return None; }
         return self.values[entry];
     }
-    pub fn GetOr(self: view, key: view K, default: view V) -> V where V: Copy {
+    pub fn GetOr(self: view, key: view K, default: view V) -> V with no_suspend where V: Copy {
         return self.Get(key).Or(default);
     }
     // Pasa el valor a `action` para que lo mire o lo cambie donde está, sin copiarlo. Dicen si estaba la clave.
-    pub fn View<F: CallMut(view V) -> ()>(self: view, key: view K, action: move F) -> Bool {
+    pub fn View<F: CallMut(view V) -> () with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: view, key: view K, action: move F) -> Bool with unrestricted {
         let entry = self.Find(key);
         if entry < 0 { return false; }
         match self.values[entry] { Some(value) => { edit action(value); }, None => { } }
         return true;
     }
-    pub fn Edit<F: CallMut(edit V) -> ()>(self: edit, key: view K, action: move F) -> Bool {
+    pub fn Edit<F: CallMut(edit V) -> () with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: edit, key: view K, action: move F) -> Bool with unrestricted {
         let entry = self.Find(key);
         if entry < 0 { return false; }
         match edit self.values[entry] { Some(edit value) => { edit action(edit value); }, None => { } }
         return true;
     }
     // Como `Edit`; si falta la clave, la añade antes con `default`.
-    pub fn EditOr<F: CallMut(edit V) -> ()>(self: edit, key: move K, default: move V, action: move F) {
+    pub fn EditOr<F: CallMut(edit V) -> () with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: edit, key: move K, default: move V, action: move F) with unrestricted {
         var entry = self.Find(key);
         if entry < 0 {
             edit self.Set(move key, move default);
@@ -853,7 +853,7 @@ extend Map<K, V> {
         }
         match edit self.values[entry] { Some(edit value) => { edit action(edit value); }, None => { } }
     }
-    pub fn Remove(self: edit, key: view K) -> Option<V> {
+    pub fn Remove(self: edit, key: view K) -> Option<V> with no_block, no_suspend, no_io {
         let entry = self.Find(key);
         if entry < 0 { return None; }
         let removed = Replace(edit self.values[entry], None);
@@ -861,7 +861,7 @@ extend Map<K, V> {
         self.count -= 1;
         return removed;
     }
-    pub fn Clear(self: edit) {
+    pub fn Clear(self: edit) with no_suspend {
         self.count = 0;
         self.keys = [];
         self.values = [];
@@ -869,14 +869,14 @@ extend Map<K, V> {
         self.slots = [];
     }
 
-    pub fn Keys(self: view) -> List<K> where K: Copy {
+    pub fn Keys(self: view) -> List<K> with no_block, no_suspend, no_io where K: Copy {
         var out: List<K> = [];
         for i in 0..<Len(self.keys) {
             if self.live[i] { Push(edit out, self.keys[i]); }
         }
         return out;
     }
-    pub fn Values(self: view) -> List<V> where V: Copy {
+    pub fn Values(self: view) -> List<V> with no_block, no_suspend, no_io where V: Copy {
         var out: List<V> = [];
         for value in self.values {
             match value {
@@ -887,7 +887,7 @@ extend Map<K, V> {
         return out;
     }
     // Pares en orden, para recorrerlos: `for e in m.Entries() { ... e.Key ... e.Value ... }`.
-    pub fn Entries(self: view) -> List<Entry<K, V>> where K: Copy, V: Copy {
+    pub fn Entries(self: view) -> List<Entry<K, V>> with no_block, no_suspend, no_io where K: Copy, V: Copy {
         var out: List<Entry<K, V>> = [];
         for i in 0..<Len(self.keys) {
             match self.values[i] {
@@ -1165,7 +1165,7 @@ fn MockScalar(reply: view String) -> Result<I64, I64> {
     return Err(ReadI64(reply.RemovePrefix("{{\"err\":\"").RemoveSuffix("\"}}")).Or(-9000));
 }
 
-pub fn MockRequest() -> Result<I64, I64> {
+pub fn MockRequest() -> Result<I64, I64> with no_block, no_suspend {
     let reply = MockScalar(MockTake("mock_request", 0));
     match reply {
         Ok(value) => { mockLog("mock-io:request:ok:{value}"); },
@@ -1173,7 +1173,7 @@ pub fn MockRequest() -> Result<I64, I64> {
     }
     return reply;
 }
-pub fn MockWriteI64(n: view I64) -> Result<(), I64> {
+pub fn MockWriteI64(n: view I64) -> Result<(), I64> with no_block, no_suspend {
     match MockScalar(MockTake("mock_write_i64", 1)) {
         Ok(value) => {
             mockLog("mock-io:write_i64:{n}:ok");
@@ -1186,7 +1186,7 @@ pub fn MockWriteI64(n: view I64) -> Result<(), I64> {
         }
     }
 }
-pub fn MockReply(status: view I64) -> Result<(), I64> {
+pub fn MockReply(status: view I64) -> Result<(), I64> with no_block, no_suspend {
     match MockScalar(MockTake("mock_reply", 2)) {
         Ok(value) => {
             mockLog("mock-io:reply:{status}:ok");
@@ -1198,7 +1198,7 @@ pub fn MockReply(status: view I64) -> Result<(), I64> {
         }
     }
 }
-pub fn MockReadRecords(r: view MockResource) -> Result<List<Result<I64, I64>>, I64> {
+pub fn MockReadRecords(r: view MockResource) -> Result<List<Result<I64, I64>>, I64> with no_block, no_suspend {
     let reply = MockTake("mock_read_records", 3);
     let id = mockId(r);
     if not reply.StartsWith("{{\"ok\":[") {

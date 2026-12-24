@@ -30,11 +30,11 @@ struct Problema {
     error: String;
 }
 
-pub fn Mal(estado: view I64, motivo: view String) -> Response {
+pub fn Mal(estado: view I64, motivo: view String) -> Response with no_block, no_suspend, no_io {
     return Response.Json(estado, json.Encode(Problema(motivo)).Or("{{}}"));
 }
 
-pub fn DeFallo(f: view Fallo) -> Response {
+pub fn DeFallo(f: view Fallo) -> Response with no_block, no_suspend, no_io {
     let estado = match f {
         Fallo.NoExiste(_) => {
             value: 404;
@@ -49,7 +49,7 @@ pub fn DeFallo(f: view Fallo) -> Response {
     return Mal(estado, nucleo.Explicar(f));
 }
 
-pub fn LeerPedido(cuerpo: view String) -> Result<Pedido, Response> {
+pub fn LeerPedido(cuerpo: view String) -> Result<Pedido, Response> with no_block, no_suspend {
     match json.Decode<Pedido>(cuerpo, maxBytes: 1000) {
         Ok(p) => {
             return Ok(p);
@@ -60,7 +60,7 @@ pub fn LeerPedido(cuerpo: view String) -> Result<Pedido, Response> {
     }
 }
 
-pub fn VerArticulo<A: Tabla<Articulo>, R: Tabla<Reserva>>(a: view Almacen<A, R>, id: view String) -> Response {
+pub fn VerArticulo<A: Tabla<Articulo>, R: Tabla<Reserva>>(a: view Almacen<A, R>, id: view String) -> Response with unrestricted {
     match json.Decode<I64>(id) {
         Ok(n) => {
             match a.Ver(n) {
@@ -89,14 +89,14 @@ pub struct Totales {
     pub Vendidas: I64;
 }
 
-pub fn Sumar(t: edit Totales, a: view Articulo) {
+pub fn Sumar(t: edit Totales, a: view Articulo) with no_alloc, no_block, no_suspend, no_io {
     t.Libres += a.Libres;
     t.Apartadas += a.Apartadas;
     t.Vendidas += a.Vendidas;
 }
 
 /// Un almacén inventado: `cuantos` artículos con `unidades` de cada uno.
-pub fn Llenar<A: Tabla<Articulo>, R: Tabla<Reserva>>(a: edit Almacen<A, R>, cuantos: view I64, unidades: view I64) {
+pub fn Llenar<A: Tabla<Articulo>, R: Tabla<Reserva>>(a: edit Almacen<A, R>, cuantos: view I64, unidades: view I64) with unrestricted {
     for i in 1..=cuantos {
         edit a.Traer(i, "artículo {i}", unidades);
     }

@@ -31,11 +31,11 @@ pub struct Mundo {
     pub Freno: F64;
 }
 
-pub fn Normal() -> Mundo {
+pub fn Normal() -> Mundo with no_block, no_suspend, no_io {
     return Mundo(Dt: 0.002, Gravedad: 9.8, Fuerza: 20000.0, Freno: 0.4);
 }
 
-pub fn Quieto(x: view F64, y: view F64, fijo: view Bool) -> Punto {
+pub fn Quieto(x: view F64, y: view F64, fijo: view Bool) -> Punto with no_alloc, no_block, no_suspend, no_io {
     return Punto(x, y, 0.0, 0.0, 0.0, 0.0, fijo);
 }
 
@@ -75,7 +75,7 @@ pub fn Paso<L: TableLayout>(ps: edit UniqueTableView<Punto, L>, muelles: view Li
 }
 
 /// Una tela de `ancho` por `alto` puntos, clavada por las dos esquinas de arriba.
-pub fn Puntos(ancho: view I64, alto: view I64) -> List<Punto> {
+pub fn Puntos(ancho: view I64, alto: view I64) -> List<Punto> with no_block, no_suspend, no_io {
     var puntos: List<Punto> = [];
     for j in 0..<alto {
         for i in 0..<ancho {
@@ -85,7 +85,7 @@ pub fn Puntos(ancho: view I64, alto: view I64) -> List<Punto> {
     return puntos;
 }
 
-pub fn Muelles(ancho: view I64, alto: view I64) -> List<Muelle> {
+pub fn Muelles(ancho: view I64, alto: view I64) -> List<Muelle> with no_block, no_suspend, no_io {
     var muelles: List<Muelle> = [];
     for j in 0..<alto {
         for i in 0..<ancho {

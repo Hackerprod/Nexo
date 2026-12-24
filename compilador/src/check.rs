@@ -57,8 +57,18 @@ pub enum RBound {
     Cap(Cap),
     /// Trait, sus argumentos y los tipos asociados que la cota fija.
     Trait(usize, Vec<T>, Vec<(u32, T)>),
-    /// `mask`: los efectos que promete no tener.
-    Call { calls: Calls, params: Vec<(Mode, T)>, ret: T, mask: u8 },
+    /// `mask`: los efectos que promete no tener al llamarla.
+    Call { calls: Calls, params: Vec<(Mode, T)>, ret: T, mask: u8, rest: Rest },
+}
+
+/// Lo mismo que `mask`, de las otras operaciones de una función guardada: crearla, copiarla y soltarla.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Rest { pub create: u8, pub copy: u8, pub drop: u8 }
+impl Rest {
+    pub fn of(w: Option<&With>) -> Self {
+        let of = |n: &str| w.and_then(|w| w.ops.iter().find(|o| o.0.name == n)).map_or(0, |o| crate::own::bits(&o.1));
+        Self { create: of("create"), copy: of("copy"), drop: of("drop") }
+    }
 }
 
 /// Parámetros genéricos de una declaración: nombres y cotas. Su índice en
@@ -193,6 +203,8 @@ pub struct ClosureInfo {
     pub caps: Vec<(String, CapMode, T)>,
     /// `Edit`: cambia lo que capturó. `Once`: al llamarla se lleva lo suyo, y ya no queda nada que soltar.
     pub calls: Calls,
+    /// Crearla copia algo que reserva.
+    pub heavy: bool,
     pub func: F,
     /// La función que hace el trabajo del `Future` que devuelve, si se sabe, y los tipos de lo que lleva.
     pub makes: Option<(F, Node, Vec<T>)>,
@@ -276,6 +288,8 @@ pub struct Checker {
     pub notes: Option<RefCell<Notes>>,
     /// Se lee un programa de antes de la 0.8 para ponerlo al día: qué hay que cambiar en él (`migrate.rs`).
     pub old: Option<RefCell<crate::migrate::Edits>>,
+    /// Los contratos que faltan en cada módulo.
+    pub gaps: Vec<(usize, crate::parse::Gap)>,
     /// El texto es un ejemplo escrito dentro de `path`, y no ese archivo.
     example: bool,
     /// Las dependencias cargadas, y la raíz de cada uno.
@@ -394,7 +408,7 @@ impl Checker {
         files: vec![], modules: vec![], types: Types::new(), owners: vec![], fns: vec![], adts: vec![], traits: vec![],
         consts: vec![], defaults: HashMap::new(), aliases: vec![], methods: vec![], closures: vec![], funcs: vec![], instances: HashMap::new(),
         queue: VecDeque::new(), errors: vec![], option: 0, result: 0, alias_stack: vec![], promises: vec![], drafts: HashMap::new(), foreign: vec![], links: vec![],
-        lang: Lang::default(), active: vec![], chosen: HashMap::new(), spoken: HashMap::new(), needs: vec![], operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), dyns: Default::default(), looks: vec![], entry: None, special: Special::default(), threads: false, derived: vec![], physical: false, regions: vec![], index: Index::default(), weights: HashMap::new(), fresh: None, region_here: None, late: HashMap::new(), tasks: false, tests: vec![], not_tests: vec![], fixtures: vec![], wanting: vec![], open: Open::default(), notes: None, old: None, example: false, packages: vec![], python: None,
+        lang: Lang::default(), active: vec![], chosen: HashMap::new(), spoken: HashMap::new(), needs: vec![], operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), dyns: Default::default(), looks: vec![], entry: None, special: Special::default(), threads: false, derived: vec![], physical: false, regions: vec![], index: Index::default(), weights: HashMap::new(), fresh: None, region_here: None, late: HashMap::new(), tasks: false, tests: vec![], not_tests: vec![], fixtures: vec![], wanting: vec![], open: Open::default(), notes: None, old: None, gaps: vec![], example: false, packages: vec![], python: None,
     } }
     /// Toda la biblioteca, sin ningún programa.
     pub fn library() -> Self {
@@ -407,6 +421,9 @@ impl Checker {
     /// El programa ya comprobado, o sus errores.
     pub fn program(mut self, r: R<()>) -> Result<ir::Program, Rejected> {
         if let Err(e) = r { self.errors.push(*e); }
+        // Un contrato que falta no impide mirar lo demás. A un programa de antes se lo pone `migrate.rs`.
+        let gaps = if self.old.is_some() { vec![] } else { self.missing_contracts() };
+        self.errors.extend(gaps);
         if !self.errors.is_empty() {
             let mut seen = HashSet::new();
             self.errors.retain(|e| seen.insert((e.file, e.start, e.end, e.msg.clone())));
@@ -429,6 +446,13 @@ impl Checker {
         if !bad.is_empty() { return Err((p.files, bad)); }
         Ok(p)
     }
+    /// Los contratos que faltan, y si lo demás está bien, lo que cada función cumple hoy.
+    fn missing_contracts(&mut self) -> Vec<Diag> {
+        let gaps = std::mem::take(&mut self.gaps);
+        if gaps.is_empty() { return vec![]; }
+        let kept = if self.errors.is_empty() { crate::own::kept(self) } else { HashMap::new() };
+        gaps.iter().map(|(m, g)| g.diag(self.modules[*m].file, kept.get(&(*m, g.span.start)).map(String::as_str))).collect()
+    }
     fn main_fn(&mut self) -> Option<F> {
         let root = self.root();
         match self.modules[root].items.get("Main") { Some((Item::Fn(f), _)) => self.instances.get(&(*f, vec![])).copied(), _ => None }
@@ -439,7 +463,7 @@ impl Checker {
         self.consts.iter().any(|k| k.func == Some(f) && !self.is_slice(k.decl_ty) && self.items(k.decl_ty).is_some_and(|e| self.types.scalar(e) || e == STRING))
     }
 
-    pub(crate) fn run(&mut self, path: &str, src: &str, want: Want) -> R<()> {
+    pub fn run(&mut self, path: &str, src: &str, want: Want) -> R<()> {
         let need_main = want == Want::Main;
         let mut decls: Decls = vec![];
         self.load_std("prelude", &mut decls)?;
@@ -719,7 +743,7 @@ impl Checker {
         match crate::lex::lex_all(file, src) {
             Ok(toks) => {
                 self.tasks |= toks.iter().any(|t| match &t.tok { crate::lex::Tok::Kw(k) => *k == "async", crate::lex::Tok::Name(n) => TASK_NAMES.contains(&n.as_str()), _ => false });
-                let (ds, bad) = crate::parse::parse_all(file, toks); self.errors.extend(bad); decls.extend(ds.into_iter().map(|d| (id, d))); }
+                let (ds, bad, gaps) = crate::parse::parse_all(file, toks); self.errors.extend(bad); self.gaps.extend(gaps.into_iter().map(|g| (id, g))); decls.extend(ds.into_iter().map(|d| (id, d))); }
             Err(bad) => self.errors.extend(bad),
         }
         Ok(id)
@@ -1517,6 +1541,7 @@ impl Checker {
         Ok(match b {
             Bound::Call { calls, params, ret, with, .. } => RBound::Call {
                 mask: crate::own::mask(with.as_ref()),
+                rest: Rest::of(with.as_ref()),
                 calls: *calls,
                 params: params.iter().map(|(m, t)| Ok((*m, self.ty(t, e)?))).collect::<R<_>>()?,
                 ret: self.ty(ret, e)?,
@@ -2170,6 +2195,8 @@ impl Checker {
         self.bounds_of(t).into_iter().find_map(|b| match b { RBound::Call { calls, params, ret, .. } => Some((params, ret, calls)), _ => None })
     }
     /// Lo que promete llamar a `t`, si es una función recibida.
+    /// Lo que promete la cota de una función recibida de crearla, copiarla y soltarla.
+    pub fn call_rest(&mut self, t: T) -> Rest { self.bounds_of(t).into_iter().find_map(|b| match b { RBound::Call { rest, .. } => Some(rest), _ => None }).unwrap_or_default() }
     pub fn call_mask(&mut self, t: T) -> Option<u8> { self.bounds_of(t).into_iter().find_map(|b| match b { RBound::Call { mask, .. } => Some(mask), _ => None }) }
 
     /// Un método de `extend`: `(bloque, función, argumentos genéricos ya fijados)`.

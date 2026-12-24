@@ -90,22 +90,22 @@ pub struct Pila<T: Copy> {
     tope: I64;
 }
 
-pub fn NuevaPila<T: Copy>(tope: view I64) -> Pila<T> {
+pub fn NuevaPila<T: Copy>(tope: view I64) -> Pila<T> with no_alloc, no_io {
     return Pila<T>([], tope);
 }
 
 extend Pila<T> {
-    pub fn Poner(self: edit, x: view T) -> Bool {
+    pub fn Poner(self: edit, x: view T) -> Bool with no_io {
         if Len(self.datos) >= self.tope {
             return false;
         }
         Push(edit self.datos, x);
         return true;
     }
-    pub fn Quitar(self: edit) -> Option<T> {
+    pub fn Quitar(self: edit) -> Option<T> with no_alloc, no_io {
         return Pop(edit self.datos);
     }
-    pub fn Cuantos(self: view) -> I64 {
+    pub fn Cuantos(self: view) -> I64 with no_alloc, no_io {
         return Len(self.datos);
     }
 }
@@ -124,7 +124,7 @@ fn module(k: usize, r: &mut Rng) -> String {
     // La única función de otro módulo que se llama es barata, para que ejecutarlo todo lo sea también.
     if k > 0 { let uses = m.out.split("use super.m").nth(1).unwrap().split(';').next().unwrap().to_owned(); m.calls.push(format!("m{uses}.Ajustar(n)")); }
     let calls: String = m.calls.iter().map(|c| format!("    t = comun.Mezclar(t, {c});\n")).collect();
-    let _ = write!(m.out, "/// Usa todo lo del módulo y devuelve una cuenta.\npub fn Ejecutar(n: view I64) -> I64 {{\n    var t = n;\n{calls}    return t;\n}}\n");
+    let _ = write!(m.out, "/// Usa todo lo del módulo y devuelve una cuenta.\npub fn Ejecutar(n: view I64) -> I64 with unrestricted {{\n    var t = n;\n{calls}    return t;\n}}\n");
     m.out
 }
 
@@ -277,7 +277,7 @@ fn Mayor{k}<T: Order and Copy>(xs: view List<T>, defecto: view T) -> T {{
     return mejor;
 }}
 
-fn Plegar{k}<T, F: Call(view I64, view T) -> I64>(xs: view List<T>, f: view F) -> I64 {{
+fn Plegar{k}<T, F: Call(view I64, view T) -> I64 with {{call(no_io)}}>(xs: view List<T>, f: view F) -> I64 {{
     var t = {a};
     for x in xs {{
         t = f(t, x);
@@ -308,7 +308,7 @@ fn Generico{k}(n: view I64) -> I64 {{
         let public = i == 0;
         let name = if public { "Ajustar".into() } else { format!("Paso{i}") };
         let y = self.n(500) + k;
-        let _ = writeln!(self.out, "{}fn {name}(a: view I64) -> I64 {{\n    var x = a;\n    var y = {y};", if public { "pub " } else { "" });
+        let _ = writeln!(self.out, "{}fn {name}(a: view I64) -> I64{} {{\n    var x = a;\n    var y = {y};", if public { "pub " } else { "" }, if public { " with unrestricted" } else { "" });
         let mut vars = vec!["x".to_owned(), "y".to_owned()];
         for j in 0..3 + self.r.below(6) { self.stmt(1, j, &mut vars); }
         let _ = writeln!(self.out, "    return comun.Mezclar(x, y);\n}}\n");

@@ -19,16 +19,16 @@ struct Pila<T> {
 }
 
 extend Pila<T> {
-    fn Ver<R, F: Call(view Slice<T>) -> R>(self: view, mirar: view F) -> R {
+    fn Ver<R, F: Call(view Slice<T>) -> R with {call(unrestricted)}>(self: view, mirar: view F) -> R {
         return mirar(self.b[0..<mem.Filled(self.b)]);
     }
-    fn Cambiar<F: CallMut(edit Slice<T>) -> ()>(self: edit, f: move F) {
+    fn Cambiar<F: CallMut(edit Slice<T>) -> () with {call(unrestricted)}>(self: edit, f: move F) {
         let n = mem.Filled(self.b);
         edit f(edit self.b[0..<n]);
     }
 }
 
-pub fn Probar() {
+pub fn Probar() with no_block, no_suspend {
     var b = mem.Allocate<I64>(8);
     for i in [0, 1, 2, 4, 5, 6, 7] {
         mem.Init(edit b, i, i + 1);

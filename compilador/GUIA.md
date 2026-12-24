@@ -207,14 +207,14 @@ Luis
 
 Un argumento se puede dar por su nombre, y un parámetro puede llevar un valor por defecto. Una función que recibe otra
 lo dice con un parámetro de tipo: `Call` si solo la llama, `CallMut` si además le deja cambiar lo que capturó y `CallOnce` si la llama una
-vez y se la queda.
+vez y se la queda. Detrás va qué exige de ella: `with {call(unrestricted)}` es que no exige nada.
 
 ```nexo
 fn Repetir(texto: view String, veces: view I64 = 2) -> String {
     return texto.Repeat(veces);
 }
 
-fn Contar<F: Call(view I64) -> Bool>(xs: view List<I64>, vale: view F) -> I64 {
+fn Contar<F: Call(view I64) -> Bool with {call(unrestricted)}>(xs: view List<I64>, vale: view F) -> I64 {
     var n = 0;
     for x in xs {
         if vale(x) {
@@ -250,13 +250,13 @@ Una closure lee lo de fuera sin decir nada. Para cambiarlo lo lista todo delante
 `edit`. Mientras exista tiene prestado lo que captura: suéltala con `Drop`, o créala en la misma llamada que la usa, si quien
 la recibe la pide con `view` o `move`. Con `copy` o `move` se queda su propio valor, y así puede guardarse en un struct, `Boton<F>`, o entregarse con `move`. Una que es
 campo se llama con paréntesis: `(boton.accion)(3)`. Una función devuelve otra con
-`dyn`: `fn Sumador(n: view I64) -> dyn (Call(view I64) -> I64)`, y dentro `return fn [copy n](x: view I64) -> I64 { … };`.
+`dyn`: `fn Sumador(n: view I64) -> dyn (Call(view I64) -> I64 with {call(unrestricted)})`, y dentro `return fn [copy n](x: view I64) -> I64 { … };`.
 
 Una closure que entrega lo que capturó, con `move` o con `Drop`, sirve para una sola llamada y se escribe `move f(…)`. Quien
 la recibe la pide con `CallOnce`, y con eso le vale cualquiera:
 
 ```nexo
-fn ConAviso<F: CallOnce() -> List<String>>(nombre: view String, hacer: move F) -> List<String> {
+fn ConAviso<F: CallOnce() -> List<String> with {call(unrestricted)}>(nombre: view String, hacer: move F) -> List<String> {
     Print("empieza {nombre}");
     return move hacer();
 }
@@ -392,12 +392,12 @@ pub struct Articulo {
     pub Nombre: String;
     pub Centimos: I64;
 }
-pub fn Euros(centimos: view I64) -> String { … }
+pub fn Euros(centimos: view I64) -> String with no_io { … }
 ```
 
 Solo sale de un módulo lo que lleva `pub`, y en los campos también. Un struct con algún campo privado se crea desde su
 módulo: dale una función que lo devuelva. Cada archivo escribe los `use` que necesita. `String`, `List`, `Option`, `Result`,
-`Map` y `Print` están siempre.
+`Map` y `Print` están siempre. Una función `pub` dice con `with` qué promete: está en «Promesas de una función».
 
 ## Mapas
 
@@ -544,7 +544,7 @@ Vector(x: 11, y: 22)
 
 Una lista es de un solo tipo. `dyn Trait` es un tipo en el que cabe cualquiera que cumpla ese trait, así que una lista
 de `dyn` guarda juntos valores distintos, y cada uno responde lo suyo. `dyn (A and B)` pide las dos cosas, y
-`dyn (Call(view I64) -> I64)` guarda funciones.
+`dyn (Call(view I64) -> I64 with {call(unrestricted)})` guarda funciones.
 
 ```nexo
 trait Pago {
@@ -600,7 +600,7 @@ fn Main() {
     }
     let suelto = Tarjeta(8, 2);
     Mostrar(suelto);
-    let pasos: List<dyn (Call(view I64) -> I64)> = [fn(x: view I64) {
+    let pasos: List<dyn (Call(view I64) -> I64 with {call(unrestricted)})> = [fn(x: view I64) {
         return x + 1;
     }, fn(x: view I64) {
         return x * 10;
@@ -802,8 +802,53 @@ fn Main() {
 En una función genérica, cerrar un `T` o llamar a un método de su trait cuenta como si pudiera hacer de todo: pide `Copy`
 o recibe el valor con `view`, y escribe la promesa también en el trait.
 
-`no_alloc` es no reservar memoria; `no_heap_alloc`, lo mismo pero deja usar una región ya abierta; `no_io`, no leer ni escribir fuera; `no_block`, no esperar. Sin `with` no se promete
-nada.
+| Promesa | Qué no hace |
+|---|---|
+| `no_alloc` | Reservar memoria. `no_heap_alloc` es lo mismo, pero deja usar una región ya abierta |
+| `no_io` | Leer ni escribir fuera del programa |
+| `no_block` | Quedarse esperando a algo de fuera, como un archivo o una conexión |
+| `no_suspend` | Pararse a mitad, como un generador |
+| `unrestricted` | No promete nada. Va sola |
+
+**Una función `pub` siempre lleva `with`**, porque quien la usa necesita saber qué puede hacer. Si falta, el error dice lo que la
+función cumple hoy. Es una promesa: escribe solo lo que vayas a mantener, y `with unrestricted` si no quieres prometer nada. En una
+que no es `pub`, y en los métodos de un trait, es opcional.
+
+**Una función recibida también**, sea `pub` o no quien la recibe. Aquí se dice por operaciones: `call` es llamarla, `create`
+crearla con lo que captura, `copy` copiarla y `drop` soltarla. Si es parte de algo `pub`, se dicen las cuatro; si no, basta `call`.
+
+```nexo
+fn Sumar<F: Call(view I64) -> I64 with {call(no_alloc, no_io)}>(xs: view List<I64>, valor: view F) -> I64 with no_alloc, no_io {
+    var total = 0;
+    for x in xs {
+        total += valor(x);
+    }
+    return total;
+}
+
+fn Main() {
+    let precio = 3;
+    Print(Sumar([1, 2, 3], fn(x: view I64) -> I64 {
+        return x * precio;
+    }));
+}
+```
+```salida
+18
+```
+
+`Sumar` puede prometer `no_alloc` porque se lo exige a la función que recibe. Si a esa llamada se le da una que imprime o que crea una
+lista, el error señala esa función. Con `pub` delante, el contrato de `F` sería
+`with {create(unrestricted), copy(unrestricted), call(no_alloc, no_io), drop(unrestricted)}`.
+
+**Una `async` y `pub`** dice las cuatro operaciones de su trabajo: `create` es prepararlo, `resume` hacerlo, `cancel` cancelarlo y
+`drop` soltarlo sin empezar.
+
+```
+pub async fn Esperar(ms: view I64) with {create(no_io), resume(no_io), cancel(unrestricted), drop(unrestricted)} {
+    await task.Sleep(ms);
+}
+```
 
 ### Dónde reserva memoria cada función
 
@@ -1855,17 +1900,17 @@ pub struct Pila<T> {
     sitios: mem.RawAllocation<T>;
 }
 
-pub fn Nueva<T>(caben: view I64) -> Pila<T> { return Pila(mem.Allocate<T>(caben)); }
+pub fn Nueva<T>(caben: view I64) -> Pila<T> with no_block, no_suspend, no_io { return Pila(mem.Allocate<T>(caben)); }
 
 extend Pila<T> {
-    pub fn Len(self: view) -> I64 { return mem.Filled(self.sitios); }
-    pub fn Mete(self: edit, valor: move T) -> Bool {
+    pub fn Len(self: view) -> I64 with no_alloc, no_block, no_suspend, no_io { return mem.Filled(self.sitios); }
+    pub fn Mete(self: edit, valor: move T) -> Bool with no_suspend {
         let n = self.Len();
         if n == mem.Capacity(self.sitios) { return false; }
         mem.Init(edit self.sitios, n, move valor);
         return true;
     }
-    pub fn Saca(self: edit) -> Option<T> {
+    pub fn Saca(self: edit) -> Option<T> with no_alloc, no_block, no_suspend, no_io {
         if self.Len() == 0 { return None; }
         return Some(mem.Take(edit self.sitios, self.Len() - 1));
     }
@@ -1947,9 +1992,11 @@ fn Main() {
 @close("panel_cerrar") pub struct Panel;                     // puntero de C que se cierra solo
 pub struct Boton;                                            // puntero de C que no hay que cerrar
 
-@extern("panel_abrir") pub fn Abrir(titulo: view String) -> Panel;
+@extern("panel_abrir") pub fn Abrir(titulo: view String) -> Panel with unrestricted;
 extend Panel {
-    @extern("panel_al_pulsar") pub fn AlPulsar<F: CallMut(view I32) -> ()>(self: edit, aviso: move F);
+    @extern("panel_al_pulsar") pub fn AlPulsar<F: CallMut(view I32) -> () with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(
+        self: edit, aviso: move F
+    ) with unrestricted;
 }
 ```
 
@@ -1977,6 +2024,9 @@ Una closure que cambia lo que capturó con `copy` o `move` guarda su propio esta
 `nexo run` compila antes estos programas, así que necesita un compilador de C. No se admiten funciones con un número
 variable de argumentos ni avisos desde otro hilo: para eso, escribe un archivo `.c` que haga de puente.
 
+De lo que hace una función de C, Nexo solo sabe lo que diga su `with`, y se lo cree. Con `unrestricted` cuenta como si pudiera
+hacer de todo.
+
 ## Usar Nexo desde Python
 
 `nexo build --python` crea un módulo con las funciones `pub` de un archivo. Sirve para escribir en Nexo la parte que en Python
@@ -1985,7 +2035,7 @@ va lenta y dejar el resto como está.
 ```
 // cuentas.n
 /// La media, o un error si no hay datos.
-pub fn Media(datos: view List<F64>) -> Result<F64, String> {
+pub fn Media(datos: view List<F64>) -> Result<F64, String> with no_io {
     if datos.Len() == 0 {
         return Err("no hay datos");
     }
@@ -2336,7 +2386,7 @@ textos y los paréntesis quedan como los escribiste.
 | `nexo fmt carpeta` | A todos los `.n` de la carpeta y de las que tiene dentro, menos las ocultas |
 | `nexo fmt carpeta --check` | No escribe nada. Dice cuáles no tienen la forma y termina con código 1 |
 | `nexo fmt a.n --fix-names` | Además cambia los nombres que no siguen la convención, en todo el programa |
-| `nexo fmt a.n --add-contracts` | Además añade `with unrestricted` a las funciones públicas sin contrato |
+| `nexo fmt a.n --add-contracts` | Además escribe los contratos que faltan, sin prometer nada |
 | `nexo fmt a.n --migrate` | Solo pone al día un programa de antes de la 0.8. No le da forma |
 
 ```
@@ -2398,8 +2448,8 @@ Con `--check` solo dice qué archivos faltan.
 
 ### Añadir los contratos
 
-`with` es opcional por ahora y será obligatorio en las funciones públicas antes de la 1.0. `--add-contracts` escribe
-`with unrestricted` donde falte: no promete nada, así que el programa hace lo mismo. Con `--check` solo dice dónde falta.
+Sin `with` en una función `pub`, o en una función recibida, un programa no compila. `--add-contracts` lo escribe donde falte con
+`unrestricted`: no promete nada, así que el programa hace lo mismo. Con `--check` solo dice dónde falta.
 
 ## La biblioteca
 

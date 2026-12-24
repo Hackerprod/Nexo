@@ -11,10 +11,10 @@ pub struct Trust {
 }
 extend Trust {
     // Las autoridades en las que confía el sistema, como un navegador. Es lo que se usa si no se dice nada.
-    pub fn System() -> Trust { return Trust([]); }
+    pub fn System() -> Trust with no_block, no_suspend, no_io { return Trust([]); }
     // Solo estas, en PEM: `-----BEGIN CERTIFICATE-----`… Sirve para una autoridad propia y para un servidor de pruebas que
     // se firma su certificado, dando ese mismo.
-    pub fn Only(pem: view String) -> Result<Trust, I64> {
+    pub fn Only(pem: view String) -> Result<Trust, I64> with no_block, no_suspend {
         let roots = Certificates(pem)?;
         if Len(roots) == 0 { return Err(Note("falta `-----BEGIN CERTIFICATE-----`", -9527)); }
         return Ok(Trust(move roots));
@@ -30,13 +30,13 @@ pub struct Identity {
 }
 extend Identity {
     // En PEM, como los da cualquier autoridad: el certificado del servidor el primero y su clave sin contraseña.
-    pub fn New(certificates: view String, key: view String) -> Result<Identity, I64> {
+    pub fn New(certificates: view String, key: view String) -> Result<Identity, I64> with no_block, no_suspend {
         let all = Certificates(certificates)?;
         if Len(all) == 0 { return Err(Note("falta `-----BEGIN CERTIFICATE-----`", -9526)); }
         return Ok(Identity(move all, PrivateKey(key)?));
     }
     // Lo mismo, desde dos archivos. Puede ser el mismo si lleva las dos cosas.
-    pub fn Load(certificatesPath: view String, keyPath: view String) -> Result<Identity, I64> {
+    pub fn Load(certificatesPath: view String, keyPath: view String) -> Result<Identity, I64> with no_suspend {
         return Identity.New(fs.ReadText(certificatesPath)?, fs.ReadText(keyPath)?);
     }
 }

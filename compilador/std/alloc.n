@@ -47,7 +47,7 @@ pub struct Budget {
 
 @extern("arena_tag") fn NextTag() -> I64;
 
-pub fn NewBudget(limit: view I64) -> Budget {
+pub fn NewBudget(limit: view I64) -> Budget with no_block, no_suspend, no_io {
     if limit < 0 { Fail("un tope de memoria no puede ser de {limit} bytes"); }
     return Budget(limit: limit, used: 0, peak: 0, id: NextTag());
 }

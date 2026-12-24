@@ -10,7 +10,7 @@ pub struct Lista<T, A: Allocator<T>> {
     asignador: A;
 }
 
-pub fn Nueva<T, A: Allocator<T>>(asignador: move A) -> Lista<T, A> {
+pub fn Nueva<T, A: Allocator<T>>(asignador: move A) -> Lista<T, A> with no_alloc, no_block, no_suspend, no_io {
     return Lista(mem.Empty(), move asignador);
 }
 
@@ -23,7 +23,7 @@ impl<T, A: Allocator<T>> Resource for Lista<T, A> {
 }
 
 extend Lista<T, A> {
-    pub fn Len(self: view) -> I64 {
+    pub fn Len(self: view) -> I64 with no_alloc, no_block, no_suspend, no_io {
         return mem.Filled(self.sitios);
     }
     fn Crece(self: edit) -> Result<(), I64> {
@@ -31,7 +31,7 @@ extend Lista<T, A> {
         return edit self.asignador.Resize(edit self.sitios, if hay < 4 then 4 else hay * 2);
     }
     // Err(-9901) si no hay sitio ni más memoria. Entonces la lista queda como estaba.
-    pub fn TryPush(self: edit, valor: move T) -> Result<(), I64> {
+    pub fn TryPush(self: edit, valor: move T) -> Result<(), I64> with no_suspend {
         let n = mem.Filled(self.sitios);
         if n == mem.Capacity(self.sitios) {
             (edit self.Crece())?;
@@ -39,14 +39,14 @@ extend Lista<T, A> {
         mem.Init(edit self.sitios, n, move valor);
         return Ok(());
     }
-    pub fn Push(self: edit, valor: move T) {
+    pub fn Push(self: edit, valor: move T) with no_suspend, no_io {
         let n = mem.Filled(self.sitios);
         if n == mem.Capacity(self.sitios) and (edit self.Crece()).IsErr() {
             Fail("no queda memoria para la lista");
         }
         mem.Init(edit self.sitios, n, move valor);
     }
-    pub fn Pop(self: edit) -> Option<T> {
+    pub fn Pop(self: edit) -> Option<T> with no_alloc, no_block, no_suspend, no_io {
         let n = mem.Filled(self.sitios);
         if n == 0 {
             return None;
@@ -54,7 +54,7 @@ extend Lista<T, A> {
         return Some(mem.Take(edit self.sitios, n - 1));
     }
     // Quita el valor `i` y adelanta los que van detrás.
-    pub fn RemoveAt(self: edit, i: view I64) -> T {
+    pub fn RemoveAt(self: edit, i: view I64) -> T with no_alloc, no_block, no_suspend, no_io {
         let n = mem.Filled(self.sitios);
         let fuera = mem.Take(edit self.sitios, i);
         for k in i + 1..<n {
@@ -63,25 +63,25 @@ extend Lista<T, A> {
         }
         return move fuera;
     }
-    pub fn Vaciar(self: edit) {
+    pub fn Vaciar(self: edit) with no_suspend {
         var i = mem.Filled(self.sitios);
         while i > 0 {
             i -= 1;
             Drop(mem.Take(edit self.sitios, i));
         }
     }
-    pub fn Get(self: view, i: view I64) -> T where T: Copy {
+    pub fn Get(self: view, i: view I64) -> T with no_block, no_suspend, no_io where T: Copy {
         return self.sitios[i];
     }
-    pub fn Set(self: edit, i: view I64, valor: move T) {
+    pub fn Set(self: edit, i: view I64, valor: move T) with no_suspend {
         self.sitios[i] = move valor;
     }
     // Pasa los valores a `mirar` sin copiarlos.
-    pub fn Ver<R, F: Call(view Slice<T>) -> R>(self: view, mirar: view F) -> R {
+    pub fn Ver<R, F: Call(view Slice<T>) -> R with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: view, mirar: view F) -> R with unrestricted {
         return mirar(self.sitios[0..<mem.Filled(self.sitios)]);
     }
     // Lo mismo, para cambiarlos donde están.
-    pub fn Cambiar<F: CallMut(edit Slice<T>) -> ()>(self: edit, cambiar: move F) {
+    pub fn Cambiar<F: CallMut(edit Slice<T>) -> () with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: edit, cambiar: move F) with unrestricted {
         let n = mem.Filled(self.sitios);
         edit cambiar(edit self.sitios[0..<n]);
     }

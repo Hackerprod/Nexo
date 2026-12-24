@@ -1,5 +1,5 @@
 // D11 §5.1. Una closure `async` es siempre de un solo uso, aunque no capture nada.
 //! NX-E1113 `Pedir(async fn []() -> I64 { return 1; })`
 use std.task;
-fn Pedir<F: Call() -> Future<I64>>(f: view F) -> I64 { return task.Run(f()) + task.Run(f()); }
+fn Pedir<F: Call() -> Future<I64> with {call(unrestricted)}>(f: view F) -> I64 { return task.Run(f()) + task.Run(f()); }
 fn Main() { Print(Pedir(async fn []() -> I64 { return 1; })); }

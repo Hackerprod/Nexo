@@ -1,0 +1,4 @@
+// D12 §4. La forma corta habla solo de `resume`: no basta en una `async` pública.
+//! NX-E1202 `F`
+pub async fn F() -> I64 with no_io { return 1; }
+fn Main() { }
