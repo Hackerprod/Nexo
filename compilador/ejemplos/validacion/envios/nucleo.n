@@ -1,0 +1,147 @@
+// Lo que el programa sabe de envíos: qué es un registro válido, cómo se agrupan y qué se cuenta de cada grupo.
+// No lee archivos ni escribe en pantalla, así que lo usan igual la orden, las pruebas y Python.
+use std.map;
+use std.math;
+use std.parse;
+
+// ---------- Un registro ----------
+
+/// Por qué no vale una línea.
+@derive(Format, PartialEq, Hash)
+pub enum Motivo {
+    FaltanCampos(I64),
+    SinGuia,
+    PaisDesconocido(String),
+    NoEsNumero(String),
+    FueraDeRango(String)
+}
+
+@derive(Format, PartialEq)
+pub struct Envio {
+    pub Guia: String;
+    pub Pais: String;
+    pub Gramos: I64;
+    pub Centimos: I64;
+    pub Entregado: Bool;
+}
+
+pub const Paises: Array<String> = comptime ["AR", "BR", "CL", "CO", "CU", "DO", "EC", "GT", "HN", "MX", "PE", "VE"];
+
+const pesoMaximo: I64 = comptime 70000;
+
+fn Numero(campo: view String, maximo: view I64) -> Result<I64, Motivo> {
+    match parse.I64(campo.Trim()) {
+        Ok(n) => {
+            if n < 0 or n > maximo {
+                return Err(Motivo.FueraDeRango(campo));
+            }
+            return Ok(n);
+        },
+        Err(_) => {
+            return Err(Motivo.NoEsNumero(campo));
+        }
+    }
+}
+
+/// `guía;país;gramos;céntimos;entregado`, por ejemplo `A-17;MX;1250;1899;si`.
+pub fn LeerLinea(linea: view String) -> Result<Envio, Motivo> {
+    let campos = linea.Split(";");
+    if campos.Len() != 5 {
+        return Err(Motivo.FaltanCampos(campos.Len()));
+    }
+    let guia = campos[0].Trim();
+    if guia.IsEmpty() {
+        return Err(Motivo.SinGuia);
+    }
+    let pais = campos[1].Trim().ToUpper();
+    if not Paises.Contains(pais) {
+        return Err(Motivo.PaisDesconocido(pais));
+    }
+    let gramos = Numero(campos[2], pesoMaximo)?;
+    let centimos = Numero(campos[3], 100000000)?;
+    return Ok(Envio(Guia: guia, Pais: pais, Gramos: gramos, Centimos: centimos, Entregado: campos[4].Trim().ToLower() == "si"));
+}
+
+// ---------- Agrupar ----------
+
+@derive(Format, PartialEq, JsonEncode)
+pub struct Grupo {
+    pub Pais: String;
+    pub Envios: I64;
+    pub Entregados: I64;
+    pub Gramos: I64;
+    pub Centimos: I64;
+    pub MasPesado: I64;
+}
+
+@derive(Format, PartialEq)
+pub struct Rechazo {
+    pub Linea: I64;
+    pub Motivo: Motivo;
+}
+
+pub struct Resumen {
+    grupos: Map<String, Grupo>;
+    pub Rechazos: Array<Rechazo>;
+    pub Leidas: I64;
+}
+
+pub fn Nuevo() -> Resumen {
+    return Resumen(grupos: map.New<String, Grupo>(), Rechazos: [], Leidas: 0);
+}
+
+extend Resumen {
+    /// Lee una línea y la suma a su país, o la apunta como rechazada. Las vacías y las que empiezan por `#` no cuentan.
+    pub fn Apuntar(self: edit, linea: view String) {
+        self.Leidas += 1;
+        if linea.Trim().IsEmpty() or linea.StartsWith("#") {
+            return;
+        }
+        match LeerLinea(linea) {
+            Ok(e) => {
+                edit self.grupos.EditOr(e.Pais, Grupo(e.Pais, 0, 0, 0, 0, 0), fn(g: edit) {
+                    g.Envios += 1;
+                    g.Entregados += if e.Entregado then 1 else 0;
+                    g.Gramos += e.Gramos;
+                    g.Centimos += e.Centimos;
+                    g.MasPesado = math.Max(g.MasPesado, e.Gramos);
+                });
+            },
+            Err(motivo) => {
+                edit self.Rechazos.Push(Rechazo(self.Leidas, motivo));
+            }
+        }
+    }
+
+    /// Los países, del que más ingresa al que menos.
+    pub fn Grupos(self: view) -> Array<Grupo> {
+        var todos = self.grupos.Values();
+        edit todos.SortBy(fn(g: view) {
+            return g.Pais;
+        });
+        edit todos.SortBy(fn(g: view) {
+            return g.Centimos;
+        }, descending: true);
+        return todos;
+    }
+}
+
+// ---------- Pruebas ----------
+
+fn TestLineas() {
+    AssertEq(LeerLinea("A-1; mx ;1250;1899;si"), Ok(Envio("A-1", "MX", 1250, 1899, true)));
+    AssertEq(LeerLinea("A-1;MX;1250"), Err(Motivo.FaltanCampos(3)));
+    AssertEq(LeerLinea(" ;MX;1;1;no"), Err(Motivo.SinGuia));
+    AssertEq(LeerLinea("A;ZZ;1;1;no"), Err(Motivo.PaisDesconocido("ZZ")));
+    AssertEq(LeerLinea("A;MX;1,5;1;no"), Err(Motivo.NoEsNumero("1,5")));
+    AssertEq(LeerLinea("A;MX;70001;1;no"), Err(Motivo.FueraDeRango("70001")));
+}
+
+fn TestAgrupa() {
+    var r = Nuevo();
+    for linea in ["# guía;país", "a;MX;10;100;si", "b;CU;20;300;no", "c;MX;30;50;no", "", "d;XX;1;1;si"] {
+        edit r.Apuntar(linea);
+    }
+    AssertEq(r.Grupos(), [Grupo("CU", 1, 0, 20, 300, 20), Grupo("MX", 2, 1, 40, 150, 30)]);
+    AssertEq(r.Rechazos, [Rechazo(6, Motivo.PaisDesconocido("XX"))]);
+}
