@@ -1,0 +1,667 @@
+// Un intérprete de un lenguaje pequeño: variables, funciones, si, mientras y aritmética.
+//   nexo run interprete.n datos/factorial.mini
+use std.app;
+use std.cli;
+use std.fs;
+use std.map;
+use std.math;
+use std.parse;
+use std.text;
+
+// ---------- Tokens ----------
+
+@derive(Format, PartialEq)
+enum Clase {
+    Numero(F64),
+    Nombre(String),
+    Texto(String),
+    Signo(String),
+    Fin
+}
+
+@derive(Format)
+struct Token {
+    clase: Clase;
+    linea: I64;
+}
+
+struct Lector {
+    letras: Array<String>;
+    pos: I64;
+    linea: I64;
+}
+
+fn EsDigito(c: view String) -> Bool {
+    return c >= "0" and c <= "9";
+}
+
+fn EsLetra(c: view String) -> Bool {
+    return (c >= "a" and c <= "z") or (c >= "A" and c <= "Z") or c == "_";
+}
+
+extend Lector {
+    fn Mirar(self: view, cuanto: view I64) -> String {
+        return self.letras.Get(self.pos + cuanto).Or("");
+    }
+
+    fn Siguiente(self: edit) -> Result<Token, app.Error> {
+        while true {
+            let c = self.Mirar(0);
+            if c == "\n" {
+                self.linea += 1;
+                self.pos += 1;
+            } else if c == " " or c == "\t" or c == "\r" {
+                self.pos += 1;
+            } else if c == "#" {
+                while self.Mirar(0) != "\n" and self.Mirar(0) != "" {
+                    self.pos += 1;
+                }
+            } else {
+                break;
+            }
+        }
+        let c = self.Mirar(0);
+        if c == "" {
+            return Ok(Token(Clase.Fin, self.linea));
+        }
+        if EsDigito(c) {
+            var escrito = "";
+            while EsDigito(self.Mirar(0)) or self.Mirar(0) == "." {
+                edit escrito.Append(self.Mirar(0));
+                self.pos += 1;
+            }
+            return Ok(Token(Clase.Numero(parse.F64(escrito)?), self.linea));
+        }
+        if EsLetra(c) {
+            var nombre = "";
+            while EsLetra(self.Mirar(0)) or EsDigito(self.Mirar(0)) {
+                edit nombre.Append(self.Mirar(0));
+                self.pos += 1;
+            }
+            return Ok(Token(Clase.Nombre(nombre), self.linea));
+        }
+        if c == "\"" {
+            self.pos += 1;
+            var dentro = "";
+            while self.Mirar(0) != "\"" {
+                if self.Mirar(0) == "" {
+                    return Err(app.Fail("línea {self.linea}: texto sin cerrar"));
+                }
+                edit dentro.Append(self.Mirar(0));
+                self.pos += 1;
+            }
+            self.pos += 1;
+            return Ok(Token(Clase.Texto(dentro), self.linea));
+        }
+        let doble = "{c}{self.Mirar(1)}";
+        if ["==", "!=", "<=", ">="].Contains(doble) {
+            self.pos += 2;
+            return Ok(Token(Clase.Signo(doble), self.linea));
+        }
+        if "+-*/%<>=(){{}},;".Contains(c) {
+            self.pos += 1;
+            return Ok(Token(Clase.Signo(c), self.linea));
+        }
+        return Err(app.Fail("línea {self.linea}: no entiendo '{c}'"));
+    }
+}
+
+fn Letras(fuente: view String) -> Array<String> {
+    var salida: Array<String> = [];
+    for c in fuente.Scalars() {
+        edit salida.Push(text.FromScalars([c]).Or(""));
+    }
+    return salida;
+}
+
+fn Trocear(fuente: view String) -> Result<Array<Token>, app.Error> {
+    var lector = Lector(letras: Letras(fuente), pos: 0, linea: 1);
+    var salida: Array<Token> = [];
+    while true {
+        let t = edit lector.Siguiente()?;
+        let fin = t.clase == Clase.Fin;
+        edit salida.Push(t);
+        if fin {
+            break;
+        }
+    }
+    return Ok(salida);
+}
+
+// ---------- Árbol ----------
+
+enum Expr {
+    Numero(F64),
+    Texto(String),
+    Variable(String, I64),
+    Opuesto(Array<Expr>),
+    Binaria(String, Array<Expr>, I64),
+    Llamada(String, Array<Expr>, I64)
+}
+
+enum Orden {
+    Asigna(String, Expr),
+    Si(Expr, Array<Orden>, Array<Orden>),
+    Mientras(Expr, Array<Orden>),
+    Escribe(Expr),
+    Devuelve(Expr),
+    Suelta(Expr)
+}
+
+struct Funcion {
+    parametros: Array<String>;
+    cuerpo: Array<Orden>;
+}
+
+struct Programa {
+    funciones: Map<String, Funcion>;
+    ordenes: Array<Orden>;
+}
+
+struct Analizador {
+    tokens: Array<Token>;
+    pos: I64;
+}
+
+fn Fuerza(signo: view String) -> I64 {
+    return match signo {
+        "==" => {
+            value: 1;
+        },
+        "!=" => {
+            value: 1;
+        },
+        "<" => {
+            value: 2;
+        },
+        ">" => {
+            value: 2;
+        },
+        "<=" => {
+            value: 2;
+        },
+        ">=" => {
+            value: 2;
+        },
+        "+" => {
+            value: 3;
+        },
+        "-" => {
+            value: 3;
+        },
+        "*" => {
+            value: 4;
+        },
+        "/" => {
+            value: 4;
+        },
+        "%" => {
+            value: 4;
+        },
+        _ => {
+            value: 0;
+        }
+    };
+}
+
+extend Analizador {
+    fn Actual(self: view) -> Token {
+        return self.tokens[self.pos];
+    }
+
+    fn EsSigno(self: view, signo: view String) -> Bool {
+        return self.Actual().clase == Clase.Signo(signo);
+    }
+
+    fn EsPalabra(self: view, palabra: view String) -> Bool {
+        return self.Actual().clase == Clase.Nombre(palabra);
+    }
+
+    fn Error(self: view, esperado: view String) -> app.Error {
+        let t = self.Actual();
+        return app.Fail("línea {t.linea}: esperaba {esperado} y encontré {t.clase}");
+    }
+
+    fn Exigir(self: edit, signo: view String) -> Result<(), app.Error> {
+        if not self.EsSigno(signo) {
+            return Err(self.Error("'{signo}'"));
+        }
+        self.pos += 1;
+        return Ok(());
+    }
+
+    fn Nombre(self: edit) -> Result<String, app.Error> {
+        match self.Actual().clase {
+            Clase.Nombre(n) => {
+                self.pos += 1;
+                return Ok(n);
+            },
+            _ => {
+                return Err(self.Error("un nombre"));
+            }
+        }
+    }
+
+    fn Expresion(self: edit, minima: view I64) -> Result<Expr, app.Error> {
+        var izquierda = edit self.Unidad()?;
+        while true {
+            let t = self.Actual();
+            let signo = match t.clase {
+                Clase.Signo(s) => {
+                    value: s;
+                },
+                _ => {
+                    value: "";
+                }
+            };
+            let fuerza = Fuerza(signo);
+            if fuerza == 0 or fuerza <= minima {
+                break;
+            }
+            self.pos += 1;
+            let derecha = edit self.Expresion(fuerza)?;
+            izquierda = Expr.Binaria(signo, [izquierda, derecha], t.linea);
+        }
+        return Ok(izquierda);
+    }
+
+    fn Unidad(self: edit) -> Result<Expr, app.Error> {
+        let t = self.Actual();
+        match t.clase {
+            Clase.Numero(n) => {
+                self.pos += 1;
+                return Ok(Expr.Numero(n));
+            },
+            Clase.Texto(s) => {
+                self.pos += 1;
+                return Ok(Expr.Texto(s));
+            },
+            Clase.Nombre(n) => {
+                self.pos += 1;
+                if not self.EsSigno("(") {
+                    return Ok(Expr.Variable(n, t.linea));
+                }
+                self.pos += 1;
+                var args: Array<Expr> = [];
+                while not self.EsSigno(")") {
+                    edit args.Push(edit self.Expresion(0)?);
+                    if self.EsSigno(",") {
+                        self.pos += 1;
+                    } else if not self.EsSigno(")") {
+                        return Err(self.Error("',' o ')'"));
+                    }
+                }
+                self.pos += 1;
+                return Ok(Expr.Llamada(n, args, t.linea));
+            },
+            Clase.Signo("(") => {
+                self.pos += 1;
+                let dentro = edit self.Expresion(0)?;
+                edit self.Exigir(")")?;
+                return Ok(dentro);
+            },
+            Clase.Signo("-") => {
+                self.pos += 1;
+                return Ok(Expr.Opuesto([edit self.Unidad()?]));
+            },
+            _ => {
+                return Err(self.Error("una expresión"));
+            }
+        }
+    }
+
+    fn Bloque(self: edit) -> Result<Array<Orden>, app.Error> {
+        edit self.Exigir("{{")?;
+        var salida: Array<Orden> = [];
+        while not self.EsSigno("}}") {
+            edit salida.Push(edit self.UnaOrden()?);
+        }
+        self.pos += 1;
+        return Ok(salida);
+    }
+
+    fn UnaOrden(self: edit) -> Result<Orden, app.Error> {
+        if self.EsPalabra("si") {
+            self.pos += 1;
+            let condicion = edit self.Expresion(0)?;
+            let entonces = edit self.Bloque()?;
+            var sino: Array<Orden> = [];
+            if self.EsPalabra("sino") {
+                self.pos += 1;
+                sino = edit self.Bloque()?;
+            }
+            return Ok(Orden.Si(condicion, entonces, sino));
+        }
+        if self.EsPalabra("mientras") {
+            self.pos += 1;
+            let condicion = edit self.Expresion(0)?;
+            return Ok(Orden.Mientras(condicion, edit self.Bloque()?));
+        }
+        if self.EsPalabra("escribe") {
+            self.pos += 1;
+            let valor = edit self.Expresion(0)?;
+            edit self.Exigir(";")?;
+            return Ok(Orden.Escribe(valor));
+        }
+        if self.EsPalabra("devuelve") {
+            self.pos += 1;
+            let valor = edit self.Expresion(0)?;
+            edit self.Exigir(";")?;
+            return Ok(Orden.Devuelve(valor));
+        }
+        let valor = edit self.Expresion(0)?;
+        if self.EsSigno("=") {
+            match valor {
+                Expr.Variable(nombre, _) => {
+                    self.pos += 1;
+                    let nuevo = edit self.Expresion(0)?;
+                    edit self.Exigir(";")?;
+                    return Ok(Orden.Asigna(nombre, nuevo));
+                },
+                _ => {
+                    return Err(self.Error("una variable delante de '='"));
+                }
+            }
+        }
+        edit self.Exigir(";")?;
+        return Ok(Orden.Suelta(valor));
+    }
+
+    fn Todo(self: edit) -> Result<Programa, app.Error> {
+        var programa = Programa(map.New<String, Funcion>(), []);
+        while self.Actual().clase != Clase.Fin {
+            if self.EsPalabra("funcion") {
+                self.pos += 1;
+                let nombre = edit self.Nombre()?;
+                edit self.Exigir("(")?;
+                var parametros: Array<String> = [];
+                while not self.EsSigno(")") {
+                    edit parametros.Push(edit self.Nombre()?);
+                    if self.EsSigno(",") {
+                        self.pos += 1;
+                    }
+                }
+                self.pos += 1;
+                let cuerpo = edit self.Bloque()?;
+                edit programa.funciones.Set(nombre, Funcion(parametros, cuerpo));
+            } else {
+                edit programa.ordenes.Push(edit self.UnaOrden()?);
+            }
+        }
+        return Ok(programa);
+    }
+}
+
+// ---------- Ejecución ----------
+
+@derive(PartialEq)
+enum Valor {
+    Numero(F64),
+    Texto(String),
+    Nada
+}
+
+impl Format for Valor {
+    fn Format(self: view) -> String {
+        return match self {
+            Valor.Numero(n) => {
+                value: "{n}";
+            },
+            Valor.Texto(s) => {
+                value: s;
+            },
+            Valor.Nada => {
+                value: "nada";
+            }
+        };
+    }
+}
+
+struct Maquina {
+    programa: Programa;
+    ambitos: Array<Map<String, Valor>>;
+    pasos: I64;
+}
+
+const maxPasos: I64 = comptime 1000000;
+
+fn Cierto(v: view Valor) -> Bool {
+    return match v {
+        Valor.Numero(n) => {
+            value: n != 0.0;
+        },
+        Valor.Texto(s) => {
+            value: s != "";
+        },
+        Valor.Nada => {
+            value: false;
+        }
+    };
+}
+
+fn DeBool(b: view Bool) -> Valor {
+    return Valor.Numero(if b then 1.0 else 0.0);
+}
+
+fn Operar(signo: view String, a: view Valor, b: view Valor, linea: view I64) -> Result<Valor, app.Error> {
+    if signo == "==" {
+        return Ok(DeBool(a == b));
+    }
+    if signo == "!=" {
+        return Ok(DeBool(a != b));
+    }
+    match a {
+        Valor.Numero(x) => {
+            match b {
+                Valor.Numero(y) => {
+                    return Aritmetica(signo, x, y, linea);
+                },
+                _ => {}
+            }
+        },
+        _ => {}
+    }
+    if signo == "+" {
+        return Ok(Valor.Texto("{a}{b}"));
+    }
+    return Err(app.Fail("línea {linea}: no puedo hacer {a} {signo} {b}"));
+}
+
+fn Aritmetica(signo: view String, x: view F64, y: view F64, linea: view I64) -> Result<Valor, app.Error> {
+    return match signo {
+        "+" => {
+            value: Ok(Valor.Numero(x + y));
+        },
+        "-" => {
+            value: Ok(Valor.Numero(x - y));
+        },
+        "*" => {
+            value: Ok(Valor.Numero(x * y));
+        },
+        "/" => {
+            value: if y == 0.0 then Err(app.Fail("línea {linea}: división por cero")) else Ok(Valor.Numero(x / y));
+        },
+        "%" => {
+            value: Ok(Valor.Numero(x - y * math.Floor(x / y)));
+        },
+        "<" => {
+            value: Ok(DeBool(x < y));
+        },
+        ">" => {
+            value: Ok(DeBool(x > y));
+        },
+        "<=" => {
+            value: Ok(DeBool(x <= y));
+        },
+        ">=" => {
+            value: Ok(DeBool(x >= y));
+        },
+        _ => {
+            value: Err(app.Fail("línea {linea}: signo desconocido {signo}"));
+        }
+    };
+}
+
+extend Maquina {
+    fn Evaluar(self: edit, e: view Expr) -> Result<Valor, app.Error> {
+        self.pasos += 1;
+        if self.pasos > maxPasos {
+            return Err(app.Fail("demasiados pasos"));
+        }
+        match e {
+            Expr.Numero(n) => {
+                return Ok(Valor.Numero(n));
+            },
+            Expr.Texto(s) => {
+                return Ok(Valor.Texto(s));
+            },
+            Expr.Variable(nombre, linea) => {
+                match self.ambitos[self.ambitos.Len() - 1].Get(nombre) {
+                    Some(v) => {
+                        return Ok(v);
+                    },
+                    None => {
+                        return Err(app.Fail("línea {linea}: no existe '{nombre}'"));
+                    }
+                }
+            },
+            Expr.Opuesto(dentro) => {
+                match edit self.Evaluar(dentro[0])? {
+                    Valor.Numero(n) => {
+                        return Ok(Valor.Numero(-n));
+                    },
+                    otro => {
+                        return Err(app.Fail("no puedo cambiar de signo {otro}"));
+                    }
+                }
+            },
+            Expr.Binaria(signo, lados, linea) => {
+                let x = edit self.Evaluar(lados[0])?;
+                let y = edit self.Evaluar(lados[1])?;
+                return Operar(signo, x, y, linea);
+            },
+            Expr.Llamada(nombre, args, linea) => {
+                var valores: Array<Valor> = [];
+                for a in args {
+                    edit valores.Push(edit self.Evaluar(a)?);
+                }
+                return edit self.Llamar(nombre, valores, linea);
+            }
+        }
+    }
+
+    fn Llamar(self: edit, nombre: view String, valores: view Array<Valor>, linea: view I64) -> Result<Valor, app.Error> {
+        if nombre == "largo" {
+            return Ok(Valor.Numero(F64("{valores[0]}".ScalarLen())));
+        }
+        let funcion = match self.programa.funciones.Get(nombre) {
+            Some(f) => {
+                value: f;
+            },
+            None => {
+                return Err(app.Fail("línea {linea}: no existe la función '{nombre}'"));
+            }
+        };
+        if funcion.parametros.Len() != valores.Len() {
+            return Err(app.Fail("línea {linea}: '{nombre}' espera {funcion.parametros.Len()} valores y le das {valores.Len()}"));
+        }
+        var ambito = map.New<String, Valor>();
+        for i in 0..<valores.Len() {
+            edit ambito.Set(funcion.parametros[i], valores[i]);
+        }
+        edit self.ambitos.Push(ambito);
+        let resultado = edit self.Ejecutar(funcion.cuerpo)?;
+        edit self.ambitos.Pop();
+        return Ok(resultado.Or(Valor.Nada));
+    }
+
+    fn Ejecutar(self: edit, ordenes: view Array<Orden>) -> Result<Option<Valor>, app.Error> {
+        for o in ordenes {
+            match o {
+                Orden.Asigna(nombre, e) => {
+                    let v = edit self.Evaluar(e)?;
+                    let ultimo = self.ambitos.Len() - 1;
+                    edit self.ambitos[ultimo].Set(nombre, v);
+                },
+                Orden.Si(condicion, entonces, sino) => {
+                    let rama = if Cierto(edit self.Evaluar(condicion)?) then entonces else sino;
+                    let r = edit self.Ejecutar(rama)?;
+                    if r.IsSome() {
+                        return Ok(r);
+                    }
+                },
+                Orden.Mientras(condicion, cuerpo) => {
+                    while Cierto(edit self.Evaluar(condicion)?) {
+                        let r = edit self.Ejecutar(cuerpo)?;
+                        if r.IsSome() {
+                            return Ok(r);
+                        }
+                    }
+                },
+                Orden.Escribe(e) => {
+                    Print(edit self.Evaluar(e)?);
+                },
+                Orden.Devuelve(e) => {
+                    return Ok(Some(edit self.Evaluar(e)?));
+                },
+                Orden.Suelta(e) => {
+                    edit self.Evaluar(e)?;
+                }
+            }
+        }
+        return Ok(None);
+    }
+}
+
+fn Correr(fuente: view String) -> Result<I64, app.Error> {
+    var analizador = Analizador(Trocear(fuente)?, 0);
+    let programa = edit analizador.Todo()?;
+    let ordenes = programa.ordenes;
+    var maquina = Maquina(programa, [map.New<String, Valor>()], 0);
+    edit maquina.Ejecutar(ordenes)?;
+    return Ok(maquina.pasos);
+}
+
+fn Main() -> Result<(), app.Error> {
+    let ruta = cli.Get(0).Or("factorial.mini");
+    let pasos = Correr(fs.ReadText(ruta)?)?;
+    Print("({pasos} pasos)");
+    return Ok(());
+}
+
+// ---------- Pruebas ----------
+
+fn TestTokens() -> Result<(), app.Error> {
+    let ts = Trocear("x = 1.5; # nota")?;
+    AssertEq(ts.Len(), 5);
+    AssertEq(ts[2].clase, Clase.Numero(1.5));
+    return Ok(());
+}
+
+fn TestPrecedencia() -> Result<(), app.Error> {
+    AssertEq(Calcular("1 + 2 * 3")?, Valor.Numero(7.0));
+    AssertEq(Calcular("(1 + 2) * 3")?, Valor.Numero(9.0));
+    AssertEq(Calcular("10 - 3 - 2")?, Valor.Numero(5.0));
+    AssertEq(Calcular("-2 * -3")?, Valor.Numero(6.0));
+    AssertEq(Calcular("\"a\" + 1")?, Valor.Texto("a1.0"));
+    return Ok(());
+}
+
+fn Calcular(escrito: view String) -> Result<Valor, app.Error> {
+    var a = Analizador(Trocear(escrito)?, 0);
+    let e = edit a.Expresion(0)?;
+    var m = Maquina(Programa(map.New<String, Funcion>(), []), [map.New<String, Valor>()], 0);
+    return edit m.Evaluar(e);
+}
+
+@test(fails: "no existe 'y'")
+fn TestSinDefinir() -> Result<(), app.Error> {
+    Correr("escribe 1 + y;")?;
+    return Ok(());
+}
+
+@test(fails: "demasiados pasos")
+fn TestBucleInfinito() -> Result<(), app.Error> {
+    Correr("mientras 1 {{ x = 1; }}")?;
+    return Ok(());
+}

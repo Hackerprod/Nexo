@@ -14,7 +14,8 @@ fn sources() -> Vec<PathBuf> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut found: Vec<_> = ["../corpus/pass", "../corpus/objetivo", "ejemplos", "tests/programas"].iter()
         .filter_map(|dir| std::fs::read_dir(root.join(dir)).ok())
-        .flat_map(|dir| dir.flatten().map(|e| e.path()))
+        // Un ejemplo de varios archivos es una carpeta con su `main.n`.
+        .flat_map(|dir| dir.flatten().map(|e| e.path()).map(|p| if p.join("main.n").exists() { p.join("main.n") } else { p }))
         .filter(|p| p.extension().is_some_and(|e| e == "n"))
         // Uno pide entrada (su copia con `.in` está en tests/programas) y otro usa azar.
         .filter(|p| !p.ends_with("21_aplicacion_registros.n") && !p.ends_with("adivina.n"))
@@ -43,14 +44,16 @@ fn compare(source: &Path, folder: &Path) -> Option<Result<(), String>> {
     let args = String::from_utf8(side("args").unwrap_or_default()).unwrap();
     // `{dir}` es la carpeta del programa.
     let args: Vec<_> = args.lines().map(|a| a.replace("{dir}", &source.parent().unwrap().to_string_lossy())).collect();
-    let exe = folder.join(source.file_stem().unwrap()).with_extension("exe");
+    let stem = source.file_stem().unwrap().to_string_lossy();
+    let stem = if stem == "main" { source.parent().unwrap().file_name().unwrap().to_string_lossy() } else { stem };
+    let exe = folder.join(&*stem).with_extension("exe");
     let build = Command::new(NEXO).arg("build").arg(source).arg("-o").arg(&exe).output().unwrap();
     if !build.status.success() { return Some(Err(String::from_utf8_lossy(&build.stderr).chars().take(2000).collect())); }
     // Cada motor en su carpeta, porque los programas pueden escribir archivos.
     let mocks = source.with_extension("env.json");
     let ran = |name: &str, command: &mut Command| {
         if mocks.exists() { command.env("NEXO_MOCK_ENV", &mocks); }
-        let place = folder.join(format!("{}-{name}", source.file_stem().unwrap().to_string_lossy()));
+        let place = folder.join(format!("{stem}-{name}"));
         let _ = std::fs::remove_dir_all(&place);
         std::fs::create_dir_all(&place).unwrap();
         for file in std::fs::read_dir(source.with_file_name("datos")).into_iter().flatten().flatten() {

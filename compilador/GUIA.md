@@ -1043,8 +1043,21 @@ Cada función lleva su explicación en `std/<módulo>.n`.
 
 ## Programas de ejemplo
 
-En `ejemplos/` hay seis: contar palabras, sumar un CSV, una lista de tareas, buscar en carpetas, adivinar un
-número y un servidor web con notas.
+En `ejemplos/`, los cortos: contar palabras, sumar un CSV, una lista de tareas, buscar en carpetas, adivinar un
+número y un servidor web con notas. Y los largos, de los que se puede copiar cómo se hace algo:
+
+| Programa | De qué es modelo |
+|---|---|
+| `interprete.n` | Leer un lenguaje: tokens, árbol y ejecución, con errores que dicen la línea |
+| `inventario/` | Varios módulos, CSV, un trait propio y un informe |
+| `sitio/` | De Markdown a HTML: recorrer carpetas, plantillas y un recurso que avisa si algo se interrumpe |
+| `rutas.n` | Genéricos y traits con tipo asociado: cola de prioridad y A*; un árbol en una arena; una región |
+| `registros.n` | Leer un registro grande, agrupar y ordenar por una clave; iteradores propios; compresión Huffman |
+| `tablero.n` | API JSON que guarda en un archivo, con su cliente y sus pruebas sin red |
+| `calculo.n` | Cálculo largo: operadores propios, matrices, un trazador de rayos y tablas |
+
+En `calculo.n`, el ejecutable tarda lo mismo que C en simular cuerpos, y unas tres veces más en multiplicar matrices, porque
+comprueba cada índice. `medidas/calculo.c` es lo mismo en C.
 
 ## Lo que todavía no hay
 

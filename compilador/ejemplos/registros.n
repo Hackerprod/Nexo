@@ -1,0 +1,559 @@
+// Inventa un registro de un servidor web, lo lee y saca un informe. También comprime el registro con Huffman.
+use std.app;
+use std.cli;
+use std.fs;
+use std.json;
+use std.map;
+use std.math;
+use std.parse;
+use std.random;
+use std.test;
+use std.text;
+use std.time;
+
+// ---------- Errores propios ----------
+
+@derive(Format, PartialEq)
+enum FalloDeLinea {
+    Vacia,
+    FaltanCampos(I64),
+    NumeroMalo(String),
+    NivelDesconocido(String)
+}
+
+// ---------- Adaptadores perezosos ----------
+
+struct Filtro<I, F> {
+    fuente: I;
+    vale: F;
+}
+
+impl<I: Iterator, F: CallMut(view I.Item) -> Bool> Iterator for Filtro<I, F> {
+    type Item = I.Item;
+    fn Next(self: edit) -> Option<I.Item> {
+        while true {
+            match edit self.fuente.Next() {
+                Some(move x) => {
+                    if edit (self.vale)(x) {
+                        return Some(move x);
+                    }
+                },
+                None => {
+                    return None;
+                }
+            }
+        }
+    }
+}
+
+struct Mapa<I, F> {
+    fuente: I;
+    cambio: F;
+}
+
+impl<I: Iterator, R, F: CallMut(move I.Item) -> R> Iterator for Mapa<I, F> {
+    type Item = R;
+    fn Next(self: edit) -> Option<R> {
+        return match edit self.fuente.Next() {
+            Some(move x) => {
+                value: Some(edit (self.cambio)(move x));
+            },
+            None => {
+                value: None;
+            }
+        };
+    }
+}
+
+struct Rango {
+    desde: I64;
+    hasta: I64;
+}
+
+impl Iterator for Rango {
+    type Item = I64;
+    fn Next(self: edit) -> Option<I64> {
+        if self.desde >= self.hasta {
+            return None;
+        }
+        self.desde += 1;
+        return Some(self.desde - 1);
+    }
+}
+
+struct DeLista<T> {
+    lista: Array<T>;
+    i: I64;
+}
+
+fn Iterar<T: Copy>(lista: view Array<T>) -> DeLista<T> {
+    return DeLista(lista, 0);
+}
+
+impl<T: Copy> Iterator for DeLista<T> {
+    type Item = T;
+    fn Next(self: edit) -> Option<T> {
+        self.i += 1;
+        return self.lista.Get(self.i - 1);
+    }
+}
+
+fn Juntar<I: Iterator>(fuente: move I) -> Array<I.Item> {
+    var salida: Array<I.Item> = [];
+    for x in move fuente {
+        edit salida.Push(move x);
+    }
+    return salida;
+}
+
+// ---------- Ordenar por una clave ----------
+
+struct ConClave<K, T> {
+    clave: K;
+    valor: T;
+}
+
+impl<K: Order, T> Order for ConClave<K, T> {
+    fn Compare(self: view, other: view ConClave<K, T>) -> I64 {
+        return self.clave.Compare(other.clave);
+    }
+}
+
+fn OrdenarPor<T: Copy, K: Order and Copy, F: Call(view T) -> K>(xs: view Array<T>, clave: view F, alReves: view Bool = false) -> Array<T> {
+    var pares: Array<ConClave<K, T>> = [];
+    for x in xs {
+        edit pares.Push(ConClave(clave(x), x));
+    }
+    edit pares.Sort();
+    if alReves {
+        edit pares.Reverse();
+    }
+    var salida: Array<T> = [];
+    for p in pares {
+        edit salida.Push(p.valor);
+    }
+    return salida;
+}
+
+// ---------- El registro ----------
+
+@derive(Format, PartialEq, Hash, Order)
+enum Nivel {
+    Info,
+    Aviso,
+    Fallo
+}
+
+@derive(Format, PartialEq)
+struct Apunte {
+    milis: I64;
+    nivel: Nivel;
+    ruta: String;
+    estado: I64;
+    bytes: I64;
+}
+
+fn NivelDe(s: view String) -> Result<Nivel, FalloDeLinea> {
+    return match s {
+        "INFO" => {
+            value: Ok(Nivel.Info);
+        },
+        "AVISO" => {
+            value: Ok(Nivel.Aviso);
+        },
+        "FALLO" => {
+            value: Ok(Nivel.Fallo);
+        },
+        _ => {
+            value: Err(FalloDeLinea.NivelDesconocido(s));
+        }
+    };
+}
+
+fn Entero(s: view String) -> Result<I64, FalloDeLinea> {
+    return match parse.I64(s) {
+        Ok(n) => {
+            value: Ok(n);
+        },
+        Err(_) => {
+            value: Err(FalloDeLinea.NumeroMalo(s));
+        }
+    };
+}
+
+fn LeerLinea(linea: view String) -> Result<Apunte, FalloDeLinea> {
+    let campos = linea.Words();
+    if campos.IsEmpty() {
+        return Err(FalloDeLinea.Vacia);
+    }
+    if campos.Len() != 5 {
+        return Err(FalloDeLinea.FaltanCampos(campos.Len()));
+    }
+    return Ok(Apunte(milis: Entero(campos[0])?, nivel: NivelDe(campos[1])?, ruta: campos[2], estado: Entero(campos[3])?, bytes: Entero(campos[4])?));
+}
+
+fn Inventar(lineas: view I64, semilla: view I64) -> String {
+    let rutas = ["/", "/entrar", "/api/tareas", "/api/usuarios", "/imagen.png", "/ayuda"];
+    var azar = random.New(semilla);
+    var milis = 1700000000000;
+    var salida = "";
+    for i in 0..<lineas {
+        milis += edit azar.Between(1, 400);
+        let ruta = rutas[edit azar.Below(rutas.Len())];
+        let suerte = edit azar.Below(100);
+        let estado = if suerte < 85 then 200 else if suerte < 95 then 404 else 500;
+        let nivel = match estado {
+            200 => {
+                value: "INFO";
+            },
+            404 => {
+                value: "AVISO";
+            },
+            _ => {
+                value: "FALLO";
+            }
+        };
+        if i % 97 == 50 {
+            edit salida.Append("basura\n");
+        } else {
+            edit salida.Append("{milis} {nivel} {ruta} {estado} {edit azar.Between(100, 50000)}\n");
+        }
+    }
+    return salida;
+}
+
+@derive(Format, JsonEncode)
+struct PorRuta {
+    ruta: String;
+    veces: I64;
+    fallos: I64;
+    bytes: I64;
+}
+
+struct Informe {
+    apuntes: Array<Apunte>;
+    malas: Map<String, I64>;
+}
+
+fn Leer(contenido: view String) -> Informe {
+    var informe = Informe([], map.New());
+    for linea in contenido.Lines() {
+        match LeerLinea(linea) {
+            Ok(a) => {
+                edit informe.apuntes.Push(a);
+            },
+            Err(FalloDeLinea.Vacia) => {},
+            Err(e) => {
+                let motivo = "{e}";
+                edit informe.malas.Set(motivo, informe.malas.GetOr(motivo, 0) + 1);
+            }
+        }
+    }
+    return informe;
+}
+
+extend Informe {
+    fn Rutas(self: view) -> Array<PorRuta> {
+        var por = map.New<String, PorRuta>();
+        for a in self.apuntes {
+            var r = por.GetOr(a.ruta, PorRuta(a.ruta, 0, 0, 0));
+            r.veces += 1;
+            r.bytes += a.bytes;
+            if a.estado >= 500 {
+                r.fallos += 1;
+            }
+            edit por.Set(a.ruta, r);
+        }
+        return OrdenarPor(por.Values(), fn(r: view PorRuta) -> I64 {
+            return r.bytes;
+        }, alReves: true);
+    }
+
+    fn PorMinuto(self: view) -> Array<I64> {
+        if self.apuntes.IsEmpty() {
+            return [];
+        }
+        let primero = self.apuntes[0].milis / 60000;
+        var cuentas: Array<I64> = [];
+        for a in self.apuntes {
+            let minuto = a.milis / 60000 - primero;
+            while cuentas.Len() <= minuto {
+                edit cuentas.Push(0);
+            }
+            cuentas[minuto] += 1;
+        }
+        return cuentas;
+    }
+}
+
+fn Barra(n: view I64, tope: view I64, ancho: view I64 = 30) -> String {
+    return "█".Repeat(if tope == 0 then 0 else n * ancho / tope);
+}
+
+fn Maximo(xs: view Array<I64>) -> I64 {
+    var m = 0;
+    for x in xs {
+        m = if x > m then x else m;
+    }
+    return m;
+}
+
+// ---------- Huffman ----------
+
+enum Nodo {
+    Hoja(I64),
+    Rama(Array<Nodo>)
+}
+
+struct Pendiente {
+    veces: I64;
+    orden: I64;
+    nodo: Nodo;
+}
+
+impl PartialEq for Pendiente {
+    fn Equals(self: view, other: view Pendiente) -> Bool {
+        return self.orden == other.orden;
+    }
+}
+
+impl Order for Pendiente {
+    fn Compare(self: view, other: view Pendiente) -> I64 {
+        return if self.veces != other.veces then self.veces - other.veces else self.orden - other.orden;
+    }
+}
+
+fn Contar(letras: view Array<I64>) -> Map<I64, I64> {
+    var veces = map.New<I64, I64>();
+    for c in letras {
+        edit veces.Set(c, veces.GetOr(c, 0) + 1);
+    }
+    return veces;
+}
+
+fn Plantar(veces: view Map<I64, I64>) -> Option<Nodo> {
+    var bosque: Array<Pendiente> = [];
+    var orden = 0;
+    for e in veces.Entries() {
+        edit bosque.Push(Pendiente(e.Value, orden, Nodo.Hoja(e.Key)));
+        orden += 1;
+    }
+    while bosque.Len() > 1 {
+        edit bosque.Sort();
+        edit bosque.Reverse();
+        let a = (edit bosque.Pop()).OrErr("vacío");
+        let b = edit bosque.Pop();
+        match a {
+            Ok(x) => {
+                match b {
+                    Some(y) => {
+                        edit bosque.Push(Pendiente(x.veces + y.veces, orden, Nodo.Rama([x.nodo, y.nodo])));
+                        orden += 1;
+                    },
+                    None => {}
+                }
+            },
+            Err(_) => {}
+        }
+    }
+    return match edit bosque.Pop() {
+        Some(p) => {
+            value: Some(p.nodo);
+        },
+        None => {
+            value: None;
+        }
+    };
+}
+
+fn Codigos(nodo: view Nodo, prefijo: view String, salida: edit Map<I64, String>) {
+    match nodo {
+        Nodo.Hoja(letra) => {
+            edit salida.Set(letra, if prefijo == "" then "0" else prefijo);
+        },
+        Nodo.Rama(hijos) => {
+            Codigos(hijos[0], "{prefijo}0", edit salida);
+            Codigos(hijos[1], "{prefijo}1", edit salida);
+        }
+    }
+}
+
+// Nexo no tiene operaciones de bits: se hacen con potencias de dos.
+const pesos: Array<I64> = comptime [1, 2, 4, 8, 16, 32, 64, 128];
+
+struct Bits {
+    datos: Array<U8>;
+    total: I64;
+}
+
+extend Bits {
+    fn Meter(self: edit, uno: view Bool) {
+        if self.total % 8 == 0 {
+            edit self.datos.Push(0);
+        }
+        if uno {
+            self.datos[self.datos.Len() - 1] += U8(pesos[self.total % 8]);
+        }
+        self.total += 1;
+    }
+
+    fn Ver(self: view, i: view I64) -> Bool {
+        return I64(self.datos[i / 8]) / pesos[i % 8] % 2 == 1;
+    }
+}
+
+fn Comprimir(contenido: view String) -> Option<ConClave<Bits, Nodo>> {
+    let letras = contenido.Scalars();
+    let raiz = match Plantar(Contar(letras)) {
+        Some(n) => {
+            value: n;
+        },
+        None => {
+            return None;
+        }
+    };
+    var codigos = map.New<I64, String>();
+    Codigos(raiz, "", edit codigos);
+    // Los códigos, ya como listas de bits: buscar en texto por cada bit sería lento.
+    var listas = map.New<I64, Array<Bool>>();
+    for e in codigos.Entries() {
+        edit listas.Set(e.Key, Juntar(Mapa(fuente: Iterar(e.Value.Scalars()), cambio: fn(c: move I64) -> Bool {
+            return c == 49;
+        })));
+    }
+    var bits = Bits([], 0);
+    for c in letras {
+        for b in listas.GetOr(c, []) {
+            edit bits.Meter(b);
+        }
+    }
+    return Some(ConClave(bits, raiz));
+}
+
+// El árbol, en una lista: cada nodo dice dónde están sus hijos. Bajar por `Nodo` copiaría medio árbol en cada paso.
+struct Plano {
+    letra: I64;
+    hijos: Array<I64>;
+}
+
+fn Aplanar(nodo: view Nodo, salida: edit Array<Plano>) -> I64 {
+    let aqui = salida.Len();
+    match nodo {
+        Nodo.Hoja(letra) => {
+            edit salida.Push(Plano(letra, []));
+        },
+        Nodo.Rama(hijos) => {
+            edit salida.Push(Plano(0, []));
+            for h in hijos {
+                let donde = Aplanar(h, edit salida);
+                edit salida[aqui].hijos.Push(donde);
+            }
+        }
+    }
+    return aqui;
+}
+
+fn Descomprimir(bits: view Bits, raiz: view Nodo) -> String {
+    var arbol: Array<Plano> = [];
+    Aplanar(raiz, edit arbol);
+    var letras: Array<I64> = [];
+    var i = 0;
+    while i < bits.total {
+        var n = 0;
+        while not arbol[n].hijos.IsEmpty() {
+            n = arbol[n].hijos[if bits.Ver(i) then 1 else 0];
+            i += 1;
+        }
+        if n == 0 {
+            // Un solo símbolo: cada uno ocupa un bit que no dice nada.
+            i += 1;
+        }
+        edit letras.Push(arbol[n].letra);
+    }
+    return text.FromScalars(letras).Or("");
+}
+
+fn Hora(milis: view I64) -> String {
+    let segundos = milis / 1000 % 86400;
+    return "{segundos / 3600}:{"{segundos / 60 % 60}".PadStart(2).Replace(" ", "0")}";
+}
+
+// ---------- Programa ----------
+
+fn Main() -> Result<(), app.Error> {
+    let lineas = parse.I64(cli.Get(0).Or("2000"))?;
+    let contenido = match cli.Get(1) {
+        Some(ruta) => {
+            value: fs.ReadText(ruta)?;
+        },
+        None => {
+            value: Inventar(lineas, semilla: 42);
+        }
+    };
+    let informe = Leer(contenido);
+    Print("{informe.apuntes.Len()} líneas buenas");
+    for e in informe.malas.Entries() {
+        Print("  {e.Value} con {e.Key}");
+    }
+    for r in informe.Rutas() {
+        let porcentaje = 100.0 * F64(r.fallos) / F64(r.veces);
+        Print("{r.ruta.PadEnd(15)} {"{r.veces}".PadStart(6)} {text.Fixed(porcentaje, 1).PadStart(5)} % {r.bytes / 1024} KB");
+    }
+    let minutos = informe.PorMinuto();
+    let tope = Maximo(minutos);
+    for m in 0..<minutos.Len() {
+        Print("{"{m}".PadStart(3)} {Barra(minutos[m], tope)} {minutos[m]}");
+    }
+    let grandes = Juntar(Filtro(Iterar(informe.apuntes), fn(a: view Apunte) -> Bool {
+        return a.bytes > 49900 and a.nivel >= Nivel.Aviso;
+    }));
+    for a in grandes {
+        Print("{Hora(a.milis)} {a.ruta} {a.bytes}");
+    }
+    Print(json.Encode(informe.Rutas()[0..<1])?);
+    match Comprimir(contenido) {
+        Some(c) => {
+            Print("{contenido.ByteLen()} bytes quedan en {c.clave.datos.Len()}");
+            Print(Descomprimir(c.clave, c.valor) == contenido);
+        },
+        None => {}
+    }
+    return Ok(());
+}
+
+fn TestLineas() {
+    AssertEq(LeerLinea("5 AVISO /x 404 10"), Ok(Apunte(5, Nivel.Aviso, "/x", 404, 10)));
+    AssertEq(LeerLinea("a b"), Err(FalloDeLinea.FaltanCampos(2)));
+    AssertEq(LeerLinea("5 RARO /x 404 10"), Err(FalloDeLinea.NivelDesconocido("RARO")));
+    AssertEq(LeerLinea("5 INFO /x 4x4 10"), Err(FalloDeLinea.NumeroMalo("4x4")));
+}
+
+fn TestPerezosos() {
+    let pares = Filtro(Rango(0, 10), fn(n: view I64) -> Bool {
+        return n % 2 == 0;
+    });
+    let dobles = Mapa(pares, fn(n: move I64) -> String {
+        return "<{n * 2}>";
+    });
+    AssertEq(text.Join(Juntar(dobles), ""), "<0><4><8><12><16>");
+}
+
+fn TestOrdenar() {
+    AssertEq(OrdenarPor(["ccc", "a", "bb"], fn(s: view String) -> I64 {
+        return s.ByteLen();
+    }), ["a", "bb", "ccc"]);
+}
+
+fn TestHuffman() {
+    for s in ["a", "aaaa", "abracadabra", "ñandú · 日本 · ñu"] {
+        match Comprimir(s) {
+            Some(c) => {
+                AssertEq(Descomprimir(c.clave, c.valor), s);
+            },
+            None => {
+                Fail("no comprime");
+            }
+        }
+    }
+    AssertEq(Comprimir("").IsNone(), true);
+}

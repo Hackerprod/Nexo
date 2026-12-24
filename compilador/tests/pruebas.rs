@@ -373,3 +373,11 @@ no es nexo
     ], "{out}{err}");
     assert_eq!(code, 1);
 }
+
+/// Los ejemplos llevan sus propias pruebas.
+#[test]
+fn examples_pass_their_tests() {
+    let (code, out, err) = nexo(&Path::new(env!("CARGO_MANIFEST_DIR")).join("ejemplos"), &[]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.matches("  bien   ").count() >= 29, "{out}");
+}

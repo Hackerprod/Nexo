@@ -1,0 +1,323 @@
+// Un subconjunto de Markdown: títulos, párrafos, listas, citas, código, tablas, énfasis, código en línea y enlaces.
+use std.map;
+use std.text;
+
+@derive(Format, PartialEq)
+pub enum Bloque {
+    Titulo(I64, String),
+    Parrafo(String),
+    Lista(Bool, Array<String>),
+    Cita(Array<Bloque>),
+    Codigo(String, String),
+    Tabla(Array<String>, Array<Array<String>>),
+    Raya
+}
+
+pub struct Documento {
+    meta: Map<String, String>;
+    pub Bloques: Array<Bloque>;
+}
+
+extend Documento {
+    pub fn Meta(self: view, clave: view String) -> Option<String> {
+        return self.meta.Get(clave);
+    }
+
+    pub fn Titulo(self: view) -> String {
+        for b in self.Bloques {
+            match b {
+                Bloque.Titulo(_, texto) => {
+                    return texto;
+                },
+                _ => {}
+            }
+        }
+        return self.Meta("titulo").Or("Sin título");
+    }
+
+    pub fn Html(self: view) -> String {
+        return Unir(self.Bloques);
+    }
+}
+
+pub fn Escapar(s: view String) -> String {
+    return s.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;");
+}
+
+fn Unir(bloques: view Array<Bloque>) -> String {
+    var html = "";
+    for b in bloques {
+        edit html.Append(b.Html());
+    }
+    return html;
+}
+
+fn Fila(celdas: view Array<String>, etiqueta: view String) -> String {
+    var html = "<tr>";
+    for c in celdas {
+        edit html.Append("<{etiqueta}>{EnLinea(c)}</{etiqueta}>");
+    }
+    return "{html}</tr>\n";
+}
+
+extend Bloque {
+    pub fn Html(self: view) -> String {
+        match self {
+            Bloque.Titulo(nivel, texto) => {
+                return "<h{nivel}>{EnLinea(texto)}</h{nivel}>\n";
+            },
+            Bloque.Parrafo(texto) => {
+                return "<p>{EnLinea(texto)}</p>\n";
+            },
+            Bloque.Lista(numerada, cosas) => {
+                let etiqueta = if numerada then "ol" else "ul";
+                var html = "<{etiqueta}>\n";
+                for c in cosas {
+                    edit html.Append("<li>{EnLinea(c)}</li>\n");
+                }
+                return "{html}</{etiqueta}>\n";
+            },
+            Bloque.Cita(dentro) => {
+                return "<blockquote>\n{Unir(dentro)}</blockquote>\n";
+            },
+            Bloque.Codigo(idioma, texto) => {
+                return "<pre data-idioma=\"{Escapar(idioma)}\">{Escapar(texto)}</pre>\n";
+            },
+            Bloque.Tabla(cabecera, filas) => {
+                var html = "<table>\n{Fila(cabecera, "th")}";
+                for f in filas {
+                    edit html.Append(Fila(f, "td"));
+                }
+                return "{html}</table>\n";
+            },
+            Bloque.Raya => {
+                return "<hr>\n";
+            }
+        }
+    }
+}
+
+// Busca `marca` desde `desde`, contando bytes.
+fn Hallar(s: view String, marca: view String, desde: view I64) -> Option<I64> {
+    let resto = s.SliceBytes(desde, s.ByteLen()).Or("");
+    return match resto.IndexOf(marca) {
+        Some(i) => {
+            value: Some(i + desde);
+        },
+        None => {
+            value: None;
+        }
+    };
+}
+
+pub fn EnLinea(s: view String) -> String {
+    let parejas = [["**", "strong"], ["*", "em"], ["`", "code"]];
+    var html = "";
+    var i = 0;
+    let fin = s.ByteLen();
+    while i < fin {
+        let resto = s.SliceBytes(i, fin).Or("");
+        var avanzado = false;
+        for p in parejas {
+            if not resto.StartsWith(p[0]) {
+                continue;
+            }
+            let ancho = p[0].ByteLen();
+            match Hallar(s, p[0], i + ancho) {
+                Some(cierre) => {
+                    let dentro = s.SliceBytes(i + ancho, cierre).Or("");
+                    let contenido = if p[1] == "code" then Escapar(dentro) else EnLinea(dentro);
+                    edit html.Append("<{p[1]}>{contenido}</{p[1]}>");
+                    i = cierre + ancho;
+                    avanzado = true;
+                    break;
+                },
+                None => {}
+            }
+        }
+        if avanzado {
+            continue;
+        }
+        if resto.StartsWith("[") {
+            let medio = Hallar(s, "](", i);
+            if medio.IsSome() {
+                let m = medio.Or(0);
+                let cierre = Hallar(s, ")", m);
+                if cierre.IsSome() {
+                    let c = cierre.Or(0);
+                    let texto = EnLinea(s.SliceBytes(i + 1, m).Or(""));
+                    edit html.Append("<a href=\"{Escapar(s.SliceBytes(m + 2, c).Or(""))}\">{texto}</a>");
+                    i = c + 1;
+                    continue;
+                }
+            }
+        }
+        // Una letra: puede ocupar varios bytes.
+        var largo = 1;
+        while s.SliceBytes(i, i + largo).IsErr() {
+            largo += 1;
+        }
+        edit html.Append(Escapar(s.SliceBytes(i, i + largo).Or("")));
+        i += largo;
+    }
+    return html;
+}
+
+fn CeldasDe(linea: view String) -> Array<String> {
+    var salida: Array<String> = [];
+    for c in linea.Trim().RemovePrefix("|").RemoveSuffix("|").Split("|") {
+        edit salida.Push(c.Trim());
+    }
+    return salida;
+}
+
+fn EsNumerada(linea: view String) -> Bool {
+    let punto = linea.IndexOf(". ").Or(-1);
+    if punto <= 0 {
+        return false;
+    }
+    for c in linea.SliceBytes(0, punto).Or("x").Scalars() {
+        if c < 48 or c > 57 {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn NivelDe(linea: view String) -> I64 {
+    var n = 0;
+    while linea.StartsWith("#".Repeat(n + 1)) {
+        n += 1;
+    }
+    return if n <= 6 and linea.StartsWith("{"#".Repeat(n)} ") then n else 0;
+}
+
+struct Lector {
+    lineas: Array<String>;
+    i: I64;
+}
+
+extend Lector {
+    fn Hay(self: view) -> Bool {
+        return self.i < self.lineas.Len();
+    }
+
+    // Junta las líneas seguidas que cumplen algo.
+    fn Mientras<F: Call(view String) -> Bool>(self: edit, vale: view F) -> Array<String> {
+        var salida: Array<String> = [];
+        while self.Hay() and vale(self.lineas[self.i]) {
+            edit salida.Push(self.lineas[self.i]);
+            self.i += 1;
+        }
+        return salida;
+    }
+
+    fn Bloque(self: edit) -> Option<Bloque> {
+        while self.Hay() and self.lineas[self.i].Trim() == "" {
+            self.i += 1;
+        }
+        if not self.Hay() {
+            return None;
+        }
+        let linea = self.lineas[self.i];
+        let nivel = NivelDe(linea);
+        if nivel > 0 {
+            self.i += 1;
+            return Some(Bloque.Titulo(nivel, linea.SliceBytes(nivel, linea.ByteLen()).Or("").Trim()));
+        }
+        if linea.Trim() == "---" {
+            self.i += 1;
+            return Some(Bloque.Raya);
+        }
+        if linea.StartsWith("```") {
+            self.i += 1;
+            let dentro = edit self.Mientras(fn(l: view String) -> Bool {
+                return not l.StartsWith("```");
+            });
+            self.i += 1;
+            return Some(Bloque.Codigo(linea.RemovePrefix("```").Trim(), text.Join(dentro, "\n")));
+        }
+        if linea.StartsWith(">") {
+            var dentro: Array<String> = [];
+            for l in edit self.Mientras(fn(l: view String) -> Bool {
+                return l.StartsWith(">");
+            }) {
+                edit dentro.Push(l.RemovePrefix(">").TrimStart());
+            }
+            return Some(Bloque.Cita(Bloques(dentro)));
+        }
+        if linea.StartsWith("- ") or EsNumerada(linea) {
+            let numerada = not linea.StartsWith("- ");
+            var cosas: Array<String> = [];
+            for l in edit self.Mientras(fn(l: view String) -> Bool {
+                return if numerada then EsNumerada(l) else l.StartsWith("- ");
+            }) {
+                let corte = l.IndexOf(" ").Or(0);
+                edit cosas.Push(l.SliceBytes(corte + 1, l.ByteLen()).Or(""));
+            }
+            return Some(Bloque.Lista(numerada, cosas));
+        }
+        if linea.StartsWith("|") {
+            let filas = edit self.Mientras(fn(l: view String) -> Bool {
+                return l.StartsWith("|");
+            });
+            var cuerpo: Array<Array<String>> = [];
+            for j in 2..<filas.Len() {
+                edit cuerpo.Push(CeldasDe(filas[j]));
+            }
+            return Some(Bloque.Tabla(CeldasDe(filas[0]), cuerpo));
+        }
+        let parrafo = edit self.Mientras(fn(l: view String) -> Bool {
+            return l.Trim() != "" and not l.StartsWith("#");
+        });
+        return Some(Bloque.Parrafo(text.Join(parrafo, " ")));
+    }
+}
+
+fn Bloques(lineas: view Array<String>) -> Array<Bloque> {
+    var lector = Lector(lineas, 0);
+    var salida: Array<Bloque> = [];
+    while true {
+        match edit lector.Bloque() {
+            Some(b) => {
+                edit salida.Push(b);
+            },
+            None => {
+                return salida;
+            }
+        }
+    }
+}
+
+pub fn Analizar(contenido: view String) -> Documento {
+    var lineas = contenido.Lines();
+    var meta = map.New<String, String>();
+    if lineas.Get(0) == Some("---") {
+        var i = 1;
+        while i < lineas.Len() and lineas[i] != "---" {
+            let partes = lineas[i].Split(":");
+            if partes.Len() >= 2 {
+                edit meta.Set(partes[0].Trim(), text.Join(partes[1..<partes.Len()], ":").Trim());
+            }
+            i += 1;
+        }
+        lineas = lineas[Menor(i + 1, lineas.Len())..<lineas.Len()];
+    }
+    return Documento(meta, Bloques(lineas));
+}
+
+fn Menor(a: view I64, b: view I64) -> I64 {
+    return if a < b then a else b;
+}
+
+fn TestEnLinea() {
+    AssertEq(EnLinea("a **b *c* d** `<x>` ñ"), "a <strong>b <em>c</em> d</strong> <code>&lt;x&gt;</code> ñ");
+    AssertEq(EnLinea("ver [la *web*](http://x.y/?a=1&b=2)."), "ver <a href=\"http://x.y/?a=1&amp;b=2\">la <em>web</em></a>.");
+    AssertEq(EnLinea("suelto * y [nada"), "suelto * y [nada");
+}
+
+fn TestBloques() {
+    let d = Analizar("---\ntitulo: Uno: dos\n---\n# Hola\n\n- a\n- b\n\n1. x\n\n> cita\n> más\n\n```n\nfn\n```\n| a | b |\n|---|---|\n| 1 | 2 |\nfin");
+    AssertEq(d.Meta("titulo"), Some("Uno: dos"));
+    AssertEq(d.Bloques, [Bloque.Titulo(1, "Hola"), Bloque.Lista(false, ["a", "b"]), Bloque.Lista(true, ["x"]), Bloque.Cita([Bloque.Parrafo("cita más")]), Bloque.Codigo("n", "fn"), Bloque.Tabla(["a", "b"], [["1", "2"]]), Bloque.Parrafo("fin")]);
+}

@@ -1,0 +1,393 @@
+// Caminos más cortos en un laberinto y en una red de ciudades, con una cola de prioridad propia.
+use std.app;
+use std.arena;
+use std.arena.{Arena, Id};
+use std.map;
+use std.math;
+use std.memory;
+use std.memory.{Region, RegionArray};
+use std.random;
+use std.text;
+
+// ---------- Cola de prioridad ----------
+
+struct Cola<T: Order> {
+    elementos: Array<T>;
+}
+
+fn NuevaCola<T: Order>() -> Cola<T> {
+    return Cola([]);
+}
+
+extend Cola<T> {
+    fn Len(self: view) -> I64 {
+        return self.elementos.Len();
+    }
+
+    fn Meter(self: edit, valor: move T) {
+        edit self.elementos.Push(move valor);
+        var i = self.elementos.Len() - 1;
+        while i > 0 {
+            let padre = (i - 1) / 2;
+            if self.elementos[i] >= self.elementos[padre] {
+                break;
+            }
+            Swap(edit self.elementos, i, padre);
+            i = padre;
+        }
+    }
+
+    // Saca el menor.
+    fn Sacar(self: edit) -> Option<T> {
+        let n = self.elementos.Len();
+        if n == 0 {
+            return None;
+        }
+        Swap(edit self.elementos, 0, n - 1);
+        let menor = edit self.elementos.Pop();
+        var i = 0;
+        while true {
+            var candidato = i;
+            for hijo in [2 * i + 1, 2 * i + 2] {
+                if hijo < self.elementos.Len() and self.elementos[hijo] < self.elementos[candidato] {
+                    candidato = hijo;
+                }
+            }
+            if candidato == i {
+                break;
+            }
+            Swap(edit self.elementos, i, candidato);
+            i = candidato;
+        }
+        return menor;
+    }
+}
+
+impl<T: Order> Iterator for Cola<T> {
+    type Item = T;
+    fn Next(self: edit) -> Option<T> {
+        return edit self.Sacar();
+    }
+}
+
+// ---------- Grafos ----------
+
+struct Paso<N> {
+    coste: F64;
+    nodo: N;
+}
+
+impl<N> Order for Paso<N> {
+    fn Compare(self: view, other: view Paso<N>) -> I64 {
+        return if self.coste < other.coste then -1 else if self.coste > other.coste then 1 else 0;
+    }
+}
+
+impl<N> PartialEq for Paso<N> {
+    fn Equals(self: view, other: view Paso<N>) -> Bool {
+        return self.coste == other.coste;
+    }
+}
+
+trait Grafo {
+    type Nodo: PartialEq and Hash and Copy;
+    fn Vecinos(self: view, desde: view Nodo) -> Array<Paso<Nodo>>;
+    fn Estimar(self: view, desde: view Nodo, hasta: view Nodo) -> F64 {
+        return 0.0;
+    }
+}
+
+struct Camino<N> {
+    coste: F64;
+    nodos: Array<N>;
+    mirados: I64;
+}
+
+// A*: con la estimación a cero es Dijkstra.
+fn Buscar<G: Grafo>(grafo: view G, desde: view G.Nodo, hasta: view G.Nodo) -> Option<Camino<G.Nodo>> {
+    var cola = NuevaCola<Paso<G.Nodo>>();
+    var mejor = map.New<G.Nodo, F64>();
+    var previo = map.New<G.Nodo, G.Nodo>();
+    var cerrados = map.New<G.Nodo, Bool>();
+    edit mejor.Set(desde, 0.0);
+    edit cola.Meter(Paso(grafo.Estimar(desde: desde, hasta: hasta), desde));
+    while true {
+        let actual = match edit cola.Sacar() {
+            Some(p) => {
+                value: p.nodo;
+            },
+            None => {
+                return None;
+            }
+        };
+        if cerrados.Has(actual) {
+            continue;
+        }
+        edit cerrados.Set(actual, true);
+        if actual == hasta {
+            var nodos = [actual];
+            var n = actual;
+            while n != desde {
+                n = previo.Get(n).Or(desde);
+                edit nodos.Push(n);
+            }
+            edit nodos.Reverse();
+            return Some(Camino(mejor.GetOr(hasta, 0.0), nodos, cerrados.Len()));
+        }
+        let hastaAqui = mejor.GetOr(actual, 0.0);
+        for v in grafo.Vecinos(desde: actual) {
+            let coste = hastaAqui + v.coste;
+            let conocido = mejor.Get(v.nodo);
+            if conocido.IsNone() or coste < conocido.Or(0.0) {
+                edit mejor.Set(v.nodo, coste);
+                edit previo.Set(v.nodo, actual);
+                edit cola.Meter(Paso(coste + grafo.Estimar(desde: v.nodo, hasta: hasta), v.nodo));
+            }
+        }
+    }
+}
+
+// ---------- Un laberinto ----------
+
+@derive(Format, PartialEq, Hash)
+struct Casilla {
+    fila: I64;
+    columna: I64;
+}
+
+struct Laberinto {
+    ancho: I64;
+    alto: I64;
+    muros: Array<Bool>;
+}
+
+extend Laberinto {
+    fn Libre(self: view, c: view Casilla) -> Bool {
+        return c.fila >= 0 and c.fila < self.alto and c.columna >= 0 and c.columna < self.ancho and not self.muros[c.fila * self.ancho + c.columna];
+    }
+
+    fn Dibujar(self: view, camino: view Array<Casilla>) -> String {
+        var lineas: Array<String> = [];
+        for f in 0..<self.alto {
+            var linea = "";
+            for c in 0..<self.ancho {
+                let aqui = Casilla(f, c);
+                let signo = if not self.Libre(aqui) then "#" else if camino.Contains(aqui) then "o" else ".";
+                edit linea.Append(signo);
+            }
+            edit lineas.Push(linea);
+        }
+        return text.Join(lineas, "\n");
+    }
+}
+
+impl Grafo for Laberinto {
+    type Nodo = Casilla;
+
+    fn Vecinos(self: view, casilla: view Casilla) -> Array<Paso<Casilla>> {
+        var salida: Array<Paso<Casilla>> = [];
+        for d in [[0, 1], [1, 0], [0, -1], [-1, 0]] {
+            let v = Casilla(casilla.fila + d[0], casilla.columna + d[1]);
+            if self.Libre(v) {
+                edit salida.Push(Paso(1.0, v));
+            }
+        }
+        return salida;
+    }
+
+    fn Estimar(self: view, desde: view Casilla, hasta: view Casilla) -> F64 {
+        return F64(math.Abs(desde.fila - hasta.fila) + math.Abs(desde.columna - hasta.columna));
+    }
+}
+
+fn Sortear(ancho: view I64, alto: view I64, semilla: view I64) -> Laberinto {
+    var azar = random.New(semilla);
+    var muros: Array<Bool> = [];
+    for i in 0..<ancho * alto {
+        let esquina = i == 0 or i == ancho * alto - 1;
+        edit muros.Push(not esquina and edit azar.Below(100) < 22);
+    }
+    return Laberinto(ancho: ancho, alto: alto, muros: muros);
+}
+
+// ---------- Una red de ciudades ----------
+
+struct Red {
+    carreteras: Map<String, Array<Paso<String>>>;
+}
+
+extend Red {
+    fn Unir(self: edit, a: view String, b: view String, km: view F64) {
+        for par in [[a, b], [b, a]] {
+            var salidas = self.carreteras.GetOr(par[0], []);
+            edit salidas.Push(Paso(km, par[1]));
+            edit self.carreteras.Set(par[0], salidas);
+        }
+    }
+}
+
+impl Grafo for Red {
+    type Nodo = String;
+    fn Vecinos(self: view, desde: view String) -> Array<Paso<String>> {
+        return self.carreteras.GetOr(desde, []);
+    }
+}
+
+// ---------- Un árbol de directorios en una arena ----------
+
+struct Rama {
+    nombre: String;
+    peso: I64;
+    padre: Option<Id<Rama>>;
+    hijos: Array<Id<Rama>>;
+}
+
+struct Arbol {
+    ramas: Arena<Rama>;
+    raiz: Id<Rama>;
+}
+
+fn NuevoArbol(nombre: view String) -> Arbol {
+    var ramas = arena.New<Rama>();
+    let raiz = edit ramas.Insert(Rama(nombre, 0, None, []));
+    return Arbol(move ramas, raiz);
+}
+
+extend Arbol {
+    fn Colgar(self: edit, de: view Id<Rama>, nombre: view String, peso: view I64) -> Id<Rama> {
+        let id = edit self.ramas.Insert(Rama(nombre, peso, Some(de), []));
+        edit self.ramas.Edit(de, fn(r: edit Rama) {
+            edit r.hijos.Push(id);
+        });
+        return id;
+    }
+
+    fn Peso(self: view, de: view Id<Rama>) -> I64 {
+        return match self.ramas.Get(de) {
+            Some(r) => {
+                var suma = r.peso;
+                for h in r.hijos {
+                    suma += self.Peso(h);
+                }
+                value: suma;
+            },
+            None => {
+                value: 0;
+            }
+        };
+    }
+
+    fn Ruta(self: view, de: view Id<Rama>) -> String {
+        var partes: Array<String> = [];
+        var actual = Some(de);
+        while actual.IsSome() {
+            match self.ramas.Get(actual.Or(de)) {
+                Some(rama) => {
+                    edit partes.Push(rama.nombre);
+                    actual = rama.padre;
+                },
+                None => {
+                    break;
+                }
+            }
+        }
+        edit partes.Reverse();
+        return text.Join(partes, "/");
+    }
+}
+
+// ---------- Región: percentiles sin tocar el montón ----------
+
+fn Percentil(xs: view Array<F64>, p: view F64) -> F64 {
+    region r(capacity: xs.Len() * 8 + 64) {
+        var copia = memory.CopyArray(xs, using: r);
+        // Inserción: son pocos.
+        for i in 1..<copia.Len() {
+            var j = i;
+            while j > 0 and copia[j - 1] > copia[j] {
+                Swap(edit copia, j - 1, j);
+                j -= 1;
+            }
+        }
+        let i = I64(math.Floor(p * F64(copia.Len() - 1)));
+        return copia[i];
+    }
+}
+
+fn Main() -> Result<(), app.Error> {
+    let lab = Sortear(24, 12, 11);
+    match Buscar(lab, desde: Casilla(0, 0), hasta: Casilla(11, 23)) {
+        Some(c) => {
+            Print(lab.Dibujar(c.nodos));
+            Print("{c.coste} pasos, {c.mirados} casillas miradas");
+        },
+        None => {
+            Print(lab.Dibujar([]));
+            Print("no hay salida");
+        }
+    }
+
+    var red = Red(map.New());
+    edit red.Unir("Madrid", "Zaragoza", 325.0);
+    edit red.Unir("Zaragoza", "Barcelona", 312.0);
+    edit red.Unir("Madrid", "Valencia", 357.0);
+    edit red.Unir("Valencia", "Barcelona", 350.0);
+    edit red.Unir("Madrid", "Sevilla", 532.0);
+    match Buscar(red, desde: "Sevilla", hasta: "Barcelona") {
+        Some(c) => {
+            Print("{text.Join(c.nodos, " > ")}: {c.coste} km");
+        },
+        None => {
+            Print("no hay carretera");
+        }
+    }
+
+    var arbol = NuevoArbol("casa");
+    let raiz = arbol.raiz;
+    let fotos = edit arbol.Colgar(raiz, "fotos", 10);
+    let verano = edit arbol.Colgar(fotos, "verano", 250);
+    edit arbol.Colgar(raiz, "notas", 3);
+    Print("{arbol.Ruta(verano)} · {arbol.Peso(arbol.raiz)} MB");
+
+    var azar = random.New(1);
+    var tiempos: Array<F64> = [];
+    for i in 0..<101 {
+        edit tiempos.Push(F64(edit azar.Between(1, 1000)) / 10.0);
+    }
+    Print("p50 {Percentil(tiempos, p: 0.5)}, p95 {Percentil(tiempos, p: 0.95)}");
+
+    var cola = NuevaCola<I64>();
+    for n in [5, 1, 4, 2, 3] {
+        edit cola.Meter(n);
+    }
+    for n in cola {
+        Print(n);
+    }
+    return Ok(());
+}
+
+fn TestCola() {
+    var cola = NuevaCola<String>();
+    for s in ["pera", "uva", "kiwi"] {
+        edit cola.Meter(s);
+    }
+    AssertEq(edit cola.Sacar(), Some("kiwi"));
+    AssertEq(cola.Len(), 2);
+}
+
+fn TestRedSinCamino() {
+    var red = Red(map.New());
+    edit red.Unir("a", "b", 1.0);
+    AssertEq(Buscar(red, "a", "z").IsNone(), true);
+}
+
+fn TestCosteEsElDelCamino() {
+    for semilla in 1..=20 {
+        let lab = Sortear(15, 15, semilla);
+        let a = Buscar(lab, Casilla(0, 0), Casilla(14, 14));
+        if a.IsSome() {
+            let c = a.Or(Camino(0.0, [], 0));
+            AssertEq(F64(c.nodos.Len() - 1), c.coste);
+        }
+    }
+}
