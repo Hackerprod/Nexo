@@ -1,0 +1,19 @@
+// D12 y D16 R06. La vista que dio un trabajo sigue prestando lo de quien llama.
+//! NX-E1105 `xs`
+use std.task;
+
+async fn P(xs: view Slice<I64>) -> Slice<I64> {
+    await task.Yield();
+    return xs[0..<1];
+}
+
+async fn M() {
+    var xs = [1, 2];
+    let s = await P(xs);
+    Push(edit xs, 1);
+    Print(s);
+}
+
+fn Main() {
+    task.Run(M());
+}

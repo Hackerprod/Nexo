@@ -1,0 +1,4 @@
+// P05, D11 §5.2. En una función pública, el contrato de la que recibe dice las cuatro operaciones.
+//! NX-E1112 `with {call(no_io)}`
+pub fn Aplicar<F: Call() -> () with {call(no_io)}>(f: view F) with no_io { f(); }
+fn Main() { Aplicar(fn() { }); }

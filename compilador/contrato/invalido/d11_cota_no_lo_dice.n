@@ -1,4 +1,14 @@
 // D11 §5. Una función que no dice `from` en su cota no recibe una cuyo resultado mira lo que se le da.
 //! NX-E1320 `Usar(fn(x: view List<I64>) { return fn [view x]() -> I64 { return Len(x); }; })`
-fn Usar<R, F: Call(view List<I64>) -> R>(f: view F) { let xs = [1]; let r = f(xs); }
-fn Main() { Usar(fn(x: view List<I64>) { return fn [view x]() -> I64 { return Len(x); }; }); }
+fn Usar<R, F: Call(view List<I64>) -> R with {call(unrestricted)}>(f: view F) {
+    let xs = [1];
+    let r = f(xs);
+}
+
+fn Main() {
+    Usar(fn(x: view List<I64>) {
+        return fn [view x]() -> I64 {
+            return Len(x);
+        };
+    });
+}

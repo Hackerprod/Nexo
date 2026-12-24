@@ -27,6 +27,7 @@ impl Lower<'_> {
         let mut calls = if c.is_async { Calls::Once } else { Calls::Many };
         let mut back = vec![];
         let mut looks = vec![];
+        let mut heavy = false;
         for (k, n) in &list {
             let Some(v) = self.var(&n.name).cloned() else { return self.err(n.span, "NX-E0101", format!("no existe la variable `{}`", n.name)); };
             let p = Place::local(v.local);
@@ -51,6 +52,7 @@ impl Lower<'_> {
                     args.push(IArg::Ref(Place::local(l)));
                 } else { args.push(IArg::Ref(p)); }
             } else {
+                heavy |= *k == CapKind::Copy && crate::own::deep(self.c, v.ty);
                 let e = Expr { kind: ExprKind::Name(n.name.clone()), span: n.span };
                 let e = if *k == CapKind::Move && !scalar { Expr { kind: ExprKind::Access(Mode::Move, Box::new(e)), span: n.span } } else { e };
                 let x = self.expr(&e, None)?;
@@ -80,7 +82,7 @@ impl Lower<'_> {
         let id = self.c.closures.len();
         let func = self.c.funcs.len() as F;
         self.c.funcs.push(None);
-        self.c.closures.push(ClosureInfo { params: params.iter().map(|p| (p.1, p.2)).collect(), ret: ret.unwrap_or(UNIT), caps: caps.clone(), calls, func, makes: None, flow: Flow::default() });
+        self.c.closures.push(ClosureInfo { params: params.iter().map(|p| (p.1, p.2)).collect(), ret: ret.unwrap_or(UNIT), caps: caps.clone(), calls, heavy, func, makes: None, flow: Flow::default() });
         let ct = self.c.types.add(Ty::Closure(id));
         self.loans.extend(looks.into_iter().map(|(p, s)| (id, p, s)));
         for (l, p) in back { self.held.push((id, l, p)); }
@@ -141,12 +143,31 @@ impl Lower<'_> {
         let (mut f, draft, flow) = w.body(&c.body, params.len() as u32 + 1)?;
         f.name = format!("closure#{id}");
         if open { self.c.drafts.insert(Node::Closure(id), draft); }
-        if let Some(x) = &c.with { self.c.promises.push(Promise { who: Node::Closure(id), mask: crate::own::mask(Some(x)), at: At::With(self.module, x.clone()) }); }
+        if let Some(x) = &c.with {
+            self.c.promises.push(Promise { who: Node::Closure(id), mask: crate::own::mask(Some(x)), at: At::With(self.module, x.clone()) });
+            self.keeps(x, id);
+        }
         if changes.get() { self.c.closures[id].calls = calls.max(Calls::Edit); }
         self.c.closures[id].ret = f.ret;
         self.c.closures[id].flow = written.unwrap_or(flow);
         self.c.funcs[func as usize] = Some(f);
         Ok(())
+    }
+    /// Lo que el contrato de una closure promete de crearla, copiarla y soltarla.
+    fn keeps(&mut self, w: &With, id: usize) {
+        let ct = self.c.types.add(Ty::Closure(id));
+        for (op, items) in &w.ops {
+            let mut to = vec![];
+            let bits = match op.name.as_str() {
+                "create" => if self.c.closures[id].heavy { crate::own::ALLOC } else { 0 },
+                "copy" => if self.c.copyable(ct) && crate::own::deep(self.c, ct) { crate::own::ALLOC } else { 0 },
+                "drop" => crate::own::closing(self.c, ct, &mut vec![], &mut to),
+                _ => continue,
+            };
+            let w = With { items: items.clone(), ops: vec![], span: w.span };
+            to.retain(|n| !self.env.open || !matches!(n, Node::Made(_)));
+            for who in to.into_iter().chain([Node::Bits(bits)]) { self.c.promises.push(Promise { who, mask: crate::own::mask(Some(&w)), at: At::With(self.module, w.clone()) }); }
+        }
     }
     /// La función que hace el trabajo de una closure `async`: primero lo que capturó, y detrás sus parámetros. Da
     /// también su resultado, ya dentro de un `Future`.
@@ -154,7 +175,7 @@ impl Lower<'_> {
         let (id, func) = (self.c.closures.len(), self.c.funcs.len() as F);
         self.c.funcs.push(None);
         // Se apunta como otra closure para poder preguntar qué hace.
-        self.c.closures.push(ClosureInfo { params: vec![], ret: UNIT, caps: vec![], calls: Calls::Once, func, makes: None, flow: Flow::default() });
+        self.c.closures.push(ClosureInfo { params: vec![], ret: UNIT, caps: vec![], calls: Calls::Once, heavy: false, func, makes: None, flow: Flow::default() });
         let mut w = Lower::new(self.c, self.module, self.env.clone());
         w.at = s;
         w.ret = ret;

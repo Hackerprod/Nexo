@@ -1,0 +1,11 @@
+// D13 §6 y D16 R06. Guarda una vista en la lista de quien llama sin decirlo.
+//! NX-E1319 `Push(edit c, s)`
+fn F(c: edit List<Slice<I64>>, s: view Slice<I64>) {
+    Push(edit c, s);
+}
+
+fn Main() {
+    let a = [1];
+    var c: List<Slice<I64>> = [a[0..<1]];
+    F(edit c, a);
+}

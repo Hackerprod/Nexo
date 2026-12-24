@@ -40,9 +40,9 @@ nexo> var z: dyn Forma = Raro(2)
 z : dyn Forma
 nexo> z.Area()
 0 : I64
-nexo> let f: dyn (Call(view I64) -> I64) = fn(x: view I64) { return x + 1; }
+nexo> let f: dyn (Call(view I64) -> I64 with {call(unrestricted)}) = fn(x: view I64) { return x + 1; }
 f : dyn (Call(view I64) -> I64)
-nexo> var fs: List<dyn (Call(view I64) -> I64)> = [move f]
+nexo> var fs: List<dyn (Call(view I64) -> I64 with {call(unrestricted)})> = [move f]
 fs : List<dyn (Call(view I64) -> I64)>
 nexo> Push(edit fs, fn(x: view I64) { return x * 10; })
 nexo> for f in fs { Print(f(4)); }

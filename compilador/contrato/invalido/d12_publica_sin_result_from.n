@@ -1,4 +1,7 @@
 // D12 y D13 §6. Lo que da un trabajo público dice de quién es con `result_from`.
 //! NX-E1310 `move v`
-pub async fn Luego<F>(v: move F) -> F { return move v; }
-fn Main() { }
+pub async fn Luego<F>(v: move F) -> F with {create(unrestricted), resume(unrestricted), cancel(unrestricted), drop(unrestricted)} {
+    return move v;
+}
+
+fn Main() {}

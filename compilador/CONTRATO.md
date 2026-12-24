@@ -17,9 +17,12 @@ CUMPLE: pasan todos sus programas. PARCIAL: pasa una parte. FALTA: no pasa ningu
 | P03 | Leer se comparte; cambiar es exclusivo | CUMPLE | `p03_lectura_repetida` `p03_campos_distintos` `p03_edit_visible` `p03_dos_edit` `p03_edit_y_view` `p03_edit_y_view_numero` `p03_edit_del_todo_y_de_la_parte` `p03_cambiar_lo_recorrido` `p03_cambiar_en_match` `p03_cambiar_lo_capturado` `p03_intercambiar` `p03_campo_junto_a_otro_abierto` `p03_mismo_campo_abierto` `p03_todo_con_campo_recorrido` |
 | P03 | El permiso para cambiar se ve y no se inventa | CUMPLE | `p03_let_no_cambia` `p03_view_no_cambia` `p03_view_no_se_mueve` `p03_edit_no_se_vacia` `p03_falta_edit_al_llamar` `p03_metodo_sin_edit` `p03_entregar_captura` |
 | P03 | Un préstamo no sobrevive a lo que presta | CUMPLE | `p03_escapa_prestamo` `p03_closure_presta` `p03_guardar_closure_prestada` `p03_closure_mira_lo_que_se_cambia` `p03_closure_mira_otra_cosa` |
-| P05 | `no_alloc`, `no_io` y `no_block` se comprueban a través de las llamadas | CUMPLE | `p05_no_alloc_transitivo` `p05_contrato_en_mapa` `p05_reserva_prometida` `p05_reserva_transitiva` `p05_escribe_prometido` `p05_bloqueo_al_soltar` `p05_fallo_no_cuenta` `p05_entregar_no_cierra` `p05_unrestricted` `p05_unrestricted_en_todo` `p05_escribe_antes_de_fallar` `p05_cambiar_campo_que_cierra` |
+| P05 | `no_alloc`, `no_io` y `no_block` se comprueban a través de las llamadas | CUMPLE | `p05_no_alloc_transitivo` `p05_contrato_en_mapa` `p05_reserva_prometida` `p05_reserva_transitiva` `p05_escribe_prometido` `p05_bloqueo_al_soltar` `p05_fallo_no_cuenta` `p05_entregar_no_cierra` `p05_unrestricted` `p05_escribe_antes_de_fallar` `p05_cambiar_campo_que_cierra` |
 | P05 y D10 | `no_suspend` incluye avanzar un generador | CUMPLE | `p05_generador_suspende` |
 | P05 y T17 | Los contratos de traits, closures y cotas obligan | CUMPLE | `p05_closure_con_contrato` `p05_impl_incumple_trait` `p05_trait_sin_contrato` `p05_operador_que_reserva` `p05_closure_incumple_cota` `p05_closure_incumple_su_contrato` `p05_operador_sin_reserva` `p05_cota_mas_debil` `p05_format_propio_reserva` `p05_cerrar_lo_generico` `p05_recorrer_generador` `p05_igualdad_que_escribe` |
+| P05, D13 y D15 | Lo público dice siempre qué promete, aunque sea nada; lo privado y los métodos de un trait pueden callarlo | CUMPLE | `p05_contratos_publicos` `p05_unrestricted_en_todo` `p05_publica_sin_contrato` `p05_metodo_publico_sin_contrato` `d12_async_publica_sin_contrato` `d12_async_publica_en_corto` |
+| P05 y D11 | Una función recibida o guardada dice qué promete: `call`, y si es parte de algo público, las cuatro operaciones | CUMPLE | `p05_cota_sin_contrato` `p05_dyn_sin_contrato` `p05_cota_sin_call` `p05_cota_publica_a_medias` `p05_campo_publico_a_medias` |
+| P05 y D11 | Crear, copiar y soltar una función recibida también se comprueban | CUMPLE | `p05_operaciones_de_una_funcion` `p05_crear_reserva` `p05_copiar_reserva` `p05_soltar_cierra` `p05_soltar_sin_promesa` `p05_closure_suelta_y_cierra` |
 | P05 | Un contrato mal escrito se rechaza | CUMPLE | `p05_contrato_repetido` `p05_contrato_mezclado` `p05_operacion_inadmisible` `p05_cota_en_corto` `p05_contrato_vacio` |
 | D02 y T08 | `Result` y `?`: el error se ve, no se convierte solo y no se pierde | CUMPLE | `d02_propagar_error` `d02_error_de_main` `d02_result_ignorado` `d02_propagar_otro_error` `d02_propagar_sin_result` `d02_resultado_en_match` `d02_option_con_pregunta` `d02_error_propio_de_main` |
 | D03 | `comptime` calcula con funciones, bucles, listas y texto | CUMPLE | `d03_comptime_recursivo` `d03_comptime_bucle` `d03_constantes_en_ciclo` `d03_constante_struct` `d03_constante_de_otra` `d03_constante_con_generador` |
@@ -62,7 +65,7 @@ CUMPLE: pasan todos sus programas. PARCIAL: pasa una parte. FALTA: no pasa ningu
 | D13 | Lo privado no sale de su módulo | CUMPLE | `d13_privado` `d13_campo_privado` `d13_reexportar_privado` `d13_tipo_no_exportado` `d13_reexportar` `d13_asociado_privado` `d13_cota_privada` `d13_trait_privado` `d13_argumento_privado` |
 | D13 | Paquetes locales: `nexo.toml` declara las dependencias directas, cada uno es uno solo y no hay círculos | CUMPLE | `d13_paquete_con_alias` `d13_paquetes_en_rombo` `d13_extension_de_paquete` `d13_dependencia_sin_declarar` `d13_dos_revisiones` `d13_version_que_no_es` `d13_paquetes_en_circulo` `d13_paquete_ausente` `d13_paquete_por_su_nombre` `d13_modulo_como_dependencia` `d13_privado_de_paquete` `d13_extensiones_de_dos_paquetes` `d13_extension_de_paquete_sin_activar` |
 | D08 y T17 | Una sola implementación también entre paquetes, se importe o no | CUMPLE | `t17_envolver_lo_ajeno` `t17_implementado_sin_importar` `t17_ajeno_por_alias` `t17_ajeno_para_caja_de_propio` `t17_solapados_entre_paquetes` |
-| D13 | `from`, `result_from` y `retains`: la firma dice de quién es lo prestado que sale o se guarda | CUMPLE | `d13_from_distinto_del_trait` `d13_from_dos_veces` `d13_from_elegir` `d13_from_en_trait` `d13_from_no_basta` `d13_from_nombre_que_no_existe` `d13_metodo_de_trait_sin_from` `d13_publica_sin_from` `d13_result_from_sin_async` `d13_retains_en_view` `d13_retains_falta` `d13_retains_guardar` |
+| D13 | `from`, `result_from` y `retains`: la firma dice de quién es lo prestado que sale o se guarda | CUMPLE | `d13_from_distinto_del_trait` `d13_from_dos_veces` `d13_from_elegir` `d13_from_en_trait` `d13_from_no_basta` `d13_from_nombre_que_no_existe` `d13_metodo_de_trait_sin_from` `d13_iterador_de_vistas` `d13_iterador_de_lo_suyo` `d13_publica_sin_from` `d13_result_from_sin_async` `d13_retains_en_view` `d13_retains_falta` `d13_retains_guardar` |
 | D13 | `Option`, `Result`, structs, enums, listas y mapas llevan algo prestado | CUMPLE | `d13_closure_que_devuelve_closure` `d13_guardar_en_lo_capturado` `d13_prestamo_en_enum` `d13_prestamo_en_lista` `d13_prestamo_en_mapa` `d13_prestamo_en_option` `d13_prestamo_en_result` `d13_prestamo_en_struct` `d13_prestamo_por_ramas` |
 | D13 | Nada prestado dura más que lo que mira, esté dentro de lo que esté | CUMPLE | `d13_prestamo_de_un_dyn` `d13_prestamo_de_un_elemento` `d13_prestamo_de_un_mutex` `d13_prestamo_de_un_temporal` `d13_prestamo_dentro_de_un_mutex` `d13_prestamo_en_dyn` `d13_prestamo_escapa_al_llamar` `d13_prestamo_escapa_en_campo` `d13_prestamo_escapa_en_enum` `d13_prestamo_escapa_en_lista` `d13_prestamo_escapa_en_mapa` `d13_prestamo_escapa_en_option` `d13_prestamo_escapa_en_result` `d13_prestamo_escapa_entre_capturas` `d13_prestamo_escapa_por_captura` `d13_prestamo_escapa_por_for` `d13_prestamo_escapa_por_metodo` `d13_prestamo_escapa_por_patron` `d13_prestamo_escapa_por_privada` `d13_prestamo_escapa_por_replace` `d13_prestamo_escapa_por_valor` `d13_recurso_mira_lo_soltado` |
 | D13 | Y mientras alguien lo tenga, no se cambia ni se entrega | CUMPLE | `d13_cambiar_lo_prestado` `d13_dos_que_cambian` `d13_leer_lo_que_se_cambia` `d13_mover_lo_prestado` `d13_prestado_por_una_rama` `d13_prestamo_y_soltar` |
@@ -70,6 +73,9 @@ CUMPLE: pasan todos sus programas. PARCIAL: pasa una parte. FALTA: no pasa ningu
 | D16 | `List<T>` es la lista que crece y lo que da `[a, b]` sin otro tipo a la vista. No queda alias de los nombres de antes | CUMPLE | `d16_lista` `d16_nombre_de_antes` `d16_array_sin_longitud` |
 | D16 | `Array<T, length: N>` lleva N elementos dentro del propio valor, sin crecer ni reservar memoria | CUMPLE | `d16_array` `d16_array_crear` `d16_array_de_recursos` `d16_array_fuera` `d16_array_extension` `d16_array_no_crece` `d16_array_negativo` `d16_array_enorme` `d16_array_no_es_lista` `d16_array_copiar_recursos` `d16_array_sacar` |
 | D16 | `Slice<T>` mira una lista, un `Array` o una parte sin copiarla, y nadie cambia lo que mira mientras exista | CUMPLE | `d16_slice` `d16_slice_async` `d16_slice_fuera` `d16_slice_cambiar_lo_que_mira` `d16_slice_de_temporal` `d16_slice_en_campo` `d16_slice_en_lista` `d16_slice_solo_lee` `d16_slice_dos_partes` `d16_slice_en_trabajo` |
+| D16 R06 y D13 §6 | Una función devuelve una vista, y un struct, un enum, un `Option`, una lista, un mapa o una closure la guardan, sin que dure más que lo que mira | CUMPLE | `d16_vista_que_sale` `d16_vistas_como_claves` `d16_vista_de_lo_que_acaba` `d16_vista_publica_sin_from` `d16_vista_guardada_sin_retains` `d16_closure_que_mira_una_vista` `d16_clave_de_mapa_que_acaba` `d16_vista_de_copia` `d16_vista_por_ramas` |
+| D16 R06 y D13 §6 | Mientras alguien la tenga, lo que mira no se cambia; y por una vista guardada solo se lee | CUMPLE | `d16_vista_devuelta_y_cambiar` `d16_vista_de_vista_y_cambiar` `d16_vista_devuelta_de_edit` `d16_vista_copiada_y_cambiar` `d16_vista_guardada_solo_lee` `d16_vista_en_lista_solo_lee` `d16_vista_en_option_solo_lee` `d16_closure_que_da_su_vista` `d16_trabajo_que_da_vista` `d16_vista_y_entregar` `d16_vista_y_edit_a_la_vez` |
+| D16 R06 y D13 §6 | No la guarda lo que puede durar más que ella: `Mutex`, `dyn`, un generador, un trabajo que la hace de algo suyo | CUMPLE | `d16_generador_de_vistas` `d16_vista_en_mutex` `d16_trabajo_que_da_vista_suya` `d16_vista_en_dyn` |
 
 ## F2: compilación, herramientas y Python
 
@@ -335,7 +341,6 @@ revocado.
 
 | Qué | Por qué |
 |---|---|
-| Una función que devuelve un `Slice`, o un `struct` que lo guarda (D16 R06) | Se rechaza, NX-E1104, y se ofrece una copia con `s.ToList()`. Las firmas ya pueden decir de quién es lo que mira; falta quitar el límite |
 | Una variable que mira una parte para cambiarla | No hay: `let s: Slice<T>` solo lee, y para cambiar se llama a una función con `edit xs[a..<b]`. D15 y D16 no fijan cómo se escribiría |
 | `add_proven` (D07) | No existe. Si se añade, tendrá que exigir una prueba, no una afirmación |
 | Dos revisores del corpus de F0, comprensión de los mensajes y aprobar F1 | Lo hacen personas. Pendiente |
@@ -347,8 +352,12 @@ mapa pueden llevar algo prestado. Los programas E25, E25b, E26, E26b, C46, C47 y
 
 - Una función privada puede callar `from`: se supone lo de todos sus parámetros. `retains` se pide siempre, como en E25.
 - Un trabajo `async` guarda todo lo que recibe, y no hace falta escribir `from`. Si se escribe, tiene que nombrarlos a todos.
-- Un `T` que se puede copiar, mostrar, comparar o resumir, o que es `SuspendSafe`, no necesita cláusulas. Si aun así se usa con un tipo que
-  presta, se comprueba esa versión.
+- Una vista se copia, se muestra, se compara y se resume, así que un `T` necesita cláusulas aunque tenga esas cotas. Con
+  `T: SuspendSafe`, no.
+- Un método de un trait que da un `T` o un tipo asociado puede dar, sin escribirlo, lo que ya tenían prestado los que recibe: un
+  iterador da trozos de la lista que él mira. Si presta lo de dentro de uno de ellos, lo tiene que decir el trait. Un bloque de
+  `std.mem` es la excepción: se da vacío.
+- Por una vista solo cambia los elementos quien la recibe con `edit`. Guardada, solo lee, porque se puede copiar.
 
 Sigue fuera, con su error: guardar algo prestado en un `Mutex`, un canal, un `dyn`, un generador, el resultado de una tarea o una librería de C,
 porque duran lo que quieran; y recibir como `Future<T>` a secas un trabajo que presta: se recibe con un `T` cualquiera.
@@ -378,7 +387,17 @@ Tomada por el propietario el 24 de diciembre: no se dedica más tiempo a que otr
 
 Tomada el 23 de diciembre: lo que el contrato prohíbe se rechaza ya, desde la 0.2.
 
-Tomada el 23 de diciembre: **`with` sigue siendo opcional por ahora**. D13 §9 y D15 §3.3 lo piden en cada `pub fn` y en
-cada cota de función, así que esto es un aplazamiento, no un cambio del contrato: será obligatorio antes de la 1.0.
-Se puede aplazar porque no escribirlo equivale a `with unrestricted`, que no promete nada (`p05_unrestricted_en_todo`).
-`nexo fmt --add-contracts` lo añade donde falte, solo si se pide y sin cambiar lo que hace ningún programa. Lo que se promete ya se comprueba.
+Del 24 de diciembre: **`with` es obligatorio** en cada función pública y en cada función recibida, sin fase de avisos, como piden D13 §9,
+D11 §5.2 y D15 §3.3. Antes, el 23, se había aplazado. Lo que esos documentos no dicen y se decidió:
+
+- **Qué es público** lo dice el texto: lo que lleva `pub`, sea o no alcanzable desde fuera, y en un trait, un struct, un enum o un `type`
+  públicos, los tipos que se ven. Un `impl` no lo es: su trait ya dice lo suyo.
+- **Los métodos de un trait** no llevan `pub`, y D13 no los nombra. Sin `with` no prometen nada, y quien los usa en genérico tampoco puede.
+- **El error dice lo que la función cumple hoy**, y no lo escribe por nadie: puede ser más de lo que se quiera mantener.
+- **En la biblioteca**, `unrestricted` queda para lo que ejecuta código de quien llama. `no_alloc` se promete en lo que solo mira o calcula, y no
+  al crear cosas: ahí puede cambiar. Una prueba comprueba que todo lo prometido es verdad, también en lo escrito en Rust y C.
+- **Una función de C** hace lo que diga su contrato. En un `unsafe mod` el compilador ya se fiaba de lo escrito.
+- **Un `Future<T>` escrito en una cota** no lleva todavía su propio contrato, `(Future<T> with { … })`: el analizador no tiene esa forma. Esperarlo
+  cuenta como si pudiera hacer de todo, así que no se cree nada falso.
+- **Quien llama sigue viendo el cuerpo**: `no_alloc` en una función se comprueba con lo que hacen de verdad las que llama, no solo con lo que
+  prometen. Así `xs.Map(f)` vale en `no_io` si `f` no escribe. Fiarse solo del contrato perdería eso, porque no hay forma de decir «lo que haga `f`».

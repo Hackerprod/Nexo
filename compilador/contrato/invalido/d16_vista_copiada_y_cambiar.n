@@ -1,0 +1,13 @@
+// D16 R06 y P03. Copiar la vista y guardarla en un Option no la suelta.
+//! NX-E1105 `xs`
+fn F(xs: edit Slice<String>) {
+    let s = xs;
+    let t = Some(s);
+    xs[1] = "c";
+    Print(t);
+}
+
+fn Main() {
+    var xs = ["a", "b"];
+    F(edit xs);
+}

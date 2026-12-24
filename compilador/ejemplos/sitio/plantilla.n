@@ -3,16 +3,16 @@ use std.text;
 
 const estilo: String = comptime "body {{ font-family: sans-serif; max-width: 40em; margin: 2em auto; }} pre {{ background: #eee; }}";
 
-pub fn Pagina(titulo: view String, cuerpo: view String, raiz: view String = "") -> String {
+pub fn Pagina(titulo: view String, cuerpo: view String, raiz: view String = "") -> String with no_block, no_suspend, no_io {
     let lineas = ["<!doctype html>", "<title>{markdown.Escapar(titulo)}</title>", "<style>{estilo}</style>", "<a href=\"{raiz}index.html\">Inicio</a>", cuerpo];
     return text.Join(lineas, "\n");
 }
 
-pub fn Enlace(ruta: view String, texto: view String) -> String {
+pub fn Enlace(ruta: view String, texto: view String) -> String with no_block, no_suspend, no_io {
     return "<a href=\"{ruta}\">{markdown.Escapar(texto)}</a>";
 }
 
-pub fn Lista<T, F: Call(view T) -> String>(cosas: view List<T>, escribir: view F) -> String {
+pub fn Lista<T, F: Call(view T) -> String with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(cosas: view List<T>, escribir: view F) -> String with unrestricted {
     var html = "<ul>\n";
     for c in cosas {
         edit html.Append("  <li>{escribir(c)}</li>\n");

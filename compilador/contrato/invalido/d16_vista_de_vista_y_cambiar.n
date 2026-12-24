@@ -1,0 +1,12 @@
+// D16 R06 y P03. Otra vista de lo que se recibe con `edit`: mientras exista no se cambia.
+//! NX-E1105 `xs`
+fn F(xs: edit Slice<String>) {
+    let s: Slice<String> = xs[0..<1];
+    xs[0] = "c";
+    Print(s);
+}
+
+fn Main() {
+    var xs = ["a", "b"];
+    F(edit xs);
+}

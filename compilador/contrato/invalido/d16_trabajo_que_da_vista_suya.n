@@ -1,0 +1,12 @@
+// D12 y D16 R06. Un trabajo no da una vista de algo suyo.
+//! NX-E1318 `return xs;`
+use std.task;
+
+async fn F() -> Slice<I64> {
+    let xs = [1];
+    return xs;
+}
+
+fn Main() {
+    Print(task.Run(F()));
+}

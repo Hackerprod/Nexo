@@ -158,16 +158,16 @@ pub struct DecodeError {
 }
 
 // Un error en el valor que se está leyendo. Quien lo contiene añade el sitio.
-pub fn Wrong(message: view String) -> DecodeError {
+pub fn Wrong(message: view String) -> DecodeError with no_block, no_suspend, no_io {
     return DecodeError(message, "");
 }
 
 extend DecodeError {
     // El mismo error, visto desde fuera de `step`: `.campo` o `[3]`.
-    pub fn Inside(self: view, step: view String) -> DecodeError {
+    pub fn Inside(self: view, step: view String) -> DecodeError with no_block, no_suspend, no_io {
         return DecodeError(self.Message, "{step}{self.Path}");
     }
-    pub fn Text(self: view) -> String {
+    pub fn Text(self: view) -> String with no_block, no_suspend, no_io {
         if self.Path == "" {
             return self.Message;
         }
@@ -420,7 +420,7 @@ impl<V: JsonDecode> JsonDecode for Map<String, V> {
 // Lee un documento como un valor de tipo T: `json.Decode<Config>(texto)?`. Falla con -9401 si está mal
 // escrito, -9403 si anida demasiado, -9404 si no encaja en el tipo y -9405 si pasa de `maxBytes`;
 // `app.Report` dice qué campo es. Los campos que T no tiene se ignoran, y uno repetido es un error.
-pub fn Decode<T: JsonDecode>(text: view String, maxBytes: view I64 = 16777216) -> Result<T, I64> {
+pub fn Decode<T: JsonDecode>(text: view String, maxBytes: view I64 = 16777216) -> Result<T, I64> with unrestricted {
     if text.ByteLen() > maxBytes {
         return Err(Note("ocupa {text.ByteLen()} bytes y el límite es {maxBytes}", -9405));
     }
@@ -428,7 +428,7 @@ pub fn Decode<T: JsonDecode>(text: view String, maxBytes: view I64 = 16777216) -
 }
 
 // Un documento ya leído, o una parte, como un valor de tipo T.
-pub fn As<T: JsonDecode>(value: view Json) -> Result<T, I64> {
+pub fn As<T: JsonDecode>(value: view Json) -> Result<T, I64> with unrestricted {
     match T.FromJson(value) {
         Ok(move x) => {
             return Ok(move x);
@@ -440,7 +440,7 @@ pub fn As<T: JsonDecode>(value: view Json) -> Result<T, I64> {
 }
 
 // Lo que usa `@derive(JsonDecode)`; sirve también para leer un campo a mano.
-pub fn CheckObject(value: view Json) -> Result<(), DecodeError> {
+pub fn CheckObject(value: view Json) -> Result<(), DecodeError> with no_block, no_suspend, no_io {
     match value {
         Json.Object(_) => {
             return Ok(());
@@ -452,7 +452,7 @@ pub fn CheckObject(value: view Json) -> Result<(), DecodeError> {
 }
 
 // El campo `name` de un objeto.
-pub fn Take<T: JsonDecode>(value: view Json, name: view String) -> Result<T, DecodeError> {
+pub fn Take<T: JsonDecode>(value: view Json, name: view String) -> Result<T, DecodeError> with unrestricted {
     match value {
         Json.Object(fields) => {
             var at = -1;
@@ -491,7 +491,7 @@ pub fn Take<T: JsonDecode>(value: view Json, name: view String) -> Result<T, Dec
 }
 
 // El nombre de la variante: "Punto" o la única clave de {"Radio":5}.
-pub fn Variant(value: view Json) -> Result<String, DecodeError> {
+pub fn Variant(value: view Json) -> Result<String, DecodeError> with no_block, no_suspend, no_io {
     match value {
         Json.Text(x) => {
             return Ok(x);
@@ -508,12 +508,12 @@ pub fn Variant(value: view Json) -> Result<String, DecodeError> {
     }
 }
 
-pub fn UnknownVariant(name: view String, all: view String) -> DecodeError {
+pub fn UnknownVariant(name: view String, all: view String) -> DecodeError with no_block, no_suspend, no_io {
     return Wrong("no existe la variante `{name}`; existen: {all}");
 }
 
 // ¿Lleva `name` los datos que tiene que llevar?
-pub fn CheckData(value: view Json, name: view String, count: view I64) -> Result<(), DecodeError> {
+pub fn CheckData(value: view Json, name: view String, count: view I64) -> Result<(), DecodeError> with no_block, no_suspend, no_io {
     match value {
         Json.Object(fields) => {
             if count == 0 {
@@ -543,7 +543,7 @@ pub fn CheckData(value: view Json, name: view String, count: view I64) -> Result
     }
 }
 
-pub fn TakeData<T: JsonDecode>(value: view Json, index: view I64, count: view I64) -> Result<T, DecodeError> {
+pub fn TakeData<T: JsonDecode>(value: view Json, index: view I64, count: view I64) -> Result<T, DecodeError> with unrestricted {
     match value {
         Json.Object(fields) => {
             let step = if count == 1 then ".{fields[0].Key}" else ".{fields[0].Key}[{index}]";
@@ -563,19 +563,19 @@ pub fn TakeData<T: JsonDecode>(value: view Json, index: view I64, count: view I6
 }
 
 // Un campo de un objeto: `Json.Object([json.Field("edad", 7), json.Field("nombre", "Ana")])`.
-pub fn Field<T: JsonEncode>(name: view String, value: view T) -> Entry<String, Json> {
+pub fn Field<T: JsonEncode>(name: view String, value: view T) -> Entry<String, Json> with unrestricted {
     return Entry(name, value.ToJson());
 }
 
 // En una línea y sin espacios. Falla si hay un número infinito o NaN (-9402) o demasiado anidamiento (-9403).
-pub fn Encode<T: JsonEncode>(value: view T) -> Result<String, I64> {
+pub fn Encode<T: JsonEncode>(value: view T) -> Result<String, I64> with unrestricted {
     var out = "";
     Write(value.ToJson(), edit out, "", 0)?;
     return Ok(move out);
 }
 
 // Con saltos de línea y dos espacios por nivel.
-pub fn EncodePretty<T: JsonEncode>(value: view T) -> Result<String, I64> {
+pub fn EncodePretty<T: JsonEncode>(value: view T) -> Result<String, I64> with unrestricted {
     var out = "";
     Write(value.ToJson(), edit out, "\n", 0)?;
     return Ok(move out);
@@ -583,7 +583,7 @@ pub fn EncodePretty<T: JsonEncode>(value: view T) -> Result<String, I64> {
 
 // Lee un documento completo. Falla con -9401 si está mal escrito; `app.Report` dice dónde.
 // Un número sin decimales que cabe en I64 es Int; los demás, Float.
-pub fn Parse(text: view String) -> Result<Json, I64> {
+pub fn Parse(text: view String) -> Result<Json, I64> with no_block, no_suspend {
     var p = Parser(text, text.ByteLen(), 0);
     let value = edit p.Value(0)?;
     edit p.Space();
@@ -601,7 +601,7 @@ impl Format for Json {
 extend Json {
     // El campo de un objeto o el elemento de una lista. Null si no está, así que se pueden encadenar:
     // `doc.Get("usuario").Get("nombre").AsText()`.
-    pub fn Get(self: view, name: view String) -> Json {
+    pub fn Get(self: view, name: view String) -> Json with no_block, no_suspend, no_io {
         match self {
             Json.Object(fields) => {
                 var i = Len(fields) - 1;
@@ -618,7 +618,7 @@ extend Json {
             }
         }
     }
-    pub fn At(self: view, index: view I64) -> Json {
+    pub fn At(self: view, index: view I64) -> Json with no_block, no_suspend, no_io {
         match self {
             Json.List(items) => {
                 if index < 0 or index >= Len(items) {
@@ -631,7 +631,7 @@ extend Json {
             }
         }
     }
-    pub fn IsNull(self: view) -> Bool {
+    pub fn IsNull(self: view) -> Bool with no_alloc, no_block, no_suspend, no_io {
         match self {
             Json.Null => {
                 return true;
@@ -643,7 +643,7 @@ extend Json {
     }
 
     // El valor, o None si es de otro tipo.
-    pub fn AsBool(self: view) -> Option<Bool> {
+    pub fn AsBool(self: view) -> Option<Bool> with no_alloc, no_block, no_suspend, no_io {
         match self {
             Json.Bool(x) => {
                 return Some(x);
@@ -653,7 +653,7 @@ extend Json {
             }
         }
     }
-    pub fn AsInt(self: view) -> Option<I64> {
+    pub fn AsInt(self: view) -> Option<I64> with no_alloc, no_block, no_suspend, no_io {
         match self {
             Json.Int(x) => {
                 return Some(x);
@@ -664,7 +664,7 @@ extend Json {
         }
     }
     // También un Int.
-    pub fn AsFloat(self: view) -> Option<F64> {
+    pub fn AsFloat(self: view) -> Option<F64> with no_alloc, no_block, no_suspend, no_io {
         match self {
             Json.Float(x) => {
                 return Some(x);
@@ -677,7 +677,7 @@ extend Json {
             }
         }
     }
-    pub fn AsText(self: view) -> Option<String> {
+    pub fn AsText(self: view) -> Option<String> with no_block, no_suspend, no_io {
         match self {
             Json.Text(x) => {
                 return Some(x);
@@ -688,7 +688,7 @@ extend Json {
         }
     }
     // Vacíos si es de otro tipo.
-    pub fn Items(self: view) -> List<Json> {
+    pub fn Items(self: view) -> List<Json> with no_block, no_suspend, no_io {
         match self {
             Json.List(x) => {
                 return x;
@@ -698,7 +698,7 @@ extend Json {
             }
         }
     }
-    pub fn Fields(self: view) -> List<Entry<String, Json>> {
+    pub fn Fields(self: view) -> List<Entry<String, Json>> with no_block, no_suspend, no_io {
         match self {
             Json.Object(x) => {
                 return x;

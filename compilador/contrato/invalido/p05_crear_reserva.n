@@ -1,0 +1,4 @@
+// P05, D11 §9. Copiar una lista para capturarla reserva, y la cota pide que crear la función no lo haga.
+//! NX-E0412 `fn [copy xs]() { return xs.Len(); }`
+fn Aplicar<F: Call() -> I64 with {create(no_alloc), call(no_alloc)}>(f: view F) -> I64 with no_alloc { return f(); }
+fn Main() { let xs = [1, 2]; Print(Aplicar(fn [copy xs]() { return xs.Len(); })); }

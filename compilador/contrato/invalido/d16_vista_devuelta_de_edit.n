@@ -1,0 +1,16 @@
+// D16 R06 y P03. Lo mismo si la da otra función.
+//! NX-E1105 `xs`
+fn G(xs: edit Slice<String>) -> Slice<String> {
+    return xs[0..<1];
+}
+
+fn F(xs: edit Slice<String>) {
+    let s = G(edit xs);
+    xs[0] = "c";
+    Print(s);
+}
+
+fn Main() {
+    var xs = ["a", "b"];
+    F(edit xs);
+}

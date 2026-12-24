@@ -1,4 +1,4 @@
 // P05, D11 §5.2. Una cota de función con contrato acepta la closure que lo cumple.
 //> 8
-fn Aplicar<F: Call(view I64) -> I64 with { call(no_io, no_alloc) }>(f: view F, x: view I64) -> I64 with no_io, no_alloc { return f(x); }
+fn Aplicar<F: Call(view I64) -> I64 with {call(no_io, no_alloc)}>(f: view F, x: view I64) -> I64 with no_io, no_alloc { return f(x); }
 fn Main() { Print(Aplicar(fn(n: view I64) -> I64 { return n * 2; }, 4)); }

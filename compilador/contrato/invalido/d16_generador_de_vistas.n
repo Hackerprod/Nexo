@@ -1,0 +1,11 @@
+// D12 y D16 R06. Un generador no da vistas: podrían mirar lo suyo.
+//! NX-E1110 `Slice<I64>`
+gen fn G(xs: move List<I64>) -> Slice<I64> {
+    yield xs[0..<1];
+}
+
+fn Main() {
+    for s in G([1, 2]) {
+        Print(s);
+    }
+}

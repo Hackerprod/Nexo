@@ -1,0 +1,13 @@
+// D11 y D16 R06. Una closure que captura la vista con `view` no sale: con `copy` sí.
+//! NX-E1318 `f()`
+fn F(xs: view Slice<I64>) -> Slice<I64> {
+    let f = fn [view xs]() -> Slice<I64> {
+        return xs;
+    };
+    return f();
+}
+
+fn Main() {
+    let xs = [1];
+    Print(F(xs));
+}

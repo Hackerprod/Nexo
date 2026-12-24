@@ -1,5 +1,5 @@
 use std.mem;
-pub fn Probar() {
+pub fn Probar() with unrestricted {
     var b = mem.Allocate<I64>(3);
     mem.Free(move b);
     mem.Free(move b);

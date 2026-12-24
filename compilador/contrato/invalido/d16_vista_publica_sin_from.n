@@ -1,0 +1,9 @@
+// D13 §6 y D16 R06. Pública, y no dice de quién es la vista.
+//! NX-E1310 `xs[0..<1]`
+pub fn F(xs: view List<I64>) -> Slice<I64> with unrestricted {
+    return xs[0..<1];
+}
+
+fn Main() {
+    Print(F([1]));
+}

@@ -3,7 +3,7 @@ use std.mem.RawAllocation;
 use std.random;
 
 // Órdenes al azar sobre un bloque y sobre una lista de `Option` que hace lo mismo, comparados a cada paso.
-pub fn Prueba(semilla: view I64, sitios: view I64, vueltas: view I64) -> I64 {
+pub fn Prueba(semilla: view I64, sitios: view I64, vueltas: view I64) -> I64 with no_block, no_suspend, no_io {
     var r = random.New(semilla);
     var b = mem.Allocate<String>(sitios);
     var m: List<Option<String>> = [];

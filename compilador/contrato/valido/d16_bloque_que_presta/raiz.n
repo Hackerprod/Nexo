@@ -7,26 +7,40 @@ unsafe mod lista;
 use std.alloc;
 
 // La primera closure decide de qué tipo es la lista.
-fn Con<F: Call() -> I64>(f: move F) -> lista.Lista<F, alloc.Heap> {
+fn Con<F: Call() -> I64 with {call(unrestricted)}>(f: move F) -> lista.Lista<F, alloc.Heap> {
     var fs = lista.Nueva<F, alloc.Heap>(alloc.Heap());
     edit fs.Push(move f);
     return move fs;
 }
-fn Suma<F: Call() -> I64>(fs: view lista.Lista<F, alloc.Heap>) -> I64 {
+
+fn Suma<F: Call() -> I64 with {call(unrestricted)}>(fs: view lista.Lista<F, alloc.Heap>) -> I64 {
     var suma = 0;
-    for i in 0..<fs.Len() { suma += fs.Usa(i, fn(f: view F) -> I64 { return f(); }); }
+    for i in 0..<fs.Len() {
+        suma += fs.Usa(i, fn(f: view F) -> I64 {
+            return f();
+        });
+    }
     return suma;
 }
 
 fn Main() {
-    let mk = fn(x: view List<I64>, n: view I64) { return fn [view x, copy n]() -> I64 { return Len(x) * n; }; };
+    let mk = fn(x: view List<I64>, n: view I64) {
+        return fn [view x, copy n]() -> I64 {
+            return Len(x) * n;
+        };
+    };
     let xs = [1, 2];
     var fs = Con(mk(xs, 1));
     edit fs.Push(mk(xs, 2));
     Print(Suma(fs));
     edit fs.Push(mk(xs, 5));
     Print(Suma(fs));
-    match edit fs.Pop() { Some(move f) => { Print(f()); }, None => {} }
+    match edit fs.Pop() {
+        Some(move f) => {
+            Print(f());
+        },
+        None => {}
+    }
     edit fs.Set(1, mk(xs, 1));
     Print(Suma(fs));
 }

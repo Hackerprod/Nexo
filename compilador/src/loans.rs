@@ -689,6 +689,7 @@ impl Pass<'_> {
             if list.iter().flatten().any(|x| x.covers(&o)) { continue; }
             let n = &said.names[o.who as usize];
             let d = match list {
+                Some(l) if l.iter().any(|x| x.who == o.who) && self.c.lends(t, false) => self.diag(at, "NX-E1318", format!("esto mira algo que es de `{n}`, y quien llame a este método por su trait no lo sabría")).help(format!("da una copia, o escribe `{word}({n})` aquí y en el trait")),
                 Some(l) if l.iter().any(|x| x.who == o.who) => self.diag(at, "NX-E1318", format!("esto mira dentro de `{n}`, y lo que devuelve esta función no dice en su tipo que tenga nada prestado")),
                 Some(l) => {
                     let all: Vec<_> = l.iter().map(|x| said.names[x.who as usize].as_str()).collect();
@@ -729,7 +730,11 @@ impl Pass<'_> {
 
     fn name(&self, l: L) -> String { self.f.locals[l as usize].name.clone().unwrap_or_else(|| "este valor".into()) }
     fn diag(&self, s: Span, code: &'static str, m: String) -> Box<Diag> { Diag::new(self.f.locs.first().map_or(0, |l| l.file), s.start, s.end, code, m) }
-    fn tell(&mut self, pc: usize, d: Box<Diag>) { if self.telling && self.bad.as_ref().is_none_or(|b| pc < b.0) { self.bad = Some((pc, d)); } }
+    fn tell(&mut self, pc: usize, mut d: Box<Diag>) {
+        // En la consola cada entrada es otro texto.
+        d.file = self.f.locs[pc].file;
+        if self.telling && self.bad.as_ref().is_none_or(|b| pc < b.0) { self.bad = Some((pc, d)); }
+    }
     /// La instrucción abarca toda la llamada: dentro de ella, la variable.
     fn at(&self, pc: usize, l: L) -> Span {
         let loc = self.f.locs[pc];

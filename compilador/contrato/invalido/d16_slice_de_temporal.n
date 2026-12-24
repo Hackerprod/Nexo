@@ -1,4 +1,4 @@
 // D16 R06. Una vista no mira algo que acaba con la sentencia.
-//! NX-E1104 `Nueva()[0..<1]`
+//! NX-E1318 `Nueva()[0..<1]`
 fn Nueva() -> List<I64> { return [1, 2]; }
 fn Main() { let s: Slice<I64> = Nueva()[0..<1]; Print(s); }

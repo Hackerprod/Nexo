@@ -18,7 +18,7 @@ struct Documento {
     rechazos: List<RechazoEscrito>;
 }
 
-pub fn Explicar(m: view Motivo) -> String {
+pub fn Explicar(m: view Motivo) -> String with no_block, no_suspend, no_io {
     return match m {
         Motivo.FaltanCampos(n) => {
             value: "tiene {n} campos y son 5";
@@ -52,7 +52,7 @@ fn Fila(g: view Grupo) -> List<String> {
 }
 
 /// Una línea por país, con cada columna tan ancha como haga falta.
-pub fn Tabla(grupos: view List<Grupo>) -> String {
+pub fn Tabla(grupos: view List<Grupo>) -> String with no_block, no_suspend, no_io {
     var filas = [["país", "envíos", "entregados", "kg", "importe"]];
     for g in grupos {
         edit filas.Push(Fila(g));
@@ -74,7 +74,7 @@ pub fn Tabla(grupos: view List<Grupo>) -> String {
     return "{text.Join(lineas, "\n")}\n";
 }
 
-pub fn Json(r: view Resumen) -> Result<String, I64> {
+pub fn Json(r: view Resumen) -> Result<String, I64> with no_block, no_suspend, no_io {
     return json.Encode(Documento(leidas: r.Leidas, grupos: r.Grupos(), rechazos: r.Rechazos.Map(fn(x: view) {
         return RechazoEscrito(x.Linea, Explicar(x.Motivo));
     })));

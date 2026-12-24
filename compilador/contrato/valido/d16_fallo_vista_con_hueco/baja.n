@@ -8,7 +8,7 @@ fn Suma(xs: view Slice<I64>) -> I64 {
     return s;
 }
 
-pub fn Probar() {
+pub fn Probar() with no_block, no_suspend {
     var b = mem.Allocate<I64>(4);
     mem.Init(edit b, 0, 1);
     mem.Init(edit b, 2, 3);

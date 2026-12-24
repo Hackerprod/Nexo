@@ -1,0 +1,5 @@
+// P05, D13 §9. Un método público, también.
+//! NX-E1310 `Doble`
+struct N { n: I64 }
+extend N { pub fn Doble(self: view) -> I64 { return self.n * 2; } }
+fn Main() { Print(N(1).Doble()); }

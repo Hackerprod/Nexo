@@ -1,0 +1,10 @@
+// D16 R06. Una función no devuelve una vista de algo suyo.
+//! NX-E1318 `xs[0..<1]`
+fn F() -> Slice<I64> {
+    let xs = [1, 2];
+    return xs[0..<1];
+}
+
+fn Main() {
+    Print(F());
+}

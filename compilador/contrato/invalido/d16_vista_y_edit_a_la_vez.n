@@ -1,0 +1,16 @@
+// D16 R06 y P03. Una vista y la misma lista con `edit`, en una llamada.
+//! NX-E1105 `xs`
+fn F(a: edit Slice<String>, b: view Slice<String>) {
+    a[0] = "x";
+    Print(b);
+}
+
+fn G(xs: edit Slice<String>) {
+    let s: Slice<String> = xs;
+    F(edit xs, s);
+}
+
+fn Main() {
+    var xs = ["a"];
+    G(edit xs);
+}

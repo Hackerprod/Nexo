@@ -1,0 +1,72 @@
+// D16 R06. Los campos de unos bytes son vistas, y sirven de claves de un mapa sin copiarlos.
+//> CU 2 150
+//> MX 1 250
+//> a1
+struct Total {
+    envios: I64;
+    gramos: I64;
+}
+
+fn Campos(linea: view Slice<U8>) -> List<Slice<U8>> {
+    var out: List<Slice<U8>> = [];
+    var desde = 0;
+    for i in 0..<Len(linea) {
+        if linea[i] == 59 {
+            Push(edit out, linea[desde..<i]);
+            desde = i + 1;
+        }
+    }
+    Push(edit out, linea[desde..<Len(linea)]);
+    return move out;
+}
+
+fn Numero(b: view Slice<U8>) -> I64 {
+    var n = 0;
+    for x in b {
+        n = n * 10 + I64(x) - 48;
+    }
+    return n;
+}
+
+struct Informe {
+    porPais: Map<Slice<U8>, Total>;
+    vistas: Map<Slice<U8>, I64>;
+    repetidas: List<Slice<U8>>;
+}
+
+fn Leer(datos: view Slice<U8>) -> Informe {
+    var r = Informe(NewMap(), NewMap(), []);
+    var desde = 0;
+    var linea = 0;
+    while desde < Len(datos) {
+        var fin = desde;
+        while fin < Len(datos) and datos[fin] != 10 {
+            fin += 1;
+        }
+        let c = Campos(datos[desde..<fin]);
+        linea += 1;
+        if r.vistas.Has(c[0]) {
+            Push(edit r.repetidas, c[0]);
+        } else {
+            edit r.vistas.Set(c[0], linea);
+            let g = Numero(c[2]);
+            edit r.porPais.EditOr(c[1], Total(0, 0), fn [copy g](t: edit Total) {
+                t.envios += 1;
+                t.gramos += g;
+            });
+        }
+        desde = fin + 1;
+    }
+    return move r;
+}
+
+fn Main() {
+    let datos = "a1;CU;100\na2;MX;250\na3;CU;50\na1;CU;9\n".ToBytes();
+    let r = Leer(datos);
+    for e in r.porPais.Entries() {
+        Print("{e.Key.ToText().Or("?")} {e.Value.envios} {e.Value.gramos}");
+    }
+    for x in r.repetidas {
+        Print(x.ToText().Or("?"));
+    }
+}

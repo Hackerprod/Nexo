@@ -60,7 +60,7 @@ async fn Leer(x: move Comun<String>) -> I64 {
     return n;
 }
 
-pub async fn Probar() {
+pub async fn Probar() with {create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
     let a = Nuevo("hola");
     region r(capacity: 0, executor: migrable) {
         var hs: List<TaskHandle<I64>> = [];

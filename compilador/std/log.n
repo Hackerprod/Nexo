@@ -41,12 +41,12 @@ pub struct Secret<T> {
     value: T;
 }
 
-pub fn Hide<T>(value: move T) -> Secret<T> from(value) {
+pub fn Hide<T>(value: move T) -> Secret<T> from(value) with no_block, no_suspend, no_io {
     return Secret(move value);
 }
 
 extend Secret<T> {
-    pub fn Reveal(self: view) -> T from(self) where T: Copy {
+    pub fn Reveal(self: view) -> T from(self) with no_block, no_suspend, no_io where T: Copy {
         return self.value;
     }
 }
@@ -79,34 +79,34 @@ pub struct Field {
     value: Value;
 }
 
-pub fn Text(name: view String, value: view String) -> Field {
+pub fn Text(name: view String, value: view String) -> Field with no_block, no_suspend, no_io {
     return Field(name, Value.Text(value));
 }
 
-pub fn Int(name: view String, value: view I64) -> Field {
+pub fn Int(name: view String, value: view I64) -> Field with no_block, no_suspend, no_io {
     return Field(name, Value.Int(value));
 }
 
-pub fn Float(name: view String, value: view F64) -> Field {
+pub fn Float(name: view String, value: view F64) -> Field with no_block, no_suspend, no_io {
     return Field(name, Value.Float(value));
 }
 
-pub fn Bool(name: view String, value: view Bool) -> Field {
+pub fn Bool(name: view String, value: view Bool) -> Field with no_block, no_suspend, no_io {
     return Field(name, Value.Bool(value));
 }
 
 // Cualquier valor que se convierte a JSON, como un tipo con `@derive(JsonEncode)`.
-pub fn Data<T: json.JsonEncode>(name: view String, value: view T) -> Field {
+pub fn Data<T: json.JsonEncode>(name: view String, value: view T) -> Field with unrestricted {
     return Field(name, Value.Json(value.ToJson()));
 }
 
 // Cualquier valor que se puede escribir, como se escribe con `"{valor}"`. Un `Secret` sale como `[oculto]`.
-pub fn Any<T: Format>(name: view String, value: view T) -> Field {
+pub fn Any<T: Format>(name: view String, value: view T) -> Field with no_suspend {
     return Field(name, Value.Text("{value}"));
 }
 
 // Un campo que se sabe que está y no se enseña nunca.
-pub fn Hidden(name: view String) -> Field {
+pub fn Hidden(name: view String) -> Field with no_block, no_suspend, no_io {
     return Field(name, Value.Hidden);
 }
 
@@ -150,19 +150,19 @@ fn Made(level: view Level, style: view Style, clock: view Bool, hide: view List<
 // A la salida de errores. `hide` son nombres de campo cuyo valor no se escribe, sin mirar mayúsculas; `clock: false`
 // quita la hora, para que la salida sea siempre la misma.
 pub fn Console(level: view Level = Level.Info, style: view Style = Style.Text, clock: view Bool = true, hide: view List<String> = [],
-    whenFails: view WhenFails = WhenFails.Count) -> Logger {
+    whenFails: view WhenFails = WhenFails.Count) -> Logger with no_block, no_suspend, no_io {
     return Made(level, style, clock, hide, whenFails, Target.Console);
 }
 
 // Al final de un archivo, que se crea si no existe.
 pub fn File(path: view String, level: view Level = Level.Info, style: view Style = Style.Text, clock: view Bool = true,
-    hide: view List<String> = [], whenFails: view WhenFails = WhenFails.Count) -> Logger {
+    hide: view List<String> = [], whenFails: view WhenFails = WhenFails.Count) -> Logger with no_block, no_suspend, no_io {
     return Made(level, style, clock, hide, whenFails, Target.File(path));
 }
 
 // En memoria, como mucho `capacity` líneas; `Lines` las da. Sirve para probar y para guardar lo último.
 pub fn Memory(capacity: view I64, whenFull: view WhenFull = WhenFull.Error, level: view Level = Level.Info, style: view Style = Style.Text,
-    clock: view Bool = true, hide: view List<String> = [], whenFails: view WhenFails = WhenFails.Count) -> Logger {
+    clock: view Bool = true, hide: view List<String> = [], whenFails: view WhenFails = WhenFails.Count) -> Logger with no_block, no_suspend, no_io {
     CheckCapacity(capacity);
     return Made(level, style, clock, hide, whenFails, Target.Memory(0, capacity, whenFull));
 }
@@ -174,12 +174,12 @@ fn CheckCapacity(capacity: view I64) {
 }
 
 // Los nombres de los niveles, para una opción de `std.cli`: `edit orden.Choice("registro", log.LevelNames())`.
-pub fn LevelNames() -> List<String> {
+pub fn LevelNames() -> List<String> with no_block, no_suspend, no_io {
     return ["debug", "info", "warn", "error"];
 }
 
 // `debug`, `info`, `warn` o `error`, sin mirar mayúsculas.
-pub fn ParseLevel(text: view String) -> Result<Level, I64> {
+pub fn ParseLevel(text: view String) -> Result<Level, I64> with no_block, no_suspend {
     let t = text.Trim().ToLower();
     if t == "debug" {
         return Ok(Level.Debug);
@@ -215,46 +215,46 @@ fn Name(level: view Level) -> String {
 
 extend Logger {
     // Escribe también en la consola, en un archivo o en memoria.
-    pub fn AddConsole(self: edit) {
+    pub fn AddConsole(self: edit) with no_block, no_suspend, no_io {
         edit self.targets.Push(Target.Console);
     }
 
-    pub fn AddFile(self: edit, path: view String) {
+    pub fn AddFile(self: edit, path: view String) with no_block, no_suspend, no_io {
         edit self.targets.Push(Target.File(path));
     }
 
-    pub fn AddMemory(self: edit, capacity: view I64, whenFull: view WhenFull = WhenFull.Error) {
+    pub fn AddMemory(self: edit, capacity: view I64, whenFull: view WhenFull = WhenFull.Error) with no_block, no_suspend, no_io {
         CheckCapacity(capacity);
         edit self.targets.Push(Target.Memory(self.memory.Len(), capacity, whenFull));
         edit self.memory.Push([]);
     }
 
-    pub fn SetLevel(self: edit, level: view Level) {
+    pub fn SetLevel(self: edit, level: view Level) with no_block, no_suspend, no_io {
         self.level = level;
     }
 
     // Si una línea de ese nivel se escribiría: sirve para no preparar campos caros que no van a salir.
-    pub fn Enabled(self: view, level: view Level) -> Bool {
+    pub fn Enabled(self: view, level: view Level) -> Bool with no_alloc, no_block, no_suspend, no_io {
         return level >= self.level;
     }
 
-    pub fn Debug(self: edit, message: view String, fields: view List<Field> = []) {
+    pub fn Debug(self: edit, message: view String, fields: view List<Field> = []) with no_suspend {
         edit self.Log(Level.Debug, message, fields);
     }
 
-    pub fn Info(self: edit, message: view String, fields: view List<Field> = []) {
+    pub fn Info(self: edit, message: view String, fields: view List<Field> = []) with no_suspend {
         edit self.Log(Level.Info, message, fields);
     }
 
-    pub fn Warn(self: edit, message: view String, fields: view List<Field> = []) {
+    pub fn Warn(self: edit, message: view String, fields: view List<Field> = []) with no_suspend {
         edit self.Log(Level.Warn, message, fields);
     }
 
-    pub fn Error(self: edit, message: view String, fields: view List<Field> = []) {
+    pub fn Error(self: edit, message: view String, fields: view List<Field> = []) with no_suspend {
         edit self.Log(Level.Error, message, fields);
     }
 
-    pub fn Log(self: edit, level: view Level, message: view String, fields: view List<Field> = []) {
+    pub fn Log(self: edit, level: view Level, message: view String, fields: view List<Field> = []) with no_suspend {
         if level < self.level {
             return;
         }
@@ -265,7 +265,7 @@ extend Logger {
     }
 
     // Las líneas guardadas en memoria, de la más vieja a la más nueva.
-    pub fn Lines(self: view) -> List<String> {
+    pub fn Lines(self: view) -> List<String> with no_block, no_suspend, no_io {
         var out: List<String> = [];
         for lines in self.memory {
             for l in lines {
@@ -276,24 +276,24 @@ extend Logger {
     }
 
     // Vacía lo guardado en memoria.
-    pub fn Clear(self: edit) {
+    pub fn Clear(self: edit) with no_block, no_suspend, no_io {
         for i in 0..<self.memory.Len() {
             edit self.memory[i].Clear();
         }
     }
 
     // Líneas que no se pudieron escribir en algún sitio, desde el principio.
-    pub fn Failed(self: view) -> I64 {
+    pub fn Failed(self: view) -> I64 with no_block, no_suspend, no_io {
         return self.failed;
     }
 
     // Líneas descartadas por un registro en memoria lleno con `WhenFull.Drop`.
-    pub fn Dropped(self: view) -> I64 {
+    pub fn Dropped(self: view) -> I64 with no_block, no_suspend, no_io {
         return self.dropped;
     }
 
     // El primer fallo desde la última vez que se miró, como error, o `Ok` si no hubo ninguno.
-    pub fn Check(self: edit) -> Result<(), I64> {
+    pub fn Check(self: edit) -> Result<(), I64> with no_block, no_suspend, no_io {
         let first = self.firstError;
         self.firstError = 0;
         if first != 0 {

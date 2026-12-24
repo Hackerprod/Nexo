@@ -1,6 +1,6 @@
 // D13 §6. También el método de un trait.
-//! NX-E1310 `move v`
-trait Paso { fn Dar<F>(self: view, v: move F) -> F; }
+//! NX-E1310 `v`
+trait Paso { fn Dar(self: view, v: view List<I64>) -> Slice<I64>; }
 struct Igual { }
-impl Paso for Igual { fn Dar<F>(self: view, v: move F) -> F { return move v; } }
+impl Paso for Igual { fn Dar(self: view, v: view List<I64>) -> Slice<I64> { return v; } }
 fn Main() { }

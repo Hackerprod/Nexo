@@ -1,0 +1,112 @@
+// D13 §6 y D16 R06. Una vista sale de una función y vive en un struct, un enum, un Option, una lista, un mapa o una closure.
+//> [1, 2, 3, 4] [1, 2] [1, 2, 3]
+//> [5, 6, 7]
+//> [[1, 2, 3], [4, 5, 6], [7]]
+//> 3 1
+//> 3 4
+//> 1 7
+//> [4, 5, 6] 2
+//> 4
+//> Some([7])
+//> [3, 4]
+//> [2, 3, 4, 4, 5, 6, 7]
+//> b
+//> Some([2, 3])
+struct Caja {
+    trozo: Slice<I64>;
+    n: I64;
+}
+
+enum Campo {
+    Vacio,
+    Lleno(Slice<String>)
+}
+
+pub fn Primeros(xs: view List<I64>, n: view I64) -> Slice<I64> from(xs) with unrestricted {
+    return xs[0..<n];
+}
+
+fn Mitad(xs: view Slice<I64>) -> Slice<I64> {
+    return xs[0..<Len(xs) / 2];
+}
+
+fn Busca(xs: view Slice<I64>, x: view I64) -> Option<Slice<I64>> {
+    for i in 0..<Len(xs) {
+        if xs[i] == x {
+            return Some(xs[i..<Len(xs)]);
+        }
+    }
+    return None;
+}
+
+fn Partes(xs: view List<I64>, n: view I64) -> List<Slice<I64>> {
+    var out: List<Slice<I64>> = [];
+    var i = 0;
+    while i < Len(xs) {
+        let fin = if i + n < Len(xs) then i + n else Len(xs);
+        Push(edit out, xs[i..<fin]);
+        i += n;
+    }
+    return move out;
+}
+
+fn Guarda(c: edit Caja, s: view Slice<I64>) retains(s, in: c) {
+    c.trozo = s;
+    c.n += 1;
+}
+
+fn Sube(xs: edit Slice<I64>) -> Slice<I64> {
+    for edit x in xs {
+        x += 1;
+    }
+    return xs[1..<Len(xs)];
+}
+
+fn Main() {
+    var xs = [1, 2, 3, 4, 5, 6, 7];
+    {
+        let p = Primeros(xs, 4);
+        let q = Mitad(p);
+        Print("{p} {q} {Mitad(xs)}");
+        match Busca(xs, 5) {
+            Some(s) => {
+                Print(s);
+            },
+            None => {}
+        }
+        let ps = Partes(xs, 3);
+        Print(ps);
+        for s in ps {
+            Print("{Len(s)} {s[0]}");
+        }
+        var c = Caja(xs[0..<2], 0);
+        Guarda(edit c, xs[5..<7]);
+        Guarda(edit c, ps[1]);
+        Print("{c.trozo} {c.n}");
+        let copia = c.trozo;
+        let f = fn [copy copia]() -> I64 {
+            return copia[0];
+        };
+        Print(f());
+        var m = NewMap<String, Slice<I64>>();
+        edit m.Set("a", xs[0..<1]);
+        edit m.Set("b", ps[2]);
+        Print(m.Get("b"));
+    }
+    {
+        let r = Sube(edit xs[0..<3]);
+        Print(r);
+    }
+    Print(xs);
+    let t = ["a", "b"];
+    let e = Campo.Lleno(t);
+    match e {
+        Campo.Lleno(s) => {
+            Print(s[1]);
+        },
+        Campo.Vacio => {}
+    }
+    var a: Array<I64, length: 3> = [1, 2, 3];
+    let s: Slice<I64> = a;
+    Print(Some(s[1..<3]));
+}

@@ -1,0 +1,12 @@
+// D16 R06. Por una vista guardada no se cambia nada: puede haber otra que mire lo mismo.
+//! NX-E0105 `c.s[0]`
+struct C {
+    s: Slice<String>;
+}
+
+fn Main() {
+    var xs = ["a"];
+    var c = C(xs);
+    c.s[0] = "b";
+    Print(xs);
+}

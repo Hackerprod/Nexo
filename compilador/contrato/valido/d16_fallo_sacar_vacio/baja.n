@@ -1,6 +1,6 @@
 use std.mem;
 
-pub fn Probar() {
+pub fn Probar() with no_block, no_suspend {
     var b = mem.Allocate<String>(3);
     mem.Init(edit b, 1, "a");
     Print(mem.Take(edit b, 1));

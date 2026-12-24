@@ -1,20 +1,43 @@
 // D11 C47. Quien llama a una función que guarda, también lo dice.
 //> 7
 //> 4
-fn Guardar<T, F: Call(owner: edit Option<T>, v: move T) -> () retains(v, in: owner) with { call(unrestricted) }>(f: view F, owner: edit Option<T>, v: move T) -> () retains(v, in: owner) {
+fn Guardar<T, F: Call(owner: edit Option<T>, v: move T) -> () retains(v, in: owner) with {call(unrestricted)}>(f: view F, owner: edit Option<T>, v: move T) -> () retains(v, in: owner) {
     f(edit owner, move v);
     return ();
 }
-fn Con<T, F: Call(o: edit Option<T>, x: move T) -> () retains(x, in: o)>(owner: edit Option<T>, v: move T, f: view F) retains(v, in: owner) { Guardar(f, edit owner, move v); }
-fn Poner(o: edit Option<I64>, x: move I64) { o = Some(x); }
+
+fn Con<T, F: Call(o: edit Option<T>, x: move T) -> () retains(x, in: o) with {call(unrestricted)}>(owner: edit Option<T>, v: move T, f: view F) retains(v, in: owner) {
+    Guardar(f, edit owner, move v);
+}
+
+fn Poner(o: edit Option<I64>, x: move I64) {
+    o = Some(x);
+}
+
 fn Main() {
-    let mk = fn(x: view List<I64>) { return fn [view x]() -> I64 { return Len(x); }; };
+    let mk = fn(x: view List<I64>) {
+        return fn [view x]() -> I64 {
+            return Len(x);
+        };
+    };
     let corta = [1];
     let larga = [1, 2, 3, 4];
     var o = Some(mk(corta));
     var n: Option<I64> = None;
     Guardar(Poner, edit n, 7);
-    match n { Some(x) => { Print(x); }, None => {} }
-    Con(edit o, mk(larga), fn(o: edit, x: move) { o = Some(move x); });
-    match o { Some(f) => { Print(f()); }, None => {} }
+    match n {
+        Some(x) => {
+            Print(x);
+        },
+        None => {}
+    }
+    Con(edit o, mk(larga), fn(o: edit, x: move) {
+        o = Some(move x);
+    });
+    match o {
+        Some(f) => {
+            Print(f());
+        },
+        None => {}
+    }
 }

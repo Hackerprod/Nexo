@@ -1,0 +1,8 @@
+// D16 R06. En un Mutex no se guarda una vista: otro puede tener otra puerta a él.
+//! NX-E1104 `task.NewMutex<Slice<I64>>(xs)`
+use std.task;
+
+fn Main() {
+    let xs = [1];
+    let m = task.NewMutex<Slice<I64>>(xs);
+}

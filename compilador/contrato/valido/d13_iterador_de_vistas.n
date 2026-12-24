@@ -1,0 +1,33 @@
+// D13 §6 y D16 R06. Un iterador da trozos de lo que él mira, y siguen valiendo cuando él acaba.
+//> a1 cu 100
+//> a2 mx 250
+//> ["a1", "a2"]
+struct Trozos { resto: Slice<U8>; corte: U8; fin: Bool; }
+impl Iterator for Trozos {
+    type Item = Slice<U8>;
+    fn Next(self: edit) -> Option<Slice<U8>> {
+        if self.fin { return None; }
+        let resto = self.resto;
+        for i in 0..<Len(resto) {
+            if resto[i] == self.corte {
+                self.resto = resto[i + 1..<Len(resto)];
+                return Some(resto[0..<i]);
+            }
+        }
+        self.fin = true;
+        return Some(resto);
+    }
+}
+fn Partir(datos: view Slice<U8>, corte: view U8) -> Trozos { return Trozos(datos, corte, false); }
+fn Texto(b: view Slice<U8>) -> String { return b.ToText().Or("?"); }
+fn Main() {
+    let datos = "a1;cu;100\na2;mx;250".ToBytes();
+    var claves: List<Slice<U8>> = [];
+    for linea in Partir(datos, 10) {
+        var campos: List<Slice<U8>> = [];
+        for c in Partir(linea, 59) { Push(edit campos, c); }
+        Push(edit claves, campos[0]);
+        Print("{Texto(campos[0])} {Texto(campos[1])} {Texto(campos[2])}");
+    }
+    Print(claves.Map(fn(c: view Slice<U8>) -> String { return Texto(c); }));
+}

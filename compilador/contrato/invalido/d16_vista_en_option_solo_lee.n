@@ -1,0 +1,12 @@
+// D16 R06. Ni abriendo con `edit` el Option que la guarda.
+//! NX-E0105 `s[0]`
+fn Main() {
+    var xs = ["a"];
+    var o: Option<Slice<String>> = Some(xs);
+    match edit o {
+        Some(edit s) => {
+            s[0] = "b";
+        },
+        None => {}
+    }
+}

@@ -1,0 +1,10 @@
+// D16 R06. Una clave que es una vista no dura más que lo que mira.
+//! NX-E1318 `m.Set(k, 1)`
+fn Main() {
+    var m = NewMap<Slice<I64>, I64>();
+    {
+        let k = [1];
+        edit m.Set(k, 1);
+    }
+    Print(m.Len());
+}

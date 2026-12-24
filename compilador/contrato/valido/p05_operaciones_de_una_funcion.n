@@ -1,0 +1,18 @@
+// P05, D11 §5.2 y §9. Crear, copiar, llamar y soltar una función prometen por separado. Con `drop(no_io)`, quien la recibe con
+// `move` puede prometer `no_io`; con `copy(no_alloc)`, quien la copia, `no_alloc`.
+//> 3
+//> 14
+//> 9
+//> 5
+pub fn Gastar<F: Call() -> I64 with {create(unrestricted), copy(unrestricted), call(no_io), drop(no_io)}>(f: move F) -> I64 with no_io { return f(); }
+fn Dos<F: Call() -> I64 with {copy(no_alloc), call(no_alloc), drop(no_alloc)} and Copy>(f: view F) -> I64 with no_alloc { let g = f; return g() + f(); }
+fn Guardada(f: move dyn (Call() -> I64 with {call(no_io), drop(no_io)})) -> I64 with no_io { return f(); }
+fn Main() {
+    let xs = [1, 2, 3];
+    Print(Gastar(fn [move xs]() { return xs.Len(); }));
+    let n = 7;
+    Print(Dos(fn [copy n]() { return n; }));
+    let f = fn [copy n]() with {create(no_alloc), copy(no_alloc), call(no_alloc, no_io), drop(no_alloc, no_io)} { return n + 2; };
+    Print(f());
+    Print(Guardada(fn() { return 5; }));
+}

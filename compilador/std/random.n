@@ -8,7 +8,7 @@ fn Fold(seed: view I64, modulus: view I64) -> I64 {
     return rest + 1;
 }
 // Para una serie distinta cada vez: `random.New(time.UnixMillis())`.
-pub fn New(seed: view I64) -> Random { return Random(Fold(seed, 2147483563), Fold(seed, 2147483399)); }
+pub fn New(seed: view I64) -> Random with no_alloc, no_block, no_suspend, no_io { return Random(Fold(seed, 2147483563), Fold(seed, 2147483399)); }
 
 extend Random {
     // Dos generadores congruenciales combinados (L'Ecuyer, 1988). De 0 a 2147483561.
@@ -20,7 +20,7 @@ extend Random {
         return mixed - 1;
     }
     // Entero de 0 a limit - 1. `limit` va de 1 a 2147483562.
-    pub fn Below(self: edit, limit: view I64) -> I64 { return edit self.Step() % limit; }
+    pub fn Below(self: edit, limit: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io { return edit self.Step() % limit; }
     // Entero de low a high, los dos incluidos.
-    pub fn Between(self: edit, low: view I64, high: view I64) -> I64 { return low + edit self.Below(high - low + 1); }
+    pub fn Between(self: edit, low: view I64, high: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io { return low + edit self.Below(high - low + 1); }
 }

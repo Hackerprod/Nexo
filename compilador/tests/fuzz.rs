@@ -484,13 +484,15 @@ fn spoiled_programs_are_handled() {
 /// Lo que comparten los casos. `mk` y `Cuenta` se acuerdan de lo que había al prestar: si cambia mientras lo tienen, el programa para.
 const LENT: &str = "use std.task;
 struct Caja<F> { a: F; b: Option<F> }
-fn Suma(x: view List<I64>) -> I64 { var s = 0; for i in x { s += i; } return s * 10 + Len(x); }
+fn Suma(x: view Slice<I64>) -> I64 { var s = 0; for i in x { s += i; } return s * 10 + Len(x); }
+fn Parte(x: view Slice<I64>) -> Slice<I64> { return x[0..<Len(x)]; }
+fn Sube(x: edit Slice<I64>) -> Slice<I64> { for edit e in x { e += 1; } return x; }
 fn Igual<F>(v: move F) -> F { return move v; }
 fn Uno<F>(a: move F, b: move F, n: view I64) -> F from(a, b) { if n % 2 == 0 { return move a; } return move b; }
 fn Guardar<F>(o: edit Option<F>, v: move F) retains(v, in: o) { o = Some(move v); }
 fn Meter<F>(l: edit List<F>, v: move F) retains(v, in: l) { edit l.Push(move v); }
 fn Pasar<F>(o: edit Option<F>, l: edit List<F>) retains(o, in: l) { match Replace(edit o, None) { Some(move v) => { Push(edit l, move v); }, None => {} } }
-async fn Cuenta(x: view List<I64>, d: view I64) -> I64 { await task.Yield(); if Suma(x) != d { Fail(\"cambia mientras se cuenta\"); } return d; }
+async fn Cuenta(x: view Slice<I64>, d: view I64) -> I64 { await task.Yield(); if Suma(x) != d { Fail(\"cambia mientras se cuenta\"); } return d; }
 async fn Luego<F>(v: move F) -> F result_from(v) { await task.Yield(); return move v; }
 ";
 /// Qué es cada variable de un caso.
@@ -528,7 +530,7 @@ impl Lend {
             10 | 11 => if let Some(o) = self.some(Is::Opt) { let f = self.fun(); self.line(match k % 4 { 0 => format!("{o} = None;"), 1 => format!("Guardar(edit {o}, {f});"), _ => format!("{o} = Some({f});") }); },
             12 | 13 => if let Some(l) = self.some(Is::List) { let f = self.fun(); self.line(match k % 4 { 0 => format!("Push(edit {l}, {f});"), 1 => format!("Meter(edit {l}, {f});"), 2 => format!("edit {l}.Push({f});"), _ => format!("if Len({l}) > 0 {{ {l}[0] = {f}; }}") }); },
             14 => if let Some(c) = self.some(Is::Box) { let f = self.fun(); self.line(if k % 2 == 0 { format!("{c}.a = {f};") } else { format!("{c}.b = Some({f});") }); },
-            15..=17 => if let Some(x) = self.some(Is::Data).filter(|x| x != "q") { let line = match k % 5 { 0 => format!("{x} = [n, {k}];"), 1 => format!("Push(edit {x}, {k});"), 2 => format!("Drop({x});"), 3 => { let y = self.new_name(Is::Data); format!("var {y} = move {x};") } _ => format!("if Len({x}) > 0 {{ {x}[0] += 1; }}") }; self.line(line); },
+            15..=17 => if let Some(x) = self.some(Is::Data).filter(|x| x != "q") { let line = match k % 7 { 5 => format!("Sube(edit {x});"), 6 => { self.n += 1; format!("let s{0} = Sube(edit {x}); Print(s{0});", self.n) } 0 => format!("{x} = [n, {k}];"), 1 => format!("Push(edit {x}, {k});"), 2 => format!("Drop({x});"), 3 => { let y = self.new_name(Is::Data); format!("var {y} = move {x};") } _ => format!("if Len({x}) > 0 {{ {x}[0] += 1; }}") }; self.line(line); },
             18 => { let is = *self.r.pick(&[Is::Fun, Is::Opt, Is::List, Is::Box, Is::Work]); if let Some(v) = self.some(is) { if k % 2 == 0 { self.line(format!("Drop({v});")); } else { let w = self.new_name(is); self.line(format!("var {w} = move {v};")); } } }
             19 | 20 => if let Some(o) = self.some(Is::Opt) { self.line(format!("match {} {{", if k % 2 == 0 { o.clone() } else { format!("Replace(edit {o}, None)") })); self.tab += 1; self.line(if k % 2 == 0 { "Some(h) => { Print(h()); }," } else { "Some(move h) => { Print(h()); }," }); self.line("None => {}"); self.tab -= 1; self.line("}"); },
             21 => if let (Some(o), Some(l)) = (self.some(Is::Opt), self.some(Is::List)) { self.line(if k % 2 == 0 { format!("Pasar(edit {o}, edit {l});") } else { format!("match Pop(edit {l}) {{ Some(move h) => {{ {o} = Some(move h); }}, None => {{}} }}") }); },
@@ -555,7 +557,9 @@ impl Lend {
         g.vars = vec![("p".into(), Is::Data), ("q".into(), Is::Data)];
         g.line(format!("{}fn Caso{seed}(p: edit List<I64>, q: view List<I64>, n: view I64) {{", if g.waits { "async " } else { "" }));
         g.tab = 1;
-        g.line("let mk = fn(x: view List<I64>) { let d = Suma(x); return fn [view x, copy d]() -> I64 { if Suma(x) != d { Fail(\"cambia mientras se tiene prestado\"); } return d; }; };");
+        // La mitad guarda una vista, y la otra una closure que mira la lista.
+        if g.r.chance(50) { g.line("let mk = fn(x: view Slice<I64>) { let s = Parte(x); let d = Suma(s); return fn [copy s, copy d]() -> I64 { if Suma(s) != d { Fail(\"cambia mientras se tiene prestado\"); } return d; }; };"); }
+        else { g.line("let mk = fn(x: view List<I64>) { let d = Suma(x); return fn [view x, copy d]() -> I64 { if Suma(x) != d { Fail(\"cambia mientras se tiene prestado\"); } return d; }; };"); }
         g.line("var x0 = [n, 1];");
         g.vars.push(("x0".into(), Is::Data));
         while g.fuel > 0 { g.stmts(1); }

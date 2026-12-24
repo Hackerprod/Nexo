@@ -1,5 +1,5 @@
 // D13 §9. Una función pública no menciona un tipo que nadie de fuera puede nombrar.
 //! NX-E1310 `Oculto`
 struct Oculto { x: I64 }
-pub fn F() -> Oculto { return Oculto(1); }
+pub fn F() -> Oculto with unrestricted { return Oculto(1); }
 fn Main() { }

@@ -1,4 +1,7 @@
 // D13 §6 y D16. Un asignador que se queda los bloques los guardaría con lo que miran: `T` tiene que ser independiente.
 //! NX-E1319 `Push(edit self.libres, move block)`
 unsafe mod baja;
-fn Main() { baja.Probar(); }
+
+fn Main() {
+    baja.Probar();
+}

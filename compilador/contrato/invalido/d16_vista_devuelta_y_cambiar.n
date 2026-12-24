@@ -1,0 +1,12 @@
+// D13 §6 y D16 R06. Mientras existe la vista que dio una función, lo que mira no cambia.
+//! NX-E1105 `xs`
+fn F(xs: view List<I64>) -> Slice<I64> {
+    return xs[0..<1];
+}
+
+fn Main() {
+    var xs = [1];
+    let s = F(xs);
+    Push(edit xs, 2);
+    Print(s);
+}

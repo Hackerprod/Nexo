@@ -1,0 +1,9 @@
+// D16 R06. Ni recorriendo con `edit` la lista que la guarda.
+//! NX-E0105 `s[0]`
+fn Main() {
+    var xs = ["a"];
+    var ss: List<Slice<String>> = [xs, xs];
+    for edit s in ss {
+        s[0] = "z";
+    }
+}

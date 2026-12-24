@@ -99,7 +99,7 @@ const BAD: &[(&str, &str, &str)] = &[
     ("NX-E1323", "cada vez más grandes", "struct L<T>{x:List<L<L<T>>>} fn Main(){}"),
     ("NX-E0003", "demasiado grande", "fn F<T:Copy>(x:view T,n:view I64){if n>0{F([x],n-1);}} fn Main(){F(1,2);}"),
     ("NX-E1105", "solo mira", "struct S{o:Option<List<I64>>} fn Main(){let s=S(Some([1]));match (s.o){Some(move x)=>{},None=>{}}}"),
-    ("NX-E1110", "generador", "gen fn G<F:Call()->I64>(f:move F)->I64{yield f();} fn Main(){var a=[1];for x in G(fn(){return a[0];}){Print(x);}}"),
+    ("NX-E1110", "generador", "gen fn G<F:Call()->I64 with{call(unrestricted)}>(f:move F)->I64{yield f();} fn Main(){var a=[1];for x in G(fn(){return a[0];}){Print(x);}}"),
     ("NX-E1323", "ella misma", "const a:I64=comptime a+1; fn Main(){Print(a);}"),
     ("NX-E1304", "None", "fn Main(){let o=Some(1);match o{Some(x)=>{}}}"),
     ("NX-E1304", "Some(Some(false))", "fn Main(){let o=Some(Some(true));match o{None=>{},Some(None)=>{},Some(Some(true))=>{}}}"),
@@ -199,11 +199,11 @@ fn utf8_mark_is_skipped() {
         compile(path.to_str().unwrap(), main, true).err().map(|(files, e)| nexo::diag::json(&files, &e[0]))
     };
     let main = "mod aparte;\nfn Main(){Print(aparte.Doble(4));}";
-    let module = "pub fn Doble(x:view I64)->I64{return x*2;}";
+    let module = "pub fn Doble(x:view I64)->I64 with unrestricted{return x*2;}";
     let mark = |s: &str| format!("\u{feff}{s}");
     assert_eq!(place(&mark(main), &mark(module)), None);
     // Un error en la primera línea, en el programa y en el módulo.
-    for (a, b) in [("fn Main(){Print(y);}", module), (main, "pub fn Doble(x:view I64)->I64{return y;}")] {
+    for (a, b) in [("fn Main(){Print(y);}", module), (main, "pub fn Doble(x:view I64)->I64 with unrestricted{return y;}")] {
         let plain = place(a, b);
         assert!(plain.is_some());
         assert_eq!(place(&mark(a), &mark(b)), plain);
@@ -313,8 +313,8 @@ fn help_says_how() {
         ("fn F(x:I64){} fn Main(){}", "`x: view Tipo`"),
         ("enum E{A(n:I64)} fn Main(){}", "solo los tipos"),
         ("struct P<T>{a:T;} extend<T> P<T>{} fn Main(){}", "`extend Pila<T>"),
-        ("fn F<P:CallMut()>(p:edit P){} fn Main(){F(edit fn(){});}", "`var f = fn"),
-        ("fn F<P:CallMut()>(p:edit P){} fn Main(){F(fn(){});}", "`var f = fn"),
+        ("fn F<P:CallMut() with{call(unrestricted)}>(p:edit P){} fn Main(){F(edit fn(){});}", "`var f = fn"),
+        ("fn F<P:CallMut() with{call(unrestricted)}>(p:edit P){} fn Main(){F(fn(){});}", "`var f = fn"),
         ("fn F(x:edit I64){} fn Main(){F(1);}", "una `var`"),
         ("fn F(x:edit I64){} fn Main(){var a=1;edit F(edit a);}", "`F(edit x)`"),
         ("fn Main(){var a=[\"b\"];match edit a.Pop(){Some(x)=>{let y=move x;},None=>{}}}", "`Some(move x)"),
@@ -331,7 +331,7 @@ fn help_says_how() {
         ("fn F(a:view Span<I64>){} fn Main(){}", "`xs: view Slice<T>`"),
         ("fn Main(){let a:Array<I64,length:2>=[1];}", "`core.FillArray(valor)`"),
         ("fn Main(){var a:Array<I64,length:1>=[1];edit a.Push(2);}", "`List<I64>`"),
-        ("fn F(a:view Slice<I64>)->Slice<I64>{return a;} fn Main(){}", "`s.ToList()`"),
+        ("pub fn F(a:view Slice<I64>)->Slice<I64> with no_io{return a;} fn Main(){}", "`from(a)`"),
         ("fn F(a:view Slice<I64>)->List<I64>{return a;} fn Main(){}", "`s.ToList()`"),
         ("fn F(a:view Slice<I64>){a[0]=1;} fn Main(){}", "`a: edit Slice<I64>`"),
         ("fn Main(){var a=[1];for x in a{edit a.Push(x);}}", "recorre una copia"),

@@ -1,0 +1,8 @@
+// D16 R06. No se entrega lo que alguien mira.
+//! NX-E1105 `a`
+fn Main() {
+    var a: Array<String, length: 2> = ["a", "b"];
+    let s: Slice<String> = a;
+    let b = move a;
+    Print(s);
+}

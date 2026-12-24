@@ -240,6 +240,8 @@ pub fn resume(p: &Program, host: &mut Host, slots: &mut Slots, vars: &[L], keep:
     let mut stack = vec![];
     let r = m.go(f, &mut at, &mut stack);
     if r.is_err() { at = blamed(p, at, &stack); }
+    // Una vista de una lista constante puede seguir en una variable.
+    std::mem::forget(std::mem::take(&mut m.fixed));
     let error = match (&r, m.paused) {
         (Ok(()), Some(t)) => match (&result, m.def(t)) {
             // El de `cli.Exit` se enseña tal cual: es la ayuda, o un error que ya dice `error:`.

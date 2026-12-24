@@ -1,3 +1,8 @@
-// D16 R06. Ni dentro de una lista.
-//! NX-E1104 `s`
-fn Main() { let xs = [1]; let s: Slice<I64> = xs; let guardada = [s]; }
+// D16 R06. Ni en una lista: mientras la lista exista, lo que miran sus vistas no cambia.
+//! NX-E1105 `xs`
+fn Main() {
+    var xs = [1, 2];
+    var partes: List<Slice<I64>> = [xs[0..<1]];
+    Push(edit xs, 3);
+    Print(partes);
+}

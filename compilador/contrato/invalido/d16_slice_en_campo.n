@@ -1,4 +1,12 @@
-// D16 R06. Una vista no se guarda en un campo: no se sabría hasta cuándo vale.
-//! NX-E1104 `Slice<I64>`
-struct S { trozo: Slice<I64> }
-fn Main() { }
+// D16 R06. Una vista guardada en un campo no dura más que lo que mira.
+//! NX-E1318 `b`
+struct S { trozo: Slice<I64>; }
+fn Main() {
+    let a = [1];
+    var s = S(a);
+    {
+        let b = [2, 3];
+        s.trozo = b;
+    }
+    Print(s.trozo);
+}

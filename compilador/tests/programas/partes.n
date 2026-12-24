@@ -3,9 +3,9 @@ pub mod red;
 pub const PASO: I64 = comptime BASE + 2;
 const BASE: I64 = comptime 3;
 pub struct Contador { valor: I64; pub nombre: String }
-pub fn Nuevo() -> Contador { return Contador(0, "cuenta"); }
+pub fn Nuevo() -> Contador with unrestricted { return Contador(0, "cuenta"); }
 extend Contador {
-    pub fn Subir(self: edit, n: view I64) { self.valor += n; }
-    pub fn Valor(self: view) -> I64 { return self.valor; }
-    pub fn Cero() -> Contador { return Nuevo(); }
+    pub fn Subir(self: edit, n: view I64) with unrestricted { self.valor += n; }
+    pub fn Valor(self: view) -> I64 with unrestricted { return self.valor; }
+    pub fn Cero() -> Contador with unrestricted { return Nuevo(); }
 }

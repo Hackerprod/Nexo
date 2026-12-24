@@ -18,7 +18,7 @@ pub struct EnMapa<V> {
     valores: Map<I64, V>;
 }
 
-pub fn Mapa<V>() -> EnMapa<V> {
+pub fn Mapa<V>() -> EnMapa<V> with no_block, no_suspend, no_io {
     return EnMapa(map.New<I64, V>());
 }
 
@@ -42,7 +42,7 @@ pub struct EnVersiones<V: Copy> {
     valores: PersistentMap<I64, V>;
 }
 
-pub fn Versiones<V: Copy>() -> EnVersiones<V> {
+pub fn Versiones<V: Copy>() -> EnVersiones<V> with no_block, no_suspend, no_io {
     return EnVersiones(PersistentMap<I64, V>.New());
 }
 
@@ -97,28 +97,28 @@ pub struct Almacen<A: Tabla<Articulo>, R: Tabla<Reserva>> {
     siguiente: I64;
 }
 
-pub fn Nuevo<A: Tabla<Articulo>, R: Tabla<Reserva>>(articulos: move A, reservas: move R) -> Almacen<A, R> from(articulos, reservas) {
+pub fn Nuevo<A: Tabla<Articulo>, R: Tabla<Reserva>>(articulos: move A, reservas: move R) -> Almacen<A, R> from(articulos, reservas) with no_block, no_suspend, no_io {
     return Almacen(move articulos, move reservas, 1);
 }
 
 extend Almacen<A, R> {
-    pub fn Traer(self: edit, id: view I64, nombre: view String, unidades: view I64) {
+    pub fn Traer(self: edit, id: view I64, nombre: view String, unidades: view I64) with unrestricted {
         edit self.articulos.Poner(id, Articulo(id, nombre, unidades, 0, 0));
     }
 
-    pub fn Ver(self: view, id: view I64) -> Result<Articulo, Fallo> {
+    pub fn Ver(self: view, id: view I64) -> Result<Articulo, Fallo> with unrestricted {
         return self.articulos.Leer(id).OrErr(Fallo.NoExiste(id));
     }
 
     /// Los artículos, por su número.
-    pub fn Articulos(self: view) -> List<I64> {
+    pub fn Articulos(self: view) -> List<I64> with unrestricted {
         var claves = self.articulos.Claves();
         edit claves.Sort();
         return claves;
     }
 
     /// Aparta unidades y da el número de la reserva. Nadie más puede contar con ellas hasta que se venda o se suelte.
-    pub fn Apartar(self: edit, id: view I64, unidades: view I64) -> Result<I64, Fallo> {
+    pub fn Apartar(self: edit, id: view I64, unidades: view I64) -> Result<I64, Fallo> with unrestricted {
         if unidades < 1 or unidades > 1000 {
             return Err(Fallo.UnidadesNoValidas(unidades));
         }
@@ -135,11 +135,11 @@ extend Almacen<A, R> {
         return Ok(numero);
     }
 
-    pub fn Vender(self: edit, reserva: view I64) -> Result<Articulo, Fallo> {
+    pub fn Vender(self: edit, reserva: view I64) -> Result<Articulo, Fallo> with unrestricted {
         return edit self.Cerrar(reserva, true);
     }
 
-    pub fn Soltar(self: edit, reserva: view I64) -> Result<Articulo, Fallo> {
+    pub fn Soltar(self: edit, reserva: view I64) -> Result<Articulo, Fallo> with unrestricted {
         return edit self.Cerrar(reserva, false);
     }
 
@@ -156,12 +156,12 @@ extend Almacen<A, R> {
         return Ok(a);
     }
 
-    pub fn EnCurso(self: view) -> I64 {
+    pub fn EnCurso(self: view) -> I64 with unrestricted {
         return self.reservas.Claves().Len();
     }
 }
 
-pub fn Explicar(f: view Fallo) -> String {
+pub fn Explicar(f: view Fallo) -> String with no_block, no_suspend, no_io {
     return match f {
         Fallo.NoExiste(n) => {
             value: "no existe el {n}";

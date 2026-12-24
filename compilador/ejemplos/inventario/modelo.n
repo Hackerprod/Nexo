@@ -50,7 +50,7 @@ impl Valorable for Almacen {
     }
 }
 
-pub fn Suma<T: Valorable>(cosas: view List<T>) -> I64 {
+pub fn Suma<T: Valorable>(cosas: view List<T>) -> I64 with unrestricted {
     var total = 0;
     for c in cosas {
         total += c.Valor();
@@ -58,12 +58,12 @@ pub fn Suma<T: Valorable>(cosas: view List<T>) -> I64 {
     return total;
 }
 
-pub fn Vacio() -> Almacen {
+pub fn Vacio() -> Almacen with no_block, no_suspend, no_io {
     return Almacen(articulos: map.New(), Rechazados: []);
 }
 
 extend Almacen {
-    pub fn Alta(self: edit, a: move Articulo) -> Result<(), app.Error> {
+    pub fn Alta(self: edit, a: move Articulo) -> Result<(), app.Error> with no_block, no_suspend {
         if self.articulos.Has(a.Codigo) {
             return Err(app.Fail("el código {a.Codigo} está repetido"));
         }
@@ -71,11 +71,11 @@ extend Almacen {
         return Ok(());
     }
 
-    pub fn Buscar(self: view, codigo: view String) -> Result<Articulo, app.Error> {
+    pub fn Buscar(self: view, codigo: view String) -> Result<Articulo, app.Error> with no_block, no_suspend {
         return self.articulos.Get(codigo).OrErr(app.Fail("no existe el artículo {codigo}"));
     }
 
-    pub fn Aplicar(self: edit, m: view Movimiento) -> Result<(), app.Error> {
+    pub fn Aplicar(self: edit, m: view Movimiento) -> Result<(), app.Error> with no_block, no_suspend {
         match m {
             Movimiento.Entrada(codigo, n) => {
                 var a = self.Buscar(codigo)?;
@@ -100,7 +100,7 @@ extend Almacen {
         return Ok(());
     }
 
-    pub fn Todos(self: view) -> List<Articulo> {
+    pub fn Todos(self: view) -> List<Articulo> with no_block, no_suspend, no_io {
         return self.articulos.Values();
     }
 }
@@ -123,7 +123,7 @@ fn CategoriaDe(escrito: view String) -> Result<Categoria, app.Error> {
 }
 
 // "12.50" son 1250 céntimos.
-pub fn Centimos(escrito: view String) -> Result<I64, app.Error> {
+pub fn Centimos(escrito: view String) -> Result<I64, app.Error> with no_block, no_suspend, no_io {
     let partes = escrito.Trim().Split(".");
     let euros = parse.I64(partes[0])?;
     let resto = match partes.Get(1) {
@@ -137,16 +137,16 @@ pub fn Centimos(escrito: view String) -> Result<I64, app.Error> {
     return Ok(euros * 100 + resto);
 }
 
-pub fn Euros(centimos: view I64) -> String {
+pub fn Euros(centimos: view I64) -> String with no_block, no_suspend, no_io {
     let resto = "{centimos % 100}".PadStart(2).Replace(" ", "0");
     return "{centimos / 100}.{resto}";
 }
 
-pub fn ArticuloDe(f: view Fila) -> Result<Articulo, app.Error> {
+pub fn ArticuloDe(f: view Fila) -> Result<Articulo, app.Error> with no_block, no_suspend {
     return Ok(Articulo(Codigo: f.Texto("codigo")?, Nombre: f.Texto("nombre")?, Categoria: CategoriaDe(f.Texto("categoria")?)?, Centimos: Centimos(f.Texto("precio")?)?, Existencias: 0));
 }
 
-pub fn MovimientoDe(f: view Fila) -> Result<Movimiento, app.Error> {
+pub fn MovimientoDe(f: view Fila) -> Result<Movimiento, app.Error> with no_block, no_suspend {
     let codigo = f.Texto("codigo")?;
     let valor = f.Texto("valor")?;
     return match f.Texto("tipo")? {

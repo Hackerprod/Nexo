@@ -1,5 +1,5 @@
 use std.mem;
-pub fn Probar() {
+pub fn Probar() with unrestricted {
     var b = mem.Allocate<String>(3);
     let s = move b[0];
 }

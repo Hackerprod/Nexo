@@ -1,0 +1,16 @@
+// D11 y D16 R06. Lo que da una closure que cambia los elementos la deja prestada.
+//! NX-E1105 `f`
+fn F(xs: edit Slice<String>) {
+    var f = fn [edit xs]() -> Slice<String> {
+        xs[0] = "b";
+        return xs;
+    };
+    let a = edit f();
+    let b = edit f();
+    Print("{a} {b}");
+}
+
+fn Main() {
+    var xs = ["a"];
+    F(edit xs);
+}

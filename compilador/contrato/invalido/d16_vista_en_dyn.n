@@ -1,0 +1,24 @@
+// D16 R06. Un `dyn` no dice en su tipo que mire nada.
+//! NX-E1104 `C(a)`
+trait V {
+    fn Ver(self: view) -> I64;
+}
+
+struct C {
+    s: Slice<I64>;
+}
+
+impl V for C {
+    fn Ver(self: view) -> I64 {
+        return self.s[0];
+    }
+}
+
+fn F() -> dyn V {
+    let a = [1];
+    return C(a);
+}
+
+fn Main() {
+    Print(F().Ver());
+}

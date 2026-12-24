@@ -1,0 +1,5 @@
+// D13 §6. Si lo que mira es del propio iterador, lo que da no vale cuando él acaba.
+//! NX-E1318 `Some(self.xs[0..<1])`
+struct Suyos { xs: List<I64>; }
+impl Iterator for Suyos { type Item = Slice<I64>; fn Next(self: edit) -> Option<Slice<I64>> { return Some(self.xs[0..<1]); } }
+fn Main() { }

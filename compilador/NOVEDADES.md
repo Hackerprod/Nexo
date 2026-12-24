@@ -4,14 +4,21 @@
 
 **Cambia**
 
+- **`with` es obligatorio en toda función `pub`.** Una que no lo lleva es un error, `NX-E1310`, y el error dice lo que cumple hoy:
+  «escribe `with no_block, no_suspend, no_io`». Si no se quiere prometer nada, `with unrestricted`. En lo que no es `pub`, y en los
+  métodos de un trait, sigue siendo opcional.
+- **También en una función recibida o guardada**, sea pública o no: `F: Call(view I64) -> I64 with {call(unrestricted)}`, y lo mismo en un
+  `dyn (Call(…) -> …)`. Si es parte de algo `pub`, dice las cuatro operaciones, `create`, `copy`, `call` y `drop`. Y una `async` que es
+  `pub`, las suyas: `create`, `resume`, `cancel` y `drop`.
+- Arreglo para las tres cosas: `nexo fmt --add-contracts`, con un archivo o la carpeta, escribe los que faltan sin prometer nada.
 - **La lista que crece se llama `List<T>`.** Antes era `Array<T>`, que ahora es un error, `NX-E0111`: ese nombre queda para lo que
   tiene un tamaño fijo. También cambian `JoinLists`, `memory.RegionList`, `memory.NewList` y `memory.CopyList`, `x.ToList()` y
   `PersistentList.FromList`, que acababan en `Array`. `[1, 2, 3]` se escribe igual. Arreglo: `nexo fmt --migrate programa.n`, o
   con la carpeta, lo cambia todo de una vez en el programa y en sus módulos, sin tocar textos, comentarios ni la forma. Antes de
   escribir comprueba que el programa hace lo mismo. Guía: «Poner al día un programa».
 
-- **Una función que guarda o devuelve algo de un tipo cualquiera, `T`, lo dice en su firma.** `T` puede ser una closure que mira variables de
-  fuera, y quien llama tiene que saberlo. Es un error, con la cláusula que falta: `NX-E1319` si guarda, `NX-E1310` si es pública y
+- **Una función que guarda o devuelve algo de un tipo cualquiera, `T`, lo dice en su firma**, también con `T: Copy`. `T` puede ser una vista o
+  una closure que mira variables de fuera, y quien llama tiene que saberlo. Es un error, con la cláusula que falta: `NX-E1319` si guarda, `NX-E1310` si es pública y
   devuelve. Arreglo: escribir lo que dice el error, `retains(x, in: self)` o `from(x)`.
 
 **Lenguaje**
@@ -20,6 +27,9 @@
   una función y vivir dentro de un `Option`, un `Result`, un struct, un enum, una lista o un mapa, mientras exista lo que mira. Antes
   se rechazaba siempre. La firma dice de quién es con `from(x)`, `result_from(x)` y `retains(x, in: lista)`. Un programa que dejara
   un préstamo suelto no compila. Guía: «Devolver y guardar algo prestado».
+- **Un `Slice` también sale de una función y se guarda** en un struct, un `Option`, una lista o un mapa: los campos de una línea son
+  trozos de ella, y sirven de clave de un `Map`, sin copiar nada. `ToText()` vale para un trozo de bytes. Por una vista guardada solo se
+  lee; para cambiar lo que mira, `edit xs[a..<b]` en una llamada.
 
 **Lenguaje y biblioteca**
 
@@ -40,8 +50,8 @@
   tiene que llevar justo nueve. `core.FillArray`, `core.MakeArray` y `core.CopyArray` lo crean sin escribirlos. Una matriz de 3 por 3
   se multiplica nueve veces más rápido que con una lista. Va y viene de JSON.
 - **`Slice<T>`**, una vista de una lista, de un `Array` o de una parte: `fn Suma(xs: view Slice<I64>)` recibe `xs`, `a` y
-  `xs[1..<4]` sin copiar nada, y con `edit` los cambia donde están. Mientras existe, lo que mira no se puede cambiar. Todavía no se
-  puede devolver ni guardar. Guía: «Tamaño fijo y vistas».
+  `xs[1..<4]` sin copiar nada, y con `edit` los cambia donde están. Mientras existe, lo que mira no se puede cambiar.
+  Guía: «Tamaño fijo y vistas».
 - Los métodos que no cambian cuántos elementos hay, como `Sort` o `Map`, valen también para un `Array` y para una parte:
   `edit xs[0..<10].Sort()`.
 - Un programa que se queda sin pila con valores grandes lo dice y no se cae.
@@ -58,6 +68,14 @@
 - Con `executor: migrable`, dos tareas que añadían texto a copias del mismo `String` podían escribir una encima de la otra.
 - Una función o un método de la biblioteca que mira una parte de una lista, `xs[a..<b].IndexOf(x)`, y `for x in xs[a..<b]` ya no la
   copian: mientras tanto `xs` no se puede cambiar. Arreglo: guarda antes la parte, `let parte = xs[a..<b];`.
+
+**Contratos**
+
+- La biblioteca dice qué promete cada una de sus funciones: se ve con `nexo doc std.json.Parse`.
+- Al recibir una función se puede exigir algo de crearla, copiarla y soltarla, no solo de llamarla. Con `drop(no_io)`, quien la recibe
+  con `move` ya puede prometer `no_io`. Una closure puede prometer lo mismo de sí misma.
+- El contrato de una función de C cuenta: con `with no_io` en su `unsafe mod`, quien la llama puede prometerlo también.
+- Guía: «Promesas de una función».
 
 ## 0.7
 

@@ -58,7 +58,7 @@ fn Llenar<A: Allocator<String>>(a: edit A) {
     edit a.Free(move b);
 }
 
-pub fn Probar() {
+pub fn Probar() with no_block, no_suspend {
     var r = Reciclador<String>(libres: [], nuevos: 0);
     Llenar(edit r);
     Print("{r.nuevos} {Len(r.libres)}");

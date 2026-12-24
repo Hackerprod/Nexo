@@ -20,31 +20,31 @@ pub struct RegionList<T, R: Region> { items: List<T>; }
 @extern("region_left") fn RawLeft<R: Region>(using: view R) -> I64;
 @extern("region_room") fn RawRoom<T, R: Region>(list: edit RegionList<T, R>, count: view I64) -> Bool;
 
-pub fn NewList<T, R: Region>(using: view R) -> RegionList<T, R> { return RawList(using); }
+pub fn NewList<T, R: Region>(using: view R) -> RegionList<T, R> with no_heap_alloc, no_block, no_suspend, no_io { return RawList(using); }
 // Una copia de `values` dentro de la región.
-pub fn CopyList<T: Copy, R: Region>(values: view List<T>, using: view R) -> RegionList<T, R> from(values) {
+pub fn CopyList<T: Copy, R: Region>(values: view List<T>, using: view R) -> RegionList<T, R> from(values) with no_block, no_suspend, no_io {
     var out = RawList<T, R>(using);
     if not RawRoom(edit out, Len(values)) { Fail("la región no tiene sitio para {Len(values)} elementos: quedan {RawLeft(using)} bytes libres"); }
     for x in values { Push(edit out, x); }
     return move out;
 }
 // Bytes que quedan libres.
-pub fn Free<R: Region>(using: view R) -> I64 { return RawLeft(using); }
+pub fn Free<R: Region>(using: view R) -> I64 with no_alloc, no_block, no_suspend, no_io { return RawLeft(using); }
 
 extend RegionList<T, R> {
-    pub fn Push(self: edit, value: move T) retains(value, in: self) { Push(edit self, move value); }
+    pub fn Push(self: edit, value: move T) retains(value, in: self) with no_heap_alloc, no_block, no_suspend, no_io { Push(edit self, move value); }
     // Como `Push`, pero si no hay sitio lo dice con Err(30) en vez de fallar.
-    pub fn TryPush(self: edit, value: move T) -> Result<(), I64> retains(value, in: self) {
+    pub fn TryPush(self: edit, value: move T) -> Result<(), I64> retains(value, in: self) with no_suspend {
         if not RawRoom(edit self, 1) { return Err(30); }
         Push(edit self, move value);
         return Ok(());
     }
-    pub fn Pop(self: edit) -> Option<T> from(self) { return Pop(edit self); }
+    pub fn Pop(self: edit) -> Option<T> from(self) with no_alloc, no_block, no_suspend, no_io { return Pop(edit self); }
     // Guarda sitio para `count` elementos más. Dice si lo había.
-    pub fn Reserve(self: edit, count: view I64) -> Bool { return RawRoom(edit self, count); }
-    pub fn Clear(self: edit) { while Len(self) > 0 { Drop(Pop(edit self)); } }
+    pub fn Reserve(self: edit, count: view I64) -> Bool with no_heap_alloc, no_block, no_suspend, no_io { return RawRoom(edit self, count); }
+    pub fn Clear(self: edit) with no_suspend { while Len(self) > 0 { Drop(Pop(edit self)); } }
     // Una copia normal, que ya no depende de la región.
-    pub fn ToList(self: view) -> List<T> from(self) where T: Copy {
+    pub fn ToList(self: view) -> List<T> from(self) with no_block, no_suspend, no_io where T: Copy {
         var out: List<T> = [];
         for x in self { Push(edit out, x); }
         return out;

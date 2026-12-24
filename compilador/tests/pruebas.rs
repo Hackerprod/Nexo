@@ -132,7 +132,7 @@ fn TestDeSobra() { }
     // Con una librería de C son otros procesos, y vale lo mismo.
     let dir = folder("opciones_c", &[
         ("a.n", "@link(\"c.c\") unsafe mod c;\n@test(fails: \"por cero\")\nfn TestCero() { Print(1 / c.Cero()); }\n@test(timeout: 0.3)\nfn TestLenta() { while c.Cero() == 0 { } }\n"),
-        ("c.n", "@extern(\"cero\") pub fn Cero() -> I64;\n"), ("c.c", "long long cero(void) { return 0; }\n"),
+        ("c.n", "@extern(\"cero\") pub fn Cero() -> I64 with unrestricted;\n"), ("c.c", "long long cero(void) { return 0; }\n"),
     ]);
     let (_, out, err) = nexo(&dir, &["a.n"]);
     assert!(out.contains("bien   TestCero") && out.contains("no acaba en 0.3 s"), "{out}{err}");
@@ -288,7 +288,7 @@ fn TestG() { test.Near(0.0 / 0.0, 1.0); }
 fn programs_with_c_libraries_are_tested_too() {
     let dir = folder("con_c", &[
         ("a.n", "@link(\"doble.c\") unsafe mod doble;\nuse std.net;\nuse std.test;\nfn TestDoble() { AssertEq(doble.Doble(4), 8); }\nfn TestMal() {\n    test.Check(doble.Doble(4) == 9);\n}\nfn TestError() -> Result<(), String> { return Err(\"vaya\"); }\nfn TestRed() { AssertEq(net.Listen(\"127.0.0.1:0\").IsOk(), false); }\nfn TestGolpe() { Print(doble.Caer()); }\nfn TestCarpeta() { test.Check(not test.TempDir().IsEmpty()); }\n"),
-        ("doble.n", "@extern(\"doble\") pub fn Doble(n: view I64) -> I64;\n@extern(\"caer\") pub fn Caer() -> I64;\n"),
+        ("doble.n", "@extern(\"doble\") pub fn Doble(n: view I64) -> I64 with unrestricted;\n@extern(\"caer\") pub fn Caer() -> I64 with unrestricted;\n"),
         ("doble.c", "#include <stdint.h>\n#include <stdlib.h>\nint64_t doble(int64_t n) { return n * 2; }\nint64_t caer(void) { _Exit(7); }\n"),
     ]);
     let (code, out, err) = nexo(&dir, &["a.n"]);
@@ -351,7 +351,7 @@ fn Main() { Fail(\"adrede\"); }
 no es nexo
 ```
 ";
-    let module = "// Suma.\n//\n// ```nexo\n// mod suma;\n// fn Main() { Print(suma.Suma(1, 2)); }\n// ```\n// ```salida\n// 3\n// ```\npub fn Suma(a: view I64, b: view I64) -> I64 { return a + b; }\n";
+    let module = "// Suma.\n//\n// ```nexo\n// mod suma;\n// fn Main() { Print(suma.Suma(1, 2)); }\n// ```\n// ```salida\n// 3\n// ```\npub fn Suma(a: view I64, b: view I64) -> I64 with unrestricted { return a + b; }\n";
     let dir = folder("guia", &[("guia.md", guide), ("suma.n", module)]);
     let (code, out, err) = nexo(&dir, &["--doc"]);
     let lines: Vec<_> = out.lines().filter(|l| !l.starts_with("          ") && !l.is_empty()).map(str::trim).collect();

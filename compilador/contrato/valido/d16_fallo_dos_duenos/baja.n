@@ -1,6 +1,6 @@
 use std.mem;
 
-pub fn Probar() {
+pub fn Probar() with no_block, no_suspend {
     let a = mem.Disown(mem.Allocate<I64>(2));
     Drop(mem.Adopt(a));
     let b = mem.Disown(mem.Allocate<I64>(5));

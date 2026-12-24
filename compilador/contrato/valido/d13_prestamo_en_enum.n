@@ -1,11 +1,27 @@
 // D13 §6. En una variante propia.
 //> 2
 //> 0
-enum Paso<F> { Hacer(F), Fin }
-fn Ver<F: Call() -> I64>(p: view Paso<F>) -> I64 { match p { Paso.Hacer(f) => { return f(); }, Paso.Fin => { return 0; } } }
+enum Paso<F> {
+    Hacer(F),
+    Fin
+}
+
+fn Ver<F: Call() -> I64 with {call(unrestricted)}>(p: view Paso<F>) -> I64 {
+    match p {
+        Paso.Hacer(f) => {
+            return f();
+        },
+        Paso.Fin => {
+            return 0;
+        }
+    }
+}
+
 fn Main() {
     let xs = [1, 2];
-    var p = Paso.Hacer(fn [view xs]() -> I64 { return Len(xs); });
+    var p = Paso.Hacer(fn [view xs]() -> I64 {
+        return Len(xs);
+    });
     Print(Ver(p));
     p = Paso.Fin;
     Print(Ver(p));

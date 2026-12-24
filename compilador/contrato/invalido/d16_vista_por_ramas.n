@@ -1,0 +1,13 @@
+// D13 §6 y D16 R06. Un camino la da de un parámetro y otro de algo suyo.
+//! NX-E1318 `Some(y)`
+fn F(xs: view List<I64>) -> Option<Slice<I64>> {
+    if Len(xs) > 0 {
+        return Some(xs);
+    }
+    let y = [1];
+    return Some(y);
+}
+
+fn Main() {
+    Print(F([]));
+}

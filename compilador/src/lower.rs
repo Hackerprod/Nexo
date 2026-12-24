@@ -669,7 +669,6 @@ impl<'c> Lower<'c> {
                 let t = v.ty;
                 let refs = self.c.has_refs(t);
                 if self.session.is_some() && matches!(self.c.types.get(t), Ty::Future(..)) { return self.err(value.span, "NX-E0006", "la consola todavía no guarda trabajos `async`").help2("hazlo en la misma entrada: `task.Run(F())`"); }
-                if refs && self.session.is_some() && self.depth == 0 && !matches!(self.c.types.get(t), Ty::Closure(_)) { return self.err(value.span, "NX-E0006", "la consola todavía no guarda vistas ni otros valores que miran lo de otro").help2("úsala en la misma entrada, dentro de una función o de `{ … }`; o guarda una copia: `let parte = xs[0..<2];`"); }
                 if refs && matches!(self.c.types.get(t), Ty::Future(..)) { self.no_loose(bm, value.span)?; }
                 let l = match v.k {
                     // El propio temporal pasa a ser la variable.
@@ -1160,7 +1159,7 @@ impl<'c> Lower<'c> {
                 else if !edits {
                     let name = if i == 0 { format!("`{}`", self.lname(p.base)) } else { format!("que hay en `{}`", self.lname(p.base)) };
                     let t = self.n(t);
-                    return self.err(s, "NX-E0105", format!("la vista {name} solo lee")).help2(&format!("para cambiar los elementos, recíbela en una función con `edit`, `x: edit {t}`, y dale `edit xs[a..<b]`"));
+                    return self.err(s, "NX-E0105", format!("la vista {name} solo lee")).help2(&format!("para cambiar los elementos, recíbela en una función con `edit`, `{}: edit {t}`, y dale `edit xs[a..<b]`", if i == 0 { self.lname(p.base) } else { "x".into() }));
                 }
             }
             if let Some(x) = p.proj.get(i) { t = self.c.inside_ty(t, x); }
@@ -1992,7 +1991,7 @@ impl<'c> Lower<'c> {
         if is_async { flow.from = Some(self.c.kept(&params, open)); }
         if !self.c.lends(value, open) { flow.later = None; if !is_async { flow.from = None; } }
         let flow = flow.moved(|i| i + 1);
-        self.c.closures.push(ClosureInfo { params: params.clone(), ret, caps: vec![], calls: Calls::Many, func, makes: None, flow });
+        self.c.closures.push(ClosureInfo { params: params.clone(), ret, caps: vec![], calls: Calls::Many, heavy: false, func, makes: None, flow });
         self.c.funcs.push(None);
         let ct = self.c.types.add(Ty::Closure(id));
         let mut w = Lower::new(self.c, self.module, self.env.clone());
@@ -2586,8 +2585,27 @@ impl<'c> Lower<'c> {
         Ok(())
     }
     /// ¿Cumple `t` esta cota? Lo que prometa no hacer se comprueba al final.
+    /// Lo que una cota exige de crear, copiar y soltar la función que recibe.
+    fn meets_rest(&mut self, t: T, want: Rest, s: Span) {
+        let at = self.given.iter().rev().find(|x| x.0 == t).map_or(s, |x| x.1);
+        let mut to = vec![];
+        let drop = crate::own::closing(self.c, t, &mut vec![], &mut to);
+        let (create, copy) = match *self.c.types.get(t) {
+            Ty::Closure(i) => (self.c.closures[i].heavy, self.c.copyable(t) && crate::own::deep(self.c, t)),
+            // De una recibida se sabe lo que dice su cota.
+            _ => { let r = self.c.call_rest(t); (r.create & crate::own::ALLOC == 0, r.copy & crate::own::ALLOC == 0) }
+        };
+        let alloc = |b: bool| if b { crate::own::ALLOC } else { 0 };
+        for (op, mask, bits) in [("create", want.create, alloc(create)), ("copy", want.copy, alloc(copy)), ("drop", want.drop, drop)] {
+            if mask & bits != 0 { self.c.promises.push(Promise { who: Node::Bits(bits), mask, at: At::Op(self.file, at, op) }); }
+        }
+        if want.drop == 0 { return; }
+        // Las que se piden desde un cuerpo genérico no tienen aún número: se miran al usarlo.
+        for who in to.into_iter().filter(|n| !self.env.open || !matches!(n, Node::Made(_))) { self.c.promises.push(Promise { who, mask: want.drop, at: At::Op(self.file, at, "drop") }); }
+    }
     fn meets(&mut self, t: T, b: &RBound, s: Span) -> Out<()> {
                 if self.c.satisfies(t, b) {
+                    if let RBound::Call { rest, .. } = *b && rest != Rest::default() { self.meets_rest(t, rest, s); }
                     if let RBound::Call { mask, .. } = *b && mask != 0 {
                         let at = At::Span(self.file, self.given.iter().rev().find(|x| x.0 == t).map_or(s, |x| x.1));
                         match *self.c.types.get(t) {

@@ -1,9 +1,9 @@
 // Reloj y fechas en UTC.
 
 // Milisegundos desde 1970.
-@extern("time_unix_millis") pub fn UnixMillis() -> I64;
+@extern("time_unix_millis") pub fn UnixMillis() -> I64 with no_alloc, no_block, no_suspend;
 // Nanosegundos para medir duraciones: solo vale la diferencia entre dos lecturas.
-@extern("time_ticks") pub fn Ticks() -> I64;
+@extern("time_ticks") pub fn Ticks() -> I64 with no_alloc, no_block, no_suspend;
 
 pub struct Date {
     pub Year: I64;
@@ -15,7 +15,7 @@ pub struct Date {
 }
 
 // Milisegundos desde 1970 a fecha UTC.
-pub fn FromUnixMillis(millis: view I64) -> Date {
+pub fn FromUnixMillis(millis: view I64) -> Date with no_alloc, no_block, no_suspend, no_io {
     var seconds = millis / 1000;
     if millis % 1000 < 0 { seconds -= 1; }
     var days = seconds / 86400;
@@ -43,7 +43,7 @@ fn Two(n: view I64) -> String {
 impl Format for Date { fn Format(self: view) -> String { return self.Text(); } }
 extend Date {
     // Como 2026-12-23 09:05:00.
-    pub fn Text(self: view) -> String {
+    pub fn Text(self: view) -> String with no_block, no_suspend, no_io {
         return "{self.Year}-{Two(self.Month)}-{Two(self.Day)} {Two(self.Hour)}:{Two(self.Minute)}:{Two(self.Second)}";
     }
 }

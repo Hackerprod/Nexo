@@ -1,0 +1,11 @@
+// D16 R06. Una copia de lo recibido también es de la función.
+//! NX-E1318 `c[0..<1]`
+fn F(xs: view Array<I64, length: 2>) -> Slice<I64> {
+    let c = xs;
+    return c[0..<1];
+}
+
+fn Main() {
+    let a: Array<I64, length: 2> = [1, 2];
+    Print(F(a));
+}

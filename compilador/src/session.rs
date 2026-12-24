@@ -164,7 +164,9 @@ impl Session {
         let mut report = Report { again, ..Report::default() };
         // Si la entrada falla, sus sentencias se olvidan, y con ellas los tipos que solo aparecen ahí.
         let grown: Vec<T> = ready.dyns.iter().filter(|(_, k, v)| self.order.get(k).map_or(0, Vec::len) < v.len()).map(|d| d.0).collect();
-        match interp::resume(&ready.program, host, &mut self.slots, &ready.vars, ready.before, ready.from, &|t| holds(&ready.program, t, &grown, &mut vec![])) {
+        // Una vista se pierde si la entrada falla: lo que mira pudo quedar a medias.
+        let risky: Vec<T> = grown.iter().copied().chain((0..ready.program.types.len() as T).filter(|t| matches!(ready.program.types[*t as usize], TyDef::Slice(_)))).collect();
+        match interp::resume(&ready.program, host, &mut self.slots, &ready.vars, ready.before, ready.from, &|t| holds(&ready.program, t, &risky, &mut vec![])) {
             Outcome::Done => {
                 report.vars = ready.names[ready.before..].iter().filter(|v| v.0 != "_").cloned().collect();
                 self.shapes = shapes;
