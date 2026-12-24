@@ -160,6 +160,7 @@ pub fn effects_of(c: &mut Checker, locals: &[Local], i: &Inst, to: &mut Vec<Node
         // Comparar llama al código del tipo, que puede reservar; lo demás lo prohíbe el trait.
         Inst::Eq(_, p, _) | Inst::Cmp(_, p, _) | Inst::Hash(_, p) => { let t = c.place_ty(locals, p); if c.types.has_param(t) { ALLOC } else { 0 } }
         Inst::MakeList(_, v) if !v.is_empty() => ALLOC,
+        Inst::Static(..) => 0,
         Inst::Copy(l, _) if deep(c, ty(l)) => ALLOC,
         Inst::MakeGen(..) => ALLOC,
         // Avanzar un generador ejecuta su cuerpo.
@@ -184,7 +185,7 @@ pub fn outside(c: &Checker, n: &str, ret: T) -> u8 {
     let any = |ps: &[&str]| ps.iter().any(|p| n.starts_with(p));
     let mut e = 0;
     // Lo que se pide al sistema se prepara aparte; lo que se escribe en un `edit String` es nuevo.
-    if any(&["fs_", "file_", "net_"]) || matches!(n, "task_open" | "task_new" | "task_send" | "task_hire" | "task_alarm" | "text_append" | "text_from_bytes" | "text_of_bytes" | "text_from_scalars" | "cli_args") { e |= ALLOC; }
+    if any(&["fs_", "file_", "net_"]) || matches!(n, "task_open" | "task_new" | "task_send" | "task_hire" | "task_alarm" | "text_append" | "text_room" | "text_of_bytes" | "cli_args") { e |= ALLOC; }
     if c.threads && matches!(n, "task_next" | "task_wake" | "task_stop" | "task_end" | "task_settle" | "task_close") { e |= ALLOC; }
     if any(&["console_", "fs_", "file_", "cli_", "time_", "mock_", "net_", "process_", "env_", "app_"]) { e |= IO; }
     if any(&["console_read", "fs_", "file_", "net_", "process_", "mock_blocking", "task_send"]) { e |= BLOCK; }

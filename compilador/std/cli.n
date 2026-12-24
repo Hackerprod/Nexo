@@ -12,6 +12,7 @@
 // devuelve. Con un argumento que no vale, el error explica cuál y termina con código 2.
 
 use std.fs;
+use std.text;
 
 @extern("cli_args") fn RawArgs() -> List<String>;
 @extern("path_text") fn Shown(text: view String, exact: view Bool) -> String;
@@ -36,8 +37,6 @@ pub fn Paths() -> Result<List<fs.Path>, I64> with no_block, no_suspend {
 }
 @extern("app_exit") fn RawExit(text: view String, status: view I64, toOutput: view Bool) -> I64;
 @extern("app_exit_status") fn RawStatus(error: view I64) -> I64;
-@extern("parse_i64") fn ParseI64(s: view String, out: edit I64) -> I64;
-@extern("parse_f64") fn ParseF64(s: view String, out: edit F64) -> I64;
 @extern("fs_exists") fn Exists(path: view String) -> Bool;
 
 pub fn Get(index: view I64) -> Option<String> with no_block, no_suspend { return Args().Get(index); }
@@ -603,8 +602,7 @@ fn LooksLikeOption(a: view String) -> Bool {
     if a == "-" or not a.StartsWith("-") {
         return false;
     }
-    var n = 0.0;
-    return ParseF64(a, edit n) != 0;
+    return text.ToF64(a).IsErr();
 }
 
 fn Placeholder(s: view Spec) -> String {
@@ -686,12 +684,12 @@ fn Explain(s: view Spec) -> String {
 fn Checked(s: view Spec, value: view String, shown: view String, disk: view Bool) -> Result<(), String> {
     match s.kind {
         Kind.Int => {
-            var n = 0;
-            let failed = ParseI64(value, edit n);
-            if failed == -9102 {
+            let read = ReadI64(value);
+            let n = read.Or(0);
+            if read == Err(-9102) {
                 return Err("{shown} es un entero demasiado grande: `{value}`");
             }
-            if failed != 0 {
+            if read.IsErr() {
                 return Err("{shown} tiene que ser un entero, y es `{value}`");
             }
             match s.low {
@@ -712,8 +710,7 @@ fn Checked(s: view Spec, value: view String, shown: view String, disk: view Bool
             }
         },
         Kind.Float => {
-            var x = 0.0;
-            if ParseF64(value, edit x) != 0 {
+            if text.ToF64(value).IsErr() {
                 return Err("{shown} tiene que ser un número, y es `{value}`");
             }
         },
@@ -852,19 +849,15 @@ extend Values {
     }
 
     pub fn Int(self: view, name: view String) -> I64 with no_block, no_suspend, no_io {
-        var n = 0;
-        if ParseI64(self.Text(name), edit n) != 0 {
-            Fail("cli: `{name}` no es un entero");
-        }
-        return n;
+        let read = ReadI64(self.Text(name));
+        if read.IsErr() { Fail("cli: `{name}` no es un entero"); }
+        return read.Or(0);
     }
 
     pub fn Float(self: view, name: view String) -> F64 with no_block, no_suspend, no_io {
-        var x = 0.0;
-        if ParseF64(self.Text(name), edit x) != 0 {
-            Fail("cli: `{name}` no es un número");
-        }
-        return x;
+        let read = text.ToF64(self.Text(name));
+        if read.IsErr() { Fail("cli: `{name}` no es un número"); }
+        return read.Or(0.0);
     }
 
     pub fn Flag(self: view, name: view String) -> Bool with no_block, no_suspend, no_io {
@@ -899,11 +892,9 @@ extend Values {
     pub fn Ints(self: view, name: view String) -> List<I64> with no_block, no_suspend, no_io {
         var out: List<I64> = [];
         for t in self.List(name) {
-            var n = 0;
-            if ParseI64(t, edit n) != 0 {
-                Fail("cli: `{name}` no es un entero");
-            }
-            edit out.Push(n);
+            let read = ReadI64(t);
+            if read.IsErr() { Fail("cli: `{name}` no es un entero"); }
+            edit out.Push(read.Or(0));
         }
         return out;
     }
