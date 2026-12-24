@@ -15,8 +15,9 @@ typedef SOCKET NxSocket;
 #define NX_E(name) WSA##name
 #define nx_net_shut(s) closesocket(s)
 #define NX_SHUT_WRITE SD_SEND
-/* Llamadas que el sistema guarda hasta que se cojan. Con pocas, una avalancha espera un segundo en Linux y se rechaza en Windows. */
-#define NX_WAITING SOMAXCONN
+/* Llamadas que el sistema guarda hasta que se cojan. Con pocas, una avalancha espera un segundo en Linux y se rechaza en
+ * Windows. Allí se pide en negativo, que es `SOMAXCONN_HINT`: sin eso no guarda más de 200. */
+#define NX_WAITING (-4096)
 #define NX_SEND_FLAGS 0
 #else
 #include <netdb.h>
