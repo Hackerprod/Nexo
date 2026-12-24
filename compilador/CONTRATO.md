@@ -186,6 +186,7 @@ Tareas, canales, actores, servidor y reparto entre hilos.
 | T06 | El mismo estado mutable no llega a dos tareas, tampoco por una captura indirecta | CUMPLE | `t06_prestar_a_tareas` `t06_dos_tareas_cambian_lo_mismo` `t06_dos_capturas_cambian_lo_mismo` `t06_captura_indirecta` |
 | T06 | Compartir es explícito: `Mutex`, que no queda abierto al esperar | CUMPLE | `t06_mutex` `t06_mutex_abierto_dos_veces` `t06_guarda_abierta_al_esperar` `d12_guarda_abierta_al_entregar` |
 | D09 y T18 | Datos publicados entre hilos: grafos con partes compartidas, versiones y textos que varios leen, copian, cambian y sueltan a la vez | CUMPLE | `t18_publicar` `d09_compartir_en_generador` |
+| T13 | Quien lee una versión ve un estado entero mientras otros hilos escriben, y las versiones viejas no cambian | CUMPLE | `t13_instantaneas_entre_hilos` |
 | T06 y T18 | Canales, `Mutex`, cancelación y regiones anidadas entre hilos; si nadie puede seguir o algo falla en otro hilo, se dice | CUMPLE | `t18_entre_hilos` `t18_nadie_despierta` `t18_fallo_en_otro_hilo` `t18_red_y_calculo` |
 | D09 y T18 | A otro hilo no va lo que es de este: librerías de C, tareas, un `Future` o un `dyn` que no se sabe qué lleva; tampoco dentro de otro valor | CUMPLE | `t18_libreria_de_c_a_otro_hilo` `t18_tarea_de_otra_region` `t18_futuro_a_otro_hilo` `t18_dyn_a_otro_hilo` `t18_generico_a_otro_hilo` `t18_capturar_para_otro_hilo` |
 | F5 y T24 | Un registro que usan muchas tareas, en uno o en varios hilos: ninguna línea se pierde sin contarla ni se mezcla | CUMPLE | `t18_registro` |

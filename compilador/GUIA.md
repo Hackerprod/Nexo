@@ -2105,6 +2105,7 @@ número y un servidor web con notas. Y los largos, de los que se puede copiar c�
 | `hoja.n` | Hoja de cálculo: fórmulas, valores guardados y ciclos entre celdas |
 | `maquina.n` | Ensamblador y máquina virtual, con límites y su pila en una región |
 | `cache.n` | Clave y valor por TCP, con caducidad; el reloj es un trait, y las pruebas usan uno de mentira |
+| `particulas.n` | Repartir un cálculo entre los procesadores: cada tarea lee el estado anterior y da su parte del nuevo |
 
 En `sha256.n`, el ejecutable lee unos 70 MB por segundo. En `calculo.n`, el ejecutable tarda lo mismo que C en simular cuerpos, y unas tres veces más en multiplicar matrices, porque
 comprueba cada índice. `medidas/calculo.c` es lo mismo en C. En `ejemplos/paquetes` hay un programa que usa una librería,

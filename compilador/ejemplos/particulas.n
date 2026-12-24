@@ -1,0 +1,82 @@
+// Una caja de partículas que rebotan. Cada paso reparte las partículas entre los procesadores: todas las tareas leen
+// el estado anterior y cada una devuelve su parte del nuevo, así que el resultado no depende de cuántos hilos haya.
+use std.task;
+
+@derive(Format)
+struct Particula {
+    x: F64;
+    y: F64;
+    vx: F64;
+    vy: F64;
+}
+
+// Una parte del estado siguiente. No reserva: escribe en lo que ya hay.
+fn Avanzar(antes: view Array<Particula>, desde: view I64, parte: edit Array<Particula>) with no_alloc {
+    for i in 0..<Len(parte) {
+        var p = antes[desde + i];
+        // La vecina tira un poco de ella.
+        let v = antes[(desde + i + 1) % Len(antes)];
+        p.vx += (v.x - p.x) * 0.001;
+        p.vy += (v.y - p.y) * 0.001;
+        p.x += p.vx;
+        p.y += p.vy;
+        if p.x < 0.0 or p.x > 1.0 {
+            p.vx = -p.vx;
+        }
+        if p.y < 0.0 or p.y > 1.0 {
+            p.vy = -p.vy;
+        }
+        parte[i] = p;
+    }
+}
+
+async fn Parte(antes: view Array<Particula>, desde: move I64, parte: move Array<Particula>) -> Array<Particula> {
+    var nueva = move parte;
+    Avanzar(antes, desde, edit nueva);
+    return move nueva;
+}
+
+async fn Simular(cuantas: move I64, pasos: move I64) -> Array<Particula> {
+    var estado: Array<Particula> = [];
+    for i in 0..<cuantas {
+        let t = F64(i) / F64(cuantas);
+        Push(edit estado, Particula(t, 1.0 - t, 0.01 * t, 0.005));
+    }
+    let bloque = 1000;
+    for paso in 0..<pasos {
+        var nuevo: Array<Particula> = [];
+        region r(capacity: 0, executor: migrable) {
+            var partes: Array<TaskHandle<Array<Particula>>> = [];
+            var desde = 0;
+            while desde < cuantas {
+                let hasta = if desde + bloque < cuantas then desde + bloque else cuantas;
+                Push(edit partes, r.Spawn(Parte(estado, desde, estado.Slice(desde, hasta))));
+                desde = hasta;
+            }
+            for p in await task.All(move partes) {
+                match p {
+                    Completed(xs) => {
+                        for x in xs {
+                            Push(edit nuevo, x);
+                        }
+                    },
+                    Cancelled => {}
+                }
+            }
+        }
+        estado = move nuevo;
+    }
+    return move estado;
+}
+
+fn Main() {
+    let fin = task.Run(Simular(5000, 20));
+    var x = 0.0;
+    var y = 0.0;
+    for p in fin {
+        x += p.x;
+        y += p.y;
+    }
+    Print("{Len(fin)} partículas, centro {x / F64(Len(fin))} {y / F64(Len(fin))}");
+    Print(fin[1234]);
+}
