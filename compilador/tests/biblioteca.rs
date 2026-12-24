@@ -142,121 +142,207 @@ fn texts() -> Vec<String> {
     all
 }
 
+/// Lo que hacen en C y en el intérprete las pocas externas de texto que quedan.
 #[test]
-fn text_matches() {
+fn text_externals_match() {
     let texts = texts();
     let mut calls: Vec<Call> = vec![];
     for (n, text) in texts.iter().enumerate() {
-        for name in [
-            "text_byte_len", "text_scalar_len", "text_trim_start", "text_trim_end", "text_words", "text_lines",
-            "text_upper", "text_lower", "text_scalars", "text_graphemes", "text_to_bytes",
-        ] {
-            calls.push((name, vec![s(text)]));
-        }
+        for name in ["text_byte_len", "text_to_bytes"] { calls.push((name, vec![s(text)])); }
         for at in -1..=text.len() as i64 + 1 {
             calls.push(("text_byte_at", vec![s(text), Ext::Int(at)]));
-            calls.push(("text_is_boundary", vec![s(text), Ext::Int(at)]));
             calls.push(("text_slice", vec![s(text), Ext::Int(1), Ext::Int(at)]));
             calls.push(("text_slice", vec![s(text), Ext::Int(at), Ext::Int(text.len() as i64)]));
+            for byte in [0, 10, 97, 195, 300, -1] { calls.push(("text_find_byte", vec![s(text), Ext::Int(byte), Ext::Int(at)])); }
         }
-        for part in ["", "a", "aa", ",", "é", "\n", &texts[(n * 7 + 3) % texts.len()], text] {
-            for name in ["text_starts_with", "text_ends_with", "text_split", "text_append", "text_find_last"] {
-                calls.push((name, vec![s(text), s(part)]));
-            }
-            for from in [-1, 0, 1, 2, 5] {
-                calls.push(("text_find", vec![s(text), s(part), Ext::Int(from)]));
-            }
-            for to in ["", "xyz", "é"] {
-                calls.push(("text_replace", vec![s(text), s(part), s(to)]));
-            }
-            let parts = text.split(' ').map(|p| Rc::new(p.to_owned())).collect();
-            calls.push(("text_join", vec![Ext::Strs(parts), s(part)]));
-        }
-        for count in [-1, 0, 1, 3] {
-            calls.push(("text_repeat", vec![s(text), Ext::Int(count)]));
-        }
-        let codes = text.chars().map(|c| i64::from(u32::from(c))).collect();
-        calls.push(("text_from_bytes", vec![Ext::Ints(text.bytes().map(i64::from).collect()), s("")]));
-        calls.push(("text_from_scalars", vec![Ext::Ints(codes), s("")]));
+        calls.push(("text_append", vec![s(text), s(&texts[(n * 7 + 3) % texts.len()])]));
+        calls.push(("text_room", vec![s(text), Ext::Int(n as i64 * 100 - 5)]));
         // Entero, y sin su primer byte: a menudo ya no es UTF-8.
         for from in [0, 1] { calls.push(("text_of_bytes", vec![Ext::Bytes(text.bytes().skip(from).collect()), s("queda")])); }
     }
-    for bad in [-1, 0xD800, 0xDFFF, 0x110000, i64::MIN, 0x1_0000_0041] {
-        calls.push(("text_from_scalars", vec![Ext::Ints(vec![65, bad]), s("queda")]));
-        calls.push(("text_from_bytes", vec![Ext::Ints(vec![65, bad]), s("queda")]));
+    for x in [0.0, -0.0, 0.1, -2.5, 5e-324, f64::MAX, f64::INFINITY] {
+        calls.push(("f64_bits", vec![Ext::Float(x)]));
+        calls.push(("f64_of_bits", vec![Ext::Int(x.to_bits() as i64)]));
+        for name in ["math_floor", "math_ceil", "math_round"] { calls.push((name, vec![Ext::Float(x)])); }
+        calls.push(("math_sqrt", vec![Ext::Float(x.abs())]));
+        calls.push(("math_pow", vec![Ext::Float(x.abs()), Ext::Float(2.0)]));
     }
     compare(&calls, &native(&[], script(&calls).as_bytes()), &interpreted(&calls));
+}
+
+/// Hace esas operaciones con `biblioteca/textos.n`, en los dos motores, y mira que den lo esperado.
+fn agrees(cases: &[(String, String)]) {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let source = root.join("tests/biblioteca/textos.n");
+    static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
+    let program = PROGRAM.get_or_init(|| {
+        let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("textos.exe");
+        let r = Command::new(env!("CARGO_BIN_EXE_nexo")).arg("build").arg(&source).arg("-o").arg(&out).output().unwrap();
+        assert!(r.status.success(), "{}", String::from_utf8_lossy(&r.stderr));
+        out
+    });
+    let mut interpreter = Command::new(env!("CARGO_BIN_EXE_nexo"));
+    interpreter.arg("run").arg(&source);
+    let input: String = cases.iter().map(|c| format!("{}\n", c.0)).collect();
+    for (who, mut run) in [("nativo", Command::new(program)), ("intérprete", interpreter)] {
+        let mut child = run.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let (mut stdin, text) = (child.stdin.take().unwrap(), input.clone());
+        let feed = std::thread::spawn(move || stdin.write_all(text.as_bytes()));
+        let out = child.wait_with_output().unwrap();
+        let _ = feed.join().unwrap();
+        assert!(out.status.success(), "{who}");
+        let out = String::from_utf8(out.stdout).unwrap();
+        for ((ask, want), got) in cases.iter().zip(out.lines()) { assert_eq!(got, want, "{who}: {ask}"); }
+        assert_eq!(out.lines().count(), cases.len(), "{who}");
+    }
+}
+fn sh(text: &str) -> String { format!("s{}", hex(text)) }
+fn list<'a>(items: impl IntoIterator<Item = &'a str>) -> String { items.into_iter().map(sh).collect::<Vec<_>>().join(",") }
+fn ints(items: impl IntoIterator<Item = i64>) -> String { format!("[{}]", items.into_iter().map(|n| n.to_string()).collect::<Vec<_>>().join(", ")) }
+fn maybe(at: Option<usize>) -> String { at.map_or("None".into(), |at| format!("Some({at})")) }
+fn ok(text: Option<String>) -> String { text.map_or("Err(-9120)".into(), |t| format!("Ok({t})")) }
+
+/// El texto está escrito en Nexo. Lo que tiene que dar lo dice la biblioteca de Rust.
+#[test]
+fn text_does_what_it_says() {
+    let texts = texts();
+    let mut cases: Vec<(String, String)> = vec![];
+    let mut add = |ask: String, want: String| cases.push((ask, want));
+    for (n, t) in texts.iter().enumerate() {
+        let h = hex(t);
+        add(format!("largo {h}"), format!("{} {} {}", t.len(), t.chars().count(), t.is_empty()));
+        add(format!("recorta {h}"), format!("{} {} {}", sh(t.trim()), sh(t.trim_start()), sh(t.trim_end())));
+        add(format!("palabras {h}"), list(t.split_whitespace()));
+        add(format!("lineas {h}"), list(t.split_terminator('\n').map(|l| l.strip_suffix('\r').unwrap_or(l))));
+        add(format!("caracteres {h}"), format!("{} true", ints(t.chars().map(|c| i64::from(u32::from(c))))));
+        add(format!("bytes {h}"), format!("{} true", ints(t.bytes().map(i64::from))));
+        for part in ["", "a", "aa", ",", "é", "\n", &texts[(n * 7 + 3) % texts.len()], t] {
+            let (p, some) = (hex(part), !part.is_empty());
+            add(format!("busca {h} {p}"), format!("{} {} {} {} {}", maybe(t.find(part)), maybe(t.rfind(part)), t.contains(part), t.starts_with(part), t.ends_with(part)));
+            add(format!("quita {h} {p}"), format!("{} {}", sh(t.strip_prefix(part).unwrap_or(t)), sh(t.strip_suffix(part).unwrap_or(t))));
+            add(format!("parte {h} {p}"), format!("{} true", if some { list(t.split(part)) } else { sh(t) }));
+            add(format!("une {h} {p}"), format!("{} {}", sh(&format!("{t}{part}")), sh(&[t, part, t].join(part))));
+            for to in ["", "xyz", "é"] { add(format!("cambia {h} {p} {}", hex(to)), sh(&if some { t.replace(part, to) } else { t.clone() })); }
+        }
+        for (a, b) in (-1..=t.len() as i64 + 1).flat_map(|a| [(0, a), (a, t.len() as i64), (a, a + 2)]) {
+            let inside = a >= 0 && a <= b && b <= t.len() as i64;
+            add(format!("corta {h} {a} {b}"), if inside { t.get(a as usize..b as usize).map_or("e-9111".into(), sh) } else { "e-9110".into() });
+        }
+        for count in [-1i64, 0, 1, 3, 20] {
+            let pad = " ".repeat((count - t.chars().count() as i64).max(0) as usize);
+            add(format!("repite {h} {count}"), format!("{} {} {}", sh(&t.repeat(count.max(0) as usize)), sh(&format!("{pad}{t}")), sh(&format!("{t}{pad}"))));
+        }
+    }
+    for list in [vec![], vec![65, 66], vec![0, 127], vec![128], vec![195, 177], vec![195], vec![237, 160, 128], vec![244, 144, 128, 128], vec![192, 128], vec![241], vec![8364, 128578], vec![0xD800], vec![0xDFFF], vec![0xD7FF, 0xE000], vec![0x10FFFF], vec![0x110000], vec![-1], vec![65, -1], vec![i64::MIN], vec![0x1_0000_0041], vec![256], vec![255, 255]] {
+        let bytes = list.iter().map(|b| u8::try_from(*b).ok()).collect::<Option<Vec<u8>>>().and_then(|b| String::from_utf8(b).ok());
+        let scalars = list.iter().map(|c| u32::try_from(*c).ok().and_then(char::from_u32)).collect::<Option<String>>();
+        add(format!("de_bytes {}", list.iter().map(i64::to_string).collect::<Vec<_>>().join(",")), format!("{} {}", ok(bytes), ok(scalars)));
+    }
+    agrees(&cases);
 }
 
 /// Las letras de cada caso de Unicode, en los dos motores.
 #[test]
 fn letters_follow_unicode() {
-    let read = |line: &str| -> Vec<Rc<String>> {
-        line.split('/').map(|l| Rc::new(l.split_whitespace().map(|n| char::from_u32(u32::from_str_radix(n, 16).unwrap()).unwrap()).collect())).collect()
+    let read = |line: &str| -> Vec<String> {
+        line.split('/').map(|l| l.split_whitespace().map(|n| char::from_u32(u32::from_str_radix(n, 16).unwrap()).unwrap()).collect()).collect()
     };
-    let cases: Vec<Vec<Rc<String>>> = include_str!("biblioteca/letras.txt").lines().filter(|l| !l.starts_with('#')).map(read).collect();
+    let cases: Vec<Vec<String>> = include_str!("biblioteca/letras.txt").lines().filter(|l| !l.starts_with('#')).map(read).collect();
     assert!(cases.len() > 800);
     // Cada caso solo, y detrás del anterior: el estado de uno no llega al siguiente si entre los dos hay un salto.
-    let mut calls: Vec<Call> = vec![];
-    let mut want = vec![];
+    let mut asks = vec![];
     for (i, c) in cases.iter().enumerate() {
-        let joined = |c: &[Rc<String>]| c.iter().map(|l| l.as_str()).collect::<String>();
-        calls.push(("text_graphemes", vec![s(&joined(c))]));
-        want.push(c.clone());
         let mut both = cases[i.saturating_sub(1)].clone();
-        both.push(Rc::new("\t".into()));
+        both.push("\t".into());
         both.extend(c.iter().cloned());
-        calls.push(("text_graphemes", vec![s(&joined(&both))]));
-        want.push(both);
+        for want in [c.clone(), both] { asks.push((format!("letras {}", hex(&want.concat())), list(want.iter().map(String::as_str)))); }
     }
-    let all = interpreted(&calls);
-    compare(&calls, &native(&[], script(&calls).as_bytes()), &all);
-    for (got, want) in all.lines().zip(want) { assert_eq!(got.split(' ').next().unwrap(), write(&Ext::Strs(want))); }
+    agrees(&asks);
 }
 
-/// Todo carácter de las tablas cambia como dice Unicode, y el resto queda igual.
+/// Cambian el latín, el griego y el cirílico básicos cuando la otra forma es un solo carácter, y vuelven; el resto queda igual.
 #[test]
 fn case_follows_unicode() {
-    let all: String = ('\0'..='\u{52F}').collect();
-    let calls: Vec<Call> = vec![("text_upper", vec![s(&all)]), ("text_lower", vec![s(&all)])];
-    compare(&calls, &native(&[], script(&calls).as_bytes()), &interpreted(&calls));
-    let mut host = Host::with_streams(
-        Box::new(std::io::empty()), Box::new(std::io::sink()), Box::new(std::io::sink()), vec![],
-    );
-    let mut upper = |c: char| {
-        let Ext::Str(out) = rt::lookup("text_upper").unwrap()(&mut [s(&c.to_string())], &mut host) else { panic!() };
-        out.chars().next().unwrap()
-    };
-    for c in "abcxyzáéíóúüñçàèìòùâêîôûãõäëïöåøæþýÿąćęłńśźżčďěňřšťůžőűğşœαβγωάέήίόύώςабвгдеёжзя".chars() {
-        assert_eq!(c.to_uppercase().next().unwrap(), upper(c), "{c}");
+    let one = |mut it: Box<dyn Iterator<Item = char>>, c: char| match (it.next(), it.next()) { (Some(x), None) => x, _ => c };
+    let kept = |c: char| matches!(u32::from(c), 0xB5 | 0x130 | 0x131 | 0x178 | 0x17F | 0x180..=0x385 | 0x3CF..=0x3FF | 0x460..) && !matches!(c, 'Ÿ');
+    let mut cases = vec![];
+    for c in ('\0'..='\u{52F}').chain(['ẞ', 'ﬁ', 'Ａ', '𐐀', '日']) {
+        let (up, down) = if kept(c) { (c, c) } else { (one(Box::new(c.to_uppercase()), c), one(Box::new(c.to_lowercase()), c)) };
+        cases.push((format!("mayusculas {}", hex(&c.to_string())), format!("{} {}", sh(&up.to_string()), sh(&down.to_string()))));
     }
+    cases.push((format!("mayusculas {}", hex("Año ÑANDÚ, жук Ω 🙂")), format!("{} {}", sh("AÑO ÑANDÚ, ЖУК Ω 🙂"), sh("año ñandú, жук ω 🙂"))));
+    agrees(&cases);
 }
 
+/// Un decimal como lo escribe Nexo: el más corto que vuelve al mismo, con exponente si es muy grande o muy pequeño.
+fn shown(x: f64) -> String { format!("{x:?}") }
+
+/// Leer y escribir decimales, contra Rust: los exactos en medio de dos, los más pequeños, los que se pasan y muchos al azar.
 #[test]
-fn numbers_match() {
-    let mut calls: Vec<Call> = vec![];
-    for text in [
+fn numbers_do_what_they_say() {
+    let mut cases: Vec<(String, String)> = vec![];
+    let good = |t: &str| {
+        let t = t.strip_prefix('-').unwrap_or(t);
+        let (m, e) = t.split_once(['e', 'E']).map_or((t, None), |(m, e)| (m, Some(e.strip_prefix(['+', '-']).unwrap_or(e))));
+        let all = |t: &str| !t.is_empty() && t.bytes().all(|b| b.is_ascii_digit());
+        m.split_once('.').map_or(all(m), |(a, b)| all(a) && all(b)) && e.is_none_or(all)
+    };
+    let mut read = |t: &str| {
+        let want = if !good(t) { "e-9101".into() } else { let x: f64 = t.parse().unwrap(); if x.is_finite() { shown(x) } else { "e-9102".into() } };
+        cases.push((format!("decimal {}", hex(t)), want));
+        let digits = t.strip_prefix('-').unwrap_or(t);
+        let whole = if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) { "e-9101".into() } else { t.parse::<i64>().map_or("e-9102".into(), |n| n.to_string()) };
+        cases.push((format!("entero {}", hex(t)), whole));
+    };
+    for t in [
         "", "-", "0", "-0", "007", "+1", " 1", "1 ", "9223372036854775807", "9223372036854775808",
         "-9223372036854775808", "-9223372036854775809", "99999999999999999999999x", "99999999999999999999999", "1_0", "١",
         "18446744073709551616", "1.5", "-1.5e3", "1e", "1.", ".5", "1e400", "-1e400", "1e-400", "0.1", "2.5", "1E+2",
-        "inf", "nan", "0x10", "123456789012345678901234567890.5", "4.35", "1e22", "1e23", "5e-324",
-    ] {
-        calls.push(("parse_i64", vec![s(text), Ext::Int(5)]));
-        calls.push(("parse_f64", vec![s(text), Ext::Float(5.0)]));
+        "inf", "nan", "0x10", "123456789012345678901234567890.5", "4.35", "1e22", "1e23", "5e-324", "1.5.2", "1e+", "1e-", "--1", "1ñ",
+        "0e99999999999999999999999", "1e99999999999999999999", "-1e-99999999999999999999", "1e-0000000000000000000000000005",
+        "1.7976931348623157e308", "1.7976931348623158e308", "1.7976931348623159e308", "2.4703282292062327e-324", "2.4703282292062328e-324",
+        "2.2250738585072011e-308", "2.2250738585072014e-308", "9007199254740993", "9007199254740992.5", "9007199254740993.00000000000000000001",
+        "8.5e0", "0.000001", "1e16", "123456789012345680.0",
+    ] { read(t); }
+    let zeros = "0".repeat(900);
+    for t in [format!("0.{zeros}1e901"), format!("1{zeros}e-900"), format!("9007199254740993.{zeros}1"), format!("{zeros}12.5"), "1".repeat(1500) + "e-1490"] { read(&t); }
+    let mut seed = 11u64;
+    let mut next = || { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); seed ^ seed >> 29 };
+    let mut floats = vec![0.0, -0.0, 0.5, 1.5, 2.5, -2.5, 0.125, 0.1, 1e300, -1e-9, 2.675, 1e16, 99.995, 0.999, 9.5, 1e19, 5e-324, 2f64.powi(63), 2f64.powi(64), 2f64.powi(-60), 2f64.powi(-61), 2f64.powi(-64), 2f64.powi(-65)];
+    for _ in 0..600 {
+        let bits = next();
+        let x = f64::from_bits(bits);
+        if !x.is_finite() { continue; }
+        read(&format!("{x:e}"));
+        read(&format!("{x:.*e}", (next() % 25) as usize));
+        read(&format!("{}.{}e{}", next() >> (next() % 60), next(), (next() % 700) as i64 - 350));
+        floats.push(x);
+        let small = (next() % 2_000_000) as f64 / 2f64.powi((next() % 40) as i32) - 1000.0;
+        floats.push(small);
+        // Justo en medio de dos decimales, y a un lado y a otro.
+        let y = f64::from_bits((next() % 60 + 1010) << 52 | next() >> 12);
+        let middle = format!("{:.1100}", y);
+        let half = f64::from_bits(y.to_bits() + 1) - y;
+        let exact = format!("{:.1100}", half / 2.0);
+        read(&sum(&middle, &exact));
+        read(&(sum(&middle, &exact) + "1"));
     }
-    for x in [0.0, -0.0, 0.5, 1.5, 2.5, -2.5, 0.125, 0.1, 1e300, -1e-9, 2.675, 1e16, f64::INFINITY, f64::NAN, 99.995] {
-        for d in [-1, 0, 1, 2, 3, 17, 40] {
-            calls.push(("text_fixed", vec![Ext::Float(x), Ext::Int(d)]));
-        }
-        if !x.is_nan() {
-            for name in ["math_floor", "math_ceil", "math_round"] {
-                calls.push((name, vec![Ext::Float(x)]));
-            }
-            calls.push(("math_sqrt", vec![Ext::Float(x.abs())]));
-            calls.push(("math_pow", vec![Ext::Float(x.abs()), Ext::Float(2.0)]));
-        }
+    for (i, x) in floats.iter().enumerate() {
+        for d in [-1, 0, 1, 2, 17, i as i64 % 25] { cases.push((format!("fijo {x:e} {d}"), format!("{:.*}", d.clamp(0, 17) as usize, x))); }
     }
-    compare(&calls, &native(&[], script(&calls).as_bytes()), &interpreted(&calls));
+    agrees(&cases);
+}
+/// Dos decimales escritos con las mismas cifras detrás del punto.
+fn sum(a: &str, b: &str) -> String {
+    let width = a.len().max(b.len());
+    let mut carry = 0;
+    let digits = format!("{a:0>width$}").bytes().zip(format!("{b:0>width$}").bytes()).collect::<Vec<_>>().into_iter().rev().map(|(x, y)| {
+        if x == b'.' { return '.'; }
+        let n = x - b'0' + y - b'0' + carry;
+        carry = n / 10;
+        char::from(b'0' + n % 10)
+    }).collect::<Vec<_>>();
+    digits.into_iter().rev().collect::<String>().trim_end_matches('0').to_owned()
 }
 
 #[test]

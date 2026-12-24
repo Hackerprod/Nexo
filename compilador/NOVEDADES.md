@@ -19,6 +19,16 @@
   ejemplo: `ejemplos/lista`.
 - Una función genérica que en un `match` trata el `None` aparte ya puede prometer `no_io`: antes se le contaba que cerraba lo que
   ahí no hay.
+- **El texto y los números están escritos en Nexo.** Buscar, partir, recortar, cambiar, mayúsculas, letras con `Graphemes`, y leer y
+  escribir números eran 23 funciones hechas dos veces, en Rust y en C. Hacen lo mismo, con los mismos errores. En un ejecutable, los
+  decimales van de 2 a 10 veces más rápido y `Graphemes`, de 2 a 3; lo demás tarda entre lo mismo y el doble, siempre menos de
+  una millonésima de segundo en un texto corto. En `nexo run`, que interpreta la biblioteca como el resto del programa, trabajar con texto es
+  de 10 a 100 veces más lento que antes: 25 millonésimas por partir una línea en palabras. Para mucho texto, `nexo build`.
+- Leer una lista constante de números o textos no reserva memoria ni la crea cada vez.
+
+**Arreglado**
+
+- Con `executor: migrable`, dos tareas que añadían texto a copias del mismo `String` podían escribir una encima de la otra.
 
 ## 0.7
 

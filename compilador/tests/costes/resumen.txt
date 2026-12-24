@@ -30,8 +30,7 @@ resumen.n
       76:13 llama a `Hanoi`, que llama a `List<I64>.Push`, que puede ampliar una lista; puede repetirse
       77:10 llama a `List<I64>.Push`, que puede ampliar una lista
       cumple `no_io`, `no_block`, `no_suspend`
-  81: `Main` reserva siempre en 10 sitios
-      82:16 llama a `pares`, que puede crear el valor de una constante, en la línea 10
+  81: `Main` reserva siempre en 9 sitios
       83:17 llama a `Hasta`, que crea una lista, en la línea 25; puede repetirse
       84:11 llama a `Saluda`, que puede unir textos en uno nuevo, en la línea 33
       85:11 llama a `Rotulo`, que pasa un valor a texto, en la línea 37

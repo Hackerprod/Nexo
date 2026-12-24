@@ -16,7 +16,6 @@ use std.tls
 @extern("net_write_bytes") fn RawWriteBytes(socket: view RawSocket, bytes: view Bytes) -> I64;
 @extern("net_some") fn RawSome(socket: view RawSocket, maxBytes: view I64, out: edit Bytes) -> I64;
 @extern("net_finish") fn RawFinish(socket: view RawSocket);
-@extern("parse_i64") fn ParseI64(s: view String, out: edit I64) -> I64;
 @extern("app_note") fn Note(message: view String, code: view I64) -> I64;
 
 // Lo cifrado. `RawAgree` espera a que los dos lados se pongan de acuerdo.
@@ -43,10 +42,9 @@ fn Split(address: view String) -> Result<Address, I64> {
     var host = address.SliceBytes(0, at)?;
     if host.StartsWith("[") and host.EndsWith("]") { host = host.RemovePrefix("[").RemoveSuffix("]"); }
     else if host.Contains(":") { host = ""; }
-    var number = -1;
     let digits = address.SliceBytes(at, address.ByteLen())?;
-    let code = ParseI64(digits.RemovePrefix(":"), edit number);
-    if host == "" or code != 0 or number < 0 or number > 65535 { return Err(Note(address, -9501)); }
+    let number = ReadI64(digits.RemovePrefix(":")).Or(-1);
+    if host == "" or number < 0 or number > 65535 { return Err(Note(address, -9501)); }
     return Ok(Address(host, number));
 }
 

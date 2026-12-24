@@ -123,6 +123,8 @@ pub struct Lower<'c> {
     /// Filas enteras prestadas con `edit`: dónde se montó cada una y su sitio, al que vuelven
     /// después de la llamada. Con una closure, las que ella capturó.
     lent: Vec<(L, Place)>,
+    /// De qué locales sale algo prestado con `edit`.
+    edited: Vec<L>,
     held: Vec<(usize, L, Place)>,
     /// Lo prestado como `dyn`, y de qué tipo es.
     wrapped: Vec<(L, T)>,
@@ -279,7 +281,7 @@ impl<'c> Lower<'c> {
         Lower {
             c, module, file, env, locals: vec![], code: vec![], locs: vec![], at: Span::default(), vars: vec![], barrier: 0, cleanup: vec![],
             borrows: vec![], released: vec![], loops: vec![], targets: vec![], ret: None, gen_item: None, dead: false, first: None, tainted: false, captured: 0, building: false, depth: 0, block_vars: 0, changes_own: Default::default(), names: vec![], given: vec![], draft: Draft::default(), given_in: 0, huge: None, session: None, lost: vec![],
-            regions: vec![], rows: vec![], all_rows: vec![], lent: vec![], held: vec![], wrapped: vec![], loans: vec![],
+            regions: vec![], rows: vec![], all_rows: vec![], lent: vec![], edited: vec![], held: vec![], wrapped: vec![], loans: vec![],
             task: None, lax: false, crews: vec![], spawned: vec![], fixed: Default::default(), origins: Default::default(), futures: Default::default(), carries: Default::default(), marks: vec![],
         }
     }
@@ -346,6 +348,7 @@ impl<'c> Lower<'c> {
     /// Presta un lugar para que lo cambien. Una fila repartida en columnas se monta, y vuelve a su
     /// sitio después de la llamada.
     fn lend(&mut self, p: Place) -> IArg {
+        self.edited.push(p.base);
         if !self.row_at(&p) { return IArg::Ref(p); }
         let t = self.c.place_ty(&self.locals, &p);
         let l = self.local(t, true, None);
@@ -474,6 +477,7 @@ impl<'c> Lower<'c> {
         } else if self.code.is_empty() || self.jumps_to_end() {
             self.emit(Inst::Fault(Opnd::Const(Const::Str("código inalcanzable".into()))));
         }
+        self.constants_in_place();
         let (ret, task) = (self.ret.unwrap_or(UNIT), self.task.map(|result| crate::ir::Task { result, closer: None }));
         let f = Func { name: String::new(), params, ret: if task.is_some() { UNIT } else { ret }, locals: self.locals, code: self.code, locs: self.locs, generator: task.map(|_| UNIT), task };
         if let Some(s) = self.huge { return Err(self.c.diag(self.module, s, "NX-E0003", "el tipo de este valor es demasiado grande")); }
@@ -481,6 +485,38 @@ impl<'c> Lower<'c> {
         let mut draft = self.draft;
         if self.env.open { crate::own::own_effects(self.c, &f, &mut draft); }
         Ok((f, draft))
+    }
+    /// Una lista constante que aquí solo se lee no se crea: se mira donde está. Si algo la cambia, la entrega o la guarda,
+    /// se queda como estaba, que es crear una y soltarla.
+    fn constants_in_place(&mut self) {
+        let made: Vec<(usize, L, F)> = self.code.iter().enumerate().filter_map(|(i, x)| match x { Inst::Call(l, g, a) if a.is_empty() && self.c.is_table(*g) => Some((i, *l, *g)), _ => None }).collect();
+        for (at, l, g) in made {
+            // Las vistas de esa lista, y las de esas vistas.
+            let mut group = vec![l];
+            let mut n = 0;
+            while n != group.len() {
+                n = group.len();
+                for x in &self.code { if let Inst::Ref(d, p) | Inst::Peek(d, p) = x && group.contains(&p.base) && !group.contains(d) { group.push(*d); } }
+            }
+            let own = |p: &Place| group.contains(&p.base);
+            let only_read = group.iter().all(|l| !self.edited.contains(l)) && self.code.iter().enumerate().all(|(i, x)| {
+                if i == at { return true; }
+                if x.dst().is_some_and(|d| group.contains(&d)) { return matches!(x, Inst::Ref(d, p) | Inst::Peek(d, p) if own(p) && *d != l); }
+                let mut used = false;
+                x.places(&mut |p, _| used |= own(p));
+                match x {
+                    Inst::Drop(p) => !own(p) || *p == Place::local(l),
+                    Inst::Ref(..) | Inst::Peek(..) => true,
+                    Inst::Copy(..) | Inst::Len(..) | Inst::Hash(..) | Inst::Format(..) | Inst::Tag(..) | Inst::Eq(..) | Inst::Cmp(..) | Inst::Concat(..) | Inst::Print(_) => true,
+                    Inst::Call(_, _, a) | Inst::CallExt(_, _, a) => a.iter().all(|a| !matches!(a, IArg::Val(Opnd::Local(l)) if group.contains(l))),
+                    // Un operando que es un elemento suelto ya se copió antes.
+                    _ => !used,
+                }
+            });
+            if !only_read { continue; }
+            self.locals[l as usize].is_ref = true;
+            for x in &mut self.code { if matches!(x, Inst::Call(d, ..) if *d == l) || matches!(x, Inst::Drop(p) if *p == Place::local(l)) { *x = Inst::Static(l, g); } }
+        }
     }
     fn jumps_to_end(&self) -> bool {
         let h = self.here();

@@ -1,0 +1,141 @@
+// Lee una operación por línea y escribe su resultado: lo compara `tests/biblioteca.rs`. Los textos van en hexadecimal.
+use std.console;
+use std.parse;
+use std.text;
+
+const cifras: List<String> = comptime ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"];
+
+fn Hex(t: view String) -> String {
+    var out = "s";
+    for b in t.ToBytes() {
+        edit out.Append(cifras[I64(b) / 16]);
+        edit out.Append(cifras[I64(b) % 16]);
+    }
+    return out;
+}
+fn Cifra(b: view U8) -> U8 {
+    return if b >= 97 then b - 87 else b - 48;
+}
+fn DeHex(hex: view String) -> Bytes {
+    let h = hex.ToBytes();
+    var out: Bytes = [];
+    for i in 0..<h.Len() / 2 {
+        edit out.Push(Cifra(h[2 * i]) * 16 + Cifra(h[2 * i + 1]));
+    }
+    return out;
+}
+fn Lista(xs: view List<String>) -> String {
+    return text.Join(xs.Map(fn(x: view) {
+        return Hex(x);
+    }), ",");
+}
+fn Numeros(t: view String) -> List<I64> {
+    var out: List<I64> = [];
+    for n in t.Split(",") {
+        if not n.IsEmpty() {
+            edit out.Push(parse.I64(n).Or(0));
+        }
+    }
+    return out;
+}
+fn Dado<T: Format>(r: view Result<T, I64>) -> String {
+    return match r {
+        Ok(x) => {
+            value: "{x}";
+        },
+        Err(e) => {
+            value: "e{e}";
+        }
+    };
+}
+
+fn Hacer(orden: view String, a: view String, b: view String, c: view String) -> String {
+    return match orden {
+        "largo" => {
+            value: "{a.ByteLen()} {a.ScalarLen()} {a.IsEmpty()}";
+        },
+        "recorta" => {
+            value: "{Hex(a.Trim())} {Hex(a.TrimStart())} {Hex(a.TrimEnd())}";
+        },
+        "palabras" => {
+            value: Lista(a.Words());
+        },
+        "lineas" => {
+            value: Lista(a.Lines());
+        },
+        "letras" => {
+            value: Lista(a.Graphemes());
+        },
+        "caracteres" => {
+            value: "{a.Scalars()} {text.FromScalars(a.Scalars()) == Ok(a)}";
+        },
+        "mayusculas" => {
+            value: "{Hex(a.ToUpper())} {Hex(a.ToLower())}";
+        },
+        "bytes" => {
+            value: "{a.ToBytes()} {a.ToBytes().ToText() == Ok(a)}";
+        },
+        "busca" => {
+            value: "{a.IndexOf(b)} {a.LastIndexOf(b)} {a.Contains(b)} {a.StartsWith(b)} {a.EndsWith(b)}";
+        },
+        "quita" => {
+            value: "{Hex(a.RemovePrefix(b))} {Hex(a.RemoveSuffix(b))}";
+        },
+        "parte" => {
+            value: "{Lista(a.Split(b))} {text.Join(a.Split(b), b) == a}";
+        },
+        "cambia" => {
+            value: Hex(a.Replace(b, c));
+        },
+        "une" => {
+            var t = a;
+            edit t.Append(b);
+            value: "{Hex(t)} {Hex(text.Join([a, b, a], b))}";
+        },
+        _ => {
+            value: "?";
+        }
+    };
+}
+
+fn Main() -> Result<(), I64> {
+    while true {
+        match console.ReadLine()? {
+            Some(linea) => {
+                let p = linea.Split(" ");
+                let orden = p[0];
+                if orden == "corta" {
+                    match DeHex(p[1]).ToText()?.SliceBytes(parse.I64(p[2])?, parse.I64(p[3])?) {
+                        Ok(t) => {
+                            Print(Hex(t));
+                        },
+                        Err(e) => {
+                            Print("e{e}");
+                        }
+                    }
+                } else if orden == "repite" {
+                    let t = DeHex(p[1]).ToText()?;
+                    let n = parse.I64(p[2])?;
+                    Print("{Hex(t.Repeat(n))} {Hex(t.PadStart(n))} {Hex(t.PadEnd(n))}");
+                } else if orden == "de_bytes" {
+                    let xs = Numeros(p[1]);
+                    Print("{text.FromBytes(xs)} {text.FromScalars(xs)}");
+                } else if orden == "entero" {
+                    Print(Dado(parse.I64(DeHex(p[1]).ToText()?)));
+                } else if orden == "decimal" {
+                    Print(Dado(parse.F64(DeHex(p[1]).ToText()?)));
+                } else if orden == "fijo" {
+                    Print(text.Fixed(parse.F64(p[1])?, parse.I64(p[2])?));
+                } else {
+                    let t = p[1..<p.Len()].Map(fn(x: view) {
+                        return DeHex(x).ToText().Or("mal");
+                    });
+                    Print(Hacer(orden, t[0], t.Get(1).Or(""), t.Get(2).Or("")));
+                }
+            },
+            None => {
+                return Ok(());
+            }
+        }
+    }
+}

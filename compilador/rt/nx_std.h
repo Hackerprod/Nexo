@@ -103,39 +103,6 @@ static inline bool nx_utf8_valid(const char *p, int64_t n) {
     }
     return true;
 }
-static inline bool nx_space(uint32_t c) {
-    return (c >= 9 && c <= 13) || c == 32 || c == 0x85 || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A)
-        || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000;
-}
-static inline uint32_t nx_upper(uint32_t c) {
-    if ((c >= 0x61 && c <= 0x7A) || (c >= 0xE0 && c <= 0xFE && c != 0xF7) || (c >= 0x430 && c <= 0x44F)) return c - 32;
-    if (c < 0xFF) return c;
-    if (c == 0xFF) return 0x178;
-    if ((c >= 0x100 && c <= 0x12F) || (c >= 0x132 && c <= 0x137) || (c >= 0x14A && c <= 0x177)) return c & ~1u;
-    if ((c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17E)) return c % 2 ? c : c - 1;
-    if (c == 0x3AC) return 0x386;
-    if (c >= 0x3AD && c <= 0x3AF) return c - 37;
-    if (c == 0x3C2) return 0x3A3;
-    if (c >= 0x3B1 && c <= 0x3CB) return c - 32;
-    if (c == 0x3CC) return 0x38C;
-    if (c == 0x3CD || c == 0x3CE) return c - 63;
-    if (c >= 0x450 && c <= 0x45F) return c - 80;
-    return c;
-}
-static inline uint32_t nx_lower(uint32_t c) {
-    if ((c >= 0x41 && c <= 0x5A) || (c >= 0xC0 && c <= 0xDE && c != 0xD7) || (c >= 0x410 && c <= 0x42F)) return c + 32;
-    if (c < 0x100) return c;
-    if (c == 0x178) return 0xFF;
-    if ((c >= 0x100 && c <= 0x12F) || (c >= 0x132 && c <= 0x137) || (c >= 0x14A && c <= 0x177)) return c | 1u;
-    if ((c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17E)) return c % 2 ? c + 1 : c;
-    if (c == 0x386) return 0x3AC;
-    if (c >= 0x388 && c <= 0x38A) return c + 37;
-    if ((c >= 0x391 && c <= 0x3A1) || (c >= 0x3A3 && c <= 0x3AB)) return c + 32;
-    if (c == 0x38C) return 0x3CC;
-    if (c == 0x38E || c == 0x38F) return c + 63;
-    if (c >= 0x400 && c <= 0x40F) return c + 80;
-    return c;
-}
 
 /* ---- Errores ---- */
 
@@ -396,225 +363,45 @@ static inline int64_t nx_app_exit_status(int64_t code) {
 
 /* ---- Texto ---- */
 
-static inline int64_t nx_find_bytes(const char *p, int64_t n, const char *q, int64_t m, int64_t from) {
-    if (m == 0) return from;
-    while (n - from >= m) {
-        const char *hit = (const char *)memchr(p + from, q[0], (size_t)(n - from - m + 1));
-        if (!hit) return -1;
-        from = hit - p;
-        if (memcmp(hit, q, (size_t)m) == 0) return from;
-        from++;
-    }
-    return -1;
-}
 static inline bool nx_boundary(const nx_str *s, int64_t at) {
     int64_t n = s->n;
     return at == 0 || at == n || (at > 0 && at < n && (s->p[at] & 0xC0) != 0x80);
 }
 static inline int64_t nx_text_byte_len(const nx_str *s) { return s->n; }
 static inline int64_t nx_text_byte_at(const nx_str *s, int64_t at) {
-    return at < 0 || at >= s->n ? -1 : (unsigned char)s->p[at];
+    return (uint64_t)at < (uint64_t)s->n ? (unsigned char)s->p[at] : -1;
 }
-static inline int64_t nx_text_scalar_len(const nx_str *s) {
-    int64_t count = 0;
-    for (int64_t i = 0; i < s->n; i++) count += (s->p[i] & 0xC0) != 0x80;
-    return count;
+static inline int64_t nx_text_find_byte(const nx_str *s, int64_t byte, int64_t from) {
+    const char *hit = byte >= 0 && byte < 256 && from >= 0 && from < s->n ? (const char *)memchr(s->p + from, (int)byte, (size_t)(s->n - from)) : NULL;
+    return hit ? hit - s->p : -1;
 }
-static inline bool nx_text_is_boundary(const nx_str *s, int64_t at) { return nx_boundary(s, at); }
 static inline nx_str nx_text_slice(const nx_str *s, int64_t start, int64_t end) {
     if (start < 0 || end < start || !nx_boundary(s, start) || !nx_boundary(s, end)) return nx_str_lit("");
     return nx_str_slice(s, start, end - start);
 }
-static inline int64_t nx_text_find(const nx_str *s, const nx_str *part, int64_t from) {
-    if (from < 0 || !nx_boundary(s, from)) return -1;
-    return nx_find_bytes(s->p, s->n, part->p, part->n, from);
-}
-static inline int64_t nx_text_find_last(const nx_str *s, const nx_str *part) {
-    int64_t m = part->n;
-    for (int64_t at = s->n - m; at >= 0; at--)
-        if (memcmp(s->p + at, part->p, (size_t)m) == 0) return at;
-    return -1;
-}
-static inline bool nx_text_starts_with(const nx_str *s, const nx_str *part) {
-    int64_t m = part->n;
-    return s->n >= m && memcmp(s->p, part->p, (size_t)m) == 0;
-}
-static inline bool nx_text_ends_with(const nx_str *s, const nx_str *part) {
-    int64_t n = s->n, m = part->n;
-    return n >= m && memcmp(s->p + n - m, part->p, (size_t)m) == 0;
-}
-/* Añadir en un bucle no recopia: nx_str_concat aprovecha el sitio que le sobra al búfer. */
+/* Añadir en un bucle no recopia: se aprovecha el sitio que le sobra al búfer. */
 static inline void nx_text_append(nx_str *s, const nx_str *other) {
+    nx_strbuf *b = s->b;
     const nx_str *both[2] = {s, other};
-    nx_put_str(s, nx_str_concat(2, both));
+    if (b && s->p + s->n == b->data + b->used && NX_SPARE(b) >= other->n) {
+        if (other->n) memcpy(b->data + b->used, other->p, (size_t)other->n);
+        b->used += other->n;
+        s->n += other->n;
+    } else nx_put_str(s, nx_str_concat(2, both));
 }
-static inline nx_str nx_text_trim_start(const nx_str *s) {
-    const char *p = s->p;
-    int64_t n = s->n, at = 0;
-    while (at < n) {
-        int64_t next = at;
-        if (!nx_space(nx_scalar(p, &next))) break;
-        at = next;
-    }
-    return nx_str_slice(s, at, n - at);
+/* Sitio para esos bytes más, si no lo hay ya. */
+static inline void nx_text_room(nx_str *s, int64_t bytes) {
+    nx_strbuf *b = s->b;
+    if (bytes <= 0 || (b && s->p + s->n == b->data + b->used && NX_SPARE(b) >= bytes)) return;
+    if (bytes > INT64_MAX / 4 - s->n) nx_oom();
+    b = nx_strbuf_new(s->n + bytes);
+    if (s->n) memcpy(b->data, s->p, (size_t)s->n);
+    b->used = s->n;
+    nx_str_drop(s);
+    s->p = b->data;
+    s->b = b;
 }
-static inline nx_str nx_text_trim_end(const nx_str *s) {
-    const char *p = s->p;
-    int64_t n = s->n;
-    while (n > 0) {
-        int64_t at = n - 1, next;
-        while ((p[at] & 0xC0) == 0x80) at--;
-        next = at;
-        if (!nx_space(nx_scalar(p, &next))) break;
-        n = at;
-    }
-    return nx_str_slice(s, 0, n);
-}
-static inline nx_strs nx_text_words(const nx_str *s) {
-    nx_strs out = {0};
-    const char *p = s->p;
-    int64_t n = s->n, at = 0, start = -1;
-    while (at < n) {
-        int64_t here = at;
-        if (nx_space(nx_scalar(p, &at))) {
-            if (start >= 0) nx_strs_push(&out, nx_str_slice(s, start, here - start));
-            start = -1;
-        } else if (start < 0) start = here;
-    }
-    if (start >= 0) nx_strs_push(&out, nx_str_slice(s, start, n - start));
-    return out;
-}
-static inline nx_strs nx_text_lines(const nx_str *s) {
-    nx_strs out = {0};
-    const char *p = s->p;
-    int64_t n = s->n, start = 0;
-    while (start < n) {
-        const char *hit = (const char *)memchr(p + start, '\n', (size_t)(n - start));
-        int64_t end = hit ? hit - p : n, cut = end;
-        if (cut > start && p[cut - 1] == '\r') cut--;
-        nx_strs_push(&out, nx_str_slice(s, start, cut - start));
-        start = end + 1;
-    }
-    return out;
-}
-static inline nx_strs nx_text_split(const nx_str *s, const nx_str *separator) {
-    nx_strs out = {0};
-    const char *p = s->p;
-    int64_t n = s->n, m = separator->n, start = 0, hit;
-    while (m && (hit = nx_find_bytes(p, n, separator->p, m, start)) >= 0) {
-        nx_strs_push(&out, nx_str_slice(s, start, hit - start));
-        start = hit + m;
-    }
-    nx_strs_push(&out, nx_str_slice(s, start, n - start));
-    return out;
-}
-static inline nx_str nx_text_join(const nx_strs *parts, const nx_str *separator) {
-    nx_sb b = {0};
-    for (int64_t i = 0; i < parts->n; i++) {
-        if (i) nx_sb_put(&b, separator->p, separator->n);
-        nx_sb_put(&b, parts->p[i].p, parts->p[i].n);
-    }
-    return nx_sb_done(&b);
-}
-static inline nx_str nx_text_replace(const nx_str *s, const nx_str *from, const nx_str *to) {
-    nx_sb b = {0};
-    const char *p = s->p;
-    int64_t n = s->n, m = from->n, start = 0, hit;
-    while (m && (hit = nx_find_bytes(p, n, from->p, m, start)) >= 0) {
-        nx_sb_put(&b, p + start, hit - start);
-        nx_sb_put(&b, to->p, to->n);
-        start = hit + m;
-    }
-    nx_sb_put(&b, p + start, n - start);
-    return nx_sb_done(&b);
-}
-static inline nx_str nx_text_repeat(const nx_str *s, int64_t count) {
-    nx_sb b = {0};
-    int64_t n = s->n;
-    if (count <= 0 || n == 0) return nx_str_lit("");
-    if (count > INT64_MAX / 4 / n) nx_oom();
-    nx_sb_room(&b, n * count);
-    while (count-- > 0) nx_sb_put(&b, s->p, n);
-    return nx_sb_done(&b);
-}
-static inline nx_str nx_text_map(const nx_str *s, uint32_t (*change)(uint32_t)) {
-    nx_sb b = {0};
-    for (int64_t at = 0; at < s->n;) nx_sb_scalar(&b, change(nx_scalar(s->p, &at)));
-    return nx_sb_done(&b);
-}
-static inline nx_str nx_text_upper(const nx_str *s) { return nx_text_map(s, nx_upper); }
-static inline nx_str nx_text_lower(const nx_str *s) { return nx_text_map(s, nx_lower); }
-static inline nx_i64s nx_text_scalars(const nx_str *s) {
-    nx_i64s out = {0};
-    for (int64_t at = 0; at < s->n;) nx_i64s_push(&out, (int64_t)nx_scalar(s->p, &at));
-    return out;
-}
-#ifdef NX_USE_text_graphemes
-/* Clases: 0 suelto, 1 CR, 2 LF, 3 control, 4 se une a lo anterior, 5 ZWJ, 6 mitad de una bandera, 7 se une a lo que sigue,
- * 8 se une a lo anterior con espacio propio, 9 a 11 coreano (L, V, T), 12 dibujo, 13 consonante índica, 14 enlace entre
- * consonantes de la clase 4, 15 ZWNJ, 16 a 18 enlaces de las clases 7, 8 y 0, 19 y 20 sílaba coreana LV y LVT. */
-static inline int nx_grapheme_class(uint32_t c) {
-    size_t low = 0, high = sizeof nx_grapheme_table / sizeof *nx_grapheme_table;
-    if (c >= 0xAC00 && c <= 0xD7A3) return (c - 0xAC00) % 28 ? 20 : 19;
-    while (high - low > 1) {
-        size_t half = low + (high - low) / 2;
-        if (nx_grapheme_table[half] >> 5 <= c) low = half; else high = half;
-    }
-    return (int)(nx_grapheme_table[low] & 31);
-}
-static inline nx_strs nx_text_graphemes(const nx_str *s) {
-    nx_strs out = {0};
-    int64_t at = 0, start = 0;
-    int before = 0;
-    /* Banderas: cuántas mitades van. Dibujo: 1 tras él, 2 tras un ZWJ que lo sigue. Enlace: queda uno abierto. */
-    int flags = 0, picture = 0;
-    bool link = false;
-    while (at < s->n) {
-        int64_t here = at;
-        int k = nx_grapheme_class(nx_scalar(s->p, &at));
-        bool extend = k == 4 || k == 5 || k == 14 || k == 15, join;
-        if (here == 0) join = true;
-        else if (before == 1 && k == 2) join = true;
-        else if ((before >= 1 && before <= 3) || (k >= 1 && k <= 3)) join = false;
-        else if (before == 9 && (k == 9 || k == 10 || k == 19 || k == 20)) join = true;
-        else if ((before == 10 || before == 19) && (k == 10 || k == 11)) join = true;
-        else if ((before == 11 || before == 20) && k == 11) join = true;
-        else join = extend || k == 8 || k == 17 || before == 7 || before == 16 || (k == 13 && link)
-            || (k == 12 && picture == 2) || (k == 6 && flags % 2);
-        if (!join) {
-            nx_strs_push(&out, nx_str_slice(s, start, here - start));
-            start = here;
-        }
-        flags = k == 6 ? flags + 1 : 0;
-        picture = k == 12 ? 1 : k == 5 && picture == 1 ? 2 : extend && picture == 1 ? 1 : 0;
-        link = k == 14 || (k >= 16 && k <= 18) || (link && (k == 4 || k == 5));
-        before = k;
-    }
-    if (s->n) nx_strs_push(&out, nx_str_slice(s, start, s->n - start));
-    return out;
-}
-#endif
 static inline int64_t nx_text_read(nx_sb *b, bool mark, nx_str *out);
-static inline int64_t nx_text_from_scalars(const nx_i64s *codes, nx_str *out) {
-    nx_sb b = {0};
-    for (int64_t i = 0; i < codes->n; i++) {
-        int64_t c = codes->p[i];
-        if (c < 0 || c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF)) { nx_free(b.b); return NX_NOT_UTF8; }
-        nx_sb_scalar(&b, (uint32_t)c);
-    }
-    nx_put_str(out, nx_sb_done(&b));
-    return 0;
-}
-static inline int64_t nx_text_from_bytes(const nx_i64s *bytes, nx_str *out) {
-    nx_sb b = {0};
-    char *p = nx_sb_room(&b, bytes->n);
-    for (int64_t i = 0; i < bytes->n; i++) {
-        if (bytes->p[i] < 0 || bytes->p[i] > 255) { nx_free(b.b); return NX_NOT_UTF8; }
-        p[i] = (char)bytes->p[i];
-    }
-    b.b->used = bytes->n;
-    return nx_text_read(&b, false, out);
-}
 static inline nx_u8s nx_text_to_bytes(const nx_str *s) {
     nx_u8s out = {0};
     if (s->n) {
@@ -632,68 +419,8 @@ static inline int64_t nx_text_of_bytes(const nx_u8s *bytes, nx_str *out) {
 
 /* ---- Números ---- */
 
-static inline int64_t nx_parse_i64(const nx_str *s, int64_t *out) {
-    const char *p = s->p;
-    int64_t n = s->n, at = n > 0 && p[0] == '-';
-    bool negative = at, fits = true;
-    uint64_t value = 0, limit = (uint64_t)INT64_MAX + negative;
-    if (at == n) return NX_PARSE_SYNTAX;
-    for (; at < n; at++) {
-        if (p[at] < '0' || p[at] > '9') return NX_PARSE_SYNTAX;
-        unsigned digit = (unsigned)(p[at] - '0');
-        if (value > (limit - digit) / 10) fits = false;
-        else value = value * 10 + digit;
-    }
-    if (!fits) return NX_PARSE_RANGE;
-    *out = negative ? (int64_t)(0 - value) : (int64_t)value;
-    return 0;
-}
-static inline bool nx_digits(const char *p, int64_t n, int64_t *at) {
-    int64_t start = *at;
-    while (*at < n && p[*at] >= '0' && p[*at] <= '9') ++*at;
-    return *at > start;
-}
-static inline int64_t nx_parse_f64(const nx_str *s, double *out) {
-    const char *p = s->p;
-    int64_t n = s->n, at = n > 0 && p[0] == '-';
-    bool good = nx_digits(p, n, &at);
-    if (good && at < n && p[at] == '.') { at++; good = nx_digits(p, n, &at); }
-    if (good && at < n && (p[at] == 'e' || p[at] == 'E')) {
-        at++;
-        if (at < n && (p[at] == '+' || p[at] == '-')) at++;
-        good = nx_digits(p, n, &at);
-    }
-    if (!good || at != n) return NX_PARSE_SYNTAX;
-    /* Sin reservar memoria: se quitan los ceros de delante y, si aún es larguísimo, los dígitos a
-       partir del 800, que solo cuentan para saber si hay algo detrás (un double exacto tiene 767). */
-    char z[840];
-    int64_t i, k = 0, digits = 0, shift = 0, ex = 0;
-    bool point = false, rest = false, minus = false;
-    if (p[0] == '-') z[k++] = '-';
-    for (i = p[0] == '-'; i < n && p[i] != 'e' && p[i] != 'E'; i++) {
-        if (p[i] == '.') { point = true; continue; }
-        if (p[i] == '0' && !digits) { shift -= point; continue; }
-        if (digits < 800) { z[k++] = p[i]; digits++; shift -= point; } else { rest |= p[i] != '0'; shift += !point; }
-    }
-    if (!digits) z[k++] = '0';
-    if (rest) { z[k++] = '1'; shift--; }
-    if (i < n) {
-        i++;
-        if (p[i] == '+' || p[i] == '-') minus = p[i++] == '-';
-        for (; i < n; i++) if (ex < INT64_MAX / 100) ex = ex * 10 + (p[i] - '0');
-    }
-    snprintf(z + k, 24, "e%lld", (long long)((minus ? -ex : ex) + shift));
-    double value = strtod(z, NULL);
-    if (!isfinite(value)) return NX_PARSE_RANGE;
-    *out = value;
-    return 0;
-}
-static inline nx_str nx_text_fixed(double value, int64_t decimals) {
-    char buffer[400];
-    if (isnan(value)) return nx_str_new("NaN", 3);
-    int n = snprintf(buffer, sizeof buffer, "%.*f", (int)(decimals < 0 ? 0 : decimals > 17 ? 17 : decimals), value);
-    return nx_str_new(buffer, n);
-}
+static inline uint64_t nx_f64_bits(double x) { uint64_t bits; memcpy(&bits, &x, 8); return bits; }
+static inline double nx_f64_of_bits(uint64_t bits) { double x; memcpy(&x, &bits, 8); return x; }
 static inline double nx_math_floor(double x) { return floor(x); }
 static inline double nx_math_ceil(double x) { return ceil(x); }
 static inline double nx_math_round(double x) { return round(x); }
