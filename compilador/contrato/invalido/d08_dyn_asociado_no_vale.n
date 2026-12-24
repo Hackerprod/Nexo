@@ -1,0 +1,5 @@
+// D08. Y cumplen lo que el trait les pide.
+//! NX-E1501 `dyn Fuente<Item: MockResource>`
+trait Fuente { type Item: Format; fn Uno(self: view) -> Item; }
+fn F(x: view dyn Fuente<Item: MockResource>) { }
+fn Main() { }

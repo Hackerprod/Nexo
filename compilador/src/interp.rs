@@ -193,8 +193,8 @@ pub enum Outcome {
 
 /// Ejecuta la sesión `p` desde `pc` hasta la siguiente pausa. `vars[i]` es el local de la
 /// variable `i`, que vive en el hueco `i`; las que pasan de `keep` son de esta entrada, y si
-/// falla desaparecen con ella.
-pub fn resume(p: &Program, host: &mut Host, slots: &mut Slots, vars: &[L], keep: usize, pc: usize) -> Outcome {
+/// falla desaparecen con ella. Si falla, también se pierden las de un tipo que diga `risky`.
+pub fn resume(p: &Program, host: &mut Host, slots: &mut Slots, vars: &[L], keep: usize, pc: usize, risky: &dyn Fn(T) -> bool) -> Outcome {
     slots.grow(vars.len());
     let main = &p.funcs[p.main as usize];
     let mut m = Machine {
@@ -232,8 +232,8 @@ pub fn resume(p: &Program, host: &mut Host, slots: &mut Slots, vars: &[L], keep:
     let (mut lost, mut open) = (vec![], vec![]);
     for (i, (l, slot)) in vars.iter().zip(&slots.0).enumerate().take(keep) {
         let (t, v) = (main.locals[*l as usize].ty, unsafe { &mut **slot });
-        if !m.drops[t as usize] { continue; }
-        if m.whole(t, v, Some(&mut vec![]), &gone[i]) { m.opened(t, v, &mut open); } else { lost.push(i); *v = V::Nil; }
+        if !m.drops[t as usize] && !risky(t) { continue; }
+        if !risky(t) && m.whole(t, v, Some(&mut vec![]), &gone[i]) { m.opened(t, v, &mut open); } else { lost.push(i); *v = V::Nil; }
     }
     m.host.close_except(&open);
     slots.shrink(keep);
@@ -401,6 +401,8 @@ impl<'p> Machine<'p, '_> {
                     let v = parts.iter().map(|p| Ok(clone(at!(p)))).collect::<R<_>>()?;
                     unsafe { *f.locals.add(*d as usize) = V::G(v) }
                 }
+                // Solo se lee: basta con saber dónde está.
+                Inst::Wrap(d, k, p) => { let (to, _) = self.place(&f, func, p)?; unsafe { *f.locals.add(*d as usize) = V::E(*k, Box::new([V::P(to)])) } }
                 Inst::Scatter(parts, s) => for (i, p) in parts.iter().enumerate() {
                     let v = clone(unsafe { &*child(&mut *l(s), i as u32) });
                     let (to, _) = self.place(&f, func, p)?;
@@ -702,7 +704,8 @@ impl<'p> Machine<'p, '_> {
                 }
                 (Proj::Payload(_, i), TyDef::Enum { variants, .. }) => {
                     let Proj::Payload(tag, _) = step else { unreachable!() };
-                    (child(v, *i), variants[*tag as usize].1[*i as usize])
+                    // Lo prestado como `dyn` está en otro sitio.
+                    (unsafe { deref(child(v, *i)) }, variants[*tag as usize].1[*i as usize])
                 }
                 (Proj::Field(0), TyDef::Regional(a)) => (child(v, 0), *a),
                 (Proj::Index(o) | Proj::At(o), TyDef::Array(e)) => {
@@ -985,7 +988,7 @@ fn clone(v: &V) -> V {
         V::S(s) => V::S(s.clone()),
         V::A(items) => V::A(Box::new(items.iter().map(clone).collect())),
         V::G(items) => V::G(items.iter().map(clone).collect()),
-        V::E(tag, items) => V::E(*tag, items.iter().map(clone).collect()),
+        V::E(tag, items) => V::E(*tag, items.iter().map(|v| if let V::P(p) = v { clone(unsafe { &**p }) } else { clone(v) }).collect()),
         V::P(at) => V::P(*at),
         V::Gen(_) | V::R(..) | V::Q(_) | V::H(_) => unreachable!("copia de un valor que no se copia"),
     }

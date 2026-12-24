@@ -1,0 +1,14 @@
+// T17, P05. Lo que el trait promete vale también a través de un `dyn`: aquí nadie reserva.
+//> 14
+trait Peso { fn Peso(self: view) -> I64 with no_alloc, no_io, no_block; }
+struct Caja { kilos: I64; }
+impl Peso for Caja { fn Peso(self: view) -> I64 with no_alloc, no_io, no_block { return self.kilos; } }
+impl Peso for I64 { fn Peso(self: view) -> I64 with no_alloc, no_io, no_block { return self; } }
+fn Total(xs: view Array<dyn Peso>, f: view dyn (Call(view I64) -> I64 with { call(no_alloc, no_io) })) -> I64 with no_alloc, no_io {
+    var t = 0;
+    for x in xs { t += f(x.Peso()); }
+    return t;
+}
+// Con `Copy` se sabe que cerrarlo no hace nada.
+fn Consumir(x: move dyn (Peso and Copy)) -> I64 with no_alloc, no_io { return x.Peso(); }
+fn Main() { Print(Total([Caja(4), 2], fn(x: view I64) { return x * 2; }) + Consumir(2)); }

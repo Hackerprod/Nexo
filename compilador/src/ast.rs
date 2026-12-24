@@ -6,7 +6,7 @@ pub struct Span { pub start: u32, pub end: u32 }
 #[derive(Clone, Debug)]
 pub struct Ident { pub name: String, pub span: Span }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Mode { View, Edit, Move }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,6 +22,8 @@ pub enum TypeKind {
     /// Valor de un parámetro constante.
     Int(i128),
     Bool(bool),
+    /// `dyn Trait` o `dyn (A and B)`.
+    Dyn(Vec<Bound>),
 }
 #[derive(Clone, Debug)]
 pub struct Type { pub kind: TypeKind, pub span: Span }

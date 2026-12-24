@@ -1,0 +1,6 @@
+// D08, P02. No se copia si no lo pide con `Copy`.
+//! NX-E0201 `f`
+trait Forma { fn Area(self: view) -> I64; }
+struct Cuadro { lado: I64; }
+impl Forma for Cuadro { fn Area(self: view) -> I64 { return self.lado * self.lado; } }
+fn Main() { let f: dyn Forma = Cuadro(1); let g = f; Print(f.Area() + g.Area()); }

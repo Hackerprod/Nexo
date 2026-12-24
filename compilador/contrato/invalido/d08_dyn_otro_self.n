@@ -1,0 +1,5 @@
+// D08. `other: view Self` podría ser de otro tipo.
+//! NX-E1503 `dyn Forma`
+trait Forma { fn Mayor(self: view, otra: view Self) -> Bool; }
+fn F(x: view dyn Forma) { }
+fn Main() { }

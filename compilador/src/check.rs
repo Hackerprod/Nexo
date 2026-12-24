@@ -51,7 +51,7 @@ impl Cap {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum RBound {
     Cap(Cap),
     /// Trait, sus argumentos y los tipos asociados que la cota fija.
@@ -204,6 +204,7 @@ pub struct Checker {
     /// Funciones genéricas con errores: sus instancias no los repiten.
     broken: HashSet<usize>,
     pub hooks: crate::hooks::Hooks,
+    pub dyns: crate::dynamic::Dyns,
     /// Lo que una guarda hace con valores cuyo tipo puede decidir cómo.
     pub looks: Vec<(crate::hooks::Hook, T, ir::Loc)>,
     /// Por dónde empieza el programa, si no es `Main`.
@@ -314,7 +315,7 @@ impl Checker {
         files: vec![], modules: vec![], types: Types::new(), owners: vec![], fns: vec![], adts: vec![], traits: vec![],
         consts: vec![], defaults: HashMap::new(), aliases: vec![], methods: vec![], closures: vec![], funcs: vec![], instances: HashMap::new(),
         queue: VecDeque::new(), errors: vec![], option: 0, result: 0, alias_stack: vec![], promises: vec![], drafts: HashMap::new(), foreign: vec![], links: vec![],
-        lang: Lang::default(), active: vec![], chosen: HashMap::new(), spoken: HashMap::new(), needs: vec![], operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), looks: vec![], entry: None, special: Special::default(), physical: false, regions: vec![], tests: vec![], not_tests: vec![], open: Open::default(), notes: None, example: false, packages: vec![],
+        lang: Lang::default(), active: vec![], chosen: HashMap::new(), spoken: HashMap::new(), needs: vec![], operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), dyns: Default::default(), looks: vec![], entry: None, special: Special::default(), physical: false, regions: vec![], tests: vec![], not_tests: vec![], open: Open::default(), notes: None, example: false, packages: vec![],
     } }
     /// Toda la biblioteca, sin ningún programa.
     pub fn library() -> Self {
@@ -382,6 +383,7 @@ impl Checker {
     /// Comprueba las declaraciones de todos los módulos cargados.
     pub fn define(&mut self, mut decls: Decls) -> R<()> {
         self.physical = false;
+        self.dyns.ready = false;
         crate::derive::expand(&mut decls);
         self.load_used_std(&mut decls)?;
         self.collect(decls)?;
@@ -417,18 +419,24 @@ impl Checker {
         // Las funciones que se hacen aquí pueden pedir otras instancias, y esas, más.
         self.physical = true;
         let mut i = 0;
-        while i < self.funcs.len() {
-            if self.errors.is_empty() {
-                self.split_tables(i);
-                if let Some(mut f) = self.funcs[i].take() {
-                    crate::hooks::prune(&mut f, &mut |t| !self.types.scalar(t));
-                    self.funcs[i] = Some(f);
+        loop {
+            while i < self.funcs.len() {
+                if self.errors.is_empty() {
+                    self.split_tables(i);
+                    if let Some(mut f) = self.funcs[i].take() {
+                        crate::hooks::prune(&mut f, &mut |t| !self.types.scalar(t));
+                        self.funcs[i] = Some(f);
+                    }
+                    self.apply_hooks(i);
+                    self.drain()?;
                 }
-                self.apply_hooks(i);
-                self.drain()?;
+                i += 1;
             }
-            i += 1;
+            // Lo que mira qué lleva un `dyn` se hace cuando no quedan tipos por aparecer.
+            if !self.errors.is_empty() || !self.build_dispatch() { break; }
+            self.drain()?;
         }
+        if self.errors.is_empty() { self.check_dyn_size(); }
         self.promise_traits();
         self.erase_regions();
         Ok(())
@@ -758,6 +766,7 @@ impl Checker {
                 let a = a.iter().map(|x| self.subst(*x, owner, args)).collect::<Option<Vec<_>>>()?;
                 self.assoc(base, tr as usize, a, idx)
             }
+            Ty::Dyn(bs) => { let bs = bs.iter().map(|b| b.map(&mut |x| self.subst(x, owner, args))).collect::<Option<_>>()?; self.mk_dyn(bs) }
             _ => t,
         })
     }
@@ -776,7 +785,7 @@ impl Checker {
             _ => self.types.add(Ty::Assoc { base, tr: tr as u32, args, idx }),
         }
     }
-    /// Lo que se sabe de un tipo sin resolver: sus cotas.
+    /// Lo que se sabe de un tipo sin resolver, o de un `dyn`: sus cotas.
     pub fn bounds_of(&mut self, t: T) -> Vec<RBound> {
         match self.types.get(t).clone() {
             Ty::Param(o, i) => self.owners[o as usize].bounds[i as usize].clone(),
@@ -786,6 +795,7 @@ impl Checker {
                 let bs = self.traits[tr as usize].assoc[idx as usize].1.clone();
                 bs.iter().map(|b| self.subst_bound(b, o, &full)).collect()
             }
+            Ty::Dyn(bs) => bs,
             _ => vec![],
         }
     }
@@ -944,6 +954,7 @@ impl Checker {
             self.set_bounds(o, 0, &generics, m, &env)?;
             let e = TyEnv { module: m, names: &env };
             let t = self.ty(&ty, &e)?;
+            if self.is_dyn(t) { return Err(self.diag(m, ty.span, "NX-E1503", format!("no se añaden métodos a `{}`: hace lo que promete su trait", self.tname(t))).help("pon el método en el trait, con cuerpo si vale para todos, o escribe una función que reciba `view dyn …`")); }
             if tr.is_none() && let Ty::Adt(a, args) = self.types.get(t).clone() {
                 // Hereda las cotas de la declaración del tipo.
                 let bs = self.owners[self.adts[a].owner as usize].bounds.clone();
@@ -1035,6 +1046,7 @@ impl Checker {
             self.active[m].push((from, t));
         }
         for (i, m, span, spans) in late { self.check_impl(i, m, span, &spans)?; }
+        self.check_dyns()?;
         for a in 0..self.adts.len() {
             let (d, m) = (self.adts[a].decl.clone(), self.adts[a].module);
             let types: Vec<(T, Span)> = match &d.body {
@@ -1329,12 +1341,7 @@ impl Checker {
         })
     }
     pub fn subst_bound(&mut self, b: &RBound, o: u32, args: &[Option<T>]) -> RBound {
-        let mut s = |t: T| self.subst(t, o, args).unwrap_or(t);
-        match b {
-            RBound::Cap(c) => RBound::Cap(*c),
-            RBound::Trait(t, a, eqs) => RBound::Trait(*t, a.iter().map(|x| s(*x)).collect(), eqs.iter().map(|(i, x)| (*i, s(*x))).collect()),
-            RBound::Call { mutable, params, ret, mask } => RBound::Call { mask: *mask, mutable: *mutable, params: params.iter().map(|(m, t)| (*m, s(*t))).collect(), ret: s(*ret) },
-        }
+        b.map(&mut |t| Some(self.subst(t, o, args).unwrap_or(t))).unwrap()
     }
 
     // ---- Nombres ----
@@ -1380,6 +1387,7 @@ impl Checker {
     fn check_exported(&self, m: usize, t: &Type) -> R<()> {
         let TypeKind::Path(p, args) = &t.kind else {
             if let TypeKind::Named(_, v) = &t.kind { return self.check_exported(m, v); }
+            if let TypeKind::Dyn(bs) = &t.kind { return self.check_bounds(m, bs); }
             return Ok(());
         };
         if let Ok(Item::Adt(a)) = self.resolve_path(m, p) && !self.adts[a].decl.public {
@@ -1610,6 +1618,11 @@ impl Checker {
             TypeKind::Unit => return Ok(UNIT),
             TypeKind::Path(p, a) => (p, a),
             TypeKind::Int(_) | TypeKind::Bool(_) => return Err(self.diag(e.module, t.span, "NX-E0102", "aquí va un tipo, no un valor")),
+            TypeKind::Dyn(bs) => {
+                let bs = bs.iter().map(|b| self.bound(b, e)).collect::<R<Vec<_>>>()?;
+                self.use_dyn(bs.clone(), e.module, t.span)?;
+                return Ok(self.mk_dyn(bs));
+            }
             TypeKind::Named(n, _) => return Err(self.diag(e.module, n.span, "NX-E0102", format!("aquí no hay ningún parámetro `{}`", n.name))),
         };
         let none = |s: &Self| if args.is_empty() { Ok(()) } else {
@@ -1648,7 +1661,7 @@ impl Checker {
                 self.aliases[i].2 = Some(*r.as_ref().map_err(Clone::clone)?);
                 r
             }
-            Item::Trait(_) => Err(self.diag(e.module, t.span, "NX-E0102", format!("`{}` es un trait, no un tipo", p.last().unwrap().name)).help("úsalo como cota: `fn F<T: Trait>(x: view T)`")),
+            Item::Trait(_) => Err(self.diag(e.module, t.span, "NX-E0102", format!("`{}` es un trait, no un tipo", p.last().unwrap().name)).help(format!("para recibir cualquier tipo que lo cumpla: `fn F<T: {0}>(x: view T)`; para guardar juntos valores de tipos distintos: `dyn {0}`", p.last().unwrap().name))),
             _ => Err(self.diag(e.module, t.span, "NX-E0102", format!("`{}` no es un tipo", p.last().unwrap().name))),
         }
     }
@@ -1742,7 +1755,7 @@ impl Checker {
             Ty::Closure(i) => c == Cap::Copy && !self.closures[i].mutates && self.closures[i].caps.clone().into_iter().all(|(_, m, t)| m == CapMode::Own && self.cap(t, c, seen)),
             Ty::Gen(..) | Ty::Resource(_) | Ty::Region(_) => false,
             Ty::Val(..) => true,
-            Ty::Param(..) | Ty::Assoc { .. } => self.bounds_of(t).iter().any(|b| matches!(b, RBound::Cap(x) if *x == c)),
+            Ty::Param(..) | Ty::Assoc { .. } | Ty::Dyn(_) => self.bounds_of(t).iter().any(|b| matches!(b, RBound::Cap(x) if *x == c)),
         }
     }
     /// El tipo de dentro que impide la capacidad.
@@ -1773,6 +1786,7 @@ impl Checker {
             Ty::Region(k) => which(*k).then_some(*k),
             Ty::Array(e) | Ty::Gen(_, e) => self.region_in(*e, which),
             Ty::Adt(_, a) => any(&mut a.iter().copied()),
+            Ty::Dyn(b) => any(&mut b.iter().flat_map(RBound::types)),
             Ty::Closure(i) => { let c = &self.closures[*i]; any(&mut c.caps.iter().map(|c| c.2).chain(c.params.iter().map(|p| p.1)).chain([c.ret])) }
             _ => None,
         }
@@ -1793,6 +1807,7 @@ impl Checker {
             Ty::Array(e) => { let e = self.erased(e); self.types.add(Ty::Array(e)) }
             Ty::Gen(f, e) => { let e = self.erased(e); self.types.add(Ty::Gen(f, e)) }
             Ty::Adt(a, args) => { let args = args.into_iter().map(|t| self.erased(t)).collect(); self.types.add(Ty::Adt(a, args)) }
+            Ty::Dyn(bs) => { let bs = bs.iter().map(|b| b.map(&mut |t| Some(self.erased(t))).unwrap()).collect(); self.mk_dyn(bs) }
             _ => t,
         }
     }
@@ -2023,6 +2038,7 @@ impl Checker {
             Ty::Param(o, i) => self.owners[*o as usize].names[*i as usize].clone(),
             Ty::Assoc { base, tr, idx, .. } => format!("{}.{}", self.tname(*base), self.traits[*tr as usize].assoc[*idx as usize].0),
             Ty::Val(k, v) => if *k == BOOL { (*v != 0).to_string() } else { v.to_string() },
+            Ty::Dyn(b) => self.dyn_name(b),
         }
     }
 
@@ -2064,6 +2080,12 @@ impl Checker {
                 }
                 Ty::Gen(f, item) => if (f as usize) < self.funcs.len() { TyDef::Gen { func: f, item } } else { TyDef::Unit },
                 Ty::Resource(n) => TyDef::Resource(n.into()),
+                Ty::Dyn(_) => {
+                    let vs = self.variants(i as T);
+                    // Un enum sin variantes no existe, y puede que nadie cree uno.
+                    let variants = if vs.is_empty() { vec![("nada".into(), vec![])] } else { vs.iter().map(|v| (self.tname(*v), vec![*v])).collect() };
+                    TyDef::Enum { name: self.tname(i as T), variants, close: false }
+                }
             });
             i += 1;
         }

@@ -767,9 +767,19 @@ impl P {
             self.bump();
             TypeKind::Unit
         } else if self.kw("fn") {
-            return self.err_here("una función no es un tipo que se pueda escribir").map_err(|d| d.help("recíbela con un parámetro de tipo: `fn Usar<F: Call(view I64) -> I64>(f: view F)`, y dentro `f(3)`. Con `CallMut` puede cambiar lo que captura. Un struct la guarda igual, `struct Boton<F> { accion: F; }`, y no se puede devolver"));
-        } else if self.kw("dyn") {
-            return self.unsupported("`dyn`");
+            return self.err_here("una función no es un tipo que se pueda escribir").map_err(|d| d.help("recíbela con un parámetro de tipo: `fn Usar<F: Call(view I64) -> I64>(f: view F)`, y dentro `f(3)`. Con `CallMut` puede cambiar lo que captura. Para guardar varias distintas juntas, `dyn (Call(view I64) -> I64)`"));
+        } else if self.eat_kw("dyn") {
+            let mut bounds = vec![];
+            if self.eat("(") {
+                self.bounds(&mut bounds)?;
+                self.need(")")?;
+            } else {
+                if matches!(self.t(), Tok::Name(n) if matches!(n.as_str(), "Call" | "CallMut")) && self.ahead(1).tok == Tok::Sym("(") {
+                    return self.err_here("una función en `dyn` lleva paréntesis alrededor").map_err(|d| d.help("por ejemplo `dyn (Call(view I64) -> I64)`"));
+                }
+                bounds.push(Bound::Trait(self.ty()?));
+            }
+            TypeKind::Dyn(bounds)
         } else {
             let p = self.path()?;
             let mut args = vec![];

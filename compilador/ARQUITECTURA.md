@@ -14,6 +14,7 @@ fuente .n -> lex -> parse (AST) -> check + lower (nombres, tipos, monomorfizaci�
 | `src/ir.rs` | La IR y sus reglas. Es el contrato entre las partes | lenguaje |
 | `src/lex.rs`, `parse.rs`, `check.rs`, `lower.rs` y `lower/`, `own.rs`, `interp.rs` | Lenguaje e intérprete | lenguaje |
 | `src/derive.rs`, `hooks.rs`, `constants.rs` | `@derive`, comportamiento propio de un tipo, constantes | lenguaje |
+| `src/dynamic.rs`, `lower/dynamic.rs` | `dyn`: qué traits valen, qué tipos lleva y las funciones que miran cuál | lenguaje |
 | `src/split.rs`, `std/table.n` | Tablas por columnas | lenguaje |
 | `src/fmt.rs`, `naming.rs`, `rename.rs`, `contracts.rs` | `nexo fmt`, la convención de nombres, `--fix-names` y `--add-contracts` | herramientas |
 | `src/cost.rs` | `nexo check --costs`: dónde reserva cada función y con qué certeza | lenguaje |
@@ -186,6 +187,14 @@ abiertas se sigue leyendo aunque ya haya un error, para que el resto de una func
 - `Close`, `Equals`, `Compare`, `Hash` y `Format` propios: la bajada escribe siempre la instrucción estructural (`Drop`,
   `Eq`…), y `hooks.rs` la cambia por una llamada donde el tipo, o algo de dentro, lo define. Los motores no saben de traits.
 - Un tipo con `Close` lleva la marca `close` en su `TyDef`: guarda si sigue vivo, y así se cierra una sola vez.
+- `Ty::Dyn` lleva sus cotas y contesta a `bounds_of` como un parámetro de tipo, así que casi todo el comprobador lo trata
+  sin saberlo. Al ejecutar es un `TyDef::Enum` con una variante por cada tipo que el programa convierte a él: el programa se
+  conoce entero, y no hace falta ni tabla de despacho ni reservar. `MakeEnum` convierte y `Wrap` presta, montando el enum
+  alrededor de un valor que sigue siendo de otro.
+- Una llamada a un `dyn` va a una función de `dynamic.rs` que mira la variante. Esas funciones se hacen al final y se rehacen
+  mientras aparezcan tipos nuevos, porque bajar un método puede traer más. Sus efectos no salen de su cuerpo, sino de lo que
+  promete el trait: si no, un tipo nuevo en un archivo rompería una promesa en otro.
+- En la consola cada tipo conserva su número de una entrada a la siguiente (`Dyns::order`): un valor vivo solo sabe ese número.
 
 ## Tablas y regiones
 

@@ -1,0 +1,19 @@
+// D08. `and` pide más cosas: que se muestre, que se copie, otro trait.
+//> [Cuadro(lado: 2), 7] 11 4 9
+trait Forma { fn Area(self: view) -> I64; }
+@derive(Format)
+struct Cuadro { lado: I64; }
+impl Forma for Cuadro { fn Area(self: view) -> I64 { return self.lado * self.lado; } }
+trait Doble { fn Doble(self: view) -> I64; }
+impl Forma for I64 { fn Area(self: view) -> I64 { return self; } }
+impl Doble for Cuadro { fn Doble(self: view) -> I64 { return self.lado * 2; } }
+fn Area(f: view dyn Forma) -> I64 { return f.Area(); }
+fn Main() {
+    let a: Array<dyn (Forma and Format)> = [Cuadro(2), 7];
+    var b: dyn (Copy and Forma) = Cuadro(3);
+    let c = b;
+    b = 1;
+    let d: dyn (Forma and Doble) = Cuadro(2);
+    // Lo que promete más sirve donde se pide menos.
+    Print("{a} {Area(a[0]) + Area(a[1])} {d.Doble()} {c.Area()}");
+}

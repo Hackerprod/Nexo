@@ -1,0 +1,7 @@
+// D08. Juntar tipos distintos se dice: no se hace solo.
+//! NX-E0102 `1`
+trait Forma { fn Area(self: view) -> I64; }
+struct Cuadro { lado: I64; }
+impl Forma for Cuadro { fn Area(self: view) -> I64 { return self.lado * self.lado; } }
+impl Forma for I64 { fn Area(self: view) -> I64 { return self; } }
+fn Main() { let xs = [Cuadro(1), 1]; Print(Len(xs)); }

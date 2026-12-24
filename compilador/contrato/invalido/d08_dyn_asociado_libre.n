@@ -1,0 +1,4 @@
+// D08. Los tipos asociados van fijados.
+//! NX-E1503 `dyn Iterator`
+fn F(x: move dyn Iterator) { }
+fn Main() { }

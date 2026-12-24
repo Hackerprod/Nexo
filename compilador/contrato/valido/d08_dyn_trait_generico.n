@@ -1,0 +1,11 @@
+// D08. Un trait con parámetros: cada `dyn` dice con cuáles.
+//> 6 seis 6!
+trait Convertir<T> { fn A(self: view, extra: view T) -> T; }
+impl Convertir<I64> for I64 { fn A(self: view, extra: view I64) -> I64 { return self + extra; } }
+impl Convertir<String> for I64 { fn A(self: view, extra: view String) -> String { return "{self}{extra}"; } }
+impl Convertir<String> for String { fn A(self: view, extra: view String) -> String { return self; } }
+fn Main() {
+    let a: dyn Convertir<I64> = 5;
+    let bs: Array<dyn Convertir<String>> = ["seis", 6];
+    Print("{a.A(1)} {bs[0].A("!")} {bs[1].A("!")}");
+}

@@ -167,6 +167,9 @@ pub enum Inst {
     /// El local `is_ref` pasa a apuntar a un struct montado con esos campos, que siguen siendo de
     /// quien eran: no se suelta. Vale hasta la próxima vez que se ejecute.
     Gather(L, Vec<Place>),
+    /// El local `is_ref` pasa a apuntar a un enum montado con esa variante, cuyo único dato sigue
+    /// siendo de quien era: solo se lee, y no se suelta. Vale hasta la próxima vez que se ejecute.
+    Wrap(L, u32, Place),
     /// Devuelve a su sitio los campos que montó `Gather`, con los cambios.
     Scatter(Vec<Place>, L),
     Drop(Place),
@@ -338,7 +341,7 @@ impl Inst {
         match self {
             Const(l, _) | Copy(l, _) | Take(l, _) | Ref(l, _) | Bin(l, ..) | Un(l, ..) | Cast(l, ..) | Eq(l, ..) | Cmp(l, ..)
             | Hash(l, _) | Format(l, _) | Concat(l, _) | MakeStruct(l, _) | MakeEnum(l, ..) | MakeArray(l, _) | MakeClosure(l, _)
-            | Peek(l, _) | Gather(l, _) | OpenRegion(l, _) | MakeRegional(l, _) | Room(l, ..) | Left(l, _) | MakeGen(l, _) | Live(l, _) | Tag(l, _) | Call(l, ..) | CallExt(l, ..) | CallC(l, ..) | Next(l, _) | Len(l, _) | Pop(l, _) => Some(*l),
+            | Peek(l, _) | Gather(l, _) | Wrap(l, ..) | OpenRegion(l, _) | MakeRegional(l, _) | Room(l, ..) | Left(l, _) | MakeGen(l, _) | Live(l, _) | Tag(l, _) | Call(l, ..) | CallExt(l, ..) | CallC(l, ..) | Next(l, _) | Len(l, _) | Pop(l, _) => Some(*l),
             Store(p, _) if p.proj.is_empty() => Some(p.base),
             _ => None,
         }
@@ -361,7 +364,7 @@ impl Inst {
         let args = |a: &[Arg], f: &mut dyn FnMut(&Place, bool)| for a in a { match a { Arg::Val(o) => o.visit(f), Arg::Ref(p) => p.visit(f) } };
         match self {
             Const(..) | Drop(_) | Jump(_) => {}
-            Peek(_, p) | MakeRegional(_, p) | Left(_, p) | Copy(_, p) | Take(_, p) | Ref(_, p) | Hash(_, p) | Format(_, p) | Live(_, p) | Tag(_, p) | Next(_, p) | Len(_, p) | Pop(_, p) | Print(p) => p.visit(f),
+            Wrap(_, _, p) | Peek(_, p) | MakeRegional(_, p) | Left(_, p) | Copy(_, p) | Take(_, p) | Ref(_, p) | Hash(_, p) | Format(_, p) | Live(_, p) | Tag(_, p) | Next(_, p) | Len(_, p) | Pop(_, p) | Print(p) => p.visit(f),
             Store(p, o) => { f(p, true); p.indexes(f); o.visit(f); }
             Bin(_, _, a, b, _) => { a.visit(f); b.visit(f); }
             Un(_, _, o, _) | Cast(_, o, _) | Br(o, ..) | Ret(o) | Yield(o) | Fault(o) => o.visit(f),

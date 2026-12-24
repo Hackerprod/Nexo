@@ -1,0 +1,57 @@
+nexo> trait Forma { fn Area(self: view) -> I64; }
+nexo> struct Cuadro { lado: I64; }
+nexo> impl Forma for Cuadro { fn Area(self: view) -> I64 { return self.lado * self.lado; } }
+nexo> impl Forma for I64 { fn Area(self: view) -> I64 { return self; } }
+nexo> var xs: Array<dyn Forma> = [Cuadro(3)]
+xs : Array<dyn Forma>
+nexo> xs[0].Area()
+9 : I64
+nexo> Push(edit xs, 5)
+nexo> fn Otra() -> dyn Forma { return Otro("ab"); } struct Otro { s: String; } impl Forma for Otro { fn Area(self: view) -> I64 { return self.s.ByteLen(); } }
+nexo> Push(edit xs, Otra())
+nexo> for x in xs { Print(x.Area()); }
+9
+5
+2
+nexo> struct Cuadro { lado: I64; ancho: I64; }
+`Cuadro` tiene una versión nueva; lo que ya estaba definido sigue con la anterior
+nexo> impl Forma for Cuadro { fn Area(self: view) -> I64 { return self.ancho; } }
+nexo> Push(edit xs, Cuadro(1, 100))
+nexo> for x in xs { Print(x.Area()); }
+9
+5
+2
+100
+nexo> var y: dyn Forma = 7
+y : dyn Forma
+nexo> struct Raro { n: I64; } impl Forma for Raro { fn Area(self: view) -> I64 { return 0; } }
+nexo> y = Raro(1); Fail("fallo")
+fallo: fallo en entrada 17:1:14
+`xs` se pierde: la entrada la dejó a medias
+`y` se pierde: la entrada la dejó a medias
+nexo> y.Area()
+error[NX-E0202]: `y` se perdió al fallar una entrada anterior
+  --> entrada 18:1:1
+  |
+1 | y.Area()
+  | ^
+  = ayuda: vuelve a declararla con `let` o `var`
+nexo> var z: dyn Forma = Raro(2)
+z : dyn Forma
+nexo> z.Area()
+0 : I64
+nexo> let f: dyn (Call(view I64) -> I64) = fn(x: view I64) { return x + 1; }
+f : dyn (Call(view I64) -> I64)
+nexo> var fs: Array<dyn (Call(view I64) -> I64)> = [move f]
+fs : Array<dyn (Call(view I64) -> I64)>
+nexo> Push(edit fs, fn(x: view I64) { return x * 10; })
+nexo> for f in fs { Print(f(4)); }
+5
+40
+nexo> :type fs
+Array<dyn (Call(view I64) -> I64)>
+nexo> :effects z.Area()
+llama a `Forma.Area`, y ese trait no lo promete: escríbelo en su firma con `with`
+no puede prometer nada con `with`
+nexo> :cost z.Area()
+no reserva memoria; comprobado en todo lo que llama

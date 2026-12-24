@@ -1,0 +1,6 @@
+// P02. Convertir un valor que no se copia lo entrega: hace falta `move`.
+//! NX-E0201 `r`
+trait Abierto { fn Id(self: view) -> I64; }
+struct Puerta { r: MockResource; }
+impl Abierto for Puerta { fn Id(self: view) -> I64 { return 1; } }
+fn Main() { let r = Puerta(MockOpen(1)); let d: dyn Abierto = r; Print(d.Id()); }

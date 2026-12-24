@@ -1,0 +1,6 @@
+// T17, P05. Cerrar lo que lleve un `dyn` puede hacer cualquier cosa.
+//! NX-E0415 `no_io`
+trait Peso { fn Peso(self: view) -> I64 with no_io; }
+impl Peso for I64 { fn Peso(self: view) -> I64 with no_io { return self; } }
+fn Consumir(x: move dyn Peso) -> I64 with no_io { return x.Peso(); }
+fn Main() { Print(Consumir(2)); }
