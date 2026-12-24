@@ -4,8 +4,6 @@ use std.task
 use std.text
 use std.tls
 
-@extern("text_byte_at") fn ByteAt(text: view String, at: view I64) -> I64;
-@extern("text_slice") fn Cut(text: view String, start: view I64, end: view I64) -> String;
 @extern("app_note") fn Note(message: view String, code: view I64) -> I64;
 @extern("app_report") fn Report(error: view I64) -> String;
 // 1: desde ahora avisa. 0: vuelve a cerrar el programa. 2: ¿han pedido cerrarlo?

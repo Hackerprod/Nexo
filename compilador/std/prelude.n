@@ -74,6 +74,10 @@ extend Result<T, E> {
     }
 }
 
+// Lo que la biblioteca pide a cada texto. `ByteAt` da -1 fuera, y `Cut` no copia: el trozo comparte la memoria.
+@extern("text_byte_at") fn ByteAt(text: view String, at: view I64) -> I64;
+@extern("text_slice") fn Cut(text: view String, start: view I64, end: view I64) -> String;
+
 // Un byte de UTF-8 que sigue a otro, o sea, que no empieza un carácter.
 fn Follows(byte: view I64) -> Bool { return byte >= 128 and byte < 192; }
 // Cuántos bytes ocupa un carácter.
@@ -143,21 +147,19 @@ extend String {
     pub fn ScalarLen(self: view) -> I64 {
         var count = 0;
         for at in 0..<self.ByteLen() {
-            if not Follows(self.ByteAt(at)) { count += 1; }
+            if not Follows(ByteAt(self, at)) { count += 1; }
         }
         return count;
     }
-    @extern("text_byte_at") fn ByteAt(self: view, at: view I64) -> I64;
     fn IsBoundary(self: view, at: view I64) -> Bool {
-        return at >= 0 and at <= self.ByteLen() and not Follows(self.ByteAt(at));
+        return at >= 0 and at <= self.ByteLen() and not Follows(ByteAt(self, at));
     }
-    @extern("text_slice") fn Cut(self: view, start: view I64, end: view I64) -> String;
     // Dónde aparece ese byte desde `from`, o -1. Es la única búsqueda que hace el sistema: mira muchos bytes a la vez.
     @extern("text_find_byte") fn FindByte(self: view, byte: view I64, from: view I64) -> I64;
     // ¿Está `part` justo en `at`? Quien llama sabe que cabe.
     fn IsAt(self: view, part: view String, at: view I64) -> Bool {
         for i in 0..<part.ByteLen() {
-            if self.ByteAt(at + i) != part.ByteAt(i) { return false; }
+            if ByteAt(self, at + i) != ByteAt(part, i) { return false; }
         }
         return true;
     }
@@ -165,7 +167,7 @@ extend String {
     fn Find(self: view, part: view String, from: view I64) -> I64 {
         if not self.IsBoundary(from) { return -1; }
         if part.IsEmpty() { return from; }
-        let first = part.ByteAt(0);
+        let first = ByteAt(part, 0);
         let last = self.ByteLen() - part.ByteLen();
         var at = self.FindByte(first, from);
         while at >= 0 and at <= last {
@@ -209,16 +211,16 @@ extend String {
     pub fn SliceBytes(self: view, start: view I64, end: view I64) -> Result<String, I64> {
         if start < 0 or start > end or end > self.ByteLen() { return Err(-9110); }
         if not self.IsBoundary(start) or not self.IsBoundary(end) { return Err(-9111); }
-        return Ok(self.Cut(start, end));
+        return Ok(Cut(self, start, end));
     }
     // Lo que queda sin el principio o el final indicado; igual si no lo tiene.
     pub fn RemovePrefix(self: view, prefix: view String) -> String {
         if not self.StartsWith(prefix) { return self; }
-        return self.Cut(prefix.ByteLen(), self.ByteLen());
+        return Cut(self, prefix.ByteLen(), self.ByteLen());
     }
     pub fn RemoveSuffix(self: view, suffix: view String) -> String {
         if not self.EndsWith(suffix) { return self; }
-        return self.Cut(0, self.ByteLen() - suffix.ByteLen());
+        return Cut(self, 0, self.ByteLen() - suffix.ByteLen());
     }
 
     pub fn Concat(self: view, other: view String) -> String { return "{self}{other}"; }
@@ -240,11 +242,11 @@ extend String {
         while true {
             let hit = self.Find(from, start);
             if hit < 0 { break; }
-            edit out.Append(self.Cut(start, hit));
+            edit out.Append(Cut(self, start, hit));
             edit out.Append(to);
             start = hit + from.ByteLen();
         }
-        edit out.Append(self.Cut(start, self.ByteLen()));
+        edit out.Append(Cut(self, start, self.ByteLen()));
         return out;
     }
     pub fn ToUpper(self: view) -> String {
@@ -266,22 +268,22 @@ extend String {
 
     // El carácter que empieza en `at`, que tiene que ser el principio de uno.
     fn ScalarAt(self: view, at: view I64) -> I64 {
-        let a = self.ByteAt(at);
+        let a = ByteAt(self, at);
         if a < 128 { return a; }
-        let b = self.ByteAt(at + 1) - 128;
+        let b = ByteAt(self, at + 1) - 128;
         if a < 224 { return (a - 192) * 64 + b; }
-        let c = self.ByteAt(at + 2) - 128;
+        let c = ByteAt(self, at + 2) - 128;
         if a < 240 { return ((a - 224) * 64 + b) * 64 + c; }
-        return (((a - 240) * 64 + b) * 64 + c) * 64 + self.ByteAt(at + 3) - 128;
+        return (((a - 240) * 64 + b) * 64 + c) * 64 + ByteAt(self, at + 3) - 128;
     }
     // Cuántos bytes ocupa el espacio de Unicode que empieza en `at`, o 0 si ahí no hay uno.
     fn SpaceAt(self: view, at: view I64) -> I64 {
-        let a = self.ByteAt(at);
+        let a = ByteAt(self, at);
         if a <= 32 { return if a == 32 or (a >= 9 and a <= 13) then 1 else 0; }
         if a < 194 or a > 227 { return 0; }
-        let b = self.ByteAt(at + 1);
+        let b = ByteAt(self, at + 1);
         if a == 194 { return if b == 133 or b == 160 then 2 else 0; }
-        let c = self.ByteAt(at + 2);
+        let c = ByteAt(self, at + 2);
         if a == 225 { return if b == 154 and c == 128 then 3 else 0; }
         if a == 226 {
             if b == 128 { return if c <= 138 or c == 168 or c == 169 or c == 175 then 3 else 0; }
@@ -302,17 +304,17 @@ extend String {
         var end = self.ByteLen();
         while end > start {
             var at = end - 1;
-            while Follows(self.ByteAt(at)) { at -= 1; }
+            while Follows(ByteAt(self, at)) { at -= 1; }
             if self.SpaceAt(at) == 0 { break; }
             end = at;
         }
         return end;
     }
-    pub fn TrimStart(self: view) -> String { return self.Cut(self.TextStart(), self.ByteLen()); }
-    pub fn TrimEnd(self: view) -> String { return self.Cut(0, self.TextEnd(0)); }
+    pub fn TrimStart(self: view) -> String { return Cut(self, self.TextStart(), self.ByteLen()); }
+    pub fn TrimEnd(self: view) -> String { return Cut(self, 0, self.TextEnd(0)); }
     pub fn Trim(self: view) -> String {
         let start = self.TextStart();
-        return self.Cut(start, self.TextEnd(start));
+        return Cut(self, start, self.TextEnd(start));
     }
 
     // Rellena con espacios hasta `width` caracteres.
@@ -330,8 +332,8 @@ extend String {
         while start < self.ByteLen() {
             let hit = self.FindByte(10, start);
             let end = if hit < 0 then self.ByteLen() else hit;
-            let cut = if end > start and self.ByteAt(end - 1) == 13 then end - 1 else end;
-            Push(edit out, self.Cut(start, cut));
+            let cut = if end > start and ByteAt(self, end - 1) == 13 then end - 1 else end;
+            Push(edit out, Cut(self, start, cut));
             start = end + 1;
         }
         return out;
@@ -341,14 +343,14 @@ extend String {
         var start = 0;
         var at = 0;
         while at < self.ByteLen() {
-            let byte = self.ByteAt(at);
+            let byte = ByteAt(self, at);
             let width = if byte > 32 and byte < 194 then 0 else self.SpaceAt(at);
             if width == 0 { at += 1; continue; }
-            if at > start { Push(edit out, self.Cut(start, at)); }
+            if at > start { Push(edit out, Cut(self, start, at)); }
             at += width;
             start = at;
         }
-        if at > start { Push(edit out, self.Cut(start, at)); }
+        if at > start { Push(edit out, Cut(self, start, at)); }
         return out;
     }
     pub fn Split(self: view, separator: view String) -> Array<String> {
@@ -357,10 +359,10 @@ extend String {
         while not separator.IsEmpty() {
             let hit = self.Find(separator, start);
             if hit < 0 { break; }
-            Push(edit out, self.Cut(start, hit));
+            Push(edit out, Cut(self, start, hit));
             start = hit + separator.ByteLen();
         }
-        Push(edit out, self.Cut(start, self.ByteLen()));
+        Push(edit out, Cut(self, start, self.ByteLen()));
         return out;
     }
     pub fn Scalars(self: view) -> Array<I64> {
@@ -389,7 +391,7 @@ extend String {
             let k = JoinClass(scalar);
             // Entre dos caracteres corrientes siempre se corta.
             if k + before == 0 {
-                if at > start { Push(edit out, self.Cut(start, at)); }
+                if at > start { Push(edit out, Cut(self, start, at)); }
                 start = at;
                 at += Utf8Len(scalar);
                 flags = 0;
@@ -399,7 +401,7 @@ extend String {
             }
             let after = k == 4 or k == 5 or k == 14 or k == 15;
             if not (at == 0 or Joins(before, k, after, link, picture == 2, flags % 2 == 1)) {
-                Push(edit out, self.Cut(start, at));
+                Push(edit out, Cut(self, start, at));
                 start = at;
             }
             flags = if k == 6 then flags + 1 else 0;
@@ -408,7 +410,7 @@ extend String {
             before = k;
             at += Utf8Len(scalar);
         }
-        if at > start { Push(edit out, self.Cut(start, at)); }
+        if at > start { Push(edit out, Cut(self, start, at)); }
         return out;
     }
     // Sus bytes en UTF-8. La vuelta es `bytes.ToText()`.
@@ -438,6 +440,25 @@ fn Joins(before: view I64, k: view I64, after: view Bool, link: view Bool, pictu
     if (before == 10 or before == 19) and (k == 10 or k == 11) { return true; }
     if (before == 11 or before == 20) and k == 11 { return true; }
     return after or k == 8 or k == 17 or before == 7 or before == 16 or (k == 13 and link) or (k == 12 and picture) or (k == 6 and flag);
+}
+
+// `parse.I64`, que está aquí porque lo usan otros módulos. La sintaxis se decide antes que el rango.
+fn ReadI64(s: view String) -> Result<I64, I64> {
+    let size = s.ByteLen();
+    var at = if ByteAt(s, 0) == 45 then 1 else 0;
+    if at == size { return Err(-9101); }
+    // Hacia abajo, porque hay un negativo más que positivos.
+    var value = 0;
+    var fits = true;
+    let sign = at;
+    while at < size {
+        let digit = ByteAt(s, at) - 48;
+        if digit < 0 or digit > 9 { return Err(-9101); }
+        if value < -922337203685477580 or (value == -922337203685477580 and digit > 8) { fits = false; } else { value = value * 10 - digit; }
+        at += 1;
+    }
+    if not fits or (sign == 0 and value == -9223372036854775808) { return Err(-9102); }
+    return Ok(if sign == 1 then value else -value);
 }
 
 // Datos que no son texto: una lista de números de 0 a 255, con todo lo que tiene un Array.
@@ -783,7 +804,6 @@ extend Map<K, V> {
 @extern("mock_next") fn mockNext(queue: view I64) -> I64;
 @extern("mock_id") fn mockId(r: view MockResource) -> I64;
 @extern("mock_log") fn mockLog(event: view String);
-@extern("parse_i64") fn mockNumber(s: view String, out: edit I64) -> I64;
 
 // Objetos `{...}` del primer nivel que hay en `text` hasta que se cierra la lista.
 fn MockObjects(text: view String) -> Array<String> {
@@ -791,14 +811,14 @@ fn MockObjects(text: view String) -> Array<String> {
     var depth = 0;
     var start = 0;
     for at in 0..<text.ByteLen() {
-        let byte = text.ByteAt(at);
+        let byte = ByteAt(text, at);
         if byte == 123 {
             if depth == 0 { start = at; }
             depth += 1;
         }
         if byte == 125 {
             depth -= 1;
-            if depth == 0 { Push(edit found, text.Cut(start, at + 1)); }
+            if depth == 0 { Push(edit found, Cut(text, start, at + 1)); }
         }
         if byte == 93 and depth == 0 { break; }
     }
@@ -810,21 +830,17 @@ fn MockTake(key: view String, queue: view I64) -> String {
     let head = "\"{key}\":[";
     let at = env.Find(head, 0);
     if at < 0 { return ""; }
-    let replies = MockObjects(env.Cut(at + head.ByteLen(), env.ByteLen()));
+    let replies = MockObjects(Cut(env, at + head.ByteLen(), env.ByteLen()));
     let next = mockNext(queue);
     if next >= Len(replies) { return ""; }
     return replies[next];
 }
 fn MockScalar(reply: view String) -> Result<I64, I64> {
-    var value = 0;
     if reply.StartsWith("{{\"ok\":\"") {
-        Drop(mockNumber(reply.RemovePrefix("{{\"ok\":\"").RemoveSuffix("\"}}"), edit value));
-        return Ok(value);
+        return Ok(ReadI64(reply.RemovePrefix("{{\"ok\":\"").RemoveSuffix("\"}}")).Or(0));
     }
     if reply.StartsWith("{{\"ok\":") { return Ok(0); }
-    value = -9000;
-    Drop(mockNumber(reply.RemovePrefix("{{\"err\":\"").RemoveSuffix("\"}}"), edit value));
-    return Err(value);
+    return Err(ReadI64(reply.RemovePrefix("{{\"err\":\"").RemoveSuffix("\"}}")).Or(-9000));
 }
 
 pub fn MockRequest() -> Result<I64, I64> {

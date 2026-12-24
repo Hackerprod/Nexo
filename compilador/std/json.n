@@ -1,14 +1,6 @@
 // JSON: leer y escribir. Los objetos recuerdan el orden de sus campos.
-@extern("text_byte_at")
-fn ByteAt(text: view String, at: view I64) -> I64;
-@extern("text_slice")
-fn Cut(text: view String, start: view I64, end: view I64) -> String;
-@extern("text_from_scalars")
-fn FromScalars(codes: view Array<I64>, out: edit String) -> I64;
-@extern("parse_i64")
-fn ParseI64(s: view String, out: edit I64) -> I64;
-@extern("parse_f64")
-fn ParseF64(s: view String, out: edit F64) -> I64;
+use std.text;
+
 @extern("app_note")
 fn Note(message: view String, code: view I64) -> I64;
 
@@ -929,15 +921,13 @@ extend Parser {
             edit self.Digits()?;
         }
         let digits = Cut(self.text, start, self.at);
-        var n = 0;
-        if whole and ParseI64(digits, edit n) == 0 {
-            return Ok(Json.Int(n));
+        if whole {
+            match ReadI64(digits) { Ok(n) => { return Ok(Json.Int(n)); }, Err(_) => { } }
         }
-        var x = 0.0;
-        if ParseF64(digits, edit x) != 0 {
-            return Err(self.Fail("el número es demasiado grande"));
+        match text.ToF64(digits) {
+            Ok(x) => { return Ok(Json.Float(x)); },
+            Err(_) => { return Err(self.Fail("el número es demasiado grande")); }
         }
-        return Ok(Json.Float(x));
     }
 
     fn Text(self: edit) -> Result<String, I64> {
@@ -1016,12 +1006,10 @@ extend Parser {
     }
 
     fn Scalar(self: view, code: view I64, out: edit String) -> Result<(), I64> {
-        var c = "";
-        if FromScalars([code], edit c) != 0 {
-            return Err(self.Fail("carácter no válido"));
+        match text.FromScalars([code]) {
+            Ok(c) => { edit out.Append(c); return Ok(()); },
+            Err(_) => { return Err(self.Fail("carácter no válido")); }
         }
-        edit out.Append(c);
-        return Ok(());
     }
 
     fn Hex(self: edit) -> Result<I64, I64> {

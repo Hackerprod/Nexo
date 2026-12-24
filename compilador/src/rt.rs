@@ -231,6 +231,8 @@ externs! {
     "parse_i64" => |a, _| { let r = parse_i64(s(a, 0)).map(Ext::Int); put(a, 1, r) };
     "parse_f64" => |a, _| { let r = parse_f64(s(a, 0)).map(Ext::Float); put(a, 1, r) };
     "text_fixed" => |a, _| string(&fixed(f(a, 0), i(a, 1)));
+    "f64_bits" => |a, _| Ext::Int(f(a, 0).to_bits() as i64);
+    "f64_of_bits" => |a, _| Ext::Float(f64::from_bits(i(a, 0) as u64));
     "math_floor" => |a, _| Ext::Float(f(a, 0).floor());
     "math_ceil" => |a, _| Ext::Float(f(a, 0).ceil());
     "math_round" => |a, _| Ext::Float(f(a, 0).round());

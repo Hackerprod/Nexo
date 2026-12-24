@@ -714,6 +714,8 @@ static inline nx_str nx_text_fixed(double value, int64_t decimals) {
     int n = snprintf(buffer, sizeof buffer, "%.*f", (int)(decimals < 0 ? 0 : decimals > 17 ? 17 : decimals), value);
     return nx_str_new(buffer, n);
 }
+static inline uint64_t nx_f64_bits(double x) { uint64_t bits; memcpy(&bits, &x, 8); return bits; }
+static inline double nx_f64_of_bits(uint64_t bits) { double x; memcpy(&x, &bits, 8); return x; }
 static inline double nx_math_floor(double x) { return floor(x); }
 static inline double nx_math_ceil(double x) { return ceil(x); }
 static inline double nx_math_round(double x) { return round(x); }
