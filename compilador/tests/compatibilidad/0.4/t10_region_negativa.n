@@ -1,0 +1,9 @@
+// T10. Una capacidad imposible es un fallo.
+//~ fallo: una región no puede tener -1 bytes en t10_region_negativa.n:6:24
+//x 101
+fn Main() {
+    let bytes = -1;
+    region r(capacity: bytes) {
+        Print("no llega");
+    }
+}

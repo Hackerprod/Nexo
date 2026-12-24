@@ -1,0 +1,27 @@
+// EX03 y T12. El programa oficial (F0-D15 §8.4) con `Soa`; el otro solo cambia esa palabra.
+//> Primera posición: 0.5
+//> Segunda posición: 1.5
+use std.app;
+use std.console;
+use std.table.{Table, TableLayout, UniqueTableView, Soa, Aos};
+
+struct Particula {
+    x: F32;
+    vx: F32;
+}
+
+fn Avanzar<L: TableLayout>(ps: edit UniqueTableView<Particula, L>, dt: view F32) with no_alloc, no_block, no_suspend, no_io {
+    for edit p in ps {
+        p.x += p.vx * dt;
+    }
+}
+
+fn Main() -> Result<(), app.Error> {
+    var ps = Table<Particula, layout: Soa>.FromValues([Particula(x: 0.0, vx: 1.0), Particula(x: 2.0, vx: -1.0)]);
+    with ps.PrepareUnique() as view {
+        Avanzar(edit view, dt: 0.5);
+    }
+    console.Println("Primera posición: {ps.Row(0).x}")?;
+    console.Println("Segunda posición: {ps.Row(1).x}")?;
+    return Ok(());
+}

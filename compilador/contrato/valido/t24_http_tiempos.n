@@ -12,9 +12,8 @@ fn Hola(req: view http.Request) -> Result<http.Response, I64> { return Ok(http.R
 async fn Gotear(p: view I64) -> Result<String, I64> {
     var c = await net.Open("127.0.0.1:{p}")?;
     await edit c.Write("GET / HTTP/1.1\r\nHost: a\r\nX: ")?;
-    var seguir = true;
-    var veces = 0;
-    while seguir and veces < 100 { seguir = (await edit c.Write("x")).IsOk(); veces += 1; await task.Sleep(10); if veces == 90 { break; } }
+    // Sin parar, hasta que llega la respuesta.
+    while (await task.Timeout(edit c.Ready(), 10)).IsNone() { await edit c.Write("x")?; }
     return Ok((await edit c.ReadAll()?).Lines()[0]);
 }
 async fn Callar(p: view I64) -> Result<String, I64> {

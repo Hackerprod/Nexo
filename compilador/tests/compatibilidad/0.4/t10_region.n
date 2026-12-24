@@ -1,0 +1,60 @@
+// T10. Una lista en una región se lee como cualquier otra, y una copia suya sale.
+//> [0, 1, 4, 100, 16, 25, 36, 49, 64, 81]
+//> 10
+//> 376
+//> true
+//> [4, 100, 16]
+//> 0
+//> 4
+//> 100
+//> 16
+//> 36
+//> 64
+//> Some(81)
+//> [1, 0, 4, 100, 16, 25, 36, 49, 64]
+use std.memory;
+use std.memory.{Region, RegionArray};
+
+fn Suma(xs: view Array<I64>) -> I64 {
+    var t = 0;
+    for x in xs {
+        t += x;
+    }
+    return t;
+}
+
+fn Pares<R: Region>(xs: view Array<I64>, using: view R) -> RegionArray<I64, R> {
+    var out = memory.NewArray<I64>(using: using);
+    for x in xs {
+        if x % 2 == 0 {
+            Push(edit out, x);
+        }
+    }
+    return move out;
+}
+
+fn Fuera() -> Array<I64> {
+    region r(capacity: 4096) {
+        var xs = memory.NewArray<I64>(using: r);
+        for i in 0..<10 {
+            Push(edit xs, i * i);
+        }
+        xs[3] = 100;
+        Print(xs);
+        Print(Len(xs));
+        Print(Suma(xs));
+        Print(xs.Contains(100));
+        Print(xs[2..<5]);
+        let ps = Pares(xs, using: r);
+        for p in ps {
+            Print(p);
+        }
+        Swap(edit xs, 0, 1);
+        Print(Pop(edit xs));
+        return xs.ToArray();
+    }
+}
+
+fn Main() {
+    Print(Fuera());
+}

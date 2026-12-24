@@ -1,0 +1,143 @@
+// T12. Prestar, cambiar, capturar, sustituir y comparar filas enteras da lo mismo con las dos.
+//> [Fila(id: 1, nombre: n1, notas: [1, 2], peso: 0.5), Fila(id: 2, nombre: n2, notas: [2, 4], peso: 0.5), Fila(id: 3, nombre: n3, notas: [3, 6], peso: 0.5)]
+//> Fila(id: 9, nombre: n9, notas: [9, 18], peso: 0.5)
+//> Fila(id: 119, nombre: n5!, notas: [-1, 10, 7, 3, 4], peso: 0.5)
+//> 89
+//> 237
+//> 243
+//> true
+//> false
+//> true
+//> Fila(id: 119, nombre: n5!, notas: [-1, 10, 7, 3, 4], peso: 0.5) 2 3
+//> n1
+//> cambiado
+//> n5!
+//> ---
+//> [Fila(id: 1, nombre: n1, notas: [1, 2], peso: 0.5), Fila(id: 2, nombre: n2, notas: [2, 4], peso: 0.5), Fila(id: 3, nombre: n3, notas: [3, 6], peso: 0.5)]
+//> Fila(id: 9, nombre: n9, notas: [9, 18], peso: 0.5)
+//> Fila(id: 119, nombre: n5!, notas: [-1, 10, 7, 3, 4], peso: 0.5)
+//> 89
+//> 237
+//> 243
+//> true
+//> false
+//> true
+//> Fila(id: 119, nombre: n5!, notas: [-1, 10, 7, 3, 4], peso: 0.5) 2 3
+//> n1
+//> cambiado
+//> n5!
+//> true
+//> 1001
+//> 1
+//> 1001
+//> 1001
+//> 1001
+//> 1
+//> 116
+//> 119
+use std.table.{Table, TableLayout, UniqueTableView, Soa, Aos};
+
+@derive(Format, PartialEq)
+struct Fila {
+    id: I64;
+    nombre: String;
+    notas: Array<I64>;
+    peso: F64;
+}
+
+struct Grupo {
+    tablas: Array<Table<Fila, layout: Soa>>;
+}
+
+fn Hacer(i: view I64) -> Fila {
+    return Fila(id: i, nombre: "n{i}", notas: [i, i * 2], peso: 0.5);
+}
+
+fn Cambia(f: edit Fila, x: view I64) {
+    f.id += x;
+    Push(edit f.notas, x);
+    f.nombre = "{f.nombre}!";
+}
+
+fn Lee(f: view Fila) -> I64 {
+    return f.id + Len(f.notas);
+}
+
+extend Fila {
+    fn Sube(self: edit) {
+        self.id += 100;
+    }
+    fn Total(self: view) -> I64 {
+        return self.id;
+    }
+}
+
+fn Todo<L: TableLayout>(t: edit Table<Fila, L>) {
+    Print(t);
+    edit t.Push(Hacer(9));
+    match edit t.Pop() {
+        Some(f) => {
+            Print(f);
+        },
+        None => {}
+    }
+    edit t.Set(0, Hacer(5));
+    with t.PrepareUnique() as v {
+        for edit f in v {
+            Cambia(edit f, 7);
+            edit f.Sube();
+            f.notas[0] = -1;
+            let g = fn [edit f](n: view I64) {
+                f.id += n;
+                Push(edit f.notas, n);
+            };
+            edit g(3);
+            edit g(4);
+        }
+        v.Row(1).nombre = "cambiado";
+        let vieja = Replace(edit v.Row(0), Hacer(42));
+        Print(vieja);
+        edit v.Set(2, vieja);
+        Cambia(edit v.Row(0), 1);
+    }
+    for f in t {
+        Print(Lee(f) + f.Total());
+    }
+    let copia = t;
+    Print(copia == t);
+    edit t.Set(0, Hacer(1));
+    Print(copia == t);
+    let r = t.Row(2);
+    Print(r == t.Row(2));
+    Print("{r} {t.Row(0).notas[1]} {t.Len()}");
+    var i = 0;
+    while i < t.Len() {
+        let f = t.Row(i);
+        i += 1;
+        Print(f.nombre);
+    }
+}
+
+fn Main() {
+    var a = Table<Fila, layout: Aos>.FromValues([Hacer(1), Hacer(2), Hacer(3)]);
+    var s = Table<Fila, layout: Soa>.FromValues([Hacer(1), Hacer(2), Hacer(3)]);
+    Todo(edit a);
+    Print("---");
+    Todo(edit s);
+    Print(a.ToArray() == s.ToArray());
+    var g = Grupo([s, s]);
+    var k = 0;
+    with g.tablas[k].PrepareUnique() as v {
+        k = 1;
+        for edit f in v {
+            f.id = 1000 + k;
+        }
+    }
+    Print(g.tablas[0].Row(0).id);
+    Print(g.tablas[1].Row(0).id);
+    for t in g.tablas {
+        for f in t {
+            Print(f.id);
+        }
+    }
+}

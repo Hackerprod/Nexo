@@ -1,0 +1,35 @@
+use std.arena;
+use std.arena.{Arena, Id};
+
+struct Nodo {
+    nombre: String;
+    hijos: Array<Id<Nodo>>;
+}
+
+fn Pintar(nodos: view Arena<Nodo>, id: view Id<Nodo>, nivel: view I64) {
+    match nodos.Get(id) {
+        Some(n) => {
+            Print("{"  ".Repeat(nivel)}{n.nombre}");
+            for h in n.hijos {
+                Pintar(nodos, h, nivel + 1);
+            }
+        },
+        None => {
+            Print("(borrado)");
+        }
+    }
+}
+
+fn Main() {
+    var nodos = arena.New<Nodo>();
+    let puerta = edit nodos.Insert(Nodo("puerta", []));
+    let mesa = edit nodos.Insert(Nodo("mesa", []));
+    let casa = edit nodos.Insert(Nodo("casa", [puerta, mesa]));
+    edit nodos.EditTwo(casa, mesa, fn(c: edit Nodo, m: edit Nodo) {
+        m.nombre = "{m.nombre} de la {c.nombre}";
+    });
+    edit nodos.Remove(puerta);
+    let silla = edit nodos.Insert(Nodo("silla", []));
+    Print("{nodos.Has(puerta)} {nodos.Has(silla)}");
+    Pintar(nodos, casa, 0);
+}

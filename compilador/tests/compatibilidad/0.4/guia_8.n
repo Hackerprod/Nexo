@@ -1,0 +1,20 @@
+struct Tarea {
+    nombre: String;
+}
+
+impl Resource for Tarea {
+    fn Close(self: edit) {
+        Print("acaba {self.nombre}");
+    }
+}
+
+fn Terminar(t: move Tarea) {
+    Print("termino {t.nombre}");
+}
+
+fn Main() {
+    let a = Tarea("a");
+    let b = Tarea("b");
+    Terminar(move a);
+    Print("fin");
+}

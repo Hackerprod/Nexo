@@ -1,0 +1,60 @@
+// std.parse, std.math, std.time y std.random.
+use std.math;
+use std.parse;
+use std.random;
+use std.time;
+
+fn Main() -> Result<(), I64> {
+    AssertEq(parse.I64("-42")?, -42);
+    AssertEq(parse.I64(" 1"), Err(-9101));
+    AssertEq(parse.I64("9223372036854775808"), Err(-9102));
+    AssertEq(parse.F64("-1.5e2")?, -150.0);
+    AssertEq(parse.F64("1,5"), Err(-9101));
+    let alto = 9223372036854775807;
+    let bajo = -9223372036854775808;
+    AssertEq(TryAdd(alto, 1), Err(30));
+    AssertEq(TryAdd(alto, -1), Ok(alto - 1));
+    AssertEq(TryAdd(bajo, -1), Err(30));
+    AssertEq(TryAdd(bajo, alto), Ok(-1));
+    AssertEq(alto.TrySub(-1), Err(30));
+    AssertEq(bajo.TrySub(bajo), Ok(0));
+    AssertEq((-1).TrySub(bajo), Ok(alto));
+    AssertEq((0).TrySub(bajo), Err(30));
+    AssertEq(alto.TryMul(-1), Ok(-9223372036854775807));
+    AssertEq(bajo.TryMul(-1), Err(30));
+    AssertEq((4611686018427387904).TryMul(-2), Ok(bajo));
+    AssertEq((-2).TryMul(4611686018427387904), Ok(bajo));
+    AssertEq((4611686018427387904).TryMul(2), Err(30));
+    AssertEq((3037000500).TryMul(3037000500), Err(30));
+    AssertEq((3037000499).TryMul(-3037000499), Ok(-9223372030926249001));
+
+    AssertEq(math.Floor(-1.5), -2.0);
+    AssertEq(math.Ceil(1.2), 2.0);
+    AssertEq(math.Round(2.5), 3.0);
+    AssertEq(math.Sqrt(16.0), 4.0);
+    AssertEq(math.Pow(2.0, 10.0), 1024.0);
+    AssertEq(math.Cos(0.0), 1.0);
+    AssertEq(math.Atan2(0.0, 1.0), 0.0);
+
+    AssertEq(time.FromUnixMillis(0).Text(), "1970-01-01 00:00:00");
+    AssertEq(time.FromUnixMillis(951782400000).Text(), "2000-02-29 00:00:00");
+    AssertEq(time.FromUnixMillis(1798032118999).Text(), "2026-12-23 13:21:58");
+    AssertEq(time.FromUnixMillis(-1).Text(), "1969-12-31 23:59:59");
+    AssertEq(time.FromUnixMillis(-2203891200001).Text(), "1900-02-28 23:59:59");
+    AssertEq(time.UnixMillis() > 1700000000000, true);
+    let antes = time.Ticks();
+    AssertEq(time.Ticks() >= antes, true);
+
+    // Un dado: cada cara sale cerca de una sexta parte de las veces.
+    var azar = random.New(-2026);
+    var otro = random.New(-2026);
+    var caras = [0, 0, 0, 0, 0, 0];
+    for i in 0..<6000 {
+        let cara = edit azar.Between(1, 6);
+        AssertEq(cara, edit otro.Between(1, 6));
+        caras[cara - 1] += 1;
+    }
+    for veces in caras { AssertEq(veces > 850 and veces < 1150, true); }
+    Print("números bien");
+    return Ok(());
+}

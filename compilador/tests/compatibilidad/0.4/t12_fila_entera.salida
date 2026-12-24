@@ -1,0 +1,38 @@
+codigo 0
+[Fila(id: 1, nombre: n1, notas: [1, 2], peso: 0.5), Fila(id: 2, nombre: n2, notas: [2, 4], peso: 0.5), Fila(id: 3, nombre: n3, notas: [3, 6], peso: 0.5)]
+Fila(id: 9, nombre: n9, notas: [9, 18], peso: 0.5)
+Fila(id: 119, nombre: n5!, notas: [-1, 10, 7, 3, 4], peso: 0.5)
+89
+237
+243
+true
+false
+true
+Fila(id: 119, nombre: n5!, notas: [-1, 10, 7, 3, 4], peso: 0.5) 2 3
+n1
+cambiado
+n5!
+---
+[Fila(id: 1, nombre: n1, notas: [1, 2], peso: 0.5), Fila(id: 2, nombre: n2, notas: [2, 4], peso: 0.5), Fila(id: 3, nombre: n3, notas: [3, 6], peso: 0.5)]
+Fila(id: 9, nombre: n9, notas: [9, 18], peso: 0.5)
+Fila(id: 119, nombre: n5!, notas: [-1, 10, 7, 3, 4], peso: 0.5)
+89
+237
+243
+true
+false
+true
+Fila(id: 119, nombre: n5!, notas: [-1, 10, 7, 3, 4], peso: 0.5) 2 3
+n1
+cambiado
+n5!
+true
+1001
+1
+1001
+1001
+1001
+1
+116
+119
+--- errores

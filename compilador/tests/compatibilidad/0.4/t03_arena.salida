@@ -1,0 +1,32 @@
+codigo 0
+true
+raíz
+  x de raíz
+  y
+true
+false true false 3
+raíz
+(borrado)
+  y
+false
+false
+false false true
+Some(0)
+Some(1)
+Some(2)
+Some(3)
+Some(4)
+false
+false
+false
+false
+false
+Some(9)
+cierra 1
+2
+true
+1
+cierra 2
+true
+cierra 3
+--- errores

@@ -1,0 +1,32 @@
+// T11 y T04. Tener la tabla entera y cambiarla no reserva memoria: lo comprueba el contrato.
+//> [Punto(x: 11, y: -1), Punto(x: 13, y: 4)]
+//> ---
+//> [Punto(x: 11, y: -1), Punto(x: 13, y: 4)]
+use std.table.{Table, TableLayout, UniqueTableView, Soa, Aos};
+
+@derive(Format, PartialEq)
+struct Punto {
+    x: I64;
+    y: I64;
+}
+
+fn Mueve<L: TableLayout>(t: edit Table<Punto, L>, dx: view I64) with no_alloc, no_block, no_suspend, no_io {
+    with t.PrepareUnique() as v {
+        for edit p in v {
+            p.x += dx;
+        }
+        v.Row(0).y = -1;
+    }
+}
+
+fn Todo<L: TableLayout>(start: view Table<Punto, L>) {
+    var t = start;
+    Mueve(edit t, 10);
+    Print(t);
+}
+
+fn Main() {
+    Todo(Table<Punto, layout: Aos>.FromValues([Punto(1, 2), Punto(3, 4)]));
+    Print("---");
+    Todo(Table<Punto, layout: Soa>.FromValues([Punto(1, 2), Punto(3, 4)]));
+}

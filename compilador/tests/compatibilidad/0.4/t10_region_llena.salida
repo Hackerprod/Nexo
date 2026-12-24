@@ -1,0 +1,6 @@
+codigo 101
+false
+true
+[0, 1, 2, 3, 4, 5, 6, 7] 0
+--- errores
+fallo: la región está llena: quedan 0 bytes libres en t10_region_llena.n:17:9
