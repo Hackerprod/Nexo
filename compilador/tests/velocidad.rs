@@ -8,6 +8,7 @@
 //!
 //! C++ va con `CXX`, o `cl` en Windows y `g++` en lo demás; sin él, su columna queda vacía. `NEXO_ANTES` es otro compilador de Nexo
 //! con el que comparar, y `NEXO_MEDIDA`, parte del nombre de lo que se quiere medir. Lo medido está en `medidas/velocidad.md`.
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::Instant;
@@ -42,20 +43,31 @@ fn wait(child: Child) -> (bool, Cost) {
 
 #[cfg(windows)]
 fn wait(mut child: Child) -> (bool, Cost) {
+    use std::ffi::c_void;
     use std::os::windows::io::AsRawHandle;
     #[link(name = "kernel32")]
     unsafe extern "system" {
-        fn GetProcessTimes(process: *mut std::ffi::c_void, made: *mut u64, ended: *mut u64, kernel: *mut u64, user: *mut u64) -> i32;
-        fn K32GetProcessMemoryInfo(process: *mut std::ffi::c_void, out: *mut [usize; 9], size: u32) -> i32;
+        fn QueryProcessCycleTime(process: *mut c_void, cycles: *mut u64) -> i32;
+        fn QueryThreadCycleTime(thread: *mut c_void, cycles: *mut u64) -> i32;
+        fn GetCurrentThread() -> *mut c_void;
+        fn K32GetProcessMemoryInfo(process: *mut c_void, out: *mut [usize; 9], size: u32) -> i32;
     }
+    // Windows cuenta los segundos de un proceso de quince en quince milésimas. Los ciclos, de uno en uno: aquí se ve cuántos da
+    // en un segundo un hilo que no para, y vale la vez que menos le han interrumpido.
+    static HERTZ: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+    let hertz = *HERTZ.get_or_init(|| (0..10).map(|_| unsafe {
+        let (mut a, mut b, from) = (0, 0, Instant::now());
+        QueryThreadCycleTime(GetCurrentThread(), &mut a);
+        while from.elapsed().as_millis() < 20 {}
+        QueryThreadCycleTime(GetCurrentThread(), &mut b);
+        (b - a) as f64 / from.elapsed().as_secs_f64()
+    }).fold(0.0, f64::max));
     let good = child.wait().unwrap().success();
-    let handle = child.as_raw_handle();
-    let (mut a, mut b, mut kernel, mut user) = (0u64, 0u64, 0u64, 0u64);
-    let mut memory = [0usize; 9];
-    assert!(unsafe { GetProcessTimes(handle, &mut a, &mut b, &mut kernel, &mut user) } != 0);
-    assert!(unsafe { K32GetProcessMemoryInfo(handle, &mut memory, 72) } != 0);
+    let (mut cycles, mut memory) = (0u64, [0usize; 9]);
+    assert!(unsafe { QueryProcessCycleTime(child.as_raw_handle(), &mut cycles) } != 0);
+    assert!(unsafe { K32GetProcessMemoryInfo(child.as_raw_handle(), &mut memory, 72) } != 0);
     // Lo primero son dos números de 32 bits; lo segundo, el máximo que ha ocupado.
-    (good, Cost { seconds: (kernel + user) as f64 / 1e7, megas: memory[1] as f64 / 1048576.0 })
+    (good, Cost { seconds: cycles as f64 / hertz, megas: memory[1] as f64 / 1048576.0 })
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
@@ -143,10 +155,11 @@ fn round(b: &Built, costs: &mut [Vec<Cost>]) {
 /// El archivo de la prueba de envíos: `lines` líneas, con dieciséis de cada mil malas, cada una por algo distinto.
 fn shipments(path: &Path, lines: usize) {
     let countries: Vec<&str> = "AR BR CL CO CU DO EC GT HN MX PE VE".split(' ').collect();
-    let mut out = String::new();
+    // Según sale: lo que ocupe este programa cuenta, en Linux, en lo que ocupan los que lanza.
+    let mut out = std::io::BufWriter::new(std::fs::File::create(path).unwrap());
     for i in 1..=lines {
         let (id, country, weight, price, done) = (format!("PKG-{i:07}"), countries[i * 7 % 12], (i * 73 % 70001).to_string(), (i * 191 % 999999).to_string(), if i % 3 > 0 { "si" } else { "no" });
-        out += &match i % 500 {
+        let line = match i % 500 {
             0 => format!("{id};ZZ;{weight};{price};{done}\n"),
             25 => format!("{id};{country};4x0;{price};{done}\n"),
             50 => format!("{id};{country};{weight};-1;{done}\n"),
@@ -159,8 +172,9 @@ fn shipments(path: &Path, lines: usize) {
             225 => "\n".into(),
             _ => format!("{id};{country};{weight};{price};{done}\n"),
         };
+        out.write_all(line.as_bytes()).unwrap();
     }
-    std::fs::write(path, out).unwrap();
+    out.flush().unwrap();
 }
 
 fn least(costs: &[Cost]) -> Cost {
