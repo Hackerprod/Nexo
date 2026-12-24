@@ -267,6 +267,15 @@ pub fn compile_noted<X>(path: &str, src: &str, need_main: bool, open: Open, look
     c.program(r).map(|p| (p, seen.unwrap()))
 }
 
+/// Como `compile`, y cuenta además lo que cuesta cada función. También lo cuenta si lo único que
+/// falla es una promesa: es cuando más falta hace.
+pub fn compile_costs(path: &str, src: &str, need_main: bool) -> (Result<ir::Program, Rejected>, Option<crate::cost::Report>) {
+    let mut c = Checker::new();
+    let r = c.run(path, src, if need_main { Want::Main } else { Want::Check });
+    let seen = if r.is_ok() && c.errors.is_empty() { Some(crate::cost::report(&mut c)) } else { None };
+    (c.program(r), seen)
+}
+
 /// Como `compile` sin pedir `Main`, y busca las pruebas.
 pub fn compile_tests(path: &str, src: &str) -> Result<Tested, Rejected> { build(path, src, Want::Tests, Open::default()) }
 

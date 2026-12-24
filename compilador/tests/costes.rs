@@ -1,0 +1,110 @@
+//! `nexo check --costs` dice la verdad. Cada programa del repositorio se compila de una forma que
+//! cuenta sus reservas y, instrucción por instrucción, comprueba lo que el análisis dijo: donde no
+//! se reserva, donde se reserva siempre y cuántas veces como mucho.
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+fn root() -> &'static Path { Path::new(env!("CARGO_MANIFEST_DIR")) }
+
+fn sources() -> Vec<PathBuf> {
+    let mut found: Vec<_> = ["../corpus/pass", "../corpus/objetivo", "ejemplos", "tests/programas", "tests/biblioteca", "contrato/valido"].iter()
+        .filter_map(|dir| std::fs::read_dir(root().join(dir)).ok())
+        .flat_map(|dir| dir.flatten().map(|e| e.path()))
+        .map(|p| if p.is_dir() { p.join("main.n") } else { p })
+        .filter(|p| p.extension().is_some_and(|e| e == "n"))
+        .filter(|p| std::fs::read_to_string(p).is_ok_and(|s| s.contains("fn Main") && !s.contains("http.Serve(") && !s.contains("@link"))).collect();
+    found.sort();
+    found
+}
+
+/// `None` si no compila.
+fn audit(source: &Path, tmp: &Path, name: &str) -> Option<Result<(), String>> {
+    let text = std::fs::read_to_string(source).unwrap();
+    let (p, r) = nexo::cost::compile(&source.to_string_lossy(), &text, true);
+    let (p, r) = (p.ok()?, r?);
+    let exe = tmp.join(format!("{name}.exe"));
+    let o = nexo::toolchain::Options { output: exe.clone(), debug: true, ..Default::default() };
+    if let Err(e) = nexo::toolchain::build(&nexo::cgen::generate_audited(&p, &r.marks), &o) { return Some(Err(e.chars().take(2000).collect())); }
+    let place = tmp.join(name);
+    let _ = std::fs::remove_dir_all(&place);
+    std::fs::create_dir_all(&place).unwrap();
+    for f in std::fs::read_dir(source.with_file_name("datos")).into_iter().flatten().flatten() { std::fs::copy(f.path(), place.join(f.file_name())).unwrap(); }
+    let args = std::fs::read_to_string(source.with_extension("args")).unwrap_or_default();
+    let mut c = Command::new(&exe);
+    c.args(args.lines().map(|a| a.replace("{dir}", &source.parent().unwrap().to_string_lossy())));
+    let mocks = source.with_extension("env.json");
+    if mocks.exists() { c.env("NEXO_MOCK_ENV", mocks); }
+    let mut child = c.current_dir(&place).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().unwrap();
+    let _ = child.stdin.take().unwrap().write_all(&std::fs::read(source.with_extension("in")).unwrap_or_default());
+    let out = child.wait_with_output().unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    Some(if out.status.code() == Some(99) || out.status.code().is_none() { Err(said.lines().last().unwrap_or_default().to_owned()) } else { Ok(()) })
+}
+
+#[test]
+fn every_claim_holds_when_running() {
+    let tmp = Path::new(env!("CARGO_TARGET_TMPDIR")).join("costes");
+    std::fs::create_dir_all(&tmp).unwrap();
+    let all = sources();
+    let (next, wrong, done) = (AtomicUsize::new(0), Mutex::new(vec![]), AtomicUsize::new(0));
+    std::thread::scope(|s| for _ in 0..4 {
+        std::thread::Builder::new().stack_size(1 << 28).spawn_scoped(s, || loop {
+            let k = next.fetch_add(1, Ordering::Relaxed);
+            let Some(p) = all.get(k) else { return };
+            match audit(p, &tmp, &format!("p{k}")) { None => {} Some(Ok(())) => { done.fetch_add(1, Ordering::Relaxed); } Some(Err(e)) => wrong.lock().unwrap().push(format!("{}: {e}", p.display())) }
+        }).unwrap();
+    });
+    let mut wrong = wrong.into_inner().unwrap();
+    wrong.sort();
+    eprintln!("{} programas cumplen lo que se dijo de ellos, {} no", done.load(Ordering::Relaxed), wrong.len());
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    assert!(done.load(Ordering::Relaxed) > 100);
+}
+
+fn nexo(folder: &Path, args: &[&str]) -> String {
+    let o = Command::new(env!("CARGO_BIN_EXE_nexo")).current_dir(folder).args(args).output().unwrap();
+    String::from_utf8_lossy(&o.stdout).replace('\r', "") + &String::from_utf8_lossy(&o.stderr).replace('\r', "")
+}
+
+/// Lo que se enseña, tal cual. `NEXO_COSTES=escribir` lo pone al día; luego se lee.
+#[test]
+fn report_reads_as_expected() {
+    let folder = root().join("tests/costes");
+    for (file, args) in [("resumen.txt", vec!["check", "resumen.n", "--costs"]), ("resumen.json", vec!["check", "resumen.n", "--costs", "--json"]), ("promesa.txt", vec!["check", "promesa.n", "--costs"])] {
+        let seen = nexo(&folder, &args);
+        let path = folder.join(file);
+        if std::env::var("NEXO_COSTES").is_ok_and(|v| v == "escribir") { std::fs::write(&path, &seen).unwrap(); continue; }
+        assert_eq!(seen, std::fs::read_to_string(&path).unwrap().replace('\r', ""), "{file}");
+    }
+}
+
+/// El JSON es JSON, lleva los errores de siempre y dice lo mismo que `nexo check --json`.
+#[test]
+fn json_is_well_formed() {
+    let folder = root().join("tests/costes");
+    let plain = nexo(&folder, &["check", "promesa.n", "--json"]);
+    let with = nexo(&folder, &["check", "promesa.n", "--costs", "--json"]);
+    assert!(with.starts_with(&format!("{{\"errors\":{},\"functions\":[{{", plain.trim_end())), "{with}");
+    // Lo lee la propia biblioteca de Nexo.
+    let tmp = Path::new(env!("CARGO_TARGET_TMPDIR")).join("costes-json");
+    std::fs::create_dir_all(&tmp).unwrap();
+    std::fs::write(tmp.join("c.json"), nexo(&folder, &["check", "resumen.n", "--costs", "--json"])).unwrap();
+    std::fs::write(tmp.join("l.n"), "use std.fs;\nuse std.json;\nfn Main() { Print(json.Parse(fs.ReadText(\"c.json\").Or(\"\")).IsOk()); }\n").unwrap();
+    assert_eq!(nexo(&tmp, &["run", "l.n"]), "true\n");
+}
+
+/// Lo que enseña la guía es lo que sale.
+#[test]
+fn guide_shows_the_real_report() {
+    let guide = include_str!("../GUIA.md").replace('\r', "");
+    let (before, after) = guide.split_once("$ nexo check media.n --costs\n").expect("la guía no enseña --costs");
+    let shown = after.split_once("\n```").unwrap().0;
+    let program = before.rsplit_once("```nexo\n").unwrap().1.split_once("```").unwrap().0;
+    let tmp = Path::new(env!("CARGO_TARGET_TMPDIR")).join("costes-guia");
+    std::fs::create_dir_all(&tmp).unwrap();
+    std::fs::write(tmp.join("media.n"), program).unwrap();
+    assert_eq!(nexo(&tmp, &["check", "media.n", "--costs"]).trim_end(), shown);
+}

@@ -5,6 +5,7 @@ pub mod cgen;
 mod cgen_tests;
 pub mod check;
 mod constants;
+pub mod cost;
 pub mod contracts;
 pub mod derive;
 pub mod doc;

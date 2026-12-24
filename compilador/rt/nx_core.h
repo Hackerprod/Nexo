@@ -110,9 +110,19 @@ static NX_NORETURN NX_COLD void nx_fail_index(nx_u64 at, nx_i64 i, nx_bool big, 
 }
 
 /* ---- Memoria ---- */
-static void* nx_alloc(size_t n) { void* p = malloc(n ? n : 1); if (!p) nx_oom(); return p; }
-static void* nx_zalloc(size_t n) { void* p = calloc(1, n ? n : 1); if (!p) nx_oom(); return p; }
-static void* nx_realloc(void* q, size_t n) { void* p = realloc(q, n ? n : 1); if (!p) nx_oom(); return p; }
+/* Las pruebas cuentan cada reserva para comprobar lo que dice `nexo check --costs`. */
+#ifdef NX_AUDIT
+static nx_u64 nx_allocs;
+#define NX_COUNT() (nx_allocs++)
+static NX_NORETURN NX_COLD void nx_audit(nx_u64 at, const char* what, nx_u64 n) {
+  fprintf(stderr, "auditoría: %s y ha hecho %llu reservas en %s:%u:%u\n", what, (unsigned long long)n, nx_files[at >> 48], (unsigned)(at >> 20 & 0xFFFFFFF), (unsigned)(at & 0xFFFFF)); fflush(stderr); _Exit(99);
+}
+#else
+#define NX_COUNT() ((void)0)
+#endif
+static void* nx_alloc(size_t n) { void* p = malloc(n ? n : 1); NX_COUNT(); if (!p) nx_oom(); return p; }
+static void* nx_zalloc(size_t n) { void* p = calloc(1, n ? n : 1); NX_COUNT(); if (!p) nx_oom(); return p; }
+static void* nx_realloc(void* q, size_t n) { void* p = realloc(q, n ? n : 1); NX_COUNT(); if (!p) nx_oom(); return p; }
 static void nx_free(void* p) { free(p); }
 static size_t nx_bytes(nx_i64 n, size_t each) {
   if (n < 0 || (nx_u64)n > (nx_u64)PTRDIFF_MAX / each) nx_oom();
@@ -160,8 +170,9 @@ static nx_str nx_str_concat(int count, const nx_str* const* s) {
   r.n = total; r.b = b; return r;
 }
 
-/* Constructor de texto: `nx_sb b = {0};` … `nx_sb_done(&b)`. */
-typedef struct { nx_strbuf* b; } nx_sb;
+/* Constructor de texto: `nx_sb b = {0};` … `nx_sb_done(&b)`. Con `out`, lo que se le pone va
+   directo a la salida: imprimir un valor no reserva memoria. */
+typedef struct { nx_strbuf* b; nx_bool out; } nx_sb;
 static char* nx_sb_room(nx_sb* s, nx_i64 n) {
   nx_i64 used, cap;
   if (!s->b) s->b = nx_strbuf_new(n < 64 ? 64 : n);
@@ -173,17 +184,15 @@ static char* nx_sb_room(nx_sb* s, nx_i64 n) {
   }
   return s->b->data + used;
 }
-static void nx_sb_put(nx_sb* s, const char* p, nx_i64 n) { if (n) { memcpy(nx_sb_room(s, n), p, (size_t)n); s->b->used += n; } }
-static void nx_sb_char(nx_sb* s, char c) { *nx_sb_room(s, 1) = c; s->b->used++; }
+static void nx_sb_put(nx_sb* s, const char* p, nx_i64 n) { if (s->out) nx_out_bytes(p, n); else if (n) { memcpy(nx_sb_room(s, n), p, (size_t)n); s->b->used += n; } }
+static void nx_sb_char(nx_sb* s, char c) { if (s->out) { nx_out_bytes(&c, 1); return; } *nx_sb_room(s, 1) = c; s->b->used++; }
 static void nx_sb_cstr(nx_sb* s, const char* p) { nx_sb_put(s, p, (nx_i64)strlen(p)); }
 static nx_str nx_sb_done(nx_sb* s) {
   nx_str r; if (!s->b || !s->b->used) { nx_free(s->b); s->b = 0; return nx_str_lit(""); }
   r.p = s->b->data; r.n = s->b->used; r.b = s->b; s->b = 0; return r;
 }
 
-/* Escribe lo construido en la salida, con salto de línea, y conserva el búfer para la próxima. */
-static nx_sb nx_line;
-static void nx_out_line(void) { nx_out_bytes(nx_line.b ? nx_line.b->data : "", nx_line.b ? nx_line.b->used : 0); if (nx_line.b) nx_line.b->used = 0; nx_out_end(); }
+#define NX_LINE (&(nx_sb){0, 1})
 static NX_NORETURN NX_COLD void nx_fail_str(nx_u64 at, const nx_str* s) { nx_fail(at, nx_str_cz(s)); }
 
 /* ---- Array<T>: { T* p; nx_i64 n, c; } ---- */

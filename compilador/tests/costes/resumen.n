@@ -1,0 +1,98 @@
+use std.memory;
+use std.fs;
+
+@derive(Format)
+struct Punto {
+    x: I64;
+    y: I64;
+}
+
+const pares: Array<I64> = comptime [2, 4, 6];
+
+trait Forma {
+    fn Area(self: view) -> I64;
+}
+
+fn Suma(xs: view Array<I64>) -> I64 with no_alloc {
+    var s = 0;
+    for x in xs {
+        s += x;
+    }
+    return s;
+}
+
+fn Hasta(n: view I64) -> Array<I64> {
+    var out = [0];
+    for i in 1..<n {
+        edit out.Push(i);
+    }
+    return out;
+}
+
+fn Saluda(nombre: view String) -> String {
+    return "Hola, {nombre}";
+}
+
+fn Rotulo(p: view Punto) -> String {
+    return "{p}";
+}
+
+gen fn Cuenta(n: view I64) -> I64 {
+    for i in 0..<n {
+        yield i;
+    }
+}
+
+fn Mayor<T: Order and Copy>(xs: view Array<T>) -> T {
+    var m = xs[0];
+    for x in xs {
+        if x > m {
+            m = x;
+        }
+    }
+    return m;
+}
+
+fn Total<F: Forma>(formas: view Array<F>) -> I64 {
+    var s = 0;
+    for f in formas {
+        s += f.Area();
+    }
+    return s;
+}
+
+fn Llena<R: memory.Region>(using: view R, n: view I64) -> I64 with no_heap_alloc {
+    var lista = memory.NewArray<I64, R>(using);
+    for i in 0..<n {
+        edit lista.Push(i);
+    }
+    return lista.Len();
+}
+
+fn Hanoi(n: view I64) -> Array<I64> {
+    if n == 0 {
+        return [];
+    }
+    var a = Hanoi(n - 1);
+    edit a.Push(n);
+    return a;
+}
+
+fn Main() {
+    Print(Suma(pares));
+    Print(Mayor(Hasta(4)));
+    Print(Saluda("Ana"));
+    Print(Rotulo(Punto(1, 2)));
+    for n in Cuenta(2) {
+        Print(n);
+    }
+    region r(capacity: 1024) {
+        Print(Llena(r, 5));
+    }
+    Print(Hanoi(3));
+    let doble = fn [](n: view I64) -> Array<I64> {
+        return [n, n];
+    };
+    Print(doble(4));
+    Print(fs.Exists("no está"));
+}

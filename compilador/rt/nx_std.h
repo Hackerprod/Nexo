@@ -431,9 +431,26 @@ static inline int64_t nx_parse_f64(const nx_str *s, double *out) {
         good = nx_digits(p, n, &at);
     }
     if (!good || at != n) return NX_PARSE_SYNTAX;
-    char *z = nx_str_cz(s);
+    /* Sin reservar memoria: se quitan los ceros de delante y, si aún es larguísimo, los dígitos a
+       partir del 800, que solo cuentan para saber si hay algo detrás (un double exacto tiene 767). */
+    char z[840];
+    int64_t i, k = 0, digits = 0, shift = 0, ex = 0;
+    bool point = false, rest = false, minus = false;
+    if (p[0] == '-') z[k++] = '-';
+    for (i = p[0] == '-'; i < n && p[i] != 'e' && p[i] != 'E'; i++) {
+        if (p[i] == '.') { point = true; continue; }
+        if (p[i] == '0' && !digits) { shift -= point; continue; }
+        if (digits < 800) { z[k++] = p[i]; digits++; shift -= point; } else { rest |= p[i] != '0'; shift += !point; }
+    }
+    if (!digits) z[k++] = '0';
+    if (rest) { z[k++] = '1'; shift--; }
+    if (i < n) {
+        i++;
+        if (p[i] == '+' || p[i] == '-') minus = p[i++] == '-';
+        for (; i < n; i++) if (ex < INT64_MAX / 100) ex = ex * 10 + (p[i] - '0');
+    }
+    snprintf(z + k, 24, "e%lld", (long long)((minus ? -ex : ex) + shift));
     double value = strtod(z, NULL);
-    nx_free(z);
     if (!isfinite(value)) return NX_PARSE_RANGE;
     *out = value;
     return 0;

@@ -66,15 +66,18 @@ Lo que el roadmap pide a esta fase y ya se ha hecho. Lo que falta está detrás.
 | T10 y P05 | `no_alloc` cuenta las regiones y `no_heap_alloc` no | CUMPLE | `t10_region_sin_monton` `t10_no_alloc_en_region` `t10_abrir_sin_reservar` |
 | T03 | Arenas: un identificador viejo o de otra arena no llega a ningún nodo, tampoco al agotar las generaciones | CUMPLE | `t03_arena` `t03_generaciones_agotadas` `t03_fabricar_identificador` `t03_identificador_de_otro_tipo` `t03_copiar_arena` `t03_cambiar_dentro_de_edit` |
 
+Rayos X de costes (P06 y T14): `nexo check --costs` dice dónde puede reservar cada función, por qué camino y con qué
+certeza. `tests/costes.rs` ejecuta los programas del repositorio contando las reservas y comprueba, instrucción a
+instrucción, que no hay ninguna donde se dijo que no, que la hay donde se dijo que siempre y que no pasan del máximo dicho.
+
 Lo que falta de F3, por lo que más aporta:
 
-1. Rayos X de costes: que `nexo check` diga dónde reserva cada función. En la consola ya lo dice `:cost`.
-2. `dyn`: guardar juntos valores de tipos distintos que cumplen un trait.
-3. Derivación en `comptime` completa: leer JSON a un struct propio, límites y nombres de campo.
-4. Secuencia y mapa persistentes, e historial con deshacer y límite de versiones (T13).
-5. Clonar una escena entera de una arena a otra, con sus enlaces corregidos.
-6. SIMD escrito a mano. En `Soa` el compilador de C ya junta varias filas por instrucción cuando puede.
-7. La alternativa sin reserva de la unicidad: solo hará falta si las listas llegan a compartir memoria (D09).
+1. `dyn`: guardar juntos valores de tipos distintos que cumplen un trait.
+2. Derivación en `comptime` completa: leer JSON a un struct propio, límites y nombres de campo.
+3. Secuencia y mapa persistentes, e historial con deshacer y límite de versiones (T13).
+4. Clonar una escena entera de una arena a otra, con sus enlaces corregidos.
+5. SIMD escrito a mano. En `Soa` el compilador de C ya junta varias filas por instrucción cuando puede.
+6. La alternativa sin reserva de la unicidad: solo hará falta si las listas llegan a compartir memoria (D09).
 
 De F2 faltan los paquetes locales con su manifiesto, el puente con Python, `nexo doc`, el servidor para editores (hecho a
 medias y aplazado) y las listas que se copian solo al cambiarlas (D09). Los generadores, `fmt`, `test` y la consola ya
