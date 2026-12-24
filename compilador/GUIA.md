@@ -1314,8 +1314,41 @@ lo demás, `http.Send(http.Method.Put, url, [], cuerpo)?`.
   `requestTimeoutMs` para quien tarda. Quien se pasa recibe 431, 413 o 408.
 - `Serve` vuelve cuando se pide cerrar: con Ctrl+C, con la señal de terminar o con `server.Stopper()`, que da algo que se puede
   llevar a cualquier parte y tiene `Stop()`. Deja de admitir conexiones y espera a las respuestas en curso, `graceMs` como mucho.
-- Los cuerpos son texto UTF-8: todavía no se pueden enviar ni recibir imágenes. `https://` tampoco está.
+- Los cuerpos son texto UTF-8. Para imágenes, archivos grandes o respuestas que se van haciendo, se leen y escriben por partes,
+  como se explica abajo. `https://` todavía no está.
 - `std.net` da la conexión TCP sin HTTP. Conexiones y puertos se cierran solos.
+
+**Rutas.** `Match` dice si es esa petición y da lo que hay en los huecos: `:id` es una parte de la ruta y `*archivo`, al final,
+todo lo que quede. Un `..` no entra en ningún hueco, así que nadie sale de la carpeta que sirves:
+
+```nexo
+use std.http;
+use std.http.{Request, Response};
+
+fn Atender(req: view Request) -> Result<Response, I64> {
+    match req.Match(http.Method.Get, "/libros/:id") {
+        Some(ruta) => {
+            return Ok(Response.Text(200, "libro {ruta.Get("id").Or("")}"));
+        },
+        None => {}
+    }
+    match req.Match(http.Method.Get, "/web/*archivo") {
+        Some(ruta) => {
+            return Ok(Response.Text(200, "archivo {ruta.Get("archivo").Or("")}"));
+        },
+        None => {}
+    }
+    return Ok(Response.Text(404, "No existe"));
+}
+
+fn Main() -> Result<(), I64> {
+    Print(Atender(Request(http.Method.Get, "/libros/7", "", [], "", ""))?.Body);
+    return Ok(());
+}
+```
+```salida
+libro 7
+```
 
 Si para contestar hay que esperar, por ejemplo a otro servidor, la función es `async` y mientras tanto se preparan otras
 respuestas. Está explicado en «Varias cosas a la vez»:
@@ -1336,6 +1369,49 @@ fn Main() -> Result<(), I64> {
 Dentro de una función `async` se usan `http.GetAsync`, `PostAsync` y `SendAsync`, y en `std.net`, `net.Open` y
 `listener.Next()`, que dan un `Stream` con los mismos nombres que `Connection`: `await edit c.ReadLine()?`. Las que no son
 `async`, como `http.Get`, paran a todas las tareas hasta acabar.
+
+**Por partes.** Con `http.AttendParts`, tu función recibe un `http.Exchange`: `Read` da el cuerpo a trozos, en `Bytes`, según
+llega, y `Start`, `WriteText` y `WriteBytes` van enviando la respuesta. Si el otro lado va despacio, esperan, así que un archivo
+enorme no llena la memoria. `Reply` contesta de una vez:
+
+```nexo no_run
+use std.fs;
+use std.http;
+use std.task;
+
+async fn Copiar(entrada: move http.Exchange) -> Result<(), I64> {
+    var x = move entrada;
+    if x.Request.Match(http.Method.Put, "/copia").IsNone() {
+        return await edit x.Reply(http.Response.Text(404, "No existe"));
+    }
+    var total = 0;
+    while true {
+        match await edit x.Read()? {
+            Some(parte) => {
+                fs.AppendBytes("copia.bin", parte)?;
+                total += Len(parte);
+            },
+            None => {
+                break;
+            }
+        }
+    }
+    await edit x.Start(200, [Entry("Content-Type", "text/plain")])?;
+    await edit x.WriteText("guardados ")?;
+    return await edit x.WriteText("{total} bytes");
+}
+
+fn Main() -> Result<(), I64> {
+    return task.Run(http.AttendParts(http.Bind("127.0.0.1:8080", maxBodyBytes: 1000000000)?, Copiar));
+}
+```
+
+- Si tu función devuelve un error antes de `Start`, se responde 500. Después ya no se puede: se corta, y quien recibe ve que
+  falta el final.
+- Con `Content-Length` en `Start`, el cuerpo tiene que medir eso; sin él, va en trozos (`chunked`).
+- `maxBodyBytes` cuenta el cuerpo entero, e `idleTimeoutMs`, lo que puede tardar cada parte.
+- Para pedir: `var r = await http.Open(url)?` da `Status`, `Header(nombre)` y `await edit r.Read()?`. Para enviar,
+  `var s = await http.Upload(url)?`, `await edit s.WriteBytes(b)?` y `await (move s).Answer()?`, que da lo mismo que `Open`.
 
 ## Varias cosas a la vez
 
@@ -2010,7 +2086,7 @@ Hay nombres que deja como están, y lo dice, porque cambiarlos cambiaría lo que
 | `std.random` | Números al azar repetibles: `New`, `Below`, `Between` |
 | `std.log` | Registro con niveles y campos: `Console`, `File`, `Memory`, `Hide` para secretos |
 | `std.json` | `Encode`, `EncodePretty`, `Parse` |
-| `std.http` | `Bind`, `Serve`, `Get`, `Post`, `Send`, `UrlEncode`; para `async`, `Attend`, `AttendAsync`, `GetAsync`, `PostAsync`, `SendAsync` |
+| `std.http` | `Bind`, `Serve`, `Get`, `Post`, `Send`, `UrlEncode`; para `async`, `Attend`, `AttendAsync`, `GetAsync`, `PostAsync`, `SendAsync`, y por partes `AttendParts`, `Open` y `Upload` |
 | `std.net` | Conexiones TCP: `Listen`, `Connect`; para `async`, `Open` y `Next` |
 | `std.task` | Trabajos `async`: `Run`, `Sleep`, `Yield`, `All`, `Timeout`, `NewMutex`, `NewChannel`, `Actor` |
 | `std.test` | Pruebas: `Check`, `NotEqual`, `Near`, `Contains`, `Value`, `Error`, `TempDir` y `Fixture` |
@@ -2036,6 +2112,7 @@ número y un servidor web con notas. Y los largos, de los que se puede copiar c�
 | `hoja.n` | Hoja de cálculo: fórmulas, valores guardados y ciclos entre celdas |
 | `maquina.n` | Ensamblador y máquina virtual, con límites y su pila en una región |
 | `cache.n` | Clave y valor por TCP, con caducidad; el reloj es un trait, y las pruebas usan uno de mentira |
+| `particulas.n` | Repartir un cálculo entre los procesadores: cada tarea lee el estado anterior y da su parte del nuevo |
 
 En `sha256.n`, el ejecutable lee unos 70 MB por segundo. En `calculo.n`, el ejecutable tarda lo mismo que C en simular cuerpos, y también en multiplicar matrices, aunque
 comprueba cada índice y cada cuenta. `medidas/calculo.c` es lo mismo en C. En `ejemplos/paquetes` hay un programa que usa una librería,

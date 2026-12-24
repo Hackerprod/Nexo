@@ -345,7 +345,16 @@ externs! {
     };
     "net_take" => |a, h| status(h.stream(a).and_then(|c| c.take(i(a, 1), i(a, 2))));
     "net_taken" => |a, h| { let r = h.stream(a).and_then(|c| c.taken()).map(|t| string(&t)); put(a, 1, r) };
-    "net_write" => |a, h| status(h.stream(a).and_then(|c| c.write(s(a, 1))));
+    "net_write" => |a, h| status(h.stream(a).and_then(|c| c.write(s(a, 1).as_bytes())));
+    "net_write_bytes" => |a, h| {
+        let Ext::Bytes(bytes) = &a[1] else { bad("Bytes") };
+        status(h.stream(a).and_then(|c| c.write(bytes)))
+    };
+    "net_some" => |a, h| match h.stream(a).and_then(|c| c.some(i(a, 1))) {
+        Ok(None) => Ext::Int(1),
+        Ok(Some(x)) => put(a, 2, Ok(Ext::Bytes(x))),
+        Err(e) => Ext::Int(e),
+    };
     "net_finish" => |a, h| { if let Ok(c) = h.stream(a) { c.finish(); } Ext::Unit };
     // Carpeta de la prueba en curso, o nada fuera de `nexo test`.
     "test_dir" => |_, _| string(&std::env::var("NEXO_TEST_DIR").unwrap_or_default());

@@ -1,0 +1,109 @@
+// §6.7, T24. Cuerpos por partes en los dos lados, con bytes que no son texto, y quien va deprisa espera a quien va despacio.
+//> 200 recibidos 1536000
+//> esperó: true
+//> 10240000
+//> 10240000
+//> Err(-9601)
+//> 200 hola cañón
+//> año123456
+//> 200 
+//> Ok(())
+//> Completed(Ok(()))
+use std.http
+use std.task
+
+fn Trozo(n: view I64) -> Bytes {
+    var b: Bytes = [];
+    for i in 0..<n { Push(edit b, (i % 256).WrappingU8()); }
+    return b;
+}
+// Un trozo empieza por el byte que toca, sea cual sea el corte.
+fn Mirar(total: edit I64, parte: view Bytes) {
+    if parte[0].WrappingI64() != total % 51200 % 256 or parte[Len(parte) - 1].WrappingI64() != (total + Len(parte) - 1) % 51200 % 256 { Fail("roto en {total}"); }
+    total += Len(parte);
+}
+
+async fn Responder(entra: move http.Exchange, escritos: move task.Mutex<I64>) -> Result<(), I64> {
+    var x = move entra;
+    match x.Request.Path {
+        "/subir" => {
+            var total = 0;
+            while true { match await edit x.Read()? { Some(parte) => { Mirar(edit total, parte); }, None => { break; } } }
+            return await edit x.Reply(http.Response.Text(200, "recibidos {total}"));
+        },
+        "/bajar" => {
+            await edit x.Start(200, [Entry("Content-Type", "application/octet-stream")])?;
+            let parte = Trozo(51200);
+            for i in 0..<200 {
+                await edit x.WriteBytes(parte)?;
+                with escritos.Lock() as n { n += Len(parte); }
+            }
+            return Ok(());
+        },
+        "/eco" => {
+            // Contesta mientras lee.
+            await edit x.Start(200)?;
+            while true {
+                match await edit x.Read()? { Some(parte) => { await edit x.WriteBytes(parte)?; }, None => { return Ok(()); } }
+            }
+            return Ok(());
+        },
+        _ => {
+            await edit x.Start(200, [Entry("Content-Length", "10")])?;
+            await edit x.WriteText("año")?;
+            return await edit x.WriteText("123456");
+        }
+    }
+}
+
+async fn Texto(r: move http.Incoming) -> Result<String, I64> {
+    var x = move r;
+    var todo: Bytes = [];
+    while true {
+        match await edit x.Read()? { Some(parte) => { for b in parte { Push(edit todo, b); } }, None => { return Ok("{x.Status} {todo.ToText()?}"); } }
+    }
+}
+
+async fn Cliente(base: view String, escritos: view task.Mutex<I64>) -> Result<(), I64> {
+    var sube = await http.Upload("{base}/subir")?;
+    let parte = Trozo(51200);
+    for i in 0..<30 { await edit sube.WriteBytes(parte)?; }
+    Print(await Texto(await (move sube).Answer()?)?);
+
+    // Sin leer, el servidor no puede escribirlo todo: 10 MB no caben en el camino.
+    var baja = await http.Open("{base}/bajar")?;
+    await task.Sleep(300);
+    var antes = 0;
+    with escritos.Lock() as n { antes = n; }
+    Print("esperó: {antes < 10240000}");
+    var total = 0;
+    while true { match await edit baja.Read()? { Some(parte) => { Mirar(edit total, parte); }, None => { break; } } }
+    Print(total);
+    with escritos.Lock() as n { Print(n); }
+
+    var eco = await http.Upload("{base}/eco", http.Method.Put, [Entry("Content-Length", "12")])?;
+    await edit eco.WriteText("hola ")?;
+    await edit eco.WriteText("")?;
+    await edit eco.WriteText("cañón")?;
+    Print(await edit eco.WriteText("de más"));
+    Print(await Texto(await (move eco).Answer()?)?);
+
+    Print((await http.GetAsync("{base}/justo")?).Body);
+    Print(await Texto(await http.Open("{base}/justo", http.Method.Head)?)?);
+    return Ok(());
+}
+
+async fn Programa() -> Result<(), I64> {
+    let server = http.Bind("127.0.0.1:0", maxBodyBytes: 100000000)?;
+    let base = "http://127.0.0.1:{server.Port()}";
+    let cierre = server.Stopper();
+    let escritos = task.NewMutex(0);
+    region r(capacity: 0) {
+        let s = r.Spawn(http.AttendParts(move server, fn [copy escritos](x: move http.Exchange) -> Future<Result<(), I64>> { return Responder(move x, escritos); }));
+        Print(await Cliente(base, escritos));
+        cierre.Stop();
+        Print(await move s);
+    }
+    return Ok(());
+}
+fn Main() -> Result<(), I64> { return task.Run(Programa()); }

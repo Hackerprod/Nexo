@@ -298,15 +298,23 @@ impl Stream {
         String::from_utf8(std::mem::take(&mut self.body)).map_err(|_| code::NOT_UTF8)
     }
 
-    pub fn write(&mut self, text: &str) -> Result<(), i64> { let r = self.push(text); self.settle(r) }
-    fn push(&mut self, text: &str) -> Result<(), i64> {
+    /// Lo que haya llegado, como mucho `max` bytes; espera si no hay nada. `None` si el otro lado terminó.
+    pub fn some(&mut self, max: i64) -> Result<Option<Vec<u8>>, i64> {
+        if !self.peek()? { return Ok(None); }
+        let n = usize::try_from(max).unwrap_or(0).clamp(1, self.buffer.len() - self.at);
+        self.at += n;
+        Ok(Some(self.buffer[self.at - n..self.at].to_vec()))
+    }
+
+    pub fn write(&mut self, bytes: &[u8]) -> Result<(), i64> { let r = self.push(bytes); self.settle(r) }
+    fn push(&mut self, text: &[u8]) -> Result<(), i64> {
         let end = self.end();
         while self.mid < text.len() {
             if !self.later {
                 let wait = match end { None => None, Some(end) => Some(left(end).ok_or(code::TIMEOUT)?) };
                 self.tcp.set_write_timeout(wait).map_err(|e| failure(&e))?;
             }
-            match self.tcp.write(&text.as_bytes()[self.mid..]) {
+            match self.tcp.write(&text[self.mid..]) {
                 Ok(0) => return Err(code::CUT),
                 Ok(n) => self.mid += n,
                 Err(e) if e.kind() == ErrorKind::Interrupted => {}

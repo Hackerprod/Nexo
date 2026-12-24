@@ -358,6 +358,7 @@ static void nx_far_retire(void) {
   nx_far_read();
   NX_ADD(&nx_home_n, -nx_home_n); nx_home_idle = 0;
   nx_free(nx_tk.slots); nx_free(nx_tk.spare.p); nx_tk.slots = 0; nx_tk.n = nx_tk.c = 0; memset(&nx_tk.spare, 0, sizeof nx_tk.spare);
+  if (nx_tk.leave) nx_tk.leave();
 }
 #else
 static nx_bool nx_task_short(void) { return 0; }

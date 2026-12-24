@@ -238,6 +238,9 @@ reparto está escrito en Nexo, en `std/task.n`.
 - **HTTP:** una tarea recibe conexiones y hasta `maxConnections` las atienden, y se hacen según hacen falta. La función del
   usuario la llama siempre la primera: por eso puede capturar con `edit`. Al cerrar se cancelan las que no piden nada, se espera a
   las demás `graceMs` y la región hace el resto.
+- **HTTP por partes:** la conexión y lo que falta por leer y escribir van en un `Wire`, que `Exchange` y el servidor comparten.
+  Quien lee o escribe se lo lleva entero y lo devuelve al acabar: si se cancela a medias, la conexión se cierra sola. La espera
+  a quien va despacio no necesita nada más, porque escribir ya espera a que quepa.
 
 ## Traits
 

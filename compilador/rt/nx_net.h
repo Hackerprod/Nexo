@@ -471,15 +471,15 @@ static inline int64_t nx_net_taken(const nx_res *r, nx_str *out) {
     return 0;
 }
 
-static inline int64_t nx_net_write(const nx_res *r, const nx_str *text) {
+static inline int64_t nx_net_push(const nx_res *r, const char *p, int64_t n) {
     NxNet *c = nx_net_of(r);
     if (!c || c->listener) return NX_OTHER_NET;
     int64_t end = nx_net_end(c);
-    while (c->mid < text->n) {
+    while (c->mid < n) {
         int64_t failed = c->later ? 0 : nx_net_wait(c->s, true, end);
         if (failed) return nx_net_settle(c, failed);
-        int64_t left = text->n - c->mid;
-        int64_t sent = send(c->s, text->p + c->mid, (int)(left > 1 << 30 ? 1 << 30 : left), NX_SEND_FLAGS);
+        int64_t left = n - c->mid;
+        int64_t sent = send(c->s, p + c->mid, (int)(left > 1 << 30 ? 1 << 30 : left), NX_SEND_FLAGS);
         if (sent >= 0) { c->mid += sent; continue; }
         int e = nx_net_errno();
         if (!nx_net_again(e)) return nx_net_settle(c, nx_net_failure(e));
@@ -487,6 +487,8 @@ static inline int64_t nx_net_write(const nx_res *r, const nx_str *text) {
     }
     return nx_net_settle(c, 0);
 }
+static inline int64_t nx_net_write(const nx_res *r, const nx_str *text) { return nx_net_push(r, text->p, text->n); }
+static inline int64_t nx_net_write_bytes(const nx_res *r, const nx_u8s *bytes) { return nx_net_push(r, (const char *)bytes->p, bytes->n); }
 
 /* Avisa de que no se escribe más y descarta un rato lo que quede por llegar, para que
  * el otro lado reciba la respuesta aunque siguiera enviando. */
@@ -601,6 +603,20 @@ static inline int64_t nx_net_peek(const nx_res *r) {
     int64_t got = nx_net_more(c, nx_net_end(c));
     return nx_net_settle(c, got < 0 ? got : got ? 0 : NX_END);
 }
+/* Lo que haya llegado, como mucho `max` bytes. */
+static inline int64_t nx_net_some(const nx_res *r, int64_t max, nx_u8s *out) {
+    int64_t code = nx_net_peek(r);
+    if (code) return code;
+    NxNet *c = nx_net_of(r);
+    nx_u8s b = {0};
+    b.n = b.c = max < 1 ? 1 : max < c->n - c->at ? max : c->n - c->at;
+    b.p = (uint8_t *)nx_alloc((size_t)b.n);
+    memcpy(b.p, c->p + c->at, (size_t)b.n);
+    c->at += b.n;
+    nx_free(out->p);
+    *out = b;
+    return 0;
+}
 
 #ifdef NX_USE_net_watch
 #ifdef _WIN32
@@ -677,7 +693,7 @@ static void nx_net_doze(nx_i64 ms) {
     }
 }
 #ifdef NX_THREADS
-static void nx_net_leave(void) { if (nx_shaker != NX_NO_SOCKET) nx_net_shut(nx_shaker); nx_free(nx_polled); }
+static void nx_net_leave(void) { if (nx_shaker != NX_NO_SOCKET) nx_net_shut(nx_shaker); nx_free(nx_polled); nx_shaker = NX_NO_SOCKET; nx_polled = 0; nx_polled_room = 0; }
 #endif
 /* La tarea que avanza ahora sigue cuando se pueda leer, o escribir, en esta conexión. */
 static inline void nx_net_watch(const nx_res *r, nx_bool write) {
