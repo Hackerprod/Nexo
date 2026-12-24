@@ -52,7 +52,7 @@ pub enum Forma { Punto, /* */ }
 pub const lados: I64 = comptime 4;
 pub type Radio = F64;
 extend String { /// En mayúsculas y con signo.
-  pub fn Gritar(self: view) -> String { return self; } }
+  pub fn Gritar(self: view) -> String with unrestricted { return self; } }
 fn Ayuda() { }
 ";
 
@@ -61,7 +61,7 @@ fn shapes(name: &str) -> PathBuf {
         ("formas/nexo.toml", "[package]\nname = \"formas\"\nversion = \"1.2.0\"\nroot = \"formas.n\"\n"),
         ("formas/formas.n", &FORMAS.replace("Punto, /* */", "Punto, // Sin tamaño.\n Caja(F64, F64), Texto(List<String>) ")),
         ("formas/color.n", "/// Un color.\npub enum Color { Rojo, Verde }\n"),
-        ("formas/oculto.n", "// Mide algo.\npub fn Medir(x: view F64) -> F64 { return x; }\n"),
+        ("formas/oculto.n", "// Mide algo.\npub fn Medir(x: view F64) -> F64 with unrestricted { return x; }\n"),
         ("app/nexo.toml", "[package]\nname = \"app\"\nversion = \"0.1.0\"\nroot = \"main.n\"\n\n[dependencies]\nf = { path = \"../formas\" }\n"),
         ("app/main.n", "fn Main() {\n    esto no compila\n}\n"),
     ])
@@ -82,7 +82,7 @@ formas
       Es formas.color.Color.
       Un color.
 
-  pub fn Medida(x: view F64) -> F64
+  pub fn Medida(x: view F64) -> F64 with unrestricted
       Es formas.oculto.Medir.
       Mide algo.
 
@@ -119,7 +119,7 @@ formas
 
   extend String
       Se activa con `use extension formas.String;`
-      pub fn Gritar(self: view) -> String
+      pub fn Gritar(self: view) -> String with unrestricted
           En mayúsculas y con signo.
 
 formas.color
@@ -188,6 +188,6 @@ fn the_library_is_there() {
     let (code, out, _) = doc(&dir, &["std.prelude.Push"]);
     assert!(code == 0 && out.contains("fn Push<T>(xs: edit List<T>, x: move T)\n      Añade al final."), "{out}");
     let (code, out, _) = doc(&dir, &["std.json.Parse", "--json"]);
-    assert!(code == 0 && out.contains("\"returns\":\"Result<Json, I64>\",\"contract\":null"), "{out}");
+    assert!(code == 0 && out.contains("\"returns\":\"Result<Json, I64>\",\"contract\":[\"no_block\",\"no_suspend\"]"), "{out}");
     assert_eq!(doc(&dir, &["std", "--json"]).0, 0);
 }

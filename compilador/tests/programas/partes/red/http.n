@@ -1,5 +1,5 @@
 use package.partes.Nuevo;
 @derive(Format)
 pub enum Peticion { Get(I64), Post }
-pub fn Codigo(p: view Peticion) -> I64 { return match p { Peticion.Get(n) => { value: n; }, Peticion.Post => { value: privado() + Nuevo().Valor(); } }; }
+pub fn Codigo(p: view Peticion) -> I64 with no_alloc, no_block, no_suspend, no_io { return match p { Peticion.Get(n) => { value: n; }, Peticion.Post => { value: privado() + Nuevo().Valor(); } }; }
 fn privado() -> I64 { return 2; }

@@ -40,7 +40,7 @@ fn Ordenar<T: Valorable and Copy>(cosas: edit List<T>) {
     }
 }
 
-pub fn Texto(a: view Almacen) -> String {
+pub fn Texto(a: view Almacen) -> String with no_block, no_suspend, no_io {
     var lineas: List<String> = [];
     var grupos = Agrupar(a);
     Ordenar(edit grupos);
@@ -63,7 +63,7 @@ pub fn Texto(a: view Almacen) -> String {
     return text.Join(lineas, "\n");
 }
 
-pub fn Csv(a: view Almacen) -> String {
+pub fn Csv(a: view Almacen) -> String with no_block, no_suspend, no_io {
     var lineas = ["codigo,nombre,existencias,valor"];
     for x in a.Todos() {
         edit lineas.Push(csv.Linea([x.Codigo, x.Nombre, "{x.Existencias}", modelo.Euros(x.Valor())]));

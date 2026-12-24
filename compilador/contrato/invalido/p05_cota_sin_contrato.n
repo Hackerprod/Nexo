@@ -1,0 +1,4 @@
+// P05, D11 §5.2. Una función recibida dice qué promete, también donde no es público.
+//! NX-E0417 `Call(view I64) -> I64`
+fn Aplicar<F: Call(view I64) -> I64>(f: view F) -> I64 { return f(1); }
+fn Main() { Print(Aplicar(fn(n: view I64) { return n; })); }

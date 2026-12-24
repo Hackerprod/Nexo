@@ -1,1 +1,1 @@
-pub fn F() { }
+pub fn F() with no_alloc, no_block, no_suspend, no_io { }

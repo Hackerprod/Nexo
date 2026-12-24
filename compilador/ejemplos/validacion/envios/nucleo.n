@@ -59,7 +59,7 @@ fn Numero<C: Campos>(c: view C, i: view I64, maximo: view I64) -> Result<I64, Mo
 }
 
 /// `guía;país;gramos;céntimos;entregado`, por ejemplo `A-17;MX;1250;1899;si`.
-pub fn LeerCampos<C: Campos>(c: view C) -> Result<Envio, Motivo> {
+pub fn LeerCampos<C: Campos>(c: view C) -> Result<Envio, Motivo> with unrestricted {
     if c.Cuantos() != 5 {
         return Err(Motivo.FaltanCampos(c.Cuantos()));
     }
@@ -86,7 +86,7 @@ pub struct EnLista {
     largo: I64;
 }
 
-pub fn Lista(largo: view I64 = 4096) -> EnLista {
+pub fn Lista(largo: view I64 = 4096) -> EnLista with no_block, no_suspend, no_io {
     return EnLista([], largo);
 }
 
@@ -129,11 +129,11 @@ pub struct EnRegion<R: Region> {
 }
 
 /// Lo que ocupa en la región un `Temporal` para líneas de hasta `largo` bytes.
-pub fn Capacidad(largo: view I64) -> I64 {
+pub fn Capacidad(largo: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io {
     return largo + 8 * (largo + 2) + 64;
 }
 
-pub fn Temporal<R: Region>(largo: view I64, using: view R) -> EnRegion<R> {
+pub fn Temporal<R: Region>(largo: view I64, using: view R) -> EnRegion<R> with no_heap_alloc, no_block, no_suspend, no_io {
     var letras = memory.NewList<U8>(using: using);
     var cortes = memory.NewList<I64>(using: using);
     edit letras.Reserve(largo);
@@ -226,13 +226,13 @@ pub struct Resumen {
 }
 
 /// Con más de `tope` líneas malas deja de leer.
-pub fn Nuevo(tope: view I64 = 1000000) -> Resumen {
+pub fn Nuevo(tope: view I64 = 1000000) -> Resumen with no_block, no_suspend, no_io {
     return Resumen(tope: tope, grupos: map.New<String, Grupo>(), vistas: map.New<String, I64>(), Rechazos: [], Leidas: 0);
 }
 
 extend Resumen {
     /// Lee las líneas de `datos`. Los campos de cada una pasan por `campos`.
-    pub fn Leer<C: Campos>(self: edit, campos: edit C, datos: view Bytes) {
+    pub fn Leer<C: Campos>(self: edit, campos: edit C, datos: view Bytes) with unrestricted {
         var inicio = 0;
         for i in 0..<datos.Len() {
             if datos[i] == 10 {
@@ -249,7 +249,7 @@ extend Resumen {
     }
 
     /// ¿Ha pasado de las líneas malas que admite?
-    pub fn Lleno(self: view) -> Bool {
+    pub fn Lleno(self: view) -> Bool with no_alloc, no_block, no_suspend, no_io {
         return self.Rechazos.Len() > self.tope;
     }
 
@@ -289,7 +289,7 @@ extend Resumen {
     }
 
     /// Los países, del que más ingresa al que menos.
-    pub fn Grupos(self: view) -> List<Grupo> {
+    pub fn Grupos(self: view) -> List<Grupo> with no_block, no_suspend, no_io {
         var todos = self.grupos.Values();
         edit todos.SortBy(fn(g: view) {
             return g.Pais;

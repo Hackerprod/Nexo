@@ -135,7 +135,7 @@ impl RBound {
         Some(match self {
             Self::Cap(c) => Self::Cap(*c),
             Self::Trait(t, a, eqs) => Self::Trait(*t, a.iter().map(|x| f(*x)).collect::<Option<_>>()?, eqs.iter().map(|(i, x)| Some((*i, f(*x)?))).collect::<Option<_>>()?),
-            Self::Call { calls, params, ret, mask } => Self::Call { mask: *mask, calls: *calls, params: params.iter().map(|(m, t)| Some((*m, f(*t)?))).collect::<Option<_>>()?, ret: f(*ret)? },
+            Self::Call { calls, params, ret, mask, rest } => Self::Call { mask: *mask, rest: *rest, calls: *calls, params: params.iter().map(|(m, t)| Some((*m, f(*t)?))).collect::<Option<_>>()?, ret: f(*ret)? },
         })
     }
     fn same_shape(&self, o: &Self) -> bool {

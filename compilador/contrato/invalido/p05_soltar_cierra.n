@@ -1,0 +1,4 @@
+// P05, D11 §9. Soltar la función cierra el recurso que lleva dentro.
+//! NX-E0415 `fn [move r]() { return 1; }`
+fn Gastar<F: Call() -> I64 with {call(no_io), drop(no_io)}>(f: move F) -> I64 with no_io { return f(); }
+fn Main() { let r = MockOpen(1); Print(Gastar(fn [move r]() { return 1; })); }

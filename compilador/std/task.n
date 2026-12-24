@@ -60,7 +60,7 @@ pub struct Group { ids: List<I64>; }
 
 // Hace un trabajo entero desde una función normal, con las tareas que lance, y da su resultado.
 // Bloquea este hilo hasta el final: dentro de otro trabajo se usa `await`, que deja pasar a los demás.
-pub fn Run<T>(work: move Future<T>) -> T {
+pub fn Run<T>(work: move Future<T>) -> T with unrestricted {
     RawOpen();
     let id = RawNew();
     RawKeep(id, move work);
@@ -143,7 +143,7 @@ fn Cancel<T, R: memory.Region>(handle: view TaskHandle<T, R>) { RawStop(handle.i
 
 extend TaskHandle<T, R> {
     // ¿Ha acabado ya? Entonces `await` no espera.
-    pub fn IsDone(self: view) -> Bool { return RawState(self.id) != 1; }
+    pub fn IsDone(self: view) -> Bool with no_block, no_suspend, no_io { return RawState(self.id) != 1; }
 }
 
 impl<T, R: memory.Region> Resource for TaskHandle<T, R> {
@@ -166,7 +166,7 @@ impl Resource for Group {
 }
 
 // Deja pasar a las demás durante ese tiempo.
-pub async fn Sleep(millis: view I64) {
+pub async fn Sleep(millis: view I64) with {create(no_block, no_suspend, no_io), resume(no_block, no_io), cancel(no_alloc, no_block, no_io), drop(no_alloc, no_block, no_suspend, no_io)} {
     let now = RawClock();
     let end = if millis > 9000000000000 then { value: now + 9000000000000; } else { value: now + millis; };
     while RawClock() < end {
@@ -176,13 +176,13 @@ pub async fn Sleep(millis: view I64) {
 }
 
 // Deja pasar a las demás una vez. En un cálculo largo, también es donde se nota si han pedido acabar.
-pub async fn Yield() {
+pub async fn Yield() with {create(no_block, no_suspend, no_io), resume(no_block, no_io), cancel(no_alloc, no_block, no_io), drop(no_alloc, no_block, no_suspend, no_io)} {
     RawWake(RawCurrent());
     RawPause();
 }
 
 // Espera a todas y da cómo acabó cada una, en su orden.
-pub async fn All<T, R: memory.Region>(handles: move List<TaskHandle<T, R>>) -> List<TaskOutcome<T>> {
+pub async fn All<T, R: memory.Region>(handles: move List<TaskHandle<T, R>>) -> List<TaskOutcome<T>> with {create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
     var left = move handles;
     var out: List<TaskOutcome<T>> = [];
     for i in 0..<Len(left) { Push(edit out, await Join(Replace(edit left[i], TaskHandle(id: 0)))); }
@@ -190,7 +190,7 @@ pub async fn All<T, R: memory.Region>(handles: move List<TaskHandle<T, R>>) -> L
 }
 
 // `work`, si acaba en ese tiempo; si no, se cancela y sale `None`.
-pub async fn Timeout<T>(work: move Future<T>, millis: view I64) -> Option<T> {
+pub async fn Timeout<T>(work: move Future<T>, millis: view I64) -> Option<T> with {create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
     region r(capacity: 0) {
         let h = r.Spawn(move work);
         let end = RawClock() + millis;
@@ -212,7 +212,7 @@ pub async fn Timeout<T>(work: move Future<T>, millis: view I64) -> Option<T> {
 //     with m.Lock() as v { v += 1 }
 pub struct Mutex<T> { value: T; }
 
-pub fn NewMutex<T>(value: move T) -> Mutex<T> { return Mutex(value: move value); }
+pub fn NewMutex<T>(value: move T) -> Mutex<T> with no_block, no_suspend, no_io { return Mutex(value: move value); }
 
 struct Lane<T> {
     // Los valores que esperan: `slots` es circular y no crece.
@@ -229,7 +229,7 @@ struct Lane<T> {
 // recibe, si está vacía. Copiarlo da otra puerta a la misma fila.
 pub struct Channel<T> { lane: Mutex<Lane<T>>; }
 
-pub fn NewChannel<T>(capacity: view I64) -> Channel<T> {
+pub fn NewChannel<T>(capacity: view I64) -> Channel<T> with no_block, no_suspend, no_io {
     if capacity < 1 { Fail("un canal necesita sitio para un valor por lo menos, y se pide para {capacity}"); }
     var slots: List<Option<T>> = [];
     for i in 0..<capacity { Push(edit slots, None); }
@@ -258,7 +258,7 @@ fn Take<T>(lane: edit Lane<T>) -> Option<T> {
 
 extend Channel<T> {
     // Err(-9801) si está cerrado: entonces nadie recibirá el valor.
-    pub async fn Send(self: view, value: move T) -> Result<(), I64> {
+    pub async fn Send(self: view, value: move T) -> Result<(), I64> with {create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
         var pending = Some(move value);
         while true {
             with self.lane.Lock() as l {
@@ -273,7 +273,7 @@ extend Channel<T> {
         }
     }
     // Lo envía sin esperar. Si no hay sitio, o está cerrado, lo devuelve.
-    pub fn TrySend(self: view, value: move T) -> Option<T> {
+    pub fn TrySend(self: view, value: move T) -> Option<T> with no_suspend {
         with self.lane.Lock() as l {
             if l.closed or l.count == Len(l.slots) { return Some(move value); }
             Put(edit l, move value);
@@ -281,7 +281,7 @@ extend Channel<T> {
         return None;
     }
     // `None` si está cerrado y ya no queda nada.
-    pub async fn Receive(self: view) -> Option<T> {
+    pub async fn Receive(self: view) -> Option<T> with {create(no_block, no_suspend, no_io), resume(no_io), cancel(unrestricted), drop(no_suspend)} {
         while true {
             with self.lane.Lock() as l {
                 if l.count > 0 or l.closed { return Take(edit l); }
@@ -291,22 +291,22 @@ extend Channel<T> {
         }
     }
     // Lo que haya ahora, sin esperar.
-    pub fn TryReceive(self: view) -> Option<T> {
+    pub fn TryReceive(self: view) -> Option<T> with no_suspend, no_io {
         with self.lane.Lock() as l { return Take(edit l); }
     }
     // Ya no se envía más. Lo que quedaba dentro todavía se recibe.
-    pub fn Close(self: view) {
+    pub fn Close(self: view) with no_suspend, no_io {
         with self.lane.Lock() as l {
             l.closed = true;
             WakeAll(edit l.takers);
             WakeAll(edit l.givers);
         }
     }
-    pub fn IsClosed(self: view) -> Bool {
+    pub fn IsClosed(self: view) -> Bool with no_suspend, no_io {
         with self.lane.Lock() as l { return l.closed; }
     }
     // Cuántos valores esperan ahora.
-    pub fn Len(self: view) -> I64 {
+    pub fn Len(self: view) -> I64 with no_suspend, no_io {
         with self.lane.Lock() as l { return l.count; }
     }
 }
@@ -320,7 +320,7 @@ extend Channel<T> {
 //
 // Atiende los mensajes de uno en uno, en orden. Al cerrarse el canal, acaba y da el estado. Para que
 // responda, el mensaje lleva un canal donde dejar la respuesta.
-pub async fn Actor<S, M, F: Call(edit S, move M) -> ()>(state: move S, inbox: move Channel<M>, action: move F) -> S {
+pub async fn Actor<S, M, F: Call(edit S, move M) -> () with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(state: move S, inbox: move Channel<M>, action: move F) -> S with {create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
     var s = move state;
     while true {
         match await inbox.Receive() {

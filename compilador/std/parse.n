@@ -2,6 +2,6 @@
 use std.text;
 
 // Cifras con un `-` delante si es negativo. Sin espacios, `+` ni separadores.
-pub fn I64(s: view String) -> Result<I64, I64> { return ReadI64(s); }
+pub fn I64(s: view String) -> Result<I64, I64> with no_alloc, no_block, no_suspend, no_io { return ReadI64(s); }
 // Como `-12.5` o `1.5e3`, siempre con punto. Da el decimal más cercano a lo escrito; si hay dos, el par.
-pub fn F64(s: view String) -> Result<F64, I64> { return text.ToF64(s); }
+pub fn F64(s: view String) -> Result<F64, I64> with no_block, no_suspend, no_io { return text.ToF64(s); }

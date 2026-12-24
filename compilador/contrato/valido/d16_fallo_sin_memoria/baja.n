@@ -1,6 +1,6 @@
 use std.mem;
 
-pub fn Probar() {
+pub fn Probar() with no_block, no_suspend {
     Print(mem.TryAllocate<I64>(1000000000000000000).IsErr());
     let b = mem.Allocate<I64>(1000000000000000000);
 }

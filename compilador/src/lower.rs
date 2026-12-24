@@ -1916,7 +1916,7 @@ impl<'c> Lower<'c> {
         if is_async { let held = params.iter().any(|(m, t)| by_ref(&self.c.types, *m, *t) || self.c.is_slice(*t)); ret = self.c.types.add(Ty::Future(ret, held)); }
         let id = self.c.closures.len();
         let func = self.c.funcs.len() as F;
-        self.c.closures.push(ClosureInfo { params: params.clone(), ret, caps: vec![], calls: Calls::Many, func, makes: None });
+        self.c.closures.push(ClosureInfo { params: params.clone(), ret, caps: vec![], calls: Calls::Many, heavy: false, func, makes: None });
         self.c.funcs.push(None);
         let ct = self.c.types.add(Ty::Closure(id));
         let mut w = Lower::new(self.c, self.module, self.env.clone());
@@ -2502,8 +2502,27 @@ impl<'c> Lower<'c> {
         Ok(())
     }
     /// ¿Cumple `t` esta cota? Lo que prometa no hacer se comprueba al final.
+    /// Lo que una cota exige de crear, copiar y soltar la función que recibe.
+    fn meets_rest(&mut self, t: T, want: Rest, s: Span) {
+        let at = self.given.iter().rev().find(|x| x.0 == t).map_or(s, |x| x.1);
+        let mut to = vec![];
+        let drop = crate::own::closing(self.c, t, &mut vec![], &mut to);
+        let (create, copy) = match *self.c.types.get(t) {
+            Ty::Closure(i) => (self.c.closures[i].heavy, self.c.copyable(t) && crate::own::deep(self.c, t)),
+            // De una recibida se sabe lo que dice su cota.
+            _ => { let r = self.c.call_rest(t); (r.create & crate::own::ALLOC == 0, r.copy & crate::own::ALLOC == 0) }
+        };
+        let alloc = |b: bool| if b { crate::own::ALLOC } else { 0 };
+        for (op, mask, bits) in [("create", want.create, alloc(create)), ("copy", want.copy, alloc(copy)), ("drop", want.drop, drop)] {
+            if mask & bits != 0 { self.c.promises.push(Promise { who: Node::Bits(bits), mask, at: At::Op(self.file, at, op) }); }
+        }
+        if want.drop == 0 { return; }
+        // Las que se piden desde un cuerpo genérico no tienen aún número: se miran al usarlo.
+        for who in to.into_iter().filter(|n| !self.env.open || !matches!(n, Node::Made(_))) { self.c.promises.push(Promise { who, mask: want.drop, at: At::Op(self.file, at, "drop") }); }
+    }
     fn meets(&mut self, t: T, b: &RBound, s: Span) -> Out<()> {
                 if self.c.satisfies(t, b) {
+                    if let RBound::Call { rest, .. } = *b && rest != Rest::default() { self.meets_rest(t, rest, s); }
                     if let RBound::Call { mask, .. } = *b && mask != 0 {
                         let at = At::Span(self.file, self.given.iter().rev().find(|x| x.0 == t).map_or(s, |x| x.1));
                         match *self.c.types.get(t) {

@@ -386,9 +386,9 @@ fn names_change_in_the_whole_program() {
     files(&d, &[
         ("prog.n", NAMES),
         ("red.n", "pub mod http;\n"),
-        ("red/http.n", "use package.comun;\npub fn leer_todo(cuantas_veces: view I64) -> I64 { return cuantas_veces * comun.doble_de(1); }\n"),
+        ("red/http.n", "use package.comun;\npub fn leer_todo(cuantas_veces: view I64) -> I64 with unrestricted { return cuantas_veces * comun.doble_de(1); }\n"),
         // Con marca UTF-8 y saltos de Windows: se quedan.
-        ("comun.n", "\u{feff}@derive(PartialEq)\r\npub struct punto { pub X: F64 }\r\npub fn doble_de(x: view I64) -> I64 { return x * 2; }\r\n"),
+        ("comun.n", "\u{feff}@derive(PartialEq)\r\npub struct punto { pub X: F64 }\r\npub fn doble_de(x: view I64) -> I64 with unrestricted { return x * 2; }\r\n"),
     ]);
     let before = ran(&d, &["run", "prog.n"]);
     assert_eq!(before.0, 0, "{before:?}");
@@ -402,7 +402,7 @@ fn names_change_in_the_whole_program() {
     assert_eq!(ran(&d, &["run", "prog.n"]), before);
     let new = read(&d, "prog.n");
     for w in ["use red.http.LeerTodo as leer;", "struct Caja<T, n: I64>", "Caja<I64, n: 4>", "fn Medir<T: ConArea>(cosa: view T) -> F64 where T: Copy", "type Salida = F64;", "cosa.AreaTotal(miFactor: 2.0)", "fn [view i](otraX: view I64)", "Some(elValor)", "// Mi_caja"] { assert!(new.contains(w), "falta {w}:\n{new}"); }
-    assert_eq!(read(&d, "comun.n"), "\u{feff}@derive(PartialEq)\r\npub struct Punto { pub X: F64 }\r\npub fn DobleDe(x: view I64) -> I64 { return x * 2; }\r\n");
+    assert_eq!(read(&d, "comun.n"), "\u{feff}@derive(PartialEq)\r\npub struct Punto { pub X: F64 }\r\npub fn DobleDe(x: view I64) -> I64 with unrestricted { return x * 2; }\r\n");
     assert_eq!(std::fs::read_dir(&d).unwrap().count(), 4, "sobran archivos temporales");
     // Ya no queda nada que cambiar.
     let (code, out, _) = ran(&d, &["fmt", "--fix-names", "prog.n"]);
@@ -459,7 +459,7 @@ fn what_others_see_keeps_its_name() {
 #[test]
 fn a_shared_module_changes_with_all_its_programs() {
     let d = folder("compartido");
-    let all = [("uno.n", "mod comun;\nfn Main() { Print(comun.dar_uno()); }\n"), ("dos.n", "mod comun;\nfn Main() { Print(comun.dar_uno() + 1); }\n"), ("comun.n", "pub fn dar_uno() -> I64 { return 1; }\n")];
+    let all = [("uno.n", "mod comun;\nfn Main() { Print(comun.dar_uno()); }\n"), ("dos.n", "mod comun;\nfn Main() { Print(comun.dar_uno() + 1); }\n"), ("comun.n", "pub fn dar_uno() -> I64 with unrestricted { return 1; }\n")];
     files(&d, &all);
     for (given, why) in [("uno.n", "`comun.n` es un módulo de `dos.n`"), ("comun.n", "`comun.n` es un módulo de `dos.n`")] {
         let (code, _, err) = ran(&d, &["fmt", "--fix-names", given]);
@@ -480,7 +480,7 @@ fn a_shared_module_changes_with_all_its_programs() {
 #[test]
 fn names_change_in_every_file_or_in_none() {
     let d = folder("solo-lectura");
-    let all = [("a.n", "mod b;\nfn Main() { b.dar_uno(); }\n"), ("b.n", "pub fn dar_uno() {}\n")];
+    let all = [("a.n", "mod b;\nfn Main() { b.dar_uno(); }\n"), ("b.n", "pub fn dar_uno() with unrestricted {}\n")];
     files(&d, &all);
     let lock = |on| { let mut r = std::fs::metadata(d.join("b.n")).unwrap().permissions(); r.set_readonly(on); std::fs::set_permissions(d.join("b.n"), r).unwrap(); };
     lock(true);
@@ -494,39 +494,73 @@ fn names_change_in_every_file_or_in_none() {
 #[test]
 fn contracts_are_added_where_they_are_missing() {
     let d = folder("contratos");
-    let src = "pub fn A() {}\npub fn B<T: Call(view I64) -> I64 with { call(no_io) }>(f: view T) -> I64 where T: Copy { return f(1); }\npub fn C() -> I64 with no_io { return 1; }\nfn D() {}\npub gen fn G() -> I64 { yield 1; }\npub struct S { pub X: I64 }\nextend S {\n    pub fn M(self: view) -> I64 { return 1; } // nota\n    fn N(self: view) {}\n}\npub trait R { fn F(self: view); }\nfn Main() {}\n";
+    let src = r#"pub fn A() {}
+pub fn B<T: Call(view I64) -> I64 with { call(no_io) }>(f: view T) -> I64 where T: Copy { return f(1); }
+pub fn C() -> I64 with no_io { return 1; }
+fn D<F: CallMut()>(f: edit F) { edit f(); }
+pub gen fn G() -> I64 { yield 1; }
+pub struct S { pub X: I64; pub F: dyn (Call() -> I64); f: dyn (Call() -> I64); }
+extend S {
+    pub fn M(self: view) -> I64 { return 1; } // nota
+    fn N(self: view) {}
+}
+pub trait R { fn F(self: view); fn P(self: view, f: view dyn (Call() -> I64)); }
+pub async fn H() -> I64 with no_io { return 1; }
+pub async fn J() -> I64 with { resume( no_io ) } { return 1; }
+pub async fn K() -> dyn (Call() -> I64) { let f: dyn (Call() -> I64) = fn() { return 1; }; return f; }
+fn Main() {}
+"#;
     files(&d, &[("a.n", src)]);
     let (code, _, err) = ran(&d, &["fmt", "--check", "--add-contracts", "a.n"]);
-    assert!(code == 1 && err.contains("a.n:1:8: `A` es pública y no dice su contrato\n") && err.matches("contrato").count() == 4, "{err}");
+    assert!(code == 1 && err.contains("a.n:1:8: `A` es pública y no dice qué promete\n") && err.lines().count() == 14, "{err}");
     let (code, out, err) = ran(&d, &["fmt", "--add-contracts", "a.n"]);
-    assert_eq!((code, out.as_str(), err.as_str()), (0, "formateado: a.n, con `with unrestricted` en 4 funciones\n1 archivo, 1 cambiado\n", ""));
+    assert_eq!((code, out.as_str(), err.as_str()), (0, "formateado: a.n, con 14 contratos más\n1 archivo, 1 cambiado\n", ""));
     let new = read(&d, "a.n");
-    for w in ["pub fn A() with unrestricted {}", "-> I64 with unrestricted where T: Copy {", "pub fn C() -> I64 with no_io {", "\nfn D() {}", "pub gen fn G() -> I64 with unrestricted {", "    pub fn M(self: view) -> I64 with unrestricted {", "    fn F(self: view);"] { assert!(new.contains(w), "falta {w}:\n{new}"); }
+    const ALL: &str = "Call() -> I64 with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}";
+    const ONE: &str = "Call() -> I64 with {call(unrestricted)}";
+    for w in ["pub fn A() with unrestricted {}", "with {create(unrestricted), copy(unrestricted), call(no_io), drop(unrestricted)}>(f: view T) -> I64 with unrestricted where T: Copy {", "pub fn C() -> I64 with no_io {",
+        "\nfn D<F: CallMut() with {call(unrestricted)}>(f: edit F) {", "pub gen fn G() -> I64 with unrestricted {", &format!("pub F: dyn ({ALL});"), &format!("    f: dyn ({ONE});"), "    pub fn M(self: view) -> I64 with unrestricted {",
+        "    fn F(self: view);", &format!("    fn P(self: view, f: view dyn ({ALL}));"), "pub async fn H() -> I64 with {create(unrestricted), resume(no_io), cancel(unrestricted), drop(unrestricted)} {",
+        "pub async fn J() -> I64 with {create(unrestricted), resume(no_io), cancel(unrestricted), drop(unrestricted)} {",
+        &format!("pub async fn K() -> dyn ({ALL}) with {{create(unrestricted), resume(unrestricted), cancel(unrestricted), drop(unrestricted)}} {{"), &format!("let f: dyn ({ONE}) = fn() {{")] { assert!(new.contains(w), "falta {w}:\n{new}"); }
     assert_eq!(ran(&d, &["check", "a.n"]).0, 0);
     assert_eq!(ran(&d, &["fmt", "--check", "--add-contracts", "a.n"]).0, 0);
-    // Sin pedirlo, no se añade.
+    // Sin pedirlo, no se añade: dar forma no juzga el programa.
     files(&d, &[("a.n", "pub fn A() {}\n")]);
     assert_eq!(ran(&d, &["fmt", "--check", "a.n"]).0, 0);
 }
 
-/// Añadirlos no cambia ningún programa del repositorio, ni la biblioteca deja de poder leerse.
+/// Todo lo que hay en el repositorio dice ya sus contratos, también la biblioteca.
 #[test]
-fn contracts_change_no_program() {
+fn nothing_lacks_a_contract() {
+    for (path, src) in corpus() {
+        // Los que se rechazan por eso, y el prototipo y las versiones de antes, que no se tocan.
+        let name = path.to_string_lossy().replace('\\', "/");
+        if ["NX-E1310", "NX-E0417", "NX-E1112", "NX-E1202"].iter().any(|c| src.contains(&format!("//! {c}"))) || name.contains("/corpus/") || name.contains("/compatibilidad/") { continue; }
+        let Ok(new) = nexo::contracts::add(0, &src) else { continue };
+        assert!(new.gaps.is_empty(), "{name}: {}", new.gaps[0].1);
+    }
+}
+
+/// Lo que promete la biblioteca es verdad, también de lo que está escrito fuera de Nexo, y en un programa con varios hilos.
+#[test]
+fn the_library_keeps_its_promises() {
     deep(|| {
-        let (mut programs, mut functions) = (0, 0);
-        for (path, src) in corpus() {
-            let Ok(new) = nexo::contracts::add(0, &src) else { continue };
-            assert!(nexo::contracts::add(0, &new.text).is_ok_and(|a| a.names.is_empty()), "{}", path.display());
-            functions += new.names.len();
-            if new.names.is_empty() { continue; }
-            let name = path.to_string_lossy();
-            let Ok(old) = nexo::check::compile(&name, &src, false) else { continue };
-            let after = nexo::check::compile(&name, &new.text, false).unwrap_or_else(|e| panic!("{name}: {}", e.1[0].msg));
-            assert!(old.funcs.iter().map(|f| &f.code).eq(after.funcs.iter().map(|f| &f.code)), "{name}");
-            programs += 1;
+        let mut c = nexo::check::Checker::library();
+        c.threads = true;
+        c.finish(nexo::check::Want::Check).unwrap();
+        let kept = nexo::own::kept(&mut c);
+        let bad = nexo::own::check_effects(&mut c);
+        assert!(bad.is_empty(), "{}", bad.iter().map(|d| format!("{}: {}", c.files[d.file as usize].0, d.msg)).collect::<Vec<_>>().join("\n"));
+        let mut open = 0;
+        for f in &c.fns {
+            let Some(w) = f.decl.with.as_ref().filter(|_| f.decl.public) else { continue };
+            let has = &kept[&(f.module, f.decl.name.span.start)];
+            open += (w.items[0].name == "unrestricted") as u32;
+            for i in w.items.iter().filter(|i| i.name != "unrestricted" && f.decl.external.is_some()) { assert!(has.contains(&i.name), "`{}` promete `{}` y cumple `{has}`", f.decl.name.name, i.name); }
         }
-        println!("{functions} funciones en {programs} programas");
-        assert!(functions > 200 && programs > 10, "{functions} y {programs}");
+        // `unrestricted` en todas partes no diría nada: se queda para lo que ejecuta código de quien llama.
+        assert!(open < 70, "{open}");
     });
 }
 
@@ -590,12 +624,14 @@ fn a_program_from_before_is_brought_up_to_date() {
     assert_eq!(ran(&d, &["fmt", "--migrate", "--check", "prog.n"]).0, 1);
     assert_eq!((read(&d, "prog.n"), read(&d, "cosas.n")), (OLD.to_owned(), other.to_owned()));
     let (code, out, err) = ran(&d, &["fmt", "--migrate", "prog.n"]);
-    assert!(code == 0 && err.is_empty() && out == "puesto al día: prog.n, en 15 sitios\npuesto al día: cosas.n, en 7 sitios\n", "{code}\n{out}{err}");
+    assert!(code == 0 && err.is_empty() && out == "puesto al día: prog.n, en 15 sitios\npuesto al día: cosas.n, en 10 sitios\n", "{code}\n{out}{err}");
     let mut want = OLD.to_owned();
     for (a, b) in [("<Array", "<List"), (" Array<T> }", " List<T> }"), ("(Array<Arbol>", "(List<Arbol>"), ("view Array", "view List"), ("-> Array", "-> List"), ("Region, RegionArray", "Region, RegionList"), ("-> RegionArray", "-> RegionList"),
         ("NewArray", "NewList"), ("r).ToArray", "r).ToList"), ("v.ToArray", "v.ToList"), ("FromArray", "FromList"), ("cosas.Array;", "cosas.List;")] { want = want.replace(a, b); }
     assert_eq!(read(&d, "prog.n"), want);
-    assert!(read(&d, "cosas.n") == other.replace("Array<", "List<"));
+    let mut want = other.replace("Array<", "List<");
+    for (a, b) in [("b: view I64) -> I64 {", "b: view I64) -> I64 with unrestricted {"), ("pub fn Junta(a: view List<I64>, b: view List<I64>) -> List<I64> {", "pub fn Junta(a: view List<I64>, b: view List<I64>) -> List<I64> with unrestricted {"), ("view) -> I64 {", "view) -> I64 with unrestricted {")] { want = want.replace(a, b); }
+    assert_eq!(read(&d, "cosas.n"), want);
     let (code, out, err) = ran(&d, &["run", "prog.n"]);
     assert_eq!((code, out.as_str(), err.as_str()), (0, "Array<T> JoinArrays 2 3 [4] 4\n[2, 4]\n[1, 2] 1 1\n[a]\n", ""));
     assert_eq!(ran(&d, &["fmt", "--migrate", "prog.n"]), (0, String::new(), String::new()));
@@ -617,5 +653,5 @@ fn what_cannot_be_brought_up_to_date_stays() {
     assert_eq!(ran(&d, &["fmt", "--migrate", "a.n", "b.n", "c.n"]).0, 1);
     assert!(read(&d, "a.n") == taken && read(&d, "c.n").contains("Array<I64>"));
     let (code, out, _) = ran(&d, &["fmt", "--migrate", "b.n", "c.n"]);
-    assert!(code == 0 && out == "puesto al día: c.n, en 1 sitio\n" && read(&d, "c.n").contains("view List<I64>"), "{out}");
+    assert!(code == 0 && out == "puesto al día: c.n, en 2 sitios\n" && read(&d, "c.n").contains("view List<I64>"), "{out}");
 }

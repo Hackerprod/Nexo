@@ -6,7 +6,7 @@ mod nucleo;
 mod informe;
 
 /// El informe en JSON de lo que hay en `datos`, con un envío por línea. Con más de `maxRechazos` líneas malas, un error.
-pub fn Resumir(datos: view Bytes, maxRechazos: view I64 = 1000, lineaMax: view I64 = 4096) -> Result<String, String> {
+pub fn Resumir(datos: view Bytes, maxRechazos: view I64 = 1000, lineaMax: view I64 = 4096) -> Result<String, String> with no_block, no_suspend, no_io {
     if maxRechazos < 0 or lineaMax < 16 or lineaMax > 1048576 {
         return Err("los límites no valen");
     }

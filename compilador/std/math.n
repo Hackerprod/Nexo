@@ -1,20 +1,20 @@
 // Matemáticas con F64.
 
-@extern("math_floor") pub fn Floor(x: view F64) -> F64;
-@extern("math_ceil") pub fn Ceil(x: view F64) -> F64;
+@extern("math_floor") pub fn Floor(x: view F64) -> F64 with no_alloc, no_block, no_suspend, no_io;
+@extern("math_ceil") pub fn Ceil(x: view F64) -> F64 with no_alloc, no_block, no_suspend, no_io;
 // Al entero más próximo; la mitad se aleja del cero.
-@extern("math_round") pub fn Round(x: view F64) -> F64;
-@extern("math_sqrt") pub fn Sqrt(x: view F64) -> F64;
-@extern("math_pow") pub fn Pow(base: view F64, exponent: view F64) -> F64;
-@extern("math_exp") pub fn Exp(x: view F64) -> F64;
-@extern("math_ln") pub fn Ln(x: view F64) -> F64;
-@extern("math_sin") pub fn Sin(x: view F64) -> F64;
-@extern("math_cos") pub fn Cos(x: view F64) -> F64;
-@extern("math_atan2") pub fn Atan2(y: view F64, x: view F64) -> F64;
+@extern("math_round") pub fn Round(x: view F64) -> F64 with no_alloc, no_block, no_suspend, no_io;
+@extern("math_sqrt") pub fn Sqrt(x: view F64) -> F64 with no_alloc, no_block, no_suspend, no_io;
+@extern("math_pow") pub fn Pow(base: view F64, exponent: view F64) -> F64 with no_alloc, no_block, no_suspend, no_io;
+@extern("math_exp") pub fn Exp(x: view F64) -> F64 with no_alloc, no_block, no_suspend, no_io;
+@extern("math_ln") pub fn Ln(x: view F64) -> F64 with no_alloc, no_block, no_suspend, no_io;
+@extern("math_sin") pub fn Sin(x: view F64) -> F64 with no_alloc, no_block, no_suspend, no_io;
+@extern("math_cos") pub fn Cos(x: view F64) -> F64 with no_alloc, no_block, no_suspend, no_io;
+@extern("math_atan2") pub fn Atan2(y: view F64, x: view F64) -> F64 with no_alloc, no_block, no_suspend, no_io;
 
 // Para enteros y decimales. `Min` y `Max` valen para todo lo que se ordena.
-pub fn Min<T: Order and Copy>(a: view T, b: view T) -> T { return if b < a then b else a; }
-pub fn Max<T: Order and Copy>(a: view T, b: view T) -> T { return if a < b then b else a; }
-pub fn Abs<T: Order and Copy and Neg<Output: T>>(x: view T) -> T { return if x < -x then -x else x; }
+pub fn Min<T: Order and Copy>(a: view T, b: view T) -> T with no_block, no_suspend, no_io { return if b < a then b else a; }
+pub fn Max<T: Order and Copy>(a: view T, b: view T) -> T with no_block, no_suspend, no_io { return if a < b then b else a; }
+pub fn Abs<T: Order and Copy and Neg<Output: T>>(x: view T) -> T with unrestricted { return if x < -x then -x else x; }
 
-pub fn Pi() -> F64 { return 3.141592653589793; }
+pub fn Pi() -> F64 with no_alloc, no_block, no_suspend, no_io { return 3.141592653589793; }

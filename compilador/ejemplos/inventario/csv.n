@@ -16,7 +16,7 @@ pub struct Tabla {
 }
 
 extend Fila {
-    pub fn Texto(self: view, columna: view String) -> Result<String, app.Error> {
+    pub fn Texto(self: view, columna: view String) -> Result<String, app.Error> with no_block, no_suspend {
         return self.valores.Get(columna).OrErr(app.Fail("línea {self.Linea}: falta la columna '{columna}'"));
     }
 }
@@ -55,7 +55,7 @@ fn Celdas(linea: view String) -> List<String> {
     return salida;
 }
 
-pub fn Leer(contenido: view String) -> Result<Tabla, app.Error> {
+pub fn Leer(contenido: view String) -> Result<Tabla, app.Error> with no_block, no_suspend {
     let lineas = contenido.Lines();
     if lineas.IsEmpty() {
         return Err(app.Fail("el archivo está vacío"));
@@ -79,14 +79,14 @@ pub fn Leer(contenido: view String) -> Result<Tabla, app.Error> {
     return Ok(tabla);
 }
 
-pub fn Escapar(celda: view String) -> String {
+pub fn Escapar(celda: view String) -> String with no_block, no_suspend, no_io {
     if celda.Contains(",") or celda.Contains("\"") {
         return "\"{celda.Replace("\"", "\"\"")}\"";
     }
     return celda;
 }
 
-pub fn Linea(celdas: view List<String>) -> String {
+pub fn Linea(celdas: view List<String>) -> String with no_block, no_suspend, no_io {
     return text.Join(celdas.Map(Escapar), ",");
 }
 

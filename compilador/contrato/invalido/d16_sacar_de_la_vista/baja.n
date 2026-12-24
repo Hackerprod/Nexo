@@ -1,5 +1,5 @@
 use std.mem;
-pub fn Probar() {
+pub fn Probar() with unrestricted {
     var b = mem.Allocate<I64>(4);
     mem.Init(edit b, 0, 1);
     let v: Slice<I64> = b[0..<1];

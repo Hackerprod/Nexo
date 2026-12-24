@@ -12,7 +12,7 @@ fn Con<T>(sitios: move mem.RawAllocation<T>) -> Comun<T> {
     return Comun(datos: mem.Disown(move sitios), cuenta: mem.Disown(move c));
 }
 
-pub fn Nueva<T>() -> Comun<T> {
+pub fn Nueva<T>() -> Comun<T> with no_block, no_suspend, no_io {
     return Con(mem.Allocate<T>(1));
 }
 
@@ -34,24 +34,24 @@ fn Soltar<T>(x: edit Comun<T>) {
 }
 
 extend Comun<T> {
-    pub fn Len(self: view) -> I64 {
+    pub fn Len(self: view) -> I64 with unrestricted {
         return self.datos.View(fn(b: view mem.RawAllocation<T>) -> I64 {
             return mem.Filled(b);
         });
     }
-    pub fn Get(self: view, i: view I64) -> T where T: Copy {
+    pub fn Get(self: view, i: view I64) -> T with unrestricted where T: Copy {
         return self.datos.View(fn(b: view mem.RawAllocation<T>) -> T {
             return b[i];
         });
     }
     // Cuántas copias comparten esta memoria.
-    pub fn Copias(self: view) -> I64 {
+    pub fn Copias(self: view) -> I64 with unrestricted {
         return self.cuenta.View(fn(c: view mem.RawAllocation<I64>) -> I64 {
             return mem.AtomicLoad(c, 0);
         });
     }
     // Si la memoria la tiene alguien más, antes la copia.
-    pub fn Push(self: edit, valor: move T) where T: Copy {
+    pub fn Push(self: edit, valor: move T) with unrestricted where T: Copy {
         let n = self.Len();
         if self.Copias() > 1 {
             var b = mem.Allocate<T>(n + 1);

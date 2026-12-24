@@ -1,0 +1,4 @@
+// P05, D13 §9 (M29). Una función pública dice qué promete, aunque sea nada.
+//! NX-E1310 `F`
+pub fn F() -> I64 { return 1; }
+fn Main() { Print(F()); }

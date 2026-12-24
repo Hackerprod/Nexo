@@ -12,11 +12,11 @@ pub enum Fallo {
 
 /// Suma dos enteros.
 /// Falla si se desborda.
-pub fn Sumar(a: view I32, b: view I32 = 2 * 5) -> I32 {
+pub fn Sumar(a: view I32, b: view I32 = 2 * 5) -> I32 with no_alloc, no_block, no_suspend, no_io {
     return a + b;
 }
 
-pub fn Saludo(nombre: view String, veces: view I64 = 1, from: view Bool = false) -> String {
+pub fn Saludo(nombre: view String, veces: view I64 = 1, from: view Bool = false) -> String with no_block, no_suspend, no_io {
     var s = "";
     for i in 0..<veces {
         s = "{s}hola {nombre} ";
@@ -27,7 +27,7 @@ pub fn Saludo(nombre: view String, veces: view I64 = 1, from: view Bool = false)
     return s;
 }
 
-pub fn Media(datos: view List<F64>) -> Result<F64, Fallo> {
+pub fn Media(datos: view List<F64>) -> Result<F64, Fallo> with no_alloc, no_block, no_suspend, no_io {
     if datos.Len() == 0 {
         return Err(Fallo.Vacia);
     }
@@ -41,11 +41,11 @@ pub fn Media(datos: view List<F64>) -> Result<F64, Fallo> {
     return Ok(t / F64(datos.Len()));
 }
 
-pub fn Bytes(d: view List<U8>) -> List<U8> {
+pub fn Bytes(d: view List<U8>) -> List<U8> with no_block, no_suspend, no_io {
     return d;
 }
 
-pub fn Buscar(xs: view List<String>, x: view String) -> Option<I64> {
+pub fn Buscar(xs: view List<String>, x: view String) -> Option<I64> with no_alloc, no_block, no_suspend, no_io {
     for i in 0..<xs.Len() {
         if xs[i] == x {
             return Some(i);
@@ -54,7 +54,7 @@ pub fn Buscar(xs: view List<String>, x: view String) -> Option<I64> {
     return None;
 }
 
-pub fn Decir(x: view Option<String> = None) {
+pub fn Decir(x: view Option<String> = None) with no_alloc, no_block, no_suspend {
     match x {
         Some(s) => {
             Print(s);
@@ -65,7 +65,7 @@ pub fn Decir(x: view Option<String> = None) {
     }
 }
 
-pub fn Nada() {}
+pub fn Nada() with no_alloc, no_block, no_suspend, no_io {}
 
 fn Privada() {}
 
@@ -79,42 +79,42 @@ impl Format for Roto {
     }
 }
 
-pub fn Bajar(n: view I64) -> I64 {
+pub fn Bajar(n: view I64) -> I64 with no_alloc, no_block, no_suspend, no_io {
     if n == 0 {
         return 0;
     }
     return 1 + Bajar(n - 1);
 }
 
-pub fn Avisa(n: view I64) {
+pub fn Avisa(n: view I64) with no_block, no_suspend {
     for i in 0..<n {
         Print("línea {i}");
     }
 }
 
-pub fn Rompe(n: view I64) -> Result<(), Roto> {
+pub fn Rompe(n: view I64) -> Result<(), Roto> with no_alloc, no_block, no_suspend, no_io {
     if n > 0 {
         return Err(Roto(n));
     }
     return Ok(());
 }
 
-pub fn Texto(n: view I64) -> Result<I64, String> {
+pub fn Texto(n: view I64) -> Result<I64, String> with no_block, no_suspend, no_io {
     if n > 0 {
         return Err("mal {n} ñ");
     }
     return Ok(n);
 }
 
-pub fn Leer(ruta: view String) -> Result<String, I64> {
+pub fn Leer(ruta: view String) -> Result<String, I64> with no_suspend {
     return fs.ReadText(ruta);
 }
 
-pub fn DobleC(x: view I32) -> I32 {
+pub fn DobleC(x: view I32) -> I32 with no_suspend {
     return Doble(x);
 }
 
-pub fn SumaC(n: view I32) -> I64 {
+pub fn SumaC(n: view I32) -> I64 with no_suspend {
     var t = 0;
     {
         var f = fn [edit t](x: view I32) -> () {
@@ -125,19 +125,19 @@ pub fn SumaC(n: view I32) -> I64 {
     return t;
 }
 
-pub fn Lista(xs: move List<Option<String>>, ys: view List<List<F32>> = [[1.5]]) -> List<List<F32>> {
+pub fn Lista(xs: move List<Option<String>>, ys: view List<List<F32>> = [[1.5]]) -> List<List<F32>> with no_block, no_suspend {
     Print(xs);
     return ys;
 }
 
-pub fn U(x: view U64, y: view I8 = -128, z: view U8 = 255) -> U64 {
+pub fn U(x: view U64, y: view I8 = -128, z: view U8 = 255) -> U64 with no_alloc, no_block, no_suspend, no_io {
     return x;
 }
 
-pub fn D(x: view F32) -> F32 {
+pub fn D(x: view F32) -> F32 with no_alloc, no_block, no_suspend, no_io {
     return x;
 }
 
-pub fn G(x: view F64 = 0.5) -> F64 {
+pub fn G(x: view F64 = 0.5) -> F64 with no_alloc, no_block, no_suspend, no_io {
     return x;
 }

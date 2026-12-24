@@ -40,14 +40,14 @@ pub struct IdMap<T> {
 
 extend IdMap<T> {
     // El nodo que en la copia hace de `id`. None si `id` ya no valía en la original.
-    pub fn Of(self: view, id: view Id<T>) -> Option<Id<T>> {
+    pub fn Of(self: view, id: view Id<T>) -> Option<Id<T>> with no_alloc, no_block, no_suspend, no_io {
         if id.owner != self.from or self.turns[id.slot] != id.turn {
             return None;
         }
         return Some(Id(self.to, id.slot, id.turn));
     }
     // Pasa un enlace a la copia. Si su nodo ya no estaba, queda en None.
-    pub fn Relink(self: view, link: edit Option<Id<T>>) {
+    pub fn Relink(self: view, link: edit Option<Id<T>>) with no_alloc, no_block, no_suspend, no_io {
         let new = match link {
             Some(id) => {
                 value: self.Of(id);
@@ -59,7 +59,7 @@ extend IdMap<T> {
         link = new;
     }
     // Lo mismo con una lista de enlaces: los que ya no llevaban a nada se quitan.
-    pub fn RelinkAll(self: view, links: edit List<Id<T>>) {
+    pub fn RelinkAll(self: view, links: edit List<Id<T>>) with no_block, no_suspend, no_io {
         var new: List<Id<T>> = [];
         for id in links {
             match self.Of(id) {
@@ -78,7 +78,7 @@ fn NextTag() -> I64;
 
 // `turns`: cuántas veces se usa un sitio antes de retirarlo, para que un `Id` viejo no vuelva a
 // valer. Solo hace falta cambiarlo en una prueba.
-pub fn New<T>(turns: view I64 = 4294967295) -> Arena<T> {
+pub fn New<T>(turns: view I64 = 4294967295) -> Arena<T> with no_block, no_suspend, no_io {
     if turns < 1 {
         Fail("una arena usa cada sitio al menos una vez, y se piden {turns}");
     }
@@ -86,7 +86,7 @@ pub fn New<T>(turns: view I64 = 4294967295) -> Arena<T> {
 }
 
 extend Arena<T> {
-    pub fn Insert(self: edit, value: move T) -> Id<T> {
+    pub fn Insert(self: edit, value: move T) -> Id<T> with no_suspend {
         self.count += 1;
         match Pop(edit self.free) {
             Some(slot) => {
@@ -100,26 +100,26 @@ extend Arena<T> {
             }
         }
     }
-    pub fn Has(self: view, id: view Id<T>) -> Bool {
+    pub fn Has(self: view, id: view Id<T>) -> Bool with no_alloc, no_block, no_suspend, no_io {
         return id.owner == self.tag and self.slots[id.slot].turn == id.turn and self.slots[id.slot].value.IsSome();
     }
     // Nodos vivos.
-    pub fn Len(self: view) -> I64 {
+    pub fn Len(self: view) -> I64 with no_alloc, no_block, no_suspend, no_io {
         return self.count;
     }
-    pub fn IsEmpty(self: view) -> Bool {
+    pub fn IsEmpty(self: view) -> Bool with no_alloc, no_block, no_suspend, no_io {
         return self.count == 0;
     }
 
     // Copia del nodo, o None si ya no está.
-    pub fn Get(self: view, id: view Id<T>) -> Option<T> where T: Copy {
+    pub fn Get(self: view, id: view Id<T>) -> Option<T> with no_block, no_suspend, no_io where T: Copy {
         if not self.Has(id) {
             return None;
         }
         return self.slots[id.slot].value;
     }
     // Pasa el nodo a `action` para que lo mire. Dice si estaba.
-    pub fn View<F: Call(view T) -> ()>(self: view, id: view Id<T>, action: move F) -> Bool {
+    pub fn View<F: Call(view T) -> () with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: view, id: view Id<T>, action: move F) -> Bool with unrestricted {
         if not self.Has(id) {
             return false;
         }
@@ -132,7 +132,7 @@ extend Arena<T> {
         return true;
     }
     // Pasa el nodo a `action` para que lo cambie. Dice si estaba.
-    pub fn Edit<F: CallMut(edit T) -> ()>(self: edit, id: view Id<T>, action: move F) -> Bool {
+    pub fn Edit<F: CallMut(edit T) -> () with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: edit, id: view Id<T>, action: move F) -> Bool with unrestricted {
         if not self.Has(id) {
             return false;
         }
@@ -145,7 +145,7 @@ extend Arena<T> {
         return true;
     }
     // Pasa dos nodos distintos a la vez. Falso si falta alguno o son el mismo.
-    pub fn EditTwo<F: CallMut(edit T, edit T) -> ()>(self: edit, first: view Id<T>, second: view Id<T>, action: move F) -> Bool {
+    pub fn EditTwo<F: CallMut(edit T, edit T) -> () with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: edit, first: view Id<T>, second: view Id<T>, action: move F) -> Bool with unrestricted {
         if first == second or not self.Has(first) or not self.Has(second) {
             return false;
         }
@@ -166,7 +166,7 @@ extend Arena<T> {
         self.slots[second.slot].value = move b;
         return true;
     }
-    pub fn Remove(self: edit, id: view Id<T>) -> Option<T> {
+    pub fn Remove(self: edit, id: view Id<T>) -> Option<T> with no_block, no_suspend, no_io {
         if not self.Has(id) {
             return None;
         }
@@ -180,20 +180,20 @@ extend Arena<T> {
     // Otra arena con una copia de cada nodo y sus propios `Id`. `relink` recibe cada nodo copiado y la
     // correspondencia, para que sus enlaces apunten a la copia: `ids.Of(viejo)`. Un enlace que no se
     // cambia sigue siendo de la original, y aquí no vale.
-    pub fn Clone<F: CallMut(edit T, view IdMap<T>) -> ()>(self: view, relink: move F) -> Arena<T> where T: Copy {
+    pub fn Clone<F: CallMut(edit T, view IdMap<T>) -> () with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: view, relink: move F) -> Arena<T> with unrestricted where T: Copy {
         let ids = self.NewIds();
         return self.CloneAs(ids, move relink);
     }
     // La correspondencia para un `CloneAs`, si hace falta fuera de `relink`: para saber qué nodo de
     // la copia es el que estaba elegido, por ejemplo.
-    pub fn NewIds(self: view) -> IdMap<T> {
+    pub fn NewIds(self: view) -> IdMap<T> with no_block, no_suspend, no_io {
         var turns: List<I64> = [];
         for s in self.slots {
             Push(edit turns, if s.value.IsSome() then s.turn else 0);
         }
         return IdMap(self.tag, NextTag(), move turns);
     }
-    pub fn CloneAs<F: CallMut(edit T, view IdMap<T>) -> ()>(self: view, ids: move IdMap<T>, relink: move F) -> Arena<T> where T: Copy {
+    pub fn CloneAs<F: CallMut(edit T, view IdMap<T>) -> () with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: view, ids: move IdMap<T>, relink: move F) -> Arena<T> with unrestricted where T: Copy {
         if ids.from != self.tag or ids.turns != self.NewIds().turns {
             Fail("la correspondencia es de otra arena, o de esta antes de cambiar");
         }
@@ -210,7 +210,7 @@ extend Arena<T> {
         return move out;
     }
     // Los nodos vivos, por orden de sitio.
-    pub fn Ids(self: view) -> List<Id<T>> {
+    pub fn Ids(self: view) -> List<Id<T>> with no_block, no_suspend, no_io {
         var out: List<Id<T>> = [];
         for i in 0..<Len(self.slots) {
             if self.slots[i].value.IsSome() {
@@ -219,7 +219,7 @@ extend Arena<T> {
         }
         return out;
     }
-    pub fn Clear(self: edit) {
+    pub fn Clear(self: edit) with no_suspend {
         for id in self.Ids() {
             Drop(edit self.Remove(id));
         }

@@ -1,0 +1,4 @@
+// P05, D11 §9. Copiar la función copia la lista que lleva dentro.
+//! NX-E0412 `fn [move xs]() { return xs.Len(); }`
+fn Dos<F: Call() -> I64 with {copy(no_alloc), call(unrestricted)} and Copy>(f: view F) -> I64 { let g = f; return g() + f(); }
+fn Main() { let xs = [1, 2]; Print(Dos(fn [move xs]() { return xs.Len(); })); }

@@ -1,0 +1,4 @@
+// P05, D11 §9. Sin prometerlo en la cota, soltar lo recibido puede hacer cualquier cosa.
+//! NX-E0415 `no_io`
+fn Gastar<F: Call() -> I64 with {call(no_io)}>(f: move F) -> I64 with no_io { return f(); }
+fn Main() { }
