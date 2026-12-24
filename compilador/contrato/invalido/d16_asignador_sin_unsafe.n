@@ -1,0 +1,5 @@
+// D16. Escribir un asignador pide el mismo módulo que usar lo que da.
+//! NX-E1601 `mem.Empty<I64>()`
+use std.mem;
+fn Vacio() -> mem.RawAllocation<I64> { return mem.Empty<I64>(); }
+fn Main() { }

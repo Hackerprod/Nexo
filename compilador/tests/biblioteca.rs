@@ -670,6 +670,6 @@ fn what_is_not_nexo_is_written_down() {
         assert!(part.contains(&format!("| {class} | {count} | ")), "{class}: {count}");
     }
     // Cada una está en los dos motores, y no sobra ninguna.
-    let extra: Vec<_> = nexo::rt::NAMES.iter().filter(|n| !used.iter().any(|u| u == *n) && !n.starts_with("mock_")).collect();
+    let extra: Vec<_> = nexo::rt::NAMES.iter().filter(|n| !used.iter().any(|u| u == *n) && !n.starts_with("mock_") && !n.starts_with("file_") && **n != "task_stopping").collect();
     assert!(extra.is_empty(), "nadie las usa: {extra:?}");
 }

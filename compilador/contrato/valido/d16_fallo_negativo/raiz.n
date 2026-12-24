@@ -1,0 +1,5 @@
+// D16. Un bloque no tiene sitios de menos.
+//x 101
+//~ fallo: un bloque no puede tener -1 sitios en baja.n:3:13
+unsafe mod baja;
+fn Main() { baja.Probar(); }

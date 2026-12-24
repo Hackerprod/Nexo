@@ -17,6 +17,7 @@ fuente .n -> lex -> parse (AST) -> check + lower (nombres, tipos, monomorfizaci�
 | `src/dynamic.rs`, `lower/dynamic.rs` | `dyn`: qué traits valen, qué tipos lleva y las funciones que miran cuál | lenguaje |
 | `src/lower/numbers.rs` | Métodos de los números: `Try`, `Wrapping`, `Saturating`, conversiones y bits | lenguaje |
 | `std/shared.n`, `std/persistent.n` | `Shared` y lo que se construye con él. En la IR, `TyDef::Shared`, `Unique` y `Alone` | lenguaje |
+| `src/raw.rs`, `lower/raw.rs`, `cgen/raw.rs`, `rt/nx_raw.h`, `std/mem.n`, `std/alloc.n` | Bloques de memoria sin iniciar y asignadores | lenguaje |
 | `src/split.rs`, `std/table.n` | Tablas por columnas | lenguaje |
 | `src/fmt.rs`, `naming.rs`, `rename.rs`, `contracts.rs` | `nexo fmt`, la convención de nombres, `--fix-names` y `--add-contracts` | herramientas |
 | `src/cost.rs` | `nexo check --costs`: dónde reserva cada función y con qué certeza | lenguaje |
@@ -48,8 +49,15 @@ El texto se hace todo en `std/prelude.n` con cinco piezas de fuera: leer un byte
 motores, y lo escrito en Nexo con lo que hace la biblioteca de Rust.
 
 Cada función externa se implementa en `src/rt.rs` (intérprete) y en `rt/nx_std.h` como `nx_text_byte_len` (nativo).
-Una ruta que no es Unicode viaja entre ellas como un `String` con marcas, un NUL y lo que no se pudo leer: `rt::marked` y
-`nx_mark_name`. Solo lo ven `std/fs.n`, que lo guarda en `Path`, y `std/cli.n`.
+Las que quedan, y por qué, están en CONTRATO.md, «Lo que la biblioteca no hace en Nexo»; una prueba mira que no falte ninguna.
+Una ruta que no es Unicode viaja entre ellas como un `String` con marcas, un NUL y lo que no se pudo leer: las ponen `rt::marked` y
+`nx_mark_name`, y las leen `Shown`, `RawBytes` y las demás de `std/prelude.n`. Solo lo ven `std/fs.n`, que lo guarda en `Path`, y `std/cli.n`.
+El texto de cada código de error está en `Explain`, también en el preámbulo. Lo que escribe un programa cuyo `Main` devuelve un código
+sale de `ReportOf`, que va siempre en el programa (`Program::report`) y lo llaman los dos motores.
+
+`std/math.n` calcula con tablas y sumas cortas. Cada resultado son los mismos bits en todos los sistemas, y por eso el C se compila con
+`-ffp-contract=off`. El error es de 0,56 veces la última cifra como mucho en 120.000 valores al azar de cada función, contra 0,52
+de la biblioteca de C de Linux.
 
 - Escalares por valor. `view` de un tipo compuesto: puntero de lectura. `edit`: puntero mutable. `move` o resultado:
   valor propio de quien lo recibe.
@@ -307,6 +315,20 @@ reparto está escrito en Nexo, en `std/task.n`.
 - En la IR, `TyDef::Regional` es una lista normal más su región. Se lee como la lista; solo `Push` y `Room` saben buscar
   sitio. El intérprete no guarda ahí los valores, pero lleva las mismas cuentas (`ir::layout`): se llena en el mismo punto.
 - **Arenas:** Nexo corriente. Lo único de fuera es un número distinto para cada una, `arena_tag`.
+
+## Bloques de memoria
+
+- `mem.RawAllocation<T>` es un tipo del compilador, `TyDef::Raw`, y todo lo que se hace con él es una instrucción, `Inst::Raw`, con
+  su `RawOp`. `raw.rs` traduce el nombre de cada `@extern` a la suya y guarda los bloques del intérprete, con los mismos textos de
+  fallo que `nx_raw.h`.
+- En C un bloque es como una lista, `{p, n, c}`: `n` son los sitios llenos seguidos desde el primero. Así `b[i]` con `i < n` cuesta
+  lo mismo que en una lista. Los llenos que van sueltos detrás se apuntan en un mapa de bits que está tras los valores, y
+  pasan a contar en `n` cuando se llena el hueco. Delante de los valores hay una cabecera con la dirección que dio `malloc`,
+  cuántos hay sueltos, la alineación y la marca del asignador. Un bloque sin sitios no tiene memoria.
+- `lower/raw.rs` decide dónde se puede: las funciones de `std.mem` que nombran `RawAllocation` y mirar `b[i]` piden un `unsafe mod`
+  o la biblioteca (NX-E1601). No se pueden usar como valor, porque una closure se saltaría esa pregunta.
+- `hooks.rs`: `prune` quita los cierres de un enum por el camino de una variante que no guarda nada, para que un asignador
+  escrito en Nexo pueda prometer `no_io` aunque no se sepa qué hace `T` al cerrarse.
 
 ## Contratos y constantes
 

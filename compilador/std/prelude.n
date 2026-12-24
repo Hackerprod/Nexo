@@ -883,6 +883,7 @@ fn Explain(code: view I64) -> String {
         -9604 => { return "encabezado no válido"; },
         -9605 => { return "demasiados encabezados"; },
         -9701 => { return "el registro está lleno"; },
+        -9901 => { return "no queda memoria"; },
         -9801 => { return "el canal está cerrado"; },
         _ => { return ""; },
     }

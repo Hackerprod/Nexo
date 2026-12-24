@@ -1,0 +1,7 @@
+// D16. Un asignador escrito en el programa: guarda los bloques que le devuelven y los vuelve a dar.
+//> 6 v0 v5
+//> 3 3
+//> 6 v0 v5
+//> 3 3
+unsafe mod reciclar;
+fn Main() { reciclar.Probar(); }

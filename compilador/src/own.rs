@@ -150,7 +150,7 @@ pub fn effects_of(c: &mut Checker, locals: &[Local], i: &Inst, to: &mut Vec<Node
         Inst::MakeRegional(..) | Inst::Room(..) => REGION,
         Inst::Unique(_) => ALLOC,
         Inst::MakeStruct(l, _) if matches!(*c.types.get(ty(l)), Ty::Adt(a, _) if [c.special.shared, c.special.common].contains(&Some(a))) => ALLOC,
-        Inst::Concat(..) | Inst::Push(..) | Inst::OpenRegion(..) => ALLOC,
+        Inst::Concat(..) | Inst::Push(..) | Inst::OpenRegion(..) | Inst::Raw(_, RawOp::Reserve | RawOp::Resize, ..) => ALLOC,
         // El texto de un String es él mismo.
         Inst::Format(_, p) => { let t = c.place_ty(locals, p); if c.types.has_param(t) || c.is_dyn(t) { ANY } else if t == STRING { 0 } else { ALLOC } }
         Inst::Print(p) => { let t = c.place_ty(locals, p); if c.types.has_param(t) { ANY } else { IO } }
@@ -243,7 +243,7 @@ pub fn doomed(c: &mut Checker, f: &Func) -> Vec<bool> {
 /// Los efectos que un cuerpo genérico tiene por sí mismo, sin contar lo que llama.
 pub fn own_effects(c: &mut Checker, f: &Func, draft: &mut Draft) {
     let mut f = f.clone();
-    crate::hooks::prune(&mut f, &mut |t| !c.types.scalar(t));
+    crate::hooks::prune(c, &mut f);
     let dead = doomed(c, &f);
     for (k, i) in f.code.iter().enumerate() {
         if dead[k] { continue; }

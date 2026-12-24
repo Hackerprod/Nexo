@@ -10,18 +10,31 @@
   con la carpeta, lo cambia todo de una vez en el programa y en sus módulos, sin tocar textos, comentarios ni la forma. Antes de
   escribir comprueba que el programa hace lo mismo. Guía: «Poner al día un programa».
 
-**Biblioteca**
+**Lenguaje y biblioteca**
 
+- **Memoria a mano.** En un `unsafe mod`, `std.mem` da bloques con sitios vacíos (`Allocate`, `Init`, `Take`, `Free`, `b[i]`) y
+  `std.alloc`, quien los reparte: `Heap`, `NewBudget` con un tope de bytes, o uno propio con el trait `Allocator`. Con eso se
+  escribe en Nexo una lista que crece, también de recursos. Todo se comprueba al ejecutar: un sitio vacío o fuera del bloque
+  para el programa y dice dónde. `mem.SizeOf<T>()` y `mem.AlignOf<T>()` valen en cualquier módulo. Guía: «Memoria a mano»;
+  ejemplo: `ejemplos/lista`.
+- Una función genérica que en un `match` trata el `None` aparte ya puede prometer `no_io`: antes se le contaba que cerraba lo que
+  ahí no hay.
 - **El texto y los números están escritos en Nexo.** Buscar, partir, recortar, cambiar, mayúsculas, letras con `Graphemes`, y leer y
   escribir números eran 23 funciones hechas dos veces, en Rust y en C. Hacen lo mismo, con los mismos errores. En un ejecutable, los
   decimales van de 2 a 10 veces más rápido y `Graphemes`, de 2 a 3; lo demás tarda entre lo mismo y el doble, siempre menos de
   una millonésima de segundo en un texto corto. En `nexo run`, que interpreta la biblioteca como el resto del programa, trabajar con texto es
   de 10 a 100 veces más lento que antes: 25 millonésimas por partir una línea en palabras. Para mucho texto, `nexo build`.
+- **`std.math`, los textos de los errores y las rutas, también en Nexo.** Son otras 17 funciones. `Exp`, `Ln`, `Pow`, `Sin`, `Cos` y `Atan2` dan
+  ahora exactamente lo mismo en Linux, en Windows, en `nexo run` y en un ejecutable. Antes cada sistema ponía las suyas, así que en
+  uno de cada 500 resultados cambia la última cifra. En un ejecutable tardan lo mismo que las de C, y con gcc `Exp` pasa de 3 a 6
+  milmillonésimas de segundo; en `nexo run`, de 10 a 70 millonésimas.
+- Lo que la biblioteca no hace en Nexo está contado en CONTRATO.md, función por función y con su motivo.
 - Leer una lista constante de números o textos no reserva memoria ni la crea cada vez.
 
 **Arreglado**
 
 - Con `executor: migrable`, dos tareas que añadían texto a copias del mismo `String` podían escribir una encima de la otra.
+- `nexo fmt --fix-names` se negaba a cambiar nombres en un programa con una constante que no es un número, como `0.0 / 0.0`.
 
 ## 0.7
 

@@ -1,0 +1,4 @@
+// D16. Lo que maneja un bloque se llama, no se pasa.
+//! NX-E1601 `mem.Capacity<I64>`
+unsafe mod baja;
+fn Main() { baja.Probar(); }

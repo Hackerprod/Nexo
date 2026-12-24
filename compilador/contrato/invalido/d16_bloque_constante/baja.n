@@ -1,0 +1,2 @@
+use std.mem;
+const B: mem.RawAllocation<I64> = comptime mem.Allocate<I64>(3);
