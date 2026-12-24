@@ -1,0 +1,86 @@
+// Lo que cuesta guardar versiones: `Array` y `Map` frente a los de `std.persistent`.
+// nexo build versiones.n && ./versiones
+use std.persistent.{PersistentList, PersistentMap};
+use std.time;
+
+struct Reloj {
+    desde: I64;
+}
+
+extend Reloj {
+    fn Dice(self: edit, que: view String) {
+        Print("{(time.Ticks() - self.desde) / 1000} µs  {que}");
+        self.desde = time.Ticks();
+    }
+}
+
+fn Main() {
+    let n = 1000000;
+    var suma = 0;
+    var r = Reloj(time.Ticks());
+    var xs: Array<I64> = [];
+    for i in 0..<n {
+        Push(edit xs, i);
+    }
+    edit r.Dice("Array: añadir un millón");
+    var ps = PersistentList<I64>.New();
+    for i in 0..<n {
+        edit ps.Push(i);
+    }
+    edit r.Dice("PersistentList: añadir un millón");
+    for i in 0..<n {
+        suma += xs[(i * 7919) % n];
+    }
+    edit r.Dice("Array: leer un millón, salteados");
+    for i in 0..<n {
+        suma += ps[(i * 7919) % n];
+    }
+    edit r.Dice("PersistentList: leer un millón, salteados");
+    for x in xs {
+        suma += x;
+    }
+    edit r.Dice("Array: recorrer");
+    for x in ps.Items() {
+        suma += x;
+    }
+    edit r.Dice("PersistentList: recorrer");
+    for i in 0..<n {
+        edit ps.Set((i * 7919) % n, i);
+    }
+    edit r.Dice("PersistentList: cambiar un millón, sin otras versiones");
+    var enteras: Array<Array<I64>> = [];
+    for i in 0..<100 {
+        Push(edit enteras, xs);
+        xs[(i * 7919) % n] = i;
+    }
+    edit r.Dice("Array: 100 veces guardar una versión y cambiar un elemento");
+    var versiones: Array<PersistentList<I64>> = [];
+    for i in 0..<1000 {
+        Push(edit versiones, ps);
+        edit ps.Set((i * 7919) % n, i);
+    }
+    edit r.Dice("PersistentList: 1000 veces guardar una versión y cambiar un elemento");
+    versiones = [];
+    edit r.Dice("PersistentList: soltar 1000 versiones");
+    ps = PersistentList<I64>.New();
+    edit r.Dice("PersistentList: soltar la última");
+    var m: Map<I64, I64> = NewMap();
+    for i in 0..<n {
+        edit m.Set(i, i);
+    }
+    edit r.Dice("Map: añadir un millón");
+    var pm = PersistentMap<I64, I64>.New();
+    for i in 0..<n {
+        edit pm.Set(i, i);
+    }
+    edit r.Dice("PersistentMap: añadir un millón");
+    for i in 0..<n {
+        suma += m.Get(i).Or(0);
+    }
+    edit r.Dice("Map: leer un millón");
+    for i in 0..<n {
+        suma += pm.Get(i).Or(0);
+    }
+    edit r.Dice("PersistentMap: leer un millón");
+    Print(suma);
+}

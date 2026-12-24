@@ -1,0 +1,5 @@
+// D09. Lo compartido no se saca con `move`: otra copia puede tenerlo.
+//! NX-E1105 `move a.Value`
+use std.shared.{Shared}
+struct D { x: Array<I64> }
+fn Main() { let a = Shared(D([1])); let b = move a.Value; }

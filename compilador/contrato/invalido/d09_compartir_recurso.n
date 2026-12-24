@@ -1,0 +1,4 @@
+// D09. Un recurso no se comparte: una copia no guardaría su estado.
+//! NX-E0201 `Shared(MockOpen(1))`
+use std.shared.{Shared}
+fn Main() { let a = Shared(MockOpen(1)); }

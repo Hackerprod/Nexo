@@ -101,7 +101,8 @@ impl Types {
                 let slot = &mut sol[*i as usize];
                 match slot { Some(s) => *s == actual, None => { *slot = Some(actual); true } }
             }
-            _ if pat == actual => true,
+            // Una función genérica que se llama a sí misma: el parámetro sale igual, y también hay que apuntarlo.
+            _ if pat == actual && !self.mentions(pat, owner) => true,
             // No se puede despejar: se comprueba después de sustituir.
             (Ty::Assoc { base, .. }, _) if self.mentions(*base, owner) => true,
             (Ty::Array(a), Ty::Array(b)) => self.unify(*a, *b, owner, sol),

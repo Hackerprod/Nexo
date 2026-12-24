@@ -23,6 +23,8 @@ impl Lower<'_> {
             ExprKind::Field(..) | ExprKind::Index(..) | ExprKind::Name(_) => { let v = self.place_expr(e, true)?; (if v.temp { Own::Owned } else { Own::View }, v) }
             _ => { let v = self.expr(e, None)?; (if matches!(v.k, VK::Place(_)) && !v.temp { Own::View } else { Own::Owned }, v) }
         };
+        // De lo compartido no se saca nada, aunque el resto sea de usar y tirar.
+        let own = if own == Own::Owned && let VK::Place(p) = &v.k && self.in_shared(p) { Own::View } else { own };
         let ty = v.ty;
         let p = if self.c.types.scalar(ty) && own != Own::Edit {
             let o = self.scalar(v);

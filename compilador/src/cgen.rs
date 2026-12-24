@@ -184,6 +184,7 @@ impl<'p> Gen<'p> {
                 TyDef::Array(e) if p.types[*e as usize] == TyDef::String => "nx_strs".into(),
                 TyDef::Array(e) if p.types[*e as usize] == TyDef::Int(IntKind::I64) => "nx_i64s".into(),
                 TyDef::Gen { func, .. } => format!("G{func}*"),
+                TyDef::Shared(_) => format!("P{t}"),
                 _ => {
                     let base = format!("nx_t_{}", mangle(&g.text(t as T)));
                     if used.insert(base.clone()) { base } else { format!("{base}_{t}") }
@@ -212,6 +213,7 @@ impl<'p> Gen<'p> {
             TyDef::Resource(name) | TyDef::Handle { name, .. } => name.clone(),
             TyDef::Region => "Region".into(),
             TyDef::Regional(a) => format!("Region{}", self.text(*a)),
+            TyDef::Shared(e) => format!("Shared<{}>", self.text(*e)),
         }
     }
     fn def(&self, t: T) -> &'p TyDef { &self.p.types[t as usize] }
@@ -297,7 +299,7 @@ impl<'p> Gen<'p> {
         match self.def(t) {
             TyDef::Unit => "0".into(),
             TyDef::String => format!("nx_str_cmp(&{a},&{b})"),
-            TyDef::Array(_) | TyDef::Struct { .. } | TyDef::Enum { .. } | TyDef::Closure { .. } => {
+            TyDef::Array(_) | TyDef::Shared(_) | TyDef::Struct { .. } | TyDef::Enum { .. } | TyDef::Closure { .. } => {
                 format!("{}(&{a},&{b})", self.helper(Helper::Cmp, t))
             }
             _ => format!("({a}<{b}?-1:{a}>{b})"),
@@ -391,6 +393,7 @@ impl<'p> Gen<'p> {
                 }
                 body + "return r;"
             }
+            TyDef::Shared(_) => "if(*a)(*a)->rc++;return *a;".into(),
             other => unreachable!("copia de {other:?}"),
         }
     }
@@ -408,6 +411,7 @@ impl<'p> Gen<'p> {
                 if each.is_empty() { "(void)a;".into() } else { format!("nx_i64 i;for(i=a->f0.n;i-->0;){{{each}}}") }
             }
             TyDef::Region => "nx_region_close(*a);".into(),
+            TyDef::Shared(e) => format!("S{t}* s=*a;if(s&&--s->rc==0){{{}nx_free(s);}}", self.drop(*e, "s->v")),
             TyDef::Struct { fields, .. } => fields.iter().enumerate().rev()
                 .map(|(i, (_, t))| self.drop(*t, &format!("a->f{i}"))).collect(),
             TyDef::Enum { variants, .. } => {
@@ -451,6 +455,7 @@ impl<'p> Gen<'p> {
                 let (a, b) = (format!("a->c{i}"), format!("b->c{i}"));
                 if *mode == CapMode::Ref { format!("if({a}!={b})return 0;") } else { format!("if(!{})return 0;", self.eq(*t, &a, &b)) }
             }).collect::<String>() + "return 1;",
+            TyDef::Shared(e) => format!("return {};", self.eq(*e, "(*a)->v", "(*b)->v")),
             other => unreachable!("igualdad de {other:?}"),
         }
     }
@@ -467,6 +472,7 @@ impl<'p> Gen<'p> {
                 let cases = self.cases(variants, |g, _, _, t, at| format!("c={};if(c)return c;", g.cmp(t, &format!("a->{at}"), &format!("b->{at}"))));
                 format!("int c;if(a->tag!=b->tag)return a->tag<b->tag?-1:1;switch(a->tag){{{cases}default:break;}}return 0;")
             }
+            TyDef::Shared(e) => format!("return {};", self.cmp(*e, "(*a)->v", "(*b)->v")),
             other => unreachable!("orden de {other:?}"),
         }
     }
@@ -482,6 +488,7 @@ impl<'p> Gen<'p> {
                 let cases = self.cases(variants, |g, _, _, t, at| g.hash(t, &format!("a->{at}")));
                 format!("h=nx_hash_u64(h,a->tag);switch(a->tag){{{cases}default:break;}}return h;")
             }
+            TyDef::Shared(e) => self.hash(*e, "(*a)->v") + "return h;",
             other => unreachable!("hash de {other:?}"),
         }
     }
@@ -515,6 +522,7 @@ impl<'p> Gen<'p> {
                 }
                 format!("switch(a->tag){{{cases}default:break;}}")
             }
+            TyDef::Shared(e) => self.format(*e, "(*a)->v", "b"),
             other => unreachable!("formato de {other:?}"),
         }
     }
@@ -530,6 +538,7 @@ impl<'p> Gen<'p> {
                     let c = &self.names[t];
                     let _ = writeln!(out, "typedef struct {c} {c};");
                 }
+                TyDef::Shared(_) => { let _ = writeln!(out, "typedef struct S{t} S{t};typedef S{t}* P{t};"); }
                 _ => {}
             }
         }
@@ -538,6 +547,7 @@ impl<'p> Gen<'p> {
         }
         let mut done = vec![false; self.p.types.len()];
         for t in 0..self.p.types.len() { self.define(t as T, &mut done, &mut out); }
+        for (t, d) in self.p.types.iter().enumerate() { if let TyDef::Shared(e) = d { let _ = writeln!(out, "struct S{t}{{nx_i64 rc;{} v;}};", self.c(*e)); } }
         // Lo que cabe en una región se cuenta igual al interpretar.
         for t in &self.p.types {
             if let TyDef::Regional(a) = t && let TyDef::Array(e) = self.def(*a) { let _ = writeln!(out, "NX_SAME_SIZE(sizeof({}),{});", self.c(*e), layout(&self.p.types, *e).0); }
@@ -740,6 +750,7 @@ impl<'p> Gen<'p> {
                 (Proj::Field(i), TyDef::Gen { func, .. }) => { text = format!("{text}->l{i}"); t = self.p.funcs[*func as usize].locals[*i as usize].ty; }
                 (Proj::Payload(v, i), TyDef::Enum { variants, .. }) => { let _ = write!(text, ".u.v{v}.f{i}"); t = variants[*v as usize].1[*i as usize]; }
                 (Proj::Field(0), TyDef::Regional(a)) => { text += ".f0"; t = *a; }
+                (Proj::Field(0), TyDef::Shared(e)) => { text += "->v"; t = *e; }
                 (Proj::Index(o) | Proj::At(o), TyDef::Array(e)) => {
                     let (index, big) = match o {
                         Opnd::Const(Const::Int(v)) => (int_literal(IntKind::I64, *v), false),
@@ -892,6 +903,10 @@ impl<'p> Gen<'p> {
                     format!("{{const nx_str* a[{}];{slots}{d}=nx_str_concat({},a);}}", list.len(), list.len())
                 }
             }
+            Inst::MakeStruct(l, ops) if let TyDef::Shared(e) = self.def(self.local(*l).ty) => {
+                let (d, t) = dest(self, l);
+                format!("{d}=(S{t}*)nx_alloc(sizeof(S{t}));{d}->rc=1;") + &self.fill([(format!("{d}->v"), &ops[0], *e)].into_iter())
+            }
             Inst::MakeStruct(l, ops) => {
                 let (d, t) = dest(self, l);
                 let TyDef::Struct { fields, close, .. } = self.def(t) else { unreachable!("MakeStruct") };
@@ -958,6 +973,13 @@ impl<'p> Gen<'p> {
                 let TyDef::Gen { func, .. } = self.def(t) else { unreachable!("Next") };
                 format!("{d}.tag={}({p},&{d}.u.v1.f0);", self.fname(*func))
             }
+            Inst::Unique(p) => {
+                let (p, t) = self.place(p, at);
+                let TyDef::Shared(e) = self.def(t) else { unreachable!("Unique") };
+                let own = self.copy(*e, &format!("{p}->v"));
+                format!("if({p}->rc>1){{S{t}* s=(S{t}*)nx_alloc(sizeof(S{t}));s->rc=1;s->v={own};{p}->rc--;{p}=s;}}")
+            }
+            Inst::Alone(l, p) => { let (d, _) = dest(self, l); let (p, _) = self.place(p, at); format!("{d}={p}->rc==1;") }
             Inst::Len(l, p) => { let (d, _) = dest(self, l); let (p, _) = self.place(p, at); format!("{d}={p}.n;") }
             Inst::Push(p, o) => {
                 let (p, t) = self.place(p, at);

@@ -124,6 +124,8 @@ pub struct Special {
     /// `RegionArray`.
     pub regional: Option<usize>,
     pub region: Option<usize>,
+    /// `Shared`: por fuera, un struct con el campo `Value`.
+    pub shared: Option<usize>,
 }
 impl Special { pub fn has(&self, a: usize) -> bool { [self.table, self.view, self.regional].contains(&Some(a)) } }
 
@@ -1304,7 +1306,7 @@ impl Checker {
         let tr = |m: &str, n: &str| match of(m, n) { Some(Item::Trait(t)) => Some(t), _ => None };
         Special {
             table: adt("table", "Table"), view: adt("table", "UniqueTableView"), soa: adt("table", "Soa"), layout: tr("table", "TableLayout"),
-            regional: adt("memory", "RegionArray"), region: tr("memory", "Region"),
+            regional: adt("memory", "RegionArray"), region: tr("memory", "Region"), shared: adt("shared", "Shared"),
         }
     }
     pub fn cap_trait(&self, c: Cap) -> usize { self.lang.caps.iter().find(|x| x.1 == c).unwrap().0 }
@@ -1678,11 +1680,13 @@ impl Checker {
         // `true`: ya mirado; `false`: se está mirando, así que volver a él es contenerse.
         fn walk(c: &mut Checker, t: T, state: &mut HashMap<T, bool>) -> R<()> {
             let Ty::Adt(b, args) = c.types.get(t).clone() else { return Ok(()) };
+            // Guarda un puntero, como un Array.
+            if Some(b) == c.special.shared { return Ok(()); }
             let done = state.get(&t).copied();
             if done == Some(true) { return Ok(()); }
             if done == Some(false) || c.types.too_deep(t) {
                 let d = &c.adts[b];
-                return Err(c.diag(d.module, d.decl.name.span, "NX-E1323", format!("`{}` se contiene a sí mismo y tendría tamaño infinito", d.decl.name.name)).help("pon la parte recursiva dentro de un `Array<…>`"));
+                return Err(c.diag(d.module, d.decl.name.span, "NX-E1323", format!("`{}` se contiene a sí mismo y tendría tamaño infinito", d.decl.name.name)).help("pon la parte recursiva dentro de un `Array<…>`, o de un `shared.Shared<…>` si lo van a compartir varias copias"));
             }
             state.insert(t, false);
             for v in 0..c.adts[b].parts.len() { for p in c.parts(b, &args, v) { walk(c, p, state)?; } }
@@ -2068,6 +2072,7 @@ impl Checker {
                 Ty::Array(e) => TyDef::Array(e),
                 Ty::Region(_) => TyDef::Region,
                 Ty::Adt(a, args) if Some(a) == self.special.regional => TyDef::Regional(self.array(args[0])),
+                Ty::Adt(a, args) if Some(a) == self.special.shared => TyDef::Shared(args[0]),
                 Ty::Adt(a, args) if let Some(cols) = self.columns(i as T) => {
                     let Ty::Adt(row, _) = *self.types.get(args[0]) else { unreachable!() };
                     let AdtBody::Struct(fs) = &self.adts[row].decl.clone().body else { unreachable!() };
@@ -2104,14 +2109,14 @@ impl Checker {
         while let Some(t) = stack.pop() {
             if std::mem::replace(&mut used[t as usize], true) { continue; }
             match &out[t as usize] {
-                TyDef::Array(e) | TyDef::Gen { item: e, .. } | TyDef::Regional(e) => stack.push(*e),
+                TyDef::Array(e) | TyDef::Gen { item: e, .. } | TyDef::Regional(e) | TyDef::Shared(e) => stack.push(*e),
                 TyDef::Struct { fields, .. } => stack.extend(fields.iter().map(|f| f.1)),
                 TyDef::Enum { variants, .. } => stack.extend(variants.iter().flat_map(|v| v.1.iter().copied())),
                 TyDef::Closure { caps, .. } => stack.extend(caps.iter().map(|c| c.2)),
                 _ => {}
             }
         }
-        for (d, u) in out.iter_mut().zip(used) { if !u && matches!(d, TyDef::Array(_) | TyDef::Struct { .. } | TyDef::Enum { .. } | TyDef::Closure { .. } | TyDef::Gen { .. } | TyDef::Regional(_)) { *d = TyDef::Unit; } }
+        for (d, u) in out.iter_mut().zip(used) { if !u && matches!(d, TyDef::Array(_) | TyDef::Struct { .. } | TyDef::Enum { .. } | TyDef::Closure { .. } | TyDef::Gen { .. } | TyDef::Regional(_) | TyDef::Shared(_)) { *d = TyDef::Unit; } }
         out
     }
 }

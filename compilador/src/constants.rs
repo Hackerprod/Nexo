@@ -101,6 +101,7 @@ impl Build<'_> {
         };
         let tys: Vec<T> = match (&self.p.types[t as usize], tag) {
             (TyDef::Struct { fields, .. }, _) => fields.iter().map(|f| f.1).collect(),
+            (TyDef::Shared(e), _) => vec![*e],
             (TyDef::Enum { variants, .. }, Some(v)) => variants[v as usize].1.clone(),
             _ => unreachable!(),
         };

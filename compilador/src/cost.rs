@@ -49,6 +49,12 @@ pub fn cause(c: &mut Checker, locals: &[Local], i: &Inst, e: u8) -> Option<Cause
         Inst::OpenRegion(..) => is("open_region", "abre una región", "abrir una región", Verified, Some(1)),
         Inst::Push(..) => is("grow_list", "amplía una lista", "ampliar una lista", Estimated, Some(1)),
         Inst::MakeArray(..) => is("new_list", "crea una lista", "crear una lista", Verified, Some(1)),
+        Inst::MakeStruct(..) => is("new_shared", "pone un valor en memoria compartida", "poner un valor en memoria compartida", Verified, Some(1)),
+        Inst::Unique(p) => {
+            let t = c.place_ty(locals, p);
+            let flat = matches!(c.types.get(t).clone(), Ty::Adt(_, x) if !own::deep(c, x[0]));
+            is("unshare", "copia lo compartido si lo tiene alguien más", "copiar lo compartido si lo tiene alguien más", Estimated, flat.then_some(1))
+        }
         Inst::MakeGen(..) => is("new_generator", "crea un generador", "crear un generador", Verified, Some(1)),
         Inst::Copy(l, _) => {
             // Copiar una lista de valores sueltos es un solo bloque.
@@ -67,7 +73,7 @@ pub fn cause(c: &mut Checker, locals: &[Local], i: &Inst, e: u8) -> Option<Cause
 }
 
 /// Usar una constante con listas las vuelve a crear, también con su valor ya calculado.
-fn constant() -> Cause { Cause { kind: "constant", says: "crea la lista de una constante".into(), may: "crear la lista de una constante".into(), sure: Sure::Estimated, most: None } }
+fn constant() -> Cause { Cause { kind: "constant", says: "crea la lista o el valor compartido de una constante".into(), may: "crear la lista o el valor compartido de una constante".into(), sure: Sure::Estimated, most: None } }
 
 /// Un sitio de una función donde se reserva, o desde donde se llega a uno.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,7 +132,7 @@ fn loops(f: &Func) -> Vec<bool> {
 pub fn draft(c: &mut Checker, f: &Func, dead: &[bool], draft: &mut Draft) {
     let again = loops(f);
     // Aquí un método de un trait se llama con un número que no es el suyo: por eso se mira el tipo.
-    let fixed: Vec<(F, T)> = (0..c.consts.len()).filter_map(|k| { let t = c.consts[k].decl_ty; Some((c.consts[k].func.filter(|_| own::deep(c, t))?, t)) }).collect();
+    let fixed: Vec<(F, T)> = (0..c.consts.len()).filter_map(|k| { let t = c.consts[k].decl_ty; Some((c.consts[k].func.filter(|_| own::builds(c, t))?, t)) }).collect();
     for (n, i) in f.code.iter().enumerate() {
         if dead[n] { continue; }
         let at = Span { start: f.locs[n].start, end: f.locs[n].end };

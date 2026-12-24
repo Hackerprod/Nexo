@@ -1,0 +1,5 @@
+// D09, T11. Mientras dura la vista exclusiva no nace otra copia.
+//! NX-E1105 `a`
+use std.shared.{Shared}
+struct D { x: Array<I64> }
+fn Main() { var a = Shared(D([1])); with a.PrepareUnique() as v { let b = a; v.x[0] = 1; } }

@@ -23,6 +23,10 @@
 - `@derive(JsonDecode)` y `json.Decode<Cliente>(texto)`: un JSON se lee directamente como un tipo tuyo, con sus tipos y rangos
   comprobados, y el error dice el sitio: `clientes[2].edad: 300 no está entre 0 y 255`. Los enteros pequeños y `F32` se
   escriben también. Está en `GUIA.md`, «JSON y red».
+- `std.persistent`: `History` guarda versiones de un valor para deshacer y rehacer, con un límite. `PersistentList` y
+  `PersistentMap` comparten memoria entre versiones: guardar una de un millón de elementos y cambiar uno cuesta 0,002 ms, y no 2.
+- `std.shared`: `Shared(x)` es un valor que comparten todas sus copias hasta que una lo cambia, con `PrepareUnique` o, sin
+  reservar nunca, con `TryEdit`. Están en `GUIA.md`, «Muchas versiones de lo mismo».
 - `nexo check programa.n --expand` enseña el código que escribe cada `@derive` de JSON, listo para copiar y cambiar.
 - Las funciones de un trait que no actúan sobre un valor se llaman por el tipo: `T.Nuevo()` y `I64.FromJson(dato)`.
 - Imprimir un struct, un enum o una lista ya no reserva memoria. Usar una constante de texto, tampoco, y `no_alloc` lo sabe.
@@ -31,6 +35,8 @@ Los programas sin `nexo.toml` no cambian en nada.
 
 **Corregido**
 
+- Una función genérica que se llamaba a sí misma con un tipo que lleva dentro el suyo, como `Nodos(h)` con un `Arbol<T>`, no
+  compilaba sin escribir los tipos.
 - `parse.F64` y leer números de un JSON reservaban memoria sin decirlo. Ya no reservan.
 - `no_alloc` dejaba pasar las funciones de `std.fs` y `std.net` que preparan una ruta para el sistema, y
   `text.FromBytes` y `text.FromScalars`. Ahora las rechaza: un programa que lo prometía no lo cumplía.

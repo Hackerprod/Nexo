@@ -31,6 +31,7 @@ CUMPLE: pasan todos sus programas. PARCIAL: pasa una parte. FALTA: no pasa ningu
 | D07 | Enteros que avisan, dan la vuelta o se quedan en el límite | CUMPLE | `d07_enteros_try` `d07_enteros_modulares` `d07_enteros_saturados` `d07_try_en_cadena` `d07_modular_sin_signo` `d07_saturado_en_los_limites` `d07_decimal_enorme` `t07_repetir_sin_memoria` |
 | D08 y T17 | Traits con `impl` explícito, métodos por defecto y cotas | CUMPLE | `d08_trait_nominal` `d08_metodo_por_defecto` `d08_where` `d08_impl_condicional` `d08_instancias_por_tipo` `d08_sin_conformidad` `d08_falta_metodo` `d08_metodo_de_mas` `d08_firma_distinta` `d08_requisito_no_pedido` `d08_comparar_sin_cota` `d08_metodo_por_defecto_llama_a_otro` `d08_generico_con_tres_cotas` `d08_trait_generico` |
 | D08 | Funciones de un trait que se llaman por el tipo: `T.Nuevo()` | CUMPLE | `d08_funcion_de_trait` `d08_funcion_de_trait_sin_cota` `d08_metodo_sin_valor` `d08_self_fuera_de_trait` |
+| D08 | Una función genérica recursiva deduce sus tipos | CUMPLE | `d08_generico_recursivo` |
 | D08 | Tipos asociados | CUMPLE | `d08_tipo_asociado` `d08_tipo_asociado_fijado` `d08_tipo_asociado_con_cota` `d08_falta_tipo_asociado` `d08_tipo_asociado_distinto` `d08_tipo_asociado_sin_cota` `d08_asociado_en_struct_generico` `d08_resultado_de_otro_tipo` `d08_asociado_desconocido` `d08_asociado_repetido` |
 | D08 | Parámetros constantes | CUMPLE | `d08_parametro_constante` `d08_constante_distinta` `d08_constante_bool` `d08_constante_como_tipo` |
 | D08 y T17 | Operadores de tipos propios: `+ - * / %`, signo, `+=`, `==`, `x[k]` y cómo se muestra | CUMPLE | `d08_sumar_propio` `d08_mas_igual_propio` `d08_suma_generica` `d08_igualdad_propia` `d08_format_propio` `d08_indice_propio` `d08_sumar_sin_cota` `d08_operador_ausente` `d08_mas_igual_sobre_let` `d08_todos_los_operadores` `d08_orden_propio` `d08_hash_propio` `d08_indice_en_cadena` `d08_operando_equivocado` `d08_operador_de_la_cota` |
@@ -69,6 +70,9 @@ Lo que el roadmap pide a esta fase y ya se ha hecho. Lo que falta está detrás.
 | T10 | Nada de una región sale de ella: directo, en un campo, un error, una closure, un `value:`, un generador u otra región | CUMPLE | `t10_escape_directo` `t10_escape_a_region_ajena` `t10_escape_en_campo` `t10_escape_en_error` `t10_escape_en_closure` `t10_closure_que_presta` `t10_escape_en_valor` `t10_generador_con_region` `t10_mezclar_regiones` `t10_guardar_la_region` `t10_soltar_la_region` `t10_lista_que_no_es_array` `t10_dos_veces_la_misma` `t10_region_inventada` |
 | T10 y P05 | `no_alloc` cuenta las regiones y `no_heap_alloc` no | CUMPLE | `t10_region_sin_monton` `t10_no_alloc_en_region` `t10_abrir_sin_reservar` |
 | T03 | Arenas: un identificador viejo o de otra arena no llega a ningún nodo, tampoco al agotar las generaciones | CUMPLE | `t03_arena` `t03_generaciones_agotadas` `t03_fabricar_identificador` `t03_identificador_de_otro_tipo` `t03_copiar_arena` `t03_cambiar_dentro_de_edit` |
+| D09 y T01 | `Shared`: un valor compartido por varias copias que se separa al cambiarlo, siempre a la vista | CUMPLE | `d09_compartir` `d09_cambiar_lo_compartido` `d09_sacar_lo_compartido` `d09_compartir_recurso` `d09_compartir_sin_abrir` |
+| T04 y T11 | Preparar algo compartido puede copiar y `no_alloc` lo rechaza; la alternativa sin reserva da la vista o dice que no | CUMPLE | `t04_preparar_en_no_alloc` `t11_editar_si_es_unico` `t11_copiar_durante_la_vista` |
+| D09 y T13 | Lista y mapa persistentes, e historial con deshacer, rehacer, ramas y límite de versiones | CUMPLE | `d09_lista_y_mapa_persistentes` `t13_historial` `t13_versiones_al_azar` `t13_historial_de_recursos` |
 | D08 | `dyn Trait` y `dyn (A and B)`: valores y funciones de tipos distintos juntos, sin copiar al prestar y cerrando cada uno lo suyo | CUMPLE | `d08_dyn_capacidades` `d08_dyn_cierre` `d08_dyn_combinado` `d08_dyn_en_genericos` `d08_dyn_funciones` `d08_dyn_iterador` `d08_dyn_lista` `d08_dyn_prestado` `d08_dyn_recursivo` `d08_dyn_resultado` `d08_dyn_trait_generico` |
 | D08 | Un `dyn` se pide, no aparece solo, y de él se ve lo que promete el trait y nada más | CUMPLE | `d08_dyn_ampliar` `d08_dyn_campo` `d08_dyn_edit_concreto` `d08_dyn_falta_dyn` `d08_dyn_igualdad` `d08_dyn_mostrar` `d08_dyn_sin_conformidad` `d08_dyn_sin_decirlo` `d08_dyn_volver` |
 | D08 | A un `dyn` solo va un trait que se puede usar sin saber el tipo; si no, se dice qué método lo impide | CUMPLE | `d08_dyn_metodo_generico` `d08_dyn_otro_self` `d08_dyn_devuelve_self` `d08_dyn_sin_valor` `d08_dyn_asociado_libre` `d08_dyn_asociado_no_vale` `d08_dyn_comparar` |
@@ -83,13 +87,12 @@ Lo que falta de F3, por lo que más aporta:
 
 1. En la derivación, cambiar el nombre de un campo y dejarlo fuera. El contrato lo pide y no dice cómo se escribe; mientras
    tanto, `nexo check --expand` da el código para cambiarlo a mano.
-2. Secuencia y mapa persistentes, e historial con deshacer y límite de versiones (T13).
-3. Clonar una escena entera de una arena a otra, con sus enlaces corregidos.
-4. SIMD escrito a mano. En `Soa` el compilador de C ya junta varias filas por instrucción cuando puede.
-5. La alternativa sin reserva de la unicidad: solo hará falta si las listas llegan a compartir memoria (D09).
+2. Clonar una escena entera de una arena a otra, con sus enlaces corregidos.
+3. SIMD escrito a mano. En `Soa` el compilador de C ya junta varias filas por instrucción cuando puede.
 
 De F2 faltan el puente con Python, el servidor para editores (hecho a
-medias y aplazado) y las listas que se copian solo al cambiarlas (D09). Los generadores, los paquetes
+medias y aplazado). De D09, un `Array` tiene siempre un solo dueño: copiarlo lo copia, y cambiarlo nunca reserva por sorpresa.
+Quien quiere compartir lo dice con `Shared`, que lleva la cuenta sin atómicos porque aún no hay tareas. Los generadores, los paquetes
 locales, `fmt`, `test`, `doc` y la consola ya están. Nada de eso hace falta para tablas y regiones: por eso se han hecho antes.
 
 ## Lo que no se mide aquí

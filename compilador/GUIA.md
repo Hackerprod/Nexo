@@ -826,6 +826,99 @@ casa
 `Get` da una copia; `View(id, fn(n: view T) { … })` y `Edit(id, fn(n: edit T) { … })` lo miran o lo cambian en su sitio, y
 dicen si estaba. `EditTwo` cambia dos distintos a la vez. `Ids()` da los vivos.
 
+## Muchas versiones de lo mismo
+
+Para deshacer, comparar con lo de antes o probar un cambio sin perder el original: `History` guarda las versiones, y
+`PersistentList` y `PersistentMap` son listas y mapas que comparten memoria entre ellas. Guardar mil versiones de una lista
+de un millón cuesta mil cambios, no mil listas.
+
+```nexo
+use std.persistent.{History, PersistentList};
+
+struct Documento {
+    titulo: String;
+    parrafos: PersistentList<String>;
+}
+
+fn Main() {
+    var doc = Documento("Carta", PersistentList.FromArray(["Hola", "Adiós"]));
+    var historial = History<Documento>.New(maxVersions: 100);
+    edit historial.Push(doc);
+    edit doc.parrafos.Set(0, "Buenos días");
+    edit historial.Push(doc);
+    match edit historial.Undo() {
+        Some(anterior) => {
+            Print("{anterior.parrafos} {doc.parrafos}");
+        },
+        None => {
+            Print("no hay nada que deshacer");
+        }
+    }
+    Print("{historial.CanUndo()} {historial.CanRedo()}");
+}
+```
+```salida
+[Hola, Adiós] [Buenos días, Adiós]
+false true
+```
+
+- `History`: `Push`, `Undo`, `Redo`, `Current`, `Version(i)`, `CanUndo`, `CanRedo`, `Len` y `Forget`. Al pasar de `maxVersions`
+  olvida la más vieja. `Push` después de deshacer olvida lo que se podía rehacer; copia antes el historial si quieres las dos ramas.
+- `PersistentList`: `lista[i]`, `Get`, `Set`, `Edit(i, fn(x: edit T) { … })`, `Push`, `Pop`, `ToArray`, y `for x in lista.Items()`.
+- `PersistentMap`: `Get`, `Set`, `Has`, `Remove`, `Keys` y `Entries`. No guarda el orden en que se añadió, como hace `Map`.
+- Solo guardan cosas que se pueden copiar. Una versión con un archivo abierto no guardaría lo que hay en el archivo.
+
+**Lo que cuesta.** Guardar o copiar una versión es un paso. Leer, añadir, cambiar o quitar un elemento recorre el alto del
+árbol: 4 niveles con un millón. Cambiar algo que tiene otra versión copia además cada nivel del camino, de unos 32 elementos.
+Soltar la última versión que usa un trozo lo libera en ese momento, así que soltar la última de una lista grande tarda. Con un
+millón de enteros, en Linux:
+
+| | `Array` o `Map` | `PersistentList` o `PersistentMap` |
+|---|---|---|
+| Guardar una versión y cambiar un elemento | 2 ms | 0,002 ms |
+| Añadir un millón a la lista | 3 ms | 28 ms |
+| Leer un millón de la lista, salteados | 5 ms | 50 ms |
+| Recorrer la lista | 1 ms | 3 ms |
+| Añadir un millón al mapa | 125 ms | 425 ms |
+
+Sin versiones que guardar, usa `Array` y `Map`. El programa es `medidas/versiones.n`.
+
+### Un valor compartido
+
+Es lo que usan por dentro. `Shared(x)` guarda `x` una sola vez para todas sus copias, y se comporta como un valor: cambiar
+una copia nunca cambia otra. Sirve para árboles propios con versiones, y para no copiar algo grande al pasarlo.
+
+```nexo
+use std.shared.{Shared};
+
+fn Main() {
+    var a = Shared([1, 2, 3]);
+    let b = a;
+    with a.PrepareUnique() as v {
+        v[0] = 100;
+    }
+    Print("{a} {b} {b.Value[0]}");
+    Print(edit a.TryEdit(fn(v: edit Array<I64>) {
+        v[1] = 200;
+    }));
+    let c = a;
+    Print(edit a.TryEdit(fn(v: edit Array<I64>) {
+        v[1] = 300;
+    }));
+    Print(c);
+}
+```
+```salida
+[100, 2, 3] [1, 2, 3] 1
+true
+false
+[100, 200, 3]
+```
+
+- `x.Value` lo lee. Para cambiarlo, `with x.PrepareUnique() as v { … }`: si alguien más lo tiene, hace antes una copia propia.
+- `TryEdit` lo cambia solo si nadie más lo tiene, y dice si lo ha hecho. No copia nunca, así que cabe en `no_alloc`.
+- `PrepareUnique` abre ese valor y nada más: un `Shared` que lleve dentro se abre aparte.
+
 ## Consola y archivos
 
 ```nexo
@@ -1352,6 +1445,8 @@ Hay nombres que deja como están, y lo dice, porque cambiarlos cambiaría lo que
 | `std.map` | `New`, para crear un `Map` |
 | `std.table` | `Table`, por filas (`Aos`) o por columnas (`Soa`) |
 | `std.memory` | Listas en una región: `NewArray`, `CopyArray`, `Free` |
+| `std.persistent` | Versiones que comparten memoria: `PersistentList`, `PersistentMap` e `History` |
+| `std.shared` | `Shared`: un valor que comparten varias copias hasta que una lo cambia |
 | `std.arena` | Nodos con identificadores que caducan: `New`, `Insert`, `Get`, `Edit`, `EditTwo`, `Remove` |
 | `std.math` | `Min`, `Max`, `Abs`, `Sqrt`, `Pow`, `Floor`, `Ceil`, `Round`, `Sin`, `Cos`, `Ln`… |
 | `std.time` | `UnixMillis`, `Ticks`, `FromUnixMillis` |

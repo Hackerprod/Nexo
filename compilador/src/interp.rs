@@ -3,7 +3,7 @@
 //! Un valor vive en un solo sitio y las referencias son punteros a ese sitio. Es válido
 //! porque la IR garantiza que un lugar prestado no se mueve ni cambia mientras se usa
 //! (ver las reglas de `ir.rs`); es la misma base sobre la que trabaja el C generado.
-use std::cell::Cell;
+use std::cell::{Cell, UnsafeCell};
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::fmt::Write;
@@ -35,6 +35,8 @@ enum V {
     P(*mut V),
     Gen(Box<GenFrame>),
     R(i64, i64),
+    /// Lo que tienen a la vez varias copias.
+    C(Rc<UnsafeCell<V>>),
     /// Una región.
     Q(Rc<Book>),
     /// El sitio de una lista en su región.
@@ -256,6 +258,8 @@ impl<'p> Machine<'p, '_> {
     fn parts(&self, t: T, v: &mut V, f: &mut dyn FnMut(T, &mut V)) {
         match (v, self.def(t)) {
             (V::A(items), TyDef::Array(e)) => for v in items.iter_mut() { f(*e, v); },
+            // SAFETY: nadie más mira dentro mientras se recorre.
+            (V::C(x), TyDef::Shared(e)) => f(*e, unsafe { &mut *x.get() }),
             (V::G(items), _) => for (i, v) in items.iter_mut().enumerate() { if !matches!(v, V::P(_)) { f(self.field(t, 0, i), v); } },
             (V::E(tag, items), _) => for (i, v) in items.iter_mut().enumerate() { f(self.field(t, *tag, i), v); },
             (V::Gen(g), _) => {
@@ -270,7 +274,7 @@ impl<'p> Machine<'p, '_> {
         seen.push(t);
         match self.def(t) {
             TyDef::Gen { .. } => true,
-            TyDef::Array(e) => self.holds_gen(*e, seen),
+            TyDef::Array(e) | TyDef::Shared(e) => self.holds_gen(*e, seen),
             TyDef::Struct { fields, .. } => fields.iter().any(|f| self.holds_gen(f.1, seen)),
             TyDef::Enum { variants, .. } => variants.iter().flat_map(|v| &v.1).any(|t| self.holds_gen(*t, seen)),
             TyDef::Closure { caps, .. } => caps.iter().any(|c| c.1 == CapMode::Own && self.holds_gen(c.2, seen)),
@@ -342,6 +346,7 @@ impl<'p> Machine<'p, '_> {
     fn weight(v: &V) -> u64 {
         match v {
             V::A(items) => items.iter().map(Self::weight).sum::<u64>() + 1,
+            V::C(x) => Self::weight(shared(x)) + 1,
             V::G(items) | V::E(_, items) => items.iter().map(Self::weight).sum::<u64>() + 1,
             _ => 1,
         }
@@ -356,6 +361,7 @@ impl<'p> Machine<'p, '_> {
             (V::F(x), _) => Lit::Const(Const::Float(*x)),
             (V::S(s), _) => { *left = left.checked_sub(s.len() / 16)?; Lit::Const(Const::Str(s.to_string())) }
             (V::A(items), TyDef::Array(e)) => Lit::List(list(items, &|_| *e, left)?),
+            (V::C(x), TyDef::Shared(e)) => Lit::Struct(vec![self.lit(shared(x), *e, left)?]),
             (V::G(items), _) => Lit::Struct(list(items, &|i| self.field(t, 0, i), left)?),
             (V::E(tag, items), _) => Lit::Enum(*tag, list(items, &|i| self.field(t, *tag, i), left)?),
             _ => return None,
@@ -483,6 +489,11 @@ impl<'p> Machine<'p, '_> {
                     set!(d, V::S(Rc::new(s)))
                 }
                 Inst::MakeStruct(d, ops) => {
+                    if let TyDef::Shared(e) = self.def(ty(d)) {
+                        let v = self.val(&f, func, &ops[0], *e);
+                        set!(d, V::C(Rc::new(UnsafeCell::new(v))));
+                        continue;
+                    }
                     let TyDef::Struct { fields, .. } = self.def(ty(d)) else { unreachable!("MakeStruct") };
                     let v = ops.iter().zip(fields).map(|(o, (_, t))| self.val(&f, func, o, *t)).collect();
                     set!(d, V::G(v))
@@ -577,6 +588,16 @@ impl<'p> Machine<'p, '_> {
                         stack.push(std::mem::replace(&mut f, next));
                     }
                 }
+                Inst::Unique(p) => {
+                    let (place, _) = self.place(&f, func, p)?;
+                    let V::C(x) = (unsafe { &mut *place }) else { unreachable!("Unique") };
+                    if Rc::strong_count(x) > 1 {
+                        if limited { self.burn(Self::weight(shared(x)))?; }
+                        let own = clone(shared(x));
+                        *x = Rc::new(UnsafeCell::new(own));
+                    }
+                }
+                Inst::Alone(d, p) => { let V::C(x) = at!(p) else { unreachable!("Alone") }; let one = Rc::strong_count(x) == 1; set!(d, truth(one)) }
                 Inst::Len(d, p) => {
                     let V::A(items) = at!(p) else { unreachable!("Len") };
                     set!(d, V::I(items.len() as i64))
@@ -707,6 +728,7 @@ impl<'p> Machine<'p, '_> {
                     (unsafe { deref(child(v, *i)) }, variants[*tag as usize].1[*i as usize])
                 }
                 (Proj::Field(0), TyDef::Regional(a)) => (child(v, 0), *a),
+                (Proj::Field(0), TyDef::Shared(e)) => { let V::C(x) = v else { unreachable!("Shared") }; (x.get(), *e) }
                 (Proj::Index(o) | Proj::At(o), TyDef::Array(e)) => {
                     let index = match o {
                         Opnd::Const(Const::Int(x)) => *x,
@@ -819,6 +841,7 @@ impl<'p> Machine<'p, '_> {
             (V::I(a), V::I(b)) => a == b,
             (V::F(a), V::F(b)) => a == b,
             (V::S(a), V::S(b)) => a == b,
+            (V::C(a), V::C(b)) => { let TyDef::Shared(e) = self.def(t) else { unreachable!() }; self.eq(*e, shared(a), shared(b)) }
             (V::A(a), V::A(b)) => {
                 let TyDef::Array(e) = self.def(t) else { unreachable!() };
                 a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| self.eq(*e, a, b))
@@ -847,6 +870,7 @@ impl<'p> Machine<'p, '_> {
             (V::I(a), V::I(b)) => if matches!(self.def(t), TyDef::Int(IntKind::U64)) { (*a as u64).cmp(&(*b as u64)) } else { a.cmp(b) },
             (V::F(a), V::F(b)) => a.partial_cmp(b).unwrap_or(Ordering::Equal),
             (V::S(a), V::S(b)) => a.as_bytes().cmp(b.as_bytes()),
+            (V::C(a), V::C(b)) => { let TyDef::Shared(e) = self.def(t) else { unreachable!() }; self.cmp(*e, shared(a), shared(b)) }
             (V::A(a), V::A(b)) => {
                 let TyDef::Array(e) = self.def(t) else { unreachable!() };
                 a.iter().zip(b.iter()).map(|(a, b)| self.cmp(*e, a, b)).find(|o| o.is_ne()).unwrap_or_else(|| a.len().cmp(&b.len()))
@@ -862,6 +886,7 @@ impl<'p> Machine<'p, '_> {
             V::I(x) => h.word(*x as u64),
             V::F(x) => h.word(if *x == 0.0 { 0 } else { x.to_bits() }),
             V::S(s) => { s.bytes().for_each(|b| h.byte(b)); h.byte(0xFF) }
+            V::C(x) => { let TyDef::Shared(e) = self.def(t) else { unreachable!() }; self.hash(*e, shared(x), h) }
             V::A(items) => {
                 let TyDef::Array(e) = self.def(t) else { unreachable!() };
                 h.word(items.len() as u64);
@@ -883,6 +908,7 @@ impl<'p> Machine<'p, '_> {
             (V::F(x), TyDef::F32) => { let _ = write!(o, "{:?}", *x as f32); }
             (V::F(x), _) => { let _ = write!(o, "{x:?}"); }
             (V::S(s), _) => o.push_str(s),
+            (V::C(x), TyDef::Shared(e)) => self.format(*e, shared(x), o),
             (V::A(items), TyDef::Array(e)) => {
                 o.push('[');
                 for (i, v) in items.iter().enumerate() { if i > 0 { o.push_str(", "); } self.format(*e, v, o); }
@@ -919,6 +945,7 @@ impl<'p> Machine<'p, '_> {
         match (v, self.def(t)) {
             (V::R(id, tag), TyDef::Resource(kind)) if id != 0 => rt::drop_resource(kind, id, tag, self.host),
             (V::A(items), TyDef::Array(e)) => for v in items.into_iter().rev() { self.drop(v, *e); },
+            (V::C(x), TyDef::Shared(e)) => if let Some(x) = Rc::into_inner(x) { self.drop(x.into_inner(), *e); },
             (V::G(items), TyDef::Regional(a)) => if let Some(v) = items.into_iter().next() { self.drop(v, *a); },
             (V::G(items), TyDef::Struct { .. } | TyDef::Closure { .. }) => {
                 for (i, v) in items.into_iter().enumerate().rev() { let t = self.field(t, 0, i); self.drop(v, t); }
@@ -986,12 +1013,15 @@ fn clone(v: &V) -> V {
         V::F(x) => V::F(*x),
         V::S(s) => V::S(s.clone()),
         V::A(items) => V::A(Box::new(items.iter().map(clone).collect())),
+        V::C(x) => V::C(x.clone()),
         V::G(items) => V::G(items.iter().map(clone).collect()),
         V::E(tag, items) => V::E(*tag, items.iter().map(|v| if let V::P(p) = v { clone(unsafe { &**p }) } else { clone(v) }).collect()),
         V::P(at) => V::P(*at),
         V::Gen(_) | V::R(..) | V::Q(_) | V::H(_) => unreachable!("copia de un valor que no se copia"),
     }
 }
+/// SAFETY: solo se cambia lo que tiene uno solo, y mientras tanto nadie lo mira.
+fn shared(x: &UnsafeCell<V>) -> &V { unsafe { &*x.get() } }
 #[inline(always)]
 fn int(v: &V) -> i64 { match v { V::I(x) => *x, _ => unreachable!("entero") } }
 fn text(v: &V) -> &str { match v { V::S(s) => s, _ => unreachable!("texto") } }

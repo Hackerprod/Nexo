@@ -89,6 +89,9 @@ pub enum TyDef {
     /// dado) que solo se puede leer, cambiar elemento a elemento o acortar. Crece con `Push`
     /// sobre el valor entero. Soltarla suelta sus elementos; la memoria la recupera la región.
     Regional(T),
+    /// Un valor en memoria aparte con la cuenta de cuántos lo tienen: `Field(0)` es el valor. Copiarlo
+    /// solo suma uno, y nadie lo cambia sin `Unique` antes.
+    Shared(T),
     /// Puntero de una librería de C. Con `close`, soltarlo llama a esa función.
     Handle { name: String, close: Option<String> },
 }
@@ -216,6 +219,10 @@ pub enum Inst {
     MakeRegional(L, Place),
     /// Busca sitio en su región para tantos elementos más (I64): dice si lo hay.
     Room(L, Place, Opnd),
+    /// Deja un `Shared` sin nadie más: si lo tienen otros, pasa a ser una copia propia.
+    Unique(Place),
+    /// ¿Lo tiene solo este? Bool.
+    Alone(L, Place),
     /// Bytes libres de una región, como I64.
     Left(L, Place),
     /// Option<elemento>.
@@ -282,7 +289,7 @@ pub fn needs_drop(types: &[TyDef], t: T) -> bool {
         TyDef::Unit | TyDef::Bool | TyDef::Int(_) | TyDef::F32 | TyDef::F64 => false,
         TyDef::Handle { close, .. } => close.is_some(),
         // Un array rompe los ciclos de tipos recursivos, así que esto siempre termina.
-        TyDef::String | TyDef::Array(_) | TyDef::Resource(_) | TyDef::Gen { .. } | TyDef::Region | TyDef::Regional(_) => true,
+        TyDef::String | TyDef::Array(_) | TyDef::Resource(_) | TyDef::Gen { .. } | TyDef::Region | TyDef::Regional(_) | TyDef::Shared(_) => true,
         TyDef::Struct { fields, close, .. } => *close || fields.iter().any(|(_, t)| needs_drop(types, *t)),
         TyDef::Enum { variants, close, .. } => {
             *close || variants.iter().any(|(_, p)| p.iter().any(|t| needs_drop(types, *t)))
@@ -305,7 +312,7 @@ pub fn layout(types: &[TyDef], t: T) -> (u64, u64) {
         TyDef::Unit | TyDef::Bool => (1, 1),
         TyDef::Int(k) => (u64::from(k.bits() / 8), u64::from(k.bits() / 8)),
         TyDef::F32 => (4, 4),
-        TyDef::F64 | TyDef::Gen { .. } | TyDef::Handle { .. } | TyDef::Region => (8, 8),
+        TyDef::F64 | TyDef::Gen { .. } | TyDef::Handle { .. } | TyDef::Region | TyDef::Shared(_) => (8, 8),
         TyDef::String | TyDef::Array(_) => (24, 8),
         TyDef::Regional(_) => (32, 8),
         TyDef::Resource(_) => (16, 8),
@@ -341,7 +348,7 @@ impl Inst {
         match self {
             Const(l, _) | Copy(l, _) | Take(l, _) | Ref(l, _) | Bin(l, ..) | Un(l, ..) | Cast(l, ..) | Eq(l, ..) | Cmp(l, ..)
             | Hash(l, _) | Format(l, _) | Concat(l, _) | MakeStruct(l, _) | MakeEnum(l, ..) | MakeArray(l, _) | MakeClosure(l, _)
-            | Peek(l, _) | Gather(l, _) | Wrap(l, ..) | OpenRegion(l, _) | MakeRegional(l, _) | Room(l, ..) | Left(l, _) | MakeGen(l, _) | Live(l, _) | Tag(l, _) | Call(l, ..) | CallExt(l, ..) | CallC(l, ..) | Next(l, _) | Len(l, _) | Pop(l, _) => Some(*l),
+            | Peek(l, _) | Gather(l, _) | Wrap(l, ..) | OpenRegion(l, _) | MakeRegional(l, _) | Room(l, ..) | Left(l, _) | MakeGen(l, _) | Live(l, _) | Alone(l, _) | Tag(l, _) | Call(l, ..) | CallExt(l, ..) | CallC(l, ..) | Next(l, _) | Len(l, _) | Pop(l, _) => Some(*l),
             Store(p, _) if p.proj.is_empty() => Some(p.base),
             _ => None,
         }
@@ -364,7 +371,7 @@ impl Inst {
         let args = |a: &[Arg], f: &mut dyn FnMut(&Place, bool)| for a in a { match a { Arg::Val(o) => o.visit(f), Arg::Ref(p) => p.visit(f) } };
         match self {
             Const(..) | Drop(_) | Jump(_) => {}
-            Wrap(_, _, p) | Peek(_, p) | MakeRegional(_, p) | Left(_, p) | Copy(_, p) | Take(_, p) | Ref(_, p) | Hash(_, p) | Format(_, p) | Live(_, p) | Tag(_, p) | Next(_, p) | Len(_, p) | Pop(_, p) | Print(p) => p.visit(f),
+            Wrap(_, _, p) | Peek(_, p) | MakeRegional(_, p) | Left(_, p) | Copy(_, p) | Take(_, p) | Ref(_, p) | Hash(_, p) | Format(_, p) | Live(_, p) | Tag(_, p) | Next(_, p) | Len(_, p) | Pop(_, p) | Print(p) | Unique(p) | Alone(_, p) => p.visit(f),
             Store(p, o) => { f(p, true); p.indexes(f); o.visit(f); }
             Bin(_, _, a, b, _) => { a.visit(f); b.visit(f); }
             Un(_, _, o, _) | Cast(_, o, _) | Br(o, ..) | Ret(o) | Yield(o) | Fault(o) => o.visit(f),
