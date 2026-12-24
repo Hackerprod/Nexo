@@ -1,4 +1,4 @@
 // D11 §5.2. Lo que se recibe como `CallOnce` se llama una vez, sea lo que sea.
 //! NX-E0202 `f`
-fn Dos<F: CallOnce() -> I64 with { call(unrestricted) }>(f: move F) -> I64 { return move f() + move f(); }
+fn Dos<F: CallOnce() -> I64 with {call(unrestricted)}>(f: move F) -> I64 { return move f() + move f(); }
 fn Main() { Print(Dos(fn []() -> I64 { return 1; })); }

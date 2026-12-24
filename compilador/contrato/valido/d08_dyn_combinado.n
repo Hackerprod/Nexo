@@ -36,7 +36,7 @@ struct Vista { x: dyn (Format and Forma); }
 struct Log { t: String; }
 impl Resource for Log { fn Close(self: edit) { Print("log {self.t}"); } }
 gen fn Areas(xs: move List<dyn Forma>) -> I64 { let extra: dyn Forma = 100; for x in xs { yield x.Area(); } yield extra.Area(); }
-fn Hacer<T: Forma>(x: move T) -> dyn (Call() -> I64 with { call(unrestricted) }) { return fn [move x]() { return x.Area(); }; }
+fn Hacer<T: Forma>(x: move T) -> dyn (Call() -> I64 with {call(unrestricted)}) { return fn [move x]() { return x.Area(); }; }
 struct Doble<T> { dentro: T; }
 impl<T: Forma> Forma for Doble<T> { fn Area(self: view) -> I64 { return self.dentro.Area() * 2; } fn Escalar(self: view, por: view I64, mas: view I64) -> dyn Forma { return self.dentro.Escalar(por, mas); } }
 fn Main() {

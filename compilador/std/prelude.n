@@ -266,7 +266,7 @@ extend List<T> {
 
     // De menor a mayor según lo que dé `key` de cada elemento, o al revés con `descending`. Los iguales conservan su orden.
     // Pide la clave una vez por elemento y no copia ninguno.
-    pub fn SortBy<K: Order, F: Call(view T) -> K with { create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted) }>(self: edit, key: view F, descending: view Bool = false) with unrestricted {
+    pub fn SortBy<K: Order, F: Call(view T) -> K with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: edit, key: view F, descending: view Bool = false) with unrestricted {
         var keys: List<K> = [];
         for item in self { Push(edit keys, key(item)); }
         let count = Len(self);
@@ -311,13 +311,13 @@ extend List<T> {
     }
 
     // Una lista con lo que dé `change` de cada elemento.
-    pub fn Map<U, F: Call(view T) -> U with { create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted) }>(self: view, change: view F) -> List<U> with unrestricted {
+    pub fn Map<U, F: Call(view T) -> U with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: view, change: view F) -> List<U> with unrestricted {
         var out: List<U> = [];
         for item in self { Push(edit out, change(item)); }
         return out;
     }
     // Una lista con los que cumplen `keep`, en el mismo orden.
-    pub fn Filter<F: Call(view T) -> Bool with { create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted) }>(self: view, keep: view F) -> List<T> with unrestricted where T: Copy {
+    pub fn Filter<F: Call(view T) -> Bool with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: view, keep: view F) -> List<T> with unrestricted where T: Copy {
         var out: List<T> = [];
         for item in self {
             if keep(item) { Push(edit out, item); }
@@ -423,20 +423,20 @@ extend Map<K, V> {
         return self.Get(key).Or(default);
     }
     // Pasa el valor a `action` para que lo mire o lo cambie donde está, sin copiarlo. Dicen si estaba la clave.
-    pub fn View<F: CallMut(view V) -> () with { create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted) }>(self: view, key: view K, action: move F) -> Bool with unrestricted {
+    pub fn View<F: CallMut(view V) -> () with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: view, key: view K, action: move F) -> Bool with unrestricted {
         let entry = self.Find(key);
         if entry < 0 { return false; }
         match self.values[entry] { Some(value) => { edit action(value); }, None => { } }
         return true;
     }
-    pub fn Edit<F: CallMut(edit V) -> () with { create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted) }>(self: edit, key: view K, action: move F) -> Bool with unrestricted {
+    pub fn Edit<F: CallMut(edit V) -> () with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: edit, key: view K, action: move F) -> Bool with unrestricted {
         let entry = self.Find(key);
         if entry < 0 { return false; }
         match edit self.values[entry] { Some(edit value) => { edit action(edit value); }, None => { } }
         return true;
     }
     // Como `Edit`; si falta la clave, la añade antes con `default`.
-    pub fn EditOr<F: CallMut(edit V) -> () with { create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted) }>(self: edit, key: move K, default: move V, action: move F) with unrestricted {
+    pub fn EditOr<F: CallMut(edit V) -> () with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: edit, key: move K, default: move V, action: move F) with unrestricted {
         var entry = self.Find(key);
         if entry < 0 {
             edit self.Set(move key, move default);

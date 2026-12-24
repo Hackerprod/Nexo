@@ -1,6 +1,6 @@
 // T17, P05. Una función guardada cumple lo que promete el `dyn`.
 //! NX-E0412 `fn(x: view I64) { return Len([x]); }`
 fn Main() {
-    let f: dyn (Call(view I64) -> I64 with { call(no_alloc) }) = fn(x: view I64) { return Len([x]); };
+    let f: dyn (Call(view I64) -> I64 with {call(no_alloc)}) = fn(x: view I64) { return Len([x]); };
     Print(f(1));
 }

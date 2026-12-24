@@ -21,8 +21,8 @@ impl Resource for R { fn Close(self: edit) with unrestricted { Print("cierra {se
 pub trait Hace { fn Algo(self: view) -> I64 with unrestricted; }
 impl Hace for R { fn Algo(self: view) -> I64 { Print("algo"); return self.n; } }
 pub fn Suelta(r: move R) -> I64 with unrestricted { Print("suelta"); return r.n; }
-pub fn Llama<F: Call(view I64) -> I64 with { create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted) }>(f: view F, n: view I64) -> I64 with unrestricted { return f(n); }
-pub fn Igual<F: Call(view I64) -> I64 with { create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted) }>(f: view F, n: view I64) -> I64 with unrestricted { return Llama(f, n); }
+pub fn Llama<F: Call(view I64) -> I64 with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(f: view F, n: view I64) -> I64 with unrestricted { return f(n); }
+pub fn Igual<F: Call(view I64) -> I64 with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(f: view F, n: view I64) -> I64 with unrestricted { return Llama(f, n); }
 pub gen fn Da(n: view I64) -> I64 with unrestricted { for i in 0..<n { Print("da"); yield i; } }
 pub fn Gen<T: Hace>(x: view T) -> I64 with unrestricted { return x.Algo(); }
 fn Main() with unrestricted {

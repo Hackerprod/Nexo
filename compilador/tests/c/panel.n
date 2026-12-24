@@ -16,7 +16,7 @@ pub fn AbrirEn(titulo: view String) -> Result<Panel, I64> with unrestricted {
 
 extend Panel {
     @extern("panel_boton") pub fn Boton(self: edit, texto: view String, donde: view Caja) -> Boton with unrestricted;
-    @extern("panel_al_pulsar") pub fn AlPulsar<F: CallMut(view Boton, view I32) -> () with { create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted) }>(self: edit, aviso: move F) with unrestricted;
+    @extern("panel_al_pulsar") pub fn AlPulsar<F: CallMut(view Boton, view I32) -> () with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: edit, aviso: move F) with unrestricted;
     @extern("panel_pulsar") pub fn Pulsar(self: edit, x: view F32, y: view F32) -> Bool with unrestricted;
 }
 extend Boton {
@@ -30,7 +30,7 @@ extend Boton {
 pub fn Sumar(p: view List<U8>) -> U32 with unrestricted { return sumar(p, U64(Len(p))); }
 @extern("bytes_llenar") fn llenar(p: edit List<U8>, n: view U64, v: view U8);
 pub fn Llenar(p: edit List<U8>, v: view U8) with unrestricted { llenar(edit p, U64(Len(p)), v); }
-@extern("repetir") pub fn Repetir<F: CallMut(view I32) -> I64 with { create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted) }>(n: view I32, f: edit F) -> I64 with unrestricted;
-@extern("medir") pub fn Medir<F: Call(view String, view F32) -> Punto with { create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted) }>(a: view String, b: view Option<String>, m: view F) -> F32 with unrestricted;
+@extern("repetir") pub fn Repetir<F: CallMut(view I32) -> I64 with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(n: view I32, f: edit F) -> I64 with unrestricted;
+@extern("medir") pub fn Medir<F: Call(view String, view F32) -> Punto with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(a: view String, b: view Option<String>, m: view F) -> F32 with unrestricted;
 @extern("nombre_roto") pub fn NombreRoto() -> String with unrestricted;
 @extern("minimo") pub fn Minimo(a: view I64, b: view I64, sale: edit I64) with unrestricted;

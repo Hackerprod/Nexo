@@ -12,7 +12,7 @@ pub fn Enlace(ruta: view String, texto: view String) -> String with no_block, no
     return "<a href=\"{ruta}\">{markdown.Escapar(texto)}</a>";
 }
 
-pub fn Lista<T, F: Call(view T) -> String with { create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted) }>(cosas: view List<T>, escribir: view F) -> String with unrestricted {
+pub fn Lista<T, F: Call(view T) -> String with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(cosas: view List<T>, escribir: view F) -> String with unrestricted {
     var html = "<ul>\n";
     for c in cosas {
         edit html.Append("  <li>{escribir(c)}</li>\n");

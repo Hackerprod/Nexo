@@ -1,5 +1,5 @@
 // D10. Una closure mira sus capturas en su turno, antes que el argumento siguiente.
 //> 1
 fn Inc(x: edit I64) -> I64 { x += 1; return x; }
-fn Ap<F: Call() -> I64 with { call(unrestricted) }, T>(f: view F, t: view T) -> I64 { return f(); }
+fn Ap<F: Call() -> I64 with {call(unrestricted)}, T>(f: view F, t: view T) -> I64 { return f(); }
 fn Main() { var x = 1; Print(Ap(fn [copy x]() -> I64 { return x; }, Inc(edit x))); }

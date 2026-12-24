@@ -1,0 +1,3 @@
+// P05, D11 §5.2. Una función guardada en un `dyn` dice qué promete.
+//! NX-E0417 `Call() -> I64`
+fn Main() { let f: dyn (Call() -> I64) = fn() { return 1; }; Print(f()); }

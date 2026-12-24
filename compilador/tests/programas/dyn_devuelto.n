@@ -1,4 +1,4 @@
-fn Sumador(n: view I64) -> dyn (Call(view I64) -> I64 with { call(unrestricted) }) { return fn [copy n](x: view I64) -> I64 { return x + n; }; }
+fn Sumador(n: view I64) -> dyn (Call(view I64) -> I64 with {call(unrestricted)}) { return fn [copy n](x: view I64) -> I64 { return x + n; }; }
 trait Animal { fn Voz(self: view) -> String; fn Patas(self: view) -> I64 { return 4; } }
 struct Perro { nombre: String; } struct Pato {}
 impl Animal for Perro { fn Voz(self: view) -> String { return "{self.nombre}: guau"; } }
@@ -14,6 +14,6 @@ fn Main() {
     edit g.Mete(Perro("Rex")); edit g.Mete(Pato());
     Print(g.Patas());
     for a in g.animales { Print(a.Voz()); }
-    let fs: List<dyn (Call(view I64) -> I64 with { call(unrestricted) })> = [Sumador(1), Sumador(10)];
+    let fs: List<dyn (Call(view I64) -> I64 with {call(unrestricted)})> = [Sumador(1), Sumador(10)];
     var x = 0; for h in fs { x = h(x); } Print(x);
 }

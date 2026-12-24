@@ -1,0 +1,4 @@
+// P05, D11 §5.2. El contrato de una función recibida dice siempre qué promete llamarla.
+//! NX-E1114 `{drop(no_io)}`
+fn Aplicar<F: Call() -> () with {drop(no_io)}>(f: view F) { f(); }
+fn Main() { Aplicar(fn() { }); }

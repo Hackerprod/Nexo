@@ -1,4 +1,4 @@
 // P05, D11 §5.2. La closure hace lo que la cota no permite.
 //! NX-E0415 `fn(n: view I64) { Print(n); }`
-fn Aplicar<F: Call(view I64) -> () with { call(no_io) }>(f: view F) { f(1); }
+fn Aplicar<F: Call(view I64) -> () with {call(no_io)}>(f: view F) { f(1); }
 fn Main() { Aplicar(fn(n: view I64) { Print(n); }); }

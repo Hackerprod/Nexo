@@ -26,7 +26,7 @@ impl Resource for Nota {
     }
 }
 
-fn Iniciar<F: CallOnce(view I64) -> Future<I64> with { call(unrestricted) }>(f: move F) -> Future<I64> {
+fn Iniciar<F: CallOnce(view I64) -> Future<I64> with {call(unrestricted)}>(f: move F) -> Future<I64> {
     return move f(2);
 }
 

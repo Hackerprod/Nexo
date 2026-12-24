@@ -55,7 +55,7 @@ fn values_cross() {
 #[test]
 fn a_fault_says_who_called() {
     let dir = folder("python_fallo", "");
-    std::fs::write(dir.join("m.n"), "pub fn Dividir(a: view I64, b: view I64) -> I64 { Print(\"va\"); return a / b; }\npub fn Hondo(n: view I64) -> I64 { return 1 + Hondo(n + 1); }\n").unwrap();
+    std::fs::write(dir.join("m.n"), "pub fn Dividir(a: view I64, b: view I64) -> I64 with unrestricted { Print(\"va\"); return a / b; }\npub fn Hondo(n: view I64) -> I64 with unrestricted { return 1 + Hondo(n + 1); }\n").unwrap();
     std::fs::write(dir.join("usa.py"), "import sys, threading, m\nif sys.argv[1] == 'a':\n    print('antes')\n    m.Dividir(1, 0)\nif sys.argv[1] == 'b': m.Hondo(0)\nthreading.stack_size(1 << 20)\nt = threading.Thread(target=m.Hondo, args=(0,)); t.start(); t.join()\n").unwrap();
     assert_eq!(nexo(&dir, &["build", "--python", "m.n"]).0, 0);
     for (v, python) in pythons() {
@@ -103,14 +103,14 @@ fn what_cannot_cross_is_explained() {
         assert!(!dir.join("m.pyi").exists());
     };
     check("fn F() {}\n", &["NX-E1603", "ninguna función pública", "pon `pub`"]);
-    check("pub struct P { x: I64; }\npub fn F(p: view P) {}\n", &["NX-E1603", "m.n:2:18", "`P` no puede venir de Python", "quítale el `pub`"]);
-    check("pub struct P { x: I64; }\npub fn F() -> P { return P(1); }\npub fn G(x: edit I64) {}\n", &["m.n:2:15", "`P` no puede ir a Python", "m.n:3:18", "se pasa con `edit`", "2 errores"]);
-    check("pub fn F<T: Format>(x: view T) {}\n", &["genérica"]);
-    check("pub gen fn F() -> I64 { yield 1; }\n", &["generador"]);
-    check("pub enum E { A }\npub fn F() -> Result<I64, E> { return Err(E.A); }\n", &["el error `E`", "@derive(Format)"]);
-    check("pub fn F() -> Option<Option<I64>> { return None; }\n", &["no puede ir a Python"]);
-    check("pub fn NexoError() {}\n", &["necesita otro nombre"]);
-    check("pub fn F() -> I64 { return \"a\"; }\n", &["NX-E0102"]);
+    check("pub struct P { x: I64; }\npub fn F(p: view P) with unrestricted {}\n", &["NX-E1603", "m.n:2:18", "`P` no puede venir de Python", "quítale el `pub`"]);
+    check("pub struct P { x: I64; }\npub fn F() -> P with unrestricted { return P(1); }\npub fn G(x: edit I64) with unrestricted {}\n", &["m.n:2:15", "`P` no puede ir a Python", "m.n:3:18", "se pasa con `edit`", "2 errores"]);
+    check("pub fn F<T: Format>(x: view T) with unrestricted {}\n", &["genérica"]);
+    check("pub gen fn F() -> I64 with unrestricted { yield 1; }\n", &["generador"]);
+    check("pub enum E { A }\npub fn F() -> Result<I64, E> with unrestricted { return Err(E.A); }\n", &["el error `E`", "@derive(Format)"]);
+    check("pub fn F() -> Option<Option<I64>> with unrestricted { return None; }\n", &["no puede ir a Python"]);
+    check("pub fn NexoError() with unrestricted {}\n", &["necesita otro nombre"]);
+    check("pub fn F() -> I64 with unrestricted { return \"a\"; }\n", &["NX-E0102"]);
     std::fs::write(dir.join("m.n"), "fn F() {}\n").unwrap();
     let (code, out, error) = nexo(&dir, &["build", "--python", "m.n", "--json"]);
     assert!(code == 1 && error.is_empty() && out.starts_with("[{\"code\":\"NX-E1603\""), "{out}{error}");

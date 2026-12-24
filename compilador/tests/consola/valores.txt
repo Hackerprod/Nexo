@@ -64,7 +64,7 @@ error[NX-E0002]: se esperaba una expresión y hay el final
 nexo> struct P { x: I64; y: F64; }
 nexo> P(1, 2.5)
 P(x: 1, y: 2.5) : P
-nexo> extend P { fn Suma(self: view) -> F64 { return F64(self.x) + self.y; } pub fn Cero() -> P { return P(0, 0.0); } }
+nexo> extend P { fn Suma(self: view) -> F64 { return F64(self.x) + self.y; } pub fn Cero() -> P with unrestricted { return P(0, 0.0); } }
 nexo> P.Cero().Suma()
 0.0 : F64
 nexo> extend String { fn Grita(self: view) -> String { return "{self}!"; } }

@@ -111,7 +111,7 @@ impl Medible for Caja {
     }
 }
 
-pub fn Doble<T: Medible>(x: view T) -> I64 {
+pub fn Doble<T: Medible>(x: view T) -> I64 with unrestricted {
     return x.Extra() * 2;
 }
 "#;
@@ -123,7 +123,7 @@ fn Paso(n: view I64, salto: view I64 = 5) -> I64 {
     return n + salto;
 }
 
-pub fn Total(xs: view List<I64>) -> I64 {
+pub fn Total(xs: view List<I64>) -> I64 with unrestricted {
     var t = 0;
     for x in xs {
         t += Paso(x);
@@ -131,11 +131,11 @@ pub fn Total(xs: view List<I64>) -> I64 {
     return t % Tope;
 }
 
-pub fn Repetido<T: Medible>(x: view T, n: view I64) -> I64 {
+pub fn Repetido<T: Medible>(x: view T, n: view I64) -> I64 with unrestricted {
     return x.Medida() * n;
 }
 
-pub fn Avisar(n: view I64) -> I64 {
+pub fn Avisar(n: view I64) -> I64 with unrestricted {
     return n + 1;
 }
 "#;
@@ -146,9 +146,9 @@ const CHANGES: &[(&str, &str, &str, &str, bool)] = &[
     ("una línea más arriba", "cuentas.n", "const Tope", "\n\nconst Tope", false),
     ("una constante", "cuentas.n", "comptime 100", "comptime 7", true),
     ("un valor por defecto", "cuentas.n", "salto: view I64 = 5", "salto: view I64 = 6", true),
-    ("un tipo público", "cuentas.n", "pub fn Avisar(n: view I64) -> I64 {\n    return n + 1;", "pub fn Avisar(n: view I64) -> F64 {\n    return F64(n);", true),
-    ("un efecto", "cuentas.n", "pub fn Avisar(n: view I64) -> I64 {\n", "pub fn Avisar(n: view I64) -> I64 {\n    Print(\"aviso\");\n", true),
-    ("una promesa", "cuentas.n", "pub fn Avisar(n: view I64) -> I64 {", "pub fn Avisar(n: view I64) -> I64 with no_io {", false),
+    ("un tipo público", "cuentas.n", "pub fn Avisar(n: view I64) -> I64 with unrestricted {\n    return n + 1;", "pub fn Avisar(n: view I64) -> F64 with unrestricted {\n    return F64(n);", true),
+    ("un efecto", "cuentas.n", "pub fn Avisar(n: view I64) -> I64 with unrestricted {\n", "pub fn Avisar(n: view I64) -> I64 with unrestricted {\n    Print(\"aviso\");\n", true),
+    ("una promesa", "cuentas.n", "pub fn Avisar(n: view I64) -> I64 with unrestricted {", "pub fn Avisar(n: view I64) -> I64 with no_io {", false),
     ("un genérico", "cuentas.n", "x.Medida() * n", "x.Medida() * n * n", true),
     ("lo que da hecho un trait", "formas.n", "self.Medida() + 1", "self.Medida() + 2", true),
     ("un tipo que deja de usar lo que da hecho su trait", "formas.n", "I64(self.alto) * 10 + self.ancho;\n    }\n", "I64(self.alto) * 10 + self.ancho;\n    }\n    fn Extra(self: view) -> I64 {\n        return 7;\n    }\n", true),
@@ -168,7 +168,7 @@ fn the_cache_is_never_out_of_date() {
     let package = |name: &str, root: &str, deps: &str| format!("[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nroot = \"{root}\"\n\n[dependencies]\n{deps}");
     p.write("nexo.toml", &package("tienda", "main.n", "geometria = { path = \"../geometria\" }\n"));
     p.write("../geometria/nexo.toml", &package("geometria", "geometria.n", ""));
-    p.write("../geometria/geometria.n", "pub fn Area(a: view I64, b: view I64) -> I64 {\n    return a * b;\n}\n");
+    p.write("../geometria/geometria.n", "pub fn Area(a: view I64, b: view I64) -> I64 with unrestricted {\n    return a * b;\n}\n");
     for (file, text) in [("main.n", MAIN), ("formas.n", SHAPES), ("cuentas.n", SUMS)] { p.write(file, text); }
     p.build(&["--debug"]);
     let first = p.result();

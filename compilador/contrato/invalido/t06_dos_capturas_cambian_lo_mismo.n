@@ -1,5 +1,5 @@
 // T06. Tampoco con closures que lo capturan.
 //! NX-E1105 `n`
-async fn Usar<F: CallMut() -> () with { call(unrestricted) }>(f: move F) { edit f(); }
+async fn Usar<F: CallMut() -> () with {call(unrestricted)}>(f: move F) { edit f(); }
 async fn Caso() { var n = 0; region r(capacity: 0) { let a = r.Spawn(Usar(fn [edit n]() { n += 1; })); let b = r.Spawn(Usar(fn [edit n]() { n += 1; })); } }
 fn Main() { }

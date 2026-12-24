@@ -37,12 +37,12 @@ fn manifest(name: &str, version: &str, root: &str, deps: &str) -> String {
 fn shop(name: &str) -> PathBuf {
     folder(name, &[
         ("base/nexo.toml", &manifest("base", "0.1.0", "base.n", "")),
-        ("base/base.n", "pub trait Medible {\n    fn Medir(self: view) -> F64;\n}\n\npub fn Doble(x: view F64) -> F64 {\n    return x * 2.0;\n}\n\nfn TestDoble() {\n    AssertEq(Doble(1.0), 2.0);\n}\n"),
+        ("base/base.n", "pub trait Medible {\n    fn Medir(self: view) -> F64;\n}\n\npub fn Doble(x: view F64) -> F64 with unrestricted {\n    return x * 2.0;\n}\n\nfn TestDoble() {\n    AssertEq(Doble(1.0), 2.0);\n}\n"),
         ("geometria/nexo.toml", &manifest("geometria", "0.2.0", "src/geometria.n", "base = { path = \"../base\" }\n")),
         ("geometria/src/geometria.n", "// Formas planas.\n//\n// ```nexo\n// use geometria.Circulo;\n//\n// fn Main() {\n//     Print(Circulo(1.0).Area());\n// }\n// ```\n// ```salida\n// 3.0\n// ```\n\npub mod formas;\n\npub use base.Doble;\npub use package.formas.Circulo;\n"),
-        ("geometria/src/formas.n", "use base.Medible;\n\npub struct Circulo {\n    pub radio: F64;\n}\n\nextend Circulo {\n    pub fn Area(self: view) -> F64 {\n        return 3.0 * self.radio * self.radio;\n    }\n}\n\nimpl Medible for Circulo {\n    fn Medir(self: view) -> F64 {\n        return self.Area();\n    }\n}\n\nextend I64 {\n    pub fn Cuadrado(self: view) -> I64 {\n        return self * self;\n    }\n}\n\nfn TestArea() {\n    AssertEq(Circulo(2.0).Area(), 12.0);\n}\n"),
+        ("geometria/src/formas.n", "use base.Medible;\n\npub struct Circulo {\n    pub radio: F64;\n}\n\nextend Circulo {\n    pub fn Area(self: view) -> F64 with unrestricted {\n        return 3.0 * self.radio * self.radio;\n    }\n}\n\nimpl Medible for Circulo {\n    fn Medir(self: view) -> F64 {\n        return self.Area();\n    }\n}\n\nextend I64 {\n    pub fn Cuadrado(self: view) -> I64 with unrestricted {\n        return self * self;\n    }\n}\n\nfn TestArea() {\n    AssertEq(Circulo(2.0).Area(), 12.0);\n}\n"),
         ("tienda/nexo.toml", &manifest("tienda", "1.0.0", "main.n", "geo = { path = \"../geometria\", version = \"0.2.0\" }\n")),
-        ("tienda/main.n", "use geo.Circulo;\nuse extension geo.formas.I64;\nuse std.cli;\n\npub fn Precio(c: view Circulo) -> F64 {\n    return c.Area() * 2.0;\n}\n\nfn Main() {\n    Print(\"{Precio(Circulo(2.0))} {geo.Doble(2.0)} {3.Cuadrado()} {cli.Args()}\");\n}\n\nfn TestPrecio() {\n    AssertEq(Precio(Circulo(1.0)), 6.0);\n}\n"),
+        ("tienda/main.n", "use geo.Circulo;\nuse extension geo.formas.I64;\nuse std.cli;\n\npub fn Precio(c: view Circulo) -> F64 with unrestricted {\n    return c.Area() * 2.0;\n}\n\nfn Main() {\n    Print(\"{Precio(Circulo(2.0))} {geo.Doble(2.0)} {3.Cuadrado()} {cli.Args()}\");\n}\n\nfn TestPrecio() {\n    AssertEq(Precio(Circulo(1.0)), 6.0);\n}\n"),
         ("tienda/ejemplos/demo.n", "use geo;\nuse tienda;\n\nfn Main() {\n    Print(tienda.Precio(geo.Circulo(1.0)));\n}\n"),
         ("tienda/LEEME.md", "```nexo\nuse tienda;\n\nfn Main() {\n    Print(tienda.Precio(geo.Circulo(1.0)));\n}\n```\n```salida\n6.0\n```\n"),
     ])
@@ -90,7 +90,7 @@ fn the_console_sees_the_dependencies() {
 
 #[test]
 fn a_loose_program_is_left_alone() {
-    let dir = folder("suelto", &[("a.n", "mod b;\n\nfn Main() {\n    Print(b.Uno());\n}\n"), ("b.n", "pub fn Uno() -> I64 {\n    return 1;\n}\n")]);
+    let dir = folder("suelto", &[("a.n", "mod b;\n\nfn Main() {\n    Print(b.Uno());\n}\n"), ("b.n", "pub fn Uno() -> I64 with unrestricted {\n    return 1;\n}\n")]);
     // Puede haber un proyecto más arriba, pero no en las carpetas de estas pruebas.
     assert_eq!(nexo(&dir, &["run", "a.n"]), (0, "1\n".into(), String::new()));
     assert!(!dir.join("nexo.lock").exists());
@@ -192,7 +192,7 @@ fn manifest_mistakes_say_what_to_write() {
 fn renaming_stays_in_the_given_packages() {
     let files: &[(&str, &str)] = &[
         ("lib/nexo.toml", &manifest("lib", "0.1.0", "lib.n", "")),
-        ("lib/lib.n", "pub fn sumar(a: view I64, b: view I64) -> I64 {\n    return a + b;\n}\n"),
+        ("lib/lib.n", "pub fn sumar(a: view I64, b: view I64) -> I64 with unrestricted {\n    return a + b;\n}\n"),
         ("app/nexo.toml", &manifest("app", "0.1.0", "main.n", "lib = { path = \"../lib\" }\n")),
         ("app/main.n", "fn doble(app: view I64) -> I64 {\n    return lib.sumar(app, app);\n}\n\nfn Main() {\n    Print(doble(2));\n}\n"),
     ];
@@ -227,8 +227,8 @@ fn the_example_of_the_guide() {
 fn a_dependency_can_bring_its_c_code() {
     let dir = folder("con_c", &[
         ("sumas/nexo.toml", &manifest("sumas", "0.1.0", "sumas.n", "")),
-        ("sumas/sumas.n", "@link(\"nativo.c\") unsafe mod nativo;\n\npub fn Sumar(a: view I32, b: view I32) -> I32 {\n    return nativo.Sumar(a, b);\n}\n"),
-        ("sumas/nativo.n", "@extern(\"sumar\") pub fn Sumar(a: view I32, b: view I32) -> I32;\n"),
+        ("sumas/sumas.n", "@link(\"nativo.c\") unsafe mod nativo;\n\npub fn Sumar(a: view I32, b: view I32) -> I32 with unrestricted {\n    return nativo.Sumar(a, b);\n}\n"),
+        ("sumas/nativo.n", "@extern(\"sumar\") pub fn Sumar(a: view I32, b: view I32) -> I32 with unrestricted;\n"),
         ("sumas/nativo.c", "#include <stdint.h>\nint32_t sumar(int32_t a, int32_t b) { return a + b; }\n"),
         ("app/nexo.toml", &manifest("app", "0.1.0", "main.n", "sumas = { path = \"../sumas\" }\n")),
         ("app/main.n", "fn Main() {\n    Print(sumas.Sumar(2, 3));\n}\n"),

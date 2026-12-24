@@ -119,7 +119,7 @@ extend Arena<T> {
         return self.slots[id.slot].value;
     }
     // Pasa el nodo a `action` para que lo mire. Dice si estaba.
-    pub fn View<F: Call(view T) -> () with { create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted) }>(self: view, id: view Id<T>, action: move F) -> Bool with unrestricted {
+    pub fn View<F: Call(view T) -> () with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: view, id: view Id<T>, action: move F) -> Bool with unrestricted {
         if not self.Has(id) {
             return false;
         }
@@ -132,7 +132,7 @@ extend Arena<T> {
         return true;
     }
     // Pasa el nodo a `action` para que lo cambie. Dice si estaba.
-    pub fn Edit<F: CallMut(edit T) -> () with { create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted) }>(self: edit, id: view Id<T>, action: move F) -> Bool with unrestricted {
+    pub fn Edit<F: CallMut(edit T) -> () with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: edit, id: view Id<T>, action: move F) -> Bool with unrestricted {
         if not self.Has(id) {
             return false;
         }
@@ -145,7 +145,7 @@ extend Arena<T> {
         return true;
     }
     // Pasa dos nodos distintos a la vez. Falso si falta alguno o son el mismo.
-    pub fn EditTwo<F: CallMut(edit T, edit T) -> () with { create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted) }>(self: edit, first: view Id<T>, second: view Id<T>, action: move F) -> Bool with unrestricted {
+    pub fn EditTwo<F: CallMut(edit T, edit T) -> () with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: edit, first: view Id<T>, second: view Id<T>, action: move F) -> Bool with unrestricted {
         if first == second or not self.Has(first) or not self.Has(second) {
             return false;
         }
@@ -180,7 +180,7 @@ extend Arena<T> {
     // Otra arena con una copia de cada nodo y sus propios `Id`. `relink` recibe cada nodo copiado y la
     // correspondencia, para que sus enlaces apunten a la copia: `ids.Of(viejo)`. Un enlace que no se
     // cambia sigue siendo de la original, y aquí no vale.
-    pub fn Clone<F: CallMut(edit T, view IdMap<T>) -> () with { create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted) }>(self: view, relink: move F) -> Arena<T> with unrestricted where T: Copy {
+    pub fn Clone<F: CallMut(edit T, view IdMap<T>) -> () with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: view, relink: move F) -> Arena<T> with unrestricted where T: Copy {
         let ids = self.NewIds();
         return self.CloneAs(ids, move relink);
     }
@@ -193,7 +193,7 @@ extend Arena<T> {
         }
         return IdMap(self.tag, NextTag(), move turns);
     }
-    pub fn CloneAs<F: CallMut(edit T, view IdMap<T>) -> () with { create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted) }>(self: view, ids: move IdMap<T>, relink: move F) -> Arena<T> with unrestricted where T: Copy {
+    pub fn CloneAs<F: CallMut(edit T, view IdMap<T>) -> () with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: view, ids: move IdMap<T>, relink: move F) -> Arena<T> with unrestricted where T: Copy {
         if ids.from != self.tag or ids.turns != self.NewIds().turns {
             Fail("la correspondencia es de otra arena, o de esta antes de cambiar");
         }

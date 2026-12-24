@@ -51,6 +51,8 @@ pub struct Gap {
     pub span: Span,
     /// Lo que se escribe para tenerlo sin prometer nada nuevo: principio, final y texto.
     pub edits: Vec<(u32, u32, String)>,
+    /// El contrato entero, como queda con eso.
+    pub whole: String,
     pub kind: Lack,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,8 +61,8 @@ pub enum Lack {
     Fn(String),
     /// Una `async` pública no dice sus cuatro operaciones.
     Async(String),
-    /// `Call…` sin `with`. `true`: en algo público.
-    Bound(bool),
+    /// `Call…` sin `with`.
+    Bound,
     /// `Call…` en algo público, con un `with` que no dice estas operaciones.
     Partial(Vec<&'static str>),
 }
@@ -68,24 +70,28 @@ impl Gap {
     /// `holds`: lo que la función cumple hoy, si se sabe.
     pub fn diag(&self, file: u32, holds: Option<&str>) -> Diag {
         let d = |code, m: String| Diag::new(file, self.span.start, self.span.end, code, m);
-        let write = |s: &str| s.trim().to_owned();
         const ORDER: &str = "`nexo fmt --add-contracts` lo escribe donde falte";
-        let last = || write(&self.edits[0].2);
         *match &self.kind {
             Lack::Fn(n) => d("NX-E1310", format!("`{n}` es pública y no dice qué promete")).help(match holds {
                 Some(h) if h != "unrestricted" => format!("detrás del resultado, escribe `with {h}`, que es lo que hoy cumple, o solo lo que quieras prometer; con `with unrestricted` no promete nada. {ORDER}"),
                 _ => format!("detrás del resultado, escribe `with unrestricted`: no promete nada. {ORDER}"),
             }),
-            Lack::Async(n) => d("NX-E1202", format!("`{n}` es `async` y pública: su contrato dice qué promete cada operación, `create`, `resume`, `cancel` y `drop`")).help(format!("escribe `with {{ create(unrestricted), resume(unrestricted), cancel(unrestricted), drop(unrestricted) }}`, y donde prometa algo, ponlo en vez de `unrestricted`. {ORDER}")),
-            Lack::Bound(_) => d("NX-E0417", "esta función recibida no dice qué promete".into()).help(format!("detrás de su resultado, escribe `{}`, o lo que exijas en vez de `unrestricted`. {ORDER}", last())),
-            Lack::Partial(ops) => d("NX-E1112", format!("en algo público, el contrato de una función recibida dice las cuatro operaciones, y falta {}", ops.iter().map(|o| format!("`{o}`")).collect::<Vec<_>>().join(", "))).help(format!("añade {}. {ORDER}", ops.iter().map(|o| format!("`{o}(unrestricted)`")).collect::<Vec<_>>().join(", "))),
+            Lack::Async(n) => d("NX-E1202", format!("`{n}` es `async` y pública: su contrato dice qué promete cada operación, `create`, `resume`, `cancel` y `drop`")).help(format!("escribe `{}`{}. Donde prometa algo, ponlo en vez de `unrestricted`. {ORDER}", self.whole, holds.filter(|h| *h != "unrestricted").map_or(String::new(), |h| format!("; hoy, `resume` cumple `{h}`")))),
+            Lack::Bound => d("NX-E0417", "esta función recibida no dice qué promete".into()).help(format!("detrás de su resultado, escribe `{}`, o lo que exijas en vez de `unrestricted`. {ORDER}", self.whole)),
+            Lack::Partial(ops) => d("NX-E1112", format!("en algo público, el contrato de una función recibida dice las cuatro operaciones, y falta {}", ops.iter().map(|o| format!("`{o}`")).collect::<Vec<_>>().join(", "))).help(format!("escribe `{}`, o lo que exijas en vez de `unrestricted`. {ORDER}", self.whole)),
         }
     }
+}
+fn names(v: &[Ident]) -> String { v.iter().map(|i| i.name.as_str()).collect::<Vec<_>>().join(", ") }
+/// Lo que dice `w`, con lo que le falta de `ops`.
+fn written(w: Option<&With>, ops: &[&str]) -> String {
+    let of = |o: &str| w.and_then(|w| w.ops.iter().find(|x| x.0.name == o)).map_or("unrestricted".into(), |x| names(&x.1));
+    format!("with {{{}}}", ops.iter().map(|o| format!("{o}({})", of(o))).collect::<Vec<_>>().join(", "))
 }
 const ASYNC: [&str; 4] = ["create", "resume", "cancel", "drop"];
 const BOUND: [&str; 4] = ["create", "copy", "call", "drop"];
 /// Un contrato que dice esas operaciones y no promete nada.
-fn open_map(ops: &[&str]) -> String { format!(" with {{ {} }}", ops.iter().map(|o| format!("{o}(unrestricted)")).collect::<Vec<_>>().join(", ")) }
+fn open_map(ops: &[&str]) -> String { format!(" {}", written(None, ops)) }
 
 fn parse_file(file: u32, toks: Vec<Token>) -> (Vec<Decl>, Vec<(u32, Mark)>, Vec<Diag>, Vec<Gap>) {
     let mut p = P { file, toks, i: 0, depth: 0, marks: vec![], loose: false, bad: vec![], public: false, gaps: vec![] };
@@ -768,18 +774,18 @@ impl P {
     /// Una función pública dice su contrato, y si es `async`, el de cada operación.
     fn owes(&mut self, name: &Ident, is_async: bool, with: Option<&With>) {
         let at = self.prev_end();
-        let (kind, edits) = match with {
-            None if is_async => (Lack::Async(name.name.clone()), vec![(at, at, open_map(&ASYNC))]),
-            None => (Lack::Fn(name.name.clone()), vec![(at, at, " with unrestricted".into())]),
+        let (kind, edits, whole) = match with {
+            None if is_async => (Lack::Async(name.name.clone()), vec![(at, at, open_map(&ASYNC))], written(None, &ASYNC)),
+            None => (Lack::Fn(name.name.clone()), vec![(at, at, " with unrestricted".into())], "with unrestricted".into()),
             // La forma corta de una `async` habla de `resume`.
             Some(w) if is_async && w.ops.is_empty() => {
-                let own = w.items.iter().map(|i| i.name.as_str()).collect::<Vec<_>>().join(", ");
-                (Lack::Async(name.name.clone()), vec![(w.span.start, w.span.end, open_map(&ASYNC).trim().replace("resume(unrestricted)", &format!("resume({own})")))])
+                let whole = open_map(&ASYNC).trim().replace("resume(unrestricted)", &format!("resume({})", names(&w.items)));
+                (Lack::Async(name.name.clone()), vec![(w.span.start, w.span.end, whole.clone())], whole)
             }
-            Some(w) if is_async => match missing(w, &ASYNC) { Some((_, e)) => (Lack::Async(name.name.clone()), e), None => return },
+            Some(w) if is_async => match missing(w, &ASYNC) { Some((_, e)) => (Lack::Async(name.name.clone()), e, written(Some(w), &ASYNC)), None => return },
             Some(_) => return,
         };
-        self.gaps.push(Gap { span: name.span, edits, kind });
+        self.gaps.push(Gap { span: name.span, edits, whole, kind });
     }
     /// `all`: se piden todas las operaciones, así que las que falten se dicen juntas después.
     fn with_clause(&mut self, place: Contract, all: bool) -> R<Option<With>> {
@@ -819,7 +825,7 @@ impl P {
             }
             let main = if place == Contract::Async { "resume" } else { "call" };
             if !all && !ops.iter().any(|x| x.name == main) {
-                let d = at(self, whole, format!("falta decir qué promete `{main}`"));
+                let d = at(self, whole, format!("falta decir qué promete `{main}`")).help(format!("añade `{main}(…)`; con `{main}(unrestricted)` no promete nada"));
                 return Err(if place == Contract::Bound { Box::new(Diag { code: "NX-E1114", ..*d }) } else { d });
             }
         } else {
@@ -884,8 +890,8 @@ impl P {
                 let (span, at) = (self.span(start), self.prev_end());
                 let ops: &[&str] = if self.public { &BOUND } else { &["call"] };
                 match &with {
-                    None => self.gaps.push(Gap { span, edits: vec![(at, at, open_map(ops))], kind: Lack::Bound(self.public) }),
-                    Some(w) => if let Some((m, edits)) = missing(w, ops) { self.gaps.push(Gap { span: w.span, edits, kind: Lack::Partial(m) }); },
+                    None => self.gaps.push(Gap { span, edits: vec![(at, at, open_map(ops))], whole: written(None, ops), kind: Lack::Bound }),
+                    Some(w) => if let Some((m, edits)) = missing(w, ops) { self.gaps.push(Gap { span: w.span, edits, whole: written(Some(w), ops), kind: Lack::Partial(m) }); },
                 }
                 out.push(Bound::Call { calls, params, ret, with, span: self.span(start) });
             } else { out.push(Bound::Trait(self.ty()?)); }

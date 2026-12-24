@@ -1,0 +1,4 @@
+// D12 §4. Una `async` pública dice qué promete cada operación.
+//! NX-E1202 `F`
+pub async fn F() -> I64 { return 1; }
+fn Main() { }

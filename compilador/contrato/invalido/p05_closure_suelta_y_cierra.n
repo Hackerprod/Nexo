@@ -1,0 +1,3 @@
+// P05, D11 §9. Lo que una closure promete de soltarla también se comprueba.
+//! NX-E0415 `no_io`
+fn Main() { let r = MockOpen(1); let f = fn [move r]() with {call(no_alloc), drop(no_io)} { }; f(); }

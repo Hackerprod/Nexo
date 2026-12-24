@@ -189,7 +189,7 @@ pub struct Stream {
 }
 
 // Como `Connect`. Buscar el nombre del equipo, si no es un número, sí para a las demás tareas.
-pub async fn Open(address: view String, timeoutMs: view I64 = 10000) -> Result<Stream, I64> with { create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend) } {
+pub async fn Open(address: view String, timeoutMs: view I64 = 10000) -> Result<Stream, I64> with {create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
     let a = Split(address)?;
     var code = 0;
     let socket = RawDial(a.host, a.port, timeoutMs, edit code);
@@ -203,7 +203,7 @@ pub async fn Open(address: view String, timeoutMs: view I64 = 10000) -> Result<S
 
 extend Listener {
     // Como `Accept`, para una función `async`.
-    pub async fn Next(self: view, timeoutMs: view I64 = 10000) -> Result<Stream, I64> with { create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend) } {
+    pub async fn Next(self: view, timeoutMs: view I64 = 10000) -> Result<Stream, I64> with {create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
         while true {
             match self.TryNext(timeoutMs)? { Some(move c) => { return Ok(move c); }, None => {} }
             RawWatch(self.socket, false);
@@ -226,7 +226,7 @@ extend Listener {
 extend Stream {
     pub fn Limit(self: edit, ms: view I64) with no_suspend { RawTimes(self.socket, self.timeout, ms); }
 
-    pub async fn Secure(self: edit, host: view String, trust: view tls.Trust = tls.Trust.System()) -> Result<(), I64> with { create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend) } {
+    pub async fn Secure(self: edit, host: view String, trust: view tls.Trust = tls.Trust.System()) -> Result<(), I64> with {create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
         var code = RawSecure(self.socket, host, trust.Roots, Len(trust.Roots) > 0);
         while code == 0 {
             code = RawAgree(self.socket);
@@ -237,7 +237,7 @@ extend Stream {
     }
 
     // Espera a que haya algo que leer. `false`: el otro lado terminó.
-    pub async fn Ready(self: edit) -> Result<Bool, I64> with { create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend) } {
+    pub async fn Ready(self: edit) -> Result<Bool, I64> with {create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
         while true {
             let code = RawPeek(self.socket);
             if code == 0 or code == 1 { return Ok(code == 0); }
@@ -246,7 +246,7 @@ extend Stream {
             RawPause();
         }
     }
-    pub async fn ReadLine(self: edit, maxBytes: view I64 = 65536) -> Result<Option<String>, I64> with { create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend) } {
+    pub async fn ReadLine(self: edit, maxBytes: view I64 = 65536) -> Result<Option<String>, I64> with {create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
         var line = "";
         while true {
             let code = RawReadLine(self.socket, maxBytes, edit line);
@@ -257,15 +257,15 @@ extend Stream {
             RawPause();
         }
     }
-    pub async fn ReadAll(self: edit, maxBytes: view I64 = 16777216) -> Result<String, I64> with { create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend) } {
+    pub async fn ReadAll(self: edit, maxBytes: view I64 = 16777216) -> Result<String, I64> with {create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
         await edit self.Take(-1, maxBytes)?;
         return edit self.Taken();
     }
-    pub async fn ReadBytes(self: edit, bytes: view I64) -> Result<String, I64> with { create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend) } {
+    pub async fn ReadBytes(self: edit, bytes: view I64) -> Result<String, I64> with {create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
         if bytes > 0 { await edit self.Take(bytes, bytes)?; }
         return edit self.Taken();
     }
-    pub async fn Take(self: edit, bytes: view I64, maxBytes: view I64) -> Result<(), I64> with { create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend) } {
+    pub async fn Take(self: edit, bytes: view I64, maxBytes: view I64) -> Result<(), I64> with {create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
         while true {
             let code = RawTake(self.socket, bytes, maxBytes);
             if code == 0 { return Ok(()); }
@@ -280,7 +280,7 @@ extend Stream {
         if code != 0 { return Err(code); }
         return Ok(move text);
     }
-    pub async fn Write(self: edit, text: view String) -> Result<(), I64> with { create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend) } {
+    pub async fn Write(self: edit, text: view String) -> Result<(), I64> with {create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
         while true {
             let code = RawWrite(self.socket, text);
             if code == 0 { return Ok(()); }
@@ -289,7 +289,7 @@ extend Stream {
             RawPause();
         }
     }
-    pub async fn WriteBytes(self: edit, bytes: view Bytes) -> Result<(), I64> with { create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend) } {
+    pub async fn WriteBytes(self: edit, bytes: view Bytes) -> Result<(), I64> with {create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
         while true {
             let code = RawWriteBytes(self.socket, bytes);
             if code == 0 { return Ok(()); }
@@ -298,7 +298,7 @@ extend Stream {
             RawPause();
         }
     }
-    pub async fn Read(self: edit, maxBytes: view I64 = 65536) -> Result<Option<Bytes>, I64> with { create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend) } {
+    pub async fn Read(self: edit, maxBytes: view I64 = 65536) -> Result<Option<Bytes>, I64> with {create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
         var bytes: Bytes = [];
         while true {
             let code = RawSome(self.socket, maxBytes, edit bytes);
@@ -309,7 +309,7 @@ extend Stream {
             RawPause();
         }
     }
-    pub async fn Finish(self: move) with { create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend) } {
+    pub async fn Finish(self: move) with {create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
         if RawShutWrite(self.socket) != 0 { return; }
         RawTimes(self.socket, 0, 500);
         var left = 64;

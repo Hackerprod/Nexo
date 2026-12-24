@@ -19,7 +19,7 @@ fn Alone<T: Copy>(value: view Shared<T>) -> Bool;
 extend Shared<T> {
     // Pasa el valor a `action` para que lo cambie, solo si nadie más lo tiene. Dice si lo ha hecho.
     // Nunca copia el valor ni reserva memoria: es `PrepareUnique` para una función `no_alloc`.
-    pub fn TryEdit<F: Call(edit T) -> () with { create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted) }>(self: edit, action: move F) -> Bool with unrestricted {
+    pub fn TryEdit<F: Call(edit T) -> () with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: edit, action: move F) -> Bool with unrestricted {
         if not Alone(self) {
             return false;
         }

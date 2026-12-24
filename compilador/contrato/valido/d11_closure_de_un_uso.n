@@ -27,7 +27,7 @@ impl Resource for Nota {
     }
 }
 
-fn Usar<F: CallOnce(view I64) -> String with { call(unrestricted) }>(f: move F) -> String {
+fn Usar<F: CallOnce(view I64) -> String with {call(unrestricted)}>(f: move F) -> String {
     return move f(4);
 }
 
@@ -75,7 +75,7 @@ fn Main() {
     let d = Nota("d");
     let e = Nota("e");
     let f = Nota("f");
-    var tareas: List<dyn (CallOnce() -> String with { call(unrestricted) })> = [fn [move d]() -> String {
+    var tareas: List<dyn (CallOnce() -> String with {call(unrestricted)})> = [fn [move d]() -> String {
         return "mira {d.nombre}";
     }, fn [move e]() -> String {
         let suya = move e;

@@ -259,6 +259,7 @@ pub fn own_effects(c: &mut Checker, f: &Func, draft: &mut Draft) {
             Some(t) if e != 0 && (c.types.has_param(t) || c.has_dyn(t)) => {
                 let n = c.tname(t);
                 draft.unknown(e, at, match i {
+                    Inst::Drop(_) if c.callable(t).is_some() => format!("suelta un `{n}`, y no se sabe qué hace al soltarse: pídelo en su cota con `drop(…)`, o recíbelo con `view`"),
                     Inst::Drop(_) => format!("cierra un `{n}`, y no se sabe qué hace al cerrarse: pide `Copy` en su cota, o recíbelo con `view`"),
                     Inst::Copy(..) => format!("copia un `{n}`, que puede reservar memoria"),
                     Inst::Format(..) | Inst::Print(_) => format!("muestra un `{n}` con el código de su tipo"),
@@ -487,7 +488,12 @@ pub fn check_effects(c: &mut Checker) -> Vec<Diag> {
     let fx = measure(c);
     let c = fx.c;
     let mut out: Vec<Diag> = vec![];
+    let made: HashMap<F, usize> = c.instances.iter().filter(|x| !x.0.1.is_empty()).map(|((f, _), i)| (*i, *f)).collect();
+    // Una genérica que cumple con lo que piden sus cotas solo puede fallar porque alguien le dio lo que no las cumple.
+    let blameless = |p: &Promise| matches!(p.who, Node::Made(i) if made.get(&i).is_some_and(|f| fx.drafts.contains_key(&Node::Fn(*f)) && fx.node(Node::Fn(*f)) & p.mask == 0));
+    let given = c.promises.iter().any(|p| matches!(p.at, At::Span(..) | At::Op(..)) && fx.node(p.who) & p.mask != 0);
     for p in &c.promises {
+        if given && matches!(p.at, At::With(..)) && blameless(p) { continue; }
         // Sin regiones en el programa, nadie puede ocupar sitio en una.
         let bad = fx.node(p.who) & p.mask & if c.special.region.is_none() { !REGION } else { u8::MAX };
         if bad == 0 { continue; }

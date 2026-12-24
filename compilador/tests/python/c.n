@@ -1,4 +1,4 @@
 @extern("doble")
 pub fn Doble(x: view I32) -> I32 with unrestricted;
 @extern("cada")
-pub fn Cada<A: CallMut(view I32) -> () with { create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted) }>(n: view I32, f: edit A) with unrestricted;
+pub fn Cada<A: CallMut(view I32) -> () with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(n: view I32, f: edit A) with unrestricted;

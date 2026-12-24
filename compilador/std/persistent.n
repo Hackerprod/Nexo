@@ -62,7 +62,7 @@ fn Full<T: Copy>(node: view Shared<Node<T>>, span: view I64) -> Bool {
     }
 }
 
-fn Change<T: Copy, F: CallMut(edit T) -> () with { call(unrestricted) }>(node: edit Shared<Node<T>>, span: view I64, index: view I64, action: edit F) {
+fn Change<T: Copy, F: CallMut(edit T) -> () with {call(unrestricted)}>(node: edit Shared<Node<T>>, span: view I64, index: view I64, action: edit F) {
     with node.PrepareUnique() as n {
         match edit n {
             Node.Leaf(edit items) => {
@@ -172,7 +172,7 @@ extend PersistentList<T> {
         Change(edit self.root, self.span, index, edit put);
     }
     // Pasa el elemento a `action` para que lo cambie en su sitio.
-    pub fn Edit<F: CallMut(edit T) -> () with { create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted) }>(self: edit, index: view I64, action: move F) with unrestricted {
+    pub fn Edit<F: CallMut(edit T) -> () with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: edit, index: view I64, action: move F) with unrestricted {
         self.Check(index);
         var act = move action;
         Change(edit self.root, self.span, index, edit act);

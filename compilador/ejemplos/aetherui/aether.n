@@ -19,14 +19,14 @@ fn Bien(e: view I32) -> Result<(), String> { if e < 0 { return Err(mensaje(e)); 
 
 @extern("aether_doc_create") fn docCrear(sale: edit Option<Doc>) -> I32;
 @extern("aether_doc_parse_html") fn docLeer(d: edit Doc, html: view String) -> I32;
-@extern("aether_style_runtime_create") fn estilosCrear<F: CallMut(view String, view String, view String, view String) -> () with { call(unrestricted) }>(o: view Opciones, e: view Entorno, aviso: move F, sale: edit Option<Estilos>) -> I32;
+@extern("aether_style_runtime_create") fn estilosCrear<F: CallMut(view String, view String, view String, view String) -> () with {call(unrestricted)}>(o: view Opciones, e: view Entorno, aviso: move F, sale: edit Option<Estilos>) -> I32;
 @extern("aether_style_runtime_defaults_css") fn cssBase() -> String;
 @extern("aether_style_runtime_add_stylesheet") fn cssPoner(s: edit Estilos, css: view String, capa: view I32, nombre: view String, id: edit I64, reglas: edit I32) -> I32;
 @extern("aether_style_runtime_resolve_subtree") fn resolver(s: edit Estilos, raiz: view Nodo, sale: edit Option<Cambios>) -> I32;
 @extern("aether_style_updates_free") fn cambiosLibera(c: view Option<Cambios>, n: view I32);
 @extern("aether_style_runtime_create_resolved_style_map") fn mapaCrear(s: edit Estilos, d: view Doc, sale: edit Option<Mapa>) -> I32;
-@extern("aether_layout_create") fn motorCrear<F: CallMut(view String, view Estilo, view F32) -> Medida with { call(unrestricted) }>(medir: move F, sale: edit Option<Motor>) -> I32;
-@extern("aether_layout_layout") fn maquetar<F: CallMut(view Nodo) -> Punto with { call(unrestricted) }>(m: edit Motor, d: view Doc, s: view Mapa, ancho: view F32, alto: view F32, scroll: view F, sale: edit Option<Resultado>) -> I32;
+@extern("aether_layout_create") fn motorCrear<F: CallMut(view String, view Estilo, view F32) -> Medida with {call(unrestricted)}>(medir: move F, sale: edit Option<Motor>) -> I32;
+@extern("aether_layout_layout") fn maquetar<F: CallMut(view Nodo) -> Punto with {call(unrestricted)}>(m: edit Motor, d: view Doc, s: view Mapa, ancho: view F32, alto: view F32, scroll: view F, sale: edit Option<Resultado>) -> I32;
 
 fn Hecho<T>(estado: view I32, x: move Option<T>) -> Result<T, String> {
     if estado < 0 { return Err(mensaje(estado)); }
@@ -69,7 +69,7 @@ extend Estilos {
     }
 }
 extend Motor {
-    pub fn Nuevo<F: CallMut(view String, view Estilo, view F32) -> Medida with { create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted) }>(medir: move F) -> Result<Motor, String> with no_suspend {
+    pub fn Nuevo<F: CallMut(view String, view Estilo, view F32) -> Medida with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(medir: move F) -> Result<Motor, String> with no_suspend {
         var m: Option<Motor> = None;
         let e = motorCrear(move medir, edit m);
         return Hecho(e, move m);

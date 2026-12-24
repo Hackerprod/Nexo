@@ -203,7 +203,7 @@ extend Lector {
     }
 
     // Junta las líneas seguidas que cumplen algo.
-    fn Mientras<F: Call(view String) -> Bool with { call(unrestricted) }>(self: edit, vale: view F) -> List<String> {
+    fn Mientras<F: Call(view String) -> Bool with {call(unrestricted)}>(self: edit, vale: view F) -> List<String> {
         var salida: List<String> = [];
         while self.Hay() and vale(self.lineas[self.i]) {
             edit salida.Push(self.lineas[self.i]);
