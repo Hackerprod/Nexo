@@ -1,0 +1,23 @@
+// D03, T20. Un tipo con su propia regla escribe `FromJson` a mano, y lo derivado lo respeta con el sitio exacto.
+//> correos.a[1]: `z` no es un correo
+//> falta el campo `mote`
+//> bien
+use std.json;
+struct Correo { texto: String }
+impl json.JsonDecode for Correo {
+    fn FromJson(value: view json.Json) -> Result<Correo, json.DecodeError> {
+        let texto = String.FromJson(value)?;
+        if not texto.Contains("@") { return Err(json.Wrong("`{texto}` no es un correo")); }
+        return Ok(Correo(move texto));
+    }
+}
+@derive(JsonDecode)
+struct Agenda { correos: Map<String, Array<Correo>>; mote: Correo }
+fn Leer(texto: view String) {
+    match Agenda.FromJson(json.Parse(texto).Or(json.Json.Null)) { Ok(_) => { Print("bien"); }, Err(e) => { Print(e.Text()); } }
+}
+fn Main() {
+    Leer("{{\"correos\":{{\"a\":[\"x@y\",\"z\"]}}}}");
+    Leer("{{\"correos\":{{\"a\":[\"x@y\"]}}}}");
+    Leer("{{\"correos\":{{}},\"mote\":\"@\"}}");
+}

@@ -175,6 +175,8 @@ static inline const char *nx_error_text(int64_t code) {
     case -9401: return "JSON mal escrito";
     case -9402: return "JSON no admite números infinitos ni NaN";
     case -9403: return "demasiadas listas u objetos anidados";
+    case -9404: return "el JSON no encaja en el tipo que se pide";
+    case -9405: return "el JSON es demasiado grande";
     case -9501: return "la dirección tiene que ser `equipo:puerto`";
     case -9502: return "no se encuentra el equipo";
     case -9503: return "nadie atiende en esa dirección";

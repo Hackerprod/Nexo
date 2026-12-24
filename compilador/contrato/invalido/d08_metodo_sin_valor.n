@@ -1,0 +1,5 @@
+// D08. Un método que actúa sobre un valor no se llama por el tipo.
+//! NX-E0111 `Largo`
+trait Medible { fn Largo(self: view) -> I64; }
+fn Medir<T: Medible>(x: view T) -> I64 { return T.Largo(x); }
+fn Main() { }

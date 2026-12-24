@@ -1,4 +1,4 @@
-use nexo::{cgen, check, contracts, cost, diag, docs, fmt, interp, ir, naming, package, python, rename, repl, rt, testing, toolchain};
+use nexo::{cgen, check, contracts, cost, derive, diag, docs, fmt, interp, ir, naming, package, python, rename, repl, rt, testing, toolchain};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -8,6 +8,7 @@ Nexo
   nexo run programa.n [argumentos…]     ejecuta el programa
   nexo check programa.n [--json]        solo busca errores
         --costs        dice además dónde puede reservar memoria cada función, y qué contratos cumple
+        --expand       enseña el código que escribe cada `@derive`
         --filter TEXTO con --costs, solo las que lleven ese texto en el nombre
   nexo repl                             consola interactiva: escribe código y mira el resultado
   nexo fmt archivo.n… [--check]         da al código la forma oficial; con una carpeta, a todos sus .n
@@ -297,19 +298,31 @@ fn real_main() -> u8 {
             interp::run(&p, &mut rt::Host::system(more.to_vec())) as u8
         }
         "check" => {
-            let (mut json, mut costs, mut only, mut path) = (false, false, None, None);
+            let (mut json, mut costs, mut expand, mut only, mut path) = (false, false, false, None, None);
             let mut it = args[1..].iter();
             while let Some(a) = it.next() {
                 match a.as_str() {
                     "--json" => json = true,
                     "--costs" => costs = true,
+                    "--expand" => expand = true,
                     "--filter" => match it.next() { Some(x) => only = Some(x.clone()), None => { eprintln!("falta el texto después de --filter"); return 2; } },
                     x if x.starts_with('-') => { eprintln!("opción desconocida: {x}"); return 2; }
                     x => path = Some(x),
                 }
             }
-            let path = match program(path, "check programa.n [--costs [--filter TEXTO]] [--json]", json) { Ok(p) => p.0, Err(c) => return c };
+            let path = match program(path, "check programa.n [--costs [--filter TEXTO] | --expand] [--json]", json) { Ok(p) => p.0, Err(c) => return c };
             if only.is_some() && !costs { eprintln!("`--filter` elige qué funciones enseña `--costs`"); return 2; }
+            if costs && expand { eprintln!("`--costs` y `--expand` van por separado"); return 2; }
+            if expand {
+                let src = match read(&path) { Ok(s) => s, Err(c) => return c };
+                let (p, files, seen) = match package::settled(Path::new(&path)) { Ok(()) => check::compile_derived(&path, &src), Err(e) => (Err(e), vec![], vec![]) };
+                let failed = p.err();
+                if json { println!("{}", derive::json(&files, failed.as_ref(), &seen)); return u8::from(failed.is_some()); }
+                print!("{}", derive::render(&files, &seen));
+                if let Some(e) = failed { return diag::report(&e, false); }
+                if seen.is_empty() { eprintln!("ningún `@derive` de este programa escribe código: `Format`, `PartialEq`, `Eq`, `Order` y `Hash` van campo a campo, en orden"); }
+                return 0;
+            }
             if costs {
                 let src = match read(&path) { Ok(s) => s, Err(c) => return c };
                 let (p, r) = match package::settled(Path::new(&path)) { Ok(()) => cost::compile(&path, &src, false), Err(e) => (Err(e), None) };

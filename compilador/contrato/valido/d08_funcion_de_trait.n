@@ -1,0 +1,18 @@
+// D08. Un trait puede pedir funciones sin valor, y se llaman por el tipo: `T.Nuevo()`.
+//> 5
+//> sin nombre
+//> caja de caja de sin nombre
+//> 3
+trait Vacio { fn Nuevo(n: view I64 = 3) -> Self; fn Nombre() -> String { return "sin nombre"; } }
+impl Vacio for I64 { fn Nuevo(x: view I64) -> I64 { return x; } }
+struct Caja<T> { x: T }
+impl<T: Vacio> Vacio for Caja<T> {
+    fn Nuevo(m: view I64) -> Caja<T> { return Caja(T.Nuevo(n: m + 1)); }
+    fn Nombre() -> String { return "caja de {T.Nombre()}"; }
+}
+fn Hacer<T: Vacio>() -> T { return T.Nuevo(); }
+fn Llamar<T: Vacio>(x: view T) { Print(T.Nombre()); }
+fn Main() {
+    let c: Caja<Caja<I64>> = Hacer();
+    Print(c.x.x); Print(I64.Nombre()); Llamar(c); Print(Hacer<I64>());
+}

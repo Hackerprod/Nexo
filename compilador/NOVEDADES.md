@@ -20,6 +20,11 @@
 - `dyn Trait`: un tipo en el que cabe cualquier valor que cumpla el trait. `Array<dyn Pago>` guarda juntos tipos distintos,
   `view dyn Pago` presta cualquiera sin copiarlo y `dyn (Call(view I64) -> I64)` guarda funciones. No reserva memoria. Está en
   `GUIA.md`, «Valores de tipos distintos juntos».
+- `@derive(JsonDecode)` y `json.Decode<Cliente>(texto)`: un JSON se lee directamente como un tipo tuyo, con sus tipos y rangos
+  comprobados, y el error dice el sitio: `clientes[2].edad: 300 no está entre 0 y 255`. Los enteros pequeños y `F32` se
+  escriben también. Está en `GUIA.md`, «JSON y red».
+- `nexo check programa.n --expand` enseña el código que escribe cada `@derive` de JSON, listo para copiar y cambiar.
+- Las funciones de un trait que no actúan sobre un valor se llaman por el tipo: `T.Nuevo()` y `I64.FromJson(dato)`.
 - `nexo build --python programa.n` crea un módulo que Python importa, con las funciones `pub` del archivo: números, textos,
   `bytes`, listas y `None`. Un `Err` llega como excepción. El mismo archivo vale para Python 3.11 y siguientes, y para crearlo no
   hace falta tener Python. Está en `GUIA.md`, «Usar Nexo desde Python».

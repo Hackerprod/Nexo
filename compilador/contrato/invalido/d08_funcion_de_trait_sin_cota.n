@@ -1,0 +1,5 @@
+// D08. Un parámetro de tipo solo tiene las funciones de los traits que pide.
+//! NX-E1402 `Nuevo`
+trait Vacio { fn Nuevo() -> Self; }
+fn Hacer<T>() -> T { return T.Nuevo(); }
+fn Main() { }

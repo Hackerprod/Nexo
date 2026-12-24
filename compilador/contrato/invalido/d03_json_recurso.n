@@ -1,0 +1,6 @@
+// D03, T20. Un recurso no se escribe ni se lee.
+//! NX-E1501 `MockResource`
+use std.json;
+@derive(JsonDecode)
+struct S { r: MockResource }
+fn Main() { }

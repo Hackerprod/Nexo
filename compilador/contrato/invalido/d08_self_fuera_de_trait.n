@@ -1,0 +1,6 @@
+// D08. `Self` solo existe dentro de un trait.
+//! NX-E0101 `Self`
+trait Vacio { fn Nuevo() -> Self; }
+struct S { x: I64 }
+impl Vacio for S { fn Nuevo() -> Self { return S(1); } }
+fn Main() { }
