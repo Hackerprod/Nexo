@@ -1,4 +1,4 @@
-// Una caja de partículas que rebotan. Cada paso reparte las partículas entre los procesadores: todas las tareas leen
+// Partículas que se atraen todas entre sí. Cada paso reparte las partículas entre los procesadores: todas las tareas leen
 // el estado anterior y cada una devuelve su parte del nuevo, así que el resultado no depende de cuántos hilos haya.
 use std.task;
 
@@ -14,10 +14,13 @@ struct Particula {
 fn Avanzar(antes: view Array<Particula>, desde: view I64, parte: edit Array<Particula>) with no_alloc {
     for i in 0..<Len(parte) {
         var p = antes[desde + i];
-        // La vecina tira un poco de ella.
-        let v = antes[(desde + i + 1) % Len(antes)];
-        p.vx += (v.x - p.x) * 0.001;
-        p.vy += (v.y - p.y) * 0.001;
+        for otra in antes {
+            let dx = otra.x - p.x;
+            let dy = otra.y - p.y;
+            let cerca = dx * dx + dy * dy + 0.01;
+            p.vx += dx / cerca * 0.000001;
+            p.vy += dy / cerca * 0.000001;
+        }
         p.x += p.vx;
         p.y += p.vy;
         if p.x < 0.0 or p.x > 1.0 {
@@ -42,7 +45,7 @@ async fn Simular(cuantas: move I64, pasos: move I64) -> Array<Particula> {
         let t = F64(i) / F64(cuantas);
         Push(edit estado, Particula(t, 1.0 - t, 0.01 * t, 0.005));
     }
-    let bloque = 1000;
+    let bloque = 50;
     for paso in 0..<pasos {
         var nuevo: Array<Particula> = [];
         region r(capacity: 0, executor: migrable) {
@@ -70,7 +73,7 @@ async fn Simular(cuantas: move I64, pasos: move I64) -> Array<Particula> {
 }
 
 fn Main() {
-    let fin = task.Run(Simular(5000, 20));
+    let fin = task.Run(Simular(400, 5));
     var x = 0.0;
     var y = 0.0;
     for p in fin {
@@ -78,5 +81,5 @@ fn Main() {
         y += p.y;
     }
     Print("{Len(fin)} partículas, centro {x / F64(Len(fin))} {y / F64(Len(fin))}");
-    Print(fin[1234]);
+    Print(fin[123]);
 }
