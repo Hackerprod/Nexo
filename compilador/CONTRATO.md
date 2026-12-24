@@ -176,6 +176,7 @@ Tareas, canales, actores y servidor, todo en un hilo. El roadmap pide además re
 | D12 y P05 | Contrato por operación: `create`, `resume`, `cancel` y `drop`, y `no_suspend` | CUMPLE | `d12_contrato_async` `d12_await_sin_suspender` `d12_lanzar_sin_suspender` `d12_falta_resume` `d12_impl_suspendsafe` |
 | D12 y T10 | Las tareas de una región avanzan por turnos y se reúnen al salir, por cualquier camino; ninguna escapa | CUMPLE | `d12_tareas_a_la_vez` `d12_salir_cancela` `d12_soltar_tarea` `t10_tarea_que_escapa` `t10_tarea_de_temporal` `t10_tarea_de_lo_que_acaba_antes` |
 | D12 y T08 | Cancelar se atiende al parar, cierra una vez y en orden inverso, y no se confunde con un error | CUMPLE | `d12_cancelar` `d12_tiempo_limite` `d12_cancelar_en_otra_region` `d12_pregunta_sobre_tarea` |
+| T16 | Cancelar en cada parada posible, una por una, y cuatro mil tareas con canales y cancelaciones al azar: todo se cierra una vez y las cuentas cuadran | FALTA | `t16_cancelar_en_cada_parada` |
 | T06 | El mismo estado mutable no llega a dos tareas, tampoco por una captura indirecta | CUMPLE | `t06_prestar_a_tareas` `t06_dos_tareas_cambian_lo_mismo` `t06_dos_capturas_cambian_lo_mismo` `t06_captura_indirecta` |
 | T06 | Compartir es explícito: `Mutex`, que no queda abierto al esperar | CUMPLE | `t06_mutex` `t06_mutex_abierto_dos_veces` `t06_guarda_abierta_al_esperar` `d12_guarda_abierta_al_entregar` |
 | F5 | Canales con sitio limitado: esperar si están llenos, cerrar y cancelar a quien espera | CUMPLE | `d12_canal` `d12_canal_y_cancelacion` |
@@ -188,6 +189,9 @@ Tareas, canales, actores y servidor, todo en un hilo. El roadmap pide además re
 
 El programa oficial de EX02 tal cual, con su puerto fijo, lo prueba `tests/red.rs` cambiando solo el número, y también que se
 cierre con Ctrl+C y con la señal de terminar.
+
+Medido en Linux con `medidas/http_servidor.n` y su cliente en la misma máquina, unas 80.000 peticiones por
+segundo con 50 conexiones y 30.000 con 1.500, y 12 MB de memoria.
 
 Donde esto se aparta de D12:
 

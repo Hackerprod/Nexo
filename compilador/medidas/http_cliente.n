@@ -1,0 +1,52 @@
+// 60.000 peticiones contra `http_servidor.n`, con 1, 50, 500 y 1.500 conexiones que las reparten.
+use std.net;
+use std.task;
+use std.time;
+
+async fn Uno(n: view I64) -> Result<I64, I64> {
+    var c = await net.Open("127.0.0.1:8095")?;
+    var peor = 0;
+    for i in 0..<n {
+        let t = time.Ticks();
+        await edit c.Write("GET /hola HTTP/1.1\r\nHost: a\r\nAccept: */*\r\n\r\n")?;
+        while (await edit c.ReadLine()?).Or("") != "" {}
+        await edit c.ReadBytes(4)?;
+        let d = time.Ticks() - t;
+        if d > peor {
+            peor = d;
+        }
+    }
+    return Ok(peor);
+}
+
+async fn P(c: view I64, n: view I64) {
+    let t = time.Ticks();
+    region r(capacity: 0) {
+        var hs: Array<TaskHandle<Result<I64, I64>>> = [];
+        for i in 0..<c {
+            Push(edit hs, r.Spawn(Uno(n)));
+        }
+        var peor = 0;
+        var mal = 0;
+        for x in await task.All(move hs) {
+            match x {
+                Completed(Ok(p)) => {
+                    if p > peor {
+                        peor = p;
+                    }
+                },
+                _ => {
+                    mal += 1;
+                }
+            }
+        }
+        let d = time.Ticks() - t;
+        Print("{c} conexiones, {c * n} peticiones, {d / 1000000} ms, la peor {peor / 1000} µs, mal {mal}");
+    }
+}
+
+fn Main() {
+    for c in [1, 50, 500, 1500] {
+        task.Run(P(c, 60000 / c));
+    }
+}
