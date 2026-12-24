@@ -139,7 +139,7 @@ pub fn lower_fn(c: &mut Checker, f: usize, args: &[T], id: F) -> R<Func> {
     let mut name = format!("{}{}", c.fns[f].prefix, d.name.name);
     // `Array<I64>.Push` y no `Array<T>.Push<I64>`: los primeros argumentos son los del tipo.
     let mut args = args;
-    if !args.is_empty() && let Some(i) = c.methods.iter().position(|m| m.fns.get(&d.name.name) == Some(&f)) {
+    if !args.is_empty() && let Some(i) = c.block_of(f) {
         let (o, t) = (c.methods[i].owner, c.methods[i].ty);
         let k = c.owners[o as usize].names.len();
         if let Some(t) = c.subst(t, o, &full[..k]) { name = format!("{}.{}", c.tname(t), d.name.name); args = &args[k..]; }
@@ -1941,7 +1941,7 @@ impl<'c> Lower<'c> {
     }
     fn visible(&self, f: usize, n: &Ident) -> Out<()> {
         let i = &self.c.fns[f];
-        let in_trait = self.c.traits.iter().any(|t| t.methods.values().any(|x| *x == f)) || self.c.methods.iter().any(|m| m.tr.is_some() && m.fns.values().any(|x| *x == f));
+        let in_trait = self.c.trait_of(f).is_some() || self.c.block_of(f).is_some_and(|b| self.c.methods[b].tr.is_some());
         if i.decl.public || in_trait || self.c.sees(self.module, i.module) { return Ok(()); }
         self.err(n.span, "NX-E1308", format!("`{}` es privado", n.name))
     }
@@ -2240,7 +2240,7 @@ impl<'c> Lower<'c> {
         if d.is_gen && ts.iter().any(|t| self.c.has_refs(*t)) { return self.err(s, "NX-E1110", "un generador no puede guardar una closure que presta variables").help2("captura con `copy` o `move`"); }
         if ts.iter().any(|t| self.c.types.too_deep(*t)) { return self.err(s, "NX-E0003", format!("`{}` se usa aquí con un tipo demasiado grande: ¿se llama a sí misma con tipos cada vez mayores?", d.name.name)); }
         if let Some(g) = self.dyn_method(f, &ts) {
-            let tr = self.c.traits.iter().position(|t| t.methods.values().any(|x| *x == f)).unwrap();
+            let tr = self.c.trait_of(f).unwrap();
             let n = format!("llama a `{}.{}`, y ese trait no lo promete: escríbelo en su firma con `with`", self.c.traits[tr].name, d.name.name);
             self.draft.unknown(!crate::own::mask(d.with.as_ref()), s, n);
             let l = self.owned_tmp(ret);
@@ -2252,7 +2252,7 @@ impl<'c> Lower<'c> {
             let node = if known { self.c.needs.push((f, ts.clone())); Node::Needs(self.c.needs.len() - 1) } else { Node::Fn(f) };
             self.draft.calls.push((node, s));
         }
-        if d.body.is_none() && let Some(tr) = self.c.traits.iter().position(|t| t.methods.values().any(|x| *x == f)) {
+        if d.body.is_none() && let Some(tr) = self.c.trait_of(f) {
             // Lo que cumple el lenguaje: aritmética de números y generadores.
             let l = self.owned_tmp(ret);
             let num = self.c.types.is_num(ts[0]);

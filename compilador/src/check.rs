@@ -3,6 +3,7 @@ use crate::ast::*;
 use crate::own::{At, Draft, Node, Promise};
 use crate::diag::{Diag, R};
 use crate::ir::{self, CapMode, F, IntKind, T, TyDef};
+use crate::times::part;
 use crate::types::*;
 use crate::notes::{Named, Notes};
 use crate::package::{self, Graph, Package};
@@ -108,6 +109,22 @@ pub struct TraitInfo {
 
 /// Métodos de `extend` o `impl` para un tipo (con parámetros de `owner`).
 pub struct Methods { pub owner: u32, pub ty: T, pub module: usize, pub tr: Option<(usize, Vec<T>)>, pub assoc: Vec<T>, pub fns: HashMap<String, usize>, pub at: Span }
+
+/// La forma por fuera del tipo de un bloque: solo puede valer para un tipo con la misma, o si es `Any`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Shape { Any, Array, Dyn, Adt(usize), Only(T) }
+
+/// Dónde está cada método, para no recorrer todo el programa en cada llamada.
+#[derive(Default)]
+struct Index {
+    /// Trait (`None`: un `extend`) -> forma del tipo -> bloques, en orden.
+    blocks: HashMap<Option<usize>, HashMap<Shape, Vec<usize>>>,
+    /// De qué bloque, o de qué trait, es una función.
+    block_of: HashMap<usize, usize>,
+    trait_of: HashMap<usize, usize>,
+    /// Los traits que declaran un método con ese nombre, en orden.
+    named: HashMap<String, Vec<usize>>,
+}
 
 /// Traits que el lenguaje conoce por su nombre en el preámbulo.
 #[derive(Default)]
@@ -218,6 +235,9 @@ pub struct Checker {
     pub physical: bool,
     /// El nombre de cada región abierta en el programa, por su número.
     pub regions: Vec<String>,
+    index: Index,
+    /// Las instancias pedidas desde que se empezó a apuntar.
+    fresh: Option<Vec<(usize, Vec<T>)>>,
     tests: Vec<Test>,
     not_tests: Vec<NotTest>,
     /// Pruebas con parámetros que se preparan con `test.Fixture`: las que se piden escribir, y las que se encontraron.
@@ -343,7 +363,7 @@ impl Checker {
         files: vec![], modules: vec![], types: Types::new(), owners: vec![], fns: vec![], adts: vec![], traits: vec![],
         consts: vec![], defaults: HashMap::new(), aliases: vec![], methods: vec![], closures: vec![], funcs: vec![], instances: HashMap::new(),
         queue: VecDeque::new(), errors: vec![], option: 0, result: 0, alias_stack: vec![], promises: vec![], drafts: HashMap::new(), foreign: vec![], links: vec![],
-        lang: Lang::default(), active: vec![], chosen: HashMap::new(), spoken: HashMap::new(), needs: vec![], operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), dyns: Default::default(), looks: vec![], entry: None, special: Special::default(), derived: vec![], physical: false, regions: vec![], tests: vec![], not_tests: vec![], fixtures: vec![], wanting: vec![], open: Open::default(), notes: None, example: false, packages: vec![], python: None,
+        lang: Lang::default(), active: vec![], chosen: HashMap::new(), spoken: HashMap::new(), needs: vec![], operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), dyns: Default::default(), looks: vec![], entry: None, special: Special::default(), derived: vec![], physical: false, regions: vec![], index: Index::default(), fresh: None, tests: vec![], not_tests: vec![], fixtures: vec![], wanting: vec![], open: Open::default(), notes: None, example: false, packages: vec![], python: None,
     } }
     /// Toda la biblioteca, sin ningún programa.
     pub fn library() -> Self {
@@ -363,7 +383,10 @@ impl Checker {
             return Err((self.files, self.errors));
         }
         let main = self.entry.or_else(|| self.main_fn());
+        let t = part("promesas");
         let bad = crate::own::check_effects(&mut self);
+        drop(t);
+        let _t = part("tipos y constantes");
         if !bad.is_empty() { return Err((self.files, bad)); }
         let types = self.lower_types();
         let c = self;
@@ -412,12 +435,15 @@ impl Checker {
     pub fn define(&mut self, mut decls: Decls) -> R<()> {
         self.physical = false;
         self.dyns.ready = false;
+        let t = part("escribir lo derivado");
         let written = crate::derive::expand(&mut decls, |m| { let f = self.modules[m].file; (f, self.files[f as usize].1.clone()) })?;
         self.derived.extend(written);
         if !self.fixtures.is_empty() {
             let wanted = self.fixtures.clone();
             crate::derive::fixtures(&mut decls, &wanted, |m| { let f = self.modules[m].file; (f, self.files[f as usize].1.clone()) }, |m| self.test_prefix(m))?;
         }
+        drop(t);
+        let _t = part("nombres y firmas");
         self.load_used_std(&mut decls)?;
         self.collect(decls)?;
         if self.python.is_some() { self.choose_exports(); }
@@ -434,6 +460,7 @@ impl Checker {
             if let Err(e) = crate::lower::lower_const(self, k) { self.errors.push(*e); }
         }
         // Cada función se comprueba una vez con sus parámetros de tipo sin resolver.
+        let _t = part("comprobar lo genérico");
         for f in 0..self.fns.len() {
             let generic = !self.owners[self.fns[f].owner as usize].names.is_empty();
             let args = self.own_params(f);
@@ -445,6 +472,7 @@ impl Checker {
     }
     /// Baja lo que falta y deja cada función como se ejecuta.
     pub fn finish(&mut self, want: Want) -> R<()> {
+        let _t = part("rematar funciones");
         self.drain()?;
         for (h, t, at) in std::mem::take(&mut self.looks) {
             if let Some(f) = self.hook(h, t) { self.promises.push(Promise { who: Node::Made(f), mask: u8::MAX, at: At::Guard(at) }); }
@@ -546,6 +574,9 @@ impl Checker {
     }
     /// El método de un `impl` cumple lo que promete el del trait.
     fn promise_traits(&mut self) {
+        // Los tipos concretos con los que se usa cada función.
+        let mut uses: HashMap<usize, Vec<F>> = HashMap::new();
+        for ((f, args), i) in &self.instances { if !args.is_empty() { uses.entry(*f).or_default().push(*i); } }
         for i in 0..self.methods.len() {
             let Some((tr, _)) = self.methods[i].tr else { continue };
             for (n, tf) in self.traits[tr].methods.clone() {
@@ -553,12 +584,13 @@ impl Checker {
                 let Some(f) = self.methods[i].fns.get(&n).copied().filter(|_| mask != 0) else { continue };
                 let at = At::Span(self.modules[self.fns[f].module].file, self.fns[f].decl.name.span);
                 // La definición, y cada tipo concreto con el que se usa.
-                let made: Vec<_> = self.instances.iter().filter(|(k, _)| k.0 == f && !k.1.is_empty()).map(|(_, i)| Node::Made(*i)).collect();
+                let made: Vec<_> = uses.get(&f).into_iter().flatten().map(|i| Node::Made(*i)).collect();
                 for who in std::iter::once(Node::Fn(f)).chain(made) { self.promises.push(Promise { who, mask, at: at.clone() }); }
             }
         }
     }
     fn drain(&mut self) -> R<()> {
+        let _t = part("comprobar funciones");
         let physical = std::mem::replace(&mut self.physical, false);
         let r = self.drain_queue();
         self.physical = physical;
@@ -603,13 +635,13 @@ impl Checker {
 
     fn check_generic(&mut self, f: usize, args: Vec<T>) {
         let (n, q, c) = (self.funcs.len(), std::mem::take(&mut self.queue), self.closures.len());
-        let saved = self.instances.clone();
+        self.fresh = Some(vec![]);
         self.funcs.push(None);
         if let Err(e) = crate::lower::lower_fn(self, f, &args, n as F) { self.errors.push(*e); self.broken.insert(f); }
         self.funcs.truncate(n);
         for x in &mut self.closures[c..] { x.func = F::MAX; }
         self.queue = q;
-        self.instances = saved;
+        for k in self.fresh.take().unwrap() { self.instances.remove(&k); }
     }
 
     /// Las llamadas de un cuerpo genérico con tipos ya sabidos se miran por la función concreta, que es la que será.
@@ -635,6 +667,7 @@ impl Checker {
     // ---- Carga ----
 
     fn new_module(&mut self, name: String, parent: Option<usize>, path: &str, src: &str, decls: &mut Decls) -> R<usize> {
+        let _t = part("leer y analizar");
         // PowerShell y algunos editores de Windows ponen esta marca al guardar en UTF-8. No es parte
         // del texto: sin ella, las columnas cuentan como en el editor.
         let src = src.strip_prefix('\u{feff}').unwrap_or(src);
@@ -670,7 +703,8 @@ impl Checker {
         let p = std::path::Path::new(path);
         // La raíz carga `red.n` a su lado; `red.n` carga `red/http.n`.
         let dir = if self.modules[m].parent.is_none() || self.modules[m].cell { p.parent().map(Into::into).unwrap_or_default() } else { p.with_extension("") };
-        let mods: Vec<_> = decls.iter().filter_map(|(i, d)| match d { Decl::Mod { name, public, foreign, links } if *i == m => Some((name.clone(), *public, *foreign, links.clone())), _ => None }).collect();
+        // Las de cada módulo van seguidas, y los módulos, por su número.
+        let mods: Vec<_> = decls[decls.partition_point(|d| d.0 < m)..].iter().take_while(|d| d.0 == m).filter_map(|(i, d)| match d { Decl::Mod { name, public, foreign, links } if *i == m => Some((name.clone(), *public, *foreign, links.clone())), _ => None }).collect();
         for (i, (name, ..)) in mods.iter().enumerate() {
             if mods[..i].iter().any(|x| x.0.name == name.name) { return Err(self.diag(m, name.span, "NX-E1321", format!("el módulo `{}` ya está declarado", name.name)).help("basta con un `mod`; para usarlo desde otro sitio, impórtalo con `use`")); }
         }
@@ -993,6 +1027,8 @@ impl Checker {
                 let id = self.placeholder_fn(m, f, prefix.clone());
                 let n = self.fns[id].decl.name.name.clone();
                 self.finish_fn(id, &[o], Some(me))?;
+                self.index.trait_of.insert(id, t);
+                self.index.named.entry(n.clone()).or_default().push(t);
                 self.traits[t].methods.insert(n, id);
             }
         }
@@ -1047,8 +1083,8 @@ impl Checker {
                 let n = self.fns[id].decl.name.clone();
                 self.finish_fn(id, &[o], Some(t))?;
                 if tr2.is_none() {
-                    for other in &self.methods {
-                        if other.tr.is_none() && other.module == m && other.fns.contains_key(&n.name) && self.overlap(other.ty, t) {
+                    for other in self.rivals(None, t).into_iter().map(|i| &self.methods[i]) {
+                        if other.module == m && other.fns.contains_key(&n.name) && self.overlap(other.ty, t) {
                             return Err(self.diag(m, n.span, "NX-E1322", format!("`{}` ya tiene un método `{}`", self.tname(t), n.name)));
                         }
                     }
@@ -1080,13 +1116,16 @@ impl Checker {
                 if let Some(c) = self.lang.caps.iter().find(|c| c.0 == tid).map(|c| c.1) && matches!(self.types.get(t), Ty::Adt(a, _) if self.adts[*a].derives.contains(&c)) {
                     return Err(self.diag(m, ty.span, "NX-E1313", format!("`{}` ya deriva `{}`", self.tname(t), c.name())).help(format!("quita `{}` de su `@derive`", c.name())));
                 }
-                for other in &self.methods {
+                for other in self.rivals(Some(tid), t).into_iter().map(|i| &self.methods[i]) {
                     if other.tr.as_ref().is_some_and(|x| x.0 == tid && x.1.iter().zip(targs).all(|(a, b)| self.overlap(*a, *b))) && self.overlap(other.ty, t) {
                         return Err(self.diag(m, ty.span, "NX-E1313", format!("`{}` ya implementa `{}`", self.tname(t), self.traits[tid].name)).help(format!("el otro `impl` está en {}", self.place(other.module, other.at))));
                     }
                 }
                 late.push((self.methods.len(), m, ty.span, tr.as_ref().unwrap().2.iter().map(|a| (a.name.name.clone(), a.ty.as_ref().unwrap().span)).collect::<Vec<_>>()));
             }
+            let (i, shape) = (self.methods.len(), self.shape(t));
+            self.index.blocks.entry(tr2.as_ref().map(|x| x.0)).or_default().entry(shape).or_default().push(i);
+            self.index.block_of.extend(fns.values().map(|f| (*f, i)));
             self.methods.push(Methods { owner: o, ty: t, module: m, tr: tr2, assoc: chosen, fns, at: ty.span });
         }
         self.active = vec![vec![]; self.modules.len()];
@@ -1925,9 +1964,8 @@ impl Checker {
         r.map(|(i, sol)| Conf::Impl(i, sol))
     }
     fn find_impl(&mut self, t: T, tr: usize, targs: &[T]) -> Option<(usize, Vec<T>)> {
-        for i in 0..self.methods.len() {
-            let Some((x, a)) = &self.methods[i].tr else { continue };
-            if *x != tr { continue; }
+        for i in self.blocks(Some(tr), t) {
+            let Some((_, a)) = &self.methods[i].tr else { continue };
             let o = self.methods[i].owner;
             let mut sol = vec![None; self.owners[o as usize].names.len()];
             let a = a.clone();
@@ -1942,11 +1980,11 @@ impl Checker {
         let mut out: Vec<Vec<T>> = self.bounds_of(t).into_iter().filter_map(|b| match b { RBound::Trait(x, a, _) if x == tr => Some(a), _ => None }).collect();
         let own = if self.lang.ops.contains(&tr) { vec![t] } else { vec![] };
         if matches!(self.conforms(t, tr, &own), Some(Conf::Builtin(_))) { out.push(own); }
-        for i in 0..self.methods.len() {
-            let Some((x, a)) = self.methods[i].tr.clone() else { continue };
+        for i in self.blocks(Some(tr), t) {
+            let Some((_, a)) = self.methods[i].tr.clone() else { continue };
             let o = self.methods[i].owner;
             let mut sol = vec![None; self.owners[o as usize].names.len()];
-            if x != tr || !self.types.unify(self.methods[i].ty, t, o, &mut sol) || !self.bounds_ok(o, &mut sol) { continue; }
+            if !self.types.unify(self.methods[i].ty, t, o, &mut sol) || !self.bounds_ok(o, &mut sol) { continue; }
             if let Some(a) = a.iter().map(|a| self.subst(*a, o, &sol)).collect::<Option<Vec<_>>>() { out.push(a); }
         }
         out
@@ -1990,10 +2028,32 @@ impl Checker {
     /// Un método de `extend`: `(bloque, función, argumentos genéricos ya fijados)`.
     /// `m`: desde dónde se mira. En la consola gana el último que ya estaba escrito.
     pub fn own_method(&mut self, m: usize, t: T, n: &str) -> Option<(usize, usize, Vec<Option<T>>)> {
-        let all: Vec<_> = (0..self.methods.len()).filter(|i| self.inherent(*i) && !self.later(m, self.methods[*i].module)).collect();
+        let all: Vec<_> = self.blocks(None, t).into_iter().filter(|i| self.inherent(*i) && !self.later(m, self.methods[*i].module)).collect();
         let found: Vec<_> = all.into_iter().filter_map(|i| self.method_in(i, t, n).map(|(f, s)| (self.methods[i].module, (i, f, s)))).collect();
         newest(found)
     }
+    fn shape(&self, t: T) -> Shape {
+        match self.types.get(t) { Ty::Param(..) | Ty::Assoc { .. } => Shape::Any, Ty::Array(_) => Shape::Array, Ty::Dyn(_) => Shape::Dyn, Ty::Adt(a, _) => Shape::Adt(*a), _ => Shape::Only(t) }
+    }
+    /// Los bloques de un trait, o los `extend`, que pueden valer para `t`. En el orden en que se escribieron.
+    fn blocks(&self, tr: Option<usize>, t: T) -> Vec<usize> {
+        let Some(all) = self.index.blocks.get(&tr) else { return vec![] };
+        let shape = self.shape(t);
+        let mut out = all.get(&Shape::Any).cloned().unwrap_or_default();
+        if shape != Shape::Any && let Some(more) = all.get(&shape) { out.extend(more); out.sort_unstable(); }
+        out
+    }
+    /// Los que pueden chocar con otro bloque para `t`.
+    fn rivals(&self, tr: Option<usize>, t: T) -> Vec<usize> {
+        if self.shape(t) != Shape::Any { return self.blocks(tr, t); }
+        let mut out: Vec<_> = self.index.blocks.get(&tr).into_iter().flat_map(HashMap::values).flatten().copied().collect();
+        out.sort_unstable();
+        out
+    }
+    /// El trait que declara esta función.
+    pub fn trait_of(&self, f: usize) -> Option<usize> { self.index.trait_of.get(&f).copied() }
+    /// El `extend` o `impl` en que está escrita.
+    pub fn block_of(&self, f: usize) -> Option<usize> { self.index.block_of.get(&f).copied() }
     /// ¿Está el `extend` junto a su tipo? Entonces vale en todas partes.
     fn inherent(&self, i: usize) -> bool {
         let m = &self.methods[i];
@@ -2003,7 +2063,7 @@ impl Checker {
     #[allow(clippy::type_complexity)]
     pub fn extensions(&mut self, m: usize, t: T, n: &str) -> (Vec<(usize, usize, Vec<Option<T>>)>, Vec<usize>) {
         let (mut on, mut off) = (vec![], vec![]);
-        for i in 0..self.methods.len() {
+        for i in self.blocks(None, t) {
             if self.inherent(i) || self.later(m, self.methods[i].module) { continue; }
             let Some((f, s)) = self.method_in(i, t, n) else { continue };
             let from = self.methods[i].module;
@@ -2034,7 +2094,7 @@ impl Checker {
         let bs = self.bounds_of(t);
         let from: Vec<usize> = bs.iter().filter_map(|b| match b { RBound::Trait(tr, ..) if self.traits[*tr].methods.contains_key(n) => Some(*tr), _ => None }).collect();
         if !from.is_empty() { return from; }
-        (0..self.traits.len()).filter(|tr| self.traits[*tr].methods.contains_key(n) && !self.later(m, self.traits[*tr].module) && !self.hidden(m, *tr) && (self.traits[*tr].public || self.sees(m, self.traits[*tr].module))).collect::<Vec<_>>().into_iter().filter(|tr| !self.trait_args(t, *tr).is_empty()).collect()
+        self.index.named.get(n).cloned().unwrap_or_default().into_iter().filter(|tr| !self.later(m, self.traits[*tr].module) && !self.hidden(m, *tr) && (self.traits[*tr].public || self.sees(m, self.traits[*tr].module))).collect::<Vec<_>>().into_iter().filter(|tr| !self.trait_args(t, *tr).is_empty()).collect()
     }
     /// La función que da `tr` para `t`: la de su `impl` o la del propio trait.
     pub fn trait_fn(&mut self, t: T, tr: usize, targs: &[T], n: &str) -> Option<(usize, Vec<Option<T>>)> {
@@ -2087,6 +2147,7 @@ impl Checker {
         let id = self.funcs.len() as F;
         self.funcs.push(None);
         self.instances.insert((f, args.clone()), id);
+        if let Some(l) = &mut self.fresh { l.push((f, args.clone())); }
         self.queue.push_back((f, args, id));
         id
     }

@@ -84,6 +84,7 @@ pub const NO_COMPILER: &str = if cfg!(windows) {
 
 /// Compila `code` y deja el ejecutable en `options.output`.
 pub fn build(code: &str, options: &Options) -> Result<(), String> {
+    let _t = crate::times::part("compilar C");
     let compiler = find(options.cc.as_deref()).ok_or(NO_COMPILER)?;
     let linked = find_links(options)?;
     let folder = Workspace::new()?;

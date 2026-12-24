@@ -34,6 +34,7 @@ pub fn generate_tests(program: &Program, entries: &[F], online: bool) -> String 
 enum Start<'a> { Main, Tests(&'a [F]), Python(&'a crate::python::Module) }
 
 fn write(program: &Program, start: Start, online: bool, marks: &[Vec<Mark>]) -> String {
+    let _t = crate::times::part("escribir C");
     let mut g = Gen::new(program);
     g.marks = marks;
     let mut bodies = String::new();

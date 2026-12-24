@@ -1,0 +1,61 @@
+//! `--times`: cuánto tarda cada parte de una compilación, y la memoria que llegó a usar.
+//! Cada momento cuenta en una sola parte, la última que se abrió; al cerrarla sigue la de antes.
+use std::cell::RefCell;
+use std::fmt::Write;
+use std::time::{Duration, Instant};
+
+struct Clock { now: &'static str, since: Instant, parts: Vec<(&'static str, Duration)> }
+thread_local! { static CLOCK: RefCell<Option<Clock>> = const { RefCell::new(None) }; }
+
+impl Clock {
+    fn turn(&mut self, to: &'static str) -> &'static str {
+        let (from, time) = (self.now, self.since.elapsed());
+        match self.parts.iter_mut().find(|p| p.0 == from) { Some(p) => p.1 += time, None => self.parts.push((from, time)) }
+        (self.now, self.since) = (to, Instant::now());
+        from
+    }
+}
+
+/// Desde ahora se cuenta, en este hilo.
+pub fn start() { CLOCK.set(Some(Clock { now: "arrancar", since: Instant::now(), parts: vec![] })); }
+
+/// Una parte abierta. Se cierra sola.
+#[must_use]
+pub struct Part(Option<&'static str>);
+pub fn part(name: &'static str) -> Part { Part(CLOCK.with_borrow_mut(|c| c.as_mut().map(|c| c.turn(name)))) }
+impl Drop for Part { fn drop(&mut self) { if let Some(before) = self.0 { CLOCK.with_borrow_mut(|c| if let Some(c) = c { c.turn(before); }) } } }
+/// ¿Se está contando?
+pub fn on() -> bool { CLOCK.with_borrow(Option::is_some) }
+
+/// Una línea por parte, `nombre: 12.3 ms`; luego el total y la memoria.
+pub fn report() -> String {
+    let Some(mut c) = CLOCK.take() else { return String::new() };
+    c.turn("");
+    let mut out = String::new();
+    let mut line = |name: &str, d: Duration| { let _ = writeln!(out, "  {name}: {:.1} ms", d.as_secs_f64() * 1e3); };
+    for (name, time) in &c.parts { if *time >= Duration::from_micros(50) { line(name, *time); } }
+    line("total", c.parts.iter().map(|p| p.1).sum());
+    let (own, others) = memory();
+    if own > 0 { let _ = writeln!(out, "  memoria de nexo: {} MB", own >> 20); }
+    if others > 0 { let _ = writeln!(out, "  memoria del compilador de C: {} MB", others >> 20); }
+    out
+}
+
+/// Lo más que ocupó este proceso, y el mayor de los que lanzó. 0: no se sabe.
+#[cfg(target_os = "linux")]
+fn memory() -> (u64, u64) {
+    // struct rusage: dos `timeval` y catorce `long`; el primero es `ru_maxrss`, en KiB.
+    unsafe extern "C" { fn getrusage(who: i32, usage: *mut i64) -> i32; }
+    let peak = |who| { let mut u = [0i64; 18]; if unsafe { getrusage(who, u.as_mut_ptr()) } == 0 { u[4] as u64 * 1024 } else { 0 } };
+    (peak(0), peak(-1))
+}
+#[cfg(windows)]
+fn memory() -> (u64, u64) {
+    #[repr(C)] struct Counters { size: u32, faults: u32, peak: usize, rest: [usize; 7] }
+    unsafe extern "system" { fn GetCurrentProcess() -> isize; fn K32GetProcessMemoryInfo(process: isize, to: *mut Counters, size: u32) -> i32; }
+    let mut c = Counters { size: size_of::<Counters>() as u32, faults: 0, peak: 0, rest: [0; 7] };
+    if unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c, c.size) } == 0 { return (0, 0); }
+    (c.peak as u64, 0)
+}
+#[cfg(not(any(target_os = "linux", windows)))]
+fn memory() -> (u64, u64) { (0, 0) }

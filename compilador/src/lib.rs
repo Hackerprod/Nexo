@@ -33,6 +33,7 @@ mod split;
 pub mod session;
 pub mod stdlib;
 pub mod testing;
+pub mod times;
 pub mod toml;
 pub mod toolchain;
 pub mod types;
