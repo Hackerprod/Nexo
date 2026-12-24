@@ -124,7 +124,7 @@ pub enum Opnd {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Proj {
-    /// Campo de un struct, captura de una closure, variable de un generador parado o valor de un `Held`.
+    /// Campo de un struct, captura de una closure, variable de un generador parado, o valor de un `Held` o de un `Common`.
     Field(u32),
     /// Comprueba límites; fuera de rango es un fallo.
     Index(Opnd),
@@ -217,8 +217,11 @@ pub enum Inst {
     /// Aquí se ejecuta el cuerpo de esta función `async`, o el de una que no se sabe, y con `true`
     /// además hay que esperarla. No hace nada: es para los contratos.
     Runs(Option<F>, bool),
-    /// Abre un `Common`: el destino es un `Held`. Fallo si ya estaba abierto aquí.
+    /// Abre un `Common`: el destino es un `Held`, que no cuenta como otro que lo tiene. Fallo si ya
+    /// estaba abierto aquí.
     Lock(L, Place),
+    /// Deja de tener un `Common`. Bool: era el último, y entonces sigue en su sitio para soltarlo.
+    Last(L, Place),
     /// ¿El lugar tiene un valor? Falso solo si se movió o se soltó. En un tipo sin `close`
     /// puede decir que sí aunque esté vacío, y entonces sus partes también lo están.
     Live(L, Place),
@@ -379,7 +382,7 @@ impl Inst {
         match self {
             Const(l, _) | Copy(l, _) | Take(l, _) | Ref(l, _) | Bin(l, ..) | Un(l, ..) | Cast(l, ..) | Eq(l, ..) | Cmp(l, ..)
             | Hash(l, _) | Format(l, _) | Concat(l, _) | MakeStruct(l, _) | MakeEnum(l, ..) | MakeArray(l, _) | MakeClosure(l, _)
-            | Peek(l, _) | Gather(l, _) | Wrap(l, ..) | OpenRegion(l, _) | MakeRegional(l, _) | Room(l, ..) | Left(l, _) | MakeFuture(l, ..) | Poll(l, _) | Finish(l, _) | Fetch(l, _) | Lock(l, _) | MakeGen(l, _) | Live(l, _) | Alone(l, _) | Tag(l, _) | Call(l, ..) | CallExt(l, ..) | CallC(l, ..) | Next(l, _) | Len(l, _) | Pop(l, _) => Some(*l),
+            | Peek(l, _) | Gather(l, _) | Wrap(l, ..) | OpenRegion(l, _) | MakeRegional(l, _) | Room(l, ..) | Left(l, _) | MakeFuture(l, ..) | Poll(l, _) | Finish(l, _) | Fetch(l, _) | Lock(l, _) | Last(l, _) | MakeGen(l, _) | Live(l, _) | Alone(l, _) | Tag(l, _) | Call(l, ..) | CallExt(l, ..) | CallC(l, ..) | Next(l, _) | Len(l, _) | Pop(l, _) => Some(*l),
             Store(p, _) if p.proj.is_empty() => Some(p.base),
             _ => None,
         }
@@ -404,7 +407,7 @@ impl Inst {
         match self {
             Const(..) | Drop(_) | Jump(_) | Runs(..) => {}
             Keep(a, b) => { a.visit(f); b.visit(f); }
-            Wrap(_, _, p) | Peek(_, p) | MakeRegional(_, p) | Left(_, p) | Copy(_, p) | Take(_, p) | Ref(_, p) | Hash(_, p) | Format(_, p) | Live(_, p) | Tag(_, p) | Next(_, p) | Len(_, p) | Pop(_, p) | Print(p) | Unique(p) | Alone(_, p) | Poll(_, p) | Finish(_, p) | Lock(_, p) => p.visit(f),
+            Wrap(_, _, p) | Peek(_, p) | MakeRegional(_, p) | Left(_, p) | Copy(_, p) | Take(_, p) | Ref(_, p) | Hash(_, p) | Format(_, p) | Live(_, p) | Tag(_, p) | Next(_, p) | Len(_, p) | Pop(_, p) | Print(p) | Unique(p) | Alone(_, p) | Poll(_, p) | Finish(_, p) | Lock(_, p) | Last(_, p) => p.visit(f),
             Store(p, o) => { f(p, true); p.indexes(f); o.visit(f); }
             Bin(_, _, a, b, _) => { a.visit(f); b.visit(f); }
             Un(_, _, o, _) | Cast(_, o, _) | Br(o, ..) | Ret(o) | Yield(o) | Fault(o) => o.visit(f),

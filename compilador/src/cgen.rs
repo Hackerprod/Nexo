@@ -200,7 +200,7 @@ impl<'p> Gen<'p> {
                 TyDef::Gen { func, .. } => format!("G{func}*"),
                 TyDef::Shared(_) => format!("P{t}"),
                 TyDef::Future(_) => "nx_future*".into(),
-                TyDef::Common(e) | TyDef::Held(e) => format!("K{e}*"),
+                TyDef::Common(e) | TyDef::Held(e) => format!("Q{e}"),
                 _ => {
                     let base = format!("nx_t_{}", mangle(&g.text(t as T)));
                     if used.insert(base.clone()) { base } else { format!("{base}_{t}") }
@@ -433,7 +433,7 @@ impl<'p> Gen<'p> {
             // Lo suelta la función que lo hizo: solo ella sabe qué tiene dentro.
             TyDef::Future(_) => "nx_future* p=*a;if(p){*a=0;p->drop(p);}".into(),
             TyDef::Common(e) => format!("K{e}* s=*a;if(s&&NX_LEAVE(s->rc)){{{}nx_free(s);}}", self.drop(*e, "s->v")),
-            TyDef::Held(e) => format!("K{e}* s=*a;if(s){{nx_unlock(&s->busy);if(NX_LEAVE(s->rc)){{{}nx_free(s);}}}}", self.drop(*e, "s->v")),
+            TyDef::Held(_) => "if(*a)nx_unlock(&(*a)->busy);".into(),
             TyDef::Shared(e) => format!("S{t}* s=*a;if(s&&NX_LEAVE(s->rc)){{{}nx_free(s);}}", self.drop(*e, "s->v")),
             TyDef::Struct { fields, .. } => fields.iter().enumerate().rev()
                 .map(|(i, (_, t))| self.drop(*t, &format!("a->f{i}"))).collect(),
@@ -563,7 +563,7 @@ impl<'p> Gen<'p> {
                     let _ = writeln!(out, "typedef struct {c} {c};");
                 }
                 TyDef::Shared(_) => { let _ = writeln!(out, "typedef struct S{t} S{t};typedef S{t}* P{t};"); }
-                TyDef::Common(e) | TyDef::Held(e) if locks.insert(*e) => { let _ = writeln!(out, "typedef struct K{e} K{e};"); }
+                TyDef::Common(e) | TyDef::Held(e) if locks.insert(*e) => { let _ = writeln!(out, "typedef struct K{e} K{e};typedef K{e}* Q{e};"); }
                 _ => {}
             }
         }
@@ -789,7 +789,7 @@ impl<'p> Gen<'p> {
                 (Proj::Field(i), TyDef::Gen { func, .. }) => { text = format!("{text}->l{i}"); t = self.p.funcs[*func as usize].locals[*i as usize].ty; }
                 (Proj::Payload(v, i), TyDef::Enum { variants, .. }) => { let _ = write!(text, ".u.v{v}.f{i}"); t = variants[*v as usize].1[*i as usize]; }
                 (Proj::Field(0), TyDef::Regional(a)) => { text += ".f0"; t = *a; }
-                (Proj::Field(0), TyDef::Shared(e) | TyDef::Held(e)) => { text += "->v"; t = *e; }
+                (Proj::Field(0), TyDef::Shared(e) | TyDef::Held(e) | TyDef::Common(e)) => { text += "->v"; t = *e; }
                 (Proj::Index(o) | Proj::At(o), TyDef::Array(e)) => {
                     let (index, big) = match o {
                         Opnd::Const(Const::Int(v)) => (int_literal(IntKind::I64, *v), false),
@@ -1033,7 +1033,8 @@ impl<'p> Gen<'p> {
             }
             Inst::Fetch(l, id) => { self.externs.insert("task_new".into()); let (d, _) = dest(self, l); format!("{d}=nx_task_fetch({});", self.val(id, 0).text) }
             Inst::Runs(..) => String::new(),
-            Inst::Lock(l, p) => { let (d, _) = dest(self, l); let (p, _) = self.place(p, at); format!("nx_lock(&{p}->busy,{at});NX_HOLD({p}->rc);{d}={p};") }
+            Inst::Lock(l, p) => { let (d, _) = dest(self, l); let (p, _) = self.place(p, at); format!("nx_lock(&{p}->busy,{at});{d}={p};") }
+            Inst::Last(l, p) => { let (d, _) = dest(self, l); let (p, _) = self.place(p, at); format!("{d}=NX_LEAVE({p}->rc);if({d}){p}->rc=1;else {p}=0;") }
             Inst::CallC(l, i, args) => self.call_c(*l, *i, args, at),
             Inst::Next(l, p) => {
                 let (d, _) = dest(self, l);

@@ -155,3 +155,144 @@ pub async fn Yield() {
     RawWake(RawCurrent());
     RawPause();
 }
+
+// `work`, si acaba en ese tiempo; si no, se cancela y sale `None`.
+pub async fn Timeout<T>(work: move Future<T>, millis: view I64) -> Option<T> {
+    region r(capacity: 0) {
+        let h = r.Spawn(move work);
+        let end = RawClock() + millis;
+        while not h.IsDone() and RawClock() < end {
+            RawWatch(h.id);
+            RawAlarm(end);
+            RawPause();
+        }
+        if not h.IsDone() { return None; }
+        return match await move h { Completed(move x) => { value: Some(move x); }, Cancelled => { value: None; } };
+    }
+}
+
+// ---- Compartir ----
+
+// Un valor que varias tareas pueden cambiar, de una en una. Copiarlo no copia el valor: da otra puerta
+// al mismo. Solo se llega a él abriéndolo, y no se puede esperar con `await` mientras está abierto:
+//
+//     with m.Lock() as v { v += 1 }
+pub struct Mutex<T> { value: T; }
+
+pub fn NewMutex<T>(value: move T) -> Mutex<T> { return Mutex(value: move value); }
+
+struct Lane<T> {
+    // Los valores que esperan: `slots` es circular y no crece.
+    slots: Array<Option<T>>;
+    first: I64;
+    count: I64;
+    closed: Bool;
+    // Tareas que esperan un valor, y un sitio.
+    takers: Array<I64>;
+    givers: Array<I64>;
+}
+
+// Una fila de valores entre tareas, con sitio para `capacity`. Quien envía espera si está llena; quien
+// recibe, si está vacía. Copiarlo da otra puerta a la misma fila.
+pub struct Channel<T> { lane: Mutex<Lane<T>>; }
+
+pub fn NewChannel<T>(capacity: view I64) -> Channel<T> {
+    if capacity < 1 { Fail("un canal necesita sitio para un valor por lo menos, y se pide para {capacity}"); }
+    var slots: Array<Option<T>> = [];
+    for i in 0..<capacity { Push(edit slots, None); }
+    return Channel(lane: NewMutex(Lane(slots: move slots, first: 0, count: 0, closed: false, takers: [], givers: [])));
+}
+
+// Todas las que esperaban vuelven a mirar.
+fn WakeAll(ids: edit Array<I64>) {
+    for id in ids { RawWake(id); }
+    ids = [];
+}
+fn Put<T>(lane: edit Lane<T>, value: move T) {
+    let at = (lane.first + lane.count) % Len(lane.slots);
+    lane.slots[at] = Some(move value);
+    lane.count += 1;
+    WakeAll(edit lane.takers);
+}
+fn Take<T>(lane: edit Lane<T>) -> Option<T> {
+    if lane.count == 0 { return None; }
+    let out = Replace(edit lane.slots[lane.first], None);
+    lane.first = (lane.first + 1) % Len(lane.slots);
+    lane.count -= 1;
+    WakeAll(edit lane.givers);
+    return move out;
+}
+
+extend Channel<T> {
+    // Err(-9801) si está cerrado: entonces nadie recibirá el valor.
+    pub async fn Send(self: view, value: move T) -> Result<(), I64> {
+        var pending = Some(move value);
+        while true {
+            with self.lane.Lock() as l {
+                if l.closed { return Err(-9801); }
+                if l.count < Len(l.slots) {
+                    match Replace(edit pending, None) { Some(move x) => { Put(edit l, move x); }, None => {} }
+                    return Ok(());
+                }
+                Push(edit l.givers, RawCurrent());
+            }
+            RawPause();
+        }
+    }
+    // Lo envía sin esperar. Si no hay sitio, o está cerrado, lo devuelve.
+    pub fn TrySend(self: view, value: move T) -> Option<T> {
+        with self.lane.Lock() as l {
+            if l.closed or l.count == Len(l.slots) { return Some(move value); }
+            Put(edit l, move value);
+        }
+        return None;
+    }
+    // `None` si está cerrado y ya no queda nada.
+    pub async fn Receive(self: view) -> Option<T> {
+        while true {
+            with self.lane.Lock() as l {
+                if l.count > 0 or l.closed { return Take(edit l); }
+                Push(edit l.takers, RawCurrent());
+            }
+            RawPause();
+        }
+    }
+    // Lo que haya ahora, sin esperar.
+    pub fn TryReceive(self: view) -> Option<T> {
+        with self.lane.Lock() as l { return Take(edit l); }
+    }
+    // Ya no se envía más. Lo que quedaba dentro todavía se recibe.
+    pub fn Close(self: view) {
+        with self.lane.Lock() as l {
+            l.closed = true;
+            WakeAll(edit l.takers);
+            WakeAll(edit l.givers);
+        }
+    }
+    pub fn IsClosed(self: view) -> Bool {
+        with self.lane.Lock() as l { return l.closed; }
+    }
+    // Cuántos valores esperan ahora.
+    pub fn Len(self: view) -> I64 {
+        with self.lane.Lock() as l { return l.count; }
+    }
+}
+
+// Una tarea dueña de un estado: nadie más lo toca, y lo que se quiere de él se pide por `inbox`.
+//
+//     let orders = task.NewChannel<I64>(16)
+//     let h = r.Spawn(task.Actor(0, orders, fn(total: edit I64, n: move I64) { total += n }))
+//     await orders.Send(5)?
+//     orders.Close()
+//
+// Atiende los mensajes de uno en uno, en orden. Al cerrarse el canal, acaba y da el estado. Para que
+// responda, el mensaje lleva un canal donde dejar la respuesta.
+pub async fn Actor<S, M, F: Call(edit S, move M) -> ()>(state: move S, inbox: move Channel<M>, action: move F) -> S {
+    var s = move state;
+    while true {
+        match await inbox.Receive() {
+            Some(move message) => { action(edit s, move message); },
+            None => { return move s; }
+        }
+    }
+}

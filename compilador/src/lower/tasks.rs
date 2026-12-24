@@ -145,6 +145,26 @@ impl Lower<'_> {
         if let ExprKind::Access(Mode::Move, x) = &x.kind && let ExprKind::Name(n) = &x.kind { self.var(n).map(|v| v.local) } else { None }
     }
 
+    /// `with m.Lock() as v { … }`: nadie más lo abre hasta el final del bloque.
+    pub(super) fn lock(&mut self, v: Val, s: Span, args: &[Arg], name: &Ident, body: &Block) -> Out<()> {
+        if v.ty == NEVER { return Ok(()); }
+        let t = match self.c.types.get(v.ty) { Ty::Adt(a, x) if Some(*a) == self.c.special.common => x[0], _ => return self.no_guard(s) };
+        if !args.is_empty() { return self.err(s, "NX-E0111", "`Lock` no lleva argumentos"); }
+        let p = self.place(v);
+        let sc = self.push_scope();
+        self.borrows.push(Borrow { place: p.clone(), excl: true, why: "está abierto hasta el final de su `with`", owner: None });
+        self.at = s;
+        let ht = self.c.types.add(Ty::Held(t));
+        let h = self.owned_tmp(ht);
+        self.emit(Inst::Lock(h, p));
+        let l = self.local(t, true, Some(name.name.clone()));
+        self.emit(Inst::Ref(l, Place { base: h, proj: vec![Proj::Field(0)] }));
+        self.vars.push(Var { name: name.name.clone(), local: l, ty: t, kind: VarKind::Edit });
+        self.block(body)?;
+        self.pop_scope(sc);
+        Ok(())
+    }
+
     // ---- Regiones ----
 
     pub(super) fn open_crew(&mut self, region: u32) {

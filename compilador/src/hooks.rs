@@ -253,6 +253,8 @@ impl Checker {
         let c = b.local(BOOL);
         b.emit(Inst::Live(c, me.clone()));
         let dead = b.unless(c);
+        // Lo que tienen varios lo cierra el último.
+        if let Ty::Adt(a, _) = self.types.get(t) && Some(*a) == self.special.common { b.emit(Inst::Last(c, me.clone())); let more = b.unless(c); let e = self.inside_ty(t, &Proj::Field(0)); self.close_piece(&mut b, part(&me, Proj::Field(0)), e); b.emit(Inst::Drop(me)); b.land(more); b.land(dead); b.ret(Opnd::Const(Const::Unit)); return b; }
         if let Some(f) = self.direct(Hook::Close, t) { let u = b.local(UNIT); b.emit(Inst::Call(u, f, vec![Arg::Ref(me.clone())])); }
         // Una lista de región cierra sus elementos, y su memoria se queda en la región.
         let list = match self.types.get(t) { Ty::Array(e) => Some((*e, me.clone())), Ty::Adt(a, x) if Some(*a) == self.special.regional => Some((x[0], part(&me, Proj::Field(0)))), _ => None };

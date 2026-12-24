@@ -591,6 +591,13 @@ impl<'p> Machine<'p, '_> {
                     let v = V::C(x.clone());
                     set!(d, v)
                 }
+                Inst::Last(d, p) => {
+                    let (place, _) = self.place(&f, func, p)?;
+                    let V::C(x) = (unsafe { &*place }) else { unreachable!("Last") };
+                    let last = Rc::strong_count(x) == 1;
+                    if !last { unsafe { *place = V::Nil } }
+                    set!(d, truth(last))
+                }
                 Inst::Live(d, p) => { let v = truth(!matches!(at!(p), V::Nil)); set!(d, v) }
                 Inst::Tag(d, p) => {
                     let V::E(tag, _) = at!(p) else { unreachable!("etiqueta") };
@@ -798,7 +805,7 @@ impl<'p> Machine<'p, '_> {
                     (unsafe { deref(child(v, *i)) }, variants[*tag as usize].1[*i as usize])
                 }
                 (Proj::Field(0), TyDef::Regional(a)) => (child(v, 0), *a),
-                (Proj::Field(0), TyDef::Held(e)) => { let V::C(x) = v else { unreachable!("Held") }; (child(unsafe { &mut *x.get() }, 0), *e) }
+                (Proj::Field(0), TyDef::Held(e) | TyDef::Common(e)) => { let V::C(x) = v else { unreachable!("Held") }; (child(unsafe { &mut *x.get() }, 0), *e) }
                 (Proj::Field(0), TyDef::Shared(e)) => { let V::C(x) = v else { unreachable!("Shared") }; (x.get(), *e) }
                 (Proj::Index(o) | Proj::At(o), TyDef::Array(e)) => {
                     let index = match o {
@@ -1018,7 +1025,7 @@ impl<'p> Machine<'p, '_> {
             (V::R(id, tag), TyDef::Resource(kind)) if id != 0 => rt::drop_resource(kind, id, tag, self.host),
             (V::A(items), TyDef::Array(e)) => for v in items.into_iter().rev() { self.drop(v, *e); },
             (V::C(x), TyDef::Common(e)) => if let Some(x) = Rc::into_inner(x) && let V::G(parts) = x.into_inner() { for v in parts.into_iter().take(1) { self.drop(v, *e); } },
-            (V::C(x), TyDef::Held(e)) => { if let V::G(parts) = unsafe { &mut *x.get() } { parts[1] = V::I(0); } if let Some(x) = Rc::into_inner(x) && let V::G(parts) = x.into_inner() { for v in parts.into_iter().take(1) { self.drop(v, *e); } } }
+            (V::C(x), TyDef::Held(_)) => if let V::G(parts) = unsafe { &mut *x.get() } { parts[1] = V::I(0); },
             (V::C(x), TyDef::Shared(e)) => if let Some(x) = Rc::into_inner(x) { self.drop(x.into_inner(), *e); },
             (V::G(items), TyDef::Regional(a)) => if let Some(v) = items.into_iter().next() { self.drop(v, *a); },
             (V::G(items), TyDef::Struct { .. } | TyDef::Closure { .. }) => {

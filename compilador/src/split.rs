@@ -208,6 +208,7 @@ impl Split<'_> {
             Poll(l, p) => { let p = self.place(&p); Poll(l, p) }
             Finish(l, p) => { let p = self.place(&p); Finish(l, p) }
             Lock(l, p) => { let p = self.place(&p); Lock(l, p) }
+            Last(l, p) => { let p = self.place(&p); Last(l, p) }
             Tag(l, p) => { let p = self.place(&p); Tag(l, p) }
             Next(l, p) => { let p = self.place(&p); Next(l, p) }
             MakeRegional(l, p) => { let p = self.place(&p); MakeRegional(l, p) }

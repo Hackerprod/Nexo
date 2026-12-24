@@ -737,8 +737,9 @@ impl<'c> Lower<'c> {
             StmtKind::Guard { value, name, body } => {
                 let ExprKind::Call(f, args) = &value.kind else { return self.no_guard(value.span); };
                 let ExprKind::Field(b, n) = &f.kind else { return self.no_guard(value.span); };
-                if n.name != "PrepareUnique" { return self.no_guard(value.span); }
+                if !matches!(n.name.as_str(), "PrepareUnique" | "Lock") { return self.no_guard(value.span); }
                 let v = self.place_expr(b, true)?;
+                if n.name == "Lock" { return self.lock(v, value.span, args, name, body); }
                 let Ty::Adt(a, targs) = self.c.types.get(v.ty).clone() else { return self.no_guard(value.span); };
                 let shared = Some(a) == self.c.special.shared;
                 if Some(a) != self.c.special.table && !shared { return self.no_guard(value.span); }
@@ -775,7 +776,7 @@ impl<'c> Lower<'c> {
         Ok(())
     }
 
-    fn no_guard<X>(&self, s: Span) -> Out<X> { self.err(s, "NX-E0102", "`with … as` abre una vista exclusiva, y esto no la da").help2("sobre una tabla o un `Shared`: `with x.PrepareUnique() as v { … }`") }
+    fn no_guard<X>(&self, s: Span) -> Out<X> { self.err(s, "NX-E0102", "`with … as` abre una vista exclusiva, y esto no la da").help2("sobre una tabla o un `Shared`: `with x.PrepareUnique() as v { … }`; sobre un `Mutex`: `with m.Lock() as v { … }`") }
 
     /// Al soltar una closure con `Drop(f)` terminan sus préstamos, hasta el final de este bloque.
     fn dropped(&mut self, e: &Expr) {

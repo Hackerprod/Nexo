@@ -197,6 +197,7 @@ static inline const char *nx_error_text(int64_t code) {
     case -9603: return "https:// todavía no está disponible";
     case -9604: return "encabezado no válido";
     case -9605: return "demasiados encabezados";
+    case -9801: return "el canal está cerrado";
     default: return NULL;
     }
 }

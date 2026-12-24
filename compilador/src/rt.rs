@@ -110,6 +110,7 @@ pub mod code {
             -9603 => "https:// todavía no está disponible",
             -9604 => "encabezado no válido",
             -9605 => "demasiados encabezados",
+            -9801 => "el canal está cerrado",
             _ => return None,
         })
     }
