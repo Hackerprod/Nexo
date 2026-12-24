@@ -1,0 +1,11 @@
+codigo 0
+[Nota(texto: otra, marcas: [1, 2, 9])]
+[Nota(texto: una, marcas: [1, 2])]
+false
+true
+---
+[Nota(texto: otra, marcas: [1, 2, 9])]
+[Nota(texto: una, marcas: [1, 2])]
+false
+true
+--- errores

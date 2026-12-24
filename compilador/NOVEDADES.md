@@ -1,77 +1,92 @@
 # Novedades de Nexo
 
-## 0.5 (en preparación)
+## 0.5
 
-**Nuevo**
+Memoria que se puede explicar, valores de tipos distintos juntos, versiones de lo mismo, proyectos propios y la biblioteca
+de cada día. Todo lo que la 0.4 aceptaba sigue compilando y da lo mismo, salvo lo de «Cambia».
+
+**Cambia**
+
+- **`no_alloc` es más estricto.** Se rechaza una función que lo promete y llama a algo de `std.fs` o `std.net` que prepara
+  una ruta o una dirección para el sistema, a `text.FromBytes` o a `text.FromScalars`: reservan memoria y antes no se decía.
+  Arreglo: quita `no_alloc` de esa función, o llama a eso fuera de ella y pásale el resultado. `nexo check programa.n --costs`
+  dice el sitio exacto y a quién llama hasta llegar.
+- El primer `--` detrás del archivo ya no llega al programa: separa lo de `nexo` de lo suyo. Si tu programa lo espera, escríbelo
+  dos veces.
+- Tres nombres más en la biblioteca: `std.log`, `std.persistent` y `std.shared`. Un archivo tuyo que se llame igual sigue siendo
+  tuyo.
+
+**Memoria**
+
+- `nexo check programa.n --costs` dice en qué sitios puede reservar memoria cada función y qué promesas de `with` cumple ya.
+  Separa lo comprobado, lo que depende de los datos y lo que no se sabe. Guía: «Dónde reserva memoria cada función».
+- `std.persistent`: `History` guarda versiones de un valor para deshacer y rehacer, con un límite. `PersistentList` y
+  `PersistentMap` comparten memoria entre versiones: guardar una de un millón de elementos y cambiar uno cuesta 0,002 ms, y no
+  2. A cambio, leer al azar es unas diez veces más lento que en un `Array`. Guía: «Muchas versiones de lo mismo».
+- `std.shared`: `Shared(x)` es un valor que comparten todas sus copias hasta que una lo cambia, con `PrepareUnique` o, sin
+  reservar nunca, con `TryEdit`. Guía: «Un valor compartido».
+- Una arena se clona con `Clone` o `CloneAs`: la copia tiene sus propios identificadores y sus enlaces apuntan a ella. Guía:
+  «Arenas».
+- Imprimir un struct, un enum o una lista ya no reserva memoria. Usar una constante de texto, leer números de un JSON y
+  `parse.F64`, tampoco, y `no_alloc` lo sabe.
+
+**Lenguaje**
+
+- `dyn Trait`: un tipo en el que cabe cualquier valor que cumpla el trait. `Array<dyn Pago>` guarda juntos tipos distintos,
+  `view dyn Pago` presta cualquiera sin copiarlo y `dyn (Call(view I64) -> I64)` guarda funciones. No reserva memoria. Guía:
+  «Valores de tipos distintos juntos: `dyn`».
+- Las funciones de un trait que no actúan sobre un valor se llaman por el tipo: `T.Nuevo()` y `I64.FromJson(dato)`.
+
+**Biblioteca**
+
+- **JSON a tus tipos.** `@derive(JsonDecode)` y `json.Decode<Cliente>(texto)` comprueban tipos y rangos, y el error dice el
+  sitio: `clientes[2].edad: 300 no está entre 0 y 255`. Los enteros pequeños y `F32` se escriben también. `nexo check
+  programa.n --expand` enseña el código que escribe cada `@derive` de JSON. Guía: «JSON y red».
+- **Argumentos.** `std.cli` lee las opciones que declara el programa (`Text`, `Int`, `Float`, `Path`, `Choice`, `Flag` y órdenes
+  dentro de órdenes), las comprueba y escribe solo la ayuda de `--help` y los errores. Termina con código 0 tras la ayuda y 2
+  si un argumento no vale; `cli.Exit(3, "motivo")` da el que quieras, sin saltarse la limpieza. Guía: «Argumentos de la línea
+  de órdenes».
+- **Registro.** `std.log` escribe líneas con nivel, mensaje y campos en la consola, un archivo o la memoria, como texto o un
+  objeto JSON por línea. Los campos de `hide:` y los valores de `log.Hide` salen como `[oculto]`. Lo que no se puede escribir
+  se cuenta y se avisa. Guía: «Registro».
+- `math.Min`, `math.Max` y `math.Abs` valen para cualquier número. Un `Json` y una fecha se pueden imprimir.
+
+**Proyectos y herramientas**
 
 - **Proyectos y librerías propias.** Con un `nexo.toml`, un programa usa otros proyectos de tu disco: `dinero = { path =
-  "../dinero" }` y en el código `dinero.De(12, 5)`. Todas las órdenes lo entienden y valen sin decir el archivo. Los círculos,
-  las carpetas que faltan, los nombres repetidos, las versiones que no cuadran y los traits implementados dos veces se rechazan
-  diciendo qué escribir.
-- `nexo.lock` guarda la versión de cada dependencia. Si una cambia de versión, el programa no compila hasta que lo aceptas con
+  "../dinero" }` y en el código `dinero.De(12, 5)`. Sin `nexo.toml` no cambia nada. Guía: «Varios archivos y otros proyectos».
+- `nexo.lock` guarda la versión de cada dependencia. Si una cambia, el programa no compila hasta que lo aceptas con
   `nexo lock`; `nexo lock --check` dice si algo ha cambiado.
-- `nexo doc` enseña lo que publica un programa, una dependencia o la biblioteca, con firmas, promesas y comentarios:
-  `nexo doc std.json.Parse`. Con `--json`, para agentes.
-- Cuando dos `impl` chocan, el error dice dónde está el otro.
-- Está en `GUIA.md`: «Varios archivos y otros proyectos» y «Leer la documentación».
-- **Todos los errores a la vez.** El compilador ya no se para en el primero de cada función: sigue después de un error de
-  escritura o de tipos y los da todos en una vuelta, sin repetir los que solo son consecuencia de otro.
-- Unos setenta errores dicen ahora qué escribir: la firma que se esperaba, los casos de un `enum`, el nombre parecido que
-  sí existe, cómo soltar un préstamo, y qué usar en lugar de lo que otros lenguajes tienen y Nexo no.
-- Diez programas largos de ejemplo, escritos solo con la guía: un intérprete, una máquina virtual, una hoja de cálculo, un
-  inventario en varios archivos, un generador de webs, un compresor, una caché TCP y otros. Cada uno trae sus pruebas.
-- `math.Min`, `math.Max` y `math.Abs` valen para cualquier número. Un `Json` y una fecha se pueden imprimir.
-- `GUIA.md` explica lo que faltaba al escribirlos: funciones, letras, casos, constantes y «Lo que todavía no hay».
-- `nexo check programa.n --costs` dice en qué sitios puede reservar memoria cada función, a quién llama hasta llegar y qué
-  promesas de `with` cumple ya. Separa lo comprobado, lo que depende de los datos y lo que no se sabe. Con `--json`, para
-  otras herramientas. Está en `GUIA.md`, «Dónde reserva memoria cada función».
-- `dyn Trait`: un tipo en el que cabe cualquier valor que cumpla el trait. `Array<dyn Pago>` guarda juntos tipos distintos,
-  `view dyn Pago` presta cualquiera sin copiarlo y `dyn (Call(view I64) -> I64)` guarda funciones. No reserva memoria. Está en
-  `GUIA.md`, «Valores de tipos distintos juntos».
-- `@derive(JsonDecode)` y `json.Decode<Cliente>(texto)`: un JSON se lee directamente como un tipo tuyo, con sus tipos y rangos
-  comprobados, y el error dice el sitio: `clientes[2].edad: 300 no está entre 0 y 255`. Los enteros pequeños y `F32` se
-  escriben también. Está en `GUIA.md`, «JSON y red».
-- `std.persistent`: `History` guarda versiones de un valor para deshacer y rehacer, con un límite. `PersistentList` y
-  `PersistentMap` comparten memoria entre versiones: guardar una de un millón de elementos y cambiar uno cuesta 0,002 ms, y no 2.
-- `std.shared`: `Shared(x)` es un valor que comparten todas sus copias hasta que una lo cambia, con `PrepareUnique` o, sin
-  reservar nunca, con `TryEdit`. Están en `GUIA.md`, «Muchas versiones de lo mismo».
-- Una arena se clona con `Clone` o `CloneAs`: la copia tiene sus propios identificadores y sus enlaces apuntan a ella. Está en
-  `GUIA.md`, «Arenas».
-- Un índice o un identificador que no vale en `std.persistent` y `std.arena` se señala en tu línea, no en la de la biblioteca.
-- `nexo check programa.n --expand` enseña el código que escribe cada `@derive` de JSON, listo para copiar y cambiar.
-- Las funciones de un trait que no actúan sobre un valor se llaman por el tipo: `T.Nuevo()` y `I64.FromJson(dato)`.
-- `nexo build --python programa.n` crea un módulo que Python importa, con las funciones `pub` del archivo: números, textos,
-  `bytes`, listas y `None`. Un `Err` llega como excepción. El mismo archivo vale para Python 3.11 y siguientes, y para crearlo no
-  hace falta tener Python. Está en `GUIA.md`, «Usar Nexo desde Python».
-- Imprimir un struct, un enum o una lista ya no reserva memoria. Usar una constante de texto, tampoco, y `no_alloc` lo sabe.
-- **Argumentos declarados.** `std.cli` lee las opciones que declara el programa (`Text`, `Int`, `Float`, `Path`, `Choice`,
-  `Flag` y órdenes dentro de órdenes), las comprueba y escribe solo la ayuda de `--help` y los errores, con la opción más
-  parecida si te equivocas al escribirla. Termina con código 0 tras la ayuda y 2 si un argumento no vale; `cli.Exit(3,
-  "motivo")` da el que quieras, sin saltarse la limpieza. Está en `GUIA.md`, «Argumentos de la línea de órdenes».
-- **Registro.** `std.log` escribe líneas con nivel, mensaje y campos en la consola, un archivo o la memoria, como texto o un
-  objeto JSON por línea. Los campos de `hide:` y los valores de `log.Hide` salen como `[oculto]`, también en `Print` y
-  `@derive(Format)`. Lo que no se puede escribir se cuenta y se avisa, nunca se pierde en silencio, y un registro en memoria
-  lleno hace lo que se declaró. Está en `GUIA.md`, «Registro».
-- **Pruebas con lo suyo preparado.** Una prueba puede recibir parámetros de tipos con `test.Fixture`: `nexo test` los prepara
-  para cada prueba y los suelta al acabar, con su `Close` si lo tienen. Y un archivo que empieza por `// compile_fail
-  NX-E0412` es una prueba de que ese programa no compila, y por ese error. Está en `GUIA.md`, «Probar tu código».
+- `nexo doc std.json.Parse` enseña lo que publica un programa, una dependencia o la biblioteca, con firmas, promesas y
+  comentarios. Guía: «Leer la documentación».
+- **Pruebas con lo suyo preparado.** Una prueba puede recibir parámetros de tipos con `test.Fixture`, que `nexo test` prepara y
+  suelta. Un archivo que empieza por `// compile_fail NX-E0412` prueba que ese programa no compila, y por ese error. Guía:
+  «Probar tu código».
+- `nexo build --python programa.n` crea un módulo que Python importa, con las funciones `pub` del archivo. Un `Err` llega como
+  excepción. Vale para Python 3.11 y siguientes. Guía: «Usar Nexo desde Python».
+- Para agentes, `--costs`, `--expand` y `nexo doc` tienen también salida con `--json`.
+- Diez programas largos de ejemplo, cada uno con sus pruebas: un intérprete, una máquina virtual, una hoja de cálculo, un
+  inventario en varios archivos, un generador de webs, un compresor, una caché TCP y otros.
 
-Los programas sin `nexo.toml` no cambian en nada.
+**Errores**
+
+- El compilador da todos los errores en una vuelta, sin repetir los que solo son consecuencia de otro.
+- Más de setenta dicen ahora qué escribir: la firma que se esperaba, los casos de un `enum`, el nombre parecido que sí existe,
+  cómo soltar un préstamo, y qué usar en lugar de lo que otros lenguajes tienen y Nexo no.
+- Un fallo dentro de la biblioteca, como una región llena o un índice que no vale, se señala en tu línea y no en la suya.
+- Cuando dos `impl` chocan, el error dice dónde está el otro.
 
 **Corregido**
 
 - En código genérico, llamar a un método de un trait con argumentos con nombre, o dejando los que tienen valor por defecto,
   fallaba si el `impl` llamaba a los parámetros de otra forma. Ahora mandan los nombres del trait.
-- Un fallo dentro de la biblioteca, como una región llena, se señala en la línea del programa que la llamó y no en la de la
-  biblioteca.
 - Una función genérica con promesas de `with` se rechazaba de más al llamar a otra con los tipos ya sabidos.
-- Una función genérica que se llamaba a sí misma con un tipo que lleva dentro el suyo, como `Nodos(h)` con un `Arbol<T>`, no
-  compilaba sin escribir los tipos.
-- `nexo run` se paraba con un argumento que no era UTF-8; ahora llega con `U+FFFD` en su sitio, como en el ejecutable. Y el
-  primer `--` detrás del archivo ya no llega al programa: separa lo de `nexo` de lo suyo.
-- `parse.F64` y leer números de un JSON reservaban memoria sin decirlo. Ya no reservan.
-- `no_alloc` dejaba pasar las funciones de `std.fs` y `std.net` que preparan una ruta para el sistema, y
-  `text.FromBytes` y `text.FromScalars`. Ahora las rechaza: un programa que lo prometía no lo cumplía.
+- Una función genérica que se llamaba a sí misma con un tipo que lleva dentro el suyo no compilaba sin escribir los tipos.
+- `nexo run` se paraba con un argumento que no era UTF-8; ahora llega con `U+FFFD` en su sitio, como en el ejecutable.
+
+**Pendiente**
+
+- Cambiar el nombre de un campo en JSON, o dejarlo fuera.
 
 ## 0.4
 

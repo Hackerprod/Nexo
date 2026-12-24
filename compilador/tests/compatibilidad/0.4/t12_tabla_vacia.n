@@ -1,0 +1,46 @@
+// T12. Vacía, con una fila y de vuelta a vacía.
+//> []
+//> 0
+//> true
+//> [Punto(x: 1, y: 2)]
+//> Some(Punto(x: 1, y: 2))
+//> None
+//> ---
+//> []
+//> 0
+//> true
+//> [Punto(x: 1, y: 2)]
+//> Some(Punto(x: 1, y: 2))
+//> None
+use std.table.{Table, TableLayout, UniqueTableView, Soa, Aos};
+
+@derive(Format, PartialEq)
+struct Punto {
+    x: I64;
+    y: I64;
+}
+
+fn Todo<L: TableLayout>(start: view Table<Punto, L>) {
+    var t = start;
+    Print(t);
+    Print(t.Len());
+    Print(t.IsEmpty());
+    for p in t {
+        Print("no pasa");
+    }
+    with t.PrepareUnique() as v {
+        for edit p in v {
+            p.x = 1;
+        }
+    }
+    edit t.Push(Punto(1, 2));
+    Print(t);
+    Print(edit t.Pop());
+    Print(edit t.Pop());
+}
+
+fn Main() {
+    Todo(Table<Punto, layout: Aos>.FromValues([]));
+    Print("---");
+    Todo(Table<Punto, layout: Soa>.FromValues([]));
+}

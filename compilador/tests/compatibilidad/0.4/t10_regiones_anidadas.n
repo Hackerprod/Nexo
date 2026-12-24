@@ -1,0 +1,45 @@
+// T10. Cada llamada abre la suya, y también al salir con `return` y `?` se devuelven.
+//> Ok(20)
+//> Err(negativo con 2)
+//> [7, 8, 7, 8]
+//> 30
+use std.memory;
+use std.memory.{Region, RegionArray};
+
+fn Baja<R: Region>(n: view I64, xs: edit RegionArray<I64, R>) -> Result<I64, String> {
+    if n < 0 {
+        return Err("negativo con {Len(xs)}");
+    }
+    if n == 0 {
+        return Ok(Len(xs));
+    }
+    region tmp(capacity: 256) {
+        var ys = memory.CopyArray(xs, using: tmp);
+        Push(edit ys, n);
+        let total = Baja(n - 1, edit ys)?;
+        return Ok(total + Len(xs));
+    }
+}
+
+fn Main() {
+    region r(capacity: 256) {
+        var xs = memory.CopyArray([7, 8], using: r);
+        Print(Baja(4, edit xs));
+        Print(Baja(-1, edit xs));
+        region s(capacity: 64) {
+            let ys = memory.CopyArray(xs, using: s);
+            for y in ys {
+                Push(edit xs, y);
+            }
+        }
+        Print(xs);
+        let suma = fn [view xs]() -> I64 {
+            var t = 0;
+            for x in xs {
+                t += x;
+            }
+            return t;
+        };
+        Print(suma());
+    }
+}

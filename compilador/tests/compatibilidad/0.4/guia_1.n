@@ -1,0 +1,13 @@
+fn Main() {
+    let precio = 19.5;
+    var unidades = 2;
+    unidades += 1;
+    let compras: Array<String> = [];
+    Print("Total: {precio * F64(unidades)}");
+    Print("Compras: {compras.Len()}");
+    if unidades > 2 and precio < 20.0 {
+        Print("Envío gratis");
+    } else {
+        Print("Envío aparte");
+    }
+}

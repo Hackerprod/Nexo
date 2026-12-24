@@ -1,0 +1,33 @@
+trait Precio {
+    fn Base(self: view) -> I64;
+    fn ConIva(self: view) -> I64 {
+        return self.Base() * 121 / 100;
+    }
+}
+
+struct Libro {
+    precio: I64;
+}
+
+impl Precio for Libro {
+    fn Base(self: view) -> I64 {
+        return self.precio;
+    }
+}
+
+fn Total<T: Precio>(cosas: view Array<T>) -> I64 {
+    var suma = 0;
+    for c in cosas {
+        suma += c.ConIva();
+    }
+    return suma;
+}
+
+fn Mayor<T: Order and Copy>(a: view T, b: view T) -> T {
+    return if a < b then b else a;
+}
+
+fn Main() {
+    Print(Total([Libro(100), Libro(200)]));
+    Print(Mayor("pera", "uva"));
+}

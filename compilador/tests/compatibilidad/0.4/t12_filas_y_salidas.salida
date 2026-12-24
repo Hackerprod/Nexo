@@ -1,0 +1,17 @@
+codigo 0
+1
+1
+Ok(0)
+[Punto(x: 1, y: 100), Punto(x: 2, y: 11), Punto(x: 3, y: 11), Punto(x: 4, y: 0)]
+46
+Err(mucho)
+[Punto(x: 1, y: 100), Punto(x: 2, y: 56), Punto(x: 3, y: 11), Punto(x: 4, y: 0)]
+---
+1
+1
+Ok(0)
+[Punto(x: 1, y: 100), Punto(x: 2, y: 11), Punto(x: 3, y: 11), Punto(x: 4, y: 0)]
+46
+Err(mucho)
+[Punto(x: 1, y: 100), Punto(x: 2, y: 56), Punto(x: 3, y: 11), Punto(x: 4, y: 0)]
+--- errores

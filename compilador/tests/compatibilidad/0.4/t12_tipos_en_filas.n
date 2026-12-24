@@ -1,0 +1,61 @@
+// T12. Una fila que es un número o un enum también vale: ocupa una sola columna.
+//> -
+//> 2
+//> a!
+//> [6, 8]
+//> ---
+//> -
+//> 2
+//> a!
+//> [6, 8]
+use std.table.{Table, TableLayout, Soa, Aos};
+
+@derive(Format, PartialEq)
+enum Pieza {
+    Vacia,
+    Peon(I64),
+    Dama(String)
+}
+
+fn Todo<L: TableLayout>(start: view Table<Pieza, L>) {
+    var t = start;
+    with t.PrepareUnique() as v {
+        for edit p in v {
+            match edit p {
+                Pieza.Peon(edit n) => {
+                    n += 1;
+                },
+                Pieza.Dama(edit s) => {
+                    s = "{s}!";
+                },
+                Pieza.Vacia => {}
+            }
+        }
+    }
+    for p in t {
+        match p {
+            Pieza.Vacia => {
+                Print("-");
+            },
+            Pieza.Peon(n) => {
+                Print(n);
+            },
+            Pieza.Dama(s) => {
+                Print(s);
+            }
+        }
+    }
+    var ns = Table<I64, L>.FromValues([3, 4]);
+    with ns.PrepareUnique() as v {
+        for edit n in v {
+            n *= 2;
+        }
+    }
+    Print(ns);
+}
+
+fn Main() {
+    Todo(Table<Pieza, layout: Aos>.FromValues([Pieza.Vacia, Pieza.Peon(1), Pieza.Dama("a")]));
+    Print("---");
+    Todo(Table<Pieza, layout: Soa>.FromValues([Pieza.Vacia, Pieza.Peon(1), Pieza.Dama("a")]));
+}

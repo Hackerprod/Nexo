@@ -1,0 +1,4 @@
+codigo 101
+2
+--- errores
+fallo: índice 1 fuera de rango (longitud 1) en t12_fila_fuera.n:17:9
