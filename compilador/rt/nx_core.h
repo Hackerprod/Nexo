@@ -193,8 +193,14 @@ static void nx_untrack(nx_i64 id, void (*drop)(nx_res)) {
   }
   nx_gate_open();
 }
-#ifdef NX_THREADS /* lo que abrió este hilo: lo de los demás lo están usando. No se vuelve a abrir: el programa acaba. */
-static void nx_close_all(void) { nx_i64 i; nx_gate_close(); for (i = (nx_i64)nx_open_n; i-- > 0;) if (nx_opened[i].of == NX_SELF()) { nx_live o = nx_opened[i]; nx_opened[i].of = 0; o.drop(o.r); } }
+#ifdef NX_THREADS /* lo que abrió este hilo: lo de los demás lo están usando */
+static void nx_close_all(void) {
+  nx_i64 i; nx_gate_close();
+  for (i = (nx_i64)nx_open_n; i-- > 0;) if (nx_opened[i].of == NX_SELF()) { nx_live o = nx_opened[i]; nx_opened[i].of = 0; o.drop(o.r); }
+#ifdef NX_PYTHON /* en un programa no se vuelve a abrir, porque acaba aquí; con Python falta que lo cuente el que llamó */
+  nx_gate_open();
+#endif
+}
 #else
 static void nx_close_all(void) { while (nx_open_n) { nx_live o = nx_opened[--nx_open_n]; o.drop(o.r); } }
 #endif
@@ -589,7 +595,7 @@ NX_STATE NX_LOCAL char* nx_stack_limit;
 static int nx_program(void);
 #endif
 #else
-NX_STATE char *nx_stack_from, *nx_stack_to;
+NX_STATE NX_LOCAL char *nx_stack_from, *nx_stack_to;
 #define NX_MY_STACK() (nx_sp() >= nx_stack_from && nx_sp() < nx_stack_to)
 #endif
 

@@ -103,7 +103,7 @@ fn write(program: &Program, start: Start, online: bool, marks: &[Vec<Mark>]) -> 
     let p = pieces(program, start, marks);
     let mut out = p.files.clone();
     if !marks.is_empty() { out.push_str("#define NX_AUDIT\n"); }
-    if python.is_none() { out.push_str(p.threads()); }
+    out.push_str(p.threads());
     if let Some(m) = python { let _ = writeln!(out, "#define NX_PYTHON\n#define NX_PY_NAME \"{}\"", m.name); }
     out.push_str(CORE);
     if python.is_some() { out.push_str(python::RUNTIME); }

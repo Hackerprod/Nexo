@@ -1,0 +1,33 @@
+use std.task
+
+async fn Contar(a: move I64, b: move I64, ver: move Bool) -> I64 {
+    var n = 0;
+    for i in a..<b {
+        var p = i > 1;
+        var d = 2;
+        while p and d * d <= i { if i % d == 0 { p = false; } d += 1; }
+        if p { n += 1; }
+    }
+    if ver { Print("de {a} a {b}: {n}"); }
+    return n;
+}
+async fn Todo(hasta: move I64, partes: move I64, ver: move Bool) -> I64 {
+    var total = 0;
+    region r(capacity: 0, executor: migrable) {
+        var hs: List<TaskHandle<I64>> = [];
+        for i in 0..<partes { Push(edit hs, r.Spawn(Contar(hasta * i / partes, hasta * (i + 1) / partes, ver))); }
+        for x in await task.All(move hs) { match x { Completed(n) => { total += n; }, Cancelled => {} } }
+    }
+    return total;
+}
+// Cuántos primos hay por debajo de `hasta`, repartidos entre hilos.
+pub fn Primos(hasta: view I64, partes: view I64 = 8, ver: view Bool = false) -> I64 with unrestricted { return task.Run(Todo(hasta, partes, ver)); }
+
+async fn Partir(a: move I64, b: move I64) -> I64 { return a / b; }
+async fn Mal() -> I64 {
+    region r(capacity: 0, executor: migrable) {
+        let h = r.Spawn(Partir(1, 0));
+        return match await move h { Completed(n) => { value: n; }, Cancelled => { value: 0; } };
+    }
+}
+pub fn Falla() -> I64 with unrestricted { return task.Run(Mal()); }

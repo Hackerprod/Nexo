@@ -15,7 +15,7 @@ typedef struct {
   nx_i64 fd, due, watcher, alarm; nx_level* level; nx_future* work;
   struct nx_far* away; nx_bool sent; /* `far` es de windows.h. Con varios hilos: la hace otro (`sent`), o es de otro */
 } nx_task;
-static NX_LOCAL struct { nx_task* slots; nx_i64 n, c; nx_i64s spare; nx_level *top, *base; nx_i64 home; nx_i64s quits; void (*doze)(nx_i64 ms); void (*leave)(void); } nx_tk; /* `quits`: paradas por otro hilo sin haber acabado; solo falta soltar lo que tienen */
+static NX_LOCAL struct { nx_task* slots; nx_i64 n, c; nx_i64s spare; nx_level *top, *base; nx_i64 home; nx_bool far; nx_i64s quits; void (*doze)(nx_i64 ms); void (*leave)(void); } nx_tk; /* `quits`: paradas por otro hilo sin haber acabado; solo falta soltar lo que tienen. `far`: reparte entre hilos, o es uno de ellos */
 /* Un número de tarea: su edad, de quién es (0, el hilo del programa) y su sitio. */
 #define NX_HOME_OF(id) ((id) >> 24 & 0xFF)
 #define NX_PLACE_OF(id) (((id) & 0xFFFFFF) - 1)
@@ -36,7 +36,7 @@ static void nx_task_open(void) { nx_level* v = (nx_level*)nx_zalloc(sizeof *v); 
 static void nx_task_close(void) {
   nx_level* v = nx_tk.top;
 #ifdef NX_THREADS
-  if (!v->outer && !nx_tk.home) nx_far_retire();
+  if (!v->outer && !nx_tk.home && nx_tk.far) nx_far_retire();
 #endif
   nx_tk.top = v->outer; nx_free(v->line); nx_free(v->alarms); nx_free(v->watched); nx_free(v);
 }
@@ -179,8 +179,8 @@ static nx_future* nx_task_fetch(nx_i64 id) { nx_task* t = nx_task_slot(id); nx_f
  * resguardo: un sitio sin trabajo que recibe el resultado. Entre hilos solo hay recados. */
 #ifdef NX_THREADS
 typedef struct nx_far { nx_i64 refs, from, receipt, to, id; } nx_far; /* `id`: el de la tarea en quien la hace */
-enum { NX_WAKE, NX_DO, NX_STOP, NX_DONE, NX_LEAVE_NOW };
-typedef struct nx_post { struct nx_post* next; int what; nx_i64 id, state; nx_far* away; nx_future* work; nx_note_s last; nx_exit_s exit; } nx_post;
+enum { NX_WAKE, NX_DO, NX_STOP, NX_DONE, NX_LEAVE_NOW, NX_SAY };
+typedef struct nx_post { struct nx_post* next; int what; nx_i64 id, state; nx_far* away; nx_future* work; nx_note_s last; nx_exit_s exit; char* text; size_t size; } nx_post;
 #define NX_HOMES 65
 #ifdef _WIN32
 typedef HANDLE nx_hand;
@@ -195,11 +195,8 @@ static nx_i64 nx_home_n, nx_home_idle, nx_home_most;
 static nx_bool nx_stuck; /* todos esperan y nadie puede seguir */
 
 static void nx_far_leave(nx_far* f) { if (NX_ADD(&f->refs, -1) == 0) nx_free(f); }
-static void nx_far_post(nx_i64 home, int what, nx_i64 id, nx_far* away, nx_future* work, nx_i64 state) {
-  nx_post* p = (nx_post*)nx_zalloc(sizeof *p); struct nx_home* h = nx_homes + (home < 0 ? away->to : home);
-  p->what = what; p->id = id; p->away = away; p->work = work; p->state = state;
-  if (what == NX_DONE) { p->last = nx_last; memset(&nx_last, 0, sizeof nx_last); p->exit = nx_exit; }
-  if (away) NX_ADD(&away->refs, 1);
+static void nx_far_put(nx_i64 home, nx_post* p) {
+  struct nx_home* h = nx_homes + home;
   nx_gate_close();
   if (h->last) h->last->next = p; else h->first = p;
   h->last = p;
@@ -207,10 +204,24 @@ static void nx_far_post(nx_i64 home, int what, nx_i64 id, nx_far* away, nx_futur
   if (h->polling) h->shake(h); else nx_bell_ring(&h->bell);
   nx_gate_open();
 }
+static void nx_far_post(nx_i64 home, int what, nx_i64 id, nx_far* away, nx_future* work, nx_i64 state) {
+  nx_post* p = (nx_post*)nx_zalloc(sizeof *p);
+  p->what = what; p->id = id; p->away = away; p->work = work; p->state = state;
+  if (what == NX_DONE) { p->last = nx_last; memset(&nx_last, 0, sizeof nx_last); p->exit = nx_exit; }
+  if (away) NX_ADD(&away->refs, 1);
+  nx_far_put(home < 0 ? away->to : home, p);
+}
+#ifdef NX_PYTHON
+static void nx_far_say(const char* text, size_t n) {
+  nx_post* p = (nx_post*)nx_zalloc(sizeof *p); p->what = NX_SAY; p->size = n;
+  if (n) { p->text = (char*)nx_alloc(n); memcpy(p->text, text, n); }
+  nx_far_put(0, p);
+}
+#endif
 /* Lo que han mandado a este hilo. */
 static void nx_far_read(void) {
   struct nx_home* me = nx_homes + nx_tk.home; nx_post* p; nx_task* t;
-  if (!NX_READ(&nx_home_n)) return;
+  if (!nx_tk.far) return;
   /* De uno en uno: atender este puede hacer falta esperar al siguiente. */
   for (;;) {
     nx_far* f;
@@ -229,6 +240,11 @@ static void nx_far_read(void) {
       if ((t = nx_task_slot(f->receipt)) != 0) t->work = p->work; else if (p->work) p->work->drop(p->work);
       if (p->last.code) { nx_str_drop(&nx_last.detail); nx_last = p->last; nx_exit = p->exit; }
       nx_task_end(f->receipt, p->state); break;
+#ifdef NX_PYTHON
+    case NX_SAY:
+      if (!p->text) nx_quit();
+      nx_out_flush(); nx_out(p->text, p->size); nx_free(p->text); break;
+#endif
     default: me->leave = 1;
     }
     if (f) nx_far_leave(f);
@@ -251,7 +267,7 @@ static void nx_far_finish(nx_task* t) {
 /* Espera un recado, `ms` como mucho; -1 es sin máximo. Falso: no hay más que hacer aquí. */
 static nx_bool nx_far_wait(nx_i64 ms) {
   struct nx_home* me = nx_homes + nx_tk.home; nx_bool go = 1;
-  if (!NX_READ(&nx_home_n)) { if (ms < 0) return 0; nx_task_nap(ms); return 1; }
+  if (!nx_tk.far) { if (ms < 0) return 0; nx_task_nap(ms); return 1; }
   if (me->leave) return 0;
   nx_gate_close();
   if (ms >= 0) {
@@ -284,7 +300,10 @@ static nx_bool nx_far_wait(nx_i64 ms) {
 static void nx_far_work(nx_i64 home) {
   nx_future* b = nx_homes[home].boss;
   nx_stack_limit = nx_sp() - NX_STACK_BYTES + NX_STACK_MARGIN;
-  nx_tk.home = home; nx_task_open();
+#ifdef NX_PYTHON
+  nx_stack_from = nx_sp() - NX_STACK_BYTES; nx_stack_to = nx_sp() + 65536; nx_py_say_for = nx_far_say;
+#endif
+  nx_tk.home = home; nx_tk.far = 1; nx_task_open();
   b->run(b); b->drop(b);
   nx_task_close(); nx_out_flush();
   nx_free(nx_tk.slots); nx_free(nx_tk.spare.p); nx_free(nx_tk.quits.p); nx_str_drop(&nx_last.detail);
@@ -308,8 +327,9 @@ static nx_bool nx_task_short(void) {
     if (nx_home_most < 2) nx_home_most = 2; /* con uno solo también se mezclan, y así se prueba lo mismo */
     if (nx_home_most > NX_HOMES - 1) nx_home_most = NX_HOMES - 1;
   }
-  if (!NX_READ(&nx_home_n)) { nx_bell_make(&nx_homes[0].bell); NX_ADD(&nx_home_n, 1); }
-  if (nx_home_n > nx_home_most) yes = 0;
+  if (!nx_home_n) { nx_bell_make(&nx_homes[0].bell); NX_ADD(&nx_home_n, 1); nx_tk.far = 1; }
+  /* En un módulo de Python puede estar repartiendo otra llamada, de otro hilo suyo: esta se hace entera en el que la pide. */
+  if (nx_home_n > nx_home_most || !nx_tk.far) yes = 0;
   for (i = 1; yes && i < nx_home_n; i++) if (NX_READ(&nx_homes[i].load) == 0) yes = 0;
   nx_gate_open();
   return yes;
@@ -332,7 +352,7 @@ static void nx_task_hire(nx_i64 id) {
 static void nx_task_send(nx_i64 id) {
   nx_task* t = nx_task_slot(id); nx_i64 i, to = 0; nx_far* f; nx_future* w;
   nx_gate_close();
-  for (i = 1; i < nx_home_n; i++) if (i != nx_tk.home && (!to || NX_READ(&nx_homes[i].load) < NX_READ(&nx_homes[to].load))) to = i;
+  for (i = 1; nx_tk.far && i < nx_home_n; i++) if (i != nx_tk.home && (!to || NX_READ(&nx_homes[i].load) < NX_READ(&nx_homes[to].load))) to = i;
   if (to) NX_ADD(&nx_homes[to].load, 1);
   nx_gate_open();
   if (!to) { nx_task_wake(id); return; }
@@ -356,7 +376,6 @@ static nx_i64 nx_task_settle(nx_i64 id) {
 /* Acaba el último `task.Run` del programa: los hilos ya no tienen nada, y se van. */
 static void nx_far_retire(void) {
   nx_i64 i;
-  if (!NX_READ(&nx_home_n)) return;
   for (i = 1; i < nx_home_n; i++) nx_far_post(i, NX_LEAVE_NOW, 0, 0, 0, 0);
   for (i = 1; i < nx_home_n; i++) {
 #ifdef _WIN32
@@ -367,7 +386,7 @@ static void nx_far_retire(void) {
     while (nx_homes[i].first) { nx_post* p = nx_homes[i].first; nx_homes[i].first = p->next; nx_free(p); } /* avisos a tareas que ya acabaron */
   }
   nx_far_read();
-  NX_ADD(&nx_home_n, -nx_home_n); nx_home_idle = 0;
+  nx_gate_close(); NX_ADD(&nx_home_n, -nx_home_n); nx_home_idle = 0; nx_gate_open(); nx_tk.far = 0;
   nx_free(nx_tk.slots); nx_free(nx_tk.spare.p); nx_tk.slots = 0; nx_tk.n = nx_tk.c = 0; memset(&nx_tk.spare, 0, sizeof nx_tk.spare); nx_free(nx_tk.quits.p); memset(&nx_tk.quits, 0, sizeof nx_tk.quits);
   if (nx_tk.leave) nx_tk.leave();
 }

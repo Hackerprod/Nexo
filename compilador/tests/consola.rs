@@ -168,3 +168,28 @@ fn compare_all() {
     assert!(count >= 150, "solo {count}");
     eprintln!("{count} programas, {entries} entradas");
 }
+
+/// Un trabajo repartido entre hilos que falla no deja nada andando, y la consola sigue.
+#[test]
+fn threads_that_fail_leave_the_console_alive() {
+    let (screen, mut session) = (Screen::default(), Session::default());
+    let mut host = screen.host(vec![]);
+    let decls = "use std.task;
+async fn Partir(a: move I64, b: move I64) -> I64 { for i in 0..<50 { await task.Yield(); } return a / b; }
+async fn Siempre() { while true { await task.Yield(); } }
+async fn Dos(b: move I64) -> I64 {
+    region r(capacity: 0, executor: migrable) {
+        let otra = r.Spawn(Siempre());
+        let h = r.Spawn(Partir(10, b));
+        return match await move h { Completed(n) => { value: n; }, Cancelled => { value: 0; } };
+    }
+}";
+    let mut enter = |e: &str| session.run("entrada", e, &mut host).unwrap_or_else(|(f, d)| panic!("{}", nexo::diag::render(&f, &d[0]))).failure.map(|f| f.text);
+    assert_eq!(enter(decls), None);
+    for _ in 0..30 {
+        assert_eq!(enter("Print(task.Run(Dos(5)));"), None);
+        assert!(enter("Print(task.Run(Dos(0)));").is_some_and(|t| t.contains("división por cero")));
+    }
+    host.flush();
+    assert_eq!(screen.text(), "2\n".repeat(30));
+}

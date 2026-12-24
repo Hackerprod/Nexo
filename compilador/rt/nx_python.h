@@ -69,8 +69,15 @@ static PyObject* nx_py_error; /* la excepción del módulo */
 /* ---- Salida: va a `sys.stdout`, en su orden con lo que escribe Python ----
    Escribir ahí puede ejecutar código de Python y dar paso a otro hilo, que quizá llame a este mismo
    módulo: se guarda lo que es de esta llamada. Si falla, el error queda puesto y lo da la llamada. */
+#ifdef NX_THREADS
+/* Los hilos que crea Nexo no pueden tocar Python: lo que escriben, y que han fallado, lo dice por ellos el que llamó. */
+static NX_LOCAL void (*nx_py_say_for)(const char* p, size_t n); /* sin texto: ha fallado */
+#endif
 static void nx_out(const char* p, size_t n) {
   PyObject *out, *text; nx_u64 here = nx_here; char *limit = nx_stack_limit, *from = nx_stack_from, *to = nx_stack_to;
+#ifdef NX_THREADS
+  if (nx_py_say_for) { if (n) nx_py_say_for(p, n); return; }
+#endif
   if (!n || PyErr_Occurred() || !(out = PySys_GetObject("stdout")) || out == nx_py_None) return;
   Py_IncRef(out);
   text = PyUnicode_DecodeUTF8(p, (Py_ssize_t)n, "replace");
@@ -84,6 +91,17 @@ static void nx_py_do(PyObject* o, const char* method) { PyObject* r = o ? PyObje
 /* Un fallo acaba con el proceso, como en cualquier programa de Nexo. Antes se dice quién llamó. */
 static NX_COLD void nx_quit(void) {
   PyObject* t;
+#ifdef NX_THREADS
+  if (nx_py_say_for) { /* si el que llamó sigue calculando, no se le espera más */
+    nx_py_say_for(0, 0);
+#ifdef _WIN32
+    Sleep(2000);
+#else
+    { struct timespec w = {2, 0}; nanosleep(&w, 0); }
+#endif
+    _Exit(101);
+  }
+#endif
   PyErr_Clear();
   nx_py_do(PySys_GetObject("stdout"), "flush");
   fputs("lo llamó Python desde:\n", stderr); fflush(stderr);
@@ -273,6 +291,9 @@ static PyObject* nx_py_refuse(const char* why) {
 static int nx_py_exec(PyObject* m) {
   PyObject* builtins;
   if (PyInterpreterState_GetID(PyInterpreterState_Get())) { nx_py_refuse("un módulo de Nexo solo funciona en el intérprete principal, no en un subintérprete"); return -1; }
+#ifdef NX_THREADS
+  { static nx_bool made; if (!made) { made = 1; nx_mutex_make(&nx_gate); } }
+#endif
   if (!nx_py_error) { /* la segunda vez, tras quitarlo de `sys.modules`, sigue siendo la misma */
     if (!(builtins = PyImport_ImportModule("builtins"))) return -1;
 #define X(name) if (!(nx_py_##name = PyObject_GetAttrString(builtins, #name))) return -1;
