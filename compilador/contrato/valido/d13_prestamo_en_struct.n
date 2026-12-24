@@ -1,0 +1,15 @@
+// D13 §6. En un campo de un struct, y en otro que lo lleva dentro. Un campo suyo se cambia por otro.
+//> 2 mira
+//> 3
+struct Con<F> { hacer: F; nombre: String }
+struct Dos<A, B> { a: A; b: B }
+fn Main() {
+    let mk = fn(x: view List<I64>) { return fn [view x]() -> I64 { return Len(x); }; };
+    let dos = [1, 2];
+    let tres = [1, 2, 3];
+    var c = Con(mk(dos), "mira");
+    Print("{(c.hacer)()} {c.nombre}");
+    c.hacer = mk(tres);
+    let d = Dos(move c, 1);
+    Print((d.a.hacer)());
+}

@@ -1,0 +1,19 @@
+// D13 §6. Al soltar lo que lo llevaba dentro, lo prestado se puede cambiar otra vez.
+//> 1
+//> 2
+//> 3
+fn Main() {
+    let sube = fn(x: edit I64) { return fn [edit x]() { x += 1; }; };
+    var n = 0;
+    var f = [sube(edit n)];
+    edit f[0]();
+    Drop(f);
+    Print(n);
+    var g = Some(sube(edit n));
+    match edit g { Some(edit h) => { edit h(); }, None => {} }
+    g = None;
+    Drop(g);
+    Print(n);
+    n = 3;
+    Print(n);
+}

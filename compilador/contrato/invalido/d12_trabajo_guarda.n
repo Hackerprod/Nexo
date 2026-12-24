@@ -1,0 +1,12 @@
+// D12 y D13. Un trabajo con `retains` guarda desde que se prepara.
+//! NX-E1104 `Meter(edit fs, mk(b))`
+use std.task;
+async fn Meter<F>(fs: edit List<F>, v: move F) retains(v, in: fs) { Push(edit fs, move v); }
+async fn Programa() {
+    let mk = fn(x: view List<I64>) { return fn [view x]() -> I64 { return Len(x); }; };
+    let a = [1];
+    var fs = [mk(a)];
+    { let b = [2]; await Meter(edit fs, mk(b)); }
+    for f in fs { Print(f()); }
+}
+fn Main() { task.Run(Programa()); }

@@ -1,0 +1,12 @@
+// D12 y D13. Una función normal prepara un trabajo que usa lo que recibe, y lo dice con `from`.
+//> 3
+//> 3
+use std.task;
+async fn Contar(xs: view List<I64>) -> I64 { await task.Yield(); return Len(xs); }
+fn Preparar(xs: view List<I64>) -> Future<I64> from(xs) { return Contar(xs); }
+fn Quizas(xs: view List<I64>) -> Option<Future<I64>> from(xs) { return Some(Contar(xs)); }
+fn Main() {
+    let xs = [1, 2, 3];
+    Print(task.Run(Preparar(xs)));
+    match Quizas(xs) { Some(move w) => { Print(task.Run(move w)); }, None => {} }
+}

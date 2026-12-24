@@ -1,0 +1,10 @@
+// D13 §6. En una función propia con `retains`.
+//! NX-E1104 `Guardar(edit o, mk(b))`
+fn Guardar<F>(owner: edit Option<F>, v: move F) retains(v, in: owner) { owner = Some(move v); }
+fn Main() {
+    let mk = fn(x: view List<I64>) { return fn [view x]() -> I64 { return Len(x); }; };
+    let a = [1];
+    var o = Some(mk(a));
+    { let b = [2]; Guardar(edit o, mk(b)); }
+    match o { Some(f) => { Print(f()); }, None => {} }
+}

@@ -1,5 +1,5 @@
-// T11 y T10. Una closure que la captura no puede guardarse.
-//! NX-E1104 `f`
+// T11 y T10. Una closure que la captura no sale de su bloque, tampoco en una lista.
+//! NX-E1104 `move f`
 use std.table.{Table, TableLayout, UniqueTableView, Soa, Aos};
 
 @derive(Format, PartialEq)
@@ -13,11 +13,14 @@ fn Cambiar(p: edit Punto) {
 }
 
 fn Main() {
-    var t = Table<Punto, layout: Soa>.FromValues([Punto(1, 2)]);
-    with t.PrepareUnique() as v {
-        let f = fn [edit v]() {
-            v.Row(0).x = 1;
-        };
-        let g = [f];
-    }
+    let hacer = fn() {
+        var t = Table<Punto, layout: Soa>.FromValues([Punto(1, 2)]);
+        with t.PrepareUnique() as v {
+            let f = fn [edit v]() {
+                v.Row(0).x = 1;
+            };
+            return [move f];
+        }
+    };
+    let g = hacer();
 }

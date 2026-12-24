@@ -1,0 +1,7 @@
+// D11 C47. La función recibida guarda, y quien la llama no lo dice.
+//! NX-E1319 `f(edit owner, move v)`
+fn Guardar<T, F: Call(owner: edit Option<T>, v: move T) -> () retains(v, in: owner) with { call(unrestricted) }>(f: view F, owner: edit Option<T>, v: move T) -> () {
+    f(edit owner, move v);
+    return ();
+}
+fn Main() { }

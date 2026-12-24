@@ -1,0 +1,10 @@
+// D12 y D13. Un trabajo guardado en un `Option` que dura más.
+//! NX-E1205 `Some(Contar(b))`
+use std.task;
+async fn Contar(xs: view List<I64>) -> I64 { return Len(xs); }
+fn Main() {
+    let a = [1];
+    var o = Some(Contar(a));
+    { let b = [2]; o = Some(Contar(b)); }
+    match move o { Some(move w) => { Print(task.Run(move w)); }, None => {} }
+}

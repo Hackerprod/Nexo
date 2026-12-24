@@ -1,0 +1,9 @@
+// D11 C46. Una cota dice de quién es lo prestado, y se sabe al llamar a la función recibida.
+//> 2
+fn Pasar<T, F: CallOnce(v: move T) -> T from(v) with { call(unrestricted) }>(f: move F, v: move T) -> T from(v) { return move f(move v); }
+fn Igual<T>(v: move T) -> T from(v) { return move v; }
+fn Main() {
+    let xs = [1, 2];
+    let g = Pasar(Igual<List<I64>>, [5, 6]);
+    Print(Len(g));
+}

@@ -1,0 +1,4 @@
+// D12 y D13 §6. Un trabajo guarda todo lo que recibe: si se escribe `from`, los nombra a todos.
+//! NX-E1320 `Sumar`
+async fn Sumar(a: view List<I64>, b: view List<I64>) -> I64 from(a) { return Len(a) + Len(b); }
+fn Main() { }

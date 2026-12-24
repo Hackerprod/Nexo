@@ -1,0 +1,10 @@
+// D13 E26b. `from(v)`: el resultado lleva lo que `v` tenía prestado, y nada más.
+//> 3
+//> 9
+fn Elegir<F>(x: view I64, v: move F) -> F from(v) { return move v; }
+fn Main() {
+    let xs = [1, 2, 3];
+    let f = Elegir(1, fn [view xs]() -> I64 { return Len(xs); });
+    Print(f());
+    Print(Elegir(1, 9));
+}

@@ -1,0 +1,4 @@
+// D15 §3.5. Cada cláusula va una vez y en su orden.
+//! NX-E0002 `from`
+fn Dar<F>(v: move F) -> F from(v) from(v) { return move v; }
+fn Main() { }

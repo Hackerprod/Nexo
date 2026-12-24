@@ -137,8 +137,6 @@ pub struct Lower<'c> {
     /// Los grupos de tareas de las regiones abiertas, y lo que esas tareas tienen prestado.
     crews: Vec<tasks::Crew>,
     spawned: Vec<(u32, Borrow)>,
-    /// Locales que tienen una constante.
-    fixed: std::collections::HashSet<L>,
     /// A dónde apunta cada puntero sin sitio propio.
     origins: std::collections::HashMap<L, L>,
     /// Qué función ejecuta cada futuro, si se sabe.
@@ -289,7 +287,7 @@ impl<'c> Lower<'c> {
             c, module, file, env, locals: vec![], code: vec![], locs: vec![], at: Span::default(), vars: vec![], barrier: 0, cleanup: vec![],
             borrows: vec![], released: vec![], loops: vec![], targets: vec![], ret: None, gen_item: None, dead: false, first: None, tainted: false, captured: 0, building: false, depth: 0, block_vars: 0, changes_own: Default::default(), names: vec![], given: vec![], draft: Draft::default(), given_in: 0, huge: None, session: None, lost: vec![],
             regions: vec![], rows: vec![], all_rows: vec![], lent: vec![], held: vec![], wrapped: vec![], brief: vec![], nest: 0, loans: vec![], facts: Facts::default(),
-            task: None, lax: false, crews: vec![], spawned: vec![], fixed: Default::default(), origins: Default::default(), futures: Default::default(), carries: Default::default(), marks: vec![],
+            task: None, lax: false, crews: vec![], spawned: vec![], origins: Default::default(), futures: Default::default(), carries: Default::default(), marks: vec![],
         }
     }
 
@@ -416,6 +414,10 @@ impl<'c> Lower<'c> {
         self.facts.sent.insert(at, Sent { modes, flow, regions });
         at
     }
+    fn no_locked(&mut self, t: T, s: Span) -> Out<()> {
+        if !self.c.locks_loan(t, &mut Default::default()) { return Ok(()); }
+        self.err(s, "NX-E1104", "lo que hay en un `Mutex` o en un canal puede durar más que esta función, y esto tiene algo prestado de ella").help2("captura con `copy` o `move`")
+    }
     /// Una fila de una tabla por columnas se monta para la llamada: nadie se la puede quedar.
     fn no_rows(&mut self, a: &[IArg], flow: &Flow, ret: T, s: Span) -> Out<()> {
         if self.c.special.table.is_none() { return Ok(()); }
@@ -449,7 +451,7 @@ impl<'c> Lower<'c> {
         self.facts.lives.push((self.code.len() as u32, u32::MAX));
         self.locals.len() as L - 1
     }
-    fn tmp(&mut self, ty: T) -> L { self.local(ty, false, None) }
+    fn tmp(&mut self, ty: T) -> L { let l = self.local(ty, false, None); self.brief.push((l, self.nest)); l }
     fn needs_drop(&mut self, t: T) -> bool {
         if self.c.oversized(t) { return false; }
         match self.c.types.get(t).clone() {
@@ -476,7 +478,7 @@ impl<'c> Lower<'c> {
         if !self.dead { self.drops_to(mark); }
         self.cleanup.truncate(mark);
         let end = self.here();
-        while let Some((l, _)) = self.brief.pop_if(|b| b.1 >= self.nest) { self.facts.lives[l as usize].1 = end; }
+        while let Some((l, _)) = self.brief.pop_if(|b| b.1 >= self.nest) { if self.locals[l as usize].name.is_none() { self.facts.lives[l as usize].1 = end; } }
     }
     fn push_scope(&mut self) -> Scope { self.marks.push(self.vars.len()); Scope { marks: self.marks.len() - 1, vars: self.vars.len(), cleanup: self.cleanup.len(), borrows: self.borrows.len(), released: self.released.len() } }
     fn pop_scope(&mut self, s: Scope) {
@@ -522,7 +524,7 @@ impl<'c> Lower<'c> {
         let f = Func { name: String::new(), params, ret: if task.is_some() { UNIT } else { ret }, locals: self.locals, code: self.code, locs: self.locs, generator: task.map(|_| UNIT), task };
         if let Some(s) = self.huge { return Err(self.c.diag(self.module, s, "NX-E0003", "el tipo de este valor es demasiado grande")); }
         crate::own::check(&f, &self.names)?;
-        (self.facts.names, self.facts.open) = (self.names, self.env.open);
+        (self.facts.names, self.facts.open, self.facts.gen_fn) = (self.names, self.env.open, self.gen_item.is_some());
         let flow = loans::check(self.c, &f, &self.facts)?;
         let mut draft = self.draft;
         if self.env.open { crate::own::own_effects(self.c, &f, &mut draft); }
@@ -1271,7 +1273,7 @@ impl<'c> Lower<'c> {
             VK::Place(p) => p,
             VK::Tmp(l) => Place::local(l),
             // Una constante no se suelta, así que vale mientras dure la función.
-            VK::Const(c) => { let l = self.tmp(v.ty); self.emit(Inst::Const(l, c)); self.fixed.insert(l); Place::local(l) }
+            VK::Const(c) => { let l = self.tmp(v.ty); self.emit(Inst::Const(l, c)); self.facts.fixed.insert(l); Place::local(l) }
             VK::Never => Place::local(self.tmp(UNIT)),
         }
     }
@@ -2382,6 +2384,7 @@ impl<'c> Lower<'c> {
         self.at = s;
         let (modes, flow): (Vec<_>, _) = (sig.params.iter().map(|p| p.mode).collect(), self.c.fn_flow(f));
         self.no_rows(&out, &flow, ret, s)?;
+        self.no_locked(ret, s)?;
         if d.external.is_some() {
             // Lo que toca una región lo hace la propia IR.
             let i = match (d.external.as_deref().unwrap(), out.as_slice()) {
@@ -2496,7 +2499,16 @@ impl<'c> Lower<'c> {
                         let d = self.diag(s, "NX-E1501", format!("`{}` no implementa `{name}{}`", self.n(t), if a.is_empty() { String::new() } else { format!("<{a}>") }));
                         return Err(match self.c.types.get(t) { Ty::Param(o, i) => d.help(format!("pide la capacidad en la firma: `<{}: {name}>`", self.c.owners[*o as usize].names[*i as usize])), _ => match self.c.derivable(t, *tr) { Some(x) => d.help(format!("pon `@derive({name})` delante de `{x}`")), None => match self.c.skippable(d.file, s, t, *tr) { Some(h) => d.help(h), None => d } } });
                     }
-                    RBound::Call { params, ret, calls, .. } => {
+                    RBound::Call { params, ret, calls, flow, .. } => {
+                        if let Some((ps, r, c)) = self.c.callable(t) && ps == *params && self.c.gives(r, *ret) && c <= *calls && let Some(x) = self.c.call_flow(t).excess(flow) {
+                            let name = |i: u32| if i == 0 { "self".to_owned() } else { format!("su parámetro {i}") };
+                            let what = match x {
+                                loans::Excess::From(o) | loans::Excess::Later(o) => format!("lo que da puede llevar algo prestado de {}", if o == 0 { "ella misma".into() } else { name(o) }),
+                                loans::Excess::Retains(o, d) => format!("{} se queda con algo de {}", if d == 0 { "algo que tiene prestado".into() } else { name(d) }, if o == 0 { "ella misma".into() } else { name(o) }),
+                            };
+                            let says = match x { loans::Excess::From(_) => "from(…)", loans::Excess::Later(_) => "result_from(…)", loans::Excess::Retains(..) => "retains(…, in: …)" };
+                            return self.err(s, "NX-E1320", format!("aquí se pide una función que no se quede con nada, y de esta, {what}")).help2(&format!("si es tuya la función que la recibe, dilo en su cota: `Call(…) -> … {says}`"));
+                        }
                         if let Some((ps, r, Calls::Once)) = self.c.callable(t) && *calls != Calls::Once && ps == *params && r == *ret {
                             let d = self.diag(s, "NX-E1113", format!("esta closure se entrega al llamarla, y aquí se pide `{}`: una que se pueda llamar más veces", calls.name()));
                             return Err(if matches!(self.c.types.get(r), Ty::Future(..)) { d.help("pasa una función con nombre, `async fn Trabajo(…)`, o una closure normal que la llame: `fn [copy x](y: view T) { return Trabajo(x, y); }`") } else { d.help("captura con `copy` y no entregues lo capturado con `move`; o, si es tuya la función que la recibe, pide `CallOnce`") });

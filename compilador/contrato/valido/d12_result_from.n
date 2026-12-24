@@ -1,0 +1,16 @@
+// D12 y D13. `result_from`: lo que da el trabajo al acabar sigue teniendo prestado lo de `v`.
+//> 2
+//> 2
+use std.task;
+pub async fn Luego<F>(v: move F) -> F result_from(v) { await task.Yield(); return move v; }
+async fn Programa() {
+    let xs = [1, 2];
+    let f = await Luego(fn [view xs]() -> I64 { return Len(xs); });
+    Print(f());
+}
+fn Main() {
+    task.Run(Programa());
+    let xs = [1, 2];
+    let f = task.Run(Luego(fn [view xs]() -> I64 { return Len(xs); }));
+    Print(f());
+}

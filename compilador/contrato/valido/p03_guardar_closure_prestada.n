@@ -1,0 +1,9 @@
+// P03. Una closure que presta se puede guardar en un struct mientras exista lo que presta.
+//> 1
+struct G<F> { f: F }
+fn Main() {
+    let xs = [1];
+    let f = fn() { Print(Len(xs)); };
+    let g = G(move f);
+    (g.f)();
+}

@@ -1,0 +1,7 @@
+// D13 §6. De un valor que acaba con la sentencia.
+//! NX-E1104 `mk([1, 2])`
+fn Main() {
+    let mk = fn(x: view List<I64>) { return fn [view x]() -> I64 { return Len(x); }; };
+    let f = mk([1, 2]);
+    Print(f());
+}

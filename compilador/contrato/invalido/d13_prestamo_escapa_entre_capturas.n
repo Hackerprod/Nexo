@@ -1,0 +1,9 @@
+// D11 y D13. O lo que ella misma tenía prestado.
+//! NX-E1104 `apunta()`
+fn Main() {
+    let mk = fn(x: view List<I64>) { return fn [view x]() -> I64 { return Len(x); }; };
+    let a = [1];
+    var fs = [mk(a)];
+    { let b = [2]; let apunta = fn [edit fs, view b, view mk]() { Push(edit fs, mk(b)); }; edit apunta(); }
+    for f in fs { Print(f()); }
+}

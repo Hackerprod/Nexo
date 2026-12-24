@@ -1,0 +1,12 @@
+// D12 y D13. Lo que da el trabajo tiene prestado algo que acaba antes.
+//! NX-E1104 `await Luego(mk(b))`
+use std.task;
+async fn Luego<F>(v: move F) -> F result_from(v) { return move v; }
+async fn Programa() {
+    let mk = fn(x: view List<I64>) { return fn [view x]() -> I64 { return Len(x); }; };
+    let a = [1];
+    var f = mk(a);
+    { let b = [2]; f = await Luego(mk(b)); }
+    Print(f());
+}
+fn Main() { task.Run(Programa()); }

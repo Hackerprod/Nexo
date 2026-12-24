@@ -1,0 +1,9 @@
+// D13 §6. Metido con `Push` en un bucle: cada `b` acaba con su vuelta.
+//! NX-E1104 `Push(edit fs, mk(b))`
+fn Main() {
+    let mk = fn(x: view List<I64>) { return fn [view x]() -> I64 { return Len(x); }; };
+    let a = [1];
+    var fs = [mk(a)];
+    for i in 0..<3 { let b = [i]; Push(edit fs, mk(b)); }
+    for f in fs { Print(f()); }
+}

@@ -300,8 +300,19 @@ impl Walk<'_> {
     }
     fn bounds(&mut self, bs: &[Bound]) {
         for b in bs {
-            match b { Bound::Trait(t) => self.ty(t), Bound::Call { params, ret, .. } => { for p in params { self.ty(&p.1); } self.ty(ret); } }
+            match b { Bound::Trait(t) => self.ty(t), Bound::Call { params, names, ret, origins, .. } => {
+                let n = self.vars.len();
+                for p in params { self.ty(&p.1); }
+                for p in names.iter().flatten() { self.var(p); }
+                self.ty(ret);
+                self.origins(origins);
+                self.vars.truncate(n);
+            } }
         }
+    }
+    /// Los parámetros que nombran `from`, `result_from` y `retains`.
+    fn origins(&mut self, p: &Provenance) {
+        for n in p.names() { if let Some(t) = self.vars.iter().rev().find(|x| x.0 == n.name).map(|x| x.1.clone()) { self.put(&n.name, n.span, t); } }
     }
     /// `where T: …` sobre un parámetro de la propia declaración: el árbol no guarda ese sitio.
     fn wheres(&mut self, text: &str) {
@@ -364,6 +375,7 @@ impl Walk<'_> {
         for p in &f.params { if let Some(d) = &p.default { self.expr(d); } }
         for p in &f.params { if let Some(t) = &p.ty { self.ty(t); } self.var(&p.name); }
         if let Some(t) = &f.ret { self.ty(t); }
+        self.origins(&f.origins);
         if let Some(b) = &f.body { self.block(b); }
         self.vars.truncate(vars);
         self.types.truncate(types);
@@ -439,6 +451,7 @@ impl Walk<'_> {
                 for p in &c.params { if let Some(t) = &p.ty { self.ty(t); } }
                 for p in &c.params { self.var(&p.name); }
                 if let Some(t) = &c.ret { self.ty(t); }
+                self.origins(&c.origins);
                 self.block(&c.body);
                 self.vars.truncate(n);
             }

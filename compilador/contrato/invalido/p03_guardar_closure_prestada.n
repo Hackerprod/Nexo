@@ -1,4 +1,0 @@
-// P03. Una closure que presta no se puede guardar en un struct.
-//! NX-E1104 `G(move f)`
-struct G<F> { f: F }
-fn Main() { let xs = [1]; let f = fn() { Print(xs); }; let g = G(move f); }

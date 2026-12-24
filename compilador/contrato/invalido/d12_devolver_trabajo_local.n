@@ -1,0 +1,6 @@
+// D12 y D13. Un trabajo que usa una variable de la función no sale de ella, lo diga o no.
+//! NX-E1205 `Contar(xs)`
+use std.task;
+async fn Contar(xs: view List<I64>) -> I64 { return Len(xs); }
+fn Hacer(ys: view List<I64>) -> Future<I64> from(ys) { let xs = [1]; return Contar(xs); }
+fn Main() { Print(task.Run(Hacer([1]))); }

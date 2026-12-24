@@ -1,0 +1,10 @@
+// D11 y D13. De una closure sale otra que mira lo que recibió: quien la llama lo tiene prestado mientras dure.
+//> 3
+//> 6
+fn Main() {
+    let xs = [1, 2, 3];
+    let mk = fn(x: view List<I64>) { return fn [view x](n: view I64) -> I64 { return Len(x) * n; }; };
+    let por = mk(xs);
+    Print(por(1));
+    Print(por(2));
+}

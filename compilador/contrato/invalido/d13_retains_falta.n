@@ -1,0 +1,4 @@
+// D13 E25. Guarda lo que recibe y su firma no lo dice: tampoco vale en una privada, y se sabe sin usarla.
+//! NX-E1319 `Some(move v)`
+fn Guardar<F>(owner: edit Option<F>, v: move F) -> () { owner = Some(move v); return (); }
+fn Main() { }

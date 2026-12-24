@@ -1,0 +1,9 @@
+// D13 §6. Con el método, que lo dice con `retains`.
+//! NX-E1104 `fs.Push(mk(b))`
+fn Main() {
+    let mk = fn(x: view List<I64>) { return fn [view x]() -> I64 { return Len(x); }; };
+    let a = [1];
+    var fs = [mk(a)];
+    { let b = [2]; edit fs.Push(mk(b)); }
+    for f in fs { Print(f()); }
+}

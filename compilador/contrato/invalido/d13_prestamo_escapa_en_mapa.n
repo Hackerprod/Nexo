@@ -1,0 +1,11 @@
+// D13 §6. En un mapa.
+//! NX-E1104 `m.Set("b", mk(b))`
+use std.map;
+fn Hacer<V>(k: view String, v: move V) -> Map<String, V> { var m = map.New<String, V>(); edit m.Set(k, move v); return move m; }
+fn Main() {
+    let mk = fn(x: view List<I64>) { return fn [view x]() -> I64 { return Len(x); }; };
+    let a = [1];
+    var m = Hacer("a", mk(a));
+    { let b = [2]; edit m.Set("b", mk(b)); }
+    match edit m.Remove("b") { Some(move f) => { Print(f()); }, None => {} }
+}

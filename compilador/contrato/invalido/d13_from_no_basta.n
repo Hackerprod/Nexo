@@ -1,0 +1,4 @@
+// D13 E26. `from(x)` no dice que el resultado lleva lo de `v`.
+//! NX-E1320 `move v`
+fn Elegir<F>(x: view I64, v: move F) -> F from(x) { return move v; }
+fn Main() { }

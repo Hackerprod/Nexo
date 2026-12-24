@@ -38,7 +38,7 @@ impl Lower<'_> {
         let mut kept: Vec<Borrow> = self.borrows.split_off(mark).into_iter().filter(|b| b.why == PENDING || b.why == closures::LENT).collect();
         for (a, m) in args.iter().zip(modes) {
             match a {
-                IArg::Ref(p) if self.fixed.contains(&p.base) => {}
+                IArg::Ref(p) if self.facts.fixed.contains(&p.base) => {}
                 IArg::Ref(p) => {
                     if self.lent.iter().any(|x| p.proj.is_empty() && x.0 == p.base) || self.row_at(p) { return self.err(s, "NX-E1205", "una fila de esta tabla no existe entera en memoria, y el trabajo la usaría después").help2("dale una copia: `var fila = tabla.Row(i)`"); }
                     let base = self.root(p.base);
@@ -76,7 +76,7 @@ impl Lower<'_> {
     /// Lo que presta no puede ir a donde dure más que lo prestado. `other`: qué se dice de una closure.
     pub(super) fn no_refs<X>(&self, t: T, s: Span, other: &str) -> Out<X> {
         fn future(c: &Checker, t: T) -> bool { match c.types.get(t) { Ty::Future(_, h) => *h, Ty::List(e) => future(c, *e), Ty::Adt(_, a) => a.iter().any(|x| future(c, *x)), _ => false } }
-        if future(self.c, t) { return self.err(s, "NX-E1205", "este trabajo `async` usa variables de esta función, y podría durar más que ellas").help2("espéralo aquí con `await`; o haz que su función reciba esos valores con `move`, y así son suyos"); }
+        if future(self.c, t) { return self.err(s, "NX-E1205", "este trabajo `async` usa variables de esta función, y podría durar más que ellas").help2("espéralo aquí con `await`; o haz que su función reciba esos valores con `move`, y así son suyos; o, si son lo que recibe esta función y es lo que devuelve, dilo en su firma: `-> Future<T> from(x)`"); }
         self.err(s, "NX-E1104", other)
     }
 

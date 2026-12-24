@@ -1,0 +1,9 @@
+// D13 §6 y P03. Mientras lo tenga prestado un valor, no se cambia.
+//! NX-E1105 `a`
+fn Main() {
+    let mk = fn(x: view List<I64>) { return fn [view x]() -> I64 { return Len(x); }; };
+    var a = [1];
+    let o = Some(mk(a));
+    a = [2, 3];
+    match o { Some(f) => { Print(f()); }, None => {} }
+}

@@ -1,14 +1,17 @@
-// T10. Una closure que solo la mira no puede guardarse.
-//! NX-E1104 `f`
+// T10. Una closure que solo la mira no sale de su región, tampoco en una lista.
+//! NX-E1104 `[move f]`
 use std.memory;
 use std.memory.{Region, RegionList};
 
 fn Main() {
-    region r(capacity: 100) {
-        var xs = memory.NewList<I64>(using: r);
-        let f = fn [view xs]() -> I64 {
-            return Len(xs);
-        };
-        let fs = [f];
-    }
+    let hacer = fn() {
+        region r(capacity: 100) {
+            var xs = memory.NewList<I64>(using: r);
+            let f = fn [view xs]() -> I64 {
+                return Len(xs);
+            };
+            return [move f];
+        }
+    };
+    let fs = hacer();
 }

@@ -1,0 +1,11 @@
+// D13 §6. El trait lo dice, y vale para quien lo llame sin saber quién es.
+//> 2
+trait Filtro { fn Pasar<F>(self: view, v: move F) -> F from(v); }
+struct Igual { }
+impl Filtro for Igual { fn Pasar<F>(self: view, v: move F) -> F from(v) { return move v; } }
+fn Usar<X: Filtro, F>(x: view X, v: move F) -> F from(v) { return x.Pasar(move v); }
+fn Main() {
+    let xs = [1, 2];
+    let f = Usar(Igual(), fn [view xs]() -> I64 { return Len(xs); });
+    Print(f());
+}

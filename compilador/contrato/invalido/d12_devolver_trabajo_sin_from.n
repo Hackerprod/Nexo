@@ -1,0 +1,6 @@
+// D12 y D13. Y si usa lo que recibe, se dice con `from`.
+//! NX-E1205 `Contar(xs)`
+use std.task;
+async fn Contar(xs: view List<I64>) -> I64 { return Len(xs); }
+fn Hacer(xs: view List<I64>) -> Future<I64> { return Contar(xs); }
+fn Main() { let xs = [1]; Print(task.Run(Hacer(xs))); }

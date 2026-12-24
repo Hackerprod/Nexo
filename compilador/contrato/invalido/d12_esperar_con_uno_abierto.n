@@ -1,0 +1,11 @@
+// D12 A31. Tampoco se espera con algo prestado para cambiarlo dentro de una lista.
+//! NX-E1204 `await task.Yield()`
+use std.task;
+async fn Programa() {
+    let sube = fn(x: edit I64) { return fn [edit x]() { x += 1; }; };
+    var n = 1;
+    let fs = [sube(edit n)];
+    await task.Yield();
+    Print(Len(fs));
+}
+fn Main() { task.Run(Programa()); }

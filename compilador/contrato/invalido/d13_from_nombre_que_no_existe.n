@@ -1,0 +1,4 @@
+// D13 G.1. Las cláusulas nombran parámetros.
+//! NX-E0101 `w`
+fn Dar<F>(v: move F) -> F from(w) { return move v; }
+fn Main() { }

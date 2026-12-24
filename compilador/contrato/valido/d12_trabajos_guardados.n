@@ -1,0 +1,12 @@
+// D12 y D13. Trabajos que usan variables de la función, guardados en una lista y esperados después.
+//> 6
+use std.task;
+async fn Contar(xs: view List<I64>, n: view I64) -> I64 { await task.Yield(); return Len(xs) * n; }
+async fn Programa() {
+    let xs = [1, 2];
+    var ws = [Contar(xs, 1), Contar(xs, 2)];
+    var suma = 0;
+    while Len(ws) > 0 { match edit ws.Pop() { Some(move w) => { suma += await move w; }, None => {} } }
+    Print(suma);
+}
+fn Main() { task.Run(Programa()); }

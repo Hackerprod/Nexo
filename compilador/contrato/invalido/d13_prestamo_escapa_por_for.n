@@ -1,0 +1,9 @@
+// D13 §6. A través de `for edit`.
+//! NX-E1104 `mk(b)`
+fn Main() {
+    let mk = fn(x: view List<I64>) { return fn [view x]() -> I64 { return Len(x); }; };
+    let a = [1];
+    var fs = [mk(a)];
+    { let b = [2]; for edit f in fs { f = mk(b); } }
+    for f in fs { Print(f()); }
+}

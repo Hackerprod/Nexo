@@ -1,0 +1,7 @@
+// D13 §6. Como valor de una rama, dentro de otra closure.
+//! NX-E1104 `fn [move g]() -> I64 { return g(); }`
+fn Main() {
+    let mk = fn(x: view List<I64>) { return fn [view x]() -> I64 { return Len(x); }; };
+    let f = match 0 { _ => { let b = [2]; let g = mk(b); value: fn [move g]() -> I64 { return g(); }; } };
+    Print(f());
+}

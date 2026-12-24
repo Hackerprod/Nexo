@@ -1,0 +1,12 @@
+// D13 §6. Por cada rama sale uno distinto, y se tienen prestados los dos.
+//> 1
+//> 2
+fn Main() {
+    let mk = fn(x: view List<I64>) { return fn [view x]() -> I64 { return Len(x); }; };
+    let a = [1];
+    let b = [1, 2];
+    for n in 0..<2 {
+        let f = if n == 0 then { value: mk(a); } else { value: mk(b); };
+        Print(f());
+    }
+}

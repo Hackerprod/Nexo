@@ -1,0 +1,4 @@
+// D13 §6. Una función pública dice de quién es lo que devuelve.
+//! NX-E1310 `move v`
+pub fn Elegir<F>(v: move F) -> F { return move v; }
+fn Main() { }

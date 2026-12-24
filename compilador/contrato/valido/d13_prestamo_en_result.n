@@ -1,0 +1,13 @@
+// D13 §6. Lo mismo en un `Result`, y con lo que da la biblioteca.
+//> 2
+//> 5
+fn Main() {
+    let mk = fn(x: view List<I64>, n: view I64) { return fn [view x, copy n]() -> I64 { return Len(x) + n; }; };
+    let xs = [1, 2];
+    let bien = Some(mk(xs, 0)).OrErr("no hay");
+    match bien { Ok(f) => { Print(f()); }, Err(e) => { Print(e); } }
+    var o = Some(mk(xs, 3));
+    o = None;
+    let f = Replace(edit o, None).Or(mk(xs, 3));
+    Print(f());
+}

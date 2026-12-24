@@ -1,0 +1,16 @@
+// D13 §6. Un `Option` lleva una closure que presta: se abre, se cambia y se saca.
+//> 2
+//> 3
+//> 3
+//> nada
+fn Main() {
+    let mk = fn(x: view List<I64>) { return fn [view x]() -> I64 { return Len(x); }; };
+    let dos = [1, 2];
+    let tres = [1, 2, 3];
+    var o = Some(mk(dos));
+    match o { Some(f) => { Print(f()); }, None => {} }
+    o = Some(mk(tres));
+    match o { Some(f) => { Print(f()); }, None => {} }
+    match Replace(edit o, None) { Some(move f) => { Print(f()); }, None => {} }
+    match o { Some(f) => {}, None => { Print("nada"); } }
+}

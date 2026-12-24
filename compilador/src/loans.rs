@@ -79,6 +79,10 @@ pub struct Facts {
     pub looks: Vec<bool>,
     /// Y cuáles, para cambiarlo.
     pub edits: Vec<bool>,
+    /// Los que tienen una constante, que dura siempre.
+    pub fixed: HashSet<L>,
+    /// Es un generador.
+    pub gen_fn: bool,
     /// Sus tipos no se saben todavía.
     pub open: bool,
     pub said: Option<Said>,
@@ -123,6 +127,16 @@ impl Checker {
                 RBound::Trait(t, ..) => *t == self.lang.suspend || [self.special.region, self.special.layout].contains(&Some(*t)),
                 RBound::Call { .. } => false,
             }),
+            _ => false,
+        }
+    }
+    /// ¿Hay algo prestado dentro de un `Mutex`? Cualquiera puede tener otra puerta a él.
+    pub fn locks_loan(&mut self, t: T, seen: &mut HashSet<T>) -> bool {
+        if self.special.common.is_none() || !seen.insert(t) { return false; }
+        match self.types.get(t).clone() {
+            Ty::Adt(a, x) if Some(a) == self.special.common => self.lends(x[0], false),
+            Ty::List(e) => self.locks_loan(e, seen),
+            Ty::Adt(a, args) => !self.types.too_deep(t) && (0..self.adts[a].parts.len()).any(|v| self.parts(a, &args, v).into_iter().any(|p| self.locks_loan(p, seen))),
             _ => false,
         }
     }
@@ -211,6 +225,7 @@ type State = HashMap<L, Set>;
 pub fn check(c: &mut Checker, f: &Func, x: &Facts) -> R<Flow> {
     let mut p = Pass { c, f, x, alias: HashMap::new(), built: HashSet::new(), loans: vec![], known: HashMap::new(), holds: vec![], live: vec![], gained: HashMap::new(), selfish: HashSet::new(), bad: None, telling: false, out: Flow { from: Some(vec![]), later: Some(vec![]), retains: vec![] } };
     for l in &f.locals { let h = p.c.lends(l.ty, x.open); p.holds.push(h); }
+    p.signature()?;
     if !p.holds.contains(&true) { return Ok(p.out); }
     p.run()
 }
@@ -251,7 +266,6 @@ impl Pass<'_> {
         list.sort_by_key(|x| x.0);
         for (b, s) in list { self.block(b, s, &starts); }
         if let Some((_, d)) = self.bad.take() { return Err(self.clause(d)); }
-        self.signature()?;
         Ok(self.out)
     }
     /// La cláusula que falta, entera: de todo lo que sale por cualquier `return`.
@@ -358,7 +372,8 @@ impl Pass<'_> {
     fn leave(&mut self, from: u32, to: u32, s: &mut State) {
         // El sitio existe para la instrucción de la que se viene, aunque lo estrene ella.
         let ends = |p: &Self, l: L| (!p.alias.contains_key(&l) || p.built.contains(&l)) && !p.exists(l, to) && (p.exists(l, from) || p.x.lives.get(l as usize).is_some_and(|x| x.0 == from));
-        let gone: Vec<L> = s.keys().copied().filter(|l| ends(self, *l)).collect();
+        // Lo que no tiene nombre puede pasar de una sentencia a otra: es el valor de una rama.
+        let gone: Vec<L> = s.keys().copied().filter(|l| self.named(*l) && ends(self, *l)).collect();
         for l in gone { s.remove(&l); }
         let holders: Vec<L> = s.keys().copied().collect();
         for h in holders {
@@ -422,6 +437,7 @@ impl Pass<'_> {
     fn taken(&mut self, s: &mut State, a: &Arg, mode: Mode, deep: bool) -> Set {
         match a {
             Arg::Val(o) => { let Opnd::Local(l) = o else { return Set::new() }; self.of(s, *l) }
+            Arg::Ref(p) if self.x.fixed.contains(&p.base) => Set::new(),
             Arg::Ref(p) => {
                 let mut out = self.inside(s, p);
                 // Lo que se montó para esta llamada también tiene que seguir ahí.
@@ -504,7 +520,7 @@ impl Pass<'_> {
                 self.set(s, *l, all);
             }
             Ret(o) => self.end(pc, o, s),
-            Yield(_) => self.pause(pc, s),
+            Yield(_) if f.task.is_some() || self.x.gen_fn => self.pause(pc, s),
             _ => {
                 let mut all = Set::new();
                 if let Some(l) = i.dst() {
@@ -560,7 +576,7 @@ impl Pass<'_> {
             let mut holders: Vec<L> = s.keys().copied().collect();
             holders.sort_unstable();
             for h in holders {
-                if !(self.named(h) || self.live[pc].contains(&h)) { continue; }
+                if h == b || !(self.named(h) || self.live[pc].contains(&h)) { continue; }
                 let hit = s[&h].iter().any(|k| matches!(&self.loans[*k as usize], Loan { what: What::Place(l, q), excl, .. } if *l == b && (write || *excl) && touches(q, &path)));
                 if !hit { continue; }
                 let n = self.name(b);

@@ -1,0 +1,9 @@
+// D13 §6. Lo mismo a través de la biblioteca.
+//! NX-E1104 `Some(mk(b)).OrErr(1)`
+fn Main() {
+    let mk = fn(x: view List<I64>) { return fn [view x]() -> I64 { return Len(x); }; };
+    let a = [1];
+    var r = Some(mk(a)).OrErr(1);
+    { let b = [2]; r = Some(mk(b)).OrErr(1); }
+    match r { Ok(f) => { Print(f()); }, Err(e) => {} }
+}

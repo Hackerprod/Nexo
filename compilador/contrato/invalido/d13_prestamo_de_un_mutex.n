@@ -1,0 +1,11 @@
+// D13 §6. De lo que hay en un `Mutex`, que se cierra con su bloque.
+//! NX-E1104 `mk(v)`
+use std.task;
+fn Main() {
+    let mk = fn(x: view List<I64>) { return fn [view x]() -> I64 { return Len(x); }; };
+    let m = task.NewMutex([1]);
+    let a = [1];
+    var f = mk(a);
+    with m.Lock() as v { f = mk(v); }
+    Print(f());
+}

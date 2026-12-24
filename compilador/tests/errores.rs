@@ -81,7 +81,7 @@ const BAD: &[(&str, &str, &str)] = &[
     ("NX-E0111", "modifica", "fn F(a:edit I64){} fn Main(){var x=1;F(x);}"),
     ("NX-E1107", "edit", "struct S{x:I64} extend S{fn M(self:edit){self.x=1;}} fn Main(){var s=S(1);s.M();}"),
     ("NX-E1107", "edit", "fn Main(){var n=1;var f=fn [edit n](){n+=1;};f();}"),
-    ("NX-E1104", "closure", "fn F()->I64{var a=[1];let f=fn(){Print(a);};let g=[f];return 1;} fn Main(){}"),
+    ("NX-E1104", "closure", "fn Main(){let h=fn(){var a=[1];let f=fn[view a](){Print(a);};return [move f];};}"),
     ("NX-E1110", "generador", "gen fn G(a:view List<I64>)->I64{yield 1;} fn Main(){}"),
     ("NX-E1101", "no lo captura", "fn Main(){let a=1;let b=2;let f=fn [copy a]()->I64{return a+b;};}"),
     // Tipos propios, genéricos y traits.
@@ -118,7 +118,7 @@ const BAD: &[(&str, &str, &str)] = &[
     ("NX-E0104", "dos veces", "enum E{A(I64,I64)} fn Main(){match E.A(1,2){E.A(x,x)=>{}}}"),
     // De la revisión.
     ("NX-E1105", "closure", "fn P(n:view I64){let r=MockOpen(n);let f=fn[view r](){Inspect(r);};if n==0{Drop(f);}else{Drop(r);f();}} fn Main(){P(1);}"),
-    ("NX-E1105", "closure", "fn P(n:view I64){var a=[1];let f=fn[view a](){Print(a);};while n>9{Drop(f);break;}Push(edit a,2);f();} fn Main(){P(1);}"),
+    ("NX-E0202", "ya se entregó", "fn P(n:view I64){var a=[1];let f=fn[view a](){Print(a);};while n>9{Drop(f);break;}Push(edit a,2);f();} fn Main(){P(1);}"),
     ("NX-E1105", "match", "fn Main(){var o=Some(\"a\");match o{Some(x)=>{o=None;Print(x);},None=>{}}}"),
     ("NX-E1105", "otra vez|otro argumento", "struct S{a:List<I64>} fn F(a:edit List<I64>,b:edit S){} fn Main(){var s=S([1]);F(edit s.a,edit s);}"),
     ("NX-E0003", "demasiado grande", "struct Par<A,B>{a:A;b:B} fn F<T:Copy>(x:view T,n:view I64){if n>0{F(Par(x,x),n-1);}} fn Main(){F(1,3);}"),

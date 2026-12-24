@@ -1,0 +1,6 @@
+// D12 y D13. De todos los que usa.
+//! NX-E1320 `Contar(ys)`
+use std.task;
+async fn Contar(xs: view List<I64>) -> I64 { return Len(xs); }
+fn Hacer(xs: view List<I64>, ys: view List<I64>) -> Future<I64> from(xs) { return Contar(ys); }
+fn Main() { }

@@ -1,0 +1,9 @@
+// D13 §6 y P03. Lo prestado para cambiarlo, ni se lee.
+//! NX-E1105 `n`
+fn Main() {
+    let sube = fn(x: edit I64) { return fn [edit x]() { x += 1; }; };
+    var n = 1;
+    let fs = [sube(edit n)];
+    Print(n);
+    Print(Len(fs));
+}

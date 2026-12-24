@@ -1,0 +1,11 @@
+// D11 y D13. Una closure guarda lo que recibe en una variable de fuera.
+//! NX-E1104 `apunta(b)`
+fn Main() {
+    let mk = fn(x: view List<I64>) { return fn [view x]() -> I64 { return Len(x); }; };
+    let a = [1];
+    var fs = [mk(a)];
+    let apunta = fn [edit fs, view mk](x: view List<I64>) { Push(edit fs, mk(x)); };
+    { let b = [2]; edit apunta(b); }
+    Drop(apunta);
+    for f in fs { Print(f()); }
+}

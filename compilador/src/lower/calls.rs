@@ -191,7 +191,7 @@ impl Lower<'_> {
         }
         self.check_bounds(o, &sol, e.span)?;
         let t = self.c.types.add(Ty::Adt(a, sol.into_iter().map(Option::unwrap).collect()));
-        if self.c.special.common == Some(a) && self.c.has_refs(t) { return self.err(e.span, "NX-E1104", "lo que hay en un `Mutex` puede durar más que esta función, y esto tiene algo prestado de ella").help2("captura con `copy` o `move`"); }
+        self.no_locked(t, e.span)?;
         let ops: Vec<_> = out.into_iter().map(|a| if let IArg::Val(o) = a { o } else { unreachable!() }).collect();
         for x in &ops { self.release(x); }
         self.at = e.span;

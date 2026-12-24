@@ -1,0 +1,9 @@
+// D13 §6. Lo que guarda un `Option` dura menos que él.
+//! NX-E1104 `Some(mk(b))`
+fn Main() {
+    let mk = fn(x: view List<I64>) { return fn [view x]() -> I64 { return Len(x); }; };
+    let a = [1];
+    var o = Some(mk(a));
+    { let b = [2]; o = Some(mk(b)); }
+    match o { Some(f) => { Print(f()); }, None => {} }
+}

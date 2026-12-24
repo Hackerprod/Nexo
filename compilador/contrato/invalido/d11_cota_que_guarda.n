@@ -1,0 +1,11 @@
+// D11 §5. Ni una que guarda en lo que capturó algo que también capturó.
+//! NX-E1320 `Hacer(edit apunta)`
+fn Hacer<F: CallMut() -> ()>(f: edit F) { edit f(); }
+fn Main() {
+    let mk = fn(x: view List<I64>) { return fn [view x]() -> I64 { return Len(x); }; };
+    let a = [1];
+    let b = [2];
+    var fs = [mk(a)];
+    var apunta = fn [edit fs, view b, view mk]() { Push(edit fs, mk(b)); };
+    Hacer(edit apunta);
+}

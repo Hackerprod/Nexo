@@ -1,0 +1,20 @@
+// D13 §6. Una lista de closures que miran variables de fuera: se recorre, crece y se vacía.
+//> 6
+//> 16
+//> 10
+//> 2
+fn Main() {
+    let mk = fn(x: view List<I64>, n: view I64) { return fn [view x, copy n]() -> I64 { return Len(x) * n; }; };
+    let xs = [1, 2];
+    var fs = [mk(xs, 1), mk(xs, 2)];
+    var suma = 0;
+    for f in fs { suma += f(); }
+    Print(suma);
+    edit fs.Push(mk(xs, 5));
+    suma = 0;
+    for f in fs { suma += f(); }
+    Print(suma);
+    match edit fs.Pop() { Some(move f) => { Print(f()); }, None => {} }
+    fs[1] = mk(xs, 1);
+    Print(fs[1]());
+}

@@ -1,0 +1,5 @@
+// D11 y D13. Una closure con cláusulas también las cumple.
+//! NX-E1320 `fn [view y]() -> I64 { return Len(y); }`
+fn Main() {
+    let f = fn(x: view List<I64>, y: view List<I64>) from(x) { return fn [view y]() -> I64 { return Len(y); }; };
+}

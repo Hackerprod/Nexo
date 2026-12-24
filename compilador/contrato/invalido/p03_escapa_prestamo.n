@@ -1,4 +1,10 @@
-// P03, D11 §7. Una closure que presta una variable local no puede salir de la función.
-//! NX-E1104 `f`
-fn Hacer() -> I64 { var a = [1]; let f = fn [view a]() -> I64 { return Len(a); }; let g = [f]; return 1; }
-fn Main() { }
+// P03, D11 §7. Una closure que presta una variable local no puede salir de la función, tampoco dentro de otro valor.
+//! NX-E1104 `Some(move f)`
+fn Main() {
+    let hacer = fn() {
+        let a = [1];
+        let f = fn [view a]() -> I64 { return Len(a); };
+        return Some(move f);
+    };
+    let g = hacer();
+}

@@ -1,0 +1,10 @@
+// D13 §6. Una función privada no lo dice: se supone que su resultado lleva lo de todos sus parámetros.
+//! NX-E1104 `Igual(mk(b))`
+fn Igual<F>(v: move F) -> F { return move v; }
+fn Main() {
+    let mk = fn(x: view List<I64>) { return fn [view x]() -> I64 { return Len(x); }; };
+    let a = [1];
+    var f = mk(a);
+    { let b = [2]; f = Igual(mk(b)); }
+    Print(f());
+}

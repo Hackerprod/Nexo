@@ -1,0 +1,15 @@
+// D11 y D13. Una closure guarda en una variable de fuera lo que recibe: esa variable se queda con ello.
+//> 5
+fn Main() {
+    let mk = fn(x: view List<I64>) { return fn [view x]() -> I64 { return Len(x); }; };
+    let a = [1];
+    let b = [1, 2];
+    var fs = [mk(a)];
+    let apunta = fn [edit fs, view mk](x: view List<I64>) { Push(edit fs, mk(x)); };
+    edit apunta(b);
+    edit apunta(b);
+    Drop(apunta);
+    var suma = 0;
+    for f in fs { suma += f(); }
+    Print(suma);
+}

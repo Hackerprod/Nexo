@@ -1,0 +1,10 @@
+// D13 §6 y D08. Ni se mira más allá de la sentencia lo que se prestó como `dyn`.
+//! NX-E1318 `mira(n)`
+trait Num { fn Valor(self: view) -> I64; }
+impl Num for I64 { fn Valor(self: view) -> I64 { return self; } }
+fn Main() {
+    let n = 7;
+    let mira = fn(x: view dyn Num) { return fn [view x]() -> I64 { return x.Valor(); }; };
+    let f = mira(n);
+    Print(f());
+}

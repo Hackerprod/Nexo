@@ -1,0 +1,4 @@
+// D13 G.1. `result_from` habla de un trabajo, y aquí no hay ninguno.
+//! NX-E0102 `v`
+fn Dar<F>(v: move F) -> F result_from(v) { return move v; }
+fn Main() { }

@@ -1,0 +1,13 @@
+// D12 §4. Al salir de la región se acaba con sus tareas antes de soltar lo que usan, también en otro hilo.
+//> fin
+use std.task;
+async fn Sumar(xs: view List<I64>, n: view I64) -> I64 { var s = 0; for v in 0..<n { for x in xs { s = (s + x) % 1000; } } return s; }
+async fn Programa() {
+    region r(capacity: 0, executor: migrable) {
+        let xs = [1, 2, 3, 4];
+        let h = r.Spawn(Sumar(xs, 3000000));
+        await task.Sleep(5);
+    }
+    Print("fin");
+}
+fn Main() { task.Run(Programa()); }

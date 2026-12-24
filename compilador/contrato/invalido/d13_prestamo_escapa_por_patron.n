@@ -1,0 +1,9 @@
+// D13 §6. A través de un patrón con `edit`.
+//! NX-E1104 `mk(b)`
+fn Main() {
+    let mk = fn(x: view List<I64>) { return fn [view x]() -> I64 { return Len(x); }; };
+    let a = [1];
+    var o = Some(mk(a));
+    { let b = [2]; match edit o { Some(edit f) => { f = mk(b); }, None => {} } }
+    match o { Some(f) => { Print(f()); }, None => {} }
+}

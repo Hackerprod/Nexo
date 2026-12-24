@@ -1,0 +1,12 @@
+// D13 E25b. `retains(v, in: owner)`: `owner` se queda con lo que `v` tenía prestado.
+//> 3
+//> 30
+fn Guardar<F>(owner: edit Option<F>, v: move F) -> () retains(v, in: owner) { owner = Some(move v); return (); }
+fn Main() {
+    let mk = fn(x: view List<I64>, n: view I64) { return fn [view x, copy n]() -> I64 { return Len(x) * n; }; };
+    let xs = [1, 2, 3];
+    var o = Some(mk(xs, 1));
+    match o { Some(f) => { Print(f()); }, None => {} }
+    Guardar(edit o, mk(xs, 10));
+    match o { Some(f) => { Print(f()); }, None => {} }
+}

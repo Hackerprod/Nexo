@@ -1,0 +1,4 @@
+// D13 §6. En lo que se recibe con `view` no se puede guardar nada.
+//! NX-E1320 `xs`
+fn Dar<F>(xs: view List<F>, v: move F) retains(v, in: xs) { }
+fn Main() { }

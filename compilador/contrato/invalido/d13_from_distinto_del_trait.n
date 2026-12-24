@@ -1,0 +1,6 @@
+// D13 §6. Un `impl` no dice más que su trait: quien lo llama por el trait no lo sabría.
+//! NX-E1502 `Dar`
+trait Paso { fn Dar<F>(self: view, v: move F) -> F from(self); }
+struct Igual { }
+impl Paso for Igual { fn Dar<F>(self: view, v: move F) -> F from(v) { return move v; } }
+fn Main() { }

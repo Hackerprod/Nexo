@@ -476,3 +476,118 @@ fn spoiled_programs_are_handled() {
         }
     });
 }
+
+// ---- Préstamos ----
+
+/// Lo que comparten los casos. `mk` y `Cuenta` se acuerdan de lo que había al prestar: si cambia mientras lo tienen, el programa para.
+const LENT: &str = "use std.task;
+struct Caja<F> { a: F; b: Option<F> }
+fn Suma(x: view List<I64>) -> I64 { var s = 0; for i in x { s += i; } return s * 10 + Len(x); }
+fn Igual<F>(v: move F) -> F { return move v; }
+fn Uno<F>(a: move F, b: move F, n: view I64) -> F from(a, b) { if n % 2 == 0 { return move a; } return move b; }
+fn Guardar<F>(o: edit Option<F>, v: move F) retains(v, in: o) { o = Some(move v); }
+fn Meter<F>(l: edit List<F>, v: move F) retains(v, in: l) { edit l.Push(move v); }
+fn Pasar<F>(o: edit Option<F>, l: edit List<F>) retains(o, in: l) { match Replace(edit o, None) { Some(move v) => { Push(edit l, move v); }, None => {} } }
+async fn Cuenta(x: view List<I64>, d: view I64) -> I64 { await task.Yield(); if Suma(x) != d { Fail(\"cambia mientras se cuenta\"); } return d; }
+async fn Luego<F>(v: move F) -> F result_from(v) { await task.Yield(); return move v; }
+";
+/// Qué es cada variable de un caso.
+#[derive(Clone, Copy, PartialEq)]
+enum Is { Data, Fun, Opt, List, Box, Work }
+/// Programas que prestan listas, guardan lo prestado en cualquier sitio y cambian, mueven o sueltan las listas, sin mirar si se
+/// puede. Lo decide el comprobador; lo que acepte no puede usar memoria soltada ni ver cambiar algo que tiene prestado.
+struct Lend { r: Rng, out: String, tab: usize, n: usize, fuel: usize, vars: Vec<(String, Is)>, waits: bool, loops: usize }
+impl Lend {
+    fn line(&mut self, s: impl AsRef<str>) { let _ = writeln!(self.out, "{}{}", "    ".repeat(self.tab), s.as_ref()); }
+    fn new_name(&mut self, is: Is) -> String { self.n += 1; let n = format!("{}{}", match is { Is::Data => "x", Is::Fun => "k", Is::Opt => "o", Is::List => "l", Is::Box => "c", Is::Work => "w" }, self.n); self.vars.push((n.clone(), is)); n }
+    fn some(&mut self, is: Is) -> Option<String> { let all: Vec<_> = self.vars.iter().filter(|v| v.1 == is).map(|v| v.0.clone()).collect(); if all.is_empty() { None } else { let k = if self.r.chance(60) { all.len() - 1 - self.r.below(all.len().min(2)) } else { self.r.below(all.len()) }; Some(all[k].clone()) } }
+    fn data(&mut self) -> String { if self.r.chance(4) { return "[7, 8]".into(); } self.some(Is::Data).unwrap() }
+    fn fun(&mut self) -> String {
+        match self.r.below(12) {
+            0 if let Some(k) = self.some(Is::Fun) => format!("move {k}"),
+            1 => { let f = self.fun(); format!("Igual({f})") }
+            2 => { let (a, b) = (self.fun(), self.fun()); format!("Uno({a}, {b}, n)") }
+            3 => { let (x, y) = (self.data(), self.data()); format!("Some(mk({x})).Or(mk({y}))") }
+            4 if self.waits => { let f = self.fun(); format!("await Luego({f})") }
+            _ => { let x = self.data(); format!("mk({x})") }
+        }
+    }
+    fn body(&mut self, head: String, n: usize) { self.line(format!("{head} {{")); self.tab += 1; let v = self.vars.len(); self.stmts(n); self.vars.truncate(v); self.tab -= 1; self.line("}"); }
+    fn stmts(&mut self, n: usize) { for _ in 0..n { if self.fuel == 0 { return; } self.fuel -= 1; self.stmt(); } }
+    fn stmt(&mut self) {
+        let k = self.r.below(100);
+        match self.r.below(34) {
+            0 | 1 => { let x = self.new_name(Is::Data); self.line(format!("var {x} = [{k}, n];")); }
+            2 | 3 => { let f = self.fun(); let k = self.new_name(Is::Fun); self.line(format!("var {k} = {f};")); }
+            4 | 5 => { let f = self.fun(); let o = self.new_name(Is::Opt); self.line(format!("var {o} = Some({f});")); }
+            6 | 7 => { let (f, g) = (self.fun(), self.fun()); let l = self.new_name(Is::List); self.line(format!("var {l} = [{f}, {g}];")); }
+            8 => { let (f, g) = (self.fun(), self.fun()); let c = self.new_name(Is::Box); self.line(format!("var {c} = Caja({f}, Some({g}));")); }
+            9 => if let Some(k) = self.some(Is::Fun) { let f = self.fun(); self.line(format!("{k} = {f};")); },
+            10 | 11 => if let Some(o) = self.some(Is::Opt) { let f = self.fun(); self.line(match k % 4 { 0 => format!("{o} = None;"), 1 => format!("Guardar(edit {o}, {f});"), _ => format!("{o} = Some({f});") }); },
+            12 | 13 => if let Some(l) = self.some(Is::List) { let f = self.fun(); self.line(match k % 4 { 0 => format!("Push(edit {l}, {f});"), 1 => format!("Meter(edit {l}, {f});"), 2 => format!("edit {l}.Push({f});"), _ => format!("if Len({l}) > 0 {{ {l}[0] = {f}; }}") }); },
+            14 => if let Some(c) = self.some(Is::Box) { let f = self.fun(); self.line(if k % 2 == 0 { format!("{c}.a = {f};") } else { format!("{c}.b = Some({f});") }); },
+            15..=17 => if let Some(x) = self.some(Is::Data).filter(|x| x != "q") { let line = match k % 5 { 0 => format!("{x} = [n, {k}];"), 1 => format!("Push(edit {x}, {k});"), 2 => format!("Drop({x});"), 3 => { let y = self.new_name(Is::Data); format!("var {y} = move {x};") } _ => format!("if Len({x}) > 0 {{ {x}[0] += 1; }}") }; self.line(line); },
+            18 => { let is = *self.r.pick(&[Is::Fun, Is::Opt, Is::List, Is::Box, Is::Work]); if let Some(v) = self.some(is) { if k % 2 == 0 { self.line(format!("Drop({v});")); } else { let w = self.new_name(is); self.line(format!("var {w} = move {v};")); } } }
+            19 | 20 => if let Some(o) = self.some(Is::Opt) { self.line(format!("match {} {{", if k % 2 == 0 { o.clone() } else { format!("Replace(edit {o}, None)") })); self.tab += 1; self.line(if k % 2 == 0 { "Some(h) => { Print(h()); }," } else { "Some(move h) => { Print(h()); }," }); self.line("None => {}"); self.tab -= 1; self.line("}"); },
+            21 => if let (Some(o), Some(l)) = (self.some(Is::Opt), self.some(Is::List)) { self.line(if k % 2 == 0 { format!("Pasar(edit {o}, edit {l});") } else { format!("match Pop(edit {l}) {{ Some(move h) => {{ {o} = Some(move h); }}, None => {{}} }}") }); },
+            22 => if let Some(o) = self.some(Is::Opt) { let x = self.data(); self.line(format!("match edit {o} {{ Some(edit h) => {{ h = mk({x}); }}, None => {{}} }}")); },
+            23 => if let Some(l) = self.some(Is::List) { let x = self.data(); self.line(format!("for edit h in {l} {{ h = mk({x}); }}")); },
+            24 => if let Some(l) = self.some(Is::List) { let (x, y) = (self.data(), self.data()); self.n += 1; let f = format!("a{}", self.n); if x.starts_with('[') || y.starts_with('[') { return; }
+                if k % 2 == 0 { self.line(format!("var {f} = fn [edit {l}, view mk](x: view List<I64>) {{ Push(edit {l}, mk(x)); }};")); self.line(format!("edit {f}({x});")); } else { self.line(format!("var {f} = fn [edit {l}, view {y}, view mk]() {{ Push(edit {l}, mk({y})); }};")); self.line(format!("edit {f}();")); }
+                if k % 3 != 0 { self.line(format!("Drop({f});")); } },
+            25 => { let (x, f) = (self.data(), self.fun()); let v = self.new_name(Is::Fun); self.line(format!("var {v} = if n > {k} then {{ let y = [{k}]; value: {}; }} else {{ value: {f}; }};", if k % 3 == 0 { "mk(y)".into() } else { format!("mk({x})") })); }
+            26 | 27 => { let n = 1 + self.r.below(4); self.body(String::new(), n); }
+            28 => { let n = 1 + self.r.below(4); self.body(format!("if n % 3 == {}", k % 3), n); }
+            29 if self.loops < 2 => { self.loops += 1; let n = 1 + self.r.below(4); self.body(format!("for i{k} in 0..<2"), n); self.loops -= 1; }
+            30 if self.waits => { let x = self.some(Is::Data).unwrap(); if k % 2 == 0 { let w = self.new_name(Is::Work); self.line(format!("var {w} = Some(Cuenta({x}, Suma({x})));")); } else if let Some(w) = self.some(Is::Work) { self.line(format!("{w} = Some(Cuenta({x}, Suma({x})));")); } }
+            31 if self.waits => if let Some(w) = self.some(Is::Work) { self.line(format!("match Replace(edit {w}, None) {{ Some(move t) => {{ Print(await move t); }}, None => {{}} }}")); } else { self.line("await task.Yield();"); },
+            32 if self.waits && self.loops == 0 => { let x = self.some(Is::Data).unwrap(); let n = self.r.below(3); self.loops += 2; self.line("region r(capacity: 0) {"); self.tab += 1; let v = self.vars.len(); self.stmts(n); let x = if k % 2 == 0 { x } else { self.some(Is::Data).unwrap() }; self.line(format!("let t = r.Spawn(Cuenta({x}, Suma({x})));")); self.stmts(n); if k % 3 == 0 { self.line("await move t;"); } self.vars.truncate(v); self.tab -= 1; self.line("}"); self.loops -= 2; }
+            33 if k % 4 == 0 => self.line("if n == 5 { return; }"),
+            _ => match self.r.below(3) { 0 if let Some(l) = self.some(Is::List) => self.line(format!("for h in {l} {{ Print(h()); }}")), 1 if let Some(c) = self.some(Is::Box) => self.line(format!("Print(({c}.a)());")), _ => if let Some(f) = self.some(Is::Fun) { self.line(format!("Print({f}());")); } },
+        }
+    }
+    fn case(seed: u64) -> String {
+        let mut g = Lend { r: Rng::new(seed ^ 0xbeef), out: String::new(), tab: 0, n: 0, fuel: 0, vars: vec![], waits: false, loops: 0 };
+        g.waits = g.r.chance(35);
+        g.fuel = 5 + g.r.below(14);
+        g.vars = vec![("p".into(), Is::Data), ("q".into(), Is::Data)];
+        g.line(format!("{}fn Caso{seed}(p: edit List<I64>, q: view List<I64>, n: view I64) {{", if g.waits { "async " } else { "" }));
+        g.tab = 1;
+        g.line("let mk = fn(x: view List<I64>) { let d = Suma(x); return fn [view x, copy d]() -> I64 { if Suma(x) != d { Fail(\"cambia mientras se tiene prestado\"); } return d; }; };");
+        g.line("var x0 = [n, 1];");
+        g.vars.push(("x0".into(), Is::Data));
+        while g.fuel > 0 { g.stmts(1); }
+        // Al final se usa todo lo que quede a la vista.
+        for (v, is) in g.vars.clone() { if g.r.chance(50) { match is { Is::Fun => g.line(format!("Print({v}());")), Is::List => g.line(format!("for h in {v} {{ Print(h()); }}")), Is::Opt => g.line(format!("match {v} {{ Some(h) => {{ Print(h()); }}, None => {{}} }}")), Is::Box => g.line(format!("Print(({v}.a)());")), _ => {} } } }
+        g.tab = 0;
+        g.line("}");
+        g.out
+    }
+    fn call(seed: u64, waits: bool) -> String { let c = format!("Caso{seed}(edit p, [1, 2], {})", seed % 7); format!("    {{ Print(\"caso {seed}\"); var p = [3, 4]; {}; Print(Suma(p)); }}\n", if waits { format!("task.Run({c})") } else { c }) }
+}
+
+/// Lo que el comprobador acepta no deja ningún préstamo suelto. Con `NEXO_CC` vigilando la memoria, además se ve.
+#[test]
+fn nothing_borrowed_outlives_its_owner() {
+    // De cada tanda, los que se aceptan van juntos en un programa: construirlo es lo que más tarda.
+    let seen = [AtomicU64::new(0), AtomicU64::new(0)];
+    many("prestamos", 24, |seed, tmp| {
+        let (mut all, mut calls) = (LENT.to_owned(), String::new());
+        for k in seed * 60..seed * 60 + 60 {
+            let case = Lend::case(k);
+            let call = Lend::call(k, case.starts_with("async"));
+            let one = format!("{LENT}{case}fn Main() {{\n{call}}}\n");
+            seen[0].fetch_add(1, Ordering::Relaxed);
+            match std::panic::catch_unwind(|| nexo::check::compile("p.n", &one, true).map(|_| ()).map_err(|e| e.1[0].clone())) {
+                Err(_) => { std::fs::write(tmp.join(format!("{seed}.n")), &one).unwrap(); return Err(format!("el comprobador se cae en el caso {k}")); }
+                // Solo se rechaza por lo prestado o por lo ya entregado: lo demás es un fallo de este generador, o del comprobador.
+                Ok(Err(e)) => if !["NX-E1104", "NX-E1105", "NX-E1204", "NX-E1205", "NX-E1318", "NX-E0202"].contains(&e.code) { std::fs::write(tmp.join(format!("{seed}.n")), &one).unwrap(); return Err(format!("caso {k}: {} {}", e.code, e.msg)); },
+                Ok(Ok(())) => { seen[1].fetch_add(1, Ordering::Relaxed); all += &case; calls += &call; }
+            }
+        }
+        both(&format!("{all}fn Main() {{\n{calls}}}\n"), tmp, &seed.to_string(), &["sin optimizar"])
+    });
+    let [all, good] = seen.map(AtomicU64::into_inner);
+    eprintln!("prestamos: {good} de {all} se aceptan");
+    assert!(good * 12 > all, "se aceptan {good} de {all}: el generador ya no prueba nada");
+}

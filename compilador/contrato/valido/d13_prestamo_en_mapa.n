@@ -1,0 +1,14 @@
+// D13 §6. Un mapa cuyos valores miran variables de fuera.
+//> 3
+//> 30
+use std.map;
+fn Poner<V>(m: edit Map<String, V>, k: view String, v: move V) retains(v, in: m) { edit m.Set(k, move v); }
+fn Hacer<V>(k: view String, v: move V) -> Map<String, V> from(v) { var m = map.New<String, V>(); edit m.Set(k, move v); return move m; }
+fn Main() {
+    let mk = fn(x: view List<I64>, n: view I64) { return fn [view x, copy n]() -> I64 { return Len(x) * n; }; };
+    let xs = [1, 2, 3];
+    var m = Hacer("uno", mk(xs, 1));
+    Poner(edit m, "diez", mk(xs, 10));
+    match edit m.Remove("uno") { Some(move f) => { Print(f()); }, None => {} }
+    match edit m.Remove("diez") { Some(move f) => { Print(f()); }, None => {} }
+}
