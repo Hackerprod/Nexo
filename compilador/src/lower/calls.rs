@@ -46,7 +46,11 @@ impl Lower<'_> {
             let known = self.c.subst(*pt, o, sol);
             if *mode == Mode::Edit {
                 let ExprKind::Access(Mode::Edit, x) = &e.kind else {
-                    return self.err(e.span, "NX-E0111", "esta función modifica el argumento").help2("escribe `edit` delante");
+                    return self.err(e.span, "NX-E0111", "esta función modifica el argumento").help2(match e.kind {
+                        ExprKind::Name(_) | ExprKind::Field(..) | ExprKind::Index(..) => "escribe `edit` delante",
+                        ExprKind::Closure { .. } => "guarda antes la función: `var f = fn [edit total](…) { … };` y pasa `edit f`",
+                        _ => "tiene que ser algo que siga existiendo después: guárdalo en una `var` y pasa `edit x`",
+                    });
                 };
                 let v = self.place_expr(x, later)?;
                 if v.ty == NEVER { out[k] = Some(IArg::Val(Opnd::Const(Const::Unit))); continue; }

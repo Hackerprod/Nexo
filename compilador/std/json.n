@@ -563,6 +563,11 @@ pub fn Parse(text: view String) -> Result<Json, I64> {
     return Ok(move value);
 }
 
+// Para mirarlo mientras programas: su texto JSON. Para guardarlo o enviarlo, `Encode`, que avisa si algo no cabe.
+impl Format for Json {
+    fn Format(self: view) -> String { return match Encode(self) { Ok(text) => { value: text; }, Err(code) => { value: "(JSON sin forma: {code})"; } }; }
+}
+
 extend Json {
     // El campo de un objeto o el elemento de una lista. Null si no está, así que se pueden encadenar:
     // `doc.Get("usuario").Get("nombre").AsText()`.

@@ -119,13 +119,13 @@ pub fn evaluate(p: &Program, f: F) -> Result<Lit, Failed> {
     m.lit(&result, p.funcs[f as usize].ret, &mut left).ok_or(Failed { msg: "el resultado es demasiado grande".into(), limit: true, at })
 }
 
-/// Dónde se señala un fallo: una comprobación de `std.test` falla donde se escribió, no dentro
-/// de la biblioteca.
+/// Dónde se señala un fallo: el de una función de la biblioteca, donde se la llamó.
 fn blamed(p: &Program, at: Loc, stack: &[Frame]) -> Loc {
-    let blamed = crate::stdlib::blamed_files(p);
-    if !blamed.contains(&at.file) { return at; }
+    let library = crate::stdlib::library(p);
+    let inside = |l: &Loc| library.get(l.file as usize) == Some(&true);
+    if !inside(&at) { return at; }
     let callers = stack.iter().rev().filter_map(|f| p.funcs[f.func as usize].locs.get(f.pc.wrapping_sub(1)));
-    callers.copied().find(|l| !blamed.contains(&l.file)).unwrap_or(at)
+    callers.copied().find(|l| !inside(l)).unwrap_or(at)
 }
 
 /// Ejecuta el programa y devuelve su código de salida.

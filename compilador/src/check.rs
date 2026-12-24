@@ -893,7 +893,12 @@ impl Checker {
                             Some(Cap::Copy) => return Err(self.diag(m, x.span, "NX-E0110", "`Copy` no se deriva: lo tiene todo valor cuyas partes se pueden copiar").help("quítalo de la lista")),
                             Some(c) if derives.contains(&c) => return Err(self.diag(m, x.span, "NX-E1404", format!("`{}` está dos veces", x.name))),
                             Some(c) => derives.push(c),
-                            _ => return Err(self.diag(m, x.span, "NX-E1404", format!("no se puede derivar `{}`", x.name)).help("se derivan Format, PartialEq, Eq, Order, Hash, JsonEncode y JsonDecode")),
+                            _ => return Err(self.diag(m, x.span, "NX-E1404", format!("no se puede derivar `{}`", x.name)).help(match x.name.as_str() {
+                                "Clone" => "quítalo: los valores se copian solos al asignarlos, `let b = a;`",
+                                "Debug" | "Display" | "Show" => "para imprimirlo es `Format`",
+                                "Ord" | "PartialOrd" => "para ordenarlo es `Order`",
+                                _ => "se derivan Format, PartialEq, Eq, Order, Hash, JsonEncode y JsonDecode",
+                            })),
                         }
                     }
                     self.add_item(m, &a.name, Item::Adt(self.adts.len()), a.public)?;
@@ -1642,6 +1647,16 @@ impl Checker {
             "bool" => d.help("es `Bool`"),
             "str" | "string" => d.help("es `String`"),
             "len" => d.help("es `Len(x)`"),
+            "Drop" | "Dispose" | "Closeable" | "Disposable" => d.help("lo que se hace al acabar un valor: `impl Resource for Tipo { fn Close(self: edit) { … } }`"),
+            "Display" | "Debug" | "ToString" | "Show" => d.help("para que se imprima: `@derive(Format)` delante del tipo, o `impl Format for Tipo { fn Format(self: view) -> String { … } }`"),
+            "Ord" | "PartialOrd" | "Comparable" => d.help("lo que se puede ordenar es `Order`"),
+            "Clone" => d.help("no hace falta: los valores se copian solos, y lo que se puede copiar es `Copy`"),
+            "Array" => d.help("una lista vacía es `[]`, con su tipo: `var xs: Array<I64> = [];`; para llenarla, `for _ in 0..<n { edit xs.Push(0); }`"),
+            "Slice" | "Span" => d.help("un trozo se recibe como la lista entera: `xs: view Array<T>`"),
+            "Vec" | "List" | "vec" => d.help("una lista es `Array<T>`, y se escribe `[1, 2, 3]`"),
+            "HashMap" | "Dict" | "Dictionary" | "BTreeMap" => d.help("es `Map<K, V>`, que se crea con `map.New()` y `use std.map`"),
+            "Box" | "Rc" | "Arc" => d.help("no existe: un tipo que se contiene a sí mismo lo hace dentro de una lista, `Array<Nodo>`, o con `std.arena`"),
+            "float" | "double" | "f64" | "Float" => d.help("es `F64`"),
             "Self" => d.help("`Self` solo existe dentro de un `trait`; en un `impl` o un `extend` escribe el nombre del tipo"),
             "null" | "nil" => d.help("la ausencia de valor es `None`, de tipo `Option<T>`"),
             _ => match self.scopes(m).flat_map(|k| self.modules[k].items.keys()).chain(self.modules[PRELUDE].items.keys()).find(|k| k.eq_ignore_ascii_case(&n.name)) {
@@ -1650,7 +1665,10 @@ impl Checker {
                     // Un módulo no ve lo de quien lo carga.
                     Some(_) => d.help(format!("está en el módulo que carga a este: `use super.{};`", n.name)),
                     None if n.name.len() == 1 && n.name.starts_with(|c: char| c.is_ascii_uppercase()) => d.help(format!("si es un parámetro de tipo, decláralo: `fn F<{0}>(…)`, `struct S<{0}>` o `impl<{0}> Trait for S<{0}>`", n.name)),
-                    None => d,
+                    None => match crate::stdlib::publishes(&n.name) {
+                        Some(k) => d.help(format!("está en la biblioteca: `{k}.{}`, con `use std.{k}`", n.name)),
+                        None => d,
+                    },
                 },
             },
         }

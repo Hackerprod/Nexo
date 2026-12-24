@@ -94,6 +94,13 @@ impl Lexer<'_> {
             match KEYWORDS.iter().find(|k| **k == w) { Some(k) => Tok::Kw(k), None => Tok::Name(w.to_owned()) }
         } else if c.is_ascii_digit() {
             while self.i < b.len() && b[self.i].is_ascii_digit() { self.i += 1; }
+            // `1_000`, `0xFF`, `5u8` y `1e3`. Una palabra del lenguaje pegada, como en `1then`, sí vale.
+            let from = if self.i + 1 < b.len() && b[self.i] == b'.' && b[self.i + 1].is_ascii_digit() { self.i + 1 + b[self.i + 1..].iter().take_while(|x| x.is_ascii_digit()).count() } else { self.i };
+            let to = from + b[from..].iter().take_while(|x| x.is_ascii_alphanumeric() || **x == b'_').count();
+            if to > from && !KEYWORDS.contains(&&self.src[from..to]) {
+                self.i = to;
+                return self.err(start, to, format!("`{}` no es un número", &self.src[start..to])).map_err(|d| d.help("un número lleva solo cifras y, si es decimal, un punto: sin `_`, `0x`, exponente ni tipo detrás. Para darle un tipo: `U8(5)`"));
+            }
             if self.i + 1 < b.len() && b[self.i] == b'.' && b[self.i + 1].is_ascii_digit() {
                 self.i += 1;
                 while self.i < b.len() && b[self.i].is_ascii_digit() { self.i += 1; }
@@ -117,6 +124,12 @@ impl Lexer<'_> {
             let rest = &self.src[start + c.len_utf8()..];
             let mut end = start + c.len_utf8() + if matches!(c, '&' | '|') && rest.starts_with(c) { 1 } else { 0 };
             if c == '\'' && let Some(n) = rest.char_indices().skip(1).take(2).find(|x| x.1 == '\'').map(|x| x.0) { end += n + 1; }
+            // `|x| …`, donde empieza un valor, es una función sin nombre de otros lenguajes.
+            let value = self.src[..start].trim_end();
+            if c == '|' && (value.ends_with(['(', ',', '=', '[', '{', ';']) || ["edit", "move", "view", "return"].iter().any(|k| value.ends_with(k))) {
+                if end - start == 1 { end += rest.find(['|', '\n']).map_or(0, |n| if rest[n..].starts_with('|') { n + 1 } else { 0 }); }
+                return Err(Diag::new(self.file, start as u32, end as u32, "NX-E0001", "una función sin nombre no se escribe con `|`").help("se escribe `fn(x: view I64) -> I64 { return x + 1; }`; si cambia algo de fuera, lo dice delante: `fn [edit total](x: view I64) { … }`"));
+            }
             let hint = match c {
                 '!' => "; para negar se usa `not`",
                 '&' => "; la conjunción es `and`",
