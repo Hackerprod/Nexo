@@ -3,7 +3,8 @@
 //! se cae, y lo que acepte se comporta igual en los dos.
 //!
 //! `NEXO_FUZZ=N` cambia cuántos, `NEXO_SEMILLA=N` por dónde empieza. Con `NEXO_CC` apuntando a
-//! un guion que añada `-fsanitize=address,undefined` se vigila además la memoria.
+//! un guion que añada `-fsanitize=address,undefined` se vigila además la memoria. Con `NEXO_SOLO_INTERPRETE=1` no se construye
+//! ningún ejecutable, y caben muchos más.
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -410,6 +411,8 @@ fn both(src: &str, tmp: &Path, tag: &str, modes: &[&str]) -> Result<bool, String
     if a.2.is_none() || a.2 == Some(70) || a.1.contains("panicked") { return Err(format!("el intérprete se cae: {a:?}")); }
     // Cada motor tiene su pila: lo escrito antes de agotarla no tiene por qué ser lo mismo.
     if a.1.contains("se agotó la pila de llamadas") { return Ok(false); }
+    // Solo con el intérprete caben muchas más semillas en el mismo rato.
+    if std::env::var_os("NEXO_SOLO_INTERPRETE").is_some() { return Ok(a.2 == Some(0)); }
     let exe = tmp.join(tag).with_extension("exe");
     let (p, r) = nexo::cost::compile(&file.to_string_lossy(), src, true);
     let (p, r) = (p.map_err(|_| "ya no compila")?, r.ok_or("sin costes")?);
