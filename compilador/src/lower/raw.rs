@@ -44,11 +44,12 @@ impl Lower<'_> {
         };
         let mut op = op;
         if let RawOp::Offset(_) = op {
-            // El nombre viene escrito ahí mismo: la instrucción que lo pone es la última.
-            let name = match args.next() { Some(IArg::Val(Opnd::Local(l)) | IArg::Ref(Place { base: l, .. })) => self.code.iter().rev().find_map(|i| match i { Inst::Const(x, Const::Str(n)) if *x == l => Some(n.to_string()), _ => None }), Some(IArg::Val(Opnd::Const(Const::Str(n)))) => Some(n.to_string()), _ => None };
-            let Some(name) = name else { return self.err(s, "NX-E0102", "el campo se dice con su nombre escrito ahí mismo").help2("`mem.OffsetOf<Punto>(\"x\")`") };
+            // El texto ya no hace falta: solo decía el nombre.
+            if let Some(IArg::Val(Opnd::Local(l)) | IArg::Ref(Place { base: l, .. })) = args.next() && let Some(Inst::Const(_, c)) = self.code.iter_mut().rev().find(|i| matches!(i, Inst::Const(x, Const::Str(_)) if *x == l)) { *c = Const::Str("".into()); }
+            let name = self.wanted_field.take();
+            let Some((name, field)) = name else { return self.err(s, "NX-E0102", "el campo se dice con su nombre escrito ahí mismo").help2("`mem.OffsetOf<Punto>(\"x\")`") };
             if self.c.types.has_param(ts[0]) { return Ok(self.cval(ret, Const::Int(0))); }
-            op = RawOp::Offset(self.field_number(ts[0], &name, s)?);
+            op = RawOp::Offset(self.field_number(ts[0], &name, field, s)?);
         }
         let mut at = at;
         if matches!(op, RawOp::AtomLoad | RawOp::AtomStore | RawOp::AtomCas | RawOp::AtomAdd | RawOp::AtomSub) && let Some(p) = &mut at {
@@ -71,10 +72,10 @@ impl Lower<'_> {
         Ok(self.val(ret, l))
     }
     /// Qué campo de un struct se llama así, si desde aquí se ve.
-    fn field_number(&self, t: T, name: &str, s: Span) -> Out<u32> {
+    fn field_number(&self, t: T, name: &str, field: Span, s: Span) -> Out<u32> {
         if let Ty::Adt(a, _) = self.c.types.get(t) && let crate::ast::AdtBody::Struct(fields) = &self.c.adts[*a].decl.body {
             return match fields.iter().position(|f| f.name.name == name) {
-                Some(i) if fields[i].public || self.c.adts[*a].module == self.module => Ok(i as u32),
+                Some(i) if fields[i].public || self.c.sees(self.module, self.c.adts[*a].module) => { self.c.note(self.file, field, Named::Field(*a, i)); Ok(i as u32) }
                 Some(_) => self.err(s, "NX-E1308", format!("el campo `{name}` de `{}` es privado", self.n(t))),
                 None => self.err(s, "NX-E1402", format!("`{}` no tiene un campo `{name}`", self.n(t))),
             };

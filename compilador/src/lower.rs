@@ -151,6 +151,8 @@ pub struct Lower<'c> {
     /// De dónde sale cada vista (`slices.rs`), y si es para cambiarlo.
     sliced: Vec<(L, Place, bool)>,
     /// La vista sobre la que se llama ahora mismo a un método.
+    /// El campo por el que pregunta `mem.OffsetOf`, y dónde está escrito.
+    wanted_field: Option<(String, Span)>,
     part: Option<slices::View>,
 }
 
@@ -287,7 +289,7 @@ impl<'c> Lower<'c> {
         Lower {
             c, module, file, env, locals: vec![], code: vec![], locs: vec![], at: Span::default(), vars: vec![], barrier: 0, cleanup: vec![],
             borrows: vec![], released: vec![], loops: vec![], targets: vec![], ret: None, gen_item: None, dead: false, first: None, tainted: false, captured: 0, building: false, depth: 0, block_vars: 0, changes_own: Default::default(), names: vec![], given: vec![], draft: Draft::default(), given_in: 0, huge: None, session: None, lost: vec![],
-            regions: vec![], rows: vec![], all_rows: vec![], lent: vec![], edited: vec![], held: vec![], wrapped: vec![], loans: vec![], sliced: vec![], part: None,
+            regions: vec![], rows: vec![], all_rows: vec![], lent: vec![], edited: vec![], held: vec![], wrapped: vec![], loans: vec![], sliced: vec![], part: None, wanted_field: None,
             task: None, lax: false, crews: vec![], spawned: vec![], fixed: Default::default(), origins: Default::default(), futures: Default::default(), carries: Default::default(), marks: vec![],
         }
     }
@@ -2361,6 +2363,9 @@ impl<'c> Lower<'c> {
     fn call_fn(&mut self, f: usize, spoken: usize, mut sol: Vec<Option<T>>, recv: Option<(IArg, Option<(Place, bool)>)>, args: &[Arg], e: &Expr, want: Option<T>) -> Out<Val> {
         let (sig, o, d) = (self.c.fns[f].sig.clone(), self.c.fns[f].owner, self.c.fns[f].decl.clone());
         self.confided(f, e.span)?;
+        if d.external.as_deref() == Some("mem_offset") {
+            self.wanted_field = args.first().and_then(|a| match &a.value.kind { ExprKind::Str(ps) => match ps.as_slice() { [StrPart::Text(t)] => Some((t.clone(), Span { start: a.value.span.start + 1, end: a.value.span.end - 1 })), _ => None }, _ => None });
+        }
         let mark = self.borrows.len();
         let skip = usize::from(recv.is_some());
         let want = if d.is_async { want.and_then(|w| match self.c.types.get(w) { Ty::Future(t, _) => Some(*t), _ => None }) } else { want };
