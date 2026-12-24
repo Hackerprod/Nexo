@@ -64,6 +64,7 @@ error[NX-E1105]: `datos` no se puede modificar ni mover aquí: una closure lo ti
   |
 1 | let tomado = move datos
   |              ^^^^^^^^^^
+  = ayuda: lo tiene mientras exista `ver`: suéltala antes con `Drop(ver);`
 nexo> Drop(ver)
 nexo> let tomado = move datos
 tomado : Array<String>
@@ -79,6 +80,7 @@ error[NX-E1105]: `total` no se puede usar aquí: una closure lo tiene prestado
   |
 1 | total
   | ^^^^^
+  = ayuda: lo tiene mientras exista `suma`: suéltala antes con `Drop(suma);`
 nexo> Drop(suma)
 nexo> total
 7 : I64

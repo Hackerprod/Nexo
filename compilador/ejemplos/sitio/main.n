@@ -1,0 +1,156 @@
+// Convierte una carpeta de textos en Markdown en un sitio HTML, con índice y etiquetas.
+mod markdown;
+mod plantilla;
+
+use markdown.Documento;
+use std.app;
+use std.cli;
+use std.fs;
+use std.map;
+
+struct Pagina {
+    ruta: String;
+    documento: Documento;
+}
+
+struct Opciones {
+    origen: String;
+    destino: String;
+    borradores: Bool;
+}
+
+// Anota lo que se crea y, si algo falla a medias, lo dice al cerrarse.
+struct Diario {
+    creados: Array<String>;
+    terminado: Bool;
+}
+
+impl Resource for Diario {
+    fn Close(self: edit) {
+        if not self.terminado {
+            Print("Interrumpido. Ya estaban creados: {self.creados}");
+        }
+    }
+}
+
+extend Diario {
+    fn Escribir(self: edit, ruta: view String, contenido: view String) -> Result<(), app.Error> {
+        fs.WriteText(ruta, contenido)?;
+        edit self.creados.Push(ruta);
+        return Ok(());
+    }
+}
+
+fn LeerOpciones(args: view Array<String>) -> Result<Opciones, app.Error> {
+    var o = Opciones("textos", "salida", false);
+    var sueltos: Array<String> = [];
+    for a in args {
+        match a {
+            "--borradores" => {
+                o.borradores = true;
+            },
+            _ => {
+                if a.StartsWith("--") {
+                    return Err(app.Fail("opción desconocida: {a}"));
+                }
+                edit sueltos.Push(a);
+            }
+        }
+    }
+    o.origen = sueltos.Get(0).Or(o.origen);
+    o.destino = sueltos.Get(1).Or(o.destino);
+    return Ok(o);
+}
+
+// Recorre la carpeta y las de dentro. Devuelve rutas relativas, ordenadas.
+fn Encontrar(raiz: view String, dentro: view String = "") -> Result<Array<String>, app.Error> {
+    var salida: Array<String> = [];
+    let carpeta = if dentro == "" then raiz else "{raiz}/{dentro}";
+    for nombre in fs.ListDir(carpeta)? {
+        let relativa = if dentro == "" then nombre else "{dentro}/{nombre}";
+        if fs.IsDir("{raiz}/{relativa}") {
+            for hija in Encontrar(raiz, dentro: relativa)? {
+                edit salida.Push(hija);
+            }
+        } else if nombre.EndsWith(".md") {
+            edit salida.Push(relativa);
+        }
+    }
+    edit salida.Sort();
+    return Ok(salida);
+}
+
+// Crea las carpetas que falten para escribir en `ruta`.
+fn Asegurar(ruta: view String) -> Result<(), app.Error> {
+    var hecha = "";
+    let partes = ruta.Split("/");
+    for i in 0..<partes.Len() - 1 {
+        hecha = "{hecha}{partes[i]}/";
+        if not fs.IsDir(hecha) {
+            fs.CreateDir(hecha)?;
+        }
+    }
+    return Ok(());
+}
+
+fn Generar(o: view Opciones) -> Result<I64, app.Error> {
+    var diario = Diario([], false);
+    var paginas: Array<Pagina> = [];
+    for ruta in Encontrar(o.origen)? {
+        let d = markdown.Analizar(fs.ReadText("{o.origen}/{ruta}")?);
+        if d.Meta("borrador") == Some("si") and not o.borradores {
+            continue;
+        }
+        edit paginas.Push(Pagina(ruta: "{ruta.RemoveSuffix(".md")}.html", documento: d));
+    }
+    var porEtiqueta = map.New<String, Array<Pagina>>();
+    for p in paginas {
+        let destino = "{o.destino}/{p.ruta}";
+        Asegurar(destino)?;
+        let subir = "../".Repeat(p.ruta.Split("/").Len() - 1);
+        edit diario.Escribir(destino, plantilla.Pagina(p.documento.Titulo(), p.documento.Html(), raiz: subir))?;
+        for e in p.documento.Meta("etiquetas").Or("").Split(",") {
+            let etiqueta = e.Trim();
+            if etiqueta != "" {
+                var lista = porEtiqueta.GetOr(etiqueta, []);
+                edit lista.Push(p);
+                edit porEtiqueta.Set(etiqueta, lista);
+            }
+        }
+    }
+    var cuerpo = plantilla.Lista(paginas, fn(p: view Pagina) -> String {
+        return plantilla.Enlace(p.ruta, p.documento.Titulo());
+    });
+    var etiquetas = porEtiqueta.Keys();
+    edit etiquetas.Sort();
+    for e in etiquetas {
+        edit cuerpo.Append("<h2>{markdown.Escapar(e)}</h2>\n");
+        edit cuerpo.Append(plantilla.Lista(porEtiqueta.GetOr(e, []), fn(p: view Pagina) -> String {
+            return plantilla.Enlace(p.ruta, p.documento.Titulo());
+        }));
+    }
+    edit diario.Escribir("{o.destino}/index.html", plantilla.Pagina("Índice", cuerpo))?;
+    diario.terminado = true;
+    return Ok(diario.creados.Len());
+}
+
+fn Main() -> Result<(), app.Error> {
+    let o = LeerOpciones(cli.Args())?;
+    let cuantas = Generar(o)?;
+    Print("{cuantas} páginas en {o.destino}/");
+    return Ok(());
+}
+
+fn TestOpciones() -> Result<(), app.Error> {
+    let o = LeerOpciones(["a", "--borradores", "b"])?;
+    AssertEq(o.origen, "a");
+    AssertEq(o.destino, "b");
+    AssertEq(o.borradores, true);
+    return Ok(());
+}
+
+@test(fails: "opción desconocida: --x")
+fn TestOpcionMala() -> Result<(), app.Error> {
+    LeerOpciones(["--x"])?;
+    return Ok(());
+}

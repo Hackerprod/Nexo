@@ -194,6 +194,9 @@ pub struct Checker {
     /// Extensiones que cada módulo activó: de qué módulo y para qué tipo.
     active: Vec<Vec<(usize, T)>>,
     pub chosen: HashMap<(u32, u32, u32), Chosen>,
+    /// La función con cuyos nombres se escribió cada llamada a un método dentro de un genérico.
+    pub spoken: HashMap<(u32, u32, u32), usize>,
+    pub needs: Vec<(usize, Vec<T>)>,
     /// Con qué puede operar cada operador escrito en código genérico, según sus cotas.
     pub operands: HashMap<(u32, u32, u32), Vec<Vec<T>>>,
     /// Preguntas «¿cumple este trait?» en curso, para no repetirlas sin fin.
@@ -312,7 +315,7 @@ impl Checker {
         files: vec![], modules: vec![], types: Types::new(), owners: vec![], fns: vec![], adts: vec![], traits: vec![],
         consts: vec![], defaults: HashMap::new(), aliases: vec![], methods: vec![], closures: vec![], funcs: vec![], instances: HashMap::new(),
         queue: VecDeque::new(), errors: vec![], option: 0, result: 0, alias_stack: vec![], promises: vec![], drafts: HashMap::new(), foreign: vec![], links: vec![],
-        lang: Lang::default(), active: vec![], chosen: HashMap::new(), operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), dyns: Default::default(), looks: vec![], entry: None, special: Special::default(), physical: false, regions: vec![], tests: vec![], not_tests: vec![], open: Open::default(), notes: None, example: false, packages: vec![],
+        lang: Lang::default(), active: vec![], chosen: HashMap::new(), spoken: HashMap::new(), needs: vec![], operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), dyns: Default::default(), looks: vec![], entry: None, special: Special::default(), physical: false, regions: vec![], tests: vec![], not_tests: vec![], open: Open::default(), notes: None, example: false, packages: vec![],
     } }
     /// Toda la biblioteca, sin ningún programa.
     pub fn library() -> Self {
@@ -358,6 +361,7 @@ impl Checker {
             self.load_packages(root, path, &g, &mut decls)?;
         }
         self.load_children(root, path, &mut decls)?;
+        if let Some(e) = self.errors.pop() { return Err(Box::new(e)); }
         self.define(decls)?;
         if need_main {
             let Some((Item::Fn(m), _)) = self.modules[root].items.get("Main") else {
@@ -400,6 +404,7 @@ impl Checker {
             if self.fns[f].decl.body.is_none() { continue; }
             if generic { self.check_generic(f, args); } else { self.instance(f, args); }
         }
+        self.settle_needs();
         Ok(())
     }
     /// Baja lo que falta y deja cada función como se ejecuta.
@@ -545,6 +550,21 @@ impl Checker {
         self.instances = saved;
     }
 
+    /// Las llamadas de un cuerpo genérico con tipos ya sabidos se miran por la función concreta, que es la que será.
+    fn settle_needs(&mut self) {
+        if self.needs.is_empty() { return; }
+        let made: Vec<_> = std::mem::take(&mut self.needs).into_iter().map(|(f, ts)| if self.broken.contains(&f) { Node::Fn(f) } else { Node::Made(self.instance(f, ts)) }).collect();
+        for d in self.drafts.values_mut() { for (n, _) in &mut d.calls { if let Node::Needs(i) = n { *n = made[*i]; } } }
+    }
+    /// ¿Es un tipo sin closures ni regiones? Esas nacen en un cuerpo concreto y no se pueden pedir de antemano.
+    pub fn portable(&self, t: T) -> bool {
+        match self.types.get(t) {
+            Ty::Closure(_) | Ty::Region(_) | Ty::Gen(..) => false,
+            Ty::Array(x) => self.portable(*x),
+            Ty::Adt(_, a) => a.iter().all(|x| self.portable(*x)),
+            _ => true,
+        }
+    }
     pub fn own_params(&mut self, f: usize) -> Vec<T> {
         let o = self.fns[f].owner;
         (0..self.owners[o as usize].names.len()).map(|i| self.types.add(Ty::Param(o, i as u32))).collect()
@@ -561,8 +581,11 @@ impl Checker {
         let id = self.modules.len();
         self.modules.push(Module { name, parent, file, items: HashMap::new(), uses: vec![], foreign: false, cell: false, wrote: vec![], deps: vec![], home: None });
         if src.len() > u32::MAX as usize / 2 { return Err(Diag::new(file, 0, 0, "NX-E0003", "archivo demasiado grande")); }
-        let toks = crate::lex::lex(file, src)?;
-        for d in crate::parse::parse(file, toks)? { decls.push((id, d)); }
+        // Los errores de escritura salen todos, los de todos los módulos.
+        match crate::lex::lex_all(file, src) {
+            Ok(toks) => { let (ds, bad) = crate::parse::parse_all(file, toks); self.errors.extend(bad); decls.extend(ds.into_iter().map(|d| (id, d))); }
+            Err(bad) => self.errors.extend(bad),
+        }
         Ok(id)
     }
 
@@ -1086,7 +1109,13 @@ impl Checker {
                 && a.params.iter().zip(&b.params).all(|(x, y)| x.mode == y.mode && self.subst(x.ty, o, &args) == Some(y.ty))
                 && self.subst(a.ret, o, &args) == Some(b.ret);
             if !same {
-                return Err(self.diag(self.fns[f].module, self.fns[f].decl.name.span, "NX-E1502", format!("la firma de `{n}` no coincide con la de `{}`", self.traits[tid].name)));
+                let modes: Vec<_> = a.params.iter().map(|p| {
+                    let t = self.subst(p.ty, o, &args).unwrap_or(p.ty);
+                    if p.name == "self" { format!("self: {}", mode_name(p.mode)) } else { format!("{}: {} {}", p.name, mode_name(p.mode), self.tname(t)) }
+                }).collect();
+                let ret = self.subst(a.ret, o, &args).unwrap_or(a.ret);
+                let ret = if ret == UNIT { String::new() } else { format!(" -> {}", self.tname(ret)) };
+                return Err(self.diag(self.fns[f].module, self.fns[f].decl.name.span, "NX-E1502", format!("la firma de `{n}` no coincide con la de `{}`", self.traits[tid].name)).help(format!("tiene que ser `fn {n}({}){ret}`; los nombres de los parámetros pueden cambiar", modes.join(", "))));
             }
         }
         for (n, f) in &self.methods[i].fns {
@@ -1471,7 +1500,13 @@ impl Checker {
                     }
                     Some(i)
                 }
-                None => return Err(self.diag(from, n.span, "NX-E0101", format!("`{}` no tiene `{}`", self.called(from, k), n.name))),
+                None => {
+                    let d = self.diag(from, n.span, "NX-E0101", format!("`{}` no tiene `{}`", self.called(from, k), n.name));
+                    if let Some((_, true)) = self.modules[PRELUDE].items.get(&n.name) { return Err(d.help(format!("`{}` está siempre a mano: no hace falta `use`", n.name))); }
+                    let mut has: Vec<_> = self.modules[k].items.iter().filter(|(_, (_, public))| *public || self.inside(from, k)).map(|(n, _)| n.clone()).collect();
+                    has.sort();
+                    return Err(crate::diag::offer(d, &n.name, &has));
+                }
             },
             Item::Adt(a) => match &self.adts[a].decl.body {
                 AdtBody::Enum(vs) => vs.iter().position(|v| v.name.name == n.name).map(|i| Item::Variant(a, i)),
@@ -1510,6 +1545,24 @@ impl Checker {
         self.note(self.modules[m].file, n.span, Named::Item(it));
         Ok(it)
     }
+    /// Los métodos de `t` que se pueden llamar desde `m`, para nombrarlos en un error.
+    pub fn methods_of(&mut self, m: usize, t: T) -> Vec<String> {
+        let mut out = vec![];
+        for i in 0..self.methods.len() {
+            let k = self.methods[i].module;
+            if self.methods[i].tr.is_some() || self.later(m, k) || !self.inherent(i) && !self.same_module(k, m) && !self.active[m].iter().any(|(x, h)| *x == k && self.same_head(*h, self.methods[i].ty)) { continue; }
+            for (n, f) in self.methods[i].fns.clone() {
+                if (self.fns[f].decl.public || self.sees(m, k)) && self.fns[f].decl.params.first().is_some_and(|p| p.name.name == "self") && self.method_in(i, t, &n).is_some() { out.push(n); }
+            }
+        }
+        for tr in 0..self.traits.len() {
+            let own = self.package(self.traits[tr].module) != PRELUDE || matches!(self.types.get(t), Ty::Param(..) | Ty::Assoc { .. });
+            if own && tr != self.lang.resource && (self.traits[tr].public || self.sees(m, self.traits[tr].module)) && !self.trait_args(t, tr).is_empty() { out.extend(self.traits[tr].methods.keys().cloned()); }
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
     pub fn unknown(&self, m: usize, n: &Ident) -> Box<Diag> {
         let d = self.diag(m, n.span, "NX-E0101", format!("no existe `{}`", n.name));
         // Un paquete que está en el programa pero que este no ha pedido, o él mismo.
@@ -1530,7 +1583,12 @@ impl Checker {
             "null" | "nil" => d.help("la ausencia de valor es `None`, de tipo `Option<T>`"),
             _ => match self.scopes(m).flat_map(|k| self.modules[k].items.keys()).chain(self.modules[PRELUDE].items.keys()).find(|k| k.eq_ignore_ascii_case(&n.name)) {
                 Some(k) => d.help(format!("¿querías decir `{k}`?")),
-                None => d,
+                None => match self.modules[m].parent.filter(|p| self.modules[*p].items.contains_key(&n.name)) {
+                    // Un módulo no ve lo de quien lo carga.
+                    Some(_) => d.help(format!("está en el módulo que carga a este: `use super.{};`", n.name)),
+                    None if n.name.len() == 1 && n.name.starts_with(|c: char| c.is_ascii_uppercase()) => d.help(format!("si es un parámetro de tipo, decláralo: `fn F<{0}>(…)`, `struct S<{0}>` o `impl<{0}> Trait for S<{0}>`", n.name)),
+                    None => d,
+                },
             },
         }
     }

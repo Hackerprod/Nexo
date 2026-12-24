@@ -1,0 +1,183 @@
+use super.csv.Fila;
+use std.app;
+use std.map;
+use std.parse;
+
+@derive(Format, PartialEq, Hash, Order)
+pub enum Categoria {
+    Libro,
+    Comida,
+    Ropa(String)
+}
+
+@derive(Format, PartialEq)
+pub struct Articulo {
+    pub Codigo: String;
+    pub Nombre: String;
+    pub Categoria: Categoria;
+    pub Centimos: I64;
+    pub Existencias: I64;
+}
+
+@derive(Format)
+pub enum Movimiento {
+    Entrada(String, I64),
+    Salida(String, I64),
+    Precio(String, I64)
+}
+
+pub trait Valorable {
+    fn Valor(self: view) -> I64;
+    fn EsCaro(self: view, desde: view I64) -> Bool {
+        return self.Valor() >= desde;
+    }
+}
+
+impl Valorable for Articulo {
+    fn Valor(self: view) -> I64 {
+        return self.Centimos * self.Existencias;
+    }
+}
+
+pub struct Almacen {
+    articulos: Map<String, Articulo>;
+    pub Rechazados: Array<String>;
+}
+
+impl Valorable for Almacen {
+    fn Valor(self: view) -> I64 {
+        return Suma(self.articulos.Values());
+    }
+}
+
+pub fn Suma<T: Valorable>(cosas: view Array<T>) -> I64 {
+    var total = 0;
+    for c in cosas {
+        total += c.Valor();
+    }
+    return total;
+}
+
+pub fn Vacio() -> Almacen {
+    return Almacen(articulos: map.New(), Rechazados: []);
+}
+
+extend Almacen {
+    pub fn Alta(self: edit, a: move Articulo) -> Result<(), app.Error> {
+        if self.articulos.Has(a.Codigo) {
+            return Err(app.Fail("el código {a.Codigo} está repetido"));
+        }
+        edit self.articulos.Set(a.Codigo, a);
+        return Ok(());
+    }
+
+    pub fn Buscar(self: view, codigo: view String) -> Result<Articulo, app.Error> {
+        return self.articulos.Get(codigo).OrErr(app.Fail("no existe el artículo {codigo}"));
+    }
+
+    pub fn Aplicar(self: edit, m: view Movimiento) -> Result<(), app.Error> {
+        match m {
+            Movimiento.Entrada(codigo, n) => {
+                var a = self.Buscar(codigo)?;
+                a.Existencias += n;
+                edit self.articulos.Set(codigo, a);
+            },
+            Movimiento.Salida(codigo, n) => {
+                var a = self.Buscar(codigo)?;
+                if n > a.Existencias {
+                    edit self.Rechazados.Push("{a.Nombre}: piden {n} y quedan {a.Existencias}");
+                } else {
+                    a.Existencias -= n;
+                    edit self.articulos.Set(codigo, a);
+                }
+            },
+            Movimiento.Precio(codigo, centimos) => {
+                var a = self.Buscar(codigo)?;
+                a.Centimos = centimos;
+                edit self.articulos.Set(codigo, a);
+            }
+        }
+        return Ok(());
+    }
+
+    pub fn Todos(self: view) -> Array<Articulo> {
+        return self.articulos.Values();
+    }
+}
+
+fn CategoriaDe(escrito: view String) -> Result<Categoria, app.Error> {
+    if escrito.StartsWith("ropa/") {
+        return Ok(Categoria.Ropa(escrito.RemovePrefix("ropa/")));
+    }
+    return match escrito {
+        "libro" => {
+            value: Ok(Categoria.Libro);
+        },
+        "comida" => {
+            value: Ok(Categoria.Comida);
+        },
+        _ => {
+            value: Err(app.Fail("no conozco la categoría '{escrito}'"));
+        }
+    };
+}
+
+// "12.50" son 1250 céntimos.
+pub fn Centimos(escrito: view String) -> Result<I64, app.Error> {
+    let partes = escrito.Trim().Split(".");
+    let euros = parse.I64(partes[0])?;
+    let resto = match partes.Get(1) {
+        Some(d) => {
+            value: parse.I64(d.PadEnd(2).Replace(" ", "0"))?;
+        },
+        None => {
+            value: 0;
+        }
+    };
+    return Ok(euros * 100 + resto);
+}
+
+pub fn Euros(centimos: view I64) -> String {
+    let resto = "{centimos % 100}".PadStart(2).Replace(" ", "0");
+    return "{centimos / 100}.{resto}";
+}
+
+pub fn ArticuloDe(f: view Fila) -> Result<Articulo, app.Error> {
+    return Ok(Articulo(Codigo: f.Texto("codigo")?, Nombre: f.Texto("nombre")?, Categoria: CategoriaDe(f.Texto("categoria")?)?, Centimos: Centimos(f.Texto("precio")?)?, Existencias: 0));
+}
+
+pub fn MovimientoDe(f: view Fila) -> Result<Movimiento, app.Error> {
+    let codigo = f.Texto("codigo")?;
+    let valor = f.Texto("valor")?;
+    return match f.Texto("tipo")? {
+        "entrada" => {
+            value: Ok(Movimiento.Entrada(codigo, parse.I64(valor)?));
+        },
+        "salida" => {
+            value: Ok(Movimiento.Salida(codigo, parse.I64(valor)?));
+        },
+        "precio" => {
+            value: Ok(Movimiento.Precio(codigo, Centimos(valor)?));
+        },
+        otro => {
+            value: Err(app.Fail("línea {f.Linea}: movimiento desconocido '{otro}'"));
+        }
+    };
+}
+
+fn TestCentimos() -> Result<(), app.Error> {
+    AssertEq(Centimos("12.5")?, 1250);
+    AssertEq(Centimos("3")?, 300);
+    AssertEq(Euros(1205), "12.05");
+    return Ok(());
+}
+
+fn TestSalidaSinExistencias() -> Result<(), app.Error> {
+    var a = Vacio();
+    edit a.Alta(Articulo("L1", "Rayuela", Categoria.Libro, 1000, 2))?;
+    edit a.Aplicar(Movimiento.Salida("L1", 5))?;
+    AssertEq(a.Buscar("L1")?.Existencias, 2);
+    AssertEq(a.Rechazados.Len(), 1);
+    AssertEq(a.EsCaro(desde: 2000), true);
+    return Ok(());
+}

@@ -1,0 +1,406 @@
+// Cálculo largo: cuerpos con gravedad, matrices, primos, un trazador de rayos y una rejilla de calor.
+//   nexo build calculo.n -o calculo
+//   calculo 10 --tiempos
+use std.app;
+use std.cli;
+use std.math;
+use std.parse;
+use std.random;
+use std.table.{Aos, Soa, Table, TableLayout, UniqueTableView};
+use std.test;
+use std.text;
+use std.time;
+
+// ---------- Vectores ----------
+
+@derive(Format, PartialEq)
+struct Vec3 {
+    x: F64;
+    y: F64;
+    z: F64;
+}
+
+impl Add<Vec3> for Vec3 {
+    type Output = Vec3;
+    fn Add(self: view, o: view Vec3) -> Vec3 {
+        return Vec3(self.x + o.x, self.y + o.y, self.z + o.z);
+    }
+}
+
+impl Sub<Vec3> for Vec3 {
+    type Output = Vec3;
+    fn Sub(self: view, o: view Vec3) -> Vec3 {
+        return Vec3(self.x - o.x, self.y - o.y, self.z - o.z);
+    }
+}
+
+impl Mul<F64> for Vec3 {
+    type Output = Vec3;
+    fn Mul(self: view, k: view F64) -> Vec3 {
+        return Vec3(self.x * k, self.y * k, self.z * k);
+    }
+}
+
+impl Neg for Vec3 {
+    type Output = Vec3;
+    fn Neg(self: view) -> Vec3 {
+        return Vec3(-self.x, -self.y, -self.z);
+    }
+}
+
+extend Vec3 {
+    fn Punto(self: view, o: view Vec3) -> F64 with no_alloc, no_io {
+        return self.x * o.x + self.y * o.y + self.z * o.z;
+    }
+
+    fn Largo(self: view) -> F64 {
+        return math.Sqrt(self.Punto(self));
+    }
+
+    fn Unidad(self: view) -> Vec3 {
+        return self * (1.0 / self.Largo());
+    }
+}
+
+// ---------- Cuerpos con gravedad ----------
+
+struct Cuerpo {
+    posicion: Vec3;
+    velocidad: Vec3;
+    masa: F64;
+}
+
+fn SistemaSolar() -> Array<Cuerpo> {
+    let anio = 365.24;
+    let sol = 4.0 * math.Pi() * math.Pi();
+    var cuerpos = [Cuerpo(Vec3(0.0, 0.0, 0.0), Vec3(0.0, 0.0, 0.0), sol), Cuerpo(Vec3(4.84143144246472090, -1.16032004402742839, -0.103622044471123109), Vec3(0.00166007664274403694, 0.00769901118419740425, -0.0000690460016972063023) * anio, 0.000954791938424326609 * sol), Cuerpo(Vec3(8.34336671824457987, 4.12479856412430479, -0.403523417114321381), Vec3(-0.00276742510726411831, 0.00499852801234917238, 0.0000230417297573763929) * anio, 0.000285885980666130812 * sol), Cuerpo(Vec3(12.8943695621391310, -15.1111514016986312, -0.223307578892655734), Vec3(0.00296460137564761618, 0.00237847173959480950, -0.0000296589568540237556) * anio, 0.0000436624404335156298 * sol), Cuerpo(Vec3(15.3796971148509165, -25.9193146099879641, 0.179258772950371181), Vec3(0.00268067772490389322, 0.00162824170038242295, -0.0000951592254519715870) * anio, 0.0000515138902046611451 * sol)];
+    var momento = Vec3(0.0, 0.0, 0.0);
+    for c in cuerpos {
+        momento = momento + c.velocidad * c.masa;
+    }
+    cuerpos[0].velocidad = momento * (-1.0 / sol);
+    return cuerpos;
+}
+
+fn Avanzar(cs: edit Array<Cuerpo>, dt: view F64) with no_alloc, no_io {
+    for i in 0..<cs.Len() {
+        for j in i + 1..<cs.Len() {
+            let d = cs[i].posicion - cs[j].posicion;
+            let d2 = d.Punto(d);
+            let fuerza = dt / (d2 * math.Sqrt(d2));
+            cs[i].velocidad = cs[i].velocidad - d * (cs[j].masa * fuerza);
+            cs[j].velocidad = cs[j].velocidad + d * (cs[i].masa * fuerza);
+        }
+    }
+    for edit c in cs {
+        c.posicion = c.posicion + c.velocidad * dt;
+    }
+}
+
+fn Energia(cs: view Array<Cuerpo>) -> F64 {
+    var e = 0.0;
+    for i in 0..<cs.Len() {
+        e += 0.5 * cs[i].masa * cs[i].velocidad.Punto(cs[i].velocidad);
+        for j in i + 1..<cs.Len() {
+            e -= cs[i].masa * cs[j].masa / (cs[i].posicion - cs[j].posicion).Largo();
+        }
+    }
+    return e;
+}
+
+// ---------- Matrices ----------
+
+struct Matriz {
+    lado: I64;
+    datos: Array<F64>;
+}
+
+fn CrearMatriz<F: Call(view I64, view I64) -> F64>(lado: view I64, f: view F) -> Matriz {
+    var datos: Array<F64> = [];
+    for i in 0..<lado {
+        for j in 0..<lado {
+            edit datos.Push(f(i, j));
+        }
+    }
+    return Matriz(lado, datos);
+}
+
+impl Mul<Matriz> for Matriz {
+    type Output = Matriz;
+    fn Mul(self: view, o: view Matriz) -> Matriz {
+        let n = self.lado;
+        var salida = CrearMatriz(n, fn(i: view I64, j: view I64) -> F64 {
+            return 0.0;
+        });
+        for i in 0..<n {
+            for k in 0..<n {
+                let a = self.datos[i * n + k];
+                for j in 0..<n {
+                    salida.datos[i * n + j] += a * o.datos[k * n + j];
+                }
+            }
+        }
+        return salida;
+    }
+}
+
+extend Matriz {
+    fn Traza(self: view) -> F64 {
+        var t = 0.0;
+        for i in 0..<self.lado {
+            t += self.datos[i * self.lado + i];
+        }
+        return t;
+    }
+}
+
+// ---------- Primos ----------
+
+fn Primos(hasta: view I64) -> Array<I64> {
+    var tachado: Array<Bool> = [];
+    for _ in 0..=hasta {
+        edit tachado.Push(false);
+    }
+    var salida: Array<I64> = [];
+    for n in 2..=hasta {
+        if tachado[n] {
+            continue;
+        }
+        edit salida.Push(n);
+        var m = n * n;
+        while m <= hasta {
+            tachado[m] = true;
+            m += n;
+        }
+    }
+    return salida;
+}
+
+// ---------- Trazador de rayos ----------
+
+enum Objeto {
+    Esfera(Vec3, F64),
+    Suelo(F64)
+}
+
+struct Golpe {
+    distancia: F64;
+    punto: Vec3;
+    normal: Vec3;
+    claro: Bool;
+}
+
+extend Objeto {
+    fn Cortar(self: view, origen: view Vec3, rumbo: view Vec3) -> Option<Golpe> {
+        match self {
+            Objeto.Esfera(centro, radio) => {
+                let oc = origen - centro;
+                let b = oc.Punto(rumbo);
+                let c = oc.Punto(oc) - radio * radio;
+                let disc = b * b - c;
+                if disc < 0.0 {
+                    return None;
+                }
+                let t = -b - math.Sqrt(disc);
+                if t < 0.0001 {
+                    return None;
+                }
+                let p = origen + rumbo * t;
+                return Some(Golpe(t, p, (p - centro) * (1.0 / radio), true));
+            },
+            Objeto.Suelo(altura) => {
+                if rumbo.y > -0.0001 {
+                    return None;
+                }
+                let t = (altura - origen.y) / rumbo.y;
+                let p = origen + rumbo * t;
+                let cuadro = I64(math.Floor(p.x)) + I64(math.Floor(p.z));
+                return Some(Golpe(t, p, Vec3(0.0, 1.0, 0.0), cuadro % 2 == 0));
+            }
+        }
+    }
+}
+
+fn MasCercano(escena: view Array<Objeto>, origen: view Vec3, rumbo: view Vec3) -> Option<Golpe> {
+    var mejor: Option<Golpe> = None;
+    for o in escena {
+        match o.Cortar(origen, rumbo) {
+            Some(g) => {
+                let gana = match mejor {
+                    Some(m) => {
+                        value: g.distancia < m.distancia;
+                    },
+                    None => {
+                        value: true;
+                    }
+                };
+                if gana {
+                    mejor = Some(g);
+                }
+            },
+            None => {}
+        }
+    }
+    return mejor;
+}
+
+fn Luz(escena: view Array<Objeto>, origen: view Vec3, rumbo: view Vec3, rebotes: view I64) -> F64 {
+    let g = match MasCercano(escena, origen, rumbo) {
+        Some(g) => {
+            value: g;
+        },
+        None => {
+            return 0.4 + 0.3 * rumbo.y;
+        }
+    };
+    let haciaLuz = Vec3(0.6, 0.8, -0.4).Unidad();
+    let sombra = MasCercano(escena, g.punto, haciaLuz).IsSome();
+    let directa = if sombra then 0.0 else math.Max(0.0, g.normal.Punto(haciaLuz));
+    let base = if g.claro then 0.8 else 0.3;
+    var total = base * (0.15 + 0.85 * directa);
+    if rebotes > 0 {
+        let espejo = rumbo - g.normal * (2.0 * rumbo.Punto(g.normal));
+        total = total * 0.7 + 0.3 * Luz(escena, g.punto, espejo.Unidad(), rebotes - 1);
+    }
+    return total;
+}
+
+fn Dibujar(ancho: view I64, alto: view I64) -> Array<F64> {
+    let escena = [Objeto.Esfera(Vec3(0.0, 0.0, 4.0), 1.0), Objeto.Esfera(Vec3(1.8, -0.3, 3.2), 0.7), Objeto.Esfera(Vec3(-1.6, -0.4, 3.0), 0.6), Objeto.Suelo(-1.0)];
+    var puntos: Array<F64> = [];
+    for f in 0..<alto {
+        for c in 0..<ancho {
+            let x = (F64(c) + 0.5) / F64(ancho) * 2.0 - 1.0;
+            let y = 1.0 - (F64(f) + 0.5) / F64(alto) * 2.0;
+            let rumbo = Vec3(x * 1.2, y * 0.9, 1.6).Unidad();
+            edit puntos.Push(Luz(escena, Vec3(0.0, 0.2, -1.0), rumbo, 3));
+        }
+    }
+    return puntos;
+}
+
+fn EnLetras(puntos: view Array<F64>, ancho: view I64) -> String {
+    let letras = " .:-=+*#%@";
+    var salida = "";
+    for i in 0..<puntos.Len() {
+        let n = math.Min(9, math.Max(0, I64(puntos[i] * 10.0)));
+        edit salida.Append(letras.SliceBytes(n, n + 1).Or("?"));
+        if i % ancho == ancho - 1 {
+            edit salida.Append("\n");
+        }
+    }
+    return salida;
+}
+
+// ---------- Calor en una tabla ----------
+
+struct Celda {
+    ahora: F64;
+    luego: F64;
+    fija: Bool;
+    material: I64;
+}
+
+fn PasoCalor<L: TableLayout>(v: edit UniqueTableView<Celda, L>, ancho: view I64) with no_alloc {
+    for i in ancho + 1..<v.Len() - ancho - 1 {
+        if not v.Row(i).fija {
+            let vecinos = v.Row(i - 1).ahora + v.Row(i + 1).ahora + v.Row(i - ancho).ahora + v.Row(i + ancho).ahora;
+            v.Row(i).luego = v.Row(i).ahora + 0.2 * (vecinos - 4.0 * v.Row(i).ahora);
+        }
+    }
+    for edit c in v {
+        if not c.fija {
+            c.ahora = c.luego;
+        }
+    }
+}
+
+fn Calor<L: TableLayout>(ancho: view I64, pasos: view I64) -> F64 {
+    var celdas: Array<Celda> = [];
+    for i in 0..<ancho * ancho {
+        let borde = i < ancho or i >= ancho * (ancho - 1) or i % ancho == 0 or i % ancho == ancho - 1;
+        let calor = if i < ancho then 100.0 else 0.0;
+        edit celdas.Push(Celda(calor, calor, borde, i % 3));
+    }
+    var t = Table<Celda, layout: L>.FromValues(celdas);
+    with t.PrepareUnique() as v {
+        for _ in 0..<pasos {
+            PasoCalor(edit v, ancho);
+        }
+    }
+    return t.Row(ancho * 5 + ancho / 2).ahora;
+}
+
+// ---------- Programa ----------
+
+fn Medir<F: Call() -> String>(nombre: view String, trabajo: view F) {
+    let antes = time.Ticks();
+    let resultado = trabajo();
+    let tiempo = if cli.Args().Contains("--tiempos") then " ({(time.Ticks() - antes) / 1000000} ms)" else "";
+    Print("{nombre}: {resultado}{tiempo}");
+}
+
+fn Main() -> Result<(), app.Error> {
+    let escala = parse.I64(cli.Get(0).Or("1"))?;
+    Medir("cuerpos", fn() -> String {
+        var cs = SistemaSolar();
+        for _ in 0..<10000 * escala {
+            Avanzar(edit cs, 0.01);
+        }
+        return text.Fixed(Energia(cs), 9);
+    });
+    Medir("matrices", fn() -> String {
+        let n = 40 * escala;
+        let a = CrearMatriz(n, fn(i: view I64, j: view I64) -> F64 {
+            return F64(i + j) / F64(n);
+        });
+        let b = CrearMatriz(n, fn(i: view I64, j: view I64) -> F64 {
+            return F64(2 * i - j) / F64(n);
+        });
+        return text.Fixed((a * b).Traza(), 6);
+    });
+    Medir("primos", fn() -> String {
+        let ps = Primos(100000 * escala);
+        return "{ps.Len()}, el último {ps.Last().Or(0)}";
+    });
+    Medir("rayos", fn() -> String {
+        var suma = 0.0;
+        for p in Dibujar(40 * escala, 30 * escala) {
+            suma += p;
+        }
+        return text.Fixed(suma, 6);
+    });
+    Medir("calor por filas", fn() -> String {
+        return text.Fixed(Calor<Aos>(100, 20 * escala), 9);
+    });
+    Medir("calor por columnas", fn() -> String {
+        return text.Fixed(Calor<Soa>(100, 20 * escala), 9);
+    });
+    Print(EnLetras(Dibujar(60, 24), 60));
+    return Ok(());
+}
+
+fn TestEnergiaSeConserva() {
+    var cs = SistemaSolar();
+    let antes = Energia(cs);
+    for _ in 0..<1000 {
+        Avanzar(edit cs, 0.01);
+    }
+    test.Near(antes, -0.169075164, 0.000000001);
+    test.Near(Energia(cs), antes, 0.0001);
+}
+
+fn TestPrimos() {
+    AssertEq(Primos(30), [2, 3, 5, 7, 11, 13, 17, 19, 23, 29]);
+    AssertEq(Primos(10000).Len(), 1229);
+}
+
+fn TestVectores() {
+    let a = Vec3(1.0, 2.0, 3.0);
+    AssertEq(a + -a, Vec3(0.0, 0.0, 0.0));
+    AssertEq((a * 2.0).Punto(a), 28.0);
+}
+
+fn TestFilasYColumnasIgual() {
+    AssertEq(Calor<Aos>(12, 30), Calor<Soa>(12, 30));
+}

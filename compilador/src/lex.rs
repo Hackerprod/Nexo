@@ -35,14 +35,25 @@ const SYMBOLS: &[&str] = &[
     "}", "[", "]", ",", ":", ";", "?", "+", "-", "<", ">", "=", "@", ".", "*", "/", "%",
 ];
 
-pub fn lex(file: u32, src: &str) -> R<Vec<Token>> {
+pub fn lex(file: u32, src: &str) -> R<Vec<Token>> { lex_all(file, src).map_err(|mut e| Box::new(e.swap_remove(0))) }
+
+/// Como `lex`, con todos los errores: detrás de uno se sigue por el carácter siguiente, o por la línea
+/// siguiente si es un texto sin cerrar.
+pub fn lex_all(file: u32, src: &str) -> Result<Vec<Token>, Vec<Diag>> {
     let mut lx = Lexer { file, src, i: 0 };
-    let mut out = vec![];
+    let (mut out, mut bad) = (vec![], vec![]);
     loop {
-        let t = lx.next(false)?;
-        let end = t.tok == Tok::Eof;
-        out.push(t);
-        if end { return Ok(out); }
+        match lx.next(false) {
+            Ok(t) => {
+                let end = t.tok == Tok::Eof;
+                out.push(t);
+                if end { return if bad.is_empty() { Ok(out) } else { Err(bad) }; }
+            }
+            Err(e) => {
+                lx.i = if src[e.start as usize..].starts_with('"') || e.code == "NX-E1401" { src[e.start as usize..].find('\n').map_or(src.len(), |n| e.start as usize + n) } else { (e.end as usize).max(lx.i) };
+                bad.push(*e);
+            }
+        }
     }
 }
 
@@ -102,6 +113,10 @@ impl Lexer<'_> {
             self.i += s.len();
             Tok::Sym(s)
         } else {
+            // `&&`, `||` y `'a'` son un solo error.
+            let rest = &self.src[start + c.len_utf8()..];
+            let mut end = start + c.len_utf8() + if matches!(c, '&' | '|') && rest.starts_with(c) { 1 } else { 0 };
+            if c == '\'' && let Some(n) = rest.char_indices().skip(1).take(2).find(|x| x.1 == '\'').map(|x| x.0) { end += n + 1; }
             let hint = match c {
                 '!' => "; para negar se usa `not`",
                 '&' => "; la conjunción es `and`",
@@ -109,12 +124,24 @@ impl Lexer<'_> {
                 '\'' => "; el texto va entre comillas dobles",
                 _ => "",
             };
-            return self.err(start, start + c.len_utf8(), format!("carácter no válido `{c}`{hint}"));
+            let help = match c {
+                '&' | '|' if end - start == 1 => Some("Nexo todavía no tiene operaciones de bits"),
+                '^' | '~' => Some("Nexo todavía no tiene operaciones de bits; una potencia es `math.Pow(a, b)`"),
+                '\'' => Some("una letra también es un texto: `\"a\"`. `Scalars()` da números: compáralos con `\"a\".Scalars()[0]`"),
+                '#' => Some("un comentario empieza por `//`"),
+                c if c.is_alphabetic() => Some("los nombres llevan letras sin acento, números y `_`"),
+                _ => None,
+            };
+            let e = Diag::new(self.file, start as u32, end as u32, "NX-E0001", format!("carácter no válido `{c}`{hint}"));
+            return Err(if let Some(h) = help { e.help(h) } else { e });
         };
         Ok(Token { tok, start: start as u32, end: self.i as u32, nl })
     }
 
     fn string(&mut self, open: usize) -> R<Vec<Part>> {
+        if self.src[open..].starts_with("\"\"\"") {
+            return self.err(open, open + 3, "un texto ocupa una sola línea: no existe `\"\"\"`").map_err(|d| d.help("escribe `\\n` donde cambie de línea, o une las líneas con `text.Join([\"una\", \"dos\"], \"\\n\")`"));
+        }
         let mut parts = vec![];
         let mut text = String::new();
         loop {
@@ -122,7 +149,7 @@ impl Lexer<'_> {
             let Some(c) = self.peek() else { return self.err(open, self.i, "falta cerrar el texto con `\"`"); };
             self.i += c.len_utf8();
             match c {
-                '\n' | '\r' => return self.err(open, at, "falta cerrar el texto con `\"` antes del salto de línea"),
+                '\n' | '\r' => return self.err(open, at, "falta cerrar el texto con `\"` antes del salto de línea").map_err(|d| d.help("un texto ocupa una sola línea; el cambio de línea se escribe `\\n`")),
                 '"' => {
                     if !text.is_empty() || parts.is_empty() { parts.push(Part::Text(text)); }
                     return Ok(parts);
@@ -147,12 +174,19 @@ impl Lexer<'_> {
                     let mut toks = vec![];
                     let mut depth = 0;
                     loop {
-                        let t = self.next(true)?;
+                        // Si la `{` era una llave normal, la comilla que cierra el texto parece abrir otro, y el error
+                        // saldría más adelante, donde no es.
+                        let quote = self.src[self.i..].trim_start_matches([' ', '\t']).starts_with('"');
+                        let ends = toks.last().is_some_and(|t: &Token| matches!(t.tok, Tok::Name(_) | Tok::Int(_) | Tok::Float(_) | Tok::Str(_) | Tok::Sym(")" | "]" | ";")));
+                        let t = match self.next(true) {
+                            r if quote && (ends || matches!(&r, Err(e) if e.msg.starts_with("falta cerrar el texto"))) => return self.hole(at, at + 1, "esta `{` abre un hueco y no se cierra").map_err(|d| d.help("una llave normal se escribe `{{`, y la de cierre, `}}`")),
+                            t => t?,
+                        };
                         match &t.tok {
                             Tok::Eof => return self.hole(at, at + 1, "falta cerrar el hueco con `}`"),
                             Tok::Sym("{") => depth += 1,
                             Tok::Sym("}") if depth == 0 => {
-                                if toks.is_empty() { return self.hole(at, self.i, "hueco vacío: escribe una expresión entre las llaves"); }
+                                if toks.is_empty() { return self.hole(at, self.i, "hueco vacío: escribe una expresión entre las llaves").map_err(|d| d.help("si eran llaves normales: `{{}}`")); }
                                 toks.push(Token { tok: Tok::Eof, start: t.start, end: t.start, nl: false });
                                 break;
                             }

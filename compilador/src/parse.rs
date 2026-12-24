@@ -38,11 +38,21 @@ pub enum Mark {
 
 /// Como `parse`, con las marcas del formateador: posición en el texto y papel.
 pub fn parse_marked(file: u32, toks: Vec<Token>) -> R<(Vec<Decl>, Vec<(u32, Mark)>)> {
-    let mut p = P { file, toks, i: 0, depth: 0, marks: vec![], loose: false };
+    let (out, marks, mut bad) = parse_file(file, toks);
+    if bad.is_empty() { Ok((out, marks)) } else { Err(Box::new(bad.swap_remove(0))) }
+}
+/// Lo que se entiende y todos los errores, en orden.
+pub fn parse_all(file: u32, toks: Vec<Token>) -> (Vec<Decl>, Vec<Diag>) { let (out, _, bad) = parse_file(file, toks); (out, bad) }
+
+fn parse_file(file: u32, toks: Vec<Token>) -> (Vec<Decl>, Vec<(u32, Mark)>, Vec<Diag>) {
+    let mut p = P { file, toks, i: 0, depth: 0, marks: vec![], loose: false, bad: vec![] };
     let mut out = vec![];
     while !p.at_eof() {
-        let start = p.start();
-        out.push(p.decl()?);
+        let (start, from) = (p.start(), p.i);
+        match p.decl() {
+            Ok(d) => out.push(d),
+            Err(e) => { p.bad.push(*e); p.depth = 0; if p.next_decl(from) { continue; } break; }
+        }
         let bare = match out.last().unwrap() {
             Decl::Fn(f) => f.body.is_none(),
             Decl::Adt(a) => matches!(a.body, AdtBody::Handle(_)),
@@ -51,7 +61,8 @@ pub fn parse_marked(file: u32, toks: Vec<Token>) -> R<(Vec<Decl>, Vec<(u32, Mark
         };
         p.marks.push((start, Mark::Decl(bare)));
     }
-    Ok((out, p.marks))
+    p.bad.sort_by_key(|e| e.start);
+    (out, p.marks, p.bad)
 }
 
 /// Lo que se escribe de una vez en la consola: declaraciones y sentencias, en cualquier orden.
@@ -65,9 +76,10 @@ pub struct Entry {
 }
 
 pub fn parse_entry(file: u32, toks: Vec<Token>) -> R<Entry> {
-    let mut p = P { file, toks, i: 0, depth: 0, marks: vec![], loose: true };
+    let mut p = P { file, toks, i: 0, depth: 0, marks: vec![], loose: true, bad: vec![] };
     let mut out = Entry { decls: vec![], stmts: vec![], shows: false, open: false };
     loop {
+        if !p.bad.is_empty() { return Err(Box::new(p.bad.swap_remove(0))); }
         while p.eat(";") { out.open = false; }
         if p.at_eof() { return Ok(out); }
         (out.shows, out.open) = (false, false);
@@ -89,6 +101,7 @@ pub fn parse_entry(file: u32, toks: Vec<Token>) -> R<Entry> {
             let toks = p.toks.clone();
             let value = p.expr().is_ok() && p.kw("then");
             (p.toks, p.i, p.depth) = (toks, from, 0);
+            p.bad.clear();
             if value {
                 let e = p.expr()?;
                 p.terminator()?;
@@ -108,7 +121,8 @@ pub fn parse_entry(file: u32, toks: Vec<Token>) -> R<Entry> {
 enum Contract { Fn, Closure, Bound }
 
 /// `loose`: el final del texto también termina una sentencia.
-struct P { file: u32, toks: Vec<Token>, i: usize, depth: u32, marks: Vec<(u32, Mark)>, loose: bool }
+/// `bad`: errores que no impidieron seguir leyendo.
+struct P { file: u32, toks: Vec<Token>, i: usize, depth: u32, marks: Vec<(u32, Mark)>, loose: bool, bad: Vec<Diag> }
 
 fn show(t: &Tok) -> String {
     match t {
@@ -123,6 +137,46 @@ fn show(t: &Tok) -> String {
 }
 
 impl P {
+    /// ¿Empieza aquí una declaración de módulo? Solo si abre línea.
+    fn decl_at(&self, i: usize) -> bool {
+        let t = &self.toks[i];
+        let after = &self.toks[(i + 1).min(self.toks.len() - 1)].tok;
+        t.nl && match &t.tok {
+            Tok::Kw("struct" | "enum" | "trait" | "impl" | "extend" | "use" | "const" | "pub" | "mod" | "type" | "unsafe") | Tok::Sym("@") => true,
+            Tok::Kw("fn") => matches!(after, Tok::Name(_)),
+            Tok::Kw("gen") => *after == Tok::Kw("fn"),
+            _ => false,
+        }
+    }
+    /// Tras un error en la declaración que empieza en `from`, va a la siguiente. `false` si no está claro dónde
+    /// acaba: con las llaves descuadradas, los demás errores serían ruido.
+    fn next_decl(&mut self, from: usize) -> bool {
+        let (mut open, failed) = (0i32, self.i);
+        for i in from..self.toks.len() {
+            if i > from && open == 0 && self.decl_at(i) && (i > failed || i == failed && failed > from) { self.i = i; return true; }
+            match &self.toks[i].tok { Tok::Sym("{") => open += 1, Tok::Sym("}") => open = (open - 1).max(0), _ => {} }
+        }
+        false
+    }
+    /// Tras un error en la sentencia que empieza en `from`, va a la siguiente o al `}` del bloque.
+    fn next_stmt(&mut self, from: usize) -> bool {
+        let (mut open, failed) = (0i32, self.i);
+        for i in from..self.toks.len() {
+            let t = &self.toks[i];
+            if open > 0 && self.decl_at(i) && !matches!(t.tok, Tok::Sym("@")) { return false; }
+            if i > from && i >= failed && open == 0 {
+                let goes_on = matches!(t.tok, Tok::Sym("." | "+" | "-" | "*" | "/" | "%" | "=" | "==" | "!=" | "<" | ">" | "<=" | ">=" | "=>" | "->" | "," | ")" | "]" | "{" | "?") | Tok::Kw("and" | "or" | "then" | "else"));
+                if matches!(t.tok, Tok::Sym("}")) || t.nl && !goes_on { self.i = i; return true; }
+            }
+            match &t.tok {
+                Tok::Sym("{" | "(" | "[") => open += 1,
+                Tok::Sym("}" | ")" | "]") => open = (open - 1).max(0),
+                Tok::Sym(";") if open == 0 && i >= failed => { self.i = i + 1; return true; }
+                _ => {}
+            }
+        }
+        false
+    }
     fn t(&self) -> &Tok { &self.toks[self.i].tok }
     fn ahead(&self, n: usize) -> &Token { &self.toks[(self.i + n).min(self.toks.len() - 1)] }
     fn at_eof(&self) -> bool { *self.t() == Tok::Eof }
@@ -258,6 +312,13 @@ impl P {
                         return self.err_here("un campo guarda su propio valor: no lleva `view`, `edit` ni `move`");
                     }
                     let ty = self.ty()?;
+                    if self.is("=") {
+                        let t = &self.toks[self.i];
+                        let d = Diag::new(self.file, t.start, t.end, "NX-E0002", format!("el campo `{}` no puede llevar un valor por defecto", name.name)).help("dáselo al crearlo, o escribe una función que devuelva el struct ya relleno: sus parámetros sí pueden llevarlo");
+                        self.bump();
+                        self.expr()?;
+                        self.bad.push(*d);
+                    }
                     fields.push(Field { name, public, ty });
                     if self.is(",") || self.is(";") { self.mark(Mark::Semi); } else { self.marks.push((self.prev_end(), Mark::End)); }
                     if !(self.eat(",") || self.eat(";") || self.is("}") || self.toks[self.i].nl) {
@@ -296,7 +357,11 @@ impl P {
                 self.need(":")?;
                 let ty = self.ty()?;
                 self.need("=")?;
-                self.need_kw("comptime")?;
+                if !self.eat_kw("comptime") {
+                    let t = &self.toks[self.i];
+                    let d = Diag::new(self.file, t.start, t.end, "NX-E0002", format!("se esperaba `comptime` y hay {}", show(&t.tok))).help("una constante se calcula al compilar y se dice: `const nombre: Tipo = comptime valor;`");
+                    self.bad.push(*d);
+                }
                 let value = self.expr()?;
                 self.terminator_eof()?;
                 Decl::Const { name, public, ty, value }
@@ -371,7 +436,16 @@ impl P {
                 Decl::Use { public, items }
             }
             "let" | "var" => return self.err_here("fuera de una función no hay variables; usa `const nombre: Tipo = comptime valor;`"),
-            _ => return self.expected("una declaración (fn, struct, enum, const, use…)"),
+            _ => return self.expected("una declaración (fn, struct, enum, const, use…)").map_err(|d| match self.t() {
+                Tok::Name(n) => match n.as_str() {
+                    "def" | "func" | "function" => d.help("una función empieza por `fn`"),
+                    "class" | "record" => d.help("un tipo con campos es un `struct`; sus métodos van en `extend Tipo { … }`"),
+                    "interface" | "protocol" => d.help("es un `trait`"),
+                    "import" | "using" | "include" => d.help("es `use`, como en `use std.fs;`"),
+                    _ => d,
+                },
+                _ => d,
+            }),
         })
     }
     fn dup<X>(&self, n: &Ident, what: &str) -> R<X> {
@@ -623,6 +697,7 @@ impl P {
         if !self.eat_kw("where") { return Ok(()); }
         loop {
             let n = self.ident("un parámetro de tipo")?;
+            if self.is(".") { return self.err_here(format!("`where` pone condiciones a un parámetro de tipo, no a algo de `{}`", n.name)).map_err(|d| d.help("las de un tipo asociado van en el trait: `type Item: Order and Copy;`")); }
             self.need(":")?;
             let mut b = vec![];
             self.bounds(&mut b)?;
@@ -655,6 +730,8 @@ impl P {
             if !self.is(")") { return self.unsupported("un tipo entre paréntesis (tupla o `Future`)"); }
             self.bump();
             TypeKind::Unit
+        } else if self.kw("fn") {
+            return self.err_here("una función no es un tipo que se pueda escribir").map_err(|d| d.help("recíbela con un parámetro de tipo: `fn Usar<F: Call(view I64) -> I64>(f: view F)`, y dentro `f(3)`. Con `CallMut` puede cambiar lo que captura. Para guardar varias distintas juntas, `dyn (Call(view I64) -> I64)`"));
         } else if self.eat_kw("dyn") {
             let mut bounds = vec![];
             if self.eat("(") {
@@ -716,7 +793,16 @@ impl P {
             if self.eat("}") { break; }
             if self.at_eof() { return self.expected("`}`"); }
             self.mark(Mark::Start);
-            stmts.push(self.stmt()?);
+            if !self.loose && self.decl_at(self.i) {
+                let t = &self.toks[self.i];
+                return Err(Diag::new(self.file, t.start, t.end, "NX-E0002", "aquí empieza otra declaración y sigue abierto el bloque de antes")
+                    .help("falta una `}` antes, o sobra una `{`. Dentro de una función no se declaran otras: sácala fuera, o guarda una closure con `let`"));
+            }
+            let (from, depth) = (self.i, self.depth);
+            match self.stmt() {
+                Ok(s) => stmts.push(s),
+                Err(e) => { if self.loose || self.decl_at(self.i) || !self.next_stmt(from) { return Err(e); } self.bad.push(*e); self.depth = depth; }
+            }
         }
         self.depth -= 1;
         Ok(Block { stmts, span: self.span(start) })
@@ -753,6 +839,10 @@ impl P {
                 self.bump();
                 self.terminator()?;
                 if k == "break" { StmtKind::Break } else { StmtKind::Continue }
+            }
+            "if" | "while" if self.ahead(1).tok == Tok::Kw("let") => {
+                self.bump();
+                return self.err_here(format!("`{k} let` no existe")).map_err(|d| d.help(if k == "if" { "usa `match valor { Some(x) => { … }, None => {} }`" } else { "usa `while true { match valor { Some(x) => { … }, None => { break; } } }`" }));
             }
             "if" => {
                 self.bump();
@@ -852,11 +942,16 @@ impl P {
             let pat = self.pattern()?;
             let guard = if self.eat_kw("if") { Some(self.expr()?) } else { None };
             self.need("=>")?;
-            if !self.is("{") {
-                return Err(Diag::new(self.file, self.start(), self.toks[self.i].end, "NX-E0002", "el cuerpo de un brazo de `match` va entre llaves")
-                    .help("escribe `=> { … }`; para entregar un valor, `=> { value: x; }`"));
-            }
-            let body = self.block()?;
+            let body = if self.is("{") { self.block()? } else {
+                let d = Diag::new(self.file, self.start(), self.toks[self.i].end, "NX-E0002", "el cuerpo de un brazo de `match` va entre llaves")
+                    .help("escribe `=> { … }`; para entregar un valor, `=> { value: x; }`");
+                // Se entiende igual, así que se sigue y salen los demás.
+                let at = self.start();
+                let jump = ["return", "break", "continue"].iter().any(|k| self.eat_kw(k));
+                if !(jump && (self.is(",") || self.is("}"))) && self.expr().is_err() { return Err(d); }
+                self.bad.push(*d);
+                Block { stmts: vec![], span: self.span(at) }
+            };
             out.push(Arm { pat, guard, body, span: self.span(start) });
             self.trailing("}");
             if !self.is(",") && !self.is("}") { self.marks.push((self.prev_end(), Mark::Comma)); }
@@ -1124,9 +1219,10 @@ impl P {
                     out.push(match p {
                         Part::Text(s) => StrPart::Text(s),
                         Part::Hole(toks) => {
-                            let mut sub = P { file: self.file, toks, i: 0, depth: self.depth, marks: vec![], loose: false };
+                            let mut sub = P { file: self.file, toks, i: 0, depth: self.depth, marks: vec![], loose: false, bad: vec![] };
                             let e = sub.expr()?;
-                            if !sub.at_eof() { return sub.expected("`}`"); }
+                            self.bad.append(&mut sub.bad);
+                            if !sub.at_eof() { return sub.expected("`}`").map_err(|d| d.help("si la `{` era una llave normal del texto, se escribe `{{`, y la de cierre, `}}`")); }
                             StrPart::Hole(e)
                         }
                     });

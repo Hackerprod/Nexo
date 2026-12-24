@@ -1,0 +1,11 @@
+tipo,codigo,valor
+entrada,L1,12
+entrada,L2,30
+entrada,C1,100
+entrada,C2,8
+entrada,R1,5
+entrada,R2,3
+salida,L1,4
+salida,R2,9
+precio,C2,13.75
+salida,C1,60

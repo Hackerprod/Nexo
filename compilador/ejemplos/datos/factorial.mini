@@ -1,0 +1,15 @@
+# Factorial, Fibonacci y un bucle
+funcion factorial(n) {
+    si n <= 1 { devuelve 1; }
+    devuelve n * factorial(n - 1);
+}
+funcion fib(n) {
+    si n < 2 { devuelve n; } sino { devuelve fib(n - 1) + fib(n - 2); }
+}
+i = 1;
+mientras i <= 5 {
+    escribe "" + i + "! = " + factorial(i);
+    i = i + 1;
+}
+escribe fib(15);
+escribe largo("hola");

@@ -75,6 +75,7 @@ impl Lower<'_> {
         let mut w = Lower::new(self.c, self.module, self.env.clone());
         w.at = s;
         w.ret = ret;
+        w.tainted = self.tainted;
         w.local(ct, true, None);
         w.params(&params, false);
         // Los nombres capturados quedan por debajo de los parámetros: estos ganan.
@@ -86,6 +87,7 @@ impl Lower<'_> {
             w.emit(if by_value { Inst::Copy(l, p) } else { Inst::Ref(l, p) });
             w.vars.push(Var { name: n.clone(), local: l, ty: *t, kind: if by_value { VarKind::Let } else { *kind } });
         }
+        w.captured = w.vars.len();
         w.vars.extend(own);
         let changes = w.changes_own.clone();
         let open = w.env.open;

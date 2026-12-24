@@ -1,0 +1,292 @@
+// Un tablero de tareas con API JSON. El mismo programa es el servidor y el cliente.
+//   nexo run tablero.n servir datos.json
+//   nexo run tablero.n crear "Comprar pan" alta
+//   nexo run tablero.n lista
+//   nexo run tablero.n hecha 1
+// Todas admiten al final `--puerto=N`; sin él, 8090.
+use std.app;
+use std.cli;
+use std.fs;
+use std.http;
+use std.json;
+use std.map;
+use std.parse;
+use std.test;
+use std.time;
+
+const puertoNormal: String = comptime "8090";
+
+@derive(Format, PartialEq, JsonEncode)
+enum Prioridad {
+    Baja,
+    Normal,
+    Alta
+}
+
+@derive(Format, PartialEq, JsonEncode)
+struct Tarea {
+    id: I64;
+    texto: String;
+    prioridad: Prioridad;
+    hecha: Bool;
+    etiquetas: Array<String>;
+    creada: I64;
+}
+
+@derive(JsonEncode)
+struct Resumen {
+    total: I64;
+    hechas: I64;
+    tareas: Array<Tarea>;
+}
+
+struct Tablero {
+    tareas: Array<Tarea>;
+    siguiente: I64;
+    ruta: Option<String>;
+}
+
+fn Direccion() -> String {
+    var puerto = puertoNormal;
+    for a in cli.Args() {
+        if a.StartsWith("--puerto=") {
+            puerto = a.RemovePrefix("--puerto=");
+        }
+    }
+    return "127.0.0.1:{puerto}";
+}
+
+fn PrioridadDe(nombre: view String) -> Result<Prioridad, app.Error> {
+    return match nombre.ToLower() {
+        "baja" => {
+            value: Ok(Prioridad.Baja);
+        },
+        "normal" => {
+            value: Ok(Prioridad.Normal);
+        },
+        "alta" => {
+            value: Ok(Prioridad.Alta);
+        },
+        _ => {
+            value: Err(app.Fail("prioridad desconocida: {nombre}"));
+        }
+    };
+}
+
+fn TareaDe(j: view json.Json) -> Result<Tarea, app.Error> {
+    var etiquetas: Array<String> = [];
+    for e in j.Get("etiquetas").Items() {
+        edit etiquetas.Push(e.AsText().OrErr(app.Fail("una etiqueta no es texto"))?);
+    }
+    return Ok(Tarea(id: j.Get("id").AsInt().Or(0), texto: j.Get("texto").AsText().OrErr(app.Fail("falta 'texto'"))?, prioridad: PrioridadDe(j.Get("prioridad").AsText().Or("normal"))?, hecha: j.Get("hecha").AsBool().Or(false), etiquetas: etiquetas, creada: j.Get("creada").AsInt().Or(0)));
+}
+
+fn Abrir(ruta: view Option<String>) -> Result<Tablero, app.Error> {
+    var t = Tablero([], 1, ruta);
+    match ruta {
+        Some(r) => {
+            if fs.Exists(r) {
+                for j in json.Parse(fs.ReadText(r)?)?.Items() {
+                    let tarea = TareaDe(j)?;
+                    if tarea.id >= t.siguiente {
+                        t.siguiente = tarea.id + 1;
+                    }
+                    edit t.tareas.Push(tarea);
+                }
+            }
+        },
+        None => {}
+    }
+    return Ok(t);
+}
+
+extend Tablero {
+    fn Guardar(self: view) -> Result<(), app.Error> {
+        match self.ruta {
+            Some(r) => {
+                fs.WriteText(r, json.EncodePretty(self.tareas)?)?;
+            },
+            None => {}
+        }
+        return Ok(());
+    }
+
+    fn Indice(self: view, id: view I64) -> Option<I64> {
+        for i in 0..<self.tareas.Len() {
+            if self.tareas[i].id == id {
+                return Some(i);
+            }
+        }
+        return None;
+    }
+
+    fn Crear(self: edit, cuerpo: view String, ahora: view I64) -> Result<Tarea, app.Error> {
+        var tarea = TareaDe(json.Parse(cuerpo)?)?;
+        if tarea.texto.Trim().IsEmpty() {
+            return Err(app.Fail("el texto está vacío"));
+        }
+        tarea.id = self.siguiente;
+        tarea.creada = ahora;
+        self.siguiente += 1;
+        edit self.tareas.Push(tarea);
+        self.Guardar()?;
+        return Ok(tarea);
+    }
+
+    fn Resumir(self: view, soloPendientes: view Bool) -> Resumen {
+        var r = Resumen(total: self.tareas.Len(), hechas: 0, tareas: []);
+        for t in self.tareas {
+            if t.hecha {
+                r.hechas += 1;
+            }
+            if not soloPendientes or not t.hecha {
+                edit r.tareas.Push(t);
+            }
+        }
+        return r;
+    }
+}
+
+fn ErrorJson(estado: view I64, motivo: view String) -> Result<http.Response, app.Error> {
+    var campos = map.New<String, String>();
+    edit campos.Set("error", motivo);
+    return Ok(http.Response.Json(estado, json.Encode(campos)?));
+}
+
+fn Atender(t: edit Tablero, req: view http.Request) -> Result<http.Response, app.Error> {
+    let partes = req.Path.RemovePrefix("/").Split("/");
+    if partes[0] != "tareas" {
+        return ErrorJson(404, "no existe {req.Path}");
+    }
+    if partes.Len() == 1 {
+        match req.Method {
+            http.Method.Get => {
+                let pendientes = req.Param("pendientes").Or("no") == "si";
+                return Ok(http.Response.Json(200, json.Encode(t.Resumir(pendientes))?));
+            },
+            http.Method.Post => {
+                match edit t.Crear(req.Body, time.UnixMillis()) {
+                    Ok(tarea) => {
+                        return Ok(http.Response.Json(201, json.Encode(tarea)?));
+                    },
+                    Err(e) => {
+                        return ErrorJson(400, app.Report(e));
+                    }
+                }
+            },
+            _ => {
+                return ErrorJson(405, "no admito {req.Method.Name()}");
+            }
+        }
+    }
+    let id = parse.I64(partes[1]).Or(0);
+    let i = match t.Indice(id) {
+        Some(i) => {
+            value: i;
+        },
+        None => {
+            return ErrorJson(404, "no hay tarea {partes[1]}");
+        }
+    };
+    match req.Method {
+        http.Method.Get => {},
+        http.Method.Put => {
+            t.tareas[i].hecha = true;
+            t.Guardar()?;
+        },
+        http.Method.Delete => {
+            let quitada = edit t.tareas.RemoveAt(i);
+            t.Guardar()?;
+            return Ok(http.Response.Json(200, json.Encode(quitada)?));
+        },
+        _ => {
+            return ErrorJson(405, "no admito {req.Method.Name()}");
+        }
+    }
+    return Ok(http.Response.Json(200, json.Encode(t.tareas[i])?));
+}
+
+fn Pedir(metodo: view http.Method, ruta: view String, cuerpo: view String) -> Result<json.Json, app.Error> {
+    let r = http.Send(metodo, "http://{Direccion()}{ruta}", [], cuerpo)?;
+    let j = json.Parse(r.Body)?;
+    if r.Status >= 400 {
+        return Err(app.Fail("{r.Status}: {j.Get("error").AsText().Or(r.Body)}"));
+    }
+    return Ok(j);
+}
+
+fn Linea(t: view Tarea) -> String {
+    let marca = if t.hecha then "x" else " ";
+    let aviso = if t.prioridad == Prioridad.Alta then " (!)" else "";
+    return "[{marca}] {t.id}. {t.texto}{aviso}";
+}
+
+fn Main() -> Result<(), app.Error> {
+    match cli.Get(0).Or("lista") {
+        "servir" => {
+            var tablero = Abrir(Some(cli.Require(1)?))?;
+            let servidor = http.Bind(Direccion())?;
+            Print("Escuchando en el puerto {servidor.Port()}");
+            http.Serve(move servidor, fn [edit tablero](req: view http.Request) -> Result<http.Response, app.Error> {
+                return Atender(edit tablero, req);
+            })?;
+        },
+        "crear" => {
+            let nueva = Tarea(0, cli.Require(1)?, PrioridadDe(cli.Get(2).Or("normal"))?, false, [], 0);
+            let j = Pedir(http.Method.Post, "/tareas", json.Encode(nueva)?)?;
+            Print("creada la {j.Get("id").AsInt().Or(0)}");
+        },
+        "hecha" => {
+            Print(Linea(TareaDe(Pedir(http.Method.Put, "/tareas/{cli.Require(1)?}", "")?)?));
+        },
+        "borrar" => {
+            Print("borrada: {Linea(TareaDe(Pedir(http.Method.Delete, "/tareas/{cli.Require(1)?}", "")?)?)}");
+        },
+        "lista" => {
+            for j in Pedir(http.Method.Get, "/tareas", "")?.Get("tareas").Items() {
+                Print(Linea(TareaDe(j)?));
+            }
+        },
+        otra => {
+            return Err(app.Fail("no conozco la orden '{otra}'"));
+        }
+    }
+    return Ok(());
+}
+
+// ---------- Pruebas: sin red, llamando a Atender ----------
+
+fn Peticion(metodo: view http.Method, ruta: view String, cuerpo: view String) -> http.Request {
+    return http.Request(Method: metodo, Path: ruta, Query: "", Headers: [], Body: cuerpo, Peer: "");
+}
+
+fn TestCrearYMarcar() -> Result<(), app.Error> {
+    var t = Abrir(None)?;
+    let r = Atender(edit t, Peticion(http.Method.Post, "/tareas", "{{\"texto\": \"pan\", \"prioridad\": \"alta\", \"etiquetas\": [\"casa\"]}}"))?;
+    AssertEq(r.Status, 201);
+    AssertEq(t.tareas[0].etiquetas, ["casa"]);
+    Atender(edit t, Peticion(http.Method.Put, "/tareas/1", ""))?;
+    AssertEq(Linea(t.tareas[0]), "[x] 1. pan (!)");
+    AssertEq(t.Resumir(true).tareas.Len(), 0);
+    AssertEq(Atender(edit t, Peticion(http.Method.Get, "/tareas/9", ""))?.Status, 404);
+    return Ok(());
+}
+
+fn TestCuerposMalos() -> Result<(), app.Error> {
+    var t = Abrir(None)?;
+    for cuerpo in ["", "{{", "{{}}", "{{\"texto\": \" \"}}", "{{\"texto\": \"a\", \"prioridad\": \"rara\"}}"] {
+        AssertEq(Atender(edit t, Peticion(http.Method.Post, "/tareas", cuerpo))?.Status, 400);
+    }
+    return Ok(());
+}
+
+fn TestGuardaYLee() -> Result<(), app.Error> {
+    let ruta = "{test.TempDir()}/t.json";
+    var t = Abrir(Some(ruta))?;
+    edit t.Crear("{{\"texto\": \"uno\"}}", 5)?;
+    edit t.Crear("{{\"texto\": \"dos ñ\"}}", 6)?;
+    let otra = Abrir(Some(ruta))?;
+    AssertEq(otra.tareas, t.tareas);
+    AssertEq(otra.siguiente, 3);
+    return Ok(());
+}

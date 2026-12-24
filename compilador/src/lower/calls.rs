@@ -12,7 +12,7 @@ impl Lower<'_> {
         let mut of = vec![];
         for (i, a) in args.iter().enumerate() {
             let k = match &a.label {
-                None => { if i >= params.len() { return self.err(a.value.span, "NX-E0111", format!("sobran argumentos: se esperaban {}", params.len())); } i }
+                None => { if i >= params.len() { return self.err(a.value.span, "NX-E0111", format!("sobran argumentos: se esperaban {}", params.len())).help2(&self.shape(params, defaults, o, sol)); } i }
                 Some(l) => match params.iter().position(|p| p.0 == l.name) {
                     Some(k) => k,
                     None => return self.err(l.span, "NX-E0111", format!("no hay ningún parámetro `{}`", l.name)).help2(&format!("existen: {}", params.iter().map(|p| p.0.as_str()).collect::<Vec<_>>().join(", "))),
@@ -23,7 +23,7 @@ impl Lower<'_> {
         }
         for (k, p) in params.iter().enumerate() {
             if slot[k].is_none() && matches!(defaults.get(k), None | Some(Absent::None)) {
-                return self.err(s, "NX-E0111", if p.0.is_empty() { format!("faltan argumentos: se esperaban {}", params.len()) } else { format!("falta el argumento `{}`", p.0) });
+                return self.err(s, "NX-E0111", if p.0.is_empty() { format!("faltan argumentos: se esperaban {}", params.len()) } else { format!("falta el argumento `{}`", p.0) }).help2(&self.shape(params, defaults, o, sol));
             }
         }
         // Lo que depende del tipo esperado va después, cuando el resto ya lo ha fijado. No
@@ -116,6 +116,16 @@ impl Lower<'_> {
         Ok(out.into_iter().map(Option::unwrap).collect())
     }
 
+    /// Qué se le pasa: `recibe (texto: view String, veces: view I64)`.
+    fn shape(&mut self, params: &[P], defaults: &[Absent], o: u32, sol: &[Option<T>]) -> String {
+        if params.is_empty() { return "no recibe nada".into(); }
+        let all: Vec<_> = params.iter().enumerate().map(|(i, (n, m, t))| {
+            let t = self.c.subst(*t, o, sol).unwrap_or(*t);
+            let t = format!("{}{}", self.n(t), if matches!(defaults.get(i), None | Some(Absent::None)) { "" } else { " = …" });
+            match (n.is_empty(), m) { (true, Mode::Move) => t, (true, _) => format!("{} {t}", mode_name(*m)), (false, Mode::Move) if o != u32::MAX && self.building => format!("{n}: {t}"), _ => format!("{n}: {} {t}", mode_name(*m)) }
+        }).collect();
+        format!("recibe ({})", all.join(", "))
+    }
     fn matches(&mut self, v: &Val, pt: T, known: Option<T>, o: u32, sol: &mut [Option<T>], s: Span) -> Out<()> {
         if let Some(t) = known { return self.expect(v, t, s); }
         if !self.c.types.unify(pt, v.ty, o, sol) {
@@ -164,7 +174,10 @@ impl Lower<'_> {
         };
         for l in args.iter().filter_map(|a| a.label.as_ref()) { if let Some(i) = params.iter().position(|p| p.0 == l.name) { self.c.note(self.file, l.span, Named::Field(a, i)); } }
         let mark = self.borrows.len();
-        let out = self.args_gen(&params, &[], self.module, o, &mut sol, args, e.span)?;
+        let building = std::mem::replace(&mut self.building, true);
+        let out = self.args_gen(&params, &[], self.module, o, &mut sol, args, e.span);
+        self.building = building;
+        let out = out?;
         self.borrows.truncate(mark);
         if let Some(i) = sol.iter().position(Option::is_none) {
             return self.err(e.span, "NX-E0113", format!("no sé qué tipo es `{}` en `{}`", d.generics[i].name.name, d.name.name)).help2("escribe el tipo completo: `let x: Tipo<…> = …`");

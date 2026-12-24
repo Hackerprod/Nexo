@@ -68,7 +68,7 @@ fn the_program_reads_from_the_same_input() {
     let o = p.wait_with_output().unwrap();
     let text = |b: Vec<u8>| String::from_utf8(b).unwrap().replace('\r', "");
     assert_eq!(text(o.stdout), "l : Option<String>\nSome(Ñandú y café) : Option<String>\n4 : I64\n");
-    assert_eq!(text(o.stderr), "error[NX-E0001]: carácter no válido `í`\n  --> entrada 2:1:6\n  |\n1 | let línea = 1\n  |      ^\nfallo: división por cero en entrada 5:1:1\n");
+    assert_eq!(text(o.stderr), "error[NX-E0001]: carácter no válido `í`\n  --> entrada 2:1:6\n  |\n1 | let línea = 1\n  |      ^\n  = ayuda: los nombres llevan letras sin acento, números y `_`\nfallo: división por cero en entrada 5:1:1\n");
     assert!(o.status.success());
 }
 

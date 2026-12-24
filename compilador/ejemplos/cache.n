@@ -1,0 +1,274 @@
+// Un almacén de clave y valor por TCP, con caducidad y un protocolo de líneas, y su cliente.
+//   nexo run cache.n servir
+//   nexo run cache.n PON saludo 60 hola mundo
+//   nexo run cache.n DA saludo
+use std.app;
+use std.cli;
+use std.map;
+use std.net;
+use std.parse;
+use std.test;
+use std.text;
+use std.time;
+
+const direccion: String = comptime "127.0.0.1:8090";
+
+struct Dato {
+    valor: String;
+    caduca: Option<I64>;
+}
+
+struct Almacen<R> {
+    datos: Map<String, Dato>;
+    reloj: R;
+    aciertos: I64;
+    fallos: I64;
+}
+
+trait Reloj {
+    fn Ahora(self: edit) -> I64;
+}
+
+struct RelojReal {}
+
+impl Reloj for RelojReal {
+    fn Ahora(self: edit) -> I64 {
+        return time.UnixMillis();
+    }
+}
+
+// Para las pruebas: avanza solo cuando se le dice.
+struct RelojDeMentira {
+    milis: I64;
+}
+
+impl Reloj for RelojDeMentira {
+    fn Ahora(self: edit) -> I64 {
+        return self.milis;
+    }
+}
+
+@derive(Format, PartialEq)
+enum Respuesta {
+    Bien,
+    Valor(String),
+    Lista(Array<String>),
+    Nada,
+    Error(String)
+}
+
+fn Nuevo<R: Reloj>(reloj: move R) -> Almacen<R> {
+    return Almacen(map.New(), move reloj, 0, 0);
+}
+
+extend Almacen<R> {
+    fn Limpiar(self: edit) -> I64 where R: Reloj {
+        let ahora = edit self.reloj.Ahora();
+        var quitados = 0;
+        for clave in self.datos.Keys() {
+            let viejo = match self.datos.Get(clave) {
+                Some(d) => {
+                    value: d.caduca.Or(ahora + 1) <= ahora;
+                },
+                None => {
+                    value: false;
+                }
+            };
+            if viejo {
+                edit self.datos.Remove(clave);
+                quitados += 1;
+            }
+        }
+        return quitados;
+    }
+
+    fn Atender(self: edit, linea: view String) -> Respuesta where R: Reloj {
+        edit self.Limpiar();
+        let palabras = linea.Words();
+        let orden = palabras.Get(0).Or("").ToUpper();
+        let clave = palabras.Get(1).Or("");
+        if clave == "" and not ["CLAVES", "CUENTA"].Contains(orden) {
+            return Respuesta.Error("falta la clave");
+        }
+        return match orden {
+            "PON" => {
+                let segundos = palabras.Get(2).Or("");
+                value: match parse.I64(segundos) {
+                    Err(_) => {
+                        value: Respuesta.Error("los segundos no son un número: '{segundos}'");
+                    },
+                    Ok(s) => {
+                        let caduca = if s > 0 then Some(edit self.reloj.Ahora() + s * 1000) else None;
+                        edit self.datos.Set(clave, Dato(text.Join(palabras[3..<palabras.Len()], " "), caduca));
+                        value: Respuesta.Bien;
+                    }
+                };
+            },
+            "DA" => {
+                value: match self.datos.Get(clave) {
+                    Some(d) => {
+                        self.aciertos += 1;
+                        value: Respuesta.Valor(d.valor);
+                    },
+                    None => {
+                        self.fallos += 1;
+                        value: Respuesta.Nada;
+                    }
+                };
+            },
+            "SUMA" => {
+                let antes = match self.datos.Get(clave) {
+                    Some(d) => {
+                        value: parse.I64(d.valor).Or(0);
+                    },
+                    None => {
+                        value: 0;
+                    }
+                };
+                let cuanto = parse.I64(palabras.Get(2).Or("1")).Or(1);
+                edit self.datos.Set(clave, Dato("{antes + cuanto}", None));
+                value: Respuesta.Valor("{antes + cuanto}");
+            },
+            "QUITA" => {
+                value: if (edit self.datos.Remove(clave)).IsSome() then Respuesta.Bien else Respuesta.Nada;
+            },
+            "CLAVES" => {
+                var claves = self.datos.Keys();
+                edit claves.Sort();
+                value: Respuesta.Lista(claves);
+            },
+            "CUENTA" => {
+                value: Respuesta.Valor("{self.datos.Len()} claves, {self.aciertos} aciertos, {self.fallos} fallos");
+            },
+            _ => {
+                value: Respuesta.Error("no conozco '{orden}'");
+            }
+        };
+    }
+}
+
+fn Escribir(r: view Respuesta) -> String {
+    return match r {
+        Respuesta.Bien => {
+            value: "+";
+        },
+        Respuesta.Valor(v) => {
+            value: "={v}";
+        },
+        Respuesta.Lista(xs) => {
+            value: "*{text.Join(xs, " ")}";
+        },
+        Respuesta.Nada => {
+            value: "-";
+        },
+        Respuesta.Error(e) => {
+            value: "!{e}";
+        }
+    };
+}
+
+fn Leer(linea: view String) -> Respuesta {
+    let resto = linea.SliceBytes(1, linea.ByteLen()).Or("");
+    if linea.StartsWith("+") {
+        return Respuesta.Bien;
+    }
+    if linea.StartsWith("=") {
+        return Respuesta.Valor(resto);
+    }
+    if linea.StartsWith("*") {
+        return Respuesta.Lista(resto.Words());
+    }
+    return if linea.StartsWith("-") then Respuesta.Nada else Respuesta.Error(resto);
+}
+
+fn Servir() -> Result<(), app.Error> {
+    var almacen = Nuevo(RelojReal());
+    let puerta = net.Listen(direccion)?;
+    Print("escuchando en {direccion}");
+    while true {
+        var c = puerta.Accept()?;
+        match Conversar(edit c, edit almacen) {
+            Ok(_) => {},
+            Err(e) => {
+                Print("se cortó: {app.Report(e)}");
+            }
+        }
+    }
+}
+
+fn Conversar<R: Reloj>(c: edit net.Connection, almacen: edit Almacen<R>) -> Result<(), app.Error> {
+    while true {
+        match edit c.ReadLine()? {
+            Some(linea) => {
+                if linea == "ADIOS" {
+                    return Ok(());
+                }
+                edit c.Write("{Escribir(edit almacen.Atender(linea))}\n")?;
+            },
+            None => {
+                return Ok(());
+            }
+        }
+    }
+}
+
+fn Preguntar(linea: view String) -> Result<Respuesta, app.Error> {
+    var c = net.Connect(direccion)?;
+    edit c.Write("{linea}\n")?;
+    return Ok(Leer((edit c.ReadLine()?).Or("!cerrado")));
+}
+
+fn Main() -> Result<(), app.Error> {
+    let args = cli.Args();
+    if args.Get(0) == Some("servir") {
+        return Servir();
+    }
+    match Preguntar(text.Join(args, " "))? {
+        Respuesta.Bien => {
+            Print("hecho");
+        },
+        Respuesta.Valor(v) => {
+            Print(v);
+        },
+        Respuesta.Lista(xs) => {
+            for x in xs {
+                Print("- {x}");
+            }
+        },
+        Respuesta.Nada => {
+            Print("(nada)");
+        },
+        Respuesta.Error(e) => {
+            return Err(app.Fail(e));
+        }
+    }
+    return Ok(());
+}
+
+fn TestCaducidad() {
+    var a = Nuevo(RelojDeMentira(1000));
+    AssertEq(edit a.Atender("PON x 5 uno dos"), Respuesta.Bien);
+    AssertEq(edit a.Atender("da x"), Respuesta.Valor("uno dos"));
+    a.reloj.milis += 4999;
+    AssertEq(edit a.Atender("DA x"), Respuesta.Valor("uno dos"));
+    a.reloj.milis += 1;
+    AssertEq(edit a.Atender("DA x"), Respuesta.Nada);
+    AssertEq(edit a.Atender("CUENTA"), Respuesta.Valor("0 claves, 2 aciertos, 1 fallos"));
+}
+
+fn TestSumaYClaves() {
+    var a = Nuevo(RelojDeMentira(0));
+    AssertEq(edit a.Atender("SUMA n"), Respuesta.Valor("1"));
+    AssertEq(edit a.Atender("SUMA n 41"), Respuesta.Valor("42"));
+    edit a.Atender("PON a 0 z");
+    AssertEq(edit a.Atender("CLAVES"), Respuesta.Lista(["a", "n"]));
+    AssertEq(edit a.Atender("QUITA a"), Respuesta.Bien);
+    AssertEq(edit a.Atender("QUITA a"), Respuesta.Nada);
+    AssertEq(edit a.Atender("PON a mucho z"), Respuesta.Error("los segundos no son un número: 'mucho'"));
+}
+
+fn TestProtocolo() {
+    for r in [Respuesta.Bien, Respuesta.Valor("a b"), Respuesta.Lista(["x", "y"]), Respuesta.Nada, Respuesta.Error("no")] {
+        AssertEq(Leer(Escribir(r)), r);
+    }
+}
