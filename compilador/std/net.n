@@ -1,4 +1,4 @@
-// Conexiones TCP con texto UTF-8. Una dirección es `equipo:puerto`: "127.0.0.1:8080", "localhost:80", "[::1]:80".
+// Conexiones TCP, con texto UTF-8 o con bytes. Una dirección es `equipo:puerto`: "127.0.0.1:8080", "localhost:80", "[::1]:80".
 // Conexiones y puertos se cierran solos al acabar el bloque que los tiene; `Drop(move conexion)` los cierra antes.
 @extern("net_listen") fn RawListen(host: view String, port: view I64, code: edit I64) -> RawSocket;
 @extern("net_connect") fn RawConnect(host: view String, port: view I64, timeoutMs: view I64, code: edit I64) -> RawSocket;
@@ -10,6 +10,8 @@
 @extern("net_take") fn RawTake(socket: view RawSocket, bytes: view I64, maxBytes: view I64) -> I64;
 @extern("net_taken") fn RawTaken(socket: view RawSocket, out: edit String) -> I64;
 @extern("net_write") fn RawWrite(socket: view RawSocket, text: view String) -> I64;
+@extern("net_write_bytes") fn RawWriteBytes(socket: view RawSocket, bytes: view Bytes) -> I64;
+@extern("net_some") fn RawSome(socket: view RawSocket, maxBytes: view I64, out: edit Bytes) -> I64;
 @extern("net_finish") fn RawFinish(socket: view RawSocket);
 @extern("parse_i64") fn ParseI64(s: view String, out: edit I64) -> I64;
 @extern("app_note") fn Note(message: view String, code: view I64) -> I64;
@@ -131,6 +133,19 @@ extend Connection {
         if code != 0 { return Err(code); }
         return Ok(());
     }
+    pub fn WriteBytes(self: edit, bytes: view Bytes) -> Result<(), I64> {
+        let code = RawWriteBytes(self.socket, bytes);
+        if code != 0 { return Err(code); }
+        return Ok(());
+    }
+    // Lo que haya llegado, como mucho `maxBytes`; si no hay nada, espera. `None`: el otro lado terminó.
+    pub fn Read(self: edit, maxBytes: view I64 = 65536) -> Result<Option<Bytes>, I64> {
+        var bytes: Bytes = [];
+        let code = RawSome(self.socket, maxBytes, edit bytes);
+        if code == 1 { return Ok(None); }
+        if code != 0 { return Err(code); }
+        return Ok(Some(move bytes));
+    }
     // La misma conexión, para usarla en funciones `async`.
     pub fn Async(self: move) -> Result<Stream, I64> {
         let code = RawCalm(self.socket);
@@ -238,6 +253,26 @@ extend Stream {
             if code == 0 { return Ok(()); }
             if code != later { return Err(code); }
             RawWatch(self.socket, true);
+            RawPause();
+        }
+    }
+    pub async fn WriteBytes(self: edit, bytes: view Bytes) -> Result<(), I64> {
+        while true {
+            let code = RawWriteBytes(self.socket, bytes);
+            if code == 0 { return Ok(()); }
+            if code != later { return Err(code); }
+            RawWatch(self.socket, true);
+            RawPause();
+        }
+    }
+    pub async fn Read(self: edit, maxBytes: view I64 = 65536) -> Result<Option<Bytes>, I64> {
+        var bytes: Bytes = [];
+        while true {
+            let code = RawSome(self.socket, maxBytes, edit bytes);
+            if code == 0 { return Ok(Some(move bytes)); }
+            if code == 1 { return Ok(None); }
+            if code != later { return Err(code); }
+            RawWatch(self.socket, false);
             RawPause();
         }
     }

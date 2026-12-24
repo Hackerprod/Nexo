@@ -1,4 +1,4 @@
-// HTTP/1.1 sin cifrar: pedir páginas y atender peticiones. Los cuerpos son texto UTF-8.
+// HTTP/1.1 sin cifrar: pedir páginas y atender peticiones. Los cuerpos son texto UTF-8; por partes, cualquier cosa.
 use std.net
 use std.task
 use std.text
@@ -78,6 +78,11 @@ extend Request {
             }
         }
         return None;
+    }
+    // Si es esa petición, lo que hay en los huecos de la ruta: `req.Match(Method.Get, "/libros/:id")`.
+    pub fn Match(self: view, method: view Method, pattern: view String) -> Option<Params> {
+        if self.Method != method and not (self.Method == Method.Head and method == Method.Get) { return None; }
+        return MatchPath(pattern, self.Path);
     }
 }
 
@@ -270,19 +275,30 @@ async fn ReadBody(c: edit net.Stream, size: view I64, maxBytes: view I64) -> Res
     }
     var total = 0;
     while true {
-        let line = await NeedLine(edit c, 1024)?;
-        let n = Digits(Cut(line, 0, line.IndexOf(";").Or(line.ByteLen())).Trim(), 16)?;
+        let n = await ChunkSize(edit c)?;
         if n == 0 { break; }
         total += n;
         if total > maxBytes { return Err(-9507); }
         await edit c.Take(n, maxBytes)?;
-        if (await edit c.ReadLine(maxBytes: 0)).Or(None) != Some("") { return Err(Note("trozo mal cerrado", -9601)); }
+        await EndChunk(edit c)?;
     }
-    // Encabezados del final: se leen y no se usan.
+    await SkipTail(edit c)?;
+    return edit c.Taken();
+}
+async fn ChunkSize(c: edit net.Stream) -> Result<I64, I64> {
+    let line = await NeedLine(edit c, 1024)?;
+    return Digits(Cut(line, 0, line.IndexOf(";").Or(line.ByteLen())).Trim(), 16);
+}
+async fn EndChunk(c: edit net.Stream) -> Result<(), I64> {
+    if (await edit c.ReadLine(maxBytes: 0)).Or(None) != Some("") { return Err(Note("trozo mal cerrado", -9601)); }
+    return Ok(());
+}
+// Encabezados del final: se leen y no se usan.
+async fn SkipTail(c: edit net.Stream) -> Result<(), I64> {
     var left = 16384;
     while true {
         let line = await NeedLine(edit c, left)?;
-        if line == "" { return edit c.Taken(); }
+        if line == "" { return Ok(()); }
         left -= line.ByteLen();
     }
 }
@@ -404,13 +420,23 @@ async fn Single<F: CallMut(view Request) -> Result<Response, I64>>(limits: view 
     if end == Outcome.Cut { await (move s).Finish(); }
 }
 
-// Las dos formas de contestar. `Direct` se lo pide a la tarea que recibe las conexiones, que es la única
+// Cómo se atiende una petición de una conexión. Devuelve la conexión si sirve para otra.
+trait Answer {
+    async fn Handle(self: view, limits: view Limits, seat: view I64, c: move net.Stream, keep: view Bool) -> Option<net.Stream>;
+}
+
+// Con la petición y la respuesta enteras, dos formas. `Direct` se lo pide a la tarea que recibe las conexiones, que es la única
 // que llama a la función: así puede cambiar variables de quien la escribió. `Patient` la llama y espera.
-trait Answer { async fn Reply(self: view, seat: view I64, request: move Request) -> Result<Response, I64>; }
+trait Whole { async fn Reply(self: view, seat: view I64, request: move Request) -> Result<Response, I64>; }
 struct Direct { door: task.Mutex<Door>; }
 struct Patient<F> { handler: task.Mutex<F>; }
 
 impl Answer for Direct {
+    async fn Handle(self: view, limits: view Limits, seat: view I64, c: move net.Stream, keep: view Bool) -> Option<net.Stream> {
+        return await Swap(limits, seat, move c, keep, self);
+    }
+}
+impl Whole for Direct {
     async fn Reply(self: view, seat: view I64, request: move Request) -> Result<Response, I64> {
         with self.door.Lock() as d {
             Push(edit d.asks, Ask(RawCurrent(), seat, move request));
@@ -425,6 +451,11 @@ impl Answer for Direct {
     }
 }
 impl<F: CallMut(move Request) -> Future<Result<Response, I64>>> Answer for Patient<F> {
+    async fn Handle(self: view, limits: view Limits, seat: view I64, c: move net.Stream, keep: view Bool) -> Option<net.Stream> {
+        return await Swap(limits, seat, move c, keep, self);
+    }
+}
+impl<F: CallMut(move Request) -> Future<Result<Response, I64>>> Whole for Patient<F> {
     async fn Reply(self: view, seat: view I64, request: move Request) -> Result<Response, I64> {
         return await Begin(self.handler, move request);
     }
@@ -557,11 +588,7 @@ async fn Converse<A: Answer>(limits: view Limits, door: view task.Mutex<Door>, m
             last = d.closing or d.free == 0 and Len(d.quiet) >= limits.connections;
         }
         if not more { return; }
-        match await Exchange(limits, edit s, me, answer, not last) {
-            Outcome.Keep => {},
-            Outcome.Close => { return; },
-            Outcome.Cut => { await (move s).Finish(); return; }
-        }
+        match await answer.Handle(limits, me, move s, not last) { Some(move x) => { s = move x; }, None => { return; } }
     }
 }
 
@@ -569,18 +596,29 @@ async fn Converse<A: Answer>(limits: view Limits, door: view task.Mutex<Door>, m
 @derive(PartialEq)
 enum Outcome { Keep, Close, Cut }
 
+async fn Part(c: move net.Stream, end: move Outcome) -> Option<net.Stream> {
+    match end {
+        Outcome.Keep => { return Some(move c); },
+        Outcome.Close => {},
+        Outcome.Cut => { await (move c).Finish(); }
+    }
+    return None;
+}
+
 // Una petición y su respuesta.
-async fn Exchange<A: Answer>(limits: view Limits, c: edit net.Stream, seat: view I64, answerer: view A, keep: view Bool) -> Outcome {
+async fn Swap<A: Whole>(limits: view Limits, seat: view I64, c: move net.Stream, keep: view Bool, answerer: view A) -> Option<net.Stream> {
+    var s = move c;
     var stay = false;
-    edit c.Limit(limits.request);
-    match await ReadRequest(edit c, limits, edit stay) {
+    edit s.Limit(limits.request);
+    let end = match await ReadRequest(edit s, limits, edit stay) {
         Ok(request) => {
             let bodyless = request.Method == Method.Head;
             let answer = Settle(request, await answerer.Reply(seat, request));
-            return await SendAnswer(limits, edit c, bodyless, keep and stay, answer);
+            value: await SendAnswer(limits, edit s, bodyless, keep and stay, answer);
         },
-        Err(e) => { return await Refuse(limits, edit c, e); }
-    }
+        Err(e) => { value: await Refuse(limits, edit s, e); }
+    };
+    return await Part(move s, move end);
 }
 fn Settle(request: view Request, answer: move Result<Response, I64>) -> Response {
     match move answer {
@@ -622,8 +660,28 @@ fn StatusOf(error: view I64) -> I64 {
     }
 }
 
-// `stay` dice si quien llama admite más por la misma conexión.
 async fn ReadRequest(c: edit net.Stream, limits: view Limits, stay: edit Bool) -> Result<Request, I64> {
+    var start = await ReadStart(edit c, limits)?;
+    if start.waiting { await edit c.Write(goOn)?; }
+    if start.size != -2 { start.request.Body = await ReadBody(edit c, start.size, limits.bodyBytes)?; }
+    stay = start.stay;
+    return Ok(move start.request);
+}
+const goOn: String = comptime "HTTP/1.1 100 Continue\r\n\r\n";
+
+struct Start {
+    request: Request;
+    // Lo que mide el cuerpo, como en `BodySize`.
+    size: I64;
+    // Espera permiso para enviarlo.
+    waiting: Bool;
+    // Quien llama admite más por la misma conexión.
+    stay: Bool;
+    // HTTP/1.0: no entiende los trozos.
+    old: Bool;
+}
+// Una petición sin su cuerpo.
+async fn ReadStart(c: edit net.Stream, limits: view Limits) -> Result<Start, I64> {
     let head = await ReadHead(edit c, limits.headerBytes)?;
     let words = head.first.Split(" ");
     if Len(words) != 3 or not IsToken(words[0]) or not words[2].StartsWith("HTTP/") { return Err(-9601); }
@@ -639,20 +697,19 @@ async fn ReadRequest(c: edit net.Stream, limits: view Limits, stay: edit Bool) -
 
     let size = BodySize(head.headers)?;
     if size > limits.bodyBytes { return Err(-9507); }
-    if size != -2 and size != 0 and Find(head.headers, "expect").Or("").ToLower() == "100-continue" {
-        await edit c.Write("HTTP/1.1 100 Continue\r\n\r\n")?;
-    }
-    let body = if size == -2 then "" else await ReadBody(edit c, size, limits.bodyBytes)?;
+    let waiting = size != -2 and size != 0 and Find(head.headers, "expect").Or("").ToLower() == "100-continue";
     let at = target.IndexOf("?").Or(target.ByteLen());
-    stay = words[2] == "HTTP/1.1" and not Find(head.headers, "connection").Or("").ToLower().Contains("close");
-    return Ok(Request(
+    let old = words[2] == "HTTP/1.0";
+    let stay = not old and not Find(head.headers, "connection").Or("").ToLower().Contains("close");
+    let request = Request(
         ParseMethod(words[0]),
         UrlDecode(Cut(target, 0, at))?,
         Cut(target, at + 1, target.ByteLen()),
         head.headers,
-        body,
+        "",
         c.Peer
-    ));
+    );
+    return Ok(Start(move request, size, waiting, stay, old));
 }
 
 fn AnswerText(answer: view Response, bodyless: view Bool, stay: view Bool) -> Result<String, I64> {
@@ -738,18 +795,371 @@ pub async fn SendAsync(
 }
 
 async fn ReadResponse(c: edit net.Stream, asked: view Method, maxBodyBytes: view I64) -> Result<Response, I64> {
+    var answer = await ReadStatus(edit c)?;
+    if HasBody(asked, answer.Status) {
+        let size = BodySize(answer.Headers)?;
+        answer.Body = if size == -2 then await edit c.ReadAll(maxBodyBytes)? else await ReadBody(edit c, size, maxBodyBytes)?;
+    }
+    return Ok(move answer);
+}
+fn HasBody(asked: view Method, status: view I64) -> Bool { return asked != Method.Head and status != 204 and status != 304; }
+
+// La respuesta, sin su cuerpo.
+async fn ReadStatus(c: edit net.Stream) -> Result<Response, I64> {
     while true {
         let head = await ReadHead(edit c, 65536)?;
         let words = head.first.Split(" ");
         if Len(words) < 2 or not words[0].StartsWith("HTTP/1.") or words[1].ByteLen() != 3 { return Err(Note(head.first, -9601)); }
         let status = Digits(words[1], 10)?;
         // Los 1xx son avisos: la respuesta de verdad viene después.
-        if status < 200 { continue; }
-        var body = "";
-        if asked != Method.Head and status != 204 and status != 304 {
-            let size = BodySize(head.headers)?;
-            body = if size == -2 then await edit c.ReadAll(maxBodyBytes)? else await ReadBody(edit c, size, maxBodyBytes)?;
-        }
-        return Ok(Response(status, head.headers, body));
+        if status >= 200 { return Ok(Response(status, head.headers, "")); }
     }
+}
+
+// ---- Por partes ----
+//
+// Para cuerpos grandes o que se van haciendo: se leen y se escriben a trozos, y quien va más deprisa espera al otro.
+
+// Una conexión con un cuerpo a medio leer y otro a medio escribir.
+struct Wire {
+    c: net.Stream;
+    // Lo que puede tardar cada parte.
+    idle: I64;
+    // Del que llega: cuánto se admite aún, cuánto falta de este trozo (-1: hasta que corte), si va en trozos,
+    // si ya acabó, si el otro lado espera permiso, y con qué error se paró.
+    room: I64;
+    left: I64;
+    chunked: Bool;
+    over: Bool;
+    waiting: Bool;
+    failed: I64;
+    // Del que sale.
+    out: Sending;
+}
+// `Hidden`: no lleva cuerpo, como al contestar a un HEAD, y lo que se escribe no se envía.
+enum Sending { Nothing, Chunks, Exact(I64), UntilClose, Hidden }
+
+fn NewWire(c: move net.Stream, idle: view I64, room: view I64, size: view I64, over: view Bool, out: move Sending) -> Wire {
+    return Wire(move c, idle, room, if size == -1 then 0 else if size == -2 then -1 else size, size == -1, over or size == 0, false, 0, move out);
+}
+
+async fn NextPart(w: edit Wire) -> Result<Option<Bytes>, I64> {
+    if w.failed != 0 { return Err(w.failed); }
+    if w.over { return Ok(None); }
+    let part = await PullPart(edit w);
+    match part { Ok(None) => { w.over = true; }, Ok(_) => {}, Err(e) => { w.failed = e; } }
+    return part;
+}
+async fn PullPart(w: edit Wire) -> Result<Option<Bytes>, I64> {
+    edit w.c.Limit(w.idle);
+    if w.waiting {
+        w.waiting = false;
+        await edit w.c.Write(goOn)?;
+    }
+    if w.chunked and w.left == 0 {
+        w.left = await ChunkSize(edit w.c)?;
+        if w.left == 0 {
+            await SkipTail(edit w.c)?;
+            return Ok(None);
+        }
+    }
+    if w.left > w.room { return Err(-9507); }
+    match await edit w.c.Read(if w.left < 0 or w.left > 65536 then 65536 else w.left)? {
+        None => { if w.left < 0 { return Ok(None); } return Err(-9505); },
+        Some(move part) => {
+            w.room -= Len(part);
+            if w.room < 0 { return Err(-9507); }
+            if w.left > 0 {
+                w.left -= Len(part);
+                if w.left == 0 {
+                    if w.chunked { await EndChunk(edit w.c)?; } else { w.over = true; }
+                }
+            }
+            return Ok(Some(move part));
+        }
+    }
+}
+
+// `text` o `bytes`, el que no esté vacío.
+async fn PutPart(w: edit Wire, text: view String, bytes: view Bytes) -> Result<(), I64> {
+    let n = text.ByteLen() + Len(bytes);
+    // Un trozo vacío es el final.
+    if n == 0 { return Ok(()); }
+    edit w.c.Limit(w.idle);
+    var chunks = false;
+    match w.out {
+        Sending.Nothing => { return Err(Note("falta empezar la respuesta con `Start`", -9601)); },
+        Sending.Hidden => { return Ok(()); },
+        Sending.Exact(left) => {
+            if n > left { return Err(Note("el cuerpo pasa de su `Content-Length`", -9601)); }
+            w.out = Sending.Exact(left - n);
+        },
+        Sending.Chunks => { chunks = true; },
+        Sending.UntilClose => {}
+    }
+    if not chunks {
+        if text != "" { return await edit w.c.Write(text); }
+        return await edit w.c.WriteBytes(bytes);
+    }
+    if text != "" { return await edit w.c.Write("{Hex(n)}\r\n{text}\r\n"); }
+    await edit w.c.Write("{Hex(n)}\r\n")?;
+    await edit w.c.WriteBytes(bytes)?;
+    return await edit w.c.Write("\r\n");
+}
+async fn EndParts(w: edit Wire) -> Result<(), I64> {
+    match w.out {
+        Sending.Nothing => { return Err(Note("nadie contestó", -9601)); },
+        Sending.Exact(left) => { if left > 0 { return Err(Note("faltan {left} bytes para su `Content-Length`", -9601)); } },
+        Sending.Chunks => { edit w.c.Limit(w.idle); await edit w.c.Write("0\r\n\r\n")?; },
+        _ => {}
+    }
+    return Ok(());
+}
+fn Hex(n: view I64) -> String {
+    if n < 16 { return Cut("0123456789ABCDEF", n, n + 1); }
+    return "{Hex(n / 16)}{Hex(n % 16)}";
+}
+
+// Una petición que se atiende por partes. `Request.Body` está vacío: el cuerpo se lee con `Read`.
+pub struct Exchange {
+    pub Request: Request;
+    // Fuera mientras se lee o se escribe.
+    wire: task.Mutex<Option<Wire>>;
+    keep: Bool;
+    old: Bool;
+}
+
+fn Grab(wire: view task.Mutex<Option<Wire>>) -> Result<Wire, I64> {
+    with wire.Lock() as w {
+        match Replace(edit w, None) { Some(move x) => { return Ok(move x); }, None => { return Err(-9505); } }
+    }
+}
+fn PutBack(wire: view task.Mutex<Option<Wire>>, w: move Wire) { with wire.Lock() as x { x = Some(move w); } }
+
+extend Exchange {
+    // La siguiente parte del cuerpo, o `None` si ya está todo.
+    pub async fn Read(self: edit) -> Result<Option<Bytes>, I64> {
+        var w = Grab(self.wire)?;
+        let part = await NextPart(edit w);
+        PutBack(self.wire, move w);
+        return part;
+    }
+    // Empieza la respuesta. Si `headers` trae `Content-Length`, el cuerpo tiene que medir eso; si no, va en trozos.
+    pub async fn Start(self: edit, status: view I64, headers: view Array<Header> = []) -> Result<(), I64> {
+        var w = Grab(self.wire)?;
+        let done = await StartParts(self, edit w, status, headers);
+        PutBack(self.wire, move w);
+        return done;
+    }
+    // Una parte de la respuesta. Si quien la recibe va despacio, espera.
+    pub async fn WriteText(self: edit, text: view String) -> Result<(), I64> {
+        var w = Grab(self.wire)?;
+        let done = await PutPart(edit w, text, []);
+        PutBack(self.wire, move w);
+        return done;
+    }
+    pub async fn WriteBytes(self: edit, bytes: view Bytes) -> Result<(), I64> {
+        var w = Grab(self.wire)?;
+        let done = await PutPart(edit w, "", bytes);
+        PutBack(self.wire, move w);
+        return done;
+    }
+    // Una respuesta entera.
+    pub async fn Reply(self: edit, answer: view Response) -> Result<(), I64> {
+        var headers = answer.Headers;
+        Push(edit headers, Entry("Content-Length", "{answer.Body.ByteLen()}"));
+        await edit self.Start(answer.Status, headers)?;
+        return await edit self.WriteText(answer.Body);
+    }
+}
+
+async fn StartParts(x: view Exchange, w: edit Wire, status: view I64, headers: view Array<Header>) -> Result<(), I64> {
+    match w.out { Sending.Nothing => {}, _ => { return Err(Note("la respuesta ya había empezado", -9601)); } }
+    if status < 200 or status > 599 { return Err(Note("estado {status}", -9601)); }
+    let size = BodySize(headers)?;
+    var head = WriteHead("HTTP/1.1 {status} {Reason(status)}", headers)?;
+    let chunks = size == -2 and not x.old and status != 204 and status != 304;
+    if chunks { edit head.Append("Transfer-Encoding: chunked\r\n"); }
+    edit head.Append(if x.keep then "\r\n" else "Connection: close\r\n\r\n");
+    w.out = if not HasBody(x.Request.Method, status) then Sending.Hidden else if size >= 0 then Sending.Exact(size) else if chunks then Sending.Chunks else Sending.UntilClose;
+    edit w.c.Limit(w.idle);
+    return await edit w.c.Write(head);
+}
+
+// Como `AttendAsync`, con peticiones y respuestas por partes. Cada parte puede tardar `idleTimeoutMs`, y
+// el cuerpo que llega, medir `maxBodyBytes` en total. Si `handler` devuelve un error antes de `Start`, se responde 500;
+// si es después, se corta la conexión, y quien llama ve que falta el final.
+//
+//     async fn Responder(x: move http.Exchange) -> Result<(), I64> { … }
+pub async fn AttendParts<F: CallMut(move Exchange) -> Future<Result<(), I64>>>(server: move Server, handler: move F) -> Result<(), I64> {
+    return await Keep(move server, Flow(task.NewMutex(move handler)), Nobody);
+}
+struct Flow<F> { handler: task.Mutex<F>; }
+
+impl<F: CallMut(move Exchange) -> Future<Result<(), I64>>> Answer for Flow<F> {
+    async fn Handle(self: view, limits: view Limits, seat: view I64, c: move net.Stream, keep: view Bool) -> Option<net.Stream> {
+        var s = move c;
+        edit s.Limit(limits.request);
+        match await ReadStart(edit s, limits) {
+            Err(e) => {
+                let end = await Refuse(limits, edit s, e);
+                return await Part(move s, move end);
+            },
+            Ok(move start) => {
+                var w = NewWire(move s, limits.idle, limits.bodyBytes, start.size, start.size == -2, Sending.Nothing);
+                w.waiting = start.waiting;
+                let wire = task.NewMutex(Some(move w));
+                let stay = keep and start.stay;
+                let done = await Launch(self.handler, Exchange(start.request, wire, stay, start.old));
+                return await Close(limits, start.request, wire, stay, done);
+            }
+        }
+    }
+}
+fn Launch<F: CallMut(move Exchange) -> Future<Result<(), I64>>>(handler: view task.Mutex<F>, x: move Exchange) -> Future<Result<(), I64>> {
+    with handler.Lock() as h { return edit h(move x); }
+}
+
+// Acaba la respuesta cuando `handler` ha vuelto.
+async fn Close(limits: view Limits, request: view Request, wire: view task.Mutex<Option<Wire>>, keep: view Bool, done: view Result<(), I64>) -> Option<net.Stream> {
+    var w = match Grab(wire) { Ok(move x) => { value: move x; }, Err(_) => { return None; } };
+    let started = match w.out { Sending.Nothing => { value: false; }, _ => { value: true; } };
+    let end = if done.IsErr() then done else await EndParts(edit w);
+    match end {
+        Ok(_) => {},
+        Err(e) => {
+            // Lo que llegó mal se le dice a quien lo mandó, y lo demás es cosa de aquí.
+            if w.failed == 0 { Drop(PrintError("{request.Method.Name()} {request.Path}: {Report(e)}")); }
+            if started { return None; }
+            let out = if w.failed != 0 then await Refuse(limits, edit w.c, w.failed) else await SendAnswer(limits, edit w.c, request.Method == Method.Head, false, Response.Text(500, "Error interno"));
+            return await Part(move w.c, if out == Outcome.Close and not w.over and w.failed == 0 then Outcome.Cut else out);
+        }
+    }
+    return await Part(move w.c, if not w.over then Outcome.Cut else if keep then Outcome.Keep else Outcome.Close);
+}
+
+// Una respuesta que llega por partes.
+pub struct Incoming {
+    pub Status: I64;
+    pub Headers: Array<Header>;
+    wire: Wire;
+}
+extend Incoming {
+    pub fn Header(self: view, name: view String) -> Option<String> { return Find(self.Headers, name); }
+    pub fn IsOk(self: view) -> Bool { return self.Status >= 200 and self.Status < 300; }
+    // La siguiente parte del cuerpo, o `None` si ya está todo. Mientras no se lee, el servidor espera.
+    pub async fn Read(self: edit) -> Result<Option<Bytes>, I64> { return await NextPart(edit self.wire); }
+}
+
+// Una petición que se envía por partes: `WriteText` o `WriteBytes`, y al final `Answer`.
+pub struct Outgoing {
+    url: String;
+    method: Method;
+    wire: Wire;
+}
+extend Outgoing {
+    pub async fn WriteText(self: edit, text: view String) -> Result<(), I64> { return await PutPart(edit self.wire, text, []); }
+    pub async fn WriteBytes(self: edit, bytes: view Bytes) -> Result<(), I64> { return await PutPart(edit self.wire, "", bytes); }
+    // Acaba de enviar y espera la respuesta. Si el servidor cortó antes de leerlo todo, lo que contestó.
+    pub async fn Answer(self: move) -> Result<Incoming, I64> {
+        var w = move self.wire;
+        let sent = await EndParts(edit w);
+        edit w.c.Limit(w.idle);
+        match await ReadStatus(edit w.c) {
+            Ok(answer) => {
+                let size = BodySize(answer.Headers)?;
+                w.over = not HasBody(self.method, answer.Status) or size == 0;
+                w.chunked = size == -1;
+                w.left = if size == -1 then 0 else if size == -2 then -1 else size;
+                return Ok(Incoming(answer.Status, answer.Headers, move w));
+            },
+            Err(e) => {
+                sent?;
+                return Err(if e == -9601 then e else Note(self.url, e));
+            }
+        }
+    }
+}
+
+// Pide algo y recibe la respuesta por partes. `idleTimeoutMs` es para cada parte, no para todo.
+pub async fn Open(
+    url: view String,
+    method: view Method = Method.Get,
+    headers: view Array<Header> = [],
+    body: view String = "",
+    idleTimeoutMs: view I64 = 30000
+) -> Result<Incoming, I64> {
+    var all = headers;
+    let bare = body == "" and method != Method.Post and method != Method.Put and method != Method.Patch;
+    if not bare { Push(edit all, Entry("Content-Length", "{body.ByteLen()}")); }
+    var out = await Dial(url, method, all, bare, idleTimeoutMs)?;
+    // El servidor puede contestar y cortar sin leerlo todo: la respuesta manda.
+    Drop(await edit out.WriteText(body));
+    return await (move out).Answer();
+}
+// Empieza una petición cuyo cuerpo se envía por partes. Si `headers` trae `Content-Length`, tiene que medir eso.
+pub async fn Upload(
+    url: view String,
+    method: view Method = Method.Post,
+    headers: view Array<Header> = [],
+    idleTimeoutMs: view I64 = 30000
+) -> Result<Outgoing, I64> {
+    return await Dial(url, method, headers, false, idleTimeoutMs);
+}
+async fn Dial(url: view String, method: view Method, headers: view Array<Header>, bare: view Bool, idle: view I64) -> Result<Outgoing, I64> {
+    let to = ParseUrl(url)?;
+    if not IsToken(method.Name()) { return Err(Note(method.Name(), -9604)); }
+    let size = BodySize(headers)?;
+    var head = WriteHead("{method.Name()} {to.target} HTTP/1.1", headers)?;
+    if Find(headers, "host").IsNone() { edit head.Append("Host: {to.host}\r\n"); }
+    if not bare and size == -2 { edit head.Append("Transfer-Encoding: chunked\r\n"); }
+    edit head.Append("Connection: close\r\n\r\n");
+    var c = await net.Open(to.address, idle)?;
+    edit c.Limit(idle);
+    await edit c.Write(head)?;
+    return Ok(Outgoing(url, method, NewWire(move c, idle, 9223372036854775807, 0, false, if bare then Sending.Hidden else if size >= 0 then Sending.Exact(size) else Sending.Chunks)));
+}
+
+// ---- Rutas ----
+
+// Lo que hay en los huecos de una ruta.
+pub struct Params {
+    names: Array<String>;
+    values: Array<String>;
+}
+extend Params {
+    pub fn Get(self: view, name: view String) -> Option<String> {
+        for i in 0..<Len(self.names) { if self.names[i] == name { return Some(self.values[i]); } }
+        return None;
+    }
+}
+
+// `:id` es una parte de la ruta, y `*resto`, al final, todo lo que quede. Ni `.` ni `..` entran en un hueco,
+// así que con ellos nadie sale de una carpeta.
+fn MatchPath(pattern: view String, path: view String) -> Option<Params> {
+    let want = pattern.Split("/");
+    let have = path.Split("/");
+    var names: Array<String> = [];
+    var values: Array<String> = [];
+    for i in 0..<Len(want) {
+        let w = want[i];
+        let rest = w.StartsWith("*");
+        let hole = rest or w.StartsWith(":");
+        if i >= Len(have) { return None; }
+        if not hole { if w != have[i] { return None; } continue; }
+        for k in i..<(if rest then Len(have) else i + 1) {
+            if have[k] == "." or have[k] == ".." or have[k].Contains("\\") { return None; }
+        }
+        if not rest and have[i] == "" { return None; }
+        Push(edit names, Cut(w, 1, w.ByteLen()));
+        if rest {
+            var all = have[i];
+            for k in (i + 1)..<Len(have) { edit all.Append("/{have[k]}"); }
+            Push(edit values, all);
+            return Some(Params(move names, move values));
+        }
+        Push(edit values, have[i]);
+    }
+    if Len(want) != Len(have) { return None; }
+    return Some(Params(move names, move values));
 }

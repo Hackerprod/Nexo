@@ -28,6 +28,9 @@ Varias cosas a la vez, letras, datos que no son texto, bits, y listas y mapas co
 - **El servidor HTTP atiende muchas conexiones a la vez**, mantiene abierta la de quien pide varias cosas y se cierra bien: con
   Ctrl+C o `server.Stopper()` deja acabar lo que está en curso y vuelve. Con `http.AttendAsync`, tu función puede esperar
   a otro servidor mientras se contesta a los demás. Los programas que ya usaban `http.Serve` no hay que tocarlos.
+- **HTTP por partes.** `http.AttendParts`, `http.Open` y `http.Upload` leen y escriben cuerpos a trozos, también de bytes, sin
+  tenerlos enteros en memoria. En `std.net`, `Read` y `WriteBytes` hacen lo mismo sin HTTP.
+- **Rutas.** `req.Match(http.Method.Get, "/libros/:id")` da lo que hay en cada hueco.
 
 **Texto y datos**
 

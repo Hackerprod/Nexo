@@ -195,6 +195,8 @@ Tareas, canales, actores, servidor y reparto entre hilos.
 | EX02 | El servidor de salud, con cierre pedido por el programa | CUMPLE | `ex02_servidor_de_salud` |
 | T24 | HTTP mal formado y tamaños que no cuadran | CUMPLE | `t24_http_mal_escrito` |
 | T24 | Límites de cabecera, cuerpo, conexiones y tiempo; varias peticiones por conexión, enteras o partidas | CUMPLE | `t24_http_tiempos` `t24_http_conexion` |
+| §6.7 y T24 | Cuerpos por partes en los dos lados, con espera a quien va despacio, y respuesta parcial que se nota | CUMPLE | `t24_http_por_partes` `t24_http_partes_mal` |
+| §6.7 | Rutas con huecos | CUMPLE | `t24_http_rutas` |
 | F5 y T24 | Varias peticiones a la vez y cierre ordenado con peticiones en curso | CUMPLE | `t24_http_a_la_vez` `t24_http_cierre` |
 
 El programa oficial de EX02 tal cual, con su puerto fijo, lo prueba `tests/red.rs` cambiando solo el número, y también que se
@@ -222,7 +224,7 @@ Donde esto se aparta de D12:
 Lo que falta de F5:
 
 - En el intérprete y en un módulo de Python, `executor: migrable` se hace en el mismo hilo.
-- De §6.7, cuerpos HTTP por partes a medida que llegan, rutas y TLS.
+- De §6.7, TLS.
 
 ## Lo que no se mide aquí
 

@@ -1,0 +1,94 @@
+// §6.7, T24. Por partes, cuando algo va mal: antes de empezar se contesta con un error; después, se corta y se nota que falta el final.
+//> GET /antes HTTP/1.1|Host: a|| -> HTTP/1.1 500 Internal Server Error|Content-Type: text/plain; charset=utf-8|Content-Length: 13|Connection: close||Error interno
+//> GET /despues HTTP/1.1|Host: a|| -> HTTP/1.1 200 OK|Transfer-Encoding: chunked||5|medio|
+//> GET /nada HTTP/1.1|Host: a|| -> HTTP/1.1 500 Internal Server Error|Content-Type: text/plain; charset=utf-8|Content-Length: 13|Connection: close||Error interno
+//> GET /corto HTTP/1.1|Host: a|| -> HTTP/1.1 200 OK|Content-Length: 9||medio
+//> GET /dos HTTP/1.1|Host: a|| -> HTTP/1.1 200 OK|Transfer-Encoding: chunked||
+//> POST /sinleer HTTP/1.1|Host: a|Content-Length: 5||hola! -> HTTP/1.1 200 OK|Content-Type: text/plain; charset=utf-8|Content-Length: 6||no leo
+//> GET /vacia HTTP/1.1|Host: a||POST / HTTP/1.1|Host: a|Content-Length: 3||abcGET / HTTP/1.1|Host: a|Connection: close|| -> HTTP/1.1 204 No Content||HTTP/1.1 200 OK|Content-Type: text/plain; charset=utf-8|Content-Length: 1||3HTTP/1.1 200 OK|Content-Type: text/plain; charset=utf-8|Content-Length: 1|Connection: close||0
+//> GET /vacia HTTP/1.0|| -> HTTP/1.1 204 No Content|Connection: close||
+//> HEAD / HTTP/1.0|| -> HTTP/1.1 200 OK|Content-Type: text/plain; charset=utf-8|Content-Length: 1|Connection: close||
+//> POST / HTTP/1.1|Host: a|Connection: close|Transfer-Encoding: chunked||3|abc|A;x=1|0123456789|0|Fin: si|| -> HTTP/1.1 200 OK|Content-Type: text/plain; charset=utf-8|Content-Length: 2|Connection: close||13
+//> POST / HTTP/1.1|Host: a|Transfer-Encoding: chunked||3|abc|13|0123456789012345678|0|| -> HTTP/1.1 413 Content Too Large|Content-Type: text/plain; charset=utf-8|Content-Length: 17|Connection: close||Content Too Large
+//> POST / HTTP/1.1|Host: a|Content-Length: 21||012345678901234567890 -> HTTP/1.1 413 Content Too Large|Content-Type: text/plain; charset=utf-8|Content-Length: 17|Connection: close||Content Too Large
+//> POST / HTTP/1.1|Host: a|Transfer-Encoding: chunked||3|abcd|0|| -> HTTP/1.1 400 Bad Request|Content-Type: text/plain; charset=utf-8|Content-Length: 11|Connection: close||Bad Request
+//> POST / HTTP/1.1|Host: a|Transfer-Encoding: chunked||zz| -> HTTP/1.1 400 Bad Request|Content-Type: text/plain; charset=utf-8|Content-Length: 11|Connection: close||Bad Request
+//> POST / HTTP/1.1|Host: a|Content-Length: 5||ab -> HTTP/1.1 408 Request Timeout|Content-Type: text/plain; charset=utf-8|Content-Length: 15|Connection: close||Request Timeout
+//> POST / HTTP/1.1|Host: a|Expect: 100-continue|Connection: close|Content-Length: 2||ab -> HTTP/1.1 100 Continue||HTTP/1.1 200 OK|Content-Type: text/plain; charset=utf-8|Content-Length: 1|Connection: close||2
+//> POST /sinleer HTTP/1.1|Host: a|Expect: 100-continue|Connection: close|Content-Length: 2|| -> HTTP/1.1 200 OK|Content-Type: text/plain; charset=utf-8|Content-Length: 6|Connection: close||no leo
+//> Ok(medio)
+//> Err(-9505)
+//> Err(-9505)
+//> Completed(Ok(()))
+//~ GET /antes: no existe el archivo o la carpeta (-9201)
+//~ GET /despues: no existe el archivo o la carpeta (-9201)
+//~ GET /nada: HTTP mal escrito: nadie contestó (-9601)
+//~ GET /corto: HTTP mal escrito: faltan 4 bytes para su `Content-Length` (-9601)
+//~ GET /dos: HTTP mal escrito: la respuesta ya había empezado (-9601)
+//~ GET /despues: no existe el archivo o la carpeta (-9201)
+use std.http
+use std.net
+use std.task
+
+async fn Responder(entra: move http.Exchange) -> Result<(), I64> {
+    var x = move entra;
+    match x.Request.Path {
+        "/antes" => { return Err(-9201); },
+        "/despues" => { await edit x.Start(200)?; await edit x.WriteText("medio")?; return Err(-9201); },
+        "/nada" => { return Ok(()); },
+        "/corto" => { await edit x.Start(200, [Entry("Content-Length", "9")])?; return await edit x.WriteText("medio"); },
+        "/sinleer" => { return await edit x.Reply(http.Response.Text(200, "no leo")); },
+        "/dos" => { await edit x.Start(200)?; return await edit x.Start(200); },
+        "/vacia" => { return await edit x.Start(204); },
+        _ => {}
+    }
+    var n = 0;
+    while true { match await edit x.Read()? { Some(parte) => { n += Len(parte); }, None => { break; } } }
+    return await edit x.Reply(http.Response.Text(200, "{n}"));
+}
+
+async fn Crudo(puerto: view I64, texto: view String) -> Result<String, I64> {
+    var c = await net.Open("127.0.0.1:{puerto}")?;
+    await edit c.Write(texto.Replace("|", "\r\n"))?;
+    return Ok((await edit c.ReadAll()?).Replace("\r\n", "|"));
+}
+
+async fn Programa() -> Result<(), I64> {
+    let server = http.Bind("127.0.0.1:0", maxBodyBytes: 20, idleTimeoutMs: 400)?;
+    let puerto = server.Port();
+    let cierre = server.Stopper();
+    region r(capacity: 0) {
+        let s = r.Spawn(http.AttendParts(move server, Responder));
+        for texto in [
+            "GET /antes HTTP/1.1|Host: a||",
+            "GET /despues HTTP/1.1|Host: a||",
+            "GET /nada HTTP/1.1|Host: a||",
+            "GET /corto HTTP/1.1|Host: a||",
+            "GET /dos HTTP/1.1|Host: a||",
+            "POST /sinleer HTTP/1.1|Host: a|Content-Length: 5||hola!",
+            // La misma conexión para varias.
+            "GET /vacia HTTP/1.1|Host: a||POST / HTTP/1.1|Host: a|Content-Length: 3||abcGET / HTTP/1.1|Host: a|Connection: close||",
+            "GET /vacia HTTP/1.0||",
+            "HEAD / HTTP/1.0||",
+            // En trozos, con lo que se admite y con más.
+            "POST / HTTP/1.1|Host: a|Connection: close|Transfer-Encoding: chunked||3|abc|A;x=1|0123456789|0|Fin: si||",
+            "POST / HTTP/1.1|Host: a|Transfer-Encoding: chunked||3|abc|13|0123456789012345678|0||",
+            "POST / HTTP/1.1|Host: a|Content-Length: 21||012345678901234567890",
+            "POST / HTTP/1.1|Host: a|Transfer-Encoding: chunked||3|abcd|0||",
+            "POST / HTTP/1.1|Host: a|Transfer-Encoding: chunked||zz|",
+            // Dice que manda cinco y manda dos.
+            "POST / HTTP/1.1|Host: a|Content-Length: 5||ab",
+            "POST / HTTP/1.1|Host: a|Expect: 100-continue|Connection: close|Content-Length: 2||ab",
+            "POST /sinleer HTTP/1.1|Host: a|Expect: 100-continue|Connection: close|Content-Length: 2||"
+        ] { Print("{texto} -> {await Crudo(puerto, texto)?}"); }
+        // El cliente nota que falta el final.
+        var baja = await http.Open("http://127.0.0.1:{puerto}/despues")?;
+        Print((await edit baja.Read()?).Or([]).ToText());
+        Print(await edit baja.Read());
+        Print(await edit baja.Read());
+        cierre.Stop();
+        Print(await move s);
+    }
+    return Ok(());
+}
+fn Main() -> Result<(), I64> { return task.Run(Programa()); }
