@@ -366,7 +366,7 @@ fn errors_match() {
     calls.push(("system_windows", vec![]));
     let shown = interpreted(&calls);
     compare(&calls, &native(&[], script(&calls).as_bytes()), &shown);
-    assert!(shown.contains(&hex("no/existe.txt")) && shown.contains(&hex("falta el año")) && !shown.contains(&hex("nada")), "{shown}");
+    assert!(shown.contains(&hex("no/existe.txt")) && shown.contains(&hex("falta el año")) && shown.lines().rev().nth(1) == Some(format!("s{}", hex("falta el año")).as_str()), "{shown}");
 }
 
 /// Los textos de cada código, y las rutas que no son Unicode, en los dos motores.
