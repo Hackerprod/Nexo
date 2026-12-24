@@ -188,9 +188,10 @@ static inline void nx_net_name(const struct sockaddr *a, socklen_t n, bool scope
 /* Una dirección escrita con números. */
 static inline bool nx_net_numeric(const nx_str *ip, int64_t port, NxAddress *out) {
     char name[NI_MAXHOST];
-    if (ip->n >= (int64_t)sizeof name || memchr(ip->p, 0, (size_t)ip->n)) return false;
-    memcpy(name, ip->p, (size_t)ip->n);
-    name[ip->n] = 0;
+    int64_t size = nx_str_n(ip);
+    if (size >= (int64_t)sizeof name || memchr(nx_str_p(ip), 0, (size_t)size)) return false;
+    memcpy(name, nx_str_p(ip), (size_t)size);
+    name[size] = 0;
     memset(out, 0, sizeof *out);
     struct sockaddr_in *four = (struct sockaddr_in *)&out->a;
     struct sockaddr_in6 *six = (struct sockaddr_in6 *)&out->a;
@@ -228,10 +229,8 @@ static inline int64_t nx_net_find(const nx_str *host, nx_str *out) {
     nx_net_start();
     /* Con números no se pregunta: en Windows, `getaddrinfo` tarda en contestar lo que abrir la conexión. */
     if (nx_net_numeric(host, 0, &own)) { nx_text_append(out, host); return 0; }
-    if (memchr(host->p, 0, (size_t)host->n)) return NX_NO_HOST;
-    char *name = (char *)nx_alloc((size_t)host->n + 1);
-    memcpy(name, host->p, (size_t)host->n);
-    name[host->n] = 0;
+    if (memchr(nx_str_p(host), 0, (size_t)nx_str_n(host))) return NX_NO_HOST;
+    char *name = nx_str_cz(host);
     memset(&hints, 0, sizeof hints);
     hints.ai_socktype = SOCK_STREAM;
     int failed = getaddrinfo(name, NULL, &hints, &all);
@@ -453,7 +452,7 @@ static inline int64_t nx_net_push(const nx_res *r, const char *p, int64_t from, 
     return n == from ? 0 : nx_net_give(c, p + from, n - from);
 }
 static inline int64_t nx_net_send(const nx_res *r, nx_part bytes) { return nx_net_push(r, (const char *)bytes.p, 0, bytes.n); }
-static inline int64_t nx_net_send_text(const nx_res *r, const nx_str *text, int64_t from) { return nx_net_push(r, text->p, from, text->n); }
+static inline int64_t nx_net_send_text(const nx_res *r, const nx_str *text, int64_t from) { return nx_net_push(r, nx_str_p(text), from, nx_str_n(text)); }
 
 /* Avisa de que no se escribe más. */
 static inline int64_t nx_net_shut_write(const nx_res *r) {
@@ -471,10 +470,8 @@ static inline int64_t nx_net_secure(const nx_res *r, const nx_str *host, const n
     NxNet *c = nx_net_of(r);
     int64_t code = 0;
     if (!c || c->listener || c->tls) return NX_TLS_REFUSED;
-    if (!host->n || memchr(host->p, 0, (size_t)host->n)) return NX_BAD_ADDRESS;
-    char *name = (char *)nx_alloc((size_t)host->n + 1);
-    memcpy(name, host->p, (size_t)host->n);
-    name[host->n] = 0;
+    if (!nx_str_n(host) || memchr(nx_str_p(host), 0, (size_t)nx_str_n(host))) return NX_BAD_ADDRESS;
+    char *name = nx_str_cz(host);
     c->tls = nx_tls_calling(name, roots->p, roots->n, only, &code);
     nx_free(name);
     return code;

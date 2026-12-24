@@ -561,7 +561,7 @@ impl<'p> Machine<'p, '_> {
                 }
                 Inst::Hash(d, p) => {
                     let (at, t) = self.place(&f, func, p)?;
-                    let mut h = Fnv(0xcbf2_9ce4_8422_2325);
+                    let mut h = Mix::new();
                     self.hash(t, unsafe { &*at }, &mut h);
                     set!(d, V::I(h.end() as i64))
                 }
@@ -1077,16 +1077,19 @@ impl<'p> Machine<'p, '_> {
             _ => unreachable!("orden"),
         }
     }
-    fn hash(&self, t: T, v: &V, h: &mut Fnv) {
+    fn hash(&self, t: T, v: &V, h: &mut Mix) {
         match v {
             V::I(_) if matches!(self.def(t), TyDef::Unit) => {}
             V::I(x) => h.word(*x as u64),
             V::F(x) => h.word(if *x == 0.0 { 0 } else { x.to_bits() }),
-            V::S(s) => { s.bytes().for_each(|b| h.byte(b)); h.byte(0xFF) }
+            V::S(s) => h.bytes(s.as_bytes()),
             V::C(x) => { let TyDef::Shared(e) = self.def(t) else { unreachable!() }; self.hash(*e, shared(x), h) }
             V::A(_) | V::W(..) => {
                 let items = items(v);
                 let (TyDef::List(e) | TyDef::Slice(e) | TyDef::Array(e, _)) = self.def(t) else { unreachable!() };
+                if *self.def(*e) == TyDef::Int(IntKind::U8) && !matches!(self.def(t), TyDef::Array(..)) {
+                    return h.bytes(&items.iter().map(|v| if let V::I(x) = v { *x as u8 } else { 0 }).collect::<Vec<_>>());
+                }
                 h.word(items.len() as u64);
                 items.iter().for_each(|v| self.hash(*e, v, h));
             }
@@ -1268,14 +1271,26 @@ fn fit(k: IntKind, x: i128, verb: &str) -> R<V> {
     if x < lo || x > hi { fail(format!("desbordamiento al {verb}")) } else { Ok(V::I(x as i64)) }
 }
 
-struct Fnv(u64);
-impl Fnv {
-    fn byte(&mut self, b: u8) { self.0 = (self.0 ^ u64::from(b)).wrapping_mul(0x100_0000_01b3); }
-    fn word(&mut self, x: u64) { x.to_le_bytes().into_iter().for_each(|b| self.byte(b)); }
-    fn end(self) -> u64 {
-        let mut h = self.0;
-        h ^= h >> 32;
-        h = h.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-        h ^ (h >> 29)
+/// El de `nx_core.h`, con las mismas cuentas.
+struct Mix(u64);
+impl Mix {
+    const BY: u64 = 0x9E37_79B9_7F4A_7C15;
+    fn new() -> Self { Self(0xcbf2_9ce4_8422_2325) }
+    fn fold(&mut self, x: u64, y: u64) { let n = u128::from(self.0 ^ x) * u128::from(y ^ Self::BY); self.0 = n as u64 ^ (n >> 64) as u64; }
+    fn word(&mut self, x: u64) { self.fold(x, 0); }
+    /// De 16 en 16; lo que falte del último trozo son ceros.
+    fn bytes(&mut self, all: &[u8]) {
+        self.0 ^= (all.len() as u64).wrapping_mul(Self::BY);
+        let mut rest = all;
+        loop {
+            let (part, next) = rest.split_at(rest.len().min(16));
+            let mut two = [0; 16];
+            two[..part.len()].copy_from_slice(part);
+            let two = u128::from_le_bytes(two);
+            self.fold(two as u64, (two >> 64) as u64);
+            if next.is_empty() { return; }
+            rest = next;
+        }
     }
+    fn end(self) -> u64 { self.0 ^ self.0 >> 32 }
 }

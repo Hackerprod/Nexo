@@ -44,8 +44,8 @@ pub fn cause(c: &mut Checker, locals: &[Local], i: &Inst, e: u8) -> Option<Cause
             _ => is("region_space", "ocupa sitio en una región", "ocupar sitio en una región", Estimated, Some(0)),
         },
         Inst::Concat(..) => is("concat", "une textos en uno nuevo", "unir textos en uno nuevo", Estimated, Some(1)),
-        // El búfer empieza con 64 bytes: ahí cabe cualquier número.
-        Inst::Format(_, p) => { let t = c.place_ty(locals, p); let small = c.types.scalar(t); is("format", "pasa un valor a texto", "pasar un valor a texto", Verified, small.then_some(1)) }
+        // El búfer empieza con 64 bytes, y un texto de hasta 23 va dentro del valor: un entero no reserva.
+        Inst::Format(_, p) => { let t = c.place_ty(locals, p); let small = c.types.scalar(t); is("format", "pasa un valor a texto", "pasar un valor a texto", if small { Estimated } else { Verified }, small.then_some(1)) }
         Inst::OpenRegion(..) => is("open_region", "abre una región", "abrir una región", Verified, Some(1)),
         Inst::Raw(..) => is("block", "pide un bloque de memoria", "pedir un bloque de memoria", Estimated, Some(1)),
         Inst::Push(..) => is("grow_list", "amplía una lista", "ampliar una lista", Estimated, Some(1)),

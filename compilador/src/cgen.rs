@@ -479,7 +479,7 @@ impl<'p> Gen<'p> {
             TyDef::Int(_) => format!("nx_sb_i64({b},{at});"),
             TyDef::F32 => format!("nx_sb_f32({b},{at});"),
             TyDef::F64 => format!("nx_sb_f64({b},{at});"),
-            TyDef::String => format!("nx_sb_put({b},{at}.p,{at}.n);"),
+            TyDef::String => format!("nx_sb_put({b},nx_str_p(&{at}),nx_str_n(&{at}));"),
             TyDef::Closure { .. } => format!("nx_sb_cstr({b},\"<closure>\");"),
             TyDef::Gen { .. } => format!("nx_sb_cstr({b},\"<generador>\");"),
             TyDef::Resource(_) | TyDef::Handle { .. } => format!("nx_sb_cstr({b},\"<recurso>\");"),
@@ -602,6 +602,7 @@ impl<'p> Gen<'p> {
     }
     fn eq_body(&mut self, t: T) -> String {
         match self.def(t) {
+            TyDef::List(e) | TyDef::Slice(e) if matches!(self.def(*e), TyDef::Int(_) | TyDef::Bool) => format!("return a->n==b->n&&(!a->n||memcmp(a->p,b->p,(size_t)a->n*sizeof({}))==0);", self.c(*e)),
             TyDef::List(e) | TyDef::Slice(e) => {
                 let each = self.eq(*e, "a->p[i]", "b->p[i]");
                 format!("nx_i64 i;if(a->n!=b->n)return 0;for(i=0;i<a->n;i++)if(!{each})return 0;return 1;")
@@ -641,6 +642,7 @@ impl<'p> Gen<'p> {
     }
     fn hash_body(&mut self, t: T) -> String {
         match self.def(t) {
+            TyDef::List(e) | TyDef::Slice(e) if *self.def(*e) == TyDef::Int(IntKind::U8) => "return nx_hash_bytes(h,(const char*)a->p,a->n);".into(),
             TyDef::List(e) | TyDef::Slice(e) => {
                 let each = self.hash(*e, "a->p[i]");
                 format!("nx_i64 i;h=nx_hash_u64(h,(nx_u64)a->n);for(i=0;i<a->n;i++){{{each}}}return h;")
@@ -822,7 +824,7 @@ impl<'p> Gen<'p> {
     fn error_text(&mut self, t: T, at: &str, b: &str) -> String {
         match self.def(t) {
             // Un código de la biblioteca se escribe con su explicación.
-            TyDef::Int(IntKind::I64) => format!("{{nx_str t={}({at});nx_sb_put({b},t.p,t.n);nx_str_drop(&t);}}", self.fname(self.p.report)),
+            TyDef::Int(IntKind::I64) => format!("{{nx_str t={}({at});nx_sb_put({b},nx_str_p(&t),nx_str_n(&t));nx_str_drop(&t);}}", self.fname(self.p.report)),
             _ => self.format(t, at, b),
         }
     }
@@ -1102,10 +1104,12 @@ impl<'p> Gen<'p> {
             Inst::Format(l, p) => {
                 let (d, _) = dest(self, l);
                 let (p, t) = self.place(p, at);
-                if matches!(self.def(t), TyDef::String) {
-                    format!("{d}=nx_str_copy(&{p});")
-                } else {
-                    format!("{{nx_sb b={{0}};{}{d}=nx_sb_done(&b);}}", self.format(t, &p, "&b"))
+                match self.def(t) {
+                    TyDef::String => format!("{d}=nx_str_copy(&{p});"),
+                    TyDef::Bool => format!("{d}={p}?(nx_str)NX_STR(\"true\"):(nx_str)NX_STR(\"false\");"),
+                    TyDef::Int(IntKind::U64) => format!("{d}=nx_str_u64({p});"),
+                    TyDef::Int(_) => format!("{d}=nx_str_i64({p});"),
+                    _ => format!("{{nx_sb b={{0}};{}{d}=nx_sb_done(&b);}}", self.format(t, &p, "&b")),
                 }
             }
             Inst::Concat(l, parts) => {
@@ -1258,7 +1262,7 @@ impl<'p> Gen<'p> {
             Inst::Print(p) => {
                 let (p, t) = self.place(p, at);
                 match self.def(t) {
-                    TyDef::String => format!("nx_out_bytes({p}.p,{p}.n);nx_out_end();"),
+                    TyDef::String => format!("nx_out_bytes(nx_str_p(&{p}),nx_str_n(&{p}));nx_out_end();"),
                     TyDef::Int(k) if *k != IntKind::U64 => format!("nx_out_i64({p});nx_out_end();"),
                     _ => self.format(t, &p, "NX_LINE") + "nx_out_end();",
                 }

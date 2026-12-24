@@ -46,7 +46,7 @@ impl Gen<'_> {
             (TyDef::Enum { variants, .. }, Some(_)) => {
                 let (t, at) = (variants[1].1[0], "r.u.v1.f0");
                 match e.error {
-                    Some(text) => format!("nx_str s={}({at});r.tag=NX_VACIO;nx_sb_put(&m,s.p,s.n);nx_str_drop(&s);", self.fname(text)),
+                    Some(text) => format!("nx_str s={}({at});r.tag=NX_VACIO;nx_sb_put(&m,nx_str_p(&s),nx_str_n(&s));nx_str_drop(&s);", self.fname(text)),
                     None => self.error_text(t, at, "&m"),
                 }
             }
