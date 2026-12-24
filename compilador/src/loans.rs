@@ -205,6 +205,8 @@ struct Pass<'a> {
     alias: HashMap<L, Spot>,
     /// Los que apuntan a algo montado aparte: un `dyn` prestado, una fila repartida en columnas.
     built: HashSet<L>,
+    /// Los que miran una lista constante, que no acaba.
+    lasting: HashSet<L>,
     loans: Vec<Loan>,
     known: HashMap<Loan, u32>,
     /// ¿Puede tener algo prestado?
@@ -223,7 +225,7 @@ type State = HashMap<L, Set>;
 
 /// Comprueba el cuerpo y dice qué hace con los préstamos que recibe.
 pub fn check(c: &mut Checker, f: &Func, x: &Facts) -> R<Flow> {
-    let mut p = Pass { c, f, x, alias: HashMap::new(), built: HashSet::new(), loans: vec![], known: HashMap::new(), holds: vec![], live: vec![], gained: HashMap::new(), selfish: HashSet::new(), bad: None, telling: false, out: Flow { from: Some(vec![]), later: Some(vec![]), retains: vec![] } };
+    let mut p = Pass { c, f, x, alias: HashMap::new(), built: HashSet::new(), lasting: HashSet::new(), loans: vec![], known: HashMap::new(), holds: vec![], live: vec![], gained: HashMap::new(), selfish: HashSet::new(), bad: None, telling: false, out: Flow { from: Some(vec![]), later: Some(vec![]), retains: vec![] } };
     for l in &f.locals { let h = p.c.lends(l.ty, x.open); p.holds.push(h); }
     p.signature()?;
     if !p.holds.contains(&true) { return Ok(p.out); }
@@ -236,6 +238,7 @@ impl Pass<'_> {
         // Quien se queda con algo por una llamada también cuenta, sea del tipo que sea.
         for i in code { if let Inst::Ref(l, p) | Inst::Peek(l, p) | Inst::Wrap(l, _, p) = i { let s = self.spot(p); self.alias.entry(*l).or_insert(s); } else if let Inst::Gather(l, v) = i && let Some(p) = v.first() { let s = self.spot(p); self.alias.entry(*l).or_insert(s); } }
         self.built = code.iter().filter_map(|i| if let Inst::Wrap(l, ..) | Inst::Gather(l, _) = i { Some(*l) } else { None }).collect();
+        self.lasting = code.iter().filter_map(|i| if let Inst::Static(l, _) = i { Some(*l) } else { None }).collect();
         for (at, s) in &self.x.sent {
             for (_, to) in &s.flow.retains { if let Some(Arg::Ref(p)) = args_of(&code[*at]).get(*to as usize) && self.keeps(p) { let b = self.spot(p).0; self.holds[b as usize] = true; } }
         }
@@ -437,7 +440,7 @@ impl Pass<'_> {
     fn taken(&mut self, s: &mut State, a: &Arg, mode: Mode, deep: bool) -> Set {
         match a {
             Arg::Val(o) => { let Opnd::Local(l) = o else { return Set::new() }; self.of(s, *l) }
-            Arg::Ref(p) if self.x.fixed.contains(&p.base) => Set::new(),
+            Arg::Ref(p) if self.x.fixed.contains(&p.base) || self.lasting.contains(&self.spot(p).0) => Set::new(),
             Arg::Ref(p) => {
                 let mut out = self.inside(s, p);
                 // Lo que se montó para esta llamada también tiene que seguir ahí.

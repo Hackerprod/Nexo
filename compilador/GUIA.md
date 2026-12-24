@@ -713,7 +713,8 @@ Err(30) 44 255
   `RotateRight`. No hay `&`, `<<` ni `0xFF`. Un `I64` se convierte antes con `U64(n)`. Desplazar tantos bits como tiene el
   número, o más, para el programa; `TryShiftLeft` y `TryShiftRight` dan un error.
 - Una constante se calcula al compilar, y se dice siempre con `comptime`: `const tope: I64 = comptime 100;`. Por eso no
-  puede leer archivos, escribir ni mirar la hora.
+  puede leer archivos, escribir ni mirar la hora. Leer una lista constante de números o textos, `tabla[i]` o `for x in tabla`,
+  no reserva memoria.
 
 ## Promesas de una función
 

@@ -125,7 +125,7 @@ fn stable_names(p: &Program, homes: &[u32]) -> Vec<String> {
 /// Cómo declara la biblioteca de C una de sus funciones, sin `static`.
 fn declaration(name: &str) -> Option<String> {
     let call = format!("{name}(");
-    [STD, crate::rt::GRAPHEMES].iter().flat_map(|t| t.lines()).find_map(|l| {
+    STD.lines().find_map(|l| {
         let l = l.strip_prefix("static ")?;
         let l = l.strip_prefix("inline ").unwrap_or(l);
         let at = l.find(&call).filter(|at| l[..*at].ends_with([' ', '*']) && !l[..*at].contains(['(', '=']))?;
@@ -175,8 +175,7 @@ impl Split<'_> {
         let mut out = format!("#define NX_UNITS\n{}{}{CORE}NX_LOCAL nx_u64 nx_caller;\n", self.pieces.threads(), self.pieces.files.replacen("static ", "", 1));
         for n in &self.pieces.externs { let _ = writeln!(out, "#define NX_USE_{}", n.trim_start_matches("nx_")); }
         // Lo que llaman las demás deja de ser solo de esta.
-        let library = [if self.pieces.externs.contains("nx_text_graphemes") { crate::rt::GRAPHEMES } else { "" }, STD].concat();
-        for l in library.split_inclusive('\n') {
+        for l in STD.split_inclusive('\n') {
             let shared = l.starts_with("static ") && l.find('(').is_some_and(|at| self.pieces.externs.contains(l[..at].rsplit(|c: char| !(c.is_alphanumeric() || c == '_')).next().unwrap()));
             let l = if shared { let l = &l["static ".len()..]; l.strip_prefix("inline ").unwrap_or(l) } else { l };
             out.push_str(l);
