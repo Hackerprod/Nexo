@@ -425,6 +425,8 @@ fn both(src: &str, tmp: &Path, tag: &str, modes: &[&str]) -> Result<bool, String
         };
         if let Err(e) = made { return Err(format!("no se construye {how}: {}", e.chars().take(2000).collect::<String>())); }
         let b = run(&mut Command::new(&exe), tmp, tag).ok_or("el ejecutable no acaba")?;
+        // Uno estropeado puede depender del reloj, como lo que cabe en un tiempo límite: ni el intérprete repite lo que dio.
+        if a != b && run(Command::new(NEXO).arg("run").arg(&file), tmp, tag).as_ref() != Some(&a) { return Ok(false); }
         if a != b { return Err(format!("{how}: intérprete {:?} {:?}\nejecutable {:?} {:?}\nsalidas {}", a.2, a.1, b.2, b.1.chars().take(3000).collect::<String>(), if a.0 == b.0 { "iguales".into() } else { let k = a.0.lines().zip(b.0.lines()).position(|(x, y)| x != y); format!("distintas desde la línea {k:?}: {:?} / {:?}", k.and_then(|k| a.0.lines().nth(k)), k.and_then(|k| b.0.lines().nth(k))) })); }
     }
     Ok(a.2 == Some(0))
