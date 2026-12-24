@@ -1,0 +1,38 @@
+// T24. std.log: cada línea tiene su nivel, y las de menos nivel que el pedido no se escriben.
+//> WARN sí
+//> ERROR sí
+//> DEBUG ahora sí
+//> INFO por nivel
+//> true true
+//> Level.Info
+//> Level.Warn
+//> Level.Debug
+//> el nivel de registro `nada` no existe; son debug, info, warn y error
+//> [debug, info, warn, error]
+use std.app;
+use std.log;
+fn Main() {
+    var r = log.Memory(10, clock: false, level: log.Level.Warn);
+    edit r.Debug("no");
+    edit r.Info("no");
+    edit r.Warn("sí");
+    edit r.Error("sí");
+    edit r.SetLevel(log.Level.Debug);
+    edit r.Debug("ahora sí");
+    edit r.Log(log.Level.Info, "por nivel");
+    for l in r.Lines() {
+        Print(l);
+    }
+    Print("{r.Enabled(log.Level.Debug)} {log.Level.Debug < log.Level.Error}");
+    for t in ["info", " WARN ", "Debug", "nada"] {
+        match log.ParseLevel(t) {
+            Ok(n) => {
+                Print(n);
+            },
+            Err(e) => {
+                Print(app.Report(e));
+            }
+        }
+    }
+    Print(log.LevelNames());
+}

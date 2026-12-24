@@ -1,0 +1,19 @@
+// D08, D11. `dyn (Call(…))` guarda juntas funciones distintas.
+//> 1
+//> 3
+//> [6, 15, 8] 3
+fn Doble(x: view I64) -> I64 { return x * 2; }
+fn Main() {
+    let k = 10;
+    let ops: Array<dyn (Call(view I64) -> I64)> = [fn(x: view I64) { return x + 1; }, fn [copy k](x: view I64) { return x + k; }, fn(x: view I64) { return Doble(x) - 2; }];
+    var out: Array<I64> = [];
+    for op in ops { Push(edit out, op(5)); }
+    var total = 0;
+    var sumar: dyn (CallMut(view I64) -> ()) = fn [copy total](x: view I64) { total += x; Print(total); };
+    let _ = total;
+    Aplicar(edit sumar);
+    Print("{out} {Llamar(fn [view k](x: view I64) { return k - x; })}");
+}
+fn Aplicar(f: edit dyn (CallMut(view I64) -> ())) { edit f(1); edit f(2); }
+// Prestada a quien la recibe con `view`, una closure puede a su vez prestar.
+fn Llamar(f: view dyn (Call(view I64) -> I64)) -> I64 { return f(7); }

@@ -1,0 +1,18 @@
+use std.shared.{Shared};
+
+fn Main() {
+    var a = Shared([1, 2, 3]);
+    let b = a;
+    with a.PrepareUnique() as v {
+        v[0] = 100;
+    }
+    Print("{a} {b} {b.Value[0]}");
+    Print(edit a.TryEdit(fn(v: edit Array<I64>) {
+        v[1] = 200;
+    }));
+    let c = a;
+    Print(edit a.TryEdit(fn(v: edit Array<I64>) {
+        v[1] = 300;
+    }));
+    Print(c);
+}

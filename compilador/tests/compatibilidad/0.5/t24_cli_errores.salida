@@ -1,0 +1,23 @@
+codigo 0
+bien
+2 error: falta `--clave`
+2 error: falta `<origen>`
+2 error: sobra `b`
+2 error: no existe la opción `--vecs`; ¿querías decir `--veces`?
+2 error: no existe la opción `-z`
+2 error: `-n` tiene que ser un entero, y es `cero`
+2 error: `-n` tiene que ser 1 o más, y es 0
+2 error: `-n` tiene que ser 9 o menos, y es 10
+2 error: `-n` es un entero demasiado grande: `99999999999999999999`
+2 error: `--pausa` tiene que ser un número, y es `x`
+2 error: `--modo` tiene que ser `rápido`, `seguro` o `lento`, y es `medio`
+2 error: `--forzar` no lleva valor
+2 error: `-f` está dos veces
+2 error: `--clave` está dos veces
+2 error: `--clave` necesita un valor: `--clave <texto>`
+2 error: `--clave` necesita un valor: `--clave <texto>`
+2 error: `<origen>` es una ruta y está vacía
+0 uso: copia [opciones] <origen>
+1
+7
+--- errores

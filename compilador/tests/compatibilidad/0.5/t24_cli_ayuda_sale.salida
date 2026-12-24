@@ -1,0 +1,11 @@
+codigo 0
+Saluda.
+
+uso: saluda <nombre>
+
+Argumentos:
+  nombre
+
+Opciones:
+  -h, --help  enseña esta ayuda
+--- errores

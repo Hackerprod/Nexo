@@ -1,0 +1,7 @@
+codigo 0
+(raíz (a) (b) ?)
+(raíz (a) (b)) ? ?
+(otra (a) (b)) (raíz (a) (b) ?)
+None 3 true
+3 (otra (a) (b))
+--- errores

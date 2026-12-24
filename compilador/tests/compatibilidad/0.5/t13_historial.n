@@ -1,0 +1,30 @@
+// D09, T13. Deshacer y rehacer, ramas, límite de versiones y olvidar, con elementos que comparten memoria.
+//> false None
+//> v3 [l0, l1, l2, l3]
+//> v2 [l0, l1, l2]
+//> no hay
+//> v2 [l0, l1, l2]
+//> v3 [l0, l1, l2, l3]
+//> true false 3 3
+//> v4 [l0, l1, l2, l3, l4]
+//> otra [l0, l1, l2, l3, l4]
+//> v3 [l0, l1, l2, l3]
+//> 1 v4 [l0, l1, l2, l3, l4]
+use std.persistent.{History, PersistentList}
+struct Doc { titulo: String; lineas: PersistentList<String> }
+fn Ver(d: view Option<Doc>) -> String { match d { Some(x) => { return "{x.titulo} {x.lineas}"; }, None => { return "no hay"; } } }
+fn Main() {
+    var h = History<Doc>.New(maxVersions: 3);
+    Print("{h.CanUndo()} {History<I64>.New(maxVersions: 1).Current()}");
+    var d = Doc("", PersistentList<String>.New());
+    for i in 0..<5 { edit d.lineas.Push("l{i}"); d.titulo = "v{i}"; edit h.Push(d); }
+    // Quedan v2, v3 y v4.
+    Print(Ver(edit h.Undo())); Print(Ver(edit h.Undo())); Print(Ver(edit h.Undo())); Print(Ver(h.Current())); Print(Ver(edit h.Redo()));
+    // Una copia es otra rama: escribir en ella olvida lo que se podía rehacer ahí, y no aquí.
+    var rama = h;
+    edit rama.Push(Doc("otra", d.lineas));
+    Print("{h.CanRedo()} {rama.CanRedo()} {h.Len()} {rama.Len()}");
+    Print(Ver(edit h.Redo())); Print(Ver(rama.Current())); Print(Ver(edit rama.Undo()));
+    edit h.Forget();
+    Print("{h.Len()} {Ver(h.Current())}");
+}

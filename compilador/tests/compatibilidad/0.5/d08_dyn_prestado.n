@@ -1,0 +1,16 @@
+// D08. Un `view dyn` mira un valor donde está, sea del tipo que sea: no lo copia, no lo mueve y no reserva.
+//> 7 7 25 4
+trait Largo { fn Largo(self: view) -> I64 with no_alloc; }
+struct Aviso { texto: String; }
+impl Resource for Aviso { fn Close(self: edit) { } }
+impl Largo for Aviso { fn Largo(self: view) -> I64 with no_alloc { return self.texto.ByteLen(); } }
+impl Largo for I64 { fn Largo(self: view) -> I64 with no_alloc { return self; } }
+fn Medir(x: view dyn Largo) -> I64 with no_alloc { return x.Largo(); }
+// De un `dyn` a otro `dyn` igual, y de un genérico.
+fn DosVeces(x: view dyn Largo) -> I64 with no_alloc { return Medir(x) + Medir(1); }
+fn Generica<T: Largo>(x: view T) -> I64 with no_alloc { return Medir(x); }
+struct Par { a: Aviso; b: I64; }
+fn Main() {
+    let p = Par(Aviso("siete.."), 25);
+    Print("{Medir(p.a)} {Generica(p.a)} {Medir(p.b)} {DosVeces(3)}");
+}

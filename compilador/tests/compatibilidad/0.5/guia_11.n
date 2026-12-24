@@ -1,0 +1,64 @@
+trait Pago {
+    fn Importe(self: view) -> I64 with no_alloc;
+    fn Texto(self: view) -> String {
+        return "{self.Importe()} €";
+    }
+}
+
+struct Efectivo {
+    euros: I64;
+}
+
+struct Tarjeta {
+    euros: I64;
+    comision: I64;
+}
+
+impl Pago for Efectivo {
+    fn Importe(self: view) -> I64 with no_alloc {
+        return self.euros;
+    }
+}
+
+impl Pago for Tarjeta {
+    fn Importe(self: view) -> I64 with no_alloc {
+        return self.euros + self.comision;
+    }
+    fn Texto(self: view) -> String {
+        return "{self.Importe()} € con tarjeta";
+    }
+}
+
+fn Total(pagos: view Array<dyn Pago>) -> I64 with no_alloc {
+    var suma = 0;
+    for p in pagos {
+        suma += p.Importe();
+    }
+    return suma;
+}
+
+// Con `view`, el valor se mira donde está: ni se copia ni se convierte.
+fn Mostrar(p: view dyn Pago) {
+    Print(p.Texto());
+}
+
+fn Main() {
+    var pagos: Array<dyn Pago> = [Efectivo(20), Tarjeta(euros: 50, comision: 1)];
+    Push(edit pagos, Efectivo(5));
+    Print(Total(pagos));
+    for p in pagos {
+        Mostrar(p);
+    }
+    let suelto = Tarjeta(8, 2);
+    Mostrar(suelto);
+    let pasos: Array<dyn (Call(view I64) -> I64)> = [fn(x: view I64) {
+        return x + 1;
+    }, fn(x: view I64) {
+        return x * 10;
+    }];
+    var n = 4;
+    for paso in pasos {
+        n = paso(n);
+    }
+    Print(n);
+}

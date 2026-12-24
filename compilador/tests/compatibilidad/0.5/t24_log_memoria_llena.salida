@@ -1,0 +1,8 @@
+codigo 0
+Error: [INFO línea 1, INFO línea 2] fallos 2 descartes 0
+Drop: [INFO línea 1, INFO línea 2] fallos 0 descartes 2
+Grow: [INFO línea 1, INFO línea 2, INFO línea 3, INFO línea 4] fallos 0 descartes 0
+el registro está lleno: en memoria caben 2 (-9701)
+true
+[INFO tras vaciar]
+--- errores

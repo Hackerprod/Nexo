@@ -1,0 +1,5 @@
+codigo 0
+[Cliente(nombre: Ana, edad: 30, correo: None, saldo: 5.0, casa: Casa(calle: Mayor, piso: Some(2)))]
+[{"nombre":"Ana","edad":30,"correo":null,"saldo":5.0,"casa":{"calle":"Mayor","piso":2}}]
+[1, 2]
+--- errores

@@ -1,0 +1,36 @@
+// D08. Una lista guarda juntos valores de tipos distintos, y cada uno responde lo suyo.
+//> 12 6 [9, 6, 1]
+trait Forma {
+    fn Area(self: view) -> I64;
+    fn Lados(self: view) -> I64 { return 4; }
+    fn Crecer(self: edit, por: view I64);
+}
+struct Cuadro { lado: I64; }
+struct Triangulo { base: I64; alto: I64; }
+impl Forma for Cuadro {
+    fn Area(self: view) -> I64 { return self.lado * self.lado; }
+    fn Crecer(self: edit, por: view I64) { self.lado = self.lado * por; }
+}
+impl Forma for Triangulo {
+    fn Area(self: view) -> I64 { return self.base * self.alto / 2; }
+    fn Lados(self: view) -> I64 { return 3; }
+    fn Crecer(self: edit, por: view I64) { self.base = self.base * por; }
+}
+// Un número también puede cumplir un trait.
+impl Forma for I64 {
+    fn Area(self: view) -> I64 { return self; }
+    fn Crecer(self: edit, por: view I64) { }
+}
+fn Main() {
+    var fs: Array<dyn Forma> = [Cuadro(3), Triangulo(base: 1, alto: 4)];
+    Push(edit fs, 1);
+    var lados = 1;
+    for f in fs { lados += f.Lados(); }
+    var suma = 0;
+    for edit f in fs { edit f.Crecer(1); suma += f.Area(); }
+    let uno = fs[1].Area();
+    edit fs[1].Crecer(3);
+    var areas: Array<I64> = [];
+    for f in fs { Push(edit areas, f.Area()); }
+    Print("{suma} {lados / 2} {areas}");
+}

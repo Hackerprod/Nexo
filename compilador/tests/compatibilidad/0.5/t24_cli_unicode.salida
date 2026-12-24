@@ -1,0 +1,9 @@
+codigo 0
+true true Árbol [José 🙂, 日本語]
+Árbol [-ç]
+error: no existe la opción `-n`; ¿querías decir `--ünico`?
+uso: añadir [opciones] [nombres…]
+Más ayuda: añadir --help
+error: no existe la opción `--cancion`; ¿querías decir `--canción`?
+error: no existe la opción `-é`
+--- errores

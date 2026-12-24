@@ -1,0 +1,5 @@
+codigo 0
+INFO pedido recibido id=42 cliente="Ana María" token=[oculto]
+WARN reintento clave=[oculto] último=false
+[oculto] 1234
+--- errores

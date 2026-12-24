@@ -1,0 +1,20 @@
+codigo 0
+nueva comprar pan 1 false
+nueva llamar 2 true
+lista
+2 error: no existe la opción `-q`
+2 error: no existe la orden `lsta`; ¿querías decir `lista`?
+2 error: falta la orden: `nueva` o `lista`
+0 Enseña las notas
+Guarda notas.
+
+uso: notas [opciones] <orden> …
+
+Órdenes:
+  nueva           Añade una nota
+  lista           Enseña las notas
+
+Opciones:
+  -q, --silencio
+  -h, --help      enseña esta ayuda
+--- errores

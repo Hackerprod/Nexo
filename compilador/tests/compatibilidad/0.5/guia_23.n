@@ -1,0 +1,16 @@
+use std.app;
+use std.cli;
+
+fn Main() {
+    var orden = cli.New("copia");
+    edit orden.Path("origen", positional: true);
+    edit orden.Int("veces", short: "n", default: Some(1), min: Some(1));
+    match orden.ParseFrom(["a.txt", "-n", "0"]) {
+        Ok(args) => {
+            Print(args.Int("veces"));
+        },
+        Err(e) => {
+            Print("{cli.Status(e)}: {app.Report(e).Lines()[0]}");
+        }
+    }
+}

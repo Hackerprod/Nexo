@@ -1,0 +1,13 @@
+use std.log;
+
+fn Main() {
+    var registro = log.Memory(10, clock: false, hide: ["token"]);
+    edit registro.Info("pedido recibido", [log.Int("id", 42), log.Text("cliente", "Ana María"), log.Text("token", "x7")]);
+    edit registro.Debug("no sale: el nivel es Info");
+    let clave = log.Hide("1234");
+    edit registro.Warn("reintento", [log.Any("clave", clave), log.Bool("último", false)]);
+    for linea in registro.Lines() {
+        Print(linea);
+    }
+    Print("{clave} {clave.Reveal()}");
+}

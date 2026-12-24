@@ -1,0 +1,6 @@
+codigo 0
+t24_cli_rutas.n -> salida.txt
+error: `<entrada>`: no existe `no/existe.txt`
+t24_cli_rutas.n -> otra/carpeta/x.txt
+error: `-o` es una ruta y está vacía
+--- errores

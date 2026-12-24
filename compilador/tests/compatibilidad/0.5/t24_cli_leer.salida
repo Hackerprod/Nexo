@@ -1,0 +1,8 @@
+codigo 0
+a.txt . 1 0.5 false false seguro [] false None
+a.txt b 3 2.0 false false rápido [] true None
+a.txt . 4 0.5 true true seguro [*.tmp, *.bak] false Some(*.bak)
+a.txt . 5 0.5 true true seguro [] false None
+-raro.txt --forzar 1 0.5 false false seguro [] true None
+- -7 1 0.5 false false seguro [] true None
+--- errores

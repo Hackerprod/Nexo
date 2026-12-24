@@ -1,0 +1,12 @@
+codigo 0
+WARN sí
+ERROR sí
+DEBUG ahora sí
+INFO por nivel
+true true
+Level.Info
+Level.Warn
+Level.Debug
+el nivel de registro `nada` no existe; son debug, info, warn y error
+[debug, info, warn, error]
+--- errores

@@ -1,0 +1,3 @@
+codigo 101
+--- errores
+fallo: cli: `-f` es de `forzar` y de `final` en t24_cli_mal_declarado.n:8:10

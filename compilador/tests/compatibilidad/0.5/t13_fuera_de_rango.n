@@ -1,0 +1,10 @@
+// D09, T13. Un índice que no existe es un fallo de quien lo pide, como en un Array.
+//> 2
+//~ fallo: índice 2 fuera de rango (longitud 2) en t13_fuera_de_rango.n:9:11
+//x 101
+use std.persistent.{PersistentList}
+fn Main() {
+    let a = PersistentList.FromArray([1, 2]);
+    Print(a[1]);
+    Print(a[2]);
+}

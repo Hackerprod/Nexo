@@ -1,0 +1,6 @@
+codigo 101
+0 diferencias en 2210 recorridos
+[-inf, inf, NaN, -0.0, 0.0, 1e-45] NaN
+hasta 5: [101, 102, 103, 104, 105]
+--- errores
+fallo: desbordamiento al sumar en t12_simd.n:63:36

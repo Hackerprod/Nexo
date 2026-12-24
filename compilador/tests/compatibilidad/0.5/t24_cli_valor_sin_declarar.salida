@@ -1,0 +1,3 @@
+codigo 101
+--- errores
+fallo: cli: `frozar` no está declarado en `copia` en t24_cli_valor_sin_declarar.n:10:11

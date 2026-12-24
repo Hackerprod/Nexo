@@ -1,0 +1,30 @@
+// T24. cli.Exit termina con su código al volver de Main, y antes se cierra lo abierto.
+//> empieza
+//> cierra archivo
+//~ error: no hay datos
+//x 3
+use std.app;
+use std.cli;
+use std.console;
+struct Aviso { nombre: String; }
+impl Resource for Aviso {
+    fn Close(self: edit) {
+        Print("cierra {self.nombre}");
+    }
+}
+fn Trabajo() -> Result<(), app.Error> {
+    let _a = Aviso("archivo");
+    var c = cli.New("trabajo");
+    edit c.Int("datos", default: Some(0));
+    let args = c.ParseFrom(["--datos", "0"])?;
+    if args.Int("datos") == 0 {
+        return Err(cli.Exit(3, "no hay datos"));
+    }
+    return Ok(());
+}
+fn Main() -> Result<(), app.Error> {
+    console.Println("empieza")?;
+    Trabajo()?;
+    console.Println("no llega")?;
+    return Ok(());
+}

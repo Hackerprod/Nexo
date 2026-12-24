@@ -1,0 +1,4 @@
+codigo 101
+2
+--- errores
+fallo: índice 2 fuera de rango (longitud 2) en t13_fuera_de_rango.n:9:11

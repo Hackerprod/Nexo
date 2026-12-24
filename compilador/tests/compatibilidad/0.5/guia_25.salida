@@ -1,0 +1,6 @@
+codigo 0
+Rayuela
+[{"titulo":"Rayuela","paginas":600,"editorial":null}]
+el JSON no encaja en el tipo que se pide: [0].paginas: se esperaba un entero y hay un texto (-9404)
+Julio
+--- errores

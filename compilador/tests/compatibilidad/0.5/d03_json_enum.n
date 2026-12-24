@@ -1,0 +1,27 @@
+// D03, T20. Un enum se lee con la misma etiqueta con la que se escribe.
+//> Punto "Punto"
+//> Radio(7) {"Radio":7}
+//> Lado(1, 2.5) {"Lado":[1,2.5]}
+//> `Lado` lleva 2 datos y hay 1
+//> `Radio` lleva datos: se escribe {"Radio":…}
+//> `Punto` no lleva datos: se escribe "Punto"
+//> no existe la variante `Cubo`; existen: Punto, Radio, Lado
+//> Lado[0]: se esperaba un entero y hay un texto
+//> se esperaba el nombre de una variante y hay 7
+//> se esperaba un objeto con un solo campo, el nombre de la variante, y tiene 0
+use std.json;
+@derive(JsonEncode, JsonDecode)
+enum Figura { Punto, Radio(I64), Lado(I64, F64) }
+fn Nombre(f: view Figura) -> String {
+    match f { Figura.Punto => { return "Punto"; }, Figura.Radio(r) => { return "Radio({r})"; }, Figura.Lado(a, b) => { return "Lado({a}, {b})"; } }
+}
+fn Leer(texto: view String) {
+    match Figura.FromJson(json.Parse(texto).Or(json.Json.Null)) {
+        Ok(f) => { Print("{Nombre(f)} {json.Encode(f).Or("")}"); },
+        Err(e) => { Print(e.Text()); }
+    }
+}
+fn Main() {
+    Leer("\"Punto\""); Leer("{{\"Radio\":7}}"); Leer("{{\"Lado\":[1,2.5]}}"); Leer("{{\"Lado\":[1]}}"); Leer("\"Radio\"");
+    Leer("{{\"Punto\":1}}"); Leer("\"Cubo\""); Leer("{{\"Lado\":[\"a\",2]}}"); Leer("7"); Leer("{{}}");
+}
