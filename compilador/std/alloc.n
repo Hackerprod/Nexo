@@ -27,8 +27,14 @@ pub struct Heap {}
 
 impl<T> Allocator<T> for Heap {
     fn Allocate(self: edit, count: view I64) -> Result<mem.RawAllocation<T>, I64> with no_io, no_suspend { return mem.TryAllocate<T>(count); }
-    fn Resize(self: edit, block: edit mem.RawAllocation<T>, count: view I64) -> Result<(), I64> with no_io, no_suspend { return mem.TryResize(edit block, count); }
-    fn Free(self: edit, block: move mem.RawAllocation<T>) with no_io, no_suspend { mem.Free(move block); }
+    fn Resize(self: edit, block: edit mem.RawAllocation<T>, count: view I64) -> Result<(), I64> with no_io, no_suspend {
+        if mem.Source(block) != 0 { Fail("este bloque lo dio otro asignador"); }
+        return mem.TryResize(edit block, count);
+    }
+    fn Free(self: edit, block: move mem.RawAllocation<T>) with no_io, no_suspend {
+        if mem.Source(block) != 0 { Fail("este bloque lo dio otro asignador"); }
+        mem.Free(move block);
+    }
 }
 
 // La del sistema con un tope de bytes. Cuenta los que están dados y no da más de `limit`.

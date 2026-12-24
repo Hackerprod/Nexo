@@ -1,0 +1,20 @@
+use std.alloc;
+use std.alloc.Allocator;
+use std.mem;
+use std.task;
+
+fn Pedir<A: Allocator<I64>>(a: edit A, n: view I64) -> Option<mem.RawAllocation<I64>> {
+    match edit a.Allocate(n) { Ok(move b) => { return Some(move b); }, Err(_) => { return None; } }
+}
+fn Soltar<A: Allocator<I64>>(a: edit A, b: move mem.RawAllocation<I64>) { edit a.Free(move b); }
+
+pub fn Probar() {
+    let tope = task.NewMutex(alloc.NewBudget(100));
+    var a = tope;
+    var b = tope;
+    let uno = Pedir(edit a, 10);
+    Print("{uno.IsSome()} {Pedir(edit b, 3).IsSome()}");
+    match move uno { Some(move x) => { Soltar(edit b, move x); }, None => { } }
+    let dos = Pedir(edit b, 12);
+    with tope.Lock() as t { Print("{dos.IsSome()} {t.Used()} {t.Peak()} {t.Limit()}"); }
+}

@@ -1,0 +1,5 @@
+// D16. Mirar dentro de un bloque, tampoco se puede en un módulo corriente.
+//! NX-E1601 `b[0]`
+use std.mem;
+fn Ver(b: view mem.RawAllocation<I64>) -> I64 { return b[0]; }
+fn Main() { }

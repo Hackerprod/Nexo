@@ -1,0 +1,4 @@
+// D16. La memoria sin iniciar solo se maneja en un módulo marcado como no comprobado.
+//! NX-E1601 `mem.Allocate<I64>(3)`
+use std.mem;
+fn Main() { let b = mem.Allocate<I64>(3); }

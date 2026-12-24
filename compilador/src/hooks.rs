@@ -493,6 +493,18 @@ pub fn prune(c: &mut Checker, f: &mut Func) {
         let ([Proj::Payload(v, 0)], Local { ty, is_ref: false, .. }) = (proj.as_slice(), &f.locals[*base as usize]) else { return false };
         matches!(c.types.get(*ty), Ty::Adt(a, _) if c.adts[*a].parts[*v as usize].len() == 1) && !c.closes(*ty)
     }).collect();
+    // Por el camino de una variante que no guarda nada, como `None`, el enum ya no tiene qué soltar: el sí y el no de
+    // cada pregunta por la variante.
+    let mut plain: HashMap<usize, (L, bool, bool)> = HashMap::new();
+    for (at, w) in f.code.windows(3).enumerate() {
+        let [Inst::Tag(t, Place { base, proj }), Inst::Bin(b, Bin::Eq, Opnd::Local(x), Opnd::Const(Const::Int(v)), _), Inst::Br(Opnd::Local(y), ..)] = w else { continue };
+        if !proj.is_empty() || t != x || b != y || !ids.contains_key(base) || !owns[*base as usize] { continue; }
+        let ty = f.locals[*base as usize].ty;
+        let Ty::Adt(a, args) = c.types.get(ty).clone() else { continue };
+        if c.closes(ty) { continue; }
+        let full: Vec<bool> = (0..c.adts[a].parts.len()).map(|k| c.parts(a, &args, k).iter().any(|t| !c.types.scalar(*t))).collect();
+        plain.insert(at + 2, (*base, !full[*v as usize], !full.iter().enumerate().any(|(k, f)| *f && k != *v as usize)));
+    }
     let mut start = vec![0u64; words];
     for (l, k) in &ids { if *l < f.params { start[k / 64] |= 1 << (k % 64); } }
     // «Puede tener valor» a la entrada de cada instrucción.
@@ -516,8 +528,10 @@ pub fn prune(c: &mut Checker, f: &mut Func) {
             Inst::Ret(_) | Inst::Fault(_) => &[],
             _ => &[pc + 1],
         };
-        for &n in next {
+        for (way, &n) in next.iter().enumerate() {
             if n >= at.len() { continue; }
+            let mut s = s.clone();
+            if let Some((l, yes, no)) = plain.get(&pc) && [*yes, *no][way] { let k = ids[l]; s[k / 64] &= !(1 << (k % 64)); }
             match &mut at[n] {
                 None => { at[n] = Some(s.clone()); work.push(n); }
                 Some(e) => {

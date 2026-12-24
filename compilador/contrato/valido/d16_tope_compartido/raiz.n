@@ -1,0 +1,5 @@
+// D16. Un solo asignador con tope para dos bloques: lo que pide uno le falta al otro, y al devolverlo vuelve a haber.
+//> true false
+//> true 96 96 100
+unsafe mod baja;
+fn Main() { baja.Probar(); }

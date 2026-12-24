@@ -1,0 +1,4 @@
+// D16. Un bloque no se muestra.
+//! NX-E1403 `b`
+unsafe mod baja;
+fn Main() { baja.Probar(); }

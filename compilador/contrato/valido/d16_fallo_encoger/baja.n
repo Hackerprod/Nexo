@@ -1,0 +1,6 @@
+use std.mem;
+pub fn Probar() {
+    var b = mem.Allocate<String>(3);
+    mem.Init(edit b, 2, "a");
+    match mem.TryResize(edit b, 2) { Ok(_) => { }, Err(_) => { } }
+}
