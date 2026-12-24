@@ -20,6 +20,7 @@ fuente .n -> lex -> parse (AST) -> check + lower (nombres, tipos, monomorfizaci�
 | `std/shared.n`, `std/persistent.n` | `Shared` y lo que se construye con él. En la IR, `TyDef::Shared`, `Unique` y `Alone` | lenguaje |
 | `src/raw.rs`, `storage.rs`, `lower/raw.rs`, `cgen/raw.rs`, `rt/nx_raw.h`, `std/mem.n`, `std/alloc.n`, `std/atomic.n` | Bloques de memoria sin iniciar, asignadores y enteros atómicos | lenguaje |
 | `src/split.rs`, `std/table.n` | Tablas por columnas | lenguaje |
+| `src/interp/quick.rs` | Atajos de `nexo run` para las funciones de texto de la biblioteca | nativo |
 | `src/fmt.rs`, `naming.rs`, `rename.rs`, `contracts.rs` | `nexo fmt`, la convención de nombres, `--fix-names` y `--add-contracts` | herramientas |
 | `src/cost.rs` | `nexo check --costs`: dónde reserva cada función y con qué certeza | lenguaje |
 | `src/notes.rs` | A qué se refiere cada nombre escrito, dicho por el comprobador si se le pide | lenguaje |
@@ -74,6 +75,16 @@ de la biblioteca de C de Linux.
   `Checker::items(t)` da el elemento de los tres; úsalo en vez de mirar `Ty::List`.
 - Un `Array` se crea con `MakeStruct`, con todos sus elementos o con ninguno. Vacío es todo a cero, y soltarlo no hace nada: por eso
   `core.MakeArray` puede crearlo así y llenarlo. `[]` solo da uno vacío dentro de la biblioteca.
+- **Texto corto.** En C un `String` son 24 bytes, y si el texto tiene 23 o menos va dentro de ellos, sin búfer. Lo dice el bit alto del último
+  byte. Por eso nada fuera de `nx_core.h` mira `p` y `n` de un `nx_str`: se leen con `nx_str_p` y `nx_str_n`, y valen mientras el valor no se
+  mueva. Un trozo corto se copia en vez de compartir memoria, y así no retiene el texto del que sale.
+- **Copiar elementos** de una vista a una lista es una instrucción, `Inst::Extend`: en C un `memcpy`, o copia a copia si el elemento lo pide.
+  Es lo que hay detrás de `xs[a..<b]` como lista, `ToList`, `Append` y `JoinLists`. La vista que le llega no presta nada (`Facts::passing`).
+- **`if c then a else b`** con los dos valores ya hechos se escribe `c ? a : b` (`cgen.rs`, `choice`), para que el compilador de C no ponga un
+  salto imposible de acertar. `Sort` cuenta con ello.
+- **Atajos de `nexo run`.** `src/interp/quick.rs` hace en Rust las funciones de texto más usadas del preámbulo, porque interpretarlas letra a
+  letra cuesta cien veces más. Mandan las de Nexo, que son las del ejecutable. Un atajo que no sabe contestar deja que se interprete. Quien
+  cambie una de esas funciones cambia su atajo; `tests/biblioteca.rs` y `tests/comparar.rs` comparan los dos motores.
 - Un `Slice` es un puntero y un tamaño (`Inst::Slice`), y se pasa por valor también con `edit` (`by_ref`): si fuera la dirección de un
   temporal, dos tareas lanzadas en un bucle verían la misma. `lower/slices.rs` lo crea donde se espera uno y apunta de dónde sale
   (`Lower::sliced`), para que los trabajos `async` lo sepan. De quién es lo lleva `loans.rs`, esté guardado donde esté.

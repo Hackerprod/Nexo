@@ -178,6 +178,7 @@ static inline int64_t nx_text_find_byte(const nx_str *s, int64_t byte, int64_t f
     return hit ? hit - p : -1;
 }
 static inline nx_str nx_text_slice(const nx_str *s, int64_t start, int64_t end) {
+    if (start == 0 && end == nx_str_n(s)) return nx_str_copy(s);
     if (start < 0 || end < start || !nx_boundary(s, start) || !nx_boundary(s, end)) return nx_str_lit("");
     return nx_str_slice(s, start, end - start);
 }

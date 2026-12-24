@@ -8,7 +8,8 @@
 - `Map` guarda la clave junto a su valor y parte de su hash en la tabla, y el hash va de ocho en ocho bytes en vez de uno en uno. `HashOf`
   da otros números que antes.
 - Copiar una lista o una parte suya se hace de una vez y con el sitio justo. Nuevo: `edit xs.Append(ys)`, con una lista, un `Array` o un trozo.
-- `Sort` hace la mitad de cuentas, y no pide otra lista a cada vuelta.
+- `Sort` tarda la tercera parte con números, y no pide otra lista a cada vuelta.
+- `nexo run` vuelve a ir deprisa con textos: `Words`, `Split`, `Trim`, `Replace`, `ToLower` y las demás de siempre se hacen de una vez.
 
 ## 0.8
 

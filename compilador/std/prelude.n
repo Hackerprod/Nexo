@@ -278,14 +278,16 @@ extend String {
     // Cambia cada `from` por `to`. Con `from` vacío no cambia nada.
     pub fn Replace(self: view, from: view String, to: view String) -> String with no_block, no_suspend, no_io {
         if from.IsEmpty() { return self; }
+        var hit = self.Find(from, 0);
+        if hit < 0 { return self; }
         var out = "";
+        Room(edit out, self.ByteLen());
         var start = 0;
-        while true {
-            let hit = self.Find(from, start);
-            if hit < 0 { break; }
+        while hit >= 0 {
             edit out.Append(Cut(self, start, hit));
             edit out.Append(to);
             start = hit + from.ByteLen();
+            hit = self.Find(from, start);
         }
         edit out.Append(Cut(self, start, self.ByteLen()));
         return out;
@@ -305,14 +307,23 @@ extend String {
             at += WidthOf(scalar);
         }
         if at == self.ByteLen() { return self; }
-        var out: Bytes = [];
-        let same = Cut(self, 0, at);
+        // Las letras de ASCII se cambian donde están. Con la primera que no lo es, se sigue carácter a carácter.
+        var out = self.ToBytes();
+        while at < Len(out) {
+            let byte = I64(out[at]);
+            let other = change(byte);
+            if byte >= 128 or other >= 128 { break; }
+            out[at] = other.WrappingU8();
+            at += 1;
+        }
+        if at == Len(out) { return out.ToText().Or(""); }
+        out = out[0..<at];
         while at < self.ByteLen() {
             let scalar = self.ScalarAt(at);
             PushScalar(edit out, change(scalar));
             at += WidthOf(scalar);
         }
-        return same.Concat(out.ToText().Or(""));
+        return out.ToText().Or("");
     }
 
     // El carácter que empieza en `at`, que tiene que ser el principio de uno.
@@ -344,6 +355,9 @@ extend String {
     fn TextStart(self: view) -> I64 {
         var at = 0;
         while true {
+            // Casi siempre es una letra: con mirar su primer byte basta.
+            let byte = ByteAt(self, at);
+            if byte > 32 and byte < 194 { return at; }
             let width = self.SpaceAt(at);
             if width == 0 { return at; }
             at += width;
@@ -353,6 +367,8 @@ extend String {
         var end = self.ByteLen();
         while end > start {
             var at = end - 1;
+            let byte = ByteAt(self, at);
+            if byte > 32 and byte < 128 { break; }
             while Follows(ByteAt(self, at)) { at -= 1; }
             if self.SpaceAt(at) == 0 { break; }
             end = at;
