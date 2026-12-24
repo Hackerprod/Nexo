@@ -40,12 +40,12 @@ s : MockResource
 nexo> Inspect(s)
 mock-resource:inspect:3:4
 nexo> var xs = [1, 2, 3]
-xs : Array<I64>
-nexo> fn Rompe(xs: edit Array<I64>) { Push(edit xs, 4); xs[99] = 1; }
+xs : List<I64>
+nexo> fn Rompe(xs: edit List<I64>) { Push(edit xs, 4); xs[99] = 1; }
 nexo> Rompe(edit xs)
-fallo: índice 99 fuera de rango (longitud 4) en entrada 13:1:51
+fallo: índice 99 fuera de rango (longitud 4) en entrada 13:1:50
 nexo> xs
-[1, 2, 3, 4] : Array<I64>
+[1, 2, 3, 4] : List<I64>
 nexo> gen fn Falla() -> I64 { yield 1; yield 1 / 0; }
 nexo> var h = Falla()
 h : generador de I64

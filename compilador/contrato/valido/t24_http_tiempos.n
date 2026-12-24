@@ -30,7 +30,7 @@ async fn Programa() -> Result<(), I64> {
         let a = r.Spawn(Callar(p));
         let b = r.Spawn(Gotear(p));
         await task.Sleep(20);
-        var todas: Array<TaskHandle<Result<String, I64>>> = [];
+        var todas: List<TaskHandle<Result<String, I64>>> = [];
         for i in 0..<10 { Push(edit todas, r.Spawn(Pedir(p))); }
         Print(await task.All(move todas));
         Print(await move a);

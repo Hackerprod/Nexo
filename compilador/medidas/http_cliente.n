@@ -22,7 +22,7 @@ async fn Uno(n: view I64) -> Result<I64, I64> {
 async fn P(c: view I64, n: view I64) {
     let t = time.Ticks();
     region r(capacity: 0) {
-        var hs: Array<TaskHandle<Result<I64, I64>>> = [];
+        var hs: List<TaskHandle<Result<I64, I64>>> = [];
         for i in 0..<c {
             Push(edit hs, r.Spawn(Uno(n)));
         }

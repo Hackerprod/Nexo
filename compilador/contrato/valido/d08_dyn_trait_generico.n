@@ -6,6 +6,6 @@ impl Convertir<String> for I64 { fn A(self: view, extra: view String) -> String 
 impl Convertir<String> for String { fn A(self: view, extra: view String) -> String { return self; } }
 fn Main() {
     let a: dyn Convertir<I64> = 5;
-    let bs: Array<dyn Convertir<String>> = ["seis", 6];
+    let bs: List<dyn Convertir<String>> = ["seis", 6];
     Print("{a.A(1)} {bs[0].A("!")} {bs[1].A("!")}");
 }

@@ -3,7 +3,7 @@ trait Animal { fn Voz(self: view) -> String; fn Patas(self: view) -> I64 { retur
 struct Perro { nombre: String; } struct Pato {}
 impl Animal for Perro { fn Voz(self: view) -> String { return "{self.nombre}: guau"; } }
 impl Animal for Pato { fn Voz(self: view) -> String { return "cua"; } fn Patas(self: view) -> I64 { return 2; } }
-struct Granja { animales: Array<dyn Animal>; }
+struct Granja { animales: List<dyn Animal>; }
 extend Granja {
     fn Mete(self: edit, a: move dyn Animal) { edit self.animales.Push(move a); }
     fn Patas(self: view) -> I64 { var n = 0; for a in self.animales { n += a.Patas(); } return n; }
@@ -14,6 +14,6 @@ fn Main() {
     edit g.Mete(Perro("Rex")); edit g.Mete(Pato());
     Print(g.Patas());
     for a in g.animales { Print(a.Voz()); }
-    let fs: Array<dyn (Call(view I64) -> I64)> = [Sumador(1), Sumador(10)];
+    let fs: List<dyn (Call(view I64) -> I64)> = [Sumador(1), Sumador(10)];
     var x = 0; for h in fs { x = h(x); } Print(x);
 }

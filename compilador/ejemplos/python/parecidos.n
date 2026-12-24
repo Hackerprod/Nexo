@@ -7,7 +7,7 @@
 pub fn Distancia(a: view String, b: view String) -> I64 with no_io {
     let x = a.Scalars();
     let y = b.Scalars();
-    var fila: Array<I64> = [];
+    var fila: List<I64> = [];
     for j in 0..=y.Len() {
         edit fila.Push(j);
     }
@@ -33,7 +33,7 @@ pub fn Distancia(a: view String, b: view String) -> I64 with no_io {
 }
 
 /// La palabra más parecida a `texto`, o `None` si ninguna está a `tope` letras o menos.
-pub fn MasParecida(texto: view String, palabras: view Array<String>, tope: view I64 = 2) -> Result<Option<String>, String> {
+pub fn MasParecida(texto: view String, palabras: view List<String>, tope: view I64 = 2) -> Result<Option<String>, String> {
     if tope < 0 {
         return Err("`tope` no puede ser negativo, y es {tope}");
     }
@@ -50,7 +50,7 @@ pub fn MasParecida(texto: view String, palabras: view Array<String>, tope: view 
 }
 
 /// Suma de comprobación Adler-32, la de zlib.
-pub fn Adler32(datos: view Array<U8>) -> U32 {
+pub fn Adler32(datos: view List<U8>) -> U32 {
     var a: U32 = 1;
     var b: U32 = 0;
     for x in datos {

@@ -27,7 +27,7 @@ async fn Mover(estado: move task.Mutex<Cuentas>, semilla: move I64) {
 }
 async fn Leer(estado: move task.Mutex<Cuentas>) -> I64 {
     var malas = 0;
-    var antes: Array<Cuentas> = [];
+    var antes: List<Cuentas> = [];
     for i in 0..<100 {
         // La copia comparte memoria con la que se sigue cambiando, y se suma sin tener nada cerrado.
         with estado.Lock() as c { Push(edit antes, c); }
@@ -44,8 +44,8 @@ async fn Programa() {
     let primera = c;
     let estado = task.NewMutex(move c);
     region r(capacity: 0, executor: migrable) {
-        var escriben: Array<TaskHandle<()>> = [];
-        var leen: Array<TaskHandle<I64>> = [];
+        var escriben: List<TaskHandle<()>> = [];
+        var leen: List<TaskHandle<I64>> = [];
         for i in 0..<3 { Push(edit escriben, r.Spawn(Mover(estado, i + 1))); Push(edit leen, r.Spawn(Leer(estado))); }
         Print(await task.All(move leen));
         Print(await task.All(move escriben));

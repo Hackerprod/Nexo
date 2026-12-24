@@ -2,7 +2,7 @@
 //> Figura.Puntos([1, 2])
 //> 3
 @derive(Format)
-enum Figura { Vacia, Puntos(Array<I64>) }
+enum Figura { Vacia, Puntos(List<I64>) }
 fn Main() {
     let a = Figura.Puntos([1, 2]);
     var b = a;

@@ -7,11 +7,14 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+mod ayuda;
+
 fn root() -> &'static Path { Path::new(env!("CARGO_MANIFEST_DIR")) }
 
 fn sources() -> Vec<PathBuf> {
-    let mut found: Vec<_> = ["../corpus/pass", "../corpus/objetivo", "ejemplos", "tests/programas", "tests/biblioteca", "contrato/valido"].iter()
-        .filter_map(|dir| std::fs::read_dir(root().join(dir)).ok())
+    let old = ayuda::migrated(&root().join("../corpus/objetivo"), "corpus-costes");
+    let mut found: Vec<_> = ["../corpus/pass", "ejemplos", "tests/programas", "tests/biblioteca", "contrato/valido"].iter().map(|d| root().join(d)).chain([old])
+        .filter_map(|dir| std::fs::read_dir(dir).ok())
         .flat_map(|dir| dir.flatten().map(|e| e.path()))
         .map(|p| if p.is_dir() { p.join("main.n") } else { p })
         .filter(|p| p.extension().is_some_and(|e| e == "n"))

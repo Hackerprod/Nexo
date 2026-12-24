@@ -36,8 +36,8 @@ enum Formula {
     Constante(F64),
     Celda(Sitio),
     Rango(Sitio, Sitio),
-    Operacion(String, Array<Formula>),
-    Funcion(String, Array<Formula>)
+    Operacion(String, List<Formula>),
+    Funcion(String, List<Formula>)
 }
 
 enum Contenido {
@@ -83,11 +83,11 @@ fn SitioDe(nombre: view String) -> Option<Sitio> {
 // ---------- Fórmulas ----------
 
 struct Lector {
-    piezas: Array<String>;
+    piezas: List<String>;
     i: I64;
 }
 
-fn Piezas(escrito: view String) -> Array<String> {
+fn Piezas(escrito: view String) -> List<String> {
     var junto = escrito;
     for signo in ["+", "-", "*", "/", "(", ")", ",", ":"] {
         junto = junto.Replace(signo, " {signo} ");
@@ -151,7 +151,7 @@ extend Lector {
             Err(_) => {}
         }
         if edit self.Pasar("(") {
-            var argumentos: Array<Formula> = [];
+            var argumentos: List<Formula> = [];
             while not edit self.Pasar(")") {
                 edit argumentos.Push(edit self.Suma()?);
                 if not edit self.Pasar(",") and self.Ver() != ")" {
@@ -241,7 +241,7 @@ extend Hoja {
     }
 
     // El valor de una celda. `camino` son las que se están calculando ahora: si se repite una, hay un ciclo.
-    fn Calcular(self: edit, s: view Sitio, camino: edit Array<Sitio>) -> Valor {
+    fn Calcular(self: edit, s: view Sitio, camino: edit List<Sitio>) -> Valor {
         match self.valores.Get(s) {
             Some(v) => {
                 return v;
@@ -277,10 +277,10 @@ extend Hoja {
         return v;
     }
 
-    fn Valores(self: edit, f: view Formula, camino: edit Array<Sitio>) -> Result<Array<F64>, Fallo> {
+    fn Valores(self: edit, f: view Formula, camino: edit List<Sitio>) -> Result<List<F64>, Fallo> {
         match f {
             Formula.Rango(a, b) => {
-                var salida: Array<F64> = [];
+                var salida: List<F64> = [];
                 for fila in math.Min(a.fila, b.fila)..=math.Max(a.fila, b.fila) {
                     for columna in math.Min(a.columna, b.columna)..=math.Max(a.columna, b.columna) {
                         let v = edit self.Calcular(Sitio(columna, fila), edit camino);
@@ -303,7 +303,7 @@ extend Hoja {
         }
     }
 
-    fn Evaluar(self: edit, f: view Formula, camino: edit Array<Sitio>) -> Result<F64, Fallo> {
+    fn Evaluar(self: edit, f: view Formula, camino: edit List<Sitio>) -> Result<F64, Fallo> {
         match f {
             Formula.Constante(n) => {
                 return Ok(n);
@@ -336,7 +336,7 @@ extend Hoja {
                 }
             },
             Formula.Funcion(nombre, argumentos) => {
-                var todos: Array<F64> = [];
+                var todos: List<F64> = [];
                 for a in argumentos {
                     for n in edit self.Valores(a, edit camino)? {
                         edit todos.Push(n);
@@ -348,7 +348,7 @@ extend Hoja {
     }
 
     fn Ver(self: edit, nombre: view String) -> Valor {
-        var camino: Array<Sitio> = [];
+        var camino: List<Sitio> = [];
         return match SitioDe(nombre) {
             Some(s) => {
                 value: edit self.Calcular(s, edit camino);
@@ -371,7 +371,7 @@ extend Hoja {
             columnas = math.Max(columnas, s.columna + 1);
             filas = math.Max(filas, s.fila + 1);
         }
-        var lineas: Array<String> = [];
+        var lineas: List<String> = [];
         for fila in 0..<filas {
             var linea = "{fila + 1}".PadStart(3);
             for columna in 0..<columnas {
@@ -384,7 +384,7 @@ extend Hoja {
     }
 }
 
-fn Resumir(nombre: view String, xs: view Array<F64>) -> Result<F64, Fallo> {
+fn Resumir(nombre: view String, xs: view List<F64>) -> Result<F64, Fallo> {
     var suma = 0.0;
     for x in xs {
         suma += x;

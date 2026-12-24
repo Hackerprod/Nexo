@@ -1,4 +1,4 @@
-// Lo que cuesta guardar versiones: `Array` y `Map` frente a los de `std.persistent`.
+// Lo que cuesta guardar versiones: `List` y `Map` frente a los de `std.persistent`.
 // nexo build versiones.n && ./versiones
 use std.persistent.{PersistentList, PersistentMap};
 use std.time;
@@ -18,11 +18,11 @@ fn Main() {
     let n = 1000000;
     var suma = 0;
     var r = Reloj(time.Ticks());
-    var xs: Array<I64> = [];
+    var xs: List<I64> = [];
     for i in 0..<n {
         Push(edit xs, i);
     }
-    edit r.Dice("Array: añadir un millón");
+    edit r.Dice("List: añadir un millón");
     var ps = PersistentList<I64>.New();
     for i in 0..<n {
         edit ps.Push(i);
@@ -31,7 +31,7 @@ fn Main() {
     for i in 0..<n {
         suma += xs[(i * 7919) % n];
     }
-    edit r.Dice("Array: leer un millón, salteados");
+    edit r.Dice("List: leer un millón, salteados");
     for i in 0..<n {
         suma += ps[(i * 7919) % n];
     }
@@ -39,7 +39,7 @@ fn Main() {
     for x in xs {
         suma += x;
     }
-    edit r.Dice("Array: recorrer");
+    edit r.Dice("List: recorrer");
     for x in ps.Items() {
         suma += x;
     }
@@ -48,13 +48,13 @@ fn Main() {
         edit ps.Set((i * 7919) % n, i);
     }
     edit r.Dice("PersistentList: cambiar un millón, sin otras versiones");
-    var enteras: Array<Array<I64>> = [];
+    var enteras: List<List<I64>> = [];
     for i in 0..<100 {
         Push(edit enteras, xs);
         xs[(i * 7919) % n] = i;
     }
-    edit r.Dice("Array: 100 veces guardar una versión y cambiar un elemento");
-    var versiones: Array<PersistentList<I64>> = [];
+    edit r.Dice("List: 100 veces guardar una versión y cambiar un elemento");
+    var versiones: List<PersistentList<I64>> = [];
     for i in 0..<1000 {
         Push(edit versiones, ps);
         edit ps.Set((i * 7919) % n, i);

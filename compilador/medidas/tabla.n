@@ -44,7 +44,7 @@ fn Saltar<L: TableLayout>(ps: view Table<Particula, L>, veces: view I64) -> F32 
     return total;
 }
 
-fn Medir<L: TableLayout>(nombre: view String, filas: view Array<Particula>, vueltas: view I64) -> Result<(), I64> {
+fn Medir<L: TableLayout>(nombre: view String, filas: view List<Particula>, vueltas: view I64) -> Result<(), I64> {
     var ps = Table<Particula, L>.FromValues(filas);
     let a = time.Ticks();
     with ps.PrepareUnique() as v {
@@ -69,7 +69,7 @@ fn Medir<L: TableLayout>(nombre: view String, filas: view Array<Particula>, vuel
 
 fn Main() -> Result<(), I64> {
     for cuantas in [1000, 1000000] {
-        var filas: Array<Particula> = [];
+        var filas: List<Particula> = [];
         for i in 0..<cuantas {
             let f = F32(i % 100);
             Push(edit filas, Particula(f, 1.0, f, 2.0, f, 3.0, 0.5, 0.25, 9.0, 0.0));

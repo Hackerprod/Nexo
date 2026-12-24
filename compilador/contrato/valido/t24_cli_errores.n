@@ -32,7 +32,7 @@ fn Orden() -> cli.Command {
     edit c.Text("clave", required: true);
     return c;
 }
-fn Probar(args: view Array<String>) {
+fn Probar(args: view List<String>) {
     match Orden().ParseFrom(args) {
         Ok(_) => {
             Print("bien");

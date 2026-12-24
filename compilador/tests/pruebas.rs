@@ -234,7 +234,7 @@ fn TestBucle() { Print(\"empieza\"); while true { } }
 fn TestPila() { Print(Abajo(0)); }
 fn Abajo(n: view I64) -> I64 { return Abajo(n + 1) + 1; }
 fn TestDespues() { }
-"), ("sub/dato.txt", "dato"), ("m.n", "fn TestMemoria() {\n    var xs: Array<String> = [];\n    while true { edit xs.Push(\"x\".Repeat(10000)); }\n}\n")]);
+"), ("sub/dato.txt", "dato"), ("m.n", "fn TestMemoria() {\n    var xs: List<String> = [];\n    while true { edit xs.Push(\"x\".Repeat(10000)); }\n}\n")]);
     let (code, out, err) = nexo(&dir, &["sub", "--timeout", "2"]);
     let lines: Vec<_> = out.lines().filter(|l| l.starts_with("  ") && !l.starts_with("   ")).collect();
     assert_eq!(lines, ["  bien   TestEscribe", "  bien   TestVacia", "  bien   TestRed", "  FALLA  TestBucle", "  FALLA  TestPila", "  bien   TestDespues"], "{out}{err}");
@@ -387,7 +387,7 @@ fn parameters_are_prepared() {
     let dir = folder("preparadas", &[("a.n", r#"use std.app;
 use std.test;
 
-struct Base { filas: Array<I64>; }
+struct Base { filas: List<I64>; }
 impl test.Fixture for Base {
     fn Prepare() -> Result<Base, app.Error> { return Ok(Base([1, 2])); }
 }

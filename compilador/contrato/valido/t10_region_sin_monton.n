@@ -1,9 +1,9 @@
 // T10 y P05. Ocupar sitio en una región cumple `no_heap_alloc`.
 //> [0, 1, 2, 3, 4]
 use std.memory;
-use std.memory.{Region, RegionArray};
+use std.memory.{Region, RegionList};
 
-fn Llena<R: Region>(xs: edit RegionArray<I64, R>, n: view I64) with no_heap_alloc, no_io {
+fn Llena<R: Region>(xs: edit RegionList<I64, R>, n: view I64) with no_heap_alloc, no_io {
     for i in 0..<n {
         Push(edit xs, i);
     }
@@ -11,7 +11,7 @@ fn Llena<R: Region>(xs: edit RegionArray<I64, R>, n: view I64) with no_heap_allo
 
 fn Main() {
     region r(capacity: 512) {
-        var xs = memory.NewArray<I64>(using: r);
+        var xs = memory.NewList<I64>(using: r);
         Llena(edit xs, 5);
         Print(xs);
     }

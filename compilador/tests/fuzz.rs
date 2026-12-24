@@ -43,7 +43,7 @@ impl Gen {
     fn name(&self, t: &T) -> String {
         match t {
             T::Int(k) => k.to_string(), T::Bool => "Bool".into(), T::Str => "String".into(),
-            T::Arr(t) => format!("Array<{}>", self.name(t)), T::Opt(t) => format!("Option<{}>", self.name(t)),
+            T::Arr(t) => format!("List<{}>", self.name(t)), T::Opt(t) => format!("Option<{}>", self.name(t)),
             T::Struct(i) => format!("S{i}"), T::Enum(i) => format!("E{i}"),
         }
     }

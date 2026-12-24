@@ -7,13 +7,13 @@ struct Punto {
     y: I64;
 }
 
-const pares: Array<I64> = comptime [2, 4, 6];
+const pares: List<I64> = comptime [2, 4, 6];
 
 trait Forma {
     fn Area(self: view) -> I64;
 }
 
-fn Suma(xs: view Array<I64>) -> I64 with no_alloc {
+fn Suma(xs: view List<I64>) -> I64 with no_alloc {
     var s = 0;
     for x in xs {
         s += x;
@@ -21,7 +21,7 @@ fn Suma(xs: view Array<I64>) -> I64 with no_alloc {
     return s;
 }
 
-fn Hasta(n: view I64) -> Array<I64> {
+fn Hasta(n: view I64) -> List<I64> {
     var out = [0];
     for i in 1..<n {
         edit out.Push(i);
@@ -43,7 +43,7 @@ gen fn Cuenta(n: view I64) -> I64 {
     }
 }
 
-fn Mayor<T: Order and Copy>(xs: view Array<T>) -> T {
+fn Mayor<T: Order and Copy>(xs: view List<T>) -> T {
     var m = xs[0];
     for x in xs {
         if x > m {
@@ -53,7 +53,7 @@ fn Mayor<T: Order and Copy>(xs: view Array<T>) -> T {
     return m;
 }
 
-fn Total<F: Forma>(formas: view Array<F>) -> I64 {
+fn Total<F: Forma>(formas: view List<F>) -> I64 {
     var s = 0;
     for f in formas {
         s += f.Area();
@@ -62,14 +62,14 @@ fn Total<F: Forma>(formas: view Array<F>) -> I64 {
 }
 
 fn Llena<R: memory.Region>(using: view R, n: view I64) -> I64 with no_heap_alloc {
-    var lista = memory.NewArray<I64, R>(using);
+    var lista = memory.NewList<I64, R>(using);
     for i in 0..<n {
         edit lista.Push(i);
     }
     return lista.Len();
 }
 
-fn Hanoi(n: view I64) -> Array<I64> {
+fn Hanoi(n: view I64) -> List<I64> {
     if n == 0 {
         return [];
     }
@@ -90,7 +90,7 @@ fn Main() {
         Print(Llena(r, 5));
     }
     Print(Hanoi(3));
-    let doble = fn [](n: view I64) -> Array<I64> {
+    let doble = fn [](n: view I64) -> List<I64> {
         return [n, n];
     };
     Print(doble(4));

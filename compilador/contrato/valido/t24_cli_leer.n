@@ -19,7 +19,7 @@ fn Orden() -> cli.Command {
     edit c.Text("excluir", short: "x", many: true);
     return c;
 }
-fn Mostrar(args: view Array<String>) {
+fn Mostrar(args: view List<String>) {
     match Orden().ParseFrom(args) {
         Ok(v) => {
             Print("{v.Text("origen")} {v.Text("destino")} {v.Int("veces")} {v.Float("pausa")} {v.Flag("forzar")} {v.Flag("ver")} {v.Text("modo")} {v.List("excluir")} {v.Has("destino")} {v.Get("excluir")}");

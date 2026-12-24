@@ -1,5 +1,5 @@
 // D08. Dos parámetros constantes distintos son dos tipos distintos.
 //! NX-E0102 `a`
-struct Bloque<T, tamano: I64> { datos: Array<T> }
+struct Bloque<T, tamano: I64> { datos: List<T> }
 fn F(b: view Bloque<I64, tamano: 8>) { }
 fn Main() { let a: Bloque<I64, tamano: 4> = Bloque([]); F(a); }

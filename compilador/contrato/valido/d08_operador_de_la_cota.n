@@ -2,7 +2,7 @@
 //> u8 f32
 struct K { }
 impl Mul<U8> for K { type Output = String; fn Mul(self: view, x: view U8) -> String { return "u8"; } }
-impl Mul<I64> for K { type Output = Array<I64>; fn Mul(self: view, x: view I64) -> Array<I64> { return [x]; } }
+impl Mul<I64> for K { type Output = List<I64>; fn Mul(self: view, x: view I64) -> List<I64> { return [x]; } }
 impl Mul<F32> for K { type Output = String; fn Mul(self: view, x: view F32) -> String { return "f32"; } }
 impl Mul<F64> for K { type Output = String; fn Mul(self: view, x: view F64) -> String { return "f64"; } }
 fn G<T: Mul<U8>>(t: view T) -> T.Output { return t * 2; }

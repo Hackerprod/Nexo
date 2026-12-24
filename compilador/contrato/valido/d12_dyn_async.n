@@ -78,7 +78,7 @@ async fn Quieto(f: view dyn Fuente) -> I64 with no_io {
 }
 
 async fn Todo() {
-    var fs: Array<dyn Fuente> = [Lenta(ms: 3, quedan: 100), Rapida("rápida")];
+    var fs: List<dyn Fuente> = [Lenta(ms: 3, quedan: 100), Rapida("rápida")];
     for f in fs {
         Print("{f.Nombre()}: {await f.Leer(1)} {await f.Doble()}");
     }

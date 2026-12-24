@@ -7,14 +7,14 @@ struct Opaco { x: I64 }
 @derive(JsonEncode, JsonDecode)
 struct Pagina<T, C> {
     @json(name: "items")
-    datos: Array<T>;
+    datos: List<T>;
     @json(skip)
     cache: Option<C>;
     @json(skip)
     primero: Option<T>;
 }
 @derive(JsonEncode, JsonDecode)
-struct Nodo { hijos: Array<Nodo>; @json(skip) mayor: Option<Array<Nodo>>; }
+struct Nodo { hijos: List<Nodo>; @json(skip) mayor: Option<List<Nodo>>; }
 fn Main() -> Result<(), I64> {
     let p: Pagina<I64, Opaco> = Pagina([1, 2], Some(Opaco(1)), Some(1));
     let texto = json.Encode(p)?;

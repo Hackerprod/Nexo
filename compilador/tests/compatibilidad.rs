@@ -3,15 +3,20 @@
 //! `tests/compatibilidad/<versión>/x.salida` es lo que escribió aquella versión: el código, la
 //! salida y, detrás de `--- errores`, la de errores. No se vuelve a generar. Los programas que
 //! incumplían el contrato y ahora se rechazan no están aquí: van en `NOVEDADES.md`.
+//!
+//! Los de antes de la 0.8 llaman `Array` a la lista: primero los pone al día `nexo fmt --migrate`, como haría su
+//! autor, y así se comprueba también esa orden.
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
+
+mod ayuda;
 
 #[test]
 fn old_programs_still_do_the_same() {
     let (mut count, mut wrong) = (0, vec![]);
     for version in std::fs::read_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/compatibilidad")).unwrap() {
-        let folder = version.unwrap().path();
+        let folder = ayuda::migrated(&version.unwrap().path(), "compatibilidad");
         for e in std::fs::read_dir(&folder).unwrap() {
             let path = e.unwrap().path();
             if path.extension().is_none_or(|x| x != "n") { continue; }

@@ -85,7 +85,7 @@ columna de la derecha dice qué prueba lo sostiene o qué falta.
 | Línea de órdenes con ayuda y argumentos | Hecho | Filas de `std.cli` en «Biblioteca esencial» |
 | `std.test`: aserciones, fixtures, ejemplos, negativos de compilación, aislamiento y salida estructurada (§6.7) | Hecho | `tests/pruebas.rs`: cada prueba en su proceso, con su tiempo y su memoria máximos, con su carpeta y sin red; parámetros con `test.Fixture`; archivos `// compile_fail`; `nexo test --doc` y `--json`; pruebas `async`, que lanzan tareas |
 | Registro básico en la consola | Hecho | Filas de `std.log` en «Biblioteca esencial». Desde varias tareas, en F5 |
-| Copiar solo al cambiar, con cuenta local (D09, T18 en un hilo) | Hecho, a petición | `Shared`, `PersistentList` y `PersistentMap`: filas D09 y T13. Los textos también. Un `Array` tiene siempre un dueño, así que cambiarlo no reserva por sorpresa: es la salida que F3 prevé, colecciones cómodas y búferes únicos por separado |
+| Copiar solo al cambiar, con cuenta local (D09, T18 en un hilo) | Hecho, a petición | `Shared`, `PersistentList` y `PersistentMap`: filas D09 y T13. Los textos también. Una `List` tiene siempre un dueño, así que cambiarlo no reserva por sorpresa: es la salida que F3 prevé, colecciones cómodas y búferes únicos por separado |
 | Comparar con una cuenta siempre atómica (D09) | Hecho | `medidas/contador.sh`: guardar una versión y cambiar un elemento, 2,9 µs con la local y 4,5 con la atómica; soltar mil versiones, 1,5 ms y 3,4; llenar un mapa, un 20 % más; leer, igual |
 | La caché se invalida cuando debe (T09) | Hecho | Hace falta: sin ella, un cambio en 100.000 líneas tardaba 36 s en Linux, casi todo del compilador de C. `nexo build --debug` guarda cada parte con la huella de su C, del compilador y de sus opciones. `tests/escala.rs` hace quince clases de cambio, de traits, efectos, valores por defecto, tipos, lo derivado y otro paquete, y compara cada vez con `nexo run`, que no usa caché; también otras opciones y un objeto roto |
 | Compilación a escala (T26) | Hecho para F2 | `medidas/escala.md`: 10.000 y 100.000 líneas de un corpus sintético variado, con desglose, p95, memoria y ocho clases de cambio. Todas las puertas de §4.3 se pasan y, salvo compilar optimizado 100.000 líneas de golpe, también se llega a las metas. Queda para F6 el proyecto de verdad de ese tamaño |
@@ -147,7 +147,7 @@ Lo que el roadmap pide a esta fase y ya se ha hecho. Lo que falta está detrás.
 | T11 | Una vista exclusiva: nadie más mira la tabla, y la vista no sale de su bloque | CUMPLE | `t11_copia_independiente` `t11_leer_durante_la_vista` `t11_dos_vistas` `t11_crecer_durante_la_vista` `t11_vista_que_escapa` `t11_entregar_la_vista` `t11_closure_que_guarda_la_vista` `t11_vista_de_let` `t11_vista_sin_with` `t11_with_de_otra_cosa` |
 | T04 y T11 | Preparar la vista y cambiar por ella no reserva; crecer sí, y `no_alloc` lo rechaza | CUMPLE | `t11_vista_sin_reserva` `t04_tabla_que_crece_sin_reservar` |
 | T11 y D10 | Un valor de un mapa se mira y se cambia en su sitio, sin copiarlo, y mientras tanto nadie más toca el mapa | CUMPLE | `t11_mapa_en_su_sitio` `t11_mapa_mientras_se_cambia` `t11_mapa_solo_para_leer` |
-| T10 | Regiones por bloque: se leen como un Array, se devuelven enteras y la capacidad agotada se ve | CUMPLE | `t10_region` `t10_region_con_textos` `t10_region_llena` `t10_region_negativa` `t10_regiones_anidadas` |
+| T10 | Regiones por bloque: se leen como una lista, se devuelven enteras y la capacidad agotada se ve | CUMPLE | `t10_region` `t10_region_con_textos` `t10_region_llena` `t10_region_negativa` `t10_regiones_anidadas` |
 | T10 | Nada de una región sale de ella: directo, en un campo, un error, una closure, un `value:`, un generador u otra región | CUMPLE | `t10_escape_directo` `t10_escape_a_region_ajena` `t10_escape_en_campo` `t10_escape_en_error` `t10_escape_en_closure` `t10_closure_que_presta` `t10_escape_en_valor` `t10_generador_con_region` `t10_mezclar_regiones` `t10_guardar_la_region` `t10_soltar_la_region` `t10_lista_que_no_es_array` `t10_dos_veces_la_misma` `t10_region_inventada` |
 | T10 y P05 | `no_alloc` cuenta las regiones y `no_heap_alloc` no | CUMPLE | `t10_region_sin_monton` `t10_no_alloc_en_region` `t10_abrir_sin_reservar` |
 | T03 | Arenas: un identificador viejo o de otra arena no llega a ningún nodo, tampoco al agotar las generaciones | CUMPLE | `t03_arena` `t03_generaciones_agotadas` `t03_fabricar_identificador` `t03_identificador_de_otro_tipo` `t03_copiar_arena` `t03_cambiar_dentro_de_edit` |
@@ -171,7 +171,7 @@ D03. Para otra forma, el `impl` se escribe a mano, y `nexo check --expand` da el
 El SIMD lo pone el compilador de C, que en `Soa` junta varias filas por instrucción cuando el resultado es el mismo. No hay
 instrucciones escritas a mano: el contrato pide que se admita, no una forma de escribirlo.
 
-De D09, un `Array` tiene siempre un solo dueño: copiarlo lo copia, y cambiarlo nunca reserva por sorpresa. Quien quiere
+De D09, una `List` tiene siempre un solo dueño: copiarlo lo copia, y cambiarlo nunca reserva por sorpresa. Quien quiere
 compartir lo dice con `Shared`, que lleva la cuenta sin atómicos salvo en los programas con varios hilos.
 
 ## F5: concurrencia
@@ -222,7 +222,7 @@ ni una carrera ni una fuga. Contar primos con 4 procesadores tarda 3,3 veces men
 
 De D09 se toma el camino más simple de los que admite: en un programa que reparte entre hilos todas las cuentas son atómicas, y
 en los demás, ninguna. Así una cuenta nunca se toca de las dos formas, y publicar no copia nada. Lo que cuesta está medido arriba, en F2.
-Un `Array` se copia al dárselo a una tarea, o se presta, o se entrega con `move`, que no copia.
+Una `List` se copia al dárselo a una tarea, o se presta, o se entrega con `move`, que no copia.
 
 Donde esto se aparta de D12:
 
@@ -282,7 +282,7 @@ Del 24 de diciembre, al hacer los enteros. F0-D16 (R18) nombra las operaciones y
   `TryShiftLeft` y `TryShiftRight`, como `TryAdd`.
 - `std.core.U8(n)` y las demás son las de D16; `x.TryU8()` hace lo mismo desde cualquier número. D16 escribe `Err(1)` y aquí es
   `Err(30)`, el «no cabe» de `TryAdd`: el 1 ya es el final de la entrada, y un bucle que lee números se pararía sin avisar.
-- `Bytes` es otro nombre de `Array<U8>`, y no un tipo aparte: así tiene ya todo lo de una lista, y es lo que Python recibe como `bytes`.
+- `Bytes` es otro nombre de `List<U8>`, y no un tipo aparte: así tiene ya todo lo de una lista, y es lo que Python recibe como `bytes`.
 
 Tomada por el propietario el 24 de diciembre: no se dedica más tiempo a que otros lenguajes usen Nexo ni al revés, ni a editores.
 

@@ -21,7 +21,7 @@ struct Opciones {
 
 // Anota lo que se crea y, si algo falla a medias, lo dice al cerrarse.
 struct Diario {
-    creados: Array<String>;
+    creados: List<String>;
     terminado: Bool;
 }
 
@@ -41,9 +41,9 @@ extend Diario {
     }
 }
 
-fn LeerOpciones(args: view Array<String>) -> Result<Opciones, app.Error> {
+fn LeerOpciones(args: view List<String>) -> Result<Opciones, app.Error> {
     var o = Opciones("textos", "salida", false);
-    var sueltos: Array<String> = [];
+    var sueltos: List<String> = [];
     for a in args {
         match a {
             "--borradores" => {
@@ -63,8 +63,8 @@ fn LeerOpciones(args: view Array<String>) -> Result<Opciones, app.Error> {
 }
 
 // Recorre la carpeta y las de dentro. Devuelve rutas relativas, ordenadas.
-fn Encontrar(raiz: view String, dentro: view String = "") -> Result<Array<String>, app.Error> {
-    var salida: Array<String> = [];
+fn Encontrar(raiz: view String, dentro: view String = "") -> Result<List<String>, app.Error> {
+    var salida: List<String> = [];
     let carpeta = if dentro == "" then raiz else "{raiz}/{dentro}";
     for nombre in fs.ListDir(carpeta)? {
         let relativa = if dentro == "" then nombre else "{dentro}/{nombre}";
@@ -95,7 +95,7 @@ fn Asegurar(ruta: view String) -> Result<(), app.Error> {
 
 fn Generar(o: view Opciones) -> Result<I64, app.Error> {
     var diario = Diario([], false);
-    var paginas: Array<Pagina> = [];
+    var paginas: List<Pagina> = [];
     for ruta in Encontrar(o.origen)? {
         let d = markdown.Analizar(fs.ReadText("{o.origen}/{ruta}")?);
         if d.Meta("borrador") == Some("si") and not o.borradores {
@@ -103,7 +103,7 @@ fn Generar(o: view Opciones) -> Result<I64, app.Error> {
         }
         edit paginas.Push(Pagina(ruta: "{ruta.RemoveSuffix(".md")}.html", documento: d));
     }
-    var porEtiqueta = map.New<String, Array<Pagina>>();
+    var porEtiqueta = map.New<String, List<Pagina>>();
     for p in paginas {
         let destino = "{o.destino}/{p.ruta}";
         Asegurar(destino)?;

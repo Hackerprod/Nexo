@@ -9,7 +9,7 @@ use std.log;
 struct Busqueda {
     texto: String;
     sinMayusculas: Bool;
-    extensiones: Array<String>;
+    extensiones: List<String>;
 }
 
 fn Coincide(b: view Busqueda, linea: view String) -> Bool {

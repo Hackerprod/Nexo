@@ -39,7 +39,9 @@ impl Checker {
     /// ¿Es este `Array` la lista de antes? Entonces lo apunta.
     pub fn was_list(&self, m: usize, n: &Ident) -> bool {
         let Some(x) = &self.old else { return false };
-        x.borrow_mut().insert((self.modules[m].file, n.span.start), (n.span.end, "List"));
+        // Lo que escribe el compilador por su cuenta no está así en ningún archivo.
+        let file = self.modules[m].file;
+        if self.files[file as usize].1.get(n.span.start as usize..n.span.end as usize) == Some("Array") { x.borrow_mut().insert((file, n.span.start), (n.span.end, "List")); }
         true
     }
     /// `Array<I64>` ya no dice nada por sí solo (D16 R09).
@@ -74,8 +76,6 @@ impl Checker {
             let new = if method { METHODS.iter().find(|x| x.0 == text).map(|x| x.1) } else { ITEMS.iter().find(|x| x.1 == text).map(|x| x.2) };
             if let Some(new) = new { out.insert((*f, *start), (*end, new)); }
         }
-        // Lo que escribe el compilador por su cuenta no está en ningún archivo.
-        out.retain(|(f, start), (end, _)| ITEMS.iter().map(|x| x.1).chain(METHODS.iter().map(|x| x.0)).chain(["Array"]).any(|n| self.files[*f as usize].1.get(*start as usize..*end as usize) == Some(n)));
         out
     }
 }

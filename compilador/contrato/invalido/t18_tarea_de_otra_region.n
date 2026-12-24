@@ -2,7 +2,7 @@
 //! NX-E1109 `Recoger(move a)`
 use std.memory
 async fn Uno() -> I64 { return 1; }
-async fn Recoger<R: memory.Region>(x: move Array<TaskHandle<I64, R>>) -> I64 { return Len(x); }
+async fn Recoger<R: memory.Region>(x: move List<TaskHandle<I64, R>>) -> I64 { return Len(x); }
 async fn Caso() {
     region q(capacity: 0) {
         let a = [q.Spawn(Uno())];

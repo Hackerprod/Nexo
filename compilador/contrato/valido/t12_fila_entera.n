@@ -41,12 +41,12 @@ use std.table.{Table, TableLayout, UniqueTableView, Soa, Aos};
 struct Fila {
     id: I64;
     nombre: String;
-    notas: Array<I64>;
+    notas: List<I64>;
     peso: F64;
 }
 
 struct Grupo {
-    tablas: Array<Table<Fila, layout: Soa>>;
+    tablas: List<Table<Fila, layout: Soa>>;
 }
 
 fn Hacer(i: view I64) -> Fila {
@@ -124,7 +124,7 @@ fn Main() {
     Todo(edit a);
     Print("---");
     Todo(edit s);
-    Print(a.ToArray() == s.ToArray());
+    Print(a.ToList() == s.ToList());
     var g = Grupo([s, s]);
     var k = 0;
     with g.tablas[k].PrepareUnique() as v {

@@ -21,12 +21,12 @@ trait Forma {
     fn Area(self: view) -> I64;
     fn Escalar(self: view, por: view I64 = 2, mas: view I64 = 0) -> dyn Forma;
     fn Mayor(self: view, otra: view dyn Forma) -> Bool { return self.Area() > otra.Area(); }
-    fn Partes(self: view) -> Array<dyn Forma> { return []; }
+    fn Partes(self: view) -> List<dyn Forma> { return []; }
 }
 @derive(Format)
 struct Cuadro { lado: I64; }
 impl Forma for Cuadro { fn Area(self: view) -> I64 { return self.lado * self.lado; } fn Escalar(self: view, por: view I64, mas: view I64) -> dyn Forma { return Cuadro(self.lado * por + mas); } }
-impl Forma for I64 { fn Area(self: view) -> I64 { return self; } fn Escalar(self: view, por: view I64, mas: view I64) -> dyn Forma { return self * por + mas; } fn Partes(self: view) -> Array<dyn Forma> { return [self, Cuadro(self)]; } }
+impl Forma for I64 { fn Area(self: view) -> I64 { return self; } fn Escalar(self: view, por: view I64, mas: view I64) -> dyn Forma { return self * por + mas; } fn Partes(self: view) -> List<dyn Forma> { return [self, Cuadro(self)]; } }
 const FIJO: dyn (Copy and Num) = comptime 5;
 trait Num { fn N(self: view) -> I64; }
 impl Num for I64 { fn N(self: view) -> I64 { return self; } }
@@ -35,7 +35,7 @@ struct Caja { f: dyn Forma; n: I64; }
 struct Vista { x: dyn (Format and Forma); }
 struct Log { t: String; }
 impl Resource for Log { fn Close(self: edit) { Print("log {self.t}"); } }
-gen fn Areas(xs: move Array<dyn Forma>) -> I64 { let extra: dyn Forma = 100; for x in xs { yield x.Area(); } yield extra.Area(); }
+gen fn Areas(xs: move List<dyn Forma>) -> I64 { let extra: dyn Forma = 100; for x in xs { yield x.Area(); } yield extra.Area(); }
 fn Hacer<T: Forma>(x: move T) -> dyn (Call() -> I64) { return fn [move x]() { return x.Area(); }; }
 struct Doble<T> { dentro: T; }
 impl<T: Forma> Forma for Doble<T> { fn Area(self: view) -> I64 { return self.dentro.Area() * 2; } fn Escalar(self: view, por: view I64, mas: view I64) -> dyn Forma { return self.dentro.Escalar(por, mas); } }
@@ -58,10 +58,10 @@ fn Main() {
     for n in Areas([Cuadro(1), 2]) { Print(n); }
     let h = Hacer(Doble(Cuadro(3)));
     Print(h());
-    let logs: Array<dyn Resource> = [Log("uno"), Log("dos")];
+    let logs: List<dyn Resource> = [Log("uno"), Log("dos")];
     Print(Len(logs));
     let n = 3;
     match n { x if x == 3 => { Print("nueve"); }, _ => { Print("no"); } }
-    let j: Array<dyn json.JsonEncode> = [1, "dos", true, [1, 2]];
+    let j: List<dyn json.JsonEncode> = [1, "dos", true, [1, 2]];
     Print(json.Encode(j));
 }

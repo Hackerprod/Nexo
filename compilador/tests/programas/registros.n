@@ -53,7 +53,7 @@ fn Convertir(linea: view I64, texto: view String) -> Result<Lectura, I64> {
 }
 
 fn Main() -> Result<(), I64> {
-    var registros: Array<Registro> = [];
+    var registros: List<Registro> = [];
     for numero in 1..=maxLineas {
         let siguiente = console.ReadLine()?;
         match move siguiente {

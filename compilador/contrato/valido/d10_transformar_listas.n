@@ -24,7 +24,7 @@ fn Main() {
     Print(gente.Map(nombre));
     edit gente.SortBy(fn(p: view) { return p.edad; }, descending: true);
     Print(gente.Map(nombre));
-    var vacia: Array<I64> = [];
+    var vacia: List<I64> = [];
     edit vacia.SortBy(Doble);
     Print("{[1, 2, 3].Map(Doble)} {vacia.Map(Doble)} {vacia}");
     // Lo que no se copia también se ordena. La clave se pide una vez por elemento.

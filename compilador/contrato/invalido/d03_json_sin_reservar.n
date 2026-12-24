@@ -2,6 +2,6 @@
 //! NX-E0412 `no_alloc`
 use std.json;
 @derive(JsonDecode)
-struct S { x: Array<I64> }
+struct S { x: List<I64> }
 fn Leer(j: view json.Json) -> Result<S, json.DecodeError> with no_alloc { return S.FromJson(j); }
 fn Main() { }

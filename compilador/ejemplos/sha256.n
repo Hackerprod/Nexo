@@ -8,8 +8,8 @@ use std.map;
 use std.math;
 use std.text;
 
-fn Primos(cuantos: view I64) -> Array<I64> {
-    var primos: Array<I64> = [];
+fn Primos(cuantos: view I64) -> List<I64> {
+    var primos: List<I64> = [];
     var n = 2;
     while primos.Len() < cuantos {
         if primos.Filter(fn(p: view) {
@@ -28,10 +28,10 @@ fn Decimales(n: view I64, cubica: view Bool) -> U32 {
     return U32((raiz - math.Floor(raiz)) * 4294967296.0);
 }
 
-const constantes: Array<U32> = comptime Primos(64).Map(fn(p: view) {
+const constantes: List<U32> = comptime Primos(64).Map(fn(p: view) {
     return Decimales(p, cubica: true);
 });
-const inicio: Array<U32> = comptime Primos(8).Map(fn(p: view) {
+const inicio: List<U32> = comptime Primos(8).Map(fn(p: view) {
     return Decimales(p, cubica: false);
 });
 
@@ -47,7 +47,7 @@ fn Huella(datos: view Bytes) -> Bytes {
         edit mensaje.Push(bits.ShiftRight(56 - 8 * i).WrappingU8());
     }
     var h = inicio;
-    var w: Array<U32> = [];
+    var w: List<U32> = [];
     for i in 0..<64 {
         edit w.Push(0);
     }
@@ -97,7 +97,7 @@ fn Huella(datos: view Bytes) -> Bytes {
     return salida;
 }
 
-const cifras: Array<String> = comptime "0123456789abcdef".Graphemes();
+const cifras: List<String> = comptime "0123456789abcdef".Graphemes();
 
 fn Hexadecimal(datos: view Bytes) -> String {
     return text.Join(datos.Map(fn(b: view) {
@@ -106,7 +106,7 @@ fn Hexadecimal(datos: view Bytes) -> String {
 }
 
 fn Main() -> Result<(), app.Error> {
-    var iguales = map.New<Bytes, Array<String>>();
+    var iguales = map.New<Bytes, List<String>>();
     for ruta in cli.Args() {
         let huella = Huella(fs.ReadBytes(ruta)?);
         Print("{Hexadecimal(huella)}  {ruta}");

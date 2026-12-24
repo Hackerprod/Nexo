@@ -1,4 +1,4 @@
 // D10. Una porción de textos, y de una lista dentro de un struct.
 //> [b, c]
-struct S { xs: Array<String> }
+struct S { xs: List<String> }
 fn Main() { let s = S(["a", "b", "c"]); Print(s.xs[1..=2]); }

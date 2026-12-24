@@ -200,15 +200,15 @@ fn spaces_and_punctuation() {
     case("// solo\n\n\n\n// notas  ", "// solo\n\n// notas\n");
     case("use std.fs\nuse std.table.{Table,Row as Fila}\n\n\nmod red\n", "use std.fs;\nuse std.table.{Table, Row as Fila};\n\nmod red;\n");
     case("const a:I64=comptime - 5+3*2\nfn F(){}\nfn G(){}", "const a: I64 = comptime -5 + 3 * 2;\n\nfn F() {}\n\nfn G() {}\n");
-    case("@derive(Format,Copy) pub struct P<T:Copy and Format,n:I64>{pub X:T,y:Array<Array<T>>}", "@derive(Format, Copy)\npub struct P<T: Copy and Format, n: I64> {\n    pub X: T;\n    y: Array<Array<T>>;\n}\n");
+    case("@derive(Format,Copy) pub struct P<T:Copy and Format,n:I64>{pub X:T,y:List<List<T>>}", "@derive(Format, Copy)\npub struct P<T: Copy and Format, n: I64> {\n    pub X: T;\n    y: List<List<T>>;\n}\n");
     case("enum E{A,B(I64,Bool),}", "enum E {\n    A,\n    B(I64, Bool)\n}\n");
     case("trait T{type Item:Copy;fn F(self:view)->I64;}\nimpl T for I64{type Item=I64;fn F(self:view)->I64{return self;}}",
         "trait T {\n    type Item: Copy;\n    fn F(self: view) -> I64;\n}\n\nimpl T for I64 {\n    type Item = I64;\n    fn F(self: view) -> I64 {\n        return self;\n    }\n}\n");
     case("@link(\"m\") unsafe mod c;\n@close(\"cerrar\") struct Nodo;", "@link(\"m\")\nunsafe mod c;\n@close(\"cerrar\")\nstruct Nodo;\n");
     case("fn F<T>(f:edit T,n:view I64=4)->Result<(),I64> with no_io,no_alloc where T:CallMut(x:view I64)->I64 with{call(no_io,no_block)}{}",
         "fn F<T>(f: edit T, n: view I64 = 4) -> Result<(), I64> with no_io, no_alloc where T: CallMut(x: view I64) -> I64 with {call(no_io, no_block)} {}\n");
-    case("type R=B<I64,tamano:-4>\nfn F(){let a:Array<I64>=[]\nlet b=a[0]<b and c>d;let f=G<I64>(1);let c:B<Array<I64>>=x}\n".replace("=x}", "=x;}").as_str(),
-        "type R = B<I64, tamano: -4>;\n\nfn F() {\n    let a: Array<I64> = [];\n    let b = a[0] < b and c > d;\n    let f = G<I64>(1);\n    let c: B<Array<I64>> = x;\n}\n");
+    case("type R=B<I64,tamano:-4>\nfn F(){let a:List<I64>=[]\nlet b=a[0]<b and c>d;let f=G<I64>(1);let c:B<List<I64>>=x}\n".replace("=x}", "=x;}").as_str(),
+        "type R = B<I64, tamano: -4>;\n\nfn F() {\n    let a: List<I64> = [];\n    let b = a[0] < b and c > d;\n    let f = G<I64>(1);\n    let c: B<List<I64>> = x;\n}\n");
 }
 
 #[test]

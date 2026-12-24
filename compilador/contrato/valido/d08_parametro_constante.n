@@ -1,6 +1,6 @@
 // D08. Un tipo con un parámetro constante: dos tamaños son dos tipos.
 //> 4 8
-struct Bloque<T, tamano: I64> { datos: Array<T> }
+struct Bloque<T, tamano: I64> { datos: List<T> }
 extend Bloque<T, tamano> { fn Capacidad(self: view) -> I64 { return tamano; } }
 fn Nuevo<T, tamano: I64>() -> Bloque<T, tamano> { return Bloque([]); }
 fn Main() {

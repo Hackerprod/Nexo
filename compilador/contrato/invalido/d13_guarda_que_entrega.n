@@ -1,4 +1,4 @@
 // D13 §4. Una guarda no se lleva nada.
 //! NX-E1305 `move xs`
-fn Largo(xs: move Array<I64>) -> I64 { return Len(xs); }
+fn Largo(xs: move List<I64>) -> I64 { return Len(xs); }
 fn Main() { let xs = [1]; match 1 { n if Largo(move xs) == n => { }, _ => { } } }

@@ -2,5 +2,5 @@
 //> [1, 2, 3]
 struct Tres { n: I64 }
 impl Iterator for Tres { type Item = I64; fn Next(self: edit) -> Option<I64> { if self.n == 3 { return None; } self.n += 1; return Some(self.n); } }
-fn Juntar<I: Iterator>(it: move I) -> Array<I.Item> { var out: Array<I.Item> = []; for x in move it { Push(edit out, move x); } return out; }
+fn Juntar<I: Iterator>(it: move I) -> List<I.Item> { var out: List<I.Item> = []; for x in move it { Push(edit out, move x); } return out; }
 fn Main() { Print(Juntar(Tres(0))); }

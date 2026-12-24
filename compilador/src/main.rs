@@ -236,8 +236,9 @@ fn format(args: &[String]) -> u8 {
         return 2;
     }
     if old {
+        // Solo eso: la forma es otra cosa, y mezclarlas esconde lo que ha cambiado.
         let c = migrate(&files, only_check);
-        if c != 0 && !only_check { return c; }
+        if c != 0 && !only_check || !names && !contracts { return code.max(c); }
         code = code.max(c);
     }
     if names {

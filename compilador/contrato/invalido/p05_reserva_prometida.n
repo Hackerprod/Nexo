@@ -1,4 +1,4 @@
 // P05. Promete no reservar y reserva.
 //! NX-E0412 `no_alloc`
-fn F() -> Array<I64> with no_alloc { return [1]; }
+fn F() -> List<I64> with no_alloc { return [1]; }
 fn Main() { Print(F()); }
