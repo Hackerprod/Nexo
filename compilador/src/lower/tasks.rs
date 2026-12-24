@@ -36,6 +36,7 @@ impl Lower<'_> {
         let mut kept: Vec<Borrow> = self.borrows.split_off(mark).into_iter().filter(|b| b.why == PENDING || b.why == closures::LENT).collect();
         for (a, m) in args.iter().zip(modes) {
             match a {
+                IArg::Ref(p) if self.fixed.contains(&p.base) => {}
                 IArg::Ref(p) => {
                     if self.lent.iter().any(|x| p.proj.is_empty() && x.0 == p.base) || self.row_at(p) { return self.err(s, "NX-E1205", "una fila de esta tabla no existe entera en memoria, y el trabajo la usaría después").help2("dale una copia: `var fila = tabla.Row(i)`"); }
                     let base = self.root(p.base);

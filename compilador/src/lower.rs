@@ -131,6 +131,8 @@ pub struct Lower<'c> {
     /// Los grupos de tareas de las regiones abiertas, y lo que esas tareas tienen prestado.
     crews: Vec<tasks::Crew>,
     spawned: Vec<(u32, Borrow)>,
+    /// Locales que tienen una constante.
+    fixed: std::collections::HashSet<L>,
     /// A dónde apunta cada puntero sin sitio propio.
     origins: std::collections::HashMap<L, L>,
     /// Qué función ejecuta cada futuro, si se sabe.
@@ -269,7 +271,7 @@ impl<'c> Lower<'c> {
             c, module, file, env, locals: vec![], code: vec![], locs: vec![], at: Span::default(), vars: vec![], barrier: 0, cleanup: vec![],
             borrows: vec![], released: vec![], loops: vec![], targets: vec![], ret: None, gen_item: None, dead: false, first: None, tainted: false, captured: 0, building: false, depth: 0, block_vars: 0, changes_own: Default::default(), names: vec![], given: vec![], draft: Draft::default(), given_in: 0, huge: None, session: None, lost: vec![],
             regions: vec![], rows: vec![], all_rows: vec![], lent: vec![], held: vec![], wrapped: vec![],
-            task: None, lax: false, crews: vec![], spawned: vec![], origins: Default::default(), futures: Default::default(), marks: vec![],
+            task: None, lax: false, crews: vec![], spawned: vec![], fixed: Default::default(), origins: Default::default(), futures: Default::default(), marks: vec![],
         }
     }
 
@@ -1236,7 +1238,8 @@ impl<'c> Lower<'c> {
         match v.k {
             VK::Place(p) => p,
             VK::Tmp(l) => Place::local(l),
-            VK::Const(c) => { let l = self.owned_tmp(v.ty); self.emit(Inst::Const(l, c)); Place::local(l) }
+            // Una constante no se suelta, así que vale mientras dure la función.
+            VK::Const(c) => { let l = self.tmp(v.ty); self.emit(Inst::Const(l, c)); self.fixed.insert(l); Place::local(l) }
             VK::Never => Place::local(self.tmp(UNIT)),
         }
     }

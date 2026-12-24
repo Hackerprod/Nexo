@@ -14,6 +14,18 @@
 @extern("parse_i64") fn ParseI64(s: view String, out: edit I64) -> I64;
 @extern("app_note") fn Note(message: view String, code: view I64) -> I64;
 
+// Para tareas. Contestan `Later` en vez de esperar; entonces se mira la conexión y se vuelve a llamar igual.
+@extern("net_admit") fn RawAdmit(listener: view RawSocket, timeoutMs: view I64, from: edit String, code: edit I64) -> RawSocket;
+@extern("net_dial") fn RawDial(host: view String, port: view I64, timeoutMs: view I64, code: edit I64) -> RawSocket;
+@extern("net_dialed") fn RawDialed(socket: view RawSocket) -> I64;
+@extern("net_peek") fn RawPeek(socket: view RawSocket) -> I64;
+@extern("net_drain") fn RawDrain(socket: view RawSocket) -> I64;
+@extern("net_shut_write") fn RawShutWrite(socket: view RawSocket) -> I64;
+@extern("net_calm") fn RawCalm(socket: view RawSocket) -> I64;
+@extern("net_watch") fn RawWatch(socket: view RawSocket, write: view Bool);
+@extern("task_pause") fn RawPause();
+const Later: I64 = comptime -9500;
+
 struct Address { host: String; port: I64; }
 
 fn Split(address: view String) -> Result<Address, I64> {
@@ -119,6 +131,126 @@ extend Connection {
         if code != 0 { return Err(code); }
         return Ok(());
     }
+    // La misma conexión, para usarla en funciones `async`.
+    pub fn Async(self: move) -> Result<Stream, I64> {
+        let code = RawCalm(self.socket);
+        if code != 0 { return Err(code); }
+        return Ok(Stream(move self.socket, self.timeout, self.Peer));
+    }
     // Avisa de que no vas a escribir más; el otro lado ve el final. Descarta lo que aún llegue.
     pub fn Finish(self: move) { RawFinish(self.socket); }
+}
+
+// ---- Para funciones `async` ----
+
+// Una conexión que, mientras espera, deja avanzar a las demás tareas. Se maneja como `Connection`.
+pub struct Stream {
+    socket: RawSocket;
+    timeout: I64;
+    pub Peer: String;
+}
+
+// Como `Connect`. Buscar el nombre del equipo, si no es un número, sí para a las demás tareas.
+pub async fn Open(address: view String, timeoutMs: view I64 = 10000) -> Result<Stream, I64> {
+    let a = Split(address)?;
+    var code = 0;
+    let socket = RawDial(a.host, a.port, timeoutMs, edit code);
+    while code == Later {
+        code = RawDialed(socket);
+        if code == Later { RawWatch(socket, true); RawPause(); }
+    }
+    if code != 0 { return Err(Note(address, code)); }
+    return Ok(Stream(move socket, timeoutMs, address));
+}
+
+extend Listener {
+    // Como `Accept`, para una función `async`.
+    pub async fn Next(self: view, timeoutMs: view I64 = 10000) -> Result<Stream, I64> {
+        while true {
+            match self.TryNext(timeoutMs)? { Some(move c) => { return Ok(move c); }, None => {} }
+            RawWatch(self.socket, false);
+            RawPause();
+        }
+    }
+    // La conexión que ya haya llegado, sin esperar.
+    pub fn TryNext(self: view, timeoutMs: view I64 = 10000) -> Result<Option<Stream>, I64> {
+        var code = 0;
+        var from = "";
+        let socket = RawAdmit(self.socket, timeoutMs, edit from, edit code);
+        if code == Later { return Ok(None); }
+        if code != 0 { return Err(code); }
+        return Ok(Some(Stream(move socket, timeoutMs, move from)));
+    }
+    // La tarea que avanza ahora despertará cuando llegue una conexión.
+    pub fn WakeOnNext(self: view) { RawWatch(self.socket, false); }
+}
+
+extend Stream {
+    pub fn Limit(self: edit, ms: view I64) { RawTimes(self.socket, self.timeout, ms); }
+
+    // Espera a que haya algo que leer. `false`: el otro lado terminó.
+    pub async fn Ready(self: edit) -> Result<Bool, I64> {
+        while true {
+            let code = RawPeek(self.socket);
+            if code == 0 or code == 1 { return Ok(code == 0); }
+            if code != Later { return Err(code); }
+            RawWatch(self.socket, false);
+            RawPause();
+        }
+    }
+    pub async fn ReadLine(self: edit, maxBytes: view I64 = 65536) -> Result<Option<String>, I64> {
+        var line = "";
+        while true {
+            let code = RawReadLine(self.socket, maxBytes, edit line);
+            if code == 0 { return Ok(Some(move line)); }
+            if code == 1 { return Ok(None); }
+            if code != Later { return Err(code); }
+            RawWatch(self.socket, false);
+            RawPause();
+        }
+    }
+    pub async fn ReadAll(self: edit, maxBytes: view I64 = 16777216) -> Result<String, I64> {
+        await edit self.Take(-1, maxBytes)?;
+        return edit self.Taken();
+    }
+    pub async fn ReadBytes(self: edit, bytes: view I64) -> Result<String, I64> {
+        if bytes > 0 { await edit self.Take(bytes, bytes)?; }
+        return edit self.Taken();
+    }
+    pub async fn Take(self: edit, bytes: view I64, maxBytes: view I64) -> Result<(), I64> {
+        while true {
+            let code = RawTake(self.socket, bytes, maxBytes);
+            if code == 0 { return Ok(()); }
+            if code != Later { return Err(code); }
+            RawWatch(self.socket, false);
+            RawPause();
+        }
+    }
+    pub fn Taken(self: edit) -> Result<String, I64> {
+        var text = "";
+        let code = RawTaken(self.socket, edit text);
+        if code != 0 { return Err(code); }
+        return Ok(move text);
+    }
+    pub async fn Write(self: edit, text: view String) -> Result<(), I64> {
+        while true {
+            let code = RawWrite(self.socket, text);
+            if code == 0 { return Ok(()); }
+            if code != Later { return Err(code); }
+            RawWatch(self.socket, true);
+            RawPause();
+        }
+    }
+    pub async fn Finish(self: move) {
+        if RawShutWrite(self.socket) != 0 { return; }
+        RawTimes(self.socket, 0, 500);
+        var left = 64;
+        while left > 0 {
+            let code = RawDrain(self.socket);
+            if code == 1 { left -= 1; continue; }
+            if code != Later { return; }
+            RawWatch(self.socket, false);
+            RawPause();
+        }
+    }
 }

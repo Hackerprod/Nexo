@@ -25,7 +25,7 @@ pub struct TaskHandle<T, R: memory.Region> { id: I64; }
 pub struct Group { ids: Array<I64>; }
 
 // El reparto. Cada tarea es un número; aquí se guarda su trabajo mientras no avanza.
-@extern("task_open") fn RawOpen() -> Bool;
+@extern("task_open") fn RawOpen();
 @extern("task_close") fn RawClose();
 @extern("task_new") fn RawNew() -> I64;
 @extern("task_free") fn RawFree(id: view I64);
@@ -54,11 +54,9 @@ pub struct Group { ids: Array<I64>; }
 @extern("task_pause") fn RawPause();
 
 // Hace un trabajo entero desde una función normal, con las tareas que lance, y da su resultado.
-// Bloquea este hilo hasta el final. No se puede usar dentro de otro trabajo: ahí va `await`.
+// Bloquea este hilo hasta el final: dentro de otro trabajo se usa `await`, que deja pasar a los demás.
 pub fn Run<T>(work: move Future<T>) -> T {
-    if not RawOpen() {
-        Fail("`task.Run` ya está en marcha en este hilo: dentro de una función `async` se espera con `await`");
-    }
+    RawOpen();
     let id = RawNew();
     RawKeep(id, move work);
     RawWake(id);
@@ -154,6 +152,14 @@ pub async fn Sleep(millis: view I64) {
 pub async fn Yield() {
     RawWake(RawCurrent());
     RawPause();
+}
+
+// Espera a todas y da cómo acabó cada una, en su orden.
+pub async fn All<T, R: memory.Region>(handles: move Array<TaskHandle<T, R>>) -> Array<TaskOutcome<T>> {
+    var left = move handles;
+    var out: Array<TaskOutcome<T>> = [];
+    for i in 0..<Len(left) { Push(edit out, await Join(Replace(edit left[i], TaskHandle(id: 0)))); }
+    return move out;
 }
 
 // `work`, si acaba en ese tiempo; si no, se cancela y sale `None`.
