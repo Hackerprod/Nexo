@@ -1,0 +1,4 @@
+// D16. Mientras se mira un valor, nadie lo saca de su sitio.
+//! NX-E1105 `b`
+unsafe mod baja;
+fn Main() { baja.Probar(); }

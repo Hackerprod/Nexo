@@ -1,0 +1,4 @@
+// D16 y P05. Pedir un bloque reserva, y `no_alloc` lo ve a través de las llamadas.
+//! NX-E0412 `no_alloc`
+unsafe mod baja;
+fn Main() { baja.Probar(); }

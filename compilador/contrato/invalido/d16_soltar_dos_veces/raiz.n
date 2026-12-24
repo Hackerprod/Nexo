@@ -1,0 +1,4 @@
+// D16. Un bloque se devuelve una vez.
+//! NX-E0202 `b`
+unsafe mod baja;
+fn Main() { baja.Probar(); }

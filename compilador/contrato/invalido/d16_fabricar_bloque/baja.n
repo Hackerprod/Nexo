@@ -1,0 +1,4 @@
+use std.mem;
+pub fn Probar() {
+    let b = mem.RawAllocation<I64>([]);
+}

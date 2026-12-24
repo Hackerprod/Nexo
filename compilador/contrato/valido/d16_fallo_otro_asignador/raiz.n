@@ -1,0 +1,5 @@
+// D16. Un bloque se devuelve a quien lo dio.
+//x 101
+//~ fallo: este bloque lo dio otro asignador en baja.n:5:53
+unsafe mod baja;
+fn Main() { baja.Probar(); }

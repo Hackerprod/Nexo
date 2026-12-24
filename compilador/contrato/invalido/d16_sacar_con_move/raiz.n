@@ -1,0 +1,4 @@
+// D16. De un bloque se saca con `mem.Take`, que deja el sitio vacío.
+//! NX-E0006 `move b[0]`
+unsafe mod baja;
+fn Main() { baja.Probar(); }

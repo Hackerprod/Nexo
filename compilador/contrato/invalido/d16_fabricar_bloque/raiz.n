@@ -1,0 +1,4 @@
+// D16. Un bloque solo lo da `std.mem`.
+//! NX-E1308 `mem.RawAllocation<I64>([])`
+unsafe mod baja;
+fn Main() { baja.Probar(); }

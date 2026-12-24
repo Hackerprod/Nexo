@@ -17,8 +17,15 @@
   con la carpeta, lo cambia todo de una vez en el programa y en sus módulos, sin tocar textos, comentarios ni la forma. Antes de
   escribir comprueba que el programa hace lo mismo. Guía: «Poner al día un programa».
 
-**Biblioteca**
+**Lenguaje y biblioteca**
 
+- **Memoria a mano.** En un `unsafe mod`, `std.mem` da bloques con sitios vacíos (`Allocate`, `Init`, `Take`, `Free`, `b[i]`) y
+  `std.alloc`, quien los reparte: `Heap`, `NewBudget` con un tope de bytes, o uno propio con el trait `Allocator`. Con eso se
+  escribe en Nexo una lista que crece, también de recursos. Todo se comprueba al ejecutar: un sitio vacío o fuera del bloque
+  para el programa y dice dónde. `mem.SizeOf<T>()` y `mem.AlignOf<T>()` valen en cualquier módulo. Guía: «Memoria a mano»;
+  ejemplo: `ejemplos/lista`.
+- Una función genérica que en un `match` trata el `None` aparte ya puede prometer `no_io`: antes se le contaba que cerraba lo que
+  ahí no hay.
 - **El texto y los números están escritos en Nexo.** Buscar, partir, recortar, cambiar, mayúsculas, letras con `Graphemes`, y leer y
   escribir números eran 23 funciones hechas dos veces, en Rust y en C. Hacen lo mismo, con los mismos errores. En un ejecutable, los
   decimales van de 2 a 10 veces más rápido y `Graphemes`, de 2 a 3; lo demás tarda entre lo mismo y el doble, siempre menos de

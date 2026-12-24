@@ -1,0 +1,78 @@
+// Memoria sin iniciar, para escribir colecciones propias. Es la capa baja: quien solo quiere una lista usa `List`.
+//
+// Un `RawAllocation<T>` es un bloque con un número fijo de sitios. Al darlo, ninguno tiene valor: `Init` lo mete,
+// `Take` lo saca y `bloque[i]` lo lee, lo presta con `edit bloque[i]` o lo cambia por otro. Nada de eso se fía de quien
+// llama: mirar un sitio vacío, meter dos veces o salirse del bloque paran el programa y dicen dónde, también en un
+// ejecutable. Un bloque no se copia, y al soltarlo suelta los valores que le queden.
+//
+//     var b = mem.Allocate<String>(4)
+//     mem.Init(edit b, 0, "uno")
+//     let largo = b[0].ByteLen()
+//     let s = mem.Take(edit b, 0)
+//     mem.Free(move b)
+//
+// Todo lo que recibe o da un bloque solo se puede usar en un `unsafe mod`. `SizeOf` y `AlignOf`, en cualquiera.
+
+// Un bloque de memoria con sitio para `mem.Capacity(b)` valores.
+pub struct RawAllocation<T> { items: List<T>; }
+
+@extern("mem_none") fn RawNone<T>() -> RawAllocation<T>;
+@extern("mem_reserve") fn RawReserve<T>(block: edit RawAllocation<T>, count: view I64, align: view I64) -> Bool;
+
+@extern("mem_resize") fn RawResize<T>(block: edit RawAllocation<T>, count: view I64) -> Bool;
+
+// Un bloque sin sitios. No pide memoria.
+pub fn Empty<T>() -> RawAllocation<T> { return RawNone(); }
+
+// Un bloque con `count` sitios vacíos, o Err(-9901) si no hay memoria para tanto. `align`: que empiece en un múltiplo de
+// tantos bytes, si hace falta más de lo que pide el tipo.
+pub fn TryAllocate<T>(count: view I64, align: view I64 = 1) -> Result<RawAllocation<T>, I64> {
+    if count < 0 { Fail("un bloque no puede tener {count} sitios"); }
+    if align < 1 or align > 65536 or U64(align).BitAnd(U64(align - 1)) != 0 { Fail("la alineación es una potencia de dos, de 1 a 65536, y hay {align}"); }
+    var block = RawNone<T>();
+    if not RawReserve(edit block, count, align) {
+        Free(move block);
+        return Err(-9901);
+    }
+    return Ok(move block);
+}
+// Lo mismo, y si no hay memoria acaba el programa.
+pub fn Allocate<T>(count: view I64, align: view I64 = 1) -> RawAllocation<T> {
+    match TryAllocate<T>(count, align) {
+        Ok(move block) => { return move block; },
+        Err(_) => { Fail("no queda memoria para {count} valores de {SizeOf<T>()} bytes"); }
+    }
+}
+// Cambia el número de sitios, con cada valor donde estaba. Err(-9901) si no hay memoria, y entonces el bloque sigue igual.
+// Falla si algún valor quedaría fuera. Sale mejor que mudarlos uno a uno a otro bloque.
+pub fn TryResize<T>(block: edit RawAllocation<T>, count: view I64) -> Result<(), I64> {
+    if count < 0 { Fail("un bloque no puede tener {count} sitios"); }
+    if not RawResize(edit block, count) { return Err(-9901); }
+    return Ok(());
+}
+// Devuelve la memoria. Falla si queda algún valor: antes se sacan todos. Soltar el bloque sin más también la devuelve, y
+// suelta lo que tenga.
+@extern("mem_free") pub fn Free<T>(block: move RawAllocation<T>);
+
+// Cuántos sitios tiene, con valor o sin él.
+@extern("mem_capacity") pub fn Capacity<T>(block: view RawAllocation<T>) -> I64;
+// ¿Tiene valor el sitio? Uno que no existe, no.
+@extern("mem_is_live") pub fn IsLive<T>(block: view RawAllocation<T>, index: view I64) -> Bool;
+// Cuántos sitios con valor hay seguidos desde el primero. En una lista son todos, y así no hace falta llevar la cuenta aparte.
+@extern("mem_filled") pub fn Filled<T>(block: view RawAllocation<T>) -> I64;
+
+// Mete un valor en un sitio vacío.
+@extern("mem_init") pub fn Init<T>(block: edit RawAllocation<T>, index: view I64, value: move T);
+// Saca el valor de un sitio, que queda vacío.
+@extern("mem_take") pub fn Take<T>(block: edit RawAllocation<T>, index: view I64) -> T;
+// Una copia del valor de un sitio.
+pub fn Read<T: Copy>(block: view RawAllocation<T>, index: view I64) -> T { return block[index]; }
+
+// Un número que apunta en el bloque quien lo da, para reconocerlo cuando se lo devuelven. En uno sin sitios no se guarda.
+@extern("mem_mark") pub fn Mark<T>(block: edit RawAllocation<T>, source: view I64);
+@extern("mem_source") pub fn Source<T>(block: view RawAllocation<T>) -> I64;
+
+// Los bytes que ocupa un valor dentro de un bloque o de una lista. No cuenta lo que tenga aparte, como las letras de un texto.
+@extern("mem_size") pub fn SizeOf<T>() -> I64;
+// De cuántos bytes es múltiplo el sitio donde empieza un valor.
+@extern("mem_align") pub fn AlignOf<T>() -> I64;

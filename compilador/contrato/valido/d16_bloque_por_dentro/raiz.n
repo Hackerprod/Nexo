@@ -1,0 +1,31 @@
+// D16. Un bloque dentro de un struct, un enum, un generador, una closure u otro hilo, y préstamos de una parte de lo que guarda.
+//> 42
+//> 11
+//> 2
+//> 9
+//> 4
+//> [12, 3, 10, 5]
+//> az
+//> 15
+//> az
+//> q
+//> hola
+//> true
+//> false
+//> 2
+//> 2
+//> 2
+//> 2
+//> 2
+//> 2
+//> 2
+//> 2
+//> 2
+//> 2
+//> 3
+//> 9
+//> 3
+//> 10
+use std.task;
+unsafe mod baja;
+fn Main() { task.Run(baja.Todo()); }

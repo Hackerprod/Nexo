@@ -1,0 +1,6 @@
+use std.mem;
+pub fn Probar() {
+    var b = mem.Allocate<I64>(3);
+    mem.Free(move b);
+    mem.Free(move b);
+}

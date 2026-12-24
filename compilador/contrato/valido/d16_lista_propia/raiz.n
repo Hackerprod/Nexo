@@ -1,0 +1,33 @@
+// D16. Una lista que crece, escrita entera en Nexo con un bloque y un asignador, también de recursos y con un tope de memoria.
+//> 10 81
+//> fuera 5
+//> cierra 5
+//> Ok(())
+//> Ok(())
+//> Ok(())
+//> cierra 103
+//> Err(-9901)
+//> cierra 102
+//> cierra 101
+//> cierra 100
+//> cierra 4
+//> cierra 3
+//> cierra 2
+//> cierra 1
+//> cierra 0
+unsafe mod lista;
+use std.alloc;
+use std.mem;
+
+struct Aviso { n: I64; }
+impl Resource for Aviso { fn Close(self: edit) { Print("cierra {self.n}"); } }
+
+fn Main() {
+    var xs = lista.Nueva<I64, alloc.Heap>(alloc.Heap());
+    for i in 0..<10 { edit xs.Push(i * i); }
+    Print("{xs.Len()} {xs.Get(9)}");
+    var ys = lista.Nueva<Aviso, alloc.Budget>(alloc.NewBudget(8 * mem.SizeOf<Aviso>()));
+    for i in 0..<6 { edit ys.Push(Aviso(i)); }
+    match edit ys.Pop() { Some(a) => { Print("fuera {a.n}"); }, None => { } }
+    for i in 0..<4 { Print(edit ys.TryPush(Aviso(100 + i))); }
+}

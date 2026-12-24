@@ -1,0 +1,5 @@
+use std.mem;
+pub fn Probar() {
+    let b = mem.Allocate<I64>(3);
+    let c = b;
+}

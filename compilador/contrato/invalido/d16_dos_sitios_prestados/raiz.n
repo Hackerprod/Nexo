@@ -1,0 +1,4 @@
+// D16. Dos sitios del mismo bloque no se prestan a la vez con `edit`.
+//! NX-E1105 `b[1]`
+unsafe mod baja;
+fn Main() { baja.Probar(); }
