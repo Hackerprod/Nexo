@@ -39,4 +39,4 @@ resumen.n
       90:15 llama a `Llena<una región>`, que llama a `NewList<I64, una región>`, que puede crear una lista en una región
       92:11 llama a `Hanoi`, que llama a `List<I64>.Push`, que puede ampliar una lista; puede repetirse
       96:11 llama a una closure, que crea una lista, en la línea 94
-      97:11 llama a `Exists`, que puede preparar una petición al sistema
+      97:11 llama a `Exists`, que llama a `Kind`, que puede preparar una petición al sistema; puede repetirse

@@ -41,6 +41,10 @@ pub fn Paths() -> Result<List<fs.Path>, I64> {
     }
     return Ok(out);
 }
+fn Present(value: view String) -> Bool {
+    return match fs.Path.FromBytes(RawBytes(value)) { Ok(path) => { value: path.Exists(); }, Err(_) => { value: false; } };
+}
+
 @extern("app_exit") fn RawExit(text: view String, status: view I64, toOutput: view Bool) -> I64;
 @extern("app_exit_status") fn RawStatus(error: view I64) -> I64;
 
@@ -732,7 +736,7 @@ fn Checked(s: view Spec, value: view String, shown: view String, disk: view Bool
             if value.IsEmpty() {
                 return Err("{shown} es una ruta y está vacía");
             }
-            if disk and s.exists and not fs.Exists(value) {
+            if disk and s.exists and not Present(value) {
                 return Err("{shown}: no existe `{value}`");
             }
         },

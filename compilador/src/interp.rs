@@ -393,6 +393,9 @@ impl<'p> Machine<'p, '_> {
 
     /// El texto de un código de error, que lo da la biblioteca.
     fn report(&mut self, code: i64) -> String {
+        // Una entrada de la consola que acaba con `?` deja sus locales a medias: esta llamada va en otro sitio.
+        std::mem::forget(std::mem::take(&mut self.chunks));
+        (self.chunk, self.top) = (0, 0);
         let mut result = V::Nil;
         let f = self.frame(self.p.report, &mut result);
         // SAFETY: el primer local es el parámetro, y nadie más mira esta llamada.

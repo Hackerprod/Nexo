@@ -32,9 +32,9 @@ hace entrada o salida
 puede prometer: `with no_alloc, no_block, no_suspend`
 nexo> use std.fs
 nexo> :effects fs.ReadText("a")
-llama a `ReadText`, que reserva memoria
-llama a `ReadText`, que hace entrada o salida
-llama a `ReadText`, que puede bloquearse
+llama a `ReadText`, que llama a `LoadText`, que reserva memoria
+llama a `ReadText`, que llama a `LoadText`, que hace entrada o salida
+llama a `ReadText`, que llama a `LoadText`, que puede bloquearse
 puede prometer: `with no_suspend`
 nexo> let suma = fn(a: view I64) { return a + 1; }
 suma : fn(view I64) -> I64
