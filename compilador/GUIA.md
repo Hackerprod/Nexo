@@ -953,6 +953,64 @@ Una closure que cambia lo que capturó con `copy` o `move` guarda su propio esta
 `nexo run` compila antes estos programas, así que necesita un compilador de C. No se admiten funciones con un número
 variable de argumentos ni avisos desde otro hilo: para eso, escribe un archivo `.c` que haga de puente.
 
+## Usar Nexo desde Python
+
+`nexo build --python` crea un módulo con las funciones `pub` de un archivo. Sirve para escribir en Nexo la parte que en Python
+va lenta y dejar el resto como está.
+
+```
+// cuentas.n
+/// La media, o un error si no hay datos.
+pub fn Media(datos: view Array<F64>) -> Result<F64, String> {
+    if datos.Len() == 0 {
+        return Err("no hay datos");
+    }
+    var suma = 0.0;
+    for x in datos {
+        suma += x;
+    }
+    return Ok(suma / F64(datos.Len()));
+}
+```
+
+```
+nexo build --python cuentas.n       # crea cuentas.abi3.so (cuentas.pyd en Windows) y cuentas.pyi
+```
+
+```python
+import cuentas
+
+cuentas.Media([1.0, 2.5])           # 1.75
+cuentas.Media(datos=[])             # cuentas.NexoError: no hay datos
+```
+
+Deja los dos archivos junto a tu programa de Python, o donde Python busque sus módulos. El `.pyi` son las firmas, para `mypy` y
+editores. Vale para Python 3.11 y siguientes, sin volver a compilar, y para crearlo no hace falta tener Python. Con `-o` eliges
+carpeta y nombre, y con `--json` sale qué se ha creado, o los errores.
+
+| En Nexo | En Python |
+|---|---|
+| `Bool` | `bool` |
+| `I8`…`U64` | `int`; si no cabe, `OverflowError`. Un `bool` no vale |
+| `F64`, `F32` | `float`, o un `int` que quepa exacto |
+| `String` | `str` |
+| `Array<U8>` | `bytes`, o una `memoryview` de un `bytes`. Un `bytearray` puede cambiar mientras se lee: pásalo con `bytes(x)` |
+| `Array<T>` | `list`; al entrar vale también una `tuple` |
+| `Option<T>` | `T` o `None` |
+| `Result<T, E>` | `T`; un `Err` lanza `NexoError`, con el texto del error |
+
+- Los argumentos se pueden dar por su nombre y los valores por defecto funcionan igual. Si uno se llama como una palabra de
+  Python, lleva `_` detrás: `from_`.
+- Structs, enums, funciones, genéricos y `edit` no cruzan. El compilador dice cuál es y dónde. Una función que no es para Python
+  va sin `pub` o en otro módulo.
+- **Un fallo de Nexo acaba con el proceso de Python**: un índice fuera, un desbordamiento, dividir por cero. Dice la línea en los
+  dos lenguajes. Si puede pasar con datos de fuera, compruébalo antes y devuelve un `Result`.
+- Todo se copia al entrar y al salir, así que compensa llamar pocas veces con mucho trabajo. Mientras Nexo trabaja, los demás
+  hilos de Python esperan.
+- `Print` escribe en `sys.stdout`.
+
+En `ejemplos/python` hay un buscador de palabras con erratas y el programa que lo usa.
+
 ## Varios archivos y otros proyectos
 
 Un programa se reparte en módulos. `mod precios;` en el archivo principal carga `precios.n`, que está a su lado; y
@@ -1322,7 +1380,8 @@ número y un servidor web con notas. Y los largos, de los que se puede copiar c�
 | `cache.n` | Clave y valor por TCP, con caducidad; el reloj es un trait, y las pruebas usan uno de mentira |
 
 En `calculo.n`, el ejecutable tarda lo mismo que C en simular cuerpos, y unas tres veces más en multiplicar matrices, porque
-comprueba cada índice. `medidas/calculo.c` es lo mismo en C. En `ejemplos/paquetes` hay un programa que usa una librería.
+comprueba cada índice. `medidas/calculo.c` es lo mismo en C. En `ejemplos/paquetes` hay un programa que usa una librería,
+y en `ejemplos/python`, un módulo para Python.
 
 ## Lo que todavía no hay
 
