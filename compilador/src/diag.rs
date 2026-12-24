@@ -44,10 +44,12 @@ pub fn json(files: &[(String, String)], d: &Diag) -> String {
     )
 }
 
+/// Una lista JSON con todos los errores.
+pub fn json_list(files: &[(String, String)], list: &[Diag]) -> String { format!("[{}]", list.iter().map(|d| json(files, d)).collect::<Vec<_>>().join(",")) }
 /// Cuenta los errores de un programa, como todas las órdenes: en JSON por la salida, o para leer por
 /// la de errores. Devuelve el código con que se acaba.
 pub fn report((files, errors): &(Vec<(String, String)>, Vec<Diag>), as_json: bool) -> u8 {
-    if as_json { println!("[{}]", errors.iter().map(|d| json(files, d)).collect::<Vec<_>>().join(",")); } else {
+    if as_json { println!("{}", json_list(files, errors)); } else {
         for d in errors { eprintln!("{}", render(files, d)); }
         eprintln!("{}", if errors.len() == 1 { "1 error".into() } else { format!("{} errores", errors.len()) });
     }

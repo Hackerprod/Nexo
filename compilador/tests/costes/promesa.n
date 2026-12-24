@@ -1,0 +1,7 @@
+fn Une(a: view String, b: view String) -> String with no_alloc, no_io {
+    return Pega(a, b);
+}
+
+fn Pega(a: view String, b: view String) -> String {
+    return "{a}{b}";
+}

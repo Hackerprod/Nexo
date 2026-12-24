@@ -7,6 +7,7 @@
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 
+use crate::cost::Mark;
 use crate::interp::short_name;
 use crate::ir::*;
 
@@ -16,13 +17,18 @@ const CORE: &str = include_str!("../rt/nx_core.h");
 const STD: &str = concat!(include_str!("../rt/nx_std.h"), include_str!("../rt/nx_net.h"));
 
 /// Código C completo del programa.
-pub fn generate(program: &Program) -> String { write(program, None, true) }
+pub fn generate(program: &Program) -> String { write(program, None, true, &[]) }
+
+/// Lo mismo, y al ejecutarse comprueba en cada instrucción lo que `cost.rs` dice de ella: si una
+/// no cumple, el programa acaba con código 99.
+pub fn generate_audited(program: &Program, marks: &[Vec<Mark>]) -> String { write(program, None, true, marks) }
 
 /// Un ejecutable con varias entradas: la variable `NEXO_TEST` dice cuál. Sin `online` no abre conexiones.
-pub fn generate_tests(program: &Program, entries: &[F], online: bool) -> String { write(program, Some(entries), online) }
+pub fn generate_tests(program: &Program, entries: &[F], online: bool) -> String { write(program, Some(entries), online, &[]) }
 
-fn write(program: &Program, tests: Option<&[F]>, online: bool) -> String {
+fn write(program: &Program, tests: Option<&[F]>, online: bool, marks: &[Vec<Mark>]) -> String {
     let mut g = Gen::new(program);
+    g.marks = marks;
     let mut bodies = String::new();
     let mut protos = String::new();
     for f in 0..program.funcs.len() {
@@ -46,6 +52,7 @@ fn write(program: &Program, tests: Option<&[F]>, online: bool) -> String {
         let _ = write!(out, "{},", c_string(name));
     }
     out.push_str("0};\n");
+    if !marks.is_empty() { out.push_str("#define NX_AUDIT\n"); }
     out.push_str(CORE);
     if g.test.is_some() { out.push_str("static nx_u64 nx_caller;\n"); }
     for name in &g.externs {
@@ -102,6 +109,7 @@ struct Gen<'p> {
     o: String,
     func: F,
     framed: bool,
+    marks: &'p [Vec<Mark>],
 }
 
 fn mangle(text: &str) -> String {
@@ -158,7 +166,7 @@ impl<'p> Gen<'p> {
         let mut g = Self {
             p, names: vec![], wanted: HashSet::new(), pending: vec![], externs: BTreeSet::new(),
             strings: String::new(), string_ids: HashMap::new(), lines: vec![], test: crate::stdlib::test_file(p),
-            o: String::new(), func: 0, framed: false,
+            o: String::new(), func: 0, framed: false, marks: &[],
         };
         let mut used = HashSet::new();
         for t in 0..p.types.len() {
@@ -670,7 +678,18 @@ impl<'p> Gen<'p> {
             if !live[i] { continue; }
             if targets[i] { let _ = writeln!(self.o, "B{i}:;"); }
             self.o.push(' ');
-            self.inst(i, ins, func.locs.get(i).copied().unwrap_or_default());
+            let loc = func.locs.get(i).copied().unwrap_or_default();
+            // Una función que se rellena después (una constante) ya no es la que se midió.
+            let mark = self.marks.get(f as usize).filter(|m| m.len() == func.code.len()).map_or(Mark::Any, |m| m[i]);
+            if mark != Mark::Any { self.o += "{nx_u64 z=nx_allocs;"; }
+            self.inst(i, ins, loc);
+            let (bad, what) = match mark {
+                Mark::Any => (String::new(), ""),
+                Mark::Never => ("nx_allocs!=z".into(), "aquí no se reserva"),
+                Mark::Always => ("nx_allocs==z".into(), "aquí se reserva siempre"),
+                Mark::AtMost(n) => (format!("nx_allocs-z>{n}"), "aquí se hacen menos reservas"),
+            };
+            if mark != Mark::Any { let at = self.at(loc); let _ = write!(self.o, "if({bad})nx_audit({at},{},nx_allocs-z);}}", c_string(what)); }
             self.o.push('\n');
         }
         if targets[func.code.len()] { let _ = writeln!(self.o, "B{}:;", func.code.len()); }
@@ -958,7 +977,7 @@ impl<'p> Gen<'p> {
                 match self.def(t) {
                     TyDef::String => format!("nx_out_bytes({p}.p,{p}.n);nx_out_end();"),
                     TyDef::Int(k) if *k != IntKind::U64 => format!("nx_out_i64({p});nx_out_end();"),
-                    _ => self.format(t, &p, "&nx_line") + "nx_out_line();",
+                    _ => self.format(t, &p, "NX_LINE") + "nx_out_end();",
                 }
             }
             Inst::Jump(to) => if *to as usize == index + 1 { String::new() } else { format!("goto B{to};") },

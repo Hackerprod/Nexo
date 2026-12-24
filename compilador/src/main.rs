@@ -1,4 +1,4 @@
-use nexo::{cgen, check, contracts, diag, docs, fmt, interp, ir, naming, package, rename, repl, rt, testing, toolchain};
+use nexo::{cgen, check, contracts, cost, diag, docs, fmt, interp, ir, naming, package, rename, repl, rt, testing, toolchain};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -7,6 +7,8 @@ Nexo
 
   nexo run programa.n [argumentos…]     ejecuta el programa
   nexo check programa.n [--json]        solo busca errores
+        --costs        dice además dónde puede reservar memoria cada función, y qué contratos cumple
+        --filter TEXTO con --costs, solo las que lleven ese texto en el nombre
   nexo repl                             consola interactiva: escribe código y mira el resultado
   nexo fmt archivo.n… [--check]         da al código la forma oficial; con una carpeta, a todos sus .n
         --check        no escribe: falla si algo no la tiene
@@ -36,11 +38,14 @@ fn main() -> ExitCode {
     ExitCode::from(t.join().unwrap_or(70))
 }
 
+fn read(path: &str) -> Result<String, u8> {
+    match std::fs::read(path) {
+        Ok(b) => String::from_utf8(b).map_err(|_| { eprintln!("error: {path} no es texto UTF-8"); 2 }),
+        Err(e) => { eprintln!("error: no puedo leer {path}: {e}"); Err(2) }
+    }
+}
 fn load(path: &str, json: bool, need_main: bool) -> Result<ir::Program, u8> {
-    let src = match std::fs::read(path) {
-        Ok(b) => match String::from_utf8(b) { Ok(s) => s, Err(_) => { eprintln!("error: {path} no es texto UTF-8"); return Err(2); } },
-        Err(e) => { eprintln!("error: no puedo leer {path}: {e}"); return Err(2); }
-    };
+    let src = read(path)?;
     package::settled(Path::new(path)).and_then(|()| check::compile(path, &src, need_main)).map_err(|e| diag::report(&e, json))
 }
 
@@ -263,8 +268,31 @@ fn real_main() -> u8 {
             interp::run(&p, &mut rt::Host::system(more.to_vec())) as u8
         }
         "check" => {
-            let json = args.iter().any(|a| a == "--json");
-            let path = match program(args[1..].iter().find(|a| !a.starts_with("--")).map(String::as_str), "check programa.n [--json]", json) { Ok(p) => p.0, Err(c) => return c };
+            let (mut json, mut costs, mut only, mut path) = (false, false, None, None);
+            let mut it = args[1..].iter();
+            while let Some(a) = it.next() {
+                match a.as_str() {
+                    "--json" => json = true,
+                    "--costs" => costs = true,
+                    "--filter" => match it.next() { Some(x) => only = Some(x.clone()), None => { eprintln!("falta el texto después de --filter"); return 2; } },
+                    x if x.starts_with('-') => { eprintln!("opción desconocida: {x}"); return 2; }
+                    x => path = Some(x),
+                }
+            }
+            let path = match program(path, "check programa.n [--costs [--filter TEXTO]] [--json]", json) { Ok(p) => p.0, Err(c) => return c };
+            if only.is_some() && !costs { eprintln!("`--filter` elige qué funciones enseña `--costs`"); return 2; }
+            if costs {
+                let src = match read(&path) { Ok(s) => s, Err(c) => return c };
+                let (p, r) = match package::settled(Path::new(&path)) { Ok(()) => cost::compile(&path, &src, false), Err(e) => (Err(e), None) };
+                let costs = r.map_or(vec![], |r| r.costs);
+                let list: Vec<_> = costs.iter().filter(|c| cost::matches(c, only.as_deref())).collect();
+                let (files, errors) = match p { Ok(p) => (p.files, vec![]), Err(e) => e };
+                if json { println!("{}", cost::json(&files, &errors, &list)); return u8::from(!errors.is_empty()); }
+                print!("{}", cost::render(&files, &list));
+                if !errors.is_empty() { return diag::report(&(files, errors), false); }
+                if list.is_empty() { eprintln!("{}", if only.is_some() { "ninguna función lleva ese texto en su nombre" } else { "no hay ninguna función" }); return u8::from(only.is_some()); }
+                return 0;
+            }
             match load(&path, json, false) { Ok(_) => { println!("{}", if json { "[]" } else { "sin errores" }); 0 } Err(c) => c }
         }
         "fmt" => format(&args[1..]),

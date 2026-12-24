@@ -20,7 +20,7 @@ Hola, Ana
 | Orden | Qué hace |
 |---|---|
 | `nexo run hola.n` | Lo ejecuta. Lo que escribas detrás son los argumentos del programa |
-| `nexo check hola.n` | Solo busca errores |
+| `nexo check hola.n` | Solo busca errores. Con `--costs` dice también dónde reserva memoria cada función |
 | `nexo repl` | Abre la consola: escribes código y ves el resultado, como en «Probar cosas en la consola» |
 | `nexo fmt hola.n` | Le da la forma oficial, sin cambiar lo que hace |
 | `nexo test` | Ejecuta las pruebas de la carpeta, como en «Probar tu código» |
@@ -399,6 +399,64 @@ o recibe el valor con `view`, y escribe la promesa también en el trait.
 
 `no_alloc` es no reservar memoria; `no_heap_alloc`, lo mismo pero deja usar una región ya abierta; `no_io`, no leer ni escribir fuera; `no_block`, no esperar. Sin `with` no se promete
 nada.
+
+### Dónde reserva memoria cada función
+
+`nexo check programa.n --costs` lo dice sin ejecutar nada, con la línea y a quién se llama hasta llegar.
+
+```nexo
+fn Pares(numeros: view Array<I64>) -> Array<I64> {
+    var salida: Array<I64> = [];
+    for n in numeros {
+        if n % 2 == 0 {
+            edit salida.Push(n);
+        }
+    }
+    return salida;
+}
+
+fn Suma(numeros: view Array<I64>) -> I64 {
+    var suma = 0;
+    for n in numeros {
+        suma += n;
+    }
+    return suma;
+}
+
+fn SumaPares(numeros: view Array<I64>) -> I64 {
+    return Suma(Pares(numeros));
+}
+
+fn Main() {
+    Print(SumaPares([1, 2, 3, 4]));
+}
+```
+
+```
+$ nexo check media.n --costs
+media.n
+  1: `Pares` puede reservar en 1 sitio
+      5:18 llama a `Array<I64>.Push`, que puede ampliar una lista; puede repetirse
+      cumple `no_io`, `no_block`, `no_suspend`
+  11: `Suma` no reserva memoria (comprobado)
+      cumple `no_alloc`, `no_io`, `no_block`, `no_suspend`
+  19: `SumaPares` puede reservar en 1 sitio
+      20:17 llama a `Pares`, que llama a `Array<I64>.Push`, que puede ampliar una lista; puede repetirse
+      cumple `no_io`, `no_block`, `no_suspend`
+  23: `Main` reserva siempre en 2 sitios
+      24:11 llama a `SumaPares`, que llama a `Pares`, que llama a `Array<I64>.Push`, que puede ampliar una lista; puede repetirse
+      24:31 crea una lista
+      cumple `no_block`, `no_suspend`
+```
+
+- «Crea una lista», sin más, es seguro: cada vez que se pasa por ahí, reserva. «Puede ampliar» depende de los datos: aquí,
+  de si a la lista le queda sitio. «No se sabe» depende de un tipo `T` o de una librería de C.
+- «No reserva memoria (comprobado)» vale para todo lo que la función llama. En `cumple` están las promesas que ya podrías
+  escribir en su `with`.
+- Si una promesa no se cumple, `--costs` enseña el error y también todos los sitios, para arreglarlos de una vez.
+- `--filter Suma` enseña solo las funciones con ese texto en el nombre. `--json` lo da para otra herramienta: en
+  `functions`, cada sitio lleva `kind`, `calls`, `origin`, `repeats` y `certainty`, que es `verified`, `estimated` o `unknown`.
+- Lo que cuesta preparar el mensaje de un fallo no se cuenta.
 
 ## Tablas: por filas o por columnas
 

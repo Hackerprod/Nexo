@@ -14,8 +14,18 @@
   `nexo doc std.json.Parse`. Con `--json`, para agentes.
 - Cuando dos `impl` chocan, el error dice dónde está el otro.
 - Está en `GUIA.md`: «Varios archivos y otros proyectos» y «Leer la documentación».
+- `nexo check programa.n --costs` dice en qué sitios puede reservar memoria cada función, a quién llama hasta llegar y qué
+  promesas de `with` cumple ya. Separa lo comprobado, lo que depende de los datos y lo que no se sabe. Con `--json`, para
+  otras herramientas. Está en `GUIA.md`, «Dónde reserva memoria cada función».
+- Imprimir un struct, un enum o una lista ya no reserva memoria. Usar una constante de texto, tampoco, y `no_alloc` lo sabe.
 
 Los programas sin `nexo.toml` no cambian en nada.
+
+**Corregido**
+
+- `parse.F64` y leer números de un JSON reservaban memoria sin decirlo. Ya no reservan.
+- `no_alloc` dejaba pasar las funciones de `std.fs` y `std.net` que preparan una ruta para el sistema, y
+  `text.FromBytes` y `text.FromScalars`. Ahora las rechaza: un programa que lo prometía no lo cumplía.
 
 ## 0.4
 

@@ -108,12 +108,19 @@ pub enum Node {
 }
 /// Lo que hace un cuerpo genérico, sin saber sus tipos.
 #[derive(Default, Clone, Debug)]
-pub struct Draft { pub bits: u8, pub calls: Vec<(Node, Span)>, pub why: Vec<(u8, String)> }
+pub struct Draft {
+    pub bits: u8,
+    pub calls: Vec<(Node, Span)>,
+    pub why: Vec<(u8, String, Span)>,
+    /// Los sitios que reservan sea cual sea el tipo, y lo que está dentro de un bucle: para `cost.rs`.
+    pub points: Vec<(Span, crate::cost::Cause)>,
+    pub again: std::collections::HashSet<(u32, u32)>,
+}
 impl Draft {
     /// Algo que podría hacer cualquiera de estos efectos.
-    pub fn unknown(&mut self, bits: u8, _at: Span, why: String) {
+    pub fn unknown(&mut self, bits: u8, at: Span, why: String) {
         let bits = bits & (ALLOC | IO | BLOCK | SUSPEND | REGION);
-        if bits != 0 { self.bits |= bits; self.why.push((bits, why)); }
+        if bits != 0 { self.bits |= bits; self.why.push((bits, why, at)); }
     }
 }
 /// Dónde se señala una promesa rota.
@@ -132,13 +139,14 @@ pub struct Promise { pub who: Node, pub mask: u8, pub at: At }
 const ANY: u8 = ALLOC | IO | BLOCK;
 
 /// Efectos de una instrucción por sí misma, y a quién llama.
-fn effects_of(c: &mut Checker, locals: &[Local], i: &Inst, to: &mut Vec<Node>) -> u8 {
+pub fn effects_of(c: &mut Checker, locals: &[Local], i: &Inst, to: &mut Vec<Node>) -> u8 {
     let ty = |l: &L| locals[*l as usize].ty;
     match i {
         Inst::Push(p, _) if let Ty::Adt(a, _) = { let t = c.place_ty(locals, p); c.types.get(t).clone() } && Some(a) == c.special.regional => REGION,
         Inst::MakeRegional(..) | Inst::Room(..) => REGION,
         Inst::Concat(..) | Inst::Push(..) | Inst::OpenRegion(..) => ALLOC,
-        Inst::Format(_, p) => { let t = c.place_ty(locals, p); if c.types.has_param(t) { ANY } else { ALLOC } }
+        // El texto de un String es él mismo.
+        Inst::Format(_, p) => { let t = c.place_ty(locals, p); if c.types.has_param(t) { ANY } else if t == STRING { 0 } else { ALLOC } }
         Inst::Print(p) => { let t = c.place_ty(locals, p); if c.types.has_param(t) { ANY } else { IO } }
         // Comparar llama al código del tipo, que puede reservar; lo demás lo prohíbe el trait.
         Inst::Eq(_, p, _) | Inst::Cmp(_, p, _) | Inst::Hash(_, p) => { let t = c.place_ty(locals, p); if c.types.has_param(t) { ALLOC } else { 0 } }
@@ -155,9 +163,11 @@ fn effects_of(c: &mut Checker, locals: &[Local], i: &Inst, to: &mut Vec<Node>) -
         Inst::CallExt(l, n, _) => {
             let any = |ps: &[&str]| ps.iter().any(|p| n.starts_with(p));
             let mut e = 0;
+            // Lo que se pide al sistema se prepara aparte; lo que se escribe en un `edit String` es nuevo.
+            if any(&["fs_", "file_", "net_"]) || matches!(n.as_str(), "text_append" | "text_from_bytes" | "text_from_scalars" | "cli_args") { e |= ALLOC; }
             if any(&["console_", "fs_", "file_", "cli_", "time_", "mock_", "net_", "process_", "env_", "app_"]) { e |= IO; }
             if any(&["console_read", "fs_", "file_", "net_", "process_", "mock_blocking"]) { e |= BLOCK; }
-            if matches!(c.types.get(ty(l)), Ty::String | Ty::Array(_) | Ty::Adt(..) | Ty::Gen(..)) || n == "text_append" || n.contains("read") { e |= ALLOC; }
+            if matches!(c.types.get(ty(l)), Ty::String | Ty::Array(_) | Ty::Adt(..) | Ty::Gen(..)) || n.contains("read") { e |= ALLOC; }
             e
         }
         _ => 0,
@@ -185,7 +195,7 @@ fn closing(c: &mut Checker, t: T, seen: &mut Vec<T>, to: &mut Vec<Node>) -> u8 {
     inner.into_iter().fold(0, |e, t| e | closing(c, t, seen, to))
 }
 /// Instrucciones que solo preparan el mensaje de un fallo: ahí ya no se promete nada.
-fn doomed(c: &mut Checker, f: &Func) -> Vec<bool> {
+pub fn doomed(c: &mut Checker, f: &Func) -> Vec<bool> {
     let mut target = vec![false; f.code.len() + 1];
     for i in &f.code { match i { Inst::Jump(t) => target[*t as usize] = true, Inst::Br(_, a, b) => { target[*a as usize] = true; target[*b as usize] = true; } _ => {} } }
     let mut quiet = |i: &Inst| match i {
@@ -214,8 +224,7 @@ pub fn own_effects(c: &mut Checker, f: &Func, draft: &mut Draft) {
         let e = effects_of(c, &f.locals, i, &mut to);
         let at = Span { start: f.locs[k].start, end: f.locs[k].end };
         draft.calls.extend(to.into_iter().filter(|n| !matches!(n, Node::Made(_))).map(|n| (n, at)));
-        let subject = match i { Inst::Drop(p) | Inst::Format(_, p) | Inst::Print(p) | Inst::Eq(_, p, _) | Inst::Cmp(_, p, _) | Inst::Hash(_, p) => Some(c.place_ty(&f.locals, p)), Inst::Copy(l, _) => Some(f.locals[*l as usize].ty), _ => None };
-        match subject {
+        match subject(c, &f.locals, i) {
             Some(t) if e != 0 && c.types.has_param(t) => {
                 let n = c.tname(t);
                 draft.unknown(e, at, match i {
@@ -228,6 +237,11 @@ pub fn own_effects(c: &mut Checker, f: &Func, draft: &mut Draft) {
             _ => draft.bits |= e,
         }
     }
+    crate::cost::draft(c, &f, &dead, draft);
+}
+/// El valor cuyo tipo decide qué hace la instrucción.
+pub fn subject(c: &mut Checker, locals: &[Local], i: &Inst) -> Option<T> {
+    match i { Inst::Drop(p) | Inst::Format(_, p) | Inst::Print(p) | Inst::Eq(_, p, _) | Inst::Cmp(_, p, _) | Inst::Hash(_, p) => Some(c.place_ty(locals, p)), Inst::Copy(l, _) => Some(locals[*l as usize].ty), _ => None }
 }
 /// Lo que hacen las instrucciones desde `from`, dentro de una guarda.
 pub fn guard(c: &mut Checker, locals: &[Local], code: &[Inst], locs: &[Loc], from: usize) -> (Option<(u8, Loc)>, Vec<(Node, Loc)>) {
@@ -247,7 +261,16 @@ fn subject_ty(c: &mut Checker, locals: &[Local], i: &Inst) -> T {
     match i { Inst::Eq(_, p, _) | Inst::Cmp(_, p, _) | Inst::Hash(_, p) => c.place_ty(locals, p), Inst::Copy(l, _) => locals[*l as usize].ty, _ => UNIT }
 }
 
-struct Effects<'c> { c: &'c Checker, own: Vec<u8>, first: HashMap<(usize, u8), Loc>, calls: Vec<Vec<F>>, all: Vec<u8>, drafts: HashMap<Node, u8> }
+pub struct Effects<'c> {
+    c: &'c Checker,
+    own: Vec<u8>,
+    first: HashMap<(usize, u8), Loc>,
+    calls: Vec<Vec<F>>,
+    /// Lo que hace cada función, con lo que hacen las que llama.
+    pub all: Vec<u8>,
+    /// Lo mismo, de cada definición genérica.
+    pub drafts: HashMap<Node, u8>,
+}
 
 impl Effects<'_> {
     fn node(&self, n: Node) -> u8 {
@@ -300,8 +323,10 @@ impl Effects<'_> {
 }
 
 /// Lo que hace cada función del programa, también por medio de las que llama.
-fn measure(c: &mut Checker) -> Effects<'_> {
+pub fn measure(c: &mut Checker) -> Effects<'_> {
     let (mut own, mut calls, mut first) = (vec![], vec![], HashMap::new());
+    // Una constante se calcula al compilar: usarla solo cuesta montar otra vez su valor.
+    let fixed: Vec<Option<bool>> = { let mut v = vec![None; c.funcs.len()]; for k in 0..c.consts.len() { if let Some(f) = c.consts[k].func { v[f as usize] = Some(deep(c, c.consts[k].decl_ty)); } } v };
     for k in 0..c.funcs.len() {
         let (mut e, mut to) = (0, vec![]);
         if let Some(f) = c.funcs[k].clone() {
@@ -312,6 +337,7 @@ fn measure(c: &mut Checker) -> Effects<'_> {
                 for b in EACH { if x & b != 0 { first.entry((k, b)).or_insert(f.locs[n]); } }
                 e |= x;
             }
+            if let Some(heap) = fixed[k] { e = e & (IO | BLOCK) | if heap { ALLOC } else { 0 }; first.insert((k, ALLOC), f.locs[0]); }
         }
         own.push(e);
         calls.push(to.into_iter().filter_map(|n| if let Node::Made(f) = n { Some(f) } else { None }).collect::<Vec<_>>());
@@ -321,7 +347,7 @@ fn measure(c: &mut Checker) -> Effects<'_> {
     loop {
         let mut changed = false;
         for i in 0..all.len() {
-            let e = calls[i].iter().fold(all[i], |e, g| e | all.get(*g as usize).copied().unwrap_or(0));
+            let e = calls[i].iter().fold(all[i], |e, g| e | all.get(*g as usize).copied().unwrap_or(0) & if fixed[i].is_some() { IO | BLOCK } else { u8::MAX });
             changed |= e != all[i];
             all[i] = e;
         }
@@ -417,7 +443,7 @@ pub fn check_effects(c: &mut Checker) -> Vec<Diag> {
     out
 }
 /// ¿Copiarlo reserva memoria? Un String comparte la suya.
-fn deep(c: &mut Checker, t: T) -> bool {
+pub fn deep(c: &mut Checker, t: T) -> bool {
     fn go(c: &mut Checker, t: T, seen: &mut Vec<T>) -> bool {
         if seen.contains(&t) { return false; }
         seen.push(t);
