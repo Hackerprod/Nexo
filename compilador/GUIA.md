@@ -845,6 +845,78 @@ fn Main() -> Result<(), app.Error> {
 
 Los archivos son texto UTF-8, y las rutas y la consola admiten acentos también en Windows. No hay que cerrar nada.
 
+## Argumentos de la línea de órdenes
+
+Se declara lo que acepta el programa y `std.cli` lo lee, lo comprueba y escribe la ayuda y los errores:
+
+```nexo no_run
+use std.app;
+use std.cli;
+use std.console;
+
+fn Main() -> Result<(), app.Error> {
+    var orden = cli.New("total", "Suma los números de un archivo, uno por línea.", version: "1.0");
+    edit orden.Path("archivo", "lo que se suma", positional: true, default: Some("ventas.txt"), exists: true);
+    edit orden.Int("minimo", "no cuenta los menores", short: "m", default: Some(0));
+    edit orden.Choice("formato", ["texto", "json"], "cómo se escribe", default: Some("texto"));
+    edit orden.Flag("detalle", "escribe cada número", short: "d");
+    let args = orden.Parse()?;
+    console.Println("{args.Text("archivo")} {args.Int("minimo")} {args.Text("formato")} {args.Flag("detalle")}")?;
+    return Ok(());
+}
+```
+
+```
+$ nexo run total.n -- datos.txt -d --minimo=5
+datos.txt 5 texto true
+$ nexo run total.n -- --minmo 5
+error: no existe la opción `--minmo`; ¿querías decir `--minimo`?
+uso: total [opciones] [archivo]
+Más ayuda: total --help
+```
+
+`--help` (o `-h`) escribe la ayuda, hecha con lo declarado, y termina con código 0; un argumento que no vale explica
+por qué y termina con código 2. Las dos cosas pasan porque `Parse` da un error que lo hace al volver de `Main`, así que
+`?` basta y lo abierto se cierra antes. `--` delante de `nexo run` separa lo de `nexo` de lo del programa.
+
+| Para declarar | Qué es |
+|---|---|
+| `Text`, `Int`, `Float`, `Path` | Un valor: `--nombre valor`, `--nombre=valor`, `-n valor` o `-nvalor` |
+| `Choice(nombre, ["a", "b"])` | Uno de esos textos |
+| `Flag` | Sí o no, sin valor. Las letras se juntan: `-dv` |
+| `Subcommand(cli.New(...))` | Una orden dentro de otra, como `git commit`, con sus opciones y su ayuda |
+
+Cada una lleva su nombre, la explicación para la ayuda y, si hace falta, `short: "n"`, `default: Some(...)`,
+`required: true`, `positional: true` (va sin nombre, en su orden), `many: true` (se repite o, sin nombre, recoge lo que
+sobra), `min:` y `max:` en `Int`, y `exists: true` en `Path`. `Parse` da los valores ya comprobados: `Text`, `Int`,
+`Float`, `Flag`, `List` y `Ints` para los repetidos, `Get` si puede faltar, `Has` si se escribió, y `Command` y `Sub` con
+las órdenes. Pedir un nombre que no se declaró es un fallo del programa y dice la línea.
+
+`ParseFrom(lista)` lee esa lista en vez de los argumentos, para probar. `cli.Status(error)` dice con qué código
+terminaría el programa, y `return Err(cli.Exit(3, "no hay datos"))` termina con el que quieras.
+
+```nexo
+use std.app;
+use std.cli;
+
+fn Main() {
+    var orden = cli.New("copia");
+    edit orden.Path("origen", positional: true);
+    edit orden.Int("veces", short: "n", default: Some(1), min: Some(1));
+    match orden.ParseFrom(["a.txt", "-n", "0"]) {
+        Ok(args) => {
+            Print(args.Int("veces"));
+        },
+        Err(e) => {
+            Print("{cli.Status(e)}: {app.Report(e).Lines()[0]}");
+        }
+    }
+}
+```
+```salida
+2: error: `-n` tiene que ser 1 o más, y es 0
+```
+
 ## JSON y red
 
 `@derive(JsonEncode, JsonDecode)` escribe y lee un tipo propio. `json.Decode<Libro>(texto)` da el valor entero, con
@@ -1403,7 +1475,7 @@ Hay nombres que deja como están, y lo dice, porque cambiarlos cambiaría lo que
 | Módulo | Para qué |
 |---|---|
 | `std.console` | `Println`, `Print`, `PrintError`, `ReadLine`, `Ask` |
-| `std.cli` | Argumentos: `Args`, `Get`, `Positional`, `Require` |
+| `std.cli` | Argumentos y opciones declarados, con su ayuda: `New`, `Parse`, `ParseFrom`, `Exit`, `Status`; sueltos, `Args` y `Get` |
 | `std.fs` | `ReadText`, `ReadLines`, `WriteText`, `WriteLines`, `AppendText`, `Exists`, `IsDir`, `Size`, `ListDir`, `CreateDir`, `Delete`, `DeleteDir`, `Rename` |
 | `std.parse` | De texto a número: `I64`, `F64` |
 | `std.text` | `Join`, `Fixed`, `FromI64`, `FromF64`, `FromScalars`, `FromBytes` |

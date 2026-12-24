@@ -1,23 +1,51 @@
 // Busca un texto en los archivos de una carpeta y sus subcarpetas.
-// Uso: nexo run buscar.n texto [carpeta]
+// Uso: nexo run buscar.n texto [carpeta] [-i] [-e .txt]…; `nexo run buscar.n --help` lo explica.
 use std.app;
 use std.cli;
 use std.console;
 use std.fs;
 
-fn Buscar(ruta: view String, texto: view String) -> Result<I64, app.Error> {
+struct Busqueda {
+    texto: String;
+    sinMayusculas: Bool;
+    extensiones: Array<String>;
+}
+
+fn Coincide(b: view Busqueda, linea: view String) -> Bool {
+    if b.sinMayusculas {
+        return linea.ToLower().Contains(b.texto.ToLower());
+    }
+    return linea.Contains(b.texto);
+}
+
+fn Interesa(b: view Busqueda, nombre: view String) -> Bool {
+    if b.extensiones.IsEmpty() {
+        return true;
+    }
+    for e in b.extensiones {
+        if nombre.EndsWith(e) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn Buscar(ruta: view String, b: view Busqueda) -> Result<I64, app.Error> {
     var encontradas = 0;
     if fs.IsDir(ruta) {
         for nombre in fs.ListDir(ruta)? {
             if nombre.StartsWith(".") { continue; }
-            encontradas += Buscar("{ruta}/{nombre}", texto)?;
+            let dentro = "{ruta}/{nombre}";
+            if fs.IsDir(dentro) or Interesa(b, nombre) {
+                encontradas += Buscar(dentro, b)?;
+            }
         }
         return Ok(encontradas);
     }
     match fs.ReadLines(ruta) {
         Ok(lineas) => {
             for n in 0..<lineas.Len() {
-                if lineas[n].Contains(texto) {
+                if Coincide(b, lineas[n]) {
                     console.Println("{ruta}:{n + 1}: {lineas[n].Trim()}")?;
                     encontradas += 1;
                 }
@@ -31,9 +59,14 @@ fn Buscar(ruta: view String, texto: view String) -> Result<I64, app.Error> {
 }
 
 fn Main() -> Result<(), app.Error> {
-    let texto = cli.Require(0)?;
-    let carpeta = cli.Positional(1, default: ".")?;
-    let encontradas = Buscar(carpeta, texto)?;
-    console.Println("{encontradas} líneas con «{texto}»")?;
+    var orden = cli.New("buscar", "Busca un texto en los archivos de una carpeta y sus subcarpetas.");
+    edit orden.Text("texto", "lo que se busca", positional: true);
+    edit orden.Path("carpeta", "dónde se busca", positional: true, default: Some("."), exists: true);
+    edit orden.Flag("ignorar", "da igual si es mayúscula o minúscula", short: "i");
+    edit orden.Text("extension", "solo los archivos que acaban así, como `.txt`", short: "e", many: true);
+    let args = orden.Parse()?;
+    let b = Busqueda(args.Text("texto"), args.Flag("ignorar"), args.List("extension"));
+    let encontradas = Buscar(args.Text("carpeta"), b)?;
+    console.Println("{encontradas} líneas con «{b.texto}»")?;
     return Ok(());
 }

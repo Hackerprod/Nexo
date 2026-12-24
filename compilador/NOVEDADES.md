@@ -29,10 +29,17 @@
   `bytes`, listas y `None`. Un `Err` llega como excepción. El mismo archivo vale para Python 3.11 y siguientes, y para crearlo no
   hace falta tener Python. Está en `GUIA.md`, «Usar Nexo desde Python».
 - Imprimir un struct, un enum o una lista ya no reserva memoria. Usar una constante de texto, tampoco, y `no_alloc` lo sabe.
+- **Argumentos declarados.** `std.cli` lee las opciones que declara el programa (`Text`, `Int`, `Float`, `Path`, `Choice`,
+  `Flag` y órdenes dentro de órdenes), las comprueba y escribe solo la ayuda de `--help` y los errores, con la opción más
+  parecida si te equivocas al escribirla. Termina con código 0 tras la ayuda y 2 si un argumento no vale; `cli.Exit(3,
+  "motivo")` da el que quieras, sin saltarse la limpieza. Está en `GUIA.md`, «Argumentos de la línea de órdenes».
 
 Los programas sin `nexo.toml` no cambian en nada.
 
 **Corregido**
+
+- `nexo run` se paraba con un argumento que no era UTF-8; ahora llega con `U+FFFD` en su sitio, como en el ejecutable. Y el
+  primer `--` detrás del archivo ya no llega al programa: separa lo de `nexo` de lo suyo.
 
 - `parse.F64` y leer números de un JSON reservaban memoria sin decirlo. Ya no reservan.
 - `no_alloc` dejaba pasar las funciones de `std.fs` y `std.net` que preparan una ruta para el sistema, y
