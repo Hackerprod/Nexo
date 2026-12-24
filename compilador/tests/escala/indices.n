@@ -1,0 +1,38 @@
+// Índices que se calculan con sumas y restas, a punto de salirse del entero y de la lista. Lo usa `comparar.rs`,
+// que lo ejecuta con muchos números: el ejecutable tiene que fallar en el mismo sitio y por lo mismo que `nexo run`.
+use std.cli;
+use std.parse;
+
+fn Suma(a: view Array<I64>, x: view I64, y: view I64) -> I64 { return a[x + y]; }
+fn Resta(a: view Array<I64>, x: view I64, y: view I64) -> I64 { return a[x - y]; }
+fn Fila(a: view Array<I64>, i: view I64, n: view I64, j: view I64) -> I64 { return a[i * n + j]; }
+fn Dos(a: view Array<I64>, x: view I64, y: view I64, z: view I64) -> I64 { return a[x + y] + a[x * z + y]; }
+fn Dentro(a: view Array<Array<I64>>, x: view I64, y: view I64, z: view I64) -> I64 { return a[x + y][x - z]; }
+fn Pone(a: edit Array<I64>, x: view I64, y: view I64, z: view I64) { a[x + y] = y * z; }
+fn Junta(a: edit Array<I64>, x: view I64, y: view I64) { a[x + y] += a[x - y]; }
+fn Vecina(a: view Array<I64>, x: view I64) -> I64 { return a[x + 1] + a[x - 1]; }
+fn Indirecta(a: view Array<I64>, x: view I64, y: view I64, z: view I64) -> I64 { return a[a[x + y] - a[y - z] + 1]; }
+
+fn Numero(s: view String) -> I64 {
+    match parse.I64(s) { Ok(v) => { return v; }, Err(_) => { return 0; }, }
+}
+
+fn Main() {
+    let args = cli.Args();
+    let caso = Numero(args[0]);
+    let x = Numero(args[1]);
+    let y = Numero(args[2]);
+    let z = Numero(args[3]);
+    var a = [10, 11, 12];
+    let b = [[1, 2], [3, 4, 5], [6]];
+    if caso == 0 { Print(Suma(a, x, y)); }
+    if caso == 1 { Print(Resta(a, x, y)); }
+    if caso == 2 { Print(Fila(a, x, y, z)); }
+    if caso == 3 { Print(Dos(a, x, y, z)); }
+    if caso == 4 { Print(Dentro(b, x, y, z)); }
+    if caso == 5 { Pone(edit a, x, y, z); }
+    if caso == 6 { Junta(edit a, x, y); }
+    if caso == 7 { Print(Vecina(a, x)); }
+    if caso == 8 { Print(Indirecta(a, x, y, z)); }
+    Print(a);
+}

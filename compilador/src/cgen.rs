@@ -172,6 +172,33 @@ fn unset(f: &Func, live: &[bool]) -> Vec<bool> {
     }).collect()
 }
 
+/// Las sumas y restas que solo buscan un índice, con la instrucción que lo usa. Se comprueba una vez, junto con el
+/// límite de la lista: comprobar además la suma a cada vuelta impide al compilador de C recorrer la lista deprisa.
+/// Entre las dos no hay más que cuentas y lecturas: si alguna falla, antes se mira si ya había fallado la suma.
+fn postponed(p: &Program, f: &Func, targets: &[bool]) -> Vec<Option<usize>> {
+    let int = |l: L| !f.locals[l as usize].is_ref && matches!(p.types[f.locals[l as usize].ty as usize], TyDef::Int(IntKind::I64));
+    let mut out = vec![None; f.code.len()];
+    for (i, ins) in f.code.iter().enumerate() {
+        let Inst::Bin(d, Bin::Add | Bin::Sub, a, b, _) = ins else { continue };
+        let fixed = |o: &Opnd| match o { Opnd::Local(l) => l != d && int(*l), Opnd::Const(_) => true };
+        if !int(*d) || !fixed(a) || !fixed(b) { continue; }
+        for (j, next) in f.code.iter().enumerate().skip(i + 1).take(24) {
+            if targets[j] { break; }
+            let place = match next { Inst::Copy(_, p) | Inst::Take(_, p) | Inst::Store(p, _) | Inst::Ref(_, p) | Inst::Peek(_, p) => Some(p), _ => None };
+            if place.is_some_and(|p| p.proj.iter().any(|s| matches!(s, Proj::At(_)))) { break; }
+            if place.is_some_and(|p| p.proj.contains(&Proj::Index(Opnd::Local(*d)))) { out[i] = Some(j); break; }
+            let scalar = |l: L| !f.locals[l as usize].is_ref && !p.needs_drop(f.locals[l as usize].ty);
+            let to = match next {
+                Inst::Const(l, _) | Inst::Copy(l, _) if scalar(*l) => *l,
+                Inst::Bin(l, op, ..) if scalar(*l) && !matches!(op, Bin::Div | Bin::Rem) => *l,
+                _ => break,
+            };
+            if to == *d || [a, b].contains(&&Opnd::Local(to)) { break; }
+        }
+    }
+    out
+}
+
 /// Los locales donde `Gather` monta un struct, y `Wrap` un enum: cada uno necesita su sitio.
 fn gathered(f: &Func) -> BTreeSet<L> { f.code.iter().filter_map(|i| if let Inst::Gather(l, _) | Inst::Wrap(l, ..) = i { Some(*l) } else { None }).collect() }
 
@@ -192,6 +219,10 @@ struct Gen<'p> {
     o: String,
     func: F,
     framed: bool,
+    /// Las sumas que se comprueban al usar su índice (`postponed`), y las que esperan: el local, cuándo ha podido
+    /// salirse sin que lo note el límite de la lista, y la comprobación.
+    postponed: Vec<Option<usize>>,
+    waiting: Vec<(L, String, String)>,
     marks: &'p [Vec<Mark>],
 }
 
@@ -249,7 +280,7 @@ impl<'p> Gen<'p> {
         let mut g = Self {
             p, names: vec![], wanted: HashSet::new(), pending: vec![], externs: BTreeSet::new(),
             strings: vec![], string_ids: HashMap::new(), lines: vec![], library: crate::stdlib::library(p), from: "nx_caller",
-            o: String::new(), func: 0, framed: false, marks: &[],
+            o: String::new(), func: 0, framed: false, postponed: vec![], waiting: vec![], marks: &[],
         };
         let mut used = HashSet::new();
         for t in 0..p.types.len() {
@@ -771,6 +802,7 @@ impl<'p> Gen<'p> {
                 _ => {}
             }
         }
+        self.postponed = if self.framed { vec![None; func.code.len()] } else { postponed(self.p, func, &targets) };
         out.push_str("{\n");
         if func.task.is_some() { let _ = writeln!(out, " G{f}* s=(G{f}*)z;"); }
         self.from = if func.locs.first().is_some_and(|l| self.inside(*l)) { out.push_str(" const nx_u64 nx_from=nx_caller;\n"); "nx_from" } else { "nx_caller" };
@@ -867,7 +899,12 @@ impl<'p> Gen<'p> {
                         Opnd::Const(c) => unreachable!("índice {c:?}"),
                         Opnd::Local(l) => (self.base(*l), matches!(self.def(self.local(*l).ty), TyDef::Int(IntKind::U64))),
                     };
-                    if matches!(step, Proj::Index(_)) { let _ = write!(self.o, "if(NX_UNLIKELY((nx_u64)({index})>=(nx_u64){text}.n))nx_fail_index({at},(nx_i64)({index}),{},{text}.n);", u8::from(big)); }
+                    if matches!(step, Proj::Index(_)) {
+                        let sum = self.waiting.iter().find(|w| *o == Opnd::Local(w.0)).map_or("", |w| w.1.as_str());
+                        let fail = self.fail(format!("nx_fail_index({at},(nx_i64)({index}),{},{text}.n);", u8::from(big)));
+                        let _ = write!(self.o, "if(NX_UNLIKELY({sum}(nx_u64)({index})>=(nx_u64){text}.n)){fail}");
+                        self.waiting.retain(|w| *o != Opnd::Local(w.0));
+                    }
                     let _ = write!(text, ".p[{index}]");
                     t = *e;
                 }
@@ -963,7 +1000,16 @@ impl<'p> Gen<'p> {
             Inst::Bin(l, op, a, b, t) => {
                 let (d, _) = dest(self, l);
                 let (x, y) = (self.val(a, *t).text, self.val(b, *t).text);
-                self.binary(&d, *op, &x, &y, b, *t, at)
+                let text = self.binary(&d, *op, &x, &y, b, *t, at);
+                if self.postponed[index].is_some() {
+                    // Si se sale, casi siempre da un índice negativo. Solo dos negativos pueden dar uno que parezca bueno,
+                    // y dos negativos sin salirse tampoco dan un índice.
+                    let (sign, not) = if *op == Bin::Add { ("+", "") } else { ("-", "~") };
+                    self.waiting.push((*l, format!("(({x})&{not}({y}))<0||"), text));
+                    format!("{d}=(nx_i64)((nx_u64)({x}){sign}(nx_u64)({y}));")
+                } else {
+                    text
+                }
             }
             Inst::Un(l, Un::Not, a, t) => { let (d, _) = dest(self, l); format!("{d}=!{};", self.val(a, *t).text) }
             Inst::Un(l, Un::Neg, a, t) => {
@@ -1192,6 +1238,11 @@ impl<'p> Gen<'p> {
     }
 
     #[allow(clippy::too_many_arguments)]
+    /// Un fallo, después de los que tenían que haberse visto antes.
+    fn fail(&self, last: String) -> String {
+        if self.waiting.is_empty() { return last; }
+        format!("{{{}{last}}}", self.waiting.iter().map(|w| w.2.as_str()).collect::<String>())
+    }
     fn binary(&mut self, d: &str, op: Bin, x: &str, y: &str, right: &Opnd, t: T, at: &str) -> String {
         let sign = match op {
             Bin::Lt => "<", Bin::Le => "<=", Bin::Gt => ">", Bin::Ge => ">=", Bin::Eq => "==", Bin::Ne => "!=",
@@ -1209,7 +1260,7 @@ impl<'p> Gen<'p> {
                 _ => format!("{d}={x}{sign}{y};"),
             };
         };
-        let checked = |name: &str, verb: &str| format!("if(NX_UNLIKELY(nx_{name}_{}({x},{y},&{d})))nx_fail({at},\"desbordamiento al {verb}\");", k.name());
+        let checked = |name: &str, verb: &str| format!("if(NX_UNLIKELY(nx_{name}_{}({x},{y},&{d}))){}", k.name(), self.fail(format!("nx_fail({at},\"desbordamiento al {verb}\");")));
         let known = match right { Opnd::Const(Const::Int(v)) => Some(*v), _ => None };
         if known == Some(0) && matches!(op, Bin::Div | Bin::Rem) { return format!("nx_fail({at},\"división por cero\");"); }
         let zero = if known.is_some_and(|v| v != 0) { String::new() } else { format!("if(NX_UNLIKELY({y}==0))nx_fail({at},\"división por cero\");") };
