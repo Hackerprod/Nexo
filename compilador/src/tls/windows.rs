@@ -19,7 +19,11 @@ struct OldCredentials { version: u32, count: u32, all: *const *const Certificate
 #[repr(C)]
 struct Sizes { header: u32, trailer: u32, most: u32, buffers: u32, block: u32 }
 #[repr(C)]
-struct ChainPara { size: u32, kind: u32, uses_n: u32, uses: *const *const i8 }
+struct Uses { n: u32, all: *const *const i8 }
+#[repr(C)]
+struct Match { kind: u32, uses: Uses }
+#[repr(C)]
+struct ChainPara { size: u32, uses: Match }
 #[repr(C)]
 struct Https { size: u32, side: u32, checks: u32, host: *const u16 }
 #[repr(C)]
@@ -96,7 +100,7 @@ fn credentials(l: &Loaded, cert: Option<*const Certificate>) -> Option<Handle> {
     let server = cert.is_some();
     let count = u32::from(server);
     let all = cert.as_ref().map_or(null(), |c| c as *const *const Certificate);
-    let flags = 0x0040_0000 | if server { 0x2 } else { 0x8 | 0x10 };
+    let flags = 0x0040_0000 | if server { 0x2 | 0x1_0000 } else { 0x8 | 0x10 };
     let name = wide("Microsoft Unified Security Protocol Provider");
     let parameters = Parameters { alpn_n: 0, alpn: null_mut(), disabled: !if server { 0x400 | 0x1000 } else { 0x800 | 0x2000 }, crypto_n: 0, crypto: null_mut(), flags: 0 };
     let now = Credentials { version: 5, format: 0, count, all, root: null_mut(), mappers_n: 0, mappers: null_mut(), lifespan: 0, flags, parameters_n: 1, parameters: &parameters };
@@ -240,7 +244,7 @@ impl Side {
             let cert = Cert(cert);
             if self.seen.as_ref().is_some_and(|s| s.der() == cert.der()) { return Ok(()); }
             let uses = [c"1.3.6.1.5.5.7.3.1".as_ptr().cast::<i8>()];
-            let para = ChainPara { size: size_of::<ChainPara>() as u32, kind: 1, uses_n: 1, uses: uses.as_ptr() };
+            let para = ChainPara { size: size_of::<ChainPara>() as u32, uses: Match { kind: 1, uses: Uses { n: 1, all: uses.as_ptr() } } };
             let https = Https { size: size_of::<Https>() as u32, side: 2, checks: 0, host: self.host.as_ptr() };
             let policy = PolicyPara { size: size_of::<PolicyPara>() as u32, flags: 0, extra: &https };
             let mut status = PolicyStatus { size: size_of::<PolicyStatus>() as u32, error: 1, chain: 0, element: 0, extra: null_mut() };

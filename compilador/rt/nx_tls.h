@@ -329,7 +329,7 @@ static bool nx_tls_load(void) {
 
 /* Con TLS 1.2 y 1.3; en un Windows que no conoce el 1.3, con 1.2. */
 static bool nx_tls_cred(PCCERT_CONTEXT cert, ULONG_PTR out[2]) {
-    DWORD server = cert != NULL, flags = 0x00400000 | (server ? 0x2 : 0x8 | 0x10); /* fuerte; sin cuentas del sistema; el certificado se mira aquí */
+    DWORD server = cert != NULL, flags = 0x00400000 | (server ? 0x2 | 0x10000 : 0x8 | 0x10); /* fuerte; sin cuentas del sistema y con lo que hay entre él y la raíz; el certificado se mira aquí */
     LPWSTR name = (LPWSTR)L"Microsoft Unified Security Protocol Provider";
     NxTlsParameters parameters = { 0 };
     parameters.grbitDisabledProtocols = ~(DWORD)(server ? 0x400 | 0x1000 : 0x800 | 0x2000);
