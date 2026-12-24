@@ -1,0 +1,10 @@
+// D16 R06 y P03. Ni se lee por la primera mientras la otra cambia.
+//! NX-E1105 `s`
+fn Main() {
+    var xs = [1, 2, 3, 4];
+    var s: Slice<I64> = edit xs[0..<2];
+    var t: Slice<I64> = edit s[0..<1];
+    t[0] = 8;
+    Print(s);
+    t[0] = 9;
+}

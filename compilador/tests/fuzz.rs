@@ -570,7 +570,7 @@ impl Lend {
             0..=2 => format!("Pon(edit {v}, edit e{v}, {k});"),
             3 => format!("Mismo({v}, e{v}); if Len({v}) > 0 {{ {v}[0] = {k}; e{v}[0] = {k}; }}"),
             4 => format!("Mismo({v}, e{v}); Sube(edit {v}); e{v} = {v}.ToList();"),
-            5 => format!("{{ Mismo({v}, e{v}); var t: Slice<I64> = {}; var et = t.ToList(); Pon(edit t, edit et, {k}); Mismo(t, et); }} e{v} = {v}.ToList();", from(&v)),
+            5 => format!("{{ Mismo({v}, e{v}); var t: Slice<I64> = {}; var et = t.ToList(); Pon(edit t, edit et, {k}); {}Mismo(t, et); }} e{v} = {v}.ToList();", from(&v), if self.r.chance(15) { format!("Mismo({v}, e{v}); ") } else { String::new() }),
             6 => format!("{{ Mismo({v}, e{v}); var a = fn [edit {v}]() {{ if Len({v}) > 0 {{ {v}[0] += 1; }} }}; edit a(); edit a(); }} e{v} = {v}.ToList();"),
             7 => format!("Mismo({v}, e{v}); edit {v}.Reverse(); for edit x in {v} {{ x += 1; }} e{v} = {v}.ToList();"),
             _ => format!("Mismo({v}, e{v}); Drop({v});"),
