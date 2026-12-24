@@ -150,13 +150,13 @@ extend String {
 // Datos que no son texto: una lista de números de 0 a 255, con todo lo que tiene un Array.
 pub type Bytes = Array<U8>;
 
-@extern("text_of_bytes") fn textOfBytes(bytes: view Bytes, out: edit String) -> I64;
+@extern("text_of_bytes") fn TextOfBytes(bytes: view Bytes, out: edit String) -> I64;
 
 extend Array<U8> {
     // El texto que forman, o Err(-9120) si no es UTF-8.
     pub fn ToText(self: view) -> Result<String, I64> {
         var text = "";
-        let code = textOfBytes(self, edit text);
+        let code = TextOfBytes(self, edit text);
         if code != 0 { return Err(code); }
         return Ok(text);
     }
