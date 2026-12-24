@@ -37,6 +37,9 @@
   objeto JSON por línea. Los campos de `hide:` y los valores de `log.Hide` salen como `[oculto]`, también en `Print` y
   `@derive(Format)`. Lo que no se puede escribir se cuenta y se avisa, nunca se pierde en silencio, y un registro en memoria
   lleno hace lo que se declaró. Está en `GUIA.md`, «Registro».
+- **Pruebas con lo suyo preparado.** Una prueba puede recibir parámetros de tipos con `test.Fixture`: `nexo test` los prepara
+  para cada prueba y los suelta al acabar, con su `Close` si lo tienen. Y un archivo que empieza por `// compile_fail
+  NX-E0412` es una prueba de que ese programa no compila, y por ese error. Está en `GUIA.md`, «Probar tu código».
 
 Los programas sin `nexo.toml` no cambian en nada.
 

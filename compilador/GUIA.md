@@ -1423,7 +1423,7 @@ fn TestMediaGrande() {
 | `nexo test --json` | El resultado para otro programa: qué falló, dónde, por qué y qué escribió |
 
 Termina con código 0 si todo va bien, 1 si algo falla o no compila y 2 si no hay nada que probar. Una función `Test…` que no
-se puede ejecutar, porque lleva parámetros o devuelve otra cosa, da un aviso.
+se puede ejecutar, porque lleva parámetros que no se pueden preparar o devuelve otra cosa, da un aviso.
 
 - `AssertEq(a, b)` y `Fail("motivo")` están siempre. `std.test` añade `Check`, `NotEqual`, `Near` para decimales,
   `Contains`, y `Value` y `Error`, que sacan lo que hay en un `Result` y fallan si es lo contrario.
@@ -1431,10 +1431,39 @@ se puede ejecutar, porque lleva parámetros o devuelve otra cosa, da un aviso.
   golpe, las demás siguen. Lo que escribe solo se enseña si falla.
 - Las rutas parten de la carpeta del archivo principal del programa. Para escribir archivos, `test.TempDir()` da una
   carpeta vacía que se borra al acabar.
-- Lo que varias pruebas necesiten preparar va en una función normal que lo devuelva; si hay que recogerlo después,
-  en un tipo con `impl Resource`.
+- Lo que una prueba necesita preparado lo recibe como parámetro, si su tipo implementa `test.Fixture`. `nexo test` lo
+  prepara para cada prueba, aparte, y lo suelta al acabar; si el tipo tiene `impl Resource`, lo recoge. Si `Prepare` falla,
+  la prueba falla y lo dice. Si la prueba se para de golpe, el proceso acaba sin recoger, pero la carpeta de `TempDir`
+  se borra igual.
 - Los programas con librerías de C se compilan antes, y una librería de C no tiene cerrada la red. En macOS no se
   vigila la memoria.
+
+```nexo
+use std.app;
+use std.fs;
+use std.test;
+
+struct Datos {
+    ruta: String;
+}
+
+impl test.Fixture for Datos {
+    fn Prepare() -> Result<Datos, app.Error> {
+        let ruta = "{test.TempDir()}/ventas.txt";
+        fs.WriteText(ruta, "12\n8\n")?;
+        return Ok(Datos(ruta));
+    }
+}
+
+fn TestLee(datos: view Datos) -> Result<(), app.Error> {
+    AssertEq(fs.ReadLines(datos.ruta)?, ["12", "8"]);
+    return Ok(());
+}
+```
+
+Un archivo que empieza por `// compile_fail NX-E0412` es una prueba de que ese programa **no** compila, y por ese
+error: `nexo test` lo da por bueno si todos sus errores llevan ese código. Sirve para fijar lo que el lenguaje o una
+librería tienen que rechazar.
 
 `nexo test --doc` comprueba los ejemplos de la documentación: los bloques ```` ```nexo ```` de los `.md` y de los
 comentarios de los `.n`. Cada uno es un programa completo. Si detrás hay un bloque ```` ```salida ````, tiene que
@@ -1536,7 +1565,7 @@ Hay nombres que deja como están, y lo dice, porque cambiarlos cambiaría lo que
 | `std.json` | `Encode`, `EncodePretty`, `Parse` |
 | `std.http` | `Bind`, `Serve`, `Get`, `Post`, `Send`, `UrlEncode` |
 | `std.net` | Conexiones TCP: `Listen`, `Connect` |
-| `std.test` | Pruebas: `Check`, `NotEqual`, `Near`, `Contains`, `Value`, `Error`, `TempDir` |
+| `std.test` | Pruebas: `Check`, `NotEqual`, `Near`, `Contains`, `Value`, `Error`, `TempDir` y `Fixture` |
 | `std.app` | Errores: `Error`, `Fail`, `Describe`, `Report` |
 
 `nexo doc std.json` enseña un módulo con sus firmas y explicaciones, y `nexo doc std.prelude`, lo que está siempre.

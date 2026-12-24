@@ -73,6 +73,7 @@ columna de la derecha dice qué prueba lo sostiene o qué falta.
 | Más puentes con otros lenguajes | Aplazado por el propietario | Python se queda en el mínimo de esta fase, y las librerías de C, como están |
 | Leer y escribir JSON derivado para structs y colecciones (T20) | Hecho | Filas de T20 de arriba. Falta cambiar el nombre de un campo o dejarlo fuera, que está en la lista de F3 |
 | Línea de órdenes con ayuda y argumentos | Hecho | Filas de `std.cli` en «Biblioteca esencial» |
+| `std.test`: aserciones, fixtures, ejemplos, negativos de compilación, aislamiento y salida estructurada (§6.7) | Hecho | `tests/pruebas.rs`: cada prueba en su proceso, con su carpeta y sin red; parámetros con `test.Fixture`; archivos `// compile_fail`; `nexo test --doc` y `--json`. Lo concurrente es de F5 |
 | Registro básico en la consola | Hecho | Filas de `std.log` en «Biblioteca esencial». Lo concurrente es de F5 |
 | Listas que se copian solo al cambiarlas (D09, T18) | A medias | Los textos comparten memoria con un contador; las listas se copian enteras. Falta también comparar con un contador siempre atómico |
 | La caché se invalida cuando debe (T09) | No aplica todavía | No hay caché: cada orden compila todo. `nexo.lock` avisa si cambia una dependencia |

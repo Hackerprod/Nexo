@@ -157,3 +157,50 @@ fn decode<'a>(o: &mut Code, a: &AdtDecl, of: &str, span: Span, slice: &impl Fn(S
     }
     o.put("}", span);
 }
+
+/// Cómo se llama la función que prepara los parámetros de la prueba `test` y la llama. No se puede escribir.
+pub fn fixture_wrapper(test: &str) -> String { format!("{test}·preparada") }
+
+/// `nexo test` con pruebas que reciben parámetros: por cada una de `wanted` (su nombre con su módulo, como
+/// `red.TestEnviar`), una función sin parámetros que prepara cada uno con `test.Fixture` y llama a la prueba.
+/// `prefix` da el módulo de un módulo del programa (`""` o `"red."`), y nada para los demás.
+pub fn fixtures(decls: &mut Vec<(usize, Decl)>, wanted: &[String], text: impl Fn(usize) -> (u32, String), prefix: impl Fn(usize) -> Option<String>) -> R<()> {
+    const T: &str = "test__";
+    const W: &str = "nexo__preparada";
+    let mut new = vec![];
+    let mut ready = std::collections::HashSet::new();
+    for (m, d) in decls.iter() {
+        let Decl::Fn(f) = d else { continue };
+        let Some(p) = prefix(*m) else { continue };
+        if !wanted.contains(&format!("{p}{}", f.name.name)) { continue; }
+        let span = f.name.span;
+        if ready.insert(*m) { new.push((*m, Decl::Use { public: false, items: vec![UseItem { path: ["std", "test"].map(|n| id(n, span)).to_vec(), alias: id("std.test", span) }] })); }
+        let (file, src) = text(*m);
+        let slice = |s: Span| src[s.start as usize..s.end as usize].to_owned();
+        let mut code = Code::default();
+        let ret = f.ret.as_ref().map_or(String::new(), |t| format!(" -> {}", slice(t.span)));
+        code.put(format!("fn {W}(){ret} {{"), span);
+        let mut args = vec![];
+        for (i, x) in f.params.iter().enumerate() {
+            let Some(ty) = &x.ty else { continue };
+            code.put(format!("var p{i} = {T}.Prepared<{}>(\"{}\");", slice(ty.span), x.name.name), ty.span);
+            args.push(format!("{}p{i}", match x.mode { Mode::View => "", Mode::Edit => "edit ", Mode::Move => "move " }));
+        }
+        code.put(format!("return {}({});", f.name.name, args.join(", ")), span);
+        code.put("}", span);
+        let mut toks: Vec<Token> = vec![];
+        for (s, at) in code.0 {
+            for mut t in lex(file, &s)? {
+                if t.tok == Tok::Eof { continue; }
+                if t.tok == Tok::Name(T.into()) { t.tok = Tok::Name("std.test".into()); }
+                if t.tok == Tok::Name(W.into()) { t.tok = Tok::Name(fixture_wrapper(&f.name.name)); }
+                (t.start, t.end) = (if t.tok == Tok::Sym("<") { at.end } else { at.start }, at.end);
+                toks.push(t);
+            }
+        }
+        toks.push(Token { tok: Tok::Eof, start: span.end, end: span.end, nl: true });
+        new.extend(crate::parse::parse(file, toks)?.into_iter().map(|d| (*m, d)));
+    }
+    decls.extend(new);
+    Ok(())
+}
