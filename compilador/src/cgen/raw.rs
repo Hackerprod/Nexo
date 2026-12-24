@@ -29,13 +29,13 @@ impl Gen<'_> {
             RawOp::Release => format!("nx_raw_free({at},{p}.p,{p}.n);{}{d}=0;", self.clear(t, &p)),
             RawOp::Capacity => format!("{d}={p}.c;"),
             RawOp::IsLive => { let i = n(self, 0); format!("{d}=(nx_u64)({i})<(nx_u64){p}.n||nx_raw_has({p}.p,{p}.c,{i});") }
-            RawOp::Filled => format!("{d}=nx_raw_filled({p}.p,{p}.n,{p}.c);"),
+            RawOp::Filled => format!("{d}={p}.n;"),
             RawOp::Init => {
                 let i = n(self, 0);
                 let v = self.val(&v[1], e);
                 format!("if(NX_UNLIKELY(({i})!={p}.n||({i})>={p}.c||NX_RAW({p}.p)->loose))nx_raw_put({at},{p}.p,&{p}.n,{p}.c,sizeof({c}),{i});else {p}.n++;{p}.p[{i}]={};{}{d}=0;", v.text, self.emptied(&v))
             }
-            RawOp::Take => { let i = n(self, 0); format!("if(NX_UNLIKELY(({i})!={p}.n-1||({i})<0))nx_raw_out({at},{p}.p,&{p}.n,{p}.c,sizeof({c}),{i});else {p}.n--;{d}={p}.p[{i}];") }
+            RawOp::Take => { let i = n(self, 0); format!("if(NX_UNLIKELY(({i})!={p}.n-1||({i})<0||NX_RAW({p}.p)->loose))nx_raw_out({at},{p}.p,&{p}.n,{p}.c,sizeof({c}),{i});else {p}.n--;{d}={p}.p[{i}];") }
             RawOp::Source => format!("{d}={p}.p?NX_RAW({p}.p)->source:0;"),
             RawOp::Mark => { let k = n(self, 0); format!("if({p}.p)NX_RAW({p}.p)->source={k};{d}=0;") }
             RawOp::Size | RawOp::Align => {

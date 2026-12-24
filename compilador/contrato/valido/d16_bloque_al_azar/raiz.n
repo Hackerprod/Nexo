@@ -10,4 +10,5 @@ fn Main() {
     Print(azar.Prueba(2, 200, 300));
     Print(azar.Prueba(3, 700, 60));
     Print(azar.Prueba(4, 1, 50));
+    Print(azar.Prueba(5, 4100, 80));
 }
