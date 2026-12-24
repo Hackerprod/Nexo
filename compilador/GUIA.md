@@ -1834,17 +1834,17 @@ pub struct Pila<T> {
     sitios: mem.RawAllocation<T>;
 }
 
-pub fn Nueva<T>(caben: view I64) -> Pila<T> { return Pila(mem.Allocate<T>(caben)); }
+pub fn Nueva<T>(caben: view I64) -> Pila<T> with no_block, no_suspend, no_io { return Pila(mem.Allocate<T>(caben)); }
 
 extend Pila<T> {
-    pub fn Len(self: view) -> I64 { return mem.Filled(self.sitios); }
-    pub fn Mete(self: edit, valor: move T) -> Bool {
+    pub fn Len(self: view) -> I64 with no_alloc, no_block, no_suspend, no_io { return mem.Filled(self.sitios); }
+    pub fn Mete(self: edit, valor: move T) -> Bool with no_suspend {
         let n = self.Len();
         if n == mem.Capacity(self.sitios) { return false; }
         mem.Init(edit self.sitios, n, move valor);
         return true;
     }
-    pub fn Saca(self: edit) -> Option<T> {
+    pub fn Saca(self: edit) -> Option<T> with no_alloc, no_block, no_suspend, no_io {
         if self.Len() == 0 { return None; }
         return Some(mem.Take(edit self.sitios, self.Len() - 1));
     }

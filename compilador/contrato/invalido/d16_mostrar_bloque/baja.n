@@ -1,5 +1,5 @@
 use std.mem;
-pub fn Probar() {
+pub fn Probar() with unrestricted {
     let b = mem.Allocate<I64>(4);
     Print(b);
 }

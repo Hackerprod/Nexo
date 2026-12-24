@@ -4,7 +4,7 @@ use std.mem;
 fn Mover<A: Allocator<I64>, B: Allocator<I64>>(a: edit A, b: edit B) {
     match edit a.Allocate(4) { Ok(move x) => { edit b.Free(move x); }, Err(_) => { } }
 }
-pub fn Probar() {
+pub fn Probar() with no_block, no_suspend, no_io {
     var uno = alloc.NewBudget(1000);
     var dos = alloc.NewBudget(1000);
     Mover(edit uno, edit dos);

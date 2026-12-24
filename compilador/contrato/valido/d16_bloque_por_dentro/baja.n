@@ -27,7 +27,7 @@ fn Sumar(b: view RawAllocation<I64>) -> I64 { return b[0] + b[1]; }
 fn Cambia(x: edit I64) { x += 10; }
 async fn Lejos(b: move RawAllocation<I64>) -> I64 { return Sumar(b); }
 
-pub async fn Todo() {
+pub async fn Todo() with { create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend) } {
     let n = Hacer(4);
     Print(Suma(n));
     var b = mem.Allocate<Punto>(2);

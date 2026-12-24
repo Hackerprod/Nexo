@@ -182,6 +182,7 @@ pub fn effects_of(c: &mut Checker, locals: &[Local], i: &Inst, to: &mut Vec<Node
 }
 /// Lo que hace una función de la biblioteca escrita fuera de Nexo, que devuelve un `ret`.
 pub fn outside(c: &Checker, n: &str, ret: T) -> u8 {
+    if let Some(op) = crate::raw::op(n) { return if matches!(op, RawOp::Reserve | RawOp::Resize) { ALLOC } else { 0 }; }
     let any = |ps: &[&str]| ps.iter().any(|p| n.starts_with(p));
     let mut e = 0;
     // Lo que se pide al sistema se prepara aparte; lo que se escribe en un `edit String` es nuevo.

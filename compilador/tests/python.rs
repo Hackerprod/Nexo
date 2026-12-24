@@ -82,7 +82,7 @@ fn signatures_are_written() {
     let dir = folder("python_firmas", "tests/python");
     let (code, out, _) = nexo(&dir, &["build", "--python", "cruce.n", "-o", "fuera/otro.so", "--json"]);
     assert!(code == 0 && out.starts_with("{\"module\":\"otro\",\"files\":[\"fuera"), "{out}");
-    assert!(out.contains("{\"name\":\"Media\",\"params\":\"datos: list[float] | tuple[float, ...]\",\"returns\":\"float\",\"raises\":\"NexoError\",\"nexo\":\"pub fn Media(datos: view List<F64>) -> Result<F64, Fallo>\"}"), "{out}");
+    assert!(out.contains("{\"name\":\"Media\",\"params\":\"datos: list[float] | tuple[float, ...]\",\"returns\":\"float\",\"raises\":\"NexoError\",\"nexo\":\"pub fn Media(datos: view List<F64>) -> Result<F64, Fallo> with no_alloc, no_block, no_suspend, no_io\"}"), "{out}");
     let stub = std::fs::read_to_string(dir.join("fuera/otro.pyi")).unwrap();
     for line in [
         "class NexoError(Exception):", "def Sumar(a: int, b: int = 10) -> int:\n    \"\"\"Suma dos enteros.\n    Falla si se desborda.\n",
