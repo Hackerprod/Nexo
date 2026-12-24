@@ -24,7 +24,7 @@ Hola, Ana
 | `nexo repl` | Abre la consola: escribes código y ves el resultado, como en «Probar cosas en la consola» |
 | `nexo fmt hola.n` | Le da la forma oficial, sin cambiar lo que hace |
 | `nexo test` | Ejecuta las pruebas de la carpeta, como en «Probar tu código» |
-| `nexo build hola.n` | Crea un ejecutable. Necesita un compilador de C; en Windows valen las Build Tools de Visual Studio |
+| `nexo build hola.n -o hola` | Crea un ejecutable. Necesita un compilador de C; en Windows valen las Build Tools de Visual Studio |
 
 `run` es cómodo para probar. Para trabajos pesados usa `build`: el ejecutable va muchas veces más rápido.
 
@@ -55,11 +55,43 @@ Envío gratis
 
 - Los enteros son `I64` y los decimales `F64`. No se mezclan solos: se convierte con `F64(n)` o `I64(x)`.
 - Un entero que se desborda, un índice fuera de rango o dividir por cero paran el programa y dicen la línea.
-- Dentro de un texto, `{...}` admite cualquier expresión. Una llave literal se escribe `{{`.
+- Dentro de un texto, `{...}` admite cualquier expresión, también otra llamada con sus comillas. Las llaves normales se
+  escriben dobles: `{{` y `}}`.
+- Los textos se unen con `"{a}{b}"`, no con `+`. Para ir alargando uno, `edit t.Append(x)`. Un texto ocupa una sola
+  línea: usa `\n`, o `text.Join(["una", "dos"], "\n")`.
 
 Métodos de texto: `Trim`, `Split`, `Lines`, `Words`, `Contains`, `StartsWith`, `EndsWith`, `IndexOf`, `Replace`,
-`ToUpper`, `ToLower`, `PadStart`, `PadEnd`, `Repeat`, `RemovePrefix`, `RemoveSuffix`. Están todos en
+`ToUpper`, `ToLower`, `PadStart`, `PadEnd`, `Repeat`, `RemovePrefix`, `RemoveSuffix`, `IsEmpty`, `Append`. Están todos en
 `std/prelude.n`.
+
+**Letras.** `ScalarLen()` cuenta letras y `ByteLen()`, bytes. `Scalars()` da el número de cada letra, y para compararlo se
+saca el de un texto: no hay `'a'`. `IndexOf` y `SliceBytes(desde, hasta)` cuentan bytes.
+
+```nexo
+use std.text;
+
+const coma: I64 = comptime ",".Scalars()[0];
+
+fn Main() {
+    var comas = 0;
+    var alReves: Array<I64> = [];
+    for c in "año,mes".Scalars() {
+        if c == coma {
+            comas += 1;
+        }
+        edit alReves.Push(c);
+    }
+    edit alReves.Reverse();
+    Print("{comas} {text.FromScalars(alReves).Or("")}");
+    let hora = "12:30";
+    let i = hora.IndexOf(":").Or(0);
+    Print(hora.SliceBytes(i + 1, hora.ByteLen()).Or(""));
+}
+```
+```salida
+1 sem,oña
+30
+```
 
 ## Leer, cambiar o quedarse con un valor
 
@@ -95,6 +127,58 @@ fn Main() {
 ```
 
 Asignar copia el valor: `copia` no cambia aunque `numeros` se vacíe. `0..<3` va del 0 al 2 y `1..=3`, del 1 al 3.
+
+- `edit` vale para una llamada. Si detrás viene otra, va entre paréntesis: `(edit xs.Pop()).Or(0)`.
+- Lo que se pasa con `edit` no puede ir otra vez en la misma llamada: guarda antes una copia, `let id = arbol.raiz;`.
+- `Swap(edit xs, i, j)` cambia dos elementos de sitio y `Replace(edit x, nuevo)` deja uno nuevo y te da el que había.
+- Copiar cuesta lo que ocupa el valor. Recibir con `view` no copia nada; `let rama = arbol.hijos[0];` copia la rama entera.
+
+## Funciones
+
+Un argumento se puede dar por su nombre, y un parámetro puede llevar un valor por defecto. Una función que recibe otra
+lo dice con un parámetro de tipo: `Call` si solo la llama y `CallMut` si además le deja cambiar lo que capturó.
+
+```nexo
+fn Repetir(texto: view String, veces: view I64 = 2) -> String {
+    return texto.Repeat(veces);
+}
+
+fn Contar<F: Call(view I64) -> Bool>(xs: view Array<I64>, vale: view F) -> I64 {
+    var n = 0;
+    for x in xs {
+        if vale(x) {
+            n += 1;
+        }
+    }
+    return n;
+}
+
+fn Main() {
+    Print("{Repetir("a")} {Repetir("b", veces: 3)}");
+    let tope = 2;
+    Print(Contar([1, 2, 3, 4], fn(x: view I64) -> Bool {
+        return x > tope;
+    }));
+    var total = 0;
+    let sumar = fn [edit total](x: view I64) {
+        total += x;
+    };
+    edit sumar(5);
+    edit sumar(6);
+    Drop(sumar);
+    Print(total);
+}
+```
+```salida
+aa bbb
+2
+11
+```
+
+Una closure lee lo de fuera sin decir nada. Para cambiarlo lo lista todo delante, `fn [edit total, view tope](…)`, y se llama con
+`edit`. Mientras exista tiene prestado lo que captura: suéltala con `Drop`, o créala en la misma llamada que la usa. Con
+`copy` o `move` se queda su propio valor, y así puede salir de la función o guardarse en un struct. Una que es campo se
+llama con paréntesis: `(boton.accion)(3)`.
 
 ## Tipos propios
 
@@ -134,7 +218,14 @@ fn Main() {
 12.0
 ```
 
-- `match` obliga a tratar todos los casos. También mira números y textos: `"salir" => { … }`, y `_` para el resto.
+- `match` obliga a tratar todos los casos. También mira números y textos: `"salir" => { … }`, y `_` para el resto. Un
+  nombre suelto recoge el valor: `otro => { … }`.
+- Cada caso va entre llaves y, si el `match` da un valor, lo entrega con `value:`. Un `if` con valor se escribe
+  `if a then 1 else 2`.
+- `match` es la única forma de mirar dentro: no hay `if let` ni `while let`. Lo que se examina no se cambia dentro.
+- Un struct se crea con todos sus campos, en orden o por su nombre: `Punto(x: 1.0, y: 2.0)`. No llevan valores por defecto.
+- Un tipo que se contiene a sí mismo lo hace dentro de una lista: `Suma(Array<Expr>)`. Para árboles que se recorren mucho o
+  grafos, mejor una arena o una lista de nodos que se nombran por su índice.
 - Con `@derive(Format, PartialEq)` delante de un tipo, se puede imprimir y comparar con `==`. `Order` permite
   ordenarlo y `Hash`, usarlo como clave de un mapa.
 
@@ -179,6 +270,36 @@ nadie
 
 Si `Main` devuelve un error, el programa lo explica y termina con código 1, por ejemplo
 `error: no existe el archivo o la carpeta: ventas.txt (-9201)`.
+
+## Varios archivos
+
+```
+// main.n
+mod tienda;                          // carga tienda.n, a su lado
+
+use tienda.Articulo;                 // para escribir Articulo sin `tienda.`
+
+fn Main() {
+    let a = Articulo("Pan", 120);
+    Print("{a.Nombre}: {tienda.Euros(a.Centimos)}");
+}
+```
+
+```
+// tienda.n
+mod precios;                         // carga tienda/precios.n
+use super.ajustes;                   // un módulo que carga main.n, con `mod ajustes;`
+
+pub struct Articulo {
+    pub Nombre: String;
+    pub Centimos: I64;
+}
+pub fn Euros(centimos: view I64) -> String { … }
+```
+
+Solo sale de un módulo lo que lleva `pub`, y en los campos también. Un struct con algún campo privado se crea desde su
+módulo: dale una función que lo devuelva. Cada archivo escribe los `use` que necesita. `String`, `Array`, `Option`, `Result`,
+`Map` y `Print` están siempre.
 
 ## Mapas
 
@@ -302,7 +423,11 @@ Vector(x: 11, y: 22)
 1
 ```
 
-Los métodos que `extend` añade a un tipo de otro módulo se activan donde se usan: `use extension mimodulo.I64;`.
+- El `impl` de un tipo genérico declara sus parámetros: `impl<T: Order> Iterator for Cola<T>`. En `extend Cola<T>` no
+  hace falta.
+- `type Nodo;` dentro de un trait es un tipo que pone cada `impl`, y se nombra `G.Nodo`. Lo que se le pide va ahí,
+  no en un `where`: `type Nodo: Hash and PartialEq and Copy;`.
+- Los métodos que `extend` añade a un tipo de otro módulo se activan donde se usan: `use extension mimodulo.I64;`.
 
 ## Recursos propios
 
@@ -370,7 +495,8 @@ Err(30)
 - Una porción es una lista nueva. Salirse de la lista para el programa.
 - `Try` da un `Result` (el 30 es el código de «no cabe»), `Wrapping` da la vuelta y `Saturating` se queda en el límite. Los tres valen para sumar, restar
   y multiplicar cualquier entero.
-- Una constante se calcula al compilar. Por eso no puede leer archivos, escribir ni mirar la hora.
+- Una constante se calcula al compilar, y se dice siempre con `comptime`: `const tope: I64 = comptime 100;`. Por eso no
+  puede leer archivos, escribir ni mirar la hora.
 
 ## Promesas de una función
 
@@ -569,7 +695,8 @@ Los archivos son texto UTF-8, y las rutas y la consola admiten acentos también 
 ## JSON y red
 
 `@derive(JsonEncode)` permite convertir un tipo propio. Al leer, `Get` y `At` dan `Null` si algo no está, así que
-se encadenan y se mira el valor al final.
+se encadenan y se mira el valor al final, con `AsText`, `AsInt`, `AsFloat` o `AsBool`, que dan un `Option`. `Items()` da los
+elementos de una lista y `Fields()`, los campos de un objeto. Convertirlo en un struct se escribe a mano.
 
 ```nexo
 use std.app;
@@ -612,7 +739,11 @@ fn Main() -> Result<(), app.Error> {
 }
 ```
 
-Para pedir: `http.Get("http://127.0.0.1:8080/?nombre=Ana")?` da una respuesta con `Status`, `Body` y `Header(nombre)`.
+La petición trae `Method`, `Path`, `Body`, `Param(nombre)` y `Header(nombre)`. `Method` es un enum: `http.Method.Get`. Si
+`Atender` cambia algo que tienes fuera, dale una closure que lo capture: `fn [edit notas](req: view http.Request) -> …`.
+
+Para pedir: `http.Get("http://127.0.0.1:8080/?nombre=Ana")?` da una respuesta con `Status`, `Body` y `Header(nombre)`. Para
+lo demás, `http.Send(http.Method.Put, url, [], cuerpo)?`.
 
 - `127.0.0.1` solo atiende a este equipo; `0.0.0.0`, a toda la red.
 - El servidor atiende las peticiones de una en una, y todo tiene un máximo de tamaño y de tiempo que se puede cambiar.
@@ -899,7 +1030,7 @@ Hay nombres que deja como están, y lo dice, porque cambiarlos cambiaría lo que
 | `std.table` | `Table`, por filas (`Aos`) o por columnas (`Soa`) |
 | `std.memory` | Listas en una región: `NewArray`, `CopyArray`, `Free` |
 | `std.arena` | Nodos con identificadores que caducan: `New`, `Insert`, `Get`, `Edit`, `EditTwo`, `Remove` |
-| `std.math` | `Sqrt`, `Pow`, `Floor`, `Ceil`, `Round`, `Sin`, `Cos`, `Ln`… |
+| `std.math` | `Min`, `Max`, `Abs`, `Sqrt`, `Pow`, `Floor`, `Ceil`, `Round`, `Sin`, `Cos`, `Ln`… |
 | `std.time` | `UnixMillis`, `Ticks`, `FromUnixMillis` |
 | `std.random` | Números al azar repetibles: `New`, `Below`, `Between` |
 | `std.json` | `Encode`, `EncodePretty`, `Parse` |
@@ -917,5 +1048,8 @@ número y un servidor web con notas.
 
 ## Lo que todavía no hay
 
-HTTPS, varios hilos, archivos por partes (se leen enteros) y paquetes de terceros. Un mapa entero no se puede
-imprimir ni comparar: se recorre con `Entries()`.
+En la biblioteca: HTTPS, varios hilos, archivos por partes (se leen enteros) y paquetes de terceros. Un mapa entero no se puede
+imprimir ni comparar: se recorre con `Entries()`. Para cambiar un valor suyo se saca, se cambia y se vuelve a poner con `Set`. No
+hay `Map` ni `Filter` para listas: se recorren con `for`.
+
+En el lenguaje: tuplas, operaciones de bits, un tipo para una letra, textos de varias líneas y `%` con decimales.

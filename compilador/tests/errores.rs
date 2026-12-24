@@ -292,6 +292,8 @@ fn help_says_how() {
         ("fn Main(){var xs=[1]; let f=fn(){edit xs.Push(1);};}", "fn [edit xs]"),
         ("fn Main(){var xs=[1]; Print(edit xs.Pop().Or(1));}", "(edit xs.Pop(…))"),
         ("fn Main(){var a=[1]; match a{b=>{a=[2];}}}", "después"),
+        ("fn Main(){var n=1; let f=fn [edit n](){n+=1;}; edit f(); Print(n);}", "Drop(f)"),
+        ("fn Main(){var n=1; let f=fn()->I64{return n;}; n=2; Print(f());}", "Drop(f)"),
         ("fn Main(){Print(2.0 % 1.5);}", "math.Floor"),
         ("trait A{fn F(self:view,n:view I64)->Bool;} struct S{x:I64;} impl A for S{fn F(self:view)->Bool{return true;}} fn Main(){}", "fn F(self: view, n: view I64) -> Bool"),
         ("use std.parse; fn Main(){let a=parse.I64(\"1\")?;}", "app.Error"),

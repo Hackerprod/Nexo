@@ -11,4 +11,9 @@
 @extern("math_cos") pub fn Cos(x: view F64) -> F64;
 @extern("math_atan2") pub fn Atan2(y: view F64, x: view F64) -> F64;
 
+// Para enteros y decimales. `Min` y `Max` valen para todo lo que se ordena.
+pub fn Min<T: Order and Copy>(a: view T, b: view T) -> T { return if b < a then b else a; }
+pub fn Max<T: Order and Copy>(a: view T, b: view T) -> T { return if a < b then b else a; }
+pub fn Abs<T: Order and Copy and Neg<Output: T>>(x: view T) -> T { return if x < -x then -x else x; }
+
 pub fn Pi() -> F64 { return 3.141592653589793; }

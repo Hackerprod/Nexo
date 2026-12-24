@@ -891,10 +891,17 @@ impl<'c> Lower<'c> {
     fn var(&self, n: &str) -> Option<&Var> { self.vars[self.barrier..].iter().rev().find(|v| v.name == n) }
     fn root_var(&self, l: L) -> Option<&Var> { self.vars.iter().rev().find(|v| v.local == l) }
 
+    fn how_to_free(&self, b: &Borrow, d: Box<Diag>) -> Box<Diag> {
+        if b.why.ends_with("un `match`") { return d.help("saca del `match` lo que haga falta y cámbialo después: `let nuevo = match … { … };` y `x = nuevo;`"); }
+        match b.owner {
+            Some(o) if self.locals[o as usize].name.is_some() => { let f = self.lname(o); d.help(format!("lo tiene mientras exista `{f}`: suéltala antes con `Drop({f});`")) }
+            _ => d,
+        }
+    }
     fn can_read(&self, p: &Place, s: Span) -> Out<()> {
         self.intact(p, s)?;
         match self.active().find(|b| b.excl && overlap(&b.place, p)) {
-            Some(b) => self.err(s, "NX-E1105", format!("`{}` no se puede usar aquí: {}", self.lname(p.base), b.why)),
+            Some(b) => Err(self.how_to_free(b, self.diag(s, "NX-E1105", format!("`{}` no se puede usar aquí: {}", self.lname(p.base), b.why)))),
             None => Ok(()),
         }
     }
@@ -907,8 +914,8 @@ impl<'c> Lower<'c> {
         self.intact(p, s)?;
         match self.active().find(|b| overlap(&b.place, p)) {
             Some(b) => {
-                let e = self.err(s, "NX-E1105", format!("`{}` no se puede modificar ni mover aquí: {}", self.lname(p.base), b.why));
-                if b.why.ends_with("un `match`") { e.help2("saca del `match` lo que haga falta y cámbialo después: `let nuevo = match … { … };` y `x = nuevo;`") } else { e }
+                let e = self.diag(s, "NX-E1105", format!("`{}` no se puede modificar ni mover aquí: {}", self.lname(p.base), b.why));
+                Err(self.how_to_free(b, e))
             }
             None => Ok(()),
         }
