@@ -177,9 +177,9 @@ aa bbb
 ```
 
 Una closure lee lo de fuera sin decir nada. Para cambiarlo lo lista todo delante, `fn [edit total, view tope](…)`, y se llama con
-`edit`. Mientras exista tiene prestado lo que captura: suéltala con `Drop`, o créala en la misma llamada que la usa. Con
-`copy` o `move` se queda su propio valor, y así puede salir de la función o guardarse en un struct. Una que es campo se
-llama con paréntesis: `(boton.accion)(3)`.
+`edit`. Mientras exista tiene prestado lo que captura: suéltala con `Drop`, o créala en la misma llamada que la usa, si quien
+la recibe la pide con `view` o `move`. Con `copy` o `move` se queda su propio valor, y así puede guardarse en un struct, `Boton<F>`, o entregarse con `move`. Una que es
+campo se llama con paréntesis: `(boton.accion)(3)`. Una función no puede devolver una closure.
 
 ## Tipos propios
 

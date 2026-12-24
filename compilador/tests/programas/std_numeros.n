@@ -37,6 +37,7 @@ fn Main() -> Result<(), I64> {
     AssertEq(math.Atan2(0.0, 1.0), 0.0);
 
     AssertEq(time.FromUnixMillis(0).Text(), "1970-01-01 00:00:00");
+    AssertEq("{time.FromUnixMillis(0)}", "1970-01-01 00:00:00");
     AssertEq(time.FromUnixMillis(951782400000).Text(), "2000-02-29 00:00:00");
     AssertEq(time.FromUnixMillis(1798032118999).Text(), "2026-12-23 13:21:58");
     AssertEq(time.FromUnixMillis(-1).Text(), "1969-12-31 23:59:59");

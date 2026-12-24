@@ -54,7 +54,7 @@ fn write(program: &Program, tests: Option<&[F]>, online: bool, marks: &[Vec<Mark
     out.push_str("0};\n");
     if !marks.is_empty() { out.push_str("#define NX_AUDIT\n"); }
     out.push_str(CORE);
-    if g.test.is_some() { out.push_str("static nx_u64 nx_caller;\n"); }
+    if g.library.contains(&true) { out.push_str("static nx_u64 nx_caller;\n"); }
     for name in &g.externs {
         let _ = writeln!(out, "#define NX_USE_{name}");
     }
@@ -103,8 +103,9 @@ struct Gen<'p> {
     strings: String,
     string_ids: HashMap<String, usize>,
     lines: Vec<Vec<usize>>,
-    /// `std.test`: sus fallos se señalan en quien la llama.
-    test: Option<u32>,
+    /// Los archivos de la biblioteca, y dónde está quien llamó a la función que se escribe, si es de ella.
+    library: Vec<bool>,
+    from: &'static str,
     /// Sentencias de la función en curso, y si sus locales viven en un marco.
     o: String,
     func: F,
@@ -165,7 +166,7 @@ impl<'p> Gen<'p> {
     fn new(p: &'p Program) -> Self {
         let mut g = Self {
             p, names: vec![], wanted: HashSet::new(), pending: vec![], externs: BTreeSet::new(),
-            strings: String::new(), string_ids: HashMap::new(), lines: vec![], test: crate::stdlib::test_file(p),
+            strings: String::new(), string_ids: HashMap::new(), lines: vec![], library: crate::stdlib::library(p), from: "nx_caller",
             o: String::new(), func: 0, framed: false, marks: &[],
         };
         let mut used = HashSet::new();
@@ -218,9 +219,11 @@ impl<'p> Gen<'p> {
     fn c(&self, t: T) -> &str { &self.names[t as usize] }
     fn droppable(&self, t: T) -> bool { self.p.needs_drop(t) }
 
+    /// Si es de la biblioteca: lo que falla ahí se señala en quien la llama.
+    fn inside(&self, loc: Loc) -> bool { self.library.get(loc.file as usize) == Some(&true) }
     /// Posición empaquetada: archivo, línea y columna.
     fn at(&self, loc: Loc) -> String {
-        if Some(loc.file) == self.test { return "nx_caller".into(); }
+        if self.inside(loc) { return self.from.into(); }
         let file = loc.file as usize;
         let (Some(lines), Some((_, text))) = (self.lines.get(file), self.p.files.get(file)) else {
             return "0".into();
@@ -655,6 +658,7 @@ impl<'p> Gen<'p> {
             }
         }
         let _ = writeln!(out, "/* {} */\n{signature}{{", func.name.replace("*/", "* /"));
+        self.from = if func.locs.first().is_some_and(|l| self.inside(*l)) { out.push_str(" const nx_u64 nx_from=nx_caller;\n"); "nx_from" } else { "nx_caller" };
         if !self.framed {
             for (i, l) in func.locals.iter().enumerate().skip(func.params as usize) {
                 let zero = if !l.is_ref && self.droppable(l.ty) { "={0}" } else { "" };
@@ -934,8 +938,7 @@ impl<'p> Gen<'p> {
                 let (d, _) = dest(self, l);
                 let types: Vec<_> = self.p.funcs[*f as usize].locals.iter().map(|l| l.ty).collect();
                 let (list, after) = self.args(args, &types, at);
-                let into = self.p.funcs[*f as usize].locs.first().map(|l| l.file);
-                let from = if into.is_some() && into == self.test && at != "nx_caller" { format!("nx_caller={at};") } else { String::new() };
+                let from = if self.p.funcs[*f as usize].locs.first().is_some_and(|l| self.inside(*l)) { format!("nx_caller={at};") } else { String::new() };
                 format!("{from}{d}={}({});{after}", self.fname(*f), list.join(","))
             }
             Inst::CallExt(l, name, args) => {

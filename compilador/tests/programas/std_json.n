@@ -27,5 +27,7 @@ fn Main() -> Result<(), app.Error> {
     Prueba("99999999999999999999"); Prueba("1e999"); Prueba("-0.5E-2"); Prueba("\"\\x\""); Prueba("[".Repeat(101)); Prueba("[".Repeat(100).Concat("]".Repeat(100)));
     Prueba("{{\"a\":1,\"a\":2}}");
     Print(json.Encode(1.0 / 0.0));
+    Print(json.Parse("{{\"a\": [1, null]}}")?.Get("a"));
+    Print(json.Json.Float(1.0 / 0.0));
     return Ok(());
 }

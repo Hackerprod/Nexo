@@ -20,8 +20,14 @@ pub const MODULES: &[(&str, &str)] = &[
     ("time", include_str!("../std/time.n")),
 ];
 
-/// El archivo de `std.test`, si el programa lo usa.
-pub fn test_file(p: &crate::ir::Program) -> Option<u32> {
-    let (_, text) = MODULES.iter().find(|m| m.0 == "test")?;
-    p.files.iter().position(|(name, src)| name == "std/test.n" && src == text).map(|i| i as u32)
+/// Qué archivos del programa son de la biblioteca. Un fallo dentro de ellos se señala en quien la llama: lo que
+/// está mal es lo que se le pidió.
+pub fn library(p: &crate::ir::Program) -> Vec<bool> {
+    p.files.iter().map(|(name, src)| MODULES.iter().any(|m| m.0 != "prelude" && src == m.1 && name.strip_prefix("std/").and_then(|n| n.strip_suffix(".n")) == Some(m.0))).collect()
+}
+
+/// El módulo que declara algo público con ese nombre.
+pub fn publishes(name: &str) -> Option<&'static str> {
+    let starts = ["struct", "enum", "trait", "fn"].map(|k| format!("pub {k} {name}"));
+    MODULES.iter().filter(|m| m.0 != "prelude").find(|m| m.1.lines().any(|l| starts.iter().any(|s| l.strip_prefix(s.as_str()).is_some_and(|r| !r.starts_with(|c: char| c.is_alphanumeric() || c == '_'))))).map(|m| m.0)
 }

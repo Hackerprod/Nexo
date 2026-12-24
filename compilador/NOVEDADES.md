@@ -14,6 +14,14 @@
   `nexo doc std.json.Parse`. Con `--json`, para agentes.
 - Cuando dos `impl` chocan, el error dice dónde está el otro.
 - Está en `GUIA.md`: «Varios archivos y otros proyectos» y «Leer la documentación».
+- **Todos los errores a la vez.** El compilador ya no se para en el primero de cada función: sigue después de un error de
+  escritura o de tipos y los da todos en una vuelta, sin repetir los que solo son consecuencia de otro.
+- Unos setenta errores dicen ahora qué escribir: la firma que se esperaba, los casos de un `enum`, el nombre parecido que
+  sí existe, cómo soltar un préstamo, y qué usar en lugar de lo que otros lenguajes tienen y Nexo no.
+- Diez programas largos de ejemplo, escritos solo con la guía: un intérprete, una máquina virtual, una hoja de cálculo, un
+  inventario en varios archivos, un generador de webs, un compresor, una caché TCP y otros. Cada uno trae sus pruebas.
+- `math.Min`, `math.Max` y `math.Abs` valen para cualquier número. Un `Json` y una fecha se pueden imprimir.
+- `GUIA.md` explica lo que faltaba al escribirlos: funciones, letras, casos, constantes y «Lo que todavía no hay».
 - `nexo check programa.n --costs` dice en qué sitios puede reservar memoria cada función, a quién llama hasta llegar y qué
   promesas de `with` cumple ya. Separa lo comprobado, lo que depende de los datos y lo que no se sabe. Con `--json`, para
   otras herramientas. Está en `GUIA.md`, «Dónde reserva memoria cada función».
@@ -23,6 +31,11 @@ Los programas sin `nexo.toml` no cambian en nada.
 
 **Corregido**
 
+- En código genérico, llamar a un método de un trait con argumentos con nombre, o dejando los que tienen valor por defecto,
+  fallaba si el `impl` llamaba a los parámetros de otra forma. Ahora mandan los nombres del trait.
+- Un fallo dentro de la biblioteca, como una región llena, se señala en la línea del programa que la llamó y no en la de la
+  biblioteca.
+- Una función genérica con promesas de `with` se rechazaba de más al llamar a otra con los tipos ya sabidos.
 - `parse.F64` y leer números de un JSON reservaban memoria sin decirlo. Ya no reservan.
 - `no_alloc` dejaba pasar las funciones de `std.fs` y `std.net` que preparan una ruta para el sistema, y
   `text.FromBytes` y `text.FromScalars`. Ahora las rechaza: un programa que lo prometía no lo cumplía.
