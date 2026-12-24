@@ -1,0 +1,8 @@
+use std.mem;
+pub fn Probar() with unrestricted {
+    var b = mem.Allocate<I64>(4);
+    mem.Init(edit b, 0, 1);
+    var s: Slice<I64> = edit b[0..<1];
+    Drop(mem.Take(edit b, 0));
+    s[0] = 2;
+}

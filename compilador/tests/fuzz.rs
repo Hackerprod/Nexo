@@ -496,19 +496,22 @@ fn Guardar<F>(o: edit Option<F>, v: move F) retains(v, in: o) { o = Some(move v)
 fn Meter<F>(l: edit List<F>, v: move F) retains(v, in: l) { edit l.Push(move v); }
 fn Pasar<F>(o: edit Option<F>, l: edit List<F>) retains(o, in: l) { match Replace(edit o, None) { Some(move v) => { Push(edit l, move v); }, None => {} } }
 async fn Cuenta(x: view Slice<I64>, d: view I64) -> I64 { await task.Yield(); if Suma(x) != d { Fail(\"cambia mientras se cuenta\"); } return d; }
+fn Junta(x: view List<I64>, y: edit List<I64>) { let d = Suma(x); for e in x { if Len(y) < 200 { edit y.Push(e); } } if Suma(x) != d { Fail(\"cambia mientras se mira\"); } }
 async fn Luego<F>(v: move F) -> F result_from(v) { await task.Yield(); return move v; }
+fn Mismo(s: view Slice<I64>, e: view List<I64>) { if Len(s) != Len(e) { Fail(\"la vista mira otra cosa\"); } for i in 0..<Len(s) { if s[i] != e[i] { Fail(\"otro cambia lo de la vista\"); } } }
+fn Pon(s: edit Slice<I64>, e: edit List<I64>, k: view I64) { Mismo(s, e); for i in 0..<Len(s) { s[i] = s[i] % 50 + k; e[i] = s[i]; } }
 ";
 /// Qué es cada variable de un caso.
 #[derive(Clone, Copy, PartialEq)]
-enum Is { Data, Fun, Opt, List, Box, Work }
+enum Is { Data, Fun, Opt, List, Box, Work, /** Una vista para cambiar. Su `e…` se acuerda de lo que tiene que haber. */ View, Gone }
 /// Programas que prestan listas, guardan lo prestado en cualquier sitio y cambian, mueven o sueltan las listas, sin mirar si se
 /// puede. Lo decide el comprobador; lo que acepte no puede usar memoria soltada ni ver cambiar algo que tiene prestado.
-struct Lend { r: Rng, out: String, tab: usize, n: usize, fuel: usize, vars: Vec<(String, Is)>, waits: bool, loops: usize }
+struct Lend { r: Rng, out: String, tab: usize, n: usize, fuel: usize, vars: Vec<(String, Is)>, waits: bool, loops: usize, slices: bool }
 impl Lend {
     fn line(&mut self, s: impl AsRef<str>) { let _ = writeln!(self.out, "{}{}", "    ".repeat(self.tab), s.as_ref()); }
-    fn new_name(&mut self, is: Is) -> String { self.n += 1; let n = format!("{}{}", match is { Is::Data => "x", Is::Fun => "k", Is::Opt => "o", Is::List => "l", Is::Box => "c", Is::Work => "w" }, self.n); self.vars.push((n.clone(), is)); n }
+    fn new_name(&mut self, is: Is) -> String { self.n += 1; let n = format!("{}{}", match is { Is::Data => "x", Is::Fun => "k", Is::Opt => "o", Is::List => "l", Is::Box => "c", Is::Work => "w", Is::View => "v", Is::Gone => "g" }, self.n); self.vars.push((n.clone(), is)); n }
     fn some(&mut self, is: Is) -> Option<String> { let all: Vec<_> = self.vars.iter().filter(|v| v.1 == is).map(|v| v.0.clone()).collect(); if all.is_empty() { None } else { let k = if self.r.chance(60) { all.len() - 1 - self.r.below(all.len().min(2)) } else { self.r.below(all.len()) }; Some(all[k].clone()) } }
-    fn data(&mut self) -> String { if self.r.chance(4) { return "[7, 8]".into(); } self.some(Is::Data).unwrap() }
+    fn data(&mut self) -> String { if self.r.chance(4) { return "[7, 8]".into(); } if self.slices && self.r.chance(12) && let Some(v) = self.some(Is::View) { return v; } self.some(Is::Data).unwrap() }
     fn fun(&mut self) -> String {
         match self.r.below(12) {
             0 if let Some(k) = self.some(Is::Fun) => format!("move {k}"),
@@ -523,6 +526,8 @@ impl Lend {
     fn stmts(&mut self, n: usize) { for _ in 0..n { if self.fuel == 0 { return; } self.fuel -= 1; self.stmt(); } }
     fn stmt(&mut self) {
         let k = self.r.below(100);
+        if self.r.chance(22) { return self.view(k); }
+        if self.r.chance(4) && let Some(x) = self.some(Is::Data).filter(|x| x != "q") { let y = self.data(); return self.line(if k % 3 == 0 { format!("Junta({y}[0..<Len({y})], edit {x});") } else if k % 3 == 1 { format!("edit {x}.Append({y});") } else { format!("edit {x}.Append({y}[0..<Len({y}) / 2]);") }); }
         match self.r.below(34) {
             0 | 1 => { let x = self.new_name(Is::Data); self.line(format!("var {x} = [{k}, n];")); }
             2 | 3 => { let f = self.fun(); let k = self.new_name(Is::Fun); self.line(format!("var {k} = {f};")); }
@@ -539,7 +544,7 @@ impl Lend {
             21 => if let (Some(o), Some(l)) = (self.some(Is::Opt), self.some(Is::List)) { self.line(if k % 2 == 0 { format!("Pasar(edit {o}, edit {l});") } else { format!("match Pop(edit {l}) {{ Some(move h) => {{ {o} = Some(move h); }}, None => {{}} }}") }); },
             22 => if let Some(o) = self.some(Is::Opt) { let x = self.data(); self.line(format!("match edit {o} {{ Some(edit h) => {{ h = mk({x}); }}, None => {{}} }}")); },
             23 => if let Some(l) = self.some(Is::List) { let x = self.data(); self.line(format!("for edit h in {l} {{ h = mk({x}); }}")); },
-            24 => if let Some(l) = self.some(Is::List) { let (x, y) = (self.data(), self.data()); self.n += 1; let f = format!("a{}", self.n); if x.starts_with('[') || y.starts_with('[') { return; }
+            24 => if let Some(l) = self.some(Is::List) { let (x, y) = (self.data(), self.data()); self.n += 1; let f = format!("a{}", self.n); if x.starts_with(['[', 'v']) || y.starts_with(['[', 'v']) { return; }
                 if k % 2 == 0 { self.line(format!("var {f} = fn [edit {l}, view mk](x: view List<I64>) {{ Push(edit {l}, mk(x)); }};")); self.line(format!("edit {f}({x});")); } else { self.line(format!("var {f} = fn [edit {l}, view {y}, view mk]() {{ Push(edit {l}, mk({y})); }};")); self.line(format!("edit {f}();")); }
                 if k % 3 != 0 { self.line(format!("Drop({f});")); } },
             25 => { let (x, f) = (self.data(), self.fun()); let v = self.new_name(Is::Fun); self.line(format!("var {v} = if n > {k} then {{ let y = [{k}]; value: {}; }} else {{ value: {f}; }};", if k % 3 == 0 { "mk(y)".into() } else { format!("mk({x})") })); }
@@ -553,21 +558,44 @@ impl Lend {
             _ => match self.r.below(3) { 0 if let Some(l) = self.some(Is::List) => self.line(format!("for h in {l} {{ Print(h()); }}")), 1 if let Some(c) = self.some(Is::Box) => self.line(format!("Print(({c}.a)());")), _ => if let Some(f) = self.some(Is::Fun) { self.line(format!("Print({f}());")); } },
         }
     }
+    /// Algo con una vista para cambiar.
+    fn view(&mut self, k: usize) {
+        let from = |x: &str| match k % 3 { 0 => format!("edit {x}[Len({x}) / 2..<Len({x})]"), _ => format!("edit {x}[0..<Len({x})]") };
+        let v = if self.r.chance(65) { self.some(Is::View) } else { None };
+        let Some(v) = v else {
+            let Some(x) = self.some(Is::Data).filter(|x| x != "q") else { return };
+            let v = self.new_name(Is::View);
+            self.line(format!("var {v}: Slice<I64> = {}; var e{v} = {v}.ToList();", from(&x)));
+            return self.line(format!("Pon(edit {v}, edit e{v}, {k});"));
+        };
+        let s = match k % 12 {
+            0..=2 => format!("Pon(edit {v}, edit e{v}, {k});"),
+            3 => format!("Mismo({v}, e{v}); if Len({v}) > 0 {{ {v}[0] = {k}; e{v}[0] = {k}; }}"),
+            4 => format!("Mismo({v}, e{v}); Sube(edit {v}); e{v} = {v}.ToList();"),
+            5 => format!("{{ Mismo({v}, e{v}); var t: Slice<I64> = {}; var et = t.ToList(); Pon(edit t, edit et, {k}); {}Mismo(t, et); }} e{v} = {v}.ToList();", from(&v), if self.r.chance(15) { format!("Mismo({v}, e{v}); ") } else { String::new() }),
+            6 => format!("{{ Mismo({v}, e{v}); var a = fn [edit {v}]() {{ if Len({v}) > 0 {{ {v}[0] += 1; }} }}; edit a(); edit a(); }} e{v} = {v}.ToList();"),
+            7 => format!("Mismo({v}, e{v}); edit {v}.Reverse(); for edit x in {v} {{ x += 1; }} e{v} = {v}.ToList();"),
+            _ => format!("Mismo({v}, e{v}); Drop({v});"),
+        };
+        self.line(s);
+        if k % 12 > 7 && self.r.chance(90) { for x in &mut self.vars { if x.0 == v { x.1 = Is::Gone; } } }
+    }
     fn case(seed: u64) -> String {
-        let mut g = Lend { r: Rng::new(seed ^ 0xbeef), out: String::new(), tab: 0, n: 0, fuel: 0, vars: vec![], waits: false, loops: 0 };
+        let mut g = Lend { r: Rng::new(seed ^ 0xbeef), out: String::new(), tab: 0, n: 0, fuel: 0, vars: vec![], waits: false, loops: 0, slices: false };
         g.waits = g.r.chance(35);
         g.fuel = 5 + g.r.below(14);
         g.vars = vec![("p".into(), Is::Data), ("q".into(), Is::Data)];
         g.line(format!("{}fn Caso{seed}(p: edit List<I64>, q: view List<I64>, n: view I64) {{", if g.waits { "async " } else { "" }));
         g.tab = 1;
         // La mitad guarda una vista, y la otra una closure que mira la lista.
-        if g.r.chance(50) { g.line("let mk = fn(x: view Slice<I64>) { let s = Parte(x); let d = Suma(s); return fn [copy s, copy d]() -> I64 { if Suma(s) != d { Fail(\"cambia mientras se tiene prestado\"); } return d; }; };"); }
+        g.slices = g.r.chance(50);
+        if g.slices { g.line("let mk = fn(x: view Slice<I64>) { let s = Parte(x); let d = Suma(s); return fn [copy s, copy d]() -> I64 { if Suma(s) != d { Fail(\"cambia mientras se tiene prestado\"); } return d; }; };"); }
         else { g.line("let mk = fn(x: view List<I64>) { let d = Suma(x); return fn [view x, copy d]() -> I64 { if Suma(x) != d { Fail(\"cambia mientras se tiene prestado\"); } return d; }; };"); }
         g.line("var x0 = [n, 1];");
         g.vars.push(("x0".into(), Is::Data));
         while g.fuel > 0 { g.stmts(1); }
         // Al final se usa todo lo que quede a la vista.
-        for (v, is) in g.vars.clone() { if g.r.chance(50) { match is { Is::Fun => g.line(format!("Print({v}());")), Is::List => g.line(format!("for h in {v} {{ Print(h()); }}")), Is::Opt => g.line(format!("match {v} {{ Some(h) => {{ Print(h()); }}, None => {{}} }}")), Is::Box => g.line(format!("Print(({v}.a)());")), _ => {} } } }
+        for (v, is) in g.vars.clone() { if g.r.chance(50) { match is { Is::View => g.line(format!("Mismo({v}, e{v});")), Is::Fun => g.line(format!("Print({v}());")), Is::List => g.line(format!("for h in {v} {{ Print(h()); }}")), Is::Opt => g.line(format!("match {v} {{ Some(h) => {{ Print(h()); }}, None => {{}} }}")), Is::Box => g.line(format!("Print(({v}.a)());")), _ => {} } } }
         g.tab = 0;
         g.line("}");
         g.out

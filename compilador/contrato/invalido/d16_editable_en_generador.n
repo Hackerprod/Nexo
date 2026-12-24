@@ -1,0 +1,14 @@
+// D16 R06 y P03. Ni mientras un generador entrega un valor.
+//! NX-E1204 `yield s[0];`
+gen fn Trozos() -> I64 {
+    var xs = [1, 2, 3, 4];
+    var s: Slice<I64> = edit xs[0..<2];
+    yield s[0];
+    s[0] = 9;
+}
+
+fn Main() {
+    for x in Trozos() {
+        Print(x);
+    }
+}

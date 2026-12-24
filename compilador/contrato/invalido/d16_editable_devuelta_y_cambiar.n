@@ -1,0 +1,14 @@
+// D16 R06 y P03. Y mientras existe, la lista sigue prestada.
+//! NX-E1105 `xs`
+fn Desde(x: edit List<I64>, i: view I64) -> Slice<I64> from(x) {
+    var s: Slice<I64> = edit x[i..<Len(x)];
+    s[0] = 0;
+    return s;
+}
+
+fn Main() {
+    var xs = [1, 2, 3, 4];
+    let r = Desde(edit xs, 1);
+    edit xs.Push(5);
+    Print(r);
+}

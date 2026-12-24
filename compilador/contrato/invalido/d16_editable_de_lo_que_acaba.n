@@ -1,0 +1,11 @@
+// D16 R06 y P03. No sale de la función donde nació su lista.
+//! NX-E1318 `return s;`
+fn Dos() -> Slice<I64> {
+    var xs = [1, 2];
+    var s: Slice<I64> = edit xs[0..<2];
+    return s;
+}
+
+fn Main() {
+    Print(Dos());
+}

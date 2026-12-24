@@ -1,0 +1,8 @@
+// D16 R06 y P03. Ni se vacía.
+//! NX-E1105 `xs`
+fn Main() {
+    var xs = [1, 2, 3, 4];
+    var s: Slice<I64> = edit xs[0..<2];
+    edit xs.Clear();
+    s[0] = 9;
+}

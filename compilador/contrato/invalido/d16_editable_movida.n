@@ -1,0 +1,8 @@
+// D16 R06 y P03. Entregarla con `move` tampoco da otra con la que cambiar.
+//! NX-E0105 `t[0]`
+fn Main() {
+    var xs = [1, 2, 3, 4];
+    var s: Slice<I64> = edit xs[0..<2];
+    var t: Slice<I64> = move s;
+    t[0] = 9;
+}

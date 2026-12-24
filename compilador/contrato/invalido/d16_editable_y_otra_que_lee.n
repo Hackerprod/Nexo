@@ -1,0 +1,9 @@
+// D16 R06 y P03. Una para cambiar tampoco convive con una que lee.
+//! NX-E1105 `xs`
+fn Main() {
+    var xs = [1, 2, 3, 4];
+    var s: Slice<I64> = edit xs[0..<2];
+    let r: Slice<I64> = xs[2..<4];
+    s[0] = 9;
+    Print(r);
+}

@@ -1,0 +1,8 @@
+// D16 R06 y P03. No se duplica: copiada, solo lee.
+//! NX-E0105 `t[0]`
+fn Main() {
+    var xs = [1, 2, 3, 4];
+    var s: Slice<I64> = edit xs[0..<2];
+    var t: Slice<I64> = s;
+    t[0] = 9;
+}

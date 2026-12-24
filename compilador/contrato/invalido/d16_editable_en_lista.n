@@ -1,0 +1,6 @@
+// D16 R06 y P03. Ni una lista.
+//! NX-E0002 `edit xs[0..<2]`
+fn Main() {
+    var xs = [1, 2, 3, 4];
+    var o: List<Slice<I64>> = [edit xs[0..<2]];
+}

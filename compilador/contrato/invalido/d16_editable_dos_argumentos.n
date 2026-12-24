@@ -1,0 +1,11 @@
+// D16 R06 y P03. No se presta dos veces en la misma llamada.
+//! NX-E1105 `s`
+fn Copia(a: edit Slice<I64>, b: view Slice<I64>) {
+    a[0] = b[0];
+}
+
+fn Main() {
+    var xs = [1, 2, 3, 4];
+    var s: Slice<I64> = edit xs[0..<2];
+    Copia(edit s, s);
+}

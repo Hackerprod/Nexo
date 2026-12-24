@@ -1,0 +1,14 @@
+// D16 R06 y P03. Con una vista de un campo, el struct no se entrega.
+//! NX-E1105 `f`
+struct Ficha {
+    notas: List<I64>;
+    n: I64;
+}
+
+fn Main() {
+    var f = Ficha([1, 2], 0);
+    var s: Slice<I64> = edit f.notas[0..<1];
+    let g = move f;
+    s[0] = 9;
+    Print(g.n);
+}

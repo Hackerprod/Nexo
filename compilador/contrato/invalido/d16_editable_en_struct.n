@@ -1,0 +1,10 @@
+// D16 R06 y P03. Un struct no guarda una vista para cambiar: su tipo no lo diría.
+//! NX-E0002 `edit xs[0..<2]`
+struct Caja {
+    parte: Slice<I64>;
+}
+
+fn Main() {
+    var xs = [1, 2, 3, 4];
+    var c = Caja(edit xs[0..<2]);
+}

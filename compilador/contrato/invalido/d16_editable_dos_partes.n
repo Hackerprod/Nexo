@@ -1,0 +1,9 @@
+// D16 R06 y P03. Ni se intenta saber si dos partes de la misma lista están separadas: los límites se calculan al ejecutar.
+//! NX-E1105 `xs`
+fn Main() {
+    var xs = [1, 2, 3, 4];
+    var s: Slice<I64> = edit xs[0..<2];
+    var t: Slice<I64> = edit xs[2..<4];
+    t[0] = 5;
+    s[1] = 9;
+}

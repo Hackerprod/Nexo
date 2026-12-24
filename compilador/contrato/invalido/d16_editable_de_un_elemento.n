@@ -1,0 +1,9 @@
+// D16 R06 y P03. Con una vista de una lista que está dentro de otra, la de fuera no la suelta.
+//! NX-E1105 `xss`
+fn Main() {
+    var xss = [[1, 2], [3]];
+    var s: Slice<I64> = edit xss[1][0..<1];
+    let x = edit xss.Pop();
+    s[0] = 9;
+    Print(x);
+}

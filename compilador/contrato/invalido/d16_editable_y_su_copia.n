@@ -1,0 +1,9 @@
+// D16 R06 y P03. Mientras existe la copia que lee, no se cambia por la primera.
+//! NX-E1105 `s`
+fn Main() {
+    var xs = [1, 2, 3, 4];
+    var s: Slice<I64> = edit xs[0..<2];
+    let t = s;
+    s[0] = 9;
+    Print(t);
+}

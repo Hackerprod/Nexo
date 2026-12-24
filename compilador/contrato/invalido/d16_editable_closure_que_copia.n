@@ -1,0 +1,10 @@
+// D16 R06 y P03. Una closure que se lleva una copia no cambia nada por ella.
+//! NX-E0105 `s[0]`
+fn Main() {
+    var xs = [1, 2, 3, 4];
+    var s: Slice<I64> = edit xs[0..<2];
+    var f = fn [copy s]() {
+        s[0] += 1;
+    };
+    edit f();
+}

@@ -1,0 +1,14 @@
+// D16 R06 y P03. No sigue abierta mientras se espera, como un `with` o una closure con `edit` (D12 §9).
+//! NX-E1204 `await task.Yield()`
+use std.task;
+
+async fn Trabajo() {
+    var xs = [1, 2, 3, 4];
+    var s: Slice<I64> = edit xs[0..<2];
+    await task.Yield();
+    s[0] = 9;
+}
+
+fn Main() {
+    task.Run(Trabajo());
+}

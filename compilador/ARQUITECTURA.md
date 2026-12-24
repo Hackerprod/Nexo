@@ -91,8 +91,10 @@ de la biblioteca de C de Linux.
 - Un `Slice` es un puntero y un tamaño (`Inst::Slice`), y se pasa por valor también con `edit` (`by_ref`): si fuera la dirección de un
   temporal, dos tareas lanzadas en un bucle verían la misma. `lower/slices.rs` lo crea donde se espera uno y apunta de dónde sale
   (`Lower::sliced`), para que los trabajos `async` lo sepan. De quién es lo lleva `loans.rs`, esté guardado donde esté.
-- Una vista se copia, y las dos miran lo mismo. Por eso solo se escribe por la que se recibe con `edit` (`Lower::cutters`, en
-  `can_change`); otra hecha de esa lleva `What::Through`, y mientras exista no se escribe por la primera.
+- Una vista se copia, y las dos miran lo mismo. Por eso poder escribir es de la variable y no del tipo: solo por la que se recibe con
+  `edit` o la que se hace con `var s: Slice<T> = edit xs[a..<b]` (`slices::edit_view`). Están en `Lower::cutters`, para `can_change`, y en
+  `Facts::cutters`, para que `loans.rs` preste lo que miran entero y no las deje cruzar un `await`. La que solo lee tiene prestado para
+  leer, venga de donde venga. Otra hecha de esa lleva `What::Through`, y mientras exista no se escribe por la primera.
 - Un genérico no recibe con `edit` una vista de fuera: va por valor, y cambiarla entera no llegaría a quien llama. `can_change` lo rechaza.
 
 ## Librerías de C

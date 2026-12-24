@@ -864,8 +864,40 @@ fn Main() {
 - `Sort`, `Reverse`, `Map`, `IndexOf` y los demás que no cambian cuántos hay valen para los tres, y para una parte:
   `edit xs[0..<10].Sort()`.
 - Mientras existe una vista no se puede cambiar lo que mira. Acaba con su bloque, o antes con `Drop(s)`.
-- En una variable o guardada en otro sitio, una vista solo lee, y se copia como un número. Para cambiar los elementos se recibe con
-  `edit`. Cómo sale de una función: «Devolver y guardar algo prestado».
+- Guardada, una vista solo lee, y se copia como un número. Cómo sale de una función: «Devolver y guardar algo prestado».
+- Para cambiar los elementos se recibe con `edit`, o se guarda en una variable que se hace con `edit`.
+
+```nexo
+fn Prefijos(xs: edit List<I64>, desde: view I64, hasta: view I64) with no_alloc, no_io {
+    var s: Slice<I64> = edit xs[desde..<hasta];
+    for i in 1..<Len(s) {
+        s[i] += s[i - 1];
+    }
+}
+
+fn Main() {
+    var xs = [5, 1, 2, 3, 5];
+    Prefijos(edit xs, 1, 4);
+    Print(xs);
+    var s: Slice<I64> = edit xs[0..<2];
+    s[0] = 0;
+    Drop(s);
+    edit xs.Push(9);
+    Print(xs);
+}
+```
+```salida
+[5, 1, 3, 6, 5]
+[0, 1, 3, 6, 5, 9]
+```
+
+`var s: Slice<T> = edit xs[a..<b];` no copia nada: `s[0]` es `xs[a]`. Lleva `var`, el tipo y un rango. Mientras existe:
+
+- `xs` no se usa por otro lado, ni para leer. Tampoco otra parte suya, aunque no se toquen: se usa una sola vista con sus índices, o una
+  después de la otra.
+- `s` no se duplica. Copiada, guardada en otro sitio o devuelta, solo lee. No cabe en un struct, un `Option` ni una lista.
+- De ella sale otra con `edit s[c..<d]`, y `s` espera a que esa acabe.
+- No puede haber un `await` ni un `yield`: ciérrala antes con su bloque o con `Drop(s)`.
 
 ## Promesas de una función
 
@@ -2647,5 +2679,4 @@ En la biblioteca: archivos por partes (se leen enteros) y un sitio de donde baja
 dependencias son carpetas de tu disco. Un mapa entero no se puede imprimir ni comparar: se
 recorre con `Entries()`.
 
-En el lenguaje: una variable con una parte de una lista para cambiarla (se cambia llamando a una función con
-`edit xs[a..<b]`), nombres en los datos de una variante, tuplas, textos de varias líneas, números en hexadecimal y `%` con decimales.
+En el lenguaje: dos partes de una lista a la vez para cambiarlas, nombres en los datos de una variante, tuplas, textos de varias líneas, números en hexadecimal y `%` con decimales.

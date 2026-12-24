@@ -1,0 +1,8 @@
+// D16 R06 y P03. Una función pública que la devuelve dice de quién es.
+//! NX-E1310 `s`
+pub fn Desde(x: edit List<I64>, i: view I64) -> Slice<I64> with no_alloc, no_io {
+    var s: Slice<I64> = edit x[i..<Len(x)];
+    return s;
+}
+
+fn Main() {}

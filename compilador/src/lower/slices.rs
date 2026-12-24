@@ -48,6 +48,17 @@ impl Lower<'_> {
         if none && let Some(v) = &out { self.facts.fixed.insert(v.of.base); }
         Ok(out)
     }
+    /// `var s: Slice<T> = edit xs[a..<b];`: la vista que se guarda para cambiar por ella lo que mira.
+    pub(super) fn edit_view(&mut self, mutable: bool, value: &Expr, want: Option<T>) -> Out<Val> {
+        let ExprKind::Access(Mode::Edit, x) = &value.kind else { unreachable!() };
+        let el = match want { Some(t) => self.c.items(t).filter(|_| self.c.is_slice(t)), None => None };
+        let Some(el) = el else {
+            return self.err(value.span, "NX-E0105", "una parte que se guarda para cambiarla es una vista, y se dice en su tipo").help2("`var s: Slice<…> = edit xs[a..<b];`. Para una copia aparte, sin `edit`: `var parte = xs[a..<b];`");
+        };
+        if !mutable { return self.err(value.span, "NX-E0105", "por esta vista se cambian elementos, y `let` es para lo que no cambia").help2("declárala con `var`; o quita `edit`, si solo se va a leer"); }
+        if !is_part(x) { return self.err(value.span, "NX-E0105", "una vista que se guarda para cambiar dice qué parte mira").help2("para todo: `edit xs[0..<Len(xs)]`"); }
+        Ok(match self.view_of(x, true, Some(el), false)? { Some(v) => self.val(self.locals[v.at as usize].ty, v.at), None => self.never() })
+    }
     /// La vista de `v`, que ya se sabe que tiene elementos.
     pub(super) fn see(&mut self, v: Val, range: Option<(&Expr, &Expr, bool)>, edit: bool, s: Span) -> Out<Option<View>> {
         let el = self.c.items(v.ty).or_else(|| self.c.raw_of(v.ty)).expect("elementos");

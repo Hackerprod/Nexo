@@ -1,0 +1,6 @@
+// D16 R06 y P03. Se declara con `var`.
+//! NX-E0105 `edit xs[0..<2]`
+fn Main() {
+    var xs = [1, 2, 3, 4];
+    let s: Slice<I64> = edit xs[0..<2];
+}

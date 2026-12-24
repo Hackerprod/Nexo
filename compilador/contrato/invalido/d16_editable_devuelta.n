@@ -1,0 +1,13 @@
+// D16 R06 y P03. La que devuelve una función solo lee, también con `from`.
+//! NX-E0105 `r[0]`
+fn Desde(x: edit Slice<I64>, i: view I64) -> Slice<I64> from(x) {
+    var s: Slice<I64> = edit x[i..<Len(x)];
+    s[0] = 0;
+    return s;
+}
+
+fn Main() {
+    var xs = [1, 2, 3, 4];
+    var r: Slice<I64> = Desde(edit xs, 1);
+    r[0] = 9;
+}

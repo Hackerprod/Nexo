@@ -1,0 +1,11 @@
+// D16 R06. Los límites se miran al hacer la vista, y los índices al usarla: por ella no se sale de su parte.
+//> [2, 9]
+//x 101
+//~ fallo: índice 2 fuera de rango (longitud 2) en d16_editable_fuera.n:10:5
+fn Main() {
+    var xs = [1, 2, 3, 4];
+    var s: Slice<I64> = edit xs[1..<3];
+    s[1] = 9;
+    Print(s);
+    s[2] = 7;
+}

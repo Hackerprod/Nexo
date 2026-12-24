@@ -1,0 +1,11 @@
+// D16 R06 y P03. Una closure que cambia por ella la tiene prestada.
+//! NX-E1105 `s`
+fn Main() {
+    var xs = [1, 2, 3, 4];
+    var s: Slice<I64> = edit xs[0..<2];
+    var f = fn [edit s]() {
+        s[0] += 1;
+    };
+    s[0] = 9;
+    edit f();
+}
