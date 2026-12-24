@@ -168,7 +168,7 @@ compartir lo dice con `Shared`, que lleva la cuenta sin atómicos porque aún no
 
 | Qué | Por qué |
 |---|---|
-| Vistas prestadas (`from`, `retains`) | F3 |
+| `from`, `result_from` y `retains` en una firma | Dicen de dónde viene un resultado que lleva un préstamo dentro. Hoy ninguno sale de una función: un préstamo se da con `view` o `edit`, a una closure o en un `with … as`, y devolverlo es un error (NX-E1104). Harán falta con `async`, en F5 |
 | `async` y tareas | F5 |
 | `add_proven` (D07) | No existe. Si se añade, tendrá que exigir una prueba, no una afirmación |
 | Dos revisores del corpus de F0, comprensión de los mensajes y aprobar F1 | Lo hacen personas. Pendiente |
