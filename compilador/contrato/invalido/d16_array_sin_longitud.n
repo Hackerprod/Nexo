@@ -1,4 +1,4 @@
 // D16 R09. `Array` sin `length` no es la lista ni un arreglo de tamaño desconocido: falta un argumento.
 //! NX-E0111 `Array<I64>`
-fn Suma(xs: view List<I64>) -> I64 { return 0; }
+fn Suma(xs: view Array<I64>) -> I64 { return 0; }
 fn Main() { }

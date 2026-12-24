@@ -1,3 +1,3 @@
 // D16 R06. No queda alias de las funciones de antes.
 //! NX-E0101 `JoinArrays`
-fn Main() { Print(JoinLists([1], [2])); }
+fn Main() { Print(JoinArrays([1], [2])); }

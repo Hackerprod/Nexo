@@ -1,0 +1,174 @@
+// Lo que tarda la lista de este ejemplo frente a la `List` del compilador. De cada cosa cuenta la vuelta más rápida.
+// nexo build medir.n && ./medir
+unsafe mod lista;
+use std.alloc;
+use std.time;
+
+struct Ficha {
+    n: I64;
+}
+
+impl Resource for Ficha {
+    fn Close(self: edit) {
+        self.n = 0;
+    }
+}
+
+struct Medida {
+    nombres: List<String>;
+    mejores: List<I64>;
+    turno: I64;
+    desde: I64;
+}
+
+extend Medida {
+    fn Empieza(self: edit) {
+        self.desde = time.Ticks();
+    }
+    fn Acaba(self: edit, nombre: view String) {
+        let t = (time.Ticks() - self.desde) / 1000;
+        if self.turno == self.nombres.Len() {
+            Push(edit self.nombres, nombre);
+            Push(edit self.mejores, t);
+        } else if t < self.mejores[self.turno] {
+            self.mejores[self.turno] = t;
+        }
+        self.turno += 1;
+    }
+}
+
+fn Numeros(m: edit Medida, n: view I64) -> I64 {
+    edit m.Empieza();
+    var a: List<I64> = [];
+    for i in 0..<n {
+        Push(edit a, i);
+    }
+    edit m.Acaba("añadir enteros");
+    edit m.Empieza();
+    var b = lista.Nueva<I64, alloc.Heap>(alloc.Heap());
+    for i in 0..<n {
+        edit b.Push(i);
+    }
+    edit m.Acaba("");
+    var s = 0;
+    edit m.Empieza();
+    for k in 0..<10 {
+        for i in 0..<Len(a) {
+            s += a[i];
+        }
+    }
+    edit m.Acaba("sumar en orden, diez veces");
+    edit m.Empieza();
+    for k in 0..<10 {
+        for i in 0..<b.Len() {
+            s += b.Get(i);
+        }
+    }
+    edit m.Acaba("");
+    var j = 1;
+    edit m.Empieza();
+    for k in 0..<n {
+        j = (j * 1103515245 + 12345) % 2147483648;
+        s += a[j % n];
+    }
+    edit m.Acaba("sumar salteado");
+    j = 1;
+    edit m.Empieza();
+    for k in 0..<n {
+        j = (j * 1103515245 + 12345) % 2147483648;
+        s += b.Get(j % n);
+    }
+    edit m.Acaba("");
+    edit m.Empieza();
+    for i in 0..<Len(a) {
+        a[i] = a[i] + s % 3;
+    }
+    edit m.Acaba("cambiar todos");
+    edit m.Empieza();
+    for i in 0..<b.Len() {
+        edit b.Set(i, b.Get(i) + s % 3);
+    }
+    edit m.Acaba("");
+    edit m.Empieza();
+    while Len(a) > 0 {
+        match Pop(edit a) {
+            Some(x) => {
+                s += x;
+            },
+            None => {}
+        }
+    }
+    edit m.Acaba("quitar del final");
+    edit m.Empieza();
+    while b.Len() > 0 {
+        match edit b.Pop() {
+            Some(x) => {
+                s += x;
+            },
+            None => {}
+        }
+    }
+    edit m.Acaba("");
+    return s;
+}
+
+fn Textos(m: edit Medida, n: view I64) -> I64 {
+    let palabras = ["uno", "una palabra que no cabe en el sitio de un texto corto", "tres"];
+    var s = 0;
+    edit m.Empieza();
+    {
+        var a: List<String> = [];
+        for i in 0..<n {
+            Push(edit a, palabras[i % 3]);
+        }
+        for x in a {
+            s += x.ByteLen();
+        }
+    }
+    edit m.Acaba("textos: añadir, mirar y cerrar");
+    edit m.Empieza();
+    {
+        var b = lista.Nueva<String, alloc.Heap>(alloc.Heap());
+        for i in 0..<n {
+            edit b.Push(palabras[i % 3]);
+        }
+        for i in 0..<b.Len() {
+            s += b.Con(i, fn(x: view String) -> I64 {
+                return x.ByteLen();
+            });
+        }
+    }
+    edit m.Acaba("");
+    edit m.Empieza();
+    {
+        var a: List<Ficha> = [];
+        for i in 0..<n {
+            Push(edit a, Ficha(i));
+        }
+        s += Len(a);
+    }
+    edit m.Acaba("recursos: añadir y cerrar");
+    edit m.Empieza();
+    {
+        var b = lista.Nueva<Ficha, alloc.Heap>(alloc.Heap());
+        for i in 0..<n {
+            edit b.Push(Ficha(i));
+        }
+        s += b.Len();
+    }
+    edit m.Acaba("");
+    return s;
+}
+
+fn Main() {
+    var m = Medida([], [], 0, 0);
+    var s = 0;
+    for vuelta in 0..<7 {
+        m.turno = 0;
+        s += Numeros(edit m, 5000000) % 1000 + Textos(edit m, 1000000) % 1000;
+    }
+    Print("microsegundos con List y con la del ejemplo ({s})");
+    for i in 0..<Len(m.nombres) / 2 {
+        Print("{m.mejores[2 * i]}  {m.mejores[2 * i + 1]}  {m.nombres[2 * i]}");
+    }
+}

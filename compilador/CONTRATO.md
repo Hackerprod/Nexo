@@ -183,7 +183,7 @@ siempre, también en un ejecutable optimizado, si el sitio existe y si tiene val
 
 | Regla | Qué exige | Estado | Programas |
 |---|---|---|---|
-| D16 R20 y R21 | Un bloque con sitios vacíos: se mete, se lee, se presta, se cambia y se saca de cualquiera; lo que queda se cierra una vez | CUMPLE | `d16_bloque` `d16_bloque_por_dentro` |
+| D16 R20 y R21 | Un bloque con sitios vacíos: se mete, se lee, se presta, se cambia y se saca de cualquiera; lo que queda se cierra una vez | CUMPLE | `d16_bloque` `d16_bloque_al_azar` `d16_bloque_por_dentro` |
 | D16 R20 | Leer un sitio vacío, llenarlo dos veces, salirse o devolver un bloque con valores para el programa y dice dónde | CUMPLE | `d16_fallo_vacio` `d16_fallo_fuera` `d16_fallo_dos_veces` `d16_fallo_sacar_vacio` `d16_fallo_devolver_lleno` `d16_fallo_encoger` `d16_fallo_negativo` `d16_fallo_alineacion` |
 | D16 R20 | Un bloque tiene un dueño: no se copia, no se devuelve dos veces, no se fabrica y no se muestra | CUMPLE | `d16_soltar_dos_veces` `d16_copiar_bloque` `d16_fabricar_bloque` `d16_mostrar_bloque` `d16_bloque_constante` `d16_sacar_con_move` `d16_recorrer_bloque` |
 | D16 R21 y P03 | Mientras se mira lo que guarda un sitio, nadie saca, cambia ni muda el bloque | CUMPLE | `d16_sacar_lo_prestado` `d16_crecer_lo_recorrido` `d16_dos_sitios_prestados` |
@@ -209,6 +209,22 @@ El catálogo cerrado de D16 §4, medido el 24 de diciembre. «Antes» es la 0.7:
 | C08 `ForeignCall` | Llamar a C | Estaba, con `unsafe mod` y `@extern` | Igual |
 | C09 `SystemCall` | Llamar al sistema: archivos, reloj, red | Funciones en Rust y C | Igual |
 | C10 `Abort` | Acabar el programa | `Fail` | Igual |
+
+La lista de `ejemplos/lista` frente a la `List` del compilador, que hoy está en Rust y C. Microsegundos de la vuelta más rápida
+de siete, con `medir.n` en Linux, con clang:
+
+| | `List` | La escrita en Nexo |
+|---|---|---|
+| Añadir cinco millones de enteros | 12.493 | 16.079 |
+| Sumarlos en orden, diez veces | 37.107 | 42.840 |
+| Sumarlos salteados | 43.449 | 43.057 |
+| Cambiarlos todos | 5.523 | 5.229 |
+| Quitarlos del final | 5.146 | 8.019 |
+| Un millón de textos: añadir, mirar y cerrar | 9.657 | 6.616 |
+| Un millón de recursos: añadir y cerrar | 2.766 | 2.478 |
+
+Va igual al leer y cambiar. Añadir y quitar enteros uno a uno cuesta entre un 30 y un 55 % más: `Init` y `Take` miran si el sitio
+está lleno, y `Push` y `Pop` no lo necesitan. Cambiar la `List` de la biblioteca por una escrita en Nexo se decide aparte.
 
 Sobran respecto a D16, y se añadieron por velocidad: `mem.Filled` (cuántos sitios llenos hay seguidos), `TryResize` (crecer sin
 mudar los valores uno a uno) y `Mark`/`Source` (de quién es un bloque).

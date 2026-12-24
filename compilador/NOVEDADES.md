@@ -10,6 +10,16 @@
   con la carpeta, lo cambia todo de una vez en el programa y en sus módulos, sin tocar textos, comentarios ni la forma. Antes de
   escribir comprueba que el programa hace lo mismo. Guía: «Poner al día un programa».
 
+**Lenguaje y biblioteca**
+
+- **Memoria a mano.** En un `unsafe mod`, `std.mem` da bloques con sitios vacíos (`Allocate`, `Init`, `Take`, `Free`, `b[i]`) y
+  `std.alloc`, quien los reparte: `Heap`, `NewBudget` con un tope de bytes, o uno propio con el trait `Allocator`. Con eso se
+  escribe en Nexo una lista que crece, también de recursos. Todo se comprueba al ejecutar: un sitio vacío o fuera del bloque
+  para el programa y dice dónde. `mem.SizeOf<T>()` y `mem.AlignOf<T>()` valen en cualquier módulo. Guía: «Memoria a mano»;
+  ejemplo: `ejemplos/lista`.
+- Una función genérica que en un `match` trata el `None` aparte ya puede prometer `no_io`: antes se le contaba que cerraba lo que
+  ahí no hay.
+
 ## 0.7
 
 Tres aplicaciones enteras escritas con Nexo, y lo que hubo que arreglar para que funcionaran bien con mucha carga. Todo lo que la 0.6
