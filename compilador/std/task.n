@@ -44,6 +44,11 @@ pub struct Group { ids: Array<I64>; }
 @extern("task_end") fn RawEnd(id: view I64, state: view I64);
 @extern("task_stop") fn RawStop(id: view I64);
 @extern("task_stopped") fn RawStopped(id: view I64) -> Bool;
+// Con varios hilos: ¿hace falta otro?, darle su trabajo, mandar una tarea, y esperar a que la deje quien la hace.
+@extern("task_short") fn RawShort() -> Bool;
+@extern("task_hire") fn RawHire(id: view I64);
+@extern("task_send") fn RawSend(id: view I64);
+@extern("task_settle") fn RawSettle(id: view I64);
 // La que avanza ahora espera a que `id` acabe.
 @extern("task_watch") fn RawWatch(id: view I64);
 @extern("task_wake") fn RawWake(id: view I64);
@@ -93,6 +98,28 @@ fn Launch<T, R: memory.Region>(group: edit Group, place: view R, work: move Futu
     Push(edit group.ids, id);
     return TaskHandle(id: id);
 }
+// Lo mismo en una región con `executor: migrable`: la hace otro hilo.
+fn LaunchFar<T, R: memory.Region>(group: edit Group, place: view R, work: move Future<T>) -> TaskHandle<T, R> {
+    if Len(group.ids) % 64 == 63 { Sweep(edit group); }
+    if RawShort() {
+        let boss = RawNew();
+        RawKeep(boss, Labor());
+        RawHire(boss);
+    }
+    let id = RawNew();
+    RawKeep(id, move work);
+    RawSend(id);
+    Push(edit group.ids, id);
+    return TaskHandle(id: id);
+}
+// Lo que hace cada hilo: turnos de las tareas que le llegan, hasta que no quede nada.
+async fn Labor() {
+    while true {
+        let next = RawNext();
+        if next == 0 { return; }
+        Step(next);
+    }
+}
 fn Sweep(group: edit Group) {
     var left: Array<I64> = [];
     for id in group.ids { if RawState(id) != 0 { Push(edit left, id); } }
@@ -132,7 +159,7 @@ impl Resource for Group {
         while Len(self.ids) > 0 {
             match Pop(edit self.ids) {
                 None => {},
-                Some(id) => { Drop(RawFetch<()>(id)); RawFree(id); }
+                Some(id) => { RawSettle(id); Drop(RawFetch<()>(id)); RawFree(id); }
             }
         }
     }

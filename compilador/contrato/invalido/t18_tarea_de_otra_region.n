@@ -1,0 +1,12 @@
+// T18. Una tarea de este hilo no se le da a otro: aquí es donde avanza.
+//! NX-E1109 `Recoger(move a)`
+use std.memory
+async fn Uno() -> I64 { return 1; }
+async fn Recoger<R: memory.Region>(x: move Array<TaskHandle<I64, R>>) -> I64 { return Len(x); }
+async fn Caso() {
+    region q(capacity: 0) {
+        let a = [q.Spawn(Uno())];
+        region r(capacity: 0, executor: migrable) { let h = r.Spawn(Recoger(move a)); await move h; }
+    }
+}
+fn Main() { }

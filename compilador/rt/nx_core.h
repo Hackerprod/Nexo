@@ -9,7 +9,7 @@
 #else
 #define NX_STATE static
 #endif
-#ifdef NX_UNIT
+#if defined(NX_UNIT) && !defined(NX_THREADS)
 /* sin nada del sistema: quien arranca es el principal */
 #elif defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
@@ -72,12 +72,66 @@ typedef struct { nx_i64 id, tag; } nx_res;
 typedef struct nx_future { nx_bool (*run)(void*); void (*drop)(void*); void* out; } nx_future;
 #define NX_VACIO 255 /* etiqueta de un enum cuyo contenido ya se movió: soltarlo no hace nada */
 
+/* ---- Varios hilos: solo en los programas con `executor: migrable` ----
+   Cada hilo tiene lo suyo en NX_LOCAL; lo que comparten todos se toca con `nx_gate` cerrado. */
+#ifdef NX_THREADS
+#ifndef NX_ATOMIC
+#define NX_ATOMIC
+#endif
+#ifdef _MSC_VER
+#define NX_LOCAL __declspec(thread)
+#else
+#define NX_LOCAL __thread
+#endif
+#ifdef _WIN32
+typedef CRITICAL_SECTION nx_mutex; typedef CONDITION_VARIABLE nx_bell;
+#define nx_mutex_make(m) InitializeCriticalSection(m)
+#define nx_mutex_lock(m) EnterCriticalSection(m)
+#define nx_mutex_unlock(m) LeaveCriticalSection(m)
+#define nx_bell_make(b) InitializeConditionVariable(b)
+#define nx_bell_ring(b) WakeAllConditionVariable(b)
+#define nx_give_way() Sleep(0)
+#else
+#include <sched.h>
+#include <time.h>
+typedef pthread_mutex_t nx_mutex; typedef pthread_cond_t nx_bell;
+static void nx_mutex_make(nx_mutex* m) { pthread_mutexattr_t a; pthread_mutexattr_init(&a); pthread_mutexattr_settype(&a, PTHREAD_MUTEX_RECURSIVE); pthread_mutex_init(m, &a); }
+#define nx_mutex_lock(m) pthread_mutex_lock(m)
+#define nx_mutex_unlock(m) pthread_mutex_unlock(m)
+#define nx_bell_make(b) pthread_cond_init(b, 0)
+#define nx_bell_ring(b) pthread_cond_broadcast(b)
+#define nx_give_way() sched_yield()
+#endif
+#if defined(_MSC_VER) && !defined(__clang__)
+#define NX_ADD(p, n) (_InterlockedExchangeAdd64((volatile __int64*)(p), (n)) + (n))
+#define NX_READ(p) _InterlockedCompareExchange64((volatile __int64*)(p), 0, 0)
+#define NX_SWAP_IF(p, old, new) (_InterlockedCompareExchange64((volatile __int64*)(p), (new), (old)) == (old))
+#define NX_RELEASE(p) ((void)_InterlockedExchange64((volatile __int64*)(p), 0))
+#else
+#define NX_ADD(p, n) __atomic_add_fetch((p), (n), __ATOMIC_ACQ_REL)
+#define NX_READ(p) __atomic_load_n((p), __ATOMIC_ACQUIRE)
+#define NX_SWAP_IF(p, old, new) __sync_bool_compare_and_swap((p), (old), (new))
+#define NX_RELEASE(p) __atomic_store_n((p), 0, __ATOMIC_RELEASE)
+#endif
+NX_STATE nx_mutex nx_gate;
+#define nx_gate_close() nx_mutex_lock(&nx_gate)
+#define nx_gate_open() nx_mutex_unlock(&nx_gate)
+NX_STATE NX_LOCAL char nx_self; /* su dirección dice qué hilo es */
+#define NX_SELF() ((nx_i64)(intptr_t)&nx_self)
+#else
+#define NX_LOCAL
+#define NX_ADD(p, n) (*(p) += (n))
+#define nx_gate_close() ((void)0)
+#define nx_gate_open() ((void)0)
+#define NX_SELF() ((nx_i64)0)
+#endif
+
 NX_STATE int nx_argc;
 NX_STATE char** nx_argv;
 
 /* ---- Salida con búfer ---- */
-NX_STATE char nx_obuf[65536];
-NX_STATE size_t nx_olen;
+NX_STATE NX_LOCAL char nx_obuf[65536];
+NX_STATE NX_LOCAL size_t nx_olen;
 static void nx_write_all(FILE* f, const char* p, size_t n) { if (n) fwrite(p, 1, n, f); }
 #ifdef NX_PYTHON /* en un módulo de Python la salida es `sys.stdout`: nx_python.h */
 static void nx_out(const char* p, size_t n);
@@ -86,7 +140,11 @@ static void nx_quit(void);
 #else
 #define nx_out(p, n) nx_write_all(stdout, p, n)
 static void nx_out_flush(void) { nx_write_all(stdout, nx_obuf, nx_olen); nx_olen = 0; fflush(stdout); }
+#ifdef NX_THREADS /* los demás hilos siguen: nada de recoger lo suyo por debajo */
+#define nx_quit() _Exit(101)
+#else
 #define nx_quit() exit(101)
+#endif
 #endif
 static void nx_out_bytes(const char* p, nx_i64 len) {
   size_t n = (size_t)len;
@@ -98,34 +156,60 @@ static void nx_out_bytes(const char* p, nx_i64 len) {
   nx_olen += n;
 }
 NX_STATE nx_bool nx_tty; /* hay una persona mirando: cada línea se ve al momento */
-static void nx_out_end(void) { nx_out_bytes("\n", 1); if (nx_tty) nx_out_flush(); }
+static void nx_out_end(void) {
+  nx_out_bytes("\n", 1);
+  if (nx_tty) nx_out_flush();
+#ifdef NX_THREADS /* de línea en línea, para que no se mezclen */
+  else { size_t n = nx_olen; nx_olen = 0; nx_out(nx_obuf, n); }
+#endif
+}
 static void nx_err_bytes(const char* p, nx_i64 n) { nx_out_flush(); nx_write_all(stderr, p, (size_t)n); fflush(stderr); }
 
 /* ---- Fallos: terminan el proceso con código 101 ----
    Una posición empaqueta archivo (16 bits), línea (28) y columna (20). */
-NX_STATE nx_u64 nx_here; /* posición de la última llamada a la biblioteca */
+NX_STATE NX_LOCAL nx_u64 nx_here; /* posición de la última llamada a la biblioteca */
 /* Recursos abiertos, para cerrarlos si el programa falla: del último al primero. */
-typedef struct { nx_res r; void (*drop)(nx_res); } nx_live;
+typedef struct { nx_res r; void (*drop)(nx_res); nx_i64 of; } nx_live;
 NX_STATE nx_live* nx_opened; NX_STATE size_t nx_open_n, nx_open_c;
 static void nx_track(nx_res r, void (*drop)(nx_res)) {
-  if (nx_open_n == nx_open_c) { size_t c = nx_open_c ? nx_open_c * 2 : 16; nx_live* p = (nx_live*)realloc(nx_opened, c * sizeof *p); if (!p) { drop(r); return; } nx_opened = p; nx_open_c = c; }
-  nx_opened[nx_open_n].r = r; nx_opened[nx_open_n++].drop = drop;
+  nx_gate_close();
+  if (nx_open_n == nx_open_c) { size_t c = nx_open_c ? nx_open_c * 2 : 16; nx_live* p = (nx_live*)realloc(nx_opened, c * sizeof *p); if (!p) { nx_gate_open(); drop(r); return; } nx_opened = p; nx_open_c = c; }
+  nx_opened[nx_open_n].r = r; nx_opened[nx_open_n].of = NX_SELF(); nx_opened[nx_open_n++].drop = drop;
+  nx_gate_open();
 }
 static void nx_untrack(nx_i64 id, void (*drop)(nx_res)) {
-  size_t i; for (i = nx_open_n; i-- > 0;) if (nx_opened[i].r.id == id && nx_opened[i].drop == drop) {
-    memmove(nx_opened + i, nx_opened + i + 1, (--nx_open_n - i) * sizeof *nx_opened); return;
+  size_t i; nx_gate_close();
+  for (i = nx_open_n; i-- > 0;) if (nx_opened[i].r.id == id && nx_opened[i].drop == drop) {
+    memmove(nx_opened + i, nx_opened + i + 1, (--nx_open_n - i) * sizeof *nx_opened); break;
   }
+  nx_gate_open();
 }
+#ifdef NX_THREADS /* lo que abrió este hilo: lo de los demás lo están usando. No se vuelve a abrir: el programa acaba. */
+static void nx_close_all(void) { nx_i64 i; nx_gate_close(); for (i = (nx_i64)nx_open_n; i-- > 0;) if (nx_opened[i].of == NX_SELF()) { nx_live o = nx_opened[i]; nx_opened[i].of = 0; o.drop(o.r); } }
+#else
 static void nx_close_all(void) { while (nx_open_n) { nx_live o = nx_opened[--nx_open_n]; o.drop(o.r); } }
+#endif
 static NX_NORETURN NX_COLD void nx_fail(nx_u64 at, const char* msg) {
   nx_out_flush(); nx_close_all();
   fprintf(stderr, "fallo: %s en %s:%u:%u\n", msg, nx_files[at >> 48], (unsigned)(at >> 20 & 0xFFFFFFF), (unsigned)(at & 0xFFFFF));
   fflush(stderr); nx_quit(); abort();
 }
 /* Un `Mutex` abierto. Con un solo hilo, encontrarlo así es abrirlo dentro de sí mismo. */
+#ifdef NX_THREADS /* con varios, puede tenerlo otro: es un momento, porque nadie espera con uno abierto */
+typedef nx_i64 nx_busy;
+static void nx_lock(nx_busy* b, nx_u64 at) {
+  int n = 0;
+  while (!NX_SWAP_IF(b, 0, NX_SELF())) {
+    if (NX_READ(b) == NX_SELF()) nx_fail(at, "este `Mutex` ya está abierto aquí");
+    if (++n > 100) nx_give_way();
+  }
+}
+NX_INLINE void nx_unlock(nx_busy* b) { NX_RELEASE(b); }
+#else
 typedef nx_bool nx_busy;
 NX_INLINE void nx_lock(nx_busy* b, nx_u64 at) { if (NX_UNLIKELY(*b)) nx_fail(at, "este `Mutex` ya está abierto aquí"); *b = 1; }
 NX_INLINE void nx_unlock(nx_busy* b) { *b = 0; }
+#endif
 static NX_NORETURN NX_COLD void nx_panic(const char* msg) { nx_fail(nx_here, msg); }
 static NX_NORETURN NX_COLD void nx_oom(void) { nx_out_flush(); nx_close_all(); fputs("fallo: no queda memoria\n", stderr); fflush(stderr); nx_quit(); abort(); }
 static NX_NORETURN NX_COLD void nx_fail_index(nx_u64 at, nx_i64 i, nx_bool big, nx_i64 n) {
@@ -138,7 +222,7 @@ static NX_NORETURN NX_COLD void nx_fail_index(nx_u64 at, nx_i64 i, nx_bool big, 
 /* ---- Memoria ---- */
 /* Las pruebas cuentan cada reserva para comprobar lo que dice `nexo check --costs`. */
 #ifdef NX_AUDIT
-NX_STATE nx_u64 nx_allocs;
+NX_STATE NX_LOCAL nx_u64 nx_allocs;
 #define NX_COUNT() (nx_allocs++)
 static NX_NORETURN NX_COLD void nx_audit(nx_u64 at, const char* what, nx_u64 n) {
   fprintf(stderr, "auditoría: %s y ha hecho %llu reservas en %s:%u:%u\n", what, (unsigned long long)n, nx_files[at >> 48], (unsigned)(at >> 20 & 0xFFFFFFF), (unsigned)(at & 0xFFFFF)); fflush(stderr); _Exit(99);
@@ -156,9 +240,13 @@ static size_t nx_bytes(nx_i64 n, size_t each) {
 }
 
 /* ---- String: UTF-8 inmutable. Copiar y trocear comparten el búfer ---- */
-/* Cuentas de lo que tienen varios a la vez. Con NX_ATOMIC son atómicas: hoy, con un solo hilo, solo
-   sirve para medir lo que costarían (`medidas/contador.sh`). */
-#ifdef NX_ATOMIC
+/* Cuentas de lo que tienen varios a la vez. Con varios hilos son atómicas todas, en todo el programa: así
+   ninguna se toca de las dos formas. Lo que cuesta lo mide `medidas/contador.sh`. */
+#if defined(NX_ATOMIC) && defined(_MSC_VER) && !defined(__clang__)
+#define NX_HOLD(rc) ((void)NX_ADD(&(rc), 1))
+#define NX_LEAVE(rc) (NX_ADD(&(rc), -1) == 0)
+#define NX_ALONE(rc) (NX_READ(&(rc)) == 1)
+#elif defined(NX_ATOMIC)
 #define NX_HOLD(rc) ((void)__atomic_fetch_add(&(rc), 1, __ATOMIC_RELAXED))
 #define NX_LEAVE(rc) (__atomic_sub_fetch(&(rc), 1, __ATOMIC_ACQ_REL) == 0)
 #define NX_ALONE(rc) (__atomic_load_n(&(rc), __ATOMIC_ACQUIRE) == 1)
@@ -390,7 +478,7 @@ static NX_NORETURN NX_COLD void nx_fail_cast_f(nx_u64 at, double v, nx_bool sing
 /* ---- Arranque: el programa corre en un hilo con pila grande y límite conocido ---- */
 #define NX_STACK_BYTES ((size_t)256 << 20)
 #define NX_STACK_MARGIN ((size_t)1 << 20)
-NX_STATE char* nx_stack_limit;
+NX_STATE NX_LOCAL char* nx_stack_limit;
 #ifndef NX_PYTHON
 #define NX_MY_STACK() ((size_t)(nx_sp() - (nx_stack_limit - NX_STACK_MARGIN)) < NX_STACK_BYTES)
 #ifndef NX_UNIT
@@ -403,7 +491,11 @@ NX_STATE char *nx_stack_from, *nx_stack_to;
 
 /* ---- Librerías de C ---- */
 /* Antes de salir de Nexo, que se vea lo ya escrito: C puede escribir también. */
+#ifdef NX_THREADS
+#define nx_c_go() nx_out_flush()
+#else
 #define nx_c_go() do { if (nx_olen) nx_out_flush(); } while (0)
+#endif
 /* Closures que C se ha guardado; se liberan cuando se cierra su dueño. */
 typedef struct nx_kept { struct nx_kept* next; void* owner; void* env; void (*drop)(void*); } nx_kept;
 NX_STATE nx_kept* nx_keeps;
@@ -441,8 +533,15 @@ static NX_COLD nx_str nx_c_string(const char* p) {
 }
 #if !defined(NX_PYTHON) && !defined(NX_UNIT)
 NX_STATE int nx_status;
+#ifdef NX_THREADS
+#define NX_START() nx_mutex_make(&nx_gate)
+#define NX_END() nx_out_flush()
+#else
+#define NX_START() ((void)0)
+#define NX_END() ((void)0)
+#endif
 #ifdef _WIN32
-static DWORD WINAPI nx_thread(LPVOID x) { (void)x; nx_stack_limit = nx_sp() - NX_STACK_BYTES + NX_STACK_MARGIN; nx_status = nx_program(); return 0; }
+static DWORD WINAPI nx_thread(LPVOID x) { (void)x; NX_START(); nx_stack_limit = nx_sp() - NX_STACK_BYTES + NX_STACK_MARGIN; nx_status = nx_program(); NX_END(); return 0; }
 int main(int argc, char** argv) {
   HANDLE h; UINT cp;
   nx_argc = argc; nx_argv = argv;
@@ -457,7 +556,7 @@ int main(int argc, char** argv) {
   return nx_status;
 }
 #else
-static void* nx_thread(void* x) { (void)x; nx_stack_limit = nx_sp() - NX_STACK_BYTES + NX_STACK_MARGIN; nx_status = nx_program(); return 0; }
+static void* nx_thread(void* x) { (void)x; NX_START(); nx_stack_limit = nx_sp() - NX_STACK_BYTES + NX_STACK_MARGIN; nx_status = nx_program(); NX_END(); return 0; }
 int main(int argc, char** argv) {
   pthread_attr_t a; pthread_t t;
   nx_argc = argc; nx_argv = argv; nx_tty = isatty(1) != 0;

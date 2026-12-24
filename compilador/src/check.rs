@@ -237,6 +237,8 @@ pub struct Checker {
     /// Por dónde empieza el programa, si no es `Main`.
     pub entry: Option<F>,
     pub special: Special,
+    /// Alguna región reparte sus tareas entre hilos: avisar a una puede ser mandarle un recado.
+    pub threads: bool,
     /// Lo que han escrito los `@derive`.
     pub derived: Vec<crate::derive::Expansion>,
     /// Ya se repartieron las tablas en columnas: los campos de una son esos.
@@ -256,7 +258,7 @@ pub struct Checker {
     tasks: bool,
     tests: Vec<Test>,
     not_tests: Vec<NotTest>,
-    /// Pruebas con parámetros que se preparan con `test.Fixture`: las que se piden escribir, y las que se encontraron.
+    /// Pruebas `async` o con parámetros que se preparan con `test.Fixture`: las que se piden escribir, y las que se encontraron.
     fixtures: Vec<String>,
     wanting: Vec<String>,
     /// El texto de un archivo que alguien tiene abierto, si no es el del disco.
@@ -356,7 +358,7 @@ pub fn compile_derived(path: &str, src: &str) -> (Result<ir::Program, Rejected>,
 pub fn compile_tests(path: &str, src: &str) -> Result<Tested, Rejected> {
     let first = build(path, src, Want::Tests, Open::default())?;
     if first.wanting.is_empty() { return Ok(first); }
-    // Hay pruebas con parámetros que se pueden preparar: se escribe para cada una la función que lo hace.
+    // Hay pruebas `async`, o con parámetros que se pueden preparar: se escribe para cada una la función que la llama.
     let mut c = Checker::new();
     c.fixtures = first.wanting;
     let r = c.run(path, src, Want::Tests);
@@ -381,7 +383,7 @@ impl Checker {
         files: vec![], modules: vec![], types: Types::new(), owners: vec![], fns: vec![], adts: vec![], traits: vec![],
         consts: vec![], defaults: HashMap::new(), aliases: vec![], methods: vec![], closures: vec![], funcs: vec![], instances: HashMap::new(),
         queue: VecDeque::new(), errors: vec![], option: 0, result: 0, alias_stack: vec![], promises: vec![], drafts: HashMap::new(), foreign: vec![], links: vec![],
-        lang: Lang::default(), active: vec![], chosen: HashMap::new(), spoken: HashMap::new(), needs: vec![], operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), dyns: Default::default(), looks: vec![], entry: None, special: Special::default(), derived: vec![], physical: false, regions: vec![], index: Index::default(), weights: HashMap::new(), fresh: None, region_here: None, late: HashMap::new(), tasks: false, tests: vec![], not_tests: vec![], fixtures: vec![], wanting: vec![], open: Open::default(), notes: None, example: false, packages: vec![], python: None,
+        lang: Lang::default(), active: vec![], chosen: HashMap::new(), spoken: HashMap::new(), needs: vec![], operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), dyns: Default::default(), looks: vec![], entry: None, special: Special::default(), threads: false, derived: vec![], physical: false, regions: vec![], index: Index::default(), weights: HashMap::new(), fresh: None, region_here: None, late: HashMap::new(), tasks: false, tests: vec![], not_tests: vec![], fixtures: vec![], wanting: vec![], open: Open::default(), notes: None, example: false, packages: vec![], python: None,
     } }
     /// Toda la biblioteca, sin ningún programa.
     pub fn library() -> Self {
@@ -531,7 +533,6 @@ impl Checker {
     fn unfit_with(&mut self, f: usize, params: bool) -> Option<&'static str> {
         let (sig, d) = (self.fns[f].sig.clone(), self.fns[f].decl.clone());
         if d.is_gen { return Some("es un generador"); }
-        if d.is_async { return Some("es `async`; llámala desde una prueba normal con `task.Run(…)`"); }
         if !d.generics.is_empty() { return Some("es genérica"); }
         if !params && !sig.params.is_empty() { return Some("lleva parámetros que no implementan `test.Fixture`"); }
         match self.types.get(sig.ret).clone() {
@@ -582,7 +583,8 @@ impl Checker {
             let prepared = self.prepares(f);
             if let Some(why) = self.unfit_with(f, prepared) { self.not_tests.push(NotTest { name, at, why }); continue; }
             let mut func = self.instances[&(f, vec![])];
-            if prepared {
+            // Una `async` necesita quien la haga: `task.Run`, con el mismo tiempo máximo que las demás.
+            if prepared || d.is_async {
                 match self.modules[m].items.get(&crate::derive::fixture_wrapper(&d.name.name)) {
                     Some((Item::Fn(w), _)) => { let w = *w; func = self.instance(w, vec![]); self.drain().ok(); }
                     _ => { self.wanting.push(name); continue; }
@@ -2182,11 +2184,17 @@ impl Checker {
             _ => None,
         }
     }
-    /// Las funciones que crean un `a` y se ven desde `m`: `Tipo.New(…)`.
+    /// Las funciones que crean un `a` y se ven desde `m`: `Tipo.New(…)`, o `modulo.New(…)` si están sueltas.
     pub fn makers(&self, m: usize, a: usize) -> Vec<String> {
         let mut out: Vec<String> = self.methods.iter().filter(|x| x.tr.is_none() && !self.later(m, x.module) && matches!(self.types.get(x.ty), Ty::Adt(b, _) if *b == a)).flat_map(|x| x.fns.iter().map(move |f| (x.module, f)))
             .filter(|(k, (_, f))| { let f = &self.fns[**f]; (f.decl.public || self.sees(m, *k)) && matches!(self.types.get(f.sig.ret), Ty::Adt(b, _) if *b == a) && f.decl.params.first().is_none_or(|p| p.name.name != "self") })
             .map(|(_, (n, f))| format!("`{}.{n}({})`", self.adts[a].decl.name.name, self.fns[*f].decl.params.iter().map(|p| p.name.name.as_str()).collect::<Vec<_>>().join(", "))).collect();
+        let home = self.adts[a].module;
+        out.extend(self.modules[home].items.iter().filter_map(|(n, (i, _))| match i {
+            Item::Fn(f) if self.fns[*f].module == home && self.fns[*f].decl.public && matches!(self.types.get(self.fns[*f].sig.ret), Ty::Adt(b, _) if *b == a) =>
+                Some(format!("`{}({})`", if home == m { n.clone() } else { format!("{}.{n}", self.called(m, home)) }, self.fns[*f].decl.params.iter().map(|p| p.name.name.as_str()).collect::<Vec<_>>().join(", "))),
+            _ => None,
+        }));
         out.sort();
         out.dedup();
         out

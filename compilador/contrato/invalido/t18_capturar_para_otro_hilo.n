@@ -1,0 +1,5 @@
+// T06, T18. Dos hilos no cambian lo mismo por medio de una closure.
+//! NX-E1105 `n`
+async fn Usar<F: CallMut() -> ()>(f: move F) { var g = move f; edit g(); }
+async fn Caso() { var n = 0; region r(capacity: 0, executor: migrable) { let a = r.Spawn(Usar(fn [edit n]() { n += 1; })); let b = r.Spawn(Usar(fn [edit n]() { n += 1; })); } }
+fn Main() { }

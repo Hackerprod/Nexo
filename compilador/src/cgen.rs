@@ -57,6 +57,8 @@ struct Pieces {
 }
 
 impl Pieces {
+    /// Si el programa reparte tareas entre hilos, la biblioteca se prepara para ellos.
+    fn threads(&self) -> &'static str { if self.externs.contains("nx_task_send") { "#define NX_THREADS\n" } else { "" } }
     fn define(&mut self, name: String, text: String) { self.types.insert(name, self.type_list.len()); self.type_list.push(text); }
 }
 
@@ -97,12 +99,13 @@ fn write(program: &Program, start: Start, online: bool, marks: &[Vec<Mark>]) -> 
     let _t = crate::times::part("escribir C");
     let python = if let Start::Python(m) = start { Some(m) } else { None };
     let p = pieces(program, start, marks);
-    let mut out = p.files;
+    let mut out = p.files.clone();
     if !marks.is_empty() { out.push_str("#define NX_AUDIT\n"); }
+    if python.is_none() { out.push_str(p.threads()); }
     if let Some(m) = python { let _ = writeln!(out, "#define NX_PYTHON\n#define NX_PY_NAME \"{}\"", m.name); }
     out.push_str(CORE);
     if python.is_some() { out.push_str(python::RUNTIME); }
-    out.push_str("static nx_u64 nx_caller;\n");
+    out.push_str("static NX_LOCAL nx_u64 nx_caller;\n");
     for name in &p.externs { let _ = writeln!(out, "#define NX_USE_{}", name.trim_start_matches("nx_")); }
     if !online { out.push_str("#define NX_OFFLINE\n"); }
     for (_, f) in &p.forwards { out.push_str(f); }
@@ -1167,7 +1170,7 @@ impl<'p> Gen<'p> {
                 let (p, t) = self.place(p, at);
                 let TyDef::Shared(e) = self.def(t) else { unreachable!("Unique") };
                 let own = self.copy(*e, &format!("{p}->v"));
-                { let drop = self.drop(t, &p); format!("if(!NX_ALONE({p}->rc)){{S{t}* s=(S{t}*)nx_alloc(sizeof(S{t}));s->rc=1;s->v={own};{drop}{p}=s;}}") }
+                { let drop = self.drop(t, &p); format!("if(!NX_ALONE({p}->rc)){{S{t}* u=(S{t}*)nx_alloc(sizeof(S{t}));u->rc=1;u->v={own};{drop}{p}=u;}}") }
             }
             Inst::Alone(l, p) => { let (d, _) = dest(self, l); let (p, _) = self.place(p, at); format!("{d}=NX_ALONE({p}->rc);") }
             Inst::Len(l, p) => { let (d, _) = dest(self, l); let (p, _) = self.place(p, at); format!("{d}={p}.n;") }

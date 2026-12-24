@@ -1,0 +1,74 @@
+// T06, T18. Canales, `Mutex`, cancelación y regiones dentro de regiones, entre hilos: lo que se envía llega una vez, lo que
+// se abre se cierra, y nadie se queda dormido.
+//> 1800 1800
+//> 1800 1800
+//> 1800 1800
+//> 1800 1800
+//> 1800 1800
+//> true
+use std.random
+use std.task
+
+struct Cuentas { abiertos: I64; cerrados: I64; }
+struct Ficha { cuentas: task.Mutex<Cuentas>; }
+fn Abrir(c: view task.Mutex<Cuentas>) -> Ficha { with c.Lock() as x { x.abiertos += 1; } return Ficha(c); }
+impl Resource for Ficha { fn Close(self: edit) { with self.cuentas.Lock() as x { x.cerrados += 1; } } }
+
+async fn Mandar(c: move task.Channel<String>, cuentas: move task.Mutex<Cuentas>, n: view I64) -> I64 {
+    let f = Abrir(cuentas);
+    for i in 0..<n { if (await c.Send("mensaje {i}")).IsErr() { return i; } }
+    return n;
+}
+async fn Recoger(c: move task.Channel<String>) -> I64 {
+    var n = 0;
+    while true { match await c.Receive() { Some(m) => { if m.StartsWith("mensaje") { n += 1; } }, None => { return n; } } }
+}
+fn Suma(xs: view Array<TaskOutcome<I64>>) -> I64 {
+    var t = 0;
+    for x in xs { match x { Completed(n) => { t += n; }, Cancelled => { t -= 1000000; } } }
+    return t;
+}
+async fn Correo(cuentas: view task.Mutex<Cuentas>) {
+    let c = task.NewChannel<String>(3);
+    region r(capacity: 0, executor: migrable) {
+        var unos: Array<TaskHandle<I64>> = [];
+        var otros: Array<TaskHandle<I64>> = [];
+        for i in 0..<6 { Push(edit unos, r.Spawn(Mandar(c, cuentas, 300))); }
+        for i in 0..<6 { Push(edit otros, r.Spawn(Recoger(c))); }
+        let enviados = Suma(await task.All(move unos));
+        c.Close();
+        Print("{enviados} {Suma(await task.All(move otros))}");
+    }
+}
+async fn Dormir(cuentas: move task.Mutex<Cuentas>, hondo: view I64) {
+    let f = Abrir(cuentas);
+    region r(capacity: 0, executor: migrable) {
+        if hondo > 0 {
+            let a = r.Spawn(Dormir(cuentas, hondo - 1));
+            let b = r.Spawn(Dormir(cuentas, hondo - 1));
+            await move a;
+        }
+        await task.Sleep(60000);
+    }
+}
+async fn Cancelar(cuentas: view task.Mutex<Cuentas>) {
+    var azar = random.New(5);
+    for i in 0..<60 {
+        region r(capacity: 0, executor: migrable) {
+            let a = r.Spawn(Dormir(cuentas, i % 4));
+            let b = r.Spawn(Dormir(cuentas, 1));
+            for j in 0..<edit azar.Below(20) { await task.Yield(); }
+            if i % 3 == 0 { await task.Sleep(1); }
+            r.RequestCancel(a);
+            if i % 2 == 0 { let fin = await move a; if fin != Cancelled { Print("no se canceló"); } }
+        }
+        with cuentas.Lock() as c { if c.abiertos != c.cerrados { Print("vuelta {i}: {c.abiertos} y {c.cerrados}"); } }
+    }
+}
+async fn Programa() {
+    let cuentas = task.NewMutex(Cuentas(0, 0));
+    for i in 0..<5 { await Correo(cuentas); }
+    await Cancelar(cuentas);
+    with cuentas.Lock() as c { Print(c.abiertos == c.cerrados); }
+}
+fn Main() { task.Run(Programa()); }

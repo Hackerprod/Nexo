@@ -1,0 +1,4 @@
+// T18. Un trabajo que llega de fuera puede llevar cualquier cosa.
+//! NX-E1109 `move f`
+async fn Caso(f: move Future<I64>) { region r(capacity: 0, executor: migrable) { let h = r.Spawn(move f); await move h; } }
+fn Main() { }

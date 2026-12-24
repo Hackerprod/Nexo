@@ -430,3 +430,33 @@ fn programs_that_must_not_compile() {
     assert_eq!(code, 1);
     assert_eq!(out, "bien.n\n  bien   compile_fail NX-E0412\ncompila.n\n  FALLA  compile_fail NX-E0412\n         se esperaba el error NX-E0412 y compila\n         --> compila.n:1:1\n             // compile_fail NX-E0412\notro.n\n  FALLA  compile_fail NX-E0412\n         se esperaba el error NX-E0412 y hay NX-E0102: se esperaba `I64` y hay `String`\n         --> otro.n:2:26\n             fn Main() { let x: I64 = \"a\"; }\n\n3 pruebas: 1 bien, 2 fallan\n");
 }
+
+#[test]
+fn async_tests_run_their_tasks() {
+    let dir = folder("async", &[("a.n", r#"use std.task;
+use std.test;
+
+struct Base { n: I64 }
+impl test.Fixture for Base {
+    fn Prepare() -> Result<Base, I64> { return Ok(Base(3)); }
+}
+async fn Doble(x: view I64) -> I64 { await task.Sleep(1); return x * 2; }
+async fn TestTareas() {
+    region r(capacity: 0) {
+        let a = r.Spawn(Doble(2));
+        let b = r.Spawn(Doble(3));
+        match await move a { Completed(n) => { AssertEq(n, 4); }, Cancelled => { Fail("a"); } }
+        match await move b { Completed(n) => { AssertEq(n, 5); }, Cancelled => { Fail("b"); } }
+    }
+}
+async fn TestError() -> Result<(), I64> { await task.Yield(); return Err(-9201); }
+async fn TestPreparada(b: edit Base) { b.n += await Doble(1); AssertEq(b.n, 5); }
+@test(timeout: 1)
+async fn TestSinFin() { while true { await task.Sleep(10); } }
+async fn TestNadie() { let c = task.NewChannel<I64>(1); await c.Receive(); }
+"#)]);
+    let (code, out, err) = nexo(&dir, &[]);
+    assert_eq!(code, 1, "{out}{err}");
+    let lines: Vec<&str> = out.lines().filter(|l| l.starts_with("  ") && !l.starts_with("             ") && !l.contains("-->")).collect();
+    assert_eq!(lines, ["  FALLA  TestTareas", "         AssertEq: 6 no es igual a 5", "  FALLA  TestError", "         devuelve un error: no existe el archivo o la carpeta (-9201)", "  bien   TestPreparada", "  FALLA  TestSinFin", "         no acaba en 1 s", "  FALLA  TestNadie", "         todas las tareas esperan algo y nadie puede despertarlas"]);
+}

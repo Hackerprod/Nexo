@@ -169,10 +169,10 @@ impl Split<'_> {
         w.out
     }
     fn part(&self, funcs: &[usize]) -> String {
-        format!("#define NX_UNIT\nextern const char* const nx_files[];\n#include <stdbool.h>\n{CORE}extern nx_u64 nx_caller;\n{}", self.emit(funcs, ""))
+        format!("#define NX_UNIT\n{}extern const char* const nx_files[];\n#include <stdbool.h>\n{CORE}extern NX_LOCAL nx_u64 nx_caller;\n{}", self.pieces.threads(), self.emit(funcs, ""))
     }
     fn main(&self) -> String {
-        let mut out = format!("#define NX_UNITS\n{}{CORE}nx_u64 nx_caller;\n", self.pieces.files.replacen("static ", "", 1));
+        let mut out = format!("#define NX_UNITS\n{}{}{CORE}NX_LOCAL nx_u64 nx_caller;\n", self.pieces.threads(), self.pieces.files.replacen("static ", "", 1));
         for n in &self.pieces.externs { let _ = writeln!(out, "#define NX_USE_{}", n.trim_start_matches("nx_")); }
         // Lo que llaman las demás deja de ser solo de esta.
         let library = [if self.pieces.externs.contains("nx_text_graphemes") { crate::rt::GRAPHEMES } else { "" }, STD].concat();
@@ -230,7 +230,9 @@ mod tests {
     /// Una función de la biblioteca de C que aquí no se encuentre dejaría los programas que la usan en un solo `.c`.
     #[test]
     fn every_library_function_is_found() {
-        let declared = crate::stdlib::MODULES.iter().flat_map(|m| m.1.split("@extern(\"").skip(1)).map(|r| r.split('"').next().unwrap());
+        let declared = crate::stdlib::MODULES.iter().flat_map(|m| m.1.split("@extern(\"").skip(1)).map(|r| r.split('"').next().unwrap())
+            // Las que son una instrucción del lenguaje intermedio no se llaman.
+            .filter(|n| !include_str!("../lower.rs").contains(&format!("(\"{n}\", [")));
         let missing: Vec<_> = declared.chain(["drop_File", "drop_RawSocket", "drop_MockResource"]).filter(|n| declaration(&format!("nx_{n}")).is_none()).collect();
         assert!(missing.is_empty(), "{missing:?}");
     }

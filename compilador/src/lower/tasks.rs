@@ -7,6 +7,8 @@ pub(super) struct Crew {
     /// El local que las tiene (`task.Group`), y dónde se crea.
     pub(super) local: L,
     init: [usize; 2],
+    /// Sus tareas las hacen otros hilos.
+    far: bool,
     /// Alguien lanza algo en ella.
     used: bool,
     /// Cuántos ámbitos había al abrirla.
@@ -168,13 +170,13 @@ impl Lower<'_> {
 
     // ---- Regiones ----
 
-    pub(super) fn open_crew(&mut self, region: u32) {
+    pub(super) fn open_crew(&mut self, region: u32, far: bool) {
         let (g, ids) = (self.c.special.group.expect("std.task"), self.c.array(I64));
         let t = self.c.types.add(Ty::Adt(g, vec![]));
         let (a, l) = (self.tmp(ids), self.tmp(t));
         let init = [self.emit(Inst::MakeArray(a, vec![])), self.emit(Inst::MakeStruct(l, vec![Opnd::Local(a)]))];
         self.cleanup.push(l);
-        self.crews.push(Crew { region, local: l, init, used: false, depth: self.marks.len() });
+        self.crews.push(Crew { region, far, local: l, init, used: false, depth: self.marks.len() });
     }
     pub(super) fn close_crew(&mut self) {
         let c = self.crews.pop().unwrap();
@@ -201,6 +203,39 @@ impl Lower<'_> {
         if self.locals[l as usize].ty != UNIT { self.emit(Inst::Store(Place::local(l), o)); }
         self.drops_to(0);
         self.emit(Inst::Ret(Opnd::Const(Const::Unit)));
+    }
+
+    /// Lo que se lleva una tarea a otro hilo tiene que poder ir. `t`: lo que devuelve.
+    fn can_leave(&mut self, f: L, t: T, s: Span) -> Out<()> {
+        let Some(mut all) = self.carries.get(&f).cloned() else {
+            return self.err(s, "NX-E1109", "no se sabe qué lleva este `Future`, y a otro hilo no puede ir cualquier cosa").help2("llama a la función aquí mismo: `r.Spawn(Trabajo())`");
+        };
+        all.push(t);
+        for t in all {
+            if let Some((what, why)) = self.stays_home(t, &mut vec![]) {
+                let n = self.n(t);
+                return self.err(s, "NX-E1109", if what == t { format!("un `{n}` no puede ir a otro hilo: {why}") } else { format!("un `{n}` no puede ir a otro hilo: lleva dentro `{}`, y {why}", self.n(what)) })
+                    .help2("quita `executor: migrable`, o dale a la tarea otra cosa, como una copia de los datos");
+            }
+        }
+        Ok(())
+    }
+    /// Lo que hay en un `t` que no puede salir de su hilo, y por qué.
+    fn stays_home(&mut self, t: T, seen: &mut Vec<T>) -> Option<(T, &'static str)> {
+        if seen.contains(&t) { return None; }
+        seen.push(t);
+        let inside = match self.c.types.get(t).clone() {
+            Ty::Adt(a, _) if matches!(self.c.adts[a].decl.body, crate::ast::AdtBody::Handle(_)) => return Some((t, "es de una librería de C, que no dice si se puede")),
+            Ty::Adt(a, _) if Some(a) == self.c.special.handle => return Some((t, "es una tarea de este")),
+            // Se mira otra vez en cada versión, con el tipo de verdad.
+            Ty::Dyn(_) => return Some((t, "no se sabe qué lleva")),
+            Ty::Future(..) => return Some((t, "no se sabe qué lleva")),
+            Ty::Array(e) | Ty::Held(e) => vec![e],
+            Ty::Closure(i) => self.c.closures[i].caps.iter().map(|x| x.2).collect(),
+            Ty::Adt(a, args) => (0..self.c.adts[a].parts.len()).flat_map(|v| self.c.parts(a, &args, v)).collect(),
+            _ => vec![],
+        };
+        inside.into_iter().find_map(|t| self.stays_home(t, seen))
     }
 
     /// `r.Spawn(F())` y `r.RequestCancel(h)`.
@@ -230,6 +265,7 @@ impl Lower<'_> {
         if self.c.has_refs(t) { return self.no_refs(t, value.span, "una tarea no puede dar una closure que presta variables"); }
         let Some(k) = self.crews.iter().position(|c| c.region == id) else { return self.err(e.span, "NX-E1201", format!("`{name}` no se abrió en esta función `async`: sus tareas acabarían después")).help2("lanza la tarea donde se abre la región"); };
         let Opnd::Local(f) = self.held(w, false, value.span)? else { unreachable!("futuro") };
+        if self.crews[k].far { self.c.threads = true; self.can_leave(f, t, value.span)?; }
         // Lo que usa tiene que durar más que la región, que espera a sus tareas al salir.
         let used: Vec<Borrow> = self.borrows.iter().enumerate().filter(|(i, b)| *i >= mark || from.is_some() && b.owner == from).map(|x| x.1.clone()).filter(|b| b.why == PENDING || b.why == closures::LENT).collect();
         let inner = self.marks.get(self.crews[k].depth + 1).copied().unwrap_or(usize::MAX);
@@ -248,7 +284,7 @@ impl Lower<'_> {
         self.at = e.span;
         self.emit(Inst::Runs(known, true));
         let g = self.crews[k].local;
-        let launch = self.task_fn("Launch");
+        let launch = self.task_fn(if self.crews[k].far { "LaunchFar" } else { "Launch" });
         self.invoke(launch, vec![t, v.ty], vec![IArg::Ref(Place::local(g)), IArg::Ref(place), IArg::Val(Opnd::Local(f))], e.span).map(Some)
     }
 }

@@ -1182,6 +1182,8 @@ objeto JSON por línea, para otro programa), `clock: false` (sin la hora, para q
   salida de errores y `edit registro.Check()` devuelve el primer error. Con `whenFails: log.WhenFails.Stop` el programa para.
 - Un registro en memoria lleno hace lo que diga `whenFull:`: `log.WhenFull.Error` (la línea falla, como arriba), `Drop` (se
   descarta y se cuenta en `Dropped()`) o `Grow` (reserva más memoria).
+- Para usar el mismo desde varias tareas, `let m = task.NewMutex(move registro)`, y en cada una
+  `with m.Lock() as r { edit r.Info("…"); }`. Cada línea sale entera.
 - Registrar reserva memoria y escribe, así que no cabe en una función con `no_alloc`, `no_io` ni `no_block`.
 
 ## JSON y red
@@ -1365,8 +1367,8 @@ Completed(sopa listo)
 - Desde una función normal, como `Main`, se entra con `task.Run`. `Main` no puede ser `async`.
 - Llamar a una función `async` solo la prepara. No hace nada hasta que se espera o se lanza, y olvidarla es un error.
 - `await move tarea` da `Completed(valor)` o `Cancelled`. `await task.All(move lista)` espera a todas las de una lista.
-- Todas las tareas van en el mismo hilo y se turnan solo al esperar: entre dos `await` nadie más toca nada. Un cálculo largo
-  deja pasar a las demás con `await task.Yield()`.
+- Las tareas van en el mismo hilo y se turnan solo al esperar: entre dos `await` nadie más toca nada. Un cálculo largo
+  deja pasar a las demás con `await task.Yield()`, o se reparte entre varios hilos, como se explica al final.
 
 **Cancelar.** `r.RequestCancel(tarea)` pide a una tarea que acabe. Lo hace la próxima vez que espera: se cierran sus recursos,
 del último al primero, y no sigue. Soltar el `TaskHandle` lo pide también. **Al salir de la región** por cualquier camino, las
@@ -1457,6 +1459,63 @@ línea 3
 en orden, y al cerrarse el canal devuelve el estado. Si alguien necesita respuesta, el mensaje lleva un canal para dejarla.
 
 Si todas las tareas esperan y ninguna puede despertar a otra, el programa falla y lo dice.
+
+**Varios hilos.** Con `executor: migrable`, las tareas de esa región se reparten entre los procesadores. Sirve para calcular;
+para esperar a la red o al reloj no hace falta. Todo lo demás es igual: prestar, cancelar, los canales y los `Mutex`:
+
+```nexo
+use std.task;
+
+fn Primos(desde: view I64, hasta: view I64) -> I64 {
+    var n = 0;
+    for x in desde..<hasta {
+        var d = 2;
+        while d * d <= x and x % d != 0 {
+            d += 1;
+        }
+        if x > 1 and d * d > x {
+            n += 1;
+        }
+    }
+    return n;
+}
+
+async fn Contar(desde: move I64, hasta: move I64) -> I64 {
+    return Primos(desde, hasta);
+}
+
+async fn Programa() -> I64 {
+    var total = 0;
+    region r(capacity: 0, executor: migrable) {
+        var partes: Array<TaskHandle<I64>> = [];
+        for i in 0..<8 {
+            Push(edit partes, r.Spawn(Contar(i * 1000, (i + 1) * 1000)));
+        }
+        for x in await task.All(move partes) {
+            match x {
+                Completed(n) => {
+                    total += n;
+                },
+                Cancelled => {}
+            }
+        }
+    }
+    return total;
+}
+
+fn Main() {
+    Print(task.Run(Programa()));
+}
+```
+```salida
+1007
+```
+
+- Lo que imprimen varios hilos sale línea a línea, en el orden en que lo hacen, que cambia cada vez.
+- Repartir cuesta unas millonésimas de segundo por tarea: que cada una tenga bastante trabajo.
+- No pueden ir a otro hilo lo que da una librería de C, un `dyn`, un `Future` recibido ni las tareas de otra región. El
+  compilador lo dice, con NX-E1109. Si tus funciones llaman a C, esa librería tiene que admitir varios hilos.
+- `nexo run` lo hace todo en uno. Para ir más rápido, `nexo build`.
 
 ## Librerías de C
 
@@ -1811,6 +1870,8 @@ se puede ejecutar, porque lleva parámetros que no se pueden preparar o devuelve
   prepara para cada prueba, aparte, y lo suelta al acabar; si el tipo tiene `impl Resource`, lo recoge. Si `Prepare` falla,
   la prueba falla y lo dice. Si la prueba se para de golpe, el proceso acaba sin recoger, pero la carpeta de `TempDir`
   se borra igual.
+- Una prueba también puede ser `async fn TestPedidos()`, y esperar y lanzar tareas. Si todas se quedan esperando, falla y lo
+  dice. Su tiempo y su memoria máximos son los de todas.
 - Los programas con librerías de C se compilan antes, y una librería de C no tiene cerrada la red. En macOS no se
   vigila la memoria.
 
@@ -1975,7 +2036,7 @@ y en `ejemplos/python`, un módulo para Python.
 
 ## Lo que todavía no hay
 
-En la biblioteca: HTTPS, varios hilos, archivos por partes (se leen enteros) y un sitio de donde bajar paquetes: las
+En la biblioteca: HTTPS, archivos por partes (se leen enteros) y un sitio de donde bajar paquetes: las
 dependencias son carpetas de tu disco. Por la red solo van textos. Un mapa entero no se puede imprimir ni comparar: se
 recorre con `Entries()`.
 

@@ -1,0 +1,7 @@
+// T18. Lo que da una librería de C se queda en su hilo: nadie dice que se pueda usar desde otro.
+//! NX-E1109 `Usar(x)`
+@link("m") unsafe mod panel;
+
+async fn Usar(x: view panel.Panel) -> I64 { return 1; }
+async fn Caso(x: move panel.Panel) { region r(capacity: 0, executor: migrable) { let h = r.Spawn(Usar(x)); await move h; } }
+fn Main() { }
