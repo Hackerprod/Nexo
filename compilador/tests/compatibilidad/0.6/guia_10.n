@@ -1,0 +1,21 @@
+use std.map;
+
+fn Main() {
+    var votos = map.New<String, I64>();
+    for nombre in ["Ana", "Luis", "Ana"] {
+        edit votos.Set(nombre, votos.GetOr(nombre, 0) + 1);
+    }
+    for e in votos.Entries() {
+        Print("{e.Key}: {e.Value}");
+    }
+    Print(votos.Has("Eva"));
+
+    // Cambiar un valor donde está.
+    var porLetra = map.New<String, Array<String>>();
+    for nombre in ["Ana", "Luis", "Alba"] {
+        edit porLetra.EditOr(nombre.Graphemes()[0], [], fn(grupo: edit) {
+            edit grupo.Push(nombre);
+        });
+    }
+    Print(porLetra.Get("A"));
+}

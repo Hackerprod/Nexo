@@ -1,0 +1,58 @@
+// §6.7 y T24. Los certificados y las claves en PEM: lo que sobra se salta, y lo que falta o no encaja se dice al preparar el
+// servidor, no cuando llega el primero.
+//> con comentarios y en una línea: true
+//> varias autoridades: true
+//> sin certificado: el certificado o su clave no valen, o no van juntos: falta `-----BEGIN CERTIFICATE-----`
+//> sin clave: el certificado o su clave no valen, o no van juntos: falta `-----BEGIN PRIVATE KEY-----`
+//> a medias: el certificado o su clave no valen, o no van juntos: falta `-----END CERTIFICATE-----`
+//> no es Base64: el certificado o su clave no valen, o no van juntos: lo que hay en `CERTIFICATE` no es Base64
+//> cortado: el certificado o su clave no valen, o no van juntos: DER cortado
+//> con contraseña: el certificado o su clave no valen, o no van juntos: la clave tiene contraseña: quítasela con `openssl pkey`
+//> sin autoridades: las autoridades de confianza no valen: falta `-----BEGIN CERTIFICATE-----`
+//> no está: no existe el archivo o la carpeta: ../certificados/nadie.pem
+//> clave de otro: el certificado o su clave no valen, o no van juntos
+//> otra cosa: el certificado o su clave no valen, o no van juntos
+//> autoridades que no son: las autoridades de confianza no valen
+//> dos veces: Ok(())
+use std.app
+use std.fs
+use std.net
+use std.tls
+
+fn Porque<T>(r: view Result<T, I64>) -> String {
+    match r {
+        Ok(_) => { return "se acepta"; },
+        Err(e) => { let todo = app.Report(e); return Cortar(todo); }
+    }
+}
+// Sin el número del final.
+fn Cortar(texto: view String) -> String { return texto.SliceBytes(0, texto.LastIndexOf(" (-").Or(texto.ByteLen())).Or(""); }
+
+fn Main() -> Result<(), I64> {
+    let cert = fs.ReadText("../certificados/servidor.pem")?;
+    let clave = fs.ReadText("../certificados/servidor.clave.pem")?;
+    let otra = fs.ReadText("../certificados/propio.clave.pem")?;
+    let limpia = tls.Identity.New(cert, clave)?;
+    let sucia = tls.Identity.New("Esto es de mi servidor\n{cert.Replace("\n", "")} y nada más", "{otra.SliceBytes(0, 77)?}\n{clave.Replace("\n", "\r\n")}")?;
+    Print("con comentarios y en una línea: {limpia.Certificates == sucia.Certificates and limpia.Key == sucia.Key}");
+    let dos = tls.Trust.Only("{cert}{fs.ReadText("../certificados/autoridad.pem")?}")?;
+    Print("varias autoridades: {Len(dos.Roots) > Len(limpia.Certificates)}");
+    Print("sin certificado: {Porque(tls.Identity.New(clave, clave))}");
+    Print("sin clave: {Porque(tls.Identity.New(cert, cert))}");
+    Print("a medias: {Porque(tls.Identity.New(cert.SliceBytes(0, 200)?, clave))}");
+    Print("no es Base64: {Porque(tls.Identity.New(cert.Replace("M", "*"), clave))}");
+    let trozo = cert.SliceBytes(100, 300)?;
+    Print("cortado: {Porque(tls.Identity.New(cert.Replace(trozo, ""), clave))}");
+    Print("con contraseña: {Porque(tls.Identity.New(cert, clave.Replace("PRIVATE KEY", "ENCRYPTED PRIVATE KEY")))}");
+    Print("sin autoridades: {Porque(tls.Trust.Only("nada"))}");
+    Print("no está: {Porque(tls.Identity.Load("../certificados/nadie.pem", "../certificados/nadie.pem"))}");
+
+    var puerto = net.Listen("127.0.0.1:0")?;
+    Print("clave de otro: {Porque(edit puerto.Secure(tls.Identity.New(cert, otra)?))}");
+    Print("otra cosa: {Porque(edit puerto.Secure(tls.Identity([48, 0], [48, 0])))}");
+    var c = net.Connect("127.0.0.1:{puerto.Port()}")?;
+    Print("autoridades que no son: {Porque(edit c.Secure("localhost", tls.Trust([48, 0]))).Replace(": localhost", "")}");
+    edit puerto.Secure(limpia)?;
+    Print("dos veces: {edit puerto.Secure(limpia)}");
+    return Ok(());
+}

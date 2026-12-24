@@ -1,0 +1,8 @@
+codigo 0
+109
+[a1, b1, a2, b2, a3]
+queda otra puerta
+cerrado
+--- errores
+mock-resource:open:0:3
+mock-resource:close:0:3

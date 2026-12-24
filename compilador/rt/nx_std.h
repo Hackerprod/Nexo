@@ -1000,12 +1000,12 @@ static inline int64_t nx_console_write(const nx_str *s, bool line) {
     nx_out_bytes(s->p, s->n);
     if (line) nx_out_bytes("\n", 1);
     if (nx_interactive()) nx_out_flush();
-    return ferror(stdout) ? NX_CONSOLE_WRITE : 0;
+    return nx_out_failed() ? NX_CONSOLE_WRITE : 0;
 }
 static inline int64_t nx_console_write_error(const nx_str *s) {
     nx_err_bytes(s->p, s->n);
     nx_err_bytes("\n", 1);
-    return ferror(stdout) || ferror(stderr) ? NX_CONSOLE_WRITE : 0;
+    return nx_out_failed() || ferror(stderr) ? NX_CONSOLE_WRITE : 0;
 }
 /* Main devolvió Err(code): si es de `cli.Exit`, escribe su mensaje tal cual y da su código; si no, -1. */
 static inline int nx_app_finish(int64_t code) {
@@ -1019,7 +1019,7 @@ static inline int nx_app_finish(int64_t code) {
 static inline int64_t nx_console_read_line(nx_str *out) {
     static NxFile *input;
     nx_out_flush();
-    if (ferror(stdout)) return NX_CONSOLE_WRITE;
+    if (nx_out_failed()) return NX_CONSOLE_WRITE;
     if (!input) {
         input = (NxFile *)nx_zalloc(sizeof *input);
         input->h = nx_os_stdin();

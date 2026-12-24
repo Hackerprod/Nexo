@@ -1,0 +1,12 @@
+codigo 0
+[Eva, Ana, Luis, Zoe]
+[Eva, Luis] 4
+[Bea, Ana, Zoe, Eva, Luis]
+[Eva, Luis, Ana, Zoe, Bea]
+[2, 4, 6] [] []
+[1, 2, 3]
+clave 3 clave 1 clave 2
+cierra 3
+cierra 2
+cierra 1
+--- errores

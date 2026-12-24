@@ -1,0 +1,92 @@
+// §6.7 y T24. Pedir y servir por `https://`: la petición entera, por partes, varias por la misma conexión, y sin
+// `async`. El servidor vale con cualquiera de las formas en que se dan una clave y sus certificados.
+//> servidor
+//>   localhost: 200 GET /hola?a=1 []
+//>   127.0.0.1: 200 POST /hola []
+//>   por partes: 200 300000 bytes, 'a' y 'z'
+//> cadena
+//>   localhost: 200 GET /hola?a=1 []
+//>   127.0.0.1: 200 POST /hola []
+//>   por partes: 200 300000 bytes, 'a' y 'z'
+//> propio
+//>   localhost: 200 GET /hola?a=1 []
+//>   127.0.0.1: 200 POST /hola []
+//>   por partes: 200 300000 bytes, 'a' y 'z'
+//> dos por la misma conexión
+//> HTTP/1.1 200 OK
+//> HTTP/1.1 200 OK
+//> fin: None
+use std.fs
+use std.http
+use std.net
+use std.task
+use std.tls
+
+async fn Eco(x: move http.Exchange) -> Result<(), I64> {
+    var e = move x;
+    var total: Bytes = [];
+    while true {
+        match await edit e.Read()? { Some(parte) => { total = JoinArrays(total, parte); }, None => { break; } }
+    }
+    if e.Request.Path == "/partes" {
+        await edit e.Start(200)?;
+        return await edit e.WriteBytes(total);
+    }
+    let q = if e.Request.Query == "" then "" else "?{e.Request.Query}";
+    return await edit e.Reply(http.Response.Text(200, "{e.Request.Method.Name()} {e.Request.Path}{q} []"));
+}
+
+async fn Pedir(p: view I64, trust: view tls.Trust) -> Result<(), I64> {
+    let uno = await http.GetAsync("https://localhost:{p}/hola?a=1", trust: trust)?;
+    Print("  localhost: {uno.Status} {uno.Body}");
+    let dos = await http.PostAsync("https://127.0.0.1:{p}/hola", "algo", trust: trust)?;
+    Print("  127.0.0.1: {dos.Status} {dos.Body}");
+    var sube = await http.Upload("https://localhost:{p}/partes", trust: trust)?;
+    await edit sube.WriteText("a")?;
+    await edit sube.WriteText("ñ".Repeat(149999))?;
+    await edit sube.WriteText("z")?;
+    var baja = await (move sube).Answer()?;
+    var total: Bytes = [];
+    while true {
+        match await edit baja.Read()? { Some(parte) => { total = JoinArrays(total, parte); }, None => { break; } }
+    }
+    let todo = total.ToText()?;
+    Print("  por partes: {baja.Status} {Len(total)} bytes, '{todo.SliceBytes(0, 1)?}' y '{todo.SliceBytes(Len(total) - 1, Len(total))?}'");
+    return Ok(());
+}
+
+async fn Seguidas(p: view I64, trust: view tls.Trust) -> Result<(), I64> {
+    var c = await net.Open("127.0.0.1:{p}")?;
+    await edit c.Secure("localhost", trust)?;
+    for cierre in ["", "Connection: close\r\n"] {
+        await edit c.Write("GET / HTTP/1.1\r\nHost: x\r\n{cierre}\r\n")?;
+        Print((await edit c.ReadLine()?).Or("nada"));
+        while (await edit c.ReadLine()?).Or("") != "" {}
+        await edit c.ReadBytes(8)?;
+    }
+    Print("fin: {await edit c.ReadLine()?}");
+    return Ok(());
+}
+
+async fn Programa() -> Result<(), I64> {
+    for caso in ["servidor", "cadena", "propio"] {
+        var server = http.Bind("127.0.0.1:0")?;
+        edit server.Secure(tls.Identity.Load("../certificados/{caso}.pem", "../certificados/{caso}.clave.pem")?)?;
+        let trust = tls.Trust.Only(fs.ReadText("../certificados/{if caso == "propio" then "propio" else "autoridad"}.pem")?)?;
+        let p = server.Port();
+        let cierre = server.Stopper();
+        Print(caso);
+        region r(capacity: 0) {
+            let s = r.Spawn(http.AttendParts(move server, Eco));
+            await Pedir(p, trust)?;
+            if caso == "propio" {
+                Print("dos por la misma conexión");
+                await Seguidas(p, trust)?;
+            }
+            cierre.Stop();
+            Drop(await move s);
+        }
+    }
+    return Ok(());
+}
+fn Main() -> Result<(), I64> { return task.Run(Programa()); }

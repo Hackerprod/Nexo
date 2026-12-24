@@ -1,0 +1,137 @@
+// §6.7 y T24. Con quién no se habla: certificado caducado, de otro equipo, de una autoridad desconocida o firmado por él
+// mismo. Se nota si cortan a medias, si el otro lado no cifra y si no contesta. Nada de eso llega como una respuesta.
+//> caducado: el certificado del servidor ha caducado o aún no vale
+//> otro nombre: el certificado es de otro equipo, no de este
+//> otra dirección: el certificado es de otro equipo, no de este
+//> autoridad desconocida: nadie de confianza firma el certificado del servidor
+//> firmado por él mismo: nadie de confianza firma el certificado del servidor
+//> el sistema no confía: nadie de confianza firma el certificado del servidor
+//> con http: el certificado del servidor ha caducado o aún no vale
+//> peticiones atendidas: 0
+//> entero: hola / adiós / None
+//> cortado: hola / la conexión se cortó
+//> no cifra: no hay acuerdo para cifrar la conexión: el otro lado no habla TLS 1.2 o 1.3, o la ha rechazado
+//> calla: se agotó el tiempo de espera
+//> sin cifrar a quien cifra: true
+//> después sirve igual: 200
+use std.app
+use std.fs
+use std.http
+use std.net
+use std.task
+use std.tls
+
+fn Porque<T>(r: view Result<T, I64>) -> String {
+    match r { Ok(_) => { return "se acepta"; }, Err(e) => { return app.Describe(e); } }
+}
+fn Identidad(quien: view String) -> Result<tls.Identity, I64> {
+    return tls.Identity.Load("../certificados/{quien}.pem", "../certificados/{quien}.clave.pem");
+}
+
+async fn Llamar(p: view I64, nombre: view String, trust: view tls.Trust) -> Result<(), I64> {
+    var c = await net.Open("127.0.0.1:{p}")?;
+    return await edit c.Secure(nombre, trust);
+}
+// Un servidor con el certificado de `quien`, y qué pasa al llamarlo.
+async fn Rechazo(caso: view String, quien: view String, nombre: view String, trust: view tls.Trust, atendidas: view task.Mutex<I64>) -> Result<(), I64> {
+    var server = http.Bind("127.0.0.1:0")?;
+    edit server.Secure(Identidad(quien)?)?;
+    let p = server.Port();
+    let cierre = server.Stopper();
+    let n = atendidas;
+    region r(capacity: 0) {
+        let s = r.Spawn(http.Attend(move server, fn [copy n](req: view http.Request) -> Result<http.Response, I64> {
+            with n.Lock() as x { x += 1; }
+            return Ok(http.Response.Text(200, "no debería verse"));
+        }));
+        if nombre == "" {
+            Print("{caso}: {Porque(await http.GetAsync("https://localhost:{p}/", trust: trust))}");
+        } else {
+            Print("{caso}: {Porque(await Llamar(p, nombre, trust))}");
+        }
+        cierre.Stop();
+        Drop(await move s);
+    }
+    return Ok(());
+}
+
+async fn Contestar(de: view net.Listener, resto: view String) -> Result<(), I64> {
+    var c = await de.Next()?;
+    await edit c.Write("hola\n")?;
+    await edit c.Write(resto)?;
+    await (move c).Finish();
+    return Ok(());
+}
+async fn Callar(de: view net.Listener) -> Result<(), I64> {
+    var c = await de.Next()?;
+    while (await edit c.Read()?).IsSome() {}
+    return Ok(());
+}
+async fn Linea(c: edit net.Stream) -> String {
+    match await edit c.ReadLine() { Ok(Some(x)) => { return x; }, Ok(None) => { return "None"; }, Err(e) => { return app.Describe(e); } }
+}
+
+async fn Programa() -> Result<(), I64> {
+    let autoridad = tls.Trust.Only(fs.ReadText("../certificados/autoridad.pem")?)?;
+    let n = task.NewMutex(0);
+    await Rechazo("caducado", "caducado", "localhost", autoridad, n)?;
+    await Rechazo("otro nombre", "otro_nombre", "localhost", autoridad, n)?;
+    await Rechazo("otra dirección", "servidor", "127.0.0.2", autoridad, n)?;
+    await Rechazo("autoridad desconocida", "de_desconocida", "localhost", autoridad, n)?;
+    await Rechazo("firmado por él mismo", "propio", "localhost", autoridad, n)?;
+    await Rechazo("el sistema no confía", "servidor", "localhost", tls.Trust.System(), n)?;
+    await Rechazo("con http", "caducado", "", autoridad, n)?;
+    with n.Lock() as x { Print("peticiones atendidas: {x}"); }
+
+    var puerto = net.Listen("127.0.0.1:0")?;
+    let claro = net.Listen("127.0.0.1:0")?;
+    edit puerto.Secure(Identidad("servidor")?)?;
+    let p = puerto.Port();
+    region r(capacity: 0) {
+        let s = r.Spawn(Contestar(puerto, "adiós\n"));
+        var c = await net.Open("127.0.0.1:{p}")?;
+        await edit c.Secure("localhost", autoridad)?;
+        Print("entero: {await Linea(edit c)} / {await Linea(edit c)} / {await Linea(edit c)}");
+        Drop(await move s);
+    }
+    // Se queda a medio enviar y se corta. Sin cifrar parecería que ya estaba todo.
+    let largo = "x".Repeat(30000000);
+    region r(capacity: 0) {
+        let s = r.Spawn(Contestar(puerto, largo));
+        var c = await net.Open("127.0.0.1:{p}")?;
+        await edit c.Secure("localhost", autoridad)?;
+        let primera = await Linea(edit c);
+        await task.Sleep(20);
+        r.RequestCancel(s);
+        Drop(await move s);
+        Print("cortado: {primera} / {Porque(await edit c.ReadAll(40000000))}");
+    }
+    region r(capacity: 0) {
+        let s = r.Spawn(Contestar(claro, ""));
+        Print("no cifra: {Porque(await Llamar(claro.Port(), "localhost", autoridad))}");
+        Drop(await move s);
+    }
+    region r(capacity: 0) {
+        let s = r.Spawn(Callar(claro));
+        var c = await net.Open("127.0.0.1:{claro.Port()}", timeoutMs: 100)?;
+        Print("calla: {Porque(await edit c.Secure("localhost", autoridad))}");
+        Drop(c);
+        Drop(await move s);
+    }
+
+    var server = http.Bind("127.0.0.1:0")?;
+    edit server.Secure(Identidad("servidor")?)?;
+    let q = server.Port();
+    let cierre = server.Stopper();
+    region r(capacity: 0) {
+        let s = r.Spawn(http.Attend(move server, fn(req: view http.Request) -> Result<http.Response, I64> {
+            return Ok(http.Response.Text(200, "bien"));
+        }));
+        Print("sin cifrar a quien cifra: {(await http.GetAsync("http://localhost:{q}/", trust: autoridad)).IsErr()}");
+        Print("después sirve igual: {(await http.GetAsync("https://localhost:{q}/", trust: autoridad)?).Status}");
+        cierre.Stop();
+        Drop(await move s);
+    }
+    return Ok(());
+}
+fn Main() -> Result<(), I64> { return task.Run(Programa()); }

@@ -1,0 +1,18 @@
+codigo 0
+/: 200 inicio
+/libros/7: 200 libro 7
+/libros/: 404 no existe
+/libros: 404 no existe
+/libros/7/notas/2: 200 7-2-no
+/libros/7/: 404 no existe
+/web/: 200 web []
+/web/a/b.css: 200 web [a/b.css]
+/web/../clave: 404 no existe
+/web/a/../../b: 404 no existe
+/libros/..: 404 no existe
+/web: 404 no existe
+Method.Post: 404 no existe
+Method.Delete: 200 borrado 7
+Method.Head: 200 libro 7
+2
+--- errores

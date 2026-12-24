@@ -1,0 +1,13 @@
+fn ConAviso<F: CallOnce() -> Array<String>>(nombre: view String, hacer: move F) -> Array<String> {
+    Print("empieza {nombre}");
+    return move hacer();
+}
+
+fn Main() {
+    let nombres = ["Ana", "Luis"];
+    let lista = ConAviso("la lista", fn [move nombres]() -> Array<String> {
+        edit nombres.Push("Eva");
+        return move nombres;
+    });
+    Print(lista);
+}

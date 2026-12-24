@@ -783,10 +783,9 @@ impl Host {
 
     /// Escribe una línea en la salida de errores, después de la salida pendiente.
     pub fn print_error(&mut self, text: &str) -> Result<(), i64> {
-        self.output
-            .flush()
-            .and_then(|()| self.errors.write_all(format!("{text}\n").as_bytes()))
-            .map_err(|_| code::CONSOLE_WRITE)
+        // Aunque la salida ya no admita nada, el error se intenta decir.
+        let before = self.output.flush();
+        self.errors.write_all(format!("{text}\n").as_bytes()).and(before).map_err(|_| code::CONSOLE_WRITE)
     }
 
     fn net(&self) -> Result<(), i64> { if self.online { Ok(()) } else { Err(code::NO_NET) } }

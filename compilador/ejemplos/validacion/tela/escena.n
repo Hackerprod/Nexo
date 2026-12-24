@@ -1,0 +1,171 @@
+// La tela que se puede cortar: cada punto tiene un identificador que deja de valer cuando se quita, aunque otro ocupe su fila.
+use std.arena;
+use std.arena.{Arena, Id};
+use std.table;
+use std.table.{Table, TableLayout};
+use super.nucleo;
+use super.nucleo.{Muelle, Mundo, Punto};
+
+@derive(Format, PartialEq)
+pub enum Fallo {
+    NoEsta,
+    DemasiadosPuntos(I64),
+    Inestable(I64)
+}
+
+/// En qué fila de la tabla está un punto.
+pub struct Nodo {
+    fila: I64;
+}
+
+struct Cuerda {
+    a: Id<Nodo>;
+    b: Id<Nodo>;
+    largo: F64;
+}
+
+pub struct Tela<L: TableLayout> {
+    puntos: Table<Punto, L>;
+    nodos: Arena<Nodo>;
+    /// De quién es cada fila.
+    duenos: Array<Id<Nodo>>;
+    cuerdas: Array<Cuerda>;
+    /// Las cuerdas con sus filas ya buscadas, para que el bucle no busque nada.
+    muelles: Array<Muelle>;
+    pub Pasos: I64;
+}
+
+pub fn Tejer<L: TableLayout>(ancho: view I64, alto: view I64, maximo: view I64) -> Result<Tela<L>, Fallo> {
+    if ancho < 2 or alto < 2 or ancho > maximo / alto {
+        return Err(Fallo.DemasiadosPuntos(maximo));
+    }
+    let puntos = nucleo.Puntos(ancho, alto);
+    var nodos = arena.New<Nodo>();
+    var duenos: Array<Id<Nodo>> = [];
+    for i in 0..<puntos.Len() {
+        edit duenos.Push(edit nodos.Insert(Nodo(i)));
+    }
+    let muelles = nucleo.Muelles(ancho, alto);
+    let cuerdas = muelles.Map(fn(m: view) {
+        return Cuerda(duenos[m.A], duenos[m.B], m.Largo);
+    });
+    return Ok(Tela(Table<Punto, L>.FromValues(puntos), move nodos, duenos, cuerdas, muelles, 0));
+}
+
+extend Tela<L> {
+    pub fn Len(self: view) -> I64 {
+        return self.puntos.Len();
+    }
+
+    pub fn Muelles(self: view) -> I64 {
+        return self.muelles.Len();
+    }
+
+    /// El identificador del punto que hoy está en esa fila.
+    pub fn Quien(self: view, fila: view I64) -> Option<Id<Nodo>> {
+        return self.duenos.Get(fila);
+    }
+
+    pub fn Ver(self: view, id: view Id<Nodo>) -> Result<Punto, Fallo> {
+        return Ok(self.puntos.Row(self.nodos.Get(id).OrErr(Fallo.NoEsta)?.fila));
+    }
+
+    pub fn Todos(self: view) -> Array<Punto> {
+        return self.puntos.ToArray();
+    }
+
+    /// Quita un punto y lo que lo sujetaba. El último de la tabla pasa a su fila, y sus cuerdas lo siguen encontrando.
+    pub fn Quitar(self: edit, id: view Id<Nodo>) -> Result<(), Fallo> {
+        let fila = (edit self.nodos.Remove(id)).OrErr(Fallo.NoEsta)?.fila;
+        let ultimo = (edit self.puntos.Pop()).OrErr(Fallo.NoEsta)?;
+        let suyo = (edit self.duenos.Pop()).OrErr(Fallo.NoEsta)?;
+        if fila < self.puntos.Len() {
+            edit self.puntos.Set(fila, ultimo);
+            self.duenos[fila] = suyo;
+            edit self.nodos.Edit(suyo, fn(n: edit Nodo) {
+                n.fila = fila;
+            });
+        }
+        edit self.Enlazar();
+        return Ok(());
+    }
+
+    fn Enlazar(self: edit) {
+        edit self.muelles.Clear();
+        for c in self.cuerdas {
+            match self.nodos.Get(c.a) {
+                Some(a) => {
+                    match self.nodos.Get(c.b) {
+                        Some(b) => {
+                            edit self.muelles.Push(Muelle(a.fila, b.fila, c.largo));
+                        },
+                        None => {}
+                    }
+                },
+                None => {}
+            }
+        }
+    }
+
+    /// Avanza `pasos`. Si los números se disparan, se para y lo dice: la tela queda como estaba en ese paso.
+    pub fn Avanzar(self: edit, pasos: view I64, mundo: view Mundo) -> Result<(), Fallo> with no_alloc, no_io {
+        with self.puntos.PrepareUnique() as v {
+            for i in 0..<pasos {
+                let v2 = nucleo.Paso(edit v, self.muelles, mundo);
+                self.Pasos += 1;
+                if not (v2 < 1000000.0) {
+                    return Err(Fallo.Inestable(self.Pasos));
+                }
+            }
+        }
+        return Ok(());
+    }
+}
+
+// ---------- Pruebas ----------
+
+fn Cortada<L: TableLayout>() -> Result<Array<Punto>, Fallo> {
+    var t = Tejer<L>(6, 5, 1000)?;
+    AssertEq(t.Muelles(), 49);
+    edit t.Avanzar(50, nucleo.Normal())?;
+    let medio = t.Quien(14).OrErr(Fallo.NoEsta)?;
+    let ultimo = t.Quien(29).OrErr(Fallo.NoEsta)?;
+    let antes = t.Ver(ultimo)?;
+    edit t.Quitar(medio)?;
+    AssertEq(t.Ver(medio), Err(Fallo.NoEsta));
+    AssertEq(edit t.Quitar(medio), Err(Fallo.NoEsta));
+    AssertEq(t.Ver(ultimo)?, antes);
+    AssertEq(t.Muelles(), 45);
+    edit t.Avanzar(50, nucleo.Normal())?;
+    return Ok(t.Todos());
+}
+
+fn TestCortar() {
+    AssertEq(Cortada<table.Aos>(), Cortada<table.Soa>());
+    AssertEq(Cortada<table.Soa>().Value().Or([]).Len(), 29);
+}
+
+fn TestLimites() {
+    match Tejer<table.Soa>(100, 100, 9999) {
+        Ok(_) => {
+            Fail("cabe");
+        },
+        Err(f) => {
+            AssertEq(f, Fallo.DemasiadosPuntos(9999));
+        }
+    }
+    match Tejer<table.Soa>(9223372036854775807, 9223372036854775807, 9999) {
+        Ok(_) => {
+            Fail("cabe");
+        },
+        Err(_) => {}
+    }
+}
+
+fn TestSeDispara() -> Result<(), Fallo> {
+    var t = Tejer<table.Soa>(6, 5, 1000)?;
+    let r = edit t.Avanzar(10000, Mundo(Dt: 0.2, Gravedad: 9.8, Fuerza: 900.0, Freno: 0.4));
+    AssertEq(r.IsErr(), true);
+    AssertEq(t.Pasos < 100, true);
+    return Ok(());
+}

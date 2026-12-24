@@ -1,0 +1,115 @@
+// D11 §5 y D12 §2. Una closure `async` se entrega al llamarla: lo que capturó pasa al trabajo, y se cierra una vez aunque no se llame, no
+// se empiece o se deje a medias.
+//> 20
+//> 6
+//> 3
+//> dentro a
+//> cierra a
+//> después
+//> cierra sin llamar
+//> cierra sin empezar
+//> cierra c
+//> no pudo c
+//> 7
+//> 12
+//> ababab
+//> 444
+use std.task;
+
+struct Nota {
+    nombre: String;
+}
+
+impl Resource for Nota {
+    fn Close(self: edit) {
+        Print("cierra {self.nombre}");
+    }
+}
+
+fn Iniciar<F: CallOnce(view I64) -> Future<I64>>(f: move F) -> Future<I64> {
+    return move f(2);
+}
+
+/// En un genérico, sin decir qué devuelve.
+fn Repetir<T: Copy and Format>(x: move T) -> String {
+    let f = async fn [copy x](veces: view I64) {
+        var s = "";
+        for i in 0..<veces {
+            await task.Yield();
+            s = "{s}{x}";
+        }
+        return s;
+    };
+    return task.Run(move f(3));
+}
+
+async fn Todo() -> I64 {
+    let n = 5;
+    let por = async fn [copy n](x: view I64) -> I64 {
+        await task.Sleep(1);
+        return n * x;
+    };
+    // Lo copiado se puede copiar, y cada copia vale para una llamada.
+    let otra = por;
+    Print(await move por(3) + await move otra(1));
+
+    let xs = [1, 2, 3];
+    var pasos = 0;
+    let suma = async fn [view xs, edit pasos]() -> I64 {
+        var t = 0;
+        for x in xs {
+            await task.Yield();
+            t += x;
+            pasos += 1;
+        }
+        return t;
+    };
+    Print(await move suma());
+    Print(pasos);
+
+    let a = Nota("a");
+    let f = async fn [move a]() {
+        Print("dentro {a.nombre}");
+    };
+    await move f();
+    Print("después");
+
+    let sinLlamar = Nota("sin llamar");
+    Drop(async fn [move sinLlamar]() {
+        Print(sinLlamar.nombre);
+    });
+    let sinEmpezar = Nota("sin empezar");
+    let g = async fn [move sinEmpezar]() {
+        Print(sinEmpezar.nombre);
+    };
+    let trabajo = move g();
+    Drop(trabajo);
+
+    let c = Nota("c");
+    let h = async fn [move c](falla: view Bool) -> Result<I64, String> {
+        await task.Yield();
+        if falla {
+            return Err("no pudo {c.nombre}");
+        }
+        return Ok(1);
+    };
+    match await move h(true) {
+        Ok(n) => {
+            Print(n);
+        },
+        Err(e) => {
+            Print(e);
+        }
+    }
+    return 7;
+}
+
+fn Main() {
+    Print(task.Run(Todo()));
+    let k = 10;
+    Print(task.Run(Iniciar(async fn [copy k](x: view I64) -> I64 {
+        return k + x;
+    })));
+    Print(Repetir("ab"));
+    Print(Repetir(4));
+}

@@ -1,0 +1,8 @@
+codigo 0
+soltada la primera
+fuera
+--- errores
+mock-resource:open:0:1
+mock-resource:open:1:2
+mock-resource:close:0:1
+mock-resource:close:1:2

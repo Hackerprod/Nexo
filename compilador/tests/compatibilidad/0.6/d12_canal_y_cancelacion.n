@@ -1,0 +1,38 @@
+// F5. Cancelar a quien esperaba en un canal no pierde el aviso de los demás ni el valor: lo recibe otro. Lo que nadie
+// recoge se cierra con el canal.
+//> b
+//> Cancelled
+//> Completed(())
+//> fuera de la región
+//> fin
+//~ mock-resource:open:0:1
+//~ mock-resource:inspect:0:1
+//~ mock-resource:close:0:1
+//~ mock-resource:open:1:2
+//~ mock-resource:open:2:3
+//~ mock-resource:close:2:3
+//~ mock-resource:close:1:2
+use std.task
+
+async fn Recibir(c: view task.Channel<MockResource>, quien: view String) {
+    match await c.Receive() { Some(x) => { Print(quien); Inspect(x); }, None => { Print("{quien}: cerrado"); } }
+}
+async fn Programa() {
+    let c = task.NewChannel<MockResource>(4);
+    region r(capacity: 0) {
+        let a = r.Spawn(Recibir(c, "a"));
+        let b = r.Spawn(Recibir(c, "b"));
+        await task.Yield();
+        r.RequestCancel(a);
+        Drop(await c.Send(MockOpen(1)));
+        Print(await move a);
+        Print(await move b);
+        Drop(await c.Send(MockOpen(2)));
+        Drop(await c.Send(MockOpen(3)));
+        c.Close();
+    }
+    Print("fuera de la región");
+    Drop(c);
+    Print("fin");
+}
+fn Main() { task.Run(Programa()); }

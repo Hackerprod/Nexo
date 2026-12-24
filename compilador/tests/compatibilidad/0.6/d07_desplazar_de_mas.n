@@ -1,0 +1,11 @@
+// D07. Desplazar todos los bits de un entero, o más, es un fallo y no un número cualquiera.
+//> 128
+//~ fallo: no se puede desplazar 8 posiciones un U8: de 0 a 7 en d07_desplazar_de_mas.n:9:15
+//x 101
+fn Main() {
+    let uno: U8 = 1;
+    for n in 7..=9 {
+        // El primero cabe; el segundo, no.
+        Print(uno.ShiftLeft(n));
+    }
+}

@@ -1,0 +1,22 @@
+// D12. Soltar el `TaskHandle` pide que la tarea acabe. Dejarlo sin esperar hasta el final de la región, también.
+//> soltada la primera
+//> fuera
+//~ mock-resource:open:0:1
+//~ mock-resource:open:1:2
+//~ mock-resource:close:0:1
+//~ mock-resource:close:1:2
+use std.task
+
+async fn Trabajar(n: view I64) { let a = MockOpen(n); await task.Sleep(60000); }
+async fn Programa() {
+    region r(capacity: 0) {
+        let a = r.Spawn(Trabajar(1));
+        let b = r.Spawn(Trabajar(2));
+        await task.Yield();
+        Drop(a);
+        await task.Yield();
+        Print("soltada la primera");
+    }
+    Print("fuera");
+}
+fn Main() { task.Run(Programa()); }

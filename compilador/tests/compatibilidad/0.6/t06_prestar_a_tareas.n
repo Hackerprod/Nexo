@@ -1,0 +1,29 @@
+// T06. Varias tareas leen lo mismo. Una sola puede cambiarlo, y mientras tanto nadie más. Al acabar la región
+// vuelve a ser de quien lo prestó.
+//> [0, 1, 2, 3]
+//> [Completed(6), Completed(5)]
+//> [0, 1, 2, 3, 6]
+use std.task
+
+async fn Sumar(xs: view Array<I64>, desde: view I64) -> I64 {
+    var t = 0;
+    for i in desde..<Len(xs) { t += xs[i]; await task.Yield(); }
+    return t;
+}
+async fn Llenar(xs: edit Array<I64>, n: view I64) { for i in 0..<n { Push(edit xs, i); await task.Yield(); } }
+async fn Usar<F: CallMut(view I64) -> ()>(f: move F) { var g = move f; for i in 1..=3 { edit g(i); await task.Yield(); } }
+async fn Programa() {
+    var xs: Array<I64> = [];
+    var total = 0;
+    region r(capacity: 0) { let t = r.Spawn(Llenar(edit xs, 4)); await move t; }
+    Print(xs);
+    region r(capacity: 0) {
+        let a = r.Spawn(Sumar(xs, 0));
+        let b = r.Spawn(Sumar(xs, 2));
+        Print(await task.All([move a, move b]));
+    }
+    region r(capacity: 0) { let t = r.Spawn(Usar(fn [edit total](n: view I64) { total += n; })); await move t; }
+    Push(edit xs, total);
+    Print(xs);
+}
+fn Main() { task.Run(Programa()); }

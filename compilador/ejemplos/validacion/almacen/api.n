@@ -1,0 +1,103 @@
+// Cómo se dice por HTTP lo que pasa en el almacén. Lo comparten el servidor sencillo y el completo.
+use std.app;
+use std.http.Response;
+use std.json;
+use super.nucleo;
+use super.nucleo.{Almacen, Articulo, Fallo, Reserva, Tabla};
+
+@derive(JsonEncode, JsonDecode)
+pub struct Pedido {
+    @json(name: "articulo")
+    pub Articulo: I64;
+    @json(name: "unidades")
+    pub Unidades: I64;
+}
+
+@derive(JsonEncode, JsonDecode)
+pub struct Venta {
+    @json(name: "articulo")
+    pub Articulo: I64;
+    @json(name: "unidades")
+    pub Unidades: I64;
+    @json(name: "envio")
+    pub Envio: I64;
+    @json(name: "quedan")
+    pub Quedan: I64;
+}
+
+@derive(JsonEncode)
+struct Problema {
+    error: String;
+}
+
+pub fn Mal(estado: view I64, motivo: view String) -> Response {
+    return Response.Json(estado, json.Encode(Problema(motivo)).Or("{{}}"));
+}
+
+pub fn DeFallo(f: view Fallo) -> Response {
+    let estado = match f {
+        Fallo.NoExiste(_) => {
+            value: 404;
+        },
+        Fallo.SinExistencias(_) => {
+            value: 409;
+        },
+        Fallo.UnidadesNoValidas(_) => {
+            value: 422;
+        }
+    };
+    return Mal(estado, nucleo.Explicar(f));
+}
+
+pub fn LeerPedido(cuerpo: view String) -> Result<Pedido, Response> {
+    match json.Decode<Pedido>(cuerpo, maxBytes: 1000) {
+        Ok(p) => {
+            return Ok(p);
+        },
+        Err(e) => {
+            return Err(Mal(400, app.Report(e)));
+        }
+    }
+}
+
+pub fn VerArticulo<A: Tabla<Articulo>, R: Tabla<Reserva>>(a: view Almacen<A, R>, id: view String) -> Response {
+    match json.Decode<I64>(id) {
+        Ok(n) => {
+            match a.Ver(n) {
+                Ok(x) => {
+                    return Response.Json(200, json.Encode(x).Or("{{}}"));
+                },
+                Err(f) => {
+                    return DeFallo(f);
+                }
+            }
+        },
+        Err(_) => {
+            return Mal(404, "no existe el {id}");
+        }
+    }
+}
+
+/// Las existencias de una versión, para comprobar que las cuentas cuadran.
+@derive(Format, PartialEq, JsonEncode, JsonDecode)
+pub struct Totales {
+    @json(name: "libres")
+    pub Libres: I64;
+    @json(name: "apartadas")
+    pub Apartadas: I64;
+    @json(name: "vendidas")
+    pub Vendidas: I64;
+}
+
+pub fn Sumar(t: edit Totales, a: view Articulo) {
+    t.Libres += a.Libres;
+    t.Apartadas += a.Apartadas;
+    t.Vendidas += a.Vendidas;
+}
+
+/// Un almacén inventado: `cuantos` artículos con `unidades` de cada uno.
+pub fn Llenar<A: Tabla<Articulo>, R: Tabla<Reserva>>(a: edit Almacen<A, R>, cuantos: view I64, unidades: view I64) {
+    for i in 1..=cuantos {
+        edit a.Traer(i, "artículo {i}", unidades);
+    }
+}

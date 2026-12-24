@@ -1,0 +1,73 @@
+// Un almacén que atiende peticiones de una en una, con su estado en un mapa.
+//   nexo run sencilla.n 8090
+//   curl -d '{"articulo": 1, "unidades": 2}' http://127.0.0.1:8090/ventas
+mod nucleo;
+mod api;
+
+use api.{Mal, Venta};
+use nucleo.{Almacen, Articulo, EnMapa, Reserva};
+use std.app;
+use std.cli;
+use std.http;
+use std.http.{Request, Response};
+use std.json;
+use std.parse;
+
+fn Vender(a: edit Almacen<EnMapa<Articulo>, EnMapa<Reserva>>, cuerpo: view String) -> Response {
+    match api.LeerPedido(cuerpo) {
+        Ok(p) => {
+            match edit a.Apartar(p.Articulo, p.Unidades) {
+                Ok(reserva) => {
+                    match edit a.Vender(reserva) {
+                        Ok(x) => {
+                            return Response.Json(201, json.Encode(Venta(p.Articulo, p.Unidades, 0, x.Libres)).Or("{{}}"));
+                        },
+                        Err(f) => {
+                            return api.DeFallo(f);
+                        }
+                    }
+                },
+                Err(f) => {
+                    return api.DeFallo(f);
+                }
+            }
+        },
+        Err(respuesta) => {
+            return respuesta;
+        }
+    }
+}
+
+fn Atender(a: edit Almacen<EnMapa<Articulo>, EnMapa<Reserva>>, req: view Request) -> Result<Response, app.Error> {
+    match req.Match(http.Method.Get, "/articulos/:id") {
+        Some(ruta) => {
+            return Ok(api.VerArticulo(a, ruta.Get("id").Or("")));
+        },
+        None => {}
+    }
+    if req.Match(http.Method.Post, "/ventas").IsSome() {
+        return Ok(Vender(edit a, req.Body));
+    }
+    return Ok(Mal(404, "no existe {req.Path}"));
+}
+
+fn Main() -> Result<(), app.Error> {
+    let server = http.Bind("127.0.0.1:{parse.I64(cli.Get(0).Or("8090"))?}")?;
+    var almacen = nucleo.Nuevo(nucleo.Mapa<Articulo>(), nucleo.Mapa<Reserva>());
+    api.Llenar(edit almacen, 100, 1000);
+    Print("Atendiendo en http://127.0.0.1:{server.Port()}");
+    return http.Serve(move server, fn [edit almacen](req: view Request) -> Result<Response, app.Error> {
+        return Atender(edit almacen, req);
+    });
+}
+
+fn TestVender() -> Result<(), app.Error> {
+    var a = nucleo.Nuevo(nucleo.Mapa<Articulo>(), nucleo.Mapa<Reserva>());
+    api.Llenar(edit a, 3, 5);
+    for caso in [Entry("{{\"articulo\": 2, \"unidades\": 4}}", 201), Entry("{{\"articulo\": 2, \"unidades\": 4}}", 409), Entry("{{\"articulo\": 9, \"unidades\": 4}}", 404), Entry("{{\"articulo\": 2, \"unidades\": -1}}", 422), Entry("{{\"articulo\": 2}}", 400), Entry("", 400)] {
+        AssertEq(Atender(edit a, Request(http.Method.Post, "/ventas", "", [], caso.Key, ""))?.Status, caso.Value);
+    }
+    AssertEq(Atender(edit a, Request(http.Method.Get, "/articulos/2", "", [], "", ""))?.Body, "{{\"id\":2,\"nombre\":\"artículo 2\",\"libres\":1,\"apartadas\":0,\"vendidas\":4}}");
+    AssertEq(Atender(edit a, Request(http.Method.Get, "/articulos/x", "", [], "", ""))?.Status, 404);
+    return Ok(());
+}

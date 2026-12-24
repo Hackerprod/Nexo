@@ -1,0 +1,92 @@
+// T16, F5. Se cancela un trabajo en cada una de sus paradas, una por una: todo lo que abrió se cierra una vez, y lo que
+// había cambiado antes sigue cambiado. Después, muchas tareas con canales y cancelaciones al azar, y las cuentas cuadran.
+//> acaba en la parada 12, con 22 abiertos y 12 pasos
+//> 200 de 200
+use std.random
+use std.task
+
+struct Cuentas { abiertos: I64; cerrados: I64; pasos: I64; }
+struct Ficha { cuentas: task.Mutex<Cuentas>; }
+fn Abrir(c: view task.Mutex<Cuentas>) -> Ficha { with c.Lock() as x { x.abiertos += 1; } return Ficha(c); }
+impl Resource for Ficha { fn Close(self: edit) { with self.cuentas.Lock() as x { x.cerrados += 1; } } }
+
+async fn Hoja(c: view task.Mutex<Cuentas>, n: view I64) -> Result<I64, I64> {
+    let f = Abrir(c);
+    for i in 0..<n { let g = Abrir(c); await task.Yield(); with c.Lock() as x { x.pasos += 1; } }
+    if n == 3 { return Err(n); }
+    return Ok(n);
+}
+async fn Rama(c: view task.Mutex<Cuentas>) -> Result<I64, I64> {
+    let lista = [Abrir(c), Abrir(c)];
+    let a = await Hoja(c, 1)?;
+    region r(capacity: 0) {
+        let t = r.Spawn(Hoja(c, 2));
+        let suelta = r.Spawn(Hoja(c, 9));
+        let m = await move t;
+        await Hoja(c, 1)?;
+    }
+    let guardado = Some(Abrir(c));
+    match move guardado { Some(move f) => { await Hoja(c, 2)?; }, None => {} }
+    return Ok(a + await Hoja(c, 3)?);
+}
+async fn Parada(k: view I64) -> Array<I64> {
+    let c = task.NewMutex(Cuentas(0, 0, 0));
+    var fin = 0;
+    region r(capacity: 0) {
+        let t = r.Spawn(Rama(c));
+        for i in 0..<k { await task.Yield(); }
+        r.RequestCancel(t);
+        match await move t { Completed(_) => { fin = 1; }, Cancelled => {} }
+    }
+    with c.Lock() as x { return [x.abiertos, x.cerrados, x.pasos, fin]; }
+}
+
+async fn Mandar(c: move task.Channel<I64>, enviados: move task.Mutex<I64>, semilla: view I64) {
+    var azar = random.New(semilla);
+    for i in 0..<20 {
+        let n = edit azar.Below(100);
+        if (await c.Send(n)).IsErr() { return; }
+        with enviados.Lock() as e { e += n; }
+        if edit azar.Below(3) == 0 { await task.Yield(); }
+    }
+}
+async fn Recoger(c: move task.Channel<I64>, recibidos: move task.Mutex<I64>, semilla: view I64) {
+    var azar = random.New(semilla);
+    while true {
+        match await c.Receive() { Some(n) => { with recibidos.Lock() as x { x += n; } }, None => { return; } }
+        if edit azar.Below(4) == 0 { await task.Yield(); }
+    }
+}
+async fn Estres(semilla: view I64) -> Bool {
+    var azar = random.New(semilla);
+    let c = task.NewChannel<I64>(1 + edit azar.Below(5));
+    let enviados = task.NewMutex(0);
+    let recibidos = task.NewMutex(0);
+    region r(capacity: 0) {
+        var unos: Array<TaskHandle<()>> = [];
+        var otros: Array<TaskHandle<()>> = [];
+        for i in 0..<10 { Push(edit unos, r.Spawn(Mandar(c, enviados, semilla * 100 + i))); }
+        for i in 0..<10 { Push(edit otros, r.Spawn(Recoger(c, recibidos, semilla * 100 + 50 + i))); }
+        for i in 0..<8 {
+            for j in 0..<edit azar.Below(6) { await task.Yield(); }
+            r.RequestCancel(unos[edit azar.Below(10)]);
+            r.RequestCancel(otros[edit azar.Below(9)]);
+        }
+        Drop(await task.All(move unos));
+        c.Close();
+        Drop(await task.All(move otros));
+    }
+    with enviados.Lock() as a { with recibidos.Lock() as b { return a == b; } }
+}
+fn Main() {
+    var paradas = 0;
+    while true {
+        let r = task.Run(Parada(paradas));
+        if r[0] != r[1] { Print("se abrieron {r[0]} y se cerraron {r[1]} en la parada {paradas}"); }
+        if r[3] == 1 { Print("acaba en la parada {paradas}, con {r[0]} abiertos y {r[2]} pasos"); break; }
+        paradas += 1;
+    }
+    var bien = 0;
+    for s in 1..=200 { if task.Run(Estres(s)) { bien += 1; } }
+    Print("{bien} de 200");
+}
