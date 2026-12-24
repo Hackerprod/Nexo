@@ -177,6 +177,10 @@ Tareas, canales, actores, servidor y reparto entre hilos.
 | Regla | Qué exige | Estado | Programas |
 |---|---|---|---|
 | D12 | Una función `async` se prepara sin empezar, se espera una vez y conserva sus variables al parar | CUMPLE | `d12_sin_empezar` `d12_await_en_cadena` `d12_copiar_futuro` `d12_esperar_dos_veces` `d12_esperar_sin_entregar` `d12_trabajo_olvidado` |
+| D11 y D12 | Una closure `async` se entrega al llamarla y lo que capturó pasa a su trabajo: sin llamar, sin empezar, con error o cancelada, se cierra una vez | CUMPLE | `d11_closure_async` `d11_closure_async_en_tareas` `d11_llamar_dos_veces` `d11_llamar_sin_move` `d12_closure_async_contrato` |
+| D11 | `CallOnce`: una closure que entrega lo suyo vale para una llamada, y no donde se piden más | CUMPLE | `d11_closure_de_un_uso` `d11_una_sola_vez_en_generico` `d11_un_uso_donde_se_pide_mas` `d11_async_donde_se_pide_mas` |
+| D12 y P03 | Lo que un trabajo tiene prestado sigue prestado aunque cambie de variable, venga de una closure o de una función guardada | CUMPLE | `d12_closure_async_presta` `d12_closure_async_escapa` `d12_closure_async_en_region` `d12_trabajo_de_otro_nombre` `d12_closure_entregada_a_tarea` `d12_async_como_valor` |
+| D08 y D12 | Métodos `async` en un `dyn`: hacen lo que promete su trait, y el trabajo lo tiene prestado | CUMPLE | `d12_dyn_async` `d12_dyn_async_sin_promesa` `d12_dyn_async_presta` `d12_dyn_async_de_paso` |
 | D12 | `await` y `yield`, solo donde toca | CUMPLE | `d12_await_fuera` `d12_generador_async` `d12_yield_en_async` `d12_yield_en_closure` |
 | D12 | Un trabajo no dura más que lo que usa, tampoco escondido en un error | CUMPLE | `d12_futuro_que_escapa` `d12_futuro_que_escapa_en_error` `d12_futuro_de_temporal` |
 | D12 y P05 | Contrato por operación: `create`, `resume`, `cancel` y `drop`, y `no_suspend` | CUMPLE | `d12_contrato_async` `d12_await_sin_suspender` `d12_lanzar_sin_suspender` `d12_falta_resume` `d12_impl_suspendsafe` |
@@ -223,7 +227,6 @@ Donde esto se aparta de D12:
   región. Lo demás de esa regla se cumple: ni closures con `edit`, ni `with`, ni `Mutex` abiertos.
 - `create(no_alloc)` no se cumple nunca (A37): preparar una función `async` reserva siempre su marco. El resto del contrato, sí.
 - `Drop` y soltar un `TaskHandle` se cumplen sin esperar: la tarea acaba en su siguiente turno o al salir de la región.
-- Las closures no pueden ser `async`, y un `dyn` no admite métodos `async`.
 
 Lo que falta de F5:
 

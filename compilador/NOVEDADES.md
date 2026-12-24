@@ -12,6 +12,10 @@ Varias cosas a la vez, letras, datos que no son texto, bits, y listas y mapas co
 - Si tu programa añade con `extend` a una lista, un texto, un entero o un mapa un método que ahora trae la biblioteca (`Map`,
   `Filter`, `SortBy`, `Graphemes`, `ToBytes`, `Edit`, `EditOr`, `View`…), gana el de la biblioteca, como con los que ya
   había. Cambia el nombre del tuyo.
+- `move f(…)` entrega la closure `f`: después ya no se puede usar. Antes ese `move` no hacía nada; quítalo si la llamas otra vez.
+- Tres programas que leían memoria ya soltada se rechazan: una tarea que usa algo que acaba antes que su región, si el trabajo
+  pasó por otra variable o por una closure; y cambiar una lista mientras la usa el trabajo de una función `async` guardada en
+  una variable. El error dice qué variable es y cuánto tiene que durar.
 - `std.core` es de la biblioteca. Un archivo tuyo que se llame igual sigue siendo tuyo.
 - El servidor ya no corta la conexión después de cada respuesta, salvo que se lo pidan con `Connection: close`. Un cliente
   hecho a mano que leía hasta el corte tiene que mandarlo, o mirar `Content-Length`.
@@ -35,6 +39,15 @@ Varias cosas a la vez, letras, datos que no son texto, bits, y listas y mapas co
 - **HTTP por partes.** `http.AttendParts`, `http.Open` y `http.Upload` leen y escriben cuerpos a trozos, también de bytes, sin
   tenerlos enteros en memoria. En `std.net`, `Read` y `WriteBytes` hacen lo mismo sin HTTP.
 - **Rutas.** `req.Match(http.Method.Get, "/libros/:id")` da lo que hay en cada hueco.
+
+- **Closures `async`.** `async fn [move datos](…) -> T { … }` escribe un trabajo donde se usa, también para lanzarlo como
+  tarea. Se llama una vez, con `move f(…)`. Guía: «Varias cosas a la vez».
+- **Métodos `async` en un `dyn`.** `await fuente.Leer()` con cualquier tipo que cumpla el trait.
+
+**Funciones**
+
+- **Closures de un solo uso.** Una closure puede entregar con `move` lo que capturó: se llama con `move f(…)`, y quien la
+  recibe la pide con `CallOnce`. Guía: «Funciones».
 
 **Texto y datos**
 

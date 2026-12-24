@@ -189,7 +189,9 @@ abiertas se sigue leyendo aunque ya haya un error, para que el resto de una func
 
 - **Closure:** cada literal es un tipo propio, `TyDef::Closure`, con sus capturas en línea. `copy` y `move` guardan
   el valor; `view` y `edit`, un puntero al local de fuera. Se crea con `MakeClosure` y se llama con `Call`: el entorno
-  va como primer parámetro por referencia. No hay llamada indirecta. Una closure con punteros no puede salir del
+  va como primer parámetro por referencia. No hay llamada indirecta. Si su cuerpo entrega una captura con `move`
+  (`Calls::Once`), empieza llevándose todas las suyas a locales y las suelta él: quien la llama no suelta nada. Que sea así se
+  mira en el texto del cuerpo antes de bajarlo (`Seen::gone`). Una closure con punteros no puede salir del
   ámbito donde se creó; lo garantiza el comprobador.
 - **Generador:** `gen fn` es una `Func` con `generator: Some(item)`. `MakeGen` crea su marco con los parámetros;
   `Next` lo reanuda y da `Option<item>`; `Yield` lo suspende. `Drop` de un marco a medias suelta los locales que
@@ -206,6 +208,9 @@ reparto está escrito en Nexo, en `std/task.n`.
 - **Función `async`:** una `Func` con `task: Some(Task)`. `MakeFuture` crea su marco sin empezarlo; `Poll` lo avanza hasta que
   se para o acaba, y `Finish` saca el resultado, que vive en un local del marco. `Ty::Future(T, presta)` es un puntero sin tipo a un
   marco cualquiera: en C, los tres primeros campos son `run`, `drop` y dónde está el resultado.
+- **Closure `async`:** son dos funciones. `Lower::job` hace la del trabajo, una `async` cuyos primeros parámetros son las capturas;
+  `Lower::starts`, la de la closure, que solo las pasa con `MakeFuture`. `ClosureInfo::makes` dice cuál es la primera, y así se sabe
+  qué hace al esperarla.
 - **`await`** es un bucle: `Poll`; si se paró, `Yield`. Así, parar una función para a todas las que la esperan hasta la tarea.
 - **Soltar a medias:** `make_closers` escribe para cada función `async` otra, `Nombre.soltar`, que suelta lo que siga vivo en su
   marco. Es IR corriente: sus efectos son los de `cancel` y `drop` en el contrato, y los comprueba el de siempre.
@@ -215,7 +220,8 @@ reparto está escrito en Nexo, en `std/task.n`.
   las conexiones que se miran. El orden es una fila, así que los dos motores dan la misma salida. Un `task.Run` dentro de otro
   abre un reparto aparte (`Level`) y el de fuera se queda parado.
 - **Cancelar** marca la tarea y la despierta. No se ejecuta nada suyo: en su turno, `Step` suelta el marco.
-- **Préstamos** (`lower/tasks.rs`): lo que un futuro tiene prestado sigue prestado mientras exista. Al lanzarlo, hasta el final
+- **Préstamos** (`lower/tasks.rs`): lo que un futuro tiene prestado sigue prestado mientras exista, y va con él: `move x` pasa
+  los préstamos de `x` al valor que sale (`Borrow::owner`). Al lanzarlo, hasta el final
   de la región, y tiene que estar declarado fuera de ella: por eso no hacen falta marcas de duración ni comprobar nada al
   ejecutar. Lo abierto para cambiarlo (una closure con `edit`, un `with`) no puede seguir abierto en un `await`.
 - **`Mutex`** es `Ty::Common`: un valor con cuenta y una marca de abierto. `with m.Lock() as v` da un `Held`, que la quita al
@@ -276,7 +282,8 @@ reparto está escrito en Nexo, en `std/task.n`.
   alrededor de un valor que sigue siendo de otro.
 - Una llamada a un `dyn` va a una función de `dynamic.rs` que mira la variante. Esas funciones se hacen al final y se rehacen
   mientras aparezcan tipos nuevos, porque bajar un método puede traer más. Sus efectos no salen de su cuerpo, sino de lo que
-  promete el trait: si no, un tipo nuevo en un archivo rompería una promesa en otro.
+  promete el trait: si no, un tipo nuevo en un archivo rompería una promesa en otro. Si el método es `async`, la función solo
+  prepara el futuro, y otra que nadie llama (`What::Work`) lleva lo que promete el trabajo.
 - En la consola cada tipo conserva su número de una entrada a la siguiente (`Dyns::order`): un valor vivo solo sabe ese número.
 
 ## Tablas y regiones

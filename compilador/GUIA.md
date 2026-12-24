@@ -206,7 +206,8 @@ Luis
 ## Funciones
 
 Un argumento se puede dar por su nombre, y un parámetro puede llevar un valor por defecto. Una función que recibe otra
-lo dice con un parámetro de tipo: `Call` si solo la llama y `CallMut` si además le deja cambiar lo que capturó.
+lo dice con un parámetro de tipo: `Call` si solo la llama, `CallMut` si además le deja cambiar lo que capturó y `CallOnce` si la llama una
+vez y se la queda.
 
 ```nexo
 fn Repetir(texto: view String, veces: view I64 = 2) -> String {
@@ -250,6 +251,29 @@ Una closure lee lo de fuera sin decir nada. Para cambiarlo lo lista todo delante
 la recibe la pide con `view` o `move`. Con `copy` o `move` se queda su propio valor, y así puede guardarse en un struct, `Boton<F>`, o entregarse con `move`. Una que es
 campo se llama con paréntesis: `(boton.accion)(3)`. Una función devuelve otra con
 `dyn`: `fn Sumador(n: view I64) -> dyn (Call(view I64) -> I64)`, y dentro `return fn [copy n](x: view I64) -> I64 { … };`.
+
+Una closure que entrega lo que capturó, con `move` o con `Drop`, sirve para una sola llamada y se escribe `move f(…)`. Quien
+la recibe la pide con `CallOnce`, y con eso le vale cualquiera:
+
+```nexo
+fn ConAviso<F: CallOnce() -> Array<String>>(nombre: view String, hacer: move F) -> Array<String> {
+    Print("empieza {nombre}");
+    return move hacer();
+}
+
+fn Main() {
+    let nombres = ["Ana", "Luis"];
+    let lista = ConAviso("la lista", fn [move nombres]() -> Array<String> {
+        edit nombres.Push("Eva");
+        return move nombres;
+    });
+    Print(lista);
+}
+```
+```salida
+empieza la lista
+[Ana, Luis, Eva]
+```
 
 ## Tipos propios
 
@@ -599,6 +623,7 @@ fn Main() {
 - **De un `dyn` solo se ve su trait**: ni sus campos ni qué tipo era. Si necesitas saber cuál es, usa un `enum`.
 - **Qué traits valen**: los que se pueden usar sin saber el tipo. No, si algún método tiene parámetros de tipo propios,
   recibe o devuelve `Self` aparte de `self`, o no lleva `self`. Los tipos asociados se dicen: `dyn Iterator<Item: I64>`.
+  Un método puede ser `async`: `await fuentes[0].Leer()` hace el trabajo del tipo que haya.
 - **Capacidades**: `dyn (Pago and Format)` se imprime y `dyn (Pago and Copy)` se copia. Dos `dyn` no se comparan.
 - **Memoria**: no reserva. Cada `dyn` ocupa lo que el mayor de los tipos que tu programa guarda en él, así que en una
   lista larga conviene que ninguno sea enorme. Un tipo que lleve dentro un `dyn` del mismo trait lo guarda en un `Array`.
@@ -1491,6 +1516,40 @@ Completed(sopa listo)
 - `await move tarea` da `Completed(valor)` o `Cancelled`. `await task.All(move lista)` espera a todas las de una lista.
 - Las tareas van en el mismo hilo y se turnan solo al esperar: entre dos `await` nadie más toca nada. Un cálculo largo
   deja pasar a las demás con `await task.Yield()`, o se reparte entre varios hilos, como se explica al final.
+
+**Closures `async`.** `async fn [capturas](…) -> T { … }` escribe el trabajo donde se usa. Se llama una vez, con `move`, y lo
+que capturó pasa al trabajo. Si no lo captura todo con `copy` o `move`, el trabajo no puede durar más que esas variables:
+
+```nexo
+use std.task;
+
+async fn Programa() {
+    let saludo = "hola";
+    region r(capacity: 0) {
+        let tarea = r.Spawn((async fn [copy saludo]() -> String {
+            await task.Sleep(10);
+            return "{saludo} desde la tarea";
+        })());
+        let triple = async fn(n: view I64) -> I64 {
+            await task.Yield();
+            return n * 3;
+        };
+        Print(await move triple(5));
+        Print(await move tarea);
+    }
+}
+
+fn Main() {
+    task.Run(Programa());
+}
+```
+```salida
+15
+Completed(hola desde la tarea)
+```
+
+Donde haga falta llamarla más de una vez, como en `http.AttendAsync`, no vale una closure `async`. Da el nombre de una
+`async fn`, o una closure normal que la llame: `fn [copy base](req: move http.Request) -> Future<…> { return Reenviar(req, base); }`.
 
 **Cancelar.** `r.RequestCancel(tarea)` pide a una tarea que acabe. Lo hace la próxima vez que espera: se cierran sus recursos,
 del último al primero, y no sigue. Soltar el `TaskHandle` lo pide también. **Al salir de la región** por cualquier camino, las
