@@ -1,0 +1,4 @@
+// D16. Un bloque no puede ser una constante.
+//! NX-E1316 `mem.Allocate<I64>(3)`
+unsafe mod baja;
+fn Main() { }

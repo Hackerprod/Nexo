@@ -96,6 +96,9 @@ pub enum TyDef {
     /// dado) que solo se puede leer, cambiar elemento a elemento o acortar. Crece con `Push`
     /// sobre el valor entero. Soltarla suelta sus elementos; la memoria la recupera la región.
     Regional(T),
+    /// Bloque de memoria con un número fijo de sitios (`std.mem`): `Index` nombra uno que tiene valor, y falla si no
+    /// lo tiene. Soltarlo suelta los valores que queden.
+    Raw(T),
     /// Un valor en memoria aparte con la cuenta de cuántos lo tienen: `Field(0)` es el valor. Copiarlo
     /// solo suma uno, y nadie lo cambia sin `Unique` antes.
     Shared(T),
@@ -162,6 +165,34 @@ pub enum Bin {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Un { Neg, Not }
+
+/// Lo que se hace con un `TyDef::Raw`. Los operandos van en ese orden.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RawOp {
+    /// Uno sin sitios. No lleva lugar.
+    Empty,
+    /// Da sitio para tantos valores, alineado a tanto, a uno que no lo tiene. Bool: había memoria.
+    Reserve,
+    /// Pasa a tener tantos sitios, con los valores donde estaban. Bool: había memoria. Fallo si alguno queda fuera.
+    Resize,
+    /// Devuelve la memoria y lo deja vacío. Fallo si queda algún valor.
+    Release,
+    Capacity,
+    /// ¿Tiene valor el sitio? Falso si no existe.
+    IsLive,
+    /// Cuántos con valor hay seguidos desde el primero.
+    Filled,
+    /// Mete el segundo en el sitio que dice el primero. Fallo si ya tenía valor.
+    Init,
+    /// Saca el valor de un sitio. Fallo si no tiene.
+    Take,
+    /// El número que le puso quien lo dio con `Mark`; si no, 0.
+    Source,
+    Mark,
+    /// Bytes y alineación del tipo del lugar, que no se mira.
+    Size,
+    Align,
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Inst {
@@ -250,6 +281,8 @@ pub enum Inst {
     MakeRegional(L, Place),
     /// Busca sitio en su región para tantos elementos más (I64): dice si lo hay.
     Room(L, Place, Opnd),
+    /// Una operación con un bloque de memoria.
+    Raw(L, RawOp, Option<Place>, Vec<Opnd>),
     /// Deja un `Shared` sin nadie más: si lo tienen otros, pasa a ser una copia propia.
     Unique(Place),
     /// ¿Lo tiene solo este? Bool.
@@ -330,7 +363,7 @@ pub fn needs_drop(types: &[TyDef], t: T) -> bool {
         TyDef::Unit | TyDef::Bool | TyDef::Int(_) | TyDef::F32 | TyDef::F64 => false,
         TyDef::Handle { close, .. } => close.is_some(),
         // Un array rompe los ciclos de tipos recursivos, así que esto siempre termina.
-        TyDef::String | TyDef::List(_) | TyDef::Resource(_) | TyDef::Gen { .. } | TyDef::Region | TyDef::Regional(_) | TyDef::Shared(_) | TyDef::Future(_) | TyDef::Common(_) | TyDef::Held(_) => true,
+        TyDef::String | TyDef::List(_) | TyDef::Resource(_) | TyDef::Gen { .. } | TyDef::Region | TyDef::Regional(_) | TyDef::Raw(_) | TyDef::Shared(_) | TyDef::Future(_) | TyDef::Common(_) | TyDef::Held(_) => true,
         TyDef::Struct { fields, close, .. } => *close || fields.iter().any(|(_, t)| needs_drop(types, *t)),
         TyDef::Enum { variants, close, .. } => {
             *close || variants.iter().any(|(_, p)| p.iter().any(|t| needs_drop(types, *t)))
@@ -354,7 +387,7 @@ pub fn layout(types: &[TyDef], t: T) -> (u64, u64) {
         TyDef::Int(k) => (u64::from(k.bits() / 8), u64::from(k.bits() / 8)),
         TyDef::F32 => (4, 4),
         TyDef::F64 | TyDef::Gen { .. } | TyDef::Handle { .. } | TyDef::Region | TyDef::Shared(_) | TyDef::Future(_) | TyDef::Common(_) | TyDef::Held(_) => (8, 8),
-        TyDef::String | TyDef::List(_) => (24, 8),
+        TyDef::String | TyDef::List(_) | TyDef::Raw(_) => (24, 8),
         TyDef::Regional(_) => (32, 8),
         TyDef::Resource(_) => (16, 8),
         TyDef::Struct { fields, close, .. } => {
@@ -389,7 +422,7 @@ impl Inst {
         match self {
             Const(l, _) | Copy(l, _) | Take(l, _) | Ref(l, _) | Bin(l, ..) | Un(l, ..) | Cast(l, ..) | Trunc(l, ..) | Eq(l, ..) | Cmp(l, ..)
             | Hash(l, _) | Format(l, _) | Concat(l, _) | MakeStruct(l, _) | MakeEnum(l, ..) | MakeList(l, _) | MakeClosure(l, _)
-            | Static(l, _) | Peek(l, _) | Gather(l, _) | Wrap(l, ..) | OpenRegion(l, _) | MakeRegional(l, _) | Room(l, ..) | Left(l, _) | MakeFuture(l, ..) | Poll(l, _) | Finish(l, _) | Fetch(l, _) | Lock(l, _) | Last(l, _) | MakeGen(l, _) | Live(l, _) | Alone(l, _) | Tag(l, _) | Call(l, ..) | CallExt(l, ..) | CallC(l, ..) | Next(l, _) | Len(l, _) | Pop(l, _) => Some(*l),
+            | Static(l, _) | Peek(l, _) | Raw(l, ..) | Gather(l, _) | Wrap(l, ..) | OpenRegion(l, _) | MakeRegional(l, _) | Room(l, ..) | Left(l, _) | MakeFuture(l, ..) | Poll(l, _) | Finish(l, _) | Fetch(l, _) | Lock(l, _) | Last(l, _) | MakeGen(l, _) | Live(l, _) | Alone(l, _) | Tag(l, _) | Call(l, ..) | CallExt(l, ..) | CallC(l, ..) | Next(l, _) | Len(l, _) | Pop(l, _) => Some(*l),
             Store(p, _) if p.proj.is_empty() => Some(p.base),
             _ => None,
         }
@@ -401,7 +434,7 @@ impl Inst {
         match self {
             Store(_, o) | Cast(_, o, _) | Trunc(_, o, _) | Ret(o) | Yield(o) | Fault(o) | Push(_, o) | OpenRegion(_, o) | Room(_, _, o) | Fetch(_, o) => o.visit(f),
             Keep(a, b) => { a.visit(f); b.visit(f); }
-            MakeStruct(_, v) | MakeEnum(_, _, v) | MakeList(_, v) => for o in v { o.visit(f); },
+            Raw(_, _, _, v) | MakeStruct(_, v) | MakeEnum(_, _, v) | MakeList(_, v) => for o in v { o.visit(f); },
             MakeClosure(_, a) | MakeGen(_, a) | MakeFuture(_, _, a) | Call(_, _, a) | CallExt(_, _, a) | CallC(_, _, a) => for a in a { if let Arg::Val(o) = a { o.visit(f); } },
             _ => {}
         }
@@ -425,6 +458,7 @@ impl Inst {
             Push(p, o) | Room(_, p, o) => { p.visit(f); o.visit(f); }
             Scatter(v, l) => { for p in v { f(p, true); p.indexes(f); } f(&Place::local(*l), false); }
             OpenRegion(_, o) | Fetch(_, o) => o.visit(f),
+            Raw(_, op, p, v) => { if let Some(p) = p && !matches!(op, RawOp::Size | RawOp::Align) { p.visit(f); } for o in v { o.visit(f); } }
         }
     }
 }

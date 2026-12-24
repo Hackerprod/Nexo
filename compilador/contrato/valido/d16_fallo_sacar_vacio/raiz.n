@@ -1,0 +1,6 @@
+// D16. Un valor sale una vez.
+//x 101
+//> a
+//~ fallo: el sitio 1 está vacío en baja.n:6:11
+unsafe mod baja;
+fn Main() { baja.Probar(); }

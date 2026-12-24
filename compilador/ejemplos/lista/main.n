@@ -1,0 +1,39 @@
+// Una colección propia con memoria pedida a mano: con la memoria del sistema y con un tope de bytes.
+unsafe mod lista;
+use std.alloc;
+use std.mem;
+
+struct Ficha {
+    nombre: String;
+}
+
+impl Resource for Ficha {
+    fn Close(self: edit) {
+        Print("se cierra {self.nombre}");
+    }
+}
+
+fn Main() {
+    var cuadrados = lista.Nueva<I64, alloc.Heap>(alloc.Heap());
+    for i in 0..<1000 {
+        edit cuadrados.Push(i * i);
+    }
+    let quitado = edit cuadrados.RemoveAt(10);
+    Print("{cuadrados.Len()} {quitado} {cuadrados.Get(10)} {cuadrados.Get(998)}");
+
+    // Cuatro sitios y ni uno más.
+    var fichas = lista.Nueva<Ficha, alloc.Budget>(alloc.NewBudget(4 * mem.SizeOf<Ficha>()));
+    for nombre in ["ana", "luis", "eva", "juan", "sol"] {
+        match edit fichas.TryPush(Ficha(nombre)) {
+            Ok(_) => {},
+            Err(e) => {
+                Print("{nombre} no cabe: {e}");
+            }
+        }
+    }
+    Print(fichas.Con(1, fn(f: view Ficha) -> I64 {
+        return f.nombre.ByteLen();
+    }));
+    Drop(edit fichas.RemoveAt(0));
+    Print("quedan {fichas.Len()}");
+}

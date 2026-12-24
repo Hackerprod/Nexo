@@ -1,0 +1,9 @@
+use std.alloc.Allocator;
+use std.mem;
+use std.mem.RawAllocation;
+struct Reciclador<T> { libres: List<RawAllocation<T>>; }
+impl<T> Allocator<T> for Reciclador<T> {
+    fn Allocate(self: edit, count: view I64) -> Result<RawAllocation<T>, I64> with no_io, no_suspend { return mem.TryAllocate<T>(count); }
+    fn Free(self: edit, block: move RawAllocation<T>) with no_io, no_suspend { Push(edit self.libres, move block); }
+}
+pub fn Probar() { let r = Reciclador<String>(libres: []); Print(Len(r.libres)); }

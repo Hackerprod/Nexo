@@ -1,0 +1,13 @@
+use std.mem;
+fn Mete<F: Call() -> I64>(hueco: edit mem.RawAllocation<F>, f: move F) retains(f, in: hueco) { mem.Init(edit hueco, 0, move f); }
+fn Bloque<F: Call() -> I64>(como: view F) -> mem.RawAllocation<F> { return mem.Allocate<F>(1); }
+pub fn Probar() {
+    let mk = fn(x: view List<I64>) { return fn [view x]() -> I64 { return Len(x); }; };
+    let a = [1];
+    var hueco = Bloque(mk(a));
+    {
+        let b = [1, 2];
+        Mete(edit hueco, mk(b));
+    }
+    Print(mem.Take(edit hueco, 0)());
+}

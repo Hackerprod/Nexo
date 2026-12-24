@@ -1,0 +1,12 @@
+// D16. Un bloque con sitios vacíos: se mete, se lee, se cambia, se presta y se saca de cualquiera, y lo que queda se cierra.
+//> 4 0 false false
+//> 1 true
+//> 3 3 tres dos
+//> UNO dos! false 0
+//> cierra a
+//> fuera b
+//> cierra b
+//> cierra c
+//> cierra z
+unsafe mod baja;
+fn Main() { baja.Textos(); baja.Recursos(); }

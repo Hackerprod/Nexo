@@ -1,0 +1,4 @@
+// D13 §6 y D16. Un bloque de `std.mem` tiene prestado lo que miran sus valores.
+//! NX-E1104 `b`
+unsafe mod baja;
+fn Main() { baja.Probar(); }

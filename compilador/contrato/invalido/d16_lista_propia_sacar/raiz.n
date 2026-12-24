@@ -1,0 +1,23 @@
+// D13 §6 y D16. Lo que se saca de una lista propia sigue mirando lo mismo.
+//! NX-E1105 `a`
+unsafe mod lista;
+use std.alloc;
+
+fn Con<F: Call() -> I64>(f: move F) -> lista.Lista<F, alloc.Heap> {
+    var fs = lista.Nueva<F, alloc.Heap>(alloc.Heap());
+    edit fs.Push(move f);
+    return move fs;
+}
+
+fn Main() {
+    let mk = fn(x: view List<I64>) { return fn [view x]() -> I64 { return Len(x); }; };
+    var a = [1];
+    var fs = Con(mk(a));
+    match edit fs.Pop() {
+        Some(move f) => {
+            Drop(a);
+            Print(f());
+        },
+        None => {}
+    }
+}

@@ -1,0 +1,4 @@
+// D16. Mientras se recorre lo que guarda un sitio, el bloque no se muda.
+//! NX-E1105 `b`
+unsafe mod baja;
+fn Main() { baja.Probar(); }

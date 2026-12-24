@@ -30,6 +30,7 @@ pub mod package;
 pub mod parse;
 pub mod python;
 pub mod rename;
+mod raw;
 pub mod repl;
 pub mod rt;
 mod split;

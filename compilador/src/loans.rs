@@ -337,7 +337,7 @@ impl Pass<'_> {
             let whole = |p: &Place| p.proj.is_empty() && !self.alias.contains_key(&p.base);
             i.places(&mut |p, write| if !(write && whole(p)) { u.push(self.alias.get(&p.base).map_or(p.base, |a| a.0)); });
             if let (Inst::Ret(_), Some(t)) = (i, task) { u.push(t); }
-            let gone = match i { Inst::Drop(p) | Inst::Take(_, p) if whole(p) => Some(p.base), _ => None };
+            let gone = match i { Inst::Drop(p) | Inst::Take(_, p) | Inst::Raw(_, RawOp::Release, Some(p), _) if whole(p) => Some(p.base), _ => None };
             (u, i.dst().filter(|l| !self.alias.contains_key(l)).or(gone))
         }).collect();
         let mut at_end: Vec<bool> = vec![];
@@ -497,6 +497,10 @@ impl Pass<'_> {
                 if path.is_empty() { for k in &v { self.gained.entry((b, *k)).or_insert(pc); } self.set(s, b, v); } else if self.holds[b as usize] { self.gain(s, b, &v, pc, false); }
             }
             Push(p, o) => { let v = self.given(s, o); let (b, path) = self.spot(p); self.lends_out(b, &path, &v); self.gain(s, b, &v, pc, false); }
+            Raw(_, RawOp::Init, Some(p), v) => { let v: Set = v.iter().flat_map(|o| self.given(s, o)).collect(); let (b, path) = self.spot(p); self.lends_out(b, &path, &v); self.gain(s, b, &v, pc, false); }
+            Raw(l, RawOp::Take, Some(p), _) => { let v = self.inside(s, p); self.set(s, *l, v); }
+            Raw(_, RawOp::Release, Some(p), _) => { let (b, path) = self.spot(p); if path.is_empty() { s.remove(&b); } }
+            Raw(l, ..) => { s.remove(l); }
             MakeStruct(l, v) | MakeEnum(l, _, v) | MakeList(l, v) => { let all: Set = v.iter().flat_map(|o| self.given(s, o)).collect(); self.set(s, *l, all); }
             MakeClosure(l, a) => {
                 let mut all = Set::new();
@@ -560,7 +564,11 @@ impl Pass<'_> {
                 if let Some((h, k)) = hit { self.escape(pc, h, k); }
                 return;
             }
-            Ref(..) | Peek(..) | Scatter(..) => return,
+            Ref(..) | Peek(..) | Scatter(..) | Raw(_, RawOp::Empty | RawOp::Size | RawOp::Align, ..) => return,
+            Raw(_, op, Some(p), v) => {
+                list.push((p.clone(), !matches!(op, RawOp::Capacity | RawOp::IsLive | RawOp::Filled | RawOp::Source)));
+                for o in v { if let Opnd::Local(l) = o { list.push((Place::local(*l), false)); } }
+            }
             // Se suelta para poner otro valor en su sitio.
             Drop(p) if matches!(self.f.code.get(pc + 1), Some(Store(q, _)) if p == q) => list.push((p.clone(), true)),
             Drop(p) => {

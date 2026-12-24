@@ -1,0 +1,7 @@
+use std.mem;
+pub fn Probar() {
+    var b = mem.Allocate<String>(3);
+    mem.Init(edit b, 1, "a");
+    Print(mem.Take(edit b, 1));
+    Print(mem.Take(edit b, 1));
+}

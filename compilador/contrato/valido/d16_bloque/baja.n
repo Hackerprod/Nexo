@@ -1,0 +1,32 @@
+use std.mem;
+
+struct Aviso { nombre: String; }
+impl Resource for Aviso { fn Close(self: edit) { Print("cierra {self.nombre}"); } }
+
+fn Cambiar(s: edit String) { s = "{s}!"; }
+
+pub fn Textos() {
+    var b = mem.Allocate<String>(4);
+    Print("{mem.Capacity(b)} {mem.Filled(b)} {mem.IsLive(b, 0)} {mem.IsLive(b, 99)}");
+    mem.Init(edit b, 0, "uno");
+    mem.Init(edit b, 2, "tres");
+    Print("{mem.Filled(b)} {mem.IsLive(b, 2)}");
+    mem.Init(edit b, 1, "dos");
+    Print("{mem.Filled(b)} {b[0].ByteLen()} {b[2]} {mem.Read(b, 1)}");
+    Cambiar(edit b[1]);
+    b[0] = "UNO";
+    let s = mem.Take(edit b, 0);
+    Print("{s} {b[1]} {mem.IsLive(b, 0)} {mem.Filled(b)}");
+    Drop(mem.Take(edit b, 1));
+    Drop(mem.Take(edit b, 2));
+    mem.Free(move b);
+}
+
+pub fn Recursos() {
+    var c = mem.Allocate<Aviso>(3);
+    mem.Init(edit c, 2, Aviso("c"));
+    mem.Init(edit c, 0, Aviso("a"));
+    c[0] = Aviso("b");
+    let viejo = Replace(edit c[0], Aviso("z"));
+    Print("fuera {viejo.nombre}");
+}
