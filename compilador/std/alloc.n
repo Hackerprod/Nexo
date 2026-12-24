@@ -1,0 +1,99 @@
+// Quién da la memoria. Una colección que recibe su asignador sirve para cualquiera: el del sistema, uno con un tope, o uno
+// tuyo que reutilice lo que le devuelven.
+//
+// Los bloques son de `std.mem`, así que quien implementa `Allocator` o usa lo que da está en un `unsafe mod`.
+use std.mem;
+use std.task;
+
+// Da bloques para valores de tipo `T` y los recibe de vuelta. Un bloque se devuelve a quien lo dio.
+pub trait Allocator<T> {
+    // Err(-9901) si no hay memoria, o si no la da.
+    fn Allocate(self: edit, count: view I64) -> Result<mem.RawAllocation<T>, I64> with no_io, no_suspend;
+    // Cambia el número de sitios de un bloque suyo, con los valores donde estaban. Si no puede, el bloque sigue igual.
+    fn Resize(self: edit, block: edit mem.RawAllocation<T>, count: view I64) -> Result<(), I64> with no_io, no_suspend {
+        var new = (edit self.Allocate(count))?;
+        for i in 0..<mem.Capacity(block) {
+            if mem.IsLive(block, i) { mem.Init(edit new, i, mem.Take(edit block, i)); }
+        }
+        edit self.Free(Replace(edit block, move new));
+        return Ok(());
+    }
+    // El bloque llega vacío.
+    fn Free(self: edit, block: move mem.RawAllocation<T>) with no_io, no_suspend;
+}
+
+// La memoria del sistema.
+pub struct Heap {}
+
+impl<T> Allocator<T> for Heap {
+    fn Allocate(self: edit, count: view I64) -> Result<mem.RawAllocation<T>, I64> with no_io, no_suspend { return mem.TryAllocate<T>(count); }
+    fn Resize(self: edit, block: edit mem.RawAllocation<T>, count: view I64) -> Result<(), I64> with no_io, no_suspend { return mem.TryResize(edit block, count); }
+    fn Free(self: edit, block: move mem.RawAllocation<T>) with no_io, no_suspend { mem.Free(move block); }
+}
+
+// La del sistema con un tope de bytes. Cuenta los que están dados y no da más de `limit`.
+pub struct Budget {
+    limit: I64;
+    used: I64;
+    peak: I64;
+    id: I64;
+}
+
+@extern("arena_tag") fn NextTag() -> I64;
+
+pub fn NewBudget(limit: view I64) -> Budget {
+    if limit < 0 { Fail("un tope de memoria no puede ser de {limit} bytes"); }
+    return Budget(limit: limit, used: 0, peak: 0, id: NextTag());
+}
+
+extend Budget {
+    // Los bytes dados ahora mismo, y los que hubo como mucho a la vez.
+    pub fn Used(self: view) -> I64 with no_alloc { return self.used; }
+    pub fn Peak(self: view) -> I64 with no_alloc { return self.peak; }
+    pub fn Limit(self: view) -> I64 with no_alloc { return self.limit; }
+    // Los sitios de un bloque suyo.
+    fn Check<T>(self: view, block: view mem.RawAllocation<T>) -> I64 with no_io, no_suspend {
+        let count = mem.Capacity(block);
+        if count > 0 and mem.Source(block) != self.id { Fail("este bloque lo dio otro asignador"); }
+        return count;
+    }
+}
+
+impl<T> Allocator<T> for Budget {
+    fn Allocate(self: edit, count: view I64) -> Result<mem.RawAllocation<T>, I64> with no_io, no_suspend {
+        // Sin multiplicar: `count` puede ser cualquiera.
+        if count > (self.limit - self.used) / mem.SizeOf<T>() { return Err(-9901); }
+        var block = mem.TryAllocate<T>(count)?;
+        mem.Mark(edit block, self.id);
+        self.used += count * mem.SizeOf<T>();
+        if self.used > self.peak { self.peak = self.used; }
+        return Ok(move block);
+    }
+    fn Resize(self: edit, block: edit mem.RawAllocation<T>, count: view I64) -> Result<(), I64> with no_io, no_suspend {
+        let before = self.Check(block);
+        if count - before > (self.limit - self.used) / mem.SizeOf<T>() { return Err(-9901); }
+        mem.TryResize(edit block, count)?;
+        mem.Mark(edit block, self.id);
+        self.used += (count - before) * mem.SizeOf<T>();
+        if self.used > self.peak { self.peak = self.used; }
+        return Ok(());
+    }
+    fn Free(self: edit, block: move mem.RawAllocation<T>) with no_io, no_suspend {
+        let count = self.Check(block);
+        mem.Free(move block);
+        self.used -= count * mem.SizeOf<T>();
+    }
+}
+
+// Un asignador para varias colecciones a la vez: cada copia del `Mutex` es otra puerta al mismo.
+impl<T, A: Allocator<T>> Allocator<T> for task.Mutex<A> {
+    fn Allocate(self: edit, count: view I64) -> Result<mem.RawAllocation<T>, I64> with no_io, no_suspend {
+        with self.Lock() as a { return edit a.Allocate(count); }
+    }
+    fn Resize(self: edit, block: edit mem.RawAllocation<T>, count: view I64) -> Result<(), I64> with no_io, no_suspend {
+        with self.Lock() as a { return edit a.Resize(edit block, count); }
+    }
+    fn Free(self: edit, block: move mem.RawAllocation<T>) with no_io, no_suspend {
+        with self.Lock() as a { edit a.Free(move block); }
+    }
+}

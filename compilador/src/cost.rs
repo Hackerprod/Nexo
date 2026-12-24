@@ -47,6 +47,7 @@ pub fn cause(c: &mut Checker, locals: &[Local], i: &Inst, e: u8) -> Option<Cause
         // El búfer empieza con 64 bytes: ahí cabe cualquier número.
         Inst::Format(_, p) => { let t = c.place_ty(locals, p); let small = c.types.scalar(t); is("format", "pasa un valor a texto", "pasar un valor a texto", Verified, small.then_some(1)) }
         Inst::OpenRegion(..) => is("open_region", "abre una región", "abrir una región", Verified, Some(1)),
+        Inst::Raw(..) => is("block", "pide un bloque de memoria", "pedir un bloque de memoria", Estimated, Some(1)),
         Inst::Push(..) => is("grow_list", "amplía una lista", "ampliar una lista", Estimated, Some(1)),
         Inst::MakeArray(..) => is("new_list", "crea una lista", "crear una lista", Verified, Some(1)),
         Inst::MakeStruct(..) => is("new_shared", "pone un valor en memoria compartida", "poner un valor en memoria compartida", Verified, Some(1)),

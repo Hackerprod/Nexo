@@ -1,6 +1,7 @@
 //! Biblioteca incluida en el binario.
 pub const MODULES: &[(&str, &str)] = &[
     ("prelude", include_str!("../std/prelude.n")),
+    ("alloc", include_str!("../std/alloc.n")),
     ("app", include_str!("../std/app.n")),
     ("arena", include_str!("../std/arena.n")),
     ("cli", include_str!("../std/cli.n")),
@@ -12,6 +13,7 @@ pub const MODULES: &[(&str, &str)] = &[
     ("log", include_str!("../std/log.n")),
     ("map", include_str!("../std/map.n")),
     ("math", include_str!("../std/math.n")),
+    ("mem", include_str!("../std/mem.n")),
     ("memory", include_str!("../std/memory.n")),
     ("net", include_str!("../std/net.n")),
     ("parse", include_str!("../std/parse.n")),
