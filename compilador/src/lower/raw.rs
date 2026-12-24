@@ -5,10 +5,19 @@ use crate::ir::RawOp;
 impl Checker {
     /// Lo que guarda un `RawAllocation`, si lo es.
     pub fn raw_of(&self, t: T) -> Option<T> { match self.types.get(t) { Ty::Adt(a, x) if Some(*a) == self.special.raw => Some(x[0]), _ => None } }
+    /// ¿Lleva a algo que solo existe en la ejecución que lo dio? Un `RawHandle` o un `Mutex`.
+    pub fn is_loose(&self, t: T) -> bool {
+        let mine = |a: &usize| Some(*a) == self.special.loose || Some(*a) == self.special.common;
+        match self.types.get(t) {
+            Ty::Adt(a, x) => mine(a) || x.iter().any(|t| self.is_loose(*t)) || self.adts[*a].parts.iter().flatten().any(|t| matches!(self.types.get(*t), Ty::Adt(b, _) if mine(b))),
+            Ty::List(e) => self.is_loose(*e),
+            _ => false,
+        }
+    }
     /// ¿Es una operación de confianza? Las de `std.mem` que reciben o dan un bloque.
     pub fn is_trusted(&self, f: usize) -> bool {
         let Some(raw) = self.special.raw else { return false };
-        fn holds(c: &Checker, t: T, raw: usize) -> bool { matches!(c.types.get(t), Ty::Adt(a, x) if *a == raw || x.iter().any(|t| holds(c, *t, raw))) }
+        fn holds(c: &Checker, t: T, raw: usize) -> bool { matches!(c.types.get(t), Ty::Adt(a, x) if *a == raw || Some(*a) == c.special.loose || x.iter().any(|t| holds(c, *t, raw))) }
         let i = &self.fns[f];
         i.module == self.adts[raw].module && i.sig.params.iter().map(|p| p.ty).chain([i.sig.ret]).any(|t| holds(self, t, raw))
     }
@@ -24,18 +33,53 @@ impl Lower<'_> {
         if !self.c.is_trusted(f) { return Ok(()); }
         self.trusted(s, &format!("`mem.{}`", self.c.fns[f].decl.name.name))
     }
-    pub(super) fn raw_op(&mut self, op: RawOp, args: Vec<IArg>, ts: &[T], ret: T) -> Val {
+    pub(super) fn raw_op(&mut self, op: RawOp, args: Vec<IArg>, ts: &[T], ret: T, s: Span) -> Out<Val> {
         let mut args = args.into_iter();
         let at = match op {
-            RawOp::Empty => None,
-            RawOp::Size | RawOp::Align => Some(Place::local(self.local(ts[0], true, None))),
+            RawOp::Empty | RawOp::Fence => None,
+            RawOp::Size | RawOp::Align | RawOp::Offset(_) => Some(Place::local(self.local(ts[0], true, None))),
             _ => match args.next() { Some(IArg::Ref(p)) => Some(p), Some(IArg::Val(Opnd::Local(l))) => Some(Place::local(l)),
                 // Lo que ya dio un error no tiene valor.
-                _ => return self.cval(ret, Const::Unit) },
+                _ => return Ok(self.cval(ret, Const::Unit)) },
         };
-        let rest = args.map(|a| match a { IArg::Val(o) => o, IArg::Ref(_) => unreachable!("{op:?}") }).collect();
+        let mut op = op;
+        if let RawOp::Offset(_) = op {
+            // El texto ya no hace falta: solo decía el nombre.
+            if let Some(IArg::Val(Opnd::Local(l)) | IArg::Ref(Place { base: l, .. })) = args.next() && let Some(Inst::Const(_, c)) = self.code.iter_mut().rev().find(|i| matches!(i, Inst::Const(x, Const::Str(_)) if *x == l)) { *c = Const::Str("".into()); }
+            let name = self.wanted_field.take();
+            let Some((name, field)) = name else { return self.err(s, "NX-E0102", "el campo se dice con su nombre escrito ahí mismo").help2("`mem.OffsetOf<Punto>(\"x\")`") };
+            if self.c.types.has_param(ts[0]) { return Ok(self.cval(ret, Const::Int(0))); }
+            op = RawOp::Offset(self.field_number(ts[0], &name, field, s)?);
+        }
+        let mut at = at;
+        if matches!(op, RawOp::AtomLoad | RawOp::AtomStore | RawOp::AtomCas | RawOp::AtomAdd | RawOp::AtomSub) && let Some(p) = &mut at {
+            // El entero de un `Mutex`, o el de un sitio de un bloque.
+            if { let t = self.c.place_ty(&self.locals, p); self.c.raw_of(t).is_some() } {
+                let Some(IArg::Val(i)) = args.next() else { return Ok(self.cval(ret, Const::Unit)) };
+                p.proj.push(Proj::Index(i));
+            } else { p.proj.push(Proj::Field(0)); }
+            if !self.c.types.has_param(ts[0]) && !matches!(self.c.types.get(ts[0]), Ty::Int(crate::ir::IntKind::I32 | crate::ir::IntKind::I64 | crate::ir::IntKind::U32 | crate::ir::IntKind::U64)) {
+                return self.err(s, "NX-E0102", format!("un `{}` no puede ser atómico", self.n(ts[0]))).help2("valen `I32`, `I64`, `U32` y `U64`");
+            }
+        }
+        let rest = args.map(|a| match a {
+            IArg::Val(o) => o,
+            // Un `view T`, que aquí es un entero.
+            IArg::Ref(p) => { let l = self.tmp(ts[0]); self.emit(Inst::Copy(l, p)); Opnd::Local(l) }
+        }).collect();
         let l = self.owned_tmp(ret);
         self.emit(Inst::Raw(l, op, at, rest));
-        self.val(ret, l)
+        Ok(self.val(ret, l))
+    }
+    /// Qué campo de un struct se llama así, si desde aquí se ve.
+    fn field_number(&self, t: T, name: &str, field: Span, s: Span) -> Out<u32> {
+        if let Ty::Adt(a, _) = self.c.types.get(t) && let crate::ast::AdtBody::Struct(fields) = &self.c.adts[*a].decl.body {
+            return match fields.iter().position(|f| f.name.name == name) {
+                Some(i) if fields[i].public || self.c.sees(self.module, self.c.adts[*a].module) => { self.c.note(self.file, field, Named::Field(*a, i)); Ok(i as u32) }
+                Some(_) => self.err(s, "NX-E1308", format!("el campo `{name}` de `{}` es privado", self.n(t))),
+                None => self.err(s, "NX-E1402", format!("`{}` no tiene un campo `{name}`", self.n(t))),
+            };
+        }
+        self.err(s, "NX-E0102", format!("`{}` no es un struct, y solo los structs tienen campos", self.n(t)))
     }
 }

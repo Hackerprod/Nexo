@@ -1,0 +1,62 @@
+use std.mem;
+
+fn Suma(xs: view Slice<I64>) -> I64 {
+    var s = 0;
+    for x in xs {
+        s += x;
+    }
+    return s;
+}
+
+fn Dobla(xs: edit Slice<I64>) {
+    for edit x in xs {
+        x *= 2;
+    }
+}
+
+struct Pila<T> {
+    b: mem.RawAllocation<T>;
+}
+
+extend Pila<T> {
+    fn Ver<R, F: Call(view Slice<T>) -> R with {call(unrestricted)}>(self: view, mirar: view F) -> R {
+        return mirar(self.b[0..<mem.Filled(self.b)]);
+    }
+    fn Cambiar<F: CallMut(edit Slice<T>) -> () with {call(unrestricted)}>(self: edit, f: move F) {
+        let n = mem.Filled(self.b);
+        edit f(edit self.b[0..<n]);
+    }
+}
+
+pub fn Probar() with no_block, no_suspend {
+    var b = mem.Allocate<I64>(8);
+    for i in [0, 1, 2, 4, 5, 6, 7] {
+        mem.Init(edit b, i, i + 1);
+    }
+    Print("{Suma(b[0..<3])} {Suma(b[4..=7])} {Suma(b[2..<2])} {b[5..<8]}");
+    Dobla(edit b[4..<6]);
+    for edit x in b[6..<8] {
+        x += 100;
+    }
+    for x in b[4..<8] {
+        Print(x);
+    }
+    {
+        let v: Slice<I64> = b[4..<8];
+        Print("{v} {v.Len()}");
+    }
+    var p = Pila(b: move b);
+    Print(p.Ver(fn(xs: view Slice<I64>) -> I64 {
+        return xs.Len() * 100 + Suma(xs);
+    }));
+    edit p.Cambiar(fn(xs: edit Slice<I64>) -> () {
+        xs[0] = 50;
+    });
+    Print(p.b[0]);
+    // Y a través del número de un bloque sin dueño.
+    let h = mem.Disown(Replace(edit p.b, mem.Empty()));
+    Print(h.View(fn(c: view mem.RawAllocation<I64>) -> I64 {
+        return Suma(c[1..<3]);
+    }));
+    Drop(mem.Adopt(h));
+}

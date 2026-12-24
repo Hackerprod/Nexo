@@ -153,7 +153,7 @@ pub fn effects_of(c: &mut Checker, locals: &[Local], i: &Inst, to: &mut Vec<Node
         Inst::MakeRegional(..) | Inst::Room(..) => REGION,
         Inst::Unique(_) => ALLOC,
         Inst::MakeStruct(l, _) if matches!(*c.types.get(ty(l)), Ty::Adt(a, _) if [c.special.shared, c.special.common].contains(&Some(a))) => ALLOC,
-        Inst::Concat(..) | Inst::Push(..) | Inst::OpenRegion(..) | Inst::Raw(_, RawOp::Reserve | RawOp::Resize, ..) => ALLOC,
+        Inst::Concat(..) | Inst::Push(..) | Inst::OpenRegion(..) | Inst::Raw(_, RawOp::Reserve | RawOp::Resize | RawOp::Disown, ..) => ALLOC,
         // El texto de un String es él mismo.
         Inst::Format(_, p) => { let t = c.place_ty(locals, p); if c.types.has_param(t) || c.is_dyn(t) { ANY } else if t == STRING { 0 } else { ALLOC } }
         Inst::Print(p) => { let t = c.place_ty(locals, p); if c.types.has_param(t) { ANY } else { IO } }
@@ -182,7 +182,7 @@ pub fn effects_of(c: &mut Checker, locals: &[Local], i: &Inst, to: &mut Vec<Node
 }
 /// Lo que hace una función de la biblioteca escrita fuera de Nexo, que devuelve un `ret`.
 pub fn outside(c: &Checker, n: &str, ret: T) -> u8 {
-    if let Some(op) = crate::raw::op(n) { return if matches!(op, RawOp::Reserve | RawOp::Resize) { ALLOC } else { 0 }; }
+    if let Some(op) = crate::raw::op(n) { return if matches!(op, RawOp::Reserve | RawOp::Resize | RawOp::Disown) { ALLOC } else { 0 }; }
     let any = |ps: &[&str]| ps.iter().any(|p| n.starts_with(p));
     let mut e = 0;
     // Lo que se pide al sistema se prepara aparte; lo que se escribe en un `edit String` es nuevo.

@@ -28,4 +28,7 @@
 //> 10
 use std.task;
 unsafe mod baja;
-fn Main() { task.Run(baja.Todo()); }
+
+fn Main() {
+    task.Run(baja.Todo());
+}

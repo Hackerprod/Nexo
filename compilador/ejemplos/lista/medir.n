@@ -132,11 +132,13 @@ fn Textos(m: edit Medida, n: view I64) -> I64 {
         for i in 0..<n {
             edit b.Push(palabras[i % 3]);
         }
-        for i in 0..<b.Len() {
-            s += b.Con(i, fn(x: view String) -> I64 {
-                return x.ByteLen();
-            });
-        }
+        s += b.Ver(fn(xs: view Slice<String>) -> I64 {
+            var t = 0;
+            for x in xs {
+                t += x.ByteLen();
+            }
+            return t;
+        });
     }
     edit m.Acaba("");
     edit m.Empieza();

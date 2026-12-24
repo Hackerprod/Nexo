@@ -193,9 +193,12 @@ siempre, también en un ejecutable optimizado, si el sitio existe y si tiene val
 | D16 R20 | Un bloque tiene un dueño: no se copia, no se devuelve dos veces, no se fabrica y no se muestra | CUMPLE | `d16_soltar_dos_veces` `d16_copiar_bloque` `d16_fabricar_bloque` `d16_mostrar_bloque` `d16_bloque_constante` `d16_sacar_con_move` `d16_recorrer_bloque` |
 | D16 R21 y P03 | Mientras se mira lo que guarda un sitio, nadie saca, cambia ni muda el bloque | CUMPLE | `d16_sacar_lo_prestado` `d16_crecer_lo_recorrido` `d16_dos_sitios_prestados` |
 | D16 R08 | La memoria sin iniciar solo se maneja en un `unsafe mod` | CUMPLE | `d16_pedir_sin_unsafe` `d16_mirar_sin_unsafe` `d16_asignador_sin_unsafe` `d16_funcion_como_valor` |
-| D16 C03 | Tamaño y alineación de cualquier tipo | CUMPLE | `d16_tamano_y_alineacion` |
+| D16 C03 | Tamaño y alineación de cualquier tipo, y dónde empieza cada campo de un struct | CUMPLE | `d16_tamano_y_alineacion` `d16_donde_empieza_un_campo` `d16_campo_que_no_hay` |
 | D16 M09 | Asignadores: el del sistema, uno con tope, uno compartido y los que escriba el programa. Un bloque vuelve a quien lo dio | CUMPLE | `d16_asignador_propio` `d16_tope_compartido` `d16_fallo_otro_asignador` |
 | D16 C04 y P05 | Quedarse sin memoria es un error que se puede tratar, y pedirla cuenta para `no_alloc` | CUMPLE | `d16_fallo_sin_memoria` `d16_reservar_en_no_alloc` |
+| D16 C05 y R06 | Varios sitios seguidos se miran y se cambian como un `Slice`, sin copiar. Si uno está vacío, el programa para | CUMPLE | `d16_vista_de_sitios` `d16_fallo_vista_con_hueco` `d16_bloque_como_vista` `d16_sacar_de_la_vista` |
+| D16 C05 | Un bloque con varios dueños: lo miran varios a la vez, lo cambia uno solo, y usarlo cuando ya no está para el programa | CUMPLE | `d16_varios_duenos` `d16_fallo_dos_duenos` `d16_fallo_cambiar_lo_mirado` `d16_adoptar_sin_unsafe` `d16_bloque_a_otro_hilo` |
+| D16 C07 | Enteros atómicos de 32 y 64 bits, sueltos o en un bloque: entre varios hilos no se pierde ningún cambio, y desbordarse para el programa | CUMPLE | `d16_atomicos` `d16_fallo_atomico_desborda` `d16_atomico_de_texto` `d16_mutex_constante` |
 | D16 R06 | Una lista que crece escrita solo en Nexo, también de recursos | CUMPLE | `d16_lista_propia` |
 
 El catálogo cerrado de D16 §4, medido el 24 de diciembre. «Antes» es la 0.7:
@@ -204,33 +207,36 @@ El catálogo cerrado de D16 §4, medido el 24 de diciembre. «Antes» es la 0.7:
 |---|---|---|---|
 | C01 | Enteros que avisan, dan la vuelta o topan; bits y desplazamientos | Estaba | Igual: `a.TryAdd(b)`, `a.BitAnd(b)`… |
 | C02 | Decimales y conversiones | Estaba | Igual |
-| C03 `LayoutOf` | Tamaño, alineación y dónde empieza cada campo | Nada | `mem.SizeOf<T>()` y `mem.AlignOf<T>()`. Dónde empieza cada campo, no |
-| C04 `Alloc` `Free` | Pedir y devolver memoria alineada | Nada | `mem.Allocate`, `TryAllocate`, `TryResize` y `Free`, con la memoria de C (`malloc`). D16 la quiere del sistema y con páginas de guarda |
+| C03 `LayoutOf` | Tamaño, alineación y dónde empieza cada campo | Nada | `mem.SizeOf<T>()`, `mem.AlignOf<T>()` y `mem.OffsetOf<T>("campo")` |
+| C04 `Alloc` `Free` | Pedir y devolver memoria alineada | Nada | `mem.Allocate`, `TryAllocate`, `TryResize` y `Free`, con `malloc` |
 | C05 `RawCapacity` `RawInit` `RawTake` `RawIsLive` | Un bloque sitio a sitio | Nada | `mem.Capacity`, `Init`, `Take` e `IsLive` |
-| C05 `RawBorrow` `RawOffset` | Prestar un sitio, o varios seguidos | Nada | Uno, con `bloque[i]` y `edit bloque[i]`. Varios seguidos (`RawView`) esperan a `Slice` y a `from` |
-| C05 `RawDisown` `RawAdopt` | Un bloque con varios dueños, para compartir hasta que se cambia | Nada | Falta. Hoy ese papel lo hace `Shared`, que está en el compilador |
+| C05 `RawBorrow` `RawOffset` | Prestar un sitio, o varios seguidos | Nada | `bloque[i]`, `edit bloque[i]`, y un `Slice` con `bloque[a..<b]` |
+| C05 `RawDisown` `RawAdopt` | Un bloque con varios dueños | Nada | `mem.Disown` y `mem.Adopt`; mientras, `View` y `Edit` |
 | C06 | Sin operaciones en D16 | | |
-| C07 | Enteros atómicos | Nada | Falta |
+| C07 | Enteros atómicos | Nada | `atomic.New(0)`, con `Load`, `Store`, `Cas`, `FetchAdd` y `FetchSub`; en un sitio de un bloque, `mem.AtomicLoad` y las demás, y `mem.AtomicFence` |
 | C08 `ForeignCall` | Llamar a C | Estaba, con `unsafe mod` y `@extern` | Igual |
 | C09 `SystemCall` | Llamar al sistema: archivos, reloj, red | Funciones en Rust y C | Igual |
 | C10 `Abort` | Acabar el programa | `Fail` | Igual |
 
-La lista de `ejemplos/lista` frente a la `List` del compilador, que hoy está en Rust y C. Milisegundos de la vuelta más rápida,
-con `medir.n`. En Linux compila clang; en el PC del propietario, con Windows, Visual Studio:
+La lista del ejemplo frente a `List`, en milésimas de segundo, la vuelta más rápida de 70. En Linux con clang y en el PC del propietario
+con Visual Studio (`ejemplos/lista/medir.n`):
 
-| | `List`, Linux | En Nexo, Linux | `List`, PC | En Nexo, PC |
+| | Linux, `List` | Linux, propia | PC, `List` | PC, propia |
 |---|---|---|---|---|
-| Añadir cinco millones de enteros | 12,6 | 16,3 | 16,7 | 22,1 |
-| Sumarlos en orden, diez veces | 43,1 | 55,2 | 38,2 | 38,1 |
-| Sumarlos salteados | 47,0 | 47,3 | 76,1 | 96,1 |
-| Cambiarlos todos | 4,5 | 4,4 | 8,2 | 9,1 |
-| Quitarlos del final | 3,9 | 7,7 | 5,7 | 14,0 |
-| Un millón de textos: añadir, mirar y cerrar | 8,9 | 7,0 | 12,5 | 15,8 |
-| Un millón de recursos: añadir y cerrar | 2,8 | 2,7 | 9,9 | 12,9 |
+| Añadir 5 millones de enteros | 16,4 | 17,8 | 18,8 | 31,3 |
+| Sumarlos en orden, diez veces | 30,3 | 28,6 | 55,8 | 75,3 |
+| Sumarlos salteado | 35,5 | 38,6 | 84,5 | 86,1 |
+| Cambiarlos todos | 4,2 | 4,0 | 8,1 | 9,1 |
+| Quitarlos del final | 3,8 | 4,3 | 5,6 | 9,6 |
+| Un millón de textos: añadir, mirar y cerrar | 7,6 | 6,0 | 12,2 | 14,7 |
+| Un millón de recursos: añadir y cerrar | 2,3 | 1,9 | 9,6 | 13,1 |
 
-Leer y cambiar va igual o hasta un 28 % más lento, según el equipo. Añadir cuesta un 30 % más, y quitar del final, el doble o algo
-más: `Init` y `Take` miran si el sitio está lleno, y las instrucciones de `List` no lo necesitan. Cambiar la `List` de la
-biblioteca por una escrita en Nexo se decide aparte.
+Con clang va como `List`. Con Visual Studio, que seguramente junta peor sus llamadas pequeñas, añadir y quitar cuestan un 70 % más, y
+sumar en orden, un 35 %. `List` sigue en el compilador hasta que eso se iguale.
+
+D16 pide que `Alloc` tome la memoria directamente del sistema, con páginas de guarda alrededor. Se queda en `malloc` a propósito: cada
+acceso ya se comprueba, así que las guardas no atraparían nada que no se vea antes, y pedir páginas enteras haría más lento y más
+grande cada bloque pequeño. Tendrá sentido el día que un ejecutable no lleve la biblioteca de C.
 
 Sobran respecto a D16, y se añadieron por velocidad: `mem.Filled` (cuántos sitios llenos hay seguidos), `TryResize` (crecer sin
 mudar los valores uno a uno) y `Mark`/`Source` (de quién es un bloque).

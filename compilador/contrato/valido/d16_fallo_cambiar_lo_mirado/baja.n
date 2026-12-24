@@ -1,0 +1,10 @@
+use std.mem;
+
+pub fn Probar() with no_block, no_suspend, no_io {
+    let a = mem.Disown(mem.Allocate<I64>(2));
+    a.View(fn(x: view mem.RawAllocation<I64>) -> () {
+        a.Edit(fn(y: edit mem.RawAllocation<I64>) -> () {
+            mem.Init(edit y, 0, 1);
+        });
+    });
+}

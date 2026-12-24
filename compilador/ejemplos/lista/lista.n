@@ -76,8 +76,13 @@ extend Lista<T, A> {
     pub fn Set(self: edit, i: view I64, valor: move T) with no_suspend {
         self.sitios[i] = move valor;
     }
-    // Para mirar o cambiar un valor en su sitio, sin sacarlo.
-    pub fn Con<R, F: Call(view T) -> R with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: view, i: view I64, mirar: view F) -> R with unrestricted {
-        return mirar(self.sitios[i]);
+    // Pasa los valores a `mirar` sin copiarlos.
+    pub fn Ver<R, F: Call(view Slice<T>) -> R with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: view, mirar: view F) -> R with unrestricted {
+        return mirar(self.sitios[0..<mem.Filled(self.sitios)]);
+    }
+    // Lo mismo, para cambiarlos donde están.
+    pub fn Cambiar<F: CallMut(edit Slice<T>) -> () with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: edit, cambiar: move F) with unrestricted {
+        let n = mem.Filled(self.sitios);
+        edit cambiar(edit self.sitios[0..<n]);
     }
 }

@@ -2,25 +2,37 @@ use std.alloc.Allocator;
 use std.mem;
 use std.mem.RawAllocation;
 
-struct Reciclador<T> { libres: List<RawAllocation<T>>; nuevos: I64; }
+struct Reciclador<T> {
+    libres: List<RawAllocation<T>>;
+    nuevos: I64;
+}
 
 impl<T> Allocator<T> for Reciclador<T> {
     fn Allocate(self: edit, count: view I64) -> Result<RawAllocation<T>, I64> with no_io, no_suspend {
         for i in 0..<Len(self.libres) {
-            if mem.Capacity(self.libres[i]) == count { Swap(edit self.libres, i, Len(self.libres) - 1); break; }
+            if mem.Capacity(self.libres[i]) == count {
+                Swap(edit self.libres, i, Len(self.libres) - 1);
+                break;
+            }
         }
         match Pop(edit self.libres) {
             Some(move b) => {
-                if mem.Capacity(b) == count { return Ok(move b); }
+                if mem.Capacity(b) == count {
+                    return Ok(move b);
+                }
                 Push(edit self.libres, move b);
             },
-            None => { }
+            None => {}
         }
         self.nuevos += 1;
         return mem.TryAllocate<T>(count);
     }
     fn Free(self: edit, block: move RawAllocation<T>) with no_io, no_suspend {
-        if mem.Capacity(block) > 0 { Push(edit self.libres, move block); } else { mem.Free(move block); }
+        if mem.Capacity(block) > 0 {
+            Push(edit self.libres, move block);
+        } else {
+            mem.Free(move block);
+        }
     }
 }
 
@@ -28,13 +40,23 @@ impl<T> Allocator<T> for Reciclador<T> {
 fn Llenar<A: Allocator<String>>(a: edit A) {
     var b = mem.Empty<String>();
     for i in 0..<6 {
-        if i == mem.Capacity(b) { match edit a.Resize(edit b, i + 2) { Ok(_) => { }, Err(e) => { Fail("error {e}"); } } }
+        if i == mem.Capacity(b) {
+            match edit a.Resize(edit b, i + 2) {
+                Ok(_) => {},
+                Err(e) => {
+                    Fail("error {e}");
+                }
+            }
+        }
         mem.Init(edit b, i, "v{i}");
     }
     Print("{mem.Capacity(b)} {b[0]} {b[5]}");
-    for i in 0..<6 { Drop(mem.Take(edit b, i)); }
+    for i in 0..<6 {
+        Drop(mem.Take(edit b, i));
+    }
     edit a.Free(move b);
 }
+
 pub fn Probar() with no_block, no_suspend {
     var r = Reciclador<String>(libres: [], nuevos: 0);
     Llenar(edit r);

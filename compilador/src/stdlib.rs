@@ -4,6 +4,7 @@ pub const MODULES: &[(&str, &str)] = &[
     ("alloc", include_str!("../std/alloc.n")),
     ("app", include_str!("../std/app.n")),
     ("arena", include_str!("../std/arena.n")),
+    ("atomic", include_str!("../std/atomic.n")),
     ("cli", include_str!("../std/cli.n")),
     ("console", include_str!("../std/console.n")),
     ("core", include_str!("../std/core.n")),

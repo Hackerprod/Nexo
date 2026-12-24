@@ -1,9 +1,18 @@
 use std.mem;
 
-struct Aviso { nombre: String; }
-impl Resource for Aviso { fn Close(self: edit) { Print("cierra {self.nombre}"); } }
+struct Aviso {
+    nombre: String;
+}
 
-fn Cambiar(s: edit String) { s = "{s}!"; }
+impl Resource for Aviso {
+    fn Close(self: edit) {
+        Print("cierra {self.nombre}");
+    }
+}
+
+fn Cambiar(s: edit String) {
+    s = "{s}!";
+}
 
 pub fn Textos() with no_block, no_suspend {
     var b = mem.Allocate<String>(4);

@@ -1,0 +1,4 @@
+// D16. De un bloque se miran los sitios que se digan: puede haberlos vacíos.
+//! NX-E0102 `b`
+unsafe mod baja;
+fn Main() { baja.Probar(); }
