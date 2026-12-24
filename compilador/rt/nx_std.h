@@ -593,17 +593,15 @@ static inline int64_t nx_fs_kind(const nx_u8s *s, int64_t *size) {
     nx_free(path);
     return kind;
 }
-#define NX_ON_PATH(name, call) \
-    static inline int64_t name(const nx_u8s *s) { \
-        NxPathChar *path = nx_path(s); \
-        if (!path) return NX_BAD_PATH; \
-        int64_t failed = call(path) ? 0 : nx_os_error(); \
-        nx_free(path); \
-        return failed; \
-    }
-NX_ON_PATH(nx_fs_make_dir, nx_os_make_dir)
-NX_ON_PATH(nx_fs_remove, nx_os_remove)
-NX_ON_PATH(nx_fs_remove_dir, nx_os_remove_dir)
+#define NX_ON_PATH(call) \
+    NxPathChar *path = nx_path(s); \
+    if (!path) return NX_BAD_PATH; \
+    int64_t failed = call(path) ? 0 : nx_os_error(); \
+    nx_free(path); \
+    return failed;
+static inline int64_t nx_fs_make_dir(const nx_u8s *s) { NX_ON_PATH(nx_os_make_dir) }
+static inline int64_t nx_fs_remove(const nx_u8s *s) { NX_ON_PATH(nx_os_remove) }
+static inline int64_t nx_fs_remove_dir(const nx_u8s *s) { NX_ON_PATH(nx_os_remove_dir) }
 static inline int64_t nx_fs_move(const nx_u8s *from, const nx_u8s *to) {
     NxPathChar *a = nx_path(from), *b = nx_path(to);
     int64_t failed = !a || !b ? NX_BAD_PATH : nx_os_rename(a, b) ? 0 : nx_os_error();
