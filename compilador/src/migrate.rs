@@ -1,21 +1,22 @@
 //! `nexo fmt --migrate`: pone al día un programa escrito antes de la 0.8, cuando la lista que crece se llamaba
-//! `Array<T>` (F0-D16 R06, sin alias).
+//! `Array<T>` (F0-D16 R06, sin alias) y lo público podía callarse su contrato (F0-D13 §9).
 //!
 //! No sustituye texto. El comprobador lee el programa como se leía entonces y apunta cada sitio donde se nombra
-//! algo que ahora se llama de otra manera; después se compila lo escrito como cualquier programa, y tiene que dar
+//! algo que ahora se llama de otra manera, y el analizador, cada contrato que falta; después se compila lo escrito como cualquier programa, y tiene que dar
 //! el mismo código. Si no lo da, no se cambia nada.
 use crate::ast::{Ident, Span, Type};
 use crate::check::{self, Checker, Item, PRELUDE};
 use crate::diag::{self, Diag};
 use crate::ir::Program;
 use crate::notes::Named;
+use crate::contracts;
 use crate::rename::{self, Trouble};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::rc::Rc;
 
-/// Por archivo y principio: el final y lo que va ahí.
-pub type Edits = BTreeMap<(u32, u32), (u32, &'static str)>;
+/// Por archivo y principio.
+pub type Edits = contracts::Edits<(u32, u32)>;
 
 /// Módulo, nombre de antes y nombre de ahora.
 const ITEMS: &[(&str, &str, &str)] = &[
@@ -41,7 +42,7 @@ impl Checker {
         let Some(x) = &self.old else { return false };
         // Lo que escribe el compilador por su cuenta no está así en ningún archivo.
         let file = self.modules[m].file;
-        if self.files[file as usize].1.get(n.span.start as usize..n.span.end as usize) == Some("Array") { x.borrow_mut().insert((file, n.span.start), (n.span.end, "List")); }
+        if self.files[file as usize].1.get(n.span.start as usize..n.span.end as usize) == Some("Array") { x.borrow_mut().insert((file, n.span.start), (n.span.end, "List".into())); }
         true
     }
     /// `Array<I64>` ya no dice nada por sí solo (D16 R09).
@@ -74,8 +75,10 @@ impl Checker {
             if !self.from_library(home) { continue; }
             let method = matches!(it, Item::Fn(f) if self.block_of(f).is_some());
             let new = if method { METHODS.iter().find(|x| x.0 == text).map(|x| x.1) } else { ITEMS.iter().find(|x| x.1 == text).map(|x| x.2) };
-            if let Some(new) = new { out.insert((*f, *start), (*end, new)); }
+            if let Some(new) = new { out.insert((*f, *start), (*end, new.into())); }
         }
+        // Un contrato que no promete nada: el programa hace lo mismo.
+        for (m, g) in &self.gaps { contracts::fill(&mut out, self.modules[*m].file, std::slice::from_ref(g)); }
         out
     }
 }
@@ -115,9 +118,7 @@ fn update(root: &str, old: &Old) -> Result<Vec<(PathBuf, String, String, usize)>
         let edits: Vec<_> = old.edits.range((i as u32, 0)..=(i as u32, u32::MAX)).collect();
         if edits.is_empty() { continue; }
         if !ours { return Err(format!("{name} es de otro paquete y también es de antes: da su carpeta en la misma orden, o ponlo al día antes")); }
-        let (mut new, mut from) = (String::new(), 0);
-        for ((_, start), (end, put)) in &edits { new += &text[from..*start as usize]; new += put; from = *end as usize; }
-        new += &text[from..];
+        let new = contracts::apply(text, edits.iter().map(|(k, e)| (k.1, *e)));
         open.insert(PathBuf::from(name), new.clone());
         out.push((path.clone(), text.clone(), new, edits.len()));
     }

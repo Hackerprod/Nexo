@@ -1,6 +1,6 @@
 //! Uso después de mover, y efectos prometidos con `with`. Trabajan sobre la IR, aparte
 //! de quien la genera.
-use crate::ast::{Span, With};
+use crate::ast::{Ident, Span, With};
 use crate::check::Checker;
 use crate::diag::{Diag, R};
 use crate::ir::*;
@@ -92,7 +92,8 @@ const EACH: [u8; 5] = [ALLOC, IO, BLOCK, SUSPEND, REGION];
 fn bit(name: &str) -> u8 {
     match name { "no_alloc" => ALLOC | REGION, "no_heap_alloc" => ALLOC, "no_io" => IO, "no_block" => BLOCK, "no_suspend" => SUSPEND, _ => 0 }
 }
-pub fn mask(w: Option<&With>) -> u8 { w.map_or(0, |w| w.items.iter().fold(0, |m, n| m | bit(&n.name))) }
+pub fn bits(items: &[Ident]) -> u8 { items.iter().fold(0, |m, n| m | bit(&n.name)) }
+pub fn mask(w: Option<&With>) -> u8 { w.map_or(0, |w| bits(&w.items)) }
 pub fn does(b: u8) -> &'static str {
     match b { b if b & IO != 0 => "hace entrada o salida", ALLOC => "reserva memoria", REGION => "ocupa sitio en una región", IO => "hace entrada o salida", BLOCK => "puede bloquearse", _ => "puede suspenderse" }
 }
@@ -133,6 +134,8 @@ pub enum At {
     /// En la restricción escrita.
     With(usize, With),
     Span(u32, Span),
+    /// Una función que se entrega, y la operación de la que su cota pide algo: `create`, `copy` o `drop`.
+    Op(u32, Span, &'static str),
     /// Una constante o un valor por defecto.
     Const(u32, Span),
     Guard(Loc),
@@ -170,21 +173,23 @@ pub fn effects_of(c: &mut Checker, locals: &[Local], i: &Inst, to: &mut Vec<Node
         Inst::Drop(p) if let Ty::Gen(f, _) = { let t = c.place_ty(locals, p); c.types.get(t).clone() } && c.funcs.get(f as usize).is_some_and(|f| f.as_ref().is_some_and(|f| f.task.is_some())) => 0,
         Inst::Drop(p) => { let t = c.place_ty(locals, p); closing(c, t, &mut vec![], to) }
         Inst::Call(_, g, _) => { to.push(Node::Made(*g)); 0 }
-        // De una librería de C no se sabe nada.
-        Inst::CallC(..) => ANY,
-        Inst::CallExt(l, n, _) => {
-            let any = |ps: &[&str]| ps.iter().any(|p| n.starts_with(p));
-            let mut e = 0;
-            // Lo que se pide al sistema se prepara aparte; lo que se escribe en un `edit String` es nuevo.
-            if any(&["fs_", "file_", "net_"]) || matches!(n.as_str(), "task_open" | "task_new" | "task_send" | "task_hire" | "task_alarm" | "text_append" | "text_from_bytes" | "text_of_bytes" | "text_from_scalars" | "cli_args") { e |= ALLOC; }
-            if c.threads && matches!(n.as_str(), "task_next" | "task_wake" | "task_stop" | "task_end" | "task_settle" | "task_close") { e |= ALLOC; }
-            if any(&["console_", "fs_", "file_", "cli_", "time_", "mock_", "net_", "process_", "env_", "app_"]) { e |= IO; }
-            if any(&["console_read", "fs_", "file_", "net_", "process_", "mock_blocking", "task_send"]) { e |= BLOCK; }
-            if matches!(c.types.get(ty(l)), Ty::String | Ty::List(_) | Ty::Adt(..) | Ty::Gen(..)) || n.contains("read") { e |= ALLOC; }
-            e
-        }
+        // Lo que diga su contrato: en un `unsafe mod` se cree lo que está escrito.
+        Inst::CallC(_, f, _) => ANY & !c.foreign.get(*f as usize).map_or(0, |f| f.mask),
+        Inst::CallExt(l, n, _) => outside(c, n, ty(l)),
         _ => 0,
     }
+}
+/// Lo que hace una función de la biblioteca escrita fuera de Nexo, que devuelve un `ret`.
+pub fn outside(c: &Checker, n: &str, ret: T) -> u8 {
+    let any = |ps: &[&str]| ps.iter().any(|p| n.starts_with(p));
+    let mut e = 0;
+    // Lo que se pide al sistema se prepara aparte; lo que se escribe en un `edit String` es nuevo.
+    if any(&["fs_", "file_", "net_"]) || matches!(n, "task_open" | "task_new" | "task_send" | "task_hire" | "task_alarm" | "text_append" | "text_from_bytes" | "text_of_bytes" | "text_from_scalars" | "cli_args") { e |= ALLOC; }
+    if c.threads && matches!(n, "task_next" | "task_wake" | "task_stop" | "task_end" | "task_settle" | "task_close") { e |= ALLOC; }
+    if any(&["console_", "fs_", "file_", "cli_", "time_", "mock_", "net_", "process_", "env_", "app_"]) { e |= IO; }
+    if any(&["console_read", "fs_", "file_", "net_", "process_", "mock_blocking", "task_send"]) { e |= BLOCK; }
+    if matches!(c.types.get(ret), Ty::String | Ty::List(_) | Ty::Adt(..) | Ty::Gen(..)) || n.contains("read") { e |= ALLOC; }
+    e
 }
 /// Al soltar el marco de una función `async`: lo que suelta el trabajo al que esperaba, si se sabe cuál es.
 pub fn left_open(c: &mut Checker, locals: &[Local], p: &Place) -> Option<crate::ir::F> {
@@ -196,7 +201,7 @@ pub fn left_open(c: &mut Checker, locals: &[Local], p: &Place) -> Option<crate::
     c.funcs.get(g as usize)?.as_ref()?.task?.closer
 }
 /// Lo que puede pasar al cerrar un valor de tipo `t`.
-fn closing(c: &mut Checker, t: T, seen: &mut Vec<T>, to: &mut Vec<Node>) -> u8 {
+pub fn closing(c: &mut Checker, t: T, seen: &mut Vec<T>, to: &mut Vec<Node>) -> u8 {
     if seen.contains(&t) { return 0; }
     seen.push(t);
     let inner = match c.types.get(t).clone() {
@@ -206,7 +211,7 @@ fn closing(c: &mut Checker, t: T, seen: &mut Vec<T>, to: &mut Vec<Node>) -> u8 {
         Ty::Adt(a, _) if let crate::ast::AdtBody::Handle(close) = &c.adts[a].decl.body => return if close.is_some() { ANY } else { 0 },
         // Cuando el programa ya está entero, cerrarlo es una llamada, y se cuenta allí.
         Ty::Dyn(_) if c.physical => return 0,
-        Ty::Param(..) | Ty::Assoc { .. } | Ty::Dyn(_) => return if c.copyable(t) { 0 } else { ANY },
+        Ty::Param(..) | Ty::Assoc { .. } | Ty::Dyn(_) => return if c.copyable(t) { 0 } else { ANY & !c.call_rest(t).drop },
         // No se sabe hasta dónde llegó ni qué tiene abierto.
         Ty::Future(..) => return ANY,
         Ty::List(e) => vec![e],
@@ -402,6 +407,29 @@ pub fn explain(c: &mut Checker, who: Node) -> Vec<(u8, String)> {
     EACH.into_iter().filter(|b| fx.node(who) & b != 0).map(|b| (b, fx.why(who, b))).collect()
 }
 
+/// Lo que cumple hoy cada función, por su módulo y el principio de su nombre, como se escribe detrás de `with`.
+pub fn kept(c: &mut Checker) -> HashMap<(usize, u32), String> {
+    let fx = measure(c);
+    (0..fx.c.fns.len()).filter_map(|f| {
+        let i = &fx.c.fns[f];
+        let bits = match &i.decl.external {
+            // De una de C solo se sabe lo que se escriba.
+            Some(_) if fx.c.modules[i.module].foreign => return None,
+            Some(n) => outside(fx.c, n, i.sig.ret),
+            None => fx.node(Node::Fn(f)),
+        };
+        Some(((i.module, i.decl.name.span.start), words(bits)))
+    }).collect()
+}
+/// El contrato de quien solo puede hacer `bits`, como se escribe.
+pub fn words(bits: u8) -> String {
+    let free = |b: u8| bits & b == 0;
+    let mut out = vec![];
+    if free(ALLOC | REGION) { out.push("no_alloc"); } else if free(ALLOC) { out.push("no_heap_alloc"); }
+    for (b, n) in [(BLOCK, "no_block"), (SUSPEND, "no_suspend"), (IO, "no_io")] { if free(b) { out.push(n); } }
+    if out.is_empty() { "unrestricted".into() } else { out.join(", ") }
+}
+
 /// Un sitio del código que reserva memoria.
 #[derive(PartialEq, Eq)]
 pub struct Site { pub what: &'static str, pub place: String, pub again: bool }
@@ -473,6 +501,11 @@ pub fn check_effects(c: &mut Checker) -> Vec<Diag> {
                 out.push(*c.diag(*m, n.span, code, format!("se promete `{}` y {}", n.name, fx.why(p.who, b))).help(if fx.why(p.who, b).contains(UNSHARES) { "usa `TryEdit`, que lo cambia solo si nadie más lo tiene y si no lo dice".into() } else { format!("quita `{}`, o evita esa parte", n.name) }));
             },
             At::Span(file, s) => out.push(*Diag::new(*file, s.start, s.end, code(first), format!("aquí se exige `{}` y {}", word(first), fx.why(p.who, first))).help(format!("evita esa parte, o quita `{}` de donde se exige", word(first)))),
+            At::Op(file, s, op) => out.push(*Diag::new(*file, s.start, s.end, code(first), format!("aquí se exige `{op}({})`, y {} esta función {}", word(first), match *op { "create" => "crear", "copy" => "copiar", _ => "soltar" }, fx.why(p.who, first))).help(match *op {
+                "create" => "captura con `move` o `view` en vez de `copy`, o quita lo que exige la cota".to_owned(),
+                "copy" => "no captures listas, o quita lo que exige la cota".into(),
+                _ => "no captures lo que hace algo al cerrarse, o quita lo que exige la cota".into(),
+            })),
             At::Const(file, s) => out.push(*Diag::new(*file, s.start, s.end, "NX-E1316", format!("esto se calcula al compilar y {}", fx.why(p.who, first))).help("una constante solo puede calcular: ni escribe, ni lee, ni abre nada")),
             At::Guard(at) => out.push(*Diag::new(at.file, at.start, at.end, "NX-E1305", format!("la condición de un caso solo mira, y {}", fx.why(p.who, first))).help("calcula el valor antes del `match`, o hazlo dentro del caso")),
         }
@@ -491,7 +524,8 @@ fn reaches(c: &mut Checker, t: T, new: bool) -> bool {
         if seen.contains(&t) { return false; }
         seen.push(t);
         match c.types.get(t).clone() {
-            Ty::List(_) | Ty::Param(..) | Ty::Assoc { .. } | Ty::Dyn(_) => true,
+            Ty::List(_) => true,
+            Ty::Param(..) | Ty::Assoc { .. } | Ty::Dyn(_) => c.call_rest(t).copy & ALLOC == 0,
             Ty::Adt(a, _) if Some(a) == c.special.shared => new,
             Ty::Adt(a, args) => (0..c.adts[a].parts.len()).any(|v| c.parts(a, &args, v).into_iter().any(|p| go(c, p, new, seen))),
             Ty::Closure(i) => c.closures[i].caps.clone().into_iter().any(|(_, m, t)| m == CapMode::Own && go(c, t, new, seen)),

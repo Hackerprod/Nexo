@@ -18,7 +18,7 @@ use std.fs;
 @extern("path_bytes") fn RawBytes(text: view String) -> Bytes;
 
 // Todos, sin contar el nombre del programa. Lo que no es Unicode sale como `�`; si es una ruta, `Paths` la da como es.
-pub fn Args() -> List<String> {
+pub fn Args() -> List<String> with no_block, no_suspend {
     var out: List<String> = [];
     for a in RawArgs() {
         edit out.Push(Shown(a, false));
@@ -27,7 +27,7 @@ pub fn Args() -> List<String> {
 }
 
 // Todos, como rutas. Uno vacío no es ninguna: da error.
-pub fn Paths() -> Result<List<fs.Path>, I64> {
+pub fn Paths() -> Result<List<fs.Path>, I64> with no_block, no_suspend {
     var out: List<fs.Path> = [];
     for a in RawArgs() {
         edit out.Push(fs.Path.FromBytes(RawBytes(a))?);
@@ -40,19 +40,19 @@ pub fn Paths() -> Result<List<fs.Path>, I64> {
 @extern("parse_f64") fn ParseF64(s: view String, out: edit F64) -> I64;
 @extern("fs_exists") fn Exists(path: view String) -> Bool;
 
-pub fn Get(index: view I64) -> Option<String> { return Args().Get(index); }
+pub fn Get(index: view I64) -> Option<String> with no_block, no_suspend { return Args().Get(index); }
 
 // El argumento, o el valor por defecto si no se dio.
-pub fn Positional(index: view I64, default: view String) -> Result<String, I64> { return Ok(Get(index).Or(default)); }
+pub fn Positional(index: view I64, default: view String) -> Result<String, I64> with no_block, no_suspend { return Ok(Get(index).Or(default)); }
 
 // El argumento, o el error -9301 si no se dio.
-pub fn Require(index: view I64) -> Result<String, I64> { return Get(index).OrErr(-9301); }
+pub fn Require(index: view I64) -> Result<String, I64> with no_block, no_suspend { return Get(index).OrErr(-9301); }
 
 // Un error que termina el programa con ese código si `Main` lo devuelve. Con 0 el mensaje sale tal cual por la
 // salida normal; con otro número, por la de errores y detrás de `error: `. Sin mensaje no se escribe nada.
 //
 //     return Err(cli.Exit(3, "no hay datos"));
-pub fn Exit(status: view I64, message: view String = "") -> I64 {
+pub fn Exit(status: view I64, message: view String = "") -> I64 with no_block, no_suspend {
     if status < 0 or status > 255 {
         Fail("cli.Exit: el código de salida va de 0 a 255, y es {status}");
     }
@@ -64,7 +64,7 @@ pub fn Exit(status: view I64, message: view String = "") -> I64 {
 
 // El código con que termina el programa si `Main` devuelve este error: 0 tras `--help`, 2 si un argumento no
 // vale, el de `Exit` y 1 para los demás.
-pub fn Status(error: view I64) -> I64 { return RawStatus(error); }
+pub fn Status(error: view I64) -> I64 with no_block, no_suspend { return RawStatus(error); }
 
 @derive(PartialEq)
 enum Kind { Text, Int, Float, Path, Flag, Choice }
@@ -95,7 +95,7 @@ pub struct Command {
 
 // Una orden nueva. `name` es como se llama el programa en la ayuda, y `version`, lo que escribe `--version`; sin
 // ella no hay `--version`.
-pub fn New(name: view String, about: view String = "", version: view String = "") -> Command {
+pub fn New(name: view String, about: view String = "", version: view String = "") -> Command with no_block, no_suspend, no_io {
     return Command(name, about, version, [], []);
 }
 
@@ -107,7 +107,7 @@ extend Command {
     // Un texto: `--nombre Ana`, `--nombre=Ana` o `-n Ana`. Con `positional: true` va sin nombre, en su orden, y
     // con `many: true` se puede dar varias veces (o, si va sin nombre, recoge todo lo que sobra).
     pub fn Text(self: edit, name: view String, help: view String = "", short: view String = "", default: view Option<String> = None,
-        required: view Bool = false, positional: view Bool = false, many: view Bool = false) {
+        required: view Bool = false, positional: view Bool = false, many: view Bool = false) with no_suspend {
         var s = Plain(name, help, Kind.Text);
         s.short = short;
         s.fallback = default;
@@ -120,7 +120,7 @@ extend Command {
     // Un entero, entre `min` y `max` si se dan.
     pub fn Int(self: edit, name: view String, help: view String = "", short: view String = "", default: view Option<I64> = None,
         required: view Bool = false, positional: view Bool = false, many: view Bool = false, min: view Option<I64> = None,
-        max: view Option<I64> = None) {
+        max: view Option<I64> = None) with no_suspend {
         var s = Plain(name, help, Kind.Int);
         s.short = short;
         match default {
@@ -139,7 +139,7 @@ extend Command {
 
     // Un decimal.
     pub fn Float(self: edit, name: view String, help: view String = "", short: view String = "", default: view Option<F64> = None,
-        required: view Bool = false, positional: view Bool = false, many: view Bool = false) {
+        required: view Bool = false, positional: view Bool = false, many: view Bool = false) with no_suspend {
         var s = Plain(name, help, Kind.Float);
         s.short = short;
         match default {
@@ -156,7 +156,7 @@ extend Command {
 
     // Una ruta de archivo o carpeta. Con `exists: true` tiene que existir ya.
     pub fn Path(self: edit, name: view String, help: view String = "", short: view String = "", default: view Option<String> = None,
-        required: view Bool = false, positional: view Bool = false, many: view Bool = false, exists: view Bool = false) {
+        required: view Bool = false, positional: view Bool = false, many: view Bool = false, exists: view Bool = false) with no_suspend {
         var s = Plain(name, help, Kind.Path);
         s.short = short;
         s.fallback = default;
@@ -169,7 +169,7 @@ extend Command {
 
     // Uno de los textos de `choices`.
     pub fn Choice(self: edit, name: view String, choices: view List<String>, help: view String = "", short: view String = "",
-        default: view Option<String> = None, required: view Bool = false, positional: view Bool = false) {
+        default: view Option<String> = None, required: view Bool = false, positional: view Bool = false) with no_suspend {
         var s = Plain(name, help, Kind.Choice);
         s.short = short;
         s.choices = choices;
@@ -180,14 +180,14 @@ extend Command {
     }
 
     // Sí o no: está si se escribe `--nombre` (o `-n`), y no lleva valor.
-    pub fn Flag(self: edit, name: view String, help: view String = "", short: view String = "") {
+    pub fn Flag(self: edit, name: view String, help: view String = "", short: view String = "") with no_suspend {
         var s = Plain(name, help, Kind.Flag);
         s.short = short;
         edit self.Declare(move s);
     }
 
     // Una orden dentro de esta, como `git commit`. Se elige con su nombre, detrás de las opciones de esta.
-    pub fn Subcommand(self: edit, sub: move Command) {
+    pub fn Subcommand(self: edit, sub: move Command) with no_block, no_suspend, no_io {
         if sub.name.IsEmpty() or sub.name.StartsWith("-") {
             Fail("cli: una orden no puede llamarse `{sub.name}`");
         }
@@ -256,22 +256,22 @@ extend Command {
     }
 
     // Lee los argumentos con que se llamó al programa.
-    pub fn Parse(self: view) -> Result<Values, I64> {
+    pub fn Parse(self: view) -> Result<Values, I64> with no_suspend {
         return self.ParseFrom(RawArgs());
     }
 
     // Lee esos argumentos, como si el programa se hubiera llamado con ellos. Sirve para probar.
-    pub fn ParseFrom(self: view, args: view List<String>) -> Result<Values, I64> {
+    pub fn ParseFrom(self: view, args: view List<String>) -> Result<Values, I64> with no_suspend {
         return self.Read(args, 0, self.name);
     }
 
     // La ayuda, como la escribe `--help`.
-    pub fn Help(self: view) -> String {
+    pub fn Help(self: view) -> String with no_block, no_suspend, no_io {
         return self.HelpAs(self.name);
     }
 
     // Cómo se llama, en una línea.
-    pub fn Usage(self: view) -> String {
+    pub fn Usage(self: view) -> String with no_block, no_suspend, no_io {
         return self.UsageAs(self.name);
     }
 
@@ -814,12 +814,12 @@ extend Values {
     }
 
     // Si se escribió en la línea de órdenes, y no es su valor por defecto.
-    pub fn Has(self: view, name: view String) -> Bool {
+    pub fn Has(self: view, name: view String) -> Bool with no_block, no_suspend, no_io {
         return self.given[self.Slot(name)];
     }
 
     // El valor, dado o por defecto, si lo hay.
-    pub fn Get(self: view, name: view String) -> Option<String> {
+    pub fn Get(self: view, name: view String) -> Option<String> with no_block, no_suspend, no_io {
         match self.texts[self.Slot(name)].Last() {
             Some(t) => {
                 return Some(Shown(t, false));
@@ -831,7 +831,7 @@ extend Values {
     }
 
     // El valor de un texto, una ruta o una opción de `Choice`.
-    pub fn Text(self: view, name: view String) -> String {
+    pub fn Text(self: view, name: view String) -> String with no_block, no_suspend, no_io {
         match self.texts[self.Slot(name)].Last() {
             Some(t) => {
                 return Shown(t, false);
@@ -843,7 +843,7 @@ extend Values {
     }
 
     // El valor de una ruta, también si no es Unicode. `Text` la da como texto, con `�` donde no lo es.
-    pub fn Path(self: view, name: view String) -> fs.Path {
+    pub fn Path(self: view, name: view String) -> fs.Path with no_block, no_suspend {
         let all = self.Paths(name);
         if all.IsEmpty() {
             Fail("cli: `{name}` no se dio y no tiene valor por defecto; mira antes `Has(\"{name}\")`");
@@ -851,7 +851,7 @@ extend Values {
         return all[all.Len() - 1];
     }
 
-    pub fn Int(self: view, name: view String) -> I64 {
+    pub fn Int(self: view, name: view String) -> I64 with no_block, no_suspend, no_io {
         var n = 0;
         if ParseI64(self.Text(name), edit n) != 0 {
             Fail("cli: `{name}` no es un entero");
@@ -859,7 +859,7 @@ extend Values {
         return n;
     }
 
-    pub fn Float(self: view, name: view String) -> F64 {
+    pub fn Float(self: view, name: view String) -> F64 with no_block, no_suspend, no_io {
         var x = 0.0;
         if ParseF64(self.Text(name), edit x) != 0 {
             Fail("cli: `{name}` no es un número");
@@ -867,12 +867,12 @@ extend Values {
         return x;
     }
 
-    pub fn Flag(self: view, name: view String) -> Bool {
+    pub fn Flag(self: view, name: view String) -> Bool with no_block, no_suspend, no_io {
         return self.given[self.Slot(name)];
     }
 
     // Todos los valores de uno declarado con `many: true`, en su orden.
-    pub fn List(self: view, name: view String) -> List<String> {
+    pub fn List(self: view, name: view String) -> List<String> with no_block, no_suspend, no_io {
         var out: List<String> = [];
         for t in self.texts[self.Slot(name)] {
             edit out.Push(Shown(t, false));
@@ -881,7 +881,7 @@ extend Values {
     }
 
     // Lo mismo, como rutas.
-    pub fn Paths(self: view, name: view String) -> List<fs.Path> {
+    pub fn Paths(self: view, name: view String) -> List<fs.Path> with no_block, no_suspend {
         var out: List<fs.Path> = [];
         for t in self.texts[self.Slot(name)] {
             match fs.Path.FromBytes(RawBytes(t)) {
@@ -896,7 +896,7 @@ extend Values {
         return out;
     }
 
-    pub fn Ints(self: view, name: view String) -> List<I64> {
+    pub fn Ints(self: view, name: view String) -> List<I64> with no_block, no_suspend, no_io {
         var out: List<I64> = [];
         for t in self.List(name) {
             var n = 0;
@@ -909,12 +909,12 @@ extend Values {
     }
 
     // La orden elegida, o un texto vacío si no hay órdenes.
-    pub fn Command(self: view) -> String {
+    pub fn Command(self: view) -> String with no_block, no_suspend, no_io {
         return self.chosen;
     }
 
     // Lo que se leyó para la orden elegida.
-    pub fn Sub(self: view) -> Values {
+    pub fn Sub(self: view) -> Values with no_block, no_suspend, no_io {
         if self.sub.IsEmpty() {
             Fail("cli: `{self.who}` no tiene órdenes");
         }

@@ -3,14 +3,14 @@
 @extern("parse_f64") fn ParseF64(s: view String, out: edit F64) -> I64;
 
 // Cifras con un `-` delante si es negativo. Sin espacios, `+` ni separadores.
-pub fn I64(s: view String) -> Result<I64, I64> {
+pub fn I64(s: view String) -> Result<I64, I64> with no_alloc, no_block, no_suspend, no_io {
     var value = 0;
     let code = ParseI64(s, edit value);
     if code != 0 { return Err(code); }
     return Ok(value);
 }
 // Como `-12.5` o `1.5e3`, siempre con punto.
-pub fn F64(s: view String) -> Result<F64, I64> {
+pub fn F64(s: view String) -> Result<F64, I64> with no_alloc, no_block, no_suspend, no_io {
     var value = 0.0;
     let code = ParseF64(s, edit value);
     if code != 0 { return Err(code); }

@@ -23,7 +23,7 @@ pub enum Method { Get, Head, Post, Put, Patch, Delete, Options, Other(String) }
 pub type Header = Entry<String, String>;
 
 extend Method {
-    pub fn Name(self: view) -> String {
+    pub fn Name(self: view) -> String with no_alloc, no_block, no_suspend, no_io {
         match self {
             Method.Get => { return "GET"; }, Method.Head => { return "HEAD"; }, Method.Post => { return "POST"; },
             Method.Put => { return "PUT"; }, Method.Patch => { return "PATCH"; }, Method.Delete => { return "DELETE"; },
@@ -66,9 +66,9 @@ pub struct Request {
 pub type RequestView = Request;
 
 extend Request {
-    pub fn Header(self: view, name: view String) -> Option<String> { return Find(self.Headers, name); }
+    pub fn Header(self: view, name: view String) -> Option<String> with no_block, no_suspend, no_io { return Find(self.Headers, name); }
     // El valor de `name` en `?name=valor&…`, descodificado.
-    pub fn Param(self: view, name: view String) -> Option<String> {
+    pub fn Param(self: view, name: view String) -> Option<String> with no_block, no_suspend {
         for part in self.Query.Split("&") {
             let at = part.IndexOf("=").Or(part.ByteLen());
             match UrlDecode(Cut(part, 0, at).Replace("+", " ")) {
@@ -81,7 +81,7 @@ extend Request {
         return None;
     }
     // Si es esa petición, lo que hay en los huecos de la ruta: `req.Match(Method.Get, "/libros/:id")`.
-    pub fn Match(self: view, method: view Method, pattern: view String) -> Option<Params> {
+    pub fn Match(self: view, method: view Method, pattern: view String) -> Option<Params> with no_block, no_suspend, no_io {
         if self.Method != method and not (self.Method == Method.Head and method == Method.Get) { return None; }
         return MatchPath(pattern, self.Path);
     }
@@ -94,17 +94,17 @@ pub struct Response {
 }
 
 extend Response {
-    pub fn New(status: view I64, contentType: view String, body: move String) -> Response {
+    pub fn New(status: view I64, contentType: view String, body: move String) -> Response with no_block, no_suspend, no_io {
         return Response(status, [Entry("Content-Type", contentType)], move body);
     }
-    pub fn Text(status: view I64, body: move String) -> Response { return Response.New(status, "text/plain; charset=utf-8", move body); }
-    pub fn Html(status: view I64, body: move String) -> Response { return Response.New(status, "text/html; charset=utf-8", move body); }
-    pub fn Json(status: view I64, body: move String) -> Response { return Response.New(status, "application/json", move body); }
-    pub fn Redirect(url: view String) -> Response { return Response(303, [Entry("Location", url)], ""); }
+    pub fn Text(status: view I64, body: move String) -> Response with no_block, no_suspend, no_io { return Response.New(status, "text/plain; charset=utf-8", move body); }
+    pub fn Html(status: view I64, body: move String) -> Response with no_block, no_suspend, no_io { return Response.New(status, "text/html; charset=utf-8", move body); }
+    pub fn Json(status: view I64, body: move String) -> Response with no_block, no_suspend, no_io { return Response.New(status, "application/json", move body); }
+    pub fn Redirect(url: view String) -> Response with no_block, no_suspend, no_io { return Response(303, [Entry("Location", url)], ""); }
 
-    pub fn Header(self: view, name: view String) -> Option<String> { return Find(self.Headers, name); }
-    pub fn AddHeader(self: edit, name: view String, value: view String) { Push(edit self.Headers, Entry(name, value)); }
-    pub fn IsOk(self: view) -> Bool { return self.Status >= 200 and self.Status < 300; }
+    pub fn Header(self: view, name: view String) -> Option<String> with no_block, no_suspend, no_io { return Find(self.Headers, name); }
+    pub fn AddHeader(self: edit, name: view String, value: view String) with no_block, no_suspend, no_io { Push(edit self.Headers, Entry(name, value)); }
+    pub fn IsOk(self: view) -> Bool with no_alloc, no_block, no_suspend, no_io { return self.Status >= 200 and self.Status < 300; }
 }
 
 fn Reason(status: view I64) -> String {
@@ -132,7 +132,7 @@ fn HexDigit(b: view I64) -> I64 {
 }
 
 // Cambia `%C3%B1` por `ñ`. Falla con -9602 si está mal escrito.
-pub fn UrlDecode(source: view String) -> Result<String, I64> {
+pub fn UrlDecode(source: view String) -> Result<String, I64> with no_block, no_suspend {
     if not source.Contains("%") { return Ok(source); }
     var bytes: List<I64> = [];
     var i = 0;
@@ -167,7 +167,7 @@ fn Percent(source: view String, keep: view String) -> String {
     return out;
 }
 // Para poner un valor dentro de una URL: `"/buscar?q={http.UrlEncode(texto)}"`.
-pub fn UrlEncode(source: view String) -> String { return Percent(source, "-._~"); }
+pub fn UrlEncode(source: view String) -> String with no_block, no_suspend, no_io { return Percent(source, "-._~"); }
 
 // `name`: el equipo, sin el puerto.
 struct Url { address: String; host: String; target: String; secure: Bool; name: String; }
@@ -344,7 +344,7 @@ struct Ask { from: I64; seat: I64; request: Request; }
 pub struct Stopper { door: task.Mutex<Door>; }
 
 extend Stopper {
-    pub fn Stop(self: view) {
+    pub fn Stop(self: view) with no_suspend, no_io {
         with self.door.Lock() as d {
             d.closing = true;
             RawWake(d.keeper);
@@ -366,7 +366,7 @@ pub fn Bind(
     idleTimeoutMs: view I64 = 5000,
     requestTimeoutMs: view I64 = 10000,
     graceMs: view I64 = 10000
-) -> Result<Server, I64> {
+) -> Result<Server, I64> with no_suspend {
     let most = if maxConnections < 1 then 1 else maxConnections;
     return Ok(Server(
         net.Listen(address)?,
@@ -376,11 +376,11 @@ pub fn Bind(
 }
 
 extend Server {
-    pub fn Port(self: view) -> I64 { return self.listener.Port(); }
+    pub fn Port(self: view) -> I64 with no_suspend { return self.listener.Port(); }
     // Sirve `https://` y solo eso. `tls.Identity.Load("servidor.pem", "clave.pem")?` da la identidad.
-    pub fn Secure(self: edit, identity: view tls.Identity) -> Result<(), I64> { return edit self.listener.Secure(identity); }
+    pub fn Secure(self: edit, identity: view tls.Identity) -> Result<(), I64> with no_suspend { return edit self.listener.Secure(identity); }
     // Para cerrarlo mientras atiende.
-    pub fn Stopper(self: view) -> Stopper { return Stopper(self.door); }
+    pub fn Stopper(self: view) -> Stopper with no_block, no_suspend, no_io { return Stopper(self.door); }
 }
 
 // Atiende peticiones hasta que se pida cerrar: con Ctrl+C, con la señal de terminar del sistema o con
@@ -390,12 +390,12 @@ extend Server {
 // Muchas conexiones a la vez, pero `handler` contesta de una en una: mientras hace algo que bloquea, las
 // demás esperan. Si tiene que esperar, usa `AttendAsync`. Si devuelve un error, se responde 500 y el error
 // va a la salida de errores; quien llama no ve el detalle.
-pub fn Serve<F: CallMut(view Request) -> Result<Response, I64>>(server: move Server, handler: move F) -> Result<(), I64> {
+pub fn Serve<F: CallMut(view Request) -> Result<Response, I64> with { create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted) }>(server: move Server, handler: move F) -> Result<(), I64> with unrestricted {
     return task.Run(Attend(move server, move handler));
 }
 
 // Como `Serve`, desde una función `async`.
-pub async fn Attend<F: CallMut(view Request) -> Result<Response, I64>>(server: move Server, handler: move F) -> Result<(), I64> {
+pub async fn Attend<F: CallMut(view Request) -> Result<Response, I64> with { create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted) }>(server: move Server, handler: move F) -> Result<(), I64> with { create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend) } {
     let door = server.door;
     return await Keep(move server, Direct(door), move handler);
 }
@@ -404,17 +404,17 @@ pub async fn Attend<F: CallMut(view Request) -> Result<Response, I64>>(server: m
 //
 //     async fn Responder(req: move http.Request) -> Result<http.Response, I64> { … }
 //     fn Main() -> Result<(), I64> { return task.Run(http.AttendAsync(http.Bind("127.0.0.1:8090")?, Responder)) }
-pub async fn AttendAsync<F: CallMut(move Request) -> Future<Result<Response, I64>>>(server: move Server, handler: move F) -> Result<(), I64> {
+pub async fn AttendAsync<F: CallMut(move Request) -> Future<Result<Response, I64>> with { create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted) }>(server: move Server, handler: move F) -> Result<(), I64> with { create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend) } {
     return await Keep(move server, Patient(task.NewMutex(move handler)), Nobody);
 }
 
 // Atiende una sola petición. Que esa conexión falle no es un error del servidor.
-pub fn ServeOne<F: CallMut(view Request) -> Result<Response, I64>>(server: view Server, handler: move F) -> Result<(), I64> {
+pub fn ServeOne<F: CallMut(view Request) -> Result<Response, I64> with { create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted) }>(server: view Server, handler: move F) -> Result<(), I64> with unrestricted {
     let c = server.listener.AcceptReady(server.limits.connections, server.limits.idle, server.limits.request)?;
     task.Run(Single(server.limits, (move c).Async()?, move handler));
     return Ok(());
 }
-async fn Single<F: CallMut(view Request) -> Result<Response, I64>>(limits: view Limits, c: move net.Stream, handler: move F) {
+async fn Single<F: CallMut(view Request) -> Result<Response, I64> with { call(unrestricted) }>(limits: view Limits, c: move net.Stream, handler: move F) {
     var s = move c;
     var attend = move handler;
     var stay = false;
@@ -456,23 +456,23 @@ impl Whole for Direct {
         }
     }
 }
-impl<F: CallMut(move Request) -> Future<Result<Response, I64>>> Answer for Patient<F> {
+impl<F: CallMut(move Request) -> Future<Result<Response, I64>> with { call(unrestricted) }> Answer for Patient<F> {
     async fn Handle(self: view, limits: view Limits, seat: view I64, c: move net.Stream, keep: view Bool) -> Option<net.Stream> {
         return await Swap(limits, seat, move c, keep, self);
     }
 }
-impl<F: CallMut(move Request) -> Future<Result<Response, I64>>> Whole for Patient<F> {
+impl<F: CallMut(move Request) -> Future<Result<Response, I64>> with { call(unrestricted) }> Whole for Patient<F> {
     async fn Reply(self: view, seat: view I64, request: move Request) -> Result<Response, I64> {
         return await Begin(self.handler, move request);
     }
 }
-fn Begin<F: CallMut(move Request) -> Future<Result<Response, I64>>>(handler: view task.Mutex<F>, request: move Request) -> Future<Result<Response, I64>> {
+fn Begin<F: CallMut(move Request) -> Future<Result<Response, I64>> with { call(unrestricted) }>(handler: view task.Mutex<F>, request: move Request) -> Future<Result<Response, I64>> {
     with handler.Lock() as h { return edit h(move request); }
 }
 fn Nobody(request: view Request) -> Result<Response, I64> { return Err(-9601); }
 
 // Contesta a las peticiones que esperan.
-fn Tend<F: CallMut(view Request) -> Result<Response, I64>>(door: view task.Mutex<Door>, attend: edit F) {
+fn Tend<F: CallMut(view Request) -> Result<Response, I64> with { call(unrestricted) }>(door: view task.Mutex<Door>, attend: edit F) {
     while true {
         var asks: List<Ask> = [];
         with door.Lock() as d { asks = Replace(edit d.asks, []); }
@@ -485,7 +485,7 @@ fn Tend<F: CallMut(view Request) -> Result<Response, I64>>(door: view task.Mutex
     }
 }
 
-async fn Keep<A: Answer, F: CallMut(view Request) -> Result<Response, I64>>(server: move Server, answer: move A, handler: move F) -> Result<(), I64> {
+async fn Keep<A: Answer, F: CallMut(view Request) -> Result<Response, I64> with { call(unrestricted) }>(server: move Server, answer: move A, handler: move F) -> Result<(), I64> {
     var s = move server;
     var attend = move handler;
     let door = s.door;
@@ -535,7 +535,7 @@ async fn Keep<A: Answer, F: CallMut(view Request) -> Result<Response, I64>>(serv
 }
 
 // La siguiente conexión, cuando haya sitio para ella. Mientras, contesta. `None` si hay que cerrar.
-async fn Welcome<F: CallMut(view Request) -> Result<Response, I64>>(
+async fn Welcome<F: CallMut(view Request) -> Result<Response, I64> with { call(unrestricted) }>(
     listener: view net.Listener, limits: view Limits, door: view task.Mutex<Door>, attend: edit F
 ) -> Result<Option<net.Stream>, I64> {
     var failures = 0;
@@ -737,7 +737,7 @@ pub fn Get(
     timeoutMs: view I64 = 30000,
     maxBodyBytes: view I64 = 16777216,
     trust: view tls.Trust = tls.Trust.System()
-) -> Result<Response, I64> {
+) -> Result<Response, I64> with no_suspend {
     return task.Run(SendAsync(Method.Get, url, [], "", timeoutMs, maxBodyBytes, trust));
 }
 pub fn Post(
@@ -747,7 +747,7 @@ pub fn Post(
     timeoutMs: view I64 = 30000,
     maxBodyBytes: view I64 = 16777216,
     trust: view tls.Trust = tls.Trust.System()
-) -> Result<Response, I64> {
+) -> Result<Response, I64> with no_suspend {
     return task.Run(SendAsync(Method.Post, url, [Entry("Content-Type", contentType)], body, timeoutMs, maxBodyBytes, trust));
 }
 
@@ -760,7 +760,7 @@ pub fn Send(
     timeoutMs: view I64 = 30000,
     maxBodyBytes: view I64 = 16777216,
     trust: view tls.Trust = tls.Trust.System()
-) -> Result<Response, I64> {
+) -> Result<Response, I64> with no_suspend {
     return task.Run(SendAsync(method, url, headers, body, timeoutMs, maxBodyBytes, trust));
 }
 
@@ -770,7 +770,7 @@ pub async fn GetAsync(
     timeoutMs: view I64 = 30000,
     maxBodyBytes: view I64 = 16777216,
     trust: view tls.Trust = tls.Trust.System()
-) -> Result<Response, I64> {
+) -> Result<Response, I64> with { create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend) } {
     return await SendAsync(Method.Get, url, [], "", timeoutMs, maxBodyBytes, trust);
 }
 pub async fn PostAsync(
@@ -780,7 +780,7 @@ pub async fn PostAsync(
     timeoutMs: view I64 = 30000,
     maxBodyBytes: view I64 = 16777216,
     trust: view tls.Trust = tls.Trust.System()
-) -> Result<Response, I64> {
+) -> Result<Response, I64> with { create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend) } {
     return await SendAsync(Method.Post, url, [Entry("Content-Type", contentType)], body, timeoutMs, maxBodyBytes, trust);
 }
 pub async fn SendAsync(
@@ -791,7 +791,7 @@ pub async fn SendAsync(
     timeoutMs: view I64 = 30000,
     maxBodyBytes: view I64 = 16777216,
     trust: view tls.Trust = tls.Trust.System()
-) -> Result<Response, I64> {
+) -> Result<Response, I64> with { create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend) } {
     let to = ParseUrl(url)?;
     if not IsToken(method.Name()) { return Err(Note(method.Name(), -9604)); }
     var out = WriteHead("{method.Name()} {to.target} HTTP/1.1", headers)?;
@@ -968,34 +968,34 @@ fn PutBack(wire: view task.Mutex<Option<Wire>>, w: move Wire) { with wire.Lock()
 
 extend Exchange {
     // La siguiente parte del cuerpo, o `None` si ya está todo.
-    pub async fn Read(self: edit) -> Result<Option<Bytes>, I64> {
+    pub async fn Read(self: edit) -> Result<Option<Bytes>, I64> with { create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend) } {
         var w = Grab(self.wire)?;
         let part = await NextPart(edit w);
         PutBack(self.wire, move w);
         return part;
     }
     // Empieza la respuesta. Si `headers` trae `Content-Length`, el cuerpo tiene que medir eso; si no, va en trozos.
-    pub async fn Start(self: edit, status: view I64, headers: view List<Header> = []) -> Result<(), I64> {
+    pub async fn Start(self: edit, status: view I64, headers: view List<Header> = []) -> Result<(), I64> with { create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend) } {
         var w = Grab(self.wire)?;
         let done = await StartParts(self, edit w, status, headers);
         PutBack(self.wire, move w);
         return done;
     }
     // Una parte de la respuesta. Si quien la recibe va despacio, espera.
-    pub async fn WriteText(self: edit, text: view String) -> Result<(), I64> {
+    pub async fn WriteText(self: edit, text: view String) -> Result<(), I64> with { create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend) } {
         var w = Grab(self.wire)?;
         let done = await PutPart(edit w, text, []);
         PutBack(self.wire, move w);
         return done;
     }
-    pub async fn WriteBytes(self: edit, bytes: view Bytes) -> Result<(), I64> {
+    pub async fn WriteBytes(self: edit, bytes: view Bytes) -> Result<(), I64> with { create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend) } {
         var w = Grab(self.wire)?;
         let done = await PutPart(edit w, "", bytes);
         PutBack(self.wire, move w);
         return done;
     }
     // Una respuesta entera.
-    pub async fn Reply(self: edit, answer: view Response) -> Result<(), I64> {
+    pub async fn Reply(self: edit, answer: view Response) -> Result<(), I64> with { create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend) } {
         var headers = answer.Headers;
         Push(edit headers, Entry("Content-Length", "{answer.Body.ByteLen()}"));
         await edit self.Start(answer.Status, headers)?;
@@ -1021,12 +1021,12 @@ async fn StartParts(x: view Exchange, w: edit Wire, status: view I64, headers: v
 // si es después, se corta la conexión, y quien llama ve que falta el final.
 //
 //     async fn Responder(x: move http.Exchange) -> Result<(), I64> { … }
-pub async fn AttendParts<F: CallMut(move Exchange) -> Future<Result<(), I64>>>(server: move Server, handler: move F) -> Result<(), I64> {
+pub async fn AttendParts<F: CallMut(move Exchange) -> Future<Result<(), I64>> with { create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted) }>(server: move Server, handler: move F) -> Result<(), I64> with { create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend) } {
     return await Keep(move server, Flow(task.NewMutex(move handler)), Nobody);
 }
 struct Flow<F> { handler: task.Mutex<F>; }
 
-impl<F: CallMut(move Exchange) -> Future<Result<(), I64>>> Answer for Flow<F> {
+impl<F: CallMut(move Exchange) -> Future<Result<(), I64>> with { call(unrestricted) }> Answer for Flow<F> {
     async fn Handle(self: view, limits: view Limits, seat: view I64, c: move net.Stream, keep: view Bool) -> Option<net.Stream> {
         var s = move c;
         edit s.Limit(limits.request);
@@ -1046,7 +1046,7 @@ impl<F: CallMut(move Exchange) -> Future<Result<(), I64>>> Answer for Flow<F> {
         }
     }
 }
-fn Launch<F: CallMut(move Exchange) -> Future<Result<(), I64>>>(handler: view task.Mutex<F>, x: move Exchange) -> Future<Result<(), I64>> {
+fn Launch<F: CallMut(move Exchange) -> Future<Result<(), I64>> with { call(unrestricted) }>(handler: view task.Mutex<F>, x: move Exchange) -> Future<Result<(), I64>> {
     with handler.Lock() as h { return edit h(move x); }
 }
 
@@ -1075,10 +1075,10 @@ pub struct Incoming {
     wire: Wire;
 }
 extend Incoming {
-    pub fn Header(self: view, name: view String) -> Option<String> { return Find(self.Headers, name); }
-    pub fn IsOk(self: view) -> Bool { return self.Status >= 200 and self.Status < 300; }
+    pub fn Header(self: view, name: view String) -> Option<String> with no_block, no_suspend, no_io { return Find(self.Headers, name); }
+    pub fn IsOk(self: view) -> Bool with no_alloc, no_block, no_suspend, no_io { return self.Status >= 200 and self.Status < 300; }
     // La siguiente parte del cuerpo, o `None` si ya está todo. Mientras no se lee, el servidor espera.
-    pub async fn Read(self: edit) -> Result<Option<Bytes>, I64> { return await NextPart(edit self.wire); }
+    pub async fn Read(self: edit) -> Result<Option<Bytes>, I64> with { create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend) } { return await NextPart(edit self.wire); }
 }
 
 // Una petición que se envía por partes: `WriteText` o `WriteBytes`, y al final `Answer`.
@@ -1088,10 +1088,10 @@ pub struct Outgoing {
     wire: Wire;
 }
 extend Outgoing {
-    pub async fn WriteText(self: edit, text: view String) -> Result<(), I64> { return await PutPart(edit self.wire, text, []); }
-    pub async fn WriteBytes(self: edit, bytes: view Bytes) -> Result<(), I64> { return await PutPart(edit self.wire, "", bytes); }
+    pub async fn WriteText(self: edit, text: view String) -> Result<(), I64> with { create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend) } { return await PutPart(edit self.wire, text, []); }
+    pub async fn WriteBytes(self: edit, bytes: view Bytes) -> Result<(), I64> with { create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend) } { return await PutPart(edit self.wire, "", bytes); }
     // Acaba de enviar y espera la respuesta. Si el servidor cortó antes de leerlo todo, lo que contestó.
-    pub async fn Answer(self: move) -> Result<Incoming, I64> {
+    pub async fn Answer(self: move) -> Result<Incoming, I64> with { create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend) } {
         var w = move self.wire;
         let sent = await EndParts(edit w);
         edit w.c.Limit(w.idle);
@@ -1119,7 +1119,7 @@ pub async fn Open(
     body: view String = "",
     idleTimeoutMs: view I64 = 30000,
     trust: view tls.Trust = tls.Trust.System()
-) -> Result<Incoming, I64> {
+) -> Result<Incoming, I64> with { create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend) } {
     var all = headers;
     let bare = body == "" and method != Method.Post and method != Method.Put and method != Method.Patch;
     if not bare { Push(edit all, Entry("Content-Length", "{body.ByteLen()}")); }
@@ -1135,7 +1135,7 @@ pub async fn Upload(
     headers: view List<Header> = [],
     idleTimeoutMs: view I64 = 30000,
     trust: view tls.Trust = tls.Trust.System()
-) -> Result<Outgoing, I64> {
+) -> Result<Outgoing, I64> with { create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend) } {
     return await Dial(url, method, headers, false, idleTimeoutMs, trust);
 }
 async fn Dial(url: view String, method: view Method, headers: view List<Header>, bare: view Bool, idle: view I64, trust: view tls.Trust) -> Result<Outgoing, I64> {
@@ -1159,7 +1159,7 @@ pub struct Params {
     values: List<String>;
 }
 extend Params {
-    pub fn Get(self: view, name: view String) -> Option<String> {
+    pub fn Get(self: view, name: view String) -> Option<String> with no_alloc, no_block, no_suspend, no_io {
         for i in 0..<Len(self.names) { if self.names[i] == name { return Some(self.values[i]); } }
         return None;
     }

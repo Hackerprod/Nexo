@@ -37,7 +37,7 @@ impl Checker {
         let params: Vec<_> = sig.params.iter().map(|p| (p.mode, self.subst(p.ty, o, &full).unwrap())).collect();
         // Dentro de una función genérica aún no hay tipos: esa versión no se genera.
         if params.iter().any(|p| self.types.has_param(p.1)) { return Some(External::C(u32::MAX)); }
-        let new = Foreign { symbol, params, ret: sig.ret, free: d.free.clone() };
+        let new = Foreign { symbol, params, ret: sig.ret, free: d.free.clone(), mask: crate::own::mask(d.with.as_ref()) };
         let i = self.foreign.iter().position(|x| *x == new).unwrap_or_else(|| { self.foreign.push(new); self.foreign.len() - 1 });
         Some(External::C(i as u32))
     }

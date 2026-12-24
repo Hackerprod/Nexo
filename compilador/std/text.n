@@ -2,21 +2,21 @@
 @extern("text_from_bytes") fn RawFromBytes(bytes: view List<I64>, out: edit String) -> I64;
 @extern("text_from_scalars") fn RawFromScalars(codes: view List<I64>, out: edit String) -> I64;
 
-pub fn FromI64(n: view I64) -> String { return "{n}"; }
-pub fn FromF64(x: view F64) -> String { return "{x}"; }
+pub fn FromI64(n: view I64) -> String with no_block, no_suspend, no_io { return "{n}"; }
+pub fn FromF64(x: view F64) -> String with no_block, no_suspend, no_io { return "{x}"; }
 // Con un número fijo de decimales, de 0 a 17: `text.Fixed(2.5, 2)` es "2.50".
-@extern("text_fixed") pub fn Fixed(x: view F64, decimals: view I64) -> String;
+@extern("text_fixed") pub fn Fixed(x: view F64, decimals: view I64) -> String with no_block, no_suspend, no_io;
 
-@extern("text_join") pub fn Join(parts: view List<String>, separator: view String) -> String;
+@extern("text_join") pub fn Join(parts: view List<String>, separator: view String) -> String with no_block, no_suspend, no_io;
 
-pub fn FromScalars(codes: view List<I64>) -> Result<String, I64> {
+pub fn FromScalars(codes: view List<I64>) -> Result<String, I64> with no_block, no_suspend, no_io {
     var text = "";
     let code = RawFromScalars(codes, edit text);
     if code != 0 { return Err(code); }
     return Ok(text);
 }
 // Bytes de un texto UTF-8, de 0 a 255 cada uno. Falla con -9120 si no lo son.
-pub fn FromBytes(bytes: view List<I64>) -> Result<String, I64> {
+pub fn FromBytes(bytes: view List<I64>) -> Result<String, I64> with no_block, no_suspend, no_io {
     var text = "";
     let code = RawFromBytes(bytes, edit text);
     if code != 0 { return Err(code); }
