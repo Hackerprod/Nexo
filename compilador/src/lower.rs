@@ -1275,7 +1275,9 @@ impl<'c> Lower<'c> {
                         if matches!(self.c.types.get(v.ty), Ty::Region(_)) { return self.err(s, "NX-E1104", format!("la región `{}` no se copia ni se guarda", self.lname(p.base))).help2("pásala con `view` a quien reserve en ella: `using: r`"); }
                         if self.is_view(v.ty) { return self.err(s, "NX-E1104", format!("la vista exclusiva `{}` no sale de su `with`", self.lname(p.base))).help2("pásala con `edit` a quien trabaje con ella"); }
                         let h = if matches!(self.c.types.get(v.ty), Ty::Param(..) | Ty::Assoc { .. }) { if matches!(self.c.types.get(v.ty), Ty::Assoc { .. }) { "entrégalo con `move`; si sale de un `match`, el patrón es `Some(move x)`".into() } else { format!("pide que se pueda copiar, `{}: Copy`, o entrégalo con `move`", self.n(v.ty)) } } else if p.proj.is_empty() { format!("para entregarlo escribe `move {}`", self.lname(p.base)) } else if p.proj.iter().all(|x| matches!(x, Proj::Field(_))) { "para llevárselo escribe `move` delante; si se queda donde está, recíbelo con `view`".into() } else { "sácalo con `Replace` o `Pop`, o recíbelo con `view`".into() };
-                        return self.err(s, "NX-E0201", format!("`{}` no se puede copiar", self.n(v.ty))).help2(&h);
+                        // Quien lo escribió dijo cómo se copia: falta que se copie lo que guarda.
+                        let why = if matches!(self.c.types.get(v.ty), Ty::Adt(a, _) if self.c.adts[*a].storage.is_some()) { let e = self.c.lacks(v.ty, Cap::Copy); format!(": guarda valores de `{}`, que no se copian", self.n(e)) } else { String::new() };
+                        return self.err(s, "NX-E0201", format!("`{}` no se puede copiar{why}", self.n(v.ty))).help2(&h);
                     }
                     self.emit(Inst::Copy(l, p));
                 }

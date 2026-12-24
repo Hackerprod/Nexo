@@ -1,0 +1,4 @@
+// D16 R12. O dice cómo se suelta con `@storage`, o es un recurso.
+//! NX-E1603 `storage`
+unsafe mod pila;
+fn Main() {}

@@ -1,34 +1,40 @@
-// Una lista que crece, escrita solo con `std.mem` y un asignador. Hace lo mismo que `List`, que está en el compilador.
+// Una lista que crece, escrita solo con `std.mem`. Hace lo mismo que `List`, que está en el compilador.
 //
 // Los valores van seguidos desde el primer sitio del bloque, así que `mem.Filled` es la longitud.
-use std.alloc.Allocator;
 use std.mem;
 use std.mem.RawAllocation;
 
-pub struct Lista<T, A: Allocator<T>> {
+// Se copia cuando se copia `T`: `let b = a;` llama a `Copiar`. Al acabar llama a `Soltar`.
+@storage(element: T, copy: Copiar, drop: Soltar)
+pub struct Lista<T> {
     sitios: RawAllocation<T>;
-    asignador: A;
 }
 
-pub fn Nueva<T, A: Allocator<T>>(asignador: move A) -> Lista<T, A> with no_alloc, no_block, no_suspend, no_io {
-    return Lista(mem.Empty(), move asignador);
+pub fn Nueva<T>() -> Lista<T> with no_alloc, no_block, no_suspend, no_io {
+    return Lista(mem.Empty());
 }
 
-// Al acabar cierra los valores, del último al primero, y devuelve el bloque a quien lo dio.
-impl<T, A: Allocator<T>> Resource for Lista<T, A> {
-    fn Close(self: edit) {
-        edit self.Vaciar();
-        edit self.asignador.Free(Replace(edit self.sitios, mem.Empty()));
+fn Copiar<T: Copy>(x: view Lista<T>) -> Lista<T> {
+    let n = mem.Filled(x.sitios);
+    var sitios = mem.Allocate<T>(n);
+    for i in 0..<n {
+        mem.Init(edit sitios, i, x.sitios[i]);
     }
+    return Lista(move sitios);
 }
 
-extend Lista<T, A> {
+// Cierra los valores, del último al primero. El bloque se devuelve después, solo.
+fn Soltar<T>(x: edit Lista<T>) {
+    edit x.Vaciar();
+}
+
+extend Lista<T> {
     pub fn Len(self: view) -> I64 with no_alloc, no_block, no_suspend, no_io {
         return mem.Filled(self.sitios);
     }
     fn Crece(self: edit) -> Result<(), I64> {
         let hay = mem.Capacity(self.sitios);
-        return edit self.asignador.Resize(edit self.sitios, if hay < 4 then 4 else hay * 2);
+        return mem.TryResize(edit self.sitios, if hay < 4 then 4 else hay * 2);
     }
     // Err(-9901) si no hay sitio ni más memoria. Entonces la lista queda como estaba.
     pub fn TryPush(self: edit, valor: move T) -> Result<(), I64> with no_suspend {

@@ -139,6 +139,8 @@ pub enum At {
     /// Una constante o un valor por defecto.
     Const(u32, Span),
     Guard(Loc),
+    /// Una función de `@storage`, y por qué no puede.
+    Storage(u32, Span, &'static str),
 }
 #[derive(Clone, Debug)]
 pub struct Promise { pub who: Node, pub mask: u8, pub at: At }
@@ -516,6 +518,9 @@ pub fn check_effects(c: &mut Checker) -> Vec<Diag> {
                 _ => "no captures lo que hace algo al cerrarse, o quita lo que exige la cota".into(),
             })),
             At::Const(file, s) => out.push(*Diag::new(*file, s.start, s.end, "NX-E1316", format!("esto se calcula al compilar y {}", fx.why(p.who, first))).help("una constante solo puede calcular: ni escribe, ni lee, ni abre nada")),
+            // Con otro tipo dentro ya se dijo.
+            At::Storage(file, s, _) if out.iter().any(|d| (d.file, d.start, d.code) == (*file, s.start, "NX-E1603")) => {}
+            At::Storage(file, s, says) => out.push(*Diag::new(*file, s.start, s.end, "NX-E1603", format!("{says}, y {}", fx.why(p.who, first)))),
             At::Guard(at) => out.push(*Diag::new(at.file, at.start, at.end, "NX-E1305", format!("la condición de un caso solo mira, y {}", fx.why(p.who, first))).help("calcula el valor antes del `match`, o hazlo dentro del caso")),
         }
     }
@@ -536,6 +541,8 @@ fn reaches(c: &mut Checker, t: T, new: bool) -> bool {
             Ty::List(_) => true,
             Ty::Param(..) | Ty::Assoc { .. } | Ty::Dyn(_) => c.call_rest(t).copy & ALLOC == 0,
             Ty::Adt(a, _) if Some(a) == c.special.shared => new,
+            // Lo que haga su función al copiarlo, que puede ser reservar.
+            Ty::Adt(a, _) if c.adts[a].storage.is_some() => true,
             Ty::Adt(..) if c.is_slice(t) => false,
             Ty::Adt(a, args) => (0..c.adts[a].parts.len()).any(|v| c.parts(a, &args, v).into_iter().any(|p| go(c, p, new, seen))),
             Ty::Closure(i) => c.closures[i].caps.clone().into_iter().any(|(_, m, t)| m == CapMode::Own && go(c, t, new, seen)),

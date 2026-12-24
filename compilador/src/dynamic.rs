@@ -234,6 +234,7 @@ impl Checker {
             What::Work(tr, m) => (ALL & !mask(self.fns[self.traits[*tr].methods[m]].decl.with.as_ref()), format!("espera a `{}.{m}`, y ese trait no lo promete: escríbelo en su firma con `with`", self.traits[*tr].name)),
             What::Call => (ALL & !self.call_mask(t).unwrap_or(0), format!("llama a la función de un `{n}`, que no lo promete: pídelo en su cota con `with {{ call(…) }}`")),
             What::Hook(Hook::Close) => (if self.copyable(t) { 0 } else { (ALLOC | IO | BLOCK) & !self.call_rest(t).drop }, format!("cierra un `{n}`, y no se sabe qué hace al cerrarse: añade `Copy` a sus cotas, o recíbelo con `view`")),
+            What::Hook(Hook::Copy) => (ALLOC & !self.call_rest(t).copy, format!("copia un `{n}`, que puede reservar memoria")),
             What::Hook(_) => (ALLOC | IO | BLOCK, format!("muestra un `{n}` con el código de su tipo")),
         };
         self.dyns.made.push(Dispatch { func, ty: t, what, seen: None, bits, why });
@@ -254,6 +255,7 @@ impl Checker {
                     What::Work(_, m) => { let mut b = Build::new(0, UNIT, UNIT); b.ret(Opnd::Const(Const::Unit)); (b, format!("el trabajo de {n}.{m}")) }
                     What::Call => (self.make_call(t, &vs), format!("la función de {n}")),
                     What::Hook(Hook::Close) => (self.make_close(t), format!("Close<{n}>")),
+                    What::Hook(Hook::Copy) => (self.make_copy(t), format!("Copy<{n}>")),
                     What::Hook(_) => (self.make_show(t, &vs), format!("Format<{n}>")),
                 };
                 self.funcs[f as usize] = Some(b.finish(name));

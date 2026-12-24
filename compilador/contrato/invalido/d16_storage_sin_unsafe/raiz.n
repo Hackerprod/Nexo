@@ -1,0 +1,4 @@
+// D16 R09. `@storage` es un contrato de confianza: fuera de un `unsafe mod` no vale.
+//! NX-E1601 `storage`
+mod pila;
+fn Main() {}

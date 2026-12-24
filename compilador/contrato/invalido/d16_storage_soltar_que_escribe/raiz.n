@@ -1,0 +1,4 @@
+// D16 R13. Soltar un valor que se copia tampoco: quien recibe un `T: Copy` cuenta con que cerrarlo no hace nada.
+//! NX-E1603 `Soltar`
+unsafe mod pila;
+fn Main() { let a = pila.Nueva<I64>(); }

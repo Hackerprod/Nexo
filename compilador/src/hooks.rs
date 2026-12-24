@@ -11,7 +11,7 @@ use crate::types::*;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Hook { Close, Eq, Cmp, Hash, Format, Print }
+pub enum Hook { Close, Eq, Cmp, Hash, Format, Print, Copy, /** Un `Shared` compartido pasa a ser una copia propia. */ Unique }
 
 #[derive(Default)]
 pub struct Hooks {
@@ -60,6 +60,8 @@ impl Checker {
         for inst in &mut code {
             let (h, l, args) = match &*inst {
                 Inst::Drop(p) => (Hook::Close, None, vec![p.clone()]),
+                Inst::Copy(l, p) => (Hook::Copy, Some(*l), vec![p.clone()]),
+                Inst::Unique(p) => (Hook::Unique, None, vec![p.clone()]),
                 Inst::Eq(l, p, q) => (Hook::Eq, Some(*l), vec![p.clone(), q.clone()]),
                 Inst::Cmp(l, p, q) => (Hook::Cmp, Some(*l), vec![p.clone(), q.clone()]),
                 Inst::Hash(l, p) => (Hook::Hash, Some(*l), vec![p.clone()]),
@@ -69,6 +71,7 @@ impl Checker {
             };
             let t = self.place_ty(&locals, &args[0]);
             let Some(g) = self.hook(h, t) else { continue };
+            if h == Hook::Copy && g as usize == f && args[0] == Place::local(0) { self.copies_itself(t); }
             let l = l.unwrap_or_else(|| { locals.push(Local { ty: UNIT, is_ref: false, name: None }); locals.len() as L - 1 });
             *inst = Inst::Call(l, g, args.into_iter().map(Arg::Ref).collect());
         }
@@ -77,6 +80,7 @@ impl Checker {
     }
     /// La función que cierra un `t`, si su tipo la escribió.
     pub fn closer(&mut self, t: T) -> Option<Node> {
+        if let Ty::Adt(a, _) = self.types.get(t) && let Some(x) = self.adts[*a].storage { return Some(Node::Fn(x.drop)); }
         match self.conforms(t, self.lang.resource, &[]) { Some(Conf::Impl(i, _)) => self.methods[i].fns.get("Close").map(|f| Node::Fn(*f)), _ => None }
     }
 
@@ -102,6 +106,9 @@ impl Checker {
     fn direct(&mut self, h: Hook, t: T) -> Option<F> {
         let Ty::Adt(a, _) = *self.types.get(t) else { return None };
         let (tr, cap) = match h {
+            Hook::Copy => return self.storage_hook(t, true),
+            Hook::Unique => return None,
+            Hook::Close if self.adts[a].storage.is_some() => return self.storage_hook(t, false),
             Hook::Close => (self.lang.resource, None),
             Hook::Eq => (self.cap_trait(Cap::PartialEq), Some(Cap::PartialEq)),
             Hook::Cmp => (self.cap_trait(Cap::Order), Some(Cap::Order)),
@@ -116,6 +123,7 @@ impl Checker {
     }
     pub fn closes(&mut self, t: T) -> bool {
         let r = self.lang.resource;
+        if matches!(self.types.get(t), Ty::Adt(a, _) if self.adts[*a].storage.is_some()) { return true; }
         matches!(self.types.get(t), Ty::Adt(..)) && matches!(self.conforms(t, r, &[]), Some(Conf::Impl(..)))
     }
 
@@ -182,13 +190,16 @@ impl Checker {
             }).collect(),
             // Solo se cierra o se muestra, y eso lo hace `dynamic.rs`.
             Ty::Dyn(_) => self.variants(t).into_iter().enumerate().map(|(v, x)| vec![(Proj::Payload(v as u32, 0), x)]).collect(),
-            Ty::Closure(c) if h == Hook::Close => vec![self.closures[c].caps.iter().enumerate().filter(|(_, c)| c.1 == CapMode::Own).map(|(i, c)| (Proj::Field(i as u32), c.2)).collect()],
+            Ty::Closure(c) if matches!(h, Hook::Close | Hook::Copy) => vec![self.closures[c].caps.iter().enumerate().filter(|(_, c)| c.1 == CapMode::Own).map(|(i, c)| (Proj::Field(i as u32), c.2)).collect()],
             Ty::Gen(f, _) if h == Hook::Close => vec![self.funcs.get(f as usize).and_then(Option::as_ref).map_or(vec![], |f| f.locals.iter().enumerate().filter(|(_, l)| !l.is_ref).map(|(i, l)| (Proj::Field(i as u32), l.ty)).collect())],
             _ => vec![],
         }
     }
     fn custom(&mut self, h: Hook, t: T, seen: &mut HashSet<T>) -> bool {
-        if self.is_dyn(t) { return matches!(h, Hook::Close | Hook::Format | Hook::Print); }
+        // Solo un `@storage` se copia a su manera.
+        if h == Hook::Copy && (!self.adts.iter().any(|a| a.storage.is_some()) || self.types.scalar(t) || matches!(self.types.get(t), Ty::Adt(a, _) if [self.special.shared, self.special.common].contains(&Some(*a)))) { return false; }
+        if h == Hook::Unique { let e = self.inside_ty(t, &Proj::Field(0)); return self.custom(Hook::Copy, e, seen); }
+        if self.is_dyn(t) { return matches!(h, Hook::Close | Hook::Format | Hook::Print) || h == Hook::Copy && self.copyable(t); }
         // Lo que lleve dentro lo suelta quien lo hizo: `Drop` sabe encontrarlo.
         if let Ty::Future(..) = self.types.get(t) { return h == Hook::Close; }
         if !seen.insert(t) { return false; }
@@ -200,6 +211,7 @@ impl Checker {
 
     /// La función que hace `h` sobre `t`, o `None` si basta con la del lenguaje.
     pub fn hook(&mut self, h: Hook, t: T) -> Option<F> {
+        if self.is_dyn(t) && h == Hook::Copy && !self.custom(h, t, &mut HashSet::new()) { return None; }
         if self.is_dyn(t) && h != Hook::Print { return Some(self.dispatch(t, What::Hook(h))); }
         if let Ty::Future(..) = self.types.get(t) { return None; }
         if let Some(f) = self.hooks.made.get(&(h, t)) { return *f; }
@@ -215,6 +227,8 @@ impl Checker {
             Hook::Cmp => self.make_cmp(t),
             Hook::Hash => self.make_hash(t),
             Hook::Format => self.make_format(t),
+            Hook::Copy => self.make_copy(t),
+            Hook::Unique => self.make_unique(t),
             Hook::Print => {
                 let mut b = Build::new(1, t, UNIT);
                 let s = b.local(STRING);
@@ -249,6 +263,54 @@ impl Checker {
         b.land(out);
     }
 
+    /// Copia en `to` lo que hay en `p`.
+    fn copy_piece(&mut self, b: &mut Build, p: Place, t: T) -> L {
+        let to = b.local(t);
+        b.emit(match self.hook(Hook::Copy, t) { Some(f) => Inst::Call(to, f, vec![Arg::Ref(p)]), None => Inst::Copy(to, p) });
+        to
+    }
+    /// Un valor nuevo con una copia de cada parte.
+    pub fn make_copy(&mut self, t: T) -> Build {
+        let mut b = Build::new(1, t, t);
+        let (me, out) = (Place::local(0), b.local(t));
+        if let Some(e) = self.items(t) {
+            let list = matches!(self.types.get(t), Ty::List(_));
+            b.emit(if list { Inst::MakeList(out, vec![]) } else { Inst::MakeStruct(out, vec![]) });
+            let n = b.local(I64);
+            b.emit(Inst::Len(n, me.clone()));
+            self.each(&mut b, n, |s, b, i| {
+                let x = s.copy_piece(b, part(&me, Proj::Index(num(i))), e);
+                b.emit(if list { Inst::Push(Place::local(out), num(x)) } else { Inst::Store(part(&Place::local(out), Proj::Index(num(i))), num(x)) });
+            });
+        } else {
+            let several = self.is_dyn(t) || matches!(self.types.get(t), Ty::Adt(a, _) if self.adts[*a].is_enum());
+            if several && self.pieces(Hook::Copy, t).is_empty() { b.emit(Inst::Fault(Opnd::Const(Const::Str("nadie crea un valor de este `dyn`".into())))); return b; }
+            let closure = matches!(self.types.get(t), Ty::Closure(_));
+            self.by_variant(&mut b, t, Hook::Copy, |s, b, v, ps| {
+                let xs: Vec<Opnd> = ps.into_iter().map(|(x, t)| num(s.copy_piece(b, part(&Place::local(0), x), t))).collect();
+                b.emit(if several { Inst::MakeEnum(out, v as u32, xs) } else if closure { Inst::MakeClosure(out, xs.into_iter().map(Arg::Val).collect()) } else { Inst::MakeStruct(out, xs) });
+            });
+        }
+        b.ret(num(out));
+        b
+    }
+    fn make_unique(&mut self, t: T) -> Build {
+        let mut b = Build::new(1, t, UNIT);
+        let (me, c) = (Place::local(0), b.local(BOOL));
+        b.emit(Inst::Alone(c, me.clone()));
+        b.emit(Inst::Un(c, Un::Not, num(c), BOOL));
+        let alone = b.unless(c);
+        let inner = part(&me, Proj::Field(0));
+        let e = self.inside_ty(t, &Proj::Field(0));
+        let (x, new) = (self.copy_piece(&mut b, inner, e), b.local(t));
+        b.emit(Inst::MakeStruct(new, vec![num(x)]));
+        self.close_piece(&mut b, me.clone(), t);
+        b.emit(Inst::Store(me, num(new)));
+        b.land(alone);
+        b.ret(Opnd::Const(Const::Unit));
+        b
+    }
+
     pub fn make_close(&mut self, t: T) -> Build {
         let mut b = Build::new(1, t, UNIT);
         let me = Place::local(0);
@@ -256,7 +318,7 @@ impl Checker {
         b.emit(Inst::Live(c, me.clone()));
         let dead = b.unless(c);
         // Lo que tienen varios lo cierra el último.
-        if let Ty::Adt(a, _) = self.types.get(t) && Some(*a) == self.special.common { b.emit(Inst::Last(c, me.clone())); let more = b.unless(c); let e = self.inside_ty(t, &Proj::Field(0)); self.close_piece(&mut b, part(&me, Proj::Field(0)), e); b.emit(Inst::Drop(me)); b.land(more); b.land(dead); b.ret(Opnd::Const(Const::Unit)); return b; }
+        if let Ty::Adt(a, _) = self.types.get(t) && [self.special.common, self.special.shared].contains(&Some(*a)) { b.emit(Inst::Last(c, me.clone())); let more = b.unless(c); let e = self.inside_ty(t, &Proj::Field(0)); self.close_piece(&mut b, part(&me, Proj::Field(0)), e); b.emit(Inst::Drop(me)); b.land(more); b.land(dead); b.ret(Opnd::Const(Const::Unit)); return b; }
         if let Some(f) = self.direct(Hook::Close, t) { let u = b.local(UNIT); b.emit(Inst::Call(u, f, vec![Arg::Ref(me.clone())])); }
         // Una lista de región cierra sus elementos, y su memoria se queda en la región.
         let list = match self.types.get(t) { _ if let Some(e) = self.items(t) => Some((e, me.clone())), Ty::Adt(a, x) if Some(*a) == self.special.regional => Some((x[0], part(&me, Proj::Field(0)))), _ => None };

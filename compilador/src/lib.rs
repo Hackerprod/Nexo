@@ -33,6 +33,7 @@ mod raw;
 pub mod repl;
 pub mod rt;
 mod split;
+mod storage;
 mod tasks;
 mod tls;
 pub mod session;

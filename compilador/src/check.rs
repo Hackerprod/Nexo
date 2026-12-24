@@ -102,6 +102,15 @@ pub struct AdtInfo {
     /// Struct: un único grupo con los campos. Enum: uno por variante.
     pub parts: Vec<Vec<T>>,
     pub derives: Vec<Cap>,
+    pub storage: Option<Storage>,
+}
+/// Lo que dijo `@storage`, ya resuelto, con los parámetros del struct.
+#[derive(Clone, Copy)]
+pub struct Storage {
+    pub element: T,
+    /// Las funciones que lo copian y lo sueltan.
+    pub copy: usize,
+    pub drop: usize,
 }
 impl AdtInfo {
     pub fn is_enum(&self) -> bool { matches!(self.decl.body, AdtBody::Enum(_)) }
@@ -1003,7 +1012,7 @@ impl Checker {
                         }
                     }
                     self.add_item(m, &a.name, Item::Adt(self.adts.len()), a.public)?;
-                    self.adts.push(AdtInfo { decl: Rc::new(a), module: m, owner, parts: vec![], derives });
+                    self.adts.push(AdtInfo { decl: Rc::new(a), module: m, owner, parts: vec![], derives, storage: None });
                 }
                 Decl::Const { name, public, ty, value } => {
                     self.add_item(m, &name, Item::Const(self.consts.len()), public)?;
@@ -1070,6 +1079,7 @@ impl Checker {
                 AdtBody::Enum(vs) => for v in vs { parts.push(v.payload.iter().map(|t| { let x = self.ty(t, &e)?; self.no_slice(m, t.span, x, "guardarse en una variante").map(|()| x) }).collect::<R<Vec<_>>>()?); }
             }
             self.adts[a].parts = parts;
+            if let Some(x) = &d.storage { self.adts[a].storage = Some(self.find_storage(x, &e)?); }
         }
         self.check_layouts()?;
         for a in 0..self.adts.len() { self.check_growth(a)?; }
@@ -1225,6 +1235,7 @@ impl Checker {
         for (i, m, span, spans) in late { self.check_impl(i, m, span, &spans)?; }
         self.check_dyns()?;
         for a in 0..self.adts.len() {
+            self.check_storage(a)?;
             let (d, m) = (self.adts[a].decl.clone(), self.adts[a].module);
             if let (AdtBody::Struct(fs), true) = (&d.body, d.decoded) {
                 // Un campo con `@json(skip)` no está en el JSON, y al leer algo tiene que valer.
@@ -2007,7 +2018,7 @@ impl Checker {
     pub fn list(&mut self, t: T) -> T { self.types.add(Ty::List(t)) }
 
     pub fn has_cap(&mut self, t: T, c: Cap) -> bool { self.cap(t, c, &mut HashSet::new()) }
-    fn cap(&mut self, t: T, c: Cap, seen: &mut HashSet<T>) -> bool {
+    pub(crate) fn cap(&mut self, t: T, c: Cap, seen: &mut HashSet<T>) -> bool {
         // Un valor así no llega a existir: `local` lo rechaza.
         if self.oversized(t) { return true; }
         match self.types.get(t).clone() {
@@ -2017,6 +2028,7 @@ impl Checker {
             Ty::Adt(a, args) => {
                 if !seen.insert(t) { return true; }
                 if let AdtBody::Handle(close) = &self.adts[a].decl.body { return close.is_none() && matches!(c, Cap::Copy | Cap::PartialEq); }
+                if c == Cap::Copy && let Some(x) = self.adts[a].storage { return self.storage_copies(a, x, &args, seen); }
                 // Copiarlo da otra puerta al mismo valor.
                 if c == Cap::Copy && Some(a) == self.special.common { return true; }
                 if c == Cap::Copy && (self.is_slice(t) || self.closes(t) || [self.special.view, self.special.regional, self.special.raw].contains(&Some(a))) { return false; }
@@ -2033,6 +2045,7 @@ impl Checker {
     pub fn lacks(&mut self, t: T, c: Cap) -> T {
         let inner = match self.types.get(t).clone() {
             Ty::List(e) => vec![e],
+            Ty::Adt(a, args) if c == Cap::Copy && let Some(x) = self.adts[a].storage => vec![self.of_storage(a, x.element, &args)],
             Ty::Adt(a, args) if self.adts[a].derives.contains(&c) => (0..self.adts[a].parts.len()).flat_map(|v| self.parts(a, &args, v)).collect(),
             _ => vec![],
         };

@@ -1,7 +1,6 @@
 // Lo que tarda la lista de este ejemplo frente a la `List` del compilador. De cada cosa cuenta la vuelta más rápida.
 // nexo build medir.n && ./medir
 unsafe mod lista;
-use std.alloc;
 use std.time;
 
 struct Ficha {
@@ -45,7 +44,7 @@ fn Numeros(m: edit Medida, n: view I64) -> I64 {
     }
     edit m.Acaba("añadir enteros");
     edit m.Empieza();
-    var b = lista.Nueva<I64, alloc.Heap>(alloc.Heap());
+    var b = lista.Nueva<I64>();
     for i in 0..<n {
         edit b.Push(i);
     }
@@ -90,6 +89,18 @@ fn Numeros(m: edit Medida, n: view I64) -> I64 {
     }
     edit m.Acaba("");
     edit m.Empieza();
+    {
+        let c = [a, a];
+        s += c[s % 2].Len();
+    }
+    edit m.Acaba("copiar entera, dos veces");
+    edit m.Empieza();
+    {
+        let c = [b, b];
+        s += c[s % 2].Len();
+    }
+    edit m.Acaba("");
+    edit m.Empieza();
     while Len(a) > 0 {
         match Pop(edit a) {
             Some(x) => {
@@ -128,7 +139,7 @@ fn Textos(m: edit Medida, n: view I64) -> I64 {
     edit m.Acaba("textos: añadir, mirar y cerrar");
     edit m.Empieza();
     {
-        var b = lista.Nueva<String, alloc.Heap>(alloc.Heap());
+        var b = lista.Nueva<String>();
         for i in 0..<n {
             edit b.Push(palabras[i % 3]);
         }
@@ -152,7 +163,7 @@ fn Textos(m: edit Medida, n: view I64) -> I64 {
     edit m.Acaba("recursos: añadir y cerrar");
     edit m.Empieza();
     {
-        var b = lista.Nueva<Ficha, alloc.Heap>(alloc.Heap());
+        var b = lista.Nueva<Ficha>();
         for i in 0..<n {
             edit b.Push(Ficha(i));
         }

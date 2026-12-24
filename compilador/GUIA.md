@@ -1932,9 +1932,39 @@ extend Pila<T> {
 | `mem.OffsetOf<T>("campo")` | En qué byte de un struct empieza ese campo. En cualquier módulo |
 
 `unsafe` no quiere decir que se deje de mirar. Leer un sitio vacío, llenarlo dos veces, salirse del bloque o devolverlo con
-valores dentro para el programa y dice dónde, también en un ejecutable. Un bloque no se copia, y mientras se mira un valor nadie
-puede sacarlo. Las operaciones entre sí van una a una: `mem.Init(edit b, 0, mem.Take(edit b, 1))` presta `b` dos veces y se
+valores dentro para el programa y dice dónde, también en un ejecutable. Un bloque suelto no se copia, y mientras se mira un valor
+nadie puede sacarlo. Las operaciones entre sí van una a una: `mem.Init(edit b, 0, mem.Take(edit b, 1))` presta `b` dos veces y se
 rechaza; guarda antes lo que sacas con `let`.
+
+### Que se copie como las del lenguaje
+
+`Pila` no se copia, porque un bloque no se copia: solo se entrega con `move`. Con `@storage` dices cómo se copia y cómo se suelta, y desde
+entonces `let b = a;` da otra pila independiente:
+
+```
+@storage(element: T, copy: Copiar, drop: Soltar)
+pub struct Pila<T> {
+    sitios: mem.RawAllocation<T>;
+}
+
+fn Copiar<T: Copy>(x: view Pila<T>) -> Pila<T> {
+    var sitios = mem.Allocate<T>(mem.Capacity(x.sitios));
+    for i in 0..<mem.Filled(x.sitios) { mem.Init(edit sitios, i, x.sitios[i]); }
+    return Pila(move sitios);
+}
+fn Soltar<T>(x: edit Pila<T>) {}
+```
+
+- `Copiar` y `Soltar` son funciones normales del mismo módulo, con justo esas firmas. El compilador llama a `Copiar` donde el
+  programa copia el valor, también si va dentro de una lista, un struct o una closure, y a `Soltar` cuando se acaba. Lo que `Soltar` deje
+  en los bloques se cierra solo después, así que muchas veces no tiene nada que hacer.
+- `Pila<T>` se copia cuando se copia `T`. Una pila de recursos sigue sin copiarse, y `let b = a;` lo dice con `NX-E0201`.
+- `Copiar` puede reservar memoria, y eso cuenta para `no_alloc` donde se copia, pero no leer ni escribir nada de fuera. `Soltar`, si
+  `T` se copia, tampoco puede reservar.
+- El struct solo lleva bloques de `T`, `RawHandle` que lleven a ellos, números y `Bool`. Va en un `unsafe mod`, y no puede tener además
+  `impl Resource`.
+
+El compilador mira todo eso, pero no que `Copiar` copie de verdad todos los elementos: eso es cosa de quien lo escribe.
 
 ### De dónde sale la memoria
 
@@ -1970,7 +2000,7 @@ impl<T> Resource for Comun<T> {
 El ejemplo entero está en `contrato/valido/d16_varios_duenos`. Si basta con un valor que se separa al cambiarlo, ya está
 `Shared`; y si varias tareas lo cambian, `task.Mutex`.
 
-`ejemplos/lista` es una lista completa hecha así, con sus dos asignadores, y `medir.n`, a su lado, la compara con `List`.
+`ejemplos/lista` es una lista completa hecha así, que se copia como `List`, y `medir.n`, a su lado, la compara con `List`.
 
 ## Librerías de C
 

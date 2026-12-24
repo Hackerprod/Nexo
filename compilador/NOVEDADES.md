@@ -60,6 +60,9 @@
   `vistos.FetchAdd(1)`. También con un sitio de un bloque. Guía: «Varias cosas a la vez».
 - En la memoria a mano, `b[0..<n]` da un `Slice` de esos sitios, `mem.Disown` y `mem.Adopt` dejan que un bloque tenga varios dueños, y
   `mem.OffsetOf<T>("campo")` dice dónde empieza un campo.
+- **`@storage`**: una colección propia que se copia con `let b = a;`, como las del lenguaje. Encima del struct,
+  `@storage(element: T, copy: Copiar, drop: Soltar)` dice qué guarda y con qué funciones se copia y se suelta. Se copia si se copia lo que
+  guarda. Guía: «Que se copie como las del lenguaje»; ejemplo: `ejemplos/lista`.
 - Una constante que lleve un `task.Mutex` se rechaza diciendo por qué. Antes decía que el valor era demasiado grande.
 
 **Arreglado**

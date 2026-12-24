@@ -1,0 +1,10 @@
+use std.mem;
+
+@storage(element: T, copy: Copiar, drop: Soltar)
+pub struct Pila<T> {
+    sitios: mem.RawAllocation<T>;
+}
+
+pub fn Nueva<T>() -> Pila<T> with no_block, no_suspend, no_io { return Pila(mem.Allocate<T>(4)); }
+fn Copiar<T: Copy>(x: view Pila<T>, n: view I64) -> Pila<T> { return Nueva(); }
+fn Soltar<T>(x: edit Pila<T>) {}
