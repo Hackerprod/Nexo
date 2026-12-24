@@ -75,6 +75,9 @@ Los programas sin `nexo.toml` no cambian en nada.
 
 - Dar en la misma llamada algo con `edit` y una función escrita ahí mismo que lo lee: `Cambiar(edit xs, fn() { Print(xs); })`.
   Leía la lista mientras otro la cambiaba, y podía leer memoria ya soltada. Guarda antes una copia de lo que necesite.
+- Si tu programa añadía con `extend` a una lista, un texto, un entero o un mapa un método que ahora trae la biblioteca (`Map`,
+  `Filter`, `SortBy`, `Graphemes`, `ToBytes`, `Edit`, `EditOr`, `View`…), gana el de la biblioteca, como con los que ya
+  había. Cambia el nombre del tuyo.
 
 **Corregido**
 
