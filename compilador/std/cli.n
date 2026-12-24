@@ -372,7 +372,7 @@ extend Command {
         return RawExit("error: {why}\n{self.UsageAs(who)}\nMás ayuda: {who} --help", 2, false);
     }
 
-    fn Unknown(self: view, who: view String, written: view String) -> I64 {
+    fn Unknown(self: view, who: view String, written: view String, whole: view String) -> I64 {
         var names: Array<String> = [];
         for s in self.specs {
             if not s.positional {
@@ -380,7 +380,11 @@ extend Command {
             }
         }
         edit names.Push("--help");
-        let near = Nearest(written, names);
+        // `-nombre` en vez de `--nombre` se parece más por entero que por su primera letra.
+        var near = Nearest(whole, names);
+        if near.IsEmpty() {
+            near = Nearest(written, names);
+        }
         let hint = if near.IsEmpty() then "" else "; ¿querías decir `{near}`?";
         return self.Wrong(who, "no existe la opción `{written}`{hint}");
     }
@@ -421,7 +425,7 @@ extend Command {
                 }
                 match self.Find(name) {
                     None => {
-                        return Err(self.Unknown(who, "--{name}"));
+                        return Err(self.Unknown(who, "--{name}", "--{name}"));
                     },
                     Some(k) => {
                         let s = self.specs[k];
@@ -465,7 +469,7 @@ extend Command {
                     at = end;
                     match self.FindShort(letter) {
                         None => {
-                            return Err(self.Unknown(who, "-{letter}"));
+                            return Err(self.Unknown(who, "-{letter}", "-{letters}"));
                         },
                         Some(k) => {
                             let s = self.specs[k];
@@ -662,7 +666,11 @@ fn Checked(s: view Spec, value: view String, shown: view String, disk: view Bool
     match s.kind {
         Kind.Int => {
             var n = 0;
-            if ParseI64(value, edit n) != 0 {
+            let failed = ParseI64(value, edit n);
+            if failed == -9102 {
+                return Err("{shown} es un entero demasiado grande: `{value}`");
+            }
+            if failed != 0 {
                 return Err("{shown} tiene que ser un entero, y es `{value}`");
             }
             match s.low {

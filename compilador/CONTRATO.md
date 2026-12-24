@@ -72,7 +72,7 @@ columna de la derecha dice qué prueba lo sostiene o qué falta.
 | `nexo lsp` y servidor incremental | Aplazado por el propietario | El servidor está en la rama `lsp`, sin unir |
 | Más puentes con otros lenguajes | Aplazado por el propietario | Python se queda en el mínimo de esta fase, y las librerías de C, como están |
 | Leer y escribir JSON derivado para structs y colecciones (T20) | Hecho | Filas de T20 de arriba. Falta cambiar el nombre de un campo o dejarlo fuera, que está en la lista de F3 |
-| Línea de órdenes con ayuda y argumentos | A medias | `std.cli` da los argumentos. Falta declararlos, y que la ayuda y los errores salgan solos |
+| Línea de órdenes con ayuda y argumentos | Hecho | Filas de `std.cli` en «Biblioteca esencial» |
 | Registro básico en la consola | Falta | No hay `std.log` |
 | Listas que se copian solo al cambiarlas (D09, T18) | A medias | Los textos comparten memoria con un contador; las listas se copian enteras. Falta también comparar con un contador siempre atómico |
 | La caché se invalida cuando debe (T09) | No aplica todavía | No hay caché: cada orden compila todo. `nexo.lock` avisa si cambia una dependencia |
@@ -104,6 +104,20 @@ estable, así que un solo archivo vale para todas. La variante sin GIL y los sub
 
 Todo se copia: ningún puntero sobrevive a la llamada. Se añadieron a lo pedido listas y `None`, también por copia: sin ellas no se
 podía pasar una serie de números.
+
+## Biblioteca esencial: §6.7 y T24
+
+Los módulos que el roadmap promete en la distribución, escritos en Nexo. Como en las tablas de arriba, el estado sale de
+ejecutar los programas de `contrato/` en los dos motores; `tests/cli.rs` llama además a programas de verdad con sus
+argumentos.
+
+| Regla | Qué exige | Estado | Programas |
+|---|---|---|---|
+| T24 | `std.cli`: opciones largas y cortas, juntas, con `=`, repetidas, con valor por defecto, y argumentos por orden | CUMPLE | `t24_cli_leer` `t24_cli_ordenes` |
+| T24 | `std.cli`: cada argumento que no vale se explica, con cómo se usa, y termina con código 2 | CUMPLE | `t24_cli_errores` `t24_cli_uso_que_no_vale` `t24_cli_rutas` |
+| T24 | `std.cli`: la ayuda sale sola de lo declarado y termina con código 0; `cli.Exit` da el código que se pida, sin saltarse la limpieza | CUMPLE | `t24_cli_ayuda` `t24_cli_ayuda_sale` `t24_cli_codigo_de_salida` |
+| T21 y T24 | `std.cli` con acentos, eñes y otros alfabetos en nombres, letras y valores | CUMPLE | `t24_cli_unicode` |
+| T24 | `std.cli`: declarar o pedir mal es un fallo del programa, señalado donde se escribió | CUMPLE | `t24_cli_mal_declarado` `t24_cli_valor_sin_declarar` |
 
 ## F3: control de la memoria
 

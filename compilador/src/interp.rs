@@ -120,9 +120,10 @@ pub fn evaluate(p: &Program, f: F) -> Result<Lit, Failed> {
 /// Dónde se señala un fallo: una comprobación de `std.test` falla donde se escribió, no dentro
 /// de la biblioteca.
 fn blamed(p: &Program, at: Loc, stack: &[Frame]) -> Loc {
-    if Some(at.file) != crate::stdlib::test_file(p) { return at; }
+    let blamed = crate::stdlib::blamed_files(p);
+    if !blamed.contains(&at.file) { return at; }
     let callers = stack.iter().rev().filter_map(|f| p.funcs[f.func as usize].locs.get(f.pc.wrapping_sub(1)));
-    callers.copied().find(|l| l.file != at.file).unwrap_or(at)
+    callers.copied().find(|l| !blamed.contains(&l.file)).unwrap_or(at)
 }
 
 /// Ejecuta el programa y devuelve su código de salida.

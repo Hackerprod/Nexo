@@ -1,0 +1,9 @@
+// T24. Declarar mal es un fallo del programa: para donde se declaró y dice qué está mal.
+//~ fallo: cli: `-f` es de `forzar` y de `final` en t24_cli_mal_declarado.n:8:10
+//x 101
+use std.cli;
+fn Main() {
+    var c = cli.New("copia");
+    edit c.Flag("forzar", short: "f");
+    edit c.Flag("final", short: "f");
+}
