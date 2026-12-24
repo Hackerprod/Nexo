@@ -1813,7 +1813,9 @@ impl<'c> Lower<'c> {
                         let Item::Adt(a) = it else { unreachable!() };
                         if self.c.static_method(self.module, a, &n.name).is_some() { return Ok(None); }
                         let kind = if self.c.adts[a].is_enum() { "una variante" } else { "una función" };
-                        self.err(n.span, "NX-E0101", format!("`{}` no tiene {kind} `{}`", self.c.adts[a].decl.name.name, n.name))
+                        let d = self.diag(n.span, "NX-E0101", format!("`{}` no tiene {kind} `{}`", self.c.adts[a].decl.name.name, n.name));
+                        let has = match &self.c.adts[a].decl.body { AdtBody::Enum(vs) => vs.iter().map(|v| v.name.name.clone()).collect(), _ => self.c.statics_of(self.module, a) };
+                        Err(crate::diag::offer(d, &n.name, &has))
                     }
                 },
                 _ => Ok(None),

@@ -91,14 +91,7 @@ pub fn Lista(largo: view I64 = 4096) -> EnLista {
 }
 
 fn ATexto(letras: view Bytes) -> Result<String, Motivo> {
-    match letras.ToText() {
-        Ok(t) => {
-            return Ok(t.Trim());
-        },
-        Err(_) => {
-            return Err(Motivo.NoEsTexto);
-        }
-    }
+    return Ok(letras.ToText().OrErr(Motivo.NoEsTexto)?.Trim());
 }
 
 impl Campos for EnLista {
@@ -154,9 +147,7 @@ impl<R: Region> Campos for EnRegion<R> {
         edit self.cortes.Clear();
         edit self.cortes.Push(0);
         for i in desde..<hasta {
-            if (edit self.letras.TryPush(datos[i])).IsErr() {
-                return Err(Motivo.LineaLarga);
-            }
+            (edit self.letras.TryPush(datos[i])).OrErr(Motivo.LineaLarga)?;
             if datos[i] == puntoYComa {
                 edit self.cortes.Push(self.letras.Len());
             }

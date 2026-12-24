@@ -56,8 +56,8 @@ impl Lower<'_> {
                 if v.ty == NEVER { out[k] = Some(IArg::Val(Opnd::Const(Const::Unit))); continue; }
                 self.matches(&v, *pt, known, o, sol, e.span)?;
                 if known.is_none() { late.push((*pt, v.clone(), e.span)); }
-                let VK::Place(p) = v.k else { return self.err(x.span, "NX-E0105", "`edit` va delante de una variable, un campo o un elemento"); };
-                if v.temp { return self.err(x.span, "NX-E0105", "`edit` va delante de una variable, un campo o un elemento"); }
+                let VK::Place(p) = v.k else { return self.err(x.span, "NX-E0105", "`edit` va delante de una variable, un campo o un elemento").help2("si es un valor nuevo, guárdalo antes: `var x = …;` y `edit x`"); };
+                if v.temp { return self.err(x.span, "NX-E0105", "`edit` va delante de una variable, un campo o un elemento").help2("si es un valor nuevo, guárdalo antes: `var x = …;` y `edit x`"); }
                 self.can_edit(&p, x.span)?;
                 self.borrows.push(Borrow { place: p.clone(), excl: false, why: "otro argumento lo va a modificar", owner: None });
                 lent.push((p.clone(), true, x.span));
@@ -225,8 +225,8 @@ impl Lower<'_> {
     fn edit_arg(&mut self, a: &Arg, snapshot: bool, s: Span) -> Out<(Place, T)> {
         let ExprKind::Access(Mode::Edit, x) = &a.value.kind else { return self.err(a.value.span, "NX-E0111", "esta función modifica su primer argumento").help2("escribe `edit` delante"); };
         let v = self.place_expr(x, snapshot)?;
-        let VK::Place(p) = v.k else { return self.err(s, "NX-E0105", "`edit` va delante de una variable, un campo o un elemento"); };
-        if v.temp { return self.err(x.span, "NX-E0105", "`edit` va delante de una variable, un campo o un elemento"); }
+        let VK::Place(p) = v.k else { return self.err(s, "NX-E0105", "`edit` va delante de una variable, un campo o un elemento").help2("si es un valor nuevo, guárdalo antes: `var x = …;` y `edit x`"); };
+        if v.temp { return self.err(x.span, "NX-E0105", "`edit` va delante de una variable, un campo o un elemento").help2("si es un valor nuevo, guárdalo antes: `var x = …;` y `edit x`"); }
         self.can_edit(&p, x.span)?;
         Ok((p, v.ty))
     }

@@ -18,12 +18,5 @@ pub fn Resumir(datos: view Bytes, maxRechazos: view I64 = 1000, lineaMax: view I
     if resumen.Lleno() {
         return Err("hay más de {maxRechazos} líneas malas");
     }
-    match informe.Json(resumen) {
-        Ok(texto) => {
-            return Ok(texto);
-        },
-        Err(_) => {
-            return Err("no se pudo escribir el JSON");
-        }
-    }
+    return informe.Json(resumen).OrErr("no se pudo escribir el JSON");
 }

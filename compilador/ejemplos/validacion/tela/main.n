@@ -110,7 +110,19 @@ fn Pintar(c: view Cuadro, lado: view I64) -> Bytes {
     return JoinArrays("P5\n{lado} {lado}\n255\n".ToBytes(), pixeles);
 }
 
+/// Cierra el canal al irse quien recibe, también si se va por un error: si no, quien envía esperaría para siempre.
+struct Receptor {
+    cuadros: Channel<Cuadro>;
+}
+
+impl Resource for Receptor {
+    fn Close(self: edit) {
+        self.cuadros.Close();
+    }
+}
+
 async fn Dibujar(carpeta: move Option<String>, cuadros: move Channel<Cuadro>) -> Result<I64, I64> {
+    let receptor = Receptor(cuadros);
     var n = 0;
     while true {
         match await cuadros.Receive() {
