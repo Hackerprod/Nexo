@@ -417,10 +417,10 @@ extend Map<K, V> {
         return self.Get(key).Or(default);
     }
     // Pasa el valor a `action` para que lo mire o lo cambie donde está, sin copiarlo. Dicen si estaba la clave.
-    pub fn View<F: Call(view V) -> ()>(self: view, key: view K, action: move F) -> Bool {
+    pub fn View<F: CallMut(view V) -> ()>(self: view, key: view K, action: move F) -> Bool {
         let entry = self.Find(key);
         if entry < 0 { return false; }
-        match self.values[entry] { Some(value) => { action(value); }, None => { } }
+        match self.values[entry] { Some(value) => { edit action(value); }, None => { } }
         return true;
     }
     pub fn Edit<F: CallMut(edit V) -> ()>(self: edit, key: view K, action: move F) -> Bool {

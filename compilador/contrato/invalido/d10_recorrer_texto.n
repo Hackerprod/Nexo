@@ -1,0 +1,3 @@
+// D10. Un texto no se recorre sin decir por qué unidades.
+//! NX-E1501 `t`
+fn Main() { let t = "hola"; for l in t { Print(l); } }

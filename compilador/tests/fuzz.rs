@@ -108,11 +108,16 @@ impl Gen {
         match t {
             T::Int(k) => {
                 if deep == 0 { return self.lit(k); }
-                match self.r.below(16) {
+                match self.r.below(20) {
                     0..=4 => self.lit(k),
                     5..=8 => { let op = *self.r.pick(&["Add", "Sub", "Mul"]); let how = *self.r.pick(&["Wrapping", "Saturating"]); let (a, b) = (self.expr(t, deep - 1), self.expr(t, deep - 1)); format!("({a}).{how}{op}({b})") }
                     9 => { let op = *self.r.pick(&["+", "-", "*", "/", "%"]); let (a, b) = (self.expr(t, deep - 1), self.expr(t, deep - 1)); format!("({a} {op} {b})") }
                     10 => { let op = *self.r.pick(&["Add", "Sub", "Mul"]); let (a, b, c) = (self.expr(t, deep - 1), self.expr(t, deep - 1), self.lit(k)); format!("Bien(({a}).Try{op}({b}), {c})") }
+                    // Se queda con los bits bajos, así que no falla. Los bits, solo sin signo.
+                    15 => { let from = *self.r.pick(&["I64", "I32", "U8", "U64", "I8"]); let how = *self.r.pick(&["Wrapping", "Saturating"]); let e = self.typed(&T::Int(from), deep - 1); format!("({e}).{how}{k}()") }
+                    16 if k.starts_with('U') => { let op = *self.r.pick(&["BitAnd", "BitOr", "BitXor"]); let (a, b) = (self.typed(t, deep - 1), self.expr(t, deep - 1)); format!("({a}).{op}({b})") }
+                    17 if k.starts_with('U') => { let (op, n) = (*self.r.pick(&["ShiftLeft", "ShiftRight", "RotateLeft", "RotateRight"]), self.r.below(8)); let a = self.typed(t, deep - 1); format!("({a}).{op}({n}).BitNot()") }
+                    18 => { let (from, d) = (*self.r.pick(&["I64", "U64", "I8"]), self.lit(k)); let e = self.typed(&T::Int(from), deep - 1); format!("Bien(({e}).Try{k}(), {d})") }
                     11 if *k == "I64" => { let e = self.ty(1); match self.read(&T::Arr(e.into())) { Some(p) => format!("Len({p})"), None => self.lit(k) } }
                     12 if *k == "I64" => { let s = self.expr(&T::Str, deep - 1); format!("({s}).ByteLen()") }
                     13 if *k == "I64" => { let e = self.expr(&T::Int("U8"), deep - 1); format!("I64({e})") }

@@ -1,0 +1,4 @@
+// D10. La clave de `SortBy` tiene que poder ordenarse.
+//! NX-E1403 `ps.SortBy(fn(p: view) { return p; })`
+struct P { n: I64; }
+fn Main() { var ps = [P(2), P(1)]; edit ps.SortBy(fn(p: view) { return p; }); }

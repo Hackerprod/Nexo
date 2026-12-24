@@ -16,7 +16,7 @@ CUMPLE: pasan todos sus programas. PARCIAL: pasa una parte. FALTA: no pasa ningu
 | P02 y T17 | Duplicar un `T` exige pedir `Copy` | CUMPLE | `d08_sin_copiar_generico` `d08_copiar_con_cota` `p02_generico_copia_recurso` `p02_generico_sin_copy_en_uso` |
 | P03 | Leer se comparte; cambiar es exclusivo | CUMPLE | `p03_lectura_repetida` `p03_campos_distintos` `p03_edit_visible` `p03_dos_edit` `p03_edit_y_view` `p03_edit_y_view_numero` `p03_edit_del_todo_y_de_la_parte` `p03_cambiar_lo_recorrido` `p03_cambiar_en_match` `p03_cambiar_lo_capturado` `p03_intercambiar` |
 | P03 | El permiso para cambiar se ve y no se inventa | CUMPLE | `p03_let_no_cambia` `p03_view_no_cambia` `p03_view_no_se_mueve` `p03_edit_no_se_vacia` `p03_falta_edit_al_llamar` `p03_metodo_sin_edit` `p03_entregar_captura` |
-| P03 | Un préstamo no sobrevive a lo que presta | CUMPLE | `p03_escapa_prestamo` `p03_closure_presta` `p03_guardar_closure_prestada` |
+| P03 | Un préstamo no sobrevive a lo que presta | CUMPLE | `p03_escapa_prestamo` `p03_closure_presta` `p03_guardar_closure_prestada` `p03_closure_mira_lo_que_se_cambia` `p03_closure_mira_otra_cosa` |
 | P05 | `no_alloc`, `no_io` y `no_block` se comprueban a través de las llamadas | CUMPLE | `p05_no_alloc_transitivo` `p05_contrato_en_mapa` `p05_reserva_prometida` `p05_reserva_transitiva` `p05_escribe_prometido` `p05_bloqueo_al_soltar` `p05_fallo_no_cuenta` `p05_entregar_no_cierra` `p05_unrestricted` `p05_unrestricted_en_todo` `p05_escribe_antes_de_fallar` `p05_cambiar_campo_que_cierra` |
 | P05 y D10 | `no_suspend` incluye avanzar un generador | CUMPLE | `p05_generador_suspende` |
 | P05 y T17 | Los contratos de traits, closures y cotas obligan | CUMPLE | `p05_closure_con_contrato` `p05_impl_incumple_trait` `p05_trait_sin_contrato` `p05_operador_que_reserva` `p05_closure_incumple_cota` `p05_closure_incumple_su_contrato` `p05_operador_sin_reserva` `p05_cota_mas_debil` `p05_format_propio_reserva` `p05_cerrar_lo_generico` `p05_recorrer_generador` `p05_igualdad_que_escribe` |
@@ -29,6 +29,8 @@ CUMPLE: pasan todos sus programas. PARCIAL: pasa una parte. FALTA: no pasa ningu
 | D07 y T07 | Orden de evaluación, valor inicial obligatorio y sin nulos | CUMPLE | `d07_orden_de_evaluacion` `d07_sin_iniciar` `d07_sin_nulos` |
 | D07 y T07 | Enteros comprobados, sin mezclas, y decimales según IEEE 754 | CUMPLE | `d07_limites` `d02_fallo_desborde` `d07_flotantes_especiales` `d07_literal_fuera` `d07_mezcla_de_enteros` |
 | D07 | Enteros que avisan, dan la vuelta o se quedan en el límite | CUMPLE | `d07_enteros_try` `d07_enteros_modulares` `d07_enteros_saturados` `d07_try_en_cadena` `d07_modular_sin_signo` `d07_saturado_en_los_limites` `d07_decimal_enorme` `t07_repetir_sin_memoria` |
+| D07 | Convertir un entero a otro tipo: con error si no cabe, dando la vuelta o en el límite. Un decimal, con error | CUMPLE | `d07_convertir_si_cabe` `d07_conversion_sin_mirar` |
+| D07 | Bits de los enteros sin signo; desplazar de más es un fallo, o un error con `Try` | CUMPLE | `d07_bits` `d07_desplazar_de_mas` `d07_bits_con_signo` `d07_bits_de_otro_tipo` |
 | D08 y T17 | Traits con `impl` explícito, métodos por defecto y cotas | CUMPLE | `d08_trait_nominal` `d08_metodo_por_defecto` `d08_where` `d08_impl_condicional` `d08_instancias_por_tipo` `d08_sin_conformidad` `d08_falta_metodo` `d08_metodo_de_mas` `d08_firma_distinta` `d08_requisito_no_pedido` `d08_comparar_sin_cota` `d08_metodo_por_defecto_llama_a_otro` `d08_generico_con_tres_cotas` `d08_trait_generico` |
 | D08 | Funciones de un trait que se llaman por el tipo: `T.Nuevo()` | CUMPLE | `d08_funcion_de_trait` `d08_funcion_de_trait_sin_cota` `d08_metodo_sin_valor` `d08_self_fuera_de_trait` |
 | D08 | Una función genérica recursiva deduce sus tipos | CUMPLE | `d08_generico_recursivo` |
@@ -43,6 +45,9 @@ CUMPLE: pasan todos sus programas. PARCIAL: pasa una parte. FALTA: no pasa ningu
 | D10 y T22 | El trait `Iterator`, para tipos propios y generadores | CUMPLE | `d10_iterator_propio` `d10_iterator_generico` `d10_iterator_next_cualificado` `d10_for_sin_iterator` `d08_adaptador_de_iterador` `d10_for_con_romper` `d10_for_edit` `d10_for_item_equivocado` |
 | D10 y T22 | Generadores perezosos que se cierran una vez | CUMPLE | `d10_generador_perezoso` `d10_generador_retiene_prestado` `d10_generador_devuelve_valor` `d10_yield_fuera` `d10_generador_de_recursos` `t08_generador_recursivo` |
 | D10 y T21 | Porciones de lista y de texto con límites comprobados | CUMPLE | `d10_porcion_de_lista` `d10_porcion_fuera` `d10_porcion_de_recursos` `d10_texto_unidades` `d10_indexar_texto` `d10_porcion_calculada` `d10_porcion_de_textos` `d10_porcion_con_texto` |
+| D10 y T21 | Bytes, escalares y letras son recorridos distintos; las letras son los grafemas de Unicode 18 | CUMPLE | `d10_letras` `d10_recorrer_texto` |
+| D10 y T21 | `Bytes` guarda datos cualesquiera, y pasarlos a texto da un `Result` | CUMPLE | `d10_bytes` `d10_byte_que_no_cabe` `d10_bytes_por_texto` |
+| D10 y T22 | Transformar, filtrar y ordenar una lista por una clave, de forma estable y sin copiar los elementos al ordenar | CUMPLE | `d10_transformar_listas` `d10_ordenar_por_lo_que_no_se_ordena` `d10_filtrar_recursos` `d10_transformar_y_cambiar` |
 | D10 y T21 | Interpolación | CUMPLE | `d10_interpolacion` `d10_interpolar_sin_format` `d10_llave_suelta` `d10_hueco_vacio` |
 | D10 y T21 | Argumentos con nombre y por defecto | CUMPLE | `d10_argumentos` `d10_defecto_independiente` `d10_posicional_tras_nombre` `d10_argumento_repetido` `d10_etiqueta_cambiada` `d10_defecto_con_io` `d10_defecto_recurso` `d10_defecto_calculado` `d10_orden_con_closure` `d10_fallo_en_su_orden` |
 | T08 | Los recursos se cierran una vez, en orden inverso, también con errores | CUMPLE | `t08_cierre_inverso` `t08_inicio_a_medias` `t08_reemplazar_cierra` `t08_soltar_antes` `t08_recurso_en_rama` |
@@ -136,6 +141,7 @@ Lo que el roadmap pide a esta fase y ya se ha hecho. Lo que falta está detrás.
 | T12 | Las filas solo se cambian teniendo la tabla entera, y los errores lo explican | CUMPLE | `t12_cambiar_sin_vista` `t12_cambiar_por_row` `t12_prestar_row_con_edit` `t12_crecer_al_recorrer` `t12_disposiciones_distintas` `t12_indexar_tabla` `t12_disposicion_inventada` `t12_tabla_de_recursos` |
 | T11 | Una vista exclusiva: nadie más mira la tabla, y la vista no sale de su bloque | CUMPLE | `t11_copia_independiente` `t11_leer_durante_la_vista` `t11_dos_vistas` `t11_crecer_durante_la_vista` `t11_vista_que_escapa` `t11_entregar_la_vista` `t11_closure_que_guarda_la_vista` `t11_vista_de_let` `t11_vista_sin_with` `t11_with_de_otra_cosa` |
 | T04 y T11 | Preparar la vista y cambiar por ella no reserva; crecer sí, y `no_alloc` lo rechaza | CUMPLE | `t11_vista_sin_reserva` `t04_tabla_que_crece_sin_reservar` |
+| T11 y D10 | Un valor de un mapa se mira y se cambia en su sitio, sin copiarlo, y mientras tanto nadie más toca el mapa | CUMPLE | `t11_mapa_en_su_sitio` `t11_mapa_mientras_se_cambia` `t11_mapa_solo_para_leer` |
 | T10 | Regiones por bloque: se leen como un Array, se devuelven enteras y la capacidad agotada se ve | CUMPLE | `t10_region` `t10_region_con_textos` `t10_region_llena` `t10_region_negativa` `t10_regiones_anidadas` |
 | T10 | Nada de una región sale de ella: directo, en un campo, un error, una closure, un `value:`, un generador u otra región | CUMPLE | `t10_escape_directo` `t10_escape_a_region_ajena` `t10_escape_en_campo` `t10_escape_en_error` `t10_escape_en_closure` `t10_closure_que_presta` `t10_escape_en_valor` `t10_generador_con_region` `t10_mezclar_regiones` `t10_guardar_la_region` `t10_soltar_la_region` `t10_lista_que_no_es_array` `t10_dos_veces_la_misma` `t10_region_inventada` |
 | T10 y P05 | `no_alloc` cuenta las regiones y `no_heap_alloc` no | CUMPLE | `t10_region_sin_monton` `t10_no_alloc_en_region` `t10_abrir_sin_reservar` |
@@ -169,10 +175,20 @@ compartir lo dice con `Shared`, que lleva la cuenta sin atómicos porque aún no
 |---|---|
 | Vistas prestadas (`from`, `retains`) | F3 |
 | `async` y tareas | F5 |
+| Rutas que no son texto UTF-8 (D10) | Falta. Hoy una ruta es un `String`, y un nombre de archivo que no lo es da un error |
 | `add_proven` (D07) | No existe. Si se añade, tendrá que exigir una prueba, no una afirmación |
 | Dos revisores del corpus de F0, comprensión de los mensajes y aprobar F1 | Lo hacen personas. Pendiente |
 
 ## Decisiones
+
+Del 24 de diciembre, al hacer los enteros. F0-D16 (R18) nombra las operaciones y no fija cómo se llaman desde un programa:
+
+- Son métodos, `a.BitAnd(b)`, porque D16 no añade operadores. Solo de enteros sin signo, como allí.
+- `ShiftLeft` y `ShiftRight` paran el programa si se desplaza de más, como `+` al desbordarse. El `Result` que pide D16 lo dan
+  `TryShiftLeft` y `TryShiftRight`, como `TryAdd`.
+- `std.core.U8(n)` y las demás son las de D16; `x.TryU8()` hace lo mismo desde cualquier número. D16 escribe `Err(1)` y aquí es
+  `Err(30)`, el «no cabe» de `TryAdd`: el 1 ya es el final de la entrada, y un bucle que lee números se pararía sin avisar.
+- `Bytes` es otro nombre de `Array<U8>`, y no un tipo aparte: así tiene ya todo lo de una lista, y es lo que Python recibe como `bytes`.
 
 Tomada por el propietario el 24 de diciembre: no se dedica más tiempo a que otros lenguajes usen Nexo ni al revés, ni a editores.
 

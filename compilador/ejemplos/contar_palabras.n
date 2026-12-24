@@ -5,7 +5,6 @@ use std.cli;
 use std.console;
 use std.fs;
 use std.map;
-use std.text;
 
 // Quita los signos de los extremos: «¿hola?» cuenta como «hola».
 fn Limpiar(palabra: view String) -> String {
@@ -25,23 +24,13 @@ fn Main() -> Result<(), app.Error> {
     for palabra in texto.Words() {
         let limpia = Limpiar(palabra);
         if limpia.IsEmpty() { continue; }
-        edit veces.Set(limpia, veces.GetOr(limpia, 0) + 1);
+        edit veces.EditOr(limpia, 0, fn(n: edit) { n += 1; });
         total += 1;
     }
     console.Println("{total} palabras, {veces.Len()} distintas")?;
 
     var pares = veces.Entries();
-    var puesto = 0;
-    while puesto < 10 and puesto < pares.Len() {
-        var mejor = puesto;
-        for i in puesto..<pares.Len() {
-            if pares[i].Value > pares[mejor].Value { mejor = i; }
-        }
-        let par = pares[mejor];
-        pares[mejor] = pares[puesto];
-        pares[puesto] = par;
-        console.Println("{text.FromI64(par.Value).PadStart(6)}  {par.Key}")?;
-        puesto += 1;
-    }
+    edit pares.SortBy(fn(p: view) { return p.Value; }, descending: true);
+    for par in pares.Slice(0, 10) { console.Println("{"{par.Value}".PadStart(6)}  {par.Key}")?; }
     return Ok(());
 }

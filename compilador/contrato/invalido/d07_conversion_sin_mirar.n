@@ -1,0 +1,3 @@
+// D07. Lo que da `Try` es un Result: no se usa como número sin mirar si cupo.
+//! NX-E0102 `n.TryU8()`
+fn Main() { let n = 5; let b: U8 = n.TryU8(); Print(b); }

@@ -6,7 +6,6 @@ use std.fs;
 use std.map;
 use std.math;
 use std.parse;
-use std.text;
 
 // ---------- Tokens ----------
 
@@ -106,16 +105,8 @@ extend Lector {
     }
 }
 
-fn Letras(fuente: view String) -> Array<String> {
-    var salida: Array<String> = [];
-    for c in fuente.Scalars() {
-        edit salida.Push(text.FromScalars([c]).Or(""));
-    }
-    return salida;
-}
-
 fn Trocear(fuente: view String) -> Result<Array<Token>, app.Error> {
-    var lector = Lector(letras: Letras(fuente), pos: 0, linea: 1);
+    var lector = Lector(letras: fuente.Graphemes(), pos: 0, linea: 1);
     var salida: Array<Token> = [];
     while true {
         let t = edit lector.Siguiente()?;

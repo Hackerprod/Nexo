@@ -53,7 +53,25 @@
   para cada prueba y los suelta al acabar, con su `Close` si lo tienen. Y un archivo que empieza por `// compile_fail
   NX-E0412` es una prueba de que ese programa no compila, y por ese error. Está en `GUIA.md`, «Probar tu código».
 
+- **Letras.** `texto.Graphemes()` da las letras de un texto, cada una como otro texto: `for letra in t.Graphemes()`. Un acento
+  suelto, una bandera o una familia de emojis van enteros, según Unicode 18.
+- **Bytes.** `Bytes` guarda datos que no son texto, con todo lo de una lista. `ToBytes` y `ToText` pasan de uno a otro, y
+  `fs.ReadBytes`, `fs.WriteBytes` y `fs.AppendBytes` leen y escriben cualquier archivo.
+- **Enteros que avisan al convertirlos.** `n.TryU8()` da un error si no cabe, `n.WrappingU8()` da la vuelta y
+  `n.SaturatingU8()` se queda en el límite, entre todos los tipos. `core.U8(n)?` hace lo mismo que el primero.
+- **Bits.** `BitAnd`, `BitOr`, `BitXor`, `BitNot`, `ShiftLeft`, `ShiftRight`, `RotateLeft` y `RotateRight`, para enteros sin signo.
+- **Listas.** `xs.Map(…)`, `xs.Filter(…)` y `edit xs.SortBy(…)`, que ordena por lo que dé una función, también lo que no se
+  puede copiar, y con `descending: true` al revés.
+- **Mapas.** `edit m.Edit(clave, fn(v: edit) { … })` cambia un valor donde está, sin copiarlo; `EditOr` lo añade antes si falta, y
+  `View` lo mira. Todo esto está en `GUIA.md`, «Valores y texto», «Transformar, elegir y ordenar» y «Mapas».
+- `ejemplos/sha256.n`, y otros cuatro ejemplos que usan lo nuevo.
+
 Los programas sin `nexo.toml` no cambian en nada.
+
+**Ahora se rechaza**
+
+- Dar en la misma llamada algo con `edit` y una función escrita ahí mismo que lo lee: `Cambiar(edit xs, fn() { Print(xs); })`.
+  Leía la lista mientras otro la cambiaba, y podía leer memoria ya soltada. Guarda antes una copia de lo que necesite.
 
 **Corregido**
 

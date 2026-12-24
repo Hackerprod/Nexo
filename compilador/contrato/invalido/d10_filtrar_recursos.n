@@ -1,0 +1,5 @@
+// D10. `Filter` da una lista nueva: sus elementos se tienen que poder copiar.
+//! NX-E0201 `us.Filter(fn(u: view) { return true; })`
+struct U { n: I64; }
+impl Resource for U { fn Close(self: edit) { } }
+fn Main() { let us = [U(1)]; Print(us.Filter(fn(u: view) { return true; }).Len()); }

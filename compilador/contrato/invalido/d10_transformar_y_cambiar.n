@@ -1,0 +1,3 @@
+// D10. La función de `Map` mira cada elemento y nada más.
+//! NX-E0102 `xs.Map(fn [edit n](x: view) { n += x; return n; })`
+fn Main() { let xs = [1, 2]; var n = 0; Print(xs.Map(fn [edit n](x: view) { n += x; return n; })); }

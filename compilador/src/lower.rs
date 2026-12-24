@@ -124,6 +124,8 @@ pub struct Lower<'c> {
     held: Vec<(usize, L, Place)>,
     /// Lo prestado como `dyn`, y de qué tipo es.
     wrapped: Vec<(L, T)>,
+    /// Lo que mira cada closure: su número, qué y dónde se nombra.
+    loans: Vec<(usize, Place, Span)>,
 }
 
 type Out<X> = R<X>;
@@ -243,7 +245,7 @@ impl<'c> Lower<'c> {
         Lower {
             c, module, file, env, locals: vec![], code: vec![], locs: vec![], at: Span::default(), vars: vec![], barrier: 0, cleanup: vec![],
             borrows: vec![], released: vec![], loops: vec![], targets: vec![], ret: None, gen_item: None, dead: false, first: None, tainted: false, captured: 0, building: false, depth: 0, block_vars: 0, changes_own: Default::default(), names: vec![], given: vec![], draft: Draft::default(), given_in: 0, huge: None, session: None, lost: vec![],
-            regions: vec![], rows: vec![], all_rows: vec![], lent: vec![], held: vec![], wrapped: vec![],
+            regions: vec![], rows: vec![], all_rows: vec![], lent: vec![], held: vec![], wrapped: vec![], loans: vec![],
         }
     }
 
@@ -271,13 +273,21 @@ impl<'c> Lower<'c> {
                 if let IArg::Ref(p) = a && p.proj.is_empty() && let Some(k) = self.lent.iter().position(|x| x.0 == p.base) { back.push(self.lent[k].clone()); }
             }
             if !self.held.is_empty() {
-                let tys: Vec<T> = a.iter().filter_map(|a| match a { IArg::Ref(p) => Some(match self.wrapped.iter().find(|w| w.0 == p.base) { Some(w) => w.1, None => self.c.place_ty(&self.locals, p) }), IArg::Val(Opnd::Local(l)) => Some(self.locals[*l as usize].ty), IArg::Val(_) => None }).collect();
+                let tys = self.arg_types(a);
                 for (c, l, p) in &self.held { if tys.iter().any(|t| self.c.carries(*t, *c)) { back.push((*l, p.clone())); } }
             }
         }
         let at = self.put(i);
         for (l, p) in back { self.put(Inst::Scatter(vec![p], l)); }
         at
+    }
+    /// De qué tipo es cada argumento, también el que se prestó como `dyn`.
+    fn arg_types(&mut self, a: &[IArg]) -> Vec<T> {
+        a.iter().map(|a| match a {
+            IArg::Ref(p) => match self.wrapped.iter().find(|w| w.0 == p.base) { Some(w) => w.1, None => self.c.place_ty(&self.locals, p) },
+            IArg::Val(Opnd::Local(l)) => self.locals[*l as usize].ty,
+            IArg::Val(_) => UNIT,
+        }).collect()
     }
     /// ¿Nombra este lugar todas las filas de una tabla por columnas, o una entera?
     fn spot(&mut self, p: &Place) -> (bool, bool) {
@@ -2303,13 +2313,22 @@ impl<'c> Lower<'c> {
     }
 
     /// El mismo valor no puede ir a la vez con `edit` y de otra forma.
-    fn conflicts(&self, args: &[IArg], modes: &[Mode], s: Span) -> Out<()> {
+    fn conflicts(&mut self, args: &[IArg], modes: &[Mode], s: Span) -> Out<()> {
         let refs: Vec<_> = args.iter().zip(modes).filter_map(|(a, m)| if let IArg::Ref(p) = a { Some((self.lent.iter().find(|x| p.proj.is_empty() && x.0 == p.base).map_or(p, |x| &x.1), *m == Mode::Edit)) } else { None }).collect();
         for (i, (p, x)) in refs.iter().enumerate() {
             for (q, y) in &refs[i + 1..] {
                 if !(*x || *y) || !overlap(p, q) { continue; }
                 return self.err(s, "NX-E1105", format!("`{}` se pasa con `edit` y otra vez en la misma llamada", self.lname(p.base)));
             }
+        }
+        if self.loans.is_empty() || !refs.iter().any(|r| r.1) { return Ok(()); }
+        // Una closure que se da en la misma llamada tampoco puede mirar lo que va con `edit`.
+        let edited: Vec<Place> = refs.iter().filter(|r| r.1).map(|r| r.0.clone()).collect();
+        let tys = self.arg_types(args);
+        for (k, q, at) in &self.loans {
+            let Some(p) = edited.iter().find(|p| overlap(p, q)) else { continue };
+            if !tys.iter().any(|t| self.c.carries(*t, *k)) { continue; }
+            return self.err(*at, "NX-E1105", format!("`{}` no se puede leer aquí: la llamada lo está modificando", self.lname(p.base))).help2(&format!("guarda antes lo que necesites: `let copia = {};`", self.lname(p.base)));
         }
         Ok(())
     }
