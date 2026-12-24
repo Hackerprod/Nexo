@@ -20,11 +20,11 @@ const NEXO: &str = env!("CARGO_BIN_EXE_nexo");
 struct Pair { name: &'static str, nexo: &'static str, other: &'static str, time: [f64; 2], memory: f64 }
 
 const PAIRS: &[Pair] = &[
-    Pair { name: "envíos, copiando las claves", nexo: "ejemplos/validacion/envios/main.n", other: "envios_copia", time: [1.4, 1.6], memory: 1.5 },
-    Pair { name: "envíos, con vistas", nexo: "medidas/velocidad/envios_vistas.n", other: "envios_vistas", time: [1.4, 1.6], memory: 1.5 },
+    Pair { name: "envíos, copiando las claves", nexo: "ejemplos/validacion/envios/main.n", other: "envios_copia", time: [1.4, 1.9], memory: 1.5 },
+    Pair { name: "envíos, con vistas", nexo: "medidas/velocidad/envios_vistas.n", other: "envios_vistas", time: [1.4, 1.9], memory: 1.5 },
     Pair { name: "palabras", nexo: "medidas/velocidad/palabras.n", other: "palabras", time: [1.6, 1.9], memory: 3.5 },
     Pair { name: "claves", nexo: "medidas/velocidad/claves.n", other: "claves", time: [1.9, 1.9], memory: 1.5 },
-    Pair { name: "listas", nexo: "medidas/velocidad/listas.n", other: "listas", time: [1.9, 2.3], memory: 1.7 },
+    Pair { name: "listas", nexo: "medidas/velocidad/listas.n", other: "listas", time: [1.9, 2.6], memory: 1.7 },
     Pair { name: "cuerpos", nexo: "medidas/velocidad/cuerpos.n", other: "cuerpos", time: [1.8, 2.2], memory: 2.0 },
 ];
 

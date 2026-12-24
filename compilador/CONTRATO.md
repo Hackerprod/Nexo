@@ -244,7 +244,9 @@ propietario con Visual Studio (`ejemplos/lista/medir.n`):
 | Un millón de recursos: añadir y cerrar | 4,3 | 3,7 | 9,1 | 12,1 |
 
 Leer cuesta lo mismo. Copiar, entre un 60 y un 90 % más, porque `List` copia los números de un golpe y la propia, uno a uno. En el PC,
-además, añadir cuesta un 30 % más y quitar del final, el doble. `List` sigue en el compilador hasta que eso se iguale.
+además, añadir cuesta un 30 % más y quitar del final, el doble. Y en `nexo run`, añadir tarda cinco veces más, copiar diez y quitar tres,
+porque allí la de siempre es una lista de Rust y la propia se interpreta. Por eso `List` se queda en el compilador: pasarla a Nexo no daría nada
+al que programa y le costaría velocidad. Se volverá a mirar cuando el compilador esté escrito en Nexo.
 
 D16 pide que `Alloc` tome la memoria directamente del sistema, con páginas de guarda alrededor. Se queda en `malloc` a propósito: cada
 acceso ya se comprueba, así que las guardas no atraparían nada que no se vea antes, y pedir páginas enteras haría más lento y más
