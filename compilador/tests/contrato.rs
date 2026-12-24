@@ -46,6 +46,13 @@ fn valid(name: &str, path: &Path, tmp: &Path) -> Result<(), String> {
     if built.2 != Some(0) { return Err(format!("no se construye: {}", built.1.chars().take(1500).collect::<String>())); }
     let got = run(&mut Command::new(&exe), folder);
     if got != want { return Err(format!("ejecutable: {got:?}\nse esperaba: {want:?}")); }
+    // Uno de cada cuatro, además, como un programa grande: sin optimizar y en muchos `.c`. `NEXO_CONTRATO_PARTES=1`, todos.
+    let every = std::env::var("NEXO_CONTRATO_PARTES").ok().and_then(|n| n.parse().ok()).unwrap_or(4);
+    if name.bytes().map(usize::from).sum::<usize>() % every != 0 { return Ok(()); }
+    let built = run(Command::new(NEXO).env("NEXO_UNIT", "800").env("NEXO_CACHE", "no").args(["build", "--debug"]).arg(file).arg("-o").arg(&exe), folder);
+    if built.2 != Some(0) { return Err(format!("no se construye por partes: {}", built.1.chars().take(1500).collect::<String>())); }
+    let got = run(&mut Command::new(&exe), folder);
+    if got != want { return Err(format!("por partes: {got:?}\nse esperaba: {want:?}")); }
     Ok(())
 }
 

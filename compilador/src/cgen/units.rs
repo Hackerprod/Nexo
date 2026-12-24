@@ -181,7 +181,7 @@ impl Split<'_> {
             let l = if shared { let l = &l["static ".len()..]; l.strip_prefix("inline ").unwrap_or(l) } else { l };
             out.push_str(l);
         }
-        out + &self.emit(&[], &format!("static int nx_program(void){{{}}}", self.pieces.entry)) + &self.pieces.checks
+        out + &self.emit(&[], &format!("{}static int nx_program(void){{{}}}", self.pieces.checks, self.pieces.entry))
     }
 }
 
