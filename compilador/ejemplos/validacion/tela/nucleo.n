@@ -1,0 +1,128 @@
+// Una tela que cuelga: puntos que pesan y muelles que los unen. El cálculo está escrito una vez, y sirve igual con los puntos
+// por filas o por columnas.
+use std.math;
+use std.table;
+use std.table.{Table, TableLayout, UniqueTableView};
+
+@derive(Format, PartialEq)
+pub struct Punto {
+    pub X: F64;
+    pub Y: F64;
+    pub Vx: F64;
+    pub Vy: F64;
+    pub Fx: F64;
+    pub Fy: F64;
+    /// Clavado: no se mueve.
+    pub Fijo: Bool;
+}
+
+/// Un muelle entre las filas `A` y `B` de la tabla.
+@derive(Format, PartialEq)
+pub struct Muelle {
+    pub A: I64;
+    pub B: I64;
+    pub Largo: F64;
+}
+
+pub struct Mundo {
+    pub Dt: F64;
+    pub Gravedad: F64;
+    pub Fuerza: F64;
+    pub Freno: F64;
+}
+
+pub fn Normal() -> Mundo {
+    return Mundo(Dt: 0.002, Gravedad: 9.8, Fuerza: 20000.0, Freno: 0.4);
+}
+
+pub fn Quieto(x: view F64, y: view F64, fijo: view Bool) -> Punto {
+    return Punto(x, y, 0.0, 0.0, 0.0, 0.0, fijo);
+}
+
+/// Un paso de tiempo. No pide memoria, así que su coste solo depende de cuántos puntos y muelles hay.
+/// Da la velocidad más alta al cuadrado: si crece sin parar, el paso es demasiado largo.
+pub fn Paso<L: TableLayout>(ps: edit UniqueTableView<Punto, L>, muelles: view Array<Muelle>, m: view Mundo) -> F64 with no_alloc, no_io {
+    for edit p in ps {
+        p.Fx = -p.Vx * m.Freno;
+        p.Fy = m.Gravedad - p.Vy * m.Freno;
+    }
+    for s in muelles {
+        let dx = ps.Row(s.B).X - ps.Row(s.A).X;
+        let dy = ps.Row(s.B).Y - ps.Row(s.A).Y;
+        let largo = math.Sqrt(dx * dx + dy * dy);
+        if largo > 0.0 {
+            let f = m.Fuerza * (largo - s.Largo) / largo;
+            ps.Row(s.A).Fx += f * dx;
+            ps.Row(s.A).Fy += f * dy;
+            ps.Row(s.B).Fx -= f * dx;
+            ps.Row(s.B).Fy -= f * dy;
+        }
+    }
+    var maxima = 0.0;
+    for edit p in ps {
+        if not p.Fijo {
+            p.Vx += p.Fx * m.Dt;
+            p.Vy += p.Fy * m.Dt;
+            p.X += p.Vx * m.Dt;
+            p.Y += p.Vy * m.Dt;
+            let v = p.Vx * p.Vx + p.Vy * p.Vy;
+            if not (v <= maxima) {
+                maxima = v;
+            }
+        }
+    }
+    return maxima;
+}
+
+/// Una tela de `ancho` por `alto` puntos, clavada por las dos esquinas de arriba.
+pub fn Puntos(ancho: view I64, alto: view I64) -> Array<Punto> {
+    var puntos: Array<Punto> = [];
+    for j in 0..<alto {
+        for i in 0..<ancho {
+            edit puntos.Push(Quieto(F64(i) * 0.1, F64(j) * 0.1, j == 0 and (i == 0 or i == ancho - 1)));
+        }
+    }
+    return puntos;
+}
+
+pub fn Muelles(ancho: view I64, alto: view I64) -> Array<Muelle> {
+    var muelles: Array<Muelle> = [];
+    for j in 0..<alto {
+        for i in 0..<ancho {
+            let aqui = j * ancho + i;
+            if i + 1 < ancho {
+                edit muelles.Push(Muelle(aqui, aqui + 1, 0.1));
+            }
+            if j + 1 < alto {
+                edit muelles.Push(Muelle(aqui, aqui + ancho, 0.1));
+            }
+        }
+    }
+    return muelles;
+}
+
+fn Correr<L: TableLayout>(tabla: move Table<Punto, L>, pasos: view I64) -> Array<Punto> {
+    var t = move tabla;
+    let muelles = Muelles(6, 5);
+    with t.PrepareUnique() as v {
+        for i in 0..<pasos {
+            Paso(edit v, muelles, Normal());
+        }
+    }
+    return t.ToArray();
+}
+
+fn TestPorFilasYPorColumnasDaLoMismo() {
+    let filas = Correr(Table<Punto, layout: table.Aos>.FromValues(Puntos(6, 5)), 300);
+    let columnas = Correr(Table<Punto, layout: table.Soa>.FromValues(Puntos(6, 5)), 300);
+    AssertEq(filas, columnas);
+    AssertEq(filas[0], Quieto(0.0, 0.0, true).Con(filas[0]));
+    AssertEq(filas[27].Y > 0.4, true);
+}
+
+extend Punto {
+    /// Lo que no se mueve de un punto clavado es su sitio; las fuerzas sí las tiene.
+    fn Con(self: view, otro: view Punto) -> Punto {
+        return Punto(self.X, self.Y, self.Vx, self.Vy, otro.Fx, otro.Fy, self.Fijo);
+    }
+}

@@ -1700,6 +1700,14 @@ impl Checker {
         self.note(self.modules[m].file, n.span, Named::Item(it));
         Ok(it)
     }
+    /// Las funciones que se llaman por el nombre del tipo, `Tipo.Nuevo()`, para nombrarlas en un error.
+    pub fn statics_of(&self, m: usize, a: usize) -> Vec<String> {
+        let mut out: Vec<String> = self.methods.iter().filter(|x| x.tr.is_none() && matches!(self.types.get(x.ty), Ty::Adt(b, _) if *b == a)).flat_map(|x| x.fns.keys().cloned())
+            .filter(|n| self.static_method(m, a, n).is_some_and(|f| self.fns[f.0].decl.public || self.sees(m, self.adts[a].module))).collect();
+        out.sort();
+        out.dedup();
+        out
+    }
     /// Los métodos de `t` que se pueden llamar desde `m`, para nombrarlos en un error.
     pub fn methods_of(&mut self, m: usize, t: T) -> Vec<String> {
         let mut out = vec![];
@@ -1727,6 +1735,7 @@ impl Checker {
                 if let Some(a) = self.modules[self.top(m)].deps.iter().find(|a| a.1 == *r) { return d.help(format!("en este proyecto se llama `{}`", a.0)); }
                 return Diag::new(d.file, d.start, d.end, "NX-E1311", format!("`{}` no está entre las dependencias de `{}`", p.name, own.name)).help(format!("añade a `[dependencies]` de {}: `{}`", own.dir.join(package::MANIFEST).display(), Graph::line(&own, p))); }
         }
+        if n.name == "super" { return d.help("este archivo se está abriendo como el principal, y encima no tiene ninguno: dale a `nexo` el programa que lo carga con `mod`"); }
         if crate::stdlib::MODULES.iter().any(|x| x.0 == n.name) { return d.help(format!("falta `use std.{}` al principio del archivo", n.name)); }
         match n.name.as_str() {
             "String" | "I64" => d,

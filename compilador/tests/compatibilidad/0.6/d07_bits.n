@@ -1,0 +1,24 @@
+// D07. Bits de enteros sin signo: el resultado tiene los mismos bits que los operandos.
+//> 10 203 53 53 255
+//> 148 25 1
+//> Ok(1) Err(30) Err(30)
+//> 149 101 101 149 202
+//> 9223372036854775808 9223372036854775808 1
+//> 65534
+const mascara: U32 = comptime U32(1).ShiftLeft(5);
+fn Baja(x: view U32) -> U32 with no_alloc, no_io { return x.BitAnd(mascara.WrappingSub(1)).RotateRight(1); }
+fn Main() {
+    let x = U8(202);
+    let nada: U8 = 0;
+    Print("{x.BitAnd(15)} {x.BitOr(1)} {x.BitXor(255)} {x.BitNot()} {nada.BitNot()}");
+    Print("{x.ShiftLeft(1)} {x.ShiftRight(3)} {x.ShiftRight(7)}");
+    let ocho = 8;
+    let menos = -1;
+    Print("{x.TryShiftRight(7)} {x.TryShiftLeft(ocho)} {x.TryShiftLeft(menos)}");
+    Print("{x.RotateLeft(1)} {x.RotateRight(1)} {x.RotateLeft(menos)} {x.RotateRight(menos)} {x.RotateLeft(ocho)}");
+    let uno: U64 = 1;
+    Print("{uno.ShiftLeft(63)} {uno.RotateRight(1)} {uno.RotateLeft(64)}");
+    Drop(Baja(5));
+    let corto: U16 = 1;
+    Print(corto.BitNot());
+}

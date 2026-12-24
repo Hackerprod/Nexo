@@ -1,0 +1,354 @@
+// Lo que el programa sabe de envíos: qué es un registro válido, cómo se agrupan y qué se cuenta de cada grupo.
+// No lee archivos ni escribe en pantalla, así que lo usan igual la orden, las pruebas y Python.
+use std.map;
+use std.math;
+use std.memory;
+use std.memory.{Region, RegionArray};
+
+// ---------- Un registro ----------
+
+/// Por qué no vale una línea.
+@derive(Format, PartialEq, Hash)
+pub enum Motivo {
+    FaltanCampos(I64),
+    SinGuia,
+    PaisDesconocido(String),
+    NoEsNumero(String),
+    FueraDeRango(String),
+    Repetido(I64),
+    NoEsTexto,
+    LineaLarga
+}
+
+@derive(Format, PartialEq)
+pub struct Envio {
+    pub Guia: String;
+    pub Pais: String;
+    pub Gramos: I64;
+    pub Centimos: I64;
+    pub Entregado: Bool;
+}
+
+pub const Paises: Array<String> = comptime ["AR", "BR", "CL", "CO", "CU", "DO", "EC", "GT", "HN", "MX", "PE", "VE"];
+
+const pesoMaximo: I64 = comptime 70000;
+
+/// Una línea partida en campos. Las reglas de un envío están escritas una vez, debajo de esto; dónde se guardan los campos lo
+/// elige quien las usa.
+pub trait Campos {
+    /// Se queda con `datos[desde..<hasta]`, partido por `;`. Lo que tenía antes se pierde.
+    fn Cargar(self: edit, datos: view Bytes, desde: view I64, hasta: view I64) -> Result<(), Motivo>;
+    fn Cuantos(self: view) -> I64;
+    /// El campo `i`, sin los espacios de los lados.
+    fn Texto(self: view, i: view I64) -> Result<String, Motivo>;
+    fn Entero(self: view, i: view I64) -> Option<I64>;
+}
+
+fn Numero<C: Campos>(c: view C, i: view I64, maximo: view I64) -> Result<I64, Motivo> {
+    match c.Entero(i) {
+        Some(n) => {
+            if n < 0 or n > maximo {
+                return Err(Motivo.FueraDeRango(c.Texto(i)?));
+            }
+            return Ok(n);
+        },
+        None => {
+            return Err(Motivo.NoEsNumero(c.Texto(i)?));
+        }
+    }
+}
+
+/// `guía;país;gramos;céntimos;entregado`, por ejemplo `A-17;MX;1250;1899;si`.
+pub fn LeerCampos<C: Campos>(c: view C) -> Result<Envio, Motivo> {
+    if c.Cuantos() != 5 {
+        return Err(Motivo.FaltanCampos(c.Cuantos()));
+    }
+    let guia = c.Texto(0)?;
+    if guia.IsEmpty() {
+        return Err(Motivo.SinGuia);
+    }
+    let pais = c.Texto(1)?.ToUpper();
+    if not Paises.Contains(pais) {
+        return Err(Motivo.PaisDesconocido(pais));
+    }
+    let gramos = Numero(c, 2, pesoMaximo)?;
+    let centimos = Numero(c, 3, 100000000)?;
+    return Ok(Envio(Guia: guia, Pais: pais, Gramos: gramos, Centimos: centimos, Entregado: c.Texto(4)?.ToLower() == "si"));
+}
+
+// ---------- Dónde se guardan los campos ----------
+
+const puntoYComa: U8 = comptime 59;
+
+/// Lo más corto de escribir: una lista nueva por línea.
+pub struct EnLista {
+    partes: Array<Bytes>;
+    largo: I64;
+}
+
+pub fn Lista(largo: view I64 = 4096) -> EnLista {
+    return EnLista([], largo);
+}
+
+fn ATexto(letras: view Bytes) -> Result<String, Motivo> {
+    return Ok(letras.ToText().OrErr(Motivo.NoEsTexto)?.Trim());
+}
+
+impl Campos for EnLista {
+    fn Cargar(self: edit, datos: view Bytes, desde: view I64, hasta: view I64) -> Result<(), Motivo> {
+        self.partes = [];
+        if hasta - desde > self.largo {
+            return Err(Motivo.LineaLarga);
+        }
+        var inicio = desde;
+        for i in desde..<hasta {
+            if datos[i] == puntoYComa {
+                edit self.partes.Push(datos[inicio..<i]);
+                inicio = i + 1;
+            }
+        }
+        edit self.partes.Push(datos[inicio..<hasta]);
+        return Ok(());
+    }
+    fn Cuantos(self: view) -> I64 {
+        return self.partes.Len();
+    }
+    fn Texto(self: view, i: view I64) -> Result<String, Motivo> {
+        return ATexto(self.partes[i]);
+    }
+    fn Entero(self: view, i: view I64) -> Option<I64> {
+        return LeerEntero(self.partes[i], 0, self.partes[i].Len());
+    }
+}
+
+/// Los mismos campos en una región: las letras de la línea y dónde empieza cada campo. Se vacía y se vuelve a usar, así que
+/// leer un millón de líneas no pide más memoria que leer una.
+pub struct EnRegion<R: Region> {
+    letras: RegionArray<U8, R>;
+    cortes: RegionArray<I64, R>;
+}
+
+/// Lo que ocupa en la región un `Temporal` para líneas de hasta `largo` bytes.
+pub fn Capacidad(largo: view I64) -> I64 {
+    return largo + 8 * (largo + 2) + 64;
+}
+
+pub fn Temporal<R: Region>(largo: view I64, using: view R) -> EnRegion<R> {
+    var letras = memory.NewArray<U8>(using: using);
+    var cortes = memory.NewArray<I64>(using: using);
+    edit letras.Reserve(largo);
+    edit cortes.Reserve(largo + 2);
+    return EnRegion(move letras, move cortes);
+}
+
+impl<R: Region> Campos for EnRegion<R> {
+    fn Cargar(self: edit, datos: view Bytes, desde: view I64, hasta: view I64) -> Result<(), Motivo> {
+        edit self.letras.Clear();
+        edit self.cortes.Clear();
+        edit self.cortes.Push(0);
+        for i in desde..<hasta {
+            (edit self.letras.TryPush(datos[i])).OrErr(Motivo.LineaLarga)?;
+            if datos[i] == puntoYComa {
+                edit self.cortes.Push(self.letras.Len());
+            }
+        }
+        edit self.cortes.Push(self.letras.Len() + 1);
+        return Ok(());
+    }
+    fn Cuantos(self: view) -> I64 {
+        return self.cortes.Len() - 1;
+    }
+    fn Texto(self: view, i: view I64) -> Result<String, Motivo> {
+        return ATexto(self.letras[self.cortes[i]..<self.cortes[i + 1] - 1]);
+    }
+    fn Entero(self: view, i: view I64) -> Option<I64> {
+        return LeerEntero(self.letras, self.cortes[i], self.cortes[i + 1] - 1);
+    }
+}
+
+/// Un entero escrito en `letras[desde..<hasta]`, con espacios a los lados o sin ellos.
+fn LeerEntero(letras: view Array<U8>, desde: view I64, hasta: view I64) -> Option<I64> with no_alloc {
+    var a = desde;
+    var b = hasta;
+    while a < b and letras[a] == 32 {
+        a += 1;
+    }
+    while a < b and letras[b - 1] == 32 {
+        b -= 1;
+    }
+    let negativo = a < b and letras[a] == 45;
+    if negativo {
+        a += 1;
+    }
+    if a == b or b - a > 18 {
+        return None;
+    }
+    var n = 0;
+    for i in a..<b {
+        if letras[i] < 48 or letras[i] > 57 {
+            return None;
+        }
+        n = n * 10 + I64(letras[i]) - 48;
+    }
+    return Some(if negativo then -n else n);
+}
+
+// ---------- Agrupar ----------
+
+@derive(Format, PartialEq, JsonEncode)
+pub struct Grupo {
+    @json(name: "pais")
+    pub Pais: String;
+    @json(name: "envios")
+    pub Envios: I64;
+    @json(name: "entregados")
+    pub Entregados: I64;
+    @json(name: "gramos")
+    pub Gramos: I64;
+    @json(name: "centimos")
+    pub Centimos: I64;
+    @json(name: "masPesado")
+    pub MasPesado: I64;
+}
+
+@derive(Format, PartialEq)
+pub struct Rechazo {
+    pub Linea: I64;
+    pub Motivo: Motivo;
+}
+
+pub struct Resumen {
+    grupos: Map<String, Grupo>;
+    vistas: Map<String, I64>;
+    tope: I64;
+    pub Rechazos: Array<Rechazo>;
+    pub Leidas: I64;
+}
+
+/// Con más de `tope` líneas malas deja de leer.
+pub fn Nuevo(tope: view I64 = 1000000) -> Resumen {
+    return Resumen(tope: tope, grupos: map.New<String, Grupo>(), vistas: map.New<String, I64>(), Rechazos: [], Leidas: 0);
+}
+
+extend Resumen {
+    /// Lee las líneas de `datos`. Los campos de cada una pasan por `campos`.
+    pub fn Leer<C: Campos>(self: edit, campos: edit C, datos: view Bytes) {
+        var inicio = 0;
+        for i in 0..<datos.Len() {
+            if datos[i] == 10 {
+                edit self.Apuntar(edit campos, datos, inicio, i);
+                inicio = i + 1;
+                if self.Lleno() {
+                    return;
+                }
+            }
+        }
+        if inicio < datos.Len() {
+            edit self.Apuntar(edit campos, datos, inicio, datos.Len());
+        }
+    }
+
+    /// ¿Ha pasado de las líneas malas que admite?
+    pub fn Lleno(self: view) -> Bool {
+        return self.Rechazos.Len() > self.tope;
+    }
+
+    /// Suma una línea a su país, o la apunta como rechazada. Las vacías y las que empiezan por `#` no cuentan.
+    fn Apuntar<C: Campos>(self: edit, campos: edit C, datos: view Bytes, desde: view I64, hasta: view I64) {
+        self.Leidas += 1;
+        let fin = if hasta > desde and datos[hasta - 1] == 13 then hasta - 1 else hasta;
+        if fin == desde or datos[desde] == 35 {
+            return;
+        }
+        match edit self.Sumar(edit campos, datos, desde, fin) {
+            Ok(_) => {},
+            Err(motivo) => {
+                edit self.Rechazos.Push(Rechazo(self.Leidas, motivo));
+            }
+        }
+    }
+
+    fn Sumar<C: Campos>(self: edit, campos: edit C, datos: view Bytes, desde: view I64, hasta: view I64) -> Result<(), Motivo> {
+        edit campos.Cargar(datos, desde, hasta)?;
+        let e = LeerCampos(campos)?;
+        match self.vistas.Get(e.Guia) {
+            Some(linea) => {
+                return Err(Motivo.Repetido(self.Leidas - linea));
+            },
+            None => {}
+        }
+        edit self.vistas.Set(e.Guia, self.Leidas);
+        edit self.grupos.EditOr(e.Pais, Grupo(e.Pais, 0, 0, 0, 0, 0), fn(g: edit) {
+            g.Envios += 1;
+            g.Entregados += if e.Entregado then 1 else 0;
+            g.Gramos += e.Gramos;
+            g.Centimos += e.Centimos;
+            g.MasPesado = math.Max(g.MasPesado, e.Gramos);
+        });
+        return Ok(());
+    }
+
+    /// Los países, del que más ingresa al que menos.
+    pub fn Grupos(self: view) -> Array<Grupo> {
+        var todos = self.grupos.Values();
+        edit todos.SortBy(fn(g: view) {
+            return g.Pais;
+        });
+        edit todos.SortBy(fn(g: view) {
+            return g.Centimos;
+        }, descending: true);
+        return todos;
+    }
+}
+
+// ---------- Pruebas ----------
+
+fn Una(linea: view String) -> Result<Envio, Motivo> {
+    var enLista = Lista();
+    let datos = linea.ToBytes();
+    edit enLista.Cargar(datos, 0, datos.Len())?;
+    let uno = LeerCampos(enLista);
+    region r(capacity: Capacidad(4096)) {
+        var enRegion = Temporal(4096, using: r);
+        edit enRegion.Cargar(datos, 0, datos.Len())?;
+        AssertEq(LeerCampos(enRegion), uno);
+    }
+    return uno;
+}
+
+fn TestLineas() {
+    AssertEq(Una("A-1; mx ;1250; 1899 ;si"), Ok(Envio("A-1", "MX", 1250, 1899, true)));
+    AssertEq(Una("A-1;MX;1250"), Err(Motivo.FaltanCampos(3)));
+    AssertEq(Una(";;;;;;;"), Err(Motivo.FaltanCampos(8)));
+    AssertEq(Una(" ;MX;1;1;no"), Err(Motivo.SinGuia));
+    AssertEq(Una("A;ZZ;1;1;no"), Err(Motivo.PaisDesconocido("ZZ")));
+    for malo in ["1,5", "", "-", "1 2", "9999999999999999999"] {
+        AssertEq(Una("A;MX;{malo};1;no"), Err(Motivo.NoEsNumero(malo)));
+    }
+    AssertEq(Una("A;MX;70001;1;no"), Err(Motivo.FueraDeRango("70001")));
+    AssertEq(Una("A;MX;1;-1;no"), Err(Motivo.FueraDeRango("-1")));
+}
+
+fn TestAgrupa() {
+    let texto = "# guía;país\r\na;MX;10;100;si\nb;CU;20;300;no\r\nc;MX;30;50;no\n\nd;XX;1;1;si\na;CU;1;1;si\n{"x".Repeat(200)}\nf;MX;1;1";
+    var uno = Nuevo();
+    var enLista = Lista(100);
+    edit uno.Leer(edit enLista, texto.ToBytes());
+    AssertEq(uno.Grupos(), [Grupo("CU", 1, 0, 20, 300, 20), Grupo("MX", 2, 1, 40, 150, 30)]);
+    AssertEq(uno.Rechazos, [Rechazo(6, Motivo.PaisDesconocido("XX")), Rechazo(7, Motivo.Repetido(5)), Rechazo(8, Motivo.LineaLarga), Rechazo(9, Motivo.FaltanCampos(4))]);
+    region r(capacity: Capacidad(100)) {
+        var dos = Nuevo();
+        var campos = Temporal(100, using: r);
+        edit dos.Leer(edit campos, texto.ToBytes());
+        AssertEq(dos.Grupos(), uno.Grupos());
+        AssertEq(dos.Rechazos, uno.Rechazos);
+    }
+}
+
+fn TestLoQueNoEsTexto() {
+    var r = Nuevo();
+    let datos: Bytes = [65, 255, 59, 77, 88, 59, 49, 59, 49, 59, 115, 105];
+    var campos = Lista();
+    edit r.Leer(edit campos, datos);
+    AssertEq(r.Rechazos, [Rechazo(1, Motivo.NoEsTexto)]);
+}

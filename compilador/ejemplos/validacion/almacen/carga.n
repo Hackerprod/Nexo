@@ -1,0 +1,147 @@
+// Compra sin parar en un almacén, con muchos clientes a la vez y otros que leen el informe despacio, y al final comprueba que
+// las cuentas cuadran.
+//   nexo build carga.n -o carga && ./carga http://127.0.0.1:8090 --clientes 200 --ventas 50
+mod nucleo;
+mod api;
+
+use api.{Pedido, Totales};
+use std.app;
+use std.cli;
+use std.fs;
+use std.http;
+use std.json;
+use std.map;
+use std.random;
+use std.task;
+use std.task.Mutex;
+use std.time;
+use std.tls;
+
+struct Marcas {
+    estados: Map<String, I64>;
+    micros: Array<I64>;
+    vendidas: I64;
+    malas: I64;
+}
+
+fn Apuntar(marcas: view Mutex<Marcas>, estado: view String, micros: view I64, unidades: view I64) {
+    with marcas.Lock() as m {
+        edit m.estados.Set(estado, m.estados.GetOr(estado, 0) + 1);
+        edit m.micros.Push(micros);
+        if estado == "201" {
+            m.vendidas += unidades;
+        }
+    }
+}
+
+async fn Comprar(base: view String, confia: view tls.Trust, semilla: move I64, ventas: move I64, articulos: move I64, marcas: move Mutex<Marcas>) {
+    var azar = random.New(semilla);
+    for i in 0..<ventas {
+        let pedido = Pedido(Articulo: edit azar.Between(1, articulos), Unidades: edit azar.Between(1, 3));
+        let empieza = time.Ticks();
+        let r = await http.PostAsync("{base}/ventas", json.Encode(pedido).Or(""), trust: confia);
+        let tardo = (time.Ticks() - empieza) / 1000;
+        match r {
+            Ok(respuesta) => {
+                Apuntar(marcas, "{respuesta.Status}", tardo, pedido.Unidades);
+            },
+            Err(e) => {
+                Apuntar(marcas, app.Describe(e), tardo, 0);
+            }
+        }
+    }
+}
+
+@derive(JsonDecode)
+struct Informe {
+    @json(name: "totales")
+    pub Totales: Totales;
+}
+
+/// Lee el informe a trozos, con una pausa entre uno y otro, y da sus totales.
+async fn LeerInforme(base: view String, confia: view tls.Trust, pausaMs: move I64) -> Result<Totales, I64> {
+    var r = await http.Open("{base}/informe", trust: confia)?;
+    var todo: Bytes = [];
+    while true {
+        match await edit r.Read()? {
+            Some(parte) => {
+                todo = JoinArrays(todo, parte);
+                await task.Sleep(pausaMs);
+            },
+            None => {
+                return Ok(json.Decode<Informe>(todo.ToText()?)?.Totales);
+            }
+        }
+    }
+}
+
+fn Suma(t: view Totales) -> I64 {
+    return t.Libres + t.Apartadas + t.Vendidas;
+}
+
+async fn Mirar(base: view String, confia: view tls.Trust, veces: move I64, total: move I64, marcas: move Mutex<Marcas>) {
+    for i in 0..<veces {
+        let t = await LeerInforme(base, confia, 1);
+        with marcas.Lock() as m {
+            match t {
+                Ok(x) => {
+                    if Suma(x) != total {
+                        m.malas += 1;
+                    }
+                },
+                Err(e) => {
+                    let motivo = "informe: {app.Describe(e)}";
+                    edit m.estados.Set(motivo, m.estados.GetOr(motivo, 0) + 1);
+                }
+            }
+        }
+    }
+}
+
+async fn Cargar(base: move String, confia: move tls.Trust, clientes: move I64, ventas: move I64, articulos: move I64, lectores: move I64) -> Result<(), I64> {
+    let antes = await LeerInforme(base, confia, 0)?;
+    let marcas = task.NewMutex(Marcas(map.New<String, I64>(), [], 0, 0));
+    let empieza = time.Ticks();
+    region r(capacity: 0) {
+        var todas: Array<TaskHandle<()>> = [];
+        for i in 0..<clientes {
+            edit todas.Push(r.Spawn(Comprar(base, confia, i, ventas, articulos, marcas)));
+        }
+        for i in 0..<lectores {
+            edit todas.Push(r.Spawn(Mirar(base, confia, 10, Suma(antes), marcas)));
+        }
+        await task.All(move todas);
+    }
+    let segundos = F64(time.Ticks() - empieza) / 1000000000.0;
+    let despues = await LeerInforme(base, confia, 0)?;
+    with marcas.Lock() as m {
+        for e in m.estados.Entries() {
+            Print("{e.Value.Format().PadStart(8)}  {e.Key}");
+        }
+        edit m.micros.Sort();
+        let n = m.micros.Len();
+        if n > 0 {
+            Print("{I64(F64(n) / segundos)} por segundo; ms: mitad {F64(m.micros[n / 2]) / 1000.0}, 95 % {F64(m.micros[n * 95 / 100]) / 1000.0}, 99 % {F64(m.micros[n * 99 / 100]) / 1000.0}, la peor {F64(m.micros[n - 1]) / 1000.0}");
+        }
+        let bien = Suma(despues) == Suma(antes) and despues.Vendidas == antes.Vendidas + m.vendidas and despues.Apartadas == 0 and m.malas == 0;
+        Print("vendidas {m.vendidas}; el almacén dice {despues.Vendidas - antes.Vendidas}; informes que no cuadran: {m.malas}");
+        if not bien {
+            return Err(cli.Exit(4, "las cuentas no cuadran"));
+        }
+    }
+    Print("las cuentas cuadran");
+    return Ok(());
+}
+
+fn Main() -> Result<(), app.Error> {
+    var orden = cli.New("carga", "Compra sin parar y comprueba las cuentas.");
+    edit orden.Text("base", "la dirección del almacén", positional: true, required: true);
+    edit orden.Int("clientes", "a la vez", short: "c", default: Some(50), min: Some(0));
+    edit orden.Int("ventas", "de cada cliente", short: "v", default: Some(20), min: Some(0));
+    edit orden.Int("articulos", "entre cuántos se elige", default: Some(100), min: Some(1));
+    edit orden.Int("lectores", "los que leen el informe mientras tanto", default: Some(3), min: Some(0));
+    edit orden.Path("confia", "el certificado del almacén, si es https", exists: true);
+    let args = orden.Parse()?;
+    let confia = if args.Has("confia") then tls.Trust.Only(fs.ReadText(args.Text("confia"))?)? else tls.Trust.System();
+    return task.Run(Cargar(args.Text("base"), confia, args.Int("clientes"), args.Int("ventas"), args.Int("articulos"), args.Int("lectores")));
+}

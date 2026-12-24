@@ -1,0 +1,22 @@
+codigo 0
+1: 79820 24 3
+2: 79850 48 3
+3: 79880 72 3
+4: 79910 96 3
+5: 79940 120 3
+6: 79970 144 3
+7: 80000 168 3
+8: 80030 192 3
+9: 80060 216 3
+10: 80090 240 3
+11: 80120 264 3
+12: 80150 288 3
+53240
+2662 nodo de nivel 4 200
+Completed(5)
+Completed(30)
+--- errores
+mock-resource:open:0:1
+mock-resource:inspect:0:1
+mock-resource:inspect:0:1
+mock-resource:close:0:1

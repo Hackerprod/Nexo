@@ -1,0 +1,38 @@
+// T06. Lo que cambian varias tareas va en un `Mutex`: se abre, se cambia y se cierra sin esperar en medio.
+//> 109
+//> [a1, b1, a2, b2, a3]
+//> queda otra puerta
+//> cerrado
+//~ mock-resource:open:0:3
+//~ mock-resource:close:0:3
+use std.task
+
+struct Cuenta { saldo: I64; movimientos: Array<String>; }
+async fn Ingresar(cuenta: move task.Mutex<Cuenta>, quien: view String, veces: view I64) {
+    for i in 1..=veces {
+        with cuenta.Lock() as c {
+            c.saldo += i;
+            Push(edit c.movimientos, "{quien}{i}");
+        }
+        await task.Yield();
+    }
+}
+fn Saldo(cuenta: view task.Mutex<Cuenta>) -> I64 { with cuenta.Lock() as c { return c.saldo; } }
+async fn Programa() {
+    let cuenta = task.NewMutex(Cuenta(saldo: 100, movimientos: []));
+    region r(capacity: 0) {
+        let a = r.Spawn(Ingresar(cuenta, "a", 3));
+        let b = r.Spawn(Ingresar(cuenta, "b", 2));
+        Drop(await task.All([move a, move b]));
+    }
+    Print(Saldo(cuenta));
+    with cuenta.Lock() as c { Print(c.movimientos); }
+    // El recurso de dentro se cierra una vez, con la última puerta.
+    let puerta = task.NewMutex(MockOpen(3));
+    let otra = puerta;
+    Drop(puerta);
+    Print("queda otra puerta");
+    Drop(otra);
+    Print("cerrado");
+}
+fn Main() { task.Run(Programa()); }

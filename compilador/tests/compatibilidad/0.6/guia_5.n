@@ -1,0 +1,22 @@
+struct Persona {
+    nombre: String;
+    edad: I64;
+}
+
+fn Main() {
+    var gente = [Persona("Eva", 30), Persona("Ana", 25), Persona("Luis", 41)];
+    let mayores = gente.Filter(fn(p: view) {
+        return p.edad >= 30;
+    });
+    Print(mayores.Map(fn(p: view) {
+        return "{p.nombre} ({p.edad})";
+    }));
+    edit gente.SortBy(fn(p: view) {
+        return p.nombre;
+    });
+    Print(gente[0].nombre);
+    edit gente.SortBy(fn(p: view) {
+        return p.edad;
+    }, descending: true);
+    Print(gente[0].nombre);
+}

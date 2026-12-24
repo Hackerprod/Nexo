@@ -1,0 +1,22 @@
+// El núcleo, para usarlo desde Python:
+//   nexo build --python python.n -o envios
+//   >>> import envios, json
+//   >>> json.loads(envios.Resumir(open("datos/envios.csv", "rb").read()))["grupos"][0]
+mod nucleo;
+mod informe;
+
+/// El informe en JSON de lo que hay en `datos`, con un envío por línea. Con más de `maxRechazos` líneas malas, un error.
+pub fn Resumir(datos: view Bytes, maxRechazos: view I64 = 1000, lineaMax: view I64 = 4096) -> Result<String, String> {
+    if maxRechazos < 0 or lineaMax < 16 or lineaMax > 1048576 {
+        return Err("los límites no valen");
+    }
+    var resumen = nucleo.Nuevo(maxRechazos);
+    region r(capacity: nucleo.Capacidad(lineaMax)) {
+        var campos = nucleo.Temporal(lineaMax, using: r);
+        edit resumen.Leer(edit campos, datos);
+    }
+    if resumen.Lleno() {
+        return Err("hay más de {maxRechazos} líneas malas");
+    }
+    return informe.Json(resumen).OrErr("no se pudo escribir el JSON");
+}

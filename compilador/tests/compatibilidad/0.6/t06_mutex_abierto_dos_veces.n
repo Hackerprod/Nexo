@@ -1,0 +1,9 @@
+// T06. Abrir lo que ya está abierto en la misma tarea es un fallo, no una espera sin fin.
+//~ fallo: este `Mutex` ya está abierto aquí en t06_mutex_abierto_dos_veces.n:8:31
+//x 101
+use std.task
+fn Main() {
+    let m = task.NewMutex(1);
+    let otra = m;
+    with m.Lock() as a { with otra.Lock() as b { b = 2; } }
+}

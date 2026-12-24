@@ -172,7 +172,10 @@ pub fn run(p: &Program, host: &mut Host) -> i32 {
             _ => 0,
         },
     };
-    m.host.flush();
+    let code = if m.host.flush() || code != 0 { code } else {
+        let _ = m.host.print_error(&format!("error: {}", m.host.report(crate::rt::code::CONSOLE_WRITE)));
+        1
+    };
     // Tras un fallo los valores quedan a medias y pueden prestarse entre sí: no se recorren.
     if code == 101 { std::mem::forget(std::mem::take(&mut m.chunks)); }
     code

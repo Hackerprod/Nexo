@@ -1,0 +1,24 @@
+// D09. Separar un valor compartido dentro de un generador o de una función `async`.
+//> 5
+//> 1
+//> 61
+use std.shared
+use std.task
+
+gen fn Dos() -> I64 {
+    var x = shared.Shared([1, 2]);
+    let y = x;
+    with x.PrepareUnique() as d { d[0] = 5; }
+    yield x.Value[0];
+    yield y.Value[0];
+}
+async fn Tres(y: view shared.Shared<Array<I64>>) -> I64 {
+    var x = y;
+    with x.PrepareUnique() as d { d[0] += 5; }
+    await task.Yield();
+    return x.Value[0] * 10 + y.Value[0];
+}
+fn Main() {
+    for v in Dos() { Print(v); }
+    Print(task.Run(Tres(shared.Shared([1]))));
+}

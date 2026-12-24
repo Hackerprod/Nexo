@@ -1,0 +1,42 @@
+use std.task;
+
+fn Primos(desde: view I64, hasta: view I64) -> I64 {
+    var n = 0;
+    for x in desde..<hasta {
+        var d = 2;
+        while d * d <= x and x % d != 0 {
+            d += 1;
+        }
+        if x > 1 and d * d > x {
+            n += 1;
+        }
+    }
+    return n;
+}
+
+async fn Contar(desde: move I64, hasta: move I64) -> I64 {
+    return Primos(desde, hasta);
+}
+
+async fn Programa() -> I64 {
+    var total = 0;
+    region r(capacity: 0, executor: migrable) {
+        var partes: Array<TaskHandle<I64>> = [];
+        for i in 0..<8 {
+            Push(edit partes, r.Spawn(Contar(i * 1000, (i + 1) * 1000)));
+        }
+        for x in await task.All(move partes) {
+            match x {
+                Completed(n) => {
+                    total += n;
+                },
+                Cancelled => {}
+            }
+        }
+    }
+    return total;
+}
+
+fn Main() {
+    Print(task.Run(Programa()));
+}

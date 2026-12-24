@@ -1,0 +1,20 @@
+use std.fs;
+
+fn Tamanos(carpeta: view fs.Path) -> Result<I64, I64> {
+    var total = 0;
+    for nombre in carpeta.ListDir()? {
+        let ruta = carpeta.Join(nombre);
+        total += if ruta.IsDir() then Tamanos(ruta)? else ruta.Size()?;
+    }
+    return Ok(total);
+}
+
+fn Main() -> Result<(), I64> {
+    let carpeta = fs.Path.New("notas-de-ejemplo")?;
+    carpeta.CreateDir()?;
+    let nota = carpeta.Join(fs.Path.New("hoy.txt")?);
+    nota.WriteText("hola")?;
+    Print("{nota.Name()}: {Tamanos(carpeta)?} bytes");
+    nota.Delete()?;
+    return carpeta.DeleteDir();
+}

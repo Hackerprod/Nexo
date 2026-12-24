@@ -1,0 +1,48 @@
+// §6.7, T24. Rutas: huecos, método que no toca, HEAD, y nadie sale de una carpeta.
+//> /: 200 inicio
+//> /libros/7: 200 libro 7
+//> /libros/: 404 no existe
+//> /libros: 404 no existe
+//> /libros/7/notas/2: 200 7-2-no
+//> /libros/7/: 404 no existe
+//> /web/: 200 web []
+//> /web/a/b.css: 200 web [a/b.css]
+//> /web/../clave: 404 no existe
+//> /web/a/../../b: 404 no existe
+//> /libros/..: 404 no existe
+//> /web: 404 no existe
+//> Method.Post: 404 no existe
+//> Method.Delete: 200 borrado 7
+//> Method.Head: 200 libro 7
+//> 2
+use std.http
+use std.http.{Request, Response}
+
+// Lo que cambia vive en la función que atiende: `vistos`.
+fn Responder(req: view Request, vistos: edit I64) -> Result<Response, I64> {
+    match req.Match(http.Method.Get, "/") { Some(_) => { return Ok(Response.Text(200, "inicio")); }, None => {} }
+    match req.Match(http.Method.Get, "/libros/:id") {
+        Some(ruta) => { vistos += 1; return Ok(Response.Text(200, "libro {ruta.Get("id").Or("?")}")); },
+        None => {}
+    }
+    match req.Match(http.Method.Delete, "/libros/:id") { Some(ruta) => { return Ok(Response.Text(200, "borrado {ruta.Get("id").Or("?")}")); }, None => {} }
+    match req.Match(http.Method.Get, "/libros/:id/notas/:n") {
+        Some(ruta) => { return Ok(Response.Text(200, "{ruta.Get("id").Or("?")}-{ruta.Get("n").Or("?")}-{ruta.Get("x").Or("no")}")); },
+        None => {}
+    }
+    match req.Match(http.Method.Get, "/web/*ruta") { Some(ruta) => { return Ok(Response.Text(200, "web [{ruta.Get("ruta").Or("?")}]")); }, None => {} }
+    return Ok(Response.Text(404, "no existe"));
+}
+fn Main() -> Result<(), I64> {
+    var vistos = 0;
+    for path in ["/", "/libros/7", "/libros/", "/libros", "/libros/7/notas/2", "/libros/7/", "/web/", "/web/a/b.css", "/web/../clave", "/web/a/../../b", "/libros/..", "/web"] {
+        let a = Responder(Request(http.Method.Get, path, "", [], "", ""), edit vistos)?;
+        Print("{path}: {a.Status} {a.Body}");
+    }
+    for m in [http.Method.Post, http.Method.Delete, http.Method.Head] {
+        let a = Responder(Request(m, "/libros/7", "", [], "", ""), edit vistos)?;
+        Print("{m}: {a.Status} {a.Body}");
+    }
+    Print(vistos);
+    return Ok(());
+}

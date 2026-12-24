@@ -1,0 +1,24 @@
+codigo 0
+Ok(1)
+tras el bucle
+Ok(2)
+Err(3)
+--- errores
+mock-resource:open:0:10
+mock-resource:open:1:11
+mock-resource:open:2:12
+mock-resource:close:2:12
+mock-resource:close:1:11
+mock-resource:close:0:10
+mock-resource:open:3:20
+mock-resource:open:4:21
+mock-resource:open:5:22
+mock-resource:close:5:22
+mock-resource:close:4:21
+mock-resource:close:3:20
+mock-resource:open:6:30
+mock-resource:open:7:31
+mock-resource:open:8:32
+mock-resource:close:8:32
+mock-resource:close:7:31
+mock-resource:close:6:30

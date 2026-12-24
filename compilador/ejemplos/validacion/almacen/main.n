@@ -1,0 +1,515 @@
+// El almacén completo: atiende muchas ventas a la vez, y cada una pregunta el precio del envío a varios transportistas antes de
+// cerrarse. Con límites, cancelación, versiones para leer sin parar a nadie y un cierre ordenado.
+//   nexo run main.n transportista --puerto 8091
+//   nexo run main.n servir --puerto 8090 --transportista http://127.0.0.1:8091/precio
+//   curl -d '{"articulo": 1, "unidades": 2}' http://127.0.0.1:8090/ventas
+//   curl http://127.0.0.1:8090/informe
+mod nucleo;
+mod api;
+
+use api.{Totales, Venta};
+use nucleo.{Almacen, Articulo, EnVersiones, Fallo, Reserva};
+use std.app;
+use std.cli;
+use std.http;
+use std.http.{Exchange, Request, Response};
+use std.json;
+use std.log;
+use std.math;
+use std.memory;
+use std.parse;
+use std.persistent.History;
+use std.task;
+use std.task.{Channel, Mutex};
+use std.time;
+use std.tls;
+
+type Libro = Almacen<EnVersiones<Articulo>, EnVersiones<Reserva>>;
+
+// ---------- Lo que comparten las peticiones ----------
+
+/// El libro de ahora y los que hubo tras cada venta.
+struct Estado {
+    libro: Libro;
+    ventas: History<Libro>;
+}
+
+struct Tienda {
+    estado: Mutex<Estado>;
+    registro: Mutex<log.Logger>;
+    plazas: Channel<Bool>;
+    precios: dyn (Cotizador and Copy);
+    fallo: Bool;
+}
+
+fn Abrir(articulos: view I64, unidades: view I64, precios: move dyn (Cotizador and Copy), ventasALaVez: view I64 = 64, versiones: view I64 = 100, registro: move log.Logger = log.Console(level: log.Level.Warn), fallo: view Bool = false) -> Tienda {
+    var libro = nucleo.Nuevo(nucleo.Versiones<Articulo>(), nucleo.Versiones<Reserva>());
+    api.Llenar(edit libro, articulos, unidades);
+    var ventas = History<Libro>.New(maxVersions: versiones);
+    edit ventas.Push(libro);
+    return Tienda(task.NewMutex(Estado(libro, move ventas)), task.NewMutex(move registro), task.NewChannel<Bool>(ventasALaVez), move precios, fallo);
+}
+
+/// Una de las ventas que se admiten a la vez. Se devuelve sola, acabe como acabe la petición.
+struct Plaza {
+    plazas: Channel<Bool>;
+}
+
+impl Resource for Plaza {
+    fn Close(self: edit) {
+        self.plazas.TryReceive();
+    }
+}
+
+/// Unidades apartadas para una petición. Si no se llegan a vender, por un error, por tiempo o porque se cancela, vuelven solas.
+struct Apartado {
+    estado: Mutex<Estado>;
+    reserva: I64;
+}
+
+impl Resource for Apartado {
+    fn Close(self: edit) {
+        // Si ya se vendió no queda reserva que soltar.
+        with self.estado.Lock() as e {
+            let _ = edit e.libro.Soltar(self.reserva);
+        }
+    }
+}
+
+extend Apartado {
+    fn Vender(self: view) -> Result<Articulo, Fallo> {
+        with self.estado.Lock() as e {
+            let a = edit e.libro.Vender(self.reserva)?;
+            edit e.ventas.Push(e.libro);
+            return Ok(a);
+        }
+    }
+}
+
+extend Tienda {
+    fn Apartar(self: view, articulo: view I64, unidades: view I64) -> Result<Apartado, Fallo> {
+        var reserva = 0;
+        with self.estado.Lock() as e {
+            reserva = edit e.libro.Apartar(articulo, unidades)?;
+        }
+        return Ok(Apartado(self.estado, reserva));
+    }
+
+    /// La versión de ahora, o la de hace `atras` ventas. No copia el libro: lo comparte, y nadie lo cambia por debajo.
+    fn Foto(self: view, atras: view I64) -> Option<Libro> {
+        with self.estado.Lock() as e {
+            if atras == 0 {
+                return Some(e.libro);
+            }
+            return e.ventas.Version(e.ventas.Len() - 1 - atras);
+        }
+    }
+}
+
+// ---------- Vender ----------
+
+/// Quien dice cuánto cuesta un envío. Puede tardar, y puede no contestar.
+trait Cotizador {
+    async fn Precio(self: view, articulo: move I64) -> Option<I64>;
+}
+
+struct Transportistas {
+    urls: Array<String>;
+    esperaMs: I64;
+}
+
+impl Cotizador for Transportistas {
+    async fn Precio(self: view, articulo: move I64) -> Option<I64> {
+        return await ElMasBarato(self.urls, articulo, self.esperaMs);
+    }
+}
+
+/// El envío más barato de los que contesten a tiempo. Lo que ocupa la pregunta vive en la región de la petición.
+async fn ElMasBarato(urls: view Array<String>, articulo: move I64, esperaMs: move I64) -> Option<I64> {
+    region r(capacity: 1024) {
+        var preguntas: Array<TaskHandle<Option<I64>>> = [];
+        for url in urls {
+            edit preguntas.Push(r.Spawn(Preguntar("{url}?articulo={articulo}", esperaMs)));
+        }
+        var precios = memory.NewArray<I64>(using: r);
+        for respuesta in await task.All(move preguntas) {
+            match respuesta {
+                Completed(precio) => {
+                    match precio {
+                        Some(p) => {
+                            edit precios.Push(p);
+                        },
+                        None => {}
+                    }
+                },
+                Cancelled => {}
+            }
+        }
+        if precios.Len() == 0 {
+            return None;
+        }
+        var mejor = precios[0];
+        for p in precios {
+            mejor = math.Min(mejor, p);
+        }
+        return Some(mejor);
+    }
+}
+
+async fn Preguntar(url: move String, esperaMs: move I64) -> Option<I64> {
+    match await http.GetAsync(url, timeoutMs: esperaMs, maxBodyBytes: 100) {
+        Ok(r) => {
+            return if r.IsOk() then parse.I64(r.Body).Value() else None;
+        },
+        Err(_) => {
+            return None;
+        }
+    }
+}
+
+async fn Vender(t: view Tienda, cuerpo: move String) -> Response {
+    let p = match api.LeerPedido(cuerpo) {
+        Ok(p) => {
+            value: p;
+        },
+        Err(respuesta) => {
+            return respuesta;
+        }
+    };
+    if t.plazas.TrySend(true).IsSome() {
+        var llena = api.Mal(503, "hay demasiadas ventas a la vez");
+        edit llena.AddHeader("Retry-After", "1");
+        return llena;
+    }
+    let plaza = Plaza(t.plazas);
+    if t.fallo {
+        return await VenderMal(t, p);
+    }
+    let apartado = match t.Apartar(p.Articulo, p.Unidades) {
+        Ok(move a) => {
+            value: move a;
+        },
+        Err(f) => {
+            return api.DeFallo(f);
+        }
+    };
+    match await t.precios.Precio(p.Articulo) {
+        Some(envio) => {
+            match apartado.Vender() {
+                Ok(a) => {
+                    return Response.Json(201, json.Encode(Venta(p.Articulo, p.Unidades, envio, a.Libres)).Or("{{}}"));
+                },
+                Err(f) => {
+                    return api.DeFallo(f);
+                }
+            }
+        },
+        None => {
+            return api.Mal(504, "ningún transportista contesta");
+        }
+    }
+}
+
+/// El error que este programa evita, sembrado a propósito: mira si hay, espera al transportista y después descuenta de lo que vio.
+/// No hay carrera de memoria: cada paso es correcto y el orden no.
+async fn VenderMal(t: view Tienda, p: move api.Pedido) -> Response {
+    let antes = match t.Foto(0) {
+        Some(libro) => {
+            value: libro;
+        },
+        None => {
+            return api.Mal(500, "sin libro");
+        }
+    };
+    var suyo = antes;
+    match edit suyo.Apartar(p.Articulo, p.Unidades) {
+        Ok(reserva) => {
+            await t.precios.Precio(p.Articulo);
+            let _ = edit suyo.Vender(reserva);
+            with t.estado.Lock() as e {
+                e.libro = suyo;
+            }
+            return Response.Json(201, "{{}}");
+        },
+        Err(f) => {
+            return api.DeFallo(f);
+        }
+    }
+}
+
+// ---------- Contestar ----------
+
+async fn LeerCuerpo(x: edit Exchange) -> Result<String, I64> {
+    var todo: Bytes = [];
+    while true {
+        match await edit x.Read()? {
+            Some(parte) => {
+                for b in parte {
+                    edit todo.Push(b);
+                }
+            },
+            None => {
+                return todo.ToText();
+            }
+        }
+    }
+}
+
+/// Todo el almacén, artículo a artículo. Se escribe de una foto: aunque quien lo pide tarde minutos, las cuentas son las de un
+/// solo momento, y mientras tanto se sigue vendiendo.
+async fn Informar(x: edit Exchange, libro: view Libro) -> Result<(), I64> {
+    await edit x.Start(200, [Entry("Content-Type", "application/json")])?;
+    var totales = Totales(0, 0, 0);
+    await edit x.WriteText("{{\"articulos\":[")?;
+    var tanda = "";
+    for id in libro.Articulos() {
+        match libro.Ver(id) {
+            Ok(a) => {
+                api.Sumar(edit totales, a);
+                edit tanda.Append("{json.Encode(a)?},");
+            },
+            Err(_) => {}
+        }
+        if tanda.ByteLen() > 16000 {
+            await edit x.WriteText(tanda)?;
+            tanda = "";
+            // Si quien lee va rápido, escribir no espera: sin esto, un informe largo pararía a los demás.
+            await task.Yield();
+        }
+    }
+    return await edit x.WriteText("{tanda.RemoveSuffix(",")}],\"totales\":{json.Encode(totales)?}}}");
+}
+
+async fn Contestar(t: view Tienda, x: edit Exchange) -> Result<I64, I64> {
+    let req = x.Request;
+    var respuesta = api.Mal(404, "no existe {req.Path}");
+    if req.Match(http.Method.Post, "/ventas").IsSome() {
+        let cuerpo = await LeerCuerpo(edit x)?;
+        respuesta = await Vender(t, cuerpo);
+    } else if req.Match(http.Method.Get, "/informe").IsSome() {
+        let atras = parse.I64(req.Param("atras").Or("0")).Or(-1);
+        match t.Foto(atras) {
+            Some(libro) => {
+                await Informar(edit x, libro)?;
+                return Ok(200);
+            },
+            None => {
+                respuesta = api.Mal(410, "esa versión ya no se guarda");
+            }
+        }
+    } else {
+        match req.Match(http.Method.Get, "/articulos/:id") {
+            Some(ruta) => {
+                match t.Foto(0) {
+                    Some(libro) => {
+                        respuesta = api.VerArticulo(libro, ruta.Get("id").Or(""));
+                    },
+                    None => {}
+                }
+            },
+            None => {}
+        }
+    }
+    await edit x.Reply(respuesta)?;
+    return Ok(respuesta.Status);
+}
+
+async fn Atender(t: move Tienda, entrada: move Exchange) -> Result<(), I64> {
+    var x = move entrada;
+    let empieza = time.Ticks();
+    let resultado = await Contestar(t, edit x);
+    with t.registro.Lock() as r {
+        let campos = [log.Text("ruta", x.Request.Path), log.Int("ms", (time.Ticks() - empieza) / 1000000)];
+        match resultado {
+            Ok(estado) => {
+                edit r.Info(x.Request.Method.Name(), JoinArrays(campos, [log.Int("estado", estado)]));
+                return Ok(());
+            },
+            Err(e) => {
+                edit r.Warn("petición cortada", JoinArrays(campos, [log.Text("motivo", app.Describe(e))]));
+                return Err(e);
+            }
+        }
+    }
+}
+
+// ---------- Un transportista de mentira ----------
+
+async fn DarPrecio(req: move Request, esperaMs: move I64) -> Result<Response, I64> {
+    await task.Sleep(esperaMs);
+    let articulo = parse.I64(req.Param("articulo").Or("0"))?;
+    return Ok(Response.Text(200, "{100 + articulo % 7}"));
+}
+
+fn Transportar(args: view cli.Values) -> Result<(), app.Error> {
+    let server = http.Bind("127.0.0.1:{args.Int("puerto")}", maxConnections: 1000)?;
+    Print("Transportista en http://127.0.0.1:{server.Port()}/precio");
+    let espera = args.Int("espera");
+    return task.Run(http.AttendAsync(move server, fn [copy espera](req: move Request) -> Future<Result<Response, I64>> {
+        return DarPrecio(move req, espera);
+    }));
+}
+
+// ---------- La orden ----------
+
+fn Servir(args: view cli.Values) -> Result<(), app.Error> {
+    var server = http.Bind("127.0.0.1:{args.Int("puerto")}", maxConnections: args.Int("conexiones"), maxBodyBytes: 10000, requestTimeoutMs: 5000, graceMs: args.Int("gracia"))?;
+    var esquema = "http";
+    if args.Has("certificado") {
+        edit server.Secure(tls.Identity.Load(args.Text("certificado"), args.Text("clave"))?)?;
+        esquema = "https";
+    }
+    let nivel = log.ParseLevel(args.Text("registro"))?;
+    let t = Abrir(args.Int("articulos"), args.Int("unidades"), Transportistas(args.List("transportista"), args.Int("espera")), ventasALaVez: args.Int("ventas"), versiones: args.Int("versiones"), registro: log.Console(level: nivel), fallo: args.Flag("sembrar-fallo"));
+    Print("Atendiendo en {esquema}://127.0.0.1:{server.Port()}");
+    let otra = t;
+    task.Run(http.AttendParts(move server, fn [copy otra](x: move Exchange) -> Future<Result<(), I64>> {
+        return Atender(otra, move x);
+    }))?;
+    with t.estado.Lock() as e {
+        Print("Cerrado. Reservas sin acabar: {e.libro.EnCurso()}");
+    }
+    return Ok(());
+}
+
+fn Main() -> Result<(), app.Error> {
+    var servir = cli.New("servir", "Atiende el almacén.");
+    edit servir.Int("puerto", short: "p", default: Some(8090), min: Some(0), max: Some(65535));
+    edit servir.Text("transportista", "a quién se pregunta el precio del envío", many: true, required: true);
+    edit servir.Int("articulos", default: Some(100), min: Some(1));
+    edit servir.Int("unidades", "de cada artículo", default: Some(1000), min: Some(0));
+    edit servir.Int("ventas", "las que se admiten a la vez; a las demás se les dice que vuelvan", default: Some(64), min: Some(1));
+    edit servir.Int("conexiones", "las que pueden estar abiertas", default: Some(1000), min: Some(1));
+    edit servir.Int("espera", "milisegundos que se da a los transportistas", default: Some(1000), min: Some(1));
+    edit servir.Int("gracia", "milisegundos para acabar lo empezado al cerrar", default: Some(10000), min: Some(0));
+    edit servir.Int("versiones", "cuántas ventas atrás se puede mirar", default: Some(100), min: Some(1));
+    edit servir.Path("certificado", "en PEM, para servir https", exists: true);
+    edit servir.Path("clave", "la de ese certificado", exists: true);
+    edit servir.Choice("registro", log.LevelNames(), default: Some("warn"));
+    edit servir.Flag("sembrar-fallo", "vende sin apartar antes, para ver el error de coordinación");
+    var transportista = cli.New("transportista", "Uno de mentira, para probar.");
+    edit transportista.Int("puerto", short: "p", default: Some(8091), min: Some(0), max: Some(65535));
+    edit transportista.Int("espera", "milisegundos que tarda", default: Some(5), min: Some(0));
+    var orden = cli.New("almacen", "Vende sin vender dos veces lo mismo.");
+    edit orden.Subcommand(servir);
+    edit orden.Subcommand(transportista);
+    let args = orden.Parse()?;
+    return match args.Command() {
+        "servir" => {
+            value: Servir(args.Sub());
+        },
+        _ => {
+            value: Transportar(args.Sub());
+        }
+    };
+}
+
+// ---------- Pruebas: sin red, con un transportista que tarda lo que se le diga ----------
+
+struct Fijo {
+    ms: I64;
+}
+
+impl Cotizador for Fijo {
+    async fn Precio(self: view, articulo: move I64) -> Option<I64> {
+        await task.Sleep(self.ms);
+        return Some(articulo * 10);
+    }
+}
+
+fn Probar(unidades: view I64, ms: view I64, ventasALaVez: view I64 = 64, fallo: view Bool = false) -> Tienda {
+    return Abrir(3, unidades, Fijo(ms), ventasALaVez: ventasALaVez, registro: log.Memory(100), fallo: fallo);
+}
+
+fn Cuentas(t: view Tienda) -> Totales {
+    var totales = Totales(0, 0, 0);
+    match t.Foto(0) {
+        Some(libro) => {
+            for id in libro.Articulos() {
+                match libro.Ver(id) {
+                    Ok(a) => {
+                        api.Sumar(edit totales, a);
+                    },
+                    Err(_) => {}
+                }
+            }
+        },
+        None => {}
+    }
+    return totales;
+}
+
+const una: String = comptime "{{\"articulo\": 2, \"unidades\": 1}}";
+
+async fn ALaVez(t: view Tienda, cuantas: move I64) -> Array<I64> {
+    region r(capacity: 0) {
+        var ventas: Array<TaskHandle<Response>> = [];
+        for i in 0..<cuantas {
+            edit ventas.Push(r.Spawn(Vender(t, una)));
+        }
+        var estados: Array<I64> = [];
+        for v in await task.All(move ventas) {
+            match v {
+                Completed(respuesta) => {
+                    edit estados.Push(respuesta.Status);
+                },
+                Cancelled => {
+                    edit estados.Push(0);
+                }
+            }
+        }
+        return estados;
+    }
+}
+
+async fn TestDosQuierenLaUltima() {
+    let t = Probar(unidades: 1, ms: 5);
+    AssertEq(await ALaVez(t, 2), [201, 409]);
+    AssertEq(Cuentas(t), Totales(2, 0, 1));
+}
+
+/// El mismo caso con el error sembrado: las dos la compran, y una venta desaparece de las cuentas.
+async fn TestElFalloSembradoSeRepite() {
+    for vez in 0..<20 {
+        let t = Probar(unidades: 1, ms: 1, fallo: true);
+        AssertEq(await ALaVez(t, 2), [201, 201]);
+        AssertEq(Cuentas(t), Totales(2, 0, 1));
+    }
+}
+
+async fn TestCancelarDevuelveLoApartado() {
+    let t = Probar(unidades: 5, ms: 10000);
+    AssertEq((await task.Timeout(ALaVez(t, 3), 20)).IsNone(), true);
+    AssertEq(Cuentas(t), Totales(15, 0, 0));
+    AssertEq(t.plazas.Len(), 0);
+}
+
+async fn TestDemasiadasALaVez() {
+    let t = Probar(unidades: 100, ms: 5, ventasALaVez: 2);
+    AssertEq(await ALaVez(t, 4), [201, 201, 503, 503]);
+    AssertEq(await ALaVez(t, 1), [201]);
+    AssertEq(Cuentas(t), Totales(297, 0, 3));
+}
+
+async fn TestLaFotoNoCambia() {
+    let t = Probar(unidades: 10, ms: 0);
+    let antes = t.Foto(0);
+    await ALaVez(t, 6);
+    match antes {
+        Some(libro) => {
+            AssertEq(libro.Ver(2), Ok(Articulo(2, "artículo 2", 10, 0, 0)));
+        },
+        None => {
+            Fail("sin foto");
+        }
+    }
+    match t.Foto(4) {
+        Some(libro) => {
+            AssertEq(libro.Ver(2).Value().Or(Articulo(0, "", 0, 0, 0)).Vendidas, 2);
+        },
+        None => {
+            Fail("sin versiones");
+        }
+    }
+    AssertEq(t.Foto(7).IsNone(), true);
+}

@@ -1,13 +1,42 @@
 # Novedades de Nexo
 
-## Siguiente versión
+## 0.7
 
-**Biblioteca**
+Tres aplicaciones enteras escritas con Nexo, y lo que hubo que arreglar para que funcionaran bien con mucha carga. Todo lo que la 0.6
+aceptaba sigue compilando y da lo mismo, salvo lo de «Cambia».
+
+**Cambia**
+
+- Un programa que no pudo escribir toda su salida, por ejemplo porque el disco se llenó, termina con código 1 y lo dice. Antes
+  terminaba con 0 y dejaba un trozo que parecía bueno. No hay que cambiar nada. Un programa sin salida, como uno de ventanas, sigue
+  igual.
+
+**Lenguaje y biblioteca**
 
 - **Nombres de campo en JSON.** Encima de un campo, `@json(name: "full_name")` cambia cómo se llama en JSON y `@json(skip)` lo
   deja fuera, con `@derive(JsonEncode, JsonDecode)`. Al leer, un campo que se deja fuera es `None`, así que tiene que ser un
   `Option`. `nexo doc` enseña los dos, y `nexo fmt --fix-names` ya puede cambiar el nombre de un campo que lleva el suyo en
   JSON. Guía: «JSON y red».
+- Con un campo abierto con `with`, o recorrido con `for edit`, los demás campos del mismo valor se pueden leer:
+  `with self.cuenta.Lock() as n { n += self.paso; }`. Antes había que copiarlos fuera.
+- `resultado.OrErr(otro)` cambia el error de un `Result`, como ya hacía con un `Option`.
+
+**Red**
+
+- Un servidor aguanta una avalancha de llamadas. Con 200 clientes de golpe en Linux, una de cada cien tardaba un segundo; ahora,
+  40 milésimas. En Windows se rechazaban las que no cabían en la cola, y ya no.
+- Abrir una conexión a una dirección escrita con números, como `127.0.0.1`, cuesta en Windows la mitad.
+
+**Errores más claros**
+
+- `edit` delante de un valor nuevo dice que hay que guardarlo antes.
+- Al llamar a una función que un tipo no tiene, `tls.Trust.Load(…)`, o a una variante que no existe, se dicen las que hay.
+- Abrir como principal un archivo que usa `super.` explica que hay que abrir el que lo carga.
+
+**Ejemplos**
+
+- Tres aplicaciones enteras en `ejemplos/validacion`: una orden, un servidor y una simulación, cada una en su versión sencilla y
+  en la que hace más. Las cifras están en `medidas/aplicaciones.md`.
 
 ## 0.6
 
