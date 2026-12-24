@@ -111,7 +111,6 @@ fn write(program: &Program, start: Start, online: bool, marks: &[Vec<Mark>]) -> 
     for (_, f) in &p.forwards { out.push_str(f); }
     for t in &p.type_list { out.push_str(t); }
     out.push_str(&p.checks);
-    if p.externs.contains("nx_text_graphemes") { out.push_str(crate::rt::GRAPHEMES); }
     out.push_str(STD);
     for f in p.helpers.iter().chain(&p.funcs) { let _ = writeln!(out, "static {};", f.signature); }
     for (_, f) in p.foreign.iter().chain(&p.strings) { out.push_str(f); }

@@ -157,42 +157,15 @@ externs! {
         let hit = s(a, 0).as_bytes().get(from..).and_then(|rest| rest.iter().position(|b| i64::from(*b) == i(a, 1)));
         Ext::Int(hit.map_or(-1, |at| (at + from) as i64))
     };
-    "text_scalar_len" => |a, _| Ext::Int(s(a, 0).chars().count() as i64);
-    "text_is_boundary" => |a, _| {
-        Ext::Bool(usize::try_from(i(a, 1)).is_ok_and(|at| s(a, 0).is_char_boundary(at)))
-    };
     "text_slice" => |a, _| {
         let range = usize::try_from(i(a, 1)).unwrap_or(usize::MAX)..usize::try_from(i(a, 2)).unwrap_or(0);
         string(s(a, 0).get(range).unwrap_or(""))
     };
-    "text_find" => |a, _| {
-        let from = usize::try_from(i(a, 2)).unwrap_or(usize::MAX);
-        let found = s(a, 0).get(from..).and_then(|rest| rest.find(s(a, 1)));
-        Ext::Int(found.map_or(-1, |at| (at + from) as i64))
-    };
-    "text_find_last" => |a, _| Ext::Int(s(a, 0).rfind(s(a, 1)).map_or(-1, |at| at as i64));
-    "text_starts_with" => |a, _| Ext::Bool(s(a, 0).starts_with(s(a, 1)));
-    "text_ends_with" => |a, _| Ext::Bool(s(a, 0).ends_with(s(a, 1)));
     "text_append" => |a, _| {
         let other = str_rc(a, 1);
         let Ext::Str(target) = &mut a[0] else { bad("String") };
         Rc::make_mut(target).push_str(&other);
         Ext::Unit
-    };
-    "text_trim_start" => |a, _| string(s(a, 0).trim_start());
-    "text_trim_end" => |a, _| string(s(a, 0).trim_end());
-    "text_words" => |a, _| strings(s(a, 0).split_whitespace());
-    "text_lines" => |a, _| strings(lines(s(a, 0)));
-    "text_split" => |a, _| {
-        if s(a, 1).is_empty() { strings([s(a, 0)]) } else { strings(s(a, 0).split(s(a, 1))) }
-    };
-    "text_join" => |a, _| {
-        let Ext::Strs(parts) = &a[0] else { bad("Array<String>") };
-        let parts: Vec<&str> = parts.iter().map(|part| part.as_str()).collect();
-        string(&parts.join(s(a, 1)))
-    };
-    "text_replace" => |a, _| {
-        if s(a, 1).is_empty() { a[0].clone() } else { string(&s(a, 0).replace(s(a, 1), s(a, 2))) }
     };
     "text_room" => |a, host| {
         let more = usize::try_from(i(a, 1)).unwrap_or(0);
@@ -200,37 +173,12 @@ externs! {
         if Rc::make_mut(target).try_reserve_exact(more).is_err() { host.out_of_memory(); }
         Ext::Unit
     };
-    "text_repeat" => |a, host| {
-        let (text, times) = (s(a, 0), usize::try_from(i(a, 1)).unwrap_or(0));
-        let mut out = String::new();
-        if text.len().checked_mul(times).is_none_or(|n| out.try_reserve_exact(n).is_err()) { host.out_of_memory(); }
-        for _ in 0..if text.is_empty() { 0 } else { times } { out.push_str(text); }
-        string(&out)
-    };
-    "text_upper" => |a, _| string(&s(a, 0).chars().map(upper).collect::<String>());
-    "text_lower" => |a, _| string(&s(a, 0).chars().map(lower).collect::<String>());
-    "text_scalars" => |a, _| Ext::Ints(s(a, 0).chars().map(|c| i64::from(u32::from(c))).collect());
-    "text_graphemes" => |a, _| strings(graphemes(s(a, 0)));
-    "text_from_scalars" => |a, _| {
-        let Ext::Ints(codes) = &a[0] else { bad("Array<I64>") };
-        let text: Option<String> =
-            codes.iter().map(|c| u32::try_from(*c).ok().and_then(char::from_u32)).collect();
-        put(a, 1, text.map(|text| string(&text)).ok_or(code::NOT_UTF8))
-    };
-    "text_from_bytes" => |a, _| {
-        let Ext::Ints(bytes) = &a[0] else { bad("Array<I64>") };
-        let bytes: Option<Vec<u8>> = bytes.iter().map(|b| u8::try_from(*b).ok()).collect();
-        put(a, 1, bytes.and_then(|b| String::from_utf8(b).ok()).map(|text| string(&text)).ok_or(code::NOT_UTF8))
-    };
     "text_to_bytes" => |a, _| Ext::Bytes(s(a, 0).as_bytes().to_vec());
     "text_of_bytes" => |a, _| {
         let Ext::Bytes(bytes) = &a[0] else { bad("Bytes") };
         put(a, 1, std::str::from_utf8(bytes).map(string).map_err(|_| code::NOT_UTF8))
     };
     // Números.
-    "parse_i64" => |a, _| { let r = parse_i64(s(a, 0)).map(Ext::Int); put(a, 1, r) };
-    "parse_f64" => |a, _| { let r = parse_f64(s(a, 0)).map(Ext::Float); put(a, 1, r) };
-    "text_fixed" => |a, _| string(&fixed(f(a, 0), i(a, 1)));
     "f64_bits" => |a, _| Ext::Int(f(a, 0).to_bits() as i64);
     "f64_of_bits" => |a, _| Ext::Float(f64::from_bits(i(a, 0) as u64));
     "math_floor" => |a, _| Ext::Float(f(a, 0).floor());
@@ -473,130 +421,6 @@ fn code_of(result: Result<(), i64>) -> i64 {
 }
 fn status(result: Result<(), i64>) -> Ext {
     Ext::Int(code_of(result))
-}
-
-/// `-?[0-9]+`. La sintaxis se decide antes que el rango.
-fn parse_i64(text: &str) -> Result<i64, i64> {
-    let digits = text.strip_prefix('-').unwrap_or(text);
-    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(code::PARSE_SYNTAX);
-    }
-    text.parse().map_err(|_| code::PARSE_RANGE)
-}
-
-/// `-?[0-9]+(.[0-9]+)?([eE][+-]?[0-9]+)?`. Fuera de rango si se hace infinito.
-fn parse_f64(text: &str) -> Result<f64, i64> {
-    fn digits(b: &[u8]) -> usize { b.iter().take_while(|b| b.is_ascii_digit()).count() }
-    let whole = text.as_bytes();
-    let mut rest = whole.strip_prefix(b"-").unwrap_or(whole);
-    let take = |rest: &mut &[u8]| {
-        let n = digits(rest);
-        *rest = &rest[n..];
-        n > 0
-    };
-    let mut good = take(&mut rest);
-    if good && rest.first() == Some(&b'.') {
-        rest = &rest[1..];
-        good = take(&mut rest);
-    }
-    if good && matches!(rest.first(), Some(b'e' | b'E')) {
-        rest = &rest[1..];
-        if matches!(rest.first(), Some(b'+' | b'-')) { rest = &rest[1..]; }
-        good = take(&mut rest);
-    }
-    if !good || !rest.is_empty() { return Err(code::PARSE_SYNTAX); }
-    let value: f64 = text.parse().map_err(|_| code::PARSE_SYNTAX)?;
-    if value.is_finite() { Ok(value) } else { Err(code::PARSE_RANGE) }
-}
-
-/// Decimales fijos, de 0 a 17; redondea el valor exacto, con empate al par, como `printf`.
-fn fixed(value: f64, decimals: i64) -> String {
-    if value.is_nan() { return "NaN".into(); }
-    format!("{:.*}", decimals.clamp(0, 17) as usize, value)
-}
-
-/// Corta por LF o CRLF. Un salto final no abre una línea vacía.
-fn lines(text: &str) -> impl Iterator<Item = &str> {
-    text.split_terminator('\n').map(|line| line.strip_suffix('\r').unwrap_or(line))
-}
-
-fn shift(c: u32, by: i32) -> char {
-    c.checked_add_signed(by)
-        .and_then(char::from_u32)
-        .expect("tabla cerrada")
-}
-
-/// La tabla de Unicode, tal como la lee el C.
-pub const GRAPHEMES: &str = include_str!("../rt/nx_graphemes.h");
-
-/// Las letras tal como se ven: un acento, una bandera o una familia de emojis van con lo suyo. Las clases están en `nx_std.h`.
-fn graphemes(text: &str) -> Vec<&str> {
-    static TABLE: std::sync::LazyLock<Vec<u32>> = std::sync::LazyLock::new(|| {
-        let body = GRAPHEMES.split(['{', '}']).nth(1).expect("tabla");
-        body.split(',').filter_map(|n| n.trim().parse().ok()).collect()
-    });
-    let class = |c: char| match u32::from(c) {
-        c @ 0xAC00..=0xD7A3 => if (c - 0xAC00).is_multiple_of(28) { 19 } else { 20 },
-        c => TABLE[TABLE.partition_point(|x| x >> 5 <= c) - 1] & 31,
-    };
-    let (mut out, mut start, mut before) = (vec![], 0, 0);
-    // Banderas: cuántas mitades van. Dibujo: 1 tras él, 2 tras un ZWJ que lo sigue. Enlace: queda uno abierto.
-    let (mut flags, mut picture, mut link) = (0u32, 0, false);
-    for (here, c) in text.char_indices() {
-        let k = class(c);
-        let extend = matches!(k, 4 | 5 | 14 | 15);
-        let join = match (before, k) {
-            _ if here == 0 => true,
-            (1, 2) => true,
-            (1..=3, _) | (_, 1..=3) => false,
-            (9, 9 | 10 | 19 | 20) | (10 | 19, 10 | 11) | (11 | 20, 11) => true,
-            _ => extend || matches!(k, 8 | 17) || matches!(before, 7 | 16) || k == 13 && link || k == 12 && picture == 2 || k == 6 && flags % 2 == 1,
-        };
-        if !join { out.push(&text[start..here]); start = here; }
-        flags = if k == 6 { flags + 1 } else { 0 };
-        picture = match (k, picture) { (12, _) => 1, (5, 1) => 2, (_, 1) if extend => 1, _ => 0 };
-        link = matches!(k, 14 | 16..=18) || link && matches!(k, 4 | 5);
-        before = k;
-    }
-    if !text.is_empty() { out.push(&text[start..]); }
-    out
-}
-
-/// Mayúscula uno a uno para latín, griego y cirílico básicos. El resto de Unicode
-/// queda igual, y así el C no necesita sus tablas.
-fn upper(ch: char) -> char {
-    let c = u32::from(ch);
-    match c {
-        0x61..=0x7A | 0xE0..=0xF6 | 0xF8..=0xFE | 0x430..=0x44F => shift(c, -32),
-        0xFF => '\u{178}',
-        0x100..=0x12F | 0x132..=0x137 | 0x14A..=0x177 if c % 2 == 1 => shift(c, -1),
-        0x139..=0x148 | 0x179..=0x17E if c.is_multiple_of(2) => shift(c, -1),
-        0x3AC => '\u{386}',
-        0x3AD..=0x3AF => shift(c, -37),
-        0x3C2 => '\u{3A3}',
-        0x3B1..=0x3CB => shift(c, -32),
-        0x3CC => '\u{38C}',
-        0x3CD | 0x3CE => shift(c, -63),
-        0x450..=0x45F => shift(c, -80),
-        _ => ch,
-    }
-}
-
-fn lower(ch: char) -> char {
-    let c = u32::from(ch);
-    match c {
-        0x41..=0x5A | 0xC0..=0xD6 | 0xD8..=0xDE | 0x410..=0x42F => shift(c, 32),
-        0x178 => '\u{FF}',
-        0x100..=0x12F | 0x132..=0x137 | 0x14A..=0x177 if c.is_multiple_of(2) => shift(c, 1),
-        0x139..=0x148 | 0x179..=0x17E if c % 2 == 1 => shift(c, 1),
-        0x386 => '\u{3AC}',
-        0x388..=0x38A => shift(c, 37),
-        0x391..=0x3A1 | 0x3A3..=0x3AB => shift(c, 32),
-        0x38C => '\u{3CC}',
-        0x38E | 0x38F => shift(c, 63),
-        0x400..=0x40F => shift(c, 80),
-        _ => ch,
-    }
 }
 
 /// Un nombre del sistema como texto, con lo que no es Unicode marcado detrás de un NUL.
