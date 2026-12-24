@@ -1,0 +1,4 @@
+// D16 R12. Quien se copia así guarda sus elementos y números, nada más: un texto o un recurso irían sin copiarse.
+//! NX-E1603 `String`
+unsafe mod pila;
+fn Main() {}

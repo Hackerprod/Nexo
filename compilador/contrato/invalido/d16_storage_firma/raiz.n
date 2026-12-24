@@ -1,0 +1,4 @@
+// D16 R13. La función que copia recibe el valor con `view` y da otro igual.
+//! NX-E1603 `Copiar`
+unsafe mod pila;
+fn Main() {}

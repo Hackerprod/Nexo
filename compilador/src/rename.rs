@@ -233,6 +233,7 @@ impl Walk<'_> {
             Decl::Adt(a) => {
                 self.declare(&a.name);
                 self.generics(&a.generics);
+                if let Some(x) = &a.storage { self.ty(&x.element); for n in x.copy.iter().chain(&x.drop) { self.use_(n); } }
                 match &a.body {
                     AdtBody::Struct(fs) => for f in fs { self.declare(&f.name); self.ty(&f.ty); },
                     AdtBody::Enum(vs) => for v in vs { self.declare(&v.name); for t in &v.payload { self.ty(t); } },

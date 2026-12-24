@@ -1,0 +1,4 @@
+// D16 R13. La función que copia no puede usar la copia que está definiendo.
+//! NX-E1603 `Copiar`
+unsafe mod pila;
+fn Main() { let a = pila.Nueva<I64>(); let b = a; }

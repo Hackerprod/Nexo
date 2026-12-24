@@ -268,9 +268,9 @@ impl P {
     fn decl(&mut self) -> R<Decl> {
         let start = self.start();
         let mut derives = vec![];
-        let (mut external, mut free, mut close, mut links, mut test) = (None, None, None, vec![], None);
+        let (mut external, mut free, mut close, mut links, mut test, mut storage) = (None, None, None, vec![], None, None);
         while self.eat("@") {
-            let a = self.ident("un atributo: `derive`, `extern`, `link`, `close`, `free` o `test`")?;
+            let a = self.ident("un atributo: `derive`, `extern`, `link`, `close`, `free`, `storage` o `test`")?;
             if a.name == "test" {
                 if test.is_some() { return self.dup(&a, "atributo"); }
                 test = Some(self.test_spec(&a)?);
@@ -288,6 +288,17 @@ impl P {
                 "extern" => external = Some(self.plain_string()?),
                 "free" => free = Some(self.plain_string()?),
                 "close" => close = Some(self.plain_string()?),
+                "storage" => {
+                    if storage.is_some() { return self.dup(&a, "atributo"); }
+                    self.storage_word("element")?;
+                    let element = self.ty()?;
+                    self.need(",")?;
+                    self.storage_word("copy")?;
+                    let copy = self.path()?;
+                    self.need(",")?;
+                    self.storage_word("drop")?;
+                    storage = Some(StorageAttr { element, copy, drop: self.path()?, at: a.span });
+                }
                 "link" => loop {
                     links.push(self.plain_string()?);
                     if !self.eat(",") { break; }
@@ -302,6 +313,7 @@ impl P {
         let k = match self.t() { Tok::Kw(k) => *k, _ => "" };
         if foreign && k != "mod" { return self.expected("`mod` después de `unsafe`"); }
         if !links.is_empty() && !foreign { return self.expected("`unsafe mod` después de `@link`"); }
+        if let Some(x) = &storage && (k != "struct" || close.is_some()) { return Err(Diag::new(self.file, x.at.start, x.at.end, "NX-E1404", "`@storage` va delante de un `struct` con campos").help("dice cómo se copia y se suelta un struct que guarda sus valores en memoria pedida a mano")); }
         if close.is_some() && k != "struct" { return self.expected("`struct` después de `@close`"); }
         if (external.is_some() || free.is_some()) && k != "fn" { return self.expected("`fn` después de `@extern`"); }
         if !derives.is_empty() && k != "struct" && k != "enum" { let t = &self.toks[self.i]; return Err(Diag::new(self.file, t.start, t.end, "NX-E1404", "`@derive` va delante de un `struct` o un `enum`")); }
@@ -313,9 +325,10 @@ impl P {
                 let name = self.ident("el nombre del struct")?;
                 let generics = self.generics()?;
                 if close.is_some() || (generics.is_empty() && !self.is("{")) {
+                    if let Some(x) = &storage { return Err(Diag::new(self.file, x.at.start, x.at.end, "NX-E1404", "`@storage` va delante de un `struct` con campos")); }
                     if self.is("{") { return self.err_here("un `struct` con `@close` es un puntero de C: no lleva campos"); }
                     self.terminator_eof()?;
-                    return Ok(Decl::Adt(AdtDecl { name, public, generics, derives, decoded: false, body: AdtBody::Handle(close) }));
+                    return Ok(Decl::Adt(AdtDecl { name, public, generics, derives, decoded: false, storage: None, body: AdtBody::Handle(close) }));
                 }
                 self.need_as("{", Mark::Block(true))?;
                 let mut fields: Vec<Field> = vec![];
@@ -343,7 +356,7 @@ impl P {
                         return self.expected("`;`, `,` o un salto de línea");
                     }
                 }
-                Decl::Adt(AdtDecl { name, public, generics, derives, decoded: false, body: AdtBody::Struct(fields) })
+                Decl::Adt(AdtDecl { name, public, generics, derives, decoded: false, storage, body: AdtBody::Struct(fields) })
             }
             "enum" => {
                 self.bump();
@@ -381,7 +394,7 @@ impl P {
                 }
                 self.need("}")?;
                 if vs.is_empty() { return Err(Diag::new(self.file, name.span.start, name.span.end, "NX-E0006", "un enum necesita al menos una variante")); }
-                Decl::Adt(AdtDecl { name, public, generics, derives, decoded: false, body: AdtBody::Enum(vs) })
+                Decl::Adt(AdtDecl { name, public, generics, derives, decoded: false, storage: None, body: AdtBody::Enum(vs) })
             }
             "const" => {
                 self.bump();
@@ -485,6 +498,15 @@ impl P {
                 _ => d,
             }),
         })
+    }
+    /// Las partes de `@storage` van siempre las tres, con su nombre y en este orden.
+    fn storage_word(&mut self, w: &str) -> R<()> {
+        if !matches!(self.t(), Tok::Name(n) if n == w) || !matches!(&self.ahead(1).tok, Tok::Sym(":")) {
+            let t = &self.toks[self.i];
+            return Err(Diag::new(self.file, t.start, t.end.max(t.start), "NX-E1404", format!("aquí va `{w}: …`")).help("se escribe `@storage(element: T, copy: Copiar, drop: Soltar)`: qué guarda, y las funciones que lo copian y lo sueltan"));
+        }
+        self.bump();
+        self.need(":")
     }
     fn dup<X>(&self, n: &Ident, what: &str) -> R<X> {
         Err(Diag::new(self.file, n.span.start, n.span.end, match what { "método" => "NX-E1322", "captura" => "NX-E1102", _ => "NX-E0104" }, format!("{what} `{}` repetido", n.name)))

@@ -1,0 +1,5 @@
+// D16 R13 y P05. Lo que reserva la copia se cuenta donde se copia.
+//! NX-E0412 `no_alloc`
+unsafe mod pila;
+fn Otra(a: view pila.Pila<I64>) -> pila.Pila<I64> with no_alloc { return a; }
+fn Main() {}

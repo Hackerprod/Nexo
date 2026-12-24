@@ -1,0 +1,78 @@
+use std.mem;
+
+@storage(element: T, copy: Copiar, drop: Soltar)
+pub struct Comun<T> {
+    datos: mem.RawHandle<T>;
+    cuenta: mem.RawHandle<I64>;
+}
+
+fn Con<T>(sitios: move mem.RawAllocation<T>) -> Comun<T> {
+    var c = mem.Allocate<I64>(1);
+    mem.Init(edit c, 0, 1);
+    return Comun(datos: mem.Disown(move sitios), cuenta: mem.Disown(move c));
+}
+
+pub fn Nueva<T>() -> Comun<T> {
+    return Con(mem.Allocate<T>(1));
+}
+
+fn Copiar<T: Copy>(x: view Comun<T>) -> Comun<T> {
+    x.cuenta.View(fn(c: view mem.RawAllocation<I64>) -> () {
+        mem.AtomicFetchAdd(c, 0, 1);
+    });
+    return Comun(datos: x.datos, cuenta: x.cuenta);
+}
+
+fn Soltar<T>(x: edit Comun<T>) {
+    let antes = x.cuenta.View(fn(c: view mem.RawAllocation<I64>) -> I64 {
+        return mem.AtomicFetchSub(c, 0, 1);
+    });
+    if antes == 1 {
+        Drop(mem.Adopt(x.cuenta));
+        Drop(mem.Adopt(x.datos));
+    }
+}
+
+extend Comun<T> {
+    pub fn Len(self: view) -> I64 {
+        return self.datos.View(fn(b: view mem.RawAllocation<T>) -> I64 {
+            return mem.Filled(b);
+        });
+    }
+    pub fn Get(self: view, i: view I64) -> T where T: Copy {
+        return self.datos.View(fn(b: view mem.RawAllocation<T>) -> T {
+            return b[i];
+        });
+    }
+    // Cuántas copias comparten esta memoria.
+    pub fn Copias(self: view) -> I64 {
+        return self.cuenta.View(fn(c: view mem.RawAllocation<I64>) -> I64 {
+            return mem.AtomicLoad(c, 0);
+        });
+    }
+    // Si la memoria la tiene alguien más, antes la copia.
+    pub fn Push(self: edit, valor: move T) where T: Copy {
+        let n = self.Len();
+        if self.Copias() > 1 {
+            var b = mem.Allocate<T>(n + 1);
+            for i in 0..<n {
+                mem.Init(edit b, i, self.Get(i));
+            }
+            mem.Init(edit b, n, move valor);
+            Drop(Replace(edit self, Con(move b)));
+            return;
+        }
+        var v = Some(valor);
+        self.datos.Edit(fn [edit v, copy n](b: edit mem.RawAllocation<T>) -> () {
+            if mem.TryResize(edit b, n + 1).IsErr() {
+                Fail("no queda memoria");
+            }
+            match Replace(edit v, None) {
+                Some(move x) => {
+                    mem.Init(edit b, n, move x);
+                },
+                None => {}
+            }
+        });
+    }
+}

@@ -1,0 +1,4 @@
+// D16 R13. Si el struct no pide nada a `T`, soltarlo tampoco puede pedirlo.
+//! NX-E1603 `Soltar`
+unsafe mod pila;
+fn Main() {}

@@ -136,6 +136,8 @@ pub enum At {
     /// Una constante o un valor por defecto.
     Const(u32, Span),
     Guard(Loc),
+    /// Una función de `@storage`, y por qué no puede.
+    Storage(u32, Span, &'static str),
 }
 #[derive(Clone, Debug)]
 pub struct Promise { pub who: Node, pub mask: u8, pub at: At }
@@ -476,6 +478,9 @@ pub fn check_effects(c: &mut Checker) -> Vec<Diag> {
             },
             At::Span(file, s) => out.push(*Diag::new(*file, s.start, s.end, code(first), format!("aquí se exige `{}` y {}", word(first), fx.why(p.who, first))).help(format!("evita esa parte, o quita `{}` de donde se exige", word(first)))),
             At::Const(file, s) => out.push(*Diag::new(*file, s.start, s.end, "NX-E1316", format!("esto se calcula al compilar y {}", fx.why(p.who, first))).help("una constante solo puede calcular: ni escribe, ni lee, ni abre nada")),
+            // Con otro tipo dentro ya se dijo.
+            At::Storage(file, s, _) if out.iter().any(|d| (d.file, d.start, d.code) == (*file, s.start, "NX-E1603")) => {}
+            At::Storage(file, s, says) => out.push(*Diag::new(*file, s.start, s.end, "NX-E1603", format!("{says}, y {}", fx.why(p.who, first)))),
             At::Guard(at) => out.push(*Diag::new(at.file, at.start, at.end, "NX-E1305", format!("la condición de un caso solo mira, y {}", fx.why(p.who, first))).help("calcula el valor antes del `match`, o hazlo dentro del caso")),
         }
     }

@@ -1,0 +1,5 @@
+// D16 R09. `@storage` es de un struct.
+//! NX-E1404 `storage`
+@storage(element: I64, copy: Copiar, drop: Soltar)
+enum Pila { Vacia }
+fn Main() {}

@@ -197,6 +197,9 @@ siempre, también en un ejecutable optimizado, si el sitio existe y si tiene val
 | D16 C05 | Un bloque con varios dueños: lo miran varios a la vez, lo cambia uno solo, y usarlo cuando ya no está para el programa | CUMPLE | `d16_varios_duenos` `d16_fallo_dos_duenos` `d16_fallo_cambiar_lo_mirado` `d16_adoptar_sin_unsafe` `d16_bloque_a_otro_hilo` |
 | D16 C07 | Enteros atómicos de 32 y 64 bits, sueltos o en un bloque: entre varios hilos no se pierde ningún cambio, y desbordarse para el programa | CUMPLE | `d16_atomicos` `d16_fallo_atomico_desborda` `d16_atomico_de_texto` `d16_mutex_constante` |
 | D16 R06 | Una lista que crece escrita solo en Nexo, también de recursos | CUMPLE | `d16_lista_propia` |
+| D16 R09 y R12 | `@storage`: una colección propia dice cómo se copia y se suelta. Solo en un `unsafe mod`, y solo con elementos de un tipo y números | CUMPLE | `d16_copia_propia` `d16_storage_sin_unsafe` `d16_storage_a_medias` `d16_storage_en_enum` `d16_storage_con_otra_cosa` `d16_storage_y_resource` `d16_storage_constante` |
+| D16 R12 y R14 | Se copia si se copia lo que guarda, también dentro de otros tipos, en un `dyn`, en una closure y entre hilos; una copia puede compartir la memoria hasta que alguien la cambia | CUMPLE | `d16_copia_entre_hilos` `d16_copiar_coleccion_de_recursos` |
+| D16 R13 y P05 | Las funciones que copian y sueltan tienen justo su firma y no hacen nada que no se vea; lo que reserva una copia se cuenta donde se copia | CUMPLE | `d16_storage_firma` `d16_storage_pide_de_mas` `d16_storage_copia_que_escribe` `d16_storage_soltar_que_escribe` `d16_storage_se_copia_a_si_mismo` `d16_storage_en_no_alloc` |
 
 El catálogo cerrado de D16 §4, medido el 24 de diciembre. «Antes» es la 0.7:
 
@@ -238,8 +241,14 @@ grande cada bloque pequeño. Tendrá sentido el día que un ejecutable no lleve 
 Sobran respecto a D16, y se añadieron por velocidad: `mem.Filled` (cuántos sitios llenos hay seguidos), `TryResize` (crecer sin
 mudar los valores uno a uno) y `Mark`/`Source` (de quién es un bloque).
 
-No están `unsafe fn` ni los bloques `unsafe { }` de R08: el propietario decidió el 23 de diciembre que baste con `unsafe mod`. Ni
-`@storage` (R09), que haría que una colección escrita en Nexo se copie con `let b = a`: es sintaxis nueva y la decide él.
+No están `unsafe fn` ni los bloques `unsafe { }` de R08: el propietario decidió el 23 de diciembre que baste con `unsafe mod`. Por eso
+las funciones de `@storage`, que él aprobó el 24, son funciones normales de ese módulo. En lo demás son como en D16, con tres
+diferencias, las tres más estrictas:
+
+- La que copia tampoco puede bloquear (R13 lo admite). Una función genérica que promete `no_block` y copia un `T` no sabría que lo hace.
+- La que suelta, si `T` se copia, solo puede soltar: ni reservar, ni leer, ni escribir. El lenguaje cuenta con que cerrar algo que
+  se copia no hace nada.
+- Lo que hacen las dos se mira cada vez que se usan con un tipo, no al escribirlas.
 
 ## F5: concurrencia
 

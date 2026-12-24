@@ -1,7 +1,5 @@
-// Una colección propia con memoria pedida a mano: con la memoria del sistema y con un tope de bytes.
+// Una colección propia con memoria pedida a mano, que se copia como las del lenguaje.
 unsafe mod lista;
-use std.alloc;
-use std.mem;
 
 struct Ficha {
     nombre: String;
@@ -14,7 +12,7 @@ impl Resource for Ficha {
 }
 
 fn Main() {
-    var cuadrados = lista.Nueva<I64, alloc.Heap>(alloc.Heap());
+    var cuadrados = lista.Nueva<I64>();
     for i in 0..<1000 {
         edit cuadrados.Push(i * i);
     }
@@ -28,19 +26,29 @@ fn Main() {
         return "{xs[0..<3]}";
     }));
 
-    // Cuatro sitios y ni uno más.
-    var fichas = lista.Nueva<Ficha, alloc.Budget>(alloc.NewBudget(4 * mem.SizeOf<Ficha>()));
-    for nombre in ["ana", "luis", "eva", "juan", "sol"] {
-        match edit fichas.TryPush(Ficha(nombre)) {
-            Ok(_) => {},
-            Err(e) => {
-                Print("{nombre} no cabe: {e}");
-            }
-        }
+    // Una copia es otra lista: cambiar una no cambia la otra.
+    var copia = cuadrados;
+    edit copia.Set(0, 7);
+    Drop(edit copia.Pop());
+    Print("{copia.Len()} {copia.Get(0)} {cuadrados.Len()} {cuadrados.Get(0)}");
+
+    // También dentro de otros valores, y con listas dentro.
+    var filas = lista.Nueva<lista.Lista<I64>>();
+    edit filas.Push(copia);
+    edit filas.Push(cuadrados);
+    let tablas = [filas, filas];
+    edit filas.Vaciar();
+    Print("{filas.Len()} {tablas[1].Len()} {tablas[1].Get(1).Get(0)}");
+
+    // Con recursos no se copia: `let otras = fichas;` es un error, y se entrega con `move`.
+    var fichas = lista.Nueva<Ficha>();
+    for nombre in ["ana", "luis", "eva"] {
+        edit fichas.Push(Ficha(nombre));
     }
-    Print(fichas.Ver(fn(xs: view Slice<Ficha>) -> I64 {
+    var otras = move fichas;
+    Print(otras.Ver(fn(xs: view Slice<Ficha>) -> I64 {
         return xs[1].nombre.ByteLen();
     }));
-    Drop(edit fichas.RemoveAt(0));
-    Print("quedan {fichas.Len()}");
+    Drop(edit otras.RemoveAt(0));
+    Print("quedan {otras.Len()}");
 }

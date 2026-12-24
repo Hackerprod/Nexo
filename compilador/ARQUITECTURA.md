@@ -18,7 +18,7 @@ fuente .n -> lex -> parse (AST) -> check + lower (nombres, tipos, monomorfizaci�
 | `src/lower/slices.rs` | `Slice`: crear una vista, sus límites y lo que deja prestado | lenguaje |
 | `src/lower/numbers.rs` | Métodos de los números: `Try`, `Wrapping`, `Saturating`, conversiones y bits | lenguaje |
 | `std/shared.n`, `std/persistent.n` | `Shared` y lo que se construye con él. En la IR, `TyDef::Shared`, `Unique` y `Alone` | lenguaje |
-| `src/raw.rs`, `lower/raw.rs`, `cgen/raw.rs`, `rt/nx_raw.h`, `std/mem.n`, `std/alloc.n`, `std/atomic.n` | Bloques de memoria sin iniciar, asignadores y enteros atómicos | lenguaje |
+| `src/raw.rs`, `storage.rs`, `lower/raw.rs`, `cgen/raw.rs`, `rt/nx_raw.h`, `std/mem.n`, `std/alloc.n`, `std/atomic.n` | Bloques de memoria sin iniciar, asignadores y enteros atómicos | lenguaje |
 | `src/split.rs`, `std/table.n` | Tablas por columnas | lenguaje |
 | `src/fmt.rs`, `naming.rs`, `rename.rs`, `contracts.rs` | `nexo fmt`, la convención de nombres, `--fix-names` y `--add-contracts` | herramientas |
 | `src/cost.rs` | `nexo check --costs`: dónde reserva cada función y con qué certeza | lenguaje |
@@ -338,6 +338,10 @@ reparto está escrito en Nexo, en `std/task.n`.
   (`NX_ATOMIC`) son operaciones normales. En el intérprete, siempre.
 - `lower/raw.rs` decide dónde se puede: las funciones de `std.mem` que nombran `RawAllocation` y mirar `b[i]` piden un `unsafe mod`
   o la biblioteca (NX-E1601). No se pueden usar como valor, porque una closure se saltaría esa pregunta.
+- `@storage` (`storage.rs`): el comprobador mira la forma y las firmas, y `cap` dice que el struct se copia si se copia su elemento.
+  Copiar es un gancho más de `hooks.rs`: donde un valor lleva dentro un `@storage`, `Inst::Copy` pasa a ser una llamada a una función
+  hecha en IR que copia parte por parte y llama a la del programa, y `Inst::Unique` hace lo mismo al separar un `Shared`. Soltar es
+  el gancho `Close` de siempre. Sin ningún `@storage` en el programa, nada de esto cambia.
 - `hooks.rs`: `prune` quita los cierres de un enum por el camino de una variante que no guarda nada, para que un asignador
   escrito en Nexo pueda prometer `no_io` aunque no se sepa qué hace `T` al cerrarse.
 

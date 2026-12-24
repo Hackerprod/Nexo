@@ -1,18 +1,22 @@
 //! Memoria sin iniciar: quién la puede tocar y a qué instrucción baja cada función de `std/mem.n`.
 use super::*;
 use crate::ir::RawOp;
+use std::collections::HashSet;
 
 impl Checker {
     /// Lo que guarda un `RawAllocation`, si lo es.
     pub fn raw_of(&self, t: T) -> Option<T> { match self.types.get(t) { Ty::Adt(a, x) if Some(*a) == self.special.raw => Some(x[0]), _ => None } }
-    /// ¿Lleva a algo que solo existe en la ejecución que lo dio? Un `RawHandle` o un `Mutex`.
+    /// ¿Lleva a algo que solo existe en la ejecución que lo dio? Un `RawHandle`, un `Mutex` o un `@storage`.
     pub fn is_loose(&self, t: T) -> bool {
-        let mine = |a: &usize| Some(*a) == self.special.loose || Some(*a) == self.special.common;
-        match self.types.get(t) {
-            Ty::Adt(a, x) => mine(a) || x.iter().any(|t| self.is_loose(*t)) || self.adts[*a].parts.iter().flatten().any(|t| matches!(self.types.get(*t), Ty::Adt(b, _) if mine(b))),
-            Ty::List(e) => self.is_loose(*e),
-            _ => false,
+        fn go(c: &Checker, t: T, seen: &mut HashSet<T>) -> bool {
+            if !seen.insert(t) { return false; }
+            match c.types.get(t) {
+                Ty::Adt(a, x) => [c.special.loose, c.special.common].contains(&Some(*a)) || c.adts[*a].storage.is_some() || x.iter().chain(c.adts[*a].parts.iter().flatten()).any(|t| go(c, *t, seen)),
+                Ty::List(e) => go(c, *e, seen),
+                _ => false,
+            }
         }
+        go(self, t, &mut HashSet::new())
     }
     /// ¿Es una operación de confianza? Las de `std.mem` que reciben o dan un bloque.
     pub fn is_trusted(&self, f: usize) -> bool {
