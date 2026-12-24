@@ -12,21 +12,28 @@ use crate::interp::short_name;
 use crate::ir::*;
 
 mod foreign;
+mod python;
 
 const CORE: &str = include_str!("../rt/nx_core.h");
 const STD: &str = concat!(include_str!("../rt/nx_std.h"), include_str!("../rt/nx_net.h"));
 
 /// Código C completo del programa.
-pub fn generate(program: &Program) -> String { write(program, None, true, &[]) }
+pub fn generate(program: &Program) -> String { write(program, Start::Main, true, &[]) }
+
+/// Código C de un módulo de Python.
+pub fn generate_python(program: &Program, module: &crate::python::Module) -> String { write(program, Start::Python(module), true, &[]) }
 
 /// Lo mismo, y al ejecutarse comprueba en cada instrucción lo que `cost.rs` dice de ella: si una
 /// no cumple, el programa acaba con código 99.
-pub fn generate_audited(program: &Program, marks: &[Vec<Mark>]) -> String { write(program, None, true, marks) }
+pub fn generate_audited(program: &Program, marks: &[Vec<Mark>]) -> String { write(program, Start::Main, true, marks) }
 
 /// Un ejecutable con varias entradas: la variable `NEXO_TEST` dice cuál. Sin `online` no abre conexiones.
-pub fn generate_tests(program: &Program, entries: &[F], online: bool) -> String { write(program, Some(entries), online, &[]) }
+pub fn generate_tests(program: &Program, entries: &[F], online: bool) -> String { write(program, Start::Tests(entries), online, &[]) }
 
-fn write(program: &Program, tests: Option<&[F]>, online: bool, marks: &[Vec<Mark>]) -> String {
+/// Por dónde se entra en el código generado.
+enum Start<'a> { Main, Tests(&'a [F]), Python(&'a crate::python::Module) }
+
+fn write(program: &Program, start: Start, online: bool, marks: &[Vec<Mark>]) -> String {
     let mut g = Gen::new(program);
     g.marks = marks;
     let mut bodies = String::new();
@@ -36,14 +43,15 @@ fn write(program: &Program, tests: Option<&[F]>, online: bool, marks: &[Vec<Mark
         let _ = writeln!(protos, "{signature};");
         g.function(f as F, &signature, &mut bodies);
     }
-    let start = match tests {
-        None => g.entry(program.main),
-        Some(list) => {
+    let entry = match start {
+        Start::Main => Some(g.entry(program.main)),
+        Start::Python(m) => { bodies += &g.python(m); None }
+        Start::Tests(list) => {
             let cases: String = list.iter().enumerate().map(|(i, f)| format!("case {i}:{{{}}}", g.entry(*f))).collect();
-            format!("const char* n=getenv(\"NEXO_TEST\");switch(n?atoi(n):-1){{{cases}}}return 2;")
+            Some(format!("const char* n=getenv(\"NEXO_TEST\");switch(n?atoi(n):-1){{{cases}}}return 2;"))
         }
     };
-    let _ = writeln!(bodies, "static int nx_program(void){{{start}}}");
+    if let Some(entry) = entry { let _ = writeln!(bodies, "static int nx_program(void){{{entry}}}"); }
     let foreign = g.foreign_code();
     let (helper_protos, helper_bodies) = g.helper_code();
     let types = g.type_code();
@@ -53,7 +61,9 @@ fn write(program: &Program, tests: Option<&[F]>, online: bool, marks: &[Vec<Mark
     }
     out.push_str("0};\n");
     if !marks.is_empty() { out.push_str("#define NX_AUDIT\n"); }
+    if let Start::Python(m) = start { let _ = writeln!(out, "#define NX_PYTHON\n#define NX_PY_NAME \"{}\"", m.name); }
     out.push_str(CORE);
+    if let Start::Python(_) = start { out.push_str(python::RUNTIME); }
     if g.test.is_some() { out.push_str("static nx_u64 nx_caller;\n"); }
     for name in &g.externs {
         let _ = writeln!(out, "#define NX_USE_{name}");
@@ -621,11 +631,9 @@ impl<'p> Gen<'p> {
         match self.def(ret) {
             TyDef::Enum { variants, .. } => {
                 let error = variants.get(1).and_then(|(_, payload)| payload.first().copied());
-                // Un código de la biblioteca se escribe con su explicación.
-                let text = error.map_or(String::new(), |t| match self.def(t) {
-                    TyDef::Int(IntKind::I64) => "{nx_str m=nx_app_report(r.u.v1.f0);nx_sb_put(&b,m.p,m.n);nx_str_drop(&m);}".into(),
-                    TyDef::String => format!("{}nx_str_drop(&r.u.v1.f0);", self.format(t, "r.u.v1.f0", "&b")),
-                    _ => self.format(t, "r.u.v1.f0", "&b"),
+                let text = error.map_or(String::new(), |t| {
+                    let text = self.error_text(t, "r.u.v1.f0", "&b");
+                    if matches!(self.def(t), TyDef::String) { text + "nx_str_drop(&r.u.v1.f0);" } else { text }
                 });
                 format!(
                     "{} r={name}();nx_sb b={{0}};if(r.tag==0)return 0;nx_sb_cstr(&b,\"error: \");{text}nx_sb_char(&b,'\\n');nx_err_bytes(b.b->data,b.b->used);nx_free(b.b);return 1;",
@@ -633,6 +641,15 @@ impl<'p> Gen<'p> {
                 )
             }
             _ => format!("{name}();return 0;"),
+        }
+    }
+
+    /// Añade a `b` el texto de un error que sale del programa.
+    fn error_text(&mut self, t: T, at: &str, b: &str) -> String {
+        match self.def(t) {
+            // Un código de la biblioteca se escribe con su explicación.
+            TyDef::Int(IntKind::I64) => format!("{{nx_str t=nx_app_report({at});nx_sb_put({b},t.p,t.n);nx_str_drop(&t);}}"),
+            _ => self.format(t, at, b),
         }
     }
 

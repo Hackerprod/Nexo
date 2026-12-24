@@ -65,12 +65,20 @@ static char** nx_argv;
 static char nx_obuf[65536];
 static size_t nx_olen;
 static void nx_write_all(FILE* f, const char* p, size_t n) { if (n) fwrite(p, 1, n, f); }
+#ifdef NX_PYTHON /* en un módulo de Python la salida es `sys.stdout`: nx_python.h */
+static void nx_out(const char* p, size_t n);
+static void nx_out_flush(void);
+static void nx_quit(void);
+#else
+#define nx_out(p, n) nx_write_all(stdout, p, n)
 static void nx_out_flush(void) { nx_write_all(stdout, nx_obuf, nx_olen); nx_olen = 0; fflush(stdout); }
+#define nx_quit() exit(101)
+#endif
 static void nx_out_bytes(const char* p, nx_i64 len) {
   size_t n = (size_t)len;
   if (n > sizeof nx_obuf - nx_olen) {
-    nx_write_all(stdout, nx_obuf, nx_olen); nx_olen = 0;
-    if (n >= sizeof nx_obuf) { nx_write_all(stdout, p, n); return; }
+    size_t old = nx_olen; nx_olen = 0; nx_out(nx_obuf, old);
+    if (n >= sizeof nx_obuf) { nx_out(p, n); return; }
   }
   if (n) memcpy(nx_obuf + nx_olen, p, n);
   nx_olen += n;
@@ -98,10 +106,10 @@ static void nx_close_all(void) { while (nx_open_n) { nx_live o = nx_opened[--nx_
 static NX_NORETURN NX_COLD void nx_fail(nx_u64 at, const char* msg) {
   nx_out_flush(); nx_close_all();
   fprintf(stderr, "fallo: %s en %s:%u:%u\n", msg, nx_files[at >> 48], (unsigned)(at >> 20 & 0xFFFFFFF), (unsigned)(at & 0xFFFFF));
-  fflush(stderr); exit(101);
+  fflush(stderr); nx_quit(); abort();
 }
 static NX_NORETURN NX_COLD void nx_panic(const char* msg) { nx_fail(nx_here, msg); }
-static NX_NORETURN NX_COLD void nx_oom(void) { nx_out_flush(); nx_close_all(); fputs("fallo: no queda memoria\n", stderr); fflush(stderr); exit(101); }
+static NX_NORETURN NX_COLD void nx_oom(void) { nx_out_flush(); nx_close_all(); fputs("fallo: no queda memoria\n", stderr); fflush(stderr); nx_quit(); abort(); }
 static NX_NORETURN NX_COLD void nx_fail_index(nx_u64 at, nx_i64 i, nx_bool big, nx_i64 n) {
   char b[128];
   if (big) snprintf(b, sizeof b, "índice %llu fuera de rango (longitud %lld)", (unsigned long long)i, (long long)n);
@@ -353,7 +361,13 @@ static NX_NORETURN NX_COLD void nx_fail_cast_f(nx_u64 at, double v, nx_bool sing
 #define NX_STACK_BYTES ((size_t)256 << 20)
 #define NX_STACK_MARGIN ((size_t)1 << 20)
 static char* nx_stack_limit;
+#ifndef NX_PYTHON
+#define NX_MY_STACK() ((size_t)(nx_sp() - (nx_stack_limit - NX_STACK_MARGIN)) < NX_STACK_BYTES)
 static int nx_program(void);
+#else
+static char *nx_stack_from, *nx_stack_to;
+#define NX_MY_STACK() (nx_sp() >= nx_stack_from && nx_sp() < nx_stack_to)
+#endif
 
 /* ---- Librerías de C ---- */
 /* Antes de salir de Nexo, que se vea lo ya escrito: C puede escribir también. */
@@ -372,7 +386,7 @@ NX_INLINE void nx_c_drop(void* owner) {
 }
 /* C llama a Nexo: solo vale en el hilo del programa. */
 NX_INLINE void nx_c_back(void) {
-  if (NX_UNLIKELY((size_t)(nx_sp() - (nx_stack_limit - NX_STACK_MARGIN)) >= NX_STACK_BYTES)) {
+  if (NX_UNLIKELY(!NX_MY_STACK())) {
     fputs("fallo: la librería de C llamó a Nexo desde otro hilo\n", stderr); fflush(stderr); _Exit(101);
   }
 }
@@ -393,6 +407,7 @@ static NX_COLD nx_str nx_c_string(const char* p) {
   }
   return nx_sb_done(&b);
 }
+#ifndef NX_PYTHON
 static int nx_status;
 #ifdef _WIN32
 static DWORD WINAPI nx_thread(LPVOID x) { (void)x; nx_stack_limit = nx_sp() - NX_STACK_BYTES + NX_STACK_MARGIN; nx_status = nx_program(); return 0; }
@@ -421,4 +436,5 @@ int main(int argc, char** argv) {
   nx_out_flush();
   return nx_status;
 }
+#endif
 #endif

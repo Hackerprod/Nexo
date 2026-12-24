@@ -220,6 +220,8 @@ pub struct Checker {
     example: bool,
     /// Las dependencias cargadas, y la raíz de cada uno.
     pub packages: Vec<(Rc<Package>, usize)>,
+    /// Se compila un módulo de Python: qué funciones exporta.
+    pub python: Option<crate::python::Chosen>,
 }
 /// Textos que valen en vez de los del disco.
 pub type Open = Rc<HashMap<std::path::PathBuf, String>>;
@@ -249,6 +251,8 @@ pub fn names_test(name: &str) -> bool { name.strip_prefix("Test").is_some_and(|r
 pub struct TyEnv<'a> { pub module: usize, pub names: &'a [(String, T)] }
 
 pub const PRELUDE: usize = 0;
+/// El archivo principal.
+pub const ROOT: usize = 1;
 /// Lo primero que se escribió en el módulo más nuevo: solo la consola tiene varios.
 fn newest<X>(all: impl IntoIterator<Item = (usize, X)>) -> Option<X> {
     let mut best: Option<(usize, X)> = None;
@@ -311,7 +315,7 @@ impl Checker {
         files: vec![], modules: vec![], types: Types::new(), owners: vec![], fns: vec![], adts: vec![], traits: vec![],
         consts: vec![], defaults: HashMap::new(), aliases: vec![], methods: vec![], closures: vec![], funcs: vec![], instances: HashMap::new(),
         queue: VecDeque::new(), errors: vec![], option: 0, result: 0, alias_stack: vec![], promises: vec![], drafts: HashMap::new(), foreign: vec![], links: vec![],
-        lang: Lang::default(), active: vec![], chosen: HashMap::new(), operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), looks: vec![], entry: None, special: Special::default(), physical: false, regions: vec![], tests: vec![], not_tests: vec![], open: Open::default(), notes: None, example: false, packages: vec![],
+        lang: Lang::default(), active: vec![], chosen: HashMap::new(), operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), looks: vec![], entry: None, special: Special::default(), physical: false, regions: vec![], tests: vec![], not_tests: vec![], open: Open::default(), notes: None, example: false, packages: vec![], python: None,
     } }
     /// Toda la biblioteca, sin ningún programa.
     pub fn library() -> Self {
@@ -345,9 +349,9 @@ impl Checker {
         let root = self.root();
         match self.modules[root].items.get("Main") { Some((Item::Fn(f), _)) => self.instances.get(&(*f, vec![])).copied(), _ => None }
     }
-    fn root(&self) -> usize { 1 }
+    fn root(&self) -> usize { ROOT }
 
-    fn run(&mut self, path: &str, src: &str, want: Want) -> R<()> {
+    pub(crate) fn run(&mut self, path: &str, src: &str, want: Want) -> R<()> {
         let need_main = want == Want::Main;
         let mut decls: Decls = vec![];
         self.load_std("prelude", &mut decls)?;
@@ -381,9 +385,12 @@ impl Checker {
         crate::derive::expand(&mut decls);
         self.load_used_std(&mut decls)?;
         self.collect(decls)?;
+        if self.python.is_some() { self.choose_exports(); }
         self.default_values()?;
+        // Python pide cada valor por defecto con una función, también si es un literal.
+        let asked: HashSet<usize> = self.defaults.iter().filter(|(k, _)| self.exports(k.0)).map(|x| *x.1).collect();
         for k in 0..self.consts.len() {
-            if crate::lower::is_literal(&self.consts[k].value) { continue; }
+            if crate::lower::is_literal(&self.consts[k].value) && !asked.contains(&k) { continue; }
             let f = self.funcs.len();
             self.funcs.push(None);
             self.consts[k].func = Some(f as F);
@@ -408,6 +415,7 @@ impl Checker {
         }
         if want == Want::Main && self.errors.is_empty() && let Some(m) = self.main_fn() { self.entry = self.wrap_main(m); }
         if self.errors.is_empty() { self.check_specs(); }
+        if self.errors.is_empty() { self.export_errors(); }
         if want == Want::Tests && self.errors.is_empty() { self.find_tests(); }
         // Las funciones que se hacen aquí pueden pedir otras instancias, y esas, más.
         self.physical = true;
@@ -511,13 +519,15 @@ impl Checker {
         Ok(())
     }
 
+    /// ¿La llama Python?
+    fn exports(&self, f: usize) -> bool { self.python.as_ref().is_some_and(|p| p.fns.iter().any(|x| x.1 == f)) }
     /// Un valor por defecto es una constante sin nombre: no depende de quien llama.
     fn default_values(&mut self) -> R<()> {
         for f in 0..self.fns.len() {
             let (sig, m) = (self.fns[f].sig.clone(), self.fns[f].module);
             for (i, p) in sig.params.iter().enumerate() {
                 let Some(d) = &p.default else { continue };
-                if crate::lower::is_literal(d) { continue; }
+                if crate::lower::is_literal(d) && !self.exports(f) { continue; }
                 if self.types.has_param(p.ty) { return Err(self.diag(m, d.span, "NX-E1316", "un valor por defecto de tipo genérico tiene que ser un literal")); }
                 self.defaults.insert((f, i), self.consts.len());
                 self.consts.push(ConstInfo { decl_ty: p.ty, value: Rc::new(d.clone()), module: m, name: p.name.clone(), at: d.span, func: None });

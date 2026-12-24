@@ -134,6 +134,18 @@ impl Checker {
         Some(self.funcs.len() as F - 1)
     }
 
+    /// Función que recibe un valor de tipo `t`, lo suelta y da su texto.
+    pub fn text_of(&mut self, t: T) -> F {
+        let mut b = Build::new(1, t, STRING);
+        b.locals[0].is_ref = false;
+        let s = b.local(STRING);
+        b.emit(Inst::Format(s, Place::local(0)));
+        b.emit(Inst::Drop(Place::local(0)));
+        b.ret(num(s));
+        self.funcs.push(Some(b.finish("Error.texto".into())));
+        self.funcs.len() as F - 1
+    }
+
     /// Las partes de un valor que `h` recorre: por variante, con su lugar.
     fn pieces(&mut self, h: Hook, t: T) -> Vec<Vec<(Proj, T)>> {
         match self.types.get(t).clone() {

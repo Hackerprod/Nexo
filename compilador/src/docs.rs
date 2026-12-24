@@ -172,6 +172,15 @@ impl Target {
     }
 }
 
+/// La firma y el comentario de una función del programa ya comprobado.
+pub fn of_function(c: &Checker, f: usize) -> (String, String) {
+    let (page, name) = (Page::new(c, c.fns[f].module), &c.fns[f].decl.name.name);
+    let r = Reader::new(c, c.fns[f].module, String::new(), true);
+    page.decls.iter().find_map(|d| match d { Decl::Fn(d) if d.name.name == *name => Some(r.method(&page, d, None, "")), _ => None }).map_or_else(Default::default, |e| (e.signature, e.doc))
+}
+/// Lo que dice de sí mismo el archivo principal.
+pub fn intro(c: &Checker) -> String { Page::new(c, check::ROOT).intro() }
+
 fn native(signature: &str, doc: &str) -> Entry {
     let toks = lex::lex(0, signature).unwrap();
     let Tok::Name(name) = &toks[1].tok else { unreachable!() };
