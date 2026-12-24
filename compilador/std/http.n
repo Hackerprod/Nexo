@@ -4,8 +4,6 @@ use std.task
 use std.text
 use std.tls
 
-@extern("app_note") fn Note(message: view String, code: view I64) -> I64;
-@extern("app_report") fn Report(error: view I64) -> String;
 // 1: desde ahora avisa. 0: vuelve a cerrar el programa. 2: ¿han pedido cerrarlo?
 @extern("app_interrupt") fn Interrupt(what: view I64) -> Bool;
 @extern("task_current") fn RawCurrent() -> I64;
@@ -13,7 +11,6 @@ use std.tls
 @extern("task_alarm") fn RawAlarm(at: view I64);
 @extern("task_clock") fn RawClock() -> I64;
 @extern("task_pause") fn RawPause();
-@extern("console_write_error") fn PrintError(text: view String) -> I64;
 
 @derive(Format, PartialEq)
 pub enum Method { Get, Head, Post, Put, Patch, Delete, Options, Other(String) }
@@ -628,7 +625,7 @@ fn Settle(request: view Request, answer: move Result<Response, I64>) -> Response
     match move answer {
         Ok(move x) => { return move x; },
         Err(e) => {
-            Drop(PrintError("{request.Method.Name()} {request.Path}: {Report(e)}"));
+            Drop(RawWriteError("{request.Method.Name()} {request.Path}: {ReportOf(e)}"));
             return Response.Text(500, "Error interno");
         }
     }
@@ -645,7 +642,7 @@ async fn SendAnswer(limits: view Limits, c: edit net.Stream, bodyless: view Bool
     match AnswerText(answer, bodyless, stay and not last) {
         Ok(x) => { text = x; },
         Err(e) => {
-            Drop(PrintError("respuesta: {Report(e)}"));
+            Drop(RawWriteError("respuesta: {ReportOf(e)}"));
             text = AnswerText(Response.Text(500, "Error interno"), bodyless, stay and not last).Or("");
         }
     }
@@ -1057,7 +1054,7 @@ async fn Close(limits: view Limits, request: view Request, wire: view task.Mutex
         Ok(_) => {},
         Err(e) => {
             // Lo que llegó mal se le dice a quien lo mandó, y lo demás es cosa de aquí.
-            if w.failed == 0 { Drop(PrintError("{request.Method.Name()} {request.Path}: {Report(e)}")); }
+            if w.failed == 0 { Drop(RawWriteError("{request.Method.Name()} {request.Path}: {ReportOf(e)}")); }
             if started { return None; }
             let out = if w.failed != 0 then await Refuse(limits, edit w.c, w.failed) else await SendAnswer(limits, edit w.c, request.Method == Method.Head, false, Response.Text(500, "Error interno"));
             return await Part(move w.c, if out == Outcome.Close and not w.over and w.failed == 0 then Outcome.Cut else out);

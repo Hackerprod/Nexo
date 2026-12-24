@@ -9,10 +9,7 @@
 use std.json;
 use std.time;
 
-@extern("console_write_error") fn RawWriteError(s: view String) -> I64;
 @extern("fs_write_text") fn RawWriteText(path: view String, text: view String, append: view Bool) -> I64;
-@extern("app_note") fn Note(message: view String, code: view I64) -> I64;
-@extern("app_report") fn Report(error: view I64) -> String;
 
 // El registro está lleno y su política es `WhenFull.Error`.
 pub const Full: I64 = comptime -9701;
@@ -335,11 +332,11 @@ extend Logger {
             self.firstError = code;
         }
         if self.whenFails == WhenFails.Stop {
-            Fail("log: no se pudo escribir en {place}: {Report(code)}");
+            Fail("log: no se pudo escribir en {place}: {ReportOf(code)}");
         }
         if warn and not self.warned {
             self.warned = true;
-            let _ = RawWriteError("aviso: el registro no puede escribir en {place}: {Report(code)}; se cuentan las líneas perdidas");
+            let _ = RawWriteError("aviso: el registro no puede escribir en {place}: {ReportOf(code)}; se cuentan las líneas perdidas");
         }
     }
 

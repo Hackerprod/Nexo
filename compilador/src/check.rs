@@ -412,10 +412,12 @@ impl Checker {
         drop(t);
         let _t = part("tipos y constantes");
         if !bad.is_empty() { return Err((self.files, bad)); }
+        let Some((Item::Fn(report), _)) = self.modules[PRELUDE].items.get("ReportOf").copied() else { unreachable!("falta ReportOf en el preámbulo") };
+        let report = self.instances[&(report, vec![])];
         let types = self.lower_types();
         let c = self;
         let list: Vec<_> = c.consts.iter().filter_map(|k| Some(crate::constants::Pending { func: k.func?, name: k.name.clone(), file: c.modules[k.module].file, at: k.at, value: k.value.span })).collect();
-        let mut p = ir::Program { types, funcs: c.funcs.into_iter().map(Option::unwrap).collect(), main: main.unwrap_or(0), foreign: c.foreign, links: c.links, files: c.files };
+        let mut p = ir::Program { types, funcs: c.funcs.into_iter().map(Option::unwrap).collect(), main: main.unwrap_or(0), report, foreign: c.foreign, links: c.links, files: c.files };
         let bad = crate::constants::evaluate(&mut p, &list);
         if !bad.is_empty() { return Err((p.files, bad)); }
         Ok(p)

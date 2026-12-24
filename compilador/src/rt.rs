@@ -74,66 +74,6 @@ pub mod code {
     pub const BAD_IDENTITY: i64 = -9526;
     pub const BAD_ROOTS: i64 = -9527;
     pub const OTHER_NET: i64 = -9599;
-
-    pub fn describe(code: i64) -> Option<&'static str> {
-        Some(match code {
-            APP => "error del programa",
-            30 => "el número no cabe en su tipo",
-            CONSOLE_READ => "no se pudo leer de la consola",
-            CONSOLE_WRITE => "no se pudo escribir en la consola",
-            PARSE_SYNTAX => "el texto no es un número",
-            PARSE_RANGE => "el número no cabe en su tipo",
-            -9110 => "el corte se sale del texto",
-            -9111 => "el corte parte un carácter",
-            NOT_UTF8 => "el contenido no es texto UTF-8",
-            NOT_FOUND => "no existe el archivo o la carpeta",
-            DENIED => "no hay permiso",
-            EXISTS => "ya existe",
-            IS_DIR => "es una carpeta, no un archivo",
-            NOT_DIR => "no es una carpeta",
-            BAD_PATH => "la ruta no es válida",
-            DISK_FULL => "no queda espacio en el disco",
-            NOT_EMPTY => "la carpeta no está vacía",
-            IN_USE => "otro programa está usando el archivo",
-            -9211 => "en la carpeta hay un nombre que no es texto Unicode; `fs.Path.New(carpeta)?.ListDir()?` los da todos",
-            CLOSED => "el archivo está cerrado o abierto para otra cosa",
-            OTHER_FILE => "falló la operación de archivo",
-            EXIT => "el programa termina con su propio código",
-            -9301 => "falta un argumento",
-            -9401 => "JSON mal escrito",
-            -9701 => "el registro está lleno",
-            -9402 => "JSON no admite números infinitos ni NaN",
-            -9403 => "demasiadas listas u objetos anidados",
-            -9404 => "el JSON no encaja en el tipo que se pide",
-            -9405 => "el JSON es demasiado grande",
-            BAD_ADDRESS => "la dirección tiene que ser `equipo:puerto`",
-            NO_HOST => "no se encuentra el equipo",
-            REFUSED => "nadie atiende en esa dirección",
-            TIMEOUT => "se agotó el tiempo de espera",
-            CUT => "la conexión se cortó",
-            PORT_IN_USE => "el puerto ya está en uso",
-            TOO_LONG => "lo recibido pasa del tamaño permitido",
-            PORT_DENIED => "el sistema no deja usar esa dirección",
-            NOT_LOCAL => "la dirección no es de este equipo",
-            UNREACHABLE => "no hay camino hasta el equipo",
-            NO_NET => "las pruebas no usan la red; ábrela con `nexo test --net`",
-            NO_TLS => "no se encuentra el cifrado del sistema; en Linux hace falta OpenSSL (`libssl.so.3`)",
-            CERT_DATE => "el certificado del servidor ha caducado o aún no vale",
-            CERT_NAME => "el certificado es de otro equipo, no de este",
-            CERT_UNKNOWN => "nadie de confianza firma el certificado del servidor",
-            CERT_BAD => "el certificado del servidor no vale",
-            TLS_REFUSED => "no hay acuerdo para cifrar la conexión: el otro lado no habla TLS 1.2 o 1.3, o la ha rechazado",
-            BAD_IDENTITY => "el certificado o su clave no valen, o no van juntos",
-            BAD_ROOTS => "las autoridades de confianza no valen",
-            OTHER_NET => "falló la red",
-            -9601 => "HTTP mal escrito",
-            -9602 => "la URL tiene que ser como `https://equipo/ruta`",
-            -9604 => "encabezado no válido",
-            -9605 => "demasiados encabezados",
-            -9801 => "el canal está cerrado",
-            _ => return None,
-        })
-    }
 }
 
 macro_rules! externs {
@@ -183,12 +123,9 @@ externs! {
     "f64_of_bits" => |a, _| Ext::Float(f64::from_bits(i(a, 0) as u64));
     "math_sqrt" => |a, _| Ext::Float(f(a, 0).sqrt());
     // Errores.
-    "app_describe" => |a, _| match code::describe(i(a, 0)) {
-        Some(text) => string(text),
-        None => string(&format!("error {}", i(a, 0))),
-    };
-    "app_report" => |a, h| string(&h.report(i(a, 0)));
-    "app_fail" => |a, h| h.note(s(a, 0), code::APP);
+    "app_last" => |_, h| Ext::Int(h.last.0);
+    "app_detail" => |_, h| string(&h.last.1);
+    "system_windows" => |_, _| Ext::Bool(cfg!(windows));
     "app_note" => |a, h| h.note(s(a, 0), i(a, 1));
     // Ctrl+C y la señal de terminar. 1: desde ahora avisa; 0: vuelve a cerrar el programa; 2: ¿lo han pedido?
     "app_interrupt" => |a, _| Ext::Bool(interrupt(i(a, 0)));
@@ -204,11 +141,6 @@ externs! {
     };
     "cli_args" => |_, h| strings(h.args.iter().map(String::as_str));
     // Rutas con marcas: `rt/nx_std.h`, «Rutas que no son texto».
-    "path_plain" => |a, _| Ext::Bool(!s(a, 0).contains('\0'));
-    "path_text" => |a, _| string(&shown(s(a, 0), b(a, 1)));
-    "path_name" => |a, _| Ext::Int(s(a, 0).rfind(|c| c == '/' || cfg!(windows) && c == '\\').map_or(if cfg!(windows) && s(a, 0)[..].as_bytes().get(1) == Some(&b':') { 2 } else { 0 }, |at| at as i64 + 1));
-    "path_bytes" => |a, _| Ext::Bytes(native(s(a, 0)).as_encoded_bytes().to_vec());
-    "path_of" => |a, _| { let Ext::Bytes(bytes) = &a[0] else { bad("Bytes") }; string(&of_bytes(bytes).unwrap_or_default()) };
     "time_unix_millis" => |_, _| {
         Ext::Int(SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64))
     };
@@ -239,11 +171,11 @@ externs! {
     "time_ticks" => |_, h| Ext::Int(h.started.elapsed().as_nanos() as i64);
     // Archivos. Cada una abre y cierra dentro de la llamada.
     "fs_read_text" => |a, h| { let r = read_text(s(a, 0)).map(|t| string(&t)); h.noted(a, 0, r, 1) };
-    "fs_write_text" => |a, h| h.note_path(s(a, 0), code_of(write_text(s(a, 0), s(a, 1), b(a, 2))));
+    "fs_write_text" => |a, h| h.note(s(a, 0), code_of(write_text(s(a, 0), s(a, 1), b(a, 2))));
     "fs_read_bytes" => |a, h| { let r = read_bytes(s(a, 0)).map(Ext::Bytes); h.noted(a, 0, r, 1) };
     "fs_write_bytes" => |a, h| {
         let Ext::Bytes(bytes) = &a[1] else { bad("Bytes") };
-        h.note_path(s(a, 0), code_of(write_bytes(s(a, 0), bytes, b(a, 2))))
+        h.note(s(a, 0), code_of(write_bytes(s(a, 0), bytes, b(a, 2))))
     };
     "fs_exists" => |a, _| Ext::Bool(exists(s(a, 0)));
     "fs_is_dir" => |a, _| Ext::Bool(is_dir(s(a, 0)));
@@ -252,17 +184,17 @@ externs! {
         let r = list_dir(s(a, 0)).map(|names| strings(names.iter().map(String::as_str)));
         h.noted(a, 0, r, 1)
     };
-    "fs_create_dir" => |a, h| h.note_path(s(a, 0), code_of(create_dir(s(a, 0))));
-    "fs_delete" => |a, h| h.note_path(s(a, 0), code_of(delete(s(a, 0))));
-    "fs_delete_dir" => |a, h| h.note_path(s(a, 0), code_of(delete_dir(s(a, 0))));
+    "fs_create_dir" => |a, h| h.note(s(a, 0), code_of(create_dir(s(a, 0))));
+    "fs_delete" => |a, h| h.note(s(a, 0), code_of(delete(s(a, 0))));
+    "fs_delete_dir" => |a, h| h.note(s(a, 0), code_of(delete_dir(s(a, 0))));
     "fs_rename" => |a, h| {
         let failed = code_of(rename(s(a, 0), s(a, 1)));
-        h.note_path(s(a, if failed == code::EXISTS { 1 } else { 0 }), failed)
+        h.note(s(a, if failed == code::EXISTS { 1 } else { 0 }), failed)
     };
     // Archivo abierto: modo 0 leer, 1 escribir, 2 añadir.
     "file_open" => |a, h| match h.open(s(a, 0), i(a, 1)) {
         Ok(id) => { a[2] = Ext::Res(id, 0); Ext::Int(0) }
-        Err(failure) => h.note_path(s(a, 0), failure),
+        Err(failure) => h.note(s(a, 0), failure),
     };
     "file_read_line" => |a, h| match h.file_read_line(res(a, 0)) {
         Ok(None) => Ext::Int(code::END),
@@ -475,38 +407,8 @@ pub fn native(text: &str) -> OsString {
     #[cfg(unix)]
     { std::os::unix::ffi::OsStringExt::from_vec(out) }
 }
-/// Para leerlo una persona: cada marca es U+FFFD o, si `exact`, lo que lleva.
-fn shown(text: &str, exact: bool) -> String {
-    let mut out = String::new();
-    let mut rest = text;
-    while let Some(c) = rest.chars().next() {
-        let n = match mark(rest) {
-            Some((n, what)) => { out += &if !exact { "\u{FFFD}".into() } else if n == 3 { format!("\\x{what:02x}") } else { format!("\\u{{{what:04x}}}") }; n }
-            None => { out.push(c); c.len_utf8() }
-        };
-        rest = &rest[n..];
-    }
-    out
-}
-/// La ruta que tiene esos bytes, si puede haberla. En Windows son los de UTF-8, con las medias parejas como un carácter más.
-fn of_bytes(bytes: &[u8]) -> Option<String> {
-    if bytes.is_empty() || bytes.contains(&0) { return None; }
-    #[cfg(unix)]
-    { Some(marked(std::os::unix::ffi::OsStrExt::from_bytes(bytes))) }
-    #[cfg(windows)]
-    {
-        let (mut wide, mut rest) = (vec![], bytes);
-        while !rest.is_empty() {
-            let good = match std::str::from_utf8(rest) { Ok(_) => rest.len(), Err(e) => e.valid_up_to() };
-            wide.extend(std::str::from_utf8(&rest[..good]).ok()?.encode_utf16());
-            rest = &rest[good..];
-            if let [0xED, b @ 0xA0..=0xBF, c @ 0x80..=0xBF, more @ ..] = rest { wide.push(0xD000 | u16::from(b & 63) << 6 | u16::from(c & 63)); rest = more; } else if !rest.is_empty() { return None; }
-        }
-        Some(marked(&<OsString as std::os::windows::ffi::OsStringExt>::from_wide(&wide)))
-    }
-}
 /// Un argumento del sistema como texto.
-pub fn lossy(arg: &OsStr) -> String { shown(&marked(arg), false) }
+pub fn lossy(arg: &OsStr) -> String { arg.to_string_lossy().into_owned() }
 
 /// Consola, argumentos y archivos abiertos del programa que se ejecuta.
 pub struct Host {
@@ -668,11 +570,9 @@ impl Host {
         }
         Ext::Int(failed)
     }
-    /// Lo mismo con una ruta: sus marcas no son para leer.
-    fn note_path(&mut self, path: &str, failed: i64) -> Ext { if path.contains('\0') { self.note(&shown(path, false), failed) } else { self.note(path, failed) } }
     fn noted(&mut self, a: &mut [Ext], path: usize, result: Result<Ext, i64>, out: usize) -> Ext {
         match result {
-            Err(failed) => self.note_path(s(a, path), failed),
+            Err(failed) => self.note(s(a, path), failed),
             value => put(a, out, value),
         }
     }
@@ -691,17 +591,6 @@ impl Host {
             let _ = if self.exit.1 { self.print(&text, true) } else { self.print_error(&text) };
         }
         Some(self.exit.0 as i32)
-    }
-
-    /// Lo que sigue a `error: ` cuando `Main` devuelve `Err(failed)`.
-    pub fn report(&self, failed: i64) -> String {
-        let detail = (self.last.0 == failed).then_some(self.last.1.as_str());
-        match (code::describe(failed), detail) {
-            (_, Some(message)) if failed == code::APP || failed == code::EXIT => message.to_owned(),
-            (Some(text), Some(path)) => format!("{text}: {path} ({failed})"),
-            (Some(text), None) => format!("{text} ({failed})"),
-            (None, _) => failed.to_string(),
-        }
     }
 
     /// Muestra lo pendiente. `false` si no se pudo escribir.

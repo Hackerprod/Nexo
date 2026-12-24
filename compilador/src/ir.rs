@@ -306,6 +306,8 @@ pub struct Program {
     pub funcs: Vec<Func>,
     /// `Main`, sin parámetros; devuelve Unit o Result<(), E>.
     pub main: F,
+    /// `ReportOf` de `std/prelude.n`: el texto de un código de error que sale del programa.
+    pub report: F,
     pub foreign: Vec<Foreign>,
     pub links: Vec<Link>,
     /// (nombre, texto) por índice de `Loc::file`.

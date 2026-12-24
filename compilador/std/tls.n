@@ -3,7 +3,6 @@
 // confianza y que sea del equipo al que se llama: no hay forma de quitarlo.
 use std.fs
 
-@extern("app_note") fn Note(message: view String, code: view I64) -> I64;
 
 // De quién se admiten certificados.
 pub struct Trust {

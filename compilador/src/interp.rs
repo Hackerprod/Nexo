@@ -162,7 +162,7 @@ pub fn run(p: &Program, host: &mut Host) -> i32 {
                 if let (Some(v), Some(t)) = (payload.first(), variants[1].1.first()) {
                     match (v, m.def(*t)) {
                         // Un código de la biblioteca se escribe con su explicación.
-                        (V::I(code), TyDef::Int(IntKind::I64)) => text += &m.host.report(*code),
+                        (V::I(code), TyDef::Int(IntKind::I64)) => text += &m.report(*code),
                         _ => m.format(*t, v, &mut text),
                     }
                 }
@@ -173,7 +173,7 @@ pub fn run(p: &Program, host: &mut Host) -> i32 {
         },
     };
     let code = if m.host.flush() || code != 0 { code } else {
-        let _ = m.host.print_error(&format!("error: {}", m.host.report(crate::rt::code::CONSOLE_WRITE)));
+        let _ = m.host.print_error("error: no se pudo escribir en la consola (-9002)");
         1
     };
     // Tras un fallo los valores quedan a medias y pueden prestarse entre sí: no se recorren.
@@ -234,8 +234,8 @@ pub fn resume(p: &Program, host: &mut Host, slots: &mut Slots, vars: &[L], keep:
     let error = match (&r, m.paused) {
         (Ok(()), Some(t)) => match (&result, m.def(t)) {
             // El de `cli.Exit` se enseña tal cual: es la ayuda, o un error que ya dice `error:`.
-            (V::I(code), TyDef::Int(IntKind::I64)) if m.host.exits(*code) => Some(m.host.report(*code)),
-            (V::I(code), TyDef::Int(IntKind::I64)) => Some(format!("error: {}", m.host.report(*code))),
+            (V::I(code), TyDef::Int(IntKind::I64)) if m.host.exits(*code) => Some(m.report(*code)),
+            (V::I(code), TyDef::Int(IntKind::I64)) => Some(format!("error: {}", m.report(*code))),
             (V::S(s), _) => Some(format!("error: {s}")),
             _ => None,
         },
@@ -383,6 +383,16 @@ impl<'p> Machine<'p, '_> {
         })
     }
 
+    /// El texto de un código de error, que lo da la biblioteca.
+    fn report(&mut self, code: i64) -> String {
+        let mut result = V::Nil;
+        let f = self.frame(self.p.report, &mut result);
+        // SAFETY: el primer local es el parámetro, y nadie más mira esta llamada.
+        unsafe { *f.locals = V::I(code) };
+        (self.fuel, self.paused) = (u64::MAX, None);
+        let _ = self.go(f, &mut Loc::default(), &mut vec![]);
+        if let V::S(text) = &result { text.to_string() } else { code.to_string() }
+    }
     fn execute(&mut self, start: F, result: *mut V, at: &mut Loc, stack: &mut Vec<Frame>) -> R<()> {
         let f = self.frame(start, result);
         self.go(f, at, stack)

@@ -4,10 +4,13 @@
 pub type Error = I64;
 
 // Texto de un código, por ejemplo «no existe el archivo o la carpeta».
-@extern("app_describe") pub fn Describe(error: view I64) -> String;
+pub fn Describe(error: view I64) -> String {
+    let text = Explain(error);
+    return if text.IsEmpty() then "error {error}" else text;
+}
 
 // Como Describe, con la ruta o el mensaje si es el último fallo ocurrido.
-@extern("app_report") pub fn Report(error: view I64) -> String;
+pub fn Report(error: view I64) -> String { return ReportOf(error); }
 
 // Error propio con su mensaje: `return Err(app.Fail("falta el nombre"));`
-@extern("app_fail") pub fn Fail(message: view String) -> I64;
+pub fn Fail(message: view String) -> I64 { return Note(message, -1); }

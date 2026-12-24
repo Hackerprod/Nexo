@@ -819,6 +819,226 @@ extend Map<K, V> {
     }
 }
 
+// ---- Errores ----
+
+// Apunta un fallo con su ruta o su mensaje y devuelve el código. `LastCode` y `LastDetail` dan el último apuntado.
+@extern("app_note") fn Note(detail: view String, code: view I64) -> I64;
+@extern("app_last") fn LastCode() -> I64;
+@extern("app_detail") fn LastDetail() -> String;
+@extern("console_write_error") fn RawWriteError(text: view String) -> I64;
+
+// Qué significa un código de la biblioteca, o un texto vacío.
+fn Explain(code: view I64) -> String {
+    match code {
+        30 => { return "el número no cabe en su tipo"; },
+        -1 => { return "error del programa"; },
+        -9001 => { return "no se pudo leer de la consola"; },
+        -9002 => { return "no se pudo escribir en la consola"; },
+        -9101 => { return "el texto no es un número"; },
+        -9102 => { return "el número no cabe en su tipo"; },
+        -9110 => { return "el corte se sale del texto"; },
+        -9111 => { return "el corte parte un carácter"; },
+        -9120 => { return "el contenido no es texto UTF-8"; },
+        -9201 => { return "no existe el archivo o la carpeta"; },
+        -9202 => { return "no hay permiso"; },
+        -9203 => { return "ya existe"; },
+        -9204 => { return "es una carpeta, no un archivo"; },
+        -9205 => { return "no es una carpeta"; },
+        -9206 => { return "la ruta no es válida"; },
+        -9207 => { return "no queda espacio en el disco"; },
+        -9208 => { return "la carpeta no está vacía"; },
+        -9209 => { return "otro programa está usando el archivo"; },
+        -9210 => { return "el archivo está cerrado o abierto para otra cosa"; },
+        -9211 => { return "en la carpeta hay un nombre que no es texto Unicode; `fs.Path.New(carpeta)?.ListDir()?` los da todos"; },
+        -9299 => { return "falló la operación de archivo"; },
+        -9300 => { return "el programa termina con su propio código"; },
+        -9301 => { return "falta un argumento"; },
+        -9401 => { return "JSON mal escrito"; },
+        -9402 => { return "JSON no admite números infinitos ni NaN"; },
+        -9403 => { return "demasiadas listas u objetos anidados"; },
+        -9404 => { return "el JSON no encaja en el tipo que se pide"; },
+        -9405 => { return "el JSON es demasiado grande"; },
+        -9501 => { return "la dirección tiene que ser `equipo:puerto`"; },
+        -9502 => { return "no se encuentra el equipo"; },
+        -9503 => { return "nadie atiende en esa dirección"; },
+        -9504 => { return "se agotó el tiempo de espera"; },
+        -9505 => { return "la conexión se cortó"; },
+        -9506 => { return "el puerto ya está en uso"; },
+        -9507 => { return "lo recibido pasa del tamaño permitido"; },
+        -9508 => { return "el sistema no deja usar esa dirección"; },
+        -9509 => { return "la dirección no es de este equipo"; },
+        -9510 => { return "no hay camino hasta el equipo"; },
+        -9511 => { return "las pruebas no usan la red; ábrela con `nexo test --net`"; },
+        -9520 => { return "no se encuentra el cifrado del sistema; en Linux hace falta OpenSSL (`libssl.so.3`)"; },
+        -9521 => { return "el certificado del servidor ha caducado o aún no vale"; },
+        -9522 => { return "el certificado es de otro equipo, no de este"; },
+        -9523 => { return "nadie de confianza firma el certificado del servidor"; },
+        -9524 => { return "el certificado del servidor no vale"; },
+        -9525 => { return "no hay acuerdo para cifrar la conexión: el otro lado no habla TLS 1.2 o 1.3, o la ha rechazado"; },
+        -9526 => { return "el certificado o su clave no valen, o no van juntos"; },
+        -9527 => { return "las autoridades de confianza no valen"; },
+        -9599 => { return "falló la red"; },
+        -9601 => { return "HTTP mal escrito"; },
+        -9602 => { return "la URL tiene que ser como `https://equipo/ruta`"; },
+        -9604 => { return "encabezado no válido"; },
+        -9605 => { return "demasiados encabezados"; },
+        -9701 => { return "el registro está lleno"; },
+        -9801 => { return "el canal está cerrado"; },
+        _ => { return ""; },
+    }
+}
+// Lo que sigue a `error: ` cuando `Main` devuelve ese código: el compilador llama a esta función.
+fn ReportOf(code: view I64) -> String {
+    let last = code != 0 and LastCode() == code;
+    // El de `app.Fail` y el de `cli.Exit` ya lo dicen todo.
+    if last and (code == -1 or code == -9300) { return LastDetail(); }
+    let text = Explain(code);
+    if text.IsEmpty() { return "{code}"; }
+    return if last then "{text}: {Shown(LastDetail(), false)} ({code})" else "{text} ({code})";
+}
+
+// ---- Rutas que no son texto ----
+//
+// Un nombre de archivo puede no ser Unicode. Dentro de la biblioteca viaja como texto con marcas: un NUL, que ninguna ruta puede
+// llevar, y detrás lo que no se pudo leer. En Linux y macOS, un byte (`ff`); en Windows, media pareja de UTF-16 (`ud800`). Un
+// `String` del programa nunca las lleva: `std.fs` y `std.cli` las quitan o las rechazan.
+@extern("system_windows") fn OnWindows() -> Bool;
+
+fn IsPlain(path: view String) -> Bool { return path.FindByte(0, 0) < 0; }
+// Lo que dice la marca que empieza en `at`, o -1 si ahí no hay una.
+fn MarkAt(path: view String, at: view I64) -> I64 {
+    let windows = OnWindows();
+    if windows and ByteAt(path, at + 1) != 117 { return -1; }
+    var what = 0;
+    for i in at + (if windows then 2 else 1)..<at + (if windows then 6 else 3) {
+        let c = ByteAt(path, i);
+        if c < 48 or c > 102 or (c > 57 and c < 97) { return -1; }
+        what = what * 16 + (if c < 58 then c - 48 else c - 87);
+    }
+    return if (if windows then what >= 55296 and what < 57344 else what >= 128) then what else -1;
+}
+// Para leerla una persona: cada marca es U+FFFD o, si `exact`, lo que lleva.
+fn Shown(path: view String, exact: view Bool) -> String {
+    if IsPlain(path) { return path; }
+    let width = if OnWindows() then 6 else 3;
+    var out = "";
+    var start = 0;
+    while start < path.ByteLen() {
+        let hit = path.FindByte(0, start);
+        let end = if hit < 0 then path.ByteLen() else hit;
+        edit out.Append(Cut(path, start, end));
+        start = end;
+        if hit < 0 { break; }
+        if MarkAt(path, hit) < 0 {
+            edit out.Append(Cut(path, hit, hit + 1));
+            start += 1;
+            continue;
+        }
+        let what = Cut(path, hit + width - (if width == 6 then 4 else 2), hit + width);
+        edit out.Append(if not exact then "�" else if width == 6 then "\\u{{{what}}}" else "\\x{what}");
+        start += width;
+    }
+    return out;
+}
+// Los bytes que tiene para el sistema. En Windows, los de UTF-8 con las medias parejas como si fueran un carácter.
+fn RawBytes(path: view String) -> Bytes {
+    if IsPlain(path) { return path.ToBytes(); }
+    var out: Bytes = [];
+    var at = 0;
+    while at < path.ByteLen() {
+        let byte = ByteAt(path, at);
+        let mark = if byte == 0 then MarkAt(path, at) else -1;
+        if mark < 0 {
+            Push(edit out, byte.WrappingU8());
+            at += 1;
+        } else if mark < 256 {
+            Push(edit out, mark.WrappingU8());
+            at += 3;
+        } else {
+            PushScalar(edit out, mark);
+            at += 6;
+        }
+    }
+    return out;
+}
+// Al revés. Vacío si no pueden ser una ruta: sin bytes, con un NUL o, en Windows, con algo que no sale de UTF-16.
+fn RawOf(bytes: view Bytes) -> String {
+    let size = Len(bytes);
+    for b in bytes { if b == 0 { return ""; } }
+    var out = "";
+    if TextOfBytes(bytes, edit out) == 0 { return out; }
+    var marked: Bytes = [];
+    var at = 0;
+    while at < size {
+        let step = StepAt(bytes, at);
+        if step > 0 {
+            for i in at..<at + step { Push(edit marked, bytes[i]); }
+            at += step;
+            continue;
+        }
+        if not OnWindows() {
+            Push(edit marked, 0);
+            PushHex(edit marked, I64(bytes[at]), 2);
+            at += 1;
+            continue;
+        }
+        let half = HalfAt(bytes, at);
+        if half < 0 { return ""; }
+        at += 3;
+        let next = if half < 56320 then HalfAt(bytes, at) else -1;
+        if next >= 56320 {
+            PushScalar(edit marked, 65536 + (half - 55296) * 1024 + next - 56320);
+            at += 3;
+        } else {
+            Push(edit marked, 0);
+            Push(edit marked, 117);
+            PushHex(edit marked, half, 4);
+        }
+    }
+    return marked.ToText().Or("");
+}
+// Las `count` últimas cifras hexadecimales.
+fn PushHex(out: edit Bytes, value: view I64, count: view I64) {
+    var rest = value;
+    var digits: Bytes = [];
+    for i in 0..<count {
+        let digit = rest % 16;
+        Push(edit digits, (if digit < 10 then 48 + digit else 87 + digit).WrappingU8());
+        rest /= 16;
+    }
+    for i in 0..<count { Push(edit out, digits[count - 1 - i]); }
+}
+fn OctetAt(bytes: view Bytes, at: view I64) -> I64 { return if at < Len(bytes) then I64(bytes[at]) else -1; }
+// La media pareja de UTF-16 escrita en tres bytes que empieza en `at`, o -1.
+fn HalfAt(bytes: view Bytes, at: view I64) -> I64 {
+    let b = OctetAt(bytes, at + 1);
+    let c = OctetAt(bytes, at + 2);
+    if OctetAt(bytes, at) != 237 or b < 160 or b > 191 or not Follows(c) { return -1; }
+    return 53248 + (b - 128) * 64 + c - 128;
+}
+// Cuántos bytes ocupa el carácter de UTF-8 que empieza en `at`, o 0 si ahí no hay uno bien escrito.
+fn StepAt(bytes: view Bytes, at: view I64) -> I64 {
+    let a = OctetAt(bytes, at);
+    if a < 128 { return 1; }
+    let b = OctetAt(bytes, at + 1);
+    if a < 194 or a > 244 or not Follows(b) { return 0; }
+    if a < 224 { return 2; }
+    if (a == 224 and b < 160) or (a == 237 and b > 159) or (a == 240 and b < 144) or (a == 244 and b > 143) or not Follows(OctetAt(bytes, at + 2)) { return 0; }
+    if a < 240 { return 3; }
+    return if Follows(OctetAt(bytes, at + 3)) then 4 else 0;
+}
+// Dónde empieza la última parte de una ruta.
+fn NameAt(path: view String) -> I64 {
+    let windows = OnWindows();
+    var at = path.ByteLen();
+    while at > 0 {
+        let byte = ByteAt(path, at - 1);
+        if byte == 47 or (windows and (byte == 92 or (at == 2 and byte == 58))) { break; }
+        at -= 1;
+    }
+    return at;
+}
+
 // Entorno simulado para pruebas. Las respuestas salen del archivo JSON que nombra la variable
 // NEXO_MOCK_ENV; sin él, o cuando se acaban, dan Err(-9000).
 @extern("mock_env") fn mockEnv() -> String;

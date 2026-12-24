@@ -16,7 +16,6 @@ use std.tls
 @extern("net_write_bytes") fn RawWriteBytes(socket: view RawSocket, bytes: view Bytes) -> I64;
 @extern("net_some") fn RawSome(socket: view RawSocket, maxBytes: view I64, out: edit Bytes) -> I64;
 @extern("net_finish") fn RawFinish(socket: view RawSocket);
-@extern("app_note") fn Note(message: view String, code: view I64) -> I64;
 
 // Lo cifrado. `RawAgree` espera a que los dos lados se pongan de acuerdo.
 @extern("net_secure") fn RawSecure(socket: view RawSocket, host: view String, roots: view Bytes, only: view Bool) -> I64;

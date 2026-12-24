@@ -29,12 +29,9 @@
 
 enum {
     NX_END = 1,
-    NX_APP = -1,
     NX_EXIT = -9300,
     NX_CONSOLE_READ = -9001,
     NX_CONSOLE_WRITE = -9002,
-    NX_PARSE_SYNTAX = -9101,
-    NX_PARSE_RANGE = -9102,
     NX_NOT_UTF8 = -9120,
     NX_NOT_FOUND = -9201,
     NX_DENIED = -9202,
@@ -166,75 +163,6 @@ static inline nx_str nx_mark_name(const char *p, int64_t n) {
     return nx_sb_done(&b);
 }
 #endif
-/* ¿Es un texto corriente, sin marcas? */
-static inline bool nx_path_plain(const nx_str *s) { return !s->n || !memchr(s->p, 0, (size_t)s->n); }
-/* Para leerlo una persona: cada marca es U+FFFD o, si `exact`, lo que lleva. */
-static inline nx_str nx_path_text(const nx_str *s, bool exact) {
-    nx_sb b = {0};
-    for (int64_t at = 0; at < s->n;) {
-        uint32_t what = 0;
-        int step = nx_path_mark(s->p + at, s->n - at, &what);
-        if (!step) { nx_sb_put(&b, s->p + at, 1); at++; continue; }
-        char shown[16];
-        if (exact) nx_sb_put(&b, shown, snprintf(shown, sizeof shown, step == 3 ? "\\x%02x" : "\\u{%04x}", (unsigned)what));
-        else nx_sb_scalar(&b, 0xFFFD);
-        at += step;
-    }
-    return nx_sb_done(&b);
-}
-/* Dónde empieza la última parte de una ruta. */
-static inline int64_t nx_path_name(const nx_str *s) {
-    int64_t at = s->n;
-    while (at > 0 && s->p[at - 1] != '/'
-#ifdef _WIN32
-        && s->p[at - 1] != '\\' && !(at == 2 && s->p[1] == ':')
-#endif
-    ) at--;
-    return at;
-}
-/* Los bytes que tiene para el sistema; en Windows, los de UTF-8 con las medias parejas como si fueran un carácter. */
-static inline nx_u8s nx_path_bytes(const nx_str *s) {
-    nx_u8s out = {0};
-    if (!s->n) return out;
-    out.p = (uint8_t *)nx_alloc((size_t)s->n);
-    out.c = s->n;
-    for (int64_t at = 0; at < s->n;) {
-        uint32_t what = 0;
-        int step = nx_path_mark(s->p + at, s->n - at, &what);
-        if (step == 3) out.p[out.n++] = (uint8_t)what;
-        else if (step) { out.p[out.n++] = (uint8_t)(0xE0 | what >> 12); out.p[out.n++] = (uint8_t)(0x80 | (what >> 6 & 63)); out.p[out.n++] = (uint8_t)(0x80 | (what & 63)); }
-        else out.p[out.n++] = (uint8_t)s->p[at];
-        at += step ? step : 1;
-    }
-    return out;
-}
-/* Al revés. Vacío si no pueden ser una ruta: sin bytes, con un NUL o, en Windows, con algo que no sale de UTF-16. */
-static inline nx_str nx_path_of(const nx_u8s *bytes) {
-    nx_str none = {0};
-    const char *p = (const char *)bytes->p;
-    int64_t n = bytes->n;
-    if (!n || memchr(p, 0, (size_t)n)) return none;
-#ifdef _WIN32
-    wchar_t *wide = (wchar_t *)nx_alloc((size_t)n * sizeof *wide);
-    int64_t w = 0;
-    for (int64_t at = 0; at < n;) {
-        if (nx_utf8_step((const unsigned char *)p + at, n - at)) {
-            uint32_t c = nx_scalar(p, &at);
-            if (c >= 0x10000) { wide[w++] = (wchar_t)(0xD800 + ((c - 0x10000) >> 10)); wide[w++] = (wchar_t)(0xDC00 + ((c - 0x10000) & 0x3FF)); }
-            else wide[w++] = (wchar_t)c;
-        } else if (n - at >= 3 && (uint8_t)p[at] == 0xED && (uint8_t)p[at + 1] >= 0xA0 && (uint8_t)p[at + 1] < 0xC0 && ((uint8_t)p[at + 2] & 0xC0) == 0x80) {
-            wide[w++] = (wchar_t)(0xD000 | ((uint32_t)p[at + 1] & 63) << 6 | ((uint32_t)p[at + 2] & 63));
-            at += 3;
-        } else { nx_free(wide); return none; }
-    }
-    nx_str out = nx_mark_name(wide, w);
-    nx_free(wide);
-    return out;
-#else
-    return nx_mark_name(p, n);
-#endif
-}
-
 static inline int64_t nx_note(const nx_str *detail, int64_t failed) {
     if (failed) {
         nx_str_drop(&nx_last.detail);
@@ -243,88 +171,13 @@ static inline int64_t nx_note(const nx_str *detail, int64_t failed) {
     }
     return failed;
 }
-static inline const char *nx_error_text(int64_t code) {
-    switch (code) {
-    case NX_APP: return "error del programa";
-    case 30: return "el número no cabe en su tipo";
-    case NX_CONSOLE_READ: return "no se pudo leer de la consola";
-    case NX_CONSOLE_WRITE: return "no se pudo escribir en la consola";
-    case NX_PARSE_SYNTAX: return "el texto no es un número";
-    case NX_PARSE_RANGE: return "el número no cabe en su tipo";
-    case -9110: return "el corte se sale del texto";
-    case -9111: return "el corte parte un carácter";
-    case NX_NOT_UTF8: return "el contenido no es texto UTF-8";
-    case NX_NOT_FOUND: return "no existe el archivo o la carpeta";
-    case NX_DENIED: return "no hay permiso";
-    case NX_EXISTS: return "ya existe";
-    case NX_IS_DIR: return "es una carpeta, no un archivo";
-    case NX_NOT_DIR: return "no es una carpeta";
-    case NX_BAD_PATH: return "la ruta no es válida";
-    case NX_DISK_FULL: return "no queda espacio en el disco";
-    case NX_NOT_EMPTY: return "la carpeta no está vacía";
-    case NX_IN_USE: return "otro programa está usando el archivo";
-    case -9211: return "en la carpeta hay un nombre que no es texto Unicode; `fs.Path.New(carpeta)?.ListDir()?` los da todos";
-    case NX_CLOSED: return "el archivo está cerrado o abierto para otra cosa";
-    case NX_OTHER_FILE: return "falló la operación de archivo";
-    case NX_EXIT: return "el programa termina con su propio código";
-    case -9301: return "falta un argumento";
-    case -9401: return "JSON mal escrito";
-    case -9701: return "el registro está lleno";
-    case -9402: return "JSON no admite números infinitos ni NaN";
-    case -9403: return "demasiadas listas u objetos anidados";
-    case -9404: return "el JSON no encaja en el tipo que se pide";
-    case -9405: return "el JSON es demasiado grande";
-    case -9501: return "la dirección tiene que ser `equipo:puerto`";
-    case -9502: return "no se encuentra el equipo";
-    case -9503: return "nadie atiende en esa dirección";
-    case -9504: return "se agotó el tiempo de espera";
-    case -9505: return "la conexión se cortó";
-    case -9506: return "el puerto ya está en uso";
-    case -9507: return "lo recibido pasa del tamaño permitido";
-    case -9508: return "el sistema no deja usar esa dirección";
-    case -9509: return "la dirección no es de este equipo";
-    case -9510: return "no hay camino hasta el equipo";
-    case -9511: return "las pruebas no usan la red; ábrela con `nexo test --net`";
-    case -9520: return "no se encuentra el cifrado del sistema; en Linux hace falta OpenSSL (`libssl.so.3`)";
-    case -9521: return "el certificado del servidor ha caducado o aún no vale";
-    case -9522: return "el certificado es de otro equipo, no de este";
-    case -9523: return "nadie de confianza firma el certificado del servidor";
-    case -9524: return "el certificado del servidor no vale";
-    case -9525: return "no hay acuerdo para cifrar la conexión: el otro lado no habla TLS 1.2 o 1.3, o la ha rechazado";
-    case -9526: return "el certificado o su clave no valen, o no van juntos";
-    case -9527: return "las autoridades de confianza no valen";
-    case -9599: return "falló la red";
-    case -9601: return "HTTP mal escrito";
-    case -9602: return "la URL tiene que ser como `https://equipo/ruta`";
-    case -9604: return "encabezado no válido";
-    case -9605: return "demasiados encabezados";
-    case -9801: return "el canal está cerrado";
-    default: return NULL;
-    }
-}
-static inline nx_str nx_app_describe(int64_t code) {
-    const char *text = nx_error_text(code);
-    nx_sb b = {0};
-    if (text) return nx_str_lit(text);
-    nx_sb_cstr(&b, "error ");
-    nx_sb_i64(&b, code);
-    return nx_sb_done(&b);
-}
-/* Lo que sigue a `error: ` cuando Main devuelve Err(code). */
-static inline nx_str nx_app_report(int64_t code) {
-    const char *text = nx_error_text(code);
-    bool detail = code && nx_last.code == code;
-    nx_sb b = {0};
-    if (detail && (code == NX_APP || code == NX_EXIT)) return nx_str_copy(&nx_last.detail);
-    if (!text) { nx_sb_i64(&b, code); return nx_sb_done(&b); }
-    nx_sb_cstr(&b, text);
-    if (detail) { nx_sb_cstr(&b, ": "); nx_sb_put(&b, nx_last.detail.p, nx_last.detail.n); }
-    nx_sb_cstr(&b, " (");
-    nx_sb_i64(&b, code);
-    nx_sb_cstr(&b, ")");
-    return nx_sb_done(&b);
-}
-static inline int64_t nx_app_fail(const nx_str *message) { return nx_note(message, NX_APP); }
+static inline int64_t nx_app_last(void) { return nx_last.code; }
+static inline nx_str nx_app_detail(void) { return nx_str_copy(&nx_last.detail); }
+#ifdef _WIN32
+static inline bool nx_system_windows(void) { return true; }
+#else
+static inline bool nx_system_windows(void) { return false; }
+#endif
 static inline int64_t nx_app_note(const nx_str *message, int64_t code) { return nx_note(message, code); }
 /* `cli.Exit`: el código de salida y si el mensaje va a la salida normal. */
 typedef struct { int64_t status; bool out; } nx_exit_s;
@@ -919,26 +772,19 @@ static inline int64_t nx_do_rename(const nx_str *from, const nx_str *to) {
     return failed;
 }
 
-/* Las públicas anotan qué ruta falló, sin marcas. */
-static inline int64_t nx_note_path(const nx_str *s, int64_t failed) {
-    if (!failed || nx_path_plain(s)) return nx_note(s, failed);
-    nx_str shown = nx_path_text(s, false);
-    nx_note(&shown, failed);
-    nx_str_drop(&shown);
-    return failed;
-}
-static inline int64_t nx_fs_read_text(const nx_str *s, nx_str *out) { return nx_note_path(s, nx_do_read_text(s, out)); }
-static inline int64_t nx_fs_write_text(const nx_str *s, const nx_str *text, bool append) { return nx_note_path(s, nx_do_write(s, text->p, text->n, append)); }
-static inline int64_t nx_fs_read_bytes(const nx_str *s, nx_u8s *out) { return nx_note_path(s, nx_do_read_bytes(s, out)); }
-static inline int64_t nx_fs_write_bytes(const nx_str *s, const nx_u8s *bytes, bool append) { return nx_note_path(s, nx_do_write(s, bytes->n ? (const char *)bytes->p : "", bytes->n, append)); }
-static inline int64_t nx_fs_size(const nx_str *s, int64_t *out) { return nx_note_path(s, nx_do_size(s, out)); }
-static inline int64_t nx_fs_list_dir(const nx_str *s, nx_strs *out) { return nx_note_path(s, nx_do_list_dir(s, out)); }
-static inline int64_t nx_fs_create_dir(const nx_str *s) { return nx_note_path(s, nx_do_create_dir(s)); }
-static inline int64_t nx_fs_delete(const nx_str *s) { return nx_note_path(s, nx_do_delete(s)); }
-static inline int64_t nx_fs_delete_dir(const nx_str *s) { return nx_note_path(s, nx_do_delete_dir(s)); }
+/* Las públicas anotan qué ruta falló. */
+static inline int64_t nx_fs_read_text(const nx_str *s, nx_str *out) { return nx_note(s, nx_do_read_text(s, out)); }
+static inline int64_t nx_fs_write_text(const nx_str *s, const nx_str *text, bool append) { return nx_note(s, nx_do_write(s, text->p, text->n, append)); }
+static inline int64_t nx_fs_read_bytes(const nx_str *s, nx_u8s *out) { return nx_note(s, nx_do_read_bytes(s, out)); }
+static inline int64_t nx_fs_write_bytes(const nx_str *s, const nx_u8s *bytes, bool append) { return nx_note(s, nx_do_write(s, bytes->n ? (const char *)bytes->p : "", bytes->n, append)); }
+static inline int64_t nx_fs_size(const nx_str *s, int64_t *out) { return nx_note(s, nx_do_size(s, out)); }
+static inline int64_t nx_fs_list_dir(const nx_str *s, nx_strs *out) { return nx_note(s, nx_do_list_dir(s, out)); }
+static inline int64_t nx_fs_create_dir(const nx_str *s) { return nx_note(s, nx_do_create_dir(s)); }
+static inline int64_t nx_fs_delete(const nx_str *s) { return nx_note(s, nx_do_delete(s)); }
+static inline int64_t nx_fs_delete_dir(const nx_str *s) { return nx_note(s, nx_do_delete_dir(s)); }
 static inline int64_t nx_fs_rename(const nx_str *from, const nx_str *to) {
     int64_t failed = nx_do_rename(from, to);
-    return nx_note_path(failed == NX_EXISTS ? to : from, failed);
+    return nx_note(failed == NX_EXISTS ? to : from, failed);
 }
 
 /* Archivo abierto: el número del recurso es el puntero a NxFile. */
@@ -961,7 +807,7 @@ static inline int64_t nx_file_close(nx_res *r) {
 static inline void nx_drop_File(nx_res r) { (void)nx_file_close(&r); }
 static inline int64_t nx_file_open(const nx_str *path, int64_t mode, nx_res *out) {
     NxHandle h;
-    int64_t failed = nx_note_path(path, nx_open(path, mode, &h));
+    int64_t failed = nx_note(path, nx_open(path, mode, &h));
     if (failed) return failed;
     NxFile *f = (NxFile *)nx_alloc(sizeof *f);
     f->h = h;

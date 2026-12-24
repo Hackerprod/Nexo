@@ -352,22 +352,49 @@ fn sum(a: &str, b: &str) -> String {
 
 #[test]
 fn errors_match() {
-    let mut calls: Vec<Call> = vec![];
-    for code in (-9310..-8990).chain(-3..45) {
-        calls.push(("app_describe", vec![Ext::Int(code)]));
-        calls.push(("app_report", vec![Ext::Int(code)]));
-    }
-    let report = |code| ("app_report", vec![Ext::Int(code)]);
+    let last = [("app_last", vec![]), ("app_detail", vec![])];
+    let mut calls: Vec<Call> = last.to_vec();
     calls.push(("fs_read_text", vec![s("no/existe.txt"), s("")]));
-    calls.extend([report(-9201), report(-9202)]);
+    calls.extend(last.clone());
     calls.push(("fs_delete", vec![s("")]));
-    calls.extend([report(-9201), report(-9206)]);
-    calls.push(("app_fail", vec![s("falta el año")]));
-    calls.push(report(-1));
+    calls.extend(last.clone());
+    calls.push(("app_note", vec![s("falta el año"), Ext::Int(-1)]));
+    calls.extend(last.clone());
+    // Un código 0 no es un fallo.
+    calls.push(("app_note", vec![s("nada"), Ext::Int(0)]));
+    calls.extend(last);
+    calls.push(("system_windows", vec![]));
     let shown = interpreted(&calls);
     compare(&calls, &native(&[], script(&calls).as_bytes()), &shown);
-    assert!(shown.contains(&hex("no existe el archivo o la carpeta: no/existe.txt (-9201)")));
-    assert!(shown.ends_with(&format!("s{} i-1\n", hex("falta el año"))));
+    assert!(shown.contains(&hex("no/existe.txt")) && shown.contains(&hex("falta el año")) && !shown.contains(&hex("nada")), "{shown}");
+}
+
+/// Los textos de cada código, y las rutas que no son Unicode, en los dos motores.
+#[test]
+fn errors_and_paths_do_what_they_say() {
+    let mut cases = vec![];
+    for (code, text) in [(0, "0"), (30, "el número no cabe en su tipo (30)"), (-9211, "en la carpeta hay un nombre que no es texto Unicode; `fs.Path.New(carpeta)?.ListDir()?` los da todos (-9211)"), (-9520, "no se encuentra el cifrado del sistema; en Linux hace falta OpenSSL (`libssl.so.3`) (-9520)"), (-9801, "el canal está cerrado (-9801)"), (-12345, "-12345"), (i64::MIN, "-9223372036854775808")] {
+        cases.push((format!("error {code}"), text.to_owned()));
+    }
+    for (code, text) in [(-1, "falta: el año"), (-9300, "falta: el año"), (-9201, "no existe el archivo o la carpeta: falta: el año (-9201)"), (7, "7")] {
+        cases.push((format!("fallo {code} {}", hex("falta: el año")), text.to_owned()));
+    }
+    let paths: [(&[u8], &str, &str); 19] = [
+        (b"", "", ""), (b"\0", "", ""), (b"a\0b", "", ""), (b"a", "a a", "a a"), (b"/", "/ /", "/ /"), (b"/a/b", "/a/b b", "/a/b b"),
+        (b"a\\b", "a\\b a\\b", "a\\b b"), (b"C:b", "C:b C:b", "C:b b"), ("ñ/€/😀".as_bytes(), "ñ/€/😀 😀", "ñ/€/😀 😀"),
+        (b"a\xffb", "a\\xffb a\\xffb", ""), (b"/a/\xc3(", "/a/\\xc3( \\xc3(", ""), (b"\xf0\x9f\x98", "\\xf0\\x9f\\x98 \\xf0\\x9f\\x98", ""),
+        (b"\xf4\x90\x80\x80", "\\xf4\\x90\\x80\\x80 \\xf4\\x90\\x80\\x80", ""), (b"\xc0\x80", "\\xc0\\x80 \\xc0\\x80", ""), (b"\xe0\x9f\x80", "\\xe0\\x9f\\x80 \\xe0\\x9f\\x80", ""),
+        (b"\xed\xa0\x80", "\\xed\\xa0\\x80 \\xed\\xa0\\x80", "\\u{d800} \\u{d800}"), (b"x\xed\xb0\x80/\xed\xbf\xbf", "x\\xed\\xb0\\x80/\\xed\\xbf\\xbf \\xed\\xbf\\xbf", "x\\u{dc00}/\\u{dfff} \\u{dfff}"),
+        (b"\xed\xa0\xbd\xed\xb8\x80", "\\xed\\xa0\\xbd\\xed\\xb8\\x80 \\xed\\xa0\\xbd\\xed\\xb8\\x80", "😀 😀"), (b"\xed\xa0\x80\xed\xa0\x80", "\\xed\\xa0\\x80\\xed\\xa0\\x80 \\xed\\xa0\\x80\\xed\\xa0\\x80", "\\u{d800}\\u{d800} \\u{d800}\\u{d800}"),
+    ];
+    for (bytes, unix, windows) in paths {
+        let want = if cfg!(windows) { windows } else { unix };
+        let code: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        // En Windows, las dos medias parejas de un carácter son ese carácter, así que la vuelta da otros bytes.
+        let same = !cfg!(windows) || want != "😀 😀";
+        cases.push((format!("ruta {code}"), if want.is_empty() { "mal -9206".into() } else { format!("{want} {}", if same { "Yes" } else { "No" }) }));
+    }
+    agrees(&cases);
 }
 
 fn file_calls(root: &Path) -> Vec<Call> {

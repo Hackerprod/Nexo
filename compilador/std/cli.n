@@ -15,8 +15,6 @@ use std.fs;
 use std.text;
 
 @extern("cli_args") fn RawArgs() -> List<String>;
-@extern("path_text") fn Shown(text: view String, exact: view Bool) -> String;
-@extern("path_bytes") fn RawBytes(text: view String) -> Bytes;
 
 // Todos, sin contar el nombre del programa. Lo que no es Unicode sale como `�`; si es una ruta, `Paths` la da como es.
 pub fn Args() -> List<String> {

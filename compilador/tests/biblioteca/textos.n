@@ -1,5 +1,8 @@
 // Lee una operación por línea y escribe su resultado: lo compara `tests/biblioteca.rs`. Los textos van en hexadecimal.
+use std.app;
+use std.cli;
 use std.console;
+use std.fs;
 use std.math;
 use std.parse;
 use std.text;
@@ -134,6 +137,18 @@ fn Calcular(orden: view String, x: view F64, y: view F64) -> F64 {
     return math.Atan2(x, y);
 }
 
+// `Report` de un fallo que acaba de pasar con ese mensaje.
+fn Fallo(codigo: view I64, mensaje: view String) -> String {
+    if codigo == -9201 {
+        Drop(fs.ReadText(mensaje));
+    } else if codigo == -9300 {
+        return app.Report(cli.Exit(0, mensaje));
+    } else {
+        Drop(app.Fail(mensaje));
+    }
+    return app.Report(codigo);
+}
+
 fn Main() -> Result<(), I64> {
     while true {
         match console.ReadLine()? {
@@ -162,6 +177,19 @@ fn Main() -> Result<(), I64> {
                     Print(Dado(parse.F64(DeHex(p[1]).ToText()?)));
                 } else if p.Len() == 3 and calculos.Contains(orden) {
                     Print(Calcular(orden, Numero(p[1]), Numero(p[2])));
+                } else if orden == "error" {
+                    Print(app.Report(parse.I64(p[1])?));
+                } else if orden == "fallo" {
+                    Print(Fallo(parse.I64(p[1])?, DeHex(p[2]).ToText()?));
+                } else if orden == "ruta" {
+                    match fs.Path.FromBytes(DeHex(p[1])) {
+                        Ok(r) => {
+                            Print("{r} {r.Name()} {if r.ToBytes() == DeHex(p[1]) then "Yes" else "No"}");
+                        },
+                        Err(e) => {
+                            Print("mal {e}");
+                        }
+                    }
                 } else if orden == "fijo" {
                     Print(text.Fixed(parse.F64(p[1])?, parse.I64(p[2])?));
                 } else {

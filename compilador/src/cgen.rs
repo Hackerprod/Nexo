@@ -801,7 +801,7 @@ impl<'p> Gen<'p> {
     fn error_text(&mut self, t: T, at: &str, b: &str) -> String {
         match self.def(t) {
             // Un código de la biblioteca se escribe con su explicación.
-            TyDef::Int(IntKind::I64) => format!("{{nx_str t=nx_app_report({at});nx_sb_put({b},t.p,t.n);nx_str_drop(&t);}}"),
+            TyDef::Int(IntKind::I64) => format!("{{nx_str t={}({at});nx_sb_put({b},t.p,t.n);nx_str_drop(&t);}}", self.fname(self.p.report)),
             _ => self.format(t, at, b),
         }
     }

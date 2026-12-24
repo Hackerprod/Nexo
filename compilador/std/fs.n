@@ -14,12 +14,6 @@
 @extern("fs_read_bytes") fn RawReadBytes(path: view String, out: edit Bytes) -> I64;
 @extern("fs_write_bytes") fn RawWriteBytes(path: view String, bytes: view Bytes, append: view Bool) -> I64;
 
-@extern("path_plain") fn IsPlain(path: view String) -> Bool;
-@extern("path_text") fn Shown(path: view String, exact: view Bool) -> String;
-@extern("path_name") fn NameAt(path: view String) -> I64;
-@extern("path_bytes") fn RawBytes(path: view String) -> Bytes;
-@extern("path_of") fn RawOf(bytes: view Bytes) -> String;
-@extern("app_note") fn Note(detail: view String, code: view I64) -> I64;
 
 // Un texto con un carácter nulo no es ninguna ruta: vacío, el sistema dice que no vale.
 fn Checked(path: view String) -> String {
