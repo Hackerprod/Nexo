@@ -8,6 +8,7 @@ pub const MODULES: &[(&str, &str)] = &[
     ("fs", include_str!("../std/fs.n")),
     ("http", include_str!("../std/http.n")),
     ("json", include_str!("../std/json.n")),
+    ("log", include_str!("../std/log.n")),
     ("map", include_str!("../std/map.n")),
     ("math", include_str!("../std/math.n")),
     ("memory", include_str!("../std/memory.n")),
@@ -22,8 +23,9 @@ pub const MODULES: &[(&str, &str)] = &[
     ("time", include_str!("../std/time.n")),
 ];
 
-/// El archivo de `std.test`, si el programa lo usa.
-pub fn test_file(p: &crate::ir::Program) -> Option<u32> {
-    let (_, text) = MODULES.iter().find(|m| m.0 == "test")?;
-    p.files.iter().position(|(name, src)| name == "std/test.n" && src == text).map(|i| i as u32)
+/// Los archivos de la biblioteca cuyos fallos se señalan donde se los llamó: `std.test`, cuyas comprobaciones
+/// fallan en la prueba, `std.cli`, que falla cuando el programa declara o pide mal un argumento, y `std.log`.
+pub fn blamed_files(p: &crate::ir::Program) -> Vec<u32> {
+    let ours = |name: &str, src: &str| MODULES.iter().any(|(m, text)| ["test", "cli", "log"].contains(m) && name == format!("std/{m}.n") && src == *text);
+    p.files.iter().enumerate().filter(|(_, (name, src))| ours(name, src)).map(|(i, _)| i as u32).collect()
 }

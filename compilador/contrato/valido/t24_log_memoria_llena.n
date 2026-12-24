@@ -1,0 +1,32 @@
+// T24, §6.7. Un registro de capacidad fija dice qué pasa al llenarse: error, descarte contado o reserva explícita.
+//> Error: [INFO línea 1, INFO línea 2] fallos 2 descartes 0
+//> Drop: [INFO línea 1, INFO línea 2] fallos 0 descartes 2
+//> Grow: [INFO línea 1, INFO línea 2, INFO línea 3, INFO línea 4] fallos 0 descartes 0
+//> el registro está lleno: en memoria caben 2 (-9701)
+//> true
+//> [INFO tras vaciar]
+use std.app;
+use std.log;
+fn Main() {
+    var error = log.Memory(2, clock: false);
+    var tira = log.Memory(2, clock: false, whenFull: log.WhenFull.Drop);
+    var crece = log.Memory(2, clock: false, whenFull: log.WhenFull.Grow);
+    for i in 1..=4 {
+        edit error.Info("línea {i}");
+        edit tira.Info("línea {i}");
+        edit crece.Info("línea {i}");
+    }
+    Print("Error: {error.Lines()} fallos {error.Failed()} descartes {error.Dropped()}");
+    Print("Drop: {tira.Lines()} fallos {tira.Failed()} descartes {tira.Dropped()}");
+    Print("Grow: {crece.Lines()} fallos {crece.Failed()} descartes {crece.Dropped()}");
+    match edit error.Check() {
+        Ok(_) => {},
+        Err(e) => {
+            Print(app.Report(e));
+        }
+    }
+    Print((edit tira.Check()).IsOk());
+    edit error.Clear();
+    edit error.Info("tras vaciar");
+    Print(error.Lines());
+}

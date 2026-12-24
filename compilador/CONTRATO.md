@@ -1,6 +1,6 @@
 # El contrato frente a la realidad
 
-Qué pide el [roadmap](../docs/baseline/Nexo_ROADMAP_rev0.2.md) al núcleo del lenguaje (F1) y al control de la memoria (F3) (principios P, decisiones D y pruebas
+Qué pide el [roadmap](../docs/baseline/Nexo_ROADMAP_rev0.2.md) al núcleo del lenguaje (F1), a las herramientas (F2) y al control de la memoria (F3) (principios P, decisiones D y pruebas
 T) y qué hace hoy el compilador. El estado de cada regla sale de ejecutar los programas de `contrato/`: los válidos
 en el intérprete y como ejecutable, y los inválidos con el error y el lugar exactos. `cargo test --test contrato` falla
 si esta tabla no dice la verdad. La sintaxis es la de [F0-D15](../docs/adr/F0-D15-sintaxis-oficial.md), y los códigos, los del
@@ -55,6 +55,76 @@ CUMPLE: pasan todos sus programas. PARCIAL: pasa una parte. FALTA: no pasa ningu
 | D08 y T17 | Una sola implementación también entre paquetes, se importe o no | CUMPLE | `t17_envolver_lo_ajeno` `t17_implementado_sin_importar` `t17_ajeno_por_alias` `t17_ajeno_para_caja_de_propio` `t17_solapados_entre_paquetes` |
 | D13 | Definiciones sin principio | CUMPLE | `d13_alias_en_ciclo` `d13_tamano_infinito` `d13_tipo_recursivo_en_mapa` |
 
+## F2: compilación, herramientas y Python
+
+Medido el 24 de diciembre en Linux x86-64 y en el PC del propietario, con Windows. Aquí no hay programas de `contrato/`: la
+columna de la derecha dice qué prueba lo sostiene o qué falta.
+
+| Qué pide el roadmap | Cómo está | Con qué se sabe, o qué falta |
+|---|---|---|
+| Ejecutables, sin optimizar y optimizados | Hecho de otra forma | `nexo build` y `--debug`, por medio de C y no de LLVM (D04). El roadmap y F0 nombran LLVM: falta que el propietario lo dé por bueno |
+| Intérprete y ejecutable dan lo mismo, con 10.000 programas al azar | Hecho a medias | `tests/fuzz.rs`: 10.000 seguidos sin diferencias el 24 de diciembre, con el ejecutable sin optimizar. Optimizados se comparan los del corpus y los ejemplos, no 10.000 |
+| `run`, `check`, `build`, `repl`, `test`, `fmt`, `doc` | Hecho | Una batería por orden en `tests/`; `fmt` es idempotente y conserva el árbol en todo el repositorio |
+| Errores en JSON | Hecho | `check`, `test`, `doc` y `build --python` con `--json` |
+| `nexo.toml` y `nexo.lock` para paquetes locales | Hecho | `tests/paquetes.rs` |
+| Generadores (T22), consola y ejemplos de la documentación (T23) | Hecho | Filas D10 y T22 de arriba, `tests/consola.rs` y `nexo test --doc` |
+| EX01 y EX04 completos | Hecho | `tests/comparar.rs`, en los dos motores |
+| Puente mínimo con Python (T19) | Hecho | `tests/python.rs`; el perfil está debajo |
+| `nexo lsp` y servidor incremental | Aplazado por el propietario | El servidor está en la rama `lsp`, sin unir |
+| Más puentes con otros lenguajes | Aplazado por el propietario | Python se queda en el mínimo de esta fase, y las librerías de C, como están |
+| Leer y escribir JSON derivado para structs y colecciones (T20) | Hecho | Filas de T20 de arriba. Falta cambiar el nombre de un campo o dejarlo fuera, que está en la lista de F3 |
+| Línea de órdenes con ayuda y argumentos | Hecho | Filas de `std.cli` en «Biblioteca esencial» |
+| `std.test`: aserciones, fixtures, ejemplos, negativos de compilación, aislamiento y salida estructurada (§6.7) | Hecho | `tests/pruebas.rs`: cada prueba en su proceso, con su carpeta y sin red; parámetros con `test.Fixture`; archivos `// compile_fail`; `nexo test --doc` y `--json`. Lo concurrente es de F5 |
+| Registro básico en la consola | Hecho | Filas de `std.log` en «Biblioteca esencial». Lo concurrente es de F5 |
+| Copiar solo al cambiar, con cuenta local (D09, T18 en un hilo) | Hecho, a petición | `Shared`, `PersistentList` y `PersistentMap`: filas D09 y T13. Los textos también. Un `Array` tiene siempre un dueño, así que cambiarlo no reserva por sorpresa: es la salida que F3 prevé, colecciones cómodas y búferes únicos por separado |
+| Comparar con una cuenta siempre atómica (D09) | Hecho | `medidas/contador.sh`: guardar una versión y cambiar un elemento, 2,9 µs con la local y 4,5 con la atómica; soltar mil versiones, 1,5 ms y 3,4; llenar un mapa, un 20 % más; leer, igual |
+| La caché se invalida cuando debe (T09) | No aplica todavía | No hay caché: cada orden compila todo. `nexo.lock` avisa si cambia una dependencia |
+| Compilación a escala (T26) | A medias | 10.000 líneas: comprobar 0,1 s y construir 1,1 s sin optimizar o 1,3 s optimizado. 100.000: 0,9 s y 9,9 s sin optimizar. Con un programa sintético y una medida de cada: por debajo de las puertas de §4.3 para compilar desde cero. Faltan el desglose, el p95 y el corpus variado |
+| Backend rápido de prueba (D04) | No hace falta hoy | Es la salida si compilar tarda demasiado, y con esas medidas no tarda. `nexo run` no genera código |
+| Diagnósticos con causa y arreglo (T25) | Hecho, menos lo que miden personas | `tests/errores.rs` |
+| Plataformas de §4.2 | A medias | Linux y Windows x86-64, completos. macOS y Linux en ARM, sin probar |
+
+Lo que falta, por lo que más aporta a quien escribe programas: la medida completa de T26.
+
+### Perfil de Python
+
+§6.6 manda fijar en F0 las versiones de CPython, y `F0_ACUERDOS.md` no llegó a hacerlo. Se decide aquí: **CPython 3.11 y
+siguientes, de 64 bits, con GIL y en el intérprete principal**. 3.11 es la primera con el protocolo de búferes en la ABI
+estable, así que un solo archivo vale para todas. La variante sin GIL y los subintérpretes se rechazan al importar, con `ImportError`.
+
+| T19 | Qué pasa |
+|---|---|
+| Entero fuera de rango | `OverflowError`, con el parámetro y el rango |
+| `bool` donde va un entero o un decimal | `TypeError` |
+| NaN, infinito, -0 | Pasan como son. Un `int` llega a un decimal solo si cabe exacto |
+| Texto con un sustituto suelto | `UnicodeEncodeError` |
+| Búfer vacío o no contiguo | Se copia, en su orden |
+| Exportador que puede cambiar, también detrás de una vista de solo lectura | `TypeError`, y dice cómo copiarlo |
+| Error a mitad de la conversión | Se suelta lo ya convertido y el búfer, una vez |
+| `Err` de Nexo | La excepción `NexoError` del módulo |
+| Fallo de Nexo (índice fuera, desbordamiento) | Acaba con el proceso, como manda la política de `panic`, y dice qué línea de Python llamó |
+
+Todo se copia: ningún puntero sobrevive a la llamada. Se añadieron a lo pedido listas y `None`, también por copia: sin ellas no se
+podía pasar una serie de números.
+
+## Biblioteca esencial: §6.7 y T24
+
+Los módulos que el roadmap promete en la distribución, escritos en Nexo. Como en las tablas de arriba, el estado sale de
+ejecutar los programas de `contrato/` en los dos motores; `tests/cli.rs` llama además a programas de verdad con sus
+argumentos.
+
+| Regla | Qué exige | Estado | Programas |
+|---|---|---|---|
+| T24 | `std.cli`: opciones largas y cortas, juntas, con `=`, repetidas, con valor por defecto, y argumentos por orden | CUMPLE | `t24_cli_leer` `t24_cli_ordenes` |
+| T24 | `std.cli`: cada argumento que no vale se explica, con cómo se usa, y termina con código 2 | CUMPLE | `t24_cli_errores` `t24_cli_uso_que_no_vale` `t24_cli_rutas` |
+| T24 | `std.cli`: la ayuda sale sola de lo declarado y termina con código 0; `cli.Exit` da el código que se pida, sin saltarse la limpieza | CUMPLE | `t24_cli_ayuda` `t24_cli_ayuda_sale` `t24_cli_codigo_de_salida` |
+| T21 y T24 | `std.cli` con acentos, eñes y otros alfabetos en nombres, letras y valores | CUMPLE | `t24_cli_unicode` |
+| T24 | `std.cli`: declarar o pedir mal es un fallo del programa, señalado donde se escribió | CUMPLE | `t24_cli_mal_declarado` `t24_cli_valor_sin_declarar` |
+| T24 | `std.log`: niveles, campos con su tipo y una línea por registro, en texto o en JSON | CUMPLE | `t24_log_niveles` `t24_log_campos` `t24_log_json` `t24_log_consola` |
+| T24 y §6.7 | `std.log`: los secretos marcados y los campos de `hide` no se escriben, tampoco con una derivación general | CUMPLE | `t24_log_secretos` `t24_log_secreto_a_json` |
+| T24 y §6.7 | `std.log`: un destino que falla o se llena lo dice como se declaró (error, descarte contado, reserva o parar), nunca en silencio | CUMPLE | `t24_log_memoria_llena` `t24_log_destino_fallido` `t24_log_parar` |
+| §6.7 y P05 | Registrar no cuenta como `no_alloc` ni `no_block` por su nombre | CUMPLE | `t24_log_no_alloc` `t24_log_no_block` |
+
 ## F3: control de la memoria
 
 Lo que el roadmap pide a esta fase y ya se ha hecho. Lo que falta está detrás.
@@ -90,10 +160,8 @@ Lo que falta de F3, por lo que más aporta:
 2. Clonar una escena entera de una arena a otra, con sus enlaces corregidos.
 3. SIMD escrito a mano. En `Soa` el compilador de C ya junta varias filas por instrucción cuando puede.
 
-De F2 faltan el puente con Python, el servidor para editores (hecho a
-medias y aplazado). De D09, un `Array` tiene siempre un solo dueño: copiarlo lo copia, y cambiarlo nunca reserva por sorpresa.
-Quien quiere compartir lo dice con `Shared`, que lleva la cuenta sin atómicos porque aún no hay tareas. Los generadores, los paquetes
-locales, `fmt`, `test`, `doc` y la consola ya están. Nada de eso hace falta para tablas y regiones: por eso se han hecho antes.
+De D09, un `Array` tiene siempre un solo dueño: copiarlo lo copia, y cambiarlo nunca reserva por sorpresa. Quien quiere
+compartir lo dice con `Shared`, que lleva la cuenta sin atómicos porque aún no hay tareas.
 
 ## Lo que no se mide aquí
 
@@ -105,6 +173,8 @@ locales, `fmt`, `test`, `doc` y la consola ya están. Nada de eso hace falta par
 | Dos revisores del corpus de F0, comprensión de los mensajes y aprobar F1 | Lo hacen personas. Pendiente |
 
 ## Decisiones
+
+Tomada por el propietario el 24 de diciembre: no se dedica más tiempo a que otros lenguajes usen Nexo ni al revés, ni a editores.
 
 Tomada el 23 de diciembre: lo que el contrato prohíbe se rechaza ya, desde la 0.2.
 

@@ -220,6 +220,9 @@ pub struct Checker {
     pub regions: Vec<String>,
     tests: Vec<Test>,
     not_tests: Vec<NotTest>,
+    /// Pruebas con parámetros que se preparan con `test.Fixture`: las que se piden escribir, y las que se encontraron.
+    fixtures: Vec<String>,
+    wanting: Vec<String>,
     /// El texto de un archivo que alguien tiene abierto, si no es el del disco.
     open: Open,
     /// Lo que se apunta de cada nombre, si alguien lo pide.
@@ -228,6 +231,8 @@ pub struct Checker {
     example: bool,
     /// Las dependencias cargadas, y la raíz de cada uno.
     pub packages: Vec<(Rc<Package>, usize)>,
+    /// Se compila un módulo de Python: qué funciones exporta.
+    pub python: Option<crate::python::Chosen>,
 }
 /// Textos que valen en vez de los del disco.
 pub type Open = Rc<HashMap<std::path::PathBuf, String>>;
@@ -249,7 +254,7 @@ pub struct NotTest { pub name: String, pub at: ir::Loc, pub why: &'static str }
 pub enum Want { Main, Check, Tests }
 
 /// Un programa con sus pruebas, y las funciones que lo parecen y no lo son.
-pub struct Tested { pub program: ir::Program, pub tests: Vec<Test>, pub not_tests: Vec<NotTest> }
+pub struct Tested { pub program: ir::Program, pub tests: Vec<Test>, pub not_tests: Vec<NotTest>, wanting: Vec<String> }
 
 /// El nombre dice qué es una prueba: `Test` y detrás una mayúscula o un número.
 pub fn names_test(name: &str) -> bool { name.strip_prefix("Test").is_some_and(|r| r.starts_with(|c: char| c.is_uppercase() || c.is_ascii_digit())) }
@@ -257,6 +262,8 @@ pub fn names_test(name: &str) -> bool { name.strip_prefix("Test").is_some_and(|r
 pub struct TyEnv<'a> { pub module: usize, pub names: &'a [(String, T)] }
 
 pub const PRELUDE: usize = 0;
+/// El archivo principal.
+pub const ROOT: usize = 1;
 /// Lo primero que se escribió en el módulo más nuevo: solo la consola tiene varios.
 fn newest<X>(all: impl IntoIterator<Item = (usize, X)>) -> Option<X> {
     let mut best: Option<(usize, X)> = None;
@@ -308,14 +315,23 @@ pub fn compile_derived(path: &str, src: &str) -> (Result<ir::Program, Rejected>,
 }
 
 /// Como `compile` sin pedir `Main`, y busca las pruebas.
-pub fn compile_tests(path: &str, src: &str) -> Result<Tested, Rejected> { build(path, src, Want::Tests, Open::default()) }
+pub fn compile_tests(path: &str, src: &str) -> Result<Tested, Rejected> {
+    let first = build(path, src, Want::Tests, Open::default())?;
+    if first.wanting.is_empty() { return Ok(first); }
+    // Hay pruebas con parámetros que se pueden preparar: se escribe para cada una la función que lo hace.
+    let mut c = Checker::new();
+    c.fixtures = first.wanting;
+    let r = c.run(path, src, Want::Tests);
+    let (tests, not_tests) = (std::mem::take(&mut c.tests), std::mem::take(&mut c.not_tests));
+    Ok(Tested { program: c.program(r)?, tests, not_tests, wanting: vec![] })
+}
 
 fn build(path: &str, src: &str, want: Want, open: Open) -> Result<Tested, Rejected> {
     let mut c = Checker::new();
     c.open = open;
     let r = c.run(path, src, want);
-    let (tests, not_tests) = (std::mem::take(&mut c.tests), std::mem::take(&mut c.not_tests));
-    Ok(Tested { program: c.program(r)?, tests, not_tests })
+    let (tests, not_tests, wanting) = (std::mem::take(&mut c.tests), std::mem::take(&mut c.not_tests), std::mem::take(&mut c.wanting));
+    Ok(Tested { program: c.program(r)?, tests, not_tests, wanting })
 }
 
 type Decls = Vec<(usize, Decl)>;
@@ -327,7 +343,7 @@ impl Checker {
         files: vec![], modules: vec![], types: Types::new(), owners: vec![], fns: vec![], adts: vec![], traits: vec![],
         consts: vec![], defaults: HashMap::new(), aliases: vec![], methods: vec![], closures: vec![], funcs: vec![], instances: HashMap::new(),
         queue: VecDeque::new(), errors: vec![], option: 0, result: 0, alias_stack: vec![], promises: vec![], drafts: HashMap::new(), foreign: vec![], links: vec![],
-        lang: Lang::default(), active: vec![], chosen: HashMap::new(), spoken: HashMap::new(), needs: vec![], operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), dyns: Default::default(), looks: vec![], entry: None, special: Special::default(), derived: vec![], physical: false, regions: vec![], tests: vec![], not_tests: vec![], open: Open::default(), notes: None, example: false, packages: vec![],
+        lang: Lang::default(), active: vec![], chosen: HashMap::new(), spoken: HashMap::new(), needs: vec![], operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), dyns: Default::default(), looks: vec![], entry: None, special: Special::default(), derived: vec![], physical: false, regions: vec![], tests: vec![], not_tests: vec![], fixtures: vec![], wanting: vec![], open: Open::default(), notes: None, example: false, packages: vec![], python: None,
     } }
     /// Toda la biblioteca, sin ningún programa.
     pub fn library() -> Self {
@@ -361,9 +377,9 @@ impl Checker {
         let root = self.root();
         match self.modules[root].items.get("Main") { Some((Item::Fn(f), _)) => self.instances.get(&(*f, vec![])).copied(), _ => None }
     }
-    fn root(&self) -> usize { 1 }
+    fn root(&self) -> usize { ROOT }
 
-    fn run(&mut self, path: &str, src: &str, want: Want) -> R<()> {
+    pub(crate) fn run(&mut self, path: &str, src: &str, want: Want) -> R<()> {
         let need_main = want == Want::Main;
         let mut decls: Decls = vec![];
         self.load_std("prelude", &mut decls)?;
@@ -398,11 +414,18 @@ impl Checker {
         self.dyns.ready = false;
         let written = crate::derive::expand(&mut decls, |m| { let f = self.modules[m].file; (f, self.files[f as usize].1.clone()) })?;
         self.derived.extend(written);
+        if !self.fixtures.is_empty() {
+            let wanted = self.fixtures.clone();
+            crate::derive::fixtures(&mut decls, &wanted, |m| { let f = self.modules[m].file; (f, self.files[f as usize].1.clone()) }, |m| self.test_prefix(m))?;
+        }
         self.load_used_std(&mut decls)?;
         self.collect(decls)?;
+        if self.python.is_some() { self.choose_exports(); }
         self.default_values()?;
+        // Python pide cada valor por defecto con una función, también si es un literal.
+        let asked: HashSet<usize> = self.defaults.iter().filter(|(k, _)| self.exports(k.0)).map(|x| *x.1).collect();
         for k in 0..self.consts.len() {
-            if crate::lower::is_literal(&self.consts[k].value) { continue; }
+            if crate::lower::is_literal(&self.consts[k].value) && !asked.contains(&k) { continue; }
             let f = self.funcs.len();
             self.funcs.push(None);
             self.consts[k].func = Some(f as F);
@@ -428,6 +451,7 @@ impl Checker {
         }
         if want == Want::Main && self.errors.is_empty() && let Some(m) = self.main_fn() { self.entry = self.wrap_main(m); }
         if self.errors.is_empty() { self.check_specs(); }
+        if self.errors.is_empty() { self.export_errors(); }
         if want == Want::Tests && self.errors.is_empty() { self.find_tests(); }
         // Las funciones que se hacen aquí pueden pedir otras instancias, y esas, más.
         self.physical = true;
@@ -455,16 +479,31 @@ impl Checker {
         Ok(())
     }
     /// Por qué una función no se puede ejecutar como prueba, si es así.
-    fn unfit(&mut self, f: usize) -> Option<&'static str> {
+    fn unfit(&mut self, f: usize) -> Option<&'static str> { self.unfit_with(f, false) }
+    /// Como `unfit`; con `params`, los parámetros no importan.
+    fn unfit_with(&mut self, f: usize, params: bool) -> Option<&'static str> {
         let (sig, d) = (self.fns[f].sig.clone(), self.fns[f].decl.clone());
         if d.is_gen { return Some("es un generador"); }
         if !d.generics.is_empty() { return Some("es genérica"); }
-        if !sig.params.is_empty() { return Some("lleva parámetros"); }
+        if !params && !sig.params.is_empty() { return Some("lleva parámetros que no implementan `test.Fixture`"); }
         match self.types.get(sig.ret).clone() {
             Ty::Unit => None,
             Ty::Adt(a, args) if a == self.result && args[0] == UNIT => (!self.has_cap(args[1], Cap::Format)).then_some("su error no se puede imprimir; ponle `@derive(Format)`"),
             _ => Some("devuelve otra cosa"),
         }
+    }
+    /// Si la función lleva parámetros y cada uno es de un tipo con `test.Fixture`.
+    fn prepares(&mut self, f: usize) -> bool {
+        let sig = self.fns[f].sig.clone();
+        if sig.params.is_empty() { return false; }
+        let Some(tr) = self.traits.iter().position(|t| t.name == "Fixture" && self.modules[t.module].name == "std.test") else { return false };
+        sig.params.iter().all(|p| self.find_impl(p.ty, tr, &[]).is_some())
+    }
+    /// El módulo de un módulo del programa, como se escribe delante del nombre de una prueba: `""` o `"red."`.
+    fn test_prefix(&self, m: usize) -> Option<String> {
+        if self.package(m) != self.root() { return None; }
+        let path = self.modules[m].name.strip_prefix("package")?;
+        Some(path.strip_prefix('.').map_or(String::new(), |p| format!("{p}.")))
     }
     /// `@test` solo dice algo de una función que `nexo test` vaya a ejecutar.
     fn check_specs(&mut self) {
@@ -475,7 +514,7 @@ impl Checker {
             let e = if !names_test(name) {
                 self.diag(m, t.span, "NX-E0002", format!("`@test` va delante de una prueba, y `{name}` no lo es")).help("el nombre de una prueba es `Test` y otra palabra, como `TestSuma`")
             } else if let Some(why) = self.unfit(f) {
-                self.diag(m, t.span, "NX-E0002", format!("`{name}` no puede ser una prueba: {why}")).help("una prueba no lleva parámetros y devuelve `()` o `Result<(), E>`")
+                self.diag(m, t.span, "NX-E0002", format!("`{name}` no puede ser una prueba: {why}")).help("una prueba no lleva parámetros, o solo de tipos con `test.Fixture`, y devuelve `()` o `Result<(), E>`")
             } else { continue };
             self.errors.push(*e);
         }
@@ -484,15 +523,23 @@ impl Checker {
         for f in 0..self.fns.len() {
             let (m, d) = (self.fns[f].module, self.fns[f].decl.clone());
             let name = &d.name.name;
-            if !names_test(name) { continue; }
+            // La función que prepara los parámetros de otra no es una prueba más.
+            if !names_test(name) || name.contains('·') { continue; }
             // Los métodos, la biblioteca y las dependencias no cuentan.
             if self.package(m) != self.root() { continue; }
             let path = self.modules[m].name.strip_prefix("package").unwrap();
             if !matches!(self.modules[m].items.get(name), Some((Item::Fn(g), _)) if *g == f) || d.body.is_none() { continue; }
             let name = format!("{}{name}", path.strip_prefix('.').map_or(String::new(), |p| format!("{p}.")));
             let at = ir::Loc { file: self.modules[m].file, start: d.name.span.start, end: d.name.span.end };
-            if let Some(why) = self.unfit(f) { self.not_tests.push(NotTest { name, at, why }); continue; }
-            let func = self.instances[&(f, vec![])];
+            let prepared = self.prepares(f);
+            if let Some(why) = self.unfit_with(f, prepared) { self.not_tests.push(NotTest { name, at, why }); continue; }
+            let mut func = self.instances[&(f, vec![])];
+            if prepared {
+                match self.modules[m].items.get(&crate::derive::fixture_wrapper(&d.name.name)) {
+                    Some((Item::Fn(w), _)) => { let w = *w; func = self.instance(w, vec![]); self.drain().ok(); }
+                    _ => { self.wanting.push(name); continue; }
+                }
+            }
             let func = self.wrap_main(func).unwrap_or(func);
             self.tests.push(Test { name, at, func, spec: d.test.clone() });
         }
@@ -537,13 +584,15 @@ impl Checker {
         Ok(())
     }
 
+    /// ¿La llama Python?
+    fn exports(&self, f: usize) -> bool { self.python.as_ref().is_some_and(|p| p.fns.iter().any(|x| x.1 == f)) }
     /// Un valor por defecto es una constante sin nombre: no depende de quien llama.
     fn default_values(&mut self) -> R<()> {
         for f in 0..self.fns.len() {
             let (sig, m) = (self.fns[f].sig.clone(), self.fns[f].module);
             for (i, p) in sig.params.iter().enumerate() {
                 let Some(d) = &p.default else { continue };
-                if crate::lower::is_literal(d) { continue; }
+                if crate::lower::is_literal(d) && !self.exports(f) { continue; }
                 if self.types.has_param(p.ty) { return Err(self.diag(m, d.span, "NX-E1316", "un valor por defecto de tipo genérico tiene que ser un literal")); }
                 self.defaults.insert((f, i), self.consts.len());
                 self.consts.push(ConstInfo { decl_ty: p.ty, value: Rc::new(d.clone()), module: m, name: p.name.clone(), at: d.span, func: None });

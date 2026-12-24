@@ -1,0 +1,12 @@
+// T24. Pedir un valor que no se declaró para donde se pidió.
+//~ fallo: cli: `frozar` no está declarado en `copia` en t24_cli_valor_sin_declarar.n:10:11
+//x 101
+use std.app;
+use std.cli;
+fn Main() -> Result<(), app.Error> {
+    var c = cli.New("copia");
+    edit c.Flag("forzar");
+    let v = c.ParseFrom([])?;
+    Print(v.Flag("frozar"));
+    return Ok(());
+}

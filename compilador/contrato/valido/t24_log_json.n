@@ -1,0 +1,22 @@
+// T24. std.log: un objeto JSON por línea, con los tipos de cada campo, sin nombres repetidos ni números que JSON no admite.
+//> {"level":"info","message":"hola \"tú\"\n","id":1,"pedido":{"id":7,"cosas":["pan"]},"raro":"inf"}
+//> info
+//> {"level":"warn","message":"choca","_message":"uno","_level":"dos","__level":"tres"}
+//> warn
+use std.app;
+use std.json;
+use std.log;
+@derive(JsonEncode)
+struct Pedido { id: I64; cosas: Array<String>; }
+fn Main() -> Result<(), app.Error> {
+    var r = log.Memory(10, clock: false, style: log.Style.Json);
+    edit r.Info("hola \"tú\"\n", [log.Int("id", 1), log.Data("pedido", Pedido(7, ["pan"])), log.Float("raro", 1.0 / 0.0)]);
+    edit r.Warn("choca", [log.Text("message", "uno"), log.Text("level", "dos"), log.Text("_level", "tres")]);
+    for l in r.Lines() {
+        Print(l);
+        // Cada línea es un objeto JSON que se vuelve a leer.
+        let dato = json.Parse(l)?;
+        Print(dato.Get("level").AsText().Or("?"));
+    }
+    return Ok(());
+}

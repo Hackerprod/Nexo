@@ -1,7 +1,23 @@
-// Argumentos con que se llamó al programa.
+// Línea de órdenes: los argumentos con que se llamó al programa.
+//
+// Se declara lo que el programa acepta y `Parse` lo lee, lo comprueba y escribe la ayuda y los errores solo:
+//
+//     var orden = cli.New("total", "Suma los números de un archivo.");
+//     edit orden.Path("archivo", "lo que se suma", positional: true, default: Some("ventas.txt"));
+//     edit orden.Flag("detalle", "escribe cada número", short: "d");
+//     let args = orden.Parse()?;
+//     let ruta = args.Text("archivo");
+//
+// Con `--help` o `-h`, `Parse` da un error que escribe la ayuda y termina el programa con código 0, si `Main` lo
+// devuelve. Con un argumento que no vale, el error explica cuál y termina con código 2.
 
 // Todos, sin contar el nombre del programa.
 @extern("cli_args") pub fn Args() -> Array<String>;
+@extern("app_exit") fn RawExit(text: view String, status: view I64, toOutput: view Bool) -> I64;
+@extern("app_exit_status") fn RawStatus(error: view I64) -> I64;
+@extern("parse_i64") fn ParseI64(s: view String, out: edit I64) -> I64;
+@extern("parse_f64") fn ParseF64(s: view String, out: edit F64) -> I64;
+@extern("fs_exists") fn Exists(path: view String) -> Bool;
 
 pub fn Get(index: view I64) -> Option<String> { return Args().Get(index); }
 
@@ -10,3 +26,841 @@ pub fn Positional(index: view I64, default: view String) -> Result<String, I64> 
 
 // El argumento, o el error -9301 si no se dio.
 pub fn Require(index: view I64) -> Result<String, I64> { return Get(index).OrErr(-9301); }
+
+// Un error que termina el programa con ese código si `Main` lo devuelve. Con 0 el mensaje sale tal cual por la
+// salida normal; con otro número, por la de errores y detrás de `error: `. Sin mensaje no se escribe nada.
+//
+//     return Err(cli.Exit(3, "no hay datos"));
+pub fn Exit(status: view I64, message: view String = "") -> I64 {
+    if status < 0 or status > 255 {
+        Fail("cli.Exit: el código de salida va de 0 a 255, y es {status}");
+    }
+    if status == 0 or message.IsEmpty() {
+        return RawExit(message, status, status == 0);
+    }
+    return RawExit("error: {message}", status, false);
+}
+
+// El código con que termina el programa si `Main` devuelve este error: 0 tras `--help`, 2 si un argumento no
+// vale, el de `Exit` y 1 para los demás.
+pub fn Status(error: view I64) -> I64 { return RawStatus(error); }
+
+@derive(PartialEq)
+enum Kind { Text, Int, Float, Path, Flag, Choice }
+
+struct Spec {
+    name: String;
+    short: String;
+    help: String;
+    kind: Kind;
+    positional: Bool;
+    required: Bool;
+    many: Bool;
+    fallback: Option<String>;
+    choices: Array<String>;
+    low: Option<I64>;
+    high: Option<I64>;
+    exists: Bool;
+}
+
+// Lo que acepta un programa, o una de sus órdenes.
+pub struct Command {
+    name: String;
+    about: String;
+    version: String;
+    specs: Array<Spec>;
+    subs: Array<Command>;
+}
+
+// Una orden nueva. `name` es como se llama el programa en la ayuda, y `version`, lo que escribe `--version`; sin
+// ella no hay `--version`.
+pub fn New(name: view String, about: view String = "", version: view String = "") -> Command {
+    return Command(name, about, version, [], []);
+}
+
+fn Plain(name: view String, help: view String, kind: move Kind) -> Spec {
+    return Spec(name, "", help, move kind, false, false, false, None, [], None, None, false);
+}
+
+extend Command {
+    // Un texto: `--nombre Ana`, `--nombre=Ana` o `-n Ana`. Con `positional: true` va sin nombre, en su orden, y
+    // con `many: true` se puede dar varias veces (o, si va sin nombre, recoge todo lo que sobra).
+    pub fn Text(self: edit, name: view String, help: view String = "", short: view String = "", default: view Option<String> = None,
+        required: view Bool = false, positional: view Bool = false, many: view Bool = false) {
+        var s = Plain(name, help, Kind.Text);
+        s.short = short;
+        s.fallback = default;
+        s.required = required;
+        s.positional = positional;
+        s.many = many;
+        edit self.Declare(move s);
+    }
+
+    // Un entero, entre `min` y `max` si se dan.
+    pub fn Int(self: edit, name: view String, help: view String = "", short: view String = "", default: view Option<I64> = None,
+        required: view Bool = false, positional: view Bool = false, many: view Bool = false, min: view Option<I64> = None,
+        max: view Option<I64> = None) {
+        var s = Plain(name, help, Kind.Int);
+        s.short = short;
+        match default {
+            Some(n) => {
+                s.fallback = Some("{n}");
+            },
+            None => {}
+        }
+        s.required = required;
+        s.positional = positional;
+        s.many = many;
+        s.low = min;
+        s.high = max;
+        edit self.Declare(move s);
+    }
+
+    // Un decimal.
+    pub fn Float(self: edit, name: view String, help: view String = "", short: view String = "", default: view Option<F64> = None,
+        required: view Bool = false, positional: view Bool = false, many: view Bool = false) {
+        var s = Plain(name, help, Kind.Float);
+        s.short = short;
+        match default {
+            Some(x) => {
+                s.fallback = Some("{x}");
+            },
+            None => {}
+        }
+        s.required = required;
+        s.positional = positional;
+        s.many = many;
+        edit self.Declare(move s);
+    }
+
+    // Una ruta de archivo o carpeta. Con `exists: true` tiene que existir ya.
+    pub fn Path(self: edit, name: view String, help: view String = "", short: view String = "", default: view Option<String> = None,
+        required: view Bool = false, positional: view Bool = false, many: view Bool = false, exists: view Bool = false) {
+        var s = Plain(name, help, Kind.Path);
+        s.short = short;
+        s.fallback = default;
+        s.required = required;
+        s.positional = positional;
+        s.many = many;
+        s.exists = exists;
+        edit self.Declare(move s);
+    }
+
+    // Uno de los textos de `choices`.
+    pub fn Choice(self: edit, name: view String, choices: view Array<String>, help: view String = "", short: view String = "",
+        default: view Option<String> = None, required: view Bool = false, positional: view Bool = false) {
+        var s = Plain(name, help, Kind.Choice);
+        s.short = short;
+        s.choices = choices;
+        s.fallback = default;
+        s.required = required;
+        s.positional = positional;
+        edit self.Declare(move s);
+    }
+
+    // Sí o no: está si se escribe `--nombre` (o `-n`), y no lleva valor.
+    pub fn Flag(self: edit, name: view String, help: view String = "", short: view String = "") {
+        var s = Plain(name, help, Kind.Flag);
+        s.short = short;
+        edit self.Declare(move s);
+    }
+
+    // Una orden dentro de esta, como `git commit`. Se elige con su nombre, detrás de las opciones de esta.
+    pub fn Subcommand(self: edit, sub: move Command) {
+        if sub.name.IsEmpty() or sub.name.StartsWith("-") {
+            Fail("cli: una orden no puede llamarse `{sub.name}`");
+        }
+        for s in self.subs {
+            if s.name == sub.name {
+                Fail("cli: la orden `{sub.name}` está dos veces");
+            }
+        }
+        edit self.subs.Push(move sub);
+    }
+
+    fn Declare(self: edit, s: move Spec) {
+        let who = "cli: `{s.name}`";
+        if s.name.IsEmpty() or s.name.StartsWith("-") or s.name.Contains("=") or s.name.Contains(" ") {
+            Fail("{who} no vale como nombre: va sin guiones, sin espacios y sin `=`");
+        }
+        if s.name == "help" or (s.name == "version" and not self.version.IsEmpty()) {
+            Fail("{who} ya lo pone la biblioteca");
+        }
+        if s.short.ScalarLen() > 1 or s.short == "-" or s.short == "=" {
+            Fail("{who}: `short` es una sola letra, y es `{s.short}`");
+        }
+        if s.short == "h" {
+            Fail("{who}: `-h` es la ayuda");
+        }
+        if s.positional and not s.short.IsEmpty() {
+            Fail("{who} va sin nombre, así que no lleva `short`");
+        }
+        if s.required and s.fallback.IsSome() {
+            Fail("{who} no puede ser obligatorio y tener valor por defecto");
+        }
+        for old in self.specs {
+            if old.name == s.name {
+                Fail("{who} está declarado dos veces");
+            }
+            if not s.short.IsEmpty() and old.short == s.short {
+                Fail("cli: `-{s.short}` es de `{old.name}` y de `{s.name}`");
+            }
+            if s.positional and old.positional and old.many {
+                Fail("{who} va detrás de `{old.name}`, que ya recoge todo lo que sobra");
+            }
+            if s.positional and old.positional and old.fallback.IsSome() and s.fallback.IsNone() and not s.many {
+                Fail("{who} es obligatorio y va detrás de `{old.name}`, que no lo es");
+            }
+        }
+        for c in s.choices {
+            if c.StartsWith("-") or c.IsEmpty() {
+                Fail("{who}: `{c}` no vale como opción");
+            }
+        }
+        if s.kind == Kind.Choice and s.choices.IsEmpty() {
+            Fail("{who} no tiene ninguna opción");
+        }
+        match s.fallback {
+            Some(text) => {
+                match Checked(s, text, "el valor por defecto de `{s.name}`", false) {
+                    Ok(_) => {},
+                    Err(why) => {
+                        Fail("cli: {why}");
+                    }
+                }
+            },
+            None => {}
+        }
+        edit self.specs.Push(move s);
+    }
+
+    // Lee los argumentos con que se llamó al programa.
+    pub fn Parse(self: view) -> Result<Values, I64> {
+        return self.ParseFrom(Args());
+    }
+
+    // Lee esos argumentos, como si el programa se hubiera llamado con ellos. Sirve para probar.
+    pub fn ParseFrom(self: view, args: view Array<String>) -> Result<Values, I64> {
+        return self.Read(args, 0, self.name);
+    }
+
+    // La ayuda, como la escribe `--help`.
+    pub fn Help(self: view) -> String {
+        return self.HelpAs(self.name);
+    }
+
+    // Cómo se llama, en una línea.
+    pub fn Usage(self: view) -> String {
+        return self.UsageAs(self.name);
+    }
+
+    fn UsageAs(self: view, who: view String) -> String {
+        var line = "uso: {who}";
+        var options = false;
+        for s in self.specs {
+            if not s.positional {
+                options = true;
+            }
+        }
+        if options {
+            edit line.Append(" [opciones]");
+        }
+        for s in self.specs {
+            if s.positional {
+                let shown = if s.many then "{s.name}…" else s.name;
+                if s.fallback.IsSome() or (s.many and not s.required) {
+                    edit line.Append(" [{shown}]");
+                } else {
+                    edit line.Append(" <{shown}>");
+                }
+            }
+        }
+        if not self.subs.IsEmpty() {
+            edit line.Append(" <orden> …");
+        }
+        return line;
+    }
+
+    fn HelpAs(self: view, who: view String) -> String {
+        var out: Array<String> = [];
+        if not self.about.IsEmpty() {
+            edit out.Push(self.about);
+            edit out.Push("");
+        }
+        edit out.Push(self.UsageAs(who));
+        var left: Array<String> = [];
+        var right: Array<String> = [];
+        var places: Array<I64> = [];
+        for s in self.specs {
+            if s.positional {
+                edit left.Push(if s.many then "{s.name}…" else s.name);
+                edit right.Push(Explain(s));
+                edit places.Push(0);
+            }
+        }
+        for c in self.subs {
+            edit left.Push(c.name);
+            edit right.Push(c.about);
+            edit places.Push(1);
+        }
+        for s in self.specs {
+            if not s.positional {
+                let first = if s.short.IsEmpty() then "    " else "-{s.short}, ";
+                let value = if s.kind == Kind.Flag then "" else " <{Placeholder(s)}>";
+                edit left.Push("{first}--{s.name}{value}");
+                edit right.Push(Explain(s));
+                edit places.Push(2);
+            }
+        }
+        edit left.Push("-h, --help");
+        edit right.Push("enseña esta ayuda");
+        edit places.Push(2);
+        if not self.version.IsEmpty() {
+            edit left.Push("    --version");
+            edit right.Push("enseña la versión");
+            edit places.Push(2);
+        }
+        var width = 0;
+        for l in left {
+            if l.ScalarLen() > width {
+                width = l.ScalarLen();
+            }
+        }
+        let titles = ["Argumentos:", "Órdenes:", "Opciones:"];
+        for place in 0..<3 {
+            var first = true;
+            for i in 0..<left.Len() {
+                if places[i] == place {
+                    if first {
+                        edit out.Push("");
+                        edit out.Push(titles[place]);
+                        first = false;
+                    }
+                    let text = if right[i].IsEmpty() then "  {left[i]}" else "  {left[i].PadEnd(width)}  {right[i]}";
+                    edit out.Push(text.TrimEnd());
+                }
+            }
+        }
+        var text = "";
+        for line in out {
+            edit text.Append(line);
+            edit text.Append("\n");
+        }
+        return text.RemoveSuffix("\n");
+    }
+
+    fn Find(self: view, name: view String) -> Option<I64> {
+        for i in 0..<self.specs.Len() {
+            if self.specs[i].name == name and not self.specs[i].positional {
+                return Some(i);
+            }
+        }
+        return None;
+    }
+
+    fn FindShort(self: view, letter: view String) -> Option<I64> {
+        for i in 0..<self.specs.Len() {
+            if self.specs[i].short == letter {
+                return Some(i);
+            }
+        }
+        return None;
+    }
+
+    // Un argumento que no vale: el error lo explica y dice cómo se usa.
+    fn Wrong(self: view, who: view String, why: view String) -> I64 {
+        return RawExit("error: {why}\n{self.UsageAs(who)}\nMás ayuda: {who} --help", 2, false);
+    }
+
+    fn Unknown(self: view, who: view String, written: view String, whole: view String) -> I64 {
+        var names: Array<String> = [];
+        for s in self.specs {
+            if not s.positional {
+                edit names.Push("--{s.name}");
+            }
+        }
+        edit names.Push("--help");
+        // `-nombre` en vez de `--nombre` se parece más por entero que por su primera letra.
+        var near = Nearest(whole, names);
+        if near.IsEmpty() {
+            near = Nearest(written, names);
+        }
+        let hint = if near.IsEmpty() then "" else "; ¿querías decir `{near}`?";
+        return self.Wrong(who, "no existe la opción `{written}`{hint}");
+    }
+
+    fn Read(self: view, args: view Array<String>, from: view I64, who: view String) -> Result<Values, I64> {
+        var values = Values(who, [], [], [], "", []);
+        for s in self.specs {
+            edit values.names.Push(s.name);
+            edit values.texts.Push([]);
+            edit values.given.Push(false);
+        }
+        var slot = 0;
+        var loose = false;
+        var i = from;
+        while i < args.Len() {
+            let a = args[i];
+            i += 1;
+            if not loose and a == "--" {
+                loose = true;
+                continue;
+            }
+            if not loose and (a == "--help" or a == "-h") {
+                return Err(RawExit(self.HelpAs(who), 0, true));
+            }
+            if not loose and a == "--version" and not self.version.IsEmpty() {
+                return Err(RawExit("{self.name} {self.version}", 0, true));
+            }
+            if not loose and a.StartsWith("--") {
+                let body = a.RemovePrefix("--");
+                var name = body;
+                var inline: Option<String> = None;
+                match body.IndexOf("=") {
+                    Some(at) => {
+                        name = body.SliceBytes(0, at).Or("");
+                        inline = Some(body.SliceBytes(at + 1, body.ByteLen()).Or(""));
+                    },
+                    None => {}
+                }
+                match self.Find(name) {
+                    None => {
+                        return Err(self.Unknown(who, "--{name}", "--{name}"));
+                    },
+                    Some(k) => {
+                        let s = self.specs[k];
+                        if s.kind == Kind.Flag {
+                            if inline.IsSome() {
+                                return Err(self.Wrong(who, "`--{name}` no lleva valor"));
+                            }
+                            if values.given[k] {
+                                return Err(self.Wrong(who, "`--{name}` está dos veces"));
+                            }
+                            values.given[k] = true;
+                            continue;
+                        }
+                        var value = "";
+                        match inline {
+                            Some(v) => {
+                                value = v;
+                            },
+                            None => {
+                                if i >= args.Len() or LooksLikeOption(args[i]) {
+                                    return Err(self.Wrong(who, "`--{name}` necesita un valor: `--{name} <{Placeholder(s)}>`"));
+                                }
+                                value = args[i];
+                                i += 1;
+                            }
+                        }
+                        self.Take(edit values, k, value, "--{name}", who)?;
+                    }
+                }
+                continue;
+            }
+            if not loose and LooksLikeOption(a) {
+                let letters = a.RemovePrefix("-");
+                var at = 0;
+                while at < letters.ByteLen() {
+                    var end = at + 1;
+                    while not letters.SliceBytes(at, end).IsOk() {
+                        end += 1;
+                    }
+                    let letter = letters.SliceBytes(at, end).Or("");
+                    at = end;
+                    match self.FindShort(letter) {
+                        None => {
+                            return Err(self.Unknown(who, "-{letter}", "-{letters}"));
+                        },
+                        Some(k) => {
+                            let s = self.specs[k];
+                            if s.kind == Kind.Flag {
+                                if values.given[k] {
+                                    return Err(self.Wrong(who, "`-{letter}` está dos veces"));
+                                }
+                                values.given[k] = true;
+                                continue;
+                            }
+                            var value = letters.SliceBytes(at, letters.ByteLen()).Or("").RemovePrefix("=");
+                            at = letters.ByteLen();
+                            if value.IsEmpty() {
+                                if i >= args.Len() or LooksLikeOption(args[i]) {
+                                    return Err(self.Wrong(who, "`-{letter}` necesita un valor: `-{letter} <{Placeholder(s)}>`"));
+                                }
+                                value = args[i];
+                                i += 1;
+                            }
+                            self.Take(edit values, k, value, "-{letter}", who)?;
+                        }
+                    }
+                }
+                continue;
+            }
+            // Sin nombre: el siguiente argumento por orden, o una orden.
+            while slot < self.specs.Len() and not self.specs[slot].positional {
+                slot += 1;
+            }
+            if slot < self.specs.Len() {
+                let s = self.specs[slot];
+                self.Take(edit values, slot, a, "<{s.name}>", who)?;
+                if not s.many {
+                    slot += 1;
+                }
+                continue;
+            }
+            if not self.subs.IsEmpty() {
+                for sub in self.subs {
+                    if sub.name == a {
+                        self.Missing(edit values, who)?;
+                        let inner = sub.Read(args, i, "{who} {a}")?;
+                        values.chosen = a;
+                        edit values.sub.Push(move inner);
+                        return Ok(move values);
+                    }
+                }
+                var names: Array<String> = [];
+                for sub in self.subs {
+                    edit names.Push(sub.name);
+                }
+                let near = Nearest(a, names);
+                let hint = if near.IsEmpty() then "" else "; ¿querías decir `{near}`?";
+                return Err(self.Wrong(who, "no existe la orden `{a}`{hint}"));
+            }
+            return Err(self.Wrong(who, "sobra `{a}`"));
+        }
+        self.Missing(edit values, who)?;
+        if not self.subs.IsEmpty() {
+            var names: Array<String> = [];
+            for sub in self.subs {
+                edit names.Push("`{sub.name}`");
+            }
+            return Err(self.Wrong(who, "falta la orden: {Either(names)}"));
+        }
+        return Ok(move values);
+    }
+
+    fn Take(self: view, values: edit Values, k: view I64, value: view String, shown: view String, who: view String) -> Result<(), I64> {
+        let s = self.specs[k];
+        if values.given[k] and not s.many {
+            return Err(self.Wrong(who, "`{shown}` está dos veces"));
+        }
+        match Checked(s, value, "`{shown}`", true) {
+            Ok(_) => {},
+            Err(why) => {
+                return Err(self.Wrong(who, why));
+            }
+        }
+        values.given[k] = true;
+        edit values.texts[k].Push(value);
+        return Ok(());
+    }
+
+    // Lo que no se dio: su valor por defecto, o un error si hacía falta.
+    fn Missing(self: view, values: edit Values, who: view String) -> Result<(), I64> {
+        for k in 0..<self.specs.Len() {
+            let s = self.specs[k];
+            if values.given[k] {
+                continue;
+            }
+            match s.fallback {
+                Some(text) => {
+                    edit values.texts[k].Push(text);
+                    continue;
+                },
+                None => {}
+            }
+            if s.required or (s.positional and not s.many) {
+                let shown = if s.positional then "<{s.name}>" else "--{s.name}";
+                return Err(self.Wrong(who, "falta `{shown}`"));
+            }
+        }
+        return Ok(());
+    }
+}
+
+// Un argumento que empieza por `-` y no es un número ni `-` solo (que suele ser la entrada).
+fn LooksLikeOption(a: view String) -> Bool {
+    if a == "-" or not a.StartsWith("-") {
+        return false;
+    }
+    var n = 0.0;
+    return ParseF64(a, edit n) != 0;
+}
+
+fn Placeholder(s: view Spec) -> String {
+    match s.kind {
+        Kind.Text => {
+            return "texto";
+        },
+        Kind.Int => {
+            return "entero";
+        },
+        Kind.Float => {
+            return "decimal";
+        },
+        Kind.Path => {
+            return "ruta";
+        },
+        Kind.Flag => {
+            return "";
+        },
+        Kind.Choice => {
+            var text = "";
+            for c in s.choices {
+                if not text.IsEmpty() {
+                    edit text.Append("|");
+                }
+                edit text.Append(c);
+            }
+            return text;
+        }
+    }
+}
+
+fn Explain(s: view Spec) -> String {
+    var notes: Array<String> = [];
+    if s.positional and s.kind != Kind.Text {
+        edit notes.Push(Placeholder(s));
+    }
+    if s.required and not s.positional {
+        edit notes.Push("obligatorio");
+    }
+    match s.fallback {
+        Some(d) => {
+            edit notes.Push("si no: {d}");
+        },
+        None => {}
+    }
+    match s.low {
+        Some(n) => {
+            edit notes.Push("desde {n}");
+        },
+        None => {}
+    }
+    match s.high {
+        Some(n) => {
+            edit notes.Push("hasta {n}");
+        },
+        None => {}
+    }
+    if s.exists {
+        edit notes.Push("tiene que existir");
+    }
+    if s.many {
+        edit notes.Push(if s.positional then "uno o varios" else "se puede repetir");
+    }
+    if notes.IsEmpty() {
+        return s.help;
+    }
+    var joined = "";
+    for n in notes {
+        if not joined.IsEmpty() {
+            edit joined.Append(", ");
+        }
+        edit joined.Append(n);
+    }
+    return if s.help.IsEmpty() then "({joined})" else "{s.help} ({joined})";
+}
+
+// Si el valor vale para lo declarado; si no, por qué. `disk` dice si se mira si la ruta existe.
+fn Checked(s: view Spec, value: view String, shown: view String, disk: view Bool) -> Result<(), String> {
+    match s.kind {
+        Kind.Int => {
+            var n = 0;
+            let failed = ParseI64(value, edit n);
+            if failed == -9102 {
+                return Err("{shown} es un entero demasiado grande: `{value}`");
+            }
+            if failed != 0 {
+                return Err("{shown} tiene que ser un entero, y es `{value}`");
+            }
+            match s.low {
+                Some(low) => {
+                    if n < low {
+                        return Err("{shown} tiene que ser {low} o más, y es {n}");
+                    }
+                },
+                None => {}
+            }
+            match s.high {
+                Some(high) => {
+                    if n > high {
+                        return Err("{shown} tiene que ser {high} o menos, y es {n}");
+                    }
+                },
+                None => {}
+            }
+        },
+        Kind.Float => {
+            var x = 0.0;
+            if ParseF64(value, edit x) != 0 {
+                return Err("{shown} tiene que ser un número, y es `{value}`");
+            }
+        },
+        Kind.Choice => {
+            if not s.choices.Contains(value) {
+                var names: Array<String> = [];
+                for c in s.choices {
+                    edit names.Push("`{c}`");
+                }
+                return Err("{shown} tiene que ser {Either(names)}, y es `{value}`");
+            }
+        },
+        Kind.Path => {
+            if value.IsEmpty() {
+                return Err("{shown} es una ruta y está vacía");
+            }
+            if disk and s.exists and not Exists(value) {
+                return Err("{shown}: no existe `{value}`");
+            }
+        },
+        _ => {}
+    }
+    return Ok(());
+}
+
+// «a», «a o b», «a, b o c».
+fn Either(names: view Array<String>) -> String {
+    var text = "";
+    for i in 0..<names.Len() {
+        if i > 0 {
+            edit text.Append(if i == names.Len() - 1 then " o " else ", ");
+        }
+        edit text.Append(names[i]);
+    }
+    return text;
+}
+
+// El nombre más parecido a lo escrito, si se parece lo bastante.
+fn Nearest(written: view String, names: view Array<String>) -> String {
+    var best = "";
+    var bestCost = 3;
+    for n in names {
+        let cost = Distance(written, n);
+        if cost < bestCost {
+            best = n;
+            bestCost = cost;
+        }
+    }
+    return best;
+}
+
+// Cuántas letras hay que cambiar, poner o quitar para pasar de un texto a otro.
+fn Distance(a: view String, b: view String) -> I64 {
+    let x = a.Scalars();
+    let y = b.Scalars();
+    var row: Array<I64> = [];
+    for j in 0..=y.Len() {
+        edit row.Push(j);
+    }
+    for i in 1..=x.Len() {
+        var before = row[0];
+        row[0] = i;
+        for j in 1..=y.Len() {
+            let up = row[j];
+            var best = if x[i - 1] == y[j - 1] then before else before + 1;
+            if up + 1 < best {
+                best = up + 1;
+            }
+            if row[j - 1] + 1 < best {
+                best = row[j - 1] + 1;
+            }
+            row[j] = best;
+            before = up;
+        }
+    }
+    return row[y.Len()];
+}
+
+// Lo que se leyó. Cada valor ya está comprobado: pedir uno que no se declaró, o como lo que no es, es un fallo del
+// programa, no de quien lo usa.
+pub struct Values {
+    who: String;
+    names: Array<String>;
+    texts: Array<Array<String>>;
+    given: Array<Bool>;
+    chosen: String;
+    sub: Array<Values>;
+}
+
+extend Values {
+    fn Slot(self: view, name: view String) -> I64 {
+        for i in 0..<self.names.Len() {
+            if self.names[i] == name {
+                return i;
+            }
+        }
+        Fail("cli: `{name}` no está declarado en `{self.who}`");
+    }
+
+    // Si se escribió en la línea de órdenes, y no es su valor por defecto.
+    pub fn Has(self: view, name: view String) -> Bool {
+        return self.given[self.Slot(name)];
+    }
+
+    // El valor, dado o por defecto, si lo hay.
+    pub fn Get(self: view, name: view String) -> Option<String> {
+        return self.texts[self.Slot(name)].Last();
+    }
+
+    // El valor de un texto, una ruta o una opción de `Choice`.
+    pub fn Text(self: view, name: view String) -> String {
+        match self.texts[self.Slot(name)].Last() {
+            Some(t) => {
+                return t;
+            },
+            None => {
+                Fail("cli: `{name}` no se dio y no tiene valor por defecto; mira antes `Has(\"{name}\")` o usa `Get`");
+            }
+        }
+    }
+
+    pub fn Int(self: view, name: view String) -> I64 {
+        var n = 0;
+        if ParseI64(self.Text(name), edit n) != 0 {
+            Fail("cli: `{name}` no es un entero");
+        }
+        return n;
+    }
+
+    pub fn Float(self: view, name: view String) -> F64 {
+        var x = 0.0;
+        if ParseF64(self.Text(name), edit x) != 0 {
+            Fail("cli: `{name}` no es un número");
+        }
+        return x;
+    }
+
+    pub fn Flag(self: view, name: view String) -> Bool {
+        return self.given[self.Slot(name)];
+    }
+
+    // Todos los valores de uno declarado con `many: true`, en su orden.
+    pub fn List(self: view, name: view String) -> Array<String> {
+        return self.texts[self.Slot(name)];
+    }
+
+    pub fn Ints(self: view, name: view String) -> Array<I64> {
+        var out: Array<I64> = [];
+        for t in self.List(name) {
+            var n = 0;
+            if ParseI64(t, edit n) != 0 {
+                Fail("cli: `{name}` no es un entero");
+            }
+            edit out.Push(n);
+        }
+        return out;
+    }
+
+    // La orden elegida, o un texto vacío si no hay órdenes.
+    pub fn Command(self: view) -> String {
+        return self.chosen;
+    }
+
+    // Lo que se leyó para la orden elegida.
+    pub fn Sub(self: view) -> Values {
+        if self.sub.IsEmpty() {
+            Fail("cli: `{self.who}` no tiene órdenes");
+        }
+        return self.sub[0];
+    }
+}

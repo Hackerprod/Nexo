@@ -1,0 +1,53 @@
+// T21, T24. Nombres, letras cortas y valores con acentos, eñes y letras de otros alfabetos.
+//> true true Árbol [José 🙂, 日本語]
+//> Árbol [-ç]
+//> error: no existe la opción `-n`; ¿querías decir `--ünico`?
+//> uso: añadir [opciones] [nombres…]
+//> Más ayuda: añadir --help
+//> error: no existe la opción `--cancion`; ¿querías decir `--canción`?
+//> error: no existe la opción `-é`
+use std.app;
+use std.cli;
+fn Main() {
+    var c = cli.New("añadir");
+    edit c.Text("canción", short: "ç");
+    edit c.Flag("ñandú", short: "ñ");
+    edit c.Flag("ünico", short: "ü");
+    edit c.Text("nombres", positional: true, many: true);
+    match c.ParseFrom(["-ñü", "-çÁrbol", "José 🙂", "日本語"]) {
+        Ok(v) => {
+            Print("{v.Flag("ñandú")} {v.Flag("ünico")} {v.Text("canción")} {v.List("nombres")}");
+        },
+        Err(e) => {
+            Print(app.Report(e));
+        }
+    }
+    match c.ParseFrom(["-ñç", "Árbol", "--", "-ç"]) {
+        Ok(v) => {
+            Print("{v.Text("canción")} {v.List("nombres")}");
+        },
+        Err(e) => {
+            Print(app.Report(e));
+        }
+    }
+    match c.ParseFrom(["--canción=a=b", "-ünico"]) {
+        Ok(v) => {
+            Print(v.Text("canción"));
+        },
+        Err(e) => {
+            Print(app.Report(e));
+        }
+    }
+    match c.ParseFrom(["--cancion", "x"]) {
+        Ok(_) => {},
+        Err(e) => {
+            Print(app.Report(e).Lines()[0]);
+        }
+    }
+    match c.ParseFrom(["-é"]) {
+        Ok(_) => {},
+        Err(e) => {
+            Print(app.Report(e).Lines()[0]);
+        }
+    }
+}

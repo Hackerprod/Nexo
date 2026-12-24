@@ -1,0 +1,56 @@
+// T24. Órdenes dentro de una orden, cada una con sus opciones y su ayuda.
+//> nueva comprar pan 1 false
+//> nueva llamar 2 true
+//> lista
+//> 2 error: no existe la opción `-q`
+//> 2 error: no existe la orden `lsta`; ¿querías decir `lista`?
+//> 2 error: falta la orden: `nueva` o `lista`
+//> 0 Enseña las notas
+//> Guarda notas.
+//>
+//> uso: notas [opciones] <orden> …
+//>
+//> Órdenes:
+//>   nueva           Añade una nota
+//>   lista           Enseña las notas
+//>
+//> Opciones:
+//>   -q, --silencio
+//>   -h, --help      enseña esta ayuda
+use std.app;
+use std.cli;
+fn Orden() -> cli.Command {
+    var notas = cli.New("notas", "Guarda notas.");
+    edit notas.Flag("silencio", short: "q");
+    var nueva = cli.New("nueva", "Añade una nota");
+    edit nueva.Text("texto", positional: true);
+    edit nueva.Int("prioridad", short: "p", default: Some(2));
+    var lista = cli.New("lista", "Enseña las notas");
+    edit notas.Subcommand(move nueva);
+    edit notas.Subcommand(move lista);
+    return notas;
+}
+fn Probar(args: view Array<String>) {
+    match Orden().ParseFrom(args) {
+        Ok(v) => {
+            if v.Command() == "nueva" {
+                Print("nueva {v.Sub().Text("texto")} {v.Sub().Int("prioridad")} {v.Flag("silencio")}");
+            } else {
+                Print(v.Command());
+            }
+        },
+        Err(e) => {
+            Print("{cli.Status(e)} {app.Report(e).Lines()[0]}");
+        }
+    }
+}
+fn Main() {
+    Probar(["nueva", "comprar pan", "-p", "1"]);
+    Probar(["-q", "nueva", "llamar"]);
+    Probar(["lista"]);
+    Probar(["nueva", "x", "-q"]);
+    Probar(["lsta"]);
+    Probar([]);
+    Probar(["lista", "--help"]);
+    Print(Orden().Help());
+}

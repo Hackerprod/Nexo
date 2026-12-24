@@ -1,0 +1,61 @@
+// Buscar texto escrito con erratas. Se usa desde Python: mira `usar.py`.
+//
+//     nexo build --python parecidos.n
+//     python usar.py
+
+/// Cuántas letras hay que cambiar, poner o quitar para pasar de un texto al otro.
+pub fn Distancia(a: view String, b: view String) -> I64 with no_io {
+    let x = a.Scalars();
+    let y = b.Scalars();
+    var fila: Array<I64> = [];
+    for j in 0..=y.Len() {
+        edit fila.Push(j);
+    }
+    for i in 0..<x.Len() {
+        var diagonal = fila[0];
+        fila[0] = i + 1;
+        for j in 0..<y.Len() {
+            var menor = diagonal;
+            if x[i] != y[j] {
+                menor += 1;
+            }
+            diagonal = fila[j + 1];
+            if fila[j] + 1 < menor {
+                menor = fila[j] + 1;
+            }
+            if diagonal + 1 < menor {
+                menor = diagonal + 1;
+            }
+            fila[j + 1] = menor;
+        }
+    }
+    return fila[y.Len()];
+}
+
+/// La palabra más parecida a `texto`, o `None` si ninguna está a `tope` letras o menos.
+pub fn MasParecida(texto: view String, palabras: view Array<String>, tope: view I64 = 2) -> Result<Option<String>, String> {
+    if tope < 0 {
+        return Err("`tope` no puede ser negativo, y es {tope}");
+    }
+    var mejor: Option<String> = None;
+    var distancia = tope + 1;
+    for p in palabras {
+        let d = Distancia(texto, p);
+        if d < distancia {
+            mejor = Some(p);
+            distancia = d;
+        }
+    }
+    return Ok(mejor);
+}
+
+/// Suma de comprobación Adler-32, la de zlib.
+pub fn Adler32(datos: view Array<U8>) -> U32 {
+    var a: U32 = 1;
+    var b: U32 = 0;
+    for x in datos {
+        a = (a + U32(x)) % 65521;
+        b = (b + a) % 65521;
+    }
+    return b * 65536 + a;
+}

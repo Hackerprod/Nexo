@@ -1,0 +1,7 @@
+// T24, §6.7. Registrar tampoco es `no_block`: escribir en un archivo o en la consola puede bloquearse.
+//! NX-E0413 `no_block`
+use std.log;
+fn Rapido(r: edit log.Logger) with no_block {
+    edit r.Warn("x");
+}
+fn Main() { }

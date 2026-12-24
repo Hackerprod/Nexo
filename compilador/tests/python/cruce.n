@@ -1,0 +1,143 @@
+// Un módulo con todo lo que puede cruzar entre Python y Nexo. Lo usa `comprobar.py`.
+@link("dos.c")
+unsafe mod c;
+use c.{Cada, Doble};
+use std.fs;
+
+@derive(Format)
+pub enum Fallo {
+    Vacia,
+    Negativo(F64)
+}
+
+/// Suma dos enteros.
+/// Falla si se desborda.
+pub fn Sumar(a: view I32, b: view I32 = 2 * 5) -> I32 {
+    return a + b;
+}
+
+pub fn Saludo(nombre: view String, veces: view I64 = 1, from: view Bool = false) -> String {
+    var s = "";
+    for i in 0..<veces {
+        s = "{s}hola {nombre} ";
+    }
+    if from {
+        s = "{s}!";
+    }
+    return s;
+}
+
+pub fn Media(datos: view Array<F64>) -> Result<F64, Fallo> {
+    if datos.Len() == 0 {
+        return Err(Fallo.Vacia);
+    }
+    var t = 0.0;
+    for x in datos {
+        if x < 0.0 {
+            return Err(Fallo.Negativo(x));
+        }
+        t += x;
+    }
+    return Ok(t / F64(datos.Len()));
+}
+
+pub fn Bytes(d: view Array<U8>) -> Array<U8> {
+    return d;
+}
+
+pub fn Buscar(xs: view Array<String>, x: view String) -> Option<I64> {
+    for i in 0..<xs.Len() {
+        if xs[i] == x {
+            return Some(i);
+        }
+    }
+    return None;
+}
+
+pub fn Decir(x: view Option<String> = None) {
+    match x {
+        Some(s) => {
+            Print(s);
+        },
+        None => {
+            Print("nada");
+        }
+    }
+}
+
+pub fn Nada() {}
+
+fn Privada() {}
+
+pub struct Roto {
+    n: I64;
+}
+
+impl Format for Roto {
+    fn Format(self: view) -> String {
+        return "roto por {self.n}";
+    }
+}
+
+pub fn Bajar(n: view I64) -> I64 {
+    if n == 0 {
+        return 0;
+    }
+    return 1 + Bajar(n - 1);
+}
+
+pub fn Avisa(n: view I64) {
+    for i in 0..<n {
+        Print("línea {i}");
+    }
+}
+
+pub fn Rompe(n: view I64) -> Result<(), Roto> {
+    if n > 0 {
+        return Err(Roto(n));
+    }
+    return Ok(());
+}
+
+pub fn Texto(n: view I64) -> Result<I64, String> {
+    if n > 0 {
+        return Err("mal {n} ñ");
+    }
+    return Ok(n);
+}
+
+pub fn Leer(ruta: view String) -> Result<String, I64> {
+    return fs.ReadText(ruta);
+}
+
+pub fn DobleC(x: view I32) -> I32 {
+    return Doble(x);
+}
+
+pub fn SumaC(n: view I32) -> I64 {
+    var t = 0;
+    {
+        var f = fn [edit t](x: view I32) -> () {
+            t += I64(x);
+        };
+        Cada(n, edit f);
+    }
+    return t;
+}
+
+pub fn Lista(xs: move Array<Option<String>>, ys: view Array<Array<F32>> = [[1.5]]) -> Array<Array<F32>> {
+    Print(xs);
+    return ys;
+}
+
+pub fn U(x: view U64, y: view I8 = -128, z: view U8 = 255) -> U64 {
+    return x;
+}
+
+pub fn D(x: view F32) -> F32 {
+    return x;
+}
+
+pub fn G(x: view F64 = 0.5) -> F64 {
+    return x;
+}

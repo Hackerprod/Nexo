@@ -1,0 +1,7 @@
+// T24, §6.7. Registrar no es `no_alloc` por llamarse así: preparar la línea reserva memoria.
+//! NX-E0412 `no_alloc`
+use std.log;
+fn Rapido(r: edit log.Logger) with no_alloc {
+    edit r.Info("x");
+}
+fn Main() { }

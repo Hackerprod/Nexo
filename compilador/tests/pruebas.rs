@@ -152,7 +152,7 @@ fn TestF() { }
     assert_eq!((code, out.as_str()), (0, "a.n\n  bien   TestF\n\n1 prueba: 1 bien\n"));
     let why: Vec<_> = err.lines().map(|l| l.split(". Una prueba").next().unwrap()).collect();
     assert_eq!(why, [
-        "aviso: a.n:2:4: `TestA` no se ejecuta: lleva parámetros", "aviso: a.n:3:4: `TestB` no se ejecuta: es genérica",
+        "aviso: a.n:2:4: `TestA` no se ejecuta: lleva parámetros que no implementan `test.Fixture`", "aviso: a.n:3:4: `TestB` no se ejecuta: es genérica",
         "aviso: a.n:4:4: `TestC` no se ejecuta: devuelve otra cosa",
         "aviso: a.n:5:4: `TestD` no se ejecuta: su error no se puede imprimir; ponle `@derive(Format)`",
         "aviso: a.n:6:8: `TestE` no se ejecuta: es un generador",
@@ -380,4 +380,53 @@ fn examples_pass_their_tests() {
     let (code, out, err) = nexo(&Path::new(env!("CARGO_MANIFEST_DIR")).join("ejemplos"), &[]);
     assert_eq!(code, 0, "{out}{err}");
     assert!(out.matches("  bien   ").count() >= 29, "{out}");
+}
+
+#[test]
+fn parameters_are_prepared() {
+    let dir = folder("preparadas", &[("a.n", r#"use std.app;
+use std.test;
+
+struct Base { filas: Array<I64>; }
+impl test.Fixture for Base {
+    fn Prepare() -> Result<Base, app.Error> { return Ok(Base([1, 2])); }
+}
+impl Resource for Base {
+    fn Close(self: edit) { Print("recoge {self.filas.Len()}"); }
+}
+struct Rota { }
+impl test.Fixture for Rota {
+    fn Prepare() -> Result<Rota, app.Error> { return Err(app.Fail("no hay conexión")); }
+}
+fn TestCrece(b: edit Base) {
+    edit b.filas.Push(3);
+    AssertEq(b.filas.Len(), 3);
+}
+fn TestOtraVez(b: view Base, c: move Base) {
+    AssertEq(b.filas.Len() + c.filas.Len(), 4);
+}
+fn TestRota(r: view Rota) { }
+fn TestFalla(b: edit Base) {
+    edit b.filas.Push(9);
+    Fail("adrede");
+}
+"#)]);
+    let (code, out, _) = nexo(&dir, &[]);
+    assert_eq!(code, 1);
+    assert_eq!(out, "a.n\n  bien   TestCrece\n  bien   TestOtraVez\n  FALLA  TestRota\n         no se pudo preparar `r`: no hay conexión\n         --> a.n:22:21\n             fn TestRota(r: view Rota) { }\n  FALLA  TestFalla\n         adrede\n         --> a.n:25:5\n             Fail(\"adrede\");\n\n4 pruebas: 2 bien, 2 fallan\n");
+    // Cada prueba tiene lo suyo: lo que cambió la primera no lo ve la segunda, y al acabar se recoge.
+    let (_, json, _) = nexo(&dir, &["--json", "--filter", "TestCrece"]);
+    assert!(json.contains(r#""stdout":"recoge 3\n""#), "{json}");
+}
+
+#[test]
+fn programs_that_must_not_compile() {
+    let dir = folder("no_compilan", &[
+        ("bien.n", "// compile_fail NX-E0412\nfn Rapida() with no_alloc { let x = [1]; }\nfn Main() { }\n"),
+        ("compila.n", "// compile_fail NX-E0412\nfn Main() { }\n"),
+        ("otro.n", "// compile_fail NX-E0412\nfn Main() { let x: I64 = \"a\"; }\n"),
+    ]);
+    let (code, out, _) = nexo(&dir, &[]);
+    assert_eq!(code, 1);
+    assert_eq!(out, "bien.n\n  bien   compile_fail NX-E0412\ncompila.n\n  FALLA  compile_fail NX-E0412\n         se esperaba el error NX-E0412 y compila\n         --> compila.n:1:1\n             // compile_fail NX-E0412\notro.n\n  FALLA  compile_fail NX-E0412\n         se esperaba el error NX-E0412 y hay NX-E0102: se esperaba `I64` y hay `String`\n         --> otro.n:2:26\n             fn Main() { let x: I64 = \"a\"; }\n\n3 pruebas: 1 bien, 2 fallan\n");
 }

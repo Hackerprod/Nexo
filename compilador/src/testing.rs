@@ -101,6 +101,22 @@ fn run_tests(paths: &[PathBuf], filter: &str, limits: Limits, r: &mut Report) ->
     for p in paths {
         if p.is_dir() { list(p, &["n"], &mut files).map_err(|e| format!("no puedo leer {}: {e}", p.display()))?; } else { files.push(p.clone()); }
     }
+    // Un archivo que empieza por `// compile_fail NX-E…` es una prueba de que ese programa no compila.
+    let mut negative = vec![];
+    files.retain(|f| match must_fail(f) { Some(code) => { negative.push((f.clone(), code)); false }, None => true });
+    for (f, code) in negative {
+        let name = f.display().to_string();
+        if !name.contains(filter) { continue; }
+        let started = Instant::now();
+        let mut done = Done { name: format!("compile_fail {code}"), at: Spot { file: name.clone(), line: 1, column: 1 }, fails: None, wrong: None, stdout: String::new(), stderr: String::new(), time: Duration::ZERO };
+        let src = match read(&f) { Ok(s) => s, Err(e) => { r.broke(&name, &e); continue; } };
+        done.wrong = match package::settled(&f).and_then(|()| crate::check::compile(&name, &src, false)) {
+            Ok(_) => Some(("expected", format!("se esperaba el error {code} y compila"), None)),
+            Err((files, errors)) => errors.iter().find(|d| d.code != code).map(|d| ("expected", format!("se esperaba el error {code} y hay {}: {}", d.code, d.msg), Some(diag_spot(&files, d)))),
+        };
+        done.time = started.elapsed();
+        r.add(done);
+    }
     // Un módulo se prueba desde el programa que lo carga. De cada programa, qué archivos se piden.
     let mut programs: Vec<(PathBuf, Vec<PathBuf>)> = vec![];
     for f in &files {
@@ -122,7 +138,7 @@ fn run_tests(paths: &[PathBuf], filter: &str, limits: Limits, r: &mut Report) ->
         };
         for n in t.not_tests.iter().filter(|n| asked(&n.at, &n.name)) {
             let s = spot(&t.program.files, n.at);
-            r.warn(format!("{}:{}:{}: `{}` no se ejecuta: {}. Una prueba no lleva parámetros y devuelve `()` o `Result<(), E>`", s.file, s.line, s.column, n.name, n.why));
+            r.warn(format!("{}:{}:{}: `{}` no se ejecuta: {}. Una prueba no lleva parámetros, o solo de tipos con `test.Fixture`, y devuelve `()` o `Result<(), E>`", s.file, s.line, s.column, n.name, n.why));
         }
         let tests: Vec<&Test> = t.tests.iter().filter(|x| x.name.contains(filter) && asked(&x.at, &x.name)).collect();
         if tests.is_empty() { continue; }
@@ -151,6 +167,14 @@ fn run_tests(paths: &[PathBuf], filter: &str, limits: Limits, r: &mut Report) ->
         }
     }
     Ok(())
+}
+
+/// El código de `// compile_fail NX-E0412` si es la primera línea del archivo.
+fn must_fail(f: &Path) -> Option<String> {
+    let src = std::fs::read_to_string(f).ok()?;
+    let first = src.strip_prefix('\u{feff}').unwrap_or(&src).lines().next()?;
+    let code = first.trim_end().strip_prefix("// compile_fail ")?.split_whitespace().next()?;
+    (code.len() == 8 && code.starts_with("NX-E") && code[4..].bytes().all(|b| b.is_ascii_digit())).then(|| code.to_owned())
 }
 
 /// Los programas de unas carpetas: quién carga a quién.

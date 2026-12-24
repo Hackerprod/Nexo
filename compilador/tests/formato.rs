@@ -527,6 +527,8 @@ fn the_library_follows_the_convention() {
         assert!(nexo::naming::check(&ast).is_empty(), "{}", path.display());
         for d in &ast {
             let Some(n) = d.name() else { continue };
+            // Una constante privada no la nombra ningún programa, y `naming::check` ya la quiere en minúscula.
+            if matches!(d, nexo::ast::Decl::Const { public: false, .. }) { continue; }
             assert!(n.starts_with(|c: char| c.is_ascii_uppercase()) || matches!(n, "mockEnv" | "mockNext" | "mockId" | "mockLog" | "mockNumber"), "{}: {n}", path.display());
         }
     }

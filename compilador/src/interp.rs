@@ -122,9 +122,10 @@ pub fn evaluate(p: &Program, f: F) -> Result<Lit, Failed> {
 /// Dónde se señala un fallo: una comprobación de `std.test` falla donde se escribió, no dentro
 /// de la biblioteca.
 fn blamed(p: &Program, at: Loc, stack: &[Frame]) -> Loc {
-    if Some(at.file) != crate::stdlib::test_file(p) { return at; }
+    let blamed = crate::stdlib::blamed_files(p);
+    if !blamed.contains(&at.file) { return at; }
     let callers = stack.iter().rev().filter_map(|f| p.funcs[f.func as usize].locs.get(f.pc.wrapping_sub(1)));
-    callers.copied().find(|l| l.file != at.file).unwrap_or(at)
+    callers.copied().find(|l| !blamed.contains(&l.file)).unwrap_or(at)
 }
 
 /// Ejecuta el programa y devuelve su código de salida.
@@ -148,6 +149,8 @@ pub fn run(p: &Program, host: &mut Host) -> i32 {
             101
         }
         Ok(()) => match (&result, &p.types[p.funcs[p.main as usize].ret as usize]) {
+            (V::E(1, payload), TyDef::Enum { variants, .. }) if let (Some(V::I(failed)), Some(t)) = (payload.first(), variants[1].1.first())
+                && matches!(m.def(*t), TyDef::Int(IntKind::I64)) && let Some(status) = m.host.finish(*failed) => status,
             (V::E(1, payload), TyDef::Enum { variants, .. }) => {
                 let mut text = "error: ".to_owned();
                 if let (Some(v), Some(t)) = (payload.first(), variants[1].1.first()) {
@@ -187,7 +190,7 @@ impl Slots {
 /// Cómo acabó una entrada. Si no fue `Done`, `lost` son las variables que quedaron a medias.
 pub enum Outcome {
     Done,
-    /// Un `?` encontró un error.
+    /// Un `?` encontró un error. `text` es lo que se enseña, con su `error: ` delante.
     Error { text: String, lost: Vec<usize> },
     Fault { text: String, at: Loc, lost: Vec<usize> },
 }
@@ -221,8 +224,10 @@ pub fn resume(p: &Program, host: &mut Host, slots: &mut Slots, vars: &[L], keep:
     if r.is_err() { at = blamed(p, at, &stack); }
     let error = match (&r, m.paused) {
         (Ok(()), Some(t)) => match (&result, m.def(t)) {
-            (V::I(code), TyDef::Int(IntKind::I64)) => Some(m.host.report(*code)),
-            (V::S(s), _) => Some(s.to_string()),
+            // El de `cli.Exit` se enseña tal cual: es la ayuda, o un error que ya dice `error:`.
+            (V::I(code), TyDef::Int(IntKind::I64)) if m.host.exits(*code) => Some(m.host.report(*code)),
+            (V::I(code), TyDef::Int(IntKind::I64)) => Some(format!("error: {}", m.host.report(*code))),
+            (V::S(s), _) => Some(format!("error: {s}")),
             _ => None,
         },
         _ => None,

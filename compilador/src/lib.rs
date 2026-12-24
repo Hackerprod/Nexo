@@ -25,6 +25,7 @@ pub mod notes;
 pub mod own;
 pub mod package;
 pub mod parse;
+pub mod python;
 pub mod rename;
 pub mod repl;
 pub mod rt;

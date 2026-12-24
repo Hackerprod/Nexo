@@ -65,12 +65,20 @@ static char** nx_argv;
 static char nx_obuf[65536];
 static size_t nx_olen;
 static void nx_write_all(FILE* f, const char* p, size_t n) { if (n) fwrite(p, 1, n, f); }
+#ifdef NX_PYTHON /* en un módulo de Python la salida es `sys.stdout`: nx_python.h */
+static void nx_out(const char* p, size_t n);
+static void nx_out_flush(void);
+static void nx_quit(void);
+#else
+#define nx_out(p, n) nx_write_all(stdout, p, n)
 static void nx_out_flush(void) { nx_write_all(stdout, nx_obuf, nx_olen); nx_olen = 0; fflush(stdout); }
+#define nx_quit() exit(101)
+#endif
 static void nx_out_bytes(const char* p, nx_i64 len) {
   size_t n = (size_t)len;
   if (n > sizeof nx_obuf - nx_olen) {
-    nx_write_all(stdout, nx_obuf, nx_olen); nx_olen = 0;
-    if (n >= sizeof nx_obuf) { nx_write_all(stdout, p, n); return; }
+    size_t old = nx_olen; nx_olen = 0; nx_out(nx_obuf, old);
+    if (n >= sizeof nx_obuf) { nx_out(p, n); return; }
   }
   if (n) memcpy(nx_obuf + nx_olen, p, n);
   nx_olen += n;
@@ -98,10 +106,10 @@ static void nx_close_all(void) { while (nx_open_n) { nx_live o = nx_opened[--nx_
 static NX_NORETURN NX_COLD void nx_fail(nx_u64 at, const char* msg) {
   nx_out_flush(); nx_close_all();
   fprintf(stderr, "fallo: %s en %s:%u:%u\n", msg, nx_files[at >> 48], (unsigned)(at >> 20 & 0xFFFFFFF), (unsigned)(at & 0xFFFFF));
-  fflush(stderr); exit(101);
+  fflush(stderr); nx_quit(); abort();
 }
 static NX_NORETURN NX_COLD void nx_panic(const char* msg) { nx_fail(nx_here, msg); }
-static NX_NORETURN NX_COLD void nx_oom(void) { nx_out_flush(); nx_close_all(); fputs("fallo: no queda memoria\n", stderr); fflush(stderr); exit(101); }
+static NX_NORETURN NX_COLD void nx_oom(void) { nx_out_flush(); nx_close_all(); fputs("fallo: no queda memoria\n", stderr); fflush(stderr); nx_quit(); abort(); }
 static NX_NORETURN NX_COLD void nx_fail_index(nx_u64 at, nx_i64 i, nx_bool big, nx_i64 n) {
   char b[128];
   if (big) snprintf(b, sizeof b, "índice %llu fuera de rango (longitud %lld)", (unsigned long long)i, (long long)n);
@@ -130,6 +138,17 @@ static size_t nx_bytes(nx_i64 n, size_t each) {
 }
 
 /* ---- String: UTF-8 inmutable. Copiar y trocear comparten el búfer ---- */
+/* Cuentas de lo que tienen varios a la vez. Con NX_ATOMIC son atómicas: hoy, con un solo hilo, solo
+   sirve para medir lo que costarían (`medidas/contador.sh`). */
+#ifdef NX_ATOMIC
+#define NX_HOLD(rc) ((void)__atomic_fetch_add(&(rc), 1, __ATOMIC_RELAXED))
+#define NX_LEAVE(rc) (__atomic_sub_fetch(&(rc), 1, __ATOMIC_ACQ_REL) == 0)
+#define NX_ALONE(rc) (__atomic_load_n(&(rc), __ATOMIC_ACQUIRE) == 1)
+#else
+#define NX_HOLD(rc) ((void)(rc)++)
+#define NX_LEAVE(rc) (--(rc) == 0)
+#define NX_ALONE(rc) ((rc) == 1)
+#endif
 typedef struct { nx_i64 rc, used, cap; char data[1]; } nx_strbuf;
 typedef struct { const char* p; nx_i64 n; nx_strbuf* b; } nx_str;
 #define NX_STR(s) { s, (nx_i64)sizeof(s) - 1, 0 }
@@ -143,10 +162,10 @@ static nx_str nx_str_new(const char* p, nx_i64 n) {
   if (n) { r.b = nx_strbuf_new(n); memcpy(r.b->data, p, (size_t)n); r.b->used = n; r.p = r.b->data; }
   return r;
 }
-NX_INLINE nx_str nx_str_copy(const nx_str* s) { if (s->b) s->b->rc++; return *s; }
-NX_INLINE void nx_str_drop(nx_str* s) { if (s->b && --s->b->rc == 0) nx_free(s->b); }
+NX_INLINE nx_str nx_str_copy(const nx_str* s) { if (s->b) NX_HOLD(s->b->rc); return *s; }
+NX_INLINE void nx_str_drop(nx_str* s) { if (s->b && NX_LEAVE(s->b->rc)) nx_free(s->b); }
 static nx_str nx_str_slice(const nx_str* s, nx_i64 from, nx_i64 len) {
-  nx_str r; r.p = s->p + from; r.n = len; r.b = len ? s->b : 0; if (r.b) r.b->rc++; else if (!len) r.p = ""; return r;
+  nx_str r; r.p = s->p + from; r.n = len; r.b = len ? s->b : 0; if (r.b) NX_HOLD(r.b->rc); else if (!len) r.p = ""; return r;
 }
 static char* nx_str_cz(const nx_str* s) { char* z = (char*)nx_alloc((size_t)s->n + 1); if (s->n) memcpy(z, s->p, (size_t)s->n); z[s->n] = 0; return z; }
 NX_INLINE nx_bool nx_str_eq(const nx_str* a, const nx_str* b) { return a->n == b->n && (a->n == 0 || a->p == b->p || memcmp(a->p, b->p, (size_t)a->n) == 0); }
@@ -162,7 +181,7 @@ static nx_str nx_str_concat(int count, const nx_str* const* s) {
   if (!total) return nx_str_lit("");
   b = s[0]->b;
   if (b && s[0]->p + s[0]->n == b->data + b->used && b->cap - b->used >= total - s[0]->n) {
-    b->rc++; r.p = s[0]->p; to = b->data + b->used; b->used += total - s[0]->n; i = 1;
+    NX_HOLD(b->rc); r.p = s[0]->p; to = b->data + b->used; b->used += total - s[0]->n; i = 1;
   } else {
     b = nx_strbuf_new(s[0]->b ? (total < INT64_MAX / 2 ? total * 2 : total) : total); b->used = total; r.p = to = b->data; i = 0;
   }
@@ -353,7 +372,13 @@ static NX_NORETURN NX_COLD void nx_fail_cast_f(nx_u64 at, double v, nx_bool sing
 #define NX_STACK_BYTES ((size_t)256 << 20)
 #define NX_STACK_MARGIN ((size_t)1 << 20)
 static char* nx_stack_limit;
+#ifndef NX_PYTHON
+#define NX_MY_STACK() ((size_t)(nx_sp() - (nx_stack_limit - NX_STACK_MARGIN)) < NX_STACK_BYTES)
 static int nx_program(void);
+#else
+static char *nx_stack_from, *nx_stack_to;
+#define NX_MY_STACK() (nx_sp() >= nx_stack_from && nx_sp() < nx_stack_to)
+#endif
 
 /* ---- Librerías de C ---- */
 /* Antes de salir de Nexo, que se vea lo ya escrito: C puede escribir también. */
@@ -372,7 +397,7 @@ NX_INLINE void nx_c_drop(void* owner) {
 }
 /* C llama a Nexo: solo vale en el hilo del programa. */
 NX_INLINE void nx_c_back(void) {
-  if (NX_UNLIKELY((size_t)(nx_sp() - (nx_stack_limit - NX_STACK_MARGIN)) >= NX_STACK_BYTES)) {
+  if (NX_UNLIKELY(!NX_MY_STACK())) {
     fputs("fallo: la librería de C llamó a Nexo desde otro hilo\n", stderr); fflush(stderr); _Exit(101);
   }
 }
@@ -393,6 +418,7 @@ static NX_COLD nx_str nx_c_string(const char* p) {
   }
   return nx_sb_done(&b);
 }
+#ifndef NX_PYTHON
 static int nx_status;
 #ifdef _WIN32
 static DWORD WINAPI nx_thread(LPVOID x) { (void)x; nx_stack_limit = nx_sp() - NX_STACK_BYTES + NX_STACK_MARGIN; nx_status = nx_program(); return 0; }
@@ -421,4 +447,5 @@ int main(int argc, char** argv) {
   nx_out_flush();
   return nx_status;
 }
+#endif
 #endif
