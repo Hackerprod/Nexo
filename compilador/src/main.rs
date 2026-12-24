@@ -281,14 +281,17 @@ fn build_python(path: &str, project: Option<(PathBuf, String)>, mut o: toolchain
 }
 
 fn real_main() -> u8 {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    // Un argumento que no es UTF-8 llega con U+FFFD en su sitio, como en el ejecutable.
+    let args: Vec<String> = std::env::args_os().skip(1).map(|a| rt::lossy(&a)).collect();
     let Some(cmd) = args.first() else { print!("{HELP}"); return 0 };
     match cmd.as_str() {
         "version" | "--version" => { println!("nexo {}", env!("CARGO_PKG_VERSION")); 0 }
         "help" | "--help" | "-h" => { print!("{HELP}"); 0 }
         "run" => {
             let path = match program(args.get(1).map(String::as_str), "run programa.n", false) { Ok(p) => p.0, Err(c) => return c };
+            // `nexo run a.n -- --help`: el `--` separa lo de `nexo` de lo del programa.
             let more = args.get(2..).unwrap_or(&[]);
+            let more = if more.first().is_some_and(|a| a == "--") { &more[1..] } else { more };
             let p = match load(&path, false, true) { Ok(p) => p, Err(c) => return c };
             if !p.foreign.is_empty() {
                 // El intérprete no llega a las librerías de C: se compila y se ejecuta.

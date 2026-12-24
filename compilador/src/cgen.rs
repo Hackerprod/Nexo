@@ -631,12 +631,16 @@ impl<'p> Gen<'p> {
         match self.def(ret) {
             TyDef::Enum { variants, .. } => {
                 let error = variants.get(1).and_then(|(_, payload)| payload.first().copied());
+                let finish = match error.map(|t| self.def(t)) {
+                    Some(TyDef::Int(IntKind::I64)) => "{int s=r.tag?nx_app_finish(r.u.v1.f0):-1;if(s>=0)return s;}",
+                    _ => "",
+                };
                 let text = error.map_or(String::new(), |t| {
                     let text = self.error_text(t, "r.u.v1.f0", "&b");
                     if matches!(self.def(t), TyDef::String) { text + "nx_str_drop(&r.u.v1.f0);" } else { text }
                 });
                 format!(
-                    "{} r={name}();nx_sb b={{0}};if(r.tag==0)return 0;nx_sb_cstr(&b,\"error: \");{text}nx_sb_char(&b,'\\n');nx_err_bytes(b.b->data,b.b->used);nx_free(b.b);return 1;",
+                    "{} r={name}();nx_sb b={{0}};if(r.tag==0)return 0;{finish}nx_sb_cstr(&b,\"error: \");{text}nx_sb_char(&b,'\\n');nx_err_bytes(b.b->data,b.b->used);nx_free(b.b);return 1;",
                     self.c(ret)
                 )
             }

@@ -146,6 +146,8 @@ pub fn run(p: &Program, host: &mut Host) -> i32 {
             101
         }
         Ok(()) => match (&result, &p.types[p.funcs[p.main as usize].ret as usize]) {
+            (V::E(1, payload), TyDef::Enum { variants, .. }) if let (Some(V::I(failed)), Some(t)) = (payload.first(), variants[1].1.first())
+                && matches!(m.def(*t), TyDef::Int(IntKind::I64)) && let Some(status) = m.host.finish(*failed) => status,
             (V::E(1, payload), TyDef::Enum { variants, .. }) => {
                 let mut text = "error: ".to_owned();
                 if let (Some(v), Some(t)) = (payload.first(), variants[1].1.first()) {

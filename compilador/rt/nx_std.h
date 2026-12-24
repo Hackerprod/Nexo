@@ -30,6 +30,7 @@
 enum {
     NX_END = 1,
     NX_APP = -1,
+    NX_EXIT = -9300,
     NX_CONSOLE_READ = -9001,
     NX_CONSOLE_WRITE = -9002,
     NX_PARSE_SYNTAX = -9101,
@@ -171,6 +172,7 @@ static inline const char *nx_error_text(int64_t code) {
     case NX_IN_USE: return "otro programa está usando el archivo";
     case NX_CLOSED: return "el archivo está cerrado o abierto para otra cosa";
     case NX_OTHER_FILE: return "falló la operación de archivo";
+    case NX_EXIT: return "el programa termina con su propio código";
     case -9301: return "falta un argumento";
     case -9401: return "JSON mal escrito";
     case -9402: return "JSON no admite números infinitos ni NaN";
@@ -210,7 +212,7 @@ static inline nx_str nx_app_report(int64_t code) {
     const char *text = nx_error_text(code);
     bool detail = code && nx_last.code == code;
     nx_sb b = {0};
-    if (detail && code == NX_APP) return nx_str_copy(&nx_last.detail);
+    if (detail && (code == NX_APP || code == NX_EXIT)) return nx_str_copy(&nx_last.detail);
     if (!text) { nx_sb_i64(&b, code); return nx_sb_done(&b); }
     nx_sb_cstr(&b, text);
     if (detail) { nx_sb_cstr(&b, ": "); nx_sb_put(&b, nx_last.detail.p, nx_last.detail.n); }
@@ -221,6 +223,16 @@ static inline nx_str nx_app_report(int64_t code) {
 }
 static inline int64_t nx_app_fail(const nx_str *message) { return nx_note(message, NX_APP); }
 static inline int64_t nx_app_note(const nx_str *message, int64_t code) { return nx_note(message, code); }
+/* `cli.Exit`: el código de salida y si el mensaje va a la salida normal. */
+static struct { int64_t status; bool out; } nx_exit = {1, false};
+static inline int64_t nx_app_exit(const nx_str *text, int64_t status, bool out) {
+    nx_exit.status = status;
+    nx_exit.out = out;
+    return nx_note(text, NX_EXIT);
+}
+static inline int64_t nx_app_exit_status(int64_t code) {
+    return code == NX_EXIT && nx_last.code == code ? nx_exit.status : 1;
+}
 
 /* ---- Texto ---- */
 
@@ -765,6 +777,15 @@ static inline int64_t nx_console_write_error(const nx_str *s) {
     nx_err_bytes(s->p, s->n);
     nx_err_bytes("\n", 1);
     return ferror(stdout) || ferror(stderr) ? NX_CONSOLE_WRITE : 0;
+}
+/* Main devolvió Err(code): si es de `cli.Exit`, escribe su mensaje tal cual y da su código; si no, -1. */
+static inline int nx_app_finish(int64_t code) {
+    if (code != NX_EXIT || nx_last.code != code) return -1;
+    if (nx_last.detail.n) {
+        if (nx_exit.out) nx_console_write(&nx_last.detail, true);
+        else nx_console_write_error(&nx_last.detail);
+    }
+    return (int)nx_exit.status;
 }
 static inline int64_t nx_console_read_line(nx_str *out) {
     static NxFile *input;
