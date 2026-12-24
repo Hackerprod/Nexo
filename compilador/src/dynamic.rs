@@ -59,7 +59,7 @@ impl Checker {
     pub fn is_dyn(&self, t: T) -> bool { matches!(self.types.get(t), Ty::Dyn(_)) }
     /// ¿Lleva un `dyn` a la vista?
     pub fn has_dyn(&self, t: T) -> bool {
-        match self.types.get(t) { Ty::Dyn(_) => true, Ty::Array(e) | Ty::Gen(_, e) => self.has_dyn(*e), Ty::Adt(_, a) => a.iter().any(|x| self.has_dyn(*x)), _ => false }
+        match self.types.get(t) { Ty::Dyn(_) => true, Ty::Array(e) | Ty::Gen(_, e) | Ty::Future(e, _) => self.has_dyn(*e), Ty::Adt(_, a) => a.iter().any(|x| self.has_dyn(*x)), _ => false }
     }
     pub fn dyn_name(&self, bs: &[RBound]) -> String {
         let list = |v: Vec<String>| if v.is_empty() { String::new() } else { format!("<{}>", v.join(", ")) };
@@ -108,6 +108,7 @@ impl Checker {
                 let n = &d.name.name;
                 let why = if !d.generics.is_empty() { Some(("tiene parámetros de tipo propios".to_owned(), "su código depende de un tipo que aquí no se sabe; deja ese método en otro trait")) }
                     else if d.is_gen { Some(("es un generador".into(), "devuelve el que lleve dentro cada tipo, que es distinto; deja ese método en otro trait")) }
+                    else if d.is_async { Some(("es `async`".into(), "cada tipo guarda su propio trabajo; deja ese método en otro trait")) }
                     else if d.params.first().is_none_or(|p| p.name.name != "self") { Some(("no actúa sobre un valor".into(), "deja ese método en otro trait")) }
                     else if let Some(p) = sig.params[1..].iter().find(|p| self.says_self(p.ty, o, tr)) { Some((format!("recibe otro `Self` en `{}`", p.name), "dos valores pueden ser de tipos distintos; deja ese método en otro trait")) }
                     else if self.says_self(sig.ret, o, tr) { Some(("devuelve `Self`".into(), "ese tipo no se sabe aquí; haz que devuelva un `dyn`, o deja ese método en otro trait")) }

@@ -37,6 +37,7 @@ typedef int NxSocket;
 #endif
 
 enum {
+    NX_LATER = -9500, /* nadie espera aquí: se vuelve a llamar igual cuando se pueda */
     NX_BAD_ADDRESS = -9501,
     NX_NO_HOST = -9502,
     NX_REFUSED = -9503,
@@ -61,6 +62,10 @@ typedef struct {
     nx_sb body;          /* lo que junta nx_net_take */
     int64_t timeout;     /* máximo de cada operación en ms; 0 = sin máximo */
     int64_t limit;       /* momento en que tiene que haber acabado todo; 0 = nunca */
+    bool later;          /* para tareas: en vez de esperar, se contesta NX_LATER */
+    int64_t due;         /* cuándo acaba el tiempo de la operación que quedó a medias */
+    int64_t mid;         /* lo que lleva hecho */
+    struct addrinfo *all, *next; /* direcciones que quedan por probar al conectar */
     struct NxQuiet { NxSocket s; int64_t since; struct sockaddr_storage peer; } *quiet;
     int64_t quiet_n;     /* en un puerto: conexiones que aún no han enviado nada */
 } NxNet;
@@ -79,6 +84,7 @@ static inline int64_t nx_net_now(void) {
 }
 static inline int64_t nx_net_until(int64_t ms) { return ms > 0 ? nx_net_now() + (ms < NX_MAX_WAIT ? ms : NX_MAX_WAIT) : 0; }
 static inline int64_t nx_net_end(const NxNet *c) {
+    if (c->due) return c->due;
     int64_t own = nx_net_until(c->timeout);
     return !own || (c->limit && c->limit < own) ? c->limit : own;
 }
@@ -131,6 +137,18 @@ static inline int64_t nx_net_wait(NxSocket s, bool write, int64_t end) {
     }
 }
 
+/* Lo mismo para una conexión: si es de una tarea, no se espera aquí. */
+static inline int64_t nx_net_ready(NxNet *c, bool write, int64_t end) {
+    if (!c->later) return nx_net_wait(c->s, write, end);
+    if (end && nx_net_now() >= end) return NX_TIMEOUT;
+    c->due = end;
+    return NX_LATER;
+}
+static inline int64_t nx_net_settle(NxNet *c, int64_t code) {
+    if (code != NX_LATER) c->due = c->mid = 0;
+    return code;
+}
+
 static inline void nx_net_start(void) {
 #ifdef _WIN32
     static bool started;
@@ -172,9 +190,10 @@ static inline void nx_drop_RawSocket(nx_res r) {
     NxNet *c = nx_net_of(&r);
     if (!c) return;
     nx_untrack(r.id, nx_drop_RawSocket);
-    nx_net_shut(c->s);
+    if (c->s != NX_NO_SOCKET) nx_net_shut(c->s);
     while (c->quiet_n) nx_net_shut(c->quiet[--c->quiet_n].s);
     nx_free(c->quiet);
+    if (c->all) freeaddrinfo(c->all);
     nx_free(c->p);
     nx_free(c->body.b);
     nx_free(c);
@@ -372,20 +391,21 @@ static inline int64_t nx_net_more(NxNet *c, int64_t end) {
         c->room = room;
     }
     for (;;) {
-        int64_t failed = nx_net_wait(c->s, false, end);
+        int64_t failed = c->later ? 0 : nx_net_wait(c->s, false, end);
         if (failed) return failed;
         int64_t got = recv(c->s, c->p + c->n, NX_NET_CHUNK, 0);
         if (got >= 0) { c->n += got; return got > 0; }
         int e = nx_net_errno();
         if (!nx_net_again(e)) return nx_net_failure(e);
+        if (c->later) return nx_net_ready(c, false, end);
     }
 }
 
-static inline int64_t nx_net_read_line(const nx_res *r, int64_t max, nx_str *out) {
+static inline int64_t nx_net_line(const nx_res *r, int64_t max, nx_str *out) {
     NxNet *c = nx_net_of(r);
     if (!c || c->listener) return NX_OTHER_NET;
     if (max < 0) max = 0;
-    int64_t end = nx_net_end(c), seen = 0, line, next;
+    int64_t end = nx_net_end(c), seen = c->mid, line, next; /* `mid`: lo ya mirado, sin salto */
     for (;;) {
         int64_t have = c->n - c->at;
         const char *hit = have > seen ? (const char *)memchr(c->p + c->at + seen, '\n', (size_t)(have - seen)) : NULL;
@@ -394,6 +414,7 @@ static inline int64_t nx_net_read_line(const nx_res *r, int64_t max, nx_str *out
         /* Con un byte de margen para el CR. */
         if (seen - 1 > max) return NX_TOO_LONG;
         int64_t got = nx_net_more(c, end);
+        if (got == NX_LATER) c->mid = seen;
         if (got < 0) return got;
         if (!got) {
             if (!seen) return NX_END;
@@ -410,11 +431,17 @@ static inline int64_t nx_net_read_line(const nx_res *r, int64_t max, nx_str *out
     return 0;
 }
 
-static inline int64_t nx_net_take(const nx_res *r, int64_t want, int64_t max) {
+static inline int64_t nx_net_read_line(const nx_res *r, int64_t max, nx_str *out) {
+    int64_t code = nx_net_line(r, max, out);
+    return nx_net_of(r) ? nx_net_settle(nx_net_of(r), code) : code;
+}
+
+static inline int64_t nx_net_gather(const nx_res *r, int64_t want, int64_t max) {
     NxNet *c = nx_net_of(r);
     if (!c || c->listener) return NX_OTHER_NET;
     int64_t room = (max < 0 ? 0 : max) - (c->body.b ? (int64_t)c->body.b->used : 0);
     if (room < 0) room = 0;
+    if (want >= 0) want -= c->mid; /* `mid`: lo ya juntado de estos bytes */
     if (want > room) return NX_TOO_LONG;
     int64_t end = nx_net_end(c);
     for (;;) {
@@ -422,12 +449,17 @@ static inline int64_t nx_net_take(const nx_res *r, int64_t want, int64_t max) {
         if (now > room) return NX_TOO_LONG;
         if (now) nx_sb_put(&c->body, c->p + c->at, now);
         c->at += now;
+        c->mid += now;
         room -= now;
         if (want >= 0 && (want -= now) == 0) return 0;
         int64_t got = nx_net_more(c, end);
         if (got < 0) return got;
         if (!got) return want < 0 ? 0 : NX_CUT;
     }
+}
+static inline int64_t nx_net_take(const nx_res *r, int64_t want, int64_t max) {
+    int64_t code = nx_net_gather(r, want, max);
+    return nx_net_of(r) ? nx_net_settle(nx_net_of(r), code) : code;
 }
 static inline int64_t nx_net_taken(const nx_res *r, nx_str *out) {
     NxNet *c = nx_net_of(r);
@@ -442,17 +474,18 @@ static inline int64_t nx_net_taken(const nx_res *r, nx_str *out) {
 static inline int64_t nx_net_write(const nx_res *r, const nx_str *text) {
     NxNet *c = nx_net_of(r);
     if (!c || c->listener) return NX_OTHER_NET;
-    int64_t end = nx_net_end(c), at = 0;
-    while (at < text->n) {
-        int64_t failed = nx_net_wait(c->s, true, end);
-        if (failed) return failed;
-        int64_t left = text->n - at;
-        int64_t sent = send(c->s, text->p + at, (int)(left > 1 << 30 ? 1 << 30 : left), NX_SEND_FLAGS);
-        if (sent >= 0) { at += sent; continue; }
+    int64_t end = nx_net_end(c);
+    while (c->mid < text->n) {
+        int64_t failed = c->later ? 0 : nx_net_wait(c->s, true, end);
+        if (failed) return nx_net_settle(c, failed);
+        int64_t left = text->n - c->mid;
+        int64_t sent = send(c->s, text->p + c->mid, (int)(left > 1 << 30 ? 1 << 30 : left), NX_SEND_FLAGS);
+        if (sent >= 0) { c->mid += sent; continue; }
         int e = nx_net_errno();
-        if (!nx_net_again(e)) return nx_net_failure(e);
+        if (!nx_net_again(e)) return nx_net_settle(c, nx_net_failure(e));
+        if (c->later) return nx_net_settle(c, nx_net_ready(c, true, end));
     }
-    return 0;
+    return nx_net_settle(c, 0);
 }
 
 /* Avisa de que no se escribe más y descarta un rato lo que quede por llegar, para que
@@ -463,5 +496,160 @@ static inline void nx_net_finish(const nx_res *r) {
     int64_t end = nx_net_until(500);
     for (int left = 64; left > 0 && nx_net_more(c, end) == 1; left--) c->at = c->n;
 }
+
+/* ---- Para tareas: nada de esto espera ---- */
+
+/* Una conexión que ya ha llegado, o NX_LATER. */
+static inline nx_res nx_net_admit(const nx_res *r, int64_t timeout, nx_str *from, int64_t *code) {
+    nx_res none = { 0, 0 };
+    NxNet *l = nx_net_of(r);
+    if (!l || !l->listener) { *code = NX_OTHER_NET; return none; }
+    for (;;) {
+        struct sockaddr_storage peer;
+        socklen_t size = sizeof peer;
+        NxSocket s = accept(l->s, (struct sockaddr *)&peer, &size);
+        if (s == NX_NO_SOCKET) {
+            int e = nx_net_errno();
+            if (e == NX_E(ECONNABORTED) || e == NX_E(ECONNRESET) || e == NX_E(EINTR)) continue;
+            *code = nx_net_again(e) ? NX_LATER : nx_net_failure(e);
+            return none;
+        }
+        nx_net_free_wait(s);
+        nx_net_name(&peer, from);
+        nx_res made = nx_net_made(s, false, timeout);
+        nx_net_of(&made)->later = true;
+        *code = 0;
+        return made;
+    }
+}
+
+/* Empieza a conectar con la siguiente dirección que lo admita. `why` es por qué falló la anterior. */
+static inline int64_t nx_net_try(NxNet *c, int64_t why) {
+    while (c->next) {
+        struct addrinfo *a = c->next;
+        int on = 1;
+        c->next = a->ai_next;
+        if (c->s != NX_NO_SOCKET) nx_net_shut(c->s);
+        c->s = socket(a->ai_family, SOCK_STREAM, IPPROTO_TCP);
+        if (c->s == NX_NO_SOCKET) { why = nx_net_failure(nx_net_errno()); continue; }
+        nx_net_free_wait(c->s);
+        (void)setsockopt(c->s, IPPROTO_TCP, TCP_NODELAY, (const char *)&on, sizeof on);
+        if (connect(c->s, a->ai_addr, (int)a->ai_addrlen) == 0) return 0;
+        if (nx_net_again(nx_net_errno())) return NX_LATER;
+        why = nx_net_failure(nx_net_errno());
+    }
+    return why;
+}
+/* Buscar el nombre del equipo sí espera: el sistema no ofrece otra cosa. */
+static inline nx_res nx_net_dial(const nx_str *host, int64_t port, int64_t timeout, int64_t *code) {
+    nx_res none = { 0, 0 };
+    struct addrinfo *all = NULL;
+    *code = nx_net_resolve(host, port, &all);
+    if (*code) return none;
+    nx_res made = nx_net_made(NX_NO_SOCKET, true, timeout);
+    NxNet *c = nx_net_of(&made);
+    c->listener = false;
+    c->later = true;
+    c->all = c->next = all;
+    *code = nx_net_try(c, NX_OTHER_NET);
+    if (!*code || *code == NX_LATER) { c->due = *code ? nx_net_end(c) : 0; return made; }
+    nx_drop_RawSocket(made);
+    return none;
+}
+/* 0 si ya está conectada. */
+static inline int64_t nx_net_dialed(const nx_res *r) {
+    NxNet *c = nx_net_of(r);
+    if (!c) return NX_OTHER_NET;
+#ifdef _WIN32
+    /* select avisa también de una conexión rechazada. */
+    fd_set can, bad;
+    struct timeval zero = { 0, 0 };
+    FD_ZERO(&can); FD_SET(c->s, &can);
+    FD_ZERO(&bad); FD_SET(c->s, &bad);
+    if (select(0, NULL, &can, &bad, &zero) <= 0)
+#else
+    struct pollfd one = { c->s, POLLOUT, 0 };
+    if (poll(&one, 1, 0) <= 0)
+#endif
+        return c->due && nx_net_now() >= c->due ? nx_net_settle(c, NX_TIMEOUT) : NX_LATER;
+    int64_t code;
+    int inner = 0;
+    socklen_t size = sizeof inner;
+    getsockopt(c->s, SOL_SOCKET, SO_ERROR, (char *)&inner, &size);
+    code = inner ? nx_net_try(c, nx_net_failure(inner)) : 0;
+    return nx_net_settle(c, code);
+}
+
+static inline int64_t nx_net_calm(const nx_res *r) { NxNet *c = nx_net_of(r); if (!c) return NX_OTHER_NET; c->later = true; return 0; }
+static inline int64_t nx_net_shut_write(const nx_res *r) {
+    NxNet *c = nx_net_of(r);
+    return !c || c->listener || shutdown(c->s, NX_SHUT_WRITE) != 0 ? NX_CUT : 0;
+}
+/* Descarta lo que haya llegado: 1 si había algo, 0 si el otro lado terminó. */
+static inline int64_t nx_net_drain(const nx_res *r) {
+    NxNet *c = nx_net_of(r);
+    if (!c || c->listener) return NX_OTHER_NET;
+    int64_t got = nx_net_more(c, nx_net_end(c));
+    c->at = c->n;
+    return nx_net_settle(c, got);
+}
+/* 0 si ya hay algo que leer, 1 si el otro lado terminó. */
+static inline int64_t nx_net_peek(const nx_res *r) {
+    NxNet *c = nx_net_of(r);
+    if (!c || c->listener) return NX_OTHER_NET;
+    if (c->at < c->n) return nx_net_settle(c, 0);
+    int64_t got = nx_net_more(c, nx_net_end(c));
+    return nx_net_settle(c, got < 0 ? got : got ? 0 : NX_END);
+}
+
+#ifdef NX_USE_net_watch
+#ifdef _WIN32
+typedef WSAPOLLFD nx_pollfd;
+#define nx_poll(p, n, ms) WSAPoll(p, (ULONG)(n), ms)
+#else
+typedef struct pollfd nx_pollfd;
+#define nx_poll(p, n, ms) poll(p, (nfds_t)(n), ms)
+#endif
+static nx_pollfd *nx_polled; /* lo prepara nx_net_watch */
+static nx_i64 nx_polled_room;
+/* Espera a que alguna conexión de las que miran las tareas pueda seguir, `ms` como mucho; -1 es sin máximo. */
+static void nx_net_doze(nx_i64 ms) {
+    nx_pollfd *all = nx_polled;
+    nx_i64 i, n = 0, now = nx_net_now();
+    nx_level *v = nx_tk.top;
+    for (i = 0; i < v->wn; i++) {
+        nx_task *t = nx_task_slot(v->watched[i]);
+        if (!t || !t->looking) { if (t) t->listed = 0; continue; }
+        memset(all + n, 0, sizeof *all);
+        all[n].fd = (NxSocket)t->fd;
+        all[n].events = t->looking == 2 ? POLLOUT : POLLIN;
+        if (t->due && (ms < 0 || t->due - now < ms)) ms = t->due > now ? t->due - now : 0;
+        v->watched[n++] = v->watched[i];
+    }
+    v->wn = n;
+    if (!n && ms < 0) return;
+    if (ms > 60000) ms = 60000;
+#ifdef _WIN32
+    if (!n) { Sleep((DWORD)ms); return; }
+#endif
+    if (nx_poll(all, n, (int)ms) < 0) for (i = 0; i < n; i++) all[i].revents = 0;
+    now = nx_net_now();
+    for (i = 0; i < n; i++) {
+        nx_task *t = nx_task_slot(v->watched[i]);
+        if (all[i].revents || (t->due && t->due <= now)) nx_task_wake(v->watched[i]);
+    }
+}
+/* La tarea que avanza ahora sigue cuando se pueda leer, o escribir, en esta conexión. */
+static inline void nx_net_watch(const nx_res *r, nx_bool write) {
+    NxNet *c = nx_net_of(r);
+    if (!c) { nx_task_wake(nx_task_current()); return; }
+    nx_tk.doze = nx_net_doze;
+    nx_task_look((nx_i64)c->s, write ? 2 : 1, c->due);
+    if (nx_tk.top->wn > nx_polled_room) {
+        nx_polled_room = nx_tk.top->wn < 32 ? 64 : nx_tk.top->wn * 2;
+        nx_polled = (nx_pollfd *)nx_realloc(nx_polled, (size_t)nx_polled_room * sizeof *nx_polled);
+    }
+}
+#endif
 
 #endif

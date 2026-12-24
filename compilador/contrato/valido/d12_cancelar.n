@@ -1,0 +1,40 @@
+// D12, F5. Cancelar es una petición: se atiende en la siguiente parada, y lo que tenía la tarea se cierra una vez,
+// en orden inverso. Si ya había acabado, su resultado sigue ahí.
+//> empieza 10
+//> pedido
+//> Cancelled
+//> Cancelled
+//> Completed(5)
+//~ mock-resource:open:0:10
+//~ mock-resource:open:1:11
+//~ mock-resource:close:1:11
+//~ mock-resource:close:0:10
+use std.task
+
+async fn Trabajar(n: view I64) -> I64 {
+    let a = MockOpen(n);
+    let b = MockOpen(n + 1);
+    Print("empieza {n}");
+    await task.Sleep(60000);
+    Print("no llega aquí");
+    return n;
+}
+async fn Rapida() -> I64 { return 5; }
+async fn Programa() {
+    region r(capacity: 0) {
+        let t = r.Spawn(Trabajar(10));
+        await task.Yield();
+        r.RequestCancel(t);
+        r.RequestCancel(t);
+        Print("pedido");
+        Print(await move t);
+        let nueva = r.Spawn(Trabajar(20));
+        r.RequestCancel(nueva);
+        Print(await move nueva);
+        let hecha = r.Spawn(Rapida());
+        await task.Yield();
+        r.RequestCancel(hecha);
+        Print(await move hecha);
+    }
+}
+fn Main() { task.Run(Programa()); }

@@ -1,0 +1,5 @@
+// D12 A26. Una tarea cancelada no es un error: `?` no la esconde.
+//! NX-E1210 `await move h?`
+async fn Listo() -> I64 { return 1; }
+async fn Caso() -> Result<I64, I64> { region r(capacity: 0) { let h = r.Spawn(Listo()); let n = await move h?; return Ok(n); } }
+fn Main() { }

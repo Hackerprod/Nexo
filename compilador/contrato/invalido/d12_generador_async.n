@@ -1,0 +1,4 @@
+// D12 A15. No hay generadores `async`.
+//! NX-E1206 `gen`
+async gen fn Caso() -> I64 { yield 1; }
+fn Main() { }

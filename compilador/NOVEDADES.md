@@ -2,7 +2,7 @@
 
 ## Siguiente versión (en preparación)
 
-Letras, datos que no son texto, bits, y listas y mapas con menos código.
+Varias cosas a la vez, letras, datos que no son texto, bits, y listas y mapas con menos código.
 
 **Cambia**
 
@@ -13,6 +13,19 @@ Letras, datos que no son texto, bits, y listas y mapas con menos código.
   `Filter`, `SortBy`, `Graphemes`, `ToBytes`, `Edit`, `EditOr`, `View`…), gana el de la biblioteca, como con los que ya
   había. Cambia el nombre del tuyo.
 - `std.core` es de la biblioteca. Un archivo tuyo que se llame igual sigue siendo tuyo.
+- El servidor ya no corta la conexión después de cada respuesta, salvo que se lo pidan con `Connection: close`. Un cliente
+  hecho a mano que leía hasta el corte tiene que mandarlo, o mirar `Content-Length`.
+- Hay un módulo nuevo, `std.task`. Un archivo tuyo que se llame igual sigue siendo tuyo.
+
+**Concurrencia y red**
+
+- **Varias cosas a la vez.** `async fn` y `await`, y tareas que se lanzan en una región con `r.Spawn(…)`: al salir de ella
+  ninguna queda suelta, y lo que tenían se cierra. Se pueden cancelar y poner un tiempo límite. El compilador rechaza que
+  dos tareas cambien lo mismo, también a través de una closure; para compartir hay `task.Mutex`, canales con sitio limitado y
+  actores. Está en `GUIA.md`, «Varias cosas a la vez».
+- **El servidor HTTP atiende muchas conexiones a la vez**, mantiene abierta la de quien pide varias cosas y se cierra bien: con
+  Ctrl+C o `server.Stopper()` deja acabar lo que está en curso y vuelve. Con `http.AttendAsync`, tu función puede esperar
+  a otro servidor mientras se contesta a los demás. Los programas que ya usaban `http.Serve` no hay que tocarlos.
 
 **Texto y datos**
 

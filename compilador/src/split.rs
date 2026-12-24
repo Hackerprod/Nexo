@@ -205,6 +205,10 @@ impl Split<'_> {
             Live(l, p) => { let p = self.place(&p); Live(l, p) }
             Unique(p) => { let p = self.place(&p); Unique(p) }
             Alone(l, p) => { let p = self.place(&p); Alone(l, p) }
+            Poll(l, p) => { let p = self.place(&p); Poll(l, p) }
+            Finish(l, p) => { let p = self.place(&p); Finish(l, p) }
+            Lock(l, p) => { let p = self.place(&p); Lock(l, p) }
+            Last(l, p) => { let p = self.place(&p); Last(l, p) }
             Tag(l, p) => { let p = self.place(&p); Tag(l, p) }
             Next(l, p) => { let p = self.place(&p); Next(l, p) }
             MakeRegional(l, p) => { let p = self.place(&p); MakeRegional(l, p) }
@@ -212,10 +216,11 @@ impl Split<'_> {
             Left(l, p) => { let p = self.place(&p); Left(l, p) }
             MakeClosure(l, a) => { let a = self.args(a); MakeClosure(l, a) }
             MakeGen(l, a) => { let a = self.args(a); MakeGen(l, a) }
+            MakeFuture(l, f, a) => { let a = self.args(a); MakeFuture(l, f, a) }
             Call(l, f, a) => { let a = self.args(a); Call(l, f, a) }
             CallExt(l, n, a) => { let a = self.args(a); CallExt(l, n, a) }
             CallC(l, n, a) => { let a = self.args(a); CallC(l, n, a) }
-            i @ (Const(..) | Bin(..) | Un(..) | Cast(..) | Trunc(..) | MakeEnum(..) | MakeArray(..) | OpenRegion(..) | Ret(_) | Yield(_) | Fault(_)) => i,
+            i @ (Const(..) | Bin(..) | Un(..) | Cast(..) | Trunc(..) | MakeEnum(..) | MakeArray(..) | OpenRegion(..) | Ret(_) | Yield(_) | Fault(_) | Keep(..) | Fetch(..) | Runs(..)) => i,
         };
         self.emit(out);
     }

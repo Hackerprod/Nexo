@@ -1,0 +1,36 @@
+// F5. Con una función `async`, mientras una respuesta espera se preparan las demás: la primera en pedir acaba la última.
+//> [Completed(Ok(())), Completed(Ok(())), Completed(Ok(()))]
+//> Completed(Ok(()))
+//> [1, 300, 600]
+use std.http
+use std.parse
+use std.task
+
+async fn Lenta(req: move http.Request) -> Result<http.Response, I64> {
+    let ms = parse.I64(req.Param("ms").Or("0"))?;
+    await task.Sleep(ms);
+    return Ok(http.Response.Text(200, "{ms}"));
+}
+async fn Pedir(base: view String, ms: view I64, orden: move task.Mutex<Array<I64>>) -> Result<(), I64> {
+    let r = await http.GetAsync("{base}/?ms={ms}")?;
+    with orden.Lock() as o { Push(edit o, ms); }
+    return Ok(());
+}
+async fn Programa() -> Result<(), I64> {
+    let server = http.Bind("127.0.0.1:0")?;
+    let base = "http://127.0.0.1:{server.Port()}";
+    let cierre = server.Stopper();
+    let orden = task.NewMutex<Array<I64>>([]);
+    region r(capacity: 0) {
+        let s = r.Spawn(http.AttendAsync(move server, Lenta));
+        let a = r.Spawn(Pedir(base, 600, orden));
+        let b = r.Spawn(Pedir(base, 300, orden));
+        let c = r.Spawn(Pedir(base, 1, orden));
+        Print(await task.All([move a, move b, move c]));
+        cierre.Stop();
+        Print(await move s);
+    }
+    with orden.Lock() as o { Print(o); }
+    return Ok(());
+}
+fn Main() -> Result<(), I64> { return task.Run(Programa()); }

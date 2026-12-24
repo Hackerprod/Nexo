@@ -56,6 +56,7 @@ pub fn cause(c: &mut Checker, locals: &[Local], i: &Inst, e: u8) -> Option<Cause
             is("unshare", "copia lo compartido si lo tiene alguien más", "copiar lo compartido si lo tiene alguien más", Estimated, flat.then_some(1))
         }
         Inst::MakeGen(..) => is("new_generator", "crea un generador", "crear un generador", Verified, Some(1)),
+        Inst::MakeFuture(..) => is("new_future", "guarda una llamada `async` para hacerla después", "guardar una llamada `async` para hacerla después", Verified, Some(1)),
         Inst::Copy(l, _) => {
             // Copiar una lista de valores sueltos es un solo bloque.
             let flat = matches!(c.types.get(locals[*l as usize].ty).clone(), Ty::Array(x) if !own::deep(c, x));
@@ -63,10 +64,13 @@ pub fn cause(c: &mut Checker, locals: &[Local], i: &Inst, e: u8) -> Option<Cause
         }
         Inst::CallExt(l, n, _) => match c.types.get(locals[*l as usize].ty) {
             _ if n.starts_with("fs_") || n.starts_with("net_") => is("system", "prepara una petición al sistema", "preparar una petición al sistema", Estimated, None),
+            _ if n.starts_with("task_") => is("task", "apunta una tarea en el reparto", "apuntar una tarea en el reparto", Estimated, None),
             Ty::Array(_) => is("library_list", "crea una lista", "crear una lista", Estimated, None),
             _ => is("library_text", "crea un texto", "crear un texto", Estimated, None),
         },
         Inst::CallC(..) => is("foreign", "llama a una función de C, y no se sabe qué hace", "", Unknown, None),
+        Inst::Runs(..) => is("unknown_async", "hace un `Future` recibido, y no se sabe qué hace", "", Unknown, None),
+        Inst::Drop(p) if { let t = c.place_ty(locals, p); matches!(c.types.get(t), Ty::Future(..)) } && crate::own::left_open(c, locals, p).is_none() => is("unknown_async", "suelta un `Future` a medias, y no se sabe qué cierra", "", Unknown, None),
         Inst::Drop(_) => is("foreign", "cierra algo de una librería de C, y no se sabe qué hace", "", Unknown, None),
         _ => is("other", does(ALLOC), "reservar memoria", Estimated, None),
     }
@@ -309,6 +313,8 @@ impl Model<'_> {
             let most = s.to.iter().fold(s.own.as_ref().map_or(Some(0), |c| c.most), |t, g| t.and_then(|t| t.checked_add(self.most[*g as usize]?)));
             out[s.n] = if self.certain(k, s) { Mark::Always } else { most.map_or(Mark::Any, Mark::AtMost) };
         }
+        // Lo que hace un trabajo `async` se cuenta en `Runs`, y pasa en el `Poll` de detrás.
+        for (n, i) in f.code.iter().enumerate() { if matches!(i, Inst::Poll(..)) && !(n > 0 && matches!(f.code[n - 1], Inst::Runs(..)) && out[n - 1] == Mark::Never) { out[n] = Mark::Any; } }
         for (n, i) in f.code.iter().enumerate() { if matches!(i, Inst::Jump(_) | Inst::Br(..) | Inst::Ret(_) | Inst::Yield(_) | Inst::Fault(_)) { out[n] = Mark::Any; } }
         out
     }

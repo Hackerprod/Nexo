@@ -381,7 +381,7 @@ impl Walk<'_> {
             StmtKind::If(c, a, b) => { self.expr(c); self.block(a); if let Some(b) = b { self.block(b); } }
             StmtKind::While(c, b) => { self.expr(c); self.block(b); }
             StmtKind::For { name, iter, body, .. } => { self.expr(iter); let n = self.vars.len(); self.var(name); self.block(body); self.vars.truncate(n); }
-            StmtKind::Region { name, capacity: e, body } | StmtKind::Guard { name, value: e, body } => { self.expr(e); let n = self.vars.len(); self.var(name); self.block(body); self.vars.truncate(n); }
+            StmtKind::Region { name, capacity: e, body, .. } | StmtKind::Guard { name, value: e, body } => { self.expr(e); let n = self.vars.len(); self.var(name); self.block(body); self.vars.truncate(n); }
             StmtKind::Break | StmtKind::Continue => {}
             StmtKind::Match(e, arms) => self.arms(e, arms),
             StmtKind::Block(b) => self.block(b),
@@ -416,7 +416,7 @@ impl Walk<'_> {
             ExprKind::Generic(e, ts) => { self.expr(e); for t in ts { self.ty(t); } }
             ExprKind::Array(v) => for e in v { self.expr(e); },
             ExprKind::Field(b, n) => { self.expr(b); self.use_(n); }
-            ExprKind::Access(_, e) | ExprKind::Try(e) | ExprKind::Neg(e) | ExprKind::Not(e) => self.expr(e),
+            ExprKind::Access(_, e) | ExprKind::Try(e) | ExprKind::Await(e) | ExprKind::Neg(e) | ExprKind::Not(e) => self.expr(e),
             ExprKind::Index(a, b) | ExprKind::Bin(_, a, b, _) | ExprKind::Range { lo: a, hi: b, .. } => { self.expr(a); self.expr(b); }
             ExprKind::Call(f, args) => {
                 self.expr(f);

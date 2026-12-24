@@ -1,0 +1,304 @@
+// Trabajos `async` que se reparten el tiempo de un hilo.
+//
+//     async fn Contar(nombre: move String) -> I64 { await task.Sleep(10); return nombre.ByteLen() }
+//     async fn Programa() -> I64 {
+//         region r(capacity: 0) {
+//             let a = r.Spawn(Contar("uno"))
+//             let b = r.Spawn(Contar("dos"))
+//             …
+//         }
+//     }
+//     fn Main() { Print(task.Run(Programa())) }
+//
+// Una tarea avanza hasta que tiene que esperar, y entonces avanza otra. Una región no acaba mientras
+// quede una tarea suya: al salir de ella, las que no han terminado se cancelan.
+use std.memory
+
+// Cómo acabó una tarea.
+@derive(Format, PartialEq)
+pub enum TaskOutcome<T> { Completed(T), Cancelled }
+
+// Una tarea lanzada con `r.Spawn(…)`. `await move h` la espera; soltarla sin esperarla pide que acabe.
+pub struct TaskHandle<T, R: memory.Region> { id: I64; }
+
+// Las tareas de una región, en el orden en que se lanzaron.
+pub struct Group { ids: Array<I64>; }
+
+// El reparto. Cada tarea es un número; aquí se guarda su trabajo mientras no avanza.
+@extern("task_open") fn RawOpen();
+@extern("task_close") fn RawClose();
+@extern("task_new") fn RawNew() -> I64;
+@extern("task_free") fn RawFree(id: view I64);
+@extern("task_keep") fn RawKeep<T>(id: view I64, work: move Future<T>);
+@extern("task_fetch") fn RawFetch<T>(id: view I64) -> Future<T>;
+// Avanza un trabajo. Dice si se paró a esperar; si no, ha terminado y `RawFinish` da su resultado.
+@extern("task_advance") fn RawAdvance<T>(work: edit Future<T>) -> Bool;
+@extern("task_finish") fn RawFinish<T>(work: edit Future<T>) -> T;
+// La siguiente que puede avanzar; si no hay, espera. 0 si ninguna podrá nunca.
+@extern("task_next") fn RawNext() -> I64;
+// La que avanza ahora. `RawEnter` da la de antes.
+@extern("task_enter") fn RawEnter(id: view I64) -> I64;
+@extern("task_current") fn RawCurrent() -> I64;
+// 0: ya no existe. 1: sin terminar. 2: terminó. 3: se canceló.
+@extern("task_state") fn RawState(id: view I64) -> I64;
+@extern("task_end") fn RawEnd(id: view I64, state: view I64);
+@extern("task_stop") fn RawStop(id: view I64);
+@extern("task_stopped") fn RawStopped(id: view I64) -> Bool;
+// La que avanza ahora espera a que `id` acabe.
+@extern("task_watch") fn RawWatch(id: view I64);
+@extern("task_wake") fn RawWake(id: view I64);
+// La que avanza ahora despierta en ese milisegundo de `RawClock`.
+@extern("task_alarm") fn RawAlarm(at: view I64);
+@extern("task_clock") fn RawClock() -> I64;
+// Aquí se para la función `async`.
+@extern("task_pause") fn RawPause();
+
+// Hace un trabajo entero desde una función normal, con las tareas que lance, y da su resultado.
+// Bloquea este hilo hasta el final: dentro de otro trabajo se usa `await`, que deja pasar a los demás.
+pub fn Run<T>(work: move Future<T>) -> T {
+    RawOpen();
+    let id = RawNew();
+    RawKeep(id, move work);
+    RawWake(id);
+    while RawState(id) == 1 {
+        let next = RawNext();
+        if next == 0 { Fail("todas las tareas esperan algo y nadie puede despertarlas"); }
+        Step(next);
+    }
+    var done = RawFetch<T>(id);
+    RawFree(id);
+    RawClose();
+    return RawFinish(edit done);
+}
+
+// Un turno de una tarea.
+fn Step(id: view I64) {
+    var work = RawFetch<()>(id);
+    let before = RawEnter(id);
+    var state = 3;
+    if not RawStopped(id) {
+        if not RawAdvance(edit work) { state = 2; } else if not RawStopped(id) { state = 1; }
+    }
+    if state == 3 { Drop(work); } else { RawKeep(id, move work); }
+    RawEnter(before);
+    if state != 1 { RawEnd(id, state); }
+}
+
+fn Launch<T, R: memory.Region>(group: edit Group, place: view R, work: move Future<T>) -> TaskHandle<T, R> {
+    // Las que ya recogió alguien no ocupan sitio para siempre.
+    if Len(group.ids) % 64 == 63 { Sweep(edit group); }
+    let id = RawNew();
+    RawKeep(id, move work);
+    RawWake(id);
+    Push(edit group.ids, id);
+    return TaskHandle(id: id);
+}
+fn Sweep(group: edit Group) {
+    var left: Array<I64> = [];
+    for id in group.ids { if RawState(id) != 0 { Push(edit left, id); } }
+    group.ids = move left;
+}
+
+async fn Join<T, R: memory.Region>(handle: move TaskHandle<T, R>) -> TaskOutcome<T> {
+    var h = move handle;
+    while RawState(h.id) == 1 {
+        RawWatch(h.id);
+        RawPause();
+    }
+    let id = Replace(edit h.id, 0);
+    let state = RawState(id);
+    var work = RawFetch<T>(id);
+    RawFree(id);
+    if state != 2 { return Cancelled; }
+    return Completed(RawFinish(edit work));
+}
+fn Cancel<T, R: memory.Region>(handle: view TaskHandle<T, R>) { RawStop(handle.id); }
+
+extend TaskHandle<T, R> {
+    // ¿Ha acabado ya? Entonces `await` no espera.
+    pub fn IsDone(self: view) -> Bool { return RawState(self.id) != 1; }
+}
+
+impl<T, R: memory.Region> Resource for TaskHandle<T, R> {
+    fn Close(self: edit) { if self.id != 0 { RawStop(self.id); } }
+}
+
+// Al salir de una región: primero se pide a todas que acaben y luego se suelta lo que tenía cada una,
+// de la última a la primera.
+impl Resource for Group {
+    fn Close(self: edit) {
+        var i = Len(self.ids);
+        while i > 0 { i -= 1; RawStop(self.ids[i]); }
+        while Len(self.ids) > 0 {
+            match Pop(edit self.ids) {
+                None => {},
+                Some(id) => { Drop(RawFetch<()>(id)); RawFree(id); }
+            }
+        }
+    }
+}
+
+// Deja pasar a las demás durante ese tiempo.
+pub async fn Sleep(millis: view I64) {
+    let now = RawClock();
+    let end = if millis > 9000000000000 then { value: now + 9000000000000; } else { value: now + millis; };
+    while RawClock() < end {
+        RawAlarm(end);
+        RawPause();
+    }
+}
+
+// Deja pasar a las demás una vez. En un cálculo largo, también es donde se nota si han pedido acabar.
+pub async fn Yield() {
+    RawWake(RawCurrent());
+    RawPause();
+}
+
+// Espera a todas y da cómo acabó cada una, en su orden.
+pub async fn All<T, R: memory.Region>(handles: move Array<TaskHandle<T, R>>) -> Array<TaskOutcome<T>> {
+    var left = move handles;
+    var out: Array<TaskOutcome<T>> = [];
+    for i in 0..<Len(left) { Push(edit out, await Join(Replace(edit left[i], TaskHandle(id: 0)))); }
+    return move out;
+}
+
+// `work`, si acaba en ese tiempo; si no, se cancela y sale `None`.
+pub async fn Timeout<T>(work: move Future<T>, millis: view I64) -> Option<T> {
+    region r(capacity: 0) {
+        let h = r.Spawn(move work);
+        let end = RawClock() + millis;
+        while not h.IsDone() and RawClock() < end {
+            RawWatch(h.id);
+            RawAlarm(end);
+            RawPause();
+        }
+        if not h.IsDone() { return None; }
+        return match await move h { Completed(move x) => { value: Some(move x); }, Cancelled => { value: None; } };
+    }
+}
+
+// ---- Compartir ----
+
+// Un valor que varias tareas pueden cambiar, de una en una. Copiarlo no copia el valor: da otra puerta
+// al mismo. Solo se llega a él abriéndolo, y no se puede esperar con `await` mientras está abierto:
+//
+//     with m.Lock() as v { v += 1 }
+pub struct Mutex<T> { value: T; }
+
+pub fn NewMutex<T>(value: move T) -> Mutex<T> { return Mutex(value: move value); }
+
+struct Lane<T> {
+    // Los valores que esperan: `slots` es circular y no crece.
+    slots: Array<Option<T>>;
+    first: I64;
+    count: I64;
+    closed: Bool;
+    // Tareas que esperan un valor, y un sitio.
+    takers: Array<I64>;
+    givers: Array<I64>;
+}
+
+// Una fila de valores entre tareas, con sitio para `capacity`. Quien envía espera si está llena; quien
+// recibe, si está vacía. Copiarlo da otra puerta a la misma fila.
+pub struct Channel<T> { lane: Mutex<Lane<T>>; }
+
+pub fn NewChannel<T>(capacity: view I64) -> Channel<T> {
+    if capacity < 1 { Fail("un canal necesita sitio para un valor por lo menos, y se pide para {capacity}"); }
+    var slots: Array<Option<T>> = [];
+    for i in 0..<capacity { Push(edit slots, None); }
+    return Channel(lane: NewMutex(Lane(slots: move slots, first: 0, count: 0, closed: false, takers: [], givers: [])));
+}
+
+// Todas las que esperaban vuelven a mirar.
+fn WakeAll(ids: edit Array<I64>) {
+    for id in ids { RawWake(id); }
+    ids = [];
+}
+fn Put<T>(lane: edit Lane<T>, value: move T) {
+    let at = (lane.first + lane.count) % Len(lane.slots);
+    lane.slots[at] = Some(move value);
+    lane.count += 1;
+    WakeAll(edit lane.takers);
+}
+fn Take<T>(lane: edit Lane<T>) -> Option<T> {
+    if lane.count == 0 { return None; }
+    let out = Replace(edit lane.slots[lane.first], None);
+    lane.first = (lane.first + 1) % Len(lane.slots);
+    lane.count -= 1;
+    WakeAll(edit lane.givers);
+    return move out;
+}
+
+extend Channel<T> {
+    // Err(-9801) si está cerrado: entonces nadie recibirá el valor.
+    pub async fn Send(self: view, value: move T) -> Result<(), I64> {
+        var pending = Some(move value);
+        while true {
+            with self.lane.Lock() as l {
+                if l.closed { return Err(-9801); }
+                if l.count < Len(l.slots) {
+                    match Replace(edit pending, None) { Some(move x) => { Put(edit l, move x); }, None => {} }
+                    return Ok(());
+                }
+                Push(edit l.givers, RawCurrent());
+            }
+            RawPause();
+        }
+    }
+    // Lo envía sin esperar. Si no hay sitio, o está cerrado, lo devuelve.
+    pub fn TrySend(self: view, value: move T) -> Option<T> {
+        with self.lane.Lock() as l {
+            if l.closed or l.count == Len(l.slots) { return Some(move value); }
+            Put(edit l, move value);
+        }
+        return None;
+    }
+    // `None` si está cerrado y ya no queda nada.
+    pub async fn Receive(self: view) -> Option<T> {
+        while true {
+            with self.lane.Lock() as l {
+                if l.count > 0 or l.closed { return Take(edit l); }
+                Push(edit l.takers, RawCurrent());
+            }
+            RawPause();
+        }
+    }
+    // Lo que haya ahora, sin esperar.
+    pub fn TryReceive(self: view) -> Option<T> {
+        with self.lane.Lock() as l { return Take(edit l); }
+    }
+    // Ya no se envía más. Lo que quedaba dentro todavía se recibe.
+    pub fn Close(self: view) {
+        with self.lane.Lock() as l {
+            l.closed = true;
+            WakeAll(edit l.takers);
+            WakeAll(edit l.givers);
+        }
+    }
+    pub fn IsClosed(self: view) -> Bool {
+        with self.lane.Lock() as l { return l.closed; }
+    }
+    // Cuántos valores esperan ahora.
+    pub fn Len(self: view) -> I64 {
+        with self.lane.Lock() as l { return l.count; }
+    }
+}
+
+// Una tarea dueña de un estado: nadie más lo toca, y lo que se quiere de él se pide por `inbox`.
+//
+//     let orders = task.NewChannel<I64>(16)
+//     let h = r.Spawn(task.Actor(0, orders, fn(total: edit I64, n: move I64) { total += n }))
+//     await orders.Send(5)?
+//     orders.Close()
+//
+// Atiende los mensajes de uno en uno, en orden. Al cerrarse el canal, acaba y da el estado. Para que
+// responda, el mensaje lleva un canal donde dejar la respuesta.
+pub async fn Actor<S, M, F: Call(edit S, move M) -> ()>(state: move S, inbox: move Channel<M>, action: move F) -> S {
+    var s = move state;
+    while true {
+        match await inbox.Receive() {
+            Some(move message) => { action(edit s, move message); },
+            None => { return move s; }
+        }
+    }
+}

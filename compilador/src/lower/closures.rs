@@ -1,6 +1,8 @@
 //! Closures: capturas y cuerpo.
 use super::*;
 
+pub(super) const LENT: &str = "una closure lo tiene prestado";
+
 pub(super) struct ExpectedSig { pub params: Vec<(Mode, Option<T>)>, pub ret: Option<T> }
 
 impl Lower<'_> {
@@ -38,7 +40,7 @@ impl Lower<'_> {
             };
             if mode == CapMode::Ref {
                 if *k == CapKind::View { looks.push((p.clone(), n.span)); }
-                self.borrows.push(Borrow { place: Place::local(v.local), excl: *k == CapKind::Edit, why: "una closure lo tiene prestado", owner: None });
+                self.borrows.push(Borrow { place: Place::local(v.local), excl: *k == CapKind::Edit, why: LENT, owner: None });
                 // De una fila repartida en columnas captura una montada aparte.
                 if self.row_at(&p) {
                     let l = self.local(v.ty, true, None);
@@ -122,7 +124,7 @@ fn names_block(b: &Block, bound: &mut Vec<String>, out: &mut Vec<Ident>) {
             StmtKind::If(c, y, n) => { names(c, bound, out); names_block(y, bound, out); if let Some(n) = n { names_block(n, bound, out); } }
             StmtKind::While(c, b) => { names(c, bound, out); names_block(b, bound, out); }
             StmtKind::For { name, iter, body, .. } => { names(iter, bound, out); bound.push(name.name.clone()); names_block(body, bound, out); bound.pop(); }
-            StmtKind::Region { name, capacity: e, body } | StmtKind::Guard { name, value: e, body } => { names(e, bound, out); bound.push(name.name.clone()); names_block(body, bound, out); bound.pop(); }
+            StmtKind::Region { name, capacity: e, body, .. } | StmtKind::Guard { name, value: e, body } => { names(e, bound, out); bound.push(name.name.clone()); names_block(body, bound, out); bound.pop(); }
             StmtKind::Match(e, arms) => names_arms(e, arms, bound, out),
             StmtKind::Block(b) => names_block(b, bound, out),
         }
@@ -148,7 +150,7 @@ fn names(e: &Expr, bound: &mut Vec<String>, out: &mut Vec<Ident>) {
         ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Unit => {}
         ExprKind::Str(ps) => for p in ps { if let StrPart::Hole(e) = p { names(e, bound, out); } },
         ExprKind::Array(v) => for e in v { names(e, bound, out); },
-        ExprKind::Generic(e, _) | ExprKind::Field(e, _) | ExprKind::Access(_, e) | ExprKind::Try(e) | ExprKind::Neg(e) | ExprKind::Not(e) => names(e, bound, out),
+        ExprKind::Generic(e, _) | ExprKind::Field(e, _) | ExprKind::Access(_, e) | ExprKind::Try(e) | ExprKind::Await(e) | ExprKind::Neg(e) | ExprKind::Not(e) => names(e, bound, out),
         ExprKind::Index(a, b) | ExprKind::Bin(_, a, b, _) => { names(a, bound, out); names(b, bound, out); }
         ExprKind::Range { lo, hi, .. } => { names(lo, bound, out); names(hi, bound, out); }
         ExprKind::Call(f, args) => { names(f, bound, out); for a in args { names(&a.value, bound, out); } }

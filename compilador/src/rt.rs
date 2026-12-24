@@ -50,6 +50,8 @@ pub mod code {
     pub const IN_USE: i64 = -9209;
     pub const CLOSED: i64 = -9210;
     pub const OTHER_FILE: i64 = -9299;
+    /// No hay nada que esperar aquí: se vuelve a llamar igual cuando se pueda.
+    pub const LATER: i64 = -9500;
     pub const BAD_ADDRESS: i64 = -9501;
     pub const NO_HOST: i64 = -9502;
     pub const REFUSED: i64 = -9503;
@@ -111,6 +113,7 @@ pub mod code {
             -9603 => "https:// todavía no está disponible",
             -9604 => "encabezado no válido",
             -9605 => "demasiados encabezados",
+            -9801 => "el canal está cerrado",
             _ => return None,
         })
     }
@@ -218,6 +221,8 @@ externs! {
     "app_report" => |a, h| string(&h.report(i(a, 0)));
     "app_fail" => |a, h| h.note(s(a, 0), code::APP);
     "app_note" => |a, h| h.note(s(a, 0), i(a, 1));
+    // Ctrl+C y la señal de terminar. 1: desde ahora avisa; 0: vuelve a cerrar el programa; 2: ¿lo han pedido?
+    "app_interrupt" => |a, _| Ext::Bool(interrupt(i(a, 0)));
     "app_exit" => |a, h| { h.exit = (i(a, 1), b(a, 2)); h.note(s(a, 0), code::EXIT) };
     "app_exit_status" => |a, h| Ext::Int(h.status(i(a, 0)));
     // Consola, argumentos y reloj.
@@ -234,6 +239,23 @@ externs! {
     };
     // Un número distinto para cada arena.
     "arena_tag" => |_, h| { h.arenas += 1; Ext::Int(h.arenas) };
+    // El reparto de tareas: `std/task.n`.
+    "task_open" => |_, h| { h.tasks.open(); Ext::Unit };
+    "task_close" => |_, h| { h.tasks.close(); Ext::Unit };
+    "task_new" => |_, h| Ext::Int(h.tasks.new_task());
+    "task_free" => |a, h| { h.tasks.free(i(a, 0)); Ext::Unit };
+    "task_next" => |_, h| { let mut tasks = std::mem::take(&mut h.tasks); let id = tasks.next(|| { h.flush(); }); h.tasks = tasks; Ext::Int(id) };
+    "task_enter" => |a, h| Ext::Int(h.tasks.enter(i(a, 0)));
+    "task_current" => |_, h| Ext::Int(h.tasks.current());
+    "task_state" => |a, h| Ext::Int(h.tasks.state(i(a, 0)));
+    "task_end" => |a, h| { h.tasks.end(i(a, 0), i(a, 1)); Ext::Unit };
+    "task_stop" => |a, h| { h.tasks.stop(i(a, 0)); Ext::Unit };
+    "task_stopped" => |a, h| Ext::Bool(h.tasks.stopped(i(a, 0)));
+    "task_stopping" => |_, h| { let id = h.tasks.current(); Ext::Bool(h.tasks.stopped(id)) };
+    "task_watch" => |a, h| { h.tasks.watch(i(a, 0)); Ext::Unit };
+    "task_wake" => |a, h| { h.tasks.wake(i(a, 0)); Ext::Unit };
+    "task_alarm" => |a, h| { h.tasks.alarm(i(a, 0)); Ext::Unit };
+    "task_clock" => |_, h| Ext::Int(h.tasks.clock());
     "time_ticks" => |_, h| Ext::Int(h.started.elapsed().as_nanos() as i64);
     // Archivos. Cada una abre y cierra dentro de la llamada.
     "fs_read_text" => |a, h| { let r = read_text(s(a, 0)).map(|t| string(&t)); h.noted(a, 0, r, 1) };
@@ -288,6 +310,26 @@ externs! {
         let r = h.sockets.get(res(a, 0)).ok_or(code::OTHER_NET).and_then(|l| l.next(i(a, 1), i(a, 2), i(a, 3)));
         let r = r.map(|(socket, from)| { a[4] = string(&from); socket });
         h.socket(a, 5, r)
+    };
+    // Para tareas: nada de esto espera.
+    "net_admit" => |a, h| {
+        let r = h.sockets.get(res(a, 0)).ok_or(code::OTHER_NET).and_then(|l| l.admit(i(a, 1)));
+        let r = r.map(|(socket, from)| { a[2] = string(&from); socket });
+        h.socket(a, 3, r)
+    };
+    // Aquí sí se espera a conectar: el intérprete no tiene otra forma, y el ejecutable, sí.
+    "net_dial" => |a, h| { let r = h.net().and_then(|()| net::connect(s(a, 0), i(a, 1), i(a, 2))).and_then(net::Socket::calm); h.socket(a, 3, r) };
+    "net_dialed" => |_, _| Ext::Int(0);
+    "net_calm" => |a, h| status(h.stream(a).and_then(|c| c.calm()));
+    "net_peek" => |a, h| match h.stream(a).and_then(|c| c.peek()) { Ok(more) => Ext::Int(if more { 0 } else { code::END }), Err(e) => Ext::Int(e) };
+    "net_drain" => |a, h| match h.stream(a).and_then(|c| c.drain()) { Ok(more) => Ext::Int(i64::from(more)), Err(e) => Ext::Int(e) };
+    "net_shut_write" => |a, h| status(h.stream(a).and_then(|c| c.shut_write()));
+    "net_watch" => |a, h| {
+        match h.sockets.get(res(a, 0)).map(|x| x.raw()) {
+            Some((raw, due)) => h.tasks.look(raw, b(a, 1), due),
+            None => { let id = h.tasks.current(); h.tasks.wake(id); }
+        }
+        Ext::Unit
     };
     "net_port" => |a, h| Ext::Int(h.sockets.get(res(a, 0)).map_or(0, |x| x.port()));
     "net_times" => |a, h| { if let Ok(c) = h.stream(a) { c.set_times(i(a, 1), i(a, 2)); } Ext::Unit };
@@ -545,6 +587,7 @@ pub struct Host {
     exit: (i64, bool),
     /// Se puede usar la red.
     pub online: bool,
+    tasks: crate::tasks::Tasks,
 }
 
 enum OpenFile {
@@ -599,6 +642,7 @@ impl Host {
             mocks_open: Vec::new(),
             mock_used: [0; 4],
             started: Instant::now(),
+            tasks: Default::default(),
             arenas: 0,
             last: (0, String::new()),
             exit: (1, false),
@@ -933,4 +977,32 @@ fn failure(error: &io::Error) -> i64 {
         E::ResourceBusy | E::ExecutableFileBusy => code::IN_USE,
         _ => code::OTHER_FILE,
     }
+}
+
+static ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[cfg(unix)]
+unsafe extern "C" { fn signal(which: i32, what: usize) -> usize; }
+#[cfg(unix)]
+extern "C" fn asked(which: i32) {
+    ASKED.store(true, std::sync::atomic::Ordering::SeqCst);
+    // La segunda vez cierra sin esperar.
+    // SAFETY: `signal` se puede llamar dentro de una señal; 0 es lo que hace el sistema.
+    unsafe { signal(which, 0); }
+}
+#[cfg(windows)]
+#[link(name = "kernel32")]
+unsafe extern "system" { fn SetConsoleCtrlHandler(what: extern "system" fn(u32) -> i32, add: i32) -> i32; }
+#[cfg(windows)]
+extern "system" fn asked(_: u32) -> i32 { i32::from(!ASKED.swap(true, std::sync::atomic::Ordering::SeqCst)) }
+
+fn interrupt(what: i64) -> bool {
+    use std::sync::atomic::Ordering::SeqCst;
+    if what == 2 { return ASKED.load(SeqCst); }
+    if what == 1 { ASKED.store(false, SeqCst); }
+    // SAFETY: la función no toca más que un átomo. 2 es SIGINT y 15, SIGTERM.
+    #[cfg(unix)]
+    unsafe { for which in [2, 15] { signal(which, if what == 1 { asked as extern "C" fn(i32) as usize } else { 0 }); } }
+    #[cfg(windows)]
+    unsafe { SetConsoleCtrlHandler(asked, i32::from(what == 1)); }
+    false
 }

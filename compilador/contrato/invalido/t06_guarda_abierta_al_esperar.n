@@ -1,0 +1,5 @@
+// T06, D12 A10. Lo prestado para cambiarlo no queda abierto mientras avanzan otras tareas.
+//! NX-E1204 `await Listo()`
+async fn Listo() -> I64 { return 1; }
+async fn Caso() { var x = 0; var guarda = fn [edit x]() { x = 1; }; let n = await Listo(); edit guarda(); }
+fn Main() { }

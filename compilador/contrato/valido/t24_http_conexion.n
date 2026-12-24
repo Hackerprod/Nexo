@@ -1,0 +1,87 @@
+// T24. Varias peticiones por la misma conexión, también si llegan juntas o partidas; `Connection: close`, HTTP/1.0 y
+// HEAD. Lo que falla en la función se contesta con 500, sin dar el detalle, y no para el servidor.
+//> ---
+//> HTTP/1.1 200 OK
+//> Content-Length: 19
+//>
+//> GET /a Some(1 2) []HTTP/1.1 200 OK
+//> Content-Length: 21
+//>
+//> POST /c None [piñas]HTTP/1.1 200 OK
+//> Content-Length: 14
+//> Connection: close
+//>
+//> GET /b None []
+//> ---
+//> HTTP/1.1 200 OK
+//> Content-Length: 20
+//>
+//> GET /partida None []HTTP/1.1 200 OK
+//> Content-Length: 18
+//> Connection: close
+//>
+//> POST /t None [abc]
+//> ---
+//> HTTP/1.1 200 OK
+//> Content-Length: 18
+//> Connection: close
+//>
+//> GET /viejo None []
+//> ---
+//> HTTP/1.1 200 OK
+//> Content-Length: 15
+//>
+//> HTTP/1.1 204 No Content
+//>
+//> HTTP/1.1 500 Internal Server Error
+//> Content-Type: text/plain; charset=utf-8
+//> Content-Length: 13
+//>
+//> Error internoHTTP/1.1 500 Internal Server Error
+//> Content-Type: text/plain; charset=utf-8
+//> Content-Length: 13
+//>
+//> Error internoHTTP/1.1 200 OK
+//> Content-Length: 14
+//> Connection: close
+//>
+//> GET /b None []
+//> Completed(Ok(()))
+//~ respuesta: encabezado no válido: Mal nombre (-9604)
+//~ GET /fallo: 7
+use std.http
+use std.net
+use std.task
+
+fn Eco(req: view http.Request) -> Result<http.Response, I64> {
+    if req.Path == "/fallo" { return Err(7); }
+    if req.Path == "/raro" { return Ok(http.Response(200, [Entry("Mal nombre", "x")], "x")); }
+    if req.Path == "/nada" { return Ok(http.Response(204, [], "no se envía")); }
+    return Ok(http.Response(200, [], "{req.Method.Name()} {req.Path} {req.Param("q")} [{req.Body}]"));
+}
+async fn Hablar(p: view I64, partes: move Array<String>) -> Result<(), I64> {
+    var c = await net.Open("127.0.0.1:{p}")?;
+    for x in partes { await edit c.Write(x)?; await task.Sleep(5); }
+    let todo = await edit c.ReadAll()?;
+    Print("---");
+    for l in todo.Lines() { Print(l); }
+    return Ok(());
+}
+async fn Programa() -> Result<(), I64> {
+    let server = http.Bind("127.0.0.1:0")?;
+    let p = server.Port();
+    let cierre = server.Stopper();
+    region r(capacity: 0) {
+        let s = r.Spawn(http.Attend(move server, Eco));
+        let uno = "GET /a?q=1%202 HTTP/1.1\r\nHost: x\r\n\r\n";
+        let fin = "GET /b HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n";
+        await Hablar(p, ["{uno}POST /c HTTP/1.1\r\nHost: x\r\nContent-Length: 6\r\n\r\npiñas{fin}"])?;
+        await Hablar(p, ["GET /p", "artida HTTP/1.1\r\nHo", "st: x\r", "\n\r\nPOST /t HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n3\r\nab", "c\r\n0\r\n\r\n"])?;
+        await Hablar(p, ["GET /viejo HTTP/1.0\r\n\r\n"])?;
+        await Hablar(p, ["HEAD /b HTTP/1.1\r\nHost: x\r\n\r\nGET /nada HTTP/1.1\r\nHost: x\r\n\r\nGET /raro HTTP/1.1\r\nHost: x\r\n\r\nGET /fallo HTTP/1.1\r\nHost: x\r\n\r\n{fin}"])?;
+        cierre.Stop();
+        Print(await move s);
+    }
+    return Ok(());
+}
+fn Main() -> Result<(), I64> { return task.Run(Programa()); }

@@ -1,12 +1,19 @@
 // HTTP/1.1 sin cifrar: pedir páginas y atender peticiones. Los cuerpos son texto UTF-8.
-// Cada petición usa su propia conexión.
 use std.net
+use std.task
 use std.text
 
 @extern("text_byte_at") fn ByteAt(text: view String, at: view I64) -> I64;
 @extern("text_slice") fn Cut(text: view String, start: view I64, end: view I64) -> String;
 @extern("app_note") fn Note(message: view String, code: view I64) -> I64;
 @extern("app_report") fn Report(error: view I64) -> String;
+// 1: desde ahora avisa. 0: vuelve a cerrar el programa. 2: ¿han pedido cerrarlo?
+@extern("app_interrupt") fn Interrupt(what: view I64) -> Bool;
+@extern("task_current") fn RawCurrent() -> I64;
+@extern("task_wake") fn RawWake(id: view I64);
+@extern("task_alarm") fn RawAlarm(at: view I64);
+@extern("task_clock") fn RawClock() -> I64;
+@extern("task_pause") fn RawPause();
 @extern("console_write_error") fn PrintError(text: view String) -> I64;
 
 @derive(Format, PartialEq)
@@ -185,13 +192,13 @@ fn IsToken(name: view String) -> Bool {
 }
 
 // Lee hasta la línea vacía. -9605 si no cabe en `maxBytes`, -9601 si está mal escrito.
-fn ReadHead(c: edit net.Connection, maxBytes: view I64) -> Result<Head, I64> {
+async fn ReadHead(c: edit net.Stream, maxBytes: view I64) -> Result<Head, I64> {
     var left = maxBytes;
     var first = "";
     var headers: Array<Header> = [];
     while true {
         var line = "";
-        match edit c.ReadLine(maxBytes: left) {
+        match await edit c.ReadLine(maxBytes: left) {
             Ok(Some(x)) => { line = x; },
             Ok(None) => { return Err(-9505); },
             Err(e) => { return Err(if e == -9507 then -9605 else e); }
@@ -252,29 +259,29 @@ fn Digits(value: view String, base: view I64) -> Result<I64, I64> {
     return Ok(n);
 }
 
-fn NeedLine(c: edit net.Connection, maxBytes: view I64) -> Result<String, I64> {
-    match edit c.ReadLine(maxBytes)? { Some(line) => { return Ok(line); }, None => { return Err(-9505); } }
+async fn NeedLine(c: edit net.Stream, maxBytes: view I64) -> Result<String, I64> {
+    match await edit c.ReadLine(maxBytes)? { Some(line) => { return Ok(line); }, None => { return Err(-9505); } }
 }
 
-fn ReadBody(c: edit net.Connection, size: view I64, maxBytes: view I64) -> Result<String, I64> {
+async fn ReadBody(c: edit net.Stream, size: view I64, maxBytes: view I64) -> Result<String, I64> {
     if size >= 0 {
         if size > maxBytes { return Err(-9507); }
-        return edit c.ReadBytes(size);
+        return await edit c.ReadBytes(size);
     }
     var total = 0;
     while true {
-        let line = NeedLine(edit c, 1024)?;
+        let line = await NeedLine(edit c, 1024)?;
         let n = Digits(Cut(line, 0, line.IndexOf(";").Or(line.ByteLen())).Trim(), 16)?;
         if n == 0 { break; }
         total += n;
         if total > maxBytes { return Err(-9507); }
-        edit c.Take(n, maxBytes)?;
-        if (edit c.ReadLine(maxBytes: 0)).Or(None) != Some("") { return Err(Note("trozo mal cerrado", -9601)); }
+        await edit c.Take(n, maxBytes)?;
+        if (await edit c.ReadLine(maxBytes: 0)).Or(None) != Some("") { return Err(Note("trozo mal cerrado", -9601)); }
     }
     // Encabezados del final: se leen y no se usan.
     var left = 16384;
     while true {
-        let line = NeedLine(edit c, left)?;
+        let line = await NeedLine(edit c, left)?;
         if line == "" { return edit c.Taken(); }
         left -= line.ByteLen();
     }
@@ -293,81 +300,316 @@ fn WriteHead(first: view String, headers: view Array<Header>) -> Result<String, 
 
 pub struct Server {
     listener: net.Listener;
-    connections: I64;
-    headerBytes: I64;
-    bodyBytes: I64;
-    idle: I64;
-    request: I64;
+    limits: Limits;
+    door: task.Mutex<Door>;
+}
+struct Limits { connections: I64; headerBytes: I64; bodyBytes: I64; idle: I64; request: I64; grace: I64; }
+
+// Lo que comparten quien recibe las conexiones, quienes las atienden y quien pide cerrar.
+struct Door {
+    closing: Bool;
+    // La tarea que recibe.
+    keeper: I64;
+    // Una por cada tarea que atiende: si su conexión está abierta sin pedir nada.
+    quiet: Array<Bool>;
+    // Cuántas no tienen conexión.
+    free: I64;
+    // Las peticiones que esperan a quien contesta, con la tarea que las trae, y las respuestas.
+    asks: Array<Ask>;
+    answers: Array<Option<Result<Response, I64>>>;
+}
+struct Ask { from: I64; seat: I64; request: Request; }
+
+// Pide a un servidor que acabe, desde otra tarea o desde quien contesta. Se puede copiar.
+pub struct Stopper { door: task.Mutex<Door>; }
+
+extend Stopper {
+    pub fn Stop(self: view) {
+        with self.door.Lock() as d {
+            d.closing = true;
+            RawWake(d.keeper);
+        }
+    }
 }
 
-// Abre el puerto. Atiende las peticiones de una en una; `maxConnections` son las que pueden estar
-// abiertas a la espera, `idleTimeoutMs` lo que se espera a que una empiece a hablar y
-// `requestTimeoutMs` lo que puede tardar en llegar entera, y en salir la respuesta.
+// Abre el puerto.
+// - `maxConnections`: las que pueden estar abiertas a la vez; las demás esperan fuera a que se cierre una.
+// - `maxHeaderBytes` y `maxBodyBytes`: lo que puede ocupar una petición. Si pasa, 431 o 413.
+// - `idleTimeoutMs`: lo que se espera a que una conexión pida algo, la primera vez y entre peticiones.
+// - `requestTimeoutMs`: lo que puede tardar una petición en llegar entera (si no, 408), y en salir la respuesta.
+// - `graceMs`: al cerrar, lo que se deja a las peticiones en curso para acabar.
 pub fn Bind(
     address: view String,
     maxConnections: view I64 = 64,
     maxHeaderBytes: view I64 = 16384,
     maxBodyBytes: view I64 = 1048576,
     idleTimeoutMs: view I64 = 5000,
-    requestTimeoutMs: view I64 = 10000
+    requestTimeoutMs: view I64 = 10000,
+    graceMs: view I64 = 10000
 ) -> Result<Server, I64> {
-    return Ok(Server(net.Listen(address)?, maxConnections, maxHeaderBytes, maxBodyBytes, idleTimeoutMs, requestTimeoutMs));
-}
-
-// Atiende peticiones hasta que se cierre el programa. Si `handler` devuelve un error, responde 500 y
-// lo muestra en la salida de errores; quien llama no ve el detalle.
-pub fn Serve<F: CallMut(view Request) -> Result<Response, I64>>(server: move Server, handler: move F) -> Result<(), I64> {
-    var attend = move handler;
-    while true { Attend(server, edit attend)?; }
-    return Ok(());
+    let most = if maxConnections < 1 then 1 else maxConnections;
+    return Ok(Server(
+        net.Listen(address)?,
+        Limits(most, maxHeaderBytes, maxBodyBytes, idleTimeoutMs, requestTimeoutMs, graceMs),
+        task.NewMutex(Door(closing: false, keeper: 0, quiet: [], free: 0, asks: [], answers: []))
+    ));
 }
 
 extend Server {
     pub fn Port(self: view) -> I64 { return self.listener.Port(); }
+    // Para cerrarlo mientras atiende.
+    pub fn Stopper(self: view) -> Stopper { return Stopper(self.door); }
+}
+
+// Atiende peticiones hasta que se pida cerrar: con Ctrl+C, con la señal de terminar del sistema o con
+// `server.Stopper()`. Entonces cierra el puerto, deja acabar las peticiones en curso y vuelve. Un segundo
+// Ctrl+C acaba con el programa sin esperar.
+//
+// Muchas conexiones a la vez, pero `handler` contesta de una en una: mientras hace algo que bloquea, las
+// demás esperan. Si tiene que esperar, usa `AttendAsync`. Si devuelve un error, se responde 500 y el error
+// va a la salida de errores; quien llama no ve el detalle.
+pub fn Serve<F: CallMut(view Request) -> Result<Response, I64>>(server: move Server, handler: move F) -> Result<(), I64> {
+    return task.Run(Attend(move server, move handler));
+}
+
+// Como `Serve`, desde una función `async`.
+pub async fn Attend<F: CallMut(view Request) -> Result<Response, I64>>(server: move Server, handler: move F) -> Result<(), I64> {
+    let door = server.door;
+    return await Keep(move server, Direct(door), move handler);
+}
+
+// Con un `handler` que es `async fn`: mientras una respuesta espera, se preparan otras.
+//
+//     async fn Responder(req: move http.Request) -> Result<http.Response, I64> { … }
+//     fn Main() -> Result<(), I64> { return task.Run(http.AttendAsync(http.Bind("127.0.0.1:8090")?, Responder)) }
+pub async fn AttendAsync<F: CallMut(move Request) -> Future<Result<Response, I64>>>(server: move Server, handler: move F) -> Result<(), I64> {
+    return await Keep(move server, Patient(task.NewMutex(move handler)), Nobody);
 }
 
 // Atiende una sola petición. Que esa conexión falle no es un error del servidor.
 pub fn ServeOne<F: CallMut(view Request) -> Result<Response, I64>>(server: view Server, handler: move F) -> Result<(), I64> {
+    let c = server.listener.AcceptReady(server.limits.connections, server.limits.idle, server.limits.request)?;
+    task.Run(Single(server.limits, (move c).Async()?, move handler));
+    return Ok(());
+}
+async fn Single<F: CallMut(view Request) -> Result<Response, I64>>(limits: view Limits, c: move net.Stream, handler: move F) {
+    var s = move c;
     var attend = move handler;
-    return Attend(server, edit attend);
+    var stay = false;
+    edit s.Limit(limits.request);
+    let end = match await ReadRequest(edit s, limits, edit stay) {
+        Ok(request) => { value: await SendAnswer(limits, edit s, request.Method == Method.Head, false, Settle(request, edit attend(request))); },
+        Err(e) => { value: await Refuse(limits, edit s, e); }
+    };
+    if end == Outcome.Cut { await (move s).Finish(); }
 }
 
-fn Attend<F: CallMut(view Request) -> Result<Response, I64>>(server: view Server, handler: edit F) -> Result<(), I64> {
-    var c = server.listener.AcceptReady(server.connections, server.idle, server.request)?;
-    edit c.Limit(server.request);
-    var answer = Response(500, [], "");
-    var bodyless = false;
-    var whole = true;
-    match ReadRequest(edit c, server) {
-        Ok(request) => {
-            bodyless = request.Method == Method.Head;
-            match edit handler(request) {
-                Ok(x) => { answer = x; },
-                Err(e) => {
-                    Drop(PrintError("{request.Method.Name()} {request.Path}: {Report(e)}"));
-                    answer = Response.Text(500, "Error interno");
-                }
+// Las dos formas de contestar. `Direct` se lo pide a la tarea que recibe las conexiones, que es la única
+// que llama a la función: así puede cambiar variables de quien la escribió. `Patient` la llama y espera.
+trait Answer { async fn Reply(self: view, seat: view I64, request: move Request) -> Result<Response, I64>; }
+struct Direct { door: task.Mutex<Door>; }
+struct Patient<F> { handler: task.Mutex<F>; }
+
+impl Answer for Direct {
+    async fn Reply(self: view, seat: view I64, request: move Request) -> Result<Response, I64> {
+        with self.door.Lock() as d {
+            Push(edit d.asks, Ask(RawCurrent(), seat, move request));
+            RawWake(d.keeper);
+        }
+        while true {
+            RawPause();
+            with self.door.Lock() as d {
+                match Replace(edit d.answers[seat], None) { Some(move x) => { return move x; }, None => {} }
             }
-        },
-        Err(e) => {
-            let status = StatusOf(e);
-            if status == 0 { return Ok(()); }
-            whole = false;
-            answer = Response.Text(status, Reason(status));
         }
     }
-    edit c.Limit(server.request);
+}
+impl<F: CallMut(move Request) -> Future<Result<Response, I64>>> Answer for Patient<F> {
+    async fn Reply(self: view, seat: view I64, request: move Request) -> Result<Response, I64> {
+        return await Begin(self.handler, move request);
+    }
+}
+fn Begin<F: CallMut(move Request) -> Future<Result<Response, I64>>>(handler: view task.Mutex<F>, request: move Request) -> Future<Result<Response, I64>> {
+    with handler.Lock() as h { return edit h(move request); }
+}
+fn Nobody(request: view Request) -> Result<Response, I64> { return Err(-9601); }
+
+// Contesta a las peticiones que esperan.
+fn Tend<F: CallMut(view Request) -> Result<Response, I64>>(door: view task.Mutex<Door>, attend: edit F) {
+    while true {
+        var asks: Array<Ask> = [];
+        with door.Lock() as d { asks = Replace(edit d.asks, []); }
+        if Len(asks) == 0 { return; }
+        for ask in asks {
+            let answer = edit attend(ask.request);
+            with door.Lock() as d { d.answers[ask.seat] = Some(move answer); }
+            RawWake(ask.from);
+        }
+    }
+}
+
+async fn Keep<A: Answer, F: CallMut(view Request) -> Result<Response, I64>>(server: move Server, answer: move A, handler: move F) -> Result<(), I64> {
+    var s = move server;
+    var attend = move handler;
+    let door = s.door;
+    let limits = s.limits;
+    let listener = move s.listener;
+    let inbox = task.NewChannel<net.Stream>(1);
+    var out: Result<(), I64> = Ok(());
+    Drop(Interrupt(1));
+    region r(capacity: 0) {
+        var crew: Array<TaskHandle<()>> = [];
+        while true {
+            match await Welcome(listener, limits, door, edit attend) {
+                Ok(Some(move c)) => {
+                    var fresh = false;
+                    with door.Lock() as d {
+                        fresh = d.free == 0;
+                        if fresh { Push(edit d.quiet, false); Push(edit d.answers, None); } else { d.free -= 1; }
+                    }
+                    if fresh { Push(edit crew, r.Spawn(Work(limits, door, inbox, Len(crew), answer))); }
+                    Drop(await inbox.Send(move c));
+                },
+                Ok(None) => { break; },
+                Err(e) => { out = Err(e); break; }
+            }
+        }
+        Drop(Interrupt(0));
+        // Ni una conexión más. Las que no están pidiendo nada se cierran ya.
+        Drop(listener);
+        inbox.Close();
+        for i in 0..<Len(crew) {
+            var quiet = false;
+            with door.Lock() as d { quiet = d.quiet[i]; }
+            if quiet { r.RequestCancel(crew[i]); }
+        }
+        let end = RawClock() + limits.grace;
+        while RawClock() < end {
+            with door.Lock() as d { d.keeper = RawCurrent(); }
+            Tend(door, edit attend);
+            var busy = false;
+            for h in crew { busy = busy or not h.IsDone(); }
+            if not busy { break; }
+            RawAlarm(RawClock() + 10);
+            RawPause();
+        }
+    }
+    return out;
+}
+
+// La siguiente conexión, cuando haya sitio para ella. Mientras, contesta. `None` si hay que cerrar.
+async fn Welcome<F: CallMut(view Request) -> Result<Response, I64>>(
+    listener: view net.Listener, limits: view Limits, door: view task.Mutex<Door>, attend: edit F
+) -> Result<Option<net.Stream>, I64> {
+    var failures = 0;
+    while true {
+        Tend(door, edit attend);
+        var full = false;
+        with door.Lock() as d {
+            if Interrupt(2) { d.closing = true; }
+            if d.closing { return Ok(None); }
+            d.keeper = RawCurrent();
+            full = d.free == 0 and Len(d.quiet) >= limits.connections;
+        }
+        if not full {
+            match listener.TryNext(limits.request) {
+                Ok(Some(move c)) => { return Ok(Some(move c)); },
+                Ok(None) => { listener.WakeOnNext(); },
+                // Puede faltar algo un momento, como descriptores; si no se arregla, se dice.
+                Err(e) => { failures += 1; if failures > 50 { return Err(e); } }
+            }
+        }
+        // Las señales no despiertan a nadie: se miran de vez en cuando.
+        RawAlarm(RawClock() + 200);
+        RawPause();
+    }
+}
+
+// Atiende una conexión detrás de otra.
+async fn Work<A: Answer>(limits: view Limits, door: view task.Mutex<Door>, inbox: view task.Channel<net.Stream>, me: move I64, answer: view A) {
+    while true {
+        match await inbox.Receive() {
+            None => { return; },
+            Some(move c) => { await Converse(limits, door, me, move c, answer); }
+        }
+        with door.Lock() as d {
+            d.free += 1;
+            RawWake(d.keeper);
+        }
+    }
+}
+
+// Todas las peticiones de una conexión.
+async fn Converse<A: Answer>(limits: view Limits, door: view task.Mutex<Door>, me: view I64, c: move net.Stream, answer: view A) {
+    var s = move c;
+    while true {
+        with door.Lock() as d {
+            // Si se cerró mientras contestaba, no espera otra.
+            if d.closing { return; }
+            d.quiet[me] = true;
+        }
+        edit s.Limit(limits.idle);
+        let more = (await edit s.Ready()).Or(false);
+        var last = false;
+        with door.Lock() as d {
+            d.quiet[me] = false;
+            // Con todo ocupado, cada conexión deja su sitio en cuanto se le contesta.
+            last = d.closing or d.free == 0 and Len(d.quiet) >= limits.connections;
+        }
+        if not more { return; }
+        match await Exchange(limits, edit s, me, answer, not last) {
+            Outcome.Keep => {},
+            Outcome.Close => { return; },
+            Outcome.Cut => { await (move s).Finish(); return; }
+        }
+    }
+}
+
+// Qué se hace con la conexión después de contestar. `Cut`: queda algo suyo sin leer.
+@derive(PartialEq)
+enum Outcome { Keep, Close, Cut }
+
+// Una petición y su respuesta.
+async fn Exchange<A: Answer>(limits: view Limits, c: edit net.Stream, seat: view I64, answerer: view A, keep: view Bool) -> Outcome {
+    var stay = false;
+    edit c.Limit(limits.request);
+    match await ReadRequest(edit c, limits, edit stay) {
+        Ok(request) => {
+            let bodyless = request.Method == Method.Head;
+            let answer = Settle(request, await answerer.Reply(seat, request));
+            return await SendAnswer(limits, edit c, bodyless, keep and stay, answer);
+        },
+        Err(e) => { return await Refuse(limits, edit c, e); }
+    }
+}
+fn Settle(request: view Request, answer: move Result<Response, I64>) -> Response {
+    match move answer {
+        Ok(move x) => { return move x; },
+        Err(e) => {
+            Drop(PrintError("{request.Method.Name()} {request.Path}: {Report(e)}"));
+            return Response.Text(500, "Error interno");
+        }
+    }
+}
+async fn Refuse(limits: view Limits, c: edit net.Stream, error: view I64) -> Outcome {
+    let status = StatusOf(error);
+    if status == 0 { return Outcome.Close; }
+    // Cerrar con algo sin leer cortaría la respuesta a medias.
+    if await SendAnswer(limits, edit c, false, true, Response.Text(status, Reason(status)), last: true) == Outcome.Close { return Outcome.Close; }
+    return Outcome.Cut;
+}
+async fn SendAnswer(limits: view Limits, c: edit net.Stream, bodyless: view Bool, stay: view Bool, answer: move Response, last: view Bool = false) -> Outcome {
     var text = "";
-    match AnswerText(answer, bodyless) {
+    match AnswerText(answer, bodyless, stay and not last) {
         Ok(x) => { text = x; },
         Err(e) => {
             Drop(PrintError("respuesta: {Report(e)}"));
-            text = AnswerText(Response.Text(500, "Error interno"), bodyless)?;
+            text = AnswerText(Response.Text(500, "Error interno"), bodyless, stay and not last).Or("");
         }
     }
-    // Cerrar con algo sin leer cortaría la respuesta a medias.
-    if (edit c.Write(text)).IsOk() and not whole { (move c).Finish(); }
-    return Ok(());
+    edit c.Limit(limits.request);
+    if (await edit c.Write(text)).IsErr() or not stay { return Outcome.Close; }
+    return Outcome.Keep;
 }
 
 // Con qué estado se contesta a una petición que no se pudo leer; 0 si ya no hay a quién.
@@ -380,8 +622,9 @@ fn StatusOf(error: view I64) -> I64 {
     }
 }
 
-fn ReadRequest(c: edit net.Connection, server: view Server) -> Result<Request, I64> {
-    let head = ReadHead(edit c, server.headerBytes)?;
+// `stay` dice si quien llama admite más por la misma conexión.
+async fn ReadRequest(c: edit net.Stream, limits: view Limits, stay: edit Bool) -> Result<Request, I64> {
+    let head = await ReadHead(edit c, limits.headerBytes)?;
     let words = head.first.Split(" ");
     if Len(words) != 3 or not IsToken(words[0]) or not words[2].StartsWith("HTTP/") { return Err(-9601); }
     if words[2] != "HTTP/1.1" and words[2] != "HTTP/1.0" { return Err(505); }
@@ -395,12 +638,13 @@ fn ReadRequest(c: edit net.Connection, server: view Server) -> Result<Request, I
     if words[2] == "HTTP/1.1" and Find(head.headers, "host").IsNone() { return Err(-9601); }
 
     let size = BodySize(head.headers)?;
-    if size > server.bodyBytes { return Err(-9507); }
+    if size > limits.bodyBytes { return Err(-9507); }
     if size != -2 and size != 0 and Find(head.headers, "expect").Or("").ToLower() == "100-continue" {
-        edit c.Write("HTTP/1.1 100 Continue\r\n\r\n")?;
+        await edit c.Write("HTTP/1.1 100 Continue\r\n\r\n")?;
     }
-    let body = if size == -2 then "" else ReadBody(edit c, size, server.bodyBytes)?;
+    let body = if size == -2 then "" else await ReadBody(edit c, size, limits.bodyBytes)?;
     let at = target.IndexOf("?").Or(target.ByteLen());
+    stay = words[2] == "HTTP/1.1" and not Find(head.headers, "connection").Or("").ToLower().Contains("close");
     return Ok(Request(
         ParseMethod(words[0]),
         UrlDecode(Cut(target, 0, at))?,
@@ -411,12 +655,12 @@ fn ReadRequest(c: edit net.Connection, server: view Server) -> Result<Request, I
     ));
 }
 
-fn AnswerText(answer: view Response, bodyless: view Bool) -> Result<String, I64> {
+fn AnswerText(answer: view Response, bodyless: view Bool, stay: view Bool) -> Result<String, I64> {
     if answer.Status < 200 or answer.Status > 599 { return Err(Note("estado {answer.Status}", -9601)); }
     var out = WriteHead("HTTP/1.1 {answer.Status} {Reason(answer.Status)}", answer.Headers)?;
     let empty = answer.Status == 204 or answer.Status == 304;
     if not empty { edit out.Append("Content-Length: {answer.Body.ByteLen()}\r\n"); }
-    edit out.Append("Connection: close\r\n\r\n");
+    edit out.Append(if stay then "\r\n" else "Connection: close\r\n\r\n");
     if not empty and not bodyless { edit out.Append(answer.Body); }
     return Ok(out);
 }
@@ -425,7 +669,7 @@ fn AnswerText(answer: view Response, bodyless: view Bool) -> Result<String, I64>
 
 // `timeoutMs` es para la petición entera. Un estado como 404 no es un error: mira `Status` o `IsOk`.
 pub fn Get(url: view String, timeoutMs: view I64 = 30000, maxBodyBytes: view I64 = 16777216) -> Result<Response, I64> {
-    return Send(Method.Get, url, [], "", timeoutMs, maxBodyBytes);
+    return task.Run(SendAsync(Method.Get, url, [], "", timeoutMs, maxBodyBytes));
 }
 pub fn Post(
     url: view String,
@@ -434,11 +678,35 @@ pub fn Post(
     timeoutMs: view I64 = 30000,
     maxBodyBytes: view I64 = 16777216
 ) -> Result<Response, I64> {
-    return Send(Method.Post, url, [Entry("Content-Type", contentType)], body, timeoutMs, maxBodyBytes);
+    return task.Run(SendAsync(Method.Post, url, [Entry("Content-Type", contentType)], body, timeoutMs, maxBodyBytes));
 }
 
 // Cualquier petición. No sigue redirecciones: la respuesta trae la nueva dirección en `Location`.
 pub fn Send(
+    method: view Method,
+    url: view String,
+    headers: view Array<Header>,
+    body: view String,
+    timeoutMs: view I64 = 30000,
+    maxBodyBytes: view I64 = 16777216
+) -> Result<Response, I64> {
+    return task.Run(SendAsync(method, url, headers, body, timeoutMs, maxBodyBytes));
+}
+
+// Las mismas para funciones `async`: mientras llega la respuesta, avanzan las demás tareas.
+pub async fn GetAsync(url: view String, timeoutMs: view I64 = 30000, maxBodyBytes: view I64 = 16777216) -> Result<Response, I64> {
+    return await SendAsync(Method.Get, url, [], "", timeoutMs, maxBodyBytes);
+}
+pub async fn PostAsync(
+    url: view String,
+    body: view String,
+    contentType: view String = "application/json",
+    timeoutMs: view I64 = 30000,
+    maxBodyBytes: view I64 = 16777216
+) -> Result<Response, I64> {
+    return await SendAsync(Method.Post, url, [Entry("Content-Type", contentType)], body, timeoutMs, maxBodyBytes);
+}
+pub async fn SendAsync(
     method: view Method,
     url: view String,
     headers: view Array<Header>,
@@ -456,11 +724,11 @@ pub fn Send(
     edit out.Append("Connection: close\r\n\r\n");
     edit out.Append(body);
 
-    var c = net.Connect(to.address, timeoutMs)?;
+    var c = await net.Open(to.address, timeoutMs)?;
     edit c.Limit(timeoutMs);
     // El servidor puede contestar y cortar sin leer todo lo enviado: la respuesta manda.
-    let sent = edit c.Write(out);
-    match ReadResponse(edit c, method, maxBodyBytes) {
+    let sent = await edit c.Write(out);
+    match await ReadResponse(edit c, method, maxBodyBytes) {
         Ok(x) => { return Ok(x); },
         Err(e) => {
             sent?;
@@ -469,9 +737,9 @@ pub fn Send(
     }
 }
 
-fn ReadResponse(c: edit net.Connection, asked: view Method, maxBodyBytes: view I64) -> Result<Response, I64> {
+async fn ReadResponse(c: edit net.Stream, asked: view Method, maxBodyBytes: view I64) -> Result<Response, I64> {
     while true {
-        let head = ReadHead(edit c, 65536)?;
+        let head = await ReadHead(edit c, 65536)?;
         let words = head.first.Split(" ");
         if Len(words) < 2 or not words[0].StartsWith("HTTP/1.") or words[1].ByteLen() != 3 { return Err(Note(head.first, -9601)); }
         let status = Digits(words[1], 10)?;
@@ -480,7 +748,7 @@ fn ReadResponse(c: edit net.Connection, asked: view Method, maxBodyBytes: view I
         var body = "";
         if asked != Method.Head and status != 204 and status != 304 {
             let size = BodySize(head.headers)?;
-            body = if size == -2 then edit c.ReadAll(maxBodyBytes)? else ReadBody(edit c, size, maxBodyBytes)?;
+            body = if size == -2 then await edit c.ReadAll(maxBodyBytes)? else await ReadBody(edit c, size, maxBodyBytes)?;
         }
         return Ok(Response(status, head.headers, body));
     }

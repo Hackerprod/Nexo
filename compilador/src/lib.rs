@@ -31,6 +31,7 @@ pub mod rename;
 pub mod repl;
 pub mod rt;
 mod split;
+mod tasks;
 pub mod session;
 pub mod stdlib;
 pub mod testing;

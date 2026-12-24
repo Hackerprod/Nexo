@@ -25,6 +25,8 @@ pub trait Hash { fn Hash(self: view) -> U64 with no_io, no_block; }
 pub trait Eq { }
 // El valor se puede duplicar. Lo decide el lenguaje.
 pub trait Copy { }
+// El valor puede seguir vivo mientras se espera con `await`. Lo decide el lenguaje.
+pub trait SuspendSafe { }
 
 // Limpieza propia: `Close` se llama una vez, cuando el valor deja de usarse.
 pub trait Resource { fn Close(self: edit); }

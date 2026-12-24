@@ -1299,9 +1299,164 @@ Para pedir: `http.Get("http://127.0.0.1:8080/?nombre=Ana")?` da una respuesta co
 lo demás, `http.Send(http.Method.Put, url, [], cuerpo)?`.
 
 - `127.0.0.1` solo atiende a este equipo; `0.0.0.0`, a toda la red.
-- El servidor atiende las peticiones de una en una, y todo tiene un máximo de tamaño y de tiempo que se puede cambiar.
+- Atiende muchas conexiones a la vez y llama a tu función de una en una, así que esa función puede cambiar lo que capture sin
+  más cuidado. Mientras hace algo largo, las demás respuestas esperan.
+- Los límites se ponen en `Bind`: `maxConnections`, `maxHeaderBytes`, `maxBodyBytes`, `idleTimeoutMs` para quien calla y
+  `requestTimeoutMs` para quien tarda. Quien se pasa recibe 431, 413 o 408.
+- `Serve` vuelve cuando se pide cerrar: con Ctrl+C, con la señal de terminar o con `server.Stopper()`, que da algo que se puede
+  llevar a cualquier parte y tiene `Stop()`. Deja de admitir conexiones y espera a las respuestas en curso, `graceMs` como mucho.
 - Los cuerpos son texto UTF-8: todavía no se pueden enviar ni recibir imágenes. `https://` tampoco está.
 - `std.net` da la conexión TCP sin HTTP. Conexiones y puertos se cierran solos.
+
+Si para contestar hay que esperar, por ejemplo a otro servidor, la función es `async` y mientras tanto se preparan otras
+respuestas. Está explicado en «Varias cosas a la vez»:
+
+```nexo no_run
+use std.http;
+use std.task;
+
+async fn Reenviar(req: move http.Request) -> Result<http.Response, I64> {
+    return await http.GetAsync("http://127.0.0.1:9000{req.Path}");
+}
+
+fn Main() -> Result<(), I64> {
+    return task.Run(http.AttendAsync(http.Bind("127.0.0.1:8080")?, Reenviar));
+}
+```
+
+Dentro de una función `async` se usan `http.GetAsync`, `PostAsync` y `SendAsync`, y en `std.net`, `net.Open` y
+`listener.Next()`, que dan un `Stream` con los mismos nombres que `Connection`: `await edit c.ReadLine()?`. Las que no son
+`async`, como `http.Get`, paran a todas las tareas hasta acabar.
+
+## Varias cosas a la vez
+
+Una función `async` puede esperar sin parar a las demás. `await` hace su trabajo y espera el resultado; para que varias
+avancen a la vez se lanzan en una región con `Spawn`, que devuelve un `TaskHandle`:
+
+```nexo
+use std.task;
+
+async fn Preparar(plato: view String, ms: view I64) -> String {
+    Print("empieza {plato}");
+    await task.Sleep(ms);
+    return "{plato} listo";
+}
+
+async fn Cena() {
+    region cocina(capacity: 0) {
+        let sopa = cocina.Spawn(Preparar("sopa", 200));
+        let pan = cocina.Spawn(Preparar("pan", 10));
+        Print(await move pan);
+        Print(await move sopa);
+    }
+}
+
+fn Main() {
+    task.Run(Cena());
+}
+```
+```salida
+empieza sopa
+empieza pan
+Completed(pan listo)
+Completed(sopa listo)
+```
+
+- Desde una función normal, como `Main`, se entra con `task.Run`. `Main` no puede ser `async`.
+- Llamar a una función `async` solo la prepara. No hace nada hasta que se espera o se lanza, y olvidarla es un error.
+- `await move tarea` da `Completed(valor)` o `Cancelled`. `await task.All(move lista)` espera a todas las de una lista.
+- Todas las tareas van en el mismo hilo y se turnan solo al esperar: entre dos `await` nadie más toca nada. Un cálculo largo
+  deja pasar a las demás con `await task.Yield()`.
+
+**Cancelar.** `r.RequestCancel(tarea)` pide a una tarea que acabe. Lo hace la próxima vez que espera: se cierran sus recursos,
+del último al primero, y no sigue. Soltar el `TaskHandle` lo pide también. **Al salir de la región** por cualquier camino, las
+que quedan se cancelan y se cierra lo suyo antes que lo de fuera: ninguna tarea queda suelta. `await task.Timeout(Trabajo(),
+500)` da `Some(resultado)`, o lo cancela y da `None`.
+
+**Prestar.** Varias tareas pueden leer una variable declarada antes de la región; si una la recibe con `edit`, nadie más la
+toca hasta que la región acabe. Lo que tienen que cambiar varias va en un `Mutex`. Copiarlo da otra puerta al mismo valor:
+
+```nexo
+use std.task;
+
+async fn Contar(palabras: view Array<String>, total: move task.Mutex<I64>) {
+    for p in palabras {
+        with total.Lock() as t {
+            t += p.ByteLen();
+        }
+        await task.Yield();
+    }
+}
+
+async fn Programa() -> I64 {
+    let uno = ["hola", "mundo"];
+    let dos = ["adiós"];
+    let total = task.NewMutex(0);
+    region r(capacity: 0) {
+        let a = r.Spawn(Contar(uno, total));
+        let b = r.Spawn(Contar(dos, total));
+        await task.All([move a, move b]);
+    }
+    with total.Lock() as t {
+        return t;
+    }
+}
+
+fn Main() {
+    Print(task.Run(Programa()));
+}
+```
+```salida
+15
+```
+
+Dentro de `with … Lock()` no se puede usar `await`, y abrir dos veces el mismo a la vez es un fallo.
+
+**Pasarse valores.** Un canal es una fila con sitio para unos cuantos. `Send` espera si está llena y `Receive`, si está vacía;
+`TrySend` y `TryReceive` no esperan. Tras `Close` se recibe lo que quedaba y después `None`:
+
+```nexo
+use std.task;
+
+async fn Leer(lineas: move task.Channel<String>) -> Result<(), I64> {
+    for i in 1..=3 {
+        await lineas.Send("línea {i}")?;
+    }
+    lineas.Close();
+    return Ok(());
+}
+
+async fn Programa() {
+    let lineas = task.NewChannel<String>(2);
+    region r(capacity: 0) {
+        let lector = r.Spawn(Leer(lineas));
+        while true {
+            match await lineas.Receive() {
+                Some(linea) => {
+                    Print(linea);
+                },
+                None => {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+fn Main() {
+    task.Run(Programa());
+}
+```
+```salida
+línea 1
+línea 2
+línea 3
+```
+
+`task.Actor(estado, canal, funcion)` es una tarea dueña de un estado: llama a `funcion(edit estado, mensaje)` con cada mensaje,
+en orden, y al cerrarse el canal devuelve el estado. Si alguien necesita respuesta, el mensaje lleva un canal para dejarla.
+
+Si todas las tareas esperan y ninguna puede despertar a otra, el programa falla y lo dice.
 
 ## Librerías de C
 
@@ -1787,8 +1942,9 @@ Hay nombres que deja como están, y lo dice, porque cambiarlos cambiaría lo que
 | `std.random` | Números al azar repetibles: `New`, `Below`, `Between` |
 | `std.log` | Registro con niveles y campos: `Console`, `File`, `Memory`, `Hide` para secretos |
 | `std.json` | `Encode`, `EncodePretty`, `Parse` |
-| `std.http` | `Bind`, `Serve`, `Get`, `Post`, `Send`, `UrlEncode` |
-| `std.net` | Conexiones TCP: `Listen`, `Connect` |
+| `std.http` | `Bind`, `Serve`, `Get`, `Post`, `Send`, `UrlEncode`; para `async`, `Attend`, `AttendAsync`, `GetAsync`, `PostAsync`, `SendAsync` |
+| `std.net` | Conexiones TCP: `Listen`, `Connect`; para `async`, `Open` y `Next` |
+| `std.task` | Trabajos `async`: `Run`, `Sleep`, `Yield`, `All`, `Timeout`, `NewMutex`, `NewChannel`, `Actor` |
 | `std.test` | Pruebas: `Check`, `NotEqual`, `Near`, `Contains`, `Value`, `Error`, `TempDir` y `Fixture` |
 | `std.app` | Errores: `Error`, `Fail`, `Describe`, `Report` |
 

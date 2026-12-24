@@ -168,14 +168,57 @@ El SIMD lo pone el compilador de C, que en `Soa` junta varias filas por instrucc
 instrucciones escritas a mano: el contrato pide que se admita, no una forma de escribirlo.
 
 De D09, un `Array` tiene siempre un solo dueño: copiarlo lo copia, y cambiarlo nunca reserva por sorpresa. Quien quiere
-compartir lo dice con `Shared`, que lleva la cuenta sin atómicos porque aún no hay tareas.
+compartir lo dice con `Shared`, que lleva la cuenta sin atómicos porque todas las tareas van en un hilo.
+
+## F5: concurrencia
+
+Tareas, canales, actores y servidor, todo en un hilo. El roadmap pide además repartir tareas entre varios; está detrás.
+
+| Regla | Qué exige | Estado | Programas |
+|---|---|---|---|
+| D12 | Una función `async` se prepara sin empezar, se espera una vez y conserva sus variables al parar | CUMPLE | `d12_sin_empezar` `d12_await_en_cadena` `d12_copiar_futuro` `d12_esperar_dos_veces` `d12_esperar_sin_entregar` `d12_trabajo_olvidado` |
+| D12 | `await` y `yield`, solo donde toca | CUMPLE | `d12_await_fuera` `d12_generador_async` `d12_yield_en_async` `d12_yield_en_closure` |
+| D12 | Un trabajo no dura más que lo que usa, tampoco escondido en un error | CUMPLE | `d12_futuro_que_escapa` `d12_futuro_que_escapa_en_error` `d12_futuro_de_temporal` |
+| D12 y P05 | Contrato por operación: `create`, `resume`, `cancel` y `drop`, y `no_suspend` | CUMPLE | `d12_contrato_async` `d12_await_sin_suspender` `d12_lanzar_sin_suspender` `d12_falta_resume` `d12_impl_suspendsafe` |
+| D12 y T10 | Las tareas de una región avanzan por turnos y se reúnen al salir, por cualquier camino; ninguna escapa | CUMPLE | `d12_tareas_a_la_vez` `d12_salir_cancela` `d12_soltar_tarea` `t10_tarea_que_escapa` `t10_tarea_de_temporal` `t10_tarea_de_lo_que_acaba_antes` |
+| D12 y T08 | Cancelar se atiende al parar, cierra una vez y en orden inverso, y no se confunde con un error | CUMPLE | `d12_cancelar` `d12_tiempo_limite` `d12_cancelar_en_otra_region` `d12_pregunta_sobre_tarea` |
+| T16 | Cancelar en cada parada posible, una por una, y cuatro mil tareas con canales y cancelaciones al azar: todo se cierra una vez y las cuentas cuadran | CUMPLE | `t16_cancelar_en_cada_parada` |
+| T06 | El mismo estado mutable no llega a dos tareas, tampoco por una captura indirecta | CUMPLE | `t06_prestar_a_tareas` `t06_dos_tareas_cambian_lo_mismo` `t06_dos_capturas_cambian_lo_mismo` `t06_captura_indirecta` |
+| T06 | Compartir es explícito: `Mutex`, que no queda abierto al esperar | CUMPLE | `t06_mutex` `t06_mutex_abierto_dos_veces` `t06_guarda_abierta_al_esperar` `d12_guarda_abierta_al_entregar` |
+| F5 | Canales con sitio limitado: esperar si están llenos, cerrar y cancelar a quien espera | CUMPLE | `d12_canal` `d12_canal_y_cancelacion` |
+| F5 | Actores | CUMPLE | `d12_actor` |
+| F5 | El reparto dice si nadie puede seguir, y se puede abrir otro dentro | CUMPLE | `d12_nadie_despierta` `d12_run_dentro` |
+| EX02 | El servidor de salud, con cierre pedido por el programa | CUMPLE | `ex02_servidor_de_salud` |
+| T24 | HTTP mal formado y tamaños que no cuadran | CUMPLE | `t24_http_mal_escrito` |
+| T24 | Límites de cabecera, cuerpo, conexiones y tiempo; varias peticiones por conexión, enteras o partidas | CUMPLE | `t24_http_tiempos` `t24_http_conexion` |
+| F5 y T24 | Varias peticiones a la vez y cierre ordenado con peticiones en curso | CUMPLE | `t24_http_a_la_vez` `t24_http_cierre` |
+
+El programa oficial de EX02 tal cual, con su puerto fijo, lo prueba `tests/red.rs` cambiando solo el número, y también que se
+cierre con Ctrl+C y con la señal de terminar.
+
+Medido en Linux con `medidas/http_servidor.n` y su cliente en la misma máquina, unas 80.000 peticiones por
+segundo con 50 conexiones y 30.000 con 1.500, y 12 MB de memoria.
+
+Donde esto se aparta de D12:
+
+- Una función `async` admite parámetros `edit`. La regla inicial de D12 §9 no deja pasar ningún préstamo para cambiar por un
+  `await`. Aquí es seguro: quien espera está parado y, si se lanza como tarea, nadie más toca la variable hasta el final de la
+  región. Lo demás de esa regla se cumple: ni closures con `edit`, ni `with`, ni `Mutex` abiertos.
+- `create(no_alloc)` no se cumple nunca (A37): preparar una función `async` reserva siempre su marco. El resto del contrato, sí.
+- `Drop` y soltar un `TaskHandle` se cumplen sin esperar: la tarea acaba en su siguiente turno o al salir de la región.
+- Las closures no pueden ser `async`, y un `dyn` no admite métodos `async`.
+
+Lo que falta de F5:
+
+- `executor: migrable`, tareas repartidas entre varios hilos, y con ello publicar datos entre ellos (D09 y T18). Se acepta la
+  palabra y se ejecuta en el mismo hilo.
+- De §6.7, cuerpos HTTP por partes a medida que llegan, rutas y TLS.
 
 ## Lo que no se mide aquí
 
 | Qué | Por qué |
 |---|---|
-| `from`, `result_from` y `retains` en una firma | Dicen de dónde viene un resultado que lleva un préstamo dentro. Hoy ninguno sale de una función: un préstamo se da con `view` o `edit`, a una closure o en un `with … as`, y devolverlo es un error (NX-E1104). Harán falta con `async`, en F5 |
-| `async` y tareas | F5 |
+| `from`, `result_from` y `retains` en una firma | Dicen de dónde viene un resultado que lleva un préstamo dentro. Hoy ninguno sale de una función: un préstamo se da con `view` o `edit`, a una closure o en un `with … as`, y devolverlo es un error (NX-E1104). Un `async` que presta sus variables se espera o se lanza donde se crea |
 | Rutas que no son texto UTF-8 (D10) | Falta. Hoy una ruta es un `String`, y un nombre de archivo que no lo es da un error |
 | `add_proven` (D07) | No existe. Si se añade, tendrá que exigir una prueba, no una afirmación |
 | Dos revisores del corpus de F0, comprensión de los mensajes y aprobar F1 | Lo hacen personas. Pendiente |

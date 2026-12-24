@@ -1,0 +1,10 @@
+// El servidor más pequeño, para medir con `http_cliente.n`.
+use std.http;
+
+fn R(req: view http.Request) -> Result<http.Response, I64> {
+    return Ok(http.Response.Text(200, "hola"));
+}
+
+fn Main() -> Result<(), I64> {
+    return http.Serve(http.Bind("127.0.0.1:8095", maxConnections: 2000)?, R);
+}

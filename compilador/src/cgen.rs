@@ -16,7 +16,7 @@ mod python;
 pub mod units;
 
 const CORE: &str = include_str!("../rt/nx_core.h");
-const STD: &str = concat!(include_str!("../rt/nx_std.h"), include_str!("../rt/nx_net.h"));
+const STD: &str = concat!(include_str!("../rt/nx_std.h"), include_str!("../rt/nx_task.h"), include_str!("../rt/nx_net.h"));
 
 /// Código C completo del programa.
 pub fn generate(program: &Program) -> String { write(program, Start::Main, true, &[]) }
@@ -69,6 +69,11 @@ fn pieces(program: &Program, start: Start, marks: &[Vec<Mark>]) -> Pieces {
         let mut body = String::new();
         g.function(f as F, &mut body);
         funcs.push(Function { name, signature, body });
+    }
+    // Quien suelta el marco de una función `async`.
+    for (f, func) in program.funcs.iter().enumerate() {
+        let Some(t) = func.task else { continue };
+        funcs.push(Function { name: format!("e{f}"), signature: format!("void e{f}(void* z)"), body: format!("{{G{f}* s=(G{f}*)z;{}(&s);}}\n", g.fname(t.closer.expect("quien lo suelta"))) });
     }
     let entry = match start {
         Start::Main => g.entry(program.main),
@@ -229,6 +234,8 @@ impl<'p> Gen<'p> {
                 TyDef::Array(e) if p.types[*e as usize] == TyDef::Int(IntKind::U8) => "nx_u8s".into(),
                 TyDef::Gen { func, .. } => format!("G{func}*"),
                 TyDef::Shared(_) => format!("P{t}"),
+                TyDef::Future(_) => "nx_future*".into(),
+                TyDef::Common(e) | TyDef::Held(e) => format!("Q{e}"),
                 _ => {
                     let base = format!("nx_t_{}", mangle(&g.text(t as T)));
                     if used.insert(base.clone()) { base } else { format!("{base}_{t}") }
@@ -258,6 +265,9 @@ impl<'p> Gen<'p> {
             TyDef::Region => "Region".into(),
             TyDef::Regional(a) => format!("Region{}", self.text(*a)),
             TyDef::Shared(e) => format!("Shared<{}>", self.text(*e)),
+            TyDef::Future(e) => format!("Future<{}>", self.text(*e)),
+            TyDef::Common(e) => format!("Mutex<{}>", self.text(*e)),
+            TyDef::Held(e) => format!("Held<{}>", self.text(*e)),
         }
     }
     fn def(&self, t: T) -> &'p TyDef { &self.p.types[t as usize] }
@@ -438,7 +448,7 @@ impl<'p> Gen<'p> {
                 }
                 body + "return r;"
             }
-            TyDef::Shared(_) => "if(*a)NX_HOLD((*a)->rc);return *a;".into(),
+            TyDef::Shared(_) | TyDef::Common(_) => "if(*a)NX_HOLD((*a)->rc);return *a;".into(),
             other => unreachable!("copia de {other:?}"),
         }
     }
@@ -456,6 +466,10 @@ impl<'p> Gen<'p> {
                 if each.is_empty() { "(void)a;".into() } else { format!("nx_i64 i;for(i=a->f0.n;i-->0;){{{each}}}") }
             }
             TyDef::Region => "nx_region_close(*a);".into(),
+            // Lo suelta la función que lo hizo: solo ella sabe qué tiene dentro.
+            TyDef::Future(_) => "nx_future* p=*a;if(p){*a=0;p->drop(p);}".into(),
+            TyDef::Common(e) => format!("K{e}* s=*a;if(s&&NX_LEAVE(s->rc)){{{}nx_free(s);}}", self.drop(*e, "s->v")),
+            TyDef::Held(_) => "if(*a)nx_unlock(&(*a)->busy);".into(),
             TyDef::Shared(e) => format!("S{t}* s=*a;if(s&&NX_LEAVE(s->rc)){{{}nx_free(s);}}", self.drop(*e, "s->v")),
             TyDef::Struct { fields, .. } => fields.iter().enumerate().rev()
                 .map(|(i, (_, t))| self.drop(*t, &format!("a->f{i}"))).collect(),
@@ -554,7 +568,7 @@ impl<'p> Gen<'p> {
             }
             TyDef::Enum { name, variants, .. } => {
                 let short = short_name(name);
-                let prefix = if matches!(short, "Option" | "Result") { String::new() } else { format!("{short}.") };
+                let prefix = if matches!(short, "Option" | "Result" | "TaskOutcome") { String::new() } else { format!("{short}.") };
                 let mut cases = String::new();
                 for (v, (variant, payload)) in variants.iter().enumerate() {
                     let open = format!("{prefix}{variant}{}", if payload.is_empty() { "" } else { "(" });
@@ -575,6 +589,7 @@ impl<'p> Gen<'p> {
     // ---- Declaraciones ----
 
     fn type_code(&self, to: &mut Pieces) {
+        let mut locks = BTreeSet::new();
         for t in 0..self.p.types.len() {
             match &self.p.types[t] {
                 TyDef::Array(_) if matches!(self.names[t].as_str(), "nx_strs" | "nx_i64s" | "nx_u8s") => {}
@@ -583,6 +598,7 @@ impl<'p> Gen<'p> {
                     to.forwards.push((vec![c.clone()], format!("typedef struct {c} {c};\n")));
                 }
                 TyDef::Shared(_) => to.forwards.push((vec![format!("S{t}"), format!("P{t}")], format!("typedef struct S{t} S{t};typedef S{t}* P{t};\n"))),
+                TyDef::Common(e) | TyDef::Held(e) if locks.insert(*e) => to.forwards.push((vec![format!("K{e}"), format!("Q{e}")], format!("typedef struct K{e} K{e};typedef K{e}* Q{e};\n"))),
                 _ => {}
             }
         }
@@ -592,13 +608,14 @@ impl<'p> Gen<'p> {
         let mut done = vec![false; self.p.types.len()];
         for t in 0..self.p.types.len() { self.define(t as T, &mut done, to); }
         for (t, d) in self.p.types.iter().enumerate() { if let TyDef::Shared(e) = d { to.define(format!("S{t}"), format!("struct S{t}{{nx_i64 rc;{} v;}};\n", self.c(*e))); } }
+        for e in locks { to.define(format!("K{e}"), format!("struct K{e}{{nx_i64 rc;nx_busy busy;{} v;}};\n", self.c(e))); }
         // Lo que cabe en una región se cuenta igual al interpretar.
         for t in &self.p.types {
             if let TyDef::Regional(a) = t && let TyDef::Array(e) = self.def(*a) { let _ = writeln!(to.checks, "NX_SAME_SIZE(sizeof({}),{});", self.c(*e), layout(&self.p.types, *e).0); }
         }
         for (i, f) in self.p.funcs.iter().enumerate() {
             if f.generator.is_some() {
-                let mut out = format!("struct G{i}{{int at;");
+                let mut out = format!("struct G{i}{{{}int at;", if f.task.is_some() { "nx_future head;" } else { "" });
                 for (l, local) in f.locals.iter().enumerate() {
                     let _ = write!(out, "{}{} l{l};", self.c(local.ty), if local.is_ref { "*" } else { "" });
                 }
@@ -659,6 +676,7 @@ impl<'p> Gen<'p> {
     }
     fn signature(&self, f: F) -> String {
         let func = &self.p.funcs[f as usize];
+        if func.task.is_some() { return format!("nx_bool {}(void* z)", self.fname(f)); }
         if let Some(item) = func.generator {
             return format!("nx_bool {}(G{f}* s,{}* out)", self.fname(f), self.c(item));
         }
@@ -714,11 +732,12 @@ impl<'p> Gen<'p> {
             match ins {
                 Inst::Jump(to) => targets[*to as usize] = true,
                 Inst::Br(_, yes, no) => { targets[*yes as usize] = true; targets[*no as usize] = true; }
-                Inst::Call(..) | Inst::Next(..) => calls = true,
+                Inst::Call(..) | Inst::Next(..) | Inst::Poll(..) => calls = true,
                 _ => {}
             }
         }
         out.push_str("{\n");
+        if func.task.is_some() { let _ = writeln!(out, " G{f}* s=(G{f}*)z;"); }
         self.from = if func.locs.first().is_some_and(|l| self.inside(*l)) { out.push_str(" const nx_u64 nx_from=nx_caller;\n"); "nx_from" } else { "nx_caller" };
         if !self.framed {
             for (i, l) in func.locals.iter().enumerate().skip(func.params as usize) {
@@ -805,7 +824,7 @@ impl<'p> Gen<'p> {
                 (Proj::Field(i), TyDef::Gen { func, .. }) => { text = format!("{text}->l{i}"); t = self.p.funcs[*func as usize].locals[*i as usize].ty; }
                 (Proj::Payload(v, i), TyDef::Enum { variants, .. }) => { let _ = write!(text, ".u.v{v}.f{i}"); t = variants[*v as usize].1[*i as usize]; }
                 (Proj::Field(0), TyDef::Regional(a)) => { text += ".f0"; t = *a; }
-                (Proj::Field(0), TyDef::Shared(e)) => { text += "->v"; t = *e; }
+                (Proj::Field(0), TyDef::Shared(e) | TyDef::Held(e) | TyDef::Common(e)) => { text += "->v"; t = *e; }
                 (Proj::Index(o) | Proj::At(o), TyDef::Array(e)) => {
                     let (index, big) = match o {
                         Opnd::Const(Const::Int(v)) => (int_literal(IntKind::I64, *v), false),
@@ -967,6 +986,10 @@ impl<'p> Gen<'p> {
                 let (d, t) = dest(self, l);
                 format!("{d}=(S{t}*)nx_alloc(sizeof(S{t}));{d}->rc=1;") + &self.fill([(format!("{d}->v"), &ops[0], *e)].into_iter())
             }
+            Inst::MakeStruct(l, ops) if let TyDef::Common(e) = self.def(self.local(*l).ty) => {
+                let (d, _) = dest(self, l);
+                format!("{d}=(K{e}*)nx_zalloc(sizeof(K{e}));{d}->rc=1;") + &self.fill([(format!("{d}->v"), &ops[0], *e)].into_iter())
+            }
             Inst::MakeStruct(l, ops) => {
                 let (d, t) = dest(self, l);
                 let TyDef::Struct { fields, close, .. } = self.def(t) else { unreachable!("MakeStruct") };
@@ -1005,7 +1028,7 @@ impl<'p> Gen<'p> {
                 let (p, t) = self.place(p, at);
                 match self.def(t) {
                     TyDef::Struct { close: true, .. } | TyDef::Enum { close: true, .. } => format!("{d}={p}.vivo;"),
-                    TyDef::Gen { .. } => format!("{d}={p}!=0;"),
+                    TyDef::Gen { .. } | TyDef::Future(_) => format!("{d}={p}!=0;"),
                     _ => format!("{d}=1;"),
                 }
             }
@@ -1020,11 +1043,37 @@ impl<'p> Gen<'p> {
             Inst::CallExt(l, name, args) => {
                 let (d, t) = dest(self, l);
                 self.externs.insert(format!("nx_{name}"));
+                if name.starts_with("task_") { self.externs.insert("nx_task_new".into()); }
                 let (list, after) = self.args(args, &[], at);
                 let call = format!("nx_{name}({});", list.join(","));
                 let call = if matches!(self.def(t), TyDef::Unit) { format!("{call}{d}=0;") } else { format!("{d}={call}") };
                 format!("nx_here={at};{call}{after}")
             }
+            Inst::MakeFuture(l, f, args) => {
+                let (d, _) = dest(self, l);
+                let func = &self.p.funcs[*f as usize];
+                let types: Vec<_> = func.locals.iter().map(|l| l.ty).collect();
+                let (list, after) = self.args(args, &types, at);
+                let set: String = list.iter().enumerate().map(|(i, a)| format!("g->l{i}={a};")).collect();
+                format!("{{G{f}* g=(G{f}*)nx_zalloc(sizeof(G{f}));g->head.run={};g->head.drop=e{f};g->head.out=&g->l{};{set}{after}{d}=&g->head;}}", self.fname(*f), func.task.expect("async").result)
+            }
+            Inst::Poll(l, p) => { let (d, _) = dest(self, l); let (p, _) = self.place(p, at); format!("{d}={p}->run({p});") }
+            Inst::Finish(l, p) => {
+                let (d, t) = dest(self, l);
+                let (p, _) = self.place(p, at);
+                let take = if matches!(self.def(t), TyDef::Unit) { format!("{d}=0;") } else { format!("{d}=*({}*){p}->out;", self.c(t)) };
+                format!("{take}nx_free({p});{p}=0;")
+            }
+            Inst::Keep(id, o) => {
+                self.externs.extend(["nx_task_new".into(), "nx_task_keep".into()]);
+                let (id, t) = (self.val(id, 0).text, self.opnd_type(o));
+                let v = self.val(o, t);
+                format!("nx_task_keep({id},{});{}", v.text, self.emptied(&v))
+            }
+            Inst::Fetch(l, id) => { self.externs.extend(["nx_task_new".into(), "nx_task_fetch".into()]); let (d, _) = dest(self, l); format!("{d}=nx_task_fetch({});", self.val(id, 0).text) }
+            Inst::Runs(..) => String::new(),
+            Inst::Lock(l, p) => { let (d, _) = dest(self, l); let (p, _) = self.place(p, at); format!("nx_lock(&{p}->busy,{at});{d}={p};") }
+            Inst::Last(l, p) => { let (d, _) = dest(self, l); let (p, _) = self.place(p, at); format!("{d}=NX_LEAVE({p}->rc);if({d}){p}->rc=1;else {p}=0;") }
             Inst::CallC(l, i, args) => self.call_c(*l, *i, args, at),
             Inst::Next(l, p) => {
                 let (d, _) = dest(self, l);
@@ -1075,6 +1124,7 @@ impl<'p> Gen<'p> {
             }
             Inst::Ret(_) if self.framed => "s->at=-1;return 0;".into(),
             Inst::Ret(o) => { let t = self.p.funcs[self.func as usize].ret; format!("return {};", self.val(o, t).text) }
+            Inst::Yield(_) if self.p.funcs[self.func as usize].task.is_some() => format!("s->at={};return 1;Y{index}:;", index + 1),
             Inst::Yield(o) => {
                 let t = self.p.funcs[self.func as usize].generator.unwrap_or(0);
                 let v = self.val(o, t);

@@ -148,7 +148,7 @@ pub fn effects_of(c: &mut Checker, locals: &[Local], i: &Inst, to: &mut Vec<Node
         Inst::Push(p, _) if let Ty::Adt(a, _) = { let t = c.place_ty(locals, p); c.types.get(t).clone() } && Some(a) == c.special.regional => REGION,
         Inst::MakeRegional(..) | Inst::Room(..) => REGION,
         Inst::Unique(_) => ALLOC,
-        Inst::MakeStruct(l, _) if matches!(*c.types.get(ty(l)), Ty::Adt(a, _) if Some(a) == c.special.shared) => ALLOC,
+        Inst::MakeStruct(l, _) if matches!(*c.types.get(ty(l)), Ty::Adt(a, _) if [c.special.shared, c.special.common].contains(&Some(a))) => ALLOC,
         Inst::Concat(..) | Inst::Push(..) | Inst::OpenRegion(..) => ALLOC,
         // El texto de un String es él mismo.
         Inst::Format(_, p) => { let t = c.place_ty(locals, p); if c.types.has_param(t) || c.is_dyn(t) { ANY } else if t == STRING { 0 } else { ALLOC } }
@@ -161,6 +161,12 @@ pub fn effects_of(c: &mut Checker, locals: &[Local], i: &Inst, to: &mut Vec<Node
         // Avanzar un generador ejecuta su cuerpo.
         Inst::Next(_, p) => { let t = c.place_ty(locals, p); if let Ty::Gen(g, _) = *c.types.get(t) { to.push(Node::Made(g)); } SUSPEND }
         Inst::Yield(_) => SUSPEND,
+        Inst::MakeFuture(..) => ALLOC,
+        Inst::Runs(f, waits) => { if let Some(f) = f { to.push(Node::Made(*f)); } (if f.is_some() { 0 } else { ANY }) | if *waits { SUSPEND } else { 0 } }
+        Inst::Lock(..) => BLOCK,
+        Inst::Drop(p) if let Some(f) = left_open(c, locals, p) => { to.push(Node::Made(f)); 0 }
+        // El marco: lo que tenía se suelta antes, parte por parte.
+        Inst::Drop(p) if let Ty::Gen(f, _) = { let t = c.place_ty(locals, p); c.types.get(t).clone() } && c.funcs.get(f as usize).is_some_and(|f| f.as_ref().is_some_and(|f| f.task.is_some())) => 0,
         Inst::Drop(p) => { let t = c.place_ty(locals, p); closing(c, t, &mut vec![], to) }
         Inst::Call(_, g, _) => { to.push(Node::Made(*g)); 0 }
         // De una librería de C no se sabe nada.
@@ -169,7 +175,7 @@ pub fn effects_of(c: &mut Checker, locals: &[Local], i: &Inst, to: &mut Vec<Node
             let any = |ps: &[&str]| ps.iter().any(|p| n.starts_with(p));
             let mut e = 0;
             // Lo que se pide al sistema se prepara aparte; lo que se escribe en un `edit String` es nuevo.
-            if any(&["fs_", "file_", "net_"]) || matches!(n.as_str(), "text_append" | "text_from_bytes" | "text_of_bytes" | "text_from_scalars" | "cli_args") { e |= ALLOC; }
+            if any(&["fs_", "file_", "net_"]) || matches!(n.as_str(), "task_open" | "task_new" | "task_alarm" | "text_append" | "text_from_bytes" | "text_of_bytes" | "text_from_scalars" | "cli_args") { e |= ALLOC; }
             if any(&["console_", "fs_", "file_", "cli_", "time_", "mock_", "net_", "process_", "env_", "app_"]) { e |= IO; }
             if any(&["console_read", "fs_", "file_", "net_", "process_", "mock_blocking"]) { e |= BLOCK; }
             if matches!(c.types.get(ty(l)), Ty::String | Ty::Array(_) | Ty::Adt(..) | Ty::Gen(..)) || n.contains("read") { e |= ALLOC; }
@@ -177,6 +183,15 @@ pub fn effects_of(c: &mut Checker, locals: &[Local], i: &Inst, to: &mut Vec<Node
         }
         _ => 0,
     }
+}
+/// Al soltar el marco de una función `async`: lo que suelta el trabajo al que esperaba, si se sabe cuál es.
+pub fn left_open(c: &mut Checker, locals: &[Local], p: &Place) -> Option<crate::ir::F> {
+    let ([Proj::Field(i)], Ty::Gen(f, _)) = (p.proj.as_slice(), c.types.get(locals[p.base as usize].ty)) else { return None };
+    let func = c.funcs[*f as usize].as_ref()?;
+    let mut made = func.code.iter().filter_map(|x| match x { Inst::MakeFuture(l, g, _) if *l == *i => Some(*g), _ if x.dst() == Some(*i) => Some(crate::ir::F::MAX), _ => None });
+    let g = made.next()?;
+    if made.any(|x| x != g) { return None; }
+    c.funcs.get(g as usize)?.as_ref()?.task?.closer
 }
 /// Lo que puede pasar al cerrar un valor de tipo `t`.
 fn closing(c: &mut Checker, t: T, seen: &mut Vec<T>, to: &mut Vec<Node>) -> u8 {
@@ -190,6 +205,8 @@ fn closing(c: &mut Checker, t: T, seen: &mut Vec<T>, to: &mut Vec<Node>) -> u8 {
         // Cuando el programa ya está entero, cerrarlo es una llamada, y se cuenta allí.
         Ty::Dyn(_) if c.physical => return 0,
         Ty::Param(..) | Ty::Assoc { .. } | Ty::Dyn(_) => return if c.copyable(t) { 0 } else { ANY },
+        // No se sabe hasta dónde llegó ni qué tiene abierto.
+        Ty::Future(..) => return ANY,
         Ty::Array(e) => vec![e],
         Ty::Closure(i) => c.closures[i].caps.iter().filter(|x| x.1 == CapMode::Own).map(|x| x.2).collect(),
         Ty::Gen(g, _) => c.funcs.get(g as usize).and_then(Option::as_ref).map_or(vec![], |f| f.locals.iter().filter(|l| !l.is_ref).map(|l| l.ty).collect()),
@@ -412,6 +429,7 @@ pub fn reserves(c: &mut Checker, start: F) -> Vec<Site> {
                     Inst::MakeArray(..) => "crea una lista",
                     Inst::Copy(..) => "copia una lista",
                     Inst::MakeGen(..) => "crea un generador",
+                    Inst::MakeFuture(..) => "guarda una llamada `async`",
                     Inst::MakeStruct(..) => "pone un valor en memoria compartida",
                     Inst::Unique(..) => "copia lo compartido para cambiarlo",
                     _ => "crea un texto o una lista",

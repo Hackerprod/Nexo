@@ -67,6 +67,9 @@ typedef uint8_t nx_unit;
 typedef void* nx_ptr; /* de una librería de C; 0 = vacío */
 /* Recurso: número (0 = vacío) y etiqueta. Su destructor es nx_drop_<tipo>(nx_res). */
 typedef struct { nx_i64 id, tag; } nx_res;
+/* Una llamada `async` sin acabar: el principio de su marco. `run` la avanza y dice si se paró; `out` es
+   donde deja el resultado; `drop` suelta lo que tenga y el marco. */
+typedef struct nx_future { nx_bool (*run)(void*); void (*drop)(void*); void* out; } nx_future;
 #define NX_VACIO 255 /* etiqueta de un enum cuyo contenido ya se movió: soltarlo no hace nada */
 
 NX_STATE int nx_argc;
@@ -119,6 +122,10 @@ static NX_NORETURN NX_COLD void nx_fail(nx_u64 at, const char* msg) {
   fprintf(stderr, "fallo: %s en %s:%u:%u\n", msg, nx_files[at >> 48], (unsigned)(at >> 20 & 0xFFFFFFF), (unsigned)(at & 0xFFFFF));
   fflush(stderr); nx_quit(); abort();
 }
+/* Un `Mutex` abierto. Con un solo hilo, encontrarlo así es abrirlo dentro de sí mismo. */
+typedef nx_bool nx_busy;
+NX_INLINE void nx_lock(nx_busy* b, nx_u64 at) { if (NX_UNLIKELY(*b)) nx_fail(at, "este `Mutex` ya está abierto aquí"); *b = 1; }
+NX_INLINE void nx_unlock(nx_busy* b) { *b = 0; }
 static NX_NORETURN NX_COLD void nx_panic(const char* msg) { nx_fail(nx_here, msg); }
 static NX_NORETURN NX_COLD void nx_oom(void) { nx_out_flush(); nx_close_all(); fputs("fallo: no queda memoria\n", stderr); fflush(stderr); nx_quit(); abort(); }
 static NX_NORETURN NX_COLD void nx_fail_index(nx_u64 at, nx_i64 i, nx_bool big, nx_i64 n) {

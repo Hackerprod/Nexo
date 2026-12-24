@@ -53,7 +53,7 @@ pub fn lower_session(c: &mut Checker, said: Vec<Said>, ask: Ask) -> R<(Func, Bod
     l.drops_to(0);
     l.emit(Inst::Ret(Opnd::Const(Const::Unit)));
     let vars = l.vars.iter().map(|v| (v.name.clone(), v.local, v.ty)).collect();
-    let f = Func { name: "la sesión".into(), params: 0, ret: UNIT, locals: l.locals, code: l.code, locs: l.locs, generator: None };
+    let f = Func { name: "la sesión".into(), params: 0, ret: UNIT, locals: l.locals, code: l.code, locs: l.locs, generator: None, task: None };
     if let Some(s) = l.huge { return Err(l.c.diag(l.module, s, "NX-E0003", "el tipo de este valor es demasiado grande")); }
     crate::own::check(&f, &l.names)?;
     Ok((f, Body { vars, before, subject }))
@@ -73,6 +73,7 @@ impl Lower<'_> {
         let v = self.expr(e, None)?;
         self.dropped(e);
         let t = v.ty;
+        if ask == Ask::Run && matches!(self.c.types.get(t), Ty::Future(..)) { return self.err(e.span, "NX-E0114", "esto prepara un trabajo `async` y nadie lo hace").help2("con `use std.task`: `task.Run(F())`"); }
         if ask == Ask::Run && t != NEVER && t != UNIT {
             let error = match self.c.types.get(t) { Ty::Adt(a, x) if *a == self.c.result && x[0] == UNIT => Some(x[1]), _ => None };
             let quiet = error.is_some();

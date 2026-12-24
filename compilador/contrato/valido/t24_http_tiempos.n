@@ -1,0 +1,43 @@
+// T24. Quien calla pierde su sitio, quien envía poco a poco recibe 408, y con todos los sitios ocupados los demás
+// esperan fuera sin perderse.
+//> [Completed(Ok(hola)), Completed(Ok(hola)), Completed(Ok(hola)), Completed(Ok(hola)), Completed(Ok(hola)), Completed(Ok(hola)), Completed(Ok(hola)), Completed(Ok(hola)), Completed(Ok(hola)), Completed(Ok(hola))]
+//> Completed(Ok())
+//> Completed(Ok(HTTP/1.1 408 Request Timeout))
+//> Completed(Ok(()))
+use std.http
+use std.net
+use std.task
+
+fn Hola(req: view http.Request) -> Result<http.Response, I64> { return Ok(http.Response(200, [], "hola")); }
+async fn Gotear(p: view I64) -> Result<String, I64> {
+    var c = await net.Open("127.0.0.1:{p}")?;
+    await edit c.Write("GET / HTTP/1.1\r\nHost: a\r\nX: ")?;
+    // Sin parar, hasta que llega la respuesta.
+    while (await task.Timeout(edit c.Ready(), 10)).IsNone() { await edit c.Write("x")?; }
+    return Ok((await edit c.ReadAll()?).Lines()[0]);
+}
+async fn Callar(p: view I64) -> Result<String, I64> {
+    var c = await net.Open("127.0.0.1:{p}")?;
+    return await edit c.ReadAll();
+}
+async fn Pedir(p: view I64) -> Result<String, I64> { return Ok((await http.GetAsync("http://127.0.0.1:{p}/"))?.Body); }
+async fn Programa() -> Result<(), I64> {
+    let server = http.Bind("127.0.0.1:0", maxConnections: 2, idleTimeoutMs: 300, requestTimeoutMs: 600)?;
+    let p = server.Port();
+    let cierre = server.Stopper();
+    region r(capacity: 0) {
+        let s = r.Spawn(http.Attend(move server, Hola));
+        let a = r.Spawn(Callar(p));
+        let b = r.Spawn(Gotear(p));
+        await task.Sleep(20);
+        var todas: Array<TaskHandle<Result<String, I64>>> = [];
+        for i in 0..<10 { Push(edit todas, r.Spawn(Pedir(p))); }
+        Print(await task.All(move todas));
+        Print(await move a);
+        Print(await move b);
+        cierre.Stop();
+        Print(await move s);
+    }
+    return Ok(());
+}
+fn Main() -> Result<(), I64> { return task.Run(Programa()); }

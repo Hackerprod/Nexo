@@ -1,0 +1,5 @@
+// D12 A08. Un trabajo se hace una vez.
+//! NX-E0202 `f`
+async fn Listo() -> I64 { return 1; }
+async fn Caso() { let f = Listo(); await move f; await move f; }
+fn Main() { }

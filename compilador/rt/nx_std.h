@@ -197,6 +197,7 @@ static inline const char *nx_error_text(int64_t code) {
     case -9603: return "https:// todavía no está disponible";
     case -9604: return "encabezado no válido";
     case -9605: return "demasiados encabezados";
+    case -9801: return "el canal está cerrado";
     default: return NULL;
     }
 }
@@ -226,6 +227,28 @@ static inline int64_t nx_app_fail(const nx_str *message) { return nx_note(messag
 static inline int64_t nx_app_note(const nx_str *message, int64_t code) { return nx_note(message, code); }
 /* `cli.Exit`: el código de salida y si el mensaje va a la salida normal. */
 static struct { int64_t status; bool out; } nx_exit = {1, false};
+/* Ctrl+C y la señal de terminar. 1: desde ahora avisa; 0: vuelve a cerrar el programa; 2: ¿lo han pedido?
+ * La segunda vez cierra sin esperar. */
+#ifdef NX_USE_app_interrupt
+#include <signal.h>
+static volatile sig_atomic_t nx_asked;
+#ifdef _WIN32
+static BOOL WINAPI nx_asked_now(DWORD which) { (void)which; if (nx_asked) return FALSE; nx_asked = 1; return TRUE; }
+#else
+static void nx_asked_now(int which) { nx_asked = 1; signal(which, SIG_DFL); }
+#endif
+static inline bool nx_app_interrupt(int64_t what) {
+    if (what == 2) return nx_asked != 0;
+    if (what == 1) nx_asked = 0;
+#ifdef _WIN32
+    SetConsoleCtrlHandler(nx_asked_now, what == 1);
+#else
+    signal(SIGINT, what == 1 ? nx_asked_now : SIG_DFL);
+    signal(SIGTERM, what == 1 ? nx_asked_now : SIG_DFL);
+#endif
+    return false;
+}
+#endif
 static inline int64_t nx_app_exit(const nx_str *text, int64_t status, bool out) {
     nx_exit.status = status;
     nx_exit.out = out;

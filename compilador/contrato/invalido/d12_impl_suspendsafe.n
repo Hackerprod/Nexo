@@ -1,0 +1,5 @@
+// D12 A39. Qué puede quedar abierto al esperar lo decide el compilador.
+//! NX-E0110 `SuspendSafe`
+struct Dato {}
+impl SuspendSafe for Dato {}
+fn Main() { }

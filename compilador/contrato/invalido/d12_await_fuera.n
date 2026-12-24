@@ -1,0 +1,5 @@
+// D12 A02. `await` solo se usa en una función `async`.
+//! NX-E1201 `await Listo()`
+async fn Listo() -> I64 { return 1; }
+fn Caso() -> I64 { let n = await Listo(); return n; }
+fn Main() { }

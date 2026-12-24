@@ -18,7 +18,11 @@ pub enum Ty {
     Adt(usize, Vec<T>),
     Closure(usize),
     Gen(u32, T),
+    /// Una llamada a una función `async` que dará un `T`. `true`: tiene prestado algo de quien la hizo.
+    Future(T, bool),
     Resource(&'static str),
+    /// Un `Mutex` abierto con `with … as`, hasta el final del bloque.
+    Held(T),
     /// Parámetro `idx` de la declaración genérica `owner`.
     Param(u32, u32),
     /// Tipo asociado `idx` del trait `tr` para `base`, que todavía es un parámetro.
@@ -55,9 +59,9 @@ impl Types {
         if let Some(i) = self.map.get(&t) { return *i; }
         let i = self.list.len() as T;
         let d = |x: &T| self.depth[*x as usize];
-        self.depth.push(1 + match &t { Ty::Array(e) | Ty::Gen(_, e) => d(e), Ty::Adt(_, a) => a.iter().map(d).max().unwrap_or(0), Ty::Assoc { base, .. } => d(base), Ty::Dyn(b) => b.iter().flat_map(RBound::types).map(|x| d(&x)).max().unwrap_or(0), _ => 0 });
+        self.depth.push(1 + match &t { Ty::Array(e) | Ty::Gen(_, e) | Ty::Future(e, _) | Ty::Held(e) => d(e), Ty::Adt(_, a) => a.iter().map(d).max().unwrap_or(0), Ty::Assoc { base, .. } => d(base), Ty::Dyn(b) => b.iter().flat_map(RBound::types).map(|x| d(&x)).max().unwrap_or(0), _ => 0 });
         let z = |x: &T| self.size[*x as usize];
-        self.size.push(1u32.saturating_add(match &t { Ty::Array(e) | Ty::Gen(_, e) => z(e), Ty::Adt(_, a) => a.iter().map(z).fold(0, u32::saturating_add), Ty::Assoc { base, .. } => z(base), Ty::Dyn(b) => b.iter().flat_map(RBound::types).map(|x| z(&x)).fold(0, u32::saturating_add), _ => 0 }));
+        self.size.push(1u32.saturating_add(match &t { Ty::Array(e) | Ty::Gen(_, e) | Ty::Future(e, _) | Ty::Held(e) => z(e), Ty::Adt(_, a) => a.iter().map(z).fold(0, u32::saturating_add), Ty::Assoc { base, .. } => z(base), Ty::Dyn(b) => b.iter().flat_map(RBound::types).map(|x| z(&x)).fold(0, u32::saturating_add), _ => 0 }));
         self.list.push(t.clone());
         self.map.insert(t, i);
         i
@@ -78,7 +82,7 @@ impl Types {
     fn mentions(&self, t: T, owner: u32) -> bool {
         match self.get(t) {
             Ty::Param(o, _) => *o == owner,
-            Ty::Array(e) => self.mentions(*e, owner),
+            Ty::Array(e) | Ty::Future(e, _) | Ty::Held(e) => self.mentions(*e, owner),
             Ty::Adt(_, a) => a.iter().any(|x| self.mentions(*x, owner)),
             Ty::Assoc { base, args, .. } => self.mentions(*base, owner) || args.iter().any(|x| self.mentions(*x, owner)),
             Ty::Dyn(b) => b.iter().flat_map(RBound::types).any(|x| self.mentions(x, owner)),
@@ -88,7 +92,7 @@ impl Types {
     pub fn has_param(&self, t: T) -> bool {
         match self.get(t) {
             Ty::Param(..) | Ty::Assoc { .. } => true,
-            Ty::Array(e) => self.has_param(*e),
+            Ty::Array(e) | Ty::Future(e, _) | Ty::Held(e) => self.has_param(*e),
             Ty::Adt(_, a) => a.iter().any(|x| self.has_param(*x)),
             Ty::Dyn(b) => b.iter().flat_map(RBound::types).any(|x| self.has_param(x)),
             _ => false,
@@ -106,6 +110,7 @@ impl Types {
             // No se puede despejar: se comprueba después de sustituir.
             (Ty::Assoc { base, .. }, _) if self.mentions(*base, owner) => true,
             (Ty::Array(a), Ty::Array(b)) => self.unify(*a, *b, owner, sol),
+            (Ty::Future(a, _), Ty::Future(b, _)) => self.unify(*a, *b, owner, sol),
             (Ty::Adt(d, a), Ty::Adt(e, b)) if d == e => a.iter().zip(b).all(|(x, y)| self.unify(*x, *y, owner, sol)),
             (Ty::Dyn(a), Ty::Dyn(b)) if a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.same_shape(y)) => {
                 a.iter().flat_map(RBound::types).zip(b.iter().flat_map(RBound::types)).all(|(x, y)| self.unify(x, y, owner, sol))

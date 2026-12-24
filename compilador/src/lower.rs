@@ -15,6 +15,7 @@ mod dynamic;
 mod matching;
 mod numbers;
 mod session;
+mod tasks;
 pub use session::{Ask, Body, Said, Subject, lower_session};
 use closures::ExpectedSig;
 
@@ -30,7 +31,7 @@ enum VarKind {
 #[derive(Clone, Debug)]
 struct Var { name: String, local: L, ty: T, kind: VarKind }
 
-struct Scope { vars: usize, cleanup: usize, borrows: usize, released: usize }
+struct Scope { marks: usize, vars: usize, cleanup: usize, borrows: usize, released: usize }
 
 #[derive(Clone, Debug)]
 struct Borrow { place: Place, excl: bool, why: &'static str, owner: Option<L> }
@@ -124,6 +125,21 @@ pub struct Lower<'c> {
     held: Vec<(usize, L, Place)>,
     /// Lo prestado como `dyn`, y de qué tipo es.
     wrapped: Vec<(L, T)>,
+    /// En una función `async`: dónde deja su resultado.
+    task: Option<L>,
+    /// Se llama a `std.task`.
+    lax: bool,
+    /// Los grupos de tareas de las regiones abiertas, y lo que esas tareas tienen prestado.
+    crews: Vec<tasks::Crew>,
+    spawned: Vec<(u32, Borrow)>,
+    /// Locales que tienen una constante.
+    fixed: std::collections::HashSet<L>,
+    /// A dónde apunta cada puntero sin sitio propio.
+    origins: std::collections::HashMap<L, L>,
+    /// Qué función ejecuta cada futuro, si se sabe.
+    futures: std::collections::HashMap<L, (F, Node)>,
+    /// Cuántas variables había al abrir cada ámbito.
+    marks: Vec<usize>,
     /// Lo que mira cada closure: su número, qué y dónde se nombra.
     loans: Vec<(usize, Place, Span)>,
 }
@@ -152,10 +168,21 @@ pub fn lower_fn(c: &mut Checker, f: usize, args: &[T], id: F) -> R<Func> {
     for p in &sig.params { params.push((p.name.clone(), p.mode, l.c.subst(p.ty, owner, &full).unwrap())); }
     if d.is_gen { l.gen_item = Some(ret); l.ret = Some(UNIT); } else { l.ret = Some(ret); }
     let n = l.params(&params, d.is_gen);
+    if d.is_async { l.task = Some(l.local(ret, false, None)); }
     let (mut func, draft) = l.body(d.body.as_ref().unwrap(), n)?;
     func.name = name;
     if d.is_gen { func.generator = Some(ret); func.ret = UNIT; }
-    if let Some(w) = &d.with { c.promises.push(Promise { who: if open { Node::Fn(f) } else { Node::Made(id) }, mask: crate::own::mask(Some(w)), at: At::With(module, w.clone()) }); }
+    if let Some(w) = &d.with {
+        for (op, items) in &w.ops {
+            let w = With { items: items.clone(), ops: vec![], span: w.span };
+            match op.name.as_str() {
+                "create" => c.promises.push(Promise { who: Node::Bits(crate::own::ALLOC), mask: crate::own::mask(Some(&w)), at: At::With(module, w) }),
+                "cancel" | "drop" if !open => c.late.entry(id).or_default().push((w, module)),
+                _ => {}
+            }
+        }
+        c.promises.push(Promise { who: if open { Node::Fn(f) } else { Node::Made(id) }, mask: crate::own::mask(Some(w)), at: At::With(module, w.clone()) });
+    }
     if open { c.drafts.insert(Node::Fn(f), draft); }
     Ok(func)
 }
@@ -184,7 +211,7 @@ pub fn lower_const(c: &mut Checker, k: usize) -> R<()> {
     let o = if v.ty == NEVER { Opnd::Const(Const::Unit) } else { l.own(v, value.span)? };
     l.at = value.span;
     if !l.dead { l.drops_to(0); l.emit(Inst::Ret(o)); }
-    let f = Func { name, params: 0, ret: t, locals: l.locals, code: l.code, locs: l.locs, generator: None };
+    let f = Func { name, params: 0, ret: t, locals: l.locals, code: l.code, locs: l.locs, generator: None, task: None };
     if let Some(s) = l.huge { return Err(c.diag(m, s, "NX-E0003", "el tipo de este valor es demasiado grande")); }
     crate::own::check(&f, &l.names)?;
     let file = c.modules[m].file;
@@ -199,6 +226,7 @@ fn has_effects(e: &Expr) -> bool {
         ExprKind::Str(p) => p.iter().any(|p| matches!(p, StrPart::Hole(e) if has_effects(e))),
         ExprKind::Array(v) => v.iter().any(has_effects),
         ExprKind::Field(e, _) | ExprKind::Try(e) | ExprKind::Neg(e) | ExprKind::Not(e) => has_effects(e),
+        ExprKind::Await(_) => true,
         ExprKind::Index(a, b) | ExprKind::Bin(_, a, b, _) => has_effects(a) || has_effects(b),
         ExprKind::Range { lo, hi, .. } => has_effects(lo) || has_effects(hi),
         ExprKind::Call(f, args) => has_effects(f) || args.iter().any(|a| has_effects(&a.value)),
@@ -209,7 +237,7 @@ fn has_effects(e: &Expr) -> bool {
 /// ¿Llama a algo? Lo que haga puede verse desde fuera.
 fn acts(e: &Expr) -> bool {
     match &e.kind {
-        ExprKind::Call(..) | ExprKind::If(..) | ExprKind::Match(..) | ExprKind::Try(_) => true,
+        ExprKind::Call(..) | ExprKind::If(..) | ExprKind::Match(..) | ExprKind::Try(_) | ExprKind::Await(_) => true,
         ExprKind::Str(p) => p.iter().any(|p| matches!(p, StrPart::Hole(e) if acts(e))),
         ExprKind::Array(v) => v.iter().any(acts),
         ExprKind::Field(e, _) | ExprKind::Neg(e) | ExprKind::Not(e) | ExprKind::Access(_, e) => acts(e),
@@ -246,6 +274,7 @@ impl<'c> Lower<'c> {
             c, module, file, env, locals: vec![], code: vec![], locs: vec![], at: Span::default(), vars: vec![], barrier: 0, cleanup: vec![],
             borrows: vec![], released: vec![], loops: vec![], targets: vec![], ret: None, gen_item: None, dead: false, first: None, tainted: false, captured: 0, building: false, depth: 0, block_vars: 0, changes_own: Default::default(), names: vec![], given: vec![], draft: Draft::default(), given_in: 0, huge: None, session: None, lost: vec![],
             regions: vec![], rows: vec![], all_rows: vec![], lent: vec![], held: vec![], wrapped: vec![], loans: vec![],
+            task: None, lax: false, crews: vec![], spawned: vec![], fixed: Default::default(), origins: Default::default(), futures: Default::default(), marks: vec![],
         }
     }
 
@@ -256,6 +285,12 @@ impl<'c> Lower<'c> {
     fn n(&self, t: T) -> String { self.c.tname(t) }
 
     fn put(&mut self, i: Inst) -> usize {
+        if let Inst::Ref(l, p) | Inst::Peek(l, p) = &i {
+            let (l, o) = (*l, self.root(p.base));
+            // Lo que cuelga del entorno de una closure no es de ninguna variable de aquí.
+            let env = &self.locals[o as usize];
+            if l != o && !(env.is_ref && env.name.is_none()) { self.origins.insert(l, o); }
+        }
         self.code.push(i);
         self.locs.push(Loc { file: self.file, start: self.at.start, end: self.at.end });
         self.code.len() - 1
@@ -364,15 +399,16 @@ impl<'c> Lower<'c> {
     fn br_false(&mut self, o: Opnd) -> usize { let h = self.here() + 1; self.emit(Inst::Br(o, h, u32::MAX)) }
 
     fn local(&mut self, ty: T, is_ref: bool, name: Option<String>) -> L {
-        if self.huge.is_none() && self.c.types.too_deep(ty) { self.huge = Some(self.at); }
+        if self.huge.is_none() && self.c.oversized(ty) { self.huge = Some(self.at); }
         self.locals.push(Local { ty, is_ref, name });
         self.locals.len() as L - 1
     }
     fn tmp(&mut self, ty: T) -> L { self.local(ty, false, None) }
     fn needs_drop(&mut self, t: T) -> bool {
+        if self.c.oversized(t) { return false; }
         match self.c.types.get(t).clone() {
-            Ty::String | Ty::Array(_) | Ty::Gen(..) | Ty::Resource(_) | Ty::Region(_) | Ty::Param(..) | Ty::Assoc { .. } | Ty::Dyn(_) => true,
-            Ty::Adt(a, _) if [self.c.special.regional, self.c.special.shared].contains(&Some(a)) => true,
+            Ty::String | Ty::Array(_) | Ty::Gen(..) | Ty::Future(..) | Ty::Held(_) | Ty::Resource(_) | Ty::Region(_) | Ty::Param(..) | Ty::Assoc { .. } | Ty::Dyn(_) => true,
+            Ty::Adt(a, _) if [self.c.special.regional, self.c.special.shared, self.c.special.common].contains(&Some(a)) => true,
             Ty::Adt(a, _) if let AdtBody::Handle(close) = &self.c.adts[a].decl.body => close.is_some(),
             Ty::Adt(..) if self.c.closes(t) => true,
             Ty::Adt(a, args) => (0..self.c.adts[a].parts.len()).any(|v| self.c.parts(a, &args, v).into_iter().any(|p| self.needs_drop(p))),
@@ -390,16 +426,14 @@ impl<'c> Lower<'c> {
     fn cval(&self, ty: T, c: Const) -> Val { Val { ty, k: VK::Const(c), temp: false } }
     fn never(&self) -> Val { Val { ty: NEVER, k: VK::Never, temp: false } }
 
-    fn drops_to(&mut self, mark: usize) {
-        for i in (mark..self.cleanup.len()).rev() { let l = self.cleanup[i]; self.emit(Inst::Drop(Place::local(l))); }
-    }
     fn end_temps(&mut self, mark: usize) {
         if !self.dead { self.drops_to(mark); }
         self.cleanup.truncate(mark);
     }
-    fn push_scope(&mut self) -> Scope { Scope { vars: self.vars.len(), cleanup: self.cleanup.len(), borrows: self.borrows.len(), released: self.released.len() } }
+    fn push_scope(&mut self) -> Scope { self.marks.push(self.vars.len()); Scope { marks: self.marks.len() - 1, vars: self.vars.len(), cleanup: self.cleanup.len(), borrows: self.borrows.len(), released: self.released.len() } }
     fn pop_scope(&mut self, s: Scope) {
         self.end_temps(s.cleanup);
+        self.marks.truncate(s.marks);
         self.vars.truncate(s.vars);
         self.borrows.truncate(s.borrows);
         self.released.truncate(s.released);
@@ -425,13 +459,14 @@ impl<'c> Lower<'c> {
         self.at = Span { start: b.span.end.saturating_sub(1), end: b.span.end };
         if !self.dead {
             match self.ret {
-                None | Some(UNIT) => { self.ret = Some(UNIT); self.drops_to(0); self.emit(Inst::Ret(Opnd::Const(Const::Unit))); }
+                None | Some(UNIT) => { self.ret = Some(UNIT); self.leave(Opnd::Const(Const::Unit)); }
                 Some(t) => return self.err(self.at, "NX-E1317", format!("falta `return` al final: la función devuelve `{}`", self.n(t))),
             }
         } else if self.code.is_empty() || self.jumps_to_end() {
             self.emit(Inst::Fault(Opnd::Const(Const::Str("código inalcanzable".into()))));
         }
-        let f = Func { name: String::new(), params, ret: self.ret.unwrap_or(UNIT), locals: self.locals, code: self.code, locs: self.locs, generator: None };
+        let (ret, task) = (self.ret.unwrap_or(UNIT), self.task.map(|result| crate::ir::Task { result, closer: None }));
+        let f = Func { name: String::new(), params, ret: if task.is_some() { UNIT } else { ret }, locals: self.locals, code: self.code, locs: self.locs, generator: task.map(|_| UNIT), task };
         if let Some(s) = self.huge { return Err(self.c.diag(self.module, s, "NX-E0003", "el tipo de este valor es demasiado grande")); }
         crate::own::check(&f, &self.names)?;
         let mut draft = self.draft;
@@ -458,7 +493,8 @@ impl<'c> Lower<'c> {
         let outer = std::mem::replace(&mut self.block_vars, self.vars.len());
         for s in &b.stmts {
             let before = (self.vars.len(), self.cleanup.len(), self.borrows.len(), self.released.len(), self.loops.len(), self.targets.len(), self.regions.len(), self.block_vars, self.depth);
-            if let Err(e) = self.stmt(s) { self.missed(e)?; self.skip(s, before); }
+            let marks = self.marks.len();
+            if let Err(e) = self.stmt(s) { self.missed(e)?; self.skip(s, before); self.marks.truncate(marks); let open = &self.regions; self.crews.retain(|c| c.open(open)); self.spawned.retain(|x| open.contains(&x.0)); }
         }
         self.block_vars = outer;
         self.depth -= 1;
@@ -522,6 +558,8 @@ impl<'c> Lower<'c> {
                 }
                 let t = v.ty;
                 let refs = self.c.has_refs(t);
+                if self.session.is_some() && matches!(self.c.types.get(t), Ty::Future(..)) { return self.err(value.span, "NX-E0006", "la consola todavía no guarda trabajos `async`").help2("hazlo en la misma entrada: `task.Run(F())`"); }
+                if refs && matches!(self.c.types.get(t), Ty::Future(..)) { self.no_loose(bm, value.span)?; }
                 let l = match v.k {
                     // El propio temporal pasa a ser la variable.
                     VK::Tmp(l) if self.locals[l as usize].name.is_none() => { self.cleanup.retain(|x| *x != l); self.locals[l as usize].name = Some(name.name.clone()); l }
@@ -535,6 +573,7 @@ impl<'c> Lower<'c> {
                 self.end_temps(cm);
                 if refs { for b in &mut self.borrows[bm..] { b.owner = Some(l); } } else { self.borrows.truncate(bm); }
                 if self.needs_drop(t) { self.cleanup.push(l); }
+                if *mutable { self.futures.remove(&l); }
                 self.vars.push(Var { name: name.name.clone(), local: l, ty: t, kind: if *mutable { VarKind::Var } else { VarKind::Let } });
                 return Ok(());
             }
@@ -542,7 +581,7 @@ impl<'c> Lower<'c> {
                 let (pl, t) = self.target_place(p, has_effects(v))?;
                 let val = self.expr(v, Some(t))?;
                 let val = self.fit(val, t, v.span)?;
-                if self.c.has_refs(t) { return self.err(v.span, "NX-E1104", "una closure que presta variables no puede guardarse en otra variable"); }
+                if self.c.has_refs(t) || self.c.has_refs(val.ty) { return self.no_refs(val.ty, v.span, "una closure que presta variables no puede guardarse en otra variable"); }
                 self.can_write(&pl, p.span)?;
                 let o = self.own(val, v.span)?;
                 self.at = s.span;
@@ -596,15 +635,14 @@ impl<'c> Lower<'c> {
                         if self.ret.is_none() { self.ret = Some(v.ty); }
                         let t = self.ret.unwrap();
                         let v = self.fit(v, t, e.span)?;
-                        if self.c.has_refs(t) { return self.err(e.span, "NX-E1104", "no se puede devolver una closure que presta variables locales").help2("captura con `copy` o `move`: `fn [copy x]() { … }`"); }
+                        if self.c.has_refs(t) { return self.no_refs(t, e.span, "no se puede devolver una closure que presta variables locales").map_err(|d| if d.help.is_some() { d } else { d.help("captura con `copy` o `move`: `fn [copy x]() { … }`") }); }
                         if v.ty == NEVER { self.end_temps(cm); return Ok(()); }
                         self.stays(v.ty, 0, e.span)?;
                         self.own(v, e.span)?
                     }
                 };
                 self.at = s.span;
-                self.drops_to(0);
-                self.emit(Inst::Ret(o));
+                self.leave(o);
                 self.dead = true;
             }
             StmtKind::Value(e) => {
@@ -618,7 +656,7 @@ impl<'c> Lower<'c> {
                 let ty = self.targets.last().unwrap().ty.unwrap_or(v.ty);
                 if self.targets.last().unwrap().ty.is_some() && v.ty != ty { return self.err(e.span, "NX-E1303", format!("esta rama entrega `{}` y la anterior `{}`", self.n(v.ty), self.n(ty))).help2("las dos ramas entregan el mismo tipo"); }
                 self.expect(&v, ty, e.span)?;
-                if self.c.has_refs(ty) { return self.err(e.span, "NX-E1104", "una closure que presta variables no puede salir de su bloque"); }
+                if self.c.has_refs(ty) { return self.no_refs(ty, e.span, "una closure que presta variables no puede salir de su bloque"); }
                 self.stays(ty, self.targets.last().unwrap().regions, e.span)?;
                 let dst = match self.targets.last().unwrap().dst { Some(d) => d, None => self.tmp(ty) };
                 let o = self.own(v, e.span)?;
@@ -634,10 +672,12 @@ impl<'c> Lower<'c> {
                 self.dead = true;
             }
             StmtKind::Yield(e) => {
+                if self.task.is_some() { return self.err(s.span, "NX-E1206", "una función `async` no produce valores con `yield`").help2("para entregar varios, envíalos por un `task.Channel`"); }
                 let Some(item) = self.gen_item else { return self.err(s.span, "NX-E1213", "`yield` solo se usa dentro de `gen fn`"); };
                 let v = self.expr(e, Some(item))?;
                 let v = self.fit(v, item, e.span)?;
                 let o = self.own(v, e.span)?;
+                self.no_guards(bm, s.span, "a entregar un valor")?;
                 self.end_temps(cm);
                 self.emit(Inst::Yield(o));
             }
@@ -692,7 +732,7 @@ impl<'c> Lower<'c> {
                 self.dead = true;
             }
             StmtKind::Match(e, arms) => { self.match_(e, arms, s.span, false, None)?; }
-            StmtKind::Region { name, capacity, body } => {
+            StmtKind::Region { name, capacity, executor, body } => {
                 if self.gen_item.is_some() { return self.err(s.span, "NX-E0006", "un generador todavía no puede abrir una región").help2("ábrela en quien lo recorre"); }
                 let v = self.expr(capacity, Some(I64))?;
                 self.expect(&v, I64, capacity.span)?;
@@ -707,15 +747,19 @@ impl<'c> Lower<'c> {
                 self.cleanup.push(l);
                 self.vars.push(Var { name: name.name.clone(), local: l, ty: t, kind: VarKind::Region });
                 self.regions.push(id);
+                let _ = executor;
+                if self.task.is_some() { self.open_crew(id); }
                 self.block(body)?;
                 self.regions.pop();
                 self.pop_scope(sc);
+                if self.task.is_some() { self.close_crew(); }
             }
             StmtKind::Guard { value, name, body } => {
                 let ExprKind::Call(f, args) = &value.kind else { return self.no_guard(value.span); };
                 let ExprKind::Field(b, n) = &f.kind else { return self.no_guard(value.span); };
-                if n.name != "PrepareUnique" { return self.no_guard(value.span); }
+                if !matches!(n.name.as_str(), "PrepareUnique" | "Lock") { return self.no_guard(value.span); }
                 let v = self.place_expr(b, true)?;
+                if n.name == "Lock" { return self.lock(v, value.span, args, name, body); }
                 let Ty::Adt(a, targs) = self.c.types.get(v.ty).clone() else { return self.no_guard(value.span); };
                 let shared = Some(a) == self.c.special.shared;
                 if Some(a) != self.c.special.table && !shared { return self.no_guard(value.span); }
@@ -739,6 +783,8 @@ impl<'c> Lower<'c> {
             StmtKind::Expr(e) => {
                 let v = self.expr(e, None)?;
                 self.dropped(e);
+                if matches!(self.c.types.get(v.ty), Ty::Future(..)) && !matches!(e.kind, ExprKind::Name(_)) { return self.err(e.span, "NX-E0114", "esto prepara un trabajo `async` y nadie lo hace").help2("espéralo con `await`, o guárdalo con `let` para lanzarlo o esperarlo después"); }
+                if self.is_handle(v.ty) && !matches!(e.kind, ExprKind::Name(_)) { return self.err(e.span, "NX-E0114", "nadie se queda con esta tarea, y soltarla pide que acabe").help2("guárdala: `let h = …`, y espérala con `await move h`"); }
                 if let Ty::Adt(a, _) = self.c.types.get(v.ty) && *a == self.c.result && !matches!(e.kind, ExprKind::Name(_)) {
                     return self.err(e.span, "NX-E0114", "este `Result` puede ser un error y nadie lo mira").help2("añade `?` para propagarlo, usa `match`, o guárdalo con `let`");
                 }
@@ -750,7 +796,7 @@ impl<'c> Lower<'c> {
         Ok(())
     }
 
-    fn no_guard<X>(&self, s: Span) -> Out<X> { self.err(s, "NX-E0102", "`with … as` abre una vista exclusiva, y esto no la da").help2("sobre una tabla o un `Shared`: `with x.PrepareUnique() as v { … }`") }
+    fn no_guard<X>(&self, s: Span) -> Out<X> { self.err(s, "NX-E0102", "`with … as` abre una vista exclusiva, y esto no la da").help2("sobre una tabla o un `Shared`: `with x.PrepareUnique() as v { … }`; sobre un `Mutex`: `with m.Lock() as v { … }`") }
 
     /// Al soltar una closure con `Drop(f)` terminan sus préstamos, hasta el final de este bloque.
     fn dropped(&mut self, e: &Expr) {
@@ -844,7 +890,7 @@ impl<'c> Lower<'c> {
             let (n, c) = (self.tmp(I64), self.tmp(BOOL));
             // Mientras se recorre nadie la alarga ni la acorta: se mira una vez y basta. Un
             // generador se para a mitad, y su marco no puede tener dos listas con lo mismo.
-            let once = self.gen_item.is_none() && self.session.is_none();
+            let once = self.gen_item.is_none() && self.task.is_none() && self.session.is_none();
             if once {
                 let h = self.tmp(ty);
                 self.emit(Inst::Peek(h, pl));
@@ -953,7 +999,8 @@ impl<'c> Lower<'c> {
             None => Ok(()),
         }
     }
-    fn active(&self) -> impl Iterator<Item = &Borrow> { self.borrows.iter().filter(|b| b.owner.is_none_or(|o| !self.released.contains(&o))) }
+    fn active(&self) -> impl Iterator<Item = &Borrow> { self.borrows.iter().chain(self.spawned.iter().map(|x| &x.1)).filter(|b| self.live(b)) }
+    fn live(&self, b: &Borrow) -> bool { b.owner.is_none_or(|o| !self.released.contains(&o)) }
     fn intact(&self, p: &Place, s: Span) -> Out<()> {
         if !self.lost.contains(&p.base) { return Ok(()); }
         self.err(s, "NX-E0202", format!("`{}` se perdió al fallar una entrada anterior", self.lname(p.base))).help2("vuelve a declararla con `let` o `var`")
@@ -1151,7 +1198,8 @@ impl<'c> Lower<'c> {
         match v.k {
             VK::Place(p) => p,
             VK::Tmp(l) => Place::local(l),
-            VK::Const(c) => { let l = self.owned_tmp(v.ty); self.emit(Inst::Const(l, c)); Place::local(l) }
+            // Una constante no se suelta, así que vale mientras dure la función.
+            VK::Const(c) => { let l = self.tmp(v.ty); self.emit(Inst::Const(l, c)); self.fixed.insert(l); Place::local(l) }
             VK::Never => Place::local(self.tmp(UNIT)),
         }
     }
@@ -1191,6 +1239,11 @@ impl<'c> Lower<'c> {
 
     fn expect(&mut self, v: &Val, t: T, s: Span) -> Out<()> {
         if v.ty == t || v.ty == NEVER || t == NEVER && self.tainted { return Ok(()); }
+        // La biblioteca de tareas espera lo que recibe: no guarda nada más allá de la llamada.
+        if let (Ty::Future(a, true), Ty::Future(b, false)) = (self.c.types.get(v.ty), self.c.types.get(t)) {
+            if a == b && self.lax { return Ok(()); }
+            if a == b { return self.no_refs(v.ty, s, ""); }
+        }
         if let Ty::Region(k) = *self.c.types.get(v.ty) && k > 0 {
             let r = self.c.regions[k as usize - 1].clone();
             return self.err(s, "NX-E1104", format!("esto se crea en la región `{r}`, que acaba antes que lo que se espera aquí")).help2(&format!("créalo en `{}`, o saca una copia con `ToArray()`", self.n(t)));
@@ -1216,14 +1269,17 @@ impl<'c> Lower<'c> {
             else { d })
     }
 
+    fn here_region(&mut self) { self.c.region_here = self.regions.last().map(|k| self.c.types.add(Ty::Region(*k))); }
     fn ty(&mut self, t: &Type) -> Out<T> {
         let env = self.env.clone();
+        self.here_region();
         let t = self.c.ty(t, &TyEnv { module: self.module, names: &env.names })?;
         Ok(self.c.subst(t, env.owner, &env.args).unwrap_or(t))
     }
     /// Argumentos de tipo escritos para una declaración.
     fn targs(&mut self, owner: u32, ts: &[Type], s: Span, what: &str) -> Out<Vec<T>> {
         let env = self.env.clone();
+        self.here_region();
         let (v, left) = self.c.generic_args(owner, 0, ts, &TyEnv { module: self.module, names: &env.names }, s, what)?;
         if let Some((n, _)) = left.first() { return self.err(n.span, "NX-E0102", format!("`{what}` no tiene un parámetro `{}`", n.name)); }
         Ok(v.into_iter().map(|t| self.c.subst(t, env.owner, &env.args).unwrap_or(t)).collect())
@@ -1293,7 +1349,8 @@ impl<'c> Lower<'c> {
                         return self.err(e.span, "NX-E0103", "no sé de qué tipo es este `[]`").help2("escribe el tipo: `var xs: Array<I64> = []`");
                     }
                 }
-                let snap: Vec<bool> = (0..items.len()).map(|i| items[i + 1..].iter().any(has_effects)).collect();
+                // ¿Hace algo alguno de los que van detrás?
+                let last = items.iter().rposition(has_effects).unwrap_or(0);
                 let mut ops = vec![];
                 for (i, x) in items.iter().enumerate() {
                     let v = self.expr(x, el)?;
@@ -1304,8 +1361,8 @@ impl<'c> Lower<'c> {
                         }
                         None => { if v.ty != NEVER { el = Some(v.ty); } v }
                     };
-                    if self.c.has_refs(v.ty) { return self.err(x.span, "NX-E1104", "una closure que presta variables no puede guardarse en un Array"); }
-                    ops.push(self.held(v, snap[i], x.span)?);
+                    if self.c.has_refs(v.ty) { return self.no_refs(v.ty, x.span, "una closure que presta variables no puede guardarse en un Array"); }
+                    ops.push(self.held(v, i < last, x.span)?);
                 }
                 let t = self.c.array(el.unwrap_or(UNIT));
                 for o in &ops { self.release(o); }
@@ -1350,11 +1407,13 @@ impl<'c> Lower<'c> {
                     let l = self.owned_tmp(v.ty);
                     self.at = e.span;
                     let p = p.clone();
+                    if p.proj.is_empty() && let Some(f) = self.futures.get(&p.base).copied() { self.futures.insert(l, f); }
                     self.emit(Inst::Take(l, p));
                     self.val(v.ty, l)
                 }
             },
             ExprKind::Try(x) => self.try_(x, e, want)?,
+            ExprKind::Await(x) => self.await_(x, e, want)?,
             ExprKind::Neg(x) => {
                 if let ExprKind::Int(n) = x.kind { return self.int(-n, e.span, want); }
                 if let ExprKind::Float(f) = x.kind { let t = want.filter(|t| self.c.types.is_float(*t)).unwrap_or(F64); return Ok(self.cval(t, Const::Float(-f))); }
@@ -1673,6 +1732,8 @@ impl<'c> Lower<'c> {
         let (is_res, ok, args) = match self.c.types.get(v.ty).clone() {
             Ty::Adt(a, r) if a == self.c.result => (true, r[0], r),
             Ty::Adt(a, r) if a == self.c.option => (false, r[0], r),
+            Ty::Adt(a, _) if Some(a) == self.c.special.outcome => return self.err(e.span, "NX-E1210", "una tarea puede acabar cancelada, y `?` no dice qué hacer entonces").help2("míralo con `match`: `Completed(move r) => { … }, Cancelled => { … }`"),
+            Ty::Future(..) => return self.err(x.span, "NX-E0102", "este trabajo `async` todavía no se ha hecho").help2("primero `await`: `await F()?` espera y después propaga el error"),
             _ => return self.err(x.span, "NX-E0102", format!("`?` se usa con `Result` u `Option`, y hay `{}`", self.n(v.ty))),
         };
         let name = if is_res { "Result" } else { "Option" };
@@ -1706,8 +1767,7 @@ impl<'c> Lower<'c> {
         let r = self.tmp(ret);
         let payload = if is_res { let x = self.tmp(args[1]); self.emit(Inst::Take(x, Place { base: l, proj: vec![Proj::Payload(bad, 0)] })); vec![Opnd::Local(x)] } else { vec![] };
         self.emit(Inst::MakeEnum(r, bad, payload));
-        self.drops_to(0);
-        self.emit(Inst::Ret(Opnd::Local(r)));
+        self.leave(Opnd::Local(r));
         self.patch(go);
         let o = self.owned_tmp(ok);
         self.emit(Inst::Take(o, Place { base: l, proj: vec![Proj::Payload(good, 0)] }));
@@ -1777,7 +1837,9 @@ impl<'c> Lower<'c> {
         if self.c.fns[f].decl.is_gen { return self.err(s, "NX-E0102", "un generador no se puede pasar como función"); }
         let full: Vec<_> = targs.iter().map(|t| Some(*t)).collect();
         let params: Vec<_> = sig.params.iter().map(|p| (p.mode, self.c.subst(p.ty, o, &full).unwrap())).collect();
-        let ret = self.c.subst(sig.ret, o, &full).unwrap();
+        let mut ret = self.c.subst(sig.ret, o, &full).unwrap();
+        let is_async = self.c.fns[f].decl.is_async;
+        if is_async { let held = params.iter().any(|(m, t)| by_ref(&self.c.types, *m, *t)); ret = self.c.types.add(Ty::Future(ret, held)); }
         let id = self.c.closures.len();
         let func = self.c.funcs.len() as F;
         self.c.closures.push(ClosureInfo { params: params.clone(), ret, caps: vec![], mutates: false, func });
@@ -1794,11 +1856,11 @@ impl<'c> Lower<'c> {
         }
         let r = w.tmp(ret);
         let ext = w.c.external(f, targs);
-        let i = match ext { Some(x) => x.call(r, args), None => { let g = w.c.instance(f, targs.to_vec()); Inst::Call(r, g, args) } };
+        let i = match ext { Some(x) => x.call(r, args), None => { let g = w.c.instance(f, targs.to_vec()); if is_async { Inst::MakeFuture(r, g, args) } else { Inst::Call(r, g, args) } } };
         w.emit(i);
         w.emit(Inst::Ret(Opnd::Local(r)));
         let (locals, code, locs) = (w.locals, w.code, w.locs);
-        let fun = Func { name: format!("{}.valor", self.c.fns[f].decl.name.name), params: params.len() as u32 + 1, ret, locals, code, locs, generator: None };
+        let fun = Func { name: format!("{}.valor", self.c.fns[f].decl.name.name), params: params.len() as u32 + 1, ret, locals, code, locs, generator: None, task: None };
         self.c.funcs[func as usize] = Some(fun);
         let l = self.tmp(ct);
         self.emit(Inst::MakeClosure(l, vec![]));
@@ -2070,6 +2132,7 @@ impl<'c> Lower<'c> {
     }
     #[allow(clippy::too_many_arguments)]
     fn method_on(&mut self, mut v: Val, b: &Expr, n: &Ident, targs: Vec<T>, args: &[Arg], e: &Expr, want: Option<T>, recv: Mode, only: Option<(usize, Vec<T>)>, snapshot: bool) -> Out<Val> {
+        if let Some(r) = self.region_call(v.clone(), n, args, e)? { return Ok(r); }
         if self.is_table(v.ty) || self.is_view(v.ty) {
             if n.name == "Row" {
                 let [Arg { label: None, value }] = args else { return self.err(e.span, "NX-E0111", "`Row` lleva un argumento: el número de la fila"); };
@@ -2172,6 +2235,7 @@ impl<'c> Lower<'c> {
         let (sig, o, d) = (self.c.fns[f].sig.clone(), self.c.fns[f].owner, self.c.fns[f].decl.clone());
         let mark = self.borrows.len();
         let skip = usize::from(recv.is_some());
+        let want = if d.is_async { want.and_then(|w| match self.c.types.get(w) { Ty::Future(t, _) => Some(*t), _ => None }) } else { want };
         if let Some(w) = want && !d.is_gen {
             // Una pista: si no encaja, el error saldrá al comparar el resultado.
             let mut s2 = sol.clone();
@@ -2190,9 +2254,12 @@ impl<'c> Lower<'c> {
             for l in args.iter().filter_map(|a| a.label.as_ref()) { if let Some(i) = params.iter().position(|p| p.0 == l.name) { x.borrow_mut().labels.entry((self.file, l.span.start)).or_insert((spoken, skip + i)); } }
         }
         let module = self.c.fns[spoken].module;
-        out.extend(self.args_gen(&params, &defaults, module, o, &mut sol, args, e.span)?);
-        self.borrows.truncate(mark);
+        let lax = std::mem::replace(&mut self.lax, self.c.modules[self.c.fns[f].module].name == "std.task");
+        let given = self.args_gen(&params, &defaults, module, o, &mut sol, args, e.span);
+        self.lax = lax;
+        out.extend(given?);
         let modes: Vec<_> = sig.params.iter().map(|p| p.mode).collect();
+        if d.is_async { self.keep_borrows(mark, &out, &modes, e.span)?; } else { self.borrows.truncate(mark); }
         self.conflicts(&out, &modes, e.span)?;
         let names = self.c.owners[o as usize].names.clone();
         for (i, s) in sol.iter().enumerate() {
@@ -2208,7 +2275,8 @@ impl<'c> Lower<'c> {
     fn invoke(&mut self, f: usize, ts: Vec<T>, out: Vec<IArg>, s: Span) -> Out<Val> {
         let (sig, o, d) = (self.c.fns[f].sig.clone(), self.c.fns[f].owner, self.c.fns[f].decl.clone());
         let sol: Vec<_> = ts.iter().map(|t| Some(*t)).collect();
-        let ret = self.c.subst(sig.ret, o, &sol).unwrap();
+        let mut ret = self.c.subst(sig.ret, o, &sol).unwrap();
+        if d.is_async { let held = self.holds(&out, &ts); ret = self.c.types.add(Ty::Future(ret, held)); }
         for a in &out { if let IArg::Val(v) = a { self.release(v); } }
         self.at = s;
         if d.external.is_some() {
@@ -2218,11 +2286,16 @@ impl<'c> Lower<'c> {
                 ("region_room", [IArg::Ref(xs), IArg::Val(n)]) => Some(Inst::Room(0, xs.clone(), n.clone())),
                 ("region_left", [IArg::Ref(r)]) => Some(Inst::Left(0, r.clone())),
                 ("shared_alone", [IArg::Ref(x)]) => Some(Inst::Alone(0, x.clone())),
+                ("task_fetch", [IArg::Val(id)]) => Some(Inst::Fetch(0, id.clone())),
+                ("task_finish", [IArg::Ref(f)]) => Some(Inst::Finish(0, f.clone())),
+                ("task_advance", [IArg::Ref(f)]) => { self.emit(Inst::Runs(None, false)); Some(Inst::Poll(0, f.clone())) }
+                ("task_keep", [IArg::Val(id), IArg::Val(f)]) => { self.emit(Inst::Keep(id.clone(), f.clone())); return Ok(self.cval(UNIT, Const::Unit)); }
+                ("task_pause", []) => { self.emit(Inst::Yield(Opnd::Const(Const::Unit))); return Ok(self.cval(UNIT, Const::Unit)); }
                 _ => None,
             };
             if let Some(mut i) = i {
                 let l = self.owned_tmp(ret);
-                if let Inst::MakeRegional(to, _) | Inst::Room(to, ..) | Inst::Left(to, _) | Inst::Alone(to, _) = &mut i { *to = l; }
+                if let Inst::MakeRegional(to, _) | Inst::Room(to, ..) | Inst::Left(to, _) | Inst::Alone(to, _) | Inst::Fetch(to, _) | Inst::Finish(to, _) | Inst::Poll(to, _) = &mut i { *to = l; }
                 self.emit(i);
                 return Ok(self.val(ret, l));
             }
@@ -2238,7 +2311,7 @@ impl<'c> Lower<'c> {
         }
         if d.is_gen && ts.iter().any(|t| self.c.region_in(*t, &|_| true).is_some()) { return self.err(s, "NX-E1110", "un generador no puede guardar algo que vive en una región").help2("dale una copia: `xs.ToArray()`"); }
         if d.is_gen && ts.iter().any(|t| self.c.has_refs(*t)) { return self.err(s, "NX-E1110", "un generador no puede guardar una closure que presta variables").help2("captura con `copy` o `move`"); }
-        if ts.iter().any(|t| self.c.types.too_deep(*t)) { return self.err(s, "NX-E0003", format!("`{}` se usa aquí con un tipo demasiado grande: ¿se llama a sí misma con tipos cada vez mayores?", d.name.name)); }
+        if ts.iter().any(|t| self.c.oversized(*t)) { return self.err(s, "NX-E0003", format!("`{}` se usa aquí con un tipo demasiado grande: ¿se llama a sí misma con tipos cada vez mayores?", d.name.name)); }
         if let Some(g) = self.dyn_method(f, &ts) {
             let tr = self.c.trait_of(f).unwrap();
             let n = format!("llama a `{}.{}`, y ese trait no lo promete: escríbelo en su firma con `with`", self.c.traits[tr].name, d.name.name);
@@ -2247,10 +2320,12 @@ impl<'c> Lower<'c> {
             self.emit(Inst::Call(l, g, out));
             return Ok(self.val(ret, l));
         }
+        let mut node = Node::Fn(f);
         if d.body.is_some() {
             let known = self.env.open && !ts.is_empty() && ts.iter().all(|t| !self.c.types.has_param(*t) && self.c.portable(*t));
-            let node = if known { self.c.needs.push((f, ts.clone())); Node::Needs(self.c.needs.len() - 1) } else { Node::Fn(f) };
-            self.draft.calls.push((node, s));
+            node = if known { self.c.needs.push((f, ts.clone())); Node::Needs(self.c.needs.len() - 1) } else { Node::Fn(f) };
+            // Preparar el trabajo no lo hace: cuenta donde se espere o se lance.
+            if !d.is_async { self.draft.calls.push((node, s)); }
         }
         if d.body.is_none() && let Some(tr) = self.c.trait_of(f) {
             // Lo que cumple el lenguaje: aritmética de números y generadores.
@@ -2277,6 +2352,7 @@ impl<'c> Lower<'c> {
             return Ok(self.val(gt, l));
         }
         let l = self.owned_tmp(ret);
+        if d.is_async { if d.body.is_some() { self.futures.insert(l, (id, node)); } self.emit(Inst::MakeFuture(l, id, out)); return Ok(self.val(ret, l)); }
         self.emit(Inst::Call(l, id, out));
         Ok(self.val(ret, l))
     }

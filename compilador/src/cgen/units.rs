@@ -41,12 +41,15 @@ pub fn units(p: &Program, limit: usize) -> Option<Vec<String>> {
     let mut externs = vec![];
     for n in &pieces.externs { externs.push(declaration(n)?); }
     for (i, n) in pieces.externs.iter().enumerate() { names.insert(n, Id::Extern(i)); }
-    // Lo que C llama para llegar a una closure va con ella.
+    // Lo que C llama para llegar a una closure, y lo que suelta un marco, van con su función.
+    let mut used = HashSet::new();
     for f in &pieces.funcs[p.funcs.len()..] {
         let mut of = None;
         words(&f.body, |w, _| if let (None, Some(Id::Func(i))) = (of, names.get(w)) { of = Some(*i); });
         homes.push(of.map_or(0, |i| homes[i]));
-        stable.push(format!("nt_{}", of.map_or(&f.name, |i| &stable[i])));
+        let mut name = format!("nt_{}", of.map_or(&f.name, |i| &stable[i]));
+        while !used.insert(name.clone()) { name.push('_'); }
+        stable.push(name);
     }
     let split = Split { pieces: &pieces, names, stable, externs };
 
@@ -95,7 +98,7 @@ fn homes(p: &Program) -> Vec<u32> {
     while let Some(f) = todo.pop_front() {
         let made = |l: L| match p.types[p.funcs[f].locals[l as usize].ty as usize] { TyDef::Gen { func, .. } | TyDef::Closure { func, .. } => Some(func), _ => None };
         for i in &p.funcs[f].code {
-            let to = match i { Inst::Call(_, g, _) => Some(*g), Inst::MakeGen(l, _) | Inst::MakeClosure(l, _) => made(*l), _ => None };
+            let to = match i { Inst::Call(_, g, _) | Inst::MakeFuture(_, g, _) => Some(*g), Inst::MakeGen(l, _) | Inst::MakeClosure(l, _) => made(*l), _ => None };
             if let Some(g) = to && homes[g as usize].is_none() { homes[g as usize] = homes[f]; todo.push_back(g as usize); }
         }
     }
@@ -214,7 +217,7 @@ fn words<'t>(text: &'t str, mut each: impl FnMut(&'t str, usize)) {
             c if word(c) => {
                 let from = i;
                 while i < b.len() && word(b[i]) { i += 1; }
-                if matches!(c, b'n' | b'f' | b's' | b'd' | b'G' | b'S' | b'P') && i - from > 1 { each(&text[from..i], from); }
+                if matches!(c, b'n' | b'e' | b'f' | b's' | b'd' | b'G' | b'K' | b'P' | b'Q' | b'S') && i - from > 1 { each(&text[from..i], from); }
             }
             _ => i += 1,
         }

@@ -95,6 +95,7 @@ impl Checker {
         let fail = |c: &Self, s, what: String| Err(c.diag(m, s, "NX-E1603", what));
         let quit = |r: Result<(), Box<Diag>>| r.map_err(|e| e.help(format!("si `{}` no es para Python, quítale el `pub`; si solo la usa otro código de Nexo, ponla en otro módulo", d.name.name)));
         if d.name.name == "NexoError" { return fail(self, d.name.span, "`NexoError` es en Python la excepción del módulo: la función necesita otro nombre".into()); }
+        if d.is_async { return quit(fail(self, d.name.span, "Python no puede llamar a una función `async`".into())); }
         if d.is_gen { return quit(fail(self, d.name.span, "Python no puede llamar a un generador".into())); }
         if !d.generics.is_empty() { return quit(fail(self, d.name.span, "Python no puede llamar a una función genérica: no sabría con qué tipos".into())); }
         for (p, w) in sig.params.iter().zip(&d.params) {

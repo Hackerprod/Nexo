@@ -1,0 +1,18 @@
+// F5. `task.Run` dentro de otro trabajo hace el suyo entero, con sus tareas y sus tiempos, sin mezclarse con los de fuera.
+//> 9
+use std.task
+async fn Dentro(n: view I64) -> I64 {
+    region r(capacity: 0) { let a = r.Spawn(task.Sleep(5)); await task.Yield(); await move a; }
+    return n * 2;
+}
+fn Normal(n: view I64) -> I64 { return task.Run(Dentro(n)); }
+async fn Otra() -> I64 { await task.Sleep(1); return 1; }
+async fn Fuera() -> I64 {
+    region r(capacity: 0) {
+        let o = r.Spawn(Otra());
+        await task.Yield();
+        let x = Normal(4);
+        return x + (match await move o { Completed(n) => { value: n; }, Cancelled => { value: 100; } });
+    }
+}
+fn Main() { Print(task.Run(Fuera())); }

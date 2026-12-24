@@ -81,6 +81,13 @@ pub enum TyDef {
     Closure { func: F, caps: Vec<(String, CapMode, T)> },
     /// Marco de un generador creado con `MakeGen`; `Next` lo reanuda.
     Gen { func: F, item: T },
+    /// Llamada a una función `async` que todavía no ha acabado: su marco, sin decir de qué función es.
+    /// Da un valor de este tipo.
+    Future(T),
+    /// Un valor en memoria aparte que varios tienen y cualquiera cambia: `Lock` lo abre.
+    Common(T),
+    /// Un `Common` abierto: `Field(0)` es el valor. Soltarlo lo cierra.
+    Held(T),
     /// Recurso opaco (dos I64: número y etiqueta; número 0 = vacío) con destructor por nombre.
     Resource(String),
     /// Bloque de memoria de una `region`. Soltarlo lo devuelve entero.
@@ -117,7 +124,7 @@ pub enum Opnd {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Proj {
-    /// Campo de un struct, captura de una closure o variable de un generador parado.
+    /// Campo de un struct, captura de una closure, variable de un generador parado, o valor de un `Held` o de un `Common`.
     Field(u32),
     /// Comprueba límites; fuera de rango es un fallo.
     Index(Opnd),
@@ -203,6 +210,23 @@ pub enum Inst {
     MakeArray(L, Vec<Opnd>),
     MakeClosure(L, Vec<Arg>),
     MakeGen(L, Vec<Arg>),
+    /// Marco de una función `async` con sus parámetros. No ejecuta nada.
+    MakeFuture(L, F, Vec<Arg>),
+    /// Avanza un futuro hasta que se pare o acabe. El destino, Bool, dice si se paró.
+    Poll(L, Place),
+    /// Saca el resultado de un futuro que acabó y libera su marco.
+    Finish(L, Place),
+    /// Guarda un futuro (el segundo) en la tarea con ese número, o lo vuelve a sacar.
+    Keep(Opnd, Opnd),
+    Fetch(L, Opnd),
+    /// Aquí se ejecuta el cuerpo de esta función `async`, o el de una que no se sabe, y con `true`
+    /// además hay que esperarla. No hace nada: es para los contratos.
+    Runs(Option<F>, bool),
+    /// Abre un `Common`: el destino es un `Held`, que no cuenta como otro que lo tiene. Fallo si ya
+    /// estaba abierto aquí.
+    Lock(L, Place),
+    /// Deja de tener un `Common`. Bool: era el último, y entonces sigue en su sitio para soltarlo.
+    Last(L, Place),
     /// ¿El lugar tiene un valor? Falso solo si se movió o se soltó. En un tipo sin `close`
     /// puede decir que sí aunque esté vacío, y entonces sus partes también lo están.
     Live(L, Place),
@@ -262,6 +286,16 @@ pub struct Func {
     pub locs: Vec<Loc>,
     /// `Some(item)` si es un generador: se crea con MakeGen y sus params van al marco.
     pub generator: Option<T>,
+    /// Si es `async`. También es un generador, que entrega `()` cada vez que se para.
+    pub task: Option<Task>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Task {
+    /// El local donde deja su resultado.
+    pub result: L,
+    /// Quien suelta su marco, si dentro hay algo con limpieza propia (`hooks.rs`).
+    pub closer: Option<F>,
 }
 
 #[derive(Clone, Debug)]
@@ -294,7 +328,7 @@ pub fn needs_drop(types: &[TyDef], t: T) -> bool {
         TyDef::Unit | TyDef::Bool | TyDef::Int(_) | TyDef::F32 | TyDef::F64 => false,
         TyDef::Handle { close, .. } => close.is_some(),
         // Un array rompe los ciclos de tipos recursivos, así que esto siempre termina.
-        TyDef::String | TyDef::Array(_) | TyDef::Resource(_) | TyDef::Gen { .. } | TyDef::Region | TyDef::Regional(_) | TyDef::Shared(_) => true,
+        TyDef::String | TyDef::Array(_) | TyDef::Resource(_) | TyDef::Gen { .. } | TyDef::Region | TyDef::Regional(_) | TyDef::Shared(_) | TyDef::Future(_) | TyDef::Common(_) | TyDef::Held(_) => true,
         TyDef::Struct { fields, close, .. } => *close || fields.iter().any(|(_, t)| needs_drop(types, *t)),
         TyDef::Enum { variants, close, .. } => {
             *close || variants.iter().any(|(_, p)| p.iter().any(|t| needs_drop(types, *t)))
@@ -317,7 +351,7 @@ pub fn layout(types: &[TyDef], t: T) -> (u64, u64) {
         TyDef::Unit | TyDef::Bool => (1, 1),
         TyDef::Int(k) => (u64::from(k.bits() / 8), u64::from(k.bits() / 8)),
         TyDef::F32 => (4, 4),
-        TyDef::F64 | TyDef::Gen { .. } | TyDef::Handle { .. } | TyDef::Region | TyDef::Shared(_) => (8, 8),
+        TyDef::F64 | TyDef::Gen { .. } | TyDef::Handle { .. } | TyDef::Region | TyDef::Shared(_) | TyDef::Future(_) | TyDef::Common(_) | TyDef::Held(_) => (8, 8),
         TyDef::String | TyDef::Array(_) => (24, 8),
         TyDef::Regional(_) => (32, 8),
         TyDef::Resource(_) => (16, 8),
@@ -353,7 +387,7 @@ impl Inst {
         match self {
             Const(l, _) | Copy(l, _) | Take(l, _) | Ref(l, _) | Bin(l, ..) | Un(l, ..) | Cast(l, ..) | Trunc(l, ..) | Eq(l, ..) | Cmp(l, ..)
             | Hash(l, _) | Format(l, _) | Concat(l, _) | MakeStruct(l, _) | MakeEnum(l, ..) | MakeArray(l, _) | MakeClosure(l, _)
-            | Peek(l, _) | Gather(l, _) | Wrap(l, ..) | OpenRegion(l, _) | MakeRegional(l, _) | Room(l, ..) | Left(l, _) | MakeGen(l, _) | Live(l, _) | Alone(l, _) | Tag(l, _) | Call(l, ..) | CallExt(l, ..) | CallC(l, ..) | Next(l, _) | Len(l, _) | Pop(l, _) => Some(*l),
+            | Peek(l, _) | Gather(l, _) | Wrap(l, ..) | OpenRegion(l, _) | MakeRegional(l, _) | Room(l, ..) | Left(l, _) | MakeFuture(l, ..) | Poll(l, _) | Finish(l, _) | Fetch(l, _) | Lock(l, _) | Last(l, _) | MakeGen(l, _) | Live(l, _) | Alone(l, _) | Tag(l, _) | Call(l, ..) | CallExt(l, ..) | CallC(l, ..) | Next(l, _) | Len(l, _) | Pop(l, _) => Some(*l),
             Store(p, _) if p.proj.is_empty() => Some(p.base),
             _ => None,
         }
@@ -363,9 +397,10 @@ impl Inst {
         use Inst::*;
         let f = &mut |p: &Place, _: bool| f(p.base);
         match self {
-            Store(_, o) | Cast(_, o, _) | Trunc(_, o, _) | Ret(o) | Yield(o) | Fault(o) | Push(_, o) | OpenRegion(_, o) | Room(_, _, o) => o.visit(f),
+            Store(_, o) | Cast(_, o, _) | Trunc(_, o, _) | Ret(o) | Yield(o) | Fault(o) | Push(_, o) | OpenRegion(_, o) | Room(_, _, o) | Fetch(_, o) => o.visit(f),
+            Keep(a, b) => { a.visit(f); b.visit(f); }
             MakeStruct(_, v) | MakeEnum(_, _, v) | MakeArray(_, v) => for o in v { o.visit(f); },
-            MakeClosure(_, a) | MakeGen(_, a) | Call(_, _, a) | CallExt(_, _, a) | CallC(_, _, a) => for a in a { if let Arg::Val(o) = a { o.visit(f); } },
+            MakeClosure(_, a) | MakeGen(_, a) | MakeFuture(_, _, a) | Call(_, _, a) | CallExt(_, _, a) | CallC(_, _, a) => for a in a { if let Arg::Val(o) = a { o.visit(f); } },
             _ => {}
         }
     }
@@ -375,18 +410,19 @@ impl Inst {
         use Inst::*;
         let args = |a: &[Arg], f: &mut dyn FnMut(&Place, bool)| for a in a { match a { Arg::Val(o) => o.visit(f), Arg::Ref(p) => p.visit(f) } };
         match self {
-            Const(..) | Drop(_) | Jump(_) => {}
-            Wrap(_, _, p) | Peek(_, p) | MakeRegional(_, p) | Left(_, p) | Copy(_, p) | Take(_, p) | Ref(_, p) | Hash(_, p) | Format(_, p) | Live(_, p) | Tag(_, p) | Next(_, p) | Len(_, p) | Pop(_, p) | Print(p) | Unique(p) | Alone(_, p) => p.visit(f),
+            Const(..) | Drop(_) | Jump(_) | Runs(..) => {}
+            Keep(a, b) => { a.visit(f); b.visit(f); }
+            Wrap(_, _, p) | Peek(_, p) | MakeRegional(_, p) | Left(_, p) | Copy(_, p) | Take(_, p) | Ref(_, p) | Hash(_, p) | Format(_, p) | Live(_, p) | Tag(_, p) | Next(_, p) | Len(_, p) | Pop(_, p) | Print(p) | Unique(p) | Alone(_, p) | Poll(_, p) | Finish(_, p) | Lock(_, p) | Last(_, p) => p.visit(f),
             Store(p, o) => { f(p, true); p.indexes(f); o.visit(f); }
             Bin(_, _, a, b, _) => { a.visit(f); b.visit(f); }
             Un(_, _, o, _) | Cast(_, o, _) | Trunc(_, o, _) | Br(o, ..) | Ret(o) | Yield(o) | Fault(o) => o.visit(f),
             Eq(_, a, b) | Cmp(_, a, b) => { a.visit(f); b.visit(f); }
             Gather(_, v) | Concat(_, v) => for p in v { p.visit(f); },
             MakeStruct(_, v) | MakeEnum(_, _, v) | MakeArray(_, v) => for o in v { o.visit(f); },
-            MakeClosure(_, a) | MakeGen(_, a) | Call(_, _, a) | CallExt(_, _, a) | CallC(_, _, a) => args(a, f),
+            MakeClosure(_, a) | MakeGen(_, a) | MakeFuture(_, _, a) | Call(_, _, a) | CallExt(_, _, a) | CallC(_, _, a) => args(a, f),
             Push(p, o) | Room(_, p, o) => { p.visit(f); o.visit(f); }
             Scatter(v, l) => { for p in v { f(p, true); p.indexes(f); } f(&Place::local(*l), false); }
-            OpenRegion(_, o) => o.visit(f),
+            OpenRegion(_, o) | Fetch(_, o) => o.visit(f),
         }
     }
 }

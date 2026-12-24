@@ -134,10 +134,10 @@ fn objective_server_answers() {
         // Dos conexiones calladas no paran a las demás.
         let _quiet = [TcpStream::connect(("127.0.0.1", port)).unwrap(), TcpStream::connect(("127.0.0.1", port)).unwrap()];
         let start = Instant::now();
-        assert_eq!(talk(port, b"GET /salud HTTP/1.1\r\nHost: a\r\n\r\n"),
+        assert_eq!(talk(port, b"GET /salud HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n"),
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 15\r\nConnection: close\r\n\r\n{\"estado\":\"ok\"}");
-        assert!(talk(port, b"POST /salud HTTP/1.1\r\nHost: a\r\nContent-Length: 2\r\n\r\nab").starts_with("HTTP/1.1 405 "));
-        assert!(talk(port, b"GET /otra HTTP/1.1\r\nHost: a\r\n\r\n").starts_with("HTTP/1.1 404 "));
+        assert!(talk(port, b"POST /salud HTTP/1.1\r\nHost: a\r\nConnection: close\r\nContent-Length: 2\r\n\r\nab").starts_with("HTTP/1.1 405 "));
+        assert!(talk(port, b"GET /otra HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n").starts_with("HTTP/1.1 404 "));
         assert!(start.elapsed() < Duration::from_secs(3), "una conexión callada para el servidor");
         for (text, status) in [
             ("GET /salud HTTP/1.1\r\n\r\n", 400),
@@ -175,16 +175,16 @@ fn example_server_keeps_notes() {
         let mut line = String::new();
         BufReader::new(server.0.stdout.take().unwrap()).read_line(&mut line).unwrap();
         let port: u16 = line.trim().rsplit(':').next().unwrap().parse().unwrap();
-        let post = |text: &str| talk(port, format!("POST /notas HTTP/1.1\r\nHost: a\r\nContent-Length: {}\r\n\r\n{text}", text.len()).as_bytes());
+        let post = |text: &str| talk(port, format!("POST /notas HTTP/1.1\r\nHost: a\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{text}", text.len()).as_bytes());
         std::thread::scope(|s| for _ in 0..8 {
             s.spawn(|| for _ in 0..25 { assert!(post(r#"{"texto":"piñón \"y\" más"}"#).starts_with("HTTP/1.1 201 ")); });
         });
         assert!(post("{").contains("JSON mal escrito: línea 1, columna 2"));
         assert!(post("{}").starts_with("HTTP/1.1 422 "));
-        let all = talk(port, b"GET /notas HTTP/1.1\r\nHost: a\r\n\r\n");
+        let all = talk(port, b"GET /notas HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n");
         assert_eq!(all.matches("piñón").count(), 200);
         assert!(all.ends_with(r#"{"id":200,"texto":"piñón \"y\" más"}]"#), "{all}");
-        assert!(talk(port, b"GET /?q=%3Cb%3E HTTP/1.1\r\nHost: a\r\n\r\n").contains("Hola, &lt;b&gt;"));
+        assert!(talk(port, b"GET /?q=%3Cb%3E HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n").contains("Hola, &lt;b&gt;"));
     }
 }
 
@@ -221,5 +221,35 @@ fn example_board_serves_itself() {
         let (_server, port) = start();
         assert_eq!(ask(&port, &["borrar", "2"]), (0, "borrada: [ ] 2. Leer\n".into()));
         assert_eq!(ask(&port, &["lista"]), (0, "[x] 1. Comprar piñones (!)\n".into()));
+    }
+}
+
+/// Con la señal de terminar, el servidor deja acabar la petición que tiene a medias y sale con código 0.
+#[cfg(unix)]
+#[test]
+fn asked_to_stop_it_finishes_first() {
+    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let text = std::fs::read_to_string(source("../corpus/objetivo/27_ex02_http_json.n")).unwrap();
+    let copy = Path::new(env!("CARGO_TARGET_TMPDIR")).join("salud_cierre.n");
+    std::fs::write(&copy, text.replace("8080", &port.to_string())).unwrap();
+    for (mut engine, signal) in engines(&copy).into_iter().zip(["-INT", "-TERM"]) {
+        let mut server = Running(engine.spawn().unwrap());
+        wait_for(port);
+        let mut half = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        half.write_all(b"GET /salud HTTP/1.1\r\nHo").unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(Command::new("kill").args([signal, &server.0.id().to_string()]).status().unwrap().success());
+        // Ya no entra nadie, y la que estaba a medias acaba.
+        let start = Instant::now();
+        while TcpStream::connect(("127.0.0.1", port)).is_ok() {
+            assert!(start.elapsed() < Duration::from_secs(5), "el puerto sigue abierto");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(server.0.try_wait().unwrap().is_none(), "no espera a la petición en curso");
+        half.write_all(b"st: a\r\n\r\n").unwrap();
+        let mut out = String::new();
+        half.read_to_string(&mut out).unwrap();
+        assert!(out.ends_with("{\"estado\":\"ok\"}"), "{out}");
+        assert!(server.0.wait().unwrap().success());
     }
 }
