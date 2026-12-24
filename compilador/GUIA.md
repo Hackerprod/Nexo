@@ -1243,7 +1243,7 @@ objeto JSON por línea, para otro programa), `clock: false` (sin la hora, para q
 - Los campos son `log.Text`, `Int`, `Float` y `Bool`; `log.Data` para lo que se convierte a JSON y `log.Any` para lo que se
   escribe con `"{valor}"`. Un salto de línea en el mensaje sale como `\n`, así que nadie puede colar una línea falsa.
 - `log.Hide(valor)` da un `log.Secret`: sale `[oculto]` en el registro, en `Print`, en `"{…}"` y en `@derive(Format)`, y
-  `@derive(JsonEncode)` no lo acepta. Solo `Reveal()` lo enseña. Se puede leer de un JSON con `@derive(JsonDecode)`.
+  `@derive(JsonEncode)` no lo acepta, salvo con `@json(skip)` encima. Solo `Reveal()` lo enseña. Se puede leer de un JSON con `@derive(JsonDecode)`.
 - Registrar no devuelve un `Result`. Si una línea no se puede escribir, se cuenta en `Failed()`, se avisa una vez por la
   salida de errores y `edit registro.Check()` devuelve el primer error. Con `whenFails: log.WhenFails.Stop` el programa para.
 - Un registro en memoria lleno hace lo que diga `whenFull:`: `log.WhenFull.Error` (la línea falla, como arriba), `Drop` (se
@@ -1334,8 +1334,43 @@ fn Main() {
 ana: una edad no puede ser -3
 ```
 
-`nexo check programa.n --expand` enseña el código que escribe cada `@derive` de JSON. Si necesitas otros nombres de campo o
-dejar alguno fuera, quita el `@derive`, pega ese código y cámbialo.
+Encima de un campo, `@json(name: "…")` le da otro nombre en JSON y `@json(skip)` lo deja fuera:
+
+```nexo
+use std.app;
+use std.json;
+
+@derive(Format, JsonEncode, JsonDecode)
+struct Cliente {
+    @json(name: "full_name")
+    nombre: String;
+    edad: I64;
+    @json(skip)
+    cache: Option<String>;
+}
+
+fn Main() -> Result<(), app.Error> {
+    let ana = Cliente(nombre: "Ana", edad: 7, cache: Some("temporal"));
+    let texto = json.Encode(ana)?;
+    Print(texto);
+    Print(json.Decode<Cliente>(texto)?);
+    return Ok(());
+}
+```
+```salida
+{"full_name":"Ana","edad":7}
+Cliente(nombre: Ana, edad: 7, cache: None)
+```
+
+- El nombre vale al escribir, al leer y en los errores: `full_name: se esperaba un texto y hay 3`. En el programa el campo se
+  sigue llamando `nombre`. Dos campos con el mismo nombre en JSON no compilan.
+- Un campo que se deja fuera es `None` al leer, aunque venga en el documento, así que tiene que ser un `Option`. Si el tipo solo
+  deriva `JsonEncode`, puede ser de cualquier tipo, también un `log.Secret` o un recurso.
+- `@json(skip)` solo cuenta para el JSON: `@derive(Format)` sigue enseñando el campo. Para un secreto, usa `log.Secret`.
+- Las variantes de un enum no lo llevan.
+
+`nexo check programa.n --expand` enseña el código que escribe cada `@derive` de JSON. Para algo distinto, quita el `@derive` y
+los `@json`, pega ese código y cámbialo.
 
 Cuando no hay un tipo que corresponda, `json.Parse` da el documento. `Get` y `At` dan `Null` si algo no está, así que se
 encadenan y se mira el valor al final, con `AsText`, `AsInt`, `AsFloat` o `AsBool`, que dan un `Option`. `Items()` da los
@@ -2188,7 +2223,8 @@ no le has dado: pásalos juntos.
 
 Hay nombres que deja como están, y lo dice, porque cambiarlos cambiaría lo que hace el programa:
 
-- Los de un tipo con `@derive(Format)` o `@derive(JsonEncode)`, que salen en pantalla o en el JSON.
+- Los de un tipo con `@derive(Format)` o `@derive(JsonEncode)`, que salen en pantalla o en el JSON. Un campo con
+  `@json(name: "…")` ya no depende de su nombre en el JSON, y se puede cambiar.
 - Una función que pasaría a llamarse `Main`, o `Test…` y sería una prueba.
 - Los módulos: cambia tú el nombre del archivo.
 

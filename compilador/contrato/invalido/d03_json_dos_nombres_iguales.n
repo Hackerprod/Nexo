@@ -1,0 +1,6 @@
+// D03, T20. Dos campos cambiados al mismo nombre, aunque uno se escriba con escapes.
+//! NX-E0104 `"{{n}}"`
+use std.json;
+@derive(JsonDecode)
+struct S { @json(name: "{{n}}") a: I64; @json(skip) c: Option<I64>; @json(name: "{{n}}") b: I64 }
+fn Main() { }

@@ -115,11 +115,12 @@ fn observed(ast: &[Decl]) -> HashMap<u32, String> {
                     (false, true) => Some("sale en su JSON"),
                     _ => None,
                 };
-                let mut put = |n: &Ident, json| if let Some(w) = why(json) { out.insert(n.span.start, format!("{w}, por su `@derive`")); };
-                put(&a.name, false);
+                let mut put = |n: &Ident, json, fix: &str| if let Some(w) = why(json) { out.insert(n.span.start, format!("{w}, por su `@derive`{}", if json && !has("Format") { fix } else { "" })); };
+                put(&a.name, false, "");
                 match &a.body {
-                    AdtBody::Struct(fs) => for f in fs { put(&f.name, true); },
-                    AdtBody::Enum(vs) => for v in vs { put(&v.name, true); },
+                    // Con `@json(name: …)`, su nombre aquí ya no es el de fuera.
+                    AdtBody::Struct(fs) => for f in fs { put(&f.name, f.json.is_none(), &format!("; con `@json(name: \"{}\")` encima ya se puede cambiar", f.name.name)); },
+                    AdtBody::Enum(vs) => for v in vs { put(&v.name, true, ""); },
                     AdtBody::Handle(_) => {}
                 }
             }

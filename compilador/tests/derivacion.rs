@@ -9,13 +9,16 @@ fn nexo(args: &[&str]) -> (String, bool) { let o = Command::new(NEXO).args(args)
 #[test]
 fn shown_code_is_the_one_compiled() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("contrato/valido");
-    for name in ["d03_json_leer", "d03_json_enum", "d03_json_generico", "d03_json_con_regla"] {
+    for name in ["d03_json_leer", "d03_json_enum", "d03_json_generico", "d03_json_con_regla", "d03_json_nombres", "d03_json_fuera", "d03_json_fuera_generico"] {
         let path = root.join(name).with_extension("n");
         let path = path.to_str().unwrap();
         let (shown, ok) = nexo(&["check", path, "--expand"]);
         assert!(ok && shown.contains("impl"), "{name}: {shown}");
         let src = std::fs::read_to_string(path).unwrap();
-        let hand = src.replace("@derive(JsonEncode, JsonDecode)", "").replace(", JsonEncode, JsonDecode", "").replace("@derive(JsonDecode)", "") + &shown;
+        let hand = src.replace("@derive(JsonEncode, JsonDecode)", "").replace(", JsonEncode, JsonDecode", "").replace("@derive(JsonDecode)", "").replace("@derive(JsonEncode)", "");
+        // El `impl` pegado ya dice cómo se llama cada campo y cuáles no van.
+        let mut hand = hand.split("@json(").enumerate().map(|(i, x)| if i == 0 { x } else { x.split_once(')').unwrap().1 }).collect::<String>();
+        hand += &shown;
         assert!(!hand.lines().any(|l| l.starts_with("@derive") && l.contains("Json")), "{name}");
         let copy = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}_a_mano.n"));
         std::fs::write(&copy, hand).unwrap();

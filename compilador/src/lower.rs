@@ -2414,7 +2414,7 @@ impl<'c> Lower<'c> {
                         }
                         let a = args.iter().map(|t| self.n(*t)).collect::<Vec<_>>().join(", ");
                         let d = self.diag(s, "NX-E1501", format!("`{}` no implementa `{name}{}`", self.n(t), if a.is_empty() { String::new() } else { format!("<{a}>") }));
-                        return Err(match self.c.types.get(t) { Ty::Param(o, i) => d.help(format!("pide la capacidad en la firma: `<{}: {name}>`", self.c.owners[*o as usize].names[*i as usize])), _ => match self.c.derivable(t, *tr) { Some(x) => d.help(format!("pon `@derive({name})` delante de `{x}`")), None => d } });
+                        return Err(match self.c.types.get(t) { Ty::Param(o, i) => d.help(format!("pide la capacidad en la firma: `<{}: {name}>`", self.c.owners[*o as usize].names[*i as usize])), _ => match self.c.derivable(t, *tr) { Some(x) => d.help(format!("pon `@derive({name})` delante de `{x}`")), None => match self.c.skippable(d.file, s, t, *tr) { Some(h) => d.help(h), None => d } } });
                     }
                     RBound::Call { params, ret, calls, .. } => {
                         if let Some((ps, r, Calls::Once)) = self.c.callable(t) && *calls != Calls::Once && ps == *params && r == *ret {

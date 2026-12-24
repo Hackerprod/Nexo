@@ -1,0 +1,6 @@
+// D03, T20. El nombre es un texto fijo.
+//! NX-E1404 `"campo_{1}"`
+use std.json;
+@derive(JsonEncode)
+struct S { @json(name: "campo_{1}") a: I64 }
+fn Main() { }

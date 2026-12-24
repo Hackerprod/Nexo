@@ -1,5 +1,14 @@
 # Novedades de Nexo
 
+## Siguiente versión
+
+**Biblioteca**
+
+- **Nombres de campo en JSON.** Encima de un campo, `@json(name: "full_name")` cambia cómo se llama en JSON y `@json(skip)` lo
+  deja fuera, con `@derive(JsonEncode, JsonDecode)`. Al leer, un campo que se deja fuera es `None`, así que tiene que ser un
+  `Option`. `nexo doc` enseña los dos, y `nexo fmt --fix-names` ya puede cambiar el nombre de un campo que lleva el suyo en
+  JSON. Guía: «JSON y red».
+
 ## 0.6
 
 Varias cosas a la vez, HTTPS, letras, datos que no son texto y programas de cien mil líneas. Todo lo que la 0.5 aceptaba sigue

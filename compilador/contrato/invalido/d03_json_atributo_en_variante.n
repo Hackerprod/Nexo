@@ -1,0 +1,6 @@
+// D03, T20. Una variante se llama en JSON como en el programa.
+//! NX-E1404 `json`
+use std.json;
+@derive(JsonEncode)
+enum E { @json(name: "a") A, B }
+fn Main() { }

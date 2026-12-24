@@ -1184,6 +1184,13 @@ impl Checker {
         self.check_dyns()?;
         for a in 0..self.adts.len() {
             let (d, m) = (self.adts[a].decl.clone(), self.adts[a].module);
+            if let (AdtBody::Struct(fs), true) = (&d.body, d.decoded) {
+                // Un campo con `@json(skip)` no está en el JSON, y al leer algo tiene que valer.
+                for (f, t) in fs.iter().zip(self.adts[a].parts[0].clone()) {
+                    if f.in_json().is_some() || matches!(self.types.get(t), Ty::Adt(o, _) if *o == self.option) { continue; }
+                    return Err(self.diag(m, f.ty.span, "NX-E1404", format!("`{}` se deja fuera del JSON y no se sabe qué vale al leerlo", f.name.name)).help(format!("hazlo `Option<{}>`, que al leer es `None`; o quita `JsonDecode` de `{}` y escribe su `impl` a mano", self.tname(t), d.name.name)));
+                }
+            }
             let types: Vec<(T, Span)> = match &d.body {
                 AdtBody::Struct(fs) => self.adts[a].parts[0].iter().copied().zip(fs.iter().map(|f| f.ty.span)).collect(),
                 AdtBody::Handle(_) => vec![],
@@ -2185,6 +2192,13 @@ impl Checker {
             Ty::Array(x) => self.derivable(x, tr),
             _ => None,
         }
+    }
+    /// El tipo de `at` es el de un campo que `@derive` no sabe pasar a JSON: ¿se podría dejar fuera?
+    pub fn skippable(&self, file: u32, at: Span, t: T, tr: usize) -> Option<String> {
+        if !crate::derive::HERE.contains(&self.traits[tr].name.as_str()) || self.modules[self.traits[tr].module].name != "std.json" { return None; }
+        let (a, _) = self.adts.iter().filter(|a| self.modules[a.module].file == file).find_map(|a| match &a.decl.body { AdtBody::Struct(fs) => Some((a, fs.iter().find(|f| f.ty.span == at)?)), _ => None })?;
+        let option = matches!(self.types.get(t), Ty::Adt(o, _) if *o == self.option);
+        Some(if a.decl.decoded && !option { format!("`@json(skip)` encima del campo lo deja fuera, si es un `Option<{}>`", self.tname(t)) } else { "`@json(skip)` encima del campo lo deja fuera".into() })
     }
     /// Las funciones que crean un `a` y se ven desde `m`: `Tipo.New(…)`, o `modulo.New(…)` si están sueltas.
     pub fn makers(&self, m: usize, a: usize) -> Vec<String> {

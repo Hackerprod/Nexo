@@ -37,6 +37,8 @@ struct Entry {
     signature: String,
     doc: String,
     derives: Vec<String>,
+    /// `@json(…)` de un campo: lo escrito, y su nombre ahí si no se deja fuera.
+    json: Option<(String, Option<String>)>,
     /// De dónde viene, si se vuelve a publicar.
     from: Option<String>,
     /// Lo que hay que escribir para usarlo, si no basta con su nombre.
@@ -358,17 +360,18 @@ impl<'a> Reader<'a> {
             }
             Decl::Adt(a) => {
                 e.derives = a.derives.iter().map(|d| d.name.clone()).collect();
-                let mut part = |kind, n: &Ident, ends: &[&str]| {
-                    let k = page.first(n.span.start, ends);
+                let mut part = |kind, n: &Ident, json: Option<&JsonField>, ends: &[&str]| {
+                    let top = page.first(n.span.start, ends);
+                    let k = page.bare(top);
                     let last = k + page.toks[k..].iter().position(|t| t.start > n.span.start && matches!(&t.tok, Tok::Sym(s) if *s == ";" || *s == "}" || *s == "," && !matches!(kind, "field"))).unwrap_or(0);
                     // Las comas de una variante van también dentro de sus paréntesis.
                     let last = if kind == "variant" { let mut depth = 0; k + page.toks[k..].iter().position(|t| match t.tok { Tok::Sym("(" | "<") => { depth += 1; false } Tok::Sym(")" | ">") => { depth -= 1; false } Tok::Sym("," | "}") => depth == 0, _ => false }).unwrap_or(0) } else { last };
-                    let doc = Some(page.above(k)).filter(|d| !d.is_empty()).unwrap_or_else(|| if page.toks[last].tok == Tok::Sym("}") { page.beside(last - 1) } else { page.beside(last) });
-                    e.members.push(Entry { kind, name: n.name.clone(), path: format!("{mine}.{}", n.name), signature: squash(&page.text[page.toks[k].start as usize..page.toks[last].start as usize]), doc, ..Entry::default() });
+                    let doc = Some(page.above(top)).filter(|d| !d.is_empty()).unwrap_or_else(|| if page.toks[last].tok == Tok::Sym("}") { page.beside(last - 1) } else { page.beside(last) });
+                    e.members.push(Entry { kind, name: n.name.clone(), path: format!("{mine}.{}", n.name), signature: squash(&page.text[page.toks[k].start as usize..page.toks[last].start as usize]), doc, json: json.map(|j| (squash(&page.text[page.toks[top].start as usize..page.toks[k - 1].end as usize]), j.name.as_ref().map(|n| n.name.clone()))), ..Entry::default() });
                 };
                 match &a.body {
-                    AdtBody::Struct(fs) => { for f in fs.iter().filter(|f| f.public || self.all) { part("field", &f.name, &[";", "{"]); } e.hidden = !self.all && fs.iter().any(|f| !f.public); }
-                    AdtBody::Enum(vs) => for v in vs { part("variant", &v.name, &["{", ","]); },
+                    AdtBody::Struct(fs) => { for f in fs.iter().filter(|f| f.public || self.all) { part("field", &f.name, f.json.as_ref(), &[";", "{"]); } e.hidden = !self.all && fs.iter().any(|f| !f.public); }
+                    AdtBody::Enum(vs) => for v in vs { part("variant", &v.name, None, &["{", ","]); },
                     AdtBody::Handle(_) => e.hidden = !self.all,
                 }
                 let _ = m;
@@ -522,6 +525,7 @@ impl Module {
 impl Entry {
     fn text(&self, out: &mut String, by: usize) {
         if !self.derives.is_empty() { indent(out, by, &format!("@derive({})", self.derives.join(", "))); }
+        if let Some((written, _)) = &self.json { indent(out, by, written); }
         indent(out, by, &self.signature);
         let by = by + 4;
         if let Some(f) = &self.from { indent(out, by, &format!("Es {f}.")); }
@@ -539,6 +543,7 @@ impl Entry {
             o += &format!(",\"params\":[{}],\"returns\":{},\"contract\":{}", params.join(","), quote(&f.returns), f.with.as_ref().map_or("null".into(), |w| list(w)));
         }
         if matches!(self.kind, "struct" | "enum") { o += &format!(",\"derives\":{},\"private_fields\":{}", list(&self.derives), self.hidden); }
+        if let Some((_, name)) = &self.json { o += &name.as_ref().map_or(",\"json_skip\":true".into(), |n| format!(",\"json_name\":{}", quote(n))); }
         if let Some(f) = &self.from { o += &format!(",\"from\":{}", quote(f)); }
         if let Some(a) = &self.activate { o += &format!(",\"activate\":{}", quote(a)); }
         if let Some((f, l)) = &self.at { o += &format!(",\"file\":{},\"line\":{l}", quote(f)); }

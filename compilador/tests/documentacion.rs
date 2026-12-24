@@ -167,6 +167,16 @@ fn for_other_programs() {
 }
 
 #[test]
+fn a_field_shows_its_name_in_json() {
+    let src = "use std.json;\n@derive(JsonEncode)\npub struct Dato {\n    // Lo que mide.\n    @json(name: \"a \\\"b\\\"\") pub Ancho: I64;\n    @json(skip)\n    pub Cache: I64; // Se calcula.\n}\nfn Main() { }\n";
+    let dir = folder("campos-json", &[("a.n", src)]);
+    let (_, out, _) = doc(&dir, &["a.n"]);
+    assert!(out.contains("      @json(name: \"a \\\"b\\\"\")\n      pub Ancho: I64\n          Lo que mide.\n      @json(skip)\n      pub Cache: I64\n          Se calcula.\n"), "{out}");
+    let (_, out, _) = doc(&dir, &["a.n", "--json"]);
+    assert!(out.contains("\"signature\":\"pub Ancho: I64\"") && out.contains("\"json_name\":\"a \\\"b\\\"\"") && out.contains("\"json_skip\":true"), "{out}");
+}
+
+#[test]
 fn the_library_is_there() {
     let dir = folder("biblioteca", &[("a.n", "")]);
     let (code, out, _) = doc(&dir, &["std"]);

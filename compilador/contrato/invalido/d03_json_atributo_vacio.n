@@ -1,0 +1,6 @@
+// D03, T20. `@json` sin decir qué.
+//! NX-E1404 `json`
+use std.json;
+@derive(JsonEncode)
+struct S { @json() a: I64 }
+fn Main() { }

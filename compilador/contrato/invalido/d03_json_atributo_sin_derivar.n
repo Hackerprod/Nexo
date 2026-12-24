@@ -1,0 +1,6 @@
+// D03, T20. `@json` en un tipo que no deriva JSON no haría nada.
+//! NX-E1404 `json`
+use std.json;
+@derive(Format)
+struct S { @json(name: "b") a: I64 }
+fn Main() { }
