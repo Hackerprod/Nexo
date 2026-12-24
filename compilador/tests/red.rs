@@ -86,7 +86,7 @@ eco: 200 true tipo=Some(POST /eco?a=%C3%B1%20b HTTP/1.1 | Content-Type: text/pla
 otro: 200 true tipo=Some(PURGE /eco HTTP/1.1 | X-Uno: 1 | Connection: close |) []
 cabeza: 200 true tipo=Some(text/plain) []
 colado: encabezado no válido
-https: https:// todavía no está disponible
+https: nadie atiende en esa dirección
 sin http: la URL tiene que ser como `https://equipo/ruta`
 usuario: la URL tiene que ser como `https://equipo/ruta`
 ";
