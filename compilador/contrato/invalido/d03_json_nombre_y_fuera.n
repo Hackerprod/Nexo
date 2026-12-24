@@ -1,0 +1,6 @@
+// D03, T20. Lo que no se escribe no tiene nombre.
+//! NX-E1404 `skip`
+use std.json;
+@derive(JsonEncode)
+struct S { @json(name: "b", skip) a: I64 }
+fn Main() { }

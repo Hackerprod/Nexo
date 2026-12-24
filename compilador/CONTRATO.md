@@ -26,6 +26,9 @@ CUMPLE: pasan todos sus programas. PARCIAL: pasa una parte. FALTA: no pasa ningu
 | D03 | `comptime` es puro y tiene un límite de trabajo | CUMPLE | `d03_constante_con_io` `d03_constante_con_io_oculta` `d03_constante_con_recurso` `d03_constante_sin_fin` `d03_constante_profunda` `d03_constante_que_falla` `d03_constante_enorme` `d03_constante_de_tiempo` |
 | D03 y T20 | `@derive`: Format, PartialEq, Eq, Order y Hash, solo donde valen | CUMPLE | `d03_derivar` `d03_derivar_generico` `d03_derivar_format_recurso` `d03_derivar_eq_decimal` `d03_derivar_eq_sin_partial` `d03_derivar_repetido` `d03_derivar_copy` `d03_derivar_en_funcion` `d03_derivar_orden_de_enum` `d08_derivado_sobre_propio` `d08_implementar_y_derivar` |
 | D03 y T20 | `@derive(JsonEncode, JsonDecode)`: tipos anidados y genéricos, rangos, límites y el sitio del error | CUMPLE | `d03_json_leer` `d03_json_enum` `d03_json_generico` `d03_json_con_regla` `t20_json_limites` `d03_json_campo_sin_leer` `d03_json_recurso` `d03_json_tipo_sin_leer` `d03_json_dos_veces` `d03_json_sin_reservar` |
+| D03 y T20 | `@json(name: "…")`: otro nombre para un campo en JSON, al escribir, al leer y en los errores. Dos iguales se rechazan | CUMPLE | `d03_json_dos_nombres_iguales` `d03_json_nombre_con_hueco` `d03_json_nombre_repetido` `d03_json_nombre_sin_texto` `d03_json_nombre_vacio` `d03_json_nombres` |
+| D03 y T20 | `@json(skip)`: un campo fuera del JSON. Si se lee, tiene que ser `Option` y queda en `None` | CUMPLE | `d03_json_fuera` `d03_json_fuera_generico` `d03_json_nombre_y_fuera` `t20_json_fuera_parametro` `t20_json_fuera_sin_reconstruir` |
+| D03 y T20 | `@json` solo va encima de un campo de un `struct` que deriva JSON, una vez y con esas dos opciones | CUMPLE | `d03_json_atributo_en_tipo` `d03_json_atributo_en_variante` `d03_json_atributo_repetido` `d03_json_atributo_sin_derivar` `d03_json_atributo_vacio` `d03_json_opcion_desconocida` `d03_json_opcion_repetida` `d03_json_otro_atributo` |
 | D07 y T07 | Orden de evaluación, valor inicial obligatorio y sin nulos | CUMPLE | `d07_orden_de_evaluacion` `d07_sin_iniciar` `d07_sin_nulos` |
 | D07 y T07 | Enteros comprobados, sin mezclas, y decimales según IEEE 754 | CUMPLE | `d07_limites` `d02_fallo_desborde` `d07_flotantes_especiales` `d07_literal_fuera` `d07_mezcla_de_enteros` |
 | D07 | Enteros que avisan, dan la vuelta o se quedan en el límite | CUMPLE | `d07_enteros_try` `d07_enteros_modulares` `d07_enteros_saturados` `d07_try_en_cadena` `d07_modular_sin_signo` `d07_saturado_en_los_limites` `d07_decimal_enorme` `t07_repetir_sin_memoria` |
@@ -78,7 +81,7 @@ columna de la derecha dice qué prueba lo sostiene o qué falta.
 | Puente mínimo con Python (T19) | Hecho | `tests/python.rs`; el perfil está debajo |
 | `nexo lsp` y servidor incremental | Aplazado por el propietario | El servidor está en la rama `lsp`, sin unir |
 | Más puentes con otros lenguajes | Aplazado por el propietario | Python se queda en el mínimo de esta fase, y las librerías de C, como están |
-| Leer y escribir JSON derivado para structs y colecciones (T20) | Hecho | Filas de T20 de arriba. Falta cambiar el nombre de un campo o dejarlo fuera, que está en la lista de F3 |
+| Leer y escribir JSON derivado para structs y colecciones (T20) | Hecho | Filas de T20 de arriba |
 | Línea de órdenes con ayuda y argumentos | Hecho | Filas de `std.cli` en «Biblioteca esencial» |
 | `std.test`: aserciones, fixtures, ejemplos, negativos de compilación, aislamiento y salida estructurada (§6.7) | Hecho | `tests/pruebas.rs`: cada prueba en su proceso, con su tiempo y su memoria máximos, con su carpeta y sin red; parámetros con `test.Fixture`; archivos `// compile_fail`; `nexo test --doc` y `--json`; pruebas `async`, que lanzan tareas |
 | Registro básico en la consola | Hecho | Filas de `std.log` en «Biblioteca esencial». Desde varias tareas, en F5 |
@@ -162,8 +165,8 @@ Rayos X de costes (P06 y T14): `nexo check --costs` dice dónde puede reservar c
 certeza. `tests/costes.rs` ejecuta los programas del repositorio contando las reservas y comprueba, instrucción a
 instrucción, que no hay ninguna donde se dijo que no, que la hay donde se dijo que siempre y que no pasan del máximo dicho.
 
-De F3 falta una cosa: cambiar el nombre de un campo al derivar JSON y dejarlo fuera. El contrato lo pide y no dice cómo se
-escribe; mientras tanto, `nexo check --expand` da el código para cambiarlo a mano.
+En JSON, una variante de un enum se llama siempre como en el programa: `@json` cambia solo nombres de campo, que es lo que pide
+D03. Para otra forma, el `impl` se escribe a mano, y `nexo check --expand` da el código del que partir.
 
 El SIMD lo pone el compilador de C, que en `Soa` junta varias filas por instrucción cuando el resultado es el mismo. No hay
 instrucciones escritas a mano: el contrato pide que se admita, no una forma de escribirlo.

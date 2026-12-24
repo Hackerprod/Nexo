@@ -19,7 +19,7 @@ van los campos. En las otras dos, el tipo de quien guarda ya era un parámetro.
 
 | Trabajo | Nexo | Referencia | Razón |
 |---|---:|---:|---:|
-| `envios`, un millón de líneas (27 MB) con un 2 % de malas | 1,13 s y 176 MB | Rust, 0,98 s y 156 MB | 1,15 en tiempo y 1,13 en memoria |
+| `envios`, un millón de líneas (27 MB) con un 2 % de malas | 1,15 s y 176 MB | Rust, 0,99 s y 156 MB | 1,16 en tiempo y 1,13 en memoria |
 | `tela`, 90.000 puntos y 1.000 pasos, por filas | 2,21 s | C, 1,68 s | 1,32 |
 | `tela`, lo mismo por columnas | 2,31 s | C, 2,22 s | 1,04 |
 | `tela`, 300 puntos y 200.000 pasos, por filas | 0,99 s | C, 0,55 s | 1,79 |
@@ -27,7 +27,8 @@ van los campos. En las otras dos, el tipo de quien guarda ya era un parámetro.
 
 Son medianas de tres. El programa de Rust hace lo mismo de la forma habitual, y el de C, sin comprobar los índices. Las metas del plan
 son 1,5 en la mediana y nada por encima de 2: la mediana es 1,32. La tela pequeña por filas es la peor: casi todo su tiempo son
-los doce accesos por muelle, y Nexo comprueba los doce.
+los doce accesos por muelle, y Nexo comprueba los doce. En memoria no se pueden comparar: el C solo hace el cálculo, con 11 MB, y la
+aplicación guarda además identificadores, cuerdas y cuadros, con 45 MB.
 
 Leer envíos reutilizando la región fue un 13 % más rápido que creando una lista por línea.
 

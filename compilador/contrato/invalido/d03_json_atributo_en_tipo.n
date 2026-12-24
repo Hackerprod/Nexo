@@ -1,0 +1,7 @@
+// D03, T20. `@json` va encima de un campo, no del tipo.
+//! NX-E1404 `json`
+use std.json;
+@derive(JsonEncode)
+@json(name: "s")
+struct S { a: I64 }
+fn Main() { }

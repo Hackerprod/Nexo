@@ -277,6 +277,7 @@ impl P {
                 self.mark(Mark::Start);
                 continue;
             }
+            if a.name == "json" { return Err(Diag::new(self.file, a.span.start, a.span.end, "NX-E1404", "`@json` va encima de un campo").help("delante del `struct` va `@derive(JsonEncode, JsonDecode)`, y dentro, encima del campo, `@json(name: \"…\")` o `@json(skip)`")); }
             self.need_as("(", Mark::Attach)?;
             match a.name.as_str() {
                 "derive" => loop {
@@ -314,14 +315,15 @@ impl P {
                 if close.is_some() || (generics.is_empty() && !self.is("{")) {
                     if self.is("{") { return self.err_here("un `struct` con `@close` es un puntero de C: no lleva campos"); }
                     self.terminator_eof()?;
-                    return Ok(Decl::Adt(AdtDecl { name, public, generics, derives, body: AdtBody::Handle(close) }));
+                    return Ok(Decl::Adt(AdtDecl { name, public, generics, derives, decoded: false, body: AdtBody::Handle(close) }));
                 }
                 self.need_as("{", Mark::Block(true))?;
                 let mut fields: Vec<Field> = vec![];
                 while !self.eat("}") {
                     self.mark(Mark::Start);
+                    let json = self.json_field()?;
                     let public = self.eat_kw("pub");
-                    let name = self.ident("un campo o `}`")?;
+                    let name = self.ident(if json.is_some() { "un campo" } else { "un campo o `}`" })?;
                     if fields.iter().any(|f| f.name.name == name.name) { return self.dup(&name, "campo"); }
                     self.need(":")?;
                     if matches!(self.t(), Tok::Name(n) if matches!(n.as_str(), "view" | "edit" | "move")) && matches!(self.ahead(1).tok, Tok::Name(_)) {
@@ -335,13 +337,13 @@ impl P {
                         self.expr()?;
                         self.bad.push(*d);
                     }
-                    fields.push(Field { name, public, ty });
+                    fields.push(Field { name, public, ty, json });
                     if self.is(",") || self.is(";") { self.mark(Mark::Semi); } else { self.marks.push((self.prev_end(), Mark::End)); }
                     if !(self.eat(",") || self.eat(";") || self.is("}") || self.toks[self.i].nl) {
                         return self.expected("`;`, `,` o un salto de línea");
                     }
                 }
-                Decl::Adt(AdtDecl { name, public, generics, derives, body: AdtBody::Struct(fields) })
+                Decl::Adt(AdtDecl { name, public, generics, derives, decoded: false, body: AdtBody::Struct(fields) })
             }
             "enum" => {
                 self.bump();
@@ -351,6 +353,10 @@ impl P {
                 let mut vs: Vec<Variant> = vec![];
                 while !self.is("}") {
                     self.mark(Mark::Start);
+                    if self.is("@") {
+                        let t = self.ahead(1);
+                        return Err(Diag::new(self.file, t.start, t.end, "NX-E1404", "una variante no lleva atributos").help("`@json` va encima de un campo de un `struct`; en JSON, una variante se llama como en el programa"));
+                    }
                     let name = self.ident("una variante o `}`")?;
                     if vs.iter().any(|f| f.name.name == name.name) { return self.dup(&name, "variante"); }
                     let mut payload = vec![];
@@ -375,7 +381,7 @@ impl P {
                 }
                 self.need("}")?;
                 if vs.is_empty() { return Err(Diag::new(self.file, name.span.start, name.span.end, "NX-E0006", "un enum necesita al menos una variante")); }
-                Decl::Adt(AdtDecl { name, public, generics, derives, body: AdtBody::Enum(vs) })
+                Decl::Adt(AdtDecl { name, public, generics, derives, decoded: false, body: AdtBody::Enum(vs) })
             }
             "const" => {
                 self.bump();
@@ -559,6 +565,49 @@ impl P {
     }
 
     /// Lo que sigue a `@test`: opciones con nombre, una vez cada una.
+    /// Lo que va encima de un campo.
+    fn json_field(&mut self) -> R<Option<JsonField>> {
+        const SHOW: &str = "`@json(name: \"otro_nombre\")` cambia su nombre en JSON y `@json(skip)` lo deja fuera";
+        let mut out: Option<JsonField> = None;
+        while self.eat("@") {
+            let a = self.ident("`json`")?;
+            let file = self.file;
+            let bad = move |span: Span, m: String| Diag::new(file, span.start, span.end, "NX-E1404", m).help(SHOW);
+            if a.name != "json" {
+                return Err(if a.name == "derive" { Diag::new(self.file, a.span.start, a.span.end, "NX-E1404", "`@derive` va delante de un `struct` o un `enum`").help("ponlo encima del `struct`, no de un campo") } else { bad(a.span, format!("un campo no lleva `@{}`", a.name)) });
+            }
+            if out.is_some() { return self.dup(&a, "atributo"); }
+            if !self.is("(") || self.ahead(1).tok == Tok::Sym(")") { return Err(bad(a.span, "`@json` no dice qué hacer con el campo".into())); }
+            self.need_as("(", Mark::Attach)?;
+            let (mut name, mut skip): (Option<Ident>, Option<Span>) = (None, None);
+            loop {
+                let n = self.ident("`name` o `skip`")?;
+                if match n.name.as_str() { "name" => name.is_some(), "skip" => skip.is_some(), _ => return Err(bad(n.span, format!("`@json` no tiene la opción `{}`", n.name))) } { return self.dup(&n, "atributo"); }
+                if n.name == "skip" {
+                    if self.is(":") { return Err(bad(n.span, "`skip` va solo, sin valor".into())); }
+                    skip = Some(n.span);
+                } else {
+                    self.need(":")?;
+                    let t = &self.toks[self.i];
+                    let span = Span { start: t.start, end: t.end };
+                    let text = match &t.tok {
+                        Tok::Str(p) => match p.as_slice() { [Part::Text(s)] => s.clone(), _ => return Err(bad(span, "el nombre de un campo es un texto fijo, sin `{…}`".into()).help("una llave se escribe doble: `{{` y `}}`")) },
+                        _ => return self.expected("el nombre, entre comillas,"),
+                    };
+                    if text.is_empty() { return Err(bad(span, "el nombre en JSON no puede estar vacío".into())); }
+                    self.bump();
+                    name = Some(Ident { name: text, span });
+                }
+                self.trailing(")");
+                if !self.eat(",") || self.is(")") { break; }
+            }
+            self.need(")")?;
+            if let (Some(_), Some(s)) = (&name, skip) { return Err(Diag::new(self.file, s.start, s.end, "NX-E1404", "un campo que se deja fuera no tiene nombre en JSON").help("quita `name` o `skip`")); }
+            out = Some(JsonField { name, span: a.span });
+            self.mark(Mark::Start);
+        }
+        Ok(out)
+    }
     fn test_spec(&mut self, a: &Ident) -> R<TestSpec> {
         const SHOW: &str = "`@test(fails: \"motivo\")`, `@test(timeout: 5)` o `@test(memory: 200)`";
         let mut t = TestSpec { fails: None, timeout: None, memory: None, span: a.span };

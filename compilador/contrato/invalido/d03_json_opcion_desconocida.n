@@ -1,0 +1,6 @@
+// D03, T20. Una opción que no existe.
+//! NX-E1404 `rename`
+use std.json;
+@derive(JsonEncode)
+struct S { @json(rename: "b") a: I64 }
+fn Main() { }

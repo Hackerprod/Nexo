@@ -45,6 +45,8 @@ pub fn expand(decls: &mut Vec<(usize, Decl)>, text: impl Fn(usize) -> (u32, Stri
         let Decl::Adt(a) = d else { continue };
         // Un puntero de C no tiene nada que escribir: el comprobador dirá que no se puede.
         if matches!(a.body, AdtBody::Handle(_)) { continue; }
+        fields(a).map_err(|e| Diag::new(text(*m).0, e.0.start, e.0.end, e.1, e.2).help(e.3))?;
+        a.decoded = a.derives.iter().any(|x| x.name == "JsonDecode");
         for what in HERE {
             let Some(at) = a.derives.iter().position(|x| x.name == what) else { continue };
             let span = a.derives.remove(at).span;
@@ -69,12 +71,56 @@ pub fn expand(decls: &mut Vec<(usize, Decl)>, text: impl Fn(usize) -> (u32, Stri
     decls.extend(new);
     Ok(seen)
 }
+/// Lo que `@json` no puede pedir: el sitio, el código, qué pasa y cómo se arregla.
+fn fields(a: &AdtDecl) -> Result<(), (Span, &'static str, String, String)> {
+    let AdtBody::Struct(fs) = &a.body else { return Ok(()) };
+    if let Some(j) = fs.iter().find_map(|f| f.json.as_ref()) && !a.derives.iter().any(|x| HERE.contains(&x.name.as_str())) {
+        return Err((j.span, "NX-E1404", format!("`@json` no hace nada aquí: `{}` no deriva JSON", a.name.name), format!("pon `@derive(JsonEncode, JsonDecode)` delante de `{}`; en un `impl` escrito a mano, el nombre se pone ahí", a.name.name)));
+    }
+    for (i, f) in fs.iter().enumerate() {
+        let Some(n) = f.in_json() else { continue };
+        let Some(other) = fs[..i].iter().find(|o| o.in_json() == Some(n)) else { continue };
+        // Se señala el nombre que se escribió a propósito, si es uno solo.
+        let at = [f, other].into_iter().find_map(|x| x.json.as_ref()?.name.as_ref()).map_or(f.name.span, |n| n.span);
+        return Err((at, "NX-E0104", format!("`{}` y `{}` se llaman igual en JSON: {}", other.name.name, f.name.name, text(n)), "dale otro nombre a uno con `@json(name: \"…\")`, o déjalo fuera con `@json(skip)`".into()));
+    }
+    Ok(())
+}
 fn id(n: &str, span: Span) -> Ident { Ident { name: n.to_owned(), span } }
 
 /// Con la forma de `nexo fmt`, y `json` donde el programa no puede nombrar el módulo oculto.
 fn shown(code: &[(String, Span)]) -> String {
-    let s: String = code.iter().map(|x| x.0.replace(J, "json") + if x.0.ends_with(['{', '}', ';', ',']) { "\n" } else { " " }).collect();
+    // Solo donde nombra el módulo: un campo puede llamarse así en JSON.
+    let plain = |s: &str| {
+        let mut out = s.to_owned();
+        for t in lex(0, s).unwrap_or_default().iter().rev().filter(|t| t.tok == Tok::Name(J.into())) { out.replace_range(t.start as usize..t.end as usize, "json"); }
+        out
+    };
+    let s: String = code.iter().map(|x| plain(&x.0) + if x.0.ends_with(['{', '}', ';', ',']) { "\n" } else { " " }).collect();
     crate::fmt::format(0, &s).map_or(s, |f| f.text)
+}
+
+/// Un texto como se escribe en un programa.
+fn text(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '\n' => out += "\\n",
+            '\r' => out += "\\r",
+            '\t' => out += "\\t",
+            '"' | '\\' => out.extend(['\\', c]),
+            '{' | '}' => out.extend([c, c]),
+            _ => out.push(c),
+        }
+    }
+    out + "\""
+}
+
+/// ¿Se usa el parámetro de tipo `g` solo en campos que no van en el JSON? Entonces no se le pide nada.
+fn left_out(a: &AdtDecl, g: &str, src: &str) -> bool {
+    let AdtBody::Struct(fs) = &a.body else { return false };
+    let uses = |f: &Field| lex(0, &src[f.ty.span.start as usize..f.ty.span.end as usize]).is_ok_and(|t| t.iter().any(|t| t.tok == Tok::Name(g.into())));
+    fs.iter().any(uses) && fs.iter().all(|f| f.in_json().is_none() || !uses(f))
 }
 
 fn write(a: &AdtDecl, what: &str, span: Span, src: &str) -> Code {
@@ -83,8 +129,8 @@ fn write(a: &AdtDecl, what: &str, span: Span, src: &str) -> Code {
     let gs: Vec<String> = a.generics.iter().map(|g| {
         let mut b: Vec<String> = g.bounds.iter().map(|b| match b { Bound::Trait(t) => slice(t.span), Bound::Call { span, .. } => slice(*span) }.to_owned()).collect();
         // `tamano: I64` es un valor, no un tipo.
-        if !(b.len() == 1 && crate::check::builtin(&b[0]).is_some()) { b.push(format!("{J}.{what}")); }
-        format!("{}: {}", g.name.name, b.join(" and "))
+        if !(b.len() == 1 && crate::check::builtin(&b[0]).is_some()) && !left_out(a, &g.name.name, src) { b.push(format!("{J}.{what}")); }
+        if b.is_empty() { g.name.name.clone() } else { format!("{}: {}", g.name.name, b.join(" and ")) }
     }).collect();
     let names: Vec<&str> = a.generics.iter().map(|g| g.name.name.as_str()).collect();
     let me = &a.name.name;
@@ -102,7 +148,7 @@ fn encode(o: &mut Code, a: &AdtDecl, span: Span) {
     match &a.body {
         AdtBody::Struct(fs) => {
             o.put(format!("return {J}.Json.Object(["), span);
-            for (i, f) in fs.iter().enumerate() { o.put(format!("{}{J}.Field(\"{1}\", self.{1})", if i == 0 { "" } else { ", " }, f.name.name), f.ty.span); }
+            for (i, (f, n)) in fs.iter().filter_map(|f| Some((f, f.in_json()?))).enumerate() { o.put(format!("{}{J}.Field({}, self.{})", if i == 0 { "" } else { ", " }, text(n), f.name.name), f.ty.span); }
             o.put("]);", span);
         }
         AdtBody::Enum(vs) => {
@@ -136,7 +182,13 @@ fn decode<'a>(o: &mut Code, a: &AdtDecl, of: &str, span: Span, slice: &impl Fn(S
     match &a.body {
         AdtBody::Struct(fs) => {
             o.put(format!("{J}.CheckObject(value)?;"), span);
-            for (i, f) in fs.iter().enumerate() { o.put(format!("let x{i} = {J}.Take<{}>(value, \"{}\")?;", slice(f.ty.span), f.name.name), f.ty.span); }
+            for (i, f) in fs.iter().enumerate() {
+                o.put(match f.in_json() {
+                    Some(n) => format!("let x{i} = {J}.Take<{}>(value, {})?;", slice(f.ty.span), text(n)),
+                    // El comprobador ya ha visto que es un `Option`.
+                    None => format!("let x{i}: {} = None;", slice(f.ty.span)),
+                }, f.ty.span);
+            }
             let xs: Vec<_> = (0..fs.len()).map(|i| format!("move x{i}")).collect();
             o.put(format!("return Ok({me}({}));", xs.join(", ")), span);
         }

@@ -1,0 +1,6 @@
+// D03, T20. La misma opción dos veces.
+//! NX-E0104 `name`
+use std.json;
+@derive(JsonEncode)
+struct S { @json(name: "b", name: "c") a: I64 }
+fn Main() { }

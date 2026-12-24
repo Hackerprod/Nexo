@@ -194,6 +194,7 @@ fn case(from: &str, to: &str) {
 
 #[test]
 fn spaces_and_punctuation() {
+    case("struct S{@json( name:\"b\", )a:I64,// uno\n@json(skip)pub C:Option<I64>}", "struct S {\n    @json(name: \"b\")\n    a: I64; // uno\n    @json(skip)\n    pub C: Option<I64>;\n}\n");
     case("", "");
     case("\n\n", "");
     case("// solo\n\n\n\n// notas  ", "// solo\n\n// notas\n");
@@ -443,6 +444,13 @@ fn what_others_see_keeps_its_name() {
     assert_eq!(code, 0, "{out}{err}");
     assert!(out.starts_with("a.n:3:8: `dato_uno` ahora es `DatoUno`, en 2 sitios\nformateado"), "{out}");
     for w in ["`mi_campo` se queda así y no `MiCampo`: sale en su JSON", "`otro_campo` se queda", "`color` se queda así y no `Color`: sale al mostrar el valor", "`rojo_claro` se queda", "`main` se queda así y no `Main`: el programa empezaría por ella"] { assert!(err.contains(w), "falta {w}:\n{err}"); }
+    assert_eq!(ran(&d, &["run", "a.n"]), before);
+    // Con su nombre en JSON puesto, o fuera de él, el de aquí ya se puede cambiar; si también se imprime, no.
+    let src = "use std.json;\n@derive(JsonEncode)\nstruct Dato { @json(name: \"mi_campo\") pub mi_campo: I64; @json(skip) pub otro_campo: I64; }\n@derive(Format, JsonEncode)\nstruct Visto { @json(name: \"x\") pub mi_x: I64; }\nfn Main() {\n    Print(json.Encode(Dato(1, 2)));\n    Print(Visto(3));\n}\n";
+    files(&d, &[("a.n", src)]);
+    let before = ran(&d, &["run", "a.n"]);
+    let (_, out, err) = ran(&d, &["fmt", "--fix-names", "a.n"]);
+    assert!(out.contains("`mi_campo` ahora es `MiCampo`") && out.contains("`otro_campo` ahora es `OtroCampo`") && err.contains("`mi_x` se queda así y no `MiX`: sale al mostrar el valor"), "{out}{err}");
     assert_eq!(ran(&d, &["run", "a.n"]), before);
 }
 

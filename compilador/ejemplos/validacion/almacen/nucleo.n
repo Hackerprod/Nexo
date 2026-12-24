@@ -65,10 +65,15 @@ impl<V: Copy> Tabla<V> for EnVersiones<V> {
 
 @derive(Format, PartialEq, JsonEncode, JsonDecode)
 pub struct Articulo {
+    @json(name: "id")
     pub Id: I64;
+    @json(name: "nombre")
     pub Nombre: String;
+    @json(name: "libres")
     pub Libres: I64;
+    @json(name: "apartadas")
     pub Apartadas: I64;
+    @json(name: "vendidas")
     pub Vendidas: I64;
 }
 

@@ -1,0 +1,37 @@
+// D03, T20. Un campo se llama en JSON como diga `@json(name: …)`, al escribir, al leer y en los errores.
+//> {"full_name":"Ana","edad":7,"e-mail":null,"año \"{1}\" \\ x":[1.5]}
+//> Cliente(Nombre: Ana, edad: 8, correo: Some(a@b), notas: [])
+//> full_name: se esperaba un texto y hay 3
+//> falta el campo `full_name`
+//> el campo `full_name` está dos veces
+//> año "{1}" \ x[1]: se esperaba un número y hay un texto
+//> correo sobra y no molesta: None
+//> true
+use std.json;
+@derive(Format, JsonEncode, JsonDecode)
+struct Cliente {
+    @json(name: "full_name")
+    pub Nombre: String;
+    edad: I64;
+    @json(name: "e-mail")
+    correo: Option<String>;
+    @json(name: "año \"{{1}}\" \\ x")
+    notas: Array<F64>;
+}
+fn Leer(texto: view String) {
+    match Cliente.FromJson(json.Parse(texto).Or(json.Json.Null)) { Ok(c) => { Print(c); }, Err(e) => { Print(e.Text()); } }
+}
+fn Main() -> Result<(), I64> {
+    let ana = Cliente("Ana", 7, None, [1.5]);
+    let texto = json.Encode(ana)?;
+    Print(texto);
+    Leer("{{\"full_name\":\"Ana\",\"edad\":8,\"e-mail\":\"a@b\",\"año \\\"{{1}}\\\" \\\\ x\":[]}}");
+    Leer("{{\"full_name\":3}}");
+    Leer("{{\"Nombre\":\"Ana\",\"edad\":8}}");
+    Leer("{{\"full_name\":\"Ana\",\"full_name\":\"Eva\"}}");
+    Leer("{{\"full_name\":\"Ana\",\"edad\":8,\"año \\\"{{1}}\\\" \\\\ x\":[1,\"b\"]}}");
+    let otra = json.Decode<Cliente>("{{\"full_name\":\"Ana\",\"edad\":8,\"correo\":\"a@b\",\"año \\\"{{1}}\\\" \\\\ x\":[]}}")?;
+    Print("correo sobra y no molesta: {otra.correo}");
+    Print(json.Encode(json.Decode<Cliente>(texto)?)? == texto);
+    return Ok(());
+}

@@ -197,11 +197,17 @@ fn LeerEntero(letras: view Array<U8>, desde: view I64, hasta: view I64) -> Optio
 
 @derive(Format, PartialEq, JsonEncode)
 pub struct Grupo {
+    @json(name: "pais")
     pub Pais: String;
+    @json(name: "envios")
     pub Envios: I64;
+    @json(name: "entregados")
     pub Entregados: I64;
+    @json(name: "gramos")
     pub Gramos: I64;
+    @json(name: "centimos")
     pub Centimos: I64;
+    @json(name: "masPesado")
     pub MasPesado: I64;
 }
 

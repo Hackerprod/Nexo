@@ -1,0 +1,6 @@
+// D03, T20. Un campo que se deja fuera tiene que valer algo al leer.
+//! NX-E1404 `Array<I64>`
+use std.json;
+@derive(JsonEncode, JsonDecode)
+struct S { a: I64; @json(skip) cache: Array<I64> }
+fn Main() { }

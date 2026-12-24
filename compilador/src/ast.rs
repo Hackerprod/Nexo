@@ -88,7 +88,14 @@ pub struct TestSpec {
 pub struct With { pub items: Vec<Ident>, pub ops: Vec<(Ident, Vec<Ident>)>, pub span: Span }
 
 #[derive(Clone, Debug)]
-pub struct Field { pub name: Ident, pub public: bool, pub ty: Type }
+pub struct Field { pub name: Ident, pub public: bool, pub ty: Type, pub json: Option<JsonField> }
+/// `@json(name: "full_name")` o `@json(skip)` encima de un campo. `None`: se deja fuera.
+#[derive(Clone, Debug)]
+pub struct JsonField { pub name: Option<Ident>, pub span: Span }
+impl Field {
+    /// Cómo se llama en JSON; `None`, si no está.
+    pub fn in_json(&self) -> Option<&str> { self.json.as_ref().map_or(Some(&self.name.name), |j| j.name.as_ref().map(|n| n.name.as_str())) }
+}
 #[derive(Clone, Debug)]
 pub struct Variant { pub name: Ident, pub payload: Vec<Type> }
 
@@ -101,7 +108,7 @@ pub enum AdtBody {
 }
 
 #[derive(Clone, Debug)]
-pub struct AdtDecl { pub name: Ident, pub public: bool, pub generics: Vec<Generic>, pub derives: Vec<Ident>, pub body: AdtBody }
+pub struct AdtDecl { pub name: Ident, pub public: bool, pub generics: Vec<Generic>, pub derives: Vec<Ident>, /** Un `@derive(JsonDecode)` lo rehace, y con él sus campos con `@json(skip)`. */ pub decoded: bool, pub body: AdtBody }
 
 #[derive(Clone, Debug)]
 pub struct UseItem { pub path: Vec<Ident>, pub alias: Ident }

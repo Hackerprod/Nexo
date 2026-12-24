@@ -43,7 +43,7 @@ fn records_program() {
         assert_eq!(run(engine, &[data, "--registro", "error"]), (0, table.into(), String::new()));
         let (code, json, warned) = run(engine, &[data, data, "-f", "json"]);
         assert_eq!((code, warned.lines().count()), (0, 17), "{warned}");
-        assert!(json.starts_with(r#"{"leidas":28,"grupos":[{"Pais":"CU","Envios":3,"#) && json.contains("su guía ya salió 14 líneas antes"), "{json}");
+        assert!(json.starts_with(r#"{"leidas":28,"grupos":[{"pais":"CU","envios":3,"#) && json.contains("su guía ya salió 14 líneas antes"), "{json}");
         // Demasiadas líneas malas: ni informe, ni medio archivo.
         let saved = folder.join(format!("informe-{i}.txt"));
         let _ = std::fs::remove_file(&saved);

@@ -2,7 +2,7 @@
 // cerrarse. Con límites, cancelación, versiones para leer sin parar a nadie y un cierre ordenado.
 //   nexo run main.n transportista --puerto 8091
 //   nexo run main.n servir --puerto 8090 --transportista http://127.0.0.1:8091/precio
-//   curl -d '{"Articulo": 1, "Unidades": 2}' http://127.0.0.1:8090/ventas
+//   curl -d '{"articulo": 1, "unidades": 2}' http://127.0.0.1:8090/ventas
 //   curl http://127.0.0.1:8090/informe
 mod nucleo;
 mod api;
@@ -260,7 +260,7 @@ async fn LeerCuerpo(x: edit Exchange) -> Result<String, I64> {
 async fn Informar(x: edit Exchange, libro: view Libro) -> Result<(), I64> {
     await edit x.Start(200, [Entry("Content-Type", "application/json")])?;
     var totales = Totales(0, 0, 0);
-    await edit x.WriteText("{{\"Articulos\":[")?;
+    await edit x.WriteText("{{\"articulos\":[")?;
     var tanda = "";
     for id in libro.Articulos() {
         match libro.Ver(id) {
@@ -277,7 +277,7 @@ async fn Informar(x: edit Exchange, libro: view Libro) -> Result<(), I64> {
             await task.Yield();
         }
     }
-    return await edit x.WriteText("{tanda.RemoveSuffix(",")}],\"Totales\":{json.Encode(totales)?}}}");
+    return await edit x.WriteText("{tanda.RemoveSuffix(",")}],\"totales\":{json.Encode(totales)?}}}");
 }
 
 async fn Contestar(t: view Tienda, x: edit Exchange) -> Result<I64, I64> {
@@ -439,7 +439,7 @@ fn Cuentas(t: view Tienda) -> Totales {
     return totales;
 }
 
-const una: String = comptime "{{\"Articulo\": 2, \"Unidades\": 1}}";
+const una: String = comptime "{{\"articulo\": 2, \"unidades\": 1}}";
 
 async fn ALaVez(t: view Tienda, cuantas: move I64) -> Array<I64> {
     region r(capacity: 0) {

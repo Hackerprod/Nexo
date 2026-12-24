@@ -1,6 +1,6 @@
 // Un almacén que atiende peticiones de una en una, con su estado en un mapa.
 //   nexo run sencilla.n 8090
-//   curl -d '{"Articulo": 1, "Unidades": 2}' http://127.0.0.1:8090/ventas
+//   curl -d '{"articulo": 1, "unidades": 2}' http://127.0.0.1:8090/ventas
 mod nucleo;
 mod api;
 
@@ -64,10 +64,10 @@ fn Main() -> Result<(), app.Error> {
 fn TestVender() -> Result<(), app.Error> {
     var a = nucleo.Nuevo(nucleo.Mapa<Articulo>(), nucleo.Mapa<Reserva>());
     api.Llenar(edit a, 3, 5);
-    for caso in [Entry("{{\"Articulo\": 2, \"Unidades\": 4}}", 201), Entry("{{\"Articulo\": 2, \"Unidades\": 4}}", 409), Entry("{{\"Articulo\": 9, \"Unidades\": 4}}", 404), Entry("{{\"Articulo\": 2, \"Unidades\": -1}}", 422), Entry("{{\"Articulo\": 2}}", 400), Entry("", 400)] {
+    for caso in [Entry("{{\"articulo\": 2, \"unidades\": 4}}", 201), Entry("{{\"articulo\": 2, \"unidades\": 4}}", 409), Entry("{{\"articulo\": 9, \"unidades\": 4}}", 404), Entry("{{\"articulo\": 2, \"unidades\": -1}}", 422), Entry("{{\"articulo\": 2}}", 400), Entry("", 400)] {
         AssertEq(Atender(edit a, Request(http.Method.Post, "/ventas", "", [], caso.Key, ""))?.Status, caso.Value);
     }
-    AssertEq(Atender(edit a, Request(http.Method.Get, "/articulos/2", "", [], "", ""))?.Body, "{{\"Id\":2,\"Nombre\":\"artículo 2\",\"Libres\":1,\"Apartadas\":0,\"Vendidas\":4}}");
+    AssertEq(Atender(edit a, Request(http.Method.Get, "/articulos/2", "", [], "", ""))?.Body, "{{\"id\":2,\"nombre\":\"artículo 2\",\"libres\":1,\"apartadas\":0,\"vendidas\":4}}");
     AssertEq(Atender(edit a, Request(http.Method.Get, "/articulos/x", "", [], "", ""))?.Status, 404);
     return Ok(());
 }

@@ -1,0 +1,6 @@
+// D03, T20. Encima de un campo solo va `@json`.
+//! NX-E1404 `serde`
+use std.json;
+@derive(JsonEncode)
+struct S { @serde(skip) a: I64 }
+fn Main() { }

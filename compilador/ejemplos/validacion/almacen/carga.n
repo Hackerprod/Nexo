@@ -54,6 +54,7 @@ async fn Comprar(base: view String, confia: view tls.Trust, semilla: move I64, v
 
 @derive(JsonDecode)
 struct Informe {
+    @json(name: "totales")
     pub Totales: Totales;
 }
 

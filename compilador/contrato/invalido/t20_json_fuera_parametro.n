@@ -1,0 +1,6 @@
+// D03, T20. Un parámetro de tipo no siempre es un `Option`.
+//! NX-E1404 `T`
+use std.json;
+@derive(JsonDecode)
+struct S<T> { a: I64; @json(skip) cache: T }
+fn Main() { }

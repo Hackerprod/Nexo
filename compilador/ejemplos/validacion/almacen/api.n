@@ -7,15 +7,21 @@ use super.nucleo.{Almacen, Articulo, Fallo, Reserva, Tabla};
 
 @derive(JsonEncode, JsonDecode)
 pub struct Pedido {
+    @json(name: "articulo")
     pub Articulo: I64;
+    @json(name: "unidades")
     pub Unidades: I64;
 }
 
 @derive(JsonEncode, JsonDecode)
 pub struct Venta {
+    @json(name: "articulo")
     pub Articulo: I64;
+    @json(name: "unidades")
     pub Unidades: I64;
+    @json(name: "envio")
     pub Envio: I64;
+    @json(name: "quedan")
     pub Quedan: I64;
 }
 
@@ -75,8 +81,11 @@ pub fn VerArticulo<A: Tabla<Articulo>, R: Tabla<Reserva>>(a: view Almacen<A, R>,
 /// Las existencias de una versión, para comprobar que las cuentas cuadran.
 @derive(Format, PartialEq, JsonEncode, JsonDecode)
 pub struct Totales {
+    @json(name: "libres")
     pub Libres: I64;
+    @json(name: "apartadas")
     pub Apartadas: I64;
+    @json(name: "vendidas")
     pub Vendidas: I64;
 }
 

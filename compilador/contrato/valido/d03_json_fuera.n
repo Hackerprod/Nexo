@@ -1,0 +1,36 @@
+// D03, T20. Un campo con `@json(skip)` no se escribe, y al leer es `None` aunque venga en el documento.
+//> {"clave":"k"}
+//> Sesion(clave: k, cache: None, abierto: None)
+//> {}
+//> Vacio(a: None)
+//~ mock-resource:open:0:7
+//> {"nombre":"Ana"}
+//~ mock-resource:close:0:7
+use std.json;
+use std.log;
+type Texto = Option<String>;
+// Lo de fuera no tiene que saber pasar a JSON, ni al escribir ni al leer.
+struct Conexion { puerto: I64 }
+@derive(JsonEncode, JsonDecode)
+struct Sesion {
+    clave: String;
+    @json(skip)
+    cache: Texto;
+    @json(skip)
+    abierto: Option<Conexion>;
+}
+@derive(Format, JsonEncode, JsonDecode)
+struct Vacio { @json(skip) a: Option<I64> }
+// Quien solo escribe deja fuera lo que quiera, también un secreto o un recurso.
+@derive(JsonEncode)
+struct Cuenta { nombre: String; @json(skip) secreto: log.Secret<String>; @json(skip) recurso: MockResource; }
+fn Main() -> Result<(), I64> {
+    let s = Sesion("k", Some("c"), Some(Conexion(80)));
+    Print(json.Encode(s)?);
+    let otra = json.Decode<Sesion>("{{\"clave\":\"k\",\"cache\":\"x\",\"abierto\":3}}")?;
+    Print("Sesion(clave: {otra.clave}, cache: {otra.cache}, abierto: {if otra.abierto.IsNone() then "None" else "Some"})");
+    Print(json.Encode(Vacio(Some(1)))?);
+    Print(json.Decode<Vacio>("{{\"a\":2}}")?);
+    Print(json.Encode(Cuenta("Ana", log.Hide("x"), MockOpen(7)))?);
+    return Ok(());
+}

@@ -26,7 +26,8 @@ pub enum Json {
 pub const MaxDepth: I64 = comptime 100;
 
 // Lo que se puede convertir a JSON. `@derive(JsonEncode)` lo escribe para un tipo propio:
-// un struct es un objeto con sus campos; una variante sin datos, su nombre.
+// un struct es un objeto con sus campos; una variante sin datos, su nombre. Encima de un campo,
+// `@json(name: "full_name")` lo llama de otra forma en JSON y `@json(skip)` lo deja fuera.
 pub trait JsonEncode {
     fn ToJson(self: view) -> Json;
 }
