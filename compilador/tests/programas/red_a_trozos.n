@@ -20,9 +20,9 @@ fn Corto(r: view Result<Option<String>, I64>) -> String {
 fn Lineas(p: view net.Listener) -> Result<(), I64> {
     var c = Unir(p)?;
     let largo = "ñ".Repeat(20000);
-    edit c.a.Write("{largo}\r\n\n\r\nuno\rdos\n")?;
+    edit c.a.Write("{largo}\r\n\n\r\nuno\r dos\n")?;
     Print(Corto(edit c.b.ReadLine()));
-    for i in 0..<3 { Print(Corto(edit c.b.ReadLine())); }
+    for i in 0..<3 { Print(Corto(edit c.b.ReadLine()).Replace("\r", "<CR>")); }
     // El tope cuenta sin el salto, y con el CR no se pasa por uno.
     edit c.a.Write("12345\r\n123456\r\n")?;
     Print(Corto(edit c.b.ReadLine(maxBytes: 5)));
@@ -69,8 +69,13 @@ fn Plazos(p: view net.Listener) -> Result<(), I64> {
     Print(Corto(edit c.b.ReadLine()));
     let waited = (time.Ticks() - start) / 1000000;
     Print(waited >= 55 and waited < 5000);
-    // Nadie lee: se llena, y escribir también tiene su plazo.
-    Print(edit c.a.Write("x".Repeat(50000000)));
+    // Nadie lee: se llena, y escribir también tiene su plazo. Windows se guarda la primera entera.
+    let mucho = "x".Repeat(20000000);
+    var fallo = 0;
+    for i in 0..<3 {
+        if fallo == 0 { match edit c.a.Write(mucho) { Ok(_) => {}, Err(e) => { fallo = e; } } }
+    }
+    Print(fallo);
     c = Unir(p, 0)?;
     edit c.b.Limit(80);
     start = time.Ticks();

@@ -1,7 +1,7 @@
 40000 bytes
 []
 []
-[unodos]
+[uno<CR> dos]
 [12345]
 fallo -9507
 [123456]
@@ -23,7 +23,7 @@ Err(-9505)
 true
 fallo -9504
 true
-Err(-9504)
+-9504
 fallo -9504
 true
 fallo -9504
