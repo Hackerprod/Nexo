@@ -1,7 +1,8 @@
-// HTTP/1.1 sin cifrar: pedir páginas y atender peticiones. Los cuerpos son texto UTF-8; por partes, cualquier cosa.
+// HTTP/1.1, también cifrado: pedir páginas y atender peticiones. Los cuerpos son texto UTF-8; por partes, cualquier cosa.
 use std.net
 use std.task
 use std.text
+use std.tls
 
 @extern("text_byte_at") fn ByteAt(text: view String, at: view I64) -> I64;
 @extern("text_slice") fn Cut(text: view String, start: view I64, end: view I64) -> String;
@@ -168,12 +169,13 @@ fn Percent(source: view String, keep: view String) -> String {
 // Para poner un valor dentro de una URL: `"/buscar?q={http.UrlEncode(texto)}"`.
 pub fn UrlEncode(source: view String) -> String { return Percent(source, "-._~"); }
 
-struct Url { address: String; host: String; target: String; }
+// `name`: el equipo, sin el puerto.
+struct Url { address: String; host: String; target: String; secure: Bool; name: String; }
 
 fn ParseUrl(url: view String) -> Result<Url, I64> {
-    if url.ToLower().StartsWith("https://") { return Err(Note(url, -9603)); }
-    if not url.ToLower().StartsWith("http://") { return Err(Note(url, -9602)); }
-    let whole = Cut(url, 7, url.IndexOf("#").Or(url.ByteLen()));
+    let secure = url.ToLower().StartsWith("https://");
+    if not secure and not url.ToLower().StartsWith("http://") { return Err(Note(url, -9602)); }
+    let whole = Cut(url, if secure then 8 else 7, url.IndexOf("#").Or(url.ByteLen()));
     var end = whole.ByteLen();
     for mark in ["/", "?"] {
         let at = whole.IndexOf(mark).Or(end);
@@ -184,8 +186,10 @@ fn ParseUrl(url: view String) -> Result<Url, I64> {
     if host == "" or Percent(host, "-._:[]") != host { return Err(Note(url, -9602)); }
     var target = Percent(Cut(whole, end, whole.ByteLen()), "-._~:/?@!$&'()*+,;=%[]");
     if not target.StartsWith("/") { target = "/{target}"; }
-    let bare = host.LastIndexOf(":").Or(-1) <= host.LastIndexOf("]").Or(-1);
-    return Ok(Url(if bare then "{host}:80" else host, host, target));
+    let colon = host.LastIndexOf(":").Or(-1);
+    let bare = colon <= host.LastIndexOf("]").Or(-1);
+    let name = (if bare then host else Cut(host, 0, colon)).RemovePrefix("[").RemoveSuffix("]");
+    return Ok(Url(if not bare then host else if secure then "{host}:443" else "{host}:80", host, target, secure, name));
 }
 
 // ---- Lo común a los dos lados ----
@@ -373,6 +377,8 @@ pub fn Bind(
 
 extend Server {
     pub fn Port(self: view) -> I64 { return self.listener.Port(); }
+    // Sirve `https://` y solo eso. `tls.Identity.Load("servidor.pem", "clave.pem")?` da la identidad.
+    pub fn Secure(self: edit, identity: view tls.Identity) -> Result<(), I64> { return edit self.listener.Secure(identity); }
     // Para cerrarlo mientras atiende.
     pub fn Stopper(self: view) -> Stopper { return Stopper(self.door); }
 }
@@ -688,7 +694,7 @@ async fn ReadStart(c: edit net.Stream, limits: view Limits) -> Result<Start, I64
     if words[2] != "HTTP/1.1" and words[2] != "HTTP/1.0" { return Err(505); }
     var target = words[1];
     // La forma completa, `GET http://equipo/ruta`, también vale.
-    if target.ToLower().StartsWith("http://") {
+    if target.ToLower().StartsWith("http://") or target.ToLower().StartsWith("https://") {
         let url = ParseUrl(target)?;
         target = url.target;
     }
@@ -724,18 +730,25 @@ fn AnswerText(answer: view Response, bodyless: view Bool, stay: view Bool) -> Re
 
 // ---- Cliente ----
 
+// Con `https://` se comprueba quién contesta; `trust` dice de quién se admiten certificados, si no son los que admite el sistema.
 // `timeoutMs` es para la petición entera. Un estado como 404 no es un error: mira `Status` o `IsOk`.
-pub fn Get(url: view String, timeoutMs: view I64 = 30000, maxBodyBytes: view I64 = 16777216) -> Result<Response, I64> {
-    return task.Run(SendAsync(Method.Get, url, [], "", timeoutMs, maxBodyBytes));
+pub fn Get(
+    url: view String,
+    timeoutMs: view I64 = 30000,
+    maxBodyBytes: view I64 = 16777216,
+    trust: view tls.Trust = tls.Trust.System()
+) -> Result<Response, I64> {
+    return task.Run(SendAsync(Method.Get, url, [], "", timeoutMs, maxBodyBytes, trust));
 }
 pub fn Post(
     url: view String,
     body: view String,
     contentType: view String = "application/json",
     timeoutMs: view I64 = 30000,
-    maxBodyBytes: view I64 = 16777216
+    maxBodyBytes: view I64 = 16777216,
+    trust: view tls.Trust = tls.Trust.System()
 ) -> Result<Response, I64> {
-    return task.Run(SendAsync(Method.Post, url, [Entry("Content-Type", contentType)], body, timeoutMs, maxBodyBytes));
+    return task.Run(SendAsync(Method.Post, url, [Entry("Content-Type", contentType)], body, timeoutMs, maxBodyBytes, trust));
 }
 
 // Cualquier petición. No sigue redirecciones: la respuesta trae la nueva dirección en `Location`.
@@ -745,23 +758,30 @@ pub fn Send(
     headers: view Array<Header>,
     body: view String,
     timeoutMs: view I64 = 30000,
-    maxBodyBytes: view I64 = 16777216
+    maxBodyBytes: view I64 = 16777216,
+    trust: view tls.Trust = tls.Trust.System()
 ) -> Result<Response, I64> {
-    return task.Run(SendAsync(method, url, headers, body, timeoutMs, maxBodyBytes));
+    return task.Run(SendAsync(method, url, headers, body, timeoutMs, maxBodyBytes, trust));
 }
 
 // Las mismas para funciones `async`: mientras llega la respuesta, avanzan las demás tareas.
-pub async fn GetAsync(url: view String, timeoutMs: view I64 = 30000, maxBodyBytes: view I64 = 16777216) -> Result<Response, I64> {
-    return await SendAsync(Method.Get, url, [], "", timeoutMs, maxBodyBytes);
+pub async fn GetAsync(
+    url: view String,
+    timeoutMs: view I64 = 30000,
+    maxBodyBytes: view I64 = 16777216,
+    trust: view tls.Trust = tls.Trust.System()
+) -> Result<Response, I64> {
+    return await SendAsync(Method.Get, url, [], "", timeoutMs, maxBodyBytes, trust);
 }
 pub async fn PostAsync(
     url: view String,
     body: view String,
     contentType: view String = "application/json",
     timeoutMs: view I64 = 30000,
-    maxBodyBytes: view I64 = 16777216
+    maxBodyBytes: view I64 = 16777216,
+    trust: view tls.Trust = tls.Trust.System()
 ) -> Result<Response, I64> {
-    return await SendAsync(Method.Post, url, [Entry("Content-Type", contentType)], body, timeoutMs, maxBodyBytes);
+    return await SendAsync(Method.Post, url, [Entry("Content-Type", contentType)], body, timeoutMs, maxBodyBytes, trust);
 }
 pub async fn SendAsync(
     method: view Method,
@@ -769,7 +789,8 @@ pub async fn SendAsync(
     headers: view Array<Header>,
     body: view String,
     timeoutMs: view I64 = 30000,
-    maxBodyBytes: view I64 = 16777216
+    maxBodyBytes: view I64 = 16777216,
+    trust: view tls.Trust = tls.Trust.System()
 ) -> Result<Response, I64> {
     let to = ParseUrl(url)?;
     if not IsToken(method.Name()) { return Err(Note(method.Name(), -9604)); }
@@ -781,8 +802,7 @@ pub async fn SendAsync(
     edit out.Append("Connection: close\r\n\r\n");
     edit out.Append(body);
 
-    var c = await net.Open(to.address, timeoutMs)?;
-    edit c.Limit(timeoutMs);
+    var c = await Reach(url, to, timeoutMs, trust)?;
     // El servidor puede contestar y cortar sin leer todo lo enviado: la respuesta manda.
     let sent = await edit c.Write(out);
     match await ReadResponse(edit c, method, maxBodyBytes) {
@@ -792,6 +812,16 @@ pub async fn SendAsync(
             return Err(if e == -9601 then e else Note(url, e));
         }
     }
+}
+
+// Una conexión con quien dice la URL, ya cifrada si toca. Todo tiene que acabar en `limitMs`.
+async fn Reach(url: view String, to: view Url, limitMs: view I64, trust: view tls.Trust) -> Result<net.Stream, I64> {
+    var c = await net.Open(to.address, limitMs)?;
+    edit c.Limit(limitMs);
+    if to.secure {
+        match await edit c.Secure(to.name, trust) { Ok(_) => {}, Err(e) => { return Err(Note(url, e)); } }
+    }
+    return Ok(move c);
 }
 
 async fn ReadResponse(c: edit net.Stream, asked: view Method, maxBodyBytes: view I64) -> Result<Response, I64> {
@@ -1087,12 +1117,13 @@ pub async fn Open(
     method: view Method = Method.Get,
     headers: view Array<Header> = [],
     body: view String = "",
-    idleTimeoutMs: view I64 = 30000
+    idleTimeoutMs: view I64 = 30000,
+    trust: view tls.Trust = tls.Trust.System()
 ) -> Result<Incoming, I64> {
     var all = headers;
     let bare = body == "" and method != Method.Post and method != Method.Put and method != Method.Patch;
     if not bare { Push(edit all, Entry("Content-Length", "{body.ByteLen()}")); }
-    var out = await Dial(url, method, all, bare, idleTimeoutMs)?;
+    var out = await Dial(url, method, all, bare, idleTimeoutMs, trust)?;
     // El servidor puede contestar y cortar sin leerlo todo: la respuesta manda.
     Drop(await edit out.WriteText(body));
     return await (move out).Answer();
@@ -1102,11 +1133,12 @@ pub async fn Upload(
     url: view String,
     method: view Method = Method.Post,
     headers: view Array<Header> = [],
-    idleTimeoutMs: view I64 = 30000
+    idleTimeoutMs: view I64 = 30000,
+    trust: view tls.Trust = tls.Trust.System()
 ) -> Result<Outgoing, I64> {
-    return await Dial(url, method, headers, false, idleTimeoutMs);
+    return await Dial(url, method, headers, false, idleTimeoutMs, trust);
 }
-async fn Dial(url: view String, method: view Method, headers: view Array<Header>, bare: view Bool, idle: view I64) -> Result<Outgoing, I64> {
+async fn Dial(url: view String, method: view Method, headers: view Array<Header>, bare: view Bool, idle: view I64, trust: view tls.Trust) -> Result<Outgoing, I64> {
     let to = ParseUrl(url)?;
     if not IsToken(method.Name()) { return Err(Note(method.Name(), -9604)); }
     let size = BodySize(headers)?;
@@ -1114,8 +1146,7 @@ async fn Dial(url: view String, method: view Method, headers: view Array<Header>
     if Find(headers, "host").IsNone() { edit head.Append("Host: {to.host}\r\n"); }
     if not bare and size == -2 { edit head.Append("Transfer-Encoding: chunked\r\n"); }
     edit head.Append("Connection: close\r\n\r\n");
-    var c = await net.Open(to.address, idle)?;
-    edit c.Limit(idle);
+    var c = await Reach(url, to, idle, trust)?;
     await edit c.Write(head)?;
     return Ok(Outgoing(url, method, NewWire(move c, idle, 9223372036854775807, 0, false, if bare then Sending.Hidden else if size >= 0 then Sending.Exact(size) else Sending.Chunks)));
 }

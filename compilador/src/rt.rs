@@ -64,6 +64,14 @@ pub mod code {
     pub const UNREACHABLE: i64 = -9510;
     /// Las pruebas no usan la red si no se pide.
     pub const NO_NET: i64 = -9511;
+    pub const NO_TLS: i64 = -9520;
+    pub const CERT_DATE: i64 = -9521;
+    pub const CERT_NAME: i64 = -9522;
+    pub const CERT_UNKNOWN: i64 = -9523;
+    pub const CERT_BAD: i64 = -9524;
+    pub const TLS_REFUSED: i64 = -9525;
+    pub const BAD_IDENTITY: i64 = -9526;
+    pub const BAD_ROOTS: i64 = -9527;
     pub const OTHER_NET: i64 = -9599;
 
     pub fn describe(code: i64) -> Option<&'static str> {
@@ -107,10 +115,17 @@ pub mod code {
             NOT_LOCAL => "la dirección no es de este equipo",
             UNREACHABLE => "no hay camino hasta el equipo",
             NO_NET => "las pruebas no usan la red; ábrela con `nexo test --net`",
+            NO_TLS => "no se encuentra el cifrado del sistema; en Linux hace falta OpenSSL (`libssl.so.3`)",
+            CERT_DATE => "el certificado del servidor ha caducado o aún no vale",
+            CERT_NAME => "el certificado es de otro equipo, no de este",
+            CERT_UNKNOWN => "nadie de confianza firma el certificado del servidor",
+            CERT_BAD => "el certificado del servidor no vale",
+            TLS_REFUSED => "no hay acuerdo para cifrar la conexión: el otro lado no habla TLS 1.2 o 1.3, o la ha rechazado",
+            BAD_IDENTITY => "el certificado o su clave no valen, o no van juntos",
+            BAD_ROOTS => "las autoridades de confianza no valen",
             OTHER_NET => "falló la red",
             -9601 => "HTTP mal escrito",
-            -9602 => "la URL tiene que ser como `http://equipo/ruta`",
-            -9603 => "https:// todavía no está disponible",
+            -9602 => "la URL tiene que ser como `https://equipo/ruta`",
             -9604 => "encabezado no válido",
             -9605 => "demasiados encabezados",
             -9801 => "el canal está cerrado",
@@ -330,8 +345,8 @@ externs! {
     "net_drain" => |a, h| match h.stream(a).and_then(|c| c.drain()) { Ok(more) => Ext::Int(i64::from(more)), Err(e) => Ext::Int(e) };
     "net_shut_write" => |a, h| status(h.stream(a).and_then(|c| c.shut_write()));
     "net_watch" => |a, h| {
-        match h.sockets.get(res(a, 0)).map(|x| x.raw()) {
-            Some((raw, due)) => h.tasks.look(raw, b(a, 1), due),
+        match h.sockets.get(res(a, 0)).map(|x| x.raw(b(a, 1))) {
+            Some((raw, write, due)) => h.tasks.look(raw, write, due),
             None => { let id = h.tasks.current(); h.tasks.wake(id); }
         }
         Ext::Unit
@@ -354,6 +369,15 @@ externs! {
         Ok(None) => Ext::Int(1),
         Ok(Some(x)) => put(a, 2, Ok(Ext::Bytes(x))),
         Err(e) => Ext::Int(e),
+    };
+    "net_secure" => |a, h| {
+        let Ext::Bytes(roots) = &a[2] else { bad("Bytes") };
+        status(h.stream(a).and_then(|c| c.secure(s(a, 1), b(a, 3).then_some(roots))))
+    };
+    "net_agree" => |a, h| status(h.stream(a).and_then(|c| c.agree()));
+    "net_identity" => |a, h| {
+        let (Ext::Bytes(certificates), Ext::Bytes(key)) = (&a[1], &a[2]) else { bad("Bytes") };
+        status(h.sockets.get(res(a, 0)).ok_or(code::OTHER_NET).and_then(|l| l.identify(certificates, key)))
     };
     "net_finish" => |a, h| { if let Ok(c) = h.stream(a) { c.finish(); } Ext::Unit };
     // Carpeta de la prueba en curso, o nada fuera de `nexo test`.
