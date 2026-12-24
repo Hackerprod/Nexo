@@ -1197,6 +1197,8 @@ impl Checker {
             self.active[m].push((from, t));
         }
         for (i, m, span, spans) in late { self.check_impl(i, m, span, &spans)?; }
+        // Lo que se preguntó antes de conocer todos los tipos no vale.
+        self.lends.clear();
         self.check_dyns()?;
         for a in 0..self.adts.len() {
             let (d, m) = (self.adts[a].decl.clone(), self.adts[a].module);

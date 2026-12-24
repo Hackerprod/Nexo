@@ -108,19 +108,27 @@ fn touches(a: &[Option<u32>], b: &[Option<u32>]) -> bool { !a.iter().zip(b).any(
 impl Checker {
     /// ¿Puede llevar un valor de este tipo algo prestado? `open`: también un `T` que no dice que no.
     pub fn lends(&mut self, t: T, open: bool) -> bool {
-        if let Some(x) = self.lends.get(&(t, open)) { return *x; }
-        let r = self.lends_in(t, open, &mut HashSet::new());
+        let r = self.lends_in(t, open, &mut HashSet::new(), &mut false);
         self.lends.insert((t, open), r);
         r
     }
-    fn lends_in(&mut self, t: T, open: bool, seen: &mut HashSet<T>) -> bool {
-        if !seen.insert(t) { return false; }
+    /// `cut`: la respuesta depende de un tipo que se está mirando más arriba, y todavía no se puede apuntar.
+    fn lends_in(&mut self, t: T, open: bool, seen: &mut HashSet<T>, cut: &mut bool) -> bool {
+        if let Some(x) = self.lends.get(&(t, open)) { return *x; }
+        if !seen.insert(t) { *cut = true; return false; }
+        let mut mine = false;
+        let r = self.lends_part(t, open, seen, &mut mine);
+        if r || !mine { self.lends.insert((t, open), r); }
+        *cut |= mine;
+        r
+    }
+    fn lends_part(&mut self, t: T, open: bool, seen: &mut HashSet<T>, cut: &mut bool) -> bool {
         match self.types.get(t).clone() {
-            Ty::Closure(i) => self.closures[i].caps.clone().iter().any(|(_, m, t)| *m == CapMode::Ref || self.lends_in(*t, open, seen)),
+            Ty::Closure(i) => self.closures[i].caps.clone().iter().any(|(_, m, t)| *m == CapMode::Ref || self.lends_in(*t, open, seen, cut)),
             Ty::Future(_, true) => true,
-            Ty::List(e) | Ty::Future(e, _) | Ty::Held(e) => self.lends_in(e, open, seen),
-            Ty::Adt(a, args) if self.types.too_deep(t) || self.special.has(a) || [self.special.shared, self.special.common].contains(&Some(a)) => args.iter().any(|x| self.lends_in(*x, open, seen)),
-            Ty::Adt(a, args) => (0..self.adts[a].parts.len()).any(|v| self.parts(a, &args, v).into_iter().any(|p| self.lends_in(p, open, seen))),
+            Ty::List(e) | Ty::Future(e, _) | Ty::Held(e) => self.lends_in(e, open, seen, cut),
+            Ty::Adt(a, args) if self.types.too_deep(t) || self.special.has(a) || [self.special.shared, self.special.common].contains(&Some(a)) => args.iter().any(|x| self.lends_in(*x, open, seen, cut)),
+            Ty::Adt(a, args) => (0..self.adts[a].parts.len()).any(|v| self.parts(a, &args, v).into_iter().any(|p| self.lends_in(p, open, seen, cut))),
             // Copiarlo, mostrarlo o compararlo no lo sabe hacer nada que preste. Si algún día sí, se verá al usar la función con ese tipo.
             Ty::Param(o, i) => open && self.owners[o as usize].kinds[i as usize].is_none() && !self.owners[o as usize].bounds[i as usize].iter().any(|b| match b {
                 RBound::Cap(Cap::Copy | Cap::Format | Cap::PartialEq | Cap::Eq | Cap::Order | Cap::Hash) => true,
