@@ -610,16 +610,16 @@ typedef WSAPOLLFD nx_pollfd;
 typedef struct pollfd nx_pollfd;
 #define nx_poll(p, n, ms) poll(p, (nfds_t)(n), ms)
 #endif
+static nx_pollfd *nx_polled; /* lo prepara nx_net_watch */
+static nx_i64 nx_polled_room;
 /* Espera a que alguna conexión de las que miran las tareas pueda seguir, `ms` como mucho; -1 es sin máximo. */
 static void nx_net_doze(nx_i64 ms) {
-    static nx_pollfd *all;
-    static nx_i64 room;
+    nx_pollfd *all = nx_polled;
     nx_i64 i, n = 0, now = nx_net_now();
     nx_level *v = nx_tk.top;
     for (i = 0; i < v->wn; i++) {
         nx_task *t = nx_task_slot(v->watched[i]);
         if (!t || !t->looking) { if (t) t->listed = 0; continue; }
-        if (n == room) { room = room ? room * 2 : 64; all = (nx_pollfd *)nx_realloc(all, (size_t)room * sizeof *all); }
         memset(all + n, 0, sizeof *all);
         all[n].fd = (NxSocket)t->fd;
         all[n].events = t->looking == 2 ? POLLOUT : POLLIN;
@@ -645,6 +645,10 @@ static inline void nx_net_watch(const nx_res *r, nx_bool write) {
     if (!c) { nx_task_wake(nx_task_current()); return; }
     nx_tk.doze = nx_net_doze;
     nx_task_look((nx_i64)c->s, write ? 2 : 1, c->due);
+    if (nx_tk.top->wn > nx_polled_room) {
+        nx_polled_room = nx_tk.top->wn < 32 ? 64 : nx_tk.top->wn * 2;
+        nx_polled = (nx_pollfd *)nx_realloc(nx_polled, (size_t)nx_polled_room * sizeof *nx_polled);
+    }
 }
 #endif
 

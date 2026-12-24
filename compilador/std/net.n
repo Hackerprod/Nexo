@@ -14,7 +14,7 @@
 @extern("parse_i64") fn ParseI64(s: view String, out: edit I64) -> I64;
 @extern("app_note") fn Note(message: view String, code: view I64) -> I64;
 
-// Para tareas. Contestan `Later` en vez de esperar; entonces se mira la conexión y se vuelve a llamar igual.
+// Para tareas. Contestan `later` en vez de esperar; entonces se mira la conexión y se vuelve a llamar igual.
 @extern("net_admit") fn RawAdmit(listener: view RawSocket, timeoutMs: view I64, from: edit String, code: edit I64) -> RawSocket;
 @extern("net_dial") fn RawDial(host: view String, port: view I64, timeoutMs: view I64, code: edit I64) -> RawSocket;
 @extern("net_dialed") fn RawDialed(socket: view RawSocket) -> I64;
@@ -24,7 +24,7 @@
 @extern("net_calm") fn RawCalm(socket: view RawSocket) -> I64;
 @extern("net_watch") fn RawWatch(socket: view RawSocket, write: view Bool);
 @extern("task_pause") fn RawPause();
-const Later: I64 = comptime -9500;
+const later: I64 = comptime -9500;
 
 struct Address { host: String; port: I64; }
 
@@ -155,9 +155,9 @@ pub async fn Open(address: view String, timeoutMs: view I64 = 10000) -> Result<S
     let a = Split(address)?;
     var code = 0;
     let socket = RawDial(a.host, a.port, timeoutMs, edit code);
-    while code == Later {
+    while code == later {
         code = RawDialed(socket);
-        if code == Later { RawWatch(socket, true); RawPause(); }
+        if code == later { RawWatch(socket, true); RawPause(); }
     }
     if code != 0 { return Err(Note(address, code)); }
     return Ok(Stream(move socket, timeoutMs, address));
@@ -177,7 +177,7 @@ extend Listener {
         var code = 0;
         var from = "";
         let socket = RawAdmit(self.socket, timeoutMs, edit from, edit code);
-        if code == Later { return Ok(None); }
+        if code == later { return Ok(None); }
         if code != 0 { return Err(code); }
         return Ok(Some(Stream(move socket, timeoutMs, move from)));
     }
@@ -193,7 +193,7 @@ extend Stream {
         while true {
             let code = RawPeek(self.socket);
             if code == 0 or code == 1 { return Ok(code == 0); }
-            if code != Later { return Err(code); }
+            if code != later { return Err(code); }
             RawWatch(self.socket, false);
             RawPause();
         }
@@ -204,7 +204,7 @@ extend Stream {
             let code = RawReadLine(self.socket, maxBytes, edit line);
             if code == 0 { return Ok(Some(move line)); }
             if code == 1 { return Ok(None); }
-            if code != Later { return Err(code); }
+            if code != later { return Err(code); }
             RawWatch(self.socket, false);
             RawPause();
         }
@@ -221,7 +221,7 @@ extend Stream {
         while true {
             let code = RawTake(self.socket, bytes, maxBytes);
             if code == 0 { return Ok(()); }
-            if code != Later { return Err(code); }
+            if code != later { return Err(code); }
             RawWatch(self.socket, false);
             RawPause();
         }
@@ -236,7 +236,7 @@ extend Stream {
         while true {
             let code = RawWrite(self.socket, text);
             if code == 0 { return Ok(()); }
-            if code != Later { return Err(code); }
+            if code != later { return Err(code); }
             RawWatch(self.socket, true);
             RawPause();
         }
@@ -248,7 +248,7 @@ extend Stream {
         while left > 0 {
             let code = RawDrain(self.socket);
             if code == 1 { left -= 1; continue; }
-            if code != Later { return; }
+            if code != later { return; }
             RawWatch(self.socket, false);
             RawPause();
         }

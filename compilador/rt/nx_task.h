@@ -7,7 +7,7 @@ typedef struct nx_level {
   nx_i64* line; nx_i64 first, waiting, room; /* cola circular de las que pueden avanzar */
   nx_alarm* alarms; nx_i64 an, ac; /* montículo: la más temprana, la primera */
   nx_i64* watched; nx_i64 wn, wc; /* las que miran una conexión */
-  nx_i64 current; uint32_t turns;
+  nx_i64 current, alive; uint32_t turns;
 } nx_level;
 typedef struct {
   uint32_t age; uint8_t state, stop, ready;
@@ -22,28 +22,31 @@ static nx_task* nx_task_slot(nx_i64 id) {
 }
 static void nx_task_open(void) { nx_level* v = (nx_level*)nx_zalloc(sizeof *v); v->outer = nx_tk.top; nx_tk.top = v; }
 static void nx_task_close(void) { nx_level* v = nx_tk.top; nx_tk.top = v->outer; nx_free(v->line); nx_free(v->alarms); nx_free(v->watched); nx_free(v); }
+/* Aquí se reserva todo lo que hará falta: cada tarea viva está en la cola una vez como mucho, así que
+ * despertarla o soltarla nunca reserva. */
 static nx_i64 nx_task_new(void) {
-  nx_i64 i; nx_task* t; uint32_t age;
+  nx_i64 i; nx_task* t; uint32_t age; nx_level* v = nx_tk.top;
+  if (v->waiting + ++v->alive > v->room) {
+    nx_i64 c = (v->waiting + v->alive) * 2 < 64 ? 64 : (v->waiting + v->alive) * 2; nx_i64* l = (nx_i64*)nx_alloc(nx_bytes(c, sizeof *l));
+    for (i = 0; i < v->waiting; i++) l[i] = v->line[(v->first + i) % v->room];
+    nx_free(v->line); v->line = l; v->first = 0; v->room = c;
+  }
   if (nx_tk.spare.n) i = nx_tk.spare.p[--nx_tk.spare.n];
   else {
     if (nx_tk.n == nx_tk.c) nx_tk.slots = (nx_task*)nx_array_grow(nx_tk.slots, &nx_tk.c, sizeof *nx_tk.slots);
     i = nx_tk.n++; memset(nx_tk.slots + i, 0, sizeof *nx_tk.slots);
+    if (nx_tk.spare.c < nx_tk.n) { nx_tk.spare.p = (nx_i64*)nx_realloc(nx_tk.spare.p, nx_bytes(nx_tk.c, sizeof(nx_i64))); nx_tk.spare.c = nx_tk.c; }
   }
   t = nx_tk.slots + i; age = (t->age + 1) & 0x7FFFFFFF; memset(t, 0, sizeof *t); t->age = age; t->state = 1; t->level = nx_tk.top;
   return (nx_i64)age << 32 | (i + 1);
 }
-static void nx_task_free(nx_i64 id) { nx_task* t = nx_task_slot(id); if (t) { t->state = 0; nx_i64s_push(&nx_tk.spare, (id & 0xFFFFFFFF) - 1); } }
+static void nx_task_free(nx_i64 id) { nx_task* t = nx_task_slot(id); if (t) { t->state = 0; t->level->alive--; nx_i64s_push(&nx_tk.spare, (id & 0xFFFFFFFF) - 1); } }
 static nx_i64 nx_task_state(nx_i64 id) { nx_task* t = nx_task_slot(id); return t ? t->state : 0; }
 static nx_i64 nx_task_current(void) { return nx_tk.top ? nx_tk.top->current : 0; }
 static nx_i64 nx_task_enter(nx_i64 id) { nx_i64 b = nx_tk.top->current; nx_tk.top->current = id; return b; }
 static void nx_task_wake(nx_i64 id) {
   nx_task* t = nx_task_slot(id); nx_level* v; if (!t || t->state != 1 || t->ready) return;
   v = t->level;
-  if (v->waiting == v->room) {
-    nx_i64 i, c = v->room ? v->room * 2 : 64; nx_i64* l = (nx_i64*)nx_alloc(nx_bytes(c, sizeof *l));
-    for (i = 0; i < v->waiting; i++) l[i] = v->line[(v->first + i) % v->room];
-    nx_free(v->line); v->line = l; v->first = 0; v->room = c;
-  }
   t->ready = 1; v->line[(v->first + v->waiting++) % v->room] = id;
 }
 static void nx_task_stop(nx_i64 id) { nx_task* t = nx_task_slot(id); if (t) t->stop = 1; nx_task_wake(id); }

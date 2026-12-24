@@ -5,10 +5,11 @@
 //~ mock-resource:open:0:7
 //~ mock-resource:close:0:7
 async fn Decir(x: move MockResource) -> I64 { Print("nunca"); Inspect(x); return 1; }
-fn Main() {
+fn Probar() {
     let f = Decir(MockOpen(7));
     Print("hecho el trabajo, sin empezar");
     let g = move f;
     Drop(g);
     Print("soltado");
 }
+fn Main() { Probar(); }

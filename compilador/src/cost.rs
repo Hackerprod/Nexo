@@ -64,6 +64,7 @@ pub fn cause(c: &mut Checker, locals: &[Local], i: &Inst, e: u8) -> Option<Cause
         }
         Inst::CallExt(l, n, _) => match c.types.get(locals[*l as usize].ty) {
             _ if n.starts_with("fs_") || n.starts_with("net_") => is("system", "prepara una petición al sistema", "preparar una petición al sistema", Estimated, None),
+            _ if n.starts_with("task_") => is("task", "apunta una tarea en el reparto", "apuntar una tarea en el reparto", Estimated, None),
             Ty::Array(_) => is("library_list", "crea una lista", "crear una lista", Estimated, None),
             _ => is("library_text", "crea un texto", "crear un texto", Estimated, None),
         },
@@ -312,6 +313,8 @@ impl Model<'_> {
             let most = s.to.iter().fold(s.own.as_ref().map_or(Some(0), |c| c.most), |t, g| t.and_then(|t| t.checked_add(self.most[*g as usize]?)));
             out[s.n] = if self.certain(k, s) { Mark::Always } else { most.map_or(Mark::Any, Mark::AtMost) };
         }
+        // Lo que hace un trabajo `async` se cuenta en `Runs`, y pasa en el `Poll` de detrás.
+        for (n, i) in f.code.iter().enumerate() { if matches!(i, Inst::Poll(..)) && !(n > 0 && matches!(f.code[n - 1], Inst::Runs(..)) && out[n - 1] == Mark::Never) { out[n] = Mark::Any; } }
         for (n, i) in f.code.iter().enumerate() { if matches!(i, Inst::Jump(_) | Inst::Br(..) | Inst::Ret(_) | Inst::Yield(_) | Inst::Fault(_)) { out[n] = Mark::Any; } }
         out
     }
