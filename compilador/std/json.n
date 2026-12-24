@@ -1,9 +1,6 @@
 // JSON: leer y escribir. Los objetos recuerdan el orden de sus campos.
 use std.text;
 
-@extern("app_note")
-fn Note(message: view String, code: view I64) -> I64;
-
 pub enum Json {
     Null,
     Bool(Bool),

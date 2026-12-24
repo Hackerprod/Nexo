@@ -5,6 +5,7 @@
 use crate::cache::Cache;
 use crate::ir::{Link, Program};
 use crate::times::part;
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
@@ -114,7 +115,7 @@ pub fn build_program(p: &Program, options: &Options) -> Result<(), String> {
 fn flags(style: Style, o: &Options) -> Vec<&'static str> {
     match style {
         Style::Gnu => {
-            let mut v = vec!["-std=gnu11", "-w", "-fno-strict-aliasing"];
+            let mut v = vec!["-std=gnu11", "-w", "-fno-strict-aliasing", "-ffp-contract=off"];
             v.extend(if o.debug { ["-O0", "-g"] } else { ["-O2", "-DNDEBUG"] });
             v
         }
@@ -190,12 +191,30 @@ fn rejected(compiler: &Compiler, code: PathBuf, text: &str) -> String {
     format!("el compilador de C ({}) rechazó el código generado; es un error de Nexo. El código está en {}\n{text}", compiler.program.display(), code.display())
 }
 
+/// Los archivos de una orden. Si son muchos van en una lista aparte: Windows no admite órdenes de más de 32.767 letras.
+fn listed(compiler: &Compiler, folder: &Path, sources: &[PathBuf]) -> Result<Vec<OsString>, String> {
+    if sources.len() < 50 { return Ok(sources.iter().map(|s| s.into()).collect()); }
+    let list = folder.join("partes.rsp");
+    let text: String = sources.iter().map(|s| format!("\"{}\"\n", s.display())).collect();
+    let bytes = match compiler.style {
+        // cl la lee en la codificación de Windows, salvo que empiece con la marca de UTF-16.
+        Style::Msvc => "\u{feff}".encode_utf16().chain(text.encode_utf16()).flat_map(u16::to_le_bytes).collect(),
+        // Para los demás, `\\` quita su sentido a lo que sigue.
+        Style::Gnu => if cfg!(windows) { text.replace('\\', "/") } else { text }.into_bytes(),
+    };
+    std::fs::write(&list, bytes).map_err(|e| format!("no puedo escribir {}: {e}", list.display()))?;
+    let mut arg = OsString::from("@");
+    arg.push(&list);
+    Ok(vec![arg])
+}
+
 /// Une lo que haya en `sources`, `.c` o ya compilado, con las librerías que pide el programa. `code` es su C.
 fn finish(compiler: &Compiler, folder: Workspace, sources: &[PathBuf], options: &Options, code: &str) -> Result<(), String> {
     let linked = find_links(options)?;
     // Se compila aparte y se mueve al final: un fallo no estropea el ejecutable anterior.
     let made = folder.0.join(if cfg!(windows) { "programa.exe" } else { "programa" });
     let mut command = compiler.command(&folder.0);
+    let parts = listed(compiler, &folder.0, sources)?;
     let ready = sources.first().is_some_and(|s| s.extension().is_some_and(|e| e == "o"));
     command.args(flags(compiler.style, options).into_iter().filter(|f| !ready || *f != "/TC"));
     match compiler.style {
@@ -206,7 +225,7 @@ fn finish(compiler: &Compiler, folder: Workspace, sources: &[PathBuf], options: 
                 // Lo que falte se dice ahora, y no al cargarla.
                 command.args(if cfg!(target_os = "macos") { &["-undefined", "dynamic_lookup"][..] } else if cfg!(windows) { &[][..] } else { &["-Wl,-z,defs"][..] });
             }
-            command.args(sources).args(&linked.sources).arg("-o").arg(&made).args(&linked.files);
+            command.args(&parts).args(&linked.sources).arg("-o").arg(&made).args(&linked.files);
             command.args(linked.system.iter().map(|n| format!("-l{n}")));
             if !cfg!(windows) {
                 let mut folders: Vec<_> = linked.files.iter().filter_map(|f| f.parent()).collect();
@@ -218,7 +237,7 @@ fn finish(compiler: &Compiler, folder: Workspace, sources: &[PathBuf], options: 
         }
         Style::Msvc => {
             if options.shared { command.arg("/LD"); }
-            command.args(sources).args(&linked.sources).arg(format!("/Fe{}", made.display()));
+            command.args(&parts).args(&linked.sources).arg(format!("/Fe{}", made.display()));
         }
     }
     command.args(&options.extra);
@@ -253,11 +272,11 @@ fn finish(compiler: &Compiler, folder: Workspace, sources: &[PathBuf], options: 
 }
 
 /// Compila en una carpeta temporal y ejecuta. Para programas que usan librerías de C.
-pub fn run(p: &Program, mut options: Options, args: &[String]) -> Result<i32, String> {
+pub fn run(p: &Program, mut options: Options, args: &[OsString]) -> Result<i32, String> {
     let folder = Workspace::new()?;
     options.output = folder.0.join("programa").with_extension(std::env::consts::EXE_EXTENSION);
     build_program(p, &options)?;
-    let status = Command::new(&options.output).args(args.iter().map(|a| crate::rt::native(a))).status().map_err(|e| format!("no puedo ejecutar el programa: {e}"))?;
+    let status = Command::new(&options.output).args(args).status().map_err(|e| format!("no puedo ejecutar el programa: {e}"))?;
     status.code().ok_or_else(|| format!("el programa se cerró de golpe ({status})"))
 }
 

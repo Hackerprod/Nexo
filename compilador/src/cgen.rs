@@ -303,7 +303,7 @@ impl<'p> Gen<'p> {
                 TyDef::List(e) if p.types[*e as usize] == TyDef::String => "nx_strs".into(),
                 TyDef::List(e) if p.types[*e as usize] == TyDef::Int(IntKind::I64) => "nx_i64s".into(),
                 TyDef::List(e) if p.types[*e as usize] == TyDef::Int(IntKind::U8) => "nx_u8s".into(),
-                TyDef::Slice(e) if p.types[*e as usize] == TyDef::Int(IntKind::U8) => "nx_u8v".into(),
+                TyDef::Slice(e) if p.types[*e as usize] == TyDef::Int(IntKind::U8) => "nx_part".into(),
                 TyDef::Gen { func, .. } => format!("G{func}*"),
                 TyDef::Shared(_) => format!("P{t}"),
                 TyDef::Future(_) => "nx_future*".into(),
@@ -698,7 +698,7 @@ impl<'p> Gen<'p> {
         let mut locks = BTreeSet::new();
         for t in 0..self.p.types.len() {
             match &self.p.types[t] {
-                TyDef::List(_) | TyDef::Slice(_) if matches!(self.names[t].as_str(), "nx_strs" | "nx_i64s" | "nx_u8s" | "nx_u8v") => {}
+                TyDef::List(_) | TyDef::Slice(_) if matches!(self.names[t].as_str(), "nx_strs" | "nx_i64s" | "nx_u8s" | "nx_part") => {}
                 TyDef::List(_) | TyDef::Raw(_) | TyDef::Slice(_) | TyDef::Array(..) | TyDef::Regional(_) | TyDef::Struct { .. } | TyDef::Enum { .. } | TyDef::Closure { .. } => {
                     let c = &self.names[t];
                     to.forwards.push((vec![c.clone()], format!("typedef struct {c} {c};\n")));
@@ -735,7 +735,7 @@ impl<'p> Gen<'p> {
         if std::mem::replace(&mut done[t as usize], true) { return; }
         let mut fields = String::new();
         match self.def(t) {
-            TyDef::List(_) | TyDef::Slice(_) if matches!(self.c(t), "nx_strs" | "nx_i64s" | "nx_u8s" | "nx_u8v") => return,
+            TyDef::List(_) | TyDef::Slice(_) if matches!(self.c(t), "nx_strs" | "nx_i64s" | "nx_u8s" | "nx_part") => return,
             TyDef::List(e) | TyDef::Raw(e) => { let _ = write!(fields, "{}* p;nx_i64 n,c;", self.c(*e)); }
             TyDef::Slice(e) => { let _ = write!(fields, "{}* p;nx_i64 n;", self.c(*e)); }
             // C no tiene arrays de cero.
@@ -822,7 +822,7 @@ impl<'p> Gen<'p> {
     fn error_text(&mut self, t: T, at: &str, b: &str) -> String {
         match self.def(t) {
             // Un código de la biblioteca se escribe con su explicación.
-            TyDef::Int(IntKind::I64) => format!("{{nx_str t=nx_app_report({at});nx_sb_put({b},t.p,t.n);nx_str_drop(&t);}}"),
+            TyDef::Int(IntKind::I64) => format!("{{nx_str t={}({at});nx_sb_put({b},t.p,t.n);nx_str_drop(&t);}}", self.fname(self.p.report)),
             _ => self.format(t, at, b),
         }
     }

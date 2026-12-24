@@ -171,7 +171,7 @@ pub fn run(p: &Program, host: &mut Host) -> i32 {
                 if let (Some(v), Some(t)) = (payload.first(), variants[1].1.first()) {
                     match (v, m.def(*t)) {
                         // Un código de la biblioteca se escribe con su explicación.
-                        (V::I(code), TyDef::Int(IntKind::I64)) => text += &m.host.report(*code),
+                        (V::I(code), TyDef::Int(IntKind::I64)) => text += &m.report(*code),
                         _ => m.format(*t, v, &mut text),
                     }
                 }
@@ -182,7 +182,7 @@ pub fn run(p: &Program, host: &mut Host) -> i32 {
         },
     };
     let code = if m.host.flush() || code != 0 { code } else {
-        let _ = m.host.print_error(&format!("error: {}", m.host.report(crate::rt::code::CONSOLE_WRITE)));
+        let _ = m.host.print_error("error: no se pudo escribir en la consola (-9002)");
         1
     };
     // Tras un fallo los valores quedan a medias y pueden prestarse entre sí: no se recorren.
@@ -245,8 +245,8 @@ pub fn resume(p: &Program, host: &mut Host, slots: &mut Slots, vars: &[L], keep:
     let error = match (&r, m.paused) {
         (Ok(()), Some(t)) => match (&result, m.def(t)) {
             // El de `cli.Exit` se enseña tal cual: es la ayuda, o un error que ya dice `error:`.
-            (V::I(code), TyDef::Int(IntKind::I64)) if m.host.exits(*code) => Some(m.host.report(*code)),
-            (V::I(code), TyDef::Int(IntKind::I64)) => Some(format!("error: {}", m.host.report(*code))),
+            (V::I(code), TyDef::Int(IntKind::I64)) if m.host.exits(*code) => Some(m.report(*code)),
+            (V::I(code), TyDef::Int(IntKind::I64)) => Some(format!("error: {}", m.report(*code))),
             (V::S(s), _) => Some(format!("error: {s}")),
             _ => None,
         },
@@ -395,6 +395,19 @@ impl<'p> Machine<'p, '_> {
         })
     }
 
+    /// El texto de un código de error, que lo da la biblioteca.
+    fn report(&mut self, code: i64) -> String {
+        // Una entrada de la consola que acaba con `?` deja sus locales a medias: esta llamada va en otro sitio.
+        std::mem::forget(std::mem::take(&mut self.chunks));
+        (self.chunk, self.top) = (0, 0);
+        let mut result = V::Nil;
+        let f = self.frame(self.p.report, &mut result);
+        // SAFETY: el primer local es el parámetro, y nadie más mira esta llamada.
+        unsafe { *f.locals = V::I(code) };
+        (self.fuel, self.paused) = (u64::MAX, None);
+        let _ = self.go(f, &mut Loc::default(), &mut vec![]);
+        if let V::S(text) = &result { text.to_string() } else { code.to_string() }
+    }
     fn execute(&mut self, start: F, result: *mut V, at: &mut Loc, stack: &mut Vec<Frame>) -> R<()> {
         let f = self.frame(start, result);
         self.go(f, at, stack)
@@ -1157,12 +1170,13 @@ impl<'p> Machine<'p, '_> {
             (V::F(x), _) => Ext::Float(x),
             (V::S(s), _) => Ext::Str(s),
             (V::R(id, tag), _) => Ext::Res(id, tag),
+            (v @ V::W(..), _) => Ext::Bytes(items(&v).iter().map(|v| int(v) as u8).collect()),
             (V::A(items), TyDef::List(e)) => match self.def(*e) {
                 TyDef::String => Ext::Strs(items.into_iter().map(|v| match v { V::S(s) => s, _ => Rc::default() }).collect()),
                 TyDef::Int(IntKind::U8) => Ext::Bytes(items.iter().map(|v| int(v) as u8).collect()),
                 _ => Ext::Ints(items.iter().map(int).collect()),
             },
-            (v @ (V::A(_) | V::W(..)), TyDef::Slice(_)) => Ext::Bytes(items(&v).iter().map(|v| int(v) as u8).collect()),
+            (v @ V::A(_), TyDef::Slice(_)) => Ext::Bytes(items(&v).iter().map(|v| int(v) as u8).collect()),
             // Un lugar vacío que la externa va a llenar.
             (_, TyDef::String) => Ext::Str(Rc::default()),
             (_, TyDef::List(e)) => match self.def(*e) { TyDef::String => Ext::Strs(vec![]), TyDef::Int(IntKind::U8) => Ext::Bytes(vec![]), _ => Ext::Ints(vec![]) },

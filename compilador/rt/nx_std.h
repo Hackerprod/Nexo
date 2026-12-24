@@ -29,12 +29,9 @@
 
 enum {
     NX_END = 1,
-    NX_APP = -1,
     NX_EXIT = -9300,
     NX_CONSOLE_READ = -9001,
     NX_CONSOLE_WRITE = -9002,
-    NX_PARSE_SYNTAX = -9101,
-    NX_PARSE_RANGE = -9102,
     NX_NOT_UTF8 = -9120,
     NX_NOT_FOUND = -9201,
     NX_DENIED = -9202,
@@ -97,6 +94,10 @@ static inline int nx_utf8_step(const unsigned char *p, int64_t left) {
 static inline bool nx_utf8_valid(const char *p, int64_t n) {
     int64_t at = 0;
     while (at < n) {
+        /* Lo normal es que casi todo sea ASCII: de ocho en ocho. */
+        uint64_t eight;
+        while (at + 8 <= n && (memcpy(&eight, p + at, 8), !(eight & 0x8080808080808080u))) at += 8;
+        if (at == n) break;
         int step = nx_utf8_step((const unsigned char *)p + at, n - at);
         if (!step) return false;
         at += step;
@@ -110,131 +111,6 @@ static inline bool nx_utf8_valid(const char *p, int64_t n) {
 typedef struct { int64_t code; nx_str detail; } nx_note_s;
 static NX_LOCAL nx_note_s nx_last;
 
-/* ---- Rutas que no son texto ----
-   Un nombre de archivo puede no ser Unicode. Dentro de la biblioteca viaja como texto con marcas: un NUL, que ninguna
-   ruta puede llevar, y detrás lo que no se pudo leer. En Linux y macOS, un byte (`\0ff`); en Windows, media pareja de
-   UTF-16 (`\0ud800`). Un `String` del programa nunca las lleva: `std/fs.n` y `std/cli.n` las quitan o lo rechazan. */
-
-/* Cuánto ocupa la marca que empieza en p, o 0 si no lo es. */
-static inline int nx_path_mark(const char *p, int64_t left, uint32_t *what) {
-#ifdef _WIN32
-    int from = 2, n = 6;
-    if (left < n || p[0] || p[1] != 'u') return 0;
-#else
-    int from = 1, n = 3;
-    if (left < n || p[0]) return 0;
-#endif
-    *what = 0;
-    for (int i = from; i < n; i++) {
-        char c = p[i];
-        if (!(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f')) return 0;
-        *what = *what << 4 | (uint32_t)(c <= '9' ? c - '0' : c - 'a' + 10);
-    }
-#ifdef _WIN32
-    return *what >= 0xD800 && *what < 0xE000 ? n : 0;
-#else
-    return *what >= 0x80 ? n : 0;
-#endif
-}
-/* Un nombre que da el sistema, con sus marcas. */
-#ifdef _WIN32
-static inline nx_str nx_mark_name(const wchar_t *p, int64_t n) {
-    nx_sb b = {0};
-    for (int64_t i = 0; i < n; i++) {
-        uint32_t c = p[i];
-        if (c >= 0xD800 && c < 0xDC00 && i + 1 < n && p[i + 1] >= 0xDC00 && p[i + 1] < 0xE000) nx_sb_scalar(&b, 0x10000 + ((c - 0xD800) << 10 | (uint32_t)(p[++i] - 0xDC00)));
-        else if (c >= 0xD800 && c < 0xE000) {
-            char mark[8];
-            snprintf(mark + 1, sizeof mark - 1, "u%04x", (unsigned)c);
-            mark[0] = 0;
-            nx_sb_put(&b, mark, 6);
-        } else nx_sb_scalar(&b, c);
-    }
-    return nx_sb_done(&b);
-}
-#else
-static inline nx_str nx_mark_name(const char *p, int64_t n) {
-    nx_sb b = {0};
-    for (int64_t at = 0; at < n;) {
-        int step = nx_utf8_step((const unsigned char *)p + at, n - at);
-        if (step) { nx_sb_put(&b, p + at, step); at += step; continue; }
-        char mark[4];
-        snprintf(mark + 1, sizeof mark - 1, "%02x", (unsigned)(unsigned char)p[at++]);
-        mark[0] = 0;
-        nx_sb_put(&b, mark, 3);
-    }
-    return nx_sb_done(&b);
-}
-#endif
-/* ¿Es un texto corriente, sin marcas? */
-static inline bool nx_path_plain(const nx_str *s) { return !s->n || !memchr(s->p, 0, (size_t)s->n); }
-/* Para leerlo una persona: cada marca es U+FFFD o, si `exact`, lo que lleva. */
-static inline nx_str nx_path_text(const nx_str *s, bool exact) {
-    nx_sb b = {0};
-    for (int64_t at = 0; at < s->n;) {
-        uint32_t what = 0;
-        int step = nx_path_mark(s->p + at, s->n - at, &what);
-        if (!step) { nx_sb_put(&b, s->p + at, 1); at++; continue; }
-        char shown[16];
-        if (exact) nx_sb_put(&b, shown, snprintf(shown, sizeof shown, step == 3 ? "\\x%02x" : "\\u{%04x}", (unsigned)what));
-        else nx_sb_scalar(&b, 0xFFFD);
-        at += step;
-    }
-    return nx_sb_done(&b);
-}
-/* Dónde empieza la última parte de una ruta. */
-static inline int64_t nx_path_name(const nx_str *s) {
-    int64_t at = s->n;
-    while (at > 0 && s->p[at - 1] != '/'
-#ifdef _WIN32
-        && s->p[at - 1] != '\\' && !(at == 2 && s->p[1] == ':')
-#endif
-    ) at--;
-    return at;
-}
-/* Los bytes que tiene para el sistema; en Windows, los de UTF-8 con las medias parejas como si fueran un carácter. */
-static inline nx_u8s nx_path_bytes(const nx_str *s) {
-    nx_u8s out = {0};
-    if (!s->n) return out;
-    out.p = (uint8_t *)nx_alloc((size_t)s->n);
-    out.c = s->n;
-    for (int64_t at = 0; at < s->n;) {
-        uint32_t what = 0;
-        int step = nx_path_mark(s->p + at, s->n - at, &what);
-        if (step == 3) out.p[out.n++] = (uint8_t)what;
-        else if (step) { out.p[out.n++] = (uint8_t)(0xE0 | what >> 12); out.p[out.n++] = (uint8_t)(0x80 | (what >> 6 & 63)); out.p[out.n++] = (uint8_t)(0x80 | (what & 63)); }
-        else out.p[out.n++] = (uint8_t)s->p[at];
-        at += step ? step : 1;
-    }
-    return out;
-}
-/* Al revés. Vacío si no pueden ser una ruta: sin bytes, con un NUL o, en Windows, con algo que no sale de UTF-16. */
-static inline nx_str nx_path_of(const nx_u8s *bytes) {
-    nx_str none = {0};
-    const char *p = (const char *)bytes->p;
-    int64_t n = bytes->n;
-    if (!n || memchr(p, 0, (size_t)n)) return none;
-#ifdef _WIN32
-    wchar_t *wide = (wchar_t *)nx_alloc((size_t)n * sizeof *wide);
-    int64_t w = 0;
-    for (int64_t at = 0; at < n;) {
-        if (nx_utf8_step((const unsigned char *)p + at, n - at)) {
-            uint32_t c = nx_scalar(p, &at);
-            if (c >= 0x10000) { wide[w++] = (wchar_t)(0xD800 + ((c - 0x10000) >> 10)); wide[w++] = (wchar_t)(0xDC00 + ((c - 0x10000) & 0x3FF)); }
-            else wide[w++] = (wchar_t)c;
-        } else if (n - at >= 3 && (uint8_t)p[at] == 0xED && (uint8_t)p[at + 1] >= 0xA0 && (uint8_t)p[at + 1] < 0xC0 && ((uint8_t)p[at + 2] & 0xC0) == 0x80) {
-            wide[w++] = (wchar_t)(0xD000 | ((uint32_t)p[at + 1] & 63) << 6 | ((uint32_t)p[at + 2] & 63));
-            at += 3;
-        } else { nx_free(wide); return none; }
-    }
-    nx_str out = nx_mark_name(wide, w);
-    nx_free(wide);
-    return out;
-#else
-    return nx_mark_name(p, n);
-#endif
-}
-
 static inline int64_t nx_note(const nx_str *detail, int64_t failed) {
     if (failed) {
         nx_str_drop(&nx_last.detail);
@@ -243,89 +119,13 @@ static inline int64_t nx_note(const nx_str *detail, int64_t failed) {
     }
     return failed;
 }
-static inline const char *nx_error_text(int64_t code) {
-    switch (code) {
-    case NX_APP: return "error del programa";
-    case 30: return "el número no cabe en su tipo";
-    case NX_CONSOLE_READ: return "no se pudo leer de la consola";
-    case NX_CONSOLE_WRITE: return "no se pudo escribir en la consola";
-    case NX_PARSE_SYNTAX: return "el texto no es un número";
-    case NX_PARSE_RANGE: return "el número no cabe en su tipo";
-    case -9110: return "el corte se sale del texto";
-    case -9111: return "el corte parte un carácter";
-    case NX_NOT_UTF8: return "el contenido no es texto UTF-8";
-    case NX_NOT_FOUND: return "no existe el archivo o la carpeta";
-    case NX_DENIED: return "no hay permiso";
-    case NX_EXISTS: return "ya existe";
-    case NX_IS_DIR: return "es una carpeta, no un archivo";
-    case NX_NOT_DIR: return "no es una carpeta";
-    case NX_BAD_PATH: return "la ruta no es válida";
-    case NX_DISK_FULL: return "no queda espacio en el disco";
-    case NX_NOT_EMPTY: return "la carpeta no está vacía";
-    case NX_IN_USE: return "otro programa está usando el archivo";
-    case -9211: return "en la carpeta hay un nombre que no es texto Unicode; `fs.Path.New(carpeta)?.ListDir()?` los da todos";
-    case NX_CLOSED: return "el archivo está cerrado o abierto para otra cosa";
-    case NX_OTHER_FILE: return "falló la operación de archivo";
-    case NX_EXIT: return "el programa termina con su propio código";
-    case -9301: return "falta un argumento";
-    case -9401: return "JSON mal escrito";
-    case -9701: return "el registro está lleno";
-    case -9901: return "no queda memoria";
-    case -9402: return "JSON no admite números infinitos ni NaN";
-    case -9403: return "demasiadas listas u objetos anidados";
-    case -9404: return "el JSON no encaja en el tipo que se pide";
-    case -9405: return "el JSON es demasiado grande";
-    case -9501: return "la dirección tiene que ser `equipo:puerto`";
-    case -9502: return "no se encuentra el equipo";
-    case -9503: return "nadie atiende en esa dirección";
-    case -9504: return "se agotó el tiempo de espera";
-    case -9505: return "la conexión se cortó";
-    case -9506: return "el puerto ya está en uso";
-    case -9507: return "lo recibido pasa del tamaño permitido";
-    case -9508: return "el sistema no deja usar esa dirección";
-    case -9509: return "la dirección no es de este equipo";
-    case -9510: return "no hay camino hasta el equipo";
-    case -9511: return "las pruebas no usan la red; ábrela con `nexo test --net`";
-    case -9520: return "no se encuentra el cifrado del sistema; en Linux hace falta OpenSSL (`libssl.so.3`)";
-    case -9521: return "el certificado del servidor ha caducado o aún no vale";
-    case -9522: return "el certificado es de otro equipo, no de este";
-    case -9523: return "nadie de confianza firma el certificado del servidor";
-    case -9524: return "el certificado del servidor no vale";
-    case -9525: return "no hay acuerdo para cifrar la conexión: el otro lado no habla TLS 1.2 o 1.3, o la ha rechazado";
-    case -9526: return "el certificado o su clave no valen, o no van juntos";
-    case -9527: return "las autoridades de confianza no valen";
-    case -9599: return "falló la red";
-    case -9601: return "HTTP mal escrito";
-    case -9602: return "la URL tiene que ser como `https://equipo/ruta`";
-    case -9604: return "encabezado no válido";
-    case -9605: return "demasiados encabezados";
-    case -9801: return "el canal está cerrado";
-    default: return NULL;
-    }
-}
-static inline nx_str nx_app_describe(int64_t code) {
-    const char *text = nx_error_text(code);
-    nx_sb b = {0};
-    if (text) return nx_str_lit(text);
-    nx_sb_cstr(&b, "error ");
-    nx_sb_i64(&b, code);
-    return nx_sb_done(&b);
-}
-/* Lo que sigue a `error: ` cuando Main devuelve Err(code). */
-static inline nx_str nx_app_report(int64_t code) {
-    const char *text = nx_error_text(code);
-    bool detail = code && nx_last.code == code;
-    nx_sb b = {0};
-    if (detail && (code == NX_APP || code == NX_EXIT)) return nx_str_copy(&nx_last.detail);
-    if (!text) { nx_sb_i64(&b, code); return nx_sb_done(&b); }
-    nx_sb_cstr(&b, text);
-    if (detail) { nx_sb_cstr(&b, ": "); nx_sb_put(&b, nx_last.detail.p, nx_last.detail.n); }
-    nx_sb_cstr(&b, " (");
-    nx_sb_i64(&b, code);
-    nx_sb_cstr(&b, ")");
-    return nx_sb_done(&b);
-}
-static inline int64_t nx_app_fail(const nx_str *message) { return nx_note(message, NX_APP); }
+static inline int64_t nx_app_last(void) { return nx_last.code; }
+static inline nx_str nx_app_detail(void) { return nx_str_copy(&nx_last.detail); }
+#ifdef _WIN32
+static inline bool nx_system_windows(void) { return true; }
+#else
+static inline bool nx_system_windows(void) { return false; }
+#endif
 static inline int64_t nx_app_note(const nx_str *message, int64_t code) { return nx_note(message, code); }
 /* `cli.Exit`: el código de salida y si el mensaje va a la salida normal. */
 typedef struct { int64_t status; bool out; } nx_exit_s;
@@ -401,7 +201,6 @@ static inline void nx_text_room(nx_str *s, int64_t bytes) {
     s->p = b->data;
     s->b = b;
 }
-static inline int64_t nx_text_read(nx_sb *b, bool mark, nx_str *out);
 static inline nx_u8s nx_text_to_bytes(const nx_str *s) {
     nx_u8s out = {0};
     if (s->n) {
@@ -411,29 +210,34 @@ static inline nx_u8s nx_text_to_bytes(const nx_str *s) {
     }
     return out;
 }
-static inline int64_t nx_text_of_bytes(nx_u8v bytes, nx_str *out) {
-    nx_sb b = {0};
-    if (bytes.n) nx_sb_put(&b, (const char *)bytes.p, bytes.n);
-    return nx_text_read(&b, false, out);
+/* Añade bytes[from..to] si son UTF-8. Si no, no toca nada. */
+static inline void nx_text_append(nx_str *s, const nx_str *other);
+static inline bool nx_text_add_bytes(nx_str *out, nx_part bytes) {
+    nx_str part = {0};
+    if (!bytes.n) return true;
+    part.p = (const char *)bytes.p;
+    part.n = bytes.n;
+    if (!nx_utf8_valid(part.p, part.n)) return false;
+    nx_text_append(out, &part);
+    return true;
 }
 
 /* ---- Números ---- */
 
 static inline uint64_t nx_f64_bits(double x) { uint64_t bits; memcpy(&bits, &x, 8); return bits; }
 static inline double nx_f64_of_bits(uint64_t bits) { double x; memcpy(&x, &bits, 8); return x; }
-static inline double nx_math_floor(double x) { return floor(x); }
-static inline double nx_math_ceil(double x) { return ceil(x); }
-static inline double nx_math_round(double x) { return round(x); }
 static inline double nx_math_sqrt(double x) { return sqrt(x); }
-static inline double nx_math_pow(double x, double y) { return pow(x, y); }
-static inline double nx_math_exp(double x) { return exp(x); }
-static inline double nx_math_ln(double x) { return log(x); }
-static inline double nx_math_sin(double x) { return sin(x); }
-static inline double nx_math_cos(double x) { return cos(x); }
-static inline double nx_math_atan2(double y, double x) { return atan2(y, x); }
 
 /* ---- Sistema: lo único que cambia entre Windows y el resto ---- */
 
+/* Deja la lista vacía, con sitio para `n` bytes. */
+static inline void nx_u8s_fit(nx_u8s *out, int64_t n) {
+    out->n = 0;
+    if (out->c >= n) return;
+    nx_free(out->p);
+    out->p = (uint8_t *)nx_alloc((size_t)n);
+    out->c = n;
+}
 #ifdef _WIN32
 typedef HANDLE NxHandle;
 #define NX_NO_HANDLE INVALID_HANDLE_VALUE
@@ -452,22 +256,34 @@ static inline int64_t nx_os_error(void) {
     default: return NX_OTHER_FILE;
     }
 }
+/* Los bytes de un nombre son UTF-8, con las medias parejas de UTF-16 como si fueran un carácter. */
 static inline wchar_t *nx_wide(const char *p, int64_t n, int extra) {
     if (n > INT32_MAX / 2) nx_oom();
     /* Nunca hay más unidades que bytes. */
     wchar_t *out = (wchar_t *)nx_alloc(((size_t)n + (size_t)extra + 1) * sizeof *out);
     int64_t w = 0;
     for (int64_t at = 0; at < n;) {
-        uint32_t unit = 0;
-        int step = nx_path_mark(p + at, n - at, &unit);
-        if (step) { out[w++] = (wchar_t)unit; at += step; continue; }
-        const char *end = (const char *)memchr(p + at + 1, 0, (size_t)(n - at - 1));
-        int64_t m = end ? end - p - at : n - at;
-        w += MultiByteToWideChar(CP_UTF8, 0, p + at, (int)m, out + w, (int)(n - w));
-        at += m;
+        unsigned char a = (unsigned char)p[at++];
+        int more = a < 0xC0 ? 0 : a < 0xE0 ? 1 : a < 0xF0 ? 2 : 3;
+        uint32_t c = more ? a & (63u >> more) : a;
+        for (; more && at < n; more--) c = c << 6 | ((unsigned char)p[at++] & 63u);
+        if (c >= 0x10000) { out[w++] = (wchar_t)(0xD800 + ((c - 0x10000) >> 10)); c = 0xDC00 + ((c - 0x10000) & 0x3FF); }
+        out[w++] = (wchar_t)c;
     }
     out[w] = 0;
     return out;
+}
+static inline void nx_name(const wchar_t *p, int64_t n, nx_u8s *out) {
+    nx_u8s_fit(out, n * 3);
+    for (int64_t i = 0; i < n; i++) {
+        uint32_t c = p[i];
+        uint8_t *to = out->p + out->n;
+        if (c >= 0xD800 && c < 0xDC00 && i + 1 < n && p[i + 1] >= 0xDC00 && p[i + 1] < 0xE000) c = 0x10000 + ((c - 0xD800) << 10 | (uint32_t)(p[++i] - 0xDC00));
+        if (c < 0x80) { to[0] = (uint8_t)c; out->n += 1; }
+        else if (c < 0x800) { to[0] = (uint8_t)(0xC0 | c >> 6); to[1] = (uint8_t)(0x80 | (c & 63)); out->n += 2; }
+        else if (c < 0x10000) { to[0] = (uint8_t)(0xE0 | c >> 12); to[1] = (uint8_t)(0x80 | (c >> 6 & 63)); to[2] = (uint8_t)(0x80 | (c & 63)); out->n += 3; }
+        else { to[0] = (uint8_t)(0xF0 | c >> 18); to[1] = (uint8_t)(0x80 | (c >> 12 & 63)); to[2] = (uint8_t)(0x80 | (c >> 6 & 63)); to[3] = (uint8_t)(0x80 | (c & 63)); out->n += 4; }
+    }
 }
 /* Una ruta larga necesita la forma \\?\ con la ruta completa. */
 static inline wchar_t *nx_os_path(const char *p, int64_t n) {
@@ -510,14 +326,9 @@ static inline int64_t nx_os_read(NxHandle h, char *p, int64_t n) {
         return GetLastError() == ERROR_BROKEN_PIPE ? 0 : -1;
     return got;
 }
-static inline bool nx_os_write(NxHandle h, const char *p, int64_t n) {
-    while (n > 0) {
-        DWORD put = 0;
-        if (!WriteFile(h, p, (DWORD)(n < (1 << 30) ? n : (1 << 30)), &put, NULL) || !put) return false;
-        p += put;
-        n -= put;
-    }
-    return true;
+static inline int64_t nx_os_write(NxHandle h, const char *p, int64_t n) {
+    DWORD put = 0;
+    return WriteFile(h, p, (DWORD)(n < (1 << 30) ? n : (1 << 30)), &put, NULL) && put ? (int64_t)put : -1;
 }
 static inline void nx_os_close(NxHandle h) { CloseHandle(h); }
 static inline NxHandle nx_os_stdin(void) { return GetStdHandle(STD_INPUT_HANDLE); }
@@ -530,39 +341,38 @@ static inline int nx_os_kind(const wchar_t *path, int64_t *size) {
 }
 static inline bool nx_os_make_dir(const wchar_t *path) { return CreateDirectoryW(path, NULL); }
 static inline bool nx_os_remove_dir(const wchar_t *path) { return RemoveDirectoryW(path); }
-static inline bool nx_os_remove(const wchar_t *path) {
-    if (DeleteFileW(path)) return true;
-    DWORD failed = GetLastError(), old = GetFileAttributesW(path);
-    if (failed == ERROR_ACCESS_DENIED && old != INVALID_FILE_ATTRIBUTES && (old & FILE_ATTRIBUTE_READONLY)) {
-        SetFileAttributesW(path, old & ~(DWORD)FILE_ATTRIBUTE_READONLY);
-        if (DeleteFileW(path)) return true;
-        failed = GetLastError();
-        SetFileAttributesW(path, old);
-    }
-    SetLastError(failed);
-    return false;
-}
+static inline bool nx_os_remove(const wchar_t *path) { return DeleteFileW(path); }
 static inline bool nx_os_rename(const wchar_t *from, const wchar_t *to) {
     return MoveFileExW(from, to, MOVEFILE_REPLACE_EXISTING);
 }
-static inline bool nx_is_separator(wchar_t c) { return c == L'/' || c == L'\\'; }
-static inline int64_t nx_os_list(wchar_t *path, nx_strs *out) {
-    WIN32_FIND_DATAW data;
+/* Una carpeta que se recorre. La primera entrada llega al abrirla. */
+typedef struct { HANDLE h; WIN32_FIND_DATAW data; bool first; } NxDir;
+static inline NxDir *nx_os_dir(wchar_t *path) {
+    NxDir *d = (NxDir *)nx_alloc(sizeof *d);
     size_t n = wcslen(path);
-    if (!nx_is_separator(path[n - 1])) path[n++] = L'\\';
+    if (path[n - 1] != L'/' && path[n - 1] != L'\\') path[n++] = L'\\';
     path[n] = L'*';
     path[n + 1] = 0;
-    HANDLE h = FindFirstFileW(path, &data);
-    if (h == INVALID_HANDLE_VALUE) return nx_os_error();
-    int64_t result = 0;
-    do {
-        const wchar_t *name = data.cFileName;
-        if (wcscmp(name, L".") == 0 || wcscmp(name, L"..") == 0) continue;
-        nx_strs_push(out, nx_mark_name(name, (int64_t)wcslen(name)));
-    } while (FindNextFileW(h, &data));
-    if (!result && GetLastError() != ERROR_NO_MORE_FILES) result = nx_os_error();
-    FindClose(h);
-    return result;
+    d->h = FindFirstFileW(path, &d->data);
+    d->first = true;
+    if (d->h != INVALID_HANDLE_VALUE) return d;
+    DWORD failed = GetLastError();
+    nx_free(d);
+    SetLastError(failed);
+    return NULL;
+}
+static inline int64_t nx_os_entry(NxDir *d, nx_u8s *out) {
+    if (!d->first && !FindNextFileW(d->h, &d->data)) return GetLastError() == ERROR_NO_MORE_FILES ? 0 : nx_os_error();
+    d->first = false;
+    nx_name(d->data.cFileName, (int64_t)wcslen(d->data.cFileName), out);
+    return 1;
+}
+static inline void nx_os_leave(NxDir *d) { FindClose(d->h); nx_free(d); }
+/* Pone o quita «solo lectura». Dice si ha cambiado. */
+static inline bool nx_os_lock(const wchar_t *path, bool lock) {
+    DWORD old = GetFileAttributesW(path);
+    if (old == INVALID_FILE_ATTRIBUTES || !(old & FILE_ATTRIBUTE_READONLY) == !lock) return false;
+    return SetFileAttributesW(path, old ^ (DWORD)FILE_ATTRIBUTE_READONLY);
 }
 static inline int64_t nx_time_unix_millis(void) {
     FILETIME t;
@@ -597,14 +407,8 @@ static inline int64_t nx_os_error(void) {
 }
 static inline char *nx_os_path(const char *p, int64_t n) {
     char *out = (char *)nx_alloc((size_t)n + 1);
-    int64_t m = 0;
-    for (int64_t at = 0; at < n;) {
-        uint32_t byte = 0;
-        int step = nx_path_mark(p + at, n - at, &byte);
-        out[m++] = step ? (char)byte : p[at];
-        at += step ? step : 1;
-    }
-    out[m] = 0;
+    memcpy(out, p, (size_t)n);
+    out[n] = 0;
     return out;
 }
 static inline NxHandle nx_os_open(const char *path, int64_t mode) {
@@ -618,15 +422,10 @@ static inline int64_t nx_os_read(NxHandle h, char *p, int64_t n) {
     do got = read(h, p, (size_t)n); while (got < 0 && errno == EINTR);
     return got;
 }
-static inline bool nx_os_write(NxHandle h, const char *p, int64_t n) {
-    while (n > 0) {
-        ssize_t put = write(h, p, (size_t)n);
-        if (put < 0 && errno == EINTR) continue;
-        if (put <= 0) return false;
-        p += put;
-        n -= put;
-    }
-    return true;
+static inline int64_t nx_os_write(NxHandle h, const char *p, int64_t n) {
+    ssize_t put;
+    do put = write(h, p, (size_t)n); while (put < 0 && errno == EINTR);
+    return put > 0 ? (int64_t)put : -1;
 }
 static inline void nx_os_close(NxHandle h) { close(h); }
 static inline NxHandle nx_os_stdin(void) { return 0; }
@@ -640,20 +439,24 @@ static inline bool nx_os_make_dir(const char *path) { return mkdir(path, 0777) =
 static inline bool nx_os_remove_dir(const char *path) { return rmdir(path) == 0; }
 static inline bool nx_os_remove(const char *path) { return unlink(path) == 0; }
 static inline bool nx_os_rename(const char *from, const char *to) { return rename(from, to) == 0; }
-static inline bool nx_is_separator(char c) { return c == '/'; }
-static inline int64_t nx_os_list(char *path, nx_strs *out) {
-    DIR *d = opendir(path);
-    if (!d) return nx_os_error();
-    int64_t result = 0;
-    for (;;) {
-        errno = 0;
-        struct dirent *e = readdir(d);
-        if (!e) { if (errno) result = nx_os_error(); break; }
-        if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
-        nx_strs_push(out, nx_mark_name(e->d_name, (int64_t)strlen(e->d_name)));
-    }
-    closedir(d);
-    return result;
+typedef DIR NxDir;
+static inline NxDir *nx_os_dir(char *path) { return opendir(path); }
+static inline int64_t nx_os_entry(NxDir *d, nx_u8s *out) {
+    errno = 0;
+    struct dirent *e = readdir(d);
+    if (!e) return errno ? nx_os_error() : 0;
+    int64_t n = (int64_t)strlen(e->d_name);
+    nx_u8s_fit(out, n);
+    memcpy(out->p, e->d_name, (size_t)n);
+    out->n = n;
+    return 1;
+}
+static inline void nx_os_leave(NxDir *d) { closedir(d); }
+static inline bool nx_os_lock(const char *path, bool lock) {
+    struct stat data;
+    if (stat(path, &data) != 0) return false;
+    mode_t mode = lock ? data.st_mode & ~(mode_t)0222 : data.st_mode | 0200;
+    return mode != data.st_mode && chmod(path, mode) == 0;
 }
 static inline int64_t nx_time_unix_millis(void) {
     struct timespec t;
@@ -672,7 +475,7 @@ static inline int64_t nx_clock(void) {
 #define NX_CHUNK 65536
 typedef struct {
     NxHandle h;
-    int64_t at, n, mode; /* mode: 0 leer, 1 escribir, 2 añadir */
+    int64_t at, n;
     bool started;
     char p[NX_CHUNK];
 } NxFile;
@@ -753,257 +556,127 @@ static inline int64_t nx_console_read_line(nx_str *out) {
     }
     return nx_next_line(input, out, NX_CONSOLE_READ);
 }
-/* Con lo que no es texto marcado, como en una ruta. */
-static inline nx_strs nx_cli_args(void) {
-    nx_strs out = {0};
+/* El argumento `at`, con los bytes de un nombre. Falso si no hay tantos. */
+static inline bool nx_cli_arg(int64_t at, nx_u8s *out) {
 #ifdef _WIN32
-    int count = 0;
-    wchar_t **wide = CommandLineToArgvW(GetCommandLineW(), &count);
-    for (int i = 1; wide && i < count; i++) nx_strs_push(&out, nx_mark_name(wide[i], (int64_t)wcslen(wide[i])));
-    if (wide) LocalFree(wide);
+    static wchar_t **wide;
+    static int count;
+    if (!wide) wide = CommandLineToArgvW(GetCommandLineW(), &count);
+    if (!wide || at < 0 || at >= count - 1) return false;
+    nx_name(wide[at + 1], (int64_t)wcslen(wide[at + 1]), out);
 #else
-    for (int i = 1; i < nx_argc; i++) nx_strs_push(&out, nx_mark_name(nx_argv[i], (int64_t)strlen(nx_argv[i])));
+    if (at < 0 || at >= nx_argc - 1) return false;
+    int64_t n = (int64_t)strlen(nx_argv[at + 1]);
+    nx_u8s_fit(out, n);
+    if (n) memcpy(out->p, nx_argv[at + 1], (size_t)n);
+    out->n = n;
 #endif
-    return out;
+    return true;
 }
 /* Nanosegundos desde un punto fijo cualquiera: solo sirve la diferencia. */
 /* Un número distinto para cada arena. */
 static inline int64_t nx_arena_tag(void) { static int64_t n; return NX_ADD(&n, 1); }
 static inline int64_t nx_time_ticks(void) { return nx_clock(); }
 
-/* ---- Archivos ---- */
+/* ---- Archivos: una llamada al sistema cada función ----
+   Una ruta llega con los bytes que tiene para el sistema. Lo demás (probar otra vez, juntar trozos, quitar el BOM, ordenar,
+   apuntar el fallo) lo hace `std/fs.n`. */
 
-
-/* Ruta lista para el sistema, o NULL si está vacía o lleva un NUL que no marca nada. */
-static inline NxPathChar *nx_path(const nx_str *s) {
-    int64_t n = s->n;
-    if (n == 0) return NULL;
-    for (const char *p = s->p, *end = p + n; (p = (const char *)memchr(p, 0, (size_t)(end - p))) != NULL;) {
-        uint32_t what;
-        int step = nx_path_mark(p, end - p, &what);
-        if (!step) return NULL;
-        p += step;
-    }
-    return nx_os_path(s->p, n);
+/* Lista para el sistema, o NULL si no puede ser una ruta. */
+static inline NxPathChar *nx_path(const nx_u8s *s) {
+    if (!s->n || memchr(s->p, 0, (size_t)s->n)) return NULL;
+    return nx_os_path((const char *)s->p, s->n);
 }
-/* Igual, pero falla también si es una carpeta. */
-static inline int64_t nx_file_path(const nx_str *s, NxPathChar **out, int64_t *size) {
-    *out = nx_path(s);
-    if (!*out) return NX_BAD_PATH;
-    if (nx_os_kind(*out, size) != 2) return 0;
-    nx_free(*out);
-    return NX_IS_DIR;
-}
-static inline int64_t nx_open(const nx_str *s, int64_t mode, NxHandle *h) {
-    NxPathChar *path;
-    int64_t failed = nx_file_path(s, &path, NULL);
-    if (failed) return failed;
-    *h = nx_os_open(path, mode);
-    failed = *h == NX_NO_HANDLE ? nx_os_error() : 0;
-    nx_free(path);
-    return failed;
-}
-static inline int64_t nx_do_read_text(const nx_str *s, nx_str *out) {
-    NxHandle h;
-    nx_sb b = {0};
-    int64_t failed = nx_open(s, 0, &h), got;
-    if (failed) return failed;
-    do {
-        char *room = nx_sb_room(&b, NX_CHUNK);
-        got = nx_os_read(h, room, b.b->cap - b.b->used);
-        if (got > 0) b.b->used += got;
-    } while (got > 0);
-    if (got < 0) failed = nx_os_error();
-    nx_os_close(h);
-    if (!failed) return nx_text_read(&b, true, out);
-    nx_free(b.b);
-    return failed;
-}
-static inline int64_t nx_do_read_bytes(const nx_str *s, nx_u8s *out) {
-    NxHandle h;
-    nx_u8s b = {0};
-    int64_t failed = nx_open(s, 0, &h), got;
-    if (failed) return failed;
-    do {
-        if (b.c - b.n < NX_CHUNK) {
-            if (b.c > INT64_MAX / 4) nx_oom();
-            b.c = b.c * 2 + NX_CHUNK;
-            b.p = (uint8_t *)nx_realloc(b.p, (size_t)b.c);
-        }
-        got = nx_os_read(h, (char *)b.p + b.n, b.c - b.n);
-        if (got > 0) b.n += got;
-    } while (got > 0);
-    if (got < 0) failed = nx_os_error();
-    nx_os_close(h);
-    if (failed) { nx_free(b.p); return failed; }
-    nx_free(out->p);
-    *out = b;
-    return 0;
-}
-static inline int64_t nx_do_write(const nx_str *s, const char *p, int64_t n, bool append) {
-    NxHandle h;
-    int64_t failed = nx_open(s, append ? 2 : 1, &h);
-    if (failed) return failed;
-    if (!nx_os_write(h, p, n)) failed = nx_os_error();
-    nx_os_close(h);
-    return failed;
-}
-static inline int nx_kind(const nx_str *s) {
+/* 1 archivo, 2 carpeta; negativo si no se puede saber, porque no existe o no hay permiso. */
+static inline int64_t nx_fs_kind(const nx_u8s *s, int64_t *size) {
     NxPathChar *path = nx_path(s);
-    int kind = path ? nx_os_kind(path, NULL) : 0;
+    if (!path) return NX_BAD_PATH;
+    int64_t kind = nx_os_kind(path, size);
+    if (!kind) kind = nx_os_error();
     nx_free(path);
     return kind;
 }
-static inline bool nx_fs_exists(const nx_str *s) { return nx_kind(s) != 0; }
-static inline bool nx_fs_is_dir(const nx_str *s) { return nx_kind(s) == 2; }
-static inline int64_t nx_do_size(const nx_str *s, int64_t *out) {
-    NxPathChar *path;
-    int64_t size = 0, failed = nx_file_path(s, &path, NULL);
-    if (failed) return failed;
-    if (nx_os_kind(path, &size)) *out = size;
-    else failed = nx_os_error();
-    nx_free(path);
+#define NX_ON_PATH(call) \
+    NxPathChar *path = nx_path(s); \
+    if (!path) return NX_BAD_PATH; \
+    int64_t failed = call(path) ? 0 : nx_os_error(); \
+    nx_free(path); \
     return failed;
-}
-static inline int nx_by_bytes(const void *a, const void *b) {
-    return nx_str_cmp((const nx_str *)a, (const nx_str *)b);
-}
-static inline int64_t nx_do_list_dir(const nx_str *s, nx_strs *out) {
-    NxPathChar *path = nx_path(s);
-    nx_strs names = {0};
-    if (!path) return NX_BAD_PATH;
-    int64_t failed = nx_os_kind(path, NULL) == 1 ? NX_NOT_DIR : nx_os_list(path, &names);
-    nx_free(path);
-    if (failed) { nx_strs_drop(&names); return failed; }
-    if (names.n) qsort(names.p, (size_t)names.n, sizeof *names.p, nx_by_bytes);
-    nx_strs_drop(out);
-    *out = names;
-    return 0;
-}
-static inline int64_t nx_do_create_dir(const nx_str *s) {
-    NxPathChar *path = nx_path(s);
-    int64_t failed = 0;
-    if (!path) return NX_BAD_PATH;
-    int kind = nx_os_kind(path, NULL);
-    if (kind == 1) failed = NX_EXISTS;
-    if (kind == 0) {
-        /* Las de en medio pueden existir ya o ser una unidad: solo cuenta la última. */
-        for (NxPathChar *p = path + 1; *p; p++) {
-            NxPathChar keep = *p;
-            if (!nx_is_separator(keep)) continue;
-            *p = 0;
-            if (!nx_os_make_dir(path)) { /* se verá al crear la última */ }
-            *p = keep;
-        }
-        if (!nx_os_make_dir(path)) {
-            failed = nx_os_error();
-            if (nx_os_kind(path, NULL) == 2) failed = 0;
-        }
-    }
-    nx_free(path);
-    return failed;
-}
-static inline int64_t nx_do_delete(const nx_str *s) {
-    NxPathChar *path;
-    int64_t failed = nx_file_path(s, &path, NULL);
-    if (failed) return failed;
-    if (!nx_os_remove(path)) failed = nx_os_error();
-    nx_free(path);
-    return failed;
-}
-static inline int64_t nx_do_delete_dir(const nx_str *s) {
-    NxPathChar *path = nx_path(s);
-    if (!path) return NX_BAD_PATH;
-    int64_t failed = nx_os_kind(path, NULL) == 1 ? NX_NOT_DIR : nx_os_remove_dir(path) ? 0 : nx_os_error();
-    nx_free(path);
-    return failed;
-}
-static inline int64_t nx_do_rename(const nx_str *from, const nx_str *to) {
+static inline int64_t nx_fs_make_dir(const nx_u8s *s) { NX_ON_PATH(nx_os_make_dir) }
+static inline int64_t nx_fs_remove(const nx_u8s *s) { NX_ON_PATH(nx_os_remove) }
+static inline int64_t nx_fs_remove_dir(const nx_u8s *s) { NX_ON_PATH(nx_os_remove_dir) }
+static inline int64_t nx_fs_move(const nx_u8s *from, const nx_u8s *to) {
     NxPathChar *a = nx_path(from), *b = nx_path(to);
-    int64_t failed = 0;
-    if (!a || !b) failed = NX_BAD_PATH;
-    else if (nx_os_kind(a, NULL) && nx_os_kind(b, NULL)) failed = NX_EXISTS;
-    else if (!nx_os_rename(a, b)) failed = nx_os_error();
+    int64_t failed = !a || !b ? NX_BAD_PATH : nx_os_rename(a, b) ? 0 : nx_os_error();
     nx_free(a);
     nx_free(b);
     return failed;
 }
-
-/* Las públicas anotan qué ruta falló, sin marcas. */
-static inline int64_t nx_note_path(const nx_str *s, int64_t failed) {
-    if (!failed || nx_path_plain(s)) return nx_note(s, failed);
-    nx_str shown = nx_path_text(s, false);
-    nx_note(&shown, failed);
-    nx_str_drop(&shown);
-    return failed;
-}
-static inline int64_t nx_fs_read_text(const nx_str *s, nx_str *out) { return nx_note_path(s, nx_do_read_text(s, out)); }
-static inline int64_t nx_fs_write_text(const nx_str *s, const nx_str *text, bool append) { return nx_note_path(s, nx_do_write(s, text->p, text->n, append)); }
-static inline int64_t nx_fs_read_bytes(const nx_str *s, nx_u8s *out) { return nx_note_path(s, nx_do_read_bytes(s, out)); }
-static inline int64_t nx_fs_write_bytes(const nx_str *s, const nx_u8s *bytes, bool append) { return nx_note_path(s, nx_do_write(s, bytes->n ? (const char *)bytes->p : "", bytes->n, append)); }
-static inline int64_t nx_fs_size(const nx_str *s, int64_t *out) { return nx_note_path(s, nx_do_size(s, out)); }
-static inline int64_t nx_fs_list_dir(const nx_str *s, nx_strs *out) { return nx_note_path(s, nx_do_list_dir(s, out)); }
-static inline int64_t nx_fs_create_dir(const nx_str *s) { return nx_note_path(s, nx_do_create_dir(s)); }
-static inline int64_t nx_fs_delete(const nx_str *s) { return nx_note_path(s, nx_do_delete(s)); }
-static inline int64_t nx_fs_delete_dir(const nx_str *s) { return nx_note_path(s, nx_do_delete_dir(s)); }
-static inline int64_t nx_fs_rename(const nx_str *from, const nx_str *to) {
-    int64_t failed = nx_do_rename(from, to);
-    return nx_note_path(failed == NX_EXISTS ? to : from, failed);
+static inline bool nx_fs_lock(const nx_u8s *s, bool lock) {
+    NxPathChar *path = nx_path(s);
+    bool changed = path && nx_os_lock(path, lock);
+    nx_free(path);
+    return changed;
 }
 
-/* Archivo abierto: el número del recurso es el puntero a NxFile. */
-static inline int64_t nx_file_flush(NxFile *f) {
-    bool good = nx_os_write(f->h, f->p, f->n);
-    f->n = 0;
-    return good ? 0 : nx_os_error();
+/* El número del recurso es el del sistema más uno: el 0 es «ninguno». */
+static inline void nx_drop_RawFile(nx_res r) {
+    if (!r.id) return;
+    nx_untrack(r.id, nx_drop_RawFile);
+    nx_os_close((NxHandle)(intptr_t)(r.id - 1));
 }
-static inline void nx_drop_File(nx_res r);
-static inline int64_t nx_file_close(nx_res *r) {
-    NxFile *f = (NxFile *)(intptr_t)r->id;
-    if (!f) return 0;
-    nx_untrack(r->id, nx_drop_File);
-    r->id = 0;
-    int64_t failed = f->mode ? nx_file_flush(f) : 0;
-    nx_os_close(f->h);
-    nx_free(f);
-    return failed;
+/* `mode`: 0 leer, 1 escribir desde el principio, 2 añadir. */
+static inline nx_res nx_file_open(const nx_u8s *s, int64_t mode, int64_t *code) {
+    nx_res r = {0};
+    NxPathChar *path = nx_path(s);
+    *code = NX_BAD_PATH;
+    if (!path) return r;
+    NxHandle h = nx_os_open(path, mode);
+    *code = h == NX_NO_HANDLE ? nx_os_error() : 0;
+    nx_free(path);
+    if (*code) return r;
+    r.id = (int64_t)(intptr_t)h + 1;
+    nx_track(r, nx_drop_RawFile);
+    return r;
 }
-static inline void nx_drop_File(nx_res r) { (void)nx_file_close(&r); }
-static inline int64_t nx_file_open(const nx_str *path, int64_t mode, nx_res *out) {
-    NxHandle h;
-    int64_t failed = nx_note_path(path, nx_open(path, mode, &h));
-    if (failed) return failed;
-    NxFile *f = (NxFile *)nx_alloc(sizeof *f);
-    f->h = h;
-    f->at = f->n = 0;
-    f->mode = mode;
-    f->started = false;
-    nx_drop_File(*out);
-    out->id = (int64_t)(intptr_t)f;
-    out->tag = 0;
-    nx_track(*out, nx_drop_File);
-    return 0;
+/* Deja en `out` lo que se lea de una vez, `most` bytes como mucho: cuántos, 0 al final o el fallo. */
+static inline int64_t nx_file_read(const nx_res *r, int64_t most, nx_u8s *out) {
+    if (!r->id) return NX_CLOSED;
+    if (most < 1) most = 1;
+    nx_u8s_fit(out, most);
+    int64_t got = nx_os_read((NxHandle)(intptr_t)(r->id - 1), (char *)out->p, most);
+    if (got < 0) return nx_os_error();
+    out->n = got;
+    return got;
 }
-static inline int64_t nx_file_read_line(const nx_res *r, nx_str *out) {
-    NxFile *f = (NxFile *)(intptr_t)r->id;
-    return f && f->mode == 0 ? nx_next_line(f, out, NX_OTHER_FILE) : NX_CLOSED;
+/* Escribe desde `from` lo que el sistema admita de una vez: cuántos bytes, o el fallo. */
+static inline int64_t nx_file_put(const nx_res *r, const char *p, int64_t n, int64_t from) {
+    if (!r->id) return NX_CLOSED;
+    if (from < 0 || from >= n) return 0;
+    int64_t put = nx_os_write((NxHandle)(intptr_t)(r->id - 1), p + from, n - from);
+    return put < 0 ? nx_os_error() : put;
 }
-static inline int64_t nx_file_put(NxFile *f, const char *p, int64_t n) {
-    if (f->n + n > NX_CHUNK) {
-        int64_t failed = nx_file_flush(f);
-        if (failed) return failed;
-        if (n > NX_CHUNK) return nx_os_write(f->h, p, n) ? 0 : nx_os_error();
-    }
-    if (n) memcpy(f->p + f->n, p, (size_t)n);
-    f->n += n;
-    return 0;
+static inline int64_t nx_file_write(const nx_res *r, nx_part bytes) { return nx_file_put(r, (const char *)bytes.p, bytes.n, 0); }
+static inline int64_t nx_file_write_text(const nx_res *r, const nx_str *text, int64_t from) { return nx_file_put(r, text->p, text->n, from); }
+
+static inline void nx_drop_RawDir(nx_res r) {
+    if (!r.id) return;
+    nx_untrack(r.id, nx_drop_RawDir);
+    nx_os_leave((NxDir *)(intptr_t)r.id);
 }
-static inline int64_t nx_file_write(const nx_res *r, const nx_str *s, bool line) {
-    NxFile *f = (NxFile *)(intptr_t)r->id;
-    if (!f || !f->mode) return NX_CLOSED;
-    int64_t failed = nx_file_put(f, s->p, s->n);
-    return failed || !line ? failed : nx_file_put(f, "\n", 1);
+static inline nx_res nx_dir_open(const nx_u8s *s, int64_t *code) {
+    nx_res r = {0};
+    NxPathChar *path = nx_path(s);
+    *code = NX_BAD_PATH;
+    if (!path) return r;
+    r.id = (int64_t)(intptr_t)nx_os_dir(path);
+    *code = r.id ? 0 : nx_os_error();
+    nx_free(path);
+    if (r.id) nx_track(r, nx_drop_RawDir);
+    return r;
 }
+/* 1 si deja un nombre en `out`, 0 al final o el fallo. */
+static inline int64_t nx_dir_next(const nx_res *r, nx_u8s *out) { return r->id ? nx_os_entry((NxDir *)(intptr_t)r->id, out) : NX_CLOSED; }
 
 /* ---- Recursos simulados: solo dejan constancia en la salida de errores ---- */
 static int64_t nx_mock_count;
@@ -1027,14 +700,13 @@ static inline nx_str nx_test_dir(void) {
     return path ? nx_str_new(path, (int64_t)strlen(path)) : nx_str_lit("");
 }
 static inline nx_str nx_mock_env(void) {
-    nx_str text = nx_str_lit("");
     const char *path = getenv("NEXO_MOCK_ENV");
-    if (path) {
-        nx_str name = nx_str_new(path, (int64_t)strlen(path));
-        (void)nx_do_read_text(&name, &text);
-        nx_str_drop(&name);
-    }
-    return text;
+    FILE *f = path ? fopen(path, "rb") : NULL;
+    nx_sb b = {0};
+    char part[4096];
+    for (size_t got; f && (got = fread(part, 1, sizeof part, f)) > 0;) nx_sb_put(&b, part, (int64_t)got);
+    if (f) fclose(f);
+    return nx_sb_done(&b);
 }
 static inline int64_t nx_mock_next(int64_t queue) {
     static int64_t used[4];

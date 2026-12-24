@@ -1,0 +1,67 @@
+crear: ()
+crear otra vez: ()
+leer nada: no existe el archivo o la carpeta: BASE/no (-9201)
+leer carpeta: es una carpeta, no un archivo: BASE/a (-9204)
+vacia: la ruta no es válida:  (-9206)
+nulo: la ruta no es válida:  (-9206)
+escribir: ()
+añadir: ()
+leer: uno
+dos
+tres
+lineas: [uno, dos, tres]
+tamaño: 12
+tamaño carpeta: es una carpeta, no un archivo: BASE/a (-9204)
+tamaño nada: no existe el archivo o la carpeta: BASE/t.txt/x (-9201)
+crear sobre archivo: ya existe: BASE/t.txt (-9203)
+escribir en nada: no existe el archivo o la carpeta: BASE/no/t.txt (-9201)
+vacio: ()
+leer vacio: []
+leer vacio t: 
+largo: ()
+igual: true
+bytes: true
+cortado: ()
+true
+largo: ()
+igual: true
+bytes: true
+largo: ()
+igual: true
+bytes: true
+cortado: ()
+true
+largo: ()
+igual: true
+bytes: true
+largo: ()
+igual: true
+bytes: true
+cortado: ()
+true
+marca: ()
+leer marca: a
+solo marca: ()
+leer solo marca: 
+media marca: ()
+leer media marca: el contenido no es texto UTF-8: BASE/m (-9120)
+raro: ()
+raro leer: hola
+listar: en la carpeta hay un nombre que no es texto Unicode; `fs.Path.New(carpeta)?.ListDir()?` los da todos: n��� (-9211)
+listar todo: 6
+borrar raro: ()
+borrar raro otra vez: no existe el archivo o la carpeta: BASE/n��� (-9201)
+listar: [a, l, m, t.txt, v]
+listar archivo: no es una carpeta: BASE/t.txt (-9205)
+listar nada: no existe el archivo o la carpeta: BASE/nada (-9201)
+mover sobre otro: ya existe: BASE/m (-9203)
+mover nada: no existe el archivo o la carpeta: BASE/nada (-9201)
+mover: ()
+borrar carpeta: es una carpeta, no un archivo: BASE/a (-9204)
+quitar llena: la carpeta no está vacía: BASE/a (-9208)
+quitar archivo: no es una carpeta: BASE/m (-9205)
+quitar nada: no existe el archivo o la carpeta: BASE/nada (-9201)
+quitar: ()
+borrar: ()
+true true true false false false
+error: no existe el archivo o la carpeta: BASE/al final (-9201)

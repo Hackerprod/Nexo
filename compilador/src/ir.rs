@@ -110,7 +110,7 @@ pub enum TyDef {
     Handle { name: String, close: Option<String> },
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub enum Const {
     Unit,
     Bool(bool),
@@ -119,6 +119,20 @@ pub enum Const {
     /// Se redondea al tipo del destino.
     Float(f64),
     Str(String),
+}
+/// Por sus bits: un NaN es igual a sí mismo.
+impl PartialEq for Const {
+    fn eq(&self, other: &Self) -> bool {
+        use Const::*;
+        match (self, other) {
+            (Unit, Unit) => true,
+            (Bool(a), Bool(b)) => a == b,
+            (Int(a), Int(b)) => a == b,
+            (Float(a), Float(b)) => a.to_bits() == b.to_bits(),
+            (Str(a), Str(b)) => a == b,
+            _ => false,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -385,6 +399,8 @@ pub struct Program {
     pub funcs: Vec<Func>,
     /// `Main`, sin parámetros; devuelve Unit o Result<(), E>.
     pub main: F,
+    /// `ReportOf` de `std/prelude.n`: el texto de un código de error que sale del programa.
+    pub report: F,
     pub foreign: Vec<Foreign>,
     pub links: Vec<Link>,
     /// (nombre, texto) por índice de `Loc::file`.

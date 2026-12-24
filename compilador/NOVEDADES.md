@@ -16,6 +16,10 @@
   `PersistentList.FromList`, que acababan en `Array`. `[1, 2, 3]` se escribe igual. Arreglo: `nexo fmt --migrate programa.n`, o
   con la carpeta, lo cambia todo de una vez en el programa y en sus módulos, sin tocar textos, comentarios ni la forma. Antes de
   escribir comprueba que el programa hace lo mismo. Guía: «Poner al día un programa».
+- Una función o un método de la biblioteca que mira una parte de una lista, `xs[a..<b].IndexOf(x)`, y `for x in xs[a..<b]` ya no la
+  copian: mientras tanto `xs` no se puede cambiar. Arreglo: guarda antes la parte, `let parte = xs[a..<b];`.
+- `puerto.AcceptReady()` y `http.ServeOne(server, …)` piden `edit`, porque el puerto guarda las conexiones que aún no han dicho nada:
+  `edit puerto.AcceptReady()?`, `http.ServeOne(edit server, …)`. `conexion.Async()` ya no puede fallar: sobra el `?`.
 
 - **Una función que guarda o devuelve algo de un tipo cualquiera, `T`, lo dice en su firma**, también con `T: Copy`. `T` puede ser una vista o
   una closure que mira variables de fuera, y quien llama tiene que saberlo. Es un error, con la cláusula que falta: `NX-E1319` si guarda, `NX-E1310` si es pública y
@@ -45,6 +49,17 @@
   decimales van de 2 a 10 veces más rápido y `Graphemes`, de 2 a 3; lo demás tarda entre lo mismo y el doble, siempre menos de
   una millonésima de segundo en un texto corto. En `nexo run`, que interpreta la biblioteca como el resto del programa, trabajar con texto es
   de 10 a 100 veces más lento que antes: 25 millonésimas por partir una línea en palabras. Para mucho texto, `nexo build`.
+- **`std.math`, los textos de los errores y las rutas, también en Nexo.** Son otras 17 funciones. `Exp`, `Ln`, `Pow`, `Sin`, `Cos` y `Atan2` dan
+  ahora exactamente lo mismo en Linux, en Windows, en `nexo run` y en un ejecutable. Antes cada sistema ponía las suyas, así que en
+  uno de cada 500 resultados cambia la última cifra. En un ejecutable tardan lo mismo que las de C, y con gcc `Exp` pasa de 3 a 6
+  milmillonésimas de segundo; en `nexo run`, de 10 a 70 millonésimas.
+- **`std.fs`, también en Nexo.** Leer hasta el final, mirar que el texto sea UTF-8, ordenar una carpeta, crear las de en medio o borrar uno de
+  solo lectura en Windows se hacía en Rust y en C. Fuera queda una llamada al sistema por función. Los errores y sus textos son los mismos.
+- **`std.net`, también en Nexo.** Las líneas, los topes, los plazos, probar cada dirección de un equipo y guardar las conexiones calladas se
+  hacían en Rust y en C. Fuera queda abrir, recibir, enviar y esperar, y el cifrado, que es el del sistema. Un servidor en un ejecutable
+  atiende entre un 3 y un 10 % más de peticiones por segundo que en la 0.7; con `nexo run`, la mitad que antes.
+- `texto.Repeat(n)` con muchas vueltas es de 10 a 20 veces más rápido, y `ToLower` y `ToUpper` no copian lo que ya está como se pide.
+- Lo que la biblioteca no hace en Nexo está contado en CONTRATO.md, función por función y con su motivo.
 - Leer una lista constante de números o textos no reserva memoria ni la crea cada vez.
 - **`Array<T, length: N>`**, con N elementos dentro del propio valor: ni crece ni reserva memoria. `let m: Array<F64, length: 9> = […]`
   tiene que llevar justo nueve. `core.FillArray`, `core.MakeArray` y `core.CopyArray` lo crean sin escribirlos. Una matriz de 3 por 3
@@ -69,8 +84,7 @@
 - Con `executor: migrable`, una tarea que seguía trabajando al acabar su región podía leer una variable declarada dentro de ella y ya
   soltada. Ahora se acaba primero con las tareas.
 - Con `executor: migrable`, dos tareas que añadían texto a copias del mismo `String` podían escribir una encima de la otra.
-- Una función o un método de la biblioteca que mira una parte de una lista, `xs[a..<b].IndexOf(x)`, y `for x in xs[a..<b]` ya no la
-  copian: mientras tanto `xs` no se puede cambiar. Arreglo: guarda antes la parte, `let parte = xs[a..<b];`.
+- `nexo fmt --fix-names` se negaba a cambiar nombres en un programa con una constante que no es un número, como `0.0 / 0.0`.
 
 **Contratos**
 

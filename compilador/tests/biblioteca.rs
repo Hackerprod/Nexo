@@ -89,11 +89,13 @@ fn interpreted(calls: &[Call]) -> String {
         }
         let result = rt::lookup(name).unwrap_or_else(|| panic!("falta {name}"))(&mut args, &mut host);
         out += &write(&result);
+        if let Ext::Res(id, _) = result {
+            // Lo abierto antes se suelta.
+            rt::drop_resource("RawFile", open, 0, &mut host);
+            open = id;
+        }
         for arg in &args {
             out += &format!(" {}", write(arg));
-            if let Ext::Res(id, _) = arg {
-                open = *id;
-            }
         }
         out.push('\n');
     }
@@ -158,20 +160,25 @@ fn text_externals_match() {
         calls.push(("text_append", vec![s(text), s(&texts[(n * 7 + 3) % texts.len()])]));
         calls.push(("text_room", vec![s(text), Ext::Int(n as i64 * 100 - 5)]));
         // Entero, y sin su primer byte: a menudo ya no es UTF-8.
-        for from in [0, 1] { calls.push(("text_of_bytes", vec![Ext::Bytes(text.bytes().skip(from).collect()), s("queda")])); }
+        for from in [0, 1] { calls.push(("text_add_bytes", vec![s("ya "), Ext::Bytes(text.bytes().skip(from).collect())])); }
     }
     for x in [0.0, -0.0, 0.1, -2.5, 5e-324, f64::MAX, f64::INFINITY] {
         calls.push(("f64_bits", vec![Ext::Float(x)]));
         calls.push(("f64_of_bits", vec![Ext::Int(x.to_bits() as i64)]));
-        for name in ["math_floor", "math_ceil", "math_round"] { calls.push((name, vec![Ext::Float(x)])); }
         calls.push(("math_sqrt", vec![Ext::Float(x.abs())]));
-        calls.push(("math_pow", vec![Ext::Float(x.abs()), Ext::Float(2.0)]));
     }
     compare(&calls, &native(&[], script(&calls).as_bytes()), &interpreted(&calls));
 }
 
 /// Hace esas operaciones con `biblioteca/textos.n`, en los dos motores, y mira que den lo esperado.
 fn agrees(cases: &[(String, String)]) {
+    let asks: Vec<&str> = cases.iter().map(|c| c.0.as_str()).collect();
+    for (who, out) in answers(&asks) {
+        for ((ask, want), got) in cases.iter().zip(&out) { assert_eq!(got, want, "{who}: {ask}"); }
+    }
+}
+/// Lo que contesta cada motor, una línea por operación.
+fn answers(asks: &[&str]) -> Vec<(&'static str, Vec<String>)> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let source = root.join("tests/biblioteca/textos.n");
     static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
@@ -183,18 +190,18 @@ fn agrees(cases: &[(String, String)]) {
     });
     let mut interpreter = Command::new(env!("CARGO_BIN_EXE_nexo"));
     interpreter.arg("run").arg(&source);
-    let input: String = cases.iter().map(|c| format!("{}\n", c.0)).collect();
-    for (who, mut run) in [("nativo", Command::new(program)), ("intérprete", interpreter)] {
+    let input: String = asks.iter().map(|ask| format!("{ask}\n")).collect();
+    [("nativo", Command::new(program)), ("intérprete", interpreter)].into_iter().map(|(who, mut run)| {
         let mut child = run.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         let (mut stdin, text) = (child.stdin.take().unwrap(), input.clone());
         let feed = std::thread::spawn(move || stdin.write_all(text.as_bytes()));
         let out = child.wait_with_output().unwrap();
         let _ = feed.join().unwrap();
         assert!(out.status.success(), "{who}");
-        let out = String::from_utf8(out.stdout).unwrap();
-        for ((ask, want), got) in cases.iter().zip(out.lines()) { assert_eq!(got, want, "{who}: {ask}"); }
-        assert_eq!(out.lines().count(), cases.len(), "{who}");
-    }
+        let out: Vec<String> = String::from_utf8(out.stdout).unwrap().lines().map(str::to_owned).collect();
+        assert_eq!(out.len(), asks.len(), "{who}");
+        (who, out)
+    }).collect()
 }
 fn sh(text: &str) -> String { format!("s{}", hex(text)) }
 fn list<'a>(items: impl IntoIterator<Item = &'a str>) -> String { items.into_iter().map(sh).collect::<Vec<_>>().join(",") }
@@ -347,140 +354,152 @@ fn sum(a: &str, b: &str) -> String {
 
 #[test]
 fn errors_match() {
-    let mut calls: Vec<Call> = vec![];
-    for code in (-9310..-8990).chain(-3..45) {
-        calls.push(("app_describe", vec![Ext::Int(code)]));
-        calls.push(("app_report", vec![Ext::Int(code)]));
-    }
-    let report = |code| ("app_report", vec![Ext::Int(code)]);
-    calls.push(("fs_read_text", vec![s("no/existe.txt"), s("")]));
-    calls.extend([report(-9201), report(-9202)]);
-    calls.push(("fs_delete", vec![s("")]));
-    calls.extend([report(-9201), report(-9206)]);
-    calls.push(("app_fail", vec![s("falta el año")]));
-    calls.push(report(-1));
+    let last = [("app_last", vec![]), ("app_detail", vec![])];
+    let mut calls: Vec<Call> = last.to_vec();
+    calls.push(("app_note", vec![s("no/existe.txt"), Ext::Int(-9201)]));
+    calls.extend(last.clone());
+    calls.push(("app_note", vec![s("falta el año"), Ext::Int(-1)]));
+    calls.extend(last.clone());
+    // Un código 0 no es un fallo.
+    calls.push(("app_note", vec![s("nada"), Ext::Int(0)]));
+    calls.extend(last);
+    calls.push(("system_windows", vec![]));
     let shown = interpreted(&calls);
     compare(&calls, &native(&[], script(&calls).as_bytes()), &shown);
-    assert!(shown.contains(&hex("no existe el archivo o la carpeta: no/existe.txt (-9201)")));
-    assert!(shown.ends_with(&format!("s{} i-1\n", hex("falta el año"))));
+    assert!(shown.contains(&hex("no/existe.txt")) && shown.contains(&hex("falta el año")) && shown.lines().rev().nth(1) == Some(format!("s{}", hex("falta el año")).as_str()), "{shown}");
 }
 
-fn file_calls(root: &Path) -> Vec<Call> {
-    let p = |name: &str| s(&format!("{}/{name}", root.display()));
-    let (no, yes) = (Ext::Bool(false), Ext::Bool(true));
-    let unset = || s("queda");
-    let mut calls: Vec<Call> = vec![
-        ("fs_read_text", vec![p("no.txt"), unset()]),
-        ("fs_write_text", vec![p("año ñandú 🙂.txt"), s("uno\r\ndós\n"), no.clone()]),
-        ("fs_write_text", vec![p("año ñandú 🙂.txt"), s("tres"), yes.clone()]),
-        ("fs_read_text", vec![p("año ñandú 🙂.txt"), unset()]),
-        ("fs_size", vec![p("año ñandú 🙂.txt"), Ext::Int(7)]),
-        ("fs_write_text", vec![p("año ñandú 🙂.txt"), s("nuevo"), no.clone()]),
-        ("fs_read_text", vec![p("año ñandú 🙂.txt"), unset()]),
-        ("fs_write_text", vec![p("no/x.txt"), s("x"), no.clone()]),
-        ("fs_write_text", vec![p("nuevo.txt"), s("añadido"), yes.clone()]),
-        ("fs_write_bytes", vec![p("datos.bin"), Ext::Bytes((0..=255).collect()), no.clone()]),
-        ("fs_write_bytes", vec![p("datos.bin"), Ext::Bytes(vec![0, 255, 13, 10]), yes.clone()]),
-        ("fs_read_bytes", vec![p("datos.bin"), Ext::Bytes(vec![1])]),
-        ("fs_read_text", vec![p("datos.bin"), unset()]),
-        ("fs_write_bytes", vec![p("datos.bin"), Ext::Bytes(vec![]), no.clone()]),
-        ("fs_read_bytes", vec![p("datos.bin"), Ext::Bytes(vec![1])]),
-        ("fs_read_bytes", vec![p("no.bin"), Ext::Bytes(vec![1])]),
-        ("fs_read_bytes", vec![p("a"), Ext::Bytes(vec![1])]),
-        ("fs_write_bytes", vec![p("a"), Ext::Bytes(vec![1]), no.clone()]),
-        ("fs_write_bytes", vec![p("grande.bin"), Ext::Bytes((0..200_000u32).map(|n| (n * 7 >> 3) as u8).collect()), no.clone()]),
-        ("fs_read_bytes", vec![p("grande.bin"), Ext::Bytes(vec![])]),
-        ("fs_delete", vec![p("grande.bin")]),
-        ("fs_delete", vec![p("datos.bin")]),
-        ("fs_write_text", vec![p("marca.txt"), s("\u{feff}con marca\nfin"), no.clone()]),
-        ("fs_read_text", vec![p("marca.txt"), unset()]),
-        ("fs_read_text", vec![p("roto.txt"), unset()]),
-        ("fs_read_text", vec![p("vacio.txt"), unset()]),
-        ("fs_write_text", vec![p("vacio.txt"), s(""), no.clone()]),
-        ("fs_read_text", vec![p("vacio.txt"), unset()]),
-        ("fs_create_dir", vec![p("a/b/ç")]),
-        ("fs_create_dir", vec![p("a/b/ç")]),
-        ("fs_create_dir", vec![p("nuevo.txt")]),
-        ("fs_create_dir", vec![p("nuevo.txt/x/y")]),
-        ("fs_read_text", vec![p("nuevo.txt/x"), unset()]),
-        ("fs_read_text", vec![p("a"), unset()]),
-        ("fs_write_text", vec![p("a"), s("x"), no.clone()]),
-        ("fs_size", vec![p("a"), Ext::Int(7)]),
-        ("fs_size", vec![p("no"), Ext::Int(7)]),
-        ("fs_delete", vec![p("a")]),
-        ("fs_delete_dir", vec![p("a")]),
-        ("fs_delete_dir", vec![p("nuevo.txt")]),
-        ("fs_delete_dir", vec![p("no")]),
-        ("fs_list_dir", vec![p(""), Ext::Strs(vec![])]),
-        ("fs_list_dir", vec![p("a/b/ç"), Ext::Strs(vec![Rc::new("se va".into())])]),
-        ("fs_list_dir", vec![p("no"), Ext::Strs(vec![])]),
-        ("fs_list_dir", vec![p("nuevo.txt"), Ext::Strs(vec![])]),
-        ("fs_rename", vec![p("nuevo.txt"), p("marca.txt")]),
-        ("fs_rename", vec![p("nuevo.txt"), p("a/movido.txt")]),
-        ("fs_rename", vec![p("nuevo.txt"), p("otro.txt")]),
-        ("fs_exists", vec![p("a/movido.txt")]),
-        ("fs_exists", vec![p("a")]),
-        ("fs_exists", vec![p("nuevo.txt")]),
-        ("fs_is_dir", vec![p("a")]),
-        ("fs_is_dir", vec![p("a/movido.txt")]),
-        ("fs_delete", vec![p("a/movido.txt")]),
-        ("fs_delete", vec![p("a/movido.txt")]),
-        ("fs_delete_dir", vec![p("a/b/ç")]),
+/// Los textos de cada código, y las rutas que no son Unicode, en los dos motores.
+#[test]
+fn errors_and_paths_do_what_they_say() {
+    let mut cases = vec![];
+    for (code, text) in [(0, "0"), (30, "el número no cabe en su tipo (30)"), (-9211, "en la carpeta hay un nombre que no es texto Unicode; `fs.Path.New(carpeta)?.ListDir()?` los da todos (-9211)"), (-9520, "no se encuentra el cifrado del sistema; en Linux hace falta OpenSSL (`libssl.so.3`) (-9520)"), (-9801, "el canal está cerrado (-9801)"), (-12345, "-12345"), (i64::MIN, "-9223372036854775808")] {
+        cases.push((format!("error {code}"), text.to_owned()));
+    }
+    for (code, text) in [(-1, "falta: el año"), (-9300, "falta: el año"), (-9201, "no existe el archivo o la carpeta: falta: el año (-9201)"), (7, "7")] {
+        cases.push((format!("fallo {code} {}", hex("falta: el año")), text.to_owned()));
+    }
+    let paths: [(&[u8], &str, &str); 19] = [
+        (b"", "", ""), (b"\0", "", ""), (b"a\0b", "", ""), (b"a", "a a", "a a"), (b"/", "/ /", "/ /"), (b"/a/b", "/a/b b", "/a/b b"),
+        (b"a\\b", "a\\b a\\b", "a\\b b"), (b"C:b", "C:b C:b", "C:b b"), ("ñ/€/😀".as_bytes(), "ñ/€/😀 😀", "ñ/€/😀 😀"),
+        (b"a\xffb", "a\\xffb a\\xffb", ""), (b"/a/\xc3(", "/a/\\xc3( \\xc3(", ""), (b"\xf0\x9f\x98", "\\xf0\\x9f\\x98 \\xf0\\x9f\\x98", ""),
+        (b"\xf4\x90\x80\x80", "\\xf4\\x90\\x80\\x80 \\xf4\\x90\\x80\\x80", ""), (b"\xc0\x80", "\\xc0\\x80 \\xc0\\x80", ""), (b"\xe0\x9f\x80", "\\xe0\\x9f\\x80 \\xe0\\x9f\\x80", ""),
+        (b"\xed\xa0\x80", "\\xed\\xa0\\x80 \\xed\\xa0\\x80", "\\u{d800} \\u{d800}"), (b"x\xed\xb0\x80/\xed\xbf\xbf", "x\\xed\\xb0\\x80/\\xed\\xbf\\xbf \\xed\\xbf\\xbf", "x\\u{dc00}/\\u{dfff} \\u{dfff}"),
+        (b"\xed\xa0\xbd\xed\xb8\x80", "\\xed\\xa0\\xbd\\xed\\xb8\\x80 \\xed\\xa0\\xbd\\xed\\xb8\\x80", "😀 😀"), (b"\xed\xa0\x80\xed\xa0\x80", "\\xed\\xa0\\x80\\xed\\xa0\\x80 \\xed\\xa0\\x80\\xed\\xa0\\x80", "\\u{d800}\\u{d800} \\u{d800}\\u{d800}"),
     ];
-    for bad in ["", "x\0y"] {
-        calls.push(("fs_exists", vec![s(bad)]));
-        calls.push(("fs_read_text", vec![s(bad), unset()]));
-        calls.push(("fs_create_dir", vec![s(bad)]));
-        calls.push(("fs_rename", vec![p("marca.txt"), s(bad)]));
+    for (bytes, unix, windows) in paths {
+        let want = if cfg!(windows) { windows } else { unix };
+        let code: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        // En Windows, las dos medias parejas de un carácter son ese carácter, así que la vuelta da otros bytes.
+        let same = !cfg!(windows) || want != "😀 😀";
+        cases.push((format!("ruta {code}"), if want.is_empty() { "mal -9206".into() } else { format!("{want} {}", if same { "Yes" } else { "No" }) }));
     }
-    // Archivos abiertos: escribir, añadir y leer por líneas, con una más larga que el búfer.
-    let file = || Ext::Res(0, 0);
-    let long = "ñ".repeat(100_000);
-    calls.push(("file_open", vec![p("abierto.txt"), Ext::Int(1), file()]));
-    for line in ["uno", "", "\u{feff}no es marca", &long, "fin"] {
-        calls.push(("file_write", vec![file(), s(line), yes.clone()]));
+    agrees(&cases);
+}
+
+/// Las llamadas al sistema de `std.fs`, con rutas y tamaños que no valen y con lo cerrado.
+fn file_calls(root: &Path) -> Vec<Call> {
+    let raw = |bytes: &[u8]| Ext::Bytes(bytes.to_vec());
+    let p = |name: &str| raw(format!("{}/{name}", root.display()).as_bytes());
+    let (no, yes, code) = (Ext::Bool(false), Ext::Bool(true), Ext::Int(7));
+    let it = || Ext::Res(0, 0);
+    let mut calls: Vec<Call> = vec![
+        // Sin nada abierto.
+        ("file_read", vec![it(), Ext::Int(10), raw(b"queda")]),
+        ("file_write", vec![it(), raw(b"x")]),
+        ("dir_next", vec![it(), raw(b"queda")]),
+        ("file_open", vec![p("no.txt"), Ext::Int(0), code.clone()]),
+        ("fs_make_dir", vec![p("a/b")]),
+        ("fs_make_dir", vec![p("a")]),
+        ("fs_make_dir", vec![p("a")]),
+        ("file_open", vec![p("a/ñandú 🙂.txt"), Ext::Int(1), code.clone()]),
+        ("file_write_text", vec![it(), s("uno\r\ndós"), Ext::Int(0)]),
+        ("file_write_text", vec![it(), s("uno\r\ndós"), Ext::Int(3)]),
+        ("file_write_text", vec![it(), s("uno"), Ext::Int(4)]),
+        ("file_write_text", vec![it(), s("uno"), Ext::Int(-1)]),
+        ("file_write", vec![it(), raw(&[0, 255, 13, 10])]),
+        ("file_write", vec![it(), raw(b"")]),
+        ("file_open", vec![p("a/ñandú 🙂.txt"), Ext::Int(2), code.clone()]),
+        ("file_write_text", vec![it(), s("al final"), Ext::Int(0)]),
+        ("file_open", vec![p("a/ñandú 🙂.txt"), Ext::Int(0), code.clone()]),
+        ("file_read", vec![it(), Ext::Int(4), raw(b"queda")]),
+        ("file_read", vec![it(), Ext::Int(0), raw(b"queda")]),
+        ("file_read", vec![it(), Ext::Int(1000), raw(b"")]),
+        ("file_read", vec![it(), Ext::Int(1000), raw(b"queda")]),
+        ("fs_kind", vec![p("a/ñandú 🙂.txt"), code.clone()]),
+        ("fs_kind", vec![p("no"), code.clone()]),
+        ("fs_kind", vec![p("a/ñandú 🙂.txt/x"), code.clone()]),
+        ("fs_lock", vec![p("a/ñandú 🙂.txt"), no.clone()]),
+        ("fs_lock", vec![p("a/ñandú 🙂.txt"), yes.clone()]),
+        ("fs_lock", vec![p("a/ñandú 🙂.txt"), yes.clone()]),
+        ("fs_lock", vec![p("a/ñandú 🙂.txt"), no.clone()]),
+        ("fs_lock", vec![p("no"), no]),
+        ("dir_open", vec![p("a"), code.clone()]),
+        ("dir_open", vec![p("no"), code.clone()]),
+        ("fs_move", vec![p("a/ñandú 🙂.txt"), p("b.txt")]),
+        ("fs_move", vec![p("a/ñandú 🙂.txt"), p("c.txt")]),
+        ("fs_remove", vec![p("b.txt")]),
+        ("fs_remove", vec![p("b.txt")]),
+        ("fs_remove_dir", vec![p("no")]),
+        ("fs_remove_dir", vec![p("a")]),
+        ("fs_kind", vec![p("a"), code.clone()]),
+    ];
+    for bad in [&b""[..], b"x\0y"] {
+        for name in ["fs_make_dir", "fs_remove", "fs_remove_dir"] { calls.push((name, vec![raw(bad)])); }
+        calls.push(("fs_kind", vec![raw(bad), code.clone()]));
+        calls.push(("fs_move", vec![p("a"), raw(bad)]));
+        calls.push(("fs_lock", vec![raw(bad), yes.clone()]));
+        calls.push(("file_open", vec![raw(bad), Ext::Int(0), code.clone()]));
+        calls.push(("dir_open", vec![raw(bad), code.clone()]));
     }
-    for _ in 0..3000 {
-        calls.push(("file_write", vec![file(), s("línea repetida de relleno"), yes.clone()]));
-    }
-    calls.push(("file_read_line", vec![file(), unset()]));
-    calls.push(("file_close", vec![file()]));
-    calls.push(("file_close", vec![file()]));
-    calls.push(("file_write", vec![file(), s("x"), no.clone()]));
-    calls.push(("file_open", vec![p("abierto.txt"), Ext::Int(2), file()]));
-    calls.push(("file_write", vec![file(), s("sin salto"), no]));
-    calls.push(("file_close", vec![file()]));
-    calls.push(("fs_size", vec![p("abierto.txt"), Ext::Int(0)]));
-    calls.push(("file_open", vec![p("abierto.txt"), Ext::Int(0), file()]));
-    calls.push(("file_write", vec![file(), s("x"), yes]));
-    for _ in 0..3008 {
-        calls.push(("file_read_line", vec![file(), unset()]));
-    }
-    calls.push(("file_close", vec![file()]));
-    calls.push(("file_open", vec![p("no.txt"), Ext::Int(0), file()]));
-    calls.push(("file_open", vec![p("a"), Ext::Int(0), file()]));
     calls
 }
 
 #[test]
 fn files_match() {
     // Cada lado trabaja en su carpeta vacía, con la misma ruta relativa al final.
-    let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join("archivos");
     let mut outputs = vec![];
     for side in ["i", "n"] {
-        let root = base.join(side);
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(root.join("roto.txt"), b"a\xff\xfeb").unwrap();
+        let root = empty(side);
         let calls = file_calls(&root);
         let out = if side == "i" { interpreted(&calls) } else { native(&[], script(&calls).as_bytes()) };
         // La ruta de cada lado sale en los argumentos: se iguala para comparar.
-        outputs.push(out.replace(&hex(&root.display().to_string()), ""));
+        let bytes: String = root.display().to_string().bytes().map(|b| format!(",{b}")).collect();
+        outputs.push(out.replace(&bytes, ""));
     }
     let calls = file_calls(Path::new(""));
     compare(&calls, &outputs[1], &outputs[0]);
-    assert!(outputs[0].starts_with("i-9201 "));
-    assert!(outputs[0].contains(&format!("i0 s{} s{}", hex("/marca.txt"), hex("con marca\nfin"))));
+    assert!(outputs[0].starts_with("i-9210 "));
+}
+/// Una carpeta vacía para una prueba.
+fn empty(name: &str) -> PathBuf {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("archivos").join(name);
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    root
+}
+
+/// `std.fs` entero, con cada fallo y su texto: `biblioteca/archivos.n` en los dos motores, contra `archivos.txt`.
+#[test]
+fn files_do_what_they_say() {
+    let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/biblioteca");
+    let want = std::fs::read_to_string(here.join("archivos.txt")).unwrap().replace('\r', "");
+    // En Windows, media pareja de UTF-16 es un solo carácter que no se puede escribir.
+    let want = if cfg!(windows) { want.replace("n\u{fffd}\u{fffd}\u{fffd}", "n\u{fffd}") } else { want };
+    let exe = empty("programa").join("archivos.exe");
+    let built = Command::new(env!("CARGO_BIN_EXE_nexo")).arg("build").arg(here.join("archivos.n")).arg("-o").arg(&exe).output().unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let mut interpreter = Command::new(env!("CARGO_BIN_EXE_nexo"));
+    interpreter.arg("run").arg(here.join("archivos.n"));
+    for (who, mut run) in [("nativo", Command::new(&exe)), ("intérprete", interpreter)] {
+        let root = empty("todo");
+        let out = run.arg(&root).output().unwrap();
+        let text = String::from_utf8(out.stdout).unwrap() + &String::from_utf8(out.stderr).unwrap();
+        let text = text.replace('\r', "").replace(&root.display().to_string(), "BASE");
+        for (got, want) in text.lines().zip(want.lines()) { assert_eq!(got, want, "{who}"); }
+        assert_eq!(text.lines().count(), want.lines().count(), "{who}");
+        assert_eq!(out.status.code(), Some(1), "{who}");
+    }
 }
 
 #[test]
@@ -503,12 +522,14 @@ fn console_matches() {
         Box::new(Cursor::new(input.clone())),
         Box::new(Shared(shown.clone())),
         Box::new(std::io::sink()),
-        args.map(String::from).to_vec(),
+        args.map(Into::into).to_vec(),
     );
     let mut call = |name: &str, mut a: Vec<Ext>| (rt::lookup(name).unwrap()(&mut a, &mut host), a);
-    let (Ext::Strs(list), _) = call("cli_args", vec![]) else { panic!() };
-    for arg in list {
-        call("console_write", vec![Ext::Str(arg), Ext::Bool(true)]);
+    for at in 0.. {
+        let (Ext::Bool(more), after) = call("cli_arg", vec![Ext::Int(at), Ext::Bytes(vec![1])]) else { panic!() };
+        if !more { break; }
+        let Ext::Bytes(arg) = &after[1] else { panic!() };
+        call("console_write", vec![s(std::str::from_utf8(arg).unwrap()), Ext::Bool(true)]);
     }
     loop {
         let (Ext::Int(code), after) = call("console_read_line", vec![s("")]) else { panic!() };
@@ -519,4 +540,125 @@ fn console_matches() {
         }
     }
     assert_eq!(native(&args, &input), String::from_utf8(shown.borrow().clone()).unwrap());
+}
+
+/// `std.math`: los mismos bits en todas partes, y a un paso como mucho de la biblioteca del sistema.
+#[test]
+fn math_is_close() {
+    let ask = |name: &str, x: f64, y: f64| format!("{name} {x:?} {y:?}");
+    // Calculados con 1400 bits.
+    let exact = [
+        ("exp", 1.0, 0.0, 2.718281828459045),
+        ("exp", -1.0, 0.0, 0.36787944117144233),
+        ("exp", 0.5, 0.0, 1.6487212707001282),
+        ("exp", -745.0, 0.0, 5e-324),
+        ("exp", -740.0, 0.0, 4.2e-322),
+        ("exp", -708.5, 0.0, 2.006132305331306e-308),
+        ("exp", 709.7, 0.0, 1.6549840276802644e+308),
+        ("exp", 1e-09, 0.0, 1.000000001),
+        ("exp", 20.25, 0.0, 622964442.1984454),
+        ("exp", -600.5, 0.0, 1.6075467697937942e-261),
+        ("ln", 2.0, 0.0, 0.6931471805599453),
+        ("ln", 0.5, 0.0, -0.6931471805599453),
+        ("ln", 1.0000001, 0.0, 9.999999505838704e-08),
+        ("ln", 0.9999999, 0.0, -1.0000000494736474e-07),
+        ("ln", 1e+300, 0.0, 690.7755278982137),
+        ("ln", 5e-324, 0.0, -744.4400719213812),
+        ("ln", 3e-310, 0.0, -712.7027665394861),
+        ("ln", 0.6875, 0.0, -0.3746934494414107),
+        ("sin", 1.0, 0.0, 0.8414709848078965),
+        ("sin", 0.785, 0.0, 0.706825181105366),
+        ("sin", 0.7853981633974483, 0.0, 0.7071067811865475),
+        ("sin", 3.141592653589793, 0.0, 1.2246467991473532e-16),
+        ("sin", 1e+22, 0.0, -0.8522008497671888),
+        ("sin", 1.7976931348623157e+308, 0.0, 0.004961954789184062),
+        ("sin", 1000000.0, 0.0, -0.34999350217129294),
+        ("sin", 0.126, 0.0, 0.12566686854972925),
+        ("sin", 1e-09, 0.0, 1e-09),
+        ("sin", 5.319372648326541e+255, 0.0, 1.0),
+        ("cos", 1.0, 0.0, 0.5403023058681398),
+        ("cos", 0.785, 0.0, 0.7073882691671998),
+        ("cos", 1.5707963267948966, 0.0, 6.123233995736766e-17),
+        ("cos", 1e+22, 0.0, 0.523214785395139),
+        ("cos", -1.7976931348623157e+308, 0.0, -0.9999876894265599),
+        ("cos", 1000000.0, 0.0, 0.9367521275331447),
+        ("cos", 5.319372648326541e+255, 0.0, -4.687165924254628e-19),
+        ("cos", 3.0, 0.0, -0.9899924966004454),
+        ("cos", 2.2, 0.0, -0.5885011172553458),
+        ("pow", 2.0, 0.5, 1.4142135623730951),
+        ("pow", 10.0, -300.0, 1e-300),
+        ("pow", 1.0000001, 1000000000.0, 2.6881038582144647e+43),
+        ("pow", 0.9999999999948244, -85201851414608.23, 3.254898871608948e+191),
+        ("pow", 5e-324, 0.25, 1.4908919308538355e-81),
+        ("pow", 1.5, -700.5, 4.447060434980365e-124),
+        ("pow", 123.456, 7.89, 3.1771028258180936e+16),
+        ("pow", -3.0, 33.0, -5559060566555523.0),
+        ("pow", 9.0, 1.5, 27.0),
+        ("atan2", 1.0, 2.0, 0.4636476090008061),
+        ("atan2", 2.0, 1.0, 1.1071487177940904),
+        ("atan2", -1.0, 2.0, -0.4636476090008061),
+        ("atan2", 1.0, -2.0, 2.677945044588987),
+        ("atan2", -5.0, -3.0, -2.1112158270654806),
+        ("atan2", 1e-300, 1.0, 1e-300),
+        ("atan2", 3.0, 1e+300, 2.9999999999999996e-300),
+        ("atan2", 1e+200, 1e-200, 1.5707963267948966),
+        ("atan2", 7e-309, 7e-42, 9.999999999999998e-268),
+        ("atan2", 0.0625, 1.0, 0.06241880999595735),
+        ("atan2", 1e+308, -1.5e+308, 2.5535900500422257),
+    ];
+    let mut cases: Vec<(String, String)> = exact.iter().map(|(name, x, y, want)| (ask(name, *x, *y), shown(*want))).collect();
+    let (inf, nan) = (f64::INFINITY, f64::NAN);
+    let odd = [0.0, -0.0, 1.0, -1.0, 0.5, -0.5, 1.5, -1.5, 2.5, 3.0, -3.0, 0.49999999999999994, inf, -inf, nan, 4503599627370495.5, -4503599627370497.0, 1e300, 5e-324];
+    for x in odd {
+        for (name, want) in [("floor", x.floor()), ("ceil", x.ceil()), ("round", x.round())] { cases.push((ask(name, x, 0.0), shown(want))); }
+        if x == 0.0 || !x.is_finite() { for (name, want) in [("exp", x.exp()), ("ln", x.ln()), ("sin", x.sin()), ("cos", x.cos())] { cases.push((ask(name, x, 0.0), shown(want))); } }
+        for y in odd {
+            if [x, y].iter().all(|v| *v == 0.0 || v.abs() == 1.0 || !v.is_finite()) { cases.push((ask("atan2", x, y), shown(x.atan2(y)))); }
+            if x == 0.0 || x.abs() == 1.0 || !x.is_finite() || !y.is_finite() || x < 0.0 && y.fract() != 0.0 { cases.push((ask("pow", x, y), shown(x.powf(y)))); }
+        }
+    }
+    agrees(&cases);
+    let mut seed = 5u64;
+    let mut next = || { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (seed ^ seed >> 29) as f64 / 2f64.powi(64) };
+    let (mut asks, mut want) = (vec![], vec![]);
+    for _ in 0..400 {
+        let (x, y, big) = (next() * 20.0 - 10.0, next() * 20.0 - 10.0, f64::from_bits((next() * 9218868437227405311.0) as u64));
+        for x in [x, x * 70.0, big] {
+            for (name, y, out) in [("floor", 0.0, x.floor()), ("ceil", 0.0, x.ceil()), ("round", 0.0, x.round()), ("exp", 0.0, x.exp()), ("ln", 0.0, x.ln()), ("sin", 0.0, x.sin()), ("cos", 0.0, x.cos()), ("atan2", y, x.atan2(y)), ("pow", y, x.powf(y))] {
+                asks.push(ask(name, x, y));
+                want.push(out);
+            }
+        }
+    }
+    let both = answers(&asks.iter().map(String::as_str).collect::<Vec<_>>());
+    assert!(both[0].1 == both[1].1, "los dos motores difieren");
+    for ((ask, got), want) in asks.iter().zip(&both[0].1).zip(want) {
+        let got: f64 = got.parse().unwrap();
+        let near = got == want || got.is_nan() && want.is_nan() || got.to_bits().abs_diff(want.to_bits()) <= if ask.starts_with(['f', 'r']) || ask.starts_with("ce") { 0 } else { 2 };
+        assert!(near, "{ask}: {got:?} y la del sistema {want:?}");
+    }
+}
+
+/// La tabla «Lo que la biblioteca no hace en Nexo» de CONTRATO.md nombra cada externa de `std/`, y las cuenta bien.
+#[test]
+fn what_is_not_nexo_is_written_down() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut used: Vec<String> = vec![];
+    for (_, text) in nexo::stdlib::MODULES { used.extend(text.split("@extern(\"").skip(1).map(|t| t.split('"').next().unwrap().to_owned())); }
+    let all = used.len();
+    used.sort();
+    used.dedup();
+    let contract = std::fs::read_to_string(root.join("CONTRATO.md")).unwrap().replace('\r', "");
+    let part = contract.split("## Lo que la biblioteca no hace en Nexo").nth(1).unwrap().split("\n## ").next().unwrap();
+    let mut said: Vec<String> = part.lines().filter_map(|l| Some(l.strip_prefix("| `")?.split('`').next()?.to_owned())).collect();
+    said.sort();
+    assert_eq!(said, used);
+    assert!(part.contains(&format!("Quedan\n{}, en {all}.", used.len())), "quedan {}, en {all}", used.len());
+    for class in ["Memoria", "Estado", "Sistema", "Se puede partir", "Cifrado"] {
+        let count = part.lines().filter(|l| l.contains(&format!(" | {class} | "))).count();
+        assert!(part.contains(&format!("| {class} | {count} | ")), "{class}: {count}");
+    }
+    // Cada una está en los dos motores, y no sobra ninguna.
+    let extra: Vec<_> = nexo::rt::NAMES.iter().filter(|n| !used.iter().any(|u| u == *n) && !n.starts_with("mock_") && **n != "task_stopping").collect();
+    assert!(extra.is_empty(), "nadie las usa: {extra:?}");
 }

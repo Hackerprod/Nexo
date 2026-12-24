@@ -452,10 +452,12 @@ impl Checker {
         drop(t);
         let _t = part("tipos y constantes");
         if !bad.is_empty() { return Err((self.files, bad)); }
+        let Some((Item::Fn(report), _)) = self.modules[PRELUDE].items.get("ReportOf").copied() else { unreachable!("falta ReportOf en el preámbulo") };
+        let report = self.instances[&(report, vec![])];
         let types = self.lower_types();
         let c = self;
         let list: Vec<_> = c.consts.iter().filter_map(|k| Some(crate::constants::Pending { func: k.func?, name: k.name.clone(), file: c.modules[k.module].file, at: k.at, value: k.value.span })).collect();
-        let mut p = ir::Program { types, funcs: c.funcs.into_iter().map(Option::unwrap).collect(), main: main.unwrap_or(0), foreign: c.foreign, links: c.links, files: c.files };
+        let mut p = ir::Program { types, funcs: c.funcs.into_iter().map(Option::unwrap).collect(), main: main.unwrap_or(0), report, foreign: c.foreign, links: c.links, files: c.files };
         let bad = crate::constants::evaluate(&mut p, &list);
         if !bad.is_empty() { return Err((p.files, bad)); }
         Ok(p)
@@ -1665,7 +1667,7 @@ impl Checker {
             if let TypeKind::Dyn(bs) = &t.kind { return self.check_bounds(m, bs); }
             return Ok(());
         };
-        if let Ok(Item::Adt(a)) = self.resolve_path(m, p) && !self.adts[a].decl.public {
+        if let Some(Item::Adt(a)) = self.known(m, p) && !self.adts[a].decl.public {
             let n = p.last().unwrap();
             return Err(self.diag(m, n.span, "NX-E1310", format!("`{}` es privado y esta declaración es pública", n.name)).help(format!("declara `{}` con `pub`, o quita el `pub` de aquí", n.name)));
         }
@@ -1676,7 +1678,7 @@ impl Checker {
         for b in bs {
             let Bound::Trait(t) = b else { continue };
             let TypeKind::Path(p, args) = &t.kind else { continue };
-            if let Ok(Item::Trait(id)) = self.resolve_path(m, p) && !self.traits[id].public {
+            if let Some(Item::Trait(id)) = self.known(m, p) && !self.traits[id].public {
                 let n = p.last().unwrap();
                 return Err(self.diag(m, n.span, "NX-E1310", format!("`{}` es privado y esta declaración es pública", n.name)).help(format!("declara `{}` con `pub`, o quita el `pub` de aquí", n.name)));
             }
@@ -1687,7 +1689,7 @@ impl Checker {
     /// ¿Se ve desde fuera el tipo que nombra `t`?
     fn shown(&self, m: usize, t: &Type) -> bool {
         let TypeKind::Path(p, args) = &t.kind else { return true };
-        args.iter().all(|a| self.shown(m, a)) && match self.resolve_path(m, p) { Ok(Item::Adt(a)) => self.adts[a].decl.public, _ => true }
+        args.iter().all(|a| self.shown(m, a)) && match self.known(m, p) { Some(Item::Adt(a)) => self.adts[a].decl.public, _ => true }
     }
     fn check_public(&self, m: usize, d: &Decl) -> R<()> {
         let sig = |f: &FnDecl| f.params.iter().filter_map(|p| p.ty.as_ref()).chain(&f.ret).try_for_each(|t| {
@@ -1796,6 +1798,12 @@ impl Checker {
             },
             _ => None,
         })
+    }
+    /// Lo que nombra `p`, si es algo declarado: un tipo del lenguaje o un genérico no lo es, y pensar la ayuda de ese error, que
+    /// aquí nadie lee, era casi la mitad de lo que se tarda en empezar.
+    fn known(&self, m: usize, p: &[Ident]) -> Option<Item> {
+        if p[0].name != "std" && self.head(m, &p[0].name).is_none() { return None; }
+        self.resolve_path(m, p).ok()
     }
     pub fn resolve_path(&self, m: usize, p: &[Ident]) -> R<Item> {
         let mut start = 1;
@@ -2516,8 +2524,8 @@ pub fn builtin(n: &str) -> Option<Ty> {
         "U8" => Ty::Int(IntKind::U8), "U16" => Ty::Int(IntKind::U16), "U32" => Ty::Int(IntKind::U32), "U64" => Ty::Int(IntKind::U64),
         "F32" => Ty::F32, "F64" => Ty::F64, "String" => Ty::String,
         "MockResource" => Ty::Resource("MockResource"), "MockBlockingResource" => Ty::Resource("MockBlockingResource"),
-        // Los envuelve la biblioteca: `net.Connection`, `net.Listener`.
-        "RawSocket" => Ty::Resource("RawSocket"),
+        // Los envuelve la biblioteca: `net.Connection`, `net.Listener`, y las funciones de `std.fs`.
+        "RawSocket" => Ty::Resource("RawSocket"), "RawFile" => Ty::Resource("RawFile"), "RawDir" => Ty::Resource("RawDir"),
         _ => return None,
     })
 }

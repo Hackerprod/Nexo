@@ -96,7 +96,7 @@ fn read_old(root: &str, given: &BTreeSet<PathBuf>) -> Result<Old, Box<check::Rej
     (c.old, c.notes) = (Some(Default::default()), Some(Default::default()));
     let r = c.run(root, &src, check::Want::Check);
     let good = r.is_ok() && c.errors.is_empty();
-    let mut old = Old { program: Program { types: vec![], funcs: vec![], main: 0, foreign: vec![], links: vec![], files: vec![] }, edits: Edits::new(), files: vec![], taken: None };
+    let mut old = Old { program: Program { types: vec![], funcs: vec![], main: 0, report: 0, foreign: vec![], links: vec![], files: vec![] }, edits: Edits::new(), files: vec![], taken: None };
     if good {
         old.edits = c.old_places();
         old.files = c.files.iter().enumerate().map(|(i, (name, text))| {

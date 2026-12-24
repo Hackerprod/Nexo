@@ -23,14 +23,14 @@ pub fn Fixed(x: view F64, decimals: view I64) -> String with no_block, no_suspen
     var after: U64 = 0;
     var side = -1;
     if down < 64 {
-        after = all.high.ShiftLeft(64 - down).BitOr(all.low.ShiftRight(down));
-        side = Side(all.low.ShiftLeft(64 - down), 0);
+        after = all.High.ShiftLeft(64 - down).BitOr(all.Low.ShiftRight(down));
+        side = Side(all.Low.ShiftLeft(64 - down), 0);
     } else if down == 64 {
-        after = all.high;
-        side = Side(all.low, 0);
+        after = all.High;
+        side = Side(all.Low, 0);
     } else if down < 128 {
-        after = all.high.ShiftRight(down - 64);
-        side = Side(all.high.ShiftLeft(128 - down), all.low);
+        after = all.High.ShiftRight(down - 64);
+        side = Side(all.High.ShiftLeft(128 - down), all.Low);
     }
     if side > 0 or (side == 0 and (if count > 0 then after else whole) % 2 == 1) {
         after += 1;
@@ -157,29 +157,13 @@ pub fn ToF64(s: view String) -> Result<F64, I64> with no_block, no_suspend, no_i
 }
 
 // Un número de 128 bits.
-struct Wide { high: U64; low: U64; }
-
-@extern("f64_bits") fn BitsOf(x: view F64) -> U64;
-@extern("f64_of_bits") fn OfBits(bits: view U64) -> F64;
-
 const infinite: U64 = comptime 9218868437227405312;
 
-fn Times(a: view U64, b: view U64) -> Wide {
-    let half: U64 = 4294967295;
-    let a0 = a.BitAnd(half);
-    let a1 = a.ShiftRight(32);
-    let b0 = b.BitAnd(half);
-    let b1 = b.ShiftRight(32);
-    let low = a0.WrappingMul(b0);
-    let one = a1.WrappingMul(b0).WrappingAdd(low.ShiftRight(32));
-    let two = a0.WrappingMul(b1).WrappingAdd(one.BitAnd(half));
-    return Wide(a1.WrappingMul(b1).WrappingAdd(one.ShiftRight(32)).WrappingAdd(two.ShiftRight(32)), two.ShiftLeft(32).BitOr(low.BitAnd(half)));
-}
 // `a * b` sin sus 64 bits bajos.
 fn TimesWide(a: view U64, b: view Wide) -> Wide {
-    let top = Times(a, b.high);
-    let low = top.low.WrappingAdd(Times(a, b.low).high);
-    return Wide(if low < top.low then top.high.WrappingAdd(1) else top.high, low);
+    let top = Times(a, b.High);
+    let low = top.Low.WrappingAdd(Times(a, b.Low).High);
+    return Wide(if low < top.Low then top.High.WrappingAdd(1) else top.High, low);
 }
 fn LeadingZeros(x: view U64) -> I64 {
     var n = 0;
@@ -198,28 +182,28 @@ fn Nearest(s: view String, digits: view U64, exponent: view I64, more: view Bool
     let step = (exponent + 364) / 28;
     let zeros = LeadingZeros(digits);
     var power = TimesWide(smallPowers[(exponent + 364) % 28], Wide(bigPowers[step * 2], bigPowers[step * 2 + 1]));
-    if power.high < 9223372036854775808 { power = Twice(power); }
+    if power.High < 9223372036854775808 { power = Twice(power); }
     var product = TimesWide(digits.ShiftLeft(zeros), power);
     // El bit más alto vale 2^top.
     var top = 63 - zeros + Shifted(exponent * 217706, 16);
-    if product.high < 9223372036854775808 { product = Twice(product); } else { top += 1; }
+    if product.High < 9223372036854775808 { product = Twice(product); } else { top += 1; }
     if top > 1023 { return OfBits(infinite); }
     // De los 64 bits de arriba se quedan 53, o menos si el número es de los más pequeños.
     let small = top < -1022;
     let drop = if small then 11 - 1022 - top else 11;
     if drop > 64 { return 0.0; }
-    let whole = if drop == 64 then U64(0) else product.high.ShiftRight(drop);
+    let whole = if drop == 64 then U64(0) else product.High.ShiftRight(drop);
     let half = U64(1).ShiftLeft(drop - 1);
-    let rest = if drop == 64 then product.high else product.high.BitAnd(half.WrappingMul(2) - 1);
+    let rest = if drop == 64 then product.High else product.High.BitAnd(half.WrappingMul(2) - 1);
     // El producto nunca se pasa: le faltan menos de 16 unidades de la parte baja o, si había más cifras, una de la última.
     var up = rest >= half;
     let gap = half.WrappingSub(rest);
-    let near = if up then gap == 0 and product.low == 0 else if more then gap <= U64(1).ShiftLeft(zeros + 1) + 1 else gap == 1 and product.low >= 18446744073709551600;
+    let near = if up then gap == 0 and product.Low == 0 else if more then gap <= U64(1).ShiftLeft(zeros + 1) + 1 else gap == 1 and product.Low >= 18446744073709551600;
     if near { up = AboveHalf(s, whole, if small then -1075 else top - 53); }
     let bits = if small then whole else U64(top + 1022).ShiftLeft(52).WrappingAdd(whole);
     return OfBits(if up then bits + 1 else bits);
 }
-fn Twice(x: view Wide) -> Wide { return Wide(x.high.ShiftLeft(1).BitOr(x.low.ShiftRight(63)), x.low.ShiftLeft(1)); }
+fn Twice(x: view Wide) -> Wide { return Wide(x.High.ShiftLeft(1).BitOr(x.Low.ShiftRight(63)), x.Low.ShiftLeft(1)); }
 // `x / 2^bits`, hacia abajo.
 fn Shifted(x: view I64, bits: view I64) -> I64 {
     let by = I64(U64(1).ShiftLeft(bits));

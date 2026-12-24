@@ -1,0 +1,124 @@
+// Lo que `std.net` hace con lo que llega partido, de más o tarde.
+use std.net;
+use std.time;
+
+struct Par { a: net.Connection; b: net.Connection; }
+
+fn Unir(p: view net.Listener, ms: view I64 = 10000) -> Result<Par, I64> {
+    let a = net.Connect("localhost:{p.Port()}", ms)?;
+    let b = p.Accept(ms)?;
+    return Ok(Par(move a, move b));
+}
+fn Corto(r: view Result<Option<String>, I64>) -> String {
+    return match r {
+        Ok(Some(x)) => { value: if x.ByteLen() > 20 then "{x.ByteLen()} bytes" else "[{x}]"; },
+        Ok(None) => { value: "nada"; },
+        Err(e) => { value: "fallo {e}"; }
+    };
+}
+
+fn Lineas(p: view net.Listener) -> Result<(), I64> {
+    var c = Unir(p)?;
+    let largo = "ñ".Repeat(20000);
+    edit c.a.Write("{largo}\r\n\n\r\nuno\r dos\n")?;
+    Print(Corto(edit c.b.ReadLine()));
+    for i in 0..<3 { Print(Corto(edit c.b.ReadLine()).Replace("\r", "<CR>")); }
+    // El tope cuenta sin el salto, y con el CR no se pasa por uno.
+    edit c.a.Write("12345\r\n123456\r\n")?;
+    Print(Corto(edit c.b.ReadLine(maxBytes: 5)));
+    Print(Corto(edit c.b.ReadLine(maxBytes: 5)));
+    Print(Corto(edit c.b.ReadLine(maxBytes: 6)));
+    edit c.a.Write("sin acabar")?;
+    Print(Corto(edit c.b.ReadLine(maxBytes: 3)));
+    edit c.a.WriteBytes([10, 255, 10, 195])?;
+    Print(Corto(edit c.b.ReadLine()));
+    Print(Corto(edit c.b.ReadLine()));
+    edit c.a.WriteBytes([177, 13])?;
+    (move c.a).Finish();
+    // Sin salto al final, el CR es parte de la línea.
+    Print(Corto(edit c.b.ReadLine()).ToBytes());
+    Print(Corto(edit c.b.ReadLine()));
+    return Ok(());
+}
+fn Trozos(p: view net.Listener) -> Result<(), I64> {
+    var c = Unir(p)?;
+    // Un carácter de cuatro bytes, uno a uno.
+    for b in "a🙂b".ToBytes() { edit c.a.WriteBytes([b])?; edit c.b.Take(1, 100)?; }
+    Print(edit c.b.Taken()?);
+    edit c.a.WriteBytes([240, 159, 65])?;
+    edit c.b.Take(3, 100)?;
+    Print(edit c.b.Taken());
+    edit c.a.WriteBytes([195, 177, 195])?;
+    Print(edit c.b.ReadBytes(3));
+    // Tras un fallo se sigue como si nada.
+    edit c.a.Write("hola y adiós")?;
+    Print(edit c.b.ReadBytes(4)?);
+    Print(edit c.b.ReadBytes(0)?);
+    Print(edit c.b.Take(5, 4));
+    Print((edit c.b.Read(2)?).OrErr(0)?);
+    Print((edit c.b.Read(0)?).OrErr(0)?);
+    (move c.a).Finish();
+    Print(edit c.b.Take(-1, 5));
+    Print(edit c.b.ReadBytes(100));
+    Print((edit c.b.Read()?).IsNone());
+    return Ok(());
+}
+fn Plazos(p: view net.Listener) -> Result<(), I64> {
+    var c = Unir(p, 60)?;
+    var start = time.Ticks();
+    Print(Corto(edit c.b.ReadLine()));
+    let waited = (time.Ticks() - start) / 1000000;
+    Print(waited >= 55 and waited < 5000);
+    // Nadie lee: se llena, y escribir también tiene su plazo. Windows se guarda la primera entera.
+    let mucho = "x".Repeat(20000000);
+    var fallo = 0;
+    for i in 0..<3 {
+        if fallo == 0 { match edit c.a.Write(mucho) { Ok(_) => {}, Err(e) => { fallo = e; } } }
+    }
+    Print(fallo);
+    c = Unir(p, 0)?;
+    edit c.b.Limit(80);
+    start = time.Ticks();
+    edit c.a.Write("a")?;
+    Print(Corto(edit c.b.ReadLine()));
+    Print((time.Ticks() - start) / 1000000 >= 75);
+    Print(Corto(edit c.b.ReadLine()));
+    edit c.b.Limit(0);
+    edit c.a.Write("b\n")?;
+    Print(Corto(edit c.b.ReadLine()));
+    return Ok(());
+}
+fn Calladas(p: edit net.Listener) -> Result<(), I64> {
+    let sitio = "127.0.0.1:{p.Port()}";
+    var una = net.Connect(sitio)?;
+    var dos = net.Connect(sitio)?;
+    var tres = net.Connect(sitio)?;
+    edit dos.Write("dos\n")?;
+    var c = edit p.AcceptReady()?;
+    Print(Corto(edit c.ReadLine()));
+    edit tres.Write("tres\n")?;
+    c = edit p.AcceptReady()?;
+    Print(Corto(edit c.ReadLine()));
+    // A la que no dice nada se la cierra, y la siguiente se atiende.
+    let vieja = net.Connect(sitio)?;
+    var start = time.Ticks();
+    while (time.Ticks() - start) / 1000000 < 80 { }
+    var cuatro = net.Connect(sitio)?;
+    edit cuatro.Write("cuatro\n")?;
+    c = edit p.AcceptReady(maxWaiting: 1, idleMs: 60)?;
+    Print(Corto(edit c.ReadLine()));
+    Print(Corto(edit una.ReadLine()));
+    return Ok(());
+}
+
+fn Main() -> Result<(), I64> {
+    var p = net.Listen("localhost:0")?;
+    Lineas(p)?;
+    Trozos(p)?;
+    Plazos(p)?;
+    p = net.Listen("127.0.0.1:0")?;
+    Calladas(edit p)?;
+    Print(net.Listen("no.existe.invalid:80").IsErr());
+    Print(net.Connect("127.0.0.1").IsErr());
+    return Ok(());
+}

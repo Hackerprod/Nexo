@@ -1,6 +1,5 @@
 // Consola: salida, errores y entrada por líneas.
 @extern("console_write") fn RawWrite(s: view String, line: view Bool) -> I64;
-@extern("console_write_error") fn RawWriteError(s: view String) -> I64;
 @extern("console_read_line") fn RawReadLine(out: edit String) -> I64;
 
 fn Done(code: view I64) -> Result<(), I64> {

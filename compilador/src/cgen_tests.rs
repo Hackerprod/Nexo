@@ -31,7 +31,7 @@ fn every_instruction_compiles_and_runs() {
   Func{name:"Gen".into(),params:1,ret:0,locals:vec![l(2),l(2),l(1)],code:vec![Inst::Const(1,Const::Int(0)),Inst::Bin(2,Bin::Lt,lo(1),lo(0),2),Inst::Br(lo(2),3,6),Inst::Yield(lo(1)),Inst::Bin(1,Bin::Add,lo(1),ci(1),2),Inst::Jump(1),Inst::Ret(Opnd::Const(Const::Unit))],locs:vec![Loc::default();7],generator:Some(2),task:None},
   Func{name:"$c".into(),params:2,ret:2,locals:vec![r(10),l(2),l(2),l(2)],code:vec![Inst::Push(f(0,0),lo(1)),Inst::Len(2,f(0,0)),Inst::Print(f(0,1)),Inst::Bin(3,Bin::Mul,lo(1),lo(2),2),Inst::Ret(lo(3))],locs:vec![Loc::default();5],generator:None,task:None},
  ];
- let prog=Program{types,funcs:fs,main:0,foreign:vec![],links:vec![],files:vec![("a.n".into(),"x\n".repeat(200))]};
+ let prog=Program{types,funcs:fs,main:0,report:0,foreign:vec![],links:vec![],files:vec![("a.n".into(),"x\n".repeat(200))]};
 
  let expected=(include_str!("cgen_tests.out").to_owned(),"fallo: -9223372036854775808 no cabe en I8 en a.n:47:2\n".to_owned(),101);
  assert_eq!(interpreted(&prog),expected);
@@ -135,7 +135,7 @@ fn random_program(seed:u64)->Program{
  g.code.push(Inst::Ret(Opnd::Const(Const::Unit)));
  let n=g.code.len() as u32;
  let main=Func{name:"Main".into(),params:0,ret:11,locals:g.locals,code:g.code,locs:(0..n).map(|i|Loc{file:0,start:i*2,end:0}).collect(),generator:None,task:None};
- Program{types:g.types,funcs:vec![main],main:0,foreign:vec![],links:vec![],files:vec![("r.n".into(),"x\n".repeat(n as usize))]}
+ Program{types:g.types,funcs:vec![main],main:0,report:0,foreign:vec![],links:vec![],files:vec![("r.n".into(),"x\n".repeat(n as usize))]}
 }
 struct Builder{r:Random,types:Vec<TyDef>,locals:Vec<Local>,code:Vec<Inst>}
 impl Builder{

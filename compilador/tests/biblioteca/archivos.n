@@ -1,0 +1,82 @@
+// Todo `std.fs`, bien y mal, dentro de la carpeta que se le da. Lo que tiene que escribir está en `archivos.txt`.
+use std.fs;
+use std.app;
+use std.cli;
+use std.text;
+
+fn Dice<T: Format>(que: view String, r: view Result<T, I64>) {
+    match r {
+        Ok(x) => {
+            Print("{que}: {x}");
+        },
+        Err(e) => {
+            Print("{que}: {app.Report(e)}");
+        }
+    }
+}
+
+fn Main() -> Result<(), I64> {
+    let base = cli.Args()[0];
+    Dice("crear", fs.CreateDir("{base}/a/b//ç/"));
+    Dice("crear otra vez", fs.CreateDir("{base}/a/b"));
+    Dice("leer nada", fs.ReadText("{base}/no"));
+    Dice("leer carpeta", fs.ReadText("{base}/a"));
+    Dice("vacia", fs.ReadText(""));
+    Dice("nulo", fs.WriteText([U8(120), U8(0), U8(121)].ToText()?, "a"));
+    Dice("escribir", fs.WriteText("{base}/t.txt", "uno\ndos\n"));
+    Dice("añadir", fs.AppendText("{base}/t.txt", "tres"));
+    Dice("leer", fs.ReadText("{base}/t.txt"));
+    Dice("lineas", fs.ReadLines("{base}/t.txt"));
+    Dice("tamaño", fs.Size("{base}/t.txt"));
+    Dice("tamaño carpeta", fs.Size("{base}/a"));
+    Dice("tamaño nada", fs.Size("{base}/t.txt/x"));
+    Dice("crear sobre archivo", fs.CreateDir("{base}/t.txt"));
+    Dice("escribir en nada", fs.WriteText("{base}/no/t.txt", ""));
+    Dice("vacio", fs.WriteText("{base}/v", ""));
+    Dice("leer vacio", fs.ReadBytes("{base}/v"));
+    Dice("leer vacio t", fs.ReadText("{base}/v"));
+    // Marca, y caracteres partidos entre lecturas.
+    let largo = "ñ€😀x".Repeat(150000);
+    for d in 0..<5 {
+        let t = "y".Repeat(d).Concat(largo);
+        Dice("largo", fs.WriteText("{base}/l", t));
+        Dice("igual", Ok<Bool, I64>(fs.ReadText("{base}/l")? == t));
+        Dice("bytes", Ok<Bool, I64>(fs.ReadBytes("{base}/l")? == t.ToBytes()));
+        var malo = t.ToBytes();
+        Drop(edit malo.Pop());
+        Drop(edit malo.Pop());
+        if d % 2 == 0 {
+            Dice("cortado", fs.WriteBytes("{base}/l", malo));
+            Print(fs.ReadText("{base}/l").IsErr());
+        }
+    }
+    Dice("marca", fs.WriteBytes("{base}/m", [U8(239), U8(187), U8(191), U8(97)]));
+    Dice("leer marca", fs.ReadText("{base}/m"));
+    Dice("solo marca", fs.WriteBytes("{base}/m", [U8(239), U8(187), U8(191)]));
+    Dice("leer solo marca", fs.ReadText("{base}/m"));
+    Dice("media marca", fs.WriteBytes("{base}/m", [U8(239), U8(187)]));
+    Dice("leer media marca", fs.ReadText("{base}/m"));
+    let raro = fs.Path.New(base)?.Join(fs.Path.FromBytes([U8(110), U8(237), U8(160), U8(128)])?);
+    Dice("raro", raro.WriteText("hola"));
+    Dice("raro leer", raro.ReadText());
+    Dice("listar", fs.ListDir(base));
+    let cuantos = fs.Path.New(base)?.ListDir()?.Len();
+    Dice("listar todo", Ok<I64, I64>(cuantos));
+    Dice("borrar raro", raro.Delete());
+    Dice("borrar raro otra vez", raro.Delete());
+    Dice("listar", fs.ListDir(base));
+    Dice("listar archivo", fs.ListDir("{base}/t.txt"));
+    Dice("listar nada", fs.ListDir("{base}/nada"));
+    Dice("mover sobre otro", fs.Rename("{base}/t.txt", "{base}/m"));
+    Dice("mover nada", fs.Rename("{base}/nada", "{base}/x"));
+    Dice("mover", fs.Rename("{base}/t.txt", "{base}/a/t2.txt"));
+    Dice("borrar carpeta", fs.Delete("{base}/a"));
+    Dice("quitar llena", fs.DeleteDir("{base}/a"));
+    Dice("quitar archivo", fs.DeleteDir("{base}/m"));
+    Dice("quitar nada", fs.DeleteDir("{base}/nada"));
+    Dice("quitar", fs.DeleteDir("{base}/a/b/ç"));
+    Dice("borrar", fs.Delete("{base}/a/t2.txt"));
+    Print("{fs.Exists(base)} {fs.IsDir(base)} {fs.Exists("{base}/m")} {fs.IsDir("{base}/m")} {fs.Exists("")} {fs.Exists("{base}/nada")}");
+    Drop(fs.ReadText("{base}/al final")?);
+    return Ok(());
+}

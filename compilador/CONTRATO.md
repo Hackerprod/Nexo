@@ -347,6 +347,142 @@ sistema. [F0-D16](../docs/adr/F0-D16-capas-y-bibliotecas.md) §12 propone, sin a
 escribirlo ahora sería justo la criptografía improvisada que los dos documentos prohíben. No se mira si un certificado está
 revocado.
 
+## Lo que la biblioteca no hace en Nexo
+
+[F0 §9.3](../docs/F0_ACUERDOS.md) pide bibliotecas íntegramente en Nexo, y [D16](../docs/adr/F0-D16-capas-y-bibliotecas.md) (R03, M10 y M11) deja fuera
+solo las hojas del procesador y las llamadas al sistema. La 0.7 tenía 127 funciones externas distintas, en 158 declaraciones. Quedan
+114, en 127. Se fueron 70: las de texto, leer y escribir números, `std.math` menos la raíz, los textos de los errores, las rutas y
+las de archivos y red que hacían varias cosas. Entraron 30 más pequeñas para hacerlas, y las 27 de `std.mem`. Cada una que queda está aquí con su motivo, y
+`cargo test --test biblioteca` falla si falta o sobra alguna.
+
+| Clase | Cuántas | Qué son |
+|---|---|---|
+| Memoria | 48 | Tocan por dentro un valor o una tarea. No hacen cuentas |
+| Estado | 8 | Guardan algo que dura más que quien lo apunta |
+| Sistema | 35 | Una llamada al sistema, y se quedan |
+| Se puede partir | 20 | Lo que falta: leer líneas de la consola y el planificador de tareas, que con los atómicos de `std.mem` ya puede ser Nexo |
+| Cifrado | 3 | Las del sistema |
+
+El cifrado no se escribe en Nexo: el roadmap (§6.7) prohíbe la criptografía improvisada, y D16 §12, que lo propone, está sin aprobar y
+pide algo mantenido y auditado que no existe.
+
+| Función | Módulos | Clase | Por qué |
+|---|---|---|---|
+| `arena_tag` | alloc, arena | Memoria | Suma uno a un número que comparten todos los hilos |
+| `atomic_add` | atomic, mem | Memoria | Suma: hoja C07 |
+| `atomic_cas` | atomic, mem | Memoria | Lo cambia si no ha cambiado: hoja C07 |
+| `atomic_fence` | mem | Memoria | Ordena lo escrito antes y después: hoja C07 |
+| `atomic_load` | atomic, mem | Memoria | Lee un entero que comparten varios hilos: hoja C07 de D16 |
+| `atomic_store` | atomic, mem | Memoria | Lo escribe: hoja C07 |
+| `atomic_sub` | atomic, mem | Memoria | Resta: hoja C07 |
+| `f64_bits` | prelude | Memoria | Los bits de un decimal: hoja `ScalarBits` de D16 |
+| `f64_of_bits` | prelude | Memoria | La vuelta |
+| `math_sqrt` | math | Memoria | Una instrucción del procesador: hoja `FloatOp` de D16. Las demás de `std.math` ya son Nexo |
+| `mem_adopt` | mem | Memoria | Toma el bloque de una entrada |
+| `mem_age` | mem | Memoria | La edad de esa entrada, para notar un nombre caducado |
+| `mem_align` | mem | Memoria | Su alineación: hoja C03 |
+| `mem_capacity` | mem | Memoria | Lee cuántos sitios tiene el bloque |
+| `mem_disown` | mem | Memoria | Pasa un bloque a tener varios dueños: guarda su entrada en una tabla |
+| `mem_filled` | mem | Memoria | Cuántos sitios seguidos lo tienen |
+| `mem_free` | mem | Memoria | La devuelve: hoja C04 |
+| `mem_init` | mem | Memoria | Mete un valor en un sitio: hoja C05 |
+| `mem_is_live` | mem | Memoria | Lee si un sitio tiene valor: hoja C05 |
+| `mem_look` | mem | Memoria | Lo presta para mirar |
+| `mem_looked` | mem | Memoria | Lo devuelve |
+| `mem_mark` | mem | Memoria | Apunta en el bloque quién lo dio |
+| `mem_none` | mem | Memoria | Un bloque de memoria sin sitios |
+| `mem_offset` | mem | Memoria | Dónde empieza un campo: hoja C03 |
+| `mem_open` | mem | Memoria | Lo presta para cambiarlo |
+| `mem_opened` | mem | Memoria | Lo devuelve |
+| `mem_reserve` | mem | Memoria | Pide memoria: hoja C04 de D16 |
+| `mem_resize` | mem | Memoria | La amplía o la reduce |
+| `mem_size` | mem | Memoria | Lo que ocupa un tipo: hoja C03 |
+| `mem_source` | mem | Memoria | Lo lee |
+| `mem_take` | mem | Memoria | Lo saca: hoja C05 |
+| `region_array` | memory | Memoria | Una lista dentro de una región |
+| `region_left` | memory | Memoria | Lee los bytes libres de la región |
+| `region_room` | memory | Memoria | Reserva dentro de la región |
+| `shared_alone` | shared | Memoria | Lee cuántos tienen el valor compartido |
+| `task_advance` | task | Memoria | Avanza una función `async`: es del lenguaje |
+| `task_fetch` | task | Memoria | Lo saca |
+| `task_finish` | task | Memoria | Saca su resultado: es del lenguaje |
+| `task_keep` | task | Memoria | Guarda un trabajo sin saber de qué tipo es |
+| `task_pause` | http, net, task | Memoria | Donde se para: es del lenguaje |
+| `text_add_bytes` | prelude | Memoria | Copia un trozo de una lista al final de un texto, y mira que sea UTF-8 mientras lee |
+| `text_append` | prelude | Memoria | Escribe en el sitio que le sobra al texto, si nadie más lo tiene |
+| `text_byte_at` | prelude | Memoria | Lee un byte del texto |
+| `text_byte_len` | prelude | Memoria | Lee un campo del valor |
+| `text_find_byte` | prelude | Memoria | Buscar un byte. En Nexo se puede, pero byte a byte es bastante más lento que `memchr`, y todo lo que busca texto pasa por aquí |
+| `text_room` | prelude | Memoria | Amplía ese sitio |
+| `text_slice` | prelude | Memoria | Un trozo que comparte la memoria del texto, sin copiarla |
+| `text_to_bytes` | prelude | Memoria | Copia de un texto a una lista |
+| `app_detail` | prelude | Estado | Lee su mensaje |
+| `app_exit` | cli | Estado | Apunta el código con que acaba el programa |
+| `app_exit_status` | cli | Estado | Lo lee |
+| `app_last` | prelude | Estado | Lee su código |
+| `app_note` | prelude | Estado | Apunta el último fallo de este hilo: `Main` lo devuelve cuando el que lo apuntó ya acabó |
+| `mock_id` | prelude | Estado | Igual |
+| `mock_log` | prelude | Estado | Igual |
+| `mock_next` | prelude | Estado | Recursos de mentira para las pruebas del lenguaje |
+| `app_interrupt` | http | Sistema | Ctrl+C y la señal de terminar |
+| `cli_arg` | cli | Sistema | Un argumento de los que se dieron al programa, en bytes |
+| `console_write` | console | Sistema | Escribir, con el mismo búfer que `Print` |
+| `console_write_error` | prelude | Sistema | Escribir en la salida de errores |
+| `dir_next` | fs | Sistema | El siguiente nombre |
+| `dir_open` | fs | Sistema | Abre una carpeta para leer sus nombres |
+| `file_open` | fs | Sistema | Abre un archivo |
+| `file_read` | fs | Sistema | Lee un trozo |
+| `file_write` | fs | Sistema | Escribe un trozo de una lista |
+| `file_write_text` | fs | Sistema | Lo mismo de un texto, sin copiarlo antes a una lista |
+| `fs_kind` | fs | Sistema | Si una ruta es archivo o carpeta, y lo que ocupa |
+| `fs_lock` | fs | Sistema | Pone o quita el «solo lectura»: en Windows hay que quitarlo antes de borrar |
+| `fs_make_dir` | fs | Sistema | Crea una carpeta |
+| `fs_move` | fs | Sistema | Cambia un nombre, si el nuevo está libre |
+| `fs_remove` | fs | Sistema | Borra un archivo |
+| `fs_remove_dir` | fs | Sistema | Quita una carpeta vacía |
+| `mock_env` | prelude | Sistema | Lee una variable del entorno, para esas pruebas |
+| `net_accept` | net | Sistema | Recoge una conexión que ha llegado, y desde dónde |
+| `net_any` | net | Sistema | Lo mismo en varias a la vez |
+| `net_find` | net | Sistema | Las direcciones de un equipo por su nombre |
+| `net_handle` | net | Sistema | El número con que el sistema conoce una conexión, para `net_any` |
+| `net_listen` | net | Sistema | Abre un puerto en una dirección |
+| `net_open` | net | Sistema | Empieza a conectar con una dirección |
+| `net_opened` | net | Sistema | Si ya conectó, o por qué no |
+| `net_port` | net | Sistema | Pregunta el puerto que tocó |
+| `net_receive` | net | Sistema | Lo que haya llegado. Si va cifrada, ya descifrado |
+| `net_send` | net | Sistema | Envía lo que quepa de una lista. Si va cifrada, lo cifra antes |
+| `net_send_text` | net | Sistema | Lo mismo de un texto, sin copiarlo antes a una lista |
+| `net_shut_write` | net | Sistema | Avisa de que no se escribe más |
+| `net_wait` | net | Sistema | Espera a que se pueda leer o escribir en una conexión |
+| `system_windows` | prelude | Sistema | En qué sistema está. Lo usan las rutas |
+| `task_clock` | http, task | Sistema | El mismo reloj que usa la espera de tareas |
+| `test_dir` | test | Sistema | La carpeta que `nexo test` da a cada prueba |
+| `time_ticks` | net, time | Sistema | El reloj que no retrocede |
+| `time_unix_millis` | time | Sistema | La hora |
+| `console_read_line` | console | Se puede partir | Leer un trozo es del sistema. Separar líneas, quitar el BOM y mirar el UTF-8 puede ser Nexo |
+| `net_watch` | net | Se puede partir | Apunta en el planificador qué conexión espera una tarea. Va con `task_open` |
+| `task_alarm` | http, task | Se puede partir | El planificador, igual que `task_open` |
+| `task_close` | task | Se puede partir | El planificador, igual que `task_open` |
+| `task_current` | http, task | Se puede partir | El planificador, igual que `task_open` |
+| `task_end` | task | Se puede partir | El planificador, igual que `task_open` |
+| `task_enter` | task | Se puede partir | El planificador, igual que `task_open` |
+| `task_free` | task | Se puede partir | El planificador, igual que `task_open` |
+| `task_hire` | task | Se puede partir | Crear un hilo es del sistema. Darle trabajo puede ser Nexo |
+| `task_new` | task | Se puede partir | El planificador, igual que `task_open` |
+| `task_next` | task | Se puede partir | Elegir a quién le toca puede ser Nexo. Dormir hasta que pase algo es del sistema |
+| `task_open` | task | Se puede partir | El planificador: turnos, estados y despertadores no piden nada al sistema y pueden ser Nexo |
+| `task_send` | task | Se puede partir | Pasar una tarea a otro hilo es una operación atómica. Elegir a cuál puede ser Nexo |
+| `task_settle` | task | Se puede partir | Esperar a otro hilo es del sistema. El resto puede ser Nexo |
+| `task_short` | task | Se puede partir | Mirar cuántos procesadores hay es del sistema. Decidir si conviene otro hilo puede ser Nexo |
+| `task_state` | task | Se puede partir | El planificador, igual que `task_open` |
+| `task_stop` | task | Se puede partir | El planificador, igual que `task_open` |
+| `task_stopped` | task | Se puede partir | El planificador, igual que `task_open` |
+| `task_wake` | http, task | Se puede partir | El planificador, igual que `task_open` |
+| `task_watch` | task | Se puede partir | El planificador, igual que `task_open` |
+| `net_agree` | net | Cifrado | Igual |
+| `net_identity` | net | Cifrado | Igual. Leer los archivos de certificados ya es Nexo |
+| `net_secure` | net | Cifrado | Schannel en Windows y OpenSSL en Linux |
+
 ## Lo que no se mide aquí
 
 | Qué | Por qué |
