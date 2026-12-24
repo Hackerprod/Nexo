@@ -1,5 +1,6 @@
 //! Módulos, declaraciones, firmas e instancias. La bajada de cuerpos está en `lower.rs`.
 use crate::ast::*;
+use crate::loans::{Flow, Origin};
 use crate::own::{At, Draft, Node, Promise};
 use crate::diag::{Diag, R};
 use crate::ir::{self, CapMode, F, IntKind, T, TyDef};
@@ -57,8 +58,9 @@ pub enum RBound {
     Cap(Cap),
     /// Trait, sus argumentos y los tipos asociados que la cota fija.
     Trait(usize, Vec<T>, Vec<(u32, T)>),
-    /// `mask`: los efectos que promete no tener.
-    Call { calls: Calls, params: Vec<(Mode, T)>, ret: T, mask: u8 },
+    /// `mask`: los efectos que promete no tener. `flow`: de quién son los préstamos que da o se queda; el
+    /// 0 es la propia función, y detrás van sus parámetros.
+    Call { calls: Calls, params: Vec<(Mode, T)>, ret: T, mask: u8, flow: Flow },
 }
 
 /// Parámetros genéricos de una declaración: nombres y cotas. Su índice en
@@ -74,7 +76,8 @@ pub struct Owner {
 }
 
 pub struct PSig { pub name: String, pub mode: Mode, pub ty: T, pub default: Option<Expr> }
-pub struct Sig { pub params: Vec<PSig>, pub ret: T }
+/// `flow`: lo que dice su firma de los préstamos, por el número de cada parámetro.
+pub struct Sig { pub params: Vec<PSig>, pub ret: T, pub flow: Flow }
 
 pub struct FnInfo {
     pub decl: Rc<FnDecl>,
@@ -189,6 +192,8 @@ pub struct ClosureInfo {
     pub func: F,
     /// La función que hace el trabajo del `Future` que devuelve, si se sabe, y los tipos de lo que lleva.
     pub makes: Option<(F, Node, Vec<T>)>,
+    /// De quién son los préstamos que da o se queda al llamarla: 0 es ella misma.
+    pub flow: Flow,
 }
 
 pub struct Checker {
@@ -250,6 +255,8 @@ pub struct Checker {
     index: Index,
     /// Cuántas partes tiene por dentro cada tipo propio (`weight`).
     weights: HashMap<T, u32>,
+    /// Si un valor de ese tipo puede tener algo prestado (`loans.rs`).
+    pub lends: HashMap<(T, bool), bool>,
     /// Las instancias pedidas desde que se empezó a apuntar.
     fresh: Option<Vec<(usize, Vec<T>)>>,
     /// La región más interior del cuerpo que se está bajando: es la de un tipo que no dice la suya.
@@ -385,7 +392,7 @@ impl Checker {
         files: vec![], modules: vec![], types: Types::new(), owners: vec![], fns: vec![], adts: vec![], traits: vec![],
         consts: vec![], defaults: HashMap::new(), aliases: vec![], methods: vec![], closures: vec![], funcs: vec![], instances: HashMap::new(),
         queue: VecDeque::new(), errors: vec![], option: 0, result: 0, alias_stack: vec![], promises: vec![], drafts: HashMap::new(), foreign: vec![], links: vec![],
-        lang: Lang::default(), active: vec![], chosen: HashMap::new(), spoken: HashMap::new(), needs: vec![], operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), dyns: Default::default(), looks: vec![], entry: None, special: Special::default(), threads: false, derived: vec![], physical: false, regions: vec![], index: Index::default(), weights: HashMap::new(), fresh: None, region_here: None, late: HashMap::new(), tasks: false, tests: vec![], not_tests: vec![], fixtures: vec![], wanting: vec![], open: Open::default(), notes: None, example: false, packages: vec![], python: None,
+        lang: Lang::default(), active: vec![], chosen: HashMap::new(), spoken: HashMap::new(), needs: vec![], operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), dyns: Default::default(), looks: vec![], entry: None, special: Special::default(), threads: false, derived: vec![], physical: false, regions: vec![], index: Index::default(), weights: HashMap::new(), lends: HashMap::new(), fresh: None, region_here: None, late: HashMap::new(), tasks: false, tests: vec![], not_tests: vec![], fixtures: vec![], wanting: vec![], open: Open::default(), notes: None, example: false, packages: vec![], python: None,
     } }
     /// Toda la biblioteca, sin ningún programa.
     pub fn library() -> Self {
@@ -1278,7 +1285,7 @@ impl Checker {
     }
 
     fn placeholder_fn(&mut self, m: usize, d: FnDecl, prefix: String) -> usize {
-        self.fns.push(FnInfo { decl: Rc::new(d), module: m, owner: 0, sig: Rc::new(Sig { params: vec![], ret: UNIT }), prefix });
+        self.fns.push(FnInfo { decl: Rc::new(d), module: m, owner: 0, sig: Rc::new(Sig { params: vec![], ret: UNIT, flow: Flow::default() }), prefix });
         self.fns.len() - 1
     }
 
@@ -1331,7 +1338,12 @@ impl Checker {
             }
             params.push(PSig { name: p.name.name.clone(), mode: p.mode, ty, default: p.default.clone() });
         }
-        let ret = match &d.ret { Some(t) => self.ty(t, &e)?, None => UNIT };
+        let mut ret = match &d.ret { Some(t) => self.ty(t, &e)?, None => UNIT };
+        let who: Vec<_> = params.iter().map(|p| (Some(p.name.as_str()), p.mode)).collect();
+        let flow = self.flow(&d.origins, &who, d.is_async || self.gives_future(ret), m)?;
+        if d.is_gen && let Some(n) = d.origins.names().next() { return Err(self.diag(m, n.span, "NX-E1110", "un generador no lleva préstamos: guarda sus parámetros").help("quita la cláusula")); }
+        // Un `Future` que se queda con algo no es del mismo tipo que uno que no depende de nadie.
+        if flow.from.is_some() && !d.is_async { ret = self.holding(ret); }
         if d.is_gen && d.ret.is_none() {
             return Err(self.diag(m, d.name.span, "NX-E1110", "un generador declara lo que produce: `gen fn F() -> I64`"));
         }
@@ -1341,7 +1353,7 @@ impl Checker {
         if d.external.is_some() { self.check_foreign(m, &d, &params, ret)?; }
         let f = &mut self.fns[id];
         f.owner = owner;
-        f.sig = Rc::new(Sig { params, ret });
+        f.sig = Rc::new(Sig { params, ret, flow });
         Ok(())
     }
 
@@ -1471,14 +1483,50 @@ impl Checker {
         if let Ty::Adt(a, _) = self.types.get(t) && self.package(self.adts[*a].module) == mine { return Ok(()); }
         Err(self.diag(m, span, "NX-E1312", format!("ni `{}` ni `{}` son de este paquete", self.traits[tr].name, self.tname(t))).help("envuelve el valor en un struct tuyo e implementa el trait para él"))
     }
+    /// Lo que dicen las cláusulas de una firma. `who`: cómo se llama y se recibe cada parámetro. `later`: da un trabajo `async`.
+    pub fn flow(&self, p: &Provenance, who: &[(Option<&str>, Mode)], later: bool, m: usize) -> R<Flow> {
+        let find = |n: &Ident| who.iter().position(|w| w.0 == Some(n.name.as_str())).map(|i| i as u32).ok_or_else(|| {
+            let d = self.diag(m, n.span, "NX-E0101", format!("no hay ningún parámetro `{}`", n.name));
+            let all: Vec<_> = who.iter().filter_map(|w| w.0).map(|n| format!("`{n}`")).collect();
+            if all.is_empty() { d.help("ponles nombre a los parámetros para poder decir cuál es: `(v: move T)`") } else { d.help(format!("aquí se nombra un parámetro: {}", all.join(", "))) }
+        });
+        let all = |l: &[Ident]| -> R<Vec<Origin>> { let mut v = l.iter().map(|n| Ok(Origin { who: find(n)?, deep: true })).collect::<R<Vec<_>>>()?; v.sort_unstable(); v.dedup(); Ok(v) };
+        let mut out = Flow { from: p.from.as_deref().map(all).transpose()?, later: p.later.as_deref().map(all).transpose()?, retains: vec![] };
+        if !later && let Some(n) = p.later.iter().flatten().next() {
+            return Err(self.diag(m, n.span, "NX-E0102", "`result_from` habla de lo que da un trabajo `async` al acabar, y aquí no hay ninguno").help(format!("de lo que se devuelve directamente se dice `from({})`", n.name)));
+        }
+        for (what, to) in &p.retains {
+            let (o, d) = (Origin { who: find(what)?, deep: true }, find(to)?);
+            if who[d as usize].1 != Mode::Edit { return Err(self.diag(m, to.span, "NX-E1320", format!("`{}` no se recibe con `edit`: no se le puede guardar nada", to.name)).help(format!("quita `retains`, o recíbelo con `edit`: `{}: edit …`", to.name))); }
+            if o.who != d { out.retains.push((o, d)); }
+        }
+        Ok(out)
+    }
+    /// ¿Hay un trabajo `async` en lo que se devuelve?
+    fn gives_future(&self, t: T) -> bool {
+        match self.types.get(t) { Ty::Future(..) => true, Ty::Array(e) => self.gives_future(*e), Ty::Adt(_, a) => a.iter().any(|x| self.gives_future(*x)), _ => false }
+    }
+    /// El mismo tipo, con sus trabajos `async` pudiendo tener algo prestado.
+    fn holding(&mut self, t: T) -> T {
+        let t = match self.types.get(t).clone() {
+            Ty::Future(e, _) => { let e = self.holding(e); Ty::Future(e, true) }
+            Ty::Array(e) => { let e = self.holding(e); Ty::Array(e) }
+            Ty::Adt(a, x) => { let x = x.into_iter().map(|x| self.holding(x)).collect(); Ty::Adt(a, x) }
+            _ => return t,
+        };
+        self.types.add(t)
+    }
     fn bound(&mut self, b: &Bound, e: &TyEnv) -> R<RBound> {
         Ok(match b {
-            Bound::Call { calls, params, ret, with, .. } => RBound::Call {
-                mask: crate::own::mask(with.as_ref()),
-                calls: *calls,
-                params: params.iter().map(|(m, t)| Ok((*m, self.ty(t, e)?))).collect::<R<_>>()?,
-                ret: self.ty(ret, e)?,
-            },
+            Bound::Call { calls, params, names, ret, origins, with, .. } => {
+                let ps = params.iter().map(|(m, t)| Ok((*m, self.ty(t, e)?))).collect::<R<Vec<_>>>()?;
+                let mut to = self.ty(ret, e)?;
+                let me = if *calls == Calls::Edit { Mode::Edit } else { Mode::View };
+                let who: Vec<_> = std::iter::once((Some("self"), me)).chain(names.iter().zip(params).map(|(n, p)| (n.as_ref().map(|n| n.name.as_str()), p.0))).collect();
+                let flow = self.flow(origins, &who, self.gives_future(to), e.module)?;
+                if flow.from.is_some() { to = self.holding(to); }
+                RBound::Call { mask: crate::own::mask(with.as_ref()), calls: *calls, params: ps, ret: to, flow }
+            }
             Bound::Trait(t) => {
                 let (id, args, eqs) = self.trait_ref(t, e)?;
                 match self.lang.caps.iter().find(|c| c.0 == id) { Some(c) => RBound::Cap(c.1), None => RBound::Trait(id, args, eqs) }
@@ -1948,16 +1996,8 @@ impl Checker {
         match inner.into_iter().find(|p| *p != t && !self.has_cap(*p, c)) { Some(p) => self.lacks(p, c), None => t }
     }
     pub fn copyable(&mut self, t: T) -> bool { self.has_cap(t, Cap::Copy) }
-    /// ¿Contiene una closure que apunta a variables de fuera?
-    pub fn has_refs(&mut self, t: T) -> bool {
-        match self.types.get(t).clone() {
-            Ty::Closure(i) => self.closures[i].caps.clone().iter().any(|(_, m, t)| *m == CapMode::Ref || self.has_refs(*t)),
-            Ty::Array(e) => self.has_refs(e),
-            Ty::Future(e, held) => held || self.has_refs(e),
-            Ty::Adt(_, args) => args.iter().any(|a| self.has_refs(*a)),
-            _ => false,
-        }
-    }
+    /// ¿Tiene un valor de este tipo algo prestado?
+    pub fn has_refs(&mut self, t: T) -> bool { self.lends(t, false) }
 
     /// Una región de las que cumplen `which` y de la que cuelga un valor de tipo `t`.
     pub fn region_in(&self, t: T, which: &dyn Fn(u32) -> bool) -> Option<u32> {
@@ -2018,8 +2058,8 @@ impl Checker {
         match b {
             RBound::Cap(c) => self.has_cap(t, *c),
             RBound::Trait(id, args, eqs) => self.conforms(t, *id, args).is_some() && eqs.iter().all(|(i, want)| self.assoc(t, *id, args.clone(), *i) == *want),
-            RBound::Call { calls, params, ret, .. } => match self.callable(t) {
-                Some((p, r, m)) => p == *params && r == *ret && m <= *calls,
+            RBound::Call { calls, params, ret, flow, .. } => match self.callable(t) {
+                Some((p, r, m)) => p == *params && self.gives(r, *ret) && m <= *calls && self.call_flow(t).excess(flow).is_none(),
                 None => false,
             },
         }
@@ -2101,6 +2141,13 @@ impl Checker {
     pub fn callable(&mut self, t: T) -> Option<(Vec<(Mode, T)>, T, Calls)> {
         if let Ty::Closure(i) = self.types.get(t) { let c = &self.closures[*i]; return Some((c.params.clone(), c.ret, c.calls)); }
         self.bounds_of(t).into_iter().find_map(|b| match b { RBound::Call { calls, params, ret, .. } => Some((params, ret, calls)), _ => None })
+    }
+    /// ¿Vale `r` donde se espera `want`? Un trabajo que no depende de nadie vale por uno que podría.
+    pub fn gives(&self, r: T, want: T) -> bool { r == want || matches!((self.types.get(r), self.types.get(want)), (Ty::Future(a, false), Ty::Future(b, true)) if a == b) }
+    /// De quién son los préstamos que da o se queda llamar a `t`.
+    pub fn call_flow(&mut self, t: T) -> Flow {
+        if let Ty::Closure(i) = self.types.get(t) { return self.closures[*i].flow.clone(); }
+        self.bounds_of(t).into_iter().find_map(|b| match b { RBound::Call { flow, .. } => Some(flow), _ => None }).unwrap_or_default()
     }
     /// Lo que promete llamar a `t`, si es una función recibida.
     pub fn call_mask(&mut self, t: T) -> Option<u8> { self.bounds_of(t).into_iter().find_map(|b| match b { RBound::Call { mask, .. } => Some(mask), _ => None }) }

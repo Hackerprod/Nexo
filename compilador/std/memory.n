@@ -32,14 +32,14 @@ pub fn CopyArray<T: Copy, R: Region>(values: view Array<T>, using: view R) -> Re
 pub fn Free<R: Region>(using: view R) -> I64 { return RawLeft(using); }
 
 extend RegionArray<T, R> {
-    pub fn Push(self: edit, value: move T) { Push(edit self, move value); }
+    pub fn Push(self: edit, value: move T) retains(value, in: self) { Push(edit self, move value); }
     // Como `Push`, pero si no hay sitio lo dice con Err(30) en vez de fallar.
-    pub fn TryPush(self: edit, value: move T) -> Result<(), I64> {
+    pub fn TryPush(self: edit, value: move T) -> Result<(), I64> retains(value, in: self) {
         if not RawRoom(edit self, 1) { return Err(30); }
         Push(edit self, move value);
         return Ok(());
     }
-    pub fn Pop(self: edit) -> Option<T> { return Pop(edit self); }
+    pub fn Pop(self: edit) -> Option<T> from(self) { return Pop(edit self); }
     // Guarda sitio para `count` elementos más. Dice si lo había.
     pub fn Reserve(self: edit, count: view I64) -> Bool { return RawRoom(edit self, count); }
     pub fn Clear(self: edit) { while Len(self) > 0 { Drop(Pop(edit self)); } }

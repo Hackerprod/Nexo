@@ -19,6 +19,7 @@ mod hooks;
 pub mod interp;
 pub mod ir;
 pub mod lex;
+pub mod loans;
 pub mod lower;
 pub mod naming;
 pub mod net;

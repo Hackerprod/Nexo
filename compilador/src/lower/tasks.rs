@@ -193,11 +193,11 @@ impl Lower<'_> {
         for l in list[..end].iter().rev() { self.emit(Inst::Drop(Place::local(*l))); }
     }
     /// Sale de la función con `o`.
-    pub(super) fn leave(&mut self, o: Opnd) {
-        let Some(l) = self.task else { self.drops_to(0); self.emit(Inst::Ret(o)); return };
+    pub(super) fn leave(&mut self, o: Opnd) -> usize {
+        let Some(l) = self.task else { self.drops_to(0); return self.emit(Inst::Ret(o)); };
         if self.locals[l as usize].ty != UNIT { self.emit(Inst::Store(Place::local(l), o)); }
         self.drops_to(0);
-        self.emit(Inst::Ret(Opnd::Const(Const::Unit)));
+        self.emit(Inst::Ret(Opnd::Const(Const::Unit)))
     }
 
     /// Lo que se lleva una tarea a otro hilo tiene que poder ir. `t`: lo que devuelve.

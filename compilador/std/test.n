@@ -54,7 +54,7 @@ pub fn Contains(text: view String, part: view String) {
 }
 
 // El valor de un `Result` que tiene que ir bien.
-pub fn Value<T, E: Format>(result: move Result<T, E>) -> T {
+pub fn Value<T, E: Format>(result: move Result<T, E>) -> T from(result) {
     match move result {
         Ok(move value) => {
             return move value;
@@ -66,7 +66,7 @@ pub fn Value<T, E: Format>(result: move Result<T, E>) -> T {
 }
 
 // El error de un `Result` que tiene que fallar.
-pub fn Error<T: Format, E>(result: move Result<T, E>) -> E {
+pub fn Error<T: Format, E>(result: move Result<T, E>) -> E from(result) {
     match move result {
         Ok(value) => {
             Fail("se esperaba un error y hay un valor: {value}");

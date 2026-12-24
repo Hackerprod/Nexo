@@ -134,16 +134,16 @@ impl RBound {
         Some(match self {
             Self::Cap(c) => Self::Cap(*c),
             Self::Trait(t, a, eqs) => Self::Trait(*t, a.iter().map(|x| f(*x)).collect::<Option<_>>()?, eqs.iter().map(|(i, x)| Some((*i, f(*x)?))).collect::<Option<_>>()?),
-            Self::Call { calls, params, ret, mask } => Self::Call { mask: *mask, calls: *calls, params: params.iter().map(|(m, t)| Some((*m, f(*t)?))).collect::<Option<_>>()?, ret: f(*ret)? },
+            Self::Call { calls, params, ret, mask, flow } => Self::Call { flow: flow.clone(), mask: *mask, calls: *calls, params: params.iter().map(|(m, t)| Some((*m, f(*t)?))).collect::<Option<_>>()?, ret: f(*ret)? },
         })
     }
     fn same_shape(&self, o: &Self) -> bool {
         match (self, o) {
             (Self::Cap(a), Self::Cap(b)) => a == b,
             (Self::Trait(a, x, e), Self::Trait(b, y, g)) => a == b && x.len() == y.len() && e.iter().map(|e| e.0).eq(g.iter().map(|e| e.0)),
-            (Self::Call { calls: a, params: x, mask: m, .. }, Self::Call { calls: b, params: y, mask: n, .. }) => {
+            (Self::Call { calls: a, params: x, mask: m, flow: f, .. }, Self::Call { calls: b, params: y, mask: n, flow: g, .. }) => {
                 let modes = |p: &[(Mode, T)]| p.iter().map(|p| p.0).collect::<Vec<_>>();
-                a == b && m == n && modes(x) == modes(y)
+                a == b && m == n && f == g && modes(x) == modes(y)
             }
             _ => false,
         }

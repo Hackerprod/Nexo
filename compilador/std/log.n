@@ -41,7 +41,7 @@ pub struct Secret<T> {
     value: T;
 }
 
-pub fn Hide<T>(value: move T) -> Secret<T> {
+pub fn Hide<T>(value: move T) -> Secret<T> from(value) {
     return Secret(move value);
 }
 

@@ -5,6 +5,7 @@ use crate::check::*;
 use crate::diag::{Diag, R};
 use crate::ir::{Arg as IArg, Bin, CapMode, Const, F, Func, Inst, L, Loc, Local, Opnd, Place, Proj, T, Un};
 use crate::own::{At, Draft, Node, Promise};
+use crate::loans::{self, Facts, Flow, Origin, Sent};
 use crate::types::*;
 use crate::notes::Named;
 use std::rc::Rc;
@@ -144,6 +145,8 @@ pub struct Lower<'c> {
     marks: Vec<usize>,
     /// Lo que mira cada closure: su número, qué y dónde se nombra.
     loans: Vec<(usize, Place, Span)>,
+    /// Lo que hace falta para saber de quién es cada préstamo (`loans.rs`).
+    facts: Facts,
 }
 
 type Out<X> = R<X>;
@@ -171,7 +174,8 @@ pub fn lower_fn(c: &mut Checker, f: usize, args: &[T], id: F) -> R<Func> {
     if d.is_gen { l.gen_item = Some(ret); l.ret = Some(UNIT); } else { l.ret = Some(ret); }
     let n = l.params(&params, d.is_gen);
     if d.is_async { l.task = Some(l.local(ret, false, None)); }
-    let (mut func, draft) = l.body(d.body.as_ref().unwrap(), n)?;
+    if !d.is_gen { l.facts.said = Some(loans::Said { flow: l.c.fn_flow(f), written: sig.flow.clone(), names: sig.params.iter().map(|p| p.name.clone()).collect(), at: d.name.span }); }
+    let (mut func, draft, _) = l.body(d.body.as_ref().unwrap(), n)?;
     func.name = name;
     if d.is_gen { func.generator = Some(ret); func.ret = UNIT; }
     if let Some(w) = &d.with { promise(c, w, if open { Node::Fn(f) } else { Node::Made(id) }, (!open).then_some(id), module); }
@@ -219,6 +223,8 @@ pub fn lower_const(c: &mut Checker, k: usize) -> R<()> {
     let f = Func { name, params: 0, ret: t, locals: l.locals, code: l.code, locs: l.locs, generator: None, task: None };
     if let Some(s) = l.huge { return Err(c.diag(m, s, "NX-E0003", "el tipo de este valor es demasiado grande")); }
     crate::own::check(&f, &l.names)?;
+    (l.facts.names, l.facts.said) = (l.names, Some(loans::Said::default()));
+    loans::check(l.c, &f, &l.facts)?;
     let file = c.modules[m].file;
     c.funcs[id as usize] = Some(f);
     c.promises.push(Promise { who: Node::Made(id), mask: crate::own::IO | crate::own::BLOCK, at: At::Const(file, value.span) });
@@ -278,7 +284,7 @@ impl<'c> Lower<'c> {
         Lower {
             c, module, file, env, locals: vec![], code: vec![], locs: vec![], at: Span::default(), vars: vec![], barrier: 0, cleanup: vec![],
             borrows: vec![], released: vec![], loops: vec![], targets: vec![], ret: None, gen_item: None, dead: false, first: None, tainted: false, captured: 0, building: false, depth: 0, block_vars: 0, changes_own: Default::default(), names: vec![], given: vec![], draft: Draft::default(), given_in: 0, huge: None, session: None, lost: vec![],
-            regions: vec![], rows: vec![], all_rows: vec![], lent: vec![], held: vec![], wrapped: vec![], loans: vec![],
+            regions: vec![], rows: vec![], all_rows: vec![], lent: vec![], held: vec![], wrapped: vec![], loans: vec![], facts: Facts::default(),
             task: None, lax: false, crews: vec![], spawned: vec![], fixed: Default::default(), origins: Default::default(), futures: Default::default(), carries: Default::default(), marks: vec![],
         }
     }
@@ -399,6 +405,23 @@ impl<'c> Lower<'c> {
             _ => unreachable!(),
         }
     }
+    /// Emite una llamada, y apunta qué hace con lo que tienen prestado sus argumentos.
+    fn emit_call(&mut self, i: Inst, modes: Vec<Mode>, flow: Flow) -> usize {
+        let regions = if let Inst::MakeFuture(_, _, a) = &i { self.regions_of(a) } else { vec![] };
+        let at = self.emit(i);
+        self.facts.sent.insert(at, Sent { modes, flow, regions });
+        at
+    }
+    /// Las regiones de las que cuelga lo que se entrega. `None`: una que no se abrió aquí.
+    fn regions_of(&mut self, a: &[IArg]) -> Vec<Option<L>> {
+        let mut out = vec![];
+        for a in a {
+            let IArg::Val(Opnd::Local(l)) = a else { continue };
+            let t = self.locals[*l as usize].ty;
+            if let Some(k) = self.c.region_in(t, &|_| true) { out.push(self.vars.iter().rev().find(|v| k > 0 && matches!(self.c.types.get(v.ty), Ty::Region(x) if *x == k)).map(|v| v.local)); }
+        }
+        out
+    }
     fn jump(&mut self) -> usize { self.emit(Inst::Jump(u32::MAX)) }
     /// Salta si es falso; sigue si es verdadero.
     fn br_false(&mut self, o: Opnd) -> usize { let h = self.here() + 1; self.emit(Inst::Br(o, h, u32::MAX)) }
@@ -406,6 +429,7 @@ impl<'c> Lower<'c> {
     fn local(&mut self, ty: T, is_ref: bool, name: Option<String>) -> L {
         if self.huge.is_none() && self.c.oversized(ty) { self.huge = Some(self.at); }
         self.locals.push(Local { ty, is_ref, name });
+        self.facts.lives.push((self.code.len() as u32, u32::MAX));
         self.locals.len() as L - 1
     }
     fn tmp(&mut self, ty: T) -> L { self.local(ty, false, None) }
@@ -439,6 +463,8 @@ impl<'c> Lower<'c> {
     fn pop_scope(&mut self, s: Scope) {
         self.end_temps(s.cleanup);
         self.marks.truncate(s.marks);
+        let end = self.here();
+        for v in &self.vars[s.vars..] { self.facts.lives[v.local as usize].1 = end; }
         self.vars.truncate(s.vars);
         self.borrows.truncate(s.borrows);
         self.released.truncate(s.released);
@@ -461,7 +487,7 @@ impl<'c> Lower<'c> {
     /// Una closure que no dice qué devuelve: lo dice su primer `return`.
     fn gives(&mut self, t: T) { self.ret = Some(t); if let Some(l) = self.task { self.locals[l as usize].ty = t; } }
 
-    fn body(mut self, b: &Block, params: u32) -> R<(Func, Draft)> {
+    fn body(mut self, b: &Block, params: u32) -> R<(Func, Draft, Flow)> {
         self.stmts(b)?;
         if let Some(e) = self.first.take() { return Err(e); }
         self.at = Span { start: b.span.end.saturating_sub(1), end: b.span.end };
@@ -477,9 +503,11 @@ impl<'c> Lower<'c> {
         let f = Func { name: String::new(), params, ret: if task.is_some() { UNIT } else { ret }, locals: self.locals, code: self.code, locs: self.locs, generator: task.map(|_| UNIT), task };
         if let Some(s) = self.huge { return Err(self.c.diag(self.module, s, "NX-E0003", "el tipo de este valor es demasiado grande")); }
         crate::own::check(&f, &self.names)?;
+        (self.facts.names, self.facts.open) = (self.names, self.env.open);
+        let flow = loans::check(self.c, &f, &self.facts)?;
         let mut draft = self.draft;
         if self.env.open { crate::own::own_effects(self.c, &f, &mut draft); }
-        Ok((f, draft))
+        Ok((f, draft, flow))
     }
     fn jumps_to_end(&self) -> bool {
         let h = self.here();
@@ -579,7 +607,8 @@ impl<'c> Lower<'c> {
                     }
                 };
                 self.end_temps(cm);
-                if refs { for b in &mut self.borrows[bm..] { b.owner = Some(l); } } else { self.borrows.truncate(bm); }
+                // Fuera de la consola lo lleva `loans.rs`.
+                if refs && self.session.is_some() { for b in &mut self.borrows[bm..] { b.owner = Some(l); } } else { self.borrows.truncate(bm); }
                 if self.needs_drop(t) { self.cleanup.push(l); }
                 if *mutable { self.futures.remove(&l); }
                 self.vars.push(Var { name: name.name.clone(), local: l, ty: t, kind: if *mutable { VarKind::Var } else { VarKind::Let } });
@@ -589,12 +618,12 @@ impl<'c> Lower<'c> {
                 let (pl, t) = self.target_place(p, has_effects(v))?;
                 let val = self.expr(v, Some(t))?;
                 let val = self.fit(val, t, v.span)?;
-                if self.c.has_refs(t) || self.c.has_refs(val.ty) { return self.no_refs(val.ty, v.span, "una closure que presta variables no puede guardarse en otra variable"); }
                 self.can_write(&pl, p.span)?;
                 let o = self.own(val, v.span)?;
                 self.at = s.span;
                 if self.needs_drop(t) { self.emit(Inst::Drop(pl.clone())); }
-                self.emit(Inst::Store(pl, o));
+                let at = self.emit(Inst::Store(pl, o));
+                self.facts.said_at.insert(at, v.span);
             }
             StmtKind::Compound(op, p, v, os) => {
                 let (pl, t) = self.target_place(p, has_effects(v))?;
@@ -643,14 +672,14 @@ impl<'c> Lower<'c> {
                         if self.ret.is_none() { self.gives(v.ty); }
                         let t = self.ret.unwrap();
                         let v = self.fit(v, t, e.span)?;
-                        if self.c.has_refs(t) { return self.no_refs(t, e.span, "no se puede devolver una closure que presta variables locales").map_err(|d| if d.help.is_some() { d } else { d.help("captura con `copy` o `move`: `fn [copy x]() { … }`") }); }
                         if v.ty == NEVER { self.end_temps(cm); return Ok(()); }
                         self.stays(v.ty, 0, e.span)?;
                         self.own(v, e.span)?
                     }
                 };
                 self.at = s.span;
-                self.leave(o);
+                let at = self.leave(o);
+                if let Some(e) = e { self.facts.said_at.insert(at, e.span); }
                 self.dead = true;
             }
             StmtKind::Value(e) => {
@@ -664,11 +693,11 @@ impl<'c> Lower<'c> {
                 let ty = self.targets.last().unwrap().ty.unwrap_or(v.ty);
                 if self.targets.last().unwrap().ty.is_some() && v.ty != ty { return self.err(e.span, "NX-E1303", format!("esta rama entrega `{}` y la anterior `{}`", self.n(v.ty), self.n(ty))).help2("las dos ramas entregan el mismo tipo"); }
                 self.expect(&v, ty, e.span)?;
-                if self.c.has_refs(ty) { return self.no_refs(ty, e.span, "una closure que presta variables no puede salir de su bloque"); }
                 self.stays(ty, self.targets.last().unwrap().regions, e.span)?;
                 let dst = match self.targets.last().unwrap().dst { Some(d) => d, None => self.tmp(ty) };
                 let o = self.own(v, e.span)?;
-                self.emit(Inst::Store(Place::local(dst), o));
+                let at = self.emit(Inst::Store(Place::local(dst), o));
+                self.facts.said_at.insert(at, e.span);
                 let t = self.targets.last().unwrap();
                 let mark = t.cleanup;
                 self.drops_to(mark);
@@ -953,7 +982,8 @@ impl<'c> Lower<'c> {
                 if self.c.fns[f].decl.body.is_some() && through.is_none() { self.draft.calls.push((Node::Fn(f), iter.span)); } else {
                     self.draft.unknown(!crate::own::mask(self.c.fns[f].decl.with.as_ref()), iter.span, "llama a `Iterator.Next`, y ese trait no lo promete".into());
                 }
-                call = Some(if let Some(g) = through { g } else if self.c.fns[f].decl.body.is_some() { self.c.instance(f, ts) } else { 0 });
+                let flow = self.c.fn_flow(f);
+                call = Some((if let Some(g) = through { g } else if self.c.fns[f].decl.body.is_some() { self.c.instance(f, ts) } else { 0 }, flow));
                 item
             }
         };
@@ -962,8 +992,7 @@ impl<'c> Lower<'c> {
         let opt = self.c.mk_option(item);
         let (o, tag) = (self.tmp(opt), self.tmp(I64));
         let top = self.here();
-        let i = match call { Some(f) => Inst::Call(o, f, vec![self.lend(pl)]), None => Inst::Next(o, pl) };
-        self.emit(i);
+        match call { Some((f, flow)) => { let a = vec![self.lend(pl)]; self.emit_call(Inst::Call(o, f, a), vec![Mode::Edit], flow); } None => { self.emit(Inst::Next(o, pl)); } }
         self.emit(Inst::Tag(tag, Place::local(o)));
         let c = self.tmp(BOOL);
         self.emit(Inst::Bin(c, Bin::Eq, Opnd::Local(tag), Opnd::Const(Const::Int(1)), I64));
@@ -1256,6 +1285,8 @@ impl<'c> Lower<'c> {
 
     fn expect(&mut self, v: &Val, t: T, s: Span) -> Out<()> {
         if v.ty == t || v.ty == NEVER || t == NEVER && self.tainted { return Ok(()); }
+        // Uno que no depende de nadie vale donde se espera uno que podría.
+        if let (Ty::Future(a, false), Ty::Future(b, true)) = (self.c.types.get(v.ty), self.c.types.get(t)) && a == b { return Ok(()); }
         // La biblioteca de tareas espera lo que recibe: no guarda nada más allá de la llamada.
         if let (Ty::Future(a, true), Ty::Future(b, false)) = (self.c.types.get(v.ty), self.c.types.get(t)) {
             if a == b && self.lax { return Ok(()); }
@@ -1378,7 +1409,6 @@ impl<'c> Lower<'c> {
                         }
                         None => { if v.ty != NEVER { el = Some(v.ty); } v }
                     };
-                    if self.c.has_refs(v.ty) { return self.no_refs(v.ty, x.span, "una closure que presta variables no puede guardarse en un Array"); }
                     ops.push(self.held(v, i < last, x.span)?);
                 }
                 let t = self.c.array(el.unwrap_or(UNIT));
@@ -1866,7 +1896,12 @@ impl<'c> Lower<'c> {
         if is_async { let held = params.iter().any(|(m, t)| by_ref(&self.c.types, *m, *t)); ret = self.c.types.add(Ty::Future(ret, held)); }
         let id = self.c.closures.len();
         let func = self.c.funcs.len() as F;
-        self.c.closures.push(ClosureInfo { params: params.clone(), ret, caps: vec![], calls: Calls::Many, func, makes: None });
+        let mut flow = self.c.fn_flow(f);
+        let (value, open) = (self.c.subst(sig.ret, o, &full).unwrap(), self.env.open);
+        if is_async { flow.from = Some(self.c.kept(&params, open)); }
+        if !self.c.lends(value, open) { flow.later = None; if !is_async { flow.from = None; } }
+        let flow = flow.moved(|i| i + 1);
+        self.c.closures.push(ClosureInfo { params: params.clone(), ret, caps: vec![], calls: Calls::Many, func, makes: None, flow });
         self.c.funcs.push(None);
         let ct = self.c.types.add(Ty::Closure(id));
         let mut w = Lower::new(self.c, self.module, self.env.clone());
@@ -2024,7 +2059,11 @@ impl<'c> Lower<'c> {
         self.at = e.span;
         let func = match *self.c.types.get(ct) { Ty::Closure(i) => { self.draft.calls.push((Node::Closure(i), e.span)); self.c.closures[i].func } _ => self.dyn_call(ct) };
         if let Some(m) = self.c.call_mask(ct) { self.draft.unknown(!m, e.span, format!("llama a una función recibida que no lo promete: pídelo en su cota con `with {{ call(…) }}`")); }
-        self.emit(Inst::Call(l, func, a));
+        let mut flow = self.c.call_flow(ct);
+        // La que se entrega al llamarla ya no está: solo queda lo que ella tenía prestado.
+        if calls == Calls::Once { for o in flow.from.iter_mut().chain(&mut flow.later).flatten().chain(flow.retains.iter_mut().map(|r| &mut r.0)) { o.deep &= o.who > 0; } }
+        let how = std::iter::once(if calls == Calls::Edit { Mode::Edit } else { Mode::View }).chain(modes).collect();
+        self.emit_call(Inst::Call(l, func, a), how, flow);
         if let Ty::Closure(i) = *self.c.types.get(ct) && let Some((f, node, held)) = self.c.closures[i].makes.clone() { self.futures.insert(l, (f, node)); self.carries.insert(l, held); }
         Ok(self.val(ret, l))
     }
@@ -2313,6 +2352,7 @@ impl<'c> Lower<'c> {
         if d.is_async { let held = self.holds(&out, &ts); ret = self.c.types.add(Ty::Future(ret, held)); }
         for a in &out { if let IArg::Val(v) = a { self.release(v); } }
         self.at = s;
+        let (modes, flow): (Vec<_>, _) = (sig.params.iter().map(|p| p.mode).collect(), self.c.fn_flow(f));
         if d.external.is_some() {
             // Lo que toca una región lo hace la propia IR.
             let i = match (d.external.as_deref().unwrap(), out.as_slice()) {
@@ -2340,7 +2380,7 @@ impl<'c> Lower<'c> {
             }
             let l = self.owned_tmp(ret);
             let x = self.c.external(f, &ts).unwrap();
-            self.emit(x.call(l, out));
+            self.emit_call(x.call(l, out), modes, flow);
             return Ok(self.val(ret, l));
         }
         if d.is_gen && ts.iter().any(|t| self.c.region_in(*t, &|_| true).is_some()) { return self.err(s, "NX-E1110", "un generador no puede guardar algo que vive en una región").help2("dale una copia: `xs.ToArray()`"); }
@@ -2352,7 +2392,7 @@ impl<'c> Lower<'c> {
             let bits = !crate::own::mask(d.with.as_ref());
             let l = self.owned_tmp(ret);
             if d.is_async { let g = if self.env.open { 0 } else { self.c.dispatch(ts[0], crate::dynamic::What::Work(tr, d.name.name.clone())) }; self.futures.insert(l, (g, Node::Bits(bits & crate::own::ALL))); } else { self.draft.unknown(bits, s, n); }
-            self.emit(Inst::Call(l, g, out));
+            self.emit_call(Inst::Call(l, g, out), modes, flow);
             return Ok(self.val(ret, l));
         }
         let mut node = Node::Fn(f);
@@ -2373,7 +2413,7 @@ impl<'c> Lower<'c> {
                 _ => {
                     let n = format!("llama a `{}.{}`, y ese trait no lo promete: escríbelo en su firma con `with`", self.c.traits[tr].name, d.name.name);
                     self.draft.unknown(!crate::own::mask(d.with.as_ref()), s, n);
-                    self.emit(Inst::Call(l, 0, out));
+                    self.emit_call(Inst::Call(l, 0, out), modes, flow);
                 }
             }
             return Ok(self.val(ret, l));
@@ -2387,8 +2427,8 @@ impl<'c> Lower<'c> {
             return Ok(self.val(gt, l));
         }
         let l = self.owned_tmp(ret);
-        if d.is_async { if d.body.is_some() { self.futures.insert(l, (id, node)); let ts = sig.params.iter().filter_map(|p| self.c.subst(p.ty, o, &sol)).collect(); self.carries.insert(l, ts); } self.emit(Inst::MakeFuture(l, id, out)); return Ok(self.val(ret, l)); }
-        self.emit(Inst::Call(l, id, out));
+        if d.is_async { if d.body.is_some() { self.futures.insert(l, (id, node)); let ts = sig.params.iter().filter_map(|p| self.c.subst(p.ty, o, &sol)).collect(); self.carries.insert(l, ts); } self.emit_call(Inst::MakeFuture(l, id, out), modes, flow); return Ok(self.val(ret, l)); }
+        self.emit_call(Inst::Call(l, id, out), modes, flow);
         Ok(self.val(ret, l))
     }
 

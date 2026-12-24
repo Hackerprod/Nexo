@@ -60,7 +60,7 @@ pub struct Group { ids: Array<I64>; }
 
 // Hace un trabajo entero desde una función normal, con las tareas que lance, y da su resultado.
 // Bloquea este hilo hasta el final: dentro de otro trabajo se usa `await`, que deja pasar a los demás.
-pub fn Run<T>(work: move Future<T>) -> T {
+pub fn Run<T>(work: move Future<T>) -> T from(work) {
     RawOpen();
     let id = RawNew();
     RawKeep(id, move work);
@@ -89,7 +89,7 @@ fn Step(id: view I64) {
     if state != 1 { RawEnd(id, state); }
 }
 
-fn Launch<T, R: memory.Region>(group: edit Group, place: view R, work: move Future<T>) -> TaskHandle<T, R> {
+fn Launch<T, R: memory.Region>(group: edit Group, place: view R, work: move Future<T>) -> TaskHandle<T, R> retains(work, in: group) {
     // Las que ya recogió alguien no ocupan sitio para siempre.
     if Len(group.ids) % 64 == 63 { Sweep(edit group); }
     let id = RawNew();
@@ -99,7 +99,7 @@ fn Launch<T, R: memory.Region>(group: edit Group, place: view R, work: move Futu
     return TaskHandle(id: id);
 }
 // Lo mismo en una región con `executor: migrable`: la hace otro hilo.
-fn LaunchFar<T, R: memory.Region>(group: edit Group, place: view R, work: move Future<T>) -> TaskHandle<T, R> {
+fn LaunchFar<T, R: memory.Region>(group: edit Group, place: view R, work: move Future<T>) -> TaskHandle<T, R> retains(work, in: group) {
     if Len(group.ids) % 64 == 63 { Sweep(edit group); }
     if RawShort() {
         let boss = RawNew();
@@ -212,7 +212,7 @@ pub async fn Timeout<T>(work: move Future<T>, millis: view I64) -> Option<T> {
 //     with m.Lock() as v { v += 1 }
 pub struct Mutex<T> { value: T; }
 
-pub fn NewMutex<T>(value: move T) -> Mutex<T> { return Mutex(value: move value); }
+pub fn NewMutex<T>(value: move T) -> Mutex<T> from(value) { return Mutex(value: move value); }
 
 struct Lane<T> {
     // Los valores que esperan: `slots` es circular y no crece.
@@ -241,7 +241,7 @@ fn WakeAll(ids: edit Array<I64>) {
     for id in ids { RawWake(id); }
     ids = [];
 }
-fn Put<T>(lane: edit Lane<T>, value: move T) {
+fn Put<T>(lane: edit Lane<T>, value: move T) retains(value, in: lane) {
     let at = (lane.first + lane.count) % Len(lane.slots);
     lane.slots[at] = Some(move value);
     lane.count += 1;
@@ -273,7 +273,7 @@ extend Channel<T> {
         }
     }
     // Lo envía sin esperar. Si no hay sitio, o está cerrado, lo devuelve.
-    pub fn TrySend(self: view, value: move T) -> Option<T> {
+    pub fn TrySend(self: view, value: move T) -> Option<T> from(value) {
         with self.lane.Lock() as l {
             if l.closed or l.count == Len(l.slots) { return Some(move value); }
             Put(edit l, move value);
@@ -320,7 +320,7 @@ extend Channel<T> {
 //
 // Atiende los mensajes de uno en uno, en orden. Al cerrarse el canal, acaba y da el estado. Para que
 // responda, el mensaje lleva un canal donde dejar la respuesta.
-pub async fn Actor<S, M, F: Call(edit S, move M) -> ()>(state: move S, inbox: move Channel<M>, action: move F) -> S {
+pub async fn Actor<S, M, F: Call(edit S, move M) -> ()>(state: move S, inbox: move Channel<M>, action: move F) -> S result_from(state) {
     var s = move state;
     while true {
         match await inbox.Receive() {

@@ -54,7 +54,6 @@ impl Lower<'_> {
                 let e = Expr { kind: ExprKind::Name(n.name.clone()), span: n.span };
                 let e = if *k == CapKind::Move && !scalar { Expr { kind: ExprKind::Access(Mode::Move, Box::new(e)), span: n.span } } else { e };
                 let x = self.expr(&e, None)?;
-                if self.c.has_refs(x.ty) { return self.err(n.span, "NX-E1104", "no se puede capturar una closure que presta variables"); }
                 let o = self.held(x, true, n.span)?;
                 args.push(IArg::Val(o));
             }
@@ -77,25 +76,37 @@ impl Lower<'_> {
         } };
         // En una `async`, su cuerpo es otra función: la que hace el trabajo.
         let job = if c.is_async { Some(self.job(c, &caps, &kinds, &params, ret, s)?) } else { None };
-        let ret = if let Some((_, _, t)) = &job { Some(*t) } else { ret };
+        let ret = if let Some((_, _, t, _)) = &job { Some(*t) } else { ret };
         let id = self.c.closures.len();
         let func = self.c.funcs.len() as F;
         self.c.funcs.push(None);
-        self.c.closures.push(ClosureInfo { params: params.iter().map(|p| (p.1, p.2)).collect(), ret: ret.unwrap_or(UNIT), caps: caps.clone(), calls, func, makes: None });
+        self.c.closures.push(ClosureInfo { params: params.iter().map(|p| (p.1, p.2)).collect(), ret: ret.unwrap_or(UNIT), caps: caps.clone(), calls, func, makes: None, flow: Flow::default() });
         let ct = self.c.types.add(Ty::Closure(id));
         self.loans.extend(looks.into_iter().map(|(p, s)| (id, p, s)));
         for (l, p) in back { self.held.push((id, l, p)); }
-        if let Some((g, node, ret)) = job { self.starts(id, g, node, ret, s); } else { self.closure_body(c, id, &kinds, &params, ret, s)?; }
+        if let Some((g, node, ret, flow)) = job { self.c.closures[id].flow = flow; self.starts(id, g, node, ret, s); } else { self.closure_body(c, id, &kinds, &params, ret, s)?; }
         for a in &args { if let IArg::Val(o) = a { self.release(o); } }
         self.at = s;
         let l = self.owned_tmp(ct);
-        self.emit(Inst::MakeClosure(l, args));
+        let modes = kinds.iter().map(|k| if *k == VarKind::Edit { Mode::Edit } else { Mode::View }).collect();
+        self.emit_call(Inst::MakeClosure(l, args), modes, Flow::default());
         Ok(self.val(ct, l))
+    }
+    /// Lo que dicen sus cláusulas, si tiene alguna. Sin ellas se sabe por su cuerpo.
+    fn closure_flow(&mut self, c: &Closure, params: &[(String, Mode, T)], calls: Calls, later: bool) -> Out<Option<Flow>> {
+        if c.origins.is_empty() { return Ok(None); }
+        let me = if calls == Calls::Edit { Mode::Edit } else { Mode::View };
+        let who: Vec<_> = std::iter::once((Some("self"), me)).chain(params.iter().map(|p| (Some(p.0.as_str()), p.1))).collect();
+        let mut f = self.c.flow(&c.origins, &who, later, self.module)?;
+        for l in [&mut f.from, &mut f.later] { l.get_or_insert_default(); }
+        Ok(Some(f))
     }
     /// El cuerpo de una closure que no es `async`: recibe lo que capturó y sus parámetros.
     fn closure_body(&mut self, c: &Closure, id: usize, kinds: &[VarKind], params: &[(String, Mode, T)], ret: Option<T>, s: Span) -> Out<()> {
         let (caps, calls, func) = (self.c.closures[id].caps.clone(), self.c.closures[id].calls, self.c.closures[id].func);
         let ct = self.c.types.add(Ty::Closure(id));
+        let written = self.closure_flow(c, params, calls, ret.is_some_and(|t| matches!(self.c.types.get(t), Ty::Future(..))))?;
+        let said = written.as_ref().map(|f| loans::Said { flow: f.clone(), written: f.clone(), names: std::iter::once("self".into()).chain(params.iter().map(|p| p.0.clone())).collect(), at: s });
         let mut w = Lower::new(self.c, self.module, self.env.clone());
         w.at = s;
         w.ret = ret;
@@ -123,22 +134,25 @@ impl Lower<'_> {
         w.vars.extend(own);
         let changes = w.changes_own.clone();
         let open = w.env.open;
-        let (mut f, draft) = w.body(&c.body, params.len() as u32 + 1)?;
+        w.facts.looks = kinds.iter().map(|k| *k == VarKind::View).collect();
+        w.facts.said = said;
+        let (mut f, draft, flow) = w.body(&c.body, params.len() as u32 + 1)?;
         f.name = format!("closure#{id}");
         if open { self.c.drafts.insert(Node::Closure(id), draft); }
         if let Some(x) = &c.with { self.c.promises.push(Promise { who: Node::Closure(id), mask: crate::own::mask(Some(x)), at: At::With(self.module, x.clone()) }); }
         if changes.get() { self.c.closures[id].calls = calls.max(Calls::Edit); }
         self.c.closures[id].ret = f.ret;
+        self.c.closures[id].flow = written.unwrap_or(flow);
         self.c.funcs[func as usize] = Some(f);
         Ok(())
     }
     /// La función que hace el trabajo de una closure `async`: primero lo que capturó, y detrás sus parámetros. Da
     /// también su resultado, ya dentro de un `Future`.
-    fn job(&mut self, c: &Closure, caps: &[(String, CapMode, T)], kinds: &[VarKind], params: &[(String, Mode, T)], ret: Option<T>, s: Span) -> Out<(F, Node, T)> {
+    fn job(&mut self, c: &Closure, caps: &[(String, CapMode, T)], kinds: &[VarKind], params: &[(String, Mode, T)], ret: Option<T>, s: Span) -> Out<(F, Node, T, Flow)> {
         let (id, func) = (self.c.closures.len(), self.c.funcs.len() as F);
         self.c.funcs.push(None);
         // Se apunta como otra closure para poder preguntar qué hace.
-        self.c.closures.push(ClosureInfo { params: vec![], ret: UNIT, caps: vec![], calls: Calls::Once, func, makes: None });
+        self.c.closures.push(ClosureInfo { params: vec![], ret: UNIT, caps: vec![], calls: Calls::Once, func, makes: None, flow: Flow::default() });
         let mut w = Lower::new(self.c, self.module, self.env.clone());
         w.at = s;
         w.ret = ret;
@@ -153,7 +167,7 @@ impl Lower<'_> {
         let n = w.params(params, false);
         w.task = Some(w.local(ret.unwrap_or(UNIT), false, None));
         let open = w.env.open;
-        let (mut f, draft) = w.body(&c.body, n)?;
+        let (mut f, draft, flow) = w.body(&c.body, n)?;
         f.name = format!("closure#{id}");
         let t = f.locals[n as usize].ty;
         self.c.funcs[func as usize] = Some(f);
@@ -161,7 +175,25 @@ impl Lower<'_> {
         if let Some(x) = &c.with { promise(self.c, x, Node::Closure(id), (!open).then_some(func), self.module); }
         let mut held = params.iter().any(|(_, m, t)| by_ref(&self.c.types, *m, *t));
         for (m, t) in caps.iter().map(|x| (x.1, x.2)).chain(params.iter().map(|x| (CapMode::Own, x.2))) { held |= m == CapMode::Ref || self.c.has_refs(t) || self.c.region_in(t, &|_| true).is_some(); }
-        Ok((func, Node::Closure(id), self.c.types.add(Ty::Future(t, held))))
+        // Lo que capturó pasa a ser de quien la llama: de la closure solo queda lo que tenía prestado.
+        let k = caps.len() as u32;
+        let shift = |o: &Origin| if o.who < k { Origin { who: 0, deep: false } } else { Origin { who: o.who - k + 1, ..*o } };
+        let open = self.env.open;
+        let mut all: Vec<_> = if caps.iter().any(|(_, m, t)| *m == CapMode::Ref || self.c.lends(*t, open)) { vec![Origin { who: 0, deep: false }] } else { vec![] };
+        let given: Vec<_> = params.iter().map(|p| (p.1, p.2)).collect();
+        all.extend(self.c.kept(&given, open).into_iter().map(|o| Origin { who: o.who + 1, ..o }));
+        let mut flow = Flow { from: Some(all), later: Some(flow.later.iter().flatten().map(shift).collect()), retains: flow.retains.iter().filter(|r| r.1 >= k).map(|(o, d)| (shift(o), d - k + 1)).collect() };
+        if let Some(said) = self.closure_flow(c, params, Calls::Many, true)? {
+            // `from` no hace falta decirlo; lo demás, si se escribe, tiene que estar entero.
+            if let Some(x) = flow.excess(&Flow { from: flow.from.clone(), ..said.clone() }) {
+                let name = |i: u32| if i == 0 { "self".to_owned() } else { params[i as usize - 1].0.clone() };
+                let what = match x { loans::Excess::Retains(o, d) => format!("retains({}, in: {})", name(o), name(d)), loans::Excess::Later(o) | loans::Excess::From(o) => format!("result_from({})", name(o)) };
+                return self.err(s, "NX-E1320", format!("falta algo en lo que dice esta closure: también hace `{what}`")).help2("escríbelo, o quita las cláusulas: en una closure se saben sin escribirlas");
+            }
+            flow.later = said.later;
+            flow.retains = said.retains;
+        }
+        Ok((func, Node::Closure(id), self.c.types.add(Ty::Future(t, held)), flow))
     }
     /// Lo que hace llamar a una closure `async`: pasar lo que tiene, y sus argumentos, al trabajo.
     fn starts(&mut self, id: usize, job: F, node: Node, ret: T, s: Span) {

@@ -57,9 +57,9 @@ extend Option<T> {
     pub fn IsSome(self: view) -> Bool { match self { Some(_) => { return true; }, None => { return false; } } }
     pub fn IsNone(self: view) -> Bool { return not self.IsSome(); }
     // El valor, o `other` si no hay.
-    pub fn Or(self: move, other: move T) -> T { match move self { Some(move x) => { return move x; }, None => { return move other; } } }
+    pub fn Or(self: move, other: move T) -> T from(self, other) { match move self { Some(move x) => { return move x; }, None => { return move other; } } }
     // Convierte None en un error, para usarlo con `?`.
-    pub fn OrErr<E>(self: move, error: move E) -> Result<T, E> {
+    pub fn OrErr<E>(self: move, error: move E) -> Result<T, E> from(self, error) {
         match move self { Some(move x) => { return Ok(move x); }, None => { return Err(move error); } }
     }
 }
@@ -67,13 +67,13 @@ extend Option<T> {
 extend Result<T, E> {
     pub fn IsOk(self: view) -> Bool { match self { Ok(_) => { return true; }, Err(_) => { return false; } } }
     pub fn IsErr(self: view) -> Bool { return not self.IsOk(); }
-    pub fn Or(self: move, other: move T) -> T { match move self { Ok(move x) => { return move x; }, Err(_) => { return move other; } } }
+    pub fn Or(self: move, other: move T) -> T from(self, other) { match move self { Ok(move x) => { return move x; }, Err(_) => { return move other; } } }
     // Cambia el error por `error`, para usarlo con `?` en una función que da otro: `parse.I64(t).OrErr(Fallo.NoEsNumero)?`.
-    pub fn OrErr<F>(self: move, error: move F) -> Result<T, F> {
+    pub fn OrErr<F>(self: move, error: move F) -> Result<T, F> from(self, error) {
         match move self { Ok(move x) => { return Ok(move x); }, Err(_) => { return Err(move error); } }
     }
     // El valor, o None si hubo un error.
-    pub fn Value(self: move) -> Option<T> {
+    pub fn Value(self: move) -> Option<T> from(self) {
         match move self { Ok(move x) => { return Some(move x); }, Err(_) => { return None; } }
     }
 }
@@ -171,8 +171,8 @@ extend Array<U8> {
 extend Array<T> {
     pub fn Len(self: view) -> I64 { return Len(self); }
     pub fn IsEmpty(self: view) -> Bool { return Len(self) == 0; }
-    pub fn Push(self: edit, value: move T) { Push(edit self, move value); }
-    pub fn Pop(self: edit) -> Option<T> { return Pop(edit self); }
+    pub fn Push(self: edit, value: move T) retains(value, in: self) { Push(edit self, move value); }
+    pub fn Pop(self: edit) -> Option<T> from(self) { return Pop(edit self); }
 
     // Copia del elemento, o None si no existe.
     pub fn Get(self: view, index: view I64) -> Option<T> where T: Copy {
@@ -206,7 +206,7 @@ extend Array<T> {
 
     // Pone `value` en `index` y corre el resto. Con `index` igual a la longitud, añade al final.
     // Devuelve false, sin cambiar nada, si `index` se sale.
-    pub fn Insert(self: edit, index: view I64, value: move T) -> Bool {
+    pub fn Insert(self: edit, index: view I64, value: move T) -> Bool retains(value, in: self) {
         if index < 0 or index > Len(self) { return false; }
         Push(edit self, move value);
         var at = Len(self) - 1;
@@ -216,7 +216,7 @@ extend Array<T> {
         }
         return true;
     }
-    pub fn RemoveAt(self: edit, index: view I64) -> Option<T> {
+    pub fn RemoveAt(self: edit, index: view I64) -> Option<T> from(self) {
         if index < 0 or index >= Len(self) { return None; }
         for i in index..<Len(self) - 1 { Swap(edit self, i, i + 1); }
         return Pop(edit self);
@@ -399,7 +399,7 @@ extend Map<K, V> {
     }
 
     // Añade la clave o cambia su valor sin moverla de sitio.
-    pub fn Set(self: edit, key: move K, value: move V) {
+    pub fn Set(self: edit, key: move K, value: move V) retains(value, in: self) {
         let entry = self.Find(key);
         if entry >= 0 {
             self.values[entry] = Some(move value);
@@ -436,7 +436,7 @@ extend Map<K, V> {
         return true;
     }
     // Como `Edit`; si falta la clave, la añade antes con `default`.
-    pub fn EditOr<F: CallMut(edit V) -> ()>(self: edit, key: move K, default: move V, action: move F) {
+    pub fn EditOr<F: CallMut(edit V) -> ()>(self: edit, key: move K, default: move V, action: move F) retains(default, in: self) {
         var entry = self.Find(key);
         if entry < 0 {
             edit self.Set(move key, move default);
@@ -444,7 +444,7 @@ extend Map<K, V> {
         }
         match edit self.values[entry] { Some(edit value) => { edit action(edit value); }, None => { } }
     }
-    pub fn Remove(self: edit, key: view K) -> Option<V> {
+    pub fn Remove(self: edit, key: view K) -> Option<V> from(self) {
         let entry = self.Find(key);
         if entry < 0 { return None; }
         let removed = Replace(edit self.values[entry], None);

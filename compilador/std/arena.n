@@ -86,7 +86,7 @@ pub fn New<T>(turns: view I64 = 4294967295) -> Arena<T> {
 }
 
 extend Arena<T> {
-    pub fn Insert(self: edit, value: move T) -> Id<T> {
+    pub fn Insert(self: edit, value: move T) -> Id<T> retains(value, in: self) {
         self.count += 1;
         match Pop(edit self.free) {
             Some(slot) => {
@@ -166,7 +166,7 @@ extend Arena<T> {
         self.slots[second.slot].value = move b;
         return true;
     }
-    pub fn Remove(self: edit, id: view Id<T>) -> Option<T> {
+    pub fn Remove(self: edit, id: view Id<T>) -> Option<T> from(self) {
         if not self.Has(id) {
             return None;
         }

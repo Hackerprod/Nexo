@@ -56,6 +56,8 @@ pub fn lower_session(c: &mut Checker, said: Vec<Said>, ask: Ask) -> R<(Func, Bod
     let f = Func { name: "la sesión".into(), params: 0, ret: UNIT, locals: l.locals, code: l.code, locs: l.locs, generator: None, task: None };
     if let Some(s) = l.huge { return Err(l.c.diag(l.module, s, "NX-E0003", "el tipo de este valor es demasiado grande")); }
     crate::own::check(&f, &l.names)?;
+    l.facts.names = l.names;
+    crate::loans::check(l.c, &f, &l.facts)?;
     Ok((f, Body { vars, before, subject }))
 }
 

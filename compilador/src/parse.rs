@@ -555,13 +555,13 @@ impl P {
         let mut generics = self.generics()?;
         let params = self.params(false)?;
         let ret = if self.eat("->") { Some(self.ty()?) } else { None };
-        self.provenance()?;
+        let origins = self.provenance()?;
         let with = self.with_clause(if is_async { Contract::Async } else { Contract::Fn })?;
         let mut wheres = vec![];
         self.where_clause(&mut generics, Some(&mut wheres))?;
         let span = self.span(start);
         let body = if self.is("{") { Some(self.block()?) } else { self.terminator_eof()?; None };
-        Ok(FnDecl { name, public, is_gen, is_async, generics, params, ret, with, body, wheres, external, free, test: None, span })
+        Ok(FnDecl { name, public, is_gen, is_async, generics, params, ret, origins, with, body, wheres, external, free, test: None, span })
     }
 
     /// Lo que sigue a `@test`: opciones con nombre, una vez cada una.
@@ -679,11 +679,37 @@ impl P {
         Ok(out)
     }
 
-    fn provenance(&mut self) -> R<()> {
-        while matches!(self.t(), Tok::Name(n) if matches!(n.as_str(), "from" | "result_from" | "retains")) {
-            return self.unsupported("declarar la procedencia de un resultado").map_err(|d: Box<Diag>| d.help("ningún resultado lleva préstamos: captura con `copy` o `move` la closure que devuelvas, o recibe con `view` lo que haga falta y úsalo dentro"));
+    /// `from(x)`, `result_from(x)` y `retains(x, in: y)`, en ese orden.
+    fn provenance(&mut self) -> R<Provenance> {
+        let mut out = Provenance::default();
+        let mut last = 0;
+        while let Tok::Name(n) = self.t() && let Some(k) = ["from", "result_from", "retains"].iter().position(|x| x == n) {
+            let word = self.ident("")?;
+            if k < last || k == last && k < 2 && (if k == 0 { &out.from } else { &out.later }).is_some() {
+                let d = Diag::new(self.file, word.span.start, word.span.end, "NX-E0002", if k == last { format!("`{}` está dos veces", word.name) } else { format!("`{}` va antes", word.name) });
+                return Err(d.help(if k == last { format!("júntalos: `{}(a, b)`", word.name) } else { "el orden es `from`, `result_from`, `retains` y después `with`".into() }));
+            }
+            last = k;
+            self.need_as("(", Mark::Attach)?;
+            if k == 2 {
+                let what = self.origin()?;
+                self.need(",").map_err(|d| d.help("dice qué se guarda y dónde: `retains(valor, in: lista)`"))?;
+                if !self.word("in") || self.ahead(1).tok != Tok::Sym(":") { return self.expected::<Provenance>("`in:`").map_err(|d| d.help("dice qué se guarda y dónde: `retains(valor, in: lista)`")); }
+                self.bump();
+                self.bump();
+                out.retains.push((what, self.origin()?));
+            } else {
+                let mut list = vec![self.origin()?];
+                while self.eat(",") { list.push(self.origin()?); }
+                if k == 0 { out.from = Some(list); } else { out.later = Some(list); }
+            }
+            self.need(")")?;
         }
-        Ok(())
+        Ok(out)
+    }
+    fn origin(&mut self) -> R<Ident> {
+        if self.kw("self") { let t = self.bump(); return Ok(Ident { name: "self".into(), span: Span { start: t.start, end: t.end } }); }
+        self.ident("un parámetro o `self`")
     }
 
     fn with_clause(&mut self, place: Contract) -> R<Option<With>> {
@@ -769,10 +795,12 @@ impl P {
                 let calls = if self.word("CallMut") { Calls::Edit } else if self.word("CallOnce") { Calls::Once } else { Calls::Many };
                 self.bump();
                 self.need_as("(", Mark::Attach)?;
-                let mut params = vec![];
+                let (mut params, mut names) = (vec![], vec![]);
                 if !self.is(")") {
                     loop {
-                        if matches!(self.t(), Tok::Name(_)) && self.ahead(1).tok == Tok::Sym(":") { self.bump(); self.bump(); }
+                        let name = if matches!(self.t(), Tok::Name(_)) && self.ahead(1).tok == Tok::Sym(":") { let n = self.ident("")?; self.bump(); Some(n) } else { None };
+                        if let Some(n) = &name && names.iter().flatten().any(|x: &Ident| x.name == n.name) { return self.dup(n, "parámetro"); }
+                        names.push(name);
                         let mode = if self.eat_word("view") { Mode::View } else if self.eat_word("edit") { Mode::Edit }
                             else if self.eat_word("move") { Mode::Move } else { return self.expected("`view`, `edit` o `move`"); };
                         params.push((mode, self.ty()?));
@@ -781,8 +809,9 @@ impl P {
                 }
                 self.need(")")?;
                 let ret = if self.eat("->") { self.ty()? } else { Type { kind: TypeKind::Unit, span: self.span(start) } };
+                let origins = self.provenance()?;
                 let with = self.with_clause(Contract::Bound)?;
-                out.push(Bound::Call { calls, params, ret, with, span: self.span(start) });
+                out.push(Bound::Call { calls, params, names, ret, origins, with, span: self.span(start) });
             } else { out.push(Bound::Trait(self.ty()?)); }
             if !self.eat_kw("and") { return Ok(()); }
         }
@@ -1397,9 +1426,9 @@ impl P {
                 } else { None };
                 let params = self.params(true)?;
                 let ret = if self.eat("->") { Some(self.ty()?) } else { None };
-                self.provenance()?;
+                let origins = self.provenance()?;
                 let with = self.with_clause(if is_async { Contract::Async } else { Contract::Closure })?;
-                ExprKind::Closure(Box::new(Closure { captures, params, ret, with, is_async, body: self.block_in(false)? }))
+                ExprKind::Closure(Box::new(Closure { captures, params, ret, origins, with, is_async, body: self.block_in(false)? }))
             }
             Tok::Kw("if" | "match") => return self.err_here("encierra esta expresión entre paréntesis"),
             Tok::Kw("extension") => return self.unsupported("la llamada cualificada a una extensión"),

@@ -36,7 +36,7 @@ impl Calls { pub fn name(self) -> &'static str { ["Call", "CallMut", "CallOnce"]
 #[derive(Clone, Debug)]
 pub enum Bound {
     Trait(Type),
-    Call { calls: Calls, params: Vec<(Mode, Type)>, ret: Type, with: Option<With>, span: Span },
+    Call { calls: Calls, params: Vec<(Mode, Type)>, /** Cómo se llama cada parámetro, si se dice. */ names: Vec<Option<Ident>>, ret: Type, origins: Provenance, with: Option<With>, span: Span },
 }
 #[derive(Clone, Debug)]
 pub struct Generic { pub name: Ident, pub bounds: Vec<Bound> }
@@ -59,6 +59,7 @@ pub struct FnDecl {
     /// Si el primero se llama `self`, su tipo es `None`.
     pub params: Vec<Param>,
     pub ret: Option<Type>,
+    pub origins: Provenance,
     pub with: Option<With>,
     pub body: Option<Block>,
     /// `where` sobre parámetros del bloque que lo contiene.
@@ -68,6 +69,21 @@ pub struct FnDecl {
     pub free: Option<String>,
     pub test: Option<TestSpec>,
     pub span: Span,
+}
+
+/// De quién son los préstamos que lleva lo que sale de una llamada (D13 §6). `None`: no se dice.
+#[derive(Clone, Debug, Default)]
+pub struct Provenance {
+    /// `from(x)`: los del resultado.
+    pub from: Option<Vec<Ident>>,
+    /// `result_from(x)`: los de lo que da un trabajo `async` al acabar.
+    pub later: Option<Vec<Ident>>,
+    /// `retains(x, in: y)`: `y` se queda con los de `x`.
+    pub retains: Vec<(Ident, Ident)>,
+}
+impl Provenance {
+    pub fn is_empty(&self) -> bool { self.from.is_none() && self.later.is_none() && self.retains.is_empty() }
+    pub fn names(&self) -> impl Iterator<Item = &Ident> { self.from.iter().chain(&self.later).flatten().chain(self.retains.iter().flat_map(|(a, b)| [a, b])) }
 }
 
 /// `@test(fails: "motivo", timeout: 5, memory: 200)`: lo que el nombre de una prueba no dice.
@@ -157,6 +173,7 @@ pub struct Closure {
     pub captures: Option<Vec<(CapKind, Ident)>>,
     pub params: Vec<Param>,
     pub ret: Option<Type>,
+    pub origins: Provenance,
     pub with: Option<With>,
     pub is_async: bool,
     pub body: Block,
