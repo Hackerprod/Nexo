@@ -127,7 +127,7 @@ impl Lower<'_> {
     /// `let s: Slice<T> = xs[a..<b];`: lo que mira queda prestado mientras exista `s`.
     pub(super) fn let_view(&mut self, mutable: bool, name: &Ident, value: &Expr, t: T) -> Out<()> {
         let (cm, bm) = (self.cleanup.len(), self.borrows.len());
-        if self.session.is_some() { return self.err(value.span, "NX-E0006", "la consola todavía no guarda vistas").help2("úsala en la misma entrada, dentro de una función; o guarda una copia: `let parte = xs[0..<2];`"); }
+        if self.session.is_some() && self.depth == 0 { return self.err(value.span, "NX-E0006", "la consola todavía no guarda vistas").help2("úsala en la misma entrada, dentro de una función o de `{ … }`; o guarda una copia: `let parte = xs[0..<2];`"); }
         let kind = if mutable { VarKind::Var } else { VarKind::Let };
         let l = match self.view_of(value, false, self.c.items(t), false)? {
             None => self.local(t, false, None),
