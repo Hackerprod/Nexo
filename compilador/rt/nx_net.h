@@ -15,6 +15,8 @@ typedef SOCKET NxSocket;
 #define NX_E(name) WSA##name
 #define nx_net_shut(s) closesocket(s)
 #define NX_SHUT_WRITE SD_SEND
+/* Llamadas que el sistema guarda hasta que se cojan. Con pocas, una avalancha espera un segundo en Linux y se rechaza en Windows. */
+#define NX_WAITING SOMAXCONN
 #define NX_SEND_FLAGS 0
 #else
 #include <netdb.h>
@@ -29,6 +31,7 @@ typedef int NxSocket;
 #define NX_E(name) name
 #define nx_net_shut(s) close(s)
 #define NX_SHUT_WRITE SHUT_WR
+#define NX_WAITING 4096
 #ifdef MSG_NOSIGNAL
 #define NX_SEND_FLAGS MSG_NOSIGNAL
 #else
@@ -244,7 +247,7 @@ static inline nx_res nx_net_listen(const nx_str *host, int64_t port, int64_t *co
             int on = 1; /* reabrir un puerto recién cerrado; en Windows no hace falta y sería peligroso */
             (void)setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
 #endif
-            if (bind(s, a->ai_addr, (int)a->ai_addrlen) == 0 && listen(s, 128) == 0) break;
+            if (bind(s, a->ai_addr, (int)a->ai_addrlen) == 0 && listen(s, NX_WAITING) == 0) break;
         }
         *code = nx_net_failure(nx_net_errno());
         if (s != NX_NO_SOCKET) nx_net_shut(s);

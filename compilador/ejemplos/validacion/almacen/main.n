@@ -273,6 +273,8 @@ async fn Informar(x: edit Exchange, libro: view Libro) -> Result<(), I64> {
         if tanda.ByteLen() > 16000 {
             await edit x.WriteText(tanda)?;
             tanda = "";
+            // Si quien lee va rápido, escribir no espera: sin esto, un informe largo pararía a los demás.
+            await task.Yield();
         }
     }
     return await edit x.WriteText("{tanda.RemoveSuffix(",")}],\"Totales\":{json.Encode(totales)?}}}");

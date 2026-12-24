@@ -84,7 +84,15 @@ fn resolve(host: &str, port: i64) -> Result<Vec<SocketAddr>, i64> {
 
 pub fn listen(host: &str, port: i64) -> Result<Socket, i64> {
     let all = resolve(host, port)?;
-    TcpListener::bind(&all[..]).map(|l| Socket::Listener(l, vec![], None)).map_err(|e| failure(&e))
+    let l = TcpListener::bind(&all[..]).map_err(|e| failure(&e))?;
+    // `std` deja esperando a 128, y a los que llegan de golpe después se les hace esperar un segundo.
+    #[cfg(unix)]
+    {
+        unsafe extern "C" { #[link_name = "listen"] fn again(socket: i32, waiting: i32) -> i32; }
+        // SAFETY: es el descriptor de `l`, que sigue abierto; repetir `listen` solo cambia cuántos esperan.
+        unsafe { again(std::os::fd::AsRawFd::as_raw_fd(&l), 4096); }
+    }
+    Ok(Socket::Listener(l, vec![], None))
 }
 
 /// Con `keys`, el certificado del puerto al que ha llegado, si habla cifrado.
