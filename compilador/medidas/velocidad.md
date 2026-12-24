@@ -11,7 +11,14 @@ mismo programa en los tres lenguajes, y los tres escriben lo mismo, letra a letr
 
 ## Linux
 
-@LINUX@
+| Programa | Nexo antes | Nexo | Rust | C++ | Nexo / Rust | Nexo / C++ |
+|---|---|---|---|---|---|---|
+| envíos, copiando las claves | 0,784 s, 132 MB | 0,383 s, 93 MB | 0,459 s, 160 MB | 0,615 s, 105 MB | 0,83 | 0,62 |
+| envíos, con vistas | 0,548 s, 85 MB | 0,242 s, 87 MB | 0,379 s, 108 MB | 0,563 s, 90 MB | 0,64 | 0,43 |
+| palabras | 0,516 s, 78 MB | 0,300 s, 71 MB | 0,275 s, 28 MB | 0,225 s, 33 MB | 1,09 | 1,34 |
+| claves | 1,463 s, 96 MB | 0,524 s, 96 MB | 0,553 s, 104 MB | 0,666 s, 87 MB | 0,95 | 0,79 |
+| listas | 0,832 s, 48 MB | 0,522 s, 60 MB | 0,352 s, 52 MB | 0,582 s, 74 MB | 1,48 | 0,90 |
+| cuerpos | 0,154 s, 6 MB | 0,173 s, 6 MB | 0,130 s, 6 MB | 0,165 s, 7 MB | 1,33 | 1,05 |
 
 ## PC del propietario, Windows
 
