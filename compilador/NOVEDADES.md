@@ -24,6 +24,7 @@ Varias cosas a la vez, letras, datos que no son texto, bits, y listas y mapas co
   dos tareas cambien lo mismo, también a través de una closure; para compartir hay `task.Mutex`, canales con sitio limitado y
   actores. Con `executor: migrable`, las tareas de una región se reparten entre los procesadores. Está en `GUIA.md`, «Varias
   cosas a la vez».
+- **Pruebas `async`.** `nexo test` ejecuta también las `async fn TestAlgo()`.
 - **El servidor HTTP atiende muchas conexiones a la vez**, mantiene abierta la de quien pide varias cosas y se cierra bien: con
   Ctrl+C o `server.Stopper()` deja acabar lo que está en curso y vuelve. Con `http.AttendAsync`, tu función puede esperar
   a otro servidor mientras se contesta a los demás. Los programas que ya usaban `http.Serve` no hay que tocarlos.

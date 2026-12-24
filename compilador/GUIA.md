@@ -1182,6 +1182,8 @@ objeto JSON por línea, para otro programa), `clock: false` (sin la hora, para q
   salida de errores y `edit registro.Check()` devuelve el primer error. Con `whenFails: log.WhenFails.Stop` el programa para.
 - Un registro en memoria lleno hace lo que diga `whenFull:`: `log.WhenFull.Error` (la línea falla, como arriba), `Drop` (se
   descarta y se cuenta en `Dropped()`) o `Grow` (reserva más memoria).
+- Para usar el mismo desde varias tareas, `let m = task.NewMutex(move registro)`, y en cada una
+  `with m.Lock() as r { edit r.Info("…"); }`. Cada línea sale entera.
 - Registrar reserva memoria y escribe, así que no cabe en una función con `no_alloc`, `no_io` ni `no_block`.
 
 ## JSON y red
@@ -1868,6 +1870,8 @@ se puede ejecutar, porque lleva parámetros que no se pueden preparar o devuelve
   prepara para cada prueba, aparte, y lo suelta al acabar; si el tipo tiene `impl Resource`, lo recoge. Si `Prepare` falla,
   la prueba falla y lo dice. Si la prueba se para de golpe, el proceso acaba sin recoger, pero la carpeta de `TempDir`
   se borra igual.
+- Una prueba también puede ser `async fn TestPedidos()`, y esperar y lanzar tareas. Si todas se quedan esperando, falla y lo
+  dice. Su tiempo y su memoria máximos son los de todas.
 - Los programas con librerías de C se compilan antes, y una librería de C no tiene cerrada la red. En macOS no se
   vigila la memoria.
 

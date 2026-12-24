@@ -65,7 +65,7 @@ fn write(program: &Program, start: Start, online: bool, marks: &[Vec<Mark>]) -> 
     }
     out.push_str("0};\n");
     if !marks.is_empty() { out.push_str("#define NX_AUDIT\n"); }
-    if g.externs.contains("task_send") { out.push_str("#define NX_THREADS\n"); }
+    if g.externs.contains("task_send") && !matches!(start, Start::Python(_)) { out.push_str("#define NX_THREADS\n"); }
     if let Start::Python(m) = start { let _ = writeln!(out, "#define NX_PYTHON\n#define NX_PY_NAME \"{}\"", m.name); }
     out.push_str(CORE);
     if let Start::Python(_) = start { out.push_str(python::RUNTIME); }
