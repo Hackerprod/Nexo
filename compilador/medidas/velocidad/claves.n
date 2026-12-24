@@ -1,0 +1,14 @@
+// Un mapa con números: dos millones de claves, ocho millones de búsquedas y la mitad borradas.
+use std.console;
+use std.map;
+
+fn Main() -> Result<(), I64> {
+    var mapa = map.New<I64, I64>();
+    for i in 0..<2000000 { edit mapa.Set(i * 7919 % 100000007, i); }
+    var suma = 0;
+    for i in 0..<8000000 { suma += mapa.GetOr(i * 104729 % 100000007, 1) % 1000; }
+    for i in 0..<1000000 { edit mapa.Remove(i * 2 * 7919 % 100000007); }
+    for i in 0..<2000000 { if mapa.Has(i * 7919 % 100000007) { suma += 1; } }
+    console.Println("{suma} {mapa.Len()}")?;
+    return Ok(());
+}
