@@ -1368,7 +1368,7 @@ impl Checker {
             }
             params.push(PSig { name: p.name.name.clone(), mode: p.mode, ty, default: p.default.clone() });
         }
-        let mut ret = match &d.ret { Some(t) => self.ty(t, &e)?, None => UNIT };
+        let mut ret = match &d.ret { Some(t) => { let r = self.ty(t, &e)?; self.no_slice(m, t.span, r, "salir de una función")?; r } None => UNIT };
         let who: Vec<_> = params.iter().map(|p| (Some(p.name.as_str()), p.mode)).collect();
         let flow = self.flow(&d.origins, &who, d.is_async || self.gives_future(ret), m)?;
         if d.is_gen && let Some(n) = d.origins.names().next() { return Err(self.diag(m, n.span, "NX-E1110", "un generador no lleva préstamos: guarda sus parámetros").help("quita la cláusula")); }
