@@ -4,6 +4,7 @@
 //! valor en un parámetro `edit`.
 use crate::net;
 use std::fs;
+use std::ffi::{OsStr, OsString};
 use std::io::{self, BufRead, BufReader, BufWriter, IsTerminal, Write};
 use std::path::Path;
 use std::rc::Rc;
@@ -94,6 +95,7 @@ pub mod code {
             DISK_FULL => "no queda espacio en el disco",
             NOT_EMPTY => "la carpeta no está vacía",
             IN_USE => "otro programa está usando el archivo",
+            -9211 => "en la carpeta hay un nombre que no es texto Unicode; `fs.Path.New(carpeta)?.ListDir()?` los da todos",
             CLOSED => "el archivo está cerrado o abierto para otra cosa",
             OTHER_FILE => "falló la operación de archivo",
             EXIT => "el programa termina con su propio código",
@@ -249,6 +251,12 @@ externs! {
         Err(failure) => Ext::Int(failure),
     };
     "cli_args" => |_, h| strings(h.args.iter().map(String::as_str));
+    // Rutas con marcas: `rt/nx_std.h`, «Rutas que no son texto».
+    "path_plain" => |a, _| Ext::Bool(!s(a, 0).contains('\0'));
+    "path_text" => |a, _| string(&shown(s(a, 0), b(a, 1)));
+    "path_name" => |a, _| Ext::Int(s(a, 0).rfind(|c| c == '/' || cfg!(windows) && c == '\\').map_or(if cfg!(windows) && s(a, 0)[..].as_bytes().get(1) == Some(&b':') { 2 } else { 0 }, |at| at as i64 + 1));
+    "path_bytes" => |a, _| Ext::Bytes(native(s(a, 0)).as_encoded_bytes().to_vec());
+    "path_of" => |a, _| { let Ext::Bytes(bytes) = &a[0] else { bad("Bytes") }; string(&of_bytes(bytes).unwrap_or_default()) };
     "time_unix_millis" => |_, _| {
         Ext::Int(SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64))
     };
@@ -578,12 +586,12 @@ fn lower(ch: char) -> char {
     }
 }
 
-/// Un argumento del sistema como texto: cada byte que no es UTF-8 pasa a U+FFFD, como en el ejecutable.
-pub fn lossy(arg: &std::ffi::OsStr) -> String {
+/// Un nombre del sistema como texto, con lo que no es Unicode marcado detrás de un NUL.
+pub fn marked(name: &OsStr) -> String {
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;
-        let mut bytes = arg.as_bytes();
+        let mut bytes = name.as_bytes();
         let mut out = String::new();
         while !bytes.is_empty() {
             match std::str::from_utf8(bytes) {
@@ -591,16 +599,86 @@ pub fn lossy(arg: &std::ffi::OsStr) -> String {
                 Err(e) => {
                     let (good, rest) = bytes.split_at(e.valid_up_to());
                     out.push_str(std::str::from_utf8(good).unwrap_or_default());
-                    out.push('\u{FFFD}');
+                    out += &format!("\0{:02x}", rest[0]);
                     bytes = &rest[1..];
                 }
             }
         }
         out
     }
-    #[cfg(not(unix))]
-    { arg.to_string_lossy().into_owned() }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        char::decode_utf16(name.encode_wide()).fold(String::new(), |out, c| match c { Ok(c) => out + c.encode_utf8(&mut [0; 4]), Err(e) => out + &format!("\0u{:04x}", e.unpaired_surrogate()) })
+    }
 }
+/// La marca con que empieza un texto: cuántos bytes ocupa y qué lleva.
+fn mark(text: &str) -> Option<(usize, u32)> {
+    let (from, n, least) = if cfg!(windows) { (2, 6, 0xD800..0xE000) } else { (1, 3, 0x80..0x100) };
+    let head = text.get(..n)?;
+    if !head.starts_with(if cfg!(windows) { "\0u" } else { "\0" }) || !head[from..].bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')) { return None; }
+    let what = u32::from_str_radix(&head[from..], 16).ok()?;
+    least.contains(&what).then_some((n, what))
+}
+/// Al revés: como lo quiere el sistema.
+pub fn native(text: &str) -> OsString {
+    if !text.contains('\0') { return text.into(); }
+    let mut rest = text;
+    let mut out = vec![];
+    while !rest.is_empty() {
+        let n = if let Some((n, what)) = mark(rest) {
+            #[cfg(windows)]
+            out.push(what as u16);
+            #[cfg(not(windows))]
+            out.push(what as u8);
+            n
+        } else {
+            let n = rest.bytes().skip(1).position(|b| b == 0).map_or(rest.len(), |at| at + 1);
+            #[cfg(windows)]
+            out.extend(rest[..n].encode_utf16());
+            #[cfg(not(windows))]
+            out.extend_from_slice(rest[..n].as_bytes());
+            n
+        };
+        rest = &rest[n..];
+    }
+    #[cfg(windows)]
+    { std::os::windows::ffi::OsStringExt::from_wide(&out) }
+    #[cfg(unix)]
+    { std::os::unix::ffi::OsStringExt::from_vec(out) }
+}
+/// Para leerlo una persona: cada marca es U+FFFD o, si `exact`, lo que lleva.
+fn shown(text: &str, exact: bool) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        let n = match mark(rest) {
+            Some((n, what)) => { out += &if !exact { "\u{FFFD}".into() } else if n == 3 { format!("\\x{what:02x}") } else { format!("\\u{{{what:04x}}}") }; n }
+            None => { out.push(c); c.len_utf8() }
+        };
+        rest = &rest[n..];
+    }
+    out
+}
+/// La ruta que tiene esos bytes, si puede haberla. En Windows son los de UTF-8, con las medias parejas como un carácter más.
+fn of_bytes(bytes: &[u8]) -> Option<String> {
+    if bytes.is_empty() || bytes.contains(&0) { return None; }
+    #[cfg(unix)]
+    { Some(marked(std::os::unix::ffi::OsStrExt::from_bytes(bytes))) }
+    #[cfg(windows)]
+    {
+        let (mut wide, mut rest) = (vec![], bytes);
+        while !rest.is_empty() {
+            let good = match std::str::from_utf8(rest) { Ok(_) => rest.len(), Err(e) => e.valid_up_to() };
+            wide.extend(std::str::from_utf8(&rest[..good]).ok()?.encode_utf16());
+            rest = &rest[good..];
+            if let [0xED, b @ 0xA0..=0xBF, c @ 0x80..=0xBF, more @ ..] = rest { wide.push(0xD000 | u16::from(b & 63) << 6 | u16::from(c & 63)); rest = more; } else if !rest.is_empty() { return None; }
+        }
+        Some(marked(&<OsString as std::os::windows::ffi::OsStringExt>::from_wide(&wide)))
+    }
+}
+/// Un argumento del sistema como texto.
+pub fn lossy(arg: &OsStr) -> String { shown(&marked(arg), false) }
 
 /// Consola, argumentos y archivos abiertos del programa que se ejecuta.
 pub struct Host {
@@ -759,7 +837,7 @@ impl Host {
 
     fn note(&mut self, detail: &str, failed: i64) -> Ext {
         if failed != 0 {
-            self.last = (failed, detail.to_owned());
+            self.last = (failed, if detail.contains('\0') { shown(detail, false) } else { detail.to_owned() });
         }
         Ext::Int(failed)
     }
@@ -884,7 +962,7 @@ fn strip_mark(bytes: &mut Vec<u8>) {
 
 fn read_bytes(path: &str) -> Result<Vec<u8>, i64> {
     check_file(path)?;
-    fs::read(path).map_err(|e| failure(&e))
+    fs::read(native(path)).map_err(|e| failure(&e))
 }
 
 fn read_text(path: &str) -> Result<String, i64> {
@@ -899,7 +977,7 @@ fn open_to_write(path: &str, append: bool) -> Result<fs::File, i64> {
         .write(!append)
         .truncate(!append)
         .append(append)
-        .open(path)
+        .open(native(path))
         .map_err(|e| failure(&e))
 }
 
@@ -912,7 +990,7 @@ fn write_bytes(path: &str, bytes: &[u8], append: bool) -> Result<(), i64> {
 
 fn size(path: &str) -> Result<i64, i64> {
     check_file(path)?;
-    fs::metadata(path).map(|data| data.len() as i64).map_err(|e| failure(&e))
+    fs::metadata(native(path)).map(|data| data.len() as i64).map_err(|e| failure(&e))
 }
 
 /// Solo los nombres, ordenados por bytes.
@@ -922,9 +1000,9 @@ fn list_dir(path: &str) -> Result<Vec<String>, i64> {
         return Err(code::NOT_DIR);
     }
     let mut names = Vec::new();
-    for entry in fs::read_dir(path).map_err(|e| failure(&e))? {
+    for entry in fs::read_dir(native(path)).map_err(|e| failure(&e))? {
         let name = entry.map_err(|e| failure(&e))?.file_name();
-        names.push(name.into_string().map_err(|_| code::NOT_UTF8)?);
+        names.push(marked(&name));
     }
     names.sort_unstable();
     Ok(names)
@@ -937,19 +1015,20 @@ fn create_dir(path: &str) -> Result<(), i64> {
         return Err(code::EXISTS);
     }
     // Las de en medio pueden existir ya o ser una unidad: solo cuenta la última.
-    let parents: Vec<&Path> = Path::new(path).ancestors().skip(1).collect();
+    let path = native(path);
+    let parents: Vec<&Path> = Path::new(&path).ancestors().skip(1).collect();
     for parent in parents.iter().rev() {
         let _ = fs::create_dir(parent);
     }
-    match fs::create_dir(path) {
-        Err(e) if !is_dir(path) => Err(failure(&e)),
+    match fs::create_dir(&path) {
+        Err(e) if !Path::new(&path).is_dir() => Err(failure(&e)),
         _ => Ok(()),
     }
 }
 
 fn delete(path: &str) -> Result<(), i64> {
     check_file(path)?;
-    fs::remove_file(path).map_err(|e| failure(&e))
+    fs::remove_file(native(path)).map_err(|e| failure(&e))
 }
 
 /// Solo una carpeta vacía.
@@ -958,7 +1037,7 @@ fn delete_dir(path: &str) -> Result<(), i64> {
     if exists(path) && !is_dir(path) {
         return Err(code::NOT_DIR);
     }
-    fs::remove_dir(path).map_err(|e| failure(&e))
+    fs::remove_dir(native(path)).map_err(|e| failure(&e))
 }
 
 /// Nunca pisa un destino que ya existe.
@@ -968,17 +1047,17 @@ fn rename(from: &str, to: &str) -> Result<(), i64> {
     if exists(from) && exists(to) {
         return Err(code::EXISTS);
     }
-    fs::rename(from, to).map_err(|e| failure(&e))
+    fs::rename(native(from), native(to)).map_err(|e| failure(&e))
 }
 
 fn exists(path: &str) -> bool {
-    check_path(path).is_ok() && Path::new(path).exists()
+    check_path(path).is_ok() && Path::new(&native(path)).exists()
 }
 fn is_dir(path: &str) -> bool {
-    check_path(path).is_ok() && Path::new(path).is_dir()
+    check_path(path).is_ok() && Path::new(&native(path)).is_dir()
 }
 fn check_path(path: &str) -> Result<(), i64> {
-    if path.is_empty() || path.contains('\0') { Err(code::BAD_PATH) } else { Ok(()) }
+    if path.is_empty() || path.match_indices('\0').any(|(at, _)| mark(&path[at..]).is_none()) { Err(code::BAD_PATH) } else { Ok(()) }
 }
 fn check_file(path: &str) -> Result<(), i64> {
     check_path(path)?;

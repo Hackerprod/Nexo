@@ -143,10 +143,135 @@ static inline uint32_t nx_lower(uint32_t c) {
 typedef struct { int64_t code; nx_str detail; } nx_note_s;
 static NX_LOCAL nx_note_s nx_last;
 
+/* ---- Rutas que no son texto ----
+   Un nombre de archivo puede no ser Unicode. Dentro de la biblioteca viaja como texto con marcas: un NUL, que ninguna
+   ruta puede llevar, y detrás lo que no se pudo leer. En Linux y macOS, un byte (`\0ff`); en Windows, media pareja de
+   UTF-16 (`\0ud800`). Un `String` del programa nunca las lleva: `std/fs.n` y `std/cli.n` las quitan o lo rechazan. */
+
+/* Cuánto ocupa la marca que empieza en p, o 0 si no lo es. */
+static inline int nx_path_mark(const char *p, int64_t left, uint32_t *what) {
+#ifdef _WIN32
+    int from = 2, n = 6;
+    if (left < n || p[0] || p[1] != 'u') return 0;
+#else
+    int from = 1, n = 3;
+    if (left < n || p[0]) return 0;
+#endif
+    *what = 0;
+    for (int i = from; i < n; i++) {
+        char c = p[i];
+        if (!(c >= '0' && c <= '9') && !(c >= 'a' && c <= 'f')) return 0;
+        *what = *what << 4 | (uint32_t)(c <= '9' ? c - '0' : c - 'a' + 10);
+    }
+#ifdef _WIN32
+    return *what >= 0xD800 && *what < 0xE000 ? n : 0;
+#else
+    return *what >= 0x80 ? n : 0;
+#endif
+}
+/* Un nombre que da el sistema, con sus marcas. */
+#ifdef _WIN32
+static inline nx_str nx_mark_name(const wchar_t *p, int64_t n) {
+    nx_sb b = {0};
+    for (int64_t i = 0; i < n; i++) {
+        uint32_t c = p[i];
+        if (c >= 0xD800 && c < 0xDC00 && i + 1 < n && p[i + 1] >= 0xDC00 && p[i + 1] < 0xE000) nx_sb_scalar(&b, 0x10000 + ((c - 0xD800) << 10 | (uint32_t)(p[++i] - 0xDC00)));
+        else if (c >= 0xD800 && c < 0xE000) {
+            char mark[8];
+            snprintf(mark + 1, sizeof mark - 1, "u%04x", (unsigned)c);
+            mark[0] = 0;
+            nx_sb_put(&b, mark, 6);
+        } else nx_sb_scalar(&b, c);
+    }
+    return nx_sb_done(&b);
+}
+#else
+static inline nx_str nx_mark_name(const char *p, int64_t n) {
+    nx_sb b = {0};
+    for (int64_t at = 0; at < n;) {
+        int step = nx_utf8_step((const unsigned char *)p + at, n - at);
+        if (step) { nx_sb_put(&b, p + at, step); at += step; continue; }
+        char mark[4];
+        snprintf(mark + 1, sizeof mark - 1, "%02x", (unsigned)(unsigned char)p[at++]);
+        mark[0] = 0;
+        nx_sb_put(&b, mark, 3);
+    }
+    return nx_sb_done(&b);
+}
+#endif
+/* ¿Es un texto corriente, sin marcas? */
+static inline bool nx_path_plain(const nx_str *s) { return !s->n || !memchr(s->p, 0, (size_t)s->n); }
+/* Para leerlo una persona: cada marca es U+FFFD o, si `exact`, lo que lleva. */
+static inline nx_str nx_path_text(const nx_str *s, bool exact) {
+    nx_sb b = {0};
+    for (int64_t at = 0; at < s->n;) {
+        uint32_t what = 0;
+        int step = nx_path_mark(s->p + at, s->n - at, &what);
+        if (!step) { nx_sb_put(&b, s->p + at, 1); at++; continue; }
+        char shown[16];
+        if (exact) nx_sb_put(&b, shown, snprintf(shown, sizeof shown, step == 3 ? "\\x%02x" : "\\u{%04x}", (unsigned)what));
+        else nx_sb_scalar(&b, 0xFFFD);
+        at += step;
+    }
+    return nx_sb_done(&b);
+}
+/* Dónde empieza la última parte de una ruta. */
+static inline int64_t nx_path_name(const nx_str *s) {
+    int64_t at = s->n;
+    while (at > 0 && s->p[at - 1] != '/'
+#ifdef _WIN32
+        && s->p[at - 1] != '\\' && !(at == 2 && s->p[1] == ':')
+#endif
+    ) at--;
+    return at;
+}
+/* Los bytes que tiene para el sistema; en Windows, los de UTF-8 con las medias parejas como si fueran un carácter. */
+static inline nx_u8s nx_path_bytes(const nx_str *s) {
+    nx_u8s out = {0};
+    if (!s->n) return out;
+    out.p = (uint8_t *)nx_alloc((size_t)s->n);
+    out.c = s->n;
+    for (int64_t at = 0; at < s->n;) {
+        uint32_t what = 0;
+        int step = nx_path_mark(s->p + at, s->n - at, &what);
+        if (step == 3) out.p[out.n++] = (uint8_t)what;
+        else if (step) { out.p[out.n++] = (uint8_t)(0xE0 | what >> 12); out.p[out.n++] = (uint8_t)(0x80 | (what >> 6 & 63)); out.p[out.n++] = (uint8_t)(0x80 | (what & 63)); }
+        else out.p[out.n++] = (uint8_t)s->p[at];
+        at += step ? step : 1;
+    }
+    return out;
+}
+/* Al revés. Vacío si no pueden ser una ruta: sin bytes, con un NUL o, en Windows, con algo que no sale de UTF-16. */
+static inline nx_str nx_path_of(const nx_u8s *bytes) {
+    nx_str none = {0};
+    const char *p = (const char *)bytes->p;
+    int64_t n = bytes->n;
+    if (!n || memchr(p, 0, (size_t)n)) return none;
+#ifdef _WIN32
+    wchar_t *wide = (wchar_t *)nx_alloc((size_t)n * sizeof *wide);
+    int64_t w = 0;
+    for (int64_t at = 0; at < n;) {
+        if (nx_utf8_step((const unsigned char *)p + at, n - at)) {
+            uint32_t c = nx_scalar(p, &at);
+            if (c >= 0x10000) { wide[w++] = (wchar_t)(0xD800 + ((c - 0x10000) >> 10)); wide[w++] = (wchar_t)(0xDC00 + ((c - 0x10000) & 0x3FF)); }
+            else wide[w++] = (wchar_t)c;
+        } else if (n - at >= 3 && (uint8_t)p[at] == 0xED && (uint8_t)p[at + 1] >= 0xA0 && (uint8_t)p[at + 1] < 0xC0 && ((uint8_t)p[at + 2] & 0xC0) == 0x80) {
+            wide[w++] = (wchar_t)(0xD000 | ((uint32_t)p[at + 1] & 63) << 6 | ((uint32_t)p[at + 2] & 63));
+            at += 3;
+        } else { nx_free(wide); return none; }
+    }
+    nx_str out = nx_mark_name(wide, w);
+    nx_free(wide);
+    return out;
+#else
+    return nx_mark_name(p, n);
+#endif
+}
+
 static inline int64_t nx_note(const nx_str *detail, int64_t failed) {
     if (failed) {
         nx_str_drop(&nx_last.detail);
-        nx_last.detail = nx_str_copy(detail);
+        nx_last.detail = detail->n && memchr(detail->p, 0, (size_t)detail->n) ? nx_path_text(detail, false) : nx_str_copy(detail);
         nx_last.code = failed;
     }
     return failed;
@@ -171,6 +296,7 @@ static inline const char *nx_error_text(int64_t code) {
     case NX_DISK_FULL: return "no queda espacio en el disco";
     case NX_NOT_EMPTY: return "la carpeta no está vacía";
     case NX_IN_USE: return "otro programa está usando el archivo";
+    case -9211: return "en la carpeta hay un nombre que no es texto Unicode; `fs.Path.New(carpeta)?.ListDir()?` los da todos";
     case NX_CLOSED: return "el archivo está cerrado o abierto para otra cosa";
     case NX_OTHER_FILE: return "falló la operación de archivo";
     case NX_EXIT: return "el programa termina con su propio código";
@@ -600,9 +726,18 @@ static inline int64_t nx_os_error(void) {
 }
 static inline wchar_t *nx_wide(const char *p, int64_t n, int extra) {
     if (n > INT32_MAX / 2) nx_oom();
-    int w = n ? MultiByteToWideChar(CP_UTF8, 0, p, (int)n, NULL, 0) : 0;
-    wchar_t *out = (wchar_t *)nx_alloc(((size_t)w + (size_t)extra + 1) * sizeof *out);
-    if (n) MultiByteToWideChar(CP_UTF8, 0, p, (int)n, out, w);
+    /* Nunca hay más unidades que bytes. */
+    wchar_t *out = (wchar_t *)nx_alloc(((size_t)n + (size_t)extra + 1) * sizeof *out);
+    int64_t w = 0;
+    for (int64_t at = 0; at < n;) {
+        uint32_t unit = 0;
+        int step = nx_path_mark(p + at, n - at, &unit);
+        if (step) { out[w++] = (wchar_t)unit; at += step; continue; }
+        const char *end = (const char *)memchr(p + at + 1, 0, (size_t)(n - at - 1));
+        int64_t m = end ? end - p - at : n - at;
+        w += MultiByteToWideChar(CP_UTF8, 0, p + at, (int)m, out + w, (int)(n - w));
+        at += m;
+    }
     out[w] = 0;
     return out;
 }
@@ -695,10 +830,7 @@ static inline int64_t nx_os_list(wchar_t *path, nx_strs *out) {
     do {
         const wchar_t *name = data.cFileName;
         if (wcscmp(name, L".") == 0 || wcscmp(name, L"..") == 0) continue;
-        char bytes[1024];
-        int m = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, name, (int)wcslen(name), bytes, sizeof bytes, NULL, NULL);
-        if (m <= 0) { result = NX_NOT_UTF8; break; }
-        nx_strs_push(out, nx_str_new(bytes, m));
+        nx_strs_push(out, nx_mark_name(name, (int64_t)wcslen(name)));
     } while (FindNextFileW(h, &data));
     if (!result && GetLastError() != ERROR_NO_MORE_FILES) result = nx_os_error();
     FindClose(h);
@@ -737,8 +869,14 @@ static inline int64_t nx_os_error(void) {
 }
 static inline char *nx_os_path(const char *p, int64_t n) {
     char *out = (char *)nx_alloc((size_t)n + 1);
-    memcpy(out, p, (size_t)n);
-    out[n] = 0;
+    int64_t m = 0;
+    for (int64_t at = 0; at < n;) {
+        uint32_t byte = 0;
+        int step = nx_path_mark(p + at, n - at, &byte);
+        out[m++] = step ? (char)byte : p[at];
+        at += step ? step : 1;
+    }
+    out[m] = 0;
     return out;
 }
 static inline NxHandle nx_os_open(const char *path, int64_t mode) {
@@ -784,9 +922,7 @@ static inline int64_t nx_os_list(char *path, nx_strs *out) {
         struct dirent *e = readdir(d);
         if (!e) { if (errno) result = nx_os_error(); break; }
         if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
-        int64_t n = (int64_t)strlen(e->d_name);
-        if (!nx_utf8_valid(e->d_name, n)) { result = NX_NOT_UTF8; break; }
-        nx_strs_push(out, nx_str_new(e->d_name, n));
+        nx_strs_push(out, nx_mark_name(e->d_name, (int64_t)strlen(e->d_name)));
     }
     closedir(d);
     return result;
@@ -889,33 +1025,16 @@ static inline int64_t nx_console_read_line(nx_str *out) {
     }
     return nx_next_line(input, out, NX_CONSOLE_READ);
 }
+/* Con lo que no es texto marcado, como en una ruta. */
 static inline nx_strs nx_cli_args(void) {
     nx_strs out = {0};
 #ifdef _WIN32
     int count = 0;
     wchar_t **wide = CommandLineToArgvW(GetCommandLineW(), &count);
-    for (int i = 1; wide && i < count; i++) {
-        int w = (int)wcslen(wide[i]), n = w ? WideCharToMultiByte(CP_UTF8, 0, wide[i], w, NULL, 0, NULL, NULL) : 0;
-        nx_sb b = {0};
-        if (n) {
-            WideCharToMultiByte(CP_UTF8, 0, wide[i], w, nx_sb_room(&b, n), n, NULL, NULL);
-            b.b->used = n;
-        }
-        nx_strs_push(&out, nx_sb_done(&b));
-    }
+    for (int i = 1; wide && i < count; i++) nx_strs_push(&out, nx_mark_name(wide[i], (int64_t)wcslen(wide[i])));
     if (wide) LocalFree(wide);
 #else
-    for (int i = 1; i < nx_argc; i++) {
-        nx_sb b = {0};
-        int64_t n = (int64_t)strlen(nx_argv[i]);
-        for (int64_t at = 0; at < n;) {
-            int step = nx_utf8_step((const unsigned char *)nx_argv[i] + at, n - at);
-            if (step) nx_sb_put(&b, nx_argv[i] + at, step);
-            else nx_sb_scalar(&b, 0xFFFD);
-            at += step ? step : 1;
-        }
-        nx_strs_push(&out, nx_sb_done(&b));
-    }
+    for (int i = 1; i < nx_argc; i++) nx_strs_push(&out, nx_mark_name(nx_argv[i], (int64_t)strlen(nx_argv[i])));
 #endif
     return out;
 }
@@ -927,10 +1046,16 @@ static inline int64_t nx_time_ticks(void) { return nx_clock(); }
 /* ---- Archivos ---- */
 
 
-/* Ruta lista para el sistema, o NULL si está vacía o lleva un NUL. */
+/* Ruta lista para el sistema, o NULL si está vacía o lleva un NUL que no marca nada. */
 static inline NxPathChar *nx_path(const nx_str *s) {
     int64_t n = s->n;
-    if (n == 0 || memchr(s->p, 0, (size_t)n)) return NULL;
+    if (n == 0) return NULL;
+    for (const char *p = s->p, *end = p + n; (p = (const char *)memchr(p, 0, (size_t)(end - p))) != NULL;) {
+        uint32_t what;
+        int step = nx_path_mark(p, end - p, &what);
+        if (!step) return NULL;
+        p += step;
+    }
     return nx_os_path(s->p, n);
 }
 /* Igual, pero falla también si es una carpeta. */

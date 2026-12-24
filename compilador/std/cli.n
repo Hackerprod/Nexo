@@ -11,8 +11,29 @@
 // Con `--help` o `-h`, `Parse` da un error que escribe la ayuda y termina el programa con código 0, si `Main` lo
 // devuelve. Con un argumento que no vale, el error explica cuál y termina con código 2.
 
-// Todos, sin contar el nombre del programa.
-@extern("cli_args") pub fn Args() -> Array<String>;
+use std.fs;
+
+@extern("cli_args") fn RawArgs() -> Array<String>;
+@extern("path_text") fn Shown(text: view String, exact: view Bool) -> String;
+@extern("path_bytes") fn RawBytes(text: view String) -> Bytes;
+
+// Todos, sin contar el nombre del programa. Lo que no es Unicode sale como `�`; si es una ruta, `Paths` la da como es.
+pub fn Args() -> Array<String> {
+    var out: Array<String> = [];
+    for a in RawArgs() {
+        edit out.Push(Shown(a, false));
+    }
+    return out;
+}
+
+// Todos, como rutas. Uno vacío no es ninguna: da error.
+pub fn Paths() -> Result<Array<fs.Path>, I64> {
+    var out: Array<fs.Path> = [];
+    for a in RawArgs() {
+        edit out.Push(fs.Path.FromBytes(RawBytes(a))?);
+    }
+    return Ok(out);
+}
 @extern("app_exit") fn RawExit(text: view String, status: view I64, toOutput: view Bool) -> I64;
 @extern("app_exit_status") fn RawStatus(error: view I64) -> I64;
 @extern("parse_i64") fn ParseI64(s: view String, out: edit I64) -> I64;
@@ -236,7 +257,7 @@ extend Command {
 
     // Lee los argumentos con que se llamó al programa.
     pub fn Parse(self: view) -> Result<Values, I64> {
-        return self.ParseFrom(Args());
+        return self.ParseFrom(RawArgs());
     }
 
     // Lee esos argumentos, como si el programa se hubiera llamado con ellos. Sirve para probar.
@@ -369,7 +390,7 @@ extend Command {
 
     // Un argumento que no vale: el error lo explica y dice cómo se usa.
     fn Wrong(self: view, who: view String, why: view String) -> I64 {
-        return RawExit("error: {why}\n{self.UsageAs(who)}\nMás ayuda: {who} --help", 2, false);
+        return RawExit("error: {Shown(why, false)}\n{self.UsageAs(who)}\nMás ayuda: {who} --help", 2, false);
     }
 
     fn Unknown(self: view, who: view String, written: view String, whole: view String) -> I64 {
@@ -799,19 +820,35 @@ extend Values {
 
     // El valor, dado o por defecto, si lo hay.
     pub fn Get(self: view, name: view String) -> Option<String> {
-        return self.texts[self.Slot(name)].Last();
+        match self.texts[self.Slot(name)].Last() {
+            Some(t) => {
+                return Some(Shown(t, false));
+            },
+            None => {
+                return None;
+            }
+        }
     }
 
     // El valor de un texto, una ruta o una opción de `Choice`.
     pub fn Text(self: view, name: view String) -> String {
         match self.texts[self.Slot(name)].Last() {
             Some(t) => {
-                return t;
+                return Shown(t, false);
             },
             None => {
                 Fail("cli: `{name}` no se dio y no tiene valor por defecto; mira antes `Has(\"{name}\")` o usa `Get`");
             }
         }
+    }
+
+    // El valor de una ruta, también si no es Unicode. `Text` la da como texto, con `�` donde no lo es.
+    pub fn Path(self: view, name: view String) -> fs.Path {
+        let all = self.Paths(name);
+        if all.IsEmpty() {
+            Fail("cli: `{name}` no se dio y no tiene valor por defecto; mira antes `Has(\"{name}\")`");
+        }
+        return all[all.Len() - 1];
     }
 
     pub fn Int(self: view, name: view String) -> I64 {
@@ -836,7 +873,27 @@ extend Values {
 
     // Todos los valores de uno declarado con `many: true`, en su orden.
     pub fn List(self: view, name: view String) -> Array<String> {
-        return self.texts[self.Slot(name)];
+        var out: Array<String> = [];
+        for t in self.texts[self.Slot(name)] {
+            edit out.Push(Shown(t, false));
+        }
+        return out;
+    }
+
+    // Lo mismo, como rutas.
+    pub fn Paths(self: view, name: view String) -> Array<fs.Path> {
+        var out: Array<fs.Path> = [];
+        for t in self.texts[self.Slot(name)] {
+            match fs.Path.FromBytes(RawBytes(t)) {
+                Ok(p) => {
+                    edit out.Push(p);
+                },
+                Err(_) => {
+                    Fail("cli: `{name}` no es una ruta");
+                }
+            }
+        }
+        return out;
     }
 
     pub fn Ints(self: view, name: view String) -> Array<I64> {

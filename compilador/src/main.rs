@@ -291,6 +291,8 @@ fn real_main() -> u8 {
 fn order() -> u8 {
     // Un argumento que no es UTF-8 llega con U+FFFD en su sitio, como en el ejecutable.
     let args: Vec<String> = std::env::args_os().skip(1).map(|a| rt::lossy(&a)).collect();
+    // Y al programa, tal como es: puede ser una ruta (`rt::marked`).
+    let exact: Vec<String> = std::env::args_os().skip(1).map(|a| rt::marked(&a)).collect();
     let Some(cmd) = args.first() else { print!("{HELP}"); return 0 };
     match cmd.as_str() {
         "version" | "--version" => { println!("nexo {}", env!("CARGO_PKG_VERSION")); 0 }
@@ -298,7 +300,7 @@ fn order() -> u8 {
         "run" => {
             let path = match program(args.get(1).map(String::as_str), "run programa.n", false) { Ok(p) => p.0, Err(c) => return c };
             // `nexo run a.n -- --help`: el `--` separa lo de `nexo` de lo del programa.
-            let more = args.get(2..).unwrap_or(&[]);
+            let more = exact.get(2..).unwrap_or(&[]);
             let more = if more.first().is_some_and(|a| a == "--") { &more[1..] } else { more };
             let p = match load(&path, false, true) { Ok(p) => p, Err(c) => return c };
             if !p.foreign.is_empty() {
