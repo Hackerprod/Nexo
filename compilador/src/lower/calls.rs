@@ -12,7 +12,7 @@ impl Lower<'_> {
         let mut of = vec![];
         for (i, a) in args.iter().enumerate() {
             let k = match &a.label {
-                None => { if i >= params.len() { return self.err(a.value.span, "NX-E0111", format!("sobran argumentos: se esperaban {}", params.len())); } i }
+                None => { if i >= params.len() { return self.err(a.value.span, "NX-E0111", format!("sobran argumentos: se esperaban {}", params.len())).help2(&self.shape(params, defaults, o, sol)); } i }
                 Some(l) => match params.iter().position(|p| p.0 == l.name) {
                     Some(k) => k,
                     None => return self.err(l.span, "NX-E0111", format!("no hay ningún parámetro `{}`", l.name)).help2(&format!("existen: {}", params.iter().map(|p| p.0.as_str()).collect::<Vec<_>>().join(", "))),
@@ -23,7 +23,7 @@ impl Lower<'_> {
         }
         for (k, p) in params.iter().enumerate() {
             if slot[k].is_none() && matches!(defaults.get(k), None | Some(Absent::None)) {
-                return self.err(s, "NX-E0111", if p.0.is_empty() { format!("faltan argumentos: se esperaban {}", params.len()) } else { format!("falta el argumento `{}`", p.0) });
+                return self.err(s, "NX-E0111", if p.0.is_empty() { format!("faltan argumentos: se esperaban {}", params.len()) } else { format!("falta el argumento `{}`", p.0) }).help2(&self.shape(params, defaults, o, sol));
             }
         }
         // Lo que depende del tipo esperado va después, cuando el resto ya lo ha fijado. No
@@ -71,6 +71,21 @@ impl Lower<'_> {
             // Leer una lista de una región es como leer cualquier otra.
             let v = if *mode == Mode::View && matches!(self.c.types.get(*pt), Ty::Array(_)) && self.regional(v.ty).is_some() { self.list_in(v) } else { v };
             if matches!(self.c.types.get(v.ty), Ty::Closure(_) | Ty::Param(..)) { self.given.push((v.ty, e.span)); }
+            let mut v = v;
+            if let Some(t) = known && v.ty != t && self.c.is_dyn(t) {
+                if *mode == Mode::View {
+                    self.suits(&v, t, e.span)?;
+                    let (temp, ty) = (v.temp || !matches!(v.k, VK::Place(_)), v.ty);
+                    let p = self.place(v);
+                    if !temp {
+                        lent.push((p.clone(), false, e.span));
+                        self.borrows.push(Borrow { place: p.clone(), excl: false, why: "otro argumento lo está leyendo", owner: None });
+                    }
+                    out[k] = Some(IArg::Ref(self.lend_dyn(p, ty, t, e.span)));
+                    continue;
+                }
+                v = self.fit(v, t, e.span)?;
+            }
             self.matches(&v, *pt, known, o, sol, e.span)?;
             if known.is_none() { late.push((*pt, v.clone(), e.span)); }
             if *mode == Mode::View && !v.temp && let VK::Place(p) = &v.k { lent.push((p.clone(), false, e.span)); }
@@ -93,7 +108,7 @@ impl Lower<'_> {
             let Some(t) = self.c.subst(p.2, o, sol) else { return self.err(s, "NX-E0113", format!("falta el argumento `{}`", p.0)); };
             let v = match &defaults[k] {
                 Absent::Const(c) => self.constant(*c)?,
-                Absent::Literal(d) => self.elsewhere(module, |l| { let v = l.expr(d, Some(t))?; l.expect(&v, t, d.span)?; Ok(v) })?,
+                Absent::Literal(d) => self.elsewhere(module, |l| { let v = l.expr(d, Some(t))?; l.fit(v, t, d.span) })?,
                 Absent::None => unreachable!(),
             };
             out[k] = Some(if by_ref(&self.c.types, p.1, t) { IArg::Ref(self.place(v)) } else { IArg::Val(self.held(v, false, s)?) });
@@ -101,6 +116,16 @@ impl Lower<'_> {
         Ok(out.into_iter().map(Option::unwrap).collect())
     }
 
+    /// Qué se le pasa: `recibe (texto: view String, veces: view I64)`.
+    fn shape(&mut self, params: &[P], defaults: &[Absent], o: u32, sol: &[Option<T>]) -> String {
+        if params.is_empty() { return "no recibe nada".into(); }
+        let all: Vec<_> = params.iter().enumerate().map(|(i, (n, m, t))| {
+            let t = self.c.subst(*t, o, sol).unwrap_or(*t);
+            let t = format!("{}{}", self.n(t), if matches!(defaults.get(i), None | Some(Absent::None)) { "" } else { " = …" });
+            match (n.is_empty(), m) { (true, Mode::Move) => t, (true, _) => format!("{} {t}", mode_name(*m)), (false, Mode::Move) if o != u32::MAX && self.building => format!("{n}: {t}"), _ => format!("{n}: {} {t}", mode_name(*m)) }
+        }).collect();
+        format!("recibe ({})", all.join(", "))
+    }
     fn matches(&mut self, v: &Val, pt: T, known: Option<T>, o: u32, sol: &mut [Option<T>], s: Span) -> Out<()> {
         if let Some(t) = known { return self.expect(v, t, s); }
         if !self.c.types.unify(pt, v.ty, o, sol) {
@@ -149,7 +174,10 @@ impl Lower<'_> {
         };
         for l in args.iter().filter_map(|a| a.label.as_ref()) { if let Some(i) = params.iter().position(|p| p.0 == l.name) { self.c.note(self.file, l.span, Named::Field(a, i)); } }
         let mark = self.borrows.len();
-        let out = self.args_gen(&params, &[], self.module, o, &mut sol, args, e.span)?;
+        let building = std::mem::replace(&mut self.building, true);
+        let out = self.args_gen(&params, &[], self.module, o, &mut sol, args, e.span);
+        self.building = building;
+        let out = out?;
         self.borrows.truncate(mark);
         if let Some(i) = sol.iter().position(Option::is_none) {
             return self.err(e.span, "NX-E0113", format!("no sé qué tipo es `{}` en `{}`", d.generics[i].name.name, d.name.name)).help2("escribe el tipo completo: `let x: Tipo<…> = …`");
@@ -273,7 +301,7 @@ impl Lower<'_> {
                 self.borrows.push(Borrow { place: p.clone(), excl: false, why: "esta llamada lo va a modificar", owner: None });
                 if n == "Replace" {
                     let v = self.expr(&args[1].value, Some(t))?;
-                    self.expect(&v, t, args[1].value.span)?;
+                    let v = self.fit(v, t, args[1].value.span)?;
                     let o = self.own(v, args[1].value.span)?;
                     self.borrows.truncate(mark);
                     let l = self.owned_tmp(t);
@@ -292,7 +320,7 @@ impl Lower<'_> {
                 let r = match n {
                     "Push" => {
                         let v = self.expr(&args[1].value, Some(el))?;
-                        self.expect(&v, el, args[1].value.span)?;
+                        let v = self.fit(v, el, args[1].value.span)?;
                         if self.c.has_refs(el) { return self.err(args[1].value.span, "NX-E1104", "una closure que presta variables no puede guardarse en un Array"); }
                         let o = self.own(v, args[1].value.span)?;
                         self.at = s;

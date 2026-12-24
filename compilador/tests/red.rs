@@ -187,3 +187,39 @@ fn example_server_keeps_notes() {
         assert!(talk(port, b"GET /?q=%3Cb%3E HTTP/1.1\r\nHost: a\r\n\r\n").contains("Hola, &lt;b&gt;"));
     }
 }
+
+/// El tablero: el mismo programa es servidor y cliente, y lo guardado sigue ahí al volver a abrirlo.
+#[test]
+fn example_board_serves_itself() {
+    let saved = Path::new(env!("CARGO_TARGET_TMPDIR")).join("red/tablero.json");
+    let engine = engines(&source("ejemplos/tablero.n"));
+    for i in 0..2 {
+        let _ = std::fs::remove_file(&saved);
+        let program = || {
+            let mut c = Command::new(engine[i].get_program());
+            c.args(engine[i].get_args());
+            c
+        };
+        let start = || {
+            let mut server = Running(program().arg("servir").arg(&saved).arg("--puerto=0").stdout(Stdio::piped()).spawn().unwrap());
+            let mut line = String::new();
+            BufReader::new(server.0.stdout.take().unwrap()).read_line(&mut line).unwrap();
+            let port = format!("--puerto={}", line.trim().rsplit(' ').next().unwrap());
+            (server, port)
+        };
+        let ask = |port: &str, args: &[&str]| {
+            let o = program().args(args).arg(port).output().unwrap();
+            (o.status.code().unwrap(), format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr)).replace('\r', ""))
+        };
+        let (server, port) = start();
+        assert_eq!(ask(&port, &["crear", "Comprar piñones", "alta"]), (0, "creada la 1\n".into()));
+        assert_eq!(ask(&port, &["crear", "Leer", "normal"]), (0, "creada la 2\n".into()));
+        assert_eq!(ask(&port, &["crear", " ", "normal"]), (1, "error: 400: el texto está vacío\n".into()));
+        assert_eq!(ask(&port, &["hecha", "1"]), (0, "[x] 1. Comprar piñones (!)\n".into()));
+        assert_eq!(ask(&port, &["hecha", "7"]), (1, "error: 404: no hay tarea 7\n".into()));
+        drop(server);
+        let (_server, port) = start();
+        assert_eq!(ask(&port, &["borrar", "2"]), (0, "borrada: [ ] 2. Leer\n".into()));
+        assert_eq!(ask(&port, &["lista"]), (0, "[x] 1. Comprar piñones (!)\n".into()));
+    }
+}

@@ -1,0 +1,112 @@
+// CSV con cabecera, comillas y comas dentro de las comillas.
+use std.app;
+use std.map;
+use std.text;
+
+const comilla: I64 = comptime "\"".Scalars()[0];
+const coma: I64 = comptime ",".Scalars()[0];
+
+pub struct Fila {
+    pub Linea: I64;
+    valores: Map<String, String>;
+}
+
+pub struct Tabla {
+    pub Cabecera: Array<String>;
+    pub Filas: Array<Fila>;
+}
+
+extend Fila {
+    pub fn Texto(self: view, columna: view String) -> Result<String, app.Error> {
+        return self.valores.Get(columna).OrErr(app.Fail("línea {self.Linea}: falta la columna '{columna}'"));
+    }
+}
+
+// Parte una línea en celdas. `""` dentro de comillas es una comilla.
+fn Celdas(linea: view String) -> Array<String> {
+    var salida: Array<String> = [];
+    var celda: Array<I64> = [];
+    var dentro = false;
+    let letras = linea.Scalars();
+    var i = 0;
+    while i < letras.Len() {
+        let c = letras[i];
+        if dentro {
+            if c == comilla {
+                if letras.Get(i + 1) == Some(comilla) {
+                    edit celda.Push(c);
+                    i += 1;
+                } else {
+                    dentro = false;
+                }
+            } else {
+                edit celda.Push(c);
+            }
+        } else if c == comilla {
+            dentro = true;
+        } else if c == coma {
+            edit salida.Push(text.FromScalars(celda).Or(""));
+            edit celda.Clear();
+        } else {
+            edit celda.Push(c);
+        }
+        i += 1;
+    }
+    edit salida.Push(text.FromScalars(celda).Or(""));
+    return salida;
+}
+
+pub fn Leer(contenido: view String) -> Result<Tabla, app.Error> {
+    let lineas = contenido.Lines();
+    if lineas.IsEmpty() {
+        return Err(app.Fail("el archivo está vacío"));
+    }
+    let cabecera = Celdas(lineas[0]);
+    var tabla = Tabla(Cabecera: cabecera, Filas: []);
+    for i in 1..<lineas.Len() {
+        if lineas[i].Trim().IsEmpty() {
+            continue;
+        }
+        let celdas = Celdas(lineas[i]);
+        if celdas.Len() != cabecera.Len() {
+            return Err(app.Fail("línea {i + 1}: hay {celdas.Len()} celdas y la cabecera tiene {cabecera.Len()}"));
+        }
+        var valores = map.New<String, String>();
+        for j in 0..<celdas.Len() {
+            edit valores.Set(cabecera[j], celdas[j]);
+        }
+        edit tabla.Filas.Push(Fila(Linea: i + 1, valores: valores));
+    }
+    return Ok(tabla);
+}
+
+pub fn Escapar(celda: view String) -> String {
+    if celda.Contains(",") or celda.Contains("\"") {
+        return "\"{celda.Replace("\"", "\"\"")}\"";
+    }
+    return celda;
+}
+
+pub fn Linea(celdas: view Array<String>) -> String {
+    var partes: Array<String> = [];
+    for c in celdas {
+        edit partes.Push(Escapar(c));
+    }
+    return text.Join(partes, ",");
+}
+
+fn TestCeldas() {
+    AssertEq(Celdas("a,b,,c"), ["a", "b", "", "c"]);
+    AssertEq(Celdas("\"x, y\",\"di \"\"hola\"\"\""), ["x, y", "di \"hola\""]);
+}
+
+fn TestIdaYVuelta() {
+    let celdas = ["uno", "dos, tres", "con \"comillas\"", ""];
+    AssertEq(Celdas(Linea(celdas)), celdas);
+}
+
+@test(fails: "línea 3")
+fn TestFilaCorta() -> Result<(), app.Error> {
+    Leer("a,b\n1,2\n3\n")?;
+    return Ok(());
+}

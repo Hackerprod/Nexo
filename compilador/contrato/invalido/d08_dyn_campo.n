@@ -1,0 +1,6 @@
+// D08. Solo se ve lo que promete el trait, no los campos.
+//! NX-E1402 `lado`
+trait Forma { fn Area(self: view) -> I64; }
+struct Cuadro { lado: I64; }
+impl Forma for Cuadro { fn Area(self: view) -> I64 { return self.lado * self.lado; } }
+fn Main() { let f: dyn Forma = Cuadro(1); Print(f.lado); }

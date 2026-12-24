@@ -1,0 +1,72 @@
+use super.csv;
+use super.modelo;
+use super.modelo.{Almacen, Articulo, Categoria, Valorable};
+use std.map;
+use std.text;
+
+struct Grupo {
+    categoria: Categoria;
+    articulos: Array<Articulo>;
+}
+
+impl Valorable for Grupo {
+    fn Valor(self: view) -> I64 {
+        return modelo.Suma(self.articulos);
+    }
+}
+
+fn Agrupar(a: view Almacen) -> Array<Grupo> {
+    var por = map.New<Categoria, Array<Articulo>>();
+    for x in a.Todos() {
+        var lista = por.GetOr(x.Categoria, []);
+        edit lista.Push(x);
+        edit por.Set(x.Categoria, lista);
+    }
+    var grupos: Array<Grupo> = [];
+    for e in por.Entries() {
+        edit grupos.Push(Grupo(e.Key, e.Value));
+    }
+    return grupos;
+}
+
+fn Ordenar<T: Valorable and Copy>(cosas: edit Array<T>) {
+    // De más valor a menos.
+    for i in 1..<cosas.Len() {
+        var j = i;
+        while j > 0 and cosas[j - 1].Valor() < cosas[j].Valor() {
+            Swap(edit cosas, j - 1, j);
+            j -= 1;
+        }
+    }
+}
+
+pub fn Texto(a: view Almacen) -> String {
+    var lineas: Array<String> = [];
+    var grupos = Agrupar(a);
+    Ordenar(edit grupos);
+    for g in grupos {
+        edit lineas.Push("== {g.categoria} ({modelo.Euros(g.Valor())} €)");
+        var articulos = g.articulos;
+        Ordenar(edit articulos);
+        for x in articulos {
+            let marca = if x.EsCaro(desde: 10000) then "*" else " ";
+            edit lineas.Push("{marca} {x.Nombre.PadEnd(20)}{"{x.Existencias}".PadStart(5)} x {modelo.Euros(x.Centimos).PadStart(8)}");
+        }
+    }
+    if not a.Rechazados.IsEmpty() {
+        edit lineas.Push("-- Rechazados");
+        for r in a.Rechazados {
+            edit lineas.Push("  {r}");
+        }
+    }
+    edit lineas.Push("Total: {modelo.Euros(a.Valor())} €");
+    return text.Join(lineas, "\n");
+}
+
+pub fn Csv(a: view Almacen) -> String {
+    var lineas = ["codigo,nombre,existencias,valor"];
+    for x in a.Todos() {
+        edit lineas.Push(csv.Linea([x.Codigo, x.Nombre, "{x.Existencias}", modelo.Euros(x.Valor())]));
+    }
+    return "{text.Join(lineas, "\n")}\n";
+}

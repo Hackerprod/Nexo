@@ -4,6 +4,7 @@
 //! y los efectos se ven como los de cualquier otra llamada.
 use crate::ast::AdtBody;
 use crate::check::*;
+use crate::dynamic::What;
 use crate::ir::*;
 use crate::own::Node;
 use crate::types::*;
@@ -20,30 +21,34 @@ pub struct Hooks {
 }
 
 /// Función en construcción.
-struct Build { locals: Vec<Local>, code: Vec<Inst>, params: u32, ret: T }
+pub struct Build { locals: Vec<Local>, code: Vec<Inst>, params: u32, ret: T }
 impl Build {
-    fn new(params: u32, t: T, ret: T) -> Self {
+    pub fn new(params: u32, t: T, ret: T) -> Self {
         Self { locals: (0..params).map(|_| Local { ty: t, is_ref: true, name: None }).collect(), code: vec![], params, ret }
     }
-    fn local(&mut self, ty: T) -> L { self.locals.push(Local { ty, is_ref: false, name: None }); self.locals.len() as L - 1 }
-    fn emit(&mut self, i: Inst) -> usize { self.code.push(i); self.code.len() - 1 }
+    /// Otro parámetro, antes que ningún local.
+    pub fn param(&mut self, ty: T, is_ref: bool) { self.locals.push(Local { ty, is_ref, name: None }); self.params += 1; }
+    pub fn local(&mut self, ty: T) -> L { self.locals.push(Local { ty, is_ref: false, name: None }); self.locals.len() as L - 1 }
+    pub fn emit(&mut self, i: Inst) -> usize { self.code.push(i); self.code.len() - 1 }
     fn here(&self) -> u32 { self.code.len() as u32 }
     /// Salta si `o` es falso; devuelve dónde ajustar el destino.
-    fn unless(&mut self, o: L) -> usize { let h = self.here() + 1; self.emit(Inst::Br(Opnd::Local(o), h, u32::MAX)) }
-    fn land(&mut self, at: usize) {
+    pub fn unless(&mut self, o: L) -> usize { let h = self.here() + 1; self.emit(Inst::Br(Opnd::Local(o), h, u32::MAX)) }
+    pub fn land(&mut self, at: usize) {
         let h = self.here();
         match &mut self.code[at] { Inst::Br(_, _, n) => *n = h, Inst::Jump(t) => *t = h, _ => unreachable!() }
     }
-    fn ret(&mut self, o: Opnd) { self.emit(Inst::Ret(o)); }
+    pub fn ret(&mut self, o: Opnd) { self.emit(Inst::Ret(o)); }
     fn int(&mut self, v: i128) -> L { let l = self.local(I64); self.emit(Inst::Const(l, Const::Int(v))); l }
     fn text(&mut self, s: &str) -> Place { let l = self.local(STRING); self.emit(Inst::Const(l, Const::Str(s.into()))); Place::local(l) }
-    fn finish(self, name: String) -> Func {
+    pub fn finish(self, name: String) -> Func {
         Func { name, params: self.params, ret: self.ret, locs: vec![Loc::default(); self.code.len()], locals: self.locals, code: self.code, generator: None }
     }
 }
-fn part(p: &Place, x: Proj) -> Place { let mut p = p.clone(); p.proj.push(x); p }
-fn num(l: L) -> Opnd { Opnd::Local(l) }
+pub fn part(p: &Place, x: Proj) -> Place { let mut p = p.clone(); p.proj.push(x); p }
+pub fn num(l: L) -> Opnd { Opnd::Local(l) }
 fn konst(v: i128) -> Opnd { Opnd::Const(Const::Int(v)) }
+
+impl Hooks { pub fn done(&mut self, f: F) { self.done.insert(f); } }
 
 impl Checker {
     /// Cambia en `f` las operaciones que un tipo decide por su cuenta.
@@ -83,6 +88,7 @@ impl Checker {
         match (x, self.types.get(t).clone()) {
             (Proj::Index(_) | Proj::At(_), Ty::Array(e)) => e,
             (Proj::Field(i), Ty::Adt(a, args)) => self.parts(a, &args, 0)[*i as usize],
+            (Proj::Payload(v, _), Ty::Dyn(_)) => self.variants(t)[*v as usize],
             (Proj::Payload(v, i), Ty::Adt(a, args)) => self.parts(a, &args, *v as usize)[*i as usize],
             (Proj::Field(i), Ty::Closure(c)) => self.closures[c].caps[*i as usize].2,
             (Proj::Field(i), Ty::Gen(f, _)) => self.funcs[f as usize].as_ref().map_or(UNIT, |f| f.locals[*i as usize].ty),
@@ -153,12 +159,15 @@ impl Checker {
                 let e = self.adts[a].is_enum();
                 self.parts(a, &args, v).into_iter().enumerate().map(|(i, t)| (if e { Proj::Payload(v as u32, i as u32) } else { Proj::Field(i as u32) }, t)).collect()
             }).collect(),
+            // Solo se cierra o se muestra, y eso lo hace `dynamic.rs`.
+            Ty::Dyn(_) => self.variants(t).into_iter().enumerate().map(|(v, x)| vec![(Proj::Payload(v as u32, 0), x)]).collect(),
             Ty::Closure(c) if h == Hook::Close => vec![self.closures[c].caps.iter().enumerate().filter(|(_, c)| c.1 == CapMode::Own).map(|(i, c)| (Proj::Field(i as u32), c.2)).collect()],
             Ty::Gen(f, _) if h == Hook::Close => vec![self.funcs.get(f as usize).and_then(Option::as_ref).map_or(vec![], |f| f.locals.iter().enumerate().filter(|(_, l)| !l.is_ref).map(|(i, l)| (Proj::Field(i as u32), l.ty)).collect())],
             _ => vec![],
         }
     }
     fn custom(&mut self, h: Hook, t: T, seen: &mut HashSet<T>) -> bool {
+        if self.is_dyn(t) { return matches!(h, Hook::Close | Hook::Format | Hook::Print); }
         if !seen.insert(t) { return false; }
         if self.direct(h, t).is_some() { return true; }
         if let Ty::Array(e) = *self.types.get(t) { return self.custom(h, e, seen); }
@@ -167,6 +176,7 @@ impl Checker {
 
     /// La función que hace `h` sobre `t`, o `None` si basta con la del lenguaje.
     pub fn hook(&mut self, h: Hook, t: T) -> Option<F> {
+        if self.is_dyn(t) && h != Hook::Print { return Some(self.dispatch(t, What::Hook(h))); }
         if let Some(f) = self.hooks.made.get(&(h, t)) { return *f; }
         if !self.custom(h, t, &mut HashSet::new()) { self.hooks.made.insert((h, t), None); return None; }
         if !matches!(h, Hook::Close | Hook::Print) && let Some(f) = self.direct(h, t) { self.hooks.made.insert((h, t), Some(f)); return Some(f); }
@@ -214,7 +224,7 @@ impl Checker {
         b.land(out);
     }
 
-    fn make_close(&mut self, t: T) -> Build {
+    pub fn make_close(&mut self, t: T) -> Build {
         let mut b = Build::new(1, t, UNIT);
         let me = Place::local(0);
         let c = b.local(BOOL);
@@ -242,7 +252,7 @@ impl Checker {
     /// Ejecuta `body` para la variante que tenga el primer parámetro (o para el struct).
     fn by_variant(&mut self, b: &mut Build, t: T, h: Hook, mut body: impl FnMut(&mut Self, &mut Build, usize, Vec<(Proj, T)>)) {
         let ps = self.pieces(h, t);
-        if !matches!(self.types.get(t), Ty::Adt(a, _) if self.adts[*a].is_enum()) { for p in ps { body(self, b, 0, p); } return; }
+        if !matches!(self.types.get(t), Ty::Adt(a, _) if self.adts[*a].is_enum()) && !self.is_dyn(t) { for p in ps { body(self, b, 0, p); } return; }
         let (tag, c) = (b.local(I64), b.local(BOOL));
         b.emit(Inst::Tag(tag, Place::local(0)));
         let mut ends = vec![];
@@ -364,7 +374,7 @@ impl Checker {
         b
     }
 
-    fn format_piece(&mut self, b: &mut Build, to: L, p: Place, t: T) {
+    pub fn format_piece(&mut self, b: &mut Build, to: L, p: Place, t: T) {
         let i = match self.hook(Hook::Format, t) { Some(f) => Inst::Call(to, f, vec![Arg::Ref(p)]), None => Inst::Format(to, p) };
         b.emit(i);
     }

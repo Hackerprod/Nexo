@@ -1,0 +1,12 @@
+// D08, D10. Con sus tipos asociados fijados, un `dyn Iterator` se recorre con `for`.
+//> [0, 2, 4] [2, 1, 0]
+gen fn Pares(n: view I64) -> I64 { for i in 0..<n { if i % 2 == 0 { yield i; } } }
+struct Atras { n: I64; }
+impl Iterator for Atras { type Item = I64; fn Next(self: edit) -> Option<I64> { if self.n == 0 { return None; } self.n -= 1; return Some(self.n); } }
+fn Juntar(it: move dyn Iterator<Item: I64>) -> Array<I64> {
+    var xs: Array<I64> = [];
+    var de = move it;
+    for x in de { Push(edit xs, x); }
+    return xs;
+}
+fn Main() { Print("{Juntar(Pares(5))} {Juntar(Atras(3))}"); }

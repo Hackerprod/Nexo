@@ -1,0 +1,364 @@
+// Una máquina virtual de pila con ensamblador propio. Los programas se traducen a números y se ejecutan con límites.
+use std.app;
+use std.cli;
+use std.fs;
+use std.map;
+use std.math;
+use std.memory;
+use std.memory.{Region, RegionArray};
+use std.parse;
+use std.test;
+use std.text;
+
+@derive(Format, PartialEq)
+enum Op {
+    Pon(I64),
+    Copia,
+    Quita,
+    Cambia,
+    Suma,
+    Resta,
+    Por,
+    Entre,
+    Resto,
+    Menor,
+    Igual,
+    Lee(I64),
+    Guarda(I64),
+    Salta(I64),
+    SaltaSiCero(I64),
+    Llama(I64),
+    Vuelve,
+    Escribe,
+    Para
+}
+
+@derive(Format, PartialEq)
+enum Alto {
+    PilaVacia(I64),
+    PilaLlena(I64),
+    DivisionPorCero(I64),
+    Desborda(I64),
+    FueraDelPrograma(I64),
+    SinPasos
+}
+
+struct Limites {
+    pila: I64;
+    memoria: I64;
+    pasos: I64;
+}
+
+struct Resultado {
+    salida: Array<String>;
+    pasos: I64;
+    pila: Array<I64>;
+}
+
+fn LimitesNormales() -> Limites {
+    return Limites(pila: 256, memoria: 64, pasos: 100000000);
+}
+
+// ---------- Ensamblador ----------
+
+fn Quitar(linea: view String, desde: view String) -> String {
+    return match linea.IndexOf(desde) {
+        Some(i) => {
+            value: linea.SliceBytes(0, i).Or("").Trim();
+        },
+        None => {
+            value: linea.Trim();
+        }
+    };
+}
+
+fn Destino(nombre: view String, etiquetas: view Map<String, I64>, linea: view I64) -> Result<I64, app.Error> {
+    return etiquetas.Get(nombre).OrErr(app.Fail("línea {linea}: no existe la etiqueta '{nombre}'"));
+}
+
+fn Ensamblar(fuente: view String) -> Result<Array<Op>, app.Error> {
+    var etiquetas = map.New<String, I64>();
+    var limpias: Array<Array<String>> = [];
+    var numeros: Array<I64> = [];
+    var n = 0;
+    for cruda in fuente.Lines() {
+        n += 1;
+        let linea = Quitar(cruda, ";");
+        if linea == "" {
+            continue;
+        }
+        if linea.EndsWith(":") {
+            let nombre = linea.RemoveSuffix(":");
+            if etiquetas.Has(nombre) {
+                return Err(app.Fail("línea {n}: la etiqueta '{nombre}' ya existe"));
+            }
+            edit etiquetas.Set(nombre, limpias.Len());
+            continue;
+        }
+        edit limpias.Push(linea.Words());
+        edit numeros.Push(n);
+    }
+    var ops: Array<Op> = [];
+    for i in 0..<limpias.Len() {
+        let palabras = limpias[i];
+        let linea = numeros[i];
+        let dato = palabras.Get(1);
+        let numero = fn() -> Result<I64, app.Error> {
+            return parse.I64(dato.OrErr(app.Fail("línea {linea}: a '{palabras[0]}' le falta un dato"))?);
+        };
+        let op = match palabras[0] {
+            "pon" => {
+                value: Op.Pon(numero()?);
+            },
+            "copia" => {
+                value: Op.Copia;
+            },
+            "quita" => {
+                value: Op.Quita;
+            },
+            "cambia" => {
+                value: Op.Cambia;
+            },
+            "suma" => {
+                value: Op.Suma;
+            },
+            "resta" => {
+                value: Op.Resta;
+            },
+            "por" => {
+                value: Op.Por;
+            },
+            "entre" => {
+                value: Op.Entre;
+            },
+            "resto" => {
+                value: Op.Resto;
+            },
+            "menor" => {
+                value: Op.Menor;
+            },
+            "igual" => {
+                value: Op.Igual;
+            },
+            "lee" => {
+                value: Op.Lee(numero()?);
+            },
+            "guarda" => {
+                value: Op.Guarda(numero()?);
+            },
+            "salta" => {
+                value: Op.Salta(Destino(dato.Or(""), etiquetas, linea)?);
+            },
+            "saltasicero" => {
+                value: Op.SaltaSiCero(Destino(dato.Or(""), etiquetas, linea)?);
+            },
+            "llama" => {
+                value: Op.Llama(Destino(dato.Or(""), etiquetas, linea)?);
+            },
+            "vuelve" => {
+                value: Op.Vuelve;
+            },
+            "escribe" => {
+                value: Op.Escribe;
+            },
+            "para" => {
+                value: Op.Para;
+            },
+            otra => {
+                return Err(app.Fail("línea {linea}: no conozco '{otra}'"));
+            }
+        };
+        edit ops.Push(op);
+    }
+    return Ok(ops);
+}
+
+// ---------- Ejecución ----------
+
+struct Pila<R: Region> {
+    datos: RegionArray<I64, R>;
+    tope: I64;
+}
+
+extend Pila<R> {
+    fn Mete(self: edit, x: view I64, donde: view I64) -> Result<(), Alto> with no_heap_alloc, no_io {
+        if Len(self.datos) >= self.tope {
+            return Err(Alto.PilaLlena(donde));
+        }
+        Push(edit self.datos, x);
+        return Ok(());
+    }
+
+    fn Saca(self: edit, donde: view I64) -> Result<I64, Alto> with no_heap_alloc, no_io {
+        return Pop(edit self.datos).OrErr(Alto.PilaVacia(donde));
+    }
+}
+
+fn Aritmetica(op: view Op, a: view I64, b: view I64, donde: view I64) -> Result<I64, Alto> {
+    return match op {
+        Op.Suma => {
+            value: Comprobar(a.TryAdd(b), donde);
+        },
+        Op.Resta => {
+            value: Comprobar(a.TrySub(b), donde);
+        },
+        Op.Por => {
+            value: Comprobar(a.TryMul(b), donde);
+        },
+        Op.Entre => {
+            value: if b == 0 then Err(Alto.DivisionPorCero(donde)) else Ok(a / b);
+        },
+        Op.Resto => {
+            value: if b == 0 then Err(Alto.DivisionPorCero(donde)) else Ok(a % b);
+        },
+        Op.Menor => {
+            value: Ok(if a < b then 1 else 0);
+        },
+        _ => {
+            value: Ok(if a == b then 1 else 0);
+        }
+    };
+}
+
+fn Comprobar(r: move Result<I64, I64>, donde: view I64) -> Result<I64, Alto> {
+    return r.Value().OrErr(Alto.Desborda(donde));
+}
+
+fn Ejecutar(ops: view Array<Op>, limites: view Limites) -> Result<Resultado, Alto> {
+    region r(capacity: (limites.pila * 2 + limites.memoria) * 8 + 256) {
+        var pila = Pila(memory.NewArray<I64>(using: r), limites.pila);
+        var vueltas = Pila(memory.NewArray<I64>(using: r), limites.pila);
+        var memoria = memory.NewArray<I64>(using: r);
+        edit pila.datos.Reserve(limites.pila);
+        edit vueltas.datos.Reserve(limites.pila);
+        for _ in 0..<limites.memoria {
+            Push(edit memoria, 0);
+        }
+        var salida: Array<String> = [];
+        var ip = 0;
+        var pasos = 0;
+        while true {
+            if ip < 0 or ip >= ops.Len() {
+                return Err(Alto.FueraDelPrograma(ip));
+            }
+            if pasos >= limites.pasos {
+                return Err(Alto.SinPasos);
+            }
+            pasos += 1;
+            let aqui = ip;
+            ip += 1;
+            match ops[aqui] {
+                Op.Pon(x) => {
+                    edit pila.Mete(x, aqui)?;
+                },
+                Op.Copia => {
+                    let x = edit pila.Saca(aqui)?;
+                    edit pila.Mete(x, aqui)?;
+                    edit pila.Mete(x, aqui)?;
+                },
+                Op.Quita => {
+                    edit pila.Saca(aqui)?;
+                },
+                Op.Cambia => {
+                    let b = edit pila.Saca(aqui)?;
+                    let a = edit pila.Saca(aqui)?;
+                    edit pila.Mete(b, aqui)?;
+                    edit pila.Mete(a, aqui)?;
+                },
+                Op.Lee(i) => {
+                    edit pila.Mete(memoria[i], aqui)?;
+                },
+                Op.Guarda(i) => {
+                    memoria[i] = edit pila.Saca(aqui)?;
+                },
+                Op.Salta(a) => {
+                    ip = a;
+                },
+                Op.SaltaSiCero(a) => {
+                    if edit pila.Saca(aqui)? == 0 {
+                        ip = a;
+                    }
+                },
+                Op.Llama(a) => {
+                    edit vueltas.Mete(ip, aqui)?;
+                    ip = a;
+                },
+                Op.Vuelve => {
+                    ip = edit vueltas.Saca(aqui)?;
+                },
+                Op.Escribe => {
+                    edit salida.Push("{edit pila.Saca(aqui)?}");
+                },
+                Op.Para => {
+                    break;
+                },
+                _ => {
+                    let b = edit pila.Saca(aqui)?;
+                    let a = edit pila.Saca(aqui)?;
+                    edit pila.Mete(Aritmetica(ops[aqui], a, b, aqui)?, aqui)?;
+                }
+            }
+        }
+        return Ok(Resultado(salida, pasos, pila.datos.ToArray()));
+    }
+}
+
+const primos: Array<String> = comptime ["    pon 2", "    guarda 0       ; candidato", "siguiente:", "    lee 0", "    lee 63         ; tope", "    menor", "    saltasicero fin", "    pon 2", "    guarda 1       ; divisor", "prueba:", "    lee 1", "    copia", "    por", "    lee 0", "    cambia", "    menor          ; candidato < divisor * divisor", "    saltasicero divide", "    lee 2", "    pon 1", "    suma", "    guarda 2       ; otro primo", "    salta otro", "divide:", "    lee 0", "    lee 1", "    resto", "    saltasicero otro", "    lee 1", "    pon 1", "    suma", "    guarda 1", "    salta prueba", "otro:", "    lee 0", "    pon 1", "    suma", "    guarda 0", "    salta siguiente", "fin:", "    lee 2", "    escribe", "    para"];
+
+fn ProgramaDePrimos(tope: view I64) -> String {
+    return "pon {tope}\nguarda 63\n{text.Join(primos, "\n")}";
+}
+
+fn Main() -> Result<(), app.Error> {
+    let fuente = match cli.Get(0) {
+        Some(ruta) if ruta.EndsWith(".asm") => {
+            value: fs.ReadText(ruta)?;
+        },
+        Some(tope) => {
+            value: ProgramaDePrimos(parse.I64(tope)?);
+        },
+        None => {
+            value: ProgramaDePrimos(5000);
+        }
+    };
+    let ops = Ensamblar(fuente)?;
+    match Ejecutar(ops, LimitesNormales()) {
+        Ok(r) => {
+            Print(text.Join(r.salida, " "));
+            Print("{ops.Len()} órdenes, {r.pasos} pasos, pila {r.pila}");
+        },
+        Err(alto) => {
+            Print("Se paró: {alto}");
+        }
+    }
+    return Ok(());
+}
+
+fn Probar(fuente: view String) -> Result<Array<String>, Alto> {
+    let ops = test.Value(Ensamblar(fuente));
+    let r = Ejecutar(ops, Limites(pila: 4, memoria: 2, pasos: 1000))?;
+    return Ok(r.salida);
+}
+
+fn TestAritmetica() {
+    AssertEq(Probar("pon 7\npon 3\nresta\nescribe\npon 7\npon 3\nresto\nescribe\npara"), Ok(["4", "1"]));
+}
+
+fn TestLlamadas() {
+    AssertEq(Probar("pon 5\nllama doble\nllama doble\nescribe\npara\ndoble:\npon 2\npor\nvuelve"), Ok(["20"]));
+}
+
+fn TestAltos() {
+    AssertEq(Probar("suma"), Err(Alto.PilaVacia(0)));
+    AssertEq(Probar("a:\npon 1\nsalta a"), Err(Alto.PilaLlena(0)));
+    AssertEq(Probar("a:\nsalta a"), Err(Alto.SinPasos));
+    AssertEq(Probar("pon 1\npon 0\nentre"), Err(Alto.DivisionPorCero(2)));
+    AssertEq(Probar("pon 9223372036854775807\npon 1\nsuma"), Err(Alto.Desborda(2)));
+    AssertEq(Probar("pon 1"), Err(Alto.FueraDelPrograma(1)));
+}
+
+@test(fails: "no existe la etiqueta 'x'")
+fn TestEtiquetaMala() -> Result<(), app.Error> {
+    Ensamblar("salta x")?;
+    return Ok(());
+}

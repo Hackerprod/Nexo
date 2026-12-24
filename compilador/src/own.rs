@@ -104,6 +104,9 @@ pub enum Node {
     Closure(usize),
     /// Una función ya concreta.
     Made(F),
+    /// Una genérica llamada con tipos ya sabidos desde un cuerpo que aún no sabe los suyos: su sitio en
+    /// `Checker::needs`. Al acabar de comprobar las definiciones pasa a ser `Made`.
+    Needs(usize),
     Bits(u8),
 }
 /// Lo que hace un cuerpo genérico, sin saber sus tipos.
@@ -146,7 +149,7 @@ pub fn effects_of(c: &mut Checker, locals: &[Local], i: &Inst, to: &mut Vec<Node
         Inst::MakeRegional(..) | Inst::Room(..) => REGION,
         Inst::Concat(..) | Inst::Push(..) | Inst::OpenRegion(..) => ALLOC,
         // El texto de un String es él mismo.
-        Inst::Format(_, p) => { let t = c.place_ty(locals, p); if c.types.has_param(t) { ANY } else if t == STRING { 0 } else { ALLOC } }
+        Inst::Format(_, p) => { let t = c.place_ty(locals, p); if c.types.has_param(t) || c.is_dyn(t) { ANY } else if t == STRING { 0 } else { ALLOC } }
         Inst::Print(p) => { let t = c.place_ty(locals, p); if c.types.has_param(t) { ANY } else { IO } }
         // Comparar llama al código del tipo, que puede reservar; lo demás lo prohíbe el trait.
         Inst::Eq(_, p, _) | Inst::Cmp(_, p, _) | Inst::Hash(_, p) => { let t = c.place_ty(locals, p); if c.types.has_param(t) { ALLOC } else { 0 } }
@@ -182,7 +185,9 @@ fn closing(c: &mut Checker, t: T, seen: &mut Vec<T>, to: &mut Vec<Node>) -> u8 {
         Ty::Resource(_) => return IO,
         // Lo cierra una función de C.
         Ty::Adt(a, _) if let crate::ast::AdtBody::Handle(close) = &c.adts[a].decl.body => return if close.is_some() { ANY } else { 0 },
-        Ty::Param(..) | Ty::Assoc { .. } => return if c.copyable(t) { 0 } else { ANY },
+        // Cuando el programa ya está entero, cerrarlo es una llamada, y se cuenta allí.
+        Ty::Dyn(_) if c.physical => return 0,
+        Ty::Param(..) | Ty::Assoc { .. } | Ty::Dyn(_) => return if c.copyable(t) { 0 } else { ANY },
         Ty::Array(e) => vec![e],
         Ty::Closure(i) => c.closures[i].caps.iter().filter(|x| x.1 == CapMode::Own).map(|x| x.2).collect(),
         Ty::Gen(g, _) => c.funcs.get(g as usize).and_then(Option::as_ref).map_or(vec![], |f| f.locals.iter().filter(|l| !l.is_ref).map(|l| l.ty).collect()),
@@ -225,7 +230,7 @@ pub fn own_effects(c: &mut Checker, f: &Func, draft: &mut Draft) {
         let at = Span { start: f.locs[k].start, end: f.locs[k].end };
         draft.calls.extend(to.into_iter().filter(|n| !matches!(n, Node::Made(_))).map(|n| (n, at)));
         match subject(c, &f.locals, i) {
-            Some(t) if e != 0 && c.types.has_param(t) => {
+            Some(t) if e != 0 && (c.types.has_param(t) || c.has_dyn(t)) => {
                 let n = c.tname(t);
                 draft.unknown(e, at, match i {
                     Inst::Drop(_) => format!("cierra un `{n}`, y no se sabe qué hace al cerrarse: pide `Copy` en su cota, o recíbelo con `view`"),
@@ -288,7 +293,7 @@ impl Effects<'_> {
             Node::Made(f) => self.c.funcs[f as usize].as_ref().map_or(String::new(), |f| quote(&f.name)),
             Node::Fn(f) => format!("`{}{}`", self.c.fns[f].prefix, self.c.fns[f].decl.name.name),
             Node::Closure(_) => "una closure".into(),
-            Node::Bits(_) => "lo que recibe".into(),
+            Node::Bits(_) | Node::Needs(_) => "lo que recibe".into(),
         }
     }
     /// El camino hasta quien tiene el efecto: «llama a `B`, que llama a `C`, que reserva memoria en x.n:3».
@@ -305,13 +310,16 @@ impl Effects<'_> {
             if !seen.insert(n) { continue; }
             let link = |x: &str| if path.is_empty() { x.to_owned() } else { format!("{path}, que {x}") };
             if let Some(f) = concrete(n) {
+                if let Some((_, why)) = self.c.dispatched(f) { return link(why); }
                 if self.own[f as usize] & b != 0 {
                     let at = self.first[&(f as usize, b)];
                     let (file, text) = &self.c.files[at.file as usize];
                     let place = if at.end > 0 && !file.starts_with("std/") { format!(" en {file}:{}", crate::diag::position(text, at.start).0) } else { String::new() };
                     return link(&format!("{}{place}", does(b)));
                 }
-                for g in &self.calls[f as usize] { if self.all[*g as usize] & b != 0 { queue.push_back((Node::Made(*g), link(&format!("llama a {}", self.name(Node::Made(*g)))))); } }
+                for g in &self.calls[f as usize] { if self.all[*g as usize] & b != 0 {
+                    if let Some((_, why)) = self.c.dispatched(*g) { return link(why); }
+                    queue.push_back((Node::Made(*g), link(&format!("llama a {}", self.name(Node::Made(*g)))))); } }
             } else if let Some(d) = self.c.drafts.get(&n) {
                 if let Some(w) = d.why.iter().find(|w| w.0 & b != 0) { return link(&w.1); }
                 if d.bits & b != 0 { return link(does(b)); }
@@ -336,6 +344,11 @@ pub fn measure(c: &mut Checker) -> Effects<'_> {
                 let x = effects_of(c, &f.locals, i, &mut to);
                 for b in EACH { if x & b != 0 { first.entry((k, b)).or_insert(f.locs[n]); } }
                 e |= x;
+            }
+            // De un `dyn` se cuenta lo que promete, no lo que hacen los tipos que lleva hoy.
+            if let Some((bits, _)) = c.dispatched(k as F) {
+                (e, to) = (bits, vec![]);
+                for b in EACH { first.insert((k, b), Loc::default()); }
             }
             if let Some(heap) = fixed[k] { e = e & (IO | BLOCK) | if heap { ALLOC } else { 0 }; first.insert((k, ALLOC), f.locs[0]); }
         }
@@ -448,7 +461,7 @@ pub fn deep(c: &mut Checker, t: T) -> bool {
         if seen.contains(&t) { return false; }
         seen.push(t);
         match c.types.get(t).clone() {
-            Ty::Array(_) | Ty::Param(..) | Ty::Assoc { .. } => true,
+            Ty::Array(_) | Ty::Param(..) | Ty::Assoc { .. } | Ty::Dyn(_) => true,
             Ty::Adt(a, args) => (0..c.adts[a].parts.len()).any(|v| c.parts(a, &args, v).into_iter().any(|p| go(c, p, seen))),
             Ty::Closure(i) => c.closures[i].caps.clone().into_iter().any(|(_, m, t)| m == CapMode::Own && go(c, t, seen)),
             _ => false,

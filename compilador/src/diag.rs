@@ -72,3 +72,27 @@ pub fn quote(s: &str) -> String {
     o.push('"');
     o
 }
+
+/// El nombre de `all` que más se parece a `n`: solo cambian mayúsculas, o una o dos letras.
+pub fn near<'a>(n: &str, all: &'a [String]) -> Option<&'a String> {
+    let low = n.to_lowercase();
+    let most = if n.len() < 4 { 0 } else if n.len() < 7 { 1 } else { 2 };
+    all.iter().map(|a| (distance(&low, &a.to_lowercase()), a)).filter(|(d, _)| *d <= most).min_by_key(|(d, _)| *d).map(|(_, a)| a)
+}
+fn distance(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, x) in a.chars().enumerate() {
+        let mut diagonal = std::mem::replace(&mut row[0], i + 1);
+        for (j, y) in b.iter().enumerate() {
+            let next = if x == *y { diagonal } else { 1 + diagonal.min(row[j]).min(row[j + 1]) };
+            diagonal = std::mem::replace(&mut row[j + 1], next);
+        }
+    }
+    row[b.len()]
+}
+/// Dice el nombre que se quería escribir o, si no se adivina, cuáles hay.
+pub fn offer(d: Box<Diag>, n: &str, all: &[String]) -> Box<Diag> {
+    if d.help.is_some() || all.is_empty() { return d; }
+    match near(n, all) { Some(k) => d.help(format!("¿querías decir `{k}`?")), None => d.help(format!("tiene: {}", all.join(", "))) }
+}

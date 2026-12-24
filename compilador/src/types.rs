@@ -1,4 +1,6 @@
 //! Tipos del comprobador. Los índices coinciden con los de `ir::Program::types`.
+use crate::ast::Mode;
+use crate::check::RBound;
 use crate::ir::{IntKind, T};
 use std::collections::HashMap;
 
@@ -26,6 +28,8 @@ pub enum Ty {
     Region(u32),
     /// Valor de un parámetro constante, con su tipo.
     Val(T, i128),
+    /// `dyn (…)`: un valor de cualquier tipo que cumpla estas cotas (`dynamic.rs`).
+    Dyn(Vec<RBound>),
 }
 
 pub const NEVER: T = 0;
@@ -51,9 +55,9 @@ impl Types {
         if let Some(i) = self.map.get(&t) { return *i; }
         let i = self.list.len() as T;
         let d = |x: &T| self.depth[*x as usize];
-        self.depth.push(1 + match &t { Ty::Array(e) | Ty::Gen(_, e) => d(e), Ty::Adt(_, a) => a.iter().map(d).max().unwrap_or(0), Ty::Assoc { base, .. } => d(base), _ => 0 });
+        self.depth.push(1 + match &t { Ty::Array(e) | Ty::Gen(_, e) => d(e), Ty::Adt(_, a) => a.iter().map(d).max().unwrap_or(0), Ty::Assoc { base, .. } => d(base), Ty::Dyn(b) => b.iter().flat_map(RBound::types).map(|x| d(&x)).max().unwrap_or(0), _ => 0 });
         let z = |x: &T| self.size[*x as usize];
-        self.size.push(1u32.saturating_add(match &t { Ty::Array(e) | Ty::Gen(_, e) => z(e), Ty::Adt(_, a) => a.iter().map(z).fold(0, u32::saturating_add), Ty::Assoc { base, .. } => z(base), _ => 0 }));
+        self.size.push(1u32.saturating_add(match &t { Ty::Array(e) | Ty::Gen(_, e) => z(e), Ty::Adt(_, a) => a.iter().map(z).fold(0, u32::saturating_add), Ty::Assoc { base, .. } => z(base), Ty::Dyn(b) => b.iter().flat_map(RBound::types).map(|x| z(&x)).fold(0, u32::saturating_add), _ => 0 }));
         self.list.push(t.clone());
         self.map.insert(t, i);
         i
@@ -77,6 +81,7 @@ impl Types {
             Ty::Array(e) => self.mentions(*e, owner),
             Ty::Adt(_, a) => a.iter().any(|x| self.mentions(*x, owner)),
             Ty::Assoc { base, args, .. } => self.mentions(*base, owner) || args.iter().any(|x| self.mentions(*x, owner)),
+            Ty::Dyn(b) => b.iter().flat_map(RBound::types).any(|x| self.mentions(x, owner)),
             _ => false,
         }
     }
@@ -85,6 +90,7 @@ impl Types {
             Ty::Param(..) | Ty::Assoc { .. } => true,
             Ty::Array(e) => self.has_param(*e),
             Ty::Adt(_, a) => a.iter().any(|x| self.has_param(*x)),
+            Ty::Dyn(b) => b.iter().flat_map(RBound::types).any(|x| self.has_param(x)),
             _ => false,
         }
     }
@@ -100,6 +106,39 @@ impl Types {
             (Ty::Assoc { base, .. }, _) if self.mentions(*base, owner) => true,
             (Ty::Array(a), Ty::Array(b)) => self.unify(*a, *b, owner, sol),
             (Ty::Adt(d, a), Ty::Adt(e, b)) if d == e => a.iter().zip(b).all(|(x, y)| self.unify(*x, *y, owner, sol)),
+            (Ty::Dyn(a), Ty::Dyn(b)) if a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.same_shape(y)) => {
+                a.iter().flat_map(RBound::types).zip(b.iter().flat_map(RBound::types)).all(|(x, y)| self.unify(x, y, owner, sol))
+            }
+            _ => false,
+        }
+    }
+}
+
+impl RBound {
+    /// Los tipos que nombra, siempre en el mismo orden.
+    pub fn types(&self) -> Vec<T> {
+        match self {
+            Self::Cap(_) => vec![],
+            Self::Trait(_, a, eqs) => a.iter().copied().chain(eqs.iter().map(|e| e.1)).collect(),
+            Self::Call { params, ret, .. } => params.iter().map(|p| p.1).chain([*ret]).collect(),
+        }
+    }
+    /// La misma cota con otros tipos. `None` si alguno falta.
+    pub fn map(&self, f: &mut dyn FnMut(T) -> Option<T>) -> Option<Self> {
+        Some(match self {
+            Self::Cap(c) => Self::Cap(*c),
+            Self::Trait(t, a, eqs) => Self::Trait(*t, a.iter().map(|x| f(*x)).collect::<Option<_>>()?, eqs.iter().map(|(i, x)| Some((*i, f(*x)?))).collect::<Option<_>>()?),
+            Self::Call { mutable, params, ret, mask } => Self::Call { mask: *mask, mutable: *mutable, params: params.iter().map(|(m, t)| Some((*m, f(*t)?))).collect::<Option<_>>()?, ret: f(*ret)? },
+        })
+    }
+    fn same_shape(&self, o: &Self) -> bool {
+        match (self, o) {
+            (Self::Cap(a), Self::Cap(b)) => a == b,
+            (Self::Trait(a, x, e), Self::Trait(b, y, g)) => a == b && x.len() == y.len() && e.iter().map(|e| e.0).eq(g.iter().map(|e| e.0)),
+            (Self::Call { mutable: a, params: x, mask: m, .. }, Self::Call { mutable: b, params: y, mask: n, .. }) => {
+                let modes = |p: &[(Mode, T)]| p.iter().map(|p| p.0).collect::<Vec<_>>();
+                a == b && m == n && modes(x) == modes(y)
+            }
             _ => false,
         }
     }

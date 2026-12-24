@@ -152,6 +152,14 @@ impl Model<'_> {
                 bodies.push(Some(Body { steps, dead: vec![true; f.code.len()] }));
                 continue;
             }
+            // Lo que haga un `dyn` lo dice su trait, no los tipos que lleva en este programa.
+            if let Some((bits, why)) = c.dispatched(k as F) {
+                let kind = if bits & ALLOC != 0 { "dynamic" } else { "region_dynamic" };
+                let own = Cause { kind, says: why.into(), may: String::new(), sure: Sure::Unknown, most: if bits & ALLOC != 0 { None } else { Some(0) } };
+                let steps = if bits & (ALLOC | REGION) == 0 { vec![] } else { vec![Step { n: 0, own: Some(own), to: vec![], again: false }] };
+                bodies.push(Some(Body { steps, dead: vec![true; f.code.len()] }));
+                continue;
+            }
             let (dead, again) = (own::doomed(c, &f), loops(&f));
             let mut steps = vec![];
             for (n, i) in f.code.iter().enumerate() {
@@ -242,7 +250,7 @@ impl Model<'_> {
             let mut seen = HashSet::from([f]);
             while let Some((k, calls, again)) = queue.pop_front() {
                 let (Some(func), Some(b)) = (&self.c.funcs[k as usize], &self.bodies[k as usize]) else { continue };
-                let calls: Vec<String> = calls.iter().cloned().chain([self.name(k)]).collect();
+                let calls: Vec<String> = calls.iter().cloned().chain(Some(self.name(k)).filter(|n| self.c.dispatched(k).is_none() && calls.last() != Some(n))).collect();
                 let steps = || b.steps.iter().filter(|s| need != Sure::Verified || self.certain(k as usize, s));
                 if let Some(s) = steps().filter(|s| s.own.as_ref().is_some_and(|c| c.kind.starts_with("region_") == region_only && c.sure <= need)).min_by_key(|s| s.own.as_ref().map(|c| c.sure)) {
                     return Some((calls, s.own.clone().unwrap(), func.locs[s.n], again || s.again));
@@ -415,7 +423,7 @@ type Files = [(String, String)];
 /// «llama a `Cargar`, que puede ampliar una lista en app.n:20, y puede repetirse».
 fn sentence(files: &Files, p: &Point) -> String {
     let mut o = String::new();
-    for n in &p.calls { let _ = write!(o, "llama a {n}, que "); }
+    for n in &p.calls { let _ = match n.strip_prefix("el ") { Some(n) => write!(o, "llama al {n}, que "), None => write!(o, "llama a {n}, que ") }; }
     if p.cause.sure == Sure::Estimated || p.sure == Sure::Estimated { let _ = write!(o, "puede {}", p.cause.may); } else { o += &p.cause.says; }
     if let Some(at) = p.origin {
         let (f, text) = &files[at.file as usize];

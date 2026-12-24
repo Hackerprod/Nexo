@@ -1,0 +1,509 @@
+// Una hoja de cálculo en la consola: celdas con números, textos y fórmulas, que se recalculan en orden.
+use std.app;
+use std.cli;
+use std.fs;
+use std.map;
+use std.math;
+use std.parse;
+use std.test;
+use std.text;
+
+const letraA: I64 = comptime "A".Scalars()[0];
+
+@derive(Format, PartialEq, Hash)
+struct Sitio {
+    columna: I64;
+    fila: I64;
+}
+
+@derive(Format, PartialEq)
+enum Fallo {
+    Ciclo,
+    DivisionPorCero,
+    NoEsNumero(String),
+    Sintaxis(String)
+}
+
+@derive(Format, PartialEq)
+enum Valor {
+    Vacio,
+    Numero(F64),
+    Texto(String),
+    Error(Fallo)
+}
+
+enum Formula {
+    Constante(F64),
+    Celda(Sitio),
+    Rango(Sitio, Sitio),
+    Operacion(String, Array<Formula>),
+    Funcion(String, Array<Formula>)
+}
+
+enum Contenido {
+    Fijo(Valor),
+    Calculado(String, Formula)
+}
+
+struct Hoja {
+    celdas: Map<Sitio, Contenido>;
+    valores: Map<Sitio, Valor>;
+    calculos: I64;
+}
+
+impl Order for Sitio {
+    fn Compare(self: view, other: view Sitio) -> I64 {
+        return if self.fila != other.fila then self.fila - other.fila else self.columna - other.columna;
+    }
+}
+
+fn NombreDe(s: view Sitio) -> String {
+    return "{text.FromScalars([letraA + s.columna]).Or("?")}{s.fila + 1}";
+}
+
+fn SitioDe(nombre: view String) -> Option<Sitio> {
+    let letras = nombre.Trim().ToUpper().Scalars();
+    if letras.Len() < 2 {
+        return None;
+    }
+    let columna = letras[0] - letraA;
+    if columna < 0 or columna > 25 {
+        return None;
+    }
+    return match parse.I64(nombre.Trim().SliceBytes(1, nombre.Trim().ByteLen()).Or("")) {
+        Ok(n) if n >= 1 => {
+            value: Some(Sitio(columna, n - 1));
+        },
+        _ => {
+            value: None;
+        }
+    };
+}
+
+// ---------- Fórmulas ----------
+
+struct Lector {
+    piezas: Array<String>;
+    i: I64;
+}
+
+fn Piezas(escrito: view String) -> Array<String> {
+    var junto = escrito;
+    for signo in ["+", "-", "*", "/", "(", ")", ",", ":"] {
+        junto = junto.Replace(signo, " {signo} ");
+    }
+    return junto.Words();
+}
+
+extend Lector {
+    fn Ver(self: view) -> String {
+        return self.piezas.Get(self.i).Or("");
+    }
+
+    fn Pasar(self: edit, pieza: view String) -> Bool {
+        if self.Ver() == pieza {
+            self.i += 1;
+            return true;
+        }
+        return false;
+    }
+
+    fn Suma(self: edit) -> Result<Formula, Fallo> {
+        var a = edit self.Producto()?;
+        while ["+", "-"].Contains(self.Ver()) {
+            let signo = self.Ver();
+            self.i += 1;
+            a = Formula.Operacion(signo, [a, edit self.Producto()?]);
+        }
+        return Ok(a);
+    }
+
+    fn Producto(self: edit) -> Result<Formula, Fallo> {
+        var a = edit self.Atomo()?;
+        while ["*", "/"].Contains(self.Ver()) {
+            let signo = self.Ver();
+            self.i += 1;
+            a = Formula.Operacion(signo, [a, edit self.Atomo()?]);
+        }
+        return Ok(a);
+    }
+
+    fn Atomo(self: edit) -> Result<Formula, Fallo> {
+        let pieza = self.Ver();
+        self.i += 1;
+        if pieza == "" {
+            return Err(Fallo.Sintaxis("falta un valor"));
+        }
+        if pieza == "(" {
+            let dentro = edit self.Suma()?;
+            if not edit self.Pasar(")") {
+                return Err(Fallo.Sintaxis("falta )"));
+            }
+            return Ok(dentro);
+        }
+        if pieza == "-" {
+            return Ok(Formula.Operacion("-", [Formula.Constante(0.0), edit self.Atomo()?]));
+        }
+        match parse.F64(pieza) {
+            Ok(n) => {
+                return Ok(Formula.Constante(n));
+            },
+            Err(_) => {}
+        }
+        if edit self.Pasar("(") {
+            var argumentos: Array<Formula> = [];
+            while not edit self.Pasar(")") {
+                edit argumentos.Push(edit self.Suma()?);
+                if not edit self.Pasar(",") and self.Ver() != ")" {
+                    return Err(Fallo.Sintaxis("falta , o ) en {pieza}"));
+                }
+            }
+            return Ok(Formula.Funcion(pieza.ToUpper(), argumentos));
+        }
+        let desde = SitioDe(pieza).OrErr(Fallo.Sintaxis("no entiendo {pieza}"))?;
+        if edit self.Pasar(":") {
+            let hasta = SitioDe(self.Ver()).OrErr(Fallo.Sintaxis("no entiendo {self.Ver()}"))?;
+            self.i += 1;
+            return Ok(Formula.Rango(desde, hasta));
+        }
+        return Ok(Formula.Celda(desde));
+    }
+}
+
+fn LeerFormula(escrito: view String) -> Result<Formula, Fallo> {
+    var lector = Lector(Piezas(escrito), 0);
+    let f = edit lector.Suma()?;
+    if lector.Ver() != "" {
+        return Err(Fallo.Sintaxis("sobra {lector.Ver()}"));
+    }
+    return Ok(f);
+}
+
+// ---------- Cálculo ----------
+
+fn NuevaHoja() -> Hoja {
+    return Hoja(map.New(), map.New(), 0);
+}
+
+fn Entrada(escrito: view String) -> Contenido {
+    let limpio = escrito.Trim();
+    if limpio == "" {
+        return Contenido.Fijo(Valor.Vacio);
+    }
+    if limpio.StartsWith("=") {
+        return match LeerFormula(limpio.RemovePrefix("=")) {
+            Ok(f) => {
+                value: Contenido.Calculado(limpio, f);
+            },
+            Err(e) => {
+                value: Contenido.Fijo(Valor.Error(e));
+            }
+        };
+    }
+    return match parse.F64(limpio) {
+        Ok(n) => {
+            value: Contenido.Fijo(Valor.Numero(n));
+        },
+        Err(_) => {
+            value: Contenido.Fijo(Valor.Texto(limpio));
+        }
+    };
+}
+
+fn ANumero(v: view Valor) -> Result<F64, Fallo> {
+    return match v {
+        Valor.Vacio => {
+            value: Ok(0.0);
+        },
+        Valor.Numero(n) => {
+            value: Ok(n);
+        },
+        Valor.Texto(t) => {
+            value: Err(Fallo.NoEsNumero(t));
+        },
+        Valor.Error(e) => {
+            value: Err(e);
+        }
+    };
+}
+
+extend Hoja {
+    fn Poner(self: edit, nombre: view String, escrito: view String) {
+        match SitioDe(nombre) {
+            Some(s) => {
+                edit self.celdas.Set(s, Entrada(escrito));
+                edit self.valores.Clear();
+            },
+            None => {
+                Print("no existe la celda {nombre}");
+            }
+        }
+    }
+
+    // El valor de una celda. `camino` son las que se están calculando ahora: si se repite una, hay un ciclo.
+    fn Calcular(self: edit, s: view Sitio, camino: edit Array<Sitio>) -> Valor {
+        match self.valores.Get(s) {
+            Some(v) => {
+                return v;
+            },
+            None => {}
+        }
+        if camino.Contains(s) {
+            return Valor.Error(Fallo.Ciclo);
+        }
+        let v = match self.celdas.Get(s) {
+            None => {
+                value: Valor.Vacio;
+            },
+            Some(Contenido.Fijo(v)) => {
+                value: v;
+            },
+            Some(Contenido.Calculado(_, f)) => {
+                edit camino.Push(s);
+                self.calculos += 1;
+                let r = edit self.Evaluar(f, edit camino);
+                edit camino.Pop();
+                value: match r {
+                    Ok(n) => {
+                        value: Valor.Numero(n);
+                    },
+                    Err(e) => {
+                        value: Valor.Error(e);
+                    }
+                };
+            }
+        };
+        edit self.valores.Set(s, v);
+        return v;
+    }
+
+    fn Valores(self: edit, f: view Formula, camino: edit Array<Sitio>) -> Result<Array<F64>, Fallo> {
+        match f {
+            Formula.Rango(a, b) => {
+                var salida: Array<F64> = [];
+                for fila in math.Min(a.fila, b.fila)..=math.Max(a.fila, b.fila) {
+                    for columna in math.Min(a.columna, b.columna)..=math.Max(a.columna, b.columna) {
+                        let v = edit self.Calcular(Sitio(columna, fila), edit camino);
+                        match v {
+                            Valor.Numero(n) => {
+                                edit salida.Push(n);
+                            },
+                            Valor.Error(e) => {
+                                return Err(e);
+                            },
+                            _ => {}
+                        }
+                    }
+                }
+                return Ok(salida);
+            },
+            _ => {
+                return Ok([edit self.Evaluar(f, edit camino)?]);
+            }
+        }
+    }
+
+    fn Evaluar(self: edit, f: view Formula, camino: edit Array<Sitio>) -> Result<F64, Fallo> {
+        match f {
+            Formula.Constante(n) => {
+                return Ok(n);
+            },
+            Formula.Celda(s) => {
+                return ANumero(edit self.Calcular(s, edit camino));
+            },
+            Formula.Rango(_, _) => {
+                return Err(Fallo.Sintaxis("un rango solo va dentro de una función"));
+            },
+            Formula.Operacion(signo, lados) => {
+                let a = edit self.Evaluar(lados[0], edit camino)?;
+                let b = edit self.Evaluar(lados[1], edit camino)?;
+                match signo {
+                    "+" => {
+                        return Ok(a + b);
+                    },
+                    "-" => {
+                        return Ok(a - b);
+                    },
+                    "*" => {
+                        return Ok(a * b);
+                    },
+                    _ => {
+                        if b == 0.0 {
+                            return Err(Fallo.DivisionPorCero);
+                        }
+                        return Ok(a / b);
+                    }
+                }
+            },
+            Formula.Funcion(nombre, argumentos) => {
+                var todos: Array<F64> = [];
+                for a in argumentos {
+                    for n in edit self.Valores(a, edit camino)? {
+                        edit todos.Push(n);
+                    }
+                }
+                return Resumir(nombre, todos);
+            }
+        }
+    }
+
+    fn Ver(self: edit, nombre: view String) -> Valor {
+        var camino: Array<Sitio> = [];
+        return match SitioDe(nombre) {
+            Some(s) => {
+                value: edit self.Calcular(s, edit camino);
+            },
+            None => {
+                value: Valor.Vacio;
+            }
+        };
+    }
+
+    fn Pintar(self: edit) -> String {
+        var sitios = self.celdas.Keys();
+        if sitios.IsEmpty() {
+            return "(vacía)";
+        }
+        edit sitios.Sort();
+        var columnas = 0;
+        var filas = 0;
+        for s in sitios {
+            columnas = math.Max(columnas, s.columna + 1);
+            filas = math.Max(filas, s.fila + 1);
+        }
+        var lineas: Array<String> = [];
+        for fila in 0..<filas {
+            var linea = "{fila + 1}".PadStart(3);
+            for columna in 0..<columnas {
+                let v = edit self.Ver(NombreDe(Sitio(columna, fila)));
+                edit linea.Append(" |{EnCelda(v)}");
+            }
+            edit lineas.Push(linea);
+        }
+        return text.Join(lineas, "\n");
+    }
+}
+
+fn Resumir(nombre: view String, xs: view Array<F64>) -> Result<F64, Fallo> {
+    var suma = 0.0;
+    for x in xs {
+        suma += x;
+    }
+    if nombre == "SUMA" {
+        return Ok(suma);
+    }
+    if nombre == "CUENTA" {
+        return Ok(F64(xs.Len()));
+    }
+    if xs.IsEmpty() {
+        return Err(Fallo.DivisionPorCero);
+    }
+    var mayor = xs[0];
+    var menor = xs[0];
+    for x in xs {
+        mayor = math.Max(mayor, x);
+        menor = math.Min(menor, x);
+    }
+    return match nombre {
+        "MEDIA" => {
+            value: Ok(suma / F64(xs.Len()));
+        },
+        "MAX" => {
+            value: Ok(mayor);
+        },
+        "MIN" => {
+            value: Ok(menor);
+        },
+        "RAIZ" => {
+            value: Ok(math.Sqrt(xs[0]));
+        },
+        _ => {
+            value: Err(Fallo.Sintaxis("no existe la función {nombre}"));
+        }
+    };
+}
+
+fn EnCelda(v: view Valor) -> String {
+    return match v {
+        Valor.Vacio => {
+            value: " ".Repeat(12);
+        },
+        Valor.Numero(n) => {
+            value: text.Fixed(n, 2).PadStart(12);
+        },
+        Valor.Texto(t) => {
+            value: t.PadEnd(12);
+        },
+        Valor.Error(Fallo.Ciclo) => {
+            value: "#CICLO".PadEnd(12);
+        },
+        Valor.Error(Fallo.DivisionPorCero) => {
+            value: "#DIV/0".PadEnd(12);
+        },
+        Valor.Error(_) => {
+            value: "#ERROR".PadEnd(12);
+        }
+    };
+}
+
+fn Abrir(contenido: view String) -> Hoja {
+    var hoja = NuevaHoja();
+    let lineas = contenido.Lines();
+    for fila in 0..<lineas.Len() {
+        let celdas = lineas[fila].Split(";");
+        for columna in 0..<celdas.Len() {
+            edit hoja.Poner(NombreDe(Sitio(columna, fila)), celdas[columna]);
+        }
+    }
+    return hoja;
+}
+
+fn Main() -> Result<(), app.Error> {
+    let contenido = match cli.Get(0) {
+        Some(ruta) => {
+            value: fs.ReadText(ruta)?;
+        },
+        None => {
+            value: text.Join(["Artículo;Precio;Unidades;Total", "Pan;1.2;10;=B2*C2", "Leche;0.95;24;=B3*C3", "Queso;12.5;2;=B4*C4", ";;Suma;=SUMA(D2:D4)", ";;IVA;=D5 * 0.21", ";;Media;=MEDIA(D2:D4)", "=A8;=1/0;=RAIZ(D5);=MAX(B2:B4, 3)"], "\n");
+        }
+    };
+    var hoja = Abrir(contenido);
+    Print(edit hoja.Pintar());
+    edit hoja.Poner("C2", "100");
+    Print("Con 100 panes: {edit hoja.Ver("D5")}, y {hoja.calculos} cálculos");
+    return Ok(());
+}
+
+fn TestSitios() {
+    AssertEq(SitioDe("b12"), Some(Sitio(1, 11)));
+    AssertEq(SitioDe("12"), None);
+    AssertEq(SitioDe("A0"), None);
+    AssertEq(NombreDe(Sitio(2, 0)), "C1");
+}
+
+fn TestFormulas() {
+    var h = NuevaHoja();
+    edit h.Poner("A1", "2");
+    edit h.Poner("A2", "=(A1 + 3) * -2");
+    edit h.Poner("A3", "=SUMA(A1:A2, 10)");
+    AssertEq(edit h.Ver("A2"), Valor.Numero(-10.0));
+    AssertEq(edit h.Ver("A3"), Valor.Numero(2.0));
+    edit h.Poner("A1", "=A3");
+    AssertEq(edit h.Ver("A2"), Valor.Error(Fallo.Ciclo));
+    edit h.Poner("B1", "=1 +");
+    AssertEq(edit h.Ver("B1"), Valor.Error(Fallo.Sintaxis("falta un valor")));
+    edit h.Poner("B1", "hola");
+    edit h.Poner("B2", "=B1");
+    AssertEq(edit h.Ver("B2"), Valor.Error(Fallo.NoEsNumero("hola")));
+}
+
+fn TestNoRepiteCalculos() {
+    // Cada celda depende dos veces de la anterior: sin guardar valores serían 2 elevado a 25.
+    var h = NuevaHoja();
+    edit h.Poner("A1", "1");
+    for i in 2..=26 {
+        edit h.Poner("A{i}", "=A{i - 1} + A{i - 1}");
+    }
+    AssertEq(edit h.Ver("A26"), Valor.Numero(33554432.0));
+    AssertEq(h.calculos, 25);
+}

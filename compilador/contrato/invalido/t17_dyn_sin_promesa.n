@@ -1,0 +1,7 @@
+// T17, P05. Lo que el trait no promete, puede pasar: aunque hoy ningún tipo reserve.
+//! NX-E0412 `no_alloc`
+trait Forma { fn Area(self: view) -> I64; }
+struct Cuadro { lado: I64; }
+impl Forma for Cuadro { fn Area(self: view) -> I64 { return self.lado * self.lado; } }
+fn Total(xs: view Array<dyn Forma>) -> I64 with no_alloc { var t = 0; for x in xs { t += x.Area(); } return t; }
+fn Main() { Print(Total([Cuadro(2)])); }

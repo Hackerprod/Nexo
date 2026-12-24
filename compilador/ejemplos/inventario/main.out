@@ -1,0 +1,13 @@
+== Categoria.Libro (445.00 €)
+* Ficciones, edición de bolsillo   30 x     9.90
+* Rayuela                 8 x    18.50
+== Categoria.Ropa(invierno) (360.00 €)
+* Abrigo                  3 x   120.00
+== Categoria.Comida (280.00 €)
+* Café molido            40 x     4.25
+* Queso curado            8 x    13.75
+== Categoria.Ropa(verano) (199.75 €)
+* Camisa "lino"           5 x    39.95
+-- Rechazados
+  Abrigo: piden 9 y quedan 3
+Total: 1284.75 €

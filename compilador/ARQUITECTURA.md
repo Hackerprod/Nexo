@@ -14,6 +14,7 @@ fuente .n -> lex -> parse (AST) -> check + lower (nombres, tipos, monomorfizaci�
 | `src/ir.rs` | La IR y sus reglas. Es el contrato entre las partes | lenguaje |
 | `src/lex.rs`, `parse.rs`, `check.rs`, `lower.rs` y `lower/`, `own.rs`, `interp.rs` | Lenguaje e intérprete | lenguaje |
 | `src/derive.rs`, `hooks.rs`, `constants.rs` | `@derive`, comportamiento propio de un tipo, constantes | lenguaje |
+| `src/dynamic.rs`, `lower/dynamic.rs` | `dyn`: qué traits valen, qué tipos lleva y las funciones que miran cuál | lenguaje |
 | `src/split.rs`, `std/table.n` | Tablas por columnas | lenguaje |
 | `src/fmt.rs`, `naming.rs`, `rename.rs`, `contracts.rs` | `nexo fmt`, la convención de nombres, `--fix-names` y `--add-contracts` | herramientas |
 | `src/cost.rs` | `nexo check --costs`: dónde reserva cada función y con qué certeza | lenguaje |
@@ -51,6 +52,21 @@ En un `unsafe mod`, `@extern` nombra una función de C y no una de la biblioteca
 `src/cgen/foreign.rs` convierte los argumentos y escribe, por cada closure, la función de C que la llama. Un puntero de C
 es `TyDef::Handle`: con `close` es un recurso, y al cerrarse libera las closures que C se guardó con él. El intérprete no
 llega a C: `nexo run` compila y ejecuta.
+
+## Módulos de Python
+
+`python.rs` elige qué se exporta (lo `pub` del archivo principal) en cuanto hay firmas, y rechaza lo que no puede cruzar con
+los demás errores. `cgen/python.rs` escribe por cada función la de C que la llama, y `rt/nx_python.h` tiene lo común. Se decidió:
+
+- **Sin cabeceras de Python.** Se declaran las cuarenta y pocas funciones que se usan, todas de la ABI estable de 3.11. En Linux
+  son símbolos débiles, para que el enlazador siga avisando de lo que falte en una librería de C. En Windows se buscan en la DLL
+  que llamó a `PyInit_…`, y así no hace falta `python3.lib`.
+- **Todo se copia**, y se convierte antes de entrar en Nexo: convertir puede ejecutar código de Python.
+- **La pila es la del hilo de Python** que llama, no los 256 MB de un ejecutable. Se mira una vez por hilo.
+- **La salida va a `sys.stdout`**, y escribir ahí puede dar paso a otro hilo que entre en el módulo. `nx_out` guarda y repone lo
+  que es de la llamada. No se suelta el GIL en ningún otro sitio: el contador de los textos no es atómico.
+- Un valor por defecto, aunque sea un literal, se pide con la función de su constante.
+- El texto de un `Err` lo da una función de la IR (`text_of`), porque puede ser un `Format` del programa.
 
 ## Formateador
 
@@ -186,6 +202,14 @@ abiertas se sigue leyendo aunque ya haya un error, para que el resto de una func
 - `Close`, `Equals`, `Compare`, `Hash` y `Format` propios: la bajada escribe siempre la instrucción estructural (`Drop`,
   `Eq`…), y `hooks.rs` la cambia por una llamada donde el tipo, o algo de dentro, lo define. Los motores no saben de traits.
 - Un tipo con `Close` lleva la marca `close` en su `TyDef`: guarda si sigue vivo, y así se cierra una sola vez.
+- `Ty::Dyn` lleva sus cotas y contesta a `bounds_of` como un parámetro de tipo, así que casi todo el comprobador lo trata
+  sin saberlo. Al ejecutar es un `TyDef::Enum` con una variante por cada tipo que el programa convierte a él: el programa se
+  conoce entero, y no hace falta ni tabla de despacho ni reservar. `MakeEnum` convierte y `Wrap` presta, montando el enum
+  alrededor de un valor que sigue siendo de otro.
+- Una llamada a un `dyn` va a una función de `dynamic.rs` que mira la variante. Esas funciones se hacen al final y se rehacen
+  mientras aparezcan tipos nuevos, porque bajar un método puede traer más. Sus efectos no salen de su cuerpo, sino de lo que
+  promete el trait: si no, un tipo nuevo en un archivo rompería una promesa en otro.
+- En la consola cada tipo conserva su número de una entrada a la siguiente (`Dyns::order`): un valor vivo solo sabe ese número.
 
 ## Tablas y regiones
 
@@ -222,6 +246,7 @@ forma que cada instrucción compruebe al ejecutarse lo que se dijo de ella, y `t
 | Archivo | Qué comprueba |
 |---|---|
 | `tests/contrato.rs` | Cada regla de `CONTRATO.md`, con los programas de `contrato/` |
+| `tests/python.rs` | El módulo de Python, con cada Python que haya en el equipo |
 | `tests/compatibilidad.rs` | Lo que una versión publicada aceptaba sigue dando lo mismo |
 | `tests/pruebas.rs` | `nexo test`: qué encuentra, qué dice y cómo aísla |
 | `tests/paquetes.rs` | Proyectos: cada orden, los errores de `nexo.toml` y cuándo cambia `nexo.lock` |

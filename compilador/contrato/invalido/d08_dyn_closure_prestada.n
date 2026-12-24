@@ -1,0 +1,7 @@
+// D08, D11. Lo que se guarda en un `dyn` no puede prestar variables.
+//! NX-E1104 `fn [view k](x: view I64) { return x + k; }`
+fn Main() {
+    var k = 1;
+    let f: dyn (Call(view I64) -> I64) = fn [view k](x: view I64) { return x + k; };
+    Print(f(1));
+}

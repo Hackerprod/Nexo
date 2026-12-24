@@ -1,0 +1,5 @@
+// D08. Una función del trait que no actúa sobre un valor no se puede llamar en un `dyn`.
+//! NX-E1503 `dyn Forma`
+trait Forma { fn Nueva() -> I64; }
+fn F(x: view dyn Forma) { }
+fn Main() { }

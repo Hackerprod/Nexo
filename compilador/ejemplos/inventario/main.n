@@ -1,0 +1,32 @@
+// Inventario de una tienda: lee un CSV de artículos y otro de movimientos y saca un informe.
+mod csv;
+mod modelo;
+mod informe;
+
+use std.app;
+use std.cli;
+use std.fs;
+use modelo.{Almacen, Articulo, Movimiento};
+
+fn Cargar(carpeta: view String) -> Result<Almacen, app.Error> {
+    var almacen = modelo.Vacio();
+    let articulos = csv.Leer(fs.ReadText("{carpeta}/articulos.csv")?)?;
+    for fila in articulos.Filas {
+        edit almacen.Alta(modelo.ArticuloDe(fila)?)?;
+    }
+    let movimientos = csv.Leer(fs.ReadText("{carpeta}/movimientos.csv")?)?;
+    for fila in movimientos.Filas {
+        edit almacen.Aplicar(modelo.MovimientoDe(fila)?)?;
+    }
+    return Ok(almacen);
+}
+
+fn Main() -> Result<(), app.Error> {
+    let carpeta = cli.Get(0).Or("datos");
+    let almacen = Cargar(carpeta)?;
+    Print(informe.Texto(almacen));
+    if cli.Args().Contains("--guardar") {
+        fs.WriteText("{carpeta}/informe.csv", informe.Csv(almacen))?;
+    }
+    return Ok(());
+}

@@ -1,0 +1,5 @@
+// D08. Un método con tipos propios no cabe en un `dyn`: no hay una sola versión de él.
+//! NX-E1503 `dyn Forma`
+trait Forma { fn Poner<T: Format>(self: view, x: view T) -> String; }
+fn F(x: view dyn Forma) { }
+fn Main() { }

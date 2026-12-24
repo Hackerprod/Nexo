@@ -88,7 +88,14 @@ impl Lower<'_> {
 
     fn test(&mut self, pat: &Pattern, p: &Place, ty: T, fails: &mut Vec<usize>, binds: &mut Vec<Bind>) -> Out<Pt> {
         let s = pat.span;
-        let wrong = |l: &Self, what: &str| l.err(s, "NX-E0102", format!("este patrón es de {what} y el valor es `{}`", l.n(ty)));
+        let wrong = |l: &Self, what: &str| {
+            let d = l.diag(s, "NX-E0102", format!("este patrón es de {what} y el valor es `{}`", l.n(ty)));
+            Err(if let Ty::Adt(a, _) = l.c.types.get(ty) && let AdtBody::Enum(vs) = &l.c.adts[*a].decl.body {
+                let short = [l.c.option, l.c.result].contains(a);
+                let name = |v: &Variant| format!("{}{}{}", if short { String::new() } else { format!("{}.", l.c.adts[*a].decl.name.name) }, v.name.name, if v.payload.is_empty() { "" } else { "(…)" });
+                d.help(format!("sus casos son {}", vs.iter().map(name).collect::<Vec<_>>().join(", ")))
+            } else { d })
+        };
         Ok(match &pat.kind {
             PatKind::Any => Pt::Any,
             PatKind::Unit => { if ty != UNIT && ty != NEVER { return wrong(self, "`()`"); } Pt::Any }
