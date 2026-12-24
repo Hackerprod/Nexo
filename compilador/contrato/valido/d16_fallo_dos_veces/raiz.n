@@ -1,5 +1,8 @@
 // D16. Un sitio con valor no se vuelve a llenar.
 //x 101
-//~ fallo: el sitio 1 ya tiene un valor en baja.n:5:5
+//~ fallo: el sitio 1 ya tiene un valor en baja.n:6:5
 unsafe mod baja;
-fn Main() { baja.Probar(); }
+
+fn Main() {
+    baja.Probar();
+}

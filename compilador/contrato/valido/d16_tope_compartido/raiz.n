@@ -2,4 +2,7 @@
 //> true false
 //> true 96 96 100
 unsafe mod baja;
-fn Main() { baja.Probar(); }
+
+fn Main() {
+    baja.Probar();
+}

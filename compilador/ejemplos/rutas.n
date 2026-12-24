@@ -24,7 +24,7 @@ extend Cola<T> {
         return self.elementos.Len();
     }
 
-    fn Meter(self: edit, valor: move T) {
+    fn Meter(self: edit, valor: move T) retains(valor, in: self) {
         edit self.elementos.Push(move valor);
         var i = self.elementos.Len() - 1;
         while i > 0 {

@@ -411,9 +411,9 @@ static inline nx_u8s nx_text_to_bytes(const nx_str *s) {
     }
     return out;
 }
-static inline int64_t nx_text_of_bytes(const nx_u8s *bytes, nx_str *out) {
+static inline int64_t nx_text_of_bytes(nx_u8v bytes, nx_str *out) {
     nx_sb b = {0};
-    if (bytes->n) nx_sb_put(&b, (const char *)bytes->p, bytes->n);
+    if (bytes.n) nx_sb_put(&b, (const char *)bytes.p, bytes.n);
     return nx_text_read(&b, false, out);
 }
 

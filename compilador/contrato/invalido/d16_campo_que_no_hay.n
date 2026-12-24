@@ -1,0 +1,5 @@
+// D16 C03. Se pregunta por un campo que existe.
+//! NX-E1402 `mem.OffsetOf<P>("y")`
+use std.mem;
+struct P { x: I64; }
+fn Main() { Print(mem.OffsetOf<P>("y")); }

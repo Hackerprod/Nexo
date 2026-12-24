@@ -1,0 +1,11 @@
+// D16 C07. Un entero atómico que se desborda para el programa, como los demás.
+//x 101
+//> 2
+//~ fallo: desbordamiento al restar en d16_fallo_atomico_desborda.n:10:5
+use std.atomic;
+
+fn Main() {
+    let a = atomic.New<U32>(2);
+    Print(a.FetchSub(2));
+    a.FetchSub(1);
+}

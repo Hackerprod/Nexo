@@ -2,58 +2,127 @@ use std.mem;
 use std.mem.RawAllocation;
 use std.task;
 
-pub struct Nodo { v: I64; hijos: RawAllocation<Nodo>; }
-pub enum Arbol { Hoja, Rama(RawAllocation<Arbol>, I64) }
-pub struct Punto { x: I64; ns: List<I64>; nombre: String; }
+pub struct Nodo {
+    v: I64;
+    hijos: RawAllocation<Nodo>;
+}
+
+pub enum Arbol {
+    Hoja,
+    Rama(RawAllocation<Arbol>, I64)
+}
+
+pub struct Punto {
+    x: I64;
+    ns: List<I64>;
+    nombre: String;
+}
 
 fn Suma(n: view Nodo) -> I64 {
     var s = n.v;
-    for i in 0..<mem.Capacity(n.hijos) { if mem.IsLive(n.hijos, i) { s += Suma(n.hijos[i]); } }
+    for i in 0..<mem.Capacity(n.hijos) {
+        if mem.IsLive(n.hijos, i) {
+            s += Suma(n.hijos[i]);
+        }
+    }
     return s;
 }
+
 fn Hacer(p: view I64) -> Nodo {
-    if p == 0 { return Nodo(v: 1, hijos: mem.Empty<Nodo>()); }
+    if p == 0 {
+        return Nodo(v: 1, hijos: mem.Empty<Nodo>());
+    }
     var h = mem.Allocate<Nodo>(3);
     mem.Init(edit h, 0, Hacer(p - 1));
     mem.Init(edit h, 2, Hacer(p - 1));
     return Nodo(v: p, hijos: move h);
 }
+
 gen fn Trozos(n: view I64) -> I64 {
     var b = mem.Allocate<String>(n);
-    for i in 0..<n { mem.Init(edit b, i, "t{i}"); yield b[i].ByteLen(); }
+    for i in 0..<n {
+        mem.Init(edit b, i, "t{i}");
+        yield b[i].ByteLen();
+    }
     yield 100 + b[n - 1].ByteLen();
 }
-fn Sumar(b: view RawAllocation<I64>) -> I64 { return b[0] + b[1]; }
-fn Cambia(x: edit I64) { x += 10; }
-async fn Lejos(b: move RawAllocation<I64>) -> I64 { return Sumar(b); }
+
+fn Sumar(b: view RawAllocation<I64>) -> I64 {
+    return b[0] + b[1];
+}
+
+fn Cambia(x: edit I64) {
+    x += 10;
+}
+
+async fn Lejos(b: move RawAllocation<I64>) -> I64 {
+    return Sumar(b);
+}
 
 pub async fn Todo() {
     let n = Hacer(4);
     Print(Suma(n));
     var b = mem.Allocate<Punto>(2);
     mem.Init(edit b, 1, Punto(x: 1, ns: [1, 2, 3], nombre: "a"));
-    b[1].x = 5; b[1].ns[2] = 9; Push(edit b[1].ns, 4); b[1].nombre = "{b[1].nombre}z";
-    Cambia(edit b[1].x); Cambia(edit b[1].ns[0]);
-    for x in b[1].ns { Print(x); }
-    for edit x in b[1].ns { x += 1; }
-    Print(b[1].ns); Print(b[1].nombre); Print(b[1].x);
+    b[1].x = 5;
+    b[1].ns[2] = 9;
+    Push(edit b[1].ns, 4);
+    b[1].nombre = "{b[1].nombre}z";
+    Cambia(edit b[1].x);
+    Cambia(edit b[1].ns[0]);
+    for x in b[1].ns {
+        Print(x);
+    }
+    for edit x in b[1].ns {
+        x += 1;
+    }
+    Print(b[1].ns);
+    Print(b[1].nombre);
+    Print(b[1].x);
     let viejo = Replace(edit b[1], Punto(x: 7, ns: [], nombre: "q"));
-    Print(viejo.nombre); Print(b[1].nombre);
+    Print(viejo.nombre);
+    Print(b[1].nombre);
     var o = mem.Allocate<Option<String>>(1);
     mem.Init(edit o, 0, Some("hola"));
-    match o[0] { Some(s) => { Print(s); }, None => { Print("nada"); } }
+    match o[0] {
+        Some(s) => {
+            Print(s);
+        },
+        None => {
+            Print("nada");
+        }
+    }
     let t = mem.Take(edit o, 0);
-    Print(t.IsSome()); Print(mem.IsLive(o, 0));
-    for k in Trozos(12) { Print(k); if k == 3 { break; } }
+    Print(t.IsSome());
+    Print(mem.IsLive(o, 0));
+    for k in Trozos(12) {
+        Print(k);
+        if k == 3 {
+            break;
+        }
+    }
     var w = mem.Allocate<I64>(2);
-    mem.Init(edit w, 0, 4); mem.Init(edit w, 1, 5);
+    mem.Init(edit w, 0, 4);
+    mem.Init(edit w, 1, 5);
     region r(capacity: 0, executor: migrable) {
         let h = r.Spawn(Lejos(move w));
-        match await move h { Completed(v) => { Print(v); }, Cancelled => { } }
+        match await move h {
+            Completed(v) => {
+                Print(v);
+            },
+            Cancelled => {}
+        }
     }
     let mata = mem.Allocate<Arbol>(1);
     let a = Arbol.Rama(move mata, 3);
-    match a { Arbol.Rama(_, k) => { Print(k); }, Arbol.Hoja => {} }
-    let c = fn(i: view I64) -> I64 { return b[1].x + i; };
+    match a {
+        Arbol.Rama(_, k) => {
+            Print(k);
+        },
+        Arbol.Hoja => {}
+    }
+    let c = fn(i: view I64) -> I64 {
+        return b[1].x + i;
+    };
     Print(c(3));
 }

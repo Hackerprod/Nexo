@@ -90,6 +90,7 @@ impl Lower<'_> {
             let v = if *mode == Mode::View && matches!(self.c.types.get(*pt), Ty::List(_)) && self.regional(v.ty).is_some() { self.list_in(v) } else { v };
             if matches!(self.c.types.get(v.ty), Ty::Closure(_) | Ty::Param(..)) { self.given.push((v.ty, e.span)); }
             let mut v = v;
+            if let Some(t) = known && self.c.is_slice(t) && v.ty != t { v = self.fit(v, t, e.span)?; }
             if let Some(t) = known && v.ty != t && self.c.is_dyn(t) {
                 if *mode == Mode::View {
                     self.suits(&v, t, e.span)?;

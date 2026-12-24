@@ -1,0 +1,11 @@
+use std.mem;
+
+pub fn Probar() {
+    let a = mem.Disown(mem.Allocate<I64>(2));
+    Drop(mem.Adopt(a));
+    let b = mem.Disown(mem.Allocate<I64>(5));
+    Print(b.View(fn(x: view mem.RawAllocation<I64>) -> I64 {
+        return mem.Capacity(x);
+    }));
+    Drop(mem.Adopt(a));
+}

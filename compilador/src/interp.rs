@@ -104,6 +104,8 @@ struct Machine<'p, 'h> {
     tasks: HashMap<i64, V>,
     /// Donde va el resultado de lo que no da nada.
     sink: Box<V>,
+    /// Los bloques que nadie tiene.
+    loose: std::cell::RefCell<crate::raw::Loose<V>>,
 }
 
 /// Valor ya calculado.
@@ -122,7 +124,7 @@ pub fn evaluate(p: &Program, f: F) -> Result<Lit, Failed> {
         p,
         drops: (0..p.types.len()).map(|t| p.needs_drop(t as T)).collect(),
         resources: false,
-        host: &mut host, strings: HashMap::new(), fixed: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: CONST_FUEL, frames: CONST_FRAMES, paused: None, tasks: HashMap::new(), sink: Box::new(V::Nil),
+        host: &mut host, strings: HashMap::new(), fixed: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: CONST_FUEL, frames: CONST_FRAMES, paused: None, tasks: HashMap::new(), sink: Box::new(V::Nil), loose: Default::default(),
     };
     let (mut result, mut at) = (V::Nil, Loc::default());
     let r = m.execute(f, &mut result, &mut at, &mut vec![]);
@@ -147,7 +149,7 @@ pub fn run(p: &Program, host: &mut Host) -> i32 {
         p,
         drops: (0..p.types.len()).map(|t| p.needs_drop(t as T)).collect(),
         resources: p.types.iter().any(|t| matches!(t, TyDef::Resource(_))),
-        host, strings: HashMap::new(), fixed: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: u64::MAX, frames: MAX_FRAMES, paused: None, tasks: HashMap::new(), sink: Box::new(V::Nil),
+        host, strings: HashMap::new(), fixed: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: u64::MAX, frames: MAX_FRAMES, paused: None, tasks: HashMap::new(), sink: Box::new(V::Nil), loose: Default::default(),
     };
     let (mut result, mut at) = (V::Nil, Loc::default());
     let mut stack = vec![];
@@ -221,7 +223,7 @@ pub fn resume(p: &Program, host: &mut Host, slots: &mut Slots, vars: &[L], keep:
         p,
         drops: (0..p.types.len()).map(|t| p.needs_drop(t as T)).collect(),
         resources: p.types.iter().any(|t| matches!(t, TyDef::Resource(_))),
-        host, strings: HashMap::new(), fixed: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: u64::MAX - 1, frames: MAX_FRAMES, paused: None, tasks: HashMap::new(), sink: Box::new(V::Nil),
+        host, strings: HashMap::new(), fixed: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: u64::MAX - 1, frames: MAX_FRAMES, paused: None, tasks: HashMap::new(), sink: Box::new(V::Nil), loose: Default::default(),
     };
     for (l, slot) in vars.iter().zip(&slots.0) {
         let t = main.locals[*l as usize].ty;
@@ -429,7 +431,7 @@ impl<'p> Machine<'p, '_> {
                     let (at, _) = self.place(&f, func, p)?;
                     let get = |o: &Opnd| match o { Opnd::Const(Const::Int(x)) => *x as usize, Opnd::Local(x) => int(unsafe { &*l(x) }) as usize, _ => unreachable!("límite") };
                     // SAFETY: los límites se comprobaron antes, y lo que se mira no se mueve mientras exista la vista.
-                    let first = match unsafe { &mut *at } { V::A(items) => items.as_mut_ptr(), V::W(p, _) => *p, _ => std::ptr::null_mut() };
+                    let first = match unsafe { &mut *at } { V::A(items) => items.as_mut_ptr(), V::W(p, _) => *p, V::M(b) => b.first(), _ => std::ptr::null_mut() };
                     set!(d, V::W(first.wrapping_add(get(a)), get(n)))
                 }
                 // El struct montado vive en el propio local.
@@ -464,13 +466,28 @@ impl<'p> Machine<'p, '_> {
                 }
                 Inst::Raw(d, op, p, v) => {
                     // De este lugar solo interesa el tipo.
-                    if let (RawOp::Size | RawOp::Align, Some(p)) = (op, p) {
-                        let (size, align) = layout(&self.p.types, func.locals[p.base as usize].ty);
-                        set!(d, V::I(if *op == RawOp::Size { size } else { align } as i64));
+                    if op.of_type() && let Some(p) = p {
+                        let t = func.locals[p.base as usize].ty;
+                        let (size, align) = layout(&self.p.types, t);
+                        set!(d, V::I(match op { RawOp::Size => size, RawOp::Align => align, RawOp::Offset(i) => offset(&self.p.types, t, *i), _ => unreachable!() } as i64));
                         continue;
                     }
-                    let Some(p) = p else { set!(d, V::M(Box::default())); continue };
+                    let Some(p) = p else { set!(d, if *op == RawOp::Empty { V::M(Box::default()) } else { V::I(0) }); continue };
                     let (place, t) = self.place(&f, func, p)?;
+                    if let TyDef::Int(_) = self.def(t) {
+                        let mut arg = |i: usize| self.val(&f, func, &v[i], t);
+                        let old = int(unsafe { &*place });
+                        let new = match op {
+                            RawOp::AtomLoad => None,
+                            RawOp::AtomStore => Some(arg(0)),
+                            RawOp::AtomCas => (int(&arg(0)) == old).then(|| arg(1)),
+                            RawOp::AtomAdd | RawOp::AtomSub => { let x = arg(0); Some(self.binary(if *op == RawOp::AtomAdd { Bin::Add } else { Bin::Sub }, V::I(old), x, t)?) }
+                            _ => unreachable!("atómico"),
+                        };
+                        if let Some(x) = new { unsafe { *place = x } }
+                        set!(d, V::I(if *op == RawOp::AtomStore { 0 } else { old }));
+                        continue;
+                    }
                     let TyDef::Raw(e) = self.def(t) else { unreachable!("bloque") };
                     let mut ops = vec![];
                     for (i, o) in v.iter().enumerate() { let t = if *op == RawOp::Init && i == 1 { *e } else { self.opnd_type(func, o) }; ops.push(self.val(&f, func, o, t)); }
@@ -904,9 +921,15 @@ impl<'p> Machine<'p, '_> {
             RawOp::Filled => V::I(b.filled()),
             RawOp::Init => { let i = n(); let v = ops.next().expect("operando"); if let Err(m) = b.init(i, v) { return fail(m); } V::I(0) }
             RawOp::Take => match b.take(n()) { Ok(v) => v, Err(m) => return fail(m) },
+            RawOp::Span => { let (a, z) = (n(), n()); if let Err(m) = b.span(a, z) { return fail(m); } V::I(0) }
             RawOp::Source => V::I(b.source),
             RawOp::Mark => { let k = n(); if b.cap > 0 { b.source = k; } V::I(0) }
-            RawOp::Empty | RawOp::Size | RawOp::Align => unreachable!("sin bloque"),
+            RawOp::Disown => V::I(self.loose.borrow_mut().add(b)),
+            RawOp::Age => V::I(self.loose.borrow().age(n())),
+            RawOp::Adopt => { let (i, age) = (n(), n()); if let Err(m) = self.loose.borrow_mut().adopt(b, i, age) { return fail(m); } V::I(0) }
+            RawOp::Lend(edit) => { let (i, age) = (n(), n()); if let Err(m) = self.loose.borrow_mut().lend(b, i, age, edit) { return fail(m); } V::I(0) }
+            RawOp::Return(edit) => { let i = n(); self.loose.borrow_mut().back(b, i, edit); V::I(0) }
+            _ => unreachable!("sin bloque"),
         }, false))
     }
 
@@ -1137,6 +1160,7 @@ impl<'p> Machine<'p, '_> {
                 TyDef::Int(IntKind::U8) => Ext::Bytes(items.iter().map(|v| int(v) as u8).collect()),
                 _ => Ext::Ints(items.iter().map(int).collect()),
             },
+            (v @ (V::A(_) | V::W(..)), TyDef::Slice(_)) => Ext::Bytes(items(&v).iter().map(|v| int(v) as u8).collect()),
             // Un lugar vacío que la externa va a llenar.
             (_, TyDef::String) => Ext::Str(Rc::default()),
             (_, TyDef::List(e)) => match self.def(*e) { TyDef::String => Ext::Strs(vec![]), TyDef::Int(IntKind::U8) => Ext::Bytes(vec![]), _ => Ext::Ints(vec![]) },

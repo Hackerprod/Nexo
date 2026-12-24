@@ -8,7 +8,7 @@ use std.persistent.PersistentMap;
 
 pub trait Tabla<V> {
     fn Leer(self: view, clave: view I64) -> Option<V>;
-    fn Poner(self: edit, clave: view I64, valor: move V);
+    fn Poner(self: edit, clave: view I64, valor: move V) retains(valor, in: self);
     fn Quitar(self: edit, clave: view I64) -> Option<V>;
     fn Claves(self: view) -> List<I64>;
 }
@@ -26,7 +26,7 @@ impl<V: Copy> Tabla<V> for EnMapa<V> {
     fn Leer(self: view, clave: view I64) -> Option<V> {
         return self.valores.Get(clave);
     }
-    fn Poner(self: edit, clave: view I64, valor: move V) {
+    fn Poner(self: edit, clave: view I64, valor: move V) retains(valor, in: self) {
         edit self.valores.Set(clave, move valor);
     }
     fn Quitar(self: edit, clave: view I64) -> Option<V> {
@@ -50,7 +50,7 @@ impl<V: Copy> Tabla<V> for EnVersiones<V> {
     fn Leer(self: view, clave: view I64) -> Option<V> {
         return self.valores.Get(clave);
     }
-    fn Poner(self: edit, clave: view I64, valor: move V) {
+    fn Poner(self: edit, clave: view I64, valor: move V) retains(valor, in: self) {
         edit self.valores.Set(clave, move valor);
     }
     fn Quitar(self: edit, clave: view I64) -> Option<V> {

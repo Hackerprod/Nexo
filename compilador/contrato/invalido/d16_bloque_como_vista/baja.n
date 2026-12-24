@@ -1,0 +1,3 @@
+use std.mem;
+fn S(xs: view Slice<I64>) { }
+pub fn Probar() { let b = mem.Allocate<I64>(4); S(b); }

@@ -1,6 +1,9 @@
 // D16. Si no hay memoria se sabe: con `Try`, un error; sin él, el programa acaba.
 //x 101
 //> true
-//~ fallo: no queda memoria para 1000000000000000000 valores de 8 bytes en baja.n:4:13
+//~ fallo: no queda memoria para 1000000000000000000 valores de 8 bytes en baja.n:5:13
 unsafe mod baja;
-fn Main() { baja.Probar(); }
+
+fn Main() {
+    baja.Probar();
+}

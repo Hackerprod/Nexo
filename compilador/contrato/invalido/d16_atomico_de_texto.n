@@ -1,0 +1,4 @@
+// D16 C07. Solo son atómicos los enteros de 32 y 64 bits.
+//! NX-E1501 `atomic.New("a")`
+use std.atomic;
+fn Main() { let a = atomic.New("a"); }

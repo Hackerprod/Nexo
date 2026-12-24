@@ -420,6 +420,8 @@ impl Walk<'_> {
     fn expr(&mut self, e: &Expr) {
         match &e.kind {
             ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Unit => {}
+            // `mem.OffsetOf<P>("x")`: el nombre de un campo, entre comillas.
+            ExprKind::Str(ps) if let [StrPart::Text(n)] = ps.as_slice() && let Some(t) = self.noted(Span { start: e.span.start + 1, end: e.span.end.saturating_sub(1) }) => self.put(n, Span { start: e.span.start + 1, end: e.span.end - 1 }, t),
             ExprKind::Str(ps) => for p in ps { if let StrPart::Hole(e) = p { self.expr(e); } },
             ExprKind::Name(n) => {
                 let known = self.vars.iter().rev().chain(self.types.iter().rev()).find(|x| x.0 == *n).map(|x| x.1.clone());

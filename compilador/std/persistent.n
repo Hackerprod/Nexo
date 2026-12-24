@@ -75,6 +75,19 @@ fn Change<T: Copy, F: CallMut(edit T) -> ()>(node: edit Shared<Node<T>>, span: v
     }
 }
 
+fn Place<T: Copy>(node: edit Shared<Node<T>>, span: view I64, index: view I64, value: move T) retains(value, in: node) {
+    with node.PrepareUnique() as n {
+        match edit n {
+            Node.Leaf(edit items) => {
+                items[index] = move value;
+            },
+            Node.Branch(edit kids) => {
+                Place(edit kids[index / span], span / width, index % span, move value);
+            }
+        }
+    }
+}
+
 fn Cut<T: Copy>(node: edit Shared<Node<T>>) -> Option<T> {
     with node.PrepareUnique() as n {
         match edit n {
@@ -158,18 +171,9 @@ extend PersistentList<T> {
         }
         return out;
     }
-    pub fn Set(self: edit, index: view I64, value: move T) from(self) retains(value, in: self) {
+    pub fn Set(self: edit, index: view I64, value: move T) retains(value, in: self) {
         self.Check(index);
-        var new = Some(move value);
-        var put = fn [edit new](x: edit T) {
-            match Replace(edit new, None) {
-                Some(move v) => {
-                    x = move v;
-                },
-                None => {}
-            }
-        };
-        Change(edit self.root, self.span, index, edit put);
+        Place(edit self.root, self.span, index, move value);
     }
     // Pasa el elemento a `action` para que lo cambie en su sitio.
     pub fn Edit<F: CallMut(edit T) -> ()>(self: edit, index: view I64, action: move F) {
@@ -182,7 +186,7 @@ extend PersistentList<T> {
             Fail("índice {index} fuera de rango (longitud {self.count})");
         }
     }
-    pub fn ToList(self: view) -> List<T> {
+    pub fn ToList(self: view) -> List<T> from(self) {
         var out: List<T> = [];
         Collect(self.root, edit out);
         return out;
@@ -232,7 +236,7 @@ fn At<T: Copy>(node: view Shared<Node<T>>, span: view I64, index: view I64) -> T
 
 impl<T: Copy> Index<I64> for PersistentList<T> {
     type Output = T;
-    fn Index(self: view, key: view I64) -> T from(self) {
+    fn Index(self: view, key: view I64) -> T {
         self.Check(key);
         return At(self.root, self.span, key);
     }
@@ -268,7 +272,7 @@ pub struct ListItems<T: Copy> {
 
 impl<T: Copy> Iterator for ListItems<T> {
     type Item = T;
-    fn Next(self: edit) -> Option<T> from(self) {
+    fn Next(self: edit) -> Option<T> {
         if self.at == self.list.count {
             return None;
         }

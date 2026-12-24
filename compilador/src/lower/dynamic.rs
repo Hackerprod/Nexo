@@ -10,8 +10,7 @@ impl Lower<'_> {
         if v.ty == t || v.ty == NEVER || !self.c.is_dyn(t) { self.expect(&v, t, s)?; return Ok(v); }
         self.suits(&v, t, s)?;
         let ty = v.ty;
-        if self.c.is_slice(ty) { return self.no_refs(ty, s, ""); }
-        if self.c.has_refs(ty) { return self.err(s, "NX-E1104", format!("esta closure presta variables, y un `{}` puede durar más que ellas", self.n(t))).help2("captura con `copy` o `move`; o préstala a una función que reciba `view dyn …`"); }
+        if self.c.has_refs(ty) { return self.err(s, "NX-E1104", format!("esto mira algo que es de otro, y un `{}` puede durar más", self.n(t))).help2("en una closure, captura con `copy` o `move`; de una vista, guarda una copia; o préstalo a una función que reciba `view dyn …`"); }
         if self.c.region_in(ty, &|_| true).is_some() { return self.err(s, "NX-E1104", format!("`{}` vive en una región, y un `{}` puede durar más que ella", self.n(ty), self.n(t))).help2("saca una copia con `ToList()`"); }
         let o = self.own(v, s)?;
         self.release(&o);

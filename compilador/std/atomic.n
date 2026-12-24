@@ -1,0 +1,40 @@
+// Un número que cambian varias tareas a la vez, aunque vayan en otros hilos, sin abrir nada ni esperar.
+//
+//     let vistos = atomic.New(0)
+//     vistos.FetchAdd(1)          // desde cualquier tarea que tenga una copia
+//     Print(vistos.Load())
+//
+// Copiarlo da otra puerta al mismo número. Vale con `I32`, `I64`, `U32` y `U64`. Todas las operaciones van en un solo orden, el
+// mismo para todos los hilos. Para cambiar más de un dato a la vez hace falta un `task.Mutex`.
+use std.task;
+
+// Los números que pueden ser atómicos.
+pub trait Word { }
+impl Word for I32 { }
+impl Word for I64 { }
+impl Word for U32 { }
+impl Word for U64 { }
+
+pub struct Atomic<T: Word and Copy> { cell: task.Mutex<T>; }
+
+@extern("atomic_load") fn RawLoad<T: Copy>(cell: view task.Mutex<T>) -> T;
+@extern("atomic_store") fn RawStore<T: Copy>(cell: view task.Mutex<T>, value: view T);
+@extern("atomic_cas") fn RawCas<T: Copy>(cell: view task.Mutex<T>, old: view T, new: view T) -> T;
+@extern("atomic_add") fn RawAdd<T: Copy>(cell: view task.Mutex<T>, value: view T) -> T;
+@extern("atomic_sub") fn RawSub<T: Copy>(cell: view task.Mutex<T>, value: view T) -> T;
+
+pub fn New<T: Word and Copy and SuspendSafe>(value: view T) -> Atomic<T> { return Atomic(task.NewMutex(value)); }
+
+extend Atomic<T> {
+    pub fn Load(self: view) -> T { return RawLoad(self.cell); }
+    pub fn Store(self: view, value: view T) { RawStore(self.cell, value); }
+    // Pone `new` si hay `old`. Ok con lo que había si lo ha puesto; si no, Err con lo que hay.
+    pub fn Cas(self: view, old: view T, new: view T) -> Result<T, T> where T: Copy and PartialEq {
+        let was = RawCas(self.cell, old, new);
+        if was == old { return Ok(was); }
+        return Err(was);
+    }
+    // Suma o resta, y da lo que había. Si se desborda, el programa para.
+    pub fn FetchAdd(self: view, value: view T) -> T { return RawAdd(self.cell, value); }
+    pub fn FetchSub(self: view, value: view T) -> T { return RawSub(self.cell, value); }
+}

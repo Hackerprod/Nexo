@@ -44,7 +44,7 @@ extend Lista<T, A> {
             Drop(mem.Take(edit self.sitios, i));
         }
     }
-    pub fn Get(self: view, i: view I64) -> T where T: Copy { return self.sitios[i]; }
+    pub fn Get(self: view, i: view I64) -> T from(self) where T: Copy { return self.sitios[i]; }
     pub fn Set(self: edit, i: view I64, valor: move T) retains(valor, in: self) { self.sitios[i] = move valor; }
     pub fn Usa<R, F: Call(view T) -> R>(self: view, i: view I64, mirar: view F) -> R { return mirar(self.sitios[i]); }
 }

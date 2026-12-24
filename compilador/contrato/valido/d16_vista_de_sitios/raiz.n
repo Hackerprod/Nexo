@@ -1,0 +1,15 @@
+// D16 C05 y R06. Varios sitios seguidos de un bloque se miran y se cambian como un `Slice`, sin copiarlos.
+//> 6 26 0 [6, 7, 8]
+//> 10
+//> 12
+//> 107
+//> 108
+//> [10, 12, 107, 108] 4
+//> 306
+//> 50
+//> 5
+unsafe mod baja;
+
+fn Main() {
+    baja.Probar();
+}

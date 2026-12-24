@@ -158,6 +158,8 @@ pub struct Lower<'c> {
     /// De dónde sale cada vista (`slices.rs`), y si es para cambiarlo.
     sliced: Vec<(L, Place, bool)>,
     /// La vista sobre la que se llama ahora mismo a un método.
+    /// El campo por el que pregunta `mem.OffsetOf`, y dónde está escrito.
+    wanted_field: Option<(String, Span)>,
     part: Option<slices::View>,
 }
 
@@ -228,6 +230,7 @@ pub fn lower_const(c: &mut Checker, k: usize) -> R<()> {
     let v = l.expr(&value, Some(t))?;
     let v = l.fit(v, t, value.span)?;
     let Some(id) = func else { return Ok(()) };
+    if l.c.is_loose(t) { let n = l.n(t); return l.err(value.span, "NX-E1316", format!("`{n}` no puede ser constante: lleva a algo que solo existe mientras se calcula")).help2("créalo al empezar el programa y pásalo a quien lo use"); }
     if !l.c.copyable(t) || matches!(l.c.types.get(t), Ty::Closure(_)) { let n = l.n(t); return l.err(value.span, "NX-E1316", format!("`{n}` no puede ser constante: es un valor único que alguien tiene que cerrar")); }
     let o = if v.ty == NEVER { Opnd::Const(Const::Unit) } else { l.own(v, value.span)? };
     l.at = value.span;
@@ -296,7 +299,7 @@ impl<'c> Lower<'c> {
         Lower {
             c, module, file, env, locals: vec![], code: vec![], locs: vec![], at: Span::default(), vars: vec![], barrier: 0, cleanup: vec![],
             borrows: vec![], released: vec![], loops: vec![], targets: vec![], ret: None, gen_item: None, dead: false, first: None, tainted: false, captured: 0, building: false, depth: 0, block_vars: 0, changes_own: Default::default(), names: vec![], given: vec![], draft: Draft::default(), given_in: 0, huge: None, session: None, lost: vec![],
-            regions: vec![], rows: vec![], all_rows: vec![], lent: vec![], edited: vec![], held: vec![], wrapped: vec![], brief: vec![], nest: 0, loans: vec![], facts: Facts::default(), cutters: Default::default(), sliced: vec![], part: None,
+            regions: vec![], rows: vec![], all_rows: vec![], lent: vec![], edited: vec![], held: vec![], wrapped: vec![], brief: vec![], nest: 0, loans: vec![], facts: Facts::default(), cutters: Default::default(), sliced: vec![], part: None, wanted_field: None,
             task: None, lax: false, crews: vec![], spawned: vec![], origins: Default::default(), futures: Default::default(), carries: Default::default(), marks: vec![],
         }
     }
@@ -1240,7 +1243,11 @@ impl<'c> Lower<'c> {
                 let tr = self.c.lang.index;
                 if self.c.items(v.ty).is_none() && !self.c.trait_args(v.ty, tr).is_empty() { return self.operate(tr, v, Some(i), e.span, e.span); }
                 if let (Some(el), ExprKind::Range { lo, hi, inclusive }) = (self.c.items(v.ty), &i.kind) { return self.slice(v, el, lo, hi, *inclusive, e.span); }
-                if self.c.raw_of(v.ty).is_some() { self.trusted(e.span, "mirar dentro de un bloque")?; return self.element(v, i, snapshot); }
+                if let Some(el) = self.c.raw_of(v.ty) {
+                    self.trusted(e.span, "mirar dentro de un bloque")?;
+                    if let ExprKind::Range { lo, hi, inclusive } = &i.kind { return self.slice(v, el, lo, hi, *inclusive, e.span); }
+                    return self.element(v, i, snapshot);
+                }
                 let Some(_) = self.c.items(v.ty) else {
                     let d = self.diag(b.span, "NX-E0102", format!("`{}` no se puede indexar", self.n(v.ty)));
                     return Err(if self.is_table(v.ty) || self.is_view(v.ty) { d.help("la fila `i` es `tabla.Row(i)`") } else if v.ty == STRING { d.help("`texto.Graphemes()` da la lista de sus letras, y `texto.SliceBytes(a, b)` corta contando bytes") } else { self.instead(d, v.ty, &[("Get", "su elemento es `x.Get(i)`, un `Option`")]) });
@@ -2439,6 +2446,9 @@ impl<'c> Lower<'c> {
     fn call_fn(&mut self, f: usize, spoken: usize, mut sol: Vec<Option<T>>, recv: Option<(IArg, Option<(Place, bool)>)>, args: &[Arg], e: &Expr, want: Option<T>) -> Out<Val> {
         let (sig, o, d) = (self.c.fns[f].sig.clone(), self.c.fns[f].owner, self.c.fns[f].decl.clone());
         self.confided(f, e.span)?;
+        if d.external.as_deref() == Some("mem_offset") {
+            self.wanted_field = args.first().and_then(|a| match &a.value.kind { ExprKind::Str(ps) => match ps.as_slice() { [StrPart::Text(t)] => Some((t.clone(), Span { start: a.value.span.start + 1, end: a.value.span.end - 1 })), _ => None }, _ => None });
+        }
         let mark = self.borrows.len();
         let skip = usize::from(recv.is_some());
         let want = if d.is_async { want.and_then(|w| match self.c.types.get(w) { Ty::Future(t, _) => Some(*t), _ => None }) } else { want };
@@ -2489,7 +2499,7 @@ impl<'c> Lower<'c> {
         self.no_rows(&out, &flow, ret, s)?;
         self.no_locked(ret, s)?;
         if d.external.is_some() {
-            if let Some(op) = d.external.as_deref().and_then(crate::raw::op) { return Ok(self.raw_op(op, out, &ts, ret)); }
+            if let Some(op) = d.external.as_deref().and_then(crate::raw::op) { return self.raw_op(op, out, &ts, ret, s); }
             // Lo que toca una región lo hace la propia IR.
             let i = match (d.external.as_deref().unwrap(), out.as_slice()) {
                 ("region_array", [IArg::Ref(r)]) => Some(Inst::MakeRegional(0, r.clone())),

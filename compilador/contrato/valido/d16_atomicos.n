@@ -1,0 +1,50 @@
+// D16 C07. Un número que cambian varias tareas en varios hilos sin abrir nada: ninguna suma se pierde.
+//> 40000 16000
+//> 7 4 Ok(4) Err(9) 9
+use std.atomic;
+use std.task;
+
+async fn Sumar(c: move atomic.Atomic<I64>, n: view I64) {
+    for i in 0..<n {
+        c.FetchAdd(1);
+        if i % 1000 == 0 {
+            await task.Yield();
+        }
+    }
+}
+
+async fn Tope(c: move atomic.Atomic<U32>) {
+    for i in 0..<2000 {
+        var visto = c.Load();
+        while true {
+            match c.Cas(visto, visto + 1) {
+                Ok(_) => {
+                    break;
+                },
+                Err(x) => {
+                    visto = x;
+                }
+            }
+        }
+    }
+}
+
+async fn Programa() {
+    let c = atomic.New(0);
+    let d = atomic.New<U32>(0);
+    region r(capacity: 0, executor: migrable) {
+        var hs: List<TaskHandle<()>> = [];
+        for i in 0..<8 {
+            Push(edit hs, r.Spawn(Sumar(c, 5000)));
+            Push(edit hs, r.Spawn(Tope(d)));
+        }
+        await task.All(move hs);
+    }
+    Print("{c.Load()} {d.Load()}");
+    c.Store(7);
+    Print("{c.FetchSub(3)} {c.Load()} {c.Cas(4, 9)} {c.Cas(4, 1)} {c.Load()}");
+}
+
+fn Main() {
+    task.Run(Programa());
+}

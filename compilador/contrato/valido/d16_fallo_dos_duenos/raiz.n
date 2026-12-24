@@ -1,0 +1,9 @@
+// D16. Un bloque vuelve a tener dueño una vez, y los números viejos no llegan a otro.
+//x 101
+//> 5
+//~ fallo: este bloque ya volvió a tener dueño en baja.n:10:10
+unsafe mod baja;
+
+fn Main() {
+    baja.Probar();
+}

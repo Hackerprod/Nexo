@@ -134,7 +134,7 @@ impl Checker {
             Ty::Future(_, true) => true,
             Ty::Adt(..) if self.is_slice(t) => true,
             Ty::List(e) | Ty::Future(e, _) | Ty::Held(e) => self.lends_in(e, open, seen, cut),
-            Ty::Adt(a, args) if self.types.too_deep(t) || self.special.has(a) || [self.special.shared, self.special.common].contains(&Some(a)) => args.iter().any(|x| self.lends_in(*x, open, seen, cut)),
+            Ty::Adt(a, args) if self.types.too_deep(t) || self.special.has(a) || [self.special.shared, self.special.common, self.special.loose].contains(&Some(a)) => args.iter().any(|x| self.lends_in(*x, open, seen, cut)),
             Ty::Adt(a, args) => (0..self.adts[a].parts.len()).any(|v| self.parts(a, &args, v).into_iter().any(|p| self.lends_in(p, open, seen, cut))),
             // Una vista se copia, se muestra y se compara: esas cotas no dicen nada.
             Ty::Param(o, i) => open && self.owners[o as usize].kinds[i as usize].is_none() && !self.owners[o as usize].bounds[i as usize].iter().any(|b| match b {
@@ -185,6 +185,14 @@ impl Checker {
         let mut flow = sig.flow.clone();
         let all: Vec<_> = (0..sig.params.len() as u32).map(|who| Origin { who, deep: true }).collect();
         let strict = self.strict(f);
+        // Lo que da un método de un trait puede llevar lo que ya tenían prestado los que recibe, si su tipo no es fijo: lo que
+        // produce un iterador, por ejemplo. Para prestar lo de dentro de uno de ellos hace falta decirlo. Un bloque se da vacío: si
+        // el asignador guarda los que le devuelven con lo que miraban, también lo dice.
+        if strict && self.of_trait(f).is_some_and(|t| { let r = self.fns[t].sig.ret; self.lends(r, true) && !self.lends(r, false) && !self.block_in(r) }) {
+            let held: Vec<_> = all.iter().map(|o| Origin { deep: false, ..*o }).collect();
+            if flow.from.is_none() && !d.is_async { flow.from = Some(held.clone()); }
+            if flow.later.is_none() { flow.later = Some(held); }
+        }
         if d.is_async {
             // Su marco guarda siempre todo lo que recibe.
             let ps: Vec<_> = sig.params.iter().map(|p| (p.mode, p.ty)).collect();
@@ -205,6 +213,13 @@ impl Checker {
         }
         for (o, to) in &mut flow.retains { if !self.lends(sig.params[*to as usize].ty, false) { o.deep = false; } }
         flow
+    }
+    fn block_in(&self, t: T) -> bool { self.raw_of(t).is_some() || matches!(self.types.get(t), Ty::Adt(_, x) if x.iter().any(|t| self.block_in(*t))) }
+    /// El método del trait que es, o al que da cuerpo.
+    fn of_trait(&self, f: usize) -> Option<usize> {
+        if self.trait_of(f).is_some() { return Some(f); }
+        let tr = self.methods[self.block_of(f)?].tr.as_ref()?;
+        self.traits[tr.0].methods.get(&self.fns[f].decl.name.name).copied()
     }
     /// ¿Se fía alguien de su firma sin ver el cuerpo? Es pública, o un trait dice cómo es.
     pub fn strict(&self, f: usize) -> bool {
@@ -593,10 +608,11 @@ impl Pass<'_> {
                 if let Some((h, k)) = hit { self.escape(pc, h, k); }
                 return;
             }
-            Ref(..) | Peek(..) | Scatter(..) | Raw(_, RawOp::Empty | RawOp::Size | RawOp::Align, ..) => return,
+            Ref(..) | Peek(..) | Scatter(..) => return,
+            Raw(_, op, ..) if op.of_type() || matches!(op, RawOp::Empty | RawOp::Fence) => return,
             Slice(l, p, ..) | Copy(l, p) => list.push((p.clone(), self.x.cuts.contains(l))),
             Raw(_, op, Some(p), v) => {
-                list.push((p.clone(), !matches!(op, RawOp::Capacity | RawOp::IsLive | RawOp::Filled | RawOp::Source)));
+                list.push((p.clone(), !matches!(op, RawOp::Capacity | RawOp::IsLive | RawOp::Filled | RawOp::Source | RawOp::Span | RawOp::AtomLoad | RawOp::AtomStore | RawOp::AtomCas | RawOp::AtomAdd | RawOp::AtomSub)));
                 for o in v { if let Opnd::Local(l) = o { list.push((Place::local(*l), false)); } }
             }
             // Se suelta para poner otro valor en su sitio.

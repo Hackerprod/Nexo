@@ -146,6 +146,8 @@ pub struct Special {
     pub layout: Option<usize>,
     /// `RegionList`.
     pub regional: Option<usize>,
+    /// `RawHandle`.
+    pub loose: Option<usize>,
     pub region: Option<usize>,
     /// `Shared`: por fuera, un struct con el campo `Value`.
     pub shared: Option<usize>,
@@ -1374,6 +1376,7 @@ impl Checker {
         if d.is_gen && let Some(n) = d.origins.names().next() { return Err(self.diag(m, n.span, "NX-E1110", "un generador no lleva préstamos: guarda sus parámetros").help("quita la cláusula")); }
         // Un `Future` que se queda con algo no es del mismo tipo que uno que no depende de nadie.
         if flow.from.is_some() && !d.is_async { ret = self.holding(ret); }
+        if d.is_gen && self.lends(ret, false) { return Err(self.diag(m, d.ret.as_ref().map_or(d.name.span, |t| t.span), "NX-E1110", format!("un generador no da `{}`: lo que mira podría ser suyo, y él acaba antes", self.tname(ret))).help("da una copia, como con `s.ToList()`")); }
         if d.is_gen && d.ret.is_none() {
             return Err(self.diag(m, d.name.span, "NX-E1110", "un generador declara lo que produce: `gen fn F() -> I64`"));
         }
@@ -1497,7 +1500,7 @@ impl Checker {
         let tr = |m: &str, n: &str| match of(m, n) { Some(Item::Trait(t)) => Some(t), _ => None };
         Special {
             table: adt("table", "Table"), view: adt("table", "UniqueTableView"), soa: adt("table", "Soa"), layout: tr("table", "TableLayout"),
-            regional: adt("memory", "RegionList"), region: tr("memory", "Region"), shared: adt("shared", "Shared"), raw: adt("mem", "RawAllocation"),
+            regional: adt("memory", "RegionList"), region: tr("memory", "Region"), shared: adt("shared", "Shared"), raw: adt("mem", "RawAllocation"), loose: adt("mem", "RawHandle"),
             common: adt("task", "Mutex"), group: adt("task", "Group"), handle: adt("task", "TaskHandle"), outcome: adt("task", "TaskOutcome"),
             array: self.prelude_type("Array"), slice: self.prelude_type("Slice"),
         }

@@ -3,7 +3,7 @@
 // ---- Traits que el lenguaje conoce ----
 
 // Lo que recorre un `for`. Los generadores lo cumplen.
-pub trait Iterator { type Item; fn Next(self: edit) -> Option<Item> from(self); }
+pub trait Iterator { type Item; fn Next(self: edit) -> Option<Item>; }
 
 // `a + b` y los demás operadores. Los números los cumplen consigo mismos.
 pub trait Add<R> { type Output; fn Add(self: view, other: view R) -> Output; }
@@ -13,7 +13,7 @@ pub trait Div<R> { type Output; fn Div(self: view, other: view R) -> Output; }
 pub trait Rem<R> { type Output; fn Rem(self: view, other: view R) -> Output; }
 pub trait Neg { type Output; fn Neg(self: view) -> Output; }
 // `a[clave]`, para leer.
-pub trait Index<K> { type Output; fn Index(self: view, key: view K) -> Output from(self); }
+pub trait Index<K> { type Output; fn Index(self: view, key: view K) -> Output; }
 
 // Se piden con `@derive` o se escriben a mano. `Compare` da un número negativo, 0 o positivo.
 pub trait Format { fn Format(self: view) -> String; }
@@ -479,9 +479,9 @@ fn ReadI64(s: view String) -> Result<I64, I64> {
 // Datos que no son texto: una lista de números de 0 a 255, con todo lo que tiene un List.
 pub type Bytes = List<U8>;
 
-@extern("text_of_bytes") fn TextOfBytes(bytes: view Bytes, out: edit String) -> I64;
+@extern("text_of_bytes") fn TextOfBytes(bytes: view Slice<U8>, out: edit String) -> I64;
 
-extend List<U8> {
+extend Slice<U8> {
     // El texto que forman, o Err(-9120) si no es UTF-8.
     pub fn ToText(self: view) -> Result<String, I64> {
         var text = "";

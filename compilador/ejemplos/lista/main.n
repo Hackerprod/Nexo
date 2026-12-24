@@ -21,6 +21,13 @@ fn Main() {
     let quitado = edit cuadrados.RemoveAt(10);
     Print("{cuadrados.Len()} {quitado} {cuadrados.Get(10)} {cuadrados.Get(998)}");
 
+    edit cuadrados.Cambiar(fn(xs: edit Slice<I64>) -> () {
+        edit xs.Reverse();
+    });
+    Print(cuadrados.Ver(fn(xs: view Slice<I64>) -> String {
+        return "{xs[0..<3]}";
+    }));
+
     // Cuatro sitios y ni uno más.
     var fichas = lista.Nueva<Ficha, alloc.Budget>(alloc.NewBudget(4 * mem.SizeOf<Ficha>()));
     for nombre in ["ana", "luis", "eva", "juan", "sol"] {
@@ -31,8 +38,8 @@ fn Main() {
             }
         }
     }
-    Print(fichas.Con(1, fn(f: view Ficha) -> I64 {
-        return f.nombre.ByteLen();
+    Print(fichas.Ver(fn(xs: view Slice<Ficha>) -> I64 {
+        return xs[1].nombre.ByteLen();
     }));
     Drop(edit fichas.RemoveAt(0));
     Print("quedan {fichas.Len()}");
