@@ -328,16 +328,16 @@ revocado.
 
 [F0 §9.3](../docs/F0_ACUERDOS.md) pide bibliotecas íntegramente en Nexo, y [D16](../docs/adr/F0-D16-capas-y-bibliotecas.md) (R03, M10 y M11) deja fuera
 solo las hojas del procesador y las llamadas al sistema. La 0.7 tenía 127 funciones externas distintas, en 158 declaraciones. Quedan
-100, en 108. Se fueron 70: las de texto, leer y escribir números, `std.math` menos la raíz, los textos de los errores, las rutas y
-las de archivos y red que hacían varias cosas. Entraron 30 más pequeñas para hacerlas, y las 13 de `std.mem`. Cada una que queda está aquí con su motivo, y
+114, en 127. Se fueron 70: las de texto, leer y escribir números, `std.math` menos la raíz, los textos de los errores, las rutas y
+las de archivos y red que hacían varias cosas. Entraron 30 más pequeñas para hacerlas, y las 27 de `std.mem`. Cada una que queda está aquí con su motivo, y
 `cargo test --test biblioteca` falla si falta o sobra alguna.
 
 | Clase | Cuántas | Qué son |
 |---|---|---|
-| Memoria | 34 | Tocan por dentro un valor o una tarea. No hacen cuentas |
+| Memoria | 48 | Tocan por dentro un valor o una tarea. No hacen cuentas |
 | Estado | 8 | Guardan algo que dura más que quien lo apunta |
 | Sistema | 35 | Una llamada al sistema, y se quedan |
-| Se puede partir | 20 | Lo que falta: el planificador de tareas, que necesita enteros atómicos y bloques con varios dueños (D16, C07), y leer líneas de la consola |
+| Se puede partir | 20 | Lo que falta: leer líneas de la consola y el planificador de tareas, que con los atómicos de `std.mem` ya puede ser Nexo |
 | Cifrado | 3 | Las del sistema |
 
 El cifrado no se escribe en Nexo: el roadmap (§6.7) prohíbe la criptografía improvisada, y D16 §12, que lo propone, está sin aprobar y
@@ -346,17 +346,31 @@ pide algo mantenido y auditado que no existe.
 | Función | Módulos | Clase | Por qué |
 |---|---|---|---|
 | `arena_tag` | alloc, arena | Memoria | Suma uno a un número que comparten todos los hilos |
+| `atomic_add` | atomic, mem | Memoria | Suma: hoja C07 |
+| `atomic_cas` | atomic, mem | Memoria | Lo cambia si no ha cambiado: hoja C07 |
+| `atomic_fence` | mem | Memoria | Ordena lo escrito antes y después: hoja C07 |
+| `atomic_load` | atomic, mem | Memoria | Lee un entero que comparten varios hilos: hoja C07 de D16 |
+| `atomic_store` | atomic, mem | Memoria | Lo escribe: hoja C07 |
+| `atomic_sub` | atomic, mem | Memoria | Resta: hoja C07 |
 | `f64_bits` | prelude | Memoria | Los bits de un decimal: hoja `ScalarBits` de D16 |
 | `f64_of_bits` | prelude | Memoria | La vuelta |
 | `math_sqrt` | math | Memoria | Una instrucción del procesador: hoja `FloatOp` de D16. Las demás de `std.math` ya son Nexo |
+| `mem_adopt` | mem | Memoria | Toma el bloque de una entrada |
+| `mem_age` | mem | Memoria | La edad de esa entrada, para notar un nombre caducado |
 | `mem_align` | mem | Memoria | Su alineación: hoja C03 |
 | `mem_capacity` | mem | Memoria | Lee cuántos sitios tiene el bloque |
+| `mem_disown` | mem | Memoria | Pasa un bloque a tener varios dueños: guarda su entrada en una tabla |
 | `mem_filled` | mem | Memoria | Cuántos sitios seguidos lo tienen |
 | `mem_free` | mem | Memoria | La devuelve: hoja C04 |
 | `mem_init` | mem | Memoria | Mete un valor en un sitio: hoja C05 |
 | `mem_is_live` | mem | Memoria | Lee si un sitio tiene valor: hoja C05 |
+| `mem_look` | mem | Memoria | Lo presta para mirar |
+| `mem_looked` | mem | Memoria | Lo devuelve |
 | `mem_mark` | mem | Memoria | Apunta en el bloque quién lo dio |
 | `mem_none` | mem | Memoria | Un bloque de memoria sin sitios |
+| `mem_offset` | mem | Memoria | Dónde empieza un campo: hoja C03 |
+| `mem_open` | mem | Memoria | Lo presta para cambiarlo |
+| `mem_opened` | mem | Memoria | Lo devuelve |
 | `mem_reserve` | mem | Memoria | Pide memoria: hoja C04 de D16 |
 | `mem_resize` | mem | Memoria | La amplía o la reduce |
 | `mem_size` | mem | Memoria | Lo que ocupa un tipo: hoja C03 |
