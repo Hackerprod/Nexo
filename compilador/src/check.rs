@@ -107,7 +107,7 @@ pub struct TraitInfo {
 }
 
 /// Métodos de `extend` o `impl` para un tipo (con parámetros de `owner`).
-pub struct Methods { pub owner: u32, pub ty: T, pub module: usize, pub tr: Option<(usize, Vec<T>)>, pub assoc: Vec<T>, pub fns: HashMap<String, usize> }
+pub struct Methods { pub owner: u32, pub ty: T, pub module: usize, pub tr: Option<(usize, Vec<T>)>, pub assoc: Vec<T>, pub fns: HashMap<String, usize>, pub at: Span }
 
 /// Traits que el lenguaje conoce por su nombre en el preámbulo.
 #[derive(Default)]
@@ -599,7 +599,12 @@ impl Checker {
     /// `impl` cuenta aunque nadie importe su módulo (F0-D13 §11).
     pub fn load_packages(&mut self, m: usize, path: &str, g: &Graph, decls: &mut Decls) -> R<()> {
         let mut roots = vec![None; g.packages.len()];
-        for (i, p) in g.packages.iter().enumerate().skip(1) { roots[i] = Some(self.load_package(p, decls)?); }
+        // Primero lo que no depende de nadie: un choque se señala en quien llega después.
+        let mut order: Vec<usize> = vec![];
+        while order.len() + 1 < g.packages.len() {
+            order.extend((1..g.packages.len()).find(|i| !order.contains(i) && g.packages[*i].deps.iter().all(|d| order.contains(&d.1))));
+        }
+        for i in order { roots[i] = Some(self.load_package(&g.packages[i], decls)?); }
         // Otro programa de la misma carpeta, un ejemplo o una entrada de la consola usan el proyecto por
         // su nombre, como cualquiera. Solo se carga si lo nombran.
         let me = &g.packages[0];
@@ -959,12 +964,12 @@ impl Checker {
                 }
                 for other in &self.methods {
                     if other.tr.as_ref().is_some_and(|x| x.0 == tid && x.1.iter().zip(targs).all(|(a, b)| self.overlap(*a, *b))) && self.overlap(other.ty, t) {
-                        return Err(self.diag(m, ty.span, "NX-E1313", format!("`{}` ya implementa `{}`", self.tname(t), self.traits[tid].name)));
+                        return Err(self.diag(m, ty.span, "NX-E1313", format!("`{}` ya implementa `{}`", self.tname(t), self.traits[tid].name)).help(format!("el otro `impl` está en {}", self.place(other.module, other.at))));
                     }
                 }
                 late.push((self.methods.len(), m, ty.span, tr.as_ref().unwrap().2.iter().map(|a| (a.name.name.clone(), a.ty.as_ref().unwrap().span)).collect::<Vec<_>>()));
             }
-            self.methods.push(Methods { owner: o, ty: t, module: m, tr: tr2, assoc: chosen, fns });
+            self.methods.push(Methods { owner: o, ty: t, module: m, tr: tr2, assoc: chosen, fns, at: ty.span });
         }
         self.active = vec![vec![]; self.modules.len()];
         for (m, p) in extensions {
@@ -980,7 +985,7 @@ impl Checker {
                 },
             };
             if !self.methods.iter().any(|x| x.tr.is_none() && x.module == from && self.same_head(x.ty, t)) {
-                return Err(self.diag(m, last.span, "NX-E0101", format!("`{}` no tiene ningún `extend` para `{}`", self.modules[from].name, last.name)));
+                return Err(self.diag(m, last.span, "NX-E0101", format!("`{}` no tiene ningún `extend` para `{}`", self.called(m, from), last.name)));
             }
             self.active[m].push((from, t));
         }
@@ -1416,6 +1421,19 @@ impl Checker {
         while let Some(p) = self.modules[m].parent.filter(|_| !self.modules[m].cell) { m = p; }
         m
     }
+    /// Cómo se nombra el módulo `k` desde `m`.
+    pub fn called(&self, m: usize, k: usize) -> String {
+        let (from, to) = (self.top(m), self.top(k));
+        let name = &self.modules[k].name;
+        if self.modules[to].cell { return name.clone(); }
+        let first = if from == to { "package" } else { match self.modules[from].deps.iter().find(|d| d.1 == to) { Some(d) => &d.0, None => return name.clone() } };
+        format!("{first}{}", &name[self.modules[to].name.len()..])
+    }
+    /// `archivo:línea`.
+    pub fn place(&self, m: usize, s: Span) -> String {
+        let (name, text) = &self.files[self.modules[m].file as usize];
+        format!("{name}:{}", crate::diag::position(text, s.start).0)
+    }
     /// La dependencia que el paquete de `m` llama `n`.
     fn dependency(&self, m: usize, n: &str) -> Option<usize> { self.modules[self.top(m)].deps.iter().find(|d| d.0 == n).map(|d| d.1) }
     /// Un paso de ruta: `item.n`.
@@ -1424,11 +1442,11 @@ impl Checker {
             Item::Module(k) => match self.item(k, &n.name) {
                 Some((i, public)) => {
                     if !public && !self.inside(from, k) {
-                        return Err(self.diag(from, n.span, "NX-E1308", format!("`{}` es privado de `{}`", n.name, self.modules[k].name)).help("decláralo con `pub`"));
+                        return Err(self.diag(from, n.span, "NX-E1308", format!("`{}` es privado de `{}`", n.name, self.called(from, k))).help(if self.package(k) == self.package(from) { "decláralo con `pub`" } else { "es de otro paquete: usa lo que publica, que está en `nexo doc`" }));
                     }
                     Some(i)
                 }
-                None => return Err(self.diag(from, n.span, "NX-E0101", format!("`{}` no tiene `{}`", self.modules[k].name, n.name))),
+                None => return Err(self.diag(from, n.span, "NX-E0101", format!("`{}` no tiene `{}`", self.called(from, k), n.name))),
             },
             Item::Adt(a) => match &self.adts[a].decl.body {
                 AdtBody::Enum(vs) => vs.iter().position(|v| v.name.name == n.name).map(|i| Item::Variant(a, i)),

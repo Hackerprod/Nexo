@@ -1,0 +1,15 @@
+# Lo escribe Nexo: qué versión de cada dependencia usa este proyecto. Guárdalo con el código.
+format = 1
+
+[[package]]
+name = "a"
+version = "0.1.0"
+path = "a"
+checksum = "sha256:5083596cbf7d9e6b069865c9f261a600a5a9c8a7c22ef6b78cbf4d2d7f2a99d2"
+dependencies = ["b"]
+
+[[package]]
+name = "b"
+version = "0.1.0"
+path = "b"
+checksum = "sha256:53bb0a57472b78f33aa9bbd469ba7cf2432f1528fba59ead7e39c0a8c9be05c4"

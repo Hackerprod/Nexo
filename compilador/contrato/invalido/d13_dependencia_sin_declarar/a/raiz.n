@@ -1,0 +1,2 @@
+pub use b.Dato;
+pub fn Nuevo() -> Dato { return Dato(n: 1); }

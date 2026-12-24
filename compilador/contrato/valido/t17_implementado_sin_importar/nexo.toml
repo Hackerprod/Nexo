@@ -1,0 +1,7 @@
+[package]
+name = "programa"
+version = "0.1.0"
+root = "raiz.n"
+
+[dependencies]
+b = { path = "b" }

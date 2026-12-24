@@ -1,0 +1,6 @@
+// D08, M11. Un alias no hace tuyo un tipo de otro paquete.
+//! NX-E1312 `Marca`
+use a.Marca;
+type Alias = a.Dato;
+impl Marca for Alias { fn Marca(self: view) -> I64 with no_alloc { return 1; } }
+fn Main() { }
