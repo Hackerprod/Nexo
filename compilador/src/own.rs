@@ -157,6 +157,7 @@ pub fn effects_of(c: &mut Checker, locals: &[Local], i: &Inst, to: &mut Vec<Node
         // Comparar llama al código del tipo, que puede reservar; lo demás lo prohíbe el trait.
         Inst::Eq(_, p, _) | Inst::Cmp(_, p, _) | Inst::Hash(_, p) => { let t = c.place_ty(locals, p); if c.types.has_param(t) { ALLOC } else { 0 } }
         Inst::MakeArray(_, v) if !v.is_empty() => ALLOC,
+        Inst::Static(..) => 0,
         Inst::Copy(l, _) if deep(c, ty(l)) => ALLOC,
         Inst::MakeGen(..) => ALLOC,
         // Avanzar un generador ejecuta su cuerpo.

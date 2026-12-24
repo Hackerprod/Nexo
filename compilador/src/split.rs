@@ -220,7 +220,7 @@ impl Split<'_> {
             Call(l, f, a) => { let a = self.args(a); Call(l, f, a) }
             CallExt(l, n, a) => { let a = self.args(a); CallExt(l, n, a) }
             CallC(l, n, a) => { let a = self.args(a); CallC(l, n, a) }
-            i @ (Const(..) | Bin(..) | Un(..) | Cast(..) | Trunc(..) | MakeEnum(..) | MakeArray(..) | OpenRegion(..) | Ret(_) | Yield(_) | Fault(_) | Keep(..) | Fetch(..) | Runs(..)) => i,
+            i @ (Const(..) | Static(..) | Bin(..) | Un(..) | Cast(..) | Trunc(..) | MakeEnum(..) | MakeArray(..) | OpenRegion(..) | Ret(_) | Yield(_) | Fault(_) | Keep(..) | Fetch(..) | Runs(..)) => i,
         };
         self.emit(out);
     }

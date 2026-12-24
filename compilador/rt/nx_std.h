@@ -412,7 +412,11 @@ static inline bool nx_boundary(const nx_str *s, int64_t at) {
 }
 static inline int64_t nx_text_byte_len(const nx_str *s) { return s->n; }
 static inline int64_t nx_text_byte_at(const nx_str *s, int64_t at) {
-    return at < 0 || at >= s->n ? -1 : (unsigned char)s->p[at];
+    return (uint64_t)at < (uint64_t)s->n ? (unsigned char)s->p[at] : -1;
+}
+static inline int64_t nx_text_find_byte(const nx_str *s, int64_t byte, int64_t from) {
+    const char *hit = from >= 0 && from < s->n ? (const char *)memchr(s->p + from, (int)byte, (size_t)(s->n - from)) : NULL;
+    return hit ? hit - s->p : -1;
 }
 static inline int64_t nx_text_scalar_len(const nx_str *s) {
     int64_t count = 0;
@@ -442,10 +446,27 @@ static inline bool nx_text_ends_with(const nx_str *s, const nx_str *part) {
     int64_t n = s->n, m = part->n;
     return n >= m && memcmp(s->p + n - m, part->p, (size_t)m) == 0;
 }
-/* Añadir en un bucle no recopia: nx_str_concat aprovecha el sitio que le sobra al búfer. */
+/* Añadir en un bucle no recopia: se aprovecha el sitio que le sobra al búfer. */
 static inline void nx_text_append(nx_str *s, const nx_str *other) {
+    nx_strbuf *b = s->b;
     const nx_str *both[2] = {s, other};
-    nx_put_str(s, nx_str_concat(2, both));
+    if (b && s->p + s->n == b->data + b->used && b->cap - b->used >= other->n) {
+        if (other->n) memcpy(b->data + b->used, other->p, (size_t)other->n);
+        b->used += other->n;
+        s->n += other->n;
+    } else nx_put_str(s, nx_str_concat(2, both));
+}
+/* Sitio para esos bytes más, si no lo hay ya. */
+static inline void nx_text_room(nx_str *s, int64_t bytes) {
+    nx_strbuf *b = s->b;
+    if (b && s->p + s->n == b->data + b->used && b->cap - b->used >= bytes) return;
+    if (bytes > INT64_MAX / 4 - s->n) nx_oom();
+    b = nx_strbuf_new(s->n + bytes);
+    if (s->n) memcpy(b->data, s->p, (size_t)s->n);
+    b->used = s->n;
+    nx_str_drop(s);
+    s->p = b->data;
+    s->b = b;
 }
 static inline nx_str nx_text_trim_start(const nx_str *s) {
     const char *p = s->p;

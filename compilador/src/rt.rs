@@ -152,6 +152,11 @@ externs! {
         let at = usize::try_from(i(a, 1)).ok();
         Ext::Int(at.and_then(|at| s(a, 0).as_bytes().get(at)).map_or(-1, |b| i64::from(*b)))
     };
+    "text_find_byte" => |a, _| {
+        let from = usize::try_from(i(a, 2)).unwrap_or(usize::MAX);
+        let hit = s(a, 0).as_bytes().get(from..).and_then(|rest| rest.iter().position(|b| i64::from(*b) == i(a, 1)));
+        Ext::Int(hit.map_or(-1, |at| (at + from) as i64))
+    };
     "text_scalar_len" => |a, _| Ext::Int(s(a, 0).chars().count() as i64);
     "text_is_boundary" => |a, _| {
         Ext::Bool(usize::try_from(i(a, 1)).is_ok_and(|at| s(a, 0).is_char_boundary(at)))
@@ -188,6 +193,12 @@ externs! {
     };
     "text_replace" => |a, _| {
         if s(a, 1).is_empty() { a[0].clone() } else { string(&s(a, 0).replace(s(a, 1), s(a, 2))) }
+    };
+    "text_room" => |a, host| {
+        let more = usize::try_from(i(a, 1)).unwrap_or(0);
+        let Ext::Str(target) = &mut a[0] else { bad("String") };
+        if Rc::make_mut(target).try_reserve_exact(more).is_err() { host.out_of_memory(); }
+        Ext::Unit
     };
     "text_repeat" => |a, host| {
         let (text, times) = (s(a, 0), usize::try_from(i(a, 1)).unwrap_or(0));

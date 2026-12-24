@@ -214,6 +214,8 @@ struct Gen<'p> {
     externs: BTreeSet<String>,
     strings: Vec<(String, String)>,
     string_ids: HashMap<String, usize>,
+    /// Las listas constantes ya escritas.
+    tables: HashSet<F>,
     lines: Vec<Vec<usize>>,
     /// Los archivos de la biblioteca, y dónde está quien llamó a la función que se escribe, si es de ella.
     library: Vec<bool>,
@@ -282,7 +284,7 @@ impl<'p> Gen<'p> {
     fn new(p: &'p Program) -> Self {
         let mut g = Self {
             p, names: vec![], wanted: HashSet::new(), pending: vec![], externs: BTreeSet::new(),
-            strings: vec![], string_ids: HashMap::new(), lines: vec![], library: crate::stdlib::library(p), from: "nx_caller",
+            strings: vec![], string_ids: HashMap::new(), tables: HashSet::new(), lines: vec![], library: crate::stdlib::library(p), from: "nx_caller",
             o: String::new(), func: 0, framed: false, postponed: vec![], waiting: vec![], marks: &[],
         };
         let mut used = HashSet::new();
@@ -372,6 +374,24 @@ impl<'p> Gen<'p> {
             }
         }
         format!("s{id}")
+    }
+
+    /// La lista de una constante, en los datos del ejecutable.
+    fn table(&mut self, g: F) -> String {
+        let name = format!("sk{g}");
+        if self.tables.insert(g) {
+            let f = &self.p.funcs[g as usize];
+            let (Some(Inst::MakeArray(_, items)), TyDef::Array(e)) = (f.code.first(), self.def(f.ret)) else { unreachable!("constante sin calcular") };
+            let (list, item) = (self.c(f.ret).to_owned(), self.c(*e).to_owned());
+            let parts: Vec<String> = items.iter().map(|o| match o {
+                Opnd::Const(Const::Str(s)) => format!("{{{},{},0}}", c_string(s), s.len()),
+                Opnd::Const(c) => self.constant(c, *e),
+                Opnd::Local(_) => unreachable!("constante sin calcular"),
+            }).collect();
+            let data = if parts.is_empty() { "0".into() } else { format!("({item}*)(const {item}[]){{{}}}", parts.join(",")) };
+            self.strings.push((name.clone(), format!("static const {list} {name}={{{data},{0},{0}}};\n", items.len())));
+        }
+        name
     }
 
     // ---- Operaciones por tipo ----
@@ -974,6 +994,7 @@ impl<'p> Gen<'p> {
                 let cast = if to == t { String::new() } else { format!("({}*)", self.c(to)) };
                 format!("{}={cast}&{p};", self.var(*l))
             }
+            Inst::Static(l, g) => { let list = self.table(*g); format!("{}=({}*)&{list};", self.var(*l), self.c(self.p.funcs[*g as usize].ret).to_owned()) }
             Inst::Peek(l, p) => { let (p, _) = self.place(p, at); format!("{}={p};", self.var(*l)) }
             Inst::Gather(l, parts) => {
                 let b = if self.framed { format!("s->b{l}") } else { format!("b{l}") };
@@ -1090,8 +1111,14 @@ impl<'p> Gen<'p> {
                 let (d, t) = dest(self, l);
                 let TyDef::Array(e) = self.def(t) else { unreachable!("MakeArray") };
                 let (n, c) = (ops.len(), self.c(*e).to_owned());
-                let room = if n == 0 { "0".into() } else { format!("({c}*)nx_alloc({n}*sizeof({c}))") };
-                format!("{d}.p={room};{d}.n={d}.c={n};") + &self.fill(ops.iter().enumerate().map(|(i, o)| (format!("{d}.p[{i}]"), o, *e)))
+                if n > 8 && ops.iter().all(|o| matches!(o, Opnd::Const(c) if !matches!(c, Const::Str(_)))) {
+                    // Muchos números: se copian de una vez.
+                    let list: Vec<String> = ops.iter().map(|o| self.val(o, *e).text).collect();
+                    format!("{{static const {c} from[]={{{}}};{d}.p=({c}*)nx_alloc(sizeof from);memcpy({d}.p,from,sizeof from);{d}.n={d}.c={n};}}", list.join(","))
+                } else {
+                    let room = if n == 0 { "0".into() } else { format!("({c}*)nx_alloc({n}*sizeof({c}))") };
+                    format!("{d}.p={room};{d}.n={d}.c={n};") + &self.fill(ops.iter().enumerate().map(|(i, o)| (format!("{d}.p[{i}]"), o, *e)))
+                }
             }
             Inst::MakeClosure(l, args) => {
                 let (d, t) = dest(self, l);
@@ -1132,7 +1159,9 @@ impl<'p> Gen<'p> {
                 let (list, after) = self.args(args, &[], at);
                 let call = format!("nx_{name}({});", list.join(","));
                 let call = if matches!(self.def(t), TyDef::Unit) { format!("{call}{d}=0;") } else { format!("{d}={call}") };
-                format!("nx_here={at};{call}{after}")
+                // Las demás no fallan: devuelven un código.
+                let from = if ["net_", "task_"].iter().any(|x| name.starts_with(x)) { format!("nx_here={at};") } else { String::new() };
+                format!("{from}{call}{after}")
             }
             Inst::MakeFuture(l, f, args) => {
                 let (d, _) = dest(self, l);

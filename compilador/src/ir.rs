@@ -233,6 +233,8 @@ pub enum Inst {
     /// Etiqueta de variante, como I64.
     Tag(L, Place),
     Call(L, F, Vec<Arg>),
+    /// El local `is_ref` pasa a apuntar a la lista de esa constante, que no cambia ni se suelta.
+    Static(L, F),
     /// Función de biblioteca implementada fuera de Nexo (`@extern`).
     CallExt(L, String, Vec<Arg>),
     /// Función de una librería de C: índice en `Program::foreign`. Solo en nativo.
@@ -387,7 +389,7 @@ impl Inst {
         match self {
             Const(l, _) | Copy(l, _) | Take(l, _) | Ref(l, _) | Bin(l, ..) | Un(l, ..) | Cast(l, ..) | Trunc(l, ..) | Eq(l, ..) | Cmp(l, ..)
             | Hash(l, _) | Format(l, _) | Concat(l, _) | MakeStruct(l, _) | MakeEnum(l, ..) | MakeArray(l, _) | MakeClosure(l, _)
-            | Peek(l, _) | Gather(l, _) | Wrap(l, ..) | OpenRegion(l, _) | MakeRegional(l, _) | Room(l, ..) | Left(l, _) | MakeFuture(l, ..) | Poll(l, _) | Finish(l, _) | Fetch(l, _) | Lock(l, _) | Last(l, _) | MakeGen(l, _) | Live(l, _) | Alone(l, _) | Tag(l, _) | Call(l, ..) | CallExt(l, ..) | CallC(l, ..) | Next(l, _) | Len(l, _) | Pop(l, _) => Some(*l),
+            | Static(l, _) | Peek(l, _) | Gather(l, _) | Wrap(l, ..) | OpenRegion(l, _) | MakeRegional(l, _) | Room(l, ..) | Left(l, _) | MakeFuture(l, ..) | Poll(l, _) | Finish(l, _) | Fetch(l, _) | Lock(l, _) | Last(l, _) | MakeGen(l, _) | Live(l, _) | Alone(l, _) | Tag(l, _) | Call(l, ..) | CallExt(l, ..) | CallC(l, ..) | Next(l, _) | Len(l, _) | Pop(l, _) => Some(*l),
             Store(p, _) if p.proj.is_empty() => Some(p.base),
             _ => None,
         }
@@ -410,7 +412,7 @@ impl Inst {
         use Inst::*;
         let args = |a: &[Arg], f: &mut dyn FnMut(&Place, bool)| for a in a { match a { Arg::Val(o) => o.visit(f), Arg::Ref(p) => p.visit(f) } };
         match self {
-            Const(..) | Drop(_) | Jump(_) | Runs(..) => {}
+            Const(..) | Static(..) | Drop(_) | Jump(_) | Runs(..) => {}
             Keep(a, b) => { a.visit(f); b.visit(f); }
             Wrap(_, _, p) | Peek(_, p) | MakeRegional(_, p) | Left(_, p) | Copy(_, p) | Take(_, p) | Ref(_, p) | Hash(_, p) | Format(_, p) | Live(_, p) | Tag(_, p) | Next(_, p) | Len(_, p) | Pop(_, p) | Print(p) | Unique(p) | Alone(_, p) | Poll(_, p) | Finish(_, p) | Lock(_, p) | Last(_, p) => p.visit(f),
             Store(p, o) => { f(p, true); p.indexes(f); o.visit(f); }

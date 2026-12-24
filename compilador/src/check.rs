@@ -423,6 +423,10 @@ impl Checker {
         match self.modules[root].items.get("Main") { Some((Item::Fn(f), _)) => self.instances.get(&(*f, vec![])).copied(), _ => None }
     }
     fn root(&self) -> usize { ROOT }
+    /// ¿Calcula una constante que es una lista de números o de textos? Esa se puede leer donde está.
+    pub fn is_table(&self, f: F) -> bool {
+        self.consts.iter().any(|k| k.func == Some(f) && matches!(self.types.get(k.decl_ty), Ty::Array(e) if self.types.scalar(*e) || *e == STRING))
+    }
 
     pub(crate) fn run(&mut self, path: &str, src: &str, want: Want) -> R<()> {
         let need_main = want == Want::Main;
