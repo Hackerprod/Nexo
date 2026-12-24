@@ -104,6 +104,9 @@ pub enum Node {
     Closure(usize),
     /// Una función ya concreta.
     Made(F),
+    /// Una genérica llamada con tipos ya sabidos desde un cuerpo que aún no sabe los suyos: su sitio en
+    /// `Checker::needs`. Al acabar de comprobar las definiciones pasa a ser `Made`.
+    Needs(usize),
     Bits(u8),
 }
 /// Lo que hace un cuerpo genérico, sin saber sus tipos.
@@ -288,7 +291,7 @@ impl Effects<'_> {
             Node::Made(f) => self.c.funcs[f as usize].as_ref().map_or(String::new(), |f| quote(&f.name)),
             Node::Fn(f) => format!("`{}{}`", self.c.fns[f].prefix, self.c.fns[f].decl.name.name),
             Node::Closure(_) => "una closure".into(),
-            Node::Bits(_) => "lo que recibe".into(),
+            Node::Bits(_) | Node::Needs(_) => "lo que recibe".into(),
         }
     }
     /// El camino hasta quien tiene el efecto: «llama a `B`, que llama a `C`, que reserva memoria en x.n:3».

@@ -2198,7 +2198,11 @@ impl<'c> Lower<'c> {
         if d.is_gen && ts.iter().any(|t| self.c.region_in(*t, &|_| true).is_some()) { return self.err(s, "NX-E1110", "un generador no puede guardar algo que vive en una región").help2("dale una copia: `xs.ToArray()`"); }
         if d.is_gen && ts.iter().any(|t| self.c.has_refs(*t)) { return self.err(s, "NX-E1110", "un generador no puede guardar una closure que presta variables").help2("captura con `copy` o `move`"); }
         if ts.iter().any(|t| self.c.types.too_deep(*t)) { return self.err(s, "NX-E0003", format!("`{}` se usa aquí con un tipo demasiado grande: ¿se llama a sí misma con tipos cada vez mayores?", d.name.name)); }
-        if d.body.is_some() { self.draft.calls.push((Node::Fn(f), s)); }
+        if d.body.is_some() {
+            let known = self.env.open && !ts.is_empty() && ts.iter().all(|t| !self.c.types.has_param(*t) && self.c.portable(*t));
+            let node = if known { self.c.needs.push((f, ts.clone())); Node::Needs(self.c.needs.len() - 1) } else { Node::Fn(f) };
+            self.draft.calls.push((node, s));
+        }
         if d.body.is_none() && let Some(tr) = self.c.traits.iter().position(|t| t.methods.values().any(|x| *x == f)) {
             // Lo que cumple el lenguaje: aritmética de números y generadores.
             let l = self.owned_tmp(ret);

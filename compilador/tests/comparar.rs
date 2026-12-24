@@ -17,8 +17,8 @@ fn sources() -> Vec<PathBuf> {
         // Un ejemplo de varios archivos es una carpeta con su `main.n`.
         .flat_map(|dir| dir.flatten().map(|e| e.path()).map(|p| if p.join("main.n").exists() { p.join("main.n") } else { p }))
         .filter(|p| p.extension().is_some_and(|e| e == "n"))
-        // Uno pide entrada (su copia con `.in` está en tests/programas) y otro usa azar.
-        .filter(|p| !p.ends_with("21_aplicacion_registros.n") && !p.ends_with("adivina.n"))
+        // Uno pide entrada (su copia con `.in` está en tests/programas), otro usa azar y otro es un servidor.
+        .filter(|p| !p.ends_with("21_aplicacion_registros.n") && !p.ends_with("adivina.n") && !p.ends_with("cache.n"))
         // Los módulos no se ejecutan solos y un servidor no acaba nunca: esos van en `red.rs`.
         .filter(|p| std::fs::read_to_string(p).is_ok_and(|s| s.contains("fn Main") && !s.contains("http.Serve("))).collect();
     found.sort();

@@ -1113,6 +1113,9 @@ número y un servidor web con notas. Y los largos, de los que se puede copiar c�
 | `registros.n` | Leer un registro grande, agrupar y ordenar por una clave; iteradores propios; compresión Huffman |
 | `tablero.n` | API JSON que guarda en un archivo, con su cliente y sus pruebas sin red |
 | `calculo.n` | Cálculo largo: operadores propios, matrices, un trazador de rayos y tablas |
+| `hoja.n` | Hoja de cálculo: fórmulas, valores guardados y ciclos entre celdas |
+| `maquina.n` | Ensamblador y máquina virtual, con límites y su pila en una región |
+| `cache.n` | Clave y valor por TCP, con caducidad; el reloj es un trait, y las pruebas usan uno de mentira |
 
 En `calculo.n`, el ejecutable tarda lo mismo que C en simular cuerpos, y unas tres veces más en multiplicar matrices, porque
 comprueba cada índice. `medidas/calculo.c` es lo mismo en C.

@@ -149,7 +149,7 @@ impl Lexer<'_> {
             let Some(c) = self.peek() else { return self.err(open, self.i, "falta cerrar el texto con `\"`"); };
             self.i += c.len_utf8();
             match c {
-                '\n' | '\r' => return self.err(open, at, "falta cerrar el texto con `\"` antes del salto de línea"),
+                '\n' | '\r' => return self.err(open, at, "falta cerrar el texto con `\"` antes del salto de línea").map_err(|d| d.help("un texto ocupa una sola línea; el cambio de línea se escribe `\\n`")),
                 '"' => {
                     if !text.is_empty() || parts.is_empty() { parts.push(Part::Text(text)); }
                     return Ok(parts);

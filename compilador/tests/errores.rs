@@ -111,6 +111,9 @@ const BAD: &[(&str, &str, &str)] = &[
     ("NX-E0102", "errores", "fn F()->Result<I64,String>{return Ok(1);} fn Main()->Result<(),I64>{F()?;return Ok(());}"),
     ("NX-E0115", "devolver", "fn F()->Option<I64>{return None;} fn Main(){F()?;}"),
     ("NX-E0415", "no_io", "fn F() with no_io {Print(1);} fn Main(){F();}"),
+    ("NX-E0415", "no_io", "struct P<T>{x:T} fn Uno<U>(x:move U){} extend P<T>{fn S(self:view) with no_io{Uno(MockOpen(1));}} fn Main(){}"),
+    ("NX-E0415", "no_io", "struct P<T>{x:T} fn Uno<U:Format>(x:view U){Print(x);} extend P<T>{fn S(self:view) with no_io{Uno(1);}} fn Main(){}"),
+    ("NX-E0415", "no_io", "struct P<T>{x:T} fn Uno<U>(x:move U){} fn S<T>(p:move T) with no_io{Uno(move p);} fn Main(){}"),
     ("NX-E0412", "no_alloc", "fn G()->String{return \"{1}\";} fn F() with no_alloc {Print(G());} fn Main(){F();}"),
     ("NX-E1308", "privado", "use std.fs; fn Main(){fs.Done(1);}"),
     ("NX-E0104", "dos veces", "enum E{A(I64,I64)} fn Main(){match E.A(1,2){E.A(x,x)=>{}}}"),
@@ -145,6 +148,9 @@ const GOOD: &[&str] = &[
     "@derive(PartialEq)struct S{x:I64} fn Main(){Print([S(1)].Contains(S(1)));}",
     "struct Nodo{hijos:Array<Nodo>} fn Main(){let n=Nodo([Nodo([])]);Print(Len(n.hijos));}",
     "fn F() with no_alloc,no_io {var x=1;x+=1;} fn Main(){F();}",
+    // En un genérico, una llamada con tipos ya sabidos se juzga por ellos.
+    "enum E{A(I64)} struct P<T>{xs:Array<I64>;x:T} extend P<T>{fn S(self:edit)->Result<I64,E> with no_io{return Pop(edit self.xs).OrErr(E.A(1));}} fn Main(){}",
+    "struct P<T>{x:T} fn Uno<U>(x:move U)->I64{return 1;} extend P<T>{fn S(self:view)->I64 with no_io,no_alloc{return Uno(3);}} fn Main(){var p=P(true); Print(p.S());}",
     "fn F(a:view I64=3,b:view I64=4)->I64{return a*b;} fn Main(){Print(F(b:2));}",
     "fn Main()->Result<(),String>{return Err(\"x\");}",
     // Un contrato en un programa con un generador que guarda un recurso y un texto.
