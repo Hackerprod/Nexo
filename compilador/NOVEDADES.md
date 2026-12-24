@@ -14,6 +14,14 @@
   `nexo doc std.json.Parse`. Con `--json`, para agentes.
 - Cuando dos `impl` chocan, el error dice dónde está el otro.
 - Está en `GUIA.md`: «Varios archivos y otros proyectos» y «Leer la documentación».
+- **Todos los errores a la vez.** El compilador ya no se para en el primero de cada función: sigue después de un error de
+  escritura o de tipos y los da todos en una vuelta, sin repetir los que solo son consecuencia de otro.
+- Unos setenta errores dicen ahora qué escribir: la firma que se esperaba, los casos de un `enum`, el nombre parecido que
+  sí existe, cómo soltar un préstamo, y qué usar en lugar de lo que otros lenguajes tienen y Nexo no.
+- Diez programas largos de ejemplo, escritos solo con la guía: un intérprete, una máquina virtual, una hoja de cálculo, un
+  inventario en varios archivos, un generador de webs, un compresor, una caché TCP y otros. Cada uno trae sus pruebas.
+- `math.Min`, `math.Max` y `math.Abs` valen para cualquier número. Un `Json` y una fecha se pueden imprimir.
+- `GUIA.md` explica lo que faltaba al escribirlos: funciones, letras, casos, constantes y «Lo que todavía no hay».
 - `nexo check programa.n --costs` dice en qué sitios puede reservar memoria cada función, a quién llama hasta llegar y qué
   promesas de `with` cumple ya. Separa lo comprobado, lo que depende de los datos y lo que no se sabe. Con `--json`, para
   otras herramientas. Está en `GUIA.md`, «Dónde reserva memoria cada función».
@@ -27,6 +35,9 @@
   `PersistentMap` comparten memoria entre versiones: guardar una de un millón de elementos y cambiar uno cuesta 0,002 ms, y no 2.
 - `std.shared`: `Shared(x)` es un valor que comparten todas sus copias hasta que una lo cambia, con `PrepareUnique` o, sin
   reservar nunca, con `TryEdit`. Están en `GUIA.md`, «Muchas versiones de lo mismo».
+- Una arena se clona con `Clone` o `CloneAs`: la copia tiene sus propios identificadores y sus enlaces apuntan a ella. Está en
+  `GUIA.md`, «Arenas».
+- Un índice o un identificador que no vale en `std.persistent` y `std.arena` se señala en tu línea, no en la de la biblioteca.
 - `nexo check programa.n --expand` enseña el código que escribe cada `@derive` de JSON, listo para copiar y cambiar.
 - Las funciones de un trait que no actúan sobre un valor se llaman por el tipo: `T.Nuevo()` y `I64.FromJson(dato)`.
 - `nexo build --python programa.n` crea un módulo que Python importa, con las funciones `pub` del archivo: números, textos,
@@ -49,6 +60,11 @@ Los programas sin `nexo.toml` no cambian en nada.
 
 **Corregido**
 
+- En código genérico, llamar a un método de un trait con argumentos con nombre, o dejando los que tienen valor por defecto,
+  fallaba si el `impl` llamaba a los parámetros de otra forma. Ahora mandan los nombres del trait.
+- Un fallo dentro de la biblioteca, como una región llena, se señala en la línea del programa que la llamó y no en la de la
+  biblioteca.
+- Una función genérica con promesas de `with` se rechazaba de más al llamar a otra con los tipos ya sabidos.
 - Una función genérica que se llamaba a sí misma con un tipo que lleva dentro el suyo, como `Nodos(h)` con un `Arbol<T>`, no
   compilaba sin escribir los tipos.
 - `nexo run` se paraba con un argumento que no era UTF-8; ahora llega con `U+FFFD` en su sitio, como en el ejecutable. Y el

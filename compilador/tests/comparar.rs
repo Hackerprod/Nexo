@@ -71,7 +71,9 @@ fn compare(source: &Path, folder: &Path) -> Option<Result<(), String>> {
         return Some(Err(format!("intérprete: {}\nejecutable: {}", show(&a), show(&b))));
     }
     let clean = |bytes: &[u8]| String::from_utf8_lossy(bytes).replace('\r', "");
-    if let Some(e) = side("err") && clean(&e) != clean(&a.stderr) { return Some(Err(format!("no son los errores esperados: {}", show(&a)))); }
+    // Los errores esperados nombran el programa sin su carpeta.
+    let parent = format!("{}{}", source.parent().unwrap().display(), std::path::MAIN_SEPARATOR);
+    if let Some(e) = side("err") && clean(&e) != clean(&a.stderr).replace(&parent, "") { return Some(Err(format!("no son los errores esperados: {}", show(&a)))); }
     match side("out") {
         Some(out) if clean(&out) != clean(&a.stdout) => Some(Err(format!("no es la salida esperada: {}", show(&a)))),
         _ => Some(Ok(())),

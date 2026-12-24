@@ -39,6 +39,8 @@ fn Two(n: view I64) -> String {
     if n < 10 { return "0{n}"; }
     return "{n}";
 }
+// Con `"{fecha}"` o `fecha.Text()`: 2026-12-23 09:05:00.
+impl Format for Date { fn Format(self: view) -> String { return self.Text(); } }
 extend Date {
     // Como 2026-12-23 09:05:00.
     pub fn Text(self: view) -> String {

@@ -177,9 +177,10 @@ aa bbb
 ```
 
 Una closure lee lo de fuera sin decir nada. Para cambiarlo lo lista todo delante, `fn [edit total, view tope](…)`, y se llama con
-`edit`. Mientras exista tiene prestado lo que captura: suéltala con `Drop`, o créala en la misma llamada que la usa. Con
-`copy` o `move` se queda su propio valor, y así puede salir de la función o guardarse en un struct. Una que es campo se
-llama con paréntesis: `(boton.accion)(3)`.
+`edit`. Mientras exista tiene prestado lo que captura: suéltala con `Drop`, o créala en la misma llamada que la usa, si quien
+la recibe la pide con `view` o `move`. Con `copy` o `move` se queda su propio valor, y así puede guardarse en un struct, `Boton<F>`, o entregarse con `move`. Una que es
+campo se llama con paréntesis: `(boton.accion)(3)`. Una función devuelve otra con
+`dyn`: `fn Sumador(n: view I64) -> dyn (Call(view I64) -> I64)`, y dentro `return fn [copy n](x: view I64) -> I64 { … };`.
 
 ## Tipos propios
 
@@ -825,6 +826,47 @@ casa
 
 `Get` da una copia; `View(id, fn(n: view T) { … })` y `Edit(id, fn(n: edit T) { … })` lo miran o lo cambian en su sitio, y
 dicen si estaba. `EditTwo` cambia dos distintos a la vez. `Ids()` da los vivos.
+
+**Copiar una escena.** Una `Arena` no se copia con `=`, porque sus `Id` valdrían en las dos. `Clone` hace otra con `Id` propios
+y pasa cada nodo copiado a la función que rehace sus enlaces:
+
+```nexo
+use std.arena;
+use std.arena.{Arena, Id, IdMap};
+
+struct Pieza {
+    nombre: String;
+    padre: Option<Id<Pieza>>;
+    hijos: Array<Id<Pieza>>;
+}
+
+fn Enlazar(p: edit Pieza, ids: view IdMap<Pieza>) {
+    ids.Relink(edit p.padre);
+    ids.RelinkAll(edit p.hijos);
+}
+
+fn Main() {
+    var a = arena.New<Pieza>();
+    let casa = edit a.Insert(Pieza("casa", None, []));
+    let mesa = edit a.Insert(Pieza("mesa", Some(casa), []));
+    let ids = a.NewIds();
+    let b = a.CloneAs(ids, Enlazar);
+    Print("{b.Len()} {b.Has(mesa)}");
+    match ids.Of(mesa) {
+        Some(copia) => {
+            Print("{b.Has(copia)} {a.Has(copia)}");
+        },
+        None => {}
+    }
+}
+```
+```salida
+2 false
+true false
+```
+
+`a.Clone(Enlazar)` basta si no hace falta saber qué nodo de la copia es cuál. Un enlace a un nodo borrado se queda en `None`, o
+sale de la lista. Los nodos tienen que poder copiarse.
 
 ## Muchas versiones de lo mismo
 

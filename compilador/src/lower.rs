@@ -350,6 +350,12 @@ impl<'c> Lower<'c> {
         }
         false
     }
+    /// Lo que hace las veces de una operación de los `Array` en un tipo que no lo es: su método, o lo que comparte.
+    fn instead(&mut self, d: Box<Diag>, t: T, options: &[(&str, &str)]) -> Box<Diag> {
+        if self.is_shared(t) { return d.help("está compartido: su valor es `x.Value`"); }
+        let has = self.c.methods_of(self.module, t);
+        match options.iter().find(|o| has.iter().any(|h| h == o.0)) { Some(o) => d.help(o.1), None => d }
+    }
     fn is_view(&self, t: T) -> bool { matches!(self.c.types.get(t), Ty::Adt(a, _) if Some(*a) == self.c.special.view) }
     /// La lista que lleva dentro una tabla o una lista de región.
     fn list_in(&mut self, v: Val) -> Val {
@@ -915,7 +921,10 @@ impl<'c> Lower<'c> {
                 }
                 let Some((f, sol, item)) = ok else {
                     let d = self.diag(iter.span, "NX-E1501", format!("`{}` no se puede recorrer con `for`", self.n(ty)));
-                    return Err(if ty == STRING { d.help("recorre `texto.Scalars()` o `texto.Lines()`") } else if self.c.types.is_int(ty) { d.help("para contar: `for i in 0..<n`") } else if matches!(self.c.types.get(ty), Ty::Param(..) | Ty::Assoc { .. }) { d.help("pide la capacidad en la firma: `Iterator<Item: Tipo>`") } else { d.help("implementa `Iterator` para él: `type Item = …;` y `fn Next(self: edit) -> Option<…>`") });
+                    return Err(if ty == STRING { d.help("recorre `texto.Scalars()` o `texto.Lines()`") } else if self.c.types.is_int(ty) { d.help("para contar: `for i in 0..<n`") } else if matches!(self.c.types.get(ty), Ty::Param(..) | Ty::Assoc { .. }) { d.help("pide la capacidad en la firma: `Iterator<Item: Tipo>`") } else {
+                        let d = self.instead(d, ty, &[("Items", "recorre `x.Items()`"), ("Entries", "recorre `x.Entries()` o `x.Keys()`")]);
+                        if d.help.is_some() { d } else { d.help("implementa `Iterator` para él: `type Item = …;` y `fn Next(self: edit) -> Option<…>`") }
+                    });
                 };
                 let ts: Vec<T> = sol.iter().map(|t| t.unwrap()).collect();
                 let through = self.dyn_method(f, &ts);
@@ -962,6 +971,7 @@ impl<'c> Lower<'c> {
     fn root_var(&self, l: L) -> Option<&Var> { self.vars.iter().rev().find(|v| v.local == l) }
 
     fn how_to_free(&self, b: &Borrow, d: Box<Diag>) -> Box<Diag> {
+        if b.why.ends_with("un `for`") { return d.help("recorre una copia, `let copia = xs; for x in copia { … }`, o apunta los cambios en otra lista y hazlos después; para cambiar cada elemento, `for edit x in xs`"); }
         if b.why.ends_with("un `match`") { return d.help("saca del `match` lo que haga falta y cámbialo después: `let nuevo = match … { … };` y `x = nuevo;`"); }
         match b.owner {
             Some(o) if self.locals[o as usize].name.is_some() => { let f = self.lname(o); d.help(format!("lo tiene mientras exista `{f}`: suéltala antes con `Drop({f});`")) }
@@ -1023,7 +1033,12 @@ impl<'c> Lower<'c> {
         let v = self.place_expr(e, snapshot)?;
         match v.k {
             VK::Place(p) if !v.temp => { self.can_edit(&p, e.span)?; Ok((p, v.ty)) }
-            _ => self.err(e.span, "NX-E0105", "a la izquierda de `=` va una variable, un campo o un elemento"),
+            _ => {
+                let d = self.diag(e.span, "NX-E0105", "a la izquierda de `=` va una variable, un campo o un elemento");
+                let ExprKind::Index(b, _) = &e.kind else { return Err(d) };
+                let b = self.place_expr(b, snapshot)?;
+                Err(self.instead(d, b.ty, &[("Set", "aquí un elemento se cambia con `edit x.Set(i, valor)`")]))
+            }
         }
     }
 
@@ -1065,7 +1080,7 @@ impl<'c> Lower<'c> {
                 if let (Ty::Array(el), ExprKind::Range { lo, hi, inclusive }) = (self.c.types.get(v.ty).clone(), &i.kind) { return self.slice(v, el, lo, hi, *inclusive, e.span); }
                 let Ty::Array(_) = *self.c.types.get(v.ty) else {
                     let d = self.diag(b.span, "NX-E0102", format!("`{}` no se puede indexar", self.n(v.ty)));
-                    return Err(if self.is_table(v.ty) || self.is_view(v.ty) { d.help("la fila `i` es `tabla.Row(i)`") } else if v.ty == STRING { d.help("usa `texto.SliceBytes(a, b)` o `texto.Scalars()`") } else { d });
+                    return Err(if self.is_table(v.ty) || self.is_view(v.ty) { d.help("la fila `i` es `tabla.Row(i)`") } else if v.ty == STRING { d.help("usa `texto.SliceBytes(a, b)` o `texto.Scalars()`") } else { self.instead(d, v.ty, &[("Get", "su elemento es `x.Get(i)`, un `Option`")]) });
                 };
                 self.element(v, i, snapshot)
             }
@@ -1283,6 +1298,7 @@ impl<'c> Lower<'c> {
         let d = self.diag(s, "NX-E0102", format!("se esperaba `{want}` y hay `{have}`"));
         let ty = &self.c.types;
         Err(if ty.is_num(t) && ty.is_num(v.ty) { d.help(format!("conviértelo con `{}(…)`", self.n(t))) }
+            else if matches!(ty.get(v.ty), Ty::Adt(a, x) if Some(*a) == self.c.special.shared && x[0] == t) { d.help("está compartido: su valor es `x.Value`") }
             else if t == STRING { d.help("para pasarlo a texto: `\"{x}\"`") }
             else if self.c.is_dyn(t) { d.help(format!("para cambiarlo tiene que ser ya un `{0}`: declara la variable así, `var x: {0} = …`", self.n(t))) }
             else if self.c.is_dyn(v.ty) { d.help("un `dyn` no vuelve a su tipo: pon en el trait el método que necesites, o usa un `enum` si los tipos son siempre los mismos") }
@@ -1417,7 +1433,7 @@ impl<'c> Lower<'c> {
                     }
                     self.can_write(p, e.span)?;
                     match self.root_var(p.base).map(|v| v.kind) {
-                        Some(VarKind::View) => return self.err(e.span, "NX-E1105", format!("`{}` se recibió con `view`: no es tuyo para moverlo", self.lname(p.base))),
+                        Some(VarKind::View) => return self.err(e.span, "NX-E1105", format!("`{}` se recibió con `view`: no es tuyo para moverlo", self.lname(p.base))).help2("si salió de un `match`, recíbelo con `move`: `Some(move x) => …`, y si se mira una variable, `match move variable`; si es un parámetro, decláralo con `move`"),
                         Some(VarKind::Region) => return self.err(e.span, "NX-E1104", format!("la región `{}` no se entrega: acaba con su bloque", self.lname(p.base))).help2("pásala con `view`: `using: r`"),
                         Some(VarKind::Edit) if self.is_view(v.ty) => return self.err(e.span, "NX-E1104", format!("la vista exclusiva `{}` no sale de su `with`", self.lname(p.base))).help2("pásala con `edit` a quien trabaje con ella"),
                         Some(VarKind::Own) => return self.err(e.span, "NX-E1105", format!("`{}` es de la closure, que puede llamarse otra vez: no se puede dejar vacío", self.lname(p.base))).help2("usa `Replace(edit x, nuevo)`, o entrega una copia"),
@@ -1912,7 +1928,7 @@ impl<'c> Lower<'c> {
     fn call(&mut self, f: &Expr, args: &[Arg], e: &Expr, want: Option<T>, recv: Mode) -> Out<Val> {
         let (f, ts): (&Expr, &[Type]) = match &f.kind { ExprKind::Generic(g, t) => (g, t), _ => (f, &[]) };
         // `move F()` no añade nada: el resultado ya es nuevo.
-        let no_recv = |s: &Self| if recv != Mode::Edit { Ok(()) } else { s.err(e.span, "NX-E0006", "`edit` delante de una llamada solo vale para el objeto de un método o una closure") };
+        let no_recv = |s: &Self| if recv != Mode::Edit { Ok(()) } else { s.err(e.span, "NX-E0006", "`edit` delante de una llamada solo vale para el objeto de un método o una closure").help2("delante de lo que se modifica: `F(edit x)`") };
         if let ExprKind::Name(n) = &f.kind && self.var(n).is_none() && self.c.head(self.module, n).is_none() {
             if self.env.names.iter().any(|x| x.0 == *n) { return self.err(f.span, "NX-E0111", format!("`{n}` es un parámetro de tipo, no una función")); }
             if !ts.is_empty() && (builtin(n).is_some() || INTRINSICS.contains(&n.as_str())) { return self.err(e.span, "NX-E0102", format!("`{n}` no lleva argumentos de tipo")); }
@@ -2165,7 +2181,9 @@ impl<'c> Lower<'c> {
         if let Some(list) = self.regional(v.ty) && !matches!(self.before((self.file, n.span.start, n.span.end)), Some(Chosen::Trait(..))) && self.c.own_method(self.module, v.ty, &n.name).is_none()
             && let Some((_, f, _)) = self.c.own_method(self.module, list, &n.name) && self.c.fns[f].sig.params.first().is_some_and(|p| p.mode == Mode::View) { v = self.list_in(v); }
         if let Some(r) = self.cap_method(&v, n, args, e, only.as_ref().map(|x| x.0))? { return Ok(r); }
-        let Some((f, mut sol)) = self.find_method(v.ty, n, only)? else {
+        // Lo privado de la biblioteca es como si no estuviera.
+        let found = self.find_method(v.ty, n, only)?.filter(|x| self.c.package(self.c.fns[x.0].module) != crate::check::PRELUDE || self.visible(x.0, n).is_ok());
+        let Some((f, mut sol)) = found else {
             if let Ty::Int(k) = *self.c.types.get(v.ty) && let Some(r) = self.integer(k, v.clone(), n, args, e.span)? { return Ok(r); }
             if let Ty::Adt(a, _) = self.c.types.get(v.ty) && let AdtBody::Struct(fs) = &self.c.adts[*a].decl.body && fs.iter().any(|x| x.name.name == n.name) {
                 let whole = match &b.kind { ExprKind::Name(x) => x.as_str(), _ => "x" };
@@ -2179,6 +2197,14 @@ impl<'c> Lower<'c> {
                 "Len" | "Length" | "Size" | "Count" if v.ty == STRING => d.help("`ScalarLen()` cuenta letras y `ByteLen()`, bytes"),
                 "Chars" | "Letters" | "CharAt" | "Iter" if v.ty == STRING => d.help("`Scalars()` da el número de cada letra, y `text.FromScalars([n])` vuelve a texto"),
                 "Substring" | "Substr" | "Slice" if v.ty == STRING => d.help("`SliceBytes(desde, hasta)` corta contando bytes; `IndexOf` y `ByteLen` dan esas posiciones"),
+                "Clone" | "Copy" | "ToOwned" => d.help("los valores se copian solos: `let b = a;`"),
+                "ToString" | "Text" | "Str" => d.help("dentro de un texto: `\"{x}\"`"),
+                "Find" | "Position" | "Search" if v.ty == STRING => d.help("`IndexOf` da `Some(posición)`, en bytes, o `None`"),
+                "Unwrap" | "UnwrapOr" | "OrElse" | "GetOrElse" | "Expect" | "Value" if all.iter().any(|x| x == "Or") => d.help("`x.Or(otro)` da un valor si falta, `x?` sale de la función y `match` mira los dos casos"),
+                "Add" | "Append" if list => d.help("añade uno con `edit xs.Push(x)`"),
+                "Extend" | "AddAll" | "Concat" if list => d.help("recorre la otra: `for x in ys { edit xs.Push(x); }`"),
+                "Insert" | "Put" | "Add" if all.iter().any(|x| x == "Entries") => d.help("es `edit m.Set(clave, valor)`"),
+                "Contains" | "ContainsKey" | "HasKey" if all.iter().any(|x| x == "Entries") => d.help("es `m.Has(clave)`"),
                 "Swap" | "Replace" if list => d.help(format!("es una función: `{}`", if n.name == "Swap" { "Swap(edit xs, i, j)" } else { "Replace(edit xs[i], nuevo)" })),
                 "Iter" | "Map" | "Filter" | "Reduce" | "ForEach" | "Any" | "All" | "Sum" if list => d.help("recórrelo con `for x in xs { … }`"),
                 _ => crate::diag::offer(d, &n.name, &all),

@@ -136,6 +136,8 @@ fn show(t: &Tok) -> String {
     }
 }
 
+const NO_ARROW: &str = "una función sin nombre se escribe con llaves: `fn(x: view I64) -> I64 { return x + 1; }`";
+
 impl P {
     /// ¿Empieza aquí una declaración de módulo? Solo si abre línea.
     fn decl_at(&self, i: usize) -> bool {
@@ -211,7 +213,10 @@ impl P {
     }
     /// Marca el token en el que estamos.
     fn mark(&mut self, m: Mark) { self.marks.push((self.start(), m)); }
-    fn need_as(&mut self, s: &str, m: Mark) -> R<()> { self.mark(m); self.need(s) }
+    fn need_as(&mut self, s: &str, m: Mark) -> R<()> {
+        self.mark(m);
+        self.need(s).map_err(|d| if s == "{" && self.is("=>") { d.help(NO_ARROW) } else { d })
+    }
     fn need(&mut self, s: &str) -> R<()> { if self.eat(s) { Ok(()) } else { self.expected(&format!("`{s}`")) } }
     fn need_kw(&mut self, s: &str) -> R<()> { if self.eat_kw(s) { Ok(()) } else { self.expected(&format!("`{s}`")) } }
     fn ident(&mut self, what: &str) -> R<Ident> {
@@ -240,7 +245,14 @@ impl P {
             self.marks.push((self.prev_end(), Mark::End));
             return Ok(());
         }
-        Err(Diag::new(self.file, t.start, t.end.max(t.start), "NX-E0005", format!("falta `;` o un salto de línea antes de {}", show(&t.tok))))
+        let d = Diag::new(self.file, t.start, t.end.max(t.start), "NX-E0005", format!("falta `;` o un salto de línea antes de {}", show(&t.tok)));
+        let before = &self.toks[self.i.max(1) - 1].tok;
+        Err(match (&t.tok, before) {
+            (Tok::Sym("=>"), _) => d.help(NO_ARROW),
+            (Tok::Sym("{"), Tok::Name(n)) if n == "loop" => d.help("se repite con `while true { … }` y se sale con `break;`"),
+            (Tok::Sym("{"), Tok::Name(n)) if n == "do" => d.help("no hay `do … while`: `while true { …; if not (condición) { break; } }`"),
+            _ => d,
+        })
     }
     fn enter(&mut self) -> R<()> {
         self.depth += 1;
@@ -344,7 +356,17 @@ impl P {
                     let mut payload = vec![];
                     if self.is("(") {
                         self.need_as("(", Mark::Attach)?;
-                        loop { payload.push(self.ty()?); if !self.eat(",") { break; } }
+                        loop {
+                            // `Num(valor: F64)`: se avisa y se sigue con el tipo.
+                            if let (Tok::Name(n), Tok::Sym(":")) = (&self.toks[self.i].tok, &self.toks[self.i + 1].tok) {
+                                let d = Diag::new(self.file, self.toks[self.i].start, self.toks[self.i + 1].end, "NX-E0002", format!("los datos de una variante no llevan nombre: sobra `{n}:`"))
+                                    .help(format!("escribe solo los tipos, `{}(I64, String)`; si necesitas nombres, mete un struct dentro", name.name));
+                                self.bad.push(*d);
+                                self.i += 2;
+                            }
+                            payload.push(self.ty()?);
+                            if !self.eat(",") { break; }
+                        }
                         self.need(")")?;
                     }
                     vs.push(Variant { name, payload });
@@ -398,6 +420,12 @@ impl P {
             }
             "extend" => {
                 self.bump();
+                if self.is("<") {
+                    let start = self.toks[self.i].start;
+                    let _ = self.generics()?;
+                    let d = Diag::new(self.file, start, self.toks[self.i - 1].end, "NX-E0002", "`extend` no declara parámetros de tipo").help("se nombran en el tipo: `extend Pila<T> { … }`");
+                    self.bad.push(*d);
+                }
                 let ty = self.ty()?;
                 Decl::Extend { ty, methods: self.members(None)?.1 }
             }
@@ -573,6 +601,9 @@ impl P {
                 Ident { name: "self".into(), span: Span { start: t.start, end: t.end } }
             } else { self.ident("un parámetro")? };
             if out.iter().any(|p| p.name.name == name.name) { return self.dup(&name, "parámetro"); }
+            if closure && !self.is(":") {
+                return self.expected::<()>("`:`").map(|_| vec![]).map_err(|d| d.help(format!("un parámetro dice cómo se recibe: `fn({}: view I64) -> I64 {{ return …; }}`", name.name)));
+            }
             self.need(":")?;
             let mode = match self.t() {
                 Tok::Name(n) if n == "view" => Mode::View,
@@ -580,8 +611,13 @@ impl P {
                 Tok::Name(n) if n == "move" => Mode::Move,
                 _ => {
                     let t = &self.toks[self.i];
-                    return Err(Diag::new(self.file, t.start, t.end, "NX-E0002", "falta el modo del parámetro")
-                        .help(format!("escribe `{}: view Tipo` para leer, `edit` para modificar o `move` para quedárselo", name.name)));
+                    let d = Diag::new(self.file, t.start, t.end, "NX-E0002", "falta el modo del parámetro")
+                        .help(format!("escribe `{}: view Tipo` para leer, `edit` para modificar o `move` para quedárselo", name.name));
+                    // `x: I64` se entiende: se avisa y se sigue.
+                    if !matches!(self.t(), Tok::Name(_)) || name.name == "self" { return Err(d); }
+                    self.bad.push(*d);
+                    self.i -= 1;
+                    Mode::View
                 }
             };
             self.bump();
@@ -880,8 +916,9 @@ impl P {
                 self.bump();
                 let edit = self.word("edit") && matches!(self.ahead(1).tok, Tok::Name(_)) && self.ahead(2).tok == Tok::Name("in".into());
                 if edit { self.bump(); }
-                let name = self.ident("el nombre de la variable")?;
-                if !self.eat_word("in") { return self.expected("`in`"); }
+                const ONE: &str = "un `for` da un valor cada vez; con la posición: `for i in 0..<xs.Len() { let x = xs[i]; … }`; de un mapa: `for e in m.Entries()`, con `e.Key` y `e.Value`";
+                let name = self.ident("el nombre de la variable").map_err(|d| if self.is("(") { d.help(ONE) } else { d })?;
+                if !self.eat_word("in") { return self.expected("`in`").map_err(|d| if self.is(",") { d.help(ONE) } else { d }); }
                 let iter = self.expr()?;
                 StmtKind::For { edit, name, iter, body: self.block()? }
             }
@@ -1033,7 +1070,7 @@ impl P {
         let start = self.start();
         let e = if self.eat_kw("if") {
             let c = self.expr()?;
-            self.need_kw("then")?;
+            self.need_kw("then").map_err(|d| if self.is("{") { d.help("un `if` que da un valor no lleva llaves: `if a > b then a else b`") } else { d })?;
             let yes = self.branch(false)?;
             self.need_kw("else")?;
             // `… else if …`: otra elección, sin paréntesis.
@@ -1157,6 +1194,16 @@ impl P {
             (Tok::Name(m), Tok::Name(_) | Tok::Kw("self" | "package" | "super") | Tok::Sym("(")) if m == "move" => Some(Mode::Move),
             _ => None,
         };
+        // `edit fn(…) {…}` y `move edit x.F()`: escritos de más.
+        if matches!(self.t(), Tok::Name(m) if m == "edit" || m == "move") {
+            let (a, b) = (self.ahead(1), self.ahead(2));
+            if a.tok == Tok::Kw("fn") && !a.nl {
+                return self.err_here(format!("{} no va delante de una función recién escrita", show(self.t()))).map_err(|d| d.help("si quien la recibe pide `edit`, guárdala antes: `var f = fn …;` y pasa `edit f`; si no, escribe solo la función"));
+            }
+            if matches!(&a.tok, Tok::Name(m) if m == "edit" || m == "move") && matches!(b.tok, Tok::Name(_) | Tok::Kw("self")) && !a.nl && !b.nl {
+                return self.err_here(format!("aquí sobra {}: lo que devuelve una llamada ya se entrega solo", show(self.t())));
+            }
+        }
         let e = if let Some(m) = mode {
             self.bump();
             let e = self.postfix()?;

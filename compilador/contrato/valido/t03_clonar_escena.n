@@ -1,0 +1,42 @@
+// T03. Clonar una arena da otros identificadores y rehace los enlaces: ninguno cruza de una a otra.
+//> (raíz (a) (b) ?)
+//> (raíz (a) (b)) ? ?
+//> (otra (a) (b)) (raíz (a) (b) ?)
+//> None 3 true
+//> 3 (otra (a) (b))
+use std.arena
+use std.arena.{Arena, Id, IdMap}
+struct Nodo { nombre: String; padre: Option<Id<Nodo>>; hijos: Array<Id<Nodo>> }
+fn Texto(a: view Arena<Nodo>, id: view Id<Nodo>) -> String {
+    match a.Get(id) { Some(n) => { var t = n.nombre; for h in n.hijos { t = "{t} {Texto(a, h)}"; } return "({t})"; }, None => { return "?"; } }
+}
+fn Enlazar(n: edit Nodo, ids: view IdMap<Nodo>) { ids.Relink(edit n.padre); ids.RelinkAll(edit n.hijos); }
+fn Main() {
+    var a = arena.New<Nodo>();
+    let raiz = edit a.Insert(Nodo("raíz", None, []));
+    var ultimo = raiz;
+    for t in ["a", "b", "c"] {
+        let h = edit a.Insert(Nodo(t, Some(raiz), []));
+        edit a.Edit(raiz, fn(n: edit Nodo) { Push(edit n.hijos, h); });
+        ultimo = h;
+    }
+    // La raíz se queda con un enlace a un nodo que ya no está.
+    Drop(edit a.Remove(ultimo));
+    Print(Texto(a, raiz));
+    let ids = a.NewIds();
+    var b = a.CloneAs(ids, Enlazar);
+    match ids.Of(raiz) {
+        Some(r) => {
+            Print("{Texto(b, r)} {Texto(b, raiz)} {Texto(a, r)}");
+            edit b.Edit(r, fn(n: edit Nodo) { n.nombre = "otra"; });
+            Print("{Texto(b, r)} {Texto(a, raiz)}");
+        },
+        None => { }
+    }
+    // El padre de cada hijo es la raíz nueva.
+    var bien = true;
+    for id in b.Ids() { match b.Get(id) { Some(n) => { if n.padre.IsSome() and n.padre != ids.Of(raiz) { bien = false; } }, None => { } } }
+    Print("{ids.Of(ultimo)} {b.Len()} {bien}");
+    let c = b.Clone(Enlazar);
+    Print("{c.Len()} {Texto(c, c.Ids()[0])}");
+}
