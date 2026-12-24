@@ -73,7 +73,7 @@ pub fn cause(c: &mut Checker, locals: &[Local], i: &Inst, e: u8) -> Option<Cause
 }
 
 /// Usar una constante con listas las vuelve a crear, también con su valor ya calculado.
-fn constant() -> Cause { Cause { kind: "constant", says: "crea la lista o el valor compartido de una constante".into(), may: "crear la lista o el valor compartido de una constante".into(), sure: Sure::Estimated, most: None } }
+fn constant() -> Cause { Cause { kind: "constant", says: "crea el valor de una constante".into(), may: "crear el valor de una constante".into(), sure: Sure::Estimated, most: None } }
 
 /// Un sitio de una función donde se reserva, o desde donde se llega a uno.
 #[derive(Clone, Debug, PartialEq, Eq)]
