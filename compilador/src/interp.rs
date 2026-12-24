@@ -14,6 +14,8 @@ use crate::ir::*;
 use crate::raw::Block;
 use crate::rt::{self, Ext, Host};
 
+mod quick;
+
 /// La consola pidió parar lo que se está ejecutando.
 pub static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
@@ -104,6 +106,8 @@ struct Machine<'p, 'h> {
     tasks: HashMap<i64, V>,
     /// Donde va el resultado de lo que no da nada.
     sink: Box<V>,
+    /// Las funciones de la biblioteca que aquí tienen un atajo (`quick.rs`).
+    quick: Vec<Option<quick::Quick>>,
     /// Los bloques que nadie tiene.
     loose: std::cell::RefCell<crate::raw::Loose<V>>,
 }
@@ -124,7 +128,7 @@ pub fn evaluate(p: &Program, f: F) -> Result<Lit, Failed> {
         p,
         drops: (0..p.types.len()).map(|t| p.needs_drop(t as T)).collect(),
         resources: false,
-        host: &mut host, strings: HashMap::new(), fixed: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: CONST_FUEL, frames: CONST_FRAMES, paused: None, tasks: HashMap::new(), sink: Box::new(V::Nil), loose: Default::default(),
+        host: &mut host, strings: HashMap::new(), fixed: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: CONST_FUEL, frames: CONST_FRAMES, paused: None, tasks: HashMap::new(), sink: Box::new(V::Nil), quick: vec![], loose: Default::default(),
     };
     let (mut result, mut at) = (V::Nil, Loc::default());
     let r = m.execute(f, &mut result, &mut at, &mut vec![]);
@@ -149,7 +153,7 @@ pub fn run(p: &Program, host: &mut Host) -> i32 {
         p,
         drops: (0..p.types.len()).map(|t| p.needs_drop(t as T)).collect(),
         resources: p.types.iter().any(|t| matches!(t, TyDef::Resource(_))),
-        host, strings: HashMap::new(), fixed: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: u64::MAX, frames: MAX_FRAMES, paused: None, tasks: HashMap::new(), sink: Box::new(V::Nil), loose: Default::default(),
+        host, strings: HashMap::new(), fixed: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: u64::MAX, frames: MAX_FRAMES, paused: None, tasks: HashMap::new(), sink: Box::new(V::Nil), quick: quick::find(p), loose: Default::default(),
     };
     let (mut result, mut at) = (V::Nil, Loc::default());
     let mut stack = vec![];
@@ -223,7 +227,7 @@ pub fn resume(p: &Program, host: &mut Host, slots: &mut Slots, vars: &[L], keep:
         p,
         drops: (0..p.types.len()).map(|t| p.needs_drop(t as T)).collect(),
         resources: p.types.iter().any(|t| matches!(t, TyDef::Resource(_))),
-        host, strings: HashMap::new(), fixed: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: u64::MAX - 1, frames: MAX_FRAMES, paused: None, tasks: HashMap::new(), sink: Box::new(V::Nil), loose: Default::default(),
+        host, strings: HashMap::new(), fixed: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: u64::MAX - 1, frames: MAX_FRAMES, paused: None, tasks: HashMap::new(), sink: Box::new(V::Nil), quick: quick::find(p), loose: Default::default(),
     };
     for (l, slot) in vars.iter().zip(&slots.0) {
         let t = main.locals[*l as usize].ty;
@@ -681,6 +685,19 @@ impl<'p> Machine<'p, '_> {
                     set!(d, V::I(i64::from(*tag)))
                 }
                 Inst::Call(d, callee, args) => {
+                    if let Some(q) = self.quick.get(*callee as usize).copied().flatten() {
+                        // El primero es siempre el texto; los demás, según cuál.
+                        let number = Cell::new(V::Nil);
+                        let v = |i: usize| match args.get(i) {
+                            Some(Arg::Ref(p)) => self.place(&f, func, p).map(|x| x.0 as *const V),
+                            Some(Arg::Val(Opnd::Local(x))) => Ok(l(x) as *const V),
+                            Some(Arg::Val(Opnd::Const(Const::Int(x)))) => { number.set(V::I(*x as i64)); Ok(number.as_ptr() as *const V) }
+                            _ => Ok(std::ptr::null()),
+                        };
+                        let (a, b, c) = (v(0)?, v(1)?, v(2)?);
+                        // SAFETY: son lugares vivos de esta llamada, y solo se leen.
+                        if let Some(v) = unsafe { quick::call(q, a.as_ref(), b.as_ref(), c.as_ref()) } { set!(d, v); continue; }
+                    }
                     if limited { self.burn(1)?; }
                     if stack.len() >= self.frames {
                         *at = self.p.funcs[*callee as usize].locs.first().copied().unwrap_or_default();
@@ -696,6 +713,14 @@ impl<'p> Machine<'p, '_> {
                     func = target;
                 }
                 Inst::CallC(..) => unreachable!("las librerías de C solo van en nativo"),
+                // Las dos que más se llaman, sin rodeos.
+                Inst::CallExt(d, name, args) if let ("text_byte_len", [Arg::Ref(p)]) | ("text_byte_at", [Arg::Ref(p), Arg::Val(_)]) = (name.as_str(), args.as_slice()) => {
+                    if limited { self.burn(1)?; }
+                    let at = match args.get(1) { Some(Arg::Val(Opnd::Local(x))) => int(unsafe { &*l(x) }), Some(Arg::Val(Opnd::Const(Const::Int(x)))) => *x as i64, _ => -1 };
+                    let V::S(s) = at!(p) else { unreachable!("texto") };
+                    let v = if args.len() == 1 { s.len() as i64 } else { usize::try_from(at).ok().and_then(|at| s.as_bytes().get(at)).map_or(-1, |b| i64::from(*b)) };
+                    set!(d, V::I(v))
+                }
                 Inst::CallExt(d, name, args) => {
                     let mut list = Vec::with_capacity(args.len());
                     // Un parámetro `edit` sale de su sitio y vuelve: así no se copia.
