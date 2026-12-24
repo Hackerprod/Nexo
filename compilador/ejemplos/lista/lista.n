@@ -26,20 +26,25 @@ extend Lista<T, A> {
     pub fn Len(self: view) -> I64 {
         return mem.Filled(self.sitios);
     }
+    fn Crece(self: edit) -> Result<(), I64> {
+        let hay = mem.Capacity(self.sitios);
+        return edit self.asignador.Resize(edit self.sitios, if hay < 4 then 4 else hay * 2);
+    }
     // Err(-9901) si no hay sitio ni más memoria. Entonces la lista queda como estaba.
     pub fn TryPush(self: edit, valor: move T) -> Result<(), I64> {
         let n = mem.Filled(self.sitios);
-        let hay = mem.Capacity(self.sitios);
-        if n == hay {
-            (edit self.asignador.Resize(edit self.sitios, if hay < 4 then 4 else hay * 2))?;
+        if n == mem.Capacity(self.sitios) {
+            (edit self.Crece())?;
         }
         mem.Init(edit self.sitios, n, move valor);
         return Ok(());
     }
     pub fn Push(self: edit, valor: move T) {
-        if (edit self.TryPush(move valor)).IsErr() {
+        let n = mem.Filled(self.sitios);
+        if n == mem.Capacity(self.sitios) and (edit self.Crece()).IsErr() {
             Fail("no queda memoria para la lista");
         }
+        mem.Init(edit self.sitios, n, move valor);
     }
     pub fn Pop(self: edit) -> Option<T> {
         let n = mem.Filled(self.sitios);

@@ -212,21 +212,22 @@ El catálogo cerrado de D16 §4, medido el 24 de diciembre. «Antes» es la 0.7:
 | C09 `SystemCall` | Llamar al sistema: archivos, reloj, red | Funciones en Rust y C | Igual |
 | C10 `Abort` | Acabar el programa | `Fail` | Igual |
 
-La lista de `ejemplos/lista` frente a la `List` del compilador, que hoy está en Rust y C. Microsegundos de la vuelta más rápida
-de siete, con `medir.n` en Linux, con clang:
+La lista de `ejemplos/lista` frente a la `List` del compilador, que hoy está en Rust y C. Milisegundos de la vuelta más rápida,
+con `medir.n`. En Linux compila clang; en el PC del propietario, con Windows, Visual Studio:
 
-| | `List` | La escrita en Nexo |
-|---|---|---|
-| Añadir cinco millones de enteros | 12.493 | 16.079 |
-| Sumarlos en orden, diez veces | 37.107 | 42.840 |
-| Sumarlos salteados | 43.449 | 43.057 |
-| Cambiarlos todos | 5.523 | 5.229 |
-| Quitarlos del final | 5.146 | 8.019 |
-| Un millón de textos: añadir, mirar y cerrar | 9.657 | 6.616 |
-| Un millón de recursos: añadir y cerrar | 2.766 | 2.478 |
+| | `List`, Linux | En Nexo, Linux | `List`, PC | En Nexo, PC |
+|---|---|---|---|---|
+| Añadir cinco millones de enteros | 12,6 | 16,3 | 16,7 | 22,1 |
+| Sumarlos en orden, diez veces | 43,1 | 55,2 | 38,2 | 38,1 |
+| Sumarlos salteados | 47,0 | 47,3 | 76,1 | 96,1 |
+| Cambiarlos todos | 4,5 | 4,4 | 8,2 | 9,1 |
+| Quitarlos del final | 3,9 | 7,7 | 5,7 | 14,0 |
+| Un millón de textos: añadir, mirar y cerrar | 8,9 | 7,0 | 12,5 | 15,8 |
+| Un millón de recursos: añadir y cerrar | 2,8 | 2,7 | 9,9 | 12,9 |
 
-Va igual al leer y cambiar. Añadir y quitar enteros uno a uno cuesta entre un 30 y un 55 % más: `Init` y `Take` miran si el sitio
-está lleno, y `Push` y `Pop` no lo necesitan. Cambiar la `List` de la biblioteca por una escrita en Nexo se decide aparte.
+Leer y cambiar va igual o hasta un 28 % más lento, según el equipo. Añadir cuesta un 30 % más, y quitar del final, el doble o algo
+más: `Init` y `Take` miran si el sitio está lleno, y las instrucciones de `List` no lo necesitan. Cambiar la `List` de la
+biblioteca por una escrita en Nexo se decide aparte.
 
 Sobran respecto a D16, y se añadieron por velocidad: `mem.Filled` (cuántos sitios llenos hay seguidos), `TryResize` (crecer sin
 mudar los valores uno a uno) y `Mark`/`Source` (de quién es un bloque).
