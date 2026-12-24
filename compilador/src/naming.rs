@@ -131,7 +131,7 @@ impl Check {
         match &e.kind {
             ExprKind::Str(ps) => for p in ps { if let StrPart::Hole(e) = p { self.expr(e); } },
             ExprKind::Generic(e, _) | ExprKind::Field(e, _) | ExprKind::Access(_, e) | ExprKind::Try(e) | ExprKind::Await(e) | ExprKind::Neg(e) | ExprKind::Not(e) => self.expr(e),
-            ExprKind::Array(v) => for e in v { self.expr(e); },
+            ExprKind::List(v) => for e in v { self.expr(e); },
             ExprKind::Index(a, b) | ExprKind::Bin(_, a, b, _) | ExprKind::Range { lo: a, hi: b, .. } => { self.expr(a); self.expr(b); }
             ExprKind::Call(f, args) => { self.expr(f); for a in args { self.expr(&a.value); } }
             ExprKind::If(c, a, b) => { self.expr(c); self.block(a); self.block(b); }

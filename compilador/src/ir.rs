@@ -18,7 +18,7 @@
 //! * Un struct con `close` tiene limpieza propia. Quien la llama es código de la IR
 //!   (`hooks.rs`); aquí solo hace falta saber si el valor sigue ahí (`Inst::Live`).
 //! * Orden de destrucción: campos y payloads en orden inverso al declarado, elementos de
-//!   Array del último al primero. Solo se nota con recursos.
+//!   List del último al primero. Solo se nota con recursos.
 //! * Los saltos son índices dentro de `Func::code`.
 
 use crate::ast::Mode;
@@ -70,7 +70,7 @@ pub enum TyDef {
     /// UTF-8 inmutable. La copia puede compartir memoria.
     String,
     /// Vector dinámico con valores en línea. La copia es profunda.
-    Array(T),
+    List(T),
     /// `close`: tiene limpieza propia, así que hay que saber si ya se entregó.
     Struct { name: String, fields: Vec<(String, T)>, close: bool },
     /// `Option` es {None, Some(T)} y `Result` es {Ok(T), Err(E)}: sin trato especial.
@@ -174,7 +174,7 @@ pub enum Inst {
     Store(Place, Opnd),
     /// El local `is_ref` pasa a apuntar al lugar.
     Ref(L, Place),
-    /// El local, de tipo Array y sin nombre, pasa a ser otra vista de esa lista. No la posee:
+    /// El local, de tipo List y sin nombre, pasa a ser otra vista de esa lista. No la posee:
     /// nunca se suelta, y mientras se use nadie alarga ni acorta la original.
     Peek(L, Place),
     /// El local `is_ref` pasa a apuntar a un struct montado con esos campos, que siguen siendo de
@@ -196,7 +196,7 @@ pub enum Inst {
     Trunc(L, Opnd, T),
     /// Igualdad estructural.
     Eq(L, Place, Place),
-    /// Orden estructural: deja -1, 0 o 1 (I64). String por bytes, Array lexicográfico,
+    /// Orden estructural: deja -1, 0 o 1 (I64). String por bytes, List lexicográfico,
     /// Struct por campos, Enum por variante y luego payload.
     Cmp(L, Place, Place),
     /// Hash estructural (U64); la fórmula está en `ARQUITECTURA.md`.
@@ -207,7 +207,7 @@ pub enum Inst {
     Concat(L, Vec<Place>),
     MakeStruct(L, Vec<Opnd>),
     MakeEnum(L, u32, Vec<Opnd>),
-    MakeArray(L, Vec<Opnd>),
+    MakeList(L, Vec<Opnd>),
     MakeClosure(L, Vec<Arg>),
     MakeGen(L, Vec<Arg>),
     /// Marco de una función `async` con sus parámetros. No ejecuta nada.
@@ -328,7 +328,7 @@ pub fn needs_drop(types: &[TyDef], t: T) -> bool {
         TyDef::Unit | TyDef::Bool | TyDef::Int(_) | TyDef::F32 | TyDef::F64 => false,
         TyDef::Handle { close, .. } => close.is_some(),
         // Un array rompe los ciclos de tipos recursivos, así que esto siempre termina.
-        TyDef::String | TyDef::Array(_) | TyDef::Resource(_) | TyDef::Gen { .. } | TyDef::Region | TyDef::Regional(_) | TyDef::Shared(_) | TyDef::Future(_) | TyDef::Common(_) | TyDef::Held(_) => true,
+        TyDef::String | TyDef::List(_) | TyDef::Resource(_) | TyDef::Gen { .. } | TyDef::Region | TyDef::Regional(_) | TyDef::Shared(_) | TyDef::Future(_) | TyDef::Common(_) | TyDef::Held(_) => true,
         TyDef::Struct { fields, close, .. } => *close || fields.iter().any(|(_, t)| needs_drop(types, *t)),
         TyDef::Enum { variants, close, .. } => {
             *close || variants.iter().any(|(_, p)| p.iter().any(|t| needs_drop(types, *t)))
@@ -352,7 +352,7 @@ pub fn layout(types: &[TyDef], t: T) -> (u64, u64) {
         TyDef::Int(k) => (u64::from(k.bits() / 8), u64::from(k.bits() / 8)),
         TyDef::F32 => (4, 4),
         TyDef::F64 | TyDef::Gen { .. } | TyDef::Handle { .. } | TyDef::Region | TyDef::Shared(_) | TyDef::Future(_) | TyDef::Common(_) | TyDef::Held(_) => (8, 8),
-        TyDef::String | TyDef::Array(_) => (24, 8),
+        TyDef::String | TyDef::List(_) => (24, 8),
         TyDef::Regional(_) => (32, 8),
         TyDef::Resource(_) => (16, 8),
         TyDef::Struct { fields, close, .. } => {
@@ -386,7 +386,7 @@ impl Inst {
         use Inst::*;
         match self {
             Const(l, _) | Copy(l, _) | Take(l, _) | Ref(l, _) | Bin(l, ..) | Un(l, ..) | Cast(l, ..) | Trunc(l, ..) | Eq(l, ..) | Cmp(l, ..)
-            | Hash(l, _) | Format(l, _) | Concat(l, _) | MakeStruct(l, _) | MakeEnum(l, ..) | MakeArray(l, _) | MakeClosure(l, _)
+            | Hash(l, _) | Format(l, _) | Concat(l, _) | MakeStruct(l, _) | MakeEnum(l, ..) | MakeList(l, _) | MakeClosure(l, _)
             | Peek(l, _) | Gather(l, _) | Wrap(l, ..) | OpenRegion(l, _) | MakeRegional(l, _) | Room(l, ..) | Left(l, _) | MakeFuture(l, ..) | Poll(l, _) | Finish(l, _) | Fetch(l, _) | Lock(l, _) | Last(l, _) | MakeGen(l, _) | Live(l, _) | Alone(l, _) | Tag(l, _) | Call(l, ..) | CallExt(l, ..) | CallC(l, ..) | Next(l, _) | Len(l, _) | Pop(l, _) => Some(*l),
             Store(p, _) if p.proj.is_empty() => Some(p.base),
             _ => None,
@@ -399,7 +399,7 @@ impl Inst {
         match self {
             Store(_, o) | Cast(_, o, _) | Trunc(_, o, _) | Ret(o) | Yield(o) | Fault(o) | Push(_, o) | OpenRegion(_, o) | Room(_, _, o) | Fetch(_, o) => o.visit(f),
             Keep(a, b) => { a.visit(f); b.visit(f); }
-            MakeStruct(_, v) | MakeEnum(_, _, v) | MakeArray(_, v) => for o in v { o.visit(f); },
+            MakeStruct(_, v) | MakeEnum(_, _, v) | MakeList(_, v) => for o in v { o.visit(f); },
             MakeClosure(_, a) | MakeGen(_, a) | MakeFuture(_, _, a) | Call(_, _, a) | CallExt(_, _, a) | CallC(_, _, a) => for a in a { if let Arg::Val(o) = a { o.visit(f); } },
             _ => {}
         }
@@ -418,7 +418,7 @@ impl Inst {
             Un(_, _, o, _) | Cast(_, o, _) | Trunc(_, o, _) | Br(o, ..) | Ret(o) | Yield(o) | Fault(o) => o.visit(f),
             Eq(_, a, b) | Cmp(_, a, b) => { a.visit(f); b.visit(f); }
             Gather(_, v) | Concat(_, v) => for p in v { p.visit(f); },
-            MakeStruct(_, v) | MakeEnum(_, _, v) | MakeArray(_, v) => for o in v { o.visit(f); },
+            MakeStruct(_, v) | MakeEnum(_, _, v) | MakeList(_, v) => for o in v { o.visit(f); },
             MakeClosure(_, a) | MakeGen(_, a) | MakeFuture(_, _, a) | Call(_, _, a) | CallExt(_, _, a) | CallC(_, _, a) => args(a, f),
             Push(p, o) | Room(_, p, o) => { p.visit(f); o.visit(f); }
             Scatter(v, l) => { for p in v { f(p, true); p.indexes(f); } f(&Place::local(*l), false); }

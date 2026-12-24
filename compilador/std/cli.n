@@ -13,13 +13,13 @@
 
 use std.fs;
 
-@extern("cli_args") fn RawArgs() -> Array<String>;
+@extern("cli_args") fn RawArgs() -> List<String>;
 @extern("path_text") fn Shown(text: view String, exact: view Bool) -> String;
 @extern("path_bytes") fn RawBytes(text: view String) -> Bytes;
 
 // Todos, sin contar el nombre del programa. Lo que no es Unicode sale como `�`; si es una ruta, `Paths` la da como es.
-pub fn Args() -> Array<String> {
-    var out: Array<String> = [];
+pub fn Args() -> List<String> {
+    var out: List<String> = [];
     for a in RawArgs() {
         edit out.Push(Shown(a, false));
     }
@@ -27,8 +27,8 @@ pub fn Args() -> Array<String> {
 }
 
 // Todos, como rutas. Uno vacío no es ninguna: da error.
-pub fn Paths() -> Result<Array<fs.Path>, I64> {
-    var out: Array<fs.Path> = [];
+pub fn Paths() -> Result<List<fs.Path>, I64> {
+    var out: List<fs.Path> = [];
     for a in RawArgs() {
         edit out.Push(fs.Path.FromBytes(RawBytes(a))?);
     }
@@ -78,7 +78,7 @@ struct Spec {
     required: Bool;
     many: Bool;
     fallback: Option<String>;
-    choices: Array<String>;
+    choices: List<String>;
     low: Option<I64>;
     high: Option<I64>;
     exists: Bool;
@@ -89,8 +89,8 @@ pub struct Command {
     name: String;
     about: String;
     version: String;
-    specs: Array<Spec>;
-    subs: Array<Command>;
+    specs: List<Spec>;
+    subs: List<Command>;
 }
 
 // Una orden nueva. `name` es como se llama el programa en la ayuda, y `version`, lo que escribe `--version`; sin
@@ -168,7 +168,7 @@ extend Command {
     }
 
     // Uno de los textos de `choices`.
-    pub fn Choice(self: edit, name: view String, choices: view Array<String>, help: view String = "", short: view String = "",
+    pub fn Choice(self: edit, name: view String, choices: view List<String>, help: view String = "", short: view String = "",
         default: view Option<String> = None, required: view Bool = false, positional: view Bool = false) {
         var s = Plain(name, help, Kind.Choice);
         s.short = short;
@@ -261,7 +261,7 @@ extend Command {
     }
 
     // Lee esos argumentos, como si el programa se hubiera llamado con ellos. Sirve para probar.
-    pub fn ParseFrom(self: view, args: view Array<String>) -> Result<Values, I64> {
+    pub fn ParseFrom(self: view, args: view List<String>) -> Result<Values, I64> {
         return self.Read(args, 0, self.name);
     }
 
@@ -303,15 +303,15 @@ extend Command {
     }
 
     fn HelpAs(self: view, who: view String) -> String {
-        var out: Array<String> = [];
+        var out: List<String> = [];
         if not self.about.IsEmpty() {
             edit out.Push(self.about);
             edit out.Push("");
         }
         edit out.Push(self.UsageAs(who));
-        var left: Array<String> = [];
-        var right: Array<String> = [];
-        var places: Array<I64> = [];
+        var left: List<String> = [];
+        var right: List<String> = [];
+        var places: List<I64> = [];
         for s in self.specs {
             if s.positional {
                 edit left.Push(if s.many then "{s.name}…" else s.name);
@@ -394,7 +394,7 @@ extend Command {
     }
 
     fn Unknown(self: view, who: view String, written: view String, whole: view String) -> I64 {
-        var names: Array<String> = [];
+        var names: List<String> = [];
         for s in self.specs {
             if not s.positional {
                 edit names.Push("--{s.name}");
@@ -410,7 +410,7 @@ extend Command {
         return self.Wrong(who, "no existe la opción `{written}`{hint}");
     }
 
-    fn Read(self: view, args: view Array<String>, from: view I64, who: view String) -> Result<Values, I64> {
+    fn Read(self: view, args: view List<String>, from: view I64, who: view String) -> Result<Values, I64> {
         var values = Values(who, [], [], [], "", []);
         for s in self.specs {
             edit values.names.Push(s.name);
@@ -538,7 +538,7 @@ extend Command {
                         return Ok(move values);
                     }
                 }
-                var names: Array<String> = [];
+                var names: List<String> = [];
                 for sub in self.subs {
                     edit names.Push(sub.name);
                 }
@@ -550,7 +550,7 @@ extend Command {
         }
         self.Missing(edit values, who)?;
         if not self.subs.IsEmpty() {
-            var names: Array<String> = [];
+            var names: List<String> = [];
             for sub in self.subs {
                 edit names.Push("`{sub.name}`");
             }
@@ -638,7 +638,7 @@ fn Placeholder(s: view Spec) -> String {
 }
 
 fn Explain(s: view Spec) -> String {
-    var notes: Array<String> = [];
+    var notes: List<String> = [];
     if s.positional and s.kind != Kind.Text {
         edit notes.Push(Placeholder(s));
     }
@@ -719,7 +719,7 @@ fn Checked(s: view Spec, value: view String, shown: view String, disk: view Bool
         },
         Kind.Choice => {
             if not s.choices.Contains(value) {
-                var names: Array<String> = [];
+                var names: List<String> = [];
                 for c in s.choices {
                     edit names.Push("`{c}`");
                 }
@@ -740,7 +740,7 @@ fn Checked(s: view Spec, value: view String, shown: view String, disk: view Bool
 }
 
 // «a», «a o b», «a, b o c».
-fn Either(names: view Array<String>) -> String {
+fn Either(names: view List<String>) -> String {
     var text = "";
     for i in 0..<names.Len() {
         if i > 0 {
@@ -752,7 +752,7 @@ fn Either(names: view Array<String>) -> String {
 }
 
 // El nombre más parecido a lo escrito, si se parece lo bastante.
-fn Nearest(written: view String, names: view Array<String>) -> String {
+fn Nearest(written: view String, names: view List<String>) -> String {
     var best = "";
     var bestCost = 3;
     for n in names {
@@ -769,7 +769,7 @@ fn Nearest(written: view String, names: view Array<String>) -> String {
 fn Distance(a: view String, b: view String) -> I64 {
     let x = a.Scalars();
     let y = b.Scalars();
-    var row: Array<I64> = [];
+    var row: List<I64> = [];
     for j in 0..=y.Len() {
         edit row.Push(j);
     }
@@ -796,11 +796,11 @@ fn Distance(a: view String, b: view String) -> I64 {
 // programa, no de quien lo usa.
 pub struct Values {
     who: String;
-    names: Array<String>;
-    texts: Array<Array<String>>;
-    given: Array<Bool>;
+    names: List<String>;
+    texts: List<List<String>>;
+    given: List<Bool>;
     chosen: String;
-    sub: Array<Values>;
+    sub: List<Values>;
 }
 
 extend Values {
@@ -872,8 +872,8 @@ extend Values {
     }
 
     // Todos los valores de uno declarado con `many: true`, en su orden.
-    pub fn List(self: view, name: view String) -> Array<String> {
-        var out: Array<String> = [];
+    pub fn List(self: view, name: view String) -> List<String> {
+        var out: List<String> = [];
         for t in self.texts[self.Slot(name)] {
             edit out.Push(Shown(t, false));
         }
@@ -881,8 +881,8 @@ extend Values {
     }
 
     // Lo mismo, como rutas.
-    pub fn Paths(self: view, name: view String) -> Array<fs.Path> {
-        var out: Array<fs.Path> = [];
+    pub fn Paths(self: view, name: view String) -> List<fs.Path> {
+        var out: List<fs.Path> = [];
         for t in self.texts[self.Slot(name)] {
             match fs.Path.FromBytes(RawBytes(t)) {
                 Ok(p) => {
@@ -896,8 +896,8 @@ extend Values {
         return out;
     }
 
-    pub fn Ints(self: view, name: view String) -> Array<I64> {
-        var out: Array<I64> = [];
+    pub fn Ints(self: view, name: view String) -> List<I64> {
+        var out: List<I64> = [];
         for t in self.List(name) {
             var n = 0;
             if ParseI64(t, edit n) != 0 {

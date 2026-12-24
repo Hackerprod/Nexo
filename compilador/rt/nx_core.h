@@ -320,7 +320,7 @@ static nx_str nx_sb_done(nx_sb* s) {
 #define NX_LINE (&(nx_sb){0, 1})
 static NX_NORETURN NX_COLD void nx_fail_str(nx_u64 at, const nx_str* s) { nx_fail(at, nx_str_cz(s)); }
 
-/* ---- Array<T>: { T* p; nx_i64 n, c; } ---- */
+/* ---- List<T>: { T* p; nx_i64 n, c; } ---- */
 static NX_COLD void* nx_array_grow(void* p, nx_i64* c, size_t each) {
   if (*c > INT64_MAX / 2) nx_oom();
   *c = *c < 4 ? 4 : *c * 2; return nx_realloc(p, nx_bytes(*c, each));
@@ -363,7 +363,7 @@ static NX_NORETURN NX_COLD void nx_fail_region(nx_u64 at, nx_region r) {
   char b[96]; snprintf(b, sizeof b, "la región está llena: quedan %llu bytes libres", (unsigned long long)nx_region_left(r)); nx_fail(at, b);
 }
 
-/* Array<String>, Array<I64> y Bytes tienen nombre fijo porque los usa la biblioteca. */
+/* List<String>, List<I64> y Bytes tienen nombre fijo porque los usa la biblioteca. */
 typedef struct { nx_str* p; nx_i64 n, c; } nx_strs;
 typedef struct { nx_i64* p; nx_i64 n, c; } nx_i64s;
 typedef struct { uint8_t* p; nx_i64 n, c; } nx_u8s;

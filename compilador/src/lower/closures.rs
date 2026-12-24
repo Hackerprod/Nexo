@@ -237,7 +237,7 @@ fn names(e: &Expr, bound: &mut Vec<String>, out: &mut Seen) {
         ExprKind::Name(n) => if !bound.contains(n) && !out.free.iter().any(|o| o.name == *n) { out.free.push(Ident { name: n.clone(), span: e.span }); },
         ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Unit => {}
         ExprKind::Str(ps) => for p in ps { if let StrPart::Hole(e) = p { names(e, bound, out); } },
-        ExprKind::Array(v) => for e in v { names(e, bound, out); },
+        ExprKind::List(v) => for e in v { names(e, bound, out); },
         ExprKind::Generic(e, _) | ExprKind::Field(e, _) | ExprKind::Try(e) | ExprKind::Await(e) | ExprKind::Neg(e) | ExprKind::Not(e) => names(e, bound, out),
         ExprKind::Access(m, e) => {
             if *m == Mode::Move && let Some(n) = emptied(e) && !bound.contains(n) { out.gone.push(n.clone()); }

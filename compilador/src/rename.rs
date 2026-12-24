@@ -32,8 +32,8 @@ struct Seen { files: Vec<File>, sites: BTreeMap<Place, (u32, Target)>, wrong: Ve
 /// Textos cambiados, por su ruta completa.
 type Texts = HashMap<PathBuf, String>;
 
-fn bare_text(s: &str) -> &str { s.strip_prefix('\u{feff}').unwrap_or(s) }
-fn whole(path: &str) -> PathBuf { std::fs::canonicalize(path).unwrap_or_else(|_| path.into()) }
+pub(crate) fn bare_text(s: &str) -> &str { s.strip_prefix('\u{feff}').unwrap_or(s) }
+pub(crate) fn whole(path: &str) -> PathBuf { std::fs::canonicalize(path).unwrap_or_else(|_| path.into()) }
 
 /// `known`: los archivos del programa, si ya se saben, para leerlos de `texts`.
 fn see(root: &str, known: &[File], texts: &Texts, given: &BTreeSet<PathBuf>) -> Result<Seen, Box<check::Rejected>> {
@@ -415,7 +415,7 @@ impl Walk<'_> {
                 self.put(n, e.span, t);
             }
             ExprKind::Generic(e, ts) => { self.expr(e); for t in ts { self.ty(t); } }
-            ExprKind::Array(v) => for e in v { self.expr(e); },
+            ExprKind::List(v) => for e in v { self.expr(e); },
             ExprKind::Field(b, n) => { self.expr(b); self.use_(n); }
             ExprKind::Access(_, e) | ExprKind::Try(e) | ExprKind::Await(e) | ExprKind::Neg(e) | ExprKind::Not(e) => self.expr(e),
             ExprKind::Index(a, b) | ExprKind::Bin(_, a, b, _) | ExprKind::Range { lo: a, hi: b, .. } => { self.expr(a); self.expr(b); }
@@ -471,19 +471,19 @@ pub struct Plan {
 type Names = BTreeMap<Target, (String, String)>;
 
 /// Los módulos que declara un archivo. Vale aunque tenga errores.
-fn declares(path: &Path) -> Vec<String> {
+pub(crate) fn declares(path: &Path) -> Vec<String> {
     let Ok(text) = std::fs::read_to_string(path) else { return vec![] };
     let Ok(toks) = lex::lex(0, bare_text(&text)) else { return vec![] };
     toks.windows(2).filter_map(|t| match (&t[0].tok, &t[1].tok) { (lex::Tok::Kw("mod"), lex::Tok::Name(n)) => Some(n.clone()), _ => None }).collect()
 }
 /// El archivo de un módulo suyo: al lado si es la raíz de un programa, y si no en su carpeta.
-fn child(path: &Path, name: &str) -> PathBuf {
+pub(crate) fn child(path: &Path, name: &str) -> PathBuf {
     let inner = path.with_extension("").join(format!("{name}.n"));
     let file = if inner.is_file() { inner } else { path.with_file_name(format!("{name}.n")) };
     std::fs::canonicalize(&file).unwrap_or(file)
 }
 /// Los archivos que tienen a `path` por módulo.
-fn parents(path: &Path) -> Vec<PathBuf> {
+pub(crate) fn parents(path: &Path) -> Vec<PathBuf> {
     let Some(dir) = path.parent() else { return vec![] };
     let mut near: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().filter_map(|e| Some(e.ok()?.path())).filter(|p| p != path && p.extension().is_some_and(|x| x == "n")).collect();
     near.push(dir.with_extension("n"));
@@ -635,7 +635,7 @@ fn attempt(seen: &[(String, Seen)], all: &BTreeMap<&PathBuf, &str>, names: &Name
 
 /// El mismo código, sin contar cómo se llama cada cosa ni dónde está escrita. Los nombres que el
 /// programa puede enseñar ya se apartaron antes (`observed`).
-fn same(a: &ir::Program, b: &ir::Program) -> bool {
+pub(crate) fn same(a: &ir::Program, b: &ir::Program) -> bool {
     let ty = |t: &TyDef| match t.clone() {
         TyDef::Struct { fields, close, .. } => TyDef::Struct { name: String::new(), fields: fields.into_iter().map(|f| (String::new(), f.1)).collect(), close },
         TyDef::Enum { variants, close, .. } => TyDef::Enum { name: String::new(), variants: variants.into_iter().map(|v| (String::new(), v.1)).collect(), close },

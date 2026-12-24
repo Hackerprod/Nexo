@@ -1,4 +1,4 @@
-use nexo::{cgen, check, contracts, cost, derive, diag, docs, fmt, interp, ir, naming, package, python, rename, repl, rt, testing, times, toolchain};
+use nexo::{cgen, check, contracts, cost, derive, diag, docs, fmt, interp, ir, migrate, naming, package, python, rename, repl, rt, testing, times, toolchain};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -16,6 +16,7 @@ Nexo
         --check        no escribe: falla si algo no la tiene
         --fix-names    cambia en todo el programa los nombres fuera de la convención
         --add-contracts  añade `with unrestricted` a las funciones públicas sin contrato
+        --migrate      pone al día un programa de antes de la 0.8: `Array<T>` pasa a `List<T>`
   nexo test [archivo.n o carpeta…]      ejecuta las funciones `fn Test…()`
         --doc          ejecuta los ejemplos de los .md y de los comentarios
         --filter TEXTO solo las que lleven ese texto en el nombre
@@ -148,20 +149,49 @@ fn near(path: &Path) -> String {
 }
 fn count(n: usize, one: &str, many: &str) -> String { if n == 1 { format!("1 {one}") } else { format!("{n} {many}") } }
 
+/// Por qué no se puede trabajar con un programa entero.
+fn trouble(t: &rename::Trouble) {
+    match t {
+        rename::Trouble::Errors(e) => for d in &e.1 { eprintln!("{}", diag::render(&e.0, d)); },
+        rename::Trouble::Part { module, of } => eprintln!("error: `{}` es un módulo de `{}`: da también ese archivo, para cambiar los dos a la vez", near(module), near(of)),
+    }
+}
+
+/// `--migrate`. Con `only_check` solo dice qué cambiaría.
+fn migrate(files: &[PathBuf], only_check: bool) -> u8 {
+    let plan = match migrate::plan(files) { Ok(p) => p, Err(e) => { for t in &e { trouble(t); } eprintln!("no se ha cambiado ningún archivo"); return 1 } };
+    for b in &plan.blocked { eprintln!("error: {b}"); }
+    if !plan.blocked.is_empty() { eprintln!("no se ha cambiado ningún archivo"); return 1; }
+    if only_check {
+        for (path, _, _, n) in &plan.files { println!("sin poner al día: {}, en {}", near(path), count(*n, "sitio", "sitios")); }
+        return u8::from(!plan.files.is_empty());
+    }
+    let list: Vec<_> = plan.files.iter().map(|(p, old, new, _)| (p.clone(), old.clone(), new.clone())).collect();
+    let code = write_all(&list);
+    if code == 0 { for (path, _, _, n) in &plan.files { println!("puesto al día: {}, en {}", near(path), count(*n, "sitio", "sitios")); } }
+    code
+}
+
+/// Escribe unos archivos (ruta, texto que había y nuevo): todos o ninguno.
+fn write_all(files: &[(PathBuf, String, String)]) -> u8 {
+    let mut list = vec![];
+    for (path, old, new) in files {
+        let bytes = std::fs::read(path).unwrap_or_default();
+        let mark = if bytes.starts_with(b"\xEF\xBB\xBF") { "\u{feff}" } else { "" };
+        if bytes[mark.len()..] != *old.strip_prefix('\u{feff}').unwrap_or(old).as_bytes() { eprintln!("error: {} ha cambiado mientras se leía; vuelve a intentarlo", near(path)); return 2; }
+        list.push((path.clone(), bytes, format!("{mark}{}", new.strip_prefix('\u{feff}').unwrap_or(new)).into_bytes()));
+    }
+    if let Err((path, e)) = replace(&list) { eprintln!("error: no puedo escribir {}: {e}\nno se ha cambiado ningún archivo", near(&path)); return 2; }
+    0
+}
+
 /// `--fix-names`. Con `only_check` solo dice lo que lo impide.
 fn fix_names(files: &[PathBuf], only_check: bool) -> u8 {
     let (mut code, mut plans) = (0, vec![]);
     for p in rename::plans(files) {
         match p {
             Ok(p) => plans.push(p),
-            Err(rename::Trouble::Errors(e)) => {
-                for d in &e.1 { eprintln!("{}", diag::render(&e.0, d)); }
-                code = 1;
-            }
-            Err(rename::Trouble::Part { module, of }) => {
-                eprintln!("error: `{}` es un módulo de `{}`: da también ese archivo, para cambiar los nombres en los dos", near(&module), near(&of));
-                code = 1;
-            }
+            Err(t) => { trouble(&t); code = 1; }
         }
     }
     let texts: std::collections::HashMap<PathBuf, String> = plans.iter().flat_map(|p| &p.all).filter_map(|p| Some((p.clone(), std::fs::read_to_string(p).ok()?))).collect();
@@ -174,26 +204,22 @@ fn fix_names(files: &[PathBuf], only_check: bool) -> u8 {
     for k in plans.iter().flat_map(|p| &p.kept) { eprintln!("{}: `{}` se queda así y no `{}`: {}", place(&k.at), k.old, k.new, k.why); }
     if only_check { return code; }
     if code != 0 { eprintln!("no se ha cambiado ningún archivo"); return code; }
-    let mut list = vec![];
-    for (path, old, new) in plans.iter().flat_map(|p| &p.files) {
-        let bytes = std::fs::read(path).unwrap_or_default();
-        let mark = if bytes.starts_with(b"\xEF\xBB\xBF") { "\u{feff}" } else { "" };
-        if bytes[mark.len()..] != *old.as_bytes() { eprintln!("error: {} ha cambiado mientras se leía; vuelve a intentarlo", near(path)); return 2; }
-        list.push((path.clone(), bytes, format!("{mark}{new}").into_bytes()));
-    }
-    if let Err((path, e)) = replace(&list) { eprintln!("error: no puedo escribir {}: {e}\nno se ha cambiado ningún archivo", near(&path)); return 2; }
+    let list: Vec<_> = plans.iter().flat_map(|p| p.files.iter().cloned()).collect();
+    let done = write_all(&list);
+    if done != 0 { return done; }
     let changes: Vec<_> = plans.iter().flat_map(|p| &p.changes).collect();
     for c in &changes { println!("{}: `{}` ahora es `{}`, en {}", place(&c.at), c.old, c.new, count(c.sites, "sitio", "sitios")); }
     0
 }
 
 fn format(args: &[String]) -> u8 {
-    let (mut only_check, mut names, mut contracts, mut files, mut code) = (false, false, false, vec![], 0);
+    let (mut only_check, mut names, mut contracts, mut old, mut files, mut code) = (false, false, false, false, vec![], 0);
     for a in args {
         match a.as_str() {
             "--check" => only_check = true,
             "--fix-names" => names = true,
             "--add-contracts" => contracts = true,
+            "--migrate" => old = true,
             x if x.starts_with('-') => { eprintln!("opción desconocida: {x}"); return 2; }
             x if Path::new(x).is_dir() => if let Err(e) = sources(Path::new(x), &mut files) { eprintln!("error: no puedo leer {x}: {e}"); code = 2; },
             x => files.push(x.into()),
@@ -206,8 +232,13 @@ fn format(args: &[String]) -> u8 {
         for f in &mut files { *f = package::clean(f); }
     }
     if files.is_empty() && code == 0 {
-        if args.iter().all(|a| a.starts_with('-')) { eprintln!("uso: nexo fmt archivo.n… [--check] [--fix-names] [--add-contracts]"); } else { eprintln!("error: no hay ningún archivo .n"); }
+        if args.iter().all(|a| a.starts_with('-')) { eprintln!("uso: nexo fmt archivo.n… [--check] [--fix-names] [--add-contracts] [--migrate]"); } else { eprintln!("error: no hay ningún archivo .n"); }
         return 2;
+    }
+    if old {
+        let c = migrate(&files, only_check);
+        if c != 0 && !only_check { return c; }
+        code = code.max(c);
     }
     if names {
         let c = fix_names(&files, only_check);

@@ -16,24 +16,24 @@ impl TableLayout for Soa { }
 
 // `Row(i)` es la fila `i`, para leerla o copiarla, y falla si no existe. `for p in tabla` las
 // recorre. Para cambiar campos sueltos, la tabla entera: `with tabla.PrepareUnique() as v`.
-pub struct Table<T: Copy, layout: TableLayout> { rows: Array<T>; }
+pub struct Table<T: Copy, layout: TableLayout> { rows: List<T>; }
 
 // La tabla mientras nadie más la usa. No reserva memoria al abrirse, no se copia y no sale de su
 // `with`: se pasa con `edit`. Ahí `for edit p in v` y `v.Row(i).campo = x` cambian las filas.
-pub struct UniqueTableView<T: Copy, layout: TableLayout> { rows: Array<T>; }
+pub struct UniqueTableView<T: Copy, layout: TableLayout> { rows: List<T>; }
 
 pub fn New<T: Copy, layout: TableLayout>() -> Table<T, layout> { return Table([]); }
 
 extend Table<T, layout> {
-    pub fn FromValues(values: move Array<T>) -> Table<T, layout> { return Table(move values); }
+    pub fn FromValues(values: move List<T>) -> Table<T, layout> { return Table(move values); }
     pub fn Len(self: view) -> I64 { return Len(self.rows); }
     pub fn IsEmpty(self: view) -> Bool { return Len(self.rows) == 0; }
     pub fn Push(self: edit, row: move T) { Push(edit self.rows, move row); }
     pub fn Pop(self: edit) -> Option<T> { return Pop(edit self.rows); }
     // Cambia la fila `index`, que tiene que existir.
     pub fn Set(self: edit, index: view I64, row: move T) { self.rows[index] = move row; }
-    pub fn ToArray(self: view) -> Array<T> {
-        var out: Array<T> = [];
+    pub fn ToList(self: view) -> List<T> {
+        var out: List<T> = [];
         for row in self.rows { Push(edit out, row); }
         return out;
     }
@@ -45,7 +45,7 @@ extend UniqueTableView<T, layout> {
 }
 
 impl<T: Copy and Format, layout: TableLayout> Format for Table<T, layout> {
-    fn Format(self: view) -> String { return self.ToArray().Format(); }
+    fn Format(self: view) -> String { return self.ToList().Format(); }
 }
 impl<T: Copy and PartialEq, layout: TableLayout> PartialEq for Table<T, layout> {
     fn Equals(self: view, other: view Table<T, layout>) -> Bool {

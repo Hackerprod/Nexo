@@ -73,7 +73,7 @@ impl Gen<'_> {
             TyDef::F32 => format!("nx_py_f32_in({o},{to},{w})"),
             TyDef::F64 => format!("nx_py_f64_in({o},{to},{w})"),
             TyDef::String => format!("nx_py_text_in({o},{to},{w})"),
-            TyDef::Array(e) if *self.def(*e) == TyDef::Int(IntKind::U8) => format!("nx_py_bytes_in({o},{to},{w})"),
+            TyDef::List(e) if *self.def(*e) == TyDef::Int(IntKind::U8) => format!("nx_py_bytes_in({o},{to},{w})"),
             _ => { self.python_helper(b, t, true); format!("nxi_{t}({o},{to},{w})") }
         }
     }
@@ -85,7 +85,7 @@ impl Gen<'_> {
             TyDef::Int(_) => format!("PyLong_FromLongLong({x})"),
             TyDef::F32 | TyDef::F64 => format!("PyFloat_FromDouble({x})"),
             TyDef::String => format!("nx_py_text_out(&{x})"),
-            TyDef::Array(e) if *self.def(*e) == TyDef::Int(IntKind::U8) => format!("PyBytes_FromStringAndSize((const char*){x}.p,{x}.n)"),
+            TyDef::List(e) if *self.def(*e) == TyDef::Int(IntKind::U8) => format!("PyBytes_FromStringAndSize((const char*){x}.p,{x}.n)"),
             _ => { self.python_helper(b, t, false); format!("nxo_{t}(&{x})") }
         }
     }
@@ -97,7 +97,7 @@ impl Gen<'_> {
                 let (low, high) = k.range();
                 format!("nx_i64 x;if(!nx_py_int_in(o,{},UINT64_C({high}),&x,w,\"{}\"))return 0;*to=({c})x;return 1;", int_literal(IntKind::I64, low), k.name())
             }
-            TyDef::Array(e) => {
+            TyDef::List(e) => {
                 let (item, drop, each) = (self.c(*e).to_owned(), self.drop(*e, "x"), self.python_in(b, *e, "i", "&x", "&z"));
                 format!(
                     "nx_py_at z={{w->fn,w->name,w,0}};if(!nx_py_is_list(o))return nx_py_wrong(o,w,\"list\",\"; conviértelo con list(x)\");\
@@ -107,7 +107,7 @@ impl Gen<'_> {
             }
             _ => { let x = inner(self.p, t, "Option").unwrap(); format!("if(o==nx_py_None){{to->tag=0;return 1;}}to->tag=1;return {};", self.python_in(b, x, "o", "&to->u.v1.f0", "w")) }
         } } else { match self.def(t) {
-            TyDef::Array(e) => format!("Py_ssize_t i;PyObject* l=PyList_New(x->n);if(!l)return 0;for(i=0;i<x->n;i++){{PyObject* o={};if(!o||PyList_SetItem(l,i,o)){{Py_DecRef(l);return 0;}}}}return l;", self.python_out(b, *e, "x->p[i]")),
+            TyDef::List(e) => format!("Py_ssize_t i;PyObject* l=PyList_New(x->n);if(!l)return 0;for(i=0;i<x->n;i++){{PyObject* o={};if(!o||PyList_SetItem(l,i,o)){{Py_DecRef(l);return 0;}}}}return l;", self.python_out(b, *e, "x->p[i]")),
             _ => { let y = inner(self.p, t, "Option").unwrap(); format!("return x->tag==1?{}:nx_py_none();", self.python_out(b, y, "x->u.v1.f0")) }
         } };
         // Las que usa ya están escritas: un tipo no se contiene a sí mismo.

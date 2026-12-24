@@ -85,13 +85,13 @@ impl Build<'_> {
         let (tag, parts) = match v {
             Lit::Const(c) => return Opnd::Const(c.clone()),
             Lit::List(items) => {
-                let TyDef::Array(e) = self.p.types[t as usize] else { unreachable!() };
+                let TyDef::List(e) = self.p.types[t as usize] else { unreachable!() };
                 let l = self.local(t);
                 if items.iter().all(|x| matches!(x, Lit::Const(_))) {
                     let ops = items.iter().map(|x| self.put(x, e)).collect();
-                    self.code.push(Inst::MakeArray(l, ops));
+                    self.code.push(Inst::MakeList(l, ops));
                 } else {
-                    self.code.push(Inst::MakeArray(l, vec![]));
+                    self.code.push(Inst::MakeList(l, vec![]));
                     for x in items { let o = self.put(x, e); self.free(&o); self.code.push(Inst::Push(Place::local(l), o)); }
                 }
                 return Opnd::Local(l);

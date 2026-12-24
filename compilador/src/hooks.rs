@@ -86,7 +86,7 @@ impl Checker {
     /// El tipo de una parte de un `t`.
     pub fn inside_ty(&mut self, t: T, x: &Proj) -> T {
         match (x, self.types.get(t).clone()) {
-            (Proj::Index(_) | Proj::At(_), Ty::Array(e)) => e,
+            (Proj::Index(_) | Proj::At(_), Ty::List(e)) => e,
             (Proj::Field(i), Ty::Adt(a, args)) => self.parts(a, &args, 0)[*i as usize],
             (Proj::Payload(v, _), Ty::Dyn(_)) => self.variants(t)[*v as usize],
             (Proj::Payload(v, i), Ty::Adt(a, args)) => self.parts(a, &args, *v as usize)[*i as usize],
@@ -192,7 +192,7 @@ impl Checker {
         if let Ty::Future(..) = self.types.get(t) { return h == Hook::Close; }
         if !seen.insert(t) { return false; }
         if self.direct(h, t).is_some() { return true; }
-        if let Ty::Array(e) = *self.types.get(t) { return self.custom(h, e, seen); }
+        if let Ty::List(e) = *self.types.get(t) { return self.custom(h, e, seen); }
         self.pieces(h, t).into_iter().flatten().any(|p| self.custom(h, p.1, seen))
     }
 
@@ -234,7 +234,7 @@ impl Checker {
             None => if !self.types.scalar(t) { b.emit(Inst::Drop(p)); },
         }
     }
-    /// Recorre un Array de `from` hacia el final; `body` recibe el índice.
+    /// Recorre una lista de `from` hacia el final; `body` recibe el índice.
     fn each(&mut self, b: &mut Build, n: L, body: impl FnOnce(&mut Self, &mut Build, L)) {
         let i = b.int(0);
         let c = b.local(BOOL);
@@ -257,7 +257,7 @@ impl Checker {
         if let Ty::Adt(a, _) = self.types.get(t) && Some(*a) == self.special.common { b.emit(Inst::Last(c, me.clone())); let more = b.unless(c); let e = self.inside_ty(t, &Proj::Field(0)); self.close_piece(&mut b, part(&me, Proj::Field(0)), e); b.emit(Inst::Drop(me)); b.land(more); b.land(dead); b.ret(Opnd::Const(Const::Unit)); return b; }
         if let Some(f) = self.direct(Hook::Close, t) { let u = b.local(UNIT); b.emit(Inst::Call(u, f, vec![Arg::Ref(me.clone())])); }
         // Una lista de región cierra sus elementos, y su memoria se queda en la región.
-        let list = match self.types.get(t) { Ty::Array(e) => Some((*e, me.clone())), Ty::Adt(a, x) if Some(*a) == self.special.regional => Some((x[0], part(&me, Proj::Field(0)))), _ => None };
+        let list = match self.types.get(t) { Ty::List(e) => Some((*e, me.clone())), Ty::Adt(a, x) if Some(*a) == self.special.regional => Some((x[0], part(&me, Proj::Field(0)))), _ => None };
         if let Some((e, items)) = list {
             let n = b.local(I64);
             b.emit(Inst::Len(n, items.clone()));
@@ -305,7 +305,7 @@ impl Checker {
         let no = Opnd::Const(Const::Bool(false));
         let r = b.local(BOOL);
         let test = |b: &mut Build, r: L| { let go = b.here() + 2; b.emit(Inst::Br(num(r), go, go - 1)); b.ret(no.clone()); };
-        if let Ty::Array(e) = *self.types.get(t) {
+        if let Ty::List(e) = *self.types.get(t) {
             let (n, m) = (b.local(I64), b.local(I64));
             b.emit(Inst::Len(n, x.clone()));
             b.emit(Inst::Len(m, y.clone()));
@@ -343,7 +343,7 @@ impl Checker {
         };
         // -1, 0 o 1 según dos enteros.
         let order = |b: &mut Build, n: L, m: L| { b.emit(Inst::Cmp(r, Place::local(n), Place::local(m))); };
-        if let Ty::Array(e) = *self.types.get(t) {
+        if let Ty::List(e) = *self.types.get(t) {
             let (n, m, least) = (b.local(I64), b.local(I64), b.local(I64));
             b.emit(Inst::Len(n, x.clone()));
             b.emit(Inst::Len(m, y.clone()));
@@ -378,15 +378,15 @@ impl Checker {
     fn make_hash(&mut self, t: T) -> Build {
         let mut b = Build::new(1, t, U64);
         let me = Place::local(0);
-        let list = self.array(U64);
+        let list = self.list(U64);
         let (l, h) = (b.local(list), b.local(U64));
-        b.emit(Inst::MakeArray(l, vec![]));
+        b.emit(Inst::MakeList(l, vec![]));
         let add = |s: &mut Self, b: &mut Build, p: Place, t: T| {
             let i = match s.hook(Hook::Hash, t) { Some(f) => Inst::Call(h, f, vec![Arg::Ref(p)]), None => Inst::Hash(h, p) };
             b.emit(i);
             b.emit(Inst::Push(Place::local(l), num(h)));
         };
-        if let Ty::Array(e) = *self.types.get(t) {
+        if let Ty::List(e) = *self.types.get(t) {
             let n = b.local(I64);
             b.emit(Inst::Len(n, me.clone()));
             self.each(&mut b, n, |s, b, i| add(s, b, part(&me, Proj::Index(num(i))), e));
@@ -411,7 +411,7 @@ impl Checker {
         let mut b = Build::new(1, t, STRING);
         let me = Place::local(0);
         let out = b.local(STRING);
-        if let Ty::Array(e) = *self.types.get(t) {
+        if let Ty::List(e) = *self.types.get(t) {
             b.emit(Inst::Const(out, Const::Str("[".into())));
             let n = b.local(I64);
             b.emit(Inst::Len(n, me.clone()));

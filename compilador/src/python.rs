@@ -5,8 +5,8 @@
 //! | `Bool`, enteros      | `bool`, `int`; fuera de rango, `OverflowError`              |
 //! | `F64`, `F32`         | `float`                                                     |
 //! | `String`             | `str`                                                       |
-//! | `Array<U8>`          | `bytes`, o una `memoryview` sobre un `bytes`                |
-//! | `Array<T>`           | `list`; al entrar vale también una `tuple`                  |
+//! | `List<U8>`          | `bytes`, o una `memoryview` sobre un `bytes`                |
+//! | `List<T>`           | `list`; al entrar vale también una `tuple`                  |
 //! | `Option<T>`          | `T` o `None`                                                |
 //! | `Result<T, E>`       | `T`; un `Err` lanza la excepción `NexoError` del módulo     |
 //!
@@ -117,7 +117,7 @@ impl Checker {
     fn crosses_python(&self, t: T) -> bool {
         match self.types.get(t) {
             Ty::Bool | Ty::Int(_) | Ty::F32 | Ty::F64 | Ty::String => true,
-            Ty::Array(e) => self.crosses_python(*e),
+            Ty::List(e) => self.crosses_python(*e),
             // `None` dentro de otra `Option` no se distinguiría.
             Ty::Adt(a, args) if *a == self.option => !matches!(self.types.get(args[0]), Ty::Adt(b, _) if *b == self.option) && self.crosses_python(args[0]),
             _ => false,
@@ -194,8 +194,8 @@ fn hint(p: &Program, t: T, enters: bool) -> String {
         TyDef::Int(_) => "int".into(),
         TyDef::F32 | TyDef::F64 => "float".into(),
         TyDef::String => "str".into(),
-        TyDef::Array(e) if p.types[*e as usize] == TyDef::Int(IntKind::U8) => if enters { "bytes | memoryview" } else { "bytes" }.into(),
-        TyDef::Array(e) => { let x = hint(p, *e, enters); if enters { format!("list[{x}] | tuple[{x}, ...]") } else { format!("list[{x}]") } }
+        TyDef::List(e) if p.types[*e as usize] == TyDef::Int(IntKind::U8) => if enters { "bytes | memoryview" } else { "bytes" }.into(),
+        TyDef::List(e) => { let x = hint(p, *e, enters); if enters { format!("list[{x}] | tuple[{x}, ...]") } else { format!("list[{x}]") } }
         _ => unreachable!("tipo de Python"),
     }
 }
