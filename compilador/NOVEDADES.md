@@ -16,6 +16,7 @@ Varias cosas a la vez, letras, datos que no son texto, bits, y listas y mapas co
 - Tres programas que leían memoria ya soltada se rechazan: una tarea que usa algo que acaba antes que su región, si el trabajo
   pasó por otra variable o por una closure; y cambiar una lista mientras la usa el trabajo de una función `async` guardada en
   una variable. El error dice qué variable es y cuánto tiene que durar.
+- `fs.ListDir` da el error -9211, y no el del contenido de un archivo, si un nombre de la carpeta no es texto.
 - `std.core` es de la biblioteca. Un archivo tuyo que se llame igual sigue siendo tuyo.
 - El servidor ya no corta la conexión después de cada respuesta, salvo que se lo pidan con `Connection: close`. Un cliente
   hecho a mano que leía hasta el corte tiene que mandarlo, o mirar `Content-Length`.
@@ -55,6 +56,10 @@ Varias cosas a la vez, letras, datos que no son texto, bits, y listas y mapas co
   bandera o una familia de emojis van enteros, según Unicode 18. Guía: «Valores y texto».
 - `Bytes` guarda datos que no son texto, con todo lo de una lista. `ToBytes` y `ToText` pasan de uno a otro, y `fs.ReadBytes`,
   `fs.WriteBytes` y `fs.AppendBytes` leen y escriben cualquier archivo.
+
+- **Rutas que no son texto.** `fs.Path` lleva cualquier nombre de archivo, también los que no son Unicode, con las funciones de
+  `std.fs` como métodos: `carpeta.ListDir()?`, `ruta.ReadBytes()?`. En `std.cli`, `args.Path("archivo")` y `cli.Paths()?`.
+  Guía: «Consola y archivos».
 
 **Números**
 

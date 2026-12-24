@@ -632,7 +632,7 @@ impl P {
 
     fn provenance(&mut self) -> R<()> {
         while matches!(self.t(), Tok::Name(n) if matches!(n.as_str(), "from" | "result_from" | "retains")) {
-            return self.unsupported("declarar la procedencia de un resultado");
+            return self.unsupported("declarar la procedencia de un resultado").map_err(|d: Box<Diag>| d.help("ningún resultado lleva préstamos: captura con `copy` o `move` la closure que devuelvas, o recibe con `view` lo que haga falta y úsalo dentro"));
         }
         Ok(())
     }

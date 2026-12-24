@@ -1098,6 +1098,40 @@ fn Main() -> Result<(), app.Error> {
 
 Los archivos son texto UTF-8, y las rutas y la consola admiten acentos también en Windows. No hay que cerrar nada.
 
+Una ruta se escribe como un texto. Pero en una carpeta puede haber nombres que no lo son: el sistema admite casi cualquier
+cosa. Un programa que recorre carpetas ajenas usa `fs.Path`, que lleva cualquier nombre y tiene las mismas funciones como
+métodos. Con textos, `fs.ListDir` da un error si encuentra uno así:
+
+```nexo
+use std.fs;
+
+fn Tamanos(carpeta: view fs.Path) -> Result<I64, I64> {
+    var total = 0;
+    for nombre in carpeta.ListDir()? {
+        let ruta = carpeta.Join(nombre);
+        total += if ruta.IsDir() then Tamanos(ruta)? else ruta.Size()?;
+    }
+    return Ok(total);
+}
+
+fn Main() -> Result<(), I64> {
+    let carpeta = fs.Path.New("notas-de-ejemplo")?;
+    carpeta.CreateDir()?;
+    let nota = carpeta.Join(fs.Path.New("hoy.txt")?);
+    nota.WriteText("hola")?;
+    Print("{nota.Name()}: {Tamanos(carpeta)?} bytes");
+    nota.Delete()?;
+    return carpeta.DeleteDir();
+}
+```
+```salida
+hoy.txt: 4 bytes
+```
+
+Al imprimirla, lo que no es una letra sale como `\xff`. Ese texto es para leerlo; para guardar la ruta, `ToText()` da
+`Some(texto)` si lo es, y `ToBytes()`, sus bytes, que `fs.Path.FromBytes` convierte otra vez. Si la ruta llega como argumento del
+programa, `args.Path("archivo")` la da así, y `cli.Paths()?` los da todos.
+
 ## Argumentos de la línea de órdenes
 
 Se declara lo que acepta el programa y `std.cli` lo lee, lo comprueba y escribe la ayuda y los errores:
@@ -2168,8 +2202,8 @@ Hay nombres que deja como están, y lo dice, porque cambiarlos cambiaría lo que
 | Módulo | Para qué |
 |---|---|
 | `std.console` | `Println`, `Print`, `PrintError`, `ReadLine`, `Ask` |
-| `std.cli` | Argumentos y opciones declarados, con su ayuda: `New`, `Parse`, `ParseFrom`, `Exit`, `Status`; sueltos, `Args` y `Get` |
-| `std.fs` | `ReadText`, `ReadLines`, `WriteText`, `WriteLines`, `AppendText`, `ReadBytes`, `WriteBytes`, `AppendBytes`, `Exists`, `IsDir`, `Size`, `ListDir`, `CreateDir`, `Delete`, `DeleteDir`, `Rename` |
+| `std.cli` | Argumentos y opciones declarados, con su ayuda: `New`, `Parse`, `ParseFrom`, `Exit`, `Status`; sueltos, `Args`, `Paths` y `Get` |
+| `std.fs` | `ReadText`, `ReadLines`, `WriteText`, `WriteLines`, `AppendText`, `ReadBytes`, `WriteBytes`, `AppendBytes`, `Exists`, `IsDir`, `Size`, `ListDir`, `CreateDir`, `Delete`, `DeleteDir`, `Rename`; y lo mismo con `Path`, para las rutas que no son texto |
 | `std.core` | De `I64` a otro entero, con error si no cabe: `U8`, `U32`, `I32`… |
 | `std.parse` | De texto a número: `I64`, `F64` |
 | `std.text` | `Join`, `Fixed`, `FromI64`, `FromF64`, `FromScalars`, `FromBytes` |

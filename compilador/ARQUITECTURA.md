@@ -44,6 +44,8 @@ extend String {
 ```
 
 Cada función externa se implementa en `src/rt.rs` (intérprete) y en `rt/nx_std.h` como `nx_text_byte_len` (nativo).
+Una ruta que no es Unicode viaja entre ellas como un `String` con marcas, un NUL y lo que no se pudo leer: `rt::marked` y
+`nx_mark_name`. Solo lo ven `std/fs.n`, que lo guarda en `Path`, y `std/cli.n`.
 
 - Escalares por valor. `view` de un tipo compuesto: puntero de lectura. `edit`: puntero mutable. `move` o resultado:
   valor propio de quien lo recibe.

@@ -47,6 +47,7 @@ CUMPLE: pasan todos sus programas. PARCIAL: pasa una parte. FALTA: no pasa ningu
 | D10 y T21 | Porciones de lista y de texto con límites comprobados | CUMPLE | `d10_porcion_de_lista` `d10_porcion_fuera` `d10_porcion_de_recursos` `d10_texto_unidades` `d10_indexar_texto` `d10_porcion_calculada` `d10_porcion_de_textos` `d10_porcion_con_texto` |
 | D10 y T21 | Bytes, escalares y letras son recorridos distintos; las letras son los grafemas de Unicode 18 | CUMPLE | `d10_letras` `d10_recorrer_texto` |
 | D10 y T21 | `Bytes` guarda datos cualesquiera, y pasarlos a texto da un `Result` | CUMPLE | `d10_bytes` `d10_byte_que_no_cabe` `d10_bytes_por_texto` |
+| D10 | Una ruta que no es texto tiene su propio tipo, `fs.Path`: se lista, se abre, se mueve y llega como argumento sin perder nada; pasarla a texto puede no salir | CUMPLE | `d10_rutas_del_sistema` |
 | D10 y T22 | Transformar, filtrar y ordenar una lista por una clave, de forma estable y sin copiar los elementos al ordenar | CUMPLE | `d10_transformar_listas` `d10_ordenar_por_lo_que_no_se_ordena` `d10_filtrar_recursos` `d10_transformar_y_cambiar` |
 | D10 y T21 | Interpolación | CUMPLE | `d10_interpolacion` `d10_interpolar_sin_format` `d10_llave_suelta` `d10_hueco_vacio` |
 | D10 y T21 | Argumentos con nombre y por defecto | CUMPLE | `d10_argumentos` `d10_defecto_independiente` `d10_posicional_tras_nombre` `d10_argumento_repetido` `d10_etiqueta_cambiada` `d10_defecto_con_io` `d10_defecto_recurso` `d10_defecto_calculado` `d10_orden_con_closure` `d10_fallo_en_su_orden` |
@@ -242,10 +243,32 @@ revocado.
 
 | Qué | Por qué |
 |---|---|
-| `from`, `result_from` y `retains` en una firma | Dicen de dónde viene un resultado que lleva un préstamo dentro. Hoy ninguno sale de una función: un préstamo se da con `view` o `edit`, a una closure o en un `with … as`, y devolverlo es un error (NX-E1104). Un `async` que presta sus variables se espera o se lanza donde se crea |
-| Rutas que no son texto UTF-8 (D10) | Falta. Hoy una ruta es un `String`, y un nombre de archivo que no lo es da un error |
+| `from`, `result_from` y `retains` en una firma | No están, y se dice al escribirlas (NX-E0006). Ningún préstamo sale hoy de una función, así que no hay nada que declarar: es lo que promete una firma sin ellas. Lo que falta y cuánto abarca, abajo |
 | `add_proven` (D07) | No existe. Si se añade, tendrá que exigir una prueba, no una afirmación |
 | Dos revisores del corpus de F0, comprensión de los mensajes y aprobar F1 | Lo hacen personas. Pendiente |
+
+### Procedencia en las firmas (D13 §6)
+
+`from(x)` dice que el resultado lleva dentro préstamos de `x`; `result_from(x)`, que los lleva lo que da un trabajo `async`; y
+`retains(v, in: d)`, que `d` se queda con los de `v`. Solo hacen falta si una función puede devolver o guardar algo que presta, y
+hoy ninguna puede: lo rechazan NX-E1104 y NX-E1205. No dejan pasar ningún programa malo por faltar; dejan fuera algunos
+buenos, como una función que recibe una closure que presta y la devuelve. El rodeo es capturar con `copy` o `move`, o recibirla
+con `view` y usarla dentro. Con `dyn`, regiones y tareas ha bastado para la biblioteca y los programas de ejemplo.
+
+Añadirlas es un cambio grande, y no se ha empezado:
+
+1. Las tres cláusulas en las firmas y en las cotas `Call…`, con sus errores (NX-E1310, NX-E1319 y NX-E1320), y en `fmt`, `doc` y la
+   ayuda.
+2. En el cuerpo, saber de qué parámetros viene cada valor que presta, por todos los caminos, para compararlo con lo declarado. Hoy
+   se sabe de las variables de la función, no de sus parámetros.
+3. En la llamada, que el resultado se quede con los préstamos de esos argumentos. Es lo que ya hace un trabajo `async`
+   (`keep_borrows`), con otros orígenes.
+4. Lo más largo: que un `Option`, un `Result`, un struct o una lista puedan llevar algo que presta, con cuánto dura, al
+   construirlos, abrirlos con `match`, cambiarlos y guardarlos en otro. Sin eso `retains` no tiene dónde guardar, y `from` solo
+   sirve para devolver la closure tal cual.
+5. Los programas E25, E26, C46 y C47 del contrato, y los de cada portador.
+
+Del 1 al 3 es parecido a lo que ocupan las tareas en `lower/tasks.rs`. El 4 toca casi todo `lower.rs`.
 
 ## Decisiones
 
