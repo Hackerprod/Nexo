@@ -640,14 +640,15 @@ impl Host {
         }
     }
 
+    /// Si `failed` es el error de `cli.Exit` y no otro anterior con el mismo código.
+    pub fn exits(&self, failed: i64) -> bool { failed == code::EXIT && self.last.0 == failed }
+
     /// El código con que acaba el programa si `Main` devuelve `Err(failed)`.
-    pub fn status(&self, failed: i64) -> i64 {
-        if failed == code::EXIT && self.last.0 == failed { self.exit.0 } else { 1 }
-    }
+    pub fn status(&self, failed: i64) -> i64 { if self.exits(failed) { self.exit.0 } else { 1 } }
 
     /// `Main` devolvió `Err(failed)`: si es de `cli.Exit`, escribe su mensaje tal cual y da su código.
     pub fn finish(&mut self, failed: i64) -> Option<i32> {
-        if failed != code::EXIT || self.last.0 != failed { return None; }
+        if !self.exits(failed) { return None; }
         let text = std::mem::take(&mut self.last.1);
         if !text.is_empty() {
             let _ = if self.exit.1 { self.print(&text, true) } else { self.print_error(&text) };

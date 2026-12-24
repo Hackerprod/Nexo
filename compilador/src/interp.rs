@@ -188,7 +188,7 @@ impl Slots {
 /// Cómo acabó una entrada. Si no fue `Done`, `lost` son las variables que quedaron a medias.
 pub enum Outcome {
     Done,
-    /// Un `?` encontró un error.
+    /// Un `?` encontró un error. `text` es lo que se enseña, con su `error: ` delante.
     Error { text: String, lost: Vec<usize> },
     Fault { text: String, at: Loc, lost: Vec<usize> },
 }
@@ -222,8 +222,10 @@ pub fn resume(p: &Program, host: &mut Host, slots: &mut Slots, vars: &[L], keep:
     if r.is_err() { at = blamed(p, at, &stack); }
     let error = match (&r, m.paused) {
         (Ok(()), Some(t)) => match (&result, m.def(t)) {
-            (V::I(code), TyDef::Int(IntKind::I64)) => Some(m.host.report(*code)),
-            (V::S(s), _) => Some(s.to_string()),
+            // El de `cli.Exit` se enseña tal cual: es la ayuda, o un error que ya dice `error:`.
+            (V::I(code), TyDef::Int(IntKind::I64)) if m.host.exits(*code) => Some(m.host.report(*code)),
+            (V::I(code), TyDef::Int(IntKind::I64)) => Some(format!("error: {}", m.host.report(*code))),
+            (V::S(s), _) => Some(format!("error: {s}")),
             _ => None,
         },
         _ => None,
