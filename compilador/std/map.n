@@ -1,2 +1,4 @@
+// Mapas: de una clave a un valor, en el orden en que se añadieron.
+
 // Mapa vacío: `var edades = map.New<String, I64>();`. El tipo Map y sus métodos están siempre disponibles.
 pub fn New<K: PartialEq and Hash, V>() -> Map<K, V> { return NewMap<K, V>(); }

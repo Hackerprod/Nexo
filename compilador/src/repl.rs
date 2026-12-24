@@ -6,9 +6,12 @@
 use crate::check::Rejected;
 use crate::diag;
 use crate::interp::INTERRUPTED;
+use crate::package::{self, Graph};
 use crate::own::{self, ALLOC, BLOCK, IO, SUSPEND};
 use crate::rt::{Host, code};
 use crate::session::{Reading, Session, read};
+use std::path::Path;
+use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 
 const HELP: &str = "\
@@ -25,11 +28,18 @@ Si algo queda abierto, sigue en la línea siguiente.
 
 struct Repl<'h> { host: &'h mut Host, session: Session, count: usize }
 
-/// Lee hasta el final de la entrada o `:quit`. `prompt`: hay una persona delante.
-pub fn run(host: &mut Host, prompt: bool) -> u8 {
-    let mut r = Repl { host, session: Session::default(), count: 0 };
+/// Lee hasta el final de la entrada o `:quit`. `prompt`: hay una persona delante. `project`: el de
+/// la carpeta en que se abre.
+pub fn run(host: &mut Host, prompt: bool, project: Option<Graph>) -> u8 {
+    let mut session = Session::default();
+    session.graph = project.map(Rc::new);
+    let mut r = Repl { host, session, count: 0 };
     if prompt {
         r.say(&format!("Nexo {}. Escribe `:help` para ver las órdenes y `:quit` para salir.", env!("CARGO_PKG_VERSION")));
+        if let Some(p) = r.session.graph.as_ref().map(|g| g.packages[0].clone()) {
+            let deps: Vec<_> = p.deps.iter().map(|d| format!("`{}`", d.0)).collect();
+            r.say(&format!("Proyecto `{}` {}{}", p.name, p.version, if deps.is_empty() { String::new() } else { format!(", con {}", deps.join(", ")) }));
+        }
     }
     let mut text = String::new();
     loop {
@@ -79,10 +89,11 @@ impl Repl<'_> {
         if self.execute(&name, src, true) || !matches!(src.trim().trim_end_matches("()"), "exit" | "quit" | "salir") { return; }
         self.warn("para salir: `:quit`");
     }
-    fn execute(&mut self, name: &str, src: &str, tell: bool) -> bool {
+    fn execute(&mut self, name: &str, src: &str, tell: bool) -> bool { self.execute_in(self.session.graph.clone(), name, src, tell) }
+    fn execute_in(&mut self, graph: Option<Rc<Graph>>, name: &str, src: &str, tell: bool) -> bool {
         INTERRUPTED.store(false, SeqCst);
         BUSY.store(true, SeqCst);
-        let done = self.session.run(name, src, self.host);
+        let done = self.session.run_in(graph, name, src, self.host);
         BUSY.store(false, SeqCst);
         let done = match done { Ok(r) => r, Err(e) => { self.errors(name, e); return false; } };
         if tell {
@@ -118,7 +129,12 @@ impl Repl<'_> {
             Ok(Err(_)) => return self.warn(&format!("error: {path} no es texto UTF-8")),
             Err(e) => return self.warn(&format!("error: no puedo leer {path}: {e}")),
         };
-        if self.execute(path, &src, false) { self.say(&format!("cargado: {path}")); }
+        // Con las dependencias de su proyecto, que puede no ser el de la consola.
+        let graph = match package::settled(Path::new(path)).and_then(|()| package::find(Path::new(path)).map(|d| package::graph(&d)).transpose()) {
+            Ok(g) => g.map(Rc::new),
+            Err(e) => return self.errors(path, e),
+        };
+        if self.execute_in(graph, path, &src, false) { self.say(&format!("cargado: {path}")); }
     }
     fn effects(&mut self, list: &[(u8, String)]) {
         for (_, why) in list { self.say(&why.replace(" en :effects:1", "")); }

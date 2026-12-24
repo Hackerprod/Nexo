@@ -1,4 +1,5 @@
 // Matemáticas con F64.
+
 @extern("math_floor") pub fn Floor(x: view F64) -> F64;
 @extern("math_ceil") pub fn Ceil(x: view F64) -> F64;
 // Al entero más próximo; la mitad se aleja del cero.

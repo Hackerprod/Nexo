@@ -1,0 +1,2 @@
+pub struct Dato { pub n: I64; }
+impl a.Marca for Dato { fn Marca(self: view) -> I64 with no_alloc { return 2; } }

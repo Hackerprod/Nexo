@@ -1,4 +1,6 @@
-// Argumentos del programa, sin contar su nombre.
+// Argumentos con que se llamó al programa.
+
+// Todos, sin contar el nombre del programa.
 @extern("cli_args") pub fn Args() -> Array<String>;
 
 pub fn Get(index: view I64) -> Option<String> { return Args().Get(index); }

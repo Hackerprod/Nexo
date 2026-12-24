@@ -4,10 +4,22 @@
 
 **Nuevo**
 
+- **Proyectos y librerías propias.** Con un `nexo.toml`, un programa usa otros proyectos de tu disco: `dinero = { path =
+  "../dinero" }` y en el código `dinero.De(12, 5)`. Todas las órdenes lo entienden y valen sin decir el archivo. Los círculos,
+  las carpetas que faltan, los nombres repetidos, las versiones que no cuadran y los traits implementados dos veces se rechazan
+  diciendo qué escribir.
+- `nexo.lock` guarda la versión de cada dependencia. Si una cambia de versión, el programa no compila hasta que lo aceptas con
+  `nexo lock`; `nexo lock --check` dice si algo ha cambiado.
+- `nexo doc` enseña lo que publica un programa, una dependencia o la biblioteca, con firmas, promesas y comentarios:
+  `nexo doc std.json.Parse`. Con `--json`, para agentes.
+- Cuando dos `impl` chocan, el error dice dónde está el otro.
+- Está en `GUIA.md`: «Varios archivos y otros proyectos» y «Leer la documentación».
 - `nexo check programa.n --costs` dice en qué sitios puede reservar memoria cada función, a quién llama hasta llegar y qué
   promesas de `with` cumple ya. Separa lo comprobado, lo que depende de los datos y lo que no se sabe. Con `--json`, para
   otras herramientas. Está en `GUIA.md`, «Dónde reserva memoria cada función».
 - Imprimir un struct, un enum o una lista ya no reserva memoria. Usar una constante de texto, tampoco, y `no_alloc` lo sabe.
+
+Los programas sin `nexo.toml` no cambian en nada.
 
 **Corregido**
 

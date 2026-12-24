@@ -20,6 +20,8 @@ fuente .n -> lex -> parse (AST) -> check + lower (nombres, tipos, monomorfizaci�
 | `src/notes.rs` | A qué se refiere cada nombre escrito, dicho por el comprobador si se le pide | lenguaje |
 | `src/repl.rs`, `session.rs`, `lower/session.rs` | `nexo repl`: el texto y las órdenes; la sesión; su cuerpo en IR | herramientas |
 | `src/testing.rs`, `doc.rs`, `std/test.n` | `nexo test` y los ejemplos de la documentación | herramientas |
+| `src/package.rs`, `toml.rs` | `nexo.toml`, el grafo de dependencias y `nexo.lock` | herramientas |
+| `src/docs.rs` | `nexo doc` | herramientas |
 | `src/cgen.rs`, `rt/nx_core.h`, orden `build` | IR a ejecutable; memoria, String y Array en C | nativo |
 | `std/*.n`, `src/rt.rs`, `rt/nx_std.h` | Biblioteca, y sus funciones externas en Rust y en C | biblioteca |
 
@@ -105,6 +107,35 @@ Se decidió lo que no añade sintaxis:
 - Un módulo se prueba desde el programa que lo carga, y una sola vez aunque lo carguen varios.
 - Un ejemplo de la documentación ocupa en `Example::source` las mismas líneas y columnas que en su archivo, y así los
   errores señalan el sitio bueno sin traducir nada. Una palabra desconocida en la valla es un fallo, no se ignora.
+
+## Paquetes locales
+
+El contrato es F0-D13 §11: el manifiesto dice nombre, raíz y dependencias directas con alias; el grafo apunta origen, nombre,
+versión e integridad; cada paquete tiene una sola revisión y no hay círculos. El nombre `nexo.toml` es del roadmap (§5). No
+fija cómo se escribe por dentro, y se eligió lo que menos inventa: las tablas de Cargo y nada más que lo que pide el
+contrato. Una clave desconocida es un error, no se ignora.
+
+- **Un paquete es una raíz.** `Checker::load_packages` carga el grafo entero como módulos sin padre, primero los que no
+  dependen de nadie, y apunta en cada raíz a quién llama cada alias (`Module::deps`). Las reglas de coherencia, de
+  privacidad y de extensiones son las que ya había: solo miran de qué raíz cuelga cada módulo.
+- **Quién es quién** lo dice la carpeta sin enlaces (`Package::id`), no la ruta escrita ni el alias.
+- **Un alias es un nombre más** que se mira el último, como `std`. Un elemento del archivo principal no puede llamarse igual.
+- **Compilar no escribe.** `package::graph` lee y `check` lo usa; solo las órdenes llaman a `settled`, que mira `nexo.lock`.
+- **`nexo.lock`:** añadir o quitar una dependencia lo cambia solo, porque se acaba de pedir en `nexo.toml`; que una cambie de
+  versión es un error hasta que se pide `nexo lock`. La huella es SHA-256 del manifiesto, los módulos y los `.c`, sin contar los
+  saltos de línea de Windows. No se rehace en cada edición: con librerías en el mismo repositorio, cada cambio tocaría el
+  `nexo.lock` de todos los que las usan.
+- Otro programa de la carpeta, un ejemplo de la documentación y la consola ven el proyecto desde fuera, por su nombre. Solo
+  se carga si lo nombran.
+- El registro, bajar paquetes y retirar versiones son de F4.
+
+## Documentación
+
+`docs.rs` parte del programa comprobado: el comprobador dice qué es público, de dónde viene un `pub use` y de quién es cada
+`extend`. Las firmas y los comentarios se leen del texto con la forma de `nexo fmt`, así que salen igual los escriba quien los
+escriba, y la línea se da en el archivo original. De una dependencia se compila solo ella: su documentación no puede
+depender de que el programa que se está escribiendo compile. `LANGUAGE` son las funciones que no están en `std/`; una prueba
+las compara con `INTRINSICS`.
 
 ## Consola
 
@@ -193,6 +224,8 @@ forma que cada instrucción compruebe al ejecutarse lo que se dijo de ella, y `t
 | `tests/contrato.rs` | Cada regla de `CONTRATO.md`, con los programas de `contrato/` |
 | `tests/compatibilidad.rs` | Lo que una versión publicada aceptaba sigue dando lo mismo |
 | `tests/pruebas.rs` | `nexo test`: qué encuentra, qué dice y cómo aísla |
+| `tests/paquetes.rs` | Proyectos: cada orden, los errores de `nexo.toml` y cuándo cambia `nexo.lock` |
+| `tests/documentacion.rs` | Qué enseña `nexo doc` |
 | `tests/consola.rs` | La consola da lo mismo que `nexo run`, y las sesiones de `tests/consola/` y de la guía |
 | `tests/fuzz.rs` | Programas al azar y programas estropeados, en los dos motores. `NEXO_FUZZ=5000` para más |
 | `tests/costes.rs` | Lo que dice `nexo check --costs`, contando las reservas de verdad |

@@ -1,0 +1,6 @@
+// D08, M12. Meter un tipo tuyo en uno ajeno no lo hace tuyo.
+//! NX-E1312 `Marca`
+use a.Marca;
+struct Local { n: I64; }
+impl Marca for a.Caja<Local> { fn Marca(self: view) -> I64 with no_alloc { return 1; } }
+fn Main() { }

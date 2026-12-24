@@ -1,0 +1,10 @@
+use dinero.moneda.Moneda;
+
+fn Main() {
+    let compra = [dinero.De(12, 5), dinero.De(3, 99)];
+    var total = dinero.De(0, 0);
+    for precio in compra {
+        total = total + precio;
+    }
+    Print("Total: {total.Texto(Moneda.Euro)}");
+}

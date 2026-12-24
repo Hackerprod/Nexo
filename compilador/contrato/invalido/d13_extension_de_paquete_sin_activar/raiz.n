@@ -1,0 +1,4 @@
+// D13 §10, M16. Declarar la dependencia no activa sus extensiones.
+//! NX-E1315 `Leer`
+use a.Dato;
+fn Main() { let d = Dato(n: 0); Print(d.Leer()); }

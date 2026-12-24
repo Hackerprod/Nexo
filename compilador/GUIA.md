@@ -24,6 +24,7 @@ Hola, Ana
 | `nexo repl` | Abre la consola: escribes código y ves el resultado, como en «Probar cosas en la consola» |
 | `nexo fmt hola.n` | Le da la forma oficial, sin cambiar lo que hace |
 | `nexo test` | Ejecuta las pruebas de la carpeta, como en «Probar tu código» |
+| `nexo doc std.json` | Enseña cómo se usa algo, como en «Leer la documentación» |
 | `nexo build hola.n -o hola` | Crea un ejecutable. Necesita un compilador de C; en Windows valen las Build Tools de Visual Studio |
 
 `run` es cómodo para probar. Para trabajos pesados usa `build`: el ejecutable va muchas veces más rápido.
@@ -858,6 +859,114 @@ Una closure que cambia lo que capturó con `copy` o `move` guarda su propio esta
 `nexo run` compila antes estos programas, así que necesita un compilador de C. No se admiten funciones con un número
 variable de argumentos ni avisos desde otro hilo: para eso, escribe un archivo `.c` que haga de puente.
 
+## Varios archivos y otros proyectos
+
+Un programa se reparte en módulos. `mod precios;` en el archivo principal carga `precios.n`, que está a su lado; y
+`mod iva;` dentro de `precios.n` carga `precios/iva.n`. Lo que un módulo deja ver lleva `pub`:
+
+```
+// main.n
+mod precios;
+
+fn Main() {
+    Print(precios.ConIva(100));
+}
+```
+
+`package.` parte del archivo principal, `super.` del módulo de encima, y `use package.precios.ConIva;` trae un nombre.
+
+### Usar otro proyecto
+
+Una carpeta con un `nexo.toml` es un proyecto, sea un programa o una librería. Dice cómo se llama, qué versión es y cuál
+es su archivo principal:
+
+```
+[package]
+name = "dinero"
+version = "0.1.0"
+root = "dinero.n"
+```
+
+Otro proyecto lo usa si lo pone en sus dependencias, con la ruta de su carpeta:
+
+```
+[package]
+name = "recibo"
+version = "0.1.0"
+root = "main.n"
+
+[dependencies]
+dinero = { path = "../dinero" }
+```
+
+En el código, `dinero` ya es el nombre de esa librería. No hace falta declarar nada más:
+
+```
+use dinero.moneda.Moneda;
+
+fn Main() {
+    let compra = [dinero.De(12, 5), dinero.De(3, 99)];
+    var total = dinero.De(0, 0);
+    for precio in compra {
+        total = total + precio;
+    }
+    Print("Total: {total.Texto(Moneda.Euro)}");
+}
+```
+
+Con un `nexo.toml` en la carpeta, `nexo run`, `check`, `build`, `test`, `fmt`, `repl` y `doc` valen sin decir el archivo.
+Para pasar argumentos al programa: `nexo run . uno dos`. Este ejemplo está entero en `ejemplos/paquetes`.
+
+- El nombre de la izquierda lo eliges tú: con `cuentas = { path = "../dinero" }` se escribe `cuentas.De(12, 5)`.
+- Solo ves lo que declaras. Lo que use `dinero` por dentro no es tuyo hasta que lo pones en tu `nexo.toml`.
+- De una librería se ve lo `pub`: de su archivo principal, y de sus módulos si se declaran con `pub mod`. Lo que
+  añade a tipos ajenos se activa con `use extension dinero.I64;`.
+- Una implementación de un trait cuenta en todo el programa aunque no importes su módulo. Dos para el mismo tipo son un
+  error, y no se puede implementar un trait de otro para un tipo de otro: envuélvelo en un struct tuyo.
+- Los paquetes no se pueden necesitar en círculo, y en un programa cabe uno solo con cada nombre.
+- `version = "0.1.0"` al lado de `path` exige esa versión exacta.
+- Los demás programas de la carpeta, como los de `ejemplos/`, y los ejemplos de los `.md` usan el proyecto por su nombre:
+  `use dinero;`. Dentro del propio paquete se escribe `package`.
+- Un programa sin `nexo.toml`, ni en su carpeta ni en las de encima, funciona como siempre.
+
+### Versiones fijadas
+
+La primera vez, Nexo escribe `nexo.lock` con la versión, la ruta y la huella de cada dependencia. Guárdalo con el código.
+Si después una cambia de versión, el programa no compila hasta que lo aceptas, para que no te enteres tarde:
+
+| Orden | Qué hace |
+|---|---|
+| `nexo lock` | Fija lo que hay ahora y dice qué ha cambiado |
+| `nexo lock --check` | No escribe. Termina con código 1 si algo ha cambiado, también el código sin cambiar de versión |
+
+Mientras trabajas en la librería puedes cambiar su código sin que nada proteste: sube su `version` cuando el cambio
+importe a quien la usa.
+
+## Leer la documentación
+
+`nexo doc` enseña lo que publica un programa o una librería: firmas, promesas y comentarios, sin abrir sus archivos.
+
+```
+$ nexo doc dinero.De
+dinero
+
+  pub fn De(unidades: view I64, centimos: view I64) -> Dinero with no_alloc, no_io
+      `dinero.De(12, 5)` son 12,05.
+```
+
+| Orden | Qué enseña |
+|---|---|
+| `nexo doc` | El proyecto de esta carpeta |
+| `nexo doc dinero` | Una dependencia suya. Vale aunque tu programa esté a medias y no compile |
+| `nexo doc std` | Los módulos de la biblioteca y lo que hay en cada uno |
+| `nexo doc std.json` y `nexo doc std.json.Parse` | Un módulo entero, o solo una función |
+| `nexo doc archivo.n Nombre` | De un archivo o una carpeta, lo que se llame así |
+| `nexo doc … --all` | También lo privado |
+| `nexo doc … --json` | Lo mismo para otro programa: cada parámetro con su tipo, el resultado, las promesas y la línea |
+
+La documentación de algo es el comentario que lleva pegado encima, con `//` o con `///`. Si mezclas los dos, solo cuenta el
+de tres barras, y así puedes dejar notas aparte. El primer comentario del archivo, con una línea vacía detrás, explica el módulo.
+
 ## Probar cosas en la consola
 
 `nexo repl` ejecuta lo que escribes al momento, sin archivo ni `Main`. Recuerda tus variables y tus funciones.
@@ -897,13 +1006,14 @@ nexo> xs.Len()
 | `:type Doble(2)` | El tipo, sin ejecutar nada; de una función, su firma |
 | `:effects Doble` | Si reserva memoria, escribe, lee o espera, y por qué; y qué puede prometer con `with` |
 | `:cost Doble(2)` | En qué sitios del código puede reservar memoria. No mide tiempo |
-| `:load hola.n` | Carga un archivo con sus módulos. Después puedes llamar a `Main()` o a cualquier función |
+| `:load hola.n` | Carga un archivo con sus módulos y sus dependencias. Después puedes llamar a `Main()` o a cualquier función |
 | `:reset` | Cierra lo que haya abierto y empieza de cero |
 | `:cancel` | Olvida lo que llevas escrito de una entrada |
 | `:quit` | Sale. También vale el final de la entrada: Ctrl+Z e Intro en Windows, Ctrl+D en los demás |
 
 Ctrl+C para lo que se esté ejecutando y conserva la sesión. Con `nexo repl < guion.txt` se ejecuta un guion, sin
-indicadores. La consola no llama a librerías de C.
+indicadores. La consola no llama a librerías de C. Abierta en la carpeta de un
+proyecto, ve sus dependencias y el propio proyecto por su nombre.
 
 ## Probar tu código
 
@@ -1097,7 +1207,7 @@ Hay nombres que deja como están, y lo dice, porque cambiarlos cambiaría lo que
 | `std.test` | Pruebas: `Check`, `NotEqual`, `Near`, `Contains`, `Value`, `Error`, `TempDir` |
 | `std.app` | Errores: `Error`, `Fail`, `Describe`, `Report` |
 
-Cada función lleva su explicación en `std/<módulo>.n`.
+`nexo doc std.json` enseña un módulo con sus firmas y explicaciones, y `nexo doc std.prelude`, lo que está siempre.
 
 ## Programas de ejemplo
 
@@ -1118,12 +1228,13 @@ número y un servidor web con notas. Y los largos, de los que se puede copiar c�
 | `cache.n` | Clave y valor por TCP, con caducidad; el reloj es un trait, y las pruebas usan uno de mentira |
 
 En `calculo.n`, el ejecutable tarda lo mismo que C en simular cuerpos, y unas tres veces más en multiplicar matrices, porque
-comprueba cada índice. `medidas/calculo.c` es lo mismo en C.
+comprueba cada índice. `medidas/calculo.c` es lo mismo en C. En `ejemplos/paquetes` hay un programa que usa una librería.
 
 ## Lo que todavía no hay
 
-En la biblioteca: HTTPS, varios hilos, archivos por partes (se leen enteros) y paquetes de terceros. Un mapa entero no se puede
-imprimir ni comparar: se recorre con `Entries()`. Para cambiar un valor suyo se saca, se cambia y se vuelve a poner con `Set`. No
-hay `Map` ni `Filter` para listas: se recorren con `for`.
+En la biblioteca: HTTPS, varios hilos, archivos por partes (se leen enteros) y un sitio de donde bajar paquetes: las
+dependencias son carpetas de tu disco. Un mapa entero no se puede imprimir ni comparar: se recorre con `Entries()`. Para
+cambiar un valor suyo se saca, se cambia y se vuelve a poner con `Set`. No hay `Map` ni `Filter` para listas: se recorren
+con `for`.
 
 En el lenguaje: tuplas, operaciones de bits, un tipo para una letra, textos de varias líneas y `%` con decimales.

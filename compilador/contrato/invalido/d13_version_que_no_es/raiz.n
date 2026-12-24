@@ -1,0 +1,3 @@
+// D13 §11. La versión que se pide es la que tiene que estar.
+//! NX-E1311 `"0.1.0"`
+fn Main() { }

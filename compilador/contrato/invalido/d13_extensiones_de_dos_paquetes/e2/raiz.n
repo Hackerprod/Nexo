@@ -1,0 +1,2 @@
+pub use a.Dato;
+extend Dato { pub fn Leer(self: view) -> I64 with no_alloc { return 2; } }

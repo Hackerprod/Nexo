@@ -1,0 +1,6 @@
+// D13 §10, M15. Dos paquetes extienden el mismo tipo con el mismo método.
+//! NX-E1314 `Leer`
+use a.Dato;
+use extension e1.Dato;
+use extension e2.Dato;
+fn Main() { let d = Dato(n: 0); Print(d.Leer()); }

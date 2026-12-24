@@ -1,0 +1,32 @@
+// Dinero en céntimos enteros: sumar no pierde ninguno.
+
+pub mod moneda;
+
+@derive(PartialEq, Order)
+pub struct Dinero {
+    pub Centimos: I64;
+}
+
+// `dinero.De(12, 5)` son 12,05.
+pub fn De(unidades: view I64, centimos: view I64) -> Dinero with no_alloc, no_io {
+    return Dinero(unidades * 100 + centimos);
+}
+
+impl Add<Dinero> for Dinero {
+    type Output = Dinero;
+    fn Add(self: view, otro: view Dinero) -> Dinero {
+        return Dinero(self.Centimos + otro.Centimos);
+    }
+}
+
+extend Dinero {
+    // Con dos decimales y su moneda: `12,05 €`.
+    pub fn Texto(self: view, en: view moneda.Moneda) -> String {
+        let resto = "{self.Centimos % 100 + 100}".RemovePrefix("1");
+        return "{self.Centimos / 100},{resto} {en.Signo()}";
+    }
+}
+
+fn TestTexto() {
+    AssertEq(De(12, 5).Texto(moneda.Moneda.Euro), "12,05 €");
+}

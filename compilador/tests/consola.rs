@@ -19,7 +19,7 @@ impl Screen {
 /// Lo que se ve en la pantalla al escribir `input`, con lo escrito incluido y sin el saludo.
 fn talk(input: &str) -> String {
     let s = Screen::default();
-    assert_eq!(repl::run(&mut s.host(input.into()), true), 0);
+    assert_eq!(repl::run(&mut s.host(input.into()), true, None), 0);
     let shown = s.text().split_once('\n').unwrap().1.to_owned();
     let mut typed = input.lines();
     let mut out = String::new();
