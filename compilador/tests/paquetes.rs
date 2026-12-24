@@ -81,6 +81,8 @@ fn the_console_sees_the_dependencies() {
     let (code, out, err) = typed(&dir.join("tienda"), &["repl"], said);
     assert_eq!((code, out.as_str()), (0, "c : Circulo\n24.0 : F64\n24.0 : F64\ncargado: ../geometria/src/formas.n\n3.0 : F64\n"), "{err}");
     assert!(err.contains("`base` no está entre las dependencias de `tienda`") && err.contains("`base = { path = \"../base\" }`"), "{err}");
+    let (_, _, err) = typed(&dir.join("tienda"), &["repl"], "geometria.Doble(1.0)\nuse color.Rojo;\n");
+    assert!(err.contains("en este proyecto se llama `geo`") && err.contains("`mod color;`, y otro proyecto, en las dependencias"), "{err}");
     write(&dir, "tienda/nexo.toml", "[package]\n");
     let (code, _, err) = typed(&dir.join("tienda"), &["repl"], "1\n");
     assert!(code == 1 && err.contains("falta `name = "), "{err}");

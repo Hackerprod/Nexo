@@ -255,7 +255,7 @@ impl Graph {
 struct Locked { name: String, version: Said, path: String, checksum: String, deps: Vec<String> }
 
 fn read_lock(src: &str) -> R<Vec<Locked>> {
-    let odd = |s: Span| bad(s, "no lo escribió Nexo, o alguien lo ha cambiado").help("ejecuta `nexo lock` para volver a hacerlo");
+    let odd = |s: Span| bad(s, "este archivo no lo escribió Nexo, o alguien lo ha cambiado").help("ejecuta `nexo lock` para volver a hacerlo");
     let tables = toml::parse(src).map_err(|e| odd(Span { start: e.start, end: e.end }))?;
     if !tables[0].entries.iter().any(|(k, v)| k.name == "format" && v.kind == Kind::Int(1)) { return Err(odd(Span::default())); }
     tables[1..].iter().map(|t| {

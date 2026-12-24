@@ -1469,7 +1469,14 @@ impl Checker {
             start = 2;
             match self.std_module(&p[1].name) { Some(k) => Item::Module(k), None => return Err(self.diag(m, p[1].span, "NX-E0101", format!("importa antes `std.{}`", p[1].name))) }
         } else {
-            match self.head(m, &p[0].name) { Some(i) => i, None => return Err(self.unknown(m, &p[0])) }
+            match self.head(m, &p[0].name) {
+                Some(i) => i,
+                None => {
+                    let e = self.unknown(m, &p[0]);
+                    let module = p.len() > 1 && e.help.is_none() && p[0].name.starts_with(|c: char| c.is_ascii_lowercase());
+                    return Err(if module { e.help(format!("un archivo tuyo se declara con `mod {};`, y otro proyecto, en las dependencias de `nexo.toml`", p[0].name)) } else { e });
+                }
+            }
         };
         self.note(self.modules[m].file, p[start - 1].span, Named::Item(it));
         for n in &p[start..] {
@@ -1491,7 +1498,9 @@ impl Checker {
         // Un paquete que está en el programa pero que este no ha pedido, o él mismo.
         if let Some(own) = self.modules[self.top(m)].home.clone() {
             if own.name == n.name { return d.help(format!("`{}` es este paquete: dentro de él se escribe `package`", n.name)); }
-            if let Some((p, _)) = self.packages.iter().find(|p| p.0.name == n.name) { return Diag::new(d.file, d.start, d.end, "NX-E1311", format!("`{}` no está entre las dependencias de `{}`", p.name, own.name)).help(format!("añade a `[dependencies]` de {}: `{}`", own.dir.join(package::MANIFEST).display(), Graph::line(&own, p))); }
+            if let Some((p, r)) = self.packages.iter().find(|p| p.0.name == n.name) {
+                if let Some(a) = self.modules[self.top(m)].deps.iter().find(|a| a.1 == *r) { return d.help(format!("en este proyecto se llama `{}`", a.0)); }
+                return Diag::new(d.file, d.start, d.end, "NX-E1311", format!("`{}` no está entre las dependencias de `{}`", p.name, own.name)).help(format!("añade a `[dependencies]` de {}: `{}`", own.dir.join(package::MANIFEST).display(), Graph::line(&own, p))); }
         }
         if crate::stdlib::MODULES.iter().any(|x| x.0 == n.name) { return d.help(format!("falta `use std.{}` al principio del archivo", n.name)); }
         match n.name.as_str() {
