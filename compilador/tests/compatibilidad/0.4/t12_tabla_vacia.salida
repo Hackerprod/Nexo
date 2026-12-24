@@ -1,0 +1,15 @@
+codigo 0
+[]
+0
+true
+[Punto(x: 1, y: 2)]
+Some(Punto(x: 1, y: 2))
+None
+---
+[]
+0
+true
+[Punto(x: 1, y: 2)]
+Some(Punto(x: 1, y: 2))
+None
+--- errores

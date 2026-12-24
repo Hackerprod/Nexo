@@ -1,0 +1,25 @@
+use std.memory;
+use std.memory.{Region, RegionArray};
+
+fn Pares<R: Region>(xs: view Array<I64>, using: view R) -> RegionArray<I64, R> {
+    var out = memory.NewArray<I64>(using: using);
+    for x in xs {
+        if x % 2 == 0 {
+            Push(edit out, x);
+        }
+    }
+    return move out;
+}
+
+fn Resumen(xs: view Array<I64>) -> Array<I64> {
+    region r(capacity: 4096) {
+        var ps = Pares(xs, using: r);
+        ps[0] = 100;
+        Print("{Len(ps)} pares, quedan {memory.Free(using: r)} bytes");
+        return ps.ToArray();
+    }
+}
+
+fn Main() {
+    Print(Resumen([1, 2, 3, 4, 5, 6]));
+}

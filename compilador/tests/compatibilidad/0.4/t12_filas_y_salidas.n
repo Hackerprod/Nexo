@@ -1,0 +1,63 @@
+// T12. Salir de un recorrido con `break`, `continue`, `return` y `?` deja escrito lo cambiado.
+//> 1
+//> 1
+//> Ok(0)
+//> [Punto(x: 1, y: 100), Punto(x: 2, y: 11), Punto(x: 3, y: 11), Punto(x: 4, y: 0)]
+//> 46
+//> Err(mucho)
+//> [Punto(x: 1, y: 100), Punto(x: 2, y: 56), Punto(x: 3, y: 11), Punto(x: 4, y: 0)]
+//> ---
+//> 1
+//> 1
+//> Ok(0)
+//> [Punto(x: 1, y: 100), Punto(x: 2, y: 11), Punto(x: 3, y: 11), Punto(x: 4, y: 0)]
+//> 46
+//> Err(mucho)
+//> [Punto(x: 1, y: 100), Punto(x: 2, y: 56), Punto(x: 3, y: 11), Punto(x: 4, y: 0)]
+use std.table.{Table, TableLayout, UniqueTableView, Soa, Aos};
+
+@derive(Format, PartialEq)
+struct Punto {
+    x: I64;
+    y: I64;
+}
+
+fn Uno<L: TableLayout>(t: edit Table<Punto, L>) -> Result<I64, String> {
+    with t.PrepareUnique() as v {
+        for edit p in v {
+            if p.x == 1 {
+                p.y = 100;
+                continue;
+            }
+            let f = fn [edit p](n: view I64) -> Result<I64, String> {
+                p.y += n;
+                if p.y > 50 {
+                    return Err("mucho");
+                }
+                return Ok(p.y);
+            };
+            Print(edit f(1)?);
+            edit f(10)?;
+            Drop(f);
+            if p.x == 3 {
+                break;
+            }
+        }
+    }
+    return Ok(0);
+}
+
+fn Todo<L: TableLayout>(start: view Table<Punto, L>) {
+    var t = start;
+    Print(Uno(edit t));
+    Print(t);
+    edit t.Set(1, Punto(2, 45));
+    Print(Uno(edit t));
+    Print(t);
+}
+
+fn Main() {
+    Todo(Table<Punto, layout: Aos>.FromValues([Punto(1, 0), Punto(2, 0), Punto(3, 0), Punto(4, 0)]));
+    Print("---");
+    Todo(Table<Punto, layout: Soa>.FromValues([Punto(1, 0), Punto(2, 0), Punto(3, 0), Punto(4, 0)]));
+}

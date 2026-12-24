@@ -1,0 +1,41 @@
+// T03. Con pocas generaciones, un sitio gastado se retira y ningún identificador se repite.
+//> Some(0)
+//> Some(1)
+//> Some(2)
+//> Some(3)
+//> Some(4)
+//> Some(5)
+//> Some(6)
+//> Some(7)
+//> Some(8)
+//> Some(9)
+//> Some(10)
+//> Some(11)
+//> Some(12)
+//> Some(13)
+//> Some(14)
+//> Some(15)
+//> Some(16)
+//> Some(17)
+//> Some(18)
+//> Some(19)
+//> Id(owner: 1, slot: 6, turn: 3) 1
+use std.arena;
+use std.arena.{Id};
+
+fn Main() {
+    var a = arena.New<I64>(turns: 3);
+    var vistos: Array<Id<I64>> = [];
+    for i in 0..<20 {
+        let id = edit a.Insert(i);
+        for v in vistos {
+            if v == id or a.Has(v) {
+                Fail("un identificador ha vuelto");
+            }
+        }
+        Push(edit vistos, id);
+        Print(edit a.Remove(id));
+    }
+    let ultimo = edit a.Insert(99);
+    Print("{ultimo} {a.Len()}");
+}

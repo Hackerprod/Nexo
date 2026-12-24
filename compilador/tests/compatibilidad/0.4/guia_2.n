@@ -1,0 +1,18 @@
+fn Doblar(numeros: edit Array<I64>) {
+    for i in 0..<numeros.Len() {
+        numeros[i] *= 2;
+    }
+}
+
+fn Main() {
+    var numeros = [3, 1, 2];
+    Doblar(edit numeros);
+    edit numeros.Push(5);
+    edit numeros.Sort();
+    let copia = numeros;
+    edit numeros.Clear();
+    Print(copia);
+    for n in copia {
+        Print(n);
+    }
+}

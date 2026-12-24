@@ -1,0 +1,38 @@
+// T11 y T01. Copiar una tabla da otra: cambiar una no toca la otra, tampoco en sus textos y listas.
+//> [Nota(texto: otra, marcas: [1, 2, 9])]
+//> [Nota(texto: una, marcas: [1, 2])]
+//> false
+//> true
+//> ---
+//> [Nota(texto: otra, marcas: [1, 2, 9])]
+//> [Nota(texto: una, marcas: [1, 2])]
+//> false
+//> true
+use std.table.{Table, TableLayout, Soa, Aos};
+
+@derive(Format, PartialEq)
+struct Nota {
+    texto: String;
+    marcas: Array<I64>;
+}
+
+fn Todo<L: TableLayout>(t: view Table<Nota, L>) {
+    var a = t;
+    let b = a;
+    with a.PrepareUnique() as v {
+        for edit n in v {
+            n.texto = "otra";
+            Push(edit n.marcas, 9);
+        }
+    }
+    Print(a);
+    Print(b);
+    Print(a == b);
+    Print(b == t);
+}
+
+fn Main() {
+    Todo(Table<Nota, layout: Aos>.FromValues([Nota("una", [1, 2])]));
+    Print("---");
+    Todo(Table<Nota, layout: Soa>.FromValues([Nota("una", [1, 2])]));
+}

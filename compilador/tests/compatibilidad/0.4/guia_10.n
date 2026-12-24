@@ -1,0 +1,11 @@
+fn Media(xs: view Array<F64>) -> F64 with no_alloc, no_io {
+    var suma = 0.0;
+    for x in xs {
+        suma += x;
+    }
+    return suma / F64(xs.Len());
+}
+
+fn Main() {
+    Print(Media([1.0, 2.0, 6.0]));
+}

@@ -1,0 +1,19 @@
+// T10. La capacidad es fija: `TryPush` y `Reserve` lo dicen, y `Push` falla.
+//> false
+//> true
+//> [0, 1, 2, 3, 4, 5, 6, 7] 0
+//~ fallo: la región está llena: quedan 0 bytes libres en t10_region_llena.n:17:9
+//x 101
+use std.memory;
+use std.memory.{Region, RegionArray};
+
+fn Main() {
+    region r(capacity: 64) {
+        var xs = memory.NewArray<I64>(using: r);
+        Print(edit xs.Reserve(9));
+        Print(edit xs.Reserve(8));
+        while (edit xs.TryPush(Len(xs))).IsOk() {}
+        Print("{xs} {memory.Free(using: r)}");
+        Push(edit xs, 1);
+    }
+}
