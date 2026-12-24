@@ -1,0 +1,4 @@
+// D16 R06 y P03. Por una vista de lectura no se cambia nada.
+//! NX-E0105 `s[0]`
+fn F(s: view Slice<I64>) { s[0] = 1; }
+fn Main() { }

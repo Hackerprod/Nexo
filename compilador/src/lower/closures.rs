@@ -54,7 +54,7 @@ impl Lower<'_> {
                 let e = Expr { kind: ExprKind::Name(n.name.clone()), span: n.span };
                 let e = if *k == CapKind::Move && !scalar { Expr { kind: ExprKind::Access(Mode::Move, Box::new(e)), span: n.span } } else { e };
                 let x = self.expr(&e, None)?;
-                if self.c.has_refs(x.ty) { return self.err(n.span, "NX-E1104", "no se puede capturar una closure que presta variables"); }
+                if self.c.has_refs(x.ty) { return self.no_refs(x.ty, n.span, "no se puede capturar una closure que presta variables"); }
                 let o = self.held(x, true, n.span)?;
                 args.push(IArg::Val(o));
             }
