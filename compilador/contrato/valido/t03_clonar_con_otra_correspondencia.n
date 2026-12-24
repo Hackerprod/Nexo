@@ -1,0 +1,10 @@
+// T03. La correspondencia de antes de un cambio ya no sirve para clonar.
+//~ fallo: la correspondencia es de otra arena, o de esta antes de cambiar en t03_clonar_con_otra_correspondencia.n:9:13
+//x 101
+use std.arena
+fn Main() {
+    var a = arena.New<I64>();
+    let ids = a.NewIds();
+    Drop(edit a.Insert(1));
+    let b = a.CloneAs(ids, fn(n: edit I64, m: view arena.IdMap<I64>) { });
+}

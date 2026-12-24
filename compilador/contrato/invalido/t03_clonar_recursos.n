@@ -1,0 +1,7 @@
+// T03. Una arena de recursos no se clona: un recurso no se copia.
+//! NX-E0201 `a.Clone(fn(n: edit MockResource, ids: view arena.IdMap<MockResource>) { })`
+use std.arena
+fn Main() {
+    let a = arena.New<MockResource>();
+    let b = a.Clone(fn(n: edit MockResource, ids: view arena.IdMap<MockResource>) { });
+}

@@ -27,6 +27,9 @@
   `PersistentMap` comparten memoria entre versiones: guardar una de un millón de elementos y cambiar uno cuesta 0,002 ms, y no 2.
 - `std.shared`: `Shared(x)` es un valor que comparten todas sus copias hasta que una lo cambia, con `PrepareUnique` o, sin
   reservar nunca, con `TryEdit`. Están en `GUIA.md`, «Muchas versiones de lo mismo».
+- Una arena se clona con `Clone` o `CloneAs`: la copia tiene sus propios identificadores y sus enlaces apuntan a ella. Está en
+  `GUIA.md`, «Arenas».
+- Un índice o un identificador que no vale en `std.persistent` y `std.arena` se señala en tu línea, no en la de la biblioteca.
 - `nexo check programa.n --expand` enseña el código que escribe cada `@derive` de JSON, listo para copiar y cambiar.
 - Las funciones de un trait que no actúan sobre un valor se llaman por el tipo: `T.Nuevo()` y `I64.FromJson(dato)`.
 - `nexo build --python programa.n` crea un módulo que Python importa, con las funciones `pub` del archivo: números, textos,

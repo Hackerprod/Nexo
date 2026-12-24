@@ -24,8 +24,9 @@ pub const MODULES: &[(&str, &str)] = &[
 ];
 
 /// Los archivos de la biblioteca cuyos fallos se señalan donde se los llamó: `std.test`, cuyas comprobaciones
-/// fallan en la prueba, `std.cli`, que falla cuando el programa declara o pide mal un argumento, y `std.log`.
+/// fallan en la prueba, `std.cli`, que falla cuando el programa declara o pide mal un argumento, `std.log`,
+/// y las colecciones que comprueban un índice o un identificador.
 pub fn blamed_files(p: &crate::ir::Program) -> Vec<u32> {
-    let ours = |name: &str, src: &str| MODULES.iter().any(|(m, text)| ["test", "cli", "log"].contains(m) && name == format!("std/{m}.n") && src == *text);
+    let ours = |name: &str, src: &str| MODULES.iter().any(|(m, text)| ["test", "cli", "log", "arena", "persistent"].contains(m) && name == format!("std/{m}.n") && src == *text);
     p.files.iter().enumerate().filter(|(_, (name, src))| ours(name, src)).map(|(i, _)| i as u32).collect()
 }
