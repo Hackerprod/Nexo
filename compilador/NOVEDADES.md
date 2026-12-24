@@ -43,7 +43,7 @@
   solo lectura en Windows se hacía en Rust y en C. Fuera queda una llamada al sistema por función. Los errores y sus textos son los mismos.
 - **`std.net`, también en Nexo.** Las líneas, los topes, los plazos, probar cada dirección de un equipo y guardar las conexiones calladas se
   hacían en Rust y en C. Fuera queda abrir, recibir, enviar y esperar, y el cifrado, que es el del sistema. Un servidor en un ejecutable
-  atiende un 8 % más de peticiones por segundo que en la 0.7; con `nexo run`, la mitad que antes.
+  atiende entre un 3 y un 10 % más de peticiones por segundo que en la 0.7; con `nexo run`, la mitad que antes.
 - `texto.Repeat(n)` con muchas vueltas es de 10 a 20 veces más rápido, y `ToLower` y `ToUpper` no copian lo que ya está como se pide.
 - Lo que la biblioteca no hace en Nexo está contado en CONTRATO.md, función por función y con su motivo.
 - Leer una lista constante de números o textos no reserva memoria ni la crea cada vez.
