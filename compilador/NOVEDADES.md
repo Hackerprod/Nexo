@@ -9,6 +9,8 @@
   `PersistentList.FromList`, que acababan en `Array`. `[1, 2, 3]` se escribe igual. Arreglo: `nexo fmt --migrate programa.n`, o
   con la carpeta, lo cambia todo de una vez en el programa y en sus módulos, sin tocar textos, comentarios ni la forma. Antes de
   escribir comprueba que el programa hace lo mismo. Guía: «Poner al día un programa».
+- Una función o un método de la biblioteca que mira una parte de una lista, `xs[a..<b].IndexOf(x)`, y `for x in xs[a..<b]` ya no la
+  copian: mientras tanto `xs` no se puede cambiar. Arreglo: guarda antes la parte, `let parte = xs[a..<b];`.
 
 **Lenguaje y biblioteca**
 
@@ -32,15 +34,6 @@
   solo lectura en Windows se hacía en Rust y en C. Fuera queda una llamada al sistema por función. Los errores y sus textos son los mismos.
 - Lo que la biblioteca no hace en Nexo está contado en CONTRATO.md, función por función y con su motivo.
 - Leer una lista constante de números o textos no reserva memoria ni la crea cada vez.
-
-**Arreglado**
-
-- Con `executor: migrable`, dos tareas que añadían texto a copias del mismo `String` podían escribir una encima de la otra.
-- Una función o un método de la biblioteca que mira una parte de una lista, `xs[a..<b].IndexOf(x)`, y `for x in xs[a..<b]` ya no la
-  copian: mientras tanto `xs` no se puede cambiar. Arreglo: guarda antes la parte, `let parte = xs[a..<b];`.
-
-**Lenguaje y biblioteca**
-
 - **`Array<T, length: N>`**, con N elementos dentro del propio valor: ni crece ni reserva memoria. `let m: Array<F64, length: 9> = […]`
   tiene que llevar justo nueve. `core.FillArray`, `core.MakeArray` y `core.CopyArray` lo crean sin escribirlos. Una matriz de 3 por 3
   se multiplica nueve veces más rápido que con una lista. Va y viene de JSON.
@@ -50,6 +43,10 @@
 - Los métodos que no cambian cuántos elementos hay, como `Sort` o `Map`, valen también para un `Array` y para una parte:
   `edit xs[0..<10].Sort()`.
 - Un programa que se queda sin pila con valores grandes lo dice y no se cae.
+
+**Arreglado**
+
+- Con `executor: migrable`, dos tareas que añadían texto a copias del mismo `String` podían escribir una encima de la otra.
 - `nexo fmt --fix-names` se negaba a cambiar nombres en un programa con una constante que no es un número, como `0.0 / 0.0`.
 
 ## 0.7
