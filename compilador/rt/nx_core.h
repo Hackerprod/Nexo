@@ -27,6 +27,7 @@
 #define _GNU_SOURCE
 #endif
 #include <pthread.h>
+#include <fcntl.h>
 #include <unistd.h>
 #endif
 #include <stdint.h>
@@ -132,6 +133,8 @@ NX_STATE char** nx_argv;
 /* ---- Salida con búfer ---- */
 NX_STATE NX_LOCAL char nx_obuf[65536];
 NX_STATE NX_LOCAL size_t nx_olen;
+NX_STATE nx_bool nx_no_out; /* se abrió sin salida, como un programa de ventanas: lo que escribe no va a ningún sitio */
+static nx_bool nx_out_failed(void) { return ferror(stdout) && !nx_no_out; }
 static void nx_write_all(FILE* f, const char* p, size_t n) { if (n) fwrite(p, 1, n, f); }
 #ifdef NX_PYTHON /* en un módulo de Python la salida es `sys.stdout`: nx_python.h */
 static void nx_out(const char* p, size_t n);
@@ -533,6 +536,12 @@ static NX_COLD nx_str nx_c_string(const char* p) {
 }
 #if !defined(NX_PYTHON) && !defined(NX_UNIT)
 NX_STATE int nx_status;
+/* Un programa que va bien pero no pudo escribir su salida no acaba bien: quien la guardó en un disco lleno tiene un trozo. */
+static int nx_finish(int status) {
+  nx_out_flush();
+  if (status || !nx_out_failed()) return status;
+  fputs("error: no se pudo escribir en la consola (-9002)\n", stderr); return 1;
+}
 #ifdef NX_THREADS
 #define NX_START() nx_mutex_make(&nx_gate)
 #define NX_END() nx_out_flush()
@@ -545,27 +554,26 @@ static DWORD WINAPI nx_thread(LPVOID x) { (void)x; NX_START(); nx_stack_limit = 
 int main(int argc, char** argv) {
   HANDLE h; UINT cp;
   nx_argc = argc; nx_argv = argv;
-  nx_tty = _isatty(_fileno(stdout)) != 0;
+  nx_tty = _isatty(_fileno(stdout)) != 0; nx_no_out = _fileno(stdout) < 0;
   _setmode(_fileno(stdout), _O_BINARY); _setmode(_fileno(stderr), _O_BINARY); _setmode(_fileno(stdin), _O_BINARY);
   cp = GetConsoleOutputCP(); SetConsoleOutputCP(CP_UTF8);
   h = CreateThread(NULL, NX_STACK_BYTES, nx_thread, NULL, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
   if (!h) { fputs("error: no se pudo crear la pila del programa\n", stderr); return 2; }
   WaitForSingleObject(h, INFINITE);
-  nx_out_flush();
+  argc = nx_finish(nx_status);
   if (cp) SetConsoleOutputCP(cp);
-  return nx_status;
+  return argc;
 }
 #else
 static void* nx_thread(void* x) { (void)x; NX_START(); nx_stack_limit = nx_sp() - NX_STACK_BYTES + NX_STACK_MARGIN; nx_status = nx_program(); NX_END(); return 0; }
 int main(int argc, char** argv) {
   pthread_attr_t a; pthread_t t;
-  nx_argc = argc; nx_argv = argv; nx_tty = isatty(1) != 0;
+  nx_argc = argc; nx_argv = argv; nx_tty = isatty(1) != 0; nx_no_out = fcntl(1, F_GETFD) < 0;
   if (pthread_attr_init(&a) || pthread_attr_setstacksize(&a, NX_STACK_BYTES) || pthread_create(&t, &a, nx_thread, 0)) {
     fputs("error: no se pudo crear la pila del programa\n", stderr); return 2;
   }
   pthread_join(t, 0);
-  nx_out_flush();
-  return nx_status;
+  return nx_finish(nx_status);
 }
 #endif
 #endif
