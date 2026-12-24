@@ -148,6 +148,9 @@ pub enum Bin {
     WrapAdd, WrapSub, WrapMul,
     /// ¿Se sale el resultado? Dan Bool.
     OverAdd, OverSub, OverMul,
+    /// Bit a bit, solo en enteros sin signo. En `Shl` y `Shr` el segundo es menor que los bits del
+    /// tipo: ya se comprobó.
+    And, Or, Xor, Shl, Shr,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -182,6 +185,8 @@ pub enum Inst {
     /// Conversión numérica de `T` origen al tipo del destino. De decimal a entero trunca.
     /// Si el resultado no cabe en un entero, fallo.
     Cast(L, Opnd, T),
+    /// De un entero a otro quedándose con los bits bajos que quepan: no falla.
+    Trunc(L, Opnd, T),
     /// Igualdad estructural.
     Eq(L, Place, Place),
     /// Orden estructural: deja -1, 0 o 1 (I64). String por bytes, Array lexicográfico,
@@ -346,7 +351,7 @@ impl Inst {
     pub fn dst(&self) -> Option<L> {
         use Inst::*;
         match self {
-            Const(l, _) | Copy(l, _) | Take(l, _) | Ref(l, _) | Bin(l, ..) | Un(l, ..) | Cast(l, ..) | Eq(l, ..) | Cmp(l, ..)
+            Const(l, _) | Copy(l, _) | Take(l, _) | Ref(l, _) | Bin(l, ..) | Un(l, ..) | Cast(l, ..) | Trunc(l, ..) | Eq(l, ..) | Cmp(l, ..)
             | Hash(l, _) | Format(l, _) | Concat(l, _) | MakeStruct(l, _) | MakeEnum(l, ..) | MakeArray(l, _) | MakeClosure(l, _)
             | Peek(l, _) | Gather(l, _) | Wrap(l, ..) | OpenRegion(l, _) | MakeRegional(l, _) | Room(l, ..) | Left(l, _) | MakeGen(l, _) | Live(l, _) | Alone(l, _) | Tag(l, _) | Call(l, ..) | CallExt(l, ..) | CallC(l, ..) | Next(l, _) | Len(l, _) | Pop(l, _) => Some(*l),
             Store(p, _) if p.proj.is_empty() => Some(p.base),
@@ -358,7 +363,7 @@ impl Inst {
         use Inst::*;
         let f = &mut |p: &Place, _: bool| f(p.base);
         match self {
-            Store(_, o) | Cast(_, o, _) | Ret(o) | Yield(o) | Fault(o) | Push(_, o) | OpenRegion(_, o) | Room(_, _, o) => o.visit(f),
+            Store(_, o) | Cast(_, o, _) | Trunc(_, o, _) | Ret(o) | Yield(o) | Fault(o) | Push(_, o) | OpenRegion(_, o) | Room(_, _, o) => o.visit(f),
             MakeStruct(_, v) | MakeEnum(_, _, v) | MakeArray(_, v) => for o in v { o.visit(f); },
             MakeClosure(_, a) | MakeGen(_, a) | Call(_, _, a) | CallExt(_, _, a) | CallC(_, _, a) => for a in a { if let Arg::Val(o) = a { o.visit(f); } },
             _ => {}
@@ -374,7 +379,7 @@ impl Inst {
             Wrap(_, _, p) | Peek(_, p) | MakeRegional(_, p) | Left(_, p) | Copy(_, p) | Take(_, p) | Ref(_, p) | Hash(_, p) | Format(_, p) | Live(_, p) | Tag(_, p) | Next(_, p) | Len(_, p) | Pop(_, p) | Print(p) | Unique(p) | Alone(_, p) => p.visit(f),
             Store(p, o) => { f(p, true); p.indexes(f); o.visit(f); }
             Bin(_, _, a, b, _) => { a.visit(f); b.visit(f); }
-            Un(_, _, o, _) | Cast(_, o, _) | Br(o, ..) | Ret(o) | Yield(o) | Fault(o) => o.visit(f),
+            Un(_, _, o, _) | Cast(_, o, _) | Trunc(_, o, _) | Br(o, ..) | Ret(o) | Yield(o) | Fault(o) => o.visit(f),
             Eq(_, a, b) | Cmp(_, a, b) => { a.visit(f); b.visit(f); }
             Gather(_, v) | Concat(_, v) => for p in v { p.visit(f); },
             MakeStruct(_, v) | MakeEnum(_, _, v) | MakeArray(_, v) => for o in v { o.visit(f); },

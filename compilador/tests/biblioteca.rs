@@ -21,6 +21,7 @@ fn write(value: &Ext) -> String {
         Ext::Str(v) => format!("s{}", hex(v)),
         Ext::Strs(v) => list("S", v.iter().map(|s| hex(s)).collect()),
         Ext::Ints(v) => list("I", v.iter().map(i64::to_string).collect()),
+        Ext::Bytes(v) => list("B", v.iter().map(u8::to_string).collect()),
         Ext::Res(v, _) => format!("r{}", i32::from(*v != 0)),
     }
 }
@@ -148,7 +149,7 @@ fn text_matches() {
     for (n, text) in texts.iter().enumerate() {
         for name in [
             "text_byte_len", "text_scalar_len", "text_trim_start", "text_trim_end", "text_words", "text_lines",
-            "text_upper", "text_lower", "text_scalars",
+            "text_upper", "text_lower", "text_scalars", "text_graphemes", "text_to_bytes",
         ] {
             calls.push((name, vec![s(text)]));
         }
@@ -177,12 +178,40 @@ fn text_matches() {
         let codes = text.chars().map(|c| i64::from(u32::from(c))).collect();
         calls.push(("text_from_bytes", vec![Ext::Ints(text.bytes().map(i64::from).collect()), s("")]));
         calls.push(("text_from_scalars", vec![Ext::Ints(codes), s("")]));
+        // Entero, y sin su primer byte: a menudo ya no es UTF-8.
+        for from in [0, 1] { calls.push(("text_of_bytes", vec![Ext::Bytes(text.bytes().skip(from).collect()), s("queda")])); }
     }
     for bad in [-1, 0xD800, 0xDFFF, 0x110000, i64::MIN, 0x1_0000_0041] {
         calls.push(("text_from_scalars", vec![Ext::Ints(vec![65, bad]), s("queda")]));
         calls.push(("text_from_bytes", vec![Ext::Ints(vec![65, bad]), s("queda")]));
     }
     compare(&calls, &native(&[], script(&calls).as_bytes()), &interpreted(&calls));
+}
+
+/// Las letras de cada caso de Unicode, en los dos motores.
+#[test]
+fn letters_follow_unicode() {
+    let read = |line: &str| -> Vec<Rc<String>> {
+        line.split('/').map(|l| Rc::new(l.split_whitespace().map(|n| char::from_u32(u32::from_str_radix(n, 16).unwrap()).unwrap()).collect())).collect()
+    };
+    let cases: Vec<Vec<Rc<String>>> = include_str!("biblioteca/letras.txt").lines().filter(|l| !l.starts_with('#')).map(read).collect();
+    assert!(cases.len() > 800);
+    // Cada caso solo, y detrás del anterior: el estado de uno no llega al siguiente si entre los dos hay un salto.
+    let mut calls: Vec<Call> = vec![];
+    let mut want = vec![];
+    for (i, c) in cases.iter().enumerate() {
+        let joined = |c: &[Rc<String>]| c.iter().map(|l| l.as_str()).collect::<String>();
+        calls.push(("text_graphemes", vec![s(&joined(c))]));
+        want.push(c.clone());
+        let mut both = cases[i.saturating_sub(1)].clone();
+        both.push(Rc::new("\t".into()));
+        both.extend(c.iter().cloned());
+        calls.push(("text_graphemes", vec![s(&joined(&both))]));
+        want.push(both);
+    }
+    let all = interpreted(&calls);
+    compare(&calls, &native(&[], script(&calls).as_bytes()), &all);
+    for (got, want) in all.lines().zip(want) { assert_eq!(got.split(' ').next().unwrap(), write(&Ext::Strs(want))); }
 }
 
 /// Todo carácter de las tablas cambia como dice Unicode, y el resto queda igual.
@@ -264,6 +293,19 @@ fn file_calls(root: &Path) -> Vec<Call> {
         ("fs_read_text", vec![p("año ñandú 🙂.txt"), unset()]),
         ("fs_write_text", vec![p("no/x.txt"), s("x"), no.clone()]),
         ("fs_write_text", vec![p("nuevo.txt"), s("añadido"), yes.clone()]),
+        ("fs_write_bytes", vec![p("datos.bin"), Ext::Bytes((0..=255).collect()), no.clone()]),
+        ("fs_write_bytes", vec![p("datos.bin"), Ext::Bytes(vec![0, 255, 13, 10]), yes.clone()]),
+        ("fs_read_bytes", vec![p("datos.bin"), Ext::Bytes(vec![1])]),
+        ("fs_read_text", vec![p("datos.bin"), unset()]),
+        ("fs_write_bytes", vec![p("datos.bin"), Ext::Bytes(vec![]), no.clone()]),
+        ("fs_read_bytes", vec![p("datos.bin"), Ext::Bytes(vec![1])]),
+        ("fs_read_bytes", vec![p("no.bin"), Ext::Bytes(vec![1])]),
+        ("fs_read_bytes", vec![p("a"), Ext::Bytes(vec![1])]),
+        ("fs_write_bytes", vec![p("a"), Ext::Bytes(vec![1]), no.clone()]),
+        ("fs_write_bytes", vec![p("grande.bin"), Ext::Bytes((0..200_000u32).map(|n| (n * 7 >> 3) as u8).collect()), no.clone()]),
+        ("fs_read_bytes", vec![p("grande.bin"), Ext::Bytes(vec![])]),
+        ("fs_delete", vec![p("grande.bin")]),
+        ("fs_delete", vec![p("datos.bin")]),
         ("fs_write_text", vec![p("marca.txt"), s("\u{feff}con marca\nfin"), no.clone()]),
         ("fs_read_text", vec![p("marca.txt"), unset()]),
         ("fs_read_text", vec![p("roto.txt"), unset()]),

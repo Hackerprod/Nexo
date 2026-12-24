@@ -169,7 +169,7 @@ pub fn effects_of(c: &mut Checker, locals: &[Local], i: &Inst, to: &mut Vec<Node
             let any = |ps: &[&str]| ps.iter().any(|p| n.starts_with(p));
             let mut e = 0;
             // Lo que se pide al sistema se prepara aparte; lo que se escribe en un `edit String` es nuevo.
-            if any(&["fs_", "file_", "net_"]) || matches!(n.as_str(), "text_append" | "text_from_bytes" | "text_from_scalars" | "cli_args") { e |= ALLOC; }
+            if any(&["fs_", "file_", "net_"]) || matches!(n.as_str(), "text_append" | "text_from_bytes" | "text_of_bytes" | "text_from_scalars" | "cli_args") { e |= ALLOC; }
             if any(&["console_", "fs_", "file_", "cli_", "time_", "mock_", "net_", "process_", "env_", "app_"]) { e |= IO; }
             if any(&["console_read", "fs_", "file_", "net_", "process_", "mock_blocking"]) { e |= BLOCK; }
             if matches!(c.types.get(ty(l)), Ty::String | Ty::Array(_) | Ty::Adt(..) | Ty::Gen(..)) || n.contains("read") { e |= ALLOC; }
@@ -206,7 +206,7 @@ pub fn doomed(c: &mut Checker, f: &Func) -> Vec<bool> {
     let mut target = vec![false; f.code.len() + 1];
     for i in &f.code { match i { Inst::Jump(t) => target[*t as usize] = true, Inst::Br(_, a, b) => { target[*a as usize] = true; target[*b as usize] = true; } _ => {} } }
     let mut quiet = |i: &Inst| match i {
-        Inst::Const(..) | Inst::Concat(..) | Inst::Format(..) | Inst::Bin(..) | Inst::Cast(..) | Inst::Len(..) | Inst::Tag(..) | Inst::Ref(..) => true,
+        Inst::Const(..) | Inst::Concat(..) | Inst::Format(..) | Inst::Bin(..) | Inst::Cast(..) | Inst::Trunc(..) | Inst::Len(..) | Inst::Tag(..) | Inst::Ref(..) => true,
         Inst::Copy(l, _) => !deep(c, f.locals[*l as usize].ty),
         Inst::Drop(p) => p.proj.is_empty() && matches!(c.types.get(f.locals[p.base as usize].ty), Ty::String),
         _ => false,

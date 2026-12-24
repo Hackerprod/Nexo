@@ -70,6 +70,7 @@ fn write(program: &Program, start: Start, online: bool, marks: &[Vec<Mark>]) -> 
     }
     if !online { out.push_str("#define NX_OFFLINE\n"); }
     out += &types;
+    if g.externs.contains("text_graphemes") { out.push_str(crate::rt::GRAPHEMES); }
     out.push_str(STD);
     out += &helper_protos;
     out += &protos;
@@ -194,6 +195,7 @@ impl<'p> Gen<'p> {
                 // Con nombre fijo en nx_core.h porque los usa la biblioteca.
                 TyDef::Array(e) if p.types[*e as usize] == TyDef::String => "nx_strs".into(),
                 TyDef::Array(e) if p.types[*e as usize] == TyDef::Int(IntKind::I64) => "nx_i64s".into(),
+                TyDef::Array(e) if p.types[*e as usize] == TyDef::Int(IntKind::U8) => "nx_u8s".into(),
                 TyDef::Gen { func, .. } => format!("G{func}*"),
                 TyDef::Shared(_) => format!("P{t}"),
                 _ => {
@@ -546,7 +548,7 @@ impl<'p> Gen<'p> {
         let mut out = String::new();
         for t in 0..self.p.types.len() {
             match &self.p.types[t] {
-                TyDef::Array(_) if matches!(self.names[t].as_str(), "nx_strs" | "nx_i64s") => {}
+                TyDef::Array(_) if matches!(self.names[t].as_str(), "nx_strs" | "nx_i64s" | "nx_u8s") => {}
                 TyDef::Array(_) | TyDef::Regional(_) | TyDef::Struct { .. } | TyDef::Enum { .. } | TyDef::Closure { .. } => {
                     let c = &self.names[t];
                     let _ = writeln!(out, "typedef struct {c} {c};");
@@ -582,7 +584,7 @@ impl<'p> Gen<'p> {
         if std::mem::replace(&mut done[t as usize], true) { return; }
         let mut fields = String::new();
         match self.def(t) {
-            TyDef::Array(_) if matches!(self.c(t), "nx_strs" | "nx_i64s") => return,
+            TyDef::Array(_) if matches!(self.c(t), "nx_strs" | "nx_i64s" | "nx_u8s") => return,
             TyDef::Array(e) => { let _ = write!(fields, "{}* p;nx_i64 n,c;", self.c(*e)); }
             TyDef::Regional(a) => {
                 self.define(*a, done, out);
@@ -894,6 +896,11 @@ impl<'p> Gen<'p> {
                 let x = self.val(a, *from).text;
                 self.cast(&d, to, &x, *from, at)
             }
+            Inst::Trunc(l, a, from) => {
+                let (d, to) = dest(self, l);
+                let x = self.val(a, *from).text;
+                format!("{d}=({}){x};", self.c(to))
+            }
             Inst::Eq(l, a, b) => {
                 let (d, _) = dest(self, l);
                 let ((a, t), (b, _)) = (self.place(a, at), self.place(b, at));
@@ -1075,6 +1082,7 @@ impl<'p> Gen<'p> {
         let sign = match op {
             Bin::Lt => "<", Bin::Le => "<=", Bin::Gt => ">", Bin::Ge => ">=", Bin::Eq => "==", Bin::Ne => "!=",
             Bin::WrapAdd | Bin::WrapSub | Bin::WrapMul | Bin::OverAdd | Bin::OverSub | Bin::OverMul => "",
+            Bin::And => "&", Bin::Or => "|", Bin::Xor => "^", Bin::Shl => "<<", Bin::Shr => ">>",
             Bin::Add => "+", Bin::Sub => "-", Bin::Mul => "*", Bin::Div => "/", Bin::Rem => "%",
         };
         if matches!(op, Bin::Lt | Bin::Le | Bin::Gt | Bin::Ge | Bin::Eq | Bin::Ne) { return format!("{d}={x}{sign}{y};"); }
@@ -1094,6 +1102,8 @@ impl<'p> Gen<'p> {
         let minus = k.signed() && known.is_none_or(|v| v == -1);
         let (c, n) = (int_c(*k), k.name());
         match op {
+            // C calcula en `int` lo que es más corto que él: el tipo recorta lo que sobra.
+            Bin::And | Bin::Or | Bin::Xor | Bin::Shl | Bin::Shr => format!("{d}=({c})({x}{sign}{y});"),
             Bin::WrapAdd => format!("(void)nx_add_{n}({x},{y},&{d});"),
             Bin::WrapSub => format!("(void)nx_sub_{n}({x},{y},&{d});"),
             Bin::WrapMul => format!("(void)nx_mul_{n}({x},{y},&{d});"),

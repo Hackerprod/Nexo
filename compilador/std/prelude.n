@@ -140,6 +140,26 @@ extend String {
     @extern("text_words") pub fn Words(self: view) -> Array<String>;
     @extern("text_split") pub fn Split(self: view, separator: view String) -> Array<String>;
     @extern("text_scalars") pub fn Scalars(self: view) -> Array<I64>;
+    // Las letras tal como se ven, cada una como texto: `for letra in t.Graphemes()`. Un acento, una bandera o un emoji
+    // de varias piezas van juntos. Sigue Unicode 18 (UAX #29).
+    @extern("text_graphemes") pub fn Graphemes(self: view) -> Array<String>;
+    // Sus bytes en UTF-8. La vuelta es `bytes.ToText()`.
+    @extern("text_to_bytes") pub fn ToBytes(self: view) -> Bytes;
+}
+
+// Datos que no son texto: una lista de números de 0 a 255, con todo lo que tiene un Array.
+pub type Bytes = Array<U8>;
+
+@extern("text_of_bytes") fn textOfBytes(bytes: view Bytes, out: edit String) -> I64;
+
+extend Array<U8> {
+    // El texto que forman, o Err(-9120) si no es UTF-8.
+    pub fn ToText(self: view) -> Result<String, I64> {
+        var text = "";
+        let code = textOfBytes(self, edit text);
+        if code != 0 { return Err(code); }
+        return Ok(text);
+    }
 }
 
 extend Array<T> {
@@ -236,6 +256,67 @@ extend Array<T> {
             for i in 0..<count { self[i] = merged[i]; }
             width *= 2;
         }
+    }
+
+    // De menor a mayor según lo que dé `key` de cada elemento, o al revés con `descending`. Los iguales conservan su orden.
+    // Pide la clave una vez por elemento y no copia ninguno.
+    pub fn SortBy<K: Order, F: Call(view T) -> K>(self: edit, key: view F, descending: view Bool = false) {
+        var keys: Array<K> = [];
+        for item in self { Push(edit keys, key(item)); }
+        let count = Len(self);
+        var order: Array<I64> = [];
+        for i in 0..<count { Push(edit order, i); }
+        var merged = order;
+        var width = 1;
+        while width < count {
+            var start = 0;
+            while start < count {
+                let middle = if start + width < count then start + width else count;
+                let end = if middle + width < count then middle + width else count;
+                var left = start;
+                var right = middle;
+                for at in start..<end {
+                    var first = right == end;
+                    if left < middle and right < end {
+                        first = if descending then not (keys[order[left]] < keys[order[right]]) else not (keys[order[right]] < keys[order[left]]);
+                    }
+                    if first {
+                        merged[at] = order[left];
+                        left += 1;
+                    } else {
+                        merged[at] = order[right];
+                        right += 1;
+                    }
+                }
+                start = end;
+            }
+            merged = Replace(edit order, move merged);
+            width *= 2;
+        }
+        // Adónde va el que está en cada sitio. Cada cambio deja al menos uno en el suyo.
+        for i in 0..<count { merged[order[i]] = i; }
+        for i in 0..<count {
+            while merged[i] != i {
+                let to = merged[i];
+                Swap(edit self, i, to);
+                Swap(edit merged, i, to);
+            }
+        }
+    }
+
+    // Una lista con lo que dé `change` de cada elemento.
+    pub fn Map<U, F: Call(view T) -> U>(self: view, change: view F) -> Array<U> {
+        var out: Array<U> = [];
+        for item in self { Push(edit out, change(item)); }
+        return out;
+    }
+    // Una lista con los que cumplen `keep`, en el mismo orden.
+    pub fn Filter<F: Call(view T) -> Bool>(self: view, keep: view F) -> Array<T> where T: Copy {
+        var out: Array<T> = [];
+        for item in self {
+            if keep(item) { Push(edit out, item); }
+        }
+        return out;
     }
 }
 
@@ -334,6 +415,28 @@ extend Map<K, V> {
     }
     pub fn GetOr(self: view, key: view K, default: view V) -> V where V: Copy {
         return self.Get(key).Or(default);
+    }
+    // Pasa el valor a `action` para que lo mire o lo cambie donde está, sin copiarlo. Dicen si estaba la clave.
+    pub fn View<F: Call(view V) -> ()>(self: view, key: view K, action: move F) -> Bool {
+        let entry = self.Find(key);
+        if entry < 0 { return false; }
+        match self.values[entry] { Some(value) => { action(value); }, None => { } }
+        return true;
+    }
+    pub fn Edit<F: CallMut(edit V) -> ()>(self: edit, key: view K, action: move F) -> Bool {
+        let entry = self.Find(key);
+        if entry < 0 { return false; }
+        match edit self.values[entry] { Some(edit value) => { edit action(edit value); }, None => { } }
+        return true;
+    }
+    // Como `Edit`; si falta la clave, la añade antes con `default`.
+    pub fn EditOr<F: CallMut(edit V) -> ()>(self: edit, key: move K, default: move V, action: move F) {
+        var entry = self.Find(key);
+        if entry < 0 {
+            edit self.Set(move key, move default);
+            entry = Len(self.values) - 1;
+        }
+        match edit self.values[entry] { Some(edit value) => { edit action(edit value); }, None => { } }
     }
     pub fn Remove(self: edit, key: view K) -> Option<V> {
         let entry = self.Find(key);

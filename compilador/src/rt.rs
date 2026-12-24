@@ -19,6 +19,7 @@ pub enum Ext {
     Str(Rc<String>),
     Strs(Vec<Rc<String>>),
     Ints(Vec<i64>),
+    Bytes(Vec<u8>),
     /// Recurso: número (0 = vacío) y etiqueta.
     Res(i64, i64),
 }
@@ -66,7 +67,7 @@ pub mod code {
     pub fn describe(code: i64) -> Option<&'static str> {
         Some(match code {
             APP => "error del programa",
-            30 => "el resultado no cabe en I64",
+            30 => "el número no cabe en su tipo",
             CONSOLE_READ => "no se pudo leer de la consola",
             CONSOLE_WRITE => "no se pudo escribir en la consola",
             PARSE_SYNTAX => "el texto no es un número",
@@ -178,6 +179,7 @@ externs! {
     "text_upper" => |a, _| string(&s(a, 0).chars().map(upper).collect::<String>());
     "text_lower" => |a, _| string(&s(a, 0).chars().map(lower).collect::<String>());
     "text_scalars" => |a, _| Ext::Ints(s(a, 0).chars().map(|c| i64::from(u32::from(c))).collect());
+    "text_graphemes" => |a, _| strings(graphemes(s(a, 0)));
     "text_from_scalars" => |a, _| {
         let Ext::Ints(codes) = &a[0] else { bad("Array<I64>") };
         let text: Option<String> =
@@ -188,6 +190,11 @@ externs! {
         let Ext::Ints(bytes) = &a[0] else { bad("Array<I64>") };
         let bytes: Option<Vec<u8>> = bytes.iter().map(|b| u8::try_from(*b).ok()).collect();
         put(a, 1, bytes.and_then(|b| String::from_utf8(b).ok()).map(|text| string(&text)).ok_or(code::NOT_UTF8))
+    };
+    "text_to_bytes" => |a, _| Ext::Bytes(s(a, 0).as_bytes().to_vec());
+    "text_of_bytes" => |a, _| {
+        let Ext::Bytes(bytes) = &a[0] else { bad("Bytes") };
+        put(a, 1, std::str::from_utf8(bytes).map(string).map_err(|_| code::NOT_UTF8))
     };
     // Números.
     "parse_i64" => |a, _| { let r = parse_i64(s(a, 0)).map(Ext::Int); put(a, 1, r) };
@@ -231,6 +238,11 @@ externs! {
     // Archivos. Cada una abre y cierra dentro de la llamada.
     "fs_read_text" => |a, h| { let r = read_text(s(a, 0)).map(|t| string(&t)); h.noted(a, 0, r, 1) };
     "fs_write_text" => |a, h| h.note(s(a, 0), code_of(write_text(s(a, 0), s(a, 1), b(a, 2))));
+    "fs_read_bytes" => |a, h| { let r = read_bytes(s(a, 0)).map(Ext::Bytes); h.noted(a, 0, r, 1) };
+    "fs_write_bytes" => |a, h| {
+        let Ext::Bytes(bytes) = &a[1] else { bad("Bytes") };
+        h.note(s(a, 0), code_of(write_bytes(s(a, 0), bytes, b(a, 2))))
+    };
     "fs_exists" => |a, _| Ext::Bool(exists(s(a, 0)));
     "fs_is_dir" => |a, _| Ext::Bool(is_dir(s(a, 0)));
     "fs_size" => |a, h| { let r = size(s(a, 0)).map(Ext::Int); h.noted(a, 0, r, 1) };
@@ -411,6 +423,42 @@ fn shift(c: u32, by: i32) -> char {
     c.checked_add_signed(by)
         .and_then(char::from_u32)
         .expect("tabla cerrada")
+}
+
+/// La tabla de Unicode, tal como la lee el C.
+pub const GRAPHEMES: &str = include_str!("../rt/nx_graphemes.h");
+
+/// Las letras tal como se ven: un acento, una bandera o una familia de emojis van con lo suyo. Las clases están en `nx_std.h`.
+fn graphemes(text: &str) -> Vec<&str> {
+    static TABLE: std::sync::LazyLock<Vec<u32>> = std::sync::LazyLock::new(|| {
+        let body = GRAPHEMES.split(['{', '}']).nth(1).expect("tabla");
+        body.split(',').filter_map(|n| n.trim().parse().ok()).collect()
+    });
+    let class = |c: char| match u32::from(c) {
+        c @ 0xAC00..=0xD7A3 => if (c - 0xAC00).is_multiple_of(28) { 19 } else { 20 },
+        c => TABLE[TABLE.partition_point(|x| x >> 5 <= c) - 1] & 31,
+    };
+    let (mut out, mut start, mut before) = (vec![], 0, 0);
+    // Banderas: cuántas mitades van. Dibujo: 1 tras él, 2 tras un ZWJ que lo sigue. Enlace: queda uno abierto.
+    let (mut flags, mut picture, mut link) = (0u32, 0, false);
+    for (here, c) in text.char_indices() {
+        let k = class(c);
+        let extend = matches!(k, 4 | 5 | 14 | 15);
+        let join = match (before, k) {
+            _ if here == 0 => true,
+            (1, 2) => true,
+            (1..=3, _) | (_, 1..=3) => false,
+            (9, 9 | 10 | 19 | 20) | (10 | 19, 10 | 11) | (11 | 20, 11) => true,
+            _ => extend || matches!(k, 8 | 17) || matches!(before, 7 | 16) || k == 13 && link || k == 12 && picture == 2 || k == 6 && flags % 2 == 1,
+        };
+        if !join { out.push(&text[start..here]); start = here; }
+        flags = if k == 6 { flags + 1 } else { 0 };
+        picture = match (k, picture) { (12, _) => 1, (5, 1) => 2, (_, 1) if extend => 1, _ => 0 };
+        link = matches!(k, 14 | 16..=18) || link && matches!(k, 4 | 5);
+        before = k;
+    }
+    if !text.is_empty() { out.push(&text[start..]); }
+    out
 }
 
 /// Mayúscula uno a uno para latín, griego y cirílico básicos. El resto de Unicode
@@ -752,9 +800,13 @@ fn strip_mark(bytes: &mut Vec<u8>) {
     }
 }
 
-fn read_text(path: &str) -> Result<String, i64> {
+fn read_bytes(path: &str) -> Result<Vec<u8>, i64> {
     check_file(path)?;
-    let mut bytes = fs::read(path).map_err(|e| failure(&e))?;
+    fs::read(path).map_err(|e| failure(&e))
+}
+
+fn read_text(path: &str) -> Result<String, i64> {
+    let mut bytes = read_bytes(path)?;
     strip_mark(&mut bytes);
     String::from_utf8(bytes).map_err(|_| code::NOT_UTF8)
 }
@@ -769,9 +821,11 @@ fn open_to_write(path: &str, append: bool) -> Result<fs::File, i64> {
         .map_err(|e| failure(&e))
 }
 
-fn write_text(path: &str, text: &str, append: bool) -> Result<(), i64> {
+fn write_text(path: &str, text: &str, append: bool) -> Result<(), i64> { write_bytes(path, text.as_bytes(), append) }
+
+fn write_bytes(path: &str, bytes: &[u8], append: bool) -> Result<(), i64> {
     check_file(path)?;
-    open_to_write(path, append)?.write_all(text.as_bytes()).map_err(|e| failure(&e))
+    open_to_write(path, append)?.write_all(bytes).map_err(|e| failure(&e))
 }
 
 fn size(path: &str) -> Result<i64, i64> {

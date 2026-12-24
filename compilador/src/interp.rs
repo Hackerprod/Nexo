@@ -457,6 +457,7 @@ impl<'p> Machine<'p, '_> {
                     };
                     set!(d, v)
                 }
+                Inst::Trunc(d, a, from) => { let v = self.val(&f, func, a, *from); if let TyDef::Int(k) = self.def(ty(d)) { set!(d, V::I(low_bits(*k, int(&v) as u64))) } }
                 Inst::Cast(d, a, from) => { let v = self.val(&f, func, a, *from); set!(d, self.cast(v, *from, ty(d))?) }
                 Inst::Eq(d, a, b) => {
                     let (a, t) = self.place(&f, func, a)?;
@@ -974,11 +975,12 @@ impl<'p> Machine<'p, '_> {
             (V::R(id, tag), _) => Ext::Res(id, tag),
             (V::A(items), TyDef::Array(e)) => match self.def(*e) {
                 TyDef::String => Ext::Strs(items.into_iter().map(|v| match v { V::S(s) => s, _ => Rc::default() }).collect()),
+                TyDef::Int(IntKind::U8) => Ext::Bytes(items.iter().map(|v| int(v) as u8).collect()),
                 _ => Ext::Ints(items.iter().map(int).collect()),
             },
             // Un lugar vacío que la externa va a llenar.
             (_, TyDef::String) => Ext::Str(Rc::default()),
-            (_, TyDef::Array(e)) => if matches!(self.def(*e), TyDef::String) { Ext::Strs(vec![]) } else { Ext::Ints(vec![]) },
+            (_, TyDef::Array(e)) => match self.def(*e) { TyDef::String => Ext::Strs(vec![]), TyDef::Int(IntKind::U8) => Ext::Bytes(vec![]), _ => Ext::Ints(vec![]) },
             (_, TyDef::Resource(_)) => Ext::Res(0, 0),
             (_, TyDef::Bool) => Ext::Bool(false),
             (_, TyDef::F32 | TyDef::F64) => Ext::Float(0.0),
@@ -995,6 +997,7 @@ impl<'p> Machine<'p, '_> {
             Ext::Str(s) => V::S(s),
             Ext::Strs(items) => V::A(Box::new(items.into_iter().map(V::S).collect())),
             Ext::Ints(items) => V::A(Box::new(items.into_iter().map(V::I).collect())),
+            Ext::Bytes(items) => V::A(Box::new(items.into_iter().map(|b| V::I(i64::from(b))).collect())),
             Ext::Res(id, tag) => V::R(id, tag),
         }
     }
@@ -1038,12 +1041,20 @@ fn modular(op: Bin, k: IntKind, a: i64, b: i64) -> Option<V> {
         Bin::WrapAdd | Bin::OverAdd => Some(x + y),
         Bin::WrapSub | Bin::OverSub => Some(x - y),
         Bin::WrapMul | Bin::OverMul => x.checked_mul(y),
+        Bin::And => return Some(V::I(a & b)),
+        Bin::Or => return Some(V::I(a | b)),
+        Bin::Xor => return Some(V::I(a ^ b)),
+        Bin::Shl => return Some(V::I(low_bits(k, (a as u64) << b))),
+        Bin::Shr => return Some(V::I(((a as u64) >> b) as i64)),
         _ => return None,
     };
     if matches!(op, Bin::OverAdd | Bin::OverSub | Bin::OverMul) { return Some(truth(exact.is_none_or(|v| v < k.range().0 || v > k.range().1))); }
-    let low = exact.unwrap_or_else(|| x.wrapping_mul(y)) as u64;
+    Some(V::I(low_bits(k, exact.unwrap_or_else(|| x.wrapping_mul(y)) as u64)))
+}
+/// El entero de tipo `k` que forman los bits bajos de `x`.
+fn low_bits(k: IntKind, x: u64) -> i64 {
     let shift = 64 - k.bits();
-    Some(V::I(if k.signed() { ((low << shift) as i64) >> shift } else { ((low << shift) >> shift) as i64 }))
+    if k.signed() { ((x << shift) as i64) >> shift } else { ((x << shift) >> shift) as i64 }
 }
 /// Valor matemático de un entero guardado.
 fn wide(k: IntKind, x: i64) -> i128 { if k == IntKind::U64 { i128::from(x as u64) } else { i128::from(x) } }

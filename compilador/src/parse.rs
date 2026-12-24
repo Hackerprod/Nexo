@@ -1326,6 +1326,8 @@ impl P {
             }
             Tok::Kw("if" | "match") => return self.err_here("encierra esta expresión entre paréntesis"),
             Tok::Kw("extension") => return self.unsupported("la llamada cualificada a una extensión"),
+            // `a << 2`: el analizador ve dos veces el mismo signo.
+            Tok::Sym(s @ ("<" | ">")) if self.i > 0 && matches!(&self.toks[self.i - 1].tok, Tok::Sym(p) if *p == s) => return self.expected("una expresión").map_err(|d: Box<Diag>| d.help(crate::lex::BITS)),
             _ => return self.expected("una expresión"),
         };
         Ok(self.mk(start, kind))
