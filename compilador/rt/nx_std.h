@@ -420,16 +420,7 @@ static inline int64_t nx_text_of_bytes(const nx_u8s *bytes, nx_str *out) {
 
 static inline uint64_t nx_f64_bits(double x) { uint64_t bits; memcpy(&bits, &x, 8); return bits; }
 static inline double nx_f64_of_bits(uint64_t bits) { double x; memcpy(&x, &bits, 8); return x; }
-static inline double nx_math_floor(double x) { return floor(x); }
-static inline double nx_math_ceil(double x) { return ceil(x); }
-static inline double nx_math_round(double x) { return round(x); }
 static inline double nx_math_sqrt(double x) { return sqrt(x); }
-static inline double nx_math_pow(double x, double y) { return pow(x, y); }
-static inline double nx_math_exp(double x) { return exp(x); }
-static inline double nx_math_ln(double x) { return log(x); }
-static inline double nx_math_sin(double x) { return sin(x); }
-static inline double nx_math_cos(double x) { return cos(x); }
-static inline double nx_math_atan2(double y, double x) { return atan2(y, x); }
 
 /* ---- Sistema: lo único que cambia entre Windows y el resto ---- */
 

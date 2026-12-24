@@ -114,7 +114,7 @@ pub fn build_program(p: &Program, options: &Options) -> Result<(), String> {
 fn flags(style: Style, o: &Options) -> Vec<&'static str> {
     match style {
         Style::Gnu => {
-            let mut v = vec!["-std=gnu11", "-w", "-fno-strict-aliasing"];
+            let mut v = vec!["-std=gnu11", "-w", "-fno-strict-aliasing", "-ffp-contract=off"];
             v.extend(if o.debug { ["-O0", "-g"] } else { ["-O2", "-DNDEBUG"] });
             v
         }

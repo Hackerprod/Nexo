@@ -181,16 +181,7 @@ externs! {
     // Números.
     "f64_bits" => |a, _| Ext::Int(f(a, 0).to_bits() as i64);
     "f64_of_bits" => |a, _| Ext::Float(f64::from_bits(i(a, 0) as u64));
-    "math_floor" => |a, _| Ext::Float(f(a, 0).floor());
-    "math_ceil" => |a, _| Ext::Float(f(a, 0).ceil());
-    "math_round" => |a, _| Ext::Float(f(a, 0).round());
     "math_sqrt" => |a, _| Ext::Float(f(a, 0).sqrt());
-    "math_pow" => |a, _| Ext::Float(f(a, 0).powf(f(a, 1)));
-    "math_exp" => |a, _| Ext::Float(f(a, 0).exp());
-    "math_ln" => |a, _| Ext::Float(f(a, 0).ln());
-    "math_sin" => |a, _| Ext::Float(f(a, 0).sin());
-    "math_cos" => |a, _| Ext::Float(f(a, 0).cos());
-    "math_atan2" => |a, _| Ext::Float(f(a, 0).atan2(f(a, 1)));
     // Errores.
     "app_describe" => |a, _| match code::describe(i(a, 0)) {
         Some(text) => string(text),

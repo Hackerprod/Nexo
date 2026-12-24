@@ -1,5 +1,6 @@
 // Lee una operación por línea y escribe su resultado: lo compara `tests/biblioteca.rs`. Los textos van en hexadecimal.
 use std.console;
+use std.math;
 use std.parse;
 use std.text;
 
@@ -98,6 +99,41 @@ fn Hacer(orden: view String, a: view String, b: view String, c: view String) -> 
     };
 }
 
+const calculos: List<String> = comptime ["floor", "ceil", "round", "exp", "ln", "pow", "sin", "cos", "atan2"];
+fn Numero(t: view String) -> F64 {
+    return if t == "inf" then 1.0 / Cero() else if t == "-inf" then -1.0 / Cero() else if t == "NaN" then Cero() / Cero() else parse.F64(t).Or(0.0);
+}
+fn Cero() -> F64 {
+    return 0.0;
+}
+fn Calcular(orden: view String, x: view F64, y: view F64) -> F64 {
+    if orden == "floor" {
+        return math.Floor(x);
+    }
+    if orden == "ceil" {
+        return math.Ceil(x);
+    }
+    if orden == "round" {
+        return math.Round(x);
+    }
+    if orden == "exp" {
+        return math.Exp(x);
+    }
+    if orden == "ln" {
+        return math.Ln(x);
+    }
+    if orden == "pow" {
+        return math.Pow(x, y);
+    }
+    if orden == "sin" {
+        return math.Sin(x);
+    }
+    if orden == "cos" {
+        return math.Cos(x);
+    }
+    return math.Atan2(x, y);
+}
+
 fn Main() -> Result<(), I64> {
     while true {
         match console.ReadLine()? {
@@ -124,6 +160,8 @@ fn Main() -> Result<(), I64> {
                     Print(Dado(parse.I64(DeHex(p[1]).ToText()?)));
                 } else if orden == "decimal" {
                     Print(Dado(parse.F64(DeHex(p[1]).ToText()?)));
+                } else if p.Len() == 3 and calculos.Contains(orden) {
+                    Print(Calcular(orden, Numero(p[1]), Numero(p[2])));
                 } else if orden == "fijo" {
                     Print(text.Fixed(parse.F64(p[1])?, parse.I64(p[2])?));
                 } else {

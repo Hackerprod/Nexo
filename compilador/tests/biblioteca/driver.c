@@ -95,11 +95,7 @@ static int nx_program(void) {
         CASE(text_append) nx_text_append(S(0), S(1));
         CASE(text_to_bytes) BYTES(nx_text_to_bytes(S(0)));
         CASE(text_of_bytes) INT(nx_text_of_bytes(&a[0].bs, S(1)));
-        CASE(math_floor) FLT(nx_math_floor(a[0].f));
-        CASE(math_ceil) FLT(nx_math_ceil(a[0].f));
-        CASE(math_round) FLT(nx_math_round(a[0].f));
         CASE(math_sqrt) FLT(nx_math_sqrt(a[0].f));
-        CASE(math_pow) FLT(nx_math_pow(a[0].f, a[1].f));
         CASE(app_describe) STR(nx_app_describe(a[0].i));
         CASE(app_report) STR(nx_app_report(a[0].i));
         CASE(app_fail) INT(nx_app_fail(S(0)));

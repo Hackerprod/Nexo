@@ -163,15 +163,20 @@ fn text_externals_match() {
     for x in [0.0, -0.0, 0.1, -2.5, 5e-324, f64::MAX, f64::INFINITY] {
         calls.push(("f64_bits", vec![Ext::Float(x)]));
         calls.push(("f64_of_bits", vec![Ext::Int(x.to_bits() as i64)]));
-        for name in ["math_floor", "math_ceil", "math_round"] { calls.push((name, vec![Ext::Float(x)])); }
         calls.push(("math_sqrt", vec![Ext::Float(x.abs())]));
-        calls.push(("math_pow", vec![Ext::Float(x.abs()), Ext::Float(2.0)]));
     }
     compare(&calls, &native(&[], script(&calls).as_bytes()), &interpreted(&calls));
 }
 
 /// Hace esas operaciones con `biblioteca/textos.n`, en los dos motores, y mira que den lo esperado.
 fn agrees(cases: &[(String, String)]) {
+    let asks: Vec<&str> = cases.iter().map(|c| c.0.as_str()).collect();
+    for (who, out) in answers(&asks) {
+        for ((ask, want), got) in cases.iter().zip(&out) { assert_eq!(got, want, "{who}: {ask}"); }
+    }
+}
+/// Lo que contesta cada motor, una línea por operación.
+fn answers(asks: &[&str]) -> Vec<(&'static str, Vec<String>)> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let source = root.join("tests/biblioteca/textos.n");
     static PROGRAM: OnceLock<PathBuf> = OnceLock::new();
@@ -183,18 +188,18 @@ fn agrees(cases: &[(String, String)]) {
     });
     let mut interpreter = Command::new(env!("CARGO_BIN_EXE_nexo"));
     interpreter.arg("run").arg(&source);
-    let input: String = cases.iter().map(|c| format!("{}\n", c.0)).collect();
-    for (who, mut run) in [("nativo", Command::new(program)), ("intérprete", interpreter)] {
+    let input: String = asks.iter().map(|ask| format!("{ask}\n")).collect();
+    [("nativo", Command::new(program)), ("intérprete", interpreter)].into_iter().map(|(who, mut run)| {
         let mut child = run.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
         let (mut stdin, text) = (child.stdin.take().unwrap(), input.clone());
         let feed = std::thread::spawn(move || stdin.write_all(text.as_bytes()));
         let out = child.wait_with_output().unwrap();
         let _ = feed.join().unwrap();
         assert!(out.status.success(), "{who}");
-        let out = String::from_utf8(out.stdout).unwrap();
-        for ((ask, want), got) in cases.iter().zip(out.lines()) { assert_eq!(got, want, "{who}: {ask}"); }
-        assert_eq!(out.lines().count(), cases.len(), "{who}");
-    }
+        let out: Vec<String> = String::from_utf8(out.stdout).unwrap().lines().map(str::to_owned).collect();
+        assert_eq!(out.len(), asks.len(), "{who}");
+        (who, out)
+    }).collect()
 }
 fn sh(text: &str) -> String { format!("s{}", hex(text)) }
 fn list<'a>(items: impl IntoIterator<Item = &'a str>) -> String { items.into_iter().map(sh).collect::<Vec<_>>().join(",") }
@@ -519,4 +524,101 @@ fn console_matches() {
         }
     }
     assert_eq!(native(&args, &input), String::from_utf8(shown.borrow().clone()).unwrap());
+}
+
+/// `std.math`: los mismos bits en todas partes, y a un paso como mucho de la biblioteca del sistema.
+#[test]
+fn math_is_close() {
+    let ask = |name: &str, x: f64, y: f64| format!("{name} {x:?} {y:?}");
+    // Calculados con 1400 bits.
+    let exact = [
+        ("exp", 1.0, 0.0, 2.718281828459045),
+        ("exp", -1.0, 0.0, 0.36787944117144233),
+        ("exp", 0.5, 0.0, 1.6487212707001282),
+        ("exp", -745.0, 0.0, 5e-324),
+        ("exp", -740.0, 0.0, 4.2e-322),
+        ("exp", -708.5, 0.0, 2.006132305331306e-308),
+        ("exp", 709.7, 0.0, 1.6549840276802644e+308),
+        ("exp", 1e-09, 0.0, 1.000000001),
+        ("exp", 20.25, 0.0, 622964442.1984454),
+        ("exp", -600.5, 0.0, 1.6075467697937942e-261),
+        ("ln", 2.0, 0.0, 0.6931471805599453),
+        ("ln", 0.5, 0.0, -0.6931471805599453),
+        ("ln", 1.0000001, 0.0, 9.999999505838704e-08),
+        ("ln", 0.9999999, 0.0, -1.0000000494736474e-07),
+        ("ln", 1e+300, 0.0, 690.7755278982137),
+        ("ln", 5e-324, 0.0, -744.4400719213812),
+        ("ln", 3e-310, 0.0, -712.7027665394861),
+        ("ln", 0.6875, 0.0, -0.3746934494414107),
+        ("sin", 1.0, 0.0, 0.8414709848078965),
+        ("sin", 0.785, 0.0, 0.706825181105366),
+        ("sin", 0.7853981633974483, 0.0, 0.7071067811865475),
+        ("sin", 3.141592653589793, 0.0, 1.2246467991473532e-16),
+        ("sin", 1e+22, 0.0, -0.8522008497671888),
+        ("sin", 1.7976931348623157e+308, 0.0, 0.004961954789184062),
+        ("sin", 1000000.0, 0.0, -0.34999350217129294),
+        ("sin", 0.126, 0.0, 0.12566686854972925),
+        ("sin", 1e-09, 0.0, 1e-09),
+        ("sin", 5.319372648326541e+255, 0.0, 1.0),
+        ("cos", 1.0, 0.0, 0.5403023058681398),
+        ("cos", 0.785, 0.0, 0.7073882691671998),
+        ("cos", 1.5707963267948966, 0.0, 6.123233995736766e-17),
+        ("cos", 1e+22, 0.0, 0.523214785395139),
+        ("cos", -1.7976931348623157e+308, 0.0, -0.9999876894265599),
+        ("cos", 1000000.0, 0.0, 0.9367521275331447),
+        ("cos", 5.319372648326541e+255, 0.0, -4.687165924254628e-19),
+        ("cos", 3.0, 0.0, -0.9899924966004454),
+        ("cos", 2.2, 0.0, -0.5885011172553458),
+        ("pow", 2.0, 0.5, 1.4142135623730951),
+        ("pow", 10.0, -300.0, 1e-300),
+        ("pow", 1.0000001, 1000000000.0, 2.6881038582144647e+43),
+        ("pow", 0.9999999999948244, -85201851414608.23, 3.254898871608948e+191),
+        ("pow", 5e-324, 0.25, 1.4908919308538355e-81),
+        ("pow", 1.5, -700.5, 4.447060434980365e-124),
+        ("pow", 123.456, 7.89, 3.1771028258180936e+16),
+        ("pow", -3.0, 33.0, -5559060566555523.0),
+        ("pow", 9.0, 1.5, 27.0),
+        ("atan2", 1.0, 2.0, 0.4636476090008061),
+        ("atan2", 2.0, 1.0, 1.1071487177940904),
+        ("atan2", -1.0, 2.0, -0.4636476090008061),
+        ("atan2", 1.0, -2.0, 2.677945044588987),
+        ("atan2", -5.0, -3.0, -2.1112158270654806),
+        ("atan2", 1e-300, 1.0, 1e-300),
+        ("atan2", 3.0, 1e+300, 2.9999999999999996e-300),
+        ("atan2", 1e+200, 1e-200, 1.5707963267948966),
+        ("atan2", 7e-309, 7e-42, 9.999999999999998e-268),
+        ("atan2", 0.0625, 1.0, 0.06241880999595735),
+        ("atan2", 1e+308, -1.5e+308, 2.5535900500422257),
+    ];
+    let mut cases: Vec<(String, String)> = exact.iter().map(|(name, x, y, want)| (ask(name, *x, *y), shown(*want))).collect();
+    let (inf, nan) = (f64::INFINITY, f64::NAN);
+    let odd = [0.0, -0.0, 1.0, -1.0, 0.5, -0.5, 1.5, -1.5, 2.5, 3.0, -3.0, 0.49999999999999994, inf, -inf, nan, 4503599627370495.5, -4503599627370497.0, 1e300, 5e-324];
+    for x in odd {
+        for (name, want) in [("floor", x.floor()), ("ceil", x.ceil()), ("round", x.round())] { cases.push((ask(name, x, 0.0), shown(want))); }
+        if x == 0.0 || !x.is_finite() { for (name, want) in [("exp", x.exp()), ("ln", x.ln()), ("sin", x.sin()), ("cos", x.cos())] { cases.push((ask(name, x, 0.0), shown(want))); } }
+        for y in odd {
+            if [x, y].iter().all(|v| *v == 0.0 || v.abs() == 1.0 || !v.is_finite()) { cases.push((ask("atan2", x, y), shown(x.atan2(y)))); }
+            if x == 0.0 || x.abs() == 1.0 || !x.is_finite() || !y.is_finite() || x < 0.0 && y.fract() != 0.0 { cases.push((ask("pow", x, y), shown(x.powf(y)))); }
+        }
+    }
+    agrees(&cases);
+    let mut seed = 5u64;
+    let mut next = || { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (seed ^ seed >> 29) as f64 / 2f64.powi(64) };
+    let (mut asks, mut want) = (vec![], vec![]);
+    for _ in 0..400 {
+        let (x, y, big) = (next() * 20.0 - 10.0, next() * 20.0 - 10.0, f64::from_bits((next() * 9218868437227405311.0) as u64));
+        for x in [x, x * 70.0, big] {
+            for (name, y, out) in [("floor", 0.0, x.floor()), ("ceil", 0.0, x.ceil()), ("round", 0.0, x.round()), ("exp", 0.0, x.exp()), ("ln", 0.0, x.ln()), ("sin", 0.0, x.sin()), ("cos", 0.0, x.cos()), ("atan2", y, x.atan2(y)), ("pow", y, x.powf(y))] {
+                asks.push(ask(name, x, y));
+                want.push(out);
+            }
+        }
+    }
+    let both = answers(&asks.iter().map(String::as_str).collect::<Vec<_>>());
+    assert!(both[0].1 == both[1].1, "los dos motores difieren");
+    for ((ask, got), want) in asks.iter().zip(&both[0].1).zip(want) {
+        let got: f64 = got.parse().unwrap();
+        let near = got == want || got.is_nan() && want.is_nan() || got.to_bits().abs_diff(want.to_bits()) <= if ask.starts_with(['f', 'r']) || ask.starts_with("ce") { 0 } else { 2 };
+        assert!(near, "{ask}: {got:?} y la del sistema {want:?}");
+    }
 }

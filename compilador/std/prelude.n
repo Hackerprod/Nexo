@@ -82,6 +82,23 @@ extend Result<T, E> {
 @extern("text_byte_at") fn ByteAt(text: view String, at: view I64) -> I64;
 @extern("text_slice") fn Cut(text: view String, start: view I64, end: view I64) -> String;
 
+// Los bits de un decimal, tal como están en memoria, y la vuelta.
+@extern("f64_bits") fn BitsOf(x: view F64) -> U64;
+@extern("f64_of_bits") fn OfBits(bits: view U64) -> F64;
+// `a * b` entero, en 128 bits.
+struct Wide { pub high: U64; pub low: U64; }
+fn Times(a: view U64, b: view U64) -> Wide {
+    let half: U64 = 4294967295;
+    let a0 = a.BitAnd(half);
+    let a1 = a.ShiftRight(32);
+    let b0 = b.BitAnd(half);
+    let b1 = b.ShiftRight(32);
+    let low = a0.WrappingMul(b0);
+    let one = a1.WrappingMul(b0).WrappingAdd(low.ShiftRight(32));
+    let two = a0.WrappingMul(b1).WrappingAdd(one.BitAnd(half));
+    return Wide(a1.WrappingMul(b1).WrappingAdd(one.ShiftRight(32)).WrappingAdd(two.ShiftRight(32)), two.ShiftLeft(32).BitOr(low.BitAnd(half)));
+}
+
 // Un byte de UTF-8 que sigue a otro, o sea, que no empieza un carácter.
 fn Follows(byte: view I64) -> Bool { return byte >= 128 and byte < 192; }
 // Cuántos bytes ocupa un carácter.

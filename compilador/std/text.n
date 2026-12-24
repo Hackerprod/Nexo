@@ -157,24 +157,8 @@ pub fn ToF64(s: view String) -> Result<F64, I64> {
 }
 
 // Un número de 128 bits.
-struct Wide { high: U64; low: U64; }
-
-@extern("f64_bits") fn BitsOf(x: view F64) -> U64;
-@extern("f64_of_bits") fn OfBits(bits: view U64) -> F64;
-
 const infinite: U64 = comptime 9218868437227405312;
 
-fn Times(a: view U64, b: view U64) -> Wide {
-    let half: U64 = 4294967295;
-    let a0 = a.BitAnd(half);
-    let a1 = a.ShiftRight(32);
-    let b0 = b.BitAnd(half);
-    let b1 = b.ShiftRight(32);
-    let low = a0.WrappingMul(b0);
-    let one = a1.WrappingMul(b0).WrappingAdd(low.ShiftRight(32));
-    let two = a0.WrappingMul(b1).WrappingAdd(one.BitAnd(half));
-    return Wide(a1.WrappingMul(b1).WrappingAdd(one.ShiftRight(32)).WrappingAdd(two.ShiftRight(32)), two.ShiftLeft(32).BitOr(low.BitAnd(half)));
-}
 // `a * b` sin sus 64 bits bajos.
 fn TimesWide(a: view U64, b: view Wide) -> Wide {
     let top = Times(a, b.high);
