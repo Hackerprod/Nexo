@@ -1,5 +1,8 @@
 // D16. Un bloque no se encoge por encima de un valor.
 //x 101
-//~ fallo: el sitio 2 tiene un valor y no cabe en 2 en baja.n:5:11
+//~ fallo: el sitio 2 tiene un valor y no cabe en 2 en baja.n:6:11
 unsafe mod baja;
-fn Main() { baja.Probar(); }
+
+fn Main() {
+    baja.Probar();
+}

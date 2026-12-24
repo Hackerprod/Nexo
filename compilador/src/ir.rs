@@ -204,12 +204,52 @@ pub enum RawOp {
     Init,
     /// Saca el valor de un sitio. Fallo si no tiene.
     Take,
+    /// Comprueba que desde el primero hasta el segundo, sin incluirlo, todos los sitios tienen valor. Fallo si no.
+    Span,
     /// El número que le puso quien lo dio con `Mark`; si no, 0.
     Source,
     Mark,
     /// Bytes y alineación del tipo del lugar, que no se mira.
     Size,
     Align,
+    /// Dónde empieza ese campo del struct del lugar, que no se mira.
+    Offset(u32),
+    /// Deja el bloque aparte, sin dueño, y el lugar vacío. I64: por dónde se le encuentra.
+    Disown,
+    /// Cuántas veces ha vuelto a tener dueño lo que hay ahí (I64). Va con el anterior: así se sabe si es el mismo bloque.
+    Age,
+    /// Vuelve a dar al lugar, que está vacío, el bloque de los dos anteriores. Fallo si ya no está o alguien lo mira.
+    Adopt,
+    /// El lugar, que está vacío, pasa a ver ese bloque sin ser suyo; `true`: para cambiarlo, y entonces nadie más lo ve.
+    /// Después va `Return`, con el mismo dato.
+    Lend(bool),
+    Return(bool),
+    /// Con un entero de 32 o 64 bits que pueden usar varios hilos. El lugar es el entero. Secuenciales entre sí.
+    AtomLoad,
+    AtomStore,
+    /// Si vale el primero, pasa a valer el segundo. Da lo que valía.
+    AtomCas,
+    /// Suma o resta y da lo que valía. Fallo si se desborda.
+    AtomAdd,
+    AtomSub,
+    /// No lleva lugar.
+    Fence,
+}
+impl RawOp {
+    /// Del lugar solo interesa el tipo.
+    pub fn of_type(self) -> bool { matches!(self, RawOp::Size | RawOp::Align | RawOp::Offset(_)) }
+}
+/// Dónde empieza el campo `i` de un struct.
+pub fn offset(types: &[TyDef], t: T, i: u32) -> u64 {
+    let TyDef::Struct { fields, close, .. } = &types[t as usize] else { unreachable!("campo de lo que no es un struct") };
+    let mut at = u64::from(*close);
+    for (k, f) in fields.iter().enumerate() {
+        let (s, a) = layout(types, f.1);
+        at = at.next_multiple_of(a);
+        if k == i as usize { break; }
+        at += s;
+    }
+    at
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -483,7 +523,7 @@ impl Inst {
             Push(p, o) | Room(_, p, o) => { p.visit(f); o.visit(f); }
             Scatter(v, l) => { for p in v { f(p, true); p.indexes(f); } f(&Place::local(*l), false); }
             OpenRegion(_, o) | Fetch(_, o) => o.visit(f),
-            Raw(_, op, p, v) => { if let Some(p) = p && !matches!(op, RawOp::Size | RawOp::Align) { p.visit(f); } for o in v { o.visit(f); } }
+            Raw(_, op, p, v) => { if let Some(p) = p && !op.of_type() { p.visit(f); } for o in v { o.visit(f); } }
         }
     }
 }

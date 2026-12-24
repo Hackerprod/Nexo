@@ -19,7 +19,7 @@ impl Gen<'_> {
     }
     pub(super) fn raw(&mut self, l: L, op: RawOp, p: Option<&Place>, v: &[Opnd], at: &str) -> String {
         let (d, dt) = (self.base(l), self.local(l).ty);
-        let (p, t) = match p { Some(p) if matches!(op, RawOp::Size | RawOp::Align) => (String::new(), self.local(p.base).ty), Some(p) => self.place(p, at), None => (String::new(), dt) };
+        let (p, t) = match p { Some(p) if op.of_type() => (String::new(), self.local(p.base).ty), Some(p) => self.place(p, at), None => (String::new(), dt) };
         let e = match self.def(t) { TyDef::Raw(e) => *e, _ => t };
         let (c, n) = (self.c(e).to_owned(), |g: &mut Self, i: usize| { let t = g.opnd_type(&v[i]); g.val(&v[i], t).text });
         match op {
@@ -29,15 +29,33 @@ impl Gen<'_> {
             RawOp::Release => format!("nx_raw_free({at},{p}.p,{p}.n);{}{d}=0;", self.clear(t, &p)),
             RawOp::Capacity => format!("{d}={p}.c;"),
             RawOp::IsLive => { let i = n(self, 0); format!("{d}=(nx_u64)({i})<(nx_u64){p}.n||nx_raw_has({p}.p,{p}.c,{i});") }
-            RawOp::Filled => format!("{d}=nx_raw_filled({p}.p,{p}.n,{p}.c);"),
+            RawOp::Filled => format!("{d}={p}.n;"),
             RawOp::Init => {
                 let i = n(self, 0);
                 let v = self.val(&v[1], e);
                 format!("if(NX_UNLIKELY(({i})!={p}.n||({i})>={p}.c||NX_RAW({p}.p)->loose))nx_raw_put({at},{p}.p,&{p}.n,{p}.c,sizeof({c}),{i});else {p}.n++;{p}.p[{i}]={};{}{d}=0;", v.text, self.emptied(&v))
             }
-            RawOp::Take => { let i = n(self, 0); format!("if(NX_UNLIKELY(({i})!={p}.n-1||({i})<0))nx_raw_out({at},{p}.p,&{p}.n,{p}.c,sizeof({c}),{i});else {p}.n--;{d}={p}.p[{i}];") }
+            RawOp::Take => { let i = n(self, 0); format!("if(NX_UNLIKELY(({i})!={p}.n-1||({i})<0||NX_RAW({p}.p)->loose))nx_raw_out({at},{p}.p,&{p}.n,{p}.c,sizeof({c}),{i});else {p}.n--;{d}={p}.p[{i}];") }
+            RawOp::Span => { let (a, z) = (n(self, 0), n(self, 1)); format!("if(NX_UNLIKELY(({a})<0||({z})<({a})||({z})>{p}.n))nx_raw_span({at},{p}.p,{p}.n,{p}.c,{a},{z});{d}=0;") }
             RawOp::Source => format!("{d}={p}.p?NX_RAW({p}.p)->source:0;"),
             RawOp::Mark => { let k = n(self, 0); format!("if({p}.p)NX_RAW({p}.p)->source={k};{d}=0;") }
+            RawOp::Offset(i) => { let at = offset(&self.p.types, t, i); format!("NX_SAME_SIZE(offsetof({c},f{i}),{at});{d}={at};") }
+            RawOp::Disown => format!("{d}=nx_raw_disown({p}.p,{p}.n,{p}.c);{}", self.clear(t, &p)),
+            RawOp::Age => { let i = n(self, 0); format!("{d}=nx_raw_age({i});") }
+            RawOp::Adopt => { let (i, age) = (n(self, 0), n(self, 1)); format!("{{void* q=nx_raw_adopt({at},{i},{age},&{p}.n,&{p}.c);{p}.p=({c}*)q;}}{d}=0;") }
+            RawOp::Lend(edit) => { let (i, age) = (n(self, 0), n(self, 1)); format!("{{void* q=nx_raw_lend({at},{i},{age},{},&{p}.n,&{p}.c);{p}.p=({c}*)q;}}{d}=0;", u8::from(edit)) }
+            RawOp::Return(edit) => { let i = n(self, 0); format!("nx_raw_return({i},{},{p}.p,{p}.n,{p}.c);{}{d}=0;", u8::from(edit), self.clear(t, &p)) }
+            RawOp::Fence => format!("NX_FENCE();{d}=0;"),
+            RawOp::AtomLoad | RawOp::AtomStore | RawOp::AtomCas | RawOp::AtomAdd | RawOp::AtomSub => {
+                let TyDef::Int(k) = self.def(t) else { unreachable!("atómico") };
+                let (k, args) = (k.name(), (0..v.len()).map(|i| format!(",{}", self.val(&v[i], t).text)).collect::<String>());
+                match op {
+                    RawOp::AtomLoad => format!("{d}=nx_atom_load_{k}(&{p});"),
+                    RawOp::AtomStore => format!("nx_atom_store_{k}(&{p}{args});{d}=0;"),
+                    RawOp::AtomCas => format!("{d}=nx_atom_cas_{k}(&{p}{args});"),
+                    _ => { let (f, verb) = if op == RawOp::AtomAdd { ("add", "sumar") } else { ("sub", "restar") }; format!("{{{} was;if(NX_UNLIKELY(nx_atom_{f}_{k}(&{p}{args},&was)))nx_fail({at},\"desbordamiento al {verb}\");{d}=was;}}", self.c(t)) }
+                }
+            }
             RawOp::Size | RawOp::Align => {
                 let (size, align) = layout(&self.p.types, t);
                 format!("NX_SAME_SIZE(sizeof({c}),{size});NX_SAME_SIZE(_Alignof({c}),{align});{d}={};", if op == RawOp::Size { size } else { align })

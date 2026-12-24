@@ -9,4 +9,8 @@
 //> cierra c
 //> cierra z
 unsafe mod baja;
-fn Main() { baja.Textos(); baja.Recursos(); }
+
+fn Main() {
+    baja.Textos();
+    baja.Recursos();
+}

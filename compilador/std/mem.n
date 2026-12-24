@@ -76,3 +76,77 @@ pub fn Read<T: Copy>(block: view RawAllocation<T>, index: view I64) -> T { retur
 @extern("mem_size") pub fn SizeOf<T>() -> I64;
 // De cuántos bytes es múltiplo el sitio donde empieza un valor.
 @extern("mem_align") pub fn AlignOf<T>() -> I64;
+
+// Dónde empieza un campo de un struct, en bytes. El nombre se escribe ahí mismo: `mem.OffsetOf<Punto>("y")`.
+@extern("mem_offset") pub fn OffsetOf<T>(field: view String) -> I64;
+
+// ---- Un bloque con varios dueños ----
+
+// El número con que se vuelve a un bloque que se dejó aparte. Se copia como cualquier número, y no cuenta cuántas copias hay:
+// eso lo lleva quien lo usa, por ejemplo con `AtomicFetchAdd` en un sitio del propio bloque. La última lo recupera con `Adopt`;
+// si nadie lo hace, la memoria se queda ocupada. Usarlo después, o cambiar el bloque mientras otro lo mira, para el programa.
+pub struct RawHandle<T> { entry: I64; age: I64; }
+
+@extern("mem_disown") fn RawDisown<T>(block: edit RawAllocation<T>) -> I64;
+@extern("mem_age") fn RawAge<T>(block: edit RawAllocation<T>, entry: view I64) -> I64;
+@extern("mem_adopt") fn RawAdopt<T>(block: edit RawAllocation<T>, entry: view I64, age: view I64);
+@extern("mem_look") fn RawLook<T>(block: edit RawAllocation<T>, entry: view I64, age: view I64);
+@extern("mem_looked") fn RawLooked<T>(block: edit RawAllocation<T>, entry: view I64);
+@extern("mem_open") fn RawOpen<T>(block: edit RawAllocation<T>, entry: view I64, age: view I64);
+@extern("mem_opened") fn RawOpened<T>(block: edit RawAllocation<T>, entry: view I64);
+
+// Deja el bloque aparte, con sus valores.
+pub fn Disown<T>(block: move RawAllocation<T>) -> RawHandle<T> {
+    var b = move block;
+    let entry = RawDisown(edit b);
+    let age = RawAge(edit b, entry);
+    Free(move b);
+    return RawHandle(entry, age);
+}
+// Vuelve a dar el bloque a un solo dueño. Los demás números que lleven a él dejan de valer.
+pub fn Adopt<T>(handle: view RawHandle<T>) -> RawAllocation<T> {
+    var b = RawNone<T>();
+    RawAdopt(edit b, handle.entry, handle.age);
+    return move b;
+}
+
+extend RawHandle<T> {
+    // Mira el bloque. Pueden mirarlo varios a la vez.
+    pub fn View<R, F: Call(view RawAllocation<T>) -> R>(self: view, look: view F) -> R {
+        var b = RawNone<T>();
+        RawLook(edit b, self.entry, self.age);
+        let r = look(b);
+        RawLooked(edit b, self.entry);
+        Free(move b);
+        return move r;
+    }
+    // Lo cambia. Mientras tanto no puede verlo nadie más.
+    pub fn Edit<R, F: CallMut(edit RawAllocation<T>) -> R>(self: view, change: move F) -> R {
+        var b = RawNone<T>();
+        RawOpen(edit b, self.entry, self.age);
+        let r = edit change(edit b);
+        RawOpened(edit b, self.entry);
+        Free(move b);
+        return move r;
+    }
+}
+
+// ---- Enteros que usan varios hilos ----
+//
+// Con un sitio de un bloque que guarde `I32`, `I64`, `U32` o `U64`. Todas estas operaciones van en un solo orden, el mismo para
+// todos los hilos. Para un contador suelto, `std.atomic`.
+
+@extern("atomic_load") pub fn AtomicLoad<T: Copy>(block: view RawAllocation<T>, index: view I64) -> T;
+@extern("atomic_store") pub fn AtomicStore<T: Copy>(block: view RawAllocation<T>, index: view I64, value: view T);
+@extern("atomic_cas") fn RawCas<T: Copy>(block: view RawAllocation<T>, index: view I64, old: view T, new: view T) -> T;
+// Pone `new` si hay `old`. Ok con lo que había si lo ha puesto; si no, Err con lo que hay.
+pub fn AtomicCas<T: Copy and PartialEq>(block: view RawAllocation<T>, index: view I64, old: view T, new: view T) -> Result<T, T> {
+    let was = RawCas(block, index, old, new);
+    if was == old { return Ok(was); }
+    return Err(was);
+}
+// Suma o resta, y da lo que había. Si se desborda, el programa para.
+@extern("atomic_add") pub fn AtomicFetchAdd<T: Copy>(block: view RawAllocation<T>, index: view I64, value: view T) -> T;
+@extern("atomic_sub") pub fn AtomicFetchSub<T: Copy>(block: view RawAllocation<T>, index: view I64, value: view T) -> T;
+// Lo que este hilo escribió antes lo ve quien pase después por otra.
+@extern("atomic_fence") pub fn AtomicFence();

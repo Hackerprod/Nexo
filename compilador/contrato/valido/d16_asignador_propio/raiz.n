@@ -4,4 +4,7 @@
 //> 6 v0 v5
 //> 3 3
 unsafe mod reciclar;
-fn Main() { reciclar.Probar(); }
+
+fn Main() {
+    reciclar.Probar();
+}

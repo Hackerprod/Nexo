@@ -49,6 +49,17 @@
 - Los métodos que no cambian cuántos elementos hay, como `Sort` o `Map`, valen también para un `Array` y para una parte:
   `edit xs[0..<10].Sort()`.
 - Un programa que se queda sin pila con valores grandes lo dice y no se cae.
+- **`std.atomic`**: un número que cambian varias tareas a la vez, en varios hilos, sin abrir nada: `let vistos = atomic.New(0)` y
+  `vistos.FetchAdd(1)`. También con un sitio de un bloque. Guía: «Varias cosas a la vez».
+- En la memoria a mano, `b[0..<n]` da un `Slice` de esos sitios, `mem.Disown` y `mem.Adopt` dejan que un bloque tenga varios dueños, y
+  `mem.OffsetOf<T>("campo")` dice dónde empieza un campo.
+- Una constante que lleve un `task.Mutex` se rechaza diciendo por qué. Antes decía que el valor era demasiado grande.
+
+**Arreglado**
+
+- Con `executor: migrable`, dos tareas que añadían texto a copias del mismo `String` podían escribir una encima de la otra.
+- Una función o un método de la biblioteca que mira una parte de una lista, `xs[a..<b].IndexOf(x)`, y `for x in xs[a..<b]` ya no la
+  copian: mientras tanto `xs` no se puede cambiar. Arreglo: guarda antes la parte, `let parte = xs[a..<b];`.
 
 **Arreglado**
 

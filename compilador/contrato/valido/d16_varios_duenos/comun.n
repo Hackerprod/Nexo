@@ -1,0 +1,92 @@
+use std.mem;
+use std.task;
+
+// Un valor con varios dueños: en el sitio 0 de `cuenta`, cuántos quedan.
+struct Comun<T> {
+    datos: mem.RawHandle<T>;
+    cuenta: mem.RawHandle<I64>;
+}
+
+fn Nuevo<T>(valor: move T) -> Comun<T> {
+    var d = mem.Allocate<T>(1);
+    mem.Init(edit d, 0, move valor);
+    var c = mem.Allocate<I64>(1);
+    mem.Init(edit c, 0, 1);
+    return Comun(datos: mem.Disown(move d), cuenta: mem.Disown(move c));
+}
+
+extend Comun<T> {
+    fn Otro(self: view) -> Comun<T> {
+        self.cuenta.View(fn(c: view mem.RawAllocation<I64>) -> () {
+            mem.AtomicFetchAdd(c, 0, 1);
+        });
+        return Comun(datos: self.datos, cuenta: self.cuenta);
+    }
+}
+
+impl<T> Resource for Comun<T> {
+    fn Close(self: edit) {
+        let antes = self.cuenta.View(fn(c: view mem.RawAllocation<I64>) -> I64 {
+            return mem.AtomicFetchSub(c, 0, 1);
+        });
+        if antes == 1 {
+            Drop(mem.Adopt(self.cuenta));
+            Drop(mem.Adopt(self.datos));
+        }
+    }
+}
+
+struct Aviso {
+    n: I64;
+}
+
+impl Resource for Aviso {
+    fn Close(self: edit) {
+        Print("cierra {self.n}");
+    }
+}
+
+async fn Leer(x: move Comun<String>) -> I64 {
+    var n = 0;
+    for i in 0..<300 {
+        let otro = x.Otro();
+        n += otro.datos.View(fn(b: view mem.RawAllocation<String>) -> I64 {
+            return b[0].ByteLen();
+        });
+        if i % 50 == 0 {
+            await task.Yield();
+        }
+    }
+    return n;
+}
+
+pub async fn Probar() {
+    let a = Nuevo("hola");
+    region r(capacity: 0, executor: migrable) {
+        var hs: List<TaskHandle<I64>> = [];
+        for i in 0..<6 {
+            Push(edit hs, r.Spawn(Leer(a.Otro())));
+        }
+        var t = 0;
+        for x in await task.All(move hs) {
+            match x {
+                Completed(n) => {
+                    t += n;
+                },
+                Cancelled => {}
+            }
+        }
+        Print(t);
+    }
+    a.datos.Edit(fn(b: edit mem.RawAllocation<String>) -> () {
+        b[0] = "{b[0]}!";
+    });
+    Print(a.datos.View(fn(b: view mem.RawAllocation<String>) -> String {
+        return b[0];
+    }));
+    let v = Nuevo(Aviso(3));
+    let w = v.Otro();
+    Drop(move v);
+    Print("queda uno");
+    Drop(move w);
+}

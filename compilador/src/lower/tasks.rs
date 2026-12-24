@@ -234,6 +234,8 @@ impl Lower<'_> {
             Ty::Future(..) => return Some((t, "no se sabe qué lleva")),
             Ty::List(e) | Ty::Held(e) => vec![e],
             Ty::Closure(i) => self.c.closures[i].caps.iter().map(|x| x.2).collect(),
+            // Un `RawHandle` lleva a valores de su tipo.
+            Ty::Adt(a, args) if Some(a) == self.c.special.loose => args,
             Ty::Adt(a, args) => (0..self.c.adts[a].parts.len()).flat_map(|v| self.c.parts(a, &args, v)).collect(),
             _ => vec![],
         };

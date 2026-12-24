@@ -31,7 +31,11 @@ impl Lower<'_> {
         };
         if v.ty == NEVER { return Ok(None); }
         let v = if self.regional(v.ty).is_some() { self.list_in(v) } else { v };
-        let have = self.c.items(v.ty);
+        if self.c.raw_of(v.ty).is_some() {
+            self.trusted(b.span, "mirar dentro de un bloque")?;
+            if range.is_none() { return self.err(b.span, "NX-E0102", "de un bloque se miran los sitios que se digan, porque puede haberlos vacíos").help2("los llenos seguidos desde el primero: `bloque[0..<mem.Filled(bloque)]`"); }
+        }
+        let have = self.c.items(v.ty).or_else(|| self.c.raw_of(v.ty));
         if have.is_none() || el.is_some_and(|t| have != Some(t)) {
             let Some(t) = el.or(have) else {
                 let d = self.diag(b.span, "NX-E0102", format!("se esperaba una lista, un `Array` o un `Slice`, y hay `{}`", self.n(v.ty)));
@@ -44,7 +48,7 @@ impl Lower<'_> {
     }
     /// La vista de `v`, que ya se sabe que tiene elementos.
     pub(super) fn see(&mut self, v: Val, range: Option<(&Expr, &Expr, bool)>, edit: bool, s: Span) -> Out<Option<View>> {
-        let el = self.c.items(v.ty).expect("elementos");
+        let el = self.c.items(v.ty).or_else(|| self.c.raw_of(v.ty)).expect("elementos");
         let temp = v.temp || !matches!(v.k, VK::Place(_));
         let of = self.place(v);
         if edit {
@@ -94,6 +98,14 @@ impl Lower<'_> {
         self.borrows.truncate(mark);
         self.at = s;
         let (a, b) = (ends[0].clone(), ends[1].clone());
+        let of = self.c.place_ty(&self.locals, p);
+        if self.c.raw_of(of).is_some() {
+            // Los sitios de un bloque, además, tienen que tener valor.
+            let (end, u) = (self.tmp(I64), self.tmp(UNIT));
+            self.emit(if inclusive { Inst::Bin(end, Bin::WrapAdd, b, Opnd::Const(Const::Int(1)), I64) } else { Inst::Store(Place::local(end), b) });
+            self.emit(Inst::Raw(u, crate::ir::RawOp::Span, Some(p.clone()), vec![a.clone(), Opnd::Local(end)]));
+            return Ok(Some((a, end)));
+        }
         let (n, c) = (self.tmp(I64), self.tmp(BOOL));
         self.emit(Inst::Len(n, p.clone()));
         // Dentro: 0 <= a <= fin <= n, donde el fin de `a..=b` es b + 1.

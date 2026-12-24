@@ -1,0 +1,9 @@
+// D16. Una vista no pasa por un sitio vacío.
+//x 101
+//> 1
+//~ fallo: el sitio 1 está vacío en baja.n:16:16
+unsafe mod baja;
+
+fn Main() {
+    baja.Probar();
+}

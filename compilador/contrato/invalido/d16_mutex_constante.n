@@ -1,0 +1,5 @@
+// D16. Lo que se comparte existe mientras corre el programa: no puede ser una constante.
+//! NX-E1316 `task.NewMutex(0)`
+use std.task;
+const M: task.Mutex<I64> = comptime task.NewMutex(0);
+fn Main() { }
