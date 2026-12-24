@@ -1,4 +1,5 @@
 // Funciones que crean texto. Las que parten de un texto son métodos de String.
+
 pub fn FromI64(n: view I64) -> String { return "{n}"; }
 pub fn FromF64(x: view F64) -> String { return "{x}"; }
 // Con un número fijo de decimales, de 0 a 17: `text.Fixed(2.5, 2)` es "2.50".

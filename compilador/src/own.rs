@@ -177,7 +177,7 @@ pub fn effects_of(c: &mut Checker, locals: &[Local], i: &Inst, to: &mut Vec<Node
             let any = |ps: &[&str]| ps.iter().any(|p| n.starts_with(p));
             let mut e = 0;
             // Lo que se pide al sistema se prepara aparte; lo que se escribe en un `edit String` es nuevo.
-            if any(&["fs_", "file_", "net_"]) || matches!(n.as_str(), "task_open" | "task_new" | "task_send" | "task_hire" | "task_alarm" | "text_append" | "text_from_bytes" | "text_of_bytes" | "text_from_scalars" | "cli_args") { e |= ALLOC; }
+            if any(&["fs_", "file_", "net_"]) || matches!(n.as_str(), "task_open" | "task_new" | "task_send" | "task_hire" | "task_alarm" | "text_append" | "text_room" | "text_of_bytes" | "cli_args") { e |= ALLOC; }
             if c.threads && matches!(n.as_str(), "task_next" | "task_wake" | "task_stop" | "task_end" | "task_settle" | "task_close") { e |= ALLOC; }
             if any(&["console_", "fs_", "file_", "cli_", "time_", "mock_", "net_", "process_", "env_", "app_"]) { e |= IO; }
             if any(&["console_read", "fs_", "file_", "net_", "process_", "mock_blocking", "task_send"]) { e |= BLOCK; }

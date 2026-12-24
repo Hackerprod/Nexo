@@ -85,7 +85,7 @@ extend Result<T, E> {
 // Un byte de UTF-8 que sigue a otro, o sea, que no empieza un carácter.
 fn Follows(byte: view I64) -> Bool { return byte >= 128 and byte < 192; }
 // Cuántos bytes ocupa un carácter.
-fn Utf8Len(scalar: view I64) -> I64 {
+fn WidthOf(scalar: view I64) -> I64 {
     return if scalar < 128 then 1 else if scalar < 2048 then 2 else if scalar < 65536 then 3 else 4;
 }
 // Añade un carácter en UTF-8. No mira si lo es: `ToText` lo hace después.
@@ -265,7 +265,7 @@ extend String {
         while at < self.ByteLen() {
             let scalar = self.ScalarAt(at);
             PushScalar(edit out, change(scalar));
-            at += Utf8Len(scalar);
+            at += WidthOf(scalar);
         }
         return out.ToText().Or("");
     }
@@ -375,7 +375,7 @@ extend String {
         while at < self.ByteLen() {
             let scalar = self.ScalarAt(at);
             Push(edit out, scalar);
-            at += Utf8Len(scalar);
+            at += WidthOf(scalar);
         }
         return out;
     }
@@ -397,7 +397,7 @@ extend String {
             if k + before == 0 {
                 if at > start { Push(edit out, Cut(self, start, at)); }
                 start = at;
-                at += Utf8Len(scalar);
+                at += WidthOf(scalar);
                 flags = 0;
                 picture = 0;
                 link = false;
@@ -412,7 +412,7 @@ extend String {
             picture = if k == 12 then 1 else if picture != 1 then 0 else if k == 5 then 2 else if after then 1 else 0;
             link = k == 14 or (k >= 16 and k <= 18) or (link and (k == 4 or k == 5));
             before = k;
-            at += Utf8Len(scalar);
+            at += WidthOf(scalar);
         }
         if at > start { Push(edit out, Cut(self, start, at)); }
         return out;
