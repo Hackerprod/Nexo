@@ -1145,6 +1145,7 @@ impl<'p> Machine<'p, '_> {
             (V::F(x), _) => Ext::Float(x),
             (V::S(s), _) => Ext::Str(s),
             (V::R(id, tag), _) => Ext::Res(id, tag),
+            (v @ V::W(..), _) => Ext::Bytes(items(&v).iter().map(|v| int(v) as u8).collect()),
             (V::A(items), TyDef::List(e)) => match self.def(*e) {
                 TyDef::String => Ext::Strs(items.into_iter().map(|v| match v { V::S(s) => s, _ => Rc::default() }).collect()),
                 TyDef::Int(IntKind::U8) => Ext::Bytes(items.iter().map(|v| int(v) as u8).collect()),

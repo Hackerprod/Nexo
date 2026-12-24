@@ -15,8 +15,8 @@
 @extern("file_open") fn RawOpen(path: view Bytes, mode: view I64, code: edit I64) -> RawFile;
 // Deja en `out` lo que llegue de una vez, `most` bytes como mucho, y dice cuántos. 0 es el final.
 @extern("file_read") fn RawRead(file: view RawFile, most: view I64, out: edit Bytes) -> I64;
-// Escriben desde `from` lo que el sistema admita de una vez, y dicen cuántos bytes.
-@extern("file_write") fn RawWrite(file: view RawFile, bytes: view Bytes, from: view I64) -> I64;
+// Escriben lo que el sistema admita de una vez, y dicen cuántos bytes. Del texto, desde `from`.
+@extern("file_write") fn RawWrite(file: view RawFile, bytes: view Slice<U8>) -> I64;
 @extern("file_write_text") fn RawWriteText(file: view RawFile, text: view String, from: view I64) -> I64;
 @extern("dir_open") fn RawOpenDir(path: view Bytes, code: edit I64) -> RawDir;
 // 1 si deja un nombre en `out`, 0 al final. También da `.` y `..`.
@@ -53,17 +53,6 @@ fn Open(path: view String, mode: view I64) -> Result<RawFile, I64> {
     if code != 0 { return Err(Note(path, code)); }
     return Ok(move file);
 }
-// Cuántos bytes hay antes de un carácter que ha quedado a medias al final.
-fn WholeChars(bytes: view Bytes) -> I64 {
-    let size = Len(bytes);
-    for back in 1..=3 {
-        if back > size { break; }
-        let byte = bytes[size - back];
-        if byte >= 192 { return if back < (if byte >= 240 then 4 else if byte >= 224 then 3 else 2) then size - back else size; }
-        if byte < 128 { break; }
-    }
-    return size;
-}
 fn LoadText(path: view String) -> Result<String, I64> {
     let file = Open(path, 0)?;
     let size = SizeOf(path).Or(0);
@@ -71,29 +60,15 @@ fn LoadText(path: view String) -> Result<String, I64> {
     let most = if size < piece then size + 1 else piece;
     var text = "";
     var part: Bytes = [];
-    // El carácter que quedó partido entre dos lecturas.
     var broken: Bytes = [];
-    var good = true;
     Room(edit text, size);
-    while good {
+    while true {
         let got = RawRead(file, if most < 4096 then 4096 else most, edit part);
         if got < 0 { return Err(Note(path, got)); }
         if got == 0 { break; }
-        var from = 0;
-        if Len(broken) > 0 {
-            while from < got and Len(broken) < 4 and part[from] >= 128 and part[from] < 192 {
-                Push(edit broken, part[from]);
-                from += 1;
-            }
-            if from == got and WholeChars(broken) < Len(broken) { continue; }
-            good = AddBytes(edit text, broken, 0, Len(broken));
-            broken = [];
-        }
-        let end = WholeChars(part);
-        good = good and (end <= from or AddBytes(edit text, part, from, end));
-        for at in (if end < from then from else end)..<got { Push(edit broken, part[at]); }
+        if not AddPart(edit text, edit broken, part) { return Err(Note(path, -9120)); }
     }
-    if not good or Len(broken) > 0 { return Err(Note(path, -9120)); }
+    if Len(broken) > 0 { return Err(Note(path, -9120)); }
     let marked = ByteAt(text, 0) == 239 and ByteAt(text, 1) == 187 and ByteAt(text, 2) == 191;
     return Ok(if marked then Cut(text, 3, text.ByteLen()) else text);
 }
@@ -124,7 +99,7 @@ fn SaveBytes(path: view String, bytes: view Bytes, mode: view I64) -> Result<(),
     let file = Open(path, mode)?;
     var at = 0;
     while at < Len(bytes) {
-        let put = RawWrite(file, bytes, at);
+        let put = RawWrite(file, bytes[at..<Len(bytes)]);
         Done(path, put)?;
         at += put;
     }

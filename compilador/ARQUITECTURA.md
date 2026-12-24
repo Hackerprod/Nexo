@@ -55,6 +55,9 @@ Las de archivos son una llamada al sistema cada una (`file_read` lee un trozo, `
 `std/fs.n`: juntar los trozos, mirar el UTF-8, ordenar y crear las carpetas de en medio. Reciben y dan las rutas en bytes. Dentro de la
 biblioteca, una ruta que no es Unicode es un `String` con marcas, un NUL y lo que no se pudo leer: las pone `RawOf` y las leen `Shown`,
 `RawBytes` y las demás de `std/prelude.n`. Solo lo ven `std/fs.n`, que lo guarda en `Path`, y `std/cli.n`.
+En la red es igual: nada espera dentro de una externa salvo `net_find` (buscar un nombre), `net_wait` y `net_any`. Si hoy no se puede,
+contestan `later`, y `std/net.n` espera en el hilo (`Hold`) o para la tarea (`Look` y `RawPause`). Lo recibido, las líneas, los topes y los
+plazos están en `Pipe`, que comparten `Connection` y `Stream`. Una externa recibe una parte de una lista como `Slice<U8>`, que en C es `nx_part`.
 El texto de cada código de error está en `Explain`, también en el preámbulo. Lo que escribe un programa cuyo `Main` devuelve un código
 sale de `ReportOf`, que va siempre en el programa (`Program::report`) y lo llaman los dos motores.
 
@@ -284,7 +287,7 @@ reparto está escrito en Nexo, en `std/task.n`.
   ejecutable si el programa puede llegar a `net_secure` o `net_identity`: uno que solo sirve sin cifrar no lo lleva, y uno que
   pide páginas sí, porque la dirección no se conoce hasta ejecutar.
 - **El cifrado no ve la conexión.** Lo que llega se le da (`feed`) y lo que hay que enviar queda en `out`. Lo usan solo las dos
-  funciones que reciben y envían en `nx_net.h` y `net.rs`, y así todo lo de encima (líneas, plazos, tareas, HTTP) es lo de siempre.
+  funciones que reciben y envían en `nx_net.h` y `net.rs`, y así todo lo de encima (líneas, plazos, tareas, HTTP), que es Nexo, no se entera.
   Leer puede tener que enviar, y al revés: `net_watch` mira lo que de verdad falta (`writing`).
 - **Un puerto lleva la identidad** y la da a cada conexión que acepta. El acuerdo se hace al leer o escribir por primera vez,
   dentro del plazo de esa operación: quien se conecta y calla no para a nadie.

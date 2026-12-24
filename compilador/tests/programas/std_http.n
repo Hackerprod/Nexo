@@ -16,29 +16,29 @@ fn Atender(req: view http.Request) -> Result<http.Response, app.Error> {
     return Ok(move r);
 }
 
-fn Pedir(server: view http.Server, texto: view String) -> Result<(), app.Error> {
+fn Pedir(server: edit http.Server, texto: view String) -> Result<(), app.Error> {
     var c = net.Connect("127.0.0.1:{server.Port()}")?;
     edit c.Write(texto.Replace("\n", "\r\n"))?;
-    http.ServeOne(server, Atender)?;
+    http.ServeOne(edit server, Atender)?;
     let respuesta = edit c.ReadAll()?;
     Print("{respuesta.Replace("\r", "")}\n----");
     return Ok(());
 }
 
 fn Main() -> Result<(), app.Error> {
-    let s = http.Bind("127.0.0.1:0", maxHeaderBytes: 200, maxBodyBytes: 20, idleTimeoutMs: 300, requestTimeoutMs: 300)?;
+    var s = http.Bind("127.0.0.1:0", maxHeaderBytes: 200, maxBodyBytes: 20, idleTimeoutMs: 300, requestTimeoutMs: 300)?;
     let h = " HTTP/1.1\nHost: a\n";
-    Pedir(s, "GET /a%20b/%C3%B1?q=dos+pal%26bras&n{h}X-Uno:  1 \n\n")?;
-    Pedir(s, "POST /p{h}Content-Length: 7\n\nñandú")?;
-    Pedir(s, "PUT /p{h}Transfer-Encoding: chunked\n\n3;x=1\nña\n3\nndu\n0\nFin: si\n\n")?;
-    Pedir(s, "BORRA http://otro/x?q=1{h}\n")?;
-    Pedir(s, "HEAD /{h}\n")?;
-    Pedir(s, "GET /vac%C3%ADo{h}\n")?;
-    Pedir(s, "GET /falla{h}\n")?;
-    Pedir(s, "GET /mal{h}\n")?;
-    Pedir(s, "GET /{h}X: {"y".Repeat(200)}\n\n")?;
+    Pedir(edit s, "GET /a%20b/%C3%B1?q=dos+pal%26bras&n{h}X-Uno:  1 \n\n")?;
+    Pedir(edit s, "POST /p{h}Content-Length: 7\n\nñandú")?;
+    Pedir(edit s, "PUT /p{h}Transfer-Encoding: chunked\n\n3;x=1\nña\n3\nndu\n0\nFin: si\n\n")?;
+    Pedir(edit s, "BORRA http://otro/x?q=1{h}\n")?;
+    Pedir(edit s, "HEAD /{h}\n")?;
+    Pedir(edit s, "GET /vac%C3%ADo{h}\n")?;
+    Pedir(edit s, "GET /falla{h}\n")?;
+    Pedir(edit s, "GET /mal{h}\n")?;
+    Pedir(edit s, "GET /{h}X: {"y".Repeat(200)}\n\n")?;
     // Una petición que no acaba de llegar.
-    Pedir(s, "GET /{h}")?;
+    Pedir(edit s, "GET /{h}")?;
     Print(http.UrlEncode("a b/ñ?"));
     Print(http.UrlDecode("%"));
     return Ok(());

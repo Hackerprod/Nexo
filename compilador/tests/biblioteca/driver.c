@@ -47,6 +47,8 @@ static void show(const V *v) {
     case 'r': printf("r%d", v->r.id != 0); break;
     }
 }
+static nx_part part_of(const nx_u8s *b) { nx_part p = { b->p, b->n }; return p; }
+#define PART(i) part_of(&a[i].bs)
 static V kept[1];
 static void (*leave)(nx_res);
 
@@ -66,7 +68,8 @@ static int nx_program(void) {
     if (nx_cli_arg(0, &arg)) {
         for (int64_t i = 0; nx_cli_arg(i, &arg); i++) {
             nx_str text = {0};
-            nx_text_add_bytes(&text, &arg, 0, arg.n);
+            nx_part all = { arg.p, arg.n };
+            nx_text_add_bytes(&text, all);
             nx_console_write(&text, true);
             nx_str_drop(&text);
         }
@@ -103,7 +106,7 @@ static int nx_program(void) {
         CASE(text_append) nx_text_append(S(0), S(1));
         CASE(text_to_bytes) BYTES(nx_text_to_bytes(S(0)));
         CASE(math_sqrt) FLT(nx_math_sqrt(a[0].f));
-        CASE(text_add_bytes) BOOL(nx_text_add_bytes(S(0), &a[1].bs, a[2].i, a[3].i));
+        CASE(text_add_bytes) BOOL(nx_text_add_bytes(S(0), PART(1)));
         CASE(fs_kind) INT(nx_fs_kind(&a[0].bs, &a[1].i));
         CASE(fs_make_dir) INT(nx_fs_make_dir(&a[0].bs));
         CASE(fs_remove) INT(nx_fs_remove(&a[0].bs));
@@ -112,7 +115,7 @@ static int nx_program(void) {
         CASE(fs_lock) BOOL(nx_fs_lock(&a[0].bs, a[1].i != 0));
         CASE(file_open) RES(nx_file_open(&a[0].bs, a[1].i, &a[2].i), nx_drop_RawFile);
         CASE(file_read) INT(nx_file_read(&a[0].r, a[1].i, &a[2].bs));
-        CASE(file_write) INT(nx_file_write(&a[0].r, &a[1].bs, a[2].i));
+        CASE(file_write) INT(nx_file_write(&a[0].r, PART(1)));
         CASE(file_write_text) INT(nx_file_write_text(&a[0].r, S(1), a[2].i));
         CASE(dir_open) RES(nx_dir_open(&a[0].bs, &a[1].i), nx_drop_RawDir);
         CASE(dir_next) INT(nx_dir_next(&a[0].r, &a[1].bs));

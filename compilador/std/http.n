@@ -35,11 +35,20 @@ fn ParseMethod(name: view String) -> Method {
 }
 
 // El último encabezado con ese nombre, sin distinguir mayúsculas.
+// ¿Se llama así esa cabecera? `name` va en minúsculas.
+fn IsNamed(key: view String, name: view String) -> Bool {
+    if key.ByteLen() != name.ByteLen() { return false; }
+    for i in 0..<key.ByteLen() {
+        let byte = ByteAt(key, i);
+        if (if byte >= 65 and byte <= 90 then byte + 32 else byte) != ByteAt(name, i) { return false; }
+    }
+    return true;
+}
 fn Find(headers: view List<Header>, name: view String) -> Option<String> {
     let wanted = name.ToLower();
     var i = Len(headers) - 1;
     while i >= 0 {
-        if headers[i].Key.ToLower() == wanted { return Some(headers[i].Value); }
+        if IsNamed(headers[i].Key, wanted) { return Some(headers[i].Value); }
         i -= 1;
     }
     return None;
@@ -192,7 +201,12 @@ fn ParseUrl(url: view String) -> Result<Url, I64> {
 struct Head { first: String; headers: List<Header>; }
 
 fn IsToken(name: view String) -> Bool {
-    return name != "" and Percent(name, "!#$&'*+-.^_`|~") == name;
+    for i in 0..<name.ByteLen() {
+        let byte = ByteAt(name, i);
+        let plain = byte >= 97 and byte <= 122 or byte >= 65 and byte <= 90 or byte >= 48 and byte <= 57;
+        if not plain and (byte <= 32 or byte >= 128 or not "!#$&'*+-.^_`|~".Contains(Cut(name, i, i + 1))) { return false; }
+    }
+    return name != "";
 }
 
 // Lee hasta la línea vacía. -9605 si no cabe en `maxBytes`, -9601 si está mal escrito.
@@ -236,12 +250,11 @@ fn BodySize(headers: view List<Header>) -> Result<I64, I64> {
     var size = -2;
     var chunked = false;
     for h in headers {
-        let name = h.Key.ToLower();
-        if name == "transfer-encoding" {
+        if IsNamed(h.Key, "transfer-encoding") {
             if chunked or h.Value.ToLower() != "chunked" { return Err(Note("Transfer-Encoding: {h.Value}", -9601)); }
             chunked = true;
         }
-        if name == "content-length" {
+        if IsNamed(h.Key, "content-length") {
             if size != -2 { return Err(Note("Content-Length repetido", -9601)); }
             size = Digits(h.Value, 10)?;
         }
@@ -404,9 +417,9 @@ pub async fn AttendAsync<F: CallMut(move Request) -> Future<Result<Response, I64
 }
 
 // Atiende una sola petición. Que esa conexión falle no es un error del servidor.
-pub fn ServeOne<F: CallMut(view Request) -> Result<Response, I64>>(server: view Server, handler: move F) -> Result<(), I64> {
-    let c = server.listener.AcceptReady(server.limits.connections, server.limits.idle, server.limits.request)?;
-    task.Run(Single(server.limits, (move c).Async()?, move handler));
+pub fn ServeOne<F: CallMut(view Request) -> Result<Response, I64>>(server: edit Server, handler: move F) -> Result<(), I64> {
+    let c = edit server.listener.AcceptReady(server.limits.connections, server.limits.idle, server.limits.request)?;
+    task.Run(Single(server.limits, (move c).Async(), move handler));
     return Ok(());
 }
 async fn Single<F: CallMut(view Request) -> Result<Response, I64>>(limits: view Limits, c: move net.Stream, handler: move F) {

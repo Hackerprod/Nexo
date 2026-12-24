@@ -114,9 +114,8 @@ externs! {
     };
     "text_to_bytes" => |a, _| Ext::Bytes(s(a, 0).as_bytes().to_vec());
     "text_add_bytes" => |a, _| {
-        let (Ok(from), Ok(to)) = (usize::try_from(i(a, 2)), usize::try_from(i(a, 3))) else { return Ext::Bool(false) };
-        let [Ext::Str(target), Ext::Bytes(bytes), ..] = a else { bad("String y Bytes") };
-        let Some(part) = bytes.get(from..to).and_then(|b| std::str::from_utf8(b).ok()) else { return Ext::Bool(false) };
+        let [Ext::Str(target), Ext::Bytes(bytes)] = a else { bad("String y Bytes") };
+        let Ok(part) = std::str::from_utf8(bytes) else { return Ext::Bool(false) };
         Rc::make_mut(target).push_str(part);
         Ext::Bool(true)
     };
@@ -204,7 +203,7 @@ externs! {
             Err(e) => Ext::Int(failure(&e)),
         }
     };
-    "file_write" => |a, h| { let Ext::Bytes(bytes) = &a[1] else { bad("Bytes") }; h.put(res(a, 0), bytes, i(a, 2)) };
+    "file_write" => |a, h| { let Ext::Bytes(bytes) = &a[1] else { bad("Bytes") }; h.put(res(a, 0), bytes, 0) };
     "file_write_text" => |a, h| h.put(res(a, 0), s(a, 1).as_bytes(), i(a, 2));
     "dir_open" => |a, h| {
         let r = path(a, 0).and_then(|p| fs::read_dir(p).map_err(|e| failure(&e)));
@@ -220,60 +219,49 @@ externs! {
         }
     };
     // Red. Una conexión que no se pudo abrir es un recurso vacío.
+    "net_find" => |a, h| { let r = h.net().and_then(|()| net::find(s(a, 0))).map(|x| string(&(s(a, 1).to_owned() + &x))); put(a, 1, r) };
     "net_listen" => |a, h| { let r = h.net().and_then(|()| net::listen(s(a, 0), i(a, 1))); h.socket(a, 2, r) };
-    "net_connect" => |a, h| { let r = h.net().and_then(|()| net::connect(s(a, 0), i(a, 1), i(a, 2))); h.socket(a, 3, r) };
+    "net_open" => |a, h| { let r = h.net().and_then(|()| net::open(s(a, 0), i(a, 1), i(a, 2))); h.socket(a, 3, r) };
+    "net_opened" => |_, _| Ext::Int(0);
     "net_accept" => |a, h| {
-        // Lo escrito se ve antes de esperar.
+        let r = h.sockets.get(res(a, 0)).ok_or(code::OTHER_NET).and_then(|l| l.accept());
+        let r = r.map(|(socket, from)| { a[1] = string(&from); socket });
+        h.socket(a, 2, r)
+    };
+    "net_port" => |a, h| Ext::Int(h.sockets.get(res(a, 0)).map_or(0, |x| x.port()));
+    "net_wait" => |a, h| {
         h.flush();
-        let r = h.sockets.get(res(a, 0)).ok_or(code::OTHER_NET).and_then(|l| l.accept(i(a, 1)));
-        let r = r.map(|(socket, from)| { a[2] = string(&from); socket });
-        h.socket(a, 3, r)
+        let Some(raw) = h.sockets.get(res(a, 0)).map(|x| x.raw(b(a, 1))) else { return Ext::Int(code::OTHER_NET) };
+        Ext::Int(if net::poll(&[raw], Some(millis(i(a, 2))))[0] { 0 } else { code::LATER })
     };
-    "net_next" => |a, h| {
+    "net_handle" => |a, h| Ext::Int(h.sockets.get(res(a, 0)).map_or(-1, |x| x.raw(false).0 as i64));
+    "net_any" => |a, h| {
         h.flush();
-        let r = h.sockets.get(res(a, 0)).ok_or(code::OTHER_NET).and_then(|l| l.next(i(a, 1), i(a, 2), i(a, 3)));
-        let r = r.map(|(socket, from)| { a[4] = string(&from); socket });
-        h.socket(a, 5, r)
+        let Ext::Ints(list) = &a[0] else { bad("List<I64>") };
+        let all: Vec<_> = list.iter().map(|x| (*x as net::Raw, false)).collect();
+        let ready = net::poll(&all, (i(a, 1) >= 0).then(|| millis(i(a, 1))));
+        Ext::Int(ready.iter().position(|x| *x).map_or(code::LATER, |x| x as i64))
     };
-    // Para tareas: nada de esto espera.
-    "net_admit" => |a, h| {
-        let r = h.sockets.get(res(a, 0)).ok_or(code::OTHER_NET).and_then(|l| l.admit(i(a, 1)));
-        let r = r.map(|(socket, from)| { a[2] = string(&from); socket });
-        h.socket(a, 3, r)
-    };
-    // Aquí sí se espera a conectar: el intérprete no tiene otra forma, y el ejecutable, sí.
-    "net_dial" => |a, h| { let r = h.net().and_then(|()| net::connect(s(a, 0), i(a, 1), i(a, 2))).and_then(net::Socket::calm); h.socket(a, 3, r) };
-    "net_dialed" => |_, _| Ext::Int(0);
-    "net_calm" => |a, h| status(h.stream(a).and_then(|c| c.calm()));
-    "net_peek" => |a, h| match h.stream(a).and_then(|c| c.peek()) { Ok(more) => Ext::Int(if more { 0 } else { code::END }), Err(e) => Ext::Int(e) };
-    "net_drain" => |a, h| match h.stream(a).and_then(|c| c.drain()) { Ok(more) => Ext::Int(i64::from(more)), Err(e) => Ext::Int(e) };
-    "net_shut_write" => |a, h| status(h.stream(a).and_then(|c| c.shut_write()));
     "net_watch" => |a, h| {
         match h.sockets.get(res(a, 0)).map(|x| x.raw(b(a, 1))) {
-            Some((raw, write, due)) => h.tasks.look(raw, write, due),
+            Some((raw, write)) => h.tasks.look(raw, write, (i(a, 2) >= 0).then(|| Instant::now() + millis(i(a, 2)))),
             None => { let id = h.tasks.current(); h.tasks.wake(id); }
         }
         Ext::Unit
     };
-    "net_port" => |a, h| Ext::Int(h.sockets.get(res(a, 0)).map_or(0, |x| x.port()));
-    "net_times" => |a, h| { if let Ok(c) = h.stream(a) { c.set_times(i(a, 1), i(a, 2)); } Ext::Unit };
-    "net_read_line" => |a, h| match h.stream(a).and_then(|c| c.read_line(i(a, 1))) {
-        Ok(None) => Ext::Int(code::END),
-        Ok(Some(line)) => put(a, 2, Ok(string(&line))),
-        Err(failure) => Ext::Int(failure),
+    "net_receive" => |a, h| {
+        let Ext::Bytes(mut out) = std::mem::replace(&mut a[2], Ext::Unit) else { bad("Bytes") };
+        out.truncate(usize::try_from(i(a, 1)).unwrap_or(0));
+        let r = h.stream(a).and_then(|c| c.receive(&mut out));
+        a[2] = Ext::Bytes(out);
+        Ext::Int(r.unwrap_or_else(|e| e))
     };
-    "net_take" => |a, h| status(h.stream(a).and_then(|c| c.take(i(a, 1), i(a, 2))));
-    "net_taken" => |a, h| { let r = h.stream(a).and_then(|c| c.taken()).map(|t| string(&t)); put(a, 1, r) };
-    "net_write" => |a, h| status(h.stream(a).and_then(|c| c.write(s(a, 1).as_bytes())));
-    "net_write_bytes" => |a, h| {
+    "net_send" => |a, h| {
         let Ext::Bytes(bytes) = &a[1] else { bad("Bytes") };
-        status(h.stream(a).and_then(|c| c.write(bytes)))
+        Ext::Int(h.stream(a).and_then(|c| c.send(bytes, 0)).unwrap_or_else(|e| e))
     };
-    "net_some" => |a, h| match h.stream(a).and_then(|c| c.some(i(a, 1))) {
-        Ok(None) => Ext::Int(1),
-        Ok(Some(x)) => put(a, 2, Ok(Ext::Bytes(x))),
-        Err(e) => Ext::Int(e),
-    };
+    "net_send_text" => |a, h| Ext::Int(h.stream(a).and_then(|c| c.send(s(a, 1).as_bytes(), i(a, 2))).unwrap_or_else(|e| e));
+    "net_shut_write" => |a, h| status(h.stream(a).and_then(|c| c.shut_write()));
     "net_secure" => |a, h| {
         let Ext::Bytes(roots) = &a[2] else { bad("Bytes") };
         status(h.stream(a).and_then(|c| c.secure(s(a, 1), b(a, 3).then_some(roots))))
@@ -283,7 +271,6 @@ externs! {
         let (Ext::Bytes(certificates), Ext::Bytes(key)) = (&a[1], &a[2]) else { bad("Bytes") };
         status(h.sockets.get(res(a, 0)).ok_or(code::OTHER_NET).and_then(|l| l.identify(certificates, key)))
     };
-    "net_finish" => |a, h| { if let Ok(c) = h.stream(a) { c.finish(); } Ext::Unit };
     // Carpeta de la prueba en curso, o nada fuera de `nexo test`.
     "test_dir" => |_, _| string(&std::env::var("NEXO_TEST_DIR").unwrap_or_default());
     // Recursos simulados: solo dejan constancia en la salida de errores.
@@ -351,6 +338,7 @@ fn put(a: &mut [Ext], at: usize, result: Result<Ext, i64>) -> Ext {
 fn code_of(result: Result<(), i64>) -> i64 {
     result.err().unwrap_or(0)
 }
+fn millis(x: i64) -> std::time::Duration { std::time::Duration::from_millis(x.max(0) as u64) }
 fn status(result: Result<(), i64>) -> Ext {
     Ext::Int(code_of(result))
 }

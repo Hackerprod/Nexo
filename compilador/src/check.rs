@@ -1575,7 +1575,7 @@ impl Checker {
             if let TypeKind::Dyn(bs) = &t.kind { return self.check_bounds(m, bs); }
             return Ok(());
         };
-        if let Ok(Item::Adt(a)) = self.resolve_path(m, p) && !self.adts[a].decl.public {
+        if let Some(Item::Adt(a)) = self.known(m, p) && !self.adts[a].decl.public {
             let n = p.last().unwrap();
             return Err(self.diag(m, n.span, "NX-E1310", format!("`{}` es privado y esta declaración es pública", n.name)).help(format!("declara `{}` con `pub`, o quita el `pub` de aquí", n.name)));
         }
@@ -1586,7 +1586,7 @@ impl Checker {
         for b in bs {
             let Bound::Trait(t) = b else { continue };
             let TypeKind::Path(p, args) = &t.kind else { continue };
-            if let Ok(Item::Trait(id)) = self.resolve_path(m, p) && !self.traits[id].public {
+            if let Some(Item::Trait(id)) = self.known(m, p) && !self.traits[id].public {
                 let n = p.last().unwrap();
                 return Err(self.diag(m, n.span, "NX-E1310", format!("`{}` es privado y esta declaración es pública", n.name)).help(format!("declara `{}` con `pub`, o quita el `pub` de aquí", n.name)));
             }
@@ -1597,7 +1597,7 @@ impl Checker {
     /// ¿Se ve desde fuera el tipo que nombra `t`?
     fn shown(&self, m: usize, t: &Type) -> bool {
         let TypeKind::Path(p, args) = &t.kind else { return true };
-        args.iter().all(|a| self.shown(m, a)) && match self.resolve_path(m, p) { Ok(Item::Adt(a)) => self.adts[a].decl.public, _ => true }
+        args.iter().all(|a| self.shown(m, a)) && match self.known(m, p) { Some(Item::Adt(a)) => self.adts[a].decl.public, _ => true }
     }
     fn check_public(&self, m: usize, d: &Decl) -> R<()> {
         let sig = |f: &FnDecl| f.params.iter().filter_map(|p| p.ty.as_ref()).chain(&f.ret).try_for_each(|t| {
@@ -1706,6 +1706,12 @@ impl Checker {
             },
             _ => None,
         })
+    }
+    /// Lo que nombra `p`, si es algo declarado: un tipo del lenguaje o un genérico no lo es, y pensar la ayuda de ese error, que
+    /// aquí nadie lee, era casi la mitad de lo que se tarda en empezar.
+    fn known(&self, m: usize, p: &[Ident]) -> Option<Item> {
+        if p[0].name != "std" && self.head(m, &p[0].name).is_none() { return None; }
+        self.resolve_path(m, p).ok()
     }
     pub fn resolve_path(&self, m: usize, p: &[Ident]) -> R<Item> {
         let mut start = 1;

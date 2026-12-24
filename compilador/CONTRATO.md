@@ -322,16 +322,16 @@ revocado.
 
 [F0 §9.3](../docs/F0_ACUERDOS.md) pide bibliotecas íntegramente en Nexo, y [D16](../docs/adr/F0-D16-capas-y-bibliotecas.md) (R03, M10 y M11) deja fuera
 solo las hojas del procesador y las llamadas al sistema. La 0.7 tenía 127 funciones externas distintas, en 158 declaraciones. Quedan
-107, en 114. Se fueron 54: las de texto, leer y escribir números, `std.math` menos la raíz, los textos de los errores, las rutas y las
-de archivos que hacían varias cosas. Entraron 21 más pequeñas para hacerlas, y las 13 de `std.mem`. Cada una que queda está aquí con su motivo, y
+100, en 108. Se fueron 70: las de texto, leer y escribir números, `std.math` menos la raíz, los textos de los errores, las rutas y
+las de archivos y red que hacían varias cosas. Entraron 30 más pequeñas para hacerlas, y las 13 de `std.mem`. Cada una que queda está aquí con su motivo, y
 `cargo test --test biblioteca` falla si falta o sobra alguna.
 
 | Clase | Cuántas | Qué son |
 |---|---|---|
 | Memoria | 34 | Tocan por dentro un valor o una tarea. No hacen cuentas |
-| Estado | 10 | Guardan algo que dura más que quien lo apunta |
-| Sistema | 25 | Una llamada al sistema, y se quedan |
-| Se puede partir | 35 | Hacen la llamada y algo más. Lo de más pasa a Nexo cuando esté la capa de bajo nivel (D16, C05 y C09) |
+| Estado | 8 | Guardan algo que dura más que quien lo apunta |
+| Sistema | 35 | Una llamada al sistema, y se quedan |
+| Se puede partir | 20 | Lo que falta: el planificador de tareas, que necesita enteros atómicos y bloques con varios dueños (D16, C07), y leer líneas de la consola |
 | Cifrado | 3 | Las del sistema |
 
 El cifrado no se escribe en Nexo: el roadmap (§6.7) prohíbe la criptografía improvisada, y D16 §12, que lo propone, está sin aprobar y
@@ -381,8 +381,6 @@ pide algo mantenido y auditado que no existe.
 | `mock_id` | prelude | Estado | Igual |
 | `mock_log` | prelude | Estado | Igual |
 | `mock_next` | prelude | Estado | Recursos de mentira para las pruebas del lenguaje |
-| `net_calm` | net | Estado | Apunta que la conexión es de una tarea. Puede ser un campo de Nexo |
-| `net_times` | net | Estado | Apunta los plazos en la conexión. Puede ser un campo de Nexo |
 | `app_interrupt` | http | Sistema | Ctrl+C y la señal de terminar |
 | `cli_arg` | cli | Sistema | Un argumento de los que se dieron al programa, en bytes |
 | `console_write` | console | Sistema | Escribir, con el mismo búfer que `Print` |
@@ -400,31 +398,26 @@ pide algo mantenido y auditado que no existe.
 | `fs_remove` | fs | Sistema | Borra un archivo |
 | `fs_remove_dir` | fs | Sistema | Quita una carpeta vacía |
 | `mock_env` | prelude | Sistema | Lee una variable del entorno, para esas pruebas |
-| `net_admit` | net | Sistema | Recoger una conexión que ha llegado |
-| `net_port` | net | Sistema | Preguntar el puerto que tocó |
-| `net_shut_write` | net | Sistema | Avisar de que no se escribe más |
+| `net_accept` | net | Sistema | Recoge una conexión que ha llegado, y desde dónde |
+| `net_any` | net | Sistema | Lo mismo en varias a la vez |
+| `net_find` | net | Sistema | Las direcciones de un equipo por su nombre |
+| `net_handle` | net | Sistema | El número con que el sistema conoce una conexión, para `net_any` |
+| `net_listen` | net | Sistema | Abre un puerto en una dirección |
+| `net_open` | net | Sistema | Empieza a conectar con una dirección |
+| `net_opened` | net | Sistema | Si ya conectó, o por qué no |
+| `net_port` | net | Sistema | Pregunta el puerto que tocó |
+| `net_receive` | net | Sistema | Lo que haya llegado. Si va cifrada, ya descifrado |
+| `net_send` | net | Sistema | Envía lo que quepa de una lista. Si va cifrada, lo cifra antes |
+| `net_send_text` | net | Sistema | Lo mismo de un texto, sin copiarlo antes a una lista |
+| `net_shut_write` | net | Sistema | Avisa de que no se escribe más |
+| `net_wait` | net | Sistema | Espera a que se pueda leer o escribir en una conexión |
 | `system_windows` | prelude | Sistema | En qué sistema está. Lo usan las rutas |
 | `task_clock` | http, task | Sistema | El mismo reloj que usa la espera de tareas |
 | `test_dir` | test | Sistema | La carpeta que `nexo test` da a cada prueba |
-| `time_ticks` | time | Sistema | El reloj que no retrocede |
+| `time_ticks` | net, time | Sistema | El reloj que no retrocede |
 | `time_unix_millis` | time | Sistema | La hora |
 | `console_read_line` | console | Se puede partir | Leer un trozo es del sistema. Separar líneas, quitar el BOM y mirar el UTF-8 puede ser Nexo |
-| `net_accept` | net | Se puede partir | Es `net_admit` esperando |
-| `net_connect` | net | Se puede partir | Es `net_dial` esperando. Probar cada dirección con su plazo puede ser Nexo |
-| `net_dial` | net | Se puede partir | Buscar el equipo y empezar a conectar son del sistema. Leer direcciones escritas con números puede ser Nexo |
-| `net_dialed` | net | Se puede partir | Preguntar si ya conectó es del sistema. Pasar a la siguiente dirección puede ser Nexo |
-| `net_drain` | net | Se puede partir | Vacía el búfer: igual |
-| `net_finish` | net | Se puede partir | Avisar es del sistema. Descartar un rato lo que llegue puede ser Nexo |
-| `net_listen` | net | Se puede partir | Abrir el puerto es del sistema. Probar cada dirección del equipo puede ser Nexo |
-| `net_next` | net | Se puede partir | Recoger conexiones es del sistema. Guardar las calladas y cerrar las que tardan puede ser Nexo |
-| `net_peek` | net | Se puede partir | Mira si hay algo en el búfer: igual |
-| `net_read_line` | net | Se puede partir | Recibir un trozo es del sistema. El búfer, separar la línea, su límite y el UTF-8 puede ser Nexo |
-| `net_some` | net | Se puede partir | Da lo que haya en el búfer: igual |
-| `net_take` | net | Se puede partir | Igual, por número de bytes |
-| `net_taken` | net | Se puede partir | Da lo que juntó `net_take`: sobra cuando el búfer sea Nexo |
-| `net_watch` | net | Se puede partir | Esperar a varias conexiones a la vez es del sistema. Apuntar cuál espera cada tarea puede ser Nexo |
-| `net_write` | net | Se puede partir | Es la misma que `net_write_bytes` con otro tipo: basta una |
-| `net_write_bytes` | net | Se puede partir | Enviar un trozo es del sistema. Seguir hasta que esté todo puede ser Nexo |
+| `net_watch` | net | Se puede partir | Apunta en el planificador qué conexión espera una tarea. Va con `task_open` |
 | `task_alarm` | http, task | Se puede partir | El planificador, igual que `task_open` |
 | `task_close` | task | Se puede partir | El planificador, igual que `task_open` |
 | `task_current` | http, task | Se puede partir | El planificador, igual que `task_open` |

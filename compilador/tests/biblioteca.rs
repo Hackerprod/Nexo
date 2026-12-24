@@ -160,7 +160,7 @@ fn text_externals_match() {
         calls.push(("text_append", vec![s(text), s(&texts[(n * 7 + 3) % texts.len()])]));
         calls.push(("text_room", vec![s(text), Ext::Int(n as i64 * 100 - 5)]));
         // Entero, y sin su primer byte: a menudo ya no es UTF-8.
-        for from in [0, 1, -1, 99] { calls.push(("text_add_bytes", vec![s("ya "), Ext::Bytes(text.bytes().collect()), Ext::Int(from), Ext::Int(text.len() as i64 - n as i64 % 2)])); }
+        for from in [0, 1] { calls.push(("text_add_bytes", vec![s("ya "), Ext::Bytes(text.bytes().skip(from).collect())])); }
     }
     for x in [0.0, -0.0, 0.1, -2.5, 5e-324, f64::MAX, f64::INFINITY] {
         calls.push(("f64_bits", vec![Ext::Float(x)]));
@@ -406,7 +406,7 @@ fn file_calls(root: &Path) -> Vec<Call> {
     let mut calls: Vec<Call> = vec![
         // Sin nada abierto.
         ("file_read", vec![it(), Ext::Int(10), raw(b"queda")]),
-        ("file_write", vec![it(), raw(b"x"), Ext::Int(0)]),
+        ("file_write", vec![it(), raw(b"x")]),
         ("dir_next", vec![it(), raw(b"queda")]),
         ("file_open", vec![p("no.txt"), Ext::Int(0), code.clone()]),
         ("fs_make_dir", vec![p("a/b")]),
@@ -415,9 +415,10 @@ fn file_calls(root: &Path) -> Vec<Call> {
         ("file_open", vec![p("a/ñandú 🙂.txt"), Ext::Int(1), code.clone()]),
         ("file_write_text", vec![it(), s("uno\r\ndós"), Ext::Int(0)]),
         ("file_write_text", vec![it(), s("uno\r\ndós"), Ext::Int(3)]),
-        ("file_write", vec![it(), raw(&[0, 255, 13, 10]), Ext::Int(1)]),
-        ("file_write", vec![it(), raw(&[0, 255]), Ext::Int(2)]),
-        ("file_write", vec![it(), raw(&[0, 255]), Ext::Int(-1)]),
+        ("file_write_text", vec![it(), s("uno"), Ext::Int(4)]),
+        ("file_write_text", vec![it(), s("uno"), Ext::Int(-1)]),
+        ("file_write", vec![it(), raw(&[0, 255, 13, 10])]),
+        ("file_write", vec![it(), raw(b"")]),
         ("file_open", vec![p("a/ñandú 🙂.txt"), Ext::Int(2), code.clone()]),
         ("file_write_text", vec![it(), s("al final"), Ext::Int(0)]),
         ("file_open", vec![p("a/ñandú 🙂.txt"), Ext::Int(0), code.clone()]),

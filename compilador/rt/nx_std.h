@@ -94,6 +94,10 @@ static inline int nx_utf8_step(const unsigned char *p, int64_t left) {
 static inline bool nx_utf8_valid(const char *p, int64_t n) {
     int64_t at = 0;
     while (at < n) {
+        /* Lo normal es que casi todo sea ASCII: de ocho en ocho. */
+        uint64_t eight;
+        while (at + 8 <= n && (memcpy(&eight, p + at, 8), !(eight & 0x8080808080808080u))) at += 8;
+        if (at == n) break;
         int step = nx_utf8_step((const unsigned char *)p + at, n - at);
         if (!step) return false;
         at += step;
@@ -208,12 +212,11 @@ static inline nx_u8s nx_text_to_bytes(const nx_str *s) {
 }
 /* Añade bytes[from..to] si son UTF-8. Si no, no toca nada. */
 static inline void nx_text_append(nx_str *s, const nx_str *other);
-static inline bool nx_text_add_bytes(nx_str *out, const nx_u8s *bytes, int64_t from, int64_t to) {
+static inline bool nx_text_add_bytes(nx_str *out, nx_part bytes) {
     nx_str part = {0};
-    if (from < 0 || to < from || to > bytes->n) return false;
-    if (to == from) return true;
-    part.p = (const char *)bytes->p + from;
-    part.n = to - from;
+    if (!bytes.n) return true;
+    part.p = (const char *)bytes.p;
+    part.n = bytes.n;
     if (!nx_utf8_valid(part.p, part.n)) return false;
     nx_text_append(out, &part);
     return true;
@@ -653,7 +656,7 @@ static inline int64_t nx_file_put(const nx_res *r, const char *p, int64_t n, int
     int64_t put = nx_os_write((NxHandle)(intptr_t)(r->id - 1), p + from, n - from);
     return put < 0 ? nx_os_error() : put;
 }
-static inline int64_t nx_file_write(const nx_res *r, const nx_u8s *bytes, int64_t from) { return nx_file_put(r, (const char *)bytes->p, bytes->n, from); }
+static inline int64_t nx_file_write(const nx_res *r, nx_part bytes) { return nx_file_put(r, (const char *)bytes.p, bytes.n, 0); }
 static inline int64_t nx_file_write_text(const nx_res *r, const nx_str *text, int64_t from) { return nx_file_put(r, text->p, text->n, from); }
 
 static inline void nx_drop_RawDir(nx_res r) {

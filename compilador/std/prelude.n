@@ -263,7 +263,15 @@ extend String {
         var out = "";
         if count <= 0 or self.IsEmpty() { return out; }
         Room(edit out, self.ByteLen().SaturatingMul(count));
-        for i in 0..<count { edit out.Append(self); }
+        // Doblando se llega antes a un trozo grande, y ese se repite.
+        var block = self;
+        var times = 1;
+        while count >= 16 and times * 2 <= count and block.ByteLen() < 4096 {
+            block = block.Concat(block);
+            times *= 2;
+        }
+        for i in 0..<count / times { edit out.Append(block); }
+        edit out.Append(Cut(block, 0, self.ByteLen() * (count % times)));
         return out;
     }
     // Cambia cada `from` por `to`. Con `from` vacío no cambia nada.
@@ -288,14 +296,22 @@ extend String {
         return self.Changed(LowerOf);
     }
     fn Changed<F: Call(view I64) -> I64>(self: view, change: view F) -> String {
-        var out: Bytes = [];
         var at = 0;
+        // Lo del principio que no cambia, muchas veces todo, se deja como está.
+        while at < self.ByteLen() {
+            let scalar = self.ScalarAt(at);
+            if change(scalar) != scalar { break; }
+            at += WidthOf(scalar);
+        }
+        if at == self.ByteLen() { return self; }
+        var out: Bytes = [];
+        let same = Cut(self, 0, at);
         while at < self.ByteLen() {
             let scalar = self.ScalarAt(at);
             PushScalar(edit out, change(scalar));
             at += WidthOf(scalar);
         }
-        return out.ToText().Or("");
+        return same.Concat(out.ToText().Or(""));
     }
 
     // El carácter que empieza en `at`, que tiene que ser el principio de uno.
@@ -496,14 +512,47 @@ fn ReadI64(s: view String) -> Result<I64, I64> {
 // Datos que no son texto: una lista de números de 0 a 255, con todo lo que tiene un List.
 pub type Bytes = List<U8>;
 
-// Añade a `text` los bytes de `from` a `end` si son UTF-8. Si no, da falso y no toca nada.
-@extern("text_add_bytes") fn AddBytes(text: edit String, bytes: view Bytes, from: view I64, end: view I64) -> Bool;
+// Añade esos bytes a `text` si son UTF-8. Si no, da falso y no toca nada.
+@extern("text_add_bytes") fn AddBytes(text: edit String, bytes: view Slice<U8>) -> Bool;
+// Cuántos bytes hay antes de un carácter que ha quedado a medias al final.
+fn WholeChars(bytes: view Slice<U8>) -> I64 {
+    let size = Len(bytes);
+    for back in 1..=3 {
+        if back > size { break; }
+        let byte = bytes[size - back];
+        if byte >= 192 { return if back < (if byte >= 240 then 4 else if byte >= 224 then 3 else 2) then size - back else size; }
+        if byte < 128 { break; }
+    }
+    return size;
+}
+// Lo mismo con un texto que llega a trozos. En `broken` queda el carácter partido entre este y el siguiente: si al acabar hay
+// algo, tampoco es UTF-8.
+fn AddPart(text: edit String, broken: edit Bytes, part: view Slice<U8>) -> Bool {
+    let size = Len(part);
+    var at = 0;
+    if Len(broken) > 0 {
+        while at < size and Len(broken) < 4 and part[at] >= 128 and part[at] < 192 {
+            Push(edit broken, part[at]);
+            at += 1;
+        }
+        if at == size and WholeChars(broken) < Len(broken) { return true; }
+        if not AddBytes(edit text, broken) { return false; }
+        edit broken.Clear();
+    }
+    let end = WholeChars(part);
+    if end > at {
+        if not AddBytes(edit text, part[at..<end]) { return false; }
+        at = end;
+    }
+    for i in at..<size { Push(edit broken, part[i]); }
+    return true;
+}
 
 extend List<U8> {
     // El texto que forman, o Err(-9120) si no es UTF-8.
     pub fn ToText(self: view) -> Result<String, I64> {
         var text = "";
-        let good = AddBytes(edit text, self, 0, Len(self));
+        let good = AddBytes(edit text, self);
         if not good { return Err(-9120); }
         return Ok(text);
     }
@@ -998,7 +1047,7 @@ fn RawOf(bytes: view Bytes) -> String {
     let size = Len(bytes);
     for b in bytes { if b == 0 { return ""; } }
     var out = "";
-    if AddBytes(edit out, bytes, 0, size) { return out; }
+    if AddBytes(edit out, bytes) { return out; }
     var marked: Bytes = [];
     var at = 0;
     while at < size {
