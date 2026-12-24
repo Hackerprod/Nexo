@@ -393,8 +393,11 @@ fn both(src: &str, tmp: &Path, tag: &str) -> Result<bool, String> {
     let Some(a) = run(Command::new(NEXO).arg("run").arg(&file), tmp, tag) else { return Ok(false) };
     if a.2.is_none() || a.2 == Some(70) || a.1.contains("panicked") { return Err(format!("el intérprete se cae: {a:?}")); }
     let exe = tmp.join(tag).with_extension("exe");
-    let b = Command::new(NEXO).arg("build").arg(&file).arg("-o").arg(&exe).arg("--debug").output().unwrap();
-    if !b.status.success() { return Err(format!("no se construye: {}", String::from_utf8_lossy(&b.stderr).chars().take(2000).collect::<String>())); }
+    // El ejecutable comprueba además lo que `nexo check --costs` dice de cada instrucción.
+    let (p, r) = nexo::cost::compile(&file.to_string_lossy(), src, true);
+    let (p, r) = (p.map_err(|_| "ya no compila")?, r.ok_or("sin costes")?);
+    let o = nexo::toolchain::Options { output: exe.clone(), debug: true, links: p.links.clone(), ..Default::default() };
+    if let Err(e) = nexo::toolchain::build(&nexo::cgen::generate_audited(&p, &r.marks), &o) { return Err(format!("no se construye: {}", e.chars().take(2000).collect::<String>())); }
     let b = run(&mut Command::new(&exe), tmp, tag).ok_or("el ejecutable no acaba")?;
     if a != b { return Err(format!("intérprete {:?} {:?}\nejecutable {:?} {:?}\nsalidas {}", a.2, a.1, b.2, b.1.chars().take(3000).collect::<String>(), if a.0 == b.0 { "iguales".into() } else { let k = a.0.lines().zip(b.0.lines()).position(|(x, y)| x != y); format!("distintas desde la línea {k:?}: {:?} / {:?}", k.and_then(|k| a.0.lines().nth(k)), k.and_then(|k| b.0.lines().nth(k))) })); }
     Ok(a.2 == Some(0))

@@ -1,0 +1,15 @@
+promesa.n
+  1: `Une` puede reservar en 1 sitio; como mucho 1 reserva por llamada
+      2:12 llama a `Pega`, que puede unir textos en uno nuevo, en la línea 6
+      cumple `no_block`, `no_suspend`
+  5: `Pega` puede reservar en 1 sitio; como mucho 1 reserva por llamada
+      6:12 puede unir textos en uno nuevo
+      cumple `no_io`, `no_block`, `no_suspend`
+error[NX-E0412]: se promete `no_alloc` y llama a `Pega`, que reserva memoria en promesa.n:6
+  --> promesa.n:1:55
+  |
+1 | fn Une(a: view String, b: view String) -> String with no_alloc, no_io {
+  |                                                       ^^^^^^^^
+  = ayuda: quita `no_alloc`, o evita esa parte
+
+1 error

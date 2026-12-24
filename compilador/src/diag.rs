@@ -44,6 +44,9 @@ pub fn json(files: &[(String, String)], d: &Diag) -> String {
     )
 }
 
+/// Una lista JSON con todos los errores.
+pub fn json_list(files: &[(String, String)], list: &[Diag]) -> String { format!("[{}]", list.iter().map(|d| json(files, d)).collect::<Vec<_>>().join(",")) }
+
 pub fn quote(s: &str) -> String {
     let mut o = String::from("\"");
     for c in s.chars() {

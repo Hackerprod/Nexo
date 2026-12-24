@@ -1,5 +1,20 @@
 # Novedades de Nexo
 
+## 0.5 (en preparación)
+
+**Nuevo**
+
+- `nexo check programa.n --costs` dice en qué sitios puede reservar memoria cada función, a quién llama hasta llegar y qué
+  promesas de `with` cumple ya. Separa lo comprobado, lo que depende de los datos y lo que no se sabe. Con `--json`, para
+  otras herramientas. Está en `GUIA.md`, «Dónde reserva memoria cada función».
+- Imprimir un struct, un enum o una lista ya no reserva memoria. Usar una constante de texto, tampoco, y `no_alloc` lo sabe.
+
+**Corregido**
+
+- `parse.F64` y leer números de un JSON reservaban memoria sin decirlo. Ya no reservan.
+- `no_alloc` dejaba pasar las funciones de `std.fs` y `std.net` que preparan una ruta para el sistema, y
+  `text.FromBytes` y `text.FromScalars`. Ahora las rechaza: un programa que lo prometía no lo cumplía.
+
 ## 0.4
 
 Control de la memoria: tablas por columnas, regiones y arenas. Tus programas dan lo mismo que con la 0.3.

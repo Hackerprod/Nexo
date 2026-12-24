@@ -16,6 +16,7 @@ fuente .n -> lex -> parse (AST) -> check + lower (nombres, tipos, monomorfizaci�
 | `src/derive.rs`, `hooks.rs`, `constants.rs` | `@derive`, comportamiento propio de un tipo, constantes | lenguaje |
 | `src/split.rs`, `std/table.n` | Tablas por columnas | lenguaje |
 | `src/fmt.rs`, `naming.rs`, `rename.rs`, `contracts.rs` | `nexo fmt`, la convención de nombres, `--fix-names` y `--add-contracts` | herramientas |
+| `src/cost.rs` | `nexo check --costs`: dónde reserva cada función y con qué certeza | lenguaje |
 | `src/notes.rs` | A qué se refiere cada nombre escrito, dicho por el comprobador si se le pide | lenguaje |
 | `src/repl.rs`, `session.rs`, `lower/session.rs` | `nexo repl`: el texto y las órdenes; la sesión; su cuerpo en IR | herramientas |
 | `src/testing.rs`, `doc.rs`, `std/test.n` | `nexo test` y los ejemplos de la documentación | herramientas |
@@ -177,6 +178,14 @@ abiertas se sigue leyendo aunque ya haya un error, para que el resto de una func
 y cada constante contra ese resumen. El código que solo prepara un fallo no cuenta. `constants.rs` ejecuta cada
 constante con el intérprete, con un máximo de pasos, llamadas y memoria, y deja su valor como literal.
 
+## Costes
+
+`cost.rs` parte de los efectos de `own.rs` y añade qué se sabe de cada sitio: seguro, según los datos o desconocido. «Reserva
+siempre» es que todo camino hasta un `return` pasa por un sitio seguro; «como mucho N», que ninguno está en un bucle ni en
+una recursión. Una función genérica se cuenta por su definición (`Draft::points`), y aparte se dice con qué tipos reserva.
+**Quien añada una instrucción que reserve la pone en `effects_of` y en `cause`**: `generate_audited` escribe el programa de
+forma que cada instrucción compruebe al ejecutarse lo que se dijo de ella, y `tests/costes.rs` lo hace con todo el repositorio.
+
 ## Pruebas
 
 | Archivo | Qué comprueba |
@@ -186,6 +195,7 @@ constante con el intérprete, con un máximo de pasos, llamadas y memoria, y dej
 | `tests/pruebas.rs` | `nexo test`: qué encuentra, qué dice y cómo aísla |
 | `tests/consola.rs` | La consola da lo mismo que `nexo run`, y las sesiones de `tests/consola/` y de la guía |
 | `tests/fuzz.rs` | Programas al azar y programas estropeados, en los dos motores. `NEXO_FUZZ=5000` para más |
+| `tests/costes.rs` | Lo que dice `nexo check --costs`, contando las reservas de verdad |
 | `tests/comparar.rs`, `errores.rs`, `guia.rs` | Los dos motores, los mensajes y la guía |
 
 ## Hash estructural

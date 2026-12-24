@@ -123,6 +123,13 @@ pub fn lower_fn(c: &mut Checker, f: usize, args: &[T], id: F) -> R<Func> {
     let env = Env { names: c.env_of(owner), owner, args: full.clone(), open: args.iter().any(|a| c.types.has_param(*a)) };
     let ret = c.subst(sig.ret, owner, &full).unwrap();
     let mut name = format!("{}{}", c.fns[f].prefix, d.name.name);
+    // `Array<I64>.Push` y no `Array<T>.Push<I64>`: los primeros argumentos son los del tipo.
+    let mut args = args;
+    if !args.is_empty() && let Some(i) = c.methods.iter().position(|m| m.fns.get(&d.name.name) == Some(&f)) {
+        let (o, t) = (c.methods[i].owner, c.methods[i].ty);
+        let k = c.owners[o as usize].names.len();
+        if let Some(t) = c.subst(t, o, &full[..k]) { name = format!("{}.{}", c.tname(t), d.name.name); args = &args[k..]; }
+    }
     if !args.is_empty() { name = format!("{name}<{}>", args.iter().map(|a| c.tname(*a)).collect::<Vec<_>>().join(", ")); }
     let open = env.open;
     let mut l = Lower::new(c, module, Rc::new(env));
