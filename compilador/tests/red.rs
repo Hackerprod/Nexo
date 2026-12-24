@@ -283,6 +283,18 @@ fn final_many_times() {
     let base = format!("http://127.0.0.1:{}", door.local_addr().unwrap().port());
     std::thread::spawn(move || for c in door.incoming().flatten() { std::thread::spawn(|| answer(c)); });
     let e = engines(&source("tests/programas/red_final.n"));
+    let rust = |n: usize| for _ in 0..n {
+        let mut c = TcpStream::connect(base.trim_start_matches("http://")).unwrap();
+        c.set_nodelay(true).unwrap();
+        c.write_all(b"GET /final HTTP/1.1\r\nHost: a\r\nConnection: close\r\n\r\n").unwrap();
+        let mut out = String::new();
+        c.read_to_string(&mut out).unwrap();
+        assert!(out.ends_with("hasta el final"), "{out}");
+    };
+    let t = Instant::now(); rust(1000); println!("Rust solo: {:?} cada una", t.elapsed() / 1000);
+    let t = Instant::now(); std::thread::scope(|s| for _ in 0..12 { s.spawn(|| rust(1000)); }); println!("Rust, 12 a la vez: {:?} cada una", t.elapsed() / 1000);
+    for x in &e { let t = Instant::now(); Command::new(x.get_program()).args(x.get_args()).arg(&base).output().unwrap(); println!("Nexo solo: {:?} cada una", t.elapsed() / 3000); }
+    let t = Instant::now();
     std::thread::scope(|s| for i in 0..12 {
         let (base, e) = (&base, &e[i % 2]);
         s.spawn(move || {
@@ -290,4 +302,5 @@ fn final_many_times() {
             println!("{i}: {}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
         });
     });
+    println!("Nexo, 12 a la vez: {:?} cada una", t.elapsed() / 3000);
 }
