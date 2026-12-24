@@ -1,5 +1,32 @@
 # Novedades de Nexo
 
+## Siguiente versión (en preparación)
+
+**Cambia**
+
+- Un programa que no pudo escribir toda su salida, por ejemplo porque el disco se llenó, termina con código 1 y lo dice. Antes
+  terminaba con 0 y dejaba un trozo que parecía bueno. No hay que cambiar nada. Un programa sin salida, como uno de ventanas, sigue
+  igual.
+
+**Lenguaje y biblioteca**
+
+- Con un campo abierto con `with`, o recorrido con `for edit`, los demás campos del mismo valor se pueden leer:
+  `with self.cuenta.Lock() as n { n += self.paso; }`. Antes había que copiarlos fuera.
+- `resultado.OrErr(otro)` cambia el error de un `Result`, como ya hacía con un `Option`.
+- Un servidor aguanta una avalancha de llamadas. Con 200 clientes de golpe, una de cada cien tardaba un segundo en Linux; ahora,
+  40 milésimas.
+
+**Errores más claros**
+
+- `edit` delante de un valor nuevo dice que hay que guardarlo antes.
+- Al llamar a una función que un tipo no tiene, `tls.Trust.Load(…)`, o a una variante que no existe, se dicen las que hay.
+- Abrir como principal un archivo que usa `super.` explica que hay que abrir el que lo carga.
+
+**Ejemplos**
+
+- Tres aplicaciones enteras en `ejemplos/validacion`: una orden, un servidor y una simulación, cada una en su versión sencilla y
+  en la que hace más. Las cifras están en `medidas/aplicaciones.md`.
+
 ## 0.6
 
 Varias cosas a la vez, HTTPS, letras, datos que no son texto y programas de cien mil líneas. Todo lo que la 0.5 aceptaba sigue
