@@ -77,6 +77,12 @@ impl Gen {
         }
         (!found.is_empty()).then(|| self.r.pick(&found).clone())
     }
+    /// Desde aquí, si `place` es una variable o algo suyo, nadie la cambia ni la mueve: hay que restar su `lock` después.
+    fn lend(&mut self, place: &str) -> Option<usize> {
+        let v = self.vars.iter().position(|v| place.split('.').next() == Some(&v.name))?;
+        self.vars[v].lock += 1;
+        Some(v)
+    }
     fn edits(&mut self, t: impl Fn(&T) -> bool) -> Option<usize> {
         let found: Vec<_> = (0..self.vars.len()).filter(|i| { let v = &self.vars[*i]; v.alive && v.var && v.lock == 0 && t(&v.ty) }).collect();
         (!found.is_empty()).then(|| *self.r.pick(&found))
@@ -102,7 +108,8 @@ impl Gen {
         }
         if deep > 0 && copy && self.r.chance(8) { let c = self.expr(&T::Bool, 0); let (a, b) = (self.expr(t, deep - 1), self.expr(t, deep - 1)); return format!("(if {c} then {a} else {b})"); }
         if deep > 0 && copy && self.r.chance(8) && let Some(xs) = self.read(&T::Arr(t.clone().into())) {
-            let i = self.expr(&I64, deep - 1); let d = self.expr(t, deep - 1);
+            let v = self.lend(&xs); let i = self.expr(&I64, deep - 1); if let Some(v) = v { self.vars[v].lock -= 1; }
+            let d = self.expr(t, deep - 1);
             return format!("Si({xs}.Get({i}), {d})");
         }
         match t {
@@ -167,7 +174,7 @@ impl Gen {
 
     fn call(&mut self, i: usize, deep: usize) -> Option<String> {
         let params = self.funs[i].params.clone();
-        let (mut locked, mut args) = (vec![], vec![]);
+        let (mut locked, mut lent, mut args) = (vec![], vec![], vec![]);
         // Lo que se presta para cambiar no puede aparecer en otro argumento.
         let mut edit = vec![None; params.len()];
         for (k, (m, t)) in params.iter().enumerate() {
@@ -177,12 +184,16 @@ impl Gen {
             }
         }
         for (k, (m, t)) in params.iter().enumerate() {
-            args.push(match m {
+            let arg = match m {
                 Mode::Edit => format!("edit {}", self.vars[edit[k].unwrap()].name),
                 Mode::View => match self.read(t) { Some(p) if self.r.chance(60) || !self.copy(t) => p, _ => self.expr(t, deep) },
                 Mode::Move => self.expr(t, deep),
-            });
+            };
+            // Lo que se presta para leer no lo pueden cambiar ni mover los argumentos que van detrás.
+            if *m == Mode::View { lent.extend(self.lend(&arg)); }
+            args.push(arg);
         }
+        for v in lent { self.vars[v].lock -= 1; }
         for v in locked { self.vars[v as usize].lock -= 100; }
         Some(format!("{}({})", self.funs[i].name, args.join(", ")))
     }

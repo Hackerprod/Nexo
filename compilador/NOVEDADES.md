@@ -55,7 +55,7 @@ Varias cosas a la vez, letras, datos que no son texto, bits, y listas y mapas co
 **Programas grandes**
 
 - `nexo build --debug` compila un programa grande por partes, varias a la vez, y guarda lo ya compilado: tras un cambio solo se
-  vuelve a compilar lo que toca. Con cien mil líneas, de 49 segundos a 10 la primera vez y a 3 las siguientes. Está al
+  vuelve a compilar lo que toca. Con cien mil líneas, de 36 segundos a 10 la primera vez y a 3 las siguientes. Está al
   principio de la guía.
 - `nexo check` tarda menos de la mitad en un programa así, y una lista con decenas de miles de valores ya no lo atasca.
 - `--times`, con `nexo check` o `nexo build`, dice cuánto ha tardado cada parte y la memoria usada.
