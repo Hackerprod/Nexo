@@ -1168,7 +1168,11 @@ impl<'c> Lower<'c> {
                 let tr = self.c.lang.index;
                 if self.c.items(v.ty).is_none() && !self.c.trait_args(v.ty, tr).is_empty() { return self.operate(tr, v, Some(i), e.span, e.span); }
                 if let (Some(el), ExprKind::Range { lo, hi, inclusive }) = (self.c.items(v.ty), &i.kind) { return self.slice(v, el, lo, hi, *inclusive, e.span); }
-                if self.c.raw_of(v.ty).is_some() { self.trusted(e.span, "mirar dentro de un bloque")?; return self.element(v, i, snapshot); }
+                if let Some(el) = self.c.raw_of(v.ty) {
+                    self.trusted(e.span, "mirar dentro de un bloque")?;
+                    if let ExprKind::Range { lo, hi, inclusive } = &i.kind { return self.slice(v, el, lo, hi, *inclusive, e.span); }
+                    return self.element(v, i, snapshot);
+                }
                 let Some(_) = self.c.items(v.ty) else {
                     let d = self.diag(b.span, "NX-E0102", format!("`{}` no se puede indexar", self.n(v.ty)));
                     return Err(if self.is_table(v.ty) || self.is_view(v.ty) { d.help("la fila `i` es `tabla.Row(i)`") } else if v.ty == STRING { d.help("`texto.Graphemes()` da la lista de sus letras, y `texto.SliceBytes(a, b)` corta contando bytes") } else { self.instead(d, v.ty, &[("Get", "su elemento es `x.Get(i)`, un `Option`")]) });

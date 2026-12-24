@@ -190,6 +190,8 @@ pub enum RawOp {
     Init,
     /// Saca el valor de un sitio. Fallo si no tiene.
     Take,
+    /// Comprueba que desde el primero hasta el segundo, sin incluirlo, todos los sitios tienen valor. Fallo si no.
+    Span,
     /// El número que le puso quien lo dio con `Mark`; si no, 0.
     Source,
     Mark,

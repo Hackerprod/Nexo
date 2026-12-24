@@ -431,7 +431,7 @@ impl<'p> Machine<'p, '_> {
                     let (at, _) = self.place(&f, func, p)?;
                     let get = |o: &Opnd| match o { Opnd::Const(Const::Int(x)) => *x as usize, Opnd::Local(x) => int(unsafe { &*l(x) }) as usize, _ => unreachable!("límite") };
                     // SAFETY: los límites se comprobaron antes, y lo que se mira no se mueve mientras exista la vista.
-                    let first = match unsafe { &mut *at } { V::A(items) => items.as_mut_ptr(), V::W(p, _) => *p, _ => std::ptr::null_mut() };
+                    let first = match unsafe { &mut *at } { V::A(items) => items.as_mut_ptr(), V::W(p, _) => *p, V::M(b) => b.first(), _ => std::ptr::null_mut() };
                     set!(d, V::W(first.wrapping_add(get(a)), get(n)))
                 }
                 // El struct montado vive en el propio local.
@@ -921,6 +921,7 @@ impl<'p> Machine<'p, '_> {
             RawOp::Filled => V::I(b.filled()),
             RawOp::Init => { let i = n(); let v = ops.next().expect("operando"); if let Err(m) = b.init(i, v) { return fail(m); } V::I(0) }
             RawOp::Take => match b.take(n()) { Ok(v) => v, Err(m) => return fail(m) },
+            RawOp::Span => { let (a, z) = (n(), n()); if let Err(m) = b.span(a, z) { return fail(m); } V::I(0) }
             RawOp::Source => V::I(b.source),
             RawOp::Mark => { let k = n(); if b.cap > 0 { b.source = k; } V::I(0) }
             RawOp::Disown => V::I(self.loose.borrow_mut().add(b)),

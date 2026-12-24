@@ -36,6 +36,7 @@ impl Gen<'_> {
                 format!("if(NX_UNLIKELY(({i})!={p}.n||({i})>={p}.c||NX_RAW({p}.p)->loose))nx_raw_put({at},{p}.p,&{p}.n,{p}.c,sizeof({c}),{i});else {p}.n++;{p}.p[{i}]={};{}{d}=0;", v.text, self.emptied(&v))
             }
             RawOp::Take => { let i = n(self, 0); format!("if(NX_UNLIKELY(({i})!={p}.n-1||({i})<0||NX_RAW({p}.p)->loose))nx_raw_out({at},{p}.p,&{p}.n,{p}.c,sizeof({c}),{i});else {p}.n--;{d}={p}.p[{i}];") }
+            RawOp::Span => { let (a, z) = (n(self, 0), n(self, 1)); format!("if(NX_UNLIKELY(({a})<0||({z})<({a})||({z})>{p}.n))nx_raw_span({at},{p}.p,{p}.n,{p}.c,{a},{z});{d}=0;") }
             RawOp::Source => format!("{d}={p}.p?NX_RAW({p}.p)->source:0;"),
             RawOp::Mark => { let k = n(self, 0); format!("if({p}.p)NX_RAW({p}.p)->source={k};{d}=0;") }
             RawOp::Offset(i) => { let at = offset(&self.p.types, t, i); format!("NX_SAME_SIZE(offsetof({c},f{i}),{at});{d}={at};") }

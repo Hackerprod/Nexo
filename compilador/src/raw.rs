@@ -149,6 +149,12 @@ impl<V: Default> Inner<V> {
         self.lead.set(self.lead.get().min(k));
         Ok(std::mem::take(&mut self.slots[k]))
     }
+    /// ¿Tienen valor todos los sitios de `a` a `z`, sin incluirlo?
+    pub fn span(&self, a: i64, z: i64) -> Result<(), String> {
+        if a < 0 || z < a || z > self.cap { return Err(format!("porción {a}..<{z} fuera del bloque (capacidad {})", self.cap)); }
+        match (a..z).find(|i| !self.is_live(*i)) { Some(i) => Err(self.empty(i)), None => Ok(()) }
+    }
+    pub fn first(&mut self) -> *mut V { self.slots.as_mut_ptr() }
     fn empty(&self, i: i64) -> String {
         if i < 0 || i >= self.cap { format!("sitio {i} fuera del bloque (capacidad {})", self.cap) } else { format!("el sitio {i} está vacío") }
     }

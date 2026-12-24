@@ -77,6 +77,14 @@ static nx_i64 nx_raw_gap(const nx_raw_head* h, nx_i64 c, nx_i64 i) {
   while (k > 0) { if (i >= size[k]) return c; k--; i = (i << 6) + nx_raw_ones(rows[k][i]); }
   return i < c ? i : c;
 }
+/* De `a` a `z`, sin incluirlo, ¿tienen todos valor? */
+static NX_COLD void nx_raw_span(nx_u64 at, const void* p, nx_i64 n, nx_i64 c, nx_i64 a, nx_i64 z) {
+  nx_i64 k;
+  if (a < 0 || z < a || z > c) { char b[128]; snprintf(b, sizeof b, "porción %lld..<%lld fuera del bloque (capacidad %lld)", (long long)a, (long long)z, (long long)c); nx_fail(at, b); }
+  if (a == z || z <= n) return;
+  k = a < n ? n : NX_RAW(p)->loose ? nx_raw_gap(NX_RAW(p), c, a) : a;
+  if (k < z) nx_fail_raw(at, k, c);
+}
 /* Cambia el número de sitios, con los valores donde estaban. */
 static NX_COLD nx_bool nx_raw_resize(nx_u64 at, void** p, nx_i64* n, nx_i64* c, size_t each, nx_i64 count) {
   nx_raw_head *h, *g; void* q; nx_i64 m, cap, last = *n;

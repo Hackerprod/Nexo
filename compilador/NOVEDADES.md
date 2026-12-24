@@ -25,15 +25,6 @@
   una millonésima de segundo en un texto corto. En `nexo run`, que interpreta la biblioteca como el resto del programa, trabajar con texto es
   de 10 a 100 veces más lento que antes: 25 millonésimas por partir una línea en palabras. Para mucho texto, `nexo build`.
 - Leer una lista constante de números o textos no reserva memoria ni la crea cada vez.
-
-**Arreglado**
-
-- Con `executor: migrable`, dos tareas que añadían texto a copias del mismo `String` podían escribir una encima de la otra.
-- Una función o un método de la biblioteca que mira una parte de una lista, `xs[a..<b].IndexOf(x)`, y `for x in xs[a..<b]` ya no la
-  copian: mientras tanto `xs` no se puede cambiar. Arreglo: guarda antes la parte, `let parte = xs[a..<b];`.
-
-**Lenguaje y biblioteca**
-
 - **`Array<T, length: N>`**, con N elementos dentro del propio valor: ni crece ni reserva memoria. `let m: Array<F64, length: 9> = […]`
   tiene que llevar justo nueve. `core.FillArray`, `core.MakeArray` y `core.CopyArray` lo crean sin escribirlos. Una matriz de 3 por 3
   se multiplica nueve veces más rápido que con una lista. Va y viene de JSON.
@@ -43,6 +34,17 @@
 - Los métodos que no cambian cuántos elementos hay, como `Sort` o `Map`, valen también para un `Array` y para una parte:
   `edit xs[0..<10].Sort()`.
 - Un programa que se queda sin pila con valores grandes lo dice y no se cae.
+- **`std.atomic`**: un número que cambian varias tareas a la vez, en varios hilos, sin abrir nada: `let vistos = atomic.New(0)` y
+  `vistos.FetchAdd(1)`. También con un sitio de un bloque. Guía: «Varias cosas a la vez».
+- En la memoria a mano, `b[0..<n]` da un `Slice` de esos sitios, `mem.Disown` y `mem.Adopt` dejan que un bloque tenga varios dueños, y
+  `mem.OffsetOf<T>("campo")` dice dónde empieza un campo.
+- Una constante que lleve un `task.Mutex` se rechaza diciendo por qué. Antes decía que el valor era demasiado grande.
+
+**Arreglado**
+
+- Con `executor: migrable`, dos tareas que añadían texto a copias del mismo `String` podían escribir una encima de la otra.
+- Una función o un método de la biblioteca que mira una parte de una lista, `xs[a..<b].IndexOf(x)`, y `for x in xs[a..<b]` ya no la
+  copian: mientras tanto `xs` no se puede cambiar. Arreglo: guarda antes la parte, `let parte = xs[a..<b];`.
 
 ## 0.7
 

@@ -18,7 +18,7 @@ fuente .n -> lex -> parse (AST) -> check + lower (nombres, tipos, monomorfizaci�
 | `src/lower/slices.rs` | `Slice`: crear una vista, sus límites y lo que deja prestado | lenguaje |
 | `src/lower/numbers.rs` | Métodos de los números: `Try`, `Wrapping`, `Saturating`, conversiones y bits | lenguaje |
 | `std/shared.n`, `std/persistent.n` | `Shared` y lo que se construye con él. En la IR, `TyDef::Shared`, `Unique` y `Alone` | lenguaje |
-| `src/raw.rs`, `lower/raw.rs`, `cgen/raw.rs`, `rt/nx_raw.h`, `std/mem.n`, `std/alloc.n` | Bloques de memoria sin iniciar y asignadores | lenguaje |
+| `src/raw.rs`, `lower/raw.rs`, `cgen/raw.rs`, `rt/nx_raw.h`, `std/mem.n`, `std/alloc.n`, `std/atomic.n` | Bloques de memoria sin iniciar, asignadores y enteros atómicos | lenguaje |
 | `src/split.rs`, `std/table.n` | Tablas por columnas | lenguaje |
 | `src/fmt.rs`, `naming.rs`, `rename.rs`, `contracts.rs` | `nexo fmt`, la convención de nombres, `--fix-names` y `--add-contracts` | herramientas |
 | `src/cost.rs` | `nexo check --costs`: dónde reserva cada función y con qué certeza | lenguaje |
@@ -325,10 +325,17 @@ reparto está escrito en Nexo, en `std/task.n`.
 - `mem.RawAllocation<T>` es un tipo del compilador, `TyDef::Raw`, y todo lo que se hace con él es una instrucción, `Inst::Raw`, con
   su `RawOp`. `raw.rs` traduce el nombre de cada `@extern` a la suya y guarda los bloques del intérprete, con los mismos textos de
   fallo que `nx_raw.h`.
-- En C un bloque es como una lista, `{p, n, c}`: `n` son los sitios llenos seguidos desde el primero. Así `b[i]` con `i < n` cuesta
-  lo mismo que en una lista. Los llenos que van sueltos detrás se apuntan en un mapa de bits que está tras los valores, y
-  pasan a contar en `n` cuando se llena el hueco. Delante de los valores hay una cabecera con la dirección que dio `malloc`,
-  cuántos hay sueltos, la alineación y la marca del asignador. Un bloque sin sitios no tiene memoria.
+- En C un bloque es como una lista, `{p, n, c}`: `n` son siempre los sitios llenos seguidos desde el primero. Así `b[i]` cuesta lo mismo
+  que en una lista, y el compilador de C quita la comprobación de un bucle hasta `Filled`. Los llenos que van sueltos detrás se
+  apuntan en un mapa de bits que está tras los valores, con una fila encima por cada 64 sitios: encontrar el siguiente hueco mira una
+  o dos palabras por fila. Mientras no hay sueltos los bits no se tocan. Delante de los valores hay una cabecera con la dirección
+  que dio `malloc`, cuántos hay sueltos, la alineación y la marca del asignador. Un bloque sin sitios no tiene memoria.
+- `b[a..<z]` donde se espera un `Slice` es `RawOp::Span`, que comprueba que están todos llenos, y después `Inst::Slice`.
+- Un bloque sin dueño (`Disown`) vive en una ficha que no se mueve ni se devuelve nunca. `RawHandle` es la dirección de la ficha y su
+  edad, que cambia cada vez que se recupera. `View` y `Edit` son Nexo: piden prestado el bloque (`Lend`), llaman a la función y lo
+  devuelven (`Return`). `open` cuenta cuántos lo miran, o vale -1 si alguien lo cambia, y se cambia de forma atómica.
+- Un `atomic.Atomic<T>` es un `task.Mutex<T>` que no se abre: su entero se cambia con `AtomAdd` y las demás. Sin varios hilos
+  (`NX_ATOMIC`) son operaciones normales. En el intérprete, siempre.
 - `lower/raw.rs` decide dónde se puede: las funciones de `std.mem` que nombran `RawAllocation` y mirar `b[i]` piden un `unsafe mod`
   o la biblioteca (NX-E1601). No se pueden usar como valor, porque una closure se saltaría esa pregunta.
 - `hooks.rs`: `prune` quita los cierres de un enum por el camino de una variante que no guarda nada, para que un asignador

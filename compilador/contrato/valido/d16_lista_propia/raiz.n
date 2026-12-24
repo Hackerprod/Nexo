@@ -19,15 +19,33 @@ unsafe mod lista;
 use std.alloc;
 use std.mem;
 
-struct Aviso { n: I64; }
-impl Resource for Aviso { fn Close(self: edit) { Print("cierra {self.n}"); } }
+struct Aviso {
+    n: I64;
+}
+
+impl Resource for Aviso {
+    fn Close(self: edit) {
+        Print("cierra {self.n}");
+    }
+}
 
 fn Main() {
     var xs = lista.Nueva<I64, alloc.Heap>(alloc.Heap());
-    for i in 0..<10 { edit xs.Push(i * i); }
+    for i in 0..<10 {
+        edit xs.Push(i * i);
+    }
     Print("{xs.Len()} {xs.Get(9)}");
     var ys = lista.Nueva<Aviso, alloc.Budget>(alloc.NewBudget(8 * mem.SizeOf<Aviso>()));
-    for i in 0..<6 { edit ys.Push(Aviso(i)); }
-    match edit ys.Pop() { Some(a) => { Print("fuera {a.n}"); }, None => { } }
-    for i in 0..<4 { Print(edit ys.TryPush(Aviso(100 + i))); }
+    for i in 0..<6 {
+        edit ys.Push(Aviso(i));
+    }
+    match edit ys.Pop() {
+        Some(a) => {
+            Print("fuera {a.n}");
+        },
+        None => {}
+    }
+    for i in 0..<4 {
+        Print(edit ys.TryPush(Aviso(100 + i)));
+    }
 }

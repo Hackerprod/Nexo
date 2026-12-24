@@ -1,0 +1,9 @@
+// D16 C05 y T18. El número de un bloque sin dueño no lleva a otro hilo lo que no puede ir.
+//! NX-E1109 `Usar(h)`
+use std.mem;
+use std.task;
+@link("m") unsafe mod panel;
+
+async fn Usar(h: move mem.RawHandle<panel.Panel>) -> I64 { return 1; }
+async fn Caso(h: move mem.RawHandle<panel.Panel>) { region r(capacity: 0, executor: migrable) { let t = r.Spawn(Usar(h)); await move t; } }
+fn Main() { }

@@ -1,0 +1,16 @@
+// D16 C03. Dónde empieza cada campo, con los huecos que pide la alineación.
+//> 0 4 8 16
+//> 24
+use std.mem;
+
+struct Mezcla {
+    a: U8;
+    b: I32;
+    c: U8;
+    d: I64;
+}
+
+fn Main() {
+    Print("{mem.OffsetOf<Mezcla>("a")} {mem.OffsetOf<Mezcla>("b")} {mem.OffsetOf<Mezcla>("c")} {mem.OffsetOf<Mezcla>("d")}");
+    Print(mem.SizeOf<Mezcla>());
+}
