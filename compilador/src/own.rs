@@ -217,6 +217,7 @@ pub fn closing(c: &mut Checker, t: T, seen: &mut Vec<T>, to: &mut Vec<Node>) -> 
         // No se sabe hasta dónde llegó ni qué tiene abierto.
         Ty::Future(..) => return ANY,
         Ty::List(e) => vec![e],
+        Ty::Adt(..) if c.is_slice(t) => return 0,
         Ty::Closure(i) => c.closures[i].caps.iter().filter(|x| x.1 == CapMode::Own).map(|x| x.2).collect(),
         Ty::Gen(g, _) => c.funcs.get(g as usize).and_then(Option::as_ref).map_or(vec![], |f| f.locals.iter().filter(|l| !l.is_ref).map(|l| l.ty).collect()),
         Ty::Adt(a, args) => {
@@ -535,6 +536,7 @@ fn reaches(c: &mut Checker, t: T, new: bool) -> bool {
             Ty::List(_) => true,
             Ty::Param(..) | Ty::Assoc { .. } | Ty::Dyn(_) => c.call_rest(t).copy & ALLOC == 0,
             Ty::Adt(a, _) if Some(a) == c.special.shared => new,
+            Ty::Adt(..) if c.is_slice(t) => false,
             Ty::Adt(a, args) => (0..c.adts[a].parts.len()).any(|v| c.parts(a, &args, v).into_iter().any(|p| go(c, p, new, seen))),
             Ty::Closure(i) => c.closures[i].caps.clone().into_iter().any(|(_, m, t)| m == CapMode::Own && go(c, t, new, seen)),
             _ => false,

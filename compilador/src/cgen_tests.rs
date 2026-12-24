@@ -80,19 +80,21 @@ fn random_program(seed:u64)->Program{
  // 0..8 enteros, 8 F32, 9 F64, 10 Bool, 11 Unit, 12 String, 13.. compuestos
  let mut types:Vec<TyDef>=INTS.iter().map(|k|TyDef::Int(*k)).collect();
  types.extend([TyDef::F32,TyDef::F64,TyDef::Bool,TyDef::Unit,TyDef::String]);
- for i in 0..6u32{
+ for i in 0..8u32{
   let mut pick=||r.next(types.len()) as T;
   let (a,b,c)=(pick(),pick(),pick());
-  types.push(match i%3{
+  types.push(match i%4{
    0=>TyDef::List(a),
+   3=>TyDef::Array(b,u64::from(i/4)*2+1),
    1=>TyDef::Struct{name:format!("m.S{i}<x>"),fields:vec![("a".into(),a),("b".into(),b)],close:false},
    _=>TyDef::Enum{name:format!("E{i}"),variants:vec![("Nada".into(),vec![]),("Uno".into(),vec![a]),("Dos".into(),vec![b,c])],close:false},
   });
  }
  let mut g=Builder{r,types,locals:vec![],code:vec![]};
  // List duplicado = mismo tipo con otro índice: no rompe nada, cada uno tiene su struct.
+ let made=g.types.len();
  for _ in 0..10{
-  let t=g.r.next(g.types.len()) as T;
+  let t=g.r.next(made) as T;
   let a=g.make(t,0);
   g.code.push(Inst::Print(Place::local(a)));
   let b=if g.r.next(2)==0{g.make(t,0)}else{let b=g.local(t);g.code.push(Inst::Copy(b,Place::local(a)));b};
@@ -114,6 +116,15 @@ fn random_program(seed:u64)->Program{
    let at=Place{base:a,proj:vec![Proj::Index(Opnd::Local(i))]};
    let v=g.make(e,1);g.code.push(Inst::Drop(at.clone()));g.code.push(Inst::Store(at.clone(),Opnd::Local(v)));
    g.code.push(Inst::Print(at));g.code.push(Inst::Print(Place::local(a)));
+  }
+  // Una vista de lo mismo, entera o sin el primero, se lee igual en los dos.
+  if let TyDef::List(e)|TyDef::Array(e,_)=g.types[t as usize].clone(){
+   g.types.push(TyDef::Slice(e));let st=g.types.len() as T-1;
+   let n=g.local(3);g.code.push(Inst::Len(n,Place::local(a)));
+   let s=g.local(st);g.code.push(Inst::Slice(s,Place::local(a),Opnd::Const(Const::Int(0)),Opnd::Local(n)));
+   for i in [Inst::Print(Place::local(s))]{g.code.push(i);}
+   let h=g.local(7);g.code.push(Inst::Hash(h,Place::local(s)));g.code.push(Inst::Print(Place::local(h)));
+   if let TyDef::Array(_,k)=g.types[t as usize]{let u=g.local(st);g.code.push(Inst::Slice(u,Place::local(s),Opnd::Const(Const::Int(1)),Opnd::Const(Const::Int(i128::from(k)-1))));g.code.push(Inst::Print(Place::local(u)));let x=g.local(3);g.code.push(Inst::Cmp(x,Place::local(s),Place::local(u)));g.code.push(Inst::Print(Place::local(x)));}
   }
   let text=g.local(12);g.code.push(Inst::Format(text,Place::local(b)));
   let joined=g.local(12);g.code.push(Inst::Concat(joined,vec![Place::local(text),Place::local(text)]));
@@ -138,6 +149,7 @@ impl Builder{
    TyDef::Unit=>Box::new(|l|Inst::Const(l,Const::Unit)),
    TyDef::String=>{let v=["","a","ñandú","b\"\\\n","??/ trigrafo"][self.r.next(5)].to_owned();Box::new(move|l|Inst::Const(l,Const::Str(v)))}
    TyDef::List(e)=>{let n=if depth>2{0}else{self.r.next(4)};let v=parts(self,&vec![e;n]);Box::new(move|l|Inst::MakeList(l,v))}
+   TyDef::Array(e,n)=>{let v=parts(self,&vec![e;n as usize]);Box::new(move|l|Inst::MakeStruct(l,v))}
    TyDef::Struct{fields,..}=>{let v=parts(self,&fields.iter().map(|f|f.1).collect::<Vec<_>>());Box::new(move|l|Inst::MakeStruct(l,v))}
    TyDef::Enum{variants,..}=>{let i=self.r.next(3);let v=parts(self,&variants[i].1);Box::new(move|l|Inst::MakeEnum(l,i as u32,v))}
    _=>unreachable!(),

@@ -37,6 +37,17 @@ pub enum Option<T> { None, Some(T) }
 @derive(Format, PartialEq, Order, Hash)
 pub enum Result<T, E> { Ok(T), Err(E) }
 
+// `Array<T, length: 4>`: cuatro elementos seguidos dentro del propio valor, ni uno más ni uno menos. No reserva memoria.
+// Se escribe `[a, b, c, d]` donde se espera uno, o se crea con `core.FillArray` y `core.MakeArray`.
+@derive(Format, PartialEq, Order, Hash)
+pub struct Array<T, length: I64> { items: T; }
+
+// `Slice<T>`: una vista de elementos que son de otro, sin copiarlos: de una lista, de un `Array` o de una parte suya.
+// Se recibe con `view` para leerlos o con `edit` para cambiarlos: `fn Suma(xs: view Slice<I64>)` vale para `Suma(xs)` y
+// `Suma(xs[1..<4])`. Mientras existe, nadie cambia lo que mira.
+@derive(Format, PartialEq, Order, Hash)
+pub struct Slice<T> { items: List<T>; }
+
 pub fn JoinLists<T: Copy>(a: view List<T>, b: view List<T>) -> List<T> with no_block, no_suspend, no_io {
     var out = a;
     for x in b { Push(edit out, x); }
@@ -491,22 +502,6 @@ extend List<T> {
         if index < 0 or index >= Len(self) { return None; }
         return Some(self[index]);
     }
-    pub fn First(self: view) -> Option<T> with no_block, no_suspend, no_io where T: Copy { return self.Get(0); }
-    pub fn Last(self: view) -> Option<T> with no_block, no_suspend, no_io where T: Copy { return self.Get(Len(self) - 1); }
-
-    pub fn IndexOf(self: view, value: view T) -> Option<I64> with no_block, no_suspend, no_io where T: PartialEq {
-        for i in 0..<Len(self) {
-            if self[i] == value { return Some(i); }
-        }
-        return None;
-    }
-    pub fn Contains(self: view, value: view T) -> Bool with no_block, no_suspend, no_io where T: PartialEq {
-        for item in self {
-            if item == value { return true; }
-        }
-        return false;
-    }
-
     // Elementos de `start` a `end`, sin incluir `end`. Lo que se salga no cuenta.
     pub fn Slice(self: view, start: view I64, end: view I64) -> List<T> with no_block, no_suspend, no_io where T: Copy {
         var out: List<T> = [];
@@ -536,6 +531,41 @@ extend List<T> {
     pub fn Clear(self: edit) with no_suspend {
         while Len(self) > 0 { Drop(Pop(edit self)); }
     }
+}
+
+// Lo que se hace con los elementos sin que cambie cuántos hay. Vale igual para una lista, para un `Array` y para una parte
+// de cualquiera de los dos: `edit xs[2..<5].Sort()`.
+extend Slice<T> {
+    pub fn Len(self: view) -> I64 with no_alloc, no_block, no_suspend, no_io { return Len(self); }
+    pub fn IsEmpty(self: view) -> Bool with no_alloc, no_block, no_suspend, no_io { return Len(self) == 0; }
+    // Una lista nueva con lo que mira.
+    pub fn ToList(self: view) -> List<T> with no_block, no_suspend, no_io where T: Copy {
+        var out: List<T> = [];
+        for item in self { Push(edit out, item); }
+        return out;
+    }
+
+    // Copia del elemento, o None si no existe.
+    pub fn Get(self: view, index: view I64) -> Option<T> with no_block, no_suspend, no_io where T: Copy {
+        if index < 0 or index >= Len(self) { return None; }
+        return Some(self[index]);
+    }
+    pub fn First(self: view) -> Option<T> with no_block, no_suspend, no_io where T: Copy { return self.Get(0); }
+    pub fn Last(self: view) -> Option<T> with no_block, no_suspend, no_io where T: Copy { return self.Get(Len(self) - 1); }
+
+    pub fn IndexOf(self: view, value: view T) -> Option<I64> with no_block, no_suspend, no_io where T: PartialEq {
+        for i in 0..<Len(self) {
+            if self[i] == value { return Some(i); }
+        }
+        return None;
+    }
+    pub fn Contains(self: view, value: view T) -> Bool with no_block, no_suspend, no_io where T: PartialEq {
+        for item in self {
+            if item == value { return true; }
+        }
+        return false;
+    }
+
     pub fn Reverse(self: edit) with no_alloc, no_block, no_suspend, no_io {
         var low = 0;
         var high = Len(self) - 1;

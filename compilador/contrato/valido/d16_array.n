@@ -1,0 +1,34 @@
+// D16 R06. `Array<T, length: N>` lleva N elementos dentro del propio valor: ni crece ni mengua. Copiarlo da otro.
+//> [1, 20, 3] [1, 2, 3] 3 false true
+//> 24 6
+//> Ficha(nombre: Ana, notas: [9, 7])
+//> [[3, 4], [1, 2]]
+//> [2, 40, 6]
+//> [40, 2, 6]
+//> dos 8
+const tabla: Array<I64, length: 4> = comptime [1, 2, 4, 8];
+const nombres: Array<String, length: 2> = comptime ["uno", "dos"];
+@derive(Format, PartialEq)
+struct Ficha { nombre: String, notas: Array<I64, length: 2> }
+fn Suma<length: I64>(xs: view Array<I64, length>) -> I64 {
+    var t = 0;
+    for x in xs { t += x; }
+    return t;
+}
+fn Main() {
+    var a: Array<I64, length: 3> = [1, 2, 3];
+    let b = a;
+    a[1] = 20;
+    Print("{a} {b} {Len(a)} {a == b} {b < a}");
+    Print("{Suma(a)} {Suma(b)}");
+    Print(Ficha("Ana", [9, 7]));
+    var m: Array<Array<I64, length: 2>, length: 2> = [[1, 2], [3, 4]];
+    Swap(edit m, 0, 1);
+    Print(m);
+    for edit x in a { x *= 2; }
+    Print(a);
+    let antes = Replace(edit a[0], a[1]);
+    a[1] = antes;
+    Print(a);
+    Print("{nombres[1]} {tabla[3]}");
+}

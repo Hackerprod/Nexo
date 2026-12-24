@@ -39,7 +39,7 @@ pub fn renamed(n: &str, method: bool) -> Option<String> {
 impl Checker {
     /// ¿Es este `Array` la lista de antes? Entonces lo apunta.
     pub fn was_list(&self, m: usize, n: &Ident) -> bool {
-        let Some(x) = &self.old else { return false };
+        let Some(x) = self.old.as_ref().filter(|_| !self.from_library(m)) else { return false };
         // Lo que escribe el compilador por su cuenta no está así en ningún archivo.
         let file = self.modules[m].file;
         if self.files[file as usize].1.get(n.span.start as usize..n.span.end as usize) == Some("Array") { x.borrow_mut().insert((file, n.span.start), (n.span.end, "List".into())); }
@@ -50,9 +50,9 @@ impl Checker {
         let text = &self.files[self.modules[m].file as usize].1;
         let e = args.first().and_then(|a| text.get(a.span.start as usize..a.span.end as usize)).unwrap_or("T");
         self.diag(m, s, "NX-E0111", "a este `Array` le falta `length`: un `Array` tiene un tamaño fijo")
-            .help(format!("la lista que crece es `List<{e}>`. En un programa de antes de la 0.8 lo son todas, y {ORDER}"))
+            .help(format!("ponle cuántos elementos lleva: `Array<{e}, length: 4>`. La lista que crece es `List<{e}>`: en un programa de antes de la 0.8 lo son todas, y {ORDER}"))
     }
-    fn from_library(&self, m: usize) -> bool { m == PRELUDE || self.modules[m].name.starts_with("std.") }
+    pub fn from_library(&self, m: usize) -> bool { m == PRELUDE || self.modules[m].name.starts_with("std.") }
     /// Al leer un programa de antes, los nombres de entonces también valen.
     pub fn learn_old(&mut self) {
         if self.old.is_none() { return; }

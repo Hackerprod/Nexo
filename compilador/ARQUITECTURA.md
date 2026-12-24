@@ -15,6 +15,7 @@ fuente .n -> lex -> parse (AST) -> check + lower (nombres, tipos, monomorfizaci�
 | `src/lex.rs`, `parse.rs`, `check.rs`, `lower.rs` y `lower/`, `own.rs`, `interp.rs` | Lenguaje e intérprete | lenguaje |
 | `src/derive.rs`, `hooks.rs`, `constants.rs` | `@derive`, comportamiento propio de un tipo, constantes | lenguaje |
 | `src/dynamic.rs`, `lower/dynamic.rs` | `dyn`: qué traits valen, qué tipos lleva y las funciones que miran cuál | lenguaje |
+| `src/lower/slices.rs` | `Slice`: crear una vista, sus límites y lo que deja prestado | lenguaje |
 | `src/lower/numbers.rs` | Métodos de los números: `Try`, `Wrapping`, `Saturating`, conversiones y bits | lenguaje |
 | `std/shared.n`, `std/persistent.n` | `Shared` y lo que se construye con él. En la IR, `TyDef::Shared`, `Unique` y `Alone` | lenguaje |
 | `src/raw.rs`, `lower/raw.rs`, `cgen/raw.rs`, `rt/nx_raw.h`, `std/mem.n`, `std/alloc.n` | Bloques de memoria sin iniciar y asignadores | lenguaje |
@@ -56,6 +57,16 @@ Una ruta que no es Unicode viaja entre ellas como un `String` con marcas, un NUL
   valor propio de quien lo recibe.
 - Las externas no son genéricas. Lo genérico (Map, List, ordenación) se escribe en Nexo.
 - `List<T>` crece. `Len`, `Push`, `Pop`, `JoinLists`, `==`, `<`, `HashOf` y el formato son del lenguaje.
+- `Array<T, length: N>` y `Slice<T>` son structs del preámbulo con trato especial (`Special::array` y `slice`): así los
+  genéricos, los nombres y las cotas salen gratis. Solo la IR los distingue, `TyDef::Array(T, n)` y `TyDef::Slice(T)`.
+  `Checker::items(t)` da el elemento de los tres; úsalo en vez de mirar `Ty::List`.
+- Un `Array` se crea con `MakeStruct`, con todos sus elementos o con ninguno. Vacío es todo a cero, y soltarlo no hace nada: por eso
+  `core.MakeArray` puede crearlo así y llenarlo. `[]` solo da uno vacío dentro de la biblioteca.
+- Un `Slice` es un puntero y un tamaño (`Inst::Slice`), y se pasa por valor también con `edit` (`by_ref`): si fuera la dirección de un
+  temporal, dos tareas lanzadas en un bucle verían la misma. `lower/slices.rs` lo crea donde se espera uno y apunta de dónde sale
+  (`Lower::sliced`), para que los préstamos y los trabajos `async` lo sepan. `has_refs` es cierto: no se guarda ni se devuelve. Cuando
+  una firma pueda decir de quién es lo que devuelve, quitar `Checker::no_slice` del resultado y dejar el préstamo en la llamada,
+  como hace `keep_borrows`.
 
 ## Librerías de C
 

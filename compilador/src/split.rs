@@ -120,6 +120,7 @@ impl Split<'_> {
         use Inst::*;
         let out = match i {
             Jump(_) | Br(..) => { let k = self.emit(i); self.old.push(k); return; }
+            Slice(l, p, a, b) => { let p = self.place(&p); Slice(l, p, a, b) }
             Peek(l, p) => match self.spot(&p) {
                 Spot::Rows(mut r) => {
                     for (c, t) in r.cols.iter_mut().zip(&r.tys) {

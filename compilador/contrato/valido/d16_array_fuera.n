@@ -1,0 +1,8 @@
+// D16 R06. El límite de un `Array` es el de su tipo, y se comprueba igual que en una lista.
+//x 101
+//~ fallo: índice 3 fuera de rango (longitud 3) en d16_array_fuera.n:7:5
+fn Main() {
+    let a: Array<I64, length: 3> = [1, 2, 3];
+    let i = Len(a);
+    Print(a[i]);
+}

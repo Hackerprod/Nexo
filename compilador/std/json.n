@@ -77,6 +77,16 @@ impl<T: JsonEncode> JsonEncode for List<T> {
     }
 }
 
+impl<T: JsonEncode, length: I64> JsonEncode for Array<T, length> {
+    fn ToJson(self: view) -> Json {
+        var items: List<Json> = [];
+        for x in self {
+            Push(edit items, x.ToJson());
+        }
+        return Json.List(move items);
+    }
+}
+
 impl<V: JsonEncode and Copy> JsonEncode for Map<String, V> {
     fn ToJson(self: view) -> Json {
         var fields: List<Entry<String, Json>> = [];
@@ -338,6 +348,33 @@ impl<T: JsonDecode> JsonDecode for List<T> {
                     match T.FromJson(items[i]) {
                         Ok(move x) => {
                             Push(edit out, move x);
+                        },
+                        Err(e) => {
+                            return Err(e.Inside("[{i}]"));
+                        }
+                    }
+                }
+                return Ok(move out);
+            },
+            _ => {
+                return Err(Expected("una lista", value));
+            }
+        }
+    }
+}
+
+impl<T: JsonDecode, length: I64> JsonDecode for Array<T, length> {
+    fn FromJson(value: view Json) -> Result<Array<T, length>, DecodeError> {
+        match value {
+            Json.List(items) => {
+                if Len(items) != length {
+                    return Err(Wrong("se esperaba una lista de {length} y hay {Len(items)}"));
+                }
+                var out: Array<T, length> = [];
+                for i in 0..<length {
+                    match T.FromJson(items[i]) {
+                        Ok(move x) => {
+                            out[i] = move x;
                         },
                         Err(e) => {
                             return Err(e.Inside("[{i}]"));

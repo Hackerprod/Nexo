@@ -163,6 +163,9 @@ pub struct Special {
     pub group: Option<usize>,
     pub handle: Option<usize>,
     pub outcome: Option<usize>,
+    /// Del preámbulo: `Array`, con sus elementos dentro del propio valor, y `Slice`, que mira los de otro.
+    pub array: Option<usize>,
+    pub slice: Option<usize>,
 }
 impl Special { pub fn has(&self, a: usize) -> bool { [self.table, self.view, self.regional].contains(&Some(a)) } }
 
@@ -453,7 +456,7 @@ impl Checker {
     fn root(&self) -> usize { ROOT }
     /// ¿Calcula una constante que es una lista de números o de textos? Esa se puede leer donde está.
     pub fn is_table(&self, f: F) -> bool {
-        self.consts.iter().any(|k| k.func == Some(f) && matches!(self.types.get(k.decl_ty), Ty::List(e) if self.types.scalar(*e) || *e == STRING))
+        self.consts.iter().any(|k| k.func == Some(f) && !self.is_slice(k.decl_ty) && self.items(k.decl_ty).is_some_and(|e| self.types.scalar(e) || e == STRING))
     }
 
     pub fn run(&mut self, path: &str, src: &str, want: Want) -> R<()> {
@@ -1041,6 +1044,7 @@ impl Checker {
         for (o, from, gs, m) in kinds { self.set_kinds(o, from, &gs, m); }
         self.lang = self.find_lang();
         self.special = self.find_special();
+        self.types.slice = self.special.slice;
         for (m, d) in &all { self.check_public(*m, d)?; }
         for i in 0..self.aliases.len() {
             let (t, m, _) = self.aliases[i].clone();
@@ -1057,9 +1061,9 @@ impl Checker {
             let e = TyEnv { module: m, names: &env };
             let mut parts = vec![];
             match &d.body {
-                AdtBody::Struct(fs) => parts.push(fs.iter().map(|f| self.ty(&f.ty, &e)).collect::<R<Vec<_>>>()?),
+                AdtBody::Struct(fs) => parts.push(fs.iter().map(|f| { let t = self.ty(&f.ty, &e)?; self.no_slice(m, f.ty.span, t, "guardarse en un campo").map(|()| t) }).collect::<R<Vec<_>>>()?),
                 AdtBody::Handle(_) => parts.push(vec![]),
-                AdtBody::Enum(vs) => for v in vs { parts.push(v.payload.iter().map(|t| self.ty(t, &e)).collect::<R<Vec<_>>>()?); }
+                AdtBody::Enum(vs) => for v in vs { parts.push(v.payload.iter().map(|t| { let x = self.ty(t, &e)?; self.no_slice(m, t.span, x, "guardarse en una variante").map(|()| x) }).collect::<R<Vec<_>>>()?); }
             }
             self.adts[a].parts = parts;
         }
@@ -1201,8 +1205,7 @@ impl Checker {
             // `modulo.Tipo`: las extensiones que `modulo` declara para `Tipo`.
             let (last, before) = p.split_last().unwrap();
             let from = match before { [] => m, _ => match self.resolve_path(m, before)? { Item::Module(k) => k, _ => return Err(self.diag(m, before.last().unwrap().span, "NX-E0101", "aquí va un módulo").help("`use extension modulo.Tipo;`")) } };
-            if last.name == "Array" && !self.was_list(m, last) { return Err(self.diag(m, last.span, "NX-E0101", "lo que se añade a una lista es de `List`").help(format!("escribe `List`, o pon al día el programa: {}", crate::migrate::ORDER))); }
-            let own = if last.name == "List" || last.name == "Array" { Some(Ty::List(UNIT)) } else { builtin(&last.name) };
+            let own = if last.name == "List" || last.name == "Array" && self.was_list(m, last) { Some(Ty::List(UNIT)) } else { builtin(&last.name) };
             let t = match own {
                 Some(t) => self.types.add(t),
                 None => match self.named_in(from, last, m)? {
@@ -1364,9 +1367,14 @@ impl Checker {
             if d.is_gen && !(p.mode == Mode::Move || p.mode == Mode::View && self.types.scalar(ty)) {
                 return Err(self.diag(m, p.name.span, "NX-E1110", "un generador guarda sus parámetros: usa `move` para los valores que no son números ni Bool"));
             }
+            if self.is_slice(ty) {
+                let at = p.ty.as_ref().map_or(p.name.span, |t| t.span);
+                if p.mode == Mode::Move { return Err(self.diag(m, at, "NX-E1104", "una vista no se entrega: mira elementos que son de otro").help(format!("recíbela con `view` para leerlos o con `edit` para cambiarlos: `{}: view {}`", p.name.name, self.tname(ty)))); }
+                if let Some(x) = &p.default && !matches!(&x.kind, ExprKind::List(v) if v.is_empty()) { return Err(self.diag(m, x.span, "NX-E1104", "el valor por defecto de una vista solo puede ser `[]`").help("no hay de quién mirar otros elementos: usa `List<…>`")); }
+            }
             params.push(PSig { name: p.name.name.clone(), mode: p.mode, ty, default: p.default.clone() });
         }
-        let ret = match &d.ret { Some(t) => self.ty(t, &e)?, None => UNIT };
+        let ret = match &d.ret { Some(t) => { let r = self.ty(t, &e)?; self.no_slice(m, t.span, r, "salir de una función")?; r } None => UNIT };
         if d.is_gen && d.ret.is_none() {
             return Err(self.diag(m, d.name.span, "NX-E1110", "un generador declara lo que produce: `gen fn F() -> I64`"));
         }
@@ -1471,6 +1479,24 @@ impl Checker {
         let caps = [Cap::Format, Cap::PartialEq, Cap::Eq, Cap::Order, Cap::Hash, Cap::Copy];
         Lang { iterator: id("Iterator"), suspend: id("SuspendSafe"), resource: id("Resource"), neg: id("Neg"), index: id("Index"), ops: ["Add", "Sub", "Mul", "Div", "Rem"].map(id).to_vec(), caps: caps.map(|c| (id(c.name()), c)).to_vec() }
     }
+    fn prelude_type(&self, n: &str) -> Option<usize> { match self.modules[PRELUDE].items.get(n) { Some((Item::Adt(a), _)) => Some(*a), _ => None } }
+    /// El tipo de los elementos de algo que se recorre y se indexa: una lista, un `Array` o un `Slice`.
+    pub fn items(&self, t: T) -> Option<T> {
+        match self.types.get(t) { Ty::List(e) => Some(*e), Ty::Adt(a, x) if [self.special.array, self.special.slice].contains(&Some(*a)) => Some(x[0]), _ => None }
+    }
+    pub fn is_slice(&self, t: T) -> bool { self.types.is_slice(t) }
+    pub fn slice(&mut self, t: T) -> T { let a = self.special.slice.expect("Slice"); self.types.add(Ty::Adt(a, vec![t])) }
+    /// ¿Tiene `Slice` un método con este nombre?
+    pub fn views(&self, n: &str) -> bool { self.methods.iter().any(|x| x.tr.is_none() && self.is_slice(x.ty) && x.fns.contains_key(n)) }
+    /// Una vista solo es un parámetro o una variable: guardada en otro sitio no se sabría hasta cuándo vale.
+    pub fn no_slice(&self, m: usize, s: Span, t: T, what: &str) -> R<()> {
+        if !self.is_slice(t) { return Ok(()); }
+        Err(self.diag(m, s, "NX-E1104", format!("una vista no puede {what}: mira elementos que son de otro")).help(format!("usa `List<{}>`; `s.ToList()` da una copia", self.tname(self.items(t).unwrap()))))
+    }
+    /// De un `Array`: el tipo de sus elementos y cuántos lleva, si ya se sabe.
+    pub fn array_of(&self, t: T) -> Option<(T, Option<i128>)> {
+        match self.types.get(t) { Ty::Adt(a, x) if Some(*a) == self.special.array => Some((x[0], match self.types.get(x[1]) { Ty::Val(_, n) => Some(*n), _ => None })), _ => None }
+    }
     fn find_special(&self) -> Special {
         let of = |m: &str, n: &str| self.std_module(m).and_then(|m| self.modules[m].items.get(n)).map(|x| x.0);
         let adt = |m: &str, n: &str| match of(m, n) { Some(Item::Adt(a)) => Some(a), _ => None };
@@ -1479,6 +1505,7 @@ impl Checker {
             table: adt("table", "Table"), view: adt("table", "UniqueTableView"), soa: adt("table", "Soa"), layout: tr("table", "TableLayout"),
             regional: adt("memory", "RegionList"), region: tr("memory", "Region"), shared: adt("shared", "Shared"), raw: adt("mem", "RawAllocation"),
             common: adt("task", "Mutex"), group: adt("task", "Group"), handle: adt("task", "TaskHandle"), outcome: adt("task", "TaskOutcome"),
+            array: self.prelude_type("Array"), slice: self.prelude_type("Slice"),
         }
     }
     pub fn cap_trait(&self, c: Cap) -> usize { self.lang.caps.iter().find(|x| x.1 == c).unwrap().0 }
@@ -1783,7 +1810,7 @@ impl Checker {
             "Ord" | "PartialOrd" | "Comparable" => d.help("lo que se puede ordenar es `Order`"),
             "Clone" => d.help("no hace falta: los valores se copian solos, y lo que se puede copiar es `Copy`"),
             "List" => d.help("una lista vacía es `[]`, con su tipo: `var xs: List<I64> = [];`; para llenarla, `for _ in 0..<n { edit xs.Push(0); }`"),
-            "Slice" | "Span" => d.help("un trozo se recibe como la lista entera: `xs: view List<T>`"),
+            "Span" => d.help("una vista de una parte es `Slice<T>`: `xs: view Slice<T>`"),
             "Vec" | "vec" => d.help("una lista es `List<T>`, y se escribe `[1, 2, 3]`"),
             "HashMap" | "Dict" | "Dictionary" | "BTreeMap" => d.help("es `Map<K, V>`, que se crea con `map.New()` y `use std.map`"),
             "Box" | "Rc" | "Arc" => d.help("no existe: un tipo que se contiene a sí mismo lo hace dentro de una lista, `List<Nodo>`, o con `std.arena`"),
@@ -1830,18 +1857,23 @@ impl Checker {
             for a in &p[1..] { x = self.project(x, a, e.module)?; }
             return Ok(x);
         }
+        if p.len() == 1 && n == "Array" && args.len() < 2 && !args.iter().any(|a| matches!(a.kind, TypeKind::Named(..))) && matches!(self.lookup(e.module, n), Some((Item::Adt(a), _)) if Some(a) == self.special.array) {
+            if args.is_empty() || !self.was_list(e.module, &p[0]) { return Err(self.no_length(e.module, t.span, args)); }
+            let x = self.ty(&args[0], e)?;
+            return Ok(self.types.add(Ty::List(x)));
+        }
         if p.len() == 1 && !matches!(self.item(e.module, n), Some((Item::Adt(_) | Item::Alias(_) | Item::Module(_), _))) {
             if let Some(b) = builtin(n) { none(self)?; return Ok(self.types.add(b)); }
-            if n == "Array" && !args.iter().any(|a| matches!(a.kind, TypeKind::Named(..))) && !self.was_list(e.module, &p[0]) { return Err(self.no_length(e.module, t.span, args)); }
-            if n == "Array" && args.iter().any(|a| matches!(a.kind, TypeKind::Named(..))) { return Err(self.diag(e.module, t.span, "NX-E0006", "todavía no hay listas de tamaño fijo")); }
-            if n == "List" || n == "Array" {
+            if n == "List" {
+                let inside = |s: &mut Self| { let x = s.ty(&args[0], e)?; s.no_slice(e.module, args[0].span, x, "guardarse en una lista").map(|()| x) };
                 if args.len() != 1 { return Err(self.diag(e.module, t.span, "NX-E0102", format!("`List` lleva 1 argumento de tipo y hay {}", args.len()))); }
-                let x = self.ty(&args[0], e)?;
+                let x = inside(self)?;
                 return Ok(self.types.add(Ty::List(x)));
             }
             if n == "Future" {
                 if args.len() != 1 { return Err(self.diag(e.module, t.span, "NX-E0102", format!("`Future` lleva 1 argumento de tipo, lo que dará, y hay {}", args.len()))); }
                 let x = self.ty(&args[0], e)?;
+                self.no_slice(e.module, args[0].span, x, "salir de una función")?;
                 return Ok(self.types.add(Ty::Future(x, false)));
             }
         }
@@ -1849,7 +1881,14 @@ impl Checker {
             Item::Adt(a) => {
                 let (v, left) = self.generic_args(self.adts[a].owner, 0, args, e, t.span, &p.last().unwrap().name)?;
                 if let Some((n, _)) = left.first() { return Err(self.diag(e.module, n.span, "NX-E0102", format!("`{}` no tiene un parámetro `{}`", p.last().unwrap().name, n.name))); }
-                Ok(self.types.add(Ty::Adt(a, v)))
+                if let Some(k) = v.iter().position(|t| self.is_slice(*t)) { self.no_slice(e.module, args.get(k).map_or(t.span, |x| x.span), v[k], "guardarse dentro de otro valor")?; }
+                let made = self.types.add(Ty::Adt(a, v));
+                if let Some((_, Some(n))) = self.array_of(made) {
+                    let at = args.last().map_or(t.span, |x| x.span);
+                    if n < 0 { return Err(self.diag(e.module, at, "NX-E0107", format!("un `Array` no puede llevar {n} elementos")).help("`length` es 0 o más")); }
+                    if n > i128::from(MAX_WEIGHT) { return Err(self.diag(e.module, at, "NX-E0003", format!("un `Array` de {n} elementos es demasiado grande: van dentro del propio valor, y caben {MAX_WEIGHT}")).help("usa una lista, `List<…>`, que va aparte en memoria")); }
+                }
+                Ok(made)
             }
             Item::Alias(i) => {
                 none(self)?;
@@ -1948,6 +1987,7 @@ impl Checker {
         if let Some(w) = self.weights.get(&t) { return *w; }
         let mut w = 1u32;
         for v in 0..self.adts[a].parts.len() { for p in self.parts(a, &args, v) { w = w.saturating_add(self.weight(p)); } }
+        if let Some((_, Some(n))) = self.array_of(t) { w = (w - 1).saturating_mul(u32::try_from(n).unwrap_or(u32::MAX)).max(1); }
         self.weights.insert(t, w);
         w
     }
@@ -1969,7 +2009,7 @@ impl Checker {
                 if let AdtBody::Handle(close) = &self.adts[a].decl.body { return close.is_none() && matches!(c, Cap::Copy | Cap::PartialEq); }
                 // Copiarlo da otra puerta al mismo valor.
                 if c == Cap::Copy && Some(a) == self.special.common { return true; }
-                if c == Cap::Copy && (self.closes(t) || [self.special.view, self.special.regional, self.special.raw].contains(&Some(a))) { return false; }
+                if c == Cap::Copy && (self.is_slice(t) || self.closes(t) || [self.special.view, self.special.regional, self.special.raw].contains(&Some(a))) { return false; }
                 if c != Cap::Copy && !self.adts[a].derives.contains(&c) { let tr = self.cap_trait(c); return self.conforms(t, tr, &[]).is_some(); }
                 (0..self.adts[a].parts.len()).all(|v| self.parts(a, &args, v).into_iter().all(|p| self.cap(p, c, seen)))
             }
@@ -1995,6 +2035,7 @@ impl Checker {
             Ty::Closure(i) => self.closures[i].caps.clone().iter().any(|(_, m, t)| *m == CapMode::Ref || self.has_refs(*t)),
             Ty::List(e) => self.has_refs(e),
             Ty::Future(e, held) => held || self.has_refs(e),
+            Ty::Adt(..) if self.is_slice(t) => true,
             Ty::Adt(_, args) => args.iter().any(|a| self.has_refs(*a)),
             _ => false,
         }
@@ -2347,6 +2388,8 @@ impl Checker {
                 Ty::List(e) => TyDef::List(e),
                 Ty::Region(_) => TyDef::Region,
                 Ty::Adt(a, args) if Some(a) == self.special.regional => TyDef::Regional(self.list(args[0])),
+                Ty::Adt(..) if let Some((e, n)) = self.array_of(i as T) => TyDef::Array(e, n.map_or(0, |n| n as u64)),
+                Ty::Adt(_, args) if self.is_slice(i as T) => TyDef::Slice(args[0]),
                 Ty::Adt(a, args) if Some(a) == self.special.raw => TyDef::Raw(args[0]),
                 Ty::Adt(a, args) if Some(a) == self.special.shared => TyDef::Shared(args[0]),
                 Ty::Adt(a, args) if Some(a) == self.special.common => TyDef::Common(args[0]),
@@ -2388,14 +2431,14 @@ impl Checker {
         while let Some(t) = stack.pop() {
             if std::mem::replace(&mut used[t as usize], true) { continue; }
             match &out[t as usize] {
-                TyDef::List(e) | TyDef::Gen { item: e, .. } | TyDef::Regional(e) | TyDef::Raw(e) | TyDef::Shared(e) | TyDef::Future(e) | TyDef::Common(e) | TyDef::Held(e) => stack.push(*e),
+                TyDef::List(e) | TyDef::Slice(e) | TyDef::Array(e, _) | TyDef::Gen { item: e, .. } | TyDef::Regional(e) | TyDef::Raw(e) | TyDef::Shared(e) | TyDef::Future(e) | TyDef::Common(e) | TyDef::Held(e) => stack.push(*e),
                 TyDef::Struct { fields, .. } => stack.extend(fields.iter().map(|f| f.1)),
                 TyDef::Enum { variants, .. } => stack.extend(variants.iter().flat_map(|v| v.1.iter().copied())),
                 TyDef::Closure { caps, .. } => stack.extend(caps.iter().map(|c| c.2)),
                 _ => {}
             }
         }
-        for (d, u) in out.iter_mut().zip(used) { if !u && matches!(d, TyDef::List(_) | TyDef::Struct { .. } | TyDef::Enum { .. } | TyDef::Closure { .. } | TyDef::Gen { .. } | TyDef::Regional(_) | TyDef::Raw(_) | TyDef::Shared(_) | TyDef::Future(_) | TyDef::Common(_) | TyDef::Held(_)) { *d = TyDef::Unit; } }
+        for (d, u) in out.iter_mut().zip(used) { if !u && matches!(d, TyDef::List(_) | TyDef::Slice(_) | TyDef::Array(..) | TyDef::Struct { .. } | TyDef::Enum { .. } | TyDef::Closure { .. } | TyDef::Gen { .. } | TyDef::Regional(_) | TyDef::Raw(_) | TyDef::Shared(_) | TyDef::Future(_) | TyDef::Common(_) | TyDef::Held(_)) { *d = TyDef::Unit; } }
         out
     }
 }
