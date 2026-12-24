@@ -10,6 +10,17 @@
   con la carpeta, lo cambia todo de una vez en el programa y en sus módulos, sin tocar textos, comentarios ni la forma. Antes de
   escribir comprueba que el programa hace lo mismo. Guía: «Poner al día un programa».
 
+- **Una función que guarda o devuelve algo de un tipo cualquiera, `T`, lo dice en su firma.** `T` puede ser una closure que mira variables de
+  fuera, y quien llama tiene que saberlo. Es un error, con la cláusula que falta: `NX-E1319` si guarda, `NX-E1310` si es pública y
+  devuelve. Arreglo: escribir lo que dice el error, `retains(x, in: self)` o `from(x)`.
+
+**Lenguaje**
+
+- **Devolver y guardar algo prestado.** Una closure con `view` o `edit`, o un trabajo `async` que usa variables de fuera, ya puede salir de
+  una función y vivir dentro de un `Option`, un `Result`, un struct, un enum, una lista o un mapa, mientras exista lo que mira. Antes
+  se rechazaba siempre. La firma dice de quién es con `from(x)`, `result_from(x)` y `retains(x, in: lista)`. Un programa que dejara
+  un préstamo suelto no compila. Guía: «Devolver y guardar algo prestado».
+
 **Biblioteca**
 
 - **El texto y los números están escritos en Nexo.** Buscar, partir, recortar, cambiar, mayúsculas, letras con `Graphemes`, y leer y
@@ -21,6 +32,8 @@
 
 **Arreglado**
 
+- Con `executor: migrable`, una tarea que seguía trabajando al acabar su región podía leer una variable declarada dentro de ella y ya
+  soltada. Ahora se acaba primero con las tareas.
 - Con `executor: migrable`, dos tareas que añadían texto a copias del mismo `String` podían escribir una encima de la otra.
 
 ## 0.7

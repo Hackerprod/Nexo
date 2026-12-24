@@ -275,6 +275,61 @@ empieza la lista
 [Ana, Luis, Eva]
 ```
 
+### Devolver y guardar algo prestado
+
+Una closure con `view` o `edit`, y un trabajo `async` que recibe algo con `view`, tienen prestada una variable. Se pueden guardar en
+un `Option`, un struct, una lista o un mapa, y sacarlos después, mientras exista lo que tienen prestado. Hasta entonces esa
+variable no se cambia ni se entrega. Si algo podría durar más que ella, el programa no compila (NX-E1104, NX-E1205).
+
+Quien llama a una función solo ve su firma, así que la firma lo dice, detrás de lo que devuelve y antes de `with`:
+
+- `from(x)`: el resultado lleva dentro algo prestado de `x`, o lo que `x` ya tenía prestado. Varios: `from(x, y)`.
+- `retains(x, in: lista)`: `lista` se queda con lo que `x` tenía prestado.
+- `result_from(x)`: en una función `async`, lo que da al acabar.
+
+```nexo
+struct Boton<F> {
+    texto: String;
+    accion: F;
+}
+
+fn Crear<F>(texto: view String, accion: move F) -> Boton<F> from(accion) {
+    return Boton(texto, move accion);
+}
+
+fn Poner<F>(barra: edit List<Boton<F>>, boton: move Boton<F>) retains(boton, in: barra) {
+    edit barra.Push(move boton);
+}
+
+fn Main() {
+    let notas = ["pan", "leche"];
+    let contar = fn(xs: view List<String>, veces: view I64) {
+        return fn [view xs, copy veces]() -> I64 {
+            return Len(xs) * veces;
+        };
+    };
+    var barra = [Crear("una vez", contar(notas, 1))];
+    Poner(edit barra, Crear("dos veces", contar(notas, 2)));
+    for b in barra {
+        Print("{b.texto}: {(b.accion)()}");
+    }
+}
+```
+```salida
+una vez: 2
+dos veces: 4
+```
+
+- Solo hace falta donde puede haber algo prestado: un tipo cualquiera, `T`, o un `Future`. Con `I64`, `String` o `T: Copy`, nada.
+  Si falta, el error dice la cláusula entera (NX-E1310, NX-E1319), y si no basta, también (NX-E1320).
+- En una función privada, `from` se puede callar: se supone que su resultado lleva lo de todos sus parámetros. `retains` no.
+- En una closure se sabe por su cuerpo. En la cota de una función que se recibe se escribe igual, con los nombres de sus parámetros
+  o `self`: `F: Call(v: move T) -> T from(v)`.
+- Un trait y sus `impl` dicen lo mismo.
+- Si tu función nunca recibe algo que presta, pídelo y no hay que declarar nada: `T: SuspendSafe`.
+- Lo que no guarda nada prestado, porque puede durar más que cualquiera: un `Mutex`, un canal, un `dyn`, un generador, el resultado
+  de una tarea y una librería de C.
+
 ## Tipos propios
 
 ```nexo

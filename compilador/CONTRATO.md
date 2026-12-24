@@ -62,6 +62,10 @@ CUMPLE: pasan todos sus programas. PARCIAL: pasa una parte. FALTA: no pasa ningu
 | D13 | Lo privado no sale de su módulo | CUMPLE | `d13_privado` `d13_campo_privado` `d13_reexportar_privado` `d13_tipo_no_exportado` `d13_reexportar` `d13_asociado_privado` `d13_cota_privada` `d13_trait_privado` `d13_argumento_privado` |
 | D13 | Paquetes locales: `nexo.toml` declara las dependencias directas, cada uno es uno solo y no hay círculos | CUMPLE | `d13_paquete_con_alias` `d13_paquetes_en_rombo` `d13_extension_de_paquete` `d13_dependencia_sin_declarar` `d13_dos_revisiones` `d13_version_que_no_es` `d13_paquetes_en_circulo` `d13_paquete_ausente` `d13_paquete_por_su_nombre` `d13_modulo_como_dependencia` `d13_privado_de_paquete` `d13_extensiones_de_dos_paquetes` `d13_extension_de_paquete_sin_activar` |
 | D08 y T17 | Una sola implementación también entre paquetes, se importe o no | CUMPLE | `t17_envolver_lo_ajeno` `t17_implementado_sin_importar` `t17_ajeno_por_alias` `t17_ajeno_para_caja_de_propio` `t17_solapados_entre_paquetes` |
+| D13 | `from`, `result_from` y `retains`: la firma dice de quién es lo prestado que sale o se guarda | CUMPLE | `d13_from_distinto_del_trait` `d13_from_dos_veces` `d13_from_elegir` `d13_from_en_trait` `d13_from_no_basta` `d13_from_nombre_que_no_existe` `d13_metodo_de_trait_sin_from` `d13_publica_sin_from` `d13_result_from_sin_async` `d13_retains_en_view` `d13_retains_falta` `d13_retains_guardar` |
+| D13 | `Option`, `Result`, structs, enums, listas y mapas llevan algo prestado | CUMPLE | `d13_closure_que_devuelve_closure` `d13_guardar_en_lo_capturado` `d13_prestamo_en_enum` `d13_prestamo_en_lista` `d13_prestamo_en_mapa` `d13_prestamo_en_option` `d13_prestamo_en_result` `d13_prestamo_en_struct` `d13_prestamo_por_ramas` |
+| D13 | Nada prestado dura más que lo que mira, esté dentro de lo que esté | CUMPLE | `d13_prestamo_de_un_dyn` `d13_prestamo_de_un_elemento` `d13_prestamo_de_un_mutex` `d13_prestamo_de_un_temporal` `d13_prestamo_dentro_de_un_mutex` `d13_prestamo_en_dyn` `d13_prestamo_escapa_al_llamar` `d13_prestamo_escapa_en_campo` `d13_prestamo_escapa_en_enum` `d13_prestamo_escapa_en_lista` `d13_prestamo_escapa_en_mapa` `d13_prestamo_escapa_en_option` `d13_prestamo_escapa_en_result` `d13_prestamo_escapa_entre_capturas` `d13_prestamo_escapa_por_captura` `d13_prestamo_escapa_por_for` `d13_prestamo_escapa_por_metodo` `d13_prestamo_escapa_por_patron` `d13_prestamo_escapa_por_privada` `d13_prestamo_escapa_por_replace` `d13_prestamo_escapa_por_valor` `d13_recurso_mira_lo_soltado` |
+| D13 | Y mientras alguien lo tenga, no se cambia ni se entrega | CUMPLE | `d13_cambiar_lo_prestado` `d13_dos_que_cambian` `d13_leer_lo_que_se_cambia` `d13_mover_lo_prestado` `d13_prestado_por_una_rama` `d13_prestamo_y_soltar` |
 | D13 | Definiciones sin principio | CUMPLE | `d13_alias_en_ciclo` `d13_tamano_infinito` `d13_tipo_recursivo_en_mapa` |
 | D16 | `List<T>` es la lista que crece y lo que da `[a, b]` sin otro tipo a la vista. No queda alias de los nombres de antes | CUMPLE | `d16_lista` `d16_nombre_de_antes` `d16_array_sin_longitud` |
 
@@ -184,10 +188,12 @@ Tareas, canales, actores, servidor y reparto entre hilos.
 | D12 | Una función `async` se prepara sin empezar, se espera una vez y conserva sus variables al parar | CUMPLE | `d12_sin_empezar` `d12_await_en_cadena` `d12_copiar_futuro` `d12_esperar_dos_veces` `d12_esperar_sin_entregar` `d12_trabajo_olvidado` |
 | D11 y D12 | Una closure `async` se entrega al llamarla y lo que capturó pasa a su trabajo: sin llamar, sin empezar, con error o cancelada, se cierra una vez | CUMPLE | `d11_closure_async` `d11_closure_async_en_tareas` `d11_llamar_dos_veces` `d11_llamar_sin_move` `d12_closure_async_contrato` |
 | D11 | `CallOnce`: una closure que entrega lo suyo vale para una llamada, y no donde se piden más | CUMPLE | `d11_closure_de_un_uso` `d11_una_sola_vez_en_generico` `d11_un_uso_donde_se_pide_mas` `d11_async_donde_se_pide_mas` |
+| D11 | Una función recibida también dice de quién es lo que da o guarda | CUMPLE | `d11_closure_dice_menos` `d11_cota_no_lo_dice` `d11_cota_que_guarda` `d11_from_en_cota` `d11_retains_en_cota` `d11_retains_no_se_publica` |
 | D12 y P03 | Lo que un trabajo tiene prestado sigue prestado aunque cambie de variable, venga de una closure o de una función guardada | CUMPLE | `d12_closure_async_presta` `d12_closure_async_escapa` `d12_closure_async_en_region` `d12_trabajo_de_otro_nombre` `d12_closure_entregada_a_tarea` `d12_async_como_valor` |
 | D08 y D12 | Métodos `async` en un `dyn`: hacen lo que promete su trait, y el trabajo lo tiene prestado | CUMPLE | `d12_dyn_async` `d12_dyn_async_sin_promesa` `d12_dyn_async_presta` `d12_dyn_async_de_paso` |
 | D12 | `await` y `yield`, solo donde toca | CUMPLE | `d12_await_fuera` `d12_generador_async` `d12_yield_en_async` `d12_yield_en_closure` |
 | D12 | Un trabajo no dura más que lo que usa, tampoco escondido en un error | CUMPLE | `d12_futuro_que_escapa` `d12_futuro_que_escapa_en_error` `d12_futuro_de_temporal` |
+| D12 | Un trabajo se devuelve, se guarda y da algo prestado, y no dura más que lo que usa | CUMPLE | `d12_devolver_trabajo_de_otro` `d12_devolver_trabajo_local` `d12_devolver_trabajo_sin_from` `d12_esperar_con_uno_abierto` `d12_from_devolver_trabajo` `d12_from_incompleto` `d12_publica_sin_result_from` `d12_result_from` `d12_resultado_escapa` `d12_tarea_usa_lo_del_bloque` `d12_trabajo_escapa_en_option` `d12_trabajo_guarda` `d12_trabajos_guardados` |
 | D12 y P05 | Contrato por operación: `create`, `resume`, `cancel` y `drop`, y `no_suspend` | CUMPLE | `d12_contrato_async` `d12_await_sin_suspender` `d12_lanzar_sin_suspender` `d12_falta_resume` `d12_impl_suspendsafe` |
 | D12 y T10 | Las tareas de una región avanzan por turnos y se reúnen al salir, por cualquier camino; ninguna escapa | CUMPLE | `d12_tareas_a_la_vez` `d12_salir_cancela` `d12_soltar_tarea` `t10_tarea_que_escapa` `t10_tarea_de_temporal` `t10_tarea_de_lo_que_acaba_antes` |
 | D12 y T08 | Cancelar se atiende al parar, cierra una vez y en orden inverso, y no se confunde con un error | CUMPLE | `d12_cancelar` `d12_tiempo_limite` `d12_cancelar_en_otra_region` `d12_pregunta_sobre_tarea` |
@@ -262,32 +268,21 @@ revocado.
 
 | Qué | Por qué |
 |---|---|
-| `from`, `result_from` y `retains` en una firma | No están, y se dice al escribirlas (NX-E0006). Ningún préstamo sale hoy de una función, así que no hay nada que declarar: es lo que promete una firma sin ellas. Lo que falta y cuánto abarca, abajo |
 | `add_proven` (D07) | No existe. Si se añade, tendrá que exigir una prueba, no una afirmación |
 | Dos revisores del corpus de F0, comprensión de los mensajes y aprobar F1 | Lo hacen personas. Pendiente |
 
 ### Procedencia en las firmas (D13 §6)
 
-`from(x)` dice que el resultado lleva dentro préstamos de `x`; `result_from(x)`, que los lleva lo que da un trabajo `async`; y
-`retains(v, in: d)`, que `d` se queda con los de `v`. Solo hacen falta si una función puede devolver o guardar algo que presta, y
-hoy ninguna puede: lo rechazan NX-E1104 y NX-E1205. No dejan pasar ningún programa malo por faltar; dejan fuera algunos
-buenos, como una función que recibe una closure que presta y la devuelve. El rodeo es capturar con `copy` o `move`, o recibirla
-con `view` y usarla dentro. Con `dyn`, regiones y tareas ha bastado para la biblioteca y los programas de ejemplo.
+`from`, `result_from` y `retains` están en las firmas, las cotas y las closures, y un `Option`, un `Result`, un struct, un enum, una lista o un
+mapa pueden llevar algo prestado. Los programas E25, E25b, E26, E26b, C46, C47 y C47b están arriba. Dónde D13 dejaba sitio:
 
-Añadirlas es un cambio grande, y no se ha empezado:
+- Una función privada puede callar `from`: se supone lo de todos sus parámetros. `retains` se pide siempre, como en E25.
+- Un trabajo `async` guarda todo lo que recibe, y no hace falta escribir `from`. Si se escribe, tiene que nombrarlos a todos.
+- Un `T` que se puede copiar, mostrar, comparar o resumir, o que es `SuspendSafe`, no necesita cláusulas. Si aun así se usa con un tipo que
+  presta, se comprueba esa versión.
 
-1. Las tres cláusulas en las firmas y en las cotas `Call…`, con sus errores (NX-E1310, NX-E1319 y NX-E1320), y en `fmt`, `doc` y la
-   ayuda.
-2. En el cuerpo, saber de qué parámetros viene cada valor que presta, por todos los caminos, para compararlo con lo declarado. Hoy
-   se sabe de las variables de la función, no de sus parámetros.
-3. En la llamada, que el resultado se quede con los préstamos de esos argumentos. Es lo que ya hace un trabajo `async`
-   (`keep_borrows`), con otros orígenes.
-4. Lo más largo: que un `Option`, un `Result`, un struct o una lista puedan llevar algo que presta, con cuánto dura, al
-   construirlos, abrirlos con `match`, cambiarlos y guardarlos en otro. Sin eso `retains` no tiene dónde guardar, y `from` solo
-   sirve para devolver la closure tal cual.
-5. Los programas E25, E26, C46 y C47 del contrato, y los de cada portador.
-
-Del 1 al 3 es parecido a lo que ocupan las tareas en `lower/tasks.rs`. El 4 toca casi todo `lower.rs`.
+Sigue fuera, con su error: guardar algo prestado en un `Mutex`, un canal, un `dyn`, un generador, el resultado de una tarea o una librería de C,
+porque duran lo que quieran; y recibir como `Future<T>` a secas un trabajo que presta: se recibe con un `T` cualquiera.
 
 ## Decisiones
 

@@ -12,7 +12,7 @@ fuente .n -> lex -> parse (AST) -> check + lower (nombres, tipos, monomorfizaci�
 | Archivo | Qué hace | Quién lo lleva |
 |---|---|---|
 | `src/ir.rs` | La IR y sus reglas. Es el contrato entre las partes | lenguaje |
-| `src/lex.rs`, `parse.rs`, `check.rs`, `lower.rs` y `lower/`, `own.rs`, `interp.rs` | Lenguaje e intérprete | lenguaje |
+| `src/lex.rs`, `parse.rs`, `check.rs`, `lower.rs` y `lower/`, `own.rs`, `loans.rs`, `interp.rs` | Lenguaje e intérprete | lenguaje |
 | `src/derive.rs`, `hooks.rs`, `constants.rs` | `@derive`, comportamiento propio de un tipo, constantes | lenguaje |
 | `src/dynamic.rs`, `lower/dynamic.rs` | `dyn`: qué traits valen, qué tipos lleva y las funciones que miran cuál | lenguaje |
 | `src/lower/numbers.rs` | Métodos de los números: `Try`, `Wrapping`, `Saturating`, conversiones y bits | lenguaje |
@@ -197,8 +197,8 @@ abiertas se sigue leyendo aunque ya haya un error, para que el resto de una func
   el valor; `view` y `edit`, un puntero al local de fuera. Se crea con `MakeClosure` y se llama con `Call`: el entorno
   va como primer parámetro por referencia. No hay llamada indirecta. Si su cuerpo entrega una captura con `move`
   (`Calls::Once`), empieza llevándose todas las suyas a locales y las suelta él: quien la llama no suelta nada. Que sea así se
-  mira en el texto del cuerpo antes de bajarlo (`Seen::gone`). Una closure con punteros no puede salir del
-  ámbito donde se creó; lo garantiza el comprobador.
+  mira en el texto del cuerpo antes de bajarlo (`Seen::gone`). Una closure con punteros no dura más que
+  lo que mira; lo garantiza `loans.rs`.
 - **Generador:** `gen fn` es una `Func` con `generator: Some(item)`. `MakeGen` crea su marco con los parámetros;
   `Next` lo reanuda y da `Option<item>`; `Yield` lo suspende. `Drop` de un marco a medias suelta los locales que
   sigan vivos (los demás están vacíos), así que no hace falta saber dónde se paró.
@@ -307,6 +307,30 @@ reparto está escrito en Nexo, en `std/task.n`.
 - En la IR, `TyDef::Regional` es una lista normal más su región. Se lee como la lista; solo `Push` y `Room` saben buscar
   sitio. El intérprete no guarda ahí los valores, pero lleva las mismas cuentas (`ir::layout`): se llena en el mismo punto.
 - **Arenas:** Nexo corriente. Lo único de fuera es un número distinto para cada una, `arena_tag`.
+
+## Préstamos
+
+`loans.rs` sabe qué tiene prestado cada valor, esté dentro de lo que esté. Trabaja sobre la IR de un cuerpo, como `own.rs`:
+
+- **Un préstamo** es un sitio (`What::Place`: un local y sus campos) o lo que un parámetro ya tenía prestado (`What::Of`), y si es para
+  cambiarlo. Cada local lleva un conjunto, y cada instrucción lo pasa al valor que hace. En una lista, un enum o un campo cuenta el
+  valor entero: se une al guardar, y solo se vacía al cambiar o entregar la variable completa. En un cruce se unen los de todos los caminos.
+- **Quién puede llevar uno:** `Checker::lends(t, open)`. Con los tipos sin saber, también un `T` sin una cota que lo impida. Cada versión
+  concreta se vuelve a mirar entera. **Quien añada un tipo que apunte a algo que no es suyo lo pone ahí**, y si lo crea una
+  instrucción nueva, en `Pass::step`; si es una función de fuera, basta con que su firma lleve `from`.
+- **Una llamada** hace lo que dice `Flow`: `from`, `later` (`result_from`) y `retains`, por el número de cada parámetro. `fn_flow` lo da
+  para quien llama: lo escrito, o lo de todos los parámetros si es privada y no dice nada. `Origin::deep` separa prestar el
+  propio valor de pasar lo que él tenía. El cuerpo se comprueba contra ese mismo `Flow`, así que los dos lados no pueden discrepar. El de
+  una closure sale de su cuerpo; en una cota tiene que caber en lo que la cota dice.
+- **Lo que la IR no dice** lo apunta `lower.rs` en `Facts`: a quién llama cada instrucción y con qué modos (`emit_call`), desde dónde y
+  hasta dónde existe cada variable, y dónde se escribió cada valor.
+- **Se rechaza** cambiar, entregar o soltar un sitio que alguien vivo tiene prestado, leerlo si es para cambiarlo, que alguien siga
+  después de que acabe lo que mira, y devolver o guardar lo que la firma no dice. Una variable con nombre está viva hasta que se
+  entrega, se suelta o acaba su bloque; un valor sin nombre, mientras se vaya a usar.
+- `Lower::borrows` sigue llevando lo que dura una sentencia o un bloque (`for`, `match`, `with`, los argumentos de una llamada), y en la
+  consola también lo de cada closure con nombre.
+- `tests/fuzz.rs` (`nothing_borrowed_outlives_its_owner`) escribe programas que prestan, guardan y sueltan al azar. Lo que se acepta se ejecuta,
+  y cada closure comprueba que no ha cambiado lo que mira. Con `NEXO_CC` y AddressSanitizer se ve además la memoria.
 
 ## Contratos y constantes
 
