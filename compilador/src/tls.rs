@@ -1,7 +1,7 @@
 //! Cifrado TLS para las conexiones del intérprete. `rt/nx_tls.h` hace lo mismo en C, y ahí está explicado.
 //! Lo pone el sistema: OpenSSL en Linux y Schannel en Windows, y se carga la primera vez que hace falta.
 use crate::rt::code;
-use std::ffi::{CStr, CString, c_int, c_void};
+use std::ffi::{CStr, CString, c_void};
 use std::sync::OnceLock;
 
 type P = *mut c_void;
@@ -89,7 +89,7 @@ macro_rules! functions {
 #[cfg(unix)]
 mod system {
     use super::*;
-    use std::ffi::{c_char, c_long, c_uint, c_ulong};
+    use std::ffi::{c_char, c_int, c_long, c_uint, c_ulong};
     use std::ptr::null_mut;
     use std::rc::Rc;
 
