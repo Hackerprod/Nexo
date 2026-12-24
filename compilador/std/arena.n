@@ -112,7 +112,7 @@ extend Arena<T> {
     }
 
     // Copia del nodo, o None si ya no está.
-    pub fn Get(self: view, id: view Id<T>) -> Option<T> where T: Copy {
+    pub fn Get(self: view, id: view Id<T>) -> Option<T> from(self) where T: Copy {
         if not self.Has(id) {
             return None;
         }
@@ -180,7 +180,7 @@ extend Arena<T> {
     // Otra arena con una copia de cada nodo y sus propios `Id`. `relink` recibe cada nodo copiado y la
     // correspondencia, para que sus enlaces apunten a la copia: `ids.Of(viejo)`. Un enlace que no se
     // cambia sigue siendo de la original, y aquí no vale.
-    pub fn Clone<F: CallMut(edit T, view IdMap<T>) -> ()>(self: view, relink: move F) -> Arena<T> where T: Copy {
+    pub fn Clone<F: CallMut(edit T, view IdMap<T>) -> ()>(self: view, relink: move F) -> Arena<T> from(self) where T: Copy {
         let ids = self.NewIds();
         return self.CloneAs(ids, move relink);
     }
@@ -193,7 +193,7 @@ extend Arena<T> {
         }
         return IdMap(self.tag, NextTag(), move turns);
     }
-    pub fn CloneAs<F: CallMut(edit T, view IdMap<T>) -> ()>(self: view, ids: move IdMap<T>, relink: move F) -> Arena<T> where T: Copy {
+    pub fn CloneAs<F: CallMut(edit T, view IdMap<T>) -> ()>(self: view, ids: move IdMap<T>, relink: move F) -> Arena<T> from(self) where T: Copy {
         if ids.from != self.tag or ids.turns != self.NewIds().turns {
             Fail("la correspondencia es de otra arena, o de esta antes de cambiar");
         }

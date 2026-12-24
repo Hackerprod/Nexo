@@ -22,7 +22,7 @@ pub struct RegionList<T, R: Region> { items: List<T>; }
 
 pub fn NewList<T, R: Region>(using: view R) -> RegionList<T, R> { return RawList(using); }
 // Una copia de `values` dentro de la región.
-pub fn CopyList<T: Copy, R: Region>(values: view List<T>, using: view R) -> RegionList<T, R> {
+pub fn CopyList<T: Copy, R: Region>(values: view List<T>, using: view R) -> RegionList<T, R> from(values) {
     var out = RawList<T, R>(using);
     if not RawRoom(edit out, Len(values)) { Fail("la región no tiene sitio para {Len(values)} elementos: quedan {RawLeft(using)} bytes libres"); }
     for x in values { Push(edit out, x); }
@@ -44,7 +44,7 @@ extend RegionList<T, R> {
     pub fn Reserve(self: edit, count: view I64) -> Bool { return RawRoom(edit self, count); }
     pub fn Clear(self: edit) { while Len(self) > 0 { Drop(Pop(edit self)); } }
     // Una copia normal, que ya no depende de la región.
-    pub fn ToList(self: view) -> List<T> where T: Copy {
+    pub fn ToList(self: view) -> List<T> from(self) where T: Copy {
         var out: List<T> = [];
         for x in self { Push(edit out, x); }
         return out;

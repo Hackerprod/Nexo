@@ -3,7 +3,7 @@
 // ---- Traits que el lenguaje conoce ----
 
 // Lo que recorre un `for`. Los generadores lo cumplen.
-pub trait Iterator { type Item; fn Next(self: edit) -> Option<Item>; }
+pub trait Iterator { type Item; fn Next(self: edit) -> Option<Item> from(self); }
 
 // `a + b` y los demás operadores. Los números los cumplen consigo mismos.
 pub trait Add<R> { type Output; fn Add(self: view, other: view R) -> Output; }
@@ -13,7 +13,7 @@ pub trait Div<R> { type Output; fn Div(self: view, other: view R) -> Output; }
 pub trait Rem<R> { type Output; fn Rem(self: view, other: view R) -> Output; }
 pub trait Neg { type Output; fn Neg(self: view) -> Output; }
 // `a[clave]`, para leer.
-pub trait Index<K> { type Output; fn Index(self: view, key: view K) -> Output; }
+pub trait Index<K> { type Output; fn Index(self: view, key: view K) -> Output from(self); }
 
 // Se piden con `@derive` o se escriben a mano. `Compare` da un número negativo, 0 o positivo.
 pub trait Format { fn Format(self: view) -> String; }
@@ -48,7 +48,7 @@ pub struct Array<T, length: I64> { items: T; }
 @derive(Format, PartialEq, Order, Hash)
 pub struct Slice<T> { items: List<T>; }
 
-pub fn JoinLists<T: Copy>(a: view List<T>, b: view List<T>) -> List<T> {
+pub fn JoinLists<T: Copy>(a: view List<T>, b: view List<T>) -> List<T> from(a, b) {
     var out = a;
     for x in b { Push(edit out, x); }
     return out;
@@ -498,12 +498,12 @@ extend List<T> {
     pub fn Pop(self: edit) -> Option<T> from(self) { return Pop(edit self); }
 
     // Copia del elemento, o None si no existe.
-    pub fn Get(self: view, index: view I64) -> Option<T> where T: Copy {
+    pub fn Get(self: view, index: view I64) -> Option<T> from(self) where T: Copy {
         if index < 0 or index >= Len(self) { return None; }
         return Some(self[index]);
     }
     // Elementos de `start` a `end`, sin incluir `end`. Lo que se salga no cuenta.
-    pub fn Slice(self: view, start: view I64, end: view I64) -> List<T> where T: Copy {
+    pub fn Slice(self: view, start: view I64, end: view I64) -> List<T> from(self) where T: Copy {
         var out: List<T> = [];
         for i in 0..<Len(self) {
             if i >= start and i < end { Push(edit out, self[i]); }
@@ -539,19 +539,19 @@ extend Slice<T> {
     pub fn Len(self: view) -> I64 { return Len(self); }
     pub fn IsEmpty(self: view) -> Bool { return Len(self) == 0; }
     // Una lista nueva con lo que mira.
-    pub fn ToList(self: view) -> List<T> where T: Copy {
+    pub fn ToList(self: view) -> List<T> from(self) where T: Copy {
         var out: List<T> = [];
         for item in self { Push(edit out, item); }
         return out;
     }
 
     // Copia del elemento, o None si no existe.
-    pub fn Get(self: view, index: view I64) -> Option<T> where T: Copy {
+    pub fn Get(self: view, index: view I64) -> Option<T> from(self) where T: Copy {
         if index < 0 or index >= Len(self) { return None; }
         return Some(self[index]);
     }
-    pub fn First(self: view) -> Option<T> where T: Copy { return self.Get(0); }
-    pub fn Last(self: view) -> Option<T> where T: Copy { return self.Get(Len(self) - 1); }
+    pub fn First(self: view) -> Option<T> from(self) where T: Copy { return self.Get(0); }
+    pub fn Last(self: view) -> Option<T> from(self) where T: Copy { return self.Get(Len(self) - 1); }
 
     pub fn IndexOf(self: view, value: view T) -> Option<I64> where T: PartialEq {
         for i in 0..<Len(self) {
@@ -659,7 +659,7 @@ extend Slice<T> {
         return out;
     }
     // Una lista con los que cumplen `keep`, en el mismo orden.
-    pub fn Filter<F: Call(view T) -> Bool>(self: view, keep: view F) -> List<T> where T: Copy {
+    pub fn Filter<F: Call(view T) -> Bool>(self: view, keep: view F) -> List<T> from(self) where T: Copy {
         var out: List<T> = [];
         for item in self {
             if keep(item) { Push(edit out, item); }
@@ -741,7 +741,7 @@ extend Map<K, V> {
     }
 
     // Añade la clave o cambia su valor sin moverla de sitio.
-    pub fn Set(self: edit, key: move K, value: move V) retains(value, in: self) {
+    pub fn Set(self: edit, key: move K, value: move V) retains(key, in: self) retains(value, in: self) {
         let entry = self.Find(key);
         if entry >= 0 {
             self.values[entry] = Some(move value);
@@ -756,12 +756,12 @@ extend Map<K, V> {
     }
     pub fn Has(self: view, key: view K) -> Bool { return self.Find(key) >= 0; }
     // Copia del valor, o None si no está la clave.
-    pub fn Get(self: view, key: view K) -> Option<V> where V: Copy {
+    pub fn Get(self: view, key: view K) -> Option<V> from(self) where V: Copy {
         let entry = self.Find(key);
         if entry < 0 { return None; }
         return self.values[entry];
     }
-    pub fn GetOr(self: view, key: view K, default: view V) -> V where V: Copy {
+    pub fn GetOr(self: view, key: view K, default: view V) -> V from(self, default) where V: Copy {
         return self.Get(key).Or(default);
     }
     // Pasa el valor a `action` para que lo mire o lo cambie donde está, sin copiarlo. Dicen si estaba la clave.
@@ -778,7 +778,7 @@ extend Map<K, V> {
         return true;
     }
     // Como `Edit`; si falta la clave, la añade antes con `default`.
-    pub fn EditOr<F: CallMut(edit V) -> ()>(self: edit, key: move K, default: move V, action: move F) retains(default, in: self) {
+    pub fn EditOr<F: CallMut(edit V) -> ()>(self: edit, key: move K, default: move V, action: move F) retains(default, in: self) retains(key, in: self) {
         var entry = self.Find(key);
         if entry < 0 {
             edit self.Set(move key, move default);
@@ -802,14 +802,14 @@ extend Map<K, V> {
         self.slots = [];
     }
 
-    pub fn Keys(self: view) -> List<K> where K: Copy {
+    pub fn Keys(self: view) -> List<K> from(self) where K: Copy {
         var out: List<K> = [];
         for i in 0..<Len(self.keys) {
             if self.live[i] { Push(edit out, self.keys[i]); }
         }
         return out;
     }
-    pub fn Values(self: view) -> List<V> where V: Copy {
+    pub fn Values(self: view) -> List<V> from(self) where V: Copy {
         var out: List<V> = [];
         for value in self.values {
             match value {
@@ -820,7 +820,7 @@ extend Map<K, V> {
         return out;
     }
     // Pares en orden, para recorrerlos: `for e in m.Entries() { ... e.Key ... e.Value ... }`.
-    pub fn Entries(self: view) -> List<Entry<K, V>> where K: Copy, V: Copy {
+    pub fn Entries(self: view) -> List<Entry<K, V>> from(self) where K: Copy, V: Copy {
         var out: List<Entry<K, V>> = [];
         for i in 0..<Len(self.keys) {
             match self.values[i] {

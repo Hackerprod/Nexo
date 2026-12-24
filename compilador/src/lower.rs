@@ -153,6 +153,8 @@ pub struct Lower<'c> {
     loans: Vec<(usize, Place, Span)>,
     /// Lo que hace falta para saber de quién es cada préstamo (`loans.rs`).
     facts: Facts,
+    /// Las vistas recibidas con `edit`: por ellas sí se cambian los elementos.
+    cutters: std::collections::HashSet<L>,
     /// De dónde sale cada vista (`slices.rs`), y si es para cambiarlo.
     sliced: Vec<(L, Place, bool)>,
     /// La vista sobre la que se llama ahora mismo a un método.
@@ -294,7 +296,7 @@ impl<'c> Lower<'c> {
         Lower {
             c, module, file, env, locals: vec![], code: vec![], locs: vec![], at: Span::default(), vars: vec![], barrier: 0, cleanup: vec![],
             borrows: vec![], released: vec![], loops: vec![], targets: vec![], ret: None, gen_item: None, dead: false, first: None, tainted: false, captured: 0, building: false, depth: 0, block_vars: 0, changes_own: Default::default(), names: vec![], given: vec![], draft: Draft::default(), given_in: 0, huge: None, session: None, lost: vec![],
-            regions: vec![], rows: vec![], all_rows: vec![], lent: vec![], edited: vec![], held: vec![], wrapped: vec![], brief: vec![], nest: 0, loans: vec![], facts: Facts::default(), sliced: vec![], part: None,
+            regions: vec![], rows: vec![], all_rows: vec![], lent: vec![], edited: vec![], held: vec![], wrapped: vec![], brief: vec![], nest: 0, loans: vec![], facts: Facts::default(), cutters: Default::default(), sliced: vec![], part: None,
             task: None, lax: false, crews: vec![], spawned: vec![], origins: Default::default(), futures: Default::default(), carries: Default::default(), marks: vec![],
         }
     }
@@ -507,6 +509,7 @@ impl<'c> Lower<'c> {
         for (n, m, t) in ps {
             let by_ref = !owned && by_ref(&self.c.types, *m, *t);
             let l = self.local(*t, by_ref, Some(n.clone()));
+            if *m == Mode::Edit && self.c.is_slice(*t) { self.cutters.insert(l); self.facts.cutters.insert(l); }
             let kind = match m { Mode::View => if by_ref { VarKind::View } else { VarKind::Let }, Mode::Edit => VarKind::Edit, Mode::Move => VarKind::Let };
             self.vars.push(Var { name: n.clone(), local: l, ty: *t, kind });
         }
@@ -650,9 +653,6 @@ impl<'c> Lower<'c> {
                     return self.err(name.span, "NX-E0104", format!("`{}` ya está declarada en este bloque", name.name)).help2("para darle otro valor: `var` al declararla y luego `x = …`");
                 }
                 let want = match ty { Some(t) => Some(self.ty(t)?), None => None };
-                // Sin decir el tipo, otra vista de lo mismo que mira la que se nombra.
-                let look = want.or_else(|| if let ExprKind::Name(n) = &value.kind { self.var(n).map(|v| v.ty) } else { None }).filter(|t| self.c.is_slice(*t));
-                if let Some(t) = look && !matches!(value.kind, ExprKind::Access(Mode::Move, _)) { return self.let_view(*mutable, name, value, t); }
                 let mut v = self.expr(value, want)?;
                 if let Some(w) = want { v = self.fit(v, w, value.span)?; }
                 if v.ty == NEVER {
@@ -666,6 +666,7 @@ impl<'c> Lower<'c> {
                 let t = v.ty;
                 let refs = self.c.has_refs(t);
                 if self.session.is_some() && matches!(self.c.types.get(t), Ty::Future(..)) { return self.err(value.span, "NX-E0006", "la consola todavía no guarda trabajos `async`").help2("hazlo en la misma entrada: `task.Run(F())`"); }
+                if refs && self.session.is_some() && self.depth == 0 && !matches!(self.c.types.get(t), Ty::Closure(_)) { return self.err(value.span, "NX-E0006", "la consola todavía no guarda vistas ni otros valores que miran lo de otro").help2("úsala en la misma entrada, dentro de una función o de `{ … }`; o guarda una copia: `let parte = xs[0..<2];`"); }
                 if refs && matches!(self.c.types.get(t), Ty::Future(..)) { self.no_loose(bm, value.span)?; }
                 let l = match v.k {
                     // El propio temporal pasa a ser la variable.
@@ -1143,8 +1144,24 @@ impl<'c> Lower<'c> {
         match &self.c.adts[*a].decl.body { AdtBody::Struct(fs) => format!("{name}.{}", fs[*i as usize].name.name), _ => name }
     }
     fn lname(&self, l: L) -> String { self.locals[l as usize].name.clone().unwrap_or_else(|| "este valor".into()) }
-    fn can_edit(&mut self, p: &Place, s: Span) -> Out<()> {
+    fn can_edit(&mut self, p: &Place, s: Span) -> Out<()> { self.can_change(p, false, s) }
+    /// `whole`: se pone otro valor en su sitio, sin tocar los elementos si es una vista.
+    pub(super) fn can_change(&mut self, p: &Place, whole: bool, s: Span) -> Out<()> {
         self.can_write(p, s)?;
+        // Por una vista solo cambia los elementos quien la recibe con `edit`: guardada puede haber otra que los mire.
+        let mut t = self.locals[p.base as usize].ty;
+        for i in 0..=p.proj.len() {
+            if self.c.is_slice(t) {
+                let edits = i == 0 && self.cutters.contains(&p.base);
+                if whole && i == p.proj.len() { if edits { return self.err(s, "NX-E0105", "esta vista es de quien llama: se cambian sus elementos, no lo que mira").help2("guarda la otra en una variable: `let parte: Slice<…> = …;`"); } }
+                else if !edits {
+                    let name = if i == 0 { format!("`{}`", self.lname(p.base)) } else { format!("que hay en `{}`", self.lname(p.base)) };
+                    let t = self.n(t);
+                    return self.err(s, "NX-E0105", format!("la vista {name} solo lee")).help2(&format!("para cambiar los elementos, recíbela en una función con `edit`, `x: edit {t}`, y dale `edit xs[a..<b]`"));
+                }
+            }
+            if let Some(x) = p.proj.get(i) { t = self.c.inside_ty(t, x); }
+        }
         if self.in_shared(p) && self.c.special.shared.is_some_and(|a| self.module != self.c.adts[a].module) { return self.err(s, "NX-E0105", "lo compartido no se cambia directamente: otra copia puede estar usándolo").help2("ábrelo primero: `with x.PrepareUnique() as v { … }`, y cambia `v`"); }
         // Las filas de una tabla solo las cambian sus métodos, o quien la tiene entera.
         if let Some(a) = self.c.special.table && self.module != self.c.adts[a].module {
@@ -1155,7 +1172,6 @@ impl<'c> Lower<'c> {
             }
         }
         match self.root_var(p.base) {
-            Some(v) if v.kind != VarKind::Edit && self.c.is_slice(v.ty) => { let (n, t) = (v.name.clone(), self.n(v.ty)); self.err(s, "NX-E0105", format!("la vista `{n}` solo lee")).help2(&format!("para cambiar los elementos, recíbela en una función con `edit`, `{n}: edit {t}`, y dale `edit xs[a..<b]`")) }
             Some(v) if matches!(v.kind, VarKind::Var | VarKind::Edit) => Ok(()),
             Some(v) if v.kind == VarKind::Own => { self.changes_own.set(true); Ok(()) }
             Some(v) if v.kind == VarKind::Region => self.err(s, "NX-E0105", format!("la región `{}` no se cambia: se presta con `view`", v.name)).help2(&format!("quita `edit`: `using: {}`", v.name)),
@@ -1174,7 +1190,7 @@ impl<'c> Lower<'c> {
     fn target_place(&mut self, e: &Expr, snapshot: bool) -> Out<(Place, T)> {
         let v = self.place_expr(e, snapshot)?;
         match v.k {
-            VK::Place(p) if !v.temp => { self.can_edit(&p, e.span)?; Ok((p, v.ty)) }
+            VK::Place(p) if !v.temp => { self.can_change(&p, true, e.span)?; Ok((p, v.ty)) }
             _ => {
                 let d = self.diag(e.span, "NX-E0105", "a la izquierda de `=` va una variable, un campo o un elemento");
                 let ExprKind::Index(b, _) = &e.kind else { return Err(d) };
@@ -1321,7 +1337,6 @@ impl<'c> Lower<'c> {
                 let l = self.tmp(v.ty);
                 if v.temp && !self.in_shared(&p) { self.emit(Inst::Take(l, p)); } else {
                     if !self.c.copyable(v.ty) {
-                        if self.c.is_slice(v.ty) { return self.no_refs(v.ty, s, ""); }
                         if matches!(self.c.types.get(v.ty), Ty::Region(_)) { return self.err(s, "NX-E1104", format!("la región `{}` no se copia ni se guarda", self.lname(p.base))).help2("pásala con `view` a quien reserve en ella: `using: r`"); }
                         if self.is_view(v.ty) { return self.err(s, "NX-E1104", format!("la vista exclusiva `{}` no sale de su `with`", self.lname(p.base))).help2("pásala con `edit` a quien trabaje con ella"); }
                         let h = if matches!(self.c.types.get(v.ty), Ty::Param(..) | Ty::Assoc { .. }) { if matches!(self.c.types.get(v.ty), Ty::Assoc { .. }) { "entrégalo con `move`; si sale de un `match`, el patrón es `Some(move x)`".into() } else { format!("pide que se pueda copiar, `{}: Copy`, o entrégalo con `move`", self.n(v.ty)) } } else if p.proj.is_empty() { format!("para entregarlo escribe `move {}`", self.lname(p.base)) } else if p.proj.iter().all(|x| matches!(x, Proj::Field(_))) { "para llevárselo escribe `move` delante; si se queda donde está, recíbelo con `view`".into() } else { "sácalo con `Replace` o `Pop`, o recíbelo con `view`".into() };
@@ -1419,6 +1434,7 @@ impl<'c> Lower<'c> {
     fn expr_(&mut self, e: &Expr, want: Option<T>) -> Out<Val> {
         self.at = e.span;
         Ok(match &e.kind {
+            _ if let Some(w) = want && self.c.is_slice(w) && (matches!(e.kind, ExprKind::List(_)) || slices::is_part(e)) => match self.view_of(e, false, self.c.items(w), false)? { Some(v) => self.val(w, v.at), None => self.never() },
             ExprKind::Int(n) => self.int(*n, e.span, want)?,
             ExprKind::Float(x) => { let t = want.filter(|t| self.c.types.is_float(*t)).unwrap_or(F64); self.cval(t, Const::Float(*x)) }
             ExprKind::Bool(b) => self.cval(BOOL, Const::Bool(*b)),
@@ -1442,7 +1458,6 @@ impl<'c> Lower<'c> {
                 let ts = self.item_targs(&it, targs, e.span)?;
                 self.item_value(it, &ts, e, want)?
             }
-            ExprKind::List(_) if let Some(w) = want && self.c.is_slice(w) => match self.view_of(e, false, self.c.items(w), false)? { Some(v) => self.val(w, v.at), None => self.never() },
             ExprKind::List(items) => {
                 let fixed = want.and_then(|w| Some((w, self.c.array_of(w)?)));
                 if let Some((w, (_, n))) = fixed {

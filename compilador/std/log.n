@@ -46,7 +46,7 @@ pub fn Hide<T>(value: move T) -> Secret<T> from(value) {
 }
 
 extend Secret<T> {
-    pub fn Reveal(self: view) -> T where T: Copy {
+    pub fn Reveal(self: view) -> T from(self) where T: Copy {
         return self.value;
     }
 }

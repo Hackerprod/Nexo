@@ -128,6 +128,7 @@ impl Lower<'_> {
             let by_value = *kind == VarKind::View && w.c.types.scalar(*t);
             let l = w.local(*t, !by_value, Some(n.clone()));
             w.emit(if by_value { Inst::Copy(l, p) } else { Inst::Ref(l, p) });
+            if *kind == VarKind::Edit && w.c.is_slice(*t) { w.cutters.insert(l); }
             w.vars.push(Var { name: n.clone(), local: l, ty: *t, kind: if by_value { VarKind::Let } else { *kind } });
         }
         w.captured = w.vars.len();

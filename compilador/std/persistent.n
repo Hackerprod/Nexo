@@ -25,7 +25,7 @@ pub struct PersistentList<T: Copy> {
     root: Shared<Node<T>>;
 }
 
-fn Append<T: Copy>(node: edit Shared<Node<T>>, span: view I64, value: move T) {
+fn Append<T: Copy>(node: edit Shared<Node<T>>, span: view I64, value: move T) retains(value, in: node) {
     with node.PrepareUnique() as n {
         match edit n {
             Node.Leaf(edit items) => {
@@ -108,7 +108,7 @@ extend PersistentList<T> {
     pub fn New() -> PersistentList<T> {
         return PersistentList(0, 1, Shared(Node.Leaf([])));
     }
-    pub fn FromList(values: view List<T>) -> PersistentList<T> {
+    pub fn FromList(values: view List<T>) -> PersistentList<T> from(values) {
         var out = PersistentList<T>.New();
         for x in values {
             edit out.Push(x);
@@ -122,13 +122,13 @@ extend PersistentList<T> {
         return self.count == 0;
     }
     // El elemento, o None si no hay tantos. `lista[i]` falla en ese caso.
-    pub fn Get(self: view, index: view I64) -> Option<T> {
+    pub fn Get(self: view, index: view I64) -> Option<T> from(self) {
         if index < 0 or index >= self.count {
             return None;
         }
         return Some(self[index]);
     }
-    pub fn Push(self: edit, value: move T) {
+    pub fn Push(self: edit, value: move T) retains(value, in: self) {
         if self.count == self.span * width {
             self.span *= width;
             self.root = Shared(Node.Branch([self.root, Path(self.span, move value)]));
@@ -137,7 +137,7 @@ extend PersistentList<T> {
         }
         self.count += 1;
     }
-    pub fn Pop(self: edit) -> Option<T> {
+    pub fn Pop(self: edit) -> Option<T> from(self) {
         if self.count == 0 {
             return None;
         }
@@ -158,7 +158,7 @@ extend PersistentList<T> {
         }
         return out;
     }
-    pub fn Set(self: edit, index: view I64, value: move T) {
+    pub fn Set(self: edit, index: view I64, value: move T) from(self) retains(value, in: self) {
         self.Check(index);
         var new = Some(move value);
         var put = fn [edit new](x: edit T) {
@@ -188,12 +188,12 @@ extend PersistentList<T> {
         return out;
     }
     // Para recorrerla: `for x in lista.Items()`. Recorre la versión de este momento.
-    pub fn Items(self: view) -> ListItems<T> {
+    pub fn Items(self: view) -> ListItems<T> from(self) {
         return ListItems(self, 0, self.root);
     }
 }
 
-fn Collect<T: Copy>(node: view Shared<Node<T>>, out: edit List<T>) {
+fn Collect<T: Copy>(node: view Shared<Node<T>>, out: edit List<T>) retains(node, in: out) {
     match node.Value {
         Node.Leaf(items) => {
             for x in items {
@@ -232,7 +232,7 @@ fn At<T: Copy>(node: view Shared<Node<T>>, span: view I64, index: view I64) -> T
 
 impl<T: Copy> Index<I64> for PersistentList<T> {
     type Output = T;
-    fn Index(self: view, key: view I64) -> T {
+    fn Index(self: view, key: view I64) -> T from(self) {
         self.Check(key);
         return At(self.root, self.span, key);
     }
@@ -268,7 +268,7 @@ pub struct ListItems<T: Copy> {
 
 impl<T: Copy> Iterator for ListItems<T> {
     type Item = T;
-    fn Next(self: edit) -> Option<T> {
+    fn Next(self: edit) -> Option<T> from(self) {
         if self.at == self.list.count {
             return None;
         }
@@ -313,7 +313,7 @@ fn Spot<K: PartialEq, V>(items: view List<Entry<K, V>>, key: view K) -> I64 {
 }
 
 // Dice si la clave es nueva. `depth`: con dieciséis cifras se acaba el resumen, y ya no se reparte más.
-fn Put<K: PartialEq and Hash and Copy, V: Copy>(node: edit Shared<Trie<K, V>>, hash: view U64, depth: view I64, key: move K, value: move V) -> Bool {
+fn Put<K: PartialEq and Hash and Copy, V: Copy>(node: edit Shared<Trie<K, V>>, hash: view U64, depth: view I64, key: move K, value: move V) -> Bool retains(key, in: node) retains(value, in: node) {
     var full = false;
     with node.PrepareUnique() as n {
         match edit n {
@@ -361,7 +361,7 @@ fn Split<K: PartialEq and Hash and Copy, V: Copy>(node: edit Shared<Trie<K, V>>,
     node = Shared(Trie.Fork(move kids));
 }
 
-fn Take<K: PartialEq and Hash and Copy, V: Copy>(node: edit Shared<Trie<K, V>>, hash: view U64, key: view K) -> Option<V> {
+fn Take<K: PartialEq and Hash and Copy, V: Copy>(node: edit Shared<Trie<K, V>>, hash: view U64, key: view K) -> Option<V> from(node) {
     with node.PrepareUnique() as n {
         match edit n {
             Trie.Few(edit items) => {
@@ -381,7 +381,7 @@ fn Take<K: PartialEq and Hash and Copy, V: Copy>(node: edit Shared<Trie<K, V>>, 
     }
 }
 
-fn Look<K: PartialEq, V: Copy>(node: view Shared<Trie<K, V>>, hash: view U64, key: view K) -> Option<V> {
+fn Look<K: PartialEq, V: Copy>(node: view Shared<Trie<K, V>>, hash: view U64, key: view K) -> Option<V> from(node) {
     match node.Value {
         Trie.Few(items) => {
             let at = Spot(items, key);
@@ -396,7 +396,7 @@ fn Look<K: PartialEq, V: Copy>(node: view Shared<Trie<K, V>>, hash: view U64, ke
     }
 }
 
-fn List<K: Copy, V: Copy>(node: view Shared<Trie<K, V>>, out: edit List<Entry<K, V>>) {
+fn List<K: Copy, V: Copy>(node: view Shared<Trie<K, V>>, out: edit List<Entry<K, V>>) retains(node, in: out) {
     match node.Value {
         Trie.Few(items) => {
             for e in items {
@@ -424,18 +424,18 @@ extend PersistentMap<K, V> {
     pub fn Has(self: view, key: view K) -> Bool {
         return self.Get(key).IsSome();
     }
-    pub fn Get(self: view, key: view K) -> Option<V> {
+    pub fn Get(self: view, key: view K) -> Option<V> from(self) {
         return Look(self.root, HashOf(key), key);
     }
     // Añade la clave o cambia su valor.
-    pub fn Set(self: edit, key: move K, value: move V) {
+    pub fn Set(self: edit, key: move K, value: move V) retains(key, in: self) retains(value, in: self) {
         let hash = HashOf(key);
         if Put(edit self.root, hash, 0, move key, move value) {
             self.count += 1;
         }
     }
     // Quita la clave y da el valor que tenía.
-    pub fn Remove(self: edit, key: view K) -> Option<V> {
+    pub fn Remove(self: edit, key: view K) -> Option<V> from(self) {
         // Sin esto, quitar lo que no está copiaría el camino para nada.
         if not self.Has(key) {
             return None;
@@ -444,12 +444,12 @@ extend PersistentMap<K, V> {
         return Take(edit self.root, HashOf(key), key);
     }
     // Clave y valor de todo. A diferencia de `Map`, no salen en el orden en que se añadieron.
-    pub fn Entries(self: view) -> List<Entry<K, V>> {
+    pub fn Entries(self: view) -> List<Entry<K, V>> from(self) {
         var out: List<Entry<K, V>> = [];
         List(self.root, edit out);
         return out;
     }
-    pub fn Keys(self: view) -> List<K> {
+    pub fn Keys(self: view) -> List<K> from(self) {
         var out: List<K> = [];
         for e in self.Entries() {
             Push(edit out, e.Key);
@@ -498,7 +498,7 @@ extend History<T> {
         return History(maxVersions, -1, []);
     }
     // Una versión nueva detrás de la actual. Lo que se había deshecho se olvida.
-    pub fn Push(self: edit, value: move T) {
+    pub fn Push(self: edit, value: move T) retains(value, in: self) {
         while Len(self.versions) > self.at + 1 {
             Drop(Pop(edit self.versions));
         }
@@ -509,18 +509,18 @@ extend History<T> {
         self.at = Len(self.versions) - 1;
     }
     // La versión actual, o None si aún no hay ninguna.
-    pub fn Current(self: view) -> Option<T> {
+    pub fn Current(self: view) -> Option<T> from(self) {
         return self.Version(self.at);
     }
     // Vuelve a la anterior y la da. None, sin moverse, si no la hay.
-    pub fn Undo(self: edit) -> Option<T> {
+    pub fn Undo(self: edit) -> Option<T> from(self) {
         if self.at < 1 {
             return None;
         }
         self.at -= 1;
         return self.Current();
     }
-    pub fn Redo(self: edit) -> Option<T> {
+    pub fn Redo(self: edit) -> Option<T> from(self) {
         if self.at + 1 >= Len(self.versions) {
             return None;
         }
@@ -538,7 +538,7 @@ extend History<T> {
         return Len(self.versions);
     }
     // La número `index`; la 0 es la más vieja que queda.
-    pub fn Version(self: view, index: view I64) -> Option<T> {
+    pub fn Version(self: view, index: view I64) -> Option<T> from(self) {
         if index < 0 or index >= Len(self.versions) {
             return None;
         }

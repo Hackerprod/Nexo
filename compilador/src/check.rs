@@ -1044,9 +1044,9 @@ impl Checker {
             let e = TyEnv { module: m, names: &env };
             let mut parts = vec![];
             match &d.body {
-                AdtBody::Struct(fs) => parts.push(fs.iter().map(|f| { let t = self.ty(&f.ty, &e)?; self.no_slice(m, f.ty.span, t, "guardarse en un campo").map(|()| t) }).collect::<R<Vec<_>>>()?),
+                AdtBody::Struct(fs) => parts.push(fs.iter().map(|f| { self.ty(&f.ty, &e) }).collect::<R<Vec<_>>>()?),
                 AdtBody::Handle(_) => parts.push(vec![]),
-                AdtBody::Enum(vs) => for v in vs { parts.push(v.payload.iter().map(|t| { let x = self.ty(t, &e)?; self.no_slice(m, t.span, x, "guardarse en una variante").map(|()| x) }).collect::<R<Vec<_>>>()?); }
+                AdtBody::Enum(vs) => for v in vs { parts.push(v.payload.iter().map(|t| { self.ty(t, &e) }).collect::<R<Vec<_>>>()?); }
             }
             self.adts[a].parts = parts;
         }
@@ -1487,11 +1487,6 @@ impl Checker {
     pub fn slice(&mut self, t: T) -> T { let a = self.special.slice.expect("Slice"); self.types.add(Ty::Adt(a, vec![t])) }
     /// ¿Tiene `Slice` un método con este nombre?
     pub fn views(&self, n: &str) -> bool { self.methods.iter().any(|x| x.tr.is_none() && self.is_slice(x.ty) && x.fns.contains_key(n)) }
-    /// Una vista solo es un parámetro o una variable: guardada en otro sitio no se sabría hasta cuándo vale.
-    pub fn no_slice(&self, m: usize, s: Span, t: T, what: &str) -> R<()> {
-        if !self.is_slice(t) { return Ok(()); }
-        Err(self.diag(m, s, "NX-E1104", format!("una vista no puede {what}: mira elementos que son de otro")).help(format!("usa `List<{}>`; `s.ToList()` da una copia", self.tname(self.items(t).unwrap()))))
-    }
     /// De un `Array`: el tipo de sus elementos y cuántos lleva, si ya se sabe.
     pub fn array_of(&self, t: T) -> Option<(T, Option<i128>)> {
         match self.types.get(t) { Ty::Adt(a, x) if Some(*a) == self.special.array => Some((x[0], match self.types.get(x[1]) { Ty::Val(_, n) => Some(*n), _ => None })), _ => None }
@@ -1899,15 +1894,13 @@ impl Checker {
         if p.len() == 1 && !matches!(self.item(e.module, n), Some((Item::Adt(_) | Item::Alias(_) | Item::Module(_), _))) {
             if let Some(b) = builtin(n) { none(self)?; return Ok(self.types.add(b)); }
             if n == "List" {
-                let inside = |s: &mut Self| { let x = s.ty(&args[0], e)?; s.no_slice(e.module, args[0].span, x, "guardarse en una lista").map(|()| x) };
                 if args.len() != 1 { return Err(self.diag(e.module, t.span, "NX-E0102", format!("`List` lleva 1 argumento de tipo y hay {}", args.len()))); }
-                let x = inside(self)?;
+                let x = self.ty(&args[0], e)?;
                 return Ok(self.types.add(Ty::List(x)));
             }
             if n == "Future" {
                 if args.len() != 1 { return Err(self.diag(e.module, t.span, "NX-E0102", format!("`Future` lleva 1 argumento de tipo, lo que dará, y hay {}", args.len()))); }
                 let x = self.ty(&args[0], e)?;
-                self.no_slice(e.module, args[0].span, x, "salir de una función")?;
                 return Ok(self.types.add(Ty::Future(x, false)));
             }
         }
@@ -1915,7 +1908,6 @@ impl Checker {
             Item::Adt(a) => {
                 let (v, left) = self.generic_args(self.adts[a].owner, 0, args, e, t.span, &p.last().unwrap().name)?;
                 if let Some((n, _)) = left.first() { return Err(self.diag(e.module, n.span, "NX-E0102", format!("`{}` no tiene un parámetro `{}`", p.last().unwrap().name, n.name))); }
-                if let Some(k) = v.iter().position(|t| self.is_slice(*t)) { self.no_slice(e.module, args.get(k).map_or(t.span, |x| x.span), v[k], "guardarse dentro de otro valor")?; }
                 let made = self.types.add(Ty::Adt(a, v));
                 if let Some((_, Some(n))) = self.array_of(made) {
                     let at = args.last().map_or(t.span, |x| x.span);
@@ -2043,7 +2035,9 @@ impl Checker {
                 if let AdtBody::Handle(close) = &self.adts[a].decl.body { return close.is_none() && matches!(c, Cap::Copy | Cap::PartialEq); }
                 // Copiarlo da otra puerta al mismo valor.
                 if c == Cap::Copy && Some(a) == self.special.common { return true; }
-                if c == Cap::Copy && (self.is_slice(t) || self.closes(t) || [self.special.view, self.special.regional, self.special.raw].contains(&Some(a))) { return false; }
+                // Dos vistas pueden mirar lo mismo.
+                if c == Cap::Copy && self.is_slice(t) { return true; }
+                if c == Cap::Copy && (self.closes(t) || [self.special.view, self.special.regional, self.special.raw].contains(&Some(a))) { return false; }
                 if c != Cap::Copy && !self.adts[a].derives.contains(&c) { let tr = self.cap_trait(c); return self.conforms(t, tr, &[]).is_some(); }
                 (0..self.adts[a].parts.len()).all(|v| self.parts(a, &args, v).into_iter().all(|p| self.cap(p, c, seen)))
             }

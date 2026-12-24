@@ -3,7 +3,7 @@
 //! local lleva la lista de lo que tiene prestado, y cada instrucción la pasa al valor que hace. Así vale igual un
 //! struct, una lista, una rama o un bucle. `lower.rs` mira además lo que dura una sentencia.
 use crate::ast::{Mode, Span};
-use crate::check::{Cap, Checker, RBound};
+use crate::check::{Checker, RBound};
 use crate::diag::{Diag, R};
 use crate::ir::*;
 use crate::types::*;
@@ -83,6 +83,8 @@ pub struct Facts {
     pub fixed: HashSet<L>,
     /// Las vistas que son para cambiar lo que miran.
     pub cuts: HashSet<L>,
+    /// Los parámetros que son una vista para cambiar lo que mira.
+    pub cutters: HashSet<L>,
     /// Es un generador.
     pub gen_fn: bool,
     /// Sus tipos no se saben todavía.
@@ -96,6 +98,8 @@ enum What {
     Place(L, Vec<Option<u32>>),
     /// Lo que ya tenía prestado un parámetro al entrar.
     Of(L),
+    /// Los elementos que se cambian por una vista recibida con `edit`. De quién son lo dice `Of`.
+    Through(L),
     /// Una región que no se abrió en esta función.
     Region,
 }
@@ -132,12 +136,13 @@ impl Checker {
             Ty::List(e) | Ty::Future(e, _) | Ty::Held(e) => self.lends_in(e, open, seen, cut),
             Ty::Adt(a, args) if self.types.too_deep(t) || self.special.has(a) || [self.special.shared, self.special.common].contains(&Some(a)) => args.iter().any(|x| self.lends_in(*x, open, seen, cut)),
             Ty::Adt(a, args) => (0..self.adts[a].parts.len()).any(|v| self.parts(a, &args, v).into_iter().any(|p| self.lends_in(p, open, seen, cut))),
-            // Copiarlo, mostrarlo o compararlo no lo sabe hacer nada que preste. Si algún día sí, se verá al usar la función con ese tipo.
+            // Una vista se copia, se muestra y se compara: esas cotas no dicen nada.
             Ty::Param(o, i) => open && self.owners[o as usize].kinds[i as usize].is_none() && !self.owners[o as usize].bounds[i as usize].iter().any(|b| match b {
-                RBound::Cap(Cap::Copy | Cap::Format | Cap::PartialEq | Cap::Eq | Cap::Order | Cap::Hash) => true,
                 RBound::Trait(t, ..) => *t == self.lang.suspend || [self.special.region, self.special.layout].contains(&Some(*t)),
-                RBound::Call { .. } => false,
+                RBound::Call { .. } | RBound::Cap(_) => false,
             }),
+            // El que elija cada tipo puede ser una vista.
+            Ty::Assoc { .. } => open,
             _ => false,
         }
     }
@@ -216,6 +221,8 @@ struct Pass<'a> {
     alias: HashMap<L, Spot>,
     /// Los que apuntan a algo montado aparte: un `dyn` prestado, una fila repartida en columnas.
     built: HashSet<L>,
+    /// Los que apuntan a algo de dentro de un `Mutex`.
+    apart: HashSet<L>,
     /// Los que miran una lista constante, que no acaba.
     lasting: HashSet<L>,
     loans: Vec<Loan>,
@@ -236,7 +243,7 @@ type State = HashMap<L, Set>;
 
 /// Comprueba el cuerpo y dice qué hace con los préstamos que recibe.
 pub fn check(c: &mut Checker, f: &Func, x: &Facts) -> R<Flow> {
-    let mut p = Pass { c, f, x, alias: HashMap::new(), built: HashSet::new(), lasting: HashSet::new(), loans: vec![], known: HashMap::new(), holds: vec![], live: vec![], gained: HashMap::new(), selfish: HashSet::new(), bad: None, telling: false, out: Flow { from: Some(vec![]), later: Some(vec![]), retains: vec![] } };
+    let mut p = Pass { c, f, x, alias: HashMap::new(), built: HashSet::new(), apart: HashSet::new(), lasting: HashSet::new(), loans: vec![], known: HashMap::new(), holds: vec![], live: vec![], gained: HashMap::new(), selfish: HashSet::new(), bad: None, telling: false, out: Flow { from: Some(vec![]), later: Some(vec![]), retains: vec![] } };
     for l in &f.locals { let h = p.c.lends(l.ty, x.open); p.holds.push(h); }
     p.signature()?;
     if !p.holds.contains(&true) { return Ok(p.out); }
@@ -247,7 +254,7 @@ impl Pass<'_> {
     fn run(mut self) -> R<Flow> {
         let code = &self.f.code;
         // Quien se queda con algo por una llamada también cuenta, sea del tipo que sea.
-        for i in code { if let Inst::Ref(l, p) | Inst::Peek(l, p) | Inst::Wrap(l, _, p) = i { let s = self.spot(p); self.alias.entry(*l).or_insert(s); } else if let Inst::Gather(l, v) = i && let Some(p) = v.first() { let s = self.spot(p); self.alias.entry(*l).or_insert(s); } }
+        for i in code { if let Inst::Ref(l, p) | Inst::Peek(l, p) | Inst::Wrap(l, _, p) = i { let s = self.spot(p); self.alias.entry(*l).or_insert(s); if self.shared_way(p) { self.apart.insert(*l); } } else if let Inst::Gather(l, v) = i && let Some(p) = v.first() { let s = self.spot(p); self.alias.entry(*l).or_insert(s); } }
         self.built = code.iter().filter_map(|i| if let Inst::Wrap(l, ..) | Inst::Gather(l, _) = i { Some(*l) } else { None }).collect();
         self.lasting = code.iter().filter_map(|i| if let Inst::Static(l, _) = i { Some(*l) } else { None }).collect();
         for (at, s) in &self.x.sent {
@@ -409,8 +416,20 @@ impl Pass<'_> {
         // Un trabajo de la biblioteca de tareas no dice en su tipo que tenga algo.
         if self.c.lends(t, self.x.open) || self.c.future_in(t) || self.c.is_dyn(t) { self.of(s, b) } else { Set::new() }
     }
+    /// Lo que tiene prestado `l`, hecho con lo que hay en un sitio. Si es una vista por la que se puede cambiar algo, mientras
+    /// exista `l` nadie lo cambia por la otra.
+    fn seen(&mut self, s: &State, l: L, p: &Place) -> Set {
+        let mut v = self.inside(s, p);
+        if !self.c.is_slice(self.ty(l)) { return v; }
+        let (b, mut path) = self.spot(p);
+        let excl = self.x.cuts.contains(&l);
+        if path.is_empty() && self.x.cutters.contains(&b) { v.insert(self.loan(What::Through(b), excl, false)); }
+        else if b == 0 && matches!(path[..], [Some(k)] if self.x.edits.get(k as usize) == Some(&true)) { path.push(None); v.insert(self.loan(What::Place(b, path), excl, false)); }
+        v
+    }
     fn shared_way(&mut self, p: &Place) -> bool {
-        let mut t = self.f.locals[self.spot(p).0 as usize].ty;
+        if self.apart.contains(&p.base) { return true; }
+        let mut t = self.f.locals[p.base as usize].ty;
         if matches!(self.c.types.get(t), Ty::Held(_)) { return true; }
         for x in &p.proj { if matches!(self.c.types.get(t), Ty::Adt(a, _) if Some(*a) == self.c.special.common) { return true; } t = self.c.inside_ty(t, x); }
         false
@@ -484,12 +503,12 @@ impl Pass<'_> {
         let mode = |k: usize| sent.modes.get(k).copied().unwrap_or(Mode::View);
         match i {
             Ref(l, _) | Peek(l, _) | Wrap(l, ..) | Gather(l, _) if self.alias.contains_key(l) => {}
-            Copy(l, p) => { let v = if self.holds[*l as usize] { self.inside(s, p) } else { Set::new() }; self.set(s, *l, v); }
+            Copy(l, p) => { let v = if self.holds[*l as usize] { self.seen(s, *l, p) } else { Set::new() }; self.set(s, *l, v); }
             Lock(l, _) => { s.remove(l); }
             // Una vista de otra mira lo que miraba esa.
             Slice(l, p, ..) => {
+                let mut v = self.seen(s, *l, p);
                 let t = self.c.place_ty(&self.f.locals, p);
-                let mut v = self.inside(s, p);
                 if !self.c.is_slice(t) && !self.x.fixed.contains(&p.base) && !self.lasting.contains(&self.spot(p).0) { let (b, path) = self.spot(p); v.insert(self.loan(What::Place(b, path), self.x.cuts.contains(l), false)); }
                 self.set(s, *l, v);
             }
@@ -575,7 +594,7 @@ impl Pass<'_> {
                 return;
             }
             Ref(..) | Peek(..) | Scatter(..) | Raw(_, RawOp::Empty | RawOp::Size | RawOp::Align, ..) => return,
-            Slice(l, p, ..) => list.push((p.clone(), self.x.cuts.contains(l))),
+            Slice(l, p, ..) | Copy(l, p) => list.push((p.clone(), self.x.cuts.contains(l))),
             Raw(_, op, Some(p), v) => {
                 list.push((p.clone(), !matches!(op, RawOp::Capacity | RawOp::IsLive | RawOp::Filled | RawOp::Source)));
                 for o in v { if let Opnd::Local(l) = o { list.push((Place::local(*l), false)); } }
@@ -607,7 +626,7 @@ impl Pass<'_> {
             holders.sort_unstable();
             for h in holders {
                 if h == b || !(self.named(h) || self.live[pc].contains(&h)) { continue; }
-                let hit = s[&h].iter().any(|k| matches!(&self.loans[*k as usize], Loan { what: What::Place(l, q), excl, .. } if *l == b && (write || *excl) && touches(q, &path)));
+                let hit = s[&h].iter().any(|k| match &self.loans[*k as usize] { Loan { what: What::Place(l, q), excl, .. } => *l == b && (write || *excl) && touches(q, &path), Loan { what: What::Through(l), excl, .. } => *l == b && (write || *excl), _ => false });
                 if !hit { continue; }
                 let n = self.name(b);
                 let at = self.at(pc, b);
@@ -646,6 +665,7 @@ impl Pass<'_> {
             if let Some(o) = self.origin(*k) { add(if later { &mut self.out.later } else { &mut self.out.from }.as_mut().unwrap(), o); }
         }
         for k in out {
+            if matches!(self.loans[k as usize].what, What::Through(_)) { continue; }
             let later = self.f.task.is_some() || self.loans[k as usize].later;
             let Some(o) = self.origin(k) else { let d = self.too_short(t, at, k, "devolver"); self.tell(pc, d); return };
             let Some(said) = &self.x.said else { continue };
@@ -667,6 +687,7 @@ impl Pass<'_> {
         for j in 0..self.f.params {
             if !self.outside(j) { continue; }
             for k in self.of(s, j) {
+                if matches!(self.loans[k as usize].what, What::Through(_)) { continue; }
                 if matches!(&self.loans[k as usize].what, What::Of(l) | What::Place(l, _) if *l == j) && !self.selfish.contains(&(j, k)) { continue; }
                 let Some(gain) = self.gained.get(&(j, k)).copied() else { continue };
                 let at = self.x.said_at.get(&gain).copied().unwrap_or(Span { start: self.f.locs[gain].start, end: self.f.locs[gain].end });
@@ -713,7 +734,7 @@ impl Pass<'_> {
     /// Lo que mira dura menos que él.
     fn too_short(&self, t: T, at: Span, k: u32, verb: &str) -> Box<Diag> {
         let b = match &self.loans[k as usize].what {
-            What::Of(l) | What::Place(l, _) => *l,
+            What::Of(l) | What::Place(l, _) | What::Through(l) => *l,
             What::Region => return self.diag(at, "NX-E1205", format!("no se puede {verb} aquí un trabajo `async` que usa algo de una región: acaba antes que él")).help("espéralo aquí con `await`, o dale una copia: `xs.ToList()`"),
         };
         if self.built.contains(&b) { return self.diag(at, "NX-E1318", format!("no se puede {verb} aquí algo que tiene prestado un `dyn` o una fila que solo existen en esta sentencia")).help("guarda antes el valor: `let x: dyn Trait = …`, o una copia de la fila"); }

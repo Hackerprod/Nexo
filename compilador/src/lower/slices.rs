@@ -2,8 +2,6 @@
 //! cuántos hay, así que se pasa por valor, y lo que mira queda prestado mientras exista.
 use super::*;
 
-pub(super) const LOOKS: &str = "una vista mira sus elementos";
-
 /// Una vista recién hecha: dónde está, de qué lugar sale y si ese lugar acaba con la sentencia.
 pub(super) struct View { pub(super) at: L, pub(super) of: Place, pub(super) temp: bool }
 
@@ -124,27 +122,5 @@ impl Lower<'_> {
         self.emit(Inst::Fault(Opnd::Local(m)));
         self.patch(ok);
         Ok(Some((a, end)))
-    }
-
-    /// `let s: Slice<T> = xs[a..<b];`: lo que mira queda prestado mientras exista `s`.
-    pub(super) fn let_view(&mut self, mutable: bool, name: &Ident, value: &Expr, t: T) -> Out<()> {
-        let (cm, bm) = (self.cleanup.len(), self.borrows.len());
-        if self.session.is_some() && self.depth == 0 { return self.err(value.span, "NX-E0006", "la consola todavía no guarda vistas").help2("úsala en la misma entrada, dentro de una función o de `{ … }`; o guarda una copia: `let parte = xs[0..<2];`"); }
-        let kind = if mutable { VarKind::Var } else { VarKind::Let };
-        let l = match self.view_of(value, false, self.c.items(t), false)? {
-            None => self.local(t, false, None),
-            Some(v) => {
-                if v.temp { return self.err(value.span, "NX-E1104", "esta vista miraría un valor que acaba con esta sentencia").help2("guárdalo antes: `let xs = …;` y después `let s: Slice<…> = xs[…];`"); }
-                self.borrows.truncate(bm);
-                let base = self.root(v.of.base);
-                let proj = if base == v.of.base { v.of.proj } else { vec![] };
-                self.borrows.push(Borrow { place: Place { base, proj }, excl: false, why: LOOKS, owner: Some(v.at) });
-                v.at
-            }
-        };
-        self.locals[l as usize].name = Some(name.name.clone());
-        self.end_temps(cm);
-        self.vars.push(Var { name: name.name.clone(), local: l, ty: t, kind });
-        Ok(())
     }
 }

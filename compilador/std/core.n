@@ -18,7 +18,7 @@ pub fn U32(n: view I64) -> Result<U32, I64> { return n.TryU32(); }
 pub fn U64(n: view I64) -> Result<U64, I64> { return n.TryU64(); }
 
 // Un `Array` con el mismo valor en todos sus sitios: `let ceros: Array<I64, length: 8> = core.FillArray(0);`.
-pub fn FillArray<T: Copy, length: I64>(value: view T) -> Array<T, length> {
+pub fn FillArray<T: Copy, length: I64>(value: view T) -> Array<T, length> from(value) {
     var out: Array<T, length> = [];
     for i in 0..<length { out[i] = value; }
     return out;
@@ -30,7 +30,7 @@ pub fn MakeArray<T, length: I64, F: CallMut(view I64) -> T>(make: move F) -> Arr
     return out;
 }
 // Una copia de esos elementos, o None si no son justo los que caben: `let a: Option<Array<I64, length: 3>> = core.CopyArray(xs);`.
-pub fn CopyArray<T: Copy, length: I64>(items: view Slice<T>) -> Option<Array<T, length>> {
+pub fn CopyArray<T: Copy, length: I64>(items: view Slice<T>) -> Option<Array<T, length>> from(items) {
     if Len(items) != length { return None; }
     var out: Array<T, length> = [];
     for i in 0..<length { out[i] = items[i]; }

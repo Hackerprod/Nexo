@@ -66,7 +66,7 @@ pub fn TryResize<T>(block: edit RawAllocation<T>, count: view I64) -> Result<(),
 // Saca el valor de un sitio, que queda vacío.
 @extern("mem_take") pub fn Take<T>(block: edit RawAllocation<T>, index: view I64) -> T from(block);
 // Una copia del valor de un sitio.
-pub fn Read<T: Copy>(block: view RawAllocation<T>, index: view I64) -> T { return block[index]; }
+pub fn Read<T: Copy>(block: view RawAllocation<T>, index: view I64) -> T from(block) { return block[index]; }
 
 // Un número que apunta en el bloque quien lo da, para reconocerlo cuando se lo devuelven. En uno sin sitios no se guarda.
 @extern("mem_mark") pub fn Mark<T>(block: edit RawAllocation<T>, source: view I64);

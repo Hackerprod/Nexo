@@ -5,6 +5,8 @@ use crate::dynamic::What;
 impl Lower<'_> {
     /// El valor como un `t`. Donde se espera un `dyn` entra cualquier tipo que lo cumpla.
     pub(super) fn fit(&mut self, v: Val, t: T, s: Span) -> Out<Val> {
+        // Una lista vale donde se espera una vista de ella.
+        if self.c.is_slice(t) && v.ty != t && self.c.items(v.ty) == self.c.items(t) { return Ok(match self.see(v, None, false, s)? { Some(v) => self.val(t, v.at), None => self.never() }); }
         if v.ty == t || v.ty == NEVER || !self.c.is_dyn(t) { self.expect(&v, t, s)?; return Ok(v); }
         self.suits(&v, t, s)?;
         let ty = v.ty;

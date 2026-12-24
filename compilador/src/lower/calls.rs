@@ -242,12 +242,12 @@ impl Lower<'_> {
         Ok(self.val(t, l))
     }
 
-    fn edit_arg(&mut self, a: &Arg, snapshot: bool, s: Span) -> Out<(Place, T)> {
+    fn edit_arg(&mut self, a: &Arg, snapshot: bool, whole: bool, s: Span) -> Out<(Place, T)> {
         let ExprKind::Access(Mode::Edit, x) = &a.value.kind else { return self.err(a.value.span, "NX-E0111", "esta función modifica su primer argumento").help2("escribe `edit` delante"); };
         let v = self.place_expr(x, snapshot)?;
         let VK::Place(p) = v.k else { return self.err(s, "NX-E0105", "`edit` va delante de una variable, un campo o un elemento").help2("si es un valor nuevo, guárdalo antes: `var x = …;` y `edit x`"); };
         if v.temp { return self.err(x.span, "NX-E0105", "`edit` va delante de una variable, un campo o un elemento").help2("si es un valor nuevo, guárdalo antes: `var x = …;` y `edit x`"); }
-        self.can_edit(&p, x.span)?;
+        self.can_change(&p, whole, x.span)?;
         Ok((p, v.ty))
     }
 
@@ -329,7 +329,7 @@ impl Lower<'_> {
             }
             "Push" | "Pop" | "Swap" | "Replace" => {
                 let snap = args[1..].iter().any(|a| has_effects(&a.value));
-                let (p, t) = self.edit_arg(&args[0], snap, s)?;
+                let (p, t) = self.edit_arg(&args[0], snap, n == "Replace", s)?;
                 let mark = self.borrows.len();
                 self.borrows.push(Borrow { place: p.clone(), excl: false, why: "esta llamada lo va a modificar", owner: None });
                 if n == "Replace" {
@@ -399,7 +399,7 @@ impl Lower<'_> {
                 Ok(r)
             }
             "Next" => {
-                let (p, t) = self.edit_arg(&args[0], false, s)?;
+                let (p, t) = self.edit_arg(&args[0], false, false, s)?;
                 let Ty::Gen(_, item) = *self.c.types.get(t) else {
                     let it = self.c.lang.iterator;
                     if self.c.conforms(t, it, &[]).is_none() { return self.err(args[0].value.span, "NX-E0102", format!("`Next` avanza un generador o un `Iterator` y hay `{}`", self.n(t))); }
