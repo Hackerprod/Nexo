@@ -232,8 +232,23 @@ Donde esto se aparta de D12:
 - `create(no_alloc)` no se cumple nunca (A37): preparar una función `async` reserva siempre su marco. El resto del contrato, sí.
 - `Drop` y soltar un `TaskHandle` se cumplen sin esperar: la tarea acaba en su siguiente turno o al salir de la región.
 
+### Las tres aplicaciones con que se cierra F5 (§7.3)
+
+Son programas enteros, no reglas sueltas, y por eso no están en la tabla. Cada una tiene en `ejemplos/validacion` la versión
+sencilla y la del cambio que pide el plan. `tests/aplicaciones.rs` las corre en los dos motores, y las tres llevan sus `nexo test`.
+
+| Aplicación | Éxito, error, sobrecarga y cierre | Cuerpo lógico único |
+|---|---|---|
+| `envios`, una orden | Informe; líneas malas contadas por motivo; líneas enormes; disco lleno | Las reglas, con los campos en una lista o en una región |
+| `almacen`, un servidor | Venta; rechazo; «vuelve luego»; cierre con ventas en curso sin dejar nada apartado | Las reglas, con un mapa normal o uno persistente |
+| `tela`, una simulación | Cuadros; datos imposibles; quien dibuja va despacio; quien dibuja falla | El paso, por filas o por columnas, `no_alloc` |
+
+El error de coordinación sembrado se repite veinte de veinte. Tiempos, memoria retenida y latencia de soltar, en
+[medidas/aplicaciones.md](medidas/aplicaciones.md). Los estudios con personas del §7 no se han hecho.
+
 Lo que falta de F5:
 
+- El cliente HTTP abre una conexión por petición; no las reutiliza.
 - En el intérprete y en un módulo de Python, `executor: migrable` se hace en el mismo hilo.
 
 Lo cifrado se ha probado además entre los dos motores y con OpenSSL y curl al otro lado, con TLS 1.2 y 1.3 y con cambio de claves a
