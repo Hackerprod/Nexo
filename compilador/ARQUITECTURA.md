@@ -53,6 +53,21 @@ En un `unsafe mod`, `@extern` nombra una función de C y no una de la biblioteca
 es `TyDef::Handle`: con `close` es un recurso, y al cerrarse libera las closures que C se guardó con él. El intérprete no
 llega a C: `nexo run` compila y ejecuta.
 
+## Módulos de Python
+
+`python.rs` elige qué se exporta (lo `pub` del archivo principal) en cuanto hay firmas, y rechaza lo que no puede cruzar con
+los demás errores. `cgen/python.rs` escribe por cada función la de C que la llama, y `rt/nx_python.h` tiene lo común. Se decidió:
+
+- **Sin cabeceras de Python.** Se declaran las cuarenta y pocas funciones que se usan, todas de la ABI estable de 3.11. En Linux
+  son símbolos débiles, para que el enlazador siga avisando de lo que falte en una librería de C. En Windows se buscan en la DLL
+  que llamó a `PyInit_…`, y así no hace falta `python3.lib`.
+- **Todo se copia**, y se convierte antes de entrar en Nexo: convertir puede ejecutar código de Python.
+- **La pila es la del hilo de Python** que llama, no los 256 MB de un ejecutable. Se mira una vez por hilo.
+- **La salida va a `sys.stdout`**, y escribir ahí puede dar paso a otro hilo que entre en el módulo. `nx_out` guarda y repone lo
+  que es de la llamada. No se suelta el GIL en ningún otro sitio: el contador de los textos no es atómico.
+- Un valor por defecto, aunque sea un literal, se pide con la función de su constante.
+- El texto de un `Err` lo da una función de la IR (`text_of`), porque puede ser un `Format` del programa.
+
 ## Formateador
 
 `fmt.rs` no imprime el árbol. `parse_marked` apunta, además del árbol, qué papel tiene cada token que el texto no
@@ -231,6 +246,7 @@ forma que cada instrucción compruebe al ejecutarse lo que se dijo de ella, y `t
 | Archivo | Qué comprueba |
 |---|---|
 | `tests/contrato.rs` | Cada regla de `CONTRATO.md`, con los programas de `contrato/` |
+| `tests/python.rs` | El módulo de Python, con cada Python que haya en el equipo |
 | `tests/compatibilidad.rs` | Lo que una versión publicada aceptaba sigue dando lo mismo |
 | `tests/pruebas.rs` | `nexo test`: qué encuentra, qué dice y cómo aísla |
 | `tests/paquetes.rs` | Proyectos: cada orden, los errores de `nexo.toml` y cuándo cambia `nexo.lock` |

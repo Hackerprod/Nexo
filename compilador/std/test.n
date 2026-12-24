@@ -5,6 +5,27 @@
 
 @extern("test_dir")
 fn Folder() -> String;
+@extern("app_report")
+fn Report(error: view I64) -> String;
+
+// Lo que una prueba recibe ya preparado. Una prueba con parámetros, `fn TestGuardar(base: edit Base)`, se ejecuta si
+// cada tipo lo implementa: `nexo test` llama a `Prepare` para cada uno, cada prueba con los suyos, y los suelta al
+// acabar, así que un tipo con `impl Resource` recoge lo que preparó.
+pub trait Fixture {
+    fn Prepare() -> Result<Self, I64>;
+}
+
+// La usa `nexo test` para preparar un parámetro: si `Prepare` falla, la prueba falla y lo dice.
+pub fn Prepared<T: Fixture>(name: view String) -> T {
+    match T.Prepare() {
+        Ok(move value) => {
+            return move value;
+        },
+        Err(error) => {
+            Fail("no se pudo preparar `{name}`: {Report(error)}");
+        }
+    }
+}
 
 pub fn Check(ok: view Bool, message: view String = "la condición no se cumple") {
     if not ok {

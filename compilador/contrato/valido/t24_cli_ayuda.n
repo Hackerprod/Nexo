@@ -1,0 +1,36 @@
+// T24. La ayuda sale sola de lo declarado, alineada también con letras de varios bytes.
+//> Cuenta palabras.
+//>
+//> uso: cuenta [opciones] [archivos…]
+//>
+//> Argumentos:
+//>   archivos…                   dónde se cuenta (ruta, tiene que existir, uno o varios)
+//>
+//> Opciones:
+//>   -m, --mínimo <entero>       solo las que salen más veces (si no: 1, desde 1)
+//>   -o, --orden <número|letra>  cómo se ordenan (si no: número)
+//>   -ñ, --año                   cuenta también los años
+//>   -x, --excluir <texto>       (se puede repetir)
+//>       --umbral <decimal>      (obligatorio)
+//>   -h, --help                  enseña esta ayuda
+//>       --version               enseña la versión
+//> --
+//> uso: cuenta [opciones] [archivos…]
+//> uso: vacía
+//>
+//> Opciones:
+//>   -h, --help  enseña esta ayuda
+use std.cli;
+fn Main() {
+    var c = cli.New("cuenta", "Cuenta palabras.", version: "2.1");
+    edit c.Path("archivos", "dónde se cuenta", positional: true, many: true, exists: true);
+    edit c.Int("mínimo", "solo las que salen más veces", short: "m", default: Some(1), min: Some(1));
+    edit c.Choice("orden", ["número", "letra"], "cómo se ordenan", short: "o", default: Some("número"));
+    edit c.Flag("año", "cuenta también los años", short: "ñ");
+    edit c.Text("excluir", short: "x", many: true);
+    edit c.Float("umbral", required: true);
+    Print(c.Help());
+    Print("--");
+    Print(c.Usage());
+    Print(cli.New("vacía").Help());
+}

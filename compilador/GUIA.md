@@ -25,7 +25,7 @@ Hola, Ana
 | `nexo fmt hola.n` | Le da la forma oficial, sin cambiar lo que hace |
 | `nexo test` | Ejecuta las pruebas de la carpeta, como en «Probar tu código» |
 | `nexo doc std.json` | Enseña cómo se usa algo, como en «Leer la documentación» |
-| `nexo build hola.n -o hola` | Crea un ejecutable. Necesita un compilador de C; en Windows valen las Build Tools de Visual Studio |
+| `nexo build hola.n -o hola` | Crea un ejecutable, o con `--python` un módulo para Python. Necesita un compilador de C; en Windows valen las Build Tools de Visual Studio |
 
 `run` es cómodo para probar. Para trabajos pesados usa `build`: el ejecutable va muchas veces más rápido.
 
@@ -846,6 +846,124 @@ fn Main() -> Result<(), app.Error> {
 
 Los archivos son texto UTF-8, y las rutas y la consola admiten acentos también en Windows. No hay que cerrar nada.
 
+## Argumentos de la línea de órdenes
+
+Se declara lo que acepta el programa y `std.cli` lo lee, lo comprueba y escribe la ayuda y los errores:
+
+```nexo no_run
+use std.app;
+use std.cli;
+use std.console;
+
+fn Main() -> Result<(), app.Error> {
+    var orden = cli.New("total", "Suma los números de un archivo, uno por línea.", version: "1.0");
+    edit orden.Path("archivo", "lo que se suma", positional: true, default: Some("ventas.txt"), exists: true);
+    edit orden.Int("minimo", "no cuenta los menores", short: "m", default: Some(0));
+    edit orden.Choice("formato", ["texto", "json"], "cómo se escribe", default: Some("texto"));
+    edit orden.Flag("detalle", "escribe cada número", short: "d");
+    let args = orden.Parse()?;
+    console.Println("{args.Text("archivo")} {args.Int("minimo")} {args.Text("formato")} {args.Flag("detalle")}")?;
+    return Ok(());
+}
+```
+
+```
+$ nexo run total.n -- datos.txt -d --minimo=5
+datos.txt 5 texto true
+$ nexo run total.n -- --minmo 5
+error: no existe la opción `--minmo`; ¿querías decir `--minimo`?
+uso: total [opciones] [archivo]
+Más ayuda: total --help
+```
+
+`--help` (o `-h`) escribe la ayuda, hecha con lo declarado, y termina con código 0; un argumento que no vale explica
+por qué y termina con código 2. Las dos cosas pasan porque `Parse` da un error que lo hace al volver de `Main`, así que
+`?` basta y lo abierto se cierra antes. `--` delante de `nexo run` separa lo de `nexo` de lo del programa.
+
+| Para declarar | Qué es |
+|---|---|
+| `Text`, `Int`, `Float`, `Path` | Un valor: `--nombre valor`, `--nombre=valor`, `-n valor` o `-nvalor` |
+| `Choice(nombre, ["a", "b"])` | Uno de esos textos |
+| `Flag` | Sí o no, sin valor. Las letras se juntan: `-dv` |
+| `Subcommand(cli.New(...))` | Una orden dentro de otra, como `git commit`, con sus opciones y su ayuda |
+
+Cada una lleva su nombre, la explicación para la ayuda y, si hace falta, `short: "n"`, `default: Some(...)`,
+`required: true`, `positional: true` (va sin nombre, en su orden), `many: true` (se repite o, sin nombre, recoge lo que
+sobra), `min:` y `max:` en `Int`, y `exists: true` en `Path`. `Parse` da los valores ya comprobados: `Text`, `Int`,
+`Float`, `Flag`, `List` y `Ints` para los repetidos, `Get` si puede faltar, `Has` si se escribió, y `Command` y `Sub` con
+las órdenes. Pedir un nombre que no se declaró es un fallo del programa y dice la línea.
+
+`ParseFrom(lista)` lee esa lista en vez de los argumentos, para probar. `cli.Status(error)` dice con qué código
+terminaría el programa, y `return Err(cli.Exit(3, "no hay datos"))` termina con el que quieras.
+
+```nexo
+use std.app;
+use std.cli;
+
+fn Main() {
+    var orden = cli.New("copia");
+    edit orden.Path("origen", positional: true);
+    edit orden.Int("veces", short: "n", default: Some(1), min: Some(1));
+    match orden.ParseFrom(["a.txt", "-n", "0"]) {
+        Ok(args) => {
+            Print(args.Int("veces"));
+        },
+        Err(e) => {
+            Print("{cli.Status(e)}: {app.Report(e).Lines()[0]}");
+        }
+    }
+}
+```
+```salida
+2: error: `-n` tiene que ser 1 o más, y es 0
+```
+
+## Registro
+
+`std.log` escribe líneas con su nivel, su mensaje y sus campos, para saber después qué hizo el programa:
+
+```nexo
+use std.log;
+
+fn Main() {
+    var registro = log.Memory(10, clock: false, hide: ["token"]);
+    edit registro.Info("pedido recibido", [log.Int("id", 42), log.Text("cliente", "Ana María"), log.Text("token", "x7")]);
+    edit registro.Debug("no sale: el nivel es Info");
+    let clave = log.Hide("1234");
+    edit registro.Warn("reintento", [log.Any("clave", clave), log.Bool("último", false)]);
+    for linea in registro.Lines() {
+        Print(linea);
+    }
+    Print("{clave} {clave.Reveal()}");
+}
+```
+```salida
+INFO pedido recibido id=42 cliente="Ana María" token=[oculto]
+WARN reintento clave=[oculto] último=false
+[oculto] 1234
+```
+
+| Para crear | Dónde escribe |
+|---|---|
+| `log.Console()` | En la salida de errores |
+| `log.File("app.log")` | Al final del archivo, que se crea si no existe |
+| `log.Memory(100)` | En memoria, como mucho 100 líneas; `Lines()` las da. Sirve para probar |
+
+Los tres admiten `level:` (`log.Level.Debug`, `Info`, `Warn` o `Error`; por defecto `Info`), `style: log.Style.Json` (un
+objeto JSON por línea, para otro programa), `clock: false` (sin la hora, para que la salida sea siempre la misma) y
+`hide: ["token"]` (esos campos salen como `[oculto]`). `AddConsole`, `AddFile` y `AddMemory` añaden otro sitio, y
+`log.ParseLevel(texto)` lee un nivel, por ejemplo de una opción de `std.cli` hecha con `log.LevelNames()`.
+
+- Los campos son `log.Text`, `Int`, `Float` y `Bool`; `log.Data` para lo que se convierte a JSON y `log.Any` para lo que se
+  escribe con `"{valor}"`. Un salto de línea en el mensaje sale como `\n`, así que nadie puede colar una línea falsa.
+- `log.Hide(valor)` da un `log.Secret`: sale `[oculto]` en el registro, en `Print`, en `"{…}"` y en `@derive(Format)`, y
+  `@derive(JsonEncode)` no lo acepta. Solo `Reveal()` lo enseña. Se puede leer de un JSON con `@derive(JsonDecode)`.
+- Registrar no devuelve un `Result`. Si una línea no se puede escribir, se cuenta en `Failed()`, se avisa una vez por la
+  salida de errores y `edit registro.Check()` devuelve el primer error. Con `whenFails: log.WhenFails.Stop` el programa para.
+- Un registro en memoria lleno hace lo que diga `whenFull:`: `log.WhenFull.Error` (la línea falla, como arriba), `Drop` (se
+  descarta y se cuenta en `Dropped()`) o `Grow` (reserva más memoria).
+- Registrar reserva memoria y escribe, así que no cabe en una función con `no_alloc`, `no_io` ni `no_block`.
+
 ## JSON y red
 
 `@derive(JsonEncode, JsonDecode)` escribe y lee un tipo propio. `json.Decode<Libro>(texto)` da el valor entero, con
@@ -1014,6 +1132,64 @@ Una closure que cambia lo que capturó con `copy` o `move` guarda su propio esta
 
 `nexo run` compila antes estos programas, así que necesita un compilador de C. No se admiten funciones con un número
 variable de argumentos ni avisos desde otro hilo: para eso, escribe un archivo `.c` que haga de puente.
+
+## Usar Nexo desde Python
+
+`nexo build --python` crea un módulo con las funciones `pub` de un archivo. Sirve para escribir en Nexo la parte que en Python
+va lenta y dejar el resto como está.
+
+```
+// cuentas.n
+/// La media, o un error si no hay datos.
+pub fn Media(datos: view Array<F64>) -> Result<F64, String> {
+    if datos.Len() == 0 {
+        return Err("no hay datos");
+    }
+    var suma = 0.0;
+    for x in datos {
+        suma += x;
+    }
+    return Ok(suma / F64(datos.Len()));
+}
+```
+
+```
+nexo build --python cuentas.n       # crea cuentas.abi3.so (cuentas.pyd en Windows) y cuentas.pyi
+```
+
+```python
+import cuentas
+
+cuentas.Media([1.0, 2.5])           # 1.75
+cuentas.Media(datos=[])             # cuentas.NexoError: no hay datos
+```
+
+Deja los dos archivos junto a tu programa de Python, o donde Python busque sus módulos. El `.pyi` son las firmas, para `mypy` y
+editores. Vale para Python 3.11 y siguientes, sin volver a compilar, y para crearlo no hace falta tener Python. Con `-o` eliges
+carpeta y nombre, y con `--json` sale qué se ha creado, o los errores.
+
+| En Nexo | En Python |
+|---|---|
+| `Bool` | `bool` |
+| `I8`…`U64` | `int`; si no cabe, `OverflowError`. Un `bool` no vale |
+| `F64`, `F32` | `float`, o un `int` que quepa exacto |
+| `String` | `str` |
+| `Array<U8>` | `bytes`, o una `memoryview` de un `bytes`. Un `bytearray` puede cambiar mientras se lee: pásalo con `bytes(x)` |
+| `Array<T>` | `list`; al entrar vale también una `tuple` |
+| `Option<T>` | `T` o `None` |
+| `Result<T, E>` | `T`; un `Err` lanza `NexoError`, con el texto del error |
+
+- Los argumentos se pueden dar por su nombre y los valores por defecto funcionan igual. Si uno se llama como una palabra de
+  Python, lleva `_` detrás: `from_`.
+- Structs, enums, funciones, genéricos y `edit` no cruzan. El compilador dice cuál es y dónde. Una función que no es para Python
+  va sin `pub` o en otro módulo.
+- **Un fallo de Nexo acaba con el proceso de Python**: un índice fuera, un desbordamiento, dividir por cero. Dice la línea en los
+  dos lenguajes. Si puede pasar con datos de fuera, compruébalo antes y devuelve un `Result`.
+- Todo se copia al entrar y al salir, así que compensa llamar pocas veces con mucho trabajo. Mientras Nexo trabaja, los demás
+  hilos de Python esperan.
+- `Print` escribe en `sys.stdout`.
+
+En `ejemplos/python` hay un buscador de palabras con erratas y el programa que lo usa.
 
 ## Varios archivos y otros proyectos
 
@@ -1248,7 +1424,7 @@ fn TestMediaGrande() {
 | `nexo test --json` | El resultado para otro programa: qué falló, dónde, por qué y qué escribió |
 
 Termina con código 0 si todo va bien, 1 si algo falla o no compila y 2 si no hay nada que probar. Una función `Test…` que no
-se puede ejecutar, porque lleva parámetros o devuelve otra cosa, da un aviso.
+se puede ejecutar, porque lleva parámetros que no se pueden preparar o devuelve otra cosa, da un aviso.
 
 - `AssertEq(a, b)` y `Fail("motivo")` están siempre. `std.test` añade `Check`, `NotEqual`, `Near` para decimales,
   `Contains`, y `Value` y `Error`, que sacan lo que hay en un `Result` y fallan si es lo contrario.
@@ -1256,10 +1432,39 @@ se puede ejecutar, porque lleva parámetros o devuelve otra cosa, da un aviso.
   golpe, las demás siguen. Lo que escribe solo se enseña si falla.
 - Las rutas parten de la carpeta del archivo principal del programa. Para escribir archivos, `test.TempDir()` da una
   carpeta vacía que se borra al acabar.
-- Lo que varias pruebas necesiten preparar va en una función normal que lo devuelva; si hay que recogerlo después,
-  en un tipo con `impl Resource`.
+- Lo que una prueba necesita preparado lo recibe como parámetro, si su tipo implementa `test.Fixture`. `nexo test` lo
+  prepara para cada prueba, aparte, y lo suelta al acabar; si el tipo tiene `impl Resource`, lo recoge. Si `Prepare` falla,
+  la prueba falla y lo dice. Si la prueba se para de golpe, el proceso acaba sin recoger, pero la carpeta de `TempDir`
+  se borra igual.
 - Los programas con librerías de C se compilan antes, y una librería de C no tiene cerrada la red. En macOS no se
   vigila la memoria.
+
+```nexo
+use std.app;
+use std.fs;
+use std.test;
+
+struct Datos {
+    ruta: String;
+}
+
+impl test.Fixture for Datos {
+    fn Prepare() -> Result<Datos, app.Error> {
+        let ruta = "{test.TempDir()}/ventas.txt";
+        fs.WriteText(ruta, "12\n8\n")?;
+        return Ok(Datos(ruta));
+    }
+}
+
+fn TestLee(datos: view Datos) -> Result<(), app.Error> {
+    AssertEq(fs.ReadLines(datos.ruta)?, ["12", "8"]);
+    return Ok(());
+}
+```
+
+Un archivo que empieza por `// compile_fail NX-E0412` es una prueba de que ese programa **no** compila, y por ese
+error: `nexo test` lo da por bueno si todos sus errores llevan ese código. Sirve para fijar lo que el lenguaje o una
+librería tienen que rechazar.
 
 `nexo test --doc` comprueba los ejemplos de la documentación: los bloques ```` ```nexo ```` de los `.md` y de los
 comentarios de los `.n`. Cada uno es un programa completo. Si detrás hay un bloque ```` ```salida ````, tiene que
@@ -1346,7 +1551,7 @@ Hay nombres que deja como están, y lo dice, porque cambiarlos cambiaría lo que
 | Módulo | Para qué |
 |---|---|
 | `std.console` | `Println`, `Print`, `PrintError`, `ReadLine`, `Ask` |
-| `std.cli` | Argumentos: `Args`, `Get`, `Positional`, `Require` |
+| `std.cli` | Argumentos y opciones declarados, con su ayuda: `New`, `Parse`, `ParseFrom`, `Exit`, `Status`; sueltos, `Args` y `Get` |
 | `std.fs` | `ReadText`, `ReadLines`, `WriteText`, `WriteLines`, `AppendText`, `Exists`, `IsDir`, `Size`, `ListDir`, `CreateDir`, `Delete`, `DeleteDir`, `Rename` |
 | `std.parse` | De texto a número: `I64`, `F64` |
 | `std.text` | `Join`, `Fixed`, `FromI64`, `FromF64`, `FromScalars`, `FromBytes` |
@@ -1357,10 +1562,11 @@ Hay nombres que deja como están, y lo dice, porque cambiarlos cambiaría lo que
 | `std.math` | `Min`, `Max`, `Abs`, `Sqrt`, `Pow`, `Floor`, `Ceil`, `Round`, `Sin`, `Cos`, `Ln`… |
 | `std.time` | `UnixMillis`, `Ticks`, `FromUnixMillis` |
 | `std.random` | Números al azar repetibles: `New`, `Below`, `Between` |
+| `std.log` | Registro con niveles y campos: `Console`, `File`, `Memory`, `Hide` para secretos |
 | `std.json` | `Encode`, `EncodePretty`, `Parse` |
 | `std.http` | `Bind`, `Serve`, `Get`, `Post`, `Send`, `UrlEncode` |
 | `std.net` | Conexiones TCP: `Listen`, `Connect` |
-| `std.test` | Pruebas: `Check`, `NotEqual`, `Near`, `Contains`, `Value`, `Error`, `TempDir` |
+| `std.test` | Pruebas: `Check`, `NotEqual`, `Near`, `Contains`, `Value`, `Error`, `TempDir` y `Fixture` |
 | `std.app` | Errores: `Error`, `Fail`, `Describe`, `Report` |
 
 `nexo doc std.json` enseña un módulo con sus firmas y explicaciones, y `nexo doc std.prelude`, lo que está siempre.
@@ -1384,7 +1590,8 @@ número y un servidor web con notas. Y los largos, de los que se puede copiar c�
 | `cache.n` | Clave y valor por TCP, con caducidad; el reloj es un trait, y las pruebas usan uno de mentira |
 
 En `calculo.n`, el ejecutable tarda lo mismo que C en simular cuerpos, y unas tres veces más en multiplicar matrices, porque
-comprueba cada índice. `medidas/calculo.c` es lo mismo en C. En `ejemplos/paquetes` hay un programa que usa una librería.
+comprueba cada índice. `medidas/calculo.c` es lo mismo en C. En `ejemplos/paquetes` hay un programa que usa una librería,
+y en `ejemplos/python`, un módulo para Python.
 
 ## Lo que todavía no hay
 

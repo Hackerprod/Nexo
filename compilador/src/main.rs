@@ -1,4 +1,4 @@
-use nexo::{cgen, check, contracts, cost, derive, diag, docs, fmt, interp, ir, naming, package, rename, repl, rt, testing, toolchain};
+use nexo::{cgen, check, contracts, cost, derive, diag, docs, fmt, interp, ir, naming, package, python, rename, repl, rt, testing, toolchain};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -24,6 +24,8 @@ Nexo
         --cc RUTA      compilador de C que se usará
         -L CARPETA     otra carpeta donde buscar librerías de C
         --emit-c       escribe el C generado en vez de compilarlo
+        --python       crea un módulo que Python importa, con las funciones `pub` del archivo
+        --json         con --python, dice en JSON qué ha creado o qué errores hay
   nexo doc [qué] [Nombre]               enseña lo que publica un programa, una dependencia o `std`
         --all          también lo privado
         --json         para otro programa
@@ -251,15 +253,45 @@ fn format(args: &[String]) -> u8 {
     code
 }
 
+/// `nexo build --python`: el módulo y, a su lado, el `.pyi` con sus firmas.
+fn build_python(path: &str, project: Option<(PathBuf, String)>, mut o: toolchain::Options, emit: bool, json: bool) -> u8 {
+    let fail = |e: String| { eprintln!("error: {e}"); 2 };
+    // De `-o` valen la carpeta y el nombre. La terminación es la que Python busca.
+    let asked = if o.output.as_os_str().is_empty() { match &project { Some((dir, name)) => dir.join(name), None => Path::new(path).with_extension("") } }
+        else if o.output.is_dir() { o.output.join(project.as_ref().map_or_else(|| Path::new(path).file_stem().map(PathBuf::from).unwrap_or_default(), |p| p.1.clone().into())) }
+        else { o.output.clone() };
+    let file = asked.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let name = [".abi3.so", ".so", ".pyd", ".c"].iter().find_map(|e| file.strip_suffix(e)).unwrap_or(&file);
+    if let Some(why) = python::bad_module(name) { return fail(why); }
+    let src = match read(path) { Ok(s) => s, Err(c) => return c };
+    let (p, m) = match package::settled(Path::new(path)).and_then(|()| python::compile(path, &src, name)) { Ok(x) => x, Err(e) => return diag::report(&e, json) };
+    let code = cgen::generate_python(&p, &m);
+    if emit {
+        if o.output.as_os_str().is_empty() { print!("{code}"); return 0; }
+        return match std::fs::write(&o.output, code) { Ok(()) => 0, Err(e) => fail(e.to_string()) };
+    }
+    o.output = asked.with_file_name(format!("{name}.{}", if cfg!(windows) { "pyd" } else { "abi3.so" }));
+    o.links = p.links.clone();
+    if let Err(e) = toolchain::build(&code, &o) { return fail(e); }
+    let stub = asked.with_file_name(format!("{name}.pyi"));
+    if let Err(e) = std::fs::write(&stub, m.stub(&p)) { return fail(format!("no puedo escribir {}: {e}", stub.display())); }
+    let files = [near(&o.output), near(&stub)];
+    if json { println!("{}", m.json(&p, &files)); } else { println!("módulo `{name}` para Python: {} y {}", files[0], files[1]); }
+    0
+}
+
 fn real_main() -> u8 {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    // Un argumento que no es UTF-8 llega con U+FFFD en su sitio, como en el ejecutable.
+    let args: Vec<String> = std::env::args_os().skip(1).map(|a| rt::lossy(&a)).collect();
     let Some(cmd) = args.first() else { print!("{HELP}"); return 0 };
     match cmd.as_str() {
         "version" | "--version" => { println!("nexo {}", env!("CARGO_PKG_VERSION")); 0 }
         "help" | "--help" | "-h" => { print!("{HELP}"); 0 }
         "run" => {
             let path = match program(args.get(1).map(String::as_str), "run programa.n", false) { Ok(p) => p.0, Err(c) => return c };
+            // `nexo run a.n -- --help`: el `--` separa lo de `nexo` de lo del programa.
             let more = args.get(2..).unwrap_or(&[]);
+            let more = if more.first().is_some_and(|a| a == "--") { &more[1..] } else { more };
             let p = match load(&path, false, true) { Ok(p) => p, Err(c) => return c };
             if !p.foreign.is_empty() {
                 // El intérprete no llega a las librerías de C: se compila y se ejecuta.
@@ -331,7 +363,7 @@ fn real_main() -> u8 {
             0
         }
         "build" => {
-            let (mut path, mut o, mut emit) = (None, toolchain::Options::default(), false);
+            let (mut path, mut o, mut emit, mut json) = (None, toolchain::Options::default(), false, false);
             let mut it = args[1..].iter();
             while let Some(a) = it.next() {
                 match a.as_str() {
@@ -340,11 +372,15 @@ fn real_main() -> u8 {
                     "-L" => match it.next() { Some(x) => o.folders.push(x.into()), None => { eprintln!("falta la carpeta después de -L"); return 2; } },
                     "--debug" => o.debug = true,
                     "--emit-c" => emit = true,
+                    "--python" => o.shared = true,
+                    "--json" => json = true,
                     x if x.starts_with('-') => { eprintln!("opción desconocida: {x}"); return 2; }
                     x => path = Some(x.to_owned()),
                 }
             }
-            let (path, project) = match program(path.as_deref(), "build programa.n [-o salida]", false) { Ok(p) => p, Err(c) => return c };
+            if json && !o.shared { eprintln!("`--json` va con `--python`; para ver los errores de un programa en JSON, `nexo check --json`"); return 2; }
+            let (path, project) = match program(path.as_deref(), "build programa.n [-o salida]", json) { Ok(p) => p, Err(c) => return c };
+            if o.shared { return build_python(&path, project, o, emit, json); }
             let p = match load(&path, false, true) { Ok(p) => p, Err(c) => return c };
             let code = cgen::generate(&p);
             o.links = p.links.clone();

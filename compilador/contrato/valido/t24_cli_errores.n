@@ -1,0 +1,67 @@
+// T24. Cada argumento que no vale tiene su explicación y termina con código 2; --help, con 0.
+//> bien
+//> 2 error: falta `--clave`
+//> 2 error: falta `<origen>`
+//> 2 error: sobra `b`
+//> 2 error: no existe la opción `--vecs`; ¿querías decir `--veces`?
+//> 2 error: no existe la opción `-z`
+//> 2 error: `-n` tiene que ser un entero, y es `cero`
+//> 2 error: `-n` tiene que ser 1 o más, y es 0
+//> 2 error: `-n` tiene que ser 9 o menos, y es 10
+//> 2 error: `-n` es un entero demasiado grande: `99999999999999999999`
+//> 2 error: `--pausa` tiene que ser un número, y es `x`
+//> 2 error: `--modo` tiene que ser `rápido`, `seguro` o `lento`, y es `medio`
+//> 2 error: `--forzar` no lleva valor
+//> 2 error: `-f` está dos veces
+//> 2 error: `--clave` está dos veces
+//> 2 error: `--clave` necesita un valor: `--clave <texto>`
+//> 2 error: `--clave` necesita un valor: `--clave <texto>`
+//> 2 error: `<origen>` es una ruta y está vacía
+//> 0 uso: copia [opciones] <origen>
+//> 1
+//> 7
+use std.app;
+use std.cli;
+fn Orden() -> cli.Command {
+    var c = cli.New("copia");
+    edit c.Path("origen", positional: true);
+    edit c.Int("veces", short: "n", default: Some(1), min: Some(1), max: Some(9));
+    edit c.Float("pausa");
+    edit c.Flag("forzar", short: "f");
+    edit c.Choice("modo", ["rápido", "seguro", "lento"]);
+    edit c.Text("clave", required: true);
+    return c;
+}
+fn Probar(args: view Array<String>) {
+    match Orden().ParseFrom(args) {
+        Ok(_) => {
+            Print("bien");
+        },
+        Err(e) => {
+            Print("{cli.Status(e)} {app.Report(e).Lines()[0]}");
+        }
+    }
+}
+fn Main() {
+    Probar(["a", "--clave", "k"]);
+    Probar(["a"]);
+    Probar(["--clave", "k"]);
+    Probar(["a", "b", "--clave", "k"]);
+    Probar(["a", "--clave", "k", "--vecs", "2"]);
+    Probar(["a", "--clave", "k", "-z"]);
+    Probar(["a", "--clave", "k", "-n", "cero"]);
+    Probar(["a", "--clave", "k", "-n", "0"]);
+    Probar(["a", "--clave", "k", "-n", "10"]);
+    Probar(["a", "--clave", "k", "-n", "99999999999999999999"]);
+    Probar(["a", "--clave", "k", "--pausa", "x"]);
+    Probar(["a", "--clave", "k", "--modo", "medio"]);
+    Probar(["a", "--clave", "k", "--forzar=sí"]);
+    Probar(["a", "--clave", "k", "-f", "-f"]);
+    Probar(["a", "--clave", "k", "--clave", "j"]);
+    Probar(["a", "--clave"]);
+    Probar(["a", "--clave", "--forzar"]);
+    Probar(["", "--clave", "k"]);
+    Probar(["a", "--clave", "k", "--help"]);
+    Print(cli.Status(app.Fail("otro")));
+    Print(cli.Status(cli.Exit(7)));
+}

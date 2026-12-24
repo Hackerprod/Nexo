@@ -171,7 +171,7 @@ impl Session {
                 self.order.extend(ready.dyns.iter().map(|(_, k, v)| (k.clone(), v.clone())));
                 self.last = Some(ready);
             }
-            Outcome::Error { text, lost } => { report.failure = Some(Failure { text: format!("error: {text}"), lost: self.fail(&mut cell, lost, &ready) }); }
+            Outcome::Error { text, lost } => { report.failure = Some(Failure { text, lost: self.fail(&mut cell, lost, &ready) }); }
             Outcome::Fault { text, at, lost } => {
                 let (file, code) = &ready.program.files[at.file as usize];
                 let (line, column, _) = crate::diag::position(code, at.start);

@@ -31,6 +31,8 @@ pub mod code {
     pub const END: i64 = 1;
     /// `app.Fail(mensaje)`.
     pub const APP: i64 = -1;
+    /// `cli.Exit` y lo que escribe `cli`: el programa acaba con su propio código.
+    pub const EXIT: i64 = -9300;
     pub const CONSOLE_READ: i64 = -9001;
     pub const CONSOLE_WRITE: i64 = -9002;
     pub const PARSE_SYNTAX: i64 = -9101;
@@ -83,8 +85,10 @@ pub mod code {
             IN_USE => "otro programa está usando el archivo",
             CLOSED => "el archivo está cerrado o abierto para otra cosa",
             OTHER_FILE => "falló la operación de archivo",
+            EXIT => "el programa termina con su propio código",
             -9301 => "falta un argumento",
             -9401 => "JSON mal escrito",
+            -9701 => "el registro está lleno",
             -9402 => "JSON no admite números infinitos ni NaN",
             -9403 => "demasiadas listas u objetos anidados",
             -9404 => "el JSON no encaja en el tipo que se pide",
@@ -207,6 +211,8 @@ externs! {
     "app_report" => |a, h| string(&h.report(i(a, 0)));
     "app_fail" => |a, h| h.note(s(a, 0), code::APP);
     "app_note" => |a, h| h.note(s(a, 0), i(a, 1));
+    "app_exit" => |a, h| { h.exit = (i(a, 1), b(a, 2)); h.note(s(a, 0), code::EXIT) };
+    "app_exit_status" => |a, h| Ext::Int(h.status(i(a, 0)));
     // Consola, argumentos y reloj.
     "console_write" => |a, h| status(h.print(s(a, 0), b(a, 1)));
     "console_write_error" => |a, h| status(h.print_error(s(a, 0)));
@@ -444,6 +450,30 @@ fn lower(ch: char) -> char {
     }
 }
 
+/// Un argumento del sistema como texto: cada byte que no es UTF-8 pasa a U+FFFD, como en el ejecutable.
+pub fn lossy(arg: &std::ffi::OsStr) -> String {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let mut bytes = arg.as_bytes();
+        let mut out = String::new();
+        while !bytes.is_empty() {
+            match std::str::from_utf8(bytes) {
+                Ok(text) => { out.push_str(text); break; }
+                Err(e) => {
+                    let (good, rest) = bytes.split_at(e.valid_up_to());
+                    out.push_str(std::str::from_utf8(good).unwrap_or_default());
+                    out.push('\u{FFFD}');
+                    bytes = &rest[1..];
+                }
+            }
+        }
+        out
+    }
+    #[cfg(not(unix))]
+    { arg.to_string_lossy().into_owned() }
+}
+
 /// Consola, argumentos y archivos abiertos del programa que se ejecuta.
 pub struct Host {
     input: Box<dyn BufRead>,
@@ -463,6 +493,8 @@ pub struct Host {
     arenas: i64,
     /// Último fallo con su ruta o mensaje, por si `Main` lo devuelve.
     last: (i64, String),
+    /// El código de salida y si el mensaje va a la salida normal, de `app_exit`.
+    exit: (i64, bool),
     /// Se puede usar la red.
     pub online: bool,
 }
@@ -521,6 +553,7 @@ impl Host {
             started: Instant::now(),
             arenas: 0,
             last: (0, String::new()),
+            exit: (1, false),
             online: true,
         }
     }
@@ -607,11 +640,27 @@ impl Host {
         }
     }
 
+    /// Si `failed` es el error de `cli.Exit` y no otro anterior con el mismo código.
+    pub fn exits(&self, failed: i64) -> bool { failed == code::EXIT && self.last.0 == failed }
+
+    /// El código con que acaba el programa si `Main` devuelve `Err(failed)`.
+    pub fn status(&self, failed: i64) -> i64 { if self.exits(failed) { self.exit.0 } else { 1 } }
+
+    /// `Main` devolvió `Err(failed)`: si es de `cli.Exit`, escribe su mensaje tal cual y da su código.
+    pub fn finish(&mut self, failed: i64) -> Option<i32> {
+        if !self.exits(failed) { return None; }
+        let text = std::mem::take(&mut self.last.1);
+        if !text.is_empty() {
+            let _ = if self.exit.1 { self.print(&text, true) } else { self.print_error(&text) };
+        }
+        Some(self.exit.0 as i32)
+    }
+
     /// Lo que sigue a `error: ` cuando `Main` devuelve `Err(failed)`.
     pub fn report(&self, failed: i64) -> String {
         let detail = (self.last.0 == failed).then_some(self.last.1.as_str());
         match (code::describe(failed), detail) {
-            (_, Some(message)) if failed == code::APP => message.to_owned(),
+            (_, Some(message)) if failed == code::APP || failed == code::EXIT => message.to_owned(),
             (Some(text), Some(path)) => format!("{text}: {path} ({failed})"),
             (Some(text), None) => format!("{text} ({failed})"),
             (None, _) => failed.to_string(),

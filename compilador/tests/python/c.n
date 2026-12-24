@@ -1,0 +1,4 @@
+@extern("doble")
+pub fn Doble(x: view I32) -> I32;
+@extern("cada")
+pub fn Cada<A: CallMut(view I32) -> ()>(n: view I32, f: edit A);

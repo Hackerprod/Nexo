@@ -33,7 +33,21 @@
   escriben también. Está en `GUIA.md`, «JSON y red».
 - `nexo check programa.n --expand` enseña el código que escribe cada `@derive` de JSON, listo para copiar y cambiar.
 - Las funciones de un trait que no actúan sobre un valor se llaman por el tipo: `T.Nuevo()` y `I64.FromJson(dato)`.
+- `nexo build --python programa.n` crea un módulo que Python importa, con las funciones `pub` del archivo: números, textos,
+  `bytes`, listas y `None`. Un `Err` llega como excepción. El mismo archivo vale para Python 3.11 y siguientes, y para crearlo no
+  hace falta tener Python. Está en `GUIA.md`, «Usar Nexo desde Python».
 - Imprimir un struct, un enum o una lista ya no reserva memoria. Usar una constante de texto, tampoco, y `no_alloc` lo sabe.
+- **Argumentos declarados.** `std.cli` lee las opciones que declara el programa (`Text`, `Int`, `Float`, `Path`, `Choice`,
+  `Flag` y órdenes dentro de órdenes), las comprueba y escribe solo la ayuda de `--help` y los errores, con la opción más
+  parecida si te equivocas al escribirla. Termina con código 0 tras la ayuda y 2 si un argumento no vale; `cli.Exit(3,
+  "motivo")` da el que quieras, sin saltarse la limpieza. Está en `GUIA.md`, «Argumentos de la línea de órdenes».
+- **Registro.** `std.log` escribe líneas con nivel, mensaje y campos en la consola, un archivo o la memoria, como texto o un
+  objeto JSON por línea. Los campos de `hide:` y los valores de `log.Hide` salen como `[oculto]`, también en `Print` y
+  `@derive(Format)`. Lo que no se puede escribir se cuenta y se avisa, nunca se pierde en silencio, y un registro en memoria
+  lleno hace lo que se declaró. Está en `GUIA.md`, «Registro».
+- **Pruebas con lo suyo preparado.** Una prueba puede recibir parámetros de tipos con `test.Fixture`: `nexo test` los prepara
+  para cada prueba y los suelta al acabar, con su `Close` si lo tienen. Y un archivo que empieza por `// compile_fail
+  NX-E0412` es una prueba de que ese programa no compila, y por ese error. Está en `GUIA.md`, «Probar tu código».
 
 Los programas sin `nexo.toml` no cambian en nada.
 
@@ -44,6 +58,8 @@ Los programas sin `nexo.toml` no cambian en nada.
 - Un fallo dentro de la biblioteca, como una región llena, se señala en la línea del programa que la llamó y no en la de la
   biblioteca.
 - Una función genérica con promesas de `with` se rechazaba de más al llamar a otra con los tipos ya sabidos.
+- `nexo run` se paraba con un argumento que no era UTF-8; ahora llega con `U+FFFD` en su sitio, como en el ejecutable. Y el
+  primer `--` detrás del archivo ya no llega al programa: separa lo de `nexo` de lo suyo.
 - `parse.F64` y leer números de un JSON reservaban memoria sin decirlo. Ya no reservan.
 - `no_alloc` dejaba pasar las funciones de `std.fs` y `std.net` que preparan una ruta para el sistema, y
   `text.FromBytes` y `text.FromScalars`. Ahora las rechaza: un programa que lo prometía no lo cumplía.

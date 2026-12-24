@@ -20,6 +20,8 @@ pub struct Options {
     pub links: Vec<Link>,
     /// Carpetas donde buscarlas, además de la del archivo que las pide.
     pub folders: Vec<PathBuf>,
+    /// Una librería que carga otro programa, en vez de un ejecutable.
+    pub shared: bool,
 }
 
 /// Lo que se le pasa al compilador por cada librería.
@@ -95,6 +97,12 @@ pub fn build(code: &str, options: &Options) -> Result<(), String> {
         Style::Gnu => {
             command.args(["-std=gnu11", "-w", "-fno-strict-aliasing"]);
             command.args(if options.debug { ["-O0", "-g"] } else { ["-O2", "-DNDEBUG"] });
+            if options.shared {
+                command.args(["-shared", "-fvisibility=hidden"]);
+                if !cfg!(windows) { command.arg("-fPIC"); }
+                // Lo que falte se dice ahora, y no al cargarla.
+                command.args(if cfg!(target_os = "macos") { &["-undefined", "dynamic_lookup"][..] } else if cfg!(windows) { &[][..] } else { &["-Wl,-z,defs"][..] });
+            }
             command.arg(&source).args(&linked.sources).arg("-o").arg(&made).args(&linked.files);
             command.args(linked.system.iter().map(|n| format!("-l{n}")));
             if !cfg!(windows) {
@@ -108,6 +116,7 @@ pub fn build(code: &str, options: &Options) -> Result<(), String> {
         Style::Msvc => {
             command.args(["/nologo", "/std:c11", "/utf-8", "/TC", "/w", "/MT"]);
             command.args(if options.debug { ["/Od", "/Z7"] } else { ["/O2", "/DNDEBUG"] });
+            if options.shared { command.arg("/LD"); }
             command.arg(&source).args(&linked.sources).arg(format!("/Fe{}", made.display()));
         }
     }
@@ -140,7 +149,7 @@ pub fn build(code: &str, options: &Options) -> Result<(), String> {
     for dll in &linked.beside {
         let to = beside.join(dll.file_name().unwrap());
         if std::path::absolute(&to).ok() != Some(dll.clone()) {
-            std::fs::copy(dll, &to).map_err(|e| format!("no puedo copiar {} junto al ejecutable: {e}", dll.display()))?;
+            std::fs::copy(dll, &to).map_err(|e| format!("no puedo copiar {} a su lado: {e}", dll.display()))?;
         }
     }
     Ok(())

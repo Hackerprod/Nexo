@@ -8,6 +8,7 @@ pub const MODULES: &[(&str, &str)] = &[
     ("fs", include_str!("../std/fs.n")),
     ("http", include_str!("../std/http.n")),
     ("json", include_str!("../std/json.n")),
+    ("log", include_str!("../std/log.n")),
     ("map", include_str!("../std/map.n")),
     ("math", include_str!("../std/math.n")),
     ("memory", include_str!("../std/memory.n")),

@@ -1,0 +1,511 @@
+// Registro: líneas con nivel, mensaje y campos, hacia la consola, un archivo o la memoria.
+//
+//     var registro = log.Console(level: log.Level.Info);
+//     edit registro.Info("pedido recibido", [log.Int("id", 42), log.Text("cliente", "Ana")]);
+//
+// escribe en la salida de errores `2026-12-24T09:05:00.120Z INFO pedido recibido id=42 cliente=Ana`. Registrar
+// no devuelve un `Result`: si una línea no se puede escribir, se cuenta, y `Check` lo dice cuando quieras.
+// Escribir puede reservar memoria y bloquearse, así que no cabe en una función `no_alloc`, `no_io` ni `no_block`.
+use std.json;
+use std.time;
+
+@extern("console_write_error") fn RawWriteError(s: view String) -> I64;
+@extern("fs_write_text") fn RawWriteText(path: view String, text: view String, append: view Bool) -> I64;
+@extern("app_note") fn Note(message: view String, code: view I64) -> I64;
+@extern("app_report") fn Report(error: view I64) -> String;
+
+// El registro está lleno y su política es `WhenFull.Error`.
+pub const Full: I64 = comptime -9701;
+
+@derive(Format, PartialEq, Order)
+pub enum Level { Debug, Info, Warn, Error }
+
+// Cómo se escribe cada línea: texto para leerlo, o un objeto JSON por línea para otro programa.
+@derive(PartialEq)
+pub enum Style { Text, Json }
+
+// Qué pasa cuando no se puede escribir una línea: se cuenta (y se avisa una vez por la salida de errores), o el
+// programa para.
+@derive(PartialEq)
+pub enum WhenFails { Count, Stop }
+
+// Qué hace un registro en memoria lleno: la línea falla (y cuenta como fallo), se descarta y se cuenta en
+// `Dropped`, o se reserva más memoria.
+@derive(PartialEq)
+pub enum WhenFull { Error, Drop, Grow }
+
+// Un valor que no se enseña: `"{clave}"`, `Print(clave)` y `@derive(Format)` escriben `[oculto]`. Para usarlo hay
+// que pedirlo: `clave.Reveal()`. No se convierte a JSON, así que un `@derive(JsonEncode)` que lo contenga no compila;
+// sí se lee de un JSON.
+pub struct Secret<T> {
+    value: T;
+}
+
+pub fn Hide<T>(value: move T) -> Secret<T> {
+    return Secret(move value);
+}
+
+extend Secret<T> {
+    pub fn Reveal(self: view) -> T where T: Copy {
+        return self.value;
+    }
+}
+
+impl<T> Format for Secret<T> {
+    fn Format(self: view) -> String {
+        return "[oculto]";
+    }
+}
+
+impl<T: json.JsonDecode> json.JsonDecode for Secret<T> {
+    fn FromJson(value: view json.Json) -> Result<Secret<T>, json.DecodeError> {
+        let inner = T.FromJson(value)?;
+        return Ok(Secret(move inner));
+    }
+}
+
+enum Value {
+    Text(String),
+    Int(I64),
+    Float(F64),
+    Bool(Bool),
+    Json(json.Json),
+    Hidden
+}
+
+// Un campo de una línea: nombre y valor.
+pub struct Field {
+    name: String;
+    value: Value;
+}
+
+pub fn Text(name: view String, value: view String) -> Field {
+    return Field(name, Value.Text(value));
+}
+
+pub fn Int(name: view String, value: view I64) -> Field {
+    return Field(name, Value.Int(value));
+}
+
+pub fn Float(name: view String, value: view F64) -> Field {
+    return Field(name, Value.Float(value));
+}
+
+pub fn Bool(name: view String, value: view Bool) -> Field {
+    return Field(name, Value.Bool(value));
+}
+
+// Cualquier valor que se convierte a JSON, como un tipo con `@derive(JsonEncode)`.
+pub fn Data<T: json.JsonEncode>(name: view String, value: view T) -> Field {
+    return Field(name, Value.Json(value.ToJson()));
+}
+
+// Cualquier valor que se puede escribir, como se escribe con `"{valor}"`. Un `Secret` sale como `[oculto]`.
+pub fn Any<T: Format>(name: view String, value: view T) -> Field {
+    return Field(name, Value.Text("{value}"));
+}
+
+// Un campo que se sabe que está y no se enseña nunca.
+pub fn Hidden(name: view String) -> Field {
+    return Field(name, Value.Hidden);
+}
+
+enum Target {
+    Console,
+    File(String),
+    // Su sitio en `memory`, cuántas líneas caben y qué pasa al llenarse.
+    Memory(I64, I64, WhenFull)
+}
+
+// Un registro. Se crea con `Console`, `File` o `Memory`, y puede escribir en varios sitios a la vez.
+pub struct Logger {
+    level: Level;
+    style: Style;
+    clock: Bool;
+    hide: Array<String>;
+    whenFails: WhenFails;
+    targets: Array<Target>;
+    memory: Array<Array<String>>;
+    failed: I64;
+    firstError: I64;
+    warned: Bool;
+    dropped: I64;
+}
+
+fn Made(level: view Level, style: view Style, clock: view Bool, hide: view Array<String>, whenFails: view WhenFails, target: move Target) -> Logger {
+    var lowered: Array<String> = [];
+    for h in hide {
+        edit lowered.Push(h.ToLower());
+    }
+    var memory: Array<Array<String>> = [];
+    match target {
+        Target.Memory(_, _, _) => {
+            edit memory.Push([]);
+        },
+        _ => {}
+    }
+    return Logger(level, style, clock, lowered, whenFails, [move target], move memory, 0, 0, false, 0);
+}
+
+// A la salida de errores. `hide` son nombres de campo cuyo valor no se escribe, sin mirar mayúsculas; `clock: false`
+// quita la hora, para que la salida sea siempre la misma.
+pub fn Console(level: view Level = Level.Info, style: view Style = Style.Text, clock: view Bool = true, hide: view Array<String> = [],
+    whenFails: view WhenFails = WhenFails.Count) -> Logger {
+    return Made(level, style, clock, hide, whenFails, Target.Console);
+}
+
+// Al final de un archivo, que se crea si no existe.
+pub fn File(path: view String, level: view Level = Level.Info, style: view Style = Style.Text, clock: view Bool = true,
+    hide: view Array<String> = [], whenFails: view WhenFails = WhenFails.Count) -> Logger {
+    return Made(level, style, clock, hide, whenFails, Target.File(path));
+}
+
+// En memoria, como mucho `capacity` líneas; `Lines` las da. Sirve para probar y para guardar lo último.
+pub fn Memory(capacity: view I64, whenFull: view WhenFull = WhenFull.Error, level: view Level = Level.Info, style: view Style = Style.Text,
+    clock: view Bool = true, hide: view Array<String> = [], whenFails: view WhenFails = WhenFails.Count) -> Logger {
+    CheckCapacity(capacity);
+    return Made(level, style, clock, hide, whenFails, Target.Memory(0, capacity, whenFull));
+}
+
+fn CheckCapacity(capacity: view I64) {
+    if capacity < 1 {
+        Fail("log: un registro en memoria tiene sitio al menos para una línea, y se piden {capacity}");
+    }
+}
+
+// Los nombres de los niveles, para una opción de `std.cli`: `edit orden.Choice("registro", log.LevelNames())`.
+pub fn LevelNames() -> Array<String> {
+    return ["debug", "info", "warn", "error"];
+}
+
+// `debug`, `info`, `warn` o `error`, sin mirar mayúsculas.
+pub fn ParseLevel(text: view String) -> Result<Level, I64> {
+    let t = text.Trim().ToLower();
+    if t == "debug" {
+        return Ok(Level.Debug);
+    }
+    if t == "info" {
+        return Ok(Level.Info);
+    }
+    if t == "warn" {
+        return Ok(Level.Warn);
+    }
+    if t == "error" {
+        return Ok(Level.Error);
+    }
+    return Err(Note("el nivel de registro `{text}` no existe; son debug, info, warn y error", -1));
+}
+
+fn Name(level: view Level) -> String {
+    match level {
+        Level.Debug => {
+            return "debug";
+        },
+        Level.Info => {
+            return "info";
+        },
+        Level.Warn => {
+            return "warn";
+        },
+        Level.Error => {
+            return "error";
+        }
+    }
+}
+
+extend Logger {
+    // Escribe también en la consola, en un archivo o en memoria.
+    pub fn AddConsole(self: edit) {
+        edit self.targets.Push(Target.Console);
+    }
+
+    pub fn AddFile(self: edit, path: view String) {
+        edit self.targets.Push(Target.File(path));
+    }
+
+    pub fn AddMemory(self: edit, capacity: view I64, whenFull: view WhenFull = WhenFull.Error) {
+        CheckCapacity(capacity);
+        edit self.targets.Push(Target.Memory(self.memory.Len(), capacity, whenFull));
+        edit self.memory.Push([]);
+    }
+
+    pub fn SetLevel(self: edit, level: view Level) {
+        self.level = level;
+    }
+
+    // Si una línea de ese nivel se escribiría: sirve para no preparar campos caros que no van a salir.
+    pub fn Enabled(self: view, level: view Level) -> Bool {
+        return level >= self.level;
+    }
+
+    pub fn Debug(self: edit, message: view String, fields: view Array<Field> = []) {
+        edit self.Log(Level.Debug, message, fields);
+    }
+
+    pub fn Info(self: edit, message: view String, fields: view Array<Field> = []) {
+        edit self.Log(Level.Info, message, fields);
+    }
+
+    pub fn Warn(self: edit, message: view String, fields: view Array<Field> = []) {
+        edit self.Log(Level.Warn, message, fields);
+    }
+
+    pub fn Error(self: edit, message: view String, fields: view Array<Field> = []) {
+        edit self.Log(Level.Error, message, fields);
+    }
+
+    pub fn Log(self: edit, level: view Level, message: view String, fields: view Array<Field> = []) {
+        if level < self.level {
+            return;
+        }
+        let line = self.Line(level, message, fields);
+        for i in 0..<self.targets.Len() {
+            edit self.Put(i, line);
+        }
+    }
+
+    // Las líneas guardadas en memoria, de la más vieja a la más nueva.
+    pub fn Lines(self: view) -> Array<String> {
+        var out: Array<String> = [];
+        for lines in self.memory {
+            for l in lines {
+                edit out.Push(l);
+            }
+        }
+        return out;
+    }
+
+    // Vacía lo guardado en memoria.
+    pub fn Clear(self: edit) {
+        for i in 0..<self.memory.Len() {
+            edit self.memory[i].Clear();
+        }
+    }
+
+    // Líneas que no se pudieron escribir en algún sitio, desde el principio.
+    pub fn Failed(self: view) -> I64 {
+        return self.failed;
+    }
+
+    // Líneas descartadas por un registro en memoria lleno con `WhenFull.Drop`.
+    pub fn Dropped(self: view) -> I64 {
+        return self.dropped;
+    }
+
+    // El primer fallo desde la última vez que se miró, como error, o `Ok` si no hubo ninguno.
+    pub fn Check(self: edit) -> Result<(), I64> {
+        let first = self.firstError;
+        self.firstError = 0;
+        if first != 0 {
+            return Err(first);
+        }
+        return Ok(());
+    }
+
+    fn Put(self: edit, i: view I64, line: view String) {
+        let target = self.targets[i];
+        match target {
+            Target.Console => {
+                let code = RawWriteError(line);
+                if code != 0 {
+                    edit self.Lost("la consola", code, false);
+                }
+            },
+            Target.File(path) => {
+                let code = RawWriteText(path, "{line}\n", true);
+                if code != 0 {
+                    edit self.Lost("`{path}`", code, true);
+                }
+            },
+            Target.Memory(slot, capacity, whenFull) => {
+                if self.memory[slot].Len() < capacity or whenFull == WhenFull.Grow {
+                    edit self.memory[slot].Push(line);
+                } else if whenFull == WhenFull.Drop {
+                    self.dropped += 1;
+                } else {
+                    edit self.Lost("la memoria", Note("en memoria caben {capacity}", Full), false);
+                }
+            }
+        }
+    }
+
+    fn Lost(self: edit, place: view String, code: view I64, warn: view Bool) {
+        self.failed += 1;
+        if self.firstError == 0 {
+            self.firstError = code;
+        }
+        if self.whenFails == WhenFails.Stop {
+            Fail("log: no se pudo escribir en {place}: {Report(code)}");
+        }
+        if warn and not self.warned {
+            self.warned = true;
+            let _ = RawWriteError("aviso: el registro no puede escribir en {place}: {Report(code)}; se cuentan las líneas perdidas");
+        }
+    }
+
+    fn Line(self: view, level: view Level, message: view String, fields: view Array<Field>) -> String {
+        var stamp = "";
+        if self.clock {
+            let now = time.UnixMillis();
+            let d = time.FromUnixMillis(now);
+            var ms = now % 1000;
+            if ms < 0 {
+                ms += 1000;
+            }
+            stamp = "{d.Year}-{Two(d.Month)}-{Two(d.Day)}T{Two(d.Hour)}:{Two(d.Minute)}:{Two(d.Second)}.{Three(ms)}Z";
+        }
+        if self.style == Style.Json {
+            var entries: Array<Entry<String, json.Json>> = [];
+            var used: Array<String> = ["time", "level", "message"];
+            if self.clock {
+                edit entries.Push(Entry("time", json.Json.Text(stamp)));
+            }
+            edit entries.Push(Entry("level", json.Json.Text(Name(level))));
+            edit entries.Push(Entry("message", json.Json.Text(message)));
+            for f in fields {
+                var key = f.name;
+                while used.Contains(key) {
+                    key = "_{key}";
+                }
+                edit used.Push(key);
+                edit entries.Push(Entry(key, self.AsJson(f)));
+            }
+            match json.Encode(json.Json.Object(entries)) {
+                Ok(text) => {
+                    return text;
+                },
+                Err(_) => {
+                    return "{{\"level\":\"error\",\"message\":\"no se pudo escribir la línea en JSON\"}}";
+                }
+            }
+        }
+        var line = "";
+        if self.clock {
+            edit line.Append(stamp);
+            edit line.Append(" ");
+        }
+        edit line.Append(Name(level).ToUpper());
+        edit line.Append(" ");
+        edit line.Append(OneLine(message));
+        for f in fields {
+            edit line.Append(" ");
+            edit line.Append(Quoted(f.name));
+            edit line.Append("=");
+            edit line.Append(self.AsText(f));
+        }
+        return line;
+    }
+
+    fn Hides(self: view, f: view Field) -> Bool {
+        match f.value {
+            Value.Hidden => {
+                return true;
+            },
+            _ => {
+                return self.hide.Contains(f.name.ToLower());
+            }
+        }
+    }
+
+    fn AsText(self: view, f: view Field) -> String {
+        if self.Hides(f) {
+            return "[oculto]";
+        }
+        match f.value {
+            Value.Text(t) => {
+                return Quoted(t);
+            },
+            Value.Int(n) => {
+                return "{n}";
+            },
+            Value.Float(x) => {
+                return "{x}";
+            },
+            Value.Bool(b) => {
+                return "{b}";
+            },
+            Value.Json(j) => {
+                match json.Encode(j) {
+                    Ok(text) => {
+                        return Quoted(text);
+                    },
+                    Err(_) => {
+                        return "[no cabe en JSON]";
+                    }
+                }
+            },
+            Value.Hidden => {
+                return "[oculto]";
+            }
+        }
+    }
+
+    fn AsJson(self: view, f: view Field) -> json.Json {
+        if self.Hides(f) {
+            return json.Json.Text("[oculto]");
+        }
+        match f.value {
+            Value.Text(t) => {
+                return json.Json.Text(t);
+            },
+            Value.Int(n) => {
+                return json.Json.Int(n);
+            },
+            Value.Float(x) => {
+                // JSON no tiene infinito ni NaN: van como texto, para no perder la línea.
+                if x == x and x - x == 0.0 {
+                    return json.Json.Float(x);
+                }
+                return json.Json.Text("{x}");
+            },
+            Value.Bool(b) => {
+                return json.Json.Bool(b);
+            },
+            Value.Json(j) => {
+                match json.Encode(j) {
+                    Ok(_) => {
+                        return j;
+                    },
+                    Err(_) => {
+                        return json.Json.Text("[no cabe en JSON]");
+                    }
+                }
+            },
+            Value.Hidden => {
+                return json.Json.Text("[oculto]");
+            }
+        }
+    }
+}
+
+fn Two(n: view I64) -> String {
+    if n < 10 {
+        return "0{n}";
+    }
+    return "{n}";
+}
+
+fn Three(n: view I64) -> String {
+    if n < 10 {
+        return "00{n}";
+    }
+    if n < 100 {
+        return "0{n}";
+    }
+    return "{n}";
+}
+
+// Un salto de línea en un mensaje partiría la línea y podría hacerse pasar por otra: se escribe como `\n`.
+fn OneLine(text: view String) -> String {
+    return text.Replace("\\", "\\\\").Replace("\r", "\\r").Replace("\n", "\\n");
+}
+
+// Entre comillas si hace falta para leerlo después: vacío, con espacios, comillas, `=` o saltos de línea.
+fn Quoted(text: view String) -> String {
+    if not text.IsEmpty() and not text.Contains(" ") and not text.Contains("\"") and not text.Contains("=") and not text.Contains("\n")
+        and not text.Contains("\r") and not text.Contains("\t") and not text.Contains("\\") {
+        return text;
+    }
+    let inner = text.Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "\\r").Replace("\n", "\\n").Replace("\t", "\\t");
+    return "\"{inner}\"";
+}

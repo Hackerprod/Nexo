@@ -392,6 +392,8 @@ fn both(src: &str, tmp: &Path, tag: &str) -> Result<bool, String> {
     let file = tmp.join(format!("{tag}.n")); std::fs::write(&file, src).unwrap();
     let Some(a) = run(Command::new(NEXO).arg("run").arg(&file), tmp, tag) else { return Ok(false) };
     if a.2.is_none() || a.2 == Some(70) || a.1.contains("panicked") { return Err(format!("el intérprete se cae: {a:?}")); }
+    // Cada motor tiene su pila: lo escrito antes de agotarla no tiene por qué ser lo mismo.
+    if a.1.contains("se agotó la pila de llamadas") { return Ok(false); }
     let exe = tmp.join(tag).with_extension("exe");
     // El ejecutable comprueba además lo que `nexo check --costs` dice de cada instrucción.
     let (p, r) = nexo::cost::compile(&file.to_string_lossy(), src, true);

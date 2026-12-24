@@ -1,0 +1,11 @@
+// T24. Con WhenFails.Stop, un destino que falla para el programa donde se registró.
+//> antes
+//~ fallo: log: no se pudo escribir en `no/existe/registro.txt`: no existe el archivo o la carpeta: no/existe/registro.txt (-9201) en t24_log_parar.n:9:10
+//x 101
+use std.log;
+fn Main() {
+    var r = log.File("no/existe/registro.txt", clock: false, whenFails: log.WhenFails.Stop);
+    Print("antes");
+    edit r.Info("uno");
+    Print("no llega");
+}
