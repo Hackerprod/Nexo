@@ -143,6 +143,8 @@ pub struct Special {
     pub layout: Option<usize>,
     /// `RegionList`.
     pub regional: Option<usize>,
+    /// `RawHandle`.
+    pub loose: Option<usize>,
     pub region: Option<usize>,
     /// `Shared`: por fuera, un struct con el campo `Value`.
     pub shared: Option<usize>,
@@ -1453,7 +1455,7 @@ impl Checker {
         let tr = |m: &str, n: &str| match of(m, n) { Some(Item::Trait(t)) => Some(t), _ => None };
         Special {
             table: adt("table", "Table"), view: adt("table", "UniqueTableView"), soa: adt("table", "Soa"), layout: tr("table", "TableLayout"),
-            regional: adt("memory", "RegionList"), region: tr("memory", "Region"), shared: adt("shared", "Shared"), raw: adt("mem", "RawAllocation"),
+            regional: adt("memory", "RegionList"), region: tr("memory", "Region"), shared: adt("shared", "Shared"), raw: adt("mem", "RawAllocation"), loose: adt("mem", "RawHandle"),
             common: adt("task", "Mutex"), group: adt("task", "Group"), handle: adt("task", "TaskHandle"), outcome: adt("task", "TaskOutcome"),
         }
     }

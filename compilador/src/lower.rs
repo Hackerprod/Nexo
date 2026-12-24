@@ -215,6 +215,7 @@ pub fn lower_const(c: &mut Checker, k: usize) -> R<()> {
     let v = l.expr(&value, Some(t))?;
     let v = l.fit(v, t, value.span)?;
     let Some(id) = func else { return Ok(()) };
+    if l.c.is_loose(t) { let n = l.n(t); return l.err(value.span, "NX-E1316", format!("`{n}` no puede ser constante: lleva a algo que solo existe mientras se calcula")).help2("créalo al empezar el programa y pásalo a quien lo use"); }
     if !l.c.copyable(t) || matches!(l.c.types.get(t), Ty::Closure(_)) { let n = l.n(t); return l.err(value.span, "NX-E1316", format!("`{n}` no puede ser constante: es un valor único que alguien tiene que cerrar")); }
     let o = if v.ty == NEVER { Opnd::Const(Const::Unit) } else { l.own(v, value.span)? };
     l.at = value.span;
@@ -2360,7 +2361,7 @@ impl<'c> Lower<'c> {
         for a in &out { if let IArg::Val(v) = a { self.release(v); } }
         self.at = s;
         if d.external.is_some() {
-            if let Some(op) = d.external.as_deref().and_then(crate::raw::op) { return Ok(self.raw_op(op, out, &ts, ret)); }
+            if let Some(op) = d.external.as_deref().and_then(crate::raw::op) { return self.raw_op(op, out, &ts, ret, s); }
             // Lo que toca una región lo hace la propia IR.
             let i = match (d.external.as_deref().unwrap(), out.as_slice()) {
                 ("region_array", [IArg::Ref(r)]) => Some(Inst::MakeRegional(0, r.clone())),
