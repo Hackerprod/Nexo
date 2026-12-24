@@ -45,6 +45,11 @@ impl Lower<'_> {
                     let proj = if base == p.base { p.proj.clone() } else { vec![] };
                     kept.push(Borrow { place: Place { base, proj }, excl: *m == Mode::Edit, why: PENDING, owner: None });
                 }
+                _ if let Some((_, p, _)) = self.seen(a).cloned() => {
+                    let base = self.root(p.base);
+                    let proj = if base == p.base { p.proj } else { vec![] };
+                    kept.push(Borrow { place: Place { base, proj }, excl: *m == Mode::Edit, why: PENDING, owner: None });
+                }
                 IArg::Val(Opnd::Local(l)) => {
                     let t = self.locals[*l as usize].ty;
                     if let Some(k) = self.c.region_in(t, &|k| k > 0) && let Some(r) = self.vars.iter().rev().find(|v| matches!(self.c.types.get(v.ty), Ty::Region(x) if *x == k)) {
@@ -77,6 +82,8 @@ impl Lower<'_> {
     pub(super) fn no_refs<X>(&self, t: T, s: Span, other: &str) -> Out<X> {
         fn future(c: &Checker, t: T) -> bool { match c.types.get(t) { Ty::Future(_, h) => *h, Ty::List(e) => future(c, *e), Ty::Adt(_, a) => a.iter().any(|x| future(c, *x)), _ => false } }
         if future(self.c, t) { return self.err(s, "NX-E1205", "este trabajo `async` usa variables de esta función, y podría durar más que ellas").help2("espéralo aquí con `await`; o haz que su función reciba esos valores con `move`, y así son suyos"); }
+        fn slice(c: &Checker, t: T) -> bool { c.is_slice(t) || match c.types.get(t) { Ty::List(e) => slice(c, *e), Ty::Adt(_, a) => a.iter().any(|x| slice(c, *x)), _ => false } }
+        if slice(self.c, t) { return self.err(s, "NX-E1104", "una vista no sale de aquí ni se guarda en otro sitio: mira elementos que son de otro").help2("usa una copia: `s.ToList()`"); }
         self.err(s, "NX-E1104", other)
     }
 

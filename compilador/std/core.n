@@ -29,3 +29,10 @@ pub fn MakeArray<T, length: I64, F: CallMut(view I64) -> T>(make: move F) -> Arr
     for i in 0..<length { out[i] = edit make(i); }
     return out;
 }
+// Una copia de esos elementos, o None si no son justo los que caben: `let a: Option<Array<I64, length: 3>> = core.CopyArray(xs);`.
+pub fn CopyArray<T: Copy, length: I64>(items: view Slice<T>) -> Option<Array<T, length>> {
+    if Len(items) != length { return None; }
+    var out: Array<T, length> = [];
+    for i in 0..<length { out[i] = items[i]; }
+    return Some(move out);
+}

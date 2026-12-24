@@ -15,6 +15,7 @@ mod dynamic;
 mod matching;
 mod numbers;
 mod session;
+mod slices;
 mod tasks;
 pub use session::{Ask, Body, Said, Subject, lower_session};
 use closures::ExpectedSig;
@@ -144,6 +145,10 @@ pub struct Lower<'c> {
     marks: Vec<usize>,
     /// Lo que mira cada closure: su número, qué y dónde se nombra.
     loans: Vec<(usize, Place, Span)>,
+    /// De dónde sale cada vista (`slices.rs`), y si es para cambiarlo.
+    sliced: Vec<(L, Place, bool)>,
+    /// La vista sobre la que se llama ahora mismo a un método.
+    part: Option<slices::View>,
 }
 
 type Out<X> = R<X>;
@@ -278,7 +283,7 @@ impl<'c> Lower<'c> {
         Lower {
             c, module, file, env, locals: vec![], code: vec![], locs: vec![], at: Span::default(), vars: vec![], barrier: 0, cleanup: vec![],
             borrows: vec![], released: vec![], loops: vec![], targets: vec![], ret: None, gen_item: None, dead: false, first: None, tainted: false, captured: 0, building: false, depth: 0, block_vars: 0, changes_own: Default::default(), names: vec![], given: vec![], draft: Draft::default(), given_in: 0, huge: None, session: None, lost: vec![],
-            regions: vec![], rows: vec![], all_rows: vec![], lent: vec![], held: vec![], wrapped: vec![], loans: vec![],
+            regions: vec![], rows: vec![], all_rows: vec![], lent: vec![], held: vec![], wrapped: vec![], loans: vec![], sliced: vec![], part: None,
             task: None, lax: false, crews: vec![], spawned: vec![], fixed: Default::default(), origins: Default::default(), futures: Default::default(), carries: Default::default(), marks: vec![],
         }
     }
@@ -413,6 +418,7 @@ impl<'c> Lower<'c> {
         if self.c.oversized(t) { return false; }
         match self.c.types.get(t).clone() {
             Ty::String | Ty::List(_) | Ty::Gen(..) | Ty::Future(..) | Ty::Held(_) | Ty::Resource(_) | Ty::Region(_) | Ty::Param(..) | Ty::Assoc { .. } | Ty::Dyn(_) => true,
+            Ty::Adt(..) if self.c.is_slice(t) => false,
             Ty::Adt(a, _) if [self.c.special.regional, self.c.special.shared, self.c.special.common].contains(&Some(a)) => true,
             Ty::Adt(a, _) if let AdtBody::Handle(close) = &self.c.adts[a].decl.body => close.is_some(),
             Ty::Adt(..) if self.c.closes(t) => true,
@@ -554,6 +560,9 @@ impl<'c> Lower<'c> {
                     return self.err(name.span, "NX-E0104", format!("`{}` ya está declarada en este bloque", name.name)).help2("para darle otro valor: `var` al declararla y luego `x = …`");
                 }
                 let want = match ty { Some(t) => Some(self.ty(t)?), None => None };
+                // Sin decir el tipo, otra vista de lo mismo que mira la que se nombra.
+                let look = want.or_else(|| if let ExprKind::Name(n) = &value.kind { self.var(n).map(|v| v.ty) } else { None }).filter(|t| self.c.is_slice(*t));
+                if let Some(t) = look && !matches!(value.kind, ExprKind::Access(Mode::Move, _)) { return self.let_view(*mutable, name, value, t); }
                 let mut v = self.expr(value, want)?;
                 if let Some(w) = want { v = self.fit(v, w, value.span)?; }
                 if v.ty == NEVER {
@@ -883,7 +892,13 @@ impl<'c> Lower<'c> {
         }
         // `for edit x in xs` admite también `for edit x in edit xs`.
         let src = match &iter.kind { ExprKind::Access(Mode::Edit, e) if edit => e, ExprKind::Access(Mode::View, e) => e, _ => iter };
-        let v = self.place_expr(src, true)?;
+        let v = if slices::is_part(src) {
+            // Una parte se recorre donde está, sin copiarla.
+            let Some(x) = self.view_of(src, edit, None, true)? else { self.pop_scope(sc); return Ok(()); };
+            let ty = self.locals[x.at as usize].ty;
+            if !x.temp { self.borrows.push(Borrow { place: x.of, excl: edit, why: "lo está recorriendo un `for`", owner: None }); }
+            Val { ty, k: VK::Place(Place::local(x.at)), temp: false }
+        } else { self.place_expr(src, true)? };
         if edit && self.is_table(v.ty) {
             return self.err(iter.span, "NX-E0105", "para cambiar las filas de una tabla hace falta tenerla entera").help2("`with tabla.PrepareUnique() as v { for edit fila in v { … } }`");
         }
@@ -891,7 +906,7 @@ impl<'c> Lower<'c> {
         let ty = v.ty;
         let mut pl = self.place(v);
         if let Some(e) = self.c.items(ty) {
-            if edit { self.can_edit(&pl, iter.span)?; }
+            if edit && !slices::is_part(src) { self.can_edit(&pl, iter.span)?; }
             self.borrows.push(Borrow { place: pl.clone(), excl: edit, why: "lo está recorriendo un `for`", owner: None });
             let i = self.tmp(I64);
             self.emit(Inst::Const(i, Const::Int(0)));
@@ -1044,6 +1059,7 @@ impl<'c> Lower<'c> {
             }
         }
         match self.root_var(p.base) {
+            Some(v) if v.kind != VarKind::Edit && self.c.is_slice(v.ty) => { let (n, t) = (v.name.clone(), self.n(v.ty)); self.err(s, "NX-E0105", format!("la vista `{n}` solo lee")).help2(&format!("para cambiar los elementos, recíbela en una función con `edit`, `{n}: edit {t}`, y dale `edit xs[a..<b]`")) }
             Some(v) if matches!(v.kind, VarKind::Var | VarKind::Edit) => Ok(()),
             Some(v) if v.kind == VarKind::Own => { self.changes_own.set(true); Ok(()) }
             Some(v) if v.kind == VarKind::Region => self.err(s, "NX-E0105", format!("la región `{}` no se cambia: se presta con `view`", v.name)).help2(&format!("quita `edit`: `using: {}`", v.name)),
@@ -1147,47 +1163,10 @@ impl<'c> Lower<'c> {
     /// `xs[a..<b]`: una copia de esos elementos, o un fallo si alguno no existe.
     fn slice(&mut self, v: Val, el: T, lo: &Expr, hi: &Expr, inclusive: bool, s: Span) -> Out<Val> {
         if !self.c.copyable(el) { return self.err(s, "NX-E0201", format!("`{}` no se puede copiar, y una porción es una copia", self.n(el))).help2("recorre la lista con `for`, o saca los elementos con `Pop`"); }
-        let (t, mark) = (self.c.list(el), self.borrows.len());
-        let temp = v.temp;
+        let (t, temp) = (self.c.list(el), v.temp);
         let p = self.place(v);
-        if !temp { self.borrows.push(Borrow { place: p.clone(), excl: false, why: "se está leyendo una parte", owner: None }); }
-        let mut ends = vec![];
-        for x in [lo, hi] {
-            let v = self.expr(x, Some(I64))?;
-            self.expect(&v, I64, x.span)?;
-            if v.ty == NEVER { return Ok(v); }
-            ends.push(self.held(v, true, x.span)?);
-        }
-        self.borrows.truncate(mark);
-        self.at = s;
-        let (a, b) = (ends[0].clone(), ends[1].clone());
-        let (n, c) = (self.tmp(I64), self.tmp(BOOL));
-        self.emit(Inst::Len(n, p.clone()));
-        // Dentro: 0 <= a <= fin <= n, donde el fin de `a..=b` es b + 1.
-        let mut bad = vec![];
-        let zero = Opnd::Const(Const::Int(0));
-        let one = Opnd::Const(Const::Int(1));
-        let end = self.tmp(I64);
-        for (op, x, y) in [(Bin::Ge, a.clone(), zero), (if inclusive { Bin::Lt } else { Bin::Le }, b.clone(), Opnd::Local(n))] {
-            self.emit(Inst::Bin(c, op, x, y, I64));
-            bad.push(self.br_false(Opnd::Local(c)));
-        }
-        // `a..=a-1` está vacía. `b` no llega al máximo: ya se vio que es menor que la longitud.
-        if inclusive { self.emit(Inst::Bin(end, Bin::WrapAdd, b.clone(), one.clone(), I64)); } else { self.emit(Inst::Store(Place::local(end), b.clone())); }
-        self.emit(Inst::Bin(c, Bin::Le, a.clone(), Opnd::Local(end), I64));
-        bad.push(self.br_false(Opnd::Local(c)));
-        let ok = self.jump();
-        for x in bad { self.patch(x); }
-        let mut text = vec![];
-        for (t, x) in [("porción ", None), ("", Some(a.clone())), (if inclusive { "..=" } else { "..<" }, None), ("", Some(b)), (" fuera de rango (longitud ", None), ("", Some(Opnd::Local(n))), (")", None)] {
-            let l = self.tmp(STRING);
-            match x { None => { self.emit(Inst::Const(l, Const::Str(t.into()))); } Some(x) => { let k = self.tmp(I64); self.emit(Inst::Store(Place::local(k), x)); self.emit(Inst::Format(l, Place::local(k))); } }
-            text.push(Place::local(l));
-        }
-        let m = self.tmp(STRING);
-        self.emit(Inst::Concat(m, text));
-        self.emit(Inst::Fault(Opnd::Local(m)));
-        self.patch(ok);
+        let Some((a, end)) = self.bounds(&p, temp, lo, hi, inclusive, s)? else { return Ok(self.never()) };
+        let (c, one) = (self.tmp(BOOL), Opnd::Const(Const::Int(1)));
         let l = self.owned_tmp(t);
         self.emit(Inst::MakeList(l, vec![]));
         let (i, x) = (self.tmp(I64), self.tmp(el));
@@ -1245,6 +1224,7 @@ impl<'c> Lower<'c> {
                 let l = self.tmp(v.ty);
                 if v.temp && !self.in_shared(&p) { self.emit(Inst::Take(l, p)); } else {
                     if !self.c.copyable(v.ty) {
+                        if self.c.is_slice(v.ty) { return self.no_refs(v.ty, s, ""); }
                         if matches!(self.c.types.get(v.ty), Ty::Region(_)) { return self.err(s, "NX-E1104", format!("la región `{}` no se copia ni se guarda", self.lname(p.base))).help2("pásala con `view` a quien reserve en ella: `using: r`"); }
                         if self.is_view(v.ty) { return self.err(s, "NX-E1104", format!("la vista exclusiva `{}` no sale de su `with`", self.lname(p.base))).help2("pásala con `edit` a quien trabaje con ella"); }
                         let h = if matches!(self.c.types.get(v.ty), Ty::Param(..) | Ty::Assoc { .. }) { if matches!(self.c.types.get(v.ty), Ty::Assoc { .. }) { "entrégalo con `move`; si sale de un `match`, el patrón es `Some(move x)`".into() } else { format!("pide que se pueda copiar, `{}: Copy`, o entrégalo con `move`", self.n(v.ty)) } } else if p.proj.is_empty() { format!("para entregarlo escribe `move {}`", self.lname(p.base)) } else if p.proj.iter().all(|x| matches!(x, Proj::Field(_))) { "para llevárselo escribe `move` delante; si se queda donde está, recíbelo con `view`".into() } else { "sácalo con `Replace` o `Pop`, o recíbelo con `view`".into() };
@@ -1282,6 +1262,8 @@ impl<'c> Lower<'c> {
         let ty = &self.c.types;
         Err(if ty.is_num(t) && ty.is_num(v.ty) { d.help(format!("conviértelo con `{}(…)`", self.n(t))) }
             else if matches!(ty.get(v.ty), Ty::Adt(a, x) if Some(*a) == self.c.special.shared && x[0] == t) { d.help("está compartido: su valor es `x.Value`") }
+            else if self.c.is_slice(v.ty) && matches!(ty.get(t), Ty::List(_)) { d.help("`s.ToList()` da una copia de lo que mira") }
+            else if let (Some((e, _)), Some(x)) = (self.c.array_of(t), self.c.items(v.ty)) && e == x { d.help("`core.CopyArray(xs)` copia sus elementos en un `Array`, o da `None` si no son los justos") }
             else if t == STRING { d.help("para pasarlo a texto: `\"{x}\"`") }
             else if self.c.is_dyn(t) { d.help(format!("para cambiarlo tiene que ser ya un `{0}`: declara la variable así, `var x: {0} = …`", self.n(t))) }
             else if self.c.is_dyn(v.ty) { d.help("un `dyn` no vuelve a su tipo: pon en el trait el método que necesites, o usa un `enum` si los tipos son siempre los mismos") }
@@ -1361,13 +1343,14 @@ impl<'c> Lower<'c> {
                 let ts = self.item_targs(&it, targs, e.span)?;
                 self.item_value(it, &ts, e, want)?
             }
+            ExprKind::List(_) if let Some(w) = want && self.c.is_slice(w) => match self.view_of(e, false, self.c.items(w), false)? { Some(v) => self.val(w, v.at), None => self.never() },
             ExprKind::List(items) => {
                 let fixed = want.and_then(|w| Some((w, self.c.array_of(w)?)));
                 if let Some((w, (_, n))) = fixed {
                     // Solo la biblioteca crea uno vacío, y lo llena enseguida.
                     if items.is_empty() && self.c.from_library(self.module) { let l = self.owned_tmp(w); self.emit(Inst::MakeStruct(l, vec![])); return Ok(self.val(w, l)); }
                     let name = self.n(w);
-                    let Some(n) = n else { return self.err(e.span, "NX-E0102", format!("aquí no se sabe cuántos elementos lleva `{name}`")).help2("créalo con `core.FillArray(valor)` o con `core.MakeArray(fn(i) { … })`"); };
+                    let Some(n) = n else { return self.err(e.span, "NX-E0102", format!("aquí no se sabe cuántos elementos lleva `{name}`")).help2("créalo con `core.FillArray(valor)` o con `core.MakeArray(fn(i: view) { … })`"); };
                     if n != items.len() as i128 { return self.err(e.span, "NX-E0102", format!("`{name}` lleva {n} y aquí hay {}", items.len())).help2("si son todos iguales: `core.FillArray(valor)`; si no se sabe cuántos son, es una `List`"); }
                 }
                 let mut el = match want.map(|w| self.c.types.get(w).clone()) { Some(Ty::List(t)) => Some(t), _ => fixed.map(|x| x.1.0) };
@@ -1628,6 +1611,11 @@ impl<'c> Lower<'c> {
     fn two_from(&mut self, x: Val, b: &Expr, want: Option<T>) -> Out<(Val, Val)> {
         let x = self.freeze(x, b);
         let y = self.expr(b, if x.ty == NEVER { want } else { Some(x.ty) })?;
+        // Una vista se compara con una lista o un `Array` elemento a elemento.
+        if x.ty != y.ty && (self.c.is_slice(x.ty) || self.c.is_slice(y.ty)) && self.c.items(x.ty).is_some_and(|e| self.c.items(y.ty) == Some(e)) {
+            let mut look = |v: Val| -> Out<Val> { Ok(if self.c.is_slice(v.ty) { v } else { let at = self.see(v, None, false, b.span)?.expect("vista").at; self.val(self.locals[at as usize].ty, at) }) };
+            return Ok((look(x)?, look(y)?));
+        }
         if x.ty != NEVER { let t = x.ty; self.expect(&y, t, b.span)?; }
         Ok((x, y))
     }
@@ -1874,7 +1862,7 @@ impl<'c> Lower<'c> {
         let params: Vec<_> = sig.params.iter().map(|p| (p.mode, self.c.subst(p.ty, o, &full).unwrap())).collect();
         let mut ret = self.c.subst(sig.ret, o, &full).unwrap();
         let is_async = self.c.fns[f].decl.is_async;
-        if is_async { let held = params.iter().any(|(m, t)| by_ref(&self.c.types, *m, *t)); ret = self.c.types.add(Ty::Future(ret, held)); }
+        if is_async { let held = params.iter().any(|(m, t)| by_ref(&self.c.types, *m, *t) || self.c.is_slice(*t)); ret = self.c.types.add(Ty::Future(ret, held)); }
         let id = self.c.closures.len();
         let func = self.c.funcs.len() as F;
         self.c.closures.push(ClosureInfo { params: params.clone(), ret, caps: vec![], calls: Calls::Many, func, makes: None });
@@ -2171,6 +2159,13 @@ impl<'c> Lower<'c> {
 
     #[allow(clippy::too_many_arguments)]
     fn method_call(&mut self, b: &Expr, n: &Ident, targs: Vec<T>, args: &[Arg], e: &Expr, want: Option<T>, recv: Mode, only: Option<(usize, Vec<T>)>) -> Out<Val> {
+        // Un método de `Slice` sobre una parte la mira donde está.
+        if slices::is_part(b) && self.c.views(&n.name) {
+            let Some(x) = self.view_of(b, recv == Mode::Edit, None, args.iter().any(|a| has_effects(&a.value)))? else { return Ok(self.never()) };
+            let ty = self.locals[x.at as usize].ty;
+            self.part = Some(x);
+            return self.method_on(Val { ty, k: VK::Tmp(self.part.as_ref().unwrap().at), temp: false }, b, n, targs, args, e, want, recv, only, false);
+        }
         let v = self.place_expr(b, args.iter().any(|a| has_effects(&a.value)))?;
         if v.ty == NEVER { return Ok(v); }
         self.method_on(v, b, n, targs, args, e, want, recv, only, false)
@@ -2192,6 +2187,20 @@ impl<'c> Lower<'c> {
         if let Some(r) = self.cap_method(&v, n, args, e, only.as_ref().map(|x| x.0))? { return Ok(r); }
         // Lo privado de la biblioteca es como si no estuviera.
         let found = self.find_method(v.ty, n, only)?.filter(|x| self.c.package(self.c.fns[x.0].module) != crate::check::PRELUDE || self.visible(x.0, n).is_ok());
+        // Lo que un `Array` o una lista no tienen, lo hace una vista de todos sus elementos.
+        let found = if found.is_none() && !self.c.is_slice(v.ty) && let Some(el) = self.c.items(v.ty).or_else(|| match self.c.types.get(v.ty) { Ty::Adt(a, x) if Some(*a) == self.c.special.regional => Some(x[0]), _ => None }) {
+            if self.regional(v.ty).is_some() { v = self.list_in(v); }
+            let t = self.c.slice(el);
+            let found = self.find_method(t, n, None)?;
+            if let Some((f, _)) = found {
+                let edit = self.c.fns[f].sig.params.first().is_some_and(|p| p.mode == Mode::Edit);
+                if edit && recv != Mode::Edit && matches!(v.k, VK::Place(_)) && !v.temp { return self.not_edited(&v, b, n); }
+                let x = self.see(v, None, edit, b.span)?.expect("vista");
+                v = Val { ty: t, k: VK::Tmp(x.at), temp: false };
+                self.part = Some(x);
+            }
+            found
+        } else { found };
         let Some((f, mut sol)) = found else {
             if self.c.types.is_num(v.ty) && let Some(r) = self.number(v.clone(), n, args, e.span)? { return Ok(r); }
             if let Ty::Adt(a, _) = self.c.types.get(v.ty) && let AdtBody::Struct(fs) = &self.c.adts[*a].decl.body && fs.iter().any(|x| x.name.name == n.name) {
@@ -2202,6 +2211,7 @@ impl<'c> Lower<'c> {
             let list = matches!(self.c.types.get(v.ty), Ty::List(_));
             let fixed = self.c.array_of(v.ty);
             let mut all = self.c.methods_of(self.module, v.ty);
+            if !self.c.is_slice(v.ty) && let Some(e) = self.c.items(v.ty) { let t = self.c.slice(e); all.extend(self.c.methods_of(self.module, t)); }
             if self.c.types.is_num(v.ty) { all.extend(self.number_methods(v.ty)); }
             return Err(match n.name.as_str() {
                 _ if let Some(h) = crate::migrate::renamed(&n.name, true) && all.iter().any(|x| crate::migrate::METHODS.contains(&(n.name.as_str(), x.as_str()))) => d.help(h),
@@ -2240,7 +2250,22 @@ impl<'c> Lower<'c> {
         if self.c.fns[f].decl.params.first().is_none_or(|p| p.name.name != "self") { return self.err(n.span, "NX-E0111", format!("`{}` no actúa sobre un valor: llámala como `Tipo.{}(…)`", n.name, n.name)); }
         let mode = sig.params[0].mode;
         let ty = v.ty;
+        let part = self.part.take();
         let recv_arg = match mode {
+            _ if self.c.is_slice(ty) => {
+                let edit = mode == Mode::Edit;
+                let (a, of, temp) = match part {
+                    Some(x) => (IArg::Val(Opnd::Local(x.at)), x.of, x.temp),
+                    None => {
+                        let temp = v.temp || !matches!(v.k, VK::Place(_));
+                        let p = self.place(v.clone());
+                        (self.again(&p, ty, edit), p, temp)
+                    }
+                };
+                if edit && recv != Mode::Edit { let v = Val { ty, k: VK::Place(of), temp }; return self.not_edited(&v, b, n); }
+                if edit { self.can_edit(&of, b.span)?; }
+                (a, (!temp).then_some((of, edit)))
+            }
             Mode::View => {
                 if recv == Mode::Move && !v.temp { let m = self.expr(&Expr { kind: ExprKind::Access(Mode::Move, Box::new(b.clone())), span: b.span }, None)?; (self.ref_arg(m, ty), None) }
                 else { let root = if let VK::Place(p) = &v.k { Some((p.clone(), false)) } else { None }; (self.ref_arg(v, ty), root) }
@@ -2252,10 +2277,7 @@ impl<'c> Lower<'c> {
                 }
                 let p = self.place(v);
                 if !temp {
-                    if recv != Mode::Edit {
-                        let x = self.lname(p.base);
-                        return self.err(b.span, "NX-E1107", format!("`{}` modifica el objeto: llámalo con `edit {x}…`", n.name)).help2(&format!("si detrás viene otra llamada, va entre paréntesis: `(edit {x}.{}(…)).Otra()`", n.name));
-                    }
+                    if recv != Mode::Edit { return self.not_edited(&Val { ty, k: VK::Place(p), temp }, b, n); }
                     self.can_edit(&p, b.span)?;
                 }
                 let root = p.clone();
@@ -2272,8 +2294,14 @@ impl<'c> Lower<'c> {
         };
         self.call_fn(f, spoken, sol, Some(recv_arg), args, e, want)
     }
+    fn not_edited<X>(&self, v: &Val, b: &Expr, n: &Ident) -> Out<X> {
+        let x = if let VK::Place(p) = &v.k { self.lname(p.base) } else { "x".into() };
+        self.err(b.span, "NX-E1107", format!("`{}` modifica el objeto: llámalo con `edit {x}…`", n.name)).help2(&format!("si detrás viene otra llamada, va entre paréntesis: `(edit {x}.{}(…)).Otra()`", n.name))
+    }
     fn ref_arg(&mut self, v: Val, t: T) -> IArg {
-        if self.c.types.scalar(t) { let o = self.scalar(v); IArg::Val(o) } else { IArg::Ref(self.place(v)) }
+        if self.c.types.scalar(t) { let o = self.scalar(v); return IArg::Val(o); }
+        let p = self.place(v);
+        if self.c.is_slice(t) { self.again(&p, t, false) } else { IArg::Ref(p) }
     }
 
     /// Llama a una función con nombre. `recv`: el `self` ya evaluado y lo que presta. `spoken`: de qué función son los
@@ -2461,7 +2489,7 @@ impl<'c> Lower<'c> {
 
     /// El mismo valor no puede ir a la vez con `edit` y de otra forma.
     fn conflicts(&mut self, args: &[IArg], modes: &[Mode], s: Span) -> Out<()> {
-        let refs: Vec<_> = args.iter().zip(modes).filter_map(|(a, m)| if let IArg::Ref(p) = a { Some((self.lent.iter().find(|x| p.proj.is_empty() && x.0 == p.base).map_or(p, |x| &x.1), *m == Mode::Edit)) } else { None }).collect();
+        let refs: Vec<_> = args.iter().zip(modes).filter_map(|(a, m)| if let IArg::Ref(p) = a { Some((self.lent.iter().find(|x| p.proj.is_empty() && x.0 == p.base).map_or(p, |x| &x.1), *m == Mode::Edit)) } else { self.seen(a).map(|x| (&x.1, *m == Mode::Edit)) }).collect();
         for (i, (p, x)) in refs.iter().enumerate() {
             for (q, y) in &refs[i + 1..] {
                 if !(*x || *y) || !overlap(p, q) { continue; }
@@ -2511,7 +2539,7 @@ fn bin(op: BinOp) -> Bin {
         BinOp::And | BinOp::Or => unreachable!(),
     }
 }
-pub fn by_ref(t: &Types, m: Mode, ty: T) -> bool { m == Mode::Edit || (m == Mode::View && !t.scalar(ty)) }
+pub fn by_ref(t: &Types, m: Mode, ty: T) -> bool { !t.is_slice(ty) && (m == Mode::Edit || (m == Mode::View && !t.scalar(ty))) }
 
 trait Help2<X> { fn help2(self, h: &str) -> Out<X>; }
 impl<X> Help2<X> for Out<X> { fn help2(self, h: &str) -> Out<X> { self.map_err(|d| d.help(h)) } }

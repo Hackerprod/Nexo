@@ -274,7 +274,7 @@ fn holds(p: &ir::Program, t: T, which: &[T], seen: &mut Vec<T>) -> bool {
     seen.push(t);
     let mut any = |ts: Vec<T>| ts.into_iter().any(|t| holds(p, t, which, seen));
     match &p.types[t as usize] {
-        TyDef::List(e) | TyDef::Array(e, _) => any(vec![*e]),
+        TyDef::List(e) | TyDef::Slice(e) | TyDef::Array(e, _) => any(vec![*e]),
         TyDef::Struct { fields, .. } => any(fields.iter().map(|f| f.1).collect()),
         TyDef::Enum { variants, .. } => any(variants.iter().flat_map(|v| v.1.clone()).collect()),
         TyDef::Closure { caps, .. } => any(caps.iter().map(|c| c.2).collect()),
