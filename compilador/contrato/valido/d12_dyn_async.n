@@ -1,0 +1,118 @@
+// D08 y D12. Un `dyn` con métodos `async`: cada tipo hace su trabajo, y quien lo espera no sabe cuál es. Prometido en el trait, vale
+// dentro de un contrato.
+//> L: lenta 1 2
+//> R: rápida 1 4
+//> 90
+//> 5
+//> rápida! 7
+//> lenta 2
+//> lenta 7
+//> 4
+//> fin
+//> cierra rápida!
+use std.task;
+
+trait Fuente {
+    async fn Leer(self: view, n: view I64) -> String;
+    async fn Gastar(self: edit, cuanto: move I64) -> I64;
+    async fn Doble(self: view) -> I64 with no_io {
+        return 2;
+    }
+    fn Nombre(self: view) -> String;
+}
+
+struct Lenta {
+    ms: I64;
+    quedan: I64;
+}
+
+struct Rapida {
+    texto: String;
+}
+
+impl Resource for Rapida {
+    fn Close(self: edit) {
+        Print("cierra {self.texto}");
+    }
+}
+
+impl Fuente for Lenta {
+    async fn Leer(self: view, n: view I64) -> String {
+        await task.Sleep(self.ms);
+        return "lenta {n}";
+    }
+    async fn Gastar(self: edit, cuanto: move I64) -> I64 {
+        self.quedan -= cuanto;
+        await task.Yield();
+        self.quedan -= cuanto;
+        return self.quedan;
+    }
+    fn Nombre(self: view) -> String {
+        return "L";
+    }
+}
+
+impl Fuente for Rapida {
+    async fn Leer(self: view, n: view I64) -> String {
+        return "{self.texto} {n}";
+    }
+    async fn Gastar(self: edit, cuanto: move I64) -> I64 {
+        self.texto = "{self.texto}!";
+        return cuanto;
+    }
+    async fn Doble(self: view) -> I64 with no_io {
+        await task.Yield();
+        return 4;
+    }
+    fn Nombre(self: view) -> String {
+        return "R";
+    }
+}
+
+async fn Usa(f: view dyn Fuente) -> String {
+    return await f.Leer(7);
+}
+
+async fn Quieto(f: view dyn Fuente) -> I64 with no_io {
+    return await f.Doble();
+}
+
+async fn Todo() {
+    var fs: Array<dyn Fuente> = [Lenta(ms: 3, quedan: 100), Rapida("rápida")];
+    for f in fs {
+        Print("{f.Nombre()}: {await f.Leer(1)} {await f.Doble()}");
+    }
+    var i = 0;
+    while i < fs.Len() {
+        Print(await edit fs[i].Gastar(5));
+        i += 1;
+    }
+    region r(capacity: 0) {
+        let a = r.Spawn(fs[0].Leer(2));
+        let b = r.Spawn(Usa(fs[1]));
+        match await move b {
+            Completed(x) => {
+                Print(x);
+            },
+            Cancelled => {}
+        }
+        match await move a {
+            Completed(x) => {
+                Print(x);
+            },
+            Cancelled => {}
+        }
+        let c = r.Spawn(fs[0].Leer(3));
+        r.RequestCancel(c);
+    }
+    let l = Lenta(ms: 1, quedan: 3);
+    Print(await Usa(l));
+    Print(await Quieto(fs[1]));
+    let suelto = fs[1].Leer(9);
+    Drop(suelto);
+    Print("fin");
+}
+
+fn Main() {
+    task.Run(Todo());
+}

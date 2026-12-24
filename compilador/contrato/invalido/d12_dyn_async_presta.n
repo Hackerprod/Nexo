@@ -1,0 +1,6 @@
+// D08 y P03. El trabajo de un `dyn` lo tiene prestado hasta acabar.
+//! NX-E1105 `f`
+use std.task;
+trait Fuente { async fn Leer(self: view) -> I64; }
+impl Fuente for I64 { async fn Leer(self: view) -> I64 { return self; } }
+fn Main() { var f: dyn Fuente = 1; let t = f.Leer(); f = 2; Print(task.Run(move t)); }

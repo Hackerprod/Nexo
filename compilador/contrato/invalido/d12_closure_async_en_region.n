@@ -1,0 +1,13 @@
+// D12 y T10. Una tarea no usa por una closure algo que acaba antes que su región.
+//! NX-E1205 `move f()`
+use std.task;
+async fn P() {
+    region r(capacity: 0) {
+        if true {
+            let xs = [1];
+            let f = async fn [view xs]() -> I64 { return xs.Len(); };
+            let h = r.Spawn(move f());
+        }
+    }
+}
+fn Main() { task.Run(P()); }

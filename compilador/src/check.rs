@@ -58,7 +58,7 @@ pub enum RBound {
     /// Trait, sus argumentos y los tipos asociados que la cota fija.
     Trait(usize, Vec<T>, Vec<(u32, T)>),
     /// `mask`: los efectos que promete no tener.
-    Call { mutable: bool, params: Vec<(Mode, T)>, ret: T, mask: u8 },
+    Call { calls: Calls, params: Vec<(Mode, T)>, ret: T, mask: u8 },
 }
 
 /// Parámetros genéricos de una declaración: nombres y cotas. Su índice en
@@ -184,9 +184,11 @@ pub struct ClosureInfo {
     pub params: Vec<(Mode, T)>,
     pub ret: T,
     pub caps: Vec<(String, CapMode, T)>,
-    /// Captura algo con `edit`: hay que llamarla con `edit`.
-    pub mutates: bool,
+    /// `Edit`: cambia lo que capturó. `Once`: al llamarla se lleva lo suyo, y ya no queda nada que soltar.
+    pub calls: Calls,
     pub func: F,
+    /// La función que hace el trabajo del `Future` que devuelve, si se sabe, y los tipos de lo que lleva.
+    pub makes: Option<(F, Node, Vec<T>)>,
 }
 
 pub struct Checker {
@@ -1464,9 +1466,9 @@ impl Checker {
     }
     fn bound(&mut self, b: &Bound, e: &TyEnv) -> R<RBound> {
         Ok(match b {
-            Bound::Call { mutable, params, ret, with, .. } => RBound::Call {
+            Bound::Call { calls, params, ret, with, .. } => RBound::Call {
                 mask: crate::own::mask(with.as_ref()),
-                mutable: *mutable,
+                calls: *calls,
                 params: params.iter().map(|(m, t)| Ok((*m, self.ty(t, e)?))).collect::<R<_>>()?,
                 ret: self.ty(ret, e)?,
             },
@@ -1914,7 +1916,7 @@ impl Checker {
                 if c != Cap::Copy && !self.adts[a].derives.contains(&c) { let tr = self.cap_trait(c); return self.conforms(t, tr, &[]).is_some(); }
                 (0..self.adts[a].parts.len()).all(|v| self.parts(a, &args, v).into_iter().all(|p| self.cap(p, c, seen)))
             }
-            Ty::Closure(i) => c == Cap::Copy && !self.closures[i].mutates && self.closures[i].caps.clone().into_iter().all(|(_, m, t)| m == CapMode::Own && self.cap(t, c, seen)),
+            Ty::Closure(i) => c == Cap::Copy && self.closures[i].calls != Calls::Edit && self.closures[i].caps.clone().into_iter().all(|(_, m, t)| m == CapMode::Own && self.cap(t, c, seen)),
             Ty::Gen(..) | Ty::Future(..) | Ty::Held(_) | Ty::Resource(_) | Ty::Region(_) => false,
             Ty::Val(..) => true,
             Ty::Param(..) | Ty::Assoc { .. } | Ty::Dyn(_) => self.bounds_of(t).iter().any(|b| matches!(b, RBound::Cap(x) if *x == c)),
@@ -2000,8 +2002,8 @@ impl Checker {
         match b {
             RBound::Cap(c) => self.has_cap(t, *c),
             RBound::Trait(id, args, eqs) => self.conforms(t, *id, args).is_some() && eqs.iter().all(|(i, want)| self.assoc(t, *id, args.clone(), *i) == *want),
-            RBound::Call { mutable, params, ret, .. } => match self.callable(t) {
-                Some((p, r, m)) => p == *params && r == *ret && (*mutable || !m),
+            RBound::Call { calls, params, ret, .. } => match self.callable(t) {
+                Some((p, r, m)) => p == *params && r == *ret && m <= *calls,
                 None => false,
             },
         }
@@ -2079,10 +2081,10 @@ impl Checker {
             }
         }
     }
-    /// Parámetros, resultado y si necesita `edit` para llamarse.
-    pub fn callable(&mut self, t: T) -> Option<(Vec<(Mode, T)>, T, bool)> {
-        if let Ty::Closure(i) = self.types.get(t) { let c = &self.closures[*i]; return Some((c.params.clone(), c.ret, c.mutates)); }
-        self.bounds_of(t).into_iter().find_map(|b| match b { RBound::Call { mutable, params, ret, .. } => Some((params, ret, mutable)), _ => None })
+    /// Parámetros, resultado y cómo se llama.
+    pub fn callable(&mut self, t: T) -> Option<(Vec<(Mode, T)>, T, Calls)> {
+        if let Ty::Closure(i) = self.types.get(t) { let c = &self.closures[*i]; return Some((c.params.clone(), c.ret, c.calls)); }
+        self.bounds_of(t).into_iter().find_map(|b| match b { RBound::Call { calls, params, ret, .. } => Some((params, ret, calls)), _ => None })
     }
     /// Lo que promete llamar a `t`, si es una función recibida.
     pub fn call_mask(&mut self, t: T) -> Option<u8> { self.bounds_of(t).into_iter().find_map(|b| match b { RBound::Call { mask, .. } => Some(mask), _ => None }) }

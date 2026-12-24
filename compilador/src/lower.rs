@@ -174,19 +174,22 @@ pub fn lower_fn(c: &mut Checker, f: usize, args: &[T], id: F) -> R<Func> {
     let (mut func, draft) = l.body(d.body.as_ref().unwrap(), n)?;
     func.name = name;
     if d.is_gen { func.generator = Some(ret); func.ret = UNIT; }
-    if let Some(w) = &d.with {
-        for (op, items) in &w.ops {
-            let w = With { items: items.clone(), ops: vec![], span: w.span };
-            match op.name.as_str() {
-                "create" => c.promises.push(Promise { who: Node::Bits(crate::own::ALLOC), mask: crate::own::mask(Some(&w)), at: At::With(module, w) }),
-                "cancel" | "drop" if !open => c.late.entry(id).or_default().push((w, module)),
-                _ => {}
-            }
-        }
-        c.promises.push(Promise { who: if open { Node::Fn(f) } else { Node::Made(id) }, mask: crate::own::mask(Some(w)), at: At::With(module, w.clone()) });
-    }
+    if let Some(w) = &d.with { promise(c, w, if open { Node::Fn(f) } else { Node::Made(id) }, (!open).then_some(id), module); }
     if open { c.drafts.insert(Node::Fn(f), draft); }
     Ok(func)
+}
+
+/// Lo que promete un `with`. `late`: la función `async` ya concreta cuyo marco habrá que soltar.
+fn promise(c: &mut Checker, w: &With, who: Node, late: Option<F>, module: usize) {
+    for (op, items) in &w.ops {
+        let w = With { items: items.clone(), ops: vec![], span: w.span };
+        match op.name.as_str() {
+            "create" => c.promises.push(Promise { who: Node::Bits(crate::own::ALLOC), mask: crate::own::mask(Some(&w)), at: At::With(module, w) }),
+            "cancel" | "drop" => if let Some(id) = late { c.late.entry(id).or_default().push((w, module)); },
+            _ => {}
+        }
+    }
+    c.promises.push(Promise { who, mask: crate::own::mask(Some(w)), at: At::With(module, w.clone()) });
 }
 
 /// Se escribe tal cual donde haga falta: no hay nada que calcular.
@@ -455,6 +458,9 @@ impl<'c> Lower<'c> {
         self.given_in
     }
 
+    /// Una closure que no dice qué devuelve: lo dice su primer `return`.
+    fn gives(&mut self, t: T) { self.ret = Some(t); if let Some(l) = self.task { self.locals[l as usize].ty = t; } }
+
     fn body(mut self, b: &Block, params: u32) -> R<(Func, Draft)> {
         self.stmts(b)?;
         if let Some(e) = self.first.take() { return Err(e); }
@@ -629,12 +635,12 @@ impl<'c> Lower<'c> {
                 if self.gen_item.is_some() && e.is_some() { return self.err(s.span, "NX-E1324", "un generador termina con `return;`, sin valor"); }
                 let o = match e {
                     None => {
-                        match self.ret { None => self.ret = Some(UNIT), Some(UNIT) => {}, Some(t) => return self.err(s.span, "NX-E1317", format!("falta el valor: la función devuelve `{}`", self.n(t))) }
+                        match self.ret { None => self.gives(UNIT), Some(UNIT) => {}, Some(t) => return self.err(s.span, "NX-E1317", format!("falta el valor: la función devuelve `{}`", self.n(t))) }
                         Opnd::Const(Const::Unit)
                     }
                     Some(e) => {
                         let v = self.last_use(e, self.ret)?;
-                        if self.ret.is_none() { self.ret = Some(v.ty); }
+                        if self.ret.is_none() { self.gives(v.ty); }
                         let t = self.ret.unwrap();
                         let v = self.fit(v, t, e.span)?;
                         if self.c.has_refs(t) { return self.no_refs(t, e.span, "no se puede devolver una closure que presta variables locales").map_err(|d| if d.help.is_some() { d } else { d.help("captura con `copy` o `move`: `fn [copy x]() { … }`") }); }
@@ -1409,6 +1415,11 @@ impl<'c> Lower<'c> {
                     let l = self.owned_tmp(v.ty);
                     self.at = e.span;
                     let p = p.clone();
+                    // Lo que tenía prestado sigue prestado, ahora por el valor que sale de aquí.
+                    if p.proj.is_empty() {
+                        let kept: Vec<Borrow> = self.borrows.iter().filter(|b| b.owner == Some(p.base) && self.live(b)).map(|b| Borrow { owner: None, ..b.clone() }).collect();
+                        if !kept.is_empty() { self.borrows.extend(kept); self.released.push(p.base); }
+                    }
                     if p.proj.is_empty() && let Some(f) = self.futures.get(&p.base).copied() { self.futures.insert(l, f); if let Some(c) = self.carries.get(&p.base).cloned() { self.carries.insert(l, c); } }
                     self.emit(Inst::Take(l, p));
                     self.val(v.ty, l)
@@ -1844,7 +1855,7 @@ impl<'c> Lower<'c> {
         if is_async { let held = params.iter().any(|(m, t)| by_ref(&self.c.types, *m, *t)); ret = self.c.types.add(Ty::Future(ret, held)); }
         let id = self.c.closures.len();
         let func = self.c.funcs.len() as F;
-        self.c.closures.push(ClosureInfo { params: params.clone(), ret, caps: vec![], mutates: false, func });
+        self.c.closures.push(ClosureInfo { params: params.clone(), ret, caps: vec![], calls: Calls::Many, func, makes: None });
         self.c.funcs.push(None);
         let ct = self.c.types.add(Ty::Closure(id));
         let mut w = Lower::new(self.c, self.module, self.env.clone());
@@ -1858,7 +1869,7 @@ impl<'c> Lower<'c> {
         }
         let r = w.tmp(ret);
         let ext = w.c.external(f, targs);
-        let i = match ext { Some(x) => x.call(r, args), None => { let g = w.c.instance(f, targs.to_vec()); if is_async { Inst::MakeFuture(r, g, args) } else { Inst::Call(r, g, args) } } };
+        let i = match ext { Some(x) => x.call(r, args), None => { let g = w.c.instance(f, targs.to_vec()); if is_async { w.c.closures[id].makes = Some((g, if w.env.open { Node::Fn(f) } else { Node::Made(g) }, params.iter().map(|p| p.1).collect())); Inst::MakeFuture(r, g, args) } else { Inst::Call(r, g, args) } } };
         w.emit(i);
         w.emit(Inst::Ret(Opnd::Local(r)));
         let (locals, code, locs) = (w.locals, w.code, w.locs);
@@ -1970,30 +1981,40 @@ impl<'c> Lower<'c> {
             return self.method_call(b, n, targs, args, e, want, recv, None);
         }
         // Closure.
+        let mark = self.borrows.len();
         let v = self.expr(f, None)?;
         if v.ty == NEVER { return Ok(v); }
-        let Some((params, ret, mutates)) = self.c.callable(v.ty) else { return self.err(f.span, "NX-E0111", format!("`{}` no se puede llamar", self.n(v.ty))); };
+        let Some((params, ret, calls)) = self.c.callable(v.ty) else { return self.err(f.span, "NX-E0111", format!("`{}` no se puede llamar", self.n(v.ty))); };
         let ct = v.ty;
+        // `move f(…)` la consume, aunque se pudiera llamar más veces.
+        let v = if recv == Mode::Move && !v.temp { self.expr(&Expr { kind: ExprKind::Access(Mode::Move, Box::new(f.clone())), span: f.span }, None)? } else { v };
         let temp = v.temp;
         let p = self.place(v);
-        if mutates && !temp {
-            if recv == Mode::View { return self.err(f.span, "NX-E1107", "esta closure modifica lo que capturó: llámala con `edit f(…)`"); }
+        if !temp && calls != Calls::Many {
+            let x = if let ExprKind::Name(x) = &f.kind { x.as_str() } else { "f" };
+            if calls == Calls::Once { return self.err(f.span, "NX-E1107", format!("esta closure se entrega al llamarla: `move {x}(…)`")).help2("solo se llama una vez; para llamarla más, copia antes lo que captura, o haz una función con nombre"); }
+            if recv == Mode::View { return self.err(f.span, "NX-E1107", format!("esta closure modifica lo que capturó: llámala con `edit {x}(…)`")); }
             self.can_edit_closure(&p, e.span)?;
         }
         let sig: Vec<_> = params.iter().map(|(m, t)| (String::new(), *m, *t)).collect();
-        let mark = self.borrows.len();
+        let me = p.base;
+        let called = self.borrows.len();
         self.borrows.push(Borrow { place: p.clone(), excl: false, why: "se está llamando", owner: None });
         let mut a = vec![IArg::Ref(p)];
         a.extend(self.args_gen(&sig, &[], self.module, u32::MAX, &mut vec![], args, e.span)?);
-        self.borrows.truncate(mark);
+        self.borrows.remove(called);
         let modes: Vec<_> = params.iter().map(|p| p.0).collect();
+        // Un trabajo se queda con lo que se le presta, y con lo que tenía prestado una closure que se entrega.
+        if self.c.has_refs(ret) { self.keep_borrows(mark, &a[1..], &modes, e.span)?; } else { self.borrows.truncate(mark); }
         self.conflicts(&a[1..], &modes, e.span)?;
+        if calls == Calls::Once { self.release(&Opnd::Local(me)); }
         for x in &a { if let IArg::Val(v) = x { self.release(v); } }
         let l = self.owned_tmp(ret);
         self.at = e.span;
         let func = match *self.c.types.get(ct) { Ty::Closure(i) => { self.draft.calls.push((Node::Closure(i), e.span)); self.c.closures[i].func } _ => self.dyn_call(ct) };
         if let Some(m) = self.c.call_mask(ct) { self.draft.unknown(!m, e.span, format!("llama a una función recibida que no lo promete: pídelo en su cota con `with {{ call(…) }}`")); }
         self.emit(Inst::Call(l, func, a));
+        if let Ty::Closure(i) = *self.c.types.get(ct) && let Some((f, node, held)) = self.c.closures[i].makes.clone() { self.futures.insert(l, (f, node)); self.carries.insert(l, held); }
         Ok(self.val(ret, l))
     }
     fn can_edit_closure(&mut self, p: &Place, s: Span) -> Out<()> {
@@ -2317,8 +2338,9 @@ impl<'c> Lower<'c> {
         if let Some(g) = self.dyn_method(f, &ts) {
             let tr = self.c.trait_of(f).unwrap();
             let n = format!("llama a `{}.{}`, y ese trait no lo promete: escríbelo en su firma con `with`", self.c.traits[tr].name, d.name.name);
-            self.draft.unknown(!crate::own::mask(d.with.as_ref()), s, n);
+            let bits = !crate::own::mask(d.with.as_ref());
             let l = self.owned_tmp(ret);
+            if d.is_async { let g = if self.env.open { 0 } else { self.c.dispatch(ts[0], crate::dynamic::What::Work(tr, d.name.name.clone())) }; self.futures.insert(l, (g, Node::Bits(bits & crate::own::ALL))); } else { self.draft.unknown(bits, s, n); }
             self.emit(Inst::Call(l, g, out));
             return Ok(self.val(ret, l));
         }
@@ -2394,9 +2416,16 @@ impl<'c> Lower<'c> {
                         let d = self.diag(s, "NX-E1501", format!("`{}` no implementa `{name}{}`", self.n(t), if a.is_empty() { String::new() } else { format!("<{a}>") }));
                         return Err(match self.c.types.get(t) { Ty::Param(o, i) => d.help(format!("pide la capacidad en la firma: `<{}: {name}>`", self.c.owners[*o as usize].names[*i as usize])), _ => match self.c.derivable(t, *tr) { Some(x) => d.help(format!("pon `@derive({name})` delante de `{x}`")), None => d } });
                     }
-                    RBound::Call { params, ret, mutable, .. } => {
-                        if let Ty::Closure(k) = *self.c.types.get(t) && !mutable && self.c.closures[k].mutates {
+                    RBound::Call { params, ret, calls, .. } => {
+                        if let Some((ps, r, Calls::Once)) = self.c.callable(t) && *calls != Calls::Once && ps == *params && r == *ret {
+                            let d = self.diag(s, "NX-E1113", format!("esta closure se entrega al llamarla, y aquí se pide `{}`: una que se pueda llamar más veces", calls.name()));
+                            return Err(if matches!(self.c.types.get(r), Ty::Future(..)) { d.help("pasa una función con nombre, `async fn Trabajo(…)`, o una closure normal que la llame: `fn [copy x](y: view T) { return Trabajo(x, y); }`") } else { d.help("captura con `copy` y no entregues lo capturado con `move`; o, si es tuya la función que la recibe, pide `CallOnce`") });
+                        }
+                        if let Ty::Closure(k) = *self.c.types.get(t) && *calls == Calls::Many && self.c.closures[k].calls == Calls::Edit {
                             return self.err(s, "NX-E0102", "esta closure cambia lo que capturó, y aquí hace falta una que solo lo lea").help2("para ir cambiando algo, recorre la lista con `for x in xs { … }`");
+                        }
+                        if let Some((_, r, _)) = self.c.callable(t) && let (Ty::Future(x, true), Ty::Future(y, false)) = (self.c.types.get(r), self.c.types.get(*ret)) && x == y {
+                            return self.err(s, "NX-E1205", "el trabajo `async` que da esta función usa lo que se le presta, y aquí se pide uno que no dependa de nadie").help2("haz que reciba con `move` lo que usa el trabajo, y así es suyo");
                         }
                         let p: Vec<_> = params.iter().map(|(m, t)| format!("{} {}", mode_name(*m), self.n(*t))).collect();
                         return self.err(s, "NX-E0102", format!("se esperaba una función `({}) -> {}` y hay `{}`", p.join(", "), self.n(*ret), self.n(t)));

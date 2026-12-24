@@ -8,12 +8,12 @@
 //!
 //! Lo que hace una llamada así se dice sin mirar qué tipos hay: lo que el trait no promete, puede
 //! pasar. Si no, añadir un tipo en un sitio rompería una promesa en otro.
-use crate::ast::{Mode, Span};
+use crate::ast::{Calls, Mode, Span};
 use crate::check::*;
 use crate::diag::R;
 use crate::hooks::{Build, Hook, num, part};
 use crate::ir::*;
-use crate::own::{ALLOC, BLOCK, IO, REGION, SUSPEND, mask};
+use crate::own::{ALL, ALLOC, BLOCK, IO, mask};
 use crate::types::*;
 use std::collections::{HashMap, HashSet};
 
@@ -22,6 +22,8 @@ use std::collections::{HashMap, HashSet};
 pub enum What {
     /// El método `n` del trait, con sus argumentos.
     Method(usize, Vec<T>, String),
+    /// El trabajo que prepara ese método, si es `async`. Nadie llama a esta función: dice qué puede hacer al esperarlo.
+    Work(usize, String),
     /// Llamar a la función que lleva.
     Call,
     Hook(Hook),
@@ -45,7 +47,6 @@ pub struct Dyns {
     /// Ya se conocen.
     pub ready: bool,
 }
-const ALL: u8 = ALLOC | IO | BLOCK | SUSPEND | REGION;
 
 impl Checker {
     /// `dyn` con estas cotas. El orden en que se escriben no importa.
@@ -69,9 +70,9 @@ impl Checker {
                 let t = &self.traits[*t];
                 format!("{}{}", t.name, list(a.iter().map(|x| self.tname(*x)).chain(eqs.iter().map(|(i, x)| format!("{}: {}", t.assoc[*i as usize].0, self.tname(*x)))).collect()))
             }
-            RBound::Call { mutable, params, ret, .. } => {
+            RBound::Call { calls, params, ret, .. } => {
                 let p: Vec<_> = params.iter().map(|(m, t)| format!("{} {}", mode_name(*m), self.tname(*t))).collect();
-                format!("{}({}) -> {}", if *mutable { "CallMut" } else { "Call" }, p.join(", "), self.tname(*ret))
+                format!("{}({}) -> {}", calls.name(), p.join(", "), self.tname(*ret))
             }
         };
         match bs { [b @ (RBound::Trait(..) | RBound::Cap(_))] => format!("dyn {}", one(b)), _ => format!("dyn ({})", bs.iter().map(one).collect::<Vec<_>>().join(" and ")) }
@@ -108,7 +109,6 @@ impl Checker {
                 let n = &d.name.name;
                 let why = if !d.generics.is_empty() { Some(("tiene parámetros de tipo propios".to_owned(), "su código depende de un tipo que aquí no se sabe; deja ese método en otro trait")) }
                     else if d.is_gen { Some(("es un generador".into(), "devuelve el que lleve dentro cada tipo, que es distinto; deja ese método en otro trait")) }
-                    else if d.is_async { Some(("es `async`".into(), "cada tipo guarda su propio trabajo; deja ese método en otro trait")) }
                     else if d.params.first().is_none_or(|p| p.name.name != "self") { Some(("no actúa sobre un valor".into(), "deja ese método en otro trait")) }
                     else if let Some(p) = sig.params[1..].iter().find(|p| self.says_self(p.ty, o, tr)) { Some((format!("recibe otro `Self` en `{}`", p.name), "dos valores pueden ser de tipos distintos; deja ese método en otro trait")) }
                     else if self.says_self(sig.ret, o, tr) { Some(("devuelve `Self`".into(), "ese tipo no se sabe aquí; haz que devuelva un `dyn`, o deja ese método en otro trait")) }
@@ -226,8 +226,10 @@ impl Checker {
         let (bits, why) = match &what {
             What::Method(tr, _, m) => {
                 let f = self.traits[*tr].methods[m];
-                (ALL & !mask(self.fns[f].decl.with.as_ref()), format!("llama a `{}.{m}`, y ese trait no lo promete: escríbelo en su firma con `with`", self.traits[*tr].name))
+                // Llamar a uno `async` solo lo prepara.
+                if self.fns[f].decl.is_async { (ALLOC, format!("prepara el trabajo de `{}.{m}`", self.traits[*tr].name)) } else { (ALL & !mask(self.fns[f].decl.with.as_ref()), format!("llama a `{}.{m}`, y ese trait no lo promete: escríbelo en su firma con `with`", self.traits[*tr].name)) }
             }
+            What::Work(tr, m) => (ALL & !mask(self.fns[self.traits[*tr].methods[m]].decl.with.as_ref()), format!("espera a `{}.{m}`, y ese trait no lo promete: escríbelo en su firma con `with`", self.traits[*tr].name)),
             What::Call => (ALL & !self.call_mask(t).unwrap_or(0), format!("llama a la función de un `{n}`, que no lo promete: pídelo en su cota con `with {{ call(…) }}`")),
             What::Hook(Hook::Close) => (if self.copyable(t) { 0 } else { ALLOC | IO | BLOCK }, format!("cierra un `{n}`, y no se sabe qué hace al cerrarse: añade `Copy` a sus cotas, o recíbelo con `view`")),
             What::Hook(_) => (ALLOC | IO | BLOCK, format!("muestra un `{n}` con el código de su tipo")),
@@ -247,6 +249,7 @@ impl Checker {
                 let n = self.tname(t);
                 let (b, name) = match what {
                     What::Method(tr, a, m) => (self.make_method(t, &vs, tr, &a, &m), format!("{n}.{m}")),
+                    What::Work(_, m) => { let mut b = Build::new(0, UNIT, UNIT); b.ret(Opnd::Const(Const::Unit)); (b, format!("el trabajo de {n}.{m}")) }
                     What::Call => (self.make_call(t, &vs), format!("la función de {n}")),
                     What::Hook(Hook::Close) => (self.make_close(t), format!("Close<{n}>")),
                     What::Hook(_) => (self.make_show(t, &vs), format!("Format<{n}>")),
@@ -275,29 +278,35 @@ impl Checker {
         let full: Vec<_> = std::iter::once(t).chain(targs.iter().copied()).map(Some).collect();
         let ps: Vec<(Mode, T)> = sig.params.iter().map(|p| (p.mode, self.subst(p.ty, o, &full).unwrap())).collect();
         let ret = self.subst(sig.ret, o, &full).unwrap();
+        let is_async = self.fns[f].decl.is_async;
+        let ret = if is_async { self.types.add(Ty::Future(ret, false)) } else { ret };
         let (mut b, rest) = self.header(&ps, ret);
         let mode = ps[0].0;
         self.each_variant(&mut b, vs, |s, b, p, v| {
             let l = b.local(ret);
             if matches!(s.types.get(v), Ty::Gen(..)) { b.emit(Inst::Next(l, p)); b.ret(num(l)); return; }
-            let g = if s.is_dyn(v) && s.dyn_gives(v, tr, targs) { s.dispatch(v, What::Method(tr, targs.to_vec(), n.to_owned())) } else {
+            let nested = s.is_dyn(v) && s.dyn_gives(v, tr, targs);
+            let g = if nested { s.dispatch(v, What::Method(tr, targs.to_vec(), n.to_owned())) } else {
                 let (g, sol) = s.trait_fn(v, tr, targs, n).unwrap();
                 s.instance(g, sol.into_iter().map(Option::unwrap).collect())
             };
             let me = if crate::lower::by_ref(&s.types, mode, v) { Arg::Ref(p) } else { let x = b.local(v); b.emit(if s.types.scalar(v) { Inst::Copy(x, p) } else { Inst::Take(x, p) }); Arg::Val(num(x)) };
-            b.emit(Inst::Call(l, g, std::iter::once(me).chain(rest.iter().cloned()).collect()));
+            let args = std::iter::once(me).chain(rest.iter().cloned()).collect();
+            b.emit(if is_async && !nested { Inst::MakeFuture(l, g, args) } else { Inst::Call(l, g, args) });
             b.ret(num(l));
         });
         b
     }
     fn make_call(&mut self, t: T, vs: &[T]) -> Build {
-        let (ps, ret, _) = self.callable(t).unwrap();
+        let (ps, ret, calls) = self.callable(t).unwrap();
         let ps: Vec<_> = std::iter::once((Mode::View, t)).chain(ps).collect();
         let (mut b, rest) = self.header(&ps, ret);
         self.each_variant(&mut b, vs, |s, b, p, v| {
             let l = b.local(ret);
             let g = match *s.types.get(v) { Ty::Closure(i) => s.closures[i].func, _ => s.dispatch(v, What::Call) };
-            b.emit(Inst::Call(l, g, std::iter::once(Arg::Ref(p)).chain(rest.iter().cloned()).collect()));
+            b.emit(Inst::Call(l, g, std::iter::once(Arg::Ref(p.clone())).chain(rest.iter().cloned()).collect()));
+            // La que se consume al llamarla ya no tiene nada; las demás se sueltan aquí.
+            if calls == Calls::Once && s.callable(v).unwrap().2 != Calls::Once { s.close_piece(b, p, v); }
             b.ret(num(l));
         });
         b

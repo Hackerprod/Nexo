@@ -86,6 +86,7 @@ pub const BLOCK: u8 = 4;
 pub const SUSPEND: u8 = 8;
 /// Ocupar sitio en una región ya abierta: `no_alloc` lo prohíbe y `no_heap_alloc` no.
 pub const REGION: u8 = 16;
+pub const ALL: u8 = ALLOC | IO | BLOCK | SUSPEND | REGION;
 const EACH: [u8; 5] = [ALLOC, IO, BLOCK, SUSPEND, REGION];
 
 fn bit(name: &str) -> u8 {

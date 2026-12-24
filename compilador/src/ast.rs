@@ -28,10 +28,15 @@ pub enum TypeKind {
 #[derive(Clone, Debug)]
 pub struct Type { pub kind: TypeKind, pub span: Span }
 
+/// Cómo se llama una función guardada, de menos a más: cuantas veces se quiera, con `edit`, o una sola y con `move`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Calls { Many, Edit, Once }
+impl Calls { pub fn name(self) -> &'static str { ["Call", "CallMut", "CallOnce"][self as usize] } }
+
 #[derive(Clone, Debug)]
 pub enum Bound {
     Trait(Type),
-    Call { mutable: bool, params: Vec<(Mode, Type)>, ret: Type, with: Option<With>, span: Span },
+    Call { calls: Calls, params: Vec<(Mode, Type)>, ret: Type, with: Option<With>, span: Span },
 }
 #[derive(Clone, Debug)]
 pub struct Generic { pub name: Ident, pub bounds: Vec<Bound> }
@@ -146,6 +151,7 @@ pub struct Closure {
     pub params: Vec<Param>,
     pub ret: Option<Type>,
     pub with: Option<With>,
+    pub is_async: bool,
     pub body: Block,
 }
 

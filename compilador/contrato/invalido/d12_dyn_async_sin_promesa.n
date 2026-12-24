@@ -1,0 +1,7 @@
+// D08 y P05. Lo que hace un método `async` de un `dyn` es lo que promete su trait, no lo que hagan los tipos que hay.
+//! NX-E0415 `no_io`
+use std.task;
+trait Fuente { async fn Leer(self: view) -> I64; }
+impl Fuente for I64 { async fn Leer(self: view) -> I64 { return self; } }
+async fn X(f: view dyn Fuente) -> I64 with no_io { return await f.Leer(); }
+fn Main() { Print(task.Run(X(1))); }
