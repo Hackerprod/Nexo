@@ -189,6 +189,8 @@ pub struct Checker {
     /// Extensiones que cada módulo activó: de qué módulo y para qué tipo.
     active: Vec<Vec<(usize, T)>>,
     pub chosen: HashMap<(u32, u32, u32), Chosen>,
+    /// La función con cuyos nombres se escribió cada llamada a un método dentro de un genérico.
+    pub spoken: HashMap<(u32, u32, u32), usize>,
     /// Con qué puede operar cada operador escrito en código genérico, según sus cotas.
     pub operands: HashMap<(u32, u32, u32), Vec<Vec<T>>>,
     /// Preguntas «¿cumple este trait?» en curso, para no repetirlas sin fin.
@@ -285,7 +287,7 @@ impl Checker {
         files: vec![], modules: vec![], types: Types::new(), owners: vec![], fns: vec![], adts: vec![], traits: vec![],
         consts: vec![], defaults: HashMap::new(), aliases: vec![], methods: vec![], closures: vec![], funcs: vec![], instances: HashMap::new(),
         queue: VecDeque::new(), errors: vec![], option: 0, result: 0, alias_stack: vec![], promises: vec![], drafts: HashMap::new(), foreign: vec![], links: vec![],
-        lang: Lang::default(), active: vec![], chosen: HashMap::new(), operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), looks: vec![], entry: None, special: Special::default(), physical: false, regions: vec![], tests: vec![], not_tests: vec![], open: Open::default(), notes: None,
+        lang: Lang::default(), active: vec![], chosen: HashMap::new(), spoken: HashMap::new(), operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), looks: vec![], entry: None, special: Special::default(), physical: false, regions: vec![], tests: vec![], not_tests: vec![], open: Open::default(), notes: None,
     } }
     /// El programa ya comprobado, o sus errores.
     pub fn program(mut self, r: R<()>) -> Result<ir::Program, Rejected> {

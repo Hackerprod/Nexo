@@ -84,6 +84,10 @@ pub struct Lower<'c> {
     ret: Option<T>,
     gen_item: Option<T>,
     dead: bool,
+    /// El primer error de este cuerpo.
+    first: Option<Box<Diag>>,
+    /// Hay variables a la vista que no se pudieron declarar bien.
+    tainted: bool,
     depth: u32,
     /// Primera variable del bloque actual.
     block_vars: usize,
@@ -223,7 +227,7 @@ impl<'c> Lower<'c> {
         let file = c.modules[module].file;
         Lower {
             c, module, file, env, locals: vec![], code: vec![], locs: vec![], at: Span::default(), vars: vec![], barrier: 0, cleanup: vec![],
-            borrows: vec![], released: vec![], loops: vec![], targets: vec![], ret: None, gen_item: None, dead: false, depth: 0, block_vars: 0, changes_own: Default::default(), names: vec![], given: vec![], draft: Draft::default(), given_in: 0, huge: None, session: None, lost: vec![],
+            borrows: vec![], released: vec![], loops: vec![], targets: vec![], ret: None, gen_item: None, dead: false, first: None, tainted: false, depth: 0, block_vars: 0, changes_own: Default::default(), names: vec![], given: vec![], draft: Draft::default(), given_in: 0, huge: None, session: None, lost: vec![],
             regions: vec![], rows: vec![], all_rows: vec![], lent: vec![], held: vec![],
         }
     }
@@ -375,6 +379,7 @@ impl<'c> Lower<'c> {
 
     fn body(mut self, b: &Block, params: u32) -> R<(Func, Draft)> {
         self.stmts(b)?;
+        if let Some(e) = self.first.take() { return Err(e); }
         self.at = Span { start: b.span.end.saturating_sub(1), end: b.span.end };
         if !self.dead {
             match self.ret {
@@ -409,15 +414,54 @@ impl<'c> Lower<'c> {
     fn stmts(&mut self, b: &Block) -> Out<()> {
         self.depth += 1;
         let outer = std::mem::replace(&mut self.block_vars, self.vars.len());
-        for s in &b.stmts { self.stmt(s)?; }
+        for s in &b.stmts {
+            let before = (self.vars.len(), self.cleanup.len(), self.borrows.len(), self.released.len(), self.loops.len(), self.targets.len(), self.regions.len(), self.block_vars, self.depth);
+            if let Err(e) = self.stmt(s) { self.missed(e)?; self.skip(s, before); }
+        }
         self.block_vars = outer;
         self.depth -= 1;
         Ok(())
     }
 
+    /// Un error no impide mirar las sentencias siguientes: así salen todos de una vez. El primero se guarda
+    /// para devolverlo al final; el código de esta función ya no se usa.
+    fn missed(&mut self, e: Box<Diag>) -> Out<()> {
+        if self.session.is_some() { return Err(e); }
+        // Lo que tropieza con algo que ya falló no es otro error.
+        let echo = self.tainted && ["nada`", "nada>", "nada,"].iter().any(|n| e.msg.contains(n));
+        self.tainted = true;
+        if self.first.is_none() { self.first = Some(e); } else if !echo { self.c.errors.push(*e); }
+        Ok(())
+    }
+    /// Sigue detrás de una sentencia con un error, como si no hubiera hecho nada. Lo que iba a declarar existe, con
+    /// el tipo escrito o con `NEVER`, que encaja en todo: no se le echa la culpa del error de otro.
+    #[allow(clippy::type_complexity)]
+    fn skip(&mut self, s: &Stmt, (vars, cleanup, borrows, released, loops, targets, regions, block_vars, depth): (usize, usize, usize, usize, usize, usize, usize, usize, u32)) {
+        self.vars.truncate(vars);
+        self.cleanup.resize(cleanup, 0);
+        self.borrows.truncate(borrows);
+        self.released.truncate(released);
+        self.loops.truncate(loops);
+        self.targets.truncate(targets);
+        self.regions.truncate(regions);
+        (self.block_vars, self.depth) = (block_vars, depth);
+        match &s.kind {
+            StmtKind::Let { mutable, name, ty, .. } => {
+                let t = ty.as_ref().and_then(|t| self.ty(t).ok()).unwrap_or(NEVER);
+                self.lost_var(name, t, if *mutable { VarKind::Var } else { VarKind::Let });
+            }
+            StmtKind::Return(_) | StmtKind::Value(_) | StmtKind::Break | StmtKind::Continue => self.dead = true,
+            _ => {}
+        }
+    }
+    fn lost_var(&mut self, name: &Ident, t: T, kind: VarKind) {
+        let l = self.local(t, false, Some(name.name.clone()));
+        self.vars.push(Var { name: name.name.clone(), local: l, ty: t, kind });
+    }
+
     fn stmt(&mut self, s: &Stmt) -> Out<()> {
         self.at = s.span;
-        let (cm, bm) = (self.cleanup.len(), self.borrows.len());
+        let (cm, bm, vm) = (self.cleanup.len(), self.borrows.len(), self.vars.len());
         match &s.kind {
             StmtKind::Let { mutable, name, ty, value } => {
                 if name.name != "_" && self.vars[self.block_vars..].iter().any(|v| v.name == name.name) {
@@ -554,7 +598,7 @@ impl<'c> Lower<'c> {
                 self.emit(Inst::Yield(o));
             }
             StmtKind::If(c, yes, no) => {
-                let f = self.cond(c)?;
+                let f = match self.cond(c) { Ok(f) => f, Err(e) => { self.missed(e)?; None } };
                 let entry = self.dead;
                 self.block(yes)?;
                 let d1 = std::mem::replace(&mut self.dead, entry);
@@ -569,7 +613,7 @@ impl<'c> Lower<'c> {
             StmtKind::While(c, body) => {
                 let top = self.here();
                 let forever = matches!(c.kind, ExprKind::Bool(true));
-                let f = if forever { None } else { self.cond(c)? };
+                let f = if forever { None } else { match self.cond(c) { Ok(f) => f, Err(e) => { self.missed(e)?; None } } };
                 self.loops.push(Loop { cleanup: self.cleanup.len(), breaks: vec![], conts: vec![] });
                 self.block(body)?;
                 if !self.dead { self.emit(Inst::Jump(top)); }
@@ -579,7 +623,21 @@ impl<'c> Lower<'c> {
                 self.dead = forever && l.breaks.is_empty();
                 for b in l.breaks { self.patch(b); }
             }
-            StmtKind::For { edit, name, iter, body } => self.for_stmt(*edit, name, iter, body)?,
+            StmtKind::For { edit, name, iter, body } => if let Err(e) = self.for_stmt(*edit, name, iter, body) {
+                let at_iter = e.start >= iter.span.start && e.end <= iter.span.end;
+                self.missed(e)?;
+                if !at_iter { return Ok(()); }
+                // El cuerpo se mira igual, sin saber de qué tipo es el elemento.
+                self.vars.truncate(vm);
+                self.borrows.truncate(bm);
+                let sc = self.push_scope();
+                self.lost_var(name, NEVER, if *edit { VarKind::Edit } else { VarKind::Let });
+                self.loops.push(Loop { cleanup: self.cleanup.len(), breaks: vec![], conts: vec![] });
+                self.block(body)?;
+                self.loops.pop();
+                self.pop_scope(sc);
+                self.dead = false;
+            },
             StmtKind::Break | StmtKind::Continue => {
                 let Some(l) = self.loops.last() else { return self.err(s.span, "NX-E1326", "esto solo se usa dentro de un bucle"); };
                 let mark = l.cleanup;
@@ -1111,7 +1169,7 @@ impl<'c> Lower<'c> {
     }
 
     fn expect(&mut self, v: &Val, t: T, s: Span) -> Out<()> {
-        if v.ty == t || v.ty == NEVER { return Ok(()); }
+        if v.ty == t || v.ty == NEVER || t == NEVER && self.tainted { return Ok(()); }
         if let Ty::Region(k) = *self.c.types.get(v.ty) && k > 0 {
             let r = self.c.regions[k as usize - 1].clone();
             return self.err(s, "NX-E1104", format!("esto se crea en la región `{r}`, que acaba antes que lo que se espera aquí")).help2(&format!("créalo en `{}`, o saca una copia con `ToArray()`", self.n(t)));
@@ -1768,7 +1826,7 @@ impl<'c> Lower<'c> {
             let targs = ts.iter().map(|t| self.ty(t)).collect::<Out<Vec<_>>>()?;
             let mut sol: Vec<Option<T>> = bt.into_iter().chain(targs).map(Some).collect();
             sol.resize(total, None);
-            return self.call_fn(id, sol, None, args, e, want);
+            return self.call_fn(id, id, sol, None, args, e, want);
         }
         if let Some(it) = self.path_item(f)? {
             no_recv(self)?;
@@ -1778,7 +1836,7 @@ impl<'c> Lower<'c> {
                     let total = self.c.owners[self.c.fns[id].owner as usize].names.len();
                     let mut sol: Vec<_> = targs.into_iter().map(Some).collect();
                     sol.resize(total, None);
-                    self.call_fn(id, sol, None, args, e, want)
+                    self.call_fn(id, id, sol, None, args, e, want)
                 }
                 Item::Adt(a) if !self.c.adts[a].is_enum() => self.construct(a, 0, targs, args, e, want),
                 Item::Variant(a, v) => self.construct(a, v, targs, args, e, want),
@@ -1989,6 +2047,11 @@ impl<'c> Lower<'c> {
         };
         self.c.note(self.file, n.span, Named::Item(Item::Fn(f)));
         self.visible(f, n)?;
+        // Los nombres y los valores por defecto son los de la función que se vio al comprobar el genérico: la del
+        // trait. El `impl` concreto puede llamar a sus parámetros de otra manera.
+        let key = (self.file, n.span.start, n.span.end);
+        if self.env.open { self.c.spoken.insert(key, f); }
+        let spoken = self.before(key).and_then(|_| self.c.spoken.get(&key).copied()).unwrap_or(f);
         let known = sol.iter().take_while(|x| x.is_some()).count();
         for (i, t) in targs.into_iter().enumerate() { if let Some(s) = sol.get_mut(known + i) { *s = Some(t); } else { return self.err(n.span, "NX-E0102", "sobran argumentos de tipo"); } }
         let sig = self.c.fns[f].sig.clone();
@@ -2022,14 +2085,16 @@ impl<'c> Lower<'c> {
                 (IArg::Val(o), None)
             }
         };
-        self.call_fn(f, sol, Some(recv_arg), args, e, want)
+        self.call_fn(f, spoken, sol, Some(recv_arg), args, e, want)
     }
     fn ref_arg(&mut self, v: Val, t: T) -> IArg {
         if self.c.types.scalar(t) { let o = self.scalar(v); IArg::Val(o) } else { IArg::Ref(self.place(v)) }
     }
 
-    /// Llama a una función con nombre. `recv`: el `self` ya evaluado y lo que presta.
-    fn call_fn(&mut self, f: usize, mut sol: Vec<Option<T>>, recv: Option<(IArg, Option<(Place, bool)>)>, args: &[Arg], e: &Expr, want: Option<T>) -> Out<Val> {
+    /// Llama a una función con nombre. `recv`: el `self` ya evaluado y lo que presta. `spoken`: de qué función son los
+    /// nombres de los argumentos; es otra cuando `f` es el método de un `impl` y se ha llamado por su trait.
+    #[allow(clippy::too_many_arguments)]
+    fn call_fn(&mut self, f: usize, spoken: usize, mut sol: Vec<Option<T>>, recv: Option<(IArg, Option<(Place, bool)>)>, args: &[Arg], e: &Expr, want: Option<T>) -> Out<Val> {
         let (sig, o, d) = (self.c.fns[f].sig.clone(), self.c.fns[f].owner, self.c.fns[f].decl.clone());
         let mark = self.borrows.len();
         let skip = usize::from(recv.is_some());
@@ -2039,17 +2104,18 @@ impl<'c> Lower<'c> {
             if self.c.types.unify(sig.ret, w, o, &mut s2) { sol = s2; }
         }
         self.c.solve_from_bounds(o, &mut sol);
-        let params: Vec<_> = sig.params[skip..].iter().map(|p| (p.name.clone(), p.mode, p.ty)).collect();
-        let defaults: Vec<_> = sig.params.iter().enumerate().skip(skip).map(|(i, p)| match (&p.default, self.c.defaults.get(&(f, i))) { (Some(_), Some(k)) => Absent::Const(*k), (Some(e), None) => Absent::Literal(e.clone()), _ => Absent::None }).collect();
+        let said = self.c.fns[spoken].sig.clone();
+        let params: Vec<_> = sig.params[skip..].iter().zip(&said.params[skip..]).map(|(p, q)| (q.name.clone(), p.mode, p.ty)).collect();
+        let defaults: Vec<_> = said.params.iter().enumerate().skip(skip).map(|(i, p)| match (&p.default, self.c.defaults.get(&(spoken, i))) { (Some(_), Some(k)) => Absent::Const(*k), (Some(e), None) => Absent::Literal(e.clone()), _ => Absent::None }).collect();
         let mut out = vec![];
         if let Some((a, root)) = recv {
             if let Some((r, excl)) = root { self.borrows.push(Borrow { place: r, excl: false, why: if excl { "este método lo está modificando" } else { "este método lo está leyendo" }, owner: None }); }
             out.push(a);
         }
         if let Some(x) = &self.c.notes {
-            for l in args.iter().filter_map(|a| a.label.as_ref()) { if let Some(i) = params.iter().position(|p| p.0 == l.name) { x.borrow_mut().labels.entry((self.file, l.span.start)).or_insert((f, skip + i)); } }
+            for l in args.iter().filter_map(|a| a.label.as_ref()) { if let Some(i) = params.iter().position(|p| p.0 == l.name) { x.borrow_mut().labels.entry((self.file, l.span.start)).or_insert((spoken, skip + i)); } }
         }
-        let module = self.c.fns[f].module;
+        let module = self.c.fns[spoken].module;
         out.extend(self.args_gen(&params, &defaults, module, o, &mut sol, args, e.span)?);
         self.borrows.truncate(mark);
         let modes: Vec<_> = sig.params.iter().map(|p| p.mode).collect();

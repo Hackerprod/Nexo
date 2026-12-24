@@ -75,6 +75,7 @@ impl Lower<'_> {
         let mut w = Lower::new(self.c, self.module, self.env.clone());
         w.at = s;
         w.ret = ret;
+        w.tainted = self.tainted;
         w.local(ct, true, None);
         w.params(&params, false);
         // Los nombres capturados quedan por debajo de los parámetros: estos ganan.
