@@ -231,7 +231,7 @@ mod tests {
     fn every_library_function_is_found() {
         let declared = crate::stdlib::MODULES.iter().flat_map(|m| m.1.split("@extern(\"").skip(1)).map(|r| r.split('"').next().unwrap())
             // Las que son una instrucción del lenguaje intermedio no se llaman.
-            .filter(|n| !include_str!("../lower.rs").contains(&format!("(\"{n}\", [")));
+            .filter(|n| !include_str!("../lower.rs").contains(&format!("(\"{n}\", [")) && crate::raw::op(n).is_none());
         let missing: Vec<_> = declared.chain(["drop_File", "drop_RawSocket", "drop_MockResource"]).filter(|n| declaration(&format!("nx_{n}")).is_none()).collect();
         assert!(missing.is_empty(), "{missing:?}");
     }

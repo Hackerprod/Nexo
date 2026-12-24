@@ -11,6 +11,7 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use crate::ir::*;
+use crate::raw::Block;
 use crate::rt::{self, Ext, Host};
 
 /// La consola pidió parar lo que se está ejecutando.
@@ -20,8 +21,10 @@ pub static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 const MAX_FRAMES: usize = 1_000_000;
 const CHUNK: usize = 1 << 14;
 
+#[derive(Default)]
 enum V {
     /// Vacío: sin iniciar, movido o soltado.
+    #[default]
     Nil,
     /// Enteros (U64 por sus bits), Bool y Unit.
     I(i64),
@@ -39,6 +42,8 @@ enum V {
     R(i64, i64),
     /// Lo que tienen a la vez varias copias.
     C(Rc<UnsafeCell<V>>),
+    /// Un bloque de `std.mem`.
+    M(Box<Block<V>>),
     /// Una región.
     Q(Rc<Book>),
     /// El sitio de una lista en su región.
@@ -274,6 +279,7 @@ impl<'p> Machine<'p, '_> {
     fn parts(&self, t: T, v: &mut V, f: &mut dyn FnMut(T, &mut V)) {
         match (v, self.def(t)) {
             (V::A(items), TyDef::List(e) | TyDef::Array(e, _)) => for v in items.iter_mut() { f(*e, v); },
+            (V::M(b), TyDef::Raw(e)) => for v in b.each() { f(*e, v); },
             // SAFETY: nadie más mira dentro mientras se recorre.
             (V::C(x), TyDef::Shared(e)) => f(*e, unsafe { &mut *x.get() }),
             (V::C(x), TyDef::Common(e)) => f(*e, unsafe { &mut *child(&mut *x.get(), 0) }),
@@ -291,7 +297,7 @@ impl<'p> Machine<'p, '_> {
         seen.push(t);
         match self.def(t) {
             TyDef::Gen { .. } => true,
-            TyDef::List(e) | TyDef::Array(e, _) | TyDef::Shared(e) | TyDef::Common(e) => self.holds_gen(*e, seen),
+            TyDef::List(e) | TyDef::Array(e, _) | TyDef::Raw(e) | TyDef::Shared(e) | TyDef::Common(e) => self.holds_gen(*e, seen),
             TyDef::Struct { fields, .. } => fields.iter().any(|f| self.holds_gen(f.1, seen)),
             TyDef::Enum { variants, .. } => variants.iter().flat_map(|v| &v.1).any(|t| self.holds_gen(*t, seen)),
             TyDef::Closure { caps, .. } => caps.iter().any(|c| c.1 == CapMode::Own && self.holds_gen(c.2, seen)),
@@ -455,6 +461,24 @@ impl<'p> Machine<'p, '_> {
                     let n = int(&self.val(&f, func, n, nt));
                     let v = truth(self.room(unsafe { &mut *place }, t, n));
                     set!(d, v)
+                }
+                Inst::Raw(d, op, p, v) => {
+                    // De este lugar solo interesa el tipo.
+                    if let (RawOp::Size | RawOp::Align, Some(p)) = (op, p) {
+                        let (size, align) = layout(&self.p.types, func.locals[p.base as usize].ty);
+                        set!(d, V::I(if *op == RawOp::Size { size } else { align } as i64));
+                        continue;
+                    }
+                    let Some(p) = p else { set!(d, V::M(Box::default())); continue };
+                    let (place, t) = self.place(&f, func, p)?;
+                    let TyDef::Raw(e) = self.def(t) else { unreachable!("bloque") };
+                    let mut ops = vec![];
+                    for (i, o) in v.iter().enumerate() { let t = if *op == RawOp::Init && i == 1 { *e } else { self.opnd_type(func, o) }; ops.push(self.val(&f, func, o, t)); }
+                    if limited && matches!(op, RawOp::Reserve | RawOp::Resize) { self.burn(int(&ops[0]) as u64)?; }
+                    let V::M(b) = (unsafe { &mut *place }) else { unreachable!("bloque") };
+                    let (r, gone) = self.raw(*op, b, ops, *e)?;
+                    if gone { unsafe { *place = V::Nil } }
+                    set!(d, r)
                 }
                 Inst::Left(d, p) => {
                     let V::Q(book) = at!(p) else { unreachable!("región") };
@@ -854,11 +878,36 @@ impl<'p> Machine<'p, '_> {
                         None => return fail(format!("índice {index} fuera de rango (longitud {n})")),
                     }
                 }
+                (Proj::Index(o) | Proj::At(o), TyDef::Raw(e)) => {
+                    let i = match o { Opnd::Const(Const::Int(x)) => *x as i64, Opnd::Const(c) => unreachable!("índice {c:?}"), Opnd::Local(l) => int(unsafe { &*deref(f.locals.add(*l as usize)) }) };
+                    let V::M(b) = v else { unreachable!("bloque") };
+                    match b.get(i) { Ok(v) => (v as *mut V, *e), Err(m) => return fail(m) }
+                }
                 (step, ty) => unreachable!("proyección {step:?} de {ty:?}"),
             };
             at = unsafe { deref(at) };
         }
         Ok((at, t))
+    }
+
+    /// Una operación con un bloque. `true`: el bloque ya no existe.
+    fn raw(&self, op: RawOp, b: &mut Block<V>, ops: Vec<V>, e: T) -> R<(V, bool)> {
+        let mut ops = ops.into_iter();
+        let mut n = || int(&ops.next().expect("operando"));
+        Ok((match op {
+            RawOp::Reserve => truth(b.reserve(n(), layout(&self.p.types, e).0)),
+            RawOp::Resize => match b.resize(n(), layout(&self.p.types, e).0) { Ok(x) => truth(x), Err(m) => return fail(m) },
+            RawOp::Release if b.count() > 0 => return fail(format!("el bloque todavía tiene {} valores: sácalos antes de devolverlo", b.count())),
+            RawOp::Release => return Ok((V::I(0), true)),
+            RawOp::Capacity => V::I(b.cap),
+            RawOp::IsLive => truth(b.is_live(n())),
+            RawOp::Filled => V::I(b.filled()),
+            RawOp::Init => { let i = n(); let v = ops.next().expect("operando"); if let Err(m) = b.init(i, v) { return fail(m); } V::I(0) }
+            RawOp::Take => match b.take(n()) { Ok(v) => v, Err(m) => return fail(m) },
+            RawOp::Source => V::I(b.source),
+            RawOp::Mark => { let k = n(); if b.cap > 0 { b.source = k; } V::I(0) }
+            RawOp::Empty | RawOp::Size | RawOp::Align => unreachable!("sin bloque"),
+        }, false))
     }
 
     /// ¿Caben `extra` elementos más en esta lista de una región?
@@ -1058,6 +1107,7 @@ impl<'p> Machine<'p, '_> {
         match (v, self.def(t)) {
             (V::R(id, tag), TyDef::Resource(kind)) if id != 0 => rt::drop_resource(kind, id, tag, self.host),
             (V::A(items), TyDef::List(e) | TyDef::Array(e, _)) => for v in items.into_iter().rev() { self.drop(v, *e); },
+            (V::M(mut b), TyDef::Raw(e)) => for v in b.each().rev() { self.drop(std::mem::take(v), *e); },
             (V::C(x), TyDef::Common(e)) => if let Some(x) = Rc::into_inner(x) && let V::G(parts) = x.into_inner() { for v in parts.into_iter().take(1) { self.drop(v, *e); } },
             (V::C(x), TyDef::Held(_)) => if let V::G(parts) = unsafe { &mut *x.get() } { parts[1] = V::I(0); },
             (V::C(x), TyDef::Shared(e)) => if let Some(x) = Rc::into_inner(x) { self.drop(x.into_inner(), *e); },
@@ -1140,7 +1190,7 @@ fn clone(v: &V) -> V {
         V::G(items) => V::G(items.iter().map(clone).collect()),
         V::E(tag, items) => V::E(*tag, items.iter().map(|v| if let V::P(p) = v { clone(unsafe { &**p }) } else { clone(v) }).collect()),
         V::P(at) => V::P(*at),
-        V::Gen(_) | V::R(..) | V::Q(_) | V::H(_) => unreachable!("copia de un valor que no se copia"),
+        V::Gen(_) | V::R(..) | V::M(_) | V::Q(_) | V::H(_) => unreachable!("copia de un valor que no se copia"),
     }
 }
 /// SAFETY: solo se cambia lo que tiene uno solo, y mientras tanto nadie lo mira.

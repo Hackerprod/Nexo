@@ -1,0 +1,12 @@
+// D16. Lo que ocupa un tipo y dónde puede empezar se sabe en cualquier módulo.
+//> 1 4 8 8 16 16
+//> 1 4 8 8
+//> true
+use std.mem;
+struct Par { a: U8; b: I64; }
+struct Nada { }
+fn Main() {
+    Print("{mem.SizeOf<U8>()} {mem.SizeOf<I32>()} {mem.SizeOf<I64>()} {mem.SizeOf<F64>()} {mem.SizeOf<Par>()} {mem.SizeOf<Option<I64>>()}");
+    Print("{mem.AlignOf<U8>()} {mem.AlignOf<I32>()} {mem.AlignOf<I64>()} {mem.AlignOf<Par>()}");
+    Print(mem.SizeOf<Nada>() > 0);
+}

@@ -214,6 +214,7 @@ impl Split<'_> {
             Next(l, p) => { let p = self.place(&p); Next(l, p) }
             MakeRegional(l, p) => { let p = self.place(&p); MakeRegional(l, p) }
             Room(l, p, o) => { let p = self.place(&p); Room(l, p, o) }
+            Raw(l, op, p, v) => { let p = p.map(|p| self.place(&p)); Raw(l, op, p, v) }
             Left(l, p) => { let p = self.place(&p); Left(l, p) }
             MakeClosure(l, a) => { let a = self.args(a); MakeClosure(l, a) }
             MakeGen(l, a) => { let a = self.args(a); MakeGen(l, a) }

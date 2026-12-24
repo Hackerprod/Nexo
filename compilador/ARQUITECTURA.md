@@ -18,6 +18,7 @@ fuente .n -> lex -> parse (AST) -> check + lower (nombres, tipos, monomorfizaci�
 | `src/lower/slices.rs` | `Slice`: crear una vista, sus límites y lo que deja prestado | lenguaje |
 | `src/lower/numbers.rs` | Métodos de los números: `Try`, `Wrapping`, `Saturating`, conversiones y bits | lenguaje |
 | `std/shared.n`, `std/persistent.n` | `Shared` y lo que se construye con él. En la IR, `TyDef::Shared`, `Unique` y `Alone` | lenguaje |
+| `src/raw.rs`, `lower/raw.rs`, `cgen/raw.rs`, `rt/nx_raw.h`, `std/mem.n`, `std/alloc.n` | Bloques de memoria sin iniciar y asignadores | lenguaje |
 | `src/split.rs`, `std/table.n` | Tablas por columnas | lenguaje |
 | `src/fmt.rs`, `naming.rs`, `rename.rs`, `contracts.rs` | `nexo fmt`, la convención de nombres, `--fix-names` y `--add-contracts` | herramientas |
 | `src/cost.rs` | `nexo check --costs`: dónde reserva cada función y con qué certeza | lenguaje |
@@ -318,6 +319,20 @@ reparto está escrito en Nexo, en `std/task.n`.
 - En la IR, `TyDef::Regional` es una lista normal más su región. Se lee como la lista; solo `Push` y `Room` saben buscar
   sitio. El intérprete no guarda ahí los valores, pero lleva las mismas cuentas (`ir::layout`): se llena en el mismo punto.
 - **Arenas:** Nexo corriente. Lo único de fuera es un número distinto para cada una, `arena_tag`.
+
+## Bloques de memoria
+
+- `mem.RawAllocation<T>` es un tipo del compilador, `TyDef::Raw`, y todo lo que se hace con él es una instrucción, `Inst::Raw`, con
+  su `RawOp`. `raw.rs` traduce el nombre de cada `@extern` a la suya y guarda los bloques del intérprete, con los mismos textos de
+  fallo que `nx_raw.h`.
+- En C un bloque es como una lista, `{p, n, c}`: `n` son los sitios llenos seguidos desde el primero. Así `b[i]` con `i < n` cuesta
+  lo mismo que en una lista. Los llenos que van sueltos detrás se apuntan en un mapa de bits que está tras los valores, y
+  pasan a contar en `n` cuando se llena el hueco. Delante de los valores hay una cabecera con la dirección que dio `malloc`,
+  cuántos hay sueltos, la alineación y la marca del asignador. Un bloque sin sitios no tiene memoria.
+- `lower/raw.rs` decide dónde se puede: las funciones de `std.mem` que nombran `RawAllocation` y mirar `b[i]` piden un `unsafe mod`
+  o la biblioteca (NX-E1601). No se pueden usar como valor, porque una closure se saltaría esa pregunta.
+- `hooks.rs`: `prune` quita los cierres de un enum por el camino de una variante que no guarda nada, para que un asignador
+  escrito en Nexo pueda prometer `no_io` aunque no se sepa qué hace `T` al cerrarse.
 
 ## Contratos y constantes
 

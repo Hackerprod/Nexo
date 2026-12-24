@@ -146,6 +146,8 @@ pub struct Special {
     pub region: Option<usize>,
     /// `Shared`: por fuera, un struct con el campo `Value`.
     pub shared: Option<usize>,
+    /// `RawAllocation`, de `std.mem`.
+    pub raw: Option<usize>,
     /// De `std.task`: `Mutex`, el grupo de tareas de una región, `TaskHandle` y `TaskOutcome`.
     pub common: Option<usize>,
     pub group: Option<usize>,
@@ -521,7 +523,7 @@ impl Checker {
                 if self.errors.is_empty() {
                     self.split_tables(i);
                     if let Some(mut f) = self.funcs[i].take() {
-                        crate::hooks::prune(&mut f, &mut |t| !self.types.scalar(t));
+                        crate::hooks::prune(self, &mut f);
                         self.funcs[i] = Some(f);
                     }
                     self.apply_hooks(i);
@@ -1477,7 +1479,7 @@ impl Checker {
         let tr = |m: &str, n: &str| match of(m, n) { Some(Item::Trait(t)) => Some(t), _ => None };
         Special {
             table: adt("table", "Table"), view: adt("table", "UniqueTableView"), soa: adt("table", "Soa"), layout: tr("table", "TableLayout"),
-            regional: adt("memory", "RegionList"), region: tr("memory", "Region"), shared: adt("shared", "Shared"),
+            regional: adt("memory", "RegionList"), region: tr("memory", "Region"), shared: adt("shared", "Shared"), raw: adt("mem", "RawAllocation"),
             common: adt("task", "Mutex"), group: adt("task", "Group"), handle: adt("task", "TaskHandle"), outcome: adt("task", "TaskOutcome"),
             array: self.prelude_type("Array"), slice: self.prelude_type("Slice"),
         }
@@ -1956,7 +1958,7 @@ impl Checker {
     /// Cuántas partes sueltas tiene un valor, contando las de sus campos. Lo que va aparte en memoria es una.
     fn weight(&mut self, t: T) -> u32 {
         let Ty::Adt(a, args) = self.types.get(t).clone() else { return 1 };
-        if [self.special.shared, self.special.common, self.special.regional].contains(&Some(a)) || self.types.too_deep(t) { return 1; }
+        if [self.special.shared, self.special.common, self.special.regional, self.special.raw].contains(&Some(a)) || self.types.too_deep(t) { return 1; }
         if let Some(w) = self.weights.get(&t) { return *w; }
         let mut w = 1u32;
         for v in 0..self.adts[a].parts.len() { for p in self.parts(a, &args, v) { w = w.saturating_add(self.weight(p)); } }
@@ -1982,7 +1984,7 @@ impl Checker {
                 if let AdtBody::Handle(close) = &self.adts[a].decl.body { return close.is_none() && matches!(c, Cap::Copy | Cap::PartialEq); }
                 // Copiarlo da otra puerta al mismo valor.
                 if c == Cap::Copy && Some(a) == self.special.common { return true; }
-                if c == Cap::Copy && (self.is_slice(t) || self.closes(t) || [self.special.view, self.special.regional].contains(&Some(a))) { return false; }
+                if c == Cap::Copy && (self.is_slice(t) || self.closes(t) || [self.special.view, self.special.regional, self.special.raw].contains(&Some(a))) { return false; }
                 if c != Cap::Copy && !self.adts[a].derives.contains(&c) { let tr = self.cap_trait(c); return self.conforms(t, tr, &[]).is_some(); }
                 (0..self.adts[a].parts.len()).all(|v| self.parts(a, &args, v).into_iter().all(|p| self.cap(p, c, seen)))
             }
@@ -2361,6 +2363,7 @@ impl Checker {
                 Ty::Adt(a, args) if Some(a) == self.special.regional => TyDef::Regional(self.list(args[0])),
                 Ty::Adt(..) if let Some((e, n)) = self.array_of(i as T) => TyDef::Array(e, n.map_or(0, |n| n as u64)),
                 Ty::Adt(_, args) if self.is_slice(i as T) => TyDef::Slice(args[0]),
+                Ty::Adt(a, args) if Some(a) == self.special.raw => TyDef::Raw(args[0]),
                 Ty::Adt(a, args) if Some(a) == self.special.shared => TyDef::Shared(args[0]),
                 Ty::Adt(a, args) if Some(a) == self.special.common => TyDef::Common(args[0]),
                 Ty::Future(e, _) => TyDef::Future(e),
@@ -2401,14 +2404,14 @@ impl Checker {
         while let Some(t) = stack.pop() {
             if std::mem::replace(&mut used[t as usize], true) { continue; }
             match &out[t as usize] {
-                TyDef::List(e) | TyDef::Slice(e) | TyDef::Array(e, _) | TyDef::Gen { item: e, .. } | TyDef::Regional(e) | TyDef::Shared(e) | TyDef::Future(e) | TyDef::Common(e) | TyDef::Held(e) => stack.push(*e),
+                TyDef::List(e) | TyDef::Slice(e) | TyDef::Array(e, _) | TyDef::Gen { item: e, .. } | TyDef::Regional(e) | TyDef::Raw(e) | TyDef::Shared(e) | TyDef::Future(e) | TyDef::Common(e) | TyDef::Held(e) => stack.push(*e),
                 TyDef::Struct { fields, .. } => stack.extend(fields.iter().map(|f| f.1)),
                 TyDef::Enum { variants, .. } => stack.extend(variants.iter().flat_map(|v| v.1.iter().copied())),
                 TyDef::Closure { caps, .. } => stack.extend(caps.iter().map(|c| c.2)),
                 _ => {}
             }
         }
-        for (d, u) in out.iter_mut().zip(used) { if !u && matches!(d, TyDef::List(_) | TyDef::Slice(_) | TyDef::Array(..) | TyDef::Struct { .. } | TyDef::Enum { .. } | TyDef::Closure { .. } | TyDef::Gen { .. } | TyDef::Regional(_) | TyDef::Shared(_) | TyDef::Future(_) | TyDef::Common(_) | TyDef::Held(_)) { *d = TyDef::Unit; } }
+        for (d, u) in out.iter_mut().zip(used) { if !u && matches!(d, TyDef::List(_) | TyDef::Slice(_) | TyDef::Array(..) | TyDef::Struct { .. } | TyDef::Enum { .. } | TyDef::Closure { .. } | TyDef::Gen { .. } | TyDef::Regional(_) | TyDef::Raw(_) | TyDef::Shared(_) | TyDef::Future(_) | TyDef::Common(_) | TyDef::Held(_)) { *d = TyDef::Unit; } }
         out
     }
 }

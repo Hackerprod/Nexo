@@ -1837,6 +1837,68 @@ fn Main() {
   compilador lo dice, con NX-E1109. Si tus funciones llaman a C, esa librería tiene que admitir varios hilos.
 - `nexo run` lo hace todo en uno. Para ir más rápido, `nexo build`.
 
+## Memoria a mano
+
+Para casi todo bastan `List`, `Map`, las regiones y las arenas. Si hace falta una colección propia, o decidir de dónde sale la
+memoria, está la capa baja: `std.mem` da bloques con sitios vacíos, y `std.alloc`, quien los reparte. Ese código va en un
+archivo aparte, declarado con `unsafe mod`, y lo que publique se usa desde cualquier sitio como lo demás.
+
+```
+// pila.n, que se carga con `unsafe mod pila;`
+use std.mem;
+
+pub struct Pila<T> {
+    sitios: mem.RawAllocation<T>;
+}
+
+pub fn Nueva<T>(caben: view I64) -> Pila<T> { return Pila(mem.Allocate<T>(caben)); }
+
+extend Pila<T> {
+    pub fn Len(self: view) -> I64 { return mem.Filled(self.sitios); }
+    pub fn Mete(self: edit, valor: move T) -> Bool {
+        let n = self.Len();
+        if n == mem.Capacity(self.sitios) { return false; }
+        mem.Init(edit self.sitios, n, move valor);
+        return true;
+    }
+    pub fn Saca(self: edit) -> Option<T> {
+        if self.Len() == 0 { return None; }
+        return Some(mem.Take(edit self.sitios, self.Len() - 1));
+    }
+}
+```
+
+| Se escribe | Qué hace |
+|---|---|
+| `mem.Allocate<T>(n)` | Un bloque con `n` sitios vacíos. `TryAllocate` da `Err(-9901)` si no hay memoria. `align: 64` pide que empiece en un múltiplo de 64 bytes |
+| `mem.Init(edit b, i, move x)` | Mete un valor en un sitio vacío |
+| `mem.Take(edit b, i)` | Lo saca, y el sitio queda vacío |
+| `b[i]`, `edit b[i]`, `b[i] = x` | Leer, prestar o cambiar el valor de un sitio lleno |
+| `mem.IsLive(b, i)`, `mem.Capacity(b)` | Si un sitio está lleno, y cuántos hay |
+| `mem.Filled(b)` | Cuántos hay llenos seguidos desde el primero: en una lista, su longitud |
+| `mem.TryResize(edit b, n)` | Cambia el número de sitios sin mover los valores uno a uno |
+| `mem.Free(move b)` | Devuelve la memoria. Antes hay que sacar los valores. Soltar el bloque sin más los cierra y también la devuelve |
+| `mem.SizeOf<T>()`, `mem.AlignOf<T>()` | Bytes que ocupa un valor y de cuántos es múltiplo su dirección. En cualquier módulo |
+
+`unsafe` no quiere decir que se deje de mirar. Leer un sitio vacío, llenarlo dos veces, salirse del bloque o devolverlo con
+valores dentro para el programa y dice dónde, también en un ejecutable. Un bloque no se copia, y mientras se mira un valor nadie
+puede sacarlo. Las operaciones entre sí van una a una: `mem.Init(edit b, 0, mem.Take(edit b, 1))` presta `b` dos veces y se
+rechaza; guarda antes lo que sacas con `let`.
+
+### De dónde sale la memoria
+
+Un asignador es un valor que implementa `alloc.Allocator<T>`: da bloques con `Allocate`, los agranda con `Resize` y los recibe con
+`Free`. Una colección que lo recibe sirve para todos:
+
+- `alloc.Heap()`: la memoria del sistema.
+- `alloc.NewBudget(bytes)`: la misma, con un tope. Al llegar a él da `Err(-9901)`, y `Used()` y `Peak()` dicen cuánto va.
+- `task.NewMutex(alloc.NewBudget(bytes))`: un tope para varias colecciones a la vez. Se reparte una copia a cada una.
+- Uno propio, en un `unsafe mod`. `Allocate` y `Free` prometen `no_io` y `no_suspend`; `Resize` ya viene hecho.
+
+Un bloque vuelve a quien lo dio: `Heap` y `Budget` paran el programa si es de otro.
+
+`ejemplos/lista` es una lista completa hecha así, con sus dos asignadores, y `medir.n`, a su lado, la compara con `List`.
+
 ## Librerías de C
 
 Las funciones de C van en un archivo aparte, y ese archivo se declara con `unsafe mod`: ahí el compilador se fía de lo
@@ -2324,6 +2386,8 @@ Con `--check` solo dice qué archivos faltan.
 | `std.map` | `New`, para crear un `Map` |
 | `std.table` | `Table`, por filas (`Aos`) o por columnas (`Soa`) |
 | `std.memory` | Listas en una región: `NewList`, `CopyList`, `Free` |
+| `std.mem` | Bloques de memoria sin iniciar, para un `unsafe mod`: `Allocate`, `Init`, `Take`, `Free`. En cualquiera, `SizeOf` y `AlignOf` |
+| `std.alloc` | De dónde sale la memoria: `Allocator`, `Heap` y `NewBudget` |
 | `std.persistent` | Versiones que comparten memoria: `PersistentList`, `PersistentMap` e `History` |
 | `std.shared` | `Shared`: un valor que comparten varias copias hasta que una lo cambia |
 | `std.arena` | Nodos con identificadores que caducan: `New`, `Insert`, `Get`, `Edit`, `EditTwo`, `Remove` |
@@ -2352,6 +2416,7 @@ número y un servidor web con notas. Y los largos, de los que se puede copiar c�
 | `sitio/` | De Markdown a HTML: recorrer carpetas, plantillas y un recurso que avisa si algo se interrumpe |
 | `rutas.n` | Genéricos y traits con tipo asociado: cola de prioridad y A*; un árbol en una arena; una región |
 | `registros.n` | Leer un registro grande, agrupar y ordenar por una clave; compresión Huffman, bit a bit |
+| `lista/` | Una colección propia con memoria pedida a mano, y con un tope de bytes |
 | `sha256.n` | Leer archivos cualesquiera, operaciones de bits y tablas calculadas al compilar |
 | `tablero.n` | API JSON que guarda en un archivo, con su cliente y sus pruebas sin red |
 | `calculo.n` | Cálculo largo: operadores propios, matrices, un trazador de rayos y tablas |

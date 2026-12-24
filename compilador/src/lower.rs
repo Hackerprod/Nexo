@@ -14,6 +14,7 @@ mod closures;
 mod dynamic;
 mod matching;
 mod numbers;
+mod raw;
 mod session;
 mod slices;
 mod tasks;
@@ -1166,6 +1167,7 @@ impl<'c> Lower<'c> {
                 let tr = self.c.lang.index;
                 if self.c.items(v.ty).is_none() && !self.c.trait_args(v.ty, tr).is_empty() { return self.operate(tr, v, Some(i), e.span, e.span); }
                 if let (Some(el), ExprKind::Range { lo, hi, inclusive }) = (self.c.items(v.ty), &i.kind) { return self.slice(v, el, lo, hi, *inclusive, e.span); }
+                if self.c.raw_of(v.ty).is_some() { self.trusted(e.span, "mirar dentro de un bloque")?; return self.element(v, i, snapshot); }
                 let Some(_) = self.c.items(v.ty) else {
                     let d = self.diag(b.span, "NX-E0102", format!("`{}` no se puede indexar", self.n(v.ty)));
                     return Err(if self.is_table(v.ty) || self.is_view(v.ty) { d.help("la fila `i` es `tabla.Row(i)`") } else if v.ty == STRING { d.help("`texto.Graphemes()` da la lista de sus letras, y `texto.SliceBytes(a, b)` corta contando bytes") } else { self.instead(d, v.ty, &[("Get", "su elemento es `x.Get(i)`, un `Option`")]) });
@@ -1183,7 +1185,7 @@ impl<'c> Lower<'c> {
     }
     /// El elemento `i` de la lista `v`.
     fn element(&mut self, v: Val, i: &Expr, snapshot: bool) -> Out<Val> {
-        let Some(el) = self.c.items(v.ty) else { unreachable!("lista") };
+        let Some(el) = self.c.items(v.ty).or_else(|| self.c.raw_of(v.ty)) else { unreachable!("lista") };
         let temp = v.temp;
         let mut p = self.place(v);
         let iv = self.expr(i, Some(I64))?;
@@ -1433,6 +1435,7 @@ impl<'c> Lower<'c> {
                     let v = self.place_expr(x, false)?;
                     let VK::Place(p) = &v.k else { return self.err(e.span, "NX-E0002", "`move` va delante de una variable; un valor recién creado ya se entrega solo"); };
                     if p.proj.iter().any(|x| !matches!(x, Proj::Field(_))) {
+                        if let Some(Proj::Index(_)) = p.proj.last() && { let mut q = p.clone(); q.proj.pop(); let t = self.c.place_ty(&self.locals, &q); self.c.raw_of(t).is_some() } { return self.err(e.span, "NX-E0006", "no se puede sacar así un valor de un bloque").help2("usa `mem.Take(edit bloque, i)`, que deja el sitio vacío, o `Replace(edit bloque[i], nuevo)`"); }
                         return self.err(e.span, "NX-E0006", "no se puede sacar así un elemento de una lista").help2("usa `Pop`, `Replace(edit xs[i], nuevo)` o copia el elemento");
                     }
                     if self.in_shared(p) { return self.err(e.span, "NX-E1105", "lo compartido no se puede sacar: otra copia puede estar usándolo").help2("quita `move` y se copia"); }
@@ -1895,6 +1898,7 @@ impl<'c> Lower<'c> {
     fn fn_value(&mut self, f: usize, targs: &[T], s: Span) -> Out<Val> {
         let (sig, o) = (self.c.fns[f].sig.clone(), self.c.fns[f].owner);
         if targs.len() != self.c.owners[o as usize].names.len() { return self.err(s, "NX-E0113", "indica los argumentos de tipo: `F<I64>`"); }
+        if self.c.is_trusted(f) { return self.err(s, "NX-E1601", format!("`mem.{}` solo se llama directamente", self.c.fns[f].decl.name.name)).help2("pasa una closure que la llame"); }
         if self.c.fns[f].decl.is_gen { return self.err(s, "NX-E0102", "un generador no se puede pasar como función"); }
         let full: Vec<_> = targs.iter().map(|t| Some(*t)).collect();
         let params: Vec<_> = sig.params.iter().map(|p| (p.mode, self.c.subst(p.ty, o, &full).unwrap())).collect();
@@ -2180,7 +2184,11 @@ impl<'c> Lower<'c> {
         if tr == self.c.lang.resource { return self.err(n.span, "NX-E0110", "`Close` no se llama a mano: se ejecuta sola cuando el valor deja de usarse").help2("para cerrarlo antes: `Drop(x)`"); }
         let mut cands = self.c.trait_args(t, tr);
         cands.dedup();
-        if !given.is_empty() { cands.retain(|c| *c == given); }
+        if !given.is_empty() {
+            cands.retain(|c| *c == given);
+            // `impl<T> Tr<T> for X` vale para cualquiera: no está en la lista, pero se sabe cuál se pide.
+            if cands.is_empty() && self.c.conforms(t, tr, &given).is_some() { cands.push(given); }
+        }
         let name = self.c.traits[tr].name.clone();
         match cands.as_slice() {
             [] => self.err(n.span, "NX-E1501", format!("`{}` no implementa `{name}`", self.n(t))),
@@ -2347,6 +2355,7 @@ impl<'c> Lower<'c> {
     #[allow(clippy::too_many_arguments)]
     fn call_fn(&mut self, f: usize, spoken: usize, mut sol: Vec<Option<T>>, recv: Option<(IArg, Option<(Place, bool)>)>, args: &[Arg], e: &Expr, want: Option<T>) -> Out<Val> {
         let (sig, o, d) = (self.c.fns[f].sig.clone(), self.c.fns[f].owner, self.c.fns[f].decl.clone());
+        self.confided(f, e.span)?;
         let mark = self.borrows.len();
         let skip = usize::from(recv.is_some());
         let want = if d.is_async { want.and_then(|w| match self.c.types.get(w) { Ty::Future(t, _) => Some(*t), _ => None }) } else { want };
@@ -2394,6 +2403,7 @@ impl<'c> Lower<'c> {
         for a in &out { if let IArg::Val(v) = a { self.release(v); } }
         self.at = s;
         if d.external.is_some() {
+            if let Some(op) = d.external.as_deref().and_then(crate::raw::op) { return Ok(self.raw_op(op, out, &ts, ret)); }
             // Lo que toca una región lo hace la propia IR.
             let i = match (d.external.as_deref().unwrap(), out.as_slice()) {
                 ("region_array", [IArg::Ref(r)]) => Some(Inst::MakeRegional(0, r.clone())),

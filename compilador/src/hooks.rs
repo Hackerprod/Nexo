@@ -87,6 +87,7 @@ impl Checker {
     pub fn inside_ty(&mut self, t: T, x: &Proj) -> T {
         match (x, self.types.get(t).clone()) {
             (Proj::Index(_) | Proj::At(_), _) if let Some(e) = self.items(t) => e,
+            (Proj::Index(_) | Proj::At(_), Ty::Adt(a, args)) if Some(a) == self.special.raw => args[0],
             (Proj::Field(i), Ty::Adt(a, args)) => self.parts(a, &args, 0)[*i as usize],
             (Proj::Payload(v, _), Ty::Dyn(_)) => self.variants(t)[*v as usize],
             (Proj::Payload(v, i), Ty::Adt(a, args)) => self.parts(a, &args, *v as usize)[*i as usize],
@@ -267,6 +268,20 @@ impl Checker {
             let out = b.unless(c);
             b.emit(Inst::Bin(n, Bin::Sub, num(n), konst(1), I64));
             self.close_piece(&mut b, part(&items, Proj::Index(num(n))), e);
+            b.emit(Inst::Jump(top));
+            b.land(out);
+        } else if let Some(e) = self.raw_of(t) {
+            // Un bloque cierra lo que tenga, del último sitio al primero.
+            let n = b.local(I64);
+            b.emit(Inst::Raw(n, RawOp::Capacity, Some(me.clone()), vec![]));
+            let top = b.here();
+            b.emit(Inst::Bin(c, Bin::Gt, num(n), konst(0), I64));
+            let out = b.unless(c);
+            b.emit(Inst::Bin(n, Bin::Sub, num(n), konst(1), I64));
+            b.emit(Inst::Raw(c, RawOp::IsLive, Some(me.clone()), vec![num(n)]));
+            let none = b.unless(c);
+            self.close_piece(&mut b, part(&me, Proj::At(num(n))), e);
+            b.land(none);
             b.emit(Inst::Jump(top));
             b.land(out);
         } else { self.by_variant(&mut b, t, Hook::Close, |s, b, _, ps| {
@@ -467,12 +482,30 @@ impl Checker {
 
 /// Quita los `Drop` de variables que por ningún camino tienen ya un valor. No cambia nada al
 /// ejecutar, pero así una función que entrega un recurso no parece cerrarlo.
-pub fn prune(f: &mut Func, drops: &mut dyn FnMut(T) -> bool) {
+pub fn prune(c: &mut Checker, f: &mut Func) {
     let mut ids = HashMap::new();
     for i in &f.code { if let Inst::Drop(p) = i && p.proj.is_empty() { let n = ids.len(); ids.entry(p.base).or_insert(n); } }
     if ids.is_empty() { return; }
     let words = ids.len().div_ceil(64);
-    let owns: Vec<bool> = f.locals.iter().map(|l| !l.is_ref && drops(l.ty)).collect();
+    let owns: Vec<bool> = f.locals.iter().map(|l| !l.is_ref && !c.types.scalar(l.ty)).collect();
+    // Sacar el único dato de una variante deja el enum sin nada: `f()?`, `Some(move x)`.
+    let last: Vec<bool> = f.code.iter().map(|i| {
+        let Inst::Take(_, Place { base, proj }) = i else { return false };
+        let ([Proj::Payload(v, 0)], Local { ty, is_ref: false, .. }) = (proj.as_slice(), &f.locals[*base as usize]) else { return false };
+        matches!(c.types.get(*ty), Ty::Adt(a, _) if c.adts[*a].parts[*v as usize].len() == 1) && !c.closes(*ty)
+    }).collect();
+    // Por el camino de una variante que no guarda nada, como `None`, el enum ya no tiene qué soltar: el sí y el no de
+    // cada pregunta por la variante.
+    let mut plain: HashMap<usize, (L, bool, bool)> = HashMap::new();
+    for (at, w) in f.code.windows(3).enumerate() {
+        let [Inst::Tag(t, Place { base, proj }), Inst::Bin(b, Bin::Eq, Opnd::Local(x), Opnd::Const(Const::Int(v)), _), Inst::Br(Opnd::Local(y), ..)] = w else { continue };
+        if !proj.is_empty() || t != x || b != y || !ids.contains_key(base) || !owns[*base as usize] { continue; }
+        let ty = f.locals[*base as usize].ty;
+        let Ty::Adt(a, args) = c.types.get(ty).clone() else { continue };
+        if c.closes(ty) { continue; }
+        let full: Vec<bool> = (0..c.adts[a].parts.len()).map(|k| c.parts(a, &args, k).iter().any(|t| !c.types.scalar(*t))).collect();
+        plain.insert(at + 2, (*base, !full[*v as usize], !full.iter().enumerate().any(|(k, f)| *f && k != *v as usize)));
+    }
     let mut start = vec![0u64; words];
     for (l, k) in &ids { if *l < f.params { start[k / 64] |= 1 << (k % 64); } }
     // «Puede tener valor» a la entrada de cada instrucción.
@@ -485,9 +518,10 @@ pub fn prune(f: &mut Func, drops: &mut dyn FnMut(T) -> bool) {
         let set = |s: &mut Vec<u64>, l: L, on: bool| if let Some(k) = ids.get(&l) { if on { s[k / 64] |= 1 << (k % 64) } else { s[k / 64] &= !(1 << (k % 64)) } };
         i.moves(&mut |l| if owns[l as usize] { set(&mut s, l, false); });
         match i {
-            Inst::Drop(p) | Inst::Take(_, p) | Inst::Finish(_, p) if p.proj.is_empty() && owns[p.base as usize] => set(&mut s, p.base, false),
+            Inst::Drop(p) | Inst::Take(_, p) | Inst::Finish(_, p) | Inst::Raw(_, RawOp::Release, Some(p), _) if p.proj.is_empty() && owns[p.base as usize] => set(&mut s, p.base, false),
             _ => {}
         }
+        if last[pc] && let Inst::Take(_, p) = i { set(&mut s, p.base, false); }
         if let Some(l) = i.dst() { set(&mut s, l, true); }
         let next: &[usize] = match i {
             Inst::Jump(t) => &[*t as usize],
@@ -495,8 +529,10 @@ pub fn prune(f: &mut Func, drops: &mut dyn FnMut(T) -> bool) {
             Inst::Ret(_) | Inst::Fault(_) => &[],
             _ => &[pc + 1],
         };
-        for &n in next {
+        for (way, &n) in next.iter().enumerate() {
             if n >= at.len() { continue; }
+            let mut s = s.clone();
+            if let Some((l, yes, no)) = plain.get(&pc) && [*yes, *no][way] { let k = ids[l]; s[k / 64] &= !(1 << (k % 64)); }
             match &mut at[n] {
                 None => { at[n] = Some(s.clone()); work.push(n); }
                 Some(e) => {

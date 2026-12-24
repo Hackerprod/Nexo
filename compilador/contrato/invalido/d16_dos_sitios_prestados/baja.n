@@ -1,0 +1,7 @@
+use std.mem;
+pub fn Probar() {
+    var b = mem.Allocate<I64>(4);
+    Dos(edit b[0], edit b[1]);
+}
+fn Dos(x: edit I64, y: edit I64) {
+}

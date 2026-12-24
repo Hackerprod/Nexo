@@ -1,0 +1,5 @@
+// D16. Un sitio que no existe no se lee.
+//x 101
+//~ fallo: sitio 3 fuera del bloque (capacidad 3) en baja.n:4:5
+unsafe mod baja;
+fn Main() { baja.Probar(); }
