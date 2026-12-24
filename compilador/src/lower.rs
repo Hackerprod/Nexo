@@ -306,6 +306,17 @@ impl<'c> Lower<'c> {
         match *self.c.types.get(t) { Ty::Adt(a, ref x) if Some(a) == self.c.special.regional => { let e = x[0]; Some(self.c.array(e)) } _ => None }
     }
     fn is_table(&self, t: T) -> bool { matches!(self.c.types.get(t), Ty::Adt(a, _) if Some(*a) == self.c.special.table) }
+    fn is_shared(&self, t: T) -> bool { matches!(self.c.types.get(t), Ty::Adt(a, _) if Some(*a) == self.c.special.shared) }
+    /// ¿Está este lugar dentro de algo compartido?
+    fn in_shared(&mut self, p: &Place) -> bool {
+        if self.c.special.shared.is_none() { return false; }
+        let mut t = self.locals[p.base as usize].ty;
+        for x in &p.proj {
+            if self.is_shared(t) { return true; }
+            t = self.c.inside_ty(t, x);
+        }
+        false
+    }
     fn is_view(&self, t: T) -> bool { matches!(self.c.types.get(t), Ty::Adt(a, _) if Some(*a) == self.c.special.view) }
     /// La lista que lleva dentro una tabla o una lista de región.
     fn list_in(&mut self, v: Val) -> Val {
@@ -344,7 +355,7 @@ impl<'c> Lower<'c> {
     fn needs_drop(&mut self, t: T) -> bool {
         match self.c.types.get(t).clone() {
             Ty::String | Ty::Array(_) | Ty::Gen(..) | Ty::Resource(_) | Ty::Region(_) | Ty::Param(..) | Ty::Assoc { .. } | Ty::Dyn(_) => true,
-            Ty::Adt(a, _) if Some(a) == self.c.special.regional => true,
+            Ty::Adt(a, _) if [self.c.special.regional, self.c.special.shared].contains(&Some(a)) => true,
             Ty::Adt(a, _) if let AdtBody::Handle(close) = &self.c.adts[a].decl.body => close.is_some(),
             Ty::Adt(..) if self.c.closes(t) => true,
             Ty::Adt(a, args) => (0..self.c.adts[a].parts.len()).any(|v| self.c.parts(a, &args, v).into_iter().any(|p| self.needs_drop(p))),
@@ -689,7 +700,8 @@ impl<'c> Lower<'c> {
                 if n.name != "PrepareUnique" { return self.no_guard(value.span); }
                 let v = self.place_expr(b, true)?;
                 let Ty::Adt(a, targs) = self.c.types.get(v.ty).clone() else { return self.no_guard(value.span); };
-                if Some(a) != self.c.special.table { return self.no_guard(value.span); }
+                let shared = Some(a) == self.c.special.shared;
+                if Some(a) != self.c.special.table && !shared { return self.no_guard(value.span); }
                 if !args.is_empty() { return self.err(value.span, "NX-E0111", "`PrepareUnique` no lleva argumentos"); }
                 let temp = v.temp || !matches!(v.k, VK::Place(_));
                 let p = self.place(v);
@@ -697,9 +709,10 @@ impl<'c> Lower<'c> {
                 let sc = self.push_scope();
                 let why = "una vista exclusiva lo tiene entero hasta el final de su `with`";
                 self.borrows.push(Borrow { place: p.clone(), excl: true, why, owner: None });
-                let t = self.c.types.add(Ty::Adt(self.c.special.view.unwrap(), targs));
-                let l = self.local(t, true, Some(name.name.clone()));
                 self.at = value.span;
+                let (t, mut p) = if shared { (targs[0], p) } else { (self.c.types.add(Ty::Adt(self.c.special.view.unwrap(), targs)), p) };
+                if shared { self.draft.unknown(crate::own::ALLOC, value.span, crate::own::UNSHARES.into()); self.emit(Inst::Unique(p.clone())); p.proj.push(Proj::Field(0)); }
+                let l = self.local(t, true, Some(name.name.clone()));
                 self.emit(Inst::Ref(l, p));
                 self.vars.push(Var { name: name.name.clone(), local: l, ty: t, kind: VarKind::Edit });
                 self.block(body)?;
@@ -720,7 +733,7 @@ impl<'c> Lower<'c> {
         Ok(())
     }
 
-    fn no_guard<X>(&self, s: Span) -> Out<X> { self.err(s, "NX-E0102", "`with … as` abre una vista exclusiva, y esto no la da").help2("sobre una tabla: `with tabla.PrepareUnique() as v { … }`") }
+    fn no_guard<X>(&self, s: Span) -> Out<X> { self.err(s, "NX-E0102", "`with … as` abre una vista exclusiva, y esto no la da").help2("sobre una tabla o un `Shared`: `with x.PrepareUnique() as v { … }`") }
 
     /// Al soltar una closure con `Drop(f)` terminan sus préstamos, hasta el final de este bloque.
     fn dropped(&mut self, e: &Expr) {
@@ -938,6 +951,7 @@ impl<'c> Lower<'c> {
     fn lname(&self, l: L) -> String { self.locals[l as usize].name.clone().unwrap_or_else(|| "este valor".into()) }
     fn can_edit(&mut self, p: &Place, s: Span) -> Out<()> {
         self.can_write(p, s)?;
+        if self.in_shared(p) && self.c.special.shared.is_some_and(|a| self.module != self.c.adts[a].module) { return self.err(s, "NX-E0105", "lo compartido no se cambia directamente: otra copia puede estar usándolo").help2("ábrelo primero: `with x.PrepareUnique() as v { … }`, y cambia `v`"); }
         // Las filas de una tabla solo las cambian sus métodos, o quien la tiene entera.
         if let Some(a) = self.c.special.table && self.module != self.c.adts[a].module {
             let mut t = self.locals[p.base as usize].ty;
@@ -1188,7 +1202,7 @@ impl<'c> Lower<'c> {
             VK::Tmp(l) => { self.cleanup.retain(|x| *x != l); Opnd::Local(l) }
             VK::Place(p) => {
                 let l = self.tmp(v.ty);
-                if v.temp { self.emit(Inst::Take(l, p)); } else {
+                if v.temp && !self.in_shared(&p) { self.emit(Inst::Take(l, p)); } else {
                     if !self.c.copyable(v.ty) {
                         if matches!(self.c.types.get(v.ty), Ty::Region(_)) { return self.err(s, "NX-E1104", format!("la región `{}` no se copia ni se guarda", self.lname(p.base))).help2("pásala con `view` a quien reserve en ella: `using: r`"); }
                         if self.is_view(v.ty) { return self.err(s, "NX-E1104", format!("la vista exclusiva `{}` no sale de su `with`", self.lname(p.base))).help2("pásala con `edit` a quien trabaje con ella"); }
@@ -1341,6 +1355,7 @@ impl<'c> Lower<'c> {
                     if p.proj.iter().any(|x| !matches!(x, Proj::Field(_))) {
                         return self.err(e.span, "NX-E0006", "no se puede sacar así un elemento de una lista").help2("usa `Pop`, `Replace(edit xs[i], nuevo)` o copia el elemento");
                     }
+                    if self.in_shared(p) { return self.err(e.span, "NX-E1105", "lo compartido no se puede sacar: otra copia puede estar usándolo").help2("quita `move` y se copia"); }
                     // Un tipo con limpieza propia la necesita entera.
                     if !p.proj.is_empty() {
                         let mut t = self.locals[p.base as usize].ty;
@@ -2087,7 +2102,7 @@ impl<'c> Lower<'c> {
                 let v = self.list_in(v);
                 return self.element(v, value, snapshot);
             }
-            if n.name == "PrepareUnique" && self.is_table(v.ty) { return self.err(e.span, "NX-E0102", "`PrepareUnique` abre una vista que dura un bloque").help2("`with tabla.PrepareUnique() as v { … }`"); }
+            if n.name == "PrepareUnique" && (self.is_table(v.ty) || self.is_shared(v.ty)) { return self.err(e.span, "NX-E0102", "`PrepareUnique` abre una vista que dura un bloque").help2("`with x.PrepareUnique() as v { … }`"); }
         }
         // Lo que solo lee un Array vale para una lista de una región.
         if let Some(list) = self.regional(v.ty) && !matches!(self.before((self.file, n.span.start, n.span.end)), Some(Chosen::Trait(..))) && self.c.own_method(self.module, v.ty, &n.name).is_none()
@@ -2223,11 +2238,12 @@ impl<'c> Lower<'c> {
                 ("region_array", [IArg::Ref(r)]) => Some(Inst::MakeRegional(0, r.clone())),
                 ("region_room", [IArg::Ref(xs), IArg::Val(n)]) => Some(Inst::Room(0, xs.clone(), n.clone())),
                 ("region_left", [IArg::Ref(r)]) => Some(Inst::Left(0, r.clone())),
+                ("shared_alone", [IArg::Ref(x)]) => Some(Inst::Alone(0, x.clone())),
                 _ => None,
             };
             if let Some(mut i) = i {
                 let l = self.owned_tmp(ret);
-                if let Inst::MakeRegional(to, _) | Inst::Room(to, ..) | Inst::Left(to, _) = &mut i { *to = l; }
+                if let Inst::MakeRegional(to, _) | Inst::Room(to, ..) | Inst::Left(to, _) | Inst::Alone(to, _) = &mut i { *to = l; }
                 self.emit(i);
                 return Ok(self.val(ret, l));
             }

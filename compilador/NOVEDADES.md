@@ -31,6 +31,10 @@
 - `@derive(JsonDecode)` y `json.Decode<Cliente>(texto)`: un JSON se lee directamente como un tipo tuyo, con sus tipos y rangos
   comprobados, y el error dice el sitio: `clientes[2].edad: 300 no está entre 0 y 255`. Los enteros pequeños y `F32` se
   escriben también. Está en `GUIA.md`, «JSON y red».
+- `std.persistent`: `History` guarda versiones de un valor para deshacer y rehacer, con un límite. `PersistentList` y
+  `PersistentMap` comparten memoria entre versiones: guardar una de un millón de elementos y cambiar uno cuesta 0,002 ms, y no 2.
+- `std.shared`: `Shared(x)` es un valor que comparten todas sus copias hasta que una lo cambia, con `PrepareUnique` o, sin
+  reservar nunca, con `TryEdit`. Están en `GUIA.md`, «Muchas versiones de lo mismo».
 - `nexo check programa.n --expand` enseña el código que escribe cada `@derive` de JSON, listo para copiar y cambiar.
 - Las funciones de un trait que no actúan sobre un valor se llaman por el tipo: `T.Nuevo()` y `I64.FromJson(dato)`.
 - `nexo build --python programa.n` crea un módulo que Python importa, con las funciones `pub` del archivo: números, textos,
@@ -58,6 +62,8 @@ Los programas sin `nexo.toml` no cambian en nada.
 - Un fallo dentro de la biblioteca, como una región llena, se señala en la línea del programa que la llamó y no en la de la
   biblioteca.
 - Una función genérica con promesas de `with` se rechazaba de más al llamar a otra con los tipos ya sabidos.
+- Una función genérica que se llamaba a sí misma con un tipo que lleva dentro el suyo, como `Nodos(h)` con un `Arbol<T>`, no
+  compilaba sin escribir los tipos.
 - `nexo run` se paraba con un argumento que no era UTF-8; ahora llega con `U+FFFD` en su sitio, como en el ejecutable. Y el
   primer `--` detrás del archivo ya no llega al programa: separa lo de `nexo` de lo suyo.
 - `parse.F64` y leer números de un JSON reservaban memoria sin decirlo. Ya no reservan.

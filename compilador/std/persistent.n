@@ -1,0 +1,557 @@
+// Listas y mapas que guardan muchas versiones sin copiarlas enteras, y un historial para deshacer.
+//
+//     var a = PersistentList<I64>.New()
+//     edit a.Push(1)
+//     let antes = a          // no copia los elementos
+//     edit a.Set(0, 2)       // copia solo el trozo que cambia; `antes` sigue igual
+//
+// Coste, con n elementos: copiar o guardar una versión, un paso. Leer, añadir, cambiar o quitar uno,
+// el alto del árbol: 4 niveles con un millón. Si hay otra versión viva, cada nivel que toca se copia
+// una vez, unos 32 elementos. Soltar la última versión que usa un trozo lo libera entonces. Para
+// recorrer o hacer cuentas sin guardar versiones, `Array` y `Map` son más rápidos.
+use std.shared.{Shared};
+
+const width: I64 = comptime 32;
+
+enum Node<T> {
+    Leaf(Array<T>),
+    Branch(Array<Shared<Node<T>>>)
+}
+
+pub struct PersistentList<T: Copy> {
+    count: I64;
+    // Cuántos elementos caben en cada hijo de la raíz; 1 si la raíz ya es una hoja.
+    span: I64;
+    root: Shared<Node<T>>;
+}
+
+fn Append<T: Copy>(node: edit Shared<Node<T>>, span: view I64, value: move T) {
+    with node.PrepareUnique() as n {
+        match edit n {
+            Node.Leaf(edit items) => {
+                Push(edit items, move value);
+            },
+            Node.Branch(edit kids) => {
+                let last = Len(kids) - 1;
+                if last >= 0 and not Full(kids[last], span) {
+                    Append(edit kids[last], span / width, move value);
+                    return;
+                }
+                Push(edit kids, Path(span, move value));
+            }
+        }
+    }
+}
+
+// Una rama nueva que solo lleva `value`.
+fn Path<T: Copy>(span: view I64, value: move T) -> Shared<Node<T>> {
+    if span == width {
+        return Shared(Node.Leaf([value]));
+    }
+    return Shared(Node.Branch([Path(span / width, move value)]));
+}
+
+fn Full<T: Copy>(node: view Shared<Node<T>>, span: view I64) -> Bool {
+    match node.Value {
+        Node.Leaf(items) => {
+            return Len(items) == width;
+        },
+        Node.Branch(kids) => {
+            return Len(kids) == width and Full(kids[width - 1], span / width);
+        }
+    }
+}
+
+fn Change<T: Copy, F: CallMut(edit T) -> ()>(node: edit Shared<Node<T>>, span: view I64, index: view I64, action: edit F) {
+    with node.PrepareUnique() as n {
+        match edit n {
+            Node.Leaf(edit items) => {
+                edit action(edit items[index]);
+            },
+            Node.Branch(edit kids) => {
+                Change(edit kids[index / span], span / width, index % span, edit action);
+            }
+        }
+    }
+}
+
+fn Cut<T: Copy>(node: edit Shared<Node<T>>) -> Option<T> {
+    with node.PrepareUnique() as n {
+        match edit n {
+            Node.Leaf(edit items) => {
+                return Pop(edit items);
+            },
+            Node.Branch(edit kids) => {
+                let last = Len(kids) - 1;
+                let out = Cut(edit kids[last]);
+                if Hollow(kids[last]) {
+                    Drop(Pop(edit kids));
+                }
+                return out;
+            }
+        }
+    }
+}
+
+fn Hollow<T: Copy>(node: view Shared<Node<T>>) -> Bool {
+    match node.Value {
+        Node.Leaf(items) => {
+            return Len(items) == 0;
+        },
+        Node.Branch(kids) => {
+            return Len(kids) == 0;
+        }
+    }
+}
+
+extend PersistentList<T> {
+    pub fn New() -> PersistentList<T> {
+        return PersistentList(0, 1, Shared(Node.Leaf([])));
+    }
+    pub fn FromArray(values: view Array<T>) -> PersistentList<T> {
+        var out = PersistentList<T>.New();
+        for x in values {
+            edit out.Push(x);
+        }
+        return out;
+    }
+    pub fn Len(self: view) -> I64 {
+        return self.count;
+    }
+    pub fn IsEmpty(self: view) -> Bool {
+        return self.count == 0;
+    }
+    // El elemento, o None si no hay tantos. `lista[i]` falla en ese caso.
+    pub fn Get(self: view, index: view I64) -> Option<T> {
+        if index < 0 or index >= self.count {
+            return None;
+        }
+        return Some(self[index]);
+    }
+    pub fn Push(self: edit, value: move T) {
+        if self.count == self.span * width {
+            self.span *= width;
+            self.root = Shared(Node.Branch([self.root, Path(self.span, move value)]));
+        } else {
+            Append(edit self.root, self.span, move value);
+        }
+        self.count += 1;
+    }
+    pub fn Pop(self: edit) -> Option<T> {
+        if self.count == 0 {
+            return None;
+        }
+        self.count -= 1;
+        let out = Cut(edit self.root);
+        // Con un solo hijo la raíz sobra.
+        if self.span > 1 and self.count <= self.span {
+            let child = match self.root.Value {
+                Node.Branch(kids) => {
+                    value: kids[0];
+                },
+                Node.Leaf(_) => {
+                    value: self.root;
+                }
+            };
+            self.root = child;
+            self.span /= width;
+        }
+        return out;
+    }
+    pub fn Set(self: edit, index: view I64, value: move T) {
+        self.Check(index);
+        var new = Some(move value);
+        var put = fn [edit new](x: edit T) {
+            match Replace(edit new, None) {
+                Some(move v) => {
+                    x = move v;
+                },
+                None => {}
+            }
+        };
+        Change(edit self.root, self.span, index, edit put);
+    }
+    // Pasa el elemento a `action` para que lo cambie en su sitio.
+    pub fn Edit<F: CallMut(edit T) -> ()>(self: edit, index: view I64, action: move F) {
+        self.Check(index);
+        var act = move action;
+        Change(edit self.root, self.span, index, edit act);
+    }
+    fn Check(self: view, index: view I64) {
+        if index < 0 or index >= self.count {
+            Fail("índice {index} fuera de rango (longitud {self.count})");
+        }
+    }
+    pub fn ToArray(self: view) -> Array<T> {
+        var out: Array<T> = [];
+        Collect(self.root, edit out);
+        return out;
+    }
+    // Para recorrerla: `for x in lista.Items()`. Recorre la versión de este momento.
+    pub fn Items(self: view) -> ListItems<T> {
+        return ListItems(self, 0, self.root);
+    }
+}
+
+fn Collect<T: Copy>(node: view Shared<Node<T>>, out: edit Array<T>) {
+    match node.Value {
+        Node.Leaf(items) => {
+            for x in items {
+                Push(edit out, x);
+            }
+        },
+        Node.Branch(kids) => {
+            for k in kids {
+                Collect(k, edit out);
+            }
+        }
+    }
+}
+
+fn LeafAt<T: Copy>(node: view Shared<Node<T>>, span: view I64, index: view I64) -> Shared<Node<T>> {
+    match node.Value {
+        Node.Leaf(_) => {
+            return node;
+        },
+        Node.Branch(kids) => {
+            return LeafAt(kids[index / span], span / width, index % span);
+        }
+    }
+}
+
+fn At<T: Copy>(node: view Shared<Node<T>>, span: view I64, index: view I64) -> T {
+    match node.Value {
+        Node.Leaf(items) => {
+            return items[index % width];
+        },
+        Node.Branch(kids) => {
+            return At(kids[index / span], span / width, index % span);
+        }
+    }
+}
+
+impl<T: Copy> Index<I64> for PersistentList<T> {
+    type Output = T;
+    fn Index(self: view, key: view I64) -> T {
+        self.Check(key);
+        return At(self.root, self.span, key);
+    }
+}
+
+impl<T: Copy and PartialEq> PartialEq for PersistentList<T> {
+    fn Equals(self: view, other: view PersistentList<T>) -> Bool {
+        if self.count != other.count {
+            return false;
+        }
+        for i in 0..<self.count {
+            if self[i] != other[i] {
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
+impl<T: Copy and Eq> Eq for PersistentList<T> {}
+
+impl<T: Copy and Format> Format for PersistentList<T> {
+    fn Format(self: view) -> String {
+        return self.ToArray().Format();
+    }
+}
+
+pub struct ListItems<T: Copy> {
+    list: PersistentList<T>;
+    at: I64;
+    leaf: Shared<Node<T>>;
+}
+
+impl<T: Copy> Iterator for ListItems<T> {
+    type Item = T;
+    fn Next(self: edit) -> Option<T> {
+        if self.at == self.list.count {
+            return None;
+        }
+        if self.at % width == 0 {
+            self.leaf = LeafAt(self.list.root, self.list.span, self.at);
+        }
+        self.at += 1;
+        match self.leaf.Value {
+            Node.Leaf(items) => {
+                return Some(items[(self.at - 1) % width]);
+            },
+            Node.Branch(_) => {
+                return None;
+            }
+        }
+    }
+}
+
+// ---- Mapa ----
+
+const room: I64 = comptime 8;
+const ways: U64 = comptime 16;
+
+// Las claves que caen en el mismo sitio, o dieciséis sitios según la siguiente cifra de su resumen.
+enum Trie<K, V> {
+    Few(Array<Entry<K, V>>),
+    Fork(Array<Shared<Trie<K, V>>>)
+}
+
+pub struct PersistentMap<K: PartialEq and Hash and Copy, V: Copy> {
+    count: I64;
+    root: Shared<Trie<K, V>>;
+}
+
+fn Spot<K: PartialEq, V>(items: view Array<Entry<K, V>>, key: view K) -> I64 {
+    for i in 0..<Len(items) {
+        if items[i].Key == key {
+            return i;
+        }
+    }
+    return -1;
+}
+
+// Dice si la clave es nueva. `depth`: con dieciséis cifras se acaba el resumen, y ya no se reparte más.
+fn Put<K: PartialEq and Hash and Copy, V: Copy>(node: edit Shared<Trie<K, V>>, hash: view U64, depth: view I64, key: move K, value: move V) -> Bool {
+    var full = false;
+    with node.PrepareUnique() as n {
+        match edit n {
+            Trie.Few(edit items) => {
+                let at = Spot(items, key);
+                if at >= 0 {
+                    items[at].Value = move value;
+                    return false;
+                }
+                Push(edit items, Entry(move key, move value));
+                full = Len(items) > room and depth < 16;
+            },
+            Trie.Fork(edit kids) => {
+                return Put(edit kids[I64(hash % ways)], hash / ways, depth + 1, move key, move value);
+            }
+        }
+    }
+    if full {
+        Split(edit node, depth);
+    }
+    return true;
+}
+
+fn Split<K: PartialEq and Hash and Copy, V: Copy>(node: edit Shared<Trie<K, V>>, depth: view I64) {
+    var parts: Array<Array<Entry<K, V>>> = [];
+    for i in 0..<16 {
+        Push(edit parts, []);
+    }
+    match node.Value {
+        Trie.Few(items) => {
+            for e in items {
+                var hash = HashOf(e.Key);
+                for i in 0..<depth {
+                    hash /= ways;
+                }
+                Push(edit parts[I64(hash % ways)], e);
+            }
+        },
+        Trie.Fork(_) => {}
+    }
+    var kids: Array<Shared<Trie<K, V>>> = [];
+    for p in parts {
+        Push(edit kids, Shared(Trie.Few(p)));
+    }
+    node = Shared(Trie.Fork(move kids));
+}
+
+fn Take<K: PartialEq and Hash and Copy, V: Copy>(node: edit Shared<Trie<K, V>>, hash: view U64, key: view K) -> Option<V> {
+    with node.PrepareUnique() as n {
+        match edit n {
+            Trie.Few(edit items) => {
+                match edit items.RemoveAt(Spot(items, key)) {
+                    Some(e) => {
+                        return Some(e.Value);
+                    },
+                    None => {
+                        return None;
+                    }
+                }
+            },
+            Trie.Fork(edit kids) => {
+                return Take(edit kids[I64(hash % ways)], hash / ways, key);
+            }
+        }
+    }
+}
+
+fn Look<K: PartialEq, V: Copy>(node: view Shared<Trie<K, V>>, hash: view U64, key: view K) -> Option<V> {
+    match node.Value {
+        Trie.Few(items) => {
+            let at = Spot(items, key);
+            if at < 0 {
+                return None;
+            }
+            return Some(items[at].Value);
+        },
+        Trie.Fork(kids) => {
+            return Look(kids[I64(hash % ways)], hash / ways, key);
+        }
+    }
+}
+
+fn List<K: Copy, V: Copy>(node: view Shared<Trie<K, V>>, out: edit Array<Entry<K, V>>) {
+    match node.Value {
+        Trie.Few(items) => {
+            for e in items {
+                Push(edit out, e);
+            }
+        },
+        Trie.Fork(kids) => {
+            for k in kids {
+                List(k, edit out);
+            }
+        }
+    }
+}
+
+extend PersistentMap<K, V> {
+    pub fn New() -> PersistentMap<K, V> {
+        return PersistentMap(0, Shared(Trie.Few([])));
+    }
+    pub fn Len(self: view) -> I64 {
+        return self.count;
+    }
+    pub fn IsEmpty(self: view) -> Bool {
+        return self.count == 0;
+    }
+    pub fn Has(self: view, key: view K) -> Bool {
+        return self.Get(key).IsSome();
+    }
+    pub fn Get(self: view, key: view K) -> Option<V> {
+        return Look(self.root, HashOf(key), key);
+    }
+    // Añade la clave o cambia su valor.
+    pub fn Set(self: edit, key: move K, value: move V) {
+        let hash = HashOf(key);
+        if Put(edit self.root, hash, 0, move key, move value) {
+            self.count += 1;
+        }
+    }
+    // Quita la clave y da el valor que tenía.
+    pub fn Remove(self: edit, key: view K) -> Option<V> {
+        // Sin esto, quitar lo que no está copiaría el camino para nada.
+        if not self.Has(key) {
+            return None;
+        }
+        self.count -= 1;
+        return Take(edit self.root, HashOf(key), key);
+    }
+    // Clave y valor de todo. A diferencia de `Map`, no salen en el orden en que se añadieron.
+    pub fn Entries(self: view) -> Array<Entry<K, V>> {
+        var out: Array<Entry<K, V>> = [];
+        List(self.root, edit out);
+        return out;
+    }
+    pub fn Keys(self: view) -> Array<K> {
+        var out: Array<K> = [];
+        for e in self.Entries() {
+            Push(edit out, e.Key);
+        }
+        return out;
+    }
+}
+
+impl<K: PartialEq and Hash and Copy, V: Copy and PartialEq> PartialEq for PersistentMap<K, V> {
+    fn Equals(self: view, other: view PersistentMap<K, V>) -> Bool {
+        if self.count != other.count {
+            return false;
+        }
+        for e in self.Entries() {
+            if other.Get(e.Key) != Some(e.Value) {
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
+// ---- Historial ----
+
+// Las versiones por las que ha pasado un valor, para deshacer y rehacer. Guarda como mucho
+// `maxVersions`: al pasarse, olvida la más vieja. Copiarlo da otra rama, que sigue por su cuenta.
+//
+//     var h = History<Documento>.New(maxVersions: 100)
+//     edit h.Push(doc)
+//     let anterior = edit h.Undo()    // None si no hay
+//
+// Cada versión es un valor entero: si es un `PersistentList` o un `Shared`, comparte con las demás
+// lo que no ha cambiado; si es un `Array`, cada una ocupa lo suyo.
+pub struct History<T: Copy> {
+    limit: I64;
+    // En qué versión está, contando desde 0; -1 si no hay ninguna.
+    at: I64;
+    versions: Array<T>;
+}
+
+extend History<T> {
+    pub fn New(maxVersions: view I64) -> History<T> {
+        if maxVersions < 1 {
+            Fail("un historial guarda al menos una versión, y se piden {maxVersions}");
+        }
+        return History(maxVersions, -1, []);
+    }
+    // Una versión nueva detrás de la actual. Lo que se había deshecho se olvida.
+    pub fn Push(self: edit, value: move T) {
+        while Len(self.versions) > self.at + 1 {
+            Drop(Pop(edit self.versions));
+        }
+        if Len(self.versions) == self.limit {
+            Drop(edit self.versions.RemoveAt(0));
+        }
+        Push(edit self.versions, move value);
+        self.at = Len(self.versions) - 1;
+    }
+    // La versión actual, o None si aún no hay ninguna.
+    pub fn Current(self: view) -> Option<T> {
+        return self.Version(self.at);
+    }
+    // Vuelve a la anterior y la da. None, sin moverse, si no la hay.
+    pub fn Undo(self: edit) -> Option<T> {
+        if self.at < 1 {
+            return None;
+        }
+        self.at -= 1;
+        return self.Current();
+    }
+    pub fn Redo(self: edit) -> Option<T> {
+        if self.at + 1 >= Len(self.versions) {
+            return None;
+        }
+        self.at += 1;
+        return self.Current();
+    }
+    pub fn CanUndo(self: view) -> Bool {
+        return self.at > 0;
+    }
+    pub fn CanRedo(self: view) -> Bool {
+        return self.at + 1 < Len(self.versions);
+    }
+    // Versiones guardadas, contando las que se pueden rehacer.
+    pub fn Len(self: view) -> I64 {
+        return Len(self.versions);
+    }
+    // La número `index`; la 0 es la más vieja que queda.
+    pub fn Version(self: view, index: view I64) -> Option<T> {
+        if index < 0 or index >= Len(self.versions) {
+            return None;
+        }
+        return Some(self.versions[index]);
+    }
+    // Olvida todas menos la actual.
+    pub fn Forget(self: edit) {
+        match self.Current() {
+            Some(x) => {
+                self.versions = [x];
+                self.at = 0;
+            },
+            None => {}
+        }
+    }
+}

@@ -1,0 +1,5 @@
+// D09, T04. Lo compartido no se cambia sin abrirlo antes.
+//! NX-E0105 `a.Value.x[0]`
+use std.shared.{Shared}
+struct D { x: Array<I64> }
+fn Main() { var a = Shared(D([1])); a.Value.x[0] = 2; }

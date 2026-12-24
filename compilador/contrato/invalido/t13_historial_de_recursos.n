@@ -1,0 +1,4 @@
+// D09, T13. Un historial solo guarda lo que se puede copiar: copiar un recurso no guarda su estado.
+//! NX-E0201 `History<MockResource>.New(maxVersions: 2)`
+use std.persistent.{History}
+fn Main() { let h = History<MockResource>.New(maxVersions: 2); }

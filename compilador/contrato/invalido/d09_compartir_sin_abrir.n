@@ -1,0 +1,5 @@
+// D09. `with … as` pide `PrepareUnique`.
+//! NX-E0102 `a.Value`
+use std.shared.{Shared}
+struct D { x: Array<I64> }
+fn Main() { var a = Shared(D([1])); with a.Value as v { } }

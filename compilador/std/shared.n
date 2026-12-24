@@ -1,0 +1,35 @@
+// Valores que comparten varias copias hasta que una lo cambia.
+
+// Una copia de `value` para todos los que lo tengan:
+//
+//     var a = Shared(documento)
+//     let b = a                     // no copia el documento: ahora lo tienen los dos
+//     with a.PrepareUnique() as v { v.titulo = "otro" }   // aquí se copia, porque b lo sigue teniendo
+//
+// Se comporta como un valor cualquiera: cambiar uno nunca cambia otro. Copiarlo cuesta sumar uno a
+// una cuenta, y soltar el último, soltar el valor. Lo de dentro se lee con `x.Value`.
+@derive(PartialEq, Eq, Order, Hash)
+pub struct Shared<T: Copy> {
+    pub Value: T;
+}
+
+@extern("shared_alone")
+fn Alone<T: Copy>(value: view Shared<T>) -> Bool;
+
+extend Shared<T> {
+    // Pasa el valor a `action` para que lo cambie, solo si nadie más lo tiene. Dice si lo ha hecho.
+    // Nunca copia el valor ni reserva memoria: es `PrepareUnique` para una función `no_alloc`.
+    pub fn TryEdit<F: Call(edit T) -> ()>(self: edit, action: move F) -> Bool {
+        if not Alone(self) {
+            return false;
+        }
+        action(edit self.Value);
+        return true;
+    }
+}
+
+impl<T: Copy and Format> Format for Shared<T> {
+    fn Format(self: view) -> String {
+        return self.Value.Format();
+    }
+}

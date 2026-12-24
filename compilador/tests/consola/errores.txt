@@ -86,7 +86,7 @@ error[NX-E0101]: no existe el módulo `std.nada`
   |
 1 | use std.nada
   |         ^^^^
-  = ayuda: existen: app, arena, cli, console, fs, http, json, log, map, math, memory, net, parse, random, table, test, text, time
+  = ayuda: existen: app, arena, cli, console, fs, http, json, log, map, math, memory, net, parse, persistent, random, shared, table, test, text, time
 nexo> use std.parse
 nexo> use std.parse
 nexo> struct Mal { x: Nada; }

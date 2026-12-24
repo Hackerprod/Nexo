@@ -203,6 +203,8 @@ impl Split<'_> {
             Print(p) => { let p = self.place(&p); Print(p) }
             Concat(l, v) => { let v = v.iter().map(|p| self.place(p)).collect(); Concat(l, v) }
             Live(l, p) => { let p = self.place(&p); Live(l, p) }
+            Unique(p) => { let p = self.place(&p); Unique(p) }
+            Alone(l, p) => { let p = self.place(&p); Alone(l, p) }
             Tag(l, p) => { let p = self.place(&p); Tag(l, p) }
             Next(l, p) => { let p = self.place(&p); Next(l, p) }
             MakeRegional(l, p) => { let p = self.place(&p); MakeRegional(l, p) }

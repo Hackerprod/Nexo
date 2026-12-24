@@ -147,6 +147,8 @@ pub fn effects_of(c: &mut Checker, locals: &[Local], i: &Inst, to: &mut Vec<Node
     match i {
         Inst::Push(p, _) if let Ty::Adt(a, _) = { let t = c.place_ty(locals, p); c.types.get(t).clone() } && Some(a) == c.special.regional => REGION,
         Inst::MakeRegional(..) | Inst::Room(..) => REGION,
+        Inst::Unique(_) => ALLOC,
+        Inst::MakeStruct(l, _) if matches!(*c.types.get(ty(l)), Ty::Adt(a, _) if Some(a) == c.special.shared) => ALLOC,
         Inst::Concat(..) | Inst::Push(..) | Inst::OpenRegion(..) => ALLOC,
         // El texto de un String es él mismo.
         Inst::Format(_, p) => { let t = c.place_ty(locals, p); if c.types.has_param(t) || c.is_dyn(t) { ANY } else if t == STRING { 0 } else { ALLOC } }
@@ -315,7 +317,8 @@ impl Effects<'_> {
                     let at = self.first[&(f as usize, b)];
                     let (file, text) = &self.c.files[at.file as usize];
                     let place = if at.end > 0 && !file.starts_with("std/") { format!(" en {file}:{}", crate::diag::position(text, at.start).0) } else { String::new() };
-                    return link(&format!("{}{place}", does(b)));
+                    let unshares = b == ALLOC && self.c.funcs[f as usize].as_ref().is_some_and(|f| f.code.iter().zip(&f.locs).any(|(i, l)| *l == at && matches!(i, Inst::Unique(_))));
+                    return link(&format!("{}{place}", if unshares { UNSHARES } else { does(b) }));
                 }
                 for g in &self.calls[f as usize] { if self.all[*g as usize] & b != 0 {
                     if let Some((_, why)) = self.c.dispatched(*g) { return link(why); }
@@ -334,7 +337,7 @@ impl Effects<'_> {
 pub fn measure(c: &mut Checker) -> Effects<'_> {
     let (mut own, mut calls, mut first) = (vec![], vec![], HashMap::new());
     // Una constante se calcula al compilar: usarla solo cuesta montar otra vez su valor.
-    let fixed: Vec<Option<bool>> = { let mut v = vec![None; c.funcs.len()]; for k in 0..c.consts.len() { if let Some(f) = c.consts[k].func { v[f as usize] = Some(deep(c, c.consts[k].decl_ty)); } } v };
+    let fixed: Vec<Option<bool>> = { let mut v = vec![None; c.funcs.len()]; for k in 0..c.consts.len() { if let Some(f) = c.consts[k].func { v[f as usize] = Some(builds(c, c.consts[k].decl_ty)); } } v };
     for k in 0..c.funcs.len() {
         let (mut e, mut to) = (0, vec![]);
         if let Some(f) = c.funcs[k].clone() {
@@ -409,6 +412,8 @@ pub fn reserves(c: &mut Checker, start: F) -> Vec<Site> {
                     Inst::MakeArray(..) => "crea una lista",
                     Inst::Copy(..) => "copia una lista",
                     Inst::MakeGen(..) => "crea un generador",
+                    Inst::MakeStruct(..) => "pone un valor en memoria compartida",
+                    Inst::Unique(..) => "copia lo compartido para cambiarlo",
                     _ => "crea un texto o una lista",
                 };
                 let (file, text) = &c.files[f.locs[n].file as usize];
@@ -427,6 +432,8 @@ pub fn reserves(c: &mut Checker, start: F) -> Vec<Site> {
     out
 }
 
+pub const UNSHARES: &str = "abre con `PrepareUnique` algo compartido, que copia si lo tiene alguien más";
+
 pub fn check_effects(c: &mut Checker) -> Vec<Diag> {
     if c.promises.is_empty() { return vec![]; }
     let fx = measure(c);
@@ -443,7 +450,7 @@ pub fn check_effects(c: &mut Checker) -> Vec<Diag> {
             At::With(m, w) => for n in &w.items {
                 let Some(b) = EACH.into_iter().find(|b| bad & bit(&n.name) & b != 0) else { continue };
                 let code = if n.name == "no_heap_alloc" { "NX-E0416" } else { code(b) };
-                out.push(*c.diag(*m, n.span, code, format!("se promete `{}` y {}", n.name, fx.why(p.who, b))).help(format!("quita `{}`, o evita esa parte", n.name)));
+                out.push(*c.diag(*m, n.span, code, format!("se promete `{}` y {}", n.name, fx.why(p.who, b))).help(if fx.why(p.who, b).contains(UNSHARES) { "usa `TryEdit`, que lo cambia solo si nadie más lo tiene y si no lo dice".into() } else { format!("quita `{}`, o evita esa parte", n.name) }));
             },
             At::Span(file, s) => out.push(*Diag::new(*file, s.start, s.end, code(first), format!("aquí se exige `{}` y {}", word(first), fx.why(p.who, first))).help(format!("evita esa parte, o quita `{}` de donde se exige", word(first)))),
             At::Const(file, s) => out.push(*Diag::new(*file, s.start, s.end, "NX-E1316", format!("esto se calcula al compilar y {}", fx.why(p.who, first))).help("una constante solo puede calcular: ni escribe, ni lee, ni abre nada")),
@@ -456,16 +463,20 @@ pub fn check_effects(c: &mut Checker) -> Vec<Diag> {
     out
 }
 /// ¿Copiarlo reserva memoria? Un String comparte la suya.
-pub fn deep(c: &mut Checker, t: T) -> bool {
-    fn go(c: &mut Checker, t: T, seen: &mut Vec<T>) -> bool {
+pub fn deep(c: &mut Checker, t: T) -> bool { reaches(c, t, false) }
+/// ¿Hay que reservar para montar un valor así desde cero? Copiar lo compartido no reserva; crearlo, sí.
+pub fn builds(c: &mut Checker, t: T) -> bool { reaches(c, t, true) }
+fn reaches(c: &mut Checker, t: T, new: bool) -> bool {
+    fn go(c: &mut Checker, t: T, new: bool, seen: &mut Vec<T>) -> bool {
         if seen.contains(&t) { return false; }
         seen.push(t);
         match c.types.get(t).clone() {
             Ty::Array(_) | Ty::Param(..) | Ty::Assoc { .. } | Ty::Dyn(_) => true,
-            Ty::Adt(a, args) => (0..c.adts[a].parts.len()).any(|v| c.parts(a, &args, v).into_iter().any(|p| go(c, p, seen))),
-            Ty::Closure(i) => c.closures[i].caps.clone().into_iter().any(|(_, m, t)| m == CapMode::Own && go(c, t, seen)),
+            Ty::Adt(a, _) if Some(a) == c.special.shared => new,
+            Ty::Adt(a, args) => (0..c.adts[a].parts.len()).any(|v| c.parts(a, &args, v).into_iter().any(|p| go(c, p, new, seen))),
+            Ty::Closure(i) => c.closures[i].caps.clone().into_iter().any(|(_, m, t)| m == CapMode::Own && go(c, t, new, seen)),
             _ => false,
         }
     }
-    go(c, t, &mut vec![])
+    go(c, t, new, &mut vec![])
 }

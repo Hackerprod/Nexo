@@ -1,0 +1,38 @@
+// D09, T01. Un valor compartido se comporta como un valor: cambiar una copia no cambia la otra.
+//> true Doc(titulo: uno, lineas: [x, y])
+//> Doc(titulo: dos, lineas: [x, y, z]) Doc(titulo: uno, lineas: [x, y]) false
+//> uno 2
+//> 15 111
+//> 15
+//> [1, 2] a
+//> true 7
+use std.shared.{Shared}
+@derive(Format, PartialEq)
+struct Doc { titulo: String; lineas: Array<String> }
+struct Nodo { valor: I64; hijos: Array<Shared<Nodo>> }
+fn Suma(n: view Nodo) -> I64 { var s = n.valor; for h in n.hijos { s += Suma(h.Value); } return s; }
+// Solo se copian los nodos del camino.
+fn Poner(n: edit Shared<Nodo>, camino: view Array<I64>, i: view I64, x: view I64) {
+    with n.PrepareUnique() as v { if i == Len(camino) { v.valor = x; } else { Poner(edit v.hijos[camino[i]], camino, i + 1, x); } }
+}
+fn Hoja(x: view I64) -> Shared<Nodo> { return Shared(Nodo(x, [])); }
+const Siete: Shared<I64> = comptime Shared(7);
+fn Main() {
+    var a = Shared(Doc("uno", ["x", "y"]));
+    let b = a;
+    Print("{a == b} {a}");
+    with a.PrepareUnique() as v { v.titulo = "dos"; Push(edit v.lineas, "z"); }
+    Print("{a} {b} {a == b}");
+    Print("{b.Value.titulo} {Len(b.Value.lineas)}");
+    var t = Shared(Nodo(1, [Hoja(2), Shared(Nodo(3, [Hoja(4), Hoja(5)]))]));
+    let antes = t;
+    Poner(edit t, [1, 0], 0, 100);
+    Print("{Suma(antes.Value)} {Suma(t.Value)}");
+    var xs = [t, antes];
+    xs[0] = antes;
+    Print(Suma(xs[0].Value));
+    // De algo que no se guarda también se copia lo de dentro: otro podría tenerlo.
+    let copia = Shared([1, 2]).Value;
+    match Shared(Some("a")).Value { Some(s) => { Print("{copia} {s}"); }, None => { } }
+    Print("{Siete == Shared(7)} {Siete}");
+}

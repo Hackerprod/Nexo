@@ -138,6 +138,17 @@ static size_t nx_bytes(nx_i64 n, size_t each) {
 }
 
 /* ---- String: UTF-8 inmutable. Copiar y trocear comparten el búfer ---- */
+/* Cuentas de lo que tienen varios a la vez. Con NX_ATOMIC son atómicas: hoy, con un solo hilo, solo
+   sirve para medir lo que costarían (`medidas/contador.sh`). */
+#ifdef NX_ATOMIC
+#define NX_HOLD(rc) ((void)__atomic_fetch_add(&(rc), 1, __ATOMIC_RELAXED))
+#define NX_LEAVE(rc) (__atomic_sub_fetch(&(rc), 1, __ATOMIC_ACQ_REL) == 0)
+#define NX_ALONE(rc) (__atomic_load_n(&(rc), __ATOMIC_ACQUIRE) == 1)
+#else
+#define NX_HOLD(rc) ((void)(rc)++)
+#define NX_LEAVE(rc) (--(rc) == 0)
+#define NX_ALONE(rc) ((rc) == 1)
+#endif
 typedef struct { nx_i64 rc, used, cap; char data[1]; } nx_strbuf;
 typedef struct { const char* p; nx_i64 n; nx_strbuf* b; } nx_str;
 #define NX_STR(s) { s, (nx_i64)sizeof(s) - 1, 0 }
@@ -151,10 +162,10 @@ static nx_str nx_str_new(const char* p, nx_i64 n) {
   if (n) { r.b = nx_strbuf_new(n); memcpy(r.b->data, p, (size_t)n); r.b->used = n; r.p = r.b->data; }
   return r;
 }
-NX_INLINE nx_str nx_str_copy(const nx_str* s) { if (s->b) s->b->rc++; return *s; }
-NX_INLINE void nx_str_drop(nx_str* s) { if (s->b && --s->b->rc == 0) nx_free(s->b); }
+NX_INLINE nx_str nx_str_copy(const nx_str* s) { if (s->b) NX_HOLD(s->b->rc); return *s; }
+NX_INLINE void nx_str_drop(nx_str* s) { if (s->b && NX_LEAVE(s->b->rc)) nx_free(s->b); }
 static nx_str nx_str_slice(const nx_str* s, nx_i64 from, nx_i64 len) {
-  nx_str r; r.p = s->p + from; r.n = len; r.b = len ? s->b : 0; if (r.b) r.b->rc++; else if (!len) r.p = ""; return r;
+  nx_str r; r.p = s->p + from; r.n = len; r.b = len ? s->b : 0; if (r.b) NX_HOLD(r.b->rc); else if (!len) r.p = ""; return r;
 }
 static char* nx_str_cz(const nx_str* s) { char* z = (char*)nx_alloc((size_t)s->n + 1); if (s->n) memcpy(z, s->p, (size_t)s->n); z[s->n] = 0; return z; }
 NX_INLINE nx_bool nx_str_eq(const nx_str* a, const nx_str* b) { return a->n == b->n && (a->n == 0 || a->p == b->p || memcmp(a->p, b->p, (size_t)a->n) == 0); }
@@ -170,7 +181,7 @@ static nx_str nx_str_concat(int count, const nx_str* const* s) {
   if (!total) return nx_str_lit("");
   b = s[0]->b;
   if (b && s[0]->p + s[0]->n == b->data + b->used && b->cap - b->used >= total - s[0]->n) {
-    b->rc++; r.p = s[0]->p; to = b->data + b->used; b->used += total - s[0]->n; i = 1;
+    NX_HOLD(b->rc); r.p = s[0]->p; to = b->data + b->used; b->used += total - s[0]->n; i = 1;
   } else {
     b = nx_strbuf_new(s[0]->b ? (total < INT64_MAX / 2 ? total * 2 : total) : total); b->used = total; r.p = to = b->data; i = 0;
   }
