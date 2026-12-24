@@ -60,6 +60,12 @@ fn mistakes_are_explained() {
     check(main, "@extern(\"f\") fn F<A: Call(view String) -> String with { call(unrestricted) }>(a: move A);", "NX-E1602");
     check("unsafe mod lib;\nfn Main() { let n = lib.Nodo(); }\n", "pub struct Nodo;", "NX-E1601");
     check(main, "@extern(\"f(); g\") fn F();", "NX-E1602");
+    // De una función de C se sabe lo que diga su contrato.
+    let sure = "unsafe mod lib;\nfn Cuenta() -> I32 with no_io, no_alloc { return lib.F(); }\nfn Main() {}\n";
+    check(sure, "@extern(\"f\") pub fn F() -> I32 with no_io;", "NX-E0412");
+    check(sure, "@extern(\"f\") pub fn F() -> I32 with unrestricted;", "NX-E0415");
+    write("lib.n", "@extern(\"f\") pub fn F() -> I32 with no_io, no_alloc;");
+    assert_eq!(nexo(&dir, &["check", "m.n"]).0, 0);
     // Un recurso de C no se copia, y lo que C guarda no puede prestar variables.
     let panel = "@close(\"cerrar\") pub struct P;\n@extern(\"abrir\") pub fn Abrir() -> P with unrestricted;\nextend P { @extern(\"avisa\") pub fn Avisa<F: CallMut() -> () with { create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted) }>(self: edit, f: move F) with unrestricted; }";
     check("unsafe mod lib;\nfn Main() { let p = lib.Abrir(); let q = p; }\n", panel, "NX-E0201");
