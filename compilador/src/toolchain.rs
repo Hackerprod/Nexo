@@ -24,6 +24,10 @@ pub struct Options {
     pub links: Vec<Link>,
     /// Carpetas donde buscarlas, además de la del archivo que las pide.
     pub folders: Vec<PathBuf>,
+    /// Desde qué tamaño se compila por partes, y la carpeta de lo ya compilado. Sin decirlo, `NEXO_UNIT` y `NEXO_CACHE`,
+    /// y si no, lo normal.
+    pub unit: Option<usize>,
+    pub cache: Option<PathBuf>,
     /// Una librería que carga otro programa, en vez de un ejecutable.
     pub shared: bool,
 }
@@ -99,7 +103,7 @@ const UNIT: usize = 400_000;
 /// Crea el ejecutable de un programa. Sin optimizar y si es grande, por partes: a la vez, y solo las que han cambiado.
 /// Optimizado va siempre en un solo `.c`, para que el compilador de C pueda meter unas funciones en otras.
 pub fn build_program(p: &Program, options: &Options) -> Result<(), String> {
-    let limit = std::env::var("NEXO_UNIT").ok().and_then(|v| v.parse().ok()).unwrap_or(UNIT);
+    let limit = options.unit.or_else(|| std::env::var("NEXO_UNIT").ok()?.parse().ok()).unwrap_or(UNIT);
     match if options.debug && !options.shared { crate::cgen::units::units(p, limit) } else { None } {
         Some(units) => build_units(&units, options),
         None => build(&crate::cgen::generate(p), options),
@@ -137,7 +141,7 @@ fn build_units(units: &[String], options: &Options) -> Result<(), String> {
     let t = part("compilar C");
     let compiler = find(options.cc.as_deref()).ok_or(NO_COMPILER)?;
     let folder = Workspace::new()?;
-    let cache = Cache::open();
+    let cache = Cache::open(options.cache.clone());
     // Con qué se compila. Un compilador que se actualiza cambia de fecha o de tamaño.
     let real = std::fs::canonicalize(&compiler.program).unwrap_or_else(|_| compiler.program.clone());
     let stamp = std::fs::metadata(&real).map(|m| (m.len(), m.modified().ok())).ok();

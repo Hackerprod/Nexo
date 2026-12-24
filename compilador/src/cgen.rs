@@ -137,6 +137,41 @@ fn live(code: &[Inst]) -> Vec<bool> {
     live
 }
 
+/// Los locales que hay que dejar vacíos al entrar en la función. A los demás se les da un valor antes de mirarlos, se
+/// llegue por donde se llegue: de su primera a su última mención no entra ningún salto de fuera. Vaciarlos por si acaso
+/// multiplicaba lo que tarda el compilador de C en una función larga.
+fn unset(f: &Func, live: &[bool]) -> Vec<bool> {
+    let n = f.code.len();
+    let mut span: Vec<Option<(usize, usize, bool)>> = vec![None; f.locals.len()];
+    // Desde dónde se salta a cada instrucción: lo más atrás y lo más adelante.
+    let mut from = vec![(u32::MAX, 0u32); n + 1];
+    for (i, ins) in f.code.iter().enumerate().filter(|(i, _)| live[*i]) {
+        let mut seen = |l: L, set: bool| { let s = &mut span[l as usize]; match s { Some(s) => s.1 = i, None => *s = Some((i, i, set)) } };
+        ins.places(&mut |p, _| seen(p.base, matches!(ins, Inst::Store(q, _) if q.proj.is_empty() && std::ptr::eq(p, q))));
+        if let Inst::Drop(p) = ins { seen(p.base, false); for s in &p.proj { if let Proj::Index(Opnd::Local(l)) | Proj::At(Opnd::Local(l)) = s { seen(*l, false); } } }
+        if let Some(l) = ins.dst() { seen(l, true); }
+        let mut jump = |to: u32| { let t = &mut from[to as usize]; *t = (t.0.min(i as u32), t.1.max(i as u32)); };
+        match ins { Inst::Jump(to) => jump(*to), Inst::Br(_, yes, no) => { jump(*yes); jump(*no); } _ => {} }
+    }
+    // `table[k][i]`: lo mismo para las 2^k instrucciones que empiezan en `i`.
+    let mut table = vec![from];
+    while 2 << (table.len() - 1) <= n + 1 {
+        let (last, half) = (table.last().unwrap(), 1 << (table.len() - 1));
+        table.push((0..last.len() - half).map(|i| (last[i].0.min(last[i + half].0), last[i].1.max(last[i + half].1))).collect());
+    }
+    let entries = |a: usize, b: usize| { let k = (b - a).ilog2() as usize; let (x, y) = (table[k][a], table[k][b - (1 << k)]); (x.0.min(y.0), x.1.max(y.1)) };
+    span.into_iter().map(|s| {
+        let Some((first, mut last, set)) = s else { return false };
+        while set && last > first {
+            let (low, high) = entries(first + 1, last + 1);
+            if (low as usize) < first { return true; }
+            if high as usize <= last { break; }
+            last = high as usize;
+        }
+        !set
+    }).collect()
+}
+
 /// Los locales donde `Gather` monta un struct, y `Wrap` un enum: cada uno necesita su sitio.
 fn gathered(f: &Func) -> BTreeSet<L> { f.code.iter().filter_map(|i| if let Inst::Gather(l, _) | Inst::Wrap(l, ..) = i { Some(*l) } else { None }).collect() }
 
@@ -740,8 +775,9 @@ impl<'p> Gen<'p> {
         if func.task.is_some() { let _ = writeln!(out, " G{f}* s=(G{f}*)z;"); }
         self.from = if func.locs.first().is_some_and(|l| self.inside(*l)) { out.push_str(" const nx_u64 nx_from=nx_caller;\n"); "nx_from" } else { "nx_caller" };
         if !self.framed {
+            let unset = unset(func, &live);
             for (i, l) in func.locals.iter().enumerate().skip(func.params as usize) {
-                let zero = if !l.is_ref && self.droppable(l.ty) { "={0}" } else { "" };
+                let zero = if unset[i] && !l.is_ref && self.droppable(l.ty) { "={0}" } else { "" };
                 let _ = write!(out, " {}{} l{i}{zero};", self.c(l.ty), if l.is_ref { "*" } else { "" });
             }
             for l in gathered(func) { let _ = write!(out, " {} b{l};", self.c(func.locals[l as usize].ty)); }

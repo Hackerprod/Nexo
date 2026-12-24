@@ -13,9 +13,9 @@ const MOST: u64 = 1 << 30;
 pub struct Cache(Option<PathBuf>);
 
 impl Cache {
-    pub fn open() -> Cache {
+    pub fn open(chosen: Option<PathBuf>) -> Cache {
         let var = |n: &str| std::env::var_os(n).filter(|v| !v.is_empty()).map(PathBuf::from);
-        let dir = match var("NEXO_CACHE") {
+        let dir = match chosen.or_else(|| var("NEXO_CACHE")) {
             Some(d) if d.as_os_str() == "no" => None,
             Some(d) => Some(d),
             None if cfg!(windows) => var("LOCALAPPDATA").map(|d| d.join("nexo").join("cache")),

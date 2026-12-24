@@ -1,5 +1,5 @@
 //! Programas al azar, siempre bien tipados: el comprobador los acepta y el intérprete y el
-//! ejecutable hacen lo mismo. Y programas del corpus estropeados al azar: el comprobador nunca
+//! ejecutable hacen lo mismo, sin optimizar y optimizado. Y programas del corpus estropeados al azar: el comprobador nunca
 //! se cae, y lo que acepte se comporta igual en los dos.
 //!
 //! `NEXO_FUZZ=N` cambia cuántos, `NEXO_SEMILLA=N` por dónde empieza. Con `NEXO_CC` apuntando a
@@ -393,20 +393,29 @@ fn run(program: &mut Command, tmp: &Path, tag: &str) -> Option<(String, String, 
     Some((read(&o), e, code))
 }
 
-fn both(src: &str, tmp: &Path, tag: &str) -> Result<bool, String> {
+fn both(src: &str, tmp: &Path, tag: &str, modes: &[&str]) -> Result<bool, String> {
     let file = tmp.join(format!("{tag}.n")); std::fs::write(&file, src).unwrap();
     let Some(a) = run(Command::new(NEXO).arg("run").arg(&file), tmp, tag) else { return Ok(false) };
     if a.2.is_none() || a.2 == Some(70) || a.1.contains("panicked") { return Err(format!("el intérprete se cae: {a:?}")); }
     // Cada motor tiene su pila: lo escrito antes de agotarla no tiene por qué ser lo mismo.
     if a.1.contains("se agotó la pila de llamadas") { return Ok(false); }
     let exe = tmp.join(tag).with_extension("exe");
-    // El ejecutable comprueba además lo que `nexo check --costs` dice de cada instrucción.
     let (p, r) = nexo::cost::compile(&file.to_string_lossy(), src, true);
     let (p, r) = (p.map_err(|_| "ya no compila")?, r.ok_or("sin costes")?);
-    let o = nexo::toolchain::Options { output: exe.clone(), debug: true, links: p.links.clone(), ..Default::default() };
-    if let Err(e) = nexo::toolchain::build(&nexo::cgen::generate_audited(&p, &r.marks), &o) { return Err(format!("no se construye: {}", e.chars().take(2000).collect::<String>())); }
-    let b = run(&mut Command::new(&exe), tmp, tag).ok_or("el ejecutable no acaba")?;
-    if a != b { return Err(format!("intérprete {:?} {:?}\nejecutable {:?} {:?}\nsalidas {}", a.2, a.1, b.2, b.1.chars().take(3000).collect::<String>(), if a.0 == b.0 { "iguales".into() } else { let k = a.0.lines().zip(b.0.lines()).position(|(x, y)| x != y); format!("distintas desde la línea {k:?}: {:?} / {:?}", k.and_then(|k| a.0.lines().nth(k)), k.and_then(|k| b.0.lines().nth(k))) })); }
+    for how in modes {
+        let debug = *how != "optimizado";
+        let o = nexo::toolchain::Options { output: exe.clone(), debug, unit: Some(2000), cache: Some("no".into()), ..Default::default() };
+        let made = if debug && !tag.ends_with(['1', '3', '5', '7', '9']) {
+            // El ejecutable comprueba además lo que `nexo check --costs` dice de cada instrucción.
+            nexo::toolchain::build(&nexo::cgen::generate_audited(&p, &r.marks), &o)
+        } else {
+            // Sin optimizar, en varias partes, como un programa grande.
+            nexo::toolchain::build_program(&p, &o)
+        };
+        if let Err(e) = made { return Err(format!("no se construye {how}: {}", e.chars().take(2000).collect::<String>())); }
+        let b = run(&mut Command::new(&exe), tmp, tag).ok_or("el ejecutable no acaba")?;
+        if a != b { return Err(format!("{how}: intérprete {:?} {:?}\nejecutable {:?} {:?}\nsalidas {}", a.2, a.1, b.2, b.1.chars().take(3000).collect::<String>(), if a.0 == b.0 { "iguales".into() } else { let k = a.0.lines().zip(b.0.lines()).position(|(x, y)| x != y); format!("distintas desde la línea {k:?}: {:?} / {:?}", k.and_then(|k| a.0.lines().nth(k)), k.and_then(|k| b.0.lines().nth(k))) })); }
+    }
     Ok(a.2 == Some(0))
 }
 
@@ -434,7 +443,7 @@ fn random_programs_agree() {
         let Ok(new) = nexo::fmt::format(0, &src) else { return Err("`fmt` no sabe escribirlo".into()) };
         let again = nexo::fmt::format(0, &new.text).ok().map(|n| n.text);
         if again.as_ref() != Some(&new.text) { return Err("`fmt` lo cambia dos veces".into()); }
-        both(&new.text, tmp, &seed.to_string())
+        both(&new.text, tmp, &seed.to_string(), &["sin optimizar", "optimizado"])
     });
 }
 
@@ -452,7 +461,7 @@ fn spoiled_programs_are_handled() {
             Ok(false) => Ok(false),
             // Lo que toca archivos, red o la hora no se ejecuta.
             Ok(true) if ["std.fs", "std.net", "std.http", "std.time", "std.random", "std.process", "std.env"].iter().any(|m| src.contains(m)) => Ok(false),
-            Ok(true) => both(&src, tmp, &seed.to_string()),
+            Ok(true) => both(&src, tmp, &seed.to_string(), &["sin optimizar"]),
         }
     });
 }
