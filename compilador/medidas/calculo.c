@@ -1,8 +1,9 @@
 // Lo mismo que las tres primeras partes de ejemplos/calculo.n, para comparar:
 //   gcc -O2 calculo.c -o calculo_c -lm && ./calculo_c 20
 //   nexo build ../ejemplos/calculo.n -o calculo && ./calculo 20 --tiempos
-// 24 dic 2026, gcc 13 en Linux, Nexo y C: cuerpos 12 y 12 ms; matrices 630 y 190 ms; primos 9 y 7 ms. En las matrices,
-// Nexo comprueba cada índice y cada desbordamiento, y eso impide a gcc juntar operaciones: C sin juntarlas tarda 280.
+// 24 dic 2026, gcc 13 en Linux, Nexo y C: cuerpos 12 y 12 ms; matrices 218 y 222 ms; primos 12 y 7 ms.
+// Con clang, matrices 169 y 250. Nexo comprueba cada índice y cada desbordamiento. Antes tardaba 545: lo caro no era mirar el
+// límite, sino comprobar aparte la suma de `i * n + j`, que ahora se mira junto con él (`postponed`, en cgen.rs).
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>

@@ -68,7 +68,7 @@ columna de la derecha dice qué prueba lo sostiene o qué falta.
 | Qué pide el roadmap | Cómo está | Con qué se sabe, o qué falta |
 |---|---|---|
 | Ejecutables, sin optimizar y optimizados | Hecho de otra forma | `nexo build` y `--debug`, por medio de C y no de LLVM (D04). El roadmap y F0 nombran LLVM: falta que el propietario lo dé por bueno |
-| Intérprete y ejecutable dan lo mismo, con 10.000 programas al azar | Hecho a medias | `tests/fuzz.rs`: 10.000 seguidos sin diferencias el 24 de diciembre, con el ejecutable sin optimizar. Optimizados se comparan los del corpus y los ejemplos, no 10.000 |
+| Intérprete y ejecutable dan lo mismo, con 10.000 programas al azar | Hecho | `tests/fuzz.rs`: cada programa se interpreta, se compila sin optimizar (la mitad partido en muchos `.c`) y se compila optimizado, y los tres dan lo mismo |
 | `run`, `check`, `build`, `repl`, `test`, `fmt`, `doc` | Hecho | Una batería por orden en `tests/`; `fmt` es idempotente y conserva el árbol en todo el repositorio |
 | Errores en JSON | Hecho | `check`, `test`, `doc` y `build --python` con `--json` |
 | `nexo.toml` y `nexo.lock` para paquetes locales | Hecho | `tests/paquetes.rs` |
@@ -83,13 +83,13 @@ columna de la derecha dice qué prueba lo sostiene o qué falta.
 | Registro básico en la consola | Hecho | Filas de `std.log` en «Biblioteca esencial». Desde varias tareas, en F5 |
 | Copiar solo al cambiar, con cuenta local (D09, T18 en un hilo) | Hecho, a petición | `Shared`, `PersistentList` y `PersistentMap`: filas D09 y T13. Los textos también. Un `Array` tiene siempre un dueño, así que cambiarlo no reserva por sorpresa: es la salida que F3 prevé, colecciones cómodas y búferes únicos por separado |
 | Comparar con una cuenta siempre atómica (D09) | Hecho | `medidas/contador.sh`: guardar una versión y cambiar un elemento, 2,9 µs con la local y 4,5 con la atómica; soltar mil versiones, 1,5 ms y 3,4; llenar un mapa, un 20 % más; leer, igual |
-| La caché se invalida cuando debe (T09) | No aplica todavía | No hay caché: cada orden compila todo. `nexo.lock` avisa si cambia una dependencia |
-| Compilación a escala (T26) | A medias | 10.000 líneas: comprobar 0,1 s y construir 1,1 s sin optimizar o 1,3 s optimizado. 100.000: 0,9 s y 9,9 s sin optimizar. Con un programa sintético y una medida de cada: por debajo de las puertas de §4.3 para compilar desde cero. Faltan el desglose, el p95 y el corpus variado |
-| Backend rápido de prueba (D04) | No hace falta hoy | Es la salida si compilar tarda demasiado, y con esas medidas no tarda. `nexo run` no genera código |
+| La caché se invalida cuando debe (T09) | Hecho | Hace falta: sin ella, un cambio en 100.000 líneas tardaba 50 s, y ocho de cada diez eran del compilador de C. `nexo build --debug` guarda cada parte con la huella de su C, del compilador y de sus opciones. `tests/escala.rs` hace quince clases de cambio, de traits, efectos, valores por defecto, tipos, lo derivado y otro paquete, y compara cada vez con `nexo run`, que no usa caché; también otras opciones y un objeto roto |
+| Compilación a escala (T26) | Hecho para F2 | `medidas/escala.md`: 10.000 y 100.000 líneas de un corpus sintético variado, con desglose, p95, memoria y ocho clases de cambio. Todas las puertas de §4.3 se pasan y, salvo compilar optimizado 100.000 líneas de golpe, también se llega a las metas. Queda para F6 el proyecto de verdad de ese tamaño |
+| Backend rápido de prueba (D04) | No hace falta hoy | §4.3 lo activa si una puerta no se pasa, y se pasan todas. `nexo run` no genera código |
 | Diagnósticos con causa y arreglo (T25) | Hecho, menos lo que miden personas | `tests/errores.rs` |
 | Plataformas de §4.2 | A medias | Linux y Windows x86-64, completos. macOS y Linux en ARM, sin probar |
 
-Lo que falta, por lo que más aporta a quien escribe programas: la medida completa de T26.
+De F2 falta que el propietario dé por bueno compilar por medio de C (D04), lo que él ha aplazado, y macOS y ARM.
 
 ### Perfil de Python
 

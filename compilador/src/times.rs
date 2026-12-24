@@ -52,11 +52,22 @@ fn memory() -> (u64, u64) {
 }
 #[cfg(windows)]
 fn memory() -> (u64, u64) {
-    #[repr(C)] struct Counters { size: u32, faults: u32, peak: usize, rest: [usize; 7] }
-    unsafe extern "system" { fn GetCurrentProcess() -> isize; fn K32GetProcessMemoryInfo(process: isize, to: *mut Counters, size: u32) -> i32; }
-    let mut c = Counters { size: size_of::<Counters>() as u32, faults: 0, peak: 0, rest: [0; 7] };
-    if unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c, c.size) } == 0 { return (0, 0); }
-    (c.peak as u64, 0)
+    unsafe extern "system" { fn GetCurrentProcess() -> *mut std::ffi::c_void; }
+    (process(unsafe { GetCurrentProcess() }).map_or(0, |(_, peak)| peak), 0)
+}
+/// La memoria reservada por un proceso abierto, y lo más que ocupó.
+#[cfg(windows)]
+pub fn process(handle: *mut std::ffi::c_void) -> Option<(u64, u64)> {
+    #[repr(C)]
+    #[derive(Default)]
+    struct Counters { size: u32, faults: u32, peak_set: usize, set: usize, quotas: [usize; 4], used: usize, peak: usize }
+    #[link(name = "kernel32")]
+    unsafe extern "system" { fn K32GetProcessMemoryInfo(process: *mut std::ffi::c_void, out: *mut Counters, size: u32) -> i32; }
+    let size = size_of::<Counters>() as u32;
+    let mut out = Counters { size, ..Default::default() };
+    // SAFETY: `out` mide lo que se dice, y un proceso que no vale solo da un error.
+    let ok = unsafe { K32GetProcessMemoryInfo(handle, &mut out, size) };
+    (ok != 0).then_some((out.used as u64, out.peak_set as u64))
 }
 #[cfg(not(any(target_os = "linux", windows)))]
 fn memory() -> (u64, u64) { (0, 0) }
