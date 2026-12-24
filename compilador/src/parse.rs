@@ -118,7 +118,7 @@ pub fn parse_entry(file: u32, toks: Vec<Token>) -> R<Entry> {
 
 /// Dónde está escrito un contrato `with`.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Contract { Fn, Closure, Bound }
+enum Contract { Fn, Async, Closure, Bound }
 
 /// `loose`: el final del texto también termina una sentencia.
 /// `bad`: errores que no impidieron seguir leyendo.
@@ -145,6 +145,7 @@ impl P {
             Tok::Kw("struct" | "enum" | "trait" | "impl" | "extend" | "use" | "const" | "pub" | "mod" | "type" | "unsafe") | Tok::Sym("@") => true,
             Tok::Kw("fn") => matches!(after, Tok::Name(_)),
             Tok::Kw("gen") => *after == Tok::Kw("fn"),
+            Tok::Kw("async") => matches!(after, Tok::Kw("fn" | "gen")),
             _ => false,
         }
     }
@@ -203,6 +204,10 @@ impl P {
     fn unsupported<X>(&self, what: &str) -> R<X> {
         let t = &self.toks[self.i];
         Err(Diag::new(self.file, t.start, t.end, "NX-E0006", format!("{what} todavía no está disponible en esta versión de Nexo")))
+    }
+    fn async_gen(&self) -> Box<Diag> {
+        let t = &self.toks[self.i];
+        Diag::new(self.file, t.start, t.end, "NX-E1206", "una función es `async` o es un generador, no las dos cosas").help("quita una: `gen fn` produce valores con `yield`, y `async fn` espera con `await`")
     }
     /// Marca el token en el que estamos.
     fn mark(&mut self, m: Mark) { self.marks.push((self.start(), m)); }
@@ -287,10 +292,9 @@ impl P {
         if close.is_some() && k != "struct" { return self.expected("`struct` después de `@close`"); }
         if (external.is_some() || free.is_some()) && k != "fn" { return self.expected("`fn` después de `@extern`"); }
         if !derives.is_empty() && k != "struct" && k != "enum" { let t = &self.toks[self.i]; return Err(Diag::new(self.file, t.start, t.end, "NX-E1404", "`@derive` va delante de un `struct` o un `enum`")); }
-        if test.is_some() && k != "fn" && k != "gen" { return self.expected("`fn` después de `@test`"); }
+        if test.is_some() && !matches!(k, "fn" | "gen" | "async") { return self.expected("`fn` después de `@test`"); }
         Ok(match k {
-            "fn" | "gen" => Decl::Fn(FnDecl { test, ..self.fn_decl(public, external, free, start)? }),
-            "async" => return self.unsupported("`async`"),
+            "fn" | "gen" | "async" => Decl::Fn(FnDecl { test, ..self.fn_decl(public, external, free, start)? }),
             "struct" => {
                 self.bump();
                 let name = self.ident("el nombre del struct")?;
@@ -500,7 +504,7 @@ impl P {
                 self.mark(Mark::Start);
             }
             let public = self.eat_kw("pub");
-            if !self.kw("fn") && !self.kw("gen") { return self.expected("un método `fn` o `}`"); }
+            if !self.kw("fn") && !self.kw("gen") && !self.kw("async") { return self.expected("un método `fn` o `}`"); }
             let f = self.fn_decl(public, external, free, start)?;
             if out.iter().any(|g| g.name.name == f.name.name) { return self.dup(&f.name, "método"); }
             out.push(f);
@@ -509,6 +513,8 @@ impl P {
     }
 
     fn fn_decl(&mut self, public: bool, external: Option<String>, free: Option<String>, start: u32) -> R<FnDecl> {
+        let is_async = self.eat_kw("async");
+        if is_async && self.kw("gen") { return Err(self.async_gen()); }
         let is_gen = self.eat_kw("gen");
         self.need_kw("fn")?;
         let name = self.ident("el nombre de la función")?;
@@ -516,12 +522,12 @@ impl P {
         let params = self.params(false)?;
         let ret = if self.eat("->") { Some(self.ty()?) } else { None };
         self.provenance()?;
-        let with = self.with_clause(Contract::Fn)?;
+        let with = self.with_clause(if is_async { Contract::Async } else { Contract::Fn })?;
         let mut wheres = vec![];
         self.where_clause(&mut generics, Some(&mut wheres))?;
         let span = self.span(start);
         let body = if self.is("{") { Some(self.block()?) } else { self.terminator_eof()?; None };
-        Ok(FnDecl { name, public, is_gen, generics, params, ret, with, body, wheres, external, free, test: None, span })
+        Ok(FnDecl { name, public, is_gen, is_async, generics, params, ret, with, body, wheres, external, free, test: None, span })
     }
 
     /// Lo que sigue a `@test`: opciones con nombre, una vez cada una.
@@ -598,7 +604,7 @@ impl P {
     fn with_clause(&mut self, place: Contract) -> R<Option<With>> {
         let start = self.start();
         if !self.eat_kw("with") { return Ok(None); }
-        let mut items = vec![];
+        let (mut items, mut parts) = (vec![], vec![]);
         let at = |g: &Self, s: Span, m: String| Diag::new(g.file, s.start, s.end, "NX-E0417", m);
         if self.is("{") {
             let open = self.start();
@@ -612,7 +618,8 @@ impl P {
                 self.restrictions(&mut list)?;
                 self.need(")")?;
                 if ops.iter().any(|x| x.name == op.name) { return Err(at(self, op.span, format!("`{}` está dos veces", op.name))); }
-                if op.name == "call" { items = list; }
+                if op.name == if place == Contract::Async { "resume" } else { "call" } { items = list.clone(); }
+                parts.push((op.clone(), list));
                 ops.push(op);
                 self.trailing("}");
                 if !self.eat(",") { break; }
@@ -622,12 +629,15 @@ impl P {
             if ops.is_empty() { return Err(at(self, whole, "este contrato está vacío".into()).help("di qué promete: `with { call(no_io) }`")); }
             for op in &ops {
                 match (op.name.as_str(), place) {
+                    ("create" | "resume" | "cancel" | "drop", Contract::Async) => {}
+                    (_, Contract::Async) => return Err(at(self, op.span, format!("`{}` no es una operación de una función `async`", op.name)).help("sus operaciones son `create`, `resume`, `cancel` y `drop`")),
                     ("call", _) => {}
                     ("resume" | "cancel", _) | (_, Contract::Fn) => return Err(at(self, op.span, format!("`{}` no es una operación de {}", op.name, if place == Contract::Fn { "una función" } else { "una closure" })).help("aquí solo cabe `call`")),
                     _ => { self.i -= 1; return Err(Diag::new(self.file, op.span.start, op.span.end, "NX-E0006", format!("el contrato de `{}` todavía no está disponible en esta versión de Nexo", op.name))); }
                 }
             }
-            if !ops.iter().any(|x| x.name == "call") { return Err(at(self, whole, "falta decir qué promete `call`".into())); }
+            let main = if place == Contract::Async { "resume" } else { "call" };
+            if !ops.iter().any(|x| x.name == main) { return Err(at(self, whole, format!("falta decir qué promete `{main}`"))); }
         } else {
             self.restrictions(&mut items)?;
             if place == Contract::Bound { return Err(at(self, self.span(start), "el contrato de una función recibida dice a qué operación se refiere".into()).help("escribe `with { call(…) }`")); }
@@ -636,7 +646,7 @@ impl P {
             if items[..i].iter().any(|y| y.name == x.name) { return Err(at(self, x.span, format!("`{}` está dos veces", x.name))); }
         }
         if items.len() > 1 && let Some(x) = items.iter().find(|x| x.name == "unrestricted") { return Err(at(self, x.span, "`unrestricted` no promete nada: va solo".into()).help("quítalo, o quita las demás")); }
-        Ok(Some(With { items, span: self.span(start) }))
+        Ok(Some(With { items, ops: parts, span: self.span(start) }))
     }
     fn restrictions(&mut self, out: &mut Vec<Ident>) -> R<()> {
         loop {
@@ -889,11 +899,19 @@ impl P {
                 self.bump();
                 self.need(":")?;
                 let capacity = self.expr()?;
-                if self.is(",") && self.ahead(1).tok == Tok::Name("executor".into()) { self.bump(); return self.unsupported("`executor`"); }
+                let mut executor = None;
+                if self.is(",") && self.ahead(1).tok == Tok::Name("executor".into()) {
+                    self.bump();
+                    self.bump();
+                    self.need(":")?;
+                    let n = self.ident("`local` o `migrable`")?;
+                    if !matches!(n.name.as_str(), "local" | "migrable") { return Err(Diag::new(self.file, n.span.start, n.span.end, "NX-E0002", format!("no existe el ejecutor `{}`", n.name)).help("`local` reparte el tiempo de este hilo; `migrable` puede usar otros")); }
+                    executor = Some(n);
+                }
                 self.trailing(")");
                 self.eat(",");
                 self.need(")")?;
-                StmtKind::Region { name, capacity, body: self.block()? }
+                StmtKind::Region { name, capacity, executor, body: self.block()? }
             }
             "with" => {
                 self.bump();
@@ -1123,7 +1141,17 @@ impl P {
             self.depth -= 1;
             return Ok(self.mk(start, if neg { ExprKind::Neg(e) } else { ExprKind::Not(e) }));
         }
-        if self.kw("await") { return self.unsupported("`await`"); }
+        if self.kw("await") {
+            self.bump();
+            self.enter()?;
+            let e = self.neg_expr()?;
+            self.depth -= 1;
+            // `await F()?` espera primero y propaga después: es `(await F())?`.
+            return Ok(match e.kind {
+                ExprKind::Try(x) if self.toks[self.i - 1].tok == Tok::Sym("?") => { let x = self.mk(start, ExprKind::Await(x)); self.mk(start, ExprKind::Try(Box::new(x))) }
+                kind => { let e = Expr { kind, span: e.span }; self.mk(start, ExprKind::Await(Box::new(e))) }
+            });
+        }
         let mode = match (self.t(), &self.ahead(1).tok) {
             (Tok::Name(m), Tok::Name(_) | Tok::Kw("self" | "package" | "super") | Tok::Sym("(")) if m == "edit" => Some(Mode::Edit),
             (Tok::Name(m), Tok::Name(_) | Tok::Kw("self" | "package" | "super") | Tok::Sym("(")) if m == "move" => Some(Mode::Move),
@@ -1249,6 +1277,7 @@ impl P {
                 }
                 ExprKind::Array(v)
             }
+            Tok::Kw("async") => return self.unsupported("una closure `async`"),
             Tok::Kw("fn") => {
                 self.bump();
                 let captures = if self.eat("[") {

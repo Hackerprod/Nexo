@@ -1,0 +1,157 @@
+// Trabajos `async` que se reparten el tiempo de un hilo.
+//
+//     async fn Contar(nombre: move String) -> I64 { await task.Sleep(10); return nombre.ByteLen() }
+//     async fn Programa() -> I64 {
+//         region r(capacity: 0) {
+//             let a = r.Spawn(Contar("uno"))
+//             let b = r.Spawn(Contar("dos"))
+//             …
+//         }
+//     }
+//     fn Main() { Print(task.Run(Programa())) }
+//
+// Una tarea avanza hasta que tiene que esperar, y entonces avanza otra. Una región no acaba mientras
+// quede una tarea suya: al salir de ella, las que no han terminado se cancelan.
+use std.memory
+
+// Cómo acabó una tarea.
+@derive(Format, PartialEq)
+pub enum TaskOutcome<T> { Completed(T), Cancelled }
+
+// Una tarea lanzada con `r.Spawn(…)`. `await move h` la espera; soltarla sin esperarla pide que acabe.
+pub struct TaskHandle<T, R: memory.Region> { id: I64; }
+
+// Las tareas de una región, en el orden en que se lanzaron.
+pub struct Group { ids: Array<I64>; }
+
+// El reparto. Cada tarea es un número; aquí se guarda su trabajo mientras no avanza.
+@extern("task_open") fn RawOpen() -> Bool;
+@extern("task_close") fn RawClose();
+@extern("task_new") fn RawNew() -> I64;
+@extern("task_free") fn RawFree(id: view I64);
+@extern("task_keep") fn RawKeep<T>(id: view I64, work: move Future<T>);
+@extern("task_fetch") fn RawFetch<T>(id: view I64) -> Future<T>;
+// Avanza un trabajo. Dice si se paró a esperar; si no, ha terminado y `RawFinish` da su resultado.
+@extern("task_advance") fn RawAdvance<T>(work: edit Future<T>) -> Bool;
+@extern("task_finish") fn RawFinish<T>(work: edit Future<T>) -> T;
+// La siguiente que puede avanzar; si no hay, espera. 0 si ninguna podrá nunca.
+@extern("task_next") fn RawNext() -> I64;
+// La que avanza ahora. `RawEnter` da la de antes.
+@extern("task_enter") fn RawEnter(id: view I64) -> I64;
+@extern("task_current") fn RawCurrent() -> I64;
+// 0: ya no existe. 1: sin terminar. 2: terminó. 3: se canceló.
+@extern("task_state") fn RawState(id: view I64) -> I64;
+@extern("task_end") fn RawEnd(id: view I64, state: view I64);
+@extern("task_stop") fn RawStop(id: view I64);
+@extern("task_stopped") fn RawStopped(id: view I64) -> Bool;
+// La que avanza ahora espera a que `id` acabe.
+@extern("task_watch") fn RawWatch(id: view I64);
+@extern("task_wake") fn RawWake(id: view I64);
+// La que avanza ahora despierta en ese milisegundo de `RawClock`.
+@extern("task_alarm") fn RawAlarm(at: view I64);
+@extern("task_clock") fn RawClock() -> I64;
+// Aquí se para la función `async`.
+@extern("task_pause") fn RawPause();
+
+// Hace un trabajo entero desde una función normal, con las tareas que lance, y da su resultado.
+// Bloquea este hilo hasta el final. No se puede usar dentro de otro trabajo: ahí va `await`.
+pub fn Run<T>(work: move Future<T>) -> T {
+    if not RawOpen() {
+        Fail("`task.Run` ya está en marcha en este hilo: dentro de una función `async` se espera con `await`");
+    }
+    let id = RawNew();
+    RawKeep(id, move work);
+    RawWake(id);
+    while RawState(id) == 1 {
+        let next = RawNext();
+        if next == 0 { Fail("todas las tareas esperan algo y nadie puede despertarlas"); }
+        Step(next);
+    }
+    var done = RawFetch<T>(id);
+    RawFree(id);
+    RawClose();
+    return RawFinish(edit done);
+}
+
+// Un turno de una tarea.
+fn Step(id: view I64) {
+    var work = RawFetch<()>(id);
+    let before = RawEnter(id);
+    var state = 3;
+    if not RawStopped(id) {
+        if not RawAdvance(edit work) { state = 2; } else if not RawStopped(id) { state = 1; }
+    }
+    if state == 3 { Drop(work); } else { RawKeep(id, move work); }
+    RawEnter(before);
+    if state != 1 { RawEnd(id, state); }
+}
+
+fn Launch<T, R: memory.Region>(group: edit Group, place: view R, work: move Future<T>) -> TaskHandle<T, R> {
+    // Las que ya recogió alguien no ocupan sitio para siempre.
+    if Len(group.ids) % 64 == 63 { Sweep(edit group); }
+    let id = RawNew();
+    RawKeep(id, move work);
+    RawWake(id);
+    Push(edit group.ids, id);
+    return TaskHandle(id: id);
+}
+fn Sweep(group: edit Group) {
+    var left: Array<I64> = [];
+    for id in group.ids { if RawState(id) != 0 { Push(edit left, id); } }
+    group.ids = move left;
+}
+
+async fn Join<T, R: memory.Region>(handle: move TaskHandle<T, R>) -> TaskOutcome<T> {
+    var h = move handle;
+    while RawState(h.id) == 1 {
+        RawWatch(h.id);
+        RawPause();
+    }
+    let id = Replace(edit h.id, 0);
+    let state = RawState(id);
+    var work = RawFetch<T>(id);
+    RawFree(id);
+    if state != 2 { return Cancelled; }
+    return Completed(RawFinish(edit work));
+}
+fn Cancel<T, R: memory.Region>(handle: view TaskHandle<T, R>) { RawStop(handle.id); }
+
+extend TaskHandle<T, R> {
+    // ¿Ha acabado ya? Entonces `await` no espera.
+    pub fn IsDone(self: view) -> Bool { return RawState(self.id) != 1; }
+}
+
+impl<T, R: memory.Region> Resource for TaskHandle<T, R> {
+    fn Close(self: edit) { if self.id != 0 { RawStop(self.id); } }
+}
+
+// Al salir de una región: primero se pide a todas que acaben y luego se suelta lo que tenía cada una,
+// de la última a la primera.
+impl Resource for Group {
+    fn Close(self: edit) {
+        var i = Len(self.ids);
+        while i > 0 { i -= 1; RawStop(self.ids[i]); }
+        while Len(self.ids) > 0 {
+            match Pop(edit self.ids) {
+                None => {},
+                Some(id) => { Drop(RawFetch<()>(id)); RawFree(id); }
+            }
+        }
+    }
+}
+
+// Deja pasar a las demás durante ese tiempo.
+pub async fn Sleep(millis: view I64) {
+    let now = RawClock();
+    let end = if millis > 9000000000000 then { value: now + 9000000000000; } else { value: now + millis; };
+    while RawClock() < end {
+        RawAlarm(end);
+        RawPause();
+    }
+}
+
+// Deja pasar a las demás una vez. En un cálculo largo, también es donde se nota si han pedido acabar.
+pub async fn Yield() {
+    RawWake(RawCurrent());
+    RawPause();
+}

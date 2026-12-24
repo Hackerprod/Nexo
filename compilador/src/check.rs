@@ -111,7 +111,7 @@ pub struct Methods { pub owner: u32, pub ty: T, pub module: usize, pub tr: Optio
 
 /// Traits que el lenguaje conoce por su nombre en el preámbulo.
 #[derive(Default)]
-pub struct Lang { pub iterator: usize, pub resource: usize, pub neg: usize, pub index: usize, pub ops: Vec<usize>, pub caps: Vec<(usize, Cap)> }
+pub struct Lang { pub iterator: usize, pub suspend: usize, pub resource: usize, pub neg: usize, pub index: usize, pub ops: Vec<usize>, pub caps: Vec<(usize, Cap)> }
 
 /// Lo que el lenguaje conoce de `std.table` y `std.memory`, si el programa los usa.
 #[derive(Clone, Copy, Default)]
@@ -126,6 +126,11 @@ pub struct Special {
     pub region: Option<usize>,
     /// `Shared`: por fuera, un struct con el campo `Value`.
     pub shared: Option<usize>,
+    /// De `std.task`: `Mutex`, el grupo de tareas de una región, `TaskHandle` y `TaskOutcome`.
+    pub common: Option<usize>,
+    pub group: Option<usize>,
+    pub handle: Option<usize>,
+    pub outcome: Option<usize>,
 }
 impl Special { pub fn has(&self, a: usize) -> bool { [self.table, self.view, self.regional].contains(&Some(a)) } }
 
@@ -218,6 +223,12 @@ pub struct Checker {
     pub physical: bool,
     /// El nombre de cada región abierta en el programa, por su número.
     pub regions: Vec<String>,
+    /// La región más interior del cuerpo que se está bajando: es la de un tipo que no dice la suya.
+    pub region_here: Option<T>,
+    /// Lo que `cancel` y `drop` prometen de una función `async`, hasta saber quién suelta su marco.
+    pub late: HashMap<F, Vec<(With, usize)>>,
+    /// Algún módulo usa funciones `async`: hace falta `std.task`.
+    tasks: bool,
     tests: Vec<Test>,
     not_tests: Vec<NotTest>,
     /// Pruebas con parámetros que se preparan con `test.Fixture`: las que se piden escribir, y las que se encontraron.
@@ -261,6 +272,8 @@ pub fn names_test(name: &str) -> bool { name.strip_prefix("Test").is_some_and(|r
 
 pub struct TyEnv<'a> { pub module: usize, pub names: &'a [(String, T)] }
 
+/// Lo de `std.task` que se ve sin importarlo. Con solo nombrarlo se carga.
+const TASK_NAMES: &[&str] = &["TaskHandle", "TaskOutcome"];
 pub const PRELUDE: usize = 0;
 /// El archivo principal.
 pub const ROOT: usize = 1;
@@ -343,7 +356,7 @@ impl Checker {
         files: vec![], modules: vec![], types: Types::new(), owners: vec![], fns: vec![], adts: vec![], traits: vec![],
         consts: vec![], defaults: HashMap::new(), aliases: vec![], methods: vec![], closures: vec![], funcs: vec![], instances: HashMap::new(),
         queue: VecDeque::new(), errors: vec![], option: 0, result: 0, alias_stack: vec![], promises: vec![], drafts: HashMap::new(), foreign: vec![], links: vec![],
-        lang: Lang::default(), active: vec![], chosen: HashMap::new(), spoken: HashMap::new(), needs: vec![], operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), dyns: Default::default(), looks: vec![], entry: None, special: Special::default(), derived: vec![], physical: false, regions: vec![], tests: vec![], not_tests: vec![], fixtures: vec![], wanting: vec![], open: Open::default(), notes: None, example: false, packages: vec![], python: None,
+        lang: Lang::default(), active: vec![], chosen: HashMap::new(), spoken: HashMap::new(), needs: vec![], operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), dyns: Default::default(), looks: vec![], entry: None, special: Special::default(), derived: vec![], physical: false, regions: vec![], region_here: None, late: HashMap::new(), tasks: false, tests: vec![], not_tests: vec![], fixtures: vec![], wanting: vec![], open: Open::default(), notes: None, example: false, packages: vec![], python: None,
     } }
     /// Toda la biblioteca, sin ningún programa.
     pub fn library() -> Self {
@@ -402,6 +415,7 @@ impl Checker {
                 Ty::Adt(a, args) => a == self.result && args[0] == UNIT && self.has_cap(args[1], Cap::Format),
                 _ => false,
             };
+            if d.is_async { return Err(self.diag(root, d.name.span, "NX-E0112", "`Main` no puede ser `async`").help("ponle otro nombre, como `Programa`, y ejecútala desde aquí: `fn Main() { task.Run(Programa()); }`, con `use std.task`")); }
             if !sig.params.is_empty() || !ok || d.is_gen || !d.generics.is_empty() {
                 return Err(self.diag(root, d.name.span, "NX-E0112", "`Main` no lleva parámetros y devuelve `()` o `Result<(), E>`, con E imprimible"));
             }
@@ -470,7 +484,7 @@ impl Checker {
                 i += 1;
             }
             // Lo que mira qué lleva un `dyn` se hace cuando no quedan tipos por aparecer.
-            if !self.errors.is_empty() || !self.build_dispatch() { break; }
+            if !self.errors.is_empty() || !(self.build_dispatch() | self.make_closers()) { break; }
             self.drain()?;
         }
         if self.errors.is_empty() { self.check_dyn_size(); }
@@ -484,6 +498,7 @@ impl Checker {
     fn unfit_with(&mut self, f: usize, params: bool) -> Option<&'static str> {
         let (sig, d) = (self.fns[f].sig.clone(), self.fns[f].decl.clone());
         if d.is_gen { return Some("es un generador"); }
+        if d.is_async { return Some("es `async`; llámala desde una prueba normal con `task.Run(…)`"); }
         if !d.generics.is_empty() { return Some("es genérica"); }
         if !params && !sig.params.is_empty() { return Some("lleva parámetros que no implementan `test.Fixture`"); }
         match self.types.get(sig.ret).clone() {
@@ -621,8 +636,8 @@ impl Checker {
     /// ¿Es un tipo sin closures ni regiones? Esas nacen en un cuerpo concreto y no se pueden pedir de antemano.
     pub fn portable(&self, t: T) -> bool {
         match self.types.get(t) {
-            Ty::Closure(_) | Ty::Region(_) | Ty::Gen(..) => false,
-            Ty::Array(x) => self.portable(*x),
+            Ty::Closure(_) | Ty::Region(_) | Ty::Gen(..) | Ty::Future(_, true) => false,
+            Ty::Array(x) | Ty::Future(x, _) => self.portable(*x),
             Ty::Adt(_, a) => a.iter().all(|x| self.portable(*x)),
             _ => true,
         }
@@ -645,7 +660,9 @@ impl Checker {
         if src.len() > u32::MAX as usize / 2 { return Err(Diag::new(file, 0, 0, "NX-E0003", "archivo demasiado grande")); }
         // Los errores de escritura salen todos, los de todos los módulos.
         match crate::lex::lex_all(file, src) {
-            Ok(toks) => { let (ds, bad) = crate::parse::parse_all(file, toks); self.errors.extend(bad); decls.extend(ds.into_iter().map(|d| (id, d))); }
+            Ok(toks) => {
+                self.tasks |= toks.iter().any(|t| match &t.tok { crate::lex::Tok::Kw(k) => *k == "async", crate::lex::Tok::Name(n) => TASK_NAMES.contains(&n.as_str()), _ => false });
+                let (ds, bad) = crate::parse::parse_all(file, toks); self.errors.extend(bad); decls.extend(ds.into_iter().map(|d| (id, d))); }
             Err(bad) => self.errors.extend(bad),
         }
         Ok(id)
@@ -757,6 +774,7 @@ impl Checker {
     }
 
     fn load_used_std(&mut self, decls: &mut Decls) -> R<()> {
+        if self.tasks { self.load_std("task", decls)?; }
         let mut i = 0;
         while i < decls.len() {
             let (m, d) = decls[i].clone();
@@ -819,6 +837,7 @@ impl Checker {
         Some(match self.types.get(t).clone() {
             Ty::Param(o, i) if o == owner => args.get(i as usize).copied().flatten()?,
             Ty::Array(e) => { let e = self.subst(e, owner, args)?; self.types.add(Ty::Array(e)) }
+            Ty::Future(e, h) => { let e = self.subst(e, owner, args)?; self.types.add(Ty::Future(e, h)) }
             Ty::Adt(d, a) => {
                 let a = a.iter().map(|x| self.subst(*x, owner, args)).collect::<Option<Vec<_>>>()?;
                 self.types.add(Ty::Adt(d, a))
@@ -931,6 +950,11 @@ impl Checker {
         for a in [self.option, self.result] {
             let AdtBody::Enum(vs) = &self.adts[a].decl.clone().body else { unreachable!() };
             for (i, v) in vs.iter().enumerate() { self.modules[PRELUDE].items.insert(v.name.name.clone(), (Item::Variant(a, i), true)); }
+        }
+        // Los nombres que el lenguaje da a las tareas se ven siempre, como `Option`.
+        if let Some(t) = self.std_module("task") {
+            for n in TASK_NAMES { if let Some(it) = self.modules[t].items.get(*n).copied() { self.modules[PRELUDE].items.insert((*n).to_owned(), it); } }
+            if let Some((Item::Adt(a), _)) = self.modules[t].items.get("TaskOutcome").copied() { for (i, n) in ["Completed", "Cancelled"].into_iter().enumerate() { self.modules[PRELUDE].items.insert(n.into(), (Item::Variant(a, i), true)); } }
         }
         self.resolve_uses()?;
         for (o, from, gs, m) in kinds { self.set_kinds(o, from, &gs, m); }
@@ -1055,6 +1079,7 @@ impl Checker {
                 let ts = tr.as_ref().unwrap().1.span;
                 self.check_orphan(tid, t, m, ts)?;
                 if [self.special.layout, self.special.region].contains(&Some(tid)) && m != self.traits[tid].module { return Err(self.diag(m, ts, "NX-E0110", format!("`{}` no se implementa: sus tipos los pone el lenguaje", self.traits[tid].name))); }
+                if tid == self.lang.suspend { return Err(self.diag(m, ts, "NX-E0110", "`SuspendSafe` no se implementa: lo tiene todo valor que no preste nada para cambiarlo")); }
                 if tid == self.cap_trait(Cap::Copy) { return Err(self.diag(m, ts, "NX-E0110", "`Copy` no se implementa: lo tiene todo valor cuyas partes se pueden copiar")); }
                 if tid == self.lang.resource && !matches!(self.types.get(t), Ty::Adt(a, _) if !matches!(self.adts[*a].decl.body, AdtBody::Handle(_))) {
                     return Err(self.diag(m, ty.span, "NX-E1502", "solo un `struct` o un `enum` tiene limpieza propia").help("guarda el valor dentro de un struct e implementa `Resource` para él"));
@@ -1169,7 +1194,7 @@ impl Checker {
             let o = self.fns[*tf].owner;
             let same = a.params.len() == b.params.len()
                 && a.params.iter().zip(&b.params).all(|(x, y)| x.mode == y.mode && self.subst(x.ty, o, &args) == Some(y.ty))
-                && self.subst(a.ret, o, &args) == Some(b.ret);
+                && self.subst(a.ret, o, &args) == Some(b.ret) && self.fns[*tf].decl.is_async == self.fns[f].decl.is_async;
             if !same {
                 let modes: Vec<_> = a.params.iter().map(|p| {
                     let t = self.subst(p.ty, o, &args).unwrap_or(p.ty);
@@ -1177,7 +1202,7 @@ impl Checker {
                 }).collect();
                 let ret = self.subst(a.ret, o, &args).unwrap_or(a.ret);
                 let ret = if ret == UNIT { String::new() } else { format!(" -> {}", self.tname(ret)) };
-                return Err(self.diag(self.fns[f].module, self.fns[f].decl.name.span, "NX-E1502", format!("la firma de `{n}` no coincide con la de `{}`", self.traits[tid].name)).help(format!("tiene que ser `fn {n}({}){ret}`; los nombres de los parámetros pueden cambiar", modes.join(", "))));
+                return Err(self.diag(self.fns[f].module, self.fns[f].decl.name.span, "NX-E1502", format!("la firma de `{n}` no coincide con la de `{}`", self.traits[tid].name)).help(format!("tiene que ser `{}fn {n}({}){ret}`; los nombres de los parámetros pueden cambiar", if self.fns[*tf].decl.is_async { "async " } else { "" }, modes.join(", "))));
             }
         }
         for (n, f) in &self.methods[i].fns {
@@ -1189,7 +1214,7 @@ impl Checker {
     }
 
     fn is_type_name(&self, m: usize, n: &str) -> bool {
-        builtin(n).is_some() || n == "Array" || matches!(self.lookup(m, n), Some((Item::Adt(_) | Item::Alias(_) | Item::Module(_), _)))
+        builtin(n).is_some() || n == "Array" || n == "Future" || matches!(self.lookup(m, n), Some((Item::Adt(_) | Item::Alias(_) | Item::Module(_), _)))
     }
 
     fn placeholder_fn(&mut self, m: usize, d: FnDecl, prefix: String) -> usize {
@@ -1296,8 +1321,10 @@ impl Checker {
             if slot[i].is_some() { return Err(self.diag(e.module, a.span, "NX-E0102", format!("`{}` se da dos veces", names[i]))); }
             slot[i] = Some(match kinds[i] { Some(k) => self.const_arg(v, k, e, &names[i])?, None => self.ty(v, e)? });
         }
-        let have = slot.iter().flatten().count();
+        let mut have = slot.iter().flatten().count();
         let rest = have < names.len() && slot[..have].iter().all(Option::is_some) && self.owners[owner as usize].bounds[skip + have..].iter().all(|b| b.iter().any(|b| matches!(b, RBound::Trait(t, ..) if Some(*t) == self.special.region)));
+        // Dentro de una región, un tipo que cuelga de una es de esa si no dice otra cosa.
+        if rest && let Some(r) = self.region_here && self.adts.iter().any(|a| a.owner == owner) { for s in &mut slot[have..] { *s = Some(r); } have = names.len(); }
         if have < names.len() && !(rest && self.adts.iter().all(|a| a.owner != owner)) { return Err(self.diag(e.module, span, "NX-E0102", format!("`{what}` lleva {} argumentos de tipo y hay {have}", names.len()))); }
         Ok((slot.into_iter().flatten().collect(), left))
     }
@@ -1347,7 +1374,7 @@ impl Checker {
     fn find_lang(&self) -> Lang {
         let id = |n: &str| match self.modules[PRELUDE].items.get(n) { Some((Item::Trait(t), _)) => *t, _ => unreachable!("falta el trait {n} en el preámbulo") };
         let caps = [Cap::Format, Cap::PartialEq, Cap::Eq, Cap::Order, Cap::Hash, Cap::Copy];
-        Lang { iterator: id("Iterator"), resource: id("Resource"), neg: id("Neg"), index: id("Index"), ops: ["Add", "Sub", "Mul", "Div", "Rem"].map(id).to_vec(), caps: caps.map(|c| (id(c.name()), c)).to_vec() }
+        Lang { iterator: id("Iterator"), suspend: id("SuspendSafe"), resource: id("Resource"), neg: id("Neg"), index: id("Index"), ops: ["Add", "Sub", "Mul", "Div", "Rem"].map(id).to_vec(), caps: caps.map(|c| (id(c.name()), c)).to_vec() }
     }
     fn find_special(&self) -> Special {
         let of = |m: &str, n: &str| self.std_module(m).and_then(|m| self.modules[m].items.get(n)).map(|x| x.0);
@@ -1356,6 +1383,7 @@ impl Checker {
         Special {
             table: adt("table", "Table"), view: adt("table", "UniqueTableView"), soa: adt("table", "Soa"), layout: tr("table", "TableLayout"),
             regional: adt("memory", "RegionArray"), region: tr("memory", "Region"), shared: adt("shared", "Shared"),
+            common: adt("task", "Mutex"), group: adt("task", "Group"), handle: adt("task", "TaskHandle"), outcome: adt("task", "TaskOutcome"),
         }
     }
     pub fn cap_trait(&self, c: Cap) -> usize { self.lang.caps.iter().find(|x| x.1 == c).unwrap().0 }
@@ -1688,6 +1716,11 @@ impl Checker {
                 let x = self.ty(&args[0], e)?;
                 return Ok(self.types.add(Ty::Array(x)));
             }
+            if n == "Future" {
+                if args.len() != 1 { return Err(self.diag(e.module, t.span, "NX-E0102", format!("`Future` lleva 1 argumento de tipo, lo que dará, y hay {}", args.len()))); }
+                let x = self.ty(&args[0], e)?;
+                return Ok(self.types.add(Ty::Future(x, false)));
+            }
         }
         match self.resolve_path(e.module, p)? {
             Item::Adt(a) => {
@@ -1730,7 +1763,7 @@ impl Checker {
         fn walk(c: &mut Checker, t: T, state: &mut HashMap<T, bool>) -> R<()> {
             let Ty::Adt(b, args) = c.types.get(t).clone() else { return Ok(()) };
             // Guarda un puntero, como un Array.
-            if Some(b) == c.special.shared { return Ok(()); }
+            if [c.special.shared, c.special.common].contains(&Some(b)) { return Ok(()); }
             let done = state.get(&t).copied();
             if done == Some(true) { return Ok(()); }
             if done == Some(false) || c.types.too_deep(t) {
@@ -1795,12 +1828,14 @@ impl Checker {
             Ty::Adt(a, args) => {
                 if !seen.insert(t) { return true; }
                 if let AdtBody::Handle(close) = &self.adts[a].decl.body { return close.is_none() && matches!(c, Cap::Copy | Cap::PartialEq); }
+                // Copiarlo da otra puerta al mismo valor.
+                if c == Cap::Copy && Some(a) == self.special.common { return true; }
                 if c == Cap::Copy && (self.closes(t) || [self.special.view, self.special.regional].contains(&Some(a))) { return false; }
                 if c != Cap::Copy && !self.adts[a].derives.contains(&c) { let tr = self.cap_trait(c); return self.conforms(t, tr, &[]).is_some(); }
                 (0..self.adts[a].parts.len()).all(|v| self.parts(a, &args, v).into_iter().all(|p| self.cap(p, c, seen)))
             }
             Ty::Closure(i) => c == Cap::Copy && !self.closures[i].mutates && self.closures[i].caps.clone().into_iter().all(|(_, m, t)| m == CapMode::Own && self.cap(t, c, seen)),
-            Ty::Gen(..) | Ty::Resource(_) | Ty::Region(_) => false,
+            Ty::Gen(..) | Ty::Future(..) | Ty::Held(_) | Ty::Resource(_) | Ty::Region(_) => false,
             Ty::Val(..) => true,
             Ty::Param(..) | Ty::Assoc { .. } | Ty::Dyn(_) => self.bounds_of(t).iter().any(|b| matches!(b, RBound::Cap(x) if *x == c)),
         }
@@ -1820,6 +1855,7 @@ impl Checker {
         match self.types.get(t).clone() {
             Ty::Closure(i) => self.closures[i].caps.clone().iter().any(|(_, m, t)| *m == CapMode::Ref || self.has_refs(*t)),
             Ty::Array(e) => self.has_refs(e),
+            Ty::Future(e, held) => held || self.has_refs(e),
             Ty::Adt(_, args) => args.iter().any(|a| self.has_refs(*a)),
             _ => false,
         }
@@ -1831,7 +1867,7 @@ impl Checker {
         let any = |mut ts: &mut dyn Iterator<Item = T>| Iterator::find_map(&mut ts, |t| self.region_in(t, which));
         match self.types.get(t) {
             Ty::Region(k) => which(*k).then_some(*k),
-            Ty::Array(e) | Ty::Gen(_, e) => self.region_in(*e, which),
+            Ty::Array(e) | Ty::Gen(_, e) | Ty::Future(e, _) | Ty::Held(e) => self.region_in(*e, which),
             Ty::Adt(_, a) => any(&mut a.iter().copied()),
             Ty::Dyn(b) => any(&mut b.iter().flat_map(RBound::types)),
             Ty::Closure(i) => { let c = &self.closures[*i]; any(&mut c.caps.iter().map(|c| c.2).chain(c.params.iter().map(|p| p.1)).chain([c.ret])) }
@@ -1842,7 +1878,7 @@ impl Checker {
     pub fn carries(&self, t: T, c: usize) -> bool {
         match self.types.get(t) {
             Ty::Closure(i) => *i == c || self.closures[*i].caps.iter().any(|x| self.carries(x.2, c)),
-            Ty::Array(e) => self.carries(*e, c),
+            Ty::Array(e) | Ty::Future(e, _) => self.carries(*e, c),
             Ty::Adt(_, a) => a.iter().any(|x| self.carries(*x, c)),
             _ => false,
         }
@@ -1853,6 +1889,8 @@ impl Checker {
             Ty::Region(_) => self.types.add(Ty::Region(0)),
             Ty::Array(e) => { let e = self.erased(e); self.types.add(Ty::Array(e)) }
             Ty::Gen(f, e) => { let e = self.erased(e); self.types.add(Ty::Gen(f, e)) }
+            Ty::Future(e, _) => { let e = self.erased(e); self.types.add(Ty::Future(e, false)) }
+            Ty::Held(e) => { let e = self.erased(e); self.types.add(Ty::Held(e)) }
             Ty::Adt(a, args) => { let args = args.into_iter().map(|t| self.erased(t)).collect(); self.types.add(Ty::Adt(a, args)) }
             Ty::Dyn(bs) => { let bs = bs.iter().map(|b| b.map(&mut |t| Some(self.erased(t))).unwrap()).collect(); self.mk_dyn(bs) }
             _ => t,
@@ -1895,6 +1933,7 @@ impl Checker {
         }
         if Some(tr) == self.special.region && matches!(self.types.get(t), Ty::Region(_)) { return Some(Conf::Builtin(vec![])); }
         if tr == self.lang.iterator && let Ty::Gen(_, item) = *self.types.get(t) { return Some(Conf::Builtin(vec![item])); }
+        if tr == self.lang.suspend { return (!self.has_refs(t)).then(|| Conf::Builtin(vec![])); }
         if self.types.is_num(t) && (tr == self.lang.neg || targs == [t] && self.lang.ops.contains(&tr)) {
             let sign = !matches!(self.types.get(t), Ty::Int(k) if !k.signed());
             if (tr != self.lang.neg || sign) && !(self.types.is_float(t) && tr == self.lang.ops[4]) { return Some(Conf::Builtin(vec![t])); }
@@ -2093,6 +2132,8 @@ impl Checker {
                 format!("fn({}) -> {}", p.join(", "), self.tname(c.ret))
             }
             Ty::Gen(_, i) => format!("generador de {}", self.tname(*i)),
+            Ty::Future(e, _) => format!("Future<{}>", self.tname(*e)),
+            Ty::Held(e) => self.tname(*e),
             Ty::Resource(n) => (*n).into(),
             Ty::Region(0) => "una región".into(),
             Ty::Region(k) => self.regions[*k as usize - 1].clone(),
@@ -2122,6 +2163,9 @@ impl Checker {
                 Ty::Region(_) => TyDef::Region,
                 Ty::Adt(a, args) if Some(a) == self.special.regional => TyDef::Regional(self.array(args[0])),
                 Ty::Adt(a, args) if Some(a) == self.special.shared => TyDef::Shared(args[0]),
+                Ty::Adt(a, args) if Some(a) == self.special.common => TyDef::Common(args[0]),
+                Ty::Future(e, _) => TyDef::Future(e),
+                Ty::Held(e) => TyDef::Held(e),
                 Ty::Adt(a, args) if let Some(cols) = self.columns(i as T) => {
                     let Ty::Adt(row, _) = *self.types.get(args[0]) else { unreachable!() };
                     let AdtBody::Struct(fs) = &self.adts[row].decl.clone().body else { unreachable!() };
@@ -2158,14 +2202,14 @@ impl Checker {
         while let Some(t) = stack.pop() {
             if std::mem::replace(&mut used[t as usize], true) { continue; }
             match &out[t as usize] {
-                TyDef::Array(e) | TyDef::Gen { item: e, .. } | TyDef::Regional(e) | TyDef::Shared(e) => stack.push(*e),
+                TyDef::Array(e) | TyDef::Gen { item: e, .. } | TyDef::Regional(e) | TyDef::Shared(e) | TyDef::Future(e) | TyDef::Common(e) | TyDef::Held(e) => stack.push(*e),
                 TyDef::Struct { fields, .. } => stack.extend(fields.iter().map(|f| f.1)),
                 TyDef::Enum { variants, .. } => stack.extend(variants.iter().flat_map(|v| v.1.iter().copied())),
                 TyDef::Closure { caps, .. } => stack.extend(caps.iter().map(|c| c.2)),
                 _ => {}
             }
         }
-        for (d, u) in out.iter_mut().zip(used) { if !u && matches!(d, TyDef::Array(_) | TyDef::Struct { .. } | TyDef::Enum { .. } | TyDef::Closure { .. } | TyDef::Gen { .. } | TyDef::Regional(_) | TyDef::Shared(_)) { *d = TyDef::Unit; } }
+        for (d, u) in out.iter_mut().zip(used) { if !u && matches!(d, TyDef::Array(_) | TyDef::Struct { .. } | TyDef::Enum { .. } | TyDef::Closure { .. } | TyDef::Gen { .. } | TyDef::Regional(_) | TyDef::Shared(_) | TyDef::Future(_) | TyDef::Common(_) | TyDef::Held(_)) { *d = TyDef::Unit; } }
         out
     }
 }

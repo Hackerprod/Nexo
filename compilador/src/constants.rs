@@ -71,7 +71,7 @@ fn literal(p: &Program, f: F, v: &Lit) -> Func {
     let o = b.put(v, old.ret);
     b.code.push(Inst::Ret(o));
     let at = old.locs.first().copied().unwrap_or_default();
-    Func { name: old.name.clone(), params: 0, ret: old.ret, locs: vec![at; b.code.len()], locals: b.locals, code: b.code, generator: None }
+    Func { name: old.name.clone(), params: 0, ret: old.ret, locs: vec![at; b.code.len()], locals: b.locals, code: b.code, generator: None, task: None }
 }
 struct Build<'p> { p: &'p Program, locals: Vec<Local>, code: Vec<Inst>, /** Locales ya vacíos, para no gastar uno por elemento. */ spare: Vec<L> }
 impl Build<'_> {

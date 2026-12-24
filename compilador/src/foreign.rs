@@ -108,6 +108,7 @@ impl Checker {
             return Err(self.diag(m, s, "NX-E1602", format!("una función de C no puede devolver `{}`", self.tname(ret))));
         }
         if d.free.is_some() && self.option_of(ret).unwrap_or(ret) != STRING { return Err(self.diag(m, d.name.span, "NX-E1602", "`@free` libera el texto que devuelve la función: solo va con `String`")); }
+        if d.is_async { return Err(self.diag(m, d.name.span, "NX-E1602", "una función de C no es `async`")); }
         if d.is_gen { return Err(self.diag(m, d.name.span, "NX-E1602", "una función de C no es un generador")); }
         Ok(())
     }

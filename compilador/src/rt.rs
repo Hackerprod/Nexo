@@ -227,6 +227,23 @@ externs! {
     };
     // Un número distinto para cada arena.
     "arena_tag" => |_, h| { h.arenas += 1; Ext::Int(h.arenas) };
+    // El reparto de tareas: `std/task.n`.
+    "task_open" => |_, h| Ext::Bool(h.tasks.open());
+    "task_close" => |_, h| { h.tasks.close(); Ext::Unit };
+    "task_new" => |_, h| Ext::Int(h.tasks.new_task());
+    "task_free" => |a, h| { h.tasks.free(i(a, 0)); Ext::Unit };
+    "task_next" => |_, h| Ext::Int(h.tasks.next());
+    "task_enter" => |a, h| Ext::Int(h.tasks.enter(i(a, 0)));
+    "task_current" => |_, h| Ext::Int(h.tasks.current());
+    "task_state" => |a, h| Ext::Int(h.tasks.state(i(a, 0)));
+    "task_end" => |a, h| { h.tasks.end(i(a, 0), i(a, 1)); Ext::Unit };
+    "task_stop" => |a, h| { h.tasks.stop(i(a, 0)); Ext::Unit };
+    "task_stopped" => |a, h| Ext::Bool(h.tasks.stopped(i(a, 0)));
+    "task_stopping" => |_, h| { let id = h.tasks.current(); Ext::Bool(h.tasks.stopped(id)) };
+    "task_watch" => |a, h| { h.tasks.watch(i(a, 0)); Ext::Unit };
+    "task_wake" => |a, h| { h.tasks.wake(i(a, 0)); Ext::Unit };
+    "task_alarm" => |a, h| { h.tasks.alarm(i(a, 0)); Ext::Unit };
+    "task_clock" => |_, h| Ext::Int(h.tasks.clock());
     "time_ticks" => |_, h| Ext::Int(h.started.elapsed().as_nanos() as i64);
     // Archivos. Cada una abre y cierra dentro de la llamada.
     "fs_read_text" => |a, h| { let r = read_text(s(a, 0)).map(|t| string(&t)); h.noted(a, 0, r, 1) };
@@ -497,6 +514,7 @@ pub struct Host {
     exit: (i64, bool),
     /// Se puede usar la red.
     pub online: bool,
+    tasks: crate::tasks::Tasks,
 }
 
 enum OpenFile {
@@ -551,6 +569,7 @@ impl Host {
             mocks_open: Vec::new(),
             mock_used: [0; 4],
             started: Instant::now(),
+            tasks: Default::default(),
             arenas: 0,
             last: (0, String::new()),
             exit: (1, false),

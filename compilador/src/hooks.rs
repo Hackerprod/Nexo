@@ -6,7 +6,7 @@ use crate::ast::AdtBody;
 use crate::check::*;
 use crate::dynamic::What;
 use crate::ir::*;
-use crate::own::Node;
+use crate::own::{At, Node, Promise};
 use crate::types::*;
 use std::collections::{HashMap, HashSet};
 
@@ -41,7 +41,7 @@ impl Build {
     fn int(&mut self, v: i128) -> L { let l = self.local(I64); self.emit(Inst::Const(l, Const::Int(v))); l }
     fn text(&mut self, s: &str) -> Place { let l = self.local(STRING); self.emit(Inst::Const(l, Const::Str(s.into()))); Place::local(l) }
     pub fn finish(self, name: String) -> Func {
-        Func { name, params: self.params, ret: self.ret, locs: vec![Loc::default(); self.code.len()], locals: self.locals, code: self.code, generator: None }
+        Func { name, params: self.params, ret: self.ret, locs: vec![Loc::default(); self.code.len()], locals: self.locals, code: self.code, generator: None, task: None }
     }
 }
 pub fn part(p: &Place, x: Proj) -> Place { let mut p = p.clone(); p.proj.push(x); p }
@@ -91,6 +91,7 @@ impl Checker {
             (Proj::Payload(v, _), Ty::Dyn(_)) => self.variants(t)[*v as usize],
             (Proj::Payload(v, i), Ty::Adt(a, args)) => self.parts(a, &args, *v as usize)[*i as usize],
             (Proj::Field(i), Ty::Closure(c)) => self.closures[c].caps[*i as usize].2,
+            (Proj::Field(0), Ty::Held(t)) => t,
             (Proj::Field(i), Ty::Gen(f, _)) => self.funcs[f as usize].as_ref().map_or(UNIT, |f| f.locals[*i as usize].ty),
             (x, t) => unreachable!("proyección {x:?} de {t:?}"),
         }
@@ -115,6 +116,25 @@ impl Checker {
     pub fn closes(&mut self, t: T) -> bool {
         let r = self.lang.resource;
         matches!(self.types.get(t), Ty::Adt(..)) && matches!(self.conforms(t, r, &[]), Some(Conf::Impl(..)))
+    }
+
+    fn is_group(&self, t: T) -> bool { matches!(self.types.get(t), Ty::Adt(a, _) if Some(*a) == self.special.group) }
+    /// Hace para cada función `async` lo que suelta su marco si se deja a medias. Dice si faltaba alguna.
+    pub fn make_closers(&mut self) -> bool {
+        let mut new = false;
+        for f in 0..self.funcs.len() {
+            if !self.funcs[f].as_ref().is_some_and(|x| x.task.is_some_and(|t| t.closer.is_none())) { continue; }
+            new = true;
+            let t = self.types.add(Ty::Gen(f as F, UNIT));
+            let name = format!("{}.soltar", self.funcs[f].as_ref().unwrap().name);
+            let b = self.make_close(t);
+            let id = self.funcs.len() as F;
+            self.hooks.done.insert(id);
+            self.funcs.push(Some(b.finish(name)));
+            for (w, m) in self.late.remove(&(f as F)).unwrap_or_default() { self.promises.push(Promise { who: Node::Made(id), mask: crate::own::mask(Some(&w)), at: At::With(m, w) }); }
+            self.funcs[f].as_mut().unwrap().task.as_mut().unwrap().closer = Some(id);
+        }
+        new
     }
 
     /// Una entrada que pasa a texto el error de `Main` y lo cierra: así se muestra como su tipo diga.
@@ -168,6 +188,8 @@ impl Checker {
     }
     fn custom(&mut self, h: Hook, t: T, seen: &mut HashSet<T>) -> bool {
         if self.is_dyn(t) { return matches!(h, Hook::Close | Hook::Format | Hook::Print); }
+        // Lo que lleve dentro lo suelta quien lo hizo: `Drop` sabe encontrarlo.
+        if let Ty::Future(..) = self.types.get(t) { return h == Hook::Close; }
         if !seen.insert(t) { return false; }
         if self.direct(h, t).is_some() { return true; }
         if let Ty::Array(e) = *self.types.get(t) { return self.custom(h, e, seen); }
@@ -177,6 +199,7 @@ impl Checker {
     /// La función que hace `h` sobre `t`, o `None` si basta con la del lenguaje.
     pub fn hook(&mut self, h: Hook, t: T) -> Option<F> {
         if self.is_dyn(t) && h != Hook::Print { return Some(self.dispatch(t, What::Hook(h))); }
+        if let Ty::Future(..) = self.types.get(t) { return None; }
         if let Some(f) = self.hooks.made.get(&(h, t)) { return *f; }
         if !self.custom(h, t, &mut HashSet::new()) { self.hooks.made.insert((h, t), None); return None; }
         if !matches!(h, Hook::Close | Hook::Print) && let Some(f) = self.direct(h, t) { self.hooks.made.insert((h, t), Some(f)); return Some(f); }
@@ -243,7 +266,11 @@ impl Checker {
             self.close_piece(&mut b, part(&items, Proj::Index(num(n))), e);
             b.emit(Inst::Jump(top));
             b.land(out);
-        } else { self.by_variant(&mut b, t, Hook::Close, |s, b, _, ps| for (x, t) in ps.into_iter().rev() { s.close_piece(b, part(&Place::local(0), x), t); }); }
+        } else { self.by_variant(&mut b, t, Hook::Close, |s, b, _, ps| {
+            // En el marco de una función `async`, primero las tareas: usan lo demás.
+            let (tasks, rest): (Vec<_>, Vec<_>) = ps.into_iter().partition(|p| s.is_group(p.1));
+            for (x, t) in tasks.into_iter().rev().chain(rest.into_iter().rev()) { s.close_piece(b, part(&Place::local(0), x), t); }
+        }); }
         b.emit(Inst::Drop(me));
         b.land(dead);
         b.ret(Opnd::Const(Const::Unit));
@@ -414,7 +441,7 @@ impl Checker {
             let short = &d.name.name;
             let (head, names) = match &d.body {
                 AdtBody::Struct(fs) => (format!("{short}("), fs.iter().map(|f| format!("{}: ", f.name.name)).collect::<Vec<_>>()),
-                AdtBody::Enum(vs) => (format!("{}{}{}", if a == s.option || a == s.result { String::new() } else { format!("{short}.") }, vs[v].name.name, if ps.is_empty() { "" } else { "(" }), vec![String::new(); ps.len()]),
+                AdtBody::Enum(vs) => (format!("{}{}{}", if a == s.option || a == s.result || Some(a) == s.special.outcome { String::new() } else { format!("{short}.") }, vs[v].name.name, if ps.is_empty() { "" } else { "(" }), vec![String::new(); ps.len()]),
                 AdtBody::Handle(_) => unreachable!("formato"),
             };
             let close = !ps.is_empty() || !s.adts[a].is_enum();
@@ -455,7 +482,7 @@ pub fn prune(f: &mut Func, drops: &mut dyn FnMut(T) -> bool) {
         let set = |s: &mut Vec<u64>, l: L, on: bool| if let Some(k) = ids.get(&l) { if on { s[k / 64] |= 1 << (k % 64) } else { s[k / 64] &= !(1 << (k % 64)) } };
         i.moves(&mut |l| if owns[l as usize] { set(&mut s, l, false); });
         match i {
-            Inst::Drop(p) | Inst::Take(_, p) if p.proj.is_empty() && owns[p.base as usize] => set(&mut s, p.base, false),
+            Inst::Drop(p) | Inst::Take(_, p) | Inst::Finish(_, p) if p.proj.is_empty() && owns[p.base as usize] => set(&mut s, p.base, false),
             _ => {}
         }
         if let Some(l) = i.dst() { set(&mut s, l, true); }

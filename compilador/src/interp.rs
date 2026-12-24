@@ -91,6 +91,10 @@ struct Machine<'p, 'h> {
     frames: usize,
     /// La sesión de consola se paró en un `Yield`: el tipo de lo que entregó.
     paused: Option<T>,
+    /// El trabajo de cada tarea que no está avanzando.
+    tasks: HashMap<i64, V>,
+    /// Donde va el resultado de lo que no da nada.
+    sink: Box<V>,
 }
 
 /// Valor ya calculado.
@@ -109,7 +113,7 @@ pub fn evaluate(p: &Program, f: F) -> Result<Lit, Failed> {
         p,
         drops: (0..p.types.len()).map(|t| p.needs_drop(t as T)).collect(),
         resources: false,
-        host: &mut host, strings: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: CONST_FUEL, frames: CONST_FRAMES, paused: None,
+        host: &mut host, strings: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: CONST_FUEL, frames: CONST_FRAMES, paused: None, tasks: HashMap::new(), sink: Box::new(V::Nil),
     };
     let (mut result, mut at) = (V::Nil, Loc::default());
     let r = m.execute(f, &mut result, &mut at, &mut vec![]);
@@ -134,7 +138,7 @@ pub fn run(p: &Program, host: &mut Host) -> i32 {
         p,
         drops: (0..p.types.len()).map(|t| p.needs_drop(t as T)).collect(),
         resources: p.types.iter().any(|t| matches!(t, TyDef::Resource(_))),
-        host, strings: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: u64::MAX, frames: MAX_FRAMES, paused: None,
+        host, strings: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: u64::MAX, frames: MAX_FRAMES, paused: None, tasks: HashMap::new(), sink: Box::new(V::Nil),
     };
     let (mut result, mut at) = (V::Nil, Loc::default());
     let mut stack = vec![];
@@ -205,7 +209,7 @@ pub fn resume(p: &Program, host: &mut Host, slots: &mut Slots, vars: &[L], keep:
         p,
         drops: (0..p.types.len()).map(|t| p.needs_drop(t as T)).collect(),
         resources: p.types.iter().any(|t| matches!(t, TyDef::Resource(_))),
-        host, strings: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: u64::MAX - 1, frames: MAX_FRAMES, paused: None,
+        host, strings: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: u64::MAX - 1, frames: MAX_FRAMES, paused: None, tasks: HashMap::new(), sink: Box::new(V::Nil),
     };
     for (l, slot) in vars.iter().zip(&slots.0) {
         let t = main.locals[*l as usize].ty;
@@ -265,6 +269,7 @@ impl<'p> Machine<'p, '_> {
             (V::A(items), TyDef::Array(e)) => for v in items.iter_mut() { f(*e, v); },
             // SAFETY: nadie más mira dentro mientras se recorre.
             (V::C(x), TyDef::Shared(e)) => f(*e, unsafe { &mut *x.get() }),
+            (V::C(x), TyDef::Common(e)) => f(*e, unsafe { &mut *child(&mut *x.get(), 0) }),
             (V::G(items), _) => for (i, v) in items.iter_mut().enumerate() { if !matches!(v, V::P(_)) { f(self.field(t, 0, i), v); } },
             (V::E(tag, items), _) => for (i, v) in items.iter_mut().enumerate() { f(self.field(t, *tag, i), v); },
             (V::Gen(g), _) => {
@@ -279,7 +284,7 @@ impl<'p> Machine<'p, '_> {
         seen.push(t);
         match self.def(t) {
             TyDef::Gen { .. } => true,
-            TyDef::Array(e) | TyDef::Shared(e) => self.holds_gen(*e, seen),
+            TyDef::Array(e) | TyDef::Shared(e) | TyDef::Common(e) => self.holds_gen(*e, seen),
             TyDef::Struct { fields, .. } => fields.iter().any(|f| self.holds_gen(f.1, seen)),
             TyDef::Enum { variants, .. } => variants.iter().flat_map(|v| &v.1).any(|t| self.holds_gen(*t, seen)),
             TyDef::Closure { caps, .. } => caps.iter().any(|c| c.1 == CapMode::Own && self.holds_gen(c.2, seen)),
@@ -442,6 +447,18 @@ impl<'p> Machine<'p, '_> {
                 }
                 Inst::Drop(p) => {
                     let (from, t) = self.place(&f, func, p)?;
+                    if let TyDef::Future(_) = self.def(t) {
+                        // Lo suelta la función que lo hizo.
+                        let V::Gen(g) = (unsafe { &*from }) else { continue };
+                        let closer = self.p.funcs[g.func as usize].task.and_then(|t| t.closer).expect("quien suelta un futuro");
+                        if stack.len() >= self.frames { return self.too_deep(); }
+                        let sink: *mut V = &mut *self.sink;
+                        let next = self.frame(closer, sink);
+                        for i in 0..self.p.funcs[closer as usize].locals.len() { unsafe { *next.locals.add(i) = if i == 0 { V::P(from) } else { V::Nil } } }
+                        stack.push(std::mem::replace(&mut f, next));
+                        func = &self.p.funcs[closer as usize];
+                        continue;
+                    }
                     if self.drops[t as usize] { let v = unsafe { std::mem::replace(&mut *from, V::Nil) }; self.drop(v, t); }
                 }
                 Inst::Bin(d, op, a, b, t) => {
@@ -499,6 +516,11 @@ impl<'p> Machine<'p, '_> {
                         set!(d, V::C(Rc::new(UnsafeCell::new(v))));
                         continue;
                     }
+                    if let TyDef::Common(e) = self.def(ty(d)) {
+                        let v = V::G(Box::new([self.val(&f, func, &ops[0], *e), V::I(0)]));
+                        set!(d, V::C(Rc::new(UnsafeCell::new(v))));
+                        continue;
+                    }
                     let TyDef::Struct { fields, .. } = self.def(ty(d)) else { unreachable!("MakeStruct") };
                     let v = ops.iter().zip(fields).map(|(o, (_, t))| self.val(&f, func, o, *t)).collect();
                     set!(d, V::G(v))
@@ -525,6 +547,49 @@ impl<'p> Machine<'p, '_> {
                     let mut locals: Box<[V]> = target.locals.iter().map(|_| V::Nil).collect();
                     for (i, a) in args.iter().enumerate() { locals[i] = self.arg(&f, func, a, target.locals[i].ty)?; }
                     set!(d, V::Gen(Box::new(GenFrame { func: *body, pc: 0, done: false, busy: false, locals })))
+                }
+                Inst::MakeFuture(d, body, args) => {
+                    let target = &self.p.funcs[*body as usize];
+                    let mut locals: Box<[V]> = target.locals.iter().map(|_| V::Nil).collect();
+                    for (i, a) in args.iter().enumerate() { locals[i] = self.arg(&f, func, a, target.locals[i].ty)?; }
+                    set!(d, V::Gen(Box::new(GenFrame { func: *body, pc: 0, done: false, busy: false, locals })))
+                }
+                Inst::Poll(d, p) => {
+                    let (place, _) = self.place(&f, func, p)?;
+                    let V::Gen(g) = (unsafe { &mut *place }) else { unreachable!("futuro vacío") };
+                    if g.done { set!(d, truth(false)); continue; }
+                    if stack.len() >= self.frames { return self.too_deep(); }
+                    let next = Frame { func: g.func, pc: g.pc, locals: g.locals.as_mut_ptr(), dest: l(d), gen_: &mut **g, chunk: 0, top: 0 };
+                    func = &self.p.funcs[g.func as usize];
+                    g.busy = true;
+                    stack.push(std::mem::replace(&mut f, next));
+                }
+                Inst::Finish(d, p) => {
+                    let (place, _) = self.place(&f, func, p)?;
+                    let V::Gen(mut g) = (unsafe { std::mem::replace(&mut *place, V::Nil) }) else { unreachable!("futuro vacío") };
+                    let at = self.p.funcs[g.func as usize].task.expect("futuro").result as usize;
+                    let v = std::mem::replace(&mut g.locals[at], V::Nil);
+                    set!(d, if let TyDef::Unit = self.def(ty(d)) { V::I(0) } else { v })
+                }
+                Inst::Keep(id, o) => {
+                    let id = int(&self.val(&f, func, id, 0));
+                    let t = self.opnd_type(func, o);
+                    let v = self.val(&f, func, o, t);
+                    self.tasks.insert(id, v);
+                }
+                Inst::Fetch(d, id) => {
+                    let id = int(&self.val(&f, func, id, 0));
+                    let v = self.tasks.remove(&id).unwrap_or(V::Nil);
+                    set!(d, v)
+                }
+                Inst::Runs(..) => {}
+                Inst::Lock(d, p) => {
+                    let V::C(x) = at!(p) else { unreachable!("Lock") };
+                    let V::G(parts) = (unsafe { &mut *x.get() }) else { unreachable!("Lock") };
+                    if int(&parts[1]) != 0 { return fail("este `Mutex` ya está abierto aquí"); }
+                    parts[1] = V::I(1);
+                    let v = V::C(x.clone());
+                    set!(d, v)
                 }
                 Inst::Live(d, p) => { let v = truth(!matches!(at!(p), V::Nil)); set!(d, v) }
                 Inst::Tag(d, p) => {
@@ -644,7 +709,7 @@ impl<'p> Machine<'p, '_> {
                     let v = if f.gen_.is_null() { self.val(&f, func, o, func.ret) } else {
                         // SAFETY: el generador sigue en su lugar; quien llamó lo tiene prestado.
                         unsafe { ((*f.gen_).done, (*f.gen_).busy) = (true, false) }
-                        V::E(0, Box::default())
+                        if func.task.is_some() { V::I(0) } else { V::E(0, Box::default()) }
                     };
                     self.release(&f);
                     unsafe { *f.dest = v }
@@ -661,7 +726,7 @@ impl<'p> Machine<'p, '_> {
                 }
                 Inst::Yield(o) => {
                     let v = self.val(&f, func, o, func.generator.unwrap_or(func.ret));
-                    unsafe { ((*f.gen_).pc, (*f.gen_).busy) = (f.pc, false); *f.dest = V::E(1, Box::new([v])) }
+                    unsafe { ((*f.gen_).pc, (*f.gen_).busy) = (f.pc, false); *f.dest = if func.task.is_some() { V::I(1) } else { V::E(1, Box::new([v])) } }
                     f = stack.pop().expect("generador sin quien lo reanude");
                     func = &self.p.funcs[f.func as usize];
                 }
@@ -733,6 +798,7 @@ impl<'p> Machine<'p, '_> {
                     (unsafe { deref(child(v, *i)) }, variants[*tag as usize].1[*i as usize])
                 }
                 (Proj::Field(0), TyDef::Regional(a)) => (child(v, 0), *a),
+                (Proj::Field(0), TyDef::Held(e)) => { let V::C(x) = v else { unreachable!("Held") }; (child(unsafe { &mut *x.get() }, 0), *e) }
                 (Proj::Field(0), TyDef::Shared(e)) => { let V::C(x) = v else { unreachable!("Shared") }; (x.get(), *e) }
                 (Proj::Index(o) | Proj::At(o), TyDef::Array(e)) => {
                     let index = match o {
@@ -930,7 +996,7 @@ impl<'p> Machine<'p, '_> {
             (V::E(tag, items), TyDef::Enum { name, variants, .. }) => {
                 let (variant, types) = &variants[*tag as usize];
                 let short = short_name(name);
-                if !matches!(short, "Option" | "Result") { let _ = write!(o, "{short}."); }
+                if !matches!(short, "Option" | "Result" | "TaskOutcome") { let _ = write!(o, "{short}."); }
                 o.push_str(variant);
                 if types.is_empty() { return; }
                 o.push('(');
@@ -946,10 +1012,13 @@ impl<'p> Machine<'p, '_> {
 
     /// Suelta un valor. Con recursos, en el orden de la IR: lo último declarado, primero.
     fn drop(&mut self, v: V, t: T) {
-        if !self.resources || !self.drops[t as usize] { return; }
+        // Un `Mutex` abierto se cierra aunque no haya nada más que hacer.
+        if !self.drops[t as usize] || !self.resources && !matches!(self.def(t), TyDef::Held(_)) { return; }
         match (v, self.def(t)) {
             (V::R(id, tag), TyDef::Resource(kind)) if id != 0 => rt::drop_resource(kind, id, tag, self.host),
             (V::A(items), TyDef::Array(e)) => for v in items.into_iter().rev() { self.drop(v, *e); },
+            (V::C(x), TyDef::Common(e)) => if let Some(x) = Rc::into_inner(x) && let V::G(parts) = x.into_inner() { for v in parts.into_iter().take(1) { self.drop(v, *e); } },
+            (V::C(x), TyDef::Held(e)) => { if let V::G(parts) = unsafe { &mut *x.get() } { parts[1] = V::I(0); } if let Some(x) = Rc::into_inner(x) && let V::G(parts) = x.into_inner() { for v in parts.into_iter().take(1) { self.drop(v, *e); } } }
             (V::C(x), TyDef::Shared(e)) => if let Some(x) = Rc::into_inner(x) { self.drop(x.into_inner(), *e); },
             (V::G(items), TyDef::Regional(a)) => if let Some(v) = items.into_iter().next() { self.drop(v, *a); },
             (V::G(items), TyDef::Struct { .. } | TyDef::Closure { .. }) => {

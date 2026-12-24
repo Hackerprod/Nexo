@@ -56,6 +56,7 @@ pub fn cause(c: &mut Checker, locals: &[Local], i: &Inst, e: u8) -> Option<Cause
             is("unshare", "copia lo compartido si lo tiene alguien más", "copiar lo compartido si lo tiene alguien más", Estimated, flat.then_some(1))
         }
         Inst::MakeGen(..) => is("new_generator", "crea un generador", "crear un generador", Verified, Some(1)),
+        Inst::MakeFuture(..) => is("new_future", "guarda una llamada `async` para hacerla después", "guardar una llamada `async` para hacerla después", Verified, Some(1)),
         Inst::Copy(l, _) => {
             // Copiar una lista de valores sueltos es un solo bloque.
             let flat = matches!(c.types.get(locals[*l as usize].ty).clone(), Ty::Array(x) if !own::deep(c, x));
@@ -67,6 +68,8 @@ pub fn cause(c: &mut Checker, locals: &[Local], i: &Inst, e: u8) -> Option<Cause
             _ => is("library_text", "crea un texto", "crear un texto", Estimated, None),
         },
         Inst::CallC(..) => is("foreign", "llama a una función de C, y no se sabe qué hace", "", Unknown, None),
+        Inst::Runs(..) => is("unknown_async", "hace un `Future` recibido, y no se sabe qué hace", "", Unknown, None),
+        Inst::Drop(p) if { let t = c.place_ty(locals, p); matches!(c.types.get(t), Ty::Future(..)) } => is("unknown_async", "suelta un `Future` a medias, y no se sabe qué cierra", "", Unknown, None),
         Inst::Drop(_) => is("foreign", "cierra algo de una librería de C, y no se sabe qué hace", "", Unknown, None),
         _ => is("other", does(ALLOC), "reservar memoria", Estimated, None),
     }

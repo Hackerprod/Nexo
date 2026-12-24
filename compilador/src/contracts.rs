@@ -28,7 +28,7 @@ pub fn add(file: u32, src: &str) -> R<Added> {
         text += " with unrestricted";
         from = at;
         names.push(f.name.clone());
-        f.with = Some(With { items: vec![Ident { name: "unrestricted".into(), span: f.span }], span: f.span });
+        f.with = Some(With { items: vec![Ident { name: "unrestricted".into(), span: f.span }], ops: vec![], span: f.span });
     }
     text += &src[from..];
     // Lo escrito es lo leído más esos contratos.

@@ -177,6 +177,7 @@ impl Lower<'_> {
             ExprKind::Access(Mode::Edit, _) => bad(e.span, "no puede modificar nada con `edit`"),
             ExprKind::Access(Mode::Move, _) => bad(e.span, "no puede llevarse nada con `move`"),
             ExprKind::Try(_) => bad(e.span, "`?` saldría de la función"),
+            ExprKind::Await(_) => bad(e.span, "`await` se para a esperar"),
             ExprKind::Call(f, args) => {
                 if matches!(&f.kind, ExprKind::Name(n) if n == "Drop" && self.var(n).is_none()) { return bad(e.span, "no puede soltar un valor"); }
                 self.guard_shape(f)?;

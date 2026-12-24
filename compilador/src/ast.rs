@@ -48,6 +48,8 @@ pub struct FnDecl {
     pub name: Ident,
     pub public: bool,
     pub is_gen: bool,
+    /// Llamarla no ejecuta nada: da un `Future` que alguien tiene que esperar con `await`.
+    pub is_async: bool,
     pub generics: Vec<Generic>,
     /// Si el primero se llama `self`, su tipo es `None`.
     pub params: Vec<Param>,
@@ -75,9 +77,10 @@ pub struct TestSpec {
     pub span: Span,
 }
 
-/// Lo que se promete no hacer al llamar.
+/// Lo que se promete no hacer al llamar, o al ejecutarse si es `async`. `ops`: lo que promete cada
+/// operación de un futuro, si se escribió con llaves; la de `resume` está también en `items`.
 #[derive(Clone, Debug)]
-pub struct With { pub items: Vec<Ident>, pub span: Span }
+pub struct With { pub items: Vec<Ident>, pub ops: Vec<(Ident, Vec<Ident>)>, pub span: Span }
 
 #[derive(Clone, Debug)]
 pub struct Field { pub name: Ident, pub public: bool, pub ty: Type }
@@ -164,6 +167,7 @@ pub enum ExprKind {
     /// `edit e` / `move e`.
     Access(Mode, Box<Expr>),
     Try(Box<Expr>),
+    Await(Box<Expr>),
     Neg(Box<Expr>),
     Not(Box<Expr>),
     /// Con el lugar del signo.
@@ -208,8 +212,8 @@ pub enum StmtKind {
     Break,
     Continue,
     Match(Expr, Vec<Arm>),
-    /// `region r(capacity: bytes) { … }`
-    Region { name: Ident, capacity: Expr, body: Block },
+    /// `region r(capacity: bytes, executor: local) { … }`
+    Region { name: Ident, capacity: Expr, executor: Option<Ident>, body: Block },
     /// `with x.Preparar() as y { … }`
     Guard { value: Expr, name: Ident, body: Block },
     Block(Block),
