@@ -75,6 +75,11 @@ CUMPLE: pasan todos sus programas. PARCIAL: pasa una parte. FALTA: no pasa ningu
 | D16 | `Slice<T>` mira una lista, un `Array` o una parte sin copiarla, y nadie cambia lo que mira mientras exista | CUMPLE | `d16_slice` `d16_slice_async` `d16_slice_fuera` `d16_slice_cambiar_lo_que_mira` `d16_slice_de_temporal` `d16_slice_en_campo` `d16_slice_en_lista` `d16_slice_solo_lee` `d16_slice_dos_partes` `d16_slice_en_trabajo` |
 | D16 R06 y D13 §6 | Una función devuelve una vista, y un struct, un enum, un `Option`, una lista, un mapa o una closure la guardan, sin que dure más que lo que mira | CUMPLE | `d16_vista_que_sale` `d16_vistas_como_claves` `d16_vista_de_lo_que_acaba` `d16_vista_publica_sin_from` `d16_vista_guardada_sin_retains` `d16_closure_que_mira_una_vista` `d16_clave_de_mapa_que_acaba` `d16_vista_de_copia` `d16_vista_por_ramas` `d16_vista_de_una_rama` `d16_vista_de_un_caso` `d16_vista_de_lo_que_da_una_rama` |
 | D16 R06 y D13 §6 | Mientras alguien la tenga, lo que mira no se cambia; y por una vista guardada solo se lee | CUMPLE | `d16_vista_devuelta_y_cambiar` `d16_vista_de_vista_y_cambiar` `d16_vista_devuelta_de_edit` `d16_vista_copiada_y_cambiar` `d16_vista_guardada_solo_lee` `d16_vista_en_lista_solo_lee` `d16_vista_en_option_solo_lee` `d16_closure_que_da_su_vista` `d16_trabajo_que_da_vista` `d16_vista_y_entregar` `d16_vista_y_edit_a_la_vez` |
+| D16 R06 y P03 | `var s: Slice<T> = edit xs[a..<b];` guarda en una variable una vista que cambia los elementos, sin copiar ni reservar, de una lista, un campo, un `Array`, un bloque u otra vista | CUMPLE | `d16_editable` `d16_editable_async` `d16_editable_fuera` `d16_editable_de_sitios` `d16_editable_con_let` `d16_editable_sin_tipo` `d16_editable_de_let` |
+| D16 R06 y P03 | Mientras existe, lo que mira no se lee ni se cambia por otro lado: ni crece, ni se vacía, ni se entrega, ni se suelta, ni va a una tarea | CUMPLE | `d16_editable_leer_la_lista` `d16_editable_crecer` `d16_editable_vaciar` `d16_editable_quitar` `d16_editable_reasignar` `d16_editable_entregar` `d16_editable_soltar` `d16_editable_despues_de_leer` `d16_editable_de_un_campo` `d16_editable_de_un_elemento` `d16_editable_sacar_de_sitios` `d16_editable_en_closure` `d16_editable_a_una_tarea` |
+| D16 R06 y P03 | Dos vistas de lo mismo no conviven si una cambia, estén o no separadas sus partes | CUMPLE | `d16_editable_solapadas` `d16_editable_dos_partes` `d16_editable_y_otra_que_lee` `d16_editable_otra_dentro` `d16_editable_y_su_copia` `d16_editable_dos_argumentos` `d16_editable_dos_tareas` |
+| D16 R06 y P03 | No se duplica ni se cambia por otra: copiada, entregada, guardada o devuelta, solo lee | CUMPLE | `d16_editable_copiada` `d16_editable_movida` `d16_editable_guardada_solo_lee` `d16_editable_en_struct` `d16_editable_en_option` `d16_editable_en_lista` `d16_editable_devuelta` `d16_editable_devuelta_y_cambiar` `d16_editable_closure_que_copia` `d16_editable_otra_de_leer` `d16_editable_mira_otra_cosa` `d16_editable_cambiada_por_otra` |
+| D16 R06, D13 §6 y D12 §9 | No dura más que lo que mira, ni sigue abierta mientras se espera o se entrega un valor | CUMPLE | `d16_editable_sin_from` `d16_editable_de_lo_que_acaba` `d16_editable_de_un_bloque` `d16_editable_al_esperar` `d16_editable_en_generador` |
 | D16 R06 y D13 §6 | No la guarda lo que puede durar más que ella: `Mutex`, `dyn`, un generador, un trabajo que la hace de algo suyo | CUMPLE | `d16_generador_de_vistas` `d16_vista_en_mutex` `d16_trabajo_que_da_vista_suya` `d16_vista_en_dyn` |
 
 ## F2: compilación, herramientas y Python
@@ -487,7 +492,6 @@ pide algo mantenido y auditado que no existe.
 
 | Qué | Por qué |
 |---|---|
-| Una variable que mira una parte para cambiarla | No hay: `let s: Slice<T>` solo lee, y para cambiar se llama a una función con `edit xs[a..<b]`. D15 y D16 no fijan cómo se escribiría |
 | `add_proven` (D07) | No existe. Si se añade, tendrá que exigir una prueba, no una afirmación |
 | Dos revisores del corpus de F0, comprensión de los mensajes y aprobar F1 | Lo hacen personas. Pendiente |
 
@@ -503,10 +507,30 @@ mapa pueden llevar algo prestado. Los programas E25, E25b, E26, E26b, C46, C47 y
 - Un método de un trait que da un `T` o un tipo asociado puede dar, sin escribirlo, lo que ya tenían prestado los que recibe: un
   iterador da trozos de la lista que él mira. Si presta lo de dentro de uno de ellos, lo tiene que decir el trait. Un bloque de
   `std.mem` es la excepción: se da vacío.
-- Por una vista solo cambia los elementos quien la recibe con `edit`. Guardada, solo lee, porque se puede copiar.
+- Por una vista solo cambia los elementos quien la recibe con `edit`, o la variable que la hizo con `edit xs[a..<b]`. Guardada en otro
+  sitio, solo lee, porque se puede copiar.
 
 Sigue fuera, con su error: guardar algo prestado en un `Mutex`, un canal, un `dyn`, un generador, el resultado de una tarea o una librería de C,
 porque duran lo que quieran; y recibir como `Future<T>` a secas un trabajo que presta: se recibe con un `T` cualquiera.
+
+### Una vista para cambiar, en una variable
+
+`var s: Slice<T> = edit xs[a..<b];` lo aprobó el propietario el 24 de diciembre. Es un puntero y un tamaño: hacerla no copia ni reserva, y
+`no_alloc` lo comprueba. Poder cambiar es de la variable y no del tipo, porque un `Slice<T>` cualquiera se copia. De ahí sale lo demás:
+
+- **Dos partes de la misma lista** no se tienen a la vez para cambiarlas, aunque los límites sean números fijos y estén separadas. Los
+  límites se calculan al ejecutar, y aceptar solo los que se ven haría que un programa dejase de compilar al cambiar un número por una
+  variable. Se usa una sola vista y sus índices, o una después de la otra.
+- **Dentro de un struct, un `Option`, una lista o el valor de un `if`** no cabe `edit xs[a..<b]`: su tipo no diría que cambia, y al copiarlo
+  habría dos. Sin `edit` se guarda igual, y solo lee.
+- **Devuelta con `from(x)`** solo lee, y mientras exista `x` sigue prestado. Quien quiera cambiar hace la suya con `edit`.
+- **Otra vista de `s`** se hace con `edit s[c..<d]`, y `s` no se usa mientras exista. Sin `edit` solo lee, y mientras exista por `s` se lee
+  pero no se cambia.
+- **Copiarla o entregarla** con `move` da una que solo lee. No hay forma de tener dos con las que cambiar.
+- **Mira siempre lo mismo**: no se le asigna otra, ni con `Replace`. Si no, una que solo lee acabaría cambiando.
+- **Entre `await` y `yield`** no sigue abierta, como un `with` o una closure con `edit` (D12 §9). Un parámetro `edit` de una `async` sí,
+  porque la tarea que lo presta no se mueve.
+- Lleva el tipo escrito y un rango. Sin tipo, `xs[a..<b]` es una lista nueva, y `edit xs` a secas sería otro nombre para la lista.
 
 ## Lo que falta de D15, D16 y D17
 

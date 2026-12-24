@@ -1,0 +1,7 @@
+// D16 R06 y P03. De una vista que lee no sale una para cambiar.
+//! NX-E0105 `r[0..<2]`
+fn Main() {
+    var xs = [1, 2, 3, 4];
+    let r: Slice<I64> = xs[0..<3];
+    var s: Slice<I64> = edit r[0..<2];
+}

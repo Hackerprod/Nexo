@@ -1,0 +1,9 @@
+// D16 C05 y R06. Una variable cambia una parte de un bloque de `std.mem`, en el preámbulo o en una colección propia.
+//> [2, 50]
+//> 3
+//> [7, 7, 7]
+unsafe mod baja;
+
+fn Main() {
+    baja.Probar();
+}

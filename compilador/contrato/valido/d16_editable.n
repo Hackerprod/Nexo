@@ -1,0 +1,109 @@
+// D16 R06 y P03. Una vista para cambiar una parte, guardada en una variable. No copia ni reserva: `no_alloc` lo exige.
+//> [40, 20, 8] 68 20
+//> [1, 40, 9, 8, 5, 6]
+//> [1, 40, 49, 57, 5, 6]
+//> [-12]
+//> [-12, 197]
+//> [0, 6]
+//> [a, hola c, c] [1, 5, 3]
+//> [[1], [3, 2]]
+//> Some([1, 7])
+fn Suma(x: view Slice<I64>) -> I64 {
+    var s = 0;
+    for e in x {
+        s += e;
+    }
+    return s;
+}
+
+fn Dobla(x: edit Slice<I64>) {
+    for edit e in x {
+        e *= 2;
+    }
+}
+
+fn Prefijos(xs: edit List<I64>, a: view I64, b: view I64) with no_alloc, no_io {
+    var s: Slice<I64> = edit xs[a..<b];
+    for i in 1..<Len(s) {
+        s[i] += s[i - 1];
+    }
+}
+
+fn Desde(x: edit Slice<I64>, i: view I64) -> Slice<I64> from(x) {
+    var s: Slice<I64> = edit x[i..<Len(x)];
+    s[0] = 0;
+    return s;
+}
+
+struct Ficha {
+    notas: List<String>;
+    fija: Array<I64, length: 3>;
+}
+
+fn Main() {
+    var xs = [1, 2, 3, 4, 5];
+    {
+        var s: Slice<I64> = edit xs[1..<4];
+        s[0] = 20;
+        s[1] += 7;
+        Dobla(edit s);
+        edit s.Sort();
+        Swap(edit s, 0, 2);
+        Print("{s} {Suma(s)} {Replace(edit s[1], 9)}");
+    }
+    // Acabada la vista, la lista vuelve a ser de quien era.
+    edit xs.Push(6);
+    Print(xs);
+    Prefijos(edit xs, 1, 4);
+    Print(xs);
+    // Una detrás de otra, o soltando la primera.
+    var a: Slice<I64> = edit xs[0..<2];
+    a[0] = -1;
+    Drop(a);
+    var b: Slice<I64> = edit xs[1..<3];
+    b[0] = -2;
+    // De una sale otra: la primera espera a que acabe.
+    {
+        var c: Slice<I64> = edit b[1..<2];
+        c[0] = -3;
+    }
+    b[0] -= 10;
+    let mirar = b[0..<1];
+    Print(mirar);
+    Drop(mirar);
+    // Una closure la usa mientras existe.
+    {
+        var sube = fn [edit b]() {
+            b[1] += 100;
+        };
+        edit sube();
+        edit sube();
+    }
+    Print(b);
+    Drop(b);
+    Print(Desde(edit xs, 4));
+    // De un campo, de un `Array`, de lo que hay dentro de otra lista y de un `Option`.
+    var f = Ficha(["a", "b", "c"], [1, 2, 3]);
+    {
+        var n: Slice<String> = edit f.notas[1..<3];
+        n[0] = "hola {n[1]}";
+        var t: Slice<I64> = edit f.fija[0..<2];
+        t[1] = 5;
+    }
+    Print("{f.notas} {f.fija}");
+    var xss = [[1], [2, 3]];
+    if Len(xss) > 1 {
+        var s: Slice<I64> = edit xss[1][0..<2];
+        edit s.Reverse();
+    }
+    Print(xss);
+    var o = Some([1, 2]);
+    match edit o {
+        Some(edit l) => {
+            var s: Slice<I64> = edit l[1..<2];
+            s[0] = 7;
+        },
+        None => {}
+    }
+    Print(o);
+}

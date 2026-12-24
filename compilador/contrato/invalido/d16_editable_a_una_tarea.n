@@ -1,0 +1,21 @@
+// D16 R06 y P03. La lista que mira no se da a una tarea.
+//! NX-E1105 `xs`
+use std.task;
+
+async fn Cuenta(x: view List<I64>) -> I64 {
+    await task.Yield();
+    return Len(x);
+}
+
+async fn Trabajo() {
+    var xs = [1, 2, 3, 4];
+    var s: Slice<I64> = edit xs[0..<2];
+    region r(capacity: 0) {
+        let t = r.Spawn(Cuenta(xs));
+        s[0] = 9;
+    }
+}
+
+fn Main() {
+    task.Run(Trabajo());
+}

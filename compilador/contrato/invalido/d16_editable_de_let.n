@@ -1,0 +1,6 @@
+// D16 R06 y P03. Lo que mira tiene que poder cambiar.
+//! NX-E0105 `xs[0..<2]`
+fn Main() {
+    let xs = [1, 2, 3, 4];
+    var s: Slice<I64> = edit xs[0..<2];
+}

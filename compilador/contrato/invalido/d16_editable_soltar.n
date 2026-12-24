@@ -1,0 +1,8 @@
+// D16 R06 y P03. Ni se suelta.
+//! NX-E1105 `xs`
+fn Main() {
+    var xs = [1, 2, 3, 4];
+    var s: Slice<I64> = edit xs[0..<2];
+    Drop(xs);
+    s[0] = 9;
+}

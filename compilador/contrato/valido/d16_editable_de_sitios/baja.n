@@ -1,0 +1,29 @@
+use std.mem;
+
+struct Pila<T> {
+    b: mem.RawAllocation<T>;
+}
+
+fn Llenar<T: Copy>(p: edit Pila<T>, x: view T) {
+    var s: Slice<T> = edit p.b[0..<mem.Filled(p.b)];
+    for i in 0..<Len(s) {
+        s[i] = x;
+    }
+}
+
+pub fn Probar() with no_block, no_suspend {
+    var b = mem.Allocate<I64>(4);
+    for i in 0..<4 {
+        mem.Init(edit b, i, i);
+    }
+    {
+        var s: Slice<I64> = edit b[1..<3];
+        s[0] = 50;
+        edit s.Reverse();
+        Print(s);
+    }
+    Print(mem.Take(edit b, 3));
+    var p = Pila(b: move b);
+    Llenar(edit p, 7);
+    Print(p.b[0..<3]);
+}

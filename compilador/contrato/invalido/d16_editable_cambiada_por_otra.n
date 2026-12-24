@@ -1,0 +1,10 @@
+// D16 R06 y P03. Tampoco con `Replace`, que dejaría cambiar por ella algo que solo se puede leer.
+//! NX-E0105 `s`
+fn Main() {
+    let ys = [7, 8];
+    let r: Slice<I64> = ys[0..<2];
+    var xs = [1, 2, 3, 4];
+    var s: Slice<I64> = edit xs[0..<2];
+    let antes = Replace(edit s, r);
+    s[0] = 9;
+}

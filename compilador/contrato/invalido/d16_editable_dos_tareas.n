@@ -1,0 +1,21 @@
+// D16 R06 y P03. Ni la vista a dos.
+//! NX-E1105 `s`
+use std.task;
+
+async fn Pone(x: edit Slice<I64>, n: view I64) {
+    await task.Yield();
+    x[0] = n;
+}
+
+async fn Trabajo() {
+    var xs = [1, 2, 3, 4];
+    var s: Slice<I64> = edit xs[0..<2];
+    region r(capacity: 0, executor: migrable) {
+        let t = r.Spawn(Pone(edit s, 1));
+        let u = r.Spawn(Pone(edit s, 2));
+    }
+}
+
+fn Main() {
+    task.Run(Trabajo());
+}

@@ -1,0 +1,8 @@
+// D16 R06 y P03. Mientras existe una vista para cambiar, la lista no se lee por otro lado, ni otra parte de ella.
+//! NX-E1105 `xs`
+fn Main() {
+    var xs = [1, 2, 3, 4];
+    var s: Slice<I64> = edit xs[0..<2];
+    Print(xs[3]);
+    s[0] = 9;
+}

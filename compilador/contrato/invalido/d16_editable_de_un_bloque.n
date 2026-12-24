@@ -1,0 +1,11 @@
+// D16 R06 y P03. Ni de su bloque, guardada en algo de fuera.
+//! NX-E1318 `Push(edit fuera, s)`
+fn Main() {
+    var fuera: List<Slice<I64>> = [];
+    if true {
+        var xs = [1, 2];
+        var s: Slice<I64> = edit xs[0..<2];
+        Push(edit fuera, s);
+    }
+    Print(Len(fuera));
+}

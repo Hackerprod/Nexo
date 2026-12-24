@@ -656,7 +656,8 @@ impl<'c> Lower<'c> {
                     return self.err(name.span, "NX-E0104", format!("`{}` ya está declarada en este bloque", name.name)).help2("para darle otro valor: `var` al declararla y luego `x = …`");
                 }
                 let want = match ty { Some(t) => Some(self.ty(t)?), None => None };
-                let mut v = self.expr(value, want)?;
+                let cuts = matches!(&value.kind, ExprKind::Access(Mode::Edit, x) if slices::is_part(x) || want.is_some_and(|t| self.c.is_slice(t)));
+                let mut v = if cuts { self.edit_view(*mutable, value, want)? } else { self.expr(value, want)? };
                 if let Some(w) = want { v = self.fit(v, w, value.span)?; }
                 if v.ty == NEVER {
                     // Nunca llega a tener valor, pero lo que sigue se comprueba igual: necesita su propio hueco.
@@ -684,6 +685,7 @@ impl<'c> Lower<'c> {
                 // Fuera de la consola lo lleva `loans.rs`.
                 if refs && self.session.is_some() { for b in &mut self.borrows[bm..] { b.owner = Some(l); } } else { self.borrows.truncate(bm); }
                 if self.needs_drop(t) { self.cleanup.push(l); }
+                if cuts { self.cutters.insert(l); self.facts.cutters.insert(l); }
                 if *mutable { self.futures.remove(&l); }
                 self.vars.push(Var { name: name.name.clone(), local: l, ty: t, kind: if *mutable { VarKind::Var } else { VarKind::Let } });
                 return Ok(());
@@ -790,6 +792,7 @@ impl<'c> Lower<'c> {
                 let o = self.own(v, e.span)?;
                 self.no_guards(bm, s.span, "a entregar un valor")?;
                 self.end_temps(cm);
+                self.at = s.span;
                 self.emit(Inst::Yield(o));
             }
             StmtKind::If(c, yes, no) => {
@@ -1155,11 +1158,11 @@ impl<'c> Lower<'c> {
         for i in 0..=p.proj.len() {
             if self.c.is_slice(t) {
                 let edits = i == 0 && self.cutters.contains(&p.base);
-                if whole && i == p.proj.len() { if edits { return self.err(s, "NX-E0105", "esta vista es de quien llama: se cambian sus elementos, no lo que mira").help2("guarda la otra en una variable: `let parte: Slice<…> = …;`"); } }
+                if whole && i == p.proj.len() { if edits { return self.err(s, "NX-E0105", if p.base < self.given_in { "esta vista es de quien llama: se cambian sus elementos, no lo que mira" } else { "por esta vista se cambian los elementos: ella mira siempre lo mismo" }).help2("guarda la otra en otra variable: `let parte: Slice<…> = …;` para leer, `var parte: Slice<…> = edit xs[a..<b];` para cambiar"); } }
                 else if !edits {
                     let name = if i == 0 { format!("`{}`", self.lname(p.base)) } else { format!("que hay en `{}`", self.lname(p.base)) };
                     let t = self.n(t);
-                    return self.err(s, "NX-E0105", format!("la vista {name} solo lee")).help2(&format!("para cambiar los elementos, recíbela en una función con `edit`, `{}: edit {t}`, y dale `edit xs[a..<b]`", if i == 0 { self.lname(p.base) } else { "x".into() }));
+                    return self.err(s, "NX-E0105", format!("la vista {name} solo lee")).help2(&format!("para cambiar los elementos, hazla con `edit`: `var s: {t} = edit xs[a..<b];`. Y en una función, recíbela así: `{}: edit {t}`", if i == 0 { self.lname(p.base) } else { "x".into() }));
                 }
             }
             if let Some(x) = p.proj.get(i) { t = self.c.inside_ty(t, x); }
@@ -1511,6 +1514,7 @@ impl<'c> Lower<'c> {
             ExprKind::Access(m, x) => match m {
                 Mode::View => self.expr(x, want)?,
                 _ if let ExprKind::Call(f, args) = &x.kind => self.call(f, args, x, want, *m)?,
+                Mode::Edit if slices::is_part(x) => return self.err(e.span, "NX-E0002", "una vista para cambiar se guarda en una variable, y no dentro de otro valor").help2("`var s: Slice<…> = edit xs[a..<b];`. Dentro de un struct, un `Option` o una lista, una vista solo lee: escríbela sin `edit`"),
                 Mode::Edit => return self.err(e.span, "NX-E0002", "`edit` va delante de un argumento o del objeto de un método"),
                 Mode::Move => {
                     let v = self.place_expr(x, false)?;

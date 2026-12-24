@@ -453,6 +453,10 @@ impl Pass<'_> {
         if !self.c.is_slice(self.ty(l)) { return v; }
         let (b, mut path) = self.spot(p);
         let excl = self.x.cuts.contains(&l);
+        // La que solo lee no da para cambiar nada, venga de donde venga: de lo que mira, eso es lo que tiene prestado.
+        if !excl && let Some(e) = self.c.items(self.ty(l)) && !self.c.lends(e, self.x.open) {
+            v = v.into_iter().map(|k| { let k = self.loans[k as usize].clone(); self.loan(k.what, false, k.later) }).collect();
+        }
         if path.is_empty() && self.x.cutters.contains(&b) { v.insert(self.loan(What::Through(b), excl, false)); }
         else if b == 0 && matches!(path[..], [Some(k)] if self.x.edits.get(k as usize) == Some(&true)) { path.push(None); v.insert(self.loan(What::Place(b, path), excl, false)); }
         v
@@ -671,15 +675,16 @@ impl Pass<'_> {
             }
         }
     }
-    /// Se para a esperar: lo prestado para cambiarlo no puede quedarse abierto en una closure.
+    /// Se para a esperar: lo prestado para cambiarlo no puede quedarse abierto en una closure ni en una vista.
     fn pause(&mut self, pc: usize, s: &State) {
         if !self.telling { return; }
         for (h, set) in s {
-            if !(self.named(*h) || self.live[pc + 1].contains(h)) || !self.c.closure_in(self.ty(*h)) { continue; }
-            let Some(b) = set.iter().find_map(|k| match &self.loans[*k as usize] { Loan { what: What::Place(b, _), excl: true, .. } => Some(*b), _ => None }) else { continue };
+            let view = *h >= self.f.params && self.x.cutters.contains(h);
+            if !(self.named(*h) || self.live[pc + 1].contains(h)) || !view && !self.c.closure_in(self.ty(*h)) { continue; }
+            let Some(b) = set.iter().find_map(|k| match &self.loans[*k as usize] { Loan { what: What::Place(b, _), excl: true, .. } => Some(*b), Loan { what: What::Through(b), excl: true, .. } if view => Some(*b), _ => None }) else { continue };
             let (n, w) = (self.name(b), self.name(*h));
             let at = Span { start: self.f.locs[pc].start, end: self.f.locs[pc].end };
-            let d = self.diag(at, "NX-E1204", format!("`{n}` está prestado para cambiarlo y aquí se para {}: una closure lo tiene prestado", if self.f.task.is_some() { "a esperar" } else { "a entregar un valor" })).help(format!("lo tiene mientras exista `{w}`: suéltala antes con `Drop({w});`"));
+            let d = self.diag(at, "NX-E1204", format!("`{n}` está prestado para cambiarlo y aquí se para {}: {}", if self.f.task.is_some() { "a esperar" } else { "a entregar un valor" }, if view { "lo cambia una vista" } else { "una closure lo tiene prestado" })).help(format!("lo tiene mientras exista `{w}`: suéltala antes con `Drop({w});`"));
             self.tell(pc, d);
             return;
         }

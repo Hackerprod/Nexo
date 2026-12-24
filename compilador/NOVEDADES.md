@@ -1,5 +1,14 @@
 # Novedades de Nexo
 
+## Siguiente versión
+
+**Nuevo**
+
+- **Una vista para cambiar, en una variable.** `var s: Slice<T> = edit xs[a..<b];` da un trozo de la lista con el que se leen y se cambian sus
+  elementos, sin copiar ni reservar. Vale para listas, campos, `Array`, bloques de `std.mem` y otra vista. Mientras existe, nadie más usa la
+  lista: el compilador rechaza leerla, cambiarla, hacerla crecer, soltarla o hacer otra vista, y que `s` dure más que ella. No se duplica:
+  copiada, guardada o devuelta, solo lee. Está en la guía, en «Tamaño fijo y vistas», y los casos dudosos en `CONTRATO.md`.
+
 ## 0.8
 
 Dos formas de trabajar con el mismo lenguaje: arriba se programa sin pensar en memoria, y abajo se escriben colecciones propias, con todo

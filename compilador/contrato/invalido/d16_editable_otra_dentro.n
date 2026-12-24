@@ -1,0 +1,9 @@
+// D16 R06 y P03. Una vista para cambiar sacada de otra la deja apartada mientras existe.
+//! NX-E1105 `s`
+fn Main() {
+    var xs = [1, 2, 3, 4];
+    var s: Slice<I64> = edit xs[0..<2];
+    var t: Slice<I64> = edit s[0..<1];
+    s[1] = 9;
+    t[0] = 8;
+}
