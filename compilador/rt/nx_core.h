@@ -487,7 +487,7 @@ static NX_NORETURN NX_COLD void nx_fail_cast_f(nx_u64 at, double v, nx_bool sing
 
 /* ---- Arranque: el programa corre en un hilo con pila grande y límite conocido ---- */
 #define NX_STACK_BYTES ((size_t)256 << 20)
-#define NX_STACK_MARGIN ((size_t)1 << 20)
+#define NX_STACK_MARGIN ((size_t)8 << 20)
 NX_STATE NX_LOCAL char* nx_stack_limit;
 #ifndef NX_PYTHON
 #define NX_MY_STACK() ((size_t)(nx_sp() - (nx_stack_limit - NX_STACK_MARGIN)) < NX_STACK_BYTES)

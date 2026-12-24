@@ -71,6 +71,10 @@ pub enum TyDef {
     String,
     /// Vector dinámico con valores en línea. La copia es profunda.
     List(T),
+    /// Tantos valores seguidos, dentro del propio valor. Lo crea `MakeStruct` con todos, o con ninguno: entonces nacen vacíos.
+    Array(T, u64),
+    /// Vista de elementos de otro: dónde está el primero y cuántos hay. No es dueña de nada.
+    Slice(T),
     /// `close`: tiene limpieza propia, así que hay que saber si ya se entregó.
     Struct { name: String, fields: Vec<(String, T)>, close: bool },
     /// `Option` es {None, Some(T)} y `Result` es {Ok(T), Err(E)}: sin trato especial.
@@ -246,6 +250,8 @@ pub enum Inst {
     /// El local, de tipo List y sin nombre, pasa a ser otra vista de esa lista. No la posee:
     /// nunca se suelta, y mientras se use nadie alarga ni acorta la original.
     Peek(L, Place),
+    /// Vista de `n` elementos de una lista, un `Array` u otra vista, desde uno dado. Los límites ya se comprobaron.
+    Slice(L, Place, Opnd, Opnd),
     /// El local `is_ref` pasa a apuntar a un struct montado con esos campos, que siguen siendo de
     /// quien eran: no se suelta. Vale hasta la próxima vez que se ejecute.
     Gather(L, Vec<Place>),
@@ -398,10 +404,11 @@ impl Program {
 
 pub fn needs_drop(types: &[TyDef], t: T) -> bool {
     match &types[t as usize] {
-        TyDef::Unit | TyDef::Bool | TyDef::Int(_) | TyDef::F32 | TyDef::F64 => false,
+        TyDef::Unit | TyDef::Bool | TyDef::Int(_) | TyDef::F32 | TyDef::F64 | TyDef::Slice(_) => false,
         TyDef::Handle { close, .. } => close.is_some(),
         // Un array rompe los ciclos de tipos recursivos, así que esto siempre termina.
         TyDef::String | TyDef::List(_) | TyDef::Resource(_) | TyDef::Gen { .. } | TyDef::Region | TyDef::Regional(_) | TyDef::Raw(_) | TyDef::Shared(_) | TyDef::Future(_) | TyDef::Common(_) | TyDef::Held(_) => true,
+        TyDef::Array(e, _) => needs_drop(types, *e),
         TyDef::Struct { fields, close, .. } => *close || fields.iter().any(|(_, t)| needs_drop(types, *t)),
         TyDef::Enum { variants, close, .. } => {
             *close || variants.iter().any(|(_, p)| p.iter().any(|t| needs_drop(types, *t)))
@@ -426,8 +433,9 @@ pub fn layout(types: &[TyDef], t: T) -> (u64, u64) {
         TyDef::F32 => (4, 4),
         TyDef::F64 | TyDef::Gen { .. } | TyDef::Handle { .. } | TyDef::Region | TyDef::Shared(_) | TyDef::Future(_) | TyDef::Common(_) | TyDef::Held(_) => (8, 8),
         TyDef::String | TyDef::List(_) | TyDef::Raw(_) => (24, 8),
+        TyDef::Array(e, n) => { let (s, a) = layout(types, *e); (s * n.max(&1), a) }
         TyDef::Regional(_) => (32, 8),
-        TyDef::Resource(_) => (16, 8),
+        TyDef::Resource(_) | TyDef::Slice(_) => (16, 8),
         TyDef::Struct { fields, close, .. } => {
             if fields.is_empty() && !close { return (1, 1); }
             all(&mut close.then_some((1, 1)).into_iter().chain(fields.iter().map(|f| layout(types, f.1))))
@@ -460,7 +468,7 @@ impl Inst {
         match self {
             Const(l, _) | Copy(l, _) | Take(l, _) | Ref(l, _) | Bin(l, ..) | Un(l, ..) | Cast(l, ..) | Trunc(l, ..) | Eq(l, ..) | Cmp(l, ..)
             | Hash(l, _) | Format(l, _) | Concat(l, _) | MakeStruct(l, _) | MakeEnum(l, ..) | MakeList(l, _) | MakeClosure(l, _)
-            | Static(l, _) | Peek(l, _) | Raw(l, ..) | Gather(l, _) | Wrap(l, ..) | OpenRegion(l, _) | MakeRegional(l, _) | Room(l, ..) | Left(l, _) | MakeFuture(l, ..) | Poll(l, _) | Finish(l, _) | Fetch(l, _) | Lock(l, _) | Last(l, _) | MakeGen(l, _) | Live(l, _) | Alone(l, _) | Tag(l, _) | Call(l, ..) | CallExt(l, ..) | CallC(l, ..) | Next(l, _) | Len(l, _) | Pop(l, _) => Some(*l),
+            | Static(l, _) | Peek(l, _) | Raw(l, ..) | Slice(l, ..) | Gather(l, _) | Wrap(l, ..) | OpenRegion(l, _) | MakeRegional(l, _) | Room(l, ..) | Left(l, _) | MakeFuture(l, ..) | Poll(l, _) | Finish(l, _) | Fetch(l, _) | Lock(l, _) | Last(l, _) | MakeGen(l, _) | Live(l, _) | Alone(l, _) | Tag(l, _) | Call(l, ..) | CallExt(l, ..) | CallC(l, ..) | Next(l, _) | Len(l, _) | Pop(l, _) => Some(*l),
             Store(p, _) if p.proj.is_empty() => Some(p.base),
             _ => None,
         }
@@ -471,7 +479,7 @@ impl Inst {
         let f = &mut |p: &Place, _: bool| f(p.base);
         match self {
             Store(_, o) | Cast(_, o, _) | Trunc(_, o, _) | Ret(o) | Yield(o) | Fault(o) | Push(_, o) | OpenRegion(_, o) | Room(_, _, o) | Fetch(_, o) => o.visit(f),
-            Keep(a, b) => { a.visit(f); b.visit(f); }
+            Keep(a, b) | Slice(_, _, a, b) => { a.visit(f); b.visit(f); }
             Raw(_, _, _, v) | MakeStruct(_, v) | MakeEnum(_, _, v) | MakeList(_, v) => for o in v { o.visit(f); },
             MakeClosure(_, a) | MakeGen(_, a) | MakeFuture(_, _, a) | Call(_, _, a) | CallExt(_, _, a) | CallC(_, _, a) => for a in a { if let Arg::Val(o) = a { o.visit(f); } },
             _ => {}
@@ -493,6 +501,7 @@ impl Inst {
             Gather(_, v) | Concat(_, v) => for p in v { p.visit(f); },
             MakeStruct(_, v) | MakeEnum(_, _, v) | MakeList(_, v) => for o in v { o.visit(f); },
             MakeClosure(_, a) | MakeGen(_, a) | MakeFuture(_, _, a) | Call(_, _, a) | CallExt(_, _, a) | CallC(_, _, a) => args(a, f),
+            Slice(_, p, a, b) => { p.visit(f); a.visit(f); b.visit(f); }
             Push(p, o) | Room(_, p, o) => { p.visit(f); o.visit(f); }
             Scatter(v, l) => { for p in v { f(p, true); p.indexes(f); } f(&Place::local(*l), false); }
             OpenRegion(_, o) | Fetch(_, o) => o.visit(f),

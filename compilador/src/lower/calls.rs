@@ -44,6 +44,20 @@ impl Lower<'_> {
             let (e, (_, mode, pt)) = (&args[i].value, &params[k]);
             let later = order[n + 1..].iter().any(|j| has_effects(&args[*j].value));
             let known = self.c.subst(*pt, o, sol);
+            if self.c.is_slice(*pt) && (*mode == Mode::Edit) == matches!(e.kind, ExprKind::Access(Mode::Edit, _)) {
+                let edit = *mode == Mode::Edit;
+                let x = match &e.kind { ExprKind::Access(Mode::Edit, x) => x, _ => e };
+                let Some(x) = self.view_of(x, edit, known.and_then(|t| self.c.items(t)), later)? else { out[k] = Some(IArg::Val(Opnd::Const(Const::Unit))); continue };
+                let v = Val { ty: self.locals[x.at as usize].ty, k: VK::Tmp(x.at), temp: false };
+                self.matches(&v, *pt, known, o, sol, e.span)?;
+                if known.is_none() { late.push((*pt, v, e.span)); }
+                if !x.temp {
+                    lent.push((x.of.clone(), edit, e.span));
+                    self.borrows.push(Borrow { place: x.of, excl: false, why: if edit { "otro argumento lo va a modificar" } else { "otro argumento lo está leyendo" }, owner: None });
+                }
+                out[k] = Some(IArg::Val(Opnd::Local(x.at)));
+                continue;
+            }
             if *mode == Mode::Edit {
                 let ExprKind::Access(Mode::Edit, x) = &e.kind else {
                     return self.err(e.span, "NX-E0111", "esta función modifica el argumento").help2(match e.kind {
@@ -61,7 +75,7 @@ impl Lower<'_> {
                 self.can_edit(&p, x.span)?;
                 self.borrows.push(Borrow { place: p.clone(), excl: false, why: "otro argumento lo va a modificar", owner: None });
                 lent.push((p.clone(), true, x.span));
-                out[k] = Some(self.lend(p));
+                out[k] = Some(if self.c.is_slice(v.ty) { self.again(&p, v.ty, true) } else { self.lend(p) });
                 continue;
             }
             let v = match (&e.kind, self.expected_sig(*pt, o, sol)) {
@@ -97,8 +111,10 @@ impl Lower<'_> {
                 let (temp, ty) = (v.temp, v.ty);
                 let mut p = self.place(v);
                 if !temp { self.borrows.push(Borrow { place: p.clone(), excl: false, why: "otro argumento lo está leyendo", owner: None }); }
-                if order[n + 1..].iter().any(|j| acts(&args[*j].value)) { p = self.pin(p, ty); }
-                IArg::Ref(p)
+                if self.c.is_slice(ty) { self.again(&p, ty, false) } else {
+                    if order[n + 1..].iter().any(|j| acts(&args[*j].value)) { p = self.pin(p, ty); }
+                    IArg::Ref(p)
+                }
             } else { IArg::Val(self.held(v, later, e.span)?) });
         }
         for (i, (p, x, _)) in lent.iter().enumerate() {
@@ -154,6 +170,10 @@ impl Lower<'_> {
     /// `Punto(1, 2)` o `Evento.Dato(3)`.
     pub(super) fn construct(&mut self, a: usize, v: usize, targs: Vec<T>, args: &[Arg], e: &Expr, want: Option<T>) -> Out<Val> {
         let (d, o, m) = (self.c.adts[a].decl.clone(), self.c.adts[a].owner, self.c.adts[a].module);
+        if [self.c.special.array, self.c.special.slice].contains(&Some(a)) {
+            let d = self.diag(e.span, "NX-E1308", format!("un `{}` no se construye con su nombre", d.name.name));
+            return Err(if Some(a) == self.c.special.array { d.help("escribe sus elementos, `let a: Array<I64, length: 2> = [1, 2]`, o usa `core.FillArray(valor)`") } else { d.help("sale de una lista o de un `Array`: `let s: Slice<I64> = xs[1..<4]`") });
+        }
         let n = d.generics.len();
         let mut sol: Vec<Option<T>> = targs.into_iter().map(Some).collect();
         if !sol.is_empty() && sol.len() != n { return self.err(e.span, "NX-E0102", format!("`{}` lleva {n} argumentos de tipo", d.name.name)); }
@@ -191,7 +211,7 @@ impl Lower<'_> {
         }
         self.check_bounds(o, &sol, e.span)?;
         let t = self.c.types.add(Ty::Adt(a, sol.into_iter().map(Option::unwrap).collect()));
-        if self.c.has_refs(t) { return self.err(e.span, "NX-E1104", "una closure que presta variables no puede guardarse dentro de otro valor").help2("captura con `copy` o `move`"); }
+        if self.c.has_refs(t) { return self.no_refs(t, e.span, "una closure que presta variables no puede guardarse dentro de otro valor").map_err(|d| if d.help.is_some() { d } else { d.help("captura con `copy` o `move`") }); }
         let ops: Vec<_> = out.into_iter().map(|a| if let IArg::Val(o) = a { o } else { unreachable!() }).collect();
         for x in &ops { self.release(x); }
         self.at = e.span;
@@ -288,10 +308,16 @@ impl Lower<'_> {
                 Ok(self.never())
             }
             "Len" => {
+                if slices::is_part(&args[0].value) {
+                    let Some(x) = self.view_of(&args[0].value, false, None, false)? else { return Ok(self.never()) };
+                    let l = self.tmp(I64);
+                    self.emit(Inst::Len(l, Place::local(x.at)));
+                    return Ok(self.val(I64, l));
+                }
                 let mut v = self.expr(&args[0].value, None)?;
                 if v.ty == NEVER { return Ok(v); }
                 if self.regional(v.ty).is_some() { v = self.list_in(v); }
-                if !matches!(self.c.types.get(v.ty), Ty::List(_)) {
+                if self.c.items(v.ty).is_none() {
                     let d = self.diag(args[0].value.span, "NX-E0102", format!("`Len` cuenta los elementos de una lista y hay `{}`", self.n(v.ty)));
                     return Err(if self.is_table(v.ty) || self.is_view(v.ty) { d.help("las filas de una tabla: `tabla.Len()`") } else if v.ty == STRING { d.help("el tamaño de un texto: `t.ByteLen()` en bytes o `t.ScalarLen()` en caracteres") } else { self.instead(d, v.ty, &[("Len", "su tamaño es `x.Len()`")]) });
                 }
@@ -323,7 +349,11 @@ impl Lower<'_> {
                     Some(l) => { let mut p = p; p.proj.push(Proj::Field(0)); (p, l) }
                     None => (p, t),
                 };
-                let Ty::List(el) = *self.c.types.get(t) else {
+                if n != "Swap" && !matches!(self.c.types.get(t), Ty::List(_)) && let Some(e) = self.c.items(t) {
+                    let (name, e) = (self.n(t), self.n(e));
+                    return self.err(args[0].value.span, "NX-E0102", format!("se esperaba `List<{e}>` y hay `{name}`, que tiene un tamaño fijo")).help2(&format!("si tiene que crecer, decláralo `List<{e}>`"));
+                }
+                let Some(el) = self.c.items(t) else {
                     let d = self.diag(args[0].value.span, "NX-E0102", format!("`{n}` actúa sobre una lista y hay `{}`", self.n(t)));
                     let help = format!("aquí se escribe `edit x.{n}(…)`");
                     return Err(if self.is_shared(t) { d.help("está compartido: cámbialo dentro de `with x.PrepareUnique() as v { … }`") } else { self.instead(d, t, &[(n, &help)]) });
@@ -332,7 +362,7 @@ impl Lower<'_> {
                     "Push" => {
                         let v = self.expr(&args[1].value, Some(el))?;
                         let v = self.fit(v, el, args[1].value.span)?;
-                        if self.c.has_refs(el) { return self.err(args[1].value.span, "NX-E1104", "una closure que presta variables no puede guardarse en una lista"); }
+                        if self.c.has_refs(el) { return self.no_refs(el, args[1].value.span, "una closure que presta variables no puede guardarse en una lista"); }
                         let o = self.own(v, args[1].value.span)?;
                         self.at = s;
                         self.emit(Inst::Push(p, o));

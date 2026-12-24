@@ -1,0 +1,13 @@
+// D16 R06. Un `Array` puede llevar recursos: no se copia, y al acabar los cierra una vez, del último al primero.
+//> cierra 2
+//> dentro 1
+//> cierra 9
+//> cierra 1
+struct R { id: I64 }
+impl Resource for R { fn Close(self: edit) { Print("cierra {self.id}"); } }
+fn Usa(rs: move Array<R, length: 2>) { Print("dentro {rs[0].id}"); }
+fn Main() {
+    var rs: Array<R, length: 2> = [R(1), R(2)];
+    rs[1] = R(9);
+    Usa(move rs);
+}

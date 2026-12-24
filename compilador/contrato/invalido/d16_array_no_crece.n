@@ -1,0 +1,3 @@
+// D16 V20. `Push` es de las listas: un `Array` conserva su tamaño y no se convierte.
+//! NX-E0102 `edit a`
+fn Main() { var a: Array<I64, length: 2> = [1, 2]; Push(edit a, 3); }

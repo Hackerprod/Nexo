@@ -1,0 +1,4 @@
+// D16 R06. Una vista no se guarda en un campo: no se sabría hasta cuándo vale.
+//! NX-E1104 `Slice<I64>`
+struct S { trozo: Slice<I64> }
+fn Main() { }

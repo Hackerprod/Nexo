@@ -1,0 +1,26 @@
+// D16 R06. Un `Array` nace con todos sus elementos, y sin reservar memoria. De uno de cero no se calcula ninguno.
+//> [7, 7, 7] [0, 1, 4, 9]
+//> [] 0
+//> Some([5, 6]) None
+//> 45
+use std.core;
+fn Ruido(i: view I64) -> String { Print("no se llama"); return "{i}"; }
+fn Total() -> I64 with no_alloc {
+    var a: Array<I64, length: 10> = core.FillArray(0);
+    for i in 0..<Len(a) { a[i] = i; }
+    let b = a;
+    var t = 0;
+    for x in b { t += x; }
+    return t;
+}
+fn Main() {
+    let a: Array<I64, length: 3> = core.FillArray(7);
+    let b: Array<I64, length: 4> = core.MakeArray(fn(i: view) { return i * i; });
+    Print("{a} {b}");
+    let c: Array<String, length: 0> = core.MakeArray(Ruido);
+    Print("{c} {Len(c)}");
+    let dos: Option<Array<I64, length: 2>> = core.CopyArray([5, 6]);
+    let tres: Option<Array<I64, length: 3>> = core.CopyArray([5, 6]);
+    Print("{dos} {tres}");
+    Print(Total());
+}

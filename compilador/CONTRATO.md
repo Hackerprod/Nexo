@@ -64,6 +64,8 @@ CUMPLE: pasan todos sus programas. PARCIAL: pasa una parte. FALTA: no pasa ningu
 | D08 y T17 | Una sola implementación también entre paquetes, se importe o no | CUMPLE | `t17_envolver_lo_ajeno` `t17_implementado_sin_importar` `t17_ajeno_por_alias` `t17_ajeno_para_caja_de_propio` `t17_solapados_entre_paquetes` |
 | D13 | Definiciones sin principio | CUMPLE | `d13_alias_en_ciclo` `d13_tamano_infinito` `d13_tipo_recursivo_en_mapa` |
 | D16 | `List<T>` es la lista que crece y lo que da `[a, b]` sin otro tipo a la vista. No queda alias de los nombres de antes | CUMPLE | `d16_lista` `d16_nombre_de_antes` `d16_array_sin_longitud` |
+| D16 | `Array<T, length: N>` lleva N elementos dentro del propio valor, sin crecer ni reservar memoria | CUMPLE | `d16_array` `d16_array_crear` `d16_array_de_recursos` `d16_array_fuera` `d16_array_extension` `d16_array_no_crece` `d16_array_negativo` `d16_array_enorme` `d16_array_no_es_lista` `d16_array_copiar_recursos` `d16_array_sacar` |
+| D16 | `Slice<T>` mira una lista, un `Array` o una parte sin copiarla, y nadie cambia lo que mira mientras exista | CUMPLE | `d16_slice` `d16_slice_async` `d16_slice_fuera` `d16_slice_cambiar_lo_que_mira` `d16_slice_de_temporal` `d16_slice_en_campo` `d16_slice_en_lista` `d16_slice_solo_lee` `d16_slice_dos_partes` `d16_slice_en_trabajo` |
 
 ## F2: compilación, herramientas y Python
 
@@ -321,6 +323,8 @@ revocado.
 | Qué | Por qué |
 |---|---|
 | `from`, `result_from` y `retains` en una firma | No están, y se dice al escribirlas (NX-E0006). Ningún préstamo sale hoy de una función, así que no hay nada que declarar: es lo que promete una firma sin ellas. Lo que falta y cuánto abarca, abajo |
+| Una función que devuelve un `Slice`, o un `struct` que lo guarda (D16 R06) | Se rechaza, NX-E1104, y se ofrece una copia con `s.ToList()`. Hace falta que la firma diga de quién es lo que mira: la fila anterior |
+| Una variable que mira una parte para cambiarla | No hay: `let s: Slice<T>` solo lee, y para cambiar se llama a una función con `edit xs[a..<b]`. D15 y D16 no fijan cómo se escribiría |
 | `add_proven` (D07) | No existe. Si se añade, tendrá que exigir una prueba, no una afirmación |
 | Dos revisores del corpus de F0, comprensión de los mensajes y aprobar F1 | Lo hacen personas. Pendiente |
 
@@ -348,6 +352,16 @@ Añadirlas es un cambio grande, y no se ha empezado:
 Del 1 al 3 es parecido a lo que ocupan las tareas en `lower/tasks.rs`. El 4 toca casi todo `lower.rs`.
 
 ## Decisiones
+
+Del 24 de diciembre, al separar `List`, `Array` y `Slice`. F0-D16 (R06) fija los tres tipos y no todo lo que hay alrededor:
+
+- `core.FillArray`, `core.MakeArray` y `core.CopyArray` crean un `Array` sin escribir sus elementos uno a uno. D16 pide que nazca
+  entero y no dice con qué función.
+- Donde se espera un `Slice<T>` vale una lista, un `Array`, una lista de región u otra vista, enteros o en parte, `xs[a..<b]`. Sin
+  un `Slice` a la vista, `xs[a..<b]` sigue siendo una lista nueva.
+- Los métodos que no cambian cuántos elementos hay son de `Slice`, y así los tienen también las listas y los `Array`.
+- Se pasa por valor, como un número: es un puntero y un tamaño.
+- El parámetro de un tipo se escribe `length: I64`, como el de cualquier otro tipo de aquí, y no `const length: I64` (D16 R09).
 
 Del 24 de diciembre, al hacer los enteros. F0-D16 (R18) nombra las operaciones y no fija cómo se llaman desde un programa:
 

@@ -1,0 +1,8 @@
+// D16 R06. Mientras una vista existe, lo que mira no cambia: al crecer, la lista podría mudarse.
+//! NX-E1105 `xs`
+fn Main() {
+    var xs = [1, 2, 3];
+    let s: Slice<I64> = xs[0..<2];
+    Push(edit xs, 4);
+    Print(s);
+}
