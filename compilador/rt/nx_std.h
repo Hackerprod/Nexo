@@ -167,8 +167,8 @@ static inline bool nx_boundary(const nx_str *s, int64_t at) {
     int64_t n = nx_str_n(s);
     return at == 0 || at == n || (at > 0 && at < n && (nx_str_p(s)[at] & 0xC0) != 0x80);
 }
-NX_INLINE int64_t nx_text_byte_len(const nx_str *s) { return nx_str_n(s); }
-NX_INLINE int64_t nx_text_byte_at(const nx_str *s, int64_t at) {
+static inline int64_t nx_text_byte_len(const nx_str *s) { return nx_str_n(s); }
+static inline int64_t nx_text_byte_at(const nx_str *s, int64_t at) {
     return (uint64_t)at < (uint64_t)nx_str_n(s) ? (unsigned char)nx_str_p(s)[at] : -1;
 }
 static inline int64_t nx_text_find_byte(const nx_str *s, int64_t byte, int64_t from) {

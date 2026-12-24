@@ -378,7 +378,13 @@ static NX_NORETURN NX_COLD void nx_fail_str(nx_u64 at, const nx_str* s) { nx_fai
 /* ---- List<T>: { T* p; nx_i64 n, c; } ---- */
 static NX_COLD void* nx_array_grow(void* p, nx_i64* c, size_t each) {
   if (*c > INT64_MAX / 2) nx_oom();
-  *c = *c < 4 ? 4 : *c * 2; return nx_realloc(p, nx_bytes(*c, each));
+  /* La primera vez, lo que de todas formas da `malloc`. */
+  *c = *c < 4 ? each < 8 ? 32 / (nx_i64)each : 4 : *c * 2; return nx_realloc(p, nx_bytes(*c, each));
+}
+/* Sitio para `extra` más: el justo si la lista es nueva. */
+static void* nx_array_room(void* p, nx_i64* c, nx_i64 n, nx_i64 extra, size_t each) {
+  if (n > INT64_MAX / 4 || extra > INT64_MAX / 4) nx_oom();
+  *c = n + extra > *c * 2 ? n + extra : *c * 2; return nx_realloc(p, nx_bytes(*c, each));
 }
 
 /* ---- Regiones: un bloque de tamaño fijo que se reparte hacia delante ---- */

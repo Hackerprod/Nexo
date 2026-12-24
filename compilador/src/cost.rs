@@ -49,6 +49,12 @@ pub fn cause(c: &mut Checker, locals: &[Local], i: &Inst, e: u8) -> Option<Cause
         Inst::OpenRegion(..) => is("open_region", "abre una región", "abrir una región", Verified, Some(1)),
         Inst::Raw(..) => is("block", "pide un bloque de memoria", "pedir un bloque de memoria", Estimated, Some(1)),
         Inst::Push(..) => is("grow_list", "amplía una lista", "ampliar una lista", Estimated, Some(1)),
+        Inst::Extend(p, _) => {
+            // Si copiar un elemento no reserva, es ampliar una vez.
+            let t = c.place_ty(locals, p);
+            let flat = c.items(t).is_some_and(|x| !own::deep(c, x));
+            is("grow_list", "amplía una lista", "ampliar una lista", Estimated, flat.then_some(1))
+        }
         Inst::MakeList(..) => is("new_list", "crea una lista", "crear una lista", Verified, Some(1)),
         Inst::MakeStruct(..) => is("new_shared", "pone un valor en memoria compartida", "poner un valor en memoria compartida", Verified, Some(1)),
         Inst::Unique(p) => {

@@ -1254,6 +1254,22 @@ impl<'p> Gen<'p> {
                 let (v, c) = (self.val(o, *e), self.c(*e));
                 format!("if(NX_UNLIKELY({p}.n=={p}.c)){p}.p=({c}*)nx_array_grow({p}.p,&{p}.c,sizeof({c}));{p}.p[{p}.n++]={};{}", v.text, self.emptied(&v))
             }
+            Inst::Extend(p, q) => {
+                let ((p, t), (q, _)) = (self.place(p, at), self.place(q, at));
+                let (p, list, room) = match self.def(t) {
+                    TyDef::Regional(a) => (format!("{p}.f0"), *a, format!("if(!{})nx_fail_region({at},{p}.r);", self.room(t, &p, &format!("{q}.n")))),
+                    _ => (p.clone(), t, format!("if({q}.n>{p}.c-{p}.n)")),
+                };
+                let TyDef::List(e) = self.def(list) else { unreachable!("Extend") };
+                let c = self.c(*e).to_owned();
+                let room = if list == t { format!("{room}{p}.p=({c}*)nx_array_room({p}.p,&{p}.c,{p}.n,{q}.n,sizeof({c}));") } else { room };
+                if self.droppable(*e) {
+                    let each = self.copy(*e, &format!("{q}.p[i]"));
+                    format!("{{nx_i64 i;{room}for(i=0;i<{q}.n;i++)({p}.p+{p}.n)[i]={each};{p}.n+={q}.n;}}")
+                } else {
+                    format!("if({q}.n){{{room}memcpy({p}.p+{p}.n,{q}.p,(size_t){q}.n*sizeof({c}));{p}.n+={q}.n;}}")
+                }
+            }
             Inst::Pop(l, p) => {
                 let (d, _) = dest(self, l);
                 let (p, _) = self.place(p, at);

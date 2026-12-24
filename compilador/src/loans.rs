@@ -85,6 +85,8 @@ pub struct Facts {
     pub fixed: HashSet<L>,
     /// Las vistas que son para cambiar lo que miran.
     pub cuts: HashSet<L>,
+    /// Las que solo sirven para copiar lo que miran a otra lista en la instrucción siguiente: no prestan nada.
+    pub passing: HashSet<L>,
     /// Los parámetros que son una vista para cambiar lo que mira.
     pub cutters: HashSet<L>,
     /// Es un generador.
@@ -539,7 +541,7 @@ impl Pass<'_> {
             Slice(l, p, ..) => {
                 let mut v = self.seen(s, *l, p);
                 let t = self.c.place_ty(&self.f.locals, p);
-                if !self.c.is_slice(t) && !self.x.fixed.contains(&p.base) && !self.lasting.contains(&self.spot(p).0) { let (b, path) = self.spot(p); v.insert(self.loan(What::Place(b, path), self.x.cuts.contains(l), false)); }
+                if !self.c.is_slice(t) && !self.x.passing.contains(l) && !self.x.fixed.contains(&p.base) && !self.lasting.contains(&self.spot(p).0) { let (b, path) = self.spot(p); v.insert(self.loan(What::Place(b, path), self.x.cuts.contains(l), false)); }
                 self.set(s, *l, v);
             }
             Take(l, p) => {
@@ -556,6 +558,7 @@ impl Pass<'_> {
                 if path.is_empty() { for k in &v { self.gained.entry((b, *k)).or_insert(pc); } self.set(s, b, v); } else if self.holds[b as usize] { self.gain(s, b, &v, pc, false); }
             }
             Push(p, o) => { let v = self.given(s, o); let (b, path) = self.spot(p); self.lends_out(b, &path, &v); self.gain(s, b, &v, pc, false); }
+            Extend(p, q) => { let (b, path) = self.spot(p); let mut each = q.clone(); each.proj.push(Proj::Index(Opnd::Const(crate::ir::Const::Int(0)))); let v = self.inside(s, &each); self.lends_out(b, &path, &v); self.gain(s, b, &v, pc, false); }
             Raw(_, RawOp::Init, Some(p), v) => { let v: Set = v.iter().flat_map(|o| self.given(s, o)).collect(); let (b, path) = self.spot(p); self.lends_out(b, &path, &v); self.gain(s, b, &v, pc, false); }
             Raw(l, RawOp::Take, Some(p), _) => { let v = self.inside(s, p); self.set(s, *l, v); }
             Raw(_, RawOp::Release, Some(p), _) => { let (b, path) = self.spot(p); if path.is_empty() { s.remove(&b); } }
@@ -646,7 +649,7 @@ impl Pass<'_> {
             },
             _ => {
                 let mut n = 0;
-                let first = matches!(i, Take(..) | Push(..) | Pop(..) | Next(..) | Unique(..) | Poll(..) | Finish(..) | Room(..));
+                let first = matches!(i, Take(..) | Push(..) | Extend(..) | Pop(..) | Next(..) | Unique(..) | Poll(..) | Finish(..) | Room(..));
                 i.places(&mut |p, w| { list.push((p.clone(), w || first && n == 0)); n += 1; });
             }
         }

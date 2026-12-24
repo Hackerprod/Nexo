@@ -11,7 +11,7 @@ use crate::types::*;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Hook { Close, Eq, Cmp, Hash, Format, Print, Copy, /** Un `Shared` compartido pasa a ser una copia propia. */ Unique }
+pub enum Hook { Close, Eq, Cmp, Hash, Format, Print, Copy, /** Un `Shared` compartido pasa a ser una copia propia. */ Unique, /** Añadir copias de lo que mira una vista. */ Extend }
 
 #[derive(Default)]
 pub struct Hooks {
@@ -67,6 +67,17 @@ impl Checker {
                 Inst::Hash(l, p) => (Hook::Hash, Some(*l), vec![p.clone()]),
                 Inst::Format(l, p) => (Hook::Format, Some(*l), vec![p.clone()]),
                 Inst::Print(p) => (Hook::Print, None, vec![p.clone()]),
+                Inst::Extend(p, q) => {
+                    let (t, part, q) = (self.place_ty(&locals, p), self.place_ty(&locals, q), q.clone());
+                    let e = self.items(part).expect("elementos");
+                    let Some(g) = self.extend_with(t, part, e) else { continue };
+                    let p = p.clone();
+                    locals.push(Local { ty: UNIT, is_ref: false, name: None });
+                    // La vista está en un local suyo: es un argumento más.
+                    debug_assert!(q.proj.is_empty());
+                    *inst = Inst::Call(locals.len() as L - 1, g, vec![Arg::Ref(p), Arg::Val(num(q.base))]);
+                    continue;
+                }
                 _ => continue,
             };
             let t = self.place_ty(&locals, &args[0]);
@@ -107,7 +118,7 @@ impl Checker {
         let Ty::Adt(a, _) = *self.types.get(t) else { return None };
         let (tr, cap) = match h {
             Hook::Copy => return self.storage_hook(t, true),
-            Hook::Unique => return None,
+            Hook::Unique | Hook::Extend => return None,
             Hook::Close if self.adts[a].storage.is_some() => return self.storage_hook(t, false),
             Hook::Close => (self.lang.resource, None),
             Hook::Eq => (self.cap_trait(Cap::PartialEq), Some(Cap::PartialEq)),
@@ -229,6 +240,7 @@ impl Checker {
             Hook::Format => self.make_format(t),
             Hook::Copy => self.make_copy(t),
             Hook::Unique => self.make_unique(t),
+            Hook::Extend => unreachable!("la hace `extend_with`"),
             Hook::Print => {
                 let mut b = Build::new(1, t, UNIT);
                 let s = b.local(STRING);
@@ -263,6 +275,27 @@ impl Checker {
         b.land(out);
     }
 
+    /// `Extend` cuando copiar un elemento es llamar a una función: uno a uno.
+    fn extend_with(&mut self, t: T, part_ty: T, e: T) -> Option<F> {
+        self.hook(Hook::Copy, e)?;
+        if let Some(f) = self.hooks.made.get(&(Hook::Extend, t)) { return *f; }
+        let id = self.funcs.len() as F;
+        self.funcs.push(None);
+        self.hooks.made.insert((Hook::Extend, t), Some(id));
+        self.hooks.done.insert(id);
+        let mut b = Build::new(1, t, UNIT);
+        b.param(part_ty, false);
+        let n = b.local(I64);
+        b.emit(Inst::Len(n, Place::local(1)));
+        self.each(&mut b, n, |s, b, i| {
+            let x = s.copy_piece(b, part(&Place::local(1), Proj::Index(num(i))), e);
+            b.emit(Inst::Push(Place::local(0), num(x)));
+        });
+        b.ret(Opnd::Const(Const::Unit));
+        let name = format!("Extend<{}>", self.tname(t));
+        self.funcs[id as usize] = Some(b.finish(name));
+        Some(id)
+    }
     /// Copia en `to` lo que hay en `p`.
     fn copy_piece(&mut self, b: &mut Build, p: Place, t: T) -> L {
         let to = b.local(t);

@@ -49,8 +49,9 @@ pub struct Array<T, length: I64> { items: T; }
 pub struct Slice<T> { items: List<T>; }
 
 pub fn JoinLists<T: Copy>(a: view List<T>, b: view List<T>) -> List<T> from(a, b) with no_block, no_suspend, no_io {
-    var out = a;
-    for x in b { Push(edit out, x); }
+    var out: List<T> = [];
+    AddAll(edit out, a);
+    AddAll(edit out, b);
     return out;
 }
 
@@ -558,11 +559,16 @@ extend Slice<U8> {
     }
 }
 
+// Copia de una vez lo que mira `items` al final de `to`.
+@extern("list_append") fn AddAll<T: Copy>(to: edit List<T>, items: view Slice<T>) retains(items, in: to);
+
 extend List<T> {
     pub fn Len(self: view) -> I64 with no_alloc, no_block, no_suspend, no_io { return Len(self); }
     pub fn IsEmpty(self: view) -> Bool with no_alloc, no_block, no_suspend, no_io { return Len(self) == 0; }
     pub fn Push(self: edit, value: move T) retains(value, in: self) with no_block, no_suspend, no_io { Push(edit self, move value); }
     pub fn Pop(self: edit) -> Option<T> from(self) with no_alloc, no_block, no_suspend, no_io { return Pop(edit self); }
+    // Añade al final una copia de cada elemento de `items`, de una vez: `edit xs.Append(ys)`, `edit xs.Append(ys[2..<5])`.
+    pub fn Append(self: edit, items: view Slice<T>) retains(items, in: self) with no_block, no_suspend, no_io where T: Copy { AddAll(edit self, items); }
 
     // Copia del elemento, o None si no existe.
     pub fn Get(self: view, index: view I64) -> Option<T> from(self) with no_block, no_suspend, no_io where T: Copy {
@@ -571,11 +577,9 @@ extend List<T> {
     }
     // Elementos de `start` a `end`, sin incluir `end`. Lo que se salga no cuenta.
     pub fn Slice(self: view, start: view I64, end: view I64) -> List<T> from(self) with no_block, no_suspend, no_io where T: Copy {
-        var out: List<T> = [];
-        for i in 0..<Len(self) {
-            if i >= start and i < end { Push(edit out, self[i]); }
-        }
-        return out;
+        let first = if start < 0 then 0 else start;
+        let last = if end > Len(self) then Len(self) else end;
+        return if first < last then self[first..<last] else [];
     }
 
     // Pone `value` en `index` y corre el resto. Con `index` igual a la longitud, añade al final.
@@ -608,7 +612,7 @@ extend Slice<T> {
     // Una lista nueva con lo que mira.
     pub fn ToList(self: view) -> List<T> from(self) with no_block, no_suspend, no_io where T: Copy {
         var out: List<T> = [];
-        for item in self { Push(edit out, item); }
+        AddAll(edit out, self);
         return out;
     }
 
@@ -745,7 +749,7 @@ pub struct Entry<K, V> {
 // `entries` son las claves con su valor, en orden. `slots` es una tabla de dispersión: 0 es libre, y si no, los 40 bits bajos dicen
 // la entrada, contando desde 1, y los altos son parte del hash de su clave, para no ir a mirar claves que no son. Al borrar una, su
 // entrada se queda sin valor y su sitio con `goneSlot`, que no se parece a ninguna, hasta que la tabla se rehace.
-struct Pair<K, V> { Key: K; Value: Option<V>; }
+struct Pair<K, V> { key: K; value: Option<V>; }
 pub struct Map<K: PartialEq and Hash, V> {
     entries: List<Pair<K, V>>;
     slots: List<U64>;
@@ -776,7 +780,7 @@ extend Map<K, V> {
             let rest = slot.BitXor(tag);
             if rest < goneSlot {
                 let entry = rest.WrappingI64() - 1;
-                if self.entries[entry].Key == key { return entry; }
+                if self.entries[entry].key == key { return entry; }
             }
             at = U64(at + 1).BitAnd(last).WrappingI64();
         }
@@ -792,7 +796,7 @@ extend Map<K, V> {
         if self.count < Len(self.entries) {
             var kept = 0;
             for i in 0..<Len(self.entries) {
-                if self.entries[i].Value.IsSome() {
+                if self.entries[i].value.IsSome() {
                     Swap(edit self.entries, i, kept);
                     kept += 1;
                 }
@@ -803,7 +807,7 @@ extend Map<K, V> {
         while size < self.count * 3 { size *= 2; }
         self.slots = [];
         for i in 0..<size { Push(edit self.slots, 0); }
-        for i in 0..<self.count { edit self.Link(i, HashOf(self.entries[i].Key)); }
+        for i in 0..<self.count { edit self.Link(i, HashOf(self.entries[i].key)); }
     }
     // Una clave que no está.
     fn Add(self: edit, key: move K, value: move V, hash: view U64) retains(key, in: self) retains(value, in: self) {
@@ -817,14 +821,14 @@ extend Map<K, V> {
     pub fn Set(self: edit, key: move K, value: move V) retains(key, in: self) retains(value, in: self) with no_suspend {
         let hash = HashOf(key);
         let entry = self.Find(key, hash);
-        if entry >= 0 { self.entries[entry].Value = Some(move value); } else { edit self.Add(move key, move value, hash); }
+        if entry >= 0 { self.entries[entry].value = Some(move value); } else { edit self.Add(move key, move value, hash); }
     }
     pub fn Has(self: view, key: view K) -> Bool with no_block, no_suspend, no_io { return self.Find(key, HashOf(key)) >= 0; }
     // Copia del valor, o None si no está la clave.
     pub fn Get(self: view, key: view K) -> Option<V> from(self) with no_block, no_suspend, no_io where V: Copy {
         let entry = self.Find(key, HashOf(key));
         if entry < 0 { return None; }
-        return self.entries[entry].Value;
+        return self.entries[entry].value;
     }
     pub fn GetOr(self: view, key: view K, default: view V) -> V from(self, default) with no_suspend where V: Copy {
         return self.Get(key).Or(default);
@@ -833,13 +837,13 @@ extend Map<K, V> {
     pub fn View<F: CallMut(view V) -> () with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: view, key: view K, action: move F) -> Bool with unrestricted {
         let entry = self.Find(key, HashOf(key));
         if entry < 0 { return false; }
-        match self.entries[entry].Value { Some(value) => { edit action(value); }, None => { } }
+        match self.entries[entry].value { Some(value) => { edit action(value); }, None => { } }
         return true;
     }
     pub fn Edit<F: CallMut(edit V) -> () with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(self: edit, key: view K, action: move F) -> Bool with unrestricted {
         let entry = self.Find(key, HashOf(key));
         if entry < 0 { return false; }
-        match edit self.entries[entry].Value { Some(edit value) => { edit action(edit value); }, None => { } }
+        match edit self.entries[entry].value { Some(edit value) => { edit action(edit value); }, None => { } }
         return true;
     }
     // Como `Edit`; si falta la clave, la añade antes con `default`.
@@ -850,7 +854,7 @@ extend Map<K, V> {
             edit self.Add(move key, move default, hash);
             entry = Len(self.entries) - 1;
         }
-        match edit self.entries[entry].Value { Some(edit value) => { edit action(edit value); }, None => { } }
+        match edit self.entries[entry].value { Some(edit value) => { edit action(edit value); }, None => { } }
     }
     pub fn Remove(self: edit, key: view K) -> Option<V> from(self) with no_block, no_suspend, no_io {
         let hash = HashOf(key);
@@ -862,7 +866,7 @@ extend Map<K, V> {
         while self.slots[at] != slot { at = U64(at + 1).BitAnd(last).WrappingI64(); }
         self.slots[at] = goneSlot;
         self.count -= 1;
-        return Replace(edit self.entries[entry].Value, None);
+        return Replace(edit self.entries[entry].value, None);
     }
     pub fn Clear(self: edit) with no_suspend {
         self.count = 0;
@@ -873,14 +877,14 @@ extend Map<K, V> {
     pub fn Keys(self: view) -> List<K> from(self) with no_block, no_suspend, no_io where K: Copy {
         var out: List<K> = [];
         for e in self.entries {
-            if e.Value.IsSome() { Push(edit out, e.Key); }
+            if e.value.IsSome() { Push(edit out, e.key); }
         }
         return out;
     }
     pub fn Values(self: view) -> List<V> from(self) with no_block, no_suspend, no_io where V: Copy {
         var out: List<V> = [];
         for e in self.entries {
-            match e.Value {
+            match e.value {
                 Some(found) => { Push(edit out, found); },
                 None => { }
             }
@@ -891,8 +895,8 @@ extend Map<K, V> {
     pub fn Entries(self: view) -> List<Entry<K, V>> from(self) with no_block, no_suspend, no_io where K: Copy, V: Copy {
         var out: List<Entry<K, V>> = [];
         for e in self.entries {
-            match e.Value {
-                Some(found) => { Push(edit out, Entry(e.Key, found)); },
+            match e.value {
+                Some(found) => { Push(edit out, Entry(e.key, found)); },
                 None => { }
             }
         }

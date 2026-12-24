@@ -770,6 +770,17 @@ impl<'p> Machine<'p, '_> {
                     let v = self.val(&f, func, o, *e);
                     match unsafe { &mut *place } { V::A(items) => items.push(v), slot => *slot = V::A(Box::new(vec![v])) }
                 }
+                Inst::Extend(p, q) => {
+                    let (place, t) = self.place(&f, func, p)?;
+                    let more: Vec<V> = items(at!(q)).iter().map(clone).collect();
+                    if limited { self.burn(more.iter().map(Self::weight).sum())?; }
+                    let place = if let TyDef::Regional(_) = self.def(t) {
+                        let at = unsafe { &mut *place };
+                        if !self.room(at, t, more.len() as i64) { return fail(self.full(at)); }
+                        child(at, 0)
+                    } else { place };
+                    match unsafe { &mut *place } { V::A(items) => items.extend(more), slot => *slot = V::A(Box::new(more)) }
+                }
                 Inst::Pop(d, p) => {
                     let (place, _) = self.place(&f, func, p)?;
                     let V::A(items) = (unsafe { &mut *place }) else { unreachable!("Pop") };
