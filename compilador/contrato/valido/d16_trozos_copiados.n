@@ -1,0 +1,48 @@
+// D16. Copiar un trozo de una lista, de una vez, da lo mismo que copiar cada elemento: textos cortos y largos, listas dentro de
+// listas, structs, enums, vistas y listas en una región.
+//> [dos, un texto que no cabe en el propio valor] [cero, uno, dos, un texto que no cabe en el propio valor, uno, dos]
+//> [[1, 2], []] [[9, 2], []]
+//> [Par(a: 1, b: x), Par(a: 2, b: y)] [Some(z), None]
+//> [3, 4, 5, 3, 4, 5] 3 [4, 5]
+//> [] [] [7] true
+//> [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 5, 6]
+//> [a, b, c, a]
+use std.memory;
+@derive(Format)
+struct Par { a: I64; b: String; }
+fn Cola(xs: view Slice<I64>) -> List<I64> { return xs[1..<xs.Len()].ToList(); }
+fn Main() {
+    let largo = "un texto que no cabe en el propio valor";
+    var ts = ["cero", "uno", "dos", largo];
+    let dos = ts[2..=3];
+    edit ts.Append(ts[1..<3].ToList());
+    Print("{dos} {ts}");
+    var ls = [[1, 2], []];
+    let copia = ls[0..<2];
+    ls[0][0] = 9;
+    Print("{copia} {ls}");
+    let ps = [Par(1, "x"), Par(2, "y"), Par(3, "z")];
+    let os: List<Option<String>> = [Some("w"), Some("z"), None];
+    Print("{ps[0..<2]} {os[1..<3]}");
+    region r(capacity: 256) {
+        var xs = memory.CopyList([3, 4, 5], using: r);
+        var fuera = xs.ToList();
+        edit fuera.Append(xs);
+        Print("{fuera} {xs.Len()} {Cola(xs)}");
+    }
+    var nada: List<I64> = [];
+    let vacia = nada[0..<0];
+    edit nada.Append(vacia);
+    var uno: List<I64> = [];
+    edit uno.Append([7]);
+    Print("{nada} {vacia} {uno} {JoinLists(uno, uno) == [7, 7]}");
+    var crece: List<I64> = [];
+    for i in 0..<10 { edit crece.Append([i]); }
+    edit crece.Append(crece.Slice(5, 7));
+    Print(crece);
+    var letras = ["b", "c", "a"];
+    let primera = letras[2..<3];
+    edit letras.Sort();
+    edit letras.Append(primera);
+    Print(letras);
+}

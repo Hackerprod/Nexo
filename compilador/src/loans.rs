@@ -535,11 +535,11 @@ impl Pass<'_> {
         let mode = |k: usize| sent.modes.get(k).copied().unwrap_or(Mode::View);
         match i {
             Ref(l, _) | Peek(l, _) | Wrap(l, ..) | Gather(l, _) if self.alias.contains_key(l) => {}
-            Copy(l, p) => { let v = if self.holds[*l as usize] { self.seen(s, *l, p) } else { Set::new() }; self.set(s, *l, v); }
+            Copy(l, p) => { let v = if self.x.passing.contains(l) { self.inside(s, p) } else if self.holds[*l as usize] { self.seen(s, *l, p) } else { Set::new() }; self.set(s, *l, v); }
             Lock(l, _) => { s.remove(l); }
             // Una vista de otra mira lo que miraba esa.
             Slice(l, p, ..) => {
-                let mut v = self.seen(s, *l, p);
+                let mut v = if self.x.passing.contains(l) { self.inside(s, p) } else { self.seen(s, *l, p) };
                 let t = self.c.place_ty(&self.f.locals, p);
                 if !self.c.is_slice(t) && !self.x.passing.contains(l) && !self.x.fixed.contains(&p.base) && !self.lasting.contains(&self.spot(p).0) { let (b, path) = self.spot(p); v.insert(self.loan(What::Place(b, path), self.x.cuts.contains(l), false)); }
                 self.set(s, *l, v);

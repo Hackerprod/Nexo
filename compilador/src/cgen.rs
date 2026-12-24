@@ -178,7 +178,7 @@ fn unset(f: &Func, live: &[bool]) -> Vec<bool> {
 /// Las sumas y restas que solo buscan un índice, con la instrucción que lo usa. Se comprueba una vez, junto con el
 /// límite de la lista: comprobar además la suma a cada vuelta impide al compilador de C recorrer la lista deprisa.
 /// Entre las dos no hay más que cuentas y lecturas: si alguna falla, antes se mira si ya había fallado la suma.
-fn postponed(p: &Program, f: &Func, targets: &[bool]) -> Vec<Option<usize>> {
+fn postponed(p: &Program, f: &Func, targets: &[u32]) -> Vec<Option<usize>> {
     let int = |l: L| !f.locals[l as usize].is_ref && matches!(p.types[f.locals[l as usize].ty as usize], TyDef::Int(IntKind::I64));
     let mut out = vec![None; f.code.len()];
     for (i, ins) in f.code.iter().enumerate() {
@@ -186,7 +186,7 @@ fn postponed(p: &Program, f: &Func, targets: &[bool]) -> Vec<Option<usize>> {
         let fixed = |o: &Opnd| match o { Opnd::Local(l) => l != d && int(*l), Opnd::Const(_) => true };
         if !int(*d) || !fixed(a) || !fixed(b) { continue; }
         for (j, next) in f.code.iter().enumerate().skip(i + 1).take(24) {
-            if targets[j] { break; }
+            if targets[j] > 0 { break; }
             let place = match next { Inst::Copy(_, p) | Inst::Take(_, p) | Inst::Store(p, _) | Inst::Ref(_, p) | Inst::Peek(_, p) => Some(p), _ => None };
             if place.is_some_and(|p| p.proj.iter().any(|s| matches!(s, Proj::At(_)))) { break; }
             if place.is_some_and(|p| p.proj.contains(&Proj::Index(Opnd::Local(*d)))) { out[i] = Some(j); break; }
@@ -200,6 +200,27 @@ fn postponed(p: &Program, f: &Func, targets: &[bool]) -> Vec<Option<usize>> {
         }
     }
     out
+}
+
+/// `if c then a else b` con dos valores que ya están: se escribe `c ? a : b`, y así el compilador de C no hace dos caminos
+/// donde no hay forma de acertar cuál. Da el destino, la condición, los dos valores y dónde sigue.
+fn choice<'f>(p: &Program, f: &'f Func, live: &[bool], incoming: &[u32], i: usize) -> Option<(L, &'f Opnd, Opnd, Opnd, usize)> {
+    let Inst::Br(c, yes, no) = &f.code[i] else { return None };
+    let (yes, no) = (*yes as usize, *no as usize);
+    let ready = |l: L| !f.locals[l as usize].is_ref && !p.needs_drop(f.locals[l as usize].ty) && matches!(p.types[f.locals[l as usize].ty as usize], TyDef::Int(_) | TyDef::Bool | TyDef::F32 | TyDef::F64);
+    let set = |k: usize| match f.code.get(k)? {
+        Inst::Const(d, v) if ready(*d) => Some((*d, Opnd::Const(v.clone()))),
+        Inst::Copy(d, x) if x.proj.is_empty() && ready(*d) && ready(x.base) => Some((*d, Opnd::Local(x.base))),
+        Inst::Store(d, x) if d.proj.is_empty() && ready(d.base) && matches!(x, Opnd::Const(_)) | matches!(x, Opnd::Local(l) if ready(*l)) => Some((d.base, x.clone())),
+        _ => None,
+    };
+    let ((d, a), (e, b)) = (set(yes)?, set(no)?);
+    let Some(Inst::Jump(end)) = f.code.get(yes + 1) else { return None };
+    let end = *end as usize;
+    // Entre el segundo y el final solo puede quedar código al que no se llega; y nadie más entra en medio.
+    if yes != i + 1 || no != yes + 2 || d != e || end <= no || !(no + 1..end).all(|k| !live[k] || matches!(f.code[k], Inst::Jump(t) if t as usize == end)) { return None; }
+    if incoming[yes..end].iter().sum::<u32>() != 2 { return None; }
+    Some((d, c, a, b, end))
 }
 
 /// Los locales donde `Gather` monta un struct, y `Wrap` un enum: cada uno necesita su sitio.
@@ -836,13 +857,14 @@ impl<'p> Gen<'p> {
         self.func = f;
         self.framed = func.generator.is_some();
         self.o.clear();
-        let mut targets = vec![false; func.code.len() + 1];
+        // Desde cuántos sitios se salta a cada instrucción.
+        let mut targets = vec![0u32; func.code.len() + 1];
         let mut calls = false;
         let live = live(&func.code);
         for (ins, _) in func.code.iter().zip(&live).filter(|(_, live)| **live) {
             match ins {
-                Inst::Jump(to) => targets[*to as usize] = true,
-                Inst::Br(_, yes, no) => { targets[*yes as usize] = true; targets[*no as usize] = true; }
+                Inst::Jump(to) => targets[*to as usize] += 1,
+                Inst::Br(_, yes, no) => { targets[*yes as usize] += 1; targets[*no as usize] += 1; }
                 Inst::Call(..) | Inst::Next(..) | Inst::Poll(..) => calls = true,
                 _ => {}
             }
@@ -871,11 +893,20 @@ impl<'p> Gen<'p> {
             }
             out.push_str("default:return 0;}\n");
         }
+        let mut skip = 0;
         for (i, ins) in func.code.iter().enumerate() {
-            if !live[i] { continue; }
-            if targets[i] { let _ = writeln!(self.o, "B{i}:;"); }
+            if !live[i] || i < skip { continue; }
+            if targets[i] > 0 { let _ = writeln!(self.o, "B{i}:;"); }
             self.o.push(' ');
             let loc = func.locs.get(i).copied().unwrap_or_default();
+            if let Some((d, c, yes, no, end)) = choice(self.p, func, &live, &targets, i) {
+                let t = func.locals[d as usize].ty;
+                let c = self.val(c, crate::types::BOOL).text;
+                let (yes, no) = (self.val(&yes, t).text, self.val(&no, t).text);
+                let _ = writeln!(self.o, "{}=NX_EITHER({c})?{yes}:{no};", self.base(d));
+                skip = end;
+                continue;
+            }
             // Una función que se rellena después (una constante) ya no es la que se midió.
             let mark = self.marks.get(f as usize).filter(|m| m.len() == func.code.len()).map_or(Mark::Any, |m| m[i]);
             if mark != Mark::Any { self.o += "{nx_u64 z=nx_allocs;"; }
@@ -889,7 +920,7 @@ impl<'p> Gen<'p> {
             if mark != Mark::Any { let at = self.at(loc); let _ = write!(self.o, "if({bad})nx_audit({at},{},nx_allocs-z);}}", c_string(what)); }
             self.o.push('\n');
         }
-        if targets[func.code.len()] { let _ = writeln!(self.o, "B{}:;", func.code.len()); }
+        if targets[func.code.len()] > 0 { let _ = writeln!(self.o, "B{}:;", func.code.len()); }
         out.push_str(&self.o);
         out.push_str(" NX_UNREACHABLE();\n}\n");
     }

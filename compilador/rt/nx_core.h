@@ -61,6 +61,12 @@
 #define nx_sp() ((char*)__builtin_frame_address(0))
 #endif
 
+/* No se sabe cuál de los dos: que clang no lo convierta en un salto. */
+#ifdef __clang__
+#define NX_EITHER(x) __builtin_unpredictable(x)
+#else
+#define NX_EITHER(x) (x)
+#endif
 typedef int64_t nx_i64;
 typedef uint64_t nx_u64;
 typedef uint8_t nx_bool;

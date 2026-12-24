@@ -1,0 +1,10 @@
+// D16 R06. Los trozos copiados a otra lista siguen mirando la suya.
+//! NX-E1105 `xs`
+fn Main() {
+    var vs: List<Slice<I64>> = [];
+    var xs = [1, 2, 3];
+    let unas: List<Slice<I64>> = [xs[0..<1], xs[1..<3]];
+    edit vs.Append(unas);
+    edit xs.Push(4);
+    Print(vs);
+}

@@ -1,5 +1,15 @@
 # Novedades de Nexo
 
+## Siguiente versión
+
+**Más rápido, con el mismo programa**
+
+- Un texto de hasta 23 bytes va dentro del propio valor: crearlo, copiarlo y soltarlo no reserva memoria. Pasar un entero a texto, tampoco.
+- `Map` guarda la clave junto a su valor y parte de su hash en la tabla, y el hash va de ocho en ocho bytes en vez de uno en uno. `HashOf`
+  da otros números que antes.
+- Copiar una lista o una parte suya se hace de una vez y con el sitio justo. Nuevo: `edit xs.Append(ys)`, con una lista, un `Array` o un trozo.
+- `Sort` hace la mitad de cuentas, y no pide otra lista a cada vuelta.
+
 ## 0.8
 
 Dos formas de trabajar con el mismo lenguaje: arriba se programa sin pensar en memoria, y abajo se escriben colecciones propias, con todo

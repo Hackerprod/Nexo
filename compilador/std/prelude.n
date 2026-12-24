@@ -650,29 +650,62 @@ extend Slice<T> {
     // De menor a mayor. Los iguales conservan su orden.
     pub fn Sort(self: edit) with no_block, no_suspend, no_io where T: Order and Copy {
         let count = Len(self);
-        var width = 1;
+        // De pocos en pocos, metiendo cada uno en su sitio; si ya estaba en orden, no hay más que hacer.
+        let few = 8;
+        var ordered = true;
+        var start = 0;
+        while start < count {
+            let end = if start + few < count then start + few else count;
+            for i in start + 1..<end {
+                var at = i;
+                while at > start and self[at] < self[at - 1] {
+                    Swap(edit self, at - 1, at);
+                    at -= 1;
+                }
+            }
+            if start > 0 and self[start] < self[start - 1] { ordered = false; }
+            start = end;
+        }
+        if ordered { return; }
+        // Y los trozos de dos en dos: de aquí a otra lista, y de vuelta con el doble. Cuál de los dos va antes se elige con cuentas
+        // y no con dos caminos, porque no hay forma de acertarlo de antemano y fallar cuesta más.
+        var other: List<T> = [];
+        AddAll(edit other, self);
+        var width = few;
         while width < count {
-            var merged: List<T> = [];
-            var start = 0;
+            start = 0;
             while start < count {
-                var middle = start + width;
-                if middle > count { middle = count; }
-                var end = middle + width;
-                if end > count { end = count; }
+                let middle = if start + width < count then start + width else count;
+                let end = if middle + width < count then middle + width else count;
                 var left = start;
                 var right = middle;
-                while left < middle or right < end {
-                    if left < middle and (right == end or not (self[right] < self[left])) {
-                        Push(edit merged, self[left]);
-                        left += 1;
-                    } else {
-                        Push(edit merged, self[right]);
-                        right += 1;
-                    }
+                while left < middle and right < end {
+                    let second = self[right] < self[left];
+                    other[start] = self[if second then right else left];
+                    right += if second then 1 else 0;
+                    left += if second then 0 else 1;
+                    start += 1;
                 }
-                start = end;
+                while left < middle { other[start] = self[left]; left += 1; start += 1; }
+                while right < end { other[start] = self[right]; right += 1; start += 1; }
             }
-            for i in 0..<count { self[i] = merged[i]; }
+            width *= 2;
+            start = 0;
+            while start < count {
+                let middle = if start + width < count then start + width else count;
+                let end = if middle + width < count then middle + width else count;
+                var left = start;
+                var right = middle;
+                while left < middle and right < end {
+                    let second = other[right] < other[left];
+                    self[start] = other[if second then right else left];
+                    right += if second then 1 else 0;
+                    left += if second then 0 else 1;
+                    start += 1;
+                }
+                while left < middle { self[start] = other[left]; left += 1; start += 1; }
+                while right < end { self[start] = other[right]; right += 1; start += 1; }
+            }
             width *= 2;
         }
     }
