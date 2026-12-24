@@ -33,7 +33,7 @@ static V parse(char *p) {
     }
     return v;
 }
-static void put_hex(const nx_str *s) { for (int64_t i = 0; i < s->n; i++) printf("%02x", (unsigned char)s->p[i]); }
+static void put_hex(const nx_str *s) { for (int64_t i = 0; i < nx_str_n(s); i++) printf("%02x", (unsigned char)nx_str_p(s)[i]); }
 static void show(const V *v) {
     switch (v->k) {
     case 'u': printf("u"); break;

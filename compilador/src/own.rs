@@ -151,11 +151,11 @@ const ANY: u8 = ALLOC | IO | BLOCK;
 pub fn effects_of(c: &mut Checker, locals: &[Local], i: &Inst, to: &mut Vec<Node>) -> u8 {
     let ty = |l: &L| locals[*l as usize].ty;
     match i {
-        Inst::Push(p, _) if let Ty::Adt(a, _) = { let t = c.place_ty(locals, p); c.types.get(t).clone() } && Some(a) == c.special.regional => REGION,
+        Inst::Push(p, _) | Inst::Extend(p, _) if let Ty::Adt(a, _) = { let t = c.place_ty(locals, p); c.types.get(t).clone() } && Some(a) == c.special.regional => REGION,
         Inst::MakeRegional(..) | Inst::Room(..) => REGION,
         Inst::Unique(_) => ALLOC,
         Inst::MakeStruct(l, _) if matches!(*c.types.get(ty(l)), Ty::Adt(a, _) if [c.special.shared, c.special.common].contains(&Some(a))) => ALLOC,
-        Inst::Concat(..) | Inst::Push(..) | Inst::OpenRegion(..) | Inst::Raw(_, RawOp::Reserve | RawOp::Resize | RawOp::Disown, ..) => ALLOC,
+        Inst::Concat(..) | Inst::Push(..) | Inst::Extend(..) | Inst::OpenRegion(..) | Inst::Raw(_, RawOp::Reserve | RawOp::Resize | RawOp::Disown, ..) => ALLOC,
         // El texto de un String es él mismo.
         Inst::Format(_, p) => { let t = c.place_ty(locals, p); if c.types.has_param(t) || c.is_dyn(t) { ANY } else if t == STRING { 0 } else { ALLOC } }
         Inst::Print(p) => { let t = c.place_ty(locals, p); if c.types.has_param(t) { ANY } else { IO } }
@@ -188,7 +188,7 @@ pub fn outside(c: &Checker, n: &str, ret: T) -> u8 {
     let any = |ps: &[&str]| ps.iter().any(|p| n.starts_with(p));
     let mut e = 0;
     // Lo que se pide al sistema se prepara aparte; lo que se escribe en un `edit String` es nuevo.
-    if any(&["fs_", "file_", "dir_", "net_"]) || matches!(n, "task_open" | "task_new" | "task_send" | "task_hire" | "task_alarm" | "text_append" | "text_room" | "text_add_bytes" | "cli_arg") { e |= ALLOC; }
+    if any(&["fs_", "file_", "dir_", "net_"]) || matches!(n, "task_open" | "task_new" | "task_send" | "task_hire" | "task_alarm" | "text_append" | "list_append" | "text_room" | "text_add_bytes" | "cli_arg") { e |= ALLOC; }
     if c.threads && matches!(n, "task_next" | "task_wake" | "task_stop" | "task_end" | "task_settle" | "task_close") { e |= ALLOC; }
     if any(&["console_", "fs_", "file_", "dir_", "cli_", "time_", "mock_", "net_", "process_", "env_", "app_"]) { e |= IO; }
     if any(&["console_read", "fs_", "file_", "dir_", "net_", "process_", "mock_blocking", "task_send"]) { e |= BLOCK; }
@@ -461,7 +461,7 @@ pub fn reserves(c: &mut Checker, start: F) -> Vec<Site> {
                     Inst::Concat(..) => "une textos",
                     Inst::Format(..) => "pasa un valor a texto",
                     Inst::OpenRegion(..) => "abre una región",
-                    Inst::Push(..) => "amplía una lista",
+                    Inst::Push(..) | Inst::Extend(..) => "amplía una lista",
                     Inst::MakeList(..) => "crea una lista",
                     Inst::Copy(..) => "copia una lista",
                     Inst::MakeGen(..) => "crea un generador",

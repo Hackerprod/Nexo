@@ -14,6 +14,8 @@ use crate::ir::*;
 use crate::raw::Block;
 use crate::rt::{self, Ext, Host};
 
+mod quick;
+
 /// La consola pidió parar lo que se está ejecutando.
 pub static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
@@ -104,6 +106,8 @@ struct Machine<'p, 'h> {
     tasks: HashMap<i64, V>,
     /// Donde va el resultado de lo que no da nada.
     sink: Box<V>,
+    /// Las funciones de la biblioteca que aquí tienen un atajo (`quick.rs`).
+    quick: Vec<Option<quick::Quick>>,
     /// Los bloques que nadie tiene.
     loose: std::cell::RefCell<crate::raw::Loose<V>>,
 }
@@ -124,7 +128,7 @@ pub fn evaluate(p: &Program, f: F) -> Result<Lit, Failed> {
         p,
         drops: (0..p.types.len()).map(|t| p.needs_drop(t as T)).collect(),
         resources: false,
-        host: &mut host, strings: HashMap::new(), fixed: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: CONST_FUEL, frames: CONST_FRAMES, paused: None, tasks: HashMap::new(), sink: Box::new(V::Nil), loose: Default::default(),
+        host: &mut host, strings: HashMap::new(), fixed: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: CONST_FUEL, frames: CONST_FRAMES, paused: None, tasks: HashMap::new(), sink: Box::new(V::Nil), quick: vec![], loose: Default::default(),
     };
     let (mut result, mut at) = (V::Nil, Loc::default());
     let r = m.execute(f, &mut result, &mut at, &mut vec![]);
@@ -149,7 +153,7 @@ pub fn run(p: &Program, host: &mut Host) -> i32 {
         p,
         drops: (0..p.types.len()).map(|t| p.needs_drop(t as T)).collect(),
         resources: p.types.iter().any(|t| matches!(t, TyDef::Resource(_))),
-        host, strings: HashMap::new(), fixed: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: u64::MAX, frames: MAX_FRAMES, paused: None, tasks: HashMap::new(), sink: Box::new(V::Nil), loose: Default::default(),
+        host, strings: HashMap::new(), fixed: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: u64::MAX, frames: MAX_FRAMES, paused: None, tasks: HashMap::new(), sink: Box::new(V::Nil), quick: quick::find(p), loose: Default::default(),
     };
     let (mut result, mut at) = (V::Nil, Loc::default());
     let mut stack = vec![];
@@ -223,7 +227,7 @@ pub fn resume(p: &Program, host: &mut Host, slots: &mut Slots, vars: &[L], keep:
         p,
         drops: (0..p.types.len()).map(|t| p.needs_drop(t as T)).collect(),
         resources: p.types.iter().any(|t| matches!(t, TyDef::Resource(_))),
-        host, strings: HashMap::new(), fixed: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: u64::MAX - 1, frames: MAX_FRAMES, paused: None, tasks: HashMap::new(), sink: Box::new(V::Nil), loose: Default::default(),
+        host, strings: HashMap::new(), fixed: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: u64::MAX - 1, frames: MAX_FRAMES, paused: None, tasks: HashMap::new(), sink: Box::new(V::Nil), quick: quick::find(p), loose: Default::default(),
     };
     for (l, slot) in vars.iter().zip(&slots.0) {
         let t = main.locals[*l as usize].ty;
@@ -561,7 +565,7 @@ impl<'p> Machine<'p, '_> {
                 }
                 Inst::Hash(d, p) => {
                     let (at, t) = self.place(&f, func, p)?;
-                    let mut h = Fnv(0xcbf2_9ce4_8422_2325);
+                    let mut h = Mix::new();
                     self.hash(t, unsafe { &*at }, &mut h);
                     set!(d, V::I(h.end() as i64))
                 }
@@ -681,6 +685,19 @@ impl<'p> Machine<'p, '_> {
                     set!(d, V::I(i64::from(*tag)))
                 }
                 Inst::Call(d, callee, args) => {
+                    if let Some(q) = self.quick.get(*callee as usize).copied().flatten() {
+                        // El primero es siempre el texto; los demás, según cuál.
+                        let number = Cell::new(V::Nil);
+                        let v = |i: usize| match args.get(i) {
+                            Some(Arg::Ref(p)) => self.place(&f, func, p).map(|x| x.0 as *const V),
+                            Some(Arg::Val(Opnd::Local(x))) => Ok(l(x) as *const V),
+                            Some(Arg::Val(Opnd::Const(Const::Int(x)))) => { number.set(V::I(*x as i64)); Ok(number.as_ptr() as *const V) }
+                            _ => Ok(std::ptr::null()),
+                        };
+                        let (a, b, c) = (v(0)?, v(1)?, v(2)?);
+                        // SAFETY: son lugares vivos de esta llamada, y solo se leen.
+                        if let Some(v) = unsafe { quick::call(q, a.as_ref(), b.as_ref(), c.as_ref()) } { set!(d, v); continue; }
+                    }
                     if limited { self.burn(1)?; }
                     if stack.len() >= self.frames {
                         *at = self.p.funcs[*callee as usize].locs.first().copied().unwrap_or_default();
@@ -696,6 +713,14 @@ impl<'p> Machine<'p, '_> {
                     func = target;
                 }
                 Inst::CallC(..) => unreachable!("las librerías de C solo van en nativo"),
+                // Las dos que más se llaman, sin rodeos.
+                Inst::CallExt(d, name, args) if let ("text_byte_len", [Arg::Ref(p)]) | ("text_byte_at", [Arg::Ref(p), Arg::Val(_)]) = (name.as_str(), args.as_slice()) => {
+                    if limited { self.burn(1)?; }
+                    let at = match args.get(1) { Some(Arg::Val(Opnd::Local(x))) => int(unsafe { &*l(x) }), Some(Arg::Val(Opnd::Const(Const::Int(x)))) => *x as i64, _ => -1 };
+                    let V::S(s) = at!(p) else { unreachable!("texto") };
+                    let v = if args.len() == 1 { s.len() as i64 } else { usize::try_from(at).ok().and_then(|at| s.as_bytes().get(at)).map_or(-1, |b| i64::from(*b)) };
+                    set!(d, V::I(v))
+                }
                 Inst::CallExt(d, name, args) => {
                     let mut list = Vec::with_capacity(args.len());
                     // Un parámetro `edit` sale de su sitio y vuelve: así no se copia.
@@ -769,6 +794,17 @@ impl<'p> Machine<'p, '_> {
                     let TyDef::List(e) = self.def(t) else { unreachable!("Push") };
                     let v = self.val(&f, func, o, *e);
                     match unsafe { &mut *place } { V::A(items) => items.push(v), slot => *slot = V::A(Box::new(vec![v])) }
+                }
+                Inst::Extend(p, q) => {
+                    let (place, t) = self.place(&f, func, p)?;
+                    let more: Vec<V> = items(at!(q)).iter().map(clone).collect();
+                    if limited { self.burn(more.iter().map(Self::weight).sum())?; }
+                    let place = if let TyDef::Regional(_) = self.def(t) {
+                        let at = unsafe { &mut *place };
+                        if !self.room(at, t, more.len() as i64) { return fail(self.full(at)); }
+                        child(at, 0)
+                    } else { place };
+                    match unsafe { &mut *place } { V::A(items) => items.extend(more), slot => *slot = V::A(Box::new(more)) }
                 }
                 Inst::Pop(d, p) => {
                     let (place, _) = self.place(&f, func, p)?;
@@ -1077,16 +1113,19 @@ impl<'p> Machine<'p, '_> {
             _ => unreachable!("orden"),
         }
     }
-    fn hash(&self, t: T, v: &V, h: &mut Fnv) {
+    fn hash(&self, t: T, v: &V, h: &mut Mix) {
         match v {
             V::I(_) if matches!(self.def(t), TyDef::Unit) => {}
             V::I(x) => h.word(*x as u64),
             V::F(x) => h.word(if *x == 0.0 { 0 } else { x.to_bits() }),
-            V::S(s) => { s.bytes().for_each(|b| h.byte(b)); h.byte(0xFF) }
+            V::S(s) => h.bytes(s.as_bytes()),
             V::C(x) => { let TyDef::Shared(e) = self.def(t) else { unreachable!() }; self.hash(*e, shared(x), h) }
             V::A(_) | V::W(..) => {
                 let items = items(v);
                 let (TyDef::List(e) | TyDef::Slice(e) | TyDef::Array(e, _)) = self.def(t) else { unreachable!() };
+                if *self.def(*e) == TyDef::Int(IntKind::U8) && !matches!(self.def(t), TyDef::Array(..)) {
+                    return h.bytes(&items.iter().map(|v| if let V::I(x) = v { *x as u8 } else { 0 }).collect::<Vec<_>>());
+                }
                 h.word(items.len() as u64);
                 items.iter().for_each(|v| self.hash(*e, v, h));
             }
@@ -1268,14 +1307,26 @@ fn fit(k: IntKind, x: i128, verb: &str) -> R<V> {
     if x < lo || x > hi { fail(format!("desbordamiento al {verb}")) } else { Ok(V::I(x as i64)) }
 }
 
-struct Fnv(u64);
-impl Fnv {
-    fn byte(&mut self, b: u8) { self.0 = (self.0 ^ u64::from(b)).wrapping_mul(0x100_0000_01b3); }
-    fn word(&mut self, x: u64) { x.to_le_bytes().into_iter().for_each(|b| self.byte(b)); }
-    fn end(self) -> u64 {
-        let mut h = self.0;
-        h ^= h >> 32;
-        h = h.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-        h ^ (h >> 29)
+/// El de `nx_core.h`, con las mismas cuentas.
+struct Mix(u64);
+impl Mix {
+    const BY: u64 = 0x9E37_79B9_7F4A_7C15;
+    fn new() -> Self { Self(0xcbf2_9ce4_8422_2325) }
+    fn fold(&mut self, x: u64, y: u64) { let n = u128::from(self.0 ^ x) * u128::from(y ^ Self::BY); self.0 = n as u64 ^ (n >> 64) as u64; }
+    fn word(&mut self, x: u64) { self.fold(x, 0); }
+    /// De 16 en 16; lo que falte del último trozo son ceros.
+    fn bytes(&mut self, all: &[u8]) {
+        self.0 ^= (all.len() as u64).wrapping_mul(Self::BY);
+        let mut rest = all;
+        loop {
+            let (part, next) = rest.split_at(rest.len().min(16));
+            let mut two = [0; 16];
+            two[..part.len()].copy_from_slice(part);
+            let two = u128::from_le_bytes(two);
+            self.fold(two as u64, (two >> 64) as u64);
+            if next.is_empty() { return; }
+            rest = next;
+        }
     }
+    fn end(self) -> u64 { self.0 ^ self.0 >> 32 }
 }

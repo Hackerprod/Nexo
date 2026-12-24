@@ -335,6 +335,8 @@ pub enum Inst {
     Len(L, Place),
     /// En una lista de una región falla si no queda sitio.
     Push(Place, Opnd),
+    /// Añade al final de la lista (el primero) una copia de cada elemento de la vista (el segundo), de una vez.
+    Extend(Place, Place),
     /// Abre una región de esos bytes (I64). Fallo si es negativo.
     OpenRegion(L, Opnd),
     /// Lista vacía en la región.
@@ -515,7 +517,7 @@ impl Inst {
             Store(p, o) => { f(p, true); p.indexes(f); o.visit(f); }
             Bin(_, _, a, b, _) => { a.visit(f); b.visit(f); }
             Un(_, _, o, _) | Cast(_, o, _) | Trunc(_, o, _) | Br(o, ..) | Ret(o) | Yield(o) | Fault(o) => o.visit(f),
-            Eq(_, a, b) | Cmp(_, a, b) => { a.visit(f); b.visit(f); }
+            Eq(_, a, b) | Cmp(_, a, b) | Extend(a, b) => { a.visit(f); b.visit(f); }
             Gather(_, v) | Concat(_, v) => for p in v { p.visit(f); },
             MakeStruct(_, v) | MakeEnum(_, _, v) | MakeList(_, v) => for o in v { o.visit(f); },
             MakeClosure(_, a) | MakeGen(_, a) | MakeFuture(_, _, a) | Call(_, _, a) | CallExt(_, _, a) | CallC(_, _, a) => args(a, f),

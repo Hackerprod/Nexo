@@ -72,8 +72,8 @@ CUMPLE: pasan todos sus programas. PARCIAL: pasa una parte. FALTA: no pasa ningu
 | D13 | Definiciones sin principio | CUMPLE | `d13_alias_en_ciclo` `d13_tamano_infinito` `d13_tipo_recursivo_en_mapa` |
 | D16 | `List<T>` es la lista que crece y lo que da `[a, b]` sin otro tipo a la vista. No queda alias de los nombres de antes | CUMPLE | `d16_lista` `d16_nombre_de_antes` `d16_array_sin_longitud` |
 | D16 | `Array<T, length: N>` lleva N elementos dentro del propio valor, sin crecer ni reservar memoria | CUMPLE | `d16_array` `d16_array_crear` `d16_array_de_recursos` `d16_array_fuera` `d16_array_extension` `d16_array_no_crece` `d16_array_negativo` `d16_array_enorme` `d16_array_no_es_lista` `d16_array_copiar_recursos` `d16_array_sacar` |
-| D16 | `Slice<T>` mira una lista, un `Array` o una parte sin copiarla, y nadie cambia lo que mira mientras exista | CUMPLE | `d16_slice` `d16_slice_async` `d16_slice_fuera` `d16_slice_cambiar_lo_que_mira` `d16_slice_de_temporal` `d16_slice_en_campo` `d16_slice_en_lista` `d16_slice_solo_lee` `d16_slice_dos_partes` `d16_slice_en_trabajo` |
-| D16 R06 y D13 §6 | Una función devuelve una vista, y un struct, un enum, un `Option`, una lista, un mapa o una closure la guardan, sin que dure más que lo que mira | CUMPLE | `d16_vista_que_sale` `d16_vistas_como_claves` `d16_vista_de_lo_que_acaba` `d16_vista_publica_sin_from` `d16_vista_guardada_sin_retains` `d16_closure_que_mira_una_vista` `d16_clave_de_mapa_que_acaba` `d16_vista_de_copia` `d16_vista_por_ramas` `d16_vista_de_una_rama` `d16_vista_de_un_caso` `d16_vista_de_lo_que_da_una_rama` |
+| D16 | `Slice<T>` mira una lista, un `Array` o una parte sin copiarla, y nadie cambia lo que mira mientras exista | CUMPLE | `d16_slice` `d16_slice_async` `d16_slice_fuera` `d16_slice_cambiar_lo_que_mira` `d16_slice_de_temporal` `d16_slice_en_campo` `d16_slice_en_lista` `d16_slice_solo_lee` `d16_trozos_copiados` `d16_slice_dos_partes` `d16_slice_en_trabajo` |
+| D16 R06 y D13 §6 | Una función devuelve una vista, y un struct, un enum, un `Option`, una lista, un mapa o una closure la guardan, sin que dure más que lo que mira | CUMPLE | `d16_vista_que_sale` `d16_vistas_como_claves` `d16_vistas_anadidas_a_otra` `d16_trozo_de_vistas` `d16_vista_de_lo_que_acaba` `d16_vista_publica_sin_from` `d16_vista_guardada_sin_retains` `d16_closure_que_mira_una_vista` `d16_clave_de_mapa_que_acaba` `d16_vista_de_copia` `d16_vista_por_ramas` `d16_vista_de_una_rama` `d16_vista_de_un_caso` `d16_vista_de_lo_que_da_una_rama` |
 | D16 R06 y D13 §6 | Mientras alguien la tenga, lo que mira no se cambia; y por una vista guardada solo se lee | CUMPLE | `d16_vista_devuelta_y_cambiar` `d16_vista_de_vista_y_cambiar` `d16_vista_devuelta_de_edit` `d16_vista_copiada_y_cambiar` `d16_vista_guardada_solo_lee` `d16_vista_en_lista_solo_lee` `d16_vista_en_option_solo_lee` `d16_closure_que_da_su_vista` `d16_trabajo_que_da_vista` `d16_vista_y_entregar` `d16_vista_y_edit_a_la_vez` |
 | D16 R06 y P03 | `var s: Slice<T> = edit xs[a..<b];` guarda en una variable una vista que cambia los elementos, sin copiar ni reservar, de una lista, un campo, un `Array`, un bloque u otra vista | CUMPLE | `d16_editable` `d16_editable_async` `d16_editable_fuera` `d16_editable_de_sitios` `d16_editable_con_let` `d16_editable_sin_tipo` `d16_editable_de_let` |
 | D16 R06 y P03 | Mientras existe, lo que mira no se lee ni se cambia por otro lado: ni crece, ni se vacía, ni se entrega, ni se suelta, ni va a una tarea | CUMPLE | `d16_editable_leer_la_lista` `d16_editable_crecer` `d16_editable_vaciar` `d16_editable_quitar` `d16_editable_reasignar` `d16_editable_entregar` `d16_editable_soltar` `d16_editable_despues_de_leer` `d16_editable_de_un_campo` `d16_editable_de_un_elemento` `d16_editable_sacar_de_sitios` `d16_editable_en_closure` `d16_editable_a_una_tarea` |
@@ -356,13 +356,13 @@ revocado.
 
 [F0 §9.3](../docs/F0_ACUERDOS.md) pide bibliotecas íntegramente en Nexo, y [D16](../docs/adr/F0-D16-capas-y-bibliotecas.md) (R03, M10 y M11) deja fuera
 solo las hojas del procesador y las llamadas al sistema. La 0.7 tenía 127 funciones externas distintas, en 158 declaraciones. Quedan
-114, en 127. Se fueron 70: las de texto, leer y escribir números, `std.math` menos la raíz, los textos de los errores, las rutas y
-las de archivos y red que hacían varias cosas. Entraron 30 más pequeñas para hacerlas, y las 27 de `std.mem`. Cada una que queda está aquí con su motivo, y
+115, en 128. Se fueron 70: las de texto, leer y escribir números, `std.math` menos la raíz, los textos de los errores, las rutas y
+las de archivos y red que hacían varias cosas. Entraron 31 más pequeñas para hacerlas, y las 27 de `std.mem`. Cada una que queda está aquí con su motivo, y
 `cargo test --test biblioteca` falla si falta o sobra alguna.
 
 | Clase | Cuántas | Qué son |
 |---|---|---|
-| Memoria | 48 | Tocan por dentro un valor o una tarea. No hacen cuentas |
+| Memoria | 49 | Tocan por dentro un valor o una tarea. No hacen cuentas |
 | Estado | 8 | Guardan algo que dura más que quien lo apunta |
 | Sistema | 35 | Una llamada al sistema, y se quedan |
 | Se puede partir | 20 | Lo que falta: leer líneas de la consola y el planificador de tareas, que con los atómicos de `std.mem` ya puede ser Nexo |
@@ -382,6 +382,7 @@ pide algo mantenido y auditado que no existe.
 | `atomic_sub` | atomic, mem | Memoria | Resta: hoja C07 |
 | `f64_bits` | prelude | Memoria | Los bits de un decimal: hoja `ScalarBits` de D16 |
 | `f64_of_bits` | prelude | Memoria | La vuelta |
+| `list_append` | prelude | Memoria | Copia de una vez al final de una lista lo que mira una vista, con el sitio justo |
 | `math_sqrt` | math | Memoria | Una instrucción del procesador: hoja `FloatOp` de D16. Las demás de `std.math` ya son Nexo |
 | `mem_adopt` | mem | Memoria | Toma el bloque de una entrada |
 | `mem_age` | mem | Memoria | La edad de esa entrada, para notar un nombre caducado |

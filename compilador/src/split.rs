@@ -191,6 +191,7 @@ impl Split<'_> {
                 }
                 _ => { let p = self.place(&p); Push(p, o) }
             },
+            Extend(p, q) => { let (p, q) = (self.place(&p), self.place(&q)); Extend(p, q) }
             Pop(l, p) => match self.spot(&p) { Spot::Rows(r) => { self.pop(l, r); return; } _ => { let p = self.place(&p); Pop(l, p) } },
             MakeStruct(l, o) => match self.c.columns(self.locals[l as usize].ty) { Some(tys) => { self.transpose(l, &o[0], tys); return; } None => MakeStruct(l, o) },
             Gather(l, v) => { let v = self.whole(v); Gather(l, v) }

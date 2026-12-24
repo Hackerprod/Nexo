@@ -1,0 +1,28 @@
+// Ordenar tres millones de números, recorrerlos por índice y una criba de primos.
+use std.console;
+
+fn Main() -> Result<(), I64> {
+    var semilla = 12345;
+    var xs: List<I64> = [];
+    for i in 0..<3000000 {
+        semilla = (semilla * 1103515245 + 12345) % 2147483648;
+        edit xs.Push(semilla);
+    }
+    edit xs.Sort();
+    var suma = 0;
+    for vuelta in 0..<20 {
+        for i in 1..<xs.Len() { suma += (xs[i] - xs[i - 1]) % (vuelta + 2); }
+    }
+    var criba: List<Bool> = [];
+    for i in 0..<20000000 { edit criba.Push(true); }
+    var primos = 0;
+    for i in 2..<criba.Len() {
+        if criba[i] {
+            primos += 1;
+            var j = i * i;
+            while j < criba.Len() { criba[j] = false; j += i; }
+        }
+    }
+    console.Println("{suma} {xs[0]} {xs[xs.Len() / 2]} {primos}")?;
+    return Ok(());
+}

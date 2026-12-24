@@ -9,6 +9,15 @@
   lista: el compilador rechaza leerla, cambiarla, hacerla crecer, soltarla o hacer otra vista, y que `s` dure más que ella. No se duplica:
   copiada, guardada o devuelta, solo lee. Está en la guía, en «Tamaño fijo y vistas», y los casos dudosos en `CONTRATO.md`.
 
+**Más rápido, con el mismo programa**
+
+- Un texto de hasta 23 bytes va dentro del propio valor: crearlo, copiarlo y soltarlo no reserva memoria. Pasar un entero a texto, tampoco.
+- `Map` guarda la clave junto a su valor y parte de su hash en la tabla, y el hash va de ocho en ocho bytes en vez de uno en uno. `HashOf`
+  da otros números que antes.
+- Copiar una lista o una parte suya se hace de una vez y con el sitio justo. Nuevo: `edit xs.Append(ys)`, con una lista, un `Array` o un trozo.
+- `Sort` tarda la tercera parte con números, y no pide otra lista a cada vuelta.
+- `nexo run` vuelve a ir deprisa con textos: `Words`, `Split`, `Trim`, `Replace`, `ToLower` y las demás de siempre se hacen de una vez.
+
 ## 0.8
 
 Dos formas de trabajar con el mismo lenguaje: arriba se programa sin pensar en memoria, y abajo se escriben colecciones propias, con todo

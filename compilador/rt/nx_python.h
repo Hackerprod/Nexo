@@ -253,11 +253,11 @@ static int nx_py_args(const char* fn, const char* const* keys, const char* optio
 }
 
 /* ---- De Nexo a Python ---- */
-#define nx_py_text_out(s) PyUnicode_DecodeUTF8((s)->p, (Py_ssize_t)(s)->n, 0)
+#define nx_py_text_out(s) PyUnicode_DecodeUTF8(nx_str_p(s), (Py_ssize_t)nx_str_n(s), 0)
 static PyObject* nx_py_none(void) { Py_IncRef(nx_py_None); return nx_py_None; }
 /* `Err`: la excepción del módulo, con el texto que daría `Main`. */
 static PyObject* nx_py_raise(nx_sb* b) {
-  nx_str s = nx_sb_done(b); PyObject* text = PyUnicode_DecodeUTF8(s.p, (Py_ssize_t)s.n, "replace");
+  nx_str s = nx_sb_done(b); PyObject* text = PyUnicode_DecodeUTF8(nx_str_p(&s), (Py_ssize_t)nx_str_n(&s), "replace");
   nx_str_drop(&s);
   if (text) { PyErr_SetObject(nx_py_error, text); Py_DecRef(text); }
   return 0;

@@ -1288,21 +1288,13 @@ impl<'c> Lower<'c> {
         let (t, temp) = (self.c.list(el), v.temp);
         let p = self.place(v);
         let Some((a, end)) = self.bounds(&p, temp, lo, hi, inclusive, s)? else { return Ok(self.never()) };
-        let (c, one) = (self.tmp(BOOL), Opnd::Const(Const::Int(1)));
-        let l = self.owned_tmp(t);
+        let view = self.c.slice(el);
+        let (l, n, part) = (self.owned_tmp(t), self.tmp(I64), self.tmp(view));
         self.emit(Inst::MakeList(l, vec![]));
-        let (i, x) = (self.tmp(I64), self.tmp(el));
-        self.emit(Inst::Store(Place::local(i), a));
-        let top = self.here();
-        self.emit(Inst::Bin(c, Bin::Lt, Opnd::Local(i), Opnd::Local(end), I64));
-        let out = self.br_false(Opnd::Local(c));
-        let mut q = p;
-        q.proj.push(Proj::Index(Opnd::Local(i)));
-        self.emit(Inst::Copy(x, q));
-        self.emit(Inst::Push(Place::local(l), Opnd::Local(x)));
-        self.emit(Inst::Bin(i, Bin::Add, Opnd::Local(i), one, I64));
-        self.emit(Inst::Jump(top));
-        self.patch(out);
+        self.emit(Inst::Bin(n, Bin::WrapSub, Opnd::Local(end), a.clone(), I64));
+        self.emit(Inst::Slice(part, p, a, Opnd::Local(n)));
+        self.facts.passing.insert(part);
+        self.emit(Inst::Extend(Place::local(l), Place::local(part)));
         Ok(self.val(t, l))
     }
     fn no_field<X>(&mut self, t: T, n: &Ident) -> Out<X> {
@@ -2511,6 +2503,7 @@ impl<'c> Lower<'c> {
                 ("region_array", [IArg::Ref(r)]) => Some(Inst::MakeRegional(0, r.clone())),
                 ("region_room", [IArg::Ref(xs), IArg::Val(n)]) => Some(Inst::Room(0, xs.clone(), n.clone())),
                 ("region_left", [IArg::Ref(r)]) => Some(Inst::Left(0, r.clone())),
+                ("list_append", [IArg::Ref(xs), IArg::Val(Opnd::Local(part))]) => { self.facts.passing.insert(*part); self.emit(Inst::Extend(xs.clone(), Place::local(*part))); return Ok(self.cval(UNIT, Const::Unit)); }
                 ("shared_alone", [IArg::Ref(x)]) => Some(Inst::Alone(0, x.clone())),
                 ("task_fetch", [IArg::Val(id)]) => Some(Inst::Fetch(0, id.clone())),
                 ("task_finish", [IArg::Ref(f)]) => Some(Inst::Finish(0, f.clone())),

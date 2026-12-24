@@ -61,6 +61,12 @@
 #define nx_sp() ((char*)__builtin_frame_address(0))
 #endif
 
+/* No se sabe cuál de los dos: que clang no lo convierta en un salto. */
+#ifdef __clang__
+#define NX_EITHER(x) __builtin_unpredictable(x)
+#else
+#define NX_EITHER(x) (x)
+#endif
 typedef int64_t nx_i64;
 typedef uint64_t nx_u64;
 typedef uint8_t nx_bool;
@@ -266,42 +272,86 @@ typedef struct { nx_i64 rc, used, cap; char data[1]; } nx_strbuf;
 #else
 #define NX_SPARE(b) ((b)->cap - (b)->used)
 #endif
+/* Hasta 23 bytes van dentro del propio valor, en el sitio de `p`, `n` y casi todo `b`, y lo que sobra a cero. El último byte,
+   el más alto de `b`, dice cuántos hay con su bit alto a uno: ningún puntero de un programa lo tiene, así que basta mirar si
+   `b`, como número con signo, es negativo. Con `b` a 0 el texto es de otro (un literal) o está vacío.
+   Nadie fuera de aquí mira `p` y `n`: se leen con nx_str_p y nx_str_n. */
 typedef struct { const char* p; nx_i64 n; nx_strbuf* b; } nx_str;
+typedef struct { nx_u64 w[3]; } nx_str_words;
+#define NX_SHORT 23
+_Static_assert(sizeof(nx_str) == 24 && sizeof(nx_str_words) == 24, "un texto corto no cabe en su sitio");
 #define NX_STR(s) { s, (nx_i64)sizeof(s) - 1, 0 }
+NX_INLINE nx_bool nx_str_in(const nx_str* s) { return (intptr_t)s->b < 0; }
+NX_INLINE nx_strbuf* nx_str_buf(const nx_str* s) { return nx_str_in(s) ? 0 : s->b; }
+NX_INLINE const char* nx_str_p(const nx_str* s) { return nx_str_in(s) ? (const char*)s : s->p; }
+NX_INLINE nx_i64 nx_str_n(const nx_str* s) { return nx_str_in(s) ? (nx_i64)((nx_u64)(intptr_t)s->b >> 56 & 127) : s->n; }
+NX_INLINE nx_u64 nx_load8(const void* p) { nx_u64 v; memcpy(&v, p, 8); return v; }
+NX_INLINE uint32_t nx_load4(const void* p) { uint32_t v; memcpy(&v, p, 4); return v; }
+/* De 0 a 8 bytes como un número, sin leer ninguno más. */
+NX_INLINE nx_u64 nx_load_few(const char* p, nx_i64 n) {
+  const uint8_t* u = (const uint8_t*)p;
+  if (n >= 4) return n == 8 ? nx_load8(p) : nx_load4(p) | (nx_u64)nx_load4(p + n - 4) << (8 * (n - 4));
+  return n ? u[0] | (nx_u64)u[n >> 1] << (8 * (n >> 1)) | (nx_u64)u[n - 1] << (8 * (n - 1)) : 0;
+}
+NX_INLINE nx_str nx_str_short(const char* p, nx_i64 n) { /* n <= NX_SHORT */
+  nx_str r; nx_str_words w;
+  if (n <= 8) { w.w[0] = nx_load_few(p, n); w.w[1] = w.w[2] = 0; }
+  else if (n <= 16) { w.w[0] = nx_load8(p); w.w[1] = nx_load8(p + n - 8) >> (8 * (16 - n)); w.w[2] = 0; }
+  else { w.w[0] = nx_load8(p); w.w[1] = nx_load8(p + 8); w.w[2] = nx_load8(p + n - 8) >> (8 * (24 - n)); }
+  w.w[2] |= (nx_u64)(128 | n) << 56;
+  memcpy(&r, &w, sizeof r); return r;
+}
 static nx_strbuf* nx_strbuf_new(nx_i64 cap) {
   nx_strbuf* b = (nx_strbuf*)nx_alloc(offsetof(nx_strbuf, data) + nx_bytes(cap, 1));
   b->rc = 1; b->used = 0; b->cap = cap; return b;
 }
 static nx_str nx_str_lit(const char* s) { nx_str r; r.p = s; r.n = (nx_i64)strlen(s); r.b = 0; return r; }
 static nx_str nx_str_new(const char* p, nx_i64 n) {
-  nx_str r; r.p = ""; r.n = n; r.b = 0;
-  if (n) { r.b = nx_strbuf_new(n); memcpy(r.b->data, p, (size_t)n); r.b->used = n; r.p = r.b->data; }
+  nx_str r;
+  if (n <= NX_SHORT) return nx_str_short(p, n);
+  r.n = n; r.b = nx_strbuf_new(n); memcpy(r.b->data, p, (size_t)n); r.b->used = n; r.p = r.b->data;
   return r;
 }
-NX_INLINE nx_str nx_str_copy(const nx_str* s) { if (s->b) NX_HOLD(s->b->rc); return *s; }
-NX_INLINE void nx_str_drop(nx_str* s) { if (s->b && NX_LEAVE(s->b->rc)) nx_free(s->b); }
-static nx_str nx_str_slice(const nx_str* s, nx_i64 from, nx_i64 len) {
-  nx_str r; r.p = s->p + from; r.n = len; r.b = len ? s->b : 0; if (r.b) NX_HOLD(r.b->rc); else if (!len) r.p = ""; return r;
+NX_INLINE nx_str nx_str_copy(const nx_str* s) { if ((intptr_t)s->b > 0) NX_HOLD(s->b->rc); return *s; }
+NX_INLINE void nx_str_drop(nx_str* s) { if ((intptr_t)s->b > 0 && NX_LEAVE(s->b->rc)) nx_free(s->b); }
+/* Un trozo corto se copia: así no retiene el texto del que sale, ni hay que contar que lo mira. */
+NX_INLINE nx_str nx_str_slice(const nx_str* s, nx_i64 from, nx_i64 len) {
+  nx_str r;
+  if (len <= NX_SHORT) return nx_str_short(nx_str_p(s) + from, len);
+  r.p = s->p + from; r.n = len; r.b = s->b; if (r.b) NX_HOLD(r.b->rc); return r;
 }
-static char* nx_str_cz(const nx_str* s) { char* z = (char*)nx_alloc((size_t)s->n + 1); if (s->n) memcpy(z, s->p, (size_t)s->n); z[s->n] = 0; return z; }
-NX_INLINE nx_bool nx_str_eq(const nx_str* a, const nx_str* b) { return a->n == b->n && (a->n == 0 || a->p == b->p || memcmp(a->p, b->p, (size_t)a->n) == 0); }
+static char* nx_str_cz(const nx_str* s) { nx_i64 n = nx_str_n(s); char* z = (char*)nx_alloc((size_t)n + 1); memcpy(z, nx_str_p(s), (size_t)n); z[n] = 0; return z; }
+NX_INLINE nx_bool nx_str_eq(const nx_str* a, const nx_str* b) {
+  const char *p, *q; nx_i64 n;
+  if (nx_str_in(a) && nx_str_in(b)) return a->b == b->b && a->p == b->p && a->n == b->n;
+  n = nx_str_n(a); if (n != nx_str_n(b)) return 0;
+  p = nx_str_p(a); q = nx_str_p(b);
+  if (n <= 8) return nx_load_few(p, n) == nx_load_few(q, n);
+  return p == q || memcmp(p, q, (size_t)n) == 0;
+}
 static int nx_str_cmp(const nx_str* a, const nx_str* b) {
-  nx_i64 n = a->n < b->n ? a->n : b->n; int c = n ? memcmp(a->p, b->p, (size_t)n) : 0;
-  return c ? (c < 0 ? -1 : 1) : a->n < b->n ? -1 : a->n > b->n;
+  nx_i64 x = nx_str_n(a), y = nx_str_n(b), n = x < y ? x : y; int c = n ? memcmp(nx_str_p(a), nx_str_p(b), (size_t)n) : 0;
+  return c ? (c < 0 ? -1 : 1) : x < y ? -1 : x > y;
 }
-/* Añadir al final de un texto recién construido es amortizado O(1): si su búfer termina
-   justo ahí y le sobra sitio, se escribe detrás sin que nadie más pueda verlo. */
+/* ¿Acaba este texto donde acaba lo escrito en su búfer? Entonces, si sobra sitio, se escribe detrás sin que nadie lo vea. */
+NX_INLINE nx_bool nx_str_last(const nx_str* s, nx_i64 more) {
+  nx_strbuf* b = s->b; return (intptr_t)b > 0 && s->p + s->n == b->data + b->used && NX_SPARE(b) >= more;
+}
+/* Añadir al final de un texto recién construido es amortizado O(1). */
 static nx_str nx_str_concat(int count, const nx_str* const* s) {
-  nx_i64 total = 0; int i; nx_str r; nx_strbuf* b; char* to;
-  for (i = 0; i < count; i++) { if (s[i]->n > INT64_MAX - total) nx_oom(); total += s[i]->n; }
-  if (!total) return nx_str_lit("");
-  b = s[0]->b;
-  if (b && s[0]->p + s[0]->n == b->data + b->used && NX_SPARE(b) >= total - s[0]->n) {
-    NX_HOLD(b->rc); r.p = s[0]->p; to = b->data + b->used; b->used += total - s[0]->n; i = 1;
+  nx_i64 total = 0, first = nx_str_n(s[0]); int i; nx_str r; nx_strbuf* b; char* to;
+  for (i = 0; i < count; i++) { nx_i64 n = nx_str_n(s[i]); if (n > INT64_MAX - total) nx_oom(); total += n; }
+  if (total <= NX_SHORT) {
+    nx_str_words w = {{0, 0, 0}}; to = (char*)&w;
+    for (i = 0; i < count; i++) { nx_i64 n = nx_str_n(s[i]), k; const char* p = nx_str_p(s[i]); for (k = 0; k < n; k++) *to++ = p[k]; }
+    w.w[2] |= (nx_u64)(128 | total) << 56; memcpy(&r, &w, sizeof r); return r;
+  }
+  if (nx_str_last(s[0], total - first)) {
+    b = s[0]->b; NX_HOLD(b->rc); r.p = s[0]->p; to = b->data + b->used; b->used += total - first; i = 1;
   } else {
     b = nx_strbuf_new(s[0]->b ? (total < INT64_MAX / 2 ? total * 2 : total) : total); b->used = total; r.p = to = b->data; i = 0;
   }
-  for (; i < count; i++) if (s[i]->n) { memcpy(to, s[i]->p, (size_t)s[i]->n); to += s[i]->n; }
+  for (; i < count; i++) { nx_i64 n = nx_str_n(s[i]); if (n) { memcpy(to, nx_str_p(s[i]), (size_t)n); to += n; } }
   r.n = total; r.b = b; return r;
 }
 
@@ -323,17 +373,24 @@ static void nx_sb_put(nx_sb* s, const char* p, nx_i64 n) { if (s->out) nx_out_by
 static void nx_sb_char(nx_sb* s, char c) { if (s->out) { nx_out_bytes(&c, 1); return; } *nx_sb_room(s, 1) = c; s->b->used++; }
 static void nx_sb_cstr(nx_sb* s, const char* p) { nx_sb_put(s, p, (nx_i64)strlen(p)); }
 static nx_str nx_sb_done(nx_sb* s) {
-  nx_str r; if (!s->b || !s->b->used) { nx_free(s->b); s->b = 0; return nx_str_lit(""); }
-  r.p = s->b->data; r.n = s->b->used; r.b = s->b; s->b = 0; return r;
+  nx_str r; nx_strbuf* b = s->b; s->b = 0;
+  if (!b) return nx_str_short("", 0);
+  if (b->used <= NX_SHORT) { r = nx_str_short(b->data, b->used); nx_free(b); return r; }
+  r.p = b->data; r.n = b->used; r.b = b; return r;
 }
-
 #define NX_LINE (&(nx_sb){0, 1})
 static NX_NORETURN NX_COLD void nx_fail_str(nx_u64 at, const nx_str* s) { nx_fail(at, nx_str_cz(s)); }
 
 /* ---- List<T>: { T* p; nx_i64 n, c; } ---- */
 static NX_COLD void* nx_array_grow(void* p, nx_i64* c, size_t each) {
   if (*c > INT64_MAX / 2) nx_oom();
-  *c = *c < 4 ? 4 : *c * 2; return nx_realloc(p, nx_bytes(*c, each));
+  /* La primera vez, lo que de todas formas da `malloc`. */
+  *c = *c < 4 ? each < 8 ? 32 / (nx_i64)each : 4 : *c * 2; return nx_realloc(p, nx_bytes(*c, each));
+}
+/* Sitio para `extra` más: el justo si la lista es nueva. */
+static void* nx_array_room(void* p, nx_i64* c, nx_i64 n, nx_i64 extra, size_t each) {
+  if (n > INT64_MAX / 4 || extra > INT64_MAX / 4) nx_oom();
+  *c = n + extra > *c * 2 ? n + extra : *c * 2; return nx_realloc(p, nx_bytes(*c, each));
 }
 
 /* ---- Regiones: un bloque de tamaño fijo que se reparte hacia delante ---- */
@@ -390,6 +447,9 @@ static int nx_i64_text(char* end, nx_i64 v) {
 }
 static void nx_sb_i64(nx_sb* s, nx_i64 v) { char b[24]; int n = nx_i64_text(b + 24, v); nx_sb_put(s, b + 24 - n, n); }
 static void nx_sb_u64(nx_sb* s, nx_u64 v) { char b[24]; int n = nx_u64_text(b + 24, v); nx_sb_put(s, b + 24 - n, n); }
+/* El texto de un entero cabe siempre en el propio valor. */
+static nx_str nx_str_i64(nx_i64 v) { char b[24]; int n = nx_i64_text(b + 24, v); return nx_str_short(b + 24 - n, n); }
+static nx_str nx_str_u64(nx_u64 v) { char b[24]; int n = nx_u64_text(b + 24, v); return nx_str_short(b + 24 - n, n); }
 static void nx_out_i64(nx_i64 v) { char b[24]; int n = nx_i64_text(b + 24, v); nx_out_bytes(b + 24 - n, n); }
 static void nx_out_u64(nx_u64 v) { char b[24]; int n = nx_u64_text(b + 24, v); nx_out_bytes(b + 24 - n, n); }
 static nx_bool nx_same_float(const char* t, double x, nx_bool single) { return single ? strtof(t, 0) == (float)x : strtod(t, 0) == x; }
@@ -446,11 +506,33 @@ static void nx_sb_f32(nx_sb* s, float x) { char b[64]; nx_sb_put(s, b, nx_float_
 
 /* ---- Hash estructural (fórmula en ARQUITECTURA.md) ---- */
 #define NX_HASH_SEED UINT64_C(0xcbf29ce484222325)
-NX_INLINE nx_u64 nx_hash_byte(nx_u64 h, uint8_t b) { return (h ^ b) * UINT64_C(0x100000001b3); }
-static nx_u64 nx_hash_u64(nx_u64 h, nx_u64 v) { int i; for (i = 0; i < 8; i++) { h = nx_hash_byte(h, (uint8_t)v); v >>= 8; } return h; }
+#define NX_HASH_BY UINT64_C(0x9E3779B97F4A7C15)
+/* Las dos mitades del producto, mezcladas. */
+NX_INLINE nx_u64 nx_fold(nx_u64 a, nx_u64 b) {
+#if defined(_MSC_VER) && !defined(__clang__)
+  return a * b ^ __umulh(a, b);
+#else
+  unsigned __int128 x = (unsigned __int128)a * b; return (nx_u64)x ^ (nx_u64)(x >> 64);
+#endif
+}
+NX_INLINE nx_u64 nx_hash_u64(nx_u64 h, nx_u64 v) { return nx_fold(h ^ v, NX_HASH_BY); }
 static nx_u64 nx_hash_f64(nx_u64 h, double x) { nx_u64 v; if (x == 0) x = 0; memcpy(&v, &x, 8); return nx_hash_u64(h, v); }
-static nx_u64 nx_hash_str(nx_u64 h, const nx_str* s) { nx_i64 i; for (i = 0; i < s->n; i++) h = nx_hash_byte(h, (uint8_t)s->p[i]); return nx_hash_byte(h, 0xFF); }
-NX_INLINE nx_u64 nx_hash_end(nx_u64 h) { h ^= h >> 32; h *= UINT64_C(0x9E3779B97F4A7C15); return h ^ (h >> 29); }
+/* De 16 en 16 bytes; lo que falte del último trozo son ceros. */
+NX_INLINE nx_u64 nx_hash_bytes(nx_u64 h, const char* p, nx_i64 n) {
+  h ^= (nx_u64)n * NX_HASH_BY;
+  for (; n > 16; n -= 16, p += 16) h = nx_fold(h ^ nx_load8(p), nx_load8(p + 8) ^ NX_HASH_BY);
+  if (n <= 8) return nx_fold(h ^ nx_load_few(p, n), NX_HASH_BY);
+  return nx_fold(h ^ nx_load8(p), nx_load8(p + n - 8) >> (8 * (16 - n)) ^ NX_HASH_BY);
+}
+static nx_u64 nx_hash_str(nx_u64 h, const nx_str* s) {
+  nx_str_words w; nx_i64 n;
+  if (!nx_str_in(s)) return nx_hash_bytes(h, s->p, s->n);
+  /* Los del propio valor ya acaban en ceros. */
+  n = nx_str_n(s); memcpy(&w, s, sizeof w);
+  h = nx_fold(h ^ (nx_u64)n * NX_HASH_BY ^ w.w[0], w.w[1] ^ NX_HASH_BY);
+  return n > 16 ? nx_fold(h ^ (w.w[2] & UINT64_C(0xFFFFFFFFFFFFFF)), NX_HASH_BY) : h;
+}
+NX_INLINE nx_u64 nx_hash_end(nx_u64 h) { return h ^ h >> 32; }
 
 /* ---- Aritmética comprobada: nx_<op>_<tipo>(a, b, &r) devuelve 1 si desborda ---- */
 #define NX_SMALL(T, C, LO, HI) \
@@ -527,7 +609,7 @@ NX_INLINE void nx_c_back(void) {
 }
 /* Texto para C. Con un cero dentro llegaría cortado. */
 NX_INLINE char* nx_c_text(nx_u64 at, const nx_str* s) {
-  if (s->n && memchr(s->p, 0, (size_t)s->n)) nx_fail(at, "el texto lleva un carácter nulo y C lo cortaría ahí");
+  if (nx_str_n(s) && memchr(nx_str_p(s), 0, (size_t)nx_str_n(s))) nx_fail(at, "el texto lleva un carácter nulo y C lo cortaría ahí");
   return nx_str_cz(s);
 }
 static NX_COLD nx_str nx_c_string(const char* p) {

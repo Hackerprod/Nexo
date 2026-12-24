@@ -164,61 +164,66 @@ static inline int64_t nx_app_exit_status(int64_t code) {
 /* ---- Texto ---- */
 
 static inline bool nx_boundary(const nx_str *s, int64_t at) {
-    int64_t n = s->n;
-    return at == 0 || at == n || (at > 0 && at < n && (s->p[at] & 0xC0) != 0x80);
+    int64_t n = nx_str_n(s);
+    return at == 0 || at == n || (at > 0 && at < n && (nx_str_p(s)[at] & 0xC0) != 0x80);
 }
-static inline int64_t nx_text_byte_len(const nx_str *s) { return s->n; }
+static inline int64_t nx_text_byte_len(const nx_str *s) { return nx_str_n(s); }
 static inline int64_t nx_text_byte_at(const nx_str *s, int64_t at) {
-    return (uint64_t)at < (uint64_t)s->n ? (unsigned char)s->p[at] : -1;
+    return (uint64_t)at < (uint64_t)nx_str_n(s) ? (unsigned char)nx_str_p(s)[at] : -1;
 }
 static inline int64_t nx_text_find_byte(const nx_str *s, int64_t byte, int64_t from) {
-    const char *hit = byte >= 0 && byte < 256 && from >= 0 && from < s->n ? (const char *)memchr(s->p + from, (int)byte, (size_t)(s->n - from)) : NULL;
-    return hit ? hit - s->p : -1;
+    const char *p = nx_str_p(s);
+    int64_t n = nx_str_n(s);
+    const char *hit = byte >= 0 && byte < 256 && from >= 0 && from < n ? (const char *)memchr(p + from, (int)byte, (size_t)(n - from)) : NULL;
+    return hit ? hit - p : -1;
 }
 static inline nx_str nx_text_slice(const nx_str *s, int64_t start, int64_t end) {
+    if (start == 0 && end == nx_str_n(s)) return nx_str_copy(s);
     if (start < 0 || end < start || !nx_boundary(s, start) || !nx_boundary(s, end)) return nx_str_lit("");
     return nx_str_slice(s, start, end - start);
 }
-/* Añadir en un bucle no recopia: se aprovecha el sitio que le sobra al búfer. */
-static inline void nx_text_append(nx_str *s, const nx_str *other) {
-    nx_strbuf *b = s->b;
-    const nx_str *both[2] = {s, other};
-    if (b && s->p + s->n == b->data + b->used && NX_SPARE(b) >= other->n) {
-        if (other->n) memcpy(b->data + b->used, other->p, (size_t)other->n);
-        b->used += other->n;
-        s->n += other->n;
+/* Añade al final. En un bucle no recopia: se aprovecha el sitio que le sobra al valor o al búfer. */
+static inline void nx_text_put(nx_str *s, const char *p, int64_t n) {
+    nx_str more = {p, n, 0};
+    const nx_str *both[2] = {s, &more};
+    if (nx_str_last(s, n)) {
+        memcpy(s->b->data + s->b->used, p, (size_t)n);
+        s->b->used += n;
+        s->n += n;
+    } else if (nx_str_in(s) && nx_str_n(s) + n <= NX_SHORT) {
+        memcpy((char *)s + nx_str_n(s), p, (size_t)n);
+        ((unsigned char *)s)[NX_SHORT] += (unsigned char)n;
     } else nx_put_str(s, nx_str_concat(2, both));
 }
+static inline void nx_text_append(nx_str *s, const nx_str *other) { nx_text_put(s, nx_str_p(other), nx_str_n(other)); }
 /* Sitio para esos bytes más, si no lo hay ya. */
 static inline void nx_text_room(nx_str *s, int64_t bytes) {
-    nx_strbuf *b = s->b;
-    if (bytes <= 0 || (b && s->p + s->n == b->data + b->used && NX_SPARE(b) >= bytes)) return;
-    if (bytes > INT64_MAX / 4 - s->n) nx_oom();
-    b = nx_strbuf_new(s->n + bytes);
-    if (s->n) memcpy(b->data, s->p, (size_t)s->n);
-    b->used = s->n;
+    int64_t n = nx_str_n(s);
+    if (bytes <= 0 || nx_str_last(s, bytes)) return;
+    if (bytes > INT64_MAX / 4 - n) nx_oom();
+    if (n + bytes <= NX_SHORT) return;
+    nx_strbuf *b = nx_strbuf_new(n + bytes);
+    memcpy(b->data, nx_str_p(s), (size_t)n);
+    b->used = n;
     nx_str_drop(s);
     s->p = b->data;
+    s->n = n;
     s->b = b;
 }
 static inline nx_u8s nx_text_to_bytes(const nx_str *s) {
     nx_u8s out = {0};
-    if (s->n) {
-        out.p = (uint8_t *)nx_alloc((size_t)s->n);
-        memcpy(out.p, s->p, (size_t)s->n);
-        out.n = out.c = s->n;
+    int64_t n = nx_str_n(s);
+    if (n) {
+        out.p = (uint8_t *)nx_alloc((size_t)n);
+        memcpy(out.p, nx_str_p(s), (size_t)n);
+        out.n = out.c = n;
     }
     return out;
 }
-/* Añade bytes[from..to] si son UTF-8. Si no, no toca nada. */
-static inline void nx_text_append(nx_str *s, const nx_str *other);
+/* Añade los bytes si son UTF-8. Si no, no toca nada. */
 static inline bool nx_text_add_bytes(nx_str *out, nx_part bytes) {
-    nx_str part = {0};
-    if (!bytes.n) return true;
-    part.p = (const char *)bytes.p;
-    part.n = bytes.n;
-    if (!nx_utf8_valid(part.p, part.n)) return false;
-    nx_text_append(out, &part);
+    if (!nx_utf8_valid((const char *)bytes.p, bytes.n)) return false;
+    if (bytes.n) nx_text_put(out, (const char *)bytes.p, bytes.n);
     return true;
 }
 
@@ -485,9 +490,10 @@ static inline bool nx_mark(const char *p, int64_t n) { return n >= 3 && memcmp(p
 /* Texto leído del sistema: quita la marca BOM si toca y comprueba el UTF-8. Consume b. */
 static inline int64_t nx_text_read(nx_sb *b, bool mark, nx_str *out) {
     nx_str all = nx_sb_done(b);
-    int64_t skip = mark && nx_mark(all.p, all.n) ? 3 : 0;
-    bool good = nx_utf8_valid(all.p + skip, all.n - skip);
-    if (good) nx_put_str(out, nx_str_slice(&all, skip, all.n - skip));
+    const char *p = nx_str_p(&all);
+    int64_t n = nx_str_n(&all), skip = mark && nx_mark(p, n) ? 3 : 0;
+    bool good = nx_utf8_valid(p + skip, n - skip);
+    if (good) nx_put_str(out, nx_str_slice(&all, skip, n - skip));
     nx_str_drop(&all);
     return good ? 0 : NX_NOT_UTF8;
 }
@@ -527,20 +533,20 @@ static inline bool nx_interactive(void) {
 }
 /* La salida comparte búfer con Print: así conserva el orden. */
 static inline int64_t nx_console_write(const nx_str *s, bool line) {
-    nx_out_bytes(s->p, s->n);
+    nx_out_bytes(nx_str_p(s), nx_str_n(s));
     if (line) nx_out_bytes("\n", 1);
     if (nx_interactive()) nx_out_flush();
     return nx_out_failed() ? NX_CONSOLE_WRITE : 0;
 }
 static inline int64_t nx_console_write_error(const nx_str *s) {
-    nx_err_bytes(s->p, s->n);
+    nx_err_bytes(nx_str_p(s), nx_str_n(s));
     nx_err_bytes("\n", 1);
     return nx_out_failed() || ferror(stderr) ? NX_CONSOLE_WRITE : 0;
 }
 /* Main devolvió Err(code): si es de `cli.Exit`, escribe su mensaje tal cual y da su código; si no, -1. */
 static inline int nx_app_finish(int64_t code) {
     if (code != NX_EXIT || nx_last.code != code) return -1;
-    if (nx_last.detail.n) {
+    if (nx_str_n(&nx_last.detail)) {
         if (nx_exit.out) nx_console_write(&nx_last.detail, true);
         else nx_console_write_error(&nx_last.detail);
     }
@@ -657,7 +663,7 @@ static inline int64_t nx_file_put(const nx_res *r, const char *p, int64_t n, int
     return put < 0 ? nx_os_error() : put;
 }
 static inline int64_t nx_file_write(const nx_res *r, nx_part bytes) { return nx_file_put(r, (const char *)bytes.p, bytes.n, 0); }
-static inline int64_t nx_file_write_text(const nx_res *r, const nx_str *text, int64_t from) { return nx_file_put(r, text->p, text->n, from); }
+static inline int64_t nx_file_write_text(const nx_res *r, const nx_str *text, int64_t from) { return nx_file_put(r, nx_str_p(text), nx_str_n(text), from); }
 
 static inline void nx_drop_RawDir(nx_res r) {
     if (!r.id) return;
@@ -715,7 +721,7 @@ static inline int64_t nx_mock_next(int64_t queue) {
 static inline int64_t nx_mock_id(const nx_res *r) { return r->id - 1; }
 static inline void nx_mock_log(const nx_str *event) {
     nx_gate_close();
-    nx_err_bytes(event->p, event->n);
+    nx_err_bytes(nx_str_p(event), nx_str_n(event));
     nx_err_bytes("\n", 1);
     nx_gate_open();
 }

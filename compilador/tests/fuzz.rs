@@ -526,6 +526,7 @@ impl Lend {
     fn stmt(&mut self) {
         let k = self.r.below(100);
         if self.r.chance(22) { return self.view(k); }
+        if self.r.chance(4) && let Some(x) = self.some(Is::Data).filter(|x| x != "q") { let y = self.data(); return self.line(if k % 2 == 0 { format!("edit {x}.Append({y});") } else { format!("edit {x}.Append({y}[0..<Len({y}) / 2]);") }); }
         match self.r.below(34) {
             0 | 1 => { let x = self.new_name(Is::Data); self.line(format!("var {x} = [{k}, n];")); }
             2 | 3 => { let f = self.fun(); let k = self.new_name(Is::Fun); self.line(format!("var {k} = {f};")); }

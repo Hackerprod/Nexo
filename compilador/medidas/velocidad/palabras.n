@@ -1,0 +1,26 @@
+// Monta un texto de dos millones de palabras, lo parte y cuenta cuántas veces sale cada una.
+use std.console;
+use std.map;
+
+fn Main() -> Result<(), I64> {
+    var semilla = 12345;
+    var texto = "";
+    for i in 0..<2000000 {
+        semilla = (semilla * 1103515245 + 12345) % 2147483648;
+        let n = semilla / 65536 % 50000;
+        edit texto.Append(if i % 3 == 0 then "Palabra{n} " else "p{n}, ");
+    }
+    var veces = map.New<String, I64>();
+    var letras = 0;
+    for palabra in texto.Words() {
+        let limpia = palabra.RemoveSuffix(",").ToLower();
+        letras += limpia.ByteLen();
+        edit veces.EditOr(limpia, 0, fn(n: edit) { n += 1; });
+    }
+    var pares = veces.Entries();
+    edit pares.SortBy(fn(p: view) { return p.Key; });
+    edit pares.SortBy(fn(p: view) { return p.Value; }, descending: true);
+    console.Println("{letras} {veces.Len()}")?;
+    for p in pares[0..<5] { console.Println("{p.Key} {p.Value}")?; }
+    return Ok(());
+}
