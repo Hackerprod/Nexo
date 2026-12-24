@@ -508,6 +508,35 @@ mapa pueden llevar algo prestado. Los programas E25, E25b, E26, E26b, C46, C47 y
 Sigue fuera, con su error: guardar algo prestado en un `Mutex`, un canal, un `dyn`, un generador, el resultado de una tarea o una librería de C,
 porque duran lo que quieran; y recibir como `Future<T>` a secas un trabajo que presta: se recibe con un `T` cualquiera.
 
+## Lo que falta de D15, D16 y D17
+
+A 24 de diciembre, con la 0.8. Lo que el propietario ha descartado o aplazado se dice.
+
+**D15, la sintaxis.** De los programas de EX01 a EX07, copiados tal cual, se aceptan todos menos EX06. De la forma completa (§3.5) faltan:
+
+- `create(no_alloc)` en una función `async`, que es lo que pide EX06: se escribe, y no se cumple nunca (A37, arriba en F5).
+- Nombres en los datos de una variante, `A(x: I64)` y `Some(v: 1)`, que añade D16 R09.
+- `(Future<T> with { … })`, el contrato de un trabajo que se recibe sin saber cuál es.
+- Un patrón de varios valores, `(a, b)`. D15 deja las tuplas de valores para otro documento, y sin ellas no sirve.
+
+**D16, las dos capas.**
+
+- `List`, `String` y las closures siguen dentro del compilador y de C (M09, M10). Una lista escrita en Nexo ya hace lo mismo, y más lenta al
+  añadir, copiar y quitar. `Map`, `Option` y `Result` ya están en Nexo.
+- Los operadores de los números los hace el compilador, sin pasar por un trait escrito en Nexo (M09a).
+- Quedan 20 funciones externas que se pueden partir: leer líneas de la consola y el planificador de tareas.
+- `Shared`, `Mutex`, las regiones y las tablas por columnas usan piezas del compilador, y no la capa baja (M13a, M14).
+- El inventario de lo que se da por bueno sin comprobar (R15) es la tabla de arriba, escrita a mano y solo de la biblioteca. D16 pide que salga
+  de la IR y que cuente también los módulos de confianza de un programa.
+- `const length: I64` se escribe `length: I64`: es una diferencia elegida, en «Decisiones».
+- `unsafe fn` y los bloques `unsafe { }`: descartados por el propietario. HTTP con TLS escrito en Nexo: propuesto en §12, sin aprobar.
+
+**D17, el compilador en Nexo.** No se ha empezado: el compilador es Rust y los ejecutables salen por C.
+
+- Recarga en caliente, H1, H1b y H2 (§7): sin hacer. H3 pide antes su propio documento.
+- El compilador escrito en Nexo y la retirada de Rust (§§3 a 5).
+- El generador de código propio, sin LLVM ni C (§6).
+
 ## Decisiones
 
 Del 24 de diciembre, al separar `List`, `Array` y `Slice`. F0-D16 (R06) fija los tres tipos y no todo lo que hay alrededor:

@@ -2647,4 +2647,5 @@ En la biblioteca: archivos por partes (se leen enteros) y un sitio de donde baja
 dependencias son carpetas de tu disco. Un mapa entero no se puede imprimir ni comparar: se
 recorre con `Entries()`.
 
-En el lenguaje: tuplas, textos de varias líneas, números en hexadecimal y `%` con decimales.
+En el lenguaje: una variable con una parte de una lista para cambiarla (se cambia llamando a una función con
+`edit xs[a..<b]`), nombres en los datos de una variante, tuplas, textos de varias líneas, números en hexadecimal y `%` con decimales.

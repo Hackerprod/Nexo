@@ -1,6 +1,10 @@
 # Novedades de Nexo
 
-## Siguiente versión
+## 0.8
+
+Dos formas de trabajar con el mismo lenguaje: arriba se programa sin pensar en memoria, y abajo se escriben colecciones propias, con todo
+comprobado. Las firmas dicen qué promete cada función y de quién es lo que presta, y mucho más de la biblioteca está escrito en Nexo. Lo que hay
+que cambiar en un programa de la 0.7 está en «Cambia».
 
 **Cambia**
 
@@ -16,16 +20,26 @@
   `PersistentList.FromList`, que acababan en `Array`. `[1, 2, 3]` se escribe igual. Arreglo: `nexo fmt --migrate programa.n`, o
   con la carpeta, lo cambia todo de una vez en el programa y en sus módulos, sin tocar textos, comentarios ni la forma. Antes de
   escribir comprueba que el programa hace lo mismo. Guía: «Poner al día un programa».
+- **Una función que guarda o devuelve algo de un tipo cualquiera, `T`, lo dice en su firma**, también con `T: Copy`. `T` puede ser una vista o
+  una closure que mira variables de fuera, y quien llama tiene que saberlo. Es un error, con la cláusula que falta: `NX-E1319` si guarda, `NX-E1310` si es pública y
+  devuelve. Arreglo: escribir lo que dice el error, `retains(x, in: self)` o `from(x)`.
 - Una función o un método de la biblioteca que mira una parte de una lista, `xs[a..<b].IndexOf(x)`, y `for x in xs[a..<b]` ya no la
   copian: mientras tanto `xs` no se puede cambiar. Arreglo: guarda antes la parte, `let parte = xs[a..<b];`.
 - `puerto.AcceptReady()` y `http.ServeOne(server, …)` piden `edit`, porque el puerto guarda las conexiones que aún no han dicho nada:
   `edit puerto.AcceptReady()?`, `http.ServeOne(edit server, …)`. `conexion.Async()` ya no puede fallar: sobra el `?`.
 
-- **Una función que guarda o devuelve algo de un tipo cualquiera, `T`, lo dice en su firma**, también con `T: Copy`. `T` puede ser una vista o
-  una closure que mira variables de fuera, y quien llama tiene que saberlo. Es un error, con la cláusula que falta: `NX-E1319` si guarda, `NX-E1310` si es pública y
-  devuelve. Arreglo: escribir lo que dice el error, `retains(x, in: self)` o `from(x)`.
+**Listas, tamaño fijo y vistas**
 
-**Lenguaje**
+- **`Array<T, length: N>`**, con N elementos dentro del propio valor: ni crece ni reserva memoria. `let m: Array<F64, length: 9> = […]`
+  tiene que llevar justo nueve. `core.FillArray`, `core.MakeArray` y `core.CopyArray` lo crean sin escribirlos. Una matriz de 3 por 3
+  se multiplica nueve veces más rápido que con una lista. Va y viene de JSON.
+- **`Slice<T>`**, una vista de una lista, de un `Array` o de una parte: `fn Suma(xs: view Slice<I64>)` recibe `xs`, `a` y
+  `xs[1..<4]` sin copiar nada, y con `edit` los cambia donde están. Mientras existe, lo que mira no se puede cambiar.
+  Guía: «Tamaño fijo y vistas».
+- Los métodos que no cambian cuántos elementos hay, como `Sort` o `Map`, valen también para un `Array` y para una parte:
+  `edit xs[0..<10].Sort()`.
+
+**Préstamos en las firmas**
 
 - **Devolver y guardar algo prestado.** Una closure con `view` o `edit`, o un trabajo `async` que usa variables de fuera, ya puede salir de
   una función y vivir dentro de un `Option`, un `Result`, un struct, un enum, una lista o un mapa, mientras exista lo que mira. Antes
@@ -35,20 +49,37 @@
   trozos de ella, y sirven de clave de un `Map`, sin copiar nada. `ToText()` vale para un trozo de bytes. Por una vista guardada solo se
   lee; para cambiar lo que mira, `edit xs[a..<b]` en una llamada.
 
-**Lenguaje y biblioteca**
+**Contratos**
+
+- La biblioteca dice qué promete cada una de sus funciones: se ve con `nexo doc std.json.Parse`.
+- Al recibir una función se puede exigir algo de crearla, copiarla y soltarla, no solo de llamarla. Con `drop(no_io)`, quien la recibe
+  con `move` ya puede prometer `no_io`. Una closure puede prometer lo mismo de sí misma.
+- El contrato de una función de C cuenta: con `with no_io` en su `unsafe mod`, quien la llama puede prometerlo también.
+- Una función genérica que en un `match` trata el `None` aparte ya puede prometer `no_io`: antes se le contaba que cerraba lo que
+  ahí no hay.
+- Guía: «Promesas de una función».
+
+**Memoria a mano**
 
 - **Memoria a mano.** En un `unsafe mod`, `std.mem` da bloques con sitios vacíos (`Allocate`, `Init`, `Take`, `Free`, `b[i]`) y
   `std.alloc`, quien los reparte: `Heap`, `NewBudget` con un tope de bytes, o uno propio con el trait `Allocator`. Con eso se
   escribe en Nexo una lista que crece, también de recursos. Todo se comprueba al ejecutar: un sitio vacío o fuera del bloque
   para el programa y dice dónde. `mem.SizeOf<T>()` y `mem.AlignOf<T>()` valen en cualquier módulo. Guía: «Memoria a mano»;
   ejemplo: `ejemplos/lista`.
-- Una función genérica que en un `match` trata el `None` aparte ya puede prometer `no_io`: antes se le contaba que cerraba lo que
-  ahí no hay.
+- En la memoria a mano, `b[0..<n]` da un `Slice` de esos sitios, `mem.Disown` y `mem.Adopt` dejan que un bloque tenga varios dueños, y
+  `mem.OffsetOf<T>("campo")` dice dónde empieza un campo.
+- **`@storage`**: una colección propia que se copia con `let b = a;`, como las del lenguaje. Encima del struct,
+  `@storage(element: T, copy: Copiar, drop: Soltar)` dice qué guarda y con qué funciones se copia y se suelta. Se copia si se copia lo que
+  guarda. Guía: «Que se copie como las del lenguaje»; ejemplo: `ejemplos/lista`.
+- **`std.atomic`**: un número que cambian varias tareas a la vez, en varios hilos, sin abrir nada: `let vistos = atomic.New(0)` y
+  `vistos.FetchAdd(1)`. También con un sitio de un bloque. Guía: «Varias cosas a la vez».
+
+**La biblioteca, en Nexo**
+
 - **El texto y los números están escritos en Nexo.** Buscar, partir, recortar, cambiar, mayúsculas, letras con `Graphemes`, y leer y
   escribir números eran 23 funciones hechas dos veces, en Rust y en C. Hacen lo mismo, con los mismos errores. En un ejecutable, los
   decimales van de 2 a 10 veces más rápido y `Graphemes`, de 2 a 3; lo demás tarda entre lo mismo y el doble, siempre menos de
-  una millonésima de segundo en un texto corto. En `nexo run`, que interpreta la biblioteca como el resto del programa, trabajar con texto es
-  de 10 a 100 veces más lento que antes: 25 millonésimas por partir una línea en palabras. Para mucho texto, `nexo build`.
+  una millonésima de segundo en un texto corto.
 - **`std.math`, los textos de los errores y las rutas, también en Nexo.** Son otras 17 funciones. `Exp`, `Ln`, `Pow`, `Sin`, `Cos` y `Atan2` dan
   ahora exactamente lo mismo en Linux, en Windows, en `nexo run` y en un ejecutable. Antes cada sistema ponía las suyas, así que en
   uno de cada 500 resultados cambia la última cifra. En un ejecutable tardan lo mismo que las de C, y con gcc `Exp` pasa de 3 a 6
@@ -57,26 +88,18 @@
   solo lectura en Windows se hacía en Rust y en C. Fuera queda una llamada al sistema por función. Los errores y sus textos son los mismos.
 - **`std.net`, también en Nexo.** Las líneas, los topes, los plazos, probar cada dirección de un equipo y guardar las conexiones calladas se
   hacían en Rust y en C. Fuera queda abrir, recibir, enviar y esperar, y el cifrado, que es el del sistema. Un servidor en un ejecutable
-  atiende entre un 3 y un 10 % más de peticiones por segundo que en la 0.7; con `nexo run`, la mitad que antes.
+  atiende entre un 3 y un 10 % más de peticiones por segundo que en la 0.7.
+- **Lo que cuesta.** `nexo run` interpreta la biblioteca como el resto del programa, así que ahí el texto va de 10 a 100 veces más lento que en la
+  0.7 (partir una línea en palabras, 25 millonésimas de segundo) y un servidor atiende la mitad de peticiones. En un ejecutable, las
+  funciones de texto cortas tardan hasta el doble. Para mucho
+  texto o mucha carga, `nexo build`.
 - `texto.Repeat(n)` con muchas vueltas es de 10 a 20 veces más rápido, y `ToLower` y `ToUpper` no copian lo que ya está como se pide.
 - Lo que la biblioteca no hace en Nexo está contado en CONTRATO.md, función por función y con su motivo.
+
+**Lo demás**
+
 - Leer una lista constante de números o textos no reserva memoria ni la crea cada vez.
-- **`Array<T, length: N>`**, con N elementos dentro del propio valor: ni crece ni reserva memoria. `let m: Array<F64, length: 9> = […]`
-  tiene que llevar justo nueve. `core.FillArray`, `core.MakeArray` y `core.CopyArray` lo crean sin escribirlos. Una matriz de 3 por 3
-  se multiplica nueve veces más rápido que con una lista. Va y viene de JSON.
-- **`Slice<T>`**, una vista de una lista, de un `Array` o de una parte: `fn Suma(xs: view Slice<I64>)` recibe `xs`, `a` y
-  `xs[1..<4]` sin copiar nada, y con `edit` los cambia donde están. Mientras existe, lo que mira no se puede cambiar.
-  Guía: «Tamaño fijo y vistas».
-- Los métodos que no cambian cuántos elementos hay, como `Sort` o `Map`, valen también para un `Array` y para una parte:
-  `edit xs[0..<10].Sort()`.
 - Un programa que se queda sin pila con valores grandes lo dice y no se cae.
-- **`std.atomic`**: un número que cambian varias tareas a la vez, en varios hilos, sin abrir nada: `let vistos = atomic.New(0)` y
-  `vistos.FetchAdd(1)`. También con un sitio de un bloque. Guía: «Varias cosas a la vez».
-- En la memoria a mano, `b[0..<n]` da un `Slice` de esos sitios, `mem.Disown` y `mem.Adopt` dejan que un bloque tenga varios dueños, y
-  `mem.OffsetOf<T>("campo")` dice dónde empieza un campo.
-- **`@storage`**: una colección propia que se copia con `let b = a;`, como las del lenguaje. Encima del struct,
-  `@storage(element: T, copy: Copiar, drop: Soltar)` dice qué guarda y con qué funciones se copia y se suelta. Se copia si se copia lo que
-  guarda. Guía: «Que se copie como las del lenguaje»; ejemplo: `ejemplos/lista`.
 - Una constante que lleve un `task.Mutex` se rechaza diciendo por qué. Antes decía que el valor era demasiado grande.
 
 **Arreglado**
@@ -85,14 +108,6 @@
   soltada. Ahora se acaba primero con las tareas.
 - Con `executor: migrable`, dos tareas que añadían texto a copias del mismo `String` podían escribir una encima de la otra.
 - `nexo fmt --fix-names` se negaba a cambiar nombres en un programa con una constante que no es un número, como `0.0 / 0.0`.
-
-**Contratos**
-
-- La biblioteca dice qué promete cada una de sus funciones: se ve con `nexo doc std.json.Parse`.
-- Al recibir una función se puede exigir algo de crearla, copiarla y soltarla, no solo de llamarla. Con `drop(no_io)`, quien la recibe
-  con `move` ya puede prometer `no_io`. Una closure puede prometer lo mismo de sí misma.
-- El contrato de una función de C cuenta: con `with no_io` en su `unsafe mod`, quien la llama puede prometerlo también.
-- Guía: «Promesas de una función».
 
 ## 0.7
 
