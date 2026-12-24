@@ -1,0 +1,78 @@
+//! `F(xs[a..<b])` donde se espera una lista: `F` solo la mira, así que no hace falta copiar el trozo. Se le da una
+//! cabecera de lista que apunta a los elementos de `xs` y que nadie suelta.
+//!
+//! La copia se quita solo si nada puede notarlo: la lista no se usa en ningún otro sitio, entre hacerla y llamar no pasa nada que
+//! toque `xs`, la llamada no recibe otra cosa por la que llegar a `xs` para cambiarlo, y lo que da no puede llevar nada prestado.
+//! `nexo run` sigue copiando, y los costes cuentan la copia: ninguna promesa depende de esto.
+use super::*;
+
+/// Los locales de `f` que se prestan en vez de copiarse.
+pub fn lent(p: &Program, f: &Func, targets: &[u32]) -> HashSet<L> {
+    let mut found = HashSet::new();
+    if f.generator.is_some() { return found; }
+    for (i, ins) in f.code.iter().enumerate() {
+        let Inst::Extend(to, part) = ins else { continue };
+        if !to.proj.is_empty() || !part.proj.is_empty() || to.base < f.params || !matches!(p.types[f.locals[to.base as usize].ty as usize], TyDef::List(_)) { continue; }
+        if reaches_a_call(p, f, targets, i, to.base, part.base) && only_there(f, to.base) { found.insert(to.base); }
+    }
+    found
+}
+
+/// La hace un `MakeList` vacío, la llena un `Extend`, la mira una llamada y luego se suelta. Nada más.
+fn only_there(f: &Func, l: L) -> bool {
+    let (mut made, mut filled, mut seen, mut other) = (0, 0, 0, false);
+    for ins in &f.code {
+        match ins {
+            Inst::MakeList(d, items) if *d == l => { made += 1; other |= !items.is_empty(); continue; }
+            Inst::Drop(q) if q.base == l && q.proj.is_empty() => continue,
+            Inst::Drop(q) => other |= q.base == l,
+            Inst::Extend(q, _) if q.base == l => { filled += 1; continue; }
+            _ => {}
+        }
+        other |= ins.dst() == Some(l);
+        ins.places(&mut |q, _| if q.base == l { seen += 1; other |= !matches!(ins, Inst::Call(..)) || !q.proj.is_empty(); });
+    }
+    made == 1 && filled == 1 && seen == 1 && !other
+}
+
+fn reaches_a_call(p: &Program, f: &Func, targets: &[u32], from: usize, l: L, part: L) -> bool {
+    // De dónde es el trozo: lo último que se hizo antes con `part`.
+    let Some(Inst::Slice(_, source, ..)) = f.code[..from].iter().rev().find(|x| x.dst() == Some(part)) else { return false };
+    let own = |l: L| !f.locals[l as usize].is_ref;
+    let plain = |l: L| own(l) && matches!(p.types[f.locals[l as usize].ty as usize], TyDef::Unit | TyDef::Bool | TyDef::Int(_) | TyDef::F32 | TyDef::F64);
+    for (i, ins) in f.code.iter().enumerate().skip(from + 1) {
+        if targets[i] > 0 { return false; }
+        match ins {
+            Inst::Const(d, _) | Inst::Copy(d, _) | Inst::Bin(d, ..) | Inst::Un(d, ..) | Inst::Cast(d, ..) | Inst::Trunc(d, ..) | Inst::Len(d, _) if plain(*d) => {}
+            Inst::Ref(..) => {}
+            Inst::Call(d, _, args) => {
+                // Un local propio que no es el del trozo está en otra memoria, si el del trozo no es a su vez una vista.
+                // Lo que llega por un parámetro no mira locales de aquí.
+                let known = source.base < f.params || (own(source.base) && !borrows(p, f.locals[source.base as usize].ty, &mut HashSet::new()));
+                let apart = |q: &Place| own(q.base) && q.base != source.base && known;
+                return args.contains(&Arg::Ref(Place::local(l)))
+                    && !borrows(p, f.locals[*d as usize].ty, &mut HashSet::new())
+                    && args.iter().all(|a| match a {
+                        Arg::Val(Opnd::Const(_)) => true,
+                        Arg::Val(Opnd::Local(x)) => plain(*x),
+                        Arg::Ref(q) => (q.base == l && q.proj.is_empty()) || (apart(q) && !borrows(p, f.locals[q.base as usize].ty, &mut HashSet::new())),
+                    });
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
+/// ¿Un valor de este tipo puede llevar dentro algo de otro?
+fn borrows(p: &Program, t: T, seen: &mut HashSet<T>) -> bool {
+    if !seen.insert(t) { return false; }
+    let mut any = |ts: &mut dyn Iterator<Item = T>| { for t in ts { if borrows(p, t, seen) { return true; } } false };
+    match &p.types[t as usize] {
+        TyDef::Unit | TyDef::Bool | TyDef::Int(_) | TyDef::F32 | TyDef::F64 | TyDef::String => false,
+        TyDef::List(e) | TyDef::Array(e, _) => any(&mut std::iter::once(*e)),
+        TyDef::Struct { fields, .. } => any(&mut fields.iter().map(|f| f.1)),
+        TyDef::Enum { variants, .. } => any(&mut variants.iter().flat_map(|v| v.1.iter().copied())),
+        _ => true,
+    }
+}

@@ -1,0 +1,60 @@
+// D16. `F(xs[a..<b])` donde se espera una lista se ve igual que con una copia, aunque el ejecutable no la haga: ni al cambiar `xs`
+// dentro de la llamada, ni al quedarse con lo recibido.
+//> 5
+//> 8
+//> [50, 2, 3, 4, 100]
+//> 54
+//> 5 7 [50, 2, 3, 100]
+//> [uno, que pasa de los veintitres bytes, dos] [dos, tres] 0
+//> 55
+struct Caja {
+    xs: List<I64>;
+    nombres: List<String>;
+}
+
+fn Suma(xs: view List<I64>) -> I64 {
+    var s = 0;
+    for x in xs {
+        s += x;
+    }
+    return s;
+}
+
+fn Dos(xs: view List<I64>, ys: edit List<I64>) -> I64 {
+    Push(edit ys, 100);
+    ys[0] = 50;
+    return Suma(xs) + Len(ys);
+}
+
+fn Copia(xs: view List<String>) -> List<String> {
+    return xs;
+}
+
+fn Corta(xs: view List<String>) -> List<String> {
+    return xs[1..<Len(xs)];
+}
+
+extend Caja {
+    fn Parte(self: view, a: view I64) -> I64 {
+        return Suma(self.xs[a..<Len(self.xs)]);
+    }
+    fn Cambia(self: edit) -> I64 {
+        return Dos(self.xs[0..<2], edit self.xs);
+    }
+}
+
+fn Main() {
+    var xs = [1, 2, 3, 4];
+    Print(Suma(xs[1..<3]));
+    Print(Dos(xs[0..<2], edit xs));
+    Print(xs);
+    var ys = [9];
+    Print(Dos(xs[0..<2], edit ys));
+    var c = Caja([1, 2, 3], ["uno, que pasa de los veintitres bytes", "dos", "tres"]);
+    Print("{c.Parte(1)} {edit c.Cambia()} {c.xs}");
+    var n = Copia(c.nombres[0..<2]);
+    c.nombres[0] = "otro";
+    Print("{n} {Corta(c.nombres[0..<3])} {Suma(xs[2..<2])}");
+    let v: Slice<I64> = xs[0..<3];
+    Print(Dos(v[0..<2], edit ys));
+}

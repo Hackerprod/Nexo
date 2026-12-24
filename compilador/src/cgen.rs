@@ -12,6 +12,7 @@ use crate::interp::short_name;
 use crate::ir::*;
 
 mod foreign;
+mod lent;
 mod python;
 mod raw;
 pub mod units;
@@ -248,6 +249,8 @@ struct Gen<'p> {
     /// Las sumas que se comprueban al usar su índice (`postponed`), y las que esperan: el local, cuándo ha podido
     /// salirse sin que lo note el límite de la lista, y la comprobación.
     postponed: Vec<Option<usize>>,
+    /// Listas que solo apuntan a los elementos de otra (`lent.rs`).
+    lent: HashSet<L>,
     waiting: Vec<(L, String, String)>,
     marks: &'p [Vec<Mark>],
 }
@@ -280,6 +283,16 @@ fn c_string(text: &str) -> String {
     out
 }
 
+/// Un `nx_str` constante. Si es corto, ya dentro del propio valor: así compararlo con otro corto son tres números.
+fn literal(text: &str) -> String {
+    if text.len() > 23 { return format!("{{{},{},0}}", c_string(text), text.len()); }
+    let mut all = [0u8; 24];
+    all[..text.len()].copy_from_slice(text.as_bytes());
+    all[23] = 128 | text.len() as u8;
+    let word = |i: usize| u64::from_le_bytes(all[i * 8..i * 8 + 8].try_into().unwrap());
+    format!("{{(const char*)UINT64_C({}),(nx_i64)UINT64_C({}),(nx_strbuf*)UINT64_C({})}}", word(0), word(1), word(2))
+}
+
 fn int_c(k: IntKind) -> &'static str {
     match k {
         IntKind::I8 => "int8_t", IntKind::I16 => "int16_t", IntKind::I32 => "int32_t", IntKind::I64 => "nx_i64",
@@ -306,7 +319,7 @@ impl<'p> Gen<'p> {
         let mut g = Self {
             p, names: vec![], wanted: HashSet::new(), pending: vec![], externs: BTreeSet::new(),
             strings: vec![], string_ids: HashMap::new(), tables: HashSet::new(), lines: vec![], library: crate::stdlib::library(p), from: "nx_caller",
-            o: String::new(), func: 0, framed: false, postponed: vec![], waiting: vec![], marks: &[],
+            o: String::new(), func: 0, framed: false, postponed: vec![], lent: HashSet::new(), waiting: vec![], marks: &[],
         };
         let mut used = HashSet::new();
         for t in 0..p.types.len() {
@@ -395,7 +408,7 @@ impl<'p> Gen<'p> {
                 let bytes: Vec<_> = text.bytes().map(|b| (b as i8).to_string()).collect();
                 self.strings.push((format!("s{id}"), format!("static const char d{id}[]={{{}}};\nstatic const nx_str s{id}={{d{id},{},0}};\n", bytes.join(","), text.len())));
             } else {
-                self.strings.push((format!("s{id}"), format!("static const nx_str s{id}=NX_STR({});\n", c_string(text))));
+                self.strings.push((format!("s{id}"), format!("static const nx_str s{id}={};\n", literal(text))));
             }
         }
         format!("s{id}")
@@ -409,7 +422,7 @@ impl<'p> Gen<'p> {
             let (Some(Inst::MakeList(_, items) | Inst::MakeStruct(_, items)), d @ (TyDef::List(e) | TyDef::Array(e, _))) = (f.code.first(), self.def(f.ret)) else { unreachable!("constante sin calcular") };
             let (list, item) = (self.c(f.ret).to_owned(), self.c(*e).to_owned());
             let parts: Vec<String> = items.iter().map(|o| match o {
-                Opnd::Const(Const::Str(s)) => format!("{{{},{},0}}", c_string(s), s.len()),
+                Opnd::Const(Const::Str(s)) => literal(s),
                 Opnd::Const(c) => self.constant(c, *e),
                 Opnd::Local(_) => unreachable!("constante sin calcular"),
             }).collect();
@@ -870,6 +883,8 @@ impl<'p> Gen<'p> {
             }
         }
         self.postponed = if self.framed { vec![None; func.code.len()] } else { postponed(self.p, func, &targets) };
+        // Al comprobar los costes, cada copia que se cuenta tiene que hacerse.
+        self.lent = if self.marks.is_empty() { lent::lent(self.p, func, &targets) } else { HashSet::new() };
         out.push_str("{\n");
         if func.task.is_some() { let _ = writeln!(out, " G{f}* s=(G{f}*)z;"); }
         self.from = if func.locs.first().is_some_and(|l| self.inside(*l)) { out.push_str(" const nx_u64 nx_from=nx_caller;\n"); "nx_from" } else { "nx_caller" };
@@ -1080,6 +1095,7 @@ impl<'p> Gen<'p> {
             }
             Inst::Left(l, p) => { let (d, _) = dest(self, l); let (p, _) = self.place(p, at); format!("{d}=(nx_i64)nx_region_left({p});") }
             Inst::Raw(l, op, p, v) => self.raw(*l, *op, p.as_ref(), v, at),
+            Inst::Drop(p) if self.lent.contains(&p.base) => String::new(),
             Inst::Drop(p) => {
                 let (p, t) = self.place(p, at);
                 self.drop(t, &p) + &self.clear(t, &p)
@@ -1285,6 +1301,7 @@ impl<'p> Gen<'p> {
                 let (v, c) = (self.val(o, *e), self.c(*e));
                 format!("if(NX_UNLIKELY({p}.n=={p}.c)){p}.p=({c}*)nx_array_grow({p}.p,&{p}.c,sizeof({c}));{p}.p[{p}.n++]={};{}", v.text, self.emptied(&v))
             }
+            Inst::Extend(p, q) if self.lent.contains(&p.base) => format!("{0}.p={1}.p;{0}.n={1}.n;{0}.c=0;", self.base(p.base), self.base(q.base)),
             Inst::Extend(p, q) => {
                 let ((p, t), (q, _)) = (self.place(p, at), self.place(q, at));
                 let (p, list, room) = match self.def(t) {

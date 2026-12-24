@@ -72,7 +72,7 @@ CUMPLE: pasan todos sus programas. PARCIAL: pasa una parte. FALTA: no pasa ningu
 | D13 | Definiciones sin principio | CUMPLE | `d13_alias_en_ciclo` `d13_tamano_infinito` `d13_tipo_recursivo_en_mapa` |
 | D16 | `List<T>` es la lista que crece y lo que da `[a, b]` sin otro tipo a la vista. No queda alias de los nombres de antes | CUMPLE | `d16_lista` `d16_nombre_de_antes` `d16_array_sin_longitud` |
 | D16 | `Array<T, length: N>` lleva N elementos dentro del propio valor, sin crecer ni reservar memoria | CUMPLE | `d16_array` `d16_array_crear` `d16_array_de_recursos` `d16_array_fuera` `d16_array_extension` `d16_array_no_crece` `d16_array_negativo` `d16_array_enorme` `d16_array_no_es_lista` `d16_array_copiar_recursos` `d16_array_sacar` |
-| D16 | `Slice<T>` mira una lista, un `Array` o una parte sin copiarla, y nadie cambia lo que mira mientras exista | CUMPLE | `d16_slice` `d16_slice_async` `d16_slice_fuera` `d16_slice_cambiar_lo_que_mira` `d16_slice_de_temporal` `d16_slice_en_campo` `d16_slice_en_lista` `d16_slice_solo_lee` `d16_trozos_copiados` `d16_slice_dos_partes` `d16_slice_en_trabajo` |
+| D16 | `Slice<T>` mira una lista, un `Array` o una parte sin copiarla, y nadie cambia lo que mira mientras exista | CUMPLE | `d16_slice` `d16_slice_async` `d16_slice_fuera` `d16_slice_cambiar_lo_que_mira` `d16_slice_de_temporal` `d16_slice_en_campo` `d16_slice_en_lista` `d16_slice_solo_lee` `d16_trozos_copiados` `d16_trozos_prestados` `d16_slice_dos_partes` `d16_slice_en_trabajo` |
 | D16 R06 y D13 §6 | Una función devuelve una vista, y un struct, un enum, un `Option`, una lista, un mapa o una closure la guardan, sin que dure más que lo que mira | CUMPLE | `d16_vista_que_sale` `d16_vistas_como_claves` `d16_vistas_anadidas_a_otra` `d16_trozo_de_vistas` `d16_vista_de_lo_que_acaba` `d16_vista_publica_sin_from` `d16_vista_guardada_sin_retains` `d16_closure_que_mira_una_vista` `d16_clave_de_mapa_que_acaba` `d16_vista_de_copia` `d16_vista_por_ramas` `d16_vista_de_una_rama` `d16_vista_de_un_caso` `d16_vista_de_lo_que_da_una_rama` |
 | D16 R06 y D13 §6 | Mientras alguien la tenga, lo que mira no se cambia; y por una vista guardada solo se lee | CUMPLE | `d16_vista_devuelta_y_cambiar` `d16_vista_de_vista_y_cambiar` `d16_vista_devuelta_de_edit` `d16_vista_copiada_y_cambiar` `d16_vista_guardada_solo_lee` `d16_vista_en_lista_solo_lee` `d16_vista_en_option_solo_lee` `d16_closure_que_da_su_vista` `d16_trabajo_que_da_vista` `d16_vista_y_entregar` `d16_vista_y_edit_a_la_vez` |
 | D16 R06 y P03 | `var s: Slice<T> = edit xs[a..<b];` guarda en una variable una vista que cambia los elementos, sin copiar ni reservar, de una lista, un campo, un `Array`, un bloque u otra vista | CUMPLE | `d16_editable` `d16_editable_async` `d16_editable_fuera` `d16_editable_de_sitios` `d16_editable_con_let` `d16_editable_sin_tipo` `d16_editable_de_let` |
@@ -249,7 +249,9 @@ propietario con Visual Studio (`ejemplos/lista/medir.n`):
 | Un millón de recursos: añadir y cerrar | 4,3 | 3,7 | 9,1 | 12,1 |
 
 Leer cuesta lo mismo. Copiar, entre un 60 y un 90 % más, porque `List` copia los números de un golpe y la propia, uno a uno. En el PC,
-además, añadir cuesta un 30 % más y quitar del final, el doble. `List` sigue en el compilador hasta que eso se iguale.
+además, añadir cuesta un 30 % más y quitar del final, el doble. Y en `nexo run`, añadir tarda cinco veces más, copiar diez y quitar tres,
+porque allí la de siempre es una lista de Rust y la propia se interpreta. Por eso `List` se queda en el compilador: pasarla a Nexo no daría nada
+al que programa y le costaría velocidad. Se volverá a mirar cuando el compilador esté escrito en Nexo.
 
 D16 pide que `Alloc` tome la memoria directamente del sistema, con páginas de guarda alrededor. Se queda en `malloc` a propósito: cada
 acceso ya se comprueba, así que las guardas no atraparían nada que no se vea antes, y pedir páginas enteras haría más lento y más

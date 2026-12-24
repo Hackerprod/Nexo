@@ -16,7 +16,12 @@
   da otros números que antes.
 - Copiar una lista o una parte suya se hace de una vez y con el sitio justo. Nuevo: `edit xs.Append(ys)`, con una lista, un `Array` o un trozo.
 - `Sort` tarda la tercera parte con números, y no pide otra lista a cada vuelta.
+- `F(xs[a..<b])`, donde `F` recibe `view List<T>` y nada más por donde cambiar `xs`, ya no copia el trozo en un ejecutable. Los costes de
+  `nexo check --costs` lo siguen contando.
+- Con Visual Studio 2022 17.14, las cuentas con enteros comprueban el desborde con el indicador del procesador.
 - `nexo run` vuelve a ir deprisa con textos: `Words`, `Split`, `Trim`, `Replace`, `ToLower` y las demás de siempre se hacen de una vez.
+
+Lo medido frente a Rust y C++, y cómo repetirlo: `medidas/velocidad.md`.
 
 ## 0.8
 

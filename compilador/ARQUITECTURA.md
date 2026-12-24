@@ -80,6 +80,9 @@ de la biblioteca de C de Linux.
   mueva. Un trozo corto se copia en vez de compartir memoria, y así no retiene el texto del que sale.
 - **Copiar elementos** de una vista a una lista es una instrucción, `Inst::Extend`: en C un `memcpy`, o copia a copia si el elemento lo pide.
   Es lo que hay detrás de `xs[a..<b]` como lista, `ToList`, `Append` y `JoinLists`. La vista que le llega no presta nada (`Facts::passing`).
+- **Un trozo que solo se mira**, `F(xs[a..<b])` con `F(xs: view List<T>)`, no se copia al generar C (`cgen/lent.rs`): la lista que recibe `F`
+  apunta a los elementos de `xs` y nadie la suelta. Solo si nada puede notarlo; ahí están las condiciones. `nexo run` y los costes siguen con
+  la copia, así que ninguna promesa depende de esto.
 - **`if c then a else b`** con los dos valores ya hechos se escribe `c ? a : b` (`cgen.rs`, `choice`), para que el compilador de C no ponga un
   salto imposible de acertar. `Sort` cuenta con ello.
 - **Atajos de `nexo run`.** `src/interp/quick.rs` hace en Rust las funciones de texto más usadas del preámbulo, porque interpretarlas letra a

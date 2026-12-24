@@ -18,5 +18,5 @@ int main() {
     size_t n = 400; std::vector<double> a, b, c;
     for (size_t i = 0; i < n * n; i++) { a.push_back((double)(i % 97)); b.push_back((double)(i % 89)); c.push_back(0.0); }
     for (size_t i = 0; i < n; i++) for (size_t k = 0; k < n; k++) { double x = a[i * n + k]; for (size_t j = 0; j < n; j++) c[i * n + j] += x * b[k * n + j]; }
-    printf("%.17g %.17g %.17g\n", suma, c[0], c[n * n - 1]);
+    printf("%.16g %.1f %.1f\n", suma, c[0], c[n * n - 1]);
 }
