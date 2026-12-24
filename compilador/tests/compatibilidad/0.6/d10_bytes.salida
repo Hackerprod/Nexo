@@ -1,0 +1,7 @@
+codigo 0
+[97, 195, 177, 111] 4
+Ok(año) Err(-9120) Ok()
+[195, 177] true false
+[0, 255, 7] Err(-9120)
+true
+--- errores

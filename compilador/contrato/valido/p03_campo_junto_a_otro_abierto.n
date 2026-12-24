@@ -1,0 +1,21 @@
+// P03. Con un campo abierto o recorrido para cambiarlo, los demás campos se siguen leyendo.
+//> 7
+//> [11, 12]
+//> 6
+use std.task;
+struct Caja { cuenta: task.Mutex<I64>; paso: I64; xs: List<I64>; }
+extend Caja {
+    fn Sumar(self: view) -> I64 { with self.cuenta.Lock() as n { n += self.paso; return n + self.xs[0]; } }
+    fn Mover(self: edit) { for edit x in self.xs { x += self.paso; } }
+}
+struct Dentro { caja: Caja; veces: I64; }
+fn Main() {
+    var c = Caja(task.NewMutex(1), 5, [1, 2]);
+    Print(c.Sumar());
+    c.paso = 10;
+    edit c.Mover();
+    Print(c.xs);
+    var d = Dentro(c, 3);
+    for edit x in d.caja.xs { x *= d.veces; d.veces -= 1; }
+    with d.caja.cuenta.Lock() as n { Print(n); }
+}

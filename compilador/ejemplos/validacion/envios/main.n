@@ -1,0 +1,78 @@
+// El mismo informe para trabajar a diario: varios archivos o la entrada, texto o JSON, a pantalla o a un archivo, con un tope
+// de líneas malas y un registro de lo que pasa. Cada línea se lee en una región que se vuelve a usar.
+//   nexo run main.n datos/envios.csv --formato json
+//   cat *.csv | nexo run main.n -- - --salida informe.txt --max-rechazos 100
+// Códigos: 0, bien; 1, no se pudo leer o escribir algo; 2, mal pedido; 3, demasiadas líneas malas, y no hay informe.
+mod nucleo;
+mod informe;
+
+use std.app;
+use std.cli;
+use std.console;
+use std.fs;
+use std.log;
+
+fn Entrada() -> Result<Bytes, app.Error> {
+    var datos: Bytes = [];
+    while true {
+        match console.ReadLine()? {
+            Some(linea) => {
+                for b in linea.ToBytes() {
+                    edit datos.Push(b);
+                }
+                edit datos.Push(10);
+            },
+            None => {
+                return Ok(datos);
+            }
+        }
+    }
+}
+
+/// Quien lea el archivo ve el informe de antes o el nuevo, nunca uno a medias.
+fn Guardar(ruta: view String, contenido: view String) -> Result<(), app.Error> {
+    let nuevo = "{ruta}.nuevo";
+    fs.WriteText(nuevo, contenido)?;
+    return fs.Rename(nuevo, ruta);
+}
+
+fn Main() -> Result<(), app.Error> {
+    var orden = cli.New("envios", "Resume los envíos por país. Un envío por línea: guía;país;gramos;céntimos;entregado.", version: "2.0");
+    edit orden.Path("archivos", "los que se suman; `-` es la entrada", positional: true, required: true, many: true);
+    edit orden.Choice("formato", ["texto", "json"], "cómo se escribe", short: "f", default: Some("texto"));
+    edit orden.Path("salida", "dónde se guarda, en vez de en pantalla", short: "s");
+    edit orden.Int("max-rechazos", "con más líneas malas no hay informe", default: Some(1000), min: Some(0));
+    edit orden.Int("linea-max", "bytes de la línea más larga", default: Some(4096), min: Some(16), max: Some(1048576));
+    edit orden.Choice("registro", log.LevelNames(), "qué se cuenta por la salida de errores", default: Some("warn"));
+    let args = orden.Parse()?;
+    var registro = log.Console(level: log.ParseLevel(args.Text("registro"))?, clock: false);
+
+    let largo = args.Int("linea-max");
+    let tope = args.Int("max-rechazos");
+    var resumen = nucleo.Nuevo(tope);
+    region r(capacity: nucleo.Capacidad(largo)) {
+        var campos = nucleo.Temporal(largo, using: r);
+        for archivo in args.List("archivos") {
+            let datos = if archivo == "-" then Entrada()? else fs.ReadBytes(archivo)?;
+            let antes = resumen.Rechazos.Len();
+            let base = resumen.Leidas;
+            edit resumen.Leer(edit campos, datos);
+            edit registro.Info("leído", [log.Text("archivo", archivo), log.Int("bytes", datos.Len()), log.Int("lineas", resumen.Leidas - base)]);
+            for x in resumen.Rechazos[antes..<resumen.Rechazos.Len()] {
+                edit registro.Warn("línea rechazada", [log.Text("archivo", archivo), log.Int("linea", x.Linea - base), log.Text("motivo", informe.Explicar(x.Motivo))]);
+            }
+            if resumen.Lleno() {
+                return Err(cli.Exit(3, "{archivo}: hay más de {tope} líneas malas"));
+            }
+        }
+    }
+    let escrito = if args.Text("formato") == "json" then "{informe.Json(resumen)?}\n" else informe.Tabla(resumen.Grupos());
+    match args.Get("salida") {
+        Some(ruta) => {
+            return Guardar(ruta, escrito);
+        },
+        None => {
+            return console.Print(escrito);
+        }
+    }
+}

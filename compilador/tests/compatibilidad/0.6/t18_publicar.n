@@ -1,0 +1,81 @@
+// T18, D09. Tareas de varios hilos leen y copian los mismos textos, listas, mapas y valores compartidos, cambian su copia y
+// la sueltan mientras otras la usan. Ninguna ve los cambios de otra, y lo último en soltarse se cierra una vez.
+//> 1: 79820 24 3
+//> 2: 79850 48 3
+//> 3: 79880 72 3
+//> 4: 79910 96 3
+//> 5: 79940 120 3
+//> 6: 79970 144 3
+//> 7: 80000 168 3
+//> 8: 80030 192 3
+//> 9: 80060 216 3
+//> 10: 80090 240 3
+//> 11: 80120 264 3
+//> 12: 80150 288 3
+//> 53240
+//> 2662 nodo de nivel 4 200
+//> Completed(5)
+//> Completed(30)
+//~ mock-resource:open:0:1
+//~ mock-resource:inspect:0:1
+//~ mock-resource:inspect:0:1
+//~ mock-resource:close:0:1
+use std.map
+use std.persistent
+use std.shared
+use std.task
+
+struct Nodo { nombre: String; hijos: Array<Nodo>; datos: shared.Shared<Array<I64>>; }
+fn Arbol(hondo: view I64, datos: view shared.Shared<Array<I64>>) -> Nodo {
+    var hijos: Array<Nodo> = [];
+    if hondo > 0 { for i in 0..<3 { Push(edit hijos, Arbol(hondo - 1, datos)); } }
+    return Nodo("nodo de nivel {hondo}", move hijos, datos);
+}
+fn Contar(n: view Nodo) -> I64 {
+    var t = n.nombre.ByteLen() + n.datos.Value[0];
+    for h in n.hijos { t += Contar(h); }
+    return t;
+}
+async fn Trabajar(k: view I64, arbol: view Nodo, versiones: move persistent.PersistentMap<String, I64>, guardado: view Map<String, Array<String>>) -> String {
+    var suma = 0;
+    var mio = versiones;
+    for i in 0..<30 {
+        var copia = arbol;
+        with copia.datos.PrepareUnique() as d { d[0] = k; }
+        copia.nombre = "{copia.nombre} {i}";
+        suma += Contar(copia);
+        edit mio.Set("clave {i % 7}", k * i);
+        let lista = guardado.Get("letras").Or([]);
+        suma += Len(lista[i % 3].ToUpper().Split("-"));
+        if i % 10 == 0 { await task.Yield(); }
+    }
+    return "{k}: {suma} {mio.Get("clave 3").Or(0)} {versiones.Get("clave 3").Or(0)}";
+}
+struct Ultimo { x: MockResource; }
+async fn Tener(x: move task.Mutex<Ultimo>, ms: view I64) -> I64 { await task.Sleep(ms); with x.Lock() as u { Inspect(u.x); } return ms; }
+async fn Programa() {
+    let arbol = Arbol(4, shared.Shared([7, 8]));
+    var versiones = persistent.PersistentMap<String, I64>.New();
+    for i in 0..<200 { edit versiones.Set("clave {i}", i); }
+    var guardado = map.New<String, Array<String>>();
+    edit guardado.Set("letras", ["a-b", "c-d-e", "f"]);
+    region r(capacity: 0, executor: migrable) {
+        var hs: Array<TaskHandle<String>> = [];
+        for k in 1..=12 { Push(edit hs, r.Spawn(Trabajar(k, arbol, versiones, guardado))); }
+        // Mientras, este hilo también los usa.
+        var aqui = 0;
+        for i in 0..<20 { let copia = arbol; aqui += Contar(copia); }
+        for t in await task.All(move hs) { match t { Completed(s) => { Print(s); }, Cancelled => { Print("no"); } } }
+        Print(aqui);
+    }
+    Print("{Contar(arbol)} {arbol.nombre} {versiones.Len()}");
+    let x = task.NewMutex(Ultimo(MockOpen(1)));
+    region r(capacity: 0, executor: migrable) {
+        let a = r.Spawn(Tener(x, 5));
+        let b = r.Spawn(Tener(x, 30));
+        Drop(x);
+        Print(await move a);
+        Print(await move b);
+    }
+}
+fn Main() { task.Run(Programa()); }

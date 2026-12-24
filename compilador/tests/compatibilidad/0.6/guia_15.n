@@ -1,0 +1,21 @@
+fn Tabla() -> Array<I64> {
+    var t: Array<I64> = [];
+    for i in 1..=4 {
+        edit t.Push(i * i);
+    }
+    return t;
+}
+
+const cuadrados: Array<I64> = comptime Tabla();
+
+fn Main() {
+    Print(cuadrados[1..<3]);
+    let tope: U8 = 250;
+    Print(tope.TryAdd(10));
+    Print(tope.WrappingAdd(10));
+    Print(tope.SaturatingAdd(10));
+    let grande = 300;
+    Print("{grande.TryU8()} {grande.WrappingU8()} {grande.SaturatingU8()}");
+    let marcas = tope.BitAnd(15).BitOr(U8(1).ShiftLeft(6));
+    Print("{marcas} {marcas.BitNot()}");
+}

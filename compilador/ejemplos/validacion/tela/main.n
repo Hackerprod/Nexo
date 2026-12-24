@@ -1,0 +1,242 @@
+// La tela completa: se elige cómo se guardan los puntos, se corta por donde se diga, se guardan cuadros mientras se calcula y se
+// puede parar por tiempo sin perder lo hecho.
+//   nexo run main.n --cortar 200:10,7 --cuadros salida --cada 100
+//   nexo build main.n -o tela && ./tela --ancho 300 --alto 300 --pasos 2000 --puntos columnas
+// Códigos: 0, bien; 2, mal pedido; 3, no cabe; 4, los números se dispararon; 5, se acabó el tiempo.
+mod nucleo;
+mod escena;
+
+use escena.{Fallo, Tela};
+use nucleo.{Mundo, Punto};
+use std.app;
+use std.cli;
+use std.fs;
+use std.math;
+use std.parse;
+use std.table.{Aos, Soa, TableLayout};
+use std.task;
+use std.task.{Channel, Mutex};
+use std.text;
+use std.time;
+
+struct Corte {
+    paso: I64;
+    fila: I64;
+}
+
+struct Plan {
+    ancho: I64;
+    alto: I64;
+    maximo: I64;
+    pasos: I64;
+    cada: I64;
+    mundo: Mundo;
+    cortes: List<Corte>;
+}
+
+/// `200:10,7` es cortar en el paso 200 el punto que nació en la columna 10 de la fila 7.
+fn LeerCorte(escrito: view String, ancho: view I64, alto: view I64) -> Result<Corte, app.Error> {
+    let mal = app.Fail("`{escrito}` no es un corte: se escribe `paso:columna,fila`");
+    let partes = escrito.Replace(":", ",").Split(",");
+    if partes.Len() != 3 {
+        return Err(mal);
+    }
+    let i = parse.I64(partes[1])?;
+    let j = parse.I64(partes[2])?;
+    if i < 0 or i >= ancho or j < 0 or j >= alto {
+        return Err(mal);
+    }
+    return Ok(Corte(parse.I64(partes[0])?, j * ancho + i));
+}
+
+/// Un momento de la tela, para dibujarlo mientras el cálculo sigue. Es suyo: nadie lo cambia después.
+struct Cuadro {
+    paso: I64;
+    puntos: List<Punto>;
+}
+
+async fn Calcular<L: TableLayout>(plan: move Plan, cuadros: move Channel<Cuadro>, hecho: move Mutex<Cuadro>) -> Result<(), Fallo> {
+    var tela = escena.Tejer<L>(plan.ancho, plan.alto, plan.maximo)?;
+    // Se buscan ahora, cuando la fila todavía dice quién es cada uno.
+    let quienes = plan.cortes.Map(fn(c: view) {
+        return tela.Quien(c.fila);
+    });
+    while tela.Pasos < plan.pasos {
+        for i in 0..<quienes.Len() {
+            if plan.cortes[i].paso == tela.Pasos {
+                edit tela.Quitar(quienes[i].OrErr(Fallo.NoEsta)?)?;
+            }
+        }
+        var hasta = math.Min(plan.pasos, (tela.Pasos / plan.cada + 1) * plan.cada);
+        for c in plan.cortes {
+            if c.paso > tela.Pasos {
+                hasta = math.Min(hasta, c.paso);
+            }
+        }
+        let r = edit tela.Avanzar(hasta - tela.Pasos, plan.mundo);
+        let cuadro = Cuadro(tela.Pasos, tela.Todos());
+        with hecho.Lock() as h {
+            h = cuadro;
+        }
+        r?;
+        if tela.Pasos % plan.cada == 0 {
+            // Si quien dibuja no da abasto, aquí se espera: nunca hay más de dos cuadros esperando.
+            let _ = await cuadros.Send(cuadro);
+        }
+        await task.Yield();
+    }
+    cuadros.Close();
+    return Ok(());
+}
+
+/// Un cuadro en gris, en el formato PGM: lo abre casi cualquier visor.
+fn Pintar(c: view Cuadro, lado: view I64) -> Bytes {
+    var pixeles: Bytes = [];
+    for i in 0..<lado * lado {
+        edit pixeles.Push(0);
+    }
+    var escala = 0.1;
+    for p in c.puntos {
+        escala = math.Max(escala, math.Max(math.Abs(p.X), math.Abs(p.Y)));
+    }
+    for p in c.puntos {
+        let x = I64(p.X / escala * F64(lado - 1));
+        let y = I64(p.Y / escala * F64(lado - 1));
+        if x >= 0 and x < lado and y >= 0 and y < lado {
+            let luz = pixeles[y * lado + x];
+            pixeles[y * lado + x] = if luz == 0 then 120 else luz.SaturatingAdd(60);
+        }
+    }
+    return JoinLists("P5\n{lado} {lado}\n255\n".ToBytes(), pixeles);
+}
+
+/// Cierra el canal al irse quien recibe, también si se va por un error: si no, quien envía esperaría para siempre.
+struct Receptor {
+    cuadros: Channel<Cuadro>;
+}
+
+impl Resource for Receptor {
+    fn Close(self: edit) {
+        self.cuadros.Close();
+    }
+}
+
+async fn Dibujar(carpeta: move Option<String>, cuadros: move Channel<Cuadro>) -> Result<I64, I64> {
+    let receptor = Receptor(cuadros);
+    var n = 0;
+    while true {
+        match await cuadros.Receive() {
+            Some(c) => {
+                match carpeta {
+                    Some(ruta) => {
+                        fs.WriteBytes("{ruta}/{"{c.paso}".PadStart(6).Replace(" ", "0")}.pgm", Pintar(c, 256))?;
+                        n += 1;
+                    },
+                    None => {}
+                }
+            },
+            None => {
+                return Ok(n);
+            }
+        }
+    }
+}
+
+struct Resultado {
+    calculo: Result<(), Fallo>;
+    cuadros: Result<I64, I64>;
+}
+
+async fn Todo<L: TableLayout>(plan: move Plan, carpeta: move Option<String>, hecho: move Mutex<Cuadro>) -> Resultado {
+    let cuadros = task.NewChannel<Cuadro>(2);
+    region r(capacity: 0, executor: migrable) {
+        let dibujo = r.Spawn(Dibujar(carpeta, cuadros));
+        let calculo = r.Spawn(Calcular<L>(plan, cuadros, hecho));
+        let c = await move calculo;
+        cuadros.Close();
+        let d = await move dibujo;
+        return Resultado(calculo: Acabado(c, Err(Fallo.NoEsta)), cuadros: Acabado(d, Ok(0)));
+    }
+}
+
+fn Acabado<T: Copy>(como: view TaskOutcome<T>, siNo: view T) -> T {
+    return match como {
+        Completed(x) => {
+            value: x;
+        },
+        Cancelled => {
+            value: siNo;
+        }
+    };
+}
+
+fn Contar(c: view Cuadro) {
+    var x = 0.0;
+    var abajo = 0.0;
+    for p in c.puntos {
+        x += p.X;
+        abajo = math.Max(abajo, p.Y);
+    }
+    Print("paso {c.paso}: {c.puntos.Len()} puntos, centro {text.Fixed(x / F64(math.Max(1, c.puntos.Len())), 4)}, lo más bajo {text.Fixed(abajo, 4)}");
+}
+
+fn Main() -> Result<(), app.Error> {
+    var orden = cli.New("tela", "Deja caer una tela, y la corta.");
+    edit orden.Int("ancho", "puntos a lo ancho", default: Some(20), min: Some(2));
+    edit orden.Int("alto", "puntos a lo alto", default: Some(15), min: Some(2));
+    edit orden.Int("pasos", default: Some(1000), min: Some(0));
+    edit orden.Float("dt", "segundos de cada paso", default: Some(0.002));
+    edit orden.Choice("puntos", ["filas", "columnas"], "cómo se guardan", default: Some("columnas"));
+    edit orden.Text("cortar", "`paso:columna,fila`", many: true);
+    edit orden.Path("cuadros", "carpeta donde se guardan los dibujos", exists: true);
+    edit orden.Int("cada", "pasos entre dos cuadros", default: Some(100), min: Some(1));
+    edit orden.Int("maximo", "puntos que se admiten", default: Some(1000000), min: Some(4));
+    edit orden.Int("tiempo", "milisegundos que puede tardar", default: Some(600000), min: Some(1));
+    edit orden.Flag("cronometro", "dice cuánto ha tardado");
+    let args = orden.Parse()?;
+    var cortes: List<Corte> = [];
+    for c in args.List("cortar") {
+        edit cortes.Push(LeerCorte(c, args.Int("ancho"), args.Int("alto"))?);
+    }
+    var mundo = nucleo.Normal();
+    mundo.Dt = args.Float("dt");
+    let plan = Plan(args.Int("ancho"), args.Int("alto"), args.Int("maximo"), args.Int("pasos"), args.Int("cada"), mundo, cortes);
+    let hecho = task.NewMutex(Cuadro(0, []));
+    let empieza = time.Ticks();
+    let trabajo = if args.Text("puntos") == "filas" then Todo<Aos>(plan, args.Get("cuadros"), hecho) else Todo<Soa>(plan, args.Get("cuadros"), hecho);
+    let fin = task.Run(task.Timeout(move trabajo, args.Int("tiempo")));
+    with hecho.Lock() as h {
+        Contar(h);
+    }
+    if args.Flag("cronometro") {
+        Print("{(time.Ticks() - empieza) / 1000000} ms");
+    }
+    match fin {
+        Some(r) => {
+            match r.calculo {
+                Ok(_) => {
+                    if args.Has("cuadros") {
+                        Print("{r.cuadros?} cuadros guardados");
+                    }
+                    return Ok(());
+                },
+                Err(f) => {
+                    return match f {
+                        Fallo.DemasiadosPuntos(n) => {
+                            value: Err(cli.Exit(3, "no caben tantos puntos: como mucho, {n}"));
+                        },
+                        Fallo.Inestable(paso) => {
+                            value: Err(cli.Exit(4, "los números se disparan en el paso {paso}: usa un `--dt` más pequeño"));
+                        },
+                        Fallo.NoEsta => {
+                            value: Err(cli.Exit(2, "se quiso cortar dos veces el mismo punto"));
+                        }
+                    };
+                }
+            }
+        },
+        None => {
+            return Err(cli.Exit(5, "se acabó el tiempo; arriba está lo que dio tiempo a hacer"));
+        }
+    }
+}

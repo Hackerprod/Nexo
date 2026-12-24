@@ -1,0 +1,31 @@
+// F5. Un canal tiene sitio para unos cuantos valores: quien envía espera si está lleno, y quien recibe, si está vacío.
+// Cerrarlo deja recoger lo que quedaba.
+//> enviado 1, esperan 1
+//> enviado 2, esperan 2
+//> lleno: Some(9)
+//> enviado 3, esperan 1
+//> enviado 4, esperan 2
+//> enviado 5, esperan 1
+//> 15 Completed(Ok(()))
+//> Some(1) Err(-9801) None
+use std.task
+
+async fn Producir(c: move task.Channel<I64>, n: view I64) -> Result<(), I64> {
+    for i in 1..=n { await c.Send(i)?; Print("enviado {i}, esperan {c.Len()}"); }
+    c.Close();
+    return Ok(());
+}
+async fn Programa() -> Result<(), I64> {
+    let c = task.NewChannel<I64>(2);
+    region r(capacity: 0) {
+        let p = r.Spawn(Producir(c, 5));
+        await task.Yield();
+        Print("lleno: {c.TrySend(9)}");
+        var suma = 0;
+        while true { match await c.Receive() { Some(x) => { suma += x; }, None => { break; } } }
+        Print("{suma} {await move p}");
+    }
+    Print("{c.TrySend(1)} {await c.Send(1)} {c.TryReceive()}");
+    return Ok(());
+}
+fn Main() -> Result<(), I64> { return task.Run(Programa()); }

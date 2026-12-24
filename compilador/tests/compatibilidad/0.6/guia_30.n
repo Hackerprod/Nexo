@@ -1,0 +1,23 @@
+use std.http;
+use std.http.{Request, Response};
+
+fn Atender(req: view Request) -> Result<Response, I64> {
+    match req.Match(http.Method.Get, "/libros/:id") {
+        Some(ruta) => {
+            return Ok(Response.Text(200, "libro {ruta.Get("id").Or("")}"));
+        },
+        None => {}
+    }
+    match req.Match(http.Method.Get, "/web/*archivo") {
+        Some(ruta) => {
+            return Ok(Response.Text(200, "archivo {ruta.Get("archivo").Or("")}"));
+        },
+        None => {}
+    }
+    return Ok(Response.Text(404, "No existe"));
+}
+
+fn Main() -> Result<(), I64> {
+    Print(Atender(Request(http.Method.Get, "/libros/7", "", [], "", ""))?.Body);
+    return Ok(());
+}

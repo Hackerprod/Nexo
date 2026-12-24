@@ -1,6 +1,7 @@
 // Lo usa tests/red.rs: pide a la dirección que recibe y muestra lo que llega.
 use std.app
 use std.cli
+use std.console
 use std.http
 
 fn Muestra(titulo: view String, r: view Result<http.Response, app.Error>) {
@@ -9,7 +10,10 @@ fn Muestra(titulo: view String, r: view Result<http.Response, app.Error>) {
             let corto = if x.Body.ByteLen() > 60 then "{x.Body.ByteLen()} bytes" else x.Body;
             Print("{titulo}: {x.Status} {x.IsOk()} tipo={x.Header("content-type")} [{corto}]");
         },
-        Err(e) => { Print("{titulo}: {app.Describe(e)}"); }
+        Err(e) => {
+            Print("{titulo}: {app.Describe(e)}");
+            Drop(console.PrintError("{titulo}: {app.Report(e)}"));
+        }
     }
 }
 
@@ -17,7 +21,8 @@ fn Main() -> Result<(), app.Error> {
     let base = match cli.Get(0) { Some(x) => { value: x; }, None => { value: ""; } };
     if base == "" { return Ok(()); }
     for ruta in ["/largo", "/trozos", "/final", "/aviso", "/nada", "/perdido", "/salta", "/grande", "/cortado", "/roto", "/binario", "/lento", "/dos"] {
-        Muestra(ruta, http.Get("{base}{ruta}", timeoutMs: 700, maxBodyBytes: 200000));
+        // Solo una tiene que agotar el tiempo. A las demás se les da de sobra: con el equipo ocupado, una respuesta puede tardar.
+        Muestra(ruta, http.Get("{base}{ruta}", timeoutMs: if ruta == "/lento" then 700 else 20000, maxBodyBytes: 200000));
     }
     Muestra("eco", http.Post("{base}/eco?a=ñ b", "¡hola!", contentType: "text/plain"));
     Muestra("otro", http.Send(http.Method.Other("PURGE"), "{base}/eco#x", [Entry("X-Uno", "1")], ""));

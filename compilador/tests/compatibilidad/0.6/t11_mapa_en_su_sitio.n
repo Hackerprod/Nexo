@@ -1,0 +1,31 @@
+// T11, D10. Un valor de un mapa se mira y se cambia donde está, sin sacarlo ni copiarlo. También si no se puede copiar.
+//> true false
+//> [Ana, Luis] [Eva]
+//> 2 1
+//> true [1, 2]
+//> 3 4
+//> suelta 4
+use std.map;
+struct Cuenta { n: I64; }
+impl Resource for Cuenta { fn Close(self: edit) { Print("suelta {self.n}"); } }
+fn Main() {
+    var notas = map.New<String, Array<I64>>();
+    edit notas.Set("a", [1]);
+    Print("{edit notas.Edit("a", fn(l: edit) { edit l.Push(2); })} {edit notas.Edit("b", fn(l: edit) { edit l.Clear(); })}");
+    var grupos = map.New<I64, Array<String>>();
+    for p in ["Ana", "Eva", "Luis"] { edit grupos.EditOr(if p.StartsWith("E") then 2 else 1, [], fn(l: edit) { edit l.Push(p); }); }
+    var veces = map.New<String, I64>();
+    for l in "aba".Graphemes() { edit veces.EditOr(l, 0, fn(n: edit) { n += 1; }); }
+    Print("{grupos.Get(1).Or([])} {grupos.Get(2).Or([])}");
+    Print("{veces.GetOr("a", 0)} {veces.GetOr("b", 0)}");
+    var copia: Array<I64> = [];
+    let estaba = notas.View("a", fn [edit copia](l: view Array<I64>) { copia = l; });
+    Print("{estaba} {copia}");
+    var cuentas = map.New<String, Cuenta>();
+    edit cuentas.Set("x", Cuenta(3));
+    var antes = 0;
+    Drop(edit cuentas.Edit("x", fn [edit antes](c: edit) { antes = c.n; c.n += 1; }));
+    var ahora = 0;
+    Drop(edit cuentas.Edit("x", fn [edit ahora](c: edit) { ahora = c.n; }));
+    Print("{antes} {ahora}");
+}

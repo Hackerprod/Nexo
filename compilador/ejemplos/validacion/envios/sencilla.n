@@ -1,0 +1,23 @@
+// Un informe de envíos por país, a partir de un archivo con un envío por línea.
+//   nexo run sencilla.n datos/envios.csv
+mod nucleo;
+mod informe;
+
+use std.app;
+use std.cli;
+use std.console;
+use std.fs;
+
+fn Main() -> Result<(), app.Error> {
+    var orden = cli.New("envios", "Resume los envíos por país.");
+    edit orden.Path("archivo", "un envío por línea: guía;país;gramos;céntimos;entregado", positional: true, required: true, exists: true);
+    let args = orden.Parse()?;
+    var resumen = nucleo.Nuevo();
+    var campos = nucleo.Lista();
+    edit resumen.Leer(edit campos, fs.ReadBytes(args.Text("archivo"))?);
+    console.Print(informe.Tabla(resumen.Grupos()))?;
+    for r in resumen.Rechazos {
+        console.PrintError("línea {r.Linea}: {informe.Explicar(r.Motivo)}")?;
+    }
+    return Ok(());
+}

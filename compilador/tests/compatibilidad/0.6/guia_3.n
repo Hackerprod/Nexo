@@ -1,0 +1,6 @@
+fn Main() {
+    let datos = "año".ToBytes();
+    Print("{datos} {datos.ToText()}");
+    let cabecera: Bytes = [137, 80, 78, 71];
+    Print("{cabecera[1..<4].ToText()} {cabecera.ToText()}");
+}

@@ -1,0 +1,17 @@
+use std.text;
+
+fn Main() {
+    let fecha = "año,mes";
+    var comas = 0;
+    for letra in fecha.Graphemes() {
+        if letra == "," {
+            comas += 1;
+        }
+    }
+    var letras = fecha.Graphemes();
+    edit letras.Reverse();
+    Print("{comas} {text.Join(letras, "")} {letras.Len()} {letras[0]}");
+    let hora = "12:30";
+    let i = hora.IndexOf(":").Or(0);
+    Print(hora.SliceBytes(i + 1, hora.ByteLen()).Or(""));
+}

@@ -1,0 +1,21 @@
+use std.task;
+
+async fn Programa() {
+    let saludo = "hola";
+    region r(capacity: 0) {
+        let tarea = r.Spawn((async fn [copy saludo]() -> String {
+            await task.Sleep(10);
+            return "{saludo} desde la tarea";
+        })());
+        let triple = async fn(n: view I64) -> I64 {
+            await task.Yield();
+            return n * 3;
+        };
+        Print(await move triple(5));
+        Print(await move tarea);
+    }
+}
+
+fn Main() {
+    task.Run(Programa());
+}

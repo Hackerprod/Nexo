@@ -1,0 +1,12 @@
+codigo 0
+L: lenta 1 2
+R: rápida 1 4
+90
+5
+rápida! 7
+lenta 2
+lenta 7
+4
+fin
+cierra rápida!
+--- errores

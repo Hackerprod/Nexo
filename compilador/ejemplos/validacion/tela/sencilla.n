@@ -1,0 +1,20 @@
+// Deja caer una tela y dice cómo queda.
+//   nexo run sencilla.n
+mod nucleo;
+
+use nucleo.Punto;
+use std.table.{Aos, Table};
+use std.text;
+
+fn Main() {
+    var tela = Table<Punto, layout: Aos>.FromValues(nucleo.Puntos(20, 15));
+    let muelles = nucleo.Muelles(20, 15);
+    let mundo = nucleo.Normal();
+    with tela.PrepareUnique() as v {
+        for i in 0..<1000 {
+            nucleo.Paso(edit v, muelles, mundo);
+        }
+    }
+    let abajo = tela.Row(14 * 20 + 10);
+    Print("el centro del borde de abajo está en {text.Fixed(abajo.X, 4)}, {text.Fixed(abajo.Y, 4)}");
+}

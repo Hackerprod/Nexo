@@ -1,0 +1,85 @@
+// Cómo se enseña un resumen: una tabla para leerla o JSON para otro programa.
+use std.json;
+use std.math;
+use std.text;
+use super.nucleo;
+use super.nucleo.{Grupo, Motivo, Resumen};
+
+@derive(JsonEncode)
+struct RechazoEscrito {
+    linea: I64;
+    motivo: String;
+}
+
+@derive(JsonEncode)
+struct Documento {
+    leidas: I64;
+    grupos: List<Grupo>;
+    rechazos: List<RechazoEscrito>;
+}
+
+pub fn Explicar(m: view Motivo) -> String {
+    return match m {
+        Motivo.FaltanCampos(n) => {
+            value: "tiene {n} campos y son 5";
+        },
+        Motivo.SinGuia => {
+            value: "no tiene guía";
+        },
+        Motivo.PaisDesconocido(p) => {
+            value: "no enviamos a `{p}`";
+        },
+        Motivo.NoEsNumero(t) => {
+            value: "`{t}` no es un número entero";
+        },
+        Motivo.FueraDeRango(t) => {
+            value: "{t} está fuera de lo que se admite";
+        },
+        Motivo.Repetido(antes) => {
+            value: "su guía ya salió {antes} líneas antes";
+        },
+        Motivo.NoEsTexto => {
+            value: "no es texto UTF-8";
+        },
+        Motivo.LineaLarga => {
+            value: "la línea es demasiado larga";
+        }
+    };
+}
+
+fn Fila(g: view Grupo) -> List<String> {
+    return [g.Pais, "{g.Envios}", "{g.Entregados}", text.Fixed(F64(g.Gramos) / 1000.0, 1), text.Fixed(F64(g.Centimos) / 100.0, 2)];
+}
+
+/// Una línea por país, con cada columna tan ancha como haga falta.
+pub fn Tabla(grupos: view List<Grupo>) -> String {
+    var filas = [["país", "envíos", "entregados", "kg", "importe"]];
+    for g in grupos {
+        edit filas.Push(Fila(g));
+    }
+    var anchos = [0, 0, 0, 0, 0];
+    for f in filas {
+        for i in 0..<5 {
+            anchos[i] = math.Max(anchos[i], f[i].ScalarLen());
+        }
+    }
+    var lineas: List<String> = [];
+    for f in filas {
+        var linea = f[0].PadEnd(anchos[0]);
+        for i in 1..<5 {
+            edit linea.Append("  {f[i].PadStart(anchos[i])}");
+        }
+        edit lineas.Push(linea);
+    }
+    return "{text.Join(lineas, "\n")}\n";
+}
+
+pub fn Json(r: view Resumen) -> Result<String, I64> {
+    return json.Encode(Documento(leidas: r.Leidas, grupos: r.Grupos(), rechazos: r.Rechazos.Map(fn(x: view) {
+        return RechazoEscrito(x.Linea, Explicar(x.Motivo));
+    })));
+}
+
+fn TestTabla() {
+    AssertEq(Tabla([Grupo("CU", 12000, 7, 1250, 1234567, 9)]), "país  envíos  entregados   kg   importe\nCU     12000           7  1.2  12345.67\n");
+}

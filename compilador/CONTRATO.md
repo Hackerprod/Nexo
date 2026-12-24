@@ -14,7 +14,7 @@ CUMPLE: pasan todos sus programas. PARCIAL: pasa una parte. FALTA: no pasa ningu
 | P02 y T02 | Un recurso no se duplica, ni escondido en un struct, un enum o una lista | CUMPLE | `p02_enum_con_recurso_vacio` `p02_copiar_recurso` `p02_copiar_recurso_en_struct` `p02_copiar_recurso_en_enum` `p02_copiar_lista_de_recursos` `p02_sacar_recurso_de_campo` |
 | P02 y T02 | Lo entregado con `move` ya no se usa | CUMPLE | `p02_uso_tras_mover` `p02_uso_tras_mover_en_rama` `p02_mover_en_bucle` `p02_uso_tras_soltar` `p02_numero_tras_mover` `p02_campo_entregado` `p02_campo_repuesto` `p02_mover_y_volver_a_llenar` `p02_uso_de_parte_entregada` `p02_todo_tras_entregar_parte` |
 | P02 y T17 | Duplicar un `T` exige pedir `Copy` | CUMPLE | `d08_sin_copiar_generico` `d08_copiar_con_cota` `p02_generico_copia_recurso` `p02_generico_sin_copy_en_uso` |
-| P03 | Leer se comparte; cambiar es exclusivo | CUMPLE | `p03_lectura_repetida` `p03_campos_distintos` `p03_edit_visible` `p03_dos_edit` `p03_edit_y_view` `p03_edit_y_view_numero` `p03_edit_del_todo_y_de_la_parte` `p03_cambiar_lo_recorrido` `p03_cambiar_en_match` `p03_cambiar_lo_capturado` `p03_intercambiar` |
+| P03 | Leer se comparte; cambiar es exclusivo | CUMPLE | `p03_lectura_repetida` `p03_campos_distintos` `p03_edit_visible` `p03_dos_edit` `p03_edit_y_view` `p03_edit_y_view_numero` `p03_edit_del_todo_y_de_la_parte` `p03_cambiar_lo_recorrido` `p03_cambiar_en_match` `p03_cambiar_lo_capturado` `p03_intercambiar` `p03_campo_junto_a_otro_abierto` `p03_mismo_campo_abierto` `p03_todo_con_campo_recorrido` |
 | P03 | El permiso para cambiar se ve y no se inventa | CUMPLE | `p03_let_no_cambia` `p03_view_no_cambia` `p03_view_no_se_mueve` `p03_edit_no_se_vacia` `p03_falta_edit_al_llamar` `p03_metodo_sin_edit` `p03_entregar_captura` |
 | P03 | Un préstamo no sobrevive a lo que presta | CUMPLE | `p03_escapa_prestamo` `p03_closure_presta` `p03_guardar_closure_prestada` `p03_closure_mira_lo_que_se_cambia` `p03_closure_mira_otra_cosa` |
 | P05 | `no_alloc`, `no_io` y `no_block` se comprueban a través de las llamadas | CUMPLE | `p05_no_alloc_transitivo` `p05_contrato_en_mapa` `p05_reserva_prometida` `p05_reserva_transitiva` `p05_escribe_prometido` `p05_bloqueo_al_soltar` `p05_fallo_no_cuenta` `p05_entregar_no_cierra` `p05_unrestricted` `p05_unrestricted_en_todo` `p05_escribe_antes_de_fallar` `p05_cambiar_campo_que_cierra` |
@@ -63,6 +63,7 @@ CUMPLE: pasan todos sus programas. PARCIAL: pasa una parte. FALTA: no pasa ningu
 | D13 | Paquetes locales: `nexo.toml` declara las dependencias directas, cada uno es uno solo y no hay círculos | CUMPLE | `d13_paquete_con_alias` `d13_paquetes_en_rombo` `d13_extension_de_paquete` `d13_dependencia_sin_declarar` `d13_dos_revisiones` `d13_version_que_no_es` `d13_paquetes_en_circulo` `d13_paquete_ausente` `d13_paquete_por_su_nombre` `d13_modulo_como_dependencia` `d13_privado_de_paquete` `d13_extensiones_de_dos_paquetes` `d13_extension_de_paquete_sin_activar` |
 | D08 y T17 | Una sola implementación también entre paquetes, se importe o no | CUMPLE | `t17_envolver_lo_ajeno` `t17_implementado_sin_importar` `t17_ajeno_por_alias` `t17_ajeno_para_caja_de_propio` `t17_solapados_entre_paquetes` |
 | D13 | Definiciones sin principio | CUMPLE | `d13_alias_en_ciclo` `d13_tamano_infinito` `d13_tipo_recursivo_en_mapa` |
+| D16 | `List<T>` es la lista que crece y lo que da `[a, b]` sin otro tipo a la vista. No queda alias de los nombres de antes | CUMPLE | `d16_lista` `d16_nombre_de_antes` `d16_array_sin_longitud` |
 
 ## F2: compilación, herramientas y Python
 
@@ -232,8 +233,23 @@ Donde esto se aparta de D12:
 - `create(no_alloc)` no se cumple nunca (A37): preparar una función `async` reserva siempre su marco. El resto del contrato, sí.
 - `Drop` y soltar un `TaskHandle` se cumplen sin esperar: la tarea acaba en su siguiente turno o al salir de la región.
 
+### Las tres aplicaciones con que se cierra F5 (§7.3)
+
+Son programas enteros, no reglas sueltas, y por eso no están en la tabla. Cada una tiene en `ejemplos/validacion` la versión
+sencilla y la del cambio que pide el plan. `tests/aplicaciones.rs` las corre en los dos motores, y las tres llevan sus `nexo test`.
+
+| Aplicación | Éxito, error, sobrecarga y cierre | Cuerpo lógico único |
+|---|---|---|
+| `envios`, una orden | Informe; líneas malas contadas por motivo; líneas enormes; disco lleno | Las reglas, con los campos en una lista o en una región |
+| `almacen`, un servidor | Venta; rechazo; «vuelve luego»; cierre con ventas en curso sin dejar nada apartado | Las reglas, con un mapa normal o uno persistente |
+| `tela`, una simulación | Cuadros; datos imposibles; quien dibuja va despacio; quien dibuja falla | El paso, por filas o por columnas, `no_alloc` |
+
+El error de coordinación sembrado se repite veinte de veinte. Tiempos, memoria retenida y latencia de soltar, en
+[medidas/aplicaciones.md](medidas/aplicaciones.md). Los estudios con personas del §7 no se han hecho.
+
 Lo que falta de F5:
 
+- El cliente HTTP abre una conexión por petición; no las reutiliza.
 - En el intérprete y en un módulo de Python, `executor: migrable` se hace en el mismo hilo.
 
 Lo cifrado se ha probado además entre los dos motores y con OpenSSL y curl al otro lado, con TLS 1.2 y 1.3 y con cambio de claves a

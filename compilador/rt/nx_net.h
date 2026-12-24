@@ -15,6 +15,9 @@ typedef SOCKET NxSocket;
 #define NX_E(name) WSA##name
 #define nx_net_shut(s) closesocket(s)
 #define NX_SHUT_WRITE SD_SEND
+/* Llamadas que el sistema guarda hasta que se cojan. Con pocas, una avalancha espera un segundo en Linux y se rechaza en
+ * Windows. Allí se pide en negativo, que es `SOMAXCONN_HINT`: sin eso no guarda más de 200. */
+#define NX_WAITING (-4096)
 #define NX_SEND_FLAGS 0
 #else
 #include <netdb.h>
@@ -29,6 +32,7 @@ typedef int NxSocket;
 #define NX_E(name) name
 #define nx_net_shut(s) close(s)
 #define NX_SHUT_WRITE SHUT_WR
+#define NX_WAITING 4096
 #ifdef MSG_NOSIGNAL
 #define NX_SEND_FLAGS MSG_NOSIGNAL
 #else
@@ -170,6 +174,27 @@ static inline void nx_net_free_wait(NxSocket s) {
 #endif
 }
 
+/* Una dirección escrita con números no se pregunta: en Windows, `getaddrinfo` tarda en contestar lo que abrir la conexión. */
+static char nx_net_own[1];
+static inline struct addrinfo *nx_net_numeric(const char *name, int64_t port) {
+    struct sockaddr_in four;
+    struct sockaddr_in6 six;
+    memset(&four, 0, sizeof four);
+    memset(&six, 0, sizeof six);
+    bool is4 = inet_pton(AF_INET, name, &four.sin_addr) == 1;
+    if (!is4 && inet_pton(AF_INET6, name, &six.sin6_addr) != 1) return NULL;
+    four.sin_family = AF_INET; four.sin_port = htons((uint16_t)port);
+    six.sin6_family = AF_INET6; six.sin6_port = htons((uint16_t)port);
+    struct addrinfo *a = (struct addrinfo *)nx_zalloc(sizeof *a + sizeof six);
+    a->ai_canonname = nx_net_own;
+    a->ai_addr = (struct sockaddr *)(void *)(a + 1);
+    a->ai_family = is4 ? AF_INET : AF_INET6;
+    a->ai_addrlen = is4 ? sizeof four : sizeof six;
+    memcpy(a->ai_addr, is4 ? (void *)&four : (void *)&six, (size_t)a->ai_addrlen);
+    return a;
+}
+static inline void nx_net_forget(struct addrinfo *a) { if (a && a->ai_canonname == nx_net_own) nx_free(a); else if (a) freeaddrinfo(a); }
+
 static inline int64_t nx_net_resolve(const nx_str *host, int64_t port, struct addrinfo **out) {
     char service[8];
     struct addrinfo hints;
@@ -185,6 +210,7 @@ static inline int64_t nx_net_resolve(const nx_str *host, int64_t port, struct ad
     memset(&hints, 0, sizeof hints);
     hints.ai_socktype = SOCK_STREAM;
     nx_net_start();
+    if ((*out = nx_net_numeric(name, port)) != NULL) { nx_free(name); return 0; }
     int failed = getaddrinfo(name, service, &hints, out);
     nx_free(name);
     return failed || !*out ? NX_NO_HOST : 0;
@@ -214,7 +240,7 @@ static inline void nx_drop_RawSocket(nx_res r) {
     if (c->s != NX_NO_SOCKET) nx_net_shut(c->s);
     while (c->quiet_n) nx_net_shut(c->quiet[--c->quiet_n].s);
     nx_free(c->quiet);
-    if (c->all) freeaddrinfo(c->all);
+    nx_net_forget(c->all);
     nx_free(c->p);
     nx_free(c->body.b);
     nx_free(c);
@@ -244,13 +270,13 @@ static inline nx_res nx_net_listen(const nx_str *host, int64_t port, int64_t *co
             int on = 1; /* reabrir un puerto recién cerrado; en Windows no hace falta y sería peligroso */
             (void)setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on);
 #endif
-            if (bind(s, a->ai_addr, (int)a->ai_addrlen) == 0 && listen(s, 128) == 0) break;
+            if (bind(s, a->ai_addr, (int)a->ai_addrlen) == 0 && listen(s, NX_WAITING) == 0) break;
         }
         *code = nx_net_failure(nx_net_errno());
         if (s != NX_NO_SOCKET) nx_net_shut(s);
         s = NX_NO_SOCKET;
     }
-    freeaddrinfo(all);
+    nx_net_forget(all);
     if (s == NX_NO_SOCKET) return none;
     *code = 0;
     nx_net_free_wait(s);
@@ -284,7 +310,7 @@ static inline nx_res nx_net_connect(const nx_str *host, int64_t port, int64_t ti
         s = NX_NO_SOCKET;
         if (*code == NX_TIMEOUT && end && nx_net_now() >= end) break;
     }
-    freeaddrinfo(all);
+    nx_net_forget(all);
     return s == NX_NO_SOCKET ? none : nx_net_made(s, false, timeout);
 }
 

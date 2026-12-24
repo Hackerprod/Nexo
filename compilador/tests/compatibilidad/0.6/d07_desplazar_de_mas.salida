@@ -1,0 +1,4 @@
+codigo 101
+128
+--- errores
+fallo: no se puede desplazar 8 posiciones un U8: de 0 a 7 en d07_desplazar_de_mas.n:9:15

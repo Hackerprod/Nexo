@@ -48,8 +48,8 @@ impl Checker {
     pub fn no_length(&self, m: usize, s: Span, args: &[Type]) -> Box<Diag> {
         let text = &self.files[self.modules[m].file as usize].1;
         let e = args.first().and_then(|a| text.get(a.span.start as usize..a.span.end as usize)).unwrap_or("T");
-        self.diag(m, s, "NX-E0111", format!("a este `Array` le falta `length`: un `Array` tiene un tamaño fijo"))
-            .help(format!("si puede crecer es una lista, `List<{e}>`; si son siempre 4, `Array<{e}, length: 4>`. En un programa de antes de la 0.8 son todos listas, y {ORDER}"))
+        self.diag(m, s, "NX-E0111", "a este `Array` le falta `length`: un `Array` tiene un tamaño fijo")
+            .help(format!("la lista que crece es `List<{e}>`. En un programa de antes de la 0.8 lo son todas, y {ORDER}"))
     }
     fn from_library(&self, m: usize) -> bool { m == PRELUDE || self.modules[m].name.starts_with("std.") }
     /// Al leer un programa de antes, los nombres de entonces también valen.

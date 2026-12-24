@@ -1,0 +1,30 @@
+use std.task;
+
+async fn Leer(lineas: move task.Channel<String>) -> Result<(), I64> {
+    for i in 1..=3 {
+        await lineas.Send("línea {i}")?;
+    }
+    lineas.Close();
+    return Ok(());
+}
+
+async fn Programa() {
+    let lineas = task.NewChannel<String>(2);
+    region r(capacity: 0) {
+        let lector = r.Spawn(Leer(lineas));
+        while true {
+            match await lineas.Receive() {
+                Some(linea) => {
+                    Print(linea);
+                },
+                None => {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+fn Main() {
+    task.Run(Programa());
+}

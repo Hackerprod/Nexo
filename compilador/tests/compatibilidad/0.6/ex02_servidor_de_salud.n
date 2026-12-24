@@ -1,0 +1,47 @@
+// EX02. El servidor de salud del roadmap con su misma función, el puerto que elija el sistema y un cierre pedido
+// desde el programa en vez de con una señal.
+//> 200 Some(application/json) {"estado":"ok"}
+//> 405 Método no permitido
+//> 404 Ruta no encontrada
+//> Completed(Ok(()))
+//> true
+use std.app
+use std.http
+use std.json
+use std.task
+
+@derive(JsonEncode)
+struct Salud { estado: String }
+
+fn Responder(req: view http.RequestView) -> Result<http.Response, app.Error> {
+    if req.Method != http.Method.Get { return Ok(http.Response.Text(405, "Método no permitido")); }
+    if req.Path != "/salud" { return Ok(http.Response.Text(404, "Ruta no encontrada")); }
+    let body = json.Encode(Salud(estado: "ok"))?
+    return Ok(http.Response.Json(200, move body))
+}
+
+async fn Pedir(base: view String) -> Result<(), app.Error> {
+    let bien = await http.GetAsync("{base}/salud")?
+    Print("{bien.Status} {bien.Header("Content-Type")} {bien.Body}")
+    let metodo = await http.PostAsync("{base}/salud", "x")?
+    Print("{metodo.Status} {metodo.Body}")
+    let ruta = await http.GetAsync("{base}/otra")?
+    Print("{ruta.Status} {ruta.Body}")
+    return Ok(())
+}
+
+async fn Programa() -> Result<(), app.Error> {
+    let server = http.Bind("127.0.0.1:0", maxConnections: 64, maxHeaderBytes: 16384, maxBodyBytes: 1048576, idleTimeoutMs: 5000)?
+    let base = "http://127.0.0.1:{server.Port()}"
+    let cierre = server.Stopper()
+    region r(capacity: 0) {
+        let servidor = r.Spawn(http.Attend(move server, handler: Responder))
+        await Pedir(base)?
+        cierre.Stop()
+        Print(await move servidor)
+        Print((await http.GetAsync("{base}/salud", timeoutMs: 3000)).IsErr())
+    }
+    return Ok(())
+}
+
+fn Main() -> Result<(), app.Error> { return task.Run(Programa()); }

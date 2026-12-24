@@ -1,0 +1,4 @@
+codigo 101
+Completed(3)
+--- errores
+fallo: índice 7 fuera de rango (longitud 3) en t18_fallo_en_otro_hilo.n:6:69

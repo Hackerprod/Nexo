@@ -1,0 +1,101 @@
+// D11 §5. Una closure que entrega lo que capturó se llama una vez, con `move`, y suelta lo que no entregó. Donde se pide `CallOnce`
+// vale cualquiera.
+//> cierra a
+//> a4
+//> sin nada 4
+//> sigue b
+//> cierra b
+//> mira c
+//> mira c
+//> cierra c
+//> [uno, dos, tres]
+//> 1
+//> quedan 4
+//> cierra f
+//> nada
+//> cierra e
+//> entrega e
+//> fin
+//> cierra d
+struct Nota {
+    nombre: String;
+}
+
+impl Resource for Nota {
+    fn Close(self: edit) {
+        Print("cierra {self.nombre}");
+    }
+}
+
+fn Usar<F: CallOnce(view I64) -> String>(f: move F) -> String {
+    return move f(4);
+}
+
+fn Main() {
+    let a = Nota("a");
+    let entrega = fn [move a](x: view I64) -> String {
+        let mia = move a;
+        return "{mia.nombre}{x}";
+    };
+    Print(Usar(move entrega));
+    Print(Usar(fn [](x: view I64) -> String {
+        return "sin nada {x}";
+    }));
+
+    // Por el camino que no la entrega, también se cierra.
+    let b = Nota("b");
+    let quiza = fn [move b](si: view Bool) {
+        if si {
+            Drop(b);
+        } else {
+            Print("sigue {b.nombre}");
+        }
+    };
+    move quiza(false);
+
+    // Una que se podría llamar más veces, entregada con `move`.
+    let c = Nota("c");
+    let mira = fn [move c]() {
+        Print("mira {c.nombre}");
+    };
+    mira();
+    move mira();
+
+    let xs = ["uno", "dos"];
+    var veces = 0;
+    let saca = fn [move xs, edit veces]() -> Array<String> {
+        veces += 1;
+        edit xs.Push("tres");
+        return move xs;
+    };
+    Print(move saca());
+    Print(veces);
+
+    // Guardadas en una lista: cada tipo suelta lo suyo.
+    let d = Nota("d");
+    let e = Nota("e");
+    let f = Nota("f");
+    var tareas: Array<dyn (CallOnce() -> String)> = [fn [move d]() -> String {
+        return "mira {d.nombre}";
+    }, fn [move e]() -> String {
+        let suya = move e;
+        return "entrega {suya.nombre}";
+    }, fn [move f]() -> String {
+        return f.nombre;
+    }, fn []() -> String {
+        return "nada";
+    }];
+    Swap(edit tareas, 2, 3);
+    Print("quedan {tareas.Len()}");
+    while tareas.Len() > 1 {
+        match Pop(edit tareas) {
+            Some(move t) => {
+                if tareas.Len() < 3 {
+                    Print(move t());
+                }
+            },
+            None => {}
+        }
+    }
+    Print("fin");
+}

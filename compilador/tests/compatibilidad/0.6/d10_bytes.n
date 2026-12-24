@@ -1,0 +1,24 @@
+// D10, T21. `Bytes` guarda datos cualesquiera; pasar a texto puede fallar.
+//> [97, 195, 177, 111] 4
+//> Ok(año) Err(-9120) Ok()
+//> [195, 177] true false
+//> [0, 255, 7] Err(-9120)
+//> true
+use std.map;
+fn Suma(datos: view Bytes) -> U8 with no_alloc {
+    var suma: U8 = 0;
+    for b in datos { suma = suma.WrappingAdd(b); }
+    return suma;
+}
+fn Main() {
+    let b = "año".ToBytes();
+    Print("{b} {b.Len()}");
+    Print("{b.ToText()} {b[0..<2].ToText()} {"".ToBytes().ToText()}");
+    Print("{b[1..=2]} {b == "año".ToBytes()} {b < "a".ToBytes()}");
+    var crudo: Bytes = [0, 255];
+    edit crudo.Push(7);
+    Print("{crudo} {crudo.ToText()}");
+    var vistos = map.New<Bytes, Bool>();
+    edit vistos.Set(crudo, Suma(crudo) == 6);
+    Print(vistos.GetOr([0, 255, 7], false));
+}

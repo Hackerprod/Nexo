@@ -363,8 +363,11 @@ la edad no puede ser negativa
 nadie
 ```
 
+`OrErr` cambia un error por otro, o un `None` por un error, para seguir con `?`: `parse.I64(texto).OrErr(Fallo.NoEsNumero)?`.
+
 Si `Main` devuelve un error, el programa lo explica y termina con código 1, por ejemplo
-`error: no existe el archivo o la carpeta: ventas.txt (-9201)`.
+`error: no existe el archivo o la carpeta: ventas.txt (-9201)`. También termina con 1 si no pudo escribir toda su salida, por
+ejemplo porque el disco se llenó.
 
 ## Varios archivos
 
@@ -1177,7 +1180,7 @@ Cada una lleva su nombre, la explicación para la ayuda y, si hace falta, `short
 `required: true`, `positional: true` (va sin nombre, en su orden), `many: true` (se repite o, sin nombre, recoge lo que
 sobra), `min:` y `max:` en `Int`, y `exists: true` en `Path`. `Parse` da los valores ya comprobados: `Text`, `Int`,
 `Float`, `Flag`, `List` y `Ints` para los repetidos, `Get` si puede faltar, `Has` si se escribió, y `Command` y `Sub` con
-las órdenes. Pedir un nombre que no se declaró es un fallo del programa y dice la línea.
+las órdenes. Para pasarlos a una función, su tipo es `cli.Values`. Pedir un nombre que no se declaró es un fallo del programa y dice la línea.
 
 `ParseFrom(lista)` lee esa lista en vez de los argumentos, para probar. `cli.Status(error)` dice con qué código
 terminaría el programa, y `return Err(cli.Exit(3, "no hay datos"))` termina con el que quieras.
@@ -1584,7 +1587,8 @@ Completed(sopa listo)
 - Llamar a una función `async` solo la prepara. No hace nada hasta que se espera o se lanza, y olvidarla es un error.
 - `await move tarea` da `Completed(valor)` o `Cancelled`. `await task.All(move lista)` espera a todas las de una lista.
 - Las tareas van en el mismo hilo y se turnan solo al esperar: entre dos `await` nadie más toca nada. Un cálculo largo
-  deja pasar a las demás con `await task.Yield()`, o se reparte entre varios hilos, como se explica al final.
+  deja pasar a las demás con `await task.Yield()`, también si por medio escribe en la red: un `await` que no tiene que esperar
+  sigue de largo. O se reparte entre varios hilos, como se explica al final.
 
 **Closures `async`.** `async fn [capturas](…) -> T { … }` escribe el trabajo donde se usa. Se llama una vez, con `move`, y lo
 que capturó pasa al trabajo. Si no lo captura todo con `copy` o `move`, el trabajo no puede durar más que esas variables:
@@ -1704,6 +1708,9 @@ línea 1
 línea 2
 línea 3
 ```
+
+Quien envía no sabe si queda alguien recibiendo. Si quien recibe puede irse antes, por un error por ejemplo, que cierre el canal
+al irse: un struct con el canal e `impl Resource` cuyo `Close` lo cierra. Está hecho en `ejemplos/validacion/tela`.
 
 `task.Actor(estado, canal, funcion)` es una tarea dueña de un estado: llama a `funcion(edit estado, mensaje)` con cada mensaje,
 en orden, y al cerrarse el canal devuelve el estado. Si alguien necesita respuesta, el mensaje lleva un canal para dejarla.
@@ -2177,6 +2184,7 @@ textos y los paréntesis quedan como los escribiste.
 | `nexo fmt carpeta --check` | No escribe nada. Dice cuáles no tienen la forma y termina con código 1 |
 | `nexo fmt a.n --fix-names` | Además cambia los nombres que no siguen la convención, en todo el programa |
 | `nexo fmt a.n --add-contracts` | Además añade `with unrestricted` a las funciones públicas sin contrato |
+| `nexo fmt a.n --migrate` | Solo pone al día un programa de antes de la 0.8. No le da forma |
 
 ```
 struct Punto{x:I64,y:I64}
@@ -2227,6 +2235,13 @@ Hay nombres que deja como están, y lo dice, porque cambiarlos cambiaría lo que
   `@json(name: "…")` ya no depende de su nombre en el JSON, y se puede cambiar.
 - Una función que pasaría a llamarse `Main`, o `Test…` y sería una prueba.
 - Los módulos: cambia tú el nombre del archivo.
+
+### Poner al día un programa
+
+Hasta la 0.7, la lista que crece se llamaba `Array<T>`. Ahora es `List<T>`, y con ella cambian `JoinLists`, `memory.RegionList`,
+`memory.NewList`, `memory.CopyList`, `ToList` y `FromList`. `nexo fmt principal.n --migrate`, o con una carpeta, lo cambia en todo el
+programa. No toca textos, comentarios ni nada tuyo que se llame igual, y no escribe si el programa pasaría a hacer otra cosa.
+Con `--check` solo dice qué archivos faltan.
 
 ### Añadir los contratos
 
@@ -2281,6 +2296,15 @@ número y un servidor web con notas. Y los largos, de los que se puede copiar c�
 | `maquina.n` | Ensamblador y máquina virtual, con límites y su pila en una región |
 | `cache.n` | Clave y valor por TCP, con caducidad; el reloj es un trait, y las pruebas usan uno de mentira |
 | `particulas.n` | Repartir un cálculo entre los procesadores: cada tarea lee el estado anterior y da su parte del nuevo |
+
+Y tres aplicaciones enteras, en `ejemplos/validacion`. Cada una tiene un `sencilla.n` y un `main.n`, que es la misma después de
+pedirle más; lo que calculan está escrito una vez, en `nucleo.n`:
+
+| Aplicación | De qué es modelo |
+|---|---|
+| `envios/` | Una orden: leer, validar, agrupar e informar. Campos en una región que se reutiliza, códigos de salida y un módulo para Python |
+| `almacen/` | Un servidor con estado: apartar mientras se espera a otro servidor, devolver lo apartado si se cancela, límites, leer una versión mientras se sigue vendiendo, HTTPS. `carga.n` lo pone a prueba |
+| `tela/` | Una simulación: el mismo bucle sin reservas por filas o por columnas, puntos con identificador que se pueden quitar, y otra tarea que dibuja |
 
 En `sha256.n`, el ejecutable lee unos 70 MB por segundo. En `calculo.n`, el ejecutable tarda lo mismo que C en simular cuerpos, y también en multiplicar matrices, aunque
 comprueba cada índice y cada cuenta. `medidas/calculo.c` es lo mismo en C. En `ejemplos/paquetes` hay un programa que usa una librería,

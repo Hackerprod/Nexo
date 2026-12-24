@@ -1,0 +1,28 @@
+use std.task;
+
+async fn Contar(palabras: view Array<String>, total: move task.Mutex<I64>) {
+    for p in palabras {
+        with total.Lock() as t {
+            t += p.ByteLen();
+        }
+        await task.Yield();
+    }
+}
+
+async fn Programa() -> I64 {
+    let uno = ["hola", "mundo"];
+    let dos = ["adiós"];
+    let total = task.NewMutex(0);
+    region r(capacity: 0) {
+        let a = r.Spawn(Contar(uno, total));
+        let b = r.Spawn(Contar(dos, total));
+        await task.All([move a, move b]);
+    }
+    with total.Lock() as t {
+        return t;
+    }
+}
+
+fn Main() {
+    Print(task.Run(Programa()));
+}

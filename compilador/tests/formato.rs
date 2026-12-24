@@ -5,6 +5,8 @@
 //! También, que `--fix-names` y `--add-contracts` no cambian lo que hace (los nombres al azar, en
 //! `src/rename.rs`).
 //!
+//! Y que `--migrate` pone al día un programa de antes de la 0.8 sin tocar lo que no toca.
+//!
 //! `NEXO_FUZZ=N` cambia cuántas veces se descoloca cada archivo y `NEXO_SEMILLA=N` por dónde empieza.
 use nexo::fmt::{self, Fail};
 use nexo::lex::{self, Tok, Token};
@@ -544,4 +546,76 @@ fn the_library_follows_the_convention() {
             assert!(n.starts_with(|c: char| c.is_ascii_uppercase()) || matches!(n, "mockEnv" | "mockNext" | "mockId" | "mockLog" | "mockNumber"), "{}: {n}", path.display());
         }
     }
+}
+
+// ---- `--migrate` ----
+
+const OLD: &str = r#"mod cosas;
+use std.memory.{Region, RegionArray};
+use std.memory;
+use std.persistent.PersistentList as Versiones;
+use cosas.JoinArrays;
+use extension cosas.Array;
+
+// Un Array de antes, y RegionArray.
+struct Pila<T> { datos: Array<T> } // Array
+enum Arbol { Hoja, Rama(Array<Arbol>) }
+struct Propio { x: I64 }
+extend Propio { fn ToArray(self: view) -> Array<I64> { return [self.x]; } }
+fn Pares<R: Region>(xs: view Array<I64>, using: view R) -> RegionArray<I64, R> {
+    var out = memory.NewArray<I64>(using: using);
+    for x in xs { if x % 2 == 0 { Push(edit out, x); } }
+    return out;
+}
+fn Sin<T>(xs: view Array<Array<T>>) -> I64 { return Len(xs); }
+fn Main() {
+    let Array_x = "Array<T> JoinArrays {Len(cosas.Junta([1], [2]))}";
+    Print("{Array_x} {JoinArrays(1, 2)} {Propio(4).ToArray()} {[1, 2].Doble()}");
+    region r(capacity: 1000) { Print(Pares([1, 2, 4], using: r).ToArray()); }
+    let v = Versiones.FromArray([1, 2]);
+    Print("{v.ToArray()} {Len(Pila([1.5]).datos)} {Sin([[1]])}");
+    let f = fn [](xs: view Array<String>) -> Array<String> { return xs; };
+    Print(f(["a"]));
+}
+"#;
+
+/// Cambia lo que nombra a la lista de antes, y nada más: ni textos, ni comentarios, ni lo que se llama igual y es del programa.
+#[test]
+fn a_program_from_before_is_brought_up_to_date() {
+    let d = folder("al-dia");
+    let other = "\u{feff}pub fn JoinArrays(a: view I64, b: view I64) -> I64 { return a + b; }\r\npub fn Junta(a: view Array<I64>, b: view Array<I64>) -> Array<I64> { return package.cosas.Une(a, b); }\r\nfn Une(a: view Array<I64>, b: view Array<I64>) -> Array<I64> { var o = a; for x in b { Push(edit o, x); } return o; }\r\nextend Array<I64> { pub fn Doble(self: view) -> I64 { return Len(self) * 2; } }\r\n";
+    files(&d, &[("prog.n", OLD), ("cosas.n", other)]);
+    let (code, _, err) = ran(&d, &["check", "prog.n", "--json"]);
+    assert!(code == 1 && err.is_empty(), "{err}");
+    assert_eq!(ran(&d, &["fmt", "--migrate", "--check", "prog.n"]).0, 1);
+    assert_eq!((read(&d, "prog.n"), read(&d, "cosas.n")), (OLD.to_owned(), other.to_owned()));
+    let (code, out, err) = ran(&d, &["fmt", "--migrate", "prog.n"]);
+    assert!(code == 0 && err.is_empty() && out == "puesto al día: prog.n, en 15 sitios\npuesto al día: cosas.n, en 7 sitios\n", "{code}\n{out}{err}");
+    let mut want = OLD.to_owned();
+    for (a, b) in [("<Array", "<List"), (" Array<T> }", " List<T> }"), ("(Array<Arbol>", "(List<Arbol>"), ("view Array", "view List"), ("-> Array", "-> List"), ("Region, RegionArray", "Region, RegionList"), ("-> RegionArray", "-> RegionList"),
+        ("NewArray", "NewList"), ("r).ToArray", "r).ToList"), ("v.ToArray", "v.ToList"), ("FromArray", "FromList"), ("cosas.Array;", "cosas.List;")] { want = want.replace(a, b); }
+    assert_eq!(read(&d, "prog.n"), want);
+    assert!(read(&d, "cosas.n") == other.replace("Array<", "List<"));
+    let (code, out, err) = ran(&d, &["run", "prog.n"]);
+    assert_eq!((code, out.as_str(), err.as_str()), (0, "Array<T> JoinArrays 2 3 [4] 4\n[2, 4]\n[1, 2] 1 1\n[a]\n", ""));
+    assert_eq!(ran(&d, &["fmt", "--migrate", "prog.n"]), (0, String::new(), String::new()));
+}
+
+/// Lo que no se puede poner al día se queda como estaba, y se dice por qué.
+#[test]
+fn what_cannot_be_brought_up_to_date_stays() {
+    let d = folder("al-dia-no");
+    let taken = "struct List<T> { x: T }\nfn F(xs: view Array<I64>) -> I64 { return List(Len(xs)).x; }\nfn Main() { Print(F([1])); }\n";
+    files(&d, &[("a.n", taken), ("b.n", "mod c;\nfn Main() { Print(c.F([1])); }\n"), ("c.n", "pub fn F(xs: view Array<I64>) -> I64 { return Len(xs); }\n"), ("e.n", "fn Main() { let x: Array<I64> = [true]; }\n")]);
+    let (code, _, err) = ran(&d, &["fmt", "--migrate", "a.n"]);
+    assert!(code == 1 && err.contains("ya hay un `List`") && err.contains("no se ha cambiado ningún archivo"), "{err}");
+    let (code, _, err) = ran(&d, &["fmt", "--migrate", "c.n"]);
+    assert!(code == 1 && err.contains("`c.n` es un módulo de `b.n`"), "{err}");
+    let (code, _, err) = ran(&d, &["fmt", "--migrate", "e.n"]);
+    assert!(code == 1 && err.contains("NX-E0102"), "{err}");
+    // Uno que no se puede impide los demás.
+    assert_eq!(ran(&d, &["fmt", "--migrate", "a.n", "b.n", "c.n"]).0, 1);
+    assert!(read(&d, "a.n") == taken && read(&d, "c.n").contains("Array<I64>"));
+    let (code, out, _) = ran(&d, &["fmt", "--migrate", "b.n", "c.n"]);
+    assert!(code == 0 && out == "puesto al día: c.n, en 1 sitio\n" && read(&d, "c.n").contains("view List<I64>"), "{out}");
 }

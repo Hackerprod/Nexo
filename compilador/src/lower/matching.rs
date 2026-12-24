@@ -16,7 +16,7 @@ impl Lower<'_> {
         let (own, v) = match &e.kind {
             ExprKind::Access(Mode::Edit, x) if !matches!(&x.kind, ExprKind::Call(f, a) if row_call(f, a).is_none()) => {
                 let v = self.place_expr(x, true)?;
-                let VK::Place(p) = &v.k else { return self.err(x.span, "NX-E0105", "`edit` va delante de una variable, un campo o un elemento"); };
+                let VK::Place(p) = &v.k else { return self.err(x.span, "NX-E0105", "`edit` va delante de una variable, un campo o un elemento").help2("si es un valor nuevo, guárdalo antes: `var x = …;` y `edit x`"); };
                 self.can_edit(p, x.span)?;
                 (Own::Edit, v)
             }

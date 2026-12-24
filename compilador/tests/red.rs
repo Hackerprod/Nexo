@@ -32,7 +32,12 @@ fn answer(mut c: TcpStream) {
     let (mut head, mut size) = (String::new(), 0);
     loop {
         let mut line = String::new();
-        if input.read_line(&mut line).unwrap_or(0) == 0 { return; }
+        match input.read_line(&mut line) {
+            Ok(0) | Err(_) if !head.is_empty() || !line.is_empty() => { eprintln!("el servidor de respuestas fijas se queda a medias de leer: {head:?} {line:?}"); return; }
+            Ok(0) => return,
+            Err(e) => { eprintln!("el servidor de respuestas fijas no lee nada: {e}"); return; }
+            Ok(_) => {}
+        }
         if let Some(n) = line.strip_prefix("Content-Length: ") { size = n.trim().parse().unwrap(); }
         if line == "\r\n" { break; }
         head += &line;
@@ -65,7 +70,7 @@ fn answer(mut c: TcpStream) {
             echo.as_bytes()
         }
     };
-    let _ = c.write_all(reply);
+    if let Err(e) = c.write_all(reply) { eprintln!("el servidor de respuestas fijas no puede contestar a {path}: {e}"); }
 }
 
 const SEEN: &str = "\
