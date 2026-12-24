@@ -1,0 +1,4 @@
+// D16 R13. Una copia no se ve en el código, así que no puede escribir ni leer nada de fuera.
+//! NX-E1603 `Copiar`
+unsafe mod pila;
+fn Main() { let a = pila.Nueva<I64>(); let b = a; }

@@ -1,0 +1,9 @@
+// D16 R13 y D13 §6. La función que copia no puede dar algo que mire dentro del original.
+//! NX-E1318 `Pila(move b)`
+unsafe mod pila;
+
+fn Main() {
+    let a = pila.Con(1);
+    let b = a;
+    Drop(a);
+}

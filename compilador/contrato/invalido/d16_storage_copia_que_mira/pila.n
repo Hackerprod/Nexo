@@ -1,0 +1,27 @@
+use std.mem;
+
+pub enum Nodo {
+    Hoja(I64),
+    Rama(Slice<Nodo>)
+}
+
+@storage(element: Nodo, copy: Copiar, drop: Soltar)
+pub struct Pila {
+    sitios: mem.RawAllocation<Nodo>;
+}
+
+pub fn Con(n: view I64) -> Pila with unrestricted {
+    var b = mem.Allocate<Nodo>(1);
+    mem.Init(edit b, 0, Nodo.Hoja(n));
+    return Pila(move b);
+}
+
+fn Copiar(x: view Pila) -> Pila {
+    var b = mem.Allocate<Nodo>(1);
+    mem.Init(edit b, 0, Nodo.Rama(x.sitios[0..<1]));
+    return Pila(move b);
+}
+
+fn Soltar(x: edit Pila) {
+    Drop(mem.Take(edit x.sitios, 0));
+}

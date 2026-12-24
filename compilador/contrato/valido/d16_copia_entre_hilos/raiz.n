@@ -1,0 +1,61 @@
+// D16 R12 y R14. Una lista que comparte su memoria hasta que alguien la cambia: copiarla suma uno a una cuenta atómica, y la última
+// copia suelta los valores. Va a otros hilos si va lo que guarda.
+//> 3 3 2
+//> 3660
+//> 4 3 1 d texto largo, para que no quepa dentro del propio valor: 2
+unsafe mod comun;
+use comun.Comun;
+use std.task;
+
+async fn Suma(x: move Comun<String>, i: view I64) -> I64 {
+    var s = 0;
+    for k in 0..<200 {
+        var y = x;
+        if k % 20 == i {
+            edit y.Push("más");
+        }
+        let z = y;
+        s += z.Len();
+        if k % 50 == 0 {
+            await task.Yield();
+        }
+    }
+    return s;
+}
+
+async fn Programa() {
+    var a = comun.Nueva<String>();
+    for i in 0..<3 {
+        edit a.Push("texto largo, para que no quepa dentro del propio valor: {i}");
+    }
+    let b = a;
+    Print("{a.Len()} {b.Len()} {a.Copias()}");
+    region r(capacity: 0, executor: migrable) {
+        var hs: List<TaskHandle<I64>> = [];
+        for i in 0..<6 {
+            let c = a;
+            Push(edit hs, r.Spawn(Suma(move c, i)));
+        }
+        var t = 0;
+        while hs.Len() > 0 {
+            match edit hs.Pop() {
+                Some(move h) => {
+                    match await move h {
+                        Completed(n) => {
+                            t += n;
+                        },
+                        Cancelled => {}
+                    }
+                },
+                None => {}
+            }
+        }
+        Print(t);
+    }
+    edit a.Push("d");
+    Print("{a.Len()} {b.Len()} {a.Copias()} {a.Get(3)} {b.Get(2)}");
+}
+
+fn Main() {
+    task.Run(Programa());
+}

@@ -1,0 +1,147 @@
+// D16 R12 a R14. Con `@storage`, una colección propia se copia como las del lenguaje: sola, dentro de cualquier otro tipo y al
+// separar lo compartido. Con recursos no se copia, y cada uno se cierra una vez.
+//> 10 11 n0 otro
+//> 11 mas
+//> cambiado n1 n1
+//> 12 11 2
+//> x 2 2
+//> 2
+//> 4
+//> 4
+//> 3 2
+//> 2
+//> 2
+//> 3 2 2
+//> [3, 4] [1, 2] 1
+//> [1, 2, 3, 4, 5]
+//> cierra luis
+//> cierra ana
+unsafe mod lista;
+use lista.Lista;
+use std.shared.Shared;
+use std.core;
+
+struct Ficha {
+    nombre: String;
+}
+
+impl Resource for Ficha {
+    fn Close(self: edit) {
+        Print("cierra {self.nombre}");
+    }
+}
+
+struct Caja {
+    a: Lista<String>;
+    n: I64;
+}
+
+enum Forma {
+    Una(Lista<I64>),
+    Dos(String, Lista<Lista<I64>>),
+    Nada
+}
+
+trait Largo {
+    fn Largo(self: view) -> I64;
+}
+
+impl Largo for Lista<I64> {
+    fn Largo(self: view) -> I64 {
+        return self.Len();
+    }
+}
+
+fn Dup<X: Copy>(x: view X) -> X {
+    return x;
+}
+
+fn Main() {
+    var a = lista.Nueva<String>();
+    for i in 0..<10 {
+        edit a.Push("n{i}");
+    }
+    var b = a;
+    edit b.Push("mas");
+    edit b.Set(0, "otro");
+    Print("{a.Len()} {b.Len()} {a.Get(0)} {b.Get(0)}");
+    a = b;
+    Print("{a.Len()} {a.Get(10)}");
+    var c = Caja(a, 3);
+    let d = c;
+    edit c.a.Set(1, "cambiado");
+    Print("{c.a.Get(1)} {d.a.Get(1)} {a.Get(1)}");
+    var xs = [c, d, c];
+    let ys = xs;
+    edit xs[0].a.Push("z");
+    Print("{xs[0].a.Len()} {ys[0].a.Len()} {xs[0..<2].Len()}");
+    var i = lista.Nueva<I64>();
+    edit i.Push(1);
+    edit i.Push(2);
+    var ii = lista.Nueva<Lista<I64>>();
+    edit ii.Push(i);
+    edit ii.Push(i);
+    let f = Dup(Forma.Dos("x", ii));
+    match f {
+        Forma.Dos(s, l) => {
+            Print("{s} {l.Len()} {l.Get(1).Get(1)}");
+        },
+        Forma.Una(_) => {},
+        Forma.Nada => {}
+    }
+    let g = Dup(Dup(Forma.Una(i)));
+    match g {
+        Forma.Dos(_, _) => {},
+        Forma.Una(l) => {
+            Print(l.Len());
+        },
+        Forma.Nada => {}
+    }
+    let dy: dyn (Largo and Copy) = i;
+    let dz = dy;
+    Print(dz.Largo() + dy.Largo());
+    let k = i;
+    let fun = fn [move k]() -> I64 {
+        return k.Len();
+    };
+    let fun2 = fun;
+    Print(fun() + fun2());
+    var arr: Array<Lista<I64>, length: 3> = core.FillArray(i);
+    let arr2 = arr;
+    edit arr[1].Push(9);
+    Print("{arr[1].Len()} {arr2[1].Len()}");
+    var m: Map<String, Lista<I64>> = NewMap();
+    edit m.Set("a", i);
+    let m2 = m;
+    edit m.Set("a", lista.Nueva());
+    Print(match m2.Get("a") {
+        Some(l) => {
+            value: l.Len();
+        },
+        None => {
+            value: -1;
+        }
+    });
+    var fs = lista.Nueva<Ficha>();
+    edit fs.Push(Ficha("ana"));
+    edit fs.Push(Ficha("luis"));
+    let fs2 = move fs;
+    Print(fs2.Len());
+    var h = Shared(i);
+    let t = h;
+    with h.PrepareUnique() as v {
+        edit v.Push(5);
+    }
+    Print("{h.Value.Len()} {t.Value.Len()} {i.Len()}");
+    // Con vistas dentro, la copia sigue mirando lo mismo.
+    var notas = [1, 2, 3, 4];
+    var v = lista.Nueva<Slice<I64>>();
+    edit v.Push(notas[0..<2]);
+    let v2 = v;
+    edit v.Push(notas[2..<4]);
+    Print("{v.Get(1)} {v2.Get(0)} {v2.Len()}");
+    Drop(v);
+    Drop(v2);
+    edit notas.Push(5);
+    Print(notas);
+}

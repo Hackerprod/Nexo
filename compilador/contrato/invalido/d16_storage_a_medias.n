@@ -1,0 +1,5 @@
+// D16 R09. Las tres partes de `@storage` van siempre, con su nombre y en ese orden.
+//! NX-E1404 `copy`
+@storage(copy: Copiar, drop: Soltar)
+struct Pila<T> { n: T; }
+fn Main() {}

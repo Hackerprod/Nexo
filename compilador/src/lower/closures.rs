@@ -108,7 +108,7 @@ impl Lower<'_> {
         let (caps, calls, func) = (self.c.closures[id].caps.clone(), self.c.closures[id].calls, self.c.closures[id].func);
         let ct = self.c.types.add(Ty::Closure(id));
         let written = self.closure_flow(c, params, calls, ret.is_some_and(|t| matches!(self.c.types.get(t), Ty::Future(..))))?;
-        let said = written.as_ref().map(|f| loans::Said { flow: f.clone(), written: f.clone(), names: std::iter::once("self".into()).chain(params.iter().map(|p| p.0.clone())).collect(), at: s });
+        let said = written.as_ref().map(|f| loans::Said { flow: f.clone(), written: f.clone(), copies: false, names: std::iter::once("self".into()).chain(params.iter().map(|p| p.0.clone())).collect(), at: s });
         let mut w = Lower::new(self.c, self.module, self.env.clone());
         w.at = s;
         w.ret = ret;

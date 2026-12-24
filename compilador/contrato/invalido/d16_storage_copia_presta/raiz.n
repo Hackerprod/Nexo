@@ -1,0 +1,13 @@
+// D16 R13 y D13 §6. La copia de una colección propia sigue mirando lo mismo que el original.
+//! NX-E1105 `xs`
+unsafe mod lista;
+
+fn Main() {
+    var xs = [1, 2, 3, 4];
+    var a = lista.Nueva<Slice<I64>>();
+    edit a.Push(xs[0..<2]);
+    let b = a;
+    Drop(a);
+    edit xs.Push(5);
+    Print(b.Get(0));
+}

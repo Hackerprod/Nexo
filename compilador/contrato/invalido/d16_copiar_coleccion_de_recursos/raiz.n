@@ -1,0 +1,6 @@
+// D16 R14. Una colección propia se copia si se copia lo que guarda: con recursos dentro, no.
+//! NX-E0201 `a`
+unsafe mod pila;
+struct Ficha { n: I64; }
+impl Resource for Ficha { fn Close(self: edit) {} }
+fn Main() { let a = pila.Nueva<Ficha>(); let b = a; }

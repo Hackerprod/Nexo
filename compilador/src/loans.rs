@@ -60,6 +60,8 @@ pub struct Said {
     /// Lo que tiene escrito.
     pub written: Flow,
     pub names: Vec<String>,
+    /// La que copia un `@storage`.
+    pub copies: bool,
     /// Dónde está escrita.
     pub at: Span,
 }
@@ -182,6 +184,8 @@ impl Checker {
     /// Lo que hace con los préstamos una función con nombre, para quien la llama.
     pub fn fn_flow(&mut self, f: usize) -> Flow {
         let (sig, d, o) = (self.fns[f].sig.clone(), self.fns[f].decl.clone(), self.fns[f].owner);
+        // Una copia se hace sin escribirla: solo puede llevar lo que ya tenía prestado el original.
+        if self.copies(f) { return Flow { from: Some(vec![Origin { who: 0, deep: false }]), ..Flow::default() }; }
         let mut flow = sig.flow.clone();
         let all: Vec<_> = (0..sig.params.len() as u32).map(|who| Origin { who, deep: true }).collect();
         let strict = self.strict(f);
@@ -214,6 +218,8 @@ impl Checker {
         for (o, to) in &mut flow.retains { if !self.lends(sig.params[*to as usize].ty, false) { o.deep = false; } }
         flow
     }
+    /// ¿Es la que copia un `@storage`?
+    pub fn copies(&self, f: usize) -> bool { self.adts.iter().any(|a| a.storage.is_some_and(|x| x.copy == f)) }
     fn block_in(&self, t: T) -> bool { self.raw_of(t).is_some() || matches!(self.types.get(t), Ty::Adt(_, x) if x.iter().any(|t| self.block_in(*t))) }
     /// El método del trait que es, o al que da cuerpo.
     fn of_trait(&self, f: usize) -> Option<usize> {
@@ -689,6 +695,7 @@ impl Pass<'_> {
             if list.iter().flatten().any(|x| x.covers(&o)) { continue; }
             let n = &said.names[o.who as usize];
             let d = match list {
+                _ if said.copies => self.diag(at, "NX-E1318", format!("la copia miraría dentro de `{n}`, y una copia no depende del original")).help("copia también eso, o deja que el tipo no se copie"),
                 Some(l) if l.iter().any(|x| x.who == o.who) && self.c.lends(t, false) => self.diag(at, "NX-E1318", format!("esto mira algo que es de `{n}`, y quien llame a este método por su trait no lo sabría")).help(format!("da una copia, o escribe `{word}({n})` aquí y en el trait")),
                 Some(l) if l.iter().any(|x| x.who == o.who) => self.diag(at, "NX-E1318", format!("esto mira dentro de `{n}`, y lo que devuelve esta función no dice en su tipo que tenga nada prestado")),
                 Some(l) => {

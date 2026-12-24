@@ -1,0 +1,5 @@
+// D16. La memoria pedida a mano no pasa del compilador al programa.
+//! NX-E1316 `pila.Nueva()`
+unsafe mod pila;
+const VACIA: pila.Pila<I64> = comptime pila.Nueva();
+fn Main() {}

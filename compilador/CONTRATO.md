@@ -208,6 +208,9 @@ siempre, también en un ejecutable optimizado, si el sitio existe y si tiene val
 | D16 C05 | Un bloque con varios dueños: lo miran varios a la vez, lo cambia uno solo, y usarlo cuando ya no está para el programa | CUMPLE | `d16_varios_duenos` `d16_fallo_dos_duenos` `d16_fallo_cambiar_lo_mirado` `d16_adoptar_sin_unsafe` `d16_bloque_a_otro_hilo` |
 | D16 C07 | Enteros atómicos de 32 y 64 bits, sueltos o en un bloque: entre varios hilos no se pierde ningún cambio, y desbordarse para el programa | CUMPLE | `d16_atomicos` `d16_fallo_atomico_desborda` `d16_atomico_de_texto` `d16_mutex_constante` |
 | D16 R06 | Una lista que crece escrita solo en Nexo, también de recursos | CUMPLE | `d16_lista_propia` |
+| D16 R09 y R12 | `@storage`: una colección propia dice cómo se copia y se suelta. Solo en un `unsafe mod`, y solo con elementos de un tipo y números | CUMPLE | `d16_copia_propia` `d16_storage_sin_unsafe` `d16_storage_a_medias` `d16_storage_en_enum` `d16_storage_con_otra_cosa` `d16_storage_y_resource` `d16_storage_constante` `d16_storage_copia_presta` `d16_storage_copia_que_mira` |
+| D16 R12 y R14 | Se copia si se copia lo que guarda, también dentro de otros tipos, en un `dyn`, en una closure y entre hilos; una copia puede compartir la memoria hasta que alguien la cambia | CUMPLE | `d16_copia_entre_hilos` `d16_copiar_coleccion_de_recursos` |
+| D16 R13 y P05 | Las funciones que copian y sueltan tienen justo su firma y no hacen nada que no se vea; lo que reserva una copia se cuenta donde se copia | CUMPLE | `d16_storage_firma` `d16_storage_pide_de_mas` `d16_storage_copia_que_escribe` `d16_storage_soltar_que_escribe` `d16_storage_se_copia_a_si_mismo` `d16_storage_en_no_alloc` |
 
 El catálogo cerrado de D16 §4, medido el 24 de diciembre. «Antes» es la 0.7:
 
@@ -226,21 +229,22 @@ El catálogo cerrado de D16 §4, medido el 24 de diciembre. «Antes» es la 0.7:
 | C09 `SystemCall` | Llamar al sistema: archivos, reloj, red | Funciones en Rust y C | Igual |
 | C10 `Abort` | Acabar el programa | `Fail` | Igual |
 
-La lista del ejemplo frente a `List`, en milésimas de segundo, la vuelta más rápida de 70. En Linux con clang y en el PC del propietario
-con Visual Studio (`ejemplos/lista/medir.n`):
+La lista del ejemplo frente a `List`, en milésimas de segundo, la vuelta más rápida de unas cincuenta. En Linux con clang y en el PC del
+propietario con Visual Studio (`ejemplos/lista/medir.n`):
 
 | | Linux, `List` | Linux, propia | PC, `List` | PC, propia |
 |---|---|---|---|---|
-| Añadir 5 millones de enteros | 16,4 | 17,8 | 18,8 | 31,3 |
-| Sumarlos en orden, diez veces | 30,3 | 28,6 | 55,8 | 75,3 |
-| Sumarlos salteado | 35,5 | 38,6 | 84,5 | 86,1 |
-| Cambiarlos todos | 4,2 | 4,0 | 8,1 | 9,1 |
-| Quitarlos del final | 3,8 | 4,3 | 5,6 | 9,6 |
-| Un millón de textos: añadir, mirar y cerrar | 7,6 | 6,0 | 12,2 | 14,7 |
-| Un millón de recursos: añadir y cerrar | 2,3 | 1,9 | 9,6 | 13,1 |
+| Añadir 5 millones de enteros | 11,0 | 12,8 | 16,0 | 20,8 |
+| Sumarlos en orden, diez veces | 41,4 | 41,1 | 37,4 | 37,4 |
+| Sumarlos salteado | 56,6 | 59,7 | 66,3 | 69,6 |
+| Cambiarlos todos | 4,9 | 3,4 | 4,5 | 5,0 |
+| Copiar la lista entera, dos veces | 25,4 | 47,8 | 13,2 | 20,9 |
+| Quitarlos del final | 3,7 | 4,0 | 3,4 | 7,5 |
+| Un millón de textos: añadir, mirar y cerrar | 8,5 | 8,1 | 10,1 | 11,6 |
+| Un millón de recursos: añadir y cerrar | 4,3 | 3,7 | 9,1 | 12,1 |
 
-Con clang va como `List`. Con Visual Studio, que seguramente junta peor sus llamadas pequeñas, añadir y quitar cuestan un 70 % más, y
-sumar en orden, un 35 %. `List` sigue en el compilador hasta que eso se iguale.
+Leer cuesta lo mismo. Copiar, entre un 60 y un 90 % más, porque `List` copia los números de un golpe y la propia, uno a uno. En el PC,
+además, añadir cuesta un 30 % más y quitar del final, el doble. `List` sigue en el compilador hasta que eso se iguale.
 
 D16 pide que `Alloc` tome la memoria directamente del sistema, con páginas de guarda alrededor. Se queda en `malloc` a propósito: cada
 acceso ya se comprueba, así que las guardas no atraparían nada que no se vea antes, y pedir páginas enteras haría más lento y más
@@ -249,8 +253,14 @@ grande cada bloque pequeño. Tendrá sentido el día que un ejecutable no lleve 
 Sobran respecto a D16, y se añadieron por velocidad: `mem.Filled` (cuántos sitios llenos hay seguidos), `TryResize` (crecer sin
 mudar los valores uno a uno) y `Mark`/`Source` (de quién es un bloque).
 
-No están `unsafe fn` ni los bloques `unsafe { }` de R08: el propietario decidió el 23 de diciembre que baste con `unsafe mod`. Ni
-`@storage` (R09), que haría que una colección escrita en Nexo se copie con `let b = a`: es sintaxis nueva y la decide él.
+No están `unsafe fn` ni los bloques `unsafe { }` de R08: el propietario decidió el 23 de diciembre que baste con `unsafe mod`. Por eso
+las funciones de `@storage`, que él aprobó el 24, son funciones normales de ese módulo. En lo demás son como en D16, con tres
+diferencias, las tres más estrictas:
+
+- La que copia tampoco puede bloquear (R13 lo admite). Una función genérica que promete `no_block` y copia un `T` no sabría que lo hace.
+- La que suelta, si `T` se copia, solo puede soltar: ni reservar, ni leer, ni escribir. El lenguaje cuenta con que cerrar algo que
+  se copia no hace nada.
+- Lo que hacen las dos se mira cada vez que se usan con un tipo, no al escribirlas.
 
 ## F5: concurrencia
 

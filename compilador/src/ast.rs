@@ -123,8 +123,13 @@ pub enum AdtBody {
     Handle(Option<String>),
 }
 
+/// `@storage(element: T, copy: Copiar, drop: Soltar)`: el struct guarda valores de `element` en
+/// memoria pedida a mano, y dice cómo se copia y cómo se suelta (D16 R12).
 #[derive(Clone, Debug)]
-pub struct AdtDecl { pub name: Ident, pub public: bool, pub generics: Vec<Generic>, pub derives: Vec<Ident>, /** Un `@derive(JsonDecode)` lo rehace, y con él sus campos con `@json(skip)`. */ pub decoded: bool, pub body: AdtBody }
+pub struct StorageAttr { pub element: Type, pub copy: Vec<Ident>, pub drop: Vec<Ident>, pub at: Span }
+
+#[derive(Clone, Debug)]
+pub struct AdtDecl { pub name: Ident, pub public: bool, pub generics: Vec<Generic>, pub derives: Vec<Ident>, /** Un `@derive(JsonDecode)` lo rehace, y con él sus campos con `@json(skip)`. */ pub decoded: bool, pub storage: Option<StorageAttr>, pub body: AdtBody }
 
 #[derive(Clone, Debug)]
 pub struct UseItem { pub path: Vec<Ident>, pub alias: Ident }
