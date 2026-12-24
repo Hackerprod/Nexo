@@ -1,0 +1,4 @@
+// D13 §10. Un módulo y una dependencia no se llaman igual.
+//! NX-E1309 `otro`
+mod otro;
+fn Main() { }

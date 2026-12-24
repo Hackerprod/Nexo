@@ -1,4 +1,4 @@
-use nexo::{cgen, check, contracts, cost, diag, fmt, interp, ir, naming, rename, repl, rt, testing, toolchain};
+use nexo::{cgen, check, contracts, cost, diag, docs, fmt, interp, ir, naming, package, rename, repl, rt, testing, toolchain};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -23,7 +23,13 @@ Nexo
         --cc RUTA      compilador de C que se usará
         -L CARPETA     otra carpeta donde buscar librerías de C
         --emit-c       escribe el C generado en vez de compilarlo
+  nexo doc [qué] [Nombre]               enseña lo que publica un programa, una dependencia o `std`
+        --all          también lo privado
+        --json         para otro programa
+  nexo lock [--check]                   fija las versiones de las dependencias, o mira si han cambiado
   nexo version
+
+  Con un nexo.toml en la carpeta, `run`, `check`, `build` y `fmt` valen sin decir el archivo.
 ";
 
 fn main() -> ExitCode {
@@ -38,17 +44,46 @@ fn read(path: &str) -> Result<String, u8> {
         Err(e) => { eprintln!("error: no puedo leer {path}: {e}"); Err(2) }
     }
 }
-fn report(files: &[(String, String)], errors: &[diag::Diag]) -> u8 {
-    for d in errors { eprintln!("{}", diag::render(files, d)); }
-    eprintln!("{}", count(errors.len(), "error", "errores"));
-    1
-}
 fn load(path: &str, json: bool, need_main: bool) -> Result<ir::Program, u8> {
-    check::compile(path, &read(path)?, need_main).map_err(|(files, errors)| {
-        if !json { return report(&files, &errors); }
-        println!("{}", diag::json_list(&files, &errors));
-        1
-    })
+    let src = read(path)?;
+    package::settled(Path::new(path)).and_then(|()| check::compile(path, &src, need_main)).map_err(|e| diag::report(&e, json))
+}
+
+/// Qué programa se pide: un archivo, o el proyecto de una carpeta. Sin decir nada, el de esta.
+/// Con un proyecto da también dónde está y cómo se llama.
+fn program(arg: Option<&str>, order: &str, json: bool) -> Result<(String, Option<(PathBuf, String)>), u8> {
+    let dir = match arg {
+        Some(a) if !Path::new(a).is_dir() => return Ok((a.to_owned(), None)),
+        Some(a) => Some(package::clean(Path::new(a))).filter(|d| d.join(package::MANIFEST).is_file()),
+        None => package::find(Path::new("")),
+    };
+    let Some(dir) = dir else {
+        eprintln!("uso: nexo {order}\n{} no hay ningún {}: di qué programa, o crea uno", arg.map_or("en esta carpeta".into(), |a| format!("en {a}")), package::MANIFEST);
+        return Err(2);
+    };
+    let (root, name) = package::main_file(&dir).map_err(|e| diag::report(&e, json))?;
+    Ok((root.to_string_lossy().into_owned(), Some((dir, name))))
+}
+
+/// `nexo lock`: vuelve a fijar las dependencias, o mira si han cambiado.
+fn lock(args: &[String]) -> u8 {
+    let (mut only_check, mut dir) = (false, None);
+    for a in args {
+        match a.as_str() {
+            "--check" => only_check = true,
+            x if x.starts_with('-') || dir.is_some() => { eprintln!("uso: nexo lock [carpeta] [--check]"); return 2; }
+            x => dir = Some(PathBuf::from(x)),
+        }
+    }
+    let Some(dir) = package::find(dir.as_deref().unwrap_or(Path::new(""))) else { eprintln!("error: no hay ningún {}", package::MANIFEST); return 2 };
+    match if only_check { package::drift(&dir) } else { package::settle(&dir, true) } {
+        Err(e) => diag::report(&e, false),
+        Ok(news) => {
+            for n in &news { println!("{n}"); }
+            if news.is_empty() { println!("todo está como en {}", package::LOCK); }
+            u8::from(only_check && !news.is_empty())
+        }
+    }
 }
 
 /// Los `.n` de una carpeta y de las que tiene dentro, sin seguir enlaces ni entrar en carpetas ocultas.
@@ -159,6 +194,12 @@ fn format(args: &[String]) -> u8 {
             x => files.push(x.into()),
         }
     }
+    if args.iter().all(|a| a.starts_with('-')) && let Some(dir) = package::find(Path::new("")) {
+        let dir = if dir.as_os_str().is_empty() { PathBuf::from(".") } else { dir };
+        if let Err(e) = sources(&dir, &mut files) { eprintln!("error: no puedo leer {}: {e}", dir.display()); code = 2; }
+        // Como los escribiría la persona, sin `./` delante.
+        for f in &mut files { *f = package::clean(f); }
+    }
     if files.is_empty() && code == 0 {
         if args.iter().all(|a| a.starts_with('-')) { eprintln!("uso: nexo fmt archivo.n… [--check] [--fix-names] [--add-contracts]"); } else { eprintln!("error: no hay ningún archivo .n"); }
         return 2;
@@ -216,14 +257,15 @@ fn real_main() -> u8 {
         "version" | "--version" => { println!("nexo {}", env!("CARGO_PKG_VERSION")); 0 }
         "help" | "--help" | "-h" => { print!("{HELP}"); 0 }
         "run" => {
-            let Some(path) = args.get(1) else { eprintln!("uso: nexo run programa.n"); return 2 };
-            let p = match load(path, false, true) { Ok(p) => p, Err(c) => return c };
+            let path = match program(args.get(1).map(String::as_str), "run programa.n", false) { Ok(p) => p.0, Err(c) => return c };
+            let more = args.get(2..).unwrap_or(&[]);
+            let p = match load(&path, false, true) { Ok(p) => p, Err(c) => return c };
             if !p.foreign.is_empty() {
                 // El intérprete no llega a las librerías de C: se compila y se ejecuta.
                 let o = toolchain::Options { debug: true, links: p.links.clone(), ..Default::default() };
-                return match toolchain::run(&cgen::generate(&p), o, &args[2..]) { Ok(c) => c as u8, Err(e) => { eprintln!("error: {e}"); 2 } };
+                return match toolchain::run(&cgen::generate(&p), o, more) { Ok(c) => c as u8, Err(e) => { eprintln!("error: {e}"); 2 } };
             }
-            interp::run(&p, &mut rt::Host::system(args[2..].to_vec())) as u8
+            interp::run(&p, &mut rt::Host::system(more.to_vec())) as u8
         }
         "check" => {
             let (mut json, mut costs, mut only, mut path) = (false, false, None, None);
@@ -237,28 +279,32 @@ fn real_main() -> u8 {
                     x => path = Some(x),
                 }
             }
-            let Some(path) = path else { eprintln!("uso: nexo check programa.n [--costs [--filter TEXTO]] [--json]"); return 2 };
+            let path = match program(path, "check programa.n [--costs [--filter TEXTO]] [--json]", json) { Ok(p) => p.0, Err(c) => return c };
             if only.is_some() && !costs { eprintln!("`--filter` elige qué funciones enseña `--costs`"); return 2; }
             if costs {
-                let src = match read(path) { Ok(s) => s, Err(c) => return c };
-                let (p, r) = cost::compile(path, &src, false);
+                let src = match read(&path) { Ok(s) => s, Err(c) => return c };
+                let (p, r) = match package::settled(Path::new(&path)) { Ok(()) => cost::compile(&path, &src, false), Err(e) => (Err(e), None) };
                 let costs = r.map_or(vec![], |r| r.costs);
                 let list: Vec<_> = costs.iter().filter(|c| cost::matches(c, only.as_deref())).collect();
                 let (files, errors) = match p { Ok(p) => (p.files, vec![]), Err(e) => e };
                 if json { println!("{}", cost::json(&files, &errors, &list)); return u8::from(!errors.is_empty()); }
                 print!("{}", cost::render(&files, &list));
-                if !errors.is_empty() { return report(&files, &errors); }
+                if !errors.is_empty() { return diag::report(&(files, errors), false); }
                 if list.is_empty() { eprintln!("{}", if only.is_some() { "ninguna función lleva ese texto en su nombre" } else { "no hay ninguna función" }); return u8::from(only.is_some()); }
                 return 0;
             }
-            match load(path, json, false) { Ok(_) => { println!("{}", if json { "[]" } else { "sin errores" }); 0 } Err(c) => c }
+            match load(&path, json, false) { Ok(_) => { println!("{}", if json { "[]" } else { "sin errores" }); 0 } Err(c) => c }
         }
         "fmt" => format(&args[1..]),
+        "lock" => lock(&args[1..]),
+        "doc" => docs::main(&args[1..]),
         "repl" => {
             if let Some(a) = args.get(1) { eprintln!("`nexo repl` no lleva argumentos y hay `{a}`; un archivo se carga dentro, con `:load`"); return 2; }
             let person = std::io::IsTerminal::is_terminal(&std::io::stdin());
             if person { repl::interrupt::listen(); }
-            repl::run(&mut rt::Host::system(vec![]), person)
+            let here = Path::new("");
+            let project = match package::find(here).map(|d| package::settled(here).and_then(|()| package::graph(&d))).transpose() { Ok(g) => g, Err(e) => return diag::report(&e, false) };
+            repl::run(&mut rt::Host::system(vec![]), person, project)
         }
         "test" => testing::main(&args[1..]),
         "test-caso" => testing::case(&args[1..]),
@@ -285,7 +331,7 @@ fn real_main() -> u8 {
                     x => path = Some(x.to_owned()),
                 }
             }
-            let Some(path) = path else { eprintln!("uso: nexo build programa.n [-o salida]"); return 2 };
+            let (path, project) = match program(path.as_deref(), "build programa.n [-o salida]", false) { Ok(p) => p, Err(c) => return c };
             let p = match load(&path, false, true) { Ok(p) => p, Err(c) => return c };
             let code = cgen::generate(&p);
             o.links = p.links.clone();
@@ -293,7 +339,10 @@ fn real_main() -> u8 {
                 if o.output.as_os_str().is_empty() { print!("{code}"); return 0; }
                 return match std::fs::write(&o.output, code) { Ok(()) => 0, Err(e) => { eprintln!("error: {e}"); 2 } };
             }
-            if o.output.as_os_str().is_empty() { o.output = PathBuf::from(&path).with_extension(std::env::consts::EXE_EXTENSION); }
+            if o.output.as_os_str().is_empty() {
+                let name = match project { Some((dir, name)) => dir.join(name), None => PathBuf::from(&path).with_extension("") };
+                o.output = name.with_extension(std::env::consts::EXE_EXTENSION);
+            }
             match toolchain::build(&code, &o) { Ok(()) => 0, Err(e) => { eprintln!("error: {e}"); 2 } }
         }
         x if x.ends_with(".n") => { eprintln!("uso: nexo run {x}"); 2 }

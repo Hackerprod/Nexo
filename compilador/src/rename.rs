@@ -22,12 +22,12 @@ pub type Place = (PathBuf, u32);
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Target { /** Lo que se declara ahí. */ At(Place), Module(String), /** Algo del lenguaje. */ Other(String) }
 
-struct File { /** Como lo llama el comprobador. */ name: String, path: PathBuf, text: String, std: bool }
+struct File { /** Como lo llama el comprobador. */ name: String, path: PathBuf, text: String, /** De la biblioteca o de otro paquete: no se toca. */ std: bool }
 /// Un nombre fuera de la convención, y por qué no se cambia si es que no.
 struct Wrong { at: Place, odd: Odd, target: Target, keep: Option<String> }
 
 /// Un programa ya comprobado.
-struct Seen { files: Vec<File>, sites: BTreeMap<Place, (u32, Target)>, wrong: Vec<Wrong>, program: ir::Program }
+struct Seen { files: Vec<File>, sites: BTreeMap<Place, (u32, Target)>, wrong: Vec<Wrong>, program: ir::Program, /** Los archivos que se pueden cambiar aunque sean de otro paquete. */ given: BTreeSet<PathBuf> }
 
 /// Textos cambiados, por su ruta completa.
 type Texts = HashMap<PathBuf, String>;
@@ -36,22 +36,26 @@ fn bare_text(s: &str) -> &str { s.strip_prefix('\u{feff}').unwrap_or(s) }
 fn whole(path: &str) -> PathBuf { std::fs::canonicalize(path).unwrap_or_else(|_| path.into()) }
 
 /// `known`: los archivos del programa, si ya se saben, para leerlos de `texts`.
-fn see(root: &str, known: &[File], texts: &Texts) -> Result<Seen, Box<check::Rejected>> {
+fn see(root: &str, known: &[File], texts: &Texts, given: &BTreeSet<PathBuf>) -> Result<Seen, Box<check::Rejected>> {
     let open: HashMap<PathBuf, String> = known.iter().filter_map(|f| Some((f.name.clone().into(), texts.get(&f.path)?.clone()))).collect();
     let src = match open.get(Path::new(root)) {
         Some(s) => s.clone(),
         None => std::fs::read_to_string(root).map_err(|e| Box::new((vec![(root.to_owned(), String::new())], vec![*diag::Diag::new(0, 0, 0, "NX-E1321", format!("no puedo leerlo: {e}"))])))?,
     };
-    let (program, (files, sites, wrong)) = check::compile_noted(root, &src, false, Rc::new(open), look).map_err(Box::new)?;
-    Ok(Seen { files, sites, wrong, program })
+    let (program, (files, sites, wrong)) = check::compile_noted(root, &src, false, Rc::new(open), |c| look(c, given)).map_err(Box::new)?;
+    Ok(Seen { files, sites, wrong, program, given: given.clone() })
 }
 
 type Looked = (Vec<File>, BTreeMap<Place, (u32, Target)>, Vec<Wrong>);
-fn look(c: &Checker) -> Looked {
+fn look(c: &Checker, given: &BTreeSet<PathBuf>) -> Looked {
     let notes = c.notes.as_ref().unwrap().borrow();
     let files: Vec<File> = c.files.iter().enumerate().map(|(i, (name, text))| {
-        let std = c.modules.iter().any(|m| m.file == i as u32 && m.name.starts_with("std."));
-        File { name: name.clone(), path: if std { name.into() } else { whole(name) }, text: text.clone(), std }
+        let of = c.modules.iter().position(|m| m.file == i as u32);
+        let std = of.is_none_or(|m| c.modules[m].name.starts_with("std."));
+        let path = if std { name.into() } else { whole(name) };
+        // Otro paquete solo cambia si también se ha dado su carpeta.
+        let std = std || c.package(of.unwrap()) != 1 && !given.contains(&path);
+        File { name: name.clone(), path, text: text.clone(), std }
     }).collect();
     let asts: Vec<Vec<Decl>> = files.iter().enumerate().map(|(i, f)| parse::parse(i as u32, lex::lex(i as u32, &f.text).unwrap()).unwrap()).collect();
     let mut index = Index { c, notes: &notes, files: &files, named: HashMap::new(), assocs: HashMap::new(), params: HashMap::new(), given: HashMap::new() };
@@ -501,7 +505,7 @@ pub fn plans(files: &[PathBuf]) -> Vec<Result<Plan, Trouble>> {
         if inner.contains(&path) || groups.iter().any(|g| g.1.iter().any(|s| whole(&s.0) == path)) { continue; }
         if let Some(of) = parents(&path).into_iter().next() { out.push(Err(Trouble::Part { module: path, of })); continue; }
         let root = f.to_string_lossy().into_owned();
-        let seen = match see(&root, &[], &Texts::new()) { Ok(s) => s, Err(e) => { out.push(Err(Trouble::Errors(e))); continue; } };
+        let seen = match see(&root, &[], &Texts::new(), &given) { Ok(s) => s, Err(e) => { out.push(Err(Trouble::Errors(e))); continue; } };
         let mut mine: HashSet<PathBuf> = seen.files.iter().filter(|f| !f.std).map(|f| f.path.clone()).collect();
         let mut all = vec![];
         for (paths, programs) in std::mem::take(&mut groups) {
@@ -605,7 +609,7 @@ fn attempt(seen: &[(String, Seen)], all: &BTreeMap<&PathBuf, &str>, names: &Name
             let f = old.files.iter().find(|f| f.path == p.0).unwrap();
             format!("{}:{}", f.name, diag::position(&f.text, p.1).0)
         };
-        let new = match see(root, &old.files, &texts) {
+        let new = match see(root, &old.files, &texts, &old.given) {
             Ok(n) => n,
             Err(e) => {
                 let (files, errors) = *e;
@@ -659,7 +663,7 @@ mod tests {
         std::thread::scope(|s| std::thread::Builder::new().stack_size(256 << 20).spawn_scoped(s, f).unwrap().join().unwrap())
     }
 
-    fn seen(root: &str) -> Option<Seen> { see(root, &[], &Texts::new()).ok() }
+    fn seen(root: &str) -> Option<Seen> { see(root, &[], &Texts::new(), &BTreeSet::new()).ok() }
     /// Lo que escribe un programa y cómo acaba.
     fn output(p: &ir::Program) -> (Vec<u8>, i32) {
         #[derive(Clone, Default)]
@@ -755,7 +759,7 @@ mod tests {
                     }
                     (n, vec![])
                 };
-                let Ok(seen) = see(&root, &[], &Texts::new()) else { continue };
+                let Ok(seen) = see(&root, &[], &Texts::new(), &BTreeSet::new()) else { continue };
                 let plan = rename(&[(root.clone(), seen)], wants);
                 for b in plan.blocked { bad.push(format!("{root}: `{}` {}", b.old, b.why)); }
                 programs += 1;

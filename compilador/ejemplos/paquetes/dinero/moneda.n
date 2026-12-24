@@ -1,0 +1,19 @@
+// Las monedas que se saben escribir.
+
+pub enum Moneda {
+    Euro,
+    Dolar
+}
+
+extend Moneda {
+    pub fn Signo(self: view) -> String {
+        return match self {
+            Moneda.Euro => {
+                value: "€";
+            },
+            Moneda.Dolar => {
+                value: "$";
+            }
+        };
+    }
+}

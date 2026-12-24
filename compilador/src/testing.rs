@@ -3,10 +3,10 @@
 //! El proceso de una prueba es este mismo programa con la orden interna `test-caso`, o el
 //! ejecutable de C si el programa usa librerías de C. Así una prueba que se cuelga, agota la
 //! memoria o se cierra de golpe no estropea las demás.
-use crate::check::{Rejected, Test, compile, compile_tests};
+use crate::check::{Rejected, Test, compile_example, compile_tests};
 use crate::diag::{self, Diag, quote};
 use crate::doc::{self, Example};
-use crate::{cgen, interp, ir, rt, toolchain};
+use crate::{cgen, interp, ir, package, rt, toolchain};
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -114,7 +114,7 @@ fn run_tests(paths: &[PathBuf], filter: &str, limits: Limits, r: &mut Report) ->
         if !sources.mentions_tests(&root) { continue; }
         let name = root.display().to_string();
         let src = match read(&root) { Ok(s) => s, Err(e) => { r.broke(&name, &e); continue; } };
-        let t = match compile_tests(&name, &src) { Ok(t) => t, Err(e) => { r.rejected(&e); continue; } };
+        let t = match package::settled(&root).and_then(|()| compile_tests(&name, &src)) { Ok(t) => t, Err(e) => { r.rejected(&e); continue; } };
         let whole = std::fs::canonicalize(&root).is_ok_and(|c| wanted.contains(&c));
         let mut asked = |at: &ir::Loc, test: &str| {
             let file = std::fs::canonicalize(&t.program.files[at.file as usize].0).unwrap_or_default();
@@ -282,7 +282,7 @@ fn run_docs(paths: &[PathBuf], filter: &str, limits: Limits, r: &mut Report) -> 
 fn example(path: &Path, file: &str, e: &Example, limits: Limits, done: &mut Done) -> Result<(), String> {
     let plan = match plan(e, limits) { Ok(p) => p, Err(m) => { done.wrong = Some(("example", m, None)); return Ok(()); } };
     let run = plan.run && plan.fails.is_none() && has_main(&e.source);
-    let made = compile(file, &e.source, run);
+    let made = package::settled(path).and_then(|()| compile_example(file, &e.source, run));
     if let Some(code) = &plan.fails {
         done.wrong = match &made {
             Ok(_) => Some(("example", format!("se esperaba el error {code} y el ejemplo no tiene ninguno"), None)),
@@ -348,7 +348,7 @@ pub fn case(args: &[String]) -> u8 {
         read(Path::new(path)).ok().and_then(|src| compile_tests(path, &src).ok())
             .and_then(|mut t| { t.program.main = t.tests.iter().find(|t| t.name == *which)?.func; Some(t.program) })
     } else {
-        examples(Path::new(path)).ok().and_then(|all| all.into_iter().find(|e| e.line.to_string() == *which)).and_then(|e| compile(path, &e.source, true).ok())
+        examples(Path::new(path)).ok().and_then(|all| all.into_iter().find(|e| e.line.to_string() == *which)).and_then(|e| compile_example(path, &e.source, true).ok())
     };
     let Some(p) = program else { eprintln!("{path} ha cambiado mientras se probaba; repite la orden"); return 2 };
     if let Err(e) = std::env::set_current_dir(place) { eprintln!("no puedo entrar en {place}: {e}"); return 2; }

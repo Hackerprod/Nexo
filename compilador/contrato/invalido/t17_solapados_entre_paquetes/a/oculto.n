@@ -1,0 +1,1 @@
+impl<T> package.Marca for T { fn Marca(self: view) -> I64 with no_alloc { return 1; } }

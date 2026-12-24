@@ -48,6 +48,8 @@ CUMPLE: pasan todos sus programas. PARCIAL: pasa una parte. FALTA: no pasa ningu
 | D13 | Ramas, `return`, condiciones y `break` | CUMPLE | `d13_rama_sin_valor` `d13_falta_return` `d13_condicion_no_bool` `d13_break_fuera` `d13_if_con_valor` `d13_ramas_distintas` |
 | D13 | Módulos en archivos | CUMPLE | `d13_modulos` `d13_modulo_ausente` `d13_modulo_dos_veces` `d13_importar_dos_veces` `d13_alias_choca` |
 | D13 | Lo privado no sale de su módulo | CUMPLE | `d13_privado` `d13_campo_privado` `d13_reexportar_privado` `d13_tipo_no_exportado` `d13_reexportar` `d13_asociado_privado` `d13_cota_privada` `d13_trait_privado` `d13_argumento_privado` |
+| D13 | Paquetes locales: `nexo.toml` declara las dependencias directas, cada uno es uno solo y no hay círculos | CUMPLE | `d13_paquete_con_alias` `d13_paquetes_en_rombo` `d13_extension_de_paquete` `d13_dependencia_sin_declarar` `d13_dos_revisiones` `d13_version_que_no_es` `d13_paquetes_en_circulo` `d13_paquete_ausente` `d13_paquete_por_su_nombre` `d13_modulo_como_dependencia` `d13_privado_de_paquete` `d13_extensiones_de_dos_paquetes` `d13_extension_de_paquete_sin_activar` |
+| D08 y T17 | Una sola implementación también entre paquetes, se importe o no | CUMPLE | `t17_envolver_lo_ajeno` `t17_implementado_sin_importar` `t17_ajeno_por_alias` `t17_ajeno_para_caja_de_propio` `t17_solapados_entre_paquetes` |
 | D13 | Definiciones sin principio | CUMPLE | `d13_alias_en_ciclo` `d13_tamano_infinito` `d13_tipo_recursivo_en_mapa` |
 
 ## F3: control de la memoria
@@ -83,9 +85,9 @@ Lo que falta de F3, por lo que más aporta:
 4. SIMD escrito a mano. En `Soa` el compilador de C ya junta varias filas por instrucción cuando puede.
 5. La alternativa sin reserva de la unicidad: solo hará falta si las listas llegan a compartir memoria (D09).
 
-De F2 faltan los paquetes locales con su manifiesto, el puente con Python, `nexo doc`, el servidor para editores (hecho a
-medias y aplazado) y las listas que se copian solo al cambiarlas (D09). Los generadores, `fmt`, `test` y la consola ya
-están. Nada de eso hace falta para tablas y regiones: por eso se han hecho antes.
+De F2 faltan el puente con Python, el servidor para editores (hecho a
+medias y aplazado) y las listas que se copian solo al cambiarlas (D09). Los generadores, los paquetes
+locales, `fmt`, `test`, `doc` y la consola ya están. Nada de eso hace falta para tablas y regiones: por eso se han hecho antes.
 
 ## Lo que no se mide aquí
 

@@ -1,0 +1,4 @@
+// D13 §8. Un paquete se llama a sí mismo `package`.
+//! NX-E0101 `programa`
+struct Dato { n: I64; }
+fn Main() { Print(programa.Dato(n: 1).n); }

@@ -1409,7 +1409,7 @@ impl<'c> Lower<'c> {
         if bad != t { m += &format!(", porque lleva dentro `{}`", self.n(bad)); }
         let d = self.diag(s, code, m);
         Err(match self.c.types.get(bad) {
-            Ty::Adt(a, _) if self.c.modules[self.c.adts[*a].module].name.starts_with("std") => if self.c.adts[*a].decl.name.name == "Map" { d.help("recorre sus datos con `for e in mapa.Entries()`") } else { d },
+            Ty::Adt(a, _) if self.c.modules[self.c.adts[*a].module].name.starts_with("std.") => if self.c.adts[*a].decl.name.name == "Map" { d.help("recorre sus datos con `for e in mapa.Entries()`") } else { d },
             Ty::Adt(..) if c == Cap::Copy => d.help("entrégalo con `move`, o míralo con `view`"),
             Ty::Adt(..) => d.help(format!("añade `@derive({})` delante de su declaración", c.name())),
             Ty::Param(o, i) => d.help(format!("pide la capacidad en la firma: `<{}: {}>`", self.c.owners[*o as usize].names[*i as usize], c.name())),
@@ -1699,7 +1699,7 @@ impl<'c> Lower<'c> {
                 Ok(self.val(t, l))
             }
             Item::Fn(f) => self.fn_value(f, targs, e.span),
-            Item::Module(m) => self.err(e.span, "NX-E0101", format!("`{}` es un módulo, no un valor", self.c.modules[m].name)),
+            Item::Module(m) => self.err(e.span, "NX-E0101", format!("`{}` es un módulo, no un valor", self.c.called(self.module, m))),
             Item::Adt(_) | Item::Alias(_) | Item::Trait(_) => self.err(e.span, "NX-E0101", "esto es un tipo, no un valor"),
         }
     }
@@ -1944,7 +1944,7 @@ impl<'c> Lower<'c> {
                     return self.err(n.span, "NX-E1314", format!("`{}` viene de dos traits: `{a}` y `{b}`", n.name)).help2(&format!("di cuál: `{a}.{}(x)`", n.name));
                 }
                 if trs.len() + on.len() > 1 {
-                    let from: Vec<_> = trs.iter().map(|t| format!("el trait `{}`", self.c.traits[*t].name)).chain(on.iter().map(|x| format!("la extensión de `{}`", self.c.modules[self.c.methods[x.0].module].name))).collect();
+                    let from: Vec<_> = trs.iter().map(|t| format!("el trait `{}`", self.c.traits[*t].name)).chain(on.iter().map(|x| format!("la extensión de `{}`", self.c.called(self.module, self.c.methods[x.0].module)))).collect();
                     return self.err(n.span, "NX-E1314", format!("`{}` viene de dos sitios: {}", n.name, from.join(" y "))).help2("quita un `use extension`, o cambia el nombre de uno de los métodos");
                 }
                 if let Some((i, f, sol)) = on.into_iter().next() {
@@ -1957,7 +1957,7 @@ impl<'c> Lower<'c> {
                         return if let Some(k) = hidden { self.err(n.span, "NX-E1308", format!("`{}` es de `{}`, un trait privado de otro módulo", n.name, self.c.traits[k].name)) } else { Ok(None) };
                     };
                     let m = &self.c.methods[*i];
-                    let (from, t) = (self.c.modules[m.module].name.clone(), self.c.tname(m.ty));
+                    let (from, t) = (self.c.called(self.module, m.module), self.c.tname(m.ty));
                     return self.err(n.span, "NX-E1315", format!("`{}` es una extensión de `{from}` y este módulo no la ha activado", n.name)).help2(&format!("escribe arriba `use extension {from}.{};`", t.split('<').next().unwrap()));
                 };
                 tr

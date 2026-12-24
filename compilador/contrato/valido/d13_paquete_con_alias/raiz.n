@@ -1,0 +1,4 @@
+// D13 §11, M01. Una dependencia de `nexo.toml` se nombra con su alias.
+//> 1
+use otro.Dato as Externo;
+fn Main() { let x = Externo(n: 1); Print(x.n); }

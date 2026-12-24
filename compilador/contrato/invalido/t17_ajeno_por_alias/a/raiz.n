@@ -1,0 +1,3 @@
+pub trait Marca { fn Marca(self: view) -> I64 with no_alloc; }
+pub struct Dato { pub n: I64; }
+pub struct Caja<T> { pub item: T; }

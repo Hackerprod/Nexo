@@ -1,0 +1,6 @@
+// D08, M13. Un tipo de otro paquete envuelto en uno propio ya es propio.
+//> 8
+use a.Marca;
+struct Local { dato: a.Dato; }
+impl Marca for Local { fn Marca(self: view) -> I64 with no_alloc { return self.dato.n + 1; } }
+fn Main() { let d = Local(dato: a.Dato(n: 7)); Print(Marca.Marca(d)); }

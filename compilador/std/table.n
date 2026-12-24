@@ -6,6 +6,8 @@
 //
 // `Aos` guarda las filas una detrás de otra: conviene si se usa cada fila entera. `Soa` guarda
 // cada campo en su propia lista: conviene si se recorren muchas filas mirando pocos campos.
+
+// `Aos` o `Soa`.
 pub trait TableLayout { }
 pub struct Aos { }
 pub struct Soa { }

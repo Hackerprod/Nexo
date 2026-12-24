@@ -1,0 +1,2 @@
+pub trait Marca { fn Marca(self: view) -> I64 with no_alloc; }
+mod oculto;

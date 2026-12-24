@@ -1,0 +1,4 @@
+// D13 §11, M09. Lo que usa una dependencia no es tuyo hasta que lo declaras.
+//! NX-E1311 `b`
+use b.Dato;
+fn Main() { let d = Dato(n: 1); }

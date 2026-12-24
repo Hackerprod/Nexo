@@ -1,0 +1,3 @@
+// D13 §11, M10c. Los paquetes no se necesitan en círculo.
+//! NX-E1311 `programa`
+fn Main() { }

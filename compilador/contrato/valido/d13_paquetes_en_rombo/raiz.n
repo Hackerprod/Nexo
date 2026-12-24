@@ -1,0 +1,6 @@
+// D13 §11, M09b. Un paquete al que se llega por dos caminos es uno solo.
+//> 1
+use a;
+use b.Dato;
+fn Valor(d: view Dato) -> I64 { return d.n; }
+fn Main() { Print(Valor(a.Nuevo())); }

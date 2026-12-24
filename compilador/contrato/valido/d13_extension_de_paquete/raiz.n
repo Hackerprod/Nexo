@@ -1,0 +1,5 @@
+// D13 §10, M16b. La extensión de otro paquete se activa por su ruta.
+//> 1
+use a.Dato;
+use extension e1.Dato;
+fn Main() { let d = Dato(n: 0); Print(d.Leer()); }

@@ -1,0 +1,3 @@
+// D13 §9. Lo privado de un paquete no se ve desde otro.
+//! NX-E1308 `Secreto`
+fn Main() { Print(a.Secreto()); }

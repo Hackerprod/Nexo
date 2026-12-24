@@ -165,6 +165,7 @@ fn formatted_programs_behave_the_same() {
             let to = dir.join(p.strip_prefix(here()).unwrap());
             std::fs::create_dir_all(to.parent().unwrap()).unwrap();
             std::fs::copy(&p, &to).unwrap();
+            let _ = std::fs::copy(p.with_file_name("nexo.toml"), to.with_file_name("nexo.toml"));
             if std::fs::read_to_string(&p).unwrap().contains("fn Main") { runs.push((p, to)); }
         }
     }

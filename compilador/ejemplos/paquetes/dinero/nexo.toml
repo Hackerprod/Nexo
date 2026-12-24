@@ -1,0 +1,4 @@
+[package]
+name = "dinero"
+version = "0.1.0"
+root = "dinero.n"

@@ -1,0 +1,5 @@
+// D08, M14b. Un `impl` de un módulo privado cuenta aunque nadie lo importe.
+//> 1
+use b.Marca;
+use b.Dato;
+fn Main() { Print(Dato(n: 0).Marca()); }

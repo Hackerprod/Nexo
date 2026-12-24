@@ -1,0 +1,3 @@
+// D08, M14. El `impl` para todo de un paquete choca con el concreto de otro.
+//! NX-E1313 `Dato`
+fn Main() { }
