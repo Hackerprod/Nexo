@@ -1,10 +1,10 @@
 // D08. Un árbol: cada nodo es de su tipo y guarda otros en una lista.
 //> (1 + (2 * 3)) = 7
 trait Nodo { fn Valor(self: view) -> I64; fn Texto(self: view) -> String; }
-struct Suma { partes: Array<dyn Nodo>; }
-struct Producto { partes: Array<dyn Nodo>; }
+struct Suma { partes: List<dyn Nodo>; }
+struct Producto { partes: List<dyn Nodo>; }
 impl Nodo for I64 { fn Valor(self: view) -> I64 { return self; } fn Texto(self: view) -> String { return "{self}"; } }
-fn Unir(xs: view Array<dyn Nodo>, signo: view String) -> String {
+fn Unir(xs: view List<dyn Nodo>, signo: view String) -> String {
     var t = "(";
     for x in xs { t = if t == "(" then { value: "({x.Texto()}"; } else { value: "{t} {signo} {x.Texto()}"; }; }
     return "{t})";

@@ -49,7 +49,7 @@ fn Side(high: view U64, low: view U64) -> I64 {
 }
 // Las cifras de `digits * 2^up`, de nueve en nueve desde el final.
 fn BigText(digits: view U64, up: view I64) -> String {
-    var big: Array<U32> = [digits.WrappingU32(), digits.ShiftRight(32).WrappingU32()];
+    var big: List<U32> = [digits.WrappingU32(), digits.ShiftRight(32).WrappingU32()];
     TimesPower(edit big, 2, up);
     var out = "";
     while Len(big) > 0 {
@@ -67,7 +67,7 @@ fn BigText(digits: view U64, up: view I64) -> String {
     return out;
 }
 
-pub fn Join(parts: view Array<String>, separator: view String) -> String {
+pub fn Join(parts: view List<String>, separator: view String) -> String {
     var out = "";
     for i in 0..<Len(parts) {
         if i > 0 { edit out.Append(separator); }
@@ -77,7 +77,7 @@ pub fn Join(parts: view Array<String>, separator: view String) -> String {
 }
 
 // El texto que forman esos caracteres, o Err(-9120) si alguno no lo es.
-pub fn FromScalars(codes: view Array<I64>) -> Result<String, I64> {
+pub fn FromScalars(codes: view List<I64>) -> Result<String, I64> {
     var out: Bytes = [];
     for c in codes {
         if c < 0 or c > 1114111 { return Err(-9120); }
@@ -86,7 +86,7 @@ pub fn FromScalars(codes: view Array<I64>) -> Result<String, I64> {
     return out.ToText();
 }
 // Bytes de un texto UTF-8, de 0 a 255 cada uno. Falla con -9120 si no lo son.
-pub fn FromBytes(bytes: view Array<I64>) -> Result<String, I64> {
+pub fn FromBytes(bytes: view List<I64>) -> Result<String, I64> {
     var out: Bytes = [];
     for b in bytes {
         if b < 0 or b > 255 { return Err(-9120); }
@@ -231,7 +231,7 @@ fn AboveHalf(s: view String, whole: view U64, exponent: view I64) -> Bool {
     let power = all.power;
     var left = all.parts;
     let middle = whole.WrappingMul(2).WrappingAdd(1);
-    var right: Array<U32> = [middle.WrappingU32(), middle.ShiftRight(32).WrappingU32()];
+    var right: List<U32> = [middle.WrappingU32(), middle.ShiftRight(32).WrappingU32()];
     if power >= 0 { TimesPower(edit left, 5, power); } else { TimesPower(edit right, 5, -power); }
     let two = power - exponent;
     if two >= 0 { TimesPower(edit left, 2, two); } else { TimesPower(edit right, 2, -two); }
@@ -239,9 +239,9 @@ fn AboveHalf(s: view String, whole: view U64, exponent: view I64) -> Bool {
     return side > 0 or (side == 0 and whole % 2 == 1);
 }
 // Todas las cifras escritas y por qué potencia de diez van. Desde la 800 solo importa si alguna no es cero.
-struct Digits { parts: Array<U32>; power: I64; }
+struct Digits { parts: List<U32>; power: I64; }
 fn AllDigits(s: view String) -> Digits {
-    var big: Array<U32> = [0];
+    var big: List<U32> = [0];
     var used = 0;
     var power = 0;
     var rest = false;
@@ -270,7 +270,7 @@ fn AllDigits(s: view String) -> Digits {
 }
 
 // Enteros sin límite, en trozos de 32 bits con el más bajo delante.
-fn TimesPlus(big: edit Array<U32>, by: view U64, plus: view U32) {
+fn TimesPlus(big: edit List<U32>, by: view U64, plus: view U32) {
     var carry = U64(plus);
     for i in 0..<Len(big) {
         carry = U64(big[i]).WrappingMul(by).WrappingAdd(carry);
@@ -279,7 +279,7 @@ fn TimesPlus(big: edit Array<U32>, by: view U64, plus: view U32) {
     }
     if carry > 0 { Push(edit big, carry.WrappingU32()); }
 }
-fn TimesPower(big: edit Array<U32>, base: view U64, power: view I64) {
+fn TimesPower(big: edit List<U32>, base: view U64, power: view I64) {
     // La mayor potencia que cabe en 32 bits, tantas veces como haga falta.
     let most = if base == 2 then 31 else 13;
     var left = power;
@@ -291,7 +291,7 @@ fn TimesPower(big: edit Array<U32>, base: view U64, power: view I64) {
         left -= now;
     }
 }
-fn CompareBig(a: view Array<U32>, b: view Array<U32>) -> I64 {
+fn CompareBig(a: view List<U32>, b: view List<U32>) -> I64 {
     var k = if Len(a) > Len(b) then Len(a) else Len(b);
     while k > 0 {
         k -= 1;
@@ -303,21 +303,21 @@ fn CompareBig(a: view Array<U32>, b: view Array<U32>) -> I64 {
 }
 
 // 1, 10… hasta 10^22: las que un F64 guarda enteras.
-fn ExactPowers() -> Array<F64> {
+fn ExactPowers() -> List<F64> {
     var out = [1.0];
     for i in 0..<22 { Push(edit out, out[i] * 10.0); }
     return out;
 }
-const exactPowers: Array<F64> = comptime ExactPowers();
+const exactPowers: List<F64> = comptime ExactPowers();
 // Lo mismo hasta 10^17, como enteros.
-fn Tens() -> Array<U64> {
-    var out: Array<U64> = [1];
+fn Tens() -> List<U64> {
+    var out: List<U64> = [1];
     for i in 0..<17 { Push(edit out, out[i] * 10); }
     return out;
 }
-const tens: Array<U64> = comptime Tens();
+const tens: List<U64> = comptime Tens();
 // Los 128 bits de arriba de 10^-364, 10^-336… hasta 10^308, de dos en dos, y los 64 de 1, 10… hasta 10^27, que son todos.
-const bigPowers: Array<U64> = comptime [
+const bigPowers: List<U64> = comptime [
     16262394054163123565, 9374414189585624097, 16420821625123739831, 18238200953240460069, 16580792590934885855,
     8050505971837842365, 16742321987285426889, 15110491610336264040, 16905424996341287883, 5070514048102157020,
     17070116948172426941, 11887461593424094248, 17236413322193710308, 9726518939043265588, 17404329748619824289,
@@ -329,7 +329,7 @@ const bigPowers: Array<U64> = comptime [
     4908902581746016003, 9967194951097567535, 9420804127960246895, 10064294952495520794, 1932195658189984910,
     10162340898095201970, 15783789013848285672, 10261342003245940623, 6273243709394548296
 ];
-const smallPowers: Array<U64> = comptime [
+const smallPowers: List<U64> = comptime [
     9223372036854775808, 11529215046068469760, 14411518807585587200, 18014398509481984000, 11258999068426240000,
     14073748835532800000, 17592186044416000000, 10995116277760000000, 13743895347200000000, 17179869184000000000,
     10737418240000000000, 13421772800000000000, 16777216000000000000, 10485760000000000000, 13107200000000000000,

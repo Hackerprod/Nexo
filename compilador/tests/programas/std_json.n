@@ -13,7 +13,7 @@ fn Prueba(t: view String) {
 }
 fn Main() -> Result<(), app.Error> {
     Print(json.Encode([Punto(1, 2.5), Punto(-3, 1.0)])?);
-    var m: Map<String, Array<I64>> = map.New();
+    var m: Map<String, List<I64>> = map.New();
     edit m.Set("a", [1, 2]);
     edit m.Set("ñ\"\n\t\\", []);
     Print(json.Encode(m)?);

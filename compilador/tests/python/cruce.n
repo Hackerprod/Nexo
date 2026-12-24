@@ -27,7 +27,7 @@ pub fn Saludo(nombre: view String, veces: view I64 = 1, from: view Bool = false)
     return s;
 }
 
-pub fn Media(datos: view Array<F64>) -> Result<F64, Fallo> {
+pub fn Media(datos: view List<F64>) -> Result<F64, Fallo> {
     if datos.Len() == 0 {
         return Err(Fallo.Vacia);
     }
@@ -41,11 +41,11 @@ pub fn Media(datos: view Array<F64>) -> Result<F64, Fallo> {
     return Ok(t / F64(datos.Len()));
 }
 
-pub fn Bytes(d: view Array<U8>) -> Array<U8> {
+pub fn Bytes(d: view List<U8>) -> List<U8> {
     return d;
 }
 
-pub fn Buscar(xs: view Array<String>, x: view String) -> Option<I64> {
+pub fn Buscar(xs: view List<String>, x: view String) -> Option<I64> {
     for i in 0..<xs.Len() {
         if xs[i] == x {
             return Some(i);
@@ -125,7 +125,7 @@ pub fn SumaC(n: view I32) -> I64 {
     return t;
 }
 
-pub fn Lista(xs: move Array<Option<String>>, ys: view Array<Array<F32>> = [[1.5]]) -> Array<Array<F32>> {
+pub fn Lista(xs: move List<Option<String>>, ys: view List<List<F32>> = [[1.5]]) -> List<List<F32>> {
     Print(xs);
     return ys;
 }

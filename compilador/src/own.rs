@@ -156,7 +156,7 @@ pub fn effects_of(c: &mut Checker, locals: &[Local], i: &Inst, to: &mut Vec<Node
         Inst::Print(p) => { let t = c.place_ty(locals, p); if c.types.has_param(t) { ANY } else { IO } }
         // Comparar llama al código del tipo, que puede reservar; lo demás lo prohíbe el trait.
         Inst::Eq(_, p, _) | Inst::Cmp(_, p, _) | Inst::Hash(_, p) => { let t = c.place_ty(locals, p); if c.types.has_param(t) { ALLOC } else { 0 } }
-        Inst::MakeArray(_, v) if !v.is_empty() => ALLOC,
+        Inst::MakeList(_, v) if !v.is_empty() => ALLOC,
         Inst::Static(..) => 0,
         Inst::Copy(l, _) if deep(c, ty(l)) => ALLOC,
         Inst::MakeGen(..) => ALLOC,
@@ -181,7 +181,7 @@ pub fn effects_of(c: &mut Checker, locals: &[Local], i: &Inst, to: &mut Vec<Node
             if c.threads && matches!(n.as_str(), "task_next" | "task_wake" | "task_stop" | "task_end" | "task_settle" | "task_close") { e |= ALLOC; }
             if any(&["console_", "fs_", "file_", "cli_", "time_", "mock_", "net_", "process_", "env_", "app_"]) { e |= IO; }
             if any(&["console_read", "fs_", "file_", "net_", "process_", "mock_blocking", "task_send"]) { e |= BLOCK; }
-            if matches!(c.types.get(ty(l)), Ty::String | Ty::Array(_) | Ty::Adt(..) | Ty::Gen(..)) || n.contains("read") { e |= ALLOC; }
+            if matches!(c.types.get(ty(l)), Ty::String | Ty::List(_) | Ty::Adt(..) | Ty::Gen(..)) || n.contains("read") { e |= ALLOC; }
             e
         }
         _ => 0,
@@ -210,7 +210,7 @@ fn closing(c: &mut Checker, t: T, seen: &mut Vec<T>, to: &mut Vec<Node>) -> u8 {
         Ty::Param(..) | Ty::Assoc { .. } | Ty::Dyn(_) => return if c.copyable(t) { 0 } else { ANY },
         // No se sabe hasta dónde llegó ni qué tiene abierto.
         Ty::Future(..) => return ANY,
-        Ty::Array(e) => vec![e],
+        Ty::List(e) => vec![e],
         Ty::Closure(i) => c.closures[i].caps.iter().filter(|x| x.1 == CapMode::Own).map(|x| x.2).collect(),
         Ty::Gen(g, _) => c.funcs.get(g as usize).and_then(Option::as_ref).map_or(vec![], |f| f.locals.iter().filter(|l| !l.is_ref).map(|l| l.ty).collect()),
         Ty::Adt(a, args) => {
@@ -429,7 +429,7 @@ pub fn reserves(c: &mut Checker, start: F) -> Vec<Site> {
                     Inst::Format(..) => "pasa un valor a texto",
                     Inst::OpenRegion(..) => "abre una región",
                     Inst::Push(..) => "amplía una lista",
-                    Inst::MakeArray(..) => "crea una lista",
+                    Inst::MakeList(..) => "crea una lista",
                     Inst::Copy(..) => "copia una lista",
                     Inst::MakeGen(..) => "crea un generador",
                     Inst::MakeFuture(..) => "guarda una llamada `async`",
@@ -492,7 +492,7 @@ fn reaches(c: &mut Checker, t: T, new: bool) -> bool {
         if seen.contains(&t) { return false; }
         seen.push(t);
         match c.types.get(t).clone() {
-            Ty::Array(_) | Ty::Param(..) | Ty::Assoc { .. } | Ty::Dyn(_) => true,
+            Ty::List(_) | Ty::Param(..) | Ty::Assoc { .. } | Ty::Dyn(_) => true,
             Ty::Adt(a, _) if Some(a) == c.special.shared => new,
             Ty::Adt(a, args) => (0..c.adts[a].parts.len()).any(|v| c.parts(a, &args, v).into_iter().any(|p| go(c, p, new, seen))),
             Ty::Closure(i) => c.closures[i].caps.clone().into_iter().any(|(_, m, t)| m == CapMode::Own && go(c, t, new, seen)),

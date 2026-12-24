@@ -77,7 +77,7 @@ pub fn Mezclar(a: view I64, b: view I64) -> I64 with no_alloc, no_io {
     return a.WrappingMul(31).WrappingAdd(b) % Base;
 }
 
-pub fn Sumar<T: Medible>(xs: view Array<T>) -> I64 with no_alloc, no_io {
+pub fn Sumar<T: Medible>(xs: view List<T>) -> I64 with no_alloc, no_io {
     var suma = 0;
     for x in xs {
         suma = Mezclar(suma, x.Medida());
@@ -86,7 +86,7 @@ pub fn Sumar<T: Medible>(xs: view Array<T>) -> I64 with no_alloc, no_io {
 }
 
 pub struct Pila<T: Copy> {
-    datos: Array<T>;
+    datos: List<T>;
     tope: I64;
 }
 
@@ -145,7 +145,7 @@ impl Module<'_> {
             let (t, v, s) = match self.r.below(4) {
                 0 => ("I64", format!("n % {}", 5 + self.r.below(90)), format!("self.c{i}")),
                 1 => ("String", format!("\"{}{{n}}\"", self.r.pick(&["a", "ruta ", "ñ", "x-"])), format!("self.c{i}.ByteLen()")),
-                2 => ("Array<I64>", format!("[n, {}, n % 7]", self.r.below(50)), format!("Len(self.c{i})")),
+                2 => ("List<I64>", format!("[n, {}, n % 7]", self.r.below(50)), format!("Len(self.c{i})")),
                 _ => ("Bool", format!("n % 2 == {}", self.r.below(2)), format!("(if self.c{i} then 1 else 0)")),
             };
             let _ = writeln!(fields, "    c{i}: {t};");
@@ -186,7 +186,7 @@ fn Texto{k}(n: view I64) -> I64 {{
 enum Suceso{k} {{
     Nada,
     Uno({name}),
-    Varios(Array<I64>, I64),
+    Varios(List<I64>, I64),
     Aviso(String)
 }}
 
@@ -267,7 +267,7 @@ fn ConRegla{k}<R: Regla{k}>(r: view R, n: view I64) -> I64 {{
     return r.Aplicar{k}(n) % {b};
 }}
 
-fn Mayor{k}<T: Order and Copy>(xs: view Array<T>, defecto: view T) -> T {{
+fn Mayor{k}<T: Order and Copy>(xs: view List<T>, defecto: view T) -> T {{
     var mejor = defecto;
     for x in xs {{
         if mejor < x {{
@@ -277,7 +277,7 @@ fn Mayor{k}<T: Order and Copy>(xs: view Array<T>, defecto: view T) -> T {{
     return mejor;
 }}
 
-fn Plegar{k}<T, F: Call(view I64, view T) -> I64>(xs: view Array<T>, f: view F) -> I64 {{
+fn Plegar{k}<T, F: Call(view I64, view T) -> I64>(xs: view List<T>, f: view F) -> I64 {{
     var t = {a};
     for x in xs {{
         t = f(t, x);
@@ -355,13 +355,13 @@ fn Generico{k}(n: view I64) -> I64 {{
     fn views(&mut self) {
         let k = self.k;
         let (a, b, c) = (3 + self.r.below(9), self.n(40), self.n(5));
-        let _ = write!(self.out, r#"fn Llenar{k}(xs: edit Array<I64>, n: view I64) {{
+        let _ = write!(self.out, r#"fn Llenar{k}(xs: edit List<I64>, n: view I64) {{
     for i in 0..<{a} {{
         edit xs.Push((n + i * {b}) % 97);
     }}
 }}
 
-fn Escalar{k}(xs: edit Array<I64>, por: view I64) with no_alloc, no_io {{
+fn Escalar{k}(xs: edit List<I64>, por: view I64) with no_alloc, no_io {{
     for edit x in xs {{
         x = x.WrappingMul(por);
     }}
@@ -373,7 +373,7 @@ fn Escalar{k}(xs: edit Array<I64>, por: view I64) with no_alloc, no_io {{
 }}
 
 fn Prestado{k}(n: view I64) -> I64 {{
-    var xs: Array<I64> = [];
+    var xs: List<I64> = [];
     Llenar{k}(edit xs, n);
     Escalar{k}(edit xs, {c});
     let medio = xs[1..<3];

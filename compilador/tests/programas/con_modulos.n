@@ -4,7 +4,7 @@ use partes.{Contador, Nuevo as NuevoContador};
 use partes.red.http as h;
 use package.partes.red;
 use extension partes.Contador;
-type Numeros = Array<I64>;
+type Numeros = List<I64>;
 extend Contador { fn Doble(self: view) -> I64 { return self.Valor() * 2; } }
 fn Main() {
     var c = NuevoContador();

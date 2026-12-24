@@ -7,7 +7,7 @@ use std.app;
 use std.json;
 use std.log;
 @derive(JsonEncode)
-struct Pedido { id: I64; cosas: Array<String>; }
+struct Pedido { id: I64; cosas: List<String>; }
 fn Main() -> Result<(), app.Error> {
     var r = log.Memory(10, clock: false, style: log.Style.Json);
     edit r.Info("hola \"tú\"\n", [log.Int("id", 1), log.Data("pedido", Pedido(7, ["pan"])), log.Float("raro", 1.0 / 0.0)]);

@@ -54,8 +54,8 @@ fn mistakes_are_explained() {
     check("struct Nodo;\nfn Main() {}\n", "", "NX-E1601");
     check("mod lib;\nfn Main() {}\n", "@extern(\"puts\") fn P(s: view String) -> I32;", "NX-E1601");
     check(main, "@extern(\"f\") fn F(s: edit String);", "NX-E1602");
-    check(main, "@extern(\"f\") fn F(s: view Array<String>);", "NX-E1602");
-    check(main, "@extern(\"f\") fn F() -> Array<U8>;", "NX-E1602");
+    check(main, "@extern(\"f\") fn F(s: view List<String>);", "NX-E1602");
+    check(main, "@extern(\"f\") fn F() -> List<U8>;", "NX-E1602");
     check(main, "@extern(\"f\") fn F<A>(a: view A);", "NX-E1602");
     check(main, "@extern(\"f\") fn F<A: Call(view String) -> String>(a: move A);", "NX-E1602");
     check("unsafe mod lib;\nfn Main() { let n = lib.Nodo(); }\n", "pub struct Nodo;", "NX-E1601");

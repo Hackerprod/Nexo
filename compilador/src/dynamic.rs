@@ -60,7 +60,7 @@ impl Checker {
     pub fn is_dyn(&self, t: T) -> bool { matches!(self.types.get(t), Ty::Dyn(_)) }
     /// ¿Lleva un `dyn` a la vista?
     pub fn has_dyn(&self, t: T) -> bool {
-        match self.types.get(t) { Ty::Dyn(_) => true, Ty::Array(e) | Ty::Gen(_, e) | Ty::Future(e, _) => self.has_dyn(*e), Ty::Adt(_, a) => a.iter().any(|x| self.has_dyn(*x)), _ => false }
+        match self.types.get(t) { Ty::Dyn(_) => true, Ty::List(e) | Ty::Gen(_, e) | Ty::Future(e, _) => self.has_dyn(*e), Ty::Adt(_, a) => a.iter().any(|x| self.has_dyn(*x)), _ => false }
     }
     pub fn dyn_name(&self, bs: &[RBound]) -> String {
         let list = |v: Vec<String>| if v.is_empty() { String::new() } else { format!("<{}>", v.join(", ")) };
@@ -138,7 +138,7 @@ impl Checker {
         match self.types.get(t) {
             Ty::Param(p, i) => *p == o && *i == 0,
             Ty::Assoc { base, tr: x, args, .. } => any(args) || !(*x as usize == tr && matches!(self.types.get(*base), Ty::Param(..))) && self.says_self(*base, o, tr),
-            Ty::Array(e) => self.says_self(*e, o, tr),
+            Ty::List(e) => self.says_self(*e, o, tr),
             Ty::Adt(_, a) => any(a),
             Ty::Dyn(b) => b.iter().any(|b| any(&b.types())),
             _ => false,
@@ -169,7 +169,7 @@ impl Checker {
     fn key(&self, t: T) -> String {
         let many = |ts: &[T]| ts.iter().map(|x| self.key(*x)).collect::<Vec<_>>().join(",");
         match self.types.get(t) {
-            Ty::Array(e) => format!("[{}]", self.key(*e)),
+            Ty::List(e) => format!("[{}]", self.key(*e)),
             Ty::Adt(a, x) => format!("{}#{}<{}>", self.adts[*a].decl.name.name, self.adts[*a].module, many(x)),
             Ty::Closure(i) => {
                 let c = &self.closures[*i];
@@ -205,7 +205,7 @@ impl Checker {
             while let Some(t) = work.pop() {
                 if t == d {
                     let (n, d) = (self.tname(v), self.tname(d));
-                    self.errors.push(*crate::diag::Diag::new(at.file, at.start, at.end, "NX-E1323", format!("`{n}` lleva dentro un `{d}`, y aquí pasa a ser uno: tendría tamaño infinito")).help(format!("guarda esa parte en una lista: `Array<{d}>`")));
+                    self.errors.push(*crate::diag::Diag::new(at.file, at.start, at.end, "NX-E1323", format!("`{n}` lleva dentro un `{d}`, y aquí pasa a ser uno: tendría tamaño infinito")).help(format!("guarda esa parte en una lista: `List<{d}>`")));
                     break;
                 }
                 for x in inside(self, t) { if seen.insert(x) { work.push(x); } }

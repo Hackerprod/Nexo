@@ -2,7 +2,7 @@
 //> 0
 use std.task;
 
-async fn Alargar(bases: move Array<String>, letra: move String) -> I64 {
+async fn Alargar(bases: move List<String>, letra: move String) -> I64 {
     let cola = letra.Repeat(40);
     var mal = 0;
     for base in bases {
@@ -16,14 +16,14 @@ async fn Alargar(bases: move Array<String>, letra: move String) -> I64 {
 async fn Programa() {
     var mal = 0;
     for vuelta in 0..<4 {
-        var bases: Array<String> = [];
+        var bases: List<String> = [];
         for i in 0..<5000 {
             var base = "";
             for k in 0..<30 { edit base.Append("texto"); }
             edit bases.Push(base);
         }
         region r(capacity: 0, executor: migrable) {
-            var todas: Array<TaskHandle<I64>> = [];
+            var todas: List<TaskHandle<I64>> = [];
             for letra in ["a", "b", "c", "d"] { edit todas.Push(r.Spawn(Alargar(bases, letra))); }
             for x in await task.All(move todas) { match x { Completed(n) => { mal += n; }, Cancelled => { mal += 1; } } }
         }

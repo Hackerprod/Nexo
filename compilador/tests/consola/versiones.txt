@@ -10,7 +10,7 @@ nexo> struct P { x: I64; }
 nexo> let p = P(3)
 p : P
 nexo> let ps = [p]
-ps : Array<P>
+ps : List<P>
 nexo> struct P { x: String; y: I64; }
 `P` tiene una versión nueva; lo que ya estaba definido sigue con la anterior
 nexo> p
@@ -20,7 +20,7 @@ P(x: a, y: 2) : P
 nexo> p.x + 1
 4 : I64
 nexo> ps
-[P(x: 3)] : Array<P>
+[P(x: 3)] : List<P>
 nexo> let q: P = p
 error[NX-E0102]: se esperaba `entrada 9.P` y hay `entrada 6.P`
   --> entrada 14:1:12

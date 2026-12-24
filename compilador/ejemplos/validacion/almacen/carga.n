@@ -19,7 +19,7 @@ use std.tls;
 
 struct Marcas {
     estados: Map<String, I64>;
-    micros: Array<I64>;
+    micros: List<I64>;
     vendidas: I64;
     malas: I64;
 }
@@ -65,7 +65,7 @@ async fn LeerInforme(base: view String, confia: view tls.Trust, pausaMs: move I6
     while true {
         match await edit r.Read()? {
             Some(parte) => {
-                todo = JoinArrays(todo, parte);
+                todo = JoinLists(todo, parte);
                 await task.Sleep(pausaMs);
             },
             None => {
@@ -103,7 +103,7 @@ async fn Cargar(base: move String, confia: move tls.Trust, clientes: move I64, v
     let marcas = task.NewMutex(Marcas(map.New<String, I64>(), [], 0, 0));
     let empieza = time.Ticks();
     region r(capacity: 0) {
-        var todas: Array<TaskHandle<()>> = [];
+        var todas: List<TaskHandle<()>> = [];
         for i in 0..<clientes {
             edit todas.Push(r.Spawn(Comprar(base, confia, i, ventas, articulos, marcas)));
         }

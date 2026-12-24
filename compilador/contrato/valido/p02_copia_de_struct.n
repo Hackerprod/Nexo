@@ -2,7 +2,7 @@
 //> Equipo(nombre: rojo, puntos: [1, 2])
 //> Equipo(nombre: azul, puntos: [1, 2, 3])
 @derive(Format)
-struct Equipo { nombre: String; puntos: Array<I64> }
+struct Equipo { nombre: String; puntos: List<I64> }
 
 fn Main() {
     let rojo = Equipo("rojo", [1, 2]);

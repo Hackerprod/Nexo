@@ -45,7 +45,7 @@ fn Main() {
     let precio = 19.5;
     var unidades = 2;
     unidades += 1;
-    let compras: Array<String> = [];
+    let compras: List<String> = [];
     Print("Total: {precio * F64(unidades)}");
     Print("Compras: {compras.Len()}");
     if unidades > 2 and precio < 20.0 {
@@ -109,7 +109,7 @@ Hay tres maneras de contar, y solo coinciden en un texto sin acentos ni emojis:
 
 `Graphemes()` hace una lista: pídela una vez y guárdala, no dentro de un bucle.
 
-**Datos que no son texto.** `Bytes` es una lista de números de 0 a 255, `Array<U8>`, con todo lo de una lista: `datos[i]`,
+**Datos que no son texto.** `Bytes` es una lista de números de 0 a 255, `List<U8>`, con todo lo de una lista: `datos[i]`,
 `datos[0..<4]`, `for`, `Push`, `==`. `fs.ReadBytes` y `fs.WriteBytes` leen y escriben un archivo cualquiera. De bytes a texto
 se pasa con `ToText()`, que da un error si no son UTF-8.
 
@@ -132,7 +132,7 @@ Cada parámetro dice qué hace con lo que recibe: `view` lo lee, `edit` lo cambi
 a algo que cambia un valor se escribe `edit`, y así se ve en el código quién puede tocar qué.
 
 ```nexo
-fn Doblar(numeros: edit Array<I64>) {
+fn Doblar(numeros: edit List<I64>) {
     for i in 0..<numeros.Len() {
         numeros[i] *= 2;
     }
@@ -214,7 +214,7 @@ fn Repetir(texto: view String, veces: view I64 = 2) -> String {
     return texto.Repeat(veces);
 }
 
-fn Contar<F: Call(view I64) -> Bool>(xs: view Array<I64>, vale: view F) -> I64 {
+fn Contar<F: Call(view I64) -> Bool>(xs: view List<I64>, vale: view F) -> I64 {
     var n = 0;
     for x in xs {
         if vale(x) {
@@ -256,14 +256,14 @@ Una closure que entrega lo que capturó, con `move` o con `Drop`, sirve para una
 la recibe la pide con `CallOnce`, y con eso le vale cualquiera:
 
 ```nexo
-fn ConAviso<F: CallOnce() -> Array<String>>(nombre: view String, hacer: move F) -> Array<String> {
+fn ConAviso<F: CallOnce() -> List<String>>(nombre: view String, hacer: move F) -> List<String> {
     Print("empieza {nombre}");
     return move hacer();
 }
 
 fn Main() {
     let nombres = ["Ana", "Luis"];
-    let lista = ConAviso("la lista", fn [move nombres]() -> Array<String> {
+    let lista = ConAviso("la lista", fn [move nombres]() -> List<String> {
         edit nombres.Push("Eva");
         return move nombres;
     });
@@ -319,7 +319,7 @@ fn Main() {
   `if a then 1 else 2`.
 - `match` es la única forma de mirar dentro: no hay `if let` ni `while let`. Lo que se examina no se cambia dentro.
 - Un struct se crea con todos sus campos, en orden o por su nombre: `Punto(x: 1.0, y: 2.0)`. No llevan valores por defecto.
-- Un tipo que se contiene a sí mismo lo hace dentro de una lista: `Suma(Array<Expr>)`. Para árboles que se recorren mucho o
+- Un tipo que se contiene a sí mismo lo hace dentro de una lista: `Suma(List<Expr>)`. Para árboles que se recorren mucho o
   grafos, mejor una arena o una lista de nodos que se nombran por su índice.
 - Con `@derive(Format, PartialEq)` delante de un tipo, se puede imprimir y comparar con `==`. `Order` permite
   ordenarlo y `Hash`, usarlo como clave de un mapa.
@@ -396,7 +396,7 @@ pub fn Euros(centimos: view I64) -> String { … }
 ```
 
 Solo sale de un módulo lo que lleva `pub`, y en los campos también. Un struct con algún campo privado se crea desde su
-módulo: dale una función que lo devuelva. Cada archivo escribe los `use` que necesita. `String`, `Array`, `Option`, `Result`,
+módulo: dale una función que lo devuelva. Cada archivo escribe los `use` que necesita. `String`, `List`, `Option`, `Result`,
 `Map` y `Print` están siempre.
 
 ## Mapas
@@ -415,7 +415,7 @@ fn Main() {
     Print(votos.Has("Eva"));
 
     // Cambiar un valor donde está.
-    var porLetra = map.New<String, Array<String>>();
+    var porLetra = map.New<String, List<String>>();
     for nombre in ["Ana", "Luis", "Alba"] {
         edit porLetra.EditOr(nombre.Graphemes()[0], [], fn(grupo: edit) {
             edit grupo.Push(nombre);
@@ -459,7 +459,7 @@ impl Precio for Libro {
     }
 }
 
-fn Total<T: Precio>(cosas: view Array<T>) -> I64 {
+fn Total<T: Precio>(cosas: view List<T>) -> I64 {
     var suma = 0;
     for c in cosas {
         suma += c.ConIva();
@@ -578,7 +578,7 @@ impl Pago for Tarjeta {
     }
 }
 
-fn Total(pagos: view Array<dyn Pago>) -> I64 with no_alloc {
+fn Total(pagos: view List<dyn Pago>) -> I64 with no_alloc {
     var suma = 0;
     for p in pagos {
         suma += p.Importe();
@@ -592,7 +592,7 @@ fn Mostrar(p: view dyn Pago) {
 }
 
 fn Main() {
-    var pagos: Array<dyn Pago> = [Efectivo(20), Tarjeta(euros: 50, comision: 1)];
+    var pagos: List<dyn Pago> = [Efectivo(20), Tarjeta(euros: 50, comision: 1)];
     Push(edit pagos, Efectivo(5));
     Print(Total(pagos));
     for p in pagos {
@@ -600,7 +600,7 @@ fn Main() {
     }
     let suelto = Tarjeta(8, 2);
     Mostrar(suelto);
-    let pasos: Array<dyn (Call(view I64) -> I64)> = [fn(x: view I64) {
+    let pasos: List<dyn (Call(view I64) -> I64)> = [fn(x: view I64) {
         return x + 1;
     }, fn(x: view I64) {
         return x * 10;
@@ -629,11 +629,11 @@ fn Main() {
   Un método puede ser `async`: `await fuentes[0].Leer()` hace el trabajo del tipo que haya.
 - **Capacidades**: `dyn (Pago and Format)` se imprime y `dyn (Pago and Copy)` se copia. Dos `dyn` no se comparan.
 - **Memoria**: no reserva. Cada `dyn` ocupa lo que el mayor de los tipos que tu programa guarda en él, así que en una
-  lista larga conviene que ninguno sea enorme. Un tipo que lleve dentro un `dyn` del mismo trait lo guarda en un `Array`.
+  lista larga conviene que ninguno sea enorme. Un tipo que lleve dentro un `dyn` del mismo trait lo guarda en una `List`.
 - **Promesas**: llamar a un método puede hacer todo lo que el trait no prohíba. Para usarlo en una función con `no_alloc`,
   escribe `with no_alloc` en el método del trait, como `Importe`.
 
-Si todos los elementos son del mismo tipo, `fn F<T: Pago>(xs: view Array<T>)` es más rápido y no pierde el tipo.
+Si todos los elementos son del mismo tipo, `fn F<T: Pago>(xs: view List<T>)` es más rápido y no pierde el tipo.
 
 ## Recursos propios
 
@@ -673,15 +673,15 @@ acaba b
 ## Porciones, enteros y constantes
 
 ```nexo
-fn Tabla() -> Array<I64> {
-    var t: Array<I64> = [];
+fn Tabla() -> List<I64> {
+    var t: List<I64> = [];
     for i in 1..=4 {
         edit t.Push(i * i);
     }
     return t;
 }
 
-const cuadrados: Array<I64> = comptime Tabla();
+const cuadrados: List<I64> = comptime Tabla();
 
 fn Main() {
     Print(cuadrados[1..<3]);
@@ -720,7 +720,7 @@ Err(30) 44 255
 `with` promete lo que una función no hará, y el compilador lo comprueba también en todo lo que llame.
 
 ```nexo
-fn Media(xs: view Array<F64>) -> F64 with no_alloc, no_io {
+fn Media(xs: view List<F64>) -> F64 with no_alloc, no_io {
     var suma = 0.0;
     for x in xs {
         suma += x;
@@ -747,8 +747,8 @@ nada.
 `nexo check programa.n --costs` lo dice sin ejecutar nada, con la línea y a quién se llama hasta llegar.
 
 ```nexo
-fn Pares(numeros: view Array<I64>) -> Array<I64> {
-    var salida: Array<I64> = [];
+fn Pares(numeros: view List<I64>) -> List<I64> {
+    var salida: List<I64> = [];
     for n in numeros {
         if n % 2 == 0 {
             edit salida.Push(n);
@@ -757,7 +757,7 @@ fn Pares(numeros: view Array<I64>) -> Array<I64> {
     return salida;
 }
 
-fn Suma(numeros: view Array<I64>) -> I64 {
+fn Suma(numeros: view List<I64>) -> I64 {
     var suma = 0;
     for n in numeros {
         suma += n;
@@ -765,7 +765,7 @@ fn Suma(numeros: view Array<I64>) -> I64 {
     return suma;
 }
 
-fn SumaPares(numeros: view Array<I64>) -> I64 {
+fn SumaPares(numeros: view List<I64>) -> I64 {
     return Suma(Pares(numeros));
 }
 
@@ -778,15 +778,15 @@ fn Main() {
 $ nexo check media.n --costs
 media.n
   1: `Pares` puede reservar en 1 sitio
-      5:18 llama a `Array<I64>.Push`, que puede ampliar una lista; puede repetirse
+      5:18 llama a `List<I64>.Push`, que puede ampliar una lista; puede repetirse
       cumple `no_io`, `no_block`, `no_suspend`
   11: `Suma` no reserva memoria (comprobado)
       cumple `no_alloc`, `no_io`, `no_block`, `no_suspend`
   19: `SumaPares` puede reservar en 1 sitio
-      20:17 llama a `Pares`, que llama a `Array<I64>.Push`, que puede ampliar una lista; puede repetirse
+      20:17 llama a `Pares`, que llama a `List<I64>.Push`, que puede ampliar una lista; puede repetirse
       cumple `no_io`, `no_block`, `no_suspend`
   23: `Main` reserva siempre en 2 sitios
-      24:11 llama a `SumaPares`, que llama a `Pares`, que llama a `Array<I64>.Push`, que puede ampliar una lista; puede repetirse
+      24:11 llama a `SumaPares`, que llama a `Pares`, que llama a `List<I64>.Push`, que puede ampliar una lista; puede repetirse
       24:31 crea una lista
       cumple `no_block`, `no_suspend`
 ```
@@ -803,7 +803,7 @@ media.n
 ## Tablas: por filas o por columnas
 
 Una `Table` es una lista de structs que se guarda de dos maneras. `Aos` pone las filas una detrás de otra, como un
-`Array`. `Soa` pone cada campo en su propia lista. Se elige en el tipo y el resto del programa no cambia.
+`List`. `Soa` pone cada campo en su propia lista. Se elige en el tipo y el resto del programa no cambia.
 
 ```nexo
 use std.table.{Soa, Table, TableLayout, UniqueTableView};
@@ -843,7 +843,7 @@ fn Main() {
 - `with ps.PrepareUnique() as v { … }` da la tabla entera a `v` hasta el final del bloque. Ahí se cambian campos sueltos
   con `for edit p in v` y `v.Row(i).campo = x`. No reserva memoria, y mientras dura nadie más toca `ps`.
 - `v` se pasa con `edit` a quien recibe `edit UniqueTableView<T, L>`. No se copia ni se guarda.
-- También hay `Len`, `IsEmpty`, `Push`, `Pop` y `ToArray`, y `table.New<T, Soa>()` da una vacía. Las filas tienen que poder copiarse.
+- También hay `Len`, `IsEmpty`, `Push`, `Pop` y `ToList`, y `table.New<T, Soa>()` da una vacía. Las filas tienen que poder copiarse.
 
 **Cuál elegir.** `Soa` si recorres muchas filas mirando pocos campos; `Aos` si usas cada fila entera o saltas de una a
 otra. Con un millón de filas de diez campos `F32`, cambiar uno a partir de otro fue entre 4 y 6 veces más rápido por
@@ -857,10 +857,10 @@ listas que se crean en ella no vuelven a pedir memoria al sistema.
 
 ```nexo
 use std.memory;
-use std.memory.{Region, RegionArray};
+use std.memory.{Region, RegionList};
 
-fn Pares<R: Region>(xs: view Array<I64>, using: view R) -> RegionArray<I64, R> {
-    var out = memory.NewArray<I64>(using: using);
+fn Pares<R: Region>(xs: view List<I64>, using: view R) -> RegionList<I64, R> {
+    var out = memory.NewList<I64>(using: using);
     for x in xs {
         if x % 2 == 0 {
             Push(edit out, x);
@@ -869,12 +869,12 @@ fn Pares<R: Region>(xs: view Array<I64>, using: view R) -> RegionArray<I64, R> {
     return move out;
 }
 
-fn Resumen(xs: view Array<I64>) -> Array<I64> {
+fn Resumen(xs: view List<I64>) -> List<I64> {
     region r(capacity: 4096) {
         var ps = Pares(xs, using: r);
         ps[0] = 100;
         Print("{Len(ps)} pares, quedan {memory.Free(using: r)} bytes");
-        return ps.ToArray();
+        return ps.ToList();
     }
 }
 
@@ -887,10 +887,10 @@ fn Main() {
 [100, 4, 6]
 ```
 
-- Una `RegionArray` se usa como un `Array`: `xs[i]`, `for`, `Len`, `Push`, `Pop`, `Swap`, y se pasa a quien recibe
-  `view Array<T>`. `memory.CopyArray(xs, using: r)` crea una con esos valores.
+- Una `RegionList` se usa como una `List`: `xs[i]`, `for`, `Len`, `Push`, `Pop`, `Swap`, y se pasa a quien recibe
+  `view List<T>`. `memory.CopyList(xs, using: r)` crea una con esos valores.
 - **Nada de la región sale de ella**: ni la lista, ni un struct, un error o una closure que la lleve dentro. Es un error al
-  compilar (NX-E1104). Lo que sí sale es una copia, `xs.ToArray()`, o un número.
+  compilar (NX-E1104). Lo que sí sale es una copia, `xs.ToList()`, o un número.
 - La capacidad es fija. `Push` para el programa si no cabe; `TryPush` da `Err(30)` y `Reserve(n)` dice si caben `n` más.
 - Una lista que crece se muda dentro de la región y su sitio viejo no se reutiliza. `Reserve` al principio lo evita.
 - `no_alloc` prohíbe también ocupar sitio en una región; `no_heap_alloc` lo permite.
@@ -907,7 +907,7 @@ use std.arena.{Arena, Id};
 
 struct Nodo {
     nombre: String;
-    hijos: Array<Id<Nodo>>;
+    hijos: List<Id<Nodo>>;
 }
 
 fn Pintar(nodos: view Arena<Nodo>, id: view Id<Nodo>, nivel: view I64) {
@@ -958,7 +958,7 @@ use std.arena.{Arena, Id, IdMap};
 struct Pieza {
     nombre: String;
     padre: Option<Id<Pieza>>;
-    hijos: Array<Id<Pieza>>;
+    hijos: List<Id<Pieza>>;
 }
 
 fn Enlazar(p: edit Pieza, ids: view IdMap<Pieza>) {
@@ -1004,7 +1004,7 @@ struct Documento {
 }
 
 fn Main() {
-    var doc = Documento("Carta", PersistentList.FromArray(["Hola", "Adiós"]));
+    var doc = Documento("Carta", PersistentList.FromList(["Hola", "Adiós"]));
     var historial = History<Documento>.New(maxVersions: 100);
     edit historial.Push(doc);
     edit doc.parrafos.Set(0, "Buenos días");
@@ -1027,7 +1027,7 @@ false true
 
 - `History`: `Push`, `Undo`, `Redo`, `Current`, `Version(i)`, `CanUndo`, `CanRedo`, `Len` y `Forget`. Al pasar de `maxVersions`
   olvida la más vieja. `Push` después de deshacer olvida lo que se podía rehacer; copia antes el historial si quieres las dos ramas.
-- `PersistentList`: `lista[i]`, `Get`, `Set`, `Edit(i, fn(x: edit T) { … })`, `Push`, `Pop`, `ToArray`, y `for x in lista.Items()`.
+- `PersistentList`: `lista[i]`, `Get`, `Set`, `Edit(i, fn(x: edit T) { … })`, `Push`, `Pop`, `ToList`, y `for x in lista.Items()`.
 - `PersistentMap`: `Get`, `Set`, `Has`, `Remove`, `Keys` y `Entries`. No guarda el orden en que se añadió, como hace `Map`.
 - Solo guardan cosas que se pueden copiar. Una versión con un archivo abierto no guardaría lo que hay en el archivo.
 
@@ -1036,7 +1036,7 @@ false true
 Soltar la última versión que usa un trozo lo libera en ese momento, así que soltar la última de una lista grande tarda. Con un
 millón de enteros, en Linux:
 
-| | `Array` o `Map` | `PersistentList` o `PersistentMap` |
+| | `List` o `Map` | `PersistentList` o `PersistentMap` |
 |---|---|---|
 | Guardar una versión y cambiar un elemento | 2 ms | 0,002 ms |
 | Añadir un millón a la lista | 3 ms | 28 ms |
@@ -1044,7 +1044,7 @@ millón de enteros, en Linux:
 | Recorrer la lista | 1 ms | 3 ms |
 | Añadir un millón al mapa | 125 ms | 425 ms |
 
-Sin versiones que guardar, usa `Array` y `Map`. El programa es `medidas/versiones.n`.
+Sin versiones que guardar, usa `List` y `Map`. El programa es `medidas/versiones.n`.
 
 ### Un valor compartido
 
@@ -1061,11 +1061,11 @@ fn Main() {
         v[0] = 100;
     }
     Print("{a} {b} {b.Value[0]}");
-    Print(edit a.TryEdit(fn(v: edit Array<I64>) {
+    Print(edit a.TryEdit(fn(v: edit List<I64>) {
         v[1] = 200;
     }));
     let c = a;
-    Print(edit a.TryEdit(fn(v: edit Array<I64>) {
+    Print(edit a.TryEdit(fn(v: edit List<I64>) {
         v[1] = 300;
     }));
     Print(c);
@@ -1272,10 +1272,10 @@ struct Libro {
 }
 
 fn Main() -> Result<(), app.Error> {
-    let libros = json.Decode<Array<Libro>>("[{{\"titulo\": \"Rayuela\", \"paginas\": 600}}]")?;
+    let libros = json.Decode<List<Libro>>("[{{\"titulo\": \"Rayuela\", \"paginas\": 600}}]")?;
     Print(libros[0].titulo);
     Print(json.Encode(libros)?);
-    match json.Decode<Array<Libro>>("[{{\"titulo\": \"Rayuela\", \"paginas\": \"muchas\"}}]") {
+    match json.Decode<List<Libro>>("[{{\"titulo\": \"Rayuela\", \"paginas\": \"muchas\"}}]") {
         Ok(_) => {},
         Err(e) => {
             Print(app.Report(e));
@@ -1296,7 +1296,7 @@ Julio
 - Un campo que falta es un error, salvo que sea un `Option`: entonces es `None`, igual que con `null`. Los que sobran se
   ignoran, y uno repetido es un error.
 - Un enum se escribe con el nombre de la variante: `"Punto"`, `{"Radio":5}` o `{"Lado":[2,3]}`.
-- Valen `Bool`, los números menos `U64`, `String`, `Option`, `Array`, `Map<String, V>`, `json.Json` y los tipos propios que
+- Valen `Bool`, los números menos `U64`, `String`, `Option`, `List`, `Map<String, V>`, `json.Json` y los tipos propios que
   lo derivan. Un documento de más de 16 MiB no se lee: `json.Decode<T>(texto, maxBytes: 1000)` cambia el límite.
 - Para comprobar algo más, escribe el `impl` a mano: lo que lo contiene sigue diciendo el sitio exacto.
 
@@ -1635,7 +1635,7 @@ toca hasta que la región acabe. Lo que tienen que cambiar varias va en un `Mute
 ```nexo
 use std.task;
 
-async fn Contar(palabras: view Array<String>, total: move task.Mutex<I64>) {
+async fn Contar(palabras: view List<String>, total: move task.Mutex<I64>) {
     for p in palabras {
         with total.Lock() as t {
             t += p.ByteLen();
@@ -1744,7 +1744,7 @@ async fn Contar(desde: move I64, hasta: move I64) -> I64 {
 async fn Programa() -> I64 {
     var total = 0;
     region r(capacity: 0, executor: migrable) {
-        var partes: Array<TaskHandle<I64>> = [];
+        var partes: List<TaskHandle<I64>> = [];
         for i in 0..<8 {
             Push(edit partes, r.Spawn(Contar(i * 1000, (i + 1) * 1000)));
         }
@@ -1812,7 +1812,7 @@ DLL se copia junto al ejecutable. También vale un archivo de C: `@link("panel.c
 | `struct Panel;` | puntero opaco |
 | `view String` | `const char*` en UTF-8, acabado en cero |
 | `-> String` | copia el texto; con `@free("f")`, luego llama a `f` con él |
-| `view Array<U8>` | `const uint8_t*`; el tamaño se pasa aparte |
+| `view List<U8>` | `const uint8_t*`; el tamaño se pasa aparte |
 | `Option<Panel>`, `Option<String>` | lo mismo, y `None` es `NULL` |
 | `edit Option<Panel>` | `panel**`, donde C deja el puntero |
 | `view F` o `edit F` de una closure | función y `void*`, para usarla durante la llamada |
@@ -1832,7 +1832,7 @@ va lenta y dejar el resto como está.
 ```
 // cuentas.n
 /// La media, o un error si no hay datos.
-pub fn Media(datos: view Array<F64>) -> Result<F64, String> {
+pub fn Media(datos: view List<F64>) -> Result<F64, String> {
     if datos.Len() == 0 {
         return Err("no hay datos");
     }
@@ -1865,8 +1865,8 @@ carpeta y nombre, y con `--json` sale qué se ha creado, o los errores.
 | `I8`…`U64` | `int`; si no cabe, `OverflowError`. Un `bool` no vale |
 | `F64`, `F32` | `float`, o un `int` que quepa exacto |
 | `String` | `str` |
-| `Array<U8>` | `bytes`, o una `memoryview` de un `bytes`. Un `bytearray` puede cambiar mientras se lee: pásalo con `bytes(x)` |
-| `Array<T>` | `list`; al entrar vale también una `tuple` |
+| `List<U8>` | `bytes`, o una `memoryview` de un `bytes`. Un `bytearray` puede cambiar mientras se lee: pásalo con `bytes(x)` |
+| `List<T>` | `list`; al entrar vale también una `tuple` |
 | `Option<T>` | `T` o `None` |
 | `Result<T, E>` | `T`; un `Err` lanza `NexoError`, con el texto del error |
 
@@ -2005,10 +2005,10 @@ nexo> fn Doble(n: view I64) -> I64 {
 nexo> Doble(21)
 42 : I64
 nexo> var xs = [3, 1, 2]
-xs : Array<I64>
+xs : List<I64>
 nexo> edit xs.Sort()
 nexo> xs
-[1, 2, 3] : Array<I64>
+[1, 2, 3] : List<I64>
 nexo> xs[9]
 fallo: índice 9 fuera de rango (longitud 3) en entrada 8:1:1
 nexo> xs.Len()
@@ -2184,6 +2184,7 @@ textos y los paréntesis quedan como los escribiste.
 | `nexo fmt carpeta --check` | No escribe nada. Dice cuáles no tienen la forma y termina con código 1 |
 | `nexo fmt a.n --fix-names` | Además cambia los nombres que no siguen la convención, en todo el programa |
 | `nexo fmt a.n --add-contracts` | Además añade `with unrestricted` a las funciones públicas sin contrato |
+| `nexo fmt a.n --migrate` | Solo pone al día un programa de antes de la 0.8. No le da forma |
 
 ```
 struct Punto{x:I64,y:I64}
@@ -2235,6 +2236,13 @@ Hay nombres que deja como están, y lo dice, porque cambiarlos cambiaría lo que
 - Una función que pasaría a llamarse `Main`, o `Test…` y sería una prueba.
 - Los módulos: cambia tú el nombre del archivo.
 
+### Poner al día un programa
+
+Hasta la 0.7, la lista que crece se llamaba `Array<T>`. Ahora es `List<T>`, y con ella cambian `JoinLists`, `memory.RegionList`,
+`memory.NewList`, `memory.CopyList`, `ToList` y `FromList`. `nexo fmt principal.n --migrate`, o con una carpeta, lo cambia en todo el
+programa. No toca textos, comentarios ni nada tuyo que se llame igual, y no escribe si el programa pasaría a hacer otra cosa.
+Con `--check` solo dice qué archivos faltan.
+
 ### Añadir los contratos
 
 `with` es opcional por ahora y será obligatorio en las funciones públicas antes de la 1.0. `--add-contracts` escribe
@@ -2252,7 +2260,7 @@ Hay nombres que deja como están, y lo dice, porque cambiarlos cambiaría lo que
 | `std.text` | `Join`, `Fixed`, `FromI64`, `FromF64`, `FromScalars`, `FromBytes` |
 | `std.map` | `New`, para crear un `Map` |
 | `std.table` | `Table`, por filas (`Aos`) o por columnas (`Soa`) |
-| `std.memory` | Listas en una región: `NewArray`, `CopyArray`, `Free` |
+| `std.memory` | Listas en una región: `NewList`, `CopyList`, `Free` |
 | `std.persistent` | Versiones que comparten memoria: `PersistentList`, `PersistentMap` e `History` |
 | `std.shared` | `Shared`: un valor que comparten varias copias hasta que una lo cambia |
 | `std.arena` | Nodos con identificadores que caducan: `New`, `Insert`, `Get`, `Edit`, `EditTwo`, `Remove` |

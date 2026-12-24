@@ -1,7 +1,7 @@
 // D03, T20. Un campo que no se sabe leer se señala, con lo que le falta.
-//! NX-E1501 `Array<Otro>`
+//! NX-E1501 `List<Otro>`
 use std.json;
 struct Otro { x: I64 }
 @derive(JsonDecode)
-struct S { a: I64; b: Array<Otro> }
+struct S { a: I64; b: List<Otro> }
 fn Main() { }

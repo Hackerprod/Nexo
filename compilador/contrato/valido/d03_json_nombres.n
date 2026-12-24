@@ -16,7 +16,7 @@ struct Cliente {
     @json(name: "e-mail")
     correo: Option<String>;
     @json(name: "año \"{{1}}\" \\ x")
-    notas: Array<F64>;
+    notas: List<F64>;
 }
 fn Leer(texto: view String) {
     match Cliente.FromJson(json.Parse(texto).Or(json.Json.Null)) { Ok(c) => { Print(c); }, Err(e) => { Print(e.Text()); } }

@@ -23,7 +23,7 @@ async fn Recoger(c: move task.Channel<String>) -> I64 {
     var n = 0;
     while true { match await c.Receive() { Some(m) => { if m.StartsWith("mensaje") { n += 1; } }, None => { return n; } } }
 }
-fn Suma(xs: view Array<TaskOutcome<I64>>) -> I64 {
+fn Suma(xs: view List<TaskOutcome<I64>>) -> I64 {
     var t = 0;
     for x in xs { match x { Completed(n) => { t += n; }, Cancelled => { t -= 1000000; } } }
     return t;
@@ -31,8 +31,8 @@ fn Suma(xs: view Array<TaskOutcome<I64>>) -> I64 {
 async fn Correo(cuentas: view task.Mutex<Cuentas>) {
     let c = task.NewChannel<String>(3);
     region r(capacity: 0, executor: migrable) {
-        var unos: Array<TaskHandle<I64>> = [];
-        var otros: Array<TaskHandle<I64>> = [];
+        var unos: List<TaskHandle<I64>> = [];
+        var otros: List<TaskHandle<I64>> = [];
         for i in 0..<6 { Push(edit unos, r.Spawn(Mandar(c, cuentas, 300))); }
         for i in 0..<6 { Push(edit otros, r.Spawn(Recoger(c))); }
         let enviados = Suma(await task.All(move unos));

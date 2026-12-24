@@ -17,8 +17,8 @@ extend Tarea {
     }
 }
 
-fn Cargar(ruta: view String) -> Result<Array<Tarea>, app.Error> {
-    var tareas: Array<Tarea> = [];
+fn Cargar(ruta: view String) -> Result<List<Tarea>, app.Error> {
+    var tareas: List<Tarea> = [];
     if not fs.Exists(ruta) { return Ok(tareas); }
     for linea in fs.ReadLines(ruta)? {
         if linea.StartsWith("[x] ") {
@@ -30,20 +30,20 @@ fn Cargar(ruta: view String) -> Result<Array<Tarea>, app.Error> {
     return Ok(tareas);
 }
 
-fn Guardar(ruta: view String, tareas: view Array<Tarea>) -> Result<(), app.Error> {
-    var lineas: Array<String> = [];
+fn Guardar(ruta: view String, tareas: view List<Tarea>) -> Result<(), app.Error> {
+    var lineas: List<String> = [];
     for tarea in tareas { Push(edit lineas, tarea.Linea()); }
     return fs.WriteLines(ruta, lineas);
 }
 
 // Posición de la tarea que nombra el usuario, contando desde 1; None si no existe.
-fn Elegida(numero: view String, tareas: view Array<Tarea>) -> Option<I64> {
+fn Elegida(numero: view String, tareas: view List<Tarea>) -> Option<I64> {
     let n = parse.I64(numero).Or(0);
     if n < 1 or n > tareas.Len() { return None; }
     return Some(n - 1);
 }
 
-fn Mostrar(tareas: view Array<Tarea>) -> Result<(), app.Error> {
+fn Mostrar(tareas: view List<Tarea>) -> Result<(), app.Error> {
     if tareas.IsEmpty() { console.Println("No hay tareas.")?; }
     for i in 0..<tareas.Len() { console.Println("{i + 1}. {tareas[i].Linea()}")?; }
     return Ok(());

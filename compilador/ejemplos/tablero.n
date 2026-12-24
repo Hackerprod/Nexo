@@ -29,7 +29,7 @@ struct Tarea {
     texto: String;
     prioridad: Prioridad;
     hecha: Bool;
-    etiquetas: Array<String>;
+    etiquetas: List<String>;
     creada: I64;
 }
 
@@ -37,11 +37,11 @@ struct Tarea {
 struct Resumen {
     total: I64;
     hechas: I64;
-    tareas: Array<Tarea>;
+    tareas: List<Tarea>;
 }
 
 struct Tablero {
-    tareas: Array<Tarea>;
+    tareas: List<Tarea>;
     siguiente: I64;
     ruta: Option<String>;
 }
@@ -74,7 +74,7 @@ fn PrioridadDe(nombre: view String) -> Result<Prioridad, app.Error> {
 }
 
 fn TareaDe(j: view json.Json) -> Result<Tarea, app.Error> {
-    var etiquetas: Array<String> = [];
+    var etiquetas: List<String> = [];
     for e in j.Get("etiquetas").Items() {
         edit etiquetas.Push(e.AsText().OrErr(app.Fail("una etiqueta no es texto"))?);
     }

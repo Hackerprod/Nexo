@@ -3,7 +3,7 @@ use std.console;
 use std.parse;
 use std.text;
 
-const cifras: Array<String> = comptime ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"];
+const cifras: List<String> = comptime ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"];
 
 fn Hex(t: view String) -> String {
     var out = "s";
@@ -24,13 +24,13 @@ fn DeHex(hex: view String) -> Bytes {
     }
     return out;
 }
-fn Lista(xs: view Array<String>) -> String {
+fn Lista(xs: view List<String>) -> String {
     return text.Join(xs.Map(fn(x: view) {
         return Hex(x);
     }), ",");
 }
-fn Numeros(t: view String) -> Array<I64> {
-    var out: Array<I64> = [];
+fn Numeros(t: view String) -> List<I64> {
+    var out: List<I64> = [];
     for n in t.Split(",") {
         if not n.IsEmpty() {
             edit out.Push(parse.I64(n).Or(0));

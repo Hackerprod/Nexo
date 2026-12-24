@@ -37,7 +37,7 @@ pub enum Option<T> { None, Some(T) }
 @derive(Format, PartialEq, Order, Hash)
 pub enum Result<T, E> { Ok(T), Err(E) }
 
-pub fn JoinArrays<T: Copy>(a: view Array<T>, b: view Array<T>) -> Array<T> {
+pub fn JoinLists<T: Copy>(a: view List<T>, b: view List<T>) -> List<T> {
     var out = a;
     for x in b { Push(edit out, x); }
     return out;
@@ -330,8 +330,8 @@ extend String {
     }
 
     // `Lines` corta por LF o CRLF; `Words`, por espacios; `Split`, por el separador exacto.
-    pub fn Lines(self: view) -> Array<String> {
-        var out: Array<String> = [];
+    pub fn Lines(self: view) -> List<String> {
+        var out: List<String> = [];
         var start = 0;
         while start < self.ByteLen() {
             let hit = self.FindByte(10, start);
@@ -342,8 +342,8 @@ extend String {
         }
         return out;
     }
-    pub fn Words(self: view) -> Array<String> {
-        var out: Array<String> = [];
+    pub fn Words(self: view) -> List<String> {
+        var out: List<String> = [];
         var start = 0;
         var at = 0;
         while at < self.ByteLen() {
@@ -357,8 +357,8 @@ extend String {
         if at > start { Push(edit out, Cut(self, start, at)); }
         return out;
     }
-    pub fn Split(self: view, separator: view String) -> Array<String> {
-        var out: Array<String> = [];
+    pub fn Split(self: view, separator: view String) -> List<String> {
+        var out: List<String> = [];
         var start = 0;
         while not separator.IsEmpty() {
             let hit = self.Find(separator, start);
@@ -369,8 +369,8 @@ extend String {
         Push(edit out, Cut(self, start, self.ByteLen()));
         return out;
     }
-    pub fn Scalars(self: view) -> Array<I64> {
-        var out: Array<I64> = [];
+    pub fn Scalars(self: view) -> List<I64> {
+        var out: List<I64> = [];
         var at = 0;
         while at < self.ByteLen() {
             let scalar = self.ScalarAt(at);
@@ -381,8 +381,8 @@ extend String {
     }
     // Las letras tal como se ven, cada una como texto: `for letra in t.Graphemes()`. Un acento, una bandera o un emoji
     // de varias piezas van juntos. Sigue Unicode 18 (UAX #29).
-    pub fn Graphemes(self: view) -> Array<String> {
-        var out: Array<String> = [];
+    pub fn Graphemes(self: view) -> List<String> {
+        var out: List<String> = [];
         var at = 0;
         var start = 0;
         var before = 0;
@@ -465,12 +465,12 @@ fn ReadI64(s: view String) -> Result<I64, I64> {
     return Ok(if sign == 1 then value else -value);
 }
 
-// Datos que no son texto: una lista de números de 0 a 255, con todo lo que tiene un Array.
-pub type Bytes = Array<U8>;
+// Datos que no son texto: una lista de números de 0 a 255, con todo lo que tiene un List.
+pub type Bytes = List<U8>;
 
 @extern("text_of_bytes") fn TextOfBytes(bytes: view Bytes, out: edit String) -> I64;
 
-extend Array<U8> {
+extend List<U8> {
     // El texto que forman, o Err(-9120) si no es UTF-8.
     pub fn ToText(self: view) -> Result<String, I64> {
         var text = "";
@@ -480,7 +480,7 @@ extend Array<U8> {
     }
 }
 
-extend Array<T> {
+extend List<T> {
     pub fn Len(self: view) -> I64 { return Len(self); }
     pub fn IsEmpty(self: view) -> Bool { return Len(self) == 0; }
     pub fn Push(self: edit, value: move T) { Push(edit self, move value); }
@@ -508,8 +508,8 @@ extend Array<T> {
     }
 
     // Elementos de `start` a `end`, sin incluir `end`. Lo que se salga no cuenta.
-    pub fn Slice(self: view, start: view I64, end: view I64) -> Array<T> where T: Copy {
-        var out: Array<T> = [];
+    pub fn Slice(self: view, start: view I64, end: view I64) -> List<T> where T: Copy {
+        var out: List<T> = [];
         for i in 0..<Len(self) {
             if i >= start and i < end { Push(edit out, self[i]); }
         }
@@ -551,7 +551,7 @@ extend Array<T> {
         let count = Len(self);
         var width = 1;
         while width < count {
-            var merged: Array<T> = [];
+            var merged: List<T> = [];
             var start = 0;
             while start < count {
                 var middle = start + width;
@@ -579,10 +579,10 @@ extend Array<T> {
     // De menor a mayor según lo que dé `key` de cada elemento, o al revés con `descending`. Los iguales conservan su orden.
     // Pide la clave una vez por elemento y no copia ninguno.
     pub fn SortBy<K: Order, F: Call(view T) -> K>(self: edit, key: view F, descending: view Bool = false) {
-        var keys: Array<K> = [];
+        var keys: List<K> = [];
         for item in self { Push(edit keys, key(item)); }
         let count = Len(self);
-        var order: Array<I64> = [];
+        var order: List<I64> = [];
         for i in 0..<count { Push(edit order, i); }
         var merged = order;
         var width = 1;
@@ -623,14 +623,14 @@ extend Array<T> {
     }
 
     // Una lista con lo que dé `change` de cada elemento.
-    pub fn Map<U, F: Call(view T) -> U>(self: view, change: view F) -> Array<U> {
-        var out: Array<U> = [];
+    pub fn Map<U, F: Call(view T) -> U>(self: view, change: view F) -> List<U> {
+        var out: List<U> = [];
         for item in self { Push(edit out, change(item)); }
         return out;
     }
     // Una lista con los que cumplen `keep`, en el mismo orden.
-    pub fn Filter<F: Call(view T) -> Bool>(self: view, keep: view F) -> Array<T> where T: Copy {
-        var out: Array<T> = [];
+    pub fn Filter<F: Call(view T) -> Bool>(self: view, keep: view F) -> List<T> where T: Copy {
+        var out: List<T> = [];
         for item in self {
             if keep(item) { Push(edit out, item); }
         }
@@ -648,10 +648,10 @@ pub struct Entry<K, V> {
 // `slots` es una tabla de dispersión: 0 es libre y n apunta a la entrada n - 1. Una clave
 // borrada deja su entrada con `live` a false hasta que la tabla se rehace.
 pub struct Map<K: PartialEq and Hash, V> {
-    keys: Array<K>;
-    values: Array<Option<V>>;
-    live: Array<Bool>;
-    slots: Array<I64>;
+    keys: List<K>;
+    values: List<Option<V>>;
+    live: List<Bool>;
+    slots: List<I64>;
     count: I64;
 }
 
@@ -699,12 +699,12 @@ extend Map<K, V> {
                 Drop(Pop(edit self.values));
             }
         }
-        var live: Array<Bool> = [];
+        var live: List<Bool> = [];
         for i in 0..<self.count { Push(edit live, true); }
         self.live = move live;
         var size = 8;
         while size < self.count * 3 { size *= 2; }
-        var slots: Array<I64> = [];
+        var slots: List<I64> = [];
         for i in 0..<size { Push(edit slots, 0); }
         self.slots = move slots;
         for i in 0..<self.count { edit self.Link(i); }
@@ -772,15 +772,15 @@ extend Map<K, V> {
         self.slots = [];
     }
 
-    pub fn Keys(self: view) -> Array<K> where K: Copy {
-        var out: Array<K> = [];
+    pub fn Keys(self: view) -> List<K> where K: Copy {
+        var out: List<K> = [];
         for i in 0..<Len(self.keys) {
             if self.live[i] { Push(edit out, self.keys[i]); }
         }
         return out;
     }
-    pub fn Values(self: view) -> Array<V> where V: Copy {
-        var out: Array<V> = [];
+    pub fn Values(self: view) -> List<V> where V: Copy {
+        var out: List<V> = [];
         for value in self.values {
             match value {
                 Some(found) => { Push(edit out, found); },
@@ -790,8 +790,8 @@ extend Map<K, V> {
         return out;
     }
     // Pares en orden, para recorrerlos: `for e in m.Entries() { ... e.Key ... e.Value ... }`.
-    pub fn Entries(self: view) -> Array<Entry<K, V>> where K: Copy, V: Copy {
-        var out: Array<Entry<K, V>> = [];
+    pub fn Entries(self: view) -> List<Entry<K, V>> where K: Copy, V: Copy {
+        var out: List<Entry<K, V>> = [];
         for i in 0..<Len(self.keys) {
             match self.values[i] {
                 Some(found) => { Push(edit out, Entry(self.keys[i], found)); },
@@ -810,8 +810,8 @@ extend Map<K, V> {
 @extern("mock_log") fn mockLog(event: view String);
 
 // Objetos `{...}` del primer nivel que hay en `text` hasta que se cierra la lista.
-fn MockObjects(text: view String) -> Array<String> {
-    var found: Array<String> = [];
+fn MockObjects(text: view String) -> List<String> {
+    var found: List<String> = [];
     var depth = 0;
     var start = 0;
     for at in 0..<text.ByteLen() {
@@ -880,7 +880,7 @@ pub fn MockReply(status: view I64) -> Result<(), I64> {
         }
     }
 }
-pub fn MockReadRecords(r: view MockResource) -> Result<Array<Result<I64, I64>>, I64> {
+pub fn MockReadRecords(r: view MockResource) -> Result<List<Result<I64, I64>>, I64> {
     let reply = MockTake("mock_read_records", 3);
     let id = mockId(r);
     if not reply.StartsWith("{{\"ok\":[") {
@@ -892,7 +892,7 @@ pub fn MockReadRecords(r: view MockResource) -> Result<Array<Result<I64, I64>>, 
             }
         }
     }
-    var records: Array<Result<I64, I64>> = [];
+    var records: List<Result<I64, I64>> = [];
     for record in MockObjects(reply.RemovePrefix("{{\"ok\":[")) { Push(edit records, MockScalar(record)); }
     mockLog("mock-io:read_records:{id}:ok:{Len(records)}");
     return Ok(records);
@@ -900,7 +900,7 @@ pub fn MockReadRecords(r: view MockResource) -> Result<Array<Result<I64, I64>>, 
 
 // Las clases de `JoinClass`: Unicode 18.0, UAX #29 (© Unicode, Inc., licencia Unicode-3.0). Cada número es
 // `primer carácter * 32 + clase`, y vale hasta el siguiente.
-const joinClasses: Array<I64> = comptime [
+const joinClasses: List<I64> = comptime [
     3, 322, 355, 417, 451, 1024, 4067, 5120, 5420, 5440, 5539, 5580, 5600, 24580, 28160, 36964, 37184, 45604, 47040,
     47076, 47104, 47140, 47200, 47236, 47296, 47332, 47424, 49159, 49344, 49668, 50016, 50051, 50080, 51556, 52224,
     52740, 52768, 56004, 56231, 56256, 56292, 56480, 56548, 56608, 56644, 56768, 57831, 57856, 57892, 57920, 58884,

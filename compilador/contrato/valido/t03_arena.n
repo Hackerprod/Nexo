@@ -34,7 +34,7 @@ use std.arena.{Arena, Id};
 
 struct Nodo {
     nombre: String;
-    hijos: Array<Id<Nodo>>;
+    hijos: List<Id<Nodo>>;
 }
 
 struct Rec {
@@ -84,7 +84,7 @@ fn Main() {
     let w = edit b.Insert(Nodo("w", []));
     Print("{a.Has(w)} {b.Has(raiz)} {b.Has(w)}");
     var pocos = arena.New<I64>(turns: 2);
-    var ids: Array<Id<I64>> = [];
+    var ids: List<Id<I64>> = [];
     for i in 0..<5 {
         let id = edit pocos.Insert(i);
         Push(edit ids, id);

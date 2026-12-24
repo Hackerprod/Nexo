@@ -1,5 +1,5 @@
 // D08. Una función genérica que se llama a sí misma deduce sus tipos también dentro de otro tipo.
 //> 3
-struct Arbol<T> { x: T; hijos: Array<Arbol<T>> }
+struct Arbol<T> { x: T; hijos: List<Arbol<T>> }
 fn Nodos<T>(a: view Arbol<T>) -> I64 { var n = 1; for h in a.hijos { n += Nodos(h); } return n; }
 fn Main() { Print(Nodos(Arbol("a", [Arbol("b", []), Arbol("c", [])]))); }

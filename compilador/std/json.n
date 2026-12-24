@@ -10,8 +10,8 @@ pub enum Json {
     Int(I64),
     Float(F64),
     Text(String),
-    List(Array<Json>),
-    Object(Array<Entry<String, Json>>)
+    List(List<Json>),
+    Object(List<Entry<String, Json>>)
 }
 
 // Listas y objetos dentro de otros: más allá de esto es un error, para no agotar la memoria.
@@ -67,9 +67,9 @@ impl<T: JsonEncode> JsonEncode for Option<T> {
     }
 }
 
-impl<T: JsonEncode> JsonEncode for Array<T> {
+impl<T: JsonEncode> JsonEncode for List<T> {
     fn ToJson(self: view) -> Json {
-        var items: Array<Json> = [];
+        var items: List<Json> = [];
         for x in self {
             Push(edit items, x.ToJson());
         }
@@ -79,7 +79,7 @@ impl<T: JsonEncode> JsonEncode for Array<T> {
 
 impl<V: JsonEncode and Copy> JsonEncode for Map<String, V> {
     fn ToJson(self: view) -> Json {
-        var fields: Array<Entry<String, Json>> = [];
+        var fields: List<Entry<String, Json>> = [];
         for e in self.Entries() {
             Push(edit fields, Field(e.Key, e.Value));
         }
@@ -329,11 +329,11 @@ impl<T: JsonDecode> JsonDecode for Option<T> {
     }
 }
 
-impl<T: JsonDecode> JsonDecode for Array<T> {
-    fn FromJson(value: view Json) -> Result<Array<T>, DecodeError> {
+impl<T: JsonDecode> JsonDecode for List<T> {
+    fn FromJson(value: view Json) -> Result<List<T>, DecodeError> {
         match value {
             Json.List(items) => {
-                var out: Array<T> = [];
+                var out: List<T> = [];
                 for i in 0..<Len(items) {
                     match T.FromJson(items[i]) {
                         Ok(move x) => {
@@ -651,7 +651,7 @@ extend Json {
         }
     }
     // Vacíos si es de otro tipo.
-    pub fn Items(self: view) -> Array<Json> {
+    pub fn Items(self: view) -> List<Json> {
         match self {
             Json.List(x) => {
                 return x;
@@ -661,7 +661,7 @@ extend Json {
             }
         }
     }
-    pub fn Fields(self: view) -> Array<Entry<String, Json>> {
+    pub fn Fields(self: view) -> List<Entry<String, Json>> {
         match self {
             Json.Object(x) => {
                 return x;
@@ -834,7 +834,7 @@ extend Parser {
     }
 
     fn List(self: edit, depth: view I64) -> Result<Json, I64> {
-        var items: Array<Json> = [];
+        var items: List<Json> = [];
         edit self.Space();
         if self.Peek() == 93 {
             self.at += 1;
@@ -855,7 +855,7 @@ extend Parser {
     }
 
     fn Object(self: edit, depth: view I64) -> Result<Json, I64> {
-        var fields: Array<Entry<String, Json>> = [];
+        var fields: List<Entry<String, Json>> = [];
         edit self.Space();
         if self.Peek() == 125 {
             self.at += 1;

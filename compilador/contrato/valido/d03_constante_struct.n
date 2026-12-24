@@ -4,7 +4,7 @@
 //> Some(7)
 @derive(Format)
 struct Color { r: U8; g: U8; b: U8 }
-fn Paleta() -> Array<Color> { return [Color(255, 128, 0), Color(0, 0, 0)]; }
-const paleta: Array<Color> = comptime Paleta();
+fn Paleta() -> List<Color> { return [Color(255, 128, 0), Color(0, 0, 0)]; }
+const paleta: List<Color> = comptime Paleta();
 const siete: Option<I64> = comptime Some(3 + 4);
 fn Main() { Print(paleta[0]); Print(Len(paleta)); Print(siete); }

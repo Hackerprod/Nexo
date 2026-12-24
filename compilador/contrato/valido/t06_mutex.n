@@ -7,7 +7,7 @@
 //~ mock-resource:close:0:3
 use std.task
 
-struct Cuenta { saldo: I64; movimientos: Array<String>; }
+struct Cuenta { saldo: I64; movimientos: List<String>; }
 async fn Ingresar(cuenta: move task.Mutex<Cuenta>, quien: view String, veces: view I64) {
     for i in 1..=veces {
         with cuenta.Lock() as c {

@@ -123,7 +123,7 @@ fn Paso(n: view I64, salto: view I64 = 5) -> I64 {
     return n + salto;
 }
 
-pub fn Total(xs: view Array<I64>) -> I64 {
+pub fn Total(xs: view List<I64>) -> I64 {
     var t = 0;
     for x in xs {
         t += Paso(x);

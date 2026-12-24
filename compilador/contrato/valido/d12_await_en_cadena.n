@@ -14,7 +14,7 @@ impl Fuente for Contador {
     async fn Dame(self: edit) -> I64 { await task.Yield(); self.n += 1; return self.n; }
 }
 async fn Largo(x: view String) -> I64 { await task.Yield(); return x.ByteLen(); }
-async fn Dos<T: Copy>(x: view T) -> Array<T> { await task.Sleep(1); return [x, x]; }
+async fn Dos<T: Copy>(x: view T) -> List<T> { await task.Sleep(1); return [x, x]; }
 async fn Sumar<F: Fuente>(f: edit F, veces: view I64) -> I64 {
     var total = 0;
     for i in 0..<veces { total += await edit f.Dame(); }

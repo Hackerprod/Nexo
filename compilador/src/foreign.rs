@@ -6,7 +6,7 @@
 //! | struct de números            | `view`/`edit`: puntero; `move`: por valor  |
 //! | `struct Nodo;`               | puntero opaco                              |
 //! | `String`                     | `const char*` UTF-8 acabado en cero        |
-//! | `Array<número o struct>`     | puntero al primer elemento                 |
+//! | `List<número o struct>`     | puntero al primer elemento                 |
 //! | `Option<puntero o String>`   | lo mismo, y `None` es NULL                 |
 //! | closure                      | función y `void*`, que C devuelve al final |
 use crate::ast::{AdtBody, Calls, FnDecl, Mode};
@@ -62,7 +62,7 @@ impl Checker {
     fn crosses(&mut self, mode: Mode, t: T) -> bool {
         if self.plain(t) || self.handle(t).is_some() { return true; }
         if t == STRING { return mode == Mode::View; }
-        if let Ty::Array(e) = *self.types.get(t) { return mode != Mode::Move && self.plain(e); }
+        if let Ty::List(e) = *self.types.get(t) { return mode != Mode::Move && self.plain(e); }
         match self.option_of(t) {
             Some(STRING) => mode == Mode::View,
             Some(t) => self.handle(t).is_some(),
@@ -101,7 +101,7 @@ impl Checker {
             } else { self.crosses(p.mode, p.ty) };
             if !ok {
                 let e = self.diag(m, s, "NX-E1602", format!("`{} {}` no puede pasar a una función de C", mode_name(p.mode), self.tname(p.ty)));
-                return Err(e.help("pasan números, `Bool`, `view String`, Array de números, structs de números, punteros de C, `Option` de puntero y closures"));
+                return Err(e.help("pasan números, `Bool`, `view String`, listas de números, structs de números, punteros de C, `Option` de puntero y closures"));
             }
         }
         if !self.returns(ret) {

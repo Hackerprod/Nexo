@@ -26,10 +26,10 @@ extend Boton {
 }
 @extern("caja_mover") pub fn Mover(c: move Caja, d: move Punto) -> Caja;
 @extern("caja_crecer") pub fn Crecer(c: edit Caja, n: view I32);
-@extern("bytes_sumar") fn sumar(p: view Array<U8>, n: view U64) -> U32;
-pub fn Sumar(p: view Array<U8>) -> U32 { return sumar(p, U64(Len(p))); }
-@extern("bytes_llenar") fn llenar(p: edit Array<U8>, n: view U64, v: view U8);
-pub fn Llenar(p: edit Array<U8>, v: view U8) { llenar(edit p, U64(Len(p)), v); }
+@extern("bytes_sumar") fn sumar(p: view List<U8>, n: view U64) -> U32;
+pub fn Sumar(p: view List<U8>) -> U32 { return sumar(p, U64(Len(p))); }
+@extern("bytes_llenar") fn llenar(p: edit List<U8>, n: view U64, v: view U8);
+pub fn Llenar(p: edit List<U8>, v: view U8) { llenar(edit p, U64(Len(p)), v); }
 @extern("repetir") pub fn Repetir<F: CallMut(view I32) -> I64>(n: view I32, f: edit F) -> I64;
 @extern("medir") pub fn Medir<F: Call(view String, view F32) -> Punto>(a: view String, b: view Option<String>, m: view F) -> F32;
 @extern("nombre_roto") pub fn NombreRoto() -> String;

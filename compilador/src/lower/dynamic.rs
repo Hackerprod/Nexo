@@ -9,7 +9,7 @@ impl Lower<'_> {
         self.suits(&v, t, s)?;
         let ty = v.ty;
         if self.c.has_refs(ty) { return self.err(s, "NX-E1104", format!("esta closure presta variables, y un `{}` puede durar más que ellas", self.n(t))).help2("captura con `copy` o `move`; o préstala a una función que reciba `view dyn …`"); }
-        if self.c.region_in(ty, &|_| true).is_some() { return self.err(s, "NX-E1104", format!("`{}` vive en una región, y un `{}` puede durar más que ella", self.n(ty), self.n(t))).help2("saca una copia con `ToArray()`"); }
+        if self.c.region_in(ty, &|_| true).is_some() { return self.err(s, "NX-E1104", format!("`{}` vive en una región, y un `{}` puede durar más que ella", self.n(ty), self.n(t))).help2("saca una copia con `ToList()`"); }
         let o = self.own(v, s)?;
         self.release(&o);
         let k = self.variant(t, ty, s);

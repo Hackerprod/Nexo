@@ -1,4 +1,4 @@
-// Un Array puede guardar recursos: cada uno se cierra una vez, del último al primero.
+// Una lista puede guardar recursos: cada uno se cierra una vez, del último al primero.
 fn Main() {
     var a = [MockOpen(1), MockOpen(2), MockOpen(3)];
     Inspect(a[1]);

@@ -4,5 +4,5 @@
 trait Clase { fn Cual(self: view) -> String; }
 struct Caja<T> { x: T }
 impl Clase for Caja<I64> { fn Cual(self: view) -> String { return "uno"; } }
-impl<T> Clase for Caja<Array<T>> { fn Cual(self: view) -> String { return "lista"; } }
+impl<T> Clase for Caja<List<T>> { fn Cual(self: view) -> String { return "lista"; } }
 fn Main() { Print(Caja([1]).Cual()); Print(Caja(1).Cual()); }

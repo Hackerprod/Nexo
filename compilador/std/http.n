@@ -38,7 +38,7 @@ fn ParseMethod(name: view String) -> Method {
 }
 
 // El último encabezado con ese nombre, sin distinguir mayúsculas.
-fn Find(headers: view Array<Header>, name: view String) -> Option<String> {
+fn Find(headers: view List<Header>, name: view String) -> Option<String> {
     let wanted = name.ToLower();
     var i = Len(headers) - 1;
     while i >= 0 {
@@ -56,7 +56,7 @@ pub struct Request {
     pub Path: String;
     // Lo que va detrás de `?`, sin descodificar. `Param` busca un valor.
     pub Query: String;
-    pub Headers: Array<Header>;
+    pub Headers: List<Header>;
     pub Body: String;
     // Quién llama.
     pub Peer: String;
@@ -87,7 +87,7 @@ extend Request {
 
 pub struct Response {
     pub Status: I64;
-    pub Headers: Array<Header>;
+    pub Headers: List<Header>;
     pub Body: String;
 }
 
@@ -132,7 +132,7 @@ fn HexDigit(b: view I64) -> I64 {
 // Cambia `%C3%B1` por `ñ`. Falla con -9602 si está mal escrito.
 pub fn UrlDecode(source: view String) -> Result<String, I64> {
     if not source.Contains("%") { return Ok(source); }
-    var bytes: Array<I64> = [];
+    var bytes: List<I64> = [];
     var i = 0;
     while i < source.ByteLen() {
         let b = ByteAt(source, i);
@@ -192,7 +192,7 @@ fn ParseUrl(url: view String) -> Result<Url, I64> {
 
 // ---- Lo común a los dos lados ----
 
-struct Head { first: String; headers: Array<Header>; }
+struct Head { first: String; headers: List<Header>; }
 
 fn IsToken(name: view String) -> Bool {
     return name != "" and Percent(name, "!#$&'*+-.^_`|~") == name;
@@ -202,7 +202,7 @@ fn IsToken(name: view String) -> Bool {
 async fn ReadHead(c: edit net.Stream, maxBytes: view I64) -> Result<Head, I64> {
     var left = maxBytes;
     var first = "";
-    var headers: Array<Header> = [];
+    var headers: List<Header> = [];
     while true {
         var line = "";
         match await edit c.ReadLine(maxBytes: left) {
@@ -235,7 +235,7 @@ fn HasControl(value: view String) -> Bool {
 }
 
 // Bytes del cuerpo: -1 si va en trozos, -2 si no se dice.
-fn BodySize(headers: view Array<Header>) -> Result<I64, I64> {
+fn BodySize(headers: view List<Header>) -> Result<I64, I64> {
     var size = -2;
     var chunked = false;
     for h in headers {
@@ -305,7 +305,7 @@ async fn SkipTail(c: edit net.Stream) -> Result<(), I64> {
     }
 }
 
-fn WriteHead(first: view String, headers: view Array<Header>) -> Result<String, I64> {
+fn WriteHead(first: view String, headers: view List<Header>) -> Result<String, I64> {
     var out = "{first}\r\n";
     for h in headers {
         if not IsToken(h.Key) or HasControl(h.Value) { return Err(Note(h.Key, -9604)); }
@@ -329,12 +329,12 @@ struct Door {
     // La tarea que recibe.
     keeper: I64;
     // Una por cada tarea que atiende: si su conexión está abierta sin pedir nada.
-    quiet: Array<Bool>;
+    quiet: List<Bool>;
     // Cuántas no tienen conexión.
     free: I64;
     // Las peticiones que esperan a quien contesta, con la tarea que las trae, y las respuestas.
-    asks: Array<Ask>;
-    answers: Array<Option<Result<Response, I64>>>;
+    asks: List<Ask>;
+    answers: List<Option<Result<Response, I64>>>;
 }
 struct Ask { from: I64; seat: I64; request: Request; }
 
@@ -472,7 +472,7 @@ fn Nobody(request: view Request) -> Result<Response, I64> { return Err(-9601); }
 // Contesta a las peticiones que esperan.
 fn Tend<F: CallMut(view Request) -> Result<Response, I64>>(door: view task.Mutex<Door>, attend: edit F) {
     while true {
-        var asks: Array<Ask> = [];
+        var asks: List<Ask> = [];
         with door.Lock() as d { asks = Replace(edit d.asks, []); }
         if Len(asks) == 0 { return; }
         for ask in asks {
@@ -493,7 +493,7 @@ async fn Keep<A: Answer, F: CallMut(view Request) -> Result<Response, I64>>(serv
     var out: Result<(), I64> = Ok(());
     Drop(Interrupt(1));
     region r(capacity: 0) {
-        var crew: Array<TaskHandle<()>> = [];
+        var crew: List<TaskHandle<()>> = [];
         while true {
             match await Welcome(listener, limits, door, edit attend) {
                 Ok(Some(move c)) => {
@@ -753,7 +753,7 @@ pub fn Post(
 pub fn Send(
     method: view Method,
     url: view String,
-    headers: view Array<Header>,
+    headers: view List<Header>,
     body: view String,
     timeoutMs: view I64 = 30000,
     maxBodyBytes: view I64 = 16777216,
@@ -784,7 +784,7 @@ pub async fn PostAsync(
 pub async fn SendAsync(
     method: view Method,
     url: view String,
-    headers: view Array<Header>,
+    headers: view List<Header>,
     body: view String,
     timeoutMs: view I64 = 30000,
     maxBodyBytes: view I64 = 16777216,
@@ -973,7 +973,7 @@ extend Exchange {
         return part;
     }
     // Empieza la respuesta. Si `headers` trae `Content-Length`, el cuerpo tiene que medir eso; si no, va en trozos.
-    pub async fn Start(self: edit, status: view I64, headers: view Array<Header> = []) -> Result<(), I64> {
+    pub async fn Start(self: edit, status: view I64, headers: view List<Header> = []) -> Result<(), I64> {
         var w = Grab(self.wire)?;
         let done = await StartParts(self, edit w, status, headers);
         PutBack(self.wire, move w);
@@ -1001,7 +1001,7 @@ extend Exchange {
     }
 }
 
-async fn StartParts(x: view Exchange, w: edit Wire, status: view I64, headers: view Array<Header>) -> Result<(), I64> {
+async fn StartParts(x: view Exchange, w: edit Wire, status: view I64, headers: view List<Header>) -> Result<(), I64> {
     match w.out { Sending.Nothing => {}, _ => { return Err(Note("la respuesta ya había empezado", -9601)); } }
     if status < 200 or status > 599 { return Err(Note("estado {status}", -9601)); }
     let size = BodySize(headers)?;
@@ -1069,7 +1069,7 @@ async fn Close(limits: view Limits, request: view Request, wire: view task.Mutex
 // Una respuesta que llega por partes.
 pub struct Incoming {
     pub Status: I64;
-    pub Headers: Array<Header>;
+    pub Headers: List<Header>;
     wire: Wire;
 }
 extend Incoming {
@@ -1113,7 +1113,7 @@ extend Outgoing {
 pub async fn Open(
     url: view String,
     method: view Method = Method.Get,
-    headers: view Array<Header> = [],
+    headers: view List<Header> = [],
     body: view String = "",
     idleTimeoutMs: view I64 = 30000,
     trust: view tls.Trust = tls.Trust.System()
@@ -1130,13 +1130,13 @@ pub async fn Open(
 pub async fn Upload(
     url: view String,
     method: view Method = Method.Post,
-    headers: view Array<Header> = [],
+    headers: view List<Header> = [],
     idleTimeoutMs: view I64 = 30000,
     trust: view tls.Trust = tls.Trust.System()
 ) -> Result<Outgoing, I64> {
     return await Dial(url, method, headers, false, idleTimeoutMs, trust);
 }
-async fn Dial(url: view String, method: view Method, headers: view Array<Header>, bare: view Bool, idle: view I64, trust: view tls.Trust) -> Result<Outgoing, I64> {
+async fn Dial(url: view String, method: view Method, headers: view List<Header>, bare: view Bool, idle: view I64, trust: view tls.Trust) -> Result<Outgoing, I64> {
     let to = ParseUrl(url)?;
     if not IsToken(method.Name()) { return Err(Note(method.Name(), -9604)); }
     let size = BodySize(headers)?;
@@ -1153,8 +1153,8 @@ async fn Dial(url: view String, method: view Method, headers: view Array<Header>
 
 // Lo que hay en los huecos de una ruta.
 pub struct Params {
-    names: Array<String>;
-    values: Array<String>;
+    names: List<String>;
+    values: List<String>;
 }
 extend Params {
     pub fn Get(self: view, name: view String) -> Option<String> {
@@ -1168,8 +1168,8 @@ extend Params {
 fn MatchPath(pattern: view String, path: view String) -> Option<Params> {
     let want = pattern.Split("/");
     let have = path.Split("/");
-    var names: Array<String> = [];
-    var values: Array<String> = [];
+    var names: List<String> = [];
+    var values: List<String> = [];
     for i in 0..<Len(want) {
         let w = want[i];
         let rest = w.StartsWith("*");

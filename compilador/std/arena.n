@@ -22,8 +22,8 @@ pub struct Arena<T> {
     tag: I64;
     turns: I64;
     count: I64;
-    slots: Array<Slot<T>>;
-    free: Array<I64>;
+    slots: List<Slot<T>>;
+    free: List<I64>;
 }
 
 // Copiarla daría dos arenas con los mismos identificadores.
@@ -35,7 +35,7 @@ impl<T> Resource for Arena<T> {
 pub struct IdMap<T> {
     from: I64;
     to: I64;
-    turns: Array<I64>;
+    turns: List<I64>;
 }
 
 extend IdMap<T> {
@@ -59,8 +59,8 @@ extend IdMap<T> {
         link = new;
     }
     // Lo mismo con una lista de enlaces: los que ya no llevaban a nada se quitan.
-    pub fn RelinkAll(self: view, links: edit Array<Id<T>>) {
-        var new: Array<Id<T>> = [];
+    pub fn RelinkAll(self: view, links: edit List<Id<T>>) {
+        var new: List<Id<T>> = [];
         for id in links {
             match self.Of(id) {
                 Some(x) => {
@@ -187,7 +187,7 @@ extend Arena<T> {
     // La correspondencia para un `CloneAs`, si hace falta fuera de `relink`: para saber qué nodo de
     // la copia es el que estaba elegido, por ejemplo.
     pub fn NewIds(self: view) -> IdMap<T> {
-        var turns: Array<I64> = [];
+        var turns: List<I64> = [];
         for s in self.slots {
             Push(edit turns, if s.value.IsSome() then s.turn else 0);
         }
@@ -210,8 +210,8 @@ extend Arena<T> {
         return move out;
     }
     // Los nodos vivos, por orden de sitio.
-    pub fn Ids(self: view) -> Array<Id<T>> {
-        var out: Array<Id<T>> = [];
+    pub fn Ids(self: view) -> List<Id<T>> {
+        var out: List<Id<T>> = [];
         for i in 0..<Len(self.slots) {
             if self.slots[i].value.IsSome() {
                 Push(edit out, Id(self.tag, i, self.slots[i].turn));

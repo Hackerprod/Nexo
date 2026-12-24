@@ -8,11 +8,11 @@
 //> true 7
 use std.shared.{Shared}
 @derive(Format, PartialEq)
-struct Doc { titulo: String; lineas: Array<String> }
-struct Nodo { valor: I64; hijos: Array<Shared<Nodo>> }
+struct Doc { titulo: String; lineas: List<String> }
+struct Nodo { valor: I64; hijos: List<Shared<Nodo>> }
 fn Suma(n: view Nodo) -> I64 { var s = n.valor; for h in n.hijos { s += Suma(h.Value); } return s; }
 // Solo se copian los nodos del camino.
-fn Poner(n: edit Shared<Nodo>, camino: view Array<I64>, i: view I64, x: view I64) {
+fn Poner(n: edit Shared<Nodo>, camino: view List<I64>, i: view I64, x: view I64) {
     with n.PrepareUnique() as v { if i == Len(camino) { v.valor = x; } else { Poner(edit v.hijos[camino[i]], camino, i + 1, x); } }
 }
 fn Hoja(x: view I64) -> Shared<Nodo> { return Shared(Nodo(x, [])); }

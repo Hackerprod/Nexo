@@ -1,5 +1,5 @@
 // P02. Una variable entregada se puede volver a usar después de darle otro valor.
 //> 3
 //> 1
-fn Largo(xs: move Array<I64>) -> I64 { return Len(xs); }
+fn Largo(xs: move List<I64>) -> I64 { return Len(xs); }
 fn Main() { var xs = [1, 2, 3]; Print(Largo(move xs)); xs = [9]; Print(Largo(move xs)); }

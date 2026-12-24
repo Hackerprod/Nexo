@@ -1370,7 +1370,7 @@ impl P {
                     loop { v.push(self.expr()?); if !self.eat(",") { break; } }
                     self.need("]")?;
                 }
-                ExprKind::Array(v)
+                ExprKind::List(v)
             }
             Tok::Kw("fn" | "async") => {
                 let is_async = self.eat_kw("async");
