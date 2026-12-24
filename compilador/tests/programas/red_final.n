@@ -1,0 +1,18 @@
+use std.app
+use std.cli
+use std.http
+use std.time
+fn Main() -> Result<(), app.Error> {
+    let base = cli.Get(0).Or("");
+    if base == "" { return Ok(()); }
+    let t = time.Ticks();
+    var mal = 0;
+    for i in 0..<3000 {
+        match http.Get("{base}/final", timeoutMs: 700, maxBodyBytes: 200000) {
+            Ok(r) => { if r.Body != "hasta el final" { mal += 1; Print("{i}: {r.Body}"); } },
+            Err(e) => { mal += 1; Print("{i} a los {(time.Ticks() - t) / 1000000} ms: {app.Report(e)}"); }
+        }
+    }
+    Print("mal {mal}");
+    return Ok(());
+}

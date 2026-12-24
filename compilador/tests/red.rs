@@ -275,3 +275,19 @@ fn asked_to_stop_it_finishes_first() {
         assert!(server.0.wait().unwrap().success());
     }
 }
+
+#[test]
+#[ignore]
+fn final_many_times() {
+    let door = TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://127.0.0.1:{}", door.local_addr().unwrap().port());
+    std::thread::spawn(move || for c in door.incoming().flatten() { std::thread::spawn(|| answer(c)); });
+    let e = engines(&source("tests/programas/red_final.n"));
+    std::thread::scope(|s| for i in 0..12 {
+        let (base, e) = (&base, &e[i % 2]);
+        s.spawn(move || {
+            let o = Command::new(e.get_program()).args(e.get_args()).arg(base).output().unwrap();
+            println!("{i}: {}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr));
+        });
+    });
+}
