@@ -321,6 +321,7 @@ impl Checker {
         self.load_std("prelude", &mut decls)?;
         let root = self.new_module("package".into(), None, path, src, &mut decls)?;
         self.load_children(root, path, &mut decls)?;
+        if let Some(e) = self.errors.pop() { return Err(Box::new(e)); }
         self.define(decls)?;
         if need_main {
             let Some((Item::Fn(m), _)) = self.modules[root].items.get("Main") else {
@@ -516,8 +517,11 @@ impl Checker {
         let id = self.modules.len();
         self.modules.push(Module { name, parent, file, items: HashMap::new(), uses: vec![], foreign: false, cell: false, wrote: vec![] });
         if src.len() > u32::MAX as usize / 2 { return Err(Diag::new(file, 0, 0, "NX-E0003", "archivo demasiado grande")); }
-        let toks = crate::lex::lex(file, src)?;
-        for d in crate::parse::parse(file, toks)? { decls.push((id, d)); }
+        // Los errores de escritura salen todos, los de todos los módulos.
+        match crate::lex::lex_all(file, src) {
+            Ok(toks) => { let (ds, bad) = crate::parse::parse_all(file, toks); self.errors.extend(bad); decls.extend(ds.into_iter().map(|d| (id, d))); }
+            Err(bad) => self.errors.extend(bad),
+        }
         Ok(id)
     }
 
@@ -980,7 +984,13 @@ impl Checker {
                 && a.params.iter().zip(&b.params).all(|(x, y)| x.mode == y.mode && self.subst(x.ty, o, &args) == Some(y.ty))
                 && self.subst(a.ret, o, &args) == Some(b.ret);
             if !same {
-                return Err(self.diag(self.fns[f].module, self.fns[f].decl.name.span, "NX-E1502", format!("la firma de `{n}` no coincide con la de `{}`", self.traits[tid].name)));
+                let modes: Vec<_> = a.params.iter().map(|p| {
+                    let t = self.subst(p.ty, o, &args).unwrap_or(p.ty);
+                    if p.name == "self" { format!("self: {}", mode_name(p.mode)) } else { format!("{}: {} {}", p.name, mode_name(p.mode), self.tname(t)) }
+                }).collect();
+                let ret = self.subst(a.ret, o, &args).unwrap_or(a.ret);
+                let ret = if ret == UNIT { String::new() } else { format!(" -> {}", self.tname(ret)) };
+                return Err(self.diag(self.fns[f].module, self.fns[f].decl.name.span, "NX-E1502", format!("la firma de `{n}` no coincide con la de `{}`", self.traits[tid].name)).help(format!("tiene que ser `fn {n}({}){ret}`; los nombres de los parámetros pueden cambiar", modes.join(", "))));
             }
         }
         for (n, f) in &self.methods[i].fns {
@@ -1353,7 +1363,13 @@ impl Checker {
                     }
                     Some(i)
                 }
-                None => return Err(self.diag(from, n.span, "NX-E0101", format!("`{}` no tiene `{}`", self.modules[k].name, n.name))),
+                None => {
+                    let d = self.diag(from, n.span, "NX-E0101", format!("`{}` no tiene `{}`", self.modules[k].name, n.name));
+                    if let Some((_, true)) = self.modules[PRELUDE].items.get(&n.name) { return Err(d.help(format!("`{}` está siempre a mano: no hace falta `use`", n.name))); }
+                    let mut has: Vec<_> = self.modules[k].items.iter().filter(|(_, (_, public))| *public || self.inside(from, k)).map(|(n, _)| n.clone()).collect();
+                    has.sort();
+                    return Err(crate::diag::offer(d, &n.name, &has));
+                }
             },
             Item::Adt(a) => match &self.adts[a].decl.body {
                 AdtBody::Enum(vs) => vs.iter().position(|v| v.name.name == n.name).map(|i| Item::Variant(a, i)),
@@ -1385,6 +1401,24 @@ impl Checker {
         self.note(self.modules[m].file, n.span, Named::Item(it));
         Ok(it)
     }
+    /// Los métodos de `t` que se pueden llamar desde `m`, para nombrarlos en un error.
+    pub fn methods_of(&mut self, m: usize, t: T) -> Vec<String> {
+        let mut out = vec![];
+        for i in 0..self.methods.len() {
+            let k = self.methods[i].module;
+            if self.methods[i].tr.is_some() || self.later(m, k) || !self.inherent(i) && !self.same_module(k, m) && !self.active[m].iter().any(|(x, h)| *x == k && self.same_head(*h, self.methods[i].ty)) { continue; }
+            for (n, f) in self.methods[i].fns.clone() {
+                if (self.fns[f].decl.public || self.sees(m, k)) && self.fns[f].decl.params.first().is_some_and(|p| p.name.name == "self") && self.method_in(i, t, &n).is_some() { out.push(n); }
+            }
+        }
+        for tr in 0..self.traits.len() {
+            let own = self.package(self.traits[tr].module) != PRELUDE || matches!(self.types.get(t), Ty::Param(..) | Ty::Assoc { .. });
+            if own && tr != self.lang.resource && (self.traits[tr].public || self.sees(m, self.traits[tr].module)) && !self.trait_args(t, tr).is_empty() { out.extend(self.traits[tr].methods.keys().cloned()); }
+        }
+        out.sort();
+        out.dedup();
+        out
+    }
     pub fn unknown(&self, m: usize, n: &Ident) -> Box<Diag> {
         let d = self.diag(m, n.span, "NX-E0101", format!("no existe `{}`", n.name));
         if crate::stdlib::MODULES.iter().any(|x| x.0 == n.name) { return d.help(format!("falta `use std.{}` al principio del archivo", n.name)); }
@@ -1398,7 +1432,12 @@ impl Checker {
             "null" | "nil" => d.help("la ausencia de valor es `None`, de tipo `Option<T>`"),
             _ => match self.scopes(m).flat_map(|k| self.modules[k].items.keys()).chain(self.modules[PRELUDE].items.keys()).find(|k| k.eq_ignore_ascii_case(&n.name)) {
                 Some(k) => d.help(format!("¿querías decir `{k}`?")),
-                None => d,
+                None => match self.modules[m].parent.filter(|p| self.modules[*p].items.contains_key(&n.name)) {
+                    // Un módulo no ve lo de quien lo carga.
+                    Some(_) => d.help(format!("está en el módulo que carga a este: `use super.{};`", n.name)),
+                    None if n.name.len() == 1 && n.name.starts_with(|c: char| c.is_ascii_uppercase()) => d.help(format!("si es un parámetro de tipo, decláralo: `fn F<{0}>(…)`, `struct S<{0}>` o `impl<{0}> Trait for S<{0}>`", n.name)),
+                    None => d,
+                },
             },
         }
     }

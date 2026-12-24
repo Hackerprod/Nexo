@@ -229,3 +229,73 @@ fn broken_text_never_crashes() {
         assert!(run(s.clone()), "el compilador se cae con:\n{s}");
     }
 }
+
+fn told(src: &str) -> Vec<String> {
+    match compile("prueba.n", src, true) {
+        Ok(_) => vec![],
+        Err((_, e)) => e.into_iter().map(|d| format!("{}{}", d.msg, d.help.map_or(String::new(), |h| format!(" [{h}]")))).collect(),
+    }
+}
+
+/// Un programa con varios errores los dice todos de una vez, y solo esos.
+#[test]
+fn every_error_at_once() {
+    let cases: &[(&str, &[&str])] = &[
+        // En una función: lo que declaraba una sentencia con un error no da más errores.
+        ("fn Main() {\n let a = 1.Uno();\n let b: I64 = a.Dos();\n Print(a + b);\n Print(c);\n b.Tres();\n }", &["`Uno`", "existe `c`", "`Tres`"]),
+        ("fn Main() {\n if x { Print(y); }\n for n in z { Print(n.A()); Print(w); }\n while v { break; }\n }", &["`x`", "`y`", "`z`", "`w`", "`v`"]),
+        ("fn F() -> I64 {\n return x;\n }\n fn Main() {\n let r = match F() {\n 1 => { value: y; },\n _ => { value: 2; }\n };\n r.Nada();\n }", &["`x`", "`y`", "`Nada`"]),
+        ("fn Main() {\n var xs = z;\n edit xs.Push(1);\n xs[0] = 2;\n xs[0] += 2;\n let f = fn(n: view I64) -> I64 { let q = w; return xs[0] + q; };\n Print(f(1) + 1);\n }", &["`z`", "`w`"]),
+        // De escritura: las de cada declaración y las de cada sentencia.
+        ("const a: I64 = 5;\nstruct S {\n x: I64 = 0;\n}\nfn F(n: view I64) -> I64 {\n return match n {\n 1 => 2,\n _ => 3\n };\n}\nfn Main() {\n let q = ;\n Print(1 1);\n}", &["`comptime`", "`x` no puede", "entre llaves", "entre llaves", "hay `;`", "hay `1`"]),
+        ("fn Main() {\n if a && b || c { }\n let d = 'x';\n}", &["`and`", "`or`", "comillas dobles"]),
+        // Con las llaves descuadradas, los demás serían ruido.
+        ("fn A() {\n if true {\n Print(1);\n}\nfn B() {\n Print(2 2);\n}\nfn Main() { }", &["sigue abierto"]),
+        ("fn A() {\n } }\nfn Main() {\n}", &["hay `}`"]),
+    ];
+    for (src, want) in cases {
+        let got = told(src);
+        assert!(got.len() == want.len() && got.iter().zip(*want).all(|(g, w)| g.contains(w)), "{src}\nse esperaba {want:?} y hay {got:#?}");
+    }
+}
+
+/// Lo que se intenta viniendo de otros lenguajes tiene una ayuda que dice cómo se escribe aquí.
+#[test]
+fn help_says_how() {
+    let cases: &[(&str, &str)] = &[
+        ("fn Main(){Print(\"a { b\");}", "`{{`"),
+        ("fn Main(){Print(\"font: {b: 1}\");}", "`{{`"),
+        ("fn Main(){Print(\"{}\");}", "`{{}}`"),
+        ("fn Main(){Print(\"\"\"a\"\"\");}", "text.Join"),
+        ("fn Main(){let a=1 | 2;}", "operaciones de bits"),
+        ("fn Main(){let a='b';}", "Scalars"),
+        ("fn Main(){let año=1;}", "sin acento"),
+        ("fn F(f:view fn(I64)->I64){} fn Main(){}", "F: Call(view I64) -> I64"),
+        ("fn Main(){while let Some(x)=y{}}", "None => { break; }"),
+        ("fn Main(){if let Some(x)=y{}}", "match valor"),
+        ("def Main(){}", "`fn`"),
+        ("trait A{type N;} fn F<T:A>(x:view T) where T.N:Copy{} fn Main(){}", "type Item: Order and Copy;"),
+        ("struct C<X>{x:X;} impl Iterator for C<X>{} fn Main(){}", "impl<X>"),
+        ("use std.map.Map; fn Main(){}", "no hace falta `use`"),
+        ("use std.math; fn Main(){Print(math.sqrt(1.0));}", "`Sqrt`"),
+        ("use std.math; fn Main(){Print(math.Tangente(1.0));}", "Atan2, Ceil"),
+        ("fn Main(){Print(\"a\".Chars());}", "Scalars"),
+        ("fn Main(){Print(\"a\".ToUper());}", "`ToUpper`"),
+        ("struct S{uno:I64;dos:I64;} fn Main(){Print(S(1,2).tres);}", "tiene: uno, dos"),
+        ("struct S{Uno:I64;} fn Main(){Print(S(1).uno);}", "`Uno`"),
+        ("struct S{uno:I64;} fn Main(){let s=S(1); Print(s.uno(2));}", "(s.uno)(…)"),
+        ("fn F(a:view I64,b:view String=\"\"){} fn Main(){F();}", "recibe (a: view I64, b: view String = …)"),
+        ("fn F(a:view I64){} fn Main(){F(1,2);}", "recibe (a: view I64)"),
+        ("struct S{uno:I64;dos:Bool;} fn Main(){let s=S(1);}", "recibe (uno: I64, dos: Bool)"),
+        ("enum E{A,B(I64)} fn Main(){match E.A{\"A\"=>{},_=>{}}}", "E.A, E.B(…)"),
+        ("fn Main(){var n=1; let f=fn(){n+=1;};}", "fn [edit n]"),
+        ("fn Main(){var xs=[1]; let f=fn(){edit xs.Push(1);};}", "fn [edit xs]"),
+        ("fn Main(){var xs=[1]; Print(edit xs.Pop().Or(1));}", "(edit xs.Pop(…))"),
+        ("fn Main(){var a=[1]; match a{b=>{a=[2];}}}", "después"),
+        ("fn Main(){Print(2.0 % 1.5);}", "math.Floor"),
+        ("trait A{fn F(self:view,n:view I64)->Bool;} struct S{x:I64;} impl A for S{fn F(self:view)->Bool{return true;}} fn Main(){}", "fn F(self: view, n: view I64) -> Bool"),
+        ("use std.parse; fn Main(){let a=parse.I64(\"1\")?;}", "app.Error"),
+    ];
+    let wrong: Vec<_> = cases.iter().filter(|(src, want)| !told(src).iter().any(|m| m.contains(want))).map(|(src, want)| format!("{src}\n  falta «{want}» en {:?}", told(src))).collect();
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
