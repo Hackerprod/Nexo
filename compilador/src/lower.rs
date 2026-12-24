@@ -1862,6 +1862,21 @@ impl<'c> Lower<'c> {
                 return self.method_call(x, n, ts, rest, e, want, mode, Some((tr, tt)));
             }
         }
+        // `T.Funcion()` de un trait que `T` promete, o de un tipo del lenguaje: `I64.FromJson(x)`.
+        if let ExprKind::Field(b, n) = &f.kind && let ExprKind::Name(x) = &b.kind && self.var(x).is_none() && (self.env.names.iter().any(|y| y.0 == *x) || builtin(x).is_some() && self.c.head(self.module, x).is_none()) && self.const_param(x).is_none() {
+            no_recv(self)?;
+            let t = self.ty(&Type { kind: TypeKind::Path(vec![Ident { name: x.clone(), span: b.span }], vec![]), span: b.span })?;
+            let Some((id, mut sol)) = self.find_method(t, n, None)? else { return self.err(n.span, "NX-E1402", format!("`{}` no tiene una función `{}`", self.n(t), n.name)); };
+            if self.c.fns[id].decl.params.first().is_some_and(|p| p.name.name == "self") { return self.err(n.span, "NX-E0111", format!("`{0}` actúa sobre un valor: llámala como `x.{0}(…)`", n.name)); }
+            self.c.note(self.file, n.span, Named::Item(Item::Fn(id)));
+            self.visible(id, n)?;
+            let key = (self.file, n.span.start, n.span.end);
+            if self.env.open { self.c.spoken.insert(key, id); }
+            let spoken = self.before(key).and_then(|_| self.c.spoken.get(&key).copied()).unwrap_or(id);
+            let known = sol.iter().take_while(|x| x.is_some()).count();
+            for (i, t) in ts.iter().enumerate() { let t = self.ty(t)?; if let Some(s) = sol.get_mut(known + i) { *s = Some(t); } else { return self.err(n.span, "NX-E0102", "sobran argumentos de tipo"); } }
+            return self.call_fn(id, spoken, sol, None, args, e, want);
+        }
         // `Tipo.Funcion()` declarada en un `extend`.
         if let ExprKind::Field(b, n) = &f.kind && let Some(Item::Adt(a)) = self.adt_of(b)? && self.c.step(self.module, Item::Adt(a), n)?.is_none() && let Some((id, _, _)) = self.c.static_method(self.module, a, &n.name) {
             no_recv(self)?;
@@ -2304,7 +2319,7 @@ impl<'c> Lower<'c> {
                         }
                         let a = args.iter().map(|t| self.n(*t)).collect::<Vec<_>>().join(", ");
                         let d = self.diag(s, "NX-E1501", format!("`{}` no implementa `{name}{}`", self.n(t), if a.is_empty() { String::new() } else { format!("<{a}>") }));
-                        return Err(match self.c.types.get(t) { Ty::Param(o, i) => d.help(format!("pide la capacidad en la firma: `<{}: {name}>`", self.c.owners[*o as usize].names[*i as usize])), _ => d });
+                        return Err(match self.c.types.get(t) { Ty::Param(o, i) => d.help(format!("pide la capacidad en la firma: `<{}: {name}>`", self.c.owners[*o as usize].names[*i as usize])), _ => match self.c.derivable(t, *tr) { Some(x) => d.help(format!("pon `@derive({name})` delante de `{x}`")), None => d } });
                     }
                     RBound::Call { params, ret, .. } => {
                         let p: Vec<_> = params.iter().map(|(m, t)| format!("{} {}", mode_name(*m), self.n(*t))).collect();

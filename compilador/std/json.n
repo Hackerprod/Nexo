@@ -1,10 +1,16 @@
 // JSON: leer y escribir. Los objetos recuerdan el orden de sus campos.
-@extern("text_byte_at") fn ByteAt(text: view String, at: view I64) -> I64;
-@extern("text_slice") fn Cut(text: view String, start: view I64, end: view I64) -> String;
-@extern("text_from_scalars") fn FromScalars(codes: view Array<I64>, out: edit String) -> I64;
-@extern("parse_i64") fn ParseI64(s: view String, out: edit I64) -> I64;
-@extern("parse_f64") fn ParseF64(s: view String, out: edit F64) -> I64;
-@extern("app_note") fn Note(message: view String, code: view I64) -> I64;
+@extern("text_byte_at")
+fn ByteAt(text: view String, at: view I64) -> I64;
+@extern("text_slice")
+fn Cut(text: view String, start: view I64, end: view I64) -> String;
+@extern("text_from_scalars")
+fn FromScalars(codes: view Array<I64>, out: edit String) -> I64;
+@extern("parse_i64")
+fn ParseI64(s: view String, out: edit I64) -> I64;
+@extern("parse_f64")
+fn ParseF64(s: view String, out: edit F64) -> I64;
+@extern("app_note")
+fn Note(message: view String, code: view I64) -> I64;
 
 pub enum Json {
     Null,
@@ -13,7 +19,7 @@ pub enum Json {
     Float(F64),
     Text(String),
     List(Array<Json>),
-    Object(Array<Entry<String, Json>>),
+    Object(Array<Entry<String, Json>>)
 }
 
 // Listas y objetos dentro de otros: más allá de esto es un error, para no agotar la memoria.
@@ -21,28 +27,508 @@ pub const MaxDepth: I64 = comptime 100;
 
 // Lo que se puede convertir a JSON. `@derive(JsonEncode)` lo escribe para un tipo propio:
 // un struct es un objeto con sus campos; una variante sin datos, su nombre.
-pub trait JsonEncode { fn ToJson(self: view) -> Json; }
-
-impl JsonEncode for Json { fn ToJson(self: view) -> Json { return self; } }
-impl JsonEncode for Bool { fn ToJson(self: view) -> Json { return Json.Bool(self); } }
-impl JsonEncode for I64 { fn ToJson(self: view) -> Json { return Json.Int(self); } }
-impl JsonEncode for F64 { fn ToJson(self: view) -> Json { return Json.Float(self); } }
-impl JsonEncode for String { fn ToJson(self: view) -> Json { return Json.Text(self); } }
-impl<T: JsonEncode> JsonEncode for Option<T> {
-    fn ToJson(self: view) -> Json { match self { Some(x) => { return x.ToJson(); }, None => { return Json.Null; } } }
+pub trait JsonEncode {
+    fn ToJson(self: view) -> Json;
 }
+
+impl JsonEncode for Json {
+    fn ToJson(self: view) -> Json {
+        return self;
+    }
+}
+
+impl JsonEncode for Bool {
+    fn ToJson(self: view) -> Json {
+        return Json.Bool(self);
+    }
+}
+
+impl JsonEncode for I64 {
+    fn ToJson(self: view) -> Json {
+        return Json.Int(self);
+    }
+}
+
+impl JsonEncode for F64 {
+    fn ToJson(self: view) -> Json {
+        return Json.Float(self);
+    }
+}
+
+impl JsonEncode for String {
+    fn ToJson(self: view) -> Json {
+        return Json.Text(self);
+    }
+}
+
+impl<T: JsonEncode> JsonEncode for Option<T> {
+    fn ToJson(self: view) -> Json {
+        match self {
+            Some(x) => {
+                return x.ToJson();
+            },
+            None => {
+                return Json.Null;
+            }
+        }
+    }
+}
+
 impl<T: JsonEncode> JsonEncode for Array<T> {
     fn ToJson(self: view) -> Json {
         var items: Array<Json> = [];
-        for x in self { Push(edit items, x.ToJson()); }
+        for x in self {
+            Push(edit items, x.ToJson());
+        }
         return Json.List(move items);
     }
 }
+
 impl<V: JsonEncode and Copy> JsonEncode for Map<String, V> {
     fn ToJson(self: view) -> Json {
         var fields: Array<Entry<String, Json>> = [];
-        for e in self.Entries() { Push(edit fields, Field(e.Key, e.Value)); }
+        for e in self.Entries() {
+            Push(edit fields, Field(e.Key, e.Value));
+        }
         return Json.Object(move fields);
+    }
+}
+
+impl JsonEncode for I8 {
+    fn ToJson(self: view) -> Json {
+        return Json.Int(I64(self));
+    }
+}
+
+impl JsonEncode for I16 {
+    fn ToJson(self: view) -> Json {
+        return Json.Int(I64(self));
+    }
+}
+
+impl JsonEncode for I32 {
+    fn ToJson(self: view) -> Json {
+        return Json.Int(I64(self));
+    }
+}
+
+impl JsonEncode for U8 {
+    fn ToJson(self: view) -> Json {
+        return Json.Int(I64(self));
+    }
+}
+
+impl JsonEncode for U16 {
+    fn ToJson(self: view) -> Json {
+        return Json.Int(I64(self));
+    }
+}
+
+impl JsonEncode for U32 {
+    fn ToJson(self: view) -> Json {
+        return Json.Int(I64(self));
+    }
+}
+
+impl JsonEncode for F32 {
+    fn ToJson(self: view) -> Json {
+        return Json.Float(F64(self));
+    }
+}
+
+// Lo que se puede leer de un JSON. `@derive(JsonDecode)` lo escribe para un tipo propio, y con eso
+// `json.Decode<Tipo>(texto)` lo lee entero. A mano, para comprobar algo más:
+// `return Err(json.Wrong("la edad no puede ser negativa"));`.
+pub trait JsonDecode {
+    fn FromJson(value: view Json) -> Result<Self, DecodeError>;
+    // Lo que vale un campo que no está. Sin valor, falta y es un error.
+    fn Absent() -> Option<Self> {
+        return None;
+    }
+}
+
+// Qué no encaja y en qué sitio del documento: `clientes[2].edad`.
+@derive(Format)
+pub struct DecodeError {
+    pub Message: String;
+    pub Path: String;
+}
+
+// Un error en el valor que se está leyendo. Quien lo contiene añade el sitio.
+pub fn Wrong(message: view String) -> DecodeError {
+    return DecodeError(message, "");
+}
+
+extend DecodeError {
+    // El mismo error, visto desde fuera de `step`: `.campo` o `[3]`.
+    pub fn Inside(self: view, step: view String) -> DecodeError {
+        return DecodeError(self.Message, "{step}{self.Path}");
+    }
+    pub fn Text(self: view) -> String {
+        if self.Path == "" {
+            return self.Message;
+        }
+        return "{if self.Path.StartsWith(".") then Cut(self.Path, 1, self.Path.ByteLen()) else self.Path}: {self.Message}";
+    }
+}
+
+fn Kind(value: view Json) -> String {
+    match value {
+        Json.Null => {
+            return "null";
+        },
+        Json.Bool(x) => {
+            return "{x}";
+        },
+        Json.Int(x) => {
+            return "{x}";
+        },
+        Json.Float(x) => {
+            return "{x}";
+        },
+        Json.Text(_) => {
+            return "un texto";
+        },
+        Json.List(_) => {
+            return "una lista";
+        },
+        Json.Object(_) => {
+            return "un objeto";
+        }
+    }
+}
+
+fn Expected(what: view String, value: view Json) -> DecodeError {
+    return Wrong("se esperaba {what} y hay {Kind(value)}");
+}
+
+fn Whole(value: view Json, low: view I64, high: view I64) -> Result<I64, DecodeError> {
+    match value {
+        Json.Int(x) => {
+            if x < low or x > high {
+                return Err(Wrong("{x} no está entre {low} y {high}"));
+            }
+            return Ok(x);
+        },
+        _ => {
+            return Err(Expected("un entero", value));
+        }
+    }
+}
+
+impl JsonDecode for Json {
+    fn FromJson(value: view Json) -> Result<Json, DecodeError> {
+        return Ok(value);
+    }
+}
+
+impl JsonDecode for Bool {
+    fn FromJson(value: view Json) -> Result<Bool, DecodeError> {
+        match value {
+            Json.Bool(x) => {
+                return Ok(x);
+            },
+            _ => {
+                return Err(Expected("true o false", value));
+            }
+        }
+    }
+}
+
+impl JsonDecode for String {
+    fn FromJson(value: view Json) -> Result<String, DecodeError> {
+        match value {
+            Json.Text(x) => {
+                return Ok(x);
+            },
+            _ => {
+                return Err(Expected("un texto", value));
+            }
+        }
+    }
+}
+
+impl JsonDecode for F64 {
+    fn FromJson(value: view Json) -> Result<F64, DecodeError> {
+        match value {
+            Json.Float(x) => {
+                return Ok(x);
+            },
+            Json.Int(x) => {
+                return Ok(F64(x));
+            },
+            _ => {
+                return Err(Expected("un número", value));
+            }
+        }
+    }
+}
+
+impl JsonDecode for F32 {
+    fn FromJson(value: view Json) -> Result<F32, DecodeError> {
+        let x = F32(F64.FromJson(value)?);
+        if x - x != 0.0 {
+            return Err(Wrong("{Kind(value)} es demasiado grande para F32"));
+        }
+        return Ok(x);
+    }
+}
+
+impl JsonDecode for I64 {
+    fn FromJson(value: view Json) -> Result<I64, DecodeError> {
+        match value {
+            Json.Int(x) => {
+                return Ok(x);
+            },
+            _ => {
+                return Err(Expected("un entero", value));
+            }
+        }
+    }
+}
+
+impl JsonDecode for I8 {
+    fn FromJson(value: view Json) -> Result<I8, DecodeError> {
+        return Ok(I8(Whole(value, -128, 127)?));
+    }
+}
+
+impl JsonDecode for I16 {
+    fn FromJson(value: view Json) -> Result<I16, DecodeError> {
+        return Ok(I16(Whole(value, -32768, 32767)?));
+    }
+}
+
+impl JsonDecode for I32 {
+    fn FromJson(value: view Json) -> Result<I32, DecodeError> {
+        return Ok(I32(Whole(value, -2147483648, 2147483647)?));
+    }
+}
+
+impl JsonDecode for U8 {
+    fn FromJson(value: view Json) -> Result<U8, DecodeError> {
+        return Ok(U8(Whole(value, 0, 255)?));
+    }
+}
+
+impl JsonDecode for U16 {
+    fn FromJson(value: view Json) -> Result<U16, DecodeError> {
+        return Ok(U16(Whole(value, 0, 65535)?));
+    }
+}
+
+impl JsonDecode for U32 {
+    fn FromJson(value: view Json) -> Result<U32, DecodeError> {
+        return Ok(U32(Whole(value, 0, 4294967295)?));
+    }
+}
+
+// `null` y un campo que no está son None.
+impl<T: JsonDecode> JsonDecode for Option<T> {
+    fn FromJson(value: view Json) -> Result<Option<T>, DecodeError> {
+        if value.IsNull() {
+            return Ok(None);
+        }
+        return Ok(Some(T.FromJson(value)?));
+    }
+    fn Absent() -> Option<Option<T>> {
+        return Some(None);
+    }
+}
+
+impl<T: JsonDecode> JsonDecode for Array<T> {
+    fn FromJson(value: view Json) -> Result<Array<T>, DecodeError> {
+        match value {
+            Json.List(items) => {
+                var out: Array<T> = [];
+                for i in 0..<Len(items) {
+                    match T.FromJson(items[i]) {
+                        Ok(move x) => {
+                            Push(edit out, move x);
+                        },
+                        Err(e) => {
+                            return Err(e.Inside("[{i}]"));
+                        }
+                    }
+                }
+                return Ok(move out);
+            },
+            _ => {
+                return Err(Expected("una lista", value));
+            }
+        }
+    }
+}
+
+impl<V: JsonDecode> JsonDecode for Map<String, V> {
+    fn FromJson(value: view Json) -> Result<Map<String, V>, DecodeError> {
+        match value {
+            Json.Object(fields) => {
+                var out: Map<String, V> = NewMap();
+                for f in fields {
+                    if out.Has(f.Key) {
+                        return Err(Wrong("el campo `{f.Key}` está dos veces"));
+                    }
+                    match V.FromJson(f.Value) {
+                        Ok(move x) => {
+                            edit out.Set(f.Key, move x);
+                        },
+                        Err(e) => {
+                            return Err(e.Inside(".{f.Key}"));
+                        }
+                    }
+                }
+                return Ok(move out);
+            },
+            _ => {
+                return Err(Expected("un objeto", value));
+            }
+        }
+    }
+}
+
+// Lee un documento como un valor de tipo T: `json.Decode<Config>(texto)?`. Falla con -9401 si está mal
+// escrito, -9403 si anida demasiado, -9404 si no encaja en el tipo y -9405 si pasa de `maxBytes`;
+// `app.Report` dice qué campo es. Los campos que T no tiene se ignoran, y uno repetido es un error.
+pub fn Decode<T: JsonDecode>(text: view String, maxBytes: view I64 = 16777216) -> Result<T, I64> {
+    if text.ByteLen() > maxBytes {
+        return Err(Note("ocupa {text.ByteLen()} bytes y el límite es {maxBytes}", -9405));
+    }
+    return As<T>(Parse(text)?);
+}
+
+// Un documento ya leído, o una parte, como un valor de tipo T.
+pub fn As<T: JsonDecode>(value: view Json) -> Result<T, I64> {
+    match T.FromJson(value) {
+        Ok(move x) => {
+            return Ok(move x);
+        },
+        Err(e) => {
+            return Err(Note(e.Text(), -9404));
+        }
+    }
+}
+
+// Lo que usa `@derive(JsonDecode)`; sirve también para leer un campo a mano.
+pub fn CheckObject(value: view Json) -> Result<(), DecodeError> {
+    match value {
+        Json.Object(_) => {
+            return Ok(());
+        },
+        _ => {
+            return Err(Expected("un objeto", value));
+        }
+    }
+}
+
+// El campo `name` de un objeto.
+pub fn Take<T: JsonDecode>(value: view Json, name: view String) -> Result<T, DecodeError> {
+    match value {
+        Json.Object(fields) => {
+            var at = -1;
+            for i in 0..<Len(fields) {
+                if fields[i].Key != name {
+                    continue;
+                }
+                if at >= 0 {
+                    return Err(Wrong("el campo `{name}` está dos veces"));
+                }
+                at = i;
+            }
+            if at < 0 {
+                match T.Absent() {
+                    Some(move x) => {
+                        return Ok(move x);
+                    },
+                    None => {
+                        return Err(Wrong("falta el campo `{name}`"));
+                    }
+                }
+            }
+            match T.FromJson(fields[at].Value) {
+                Ok(move x) => {
+                    return Ok(move x);
+                },
+                Err(e) => {
+                    return Err(e.Inside(".{name}"));
+                }
+            }
+        },
+        _ => {
+            return Err(Expected("un objeto", value));
+        }
+    }
+}
+
+// El nombre de la variante: "Punto" o la única clave de {"Radio":5}.
+pub fn Variant(value: view Json) -> Result<String, DecodeError> {
+    match value {
+        Json.Text(x) => {
+            return Ok(x);
+        },
+        Json.Object(fields) => {
+            if Len(fields) == 1 {
+                return Ok(fields[0].Key);
+            }
+            return Err(Wrong("se esperaba un objeto con un solo campo, el nombre de la variante, y tiene {Len(fields)}"));
+        },
+        _ => {
+            return Err(Expected("el nombre de una variante", value));
+        }
+    }
+}
+
+pub fn UnknownVariant(name: view String, all: view String) -> DecodeError {
+    return Wrong("no existe la variante `{name}`; existen: {all}");
+}
+
+// ¿Lleva `name` los datos que tiene que llevar?
+pub fn CheckData(value: view Json, name: view String, count: view I64) -> Result<(), DecodeError> {
+    match value {
+        Json.Object(fields) => {
+            if count == 0 {
+                return Err(Wrong("`{name}` no lleva datos: se escribe \"{name}\""));
+            }
+            if count == 1 {
+                return Ok(());
+            }
+            match fields[0].Value {
+                Json.List(items) => {
+                    if Len(items) == count {
+                        return Ok(());
+                    }
+                    return Err(Wrong("`{name}` lleva {count} datos y hay {Len(items)}"));
+                },
+                _ => {
+                    return Err(Expected("una lista con los {count} datos de `{name}`", fields[0].Value));
+                }
+            }
+        },
+        _ => {
+            if count == 0 {
+                return Ok(());
+            }
+            return Err(Wrong("`{name}` lleva datos: se escribe {{\"{name}\":…}}"));
+        }
+    }
+}
+
+pub fn TakeData<T: JsonDecode>(value: view Json, index: view I64, count: view I64) -> Result<T, DecodeError> {
+    match value {
+        Json.Object(fields) => {
+            let step = if count == 1 then ".{fields[0].Key}" else ".{fields[0].Key}[{index}]";
+            match T.FromJson(if count == 1 then fields[0].Value else fields[0].Value.At(index)) {
+                Ok(move x) => {
+                    return Ok(move x);
+                },
+                Err(e) => {
+                    return Err(e.Inside(step));
+                }
+            }
+        },
+        _ => {
+            return Err(Expected("un objeto", value));
+        }
     }
 }
 
@@ -57,6 +543,7 @@ pub fn Encode<T: JsonEncode>(value: view T) -> Result<String, I64> {
     Write(value.ToJson(), edit out, "", 0)?;
     return Ok(move out);
 }
+
 // Con saltos de línea y dos espacios por nivel.
 pub fn EncodePretty<T: JsonEncode>(value: view T) -> Result<String, I64> {
     var out = "";
@@ -70,7 +557,9 @@ pub fn Parse(text: view String) -> Result<Json, I64> {
     var p = Parser(text, text.ByteLen(), 0);
     let value = edit p.Value(0)?;
     edit p.Space();
-    if p.at < p.size { return Err(p.Fail("sobra texto")); }
+    if p.at < p.size {
+        return Err(p.Fail("sobra texto"));
+    }
     return Ok(move value);
 }
 
@@ -87,72 +576,164 @@ extend Json {
             Json.Object(fields) => {
                 var i = Len(fields) - 1;
                 while i >= 0 {
-                    if fields[i].Key == name { return fields[i].Value; }
+                    if fields[i].Key == name {
+                        return fields[i].Value;
+                    }
                     i -= 1;
                 }
                 return Json.Null;
             },
-            _ => { return Json.Null; }
+            _ => {
+                return Json.Null;
+            }
         }
     }
     pub fn At(self: view, index: view I64) -> Json {
         match self {
             Json.List(items) => {
-                if index < 0 or index >= Len(items) { return Json.Null; }
+                if index < 0 or index >= Len(items) {
+                    return Json.Null;
+                }
                 return items[index];
             },
-            _ => { return Json.Null; }
+            _ => {
+                return Json.Null;
+            }
         }
     }
-    pub fn IsNull(self: view) -> Bool { match self { Json.Null => { return true; }, _ => { return false; } } }
+    pub fn IsNull(self: view) -> Bool {
+        match self {
+            Json.Null => {
+                return true;
+            },
+            _ => {
+                return false;
+            }
+        }
+    }
 
     // El valor, o None si es de otro tipo.
-    pub fn AsBool(self: view) -> Option<Bool> { match self { Json.Bool(x) => { return Some(x); }, _ => { return None; } } }
-    pub fn AsInt(self: view) -> Option<I64> { match self { Json.Int(x) => { return Some(x); }, _ => { return None; } } }
+    pub fn AsBool(self: view) -> Option<Bool> {
+        match self {
+            Json.Bool(x) => {
+                return Some(x);
+            },
+            _ => {
+                return None;
+            }
+        }
+    }
+    pub fn AsInt(self: view) -> Option<I64> {
+        match self {
+            Json.Int(x) => {
+                return Some(x);
+            },
+            _ => {
+                return None;
+            }
+        }
+    }
     // También un Int.
     pub fn AsFloat(self: view) -> Option<F64> {
-        match self { Json.Float(x) => { return Some(x); }, Json.Int(x) => { return Some(F64(x)); }, _ => { return None; } }
+        match self {
+            Json.Float(x) => {
+                return Some(x);
+            },
+            Json.Int(x) => {
+                return Some(F64(x));
+            },
+            _ => {
+                return None;
+            }
+        }
     }
-    pub fn AsText(self: view) -> Option<String> { match self { Json.Text(x) => { return Some(x); }, _ => { return None; } } }
+    pub fn AsText(self: view) -> Option<String> {
+        match self {
+            Json.Text(x) => {
+                return Some(x);
+            },
+            _ => {
+                return None;
+            }
+        }
+    }
     // Vacíos si es de otro tipo.
-    pub fn Items(self: view) -> Array<Json> { match self { Json.List(x) => { return x; }, _ => { return []; } } }
-    pub fn Fields(self: view) -> Array<Entry<String, Json>> { match self { Json.Object(x) => { return x; }, _ => { return []; } } }
+    pub fn Items(self: view) -> Array<Json> {
+        match self {
+            Json.List(x) => {
+                return x;
+            },
+            _ => {
+                return [];
+            }
+        }
+    }
+    pub fn Fields(self: view) -> Array<Entry<String, Json>> {
+        match self {
+            Json.Object(x) => {
+                return x;
+            },
+            _ => {
+                return [];
+            }
+        }
+    }
 }
 
 // `line` es "" en compacto; si no, el salto de línea con la sangría del nivel actual.
 fn Write(value: view Json, out: edit String, line: view String, depth: view I64) -> Result<(), I64> {
-    if depth > MaxDepth { return Err(-9403); }
+    if depth > MaxDepth {
+        return Err(-9403);
+    }
     match value {
-        Json.Null => { edit out.Append("null"); },
-        Json.Bool(x) => { edit out.Append("{x}"); },
-        Json.Int(x) => { edit out.Append("{x}"); },
-        Json.Float(x) => {
-            if x - x != 0.0 { return Err(-9402); }
+        Json.Null => {
+            edit out.Append("null");
+        },
+        Json.Bool(x) => {
             edit out.Append("{x}");
         },
-        Json.Text(x) => { Quote(x, edit out); },
+        Json.Int(x) => {
+            edit out.Append("{x}");
+        },
+        Json.Float(x) => {
+            if x - x != 0.0 {
+                return Err(-9402);
+            }
+            edit out.Append("{x}");
+        },
+        Json.Text(x) => {
+            Quote(x, edit out);
+        },
         Json.List(items) => {
             let inner = if line == "" then "" else "{line}  ";
             edit out.Append("[");
             for i in 0..<Len(items) {
-                if i > 0 { edit out.Append(","); }
+                if i > 0 {
+                    edit out.Append(",");
+                }
                 edit out.Append(inner);
                 Write(items[i], edit out, inner, depth + 1)?;
             }
-            if Len(items) > 0 { edit out.Append(line); }
+            if Len(items) > 0 {
+                edit out.Append(line);
+            }
             edit out.Append("]");
         },
         Json.Object(fields) => {
             let inner = if line == "" then "" else "{line}  ";
             edit out.Append("{{");
             for i in 0..<Len(fields) {
-                if i > 0 { edit out.Append(","); }
+                if i > 0 {
+                    edit out.Append(",");
+                }
                 edit out.Append(inner);
                 Quote(fields[i].Key, edit out);
                 edit out.Append(if line == "" then ":" else ": ");
                 Write(fields[i].Value, edit out, inner, depth + 1)?;
             }
-            if Len(fields) > 0 { edit out.Append(line); }
+            if Len(fields) > 0 {
+                edit out.Append(line);
+            }
             edit out.Append("}}");
         }
     }
@@ -169,12 +750,17 @@ fn Quote(text: view String, out: edit String) {
             edit out.Append(Cut(text, start, i));
             edit out.Append("\\");
             start = i + 1;
-            if b == 34 { edit out.Append("\""); }
-            else if b == 92 { edit out.Append("\\"); }
-            else if b == 10 { edit out.Append("n"); }
-            else if b == 13 { edit out.Append("r"); }
-            else if b == 9 { edit out.Append("t"); }
-            else {
+            if b == 34 {
+                edit out.Append("\"");
+            } else if b == 92 {
+                edit out.Append("\\");
+            } else if b == 10 {
+                edit out.Append("n");
+            } else if b == 13 {
+                edit out.Append("r");
+            } else if b == 9 {
+                edit out.Append("t");
+            } else {
                 let digits = "0123456789abcdef";
                 edit out.Append("u00");
                 edit out.Append(Cut(digits, b / 16, b / 16 + 1));
@@ -193,7 +779,9 @@ struct Parser {
 }
 
 extend Parser {
-    fn Peek(self: view) -> I64 { return ByteAt(self.text, self.at); }
+    fn Peek(self: view) -> I64 {
+        return ByteAt(self.text, self.at);
+    }
 
     fn Fail(self: view, what: view String) -> I64 {
         let before = Cut(self.text, 0, self.at);
@@ -205,14 +793,18 @@ extend Parser {
     fn Space(self: edit) {
         while true {
             let b = self.Peek();
-            if b != 32 and b != 10 and b != 13 and b != 9 { return; }
+            if b != 32 and b != 10 and b != 13 and b != 9 {
+                return;
+            }
             self.at += 1;
         }
     }
 
     fn Word(self: edit, word: view String, value: view Json) -> Result<Json, I64> {
         let end = self.at + word.ByteLen();
-        if end > self.size or Cut(self.text, self.at, end) != word { return Err(self.Fail("valor desconocido")); }
+        if end > self.size or Cut(self.text, self.at, end) != word {
+            return Err(self.Fail("valor desconocido"));
+        }
         self.at = end;
         return Ok(value);
     }
@@ -220,67 +812,107 @@ extend Parser {
     fn Value(self: edit, depth: view I64) -> Result<Json, I64> {
         edit self.Space();
         let b = self.Peek();
-        if b == 34 { return Ok(Json.Text(edit self.Text()?)); }
-        if b == 45 or b >= 48 and b <= 57 { return edit self.Number(); }
+        if b == 34 {
+            return Ok(Json.Text(edit self.Text()?));
+        }
+        if b == 45 or b >= 48 and b <= 57 {
+            return edit self.Number();
+        }
         if b == 123 or b == 91 {
-            if depth >= MaxDepth { return Err(-9403); }
+            if depth >= MaxDepth {
+                return Err(-9403);
+            }
             self.at += 1;
-            if b == 91 { return edit self.List(depth + 1); }
+            if b == 91 {
+                return edit self.List(depth + 1);
+            }
             return edit self.Object(depth + 1);
         }
-        if b == 116 { return edit self.Word("true", Json.Bool(true)); }
-        if b == 102 { return edit self.Word("false", Json.Bool(false)); }
-        if b == 110 { return edit self.Word("null", Json.Null); }
+        if b == 116 {
+            return edit self.Word("true", Json.Bool(true));
+        }
+        if b == 102 {
+            return edit self.Word("false", Json.Bool(false));
+        }
+        if b == 110 {
+            return edit self.Word("null", Json.Null);
+        }
         return Err(self.Fail(if b < 0 then "falta un valor" else "se esperaba un valor"));
     }
 
     fn List(self: edit, depth: view I64) -> Result<Json, I64> {
         var items: Array<Json> = [];
         edit self.Space();
-        if self.Peek() == 93 { self.at += 1; return Ok(Json.List(move items)); }
+        if self.Peek() == 93 {
+            self.at += 1;
+            return Ok(Json.List(move items));
+        }
         while true {
             Push(edit items, edit self.Value(depth)?);
             edit self.Space();
             let b = self.Peek();
-            if b != 44 and b != 93 { return Err(self.Fail("se esperaba `,` o `]`")); }
+            if b != 44 and b != 93 {
+                return Err(self.Fail("se esperaba `,` o `]`"));
+            }
             self.at += 1;
-            if b == 93 { return Ok(Json.List(move items)); }
+            if b == 93 {
+                return Ok(Json.List(move items));
+            }
         }
     }
 
     fn Object(self: edit, depth: view I64) -> Result<Json, I64> {
         var fields: Array<Entry<String, Json>> = [];
         edit self.Space();
-        if self.Peek() == 125 { self.at += 1; return Ok(Json.Object(move fields)); }
+        if self.Peek() == 125 {
+            self.at += 1;
+            return Ok(Json.Object(move fields));
+        }
         while true {
             edit self.Space();
-            if self.Peek() != 34 { return Err(self.Fail("se esperaba el nombre de un campo entre comillas")); }
+            if self.Peek() != 34 {
+                return Err(self.Fail("se esperaba el nombre de un campo entre comillas"));
+            }
             let name = edit self.Text()?;
             edit self.Space();
-            if self.Peek() != 58 { return Err(self.Fail("se esperaba `:`")); }
+            if self.Peek() != 58 {
+                return Err(self.Fail("se esperaba `:`"));
+            }
             self.at += 1;
             Push(edit fields, Entry(move name, edit self.Value(depth)?));
             edit self.Space();
             let b = self.Peek();
-            if b != 44 and b != 125 { return Err(self.Fail("se esperaba `,` o `}}`")); }
+            if b != 44 and b != 125 {
+                return Err(self.Fail("se esperaba `,` o `}}`"));
+            }
             self.at += 1;
-            if b == 125 { return Ok(Json.Object(move fields)); }
+            if b == 125 {
+                return Ok(Json.Object(move fields));
+            }
         }
     }
 
     fn Digits(self: edit) -> Result<(), I64> {
         let start = self.at;
-        while self.Peek() >= 48 and self.Peek() <= 57 { self.at += 1; }
-        if self.at == start { return Err(self.Fail("se esperaba una cifra")); }
+        while self.Peek() >= 48 and self.Peek() <= 57 {
+            self.at += 1;
+        }
+        if self.at == start {
+            return Err(self.Fail("se esperaba una cifra"));
+        }
         return Ok(());
     }
 
     fn Number(self: edit) -> Result<Json, I64> {
         let start = self.at;
-        if self.Peek() == 45 { self.at += 1; }
+        if self.Peek() == 45 {
+            self.at += 1;
+        }
         let first = self.at;
         edit self.Digits()?;
-        if ByteAt(self.text, first) == 48 and self.at > first + 1 { return Err(self.Fail("un número no empieza por 0")); }
+        if ByteAt(self.text, first) == 48 and self.at > first + 1 {
+            return Err(self.Fail("un número no empieza por 0"));
+        }
         var whole = true;
         if self.Peek() == 46 {
             whole = false;
@@ -290,14 +922,20 @@ extend Parser {
         if self.Peek() == 101 or self.Peek() == 69 {
             whole = false;
             self.at += 1;
-            if self.Peek() == 43 or self.Peek() == 45 { self.at += 1; }
+            if self.Peek() == 43 or self.Peek() == 45 {
+                self.at += 1;
+            }
             edit self.Digits()?;
         }
         let digits = Cut(self.text, start, self.at);
         var n = 0;
-        if whole and ParseI64(digits, edit n) == 0 { return Ok(Json.Int(n)); }
+        if whole and ParseI64(digits, edit n) == 0 {
+            return Ok(Json.Int(n));
+        }
         var x = 0.0;
-        if ParseF64(digits, edit x) != 0 { return Err(self.Fail("el número es demasiado grande")); }
+        if ParseF64(digits, edit x) != 0 {
+            return Err(self.Fail("el número es demasiado grande"));
+        }
         return Ok(Json.Float(x));
     }
 
@@ -307,11 +945,18 @@ extend Parser {
         var start = self.at;
         while true {
             let b = self.Peek();
-            if b < 32 { return Err(self.Fail(if b < 0 then "falta cerrar las comillas" else "carácter de control dentro del texto")); }
-            if b != 34 and b != 92 { self.at += 1; continue; }
+            if b < 32 {
+                return Err(self.Fail(if b < 0 then "falta cerrar las comillas" else "carácter de control dentro del texto"));
+            }
+            if b != 34 and b != 92 {
+                self.at += 1;
+                continue;
+            }
             edit out.Append(Cut(self.text, start, self.at));
             self.at += 1;
-            if b == 34 { return Ok(move out); }
+            if b == 34 {
+                return Ok(move out);
+            }
             edit self.Escape(edit out)?;
             start = self.at;
         }
@@ -321,22 +966,44 @@ extend Parser {
         let b = self.Peek();
         self.at += 1;
         match b {
-            34 => { edit out.Append("\""); },
-            92 => { edit out.Append("\\"); },
-            47 => { edit out.Append("/"); },
-            110 => { edit out.Append("\n"); },
-            114 => { edit out.Append("\r"); },
-            116 => { edit out.Append("\t"); },
-            98 => { return edit self.Scalar(8, edit out); },
-            102 => { return edit self.Scalar(12, edit out); },
+            34 => {
+                edit out.Append("\"");
+            },
+            92 => {
+                edit out.Append("\\");
+            },
+            47 => {
+                edit out.Append("/");
+            },
+            110 => {
+                edit out.Append("\n");
+            },
+            114 => {
+                edit out.Append("\r");
+            },
+            116 => {
+                edit out.Append("\t");
+            },
+            98 => {
+                return edit self.Scalar(8, edit out);
+            },
+            102 => {
+                return edit self.Scalar(12, edit out);
+            },
             117 => {
                 let high = edit self.Hex()?;
-                if high < 55296 or high > 56319 { return edit self.Scalar(high, edit out); }
+                if high < 55296 or high > 56319 {
+                    return edit self.Scalar(high, edit out);
+                }
                 // Los caracteres fuera del plano básico van en dos mitades.
-                if self.Peek() != 92 or ByteAt(self.text, self.at + 1) != 117 { return Err(self.Fail("falta la otra mitad del carácter")); }
+                if self.Peek() != 92 or ByteAt(self.text, self.at + 1) != 117 {
+                    return Err(self.Fail("falta la otra mitad del carácter"));
+                }
                 self.at += 2;
                 let low = edit self.Hex()?;
-                if low < 56320 or low > 57343 { return Err(self.Fail("falta la otra mitad del carácter")); }
+                if low < 56320 or low > 57343 {
+                    return Err(self.Fail("falta la otra mitad del carácter"));
+                }
                 return edit self.Scalar(65536 + (high - 55296) * 1024 + low - 56320, edit out);
             },
             _ => {
@@ -349,7 +1016,9 @@ extend Parser {
 
     fn Scalar(self: view, code: view I64, out: edit String) -> Result<(), I64> {
         var c = "";
-        if FromScalars([code], edit c) != 0 { return Err(self.Fail("carácter no válido")); }
+        if FromScalars([code], edit c) != 0 {
+            return Err(self.Fail("carácter no válido"));
+        }
         edit out.Append(c);
         return Ok(());
     }
@@ -359,10 +1028,18 @@ extend Parser {
         for _ in 0..<4 {
             let b = self.Peek();
             var digit = -1;
-            if b >= 48 and b <= 57 { digit = b - 48; }
-            if b >= 97 and b <= 102 { digit = b - 87; }
-            if b >= 65 and b <= 70 { digit = b - 55; }
-            if digit < 0 { return Err(self.Fail("se esperaban cuatro cifras hexadecimales")); }
+            if b >= 48 and b <= 57 {
+                digit = b - 48;
+            }
+            if b >= 97 and b <= 102 {
+                digit = b - 87;
+            }
+            if b >= 65 and b <= 70 {
+                digit = b - 55;
+            }
+            if digit < 0 {
+                return Err(self.Fail("se esperaban cuatro cifras hexadecimales"));
+            }
             n = n * 16 + digit;
             self.at += 1;
         }

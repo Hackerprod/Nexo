@@ -1,0 +1,25 @@
+// D03, T20. Leer comprueba el rango de cada número, las claves repetidas, el tamaño y la profundidad.
+//> [1]: 256 no está entre 0 y 255
+//> [0]: -1 no está entre 0 y 255
+//> [0]: se esperaba un entero y hay 1.5
+//> [0]: se esperaba un entero y hay null
+//> [0]: 1e300 es demasiado grande para F32
+//> el campo `a` está dos veces
+//> el campo `a` está dos veces
+//> el JSON es demasiado grande: ocupa 6 bytes y el límite es 3 (-9405)
+//> demasiadas listas u objetos anidados (-9403)
+//> JSON mal escrito: línea 1, columna 2: falta un valor (-9401)
+use std.app;
+use std.json;
+@derive(JsonDecode)
+struct S { a: I64 }
+fn Leer<T: json.JsonDecode>(texto: view String) {
+    match T.FromJson(json.Parse(texto).Or(json.Json.Null)) { Ok(_) => { Print("bien"); }, Err(e) => { Print(e.Text()); } }
+}
+fn Main() {
+    Leer<Array<U8>>("[255,256]"); Leer<Array<U8>>("[-1]"); Leer<Array<U8>>("[1.5]"); Leer<Array<U8>>("[null]"); Leer<Array<F32>>("[1e300]");
+    Leer<S>("{{\"a\":1,\"a\":1}}"); Leer<Map<String, I64>>("{{\"a\":1,\"a\":1}}");
+    match json.Decode<I64>("123456", maxBytes: 3) { Ok(_) => { }, Err(e) => { Print(app.Report(e)); } }
+    match json.Decode<json.Json>("[".Repeat(5000)) { Ok(_) => { }, Err(e) => { Print(app.Report(e)); } }
+    match json.Decode<json.Json>("[") { Ok(_) => { }, Err(e) => { Print(app.Report(e)); } }
+}

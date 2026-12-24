@@ -28,6 +28,11 @@
 - `dyn Trait`: un tipo en el que cabe cualquier valor que cumpla el trait. `Array<dyn Pago>` guarda juntos tipos distintos,
   `view dyn Pago` presta cualquiera sin copiarlo y `dyn (Call(view I64) -> I64)` guarda funciones. No reserva memoria. Está en
   `GUIA.md`, «Valores de tipos distintos juntos».
+- `@derive(JsonDecode)` y `json.Decode<Cliente>(texto)`: un JSON se lee directamente como un tipo tuyo, con sus tipos y rangos
+  comprobados, y el error dice el sitio: `clientes[2].edad: 300 no está entre 0 y 255`. Los enteros pequeños y `F32` se
+  escriben también. Está en `GUIA.md`, «JSON y red».
+- `nexo check programa.n --expand` enseña el código que escribe cada `@derive` de JSON, listo para copiar y cambiar.
+- Las funciones de un trait que no actúan sobre un valor se llaman por el tipo: `T.Nuevo()` y `I64.FromJson(dato)`.
 - Imprimir un struct, un enum o una lista ya no reserva memoria. Usar una constante de texto, tampoco, y `no_alloc` lo sabe.
 
 Los programas sin `nexo.toml` no cambian en nada.

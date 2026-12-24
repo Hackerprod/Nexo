@@ -109,7 +109,7 @@ fn observed(ast: &[Decl]) -> HashMap<u32, String> {
         match d {
             Decl::Adt(a) => {
                 let has = |n: &str| a.derives.iter().any(|d| d.name == n);
-                let why = |json: bool| match (has("Format"), json && has("JsonEncode")) {
+                let why = |json: bool| match (has("Format"), json && (has("JsonEncode") || has("JsonDecode"))) {
                     (true, true) => Some("sale al mostrar el valor y en su JSON"),
                     (true, false) => Some("sale al mostrar el valor"),
                     (false, true) => Some("sale en su JSON"),

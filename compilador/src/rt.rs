@@ -87,6 +87,8 @@ pub mod code {
             -9401 => "JSON mal escrito",
             -9402 => "JSON no admite números infinitos ni NaN",
             -9403 => "demasiadas listas u objetos anidados",
+            -9404 => "el JSON no encaja en el tipo que se pide",
+            -9405 => "el JSON es demasiado grande",
             BAD_ADDRESS => "la dirección tiene que ser `equipo:puerto`",
             NO_HOST => "no se encuentra el equipo",
             REFUSED => "nadie atiende en esa dirección",

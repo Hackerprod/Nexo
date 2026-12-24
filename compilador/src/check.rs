@@ -210,6 +210,8 @@ pub struct Checker {
     /// Por dónde empieza el programa, si no es `Main`.
     pub entry: Option<F>,
     pub special: Special,
+    /// Lo que han escrito los `@derive`.
+    pub derived: Vec<crate::derive::Expansion>,
     /// Ya se repartieron las tablas en columnas: los campos de una son esos.
     pub physical: bool,
     /// El nombre de cada región abierta en el programa, por su número.
@@ -295,6 +297,14 @@ pub fn compile_costs(path: &str, src: &str, need_main: bool) -> (Result<ir::Prog
     (c.program(r), seen)
 }
 
+/// Como `compile` sin pedir `Main`, y enseña lo que han escrito los `@derive`, también si algo falla.
+pub fn compile_derived(path: &str, src: &str) -> (Result<ir::Program, Rejected>, Vec<(String, String)>, Vec<crate::derive::Expansion>) {
+    let mut c = Checker::new();
+    let r = c.run(path, src, Want::Check);
+    let (files, seen) = (c.files.clone(), std::mem::take(&mut c.derived));
+    (c.program(r), files, seen)
+}
+
 /// Como `compile` sin pedir `Main`, y busca las pruebas.
 pub fn compile_tests(path: &str, src: &str) -> Result<Tested, Rejected> { build(path, src, Want::Tests, Open::default()) }
 
@@ -315,7 +325,7 @@ impl Checker {
         files: vec![], modules: vec![], types: Types::new(), owners: vec![], fns: vec![], adts: vec![], traits: vec![],
         consts: vec![], defaults: HashMap::new(), aliases: vec![], methods: vec![], closures: vec![], funcs: vec![], instances: HashMap::new(),
         queue: VecDeque::new(), errors: vec![], option: 0, result: 0, alias_stack: vec![], promises: vec![], drafts: HashMap::new(), foreign: vec![], links: vec![],
-        lang: Lang::default(), active: vec![], chosen: HashMap::new(), spoken: HashMap::new(), needs: vec![], operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), dyns: Default::default(), looks: vec![], entry: None, special: Special::default(), physical: false, regions: vec![], tests: vec![], not_tests: vec![], open: Open::default(), notes: None, example: false, packages: vec![],
+        lang: Lang::default(), active: vec![], chosen: HashMap::new(), spoken: HashMap::new(), needs: vec![], operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), dyns: Default::default(), looks: vec![], entry: None, special: Special::default(), derived: vec![], physical: false, regions: vec![], tests: vec![], not_tests: vec![], open: Open::default(), notes: None, example: false, packages: vec![],
     } }
     /// Toda la biblioteca, sin ningún programa.
     pub fn library() -> Self {
@@ -384,7 +394,8 @@ impl Checker {
     pub fn define(&mut self, mut decls: Decls) -> R<()> {
         self.physical = false;
         self.dyns.ready = false;
-        crate::derive::expand(&mut decls);
+        let written = crate::derive::expand(&mut decls, |m| { let f = self.modules[m].file; (f, self.files[f as usize].1.clone()) })?;
+        self.derived.extend(written);
         self.load_used_std(&mut decls)?;
         self.collect(decls)?;
         self.default_values()?;
@@ -835,7 +846,7 @@ impl Checker {
                                 "Clone" => "quítalo: los valores se copian solos al asignarlos, `let b = a;`",
                                 "Debug" | "Display" | "Show" => "para imprimirlo es `Format`",
                                 "Ord" | "PartialOrd" => "para ordenarlo es `Order`",
-                                _ => "se derivan Format, PartialEq, Eq, Order, Hash y JsonEncode",
+                                _ => "se derivan Format, PartialEq, Eq, Order, Hash, JsonEncode y JsonDecode",
                             })),
                         }
                     }
@@ -1595,6 +1606,7 @@ impl Checker {
             "HashMap" | "Dict" | "Dictionary" | "BTreeMap" => d.help("es `Map<K, V>`, que se crea con `map.New()` y `use std.map`"),
             "Box" | "Rc" | "Arc" => d.help("no existe: un tipo que se contiene a sí mismo lo hace dentro de una lista, `Array<Nodo>`, o con `std.arena`"),
             "float" | "double" | "f64" | "Float" => d.help("es `F64`"),
+            "Self" => d.help("`Self` solo existe dentro de un `trait`; en un `impl` o un `extend` escribe el nombre del tipo"),
             "null" | "nil" => d.help("la ausencia de valor es `None`, de tipo `Option<T>`"),
             _ => match self.scopes(m).flat_map(|k| self.modules[k].items.keys()).chain(self.modules[PRELUDE].items.keys()).find(|k| k.eq_ignore_ascii_case(&n.name)) {
                 Some(k) => d.help(format!("¿querías decir `{k}`?")),
@@ -1983,6 +1995,20 @@ impl Checker {
     }
 
     /// Función sin `self` declarada en un `extend` del tipo `a`: `Tipo.Crear()`.
+    /// El tipo propio, dentro de `t`, al que le falta un trait de los que escribe `@derive`.
+    pub fn derivable(&mut self, t: T, tr: usize) -> Option<String> {
+        if !crate::derive::HERE.contains(&self.traits[tr].name.as_str()) || self.modules[self.traits[tr].module].name != "std.json" { return None; }
+        match self.types.get(t).clone() {
+            Ty::Adt(a, args) => {
+                let d = &self.adts[a];
+                let (name, own) = (d.decl.name.name.clone(), !matches!(d.decl.body, AdtBody::Handle(_)) && d.module != PRELUDE && !self.modules[d.module].name.starts_with("std."));
+                if own && self.trait_args(t, tr).is_empty() { return Some(name); }
+                args.iter().find_map(|x| self.derivable(*x, tr))
+            }
+            Ty::Array(x) => self.derivable(x, tr),
+            _ => None,
+        }
+    }
     pub fn static_method(&self, from: usize, a: usize, n: &str) -> Option<(usize, u32, T)> {
         newest(self.methods.iter().filter(|m| !self.later(from, m.module)).filter_map(|m| match self.types.get(m.ty) {
             Ty::Adt(b, _) if *b == a => m.fns.get(n).filter(|f| self.fns[**f].decl.params.first().is_none_or(|p| p.name.name != "self")).map(|f| (m.module, (*f, m.owner, m.ty))),
