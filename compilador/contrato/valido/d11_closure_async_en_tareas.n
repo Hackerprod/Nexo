@@ -1,0 +1,86 @@
+// D11, D12 y T18. Una closure `async` como tarea: en el mismo hilo o en otro, cancelada a medias, y con el contrato de su trabajo.
+//> 32
+//> 21
+//> 10
+//> empieza
+//> cierra cancelada
+//> cancelada
+//> 30
+// D11, D12 y T18. Una closure `async` como tarea: en el mismo hilo o en otro, cancelada a medias, y con el contrato de su trabajo.
+use std.task;
+
+struct Nota {
+    nombre: String;
+}
+
+impl Resource for Nota {
+    fn Close(self: edit) {
+        Print("cierra {self.nombre}");
+    }
+}
+
+async fn Programa() {
+    let base = [10, 20, 30];
+    region r(capacity: 0) {
+        var tareas = [r.Spawn((async fn [view base]() -> I64 {
+            await task.Sleep(3);
+            return base[0];
+        })())];
+        for i in 1..<3 {
+            let f = async fn [view base, copy i]() -> I64 {
+                await task.Sleep(3 - i);
+                return base[i] + i;
+            };
+            edit tareas.Push(r.Spawn(move f()));
+        }
+        while tareas.Len() > 0 {
+            match Pop(edit tareas) {
+                Some(move h) => {
+                    match await move h {
+                        Completed(n) => {
+                            Print(n);
+                        },
+                        Cancelled => {}
+                    }
+                },
+                None => {}
+            }
+        }
+        let nota = Nota("cancelada");
+        let espera = r.Spawn((async fn [move nota]() {
+            Print("empieza");
+            await task.Sleep(100000);
+            Print(nota.nombre);
+        })());
+        await task.Yield();
+        r.RequestCancel(espera);
+        match await move espera {
+            Completed(_) => {
+                Print("acabó");
+            },
+            Cancelled => {
+                Print("cancelada");
+            }
+        }
+    }
+    region lejos(capacity: 0, executor: migrable) {
+        let xs = [1, 2, 3, 4];
+        let h = lejos.Spawn((async fn [move xs]() -> I64 with {create(unrestricted), resume(no_io), cancel(no_io), drop(no_io)} {
+            var t = 0;
+            for x in xs {
+                t += x * x;
+            }
+            return t;
+        })());
+        match await move h {
+            Completed(n) => {
+                Print(n);
+            },
+            Cancelled => {}
+        }
+    }
+}
+
+fn Main() {
+    task.Run(Programa());
+}

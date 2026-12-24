@@ -1,0 +1,10 @@
+// D11 y P03. Lo que capturó con `view` sigue prestado mientras dure el trabajo, no solo la closure.
+//! NX-E1105 `xs`
+use std.task;
+fn Main() {
+    var xs = [1];
+    let f = async fn [view xs]() -> I64 { return xs.Len(); };
+    let t = move f();
+    Push(edit xs, 2);
+    Print(task.Run(move t));
+}

@@ -1,0 +1,108 @@
+// D10 y F0-D16. Una ruta que no es texto: `fs.Path` la lleva entera, y con las funciones de texto se dice que no se puede.
+//> es texto: false true
+//> [uno, dos]
+//> true false 8
+//> -9211: en la carpeta hay un nombre que no es texto Unicode; `fs.Path.New(carpeta)?.ListDir()?` los da todos
+//> normal.txt: 4 bytes, 10 de nombre
+//> (no es texto): 8 bytes, 6 de nombre
+//> true
+//> false true true
+//> ya existe
+//> queda: false
+//> la ruta no es válida
+//> la ruta no es válida
+//> la ruta no es válida
+//> la ruta no es válida
+use std.app;
+use std.fs;
+
+fn Probar(base: view String) -> Result<(), I64> {
+    let carpeta = fs.Path.New(base)?;
+    carpeta.CreateDir()?;
+
+    // Tres bytes que no son UTF-8 y que Windows tiene como media pareja de UTF-16: un nombre que ninguno da como texto.
+    let raro = carpeta.Join(fs.Path.FromBytes([120, 237, 160, 128, 46, 116])?);
+    Print("es texto: {raro.ToText().IsSome()} {carpeta.ToText().IsSome()}");
+    raro.WriteText("uno\n")?;
+    raro.AppendText("dos\n")?;
+    Print(raro.ReadLines()?);
+    Print("{raro.Exists()} {raro.IsDir()} {raro.Size()?}");
+    fs.WriteText("{base}/normal.txt", "hola")?;
+
+    // Como texto no se puede dar entera; como rutas, sí, y con ellas se llega a cada archivo.
+    match fs.ListDir(base) {
+        Ok(_) => {
+            Print("todos eran texto");
+        },
+        Err(e) => {
+            Print("{e}: {app.Describe(e)}");
+        }
+    }
+    for nombre in carpeta.ListDir()? {
+        let texto = nombre.ToText().Or("(no es texto)");
+        Print("{texto}: {carpeta.Join(nombre).ReadBytes()?.Len()} bytes, {nombre.ToBytes().Len()} de nombre");
+    }
+
+    // Ida y vuelta por bytes, y mover sin saber cómo se llama.
+    Print(fs.Path.FromBytes(raro.ToBytes())? == raro);
+    let otra = carpeta.Join(fs.Path.New("sub")?);
+    otra.CreateDir()?;
+    let movido = otra.Join(raro.Name());
+    raro.Rename(movido)?;
+    Print("{raro.Exists()} {movido.Exists()} {movido.Name() == raro.Name()}");
+    match movido.CreateDir() {
+        Ok(_) => {
+            Print("creada");
+        },
+        Err(e) => {
+            Print(app.Describe(e));
+        }
+    }
+
+    movido.Delete()?;
+    otra.DeleteDir()?;
+    carpeta.Join(fs.Path.New("normal.txt")?).Delete()?;
+    return carpeta.DeleteDir();
+}
+
+fn Main() -> Result<(), I64> {
+    Probar("ruta-de-prueba")?;
+    Print("queda: {fs.Exists("ruta-de-prueba")}");
+
+    // Un carácter nulo no cabe en una ruta, y una vacía no nombra nada.
+    match fs.Path.FromBytes([97, 0, 98]) {
+        Ok(p) => {
+            Print(p);
+        },
+        Err(e) => {
+            Print(app.Describe(e));
+        }
+    }
+    match fs.Path.New("") {
+        Ok(p) => {
+            Print(p);
+        },
+        Err(e) => {
+            Print(app.Describe(e));
+        }
+    }
+    let bytes: Bytes = [97, 0, 102, 102];
+    let nulo = bytes.ToText()?;
+    match fs.Path.New(nulo) {
+        Ok(p) => {
+            Print(p);
+        },
+        Err(e) => {
+            Print(app.Describe(e));
+        }
+    }
+    match fs.WriteText(nulo, "") {
+        Ok(_) => {
+            Print("escrito");
+        },
+        Err(e) => {
+            Print(app.Describe(e));
+        }
+    }
+    return Ok(());
+}

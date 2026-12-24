@@ -16,7 +16,7 @@ mod python;
 pub mod units;
 
 const CORE: &str = include_str!("../rt/nx_core.h");
-const STD: &str = concat!(include_str!("../rt/nx_std.h"), include_str!("../rt/nx_task.h"), include_str!("../rt/nx_net.h"));
+const STD: &str = concat!(include_str!("../rt/nx_std.h"), include_str!("../rt/nx_task.h"), include_str!("../rt/nx_tls.h"), include_str!("../rt/nx_net.h"));
 
 /// Código C completo del programa.
 pub fn generate(program: &Program) -> String { write(program, Start::Main, true, &[]) }

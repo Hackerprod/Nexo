@@ -1,0 +1,4 @@
+// D11 C11. Se llama como dice su tipo: una closure `async`, con `move`.
+//! NX-E1107 `f`
+use std.task;
+fn Main() { let f = async fn []() -> I64 { return 1; }; Print(task.Run(f())); }

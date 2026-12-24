@@ -68,6 +68,7 @@ impl Lower<'_> {
     /// Un futuro que pasa a una variable no puede usar un valor sin nombre: acaba con la sentencia.
     pub(super) fn no_loose(&self, mark: usize, s: Span) -> Out<()> {
         match self.borrows[mark..].iter().find(|b| b.why == PENDING && self.unnamed(b.place.base)) {
+            Some(b) if self.wrapped.iter().any(|w| w.0 == b.place.base) => self.err(s, "NX-E1205", "este trabajo usa un valor prestado como `dyn` solo en esta sentencia, que acaba antes que él").help2("guárdalo antes como `dyn`: `let x: dyn Trait = …`; o espéralo aquí mismo con `await`"),
             Some(_) => self.err(s, "NX-E1205", "este trabajo usa un valor que acaba con esta sentencia, antes que él").help2("guárdalo antes en una variable: `let x = …`; o espéralo aquí mismo con `await`"),
             None => Ok(()),
         }
@@ -97,7 +98,6 @@ impl Lower<'_> {
         }
         let mark = self.borrows.len();
         let w = want.map(|t| self.c.types.add(Ty::Future(t, false)));
-        let from = self.moved_var(x);
         let mut v = self.expr(x, w)?;
         if v.ty == NEVER { return Ok(v); }
         if self.is_handle(v.ty) {
@@ -131,7 +131,6 @@ impl Lower<'_> {
         self.emit(Inst::Finish(r, Place::local(f)));
         // Lo que tenía prestado ya está libre.
         self.borrows.truncate(mark);
-        if let Some(l) = from { self.released.push(l); }
         Ok(self.val(t, r))
     }
     /// La función cuyo cuerpo ejecuta el futuro de este local, si se sabe. Lo apunta como una llamada.
@@ -142,10 +141,6 @@ impl Lower<'_> {
         };
         self.draft.calls.push((node, s));
         Some(f)
-    }
-    /// `move f`: la variable que se entrega.
-    fn moved_var(&self, x: &Expr) -> Option<L> {
-        if let ExprKind::Access(Mode::Move, x) = &x.kind && let ExprKind::Name(n) = &x.kind { self.var(n).map(|v| v.local) } else { None }
     }
 
     /// `with m.Lock() as v { … }`: nadie más lo abre hasta el final del bloque.
@@ -258,7 +253,6 @@ impl Lower<'_> {
             let f = self.task_fn("Cancel");
             return self.invoke(f, ts, vec![a], e.span).map(Some);
         }
-        let from = self.moved_var(value);
         let w = self.expr(value, None)?;
         if w.ty == NEVER { return Ok(Some(w)); }
         let Ty::Future(t, _) = *self.c.types.get(w.ty) else { return self.err(value.span, "NX-E0102", format!("`Spawn` recibe un trabajo `async` y hay `{}`", self.n(w.ty))).help2(&format!("llama a una función `async` sin esperarla: `{name}.Spawn(Trabajo())`")); };
@@ -267,7 +261,7 @@ impl Lower<'_> {
         let Opnd::Local(f) = self.held(w, false, value.span)? else { unreachable!("futuro") };
         if self.crews[k].far { self.c.threads = true; self.can_leave(f, t, value.span)?; }
         // Lo que usa tiene que durar más que la región, que espera a sus tareas al salir.
-        let used: Vec<Borrow> = self.borrows.iter().enumerate().filter(|(i, b)| *i >= mark || from.is_some() && b.owner == from).map(|x| x.1.clone()).filter(|b| b.why == PENDING || b.why == closures::LENT).collect();
+        let used: Vec<Borrow> = self.borrows[mark..].iter().filter(|b| b.why == PENDING || b.why == closures::LENT).cloned().collect();
         let inner = self.marks.get(self.crews[k].depth + 1).copied().unwrap_or(usize::MAX);
         for b in &used {
             let l = self.root(b.place.base);

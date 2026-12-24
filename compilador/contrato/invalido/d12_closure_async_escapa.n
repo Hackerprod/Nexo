@@ -1,0 +1,5 @@
+// D12 A13. El trabajo de una closure `async` no sale de donde está lo que capturó.
+//! NX-E1205 `move f()`
+use std.task;
+fn Fabrica() -> Future<I64> { let xs = [1]; let f = async fn [view xs]() -> I64 { return xs.Len(); }; return move f(); }
+fn Main() { }

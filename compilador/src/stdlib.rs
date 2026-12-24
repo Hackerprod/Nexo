@@ -23,6 +23,7 @@ pub const MODULES: &[(&str, &str)] = &[
     ("test", include_str!("../std/test.n")),
     ("text", include_str!("../std/text.n")),
     ("time", include_str!("../std/time.n")),
+    ("tls", include_str!("../std/tls.n")),
 ];
 
 /// Qué archivos del programa son de la biblioteca. Un fallo dentro de ellos se señala en quien la llama: lo que

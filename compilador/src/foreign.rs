@@ -9,7 +9,7 @@
 //! | `Array<número o struct>`     | puntero al primer elemento                 |
 //! | `Option<puntero o String>`   | lo mismo, y `None` es NULL                 |
 //! | closure                      | función y `void*`, que C devuelve al final |
-use crate::ast::{AdtBody, FnDecl, Mode};
+use crate::ast::{AdtBody, Calls, FnDecl, Mode};
 use crate::check::{Checker, PSig, RBound, mode_name};
 use crate::diag::R;
 use crate::ir::{Arg, Foreign, Inst, L, T};
@@ -86,9 +86,10 @@ impl Checker {
         for (i, p) in params.iter().enumerate() {
             let s = d.params[i].ty.as_ref().map_or(d.params[i].name.span, |t| t.span);
             let ok = if let Ty::Param(o, k) = *self.types.get(p.ty) {
-                let Some(RBound::Call { params, ret, .. }) = self.call_bound(o, k) else {
+                let Some(RBound::Call { params, ret, calls, .. }) = self.call_bound(o, k) else {
                     return Err(self.diag(m, s, "NX-E1602", "una función de C solo es genérica para recibir closures").help("`fn F<A: Call(view I32) -> ()>(accion: move A);`"));
                 };
+                if calls == Calls::Once { return Err(self.diag(m, s, "NX-E1602", "una librería de C puede llamar a esta función más de una vez, y una `CallOnce` solo vale para una").help("pídela con `Call`, o con `CallMut` si va a cambiar lo que captura")); }
                 for (mode, t) in params {
                     let option = self.option_of(t).is_some_and(|t| self.handle(t).is_some());
                     if !(self.plain(t) || mode == Mode::View && (t == STRING || self.handle(t).is_some() || option)) {

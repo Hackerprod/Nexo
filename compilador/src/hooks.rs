@@ -228,7 +228,7 @@ impl Checker {
         Some(id)
     }
 
-    fn close_piece(&mut self, b: &mut Build, p: Place, t: T) {
+    pub fn close_piece(&mut self, b: &mut Build, p: Place, t: T) {
         match self.hook(Hook::Close, t) {
             Some(f) => { let u = b.local(UNIT); b.emit(Inst::Call(u, f, vec![Arg::Ref(p)])); }
             None => if !self.types.scalar(t) { b.emit(Inst::Drop(p)); },

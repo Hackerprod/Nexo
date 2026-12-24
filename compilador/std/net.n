@@ -1,5 +1,8 @@
 // Conexiones TCP, con texto UTF-8 o con bytes. Una dirección es `equipo:puerto`: "127.0.0.1:8080", "localhost:80", "[::1]:80".
 // Conexiones y puertos se cierran solos al acabar el bloque que los tiene; `Drop(move conexion)` los cierra antes.
+// `Secure` cifra una conexión, o todas las que lleguen a un puerto. Los certificados están en `std.tls`.
+use std.tls
+
 @extern("net_listen") fn RawListen(host: view String, port: view I64, code: edit I64) -> RawSocket;
 @extern("net_connect") fn RawConnect(host: view String, port: view I64, timeoutMs: view I64, code: edit I64) -> RawSocket;
 @extern("net_accept") fn RawAccept(listener: view RawSocket, timeoutMs: view I64, from: edit String, code: edit I64) -> RawSocket;
@@ -15,6 +18,11 @@
 @extern("net_finish") fn RawFinish(socket: view RawSocket);
 @extern("parse_i64") fn ParseI64(s: view String, out: edit I64) -> I64;
 @extern("app_note") fn Note(message: view String, code: view I64) -> I64;
+
+// Lo cifrado. `RawAgree` espera a que los dos lados se pongan de acuerdo.
+@extern("net_secure") fn RawSecure(socket: view RawSocket, host: view String, roots: view Bytes, only: view Bool) -> I64;
+@extern("net_agree") fn RawAgree(socket: view RawSocket) -> I64;
+@extern("net_identity") fn RawIdentity(listener: view RawSocket, certificates: view Bytes, key: view Bytes) -> I64;
 
 // Para tareas. Contestan `later` en vez de esperar; entonces se mira la conexión y se vuelve a llamar igual.
 @extern("net_admit") fn RawAdmit(listener: view RawSocket, timeoutMs: view I64, from: edit String, code: edit I64) -> RawSocket;
@@ -72,6 +80,12 @@ pub fn Connect(address: view String, timeoutMs: view I64 = 10000) -> Result<Conn
 
 extend Listener {
     pub fn Port(self: view) -> I64 { return RawPort(self.socket); }
+    // Desde ahora solo se habla cifrado con quien llame. Lo que lean y escriban las conexiones no cambia.
+    pub fn Secure(self: edit, identity: view tls.Identity) -> Result<(), I64> {
+        let code = RawIdentity(self.socket, identity.Certificates, identity.Key);
+        if code != 0 { return Err(code); }
+        return Ok(());
+    }
 
     // Espera a que llegue una conexión, el tiempo que haga falta.
     pub fn Accept(self: view, timeoutMs: view I64 = 10000) -> Result<Connection, I64> {
@@ -96,6 +110,15 @@ extend Connection {
     // Todo lo que venga a partir de ahora, junto, tiene que acabar en `ms`; 0 lo quita.
     // Evita que alguien ocupe la conexión enviando byte a byte.
     pub fn Limit(self: edit, ms: view I64) { RawTimes(self.socket, self.timeout, ms); }
+
+    // Cifra la conexión y comprueba que quien contesta es `host`: "ejemplo.org", sin el puerto, o una IP. Si no lo es, falla
+    // y la conexión no sirve para nada más.
+    pub fn Secure(self: edit, host: view String, trust: view tls.Trust = tls.Trust.System()) -> Result<(), I64> {
+        var code = RawSecure(self.socket, host, trust.Roots, Len(trust.Roots) > 0);
+        if code == 0 { code = RawAgree(self.socket); }
+        if code != 0 { return Err(Note(host, code)); }
+        return Ok(());
+    }
 
     // Una línea sin su salto, o None si el otro lado terminó. Falla con -9507 si pasa de `maxBytes`.
     pub fn ReadLine(self: edit, maxBytes: view I64 = 65536) -> Result<Option<String>, I64> {
@@ -202,6 +225,16 @@ extend Listener {
 
 extend Stream {
     pub fn Limit(self: edit, ms: view I64) { RawTimes(self.socket, self.timeout, ms); }
+
+    pub async fn Secure(self: edit, host: view String, trust: view tls.Trust = tls.Trust.System()) -> Result<(), I64> {
+        var code = RawSecure(self.socket, host, trust.Roots, Len(trust.Roots) > 0);
+        while code == 0 {
+            code = RawAgree(self.socket);
+            if code == 0 { return Ok(()); }
+            if code == later { code = 0; RawWatch(self.socket, false); RawPause(); }
+        }
+        return Err(Note(host, code));
+    }
 
     // Espera a que haya algo que leer. `false`: el otro lado terminó.
     pub async fn Ready(self: edit) -> Result<Bool, I64> {

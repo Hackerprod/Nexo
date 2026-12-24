@@ -1,0 +1,4 @@
+// D11 §5.2. El `with` de una closure `async` limita su trabajo.
+//! NX-E0415 `no_io`
+use std.task;
+fn Main() { let f = async fn []() with no_io { Print("x"); }; task.Run(move f()); }

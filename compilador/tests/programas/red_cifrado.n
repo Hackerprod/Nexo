@@ -1,0 +1,51 @@
+// Los dos lados de una conexión cifrada, sin `async`. Uso: red_cifrado.n servir CERTIFICADOS | red_cifrado.n pedir PUERTO ARCHIVO CERTIFICADOS
+// ARCHIVO: donde se escribirá el segundo puerto.
+use std.cli
+use std.fs
+use std.http
+use std.net
+use std.task
+use std.tls
+
+fn Servir(donde: view String) -> Result<(), I64> {
+    var puerto = net.Listen("127.0.0.1:0")?;
+    edit puerto.Secure(tls.Identity.Load("{donde}/servidor.pem", "{donde}/servidor.clave.pem")?)?;
+    Print("{puerto.Port()}");
+    // Una se acepta en cuanto llega, y la otra, cuando ya ha dicho algo.
+    for x in [false, true] {
+        var c = if x then puerto.AcceptReady()? else puerto.Accept()?;
+        let linea = (edit c.ReadLine()?).Or("nada");
+        edit c.Write("{linea} y vuelta\n")?;
+        edit c.WriteBytes([0, 255, 10])?;
+        edit c.Write("ñ".Repeat(200000))?;
+        (move c).Finish();
+    }
+    // Y una petición de HTTP, sin más.
+    var server = http.Bind("127.0.0.1:0")?;
+    edit server.Secure(tls.Identity.Load("{donde}/cadena.pem", "{donde}/cadena.clave.pem")?)?;
+    Print("{server.Port()}");
+    return http.ServeOne(server, fn(req: view http.Request) -> Result<http.Response, I64> {
+        return Ok(http.Response.Text(200, "{req.Method.Name()} {req.Path} {req.Body}"));
+    });
+}
+fn Pedir(puerto: view String, archivo: view String, donde: view String) -> Result<(), I64> {
+    let trust = tls.Trust.Only(fs.ReadText("{donde}/autoridad.pem")?)?;
+    for nombre in ["localhost", "127.0.0.1"] {
+        var c = net.Connect("127.0.0.1:{puerto}")?;
+        edit c.Secure(nombre, trust)?;
+        edit c.Write("ida")?;
+        edit c.Write(" por {nombre}\n")?;
+        Print((edit c.ReadLine()?).Or("nada"));
+        var n = 0;
+        while true { match edit c.Read()? { Some(b) => { n += Len(b); }, None => { break; } } }
+        Print("{n} bytes y el final");
+    }
+    while not fs.Exists(archivo) or fs.Size(archivo)? == 0 { task.Run(task.Sleep(10)); }
+    Print(http.Post("https://localhost:{fs.ReadText(archivo)?}/x", "cuerpo", trust: trust)?.Body);
+    return Ok(());
+}
+fn Main() -> Result<(), I64> {
+    let a = cli.Args();
+    if a[0] == "servir" { return Servir(a[1]); }
+    return Pedir(a[1], a[2], a[3]);
+}

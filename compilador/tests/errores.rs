@@ -49,7 +49,6 @@ const BAD: &[(&str, &str, &str)] = &[
     ("NX-E0111", "sobran", "fn F(){} fn Main(){F(1);}"),
     ("NX-E0005", "falta `;`", "fn Main(){let a=1 let b=2;}"),
     ("NX-E0005", "falta `;`", "fn Main(){return}"),
-    ("NX-E0006", "todavía no", "fn Main(){ let f = async fn() { }; }"),
     ("NX-E1501", "`()` no implementa `JsonEncode`", "use std.json; @derive(JsonEncode) struct S{x:()} fn Main(){}"),
     ("NX-E1502", "no coincide", "trait A{fn F(self:view)->I64;} impl<T> A for Array<T>{fn F(self:view)->T{return self[0];}} fn Main(){}"),
     // Propiedad.

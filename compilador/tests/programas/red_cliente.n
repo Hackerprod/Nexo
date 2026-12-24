@@ -23,7 +23,7 @@ fn Main() -> Result<(), app.Error> {
     Muestra("otro", http.Send(http.Method.Other("PURGE"), "{base}/eco#x", [Entry("X-Uno", "1")], ""));
     Muestra("cabeza", http.Send(http.Method.Head, "{base}/largo", [], ""));
     Muestra("colado", http.Send(http.Method.Get, base, [Entry("X", "a\r\nB: c")], ""));
-    Muestra("https", http.Get("https://127.0.0.1/"));
+    Muestra("https", http.Get("https://127.0.0.1:1/"));
     Muestra("sin http", http.Get("127.0.0.1/"));
     Muestra("usuario", http.Get("http://a@127.0.0.1/"));
     return Ok(());

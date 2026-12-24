@@ -632,7 +632,7 @@ impl P {
 
     fn provenance(&mut self) -> R<()> {
         while matches!(self.t(), Tok::Name(n) if matches!(n.as_str(), "from" | "result_from" | "retains")) {
-            return self.unsupported("declarar la procedencia de un resultado");
+            return self.unsupported("declarar la procedencia de un resultado").map_err(|d: Box<Diag>| d.help("ningún resultado lleva préstamos: captura con `copy` o `move` la closure que devuelvas, o recibe con `view` lo que haga falta y úsalo dentro"));
         }
         Ok(())
     }
@@ -717,8 +717,7 @@ impl P {
             let callable = matches!(self.t(), Tok::Name(n) if matches!(n.as_str(), "Call" | "CallMut" | "CallOnce"))
                 && self.ahead(1).tok == Tok::Sym("(");
             if callable {
-                let mutable = self.word("CallMut");
-                if self.word("CallOnce") { return self.unsupported("`CallOnce`"); }
+                let calls = if self.word("CallMut") { Calls::Edit } else if self.word("CallOnce") { Calls::Once } else { Calls::Many };
                 self.bump();
                 self.need_as("(", Mark::Attach)?;
                 let mut params = vec![];
@@ -734,7 +733,7 @@ impl P {
                 self.need(")")?;
                 let ret = if self.eat("->") { self.ty()? } else { Type { kind: TypeKind::Unit, span: self.span(start) } };
                 let with = self.with_clause(Contract::Bound)?;
-                out.push(Bound::Call { mutable, params, ret, with, span: self.span(start) });
+                out.push(Bound::Call { calls, params, ret, with, span: self.span(start) });
             } else { out.push(Bound::Trait(self.ty()?)); }
             if !self.eat_kw("and") { return Ok(()); }
         }
@@ -1197,7 +1196,7 @@ impl P {
         // `edit fn(…) {…}` y `move edit x.F()`: escritos de más.
         if matches!(self.t(), Tok::Name(m) if m == "edit" || m == "move") {
             let (a, b) = (self.ahead(1), self.ahead(2));
-            if a.tok == Tok::Kw("fn") && !a.nl {
+            if matches!(a.tok, Tok::Kw("fn" | "async")) && !a.nl {
                 return self.err_here(format!("{} no va delante de una función recién escrita", show(self.t()))).map_err(|d| d.help("si quien la recibe pide `edit`, guárdala antes: `var f = fn …;` y pasa `edit f`; si no, escribe solo la función"));
             }
             if matches!(&a.tok, Tok::Name(m) if m == "edit" || m == "move") && matches!(b.tok, Tok::Name(_) | Tok::Kw("self")) && !a.nl && !b.nl {
@@ -1324,9 +1323,9 @@ impl P {
                 }
                 ExprKind::Array(v)
             }
-            Tok::Kw("async") => return self.unsupported("una closure `async`"),
-            Tok::Kw("fn") => {
-                self.bump();
+            Tok::Kw("fn" | "async") => {
+                let is_async = self.eat_kw("async");
+                self.need_kw("fn")?;
                 let captures = if self.eat("[") {
                     let mut v: Vec<(CapKind, Ident)> = vec![];
                     while !self.is("]") {
@@ -1350,8 +1349,8 @@ impl P {
                 let params = self.params(true)?;
                 let ret = if self.eat("->") { Some(self.ty()?) } else { None };
                 self.provenance()?;
-                let with = self.with_clause(Contract::Closure)?;
-                ExprKind::Closure(Box::new(Closure { captures, params, ret, with, body: self.block_in(false)? }))
+                let with = self.with_clause(if is_async { Contract::Async } else { Contract::Closure })?;
+                ExprKind::Closure(Box::new(Closure { captures, params, ret, with, is_async, body: self.block_in(false)? }))
             }
             Tok::Kw("if" | "match") => return self.err_here("encierra esta expresión entre paréntesis"),
             Tok::Kw("extension") => return self.unsupported("la llamada cualificada a una extensión"),

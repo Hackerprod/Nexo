@@ -47,6 +47,7 @@ CUMPLE: pasan todos sus programas. PARCIAL: pasa una parte. FALTA: no pasa ningu
 | D10 y T21 | Porciones de lista y de texto con límites comprobados | CUMPLE | `d10_porcion_de_lista` `d10_porcion_fuera` `d10_porcion_de_recursos` `d10_texto_unidades` `d10_indexar_texto` `d10_porcion_calculada` `d10_porcion_de_textos` `d10_porcion_con_texto` |
 | D10 y T21 | Bytes, escalares y letras son recorridos distintos; las letras son los grafemas de Unicode 18 | CUMPLE | `d10_letras` `d10_recorrer_texto` |
 | D10 y T21 | `Bytes` guarda datos cualesquiera, y pasarlos a texto da un `Result` | CUMPLE | `d10_bytes` `d10_byte_que_no_cabe` `d10_bytes_por_texto` |
+| D10 | Una ruta que no es texto tiene su propio tipo, `fs.Path`: se lista, se abre, se mueve y llega como argumento sin perder nada; pasarla a texto puede no salir | CUMPLE | `d10_rutas_del_sistema` |
 | D10 y T22 | Transformar, filtrar y ordenar una lista por una clave, de forma estable y sin copiar los elementos al ordenar | CUMPLE | `d10_transformar_listas` `d10_ordenar_por_lo_que_no_se_ordena` `d10_filtrar_recursos` `d10_transformar_y_cambiar` |
 | D10 y T21 | Interpolación | CUMPLE | `d10_interpolacion` `d10_interpolar_sin_format` `d10_llave_suelta` `d10_hueco_vacio` |
 | D10 y T21 | Argumentos con nombre y por defecto | CUMPLE | `d10_argumentos` `d10_defecto_independiente` `d10_posicional_tras_nombre` `d10_argumento_repetido` `d10_etiqueta_cambiada` `d10_defecto_con_io` `d10_defecto_recurso` `d10_defecto_calculado` `d10_orden_con_closure` `d10_fallo_en_su_orden` |
@@ -177,6 +178,10 @@ Tareas, canales, actores, servidor y reparto entre hilos.
 | Regla | Qué exige | Estado | Programas |
 |---|---|---|---|
 | D12 | Una función `async` se prepara sin empezar, se espera una vez y conserva sus variables al parar | CUMPLE | `d12_sin_empezar` `d12_await_en_cadena` `d12_copiar_futuro` `d12_esperar_dos_veces` `d12_esperar_sin_entregar` `d12_trabajo_olvidado` |
+| D11 y D12 | Una closure `async` se entrega al llamarla y lo que capturó pasa a su trabajo: sin llamar, sin empezar, con error o cancelada, se cierra una vez | CUMPLE | `d11_closure_async` `d11_closure_async_en_tareas` `d11_llamar_dos_veces` `d11_llamar_sin_move` `d12_closure_async_contrato` |
+| D11 | `CallOnce`: una closure que entrega lo suyo vale para una llamada, y no donde se piden más | CUMPLE | `d11_closure_de_un_uso` `d11_una_sola_vez_en_generico` `d11_un_uso_donde_se_pide_mas` `d11_async_donde_se_pide_mas` |
+| D12 y P03 | Lo que un trabajo tiene prestado sigue prestado aunque cambie de variable, venga de una closure o de una función guardada | CUMPLE | `d12_closure_async_presta` `d12_closure_async_escapa` `d12_closure_async_en_region` `d12_trabajo_de_otro_nombre` `d12_closure_entregada_a_tarea` `d12_async_como_valor` |
+| D08 y D12 | Métodos `async` en un `dyn`: hacen lo que promete su trait, y el trabajo lo tiene prestado | CUMPLE | `d12_dyn_async` `d12_dyn_async_sin_promesa` `d12_dyn_async_presta` `d12_dyn_async_de_paso` |
 | D12 | `await` y `yield`, solo donde toca | CUMPLE | `d12_await_fuera` `d12_generador_async` `d12_yield_en_async` `d12_yield_en_closure` |
 | D12 | Un trabajo no dura más que lo que usa, tampoco escondido en un error | CUMPLE | `d12_futuro_que_escapa` `d12_futuro_que_escapa_en_error` `d12_futuro_de_temporal` |
 | D12 y P05 | Contrato por operación: `create`, `resume`, `cancel` y `drop`, y `no_suspend` | CUMPLE | `d12_contrato_async` `d12_await_sin_suspender` `d12_lanzar_sin_suspender` `d12_falta_resume` `d12_impl_suspendsafe` |
@@ -198,6 +203,9 @@ Tareas, canales, actores, servidor y reparto entre hilos.
 | T24 | Límites de cabecera, cuerpo, conexiones y tiempo; varias peticiones por conexión, enteras o partidas | CUMPLE | `t24_http_tiempos` `t24_http_conexion` |
 | §6.7 y T24 | Cuerpos por partes en los dos lados, con espera a quien va despacio, y respuesta parcial que se nota | CUMPLE | `t24_http_por_partes` `t24_http_partes_mal` |
 | §6.7 | Rutas con huecos | CUMPLE | `t24_http_rutas` |
+| §6.7 y T24 | HTTPS en los dos lados, con el cifrado del sistema: enteras, por partes y seguidas, con cadena de certificados y claves en cada formato | CUMPLE | `t24_https` |
+| §6.7 y T24 | El certificado y el nombre se comprueban siempre: caducado, de otro equipo, de autoridad desconocida o firmado por él mismo; y se nota si cortan, no cifran o no contestan | CUMPLE | `t24_https_rechazos` |
+| §6.7 y T24 | Un certificado o una clave que no valen se dicen al preparar el servidor | CUMPLE | `t24_certificados` |
 | F5 y T24 | Varias peticiones a la vez y cierre ordenado con peticiones en curso | CUMPLE | `t24_http_a_la_vez` `t24_http_cierre` |
 
 El programa oficial de EX02 tal cual, con su puerto fijo, lo prueba `tests/red.rs` cambiando solo el número, y también que se
@@ -220,21 +228,47 @@ Donde esto se aparta de D12:
   región. Lo demás de esa regla se cumple: ni closures con `edit`, ni `with`, ni `Mutex` abiertos.
 - `create(no_alloc)` no se cumple nunca (A37): preparar una función `async` reserva siempre su marco. El resto del contrato, sí.
 - `Drop` y soltar un `TaskHandle` se cumplen sin esperar: la tarea acaba en su siguiente turno o al salir de la región.
-- Las closures no pueden ser `async`, y un `dyn` no admite métodos `async`.
 
 Lo que falta de F5:
 
 - En el intérprete y en un módulo de Python, `executor: migrable` se hace en el mismo hilo.
-- De §6.7, TLS.
+
+Lo cifrado se ha probado además entre los dos motores y con OpenSSL y curl al otro lado, con TLS 1.2 y 1.3 y con cambio de claves a
+mitad, y con AddressSanitizer. TLS 1.1 se rechaza. §6.7 pide un proveedor mantenido y sin criptografía propia: es el del
+sistema. [F0-D16](../docs/adr/F0-D16-capas-y-bibliotecas.md) §12 propone, sin aprobar, que esté escrito en Nexo; no existe ninguno, y
+escribirlo ahora sería justo la criptografía improvisada que los dos documentos prohíben. No se mira si un certificado está
+revocado.
 
 ## Lo que no se mide aquí
 
 | Qué | Por qué |
 |---|---|
-| `from`, `result_from` y `retains` en una firma | Dicen de dónde viene un resultado que lleva un préstamo dentro. Hoy ninguno sale de una función: un préstamo se da con `view` o `edit`, a una closure o en un `with … as`, y devolverlo es un error (NX-E1104). Un `async` que presta sus variables se espera o se lanza donde se crea |
-| Rutas que no son texto UTF-8 (D10) | Falta. Hoy una ruta es un `String`, y un nombre de archivo que no lo es da un error |
+| `from`, `result_from` y `retains` en una firma | No están, y se dice al escribirlas (NX-E0006). Ningún préstamo sale hoy de una función, así que no hay nada que declarar: es lo que promete una firma sin ellas. Lo que falta y cuánto abarca, abajo |
 | `add_proven` (D07) | No existe. Si se añade, tendrá que exigir una prueba, no una afirmación |
 | Dos revisores del corpus de F0, comprensión de los mensajes y aprobar F1 | Lo hacen personas. Pendiente |
+
+### Procedencia en las firmas (D13 §6)
+
+`from(x)` dice que el resultado lleva dentro préstamos de `x`; `result_from(x)`, que los lleva lo que da un trabajo `async`; y
+`retains(v, in: d)`, que `d` se queda con los de `v`. Solo hacen falta si una función puede devolver o guardar algo que presta, y
+hoy ninguna puede: lo rechazan NX-E1104 y NX-E1205. No dejan pasar ningún programa malo por faltar; dejan fuera algunos
+buenos, como una función que recibe una closure que presta y la devuelve. El rodeo es capturar con `copy` o `move`, o recibirla
+con `view` y usarla dentro. Con `dyn`, regiones y tareas ha bastado para la biblioteca y los programas de ejemplo.
+
+Añadirlas es un cambio grande, y no se ha empezado:
+
+1. Las tres cláusulas en las firmas y en las cotas `Call…`, con sus errores (NX-E1310, NX-E1319 y NX-E1320), y en `fmt`, `doc` y la
+   ayuda.
+2. En el cuerpo, saber de qué parámetros viene cada valor que presta, por todos los caminos, para compararlo con lo declarado. Hoy
+   se sabe de las variables de la función, no de sus parámetros.
+3. En la llamada, que el resultado se quede con los préstamos de esos argumentos. Es lo que ya hace un trabajo `async`
+   (`keep_borrows`), con otros orígenes.
+4. Lo más largo: que un `Option`, un `Result`, un struct o una lista puedan llevar algo que presta, con cuánto dura, al
+   construirlos, abrirlos con `match`, cambiarlos y guardarlos en otro. Sin eso `retains` no tiene dónde guardar, y `from` solo
+   sirve para devolver la closure tal cual.
+5. Los programas E25, E26, C46 y C47 del contrato, y los de cada portador.
+
+Del 1 al 3 es parecido a lo que ocupan las tareas en `lower/tasks.rs`. El 4 toca casi todo `lower.rs`.
 
 ## Decisiones
 

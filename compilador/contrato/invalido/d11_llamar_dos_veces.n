@@ -1,0 +1,8 @@
+// D11 §5. Llamarla con `move` la deja vacía.
+//! NX-E0202 `f`
+use std.task;
+fn Main() {
+    let f = async fn []() -> I64 { return 1; };
+    let a = task.Run(move f());
+    let b = task.Run(move f());
+}

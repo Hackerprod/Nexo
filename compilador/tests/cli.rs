@@ -23,11 +23,12 @@ fn Main() -> Result<(), app.Error> {
 }
 "#;
 
-fn setup(name: &str) -> (PathBuf, PathBuf) {
+fn setup(name: &str) -> (PathBuf, PathBuf) { setup_with(name, PROGRAM) }
+fn setup_with(name: &str, program: &str) -> (PathBuf, PathBuf) {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli").join(name);
     std::fs::create_dir_all(&dir).unwrap();
     let src = dir.join("total.n");
-    std::fs::write(&src, PROGRAM).unwrap();
+    std::fs::write(&src, program).unwrap();
     let exe = dir.join(if cfg!(windows) { "total.exe" } else { "total" });
     let built = Command::new(NEXO).arg("build").arg(&src).arg("-o").arg(&exe).output().unwrap();
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
@@ -72,4 +73,52 @@ fn arguments_that_are_not_utf8() {
     let bad = std::ffi::OsStr::from_bytes(b"a\xff\xf0\x9fb");
     let (out, _, code) = both(&src, &exe, &[bad]);
     assert_eq!((out.as_str(), code), ("a\u{FFFD}\u{FFFD}\u{FFFD}b 1 false 11\n", 0));
+}
+
+const PATHS: &str = r#"use std.cli;
+use std.fs;
+
+fn Main() -> Result<(), I64> {
+    for p in cli.Paths()? {
+        Print("{p.Exists()} {p.ToText().IsSome()}");
+    }
+    var orden = cli.New("copia");
+    edit orden.Path("origen", positional: true, exists: true);
+    edit orden.Path("destino", short: "o", required: true);
+    let args = orden.Parse()?;
+    let origen = args.Path("origen");
+    let destino = args.Path("destino");
+    destino.WriteBytes(origen.ReadBytes()?)?;
+    Print("{origen.Name() == destino.Name()} {destino.Size()?} {args.Text("origen").Contains("�")}");
+    return Ok(());
+}
+"#;
+
+/// Un nombre que el sistema admite y no es Unicode llega entero al programa, y sirve para abrir el archivo.
+#[cfg(any(windows, target_os = "linux"))]
+#[test]
+fn paths_that_are_not_text() {
+    use std::ffi::{OsStr, OsString};
+    #[cfg(unix)]
+    let name: OsString = std::os::unix::ffi::OsStringExt::from_vec(b"a\xff\xf0\x9fb.txt".to_vec());
+    #[cfg(windows)]
+    let name: OsString = std::os::windows::ffi::OsStringExt::from_wide(&[0x61, 0xD800, 0x62, 0xDC01, 0x2E, 0x74]);
+    let (src, exe) = setup_with("rutas", PATHS);
+    let dir = src.parent().unwrap();
+    let from = dir.join(&name);
+    std::fs::write(&from, "hola").unwrap();
+    std::fs::create_dir_all(dir.join("otra")).unwrap();
+    let to = dir.join("otra").join(&name);
+    let mut option = OsString::from("--destino=");
+    option.push(&to);
+    let _ = std::fs::remove_file(&to);
+    let args: [&OsStr; 2] = [from.as_os_str(), &option];
+    let interp = Command::new(NEXO).arg("run").arg(&src).arg("--").args(args).output().unwrap();
+    let said = |o: std::process::Output| String::from_utf8_lossy(&o.stdout).replace('\r', "") + &String::from_utf8_lossy(&o.stderr);
+    let want = "true false\nfalse false\ntrue 4 true\n";
+    assert_eq!(said(interp), want);
+    assert_eq!(std::fs::read(&to).unwrap(), b"hola");
+    std::fs::remove_file(&to).unwrap();
+    assert_eq!(said(Command::new(&exe).args(args).output().unwrap()), want);
+    assert_eq!(std::fs::read(&to).unwrap(), b"hola");
 }

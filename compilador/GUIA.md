@@ -206,7 +206,8 @@ Luis
 ## Funciones
 
 Un argumento se puede dar por su nombre, y un parámetro puede llevar un valor por defecto. Una función que recibe otra
-lo dice con un parámetro de tipo: `Call` si solo la llama y `CallMut` si además le deja cambiar lo que capturó.
+lo dice con un parámetro de tipo: `Call` si solo la llama, `CallMut` si además le deja cambiar lo que capturó y `CallOnce` si la llama una
+vez y se la queda.
 
 ```nexo
 fn Repetir(texto: view String, veces: view I64 = 2) -> String {
@@ -250,6 +251,29 @@ Una closure lee lo de fuera sin decir nada. Para cambiarlo lo lista todo delante
 la recibe la pide con `view` o `move`. Con `copy` o `move` se queda su propio valor, y así puede guardarse en un struct, `Boton<F>`, o entregarse con `move`. Una que es
 campo se llama con paréntesis: `(boton.accion)(3)`. Una función devuelve otra con
 `dyn`: `fn Sumador(n: view I64) -> dyn (Call(view I64) -> I64)`, y dentro `return fn [copy n](x: view I64) -> I64 { … };`.
+
+Una closure que entrega lo que capturó, con `move` o con `Drop`, sirve para una sola llamada y se escribe `move f(…)`. Quien
+la recibe la pide con `CallOnce`, y con eso le vale cualquiera:
+
+```nexo
+fn ConAviso<F: CallOnce() -> Array<String>>(nombre: view String, hacer: move F) -> Array<String> {
+    Print("empieza {nombre}");
+    return move hacer();
+}
+
+fn Main() {
+    let nombres = ["Ana", "Luis"];
+    let lista = ConAviso("la lista", fn [move nombres]() -> Array<String> {
+        edit nombres.Push("Eva");
+        return move nombres;
+    });
+    Print(lista);
+}
+```
+```salida
+empieza la lista
+[Ana, Luis, Eva]
+```
 
 ## Tipos propios
 
@@ -599,6 +623,7 @@ fn Main() {
 - **De un `dyn` solo se ve su trait**: ni sus campos ni qué tipo era. Si necesitas saber cuál es, usa un `enum`.
 - **Qué traits valen**: los que se pueden usar sin saber el tipo. No, si algún método tiene parámetros de tipo propios,
   recibe o devuelve `Self` aparte de `self`, o no lleva `self`. Los tipos asociados se dicen: `dyn Iterator<Item: I64>`.
+  Un método puede ser `async`: `await fuentes[0].Leer()` hace el trabajo del tipo que haya.
 - **Capacidades**: `dyn (Pago and Format)` se imprime y `dyn (Pago and Copy)` se copia. Dos `dyn` no se comparan.
 - **Memoria**: no reserva. Cada `dyn` ocupa lo que el mayor de los tipos que tu programa guarda en él, así que en una
   lista larga conviene que ninguno sea enorme. Un tipo que lleve dentro un `dyn` del mismo trait lo guarda en un `Array`.
@@ -1073,6 +1098,40 @@ fn Main() -> Result<(), app.Error> {
 
 Los archivos son texto UTF-8, y las rutas y la consola admiten acentos también en Windows. No hay que cerrar nada.
 
+Una ruta se escribe como un texto. Pero en una carpeta puede haber nombres que no lo son: el sistema admite casi cualquier
+cosa. Un programa que recorre carpetas ajenas usa `fs.Path`, que lleva cualquier nombre y tiene las mismas funciones como
+métodos. Con textos, `fs.ListDir` da un error si encuentra uno así:
+
+```nexo
+use std.fs;
+
+fn Tamanos(carpeta: view fs.Path) -> Result<I64, I64> {
+    var total = 0;
+    for nombre in carpeta.ListDir()? {
+        let ruta = carpeta.Join(nombre);
+        total += if ruta.IsDir() then Tamanos(ruta)? else ruta.Size()?;
+    }
+    return Ok(total);
+}
+
+fn Main() -> Result<(), I64> {
+    let carpeta = fs.Path.New("notas-de-ejemplo")?;
+    carpeta.CreateDir()?;
+    let nota = carpeta.Join(fs.Path.New("hoy.txt")?);
+    nota.WriteText("hola")?;
+    Print("{nota.Name()}: {Tamanos(carpeta)?} bytes");
+    nota.Delete()?;
+    return carpeta.DeleteDir();
+}
+```
+```salida
+hoy.txt: 4 bytes
+```
+
+Al imprimirla, lo que no es una letra sale como `\xff`. Ese texto es para leerlo; para guardar la ruta, `ToText()` da
+`Some(texto)` si lo es, y `ToBytes()`, sus bytes, que `fs.Path.FromBytes` convierte otra vez. Si la ruta llega como argumento del
+programa, `args.Path("archivo")` la da así, y `cli.Paths()?` los da todos.
+
 ## Argumentos de la línea de órdenes
 
 Se declara lo que acepta el programa y `std.cli` lo lee, lo comprueba y escribe la ayuda y los errores:
@@ -1315,8 +1374,47 @@ lo demás, `http.Send(http.Method.Put, url, [], cuerpo)?`.
 - `Serve` vuelve cuando se pide cerrar: con Ctrl+C, con la señal de terminar o con `server.Stopper()`, que da algo que se puede
   llevar a cualquier parte y tiene `Stop()`. Deja de admitir conexiones y espera a las respuestas en curso, `graceMs` como mucho.
 - Los cuerpos son texto UTF-8. Para imágenes, archivos grandes o respuestas que se van haciendo, se leen y escriben por partes,
-  como se explica abajo. `https://` todavía no está.
+  como se explica abajo.
 - `std.net` da la conexión TCP sin HTTP. Conexiones y puertos se cierran solos.
+
+**HTTPS.** Pedir es igual, con `https://`: `http.Get("https://ejemplo.org")?`. Antes de enviar nada se comprueba que el
+certificado vale, que lo firma alguien en quien confía el sistema y que es de ese equipo. Si no, es un error que dice cuál de
+las tres cosas falla, y no se puede desactivar. Para una autoridad propia, o para un servidor de pruebas que se firma su
+certificado, se dice en quién se confía:
+
+```nexo no_run
+use std.fs;
+use std.http;
+use std.tls;
+
+fn Atender(req: view http.Request) -> Result<http.Response, I64> {
+    return Ok(http.Response.Text(200, "hola"));
+}
+
+fn Servir() -> Result<(), I64> {
+    var server = http.Bind("0.0.0.0:443")?;
+    edit server.Secure(tls.Identity.Load("servidor.pem", "servidor.clave.pem")?)?;
+    return http.Serve(move server, Atender);
+}
+
+fn Main() -> Result<(), I64> {
+    let nuestra = tls.Trust.Only(fs.ReadText("autoridad.pem")?)?;
+    Print(http.Get("https://servidor.interno/", trust: nuestra)?.Body);
+    return Ok(());
+}
+```
+
+- Para servir basta con `Secure`, antes de empezar a atender. Los dos archivos van en PEM, como los da cualquier autoridad: el
+  certificado, seguido de los que haya entre él y la raíz, y la clave, sin contraseña. Renovarlos es cosa tuya.
+- `trust` está en todas las funciones que piden. `tls.Trust.Only` deja de confiar en las demás autoridades.
+- Un certificado de pruebas: `openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj /CN=localhost -addext
+  "subjectAltName=DNS:localhost" -keyout clave.pem -out cert.pem`. Quien llame confía en él con el propio `cert.pem`.
+- El cifrado lo pone el sistema: Windows ya lo trae, y en Linux hace falta OpenSSL 3 o 1.1, que casi siempre está. Es siempre TLS 1.2 o
+  1.3. Un programa que no lo usa no lo necesita, tampoco para construirse.
+- En `std.net`, `edit c.Secure("ejemplo.org")?` cifra una conexión ya abierta, y `edit puerto.Secure(identidad)?`, todas las
+  que lleguen. Después se lee y se escribe igual. Si cortan sin despedirse, leer es un error y no un final.
+- No se mira si un certificado está revocado. En Windows, mientras el puerto está abierto, la clave está en el almacén de
+  claves del usuario, que es la única forma de que el sistema la use, y se borra al cerrarlo.
 
 **Rutas.** `Match` dice si es esa petición y da lo que hay en los huecos: `:id` es una parte de la ruta y `*archivo`, al final,
 todo lo que quede. Un `..` no entra en ningún hueco, así que nadie sale de la carpeta que sirves:
@@ -1452,6 +1550,40 @@ Completed(sopa listo)
 - `await move tarea` da `Completed(valor)` o `Cancelled`. `await task.All(move lista)` espera a todas las de una lista.
 - Las tareas van en el mismo hilo y se turnan solo al esperar: entre dos `await` nadie más toca nada. Un cálculo largo
   deja pasar a las demás con `await task.Yield()`, o se reparte entre varios hilos, como se explica al final.
+
+**Closures `async`.** `async fn [capturas](…) -> T { … }` escribe el trabajo donde se usa. Se llama una vez, con `move`, y lo
+que capturó pasa al trabajo. Si no lo captura todo con `copy` o `move`, el trabajo no puede durar más que esas variables:
+
+```nexo
+use std.task;
+
+async fn Programa() {
+    let saludo = "hola";
+    region r(capacity: 0) {
+        let tarea = r.Spawn((async fn [copy saludo]() -> String {
+            await task.Sleep(10);
+            return "{saludo} desde la tarea";
+        })());
+        let triple = async fn(n: view I64) -> I64 {
+            await task.Yield();
+            return n * 3;
+        };
+        Print(await move triple(5));
+        Print(await move tarea);
+    }
+}
+
+fn Main() {
+    task.Run(Programa());
+}
+```
+```salida
+15
+Completed(hola desde la tarea)
+```
+
+Donde haga falta llamarla más de una vez, como en `http.AttendAsync`, no vale una closure `async`. Da el nombre de una
+`async fn`, o una closure normal que la llame: `fn [copy base](req: move http.Request) -> Future<…> { return Reenviar(req, base); }`.
 
 **Cancelar.** `r.RequestCancel(tarea)` pide a una tarea que acabe. Lo hace la próxima vez que espera: se cierran sus recursos,
 del último al primero, y no sigue. Soltar el `TaskHandle` lo pide también. **Al salir de la región** por cualquier camino, las
@@ -2070,8 +2202,8 @@ Hay nombres que deja como están, y lo dice, porque cambiarlos cambiaría lo que
 | Módulo | Para qué |
 |---|---|
 | `std.console` | `Println`, `Print`, `PrintError`, `ReadLine`, `Ask` |
-| `std.cli` | Argumentos y opciones declarados, con su ayuda: `New`, `Parse`, `ParseFrom`, `Exit`, `Status`; sueltos, `Args` y `Get` |
-| `std.fs` | `ReadText`, `ReadLines`, `WriteText`, `WriteLines`, `AppendText`, `ReadBytes`, `WriteBytes`, `AppendBytes`, `Exists`, `IsDir`, `Size`, `ListDir`, `CreateDir`, `Delete`, `DeleteDir`, `Rename` |
+| `std.cli` | Argumentos y opciones declarados, con su ayuda: `New`, `Parse`, `ParseFrom`, `Exit`, `Status`; sueltos, `Args`, `Paths` y `Get` |
+| `std.fs` | `ReadText`, `ReadLines`, `WriteText`, `WriteLines`, `AppendText`, `ReadBytes`, `WriteBytes`, `AppendBytes`, `Exists`, `IsDir`, `Size`, `ListDir`, `CreateDir`, `Delete`, `DeleteDir`, `Rename`; y lo mismo con `Path`, para las rutas que no son texto |
 | `std.core` | De `I64` a otro entero, con error si no cabe: `U8`, `U32`, `I32`… |
 | `std.parse` | De texto a número: `I64`, `F64` |
 | `std.text` | `Join`, `Fixed`, `FromI64`, `FromF64`, `FromScalars`, `FromBytes` |
@@ -2120,8 +2252,8 @@ y en `ejemplos/python`, un módulo para Python.
 
 ## Lo que todavía no hay
 
-En la biblioteca: HTTPS, archivos por partes (se leen enteros) y un sitio de donde bajar paquetes: las
-dependencias son carpetas de tu disco. Por la red solo van textos. Un mapa entero no se puede imprimir ni comparar: se
+En la biblioteca: archivos por partes (se leen enteros) y un sitio de donde bajar paquetes: las
+dependencias son carpetas de tu disco. Un mapa entero no se puede imprimir ni comparar: se
 recorre con `Entries()`.
 
 En el lenguaje: tuplas, textos de varias líneas, números en hexadecimal y `%` con decimales.

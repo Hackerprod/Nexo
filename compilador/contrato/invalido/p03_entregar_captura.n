@@ -1,3 +1,3 @@
-// P03. Lo que una closure capturó es suyo: puede llamarse otra vez y no se vacía.
-//! NX-E1105 `move xs`
+// P03 y D11. Si entrega lo que capturó, llamarla la entrega: se escribe con `move`.
+//! NX-E1107 `f`
 fn Main() { let xs = [1]; let f = fn [move xs]() -> Array<I64> { return move xs; }; Print(f()); }

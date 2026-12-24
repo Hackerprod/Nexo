@@ -86,9 +86,9 @@ eco: 200 true tipo=Some(POST /eco?a=%C3%B1%20b HTTP/1.1 | Content-Type: text/pla
 otro: 200 true tipo=Some(PURGE /eco HTTP/1.1 | X-Uno: 1 | Connection: close |) []
 cabeza: 200 true tipo=Some(text/plain) []
 colado: encabezado no válido
-https: https:// todavía no está disponible
-sin http: la URL tiene que ser como `http://equipo/ruta`
-usuario: la URL tiene que ser como `http://equipo/ruta`
+https: nadie atiende en esa dirección
+sin http: la URL tiene que ser como `https://equipo/ruta`
+usuario: la URL tiene que ser como `https://equipo/ruta`
 ";
 
 #[test]
@@ -99,6 +99,28 @@ fn client_reads_every_kind_of_answer() {
     for mut engine in engines(&source("tests/programas/red_cliente.n")) {
         let out = engine.arg(&base).output().unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout).replace('\r', ""), SEEN, "{}", String::from_utf8_lossy(&out.stderr));
+    }
+}
+
+/// Cifrado sin `async`, entre dos procesos y con los dos motores mezclados: hablan el mismo idioma.
+#[test]
+fn encrypted_between_engines() {
+    let program = source("tests/programas/red_cifrado.n");
+    let keys = source("contrato/certificados");
+    for (mut server, mut client) in engines(&program).into_iter().zip(engines(&program).into_iter().rev()) {
+        let mut server = Running(server.arg("servir").arg(&keys).stdout(Stdio::piped()).spawn().unwrap());
+        let mut lines = BufReader::new(server.0.stdout.take().unwrap()).lines().map(Result::unwrap);
+        let first = lines.next().unwrap();
+        client.args(["pedir", &first]);
+        // El segundo puerto se abre al acabar con el primero: el cliente espera a que se lo digan.
+        let second = Path::new(env!("CARGO_TARGET_TMPDIR")).join("puerto");
+        let _ = std::fs::remove_file(&second);
+        client.arg(&second).arg(&keys);
+        let client = client.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        std::fs::write(&second, lines.next().unwrap()).unwrap();
+        let out = client.wait_with_output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout).replace('\r', ""), "ida por localhost y vuelta\n400003 bytes y el final\nida por 127.0.0.1 y vuelta\n400003 bytes y el final\nPOST /x cuerpo\n", "{}", String::from_utf8_lossy(&out.stderr));
+        assert!(server.0.wait().unwrap().success());
     }
 }
 

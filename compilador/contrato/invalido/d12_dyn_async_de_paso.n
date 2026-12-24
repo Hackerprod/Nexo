@@ -1,0 +1,8 @@
+// D08 y D12. Prestar un valor como `dyn` dura una sentencia, y el trabajo no puede durar más.
+//! NX-E1205 `X(a)`
+use std.task;
+struct A { n: I64; }
+trait Fuente { async fn Leer(self: view) -> I64; }
+impl Fuente for A { async fn Leer(self: view) -> I64 { return self.n; } }
+async fn X(f: view dyn Fuente) -> I64 { return await f.Leer(); }
+fn Main() { let a = A(1); let t = X(a); let n: I64 = task.Run(move t); }
