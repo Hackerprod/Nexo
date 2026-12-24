@@ -6,10 +6,9 @@
 // escribe en la salida de errores `2026-12-24T09:05:00.120Z INFO pedido recibido id=42 cliente=Ana`. Registrar
 // no devuelve un `Result`: si una línea no se puede escribir, se cuenta, y `Check` lo dice cuando quieras.
 // Escribir puede reservar memoria y bloquearse, así que no cabe en una función `no_alloc`, `no_io` ni `no_block`.
+use std.fs;
 use std.json;
 use std.time;
-
-@extern("fs_write_text") fn RawWriteText(path: view String, text: view String, append: view Bool) -> I64;
 
 // El registro está lleno y su política es `WhenFull.Error`.
 pub const Full: I64 = comptime -9701;
@@ -309,9 +308,9 @@ extend Logger {
                 }
             },
             Target.File(path) => {
-                let code = RawWriteText(path, "{line}\n", true);
-                if code != 0 {
-                    edit self.Lost("`{path}`", code, true);
+                match fs.AppendText(path, "{line}\n") {
+                    Ok(_) => {},
+                    Err(code) => { edit self.Lost("`{path}`", code, true); }
                 }
             },
             Target.Memory(slot, capacity, whenFull) => {

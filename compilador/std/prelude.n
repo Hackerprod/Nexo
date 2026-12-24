@@ -80,6 +80,8 @@ extend Result<T, E> {
 
 // Lo que la biblioteca pide a cada texto. `ByteAt` da -1 fuera, y `Cut` no copia: el trozo comparte la memoria.
 @extern("text_byte_at") fn ByteAt(text: view String, at: view I64) -> I64;
+// Deja sitio para esos bytes más: ampliar una vez es más rápido que hacerlo a trozos.
+@extern("text_room") fn Room(text: edit String, bytes: view I64);
 @extern("text_slice") fn Cut(text: view String, start: view I64, end: view I64) -> String;
 
 // Los bits de un decimal, tal como están en memoria, y la vuelta.
@@ -246,12 +248,10 @@ extend String {
 
     pub fn Concat(self: view, other: view String) -> String { return "{self}{other}"; }
     @extern("text_append") pub fn Append(self: edit, other: view String);
-    // Deja sitio para esos bytes más: ampliar una vez es más rápido que hacerlo a trozos.
-    @extern("text_room") fn Room(self: edit, bytes: view I64);
     pub fn Repeat(self: view, count: view I64) -> String {
         var out = "";
         if count <= 0 or self.IsEmpty() { return out; }
-        edit out.Room(self.ByteLen().SaturatingMul(count));
+        Room(edit out, self.ByteLen().SaturatingMul(count));
         for i in 0..<count { edit out.Append(self); }
         return out;
     }
@@ -485,14 +485,15 @@ fn ReadI64(s: view String) -> Result<I64, I64> {
 // Datos que no son texto: una lista de números de 0 a 255, con todo lo que tiene un List.
 pub type Bytes = List<U8>;
 
-@extern("text_of_bytes") fn TextOfBytes(bytes: view Bytes, out: edit String) -> I64;
+// Añade a `text` los bytes de `from` a `end` si son UTF-8. Si no, da falso y no toca nada.
+@extern("text_add_bytes") fn AddBytes(text: edit String, bytes: view Bytes, from: view I64, end: view I64) -> Bool;
 
 extend List<U8> {
     // El texto que forman, o Err(-9120) si no es UTF-8.
     pub fn ToText(self: view) -> Result<String, I64> {
         var text = "";
-        let code = TextOfBytes(self, edit text);
-        if code != 0 { return Err(code); }
+        let good = AddBytes(edit text, self, 0, Len(self));
+        if not good { return Err(-9120); }
         return Ok(text);
     }
 }
@@ -967,7 +968,7 @@ fn RawOf(bytes: view Bytes) -> String {
     let size = Len(bytes);
     for b in bytes { if b == 0 { return ""; } }
     var out = "";
-    if TextOfBytes(bytes, edit out) == 0 { return out; }
+    if AddBytes(edit out, bytes, 0, size) { return out; }
     var marked: Bytes = [];
     var at = 0;
     while at < size {

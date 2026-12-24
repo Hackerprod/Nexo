@@ -323,8 +323,8 @@ fn real_main() -> u8 {
 fn order() -> u8 {
     // Un argumento que no es UTF-8 llega con U+FFFD en su sitio, como en el ejecutable.
     let args: Vec<String> = std::env::args_os().skip(1).map(|a| rt::lossy(&a)).collect();
-    // Y al programa, tal como es: puede ser una ruta (`rt::marked`).
-    let exact: Vec<String> = std::env::args_os().skip(1).map(|a| rt::marked(&a)).collect();
+    // Y al programa, tal como es: puede ser una ruta.
+    let exact: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     let Some(cmd) = args.first() else { print!("{HELP}"); return 0 };
     match cmd.as_str() {
         "version" | "--version" => { println!("nexo {}", env!("CARGO_PKG_VERSION")); 0 }

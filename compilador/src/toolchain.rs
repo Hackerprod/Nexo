@@ -253,11 +253,11 @@ fn finish(compiler: &Compiler, folder: Workspace, sources: &[PathBuf], options: 
 }
 
 /// Compila en una carpeta temporal y ejecuta. Para programas que usan librerías de C.
-pub fn run(p: &Program, mut options: Options, args: &[String]) -> Result<i32, String> {
+pub fn run(p: &Program, mut options: Options, args: &[std::ffi::OsString]) -> Result<i32, String> {
     let folder = Workspace::new()?;
     options.output = folder.0.join("programa").with_extension(std::env::consts::EXE_EXTENSION);
     build_program(p, &options)?;
-    let status = Command::new(&options.output).args(args.iter().map(|a| crate::rt::native(a))).status().map_err(|e| format!("no puedo ejecutar el programa: {e}"))?;
+    let status = Command::new(&options.output).args(args).status().map_err(|e| format!("no puedo ejecutar el programa: {e}"))?;
     status.code().ok_or_else(|| format!("el programa se cerró de golpe ({status})"))
 }
 

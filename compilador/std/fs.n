@@ -2,43 +2,188 @@
 //
 // Una ruta se escribe como un texto. Pero el sistema deja nombres que no son Unicode: para esos está `Path`, que lleva
 // cualquiera, con las mismas funciones como métodos.
-@extern("fs_read_text") fn RawReadText(path: view String, out: edit String) -> I64;
-@extern("fs_write_text") fn RawWriteText(path: view String, text: view String, append: view Bool) -> I64;
-@extern("fs_size") fn RawSize(path: view String, out: edit I64) -> I64;
-@extern("fs_list_dir") fn RawListDir(path: view String, out: edit List<String>) -> I64;
-@extern("fs_create_dir") fn RawCreateDir(path: view String) -> I64;
-@extern("fs_delete") fn RawDelete(path: view String) -> I64;
-@extern("fs_delete_dir") fn RawDeleteDir(path: view String) -> I64;
-@extern("fs_rename") fn RawRename(from: view String, to: view String) -> I64;
+// Lo que hace el sistema, una llamada cada una. Una ruta va con sus bytes, y un número negativo es el fallo.
+// 1: archivo. 2: carpeta.
+@extern("fs_kind") fn RawKind(path: view Bytes, size: edit I64) -> I64;
+@extern("fs_make_dir") fn RawMakeDir(path: view Bytes) -> I64;
+@extern("fs_remove") fn RawRemove(path: view Bytes) -> I64;
+@extern("fs_remove_dir") fn RawRemoveDir(path: view Bytes) -> I64;
+@extern("fs_move") fn RawMove(from: view Bytes, to: view Bytes) -> I64;
+// Pone o quita «solo lectura», y dice si ha cambiado.
+@extern("fs_lock") fn RawLock(path: view Bytes, lock: view Bool) -> Bool;
+// `mode`: 0 leer, 1 escribir desde el principio, 2 añadir. Lo abierto se cierra al soltarlo.
+@extern("file_open") fn RawOpen(path: view Bytes, mode: view I64, code: edit I64) -> RawFile;
+// Deja en `out` lo que llegue de una vez, `most` bytes como mucho, y dice cuántos. 0 es el final.
+@extern("file_read") fn RawRead(file: view RawFile, most: view I64, out: edit Bytes) -> I64;
+// Escriben desde `from` lo que el sistema admita de una vez, y dicen cuántos bytes.
+@extern("file_write") fn RawWrite(file: view RawFile, bytes: view Bytes, from: view I64) -> I64;
+@extern("file_write_text") fn RawWriteText(file: view RawFile, text: view String, from: view I64) -> I64;
+@extern("dir_open") fn RawOpenDir(path: view Bytes, code: edit I64) -> RawDir;
+// 1 si deja un nombre en `out`, 0 al final. También da `.` y `..`.
+@extern("dir_next") fn RawNext(dir: view RawDir, out: edit Bytes) -> I64;
 
-@extern("fs_read_bytes") fn RawReadBytes(path: view String, out: edit Bytes) -> I64;
-@extern("fs_write_bytes") fn RawWriteBytes(path: view String, bytes: view Bytes, append: view Bool) -> I64;
-
+// Lo que se lee de una vez, como mucho, al leer un texto.
+const piece: I64 = comptime 1048576;
 
 // Un texto con un carácter nulo no es ninguna ruta: vacío, el sistema dice que no vale.
 fn Checked(path: view String) -> String {
     return if IsPlain(path) then path else "";
 }
-
-fn Done(code: view I64) -> Result<(), I64> {
-    if code != 0 { return Err(code); }
+// Apunta de qué ruta es el fallo.
+fn Done(path: view String, code: view I64) -> Result<(), I64> {
+    if code < 0 { return Err(Note(path, code)); }
     return Ok(());
 }
 
-// Todo el archivo, que tiene que ser UTF-8. Quita la marca inicial (BOM) si la hay.
-pub fn ReadText(path: view String) -> Result<String, I64> {
-    var text = "";
-    let code = RawReadText(Checked(path), edit text);
-    if code != 0 { return Err(code); }
-    return Ok(text);
+// De aquí hasta `ReadText`, una ruta puede llevar marcas.
+fn Kind(path: view String) -> I64 {
+    var size = 0;
+    return RawKind(RawBytes(path), edit size);
 }
+fn SizeOf(path: view String) -> Result<I64, I64> {
+    var size = 0;
+    let kind = RawKind(RawBytes(path), edit size);
+    Done(path, if kind == 2 then -9204 else kind)?;
+    return Ok(size);
+}
+fn Open(path: view String, mode: view I64) -> Result<RawFile, I64> {
+    var code = 0;
+    if Kind(path) == 2 { return Err(Note(path, -9204)); }
+    let file = RawOpen(RawBytes(path), mode, edit code);
+    if code != 0 { return Err(Note(path, code)); }
+    return Ok(move file);
+}
+// Cuántos bytes hay antes de un carácter que ha quedado a medias al final.
+fn WholeChars(bytes: view Bytes) -> I64 {
+    let size = Len(bytes);
+    for back in 1..=3 {
+        if back > size { break; }
+        let byte = bytes[size - back];
+        if byte >= 192 { return if back < (if byte >= 240 then 4 else if byte >= 224 then 3 else 2) then size - back else size; }
+        if byte < 128 { break; }
+    }
+    return size;
+}
+fn LoadText(path: view String) -> Result<String, I64> {
+    let file = Open(path, 0)?;
+    let size = SizeOf(path).Or(0);
+    // Uno de más, para saber en la primera lectura que no hay otra cosa.
+    let most = if size < piece then size + 1 else piece;
+    var text = "";
+    var part: Bytes = [];
+    // El carácter que quedó partido entre dos lecturas.
+    var broken: Bytes = [];
+    var good = true;
+    Room(edit text, size);
+    while good {
+        let got = RawRead(file, if most < 4096 then 4096 else most, edit part);
+        if got < 0 { return Err(Note(path, got)); }
+        if got == 0 { break; }
+        var from = 0;
+        if Len(broken) > 0 {
+            while from < got and Len(broken) < 4 and part[from] >= 128 and part[from] < 192 {
+                Push(edit broken, part[from]);
+                from += 1;
+            }
+            if from == got and WholeChars(broken) < Len(broken) { continue; }
+            good = AddBytes(edit text, broken, 0, Len(broken));
+            broken = [];
+        }
+        let end = WholeChars(part);
+        good = good and (end <= from or AddBytes(edit text, part, from, end));
+        for at in (if end < from then from else end)..<got { Push(edit broken, part[at]); }
+    }
+    if not good or Len(broken) > 0 { return Err(Note(path, -9120)); }
+    let marked = ByteAt(text, 0) == 239 and ByteAt(text, 1) == 187 and ByteAt(text, 2) == 191;
+    return Ok(if marked then Cut(text, 3, text.ByteLen()) else text);
+}
+fn LoadBytes(path: view String) -> Result<Bytes, I64> {
+    let file = Open(path, 0)?;
+    var all: Bytes = [];
+    var most = SizeOf(path).Or(0) + 1;
+    while true {
+        var part: Bytes = [];
+        let got = RawRead(file, if most < 4096 then 4096 else most, edit part);
+        if got < 0 { return Err(Note(path, got)); }
+        if got == 0 { return Ok(move all); }
+        if Len(all) == 0 { all = move part; } else { for byte in part { Push(edit all, byte); } }
+        most = piece;
+    }
+}
+fn SaveText(path: view String, text: view String, mode: view I64) -> Result<(), I64> {
+    let file = Open(path, mode)?;
+    var at = 0;
+    while at < text.ByteLen() {
+        let put = RawWriteText(file, text, at);
+        Done(path, put)?;
+        at += put;
+    }
+    return Ok(());
+}
+fn SaveBytes(path: view String, bytes: view Bytes, mode: view I64) -> Result<(), I64> {
+    let file = Open(path, mode)?;
+    var at = 0;
+    while at < Len(bytes) {
+        let put = RawWrite(file, bytes, at);
+        Done(path, put)?;
+        at += put;
+    }
+    return Ok(());
+}
+fn Names(path: view String) -> Result<List<String>, I64> {
+    var code = 0;
+    if Kind(path) == 1 { return Err(Note(path, -9205)); }
+    let dir = RawOpenDir(RawBytes(path), edit code);
+    Done(path, code)?;
+    var names: List<String> = [];
+    var name: Bytes = [];
+    while true {
+        let got = RawNext(dir, edit name);
+        Done(path, got)?;
+        if got == 0 { break; }
+        let text = RawOf(name);
+        if text != "." and text != ".." { Push(edit names, text); }
+    }
+    edit names.Sort();
+    return Ok(names);
+}
+fn MakeDirs(path: view String) -> I64 {
+    let kind = Kind(path);
+    if kind == 2 or kind == -9206 { return if kind == 2 then 0 else kind; }
+    if kind == 1 { return -9203; }
+    // Las de en medio pueden existir ya o ser una unidad: solo cuenta la última.
+    for at in 1..<path.ByteLen() {
+        let byte = ByteAt(path, at);
+        if byte == 47 or (byte == 92 and OnWindows()) { let _ = RawMakeDir(RawBytes(Cut(path, 0, at))); }
+    }
+    let code = RawMakeDir(RawBytes(path));
+    return if code != 0 and Kind(path) == 2 then 0 else code;
+}
+fn Remove(path: view String) -> I64 {
+    if Kind(path) == 2 { return -9204; }
+    let raw = RawBytes(path);
+    let code = RawRemove(raw);
+    // Windows no borra uno de solo lectura.
+    if code != -9202 or not OnWindows() or not RawLock(raw, false) { return code; }
+    let again = RawRemove(raw);
+    if again != 0 { let _ = RawLock(raw, true); }
+    return again;
+}
+fn RemoveDir(path: view String) -> I64 { return if Kind(path) == 1 then -9205 else RawRemoveDir(RawBytes(path)); }
+fn Move(from: view String, to: view String) -> Result<(), I64> {
+    if Kind(from) > 0 and Kind(to) > 0 { return Err(Note(to, -9203)); }
+    return Done(from, RawMove(RawBytes(from), RawBytes(to)));
+}
+
+// Todo el archivo, que tiene que ser UTF-8. Quita la marca inicial (BOM) si la hay.
+pub fn ReadText(path: view String) -> Result<String, I64> { return LoadText(Checked(path)); }
 pub fn ReadLines(path: view String) -> Result<List<String>, I64> {
     let text = ReadText(path)?;
     return Ok(text.Lines());
 }
 
 // Crea el archivo o reemplaza su contenido.
-pub fn WriteText(path: view String, text: view String) -> Result<(), I64> { return Done(RawWriteText(Checked(path), text, false)); }
+pub fn WriteText(path: view String, text: view String) -> Result<(), I64> { return SaveText(Checked(path), text, 1); }
 // Escribe cada línea con su salto.
 pub fn WriteLines(path: view String, lines: view List<String>) -> Result<(), I64> {
     var text = "";
@@ -49,50 +194,35 @@ pub fn WriteLines(path: view String, lines: view List<String>) -> Result<(), I64
     return WriteText(path, text);
 }
 // Añade al final; crea el archivo si no existe.
-pub fn AppendText(path: view String, text: view String) -> Result<(), I64> { return Done(RawWriteText(Checked(path), text, true)); }
+pub fn AppendText(path: view String, text: view String) -> Result<(), I64> { return SaveText(Checked(path), text, 2); }
 
 // Lo mismo con datos que no son texto, byte a byte.
-pub fn ReadBytes(path: view String) -> Result<Bytes, I64> {
-    var bytes: Bytes = [];
-    let code = RawReadBytes(Checked(path), edit bytes);
-    if code != 0 { return Err(code); }
-    return Ok(bytes);
-}
-pub fn WriteBytes(path: view String, bytes: view Bytes) -> Result<(), I64> { return Done(RawWriteBytes(Checked(path), bytes, false)); }
-pub fn AppendBytes(path: view String, bytes: view Bytes) -> Result<(), I64> { return Done(RawWriteBytes(Checked(path), bytes, true)); }
+pub fn ReadBytes(path: view String) -> Result<Bytes, I64> { return LoadBytes(Checked(path)); }
+pub fn WriteBytes(path: view String, bytes: view Bytes) -> Result<(), I64> { return SaveBytes(Checked(path), bytes, 1); }
+pub fn AppendBytes(path: view String, bytes: view Bytes) -> Result<(), I64> { return SaveBytes(Checked(path), bytes, 2); }
 
-@extern("fs_exists") fn RawExists(path: view String) -> Bool;
-@extern("fs_is_dir") fn RawIsDir(path: view String) -> Bool;
-
-pub fn Exists(path: view String) -> Bool { return RawExists(Checked(path)); }
-pub fn IsDir(path: view String) -> Bool { return RawIsDir(Checked(path)); }
+pub fn Exists(path: view String) -> Bool { return Kind(Checked(path)) > 0; }
+pub fn IsDir(path: view String) -> Bool { return Kind(Checked(path)) == 2; }
 
 // Tamaño en bytes.
-pub fn Size(path: view String) -> Result<I64, I64> {
-    var bytes = 0;
-    let code = RawSize(Checked(path), edit bytes);
-    if code != 0 { return Err(code); }
-    return Ok(bytes);
-}
+pub fn Size(path: view String) -> Result<I64, I64> { return SizeOf(Checked(path)); }
 
 // Nombres de lo que hay dentro, ordenados, sin la ruta. Da el error -9211 si alguno no es Unicode: con
 // `fs.Path.New(carpeta)?.ListDir()?` salen todos.
 pub fn ListDir(path: view String) -> Result<List<String>, I64> {
-    var names: List<String> = [];
-    let code = RawListDir(Checked(path), edit names);
-    if code != 0 { return Err(code); }
+    let names = Names(Checked(path))?;
     for name in names {
         if not IsPlain(name) { return Err(Note(Shown(name, false), -9211)); }
     }
     return Ok(names);
 }
 // Crea también las carpetas de en medio. Si ya existe, no pasa nada.
-pub fn CreateDir(path: view String) -> Result<(), I64> { return Done(RawCreateDir(Checked(path))); }
-pub fn Delete(path: view String) -> Result<(), I64> { return Done(RawDelete(Checked(path))); }
+pub fn CreateDir(path: view String) -> Result<(), I64> { return Done(Checked(path), MakeDirs(Checked(path))); }
+pub fn Delete(path: view String) -> Result<(), I64> { return Done(Checked(path), Remove(Checked(path))); }
 // Solo si está vacía.
-pub fn DeleteDir(path: view String) -> Result<(), I64> { return Done(RawDeleteDir(Checked(path))); }
+pub fn DeleteDir(path: view String) -> Result<(), I64> { return Done(Checked(path), RemoveDir(Checked(path))); }
 // Cambia el nombre o mueve. Falla si el destino ya existe.
-pub fn Rename(from: view String, to: view String) -> Result<(), I64> { return Done(RawRename(Checked(from), Checked(to))); }
+pub fn Rename(from: view String, to: view String) -> Result<(), I64> { return Move(Checked(from), Checked(to)); }
 
 // Una ruta tal como la tiene el sistema, también si no es Unicode: bytes cualesquiera en Linux, y medias parejas de UTF-16 en
 // Windows. Se copia, se compara, se ordena y se imprime, con `\\xff` donde no hay letra. Ese texto es para leerlo: para
@@ -129,46 +259,28 @@ extend Path {
         return Path(if name.IsEmpty() then self.marked else name);
     }
 
-    pub fn Exists(self: view) -> Bool { return RawExists(self.marked); }
-    pub fn IsDir(self: view) -> Bool { return RawIsDir(self.marked); }
-    pub fn Size(self: view) -> Result<I64, I64> {
-        var bytes = 0;
-        let code = RawSize(self.marked, edit bytes);
-        if code != 0 { return Err(code); }
-        return Ok(bytes);
-    }
-    pub fn ReadText(self: view) -> Result<String, I64> {
-        var text = "";
-        let code = RawReadText(self.marked, edit text);
-        if code != 0 { return Err(code); }
-        return Ok(text);
-    }
+    pub fn Exists(self: view) -> Bool { return Kind(self.marked) > 0; }
+    pub fn IsDir(self: view) -> Bool { return Kind(self.marked) == 2; }
+    pub fn Size(self: view) -> Result<I64, I64> { return SizeOf(self.marked); }
+    pub fn ReadText(self: view) -> Result<String, I64> { return LoadText(self.marked); }
     pub fn ReadLines(self: view) -> Result<List<String>, I64> {
         let text = self.ReadText()?;
         return Ok(text.Lines());
     }
-    pub fn WriteText(self: view, text: view String) -> Result<(), I64> { return Done(RawWriteText(self.marked, text, false)); }
-    pub fn AppendText(self: view, text: view String) -> Result<(), I64> { return Done(RawWriteText(self.marked, text, true)); }
-    pub fn ReadBytes(self: view) -> Result<Bytes, I64> {
-        var bytes: Bytes = [];
-        let code = RawReadBytes(self.marked, edit bytes);
-        if code != 0 { return Err(code); }
-        return Ok(bytes);
-    }
-    pub fn WriteBytes(self: view, bytes: view Bytes) -> Result<(), I64> { return Done(RawWriteBytes(self.marked, bytes, false)); }
-    pub fn AppendBytes(self: view, bytes: view Bytes) -> Result<(), I64> { return Done(RawWriteBytes(self.marked, bytes, true)); }
+    pub fn WriteText(self: view, text: view String) -> Result<(), I64> { return SaveText(self.marked, text, 1); }
+    pub fn AppendText(self: view, text: view String) -> Result<(), I64> { return SaveText(self.marked, text, 2); }
+    pub fn ReadBytes(self: view) -> Result<Bytes, I64> { return LoadBytes(self.marked); }
+    pub fn WriteBytes(self: view, bytes: view Bytes) -> Result<(), I64> { return SaveBytes(self.marked, bytes, 1); }
+    pub fn AppendBytes(self: view, bytes: view Bytes) -> Result<(), I64> { return SaveBytes(self.marked, bytes, 2); }
 
     // Los nombres de lo que hay dentro, ordenados. Con `carpeta.Join(nombre)` se llega a cada uno.
     pub fn ListDir(self: view) -> Result<List<Path>, I64> {
-        var names: List<String> = [];
-        let code = RawListDir(self.marked, edit names);
-        if code != 0 { return Err(code); }
         var out: List<Path> = [];
-        for name in names { edit out.Push(Path(name)); }
+        for name in Names(self.marked)? { edit out.Push(Path(name)); }
         return Ok(out);
     }
-    pub fn CreateDir(self: view) -> Result<(), I64> { return Done(RawCreateDir(self.marked)); }
-    pub fn Delete(self: view) -> Result<(), I64> { return Done(RawDelete(self.marked)); }
-    pub fn DeleteDir(self: view) -> Result<(), I64> { return Done(RawDeleteDir(self.marked)); }
-    pub fn Rename(self: view, to: view Path) -> Result<(), I64> { return Done(RawRename(self.marked, to.marked)); }
+    pub fn CreateDir(self: view) -> Result<(), I64> { return Done(self.marked, MakeDirs(self.marked)); }
+    pub fn Delete(self: view) -> Result<(), I64> { return Done(self.marked, Remove(self.marked)); }
+    pub fn DeleteDir(self: view) -> Result<(), I64> { return Done(self.marked, RemoveDir(self.marked)); }
+    pub fn Rename(self: view, to: view Path) -> Result<(), I64> { return Move(self.marked, to.marked); }
 }

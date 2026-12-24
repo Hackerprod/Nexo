@@ -5,8 +5,7 @@
 use crate::net;
 use std::fs;
 use std::ffi::{OsStr, OsString};
-use std::io::{self, BufRead, BufReader, BufWriter, IsTerminal, Write};
-use std::path::Path;
+use std::io::{self, Read as _, BufRead, BufReader, BufWriter, IsTerminal, Write};
 use std::rc::Rc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
@@ -114,9 +113,12 @@ externs! {
         Ext::Unit
     };
     "text_to_bytes" => |a, _| Ext::Bytes(s(a, 0).as_bytes().to_vec());
-    "text_of_bytes" => |a, _| {
-        let Ext::Bytes(bytes) = &a[0] else { bad("Bytes") };
-        put(a, 1, std::str::from_utf8(bytes).map(string).map_err(|_| code::NOT_UTF8))
+    "text_add_bytes" => |a, _| {
+        let range = usize::try_from(i(a, 2)).unwrap_or(usize::MAX)..usize::try_from(i(a, 3)).unwrap_or(0);
+        let [Ext::Str(target), Ext::Bytes(bytes), ..] = a else { bad("String y Bytes") };
+        let Some(part) = bytes.get(range).and_then(|b| std::str::from_utf8(b).ok()) else { return Ext::Bool(false) };
+        Rc::make_mut(target).push_str(part);
+        Ext::Bool(true)
     };
     // Números.
     "f64_bits" => |a, _| Ext::Int(f(a, 0).to_bits() as i64);
@@ -139,7 +141,11 @@ externs! {
         Ok(Some(line)) => put(a, 0, Ok(string(&line))),
         Err(failure) => Ext::Int(failure),
     };
-    "cli_args" => |_, h| strings(h.args.iter().map(String::as_str));
+    "cli_arg" => |a, h| {
+        let Some(arg) = usize::try_from(i(a, 0)).ok().and_then(|at| h.args.get(at)) else { return Ext::Bool(false) };
+        a[1] = Ext::Bytes(arg.as_encoded_bytes().to_vec());
+        Ext::Bool(true)
+    };
     // Rutas con marcas: `rt/nx_std.h`, «Rutas que no son texto».
     "time_unix_millis" => |_, _| {
         Ext::Int(SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64))
@@ -170,42 +176,48 @@ externs! {
     "task_clock" => |_, h| Ext::Int(h.tasks.clock());
     "time_ticks" => |_, h| Ext::Int(h.started.elapsed().as_nanos() as i64);
     // Archivos. Cada una abre y cierra dentro de la llamada.
-    "fs_read_text" => |a, h| { let r = read_text(s(a, 0)).map(|t| string(&t)); h.noted(a, 0, r, 1) };
-    "fs_write_text" => |a, h| h.note(s(a, 0), code_of(write_text(s(a, 0), s(a, 1), b(a, 2))));
-    "fs_read_bytes" => |a, h| { let r = read_bytes(s(a, 0)).map(Ext::Bytes); h.noted(a, 0, r, 1) };
-    "fs_write_bytes" => |a, h| {
-        let Ext::Bytes(bytes) = &a[1] else { bad("Bytes") };
-        h.note(s(a, 0), code_of(write_bytes(s(a, 0), bytes, b(a, 2))))
+    "fs_kind" => |a, _| Ext::Int(match path(a, 0).and_then(|p| fs::metadata(p).map_err(|e| failure(&e))) {
+        Ok(data) => { a[1] = Ext::Int(data.len() as i64); if data.is_dir() { 2 } else { 1 } }
+        Err(failed) => failed,
+    });
+    "fs_make_dir" => |a, _| on_path(a, |p| fs::create_dir(p));
+    "fs_remove" => |a, _| on_path(a, |p| fs::remove_file(p));
+    "fs_remove_dir" => |a, _| on_path(a, |p| fs::remove_dir(p));
+    "fs_move" => |a, _| { let to = path(a, 1); status(to.and_then(|to| fs::rename(path(a, 0)?, to).map_err(|e| failure(&e)))) };
+    "fs_lock" => |a, _| Ext::Bool(path(a, 0).is_ok_and(|p| lock(&p, b(a, 1)).unwrap_or(false)));
+    // Modo 0 leer, 1 escribir desde el principio, 2 añadir.
+    "file_open" => |a, h| {
+        let mode = i(a, 1);
+        let mut options = fs::OpenOptions::new();
+        if mode == 0 { options.read(true); } else { options.create(true).write(mode == 1).truncate(mode == 1).append(mode == 2); }
+        let r = path(a, 0).and_then(|p| options.open(p).map_err(|e| failure(&e)));
+        a[2] = Ext::Int(r.as_ref().err().copied().unwrap_or(0));
+        Ext::Res(r.map_or(0, |f| h.keep(Open::File(f))), 0)
     };
-    "fs_exists" => |a, _| Ext::Bool(exists(s(a, 0)));
-    "fs_is_dir" => |a, _| Ext::Bool(is_dir(s(a, 0)));
-    "fs_size" => |a, h| { let r = size(s(a, 0)).map(Ext::Int); h.noted(a, 0, r, 1) };
-    "fs_list_dir" => |a, h| {
-        let r = list_dir(s(a, 0)).map(|names| strings(names.iter().map(String::as_str)));
-        h.noted(a, 0, r, 1)
+    "file_read" => |a, h| {
+        let mut bytes = vec![];
+        if bytes.try_reserve_exact(i(a, 1).max(1) as usize).is_err() { h.out_of_memory(); }
+        bytes.resize(i(a, 1).max(1) as usize, 0);
+        let Some(Open::File(f)) = h.opened(res(a, 0)) else { return Ext::Int(code::CLOSED) };
+        match again(|| f.read(&mut bytes)) {
+            Ok(got) => { bytes.truncate(got); a[2] = Ext::Bytes(bytes); Ext::Int(got as i64) }
+            Err(e) => Ext::Int(failure(&e)),
+        }
     };
-    "fs_create_dir" => |a, h| h.note(s(a, 0), code_of(create_dir(s(a, 0))));
-    "fs_delete" => |a, h| h.note(s(a, 0), code_of(delete(s(a, 0))));
-    "fs_delete_dir" => |a, h| h.note(s(a, 0), code_of(delete_dir(s(a, 0))));
-    "fs_rename" => |a, h| {
-        let failed = code_of(rename(s(a, 0), s(a, 1)));
-        h.note(s(a, if failed == code::EXISTS { 1 } else { 0 }), failed)
+    "file_write" => |a, h| { let Ext::Bytes(bytes) = &a[1] else { bad("Bytes") }; h.put(res(a, 0), bytes, i(a, 2)) };
+    "file_write_text" => |a, h| h.put(res(a, 0), s(a, 1).as_bytes(), i(a, 2));
+    "dir_open" => |a, h| {
+        let r = path(a, 0).and_then(|p| fs::read_dir(p).map_err(|e| failure(&e)));
+        a[1] = Ext::Int(r.as_ref().err().copied().unwrap_or(0));
+        Ext::Res(r.map_or(0, |d| h.keep(Open::Dir(d))), 0)
     };
-    // Archivo abierto: modo 0 leer, 1 escribir, 2 añadir.
-    "file_open" => |a, h| match h.open(s(a, 0), i(a, 1)) {
-        Ok(id) => { a[2] = Ext::Res(id, 0); Ext::Int(0) }
-        Err(failure) => h.note(s(a, 0), failure),
-    };
-    "file_read_line" => |a, h| match h.file_read_line(res(a, 0)) {
-        Ok(None) => Ext::Int(code::END),
-        Ok(Some(line)) => put(a, 1, Ok(string(&line))),
-        Err(failure) => Ext::Int(failure),
-    };
-    "file_write" => |a, h| status(h.file_write(res(a, 0), s(a, 1), b(a, 2)));
-    "file_close" => |a, h| {
-        let id = res(a, 0);
-        a[0] = Ext::Res(0, 0);
-        status(h.close(id))
+    "dir_next" => |a, h| {
+        let Some(Open::Dir(d)) = h.opened(res(a, 0)) else { return Ext::Int(code::CLOSED) };
+        match d.next() {
+            Some(Ok(entry)) => { a[1] = Ext::Bytes(entry.file_name().as_encoded_bytes().to_vec()); Ext::Int(1) }
+            Some(Err(e)) => Ext::Int(failure(&e)),
+            None => Ext::Int(0),
+        }
     };
     // Red. Una conexión que no se pudo abrir es un recurso vacío.
     "net_listen" => |a, h| { let r = h.net().and_then(|()| net::listen(s(a, 0), i(a, 1))); h.socket(a, 2, r) };
@@ -283,7 +295,7 @@ externs! {
         Ext::Unit
     };
     "mock_env" => |_, _| {
-        string(&std::env::var("NEXO_MOCK_ENV").ok().and_then(|path| read_text(&path).ok()).unwrap_or_default())
+        string(&std::env::var("NEXO_MOCK_ENV").ok().and_then(|path| fs::read_to_string(path).ok()).unwrap_or_default())
     };
     "mock_next" => |a, h| {
         let queue = &mut h.mock_used[i(a, 0) as usize];
@@ -297,7 +309,7 @@ externs! {
 /// Suelta un recurso. Cerrar uno vacío o ya cerrado no hace nada.
 pub fn drop_resource(kind: &str, id: i64, tag: i64, host: &mut Host) {
     match kind {
-        "File" => { let _ = host.close(id); }
+        "RawFile" | "RawDir" => host.close(id),
         "RawSocket" => host.sockets.close(id),
         _ => {
             host.mocks_open.retain(|m| m.0 != id);
@@ -330,9 +342,6 @@ fn res(a: &[Ext], at: usize) -> i64 {
 fn string(text: &str) -> Ext {
     Ext::Str(Rc::new(text.to_owned()))
 }
-fn strings<'a>(items: impl IntoIterator<Item = &'a str>) -> Ext {
-    Ext::Strs(items.into_iter().map(|item| Rc::new(item.to_owned())).collect())
-}
 fn put(a: &mut [Ext], at: usize, result: Result<Ext, i64>) -> Ext {
     match result {
         Ok(value) => { a[at] = value; Ext::Int(0) }
@@ -346,66 +355,38 @@ fn status(result: Result<(), i64>) -> Ext {
     Ext::Int(code_of(result))
 }
 
-/// Un nombre del sistema como texto, con lo que no es Unicode marcado detrás de un NUL.
-pub fn marked(name: &OsStr) -> String {
+/// La ruta del argumento `at`, que llega con los bytes que tiene para el sistema. En Windows son UTF-8, con las medias parejas
+/// de UTF-16 como si fueran un carácter.
+fn path(a: &[Ext], at: usize) -> Result<OsString, i64> {
+    let Ext::Bytes(bytes) = &a[at] else { bad("Bytes") };
+    if bytes.is_empty() || bytes.contains(&0) { return Err(code::BAD_PATH); }
     #[cfg(unix)]
+    { Ok(std::os::unix::ffi::OsStringExt::from_vec(bytes.clone())) }
+    #[cfg(windows)]
     {
-        use std::os::unix::ffi::OsStrExt;
-        let mut bytes = name.as_bytes();
-        let mut out = String::new();
-        while !bytes.is_empty() {
-            match std::str::from_utf8(bytes) {
-                Ok(text) => { out.push_str(text); break; }
-                Err(e) => {
-                    let (good, rest) = bytes.split_at(e.valid_up_to());
-                    out.push_str(std::str::from_utf8(good).unwrap_or_default());
-                    out += &format!("\0{:02x}", rest[0]);
-                    bytes = &rest[1..];
-                }
-            }
+        let (mut wide, mut rest) = (vec![], &bytes[..]);
+        while !rest.is_empty() {
+            let good = match std::str::from_utf8(rest) { Ok(_) => rest.len(), Err(e) => e.valid_up_to() };
+            wide.extend(std::str::from_utf8(&rest[..good]).unwrap_or_default().encode_utf16());
+            rest = &rest[good..];
+            if let [0xED, b @ 0xA0..=0xBF, c @ 0x80..=0xBF, more @ ..] = rest { wide.push(0xD000 | u16::from(b & 63) << 6 | u16::from(c & 63)); rest = more; } else if !rest.is_empty() { return Err(code::BAD_PATH); }
         }
-        out
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::ffi::OsStrExt;
-        char::decode_utf16(name.encode_wide()).fold(String::new(), |out, c| match c { Ok(c) => out + c.encode_utf8(&mut [0; 4]), Err(e) => out + &format!("\0u{:04x}", e.unpaired_surrogate()) })
+        Ok(std::os::windows::ffi::OsStringExt::from_wide(&wide))
     }
 }
-/// La marca con que empieza un texto: cuántos bytes ocupa y qué lleva.
-fn mark(text: &str) -> Option<(usize, u32)> {
-    let (from, n, least) = if cfg!(windows) { (2, 6, 0xD800..0xE000) } else { (1, 3, 0x80..0x100) };
-    let head = text.get(..n)?;
-    if !head.starts_with(if cfg!(windows) { "\0u" } else { "\0" }) || !head[from..].bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')) { return None; }
-    let what = u32::from_str_radix(&head[from..], 16).ok()?;
-    least.contains(&what).then_some((n, what))
+fn on_path(a: &[Ext], what: impl FnOnce(OsString) -> io::Result<()>) -> Ext { status(path(a, 0).and_then(|p| what(p).map_err(|e| failure(&e)))) }
+/// Una señal corta la llamada: se repite.
+fn again<T>(mut what: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    loop { match what() { Err(e) if e.kind() == io::ErrorKind::Interrupted => {} r => return r } }
 }
-/// Al revés: como lo quiere el sistema.
-pub fn native(text: &str) -> OsString {
-    if !text.contains('\0') { return text.into(); }
-    let mut rest = text;
-    let mut out = vec![];
-    while !rest.is_empty() {
-        let n = if let Some((n, what)) = mark(rest) {
-            #[cfg(windows)]
-            out.push(what as u16);
-            #[cfg(not(windows))]
-            out.push(what as u8);
-            n
-        } else {
-            let n = rest.bytes().skip(1).position(|b| b == 0).map_or(rest.len(), |at| at + 1);
-            #[cfg(windows)]
-            out.extend(rest[..n].encode_utf16());
-            #[cfg(not(windows))]
-            out.extend_from_slice(rest[..n].as_bytes());
-            n
-        };
-        rest = &rest[n..];
-    }
-    #[cfg(windows)]
-    { std::os::windows::ffi::OsStringExt::from_wide(&out) }
-    #[cfg(unix)]
-    { std::os::unix::ffi::OsStringExt::from_vec(out) }
+/// Pone o quita «solo lectura». Dice si ha cambiado.
+fn lock(path: &OsStr, lock: bool) -> io::Result<bool> {
+    let mut rights = fs::metadata(path)?.permissions();
+    if rights.readonly() == lock { return Ok(false); }
+    #[allow(clippy::permissions_set_readonly_false)]
+    rights.set_readonly(lock);
+    fs::set_permissions(path, rights)?;
+    Ok(true)
 }
 /// Un argumento del sistema como texto.
 pub fn lossy(arg: &OsStr) -> String { arg.to_string_lossy().into_owned() }
@@ -418,8 +399,8 @@ pub struct Host {
     /// Hay una persona mirando: cada escritura se ve al momento.
     interactive: bool,
     at_start: bool,
-    args: Vec<String>,
-    files: Vec<Option<OpenFile>>,
+    args: Vec<OsString>,
+    open: Vec<Option<Open>>,
     sockets: Sockets,
     mocks: i64,
     mocks_open: Vec<(i64, i64)>,
@@ -436,10 +417,7 @@ pub struct Host {
     tasks: crate::tasks::Tasks,
 }
 
-enum OpenFile {
-    Read { file: BufReader<fs::File>, at_start: bool },
-    Write(BufWriter<fs::File>),
-}
+enum Open { File(fs::File), Dir(fs::ReadDir) }
 
 /// Conexiones abiertas; el número del recurso es su posición más uno.
 #[derive(Default)]
@@ -462,7 +440,7 @@ impl Sockets {
 
 impl Host {
     /// La consola de este proceso.
-    pub fn system(args: Vec<String>) -> Self {
+    pub fn system(args: Vec<OsString>) -> Self {
         let interactive = io::stdout().is_terminal();
         let output = Box::new(BufWriter::with_capacity(1 << 16, io::stdout()));
         let input = Box::new(BufReader::new(io::stdin()));
@@ -473,7 +451,7 @@ impl Host {
         input: Box<dyn BufRead>,
         output: Box<dyn Write>,
         errors: Box<dyn Write>,
-        args: Vec<String>,
+        args: Vec<OsString>,
     ) -> Self {
         Self {
             input,
@@ -482,7 +460,7 @@ impl Host {
             interactive: false,
             at_start: true,
             args,
-            files: Vec::new(),
+            open: Vec::new(),
             sockets: Sockets::default(),
             mocks: 0,
             mocks_open: Vec::new(),
@@ -538,7 +516,7 @@ impl Host {
     /// El programa falló: cierra lo que quedó abierto, del último al primero.
     pub fn close_all(&mut self) {
         while let Some((id, tag)) = self.mocks_open.pop() { self.mock_event("close", id, tag); }
-        for id in (1..=self.files.len() as i64).rev() { let _ = self.close(id); }
+        self.open.clear();
         self.sockets = Sockets::default();
     }
 
@@ -551,7 +529,7 @@ impl Host {
             self.mocks_open.remove(i);
             self.mock_event("close", id, tag);
         }
-        for id in (1..=self.files.len() as i64).rev() { if !kept("File", id) { let _ = self.close(id); } }
+        for id in (1..=self.open.len() as i64).rev() { if !kept("RawFile", id) && !kept("RawDir", id) { self.close(id); } }
         for id in (1..=self.sockets.0.len() as i64).rev() { if !kept("RawSocket", id) { self.sockets.close(id); } }
     }
 
@@ -569,12 +547,6 @@ impl Host {
             self.last = (failed, detail.to_owned());
         }
         Ext::Int(failed)
-    }
-    fn noted(&mut self, a: &mut [Ext], path: usize, result: Result<Ext, i64>, out: usize) -> Ext {
-        match result {
-            Err(failed) => self.note(s(a, path), failed),
-            value => put(a, out, value),
-        }
     }
 
     /// Si `failed` es el error de `cli.Exit` y no otro anterior con el mismo código.
@@ -605,48 +577,22 @@ impl Host {
         self.output.flush().is_ok()
     }
 
-    fn open(&mut self, path: &str, mode: i64) -> Result<i64, i64> {
-        check_file(path)?;
-        let file = if mode == 0 {
-            let file = fs::File::open(path).map_err(|e| failure(&e))?;
-            OpenFile::Read { file: BufReader::new(file), at_start: true }
-        } else {
-            OpenFile::Write(BufWriter::new(open_to_write(path, mode == 2)?))
-        };
-        let slot = self.files.iter().position(Option::is_none).unwrap_or(self.files.len());
-        if slot == self.files.len() {
-            self.files.push(None);
-        }
-        self.files[slot] = Some(file);
-        Ok(slot as i64 + 1)
+    /// Guarda algo abierto y da su número: su sitio más uno.
+    fn keep(&mut self, what: Open) -> i64 {
+        let slot = self.open.iter().position(Option::is_none).unwrap_or(self.open.len());
+        if slot == self.open.len() { self.open.push(None); }
+        self.open[slot] = Some(what);
+        slot as i64 + 1
     }
-
-    fn file(&mut self, id: i64) -> Option<&mut OpenFile> {
-        self.files.get_mut(usize::try_from(id).ok()?.checked_sub(1)?)?.as_mut()
+    fn opened(&mut self, id: i64) -> Option<&mut Open> { self.open.get_mut(usize::try_from(id).ok()?.checked_sub(1)?)?.as_mut() }
+    fn close(&mut self, id: i64) {
+        if let Some(slot) = usize::try_from(id).ok().and_then(|id| id.checked_sub(1)).and_then(|at| self.open.get_mut(at)) { *slot = None; }
     }
-
-    fn file_read_line(&mut self, id: i64) -> Result<Option<String>, i64> {
-        match self.file(id) {
-            Some(OpenFile::Read { file, at_start }) => next_line(file, at_start, code::OTHER_FILE),
-            _ => Err(code::CLOSED),
-        }
-    }
-
-    fn file_write(&mut self, id: i64, text: &str, line: bool) -> Result<(), i64> {
-        let Some(OpenFile::Write(file)) = self.file(id) else {
-            return Err(code::CLOSED);
-        };
-        file.write_all(text.as_bytes())
-            .and_then(|()| if line { file.write_all(b"\n") } else { Ok(()) })
-            .map_err(|e| failure(&e))
-    }
-
-    fn close(&mut self, id: i64) -> Result<(), i64> {
-        let slot = usize::try_from(id).ok().and_then(|id| id.checked_sub(1));
-        match slot.and_then(|slot| self.files.get_mut(slot)).and_then(Option::take) {
-            Some(OpenFile::Write(mut file)) => file.flush().map_err(|e| failure(&e)),
-            _ => Ok(()),
-        }
+    /// Escribe desde `from` lo que el sistema admita de una vez: cuántos bytes, o el fallo.
+    fn put(&mut self, id: i64, bytes: &[u8], from: i64) -> Ext {
+        let Some(Open::File(f)) = self.opened(id) else { return Ext::Int(code::CLOSED) };
+        let Some(rest) = usize::try_from(from).ok().and_then(|from| bytes.get(from..)).filter(|r| !r.is_empty()) else { return Ext::Int(0) };
+        Ext::Int(match again(|| f.write(rest)) { Ok(0) => code::DISK_FULL, Ok(put) => put as i64, Err(e) => failure(&e) })
     }
 }
 
@@ -676,110 +622,6 @@ fn strip_mark(bytes: &mut Vec<u8>) {
     if bytes.starts_with(b"\xEF\xBB\xBF") {
         bytes.drain(..3);
     }
-}
-
-fn read_bytes(path: &str) -> Result<Vec<u8>, i64> {
-    check_file(path)?;
-    fs::read(native(path)).map_err(|e| failure(&e))
-}
-
-fn read_text(path: &str) -> Result<String, i64> {
-    let mut bytes = read_bytes(path)?;
-    strip_mark(&mut bytes);
-    String::from_utf8(bytes).map_err(|_| code::NOT_UTF8)
-}
-
-fn open_to_write(path: &str, append: bool) -> Result<fs::File, i64> {
-    fs::OpenOptions::new()
-        .create(true)
-        .write(!append)
-        .truncate(!append)
-        .append(append)
-        .open(native(path))
-        .map_err(|e| failure(&e))
-}
-
-fn write_text(path: &str, text: &str, append: bool) -> Result<(), i64> { write_bytes(path, text.as_bytes(), append) }
-
-fn write_bytes(path: &str, bytes: &[u8], append: bool) -> Result<(), i64> {
-    check_file(path)?;
-    open_to_write(path, append)?.write_all(bytes).map_err(|e| failure(&e))
-}
-
-fn size(path: &str) -> Result<i64, i64> {
-    check_file(path)?;
-    fs::metadata(native(path)).map(|data| data.len() as i64).map_err(|e| failure(&e))
-}
-
-/// Solo los nombres, ordenados por bytes.
-fn list_dir(path: &str) -> Result<Vec<String>, i64> {
-    check_path(path)?;
-    if exists(path) && !is_dir(path) {
-        return Err(code::NOT_DIR);
-    }
-    let mut names = Vec::new();
-    for entry in fs::read_dir(native(path)).map_err(|e| failure(&e))? {
-        let name = entry.map_err(|e| failure(&e))?.file_name();
-        names.push(marked(&name));
-    }
-    names.sort_unstable();
-    Ok(names)
-}
-
-/// Crea también las carpetas de en medio. Si ya existe, está bien.
-fn create_dir(path: &str) -> Result<(), i64> {
-    check_path(path)?;
-    if exists(path) && !is_dir(path) {
-        return Err(code::EXISTS);
-    }
-    // Las de en medio pueden existir ya o ser una unidad: solo cuenta la última.
-    let path = native(path);
-    let parents: Vec<&Path> = Path::new(&path).ancestors().skip(1).collect();
-    for parent in parents.iter().rev() {
-        let _ = fs::create_dir(parent);
-    }
-    match fs::create_dir(&path) {
-        Err(e) if !Path::new(&path).is_dir() => Err(failure(&e)),
-        _ => Ok(()),
-    }
-}
-
-fn delete(path: &str) -> Result<(), i64> {
-    check_file(path)?;
-    fs::remove_file(native(path)).map_err(|e| failure(&e))
-}
-
-/// Solo una carpeta vacía.
-fn delete_dir(path: &str) -> Result<(), i64> {
-    check_path(path)?;
-    if exists(path) && !is_dir(path) {
-        return Err(code::NOT_DIR);
-    }
-    fs::remove_dir(native(path)).map_err(|e| failure(&e))
-}
-
-/// Nunca pisa un destino que ya existe.
-fn rename(from: &str, to: &str) -> Result<(), i64> {
-    check_path(from)?;
-    check_path(to)?;
-    if exists(from) && exists(to) {
-        return Err(code::EXISTS);
-    }
-    fs::rename(native(from), native(to)).map_err(|e| failure(&e))
-}
-
-fn exists(path: &str) -> bool {
-    check_path(path).is_ok() && Path::new(&native(path)).exists()
-}
-fn is_dir(path: &str) -> bool {
-    check_path(path).is_ok() && Path::new(&native(path)).is_dir()
-}
-fn check_path(path: &str) -> Result<(), i64> {
-    if path.is_empty() || path.match_indices('\0').any(|(at, _)| mark(&path[at..]).is_none()) { Err(code::BAD_PATH) } else { Ok(()) }
-}
-fn check_file(path: &str) -> Result<(), i64> {
-    check_path(path)?;
-    if is_dir(path) { Err(code::IS_DIR) } else { Ok(()) }
 }
 
 #[cfg(windows)]
