@@ -5,6 +5,7 @@ use crate::diag::{Diag, R};
 use crate::ir::{self, CapMode, F, IntKind, T, TyDef};
 use crate::types::*;
 use crate::notes::{Named, Notes};
+use crate::package::{self, Graph, Package};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::rc::Rc;
@@ -25,6 +26,10 @@ pub struct Module {
     pub cell: bool,
     /// Los nombres que declara esa entrada.
     wrote: Vec<String>,
+    /// En la raíz de un paquete: cómo llama a los que declara en su `nexo.toml`.
+    pub deps: Vec<(String, usize)>,
+    /// Y qué paquete es, si tiene `nexo.toml`.
+    pub home: Option<Rc<Package>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -211,6 +216,10 @@ pub struct Checker {
     open: Open,
     /// Lo que se apunta de cada nombre, si alguien lo pide.
     pub notes: Option<RefCell<Notes>>,
+    /// El texto es un ejemplo escrito dentro de `path`, y no ese archivo.
+    example: bool,
+    /// Las dependencias cargadas, y la raíz de cada uno.
+    pub packages: Vec<(Rc<Package>, usize)>,
 }
 /// Textos que valen en vez de los del disco.
 pub type Open = Rc<HashMap<std::path::PathBuf, String>>;
@@ -265,6 +274,14 @@ pub fn compile_noted<X>(path: &str, src: &str, need_main: bool, open: Open, look
     c.program(r).map(|p| (p, seen.unwrap()))
 }
 
+/// Como `compile`, para un ejemplo escrito dentro de `path`: ve su proyecto desde fuera.
+pub fn compile_example(path: &str, src: &str, need_main: bool) -> Result<ir::Program, Rejected> {
+    let mut c = Checker::new();
+    c.example = true;
+    let r = c.run(path, src, if need_main { Want::Main } else { Want::Check });
+    c.program(r)
+}
+
 /// Como `compile` sin pedir `Main`, y busca las pruebas.
 pub fn compile_tests(path: &str, src: &str) -> Result<Tested, Rejected> { build(path, src, Want::Tests, Open::default()) }
 
@@ -285,7 +302,7 @@ impl Checker {
         files: vec![], modules: vec![], types: Types::new(), owners: vec![], fns: vec![], adts: vec![], traits: vec![],
         consts: vec![], defaults: HashMap::new(), aliases: vec![], methods: vec![], closures: vec![], funcs: vec![], instances: HashMap::new(),
         queue: VecDeque::new(), errors: vec![], option: 0, result: 0, alias_stack: vec![], promises: vec![], drafts: HashMap::new(), foreign: vec![], links: vec![],
-        lang: Lang::default(), active: vec![], chosen: HashMap::new(), operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), looks: vec![], entry: None, special: Special::default(), physical: false, regions: vec![], tests: vec![], not_tests: vec![], open: Open::default(), notes: None,
+        lang: Lang::default(), active: vec![], chosen: HashMap::new(), operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), looks: vec![], entry: None, special: Special::default(), physical: false, regions: vec![], tests: vec![], not_tests: vec![], open: Open::default(), notes: None, example: false, packages: vec![],
     } }
     /// El programa ya comprobado, o sus errores.
     pub fn program(mut self, r: R<()>) -> Result<ir::Program, Rejected> {
@@ -318,6 +335,10 @@ impl Checker {
         let mut decls: Decls = vec![];
         self.load_std("prelude", &mut decls)?;
         let root = self.new_module("package".into(), None, path, src, &mut decls)?;
+        if let Some(dir) = package::find(std::path::Path::new(path)) {
+            let g = package::graph(&dir).map_err(|e| self.adopt(e))?;
+            self.load_packages(root, path, &g, &mut decls)?;
+        }
         self.load_children(root, path, &mut decls)?;
         self.define(decls)?;
         if need_main {
@@ -421,8 +442,9 @@ impl Checker {
             let (m, d) = (self.fns[f].module, self.fns[f].decl.clone());
             let name = &d.name.name;
             if !names_test(name) { continue; }
-            // Los métodos y la biblioteca no cuentan.
-            let Some(path) = self.modules[m].name.strip_prefix("package") else { continue };
+            // Los métodos, la biblioteca y las dependencias no cuentan.
+            if self.package(m) != self.root() { continue; }
+            let path = self.modules[m].name.strip_prefix("package").unwrap();
             if !matches!(self.modules[m].items.get(name), Some((Item::Fn(g), _)) if *g == f) || d.body.is_none() { continue; }
             let name = format!("{}{name}", path.strip_prefix('.').map_or(String::new(), |p| format!("{p}.")));
             let at = ir::Loc { file: self.modules[m].file, start: d.name.span.start, end: d.name.span.end };
@@ -512,7 +534,7 @@ impl Checker {
         let file = self.files.len() as u32;
         self.files.push((path.to_owned(), src.to_owned()));
         let id = self.modules.len();
-        self.modules.push(Module { name, parent, file, items: HashMap::new(), uses: vec![], foreign: false, cell: false, wrote: vec![] });
+        self.modules.push(Module { name, parent, file, items: HashMap::new(), uses: vec![], foreign: false, cell: false, wrote: vec![], deps: vec![], home: None });
         if src.len() > u32::MAX as usize / 2 { return Err(Diag::new(file, 0, 0, "NX-E0003", "archivo demasiado grande")); }
         let toks = crate::lex::lex(file, src)?;
         for d in crate::parse::parse(file, toks)? { decls.push((id, d)); }
@@ -544,8 +566,7 @@ impl Checker {
         }
         for (name, public, foreign, links) in mods {
             let file = dir.join(format!("{}.n", name.name));
-            let src = match self.open.get(&file) { Some(s) => Ok(s.clone()), None => std::fs::read_to_string(&file) };
-            let Ok(src) = src else {
+            let Some(src) = self.read(&file) else {
                 return Err(self.diag(m, name.span, "NX-E1321", format!("no encuentro el archivo del módulo: {}", file.display())));
             };
             let full = format!("{}.{}", self.modules[m].name, name.name);
@@ -560,6 +581,56 @@ impl Checker {
             self.load_children(child, &file.to_string_lossy(), decls)?;
         }
         Ok(())
+    }
+
+    /// El texto de un archivo, o el que tenga quien lo está cambiando.
+    fn read(&self, file: &std::path::Path) -> Option<String> { self.open.get(file).cloned().or_else(|| std::fs::read_to_string(file).ok()) }
+
+    /// Un error de un archivo que no es un módulo.
+    pub fn adopt(&mut self, (files, errors): Rejected) -> Box<Diag> {
+        let base = self.files.len() as u32;
+        self.files.extend(files);
+        let mut e = Box::new(errors.into_iter().next().unwrap());
+        e.file += base;
+        e
+    }
+
+    /// Carga las dependencias del paquete en que está el módulo raíz `m`. Van todas, se usen o no: un
+    /// `impl` cuenta aunque nadie importe su módulo (F0-D13 §11).
+    pub fn load_packages(&mut self, m: usize, path: &str, g: &Graph, decls: &mut Decls) -> R<()> {
+        let mut roots = vec![None; g.packages.len()];
+        for (i, p) in g.packages.iter().enumerate().skip(1) { roots[i] = Some(self.load_package(p, decls)?); }
+        // Otro programa de la misma carpeta, un ejemplo o una entrada de la consola usan el proyecto por
+        // su nombre, como cualquiera. Solo se carga si lo nombran.
+        let me = &g.packages[0];
+        let file = &self.files[self.modules[m].file as usize].1;
+        let asks = crate::lex::lex(0, file).is_ok_and(|ts| ts.iter().any(|t| matches!(&t.tok, crate::lex::Tok::Name(n) if *n == me.name)));
+        let itself = !self.example && std::fs::canonicalize(path).is_ok_and(|a| std::fs::canonicalize(&me.root).is_ok_and(|b| a == b));
+        if asks && !itself { roots[0] = Some(self.load_package(me, decls)?); }
+        for (i, p) in g.packages.iter().enumerate() {
+            let Some(r) = roots[i] else { continue };
+            self.modules[r].deps = p.deps.iter().map(|(n, k)| (n.clone(), roots[*k].unwrap())).collect();
+        }
+        self.modules[m].deps = me.deps.iter().map(|(n, k)| (n.clone(), roots[*k].unwrap())).collect();
+        if let Some(r) = roots[0] && !self.modules[m].deps.iter().any(|d| d.0 == me.name) { self.modules[m].deps.push((me.name.clone(), r)); }
+        self.modules[m].home = Some(Rc::new(me.clone()));
+        Ok(())
+    }
+    fn load_package(&mut self, p: &Package, decls: &mut Decls) -> R<usize> {
+        if let Some((_, r)) = self.packages.iter().find(|x| x.0.id == p.id) { return Ok(*r); }
+        let path = p.root.to_string_lossy();
+        if let Some((other, _)) = self.packages.iter().find(|x| x.0.id != p.id && x.0.name == p.name) {
+            return Err(self.adopt((vec![(path.to_string(), String::new())], vec![*Diag::new(0, 0, 0, "NX-E1311", format!("ya hay otro paquete `{}`, el de {}", p.name, other.dir.display()))])));
+        }
+        let Some(src) = self.read(&p.root) else {
+            return Err(self.adopt((vec![(path.to_string(), String::new())], vec![*Diag::new(0, 0, 0, "NX-E0004", "no es texto UTF-8")])));
+        };
+        let r = self.new_module(p.name.clone(), None, &path, &src, decls)?;
+        let p = Rc::new(p.clone());
+        self.modules[r].home = Some(p.clone());
+        self.packages.push((p, r));
+        self.load_children(r, &path, decls)?;
+        Ok(r)
     }
 
     fn std_module(&self, name: &str) -> Option<usize> { self.modules.iter().position(|m| m.name == format!("std.{name}")) }
@@ -596,6 +667,9 @@ impl Checker {
     }
 
     fn add_item(&mut self, m: usize, n: &Ident, it: Item, public: bool) -> R<()> {
+        if let Some((_, k)) = self.modules[m].deps.iter().find(|d| d.0 == n.name) && it != Item::Module(*k) {
+            return Err(self.diag(m, n.span, "NX-E1309", format!("`{}` ya es el nombre de una dependencia", n.name)).help("cambia uno de los dos: el de la dependencia lo eliges tú en `nexo.toml`"));
+        }
         if self.modules[m].items.insert(n.name.clone(), (it, public)).is_some() {
             return Err(self.diag(m, n.span, "NX-E0104", format!("`{}` ya está declarado en este módulo", n.name)));
         }
@@ -1333,14 +1407,17 @@ impl Checker {
         match n {
             "self" => Some(Item::Module(m)),
             "super" => self.modules[m].parent.map(Item::Module),
-            "package" => {
-                let mut r = m;
-                while let Some(p) = self.modules[r].parent.filter(|_| !self.modules[r].cell) { r = p; }
-                Some(Item::Module(r))
-            }
-            _ => self.lookup(m, n).map(|x| x.0),
+            "package" => Some(Item::Module(self.top(m))),
+            _ => self.lookup(m, n).map(|x| x.0).or_else(|| self.dependency(m, n).map(Item::Module)),
         }
     }
+    /// La raíz del módulo: la de su paquete, o su entrada en la consola.
+    fn top(&self, mut m: usize) -> usize {
+        while let Some(p) = self.modules[m].parent.filter(|_| !self.modules[m].cell) { m = p; }
+        m
+    }
+    /// La dependencia que el paquete de `m` llama `n`.
+    fn dependency(&self, m: usize, n: &str) -> Option<usize> { self.modules[self.top(m)].deps.iter().find(|d| d.0 == n).map(|d| d.1) }
     /// Un paso de ruta: `item.n`.
     pub fn step(&self, from: usize, it: Item, n: &Ident) -> R<Option<Item>> {
         Ok(match it {
@@ -1385,6 +1462,11 @@ impl Checker {
     }
     pub fn unknown(&self, m: usize, n: &Ident) -> Box<Diag> {
         let d = self.diag(m, n.span, "NX-E0101", format!("no existe `{}`", n.name));
+        // Un paquete que está en el programa pero que este no ha pedido, o él mismo.
+        if let Some(own) = self.modules[self.top(m)].home.clone() {
+            if own.name == n.name { return d.help(format!("`{}` es este paquete: dentro de él se escribe `package`", n.name)); }
+            if let Some((p, _)) = self.packages.iter().find(|p| p.0.name == n.name) { return Diag::new(d.file, d.start, d.end, "NX-E1311", format!("`{}` no está entre las dependencias de `{}`", p.name, own.name)).help(format!("añade a `[dependencies]` de {}: `{}`", own.dir.join(package::MANIFEST).display(), Graph::line(&own, p))); }
+        }
         if crate::stdlib::MODULES.iter().any(|x| x.0 == n.name) { return d.help(format!("falta `use std.{}` al principio del archivo", n.name)); }
         match n.name.as_str() {
             "String" | "I64" => d,

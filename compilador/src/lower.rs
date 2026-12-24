@@ -1386,7 +1386,7 @@ impl<'c> Lower<'c> {
         if bad != t { m += &format!(", porque lleva dentro `{}`", self.n(bad)); }
         let d = self.diag(s, code, m);
         Err(match self.c.types.get(bad) {
-            Ty::Adt(a, _) if self.c.modules[self.c.adts[*a].module].name.starts_with("std") => if self.c.adts[*a].decl.name.name == "Map" { d.help("recorre sus datos con `for e in mapa.Entries()`") } else { d },
+            Ty::Adt(a, _) if self.c.modules[self.c.adts[*a].module].name.starts_with("std.") => if self.c.adts[*a].decl.name.name == "Map" { d.help("recorre sus datos con `for e in mapa.Entries()`") } else { d },
             Ty::Adt(..) if c == Cap::Copy => d.help("entrégalo con `move`, o míralo con `view`"),
             Ty::Adt(..) => d.help(format!("añade `@derive({})` delante de su declaración", c.name())),
             Ty::Param(o, i) => d.help(format!("pide la capacidad en la firma: `<{}: {}>`", self.c.owners[*o as usize].names[*i as usize], c.name())),

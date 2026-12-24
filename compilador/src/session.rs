@@ -9,9 +9,11 @@ use crate::interp::{self, Outcome, Slots};
 use crate::ir::{self, Inst, L, Opnd, T, TyDef};
 use crate::lower::{Ask, Body, Said, Subject, lower_session};
 use crate::own::{self, Node};
+use crate::package::Graph;
 use crate::parse::{self, Entry};
 use crate::rt::Host;
 use crate::types::Ty;
+use std::rc::Rc;
 
 struct Cell {
     /// Lo que enseñan los errores: `entrada 3` o el archivo.
@@ -20,6 +22,8 @@ struct Cell {
     /// Falló al ejecutarse: valen sus declaraciones, y sus sentencias ya no.
     failed: bool,
     lost: Vec<usize>,
+    /// Los paquetes que ve.
+    graph: Option<Rc<Graph>>,
 }
 
 /// La sesión compilada, lista para seguir por donde iba.
@@ -33,6 +37,8 @@ pub struct Session {
     last: Option<Ready>,
     /// La forma de cada variable, para no tocar nunca un valor vivo con otro tipo.
     shapes: Vec<String>,
+    /// El proyecto en que se abrió la consola.
+    pub graph: Option<Rc<Graph>>,
 }
 
 /// Lo que hay que contar de una entrada que se ejecutó.
@@ -112,6 +118,7 @@ impl Session {
             let (m, Entry { decls: mut own, stmts, shows, .. }) = c.new_cell(cell.name.clone(), parent, &cell.name, &cell.src)?;
             if new.is_some_and(|n| std::ptr::eq(n, cell)) { again = own.iter().filter_map(|d| d.name()).filter(|n| parent.is_some_and(|p| c.wrote(p, n))).map(str::to_owned).collect(); }
             decls.extend(own.drain(..).map(|d| (m, d)));
+            if let Some(g) = &cell.graph { c.load_packages(m, &cell.name, g, &mut decls)?; }
             c.load_children(m, &cell.name, &mut decls)?;
             let (stmts, shows) = if cell.failed { (vec![], false) } else { (stmts, shows) };
             said.push(Said { module: m, stmts, shows, lost: cell.lost.clone() });
@@ -138,8 +145,10 @@ impl Session {
     }
 
     /// Comprueba `src` y, si está bien, lo ejecuta.
-    pub fn run(&mut self, name: &str, src: &str, host: &mut Host) -> Result<Report, Rejected> {
-        let mut cell = Cell { name: name.into(), src: src.into(), failed: false, lost: vec![] };
+    pub fn run(&mut self, name: &str, src: &str, host: &mut Host) -> Result<Report, Rejected> { self.run_in(self.graph.clone(), name, src, host) }
+    /// Lo mismo para un archivo, con los paquetes de su proyecto.
+    pub fn run_in(&mut self, graph: Option<Rc<Graph>>, name: &str, src: &str, host: &mut Host) -> Result<Report, Rejected> {
+        let mut cell = Cell { name: name.into(), src: src.into(), failed: false, lost: vec![], graph };
         let (ready, again) = self.compile(Some(&cell)).map_err(|e| self.explain(e))?;
         let whole = |msg: &str, help: &str| Err((vec![(name.to_owned(), src.to_owned())], vec![*Diag::new(0, 0, 0, "NX-E0006", msg).help(help)]));
         if !ready.program.foreign.is_empty() { return whole("la consola no llama a librerías de C", "ponlo en un archivo y ejecútalo con `nexo run`"); }
@@ -190,12 +199,12 @@ impl Session {
             text = Some(format!("fallo: {t} en {file}:{line}:{column}"));
         }
         host.close_all();
-        *self = Self::default();
+        *self = Self { graph: self.graph.take(), ..Self::default() };
         text
     }
 
     fn ask(&self, name: &str, src: &str, ask: Ask) -> Result<(Checker, Subject), Rejected> {
-        let cell = Cell { name: name.into(), src: src.into(), failed: false, lost: vec![] };
+        let cell = Cell { name: name.into(), src: src.into(), failed: false, lost: vec![], graph: self.graph.clone() };
         let (c, body, _) = self.check(Some(&cell), ask)?;
         match body.subject {
             Some(s) => Ok((c, s)),
