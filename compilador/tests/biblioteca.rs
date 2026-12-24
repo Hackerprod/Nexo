@@ -649,3 +649,27 @@ fn math_is_close() {
         assert!(near, "{ask}: {got:?} y la del sistema {want:?}");
     }
 }
+
+/// La tabla «Lo que la biblioteca no hace en Nexo» de CONTRATO.md nombra cada externa de `std/`, y las cuenta bien.
+#[test]
+fn what_is_not_nexo_is_written_down() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut used: Vec<String> = vec![];
+    for (_, text) in nexo::stdlib::MODULES { used.extend(text.split("@extern(\"").skip(1).map(|t| t.split('"').next().unwrap().to_owned())); }
+    let all = used.len();
+    used.sort();
+    used.dedup();
+    let contract = std::fs::read_to_string(root.join("CONTRATO.md")).unwrap().replace('\r', "");
+    let part = contract.split("## Lo que la biblioteca no hace en Nexo").nth(1).unwrap().split("\n## ").next().unwrap();
+    let mut said: Vec<String> = part.lines().filter_map(|l| Some(l.strip_prefix("| `")?.split('`').next()?.to_owned())).collect();
+    said.sort();
+    assert_eq!(said, used);
+    assert!(part.contains(&format!("Quedan\n{}, en {all}.", used.len())), "quedan {}, en {all}", used.len());
+    for class in ["Memoria", "Estado", "Sistema", "Se puede partir", "Cifrado"] {
+        let count = part.lines().filter(|l| l.contains(&format!(" | {class} | "))).count();
+        assert!(part.contains(&format!("| {class} | {count} | ")), "{class}: {count}");
+    }
+    // Cada una está en los dos motores, y no sobra ninguna.
+    let extra: Vec<_> = nexo::rt::NAMES.iter().filter(|n| !used.iter().any(|u| u == *n) && !n.starts_with("mock_")).collect();
+    assert!(extra.is_empty(), "nadie las usa: {extra:?}");
+}

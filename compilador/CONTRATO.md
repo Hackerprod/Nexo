@@ -258,6 +258,122 @@ sistema. [F0-D16](../docs/adr/F0-D16-capas-y-bibliotecas.md) §12 propone, sin a
 escribirlo ahora sería justo la criptografía improvisada que los dos documentos prohíben. No se mira si un certificado está
 revocado.
 
+## Lo que la biblioteca no hace en Nexo
+
+[F0 §9.3](../docs/F0_ACUERDOS.md) pide bibliotecas íntegramente en Nexo, y [D16](../docs/adr/F0-D16-capas-y-bibliotecas.md) (R03, M10 y M11) deja fuera
+solo las hojas del procesador y las llamadas al sistema. La 0.7 tenía 127 funciones externas distintas, en 158 declaraciones. Quedan
+94, en 102. Se fueron 40: las de texto, leer y escribir números, `std.math` menos la raíz, los textos de los errores y las rutas. Entraron
+7 más pequeñas para hacerlas. Cada una que queda está aquí con su motivo, y `cargo test --test biblioteca` falla si falta o
+sobra alguna.
+
+| Clase | Cuántas | Qué son |
+|---|---|---|
+| Memoria | 21 | Tocan por dentro un valor o una tarea. No hacen cuentas |
+| Estado | 10 | Guardan algo que dura más que quien lo apunta |
+| Sistema | 17 | Una llamada al sistema, y se quedan |
+| Se puede partir | 43 | Hacen la llamada y algo más. Lo de más pasa a Nexo cuando esté la capa de bajo nivel (D16, C05 y C09) |
+| Cifrado | 3 | Las del sistema |
+
+El cifrado no se escribe en Nexo: el roadmap (§6.7) prohíbe la criptografía improvisada, y D16 §12, que lo propone, está sin aprobar y
+pide algo mantenido y auditado que no existe.
+
+| Función | Módulos | Clase | Por qué |
+|---|---|---|---|
+| `arena_tag` | arena | Memoria | Suma uno a un número que comparten todos los hilos |
+| `f64_bits` | prelude | Memoria | Los bits de un decimal: hoja `ScalarBits` de D16 |
+| `f64_of_bits` | prelude | Memoria | La vuelta |
+| `math_sqrt` | math | Memoria | Una instrucción del procesador: hoja `FloatOp` de D16. Las demás de `std.math` ya son Nexo |
+| `region_array` | memory | Memoria | Una lista dentro de una región |
+| `region_left` | memory | Memoria | Lee los bytes libres de la región |
+| `region_room` | memory | Memoria | Reserva dentro de la región |
+| `shared_alone` | shared | Memoria | Lee cuántos tienen el valor compartido |
+| `task_advance` | task | Memoria | Avanza una función `async`: es del lenguaje |
+| `task_fetch` | task | Memoria | Lo saca |
+| `task_finish` | task | Memoria | Saca su resultado: es del lenguaje |
+| `task_keep` | task | Memoria | Guarda un trabajo sin saber de qué tipo es |
+| `task_pause` | http, net, task | Memoria | Donde se para: es del lenguaje |
+| `text_append` | prelude | Memoria | Escribe en el sitio que le sobra al texto, si nadie más lo tiene |
+| `text_byte_at` | prelude | Memoria | Lee un byte del texto |
+| `text_byte_len` | prelude | Memoria | Lee un campo del valor |
+| `text_find_byte` | prelude | Memoria | Buscar un byte. En Nexo se puede, pero byte a byte es bastante más lento que `memchr`, y todo lo que busca texto pasa por aquí |
+| `text_of_bytes` | prelude | Memoria | Copia de una lista a un texto, y mira que sea UTF-8 mientras lee |
+| `text_room` | prelude | Memoria | Amplía ese sitio |
+| `text_slice` | prelude | Memoria | Un trozo que comparte la memoria del texto, sin copiarla |
+| `text_to_bytes` | prelude | Memoria | Copia de un texto a una lista |
+| `app_detail` | prelude | Estado | Lee su mensaje |
+| `app_exit` | cli | Estado | Apunta el código con que acaba el programa |
+| `app_exit_status` | cli | Estado | Lo lee |
+| `app_last` | prelude | Estado | Lee su código |
+| `app_note` | prelude | Estado | Apunta el último fallo de este hilo: `Main` lo devuelve cuando el que lo apuntó ya acabó |
+| `mock_id` | prelude | Estado | Igual |
+| `mock_log` | prelude | Estado | Igual |
+| `mock_next` | prelude | Estado | Recursos de mentira para las pruebas del lenguaje |
+| `net_calm` | net | Estado | Apunta que la conexión es de una tarea. Puede ser un campo de Nexo |
+| `net_times` | net | Estado | Apunta los plazos en la conexión. Puede ser un campo de Nexo |
+| `app_interrupt` | http | Sistema | Ctrl+C y la señal de terminar |
+| `cli_args` | cli | Sistema | Los argumentos con que se llamó al programa |
+| `console_write` | console | Sistema | Escribir, con el mismo búfer que `Print` |
+| `console_write_error` | prelude | Sistema | Escribir en la salida de errores |
+| `fs_delete_dir` | fs | Sistema | Una llamada |
+| `fs_exists` | cli, fs | Sistema | Preguntar por una ruta |
+| `fs_is_dir` | fs | Sistema | Preguntar por una ruta |
+| `fs_size` | fs | Sistema | Preguntar por un archivo |
+| `mock_env` | prelude | Sistema | Lee una variable del entorno, para esas pruebas |
+| `net_admit` | net | Sistema | Recoger una conexión que ha llegado |
+| `net_port` | net | Sistema | Preguntar el puerto que tocó |
+| `net_shut_write` | net | Sistema | Avisar de que no se escribe más |
+| `system_windows` | prelude | Sistema | En qué sistema está. Lo usan las rutas |
+| `task_clock` | http, task | Sistema | El mismo reloj que usa la espera de tareas |
+| `test_dir` | test | Sistema | La carpeta que `nexo test` da a cada prueba |
+| `time_ticks` | time | Sistema | El reloj que no retrocede |
+| `time_unix_millis` | time | Sistema | La hora |
+| `console_read_line` | console | Se puede partir | Leer un trozo es del sistema. Separar líneas, quitar el BOM y mirar el UTF-8 puede ser Nexo |
+| `fs_create_dir` | fs | Se puede partir | Crear una carpeta es del sistema. Ir creando las de en medio puede ser Nexo |
+| `fs_delete` | fs | Se puede partir | Borrar es del sistema. En Windows, quitar antes el «solo lectura» y volver a probar puede ser Nexo |
+| `fs_list_dir` | fs | Se puede partir | Pedir el siguiente nombre es del sistema. Quitar `.` y `..`, ordenar y marcar lo que no es Unicode puede ser Nexo |
+| `fs_read_bytes` | fs | Se puede partir | Leer un trozo es del sistema. Juntarlos puede ser Nexo |
+| `fs_read_text` | fs | Se puede partir | Leer un trozo es del sistema. Juntarlos, quitar el BOM y mirar el UTF-8 puede ser Nexo |
+| `fs_rename` | fs | Se puede partir | Cambiar el nombre es del sistema. Mirar antes si el destino existe puede ser Nexo |
+| `fs_write_bytes` | fs | Se puede partir | Abrir, escribir y cerrar son del sistema. Seguir hasta que esté todo puede ser Nexo |
+| `fs_write_text` | fs, log | Se puede partir | Es la misma que `fs_write_bytes` con otro tipo: basta una |
+| `net_accept` | net | Se puede partir | Es `net_admit` esperando |
+| `net_connect` | net | Se puede partir | Es `net_dial` esperando. Probar cada dirección con su plazo puede ser Nexo |
+| `net_dial` | net | Se puede partir | Buscar el equipo y empezar a conectar son del sistema. Leer direcciones escritas con números puede ser Nexo |
+| `net_dialed` | net | Se puede partir | Preguntar si ya conectó es del sistema. Pasar a la siguiente dirección puede ser Nexo |
+| `net_drain` | net | Se puede partir | Vacía el búfer: igual |
+| `net_finish` | net | Se puede partir | Avisar es del sistema. Descartar un rato lo que llegue puede ser Nexo |
+| `net_listen` | net | Se puede partir | Abrir el puerto es del sistema. Probar cada dirección del equipo puede ser Nexo |
+| `net_next` | net | Se puede partir | Recoger conexiones es del sistema. Guardar las calladas y cerrar las que tardan puede ser Nexo |
+| `net_peek` | net | Se puede partir | Mira si hay algo en el búfer: igual |
+| `net_read_line` | net | Se puede partir | Recibir un trozo es del sistema. El búfer, separar la línea, su límite y el UTF-8 puede ser Nexo |
+| `net_some` | net | Se puede partir | Da lo que haya en el búfer: igual |
+| `net_take` | net | Se puede partir | Igual, por número de bytes |
+| `net_taken` | net | Se puede partir | Da lo que juntó `net_take`: sobra cuando el búfer sea Nexo |
+| `net_watch` | net | Se puede partir | Esperar a varias conexiones a la vez es del sistema. Apuntar cuál espera cada tarea puede ser Nexo |
+| `net_write` | net | Se puede partir | Es la misma que `net_write_bytes` con otro tipo: basta una |
+| `net_write_bytes` | net | Se puede partir | Enviar un trozo es del sistema. Seguir hasta que esté todo puede ser Nexo |
+| `task_alarm` | http, task | Se puede partir | El planificador, igual que `task_open` |
+| `task_close` | task | Se puede partir | El planificador, igual que `task_open` |
+| `task_current` | http, task | Se puede partir | El planificador, igual que `task_open` |
+| `task_end` | task | Se puede partir | El planificador, igual que `task_open` |
+| `task_enter` | task | Se puede partir | El planificador, igual que `task_open` |
+| `task_free` | task | Se puede partir | El planificador, igual que `task_open` |
+| `task_hire` | task | Se puede partir | Crear un hilo es del sistema. Darle trabajo puede ser Nexo |
+| `task_new` | task | Se puede partir | El planificador, igual que `task_open` |
+| `task_next` | task | Se puede partir | Elegir a quién le toca puede ser Nexo. Dormir hasta que pase algo es del sistema |
+| `task_open` | task | Se puede partir | El planificador: turnos, estados y despertadores no piden nada al sistema y pueden ser Nexo |
+| `task_send` | task | Se puede partir | Pasar una tarea a otro hilo es una operación atómica. Elegir a cuál puede ser Nexo |
+| `task_settle` | task | Se puede partir | Esperar a otro hilo es del sistema. El resto puede ser Nexo |
+| `task_short` | task | Se puede partir | Mirar cuántos procesadores hay es del sistema. Decidir si conviene otro hilo puede ser Nexo |
+| `task_state` | task | Se puede partir | El planificador, igual que `task_open` |
+| `task_stop` | task | Se puede partir | El planificador, igual que `task_open` |
+| `task_stopped` | task | Se puede partir | El planificador, igual que `task_open` |
+| `task_wake` | http, task | Se puede partir | El planificador, igual que `task_open` |
+| `task_watch` | task | Se puede partir | El planificador, igual que `task_open` |
+| `net_agree` | net | Cifrado | Igual |
+| `net_identity` | net | Cifrado | Igual. Leer los archivos de certificados ya es Nexo |
+| `net_secure` | net | Cifrado | Schannel en Windows y OpenSSL en Linux |
+
 ## Lo que no se mide aquí
 
 | Qué | Por qué |
