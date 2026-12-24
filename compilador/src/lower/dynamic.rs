@@ -49,7 +49,7 @@ impl Lower<'_> {
     pub(super) fn dyn_method(&mut self, f: usize, ts: &[T]) -> Option<F> {
         let t = *ts.first()?;
         if !self.c.is_dyn(t) { return None; }
-        let tr = self.c.traits.iter().position(|t| t.methods.values().any(|x| *x == f))?;
+        let tr = self.c.trait_of(f)?;
         if !self.c.dyn_gives(t, tr, &ts[1..]) { return None; }
         let n = self.c.fns[f].decl.name.name.clone();
         Some(if self.env.open { 0 } else { self.c.dispatch(t, What::Method(tr, ts[1..].to_vec(), n)) })

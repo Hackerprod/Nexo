@@ -56,6 +56,20 @@ Varias cosas a la vez, letras, datos que no son texto, bits, y listas y mapas co
 - `edit m.Edit(clave, fn(v: edit) { … })` cambia un valor de un mapa donde está, sin copiarlo; `EditOr` lo añade antes si falta,
   y `View` lo mira. Guía: «Mapas».
 
+**Programas grandes**
+
+- `nexo build --debug` compila un programa grande por partes, varias a la vez, y guarda lo ya compilado: tras un cambio solo se
+  vuelve a compilar lo que toca. Con cien mil líneas, de 49 segundos a 10 la primera vez y a 3 las siguientes. Está al
+  principio de la guía.
+- `nexo check` tarda menos de la mitad en un programa así, y una lista con decenas de miles de valores ya no lo atasca.
+- `--times`, con `nexo check` o `nexo build`, dice cuánto ha tardado cada parte y la memoria usada.
+- Un tipo que se dobla cada vez que se usa colgaba el compilador. Ahora es un error, `NX-E0003`, que dice cuál es.
+
+**Velocidad**
+
+- Recorrer una lista con un índice calculado, como `datos[i * n + j]`, es hasta tres veces más rápido, con las mismas
+  comprobaciones. Multiplicar matrices tarda ya lo mismo que en C.
+
 Hay un ejemplo nuevo, `sha256.n`, y otros cuatro usan lo de arriba: `registros.n` tiene 137 líneas menos.
 
 ## 0.5

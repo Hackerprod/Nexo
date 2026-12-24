@@ -26,8 +26,15 @@ Hola, Ana
 | `nexo test` | Ejecuta las pruebas de la carpeta, como en «Probar tu código» |
 | `nexo doc std.json` | Enseña cómo se usa algo, como en «Leer la documentación» |
 | `nexo build hola.n -o hola` | Crea un ejecutable, o con `--python` un módulo para Python. Necesita un compilador de C; en Windows valen las Build Tools de Visual Studio |
+| `nexo build hola.n --debug` | Lo mismo sin optimizar: para probar mientras escribes. En un programa grande solo se vuelve a compilar lo que ha cambiado |
+| `--times`, con `check` o `build` | Añade cuánto ha tardado cada parte y la memoria usada |
 
 `run` es cómodo para probar. Para trabajos pesados usa `build`: el ejecutable va muchas veces más rápido.
+
+`nexo build --debug` parte un programa grande, compila las partes a la vez y las guarda para la próxima en la carpeta de caché
+de tu usuario (`~/.cache/nexo`, o `%LOCALAPPDATA%\nexo\cache` en Windows). Ocupa hasta 1 GB y puedes borrarla cuando quieras.
+`NEXO_CACHE` dice otra carpeta, o `no` para no guardar nada. Sin `--debug` se compila entero cada vez, porque así el ejecutable
+sale más rápido.
 
 ## Valores y texto
 
@@ -2146,8 +2153,8 @@ número y un servidor web con notas. Y los largos, de los que se puede copiar c�
 | `cache.n` | Clave y valor por TCP, con caducidad; el reloj es un trait, y las pruebas usan uno de mentira |
 | `particulas.n` | Repartir un cálculo entre los procesadores: cada tarea lee el estado anterior y da su parte del nuevo |
 
-En `sha256.n`, el ejecutable lee unos 70 MB por segundo. En `calculo.n`, el ejecutable tarda lo mismo que C en simular cuerpos, y unas tres veces más en multiplicar matrices, porque
-comprueba cada índice. `medidas/calculo.c` es lo mismo en C. En `ejemplos/paquetes` hay un programa que usa una librería,
+En `sha256.n`, el ejecutable lee unos 70 MB por segundo. En `calculo.n`, el ejecutable tarda lo mismo que C en simular cuerpos, y también en multiplicar matrices, aunque
+comprueba cada índice y cada cuenta. `medidas/calculo.c` es lo mismo en C. En `ejemplos/paquetes` hay un programa que usa una librería,
 y en `ejemplos/python`, un módulo para Python.
 
 ## Lo que todavía no hay

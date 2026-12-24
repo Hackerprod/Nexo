@@ -477,16 +477,8 @@ fn memory(c: &Child) -> Option<u64> {
 #[cfg(windows)]
 fn memory(c: &Child) -> Option<u64> {
     use std::os::windows::io::AsRawHandle;
-    #[repr(C)]
-    #[derive(Default)]
-    struct Counters { size: u32, faults: u32, peak_set: usize, set: usize, quotas: [usize; 4], used: usize, peak: usize }
-    #[link(name = "kernel32")]
-    unsafe extern "system" { fn K32GetProcessMemoryInfo(process: *mut std::ffi::c_void, out: *mut Counters, size: u32) -> i32; }
-    let size = size_of::<Counters>() as u32;
-    let mut out = Counters { size, ..Default::default() };
-    // SAFETY: el proceso sigue abierto mientras viva `c`, y `out` mide lo que se dice.
-    let ok = unsafe { K32GetProcessMemoryInfo(c.as_raw_handle().cast(), &mut out, size) };
-    (ok != 0).then_some(out.used as u64)
+    // El proceso sigue abierto mientras viva `c`.
+    crate::times::process(c.as_raw_handle().cast()).map(|(now, _)| now)
 }
 #[cfg(not(any(target_os = "linux", windows)))]
 fn memory(_: &Child) -> Option<u64> { None }

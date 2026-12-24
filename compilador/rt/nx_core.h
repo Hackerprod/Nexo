@@ -1,6 +1,17 @@
 /* Nexo: núcleo de la biblioteca de ejecución. Se incrusta en el .c generado.
    Compila en gcc, clang y MSVC (/std:c11). Todo es `static` con prefijo nx_. */
-#ifdef _WIN32
+/* Un programa grande va en varios `.c` (src/cgen/units.rs). El estado de este archivo es de todos: lo tiene el
+   principal, y a los demás se lo presta. Toda variable que no sea constante lleva NX_STATE. */
+#if defined(NX_UNIT)
+#define NX_STATE extern
+#elif defined(NX_UNITS)
+#define NX_STATE
+#else
+#define NX_STATE static
+#endif
+#if defined(NX_UNIT) && !defined(NX_THREADS)
+/* sin nada del sistema: quien arranca es el principal */
+#elif defined(_WIN32)
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -102,10 +113,10 @@ static void nx_mutex_make(nx_mutex* m) { pthread_mutexattr_t a; pthread_mutexatt
 #define NX_SWAP_IF(p, old, new) __sync_bool_compare_and_swap((p), (old), (new))
 #define NX_RELEASE(p) __atomic_store_n((p), 0, __ATOMIC_RELEASE)
 #endif
-static nx_mutex nx_gate;
+NX_STATE nx_mutex nx_gate;
 #define nx_gate_close() nx_mutex_lock(&nx_gate)
 #define nx_gate_open() nx_mutex_unlock(&nx_gate)
-static NX_LOCAL char nx_self; /* su dirección dice qué hilo es */
+NX_STATE NX_LOCAL char nx_self; /* su dirección dice qué hilo es */
 #define NX_SELF() ((nx_i64)(intptr_t)&nx_self)
 #else
 #define NX_LOCAL
@@ -115,12 +126,12 @@ static NX_LOCAL char nx_self; /* su dirección dice qué hilo es */
 #define NX_SELF() ((nx_i64)0)
 #endif
 
-static int nx_argc;
-static char** nx_argv;
+NX_STATE int nx_argc;
+NX_STATE char** nx_argv;
 
 /* ---- Salida con búfer ---- */
-static NX_LOCAL char nx_obuf[65536];
-static NX_LOCAL size_t nx_olen;
+NX_STATE NX_LOCAL char nx_obuf[65536];
+NX_STATE NX_LOCAL size_t nx_olen;
 static void nx_write_all(FILE* f, const char* p, size_t n) { if (n) fwrite(p, 1, n, f); }
 #ifdef NX_PYTHON /* en un módulo de Python la salida es `sys.stdout`: nx_python.h */
 static void nx_out(const char* p, size_t n);
@@ -144,7 +155,7 @@ static void nx_out_bytes(const char* p, nx_i64 len) {
   if (n) memcpy(nx_obuf + nx_olen, p, n);
   nx_olen += n;
 }
-static nx_bool nx_tty; /* hay una persona mirando: cada línea se ve al momento */
+NX_STATE nx_bool nx_tty; /* hay una persona mirando: cada línea se ve al momento */
 static void nx_out_end(void) {
   nx_out_bytes("\n", 1);
   if (nx_tty) nx_out_flush();
@@ -156,10 +167,10 @@ static void nx_err_bytes(const char* p, nx_i64 n) { nx_out_flush(); nx_write_all
 
 /* ---- Fallos: terminan el proceso con código 101 ----
    Una posición empaqueta archivo (16 bits), línea (28) y columna (20). */
-static NX_LOCAL nx_u64 nx_here; /* posición de la última llamada a la biblioteca */
+NX_STATE NX_LOCAL nx_u64 nx_here; /* posición de la última llamada a la biblioteca */
 /* Recursos abiertos, para cerrarlos si el programa falla: del último al primero. */
 typedef struct { nx_res r; void (*drop)(nx_res); nx_i64 of; } nx_live;
-static nx_live* nx_opened; static size_t nx_open_n, nx_open_c;
+NX_STATE nx_live* nx_opened; NX_STATE size_t nx_open_n, nx_open_c;
 static void nx_track(nx_res r, void (*drop)(nx_res)) {
   nx_gate_close();
   if (nx_open_n == nx_open_c) { size_t c = nx_open_c ? nx_open_c * 2 : 16; nx_live* p = (nx_live*)realloc(nx_opened, c * sizeof *p); if (!p) { nx_gate_open(); drop(r); return; } nx_opened = p; nx_open_c = c; }
@@ -211,7 +222,7 @@ static NX_NORETURN NX_COLD void nx_fail_index(nx_u64 at, nx_i64 i, nx_bool big, 
 /* ---- Memoria ---- */
 /* Las pruebas cuentan cada reserva para comprobar lo que dice `nexo check --costs`. */
 #ifdef NX_AUDIT
-static NX_LOCAL nx_u64 nx_allocs;
+NX_STATE NX_LOCAL nx_u64 nx_allocs;
 #define NX_COUNT() (nx_allocs++)
 static NX_NORETURN NX_COLD void nx_audit(nx_u64 at, const char* what, nx_u64 n) {
   fprintf(stderr, "auditoría: %s y ha hecho %llu reservas en %s:%u:%u\n", what, (unsigned long long)n, nx_files[at >> 48], (unsigned)(at >> 20 & 0xFFFFFFF), (unsigned)(at & 0xFFFFF)); fflush(stderr); _Exit(99);
@@ -467,12 +478,14 @@ static NX_NORETURN NX_COLD void nx_fail_cast_f(nx_u64 at, double v, nx_bool sing
 /* ---- Arranque: el programa corre en un hilo con pila grande y límite conocido ---- */
 #define NX_STACK_BYTES ((size_t)256 << 20)
 #define NX_STACK_MARGIN ((size_t)1 << 20)
-static NX_LOCAL char* nx_stack_limit;
+NX_STATE NX_LOCAL char* nx_stack_limit;
 #ifndef NX_PYTHON
 #define NX_MY_STACK() ((size_t)(nx_sp() - (nx_stack_limit - NX_STACK_MARGIN)) < NX_STACK_BYTES)
+#ifndef NX_UNIT
 static int nx_program(void);
+#endif
 #else
-static char *nx_stack_from, *nx_stack_to;
+NX_STATE char *nx_stack_from, *nx_stack_to;
 #define NX_MY_STACK() (nx_sp() >= nx_stack_from && nx_sp() < nx_stack_to)
 #endif
 
@@ -485,7 +498,7 @@ static char *nx_stack_from, *nx_stack_to;
 #endif
 /* Closures que C se ha guardado; se liberan cuando se cierra su dueño. */
 typedef struct nx_kept { struct nx_kept* next; void* owner; void* env; void (*drop)(void*); } nx_kept;
-static nx_kept* nx_keeps;
+NX_STATE nx_kept* nx_keeps;
 NX_INLINE void nx_c_keep(void* owner, void* env, void (*drop)(void*)) {
   nx_kept* k = (nx_kept*)nx_alloc(sizeof *k);
   k->next = nx_keeps; k->owner = owner; k->env = env; k->drop = drop; nx_keeps = k;
@@ -518,8 +531,8 @@ static NX_COLD nx_str nx_c_string(const char* p) {
   }
   return nx_sb_done(&b);
 }
-#ifndef NX_PYTHON
-static int nx_status;
+#if !defined(NX_PYTHON) && !defined(NX_UNIT)
+NX_STATE int nx_status;
 #ifdef NX_THREADS
 #define NX_START() nx_mutex_make(&nx_gate)
 #define NX_END() nx_out_flush()

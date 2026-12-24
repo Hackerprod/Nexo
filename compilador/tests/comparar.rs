@@ -102,3 +102,27 @@ fn interpreter_and_executable_agree() {
     assert!(skipped.is_empty(), "no compilan: {}", skipped.join(" "));
     assert!(failed.is_empty(), "{}", failed.join("\n"));
 }
+
+/// Lo mismo con índices calculados a punto de salirse: el ejecutable comprueba la suma junto con el límite.
+#[test]
+fn indexes_fail_the_same_way() {
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/escala/indices.n");
+    let exe = Path::new(env!("CARGO_TARGET_TMPDIR")).join("indices.exe");
+    let build = Command::new(NEXO).arg("build").arg(&source).arg("-o").arg(&exe).output().unwrap();
+    assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+    const EDGE: [i64; 12] = [i64::MIN, i64::MIN + 1, i64::MIN + 2, i64::MAX, i64::MAX - 1, 1 << 62, -(1 << 62), -1, 0, 1, 2, 3];
+    // Con `NEXO_INDICES=1` se prueban todos en vez de una muestra.
+    let step = std::env::var("NEXO_INDICES").ok().and_then(|n| n.parse().ok()).unwrap_or(61);
+    let all: Vec<_> = (0..9 * 12usize.pow(3)).step_by(step).collect();
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|s| {
+        for _ in 0..4 {
+            s.spawn(|| while let Some(&k) = all.get(next.fetch_add(1, Ordering::Relaxed)) {
+                let args = [(k % 9) as i64, EDGE[k / 9 % 12], EDGE[k / 108 % 12], EDGE[k / 1296]].map(|n| n.to_string());
+                let a = Command::new(NEXO).arg("run").arg(&source).args(&args).output().unwrap();
+                let b = Command::new(&exe).args(&args).output().unwrap();
+                assert_eq!((a.status.code(), &a.stdout, &a.stderr), (b.status.code(), &b.stdout, &b.stderr), "{args:?}\n{}\n{}", String::from_utf8_lossy(&a.stderr), String::from_utf8_lossy(&b.stderr));
+            });
+        }
+    });
+}

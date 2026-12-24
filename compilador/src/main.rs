@@ -1,4 +1,4 @@
-use nexo::{cgen, check, contracts, cost, derive, diag, docs, fmt, interp, ir, naming, package, python, rename, repl, rt, testing, toolchain};
+use nexo::{cgen, check, contracts, cost, derive, diag, docs, fmt, interp, ir, naming, package, python, rename, repl, rt, testing, times, toolchain};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -10,6 +10,7 @@ Nexo
         --costs        dice además dónde puede reservar memoria cada función, y qué contratos cumple
         --expand       enseña el código que escribe cada `@derive`
         --filter TEXTO con --costs, solo las que lleven ese texto en el nombre
+        --times        cuánto tarda cada parte de la comprobación
   nexo repl                             consola interactiva: escribe código y mira el resultado
   nexo fmt archivo.n… [--check]         da al código la forma oficial; con una carpeta, a todos sus .n
         --check        no escribe: falla si algo no la tiene
@@ -24,6 +25,7 @@ Nexo
         --cc RUTA      compilador de C que se usará
         -L CARPETA     otra carpeta donde buscar librerías de C
         --emit-c       escribe el C generado en vez de compilarlo
+        --times        cuánto tarda cada parte, y la memoria que usa
         --python       crea un módulo que Python importa, con las funciones `pub` del archivo
         --json         con --python, dice en JSON qué ha creado o qué errores hay
   nexo doc [qué] [Nombre]               enseña lo que publica un programa, una dependencia o `std`
@@ -281,6 +283,12 @@ fn build_python(path: &str, project: Option<(PathBuf, String)>, mut o: toolchain
 }
 
 fn real_main() -> u8 {
+    let code = order();
+    eprint!("{}", times::report());
+    code
+}
+
+fn order() -> u8 {
     // Un argumento que no es UTF-8 llega con U+FFFD en su sitio, como en el ejecutable.
     let args: Vec<String> = std::env::args_os().skip(1).map(|a| rt::lossy(&a)).collect();
     let Some(cmd) = args.first() else { print!("{HELP}"); return 0 };
@@ -296,7 +304,7 @@ fn real_main() -> u8 {
             if !p.foreign.is_empty() {
                 // El intérprete no llega a las librerías de C: se compila y se ejecuta.
                 let o = toolchain::Options { debug: true, links: p.links.clone(), ..Default::default() };
-                return match toolchain::run(&cgen::generate(&p), o, more) { Ok(c) => c as u8, Err(e) => { eprintln!("error: {e}"); 2 } };
+                return match toolchain::run(&p, o, more) { Ok(c) => c as u8, Err(e) => { eprintln!("error: {e}"); 2 } };
             }
             interp::run(&p, &mut rt::Host::system(more.to_vec())) as u8
         }
@@ -308,6 +316,7 @@ fn real_main() -> u8 {
                     "--json" => json = true,
                     "--costs" => costs = true,
                     "--expand" => expand = true,
+                    "--times" => times::start(),
                     "--filter" => match it.next() { Some(x) => only = Some(x.clone()), None => { eprintln!("falta el texto después de --filter"); return 2; } },
                     x if x.starts_with('-') => { eprintln!("opción desconocida: {x}"); return 2; }
                     x => path = Some(x),
@@ -372,6 +381,7 @@ fn real_main() -> u8 {
                     "-L" => match it.next() { Some(x) => o.folders.push(x.into()), None => { eprintln!("falta la carpeta después de -L"); return 2; } },
                     "--debug" => o.debug = true,
                     "--emit-c" => emit = true,
+                    "--times" => times::start(),
                     "--python" => o.shared = true,
                     "--json" => json = true,
                     x if x.starts_with('-') => { eprintln!("opción desconocida: {x}"); return 2; }
@@ -382,9 +392,9 @@ fn real_main() -> u8 {
             let (path, project) = match program(path.as_deref(), "build programa.n [-o salida]", json) { Ok(p) => p, Err(c) => return c };
             if o.shared { return build_python(&path, project, o, emit, json); }
             let p = match load(&path, false, true) { Ok(p) => p, Err(c) => return c };
-            let code = cgen::generate(&p);
             o.links = p.links.clone();
             if emit {
+                let code = cgen::generate(&p);
                 if o.output.as_os_str().is_empty() { print!("{code}"); return 0; }
                 return match std::fs::write(&o.output, code) { Ok(()) => 0, Err(e) => { eprintln!("error: {e}"); 2 } };
             }
@@ -392,7 +402,7 @@ fn real_main() -> u8 {
                 let name = match project { Some((dir, name)) => dir.join(name), None => PathBuf::from(&path).with_extension("") };
                 o.output = name.with_extension(std::env::consts::EXE_EXTENSION);
             }
-            match toolchain::build(&code, &o) { Ok(()) => 0, Err(e) => { eprintln!("error: {e}"); 2 } }
+            match toolchain::build_program(&p, &o) { Ok(()) => 0, Err(e) => { eprintln!("error: {e}"); 2 } }
         }
         x if x.ends_with(".n") => { eprintln!("uso: nexo run {x}"); 2 }
         x => { eprintln!("orden desconocida: {x}\n\n{HELP}"); 2 }

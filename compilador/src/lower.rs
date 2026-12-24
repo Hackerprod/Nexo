@@ -157,7 +157,7 @@ pub fn lower_fn(c: &mut Checker, f: usize, args: &[T], id: F) -> R<Func> {
     let mut name = format!("{}{}", c.fns[f].prefix, d.name.name);
     // `Array<I64>.Push` y no `Array<T>.Push<I64>`: los primeros argumentos son los del tipo.
     let mut args = args;
-    if !args.is_empty() && let Some(i) = c.methods.iter().position(|m| m.fns.get(&d.name.name) == Some(&f)) {
+    if !args.is_empty() && let Some(i) = c.block_of(f) {
         let (o, t) = (c.methods[i].owner, c.methods[i].ty);
         let k = c.owners[o as usize].names.len();
         if let Some(t) = c.subst(t, o, &full[..k]) { name = format!("{}.{}", c.tname(t), d.name.name); args = &args[k..]; }
@@ -401,12 +401,13 @@ impl<'c> Lower<'c> {
     fn br_false(&mut self, o: Opnd) -> usize { let h = self.here() + 1; self.emit(Inst::Br(o, h, u32::MAX)) }
 
     fn local(&mut self, ty: T, is_ref: bool, name: Option<String>) -> L {
-        if self.huge.is_none() && self.c.types.too_deep(ty) { self.huge = Some(self.at); }
+        if self.huge.is_none() && self.c.oversized(ty) { self.huge = Some(self.at); }
         self.locals.push(Local { ty, is_ref, name });
         self.locals.len() as L - 1
     }
     fn tmp(&mut self, ty: T) -> L { self.local(ty, false, None) }
     fn needs_drop(&mut self, t: T) -> bool {
+        if self.c.oversized(t) { return false; }
         match self.c.types.get(t).clone() {
             Ty::String | Ty::Array(_) | Ty::Gen(..) | Ty::Future(..) | Ty::Held(_) | Ty::Resource(_) | Ty::Region(_) | Ty::Param(..) | Ty::Assoc { .. } | Ty::Dyn(_) => true,
             Ty::Adt(a, _) if [self.c.special.regional, self.c.special.shared, self.c.special.common].contains(&Some(a)) => true,
@@ -1350,7 +1351,8 @@ impl<'c> Lower<'c> {
                         return self.err(e.span, "NX-E0103", "no sé de qué tipo es este `[]`").help2("escribe el tipo: `var xs: Array<I64> = []`");
                     }
                 }
-                let snap: Vec<bool> = (0..items.len()).map(|i| items[i + 1..].iter().any(has_effects)).collect();
+                // ¿Hace algo alguno de los que van detrás?
+                let last = items.iter().rposition(has_effects).unwrap_or(0);
                 let mut ops = vec![];
                 for (i, x) in items.iter().enumerate() {
                     let v = self.expr(x, el)?;
@@ -1362,7 +1364,7 @@ impl<'c> Lower<'c> {
                         None => { if v.ty != NEVER { el = Some(v.ty); } v }
                     };
                     if self.c.has_refs(v.ty) { return self.no_refs(v.ty, x.span, "una closure que presta variables no puede guardarse en un Array"); }
-                    ops.push(self.held(v, snap[i], x.span)?);
+                    ops.push(self.held(v, i < last, x.span)?);
                 }
                 let t = self.c.array(el.unwrap_or(UNIT));
                 for o in &ops { self.release(o); }
@@ -2003,7 +2005,7 @@ impl<'c> Lower<'c> {
     }
     fn visible(&self, f: usize, n: &Ident) -> Out<()> {
         let i = &self.c.fns[f];
-        let in_trait = self.c.traits.iter().any(|t| t.methods.values().any(|x| *x == f)) || self.c.methods.iter().any(|m| m.tr.is_some() && m.fns.values().any(|x| *x == f));
+        let in_trait = self.c.trait_of(f).is_some() || self.c.block_of(f).is_some_and(|b| self.c.methods[b].tr.is_some());
         if i.decl.public || in_trait || self.c.sees(self.module, i.module) { return Ok(()); }
         self.err(n.span, "NX-E1308", format!("`{}` es privado", n.name))
     }
@@ -2311,9 +2313,9 @@ impl<'c> Lower<'c> {
         }
         if d.is_gen && ts.iter().any(|t| self.c.region_in(*t, &|_| true).is_some()) { return self.err(s, "NX-E1110", "un generador no puede guardar algo que vive en una región").help2("dale una copia: `xs.ToArray()`"); }
         if d.is_gen && ts.iter().any(|t| self.c.has_refs(*t)) { return self.err(s, "NX-E1110", "un generador no puede guardar una closure que presta variables").help2("captura con `copy` o `move`"); }
-        if ts.iter().any(|t| self.c.types.too_deep(*t)) { return self.err(s, "NX-E0003", format!("`{}` se usa aquí con un tipo demasiado grande: ¿se llama a sí misma con tipos cada vez mayores?", d.name.name)); }
+        if ts.iter().any(|t| self.c.oversized(*t)) { return self.err(s, "NX-E0003", format!("`{}` se usa aquí con un tipo demasiado grande: ¿se llama a sí misma con tipos cada vez mayores?", d.name.name)); }
         if let Some(g) = self.dyn_method(f, &ts) {
-            let tr = self.c.traits.iter().position(|t| t.methods.values().any(|x| *x == f)).unwrap();
+            let tr = self.c.trait_of(f).unwrap();
             let n = format!("llama a `{}.{}`, y ese trait no lo promete: escríbelo en su firma con `with`", self.c.traits[tr].name, d.name.name);
             self.draft.unknown(!crate::own::mask(d.with.as_ref()), s, n);
             let l = self.owned_tmp(ret);
@@ -2327,7 +2329,7 @@ impl<'c> Lower<'c> {
             // Preparar el trabajo no lo hace: cuenta donde se espere o se lance.
             if !d.is_async { self.draft.calls.push((node, s)); }
         }
-        if d.body.is_none() && let Some(tr) = self.c.traits.iter().position(|t| t.methods.values().any(|x| *x == f)) {
+        if d.body.is_none() && let Some(tr) = self.c.trait_of(f) {
             // Lo que cumple el lenguaje: aritmética de números y generadores.
             let l = self.owned_tmp(ret);
             let num = self.c.types.is_num(ts[0]);

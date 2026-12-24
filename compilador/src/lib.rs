@@ -1,5 +1,6 @@
 //! Nexo: compilador e intérprete. Ver `ARQUITECTURA.md`.
 pub mod ast;
+mod cache;
 pub mod cgen;
 #[cfg(test)]
 mod cgen_tests;
@@ -35,6 +36,7 @@ mod tls;
 pub mod session;
 pub mod stdlib;
 pub mod testing;
+pub mod times;
 pub mod toml;
 pub mod toolchain;
 pub mod types;

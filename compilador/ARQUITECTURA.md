@@ -27,6 +27,8 @@ fuente .n -> lex -> parse (AST) -> check + lower (nombres, tipos, monomorfizaci�
 | `src/package.rs`, `toml.rs` | `nexo.toml`, el grafo de dependencias y `nexo.lock` | herramientas |
 | `src/docs.rs` | `nexo doc` | herramientas |
 | `src/cgen.rs`, `rt/nx_core.h`, orden `build` | IR a ejecutable; memoria, String y Array en C | nativo |
+| `src/cgen/units.rs`, `cache.rs`, `toolchain.rs` | Un programa en muchos `.c`, lo ya compilado y el compilador de C | nativo |
+| `src/times.rs` | `--times`: lo que tarda cada parte | herramientas |
 | `std/*.n`, `src/rt.rs`, `rt/nx_std.h` | Biblioteca, y sus funciones externas en Rust y en C | biblioteca |
 
 ## Biblioteca
@@ -307,6 +309,31 @@ una recursión. Una función genérica se cuenta por su definición (`Draft::poi
 **Quien añada una instrucción que reserve la pone en `effects_of` y en `cause`**: `generate_audited` escribe el programa de
 forma que cada instrucción compruebe al ejecutarse lo que se dijo de ella, y `tests/costes.rs` lo hace con todo el repositorio.
 
+## Programas grandes
+
+`nexo build` optimizado escribe un solo `.c`, para que el compilador de C pueda meter unas funciones en otras. Con `--debug`, si
+el C del programa pasa de 400 KB (`NEXO_UNIT` lo cambia), `cgen/units.rs` lo reparte en varios. Cada uno declara solo los tipos
+y las funciones que nombra, y nada en él depende del resto del programa: las funciones se llaman por un resumen de su nombre
+y su firma, y lo demás se numera dentro de la parte. Así, el texto de una parte solo cambia si cambia algo suyo.
+
+- **Dónde va cada función:** con las de su archivo; lo derivado y las instancias de un genérico, con quien las pide primero.
+- **El principal** lleva `nx_std.h`, `main` y el estado de `nx_core.h`. Toda variable de ese archivo se declara con `NX_STATE`,
+  que en las demás partes es `extern`; una con `static` sería otra en cada parte, y una prueba lo mira.
+- **La caché** (`cache.rs`) guarda cada objeto con el SHA-256 de su texto en C y de todo lo que lo compila: la versión de Nexo,
+  el compilador (ruta, tamaño y fecha), su entorno y las opciones. No hay lista de dependencias que se pueda quedar corta: si un
+  cambio de trait, de efecto, de valor por defecto o de tipo llega al C, la clave es otra; si no llega, el objeto vale.
+  Analizar, comprobar y escribir el C se hace entero cada vez. Un objeto que no se deja enlazar se vuelve a hacer.
+
+El C que se escribe importa para lo que tarda y para lo que corre:
+
+- `unset` decide qué locales hay que vaciar al entrar en una función. Vaciarlos todos hacía crecer con el cuadrado lo que tarda
+  clang en una función larga.
+- `postponed` une la comprobación de una suma o una resta con la del límite de la lista cuando el resultado solo se usa de índice.
+  Si la cuenta se sale, casi siempre da un negativo, que no pasa el límite; el otro caso, dos negativos, se mira aparte. El fallo
+  dice lo mismo y en el mismo sitio, porque al fallar se repiten las cuentas pendientes en su orden.
+
+Un tipo que llevaría dentro más de cien mil campos y más de sesenta mil funciones ya especializadas se rechazan con un error.
+
 ## Pruebas
 
 | Archivo | Qué comprueba |
@@ -318,8 +345,9 @@ forma que cada instrucción compruebe al ejecutarse lo que se dijo de ella, y `t
 | `tests/paquetes.rs` | Proyectos: cada orden, los errores de `nexo.toml` y cuándo cambia `nexo.lock` |
 | `tests/documentacion.rs` | Qué enseña `nexo doc` |
 | `tests/consola.rs` | La consola da lo mismo que `nexo run`, y las sesiones de `tests/consola/` y de la guía |
-| `tests/fuzz.rs` | Programas al azar y programas estropeados, en los dos motores. `NEXO_FUZZ=5000` para más |
+| `tests/fuzz.rs` | Programas al azar y programas estropeados, en los dos motores; los primeros, también optimizados. `NEXO_FUZZ=5000` para más |
 | `tests/costes.rs` | Lo que dice `nexo check --costs`, contando las reservas de verdad |
+| `tests/escala.rs` | Un programa de miles de líneas, la caché tras cada clase de cambio y lo desmesurado. Con `-- --ignored --nocapture`, la medida de `medidas/escala.md` |
 | `tests/comparar.rs`, `errores.rs`, `guia.rs` | Los dos motores, los mensajes y la guía |
 
 ## Hash estructural

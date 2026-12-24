@@ -28,14 +28,14 @@ impl Gen<'_> {
         }
     }
 
-    /// Declaraciones de C que usa el programa.
-    pub(super) fn foreign_code(&mut self) -> String {
-        let mut out = String::new();
+    /// Declaraciones de C que usa el programa. Las funciones que llaman a sus closures van con las suyas.
+    pub(super) fn foreign_code(&mut self, funcs: &mut Vec<Function>) -> Vec<(String, String)> {
+        let mut out = vec![];
         let p = self.p;
         let mut declare = |name: String, symbol: &str, ret: &str, params: &str| {
             // Con otro nombre no choca con lo que ya declaran las cabeceras del sistema.
-            let _ = writeln!(out, "extern {ret} {name}({params}) NX_SYMBOL({});", c_string(symbol));
-            let _ = writeln!(out, "#ifdef NX_CL\n#pragma comment(linker,\"/alternatename:{name}={symbol}\")\n#endif");
+            let text = format!("extern {ret} {name}({params}) NX_SYMBOL({});\n#ifdef NX_CL\n#pragma comment(linker,\"/alternatename:{name}={symbol}\")\n#endif\n", c_string(symbol));
+            out.push((name, text));
         };
         for (i, f) in p.foreign.iter().enumerate() {
             let params: Vec<_> = f.params.iter().map(|(m, t)| self.c_type(*m, *t)).collect();
@@ -48,28 +48,28 @@ impl Gen<'_> {
         }
         let mut closures = HashSet::new();
         for (_, t) in p.foreign.iter().flat_map(|f| &f.params) {
-            if closures.insert(*t) && let TyDef::Closure { func, .. } = self.def(*t) { out += &self.callback(*t, *func); }
+            if closures.insert(*t) && let TyDef::Closure { func, .. } = self.def(*t) { funcs.push(self.callback(*t, *func)); }
         }
         out
     }
 
     /// `R nxt_T(argumentos…, void* closure)`.
-    fn callback(&self, t: T, func: F) -> String {
+    fn callback(&self, t: T, func: F) -> Function {
         let f = &self.p.funcs[func as usize];
         let (mut params, mut before, mut list, mut after) = (String::new(), String::new(), format!("({}*)u", self.c(t)), String::new());
         for (i, l) in f.locals[..f.params as usize].iter().enumerate().skip(1) {
             let mode = if l.is_ref { Mode::Edit } else { Mode::Move };
             match self.def(l.ty) {
                 TyDef::String => {
-                    let _ = write!(before, "nx_str s{i}=nx_c_string(a{i});");
-                    let _ = write!(after, "nx_str_drop(&s{i});");
+                    let _ = write!(before, "nx_str z{i}=nx_c_string(a{i});");
+                    let _ = write!(after, "nx_str_drop(&z{i});");
                     let _ = write!(params, "const char* a{i},");
-                    let _ = write!(list, ",&s{i}");
+                    let _ = write!(list, ",&z{i}");
                 }
                 TyDef::Enum { .. } => {
-                    let _ = write!(before, "{} s{i};s{i}.tag=a{i}!=0;s{i}.u.v1.f0=a{i};", self.c(l.ty));
+                    let _ = write!(before, "{} z{i};z{i}.tag=a{i}!=0;z{i}.u.v1.f0=a{i};", self.c(l.ty));
                     let _ = write!(params, "void* a{i},");
-                    let _ = write!(list, ",&s{i}");
+                    let _ = write!(list, ",&z{i}");
                 }
                 TyDef::Handle { .. } => {
                     let _ = write!(params, "void* a{i},");
@@ -83,7 +83,7 @@ impl Gen<'_> {
         }
         let ret = self.c_type(Mode::Move, f.ret);
         let (take, give) = if ret == "void" { (String::new(), "") } else { (format!("{ret} r="), "return r;") };
-        format!("static {ret} nxt_{t}({params}void* u){{nx_c_back();{before}{take}{}({list});{after}{give}}}\n", self.fname(func))
+        Function { name: format!("nxt_{t}"), signature: format!("{ret} nxt_{t}({params}void* u)"), body: format!("{{nx_c_back();{before}{take}{}({list});{after}{give}}}\n", self.fname(func)) }
     }
 
     pub(super) fn call_c(&mut self, l: L, i: u32, args: &[Arg], at: &str) -> String {
