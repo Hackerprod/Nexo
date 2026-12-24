@@ -72,7 +72,7 @@ Optimizar las 100.000 líneas de golpe tarda unos 210 segundos: pasa la puerta y
 
 ## Windows, en el PC del propietario
 
-Intel Core i7-13700F, Windows, clang de Visual Studio. 24 de diciembre de 2026, la medida corta.
+Intel Core i7-13700F, Windows, el compilador de C de Visual Studio (`cl`). 24 de diciembre de 2026, la medida corta.
 
 | Operación | 10.000 líneas | 100.000 líneas | Puerta de §4.3 | Meta |
 |---|---:|---:|---:|---:|
