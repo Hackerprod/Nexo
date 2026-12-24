@@ -169,6 +169,10 @@ fn formatted_programs_behave_the_same() {
             if std::fs::read_to_string(&p).unwrap().contains("fn Main") { runs.push((p, to)); }
         }
     }
+    // Lo que leen algunos.
+    let keys = dir.join("contrato/certificados");
+    std::fs::create_dir_all(&keys).unwrap();
+    for f in std::fs::read_dir(here().join("contrato/certificados")).unwrap() { let f = f.unwrap(); std::fs::copy(f.path(), keys.join(f.file_name())).unwrap(); }
     let o = nexo(&["fmt", "."], &dir);
     assert!(o.status.success(), "{}{}", text(&o.stdout), text(&o.stderr));
     assert!(runs.len() > 120, "{}", runs.len());

@@ -452,7 +452,7 @@ static int64_t nx_net_pull(NxNet *c, int64_t end) {
     return got ? got : NX_CUT;
 }
 /* Se ponen de acuerdo en el cifrado, si aún no lo están. */
-static int64_t nx_net_shake(NxNet *c, int64_t end) {
+static int64_t nx_net_agreed(NxNet *c, int64_t end) {
     NxTls *t = c->tls;
     while (!t->ready && !t->failed) {
         int64_t done = nx_tls_shake(t), code = nx_net_flush(c, end);
@@ -466,7 +466,7 @@ static int64_t nx_net_shake(NxNet *c, int64_t end) {
 static int64_t nx_net_open(NxNet *c, char *p, int64_t end) {
     NxTls *t = c->tls;
     for (;;) {
-        int64_t code = nx_net_shake(c, end);
+        int64_t code = nx_net_agreed(c, end);
         if (code) return code;
         int64_t got = nx_tls_open(t, p);
         if (got) return got;
@@ -575,7 +575,7 @@ static inline int64_t nx_net_push(const nx_res *r, const char *p, int64_t n) {
     if (c->tls) {
         /* `mid`: lo ya cifrado. */
         for (;;) {
-            if ((code = nx_net_shake(c, end)) != 0 || (code = nx_net_flush(c, end)) != 0 || c->mid >= n) return nx_net_settle(c, code);
+            if ((code = nx_net_agreed(c, end)) != 0 || (code = nx_net_flush(c, end)) != 0 || c->mid >= n) return nx_net_settle(c, code);
             int64_t part = n - c->mid < NX_TLS_MOST ? n - c->mid : NX_TLS_MOST;
             if ((code = nx_tls_seal(c->tls, p + c->mid, part)) != 0) return nx_net_settle(c, code);
             c->mid += part;
@@ -744,7 +744,7 @@ static inline int64_t nx_net_secure(const nx_res *r, const nx_str *host, const n
 static inline int64_t nx_net_agree(const nx_res *r) {
     NxNet *c = nx_net_of(r);
     if (!c || !c->tls) return NX_TLS_REFUSED;
-    int64_t code = nx_net_shake(c, nx_net_end(c));
+    int64_t code = nx_net_agreed(c, nx_net_end(c));
     return nx_net_settle(c, code);
 }
 static inline int64_t nx_net_identity(const nx_res *r, const nx_u8s *certs, const nx_u8s *key) {
