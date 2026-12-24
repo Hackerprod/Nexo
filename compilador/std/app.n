@@ -1,5 +1,6 @@
 // Errores. Toda la biblioteca usa el mismo tipo, así que `?` los junta sin conversiones.
 // Los códigos de la biblioteca son negativos; un programa puede usar números positivos o `Fail`.
+
 pub type Error = I64;
 
 // Texto de un código, por ejemplo «no existe el archivo o la carpeta».

@@ -1,4 +1,4 @@
-use nexo::{cgen, check, contracts, diag, fmt, interp, ir, naming, package, rename, repl, rt, testing, toolchain};
+use nexo::{cgen, check, contracts, diag, docs, fmt, interp, ir, naming, package, rename, repl, rt, testing, toolchain};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -21,6 +21,9 @@ Nexo
         --cc RUTA      compilador de C que se usará
         -L CARPETA     otra carpeta donde buscar librerías de C
         --emit-c       escribe el C generado en vez de compilarlo
+  nexo doc [qué] [Nombre]               enseña lo que publica un programa, una dependencia o `std`
+        --all          también lo privado
+        --json         para otro programa
   nexo lock [--check]                   fija las versiones de las dependencias, o mira si han cambiado
   nexo version
 
@@ -38,14 +41,7 @@ fn load(path: &str, json: bool, need_main: bool) -> Result<ir::Program, u8> {
         Ok(b) => match String::from_utf8(b) { Ok(s) => s, Err(_) => { eprintln!("error: {path} no es texto UTF-8"); return Err(2); } },
         Err(e) => { eprintln!("error: no puedo leer {path}: {e}"); return Err(2); }
     };
-    package::settled(Path::new(path)).and_then(|()| check::compile(path, &src, need_main)).map_err(|e| rejected(&e, json))
-}
-fn rejected((files, errors): &check::Rejected, json: bool) -> u8 {
-    if json { println!("[{}]", errors.iter().map(|d| diag::json(files, d)).collect::<Vec<_>>().join(",")); } else {
-        for d in errors { eprintln!("{}", diag::render(files, d)); }
-        eprintln!("{}", if errors.len() == 1 { "1 error".into() } else { format!("{} errores", errors.len()) });
-    }
-    1
+    package::settled(Path::new(path)).and_then(|()| check::compile(path, &src, need_main)).map_err(|e| diag::report(&e, json))
 }
 
 /// Qué programa se pide: un archivo, o el proyecto de una carpeta. Sin decir nada, el de esta.
@@ -60,7 +56,7 @@ fn program(arg: Option<&str>, order: &str, json: bool) -> Result<(String, Option
         eprintln!("uso: nexo {order}\n{} no hay ningún {}: di qué programa, o crea uno", arg.map_or("en esta carpeta".into(), |a| format!("en {a}")), package::MANIFEST);
         return Err(2);
     };
-    let (root, name) = package::main_file(&dir).map_err(|e| rejected(&e, json))?;
+    let (root, name) = package::main_file(&dir).map_err(|e| diag::report(&e, json))?;
     Ok((root.to_string_lossy().into_owned(), Some((dir, name))))
 }
 
@@ -76,7 +72,7 @@ fn lock(args: &[String]) -> u8 {
     }
     let Some(dir) = package::find(dir.as_deref().unwrap_or(Path::new(""))) else { eprintln!("error: no hay ningún {}", package::MANIFEST); return 2 };
     match if only_check { package::drift(&dir) } else { package::settle(&dir, true) } {
-        Err(e) => rejected(&e, false),
+        Err(e) => diag::report(&e, false),
         Ok(news) => {
             for n in &news { println!("{n}"); }
             if news.is_empty() { println!("todo está como en {}", package::LOCK); }
@@ -273,12 +269,13 @@ fn real_main() -> u8 {
         }
         "fmt" => format(&args[1..]),
         "lock" => lock(&args[1..]),
+        "doc" => docs::main(&args[1..]),
         "repl" => {
             if let Some(a) = args.get(1) { eprintln!("`nexo repl` no lleva argumentos y hay `{a}`; un archivo se carga dentro, con `:load`"); return 2; }
             let person = std::io::IsTerminal::is_terminal(&std::io::stdin());
             if person { repl::interrupt::listen(); }
             let here = Path::new("");
-            let project = match package::find(here).map(|d| package::settled(here).and_then(|()| package::graph(&d))).transpose() { Ok(g) => g, Err(e) => return rejected(&e, false) };
+            let project = match package::find(here).map(|d| package::settled(here).and_then(|()| package::graph(&d))).transpose() { Ok(g) => g, Err(e) => return diag::report(&e, false) };
             repl::run(&mut rt::Host::system(vec![]), person, project)
         }
         "test" => testing::main(&args[1..]),

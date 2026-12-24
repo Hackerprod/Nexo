@@ -1,4 +1,6 @@
 // Reloj y fechas en UTC.
+
+// Milisegundos desde 1970.
 @extern("time_unix_millis") pub fn UnixMillis() -> I64;
 // Nanosegundos para medir duraciones: solo vale la diferencia entre dos lecturas.
 @extern("time_ticks") pub fn Ticks() -> I64;

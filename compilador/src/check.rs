@@ -304,6 +304,14 @@ impl Checker {
         queue: VecDeque::new(), errors: vec![], option: 0, result: 0, alias_stack: vec![], promises: vec![], drafts: HashMap::new(), foreign: vec![], links: vec![],
         lang: Lang::default(), active: vec![], chosen: HashMap::new(), operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), looks: vec![], entry: None, special: Special::default(), physical: false, regions: vec![], tests: vec![], not_tests: vec![], open: Open::default(), notes: None, example: false, packages: vec![],
     } }
+    /// Toda la biblioteca, sin ningún programa.
+    pub fn library() -> Self {
+        let mut c = Self::new();
+        let mut decls = vec![];
+        for (n, _) in crate::stdlib::MODULES { c.load_std(n, &mut decls).unwrap(); }
+        c.define(decls).unwrap();
+        c
+    }
     /// El programa ya comprobado, o sus errores.
     pub fn program(mut self, r: R<()>) -> Result<ir::Program, Rejected> {
         if let Err(e) = r { self.errors.push(*e); }

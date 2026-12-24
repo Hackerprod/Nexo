@@ -8,6 +8,7 @@ mod constants;
 pub mod contracts;
 pub mod derive;
 pub mod doc;
+pub mod docs;
 pub mod diag;
 pub mod fmt;
 pub mod foreign;

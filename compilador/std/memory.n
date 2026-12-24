@@ -7,6 +7,8 @@
 //     }
 //
 // Nada que viva en una región sale de su bloque: el compilador lo rechaza. Una copia sí sale.
+
+// El tipo de cada `region`: `fn F<R: Region>(…, using: view R)` vale para cualquiera.
 pub trait Region { }
 
 // Se usa como un Array: `xs[i]`, `for x in xs`, `Len`, `Push`, `Pop` y `Swap`, y se pasa a quien
