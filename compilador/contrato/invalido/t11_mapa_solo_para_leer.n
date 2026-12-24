@@ -1,0 +1,5 @@
+// T11, P03. Con `view` no se cambia un valor del mapa.
+//! NX-E0105 `m`
+use std.map;
+fn Sumar(m: view Map<I64, I64>) { Drop(edit m.Edit(1, fn(v: edit) { v += 1; })); }
+fn Main() { Sumar(map.New()); }

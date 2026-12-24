@@ -2,6 +2,9 @@
 //! tokens; cada token recuerda si lo precede uno (`nl`).
 use crate::diag::{Diag, R};
 
+/// Cómo se escriben las operaciones que en otros lenguajes son `&`, `|`, `<<`…
+pub const BITS: &str = "las operaciones de bits son métodos de los enteros sin signo: `a.BitAnd(b)`, `a.BitOr(b)`, `a.ShiftLeft(3)`";
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Tok {
     Name(String),
@@ -138,9 +141,9 @@ impl Lexer<'_> {
                 _ => "",
             };
             let help = match c {
-                '&' | '|' if end - start == 1 => Some("Nexo todavía no tiene operaciones de bits"),
-                '^' | '~' => Some("Nexo todavía no tiene operaciones de bits; una potencia es `math.Pow(a, b)`"),
-                '\'' => Some("una letra también es un texto: `\"a\"`. `Scalars()` da números: compáralos con `\"a\".Scalars()[0]`"),
+                '&' | '|' if end - start == 1 => Some(BITS),
+                '^' | '~' => Some("las operaciones de bits son métodos de los enteros sin signo: `a.BitXor(b)`, `a.BitNot()`. Una potencia es `math.Pow(a, b)`"),
+                '\'' => Some("una letra también es un texto: `\"a\"`. `texto.Graphemes()` da así cada una"),
                 '#' => Some("un comentario empieza por `//`"),
                 c if c.is_alphabetic() => Some("los nombres llevan letras sin acento, números y `_`"),
                 _ => None,

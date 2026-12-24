@@ -21,120 +21,6 @@ enum FalloDeLinea {
     NivelDesconocido(String)
 }
 
-// ---------- Adaptadores perezosos ----------
-
-struct Filtro<I, F> {
-    fuente: I;
-    vale: F;
-}
-
-impl<I: Iterator, F: CallMut(view I.Item) -> Bool> Iterator for Filtro<I, F> {
-    type Item = I.Item;
-    fn Next(self: edit) -> Option<I.Item> {
-        while true {
-            match edit self.fuente.Next() {
-                Some(move x) => {
-                    if edit (self.vale)(x) {
-                        return Some(move x);
-                    }
-                },
-                None => {
-                    return None;
-                }
-            }
-        }
-    }
-}
-
-struct Mapa<I, F> {
-    fuente: I;
-    cambio: F;
-}
-
-impl<I: Iterator, R, F: CallMut(move I.Item) -> R> Iterator for Mapa<I, F> {
-    type Item = R;
-    fn Next(self: edit) -> Option<R> {
-        return match edit self.fuente.Next() {
-            Some(move x) => {
-                value: Some(edit (self.cambio)(move x));
-            },
-            None => {
-                value: None;
-            }
-        };
-    }
-}
-
-struct Rango {
-    desde: I64;
-    hasta: I64;
-}
-
-impl Iterator for Rango {
-    type Item = I64;
-    fn Next(self: edit) -> Option<I64> {
-        if self.desde >= self.hasta {
-            return None;
-        }
-        self.desde += 1;
-        return Some(self.desde - 1);
-    }
-}
-
-struct DeLista<T> {
-    lista: Array<T>;
-    i: I64;
-}
-
-fn Iterar<T: Copy>(lista: view Array<T>) -> DeLista<T> {
-    return DeLista(lista, 0);
-}
-
-impl<T: Copy> Iterator for DeLista<T> {
-    type Item = T;
-    fn Next(self: edit) -> Option<T> {
-        self.i += 1;
-        return self.lista.Get(self.i - 1);
-    }
-}
-
-fn Juntar<I: Iterator>(fuente: move I) -> Array<I.Item> {
-    var salida: Array<I.Item> = [];
-    for x in move fuente {
-        edit salida.Push(move x);
-    }
-    return salida;
-}
-
-// ---------- Ordenar por una clave ----------
-
-struct ConClave<K, T> {
-    clave: K;
-    valor: T;
-}
-
-impl<K: Order, T> Order for ConClave<K, T> {
-    fn Compare(self: view, other: view ConClave<K, T>) -> I64 {
-        return self.clave.Compare(other.clave);
-    }
-}
-
-fn OrdenarPor<T: Copy, K: Order and Copy, F: Call(view T) -> K>(xs: view Array<T>, clave: view F, alReves: view Bool = false) -> Array<T> {
-    var pares: Array<ConClave<K, T>> = [];
-    for x in xs {
-        edit pares.Push(ConClave(clave(x), x));
-    }
-    edit pares.Sort();
-    if alReves {
-        edit pares.Reverse();
-    }
-    var salida: Array<T> = [];
-    for p in pares {
-        edit salida.Push(p.valor);
-    }
-    return salida;
-}
-
 // ---------- El registro ----------
 
 @derive(Format, PartialEq, Hash, Order)
@@ -244,8 +130,9 @@ fn Leer(contenido: view String) -> Informe {
             },
             Err(FalloDeLinea.Vacia) => {},
             Err(e) => {
-                let motivo = "{e}";
-                edit informe.malas.Set(motivo, informe.malas.GetOr(motivo, 0) + 1);
+                edit informe.malas.EditOr("{e}", 0, fn(n: edit) {
+                    n += 1;
+                });
             }
         }
     }
@@ -256,17 +143,19 @@ extend Informe {
     fn Rutas(self: view) -> Array<PorRuta> {
         var por = map.New<String, PorRuta>();
         for a in self.apuntes {
-            var r = por.GetOr(a.ruta, PorRuta(a.ruta, 0, 0, 0));
-            r.veces += 1;
-            r.bytes += a.bytes;
-            if a.estado >= 500 {
-                r.fallos += 1;
-            }
-            edit por.Set(a.ruta, r);
+            edit por.EditOr(a.ruta, PorRuta(a.ruta, 0, 0, 0), fn(r: edit) {
+                r.veces += 1;
+                r.bytes += a.bytes;
+                if a.estado >= 500 {
+                    r.fallos += 1;
+                }
+            });
         }
-        return OrdenarPor(por.Values(), fn(r: view PorRuta) -> I64 {
+        var rutas = por.Values();
+        edit rutas.SortBy(fn(r: view) {
             return r.bytes;
-        }, alReves: true);
+        }, descending: true);
+        return rutas;
     }
 
     fn PorMinuto(self: view) -> Array<I64> {
@@ -290,14 +179,6 @@ fn Barra(n: view I64, tope: view I64, ancho: view I64 = 30) -> String {
     return "█".Repeat(if tope == 0 then 0 else n * ancho / tope);
 }
 
-fn Maximo(xs: view Array<I64>) -> I64 {
-    var m = 0;
-    for x in xs {
-        m = if x > m then x else m;
-    }
-    return m;
-}
-
 // ---------- Huffman ----------
 
 enum Nodo {
@@ -311,22 +192,12 @@ struct Pendiente {
     nodo: Nodo;
 }
 
-impl PartialEq for Pendiente {
-    fn Equals(self: view, other: view Pendiente) -> Bool {
-        return self.orden == other.orden;
-    }
-}
-
-impl Order for Pendiente {
-    fn Compare(self: view, other: view Pendiente) -> I64 {
-        return if self.veces != other.veces then self.veces - other.veces else self.orden - other.orden;
-    }
-}
-
 fn Contar(letras: view Array<I64>) -> Map<I64, I64> {
     var veces = map.New<I64, I64>();
     for c in letras {
-        edit veces.Set(c, veces.GetOr(c, 0) + 1);
+        edit veces.EditOr(c, 0, fn(n: edit) {
+            n += 1;
+        });
     }
     return veces;
 }
@@ -339,8 +210,10 @@ fn Plantar(veces: view Map<I64, I64>) -> Option<Nodo> {
         orden += 1;
     }
     while bosque.Len() > 1 {
-        edit bosque.Sort();
-        edit bosque.Reverse();
+        // Los dos que menos salen quedan al final; si empatan, los más viejos.
+        edit bosque.SortBy(fn(p: view) {
+            return [p.veces, p.orden];
+        }, descending: true);
         let a = (edit bosque.Pop()).OrErr("vacío");
         let b = edit bosque.Pop();
         match a {
@@ -378,11 +251,8 @@ fn Codigos(nodo: view Nodo, prefijo: view String, salida: edit Map<I64, String>)
     }
 }
 
-// Nexo no tiene operaciones de bits: se hacen con potencias de dos.
-const pesos: Array<I64> = comptime [1, 2, 4, 8, 16, 32, 64, 128];
-
 struct Bits {
-    datos: Array<U8>;
+    datos: Bytes;
     total: I64;
 }
 
@@ -392,17 +262,23 @@ extend Bits {
             edit self.datos.Push(0);
         }
         if uno {
-            self.datos[self.datos.Len() - 1] += U8(pesos[self.total % 8]);
+            let ultimo = self.datos.Len() - 1;
+            self.datos[ultimo] = self.datos[ultimo].BitOr(U8(1).ShiftLeft(self.total % 8));
         }
         self.total += 1;
     }
 
     fn Ver(self: view, i: view I64) -> Bool {
-        return I64(self.datos[i / 8]) / pesos[i % 8] % 2 == 1;
+        return self.datos[i / 8].ShiftRight(i % 8).BitAnd(1) == 1;
     }
 }
 
-fn Comprimir(contenido: view String) -> Option<ConClave<Bits, Nodo>> {
+struct Comprimido {
+    bits: Bits;
+    raiz: Nodo;
+}
+
+fn Comprimir(contenido: view String) -> Option<Comprimido> {
     let letras = contenido.Scalars();
     let raiz = match Plantar(Contar(letras)) {
         Some(n) => {
@@ -417,9 +293,9 @@ fn Comprimir(contenido: view String) -> Option<ConClave<Bits, Nodo>> {
     // Los códigos, ya como listas de bits: buscar en texto por cada bit sería lento.
     var listas = map.New<I64, Array<Bool>>();
     for e in codigos.Entries() {
-        edit listas.Set(e.Key, Juntar(Mapa(fuente: Iterar(e.Value.Scalars()), cambio: fn(c: move I64) -> Bool {
-            return c == 49;
-        })));
+        edit listas.Set(e.Key, e.Value.Graphemes().Map(fn(c: view) {
+            return c == "1";
+        }));
     }
     var bits = Bits([], 0);
     for c in letras {
@@ -427,7 +303,7 @@ fn Comprimir(contenido: view String) -> Option<ConClave<Bits, Nodo>> {
             edit bits.Meter(b);
         }
     }
-    return Some(ConClave(bits, raiz));
+    return Some(Comprimido(bits, raiz));
 }
 
 // El árbol, en una lista: cada nodo dice dónde están sus hijos. Bajar por `Nodo` copiaría medio árbol en cada paso.
@@ -500,21 +376,24 @@ fn Main() -> Result<(), app.Error> {
         Print("{r.ruta.PadEnd(15)} {"{r.veces}".PadStart(6)} {text.Fixed(porcentaje, 1).PadStart(5)} % {r.bytes / 1024} KB");
     }
     let minutos = informe.PorMinuto();
-    let tope = Maximo(minutos);
+    var tope = 0;
+    for n in minutos {
+        tope = math.Max(tope, n);
+    }
     for m in 0..<minutos.Len() {
         Print("{"{m}".PadStart(3)} {Barra(minutos[m], tope)} {minutos[m]}");
     }
-    let grandes = Juntar(Filtro(Iterar(informe.apuntes), fn(a: view Apunte) -> Bool {
+    let grandes = informe.apuntes.Filter(fn(a: view) {
         return a.bytes > 49900 and a.nivel >= Nivel.Aviso;
-    }));
+    });
     for a in grandes {
         Print("{Hora(a.milis)} {a.ruta} {a.bytes}");
     }
     Print(json.Encode(informe.Rutas()[0..<1])?);
     match Comprimir(contenido) {
         Some(c) => {
-            Print("{contenido.ByteLen()} bytes quedan en {c.clave.datos.Len()}");
-            Print(Descomprimir(c.clave, c.valor) == contenido);
+            Print("{contenido.ByteLen()} bytes quedan en {c.bits.datos.Len()}");
+            Print(Descomprimir(c.bits, c.raiz) == contenido);
         },
         None => {}
     }
@@ -528,27 +407,11 @@ fn TestLineas() {
     AssertEq(LeerLinea("5 INFO /x 4x4 10"), Err(FalloDeLinea.NumeroMalo("4x4")));
 }
 
-fn TestPerezosos() {
-    let pares = Filtro(Rango(0, 10), fn(n: view I64) -> Bool {
-        return n % 2 == 0;
-    });
-    let dobles = Mapa(pares, fn(n: move I64) -> String {
-        return "<{n * 2}>";
-    });
-    AssertEq(text.Join(Juntar(dobles), ""), "<0><4><8><12><16>");
-}
-
-fn TestOrdenar() {
-    AssertEq(OrdenarPor(["ccc", "a", "bb"], fn(s: view String) -> I64 {
-        return s.ByteLen();
-    }), ["a", "bb", "ccc"]);
-}
-
 fn TestHuffman() {
     for s in ["a", "aaaa", "abracadabra", "ñandú · 日本 · ñu"] {
         match Comprimir(s) {
             Some(c) => {
-                AssertEq(Descomprimir(c.clave, c.valor), s);
+                AssertEq(Descomprimir(c.bits, c.raiz), s);
             },
             None => {
                 Fail("no comprime");

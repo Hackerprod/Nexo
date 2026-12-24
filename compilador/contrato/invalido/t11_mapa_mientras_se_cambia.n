@@ -1,0 +1,7 @@
+// T11, P03. Mientras se cambia un valor, nadie más toca el mapa.
+//! NX-E1105 `m`
+use std.map;
+fn Main() {
+    var m = map.New<I64, I64>();
+    Drop(edit m.Edit(1, fn(v: edit) { v = m.Len(); }));
+}

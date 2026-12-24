@@ -15,6 +15,8 @@ fuente .n -> lex -> parse (AST) -> check + lower (nombres, tipos, monomorfizaci�
 | `src/lex.rs`, `parse.rs`, `check.rs`, `lower.rs` y `lower/`, `own.rs`, `interp.rs` | Lenguaje e intérprete | lenguaje |
 | `src/derive.rs`, `hooks.rs`, `constants.rs` | `@derive`, comportamiento propio de un tipo, constantes | lenguaje |
 | `src/dynamic.rs`, `lower/dynamic.rs` | `dyn`: qué traits valen, qué tipos lleva y las funciones que miran cuál | lenguaje |
+| `src/lower/numbers.rs` | Métodos de los números: `Try`, `Wrapping`, `Saturating`, conversiones y bits | lenguaje |
+| `rt/nx_graphemes.h` | La tabla de Unicode para `Graphemes`. La leen el C y `rt.rs`, y solo va en el ejecutable que la usa | biblioteca |
 | `std/shared.n`, `std/persistent.n` | `Shared` y lo que se construye con él. En la IR, `TyDef::Shared`, `Unique` y `Alone` | lenguaje |
 | `src/split.rs`, `std/table.n` | Tablas por columnas | lenguaje |
 | `src/fmt.rs`, `naming.rs`, `rename.rs`, `contracts.rs` | `nexo fmt`, la convención de nombres, `--fix-names` y `--add-contracts` | herramientas |

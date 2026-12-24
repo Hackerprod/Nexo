@@ -1,0 +1,3 @@
+// D07. Los bits de un número con signo se miran convirtiéndolo antes.
+//! NX-E0102 `BitAnd`
+fn Main() { let n = 5; Print(n.BitAnd(3)); }

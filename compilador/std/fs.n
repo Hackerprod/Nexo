@@ -8,6 +8,9 @@
 @extern("fs_delete_dir") fn RawDeleteDir(path: view String) -> I64;
 @extern("fs_rename") fn RawRename(from: view String, to: view String) -> I64;
 
+@extern("fs_read_bytes") fn RawReadBytes(path: view String, out: edit Bytes) -> I64;
+@extern("fs_write_bytes") fn RawWriteBytes(path: view String, bytes: view Bytes, append: view Bool) -> I64;
+
 fn Done(code: view I64) -> Result<(), I64> {
     if code != 0 { return Err(code); }
     return Ok(());
@@ -38,6 +41,16 @@ pub fn WriteLines(path: view String, lines: view Array<String>) -> Result<(), I6
 }
 // Añade al final; crea el archivo si no existe.
 pub fn AppendText(path: view String, text: view String) -> Result<(), I64> { return Done(RawWriteText(path, text, true)); }
+
+// Lo mismo con datos que no son texto, byte a byte.
+pub fn ReadBytes(path: view String) -> Result<Bytes, I64> {
+    var bytes: Bytes = [];
+    let code = RawReadBytes(path, edit bytes);
+    if code != 0 { return Err(code); }
+    return Ok(bytes);
+}
+pub fn WriteBytes(path: view String, bytes: view Bytes) -> Result<(), I64> { return Done(RawWriteBytes(path, bytes, false)); }
+pub fn AppendBytes(path: view String, bytes: view Bytes) -> Result<(), I64> { return Done(RawWriteBytes(path, bytes, true)); }
 
 @extern("fs_exists") pub fn Exists(path: view String) -> Bool;
 @extern("fs_is_dir") pub fn IsDir(path: view String) -> Bool;

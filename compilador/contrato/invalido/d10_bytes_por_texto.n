@@ -1,0 +1,4 @@
+// D10. Bytes y texto son tipos distintos: se convierte a la vista.
+//! NX-E0102 `b`
+fn Decir(t: view String) { Print(t); }
+fn Main() { let b: Bytes = [104, 105]; Decir(b); }

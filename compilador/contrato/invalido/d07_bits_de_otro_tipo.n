@@ -1,0 +1,3 @@
+// D07. Los dos operandos son del mismo tipo.
+//! NX-E0102 `b`
+fn Main() { let a: U8 = 5; let b: U32 = 3; Print(a.BitOr(b)); }

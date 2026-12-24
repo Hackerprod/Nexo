@@ -1,0 +1,24 @@
+// D10, T21. Recorrer por letras no es recorrer por escalares ni por bytes: un acento suelto, una familia de emojis, una
+// bandera o una sílaba van enteros.
+//> 1 2 3
+//> 1 5 18
+//> [a][ñ][o][ ][é][🇪🇸][🇲🇽][한][स्ते]
+//> true 0 11
+//> oña
+fn Main() {
+    // Una «e» y detrás un acento que se une a ella.
+    let e = "é";
+    Print("{e.Graphemes().Len()} {e.ScalarLen()} {e.ByteLen()}");
+    let familia = "👨‍👩‍👧";
+    Print("{familia.Graphemes().Len()} {familia.ScalarLen()} {familia.ByteLen()}");
+    var salida = "";
+    for letra in "año é🇪🇸🇲🇽한स्ते".Graphemes() { edit salida.Append("[{letra}]"); }
+    Print(salida);
+    let salto = "\r\n";
+    Print("{salto.Graphemes() == [salto]} {"".Graphemes().Len()} {"\na\n\n b\t.\r\n\r\n\n".Graphemes().Len()}");
+    var letras = "año".Graphemes();
+    edit letras.Reverse();
+    var vuelta = "";
+    for l in letras { edit vuelta.Append(l); }
+    Print(vuelta);
+}

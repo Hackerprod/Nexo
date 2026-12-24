@@ -1,8 +1,23 @@
 # Novedades de Nexo
 
-## 0.6 (en preparación)
+## Siguiente versión (en preparación)
 
-**Nuevo**
+Varias cosas a la vez, letras, datos que no son texto, bits, y listas y mapas con menos código.
+
+**Cambia**
+
+- Se rechaza dar en la misma llamada algo con `edit` y una función escrita ahí mismo que lo lee:
+  `Cambiar(edit xs, fn() { Print(xs); })`. Leía la lista mientras otro la cambiaba, y podía leer memoria ya soltada. Guarda
+  antes una copia de lo que necesite.
+- Si tu programa añade con `extend` a una lista, un texto, un entero o un mapa un método que ahora trae la biblioteca (`Map`,
+  `Filter`, `SortBy`, `Graphemes`, `ToBytes`, `Edit`, `EditOr`, `View`…), gana el de la biblioteca, como con los que ya
+  había. Cambia el nombre del tuyo.
+- `std.core` es de la biblioteca. Un archivo tuyo que se llame igual sigue siendo tuyo.
+- El servidor ya no corta la conexión después de cada respuesta, salvo que se lo pidan con `Connection: close`. Un cliente
+  hecho a mano que leía hasta el corte tiene que mandarlo, o mirar `Content-Length`.
+- Hay un módulo nuevo, `std.task`. Un archivo tuyo que se llame igual sigue siendo tuyo.
+
+**Concurrencia y red**
 
 - **Varias cosas a la vez.** `async fn` y `await`, y tareas que se lanzan en una región con `r.Spawn(…)`: al salir de ella
   ninguna queda suelta, y lo que tenían se cierra. Se pueden cancelar y poner un tiempo límite. El compilador rechaza que
@@ -12,11 +27,27 @@
   Ctrl+C o `server.Stopper()` deja acabar lo que está en curso y vuelve. Con `http.AttendAsync`, tu función puede esperar
   a otro servidor mientras se contesta a los demás. Los programas que ya usaban `http.Serve` no hay que tocarlos.
 
-**Cambia**
+**Texto y datos**
 
-- El servidor ya no corta la conexión después de cada respuesta, salvo que se lo pidan con `Connection: close`. Un cliente
-  hecho a mano que leía hasta el corte tiene que mandarlo, o mirar `Content-Length`.
-- Hay un módulo nuevo, `std.task`. Un archivo tuyo que se llame igual sigue siendo tuyo.
+- `texto.Graphemes()` da las letras de un texto, cada una como otro texto: `for letra in t.Graphemes()`. Un acento suelto, una
+  bandera o una familia de emojis van enteros, según Unicode 18. Guía: «Valores y texto».
+- `Bytes` guarda datos que no son texto, con todo lo de una lista. `ToBytes` y `ToText` pasan de uno a otro, y `fs.ReadBytes`,
+  `fs.WriteBytes` y `fs.AppendBytes` leen y escriben cualquier archivo.
+
+**Números**
+
+- `n.TryU8()` convierte y da un error si no cabe, `n.WrappingU8()` da la vuelta y `n.SaturatingU8()` se queda en el límite,
+  entre todos los enteros. `core.U8(n)?` hace lo mismo que el primero. Guía: «Porciones, enteros y constantes».
+- `BitAnd`, `BitOr`, `BitXor`, `BitNot`, `ShiftLeft`, `ShiftRight`, `RotateLeft` y `RotateRight`, para enteros sin signo.
+
+**Listas y mapas**
+
+- `xs.Map(…)`, `xs.Filter(…)` y `edit xs.SortBy(…)`, que ordena por lo que dé una función, también lo que no se puede copiar,
+  y con `descending: true` al revés. Guía: «Transformar, elegir y ordenar».
+- `edit m.Edit(clave, fn(v: edit) { … })` cambia un valor de un mapa donde está, sin copiarlo; `EditOr` lo añade antes si falta,
+  y `View` lo mira. Guía: «Mapas».
+
+Hay un ejemplo nuevo, `sha256.n`, y otros cuatro usan lo de arriba: `registros.n` tiene 137 líneas menos.
 
 ## 0.5
 

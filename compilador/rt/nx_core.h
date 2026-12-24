@@ -264,9 +264,10 @@ static NX_NORETURN NX_COLD void nx_fail_region(nx_u64 at, nx_region r) {
   char b[96]; snprintf(b, sizeof b, "la región está llena: quedan %llu bytes libres", (unsigned long long)nx_region_left(r)); nx_fail(at, b);
 }
 
-/* Array<String> y Array<I64> tienen nombre fijo porque los usa la biblioteca. */
+/* Array<String>, Array<I64> y Bytes tienen nombre fijo porque los usa la biblioteca. */
 typedef struct { nx_str* p; nx_i64 n, c; } nx_strs;
 typedef struct { nx_i64* p; nx_i64 n, c; } nx_i64s;
+typedef struct { uint8_t* p; nx_i64 n, c; } nx_u8s;
 static void nx_strs_push(nx_strs* a, nx_str s) { if (a->n == a->c) a->p = (nx_str*)nx_array_grow(a->p, &a->c, sizeof s); a->p[a->n++] = s; }
 static void nx_i64s_push(nx_i64s* a, nx_i64 v) { if (a->n == a->c) a->p = (nx_i64*)nx_array_grow(a->p, &a->c, sizeof v); a->p[a->n++] = v; }
 static void nx_strs_drop(nx_strs* a) { while (a->n) nx_str_drop(&a->p[--a->n]); nx_free(a->p); a->p = 0; a->c = 0; }

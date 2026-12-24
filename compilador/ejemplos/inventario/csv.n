@@ -3,8 +3,7 @@ use std.app;
 use std.map;
 use std.text;
 
-const comilla: I64 = comptime "\"".Scalars()[0];
-const coma: I64 = comptime ",".Scalars()[0];
+const comilla: String = comptime "\"";
 
 pub struct Fila {
     pub Linea: I64;
@@ -25,34 +24,34 @@ extend Fila {
 // Parte una línea en celdas. `""` dentro de comillas es una comilla.
 fn Celdas(linea: view String) -> Array<String> {
     var salida: Array<String> = [];
-    var celda: Array<I64> = [];
+    var celda = "";
     var dentro = false;
-    let letras = linea.Scalars();
+    let letras = linea.Graphemes();
     var i = 0;
     while i < letras.Len() {
         let c = letras[i];
         if dentro {
             if c == comilla {
                 if letras.Get(i + 1) == Some(comilla) {
-                    edit celda.Push(c);
+                    edit celda.Append(c);
                     i += 1;
                 } else {
                     dentro = false;
                 }
             } else {
-                edit celda.Push(c);
+                edit celda.Append(c);
             }
         } else if c == comilla {
             dentro = true;
-        } else if c == coma {
-            edit salida.Push(text.FromScalars(celda).Or(""));
-            edit celda.Clear();
+        } else if c == "," {
+            edit salida.Push(celda);
+            celda = "";
         } else {
-            edit celda.Push(c);
+            edit celda.Append(c);
         }
         i += 1;
     }
-    edit salida.Push(text.FromScalars(celda).Or(""));
+    edit salida.Push(celda);
     return salida;
 }
 
@@ -88,11 +87,7 @@ pub fn Escapar(celda: view String) -> String {
 }
 
 pub fn Linea(celdas: view Array<String>) -> String {
-    var partes: Array<String> = [];
-    for c in celdas {
-        edit partes.Push(Escapar(c));
-    }
-    return text.Join(partes, ",");
+    return text.Join(celdas.Map(Escapar), ",");
 }
 
 fn TestCeldas() {

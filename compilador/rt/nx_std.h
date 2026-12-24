@@ -153,7 +153,7 @@ static inline int64_t nx_note(const nx_str *detail, int64_t failed) {
 static inline const char *nx_error_text(int64_t code) {
     switch (code) {
     case NX_APP: return "error del programa";
-    case 30: return "el resultado no cabe en I64";
+    case 30: return "el número no cabe en su tipo";
     case NX_CONSOLE_READ: return "no se pudo leer de la consola";
     case NX_CONSOLE_WRITE: return "no se pudo escribir en la consola";
     case NX_PARSE_SYNTAX: return "el texto no es un número";
@@ -413,6 +413,51 @@ static inline nx_i64s nx_text_scalars(const nx_str *s) {
     for (int64_t at = 0; at < s->n;) nx_i64s_push(&out, (int64_t)nx_scalar(s->p, &at));
     return out;
 }
+#ifdef NX_USE_text_graphemes
+/* Clases: 0 suelto, 1 CR, 2 LF, 3 control, 4 se une a lo anterior, 5 ZWJ, 6 mitad de una bandera, 7 se une a lo que sigue,
+ * 8 se une a lo anterior con espacio propio, 9 a 11 coreano (L, V, T), 12 dibujo, 13 consonante índica, 14 enlace entre
+ * consonantes de la clase 4, 15 ZWNJ, 16 a 18 enlaces de las clases 7, 8 y 0, 19 y 20 sílaba coreana LV y LVT. */
+static inline int nx_grapheme_class(uint32_t c) {
+    size_t low = 0, high = sizeof nx_grapheme_table / sizeof *nx_grapheme_table;
+    if (c >= 0xAC00 && c <= 0xD7A3) return (c - 0xAC00) % 28 ? 20 : 19;
+    while (high - low > 1) {
+        size_t half = low + (high - low) / 2;
+        if (nx_grapheme_table[half] >> 5 <= c) low = half; else high = half;
+    }
+    return (int)(nx_grapheme_table[low] & 31);
+}
+static inline nx_strs nx_text_graphemes(const nx_str *s) {
+    nx_strs out = {0};
+    int64_t at = 0, start = 0;
+    int before = 0;
+    /* Banderas: cuántas mitades van. Dibujo: 1 tras él, 2 tras un ZWJ que lo sigue. Enlace: queda uno abierto. */
+    int flags = 0, picture = 0;
+    bool link = false;
+    while (at < s->n) {
+        int64_t here = at;
+        int k = nx_grapheme_class(nx_scalar(s->p, &at));
+        bool extend = k == 4 || k == 5 || k == 14 || k == 15, join;
+        if (here == 0) join = true;
+        else if (before == 1 && k == 2) join = true;
+        else if ((before >= 1 && before <= 3) || (k >= 1 && k <= 3)) join = false;
+        else if (before == 9 && (k == 9 || k == 10 || k == 19 || k == 20)) join = true;
+        else if ((before == 10 || before == 19) && (k == 10 || k == 11)) join = true;
+        else if ((before == 11 || before == 20) && k == 11) join = true;
+        else join = extend || k == 8 || k == 17 || before == 7 || before == 16 || (k == 13 && link)
+            || (k == 12 && picture == 2) || (k == 6 && flags % 2);
+        if (!join) {
+            nx_strs_push(&out, nx_str_slice(s, start, here - start));
+            start = here;
+        }
+        flags = k == 6 ? flags + 1 : 0;
+        picture = k == 12 ? 1 : k == 5 && picture == 1 ? 2 : extend && picture == 1 ? 1 : 0;
+        link = k == 14 || (k >= 16 && k <= 18) || (link && (k == 4 || k == 5));
+        before = k;
+    }
+    if (s->n) nx_strs_push(&out, nx_str_slice(s, start, s->n - start));
+    return out;
+}
+#endif
 static inline int64_t nx_text_read(nx_sb *b, bool mark, nx_str *out);
 static inline int64_t nx_text_from_scalars(const nx_i64s *codes, nx_str *out) {
     nx_sb b = {0};
@@ -432,6 +477,20 @@ static inline int64_t nx_text_from_bytes(const nx_i64s *bytes, nx_str *out) {
         p[i] = (char)bytes->p[i];
     }
     b.b->used = bytes->n;
+    return nx_text_read(&b, false, out);
+}
+static inline nx_u8s nx_text_to_bytes(const nx_str *s) {
+    nx_u8s out = {0};
+    if (s->n) {
+        out.p = (uint8_t *)nx_alloc((size_t)s->n);
+        memcpy(out.p, s->p, (size_t)s->n);
+        out.n = out.c = s->n;
+    }
+    return out;
+}
+static inline int64_t nx_text_of_bytes(const nx_u8s *bytes, nx_str *out) {
+    nx_sb b = {0};
+    if (bytes->n) nx_sb_put(&b, (const char *)bytes->p, bytes->n);
     return nx_text_read(&b, false, out);
 }
 
@@ -898,11 +957,32 @@ static inline int64_t nx_do_read_text(const nx_str *s, nx_str *out) {
     nx_free(b.b);
     return failed;
 }
-static inline int64_t nx_do_write_text(const nx_str *s, const nx_str *text, bool append) {
+static inline int64_t nx_do_read_bytes(const nx_str *s, nx_u8s *out) {
+    NxHandle h;
+    nx_u8s b = {0};
+    int64_t failed = nx_open(s, 0, &h), got;
+    if (failed) return failed;
+    do {
+        if (b.c - b.n < NX_CHUNK) {
+            if (b.c > INT64_MAX / 4) nx_oom();
+            b.c = b.c * 2 + NX_CHUNK;
+            b.p = (uint8_t *)nx_realloc(b.p, (size_t)b.c);
+        }
+        got = nx_os_read(h, (char *)b.p + b.n, b.c - b.n);
+        if (got > 0) b.n += got;
+    } while (got > 0);
+    if (got < 0) failed = nx_os_error();
+    nx_os_close(h);
+    if (failed) { nx_free(b.p); return failed; }
+    nx_free(out->p);
+    *out = b;
+    return 0;
+}
+static inline int64_t nx_do_write(const nx_str *s, const char *p, int64_t n, bool append) {
     NxHandle h;
     int64_t failed = nx_open(s, append ? 2 : 1, &h);
     if (failed) return failed;
-    if (!nx_os_write(h, text->p, text->n)) failed = nx_os_error();
+    if (!nx_os_write(h, p, n)) failed = nx_os_error();
     nx_os_close(h);
     return failed;
 }
@@ -989,7 +1069,9 @@ static inline int64_t nx_do_rename(const nx_str *from, const nx_str *to) {
 
 /* Las públicas anotan qué ruta falló. */
 static inline int64_t nx_fs_read_text(const nx_str *s, nx_str *out) { return nx_note(s, nx_do_read_text(s, out)); }
-static inline int64_t nx_fs_write_text(const nx_str *s, const nx_str *text, bool append) { return nx_note(s, nx_do_write_text(s, text, append)); }
+static inline int64_t nx_fs_write_text(const nx_str *s, const nx_str *text, bool append) { return nx_note(s, nx_do_write(s, text->p, text->n, append)); }
+static inline int64_t nx_fs_read_bytes(const nx_str *s, nx_u8s *out) { return nx_note(s, nx_do_read_bytes(s, out)); }
+static inline int64_t nx_fs_write_bytes(const nx_str *s, const nx_u8s *bytes, bool append) { return nx_note(s, nx_do_write(s, bytes->n ? (const char *)bytes->p : "", bytes->n, append)); }
 static inline int64_t nx_fs_size(const nx_str *s, int64_t *out) { return nx_note(s, nx_do_size(s, out)); }
 static inline int64_t nx_fs_list_dir(const nx_str *s, nx_strs *out) { return nx_note(s, nx_do_list_dir(s, out)); }
 static inline int64_t nx_fs_create_dir(const nx_str *s) { return nx_note(s, nx_do_create_dir(s)); }

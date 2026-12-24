@@ -2,9 +2,11 @@
  * resultado y los argumentos tal como quedan. Lo compara tests/biblioteca.rs. */
 static const char* const nx_files[] = {"prueba", 0};
 #include "nx_core.h"
+#define NX_USE_text_graphemes
+#include "nx_graphemes.h"
 #include "nx_std.h"
 
-typedef struct { char k; nx_str s; int64_t i; double f; nx_strs ss; nx_i64s is; nx_res r; } V;
+typedef struct { char k; nx_str s; int64_t i; double f; nx_strs ss; nx_i64s is; nx_u8s bs; nx_res r; } V;
 
 static int hex(int c) { return c <= '9' ? c - '0' : c - 'a' + 10; }
 static nx_str unhex(char **p) {
@@ -21,6 +23,14 @@ static V parse(char *p) {
     case 'f': { uint64_t u = strtoull(p, NULL, 16); memcpy(&v.f, &u, 8); break; }
     case 'S': while (*p == ',') { p++; nx_strs_push(&v.ss, unhex(&p)); } break;
     case 'I': while (*p == ',') { p++; nx_i64s_push(&v.is, strtoll(p, &p, 10)); } break;
+    case 'B': {
+        int64_t n = 0;
+        for (const char *q = p; *q; q++) n += *q == ',';
+        if (n) v.bs.p = (uint8_t *)nx_alloc((size_t)n);
+        v.bs.c = n;
+        while (*p == ',') { p++; v.bs.p[v.bs.n++] = (uint8_t)strtoll(p, &p, 10); }
+        break;
+    }
     case 'r': break;
     }
     return v;
@@ -35,6 +45,7 @@ static void show(const V *v) {
     case 'f': { uint64_t u; memcpy(&u, &v->f, 8); printf("f%llx", (unsigned long long)u); break; }
     case 'S': printf("S"); for (int64_t i = 0; i < v->ss.n; i++) { printf(","); put_hex(&v->ss.p[i]); } break;
     case 'I': printf("I"); for (int64_t i = 0; i < v->is.n; i++) printf(",%lld", (long long)v->is.p[i]); break;
+    case 'B': printf("B"); for (int64_t i = 0; i < v->bs.n; i++) printf(",%d", v->bs.p[i]); break;
     case 'r': printf("r%d", v->r.id != 0); break;
     }
 }
@@ -46,6 +57,7 @@ static V kept[8];
 #define BOOL(e) do { r.k = 'b'; r.i = (e); } while (0)
 #define STR(e) do { r.k = 's'; r.s = (e); } while (0)
 #define STRS(e) do { r.k = 'S'; r.ss = (e); } while (0)
+#define BYTES(e) do { r.k = 'B'; r.bs = (e); } while (0)
 #define FLT(e) do { r.k = 'f'; r.f = (e); } while (0)
 
 static int nx_program(void) {
@@ -96,6 +108,9 @@ static int nx_program(void) {
         CASE(text_upper) STR(nx_text_upper(S(0)));
         CASE(text_lower) STR(nx_text_lower(S(0)));
         CASE(text_scalars) do { r.k = 'I'; r.is = nx_text_scalars(S(0)); } while (0);
+        CASE(text_graphemes) STRS(nx_text_graphemes(S(0)));
+        CASE(text_to_bytes) BYTES(nx_text_to_bytes(S(0)));
+        CASE(text_of_bytes) INT(nx_text_of_bytes(&a[0].bs, S(1)));
         CASE(text_from_bytes) INT(nx_text_from_bytes(&a[0].is, S(1)));
         CASE(text_from_scalars) INT(nx_text_from_scalars(&a[0].is, S(1)));
         CASE(parse_i64) INT(nx_parse_i64(S(0), &a[1].i));
@@ -110,6 +125,8 @@ static int nx_program(void) {
         CASE(app_report) STR(nx_app_report(a[0].i));
         CASE(app_fail) INT(nx_app_fail(S(0)));
         CASE(fs_read_text) INT(nx_fs_read_text(S(0), S(1)));
+        CASE(fs_read_bytes) INT(nx_fs_read_bytes(S(0), &a[1].bs));
+        CASE(fs_write_bytes) INT(nx_fs_write_bytes(S(0), &a[1].bs, a[2].i != 0));
         CASE(fs_write_text) INT(nx_fs_write_text(S(0), S(1), a[2].i != 0));
         CASE(fs_exists) BOOL(nx_fs_exists(S(0)));
         CASE(fs_is_dir) BOOL(nx_fs_is_dir(S(0)));
@@ -131,12 +148,12 @@ static int nx_program(void) {
             if (a[i].k == 'r') kept[0].r = a[i].r;
             nx_str_drop(&a[i].s);
             nx_strs_drop(&a[i].ss);
-            nx_i64s_drop(&a[i].is);
+            nx_i64s_drop(&a[i].is); nx_free(a[i].bs.p);
         }
         printf("\n");
         nx_str_drop(&r.s);
         nx_strs_drop(&r.ss);
-        nx_i64s_drop(&r.is);
+        nx_i64s_drop(&r.is); nx_free(r.bs.p);
     }
     free(line);
     return 0;

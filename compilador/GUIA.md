@@ -62,36 +62,61 @@ Envío gratis
   línea: usa `\n`, o `text.Join(["una", "dos"], "\n")`.
 
 Métodos de texto: `Trim`, `Split`, `Lines`, `Words`, `Contains`, `StartsWith`, `EndsWith`, `IndexOf`, `Replace`,
-`ToUpper`, `ToLower`, `PadStart`, `PadEnd`, `Repeat`, `RemovePrefix`, `RemoveSuffix`, `IsEmpty`, `Append`. Están todos en
-`std/prelude.n`.
+`ToUpper`, `ToLower`, `PadStart`, `PadEnd`, `Repeat`, `RemovePrefix`, `RemoveSuffix`, `IsEmpty`, `Append`, `Graphemes`,
+`ToBytes`. Están todos en `std/prelude.n`.
 
-**Letras.** `ScalarLen()` cuenta letras y `ByteLen()`, bytes. `Scalars()` da el número de cada letra, y para compararlo se
-saca el de un texto: no hay `'a'`. `IndexOf` y `SliceBytes(desde, hasta)` cuentan bytes.
+**Letras.** `Graphemes()` da las letras de un texto, cada una como otro texto, y así se comparan con `==` y `<`. No hay
+`'a'`.
 
 ```nexo
 use std.text;
 
-const coma: I64 = comptime ",".Scalars()[0];
-
 fn Main() {
+    let fecha = "año,mes";
     var comas = 0;
-    var alReves: Array<I64> = [];
-    for c in "año,mes".Scalars() {
-        if c == coma {
+    for letra in fecha.Graphemes() {
+        if letra == "," {
             comas += 1;
         }
-        edit alReves.Push(c);
     }
-    edit alReves.Reverse();
-    Print("{comas} {text.FromScalars(alReves).Or("")}");
+    var letras = fecha.Graphemes();
+    edit letras.Reverse();
+    Print("{comas} {text.Join(letras, "")} {letras.Len()} {letras[0]}");
     let hora = "12:30";
     let i = hora.IndexOf(":").Or(0);
     Print(hora.SliceBytes(i + 1, hora.ByteLen()).Or(""));
 }
 ```
 ```salida
-1 sem,oña
+1 sem,oña 7 s
 30
+```
+
+Hay tres maneras de contar, y solo coinciden en un texto sin acentos ni emojis:
+
+| | Qué cuenta | «👍🏽» |
+|---|---|---|
+| `Graphemes()` | Lo que se ve como una letra, según Unicode 18. Un acento suelto, una bandera o un emoji con su color van enteros | 1 |
+| `Scalars()`, `ScalarLen()` | Los caracteres de Unicode, como números. `text.FromScalars([241])` es la vuelta | 2 |
+| `ToBytes()`, `ByteLen()` | Los bytes en UTF-8. `IndexOf` y `SliceBytes(desde, hasta)` cuentan así | 8 |
+
+`Graphemes()` hace una lista: pídela una vez y guárdala, no dentro de un bucle.
+
+**Datos que no son texto.** `Bytes` es una lista de números de 0 a 255, `Array<U8>`, con todo lo de una lista: `datos[i]`,
+`datos[0..<4]`, `for`, `Push`, `==`. `fs.ReadBytes` y `fs.WriteBytes` leen y escriben un archivo cualquiera. De bytes a texto
+se pasa con `ToText()`, que da un error si no son UTF-8.
+
+```nexo
+fn Main() {
+    let datos = "año".ToBytes();
+    Print("{datos} {datos.ToText()}");
+    let cabecera: Bytes = [137, 80, 78, 71];
+    Print("{cabecera[1..<4].ToText()} {cabecera.ToText()}");
+}
+```
+```salida
+[97, 195, 177, 111] Ok(año)
+Ok(PNG) Err(-9120)
 ```
 
 ## Leer, cambiar o quedarse con un valor
@@ -133,6 +158,43 @@ Asignar copia el valor: `copia` no cambia aunque `numeros` se vacíe. `0..<3` va
 - Lo que se pasa con `edit` no puede ir otra vez en la misma llamada: guarda antes una copia, `let id = arbol.raiz;`.
 - `Swap(edit xs, i, j)` cambia dos elementos de sitio y `Replace(edit x, nuevo)` deja uno nuevo y te da el que había.
 - Copiar cuesta lo que ocupa el valor. Recibir con `view` no copia nada; `let rama = arbol.hijos[0];` copia la rama entera.
+
+### Transformar, elegir y ordenar
+
+```nexo
+struct Persona {
+    nombre: String;
+    edad: I64;
+}
+
+fn Main() {
+    var gente = [Persona("Eva", 30), Persona("Ana", 25), Persona("Luis", 41)];
+    let mayores = gente.Filter(fn(p: view) {
+        return p.edad >= 30;
+    });
+    Print(mayores.Map(fn(p: view) {
+        return "{p.nombre} ({p.edad})";
+    }));
+    edit gente.SortBy(fn(p: view) {
+        return p.nombre;
+    });
+    Print(gente[0].nombre);
+    edit gente.SortBy(fn(p: view) {
+        return p.edad;
+    }, descending: true);
+    Print(gente[0].nombre);
+}
+```
+```salida
+[Eva (30), Luis (41)]
+Ana
+Luis
+```
+
+- `Map` y `Filter` dan una lista nueva y no tocan la original. Su función solo mira: para ir sumando o cambiar algo de fuera, un `for`.
+- `Sort` y `SortBy` ordenan la lista donde está, y los que empatan quedan como estaban. Para ordenar por dos cosas, la
+  clave es una lista, `return [p.edad, p.altura];`, o se ordena dos veces, primero por la que menos manda.
+- En una función escrita dentro de una llamada se puede dejar el tipo, `p: view`, pero no el modo.
 
 ## Funciones
 
@@ -317,15 +379,28 @@ fn Main() {
         Print("{e.Key}: {e.Value}");
     }
     Print(votos.Has("Eva"));
+
+    // Cambiar un valor donde está.
+    var porLetra = map.New<String, Array<String>>();
+    for nombre in ["Ana", "Luis", "Alba"] {
+        edit porLetra.EditOr(nombre.Graphemes()[0], [], fn(grupo: edit) {
+            edit grupo.Push(nombre);
+        });
+    }
+    Print(porLetra.Get("A"));
 }
 ```
 ```salida
 Ana: 2
 Luis: 1
 false
+Some([Ana, Alba])
 ```
 
-Se recorren en el orden en que se añadieron las claves.
+- Se recorren en el orden en que se añadieron las claves.
+- `Get` da una copia. `Edit(clave, fn(v: edit) { … })` cambia el valor en su sitio, sin copiarlo, y dice si estaba la clave;
+  `EditOr(clave, inicial, fn(v: edit) { … })` la añade antes si falta. `View` es como `Edit`, para mirar algo grande.
+- Mientras se cambia un valor nadie más usa el mapa: dentro de esa función no se puede leer.
 
 ## Genéricos y traits
 
@@ -579,6 +654,10 @@ fn Main() {
     Print(tope.TryAdd(10));
     Print(tope.WrappingAdd(10));
     Print(tope.SaturatingAdd(10));
+    let grande = 300;
+    Print("{grande.TryU8()} {grande.WrappingU8()} {grande.SaturatingU8()}");
+    let marcas = tope.BitAnd(15).BitOr(U8(1).ShiftLeft(6));
+    Print("{marcas} {marcas.BitNot()}");
 }
 ```
 ```salida
@@ -586,11 +665,18 @@ fn Main() {
 Err(30)
 4
 255
+Err(30) 44 255
+74 181
 ```
 
 - Una porción es una lista nueva. Salirse de la lista para el programa.
 - `Try` da un `Result` (el 30 es el código de «no cabe»), `Wrapping` da la vuelta y `Saturating` se queda en el límite. Los tres valen para sumar, restar
   y multiplicar cualquier entero.
+- Con el nombre de un tipo detrás, convierten: `n.TryU8()`, `n.WrappingU8()` y `n.SaturatingU8()`. `U8(n)` para el programa si no
+  cabe. Un decimal solo tiene `Try`, y pierde lo que va detrás del punto. `core.U8(n)?`, con `use std.core;`, es lo mismo desde un `I64`.
+- Los bits son de enteros sin signo: `BitAnd`, `BitOr`, `BitXor`, `BitNot`, `ShiftLeft`, `ShiftRight`, `RotateLeft` y
+  `RotateRight`. No hay `&`, `<<` ni `0xFF`. Un `I64` se convierte antes con `U64(n)`. Desplazar tantos bits como tiene el
+  número, o más, para el programa; `TryShiftLeft` y `TryShiftRight` dan un error.
 - Una constante se calcula al compilar, y se dice siempre con `comptime`: `const tope: I64 = comptime 100;`. Por eso no
   puede leer archivos, escribir ni mirar la hora.
 
@@ -1841,7 +1927,8 @@ Hay nombres que deja como están, y lo dice, porque cambiarlos cambiaría lo que
 |---|---|
 | `std.console` | `Println`, `Print`, `PrintError`, `ReadLine`, `Ask` |
 | `std.cli` | Argumentos y opciones declarados, con su ayuda: `New`, `Parse`, `ParseFrom`, `Exit`, `Status`; sueltos, `Args` y `Get` |
-| `std.fs` | `ReadText`, `ReadLines`, `WriteText`, `WriteLines`, `AppendText`, `Exists`, `IsDir`, `Size`, `ListDir`, `CreateDir`, `Delete`, `DeleteDir`, `Rename` |
+| `std.fs` | `ReadText`, `ReadLines`, `WriteText`, `WriteLines`, `AppendText`, `ReadBytes`, `WriteBytes`, `AppendBytes`, `Exists`, `IsDir`, `Size`, `ListDir`, `CreateDir`, `Delete`, `DeleteDir`, `Rename` |
+| `std.core` | De `I64` a otro entero, con error si no cabe: `U8`, `U32`, `I32`… |
 | `std.parse` | De texto a número: `I64`, `F64` |
 | `std.text` | `Join`, `Fixed`, `FromI64`, `FromF64`, `FromScalars`, `FromBytes` |
 | `std.map` | `New`, para crear un `Map` |
@@ -1874,22 +1961,22 @@ número y un servidor web con notas. Y los largos, de los que se puede copiar c�
 | `inventario/` | Varios módulos, CSV, un trait propio y un informe |
 | `sitio/` | De Markdown a HTML: recorrer carpetas, plantillas y un recurso que avisa si algo se interrumpe |
 | `rutas.n` | Genéricos y traits con tipo asociado: cola de prioridad y A*; un árbol en una arena; una región |
-| `registros.n` | Leer un registro grande, agrupar y ordenar por una clave; iteradores propios; compresión Huffman |
+| `registros.n` | Leer un registro grande, agrupar y ordenar por una clave; compresión Huffman, bit a bit |
+| `sha256.n` | Leer archivos cualesquiera, operaciones de bits y tablas calculadas al compilar |
 | `tablero.n` | API JSON que guarda en un archivo, con su cliente y sus pruebas sin red |
 | `calculo.n` | Cálculo largo: operadores propios, matrices, un trazador de rayos y tablas |
 | `hoja.n` | Hoja de cálculo: fórmulas, valores guardados y ciclos entre celdas |
 | `maquina.n` | Ensamblador y máquina virtual, con límites y su pila en una región |
 | `cache.n` | Clave y valor por TCP, con caducidad; el reloj es un trait, y las pruebas usan uno de mentira |
 
-En `calculo.n`, el ejecutable tarda lo mismo que C en simular cuerpos, y unas tres veces más en multiplicar matrices, porque
+En `sha256.n`, el ejecutable lee unos 70 MB por segundo. En `calculo.n`, el ejecutable tarda lo mismo que C en simular cuerpos, y unas tres veces más en multiplicar matrices, porque
 comprueba cada índice. `medidas/calculo.c` es lo mismo en C. En `ejemplos/paquetes` hay un programa que usa una librería,
 y en `ejemplos/python`, un módulo para Python.
 
 ## Lo que todavía no hay
 
 En la biblioteca: HTTPS, varios hilos, archivos por partes (se leen enteros) y un sitio de donde bajar paquetes: las
-dependencias son carpetas de tu disco. Un mapa entero no se puede imprimir ni comparar: se recorre con `Entries()`. Para
-cambiar un valor suyo se saca, se cambia y se vuelve a poner con `Set`. No hay `Map` ni `Filter` para listas: se recorren
-con `for`.
+dependencias son carpetas de tu disco. Por la red solo van textos. Un mapa entero no se puede imprimir ni comparar: se
+recorre con `Entries()`.
 
-En el lenguaje: tuplas, operaciones de bits, un tipo para una letra, textos de varias líneas y `%` con decimales.
+En el lenguaje: tuplas, textos de varias líneas, números en hexadecimal y `%` con decimales.

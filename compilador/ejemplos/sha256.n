@@ -1,0 +1,130 @@
+// La huella SHA-256 de cada archivo, como `sha256sum`, y si dos son el mismo.
+// Uso: nexo run sha256.n uno.zip otro.zip
+use std.app;
+use std.cli;
+use std.core;
+use std.fs;
+use std.map;
+use std.math;
+use std.text;
+
+fn Primos(cuantos: view I64) -> Array<I64> {
+    var primos: Array<I64> = [];
+    var n = 2;
+    while primos.Len() < cuantos {
+        if primos.Filter(fn(p: view) {
+            return n % p == 0;
+        }).IsEmpty() {
+            edit primos.Push(n);
+        }
+        n += 1;
+    }
+    return primos;
+}
+
+// Los 32 primeros bits de los decimales de la raíz cuadrada o cúbica de `n`.
+fn Decimales(n: view I64, cubica: view Bool) -> U32 {
+    let raiz = math.Pow(F64(n), if cubica then 1.0 / 3.0 else 0.5);
+    return U32((raiz - math.Floor(raiz)) * 4294967296.0);
+}
+
+const constantes: Array<U32> = comptime Primos(64).Map(fn(p: view) {
+    return Decimales(p, cubica: true);
+});
+const inicio: Array<U32> = comptime Primos(8).Map(fn(p: view) {
+    return Decimales(p, cubica: false);
+});
+
+fn Huella(datos: view Bytes) -> Bytes {
+    // El mensaje, un bit a 1, ceros hasta que falten 8 bytes para llenar un bloque, y su tamaño en bits.
+    var mensaje = datos;
+    edit mensaje.Push(128);
+    while mensaje.Len() % 64 != 56 {
+        edit mensaje.Push(0);
+    }
+    let bits = U64(datos.Len()) * 8;
+    for i in 0..<8 {
+        edit mensaje.Push(bits.ShiftRight(56 - 8 * i).WrappingU8());
+    }
+    var h = inicio;
+    var w: Array<U32> = [];
+    for i in 0..<64 {
+        edit w.Push(0);
+    }
+    for bloque in 0..<mensaje.Len() / 64 {
+        for i in 0..<16 {
+            var x: U32 = 0;
+            for j in 0..<4 {
+                x = x.ShiftLeft(8).BitOr(U32(mensaje[bloque * 64 + i * 4 + j]));
+            }
+            w[i] = x;
+        }
+        for i in 16..<64 {
+            let a = w[i - 15];
+            let b = w[i - 2];
+            let s0 = a.RotateRight(7).BitXor(a.RotateRight(18)).BitXor(a.ShiftRight(3));
+            let s1 = b.RotateRight(17).BitXor(b.RotateRight(19)).BitXor(b.ShiftRight(10));
+            w[i] = w[i - 16].WrappingAdd(s0).WrappingAdd(w[i - 7]).WrappingAdd(s1);
+        }
+        var v = h;
+        for i in 0..<64 {
+            let e = v[4];
+            let a = v[0];
+            let s1 = e.RotateRight(6).BitXor(e.RotateRight(11)).BitXor(e.RotateRight(25));
+            let elige = e.BitAnd(v[5]).BitXor(e.BitNot().BitAnd(v[6]));
+            let t1 = v[7].WrappingAdd(s1).WrappingAdd(elige).WrappingAdd(constantes[i]).WrappingAdd(w[i]);
+            let s0 = a.RotateRight(2).BitXor(a.RotateRight(13)).BitXor(a.RotateRight(22));
+            let mayoria = a.BitAnd(v[1]).BitXor(a.BitAnd(v[2])).BitXor(v[1].BitAnd(v[2]));
+            v[7] = v[6];
+            v[6] = v[5];
+            v[5] = e;
+            v[4] = v[3].WrappingAdd(t1);
+            v[3] = v[2];
+            v[2] = v[1];
+            v[1] = a;
+            v[0] = t1.WrappingAdd(s0.WrappingAdd(mayoria));
+        }
+        for i in 0..<8 {
+            h[i] = h[i].WrappingAdd(v[i]);
+        }
+    }
+    var salida: Bytes = [];
+    for x in h {
+        for i in 0..<4 {
+            edit salida.Push(x.ShiftRight(24 - 8 * i).WrappingU8());
+        }
+    }
+    return salida;
+}
+
+const cifras: Array<String> = comptime "0123456789abcdef".Graphemes();
+
+fn Hexadecimal(datos: view Bytes) -> String {
+    return text.Join(datos.Map(fn(b: view) {
+        return "{cifras[I64(b.ShiftRight(4))]}{cifras[I64(b.BitAnd(15))]}";
+    }), "");
+}
+
+fn Main() -> Result<(), app.Error> {
+    var iguales = map.New<Bytes, Array<String>>();
+    for ruta in cli.Args() {
+        let huella = Huella(fs.ReadBytes(ruta)?);
+        Print("{Hexadecimal(huella)}  {ruta}");
+        edit iguales.EditOr(huella, [], fn(rutas: edit) {
+            edit rutas.Push(ruta);
+        });
+    }
+    for e in iguales.Entries() {
+        if e.Value.Len() > 1 {
+            Print("son el mismo: {text.Join(e.Value, ", ")}");
+        }
+    }
+    return Ok(());
+}
+
+fn TestHuellasConocidas() {
+    AssertEq(Hexadecimal(Huella([])), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+    AssertEq(Hexadecimal(Huella("abc".ToBytes())), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    let largo = "a".Repeat(1000);
+    AssertEq(Hexadecimal(Huella(largo.ToBytes())), "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3");
+}

@@ -13,6 +13,7 @@ mod calls;
 mod closures;
 mod dynamic;
 mod matching;
+mod numbers;
 mod session;
 mod tasks;
 pub use session::{Ask, Body, Said, Subject, lower_session};
@@ -139,6 +140,8 @@ pub struct Lower<'c> {
     futures: std::collections::HashMap<L, (F, Node)>,
     /// Cuántas variables había al abrir cada ámbito.
     marks: Vec<usize>,
+    /// Lo que mira cada closure: su número, qué y dónde se nombra.
+    loans: Vec<(usize, Place, Span)>,
 }
 
 type Out<X> = R<X>;
@@ -270,7 +273,7 @@ impl<'c> Lower<'c> {
         Lower {
             c, module, file, env, locals: vec![], code: vec![], locs: vec![], at: Span::default(), vars: vec![], barrier: 0, cleanup: vec![],
             borrows: vec![], released: vec![], loops: vec![], targets: vec![], ret: None, gen_item: None, dead: false, first: None, tainted: false, captured: 0, building: false, depth: 0, block_vars: 0, changes_own: Default::default(), names: vec![], given: vec![], draft: Draft::default(), given_in: 0, huge: None, session: None, lost: vec![],
-            regions: vec![], rows: vec![], all_rows: vec![], lent: vec![], held: vec![], wrapped: vec![],
+            regions: vec![], rows: vec![], all_rows: vec![], lent: vec![], held: vec![], wrapped: vec![], loans: vec![],
             task: None, lax: false, crews: vec![], spawned: vec![], fixed: Default::default(), origins: Default::default(), futures: Default::default(), marks: vec![],
         }
     }
@@ -305,13 +308,21 @@ impl<'c> Lower<'c> {
                 if let IArg::Ref(p) = a && p.proj.is_empty() && let Some(k) = self.lent.iter().position(|x| x.0 == p.base) { back.push(self.lent[k].clone()); }
             }
             if !self.held.is_empty() {
-                let tys: Vec<T> = a.iter().filter_map(|a| match a { IArg::Ref(p) => Some(match self.wrapped.iter().find(|w| w.0 == p.base) { Some(w) => w.1, None => self.c.place_ty(&self.locals, p) }), IArg::Val(Opnd::Local(l)) => Some(self.locals[*l as usize].ty), IArg::Val(_) => None }).collect();
+                let tys = self.arg_types(a);
                 for (c, l, p) in &self.held { if tys.iter().any(|t| self.c.carries(*t, *c)) { back.push((*l, p.clone())); } }
             }
         }
         let at = self.put(i);
         for (l, p) in back { self.put(Inst::Scatter(vec![p], l)); }
         at
+    }
+    /// De qué tipo es cada argumento, también el que se prestó como `dyn`.
+    fn arg_types(&mut self, a: &[IArg]) -> Vec<T> {
+        a.iter().map(|a| match a {
+            IArg::Ref(p) => match self.wrapped.iter().find(|w| w.0 == p.base) { Some(w) => w.1, None => self.c.place_ty(&self.locals, p) },
+            IArg::Val(Opnd::Local(l)) => self.locals[*l as usize].ty,
+            IArg::Val(_) => UNIT,
+        }).collect()
     }
     /// ¿Nombra este lugar todas las filas de una tabla por columnas, o una entera?
     fn spot(&mut self, p: &Place) -> (bool, bool) {
@@ -923,7 +934,7 @@ impl<'c> Lower<'c> {
                 }
                 let Some((f, sol, item)) = ok else {
                     let d = self.diag(iter.span, "NX-E1501", format!("`{}` no se puede recorrer con `for`", self.n(ty)));
-                    return Err(if ty == STRING { d.help("recorre `texto.Scalars()` o `texto.Lines()`") } else if self.c.types.is_int(ty) { d.help("para contar: `for i in 0..<n`") } else if matches!(self.c.types.get(ty), Ty::Param(..) | Ty::Assoc { .. }) { d.help("pide la capacidad en la firma: `Iterator<Item: Tipo>`") } else {
+                    return Err(if ty == STRING { d.help("letra a letra: `for letra in texto.Graphemes()`; línea a línea, `texto.Lines()`") } else if self.c.types.is_int(ty) { d.help("para contar: `for i in 0..<n`") } else if matches!(self.c.types.get(ty), Ty::Param(..) | Ty::Assoc { .. }) { d.help("pide la capacidad en la firma: `Iterator<Item: Tipo>`") } else {
                         let d = self.instead(d, ty, &[("Items", "recorre `x.Items()`"), ("Entries", "recorre `x.Entries()` o `x.Keys()`")]);
                         if d.help.is_some() { d } else { d.help("implementa `Iterator` para él: `type Item = …;` y `fn Next(self: edit) -> Option<…>`") }
                     });
@@ -1082,7 +1093,7 @@ impl<'c> Lower<'c> {
                 if let (Ty::Array(el), ExprKind::Range { lo, hi, inclusive }) = (self.c.types.get(v.ty).clone(), &i.kind) { return self.slice(v, el, lo, hi, *inclusive, e.span); }
                 let Ty::Array(_) = *self.c.types.get(v.ty) else {
                     let d = self.diag(b.span, "NX-E0102", format!("`{}` no se puede indexar", self.n(v.ty)));
-                    return Err(if self.is_table(v.ty) || self.is_view(v.ty) { d.help("la fila `i` es `tabla.Row(i)`") } else if v.ty == STRING { d.help("usa `texto.SliceBytes(a, b)` o `texto.Scalars()`") } else { self.instead(d, v.ty, &[("Get", "su elemento es `x.Get(i)`, un `Option`")]) });
+                    return Err(if self.is_table(v.ty) || self.is_view(v.ty) { d.help("la fila `i` es `tabla.Row(i)`") } else if v.ty == STRING { d.help("`texto.Graphemes()` da la lista de sus letras, y `texto.SliceBytes(a, b)` corta contando bytes") } else { self.instead(d, v.ty, &[("Get", "su elemento es `x.Get(i)`, un `Option`")]) });
                 };
                 self.element(v, i, snapshot)
             }
@@ -1171,58 +1182,6 @@ impl<'c> Lower<'c> {
         self.emit(Inst::Jump(top));
         self.patch(out);
         Ok(self.val(t, l))
-    }
-    /// `a.TryAdd(b)`, `a.WrappingAdd(b)`, `a.SaturatingAdd(b)`: enteros que no fallan al salirse.
-    fn integer(&mut self, k: crate::ir::IntKind, v: Val, n: &Ident, args: &[Arg], s: Span) -> Out<Option<Val>> {
-        let Some((kind, op)) = ["Try", "Wrapping", "Saturating"].into_iter().find_map(|p| n.name.strip_prefix(p).map(|o| (p, o))) else { return Ok(None) };
-        let (wrap, over) = match op { "Add" => (Bin::WrapAdd, Bin::OverAdd), "Sub" => (Bin::WrapSub, Bin::OverSub), "Mul" => (Bin::WrapMul, Bin::OverMul), _ => return Ok(None) };
-        let [Arg { label: None, value }] = args else { return self.err(s, "NX-E0111", format!("`{}` lleva un argumento", n.name)); };
-        let t = v.ty;
-        let v = self.freeze(v, value);
-        let y = self.expr(value, Some(t))?;
-        self.expect(&y, t, value.span)?;
-        if y.ty == NEVER { return Ok(Some(y)); }
-        let (a, b) = (self.scalar(v), self.scalar(y));
-        self.at = s;
-        let r = self.tmp(t);
-        self.emit(Inst::Bin(r, wrap, a.clone(), b.clone(), t));
-        if kind == "Wrapping" { return Ok(Some(self.val(t, r))); }
-        let c = self.tmp(BOOL);
-        self.emit(Inst::Bin(c, over, a.clone(), b.clone(), t));
-        let zero = Opnd::Const(Const::Int(0));
-        if kind == "Try" {
-            let rt = self.c.types.add(Ty::Adt(self.c.result, vec![t, I64]));
-            let out = self.owned_tmp(rt);
-            let fits = self.br_false(Opnd::Local(c));
-            self.emit(Inst::MakeEnum(out, 1, vec![Opnd::Const(Const::Int(30))]));
-            let end = self.jump();
-            self.patch(fits);
-            self.emit(Inst::MakeEnum(out, 0, vec![Opnd::Local(r)]));
-            self.patch(end);
-            return Ok(Some(self.val(rt, out)));
-        }
-        let fits = self.br_false(Opnd::Local(c));
-        // ¿Se sale por abajo?
-        let (low, high) = k.range();
-        match (op, k.signed()) {
-            ("Add", true) => { self.emit(Inst::Bin(c, Bin::Lt, b, zero, t)); }
-            ("Sub", true) => { self.emit(Inst::Bin(c, Bin::Gt, b, zero, t)); }
-            ("Mul", true) => {
-                let (x, y) = (self.tmp(BOOL), self.tmp(BOOL));
-                self.emit(Inst::Bin(x, Bin::Lt, a, zero.clone(), t));
-                self.emit(Inst::Bin(y, Bin::Lt, b, zero, t));
-                self.emit(Inst::Bin(c, Bin::Ne, Opnd::Local(x), Opnd::Local(y), BOOL));
-            }
-            (op, _) => { self.emit(Inst::Const(c, Const::Bool(op == "Sub"))); }
-        }
-        let up = self.br_false(Opnd::Local(c));
-        self.emit(Inst::Const(r, Const::Int(low)));
-        let end = self.jump();
-        self.patch(up);
-        self.emit(Inst::Const(r, Const::Int(high)));
-        self.patch(end);
-        self.patch(fits);
-        Ok(Some(self.val(t, r)))
     }
     fn no_field<X>(&mut self, t: T, n: &Ident) -> Out<X> {
         let has = self.c.own_method(self.module, t, &n.name).is_some() || !self.c.trait_methods(self.module, t, &n.name).is_empty();
@@ -2187,19 +2146,23 @@ impl<'c> Lower<'c> {
         // Lo privado de la biblioteca es como si no estuviera.
         let found = self.find_method(v.ty, n, only)?.filter(|x| self.c.package(self.c.fns[x.0].module) != crate::check::PRELUDE || self.visible(x.0, n).is_ok());
         let Some((f, mut sol)) = found else {
-            if let Ty::Int(k) = *self.c.types.get(v.ty) && let Some(r) = self.integer(k, v.clone(), n, args, e.span)? { return Ok(r); }
+            if self.c.types.is_num(v.ty) && let Some(r) = self.number(v.clone(), n, args, e.span)? { return Ok(r); }
             if let Ty::Adt(a, _) = self.c.types.get(v.ty) && let AdtBody::Struct(fs) = &self.c.adts[*a].decl.body && fs.iter().any(|x| x.name.name == n.name) {
                 let whole = match &b.kind { ExprKind::Name(x) => x.as_str(), _ => "x" };
                 return self.err(n.span, "NX-E0101", format!("`{}` es un campo; para llamarlo: `({whole}.{})(…)`", n.name, n.name));
             }
             let d = self.diag(n.span, "NX-E1402", format!("`{}` no tiene un método `{}`", self.n(v.ty), n.name));
             let list = matches!(self.c.types.get(v.ty), Ty::Array(_));
-            let all = self.c.methods_of(self.module, v.ty);
+            let mut all = self.c.methods_of(self.module, v.ty);
+            if self.c.types.is_num(v.ty) { all.extend(self.number_methods(v.ty)); }
             return Err(match n.name.as_str() {
                 _ if crate::diag::near(&n.name, &all).is_some_and(|k| k.eq_ignore_ascii_case(&n.name)) => crate::diag::offer(d, &n.name, &all),
                 "Len" | "Length" | "Size" | "Count" if v.ty == STRING => d.help("`ScalarLen()` cuenta letras y `ByteLen()`, bytes"),
-                "Chars" | "Letters" | "CharAt" | "Iter" if v.ty == STRING => d.help("`Scalars()` da el número de cada letra, y `text.FromScalars([n])` vuelve a texto"),
+                "Chars" | "Letters" | "Characters" | "CharAt" | "Iter" | "Map" | "Filter" | "Reverse" if v.ty == STRING => d.help("`Graphemes()` da la lista de sus letras, cada una como texto; `Scalars()`, el número de cada carácter de Unicode"),
+                "Bytes" | "AsBytes" | "GetBytes" | "Encode" if v.ty == STRING => d.help("`ToBytes()` da sus bytes en UTF-8"),
+                "ToString" | "Decode" | "Text" if all.iter().any(|x| x == "ToText") => d.help("`ToText()` da el texto, o un error si los bytes no son UTF-8"),
                 "Substring" | "Substr" | "Slice" if v.ty == STRING => d.help("`SliceBytes(desde, hasta)` corta contando bytes; `IndexOf` y `ByteLen` dan esas posiciones"),
+                "And" | "Or" | "Xor" | "Not" | "Shl" | "Shr" if self.c.types.is_int(v.ty) => d.help("los bits de un entero sin signo: `BitAnd`, `BitOr`, `BitXor`, `BitNot`, `ShiftLeft`, `ShiftRight`, `RotateLeft` y `RotateRight`"),
                 "Clone" | "Copy" | "ToOwned" => d.help("los valores se copian solos: `let b = a;`"),
                 "ToString" | "Text" | "Str" => d.help("dentro de un texto: `\"{x}\"`"),
                 "Find" | "Position" | "Search" if v.ty == STRING => d.help("`IndexOf` da `Some(posición)`, en bytes, o `None`"),
@@ -2209,7 +2172,8 @@ impl<'c> Lower<'c> {
                 "Insert" | "Put" | "Add" if all.iter().any(|x| x == "Entries") => d.help("es `edit m.Set(clave, valor)`"),
                 "Contains" | "ContainsKey" | "HasKey" if all.iter().any(|x| x == "Entries") => d.help("es `m.Has(clave)`"),
                 "Swap" | "Replace" if list => d.help(format!("es una función: `{}`", if n.name == "Swap" { "Swap(edit xs, i, j)" } else { "Replace(edit xs[i], nuevo)" })),
-                "Iter" | "Map" | "Filter" | "Reduce" | "ForEach" | "Any" | "All" | "Sum" if list => d.help("recórrelo con `for x in xs { … }`"),
+                "Sorted" | "SortByKey" | "OrderBy" | "SortWith" if list => d.help("`edit xs.Sort()` ordena la lista, y `edit xs.SortBy(fn(x: view) { return x.campo; })`, por una clave"),
+                "Iter" | "Reduce" | "Fold" | "ForEach" | "Any" | "All" | "Sum" if list => d.help("recórrelo con `for x in xs { … }`"),
                 _ => crate::diag::offer(d, &n.name, &all),
             });
         };
@@ -2426,7 +2390,10 @@ impl<'c> Lower<'c> {
                         let d = self.diag(s, "NX-E1501", format!("`{}` no implementa `{name}{}`", self.n(t), if a.is_empty() { String::new() } else { format!("<{a}>") }));
                         return Err(match self.c.types.get(t) { Ty::Param(o, i) => d.help(format!("pide la capacidad en la firma: `<{}: {name}>`", self.c.owners[*o as usize].names[*i as usize])), _ => match self.c.derivable(t, *tr) { Some(x) => d.help(format!("pon `@derive({name})` delante de `{x}`")), None => d } });
                     }
-                    RBound::Call { params, ret, .. } => {
+                    RBound::Call { params, ret, mutable, .. } => {
+                        if let Ty::Closure(k) = *self.c.types.get(t) && !mutable && self.c.closures[k].mutates {
+                            return self.err(s, "NX-E0102", "esta closure cambia lo que capturó, y aquí hace falta una que solo lo lea").help2("para ir cambiando algo, recorre la lista con `for x in xs { … }`");
+                        }
                         let p: Vec<_> = params.iter().map(|(m, t)| format!("{} {}", mode_name(*m), self.n(*t))).collect();
                         return self.err(s, "NX-E0102", format!("se esperaba una función `({}) -> {}` y hay `{}`", p.join(", "), self.n(*ret), self.n(t)));
                     }
@@ -2435,13 +2402,22 @@ impl<'c> Lower<'c> {
     }
 
     /// El mismo valor no puede ir a la vez con `edit` y de otra forma.
-    fn conflicts(&self, args: &[IArg], modes: &[Mode], s: Span) -> Out<()> {
+    fn conflicts(&mut self, args: &[IArg], modes: &[Mode], s: Span) -> Out<()> {
         let refs: Vec<_> = args.iter().zip(modes).filter_map(|(a, m)| if let IArg::Ref(p) = a { Some((self.lent.iter().find(|x| p.proj.is_empty() && x.0 == p.base).map_or(p, |x| &x.1), *m == Mode::Edit)) } else { None }).collect();
         for (i, (p, x)) in refs.iter().enumerate() {
             for (q, y) in &refs[i + 1..] {
                 if !(*x || *y) || !overlap(p, q) { continue; }
                 return self.err(s, "NX-E1105", format!("`{}` se pasa con `edit` y otra vez en la misma llamada", self.lname(p.base)));
             }
+        }
+        if self.loans.is_empty() || !refs.iter().any(|r| r.1) { return Ok(()); }
+        // Una closure que se da en la misma llamada tampoco puede mirar lo que va con `edit`.
+        let edited: Vec<Place> = refs.iter().filter(|r| r.1).map(|r| r.0.clone()).collect();
+        let tys = self.arg_types(args);
+        for (k, q, at) in &self.loans {
+            let Some(p) = edited.iter().find(|p| overlap(p, q)) else { continue };
+            if !tys.iter().any(|t| self.c.carries(*t, *k)) { continue; }
+            return self.err(*at, "NX-E1105", format!("`{}` no se puede leer aquí: la llamada lo está modificando", self.lname(p.base))).help2(&format!("guarda antes lo que necesites: `let copia = {};`", self.lname(p.base)));
         }
         Ok(())
     }

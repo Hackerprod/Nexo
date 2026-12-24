@@ -25,6 +25,7 @@ impl Lower<'_> {
         let mut kinds = vec![];
         let mut mutates = false;
         let mut back = vec![];
+        let mut looks = vec![];
         for (k, n) in &list {
             let Some(v) = self.var(&n.name).cloned() else { return self.err(n.span, "NX-E0101", format!("no existe la variable `{}`", n.name)); };
             let p = Place::local(v.local);
@@ -38,6 +39,7 @@ impl Lower<'_> {
                 CapKind::Copy | CapKind::Move => CapMode::Own,
             };
             if mode == CapMode::Ref {
+                if *k == CapKind::View { looks.push((p.clone(), n.span)); }
                 self.borrows.push(Borrow { place: Place::local(v.local), excl: *k == CapKind::Edit, why: LENT, owner: None });
                 // De una fila repartida en columnas captura una montada aparte.
                 if self.row_at(&p) {
@@ -73,6 +75,7 @@ impl Lower<'_> {
         self.c.funcs.push(None);
         self.c.closures.push(ClosureInfo { params: params.iter().map(|p| (p.1, p.2)).collect(), ret: ret.unwrap_or(UNIT), caps: caps.clone(), mutates, func });
         let ct = self.c.types.add(Ty::Closure(id));
+        self.loans.extend(looks.into_iter().map(|(p, s)| (id, p, s)));
         for (l, p) in back { self.held.push((id, l, p)); }
         let mut w = Lower::new(self.c, self.module, self.env.clone());
         w.at = s;

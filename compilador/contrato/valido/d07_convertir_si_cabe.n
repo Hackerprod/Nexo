@@ -1,0 +1,23 @@
+// D07. `Try` convierte o dice que no cabe, `Wrapping` se queda con los bits bajos y `Saturating`, en el límite.
+//> Err(30) 44 255 Ok(255)
+//> Err(30) 4294967291 0 Ok(-5)
+//> 18446744073709551611 Err(30) -5 2147483647
+//> Ok(2) Ok(0) Err(30) Ok(255) Err(30)
+//> Ok(-9223372036854775808) Err(30) Err(30) Err(30)
+//> Ok(200) Err(30)
+use std.core;
+fn Pequeno(n: view I64) -> Result<U8, I64> {
+    let k = core.U8(n)?;
+    return Ok(k);
+}
+fn Main() {
+    let n = 300;
+    Print("{n.TryU8()} {n.WrappingU8()} {n.SaturatingU8()} {255.TryU8()}");
+    let m = -5;
+    Print("{m.TryU32()} {m.WrappingU32()} {m.SaturatingU64()} {m.TryI8()}");
+    let g = m.WrappingU64();
+    Print("{g} {g.TryI64()} {g.WrappingI64()} {g.SaturatingI32()}");
+    Print("{2.9.TryU8()} {(-0.9).TryU8()} {(-1.0).TryU8()} {255.9.TryU8()} {256.0.TryU8()}");
+    Print("{(-9223372036854775808.0).TryI64()} {9223372036854775808.0.TryI64()} {(0.0 / 0.0).TryI64()} {18446744073709551616.0.TryU64()}");
+    Print("{Pequeno(200)} {Pequeno(-1)}");
+}
