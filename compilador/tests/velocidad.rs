@@ -15,16 +15,17 @@ use std::time::Instant;
 
 const NEXO: &str = env!("CARGO_BIN_EXE_nexo");
 
-/// Un programa: su fuente en Nexo, la de los otros dos (sin extensión) y cuántas veces lo de Rust puede tardar y ocupar.
-struct Pair { name: &'static str, nexo: &'static str, other: &'static str, time: f64, memory: f64 }
+/// Un programa: su fuente en Nexo, la de los otros dos (sin extensión) y cuántas veces lo de Rust puede tardar, en
+/// Linux con clang y en Windows con Visual C++, y ocupar.
+struct Pair { name: &'static str, nexo: &'static str, other: &'static str, time: [f64; 2], memory: f64 }
 
 const PAIRS: &[Pair] = &[
-    Pair { name: "envíos, copiando las claves", nexo: "ejemplos/validacion/envios/main.n", other: "envios_copia", time: 2.0, memory: 1.5 },
-    Pair { name: "envíos, con vistas", nexo: "medidas/velocidad/envios_vistas.n", other: "envios_vistas", time: 2.0, memory: 1.5 },
-    Pair { name: "palabras", nexo: "medidas/velocidad/palabras.n", other: "palabras", time: 2.0, memory: 3.5 },
-    Pair { name: "claves", nexo: "medidas/velocidad/claves.n", other: "claves", time: 2.0, memory: 1.5 },
-    Pair { name: "listas", nexo: "medidas/velocidad/listas.n", other: "listas", time: 2.2, memory: 1.7 },
-    Pair { name: "cuerpos", nexo: "medidas/velocidad/cuerpos.n", other: "cuerpos", time: 1.8, memory: 2.0 },
+    Pair { name: "envíos, copiando las claves", nexo: "ejemplos/validacion/envios/main.n", other: "envios_copia", time: [1.4, 1.6], memory: 1.5 },
+    Pair { name: "envíos, con vistas", nexo: "medidas/velocidad/envios_vistas.n", other: "envios_vistas", time: [1.4, 1.6], memory: 1.5 },
+    Pair { name: "palabras", nexo: "medidas/velocidad/palabras.n", other: "palabras", time: [1.6, 1.9], memory: 3.5 },
+    Pair { name: "claves", nexo: "medidas/velocidad/claves.n", other: "claves", time: [1.9, 1.9], memory: 1.5 },
+    Pair { name: "listas", nexo: "medidas/velocidad/listas.n", other: "listas", time: [1.9, 2.3], memory: 1.7 },
+    Pair { name: "cuerpos", nexo: "medidas/velocidad/cuerpos.n", other: "cuerpos", time: [1.8, 2.2], memory: 2.0 },
 ];
 
 /// Segundos de procesador y MB de una vuelta.
@@ -197,6 +198,7 @@ fn nexo_stays_close_to_rust() {
         let all: Vec<_> = PAIRS.iter().map(|p| { let dir = &dir; s.spawn(move || make(p, dir, data, false)) }).collect();
         all.into_iter().map(|t| t.join().unwrap()).collect()
     });
+    let limit = |p: &Pair| p.time[usize::from(cfg!(windows))];
     let mut bad = vec![];
     for (p, b) in PAIRS.iter().zip(&built) {
         let mut costs = vec![vec![]; b.exes.len()];
@@ -208,7 +210,7 @@ fn nexo_stays_close_to_rust() {
             let (nexo, rust) = (least(&costs[0]), least(&costs[1]));
             let (time, memory) = (nexo.seconds / rust.seconds, nexo.megas / rust.megas);
             println!("{}: {:.3} s y {:.0} MB; Rust {:.3} s y {:.0} MB ({time:.2} y {memory:.2} veces)", b.name, nexo.seconds, nexo.megas, rust.seconds, rust.megas);
-            over = if time > p.time || memory > p.memory { format!("{}: {time:.2} veces lo que tarda Rust, con tope {}, y {memory:.2} veces lo que ocupa, con tope {}", b.name, p.time, p.memory) } else { String::new() };
+            over = if time > limit(p) || memory > p.memory { format!("{}: {time:.2} veces lo que tarda Rust, con tope {}, y {memory:.2} veces lo que ocupa, con tope {}", b.name, limit(p), p.memory) } else { String::new() };
             if over.is_empty() { break; }
         }
         if !over.is_empty() { bad.push(over); }

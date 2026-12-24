@@ -342,9 +342,14 @@ static nx_str nx_str_concat(int count, const nx_str* const* s) {
   nx_i64 total = 0, first = nx_str_n(s[0]); int i; nx_str r; nx_strbuf* b; char* to;
   for (i = 0; i < count; i++) { nx_i64 n = nx_str_n(s[i]); if (n > INT64_MAX - total) nx_oom(); total += n; }
   if (total <= NX_SHORT) {
-    nx_str_words w = {{0, 0, 0}}; to = (char*)&w;
-    for (i = 0; i < count; i++) { nx_i64 n = nx_str_n(s[i]), k; const char* p = nx_str_p(s[i]); for (k = 0; k < n; k++) *to++ = p[k]; }
-    w.w[2] |= (nx_u64)(128 | total) << 56; memcpy(&r, &w, sizeof r); return r;
+    /* Los que van dentro de su valor, casi todos, se copian enteros de una vez: lo que sobra lo tapa el siguiente. */
+    char all[2 * sizeof(nx_str)]; to = all;
+    for (i = 0; i < count; i++) {
+      nx_i64 n = nx_str_n(s[i]), k; const char* p;
+      if (nx_str_in(s[i])) memcpy(to, s[i], sizeof(nx_str)); else for (p = s[i]->p, k = 0; k < n; k++) to[k] = p[k];
+      to += n;
+    }
+    return nx_str_short(all, total);
   }
   if (nx_str_last(s[0], total - first)) {
     b = s[0]->b; NX_HOLD(b->rc); r.p = s[0]->p; to = b->data + b->used; b->used += total - first; i = 1;
@@ -549,7 +554,13 @@ NX_SMALL(U32, uint32_t, 0, (nx_i64)UINT32_MAX)
 NX_INLINE nx_bool nx_mul_U32(uint32_t a, uint32_t b, uint32_t* r) { nx_u64 x = (nx_u64)a * b; *r = (uint32_t)x; return x > UINT32_MAX; }
 NX_INLINE nx_bool nx_add_U64(nx_u64 a, nx_u64 b, nx_u64* r) { *r = a + b; return *r < a; }
 NX_INLINE nx_bool nx_sub_U64(nx_u64 a, nx_u64 b, nx_u64* r) { *r = a - b; return a < b; }
-#if defined(_MSC_VER) && !defined(__clang__)
+#if defined(_MSC_VER) && !defined(__clang__) && _MSC_VER >= 1944
+/* Visual Studio 2022 17.14 ya mira el indicador de desborde del procesador, en vez de deducirlo del resultado. */
+NX_INLINE nx_bool nx_add_I64(nx_i64 a, nx_i64 b, nx_i64* r) { return _add_overflow_i64(0, a, b, r); }
+NX_INLINE nx_bool nx_sub_I64(nx_i64 a, nx_i64 b, nx_i64* r) { return _sub_overflow_i64(0, a, b, r); }
+NX_INLINE nx_bool nx_mul_I64(nx_i64 a, nx_i64 b, nx_i64* r) { return _mul_overflow_i64(a, b, r); }
+NX_INLINE nx_bool nx_mul_U64(nx_u64 a, nx_u64 b, nx_u64* r) { *r = a * b; return __umulh(a, b) != 0; }
+#elif defined(_MSC_VER) && !defined(__clang__)
 NX_INLINE nx_bool nx_add_I64(nx_i64 a, nx_i64 b, nx_i64* r) { *r = (nx_i64)((nx_u64)a + (nx_u64)b); return ((a ^ *r) & (b ^ *r)) < 0; }
 NX_INLINE nx_bool nx_sub_I64(nx_i64 a, nx_i64 b, nx_i64* r) { *r = (nx_i64)((nx_u64)a - (nx_u64)b); return ((a ^ b) & (a ^ *r)) < 0; }
 NX_INLINE nx_bool nx_mul_I64(nx_i64 a, nx_i64 b, nx_i64* r) { *r = (nx_i64)((nx_u64)a * (nx_u64)b); return __mulh(a, b) != (*r >> 63); }
