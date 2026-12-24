@@ -20,7 +20,7 @@ Hola, Ana
 | Orden | Qué hace |
 |---|---|
 | `nexo run hola.n` | Lo ejecuta. Lo que escribas detrás son los argumentos del programa |
-| `nexo check hola.n` | Solo busca errores. Con `--costs` dice también dónde reserva memoria cada función |
+| `nexo check hola.n` | Solo busca errores. Con `--costs` dice también dónde reserva memoria cada función, y con `--expand`, qué código escribe cada `@derive` |
 | `nexo repl` | Abre la consola: escribes código y ves el resultado, como en «Probar cosas en la consola» |
 | `nexo fmt hola.n` | Le da la forma oficial, sin cambiar lo que hace |
 | `nexo test` | Ejecuta las pruebas de la carpeta, como en «Probar tu código» |
@@ -847,31 +847,92 @@ Los archivos son texto UTF-8, y las rutas y la consola admiten acentos también 
 
 ## JSON y red
 
-`@derive(JsonEncode)` permite convertir un tipo propio. Al leer, `Get` y `At` dan `Null` si algo no está, así que
-se encadenan y se mira el valor al final, con `AsText`, `AsInt`, `AsFloat` o `AsBool`, que dan un `Option`. `Items()` da los
-elementos de una lista y `Fields()`, los campos de un objeto. Convertirlo en un struct se escribe a mano.
+`@derive(JsonEncode, JsonDecode)` escribe y lee un tipo propio. `json.Decode<Libro>(texto)` da el valor entero, con
+los tipos y los rangos comprobados, o un error que dice qué campo no encaja.
 
 ```nexo
 use std.app;
 use std.json;
 
-@derive(JsonEncode)
+@derive(Format, JsonEncode, JsonDecode)
 struct Libro {
     titulo: String;
-    paginas: I64;
+    paginas: U16;
+    editorial: Option<String>;
 }
 
 fn Main() -> Result<(), app.Error> {
-    Print(json.Encode([Libro("Rayuela", 600)])?);
+    let libros = json.Decode<Array<Libro>>("[{{\"titulo\": \"Rayuela\", \"paginas\": 600}}]")?;
+    Print(libros[0].titulo);
+    Print(json.Encode(libros)?);
+    match json.Decode<Array<Libro>>("[{{\"titulo\": \"Rayuela\", \"paginas\": \"muchas\"}}]") {
+        Ok(_) => {},
+        Err(e) => {
+            Print(app.Report(e));
+        }
+    }
     let dato = json.Parse("{{\"autor\": {{\"nombre\": \"Julio\"}}}}")?;
     Print(dato.Get("autor").Get("nombre").AsText().Or("anónimo"));
     return Ok(());
 }
 ```
 ```salida
-[{"titulo":"Rayuela","paginas":600}]
+Rayuela
+[{"titulo":"Rayuela","paginas":600,"editorial":null}]
+el JSON no encaja en el tipo que se pide: [0].paginas: se esperaba un entero y hay un texto (-9404)
 Julio
 ```
+
+- Un campo que falta es un error, salvo que sea un `Option`: entonces es `None`, igual que con `null`. Los que sobran se
+  ignoran, y uno repetido es un error.
+- Un enum se escribe con el nombre de la variante: `"Punto"`, `{"Radio":5}` o `{"Lado":[2,3]}`.
+- Valen `Bool`, los números menos `U64`, `String`, `Option`, `Array`, `Map<String, V>`, `json.Json` y los tipos propios que
+  lo derivan. Un documento de más de 16 MiB no se lee: `json.Decode<T>(texto, maxBytes: 1000)` cambia el límite.
+- Para comprobar algo más, escribe el `impl` a mano: lo que lo contiene sigue diciendo el sitio exacto.
+
+```nexo
+use std.json;
+
+struct Edad {
+    valor: I64;
+}
+
+impl json.JsonDecode for Edad {
+    fn FromJson(value: view json.Json) -> Result<Edad, json.DecodeError> {
+        let valor = I64.FromJson(value)?;
+        if valor < 0 {
+            return Err(json.Wrong("una edad no puede ser {valor}"));
+        }
+        return Ok(Edad(valor));
+    }
+}
+
+fn Main() {
+    match json.Parse("{{\"ana\": -3}}") {
+        Ok(dato) => {
+            match json.Take<Edad>(dato, "ana") {
+                Ok(x) => {
+                    Print(x.valor);
+                },
+                Err(e) => {
+                    Print(e.Text());
+                }
+            }
+        },
+        Err(_) => {}
+    }
+}
+```
+```salida
+ana: una edad no puede ser -3
+```
+
+`nexo check programa.n --expand` enseña el código que escribe cada `@derive` de JSON. Si necesitas otros nombres de campo o
+dejar alguno fuera, quita el `@derive`, pega ese código y cámbialo.
+
+Cuando no hay un tipo que corresponda, `json.Parse` da el documento. `Get` y `At` dan `Null` si algo no está, así que se
+encadenan y se mira el valor al final, con `AsText`, `AsInt`, `AsFloat` o `AsBool`, que dan un `Option`. `Items()` da los
+elementos de una lista y `Fields()`, los campos de un objeto.
 
 Un servidor web es una función que recibe una petición y devuelve una respuesta:
 

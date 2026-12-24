@@ -1,0 +1,7 @@
+// D03, T20. Derivar y además escribir el mismo impl.
+//! NX-E1313 `JsonDecode`
+use std.json;
+@derive(JsonDecode)
+struct S { x: I64 }
+impl json.JsonDecode for S { fn FromJson(value: view json.Json) -> Result<S, json.DecodeError> { return Ok(S(1)); } }
+fn Main() { }

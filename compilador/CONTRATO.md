@@ -25,10 +25,12 @@ CUMPLE: pasan todos sus programas. PARCIAL: pasa una parte. FALTA: no pasa ningu
 | D03 | `comptime` calcula con funciones, bucles, listas y texto | CUMPLE | `d03_comptime_recursivo` `d03_comptime_bucle` `d03_constantes_en_ciclo` `d03_constante_struct` `d03_constante_de_otra` `d03_constante_con_generador` |
 | D03 | `comptime` es puro y tiene un límite de trabajo | CUMPLE | `d03_constante_con_io` `d03_constante_con_io_oculta` `d03_constante_con_recurso` `d03_constante_sin_fin` `d03_constante_profunda` `d03_constante_que_falla` `d03_constante_enorme` `d03_constante_de_tiempo` |
 | D03 y T20 | `@derive`: Format, PartialEq, Eq, Order y Hash, solo donde valen | CUMPLE | `d03_derivar` `d03_derivar_generico` `d03_derivar_format_recurso` `d03_derivar_eq_decimal` `d03_derivar_eq_sin_partial` `d03_derivar_repetido` `d03_derivar_copy` `d03_derivar_en_funcion` `d03_derivar_orden_de_enum` `d08_derivado_sobre_propio` `d08_implementar_y_derivar` |
+| D03 y T20 | `@derive(JsonEncode, JsonDecode)`: tipos anidados y genéricos, rangos, límites y el sitio del error | CUMPLE | `d03_json_leer` `d03_json_enum` `d03_json_generico` `d03_json_con_regla` `t20_json_limites` `d03_json_campo_sin_leer` `d03_json_recurso` `d03_json_tipo_sin_leer` `d03_json_dos_veces` `d03_json_sin_reservar` |
 | D07 y T07 | Orden de evaluación, valor inicial obligatorio y sin nulos | CUMPLE | `d07_orden_de_evaluacion` `d07_sin_iniciar` `d07_sin_nulos` |
 | D07 y T07 | Enteros comprobados, sin mezclas, y decimales según IEEE 754 | CUMPLE | `d07_limites` `d02_fallo_desborde` `d07_flotantes_especiales` `d07_literal_fuera` `d07_mezcla_de_enteros` |
 | D07 | Enteros que avisan, dan la vuelta o se quedan en el límite | CUMPLE | `d07_enteros_try` `d07_enteros_modulares` `d07_enteros_saturados` `d07_try_en_cadena` `d07_modular_sin_signo` `d07_saturado_en_los_limites` `d07_decimal_enorme` `t07_repetir_sin_memoria` |
 | D08 y T17 | Traits con `impl` explícito, métodos por defecto y cotas | CUMPLE | `d08_trait_nominal` `d08_metodo_por_defecto` `d08_where` `d08_impl_condicional` `d08_instancias_por_tipo` `d08_sin_conformidad` `d08_falta_metodo` `d08_metodo_de_mas` `d08_firma_distinta` `d08_requisito_no_pedido` `d08_comparar_sin_cota` `d08_metodo_por_defecto_llama_a_otro` `d08_generico_con_tres_cotas` `d08_trait_generico` |
+| D08 | Funciones de un trait que se llaman por el tipo: `T.Nuevo()` | CUMPLE | `d08_funcion_de_trait` `d08_funcion_de_trait_sin_cota` `d08_metodo_sin_valor` `d08_self_fuera_de_trait` |
 | D08 | Tipos asociados | CUMPLE | `d08_tipo_asociado` `d08_tipo_asociado_fijado` `d08_tipo_asociado_con_cota` `d08_falta_tipo_asociado` `d08_tipo_asociado_distinto` `d08_tipo_asociado_sin_cota` `d08_asociado_en_struct_generico` `d08_resultado_de_otro_tipo` `d08_asociado_desconocido` `d08_asociado_repetido` |
 | D08 | Parámetros constantes | CUMPLE | `d08_parametro_constante` `d08_constante_distinta` `d08_constante_bool` `d08_constante_como_tipo` |
 | D08 y T17 | Operadores de tipos propios: `+ - * / %`, signo, `+=`, `==`, `x[k]` y cómo se muestra | CUMPLE | `d08_sumar_propio` `d08_mas_igual_propio` `d08_suma_generica` `d08_igualdad_propia` `d08_format_propio` `d08_indice_propio` `d08_sumar_sin_cota` `d08_operador_ausente` `d08_mas_igual_sobre_let` `d08_todos_los_operadores` `d08_orden_propio` `d08_hash_propio` `d08_indice_en_cadena` `d08_operando_equivocado` `d08_operador_de_la_cota` |
@@ -79,7 +81,8 @@ instrucción, que no hay ninguna donde se dijo que no, que la hay donde se dijo 
 
 Lo que falta de F3, por lo que más aporta:
 
-1. Derivación en `comptime` completa: leer JSON a un struct propio, límites y nombres de campo.
+1. En la derivación, cambiar el nombre de un campo y dejarlo fuera. El contrato lo pide y no dice cómo se escribe; mientras
+   tanto, `nexo check --expand` da el código para cambiarlo a mano.
 2. Secuencia y mapa persistentes, e historial con deshacer y límite de versiones (T13).
 3. Clonar una escena entera de una arena a otra, con sus enlaces corregidos.
 4. SIMD escrito a mano. En `Soa` el compilador de C ya junta varias filas por instrucción cuando puede.

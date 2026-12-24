@@ -1,0 +1,5 @@
+// D03, T20. Leer un tipo que no lo ha derivado.
+//! NX-E1501 `json.Decode<S>("3")`
+use std.json;
+struct S { x: I64 }
+fn Main() { let s = json.Decode<S>("3"); }

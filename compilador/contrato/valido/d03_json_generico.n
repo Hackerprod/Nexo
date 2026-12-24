@@ -1,0 +1,11 @@
+// D03, T20. Una derivación genérica pide a sus argumentos lo mismo, y solo a los que son tipos.
+//> Ok({"datos":[1,2],"notas":{"a":"x"}})
+//> datos[1]: se esperaba un entero y hay un texto
+use std.json;
+@derive(JsonEncode, JsonDecode)
+struct Pagina<T: PartialEq, tamano: I64> { datos: Array<T>; notas: Map<String, String> }
+fn Main() {
+    match json.Decode<Pagina<I32, tamano: 3>>("{{\"datos\":[1,2],\"notas\":{{\"a\":\"x\"}}}}") { Ok(p) => { Print(json.Encode(p)); }, Err(_) => { Print("mal"); } }
+    let mal: Result<Pagina<I32, tamano: 3>, json.DecodeError> = Pagina.FromJson(json.Parse("{{\"datos\":[1,\"b\"],\"notas\":{{}}}}").Or(json.Json.Null));
+    match mal { Ok(_) => { Print("bien"); }, Err(e) => { Print(e.Text()); } }
+}
