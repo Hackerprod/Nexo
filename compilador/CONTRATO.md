@@ -215,7 +215,21 @@ El catálogo cerrado de D16 §4, medido el 24 de diciembre. «Antes» es la 0.7:
 | C09 `SystemCall` | Llamar al sistema: archivos, reloj, red | Funciones en Rust y C | Igual |
 | C10 `Abort` | Acabar el programa | `Fail` | Igual |
 
-@@TABLA@@
+La lista del ejemplo frente a `List`, en milésimas de segundo, la vuelta más rápida de 70. En Linux con clang y en el PC del propietario
+con Visual Studio (`ejemplos/lista/medir.n`):
+
+| | Linux, `List` | Linux, propia | PC, `List` | PC, propia |
+|---|---|---|---|---|
+| Añadir 5 millones de enteros | 16,4 | 17,8 | 18,8 | 31,3 |
+| Sumarlos en orden, diez veces | 30,3 | 28,6 | 55,8 | 75,3 |
+| Sumarlos salteado | 35,5 | 38,6 | 84,5 | 86,1 |
+| Cambiarlos todos | 4,2 | 4,0 | 8,1 | 9,1 |
+| Quitarlos del final | 3,8 | 4,3 | 5,6 | 9,6 |
+| Un millón de textos: añadir, mirar y cerrar | 7,6 | 6,0 | 12,2 | 14,7 |
+| Un millón de recursos: añadir y cerrar | 2,3 | 1,9 | 9,6 | 13,1 |
+
+Con clang va como `List`. Con Visual Studio, que seguramente junta peor sus llamadas pequeñas, añadir y quitar cuestan un 70 % más, y
+sumar en orden, un 35 %. `List` sigue en el compilador hasta que eso se iguale.
 
 D16 pide que `Alloc` tome la memoria directamente del sistema, con páginas de guarda alrededor. Se queda en `malloc` a propósito: cada
 acceso ya se comprueba, así que las guardas no atraparían nada que no se vea antes, y pedir páginas enteras haría más lento y más
