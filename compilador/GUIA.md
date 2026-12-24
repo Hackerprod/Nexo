@@ -917,6 +917,52 @@ fn Main() {
 2: error: `-n` tiene que ser 1 o más, y es 0
 ```
 
+## Registro
+
+`std.log` escribe líneas con su nivel, su mensaje y sus campos, para saber después qué hizo el programa:
+
+```nexo
+use std.log;
+
+fn Main() {
+    var registro = log.Memory(10, clock: false, hide: ["token"]);
+    edit registro.Info("pedido recibido", [log.Int("id", 42), log.Text("cliente", "Ana María"), log.Text("token", "x7")]);
+    edit registro.Debug("no sale: el nivel es Info");
+    let clave = log.Hide("1234");
+    edit registro.Warn("reintento", [log.Any("clave", clave), log.Bool("último", false)]);
+    for linea in registro.Lines() {
+        Print(linea);
+    }
+    Print("{clave} {clave.Reveal()}");
+}
+```
+```salida
+INFO pedido recibido id=42 cliente="Ana María" token=[oculto]
+WARN reintento clave=[oculto] último=false
+[oculto] 1234
+```
+
+| Para crear | Dónde escribe |
+|---|---|
+| `log.Console()` | En la salida de errores |
+| `log.File("app.log")` | Al final del archivo, que se crea si no existe |
+| `log.Memory(100)` | En memoria, como mucho 100 líneas; `Lines()` las da. Sirve para probar |
+
+Los tres admiten `level:` (`log.Level.Debug`, `Info`, `Warn` o `Error`; por defecto `Info`), `style: log.Style.Json` (un
+objeto JSON por línea, para otro programa), `clock: false` (sin la hora, para que la salida sea siempre la misma) y
+`hide: ["token"]` (esos campos salen como `[oculto]`). `AddConsole`, `AddFile` y `AddMemory` añaden otro sitio, y
+`log.ParseLevel(texto)` lee un nivel, por ejemplo de una opción de `std.cli` hecha con `log.LevelNames()`.
+
+- Los campos son `log.Text`, `Int`, `Float` y `Bool`; `log.Data` para lo que se convierte a JSON y `log.Any` para lo que se
+  escribe con `"{valor}"`. Un salto de línea en el mensaje sale como `\n`, así que nadie puede colar una línea falsa.
+- `log.Hide(valor)` da un `log.Secret`: sale `[oculto]` en el registro, en `Print`, en `"{…}"` y en `@derive(Format)`, y
+  `@derive(JsonEncode)` no lo acepta. Solo `Reveal()` lo enseña. Se puede leer de un JSON con `@derive(JsonDecode)`.
+- Registrar no devuelve un `Result`. Si una línea no se puede escribir, se cuenta en `Failed()`, se avisa una vez por la
+  salida de errores y `edit registro.Check()` devuelve el primer error. Con `whenFails: log.WhenFails.Stop` el programa para.
+- Un registro en memoria lleno hace lo que diga `whenFull:`: `log.WhenFull.Error` (la línea falla, como arriba), `Drop` (se
+  descarta y se cuenta en `Dropped()`) o `Grow` (reserva más memoria).
+- Registrar reserva memoria y escribe, así que no cabe en una función con `no_alloc`, `no_io` ni `no_block`.
+
 ## JSON y red
 
 `@derive(JsonEncode, JsonDecode)` escribe y lee un tipo propio. `json.Decode<Libro>(texto)` da el valor entero, con
@@ -1486,6 +1532,7 @@ Hay nombres que deja como están, y lo dice, porque cambiarlos cambiaría lo que
 | `std.math` | `Min`, `Max`, `Abs`, `Sqrt`, `Pow`, `Floor`, `Ceil`, `Round`, `Sin`, `Cos`, `Ln`… |
 | `std.time` | `UnixMillis`, `Ticks`, `FromUnixMillis` |
 | `std.random` | Números al azar repetibles: `New`, `Below`, `Between` |
+| `std.log` | Registro con niveles y campos: `Console`, `File`, `Memory`, `Hide` para secretos |
 | `std.json` | `Encode`, `EncodePretty`, `Parse` |
 | `std.http` | `Bind`, `Serve`, `Get`, `Post`, `Send`, `UrlEncode` |
 | `std.net` | Conexiones TCP: `Listen`, `Connect` |

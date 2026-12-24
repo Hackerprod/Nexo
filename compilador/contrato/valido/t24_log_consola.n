@@ -1,0 +1,14 @@
+// T24. std.log escribe en la salida de errores, después de lo pendiente de la normal.
+//> a la salida normal
+//> [WARN a las dos]
+//~ INFO a la de errores campo=valor
+//~ WARN a las dos
+use std.log;
+fn Main() {
+    var r = log.Console(clock: false);
+    Print("a la salida normal");
+    edit r.Info("a la de errores", [log.Text("campo", "valor")]);
+    edit r.AddMemory(1);
+    edit r.Warn("a las dos");
+    Print(r.Lines());
+}

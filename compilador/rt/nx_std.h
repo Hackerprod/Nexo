@@ -175,6 +175,7 @@ static inline const char *nx_error_text(int64_t code) {
     case NX_EXIT: return "el programa termina con su propio código";
     case -9301: return "falta un argumento";
     case -9401: return "JSON mal escrito";
+    case -9701: return "el registro está lleno";
     case -9402: return "JSON no admite números infinitos ni NaN";
     case -9403: return "demasiadas listas u objetos anidados";
     case -9404: return "el JSON no encaja en el tipo que se pide";

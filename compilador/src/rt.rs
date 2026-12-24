@@ -88,6 +88,7 @@ pub mod code {
             EXIT => "el programa termina con su propio código",
             -9301 => "falta un argumento",
             -9401 => "JSON mal escrito",
+            -9701 => "el registro está lleno",
             -9402 => "JSON no admite números infinitos ni NaN",
             -9403 => "demasiadas listas u objetos anidados",
             -9404 => "el JSON no encaja en el tipo que se pide",

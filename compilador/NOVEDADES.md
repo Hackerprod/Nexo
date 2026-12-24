@@ -33,6 +33,10 @@
   `Flag` y órdenes dentro de órdenes), las comprueba y escribe solo la ayuda de `--help` y los errores, con la opción más
   parecida si te equivocas al escribirla. Termina con código 0 tras la ayuda y 2 si un argumento no vale; `cli.Exit(3,
   "motivo")` da el que quieras, sin saltarse la limpieza. Está en `GUIA.md`, «Argumentos de la línea de órdenes».
+- **Registro.** `std.log` escribe líneas con nivel, mensaje y campos en la consola, un archivo o la memoria, como texto o un
+  objeto JSON por línea. Los campos de `hide:` y los valores de `log.Hide` salen como `[oculto]`, también en `Print` y
+  `@derive(Format)`. Lo que no se puede escribir se cuenta y se avisa, nunca se pierde en silencio, y un registro en memoria
+  lleno hace lo que se declaró. Está en `GUIA.md`, «Registro».
 
 Los programas sin `nexo.toml` no cambian en nada.
 

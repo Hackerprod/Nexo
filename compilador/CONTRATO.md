@@ -73,7 +73,7 @@ columna de la derecha dice qué prueba lo sostiene o qué falta.
 | Más puentes con otros lenguajes | Aplazado por el propietario | Python se queda en el mínimo de esta fase, y las librerías de C, como están |
 | Leer y escribir JSON derivado para structs y colecciones (T20) | Hecho | Filas de T20 de arriba. Falta cambiar el nombre de un campo o dejarlo fuera, que está en la lista de F3 |
 | Línea de órdenes con ayuda y argumentos | Hecho | Filas de `std.cli` en «Biblioteca esencial» |
-| Registro básico en la consola | Falta | No hay `std.log` |
+| Registro básico en la consola | Hecho | Filas de `std.log` en «Biblioteca esencial». Lo concurrente es de F5 |
 | Listas que se copian solo al cambiarlas (D09, T18) | A medias | Los textos comparten memoria con un contador; las listas se copian enteras. Falta también comparar con un contador siempre atómico |
 | La caché se invalida cuando debe (T09) | No aplica todavía | No hay caché: cada orden compila todo. `nexo.lock` avisa si cambia una dependencia |
 | Compilación a escala (T26) | A medias | 10.000 líneas: comprobar 0,1 s y construir 1,1 s sin optimizar o 1,3 s optimizado. 100.000: 0,9 s y 9,9 s sin optimizar. Con un programa sintético y una medida de cada: por debajo de las puertas de §4.3 para compilar desde cero. Faltan el desglose, el p95 y el corpus variado |
@@ -118,6 +118,10 @@ argumentos.
 | T24 | `std.cli`: la ayuda sale sola de lo declarado y termina con código 0; `cli.Exit` da el código que se pida, sin saltarse la limpieza | CUMPLE | `t24_cli_ayuda` `t24_cli_ayuda_sale` `t24_cli_codigo_de_salida` |
 | T21 y T24 | `std.cli` con acentos, eñes y otros alfabetos en nombres, letras y valores | CUMPLE | `t24_cli_unicode` |
 | T24 | `std.cli`: declarar o pedir mal es un fallo del programa, señalado donde se escribió | CUMPLE | `t24_cli_mal_declarado` `t24_cli_valor_sin_declarar` |
+| T24 | `std.log`: niveles, campos con su tipo y una línea por registro, en texto o en JSON | CUMPLE | `t24_log_niveles` `t24_log_campos` `t24_log_json` `t24_log_consola` |
+| T24 y §6.7 | `std.log`: los secretos marcados y los campos de `hide` no se escriben, tampoco con una derivación general | CUMPLE | `t24_log_secretos` `t24_log_secreto_a_json` |
+| T24 y §6.7 | `std.log`: un destino que falla o se llena lo dice como se declaró (error, descarte contado, reserva o parar), nunca en silencio | CUMPLE | `t24_log_memoria_llena` `t24_log_destino_fallido` `t24_log_parar` |
+| §6.7 y P05 | Registrar no cuenta como `no_alloc` ni `no_block` por su nombre | CUMPLE | `t24_log_no_alloc` `t24_log_no_block` |
 
 ## F3: control de la memoria
 

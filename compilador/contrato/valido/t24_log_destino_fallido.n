@@ -1,0 +1,26 @@
+// T24. Un destino que falla no se pierde en silencio: avisa una vez, cuenta y Check lo devuelve; los demás destinos siguen.
+//> fallos 2
+//> INFO uno
+//> WARN dos n=2
+//>
+//> [INFO uno, WARN dos n=2]
+//~ aviso: el registro no puede escribir en `no/existe/registro.txt`: no existe el archivo o la carpeta: no/existe/registro.txt (-9201); se cuentan las líneas perdidas
+//~ error: no existe el archivo o la carpeta: no/existe/registro.txt (-9201)
+//x 1
+use std.app;
+use std.fs;
+use std.log;
+fn Main() -> Result<(), app.Error> {
+    var r = log.File("no/existe/registro.txt", clock: false);
+    edit r.AddFile("t24_log_destino_fallido.txt");
+    edit r.AddMemory(5);
+    edit r.Info("uno");
+    edit r.Warn("dos", [log.Int("n", 2)]);
+    Print("fallos {r.Failed()}");
+    Print(fs.ReadText("t24_log_destino_fallido.txt")?);
+    fs.Delete("t24_log_destino_fallido.txt")?;
+    Print(r.Lines());
+    (edit r.Check())?;
+    Print("no llega");
+    return Ok(());
+}
