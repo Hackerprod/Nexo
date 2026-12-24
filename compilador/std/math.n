@@ -265,13 +265,13 @@ fn Reduce(x: view F64) -> Turn {
     let from = I64(size.ShiftRight(52)) - 1013;
     let p0 = Times(digits, TurnWord(from + 128));
     let p1 = Times(digits, TurnWord(from + 64));
-    let middle = p0.high.WrappingAdd(p1.low);
-    let carry: U64 = if middle < p0.high then 1 else 0;
-    let top = digits.WrappingMul(TurnWord(from)).WrappingAdd(p1.high).WrappingAdd(carry);
+    let middle = p0.High.WrappingAdd(p1.Low);
+    let carry: U64 = if middle < p0.High then 1 else 0;
+    let top = digits.WrappingMul(TurnWord(from)).WrappingAdd(p1.High).WrappingAdd(carry);
     var quarter = top.ShiftRight(62);
     var f0 = top.ShiftLeft(2).BitOr(middle.ShiftRight(62));
-    var f1 = middle.ShiftLeft(2).BitOr(p0.low.ShiftRight(62));
-    var f2 = p0.low.ShiftLeft(2);
+    var f1 = middle.ShiftLeft(2).BitOr(p0.Low.ShiftRight(62));
+    var f2 = p0.Low.ShiftLeft(2);
     let over = f0 >= negative;
     if over {
         quarter = (quarter + 1) % 4;

@@ -86,7 +86,7 @@ extend Result<T, E> {
 @extern("f64_bits") fn BitsOf(x: view F64) -> U64;
 @extern("f64_of_bits") fn OfBits(bits: view U64) -> F64;
 // `a * b` entero, en 128 bits.
-struct Wide { pub high: U64; pub low: U64; }
+struct Wide { pub High: U64; pub Low: U64; }
 fn Times(a: view U64, b: view U64) -> Wide {
     let half: U64 = 4294967295;
     let a0 = a.BitAnd(half);
