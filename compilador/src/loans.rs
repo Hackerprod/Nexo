@@ -250,6 +250,8 @@ struct Pass<'a> {
     known: HashMap<Loan, u32>,
     /// ¿Puede tener algo prestado?
     holds: Vec<bool>,
+    /// Desde qué instrucción y hasta cuál existe cada local.
+    lives: Vec<(u32, u32)>,
     /// Por instrucción, los locales que aún se usarán al llegar a ella.
     live: Vec<HashSet<L>>,
     /// Dónde se quedó cada parámetro con algo.
@@ -264,10 +266,17 @@ type State = HashMap<L, Set>;
 
 /// Comprueba el cuerpo y dice qué hace con los préstamos que recibe.
 pub fn check(c: &mut Checker, f: &Func, x: &Facts) -> R<Flow> {
-    let mut p = Pass { c, f, x, alias: HashMap::new(), built: HashSet::new(), apart: HashSet::new(), lasting: HashSet::new(), loans: vec![], known: HashMap::new(), holds: vec![], live: vec![], gained: HashMap::new(), selfish: HashSet::new(), bad: None, telling: false, out: Flow { from: Some(vec![]), later: Some(vec![]), retains: vec![] } };
+    let mut p = Pass { c, f, x, alias: HashMap::new(), built: HashSet::new(), apart: HashSet::new(), lasting: HashSet::new(), loans: vec![], known: HashMap::new(), holds: vec![], lives: vec![], live: vec![], gained: HashMap::new(), selfish: HashSet::new(), bad: None, telling: false, out: Flow { from: Some(vec![]), later: Some(vec![]), retains: vec![] } };
     for l in &f.locals { let h = p.c.lends(l.ty, x.open); p.holds.push(h); }
     p.signature()?;
     if !p.holds.contains(&true) { return Ok(p.out); }
+    // Un temporal puede seguir en uso después de la sentencia que lo hizo: el que cuenta una vuelta, el valor de una rama.
+    p.lives = x.lives.clone();
+    for (pc, i) in f.code.iter().enumerate() {
+        let mut long = |l: L| if let Some(v) = p.lives.get_mut(l as usize) { v.1 = v.1.max(pc as u32 + 1); };
+        i.places(&mut |q, _| long(q.base));
+        if let Some(l) = i.dst() { long(l); }
+    }
     p.run()
 }
 
@@ -356,7 +365,7 @@ impl Pass<'_> {
     /// ¿Es de quien llama?
     fn outside(&self, l: L) -> bool { l < self.f.params && self.f.locals[l as usize].is_ref }
     /// ¿Existe el local al llegar a esa instrucción?
-    fn exists(&self, l: L, at: u32) -> bool { if l < self.f.params { return true; } let (a, b) = self.x.lives.get(l as usize).copied().unwrap_or((0, u32::MAX)); a < at && at < b }
+    fn exists(&self, l: L, at: u32) -> bool { if l < self.f.params { return true; } let (a, b) = self.lives.get(l as usize).copied().unwrap_or((0, u32::MAX)); a < at && at < b }
 
     /// Qué locales se vuelven a usar desde cada instrucción.
     fn alive(&mut self, starts: &BTreeSet<u32>) {
@@ -413,7 +422,7 @@ impl Pass<'_> {
     /// De una instrucción a otra: lo que deja de existir no puede seguir prestado.
     fn leave(&mut self, from: u32, to: u32, s: &mut State) {
         // El sitio existe para la instrucción de la que se viene, aunque lo estrene ella.
-        let ends = |p: &Self, l: L| (!p.alias.contains_key(&l) || p.built.contains(&l)) && !p.exists(l, to) && (p.exists(l, from) || p.x.lives.get(l as usize).is_some_and(|x| x.0 == from));
+        let ends = |p: &Self, l: L| (!p.alias.contains_key(&l) || p.built.contains(&l)) && !p.exists(l, to) && (p.exists(l, from) || p.lives.get(l as usize).is_some_and(|x| x.0 == from));
         // Lo que no tiene nombre puede pasar de una sentencia a otra: es el valor de una rama.
         let gone: Vec<L> = s.keys().copied().filter(|l| self.named(*l) && ends(self, *l)).collect();
         for l in gone { s.remove(&l); }

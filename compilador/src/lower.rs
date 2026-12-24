@@ -768,7 +768,7 @@ impl<'c> Lower<'c> {
                 if self.targets.last().unwrap().ty.is_some() && v.ty != ty { return self.err(e.span, "NX-E1303", format!("esta rama entrega `{}` y la anterior `{}`", self.n(v.ty), self.n(ty))).help2("las dos ramas entregan el mismo tipo"); }
                 self.expect(&v, ty, e.span)?;
                 self.stays(ty, self.targets.last().unwrap().regions, e.span)?;
-                let dst = match self.targets.last().unwrap().dst { Some(d) => d, None => self.tmp(ty) };
+                let dst = match self.targets.last().unwrap().dst { Some(d) => d, None => self.local(ty, false, None) };
                 let o = self.own(v, e.span)?;
                 let at = self.emit(Inst::Store(Place::local(dst), o));
                 self.facts.said_at.insert(at, e.span);
@@ -1612,7 +1612,8 @@ impl<'c> Lower<'c> {
         self.dead = t.exits.is_empty();
         for x in t.exits { self.patch(x); }
         match (t.ty, t.dst) {
-            (Some(ty), Some(d)) => { if self.needs_drop(ty) { self.cleanup.push(d); } self.val(ty, d) }
+            // El hueco es de la sentencia de fuera, no de la rama que lo estrenó.
+            (Some(ty), Some(d)) => { self.brief.push((d, self.nest)); if self.needs_drop(ty) { self.cleanup.push(d); } self.val(ty, d) }
             _ => self.never(),
         }
     }

@@ -376,7 +376,8 @@ reparto está escrito en Nexo, en `std/task.n`.
 - `@storage` (`storage.rs`): el comprobador mira la forma y las firmas, y `cap` dice que el struct se copia si se copia su elemento.
   Copiar es un gancho más de `hooks.rs`: donde un valor lleva dentro un `@storage`, `Inst::Copy` pasa a ser una llamada a una función
   hecha en IR que copia parte por parte y llama a la del programa, y `Inst::Unique` hace lo mismo al separar un `Shared`. Soltar es
-  el gancho `Close` de siempre. Sin ningún `@storage` en el programa, nada de esto cambia.
+  el gancho `Close` de siempre. Sin ningún `@storage` en el programa, nada de esto cambia. Para `loans.rs` una
+  copia lleva lo que ya tenía prestado el original, así que a la función que copia se le exige justo eso (`fn_flow`).
 - `hooks.rs`: `prune` quita los cierres de un enum por el camino de una variante que no guarda nada, para que un asignador
   escrito en Nexo pueda prometer `no_io` aunque no se sepa qué hace `T` al cerrarse.
 

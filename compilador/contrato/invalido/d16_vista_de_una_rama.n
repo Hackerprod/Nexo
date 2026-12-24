@@ -1,0 +1,13 @@
+// D16 R06 y D13 §6. La vista que da la primera rama sigue mirando la lista después del `if`.
+//! NX-E1105 `xs`
+fn Todo(x: view Slice<I64>) -> Slice<I64> {
+    return x[0..<Len(x)];
+}
+
+fn Main() {
+    var xs = [1, 2];
+    let ys = [3, 4];
+    let v = if Len(ys) > 1 then Todo(xs) else Todo(ys);
+    xs = [5, 6];
+    Print(v);
+}

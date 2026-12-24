@@ -1,7 +1,7 @@
 // D13 §6 y D16 R06. Un iterador da trozos de lo que él mira, y siguen valiendo cuando él acaba.
 //> a1 cu 100
 //> a2 mx 250
-//> ["a1", "a2"]
+//> [a1, a2]
 struct Trozos { resto: Slice<U8>; corte: U8; fin: Bool; }
 impl Iterator for Trozos {
     type Item = Slice<U8>;

@@ -95,14 +95,14 @@ pub fn NuevaPila<T: Copy>(tope: view I64) -> Pila<T> with no_alloc, no_io {
 }
 
 extend Pila<T> {
-    pub fn Poner(self: edit, x: view T) -> Bool with no_io {
+    pub fn Poner(self: edit, x: view T) -> Bool retains(x, in: self) with no_io {
         if Len(self.datos) >= self.tope {
             return false;
         }
         Push(edit self.datos, x);
         return true;
     }
-    pub fn Quitar(self: edit) -> Option<T> with no_alloc, no_io {
+    pub fn Quitar(self: edit) -> Option<T> from(self) with no_alloc, no_io {
         return Pop(edit self.datos);
     }
     pub fn Cuantos(self: view) -> I64 with no_alloc, no_io {

@@ -1,0 +1,21 @@
+// D16 R06 y D13 §6. Lo mismo con el primer caso de un `match`, y con una closure.
+//! NX-E1105 `xs`
+fn Main() {
+    var xs = [1, 2];
+    let mk = fn(x: view List<I64>) {
+        return fn [view x]() -> I64 {
+            return Len(x);
+        };
+    };
+    let ys = [3, 4, 5];
+    let f = match Len(ys) {
+        3 => {
+            value: mk(xs);
+        },
+        _ => {
+            value: mk(ys);
+        }
+    };
+    xs = [];
+    Print(f());
+}

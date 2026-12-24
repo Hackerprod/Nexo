@@ -2052,6 +2052,7 @@ fn Soltar<T>(x: edit Pila<T>) {}
   `T` se copia, tampoco puede reservar.
 - El struct solo lleva bloques de `T`, `RawHandle` que lleven a ellos, números y `Bool`. Va en un `unsafe mod`, y no puede tener además
   `impl Resource`.
+- Si `T` lleva algo prestado, la copia también lo lleva. `Copiar` no puede dar algo que mire dentro del original (`NX-E1318`).
 
 El compilador mira todo eso, pero no que `Copiar` copie de verdad todos los elementos: eso es cosa de quien lo escribe.
 

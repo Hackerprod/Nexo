@@ -1,0 +1,13 @@
+// D16 R06 y D13 §6. Lo que da una rama y no se guarda en ninguna variable acaba con la sentencia.
+//! NX-E1318 `Todo(if n > 1 then a else b)`
+fn Todo(x: view Slice<I64>) -> Slice<I64> {
+    return x[0..<Len(x)];
+}
+
+fn Main() {
+    let a: Array<I64, length: 2> = [1, 2];
+    let b: Array<I64, length: 2> = [3, 4];
+    let n = Len(a);
+    let v = Todo(if n > 1 then a else b);
+    Print(v);
+}
