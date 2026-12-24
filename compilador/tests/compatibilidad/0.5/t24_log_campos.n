@@ -1,0 +1,18 @@
+// T24. std.log: campos con su nombre y su valor; lo que lleva espacios, comillas o saltos va entre comillas, y un salto en el mensaje no parte la línea.
+//> INFO pedido id=42 cliente="Ana María" total=19.5 pagado=false
+//> INFO raros vacío="" igual="a=b" comillas="di \"hola\"" año="ñandú 🙂"
+//> INFO dos\nERROR línea inventada valor="x\ny"
+//> INFO datos punto="Punto(x: 1, y: 2)" lista=[1,2,3] "con espacio en el nombre"=1
+use std.log;
+@derive(Format)
+struct Punto { x: I64; y: I64; }
+fn Main() {
+    var r = log.Memory(10, clock: false);
+    edit r.Info("pedido", [log.Int("id", 42), log.Text("cliente", "Ana María"), log.Float("total", 19.5), log.Bool("pagado", false)]);
+    edit r.Info("raros", [log.Text("vacío", ""), log.Text("igual", "a=b"), log.Text("comillas", "di \"hola\""), log.Text("año", "ñandú 🙂")]);
+    edit r.Info("dos\nERROR línea inventada", [log.Text("valor", "x\ny")]);
+    edit r.Info("datos", [log.Any("punto", Punto(1, 2)), log.Data("lista", [1, 2, 3]), log.Text("con espacio en el nombre", "1")]);
+    for l in r.Lines() {
+        Print(l);
+    }
+}

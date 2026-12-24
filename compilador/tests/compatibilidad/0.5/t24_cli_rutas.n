@@ -1,0 +1,22 @@
+// T24. Una ruta no puede estar vacía y, si se pide, tiene que existir.
+//> t24_cli_rutas.n -> salida.txt
+//> error: `<entrada>`: no existe `no/existe.txt`
+//> t24_cli_rutas.n -> otra/carpeta/x.txt
+//> error: `-o` es una ruta y está vacía
+use std.app;
+use std.cli;
+fn Main() {
+    var c = cli.New("lee");
+    edit c.Path("entrada", positional: true, exists: true);
+    edit c.Path("salida", short: "o", default: Some("salida.txt"));
+    for args in [["t24_cli_rutas.n"], ["no/existe.txt"], ["t24_cli_rutas.n", "-o", "otra/carpeta/x.txt"], ["t24_cli_rutas.n", "-o", ""]] {
+        match c.ParseFrom(args) {
+            Ok(v) => {
+                Print("{v.Text("entrada")} -> {v.Text("salida")}");
+            },
+            Err(e) => {
+                Print(app.Report(e).Lines()[0]);
+            }
+        }
+    }
+}

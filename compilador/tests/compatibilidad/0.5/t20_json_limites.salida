@@ -1,0 +1,12 @@
+codigo 0
+[1]: 256 no está entre 0 y 255
+[0]: -1 no está entre 0 y 255
+[0]: se esperaba un entero y hay 1.5
+[0]: se esperaba un entero y hay null
+[0]: 1e300 es demasiado grande para F32
+el campo `a` está dos veces
+el campo `a` está dos veces
+el JSON es demasiado grande: ocupa 6 bytes y el límite es 3 (-9405)
+demasiadas listas u objetos anidados (-9403)
+JSON mal escrito: línea 1, columna 2: falta un valor (-9401)
+--- errores

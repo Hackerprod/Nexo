@@ -1,0 +1,25 @@
+fn Pares(numeros: view Array<I64>) -> Array<I64> {
+    var salida: Array<I64> = [];
+    for n in numeros {
+        if n % 2 == 0 {
+            edit salida.Push(n);
+        }
+    }
+    return salida;
+}
+
+fn Suma(numeros: view Array<I64>) -> I64 {
+    var suma = 0;
+    for n in numeros {
+        suma += n;
+    }
+    return suma;
+}
+
+fn SumaPares(numeros: view Array<I64>) -> I64 {
+    return Suma(Pares(numeros));
+}
+
+fn Main() {
+    Print(SumaPares([1, 2, 3, 4]));
+}

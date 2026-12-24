@@ -1,0 +1,6 @@
+codigo 0
+INFO pedido id=42 cliente="Ana María" total=19.5 pagado=false
+INFO raros vacío="" igual="a=b" comillas="di \"hola\"" año="ñandú 🙂"
+INFO dos\nERROR línea inventada valor="x\ny"
+INFO datos punto="Punto(x: 1, y: 2)" lista=[1,2,3] "con espacio en el nombre"=1
+--- errores

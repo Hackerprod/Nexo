@@ -1,0 +1,19 @@
+use std.text;
+
+const coma: I64 = comptime ",".Scalars()[0];
+
+fn Main() {
+    var comas = 0;
+    var alReves: Array<I64> = [];
+    for c in "año,mes".Scalars() {
+        if c == coma {
+            comas += 1;
+        }
+        edit alReves.Push(c);
+    }
+    edit alReves.Reverse();
+    Print("{comas} {text.FromScalars(alReves).Or("")}");
+    let hora = "12:30";
+    let i = hora.IndexOf(":").Or(0);
+    Print(hora.SliceBytes(i + 1, hora.ByteLen()).Or(""));
+}

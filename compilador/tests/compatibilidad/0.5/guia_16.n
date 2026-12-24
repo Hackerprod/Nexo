@@ -1,0 +1,25 @@
+use std.table.{Soa, Table, TableLayout, UniqueTableView};
+
+struct Particula {
+    x: F64;
+    vx: F64;
+}
+
+fn Avanzar<L: TableLayout>(ps: edit UniqueTableView<Particula, L>, dt: view F64) with no_alloc, no_io {
+    for edit p in ps {
+        p.x += p.vx * dt;
+    }
+}
+
+fn Main() {
+    var ps = Table<Particula, layout: Soa>.FromValues([Particula(x: 0.0, vx: 1.0), Particula(x: 2.0, vx: -1.0)]);
+    edit ps.Push(Particula(x: 5.0, vx: 0.0));
+    with ps.PrepareUnique() as v {
+        Avanzar(edit v, dt: 0.5);
+        v.Row(2).vx = 9.0;
+    }
+    for p in ps {
+        Print("{p.x} {p.vx}");
+    }
+    Print(ps.Row(0).x);
+}

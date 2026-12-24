@@ -1,0 +1,6 @@
+codigo 0
+a la salida normal
+[WARN a las dos]
+--- errores
+INFO a la de errores campo=valor
+WARN a las dos

@@ -1,0 +1,39 @@
+// T24. std.cli lee opciones largas y cortas, juntas, con =, repetidas, con su valor por defecto, y tras --.
+//> a.txt . 1 0.5 false false seguro [] false None
+//> a.txt b 3 2.0 false false rápido [] true None
+//> a.txt . 4 0.5 true true seguro [*.tmp, *.bak] false Some(*.bak)
+//> a.txt . 5 0.5 true true seguro [] false None
+//> -raro.txt --forzar 1 0.5 false false seguro [] true None
+//> - -7 1 0.5 false false seguro [] true None
+use std.app;
+use std.cli;
+fn Orden() -> cli.Command {
+    var c = cli.New("copia", "Copia archivos.");
+    edit c.Path("origen", "lo que se copia", positional: true);
+    edit c.Path("destino", positional: true, default: Some("."));
+    edit c.Int("veces", short: "n", default: Some(1), min: Some(1), max: Some(9));
+    edit c.Float("pausa", default: Some(0.5));
+    edit c.Flag("forzar", short: "f");
+    edit c.Flag("ver", short: "v");
+    edit c.Choice("modo", ["rápido", "seguro"], default: Some("seguro"));
+    edit c.Text("excluir", short: "x", many: true);
+    return c;
+}
+fn Mostrar(args: view Array<String>) {
+    match Orden().ParseFrom(args) {
+        Ok(v) => {
+            Print("{v.Text("origen")} {v.Text("destino")} {v.Int("veces")} {v.Float("pausa")} {v.Flag("forzar")} {v.Flag("ver")} {v.Text("modo")} {v.List("excluir")} {v.Has("destino")} {v.Get("excluir")}");
+        },
+        Err(e) => {
+            Print(app.Report(e));
+        }
+    }
+}
+fn Main() {
+    Mostrar(["a.txt"]);
+    Mostrar(["a.txt", "b", "--veces", "3", "--pausa=2", "--modo", "rápido"]);
+    Mostrar(["-fv", "-n4", "-x", "*.tmp", "--excluir=*.bak", "a.txt"]);
+    Mostrar(["-n=5", "a.txt", "-vf"]);
+    Mostrar(["--", "-raro.txt", "--forzar"]);
+    Mostrar(["-", "-7"]);
+}

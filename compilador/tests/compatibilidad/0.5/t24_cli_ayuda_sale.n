@@ -1,0 +1,19 @@
+// T24. Con --help, Main devuelve un error que escribe la ayuda en la salida normal y termina con 0.
+//> Saluda.
+//>
+//> uso: saluda <nombre>
+//>
+//> Argumentos:
+//>   nombre
+//>
+//> Opciones:
+//>   -h, --help  enseña esta ayuda
+use std.app;
+use std.cli;
+fn Main() -> Result<(), app.Error> {
+    var c = cli.New("saluda", "Saluda.");
+    edit c.Text("nombre", positional: true);
+    let args = c.ParseFrom(["--help", "--no-existe"])?;
+    Print(args.Text("nombre"));
+    return Ok(());
+}

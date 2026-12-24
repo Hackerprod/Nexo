@@ -1,0 +1,23 @@
+codigo 0
+Cuenta palabras.
+
+uso: cuenta [opciones] [archivos…]
+
+Argumentos:
+  archivos…                   dónde se cuenta (ruta, tiene que existir, uno o varios)
+
+Opciones:
+  -m, --mínimo <entero>       solo las que salen más veces (si no: 1, desde 1)
+  -o, --orden <número|letra>  cómo se ordenan (si no: número)
+  -ñ, --año                   cuenta también los años
+  -x, --excluir <texto>       (se puede repetir)
+      --umbral <decimal>      (obligatorio)
+  -h, --help                  enseña esta ayuda
+      --version               enseña la versión
+--
+uso: cuenta [opciones] [archivos…]
+uso: vacía
+
+Opciones:
+  -h, --help  enseña esta ayuda
+--- errores

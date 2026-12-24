@@ -1,0 +1,17 @@
+// D08. Un `dyn` cumple su trait: vale para una función genérica, y dentro de otro tipo.
+//> 10 9 30
+trait Forma { fn Area(self: view) -> I64; }
+struct Cuadro { lado: I64; }
+impl Forma for Cuadro { fn Area(self: view) -> I64 { return self.lado * self.lado; } }
+struct Caja<T> { dentro: T; }
+fn Sumar<T: Forma>(xs: view Array<T>) -> I64 { var t = 0; for x in xs { t += x.Area(); } return t; }
+fn Envolver<T: Forma>(x: move T) -> dyn Forma { return x; }
+impl<T: Forma> Forma for Array<T> { fn Area(self: view) -> I64 { return Sumar(self); } }
+impl Forma for I64 { fn Area(self: view) -> I64 { return self; } }
+fn Main() {
+    let xs: Array<dyn Forma> = [Cuadro(3), 1];
+    let caja: Caja<dyn Forma> = Caja(Cuadro(3));
+    let suma = Sumar(xs);
+    let grupo: Array<dyn Forma> = [Envolver([Cuadro(1), Cuadro(2)]), Envolver(5), move xs, 10];
+    Print("{suma} {caja.dentro.Area()} {grupo.Area()}");
+}

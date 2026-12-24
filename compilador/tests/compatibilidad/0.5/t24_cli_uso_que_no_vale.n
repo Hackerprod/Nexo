@@ -1,0 +1,14 @@
+// T24. Un argumento que sobra termina con código 2, el motivo y cómo se usa.
+//~ error: sobra `Luis`
+//~ uso: saluda <nombre>
+//~ Más ayuda: saluda --help
+//x 2
+use std.app;
+use std.cli;
+fn Main() -> Result<(), app.Error> {
+    var c = cli.New("saluda");
+    edit c.Text("nombre", positional: true);
+    let args = c.ParseFrom(["Ana", "Luis"])?;
+    Print(args.Text("nombre"));
+    return Ok(());
+}

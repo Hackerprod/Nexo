@@ -1,0 +1,15 @@
+// D08, T08. Lo que lleva un `dyn` se cierra una vez, y como diga su tipo.
+//> cierra b
+//> 1
+//> cierra a
+//> cierra c
+trait Tarea { fn Hacer(self: view) -> I64; fn Acabar(self: move) -> I64 { return 0; } }
+struct Aviso { nombre: String; }
+impl Resource for Aviso { fn Close(self: edit) { Print("cierra {self.nombre}"); } }
+impl Tarea for Aviso { fn Hacer(self: view) -> I64 { return 1; } fn Acabar(self: move) -> I64 { return 1; } }
+impl Tarea for I64 { fn Hacer(self: view) -> I64 { return self; } }
+fn Main() {
+    var xs: Array<dyn Tarea> = [Aviso("c"), 5, Aviso("a")];
+    let b: dyn Tarea = Aviso("b");
+    Print((move b).Acabar());
+}

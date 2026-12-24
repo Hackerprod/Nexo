@@ -1,0 +1,33 @@
+// D09, T13. La lista y el mapa que comparten memoria entre versiones, con varios niveles.
+//> -1 1234 7 0 5000 4999
+//> 12497500 false true
+//> 12496272 [] 5000
+//> None [a, b]
+//> 1000 3000 Some(77) Some(0) None Some(1)
+//> 4498500 true false None
+use std.persistent.{PersistentList, PersistentMap}
+fn Main() {
+    var a = PersistentList<I64>.New();
+    for i in 0..<5000 { edit a.Push(i); }
+    let b = a;
+    edit a.Set(1234, -1);
+    edit a.Edit(0, fn(x: edit I64) { x += 7; });
+    Print("{a[1234]} {b[1234]} {a[0]} {b[0]} {a.Len()} {a[4999]}");
+    var s = 0;
+    for x in b.Items() { s += x; }
+    Print("{s} {a == b} {b == PersistentList.FromArray(b.ToArray())}");
+    var n = 0;
+    while a.Len() > 0 { match edit a.Pop() { Some(x) => { n += x; }, None => { } } }
+    Print("{n} {a} {b.Len()}");
+    Print("{b.Get(5000)} {PersistentList.FromArray(["a", "b"])}");
+    var m = PersistentMap<String, I64>.New();
+    for i in 0..<3000 { edit m.Set("k{i}", i); }
+    let antes = m;
+    for i in 0..<3000 { if i % 3 != 0 { Drop(edit m.Remove("k{i}")); } }
+    edit m.Set("k0", 77);
+    Print("{m.Len()} {antes.Len()} {m.Get("k0")} {antes.Get("k0")} {m.Get("k1")} {antes.Get("k1")}");
+    var t = 0;
+    var otro = PersistentMap<String, I64>.New();
+    for e in antes.Entries() { t += e.Value; edit otro.Set(e.Key, e.Value); }
+    Print("{t} {otro == antes} {m == antes} {edit m.Remove("nada")}");
+}

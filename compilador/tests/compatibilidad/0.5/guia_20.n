@@ -1,0 +1,23 @@
+use std.persistent.{History, PersistentList};
+
+struct Documento {
+    titulo: String;
+    parrafos: PersistentList<String>;
+}
+
+fn Main() {
+    var doc = Documento("Carta", PersistentList.FromArray(["Hola", "Adiós"]));
+    var historial = History<Documento>.New(maxVersions: 100);
+    edit historial.Push(doc);
+    edit doc.parrafos.Set(0, "Buenos días");
+    edit historial.Push(doc);
+    match edit historial.Undo() {
+        Some(anterior) => {
+            Print("{anterior.parrafos} {doc.parrafos}");
+        },
+        None => {
+            Print("no hay nada que deshacer");
+        }
+    }
+    Print("{historial.CanUndo()} {historial.CanRedo()}");
+}

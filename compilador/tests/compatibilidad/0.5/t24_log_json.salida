@@ -1,0 +1,6 @@
+codigo 0
+{"level":"info","message":"hola \"tú\"\n","id":1,"pedido":{"id":7,"cosas":["pan"]},"raro":"inf"}
+info
+{"level":"warn","message":"choca","_message":"uno","_level":"dos","__level":"tres"}
+warn
+--- errores

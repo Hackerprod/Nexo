@@ -1,0 +1,24 @@
+use std.app;
+use std.json;
+
+@derive(Format, JsonEncode, JsonDecode)
+struct Libro {
+    titulo: String;
+    paginas: U16;
+    editorial: Option<String>;
+}
+
+fn Main() -> Result<(), app.Error> {
+    let libros = json.Decode<Array<Libro>>("[{{\"titulo\": \"Rayuela\", \"paginas\": 600}}]")?;
+    Print(libros[0].titulo);
+    Print(json.Encode(libros)?);
+    match json.Decode<Array<Libro>>("[{{\"titulo\": \"Rayuela\", \"paginas\": \"muchas\"}}]") {
+        Ok(_) => {},
+        Err(e) => {
+            Print(app.Report(e));
+        }
+    }
+    let dato = json.Parse("{{\"autor\": {{\"nombre\": \"Julio\"}}}}")?;
+    Print(dato.Get("autor").Get("nombre").AsText().Or("anónimo"));
+    return Ok(());
+}

@@ -1,0 +1,4 @@
+codigo 101
+antes
+--- errores
+fallo: log: no se pudo escribir en `no/existe/registro.txt`: no existe el archivo o la carpeta: no/existe/registro.txt (-9201) en t24_log_parar.n:9:10

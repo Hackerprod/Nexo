@@ -1,94 +1,85 @@
 # Novedades de Nexo
 
-## Siguiente versión (en preparación)
+## 0.6
 
-Varias cosas a la vez, letras, datos que no son texto, bits, y listas y mapas con menos código.
+Varias cosas a la vez, HTTPS, letras, datos que no son texto y programas de cien mil líneas. Todo lo que la 0.5 aceptaba sigue
+compilando y da lo mismo, salvo lo de «Cambia».
 
 **Cambia**
 
 - Se rechaza dar en la misma llamada algo con `edit` y una función escrita ahí mismo que lo lee:
-  `Cambiar(edit xs, fn() { Print(xs); })`. Leía la lista mientras otro la cambiaba, y podía leer memoria ya soltada. Guarda
-  antes una copia de lo que necesite.
+  `Cambiar(edit xs, fn() { Print(xs); })`. Leía la lista mientras otro la cambiaba, y podía leer memoria ya soltada.
+  Arreglo: guarda antes una copia de lo que la función necesite.
+- `move f(…)` entrega la closure `f`, y después ya no se puede usar. Antes ese `move` no hacía nada. Arreglo: quítalo si la
+  llamas otra vez.
 - Si tu programa añade con `extend` a una lista, un texto, un entero o un mapa un método que ahora trae la biblioteca (`Map`,
   `Filter`, `SortBy`, `Graphemes`, `ToBytes`, `Edit`, `EditOr`, `View`…), gana el de la biblioteca, como con los que ya
-  había. Cambia el nombre del tuyo.
-- `move f(…)` entrega la closure `f`: después ya no se puede usar. Antes ese `move` no hacía nada; quítalo si la llamas otra vez.
-- Tres programas que leían memoria ya soltada se rechazan: una tarea que usa algo que acaba antes que su región, si el trabajo
-  pasó por otra variable o por una closure; y cambiar una lista mientras la usa el trabajo de una función `async` guardada en
-  una variable. El error dice qué variable es y cuánto tiene que durar.
-- `fs.ListDir` da el error -9211, y no el del contenido de un archivo, si un nombre de la carpeta no es texto.
-- `std.core` es de la biblioteca. Un archivo tuyo que se llame igual sigue siendo tuyo.
-- El servidor ya no corta la conexión después de cada respuesta, salvo que se lo pidan con `Connection: close`. Un cliente
-  hecho a mano que leía hasta el corte tiene que mandarlo, o mirar `Content-Length`.
-- Hay dos módulos nuevos, `std.task` y `std.tls`. Un archivo tuyo que se llame igual sigue siendo tuyo.
-- `http.Get("https://…")` ya no da el error -9603: hace la petición.
+  había. Arreglo: cambia el nombre del tuyo.
+- El servidor ya no corta la conexión después de cada respuesta, salvo que se lo pidan con `Connection: close`. Arreglo, en un
+  cliente hecho a mano que leía hasta el corte: manda esa cabecera, o mira `Content-Length`.
+- `http.Get("https://…")` ya no da el error -9603: hace la petición. No hay que cambiar nada, salvo que contaras con ese error.
+- `fs.ListDir` da el error -9211, y no el del contenido de un archivo, si un nombre de la carpeta no es texto. Arreglo: mira
+  ese número, o usa `fs.Path`, que lleva cualquier nombre.
+- Un tipo que llevaría dentro más de cien mil campos es un error, `NX-E0003`. Antes el compilador se quedaba colgado. Arreglo:
+  guarda parte de él en una lista.
+- Hay tres módulos nuevos, `std.core`, `std.task` y `std.tls`. Un archivo tuyo que se llame igual sigue siendo tuyo.
 
-**Concurrencia y red**
+**Varias cosas a la vez**
 
-- **Varias cosas a la vez.** `async fn` y `await`, y tareas que se lanzan en una región con `r.Spawn(…)`: al salir de ella
-  ninguna queda suelta, y lo que tenían se cierra. Se pueden cancelar y poner un tiempo límite. El compilador rechaza que
-  dos tareas cambien lo mismo, también a través de una closure; para compartir hay `task.Mutex`, canales con sitio limitado y
-  actores. Con `executor: migrable`, las tareas de una región se reparten entre los procesadores. Está en `GUIA.md`, «Varias
-  cosas a la vez».
+- **Tareas.** `async fn` y `await`, y tareas que se lanzan en una región con `r.Spawn(…)`: al salir de ella ninguna queda
+  suelta, y lo que tenían se cierra. Se pueden cancelar y poner un tiempo límite. El compilador rechaza que dos tareas cambien
+  lo mismo, también a través de una closure; para compartir hay `task.Mutex`, canales con sitio limitado y actores. Con
+  `executor: migrable`, las tareas de una región se reparten entre los procesadores. Guía: «Varias cosas a la vez».
+- **Closures `async`.** `async fn [move datos](…) -> T { … }` escribe un trabajo donde se usa, también para lanzarlo como
+  tarea. Se llama una vez, con `move f(…)`.
+- **Métodos `async` en un `dyn`.** `await fuente.Leer()` con cualquier tipo que cumpla el trait.
 - **Pruebas `async`.** `nexo test` ejecuta también las `async fn TestAlgo()`.
-- **El servidor HTTP atiende muchas conexiones a la vez**, mantiene abierta la de quien pide varias cosas y se cierra bien: con
-  Ctrl+C o `server.Stopper()` deja acabar lo que está en curso y vuelve. Con `http.AttendAsync`, tu función puede esperar
-  a otro servidor mientras se contesta a los demás. Los programas que ya usaban `http.Serve` no hay que tocarlos.
+
+**Red**
+
 - **HTTPS.** `http.Get("https://…")` y las demás funciones, comprobando siempre quién contesta, y `edit server.Secure(identidad)?`
   para servirlo con tu certificado. El cifrado es el del sistema: Schannel en Windows y OpenSSL en Linux. `std.tls` lee los
   certificados, y `Secure` cifra también las conexiones de `std.net`. Guía: «HTTPS».
+- **El servidor HTTP atiende muchas conexiones a la vez**, mantiene abierta la de quien pide varias cosas y se cierra bien: con
+  Ctrl+C o `server.Stopper()` deja acabar lo que está en curso y vuelve. Con `http.AttendAsync`, tu función puede esperar
+  a otro servidor mientras se contesta a los demás. Los programas que ya usaban `http.Serve` no hay que tocarlos.
 - **HTTP por partes.** `http.AttendParts`, `http.Open` y `http.Upload` leen y escriben cuerpos a trozos, también de bytes, sin
   tenerlos enteros en memoria. En `std.net`, `Read` y `WriteBytes` hacen lo mismo sin HTTP.
-- **Rutas.** `req.Match(http.Method.Get, "/libros/:id")` da lo que hay en cada hueco.
+- **Rutas de un servidor.** `req.Match(http.Method.Get, "/libros/:id")` da lo que hay en cada hueco.
 
-- **Closures `async`.** `async fn [move datos](…) -> T { … }` escribe un trabajo donde se usa, también para lanzarlo como
-  tarea. Se llama una vez, con `move f(…)`. Guía: «Varias cosas a la vez».
-- **Métodos `async` en un `dyn`.** `await fuente.Leer()` con cualquier tipo que cumpla el trait.
+**Programas grandes y velocidad**
 
-**Funciones**
+- `nexo build --debug` compila un programa grande por partes, varias a la vez, y guarda lo ya compilado: tras un cambio solo se
+  vuelve a compilar lo que toca. Con cien mil líneas en Linux, de 36 segundos a 10 la primera vez y a 3 las siguientes. Está al
+  principio de la guía, y las medidas, en `medidas/escala.md`.
+- `nexo check` tarda menos de la mitad en un programa así, y una lista con decenas de miles de valores ya no lo atasca.
+- `--times`, con `nexo check` o `nexo build`, dice cuánto ha tardado cada parte y la memoria usada.
+- Recorrer una lista con un índice calculado, como `datos[i * n + j]`, es hasta tres veces más rápido, con las mismas
+  comprobaciones. Multiplicar matrices tarda ya lo mismo que en C.
+
+**Funciones, listas y mapas**
 
 - **Closures de un solo uso.** Una closure puede entregar con `move` lo que capturó: se llama con `move f(…)`, y quien la
   recibe la pide con `CallOnce`. Guía: «Funciones».
-
-**Texto y datos**
-
-- `texto.Graphemes()` da las letras de un texto, cada una como otro texto: `for letra in t.Graphemes()`. Un acento suelto, una
-  bandera o una familia de emojis van enteros, según Unicode 18. Guía: «Valores y texto».
-- `Bytes` guarda datos que no son texto, con todo lo de una lista. `ToBytes` y `ToText` pasan de uno a otro, y `fs.ReadBytes`,
-  `fs.WriteBytes` y `fs.AppendBytes` leen y escriben cualquier archivo.
-
-- **Rutas que no son texto.** `fs.Path` lleva cualquier nombre de archivo, también los que no son Unicode, con las funciones de
-  `std.fs` como métodos: `carpeta.ListDir()?`, `ruta.ReadBytes()?`. En `std.cli`, `args.Path("archivo")` y `cli.Paths()?`.
-  Guía: «Consola y archivos».
-
-**Números**
-
-- `n.TryU8()` convierte y da un error si no cabe, `n.WrappingU8()` da la vuelta y `n.SaturatingU8()` se queda en el límite,
-  entre todos los enteros. `core.U8(n)?` hace lo mismo que el primero. Guía: «Porciones, enteros y constantes».
-- `BitAnd`, `BitOr`, `BitXor`, `BitNot`, `ShiftLeft`, `ShiftRight`, `RotateLeft` y `RotateRight`, para enteros sin signo.
-
-**Listas y mapas**
-
 - `xs.Map(…)`, `xs.Filter(…)` y `edit xs.SortBy(…)`, que ordena por lo que dé una función, también lo que no se puede copiar,
   y con `descending: true` al revés. Guía: «Transformar, elegir y ordenar».
 - `edit m.Edit(clave, fn(v: edit) { … })` cambia un valor de un mapa donde está, sin copiarlo; `EditOr` lo añade antes si falta,
   y `View` lo mira. Guía: «Mapas».
 
-**Programas grandes**
+**Texto, archivos y números**
 
-- `nexo build --debug` compila un programa grande por partes, varias a la vez, y guarda lo ya compilado: tras un cambio solo se
-  vuelve a compilar lo que toca. Con cien mil líneas, de 49 segundos a 10 la primera vez y a 3 las siguientes. Está al
-  principio de la guía.
-- `nexo check` tarda menos de la mitad en un programa así, y una lista con decenas de miles de valores ya no lo atasca.
-- `--times`, con `nexo check` o `nexo build`, dice cuánto ha tardado cada parte y la memoria usada.
-- Un tipo que se dobla cada vez que se usa colgaba el compilador. Ahora es un error, `NX-E0003`, que dice cuál es.
+- `texto.Graphemes()` da las letras de un texto, cada una como otro texto: `for letra in t.Graphemes()`. Un acento suelto, una
+  bandera o una familia de emojis van enteros, según Unicode 18. Guía: «Valores y texto».
+- `Bytes` guarda datos que no son texto, con todo lo de una lista. `ToBytes` y `ToText` pasan de uno a otro, y `fs.ReadBytes`,
+  `fs.WriteBytes` y `fs.AppendBytes` leen y escriben cualquier archivo.
+- **Nombres de archivo que no son texto.** `fs.Path` lleva cualquiera, con las funciones de `std.fs` como métodos:
+  `carpeta.ListDir()?`, `ruta.ReadBytes()?`. En `std.cli`, `args.Path("archivo")` y `cli.Paths()?`. Guía: «Consola y archivos».
+- `n.TryU8()` convierte y da un error si no cabe, `n.WrappingU8()` da la vuelta y `n.SaturatingU8()` se queda en el límite,
+  entre todos los enteros. `core.U8(n)?` hace lo mismo que el primero. Guía: «Porciones, enteros y constantes».
+- `BitAnd`, `BitOr`, `BitXor`, `BitNot`, `ShiftLeft`, `ShiftRight`, `RotateLeft` y `RotateRight`, para enteros sin signo.
 
-**Velocidad**
-
-- Recorrer una lista con un índice calculado, como `datos[i * n + j]`, es hasta tres veces más rápido, con las mismas
-  comprobaciones. Multiplicar matrices tarda ya lo mismo que en C.
-
-Hay un ejemplo nuevo, `sha256.n`, y otros cuatro usan lo de arriba: `registros.n` tiene 137 líneas menos.
+Hay dos ejemplos nuevos, `sha256.n` y `particulas.n`, que reparte un cálculo entre procesadores. Otros cuatro usan lo de arriba:
+`registros.n` tiene 137 líneas menos.
 
 ## 0.5
 

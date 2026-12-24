@@ -1,0 +1,42 @@
+trait Escala {
+    fn Por(self: view, factor: view I64, resto: view I64 = 1) -> I64;
+    fn Doble(self: view) -> I64 {
+        return self.Por(resto: 5, factor: 2);
+    }
+}
+
+struct A {
+    n: I64;
+}
+
+struct B {
+    n: I64;
+}
+
+impl Escala for A {
+    fn Por(self: view, k: view I64, mas: view I64) -> I64 {
+        return self.n * k + mas;
+    }
+}
+
+impl Escala for B {
+    fn Por(self: view, resto: view I64, factor: view I64 = 100) -> I64 {
+        return self.n * resto - factor;
+    }
+}
+
+fn F<T: Escala>(x: view T) -> I64 {
+    return x.Por(resto: 3, factor: 10) + x.Por(4) + x.Doble();
+}
+
+fn G<T: Escala>(x: view T) -> I64 {
+    return Escala.Por(x, resto: 3, factor: 10);
+}
+
+fn Main() {
+    Print(F(A(1)));
+    Print(F(B(1)));
+    Print(G(A(1)));
+    Print(A(1).Por(mas: 2, k: 3));
+    Print(B(1).Por(1));
+}

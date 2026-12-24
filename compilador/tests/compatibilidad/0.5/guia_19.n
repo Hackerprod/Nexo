@@ -1,0 +1,28 @@
+use std.arena;
+use std.arena.{Arena, Id, IdMap};
+
+struct Pieza {
+    nombre: String;
+    padre: Option<Id<Pieza>>;
+    hijos: Array<Id<Pieza>>;
+}
+
+fn Enlazar(p: edit Pieza, ids: view IdMap<Pieza>) {
+    ids.Relink(edit p.padre);
+    ids.RelinkAll(edit p.hijos);
+}
+
+fn Main() {
+    var a = arena.New<Pieza>();
+    let casa = edit a.Insert(Pieza("casa", None, []));
+    let mesa = edit a.Insert(Pieza("mesa", Some(casa), []));
+    let ids = a.NewIds();
+    let b = a.CloneAs(ids, Enlazar);
+    Print("{b.Len()} {b.Has(mesa)}");
+    match ids.Of(mesa) {
+        Some(copia) => {
+            Print("{b.Has(copia)} {a.Has(copia)}");
+        },
+        None => {}
+    }
+}

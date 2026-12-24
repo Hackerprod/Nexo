@@ -1,0 +1,29 @@
+fn Repetir(texto: view String, veces: view I64 = 2) -> String {
+    return texto.Repeat(veces);
+}
+
+fn Contar<F: Call(view I64) -> Bool>(xs: view Array<I64>, vale: view F) -> I64 {
+    var n = 0;
+    for x in xs {
+        if vale(x) {
+            n += 1;
+        }
+    }
+    return n;
+}
+
+fn Main() {
+    Print("{Repetir("a")} {Repetir("b", veces: 3)}");
+    let tope = 2;
+    Print(Contar([1, 2, 3, 4], fn(x: view I64) -> Bool {
+        return x > tope;
+    }));
+    var total = 0;
+    let sumar = fn [edit total](x: view I64) {
+        total += x;
+    };
+    edit sumar(5);
+    edit sumar(6);
+    Drop(sumar);
+    Print(total);
+}

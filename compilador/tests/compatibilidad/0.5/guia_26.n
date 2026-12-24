@@ -1,0 +1,31 @@
+use std.json;
+
+struct Edad {
+    valor: I64;
+}
+
+impl json.JsonDecode for Edad {
+    fn FromJson(value: view json.Json) -> Result<Edad, json.DecodeError> {
+        let valor = I64.FromJson(value)?;
+        if valor < 0 {
+            return Err(json.Wrong("una edad no puede ser {valor}"));
+        }
+        return Ok(Edad(valor));
+    }
+}
+
+fn Main() {
+    match json.Parse("{{\"ana\": -3}}") {
+        Ok(dato) => {
+            match json.Take<Edad>(dato, "ana") {
+                Ok(x) => {
+                    Print(x.valor);
+                },
+                Err(e) => {
+                    Print(e.Text());
+                }
+            }
+        },
+        Err(_) => {}
+    }
+}

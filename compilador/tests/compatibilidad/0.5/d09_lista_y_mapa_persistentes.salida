@@ -1,0 +1,8 @@
+codigo 0
+-1 1234 7 0 5000 4999
+12497500 false true
+12496272 [] 5000
+None [a, b]
+1000 3000 Some(77) Some(0) None Some(1)
+4498500 true false None
+--- errores

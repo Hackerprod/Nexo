@@ -1,0 +1,9 @@
+codigo 0
+true Doc(titulo: uno, lineas: [x, y])
+Doc(titulo: dos, lineas: [x, y, z]) Doc(titulo: uno, lineas: [x, y]) false
+uno 2
+15 111
+15
+[1, 2] a
+true 7
+--- errores

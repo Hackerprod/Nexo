@@ -1,0 +1,5 @@
+codigo 2
+--- errores
+error: sobra `Luis`
+uso: saluda <nombre>
+Más ayuda: saluda --help
