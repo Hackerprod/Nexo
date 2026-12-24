@@ -4,9 +4,9 @@
 //! comprueba, también en un ejecutable optimizado: meter un valor donde ya hay uno, sacarlo o mirarlo donde no lo hay
 //! y devolver un bloque con valores dentro son fallos. Aquí está lo que ven los dos motores; el C es `rt/nx_raw.h`.
 use crate::ir::RawOp;
-use std::cell::Cell;
 use std::ops::{Deref, DerefMut};
 use std::ptr::NonNull;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 /// La operación que hay detrás de una función `@extern` de `std/mem.n`.
 pub fn op(name: &str) -> Option<RawOp> {
@@ -97,8 +97,8 @@ impl<V> Loose<V> {
 }
 
 /// `hold` ocupa la misma memoria que ocuparía en un ejecutable, así que se acaba a la vez.
-pub struct Inner<V> { slots: Vec<V>, live: Vec<bool>, count: i64, pub cap: i64, pub source: i64, lead: Cell<usize>, hold: Vec<u8> }
-impl<V> Default for Inner<V> { fn default() -> Self { Inner { slots: vec![], live: vec![], count: 0, cap: 0, source: 0, lead: Cell::new(0), hold: vec![] } } }
+pub struct Inner<V> { slots: Vec<V>, live: Vec<bool>, count: i64, pub cap: i64, pub source: i64, lead: AtomicUsize, hold: Vec<u8> }
+impl<V> Default for Inner<V> { fn default() -> Self { Inner { slots: vec![], live: vec![], count: 0, cap: 0, source: 0, lead: AtomicUsize::new(0), hold: vec![] } } }
 
 impl<V: Default> Inner<V> {
     /// Sitio para `cap` valores de `each` bytes. `false`: no lo hay.
@@ -121,9 +121,9 @@ impl<V: Default> Inner<V> {
     pub fn is_live(&self, i: i64) -> bool { usize::try_from(i).ok().and_then(|i| self.live.get(i)) == Some(&true) }
     /// Cuántos sitios con valor hay seguidos desde el primero.
     pub fn filled(&self) -> i64 {
-        let mut n = self.lead.get();
+        let mut n = self.lead.load(Relaxed);
         while self.live.get(n) == Some(&true) { n += 1; }
-        self.lead.set(n);
+        self.lead.store(n, Relaxed);
         n as i64
     }
     pub fn count(&self) -> i64 { self.count }
@@ -146,7 +146,8 @@ impl<V: Default> Inner<V> {
         let k = i as usize;
         self.live[k] = false;
         self.count -= 1;
-        self.lead.set(self.lead.get().min(k));
+        let lead = self.lead.get_mut();
+        *lead = (*lead).min(k);
         Ok(std::mem::take(&mut self.slots[k]))
     }
     /// ¿Tienen valor todos los sitios de `a` a `z`, sin incluirlo?

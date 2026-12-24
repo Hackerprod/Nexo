@@ -407,6 +407,8 @@ pub struct Program {
     pub links: Vec<Link>,
     /// (nombre, texto) por índice de `Loc::file`.
     pub files: Vec<(String, String)>,
+    /// Reparte tareas entre varios hilos.
+    pub threads: bool,
 }
 
 /// Función de C ya con tipos concretos.

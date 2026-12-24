@@ -1,7 +1,7 @@
 //! Schannel. `rt/nx_tls.h` explica cada paso.
 use super::*;
 use std::ptr::{null, null_mut};
-use std::rc::Rc;
+use std::sync::Arc;
 
 type Handle = [usize; 2];
 #[repr(C)]
@@ -130,7 +130,7 @@ impl Drop for Cert { fn drop(&mut self) { if let Ok(l) = ssl() { unsafe { (l.cry
 
 /// El certificado de un puerto y su clave. Lo comparten sus conexiones.
 #[derive(Clone)]
-pub struct Keys(Rc<Secret>);
+pub struct Keys(Arc<Secret>);
 struct Secret { credentials: Option<Handle>, cert: Cert, _store: Store, provider: usize, key: usize }
 impl Drop for Secret {
     fn drop(&mut self) {
@@ -185,7 +185,7 @@ impl Keys {
         }
         s.credentials = credentials(l, Some(s.cert.0));
         if s.credentials.is_none() { return Err(code::BAD_IDENTITY); }
-        Ok(Self(Rc::new(s)))
+        Ok(Self(Arc::new(s)))
     }
 }
 

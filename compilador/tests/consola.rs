@@ -1,20 +1,19 @@
 //! `nexo repl`. Lo principal: escribir un programa sentencia a sentencia da lo mismo que ejecutarlo.
 use nexo::{check, interp, parse, repl, rt::Host, session::Session};
-use std::cell::RefCell;
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 /// Las dos salidas juntas, en el orden en que se escriben.
 #[derive(Clone, Default)]
-struct Screen(Rc<RefCell<Vec<u8>>>);
+struct Screen(Arc<Mutex<Vec<u8>>>);
 impl Write for Screen {
-    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> { self.0.borrow_mut().extend(b); Ok(b.len()) }
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> { self.0.lock().unwrap().extend(b); Ok(b.len()) }
     fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
 }
 impl Screen {
     fn host(&self, input: Vec<u8>) -> Host { Host::with_streams(Box::new(Cursor::new(input)), Box::new(self.clone()), Box::new(self.clone()), vec![]) }
-    fn text(&self) -> String { String::from_utf8_lossy(&self.0.borrow()).into_owned() }
+    fn text(&self) -> String { String::from_utf8_lossy(&self.0.lock().unwrap()).into_owned() }
 }
 /// Lo que se ve en la pantalla al escribir `input`, con lo escrito incluido y sin el saludo.
 fn talk(input: &str) -> String {

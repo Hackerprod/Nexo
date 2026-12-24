@@ -44,11 +44,12 @@ pub struct Group { ids: List<I64>; }
 @extern("task_end") fn RawEnd(id: view I64, state: view I64);
 @extern("task_stop") fn RawStop(id: view I64);
 @extern("task_stopped") fn RawStopped(id: view I64) -> Bool;
-// Con varios hilos: ¿hace falta otro?, darle su trabajo, mandar una tarea, y esperar a que la deje quien la hace.
+// Con varios hilos: ¿hace falta otro?, darle su trabajo y mandar una tarea. `RawSettle` espera a que la deje quien la hace; si
+// mientras tanto hay que soltar otra que ya está parada, da cuál.
 @extern("task_short") fn RawShort() -> Bool;
 @extern("task_hire") fn RawHire(id: view I64);
 @extern("task_send") fn RawSend(id: view I64);
-@extern("task_settle") fn RawSettle(id: view I64);
+@extern("task_settle") fn RawSettle(id: view I64) -> I64;
 // La que avanza ahora espera a que `id` acabe.
 @extern("task_watch") fn RawWatch(id: view I64);
 @extern("task_wake") fn RawWake(id: view I64);
@@ -150,6 +151,19 @@ impl<T, R: memory.Region> Resource for TaskHandle<T, R> {
     fn Close(self: edit) { if self.id != 0 { RawStop(self.id); } }
 }
 
+// Espera a que otro hilo deje esta tarea. Él puede estar esperando a que este deje una suya, así que mientras se atienden.
+fn Settle(id: view I64) {
+    while true {
+        let other = RawSettle(id);
+        if other == 0 { return; }
+        let work = RawFetch<()>(other);
+        let before = RawEnter(other);
+        Drop(work);
+        RawEnter(before);
+        RawEnd(other, 3);
+    }
+}
+
 // Al salir de una región: primero se pide a todas que acaben y luego se suelta lo que tenía cada una,
 // de la última a la primera.
 impl Resource for Group {
@@ -159,7 +173,7 @@ impl Resource for Group {
         while Len(self.ids) > 0 {
             match Pop(edit self.ids) {
                 None => {},
-                Some(id) => { RawSettle(id); Drop(RawFetch<()>(id)); RawFree(id); }
+                Some(id) => { Settle(id); Drop(RawFetch<()>(id)); RawFree(id); }
             }
         }
     }

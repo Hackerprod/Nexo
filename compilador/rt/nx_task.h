@@ -15,7 +15,7 @@ typedef struct {
   nx_i64 fd, due, watcher, alarm; nx_level* level; nx_future* work;
   struct nx_far* away; nx_bool sent; /* `far` es de windows.h. Con varios hilos: la hace otro (`sent`), o es de otro */
 } nx_task;
-static NX_LOCAL struct { nx_task* slots; nx_i64 n, c; nx_i64s spare; nx_level *top, *base; nx_i64 home; void (*doze)(nx_i64 ms); void (*leave)(void); } nx_tk;
+static NX_LOCAL struct { nx_task* slots; nx_i64 n, c; nx_i64s spare; nx_level *top, *base; nx_i64 home; nx_i64s quits; void (*doze)(nx_i64 ms); void (*leave)(void); } nx_tk; /* `quits`: paradas por otro hilo sin haber acabado; solo falta soltar lo que tienen */
 /* Un número de tarea: su edad, de quién es (0, el hilo del programa) y su sitio. */
 #define NX_HOME_OF(id) ((id) >> 24 & 0xFF)
 #define NX_PLACE_OF(id) (((id) & 0xFFFFFF) - 1)
@@ -24,6 +24,7 @@ static void nx_far_post(nx_i64 home, int what, nx_i64 id, struct nx_far* away, n
 static void nx_far_finish(nx_task* t);
 static void nx_far_read(void);
 static nx_bool nx_far_wait(nx_i64 ms);
+static nx_i64 nx_far_quit(void);
 static void nx_far_retire(void);
 #endif
 static nx_task* nx_task_slot(nx_i64 id) {
@@ -149,6 +150,7 @@ static nx_i64 nx_task_next(void) {
     nx_i64 w = -1;
 #ifdef NX_THREADS
     nx_far_read();
+    { nx_i64 id = nx_far_quit(); if (id) return id; }
 #endif
     while (v->waiting) {
       nx_i64 id = v->line[v->first]; nx_task* t = nx_task_slot(id);
@@ -220,11 +222,8 @@ static void nx_far_read(void) {
     case NX_DO:
       f->id = nx_task_new_in(nx_tk.base); t = nx_task_slot(f->id);
       t->away = f; t->work = p->work; NX_ADD(&f->refs, 1); nx_task_wake(f->id); break;
-    case NX_STOP: /* parada como está, se suelta aquí mismo; si está en marcha, lo verá al esperar */
-      if ((t = nx_task_slot(f->id)) != 0 && t->state == 1) {
-        nx_future* w = t->work; t->stop = 1; t->work = 0;
-        if (w) { w->drop(w); nx_task_end(f->id, 3); }
-      }
+    case NX_STOP: /* quieta, se suelta en cuanto se pueda; si está en marcha, lo verá al esperar */
+      if ((t = nx_task_slot(f->id)) != 0 && t->state == 1) { t->stop = 1; nx_i64s_push(&nx_tk.quits, f->id); }
       break;
     case NX_DONE:
       if ((t = nx_task_slot(f->receipt)) != 0) t->work = p->work; else if (p->work) p->work->drop(p->work);
@@ -235,6 +234,11 @@ static void nx_far_read(void) {
     if (f) nx_far_leave(f);
     nx_free(p);
   }
+}
+/* Una que otro hilo ha pedido parar, y que está quieta. */
+static nx_i64 nx_far_quit(void) {
+  while (nx_tk.quits.n) { nx_i64 id = nx_tk.quits.p[--nx_tk.quits.n]; nx_task* t = nx_task_slot(id); if (t && t->state == 1 && t->work) return id; }
+  return 0;
 }
 /* Quien la hizo devuelve el trabajo, con el resultado dentro. */
 static void nx_far_finish(nx_task* t) {
@@ -283,7 +287,7 @@ static void nx_far_work(nx_i64 home) {
   nx_tk.home = home; nx_task_open();
   b->run(b); b->drop(b);
   nx_task_close(); nx_out_flush();
-  nx_free(nx_tk.slots); nx_free(nx_tk.spare.p); nx_str_drop(&nx_last.detail);
+  nx_free(nx_tk.slots); nx_free(nx_tk.spare.p); nx_free(nx_tk.quits.p); nx_str_drop(&nx_last.detail);
   if (nx_tk.leave) nx_tk.leave();
 }
 #ifdef _WIN32
@@ -336,11 +340,18 @@ static void nx_task_send(nx_i64 id) {
   w = t->work; t->work = 0; t->away = f; t->sent = 1;
   nx_far_post(to, NX_DO, 0, f, w, 0);
 }
-/* Al salir de la región: una que hace otro hilo no se suelta hasta que él la deja. */
-static void nx_task_settle(nx_i64 id) {
-  nx_task* t;
+/* Al salir de la región: una que hace otro hilo no se suelta hasta que él la deja. Si mientras hay que soltar otra parada, da
+ * cuál y se vuelve a llamar: dos hilos se pueden estar esperando el uno al otro. 0: ya está. */
+static nx_i64 nx_task_settle(nx_i64 id) {
+  nx_task* t; nx_i64 other;
   nx_out_flush();
-  while ((t = nx_task_slot(id)) != 0 && t->sent && t->state == 1) { nx_far_read(); if ((t = nx_task_slot(id)) != 0 && t->state == 1 && !nx_far_wait(-1)) break; }
+  while ((t = nx_task_slot(id)) != 0 && t->sent && t->state == 1) {
+    nx_far_read();
+    if ((t = nx_task_slot(id)) == 0 || t->state != 1) break;
+    if ((other = nx_far_quit()) != 0) return other;
+    if (!nx_far_wait(-1)) break;
+  }
+  return 0;
 }
 /* Acaba el último `task.Run` del programa: los hilos ya no tienen nada, y se van. */
 static void nx_far_retire(void) {
@@ -357,13 +368,13 @@ static void nx_far_retire(void) {
   }
   nx_far_read();
   NX_ADD(&nx_home_n, -nx_home_n); nx_home_idle = 0;
-  nx_free(nx_tk.slots); nx_free(nx_tk.spare.p); nx_tk.slots = 0; nx_tk.n = nx_tk.c = 0; memset(&nx_tk.spare, 0, sizeof nx_tk.spare);
+  nx_free(nx_tk.slots); nx_free(nx_tk.spare.p); nx_tk.slots = 0; nx_tk.n = nx_tk.c = 0; memset(&nx_tk.spare, 0, sizeof nx_tk.spare); nx_free(nx_tk.quits.p); memset(&nx_tk.quits, 0, sizeof nx_tk.quits);
   if (nx_tk.leave) nx_tk.leave();
 }
 #else
 static nx_bool nx_task_short(void) { return 0; }
 static void nx_task_hire(nx_i64 id) { (void)id; }
 static void nx_task_send(nx_i64 id) { nx_task_wake(id); }
-static void nx_task_settle(nx_i64 id) { (void)id; }
+static nx_i64 nx_task_settle(nx_i64 id) { (void)id; return 0; }
 #endif
 #endif

@@ -457,7 +457,7 @@ impl Checker {
         let types = self.lower_types();
         let c = self;
         let list: Vec<_> = c.consts.iter().filter_map(|k| Some(crate::constants::Pending { func: k.func?, name: k.name.clone(), file: c.modules[k.module].file, at: k.at, value: k.value.span })).collect();
-        let mut p = ir::Program { types, funcs: c.funcs.into_iter().map(Option::unwrap).collect(), main: main.unwrap_or(0), report, foreign: c.foreign, links: c.links, files: c.files };
+        let mut p = ir::Program { types, funcs: c.funcs.into_iter().map(Option::unwrap).collect(), main: main.unwrap_or(0), report, foreign: c.foreign, links: c.links, files: c.files, threads: c.threads };
         let bad = crate::constants::evaluate(&mut p, &list);
         if !bad.is_empty() { return Err((p.files, bad)); }
         Ok(p)
