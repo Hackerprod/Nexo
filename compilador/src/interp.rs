@@ -269,7 +269,7 @@ impl<'p> Machine<'p, '_> {
     /// Las partes de un valor con su tipo. Lo que una closure presta es de otro.
     fn parts(&self, t: T, v: &mut V, f: &mut dyn FnMut(T, &mut V)) {
         match (v, self.def(t)) {
-            (V::A(items), TyDef::List(e)) => for v in items.iter_mut() { f(*e, v); },
+            (V::A(items), TyDef::List(e) | TyDef::Array(e, _)) => for v in items.iter_mut() { f(*e, v); },
             // SAFETY: nadie más mira dentro mientras se recorre.
             (V::C(x), TyDef::Shared(e)) => f(*e, unsafe { &mut *x.get() }),
             (V::C(x), TyDef::Common(e)) => f(*e, unsafe { &mut *child(&mut *x.get(), 0) }),
@@ -287,7 +287,7 @@ impl<'p> Machine<'p, '_> {
         seen.push(t);
         match self.def(t) {
             TyDef::Gen { .. } => true,
-            TyDef::List(e) | TyDef::Shared(e) | TyDef::Common(e) => self.holds_gen(*e, seen),
+            TyDef::List(e) | TyDef::Array(e, _) | TyDef::Shared(e) | TyDef::Common(e) => self.holds_gen(*e, seen),
             TyDef::Struct { fields, .. } => fields.iter().any(|f| self.holds_gen(f.1, seen)),
             TyDef::Enum { variants, .. } => variants.iter().flat_map(|v| &v.1).any(|t| self.holds_gen(*t, seen)),
             TyDef::Closure { caps, .. } => caps.iter().any(|c| c.1 == CapMode::Own && self.holds_gen(c.2, seen)),
@@ -373,7 +373,7 @@ impl<'p> Machine<'p, '_> {
             (V::I(x), TyDef::Int(k)) => Lit::Const(Const::Int(wide(*k, *x))),
             (V::F(x), _) => Lit::Const(Const::Float(*x)),
             (V::S(s), _) => { *left = left.checked_sub(s.len() / 16)?; Lit::Const(Const::Str(s.to_string())) }
-            (V::A(items), TyDef::List(e)) => Lit::List(list(items, &|_| *e, left)?),
+            (V::A(items), TyDef::List(e) | TyDef::Array(e, _)) => Lit::List(list(items, &|_| *e, left)?),
             (V::C(x), TyDef::Shared(e)) => Lit::Struct(vec![self.lit(shared(x), *e, left)?]),
             (V::G(items), _) => Lit::Struct(list(items, &|i| self.field(t, 0, i), left)?),
             (V::E(tag, items), _) => Lit::Enum(*tag, list(items, &|i| self.field(t, *tag, i), left)?),
@@ -523,6 +523,11 @@ impl<'p> Machine<'p, '_> {
                     if let TyDef::Common(e) = self.def(ty(d)) {
                         let v = V::G(Box::new([self.val(&f, func, &ops[0], *e), V::I(0)]));
                         set!(d, V::C(Rc::new(UnsafeCell::new(v))));
+                        continue;
+                    }
+                    if let TyDef::Array(e, n) = self.def(ty(d)) {
+                        let v = if ops.is_empty() { (0..*n).map(|_| V::Nil).collect() } else { ops.iter().map(|o| self.val(&f, func, o, *e)).collect() };
+                        set!(d, V::A(Box::new(v)));
                         continue;
                     }
                     let TyDef::Struct { fields, .. } = self.def(ty(d)) else { unreachable!("MakeStruct") };
@@ -811,7 +816,7 @@ impl<'p> Machine<'p, '_> {
                 (Proj::Field(0), TyDef::Regional(a)) => (child(v, 0), *a),
                 (Proj::Field(0), TyDef::Held(e) | TyDef::Common(e)) => { let V::C(x) = v else { unreachable!("Held") }; (child(unsafe { &mut *x.get() }, 0), *e) }
                 (Proj::Field(0), TyDef::Shared(e)) => { let V::C(x) = v else { unreachable!("Shared") }; (x.get(), *e) }
-                (Proj::Index(o) | Proj::At(o), TyDef::List(e)) => {
+                (Proj::Index(o) | Proj::At(o), TyDef::List(e) | TyDef::Array(e, _)) => {
                     let index = match o {
                         Opnd::Const(Const::Int(x)) => *x,
                         Opnd::Const(c) => unreachable!("índice {c:?}"),
@@ -925,7 +930,7 @@ impl<'p> Machine<'p, '_> {
             (V::S(a), V::S(b)) => a == b,
             (V::C(a), V::C(b)) => { let TyDef::Shared(e) = self.def(t) else { unreachable!() }; self.eq(*e, shared(a), shared(b)) }
             (V::A(a), V::A(b)) => {
-                let TyDef::List(e) = self.def(t) else { unreachable!() };
+                let (TyDef::List(e) | TyDef::Array(e, _)) = self.def(t) else { unreachable!() };
                 a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| self.eq(*e, a, b))
             }
             (V::G(a), V::G(b)) => a.iter().zip(b).enumerate().all(|(i, (a, b))| self.eq(self.field(t, 0, i), a, b)),
@@ -954,7 +959,7 @@ impl<'p> Machine<'p, '_> {
             (V::S(a), V::S(b)) => a.as_bytes().cmp(b.as_bytes()),
             (V::C(a), V::C(b)) => { let TyDef::Shared(e) = self.def(t) else { unreachable!() }; self.cmp(*e, shared(a), shared(b)) }
             (V::A(a), V::A(b)) => {
-                let TyDef::List(e) = self.def(t) else { unreachable!() };
+                let (TyDef::List(e) | TyDef::Array(e, _)) = self.def(t) else { unreachable!() };
                 a.iter().zip(b.iter()).map(|(a, b)| self.cmp(*e, a, b)).find(|o| o.is_ne()).unwrap_or_else(|| a.len().cmp(&b.len()))
             }
             (V::G(a), V::G(b)) => list(a, b, 0),
@@ -970,7 +975,7 @@ impl<'p> Machine<'p, '_> {
             V::S(s) => { s.bytes().for_each(|b| h.byte(b)); h.byte(0xFF) }
             V::C(x) => { let TyDef::Shared(e) = self.def(t) else { unreachable!() }; self.hash(*e, shared(x), h) }
             V::A(items) => {
-                let TyDef::List(e) = self.def(t) else { unreachable!() };
+                let (TyDef::List(e) | TyDef::Array(e, _)) = self.def(t) else { unreachable!() };
                 h.word(items.len() as u64);
                 items.iter().for_each(|v| self.hash(*e, v, h));
             }
@@ -991,7 +996,7 @@ impl<'p> Machine<'p, '_> {
             (V::F(x), _) => { let _ = write!(o, "{x:?}"); }
             (V::S(s), _) => o.push_str(s),
             (V::C(x), TyDef::Shared(e)) => self.format(*e, shared(x), o),
-            (V::A(items), TyDef::List(e)) => {
+            (V::A(items), TyDef::List(e) | TyDef::Array(e, _)) => {
                 o.push('[');
                 for (i, v) in items.iter().enumerate() { if i > 0 { o.push_str(", "); } self.format(*e, v, o); }
                 o.push(']');
@@ -1027,7 +1032,7 @@ impl<'p> Machine<'p, '_> {
         if !self.drops[t as usize] || !self.resources && !matches!(self.def(t), TyDef::Held(_)) { return; }
         match (v, self.def(t)) {
             (V::R(id, tag), TyDef::Resource(kind)) if id != 0 => rt::drop_resource(kind, id, tag, self.host),
-            (V::A(items), TyDef::List(e)) => for v in items.into_iter().rev() { self.drop(v, *e); },
+            (V::A(items), TyDef::List(e) | TyDef::Array(e, _)) => for v in items.into_iter().rev() { self.drop(v, *e); },
             (V::C(x), TyDef::Common(e)) => if let Some(x) = Rc::into_inner(x) && let V::G(parts) = x.into_inner() { for v in parts.into_iter().take(1) { self.drop(v, *e); } },
             (V::C(x), TyDef::Held(_)) => if let V::G(parts) = unsafe { &mut *x.get() } { parts[1] = V::I(0); },
             (V::C(x), TyDef::Shared(e)) => if let Some(x) = Rc::into_inner(x) { self.drop(x.into_inner(), *e); },

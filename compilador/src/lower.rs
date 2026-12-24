@@ -890,7 +890,7 @@ impl<'c> Lower<'c> {
         let v = self.list_in(v);
         let ty = v.ty;
         let mut pl = self.place(v);
-        if let Ty::List(e) = *self.c.types.get(ty) {
+        if let Some(e) = self.c.items(ty) {
             if edit { self.can_edit(&pl, iter.span)?; }
             self.borrows.push(Borrow { place: pl.clone(), excl: edit, why: "lo está recorriendo un `for`", owner: None });
             let i = self.tmp(I64);
@@ -900,8 +900,10 @@ impl<'c> Lower<'c> {
             // generador se para a mitad, y su marco no puede tener dos listas con lo mismo.
             let once = self.gen_item.is_none() && self.task.is_none() && self.session.is_none();
             if once {
-                let h = self.tmp(ty);
-                self.emit(Inst::Peek(h, pl));
+                // De un `Array` se guarda dónde está: copiar su cabecera sería copiarlo entero.
+                let whole = self.c.array_of(ty).is_some();
+                let h = self.local(ty, whole, None);
+                self.emit(if whole { Inst::Ref(h, pl) } else { Inst::Peek(h, pl) });
                 self.emit(Inst::Len(n, Place::local(h)));
                 pl = Place::local(h);
             }
@@ -1088,6 +1090,7 @@ impl<'c> Lower<'c> {
                 let Ty::Adt(a, args) = self.c.types.get(v.ty).clone() else {
                     return self.no_field(v.ty, n);
                 };
+                if self.c.items(v.ty).is_some() { return self.no_field(v.ty, n); }
                 let d = self.c.adts[a].decl.clone();
                 let AdtBody::Struct(fs) = &d.body else { return self.no_field(v.ty, n); };
                 let Some(i) = fs.iter().position(|f| f.name.name == n.name) else { return self.no_field(v.ty, n); };
@@ -1107,9 +1110,9 @@ impl<'c> Lower<'c> {
                 if v.ty == NEVER { return Ok(v); }
                 if self.regional(v.ty).is_some() { v = self.list_in(v); }
                 let tr = self.c.lang.index;
-                if !matches!(self.c.types.get(v.ty), Ty::List(_)) && !self.c.trait_args(v.ty, tr).is_empty() { return self.operate(tr, v, Some(i), e.span, e.span); }
-                if let (Ty::List(el), ExprKind::Range { lo, hi, inclusive }) = (self.c.types.get(v.ty).clone(), &i.kind) { return self.slice(v, el, lo, hi, *inclusive, e.span); }
-                let Ty::List(_) = *self.c.types.get(v.ty) else {
+                if self.c.items(v.ty).is_none() && !self.c.trait_args(v.ty, tr).is_empty() { return self.operate(tr, v, Some(i), e.span, e.span); }
+                if let (Some(el), ExprKind::Range { lo, hi, inclusive }) = (self.c.items(v.ty), &i.kind) { return self.slice(v, el, lo, hi, *inclusive, e.span); }
+                let Some(_) = self.c.items(v.ty) else {
                     let d = self.diag(b.span, "NX-E0102", format!("`{}` no se puede indexar", self.n(v.ty)));
                     return Err(if self.is_table(v.ty) || self.is_view(v.ty) { d.help("la fila `i` es `tabla.Row(i)`") } else if v.ty == STRING { d.help("`texto.Graphemes()` da la lista de sus letras, y `texto.SliceBytes(a, b)` corta contando bytes") } else { self.instead(d, v.ty, &[("Get", "su elemento es `x.Get(i)`, un `Option`")]) });
                 };
@@ -1126,7 +1129,7 @@ impl<'c> Lower<'c> {
     }
     /// El elemento `i` de la lista `v`.
     fn element(&mut self, v: Val, i: &Expr, snapshot: bool) -> Out<Val> {
-        let Ty::List(el) = *self.c.types.get(v.ty) else { unreachable!("lista") };
+        let Some(el) = self.c.items(v.ty) else { unreachable!("lista") };
         let temp = v.temp;
         let mut p = self.place(v);
         let iv = self.expr(i, Some(I64))?;
@@ -1144,7 +1147,7 @@ impl<'c> Lower<'c> {
     /// `xs[a..<b]`: una copia de esos elementos, o un fallo si alguno no existe.
     fn slice(&mut self, v: Val, el: T, lo: &Expr, hi: &Expr, inclusive: bool, s: Span) -> Out<Val> {
         if !self.c.copyable(el) { return self.err(s, "NX-E0201", format!("`{}` no se puede copiar, y una porción es una copia", self.n(el))).help2("recorre la lista con `for`, o saca los elementos con `Pop`"); }
-        let (t, mark) = (v.ty, self.borrows.len());
+        let (t, mark) = (self.c.list(el), self.borrows.len());
         let temp = v.temp;
         let p = self.place(v);
         if !temp { self.borrows.push(Borrow { place: p.clone(), excl: false, why: "se está leyendo una parte", owner: None }); }
@@ -1359,7 +1362,15 @@ impl<'c> Lower<'c> {
                 self.item_value(it, &ts, e, want)?
             }
             ExprKind::List(items) => {
-                let mut el = match want.map(|w| self.c.types.get(w).clone()) { Some(Ty::List(t)) => Some(t), _ => None };
+                let fixed = want.and_then(|w| Some((w, self.c.array_of(w)?)));
+                if let Some((w, (_, n))) = fixed {
+                    // Solo la biblioteca crea uno vacío, y lo llena enseguida.
+                    if items.is_empty() && self.c.from_library(self.module) { let l = self.owned_tmp(w); self.emit(Inst::MakeStruct(l, vec![])); return Ok(self.val(w, l)); }
+                    let name = self.n(w);
+                    let Some(n) = n else { return self.err(e.span, "NX-E0102", format!("aquí no se sabe cuántos elementos lleva `{name}`")).help2("créalo con `core.FillArray(valor)` o con `core.MakeArray(fn(i) { … })`"); };
+                    if n != items.len() as i128 { return self.err(e.span, "NX-E0102", format!("`{name}` lleva {n} y aquí hay {}", items.len())).help2("si son todos iguales: `core.FillArray(valor)`; si no se sabe cuántos son, es una `List`"); }
+                }
+                let mut el = match want.map(|w| self.c.types.get(w).clone()) { Some(Ty::List(t)) => Some(t), _ => fixed.map(|x| x.1.0) };
                 if el.is_none() {
                     // El primer elemento con tipo propio decide.
                     if items.is_empty() {
@@ -1381,10 +1392,10 @@ impl<'c> Lower<'c> {
                     if self.c.has_refs(v.ty) { return self.no_refs(v.ty, x.span, "una closure que presta variables no puede guardarse en una lista"); }
                     ops.push(self.held(v, i < last, x.span)?);
                 }
-                let t = self.c.list(el.unwrap_or(UNIT));
+                let t = match fixed { Some((w, _)) => w, None => self.c.list(el.unwrap_or(UNIT)) };
                 for o in &ops { self.release(o); }
                 let l = self.owned_tmp(t);
-                self.emit(Inst::MakeList(l, ops));
+                self.emit(if fixed.is_some() { Inst::MakeStruct(l, ops) } else { Inst::MakeList(l, ops) });
                 self.val(t, l)
             }
             ExprKind::Field(..) => {
@@ -2189,6 +2200,7 @@ impl<'c> Lower<'c> {
             }
             let d = self.diag(n.span, "NX-E1402", format!("`{}` no tiene un método `{}`", self.n(v.ty), n.name));
             let list = matches!(self.c.types.get(v.ty), Ty::List(_));
+            let fixed = self.c.array_of(v.ty);
             let mut all = self.c.methods_of(self.module, v.ty);
             if self.c.types.is_num(v.ty) { all.extend(self.number_methods(v.ty)); }
             return Err(match n.name.as_str() {
@@ -2204,6 +2216,7 @@ impl<'c> Lower<'c> {
                 "ToString" | "Text" | "Str" => d.help("dentro de un texto: `\"{x}\"`"),
                 "Find" | "Position" | "Search" if v.ty == STRING => d.help("`IndexOf` da `Some(posición)`, en bytes, o `None`"),
                 "Unwrap" | "UnwrapOr" | "OrElse" | "GetOrElse" | "Expect" | "Value" if all.iter().any(|x| x == "Or") => d.help("`x.Or(otro)` da un valor si falta, `x?` sale de la función y `match` mira los dos casos"),
+                "Push" | "Pop" | "Insert" | "RemoveAt" | "Clear" | "Add" | "Append" | "Remove" if let Some((e, _)) = fixed => d.help(format!("un `Array` tiene siempre los mismos elementos; lo que crece es una lista, `List<{}>`", self.n(e))),
                 "Add" | "Append" if list => d.help("añade uno con `edit xs.Push(x)`"),
                 "Extend" | "AddAll" | "Concat" if list => d.help("recorre la otra: `for x in ys { edit xs.Push(x); }`"),
                 "Insert" | "Put" | "Add" if all.iter().any(|x| x == "Entries") => d.help("es `edit m.Set(clave, valor)`"),

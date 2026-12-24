@@ -86,7 +86,7 @@ impl Lower<'_> {
         let Some(b) = bad else { return Ok(()) };
         // Un generador que se está recorriendo es solo de esta función.
         let t = self.c.place_ty(&self.locals, &b.place);
-        if b.why.ends_with("un `for`") && !matches!(self.c.types.get(t), Ty::List(_)) { return Ok(()); }
+        if b.why.ends_with("un `for`") && self.c.items(t).is_none() { return Ok(()); }
         let d = self.diag(s, "NX-E1204", format!("`{}` está prestado para cambiarlo y aquí se para {what}: {}", self.lname(b.place.base), b.why));
         Err(match b.owner { Some(_) => self.how_to_free(&b, d), None => d.help("acaba ese bloque antes de esperar") })
     }

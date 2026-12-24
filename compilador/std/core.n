@@ -16,3 +16,16 @@ pub fn U16(n: view I64) -> Result<U16, I64> { return n.TryU16(); }
 pub fn U32(n: view I64) -> Result<U32, I64> { return n.TryU32(); }
 // De 0 en adelante.
 pub fn U64(n: view I64) -> Result<U64, I64> { return n.TryU64(); }
+
+// Un `Array` con el mismo valor en todos sus sitios: `let ceros: Array<I64, length: 8> = core.FillArray(0);`.
+pub fn FillArray<T: Copy, length: I64>(value: view T) -> Array<T, length> {
+    var out: Array<T, length> = [];
+    for i in 0..<length { out[i] = value; }
+    return out;
+}
+// Un `Array` con lo que dé `make` para cada posición, desde 0.
+pub fn MakeArray<T, length: I64, F: CallMut(view I64) -> T>(make: move F) -> Array<T, length> {
+    var out: Array<T, length> = [];
+    for i in 0..<length { out[i] = edit make(i); }
+    return out;
+}

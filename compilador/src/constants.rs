@@ -84,6 +84,13 @@ impl Build<'_> {
     fn put(&mut self, v: &Lit, t: T) -> Opnd {
         let (tag, parts) = match v {
             Lit::Const(c) => return Opnd::Const(c.clone()),
+            Lit::List(items) if let TyDef::Array(e, _) = self.p.types[t as usize] => {
+                let ops: Vec<_> = items.iter().map(|x| self.put(x, e)).collect();
+                for o in &ops { self.free(o); }
+                let l = self.local(t);
+                self.code.push(Inst::MakeStruct(l, ops));
+                return Opnd::Local(l);
+            }
             Lit::List(items) => {
                 let TyDef::List(e) = self.p.types[t as usize] else { unreachable!() };
                 let l = self.local(t);

@@ -71,6 +71,8 @@ pub enum TyDef {
     String,
     /// Vector dinámico con valores en línea. La copia es profunda.
     List(T),
+    /// Tantos valores seguidos, dentro del propio valor. Lo crea `MakeStruct` con todos, o con ninguno: entonces nacen vacíos.
+    Array(T, u64),
     /// `close`: tiene limpieza propia, así que hay que saber si ya se entregó.
     Struct { name: String, fields: Vec<(String, T)>, close: bool },
     /// `Option` es {None, Some(T)} y `Result` es {Ok(T), Err(E)}: sin trato especial.
@@ -329,6 +331,7 @@ pub fn needs_drop(types: &[TyDef], t: T) -> bool {
         TyDef::Handle { close, .. } => close.is_some(),
         // Un array rompe los ciclos de tipos recursivos, así que esto siempre termina.
         TyDef::String | TyDef::List(_) | TyDef::Resource(_) | TyDef::Gen { .. } | TyDef::Region | TyDef::Regional(_) | TyDef::Shared(_) | TyDef::Future(_) | TyDef::Common(_) | TyDef::Held(_) => true,
+        TyDef::Array(e, _) => needs_drop(types, *e),
         TyDef::Struct { fields, close, .. } => *close || fields.iter().any(|(_, t)| needs_drop(types, *t)),
         TyDef::Enum { variants, close, .. } => {
             *close || variants.iter().any(|(_, p)| p.iter().any(|t| needs_drop(types, *t)))
@@ -353,6 +356,7 @@ pub fn layout(types: &[TyDef], t: T) -> (u64, u64) {
         TyDef::F32 => (4, 4),
         TyDef::F64 | TyDef::Gen { .. } | TyDef::Handle { .. } | TyDef::Region | TyDef::Shared(_) | TyDef::Future(_) | TyDef::Common(_) | TyDef::Held(_) => (8, 8),
         TyDef::String | TyDef::List(_) => (24, 8),
+        TyDef::Array(e, n) => { let (s, a) = layout(types, *e); (s * n.max(&1), a) }
         TyDef::Regional(_) => (32, 8),
         TyDef::Resource(_) => (16, 8),
         TyDef::Struct { fields, close, .. } => {

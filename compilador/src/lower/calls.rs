@@ -154,6 +154,10 @@ impl Lower<'_> {
     /// `Punto(1, 2)` o `Evento.Dato(3)`.
     pub(super) fn construct(&mut self, a: usize, v: usize, targs: Vec<T>, args: &[Arg], e: &Expr, want: Option<T>) -> Out<Val> {
         let (d, o, m) = (self.c.adts[a].decl.clone(), self.c.adts[a].owner, self.c.adts[a].module);
+        if [self.c.special.array, self.c.special.slice].contains(&Some(a)) {
+            let d = self.diag(e.span, "NX-E1308", format!("un `{}` no se construye con su nombre", d.name.name));
+            return Err(if Some(a) == self.c.special.array { d.help("escribe sus elementos, `let a: Array<I64, length: 2> = [1, 2]`, o usa `core.FillArray(valor)`") } else { d.help("sale de una lista o de un `Array`: `let s: Slice<I64> = xs[1..<4]`") });
+        }
         let n = d.generics.len();
         let mut sol: Vec<Option<T>> = targs.into_iter().map(Some).collect();
         if !sol.is_empty() && sol.len() != n { return self.err(e.span, "NX-E0102", format!("`{}` lleva {n} argumentos de tipo", d.name.name)); }
@@ -291,7 +295,7 @@ impl Lower<'_> {
                 let mut v = self.expr(&args[0].value, None)?;
                 if v.ty == NEVER { return Ok(v); }
                 if self.regional(v.ty).is_some() { v = self.list_in(v); }
-                if !matches!(self.c.types.get(v.ty), Ty::List(_)) {
+                if self.c.items(v.ty).is_none() {
                     let d = self.diag(args[0].value.span, "NX-E0102", format!("`Len` cuenta los elementos de una lista y hay `{}`", self.n(v.ty)));
                     return Err(if self.is_table(v.ty) || self.is_view(v.ty) { d.help("las filas de una tabla: `tabla.Len()`") } else if v.ty == STRING { d.help("el tamaño de un texto: `t.ByteLen()` en bytes o `t.ScalarLen()` en caracteres") } else { self.instead(d, v.ty, &[("Len", "su tamaño es `x.Len()`")]) });
                 }
@@ -323,7 +327,11 @@ impl Lower<'_> {
                     Some(l) => { let mut p = p; p.proj.push(Proj::Field(0)); (p, l) }
                     None => (p, t),
                 };
-                let Ty::List(el) = *self.c.types.get(t) else {
+                if n != "Swap" && let Some((e, _)) = self.c.array_of(t) {
+                    let (name, e) = (self.n(t), self.n(e));
+                    return self.err(args[0].value.span, "NX-E0102", format!("se esperaba `List<{e}>` y hay `{name}`, que tiene un tamaño fijo")).help2(&format!("si tiene que crecer, decláralo `List<{e}>`"));
+                }
+                let Some(el) = self.c.items(t) else {
                     let d = self.diag(args[0].value.span, "NX-E0102", format!("`{n}` actúa sobre una lista y hay `{}`", self.n(t)));
                     let help = format!("aquí se escribe `edit x.{n}(…)`");
                     return Err(if self.is_shared(t) { d.help("está compartido: cámbialo dentro de `with x.PrepareUnique() as v { … }`") } else { self.instead(d, t, &[(n, &help)]) });
