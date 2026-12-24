@@ -1,0 +1,14 @@
+// D12 A01 y A33. Llamar a una función `async` no hace nada todavía: soltarlo no ejecuta su cuerpo, pero sí
+// cierra lo que se le entregó.
+//> hecho el trabajo, sin empezar
+//> soltado
+//~ mock-resource:open:0:7
+//~ mock-resource:close:0:7
+async fn Decir(x: move MockResource) -> I64 { Print("nunca"); Inspect(x); return 1; }
+fn Main() {
+    let f = Decir(MockOpen(7));
+    Print("hecho el trabajo, sin empezar");
+    let g = move f;
+    Drop(g);
+    Print("soltado");
+}

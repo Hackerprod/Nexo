@@ -1,0 +1,36 @@
+// F5. Un actor es una tarea dueña de un estado: se le pide todo por un canal y contesta de uno en uno, en orden.
+//> Completed(Ok(true)) Completed(Ok(false))
+//> Some(35)
+//> Completed(35)
+use std.task
+
+enum Orden { Ingresar(I64), Retirar(I64, task.Channel<Bool>), Saldo(task.Channel<I64>) }
+fn Atender(saldo: edit I64, orden: move Orden) {
+    match move orden {
+        Orden.Ingresar(n) => { saldo += n; },
+        Orden.Retirar(n, respuesta) => { let hay = saldo >= n; if hay { saldo -= n; } Drop(respuesta.TrySend(hay)); },
+        Orden.Saldo(respuesta) => { Drop(respuesta.TrySend(saldo)); }
+    }
+}
+async fn Retirar(banco: view task.Channel<Orden>, n: view I64) -> Result<Bool, I64> {
+    let respuesta = task.NewChannel<Bool>(1);
+    await banco.Send(Orden.Retirar(n, respuesta))?;
+    return Ok((await respuesta.Receive()).Or(false));
+}
+async fn Programa() -> Result<(), I64> {
+    let banco = task.NewChannel<Orden>(8);
+    region r(capacity: 0) {
+        let actor = r.Spawn(task.Actor(100, banco, Atender));
+        let a = r.Spawn(Retirar(banco, 70));
+        let b = r.Spawn(Retirar(banco, 70));
+        Print("{await move a} {await move b}");
+        await banco.Send(Orden.Ingresar(5))?;
+        let respuesta = task.NewChannel<I64>(1);
+        await banco.Send(Orden.Saldo(respuesta))?;
+        Print(await respuesta.Receive());
+        banco.Close();
+        Print(await move actor);
+    }
+    return Ok(());
+}
+fn Main() -> Result<(), I64> { return task.Run(Programa()); }

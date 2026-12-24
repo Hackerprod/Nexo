@@ -1,0 +1,5 @@
+// T10, D12. Lo que usa una tarea dura al menos lo que su región.
+//! NX-E1205 `Leer(t)`
+async fn Leer(x: view String) -> I64 { return x.ByteLen(); }
+async fn Caso() { region r(capacity: 0) { var hs: Array<TaskHandle<I64>> = []; for i in 0..<3 { let t = "a{i}"; Push(edit hs, r.Spawn(Leer(t))); } } }
+fn Main() { }

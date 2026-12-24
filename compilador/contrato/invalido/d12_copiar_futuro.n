@@ -1,0 +1,4 @@
+// D12 A07. Un trabajo sin hacer no se copia.
+//! NX-E0201 `f`
+async fn Listo() -> I64 { return 1; }
+fn Main() { let f = Listo(); let copia = f; }

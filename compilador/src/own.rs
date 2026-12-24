@@ -164,6 +164,9 @@ pub fn effects_of(c: &mut Checker, locals: &[Local], i: &Inst, to: &mut Vec<Node
         Inst::MakeFuture(..) => ALLOC,
         Inst::Runs(f, waits) => { if let Some(f) = f { to.push(Node::Made(*f)); } (if f.is_some() { 0 } else { ANY }) | if *waits { SUSPEND } else { 0 } }
         Inst::Lock(..) => BLOCK,
+        Inst::Drop(p) if let Some(f) = left_open(c, locals, p) => { to.push(Node::Made(f)); 0 }
+        // El marco: lo que tenía se suelta antes, parte por parte.
+        Inst::Drop(p) if let Ty::Gen(f, _) = { let t = c.place_ty(locals, p); c.types.get(t).clone() } && c.funcs.get(f as usize).is_some_and(|f| f.as_ref().is_some_and(|f| f.task.is_some())) => 0,
         Inst::Drop(p) => { let t = c.place_ty(locals, p); closing(c, t, &mut vec![], to) }
         Inst::Call(_, g, _) => { to.push(Node::Made(*g)); 0 }
         // De una librería de C no se sabe nada.
@@ -180,6 +183,15 @@ pub fn effects_of(c: &mut Checker, locals: &[Local], i: &Inst, to: &mut Vec<Node
         }
         _ => 0,
     }
+}
+/// Al soltar el marco de una función `async`: lo que suelta el trabajo al que esperaba, si se sabe cuál es.
+pub fn left_open(c: &mut Checker, locals: &[Local], p: &Place) -> Option<crate::ir::F> {
+    let ([Proj::Field(i)], Ty::Gen(f, _)) = (p.proj.as_slice(), c.types.get(locals[p.base as usize].ty)) else { return None };
+    let func = c.funcs[*f as usize].as_ref()?;
+    let mut made = func.code.iter().filter_map(|x| match x { Inst::MakeFuture(l, g, _) if *l == *i => Some(*g), _ if x.dst() == Some(*i) => Some(crate::ir::F::MAX), _ => None });
+    let g = made.next()?;
+    if made.any(|x| x != g) { return None; }
+    c.funcs.get(g as usize)?.as_ref()?.task?.closer
 }
 /// Lo que puede pasar al cerrar un valor de tipo `t`.
 fn closing(c: &mut Checker, t: T, seen: &mut Vec<T>, to: &mut Vec<Node>) -> u8 {

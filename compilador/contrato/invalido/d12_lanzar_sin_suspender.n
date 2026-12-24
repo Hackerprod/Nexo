@@ -1,0 +1,5 @@
+// D12 A28. Al salir de la región se espera a sus tareas, y eso no cabe en `no_suspend`.
+//! NX-E0414 `no_suspend`
+async fn Listo() -> I64 { return 1; }
+async fn Caso() with no_suspend { region r(capacity: 0) { let h = r.Spawn(Listo()); return; } }
+fn Main() { }

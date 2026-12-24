@@ -1,0 +1,6 @@
+// F5. Si todas las tareas esperan y ninguna puede despertar a otra, el programa lo dice en vez de quedarse parado.
+//~ fallo: todas las tareas esperan algo y nadie puede despertarlas en d12_nadie_despierta.n:6:13
+//x 101
+use std.task
+async fn Programa() { let c = task.NewChannel<I64>(1); Print(await c.Receive()); }
+fn Main() { task.Run(Programa()); }

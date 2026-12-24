@@ -1,0 +1,5 @@
+// T06. Dos tareas no cambian el mismo valor.
+//! NX-E1105 `xs`
+async fn Sumar(x: edit Array<I64>) { Push(edit x, 1); }
+async fn Caso() { var xs: Array<I64> = []; region r(capacity: 0) { let a = r.Spawn(Sumar(edit xs)); let b = r.Spawn(Sumar(edit xs)); } }
+fn Main() { }

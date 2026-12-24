@@ -1,0 +1,4 @@
+// D12 A36. El contrato de una función `async` dice las cuatro operaciones.
+//! NX-E0417 `{ create(no_io) }`
+async fn Caso() -> I64 with { create(no_io) } { return 1; }
+fn Main() { }

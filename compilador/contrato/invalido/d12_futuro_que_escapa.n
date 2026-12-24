@@ -1,0 +1,5 @@
+// D12 A13. Un trabajo no sale de la función cuyas variables usa.
+//! NX-E1205 `Leer(x)`
+async fn Leer(x: view String) -> I64 { return x.ByteLen(); }
+fn Fabrica() -> Future<I64> { let x = "a"; return Leer(x); }
+fn Main() { }

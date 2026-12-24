@@ -1,0 +1,5 @@
+// D12. Un trabajo guardado no usa un valor que acaba con la sentencia.
+//! NX-E1205 `Leer("a{n}")`
+async fn Leer(x: view String) -> I64 { return x.ByteLen(); }
+async fn Caso(n: view I64) { let f = Leer("a{n}"); await move f; }
+fn Main() { }

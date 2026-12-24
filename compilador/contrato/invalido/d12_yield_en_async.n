@@ -1,0 +1,4 @@
+// D12 A15. Una función `async` no entrega valores con `yield`.
+//! NX-E1206 `yield 1;`
+async fn Caso() -> I64 { yield 1; return 1; }
+fn Main() { }

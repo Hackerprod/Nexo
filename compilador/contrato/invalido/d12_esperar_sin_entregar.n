@@ -1,0 +1,5 @@
+// D12 A34. `await` se queda con el trabajo: se entrega con `move`.
+//! NX-E0201 `f`
+async fn Listo() -> I64 { return 1; }
+async fn Caso() { let f = Listo(); await f; }
+fn Main() { }

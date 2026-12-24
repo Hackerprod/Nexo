@@ -1,0 +1,47 @@
+// F5, T24. Al pedir el cierre no entra nadie más, las peticiones en curso acaban y las conexiones que no piden nada se
+// cierran. Lo que pasa del tiempo de gracia se cancela, y lo que tenía se cierra.
+//> Completed(Ok())
+//> fuera: error -9503
+//> Completed(200 /corta)
+//> Completed(Ok(()))
+//> Completed(Ok())
+//> fuera: error -9503
+//> Completed(error -9505)
+//> Completed(Ok(()))
+//~ mock-resource:open:0:1
+//~ mock-resource:close:0:1
+//~ mock-resource:open:1:1
+//~ mock-resource:close:1:1
+use std.http
+use std.net
+use std.task
+
+async fn Lenta(req: move http.Request) -> Result<http.Response, I64> {
+    let x = MockOpen(1);
+    await task.Sleep(if req.Path == "/eterna" then 60000 else 400);
+    return Ok(http.Response(200, [], req.Path));
+}
+async fn Pedir(base: view String, ruta: view String) -> String {
+    match await http.GetAsync("{base}{ruta}") { Ok(r) => { return "{r.Status} {r.Body}"; }, Err(e) => { return "error {e}"; } }
+}
+async fn Callada(p: view I64) -> Result<String, I64> { var c = await net.Open("127.0.0.1:{p}")?; return await edit c.ReadAll(); }
+async fn Probar(ruta: view String, gracia: view I64) -> Result<(), I64> {
+    let server = http.Bind("127.0.0.1:0", graceMs: gracia)?;
+    let p = server.Port();
+    let base = "http://127.0.0.1:{p}";
+    let cierre = server.Stopper();
+    region r(capacity: 0) {
+        let s = r.Spawn(http.AttendAsync(move server, Lenta));
+        let callada = r.Spawn(Callada(p));
+        let a = r.Spawn(Pedir(base, ruta));
+        await task.Sleep(150);
+        cierre.Stop();
+        Print(await move callada);
+        Print("fuera: {await Pedir(base, "/tarde")}");
+        Print(await move a);
+        Print(await move s);
+    }
+    return Ok(());
+}
+async fn Programa() -> Result<(), I64> { await Probar("/corta", 5000)?; await Probar("/eterna", 100)?; return Ok(()); }
+fn Main() -> Result<(), I64> { return task.Run(Programa()); }

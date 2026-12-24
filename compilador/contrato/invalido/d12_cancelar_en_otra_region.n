@@ -1,0 +1,5 @@
+// D12 A35. Cada región cancela solo sus tareas.
+//! NX-E1212 `h`
+async fn Listo() -> I64 { return 1; }
+async fn Caso() { region r(capacity: 0) { let h = r.Spawn(Listo()); region s(capacity: 0) { s.RequestCancel(h); } let o = await move h; } }
+fn Main() { }

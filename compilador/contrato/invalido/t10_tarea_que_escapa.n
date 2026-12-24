@@ -1,0 +1,5 @@
+// T10, D12. Una tarea no sale de su región.
+//! NX-E1104 `b.Spawn(Listo())`
+async fn Listo() -> I64 { return 1; }
+async fn Caso() -> Array<I64> { region a(capacity: 0) { var hs: Array<TaskHandle<I64>> = []; region b(capacity: 0) { Push(edit hs, b.Spawn(Listo())); } } return []; }
+fn Main() { }

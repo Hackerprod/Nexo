@@ -1,0 +1,4 @@
+// D12 A41. Ni en una closure dentro de él.
+//! NX-E1213 `yield 1;`
+gen fn Caso() -> I64 { let f = fn []() { yield 1; }; yield 2; }
+fn Main() { }

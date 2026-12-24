@@ -1,0 +1,5 @@
+// T10, D12. Ni una tarea.
+//! NX-E1205 `Leer("a{n}")`
+async fn Leer(x: view String) -> I64 { return x.ByteLen(); }
+async fn Caso(n: view I64) { region r(capacity: 0) { let h = r.Spawn(Leer("a{n}")); await move h; } }
+fn Main() { }

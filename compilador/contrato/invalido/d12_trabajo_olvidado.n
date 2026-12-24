@@ -1,0 +1,5 @@
+// D12. Llamar a una función `async` y no hacer nada con ella es un error.
+//! NX-E0114 `Listo()`
+async fn Listo() -> I64 { return 1; }
+async fn Caso() { Listo(); }
+fn Main() { }

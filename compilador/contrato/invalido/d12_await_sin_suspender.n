@@ -1,0 +1,5 @@
+// D12 A04. `no_suspend` prohíbe esperar, aunque lo esperado no llegue a parar.
+//! NX-E0414 `no_suspend`
+async fn Listo() -> I64 { return 1; }
+async fn Caso() -> I64 with no_suspend { return await Listo(); }
+fn Main() { }

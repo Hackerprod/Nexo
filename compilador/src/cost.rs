@@ -69,7 +69,7 @@ pub fn cause(c: &mut Checker, locals: &[Local], i: &Inst, e: u8) -> Option<Cause
         },
         Inst::CallC(..) => is("foreign", "llama a una función de C, y no se sabe qué hace", "", Unknown, None),
         Inst::Runs(..) => is("unknown_async", "hace un `Future` recibido, y no se sabe qué hace", "", Unknown, None),
-        Inst::Drop(p) if { let t = c.place_ty(locals, p); matches!(c.types.get(t), Ty::Future(..)) } => is("unknown_async", "suelta un `Future` a medias, y no se sabe qué cierra", "", Unknown, None),
+        Inst::Drop(p) if { let t = c.place_ty(locals, p); matches!(c.types.get(t), Ty::Future(..)) } && crate::own::left_open(c, locals, p).is_none() => is("unknown_async", "suelta un `Future` a medias, y no se sabe qué cierra", "", Unknown, None),
         Inst::Drop(_) => is("foreign", "cierra algo de una librería de C, y no se sabe qué hace", "", Unknown, None),
         _ => is("other", does(ALLOC), "reservar memoria", Estimated, None),
     }
