@@ -25,7 +25,7 @@ Hola, Ana
 | `nexo fmt hola.n` | Le da la forma oficial, sin cambiar lo que hace |
 | `nexo test` | Ejecuta las pruebas de la carpeta, como en «Probar tu código» |
 | `nexo doc std.json` | Enseña cómo se usa algo, como en «Leer la documentación» |
-| `nexo build hola.n -o hola` | Crea un ejecutable. Necesita un compilador de C; en Windows valen las Build Tools de Visual Studio |
+| `nexo build hola.n -o hola` | Crea un ejecutable, o con `--python` un módulo para Python. Necesita un compilador de C; en Windows valen las Build Tools de Visual Studio |
 
 `run` es cómodo para probar. Para trabajos pesados usa `build`: el ejecutable va muchas veces más rápido.
 
