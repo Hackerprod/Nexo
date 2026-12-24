@@ -496,6 +496,7 @@ fn Guardar<F>(o: edit Option<F>, v: move F) retains(v, in: o) { o = Some(move v)
 fn Meter<F>(l: edit List<F>, v: move F) retains(v, in: l) { edit l.Push(move v); }
 fn Pasar<F>(o: edit Option<F>, l: edit List<F>) retains(o, in: l) { match Replace(edit o, None) { Some(move v) => { Push(edit l, move v); }, None => {} } }
 async fn Cuenta(x: view Slice<I64>, d: view I64) -> I64 { await task.Yield(); if Suma(x) != d { Fail(\"cambia mientras se cuenta\"); } return d; }
+fn Junta(x: view List<I64>, y: edit List<I64>) { let d = Suma(x); for e in x { if Len(y) < 200 { edit y.Push(e); } } if Suma(x) != d { Fail(\"cambia mientras se mira\"); } }
 async fn Luego<F>(v: move F) -> F result_from(v) { await task.Yield(); return move v; }
 fn Mismo(s: view Slice<I64>, e: view List<I64>) { if Len(s) != Len(e) { Fail(\"la vista mira otra cosa\"); } for i in 0..<Len(s) { if s[i] != e[i] { Fail(\"otro cambia lo de la vista\"); } } }
 fn Pon(s: edit Slice<I64>, e: edit List<I64>, k: view I64) { Mismo(s, e); for i in 0..<Len(s) { s[i] = s[i] % 50 + k; e[i] = s[i]; } }
@@ -526,7 +527,7 @@ impl Lend {
     fn stmt(&mut self) {
         let k = self.r.below(100);
         if self.r.chance(22) { return self.view(k); }
-        if self.r.chance(4) && let Some(x) = self.some(Is::Data).filter(|x| x != "q") { let y = self.data(); return self.line(if k % 2 == 0 { format!("edit {x}.Append({y});") } else { format!("edit {x}.Append({y}[0..<Len({y}) / 2]);") }); }
+        if self.r.chance(4) && let Some(x) = self.some(Is::Data).filter(|x| x != "q") { let y = self.data(); return self.line(if k % 3 == 0 { format!("Junta({y}[0..<Len({y})], edit {x});") } else if k % 3 == 1 { format!("edit {x}.Append({y});") } else { format!("edit {x}.Append({y}[0..<Len({y}) / 2]);") }); }
         match self.r.below(34) {
             0 | 1 => { let x = self.new_name(Is::Data); self.line(format!("var {x} = [{k}, n];")); }
             2 | 3 => { let f = self.fun(); let k = self.new_name(Is::Fun); self.line(format!("var {k} = {f};")); }
