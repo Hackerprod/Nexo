@@ -1,0 +1,26 @@
+// D12. Las tareas de una región avanzan por turnos: cada una hasta que espera. Salir de la región las reúne.
+//> lanzadas
+//> a 1
+//> b 1
+//> a 2
+//> b 2
+//> b 3
+//> true Completed(3)
+//> 2
+use std.task
+
+async fn Contar(nombre: view String, veces: view I64) -> I64 {
+    for i in 1..=veces { Print("{nombre} {i}"); await task.Yield(); }
+    return veces;
+}
+async fn Programa() -> I64 {
+    region r(capacity: 0) {
+        let a = r.Spawn(Contar("a", 2));
+        let b = r.Spawn(Contar("b", 3));
+        Print("lanzadas");
+        let bb = await move b;
+        Print("{a.IsDone()} {bb}");
+        match await move a { Completed(n) => { return n; }, Cancelled => { return 0; } }
+    }
+}
+fn Main() { Print(task.Run(Programa())); }

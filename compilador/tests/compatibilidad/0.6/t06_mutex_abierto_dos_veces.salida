@@ -1,0 +1,3 @@
+codigo 101
+--- errores
+fallo: este `Mutex` ya está abierto aquí en t06_mutex_abierto_dos_veces.n:8:31

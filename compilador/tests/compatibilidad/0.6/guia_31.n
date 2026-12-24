@@ -1,0 +1,20 @@
+use std.task;
+
+async fn Preparar(plato: view String, ms: view I64) -> String {
+    Print("empieza {plato}");
+    await task.Sleep(ms);
+    return "{plato} listo";
+}
+
+async fn Cena() {
+    region cocina(capacity: 0) {
+        let sopa = cocina.Spawn(Preparar("sopa", 200));
+        let pan = cocina.Spawn(Preparar("pan", 10));
+        Print(await move pan);
+        Print(await move sopa);
+    }
+}
+
+fn Main() {
+    task.Run(Cena());
+}

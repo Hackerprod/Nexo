@@ -1,0 +1,56 @@
+// T24. Peticiones mal hechas o que no se ponen de acuerdo en su tamaño: se contesta con su estado y se corta.
+//> Ok(HTTP/1.1 400 Bad Request)
+//> Ok(HTTP/1.1 505 HTTP Version Not Supported)
+//> Ok(HTTP/1.1 400 Bad Request)
+//> Ok(HTTP/1.1 400 Bad Request)
+//> Ok(HTTP/1.1 400 Bad Request)
+//> Ok(HTTP/1.1 400 Bad Request)
+//> Ok(HTTP/1.1 400 Bad Request)
+//> Ok(HTTP/1.1 431 Request Header Fields Too Large)
+//> Ok(HTTP/1.1 431 Request Header Fields Too Large)
+//> Ok(HTTP/1.1 413 Content Too Large)
+//> Ok(HTTP/1.1 400 Bad Request)
+//> Ok(HTTP/1.1 400 Bad Request)
+//> Ok(HTTP/1.1 400 Bad Request)
+//> Ok(HTTP/1.1 400 Bad Request)
+//> Ok(HTTP/1.1 413 Content Too Large)
+//> Ok(HTTP/1.1 400 Bad Request)
+//> Ok(HTTP/1.1 200 OK)
+//> Completed(Ok(()))
+use std.http
+use std.net
+use std.task
+
+fn Nunca(req: view http.Request) -> Result<http.Response, I64> { return Ok(http.Response.Text(200, "ha pasado")); }
+async fn Estado(p: view I64, x: view String) -> Result<String, I64> {
+    var c = await net.Open("127.0.0.1:{p}")?;
+    await edit c.Write(x)?;
+    let todo = await edit c.ReadAll()?;
+    return Ok(todo.Lines()[0]);
+}
+async fn Programa() -> Result<(), I64> {
+    let server = http.Bind("127.0.0.1:0", maxHeaderBytes: 200, maxBodyBytes: 10)?;
+    let p = server.Port();
+    let cierre = server.Stopper();
+    let largo = "x".Repeat(300);
+    let post = "POST / HTTP/1.1\r\nHost: a\r\n";
+    let casos = [
+        "GET / HTTP/1.1\r\n\r\n", "GET / HTTP/2.0\r\nHost: a\r\n\r\n", "HOLA\r\n\r\n", "GET  / HTTP/1.1\r\nHost: a\r\n\r\n",
+        "GET /%zz HTTP/1.1\r\nHost: a\r\n\r\n", "GET / HTTP/1.1\r\nHost : a\r\n\r\n", "GET / HTTP/1.1\r\nHost: a\r\n doblado\r\n\r\n",
+        "GET /{largo} HTTP/1.1\r\nHost: a\r\n\r\n", "GET / HTTP/1.1\r\nHost: a\r\nX: {largo}\r\n\r\n",
+        "{post}Content-Length: 11\r\n\r\nxxxxxxxxxxx", "{post}Content-Length: -1\r\n\r\n", "{post}Content-Length: 1\r\nContent-Length: 1\r\n\r\nx",
+        "{post}Content-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n", "{post}Transfer-Encoding: gzip\r\n\r\n",
+        "{post}Transfer-Encoding: chunked\r\n\r\n9\r\nxxxxxxxxx\r\n9\r\nxxxxxxxxx\r\n0\r\n\r\n", "{post}Transfer-Encoding: chunked\r\n\r\n1\r\nxx\r\n0\r\n\r\n",
+        "{post}Content-Length: 1\r\n\r\nx"
+    ];
+    region r(capacity: 0) {
+        let s = r.Spawn(http.Attend(move server, Nunca));
+        for x in casos { if x != casos[16] { Print(await Estado(p, x)); } }
+        let bien = casos[16].Replace("Host: a", "Host: a\r\nConnection: close");
+        Print(await Estado(p, bien));
+        cierre.Stop();
+        Print(await move s);
+    }
+    return Ok(());
+}
+fn Main() -> Result<(), I64> { return task.Run(Programa()); }

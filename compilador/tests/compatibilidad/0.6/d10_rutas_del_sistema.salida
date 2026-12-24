@@ -1,0 +1,16 @@
+codigo 0
+es texto: false true
+[uno, dos]
+true false 8
+-9211: en la carpeta hay un nombre que no es texto Unicode; `fs.Path.New(carpeta)?.ListDir()?` los da todos
+normal.txt: 4 bytes, 10 de nombre
+(no es texto): 8 bytes, 6 de nombre
+true
+false true true
+ya existe
+queda: false
+la ruta no es válida
+la ruta no es válida
+la ruta no es válida
+la ruta no es válida
+--- errores

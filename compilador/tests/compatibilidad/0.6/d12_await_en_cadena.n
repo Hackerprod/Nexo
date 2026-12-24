@@ -1,0 +1,38 @@
+// D12 A11, A12. Se espera a otra función `async` con valores, préstamos y genéricos, y sus variables siguen ahí
+// después de parar.
+//> piñón 7
+//> [[piñón, piñón], [piñón, piñón]]
+//> 10 4
+//> Err(3)
+//> condiciones
+//> Err 9
+use std.task
+
+trait Fuente { async fn Dame(self: edit) -> I64; }
+struct Contador { n: I64; }
+impl Fuente for Contador {
+    async fn Dame(self: edit) -> I64 { await task.Yield(); self.n += 1; return self.n; }
+}
+async fn Largo(x: view String) -> I64 { await task.Yield(); return x.ByteLen(); }
+async fn Dos<T: Copy>(x: view T) -> Array<T> { await task.Sleep(1); return [x, x]; }
+async fn Sumar<F: Fuente>(f: edit F, veces: view I64) -> I64 {
+    var total = 0;
+    for i in 0..<veces { total += await edit f.Dame(); }
+    return total;
+}
+async fn Fallar(n: view I64) -> Result<I64, I64> { await task.Yield(); if n > 2 { return Err(n); } return Ok(n); }
+async fn Juntar() -> Result<I64, I64> { return Ok(await Fallar(1)? + await Fallar(2)? + await Fallar(3)?); }
+async fn Programa() {
+    let texto = "piñón";
+    var suma = 0;
+    let anotar = fn [copy texto](n: view I64) -> String { return "{texto} {n}"; };
+    Print(anotar(await Largo(texto)));
+    Print(await Dos(await Dos(texto)));
+    var c = Contador(n: 0);
+    suma += await Sumar(edit c, 4);
+    Print("{suma} {c.n}");
+    Print(await Juntar());
+    if await Largo("a") == 1 and await Largo("bc") == 2 { Print("condiciones"); }
+    match await Fallar(9) { Ok(n) => { Print(n); }, Err(n) => { Print("Err {n}"); } }
+}
+fn Main() { task.Run(Programa()); }

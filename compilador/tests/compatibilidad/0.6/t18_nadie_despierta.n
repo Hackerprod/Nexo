@@ -1,0 +1,10 @@
+// T18. Si se quedan esperando las tareas de todos los hilos, el programa lo dice también.
+//~ fallo: todas las tareas esperan algo y nadie puede despertarlas en t18_nadie_despierta.n:10:13
+//x 101
+use std.task
+async fn Esperar(c: move task.Channel<I64>) -> Bool { return (await c.Receive()).IsNone(); }
+async fn Programa() {
+    let c = task.NewChannel<I64>(1);
+    region r(capacity: 0, executor: migrable) { let a = r.Spawn(Esperar(c)); let b = r.Spawn(Esperar(c)); await move a; }
+}
+fn Main() { task.Run(Programa()); }

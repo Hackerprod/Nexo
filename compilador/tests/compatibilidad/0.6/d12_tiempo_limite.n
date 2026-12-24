@@ -1,0 +1,15 @@
+// F5. Un tiempo límite cancela el trabajo y cierra lo que tenía.
+//> Some(2)
+//> None
+//~ mock-resource:open:0:2
+//~ mock-resource:close:0:2
+//~ mock-resource:open:1:60000
+//~ mock-resource:close:1:60000
+use std.task
+
+async fn Tardar(ms: view I64) -> I64 { let x = MockOpen(ms); await task.Sleep(ms); return ms; }
+async fn Programa() {
+    Print(await task.Timeout(Tardar(2), 60000));
+    Print(await task.Timeout(Tardar(60000), 5));
+}
+fn Main() { task.Run(Programa()); }

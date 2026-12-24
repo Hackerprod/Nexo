@@ -1,6 +1,9 @@
 # Novedades de Nexo
 
-## Siguiente versión
+## 0.7
+
+Tres aplicaciones enteras escritas con Nexo, y lo que hubo que arreglar para que funcionaran bien con mucha carga. Todo lo que la 0.6
+aceptaba sigue compilando y da lo mismo, salvo lo de «Cambia».
 
 **Cambia**
 
@@ -10,15 +13,19 @@
 
 **Lenguaje y biblioteca**
 
-- Con un campo abierto con `with`, o recorrido con `for edit`, los demás campos del mismo valor se pueden leer:
-  `with self.cuenta.Lock() as n { n += self.paso; }`. Antes había que copiarlos fuera.
 - **Nombres de campo en JSON.** Encima de un campo, `@json(name: "full_name")` cambia cómo se llama en JSON y `@json(skip)` lo
   deja fuera, con `@derive(JsonEncode, JsonDecode)`. Al leer, un campo que se deja fuera es `None`, así que tiene que ser un
   `Option`. `nexo doc` enseña los dos, y `nexo fmt --fix-names` ya puede cambiar el nombre de un campo que lleva el suyo en
   JSON. Guía: «JSON y red».
+- Con un campo abierto con `with`, o recorrido con `for edit`, los demás campos del mismo valor se pueden leer:
+  `with self.cuenta.Lock() as n { n += self.paso; }`. Antes había que copiarlos fuera.
 - `resultado.OrErr(otro)` cambia el error de un `Result`, como ya hacía con un `Option`.
-- Un servidor aguanta una avalancha de llamadas. Con 200 clientes de golpe, una de cada cien tardaba un segundo en Linux; ahora,
-  40 milésimas. En Windows, los que no cabían se rechazaban, y abrir una conexión a una dirección escrita con números cuesta la mitad.
+
+**Red**
+
+- Un servidor aguanta una avalancha de llamadas. Con 200 clientes de golpe en Linux, una de cada cien tardaba un segundo; ahora,
+  40 milésimas. En Windows se rechazaban las que no cabían en la cola, y ya no.
+- Abrir una conexión a una dirección escrita con números, como `127.0.0.1`, cuesta en Windows la mitad.
 
 **Errores más claros**
 

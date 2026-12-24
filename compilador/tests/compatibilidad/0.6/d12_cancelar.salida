@@ -1,0 +1,11 @@
+codigo 0
+empieza 10
+pedido
+Cancelled
+Cancelled
+Completed(5)
+--- errores
+mock-resource:open:0:10
+mock-resource:open:1:11
+mock-resource:close:1:11
+mock-resource:close:0:10

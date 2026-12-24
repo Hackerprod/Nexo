@@ -1,0 +1,10 @@
+codigo 0
+enviado 1, esperan 1
+enviado 2, esperan 2
+lleno: Some(9)
+enviado 3, esperan 1
+enviado 4, esperan 2
+enviado 5, esperan 1
+15 Completed(Ok(()))
+Some(1) Err(-9801) None
+--- errores

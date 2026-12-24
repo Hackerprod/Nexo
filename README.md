@@ -6,7 +6,7 @@ control de recursos y costes explícitos. Su identidad no depende de IA.
 ## Usar Nexo hoy
 
 El compilador que se usa está en [`compilador/`](compilador): ejecuta programas (`nexo run`),
-busca errores (`nexo check`) y crea ejecutables (`nexo build`). La versión actual es la 0.6: [novedades](compilador/NOVEDADES.md).
+busca errores (`nexo check`) y crea ejecutables (`nexo build`). La versión actual es la 0.7: [novedades](compilador/NOVEDADES.md).
 
 - **Aprender:** [guía corta](compilador/GUIA.md) y [ejemplos](compilador/ejemplos).
 - **Compilarlo:** `cd compilador` y `cargo build --release`. Queda en `target/release/nexo`.

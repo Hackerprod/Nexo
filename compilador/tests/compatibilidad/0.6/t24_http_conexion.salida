@@ -1,0 +1,51 @@
+codigo 0
+---
+HTTP/1.1 200 OK
+Content-Length: 19
+
+GET /a Some(1 2) []HTTP/1.1 200 OK
+Content-Length: 21
+
+POST /c None [piñas]HTTP/1.1 200 OK
+Content-Length: 14
+Connection: close
+
+GET /b None []
+---
+HTTP/1.1 200 OK
+Content-Length: 20
+
+GET /partida None []HTTP/1.1 200 OK
+Content-Length: 18
+Connection: close
+
+POST /t None [abc]
+---
+HTTP/1.1 200 OK
+Content-Length: 18
+Connection: close
+
+GET /viejo None []
+---
+HTTP/1.1 200 OK
+Content-Length: 15
+
+HTTP/1.1 204 No Content
+
+HTTP/1.1 500 Internal Server Error
+Content-Type: text/plain; charset=utf-8
+Content-Length: 13
+
+Error internoHTTP/1.1 500 Internal Server Error
+Content-Type: text/plain; charset=utf-8
+Content-Length: 13
+
+Error internoHTTP/1.1 200 OK
+Content-Length: 14
+Connection: close
+
+GET /b None []
+Completed(Ok(()))
+--- errores
+respuesta: encabezado no válido: Mal nombre (-9604)
+GET /fallo: 7

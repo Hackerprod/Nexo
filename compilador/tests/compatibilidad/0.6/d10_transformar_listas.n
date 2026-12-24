@@ -1,0 +1,36 @@
+// D10, T22. `Map`, `Filter` y `SortBy`: en orden, sin tocar la original, y estable al ordenar.
+//> [Eva, Ana, Luis, Zoe]
+//> [Eva, Luis] 4
+//> [Bea, Ana, Zoe, Eva, Luis]
+//> [Eva, Luis, Ana, Zoe, Bea]
+//> [2, 4, 6] [] []
+//> [1, 2, 3]
+//> clave 3 clave 1 clave 2
+//> cierra 3
+//> cierra 2
+//> cierra 1
+struct Persona { nombre: String; edad: I64; }
+struct Unico { n: I64; }
+impl Resource for Unico { fn Close(self: edit) { Print("cierra {self.n}"); } }
+fn Doble(x: view I64) -> I64 { return x * 2; }
+fn Main() {
+    var gente = [Persona("Eva", 30), Persona("Ana", 25), Persona("Luis", 30), Persona("Zoe", 25)];
+    let nombre = fn(p: view Persona) -> String { return p.nombre; };
+    Print(gente.Map(nombre));
+    let tope = 26;
+    Print("{gente.Filter(fn(p: view) { return p.edad > tope; }).Map(nombre)} {gente.Len()}");
+    edit gente.Push(Persona("Bea", 1));
+    edit gente.SortBy(fn(p: view) { return p.edad; });
+    Print(gente.Map(nombre));
+    edit gente.SortBy(fn(p: view) { return p.edad; }, descending: true);
+    Print(gente.Map(nombre));
+    var vacia: Array<I64> = [];
+    edit vacia.SortBy(Doble);
+    Print("{[1, 2, 3].Map(Doble)} {vacia.Map(Doble)} {vacia}");
+    // Lo que no se copia también se ordena. La clave se pide una vez por elemento.
+    var unicos = [Unico(3), Unico(1), Unico(2)];
+    edit unicos.SortBy(fn(u: view) { return u.n; });
+    Print(unicos.Map(fn(u: view) { return u.n; }));
+    var veces = [3, 1, 2].Map(fn(n: view) { return "clave {n}"; });
+    Print("{veces[0]} {veces[1]} {veces[2]}");
+}

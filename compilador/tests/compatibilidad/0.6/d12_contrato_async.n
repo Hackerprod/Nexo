@@ -1,0 +1,11 @@
+// D12 A03. El contrato de una función `async` dice por separado qué hace prepararla, avanzarla, cancelarla y soltarla.
+//> 1
+//> 1
+use std.task
+
+pub async fn Dormida(ms: view I64) -> I64 with { create(no_io, no_block, no_suspend), resume(no_io), cancel(no_io), drop(no_io) } {
+    await task.Sleep(ms);
+    return ms;
+}
+async fn Directa() -> I64 with no_suspend { return 1; }
+fn Main() { Print(task.Run(Dormida(1))); Print(task.Run(Directa())); }

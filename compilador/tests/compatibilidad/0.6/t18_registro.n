@@ -1,0 +1,49 @@
+// T18, T24. Un registro que usan muchas tareas, en uno o en varios hilos: ni se pierde ni se mezcla una línea.
+//> 80 líneas, 40 pedidos
+//> 80 líneas, 40 pedidos
+//> 10 y 70
+use std.log
+use std.task
+
+async fn Pedido(id: move I64, registro: move task.Mutex<log.Logger>) {
+    with registro.Lock() as r { edit r.Info("empieza", [log.Int("id", id)]); }
+    await task.Yield();
+    with registro.Lock() as r { edit r.Info("acaba", [log.Int("id", id)]); }
+}
+fn Contar(lineas: view Array<String>) {
+    var bien = 0;
+    for i in 0..<40 {
+        let a = "INFO empieza id={i}"; let b = "INFO acaba id={i}";
+        var vistas = 0;
+        for l in lineas {
+            if l == a and vistas == 0 { vistas = 1; } else if l == b and vistas == 1 { vistas = 2; }
+        }
+        if vistas == 2 { bien += 1; }
+    }
+    Print("{Len(lineas)} líneas, {bien} pedidos");
+}
+async fn Programa() {
+    let uno = task.NewMutex(log.Memory(1000, clock: false));
+    region r(capacity: 0) {
+        var hs: Array<TaskHandle<()>> = [];
+        for i in 0..<40 { Push(edit hs, r.Spawn(Pedido(i, uno))); }
+        await task.All(move hs);
+    }
+    with uno.Lock() as r { Contar(r.Lines()); }
+    let varios = task.NewMutex(log.Memory(1000, clock: false));
+    region r(capacity: 0, executor: migrable) {
+        var hs: Array<TaskHandle<()>> = [];
+        for i in 0..<40 { Push(edit hs, r.Spawn(Pedido(i, varios))); }
+        await task.All(move hs);
+    }
+    with varios.Lock() as r { Contar(r.Lines()); }
+    // Lleno, se cuenta: nadie pierde una línea sin saberlo.
+    let lleno = task.NewMutex(log.Memory(10, log.WhenFull.Drop, clock: false));
+    region r(capacity: 0, executor: migrable) {
+        var hs: Array<TaskHandle<()>> = [];
+        for i in 0..<40 { Push(edit hs, r.Spawn(Pedido(i, lleno))); }
+        await task.All(move hs);
+    }
+    with lleno.Lock() as r { Print("{Len(r.Lines())} y {r.Dropped()}"); }
+}
+fn Main() { task.Run(Programa()); }

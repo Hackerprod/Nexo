@@ -1,0 +1,55 @@
+// T13, D09. Quien lee una versión ve un estado entero aunque otros hilos sigan escribiendo: el total no cambia nunca.
+//> [Completed(0), Completed(0), Completed(0)]
+//> [Completed(()), Completed(()), Completed(())]
+//> 5000 5000 100
+use std.persistent.{PersistentMap}
+use std.task
+
+type Cuentas = PersistentMap<I64, I64>;
+
+fn Total(c: view Cuentas) -> I64 {
+    var n = 0;
+    for i in 0..<50 { n += c.Get(i).Or(-1000000); }
+    return n;
+}
+async fn Mover(estado: move task.Mutex<Cuentas>, semilla: move I64) {
+    var x = semilla;
+    for i in 0..<400 {
+        x = (x * 1103515245 + 12345) % 2147483648;
+        let de = x / 65536 % 50;
+        let a = x / 1024 % 50;
+        with estado.Lock() as c {
+            edit c.Set(de, c.Get(de).Or(0) - 7);
+            edit c.Set(a, c.Get(a).Or(0) + 7);
+        }
+        if i % 20 == 0 { await task.Yield(); }
+    }
+}
+async fn Leer(estado: move task.Mutex<Cuentas>) -> I64 {
+    var malas = 0;
+    var antes: Array<Cuentas> = [];
+    for i in 0..<100 {
+        // La copia comparte memoria con la que se sigue cambiando, y se suma sin tener nada cerrado.
+        with estado.Lock() as c { Push(edit antes, c); }
+        if Total(antes[i]) != 5000 { malas += 1; }
+        if i % 10 == 0 { await task.Yield(); }
+    }
+    // Las viejas siguen como estaban.
+    for c in antes { if Total(c) != 5000 { malas += 1; } }
+    return malas;
+}
+async fn Programa() {
+    var c = PersistentMap<I64, I64>.New();
+    for i in 0..<50 { edit c.Set(i, 100); }
+    let primera = c;
+    let estado = task.NewMutex(move c);
+    region r(capacity: 0, executor: migrable) {
+        var escriben: Array<TaskHandle<()>> = [];
+        var leen: Array<TaskHandle<I64>> = [];
+        for i in 0..<3 { Push(edit escriben, r.Spawn(Mover(estado, i + 1))); Push(edit leen, r.Spawn(Leer(estado))); }
+        Print(await task.All(move leen));
+        Print(await task.All(move escriben));
+    }
+    with estado.Lock() as x { Print("{Total(x)} {Total(primera)} {primera.Get(3).Or(0)}"); }
+}
+fn Main() { task.Run(Programa()); }

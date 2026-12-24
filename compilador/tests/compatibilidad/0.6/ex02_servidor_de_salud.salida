@@ -1,0 +1,7 @@
+codigo 0
+200 Some(application/json) {"estado":"ok"}
+405 Método no permitido
+404 Ruta no encontrada
+Completed(Ok(()))
+true
+--- errores

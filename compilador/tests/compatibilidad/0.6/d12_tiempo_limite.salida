@@ -1,0 +1,8 @@
+codigo 0
+Some(2)
+None
+--- errores
+mock-resource:open:0:2
+mock-resource:close:0:2
+mock-resource:open:1:60000
+mock-resource:close:1:60000
