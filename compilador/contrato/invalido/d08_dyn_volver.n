@@ -1,0 +1,7 @@
+// D08. Un `dyn` no vuelve a su tipo.
+//! NX-E0102 `f`
+trait Forma { fn Area(self: view) -> I64; }
+struct Cuadro { lado: I64; }
+impl Forma for Cuadro { fn Area(self: view) -> I64 { return self.lado * self.lado; } }
+fn Lado(c: view Cuadro) -> I64 { return c.lado; }
+fn Main() { let f: dyn Forma = Cuadro(1); Print(Lado(f)); }

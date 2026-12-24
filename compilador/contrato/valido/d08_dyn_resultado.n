@@ -1,0 +1,20 @@
+// D08. Se devuelve un `dyn`, también dentro de `Result` u `Option`, y las ramas pueden dar tipos distintos.
+//> 9 5 2 no hay 9
+trait Forma { fn Area(self: view) -> I64; }
+struct Cuadro { lado: I64; }
+impl Forma for Cuadro { fn Area(self: view) -> I64 { return self.lado * self.lado; } }
+impl Forma for I64 { fn Area(self: view) -> I64 { return self; } }
+fn Elegir(n: view I64) -> dyn Forma { if n > 2 { return Cuadro(n); } return n; }
+fn Buscar(n: view I64) -> Result<dyn Forma, String> { if n < 0 { return Err("no hay"); } return Ok(n); }
+fn Main() {
+    let a = Elegir(3);
+    let b: dyn Forma = if a.Area() > 100 then { value: Cuadro(1); } else { value: 5; };
+    var c: Option<dyn Forma> = None;
+    c = Some(Elegir(2));
+    var texto = "";
+    match Buscar(-1) { Ok(f) => { texto = "{f.Area()}"; }, Err(e) => { texto = e; } }
+    let n = match c { Some(f) => { value: f.Area(); }, None => { value: 0; } };
+    var d: dyn Forma = Cuadro(3);
+    let e = Replace(edit d, 1);
+    Print("{a.Area()} {b.Area()} {n} {texto} {e.Area()}");
+}

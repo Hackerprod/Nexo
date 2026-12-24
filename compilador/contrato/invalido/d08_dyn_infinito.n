@@ -1,0 +1,8 @@
+// D08. Un tipo que lleva un `dyn` sin una lista por medio no puede convertirse a él.
+//! NX-E1323 `Marco(Cuadro(1))`
+trait Forma { fn Area(self: view) -> I64; }
+struct Cuadro { lado: I64; }
+impl Forma for Cuadro { fn Area(self: view) -> I64 { return self.lado * self.lado; } }
+struct Marco { dentro: dyn Forma; }
+impl Forma for Marco { fn Area(self: view) -> I64 { return self.dentro.Area() + 1; } }
+fn Main() { let m: dyn Forma = Marco(Cuadro(1)); Print(m.Area()); }

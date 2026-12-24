@@ -1,0 +1,7 @@
+// D08. Con `edit` hace falta un `dyn` de verdad: quien lo recibe puede poner otro tipo dentro.
+//! NX-E0102 `edit c`
+trait Forma { fn Area(self: view) -> I64; }
+struct Cuadro { lado: I64; }
+impl Forma for Cuadro { fn Area(self: view) -> I64 { return self.lado * self.lado; } }
+fn Cambiar(f: edit dyn Forma) { f = Cuadro(9); }
+fn Main() { var c = Cuadro(1); Cambiar(edit c); Print(c.lado); }

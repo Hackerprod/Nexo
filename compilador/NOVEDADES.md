@@ -7,6 +7,9 @@
 - `nexo check programa.n --costs` dice en qué sitios puede reservar memoria cada función, a quién llama hasta llegar y qué
   promesas de `with` cumple ya. Separa lo comprobado, lo que depende de los datos y lo que no se sabe. Con `--json`, para
   otras herramientas. Está en `GUIA.md`, «Dónde reserva memoria cada función».
+- `dyn Trait`: un tipo en el que cabe cualquier valor que cumpla el trait. `Array<dyn Pago>` guarda juntos tipos distintos,
+  `view dyn Pago` presta cualquiera sin copiarlo y `dyn (Call(view I64) -> I64)` guarda funciones. No reserva memoria. Está en
+  `GUIA.md`, «Valores de tipos distintos juntos».
 - Imprimir un struct, un enum o una lista ya no reserva memoria. Usar una constante de texto, tampoco, y `no_alloc` lo sabe.
 
 **Corregido**

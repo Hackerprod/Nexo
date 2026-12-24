@@ -23,7 +23,7 @@ struct Cell {
 }
 
 /// La sesión compilada, lista para seguir por donde iba.
-struct Ready { program: ir::Program, vars: Vec<L>, names: Vec<(String, String)>, before: usize, from: usize, end: usize }
+struct Ready { program: ir::Program, vars: Vec<L>, names: Vec<(String, String)>, before: usize, from: usize, end: usize, dyns: Vec<(T, String, Vec<String>)> }
 
 #[derive(Default)]
 pub struct Session {
@@ -33,6 +33,8 @@ pub struct Session {
     last: Option<Ready>,
     /// La forma de cada variable, para no tocar nunca un valor vivo con otro tipo.
     shapes: Vec<String>,
+    /// Qué número tiene cada tipo guardado en un `dyn`.
+    order: crate::dynamic::Order,
 }
 
 /// Lo que hay que contar de una entrada que se ejecutó.
@@ -97,6 +99,7 @@ impl Session {
     /// Carga y comprueba todo lo escrito, y además `new`.
     fn check(&self, new: Option<&Cell>, ask: Ask) -> Result<(Checker, Body, Vec<String>), Rejected> {
         let mut c = Checker::new();
+        c.dyns.order = self.order.clone();
         let r = self.load(&mut c, new, ask);
         match r {
             Ok((body, again)) if c.errors.is_empty() => Ok((c, body, again)),
@@ -130,11 +133,12 @@ impl Session {
     fn compile(&self, new: Option<&Cell>) -> Result<(Ready, Vec<String>), Rejected> {
         let (c, body, again) = self.check(new, Ask::Run)?;
         let names = body.vars.iter().map(|v| (v.0.clone(), c.tname(v.2))).collect();
+        let dyns = c.dyn_order();
         let program = c.program(Ok(()))?;
         let pauses: Vec<usize> = program.funcs[program.main as usize].code.iter().enumerate().filter(|(_, i)| matches!(i, Inst::Yield(Opnd::Const(ir::Const::Unit)))).map(|(n, _)| n).collect();
         let k = pauses.len();
         let from = if k < 2 { 0 } else { pauses[k - 2] + 1 };
-        Ok((Ready { vars: body.vars.iter().map(|v| v.1).collect(), names, before: body.before, from, end: pauses[k - 1] + 1, program }, again))
+        Ok((Ready { vars: body.vars.iter().map(|v| v.1).collect(), names, before: body.before, from, end: pauses[k - 1] + 1, program, dyns }, again))
     }
 
     /// Comprueba `src` y, si está bien, lo ejecuta.
@@ -149,10 +153,13 @@ impl Session {
             return whole(&format!("esto cambiaría `{}`, que ya tiene un valor", ready.names[i].0), "declara otra vez el tipo, con otro nombre o con el mismo, y crea valores nuevos");
         }
         let mut report = Report { again, ..Report::default() };
-        match interp::resume(&ready.program, host, &mut self.slots, &ready.vars, ready.before, ready.from) {
+        // Si la entrada falla, sus sentencias se olvidan, y con ellas los tipos que solo aparecen ahí.
+        let grown: Vec<T> = ready.dyns.iter().filter(|(_, k, v)| self.order.get(k).map_or(0, Vec::len) < v.len()).map(|d| d.0).collect();
+        match interp::resume(&ready.program, host, &mut self.slots, &ready.vars, ready.before, ready.from, &|t| holds(&ready.program, t, &grown, &mut vec![])) {
             Outcome::Done => {
                 report.vars = ready.names[ready.before..].iter().filter(|v| v.0 != "_").cloned().collect();
                 self.shapes = shapes;
+                self.order.extend(ready.dyns.iter().map(|(_, k, v)| (k.clone(), v.clone())));
                 self.last = Some(ready);
             }
             Outcome::Error { text, lost } => { report.failure = Some(Failure { text: format!("error: {text}"), lost: self.fail(&mut cell, lost, &ready) }); }
@@ -184,7 +191,7 @@ impl Session {
     /// Suelta todo, de lo último a lo primero, como al acabar un programa.
     pub fn close(&mut self, host: &mut Host) -> Option<String> {
         let mut text = None;
-        if let Some(r) = self.last.take() && let Outcome::Fault { text: t, at, .. } = interp::resume(&r.program, host, &mut self.slots, &r.vars, 0, r.end) {
+        if let Some(r) = self.last.take() && let Outcome::Fault { text: t, at, .. } = interp::resume(&r.program, host, &mut self.slots, &r.vars, 0, r.end, &|_| false) {
             let (file, code) = &r.program.files[at.file as usize];
             let (line, column, _) = crate::diag::position(code, at.start);
             text = Some(format!("fallo: {t} en {file}:{line}:{column}"));
@@ -251,6 +258,22 @@ fn subject(c: &mut Checker, s: Subject) -> Node {
     }
 }
 
+/// ¿Puede llevar dentro un valor de alguno de esos tipos?
+fn holds(p: &ir::Program, t: T, which: &[T], seen: &mut Vec<T>) -> bool {
+    if which.is_empty() || seen.contains(&t) { return false; }
+    if which.contains(&t) { return true; }
+    seen.push(t);
+    let mut any = |ts: Vec<T>| ts.into_iter().any(|t| holds(p, t, which, seen));
+    match &p.types[t as usize] {
+        TyDef::Array(e) => any(vec![*e]),
+        TyDef::Struct { fields, .. } => any(fields.iter().map(|f| f.1).collect()),
+        TyDef::Enum { variants, .. } => any(variants.iter().flat_map(|v| v.1.clone()).collect()),
+        TyDef::Closure { caps, .. } => any(caps.iter().map(|c| c.2).collect()),
+        TyDef::Gen { func, .. } => any(p.funcs[*func as usize].locals.iter().map(|l| l.ty).collect()),
+        _ => false,
+    }
+}
+
 /// La forma de un valor por dentro. Dos programas que dan la misma la guardan igual; un
 /// generador, además, tiene que seguir en la misma instrucción.
 fn shape(p: &ir::Program, t: T) -> String {
@@ -260,6 +283,8 @@ fn shape(p: &ir::Program, t: T) -> String {
         match &p.types[t as usize] {
             TyDef::Array(e) => { seen.push(t); o.push('['); go(p, *e, seen, o); o.push(']'); }
             TyDef::Struct { name, fields, close } => { seen.push(t); let _ = write!(o, "{name}{close}("); for f in fields { let _ = write!(o, "{}:", f.0); go(p, f.1, seen, o); } o.push(')'); }
+            // Sus tipos solo crecen, y cada uno conserva su número.
+            TyDef::Enum { name, .. } if name.starts_with("dyn ") => { let _ = write!(o, "{name}"); }
             TyDef::Enum { name, variants, close } => { seen.push(t); let _ = write!(o, "{name}{close}<"); for v in variants { let _ = write!(o, "{}:", v.0); for t in &v.1 { go(p, *t, seen, o); } } o.push('>'); }
             TyDef::Closure { caps, .. } => { seen.push(t); o.push_str("fn("); for c in caps { let _ = write!(o, "{:?}", c.1); go(p, c.2, seen, o); } o.push(')'); }
             TyDef::Gen { func, .. } => {

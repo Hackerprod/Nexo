@@ -121,7 +121,7 @@ impl Repl<'_> {
         if self.execute(path, &src, false) { self.say(&format!("cargado: {path}")); }
     }
     fn effects(&mut self, list: &[(u8, String)]) {
-        for (_, why) in list { self.say(&why.replace(" en :effects:1", "")); }
+        for (k, (_, why)) in list.iter().enumerate() { if !list[..k].iter().any(|x| x.1 == *why) { self.say(&why.replace(" en :effects:1", "")); } }
         let free: Vec<_> = [(ALLOC | own::REGION, "no_alloc"), (IO, "no_io"), (BLOCK, "no_block"), (SUSPEND, "no_suspend")].iter().filter(|e| list.iter().all(|x| x.0 & e.0 == 0)).map(|e| e.1).collect();
         self.say(&if free.is_empty() { "no puede prometer nada con `with`".into() } else { format!("puede prometer: `with {}`", free.join(", ")) });
     }

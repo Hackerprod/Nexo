@@ -304,6 +304,100 @@ Vector(x: 11, y: 22)
 
 Los métodos que `extend` añade a un tipo de otro módulo se activan donde se usan: `use extension mimodulo.I64;`.
 
+### Valores de tipos distintos juntos: `dyn`
+
+Una lista es de un solo tipo. `dyn Trait` es un tipo en el que cabe cualquiera que cumpla ese trait, así que una lista
+de `dyn` guarda juntos valores distintos, y cada uno responde lo suyo. `dyn (A and B)` pide las dos cosas, y
+`dyn (Call(view I64) -> I64)` guarda funciones.
+
+```nexo
+trait Pago {
+    fn Importe(self: view) -> I64 with no_alloc;
+    fn Texto(self: view) -> String {
+        return "{self.Importe()} €";
+    }
+}
+
+struct Efectivo {
+    euros: I64;
+}
+
+struct Tarjeta {
+    euros: I64;
+    comision: I64;
+}
+
+impl Pago for Efectivo {
+    fn Importe(self: view) -> I64 with no_alloc {
+        return self.euros;
+    }
+}
+
+impl Pago for Tarjeta {
+    fn Importe(self: view) -> I64 with no_alloc {
+        return self.euros + self.comision;
+    }
+    fn Texto(self: view) -> String {
+        return "{self.Importe()} € con tarjeta";
+    }
+}
+
+fn Total(pagos: view Array<dyn Pago>) -> I64 with no_alloc {
+    var suma = 0;
+    for p in pagos {
+        suma += p.Importe();
+    }
+    return suma;
+}
+
+// Con `view`, el valor se mira donde está: ni se copia ni se convierte.
+fn Mostrar(p: view dyn Pago) {
+    Print(p.Texto());
+}
+
+fn Main() {
+    var pagos: Array<dyn Pago> = [Efectivo(20), Tarjeta(euros: 50, comision: 1)];
+    Push(edit pagos, Efectivo(5));
+    Print(Total(pagos));
+    for p in pagos {
+        Mostrar(p);
+    }
+    let suelto = Tarjeta(8, 2);
+    Mostrar(suelto);
+    let pasos: Array<dyn (Call(view I64) -> I64)> = [fn(x: view I64) {
+        return x + 1;
+    }, fn(x: view I64) {
+        return x * 10;
+    }];
+    var n = 4;
+    for paso in pasos {
+        n = paso(n);
+    }
+    Print(n);
+}
+```
+```salida
+76
+20 €
+51 € con tarjeta
+5 €
+10 € con tarjeta
+50
+```
+
+- **Hay que decirlo**: `[Efectivo(20), Tarjeta(50, 1)]` sin el tipo escrito es un error. Donde se espera un `dyn` (una
+  variable con su tipo, un argumento, un campo, un `return`, `Push`) el valor entra sin más, y con `move` si no se copia.
+- **De un `dyn` solo se ve su trait**: ni sus campos ni qué tipo era. Si necesitas saber cuál es, usa un `enum`.
+- **Qué traits valen**: los que se pueden usar sin saber el tipo. No, si algún método tiene parámetros de tipo propios,
+  recibe o devuelve `Self` aparte de `self`, o no lleva `self`. Los tipos asociados se dicen: `dyn Iterator<Item: I64>`.
+- **Capacidades**: `dyn (Pago and Format)` se imprime y `dyn (Pago and Copy)` se copia. Dos `dyn` no se comparan.
+- **Memoria**: no reserva. Cada `dyn` ocupa lo que el mayor de los tipos que tu programa guarda en él, así que en una
+  lista larga conviene que ninguno sea enorme. Un tipo que lleve dentro un `dyn` del mismo trait lo guarda en un `Array`.
+- **Promesas**: llamar a un método puede hacer todo lo que el trait no prohíba. Para usarlo en una función con `no_alloc`,
+  escribe `with no_alloc` en el método del trait, como `Importe`.
+
+Si todos los elementos son del mismo tipo, `fn F<T: Pago>(xs: view Array<T>)` es más rápido y no pierde el tipo.
+
 ## Recursos propios
 
 Un tipo con `impl Resource` se cierra solo, una vez, al acabar su ámbito o al soltarlo con `Drop`. Vale para todos sus

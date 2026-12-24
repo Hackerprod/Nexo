@@ -1,0 +1,6 @@
+// D08. Ni sin pedirlo.
+//! NX-E1403 `==`
+trait Forma { fn Area(self: view) -> I64; }
+struct Cuadro { lado: I64; }
+impl Forma for Cuadro { fn Area(self: view) -> I64 { return self.lado * self.lado; } }
+fn Main() { let a: dyn Forma = Cuadro(1); let b: dyn Forma = Cuadro(1); Print(a == b); }

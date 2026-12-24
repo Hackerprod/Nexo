@@ -1,0 +1,6 @@
+// D08, D10. Se muestra solo si lo pide.
+//! NX-E1403 `f`
+trait Forma { fn Area(self: view) -> I64; }
+struct Cuadro { lado: I64; }
+impl Forma for Cuadro { fn Area(self: view) -> I64 { return self.lado * self.lado; } }
+fn Main() { let f: dyn Forma = Cuadro(1); Print(f); }

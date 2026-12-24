@@ -655,8 +655,18 @@ impl P {
             if !self.is(")") { return self.unsupported("un tipo entre paréntesis (tupla o `Future`)"); }
             self.bump();
             TypeKind::Unit
-        } else if self.kw("dyn") {
-            return self.unsupported("`dyn`");
+        } else if self.eat_kw("dyn") {
+            let mut bounds = vec![];
+            if self.eat("(") {
+                self.bounds(&mut bounds)?;
+                self.need(")")?;
+            } else {
+                if matches!(self.t(), Tok::Name(n) if matches!(n.as_str(), "Call" | "CallMut")) && self.ahead(1).tok == Tok::Sym("(") {
+                    return self.err_here("una función en `dyn` lleva paréntesis alrededor").map_err(|d| d.help("por ejemplo `dyn (Call(view I64) -> I64)`"));
+                }
+                bounds.push(Bound::Trait(self.ty()?));
+            }
+            TypeKind::Dyn(bounds)
         } else {
             let p = self.path()?;
             let mut args = vec![];

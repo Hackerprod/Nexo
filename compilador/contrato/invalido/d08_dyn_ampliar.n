@@ -1,0 +1,8 @@
+// D08. A un `dyn` no se le añaden métodos.
+//! NX-E1503 `dyn Forma`
+trait Forma { fn Area(self: view) -> I64; }
+struct Cuadro { lado: I64; }
+impl Forma for Cuadro { fn Area(self: view) -> I64 { return self.lado * self.lado; } }
+trait Nombre { fn Nombre(self: view) -> String; }
+impl Nombre for dyn Forma { fn Nombre(self: view) -> String { return "forma"; } }
+fn Main() { }

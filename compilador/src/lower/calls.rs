@@ -71,6 +71,21 @@ impl Lower<'_> {
             // Leer una lista de una región es como leer cualquier otra.
             let v = if *mode == Mode::View && matches!(self.c.types.get(*pt), Ty::Array(_)) && self.regional(v.ty).is_some() { self.list_in(v) } else { v };
             if matches!(self.c.types.get(v.ty), Ty::Closure(_) | Ty::Param(..)) { self.given.push((v.ty, e.span)); }
+            let mut v = v;
+            if let Some(t) = known && v.ty != t && self.c.is_dyn(t) {
+                if *mode == Mode::View {
+                    self.suits(&v, t, e.span)?;
+                    let (temp, ty) = (v.temp || !matches!(v.k, VK::Place(_)), v.ty);
+                    let p = self.place(v);
+                    if !temp {
+                        lent.push((p.clone(), false, e.span));
+                        self.borrows.push(Borrow { place: p.clone(), excl: false, why: "otro argumento lo está leyendo", owner: None });
+                    }
+                    out[k] = Some(IArg::Ref(self.lend_dyn(p, ty, t, e.span)));
+                    continue;
+                }
+                v = self.fit(v, t, e.span)?;
+            }
             self.matches(&v, *pt, known, o, sol, e.span)?;
             if known.is_none() { late.push((*pt, v.clone(), e.span)); }
             if *mode == Mode::View && !v.temp && let VK::Place(p) = &v.k { lent.push((p.clone(), false, e.span)); }
@@ -93,7 +108,7 @@ impl Lower<'_> {
             let Some(t) = self.c.subst(p.2, o, sol) else { return self.err(s, "NX-E0113", format!("falta el argumento `{}`", p.0)); };
             let v = match &defaults[k] {
                 Absent::Const(c) => self.constant(*c)?,
-                Absent::Literal(d) => self.elsewhere(module, |l| { let v = l.expr(d, Some(t))?; l.expect(&v, t, d.span)?; Ok(v) })?,
+                Absent::Literal(d) => self.elsewhere(module, |l| { let v = l.expr(d, Some(t))?; l.fit(v, t, d.span) })?,
                 Absent::None => unreachable!(),
             };
             out[k] = Some(if by_ref(&self.c.types, p.1, t) { IArg::Ref(self.place(v)) } else { IArg::Val(self.held(v, false, s)?) });
@@ -273,7 +288,7 @@ impl Lower<'_> {
                 self.borrows.push(Borrow { place: p.clone(), excl: false, why: "esta llamada lo va a modificar", owner: None });
                 if n == "Replace" {
                     let v = self.expr(&args[1].value, Some(t))?;
-                    self.expect(&v, t, args[1].value.span)?;
+                    let v = self.fit(v, t, args[1].value.span)?;
                     let o = self.own(v, args[1].value.span)?;
                     self.borrows.truncate(mark);
                     let l = self.owned_tmp(t);
@@ -292,7 +307,7 @@ impl Lower<'_> {
                 let r = match n {
                     "Push" => {
                         let v = self.expr(&args[1].value, Some(el))?;
-                        self.expect(&v, el, args[1].value.span)?;
+                        let v = self.fit(v, el, args[1].value.span)?;
                         if self.c.has_refs(el) { return self.err(args[1].value.span, "NX-E1104", "una closure que presta variables no puede guardarse en un Array"); }
                         let o = self.own(v, args[1].value.span)?;
                         self.at = s;

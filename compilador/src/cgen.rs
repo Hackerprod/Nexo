@@ -90,8 +90,8 @@ fn live(code: &[Inst]) -> Vec<bool> {
     live
 }
 
-/// Los locales donde `Gather` monta un struct: cada uno necesita su sitio.
-fn gathered(f: &Func) -> BTreeSet<L> { f.code.iter().filter_map(|i| if let Inst::Gather(l, _) = i { Some(*l) } else { None }).collect() }
+/// Los locales donde `Gather` monta un struct, y `Wrap` un enum: cada uno necesita su sitio.
+fn gathered(f: &Func) -> BTreeSet<L> { f.code.iter().filter_map(|i| if let Inst::Gather(l, _) | Inst::Wrap(l, ..) = i { Some(*l) } else { None }).collect() }
 
 struct Gen<'p> {
     p: &'p Program,
@@ -818,6 +818,11 @@ impl<'p> Gen<'p> {
                 let b = if self.framed { format!("s->b{l}") } else { format!("b{l}") };
                 let set: String = parts.iter().enumerate().map(|(i, p)| format!("{b}.f{i}={};", self.place(p, at).0)).collect();
                 format!("{set}{}=&{b};", self.var(*l))
+            }
+            Inst::Wrap(l, k, p) => {
+                let b = if self.framed { format!("s->b{l}") } else { format!("b{l}") };
+                let (p, _) = self.place(p, at);
+                format!("{b}.tag={k};{b}.u.v{k}.f0={p};{}=&{b};", self.var(*l))
             }
             Inst::Scatter(parts, l) => { let b = self.base(*l); parts.iter().enumerate().map(|(i, p)| format!("{}={b}.f{i};", self.place(p, at).0)).collect() }
             Inst::OpenRegion(l, o) => { let (d, _) = dest(self, l); let t = self.opnd_type(o); format!("{d}=nx_region_open({at},{});", self.val(o, t).text) }

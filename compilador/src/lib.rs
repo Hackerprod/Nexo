@@ -9,6 +9,7 @@ pub mod cost;
 pub mod contracts;
 pub mod derive;
 pub mod doc;
+pub mod dynamic;
 pub mod diag;
 pub mod fmt;
 pub mod foreign;
