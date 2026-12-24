@@ -185,7 +185,7 @@ fn decode<'a>(o: &mut Code, a: &AdtDecl, of: &str, span: Span, slice: &impl Fn(S
             for (i, f) in fs.iter().enumerate() {
                 o.put(match f.in_json() {
                     Some(n) => format!("let x{i} = {J}.Take<{}>(value, {})?;", slice(f.ty.span), text(n)),
-                    // El comprobador ya ha visto que es un `Option` (`check::rebuilt`).
+                    // El comprobador ya ha visto que es un `Option`.
                     None => format!("let x{i}: {} = None;", slice(f.ty.span)),
                 }, f.ty.span);
             }
