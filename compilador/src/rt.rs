@@ -991,7 +991,7 @@ extern "C" fn asked(which: i32) {
 }
 #[cfg(windows)]
 #[link(name = "kernel32")]
-unsafe extern "system" { fn SetConsoleCtrlHandler(what: Option<extern "system" fn(u32) -> i32>, add: i32) -> i32; }
+unsafe extern "system" { fn SetConsoleCtrlHandler(what: extern "system" fn(u32) -> i32, add: i32) -> i32; }
 #[cfg(windows)]
 extern "system" fn asked(_: u32) -> i32 { i32::from(!ASKED.swap(true, std::sync::atomic::Ordering::SeqCst)) }
 
@@ -1003,6 +1003,6 @@ fn interrupt(what: i64) -> bool {
     #[cfg(unix)]
     unsafe { for which in [2, 15] { signal(which, if what == 1 { asked as extern "C" fn(i32) as usize } else { 0 }); } }
     #[cfg(windows)]
-    unsafe { SetConsoleCtrlHandler(Some(asked), i32::from(what == 1)); }
+    unsafe { SetConsoleCtrlHandler(asked, i32::from(what == 1)); }
     false
 }
