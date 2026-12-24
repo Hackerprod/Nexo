@@ -21,20 +21,28 @@ impl<T, A: Allocator<T>> Resource for Lista<T, A> {
 }
 
 extend Lista<T, A> {
-    pub fn Len(self: view) -> I64 { return mem.Filled(self.sitios); }
+    pub fn Len(self: view) -> I64 {
+        return mem.Filled(self.sitios);
+    }
     pub fn TryPush(self: edit, valor: move T) -> Result<(), I64> retains(valor, in: self) {
         let n = mem.Filled(self.sitios);
         let hay = mem.Capacity(self.sitios);
-        if n == hay { (edit self.asignador.Resize(edit self.sitios, if hay < 4 then 4 else hay * 2))?; }
+        if n == hay {
+            (edit self.asignador.Resize(edit self.sitios, if hay < 4 then 4 else hay * 2))?;
+        }
         mem.Init(edit self.sitios, n, move valor);
         return Ok(());
     }
     pub fn Push(self: edit, valor: move T) retains(valor, in: self) {
-        if (edit self.TryPush(move valor)).IsErr() { Fail("no queda memoria para la lista"); }
+        if (edit self.TryPush(move valor)).IsErr() {
+            Fail("no queda memoria para la lista");
+        }
     }
     pub fn Pop(self: edit) -> Option<T> from(self) {
         let n = mem.Filled(self.sitios);
-        if n == 0 { return None; }
+        if n == 0 {
+            return None;
+        }
         return Some(mem.Take(edit self.sitios, n - 1));
     }
     pub fn Vaciar(self: edit) {
@@ -44,6 +52,10 @@ extend Lista<T, A> {
             Drop(mem.Take(edit self.sitios, i));
         }
     }
-    pub fn Get(self: view, i: view I64) -> T where T: Copy { return self.sitios[i]; }
-    pub fn Set(self: edit, i: view I64, valor: move T) retains(valor, in: self) { self.sitios[i] = move valor; }
+    pub fn Get(self: view, i: view I64) -> T where T: Copy {
+        return self.sitios[i];
+    }
+    pub fn Set(self: edit, i: view I64, valor: move T) retains(valor, in: self) {
+        self.sitios[i] = move valor;
+    }
 }

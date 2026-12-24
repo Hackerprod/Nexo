@@ -1,5 +1,8 @@
 // D16. Una alineación es una potencia de dos.
 //x 101
-//~ fallo: la alineación es una potencia de dos, de 1 a 65536, y hay 24 en baja.n:3:13
+//~ fallo: la alineación es una potencia de dos, de 1 a 65536, y hay 24 en baja.n:4:13
 unsafe mod baja;
-fn Main() { baja.Probar(); }
+
+fn Main() {
+    baja.Probar();
+}

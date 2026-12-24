@@ -1,0 +1,5 @@
+// D16 R08. Con el número de un bloque sin dueño, fuera de un `unsafe mod` no se hace nada.
+//! NX-E1601 `mem.Adopt(h)`
+use std.mem;
+fn F(h: view mem.RawHandle<I64>) { Drop(mem.Adopt(h)); }
+fn Main() { }

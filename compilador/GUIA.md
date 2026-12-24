@@ -1786,6 +1786,10 @@ fn Main() {
 
 Dentro de `with … Lock()` no se puede usar `await`, y abrir dos veces el mismo a la vez es un fallo.
 
+Si es un solo número, `std.atomic` lo cambia sin abrir nada, también entre hilos: `let total = atomic.New(0);`, y en cada tarea
+`total.FetchAdd(n)`, que da lo que había antes. `Load` lo lee, `Store` lo pone y `Cas(viejo, nuevo)` lo cambia solo si vale `viejo`: da
+`Ok`, o `Err` con lo que hay. Vale con `I32`, `I64`, `U32` y `U64`, y copiarlo da otra puerta al mismo número.
+
 **Pasarse valores.** Un canal es una fila con sitio para unos cuantos. `Send` espera si está llena y `Receive`, si está vacía;
 `TrySend` y `TryReceive` no esperan. Tras `Close` se recibe lo que quedaba y después `None`:
 
@@ -1931,9 +1935,11 @@ extend Pila<T> {
 | `b[i]`, `edit b[i]`, `b[i] = x` | Leer, prestar o cambiar el valor de un sitio lleno |
 | `mem.IsLive(b, i)`, `mem.Capacity(b)` | Si un sitio está lleno, y cuántos hay |
 | `mem.Filled(b)` | Cuántos hay llenos seguidos desde el primero: en una lista, su longitud |
+| `b[0..<n]`, `edit b[0..<n]` | Los sitios seguidos como un `Slice`, sin copiarlos. Tienen que estar llenos |
 | `mem.TryResize(edit b, n)` | Cambia el número de sitios sin mover los valores uno a uno |
 | `mem.Free(move b)` | Devuelve la memoria. Antes hay que sacar los valores. Soltar el bloque sin más los cierra y también la devuelve |
 | `mem.SizeOf<T>()`, `mem.AlignOf<T>()` | Bytes que ocupa un valor y de cuántos es múltiplo su dirección. En cualquier módulo |
+| `mem.OffsetOf<T>("campo")` | En qué byte de un struct empieza ese campo. En cualquier módulo |
 
 `unsafe` no quiere decir que se deje de mirar. Leer un sitio vacío, llenarlo dos veces, salirse del bloque o devolverlo con
 valores dentro para el programa y dice dónde, también en un ejecutable. Un bloque no se copia, y mientras se mira un valor nadie
@@ -1952,6 +1958,28 @@ Un asignador es un valor que implementa `alloc.Allocator<T>`: da bloques con `Al
   bloques para darlos otra vez, pide `T: SuspendSafe`: un bloque puede tener prestado lo que miraban sus valores.
 
 Un bloque vuelve a quien lo dio: `Heap` y `Budget` paran el programa si es de otro.
+
+### Un bloque con varios dueños
+
+`mem.Disown(move b)` deja un bloque aparte y da un `RawHandle<T>`, un número que se copia cuanto haga falta. Con él, `h.View(fn(b: view
+mem.RawAllocation<T>) -> R { … })` mira el bloque, varios a la vez si hace falta, y `h.Edit(…)` lo cambia, uno solo. `mem.Adopt(h)` se lo
+devuelve a un único dueño, y desde entonces los demás números no valen: usarlos para el programa, igual que cambiar el
+bloque mientras otro lo mira. Cuántos quedan lo cuenta quien lo usa, y si nadie lo recupera la memoria se queda ocupada:
+
+```
+impl<T> Resource for Comun<T> {
+    fn Close(self: edit) {
+        let antes = self.cuenta.View(fn(c: view mem.RawAllocation<I64>) -> I64 { return mem.AtomicFetchSub(c, 0, 1); });
+        if antes == 1 {                              // era el último
+            Drop(mem.Adopt(self.cuenta));
+            Drop(mem.Adopt(self.datos));
+        }
+    }
+}
+```
+
+El ejemplo entero está en `contrato/valido/d16_varios_duenos`. Si basta con un valor que se separa al cambiarlo, ya está
+`Shared`; y si varias tareas lo cambian, `task.Mutex`.
 
 Una colección tuya dice en su firma lo que guarda y lo que da, como las de la biblioteca: `retains(valor, in: self)` al meter y
 `from(self)` al sacar. Está en «Devolver y guardar algo prestado».
@@ -2445,6 +2473,7 @@ Con `--check` solo dice qué archivos faltan.
 | `std.map` | `New`, para crear un `Map` |
 | `std.table` | `Table`, por filas (`Aos`) o por columnas (`Soa`) |
 | `std.memory` | Listas en una región: `NewList`, `CopyList`, `Free` |
+| `std.atomic` | Un número que cambian varias tareas a la vez: `New`, `Load`, `Store`, `Cas`, `FetchAdd`, `FetchSub` |
 | `std.mem` | Bloques de memoria sin iniciar, para un `unsafe mod`: `Allocate`, `Init`, `Take`, `Free`. En cualquiera, `SizeOf` y `AlignOf` |
 | `std.alloc` | De dónde sale la memoria: `Allocator`, `Heap` y `NewBudget` |
 | `std.persistent` | Versiones que comparten memoria: `PersistentList`, `PersistentMap` e `History` |

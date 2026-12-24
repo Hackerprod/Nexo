@@ -1,0 +1,11 @@
+// D16 C05 y C07. Un valor con varios dueños escrito en Nexo, con su cuenta atómica: varios hilos lo miran, y el último lo cierra.
+//> 7200
+//> hola!
+//> queda uno
+//> cierra 3
+use std.task;
+unsafe mod comun;
+
+fn Main() {
+    task.Run(comun.Probar());
+}

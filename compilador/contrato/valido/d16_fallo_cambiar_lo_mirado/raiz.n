@@ -1,0 +1,8 @@
+// D16. Un bloque no se cambia mientras alguien lo mira.
+//x 101
+//~ fallo: este bloque lo está mirando alguien en baja.n:6:9
+unsafe mod baja;
+
+fn Main() {
+    baja.Probar();
+}

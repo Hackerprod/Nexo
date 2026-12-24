@@ -130,7 +130,7 @@ impl Checker {
             Ty::Future(_, true) => true,
             Ty::Adt(..) if self.is_slice(t) => true,
             Ty::List(e) | Ty::Future(e, _) | Ty::Held(e) => self.lends_in(e, open, seen, cut),
-            Ty::Adt(a, args) if self.types.too_deep(t) || self.special.has(a) || [self.special.shared, self.special.common].contains(&Some(a)) => args.iter().any(|x| self.lends_in(*x, open, seen, cut)),
+            Ty::Adt(a, args) if self.types.too_deep(t) || self.special.has(a) || [self.special.shared, self.special.common, self.special.loose].contains(&Some(a)) => args.iter().any(|x| self.lends_in(*x, open, seen, cut)),
             Ty::Adt(a, args) => (0..self.adts[a].parts.len()).any(|v| self.parts(a, &args, v).into_iter().any(|p| self.lends_in(p, open, seen, cut))),
             // Copiarlo, mostrarlo o compararlo no lo sabe hacer nada que preste. Si algún día sí, se verá al usar la función con ese tipo.
             Ty::Param(o, i) => open && self.owners[o as usize].kinds[i as usize].is_none() && !self.owners[o as usize].bounds[i as usize].iter().any(|b| match b {
@@ -574,10 +574,11 @@ impl Pass<'_> {
                 if let Some((h, k)) = hit { self.escape(pc, h, k); }
                 return;
             }
-            Ref(..) | Peek(..) | Scatter(..) | Raw(_, RawOp::Empty | RawOp::Size | RawOp::Align, ..) => return,
+            Ref(..) | Peek(..) | Scatter(..) => return,
+            Raw(_, op, ..) if op.of_type() || matches!(op, RawOp::Empty | RawOp::Fence) => return,
             Slice(l, p, ..) => list.push((p.clone(), self.x.cuts.contains(l))),
             Raw(_, op, Some(p), v) => {
-                list.push((p.clone(), !matches!(op, RawOp::Capacity | RawOp::IsLive | RawOp::Filled | RawOp::Source)));
+                list.push((p.clone(), !matches!(op, RawOp::Capacity | RawOp::IsLive | RawOp::Filled | RawOp::Source | RawOp::Span | RawOp::AtomLoad | RawOp::AtomStore | RawOp::AtomCas | RawOp::AtomAdd | RawOp::AtomSub)));
                 for o in v { if let Opnd::Local(l) = o { list.push((Place::local(*l), false)); } }
             }
             // Se suelta para poner otro valor en su sitio.
