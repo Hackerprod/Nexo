@@ -114,7 +114,7 @@ impl Lower<'_> {
         let mut text = vec![];
         for (t, x) in [("porción ", None), ("", Some(a.clone())), (if inclusive { "..=" } else { "..<" }, None), ("", Some(b)), (" fuera de rango (longitud ", None), ("", Some(Opnd::Local(n))), (")", None)] {
             let l = self.tmp(STRING);
-            match x { None => { self.emit(Inst::Const(l, Const::Str(t.into()))); } Some(x) => { let k = self.tmp(I64); self.emit(Inst::Store(Place::local(k), x)); self.emit(Inst::Format(l, Place::local(k))); } }
+            match x { None => { self.emit(Inst::Const(l, Const::Str(t.into()))); } Some(x) => { let k = match x { Opnd::Local(k) => k, Opnd::Const(c) => { let k = self.tmp(I64); self.emit(Inst::Const(k, c)); k } }; self.emit(Inst::Format(l, Place::local(k))); } }
             text.push(Place::local(l));
         }
         let m = self.tmp(STRING);

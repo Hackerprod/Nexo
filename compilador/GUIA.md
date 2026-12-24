@@ -704,7 +704,7 @@ Err(30) 44 255
 74 181
 ```
 
-- Una porción es una lista nueva. Salirse de la lista para el programa.
+- Una porción es una lista nueva, salvo donde se espera una vista (la sección siguiente). Salirse de la lista para el programa.
 - `Try` da un `Result` (el 30 es el código de «no cabe»), `Wrapping` da la vuelta y `Saturating` se queda en el límite. Los tres valen para sumar, restar
   y multiplicar cualquier entero.
 - Con el nombre de un tipo detrás, convierten: `n.TryU8()`, `n.WrappingU8()` y `n.SaturatingU8()`. `U8(n)` para el programa si no
@@ -713,7 +713,70 @@ Err(30) 44 255
   `RotateRight`. No hay `&`, `<<` ni `0xFF`. Un `I64` se convierte antes con `U64(n)`. Desplazar tantos bits como tiene el
   número, o más, para el programa; `TryShiftLeft` y `TryShiftRight` dan un error.
 - Una constante se calcula al compilar, y se dice siempre con `comptime`: `const tope: I64 = comptime 100;`. Por eso no
-  puede leer archivos, escribir ni mirar la hora.
+  puede leer archivos, escribir ni mirar la hora. Leer una lista constante de números o textos, `tabla[i]` o `for x in tabla`,
+  no reserva memoria.
+
+## Tamaño fijo y vistas
+
+`List<T>` crece. `Array<T, length: 3>` lleva siempre tres elementos, dentro del propio valor y sin reservar memoria. `Slice<T>`
+no tiene elementos suyos: mira los de una lista, los de un `Array` o una parte de cualquiera de los dos, sin copiarlos.
+
+```nexo
+use std.core;
+
+struct Punto {
+    nombre: String;
+    xyz: Array<F64, length: 3>;
+}
+
+fn Suma(xs: view Slice<F64>) -> F64 with no_alloc {
+    var total = 0.0;
+    for x in xs {
+        total += x;
+    }
+    return total;
+}
+
+fn Doblar(xs: edit Slice<F64>) {
+    for edit x in xs {
+        x *= 2.0;
+    }
+}
+
+fn Main() {
+    var p = Punto("a", [1.0, 2.0, 3.0]);
+    p.xyz[0] = 5.0;
+    let ceros: Array<I64, length: 4> = core.FillArray(0);
+    let cuadrados: Array<I64, length: 4> = core.MakeArray(fn(i: view) {
+        return i * i;
+    });
+    Print("{p.xyz} {Len(p.xyz)} {ceros} {cuadrados}");
+    var datos = [1.0, 2.0, 3.0, 4.0];
+    Print("{Suma(datos)} {Suma(datos[1..<3])} {Suma(p.xyz)}");
+    Doblar(edit datos[2..<4]);
+    Print(datos);
+    let final: Slice<F64> = datos[2..<4];
+    Print("{final[0]} {final.Contains(8.0)}");
+}
+```
+```salida
+[5.0, 2.0, 3.0] 3 [0, 0, 0, 0] [0, 1, 4, 9]
+10.0 5.0 10.0
+[1.0, 2.0, 6.0, 8.0]
+6.0 true
+```
+
+- **Qué usar.** `List` por defecto. `Array` cuando el tamaño se sabe al escribir el programa: una matriz de 3 por 3, un color, una
+  clave. En los parámetros de una función que solo lee o cambia elementos, `Slice`: vale para todo lo demás.
+- `[a, b]` es una lista, salvo donde se espera un `Array`. Entonces tiene que llevar justo sus elementos.
+- `core.CopyArray(xs)` pasa una lista a un `Array`, o da `None` si no mide lo mismo. `a.ToList()` y `s.ToList()` dan una lista.
+- El tamaño puede ser un parámetro: `fn Suma<n: I64>(xs: view Array<I64, length: n>)`. Van dentro del valor, así que caben como mucho
+  100000 y copiar un `Array` los copia todos; pásalo con `view`.
+- `Sort`, `Reverse`, `Map`, `IndexOf` y los demás que no cambian cuántos hay valen para los tres, y para una parte:
+  `edit xs[0..<10].Sort()`.
+- Mientras existe una vista no se puede cambiar lo que mira. Acaba con su bloque, o antes con `Drop(s)`.
+- Una vista solo se recibe o se pone en una variable, donde solo lee. No se devuelve ni se guarda en un campo o en una lista: para
+  eso, una copia.
 
 ## Promesas de una función
 
@@ -2255,7 +2318,7 @@ Con `--check` solo dice qué archivos faltan.
 | `std.console` | `Println`, `Print`, `PrintError`, `ReadLine`, `Ask` |
 | `std.cli` | Argumentos y opciones declarados, con su ayuda: `New`, `Parse`, `ParseFrom`, `Exit`, `Status`; sueltos, `Args`, `Paths` y `Get` |
 | `std.fs` | `ReadText`, `ReadLines`, `WriteText`, `WriteLines`, `AppendText`, `ReadBytes`, `WriteBytes`, `AppendBytes`, `Exists`, `IsDir`, `Size`, `ListDir`, `CreateDir`, `Delete`, `DeleteDir`, `Rename`; y lo mismo con `Path`, para las rutas que no son texto |
-| `std.core` | De `I64` a otro entero, con error si no cabe: `U8`, `U32`, `I32`… |
+| `std.core` | De `I64` a otro entero, con error si no cabe: `U8`, `U32`, `I32`…; y `FillArray`, `MakeArray` y `CopyArray` |
 | `std.parse` | De texto a número: `I64`, `F64` |
 | `std.text` | `Join`, `Fixed`, `FromI64`, `FromF64`, `FromScalars`, `FromBytes` |
 | `std.map` | `New`, para crear un `Map` |

@@ -2,8 +2,6 @@
  * resultado y los argumentos tal como quedan. Lo compara tests/biblioteca.rs. */
 static const char* const nx_files[] = {"prueba", 0};
 #include "nx_core.h"
-#define NX_USE_text_graphemes
-#include "nx_graphemes.h"
 #include "nx_std.h"
 
 typedef struct { char k; nx_str s; int64_t i; double f; nx_strs ss; nx_i64s is; nx_u8s bs; nx_res r; } V;
@@ -89,33 +87,14 @@ static int nx_program(void) {
         if (0) {}
         CASE(text_byte_len) INT(nx_text_byte_len(S(0)));
         CASE(text_byte_at) INT(nx_text_byte_at(S(0), a[1].i));
-        CASE(text_scalar_len) INT(nx_text_scalar_len(S(0)));
-        CASE(text_is_boundary) BOOL(nx_text_is_boundary(S(0), a[1].i));
         CASE(text_slice) STR(nx_text_slice(S(0), a[1].i, a[2].i));
-        CASE(text_find) INT(nx_text_find(S(0), S(1), a[2].i));
-        CASE(text_find_last) INT(nx_text_find_last(S(0), S(1)));
-        CASE(text_starts_with) BOOL(nx_text_starts_with(S(0), S(1)));
-        CASE(text_ends_with) BOOL(nx_text_ends_with(S(0), S(1)));
+        CASE(text_find_byte) INT(nx_text_find_byte(S(0), a[1].i, a[2].i));
+        CASE(text_room) nx_text_room(S(0), a[1].i);
+        CASE(f64_bits) INT((int64_t)nx_f64_bits(a[0].f));
+        CASE(f64_of_bits) FLT(nx_f64_of_bits((uint64_t)a[0].i));
         CASE(text_append) nx_text_append(S(0), S(1));
-        CASE(text_trim_start) STR(nx_text_trim_start(S(0)));
-        CASE(text_trim_end) STR(nx_text_trim_end(S(0)));
-        CASE(text_words) STRS(nx_text_words(S(0)));
-        CASE(text_lines) STRS(nx_text_lines(S(0)));
-        CASE(text_split) STRS(nx_text_split(S(0), S(1)));
-        CASE(text_join) STR(nx_text_join(&a[0].ss, S(1)));
-        CASE(text_replace) STR(nx_text_replace(S(0), S(1), S(2)));
-        CASE(text_repeat) STR(nx_text_repeat(S(0), a[1].i));
-        CASE(text_upper) STR(nx_text_upper(S(0)));
-        CASE(text_lower) STR(nx_text_lower(S(0)));
-        CASE(text_scalars) do { r.k = 'I'; r.is = nx_text_scalars(S(0)); } while (0);
-        CASE(text_graphemes) STRS(nx_text_graphemes(S(0)));
         CASE(text_to_bytes) BYTES(nx_text_to_bytes(S(0)));
         CASE(text_of_bytes) INT(nx_text_of_bytes(&a[0].bs, S(1)));
-        CASE(text_from_bytes) INT(nx_text_from_bytes(&a[0].is, S(1)));
-        CASE(text_from_scalars) INT(nx_text_from_scalars(&a[0].is, S(1)));
-        CASE(parse_i64) INT(nx_parse_i64(S(0), &a[1].i));
-        CASE(parse_f64) INT(nx_parse_f64(S(0), &a[1].f));
-        CASE(text_fixed) STR(nx_text_fixed(a[0].f, a[1].i));
         CASE(math_floor) FLT(nx_math_floor(a[0].f));
         CASE(math_ceil) FLT(nx_math_ceil(a[0].f));
         CASE(math_round) FLT(nx_math_round(a[0].f));

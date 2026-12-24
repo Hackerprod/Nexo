@@ -1,0 +1,4 @@
+// D16 R09. `length` no puede ser negativo.
+//! NX-E0107 `length: -1`
+fn F(a: view Array<I64, length: -1>) { }
+fn Main() { }

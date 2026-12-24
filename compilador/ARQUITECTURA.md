@@ -15,8 +15,8 @@ fuente .n -> lex -> parse (AST) -> check + lower (nombres, tipos, monomorfizaci�
 | `src/lex.rs`, `parse.rs`, `check.rs`, `lower.rs` y `lower/`, `own.rs`, `interp.rs` | Lenguaje e intérprete | lenguaje |
 | `src/derive.rs`, `hooks.rs`, `constants.rs` | `@derive`, comportamiento propio de un tipo, constantes | lenguaje |
 | `src/dynamic.rs`, `lower/dynamic.rs` | `dyn`: qué traits valen, qué tipos lleva y las funciones que miran cuál | lenguaje |
+| `src/lower/slices.rs` | `Slice`: crear una vista, sus límites y lo que deja prestado | lenguaje |
 | `src/lower/numbers.rs` | Métodos de los números: `Try`, `Wrapping`, `Saturating`, conversiones y bits | lenguaje |
-| `rt/nx_graphemes.h` | La tabla de Unicode para `Graphemes`. La leen el C y `rt.rs`, y solo va en el ejecutable que la usa | biblioteca |
 | `std/shared.n`, `std/persistent.n` | `Shared` y lo que se construye con él. En la IR, `TyDef::Shared`, `Unique` y `Alone` | lenguaje |
 | `src/split.rs`, `std/table.n` | Tablas por columnas | lenguaje |
 | `src/fmt.rs`, `naming.rs`, `rename.rs`, `contracts.rs` | `nexo fmt`, la convención de nombres, `--fix-names` y `--add-contracts` | herramientas |
@@ -33,15 +33,20 @@ fuente .n -> lex -> parse (AST) -> check + lower (nombres, tipos, monomorfizaci�
 
 ## Biblioteca
 
-Se escribe en Nexo, en `std/<modulo>.n`, y va dentro del binario. Lo que no se pueda escribir en Nexo se declara
-sin cuerpo:
+Se escribe en Nexo, en `std/<modulo>.n`, y va dentro del binario. Solo lo que no se puede escribir en Nexo, porque pide algo
+al sistema o toca la memoria de un valor, se declara sin cuerpo:
 
 ```nexo
-@extern("text_byte_len") pub fn ByteLen(s: view String) -> I64;
 extend String {
-    @extern("text_trim") pub fn Trim(self: view) -> String;
+    @extern("text_byte_len") pub fn ByteLen(self: view) -> I64;
 }
 ```
+
+El texto se hace todo en `std/prelude.n` con cinco piezas de fuera: leer un byte (`ByteAt`), un trozo que comparte memoria
+(`Cut`), buscar un byte (`FindByte`, que en C es `memchr`), añadir (`Append`) y dejar sitio (`Room`). Leer y escribir decimales está en
+`std/text.n`, con sus tablas de potencias. Lo privado del preámbulo lo ven los demás módulos de la biblioteca y no los programas.
+**Antes de añadir una externa, comprueba que no se puede hacer con las que hay.** `tests/biblioteca.rs` compara cada una en los dos
+motores, y lo escrito en Nexo con lo que hace la biblioteca de Rust.
 
 Cada función externa se implementa en `src/rt.rs` (intérprete) y en `rt/nx_std.h` como `nx_text_byte_len` (nativo).
 Una ruta que no es Unicode viaja entre ellas como un `String` con marcas, un NUL y lo que no se pudo leer: `rt::marked` y
@@ -51,6 +56,16 @@ Una ruta que no es Unicode viaja entre ellas como un `String` con marcas, un NUL
   valor propio de quien lo recibe.
 - Las externas no son genéricas. Lo genérico (Map, List, ordenación) se escribe en Nexo.
 - `List<T>` crece. `Len`, `Push`, `Pop`, `JoinLists`, `==`, `<`, `HashOf` y el formato son del lenguaje.
+- `Array<T, length: N>` y `Slice<T>` son structs del preámbulo con trato especial (`Special::array` y `slice`): así los
+  genéricos, los nombres y las cotas salen gratis. Solo la IR los distingue, `TyDef::Array(T, n)` y `TyDef::Slice(T)`.
+  `Checker::items(t)` da el elemento de los tres; úsalo en vez de mirar `Ty::List`.
+- Un `Array` se crea con `MakeStruct`, con todos sus elementos o con ninguno. Vacío es todo a cero, y soltarlo no hace nada: por eso
+  `core.MakeArray` puede crearlo así y llenarlo. `[]` solo da uno vacío dentro de la biblioteca.
+- Un `Slice` es un puntero y un tamaño (`Inst::Slice`), y se pasa por valor también con `edit` (`by_ref`): si fuera la dirección de un
+  temporal, dos tareas lanzadas en un bucle verían la misma. `lower/slices.rs` lo crea donde se espera uno y apunta de dónde sale
+  (`Lower::sliced`), para que los préstamos y los trabajos `async` lo sepan. `has_refs` es cierto: no se guarda ni se devuelve. Cuando
+  una firma pueda decir de quién es lo que devuelve, quitar `Checker::no_slice` del resultado y dejar el préstamo en la llamada,
+  como hace `keep_borrows`.
 
 ## Librerías de C
 
@@ -308,7 +323,8 @@ reparto está escrito en Nexo, en `std/task.n`.
 
 `own.rs` resume qué hace cada función (reserva, E/S, espera) siguiendo sus llamadas, y comprueba cada `with`, cada guarda
 y cada constante contra ese resumen. El código que solo prepara un fallo no cuenta. `constants.rs` ejecuta cada
-constante con el intérprete, con un máximo de pasos, llamadas y memoria, y deja su valor como literal.
+constante con el intérprete, con un máximo de pasos, llamadas y memoria, y deja su valor como literal. Una lista de números o
+de textos que solo se lee no se crea: `Inst::Static` apunta a una tabla fija del ejecutable. `lower::constants_in_place` decide cuándo.
 
 ## Costes
 

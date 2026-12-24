@@ -428,6 +428,10 @@ impl Checker {
         match self.modules[root].items.get("Main") { Some((Item::Fn(f), _)) => self.instances.get(&(*f, vec![])).copied(), _ => None }
     }
     fn root(&self) -> usize { ROOT }
+    /// ¿Calcula una constante que es una lista de números o de textos? Esa se puede leer donde está.
+    pub fn is_table(&self, f: F) -> bool {
+        self.consts.iter().any(|k| k.func == Some(f) && !self.is_slice(k.decl_ty) && self.items(k.decl_ty).is_some_and(|e| self.types.scalar(e) || e == STRING))
+    }
 
     pub(crate) fn run(&mut self, path: &str, src: &str, want: Want) -> R<()> {
         let need_main = want == Want::Main;
@@ -1633,7 +1637,8 @@ impl Checker {
         matches!((cell(m), cell(k)), (Some(m), Some(k)) if k > m)
     }
     pub fn lookup(&self, m: usize, n: &str) -> Option<(Item, bool)> {
-        self.item(m, n).or_else(|| self.modules[PRELUDE].items.get(n).copied())
+        // Lo privado del preámbulo es de la biblioteca.
+        self.item(m, n).or_else(|| self.modules[PRELUDE].items.get(n).copied().filter(|x| x.1 || self.package(m) == PRELUDE))
     }
     fn inside(&self, mut m: usize, outer: usize) -> bool {
         loop {
@@ -1785,7 +1790,7 @@ impl Checker {
             "float" | "double" | "f64" | "Float" => d.help("es `F64`"),
             "Self" => d.help("`Self` solo existe dentro de un `trait`; en un `impl` o un `extend` escribe el nombre del tipo"),
             "null" | "nil" => d.help("la ausencia de valor es `None`, de tipo `Option<T>`"),
-            _ => match self.scopes(m).flat_map(|k| self.modules[k].items.keys()).chain(self.modules[PRELUDE].items.keys()).find(|k| k.eq_ignore_ascii_case(&n.name)) {
+            _ => match self.scopes(m).flat_map(|k| self.modules[k].items.keys()).chain(self.modules[PRELUDE].items.iter().filter(|x| x.1.1).map(|x| x.0)).find(|k| k.eq_ignore_ascii_case(&n.name)) {
                 Some(k) => d.help(format!("¿querías decir `{k}`?")),
                 None => match self.modules[m].parent.filter(|p| self.modules[*p].items.contains_key(&n.name)) {
                     // Un módulo no ve lo de quien lo carga.
@@ -1955,7 +1960,7 @@ impl Checker {
         if let Some(w) = self.weights.get(&t) { return *w; }
         let mut w = 1u32;
         for v in 0..self.adts[a].parts.len() { for p in self.parts(a, &args, v) { w = w.saturating_add(self.weight(p)); } }
-        if let Some((_, Some(n))) = self.array_of(t) { w = 1 + (w - 1).saturating_mul(u32::try_from(n).unwrap_or(u32::MAX)).min(u32::MAX - 1); }
+        if let Some((_, Some(n))) = self.array_of(t) { w = (w - 1).saturating_mul(u32::try_from(n).unwrap_or(u32::MAX)).max(1); }
         self.weights.insert(t, w);
         w
     }

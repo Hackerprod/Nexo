@@ -259,6 +259,13 @@ static size_t nx_bytes(nx_i64 n, size_t each) {
 #define NX_ALONE(rc) ((rc) == 1)
 #endif
 typedef struct { nx_i64 rc, used, cap; char data[1]; } nx_strbuf;
+/* ¿Se puede escribir en el sitio que le sobra? Con varios hilos, solo si no lo tiene nadie más: otro podría estar
+   escribiendo detrás del mismo texto. */
+#ifdef NX_ATOMIC
+#define NX_SPARE(b) (NX_ALONE((b)->rc) ? (b)->cap - (b)->used : 0)
+#else
+#define NX_SPARE(b) ((b)->cap - (b)->used)
+#endif
 typedef struct { const char* p; nx_i64 n; nx_strbuf* b; } nx_str;
 #define NX_STR(s) { s, (nx_i64)sizeof(s) - 1, 0 }
 static nx_strbuf* nx_strbuf_new(nx_i64 cap) {
@@ -289,7 +296,7 @@ static nx_str nx_str_concat(int count, const nx_str* const* s) {
   for (i = 0; i < count; i++) { if (s[i]->n > INT64_MAX - total) nx_oom(); total += s[i]->n; }
   if (!total) return nx_str_lit("");
   b = s[0]->b;
-  if (b && s[0]->p + s[0]->n == b->data + b->used && b->cap - b->used >= total - s[0]->n) {
+  if (b && s[0]->p + s[0]->n == b->data + b->used && NX_SPARE(b) >= total - s[0]->n) {
     NX_HOLD(b->rc); r.p = s[0]->p; to = b->data + b->used; b->used += total - s[0]->n; i = 1;
   } else {
     b = nx_strbuf_new(s[0]->b ? (total < INT64_MAX / 2 ? total * 2 : total) : total); b->used = total; r.p = to = b->data; i = 0;
@@ -480,7 +487,7 @@ static NX_NORETURN NX_COLD void nx_fail_cast_f(nx_u64 at, double v, nx_bool sing
 
 /* ---- Arranque: el programa corre en un hilo con pila grande y límite conocido ---- */
 #define NX_STACK_BYTES ((size_t)256 << 20)
-#define NX_STACK_MARGIN ((size_t)1 << 20)
+#define NX_STACK_MARGIN ((size_t)8 << 20)
 NX_STATE NX_LOCAL char* nx_stack_limit;
 #ifndef NX_PYTHON
 #define NX_MY_STACK() ((size_t)(nx_sp() - (nx_stack_limit - NX_STACK_MARGIN)) < NX_STACK_BYTES)

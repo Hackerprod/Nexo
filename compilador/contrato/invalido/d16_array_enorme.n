@@ -1,0 +1,4 @@
+// D16 R09. El tamaño tiene que poder representarse: un `Array` va dentro del propio valor.
+//! NX-E0003 `length: 5000000`
+fn F(a: view Array<I64, length: 5000000>) { }
+fn Main() { }

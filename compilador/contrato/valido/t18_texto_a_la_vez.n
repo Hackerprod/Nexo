@@ -1,0 +1,33 @@
+// T18. Varias tareas alargan a la vez, en otros hilos, copias del mismo texto: cada una ve solo lo suyo.
+//> 0
+use std.task;
+
+async fn Alargar(bases: move List<String>, letra: move String) -> I64 {
+    let cola = letra.Repeat(40);
+    var mal = 0;
+    for base in bases {
+        var mio = base;
+        edit mio.Append(cola);
+        let otro = "{base}{cola}";
+        if mio != otro or not mio.EndsWith(cola) or mio.ByteLen() != base.ByteLen() + 40 { mal += 1; }
+    }
+    return mal;
+}
+async fn Programa() {
+    var mal = 0;
+    for vuelta in 0..<4 {
+        var bases: List<String> = [];
+        for i in 0..<5000 {
+            var base = "";
+            for k in 0..<30 { edit base.Append("texto"); }
+            edit bases.Push(base);
+        }
+        region r(capacity: 0, executor: migrable) {
+            var todas: List<TaskHandle<I64>> = [];
+            for letra in ["a", "b", "c", "d"] { edit todas.Push(r.Spawn(Alargar(bases, letra))); }
+            for x in await task.All(move todas) { match x { Completed(n) => { mal += n; }, Cancelled => { mal += 1; } } }
+        }
+    }
+    Print(mal);
+}
+fn Main() { task.Run(Programa()); }

@@ -10,6 +10,33 @@
   con la carpeta, lo cambia todo de una vez en el programa y en sus módulos, sin tocar textos, comentarios ni la forma. Antes de
   escribir comprueba que el programa hace lo mismo. Guía: «Poner al día un programa».
 
+**Biblioteca**
+
+- **El texto y los números están escritos en Nexo.** Buscar, partir, recortar, cambiar, mayúsculas, letras con `Graphemes`, y leer y
+  escribir números eran 23 funciones hechas dos veces, en Rust y en C. Hacen lo mismo, con los mismos errores. En un ejecutable, los
+  decimales van de 2 a 10 veces más rápido y `Graphemes`, de 2 a 3; lo demás tarda entre lo mismo y el doble, siempre menos de
+  una millonésima de segundo en un texto corto. En `nexo run`, que interpreta la biblioteca como el resto del programa, trabajar con texto es
+  de 10 a 100 veces más lento que antes: 25 millonésimas por partir una línea en palabras. Para mucho texto, `nexo build`.
+- Leer una lista constante de números o textos no reserva memoria ni la crea cada vez.
+
+**Arreglado**
+
+- Con `executor: migrable`, dos tareas que añadían texto a copias del mismo `String` podían escribir una encima de la otra.
+- Una función o un método de la biblioteca que mira una parte de una lista, `xs[a..<b].IndexOf(x)`, y `for x in xs[a..<b]` ya no la
+  copian: mientras tanto `xs` no se puede cambiar. Arreglo: guarda antes la parte, `let parte = xs[a..<b];`.
+
+**Lenguaje y biblioteca**
+
+- **`Array<T, length: N>`**, con N elementos dentro del propio valor: ni crece ni reserva memoria. `let m: Array<F64, length: 9> = […]`
+  tiene que llevar justo nueve. `core.FillArray`, `core.MakeArray` y `core.CopyArray` lo crean sin escribirlos. Una matriz de 3 por 3
+  se multiplica nueve veces más rápido que con una lista. Va y viene de JSON.
+- **`Slice<T>`**, una vista de una lista, de un `Array` o de una parte: `fn Suma(xs: view Slice<I64>)` recibe `xs`, `a` y
+  `xs[1..<4]` sin copiar nada, y con `edit` los cambia donde están. Mientras existe, lo que mira no se puede cambiar. Todavía no se
+  puede devolver ni guardar. Guía: «Tamaño fijo y vistas».
+- Los métodos que no cambian cuántos elementos hay, como `Sort` o `Map`, valen también para un `Array` y para una parte:
+  `edit xs[0..<10].Sort()`.
+- Un programa que se queda sin pila con valores grandes lo dice y no se cae.
+
 ## 0.7
 
 Tres aplicaciones enteras escritas con Nexo, y lo que hubo que arreglar para que funcionaran bien con mucha carga. Todo lo que la 0.6

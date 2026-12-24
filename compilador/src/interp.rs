@@ -85,6 +85,8 @@ struct Machine<'p, 'h> {
     /// Hay recursos: soltar tiene efectos y un orden.
     resources: bool,
     strings: HashMap<*const u8, Rc<String>>,
+    /// Las listas constantes que se leen donde están.
+    fixed: HashMap<F, Box<V>>,
     chunks: Vec<Box<[V]>>,
     chunk: usize,
     top: usize,
@@ -115,7 +117,7 @@ pub fn evaluate(p: &Program, f: F) -> Result<Lit, Failed> {
         p,
         drops: (0..p.types.len()).map(|t| p.needs_drop(t as T)).collect(),
         resources: false,
-        host: &mut host, strings: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: CONST_FUEL, frames: CONST_FRAMES, paused: None, tasks: HashMap::new(), sink: Box::new(V::Nil),
+        host: &mut host, strings: HashMap::new(), fixed: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: CONST_FUEL, frames: CONST_FRAMES, paused: None, tasks: HashMap::new(), sink: Box::new(V::Nil),
     };
     let (mut result, mut at) = (V::Nil, Loc::default());
     let r = m.execute(f, &mut result, &mut at, &mut vec![]);
@@ -140,7 +142,7 @@ pub fn run(p: &Program, host: &mut Host) -> i32 {
         p,
         drops: (0..p.types.len()).map(|t| p.needs_drop(t as T)).collect(),
         resources: p.types.iter().any(|t| matches!(t, TyDef::Resource(_))),
-        host, strings: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: u64::MAX, frames: MAX_FRAMES, paused: None, tasks: HashMap::new(), sink: Box::new(V::Nil),
+        host, strings: HashMap::new(), fixed: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: u64::MAX, frames: MAX_FRAMES, paused: None, tasks: HashMap::new(), sink: Box::new(V::Nil),
     };
     let (mut result, mut at) = (V::Nil, Loc::default());
     let mut stack = vec![];
@@ -214,7 +216,7 @@ pub fn resume(p: &Program, host: &mut Host, slots: &mut Slots, vars: &[L], keep:
         p,
         drops: (0..p.types.len()).map(|t| p.needs_drop(t as T)).collect(),
         resources: p.types.iter().any(|t| matches!(t, TyDef::Resource(_))),
-        host, strings: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: u64::MAX - 1, frames: MAX_FRAMES, paused: None, tasks: HashMap::new(), sink: Box::new(V::Nil),
+        host, strings: HashMap::new(), fixed: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: u64::MAX - 1, frames: MAX_FRAMES, paused: None, tasks: HashMap::new(), sink: Box::new(V::Nil),
     };
     for (l, slot) in vars.iter().zip(&slots.0) {
         let t = main.locals[*l as usize].ty;
@@ -415,6 +417,7 @@ impl<'p> Machine<'p, '_> {
                     unsafe { *to = v }
                 }
                 Inst::Ref(d, p) => { let (to, _) = self.place(&f, func, p)?; unsafe { *f.locals.add(*d as usize) = V::P(to) } }
+                Inst::Static(d, g) => { let to = self.fixed(*g); unsafe { *f.locals.add(*d as usize) = V::P(to) } }
                 Inst::Peek(d, p) => { let (to, _) = self.place(&f, func, p)?; unsafe { *f.locals.add(*d as usize) = V::P(to) } }
                 Inst::Slice(d, p, a, n) => {
                     let (at, _) = self.place(&f, func, p)?;
@@ -654,11 +657,10 @@ impl<'p> Machine<'p, '_> {
                         list.push(self.to_ext(t, v));
                     }
                     if limited {
-                        // Estas dos multiplican lo que reciben.
+                        // Esta reserva lo que se le pide.
                         let size = |e: &Ext| if let Ext::Str(s) = e { s.len() as u64 } else { 1 };
                         let n = match (name.as_str(), list.as_slice()) {
-                            ("text_repeat", [s, Ext::Int(n)]) => size(s).saturating_mul((*n).max(0) as u64),
-                            ("text_replace", [s, _, to]) => size(s).saturating_mul(size(to).max(1)),
+                            ("text_room", [_, Ext::Int(n)]) => (*n).max(0) as u64,
                             _ => list.iter().map(size).sum(),
                         };
                         self.burn(1 + n / 16)?;
@@ -774,6 +776,15 @@ impl<'p> Machine<'p, '_> {
             Opnd::Const(Const::Float(_)) => find(|t| matches!(t, TyDef::F64)),
             Opnd::Const(Const::Str(_)) => find(|t| matches!(t, TyDef::String)),
         }
+    }
+    fn fixed(&mut self, g: F) -> *mut V {
+        if !self.fixed.contains_key(&g) {
+            let f = &self.p.funcs[g as usize];
+            let (Some(Inst::MakeList(_, items) | Inst::MakeStruct(_, items)), TyDef::List(e) | TyDef::Array(e, _)) = (f.code.first(), self.def(f.ret)) else { unreachable!("constante sin calcular") };
+            let list = items.iter().map(|o| { let Opnd::Const(c) = o else { unreachable!("constante sin calcular") }; self.constant(c, *e) }).collect();
+            self.fixed.insert(g, Box::new(V::A(Box::new(list))));
+        }
+        &mut **self.fixed.get_mut(&g).expect("recién puesta")
     }
     fn constant(&mut self, c: &Const, t: T) -> V {
         let float = |x: f64| V::F(if matches!(self.p.types[t as usize], TyDef::F32) { x as f32 as f64 } else { x });

@@ -33,7 +33,7 @@ fn visit(p: &mut Program, list: &[Pending], i: usize, state: &mut [u8], errors: 
     while let Some(f) = stack.pop() {
         for x in &p.funcs[f as usize].code {
             let g = match x {
-                Inst::Call(_, g, _) => *g,
+                Inst::Call(_, g, _) | Inst::Static(_, g) => *g,
                 Inst::MakeGen(l, _) => match p.types[p.funcs[f as usize].locals[*l as usize].ty as usize] { TyDef::Gen { func, .. } => func, _ => continue },
                 _ => continue,
             };
