@@ -280,6 +280,16 @@ fn c_string(text: &str) -> String {
     out
 }
 
+/// Un `nx_str` constante. Si es corto, ya dentro del propio valor: así compararlo con otro corto son tres números.
+fn literal(text: &str) -> String {
+    if text.len() > 23 { return format!("{{{},{},0}}", c_string(text), text.len()); }
+    let mut all = [0u8; 24];
+    all[..text.len()].copy_from_slice(text.as_bytes());
+    all[23] = 128 | text.len() as u8;
+    let word = |i: usize| u64::from_le_bytes(all[i * 8..i * 8 + 8].try_into().unwrap());
+    format!("{{(const char*)UINT64_C({}),(nx_i64)UINT64_C({}),(nx_strbuf*)UINT64_C({})}}", word(0), word(1), word(2))
+}
+
 fn int_c(k: IntKind) -> &'static str {
     match k {
         IntKind::I8 => "int8_t", IntKind::I16 => "int16_t", IntKind::I32 => "int32_t", IntKind::I64 => "nx_i64",
@@ -395,7 +405,7 @@ impl<'p> Gen<'p> {
                 let bytes: Vec<_> = text.bytes().map(|b| (b as i8).to_string()).collect();
                 self.strings.push((format!("s{id}"), format!("static const char d{id}[]={{{}}};\nstatic const nx_str s{id}={{d{id},{},0}};\n", bytes.join(","), text.len())));
             } else {
-                self.strings.push((format!("s{id}"), format!("static const nx_str s{id}=NX_STR({});\n", c_string(text))));
+                self.strings.push((format!("s{id}"), format!("static const nx_str s{id}={};\n", literal(text))));
             }
         }
         format!("s{id}")
@@ -409,7 +419,7 @@ impl<'p> Gen<'p> {
             let (Some(Inst::MakeList(_, items) | Inst::MakeStruct(_, items)), d @ (TyDef::List(e) | TyDef::Array(e, _))) = (f.code.first(), self.def(f.ret)) else { unreachable!("constante sin calcular") };
             let (list, item) = (self.c(f.ret).to_owned(), self.c(*e).to_owned());
             let parts: Vec<String> = items.iter().map(|o| match o {
-                Opnd::Const(Const::Str(s)) => format!("{{{},{},0}}", c_string(s), s.len()),
+                Opnd::Const(Const::Str(s)) => literal(s),
                 Opnd::Const(c) => self.constant(c, *e),
                 Opnd::Local(_) => unreachable!("constante sin calcular"),
             }).collect();

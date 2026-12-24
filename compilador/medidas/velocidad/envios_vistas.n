@@ -1,0 +1,144 @@
+// El mismo informe en JSON que ejemplos/validacion/envios con `--formato json`, sin copiar ningún campo: cada uno es una vista del
+// archivo, y las guías ya vistas, claves de un `Map`, también. Es lo que hacen envios_vistas.rs y envios_vistas.cpp.
+use std.app;
+use std.cli;
+use std.console;
+use std.fs;
+use std.json;
+use std.map;
+use std.math;
+
+@derive(JsonEncode)
+struct Grupo {
+    pais: String;
+    envios: I64;
+    entregados: I64;
+    gramos: I64;
+    centimos: I64;
+    masPesado: I64;
+}
+
+@derive(JsonEncode)
+struct Rechazo {
+    linea: I64;
+    motivo: String;
+}
+
+@derive(JsonEncode)
+struct Informe {
+    leidas: I64;
+    grupos: List<Grupo>;
+    rechazos: List<Rechazo>;
+}
+
+const paises: List<String> = comptime ["AR", "BR", "CL", "CO", "CU", "DO", "EC", "GT", "HN", "MX", "PE", "VE"];
+
+/// Sin los espacios de los lados.
+fn Limpio(xs: view Slice<U8>) -> Slice<U8> with no_alloc {
+    var a = 0;
+    var b = xs.Len();
+    while a < b and (xs[a] == 32 or xs[a] == 9) { a += 1; }
+    while a < b and (xs[b - 1] == 32 or xs[b - 1] == 9) { b -= 1; }
+    return xs[a..<b];
+}
+
+fn ATexto(xs: view Slice<U8>) -> Result<String, String> {
+    return Limpio(xs).ToText().OrErr("no es texto UTF-8");
+}
+
+fn Entero(xs: view Slice<U8>) -> Option<I64> with no_alloc {
+    let b = xs.Len();
+    let negativo = b > 0 and xs[0] == 45;
+    let a = if negativo then 1 else 0;
+    if a == b or b - a > 18 { return None; }
+    var n = 0;
+    for x in xs[a..<b] {
+        if x < 48 or x > 57 { return None; }
+        n = n * 10 + I64(x) - 48;
+    }
+    return Some(if negativo then -n else n);
+}
+
+fn Numero(campo: view Slice<U8>, maximo: view I64) -> Result<I64, String> {
+    match Entero(Limpio(campo)) {
+        Some(n) => {
+            if n < 0 or n > maximo { return Err("{ATexto(campo)?} está fuera de lo que se admite"); }
+            return Ok(n);
+        },
+        None => { return Err("`{ATexto(campo)?}` no es un número entero"); }
+    }
+}
+
+struct Resumen {
+    grupos: Map<String, Grupo>;
+    vistas: Map<Slice<U8>, I64>;
+    leidas: I64;
+}
+
+/// Suma una línea, partida ya en campos. `cuantos` puede ser más de los cinco que caben en `campos`.
+fn Sumar(r: edit Resumen, linea: view Slice<U8>) -> Result<(), String> retains(linea, in: r) {
+    if linea.Len() > 4096 { return Err("la línea es demasiado larga"); }
+    var campos: Array<Slice<U8>, length: 5> = [linea, linea, linea, linea, linea];
+    var cuantos = 0;
+    var desde = 0;
+    for i in 0..<linea.Len() {
+        if linea[i] == 59 {
+            if cuantos < 5 { campos[cuantos] = linea[desde..<i]; }
+            cuantos += 1;
+            desde = i + 1;
+        }
+    }
+    if cuantos < 5 { campos[cuantos] = linea[desde..<linea.Len()]; }
+    cuantos += 1;
+    if cuantos != 5 { return Err("tiene {cuantos} campos y son 5"); }
+    let guia = Limpio(campos[0]);
+    if guia.Len() == 0 { return Err("no tiene guía"); }
+    let pais = ATexto(campos[1])?.ToUpper();
+    if not paises.Contains(pais) { return Err("no enviamos a `{pais}`"); }
+    let gramos = Numero(campos[2], 70000)?;
+    let centimos = Numero(campos[3], 100000000)?;
+    match r.vistas.Get(guia) {
+        Some(antes) => { return Err("su guía ya salió {r.leidas - antes} líneas antes"); },
+        None => {}
+    }
+    edit r.vistas.Set(guia, r.leidas);
+    let entregado = ATexto(campos[4])?.ToLower() == "si";
+    edit r.grupos.EditOr(pais, Grupo(pais, 0, 0, 0, 0, 0), fn(g: edit) {
+        g.envios += 1;
+        g.entregados += if entregado then 1 else 0;
+        g.gramos += gramos;
+        g.centimos += centimos;
+        g.masPesado = math.Max(g.masPesado, gramos);
+    });
+    return Ok(());
+}
+
+fn Resumir(datos: view Slice<U8>) -> Informe {
+    var r = Resumen(NewMap(), NewMap(), 0);
+    var rechazos: List<Rechazo> = [];
+    var inicio = 0;
+    let largo = datos.Len();
+    while inicio < largo {
+        var fin = inicio;
+        while fin < largo and datos[fin] != 10 { fin += 1; }
+        r.leidas += 1;
+        let hasta = if fin > inicio and datos[fin - 1] == 13 then fin - 1 else fin;
+        if hasta > inicio and datos[inicio] != 35 {
+            match Sumar(edit r, datos[inicio..<hasta]) {
+                Ok(_) => {},
+                Err(motivo) => { edit rechazos.Push(Rechazo(r.leidas, motivo)); }
+            }
+        }
+        inicio = fin + 1;
+    }
+    var grupos = r.grupos.Values();
+    edit grupos.SortBy(fn(g: view) { return g.pais; });
+    edit grupos.SortBy(fn(g: view) { return g.centimos; }, descending: true);
+    return Informe(r.leidas, grupos, rechazos);
+}
+
+fn Main() -> Result<(), app.Error> {
+    let datos = fs.ReadBytes(cli.Args()[0])?;
+    console.Println(json.Encode(Resumir(datos))?)?;
+    return Ok(());
+}

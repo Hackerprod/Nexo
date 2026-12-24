@@ -190,6 +190,8 @@ static inline void nx_text_put(nx_str *s, const char *p, int64_t n) {
         memcpy(s->b->data + s->b->used, p, (size_t)n);
         s->b->used += n;
         s->n += n;
+    } else if (!nx_str_n(s)) {
+        nx_put_str(s, nx_str_new(p, n));
     } else if (nx_str_in(s) && nx_str_n(s) + n <= NX_SHORT) {
         memcpy((char *)s + nx_str_n(s), p, (size_t)n);
         ((unsigned char *)s)[NX_SHORT] += (unsigned char)n;
@@ -222,6 +224,16 @@ static inline nx_u8s nx_text_to_bytes(const nx_str *s) {
 }
 /* Añade los bytes si son UTF-8. Si no, no toca nada. */
 static inline bool nx_text_add_bytes(nx_str *out, nx_part bytes) {
+    if (bytes.n <= NX_SHORT && !nx_str_n(out)) {
+        /* Un campo corto, lo más frecuente: si es ASCII, ya está comprobado y guardado. */
+        nx_str made = nx_str_short((const char *)bytes.p, bytes.n);
+        uint64_t part[3];
+        memcpy(part, &made, sizeof part);
+        if (!((part[0] | part[1] | (part[2] & 0x0080FFFFFFFFFFFFu)) & 0x8080808080808080u)) {
+            nx_put_str(out, made);
+            return true;
+        }
+    }
     if (!nx_utf8_valid((const char *)bytes.p, bytes.n)) return false;
     if (bytes.n) nx_text_put(out, (const char *)bytes.p, bytes.n);
     return true;

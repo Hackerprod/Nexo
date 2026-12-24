@@ -323,7 +323,7 @@ NX_INLINE nx_str nx_str_slice(const nx_str* s, nx_i64 from, nx_i64 len) {
 static char* nx_str_cz(const nx_str* s) { nx_i64 n = nx_str_n(s); char* z = (char*)nx_alloc((size_t)n + 1); memcpy(z, nx_str_p(s), (size_t)n); z[n] = 0; return z; }
 NX_INLINE nx_bool nx_str_eq(const nx_str* a, const nx_str* b) {
   const char *p, *q; nx_i64 n;
-  if (nx_str_in(a) && nx_str_in(b)) return a->b == b->b && a->p == b->p && a->n == b->n;
+  if (nx_str_in(a) && nx_str_in(b)) return !(((nx_u64)(uintptr_t)a->p ^ (nx_u64)(uintptr_t)b->p) | (nx_u64)(a->n ^ b->n) | ((nx_u64)(uintptr_t)a->b ^ (nx_u64)(uintptr_t)b->b));
   n = nx_str_n(a); if (n != nx_str_n(b)) return 0;
   p = nx_str_p(a); q = nx_str_p(b);
   if (n <= 8) return nx_load_few(p, n) == nx_load_few(q, n);
