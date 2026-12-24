@@ -27,7 +27,7 @@ fn Main() {
     n -= 50;
     n %= 7;
     Print(n);
-    let ys: Array<U8> = [1, 2, 255];
+    let ys: List<U8> = [1, 2, 255];
     Print(ys);
     var s: U64 = 0;
     for y in ys { s += U64(y); }
@@ -45,7 +45,7 @@ fn Main() {
     var t = 5;
     t += t;
     Print(t);
-    var zs: Array<I64> = [];
+    var zs: List<I64> = [];
     Push(edit zs, Len(zs));
     Push(edit zs, Len(zs));
     Print(zs);

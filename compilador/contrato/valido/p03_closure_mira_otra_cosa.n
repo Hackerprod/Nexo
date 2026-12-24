@@ -1,7 +1,7 @@
 // P03. Una closure puede mirar otra variable, o la misma si la llamada que la usa acaba antes del cambio.
 //> [2, 10]
 //> [1, 1]
-fn Mientras<F: Call() -> I64>(lista: edit Array<I64>, mira: view F) { edit lista.Push(mira()); }
+fn Mientras<F: Call() -> I64>(lista: edit List<I64>, mira: view F) { edit lista.Push(mira()); }
 fn Da<F: Call() -> I64>(mira: view F) -> I64 { return mira(); }
 fn Main() {
     var xs = [1];

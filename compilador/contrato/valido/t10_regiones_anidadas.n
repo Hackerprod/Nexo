@@ -4,9 +4,9 @@
 //> [7, 8, 7, 8]
 //> 30
 use std.memory;
-use std.memory.{Region, RegionArray};
+use std.memory.{Region, RegionList};
 
-fn Baja<R: Region>(n: view I64, xs: edit RegionArray<I64, R>) -> Result<I64, String> {
+fn Baja<R: Region>(n: view I64, xs: edit RegionList<I64, R>) -> Result<I64, String> {
     if n < 0 {
         return Err("negativo con {Len(xs)}");
     }
@@ -14,7 +14,7 @@ fn Baja<R: Region>(n: view I64, xs: edit RegionArray<I64, R>) -> Result<I64, Str
         return Ok(Len(xs));
     }
     region tmp(capacity: 256) {
-        var ys = memory.CopyArray(xs, using: tmp);
+        var ys = memory.CopyList(xs, using: tmp);
         Push(edit ys, n);
         let total = Baja(n - 1, edit ys)?;
         return Ok(total + Len(xs));
@@ -23,11 +23,11 @@ fn Baja<R: Region>(n: view I64, xs: edit RegionArray<I64, R>) -> Result<I64, Str
 
 fn Main() {
     region r(capacity: 256) {
-        var xs = memory.CopyArray([7, 8], using: r);
+        var xs = memory.CopyList([7, 8], using: r);
         Print(Baja(4, edit xs));
         Print(Baja(-1, edit xs));
         region s(capacity: 64) {
-            let ys = memory.CopyArray(xs, using: s);
+            let ys = memory.CopyList(xs, using: s);
             for y in ys {
                 Push(edit xs, y);
             }

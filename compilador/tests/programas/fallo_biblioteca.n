@@ -4,7 +4,7 @@ use std.memory;
 fn Llenar(n: view I64) -> I64 {
     var total = 0;
     region r(capacity: 256) {
-        var xs = memory.NewArray<I64>(using: r);
+        var xs = memory.NewList<I64>(using: r);
         for i in 0..<n {
             edit xs.Push(i);
         }

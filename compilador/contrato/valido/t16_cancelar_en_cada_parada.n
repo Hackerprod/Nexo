@@ -29,7 +29,7 @@ async fn Rama(c: view task.Mutex<Cuentas>) -> Result<I64, I64> {
     match move guardado { Some(move f) => { await Hoja(c, 2)?; }, None => {} }
     return Ok(a + await Hoja(c, 3)?);
 }
-async fn Parada(k: view I64) -> Array<I64> {
+async fn Parada(k: view I64) -> List<I64> {
     let c = task.NewMutex(Cuentas(0, 0, 0));
     var fin = 0;
     region r(capacity: 0) {
@@ -63,8 +63,8 @@ async fn Estres(semilla: view I64) -> Bool {
     let enviados = task.NewMutex(0);
     let recibidos = task.NewMutex(0);
     region r(capacity: 0) {
-        var unos: Array<TaskHandle<()>> = [];
-        var otros: Array<TaskHandle<()>> = [];
+        var unos: List<TaskHandle<()>> = [];
+        var otros: List<TaskHandle<()>> = [];
         for i in 0..<10 { Push(edit unos, r.Spawn(Mandar(c, enviados, semilla * 100 + i))); }
         for i in 0..<10 { Push(edit otros, r.Spawn(Recoger(c, recibidos, semilla * 100 + 50 + i))); }
         for i in 0..<8 {

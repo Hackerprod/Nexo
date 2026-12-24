@@ -12,7 +12,7 @@ gen fn Dos() -> I64 {
     yield x.Value[0];
     yield y.Value[0];
 }
-async fn Tres(y: view shared.Shared<Array<I64>>) -> I64 {
+async fn Tres(y: view shared.Shared<List<I64>>) -> I64 {
     var x = y;
     with x.PrepareUnique() as d { d[0] += 5; }
     await task.Yield();

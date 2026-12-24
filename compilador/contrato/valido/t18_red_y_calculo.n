@@ -53,7 +53,7 @@ async fn Programa() -> Result<(), I64> {
     let cierre = server.Stopper();
     region r(capacity: 0) {
         let s = r.Spawn(http.AttendAsync(move server, Atender));
-        var hs: Array<TaskHandle<String>> = [];
+        var hs: List<TaskHandle<String>> = [];
         for i in 0..<30 { Push(edit hs, r.Spawn(Pedir(base, if i % 5 == 0 then "/largo" else "/corto"))); }
         for x in await task.All(move hs) { Print(x); }
         cierre.Stop();

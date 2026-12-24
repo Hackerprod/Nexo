@@ -5,14 +5,14 @@ use std.arena.{Arena, Id};
 use std.map;
 use std.math;
 use std.memory;
-use std.memory.{Region, RegionArray};
+use std.memory.{Region, RegionList};
 use std.random;
 use std.text;
 
 // ---------- Cola de prioridad ----------
 
 struct Cola<T: Order> {
-    elementos: Array<T>;
+    elementos: List<T>;
 }
 
 fn NuevaCola<T: Order>() -> Cola<T> {
@@ -91,7 +91,7 @@ impl<N> PartialEq for Paso<N> {
 
 trait Grafo {
     type Nodo: PartialEq and Hash and Copy;
-    fn Vecinos(self: view, desde: view Nodo) -> Array<Paso<Nodo>>;
+    fn Vecinos(self: view, desde: view Nodo) -> List<Paso<Nodo>>;
     fn Estimar(self: view, desde: view Nodo, hasta: view Nodo) -> F64 {
         return 0.0;
     }
@@ -99,7 +99,7 @@ trait Grafo {
 
 struct Camino<N> {
     coste: F64;
-    nodos: Array<N>;
+    nodos: List<N>;
     mirados: I64;
 }
 
@@ -158,7 +158,7 @@ struct Casilla {
 struct Laberinto {
     ancho: I64;
     alto: I64;
-    muros: Array<Bool>;
+    muros: List<Bool>;
 }
 
 extend Laberinto {
@@ -166,8 +166,8 @@ extend Laberinto {
         return c.fila >= 0 and c.fila < self.alto and c.columna >= 0 and c.columna < self.ancho and not self.muros[c.fila * self.ancho + c.columna];
     }
 
-    fn Dibujar(self: view, camino: view Array<Casilla>) -> String {
-        var lineas: Array<String> = [];
+    fn Dibujar(self: view, camino: view List<Casilla>) -> String {
+        var lineas: List<String> = [];
         for f in 0..<self.alto {
             var linea = "";
             for c in 0..<self.ancho {
@@ -184,8 +184,8 @@ extend Laberinto {
 impl Grafo for Laberinto {
     type Nodo = Casilla;
 
-    fn Vecinos(self: view, casilla: view Casilla) -> Array<Paso<Casilla>> {
-        var salida: Array<Paso<Casilla>> = [];
+    fn Vecinos(self: view, casilla: view Casilla) -> List<Paso<Casilla>> {
+        var salida: List<Paso<Casilla>> = [];
         for d in [[0, 1], [1, 0], [0, -1], [-1, 0]] {
             let v = Casilla(casilla.fila + d[0], casilla.columna + d[1]);
             if self.Libre(v) {
@@ -202,7 +202,7 @@ impl Grafo for Laberinto {
 
 fn Sortear(ancho: view I64, alto: view I64, semilla: view I64) -> Laberinto {
     var azar = random.New(semilla);
-    var muros: Array<Bool> = [];
+    var muros: List<Bool> = [];
     for i in 0..<ancho * alto {
         let esquina = i == 0 or i == ancho * alto - 1;
         edit muros.Push(not esquina and edit azar.Below(100) < 22);
@@ -213,7 +213,7 @@ fn Sortear(ancho: view I64, alto: view I64, semilla: view I64) -> Laberinto {
 // ---------- Una red de ciudades ----------
 
 struct Red {
-    carreteras: Map<String, Array<Paso<String>>>;
+    carreteras: Map<String, List<Paso<String>>>;
 }
 
 extend Red {
@@ -228,7 +228,7 @@ extend Red {
 
 impl Grafo for Red {
     type Nodo = String;
-    fn Vecinos(self: view, desde: view String) -> Array<Paso<String>> {
+    fn Vecinos(self: view, desde: view String) -> List<Paso<String>> {
         return self.carreteras.GetOr(desde, []);
     }
 }
@@ -239,7 +239,7 @@ struct Rama {
     nombre: String;
     peso: I64;
     padre: Option<Id<Rama>>;
-    hijos: Array<Id<Rama>>;
+    hijos: List<Id<Rama>>;
 }
 
 struct Arbol {
@@ -278,7 +278,7 @@ extend Arbol {
     }
 
     fn Ruta(self: view, de: view Id<Rama>) -> String {
-        var partes: Array<String> = [];
+        var partes: List<String> = [];
         var actual = Some(de);
         while actual.IsSome() {
             match self.ramas.Get(actual.Or(de)) {
@@ -298,9 +298,9 @@ extend Arbol {
 
 // ---------- Región: percentiles sin tocar el montón ----------
 
-fn Percentil(xs: view Array<F64>, p: view F64) -> F64 {
+fn Percentil(xs: view List<F64>, p: view F64) -> F64 {
     region r(capacity: xs.Len() * 8 + 64) {
-        var copia = memory.CopyArray(xs, using: r);
+        var copia = memory.CopyList(xs, using: r);
         // Inserción: son pocos.
         for i in 1..<copia.Len() {
             var j = i;
@@ -350,7 +350,7 @@ fn Main() -> Result<(), app.Error> {
     Print("{arbol.Ruta(verano)} · {arbol.Peso(arbol.raiz)} MB");
 
     var azar = random.New(1);
-    var tiempos: Array<F64> = [];
+    var tiempos: List<F64> = [];
     for i in 0..<101 {
         edit tiempos.Push(F64(edit azar.Between(1, 1000)) / 10.0);
     }

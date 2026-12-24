@@ -16,11 +16,11 @@ impl Dice {
     fn pick<'a>(&mut self, of: &[&'a str]) -> &'a str { of[self.roll(of.len())] }
 }
 
-const TYPES: [&str; 6] = ["I64", "F32", "String", "Array<I64>", "Option<String>", "Bool"];
+const TYPES: [&str; 6] = ["I64", "F32", "String", "List<I64>", "Option<String>", "Bool"];
 fn value(d: &mut Dice, t: &str) -> String {
     let n = d.roll(50);
     match t {
-        "I64" => format!("{n}"), "F32" => format!("{n}.5"), "String" => format!("\"t{n}\""), "Array<I64>" => format!("[{n}, {}]", n + 1),
+        "I64" => format!("{n}"), "F32" => format!("{n}.5"), "String" => format!("\"t{n}\""), "List<I64>" => format!("[{n}, {}]", n + 1),
         "Bool" => (if n < 25 { "true" } else { "false" }).into(), _ => if n < 25 { "None".into() } else { format!("Some(\"o{n}\")") },
     }
 }
@@ -30,7 +30,7 @@ fn change(d: &mut Dice, f: &str, t: &str) -> String {
     match (t, d.roll(3)) {
         ("I64", 0) => format!("{f} += {n};"), ("I64", _) => format!("Sube(edit {f}, {n});"), ("F32", 0) => format!("{f} *= 2.0;"),
         ("String", 0) => format!("{f} = \"{{{f}}}{n}\";"), ("String", 1) => format!("edit {f}.Append(\"+\");"),
-        ("Array<I64>", 0) => format!("Push(edit {f}, {n});"), ("Array<I64>", 1) => format!("{f}[0] += {n};"),
+        ("List<I64>", 0) => format!("Push(edit {f}, {n});"), ("List<I64>", 1) => format!("{f}[0] += {n};"),
         ("Option<String>", 0) => format!("match edit {f} {{ Some(edit s) => {{ s = \"{{s}}.\"; }}, None => {{ }} }}"),
         ("Bool", _) => format!("{f} = not {f};"),
         _ => format!("{f} = {};", value(d, t)),
@@ -56,11 +56,11 @@ impl Row {
     }
 }
 
-/// Las formas de decir lo mismo en una tabla, en una lista de región y en un Array.
+/// Las formas de decir lo mismo en una tabla, en una lista de región y en una lista.
 struct Way { head: &'static str, open: &'static str, exclusive: &'static str, over: &'static str, row: &'static str, edit_row: &'static str, set: &'static str, close: &'static str }
 const TABLE: Way = Way { head: "Todo(Table<Fila, L>.FromValues(filas));", open: "fn Todo<L: TableLayout>(inicio: view Table<Fila, L>) { var t = inicio;", exclusive: "with t.PrepareUnique() as v", over: "v", row: "t.Row", edit_row: "v.Row", set: "edit t.Set(I, F);", close: "}" };
-const LIST: Way = Way { head: "Todo(filas);", open: "fn Todo(inicio: view Array<Fila>) { var t = inicio;", exclusive: "", over: "t", row: "t", edit_row: "t", set: "t[I] = F;", close: "}" };
-const REGION: Way = Way { head: "Todo(filas);", open: "fn Todo(inicio: view Array<Fila>) { region r(capacity: 1000000) { var t = memory.CopyArray(inicio, using: r);", exclusive: "", over: "t", row: "t", edit_row: "t", set: "t[I] = F;", close: "} }" };
+const LIST: Way = Way { head: "Todo(filas);", open: "fn Todo(inicio: view List<Fila>) { var t = inicio;", exclusive: "", over: "t", row: "t", edit_row: "t", set: "t[I] = F;", close: "}" };
+const REGION: Way = Way { head: "Todo(filas);", open: "fn Todo(inicio: view List<Fila>) { region r(capacity: 1000000) { var t = memory.CopyList(inicio, using: r);", exclusive: "", over: "t", row: "t", edit_row: "t", set: "t[I] = F;", close: "} }" };
 
 fn program(seed: u64, way: &Way, layout: &str) -> String {
     let d = &mut Dice(seed * 7919 + 13);
@@ -83,7 +83,7 @@ fn program(seed: u64, way: &Way, layout: &str) -> String {
             6 => writeln!(o, "{} {{ Toca(edit {}, 3); Print(Replace(edit {}, {})); }}", way.exclusive, at(way.edit_row, &i.to_string()), at(way.edit_row, "0"), row.make(d)),
             _ => writeln!(o, "{} {{ for edit p in {} {{ {} }} }}", way.exclusive, way.over, row.body(d)),
         };
-        let _ = writeln!(o, "Print({});", d.pick(&["t", "t.Len()", "t.ToArray()"]).replace("t.ToArray()", if way.over == "t" && way.close == "}" { "t" } else { "t.ToArray()" }));
+        let _ = writeln!(o, "Print({});", d.pick(&["t", "t.Len()", "t.ToList()"]).replace("t.ToList()", if way.over == "t" && way.close == "}" { "t" } else { "t.ToList()" }));
     }
     let _ = write!(o, "{}\nfn Main() {{ let filas = [{}, {}, {}]; {} }}\n", way.close, row.make(d), row.make(d), row.make(d), way.head.replace('L', layout));
     o

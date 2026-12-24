@@ -10,7 +10,7 @@ async fn Pedido(id: move I64, registro: move task.Mutex<log.Logger>) {
     await task.Yield();
     with registro.Lock() as r { edit r.Info("acaba", [log.Int("id", id)]); }
 }
-fn Contar(lineas: view Array<String>) {
+fn Contar(lineas: view List<String>) {
     var bien = 0;
     for i in 0..<40 {
         let a = "INFO empieza id={i}"; let b = "INFO acaba id={i}";
@@ -25,14 +25,14 @@ fn Contar(lineas: view Array<String>) {
 async fn Programa() {
     let uno = task.NewMutex(log.Memory(1000, clock: false));
     region r(capacity: 0) {
-        var hs: Array<TaskHandle<()>> = [];
+        var hs: List<TaskHandle<()>> = [];
         for i in 0..<40 { Push(edit hs, r.Spawn(Pedido(i, uno))); }
         await task.All(move hs);
     }
     with uno.Lock() as r { Contar(r.Lines()); }
     let varios = task.NewMutex(log.Memory(1000, clock: false));
     region r(capacity: 0, executor: migrable) {
-        var hs: Array<TaskHandle<()>> = [];
+        var hs: List<TaskHandle<()>> = [];
         for i in 0..<40 { Push(edit hs, r.Spawn(Pedido(i, varios))); }
         await task.All(move hs);
     }
@@ -40,7 +40,7 @@ async fn Programa() {
     // Lleno, se cuenta: nadie pierde una línea sin saberlo.
     let lleno = task.NewMutex(log.Memory(10, log.WhenFull.Drop, clock: false));
     region r(capacity: 0, executor: migrable) {
-        var hs: Array<TaskHandle<()>> = [];
+        var hs: List<TaskHandle<()>> = [];
         for i in 0..<40 { Push(edit hs, r.Spawn(Pedido(i, lleno))); }
         await task.All(move hs);
     }

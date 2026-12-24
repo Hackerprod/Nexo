@@ -24,7 +24,7 @@
 //~ mock-resource:close:6:30
 use std.task
 
-async fn Esperar(n: view I64, lista: view Array<I64>) {
+async fn Esperar(n: view I64, lista: view List<I64>) {
     let x = MockOpen(n);
     await task.Sleep(60000);
     Print(Len(lista));

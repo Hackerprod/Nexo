@@ -13,9 +13,9 @@ nexo> n;
 nexo> "hola {n}"
 hola 2 : String
 nexo> let xs = [1, 2, 3]
-xs : Array<I64>
+xs : List<I64>
 nexo> xs
-[1, 2, 3] : Array<I64>
+[1, 2, 3] : List<I64>
 nexo> xs[0]
 1 : I64
 nexo> if n > 1 then "sí" else "no"

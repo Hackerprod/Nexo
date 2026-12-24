@@ -43,7 +43,7 @@ fn Main() {
     Print(Next(edit g));
     Print(Next(edit g));
     Print(Next(edit g));
-    var cajas: Array<Caja> = [];
+    var cajas: List<Caja> = [];
     for i in 0..<3 { Push(edit cajas, Caja(MockOpen(20 + i), i)); }
     for edit c in cajas { c.n *= 10; }
     for c in cajas { Print(c.n); }

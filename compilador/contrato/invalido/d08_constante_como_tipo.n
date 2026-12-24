@@ -1,4 +1,4 @@
 // D08. El parámetro constante es un valor, no un tipo.
 //! NX-E0102 `n`
-struct B<n: I64> { x: Array<n> }
+struct B<n: I64> { x: List<n> }
 fn Main() { }

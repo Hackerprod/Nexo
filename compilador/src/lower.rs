@@ -126,6 +126,10 @@ pub struct Lower<'c> {
     held: Vec<(usize, L, Place)>,
     /// Lo prestado como `dyn`, y de qué tipo es.
     wrapped: Vec<(L, T)>,
+    /// Lo que se montó para una sentencia, y acaba con ella.
+    brief: Vec<(L, u32)>,
+    /// Cuántos bloques hay abiertos.
+    nest: u32,
     /// En una función `async`: dónde deja su resultado.
     task: Option<L>,
     /// Se llama a `std.task`.
@@ -158,7 +162,7 @@ pub fn lower_fn(c: &mut Checker, f: usize, args: &[T], id: F) -> R<Func> {
     let env = Env { names: c.env_of(owner), owner, args: full.clone(), open: args.iter().any(|a| c.types.has_param(*a)) };
     let ret = c.subst(sig.ret, owner, &full).unwrap();
     let mut name = format!("{}{}", c.fns[f].prefix, d.name.name);
-    // `Array<I64>.Push` y no `Array<T>.Push<I64>`: los primeros argumentos son los del tipo.
+    // `List<I64>.Push` y no `List<T>.Push<I64>`: los primeros argumentos son los del tipo.
     let mut args = args;
     if !args.is_empty() && let Some(i) = c.block_of(f) {
         let (o, t) = (c.methods[i].owner, c.methods[i].ty);
@@ -202,7 +206,7 @@ pub fn is_literal(e: &Expr) -> bool {
         ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Unit => true,
         ExprKind::Str(p) => p.iter().all(|p| matches!(p, StrPart::Text(_))),
         ExprKind::Neg(x) => matches!(x.kind, ExprKind::Int(_) | ExprKind::Float(_)),
-        ExprKind::Array(v) => v.is_empty(),
+        ExprKind::List(v) => v.is_empty(),
         ExprKind::Name(n) => n == "None",
         _ => false,
     }
@@ -235,7 +239,7 @@ fn has_effects(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Unit | ExprKind::Name(_) | ExprKind::Generic(..) | ExprKind::Closure(_) => false,
         ExprKind::Str(p) => p.iter().any(|p| matches!(p, StrPart::Hole(e) if has_effects(e))),
-        ExprKind::Array(v) => v.iter().any(has_effects),
+        ExprKind::List(v) => v.iter().any(has_effects),
         ExprKind::Field(e, _) | ExprKind::Try(e) | ExprKind::Neg(e) | ExprKind::Not(e) => has_effects(e),
         ExprKind::Await(_) => true,
         ExprKind::Index(a, b) | ExprKind::Bin(_, a, b, _) => has_effects(a) || has_effects(b),
@@ -250,7 +254,7 @@ fn acts(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Call(..) | ExprKind::If(..) | ExprKind::Match(..) | ExprKind::Try(_) | ExprKind::Await(_) => true,
         ExprKind::Str(p) => p.iter().any(|p| matches!(p, StrPart::Hole(e) if acts(e))),
-        ExprKind::Array(v) => v.iter().any(acts),
+        ExprKind::List(v) => v.iter().any(acts),
         ExprKind::Field(e, _) | ExprKind::Neg(e) | ExprKind::Not(e) | ExprKind::Access(_, e) => acts(e),
         ExprKind::Index(a, b) | ExprKind::Bin(_, a, b, _) => acts(a) || acts(b),
         ExprKind::Range { lo, hi, .. } => acts(lo) || acts(hi),
@@ -260,7 +264,7 @@ fn acts(e: &Expr) -> bool {
 fn has_closure(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Closure(_) => true,
-        ExprKind::Array(v) => v.iter().any(has_closure),
+        ExprKind::List(v) => v.iter().any(has_closure),
         ExprKind::Call(_, args) => args.iter().any(|a| has_closure(&a.value)),
         _ => false,
     }
@@ -270,7 +274,7 @@ fn flexible(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Closure(_) => true,
         ExprKind::Neg(e) => flexible(e),
-        ExprKind::Array(v) => v.is_empty() || v.iter().all(flexible),
+        ExprKind::List(v) => v.is_empty() || v.iter().all(flexible),
         ExprKind::Name(n) => n == "None",
         ExprKind::Bin(op, a, b, _) => matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem) && flexible(a) && flexible(b),
         ExprKind::Call(f, args) => matches!(&f.kind, ExprKind::Name(n) if n == "Ok" || n == "Err" || n == "Some" && args.iter().all(|a| flexible(&a.value))),
@@ -284,7 +288,7 @@ impl<'c> Lower<'c> {
         Lower {
             c, module, file, env, locals: vec![], code: vec![], locs: vec![], at: Span::default(), vars: vec![], barrier: 0, cleanup: vec![],
             borrows: vec![], released: vec![], loops: vec![], targets: vec![], ret: None, gen_item: None, dead: false, first: None, tainted: false, captured: 0, building: false, depth: 0, block_vars: 0, changes_own: Default::default(), names: vec![], given: vec![], draft: Draft::default(), given_in: 0, huge: None, session: None, lost: vec![],
-            regions: vec![], rows: vec![], all_rows: vec![], lent: vec![], held: vec![], wrapped: vec![], loans: vec![], facts: Facts::default(),
+            regions: vec![], rows: vec![], all_rows: vec![], lent: vec![], held: vec![], wrapped: vec![], brief: vec![], nest: 0, loans: vec![], facts: Facts::default(),
             task: None, lax: false, crews: vec![], spawned: vec![], fixed: Default::default(), origins: Default::default(), futures: Default::default(), carries: Default::default(), marks: vec![],
         }
     }
@@ -360,7 +364,7 @@ impl<'c> Lower<'c> {
     }
     /// ¿Es una lista de una región? El tipo de la lista que lleva dentro.
     fn regional(&mut self, t: T) -> Option<T> {
-        match *self.c.types.get(t) { Ty::Adt(a, ref x) if Some(a) == self.c.special.regional => { let e = x[0]; Some(self.c.array(e)) } _ => None }
+        match *self.c.types.get(t) { Ty::Adt(a, ref x) if Some(a) == self.c.special.regional => { let e = x[0]; Some(self.c.list(e)) } _ => None }
     }
     fn is_table(&self, t: T) -> bool { matches!(self.c.types.get(t), Ty::Adt(a, _) if Some(*a) == self.c.special.table) }
     fn is_shared(&self, t: T) -> bool { matches!(self.c.types.get(t), Ty::Adt(a, _) if Some(*a) == self.c.special.shared) }
@@ -374,7 +378,7 @@ impl<'c> Lower<'c> {
         }
         false
     }
-    /// Lo que hace las veces de una operación de los `Array` en un tipo que no lo es: su método, o lo que comparte.
+    /// Lo que hace las veces de una operación de las listas en un tipo que no lo es: su método, o lo que comparte.
     fn instead(&mut self, d: Box<Diag>, t: T, options: &[(&str, &str)]) -> Box<Diag> {
         if self.is_shared(t) { return d.help("está compartido: su valor es `x.Value`"); }
         let has = self.c.methods_of(self.module, t);
@@ -384,7 +388,7 @@ impl<'c> Lower<'c> {
     /// La lista que lleva dentro una tabla o una lista de región.
     fn list_in(&mut self, v: Val) -> Val {
         let e = match self.c.types.get(v.ty) { Ty::Adt(a, x) if self.c.special.has(*a) => x[0], _ => return v };
-        let (ty, temp) = (self.c.array(e), v.temp);
+        let (ty, temp) = (self.c.list(e), v.temp);
         let mut p = self.place(v);
         p.proj.push(Proj::Field(0));
         Val { ty, k: VK::Place(p), temp }
@@ -394,7 +398,7 @@ impl<'c> Lower<'c> {
         let open = &self.regions[from.min(self.regions.len())..];
         let Some(k) = self.c.region_in(t, &|k| open.contains(&k)) else { return Ok(()) };
         let r = self.c.regions[k as usize - 1].clone();
-        self.err(s, "NX-E1104", format!("esto vive en la región `{r}`, que acaba antes")).help2("saca una copia con `ToArray()`, o usa una región que dure más")
+        self.err(s, "NX-E1104", format!("esto vive en la región `{r}`, que acaba antes")).help2("saca una copia con `ToList()`, o usa una región que dure más")
     }
     fn here(&self) -> u32 { self.code.len() as u32 }
     fn patch(&mut self, at: usize) {
@@ -411,6 +415,19 @@ impl<'c> Lower<'c> {
         let at = self.emit(i);
         self.facts.sent.insert(at, Sent { modes, flow, regions });
         at
+    }
+    /// Una fila de una tabla por columnas se monta para la llamada: nadie se la puede quedar.
+    fn no_rows(&mut self, a: &[IArg], flow: &Flow, ret: T, s: Span) -> Out<()> {
+        if self.c.special.table.is_none() { return Ok(()); }
+        let open = self.env.open;
+        let gives = self.c.lends(ret, open);
+        let kept = flow.from.iter().chain(&flow.later).flatten().filter(|_| gives).chain(flow.retains.iter().map(|r| &r.0));
+        for o in kept.filter(|o| o.deep).copied().collect::<Vec<_>>() {
+            if let Some(IArg::Ref(p)) = a.get(o.who as usize) && (self.row_at(p) || self.lent.iter().any(|x| p.proj.is_empty() && x.0 == p.base)) {
+                return self.err(s, "NX-E1318", "una fila de esta tabla no existe entera en memoria, y lo que da esta llamada la tendría prestada").help2("dale una copia: `var fila = tabla.Row(i)`");
+            }
+        }
+        Ok(())
     }
     /// Las regiones de las que cuelga lo que se entrega. `None`: una que no se abrió aquí.
     fn regions_of(&mut self, a: &[IArg]) -> Vec<Option<L>> {
@@ -436,7 +453,7 @@ impl<'c> Lower<'c> {
     fn needs_drop(&mut self, t: T) -> bool {
         if self.c.oversized(t) { return false; }
         match self.c.types.get(t).clone() {
-            Ty::String | Ty::Array(_) | Ty::Gen(..) | Ty::Future(..) | Ty::Held(_) | Ty::Resource(_) | Ty::Region(_) | Ty::Param(..) | Ty::Assoc { .. } | Ty::Dyn(_) => true,
+            Ty::String | Ty::List(_) | Ty::Gen(..) | Ty::Future(..) | Ty::Held(_) | Ty::Resource(_) | Ty::Region(_) | Ty::Param(..) | Ty::Assoc { .. } | Ty::Dyn(_) => true,
             Ty::Adt(a, _) if [self.c.special.regional, self.c.special.shared, self.c.special.common].contains(&Some(a)) => true,
             Ty::Adt(a, _) if let AdtBody::Handle(close) = &self.c.adts[a].decl.body => close.is_some(),
             Ty::Adt(..) if self.c.closes(t) => true,
@@ -458,6 +475,8 @@ impl<'c> Lower<'c> {
     fn end_temps(&mut self, mark: usize) {
         if !self.dead { self.drops_to(mark); }
         self.cleanup.truncate(mark);
+        let end = self.here();
+        while let Some((l, _)) = self.brief.pop_if(|b| b.1 >= self.nest) { self.facts.lives[l as usize].1 = end; }
     }
     fn push_scope(&mut self) -> Scope { self.marks.push(self.vars.len()); Scope { marks: self.marks.len() - 1, vars: self.vars.len(), cleanup: self.cleanup.len(), borrows: self.borrows.len(), released: self.released.len() } }
     fn pop_scope(&mut self, s: Scope) {
@@ -526,6 +545,7 @@ impl<'c> Lower<'c> {
     }
     fn stmts(&mut self, b: &Block) -> Out<()> {
         self.depth += 1;
+        self.nest += 1;
         let outer = std::mem::replace(&mut self.block_vars, self.vars.len());
         for s in &b.stmts {
             let before = (self.vars.len(), self.cleanup.len(), self.borrows.len(), self.released.len(), self.loops.len(), self.targets.len(), self.regions.len(), self.block_vars, self.depth);
@@ -534,6 +554,7 @@ impl<'c> Lower<'c> {
         }
         self.block_vars = outer;
         self.depth -= 1;
+        self.nest -= 1;
         Ok(())
     }
 
@@ -786,7 +807,12 @@ impl<'c> Lower<'c> {
                 self.regions.push(id);
                 let far = executor.as_ref().is_some_and(|e| e.name == "migrable");
                 if self.task.is_some() { self.open_crew(id, far); }
-                self.block(body)?;
+                let inner = self.push_scope();
+                self.stmts(body)?;
+                self.at = Span { start: body.span.end.saturating_sub(1), end: body.span.end };
+                // Sus tareas pueden estar usando lo que se declaró aquí dentro.
+                if self.task.is_some() && !self.dead { let g = self.crews.last().unwrap().local; self.emit(Inst::Drop(Place::local(g))); }
+                self.pop_scope(inner);
                 self.regions.pop();
                 self.pop_scope(sc);
                 if self.task.is_some() { self.close_crew(); }
@@ -919,7 +945,7 @@ impl<'c> Lower<'c> {
         let v = self.list_in(v);
         let ty = v.ty;
         let mut pl = self.place(v);
-        if let Ty::Array(e) = *self.c.types.get(ty) {
+        if let Ty::List(e) = *self.c.types.get(ty) {
             if edit { self.can_edit(&pl, iter.span)?; }
             self.borrows.push(Borrow { place: pl.clone(), excl: edit, why: "lo está recorriendo un `for`", owner: None });
             let i = self.tmp(I64);
@@ -1136,9 +1162,9 @@ impl<'c> Lower<'c> {
                 if v.ty == NEVER { return Ok(v); }
                 if self.regional(v.ty).is_some() { v = self.list_in(v); }
                 let tr = self.c.lang.index;
-                if !matches!(self.c.types.get(v.ty), Ty::Array(_)) && !self.c.trait_args(v.ty, tr).is_empty() { return self.operate(tr, v, Some(i), e.span, e.span); }
-                if let (Ty::Array(el), ExprKind::Range { lo, hi, inclusive }) = (self.c.types.get(v.ty).clone(), &i.kind) { return self.slice(v, el, lo, hi, *inclusive, e.span); }
-                let Ty::Array(_) = *self.c.types.get(v.ty) else {
+                if !matches!(self.c.types.get(v.ty), Ty::List(_)) && !self.c.trait_args(v.ty, tr).is_empty() { return self.operate(tr, v, Some(i), e.span, e.span); }
+                if let (Ty::List(el), ExprKind::Range { lo, hi, inclusive }) = (self.c.types.get(v.ty).clone(), &i.kind) { return self.slice(v, el, lo, hi, *inclusive, e.span); }
+                let Ty::List(_) = *self.c.types.get(v.ty) else {
                     let d = self.diag(b.span, "NX-E0102", format!("`{}` no se puede indexar", self.n(v.ty)));
                     return Err(if self.is_table(v.ty) || self.is_view(v.ty) { d.help("la fila `i` es `tabla.Row(i)`") } else if v.ty == STRING { d.help("`texto.Graphemes()` da la lista de sus letras, y `texto.SliceBytes(a, b)` corta contando bytes") } else { self.instead(d, v.ty, &[("Get", "su elemento es `x.Get(i)`, un `Option`")]) });
                 };
@@ -1155,7 +1181,7 @@ impl<'c> Lower<'c> {
     }
     /// El elemento `i` de la lista `v`.
     fn element(&mut self, v: Val, i: &Expr, snapshot: bool) -> Out<Val> {
-        let Ty::Array(el) = *self.c.types.get(v.ty) else { unreachable!("lista") };
+        let Ty::List(el) = *self.c.types.get(v.ty) else { unreachable!("lista") };
         let temp = v.temp;
         let mut p = self.place(v);
         let iv = self.expr(i, Some(I64))?;
@@ -1215,7 +1241,7 @@ impl<'c> Lower<'c> {
         self.emit(Inst::Fault(Opnd::Local(m)));
         self.patch(ok);
         let l = self.owned_tmp(t);
-        self.emit(Inst::MakeArray(l, vec![]));
+        self.emit(Inst::MakeList(l, vec![]));
         let (i, x) = (self.tmp(I64), self.tmp(el));
         self.emit(Inst::Store(Place::local(i), a));
         let top = self.here();
@@ -1294,16 +1320,16 @@ impl<'c> Lower<'c> {
         }
         if let Ty::Region(k) = *self.c.types.get(v.ty) && k > 0 {
             let r = self.c.regions[k as usize - 1].clone();
-            return self.err(s, "NX-E1104", format!("esto se crea en la región `{r}`, que acaba antes que lo que se espera aquí")).help2(&format!("créalo en `{}`, o saca una copia con `ToArray()`", self.n(t)));
+            return self.err(s, "NX-E1104", format!("esto se crea en la región `{r}`, que acaba antes que lo que se espera aquí")).help2(&format!("créalo en `{}`, o saca una copia con `ToList()`", self.n(t)));
         }
         if self.c.erased(v.ty) == self.c.erased(t) {
             let name = |k: Option<u32>| k.filter(|k| *k > 0).map(|k| format!("la región `{}`", self.c.regions[k as usize - 1]));
             let have = name(self.c.region_in(v.ty, &|_| true)).unwrap_or_else(|| "la región que recibe esta función".into());
             let want = name(self.c.region_in(t, &|_| true)).unwrap_or_else(|| "otra región".into());
-            return self.err(s, "NX-E1104", format!("esto vive en {have}, y aquí hace falta algo de {want}")).help2("cada lista es de la región en que se creó: créala en la otra, o saca una copia con `ToArray()`");
+            return self.err(s, "NX-E1104", format!("esto vive en {have}, y aquí hace falta algo de {want}")).help2("cada lista es de la región en que se creó: créala en la otra, o saca una copia con `ToList()`");
         }
-        if let Some(l) = self.regional(v.ty) && (l == t || matches!(self.c.types.get(t), Ty::Array(_))) {
-            return self.err(s, "NX-E1104", format!("se esperaba `{}` y esta lista vive en una región", self.n(t))).help2("saca una copia con `ToArray()`; para leerla basta con recibirla como `view Array<…>`");
+        if let Some(l) = self.regional(v.ty) && (l == t || matches!(self.c.types.get(t), Ty::List(_))) {
+            return self.err(s, "NX-E1104", format!("se esperaba `{}` y esta lista vive en una región", self.n(t))).help2("saca una copia con `ToList()`; para leerla basta con recibirla como `view List<…>`");
         }
         let (want, have) = self.c.apart(t, v.ty);
         let d = self.diag(s, "NX-E0102", format!("se esperaba `{want}` y hay `{have}`"));
@@ -1389,12 +1415,12 @@ impl<'c> Lower<'c> {
                 let ts = self.item_targs(&it, targs, e.span)?;
                 self.item_value(it, &ts, e, want)?
             }
-            ExprKind::Array(items) => {
-                let mut el = match want.map(|w| self.c.types.get(w).clone()) { Some(Ty::Array(t)) => Some(t), _ => None };
+            ExprKind::List(items) => {
+                let mut el = match want.map(|w| self.c.types.get(w).clone()) { Some(Ty::List(t)) => Some(t), _ => None };
                 if el.is_none() {
                     // El primer elemento con tipo propio decide.
                     if items.is_empty() {
-                        return self.err(e.span, "NX-E0103", "no sé de qué tipo es este `[]`").help2("escribe el tipo: `var xs: Array<I64> = []`");
+                        return self.err(e.span, "NX-E0103", "no sé de qué tipo es este `[]`").help2("escribe el tipo: `var xs: List<I64> = []`");
                     }
                 }
                 // ¿Hace algo alguno de los que van detrás?
@@ -1405,16 +1431,16 @@ impl<'c> Lower<'c> {
                     let v = match el {
                         Some(t) => {
                             let have = v.ty;
-                            self.fit(v, t, x.span).map_err(|d| if d.help.is_some() || d.code != "NX-E0102" { d } else { match self.common(have, t) { Some(n) => d.help(format!("para juntar tipos distintos, di que es una lista de `dyn {n}`: `let xs: Array<dyn {n}> = […]`")), None => d } })?
+                            self.fit(v, t, x.span).map_err(|d| if d.help.is_some() || d.code != "NX-E0102" { d } else { match self.common(have, t) { Some(n) => d.help(format!("para juntar tipos distintos, di que es una lista de `dyn {n}`: `let xs: List<dyn {n}> = […]`")), None => d } })?
                         }
                         None => { if v.ty != NEVER { el = Some(v.ty); } v }
                     };
                     ops.push(self.held(v, i < last, x.span)?);
                 }
-                let t = self.c.array(el.unwrap_or(UNIT));
+                let t = self.c.list(el.unwrap_or(UNIT));
                 for o in &ops { self.release(o); }
                 let l = self.owned_tmp(t);
-                self.emit(Inst::MakeArray(l, ops));
+                self.emit(Inst::MakeList(l, ops));
                 self.val(t, l)
             }
             ExprKind::Field(..) => {
@@ -2062,6 +2088,7 @@ impl<'c> Lower<'c> {
         let mut flow = self.c.call_flow(ct);
         // La que se entrega al llamarla ya no está: solo queda lo que ella tenía prestado.
         if calls == Calls::Once { for o in flow.from.iter_mut().chain(&mut flow.later).flatten().chain(flow.retains.iter_mut().map(|r| &mut r.0)) { o.deep &= o.who > 0; } }
+        self.no_rows(&a, &flow, ret, e.span)?;
         let how = std::iter::once(if calls == Calls::Edit { Mode::Edit } else { Mode::View }).chain(modes).collect();
         self.emit_call(Inst::Call(l, func, a), how, flow);
         if let Ty::Closure(i) = *self.c.types.get(ct) && let Some((f, node, held)) = self.c.closures[i].makes.clone() { self.futures.insert(l, (f, node)); self.carries.insert(l, held); }
@@ -2214,7 +2241,7 @@ impl<'c> Lower<'c> {
             }
             if n.name == "PrepareUnique" && (self.is_table(v.ty) || self.is_shared(v.ty)) { return self.err(e.span, "NX-E0102", "`PrepareUnique` abre una vista que dura un bloque").help2("`with x.PrepareUnique() as v { … }`"); }
         }
-        // Lo que solo lee un Array vale para una lista de una región.
+        // Lo que solo lee una lista vale para una lista de una región.
         if let Some(list) = self.regional(v.ty) && !matches!(self.before((self.file, n.span.start, n.span.end)), Some(Chosen::Trait(..))) && self.c.own_method(self.module, v.ty, &n.name).is_none()
             && let Some((_, f, _)) = self.c.own_method(self.module, list, &n.name) && self.c.fns[f].sig.params.first().is_some_and(|p| p.mode == Mode::View) { v = self.list_in(v); }
         if let Some(r) = self.cap_method(&v, n, args, e, only.as_ref().map(|x| x.0))? { return Ok(r); }
@@ -2227,10 +2254,11 @@ impl<'c> Lower<'c> {
                 return self.err(n.span, "NX-E0101", format!("`{}` es un campo; para llamarlo: `({whole}.{})(…)`", n.name, n.name));
             }
             let d = self.diag(n.span, "NX-E1402", format!("`{}` no tiene un método `{}`", self.n(v.ty), n.name));
-            let list = matches!(self.c.types.get(v.ty), Ty::Array(_));
+            let list = matches!(self.c.types.get(v.ty), Ty::List(_));
             let mut all = self.c.methods_of(self.module, v.ty);
             if self.c.types.is_num(v.ty) { all.extend(self.number_methods(v.ty)); }
             return Err(match n.name.as_str() {
+                _ if let Some(h) = crate::migrate::renamed(&n.name, true) && all.iter().any(|x| crate::migrate::METHODS.contains(&(n.name.as_str(), x.as_str()))) => d.help(h),
                 _ if crate::diag::near(&n.name, &all).is_some_and(|k| k.eq_ignore_ascii_case(&n.name)) => crate::diag::offer(d, &n.name, &all),
                 "Len" | "Length" | "Size" | "Count" if v.ty == STRING => d.help("`ScalarLen()` cuenta letras y `ByteLen()`, bytes"),
                 "Chars" | "Letters" | "Characters" | "CharAt" | "Iter" | "Map" | "Filter" | "Reverse" if v.ty == STRING => d.help("`Graphemes()` da la lista de sus letras, cada una como texto; `Scalars()`, el número de cada carácter de Unicode"),
@@ -2353,6 +2381,7 @@ impl<'c> Lower<'c> {
         for a in &out { if let IArg::Val(v) = a { self.release(v); } }
         self.at = s;
         let (modes, flow): (Vec<_>, _) = (sig.params.iter().map(|p| p.mode).collect(), self.c.fn_flow(f));
+        self.no_rows(&out, &flow, ret, s)?;
         if d.external.is_some() {
             // Lo que toca una región lo hace la propia IR.
             let i = match (d.external.as_deref().unwrap(), out.as_slice()) {
@@ -2375,7 +2404,7 @@ impl<'c> Lower<'c> {
             }
             for p in &sig.params {
                 let t = self.c.subst(p.ty, o, &sol).unwrap();
-                if p.mode == Mode::Move && self.c.region_in(t, &|_| true).is_some() { return self.err(s, "NX-E1104", "la librería de C se queda con esta closure, y usa una región que acabará antes").help2("saca una copia con `ToArray()` y captura esa"); }
+                if p.mode == Mode::Move && self.c.region_in(t, &|_| true).is_some() { return self.err(s, "NX-E1104", "la librería de C se queda con esta closure, y usa una región que acabará antes").help2("saca una copia con `ToList()` y captura esa"); }
                 if p.mode == Mode::Move && self.c.has_refs(t) { return self.err(s, "NX-E1104", "la librería de C guarda esta closure, y presta variables que pueden acabar antes").help2("captura con `copy` o `move`"); }
             }
             let l = self.owned_tmp(ret);
@@ -2383,7 +2412,7 @@ impl<'c> Lower<'c> {
             self.emit_call(x.call(l, out), modes, flow);
             return Ok(self.val(ret, l));
         }
-        if d.is_gen && ts.iter().any(|t| self.c.region_in(*t, &|_| true).is_some()) { return self.err(s, "NX-E1110", "un generador no puede guardar algo que vive en una región").help2("dale una copia: `xs.ToArray()`"); }
+        if d.is_gen && ts.iter().any(|t| self.c.region_in(*t, &|_| true).is_some()) { return self.err(s, "NX-E1110", "un generador no puede guardar algo que vive en una región").help2("dale una copia: `xs.ToList()`"); }
         if d.is_gen && ts.iter().any(|t| self.c.has_refs(*t)) { return self.err(s, "NX-E1110", "un generador no puede guardar una closure que presta variables").help2("captura con `copy` o `move`"); }
         if ts.iter().any(|t| self.c.oversized(*t)) { return self.err(s, "NX-E0003", format!("`{}` se usa aquí con un tipo demasiado grande: ¿se llama a sí misma con tipos cada vez mayores?", d.name.name)); }
         if let Some(g) = self.dyn_method(f, &ts) {

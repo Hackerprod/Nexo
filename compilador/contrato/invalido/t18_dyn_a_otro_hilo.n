@@ -1,6 +1,6 @@
 // T18. De un `dyn` no se sabe qué lleva, tampoco dentro de una lista.
 //! NX-E1109 `Pesar([])`
 trait Pieza { fn Peso(self: view) -> I64; }
-async fn Pesar(xs: move Array<dyn Pieza>) -> I64 { return Len(xs); }
+async fn Pesar(xs: move List<dyn Pieza>) -> I64 { return Len(xs); }
 async fn Caso() { region r(capacity: 0, executor: migrable) { let h = r.Spawn(Pesar([])); await move h; } }
 fn Main() { }

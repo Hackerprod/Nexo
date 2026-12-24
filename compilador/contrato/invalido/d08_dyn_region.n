@@ -1,13 +1,13 @@
 // D08, T10. Ni vivir en una región.
 //! NX-E1104 `Bolsa(move xs)`
 use std.memory;
-use std.memory.{Region, RegionArray};
+use std.memory.{Region, RegionList};
 trait Cuenta { fn Cuantos(self: view) -> I64; }
-struct Bolsa<R: Region> { xs: RegionArray<I64, R>; }
+struct Bolsa<R: Region> { xs: RegionList<I64, R>; }
 impl<R: Region> Cuenta for Bolsa<R> { fn Cuantos(self: view) -> I64 { return Len(self.xs); } }
 fn Main() {
     region r(capacity: 1000) {
-        let xs = memory.NewArray<I64>(using: r);
+        let xs = memory.NewList<I64>(using: r);
         let c: dyn Cuenta = Bolsa(move xs);
         Print(c.Cuantos());
     }

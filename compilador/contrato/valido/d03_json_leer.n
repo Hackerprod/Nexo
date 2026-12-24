@@ -11,9 +11,9 @@ struct Cliente { nombre: String; edad: U8; pub correo: Option<String>; saldo: F6
 fn Main() -> Result<(), app.Error> {
     // Lo que sobra se ignora, y lo que falta vale None si es un Option.
     let texto = "[{{\"nombre\":\"Ana\",\"saldo\":5,\"otro\":[1],\"edad\":30,\"casa\":{{\"piso\":2,\"calle\":\"Mayor\"}}}}]";
-    let todos = json.Decode<Array<Cliente>>(texto)?;
+    let todos = json.Decode<List<Cliente>>(texto)?;
     Print(todos);
     Print(json.Encode(todos)?);
-    Print(json.Decode<Map<String, Array<I64>>>("{{\"a\":[1,2]}}")?.Get("a").Or([]));
+    Print(json.Decode<Map<String, List<I64>>>("{{\"a\":[1,2]}}")?.Get("a").Or([]));
     return Ok(());
 }

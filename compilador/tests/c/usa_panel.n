@@ -28,7 +28,7 @@ fn Main() {
     Print(edit p.Pulsar(6.0, 8.0));
     Print(edit p.Pulsar(100.0, 100.0));
     Print(edit p.Pulsar(500.0, 0.0));
-    var datos: Array<U8> = [1, 2, 250];
+    var datos: List<U8> = [1, 2, 250];
     Print(panel.Sumar(datos));
     panel.Llenar(edit datos, 9);
     Print(datos);

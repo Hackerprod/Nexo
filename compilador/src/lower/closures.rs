@@ -135,6 +135,7 @@ impl Lower<'_> {
         let changes = w.changes_own.clone();
         let open = w.env.open;
         w.facts.looks = kinds.iter().map(|k| *k == VarKind::View).collect();
+        w.facts.edits = kinds.iter().map(|k| *k == VarKind::Edit).collect();
         w.facts.said = said;
         let (mut f, draft, flow) = w.body(&c.body, params.len() as u32 + 1)?;
         f.name = format!("closure#{id}");
@@ -182,7 +183,7 @@ impl Lower<'_> {
         let mut all: Vec<_> = if caps.iter().any(|(_, m, t)| *m == CapMode::Ref || self.c.lends(*t, open)) { vec![Origin { who: 0, deep: false }] } else { vec![] };
         let given: Vec<_> = params.iter().map(|p| (p.1, p.2)).collect();
         all.extend(self.c.kept(&given, open).into_iter().map(|o| Origin { who: o.who + 1, ..o }));
-        let mut flow = Flow { from: Some(all), later: Some(flow.later.iter().flatten().map(shift).collect()), retains: flow.retains.iter().filter(|r| r.1 >= k).map(|(o, d)| (shift(o), d - k + 1)).collect() };
+        let mut flow = Flow { from: Some(all), later: Some(flow.later.iter().flatten().map(shift).collect()), retains: flow.retains.iter().map(|(o, d)| (shift(o), if *d < k { 0 } else { d - k + 1 })).collect() };
         if let Some(said) = self.closure_flow(c, params, Calls::Many, true)? {
             // `from` no hace falta decirlo; lo demás, si se escribe, tiene que estar entero.
             if let Some(x) = flow.excess(&Flow { from: flow.from.clone(), ..said.clone() }) {
@@ -269,7 +270,7 @@ fn names(e: &Expr, bound: &mut Vec<String>, out: &mut Seen) {
         ExprKind::Name(n) => if !bound.contains(n) && !out.free.iter().any(|o| o.name == *n) { out.free.push(Ident { name: n.clone(), span: e.span }); },
         ExprKind::Int(_) | ExprKind::Float(_) | ExprKind::Bool(_) | ExprKind::Unit => {}
         ExprKind::Str(ps) => for p in ps { if let StrPart::Hole(e) = p { names(e, bound, out); } },
-        ExprKind::Array(v) => for e in v { names(e, bound, out); },
+        ExprKind::List(v) => for e in v { names(e, bound, out); },
         ExprKind::Generic(e, _) | ExprKind::Field(e, _) | ExprKind::Try(e) | ExprKind::Await(e) | ExprKind::Neg(e) | ExprKind::Not(e) => names(e, bound, out),
         ExprKind::Access(m, e) => {
             if *m == Mode::Move && let Some(n) = emptied(e) && !bound.contains(n) { out.gone.push(n.clone()); }

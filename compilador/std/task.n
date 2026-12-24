@@ -22,7 +22,7 @@ pub enum TaskOutcome<T> { Completed(T), Cancelled }
 pub struct TaskHandle<T, R: memory.Region> { id: I64; }
 
 // Las tareas de una región, en el orden en que se lanzaron.
-pub struct Group { ids: Array<I64>; }
+pub struct Group { ids: List<I64>; }
 
 // El reparto. Cada tarea es un número; aquí se guarda su trabajo mientras no avanza.
 @extern("task_open") fn RawOpen();
@@ -121,7 +121,7 @@ async fn Labor() {
     }
 }
 fn Sweep(group: edit Group) {
-    var left: Array<I64> = [];
+    var left: List<I64> = [];
     for id in group.ids { if RawState(id) != 0 { Push(edit left, id); } }
     group.ids = move left;
 }
@@ -182,9 +182,9 @@ pub async fn Yield() {
 }
 
 // Espera a todas y da cómo acabó cada una, en su orden.
-pub async fn All<T, R: memory.Region>(handles: move Array<TaskHandle<T, R>>) -> Array<TaskOutcome<T>> {
+pub async fn All<T, R: memory.Region>(handles: move List<TaskHandle<T, R>>) -> List<TaskOutcome<T>> {
     var left = move handles;
-    var out: Array<TaskOutcome<T>> = [];
+    var out: List<TaskOutcome<T>> = [];
     for i in 0..<Len(left) { Push(edit out, await Join(Replace(edit left[i], TaskHandle(id: 0)))); }
     return move out;
 }
@@ -216,13 +216,13 @@ pub fn NewMutex<T>(value: move T) -> Mutex<T> from(value) { return Mutex(value: 
 
 struct Lane<T> {
     // Los valores que esperan: `slots` es circular y no crece.
-    slots: Array<Option<T>>;
+    slots: List<Option<T>>;
     first: I64;
     count: I64;
     closed: Bool;
     // Tareas que esperan un valor, y un sitio.
-    takers: Array<I64>;
-    givers: Array<I64>;
+    takers: List<I64>;
+    givers: List<I64>;
 }
 
 // Una fila de valores entre tareas, con sitio para `capacity`. Quien envía espera si está llena; quien
@@ -231,13 +231,13 @@ pub struct Channel<T> { lane: Mutex<Lane<T>>; }
 
 pub fn NewChannel<T>(capacity: view I64) -> Channel<T> {
     if capacity < 1 { Fail("un canal necesita sitio para un valor por lo menos, y se pide para {capacity}"); }
-    var slots: Array<Option<T>> = [];
+    var slots: List<Option<T>> = [];
     for i in 0..<capacity { Push(edit slots, None); }
     return Channel(lane: NewMutex(Lane(slots: move slots, first: 0, count: 0, closed: false, takers: [], givers: [])));
 }
 
 // Todas las que esperaban vuelven a mirar.
-fn WakeAll(ids: edit Array<I64>) {
+fn WakeAll(ids: edit List<I64>) {
     for id in ids { RawWake(id); }
     ids = [];
 }

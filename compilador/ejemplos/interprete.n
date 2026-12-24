@@ -25,7 +25,7 @@ struct Token {
 }
 
 struct Lector {
-    letras: Array<String>;
+    letras: List<String>;
     pos: I64;
     linea: I64;
 }
@@ -105,9 +105,9 @@ extend Lector {
     }
 }
 
-fn Trocear(fuente: view String) -> Result<Array<Token>, app.Error> {
+fn Trocear(fuente: view String) -> Result<List<Token>, app.Error> {
     var lector = Lector(letras: fuente.Graphemes(), pos: 0, linea: 1);
-    var salida: Array<Token> = [];
+    var salida: List<Token> = [];
     while true {
         let t = edit lector.Siguiente()?;
         let fin = t.clase == Clase.Fin;
@@ -125,32 +125,32 @@ enum Expr {
     Numero(F64),
     Texto(String),
     Variable(String, I64),
-    Opuesto(Array<Expr>),
-    Binaria(String, Array<Expr>, I64),
-    Llamada(String, Array<Expr>, I64)
+    Opuesto(List<Expr>),
+    Binaria(String, List<Expr>, I64),
+    Llamada(String, List<Expr>, I64)
 }
 
 enum Orden {
     Asigna(String, Expr),
-    Si(Expr, Array<Orden>, Array<Orden>),
-    Mientras(Expr, Array<Orden>),
+    Si(Expr, List<Orden>, List<Orden>),
+    Mientras(Expr, List<Orden>),
     Escribe(Expr),
     Devuelve(Expr),
     Suelta(Expr)
 }
 
 struct Funcion {
-    parametros: Array<String>;
-    cuerpo: Array<Orden>;
+    parametros: List<String>;
+    cuerpo: List<Orden>;
 }
 
 struct Programa {
     funciones: Map<String, Funcion>;
-    ordenes: Array<Orden>;
+    ordenes: List<Orden>;
 }
 
 struct Analizador {
-    tokens: Array<Token>;
+    tokens: List<Token>;
     pos: I64;
 }
 
@@ -273,7 +273,7 @@ extend Analizador {
                     return Ok(Expr.Variable(n, t.linea));
                 }
                 self.pos += 1;
-                var args: Array<Expr> = [];
+                var args: List<Expr> = [];
                 while not self.EsSigno(")") {
                     edit args.Push(edit self.Expresion(0)?);
                     if self.EsSigno(",") {
@@ -301,9 +301,9 @@ extend Analizador {
         }
     }
 
-    fn Bloque(self: edit) -> Result<Array<Orden>, app.Error> {
+    fn Bloque(self: edit) -> Result<List<Orden>, app.Error> {
         edit self.Exigir("{{")?;
-        var salida: Array<Orden> = [];
+        var salida: List<Orden> = [];
         while not self.EsSigno("}}") {
             edit salida.Push(edit self.UnaOrden()?);
         }
@@ -316,7 +316,7 @@ extend Analizador {
             self.pos += 1;
             let condicion = edit self.Expresion(0)?;
             let entonces = edit self.Bloque()?;
-            var sino: Array<Orden> = [];
+            var sino: List<Orden> = [];
             if self.EsPalabra("sino") {
                 self.pos += 1;
                 sino = edit self.Bloque()?;
@@ -365,7 +365,7 @@ extend Analizador {
                 self.pos += 1;
                 let nombre = edit self.Nombre()?;
                 edit self.Exigir("(")?;
-                var parametros: Array<String> = [];
+                var parametros: List<String> = [];
                 while not self.EsSigno(")") {
                     edit parametros.Push(edit self.Nombre()?);
                     if self.EsSigno(",") {
@@ -410,7 +410,7 @@ impl Format for Valor {
 
 struct Maquina {
     programa: Programa;
-    ambitos: Array<Map<String, Valor>>;
+    ambitos: List<Map<String, Valor>>;
     pasos: I64;
 }
 
@@ -532,7 +532,7 @@ extend Maquina {
                 return Operar(signo, x, y, linea);
             },
             Expr.Llamada(nombre, args, linea) => {
-                var valores: Array<Valor> = [];
+                var valores: List<Valor> = [];
                 for a in args {
                     edit valores.Push(edit self.Evaluar(a)?);
                 }
@@ -541,7 +541,7 @@ extend Maquina {
         }
     }
 
-    fn Llamar(self: edit, nombre: view String, valores: view Array<Valor>, linea: view I64) -> Result<Valor, app.Error> {
+    fn Llamar(self: edit, nombre: view String, valores: view List<Valor>, linea: view I64) -> Result<Valor, app.Error> {
         if nombre == "largo" {
             return Ok(Valor.Numero(F64("{valores[0]}".ScalarLen())));
         }
@@ -566,7 +566,7 @@ extend Maquina {
         return Ok(resultado.Or(Valor.Nada));
     }
 
-    fn Ejecutar(self: edit, ordenes: view Array<Orden>) -> Result<Option<Valor>, app.Error> {
+    fn Ejecutar(self: edit, ordenes: view List<Orden>) -> Result<Option<Valor>, app.Error> {
         for o in ordenes {
             match o {
                 Orden.Asigna(nombre, e) => {

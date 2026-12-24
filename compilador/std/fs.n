@@ -5,7 +5,7 @@
 @extern("fs_read_text") fn RawReadText(path: view String, out: edit String) -> I64;
 @extern("fs_write_text") fn RawWriteText(path: view String, text: view String, append: view Bool) -> I64;
 @extern("fs_size") fn RawSize(path: view String, out: edit I64) -> I64;
-@extern("fs_list_dir") fn RawListDir(path: view String, out: edit Array<String>) -> I64;
+@extern("fs_list_dir") fn RawListDir(path: view String, out: edit List<String>) -> I64;
 @extern("fs_create_dir") fn RawCreateDir(path: view String) -> I64;
 @extern("fs_delete") fn RawDelete(path: view String) -> I64;
 @extern("fs_delete_dir") fn RawDeleteDir(path: view String) -> I64;
@@ -38,7 +38,7 @@ pub fn ReadText(path: view String) -> Result<String, I64> {
     if code != 0 { return Err(code); }
     return Ok(text);
 }
-pub fn ReadLines(path: view String) -> Result<Array<String>, I64> {
+pub fn ReadLines(path: view String) -> Result<List<String>, I64> {
     let text = ReadText(path)?;
     return Ok(text.Lines());
 }
@@ -46,7 +46,7 @@ pub fn ReadLines(path: view String) -> Result<Array<String>, I64> {
 // Crea el archivo o reemplaza su contenido.
 pub fn WriteText(path: view String, text: view String) -> Result<(), I64> { return Done(RawWriteText(Checked(path), text, false)); }
 // Escribe cada línea con su salto.
-pub fn WriteLines(path: view String, lines: view Array<String>) -> Result<(), I64> {
+pub fn WriteLines(path: view String, lines: view List<String>) -> Result<(), I64> {
     var text = "";
     for line in lines {
         edit text.Append(line);
@@ -83,8 +83,8 @@ pub fn Size(path: view String) -> Result<I64, I64> {
 
 // Nombres de lo que hay dentro, ordenados, sin la ruta. Da el error -9211 si alguno no es Unicode: con
 // `fs.Path.New(carpeta)?.ListDir()?` salen todos.
-pub fn ListDir(path: view String) -> Result<Array<String>, I64> {
-    var names: Array<String> = [];
+pub fn ListDir(path: view String) -> Result<List<String>, I64> {
+    var names: List<String> = [];
     let code = RawListDir(Checked(path), edit names);
     if code != 0 { return Err(code); }
     for name in names {
@@ -149,7 +149,7 @@ extend Path {
         if code != 0 { return Err(code); }
         return Ok(text);
     }
-    pub fn ReadLines(self: view) -> Result<Array<String>, I64> {
+    pub fn ReadLines(self: view) -> Result<List<String>, I64> {
         let text = self.ReadText()?;
         return Ok(text.Lines());
     }
@@ -165,11 +165,11 @@ extend Path {
     pub fn AppendBytes(self: view, bytes: view Bytes) -> Result<(), I64> { return Done(RawWriteBytes(self.marked, bytes, true)); }
 
     // Los nombres de lo que hay dentro, ordenados. Con `carpeta.Join(nombre)` se llega a cada uno.
-    pub fn ListDir(self: view) -> Result<Array<Path>, I64> {
-        var names: Array<String> = [];
+    pub fn ListDir(self: view) -> Result<List<Path>, I64> {
+        var names: List<String> = [];
         let code = RawListDir(self.marked, edit names);
         if code != 0 { return Err(code); }
-        var out: Array<Path> = [];
+        var out: List<Path> = [];
         for name in names { edit out.Push(Path(name)); }
         return Ok(out);
     }

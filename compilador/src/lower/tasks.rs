@@ -75,7 +75,7 @@ impl Lower<'_> {
     }
     /// Lo que presta no puede ir a donde dure más que lo prestado. `other`: qué se dice de una closure.
     pub(super) fn no_refs<X>(&self, t: T, s: Span, other: &str) -> Out<X> {
-        fn future(c: &Checker, t: T) -> bool { match c.types.get(t) { Ty::Future(_, h) => *h, Ty::Array(e) => future(c, *e), Ty::Adt(_, a) => a.iter().any(|x| future(c, *x)), _ => false } }
+        fn future(c: &Checker, t: T) -> bool { match c.types.get(t) { Ty::Future(_, h) => *h, Ty::List(e) => future(c, *e), Ty::Adt(_, a) => a.iter().any(|x| future(c, *x)), _ => false } }
         if future(self.c, t) { return self.err(s, "NX-E1205", "este trabajo `async` usa variables de esta función, y podría durar más que ellas").help2("espéralo aquí con `await`; o haz que su función reciba esos valores con `move`, y así son suyos"); }
         self.err(s, "NX-E1104", other)
     }
@@ -86,7 +86,7 @@ impl Lower<'_> {
         let Some(b) = bad else { return Ok(()) };
         // Un generador que se está recorriendo es solo de esta función.
         let t = self.c.place_ty(&self.locals, &b.place);
-        if b.why.ends_with("un `for`") && !matches!(self.c.types.get(t), Ty::Array(_)) { return Ok(()); }
+        if b.why.ends_with("un `for`") && !matches!(self.c.types.get(t), Ty::List(_)) { return Ok(()); }
         let d = self.diag(s, "NX-E1204", format!("`{}` está prestado para cambiarlo y aquí se para {what}: {}", self.lname(b.place.base), b.why));
         Err(match b.owner { Some(_) => self.how_to_free(&b, d), None => d.help("acaba ese bloque antes de esperar") })
     }
@@ -166,10 +166,10 @@ impl Lower<'_> {
     // ---- Regiones ----
 
     pub(super) fn open_crew(&mut self, region: u32, far: bool) {
-        let (g, ids) = (self.c.special.group.expect("std.task"), self.c.array(I64));
+        let (g, ids) = (self.c.special.group.expect("std.task"), self.c.list(I64));
         let t = self.c.types.add(Ty::Adt(g, vec![]));
         let (a, l) = (self.tmp(ids), self.tmp(t));
-        let init = [self.emit(Inst::MakeArray(a, vec![])), self.emit(Inst::MakeStruct(l, vec![Opnd::Local(a)]))];
+        let init = [self.emit(Inst::MakeList(a, vec![])), self.emit(Inst::MakeStruct(l, vec![Opnd::Local(a)]))];
         self.cleanup.push(l);
         self.crews.push(Crew { region, far, local: l, init, used: false, depth: self.marks.len() });
     }
@@ -225,7 +225,7 @@ impl Lower<'_> {
             // Se mira otra vez en cada versión, con el tipo de verdad.
             Ty::Dyn(_) => return Some((t, "no se sabe qué lleva")),
             Ty::Future(..) => return Some((t, "no se sabe qué lleva")),
-            Ty::Array(e) | Ty::Held(e) => vec![e],
+            Ty::List(e) | Ty::Held(e) => vec![e],
             Ty::Closure(i) => self.c.closures[i].caps.iter().map(|x| x.2).collect(),
             Ty::Adt(a, args) => (0..self.c.adts[a].parts.len()).flat_map(|v| self.c.parts(a, &args, v)).collect(),
             _ => vec![],

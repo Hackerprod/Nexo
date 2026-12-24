@@ -70,7 +70,7 @@ struct Cuerpo {
     masa: F64;
 }
 
-fn SistemaSolar() -> Array<Cuerpo> {
+fn SistemaSolar() -> List<Cuerpo> {
     let anio = 365.24;
     let sol = 4.0 * math.Pi() * math.Pi();
     var cuerpos = [Cuerpo(Vec3(0.0, 0.0, 0.0), Vec3(0.0, 0.0, 0.0), sol), Cuerpo(Vec3(4.84143144246472090, -1.16032004402742839, -0.103622044471123109), Vec3(0.00166007664274403694, 0.00769901118419740425, -0.0000690460016972063023) * anio, 0.000954791938424326609 * sol), Cuerpo(Vec3(8.34336671824457987, 4.12479856412430479, -0.403523417114321381), Vec3(-0.00276742510726411831, 0.00499852801234917238, 0.0000230417297573763929) * anio, 0.000285885980666130812 * sol), Cuerpo(Vec3(12.8943695621391310, -15.1111514016986312, -0.223307578892655734), Vec3(0.00296460137564761618, 0.00237847173959480950, -0.0000296589568540237556) * anio, 0.0000436624404335156298 * sol), Cuerpo(Vec3(15.3796971148509165, -25.9193146099879641, 0.179258772950371181), Vec3(0.00268067772490389322, 0.00162824170038242295, -0.0000951592254519715870) * anio, 0.0000515138902046611451 * sol)];
@@ -82,7 +82,7 @@ fn SistemaSolar() -> Array<Cuerpo> {
     return cuerpos;
 }
 
-fn Avanzar(cs: edit Array<Cuerpo>, dt: view F64) with no_alloc, no_io {
+fn Avanzar(cs: edit List<Cuerpo>, dt: view F64) with no_alloc, no_io {
     for i in 0..<cs.Len() {
         for j in i + 1..<cs.Len() {
             let d = cs[i].posicion - cs[j].posicion;
@@ -97,7 +97,7 @@ fn Avanzar(cs: edit Array<Cuerpo>, dt: view F64) with no_alloc, no_io {
     }
 }
 
-fn Energia(cs: view Array<Cuerpo>) -> F64 {
+fn Energia(cs: view List<Cuerpo>) -> F64 {
     var e = 0.0;
     for i in 0..<cs.Len() {
         e += 0.5 * cs[i].masa * cs[i].velocidad.Punto(cs[i].velocidad);
@@ -112,11 +112,11 @@ fn Energia(cs: view Array<Cuerpo>) -> F64 {
 
 struct Matriz {
     lado: I64;
-    datos: Array<F64>;
+    datos: List<F64>;
 }
 
 fn CrearMatriz<F: Call(view I64, view I64) -> F64>(lado: view I64, f: view F) -> Matriz {
-    var datos: Array<F64> = [];
+    var datos: List<F64> = [];
     for i in 0..<lado {
         for j in 0..<lado {
             edit datos.Push(f(i, j));
@@ -156,12 +156,12 @@ extend Matriz {
 
 // ---------- Primos ----------
 
-fn Primos(hasta: view I64) -> Array<I64> {
-    var tachado: Array<Bool> = [];
+fn Primos(hasta: view I64) -> List<I64> {
+    var tachado: List<Bool> = [];
     for _ in 0..=hasta {
         edit tachado.Push(false);
     }
-    var salida: Array<I64> = [];
+    var salida: List<I64> = [];
     for n in 2..=hasta {
         if tachado[n] {
             continue;
@@ -221,7 +221,7 @@ extend Objeto {
     }
 }
 
-fn MasCercano(escena: view Array<Objeto>, origen: view Vec3, rumbo: view Vec3) -> Option<Golpe> {
+fn MasCercano(escena: view List<Objeto>, origen: view Vec3, rumbo: view Vec3) -> Option<Golpe> {
     var mejor: Option<Golpe> = None;
     for o in escena {
         match o.Cortar(origen, rumbo) {
@@ -244,7 +244,7 @@ fn MasCercano(escena: view Array<Objeto>, origen: view Vec3, rumbo: view Vec3) -
     return mejor;
 }
 
-fn Luz(escena: view Array<Objeto>, origen: view Vec3, rumbo: view Vec3, rebotes: view I64) -> F64 {
+fn Luz(escena: view List<Objeto>, origen: view Vec3, rumbo: view Vec3, rebotes: view I64) -> F64 {
     let g = match MasCercano(escena, origen, rumbo) {
         Some(g) => {
             value: g;
@@ -265,9 +265,9 @@ fn Luz(escena: view Array<Objeto>, origen: view Vec3, rumbo: view Vec3, rebotes:
     return total;
 }
 
-fn Dibujar(ancho: view I64, alto: view I64) -> Array<F64> {
+fn Dibujar(ancho: view I64, alto: view I64) -> List<F64> {
     let escena = [Objeto.Esfera(Vec3(0.0, 0.0, 4.0), 1.0), Objeto.Esfera(Vec3(1.8, -0.3, 3.2), 0.7), Objeto.Esfera(Vec3(-1.6, -0.4, 3.0), 0.6), Objeto.Suelo(-1.0)];
-    var puntos: Array<F64> = [];
+    var puntos: List<F64> = [];
     for f in 0..<alto {
         for c in 0..<ancho {
             let x = (F64(c) + 0.5) / F64(ancho) * 2.0 - 1.0;
@@ -279,7 +279,7 @@ fn Dibujar(ancho: view I64, alto: view I64) -> Array<F64> {
     return puntos;
 }
 
-fn EnLetras(puntos: view Array<F64>, ancho: view I64) -> String {
+fn EnLetras(puntos: view List<F64>, ancho: view I64) -> String {
     let letras = " .:-=+*#%@";
     var salida = "";
     for i in 0..<puntos.Len() {
@@ -316,7 +316,7 @@ fn PasoCalor<L: TableLayout>(v: edit UniqueTableView<Celda, L>, ancho: view I64)
 }
 
 fn Calor<L: TableLayout>(ancho: view I64, pasos: view I64) -> F64 {
-    var celdas: Array<Celda> = [];
+    var celdas: List<Celda> = [];
     for i in 0..<ancho * ancho {
         let borde = i < ancho or i >= ancho * (ancho - 1) or i % ancho == 0 or i % ancho == ancho - 1;
         let calor = if i < ancho then 100.0 else 0.0;

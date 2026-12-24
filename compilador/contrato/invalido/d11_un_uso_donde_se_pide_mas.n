@@ -1,4 +1,4 @@
 // D11 C34. Una closure que entrega lo suyo no vale donde se llama varias veces.
 //! NX-E1113 `Aplicar(move f)`
-fn Aplicar<F: Call() -> Array<I64>>(f: move F) -> I64 { return f().Len() + f().Len(); }
-fn Main() { let xs = [1]; let f = fn [move xs]() -> Array<I64> { return move xs; }; Print(Aplicar(move f)); }
+fn Aplicar<F: Call() -> List<I64>>(f: move F) -> I64 { return f().Len() + f().Len(); }
+fn Main() { let xs = [1]; let f = fn [move xs]() -> List<I64> { return move xs; }; Print(Aplicar(move f)); }

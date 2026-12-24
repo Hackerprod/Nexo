@@ -6,7 +6,7 @@
 //> cierra 1
 //> fuera
 use std.memory;
-use std.memory.{Region, RegionArray};
+use std.memory.{Region, RegionList};
 
 struct Ficha {
     id: I64;
@@ -20,7 +20,7 @@ impl Resource for Ficha {
 
 fn Main() {
     region r(capacity: 1000) {
-        var ts = memory.NewArray<String>(using: r);
+        var ts = memory.NewList<String>(using: r);
         for i in 0..<3 {
             Push(edit ts, "texto {i}");
         }
@@ -28,7 +28,7 @@ fn Main() {
             t = "{t}!";
         }
         Print(ts);
-        var fs = memory.NewArray<Ficha>(using: r);
+        var fs = memory.NewList<Ficha>(using: r);
         for i in 1..=3 {
             Push(edit fs, Ficha(i));
         }

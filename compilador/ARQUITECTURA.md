@@ -26,7 +26,7 @@ fuente .n -> lex -> parse (AST) -> check + lower (nombres, tipos, monomorfizaci�
 | `src/testing.rs`, `doc.rs`, `std/test.n` | `nexo test` y los ejemplos de la documentación | herramientas |
 | `src/package.rs`, `toml.rs` | `nexo.toml`, el grafo de dependencias y `nexo.lock` | herramientas |
 | `src/docs.rs` | `nexo doc` | herramientas |
-| `src/cgen.rs`, `rt/nx_core.h`, orden `build` | IR a ejecutable; memoria, String y Array en C | nativo |
+| `src/cgen.rs`, `rt/nx_core.h`, orden `build` | IR a ejecutable; memoria, String y List en C | nativo |
 | `src/cgen/units.rs`, `cache.rs`, `toolchain.rs` | Un programa en muchos `.c`, lo ya compilado y el compilador de C | nativo |
 | `src/times.rs` | `--times`: lo que tarda cada parte | herramientas |
 | `std/*.n`, `src/rt.rs`, `rt/nx_std.h` | Biblioteca, y sus funciones externas en Rust y en C | biblioteca |
@@ -50,7 +50,7 @@ Una ruta que no es Unicode viaja entre ellas como un `String` con marcas, un NUL
 - Escalares por valor. `view` de un tipo compuesto: puntero de lectura. `edit`: puntero mutable. `move` o resultado:
   valor propio de quien lo recibe.
 - Las externas no son genéricas. Lo genérico (Map, List, ordenación) se escribe en Nexo.
-- `Array<T>` ya es dinámico. `Len`, `Push`, `Pop`, `JoinArrays`, `==`, `<`, `HashOf` y el formato son del lenguaje.
+- `List<T>` crece. `Len`, `Push`, `Pop`, `JoinLists`, `==`, `<`, `HashOf` y el formato son del lenguaje.
 
 ## Librerías de C
 
@@ -290,14 +290,14 @@ reparto está escrito en Nexo, en `std/task.n`.
 
 ## Tablas y regiones
 
-- **Tablas:** se comprueban como si `Table<T, L>` fuera siempre `struct { rows: Array<T> }`, así que préstamos, contratos y
+- **Tablas:** se comprueban como si `Table<T, L>` fuera siempre `struct { rows: List<T> }`, así que préstamos, contratos y
   errores no dependen de la disposición. Con `Soa` y un struct, `split.rs` cambia al final cada `rows[i].campo` por
   `columna[i]`; desde ahí `Checker::physical` hace que `parts` dé las columnas. Solo se reparte el primer nivel.
 - Una fila entera no existe en memoria: `Gather` la monta aparte para leerla o prestarla, sin reservar, y `Scatter` la
   devuelve tras la llamada si iba con `edit`, o tras cada llamada a la closure que la capturó.
 - `UniqueTableView` es la misma tabla con otro nombre: `with … as` toma un `Ref` y un préstamo exclusivo. No comprueba
   nada al ejecutar, porque una lista de Nexo tiene siempre un solo dueño.
-- **Regiones:** cada `region` del programa crea un tipo, `Ty::Region(n)`, y `RegionArray<T, R>` lo lleva dentro. Lo que
+- **Regiones:** cada `region` del programa crea un tipo, `Ty::Region(n)`, y `RegionList<T, R>` lo lleva dentro. Lo que
   escaparía no encaja de tipo; lo que se deduce (`return` en una closure, `value:`, generadores) se mira en
   `Lower::stays`. Al acabar, `erase_regions` los hace todos iguales, y una función genérica vale para todas.
 - En la IR, `TyDef::Regional` es una lista normal más su región. Se lee como la lista; solo `Push` y `Room` saben buscar
@@ -363,12 +363,12 @@ Un tipo que llevaría dentro más de cien mil campos y más de sesenta mil funci
 
 FNV-1a de 64 bits sobre estos bytes y, al final, una mezcla `h ^= h >> 32; h *= 0x9E3779B97F4A7C15; h ^= h >> 29`:
 enteros y Bool, 8 bytes en orden little-endian con extensión de signo; decimales, los 8 bytes de su F64 (-0 cuenta
-como 0); String, sus bytes y luego 0xFF; Array, su longitud y sus elementos; Struct, sus campos; Enum, su etiqueta
+como 0); String, sus bytes y luego 0xFF; List, su longitud y sus elementos; Struct, sus campos; Enum, su etiqueta
 como entero y su payload; Unit, nada.
 
 ## Formato
 
-Bool `true`/`false`; Unit `()`; String tal cual, sin comillas, también dentro de otro valor; Array
+Bool `true`/`false`; Unit `()`; String tal cual, sin comillas, también dentro de otro valor; List
 `[1, 2]`; struct `Punto(x: 1, y: 2)`; enum `Some(3)`, `None`, `Lectura.Dato(3)`; decimales, la forma más corta que
 vuelve al mismo valor, siempre con punto (`1.0`, `0.1`).
 

@@ -52,7 +52,7 @@ impl Reloj for RelojDeMentira {
 enum Respuesta {
     Bien,
     Valor(String),
-    Lista(Array<String>),
+    Lista(List<String>),
     Nada,
     Error(String)
 }

@@ -25,9 +25,9 @@ use std.persistent
 use std.shared
 use std.task
 
-struct Nodo { nombre: String; hijos: Array<Nodo>; datos: shared.Shared<Array<I64>>; }
-fn Arbol(hondo: view I64, datos: view shared.Shared<Array<I64>>) -> Nodo {
-    var hijos: Array<Nodo> = [];
+struct Nodo { nombre: String; hijos: List<Nodo>; datos: shared.Shared<List<I64>>; }
+fn Arbol(hondo: view I64, datos: view shared.Shared<List<I64>>) -> Nodo {
+    var hijos: List<Nodo> = [];
     if hondo > 0 { for i in 0..<3 { Push(edit hijos, Arbol(hondo - 1, datos)); } }
     return Nodo("nodo de nivel {hondo}", move hijos, datos);
 }
@@ -36,7 +36,7 @@ fn Contar(n: view Nodo) -> I64 {
     for h in n.hijos { t += Contar(h); }
     return t;
 }
-async fn Trabajar(k: view I64, arbol: view Nodo, versiones: move persistent.PersistentMap<String, I64>, guardado: view Map<String, Array<String>>) -> String {
+async fn Trabajar(k: view I64, arbol: view Nodo, versiones: move persistent.PersistentMap<String, I64>, guardado: view Map<String, List<String>>) -> String {
     var suma = 0;
     var mio = versiones;
     for i in 0..<30 {
@@ -57,10 +57,10 @@ async fn Programa() {
     let arbol = Arbol(4, shared.Shared([7, 8]));
     var versiones = persistent.PersistentMap<String, I64>.New();
     for i in 0..<200 { edit versiones.Set("clave {i}", i); }
-    var guardado = map.New<String, Array<String>>();
+    var guardado = map.New<String, List<String>>();
     edit guardado.Set("letras", ["a-b", "c-d-e", "f"]);
     region r(capacity: 0, executor: migrable) {
-        var hs: Array<TaskHandle<String>> = [];
+        var hs: List<TaskHandle<String>> = [];
         for k in 1..=12 { Push(edit hs, r.Spawn(Trabajar(k, arbol, versiones, guardado))); }
         // Mientras, este hilo también los usa.
         var aqui = 0;

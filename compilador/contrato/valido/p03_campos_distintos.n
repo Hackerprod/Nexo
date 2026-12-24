@@ -1,7 +1,7 @@
 // P03. Dos campos distintos se pueden prestar a la vez, uno para cambiarlo.
 //> [1, 2]
-struct Par { a: Array<I64>; b: Array<I64> }
-fn Pasar(a: edit Array<I64>, b: view Array<I64>) { for x in b { Push(edit a, x); } }
+struct Par { a: List<I64>; b: List<I64> }
+fn Pasar(a: edit List<I64>, b: view List<I64>) { for x in b { Push(edit a, x); } }
 fn Main() {
     var par = Par([1], [2]);
     Pasar(edit par.a, par.b);

@@ -21,6 +21,7 @@ pub mod ir;
 pub mod lex;
 pub mod loans;
 pub mod lower;
+pub mod migrate;
 pub mod naming;
 pub mod net;
 pub mod notes;

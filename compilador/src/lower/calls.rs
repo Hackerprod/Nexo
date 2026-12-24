@@ -73,7 +73,7 @@ impl Lower<'_> {
             };
             if v.ty == NEVER { out[k] = Some(IArg::Val(Opnd::Const(Const::Unit))); continue; }
             // Leer una lista de una región es como leer cualquier otra.
-            let v = if *mode == Mode::View && matches!(self.c.types.get(*pt), Ty::Array(_)) && self.regional(v.ty).is_some() { self.list_in(v) } else { v };
+            let v = if *mode == Mode::View && matches!(self.c.types.get(*pt), Ty::List(_)) && self.regional(v.ty).is_some() { self.list_in(v) } else { v };
             if matches!(self.c.types.get(v.ty), Ty::Closure(_) | Ty::Param(..)) { self.given.push((v.ty, e.span)); }
             let mut v = v;
             if let Some(t) = known && v.ty != t && self.c.is_dyn(t) {
@@ -291,8 +291,8 @@ impl Lower<'_> {
                 let mut v = self.expr(&args[0].value, None)?;
                 if v.ty == NEVER { return Ok(v); }
                 if self.regional(v.ty).is_some() { v = self.list_in(v); }
-                if !matches!(self.c.types.get(v.ty), Ty::Array(_)) {
-                    let d = self.diag(args[0].value.span, "NX-E0102", format!("`Len` cuenta los elementos de un Array y hay `{}`", self.n(v.ty)));
+                if !matches!(self.c.types.get(v.ty), Ty::List(_)) {
+                    let d = self.diag(args[0].value.span, "NX-E0102", format!("`Len` cuenta los elementos de una lista y hay `{}`", self.n(v.ty)));
                     return Err(if self.is_table(v.ty) || self.is_view(v.ty) { d.help("las filas de una tabla: `tabla.Len()`") } else if v.ty == STRING { d.help("el tamaño de un texto: `t.ByteLen()` en bytes o `t.ScalarLen()` en caracteres") } else { self.instead(d, v.ty, &[("Len", "su tamaño es `x.Len()`")]) });
                 }
                 let p = self.place(v);
@@ -323,8 +323,8 @@ impl Lower<'_> {
                     Some(l) => { let mut p = p; p.proj.push(Proj::Field(0)); (p, l) }
                     None => (p, t),
                 };
-                let Ty::Array(el) = *self.c.types.get(t) else {
-                    let d = self.diag(args[0].value.span, "NX-E0102", format!("`{n}` actúa sobre un Array y hay `{}`", self.n(t)));
+                let Ty::List(el) = *self.c.types.get(t) else {
+                    let d = self.diag(args[0].value.span, "NX-E0102", format!("`{n}` actúa sobre una lista y hay `{}`", self.n(t)));
                     let help = format!("aquí se escribe `edit x.{n}(…)`");
                     return Err(if self.is_shared(t) { d.help("está compartido: cámbialo dentro de `with x.PrepareUnique() as v { … }`") } else { self.instead(d, t, &[(n, &help)]) });
                 };

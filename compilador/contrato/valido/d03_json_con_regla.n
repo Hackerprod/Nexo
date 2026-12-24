@@ -12,7 +12,7 @@ impl json.JsonDecode for Correo {
     }
 }
 @derive(JsonDecode)
-struct Agenda { correos: Map<String, Array<Correo>>; mote: Correo }
+struct Agenda { correos: Map<String, List<Correo>>; mote: Correo }
 fn Leer(texto: view String) {
     match Agenda.FromJson(json.Parse(texto).Or(json.Json.Null)) { Ok(_) => { Print("bien"); }, Err(e) => { Print(e.Text()); } }
 }

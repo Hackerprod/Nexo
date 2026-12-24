@@ -4,6 +4,6 @@
 //> cierra 1
 struct R { n: I64 }
 impl Resource for R { fn Close(self: edit) { Print("cierra {self.n}"); } }
-struct Pila<T> { xs: Array<T> }
-extend Pila<T> { fn Meter(self: edit, x: move T) { Push(edit self.xs, move x); } }
+struct Pila<T> { xs: List<T> }
+extend Pila<T> { fn Meter(self: edit, x: move T) retains(x, in: self) { Push(edit self.xs, move x); } }
 fn Main() { var p: Pila<R> = Pila([]); edit p.Meter(R(1)); edit p.Meter(R(2)); Print("dos"); }

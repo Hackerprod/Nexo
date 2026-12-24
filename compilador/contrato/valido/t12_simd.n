@@ -25,8 +25,8 @@ fn Uno(p: view P) -> P {
 // Iguales también los que `==` no distingue o no iguala.
 fn Bits(a: view F32, b: view F32) -> Bool { return "{a}" == "{b}"; }
 fn Igual(a: view P, b: view P) -> Bool { return Bits(a.x, b.x) and Bits(a.v, b.v) and a.n == b.n and a.m == b.m and a.b == b.b; }
-fn Suma(xs: view Array<F32>, desde: view I64) -> F32 { var s: F32 = 0.0; for i in desde..<Len(xs) { s += xs[i]; } return s; }
-fn SumaUno(xs: view Array<F32>, desde: view I64) -> F32 { var s: F32 = 0.0; var i = desde; while i < Len(xs) { if i < 0 { Print("no"); } s += xs[i]; i += 1; } return s; }
+fn Suma(xs: view List<F32>, desde: view I64) -> F32 { var s: F32 = 0.0; for i in desde..<Len(xs) { s += xs[i]; } return s; }
+fn SumaUno(xs: view List<F32>, desde: view I64) -> F32 { var s: F32 = 0.0; var i = desde; while i < Len(xs) { if i < 0 { Print("no"); } s += xs[i]; i += 1; } return s; }
 fn Main() {
     var mal = 0;
     var hechos = 0;
@@ -43,7 +43,7 @@ fn Main() {
         hechos += 2;
     }
     // Sumar decimales en otro orden daría otro resultado: aquí tiene que ser el mismo.
-    var xs: Array<F32> = [];
+    var xs: List<F32> = [];
     for i in 0..<64 { Push(edit xs, F32(I64(i) * 7919 % 1000) / 7.0); }
     for r in 0..<2 { for desde in 0..<65 { for paso in 0..<16 {
         if desde + paso <= 64 and not Bits(Suma(xs, desde), SumaUno(xs, desde)) { mal += 1; }
@@ -51,13 +51,13 @@ fn Main() {
     } } }
     Print("{mal} diferencias en {hechos} recorridos");
     let menor = 1.0 / 700000000000000000000000000000000000000000000.0;
-    var raros: Array<F32> = [F32(-1.0 / 0.0), F32(1.0 / 0.0), F32(0.0 / 0.0), -0.0, 0.0, F32(menor)];
+    var raros: List<F32> = [F32(-1.0 / 0.0), F32(1.0 / 0.0), F32(0.0 / 0.0), -0.0, 0.0, F32(menor)];
     for i in 0..<Len(raros) { raros[i] = raros[i] * 1.0; }
     Print("{raros} {Suma(raros, 0)}");
     // El desbordamiento para en el mismo elemento, con lo anterior ya hecho.
-    var ns: Array<I32> = [];
+    var ns: List<I32> = [];
     for i in 0..<40 { Push(edit ns, if i == 37 then 2147483600 else I32(i)); }
-    var antes: Array<I32> = [];
+    var antes: List<I32> = [];
     for i in 0..<5 { Push(edit antes, ns[i] + 101); }
     Print("hasta 5: {antes}");
     for i in 0..<Len(ns) { ns[i] = ns[i] + 100; }

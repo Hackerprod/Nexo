@@ -1,9 +1,9 @@
 // Listas que viven en una región: un bloque de tamaño fijo que se devuelve entero al acabar.
 //
 //     region r(capacity: 4096) {
-//         var xs = memory.NewArray<I64>(using: r)
+//         var xs = memory.NewList<I64>(using: r)
 //         Push(edit xs, 7)
-//         let fuera = xs.ToArray()
+//         let fuera = xs.ToList()
 //     }
 //
 // Nada que viva en una región sale de su bloque: el compilador lo rechaza. Una copia sí sale.
@@ -11,19 +11,19 @@
 // El tipo de cada `region`: `fn F<R: Region>(…, using: view R)` vale para cualquiera.
 pub trait Region { }
 
-// Se usa como un Array: `xs[i]`, `for x in xs`, `Len`, `Push`, `Pop` y `Swap`, y se pasa a quien
-// recibe un `view Array<T>`. `Push` falla si la región está llena. Al crecer se muda dentro de la
+// Se usa como un List: `xs[i]`, `for x in xs`, `Len`, `Push`, `Pop` y `Swap`, y se pasa a quien
+// recibe un `view List<T>`. `Push` falla si la región está llena. Al crecer se muda dentro de la
 // región y su sitio viejo no vuelve a usarse: `Reserve` lo evita.
-pub struct RegionArray<T, R: Region> { items: Array<T>; }
+pub struct RegionList<T, R: Region> { items: List<T>; }
 
-@extern("region_array") fn RawArray<T, R: Region>(using: view R) -> RegionArray<T, R>;
+@extern("region_array") fn RawList<T, R: Region>(using: view R) -> RegionList<T, R>;
 @extern("region_left") fn RawLeft<R: Region>(using: view R) -> I64;
-@extern("region_room") fn RawRoom<T, R: Region>(list: edit RegionArray<T, R>, count: view I64) -> Bool;
+@extern("region_room") fn RawRoom<T, R: Region>(list: edit RegionList<T, R>, count: view I64) -> Bool;
 
-pub fn NewArray<T, R: Region>(using: view R) -> RegionArray<T, R> { return RawArray(using); }
+pub fn NewList<T, R: Region>(using: view R) -> RegionList<T, R> { return RawList(using); }
 // Una copia de `values` dentro de la región.
-pub fn CopyArray<T: Copy, R: Region>(values: view Array<T>, using: view R) -> RegionArray<T, R> {
-    var out = RawArray<T, R>(using);
+pub fn CopyList<T: Copy, R: Region>(values: view List<T>, using: view R) -> RegionList<T, R> {
+    var out = RawList<T, R>(using);
     if not RawRoom(edit out, Len(values)) { Fail("la región no tiene sitio para {Len(values)} elementos: quedan {RawLeft(using)} bytes libres"); }
     for x in values { Push(edit out, x); }
     return move out;
@@ -31,7 +31,7 @@ pub fn CopyArray<T: Copy, R: Region>(values: view Array<T>, using: view R) -> Re
 // Bytes que quedan libres.
 pub fn Free<R: Region>(using: view R) -> I64 { return RawLeft(using); }
 
-extend RegionArray<T, R> {
+extend RegionList<T, R> {
     pub fn Push(self: edit, value: move T) retains(value, in: self) { Push(edit self, move value); }
     // Como `Push`, pero si no hay sitio lo dice con Err(30) en vez de fallar.
     pub fn TryPush(self: edit, value: move T) -> Result<(), I64> retains(value, in: self) {
@@ -44,13 +44,13 @@ extend RegionArray<T, R> {
     pub fn Reserve(self: edit, count: view I64) -> Bool { return RawRoom(edit self, count); }
     pub fn Clear(self: edit) { while Len(self) > 0 { Drop(Pop(edit self)); } }
     // Una copia normal, que ya no depende de la región.
-    pub fn ToArray(self: view) -> Array<T> where T: Copy {
-        var out: Array<T> = [];
+    pub fn ToList(self: view) -> List<T> where T: Copy {
+        var out: List<T> = [];
         for x in self { Push(edit out, x); }
         return out;
     }
 }
 
-impl<T: Copy and Format, R: Region> Format for RegionArray<T, R> {
-    fn Format(self: view) -> String { return self.ToArray().Format(); }
+impl<T: Copy and Format, R: Region> Format for RegionList<T, R> {
+    fn Format(self: view) -> String { return self.ToList().Format(); }
 }

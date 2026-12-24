@@ -1,4 +1,4 @@
 // D08. Varias cotas se unen con `and`.
 //> 3 x2
-fn Contar<T: PartialEq and Format and Copy>(xs: view Array<T>, x: view T) -> String { var n = 0; for y in xs { if y == x { n += 1; } } return "{x} x{n}"; }
+fn Contar<T: PartialEq and Format and Copy>(xs: view List<T>, x: view T) -> String { var n = 0; for y in xs { if y == x { n += 1; } } return "{x} x{n}"; }
 fn Main() { Print(Contar([1, 3, 3], 3)); }

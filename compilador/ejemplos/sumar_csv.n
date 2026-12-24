@@ -13,7 +13,7 @@ struct Total {
     suma: F64;
 }
 
-fn Columna(cabecera: view Array<String>, nombre: view String) -> Result<I64, app.Error> {
+fn Columna(cabecera: view List<String>, nombre: view String) -> Result<I64, app.Error> {
     let posicion = cabecera.IndexOf(nombre);
     if posicion.IsNone() {
         return Err(app.Fail("no hay una columna «{nombre}»; hay: {text.Join(cabecera, ", ")}"));

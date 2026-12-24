@@ -5,11 +5,11 @@
 //~ fallo: la región está llena: quedan 0 bytes libres en t10_region_llena.n:17:9
 //x 101
 use std.memory;
-use std.memory.{Region, RegionArray};
+use std.memory.{Region, RegionList};
 
 fn Main() {
     region r(capacity: 64) {
-        var xs = memory.NewArray<I64>(using: r);
+        var xs = memory.NewList<I64>(using: r);
         Print(edit xs.Reserve(9));
         Print(edit xs.Reserve(8));
         while (edit xs.TryPush(Len(xs))).IsOk() {}

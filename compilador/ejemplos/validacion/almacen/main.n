@@ -114,7 +114,7 @@ trait Cotizador {
 }
 
 struct Transportistas {
-    urls: Array<String>;
+    urls: List<String>;
     esperaMs: I64;
 }
 
@@ -125,13 +125,13 @@ impl Cotizador for Transportistas {
 }
 
 /// El envío más barato de los que contesten a tiempo. Lo que ocupa la pregunta vive en la región de la petición.
-async fn ElMasBarato(urls: view Array<String>, articulo: move I64, esperaMs: move I64) -> Option<I64> {
+async fn ElMasBarato(urls: view List<String>, articulo: move I64, esperaMs: move I64) -> Option<I64> {
     region r(capacity: 1024) {
-        var preguntas: Array<TaskHandle<Option<I64>>> = [];
+        var preguntas: List<TaskHandle<Option<I64>>> = [];
         for url in urls {
             edit preguntas.Push(r.Spawn(Preguntar("{url}?articulo={articulo}", esperaMs)));
         }
-        var precios = memory.NewArray<I64>(using: r);
+        var precios = memory.NewList<I64>(using: r);
         for respuesta in await task.All(move preguntas) {
             match respuesta {
                 Completed(precio) => {
@@ -322,11 +322,11 @@ async fn Atender(t: move Tienda, entrada: move Exchange) -> Result<(), I64> {
         let campos = [log.Text("ruta", x.Request.Path), log.Int("ms", (time.Ticks() - empieza) / 1000000)];
         match resultado {
             Ok(estado) => {
-                edit r.Info(x.Request.Method.Name(), JoinArrays(campos, [log.Int("estado", estado)]));
+                edit r.Info(x.Request.Method.Name(), JoinLists(campos, [log.Int("estado", estado)]));
                 return Ok(());
             },
             Err(e) => {
-                edit r.Warn("petición cortada", JoinArrays(campos, [log.Text("motivo", app.Describe(e))]));
+                edit r.Warn("petición cortada", JoinLists(campos, [log.Text("motivo", app.Describe(e))]));
                 return Err(e);
             }
         }
@@ -441,13 +441,13 @@ fn Cuentas(t: view Tienda) -> Totales {
 
 const una: String = comptime "{{\"articulo\": 2, \"unidades\": 1}}";
 
-async fn ALaVez(t: view Tienda, cuantas: move I64) -> Array<I64> {
+async fn ALaVez(t: view Tienda, cuantas: move I64) -> List<I64> {
     region r(capacity: 0) {
-        var ventas: Array<TaskHandle<Response>> = [];
+        var ventas: List<TaskHandle<Response>> = [];
         for i in 0..<cuantas {
             edit ventas.Push(r.Spawn(Vender(t, una)));
         }
-        var estados: Array<I64> = [];
+        var estados: List<I64> = [];
         for v in await task.All(move ventas) {
             match v {
                 Completed(respuesta) => {

@@ -41,7 +41,7 @@ pub fn Quieto(x: view F64, y: view F64, fijo: view Bool) -> Punto {
 
 /// Un paso de tiempo. No pide memoria, así que su coste solo depende de cuántos puntos y muelles hay.
 /// Da la velocidad más alta al cuadrado: si crece sin parar, el paso es demasiado largo.
-pub fn Paso<L: TableLayout>(ps: edit UniqueTableView<Punto, L>, muelles: view Array<Muelle>, m: view Mundo) -> F64 with no_alloc, no_io {
+pub fn Paso<L: TableLayout>(ps: edit UniqueTableView<Punto, L>, muelles: view List<Muelle>, m: view Mundo) -> F64 with no_alloc, no_io {
     for edit p in ps {
         p.Fx = -p.Vx * m.Freno;
         p.Fy = m.Gravedad - p.Vy * m.Freno;
@@ -75,8 +75,8 @@ pub fn Paso<L: TableLayout>(ps: edit UniqueTableView<Punto, L>, muelles: view Ar
 }
 
 /// Una tela de `ancho` por `alto` puntos, clavada por las dos esquinas de arriba.
-pub fn Puntos(ancho: view I64, alto: view I64) -> Array<Punto> {
-    var puntos: Array<Punto> = [];
+pub fn Puntos(ancho: view I64, alto: view I64) -> List<Punto> {
+    var puntos: List<Punto> = [];
     for j in 0..<alto {
         for i in 0..<ancho {
             edit puntos.Push(Quieto(F64(i) * 0.1, F64(j) * 0.1, j == 0 and (i == 0 or i == ancho - 1)));
@@ -85,8 +85,8 @@ pub fn Puntos(ancho: view I64, alto: view I64) -> Array<Punto> {
     return puntos;
 }
 
-pub fn Muelles(ancho: view I64, alto: view I64) -> Array<Muelle> {
-    var muelles: Array<Muelle> = [];
+pub fn Muelles(ancho: view I64, alto: view I64) -> List<Muelle> {
+    var muelles: List<Muelle> = [];
     for j in 0..<alto {
         for i in 0..<ancho {
             let aqui = j * ancho + i;
@@ -101,7 +101,7 @@ pub fn Muelles(ancho: view I64, alto: view I64) -> Array<Muelle> {
     return muelles;
 }
 
-fn Correr<L: TableLayout>(tabla: move Table<Punto, L>, pasos: view I64) -> Array<Punto> {
+fn Correr<L: TableLayout>(tabla: move Table<Punto, L>, pasos: view I64) -> List<Punto> {
     var t = move tabla;
     let muelles = Muelles(6, 5);
     with t.PrepareUnique() as v {
@@ -109,7 +109,7 @@ fn Correr<L: TableLayout>(tabla: move Table<Punto, L>, pasos: view I64) -> Array
             Paso(edit v, muelles, Normal());
         }
     }
-    return t.ToArray();
+    return t.ToList();
 }
 
 fn TestPorFilasYPorColumnasDaLoMismo() {

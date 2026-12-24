@@ -8,14 +8,14 @@
 // Coste, con n elementos: copiar o guardar una versión, un paso. Leer, añadir, cambiar o quitar uno,
 // el alto del árbol: 4 niveles con un millón. Si hay otra versión viva, cada nivel que toca se copia
 // una vez, unos 32 elementos. Soltar la última versión que usa un trozo lo libera entonces. Para
-// recorrer o hacer cuentas sin guardar versiones, `Array` y `Map` son más rápidos.
+// recorrer o hacer cuentas sin guardar versiones, `List` y `Map` son más rápidos.
 use std.shared.{Shared};
 
 const width: I64 = comptime 32;
 
 enum Node<T> {
-    Leaf(Array<T>),
-    Branch(Array<Shared<Node<T>>>)
+    Leaf(List<T>),
+    Branch(List<Shared<Node<T>>>)
 }
 
 pub struct PersistentList<T: Copy> {
@@ -108,7 +108,7 @@ extend PersistentList<T> {
     pub fn New() -> PersistentList<T> {
         return PersistentList(0, 1, Shared(Node.Leaf([])));
     }
-    pub fn FromArray(values: view Array<T>) -> PersistentList<T> {
+    pub fn FromList(values: view List<T>) -> PersistentList<T> {
         var out = PersistentList<T>.New();
         for x in values {
             edit out.Push(x);
@@ -182,8 +182,8 @@ extend PersistentList<T> {
             Fail("índice {index} fuera de rango (longitud {self.count})");
         }
     }
-    pub fn ToArray(self: view) -> Array<T> {
-        var out: Array<T> = [];
+    pub fn ToList(self: view) -> List<T> {
+        var out: List<T> = [];
         Collect(self.root, edit out);
         return out;
     }
@@ -193,7 +193,7 @@ extend PersistentList<T> {
     }
 }
 
-fn Collect<T: Copy>(node: view Shared<Node<T>>, out: edit Array<T>) {
+fn Collect<T: Copy>(node: view Shared<Node<T>>, out: edit List<T>) {
     match node.Value {
         Node.Leaf(items) => {
             for x in items {
@@ -256,7 +256,7 @@ impl<T: Copy and Eq> Eq for PersistentList<T> {}
 
 impl<T: Copy and Format> Format for PersistentList<T> {
     fn Format(self: view) -> String {
-        return self.ToArray().Format();
+        return self.ToList().Format();
     }
 }
 
@@ -294,8 +294,8 @@ const ways: U64 = comptime 16;
 
 // Las claves que caen en el mismo sitio, o dieciséis sitios según la siguiente cifra de su resumen.
 enum Trie<K, V> {
-    Few(Array<Entry<K, V>>),
-    Fork(Array<Shared<Trie<K, V>>>)
+    Few(List<Entry<K, V>>),
+    Fork(List<Shared<Trie<K, V>>>)
 }
 
 pub struct PersistentMap<K: PartialEq and Hash and Copy, V: Copy> {
@@ -303,7 +303,7 @@ pub struct PersistentMap<K: PartialEq and Hash and Copy, V: Copy> {
     root: Shared<Trie<K, V>>;
 }
 
-fn Spot<K: PartialEq, V>(items: view Array<Entry<K, V>>, key: view K) -> I64 {
+fn Spot<K: PartialEq, V>(items: view List<Entry<K, V>>, key: view K) -> I64 {
     for i in 0..<Len(items) {
         if items[i].Key == key {
             return i;
@@ -338,7 +338,7 @@ fn Put<K: PartialEq and Hash and Copy, V: Copy>(node: edit Shared<Trie<K, V>>, h
 }
 
 fn Split<K: PartialEq and Hash and Copy, V: Copy>(node: edit Shared<Trie<K, V>>, depth: view I64) {
-    var parts: Array<Array<Entry<K, V>>> = [];
+    var parts: List<List<Entry<K, V>>> = [];
     for i in 0..<16 {
         Push(edit parts, []);
     }
@@ -354,7 +354,7 @@ fn Split<K: PartialEq and Hash and Copy, V: Copy>(node: edit Shared<Trie<K, V>>,
         },
         Trie.Fork(_) => {}
     }
-    var kids: Array<Shared<Trie<K, V>>> = [];
+    var kids: List<Shared<Trie<K, V>>> = [];
     for p in parts {
         Push(edit kids, Shared(Trie.Few(p)));
     }
@@ -396,7 +396,7 @@ fn Look<K: PartialEq, V: Copy>(node: view Shared<Trie<K, V>>, hash: view U64, ke
     }
 }
 
-fn List<K: Copy, V: Copy>(node: view Shared<Trie<K, V>>, out: edit Array<Entry<K, V>>) {
+fn List<K: Copy, V: Copy>(node: view Shared<Trie<K, V>>, out: edit List<Entry<K, V>>) {
     match node.Value {
         Trie.Few(items) => {
             for e in items {
@@ -444,13 +444,13 @@ extend PersistentMap<K, V> {
         return Take(edit self.root, HashOf(key), key);
     }
     // Clave y valor de todo. A diferencia de `Map`, no salen en el orden en que se añadieron.
-    pub fn Entries(self: view) -> Array<Entry<K, V>> {
-        var out: Array<Entry<K, V>> = [];
+    pub fn Entries(self: view) -> List<Entry<K, V>> {
+        var out: List<Entry<K, V>> = [];
         List(self.root, edit out);
         return out;
     }
-    pub fn Keys(self: view) -> Array<K> {
-        var out: Array<K> = [];
+    pub fn Keys(self: view) -> List<K> {
+        var out: List<K> = [];
         for e in self.Entries() {
             Push(edit out, e.Key);
         }
@@ -482,12 +482,12 @@ impl<K: PartialEq and Hash and Copy, V: Copy and PartialEq> PartialEq for Persis
 //     let anterior = edit h.Undo()    // None si no hay
 //
 // Cada versión es un valor entero: si es un `PersistentList` o un `Shared`, comparte con las demás
-// lo que no ha cambiado; si es un `Array`, cada una ocupa lo suyo.
+// lo que no ha cambiado; si es un `List`, cada una ocupa lo suyo.
 pub struct History<T: Copy> {
     limit: I64;
     // En qué versión está, contando desde 0; -1 si no hay ninguna.
     at: I64;
-    versions: Array<T>;
+    versions: List<T>;
 }
 
 extend History<T> {

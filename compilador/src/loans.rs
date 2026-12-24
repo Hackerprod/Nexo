@@ -77,6 +77,8 @@ pub struct Facts {
     pub names: Vec<(L, Span)>,
     /// En una closure: qué capturas son solo para mirar lo de fuera.
     pub looks: Vec<bool>,
+    /// Y cuáles, para cambiarlo.
+    pub edits: Vec<bool>,
     /// Sus tipos no se saben todavía.
     pub open: bool,
     pub said: Option<Said>,
@@ -112,7 +114,7 @@ impl Checker {
         match self.types.get(t).clone() {
             Ty::Closure(i) => self.closures[i].caps.clone().iter().any(|(_, m, t)| *m == CapMode::Ref || self.lends_in(*t, open, seen)),
             Ty::Future(_, true) => true,
-            Ty::Array(e) | Ty::Future(e, _) | Ty::Held(e) => self.lends_in(e, open, seen),
+            Ty::List(e) | Ty::Future(e, _) | Ty::Held(e) => self.lends_in(e, open, seen),
             Ty::Adt(a, args) if self.types.too_deep(t) || self.special.has(a) || [self.special.shared, self.special.common].contains(&Some(a)) => args.iter().any(|x| self.lends_in(*x, open, seen)),
             Ty::Adt(a, args) => (0..self.adts[a].parts.len()).any(|v| self.parts(a, &args, v).into_iter().any(|p| self.lends_in(p, open, seen))),
             // Copiarlo, mostrarlo o compararlo no lo sabe hacer nada que preste. Si algún día sí, se verá al usar la función con ese tipo.
@@ -126,17 +128,17 @@ impl Checker {
     }
     /// ¿Lleva una closure a la vista, sin contar lo que guarde un trabajo?
     fn closure_in(&self, t: T) -> bool {
-        match self.types.get(t) { Ty::Closure(_) => true, Ty::Array(e) => self.closure_in(*e), Ty::Adt(_, a) => a.iter().any(|x| self.closure_in(*x)), _ => false }
+        match self.types.get(t) { Ty::Closure(_) => true, Ty::List(e) => self.closure_in(*e), Ty::Adt(_, a) => a.iter().any(|x| self.closure_in(*x)), _ => false }
     }
     fn future_in(&self, t: T) -> bool {
-        match self.types.get(t) { Ty::Future(..) => true, Ty::Array(e) => self.future_in(*e), Ty::Adt(_, a) => a.iter().any(|x| self.future_in(*x)), _ => false }
+        match self.types.get(t) { Ty::Future(..) => true, Ty::List(e) => self.future_in(*e), Ty::Adt(_, a) => a.iter().any(|x| self.future_in(*x)), _ => false }
     }
     /// Soltarlo ejecuta código que puede mirar lo prestado.
     fn runs_at_end(&mut self, t: T, seen: &mut HashSet<T>) -> bool {
         if !seen.insert(t) { return false; }
         match self.types.get(t).clone() {
             Ty::Future(..) | Ty::Gen(..) | Ty::Dyn(_) => true,
-            Ty::Array(e) | Ty::Held(e) => self.runs_at_end(e, seen),
+            Ty::List(e) | Ty::Held(e) => self.runs_at_end(e, seen),
             Ty::Closure(i) => self.closures[i].caps.clone().into_iter().any(|(_, m, t)| m == CapMode::Own && self.runs_at_end(t, seen)),
             Ty::Adt(..) if self.closes(t) => true,
             Ty::Adt(a, args) => !self.types.too_deep(t) && (0..self.adts[a].parts.len()).any(|v| self.parts(a, &args, v).into_iter().any(|p| self.runs_at_end(p, seen))),
@@ -187,6 +189,8 @@ struct Pass<'a> {
     x: &'a Facts,
     /// A dónde apunta cada puntero de dentro de la función.
     alias: HashMap<L, Spot>,
+    /// Los que apuntan a algo montado aparte: un `dyn` prestado, una fila repartida en columnas.
+    built: HashSet<L>,
     loans: Vec<Loan>,
     known: HashMap<Loan, u32>,
     /// ¿Puede tener algo prestado?
@@ -195,6 +199,8 @@ struct Pass<'a> {
     live: Vec<HashSet<L>>,
     /// Dónde se quedó cada parámetro con algo.
     gained: HashMap<(L, u32), usize>,
+    /// Un parámetro que guarda algo suyo en lo que él mismo tiene prestado para cambiarlo.
+    selfish: HashSet<(L, u32)>,
     bad: Option<(usize, Box<Diag>)>,
     telling: bool,
     out: Flow,
@@ -203,7 +209,7 @@ type State = HashMap<L, Set>;
 
 /// Comprueba el cuerpo y dice qué hace con los préstamos que recibe.
 pub fn check(c: &mut Checker, f: &Func, x: &Facts) -> R<Flow> {
-    let mut p = Pass { c, f, x, alias: HashMap::new(), loans: vec![], known: HashMap::new(), holds: vec![], live: vec![], gained: HashMap::new(), bad: None, telling: false, out: Flow { from: Some(vec![]), later: Some(vec![]), retains: vec![] } };
+    let mut p = Pass { c, f, x, alias: HashMap::new(), built: HashSet::new(), loans: vec![], known: HashMap::new(), holds: vec![], live: vec![], gained: HashMap::new(), selfish: HashSet::new(), bad: None, telling: false, out: Flow { from: Some(vec![]), later: Some(vec![]), retains: vec![] } };
     for l in &f.locals { let h = p.c.lends(l.ty, x.open); p.holds.push(h); }
     if !p.holds.contains(&true) { return Ok(p.out); }
     p.run()
@@ -214,8 +220,9 @@ impl Pass<'_> {
         let code = &self.f.code;
         // Quien se queda con algo por una llamada también cuenta, sea del tipo que sea.
         for i in code { if let Inst::Ref(l, p) | Inst::Peek(l, p) | Inst::Wrap(l, _, p) = i { let s = self.spot(p); self.alias.entry(*l).or_insert(s); } else if let Inst::Gather(l, v) = i && let Some(p) = v.first() { let s = self.spot(p); self.alias.entry(*l).or_insert(s); } }
+        self.built = code.iter().filter_map(|i| if let Inst::Wrap(l, ..) | Inst::Gather(l, _) = i { Some(*l) } else { None }).collect();
         for (at, s) in &self.x.sent {
-            for (_, to) in &s.flow.retains { if let Some(Arg::Ref(p)) = args_of(&code[*at]).get(*to as usize) { let b = self.spot(p).0; self.holds[b as usize] = true; } }
+            for (_, to) in &s.flow.retains { if let Some(Arg::Ref(p)) = args_of(&code[*at]).get(*to as usize) && self.keeps(p) { let b = self.spot(p).0; self.holds[b as usize] = true; } }
         }
         let starts = leaders(code);
         self.alive(&starts);
@@ -350,7 +357,7 @@ impl Pass<'_> {
     /// De una instrucción a otra: lo que deja de existir no puede seguir prestado.
     fn leave(&mut self, from: u32, to: u32, s: &mut State) {
         // El sitio existe para la instrucción de la que se viene, aunque lo estrene ella.
-        let ends = |p: &Self, l: L| !p.exists(l, to) && (p.exists(l, from) || p.x.lives.get(l as usize).is_some_and(|x| x.0 == from));
+        let ends = |p: &Self, l: L| (!p.alias.contains_key(&l) || p.built.contains(&l)) && !p.exists(l, to) && (p.exists(l, from) || p.x.lives.get(l as usize).is_some_and(|x| x.0 == from));
         let gone: Vec<L> = s.keys().copied().filter(|l| ends(self, *l)).collect();
         for l in gone { s.remove(&l); }
         let holders: Vec<L> = s.keys().copied().collect();
@@ -388,6 +395,12 @@ impl Pass<'_> {
     fn set(&mut self, s: &mut State, l: L, new: Set) {
         if new.is_empty() || !self.holds[l as usize] { s.remove(&l); } else { s.insert(l, new); }
     }
+    /// ¿Puede quedarse con algo prestado lo que hay ahí? Un grupo de tareas se queda con las suyas.
+    fn keeps(&mut self, p: &Place) -> bool {
+        let t = self.c.place_ty(&self.f.locals, p);
+        self.c.lends(t, self.x.open) || self.is_group(t)
+    }
+    fn is_group(&self, t: T) -> bool { matches!(self.c.types.get(t), Ty::Adt(a, _) if Some(*a) == self.c.special.group) }
     /// `l` se queda además con esto. `through`: también lo que `l` puede cambiar.
     fn gain(&mut self, s: &mut State, l: L, more: &Set, pc: usize, through: bool) {
         if more.is_empty() { return; }
@@ -395,8 +408,14 @@ impl Pass<'_> {
         while let Some(l) = todo.pop() {
             if !seen.insert(l) { continue; }
             if through { todo.extend(self.of(s, l).iter().filter_map(|k| match &self.loans[*k as usize] { Loan { what: What::Place(b, _), excl: true, .. } => Some(*b), _ => None })); }
-            for k in more { self.gained.entry((l, *k)).or_insert(pc); }
-            s.entry(l).or_default().extend(more);
+            for k in more {
+                // A sí mismo no se tiene prestado.
+                if matches!(&self.loans[*k as usize].what, What::Place(b, _) if *b == l && !self.outside(l)) { continue; }
+                // Lo suyo ya lo tenía; pero lo que presta para cambiarlo no.
+                if through && matches!(self.loans[*k as usize].what, What::Of(b) | What::Place(b, _) if b == l) { self.selfish.insert((l, *k)); }
+                self.gained.entry((l, *k)).or_insert(pc);
+                s.entry(l).or_default().insert(*k);
+            }
         }
     }
     /// Lo que se lleva prestado quien recibe el argumento `a`.
@@ -405,6 +424,8 @@ impl Pass<'_> {
             Arg::Val(o) => { let Opnd::Local(l) = o else { return Set::new() }; self.of(s, *l) }
             Arg::Ref(p) => {
                 let mut out = self.inside(s, p);
+                // Lo que se montó para esta llamada también tiene que seguir ahí.
+                if deep && self.built.contains(&p.base) { out.insert(self.loan(What::Place(p.base, vec![]), false, false)); }
                 if deep {
                     let (b, path) = self.spot(p);
                     // Lo que una closure captura solo para mirarlo lo puede volver a prestar.
@@ -414,6 +435,11 @@ impl Pass<'_> {
                 out
             }
         }
+    }
+    /// Una closure que guarda algo en una variable de fuera: lo suyo pasa a ser de esa variable.
+    fn lends_out(&mut self, b: L, path: &[Option<u32>], v: &Set) {
+        if b != 0 || !matches!(path.first(), Some(Some(k)) if self.x.edits.get(*k as usize) == Some(&true)) { return; }
+        for k in v { if matches!(self.loans[*k as usize].what, What::Of(0) | What::Place(0, _)) { self.selfish.insert((0, *k)); } }
     }
     fn as_later(&mut self, set: &Set, later: bool) -> Set {
         set.iter().map(|k| { let l = self.loans[*k as usize].clone(); self.loan(l.what, l.excl, later) }).collect()
@@ -440,10 +466,11 @@ impl Pass<'_> {
             Store(p, o) => {
                 let v = self.given(s, o);
                 let (b, path) = self.spot(p);
+                self.lends_out(b, &path, &v);
                 if path.is_empty() { for k in &v { self.gained.entry((b, *k)).or_insert(pc); } self.set(s, b, v); } else if self.holds[b as usize] { self.gain(s, b, &v, pc, false); }
             }
-            Push(p, o) => { let v = self.given(s, o); let b = self.spot(p).0; self.gain(s, b, &v, pc, false); }
-            MakeStruct(l, v) | MakeEnum(l, _, v) | MakeArray(l, v) => { let all: Set = v.iter().flat_map(|o| self.given(s, o)).collect(); self.set(s, *l, all); }
+            Push(p, o) => { let v = self.given(s, o); let (b, path) = self.spot(p); self.lends_out(b, &path, &v); self.gain(s, b, &v, pc, false); }
+            MakeStruct(l, v) | MakeEnum(l, _, v) | MakeList(l, v) => { let all: Set = v.iter().flat_map(|o| self.given(s, o)).collect(); self.set(s, *l, all); }
             MakeClosure(l, a) => {
                 let mut all = Set::new();
                 for (k, a) in a.iter().enumerate() { all.extend(self.taken(s, a, mode(k), true)); }
@@ -473,11 +500,11 @@ impl Pass<'_> {
                 // La biblioteca de tareas recibe trabajos que no dicen en su tipo que tengan algo.
                 let keeps: Vec<(u32, Set)> = sent.flow.retains.iter().filter_map(|(o, to)| Some((*to, a.get(o.who as usize).map(|a| self.taken(s, a, mode(o.who as usize), o.deep))?))).collect();
                 for a in a { if let Arg::Val(o) = a { self.given(s, o); } }
-                for (to, set) in keeps { if let Some(Arg::Ref(p)) = a.get(to as usize) { let b = self.spot(p).0; self.gain(s, b, &set, pc, true); } }
+                for (to, set) in keeps { if let Some(Arg::Ref(p)) = a.get(to as usize) && self.keeps(p) { let b = self.spot(p).0; self.gain(s, b, &set, pc, true); } }
                 self.set(s, *l, all);
             }
             Ret(o) => self.end(pc, o, s),
-            Yield(_) if f.task.is_some() => self.pause(pc, s),
+            Yield(_) => self.pause(pc, s),
             _ => {
                 let mut all = Set::new();
                 if let Some(l) = i.dst() {
@@ -499,7 +526,16 @@ impl Pass<'_> {
         let sent = self.x.sent.get(&pc);
         let mut list: Vec<(Place, bool)> = vec![];
         match i {
-            Ref(..) | Peek(..) | Wrap(..) | Gather(..) => return,
+            // `Scatter` devuelve a su sitio lo que cambió quien lo tenía prestado.
+            Wrap(l, ..) | Gather(l, _) => {
+                // Se monta otra vez: quien tuviera la de antes se queda sin nada.
+                let hit = s.iter().find_map(|(h, set)| (self.named(*h) || self.live[pc + 1].contains(h)).then(|| set.iter().find(|k| matches!(&self.loans[**k as usize].what, What::Place(b, _) if b == l))).flatten().map(|k| (*h, *k)));
+                if let Some((h, k)) = hit { self.escape(pc, h, k); }
+                return;
+            }
+            Ref(..) | Peek(..) | Scatter(..) => return,
+            // Se suelta para poner otro valor en su sitio.
+            Drop(p) if matches!(self.f.code.get(pc + 1), Some(Store(q, _)) if p == q) => list.push((p.clone(), true)),
             Drop(p) => {
                 // Se suelta al acabar su bloque: importa solo si alguien lo va a mirar después.
                 let (b, path) = self.spot(p);
@@ -531,8 +567,10 @@ impl Pass<'_> {
                 let at = self.at(pc, b);
                 let who = self.f.locals[h as usize].name.clone();
                 let what = if write { "no se puede modificar ni mover aquí" } else { "no se puede usar aquí" };
-                let d = self.diag(at, "NX-E1105", format!("`{n}` {what}: {}", match &who { Some(w) => format!("lo tiene prestado `{w}`"), None => "lo tiene prestado otro valor de esta sentencia".into() }));
-                self.tell(pc, match who { Some(w) if h >= self.f.params => d.help(format!("lo tiene mientras exista `{w}`: suéltalo antes con `Drop({w});`, o haz esto antes de crearlo")), Some(_) => d, None => d.help("guárdalo antes en una variable, o hazlo en dos sentencias") });
+                let t = self.ty(h);
+                let why = if self.c.closure_in(t) { "una closure lo tiene prestado" } else if self.c.future_in(t) { "lo usa un trabajo `async` que todavía no ha acabado" } else { "otro valor lo tiene prestado" };
+                let d = self.diag(at, "NX-E1105", format!("`{n}` {what}: {why}"));
+                self.tell(pc, match who { Some(w) if h >= self.f.params => d.help(format!("lo tiene mientras exista `{w}`: suéltala antes con `Drop({w});`")), Some(_) => d, None => d.help("hazlo en dos sentencias, o guárdalo antes en una variable") });
                 return;
             }
         }
@@ -545,7 +583,7 @@ impl Pass<'_> {
             let Some(b) = set.iter().find_map(|k| match &self.loans[*k as usize] { Loan { what: What::Place(b, _), excl: true, .. } => Some(*b), _ => None }) else { continue };
             let (n, w) = (self.name(b), self.name(*h));
             let at = Span { start: self.f.locs[pc].start, end: self.f.locs[pc].end };
-            let d = self.diag(at, "NX-E1204", format!("`{n}` está prestado para cambiarlo y aquí se para a esperar: lo tiene `{w}`")).help(format!("suéltalo antes de esperar: `Drop({w});`"));
+            let d = self.diag(at, "NX-E1204", format!("`{n}` está prestado para cambiarlo y aquí se para {}: una closure lo tiene prestado", if self.f.task.is_some() { "a esperar" } else { "a entregar un valor" })).help(format!("lo tiene mientras exista `{w}`: suéltala antes con `Drop({w});`"));
             self.tell(pc, d);
             return;
         }
@@ -557,10 +595,13 @@ impl Pass<'_> {
         let out = from.map(|l| self.of(s, self.alias.get(&l).map_or(l, |a| a.0))).unwrap_or_default();
         let at = self.x.said_at.get(&pc).copied().unwrap_or(Span { start: self.f.locs[pc].start, end: self.f.locs[pc].end });
         let t = from.map_or(UNIT, |l| self.ty(l));
+        for k in &out {
+            let later = self.f.task.is_some() || self.loans[*k as usize].later;
+            if let Some(o) = self.origin(*k) { add(if later { &mut self.out.later } else { &mut self.out.from }.as_mut().unwrap(), o); }
+        }
         for k in out {
             let later = self.f.task.is_some() || self.loans[k as usize].later;
             let Some(o) = self.origin(k) else { let d = self.too_short(t, at, k, "devolver"); self.tell(pc, d); return };
-            add(if later { &mut self.out.later } else { &mut self.out.from }.as_mut().unwrap(), o);
             let Some(said) = &self.x.said else { continue };
             let (list, word) = if later { (&said.flow.later, "result_from") } else { (&said.flow.from, "from") };
             if list.iter().flatten().any(|x| x.covers(&o)) { continue; }
@@ -580,7 +621,7 @@ impl Pass<'_> {
         for j in 0..self.f.params {
             if !self.outside(j) { continue; }
             for k in self.of(s, j) {
-                if matches!(&self.loans[k as usize].what, What::Of(l) | What::Place(l, _) if *l == j) { continue; }
+                if matches!(&self.loans[k as usize].what, What::Of(l) | What::Place(l, _) if *l == j) && !self.selfish.contains(&(j, k)) { continue; }
                 let Some(gain) = self.gained.get(&(j, k)).copied() else { continue };
                 let at = self.x.said_at.get(&gain).copied().unwrap_or(Span { start: self.f.locs[gain].start, end: self.f.locs[gain].end });
                 let Some(o) = self.origin(k) else { let d = self.too_short(self.ty(j), at, k, "guardar"); self.tell(gain, d); continue };
@@ -617,20 +658,26 @@ impl Pass<'_> {
         // Señala dónde se quedó con ello.
         let from = self.gained.get(&(h, k)).copied().or_else(|| self.f.code.iter().position(|i| i.dst() == Some(h))).unwrap_or(pc);
         let at = self.x.said_at.get(&from).copied().unwrap_or(Span { start: self.f.locs[from].start, end: self.f.locs[from].end });
-        let d = self.too_short(self.ty(h), at, k, if self.named(h) { "guardar" } else { "usar" });
+        let mut end = pc;
+        while !matches!(self.f.code[end], Inst::Ret(_) | Inst::Jump(_) | Inst::Br(..) | Inst::Fault(_)) { end += 1; }
+        let out = !self.named(h) && matches!(self.f.code[end], Inst::Ret(_));
+        let d = self.too_short(self.ty(h), at, k, if out { "devolver" } else if self.named(h) { "guardar" } else { "usar" });
         self.tell(from, d);
     }
     /// Lo que mira dura menos que él.
     fn too_short(&self, t: T, at: Span, k: u32, verb: &str) -> Box<Diag> {
         let b = match &self.loans[k as usize].what {
             What::Of(l) | What::Place(l, _) => *l,
-            What::Region => return self.diag(at, "NX-E1205", format!("no se puede {verb} aquí un trabajo `async` que usa algo de una región: acaba antes que él")).help("espéralo aquí con `await`, o dale una copia: `xs.ToArray()`"),
+            What::Region => return self.diag(at, "NX-E1205", format!("no se puede {verb} aquí un trabajo `async` que usa algo de una región: acaba antes que él")).help("espéralo aquí con `await`, o dale una copia: `xs.ToList()`"),
         };
+        if self.built.contains(&b) { return self.diag(at, "NX-E1318", format!("no se puede {verb} aquí algo que tiene prestado un `dyn` o una fila que solo existen en esta sentencia")).help("guarda antes el valor: `let x: dyn Trait = …`, o una copia de la fila"); }
         let named = self.f.locals[b as usize].name.is_some();
         let n = self.name(b);
         let whose = if named { format!("`{n}`") } else { "un valor que acaba con esta sentencia".into() };
         let fix = |own: &str| if named { own.to_owned() } else { "guarda antes ese valor en una variable: `let x = …`".into() };
-        if self.c.closure_in(t) { return self.diag(at, "NX-E1104", format!("no se puede {verb} aquí una closure que tiene prestado {whose}: acaba antes que ella")).help(fix(&format!("captura con `copy` o `move`: `fn [copy {n}]() {{ … }}`; o declara antes `{n}`"))); }
+        if self.is_group(t) { return self.diag(at, "NX-E1205", format!("la tarea usa {whose}, que acaba antes que su región")).help(fix("declárala antes de la región, o directamente en su bloque; o entrégala con `move`")); }
+        let end = if named { ": acaba antes que ella" } else { "" };
+        if self.c.closure_in(t) { return self.diag(at, "NX-E1104", format!("no se puede {verb} aquí una closure que tiene prestado {whose}{end}")).help(fix(&format!("captura con `copy` o `move`: `fn [copy {n}]() {{ … }}`; o declara antes `{n}`"))); }
         if self.c.future_in(t) { return self.diag(at, "NX-E1205", format!("no se puede {verb} aquí un trabajo `async` que usa {whose}: acaba antes que él")).help(fix("espéralo aquí con `await`; o haz que su función reciba esos valores con `move`, y así son suyos")); }
         self.diag(at, "NX-E1318", format!("no se puede {verb} aquí algo que tiene prestado {whose}: acaba antes")).help(fix(&format!("declara antes `{n}`, para que dure por lo menos lo mismo; o usa una copia")))
     }

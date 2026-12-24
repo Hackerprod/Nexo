@@ -10,7 +10,7 @@ pub trait Tabla<V> {
     fn Leer(self: view, clave: view I64) -> Option<V>;
     fn Poner(self: edit, clave: view I64, valor: move V);
     fn Quitar(self: edit, clave: view I64) -> Option<V>;
-    fn Claves(self: view) -> Array<I64>;
+    fn Claves(self: view) -> List<I64>;
 }
 
 /// Un mapa normal: lo más rápido si solo hay una versión. Copiarlo lo copia entero.
@@ -32,7 +32,7 @@ impl<V: Copy> Tabla<V> for EnMapa<V> {
     fn Quitar(self: edit, clave: view I64) -> Option<V> {
         return edit self.valores.Remove(clave);
     }
-    fn Claves(self: view) -> Array<I64> {
+    fn Claves(self: view) -> List<I64> {
         return self.valores.Keys();
     }
 }
@@ -56,7 +56,7 @@ impl<V: Copy> Tabla<V> for EnVersiones<V> {
     fn Quitar(self: edit, clave: view I64) -> Option<V> {
         return edit self.valores.Remove(clave);
     }
-    fn Claves(self: view) -> Array<I64> {
+    fn Claves(self: view) -> List<I64> {
         return self.valores.Keys();
     }
 }
@@ -97,7 +97,7 @@ pub struct Almacen<A: Tabla<Articulo>, R: Tabla<Reserva>> {
     siguiente: I64;
 }
 
-pub fn Nuevo<A: Tabla<Articulo>, R: Tabla<Reserva>>(articulos: move A, reservas: move R) -> Almacen<A, R> {
+pub fn Nuevo<A: Tabla<Articulo>, R: Tabla<Reserva>>(articulos: move A, reservas: move R) -> Almacen<A, R> from(articulos, reservas) {
     return Almacen(move articulos, move reservas, 1);
 }
 
@@ -111,7 +111,7 @@ extend Almacen<A, R> {
     }
 
     /// Los artículos, por su número.
-    pub fn Articulos(self: view) -> Array<I64> {
+    pub fn Articulos(self: view) -> List<I64> {
         var claves = self.articulos.Claves();
         edit claves.Sort();
         return claves;

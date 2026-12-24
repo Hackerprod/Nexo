@@ -1,7 +1,7 @@
 // D11 C48 y P03. Una función `async` guardada en una variable presta lo mismo que llamada por su nombre.
 //! NX-E1105 `xs`
 use std.task;
-async fn Largo(xs: view Array<I64>) -> I64 { await task.Sleep(5); return xs.Len(); }
+async fn Largo(xs: view List<I64>) -> I64 { await task.Sleep(5); return xs.Len(); }
 fn Main() {
     var xs = [1, 2];
     let f = Largo;
