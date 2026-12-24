@@ -89,11 +89,13 @@ fn interpreted(calls: &[Call]) -> String {
         }
         let result = rt::lookup(name).unwrap_or_else(|| panic!("falta {name}"))(&mut args, &mut host);
         out += &write(&result);
+        if let Ext::Res(id, _) = result {
+            // Lo abierto antes se suelta.
+            rt::drop_resource("RawFile", open, 0, &mut host);
+            open = id;
+        }
         for arg in &args {
             out += &format!(" {}", write(arg));
-            if let Ext::Res(id, _) = arg {
-                open = *id;
-            }
         }
         out.push('\n');
     }
@@ -158,7 +160,7 @@ fn text_externals_match() {
         calls.push(("text_append", vec![s(text), s(&texts[(n * 7 + 3) % texts.len()])]));
         calls.push(("text_room", vec![s(text), Ext::Int(n as i64 * 100 - 5)]));
         // Entero, y sin su primer byte: a menudo ya no es UTF-8.
-        for from in [0, 1] { calls.push(("text_of_bytes", vec![Ext::Bytes(text.bytes().skip(from).collect()), s("queda")])); }
+        for from in [0, 1, -1, 99] { calls.push(("text_add_bytes", vec![s("ya "), Ext::Bytes(text.bytes().collect()), Ext::Int(from), Ext::Int(text.len() as i64 - n as i64 % 2)])); }
     }
     for x in [0.0, -0.0, 0.1, -2.5, 5e-324, f64::MAX, f64::INFINITY] {
         calls.push(("f64_bits", vec![Ext::Float(x)]));
@@ -354,9 +356,7 @@ fn sum(a: &str, b: &str) -> String {
 fn errors_match() {
     let last = [("app_last", vec![]), ("app_detail", vec![])];
     let mut calls: Vec<Call> = last.to_vec();
-    calls.push(("fs_read_text", vec![s("no/existe.txt"), s("")]));
-    calls.extend(last.clone());
-    calls.push(("fs_delete", vec![s("")]));
+    calls.push(("app_note", vec![s("no/existe.txt"), Ext::Int(-9201)]));
     calls.extend(last.clone());
     calls.push(("app_note", vec![s("falta el año"), Ext::Int(-1)]));
     calls.extend(last.clone());
@@ -397,122 +397,108 @@ fn errors_and_paths_do_what_they_say() {
     agrees(&cases);
 }
 
+/// Las llamadas al sistema de `std.fs`, con rutas y tamaños que no valen y con lo cerrado.
 fn file_calls(root: &Path) -> Vec<Call> {
-    let p = |name: &str| s(&format!("{}/{name}", root.display()));
-    let (no, yes) = (Ext::Bool(false), Ext::Bool(true));
-    let unset = || s("queda");
+    let raw = |bytes: &[u8]| Ext::Bytes(bytes.to_vec());
+    let p = |name: &str| raw(format!("{}/{name}", root.display()).as_bytes());
+    let (no, yes, code) = (Ext::Bool(false), Ext::Bool(true), Ext::Int(7));
+    let it = || Ext::Res(0, 0);
     let mut calls: Vec<Call> = vec![
-        ("fs_read_text", vec![p("no.txt"), unset()]),
-        ("fs_write_text", vec![p("año ñandú 🙂.txt"), s("uno\r\ndós\n"), no.clone()]),
-        ("fs_write_text", vec![p("año ñandú 🙂.txt"), s("tres"), yes.clone()]),
-        ("fs_read_text", vec![p("año ñandú 🙂.txt"), unset()]),
-        ("fs_size", vec![p("año ñandú 🙂.txt"), Ext::Int(7)]),
-        ("fs_write_text", vec![p("año ñandú 🙂.txt"), s("nuevo"), no.clone()]),
-        ("fs_read_text", vec![p("año ñandú 🙂.txt"), unset()]),
-        ("fs_write_text", vec![p("no/x.txt"), s("x"), no.clone()]),
-        ("fs_write_text", vec![p("nuevo.txt"), s("añadido"), yes.clone()]),
-        ("fs_write_bytes", vec![p("datos.bin"), Ext::Bytes((0..=255).collect()), no.clone()]),
-        ("fs_write_bytes", vec![p("datos.bin"), Ext::Bytes(vec![0, 255, 13, 10]), yes.clone()]),
-        ("fs_read_bytes", vec![p("datos.bin"), Ext::Bytes(vec![1])]),
-        ("fs_read_text", vec![p("datos.bin"), unset()]),
-        ("fs_write_bytes", vec![p("datos.bin"), Ext::Bytes(vec![]), no.clone()]),
-        ("fs_read_bytes", vec![p("datos.bin"), Ext::Bytes(vec![1])]),
-        ("fs_read_bytes", vec![p("no.bin"), Ext::Bytes(vec![1])]),
-        ("fs_read_bytes", vec![p("a"), Ext::Bytes(vec![1])]),
-        ("fs_write_bytes", vec![p("a"), Ext::Bytes(vec![1]), no.clone()]),
-        ("fs_write_bytes", vec![p("grande.bin"), Ext::Bytes((0..200_000u32).map(|n| (n * 7 >> 3) as u8).collect()), no.clone()]),
-        ("fs_read_bytes", vec![p("grande.bin"), Ext::Bytes(vec![])]),
-        ("fs_delete", vec![p("grande.bin")]),
-        ("fs_delete", vec![p("datos.bin")]),
-        ("fs_write_text", vec![p("marca.txt"), s("\u{feff}con marca\nfin"), no.clone()]),
-        ("fs_read_text", vec![p("marca.txt"), unset()]),
-        ("fs_read_text", vec![p("roto.txt"), unset()]),
-        ("fs_read_text", vec![p("vacio.txt"), unset()]),
-        ("fs_write_text", vec![p("vacio.txt"), s(""), no.clone()]),
-        ("fs_read_text", vec![p("vacio.txt"), unset()]),
-        ("fs_create_dir", vec![p("a/b/ç")]),
-        ("fs_create_dir", vec![p("a/b/ç")]),
-        ("fs_create_dir", vec![p("nuevo.txt")]),
-        ("fs_create_dir", vec![p("nuevo.txt/x/y")]),
-        ("fs_read_text", vec![p("nuevo.txt/x"), unset()]),
-        ("fs_read_text", vec![p("a"), unset()]),
-        ("fs_write_text", vec![p("a"), s("x"), no.clone()]),
-        ("fs_size", vec![p("a"), Ext::Int(7)]),
-        ("fs_size", vec![p("no"), Ext::Int(7)]),
-        ("fs_delete", vec![p("a")]),
-        ("fs_delete_dir", vec![p("a")]),
-        ("fs_delete_dir", vec![p("nuevo.txt")]),
-        ("fs_delete_dir", vec![p("no")]),
-        ("fs_list_dir", vec![p(""), Ext::Strs(vec![])]),
-        ("fs_list_dir", vec![p("a/b/ç"), Ext::Strs(vec![Rc::new("se va".into())])]),
-        ("fs_list_dir", vec![p("no"), Ext::Strs(vec![])]),
-        ("fs_list_dir", vec![p("nuevo.txt"), Ext::Strs(vec![])]),
-        ("fs_rename", vec![p("nuevo.txt"), p("marca.txt")]),
-        ("fs_rename", vec![p("nuevo.txt"), p("a/movido.txt")]),
-        ("fs_rename", vec![p("nuevo.txt"), p("otro.txt")]),
-        ("fs_exists", vec![p("a/movido.txt")]),
-        ("fs_exists", vec![p("a")]),
-        ("fs_exists", vec![p("nuevo.txt")]),
-        ("fs_is_dir", vec![p("a")]),
-        ("fs_is_dir", vec![p("a/movido.txt")]),
-        ("fs_delete", vec![p("a/movido.txt")]),
-        ("fs_delete", vec![p("a/movido.txt")]),
-        ("fs_delete_dir", vec![p("a/b/ç")]),
+        // Sin nada abierto.
+        ("file_read", vec![it(), Ext::Int(10), raw(b"queda")]),
+        ("file_write", vec![it(), raw(b"x"), Ext::Int(0)]),
+        ("dir_next", vec![it(), raw(b"queda")]),
+        ("file_open", vec![p("no.txt"), Ext::Int(0), code.clone()]),
+        ("fs_make_dir", vec![p("a/b")]),
+        ("fs_make_dir", vec![p("a")]),
+        ("fs_make_dir", vec![p("a")]),
+        ("file_open", vec![p("a/ñandú 🙂.txt"), Ext::Int(1), code.clone()]),
+        ("file_write_text", vec![it(), s("uno\r\ndós"), Ext::Int(0)]),
+        ("file_write_text", vec![it(), s("uno\r\ndós"), Ext::Int(3)]),
+        ("file_write", vec![it(), raw(&[0, 255, 13, 10]), Ext::Int(1)]),
+        ("file_write", vec![it(), raw(&[0, 255]), Ext::Int(2)]),
+        ("file_write", vec![it(), raw(&[0, 255]), Ext::Int(-1)]),
+        ("file_open", vec![p("a/ñandú 🙂.txt"), Ext::Int(2), code.clone()]),
+        ("file_write_text", vec![it(), s("al final"), Ext::Int(0)]),
+        ("file_open", vec![p("a/ñandú 🙂.txt"), Ext::Int(0), code.clone()]),
+        ("file_read", vec![it(), Ext::Int(4), raw(b"queda")]),
+        ("file_read", vec![it(), Ext::Int(0), raw(b"queda")]),
+        ("file_read", vec![it(), Ext::Int(1000), raw(b"")]),
+        ("file_read", vec![it(), Ext::Int(1000), raw(b"queda")]),
+        ("fs_kind", vec![p("a/ñandú 🙂.txt"), code.clone()]),
+        ("fs_kind", vec![p("no"), code.clone()]),
+        ("fs_kind", vec![p("a/ñandú 🙂.txt/x"), code.clone()]),
+        ("fs_lock", vec![p("a/ñandú 🙂.txt"), no.clone()]),
+        ("fs_lock", vec![p("a/ñandú 🙂.txt"), yes.clone()]),
+        ("fs_lock", vec![p("a/ñandú 🙂.txt"), yes.clone()]),
+        ("fs_lock", vec![p("a/ñandú 🙂.txt"), no.clone()]),
+        ("fs_lock", vec![p("no"), no]),
+        ("dir_open", vec![p("a"), code.clone()]),
+        ("dir_open", vec![p("no"), code.clone()]),
+        ("fs_move", vec![p("a/ñandú 🙂.txt"), p("b.txt")]),
+        ("fs_move", vec![p("a/ñandú 🙂.txt"), p("c.txt")]),
+        ("fs_remove", vec![p("b.txt")]),
+        ("fs_remove", vec![p("b.txt")]),
+        ("fs_remove_dir", vec![p("no")]),
+        ("fs_remove_dir", vec![p("a")]),
+        ("fs_kind", vec![p("a"), code.clone()]),
     ];
-    for bad in ["", "x\0y"] {
-        calls.push(("fs_exists", vec![s(bad)]));
-        calls.push(("fs_read_text", vec![s(bad), unset()]));
-        calls.push(("fs_create_dir", vec![s(bad)]));
-        calls.push(("fs_rename", vec![p("marca.txt"), s(bad)]));
+    for bad in [&b""[..], b"x\0y"] {
+        for name in ["fs_make_dir", "fs_remove", "fs_remove_dir"] { calls.push((name, vec![raw(bad)])); }
+        calls.push(("fs_kind", vec![raw(bad), code.clone()]));
+        calls.push(("fs_move", vec![p("a"), raw(bad)]));
+        calls.push(("fs_lock", vec![raw(bad), yes.clone()]));
+        calls.push(("file_open", vec![raw(bad), Ext::Int(0), code.clone()]));
+        calls.push(("dir_open", vec![raw(bad), code.clone()]));
     }
-    // Archivos abiertos: escribir, añadir y leer por líneas, con una más larga que el búfer.
-    let file = || Ext::Res(0, 0);
-    let long = "ñ".repeat(100_000);
-    calls.push(("file_open", vec![p("abierto.txt"), Ext::Int(1), file()]));
-    for line in ["uno", "", "\u{feff}no es marca", &long, "fin"] {
-        calls.push(("file_write", vec![file(), s(line), yes.clone()]));
-    }
-    for _ in 0..3000 {
-        calls.push(("file_write", vec![file(), s("línea repetida de relleno"), yes.clone()]));
-    }
-    calls.push(("file_read_line", vec![file(), unset()]));
-    calls.push(("file_close", vec![file()]));
-    calls.push(("file_close", vec![file()]));
-    calls.push(("file_write", vec![file(), s("x"), no.clone()]));
-    calls.push(("file_open", vec![p("abierto.txt"), Ext::Int(2), file()]));
-    calls.push(("file_write", vec![file(), s("sin salto"), no]));
-    calls.push(("file_close", vec![file()]));
-    calls.push(("fs_size", vec![p("abierto.txt"), Ext::Int(0)]));
-    calls.push(("file_open", vec![p("abierto.txt"), Ext::Int(0), file()]));
-    calls.push(("file_write", vec![file(), s("x"), yes]));
-    for _ in 0..3008 {
-        calls.push(("file_read_line", vec![file(), unset()]));
-    }
-    calls.push(("file_close", vec![file()]));
-    calls.push(("file_open", vec![p("no.txt"), Ext::Int(0), file()]));
-    calls.push(("file_open", vec![p("a"), Ext::Int(0), file()]));
     calls
 }
 
 #[test]
 fn files_match() {
     // Cada lado trabaja en su carpeta vacía, con la misma ruta relativa al final.
-    let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join("archivos");
     let mut outputs = vec![];
     for side in ["i", "n"] {
-        let root = base.join(side);
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        std::fs::write(root.join("roto.txt"), b"a\xff\xfeb").unwrap();
+        let root = empty(side);
         let calls = file_calls(&root);
         let out = if side == "i" { interpreted(&calls) } else { native(&[], script(&calls).as_bytes()) };
         // La ruta de cada lado sale en los argumentos: se iguala para comparar.
-        outputs.push(out.replace(&hex(&root.display().to_string()), ""));
+        let bytes: String = root.display().to_string().bytes().map(|b| format!(",{b}")).collect();
+        outputs.push(out.replace(&bytes, ""));
     }
     let calls = file_calls(Path::new(""));
     compare(&calls, &outputs[1], &outputs[0]);
-    assert!(outputs[0].starts_with("i-9201 "));
-    assert!(outputs[0].contains(&format!("i0 s{} s{}", hex("/marca.txt"), hex("con marca\nfin"))));
+    assert!(outputs[0].starts_with("i-9210 "));
+}
+/// Una carpeta vacía para una prueba.
+fn empty(name: &str) -> PathBuf {
+    let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("archivos").join(name);
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    root
+}
+
+/// `std.fs` entero, con cada fallo y su texto: `biblioteca/archivos.n` en los dos motores, contra `archivos.txt`.
+#[test]
+fn files_do_what_they_say() {
+    let here = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/biblioteca");
+    let want = std::fs::read_to_string(here.join("archivos.txt")).unwrap().replace('\r', "");
+    // En Windows, media pareja de UTF-16 es un solo carácter que no se puede escribir.
+    let want = if cfg!(windows) { want.replace("n\u{fffd}\u{fffd}\u{fffd}", "n\u{fffd}") } else { want };
+    let exe = empty("programa").join("archivos.exe");
+    let built = Command::new(env!("CARGO_BIN_EXE_nexo")).arg("build").arg(here.join("archivos.n")).arg("-o").arg(&exe).output().unwrap();
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let mut interpreter = Command::new(env!("CARGO_BIN_EXE_nexo"));
+    interpreter.arg("run").arg(here.join("archivos.n"));
+    for (who, mut run) in [("nativo", Command::new(&exe)), ("intérprete", interpreter)] {
+        let root = empty("todo");
+        let out = run.arg(&root).output().unwrap();
+        let text = String::from_utf8(out.stdout).unwrap() + &String::from_utf8(out.stderr).unwrap();
+        let text = text.replace('\r', "").replace(&root.display().to_string(), "BASE");
+        for (got, want) in text.lines().zip(want.lines()) { assert_eq!(got, want, "{who}"); }
+        assert_eq!(text.lines().count(), want.lines().count(), "{who}");
+        assert_eq!(out.status.code(), Some(1), "{who}");
+    }
 }
 
 #[test]
@@ -535,12 +521,14 @@ fn console_matches() {
         Box::new(Cursor::new(input.clone())),
         Box::new(Shared(shown.clone())),
         Box::new(std::io::sink()),
-        args.map(String::from).to_vec(),
+        args.map(Into::into).to_vec(),
     );
     let mut call = |name: &str, mut a: Vec<Ext>| (rt::lookup(name).unwrap()(&mut a, &mut host), a);
-    let (Ext::Strs(list), _) = call("cli_args", vec![]) else { panic!() };
-    for arg in list {
-        call("console_write", vec![Ext::Str(arg), Ext::Bool(true)]);
+    for at in 0.. {
+        let (Ext::Bool(more), after) = call("cli_arg", vec![Ext::Int(at), Ext::Bytes(vec![1])]) else { panic!() };
+        if !more { break; }
+        let Ext::Bytes(arg) = &after[1] else { panic!() };
+        call("console_write", vec![s(std::str::from_utf8(arg).unwrap()), Ext::Bool(true)]);
     }
     loop {
         let (Ext::Int(code), after) = call("console_read_line", vec![s("")]) else { panic!() };
@@ -670,6 +658,6 @@ fn what_is_not_nexo_is_written_down() {
         assert!(part.contains(&format!("| {class} | {count} | ")), "{class}: {count}");
     }
     // Cada una está en los dos motores, y no sobra ninguna.
-    let extra: Vec<_> = nexo::rt::NAMES.iter().filter(|n| !used.iter().any(|u| u == *n) && !n.starts_with("mock_") && !n.starts_with("file_") && **n != "task_stopping").collect();
+    let extra: Vec<_> = nexo::rt::NAMES.iter().filter(|n| !used.iter().any(|u| u == *n) && !n.starts_with("mock_") && **n != "task_stopping").collect();
     assert!(extra.is_empty(), "nadie las usa: {extra:?}");
 }

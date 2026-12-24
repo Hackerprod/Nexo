@@ -114,9 +114,9 @@ externs! {
     };
     "text_to_bytes" => |a, _| Ext::Bytes(s(a, 0).as_bytes().to_vec());
     "text_add_bytes" => |a, _| {
-        let range = usize::try_from(i(a, 2)).unwrap_or(usize::MAX)..usize::try_from(i(a, 3)).unwrap_or(0);
+        let (Ok(from), Ok(to)) = (usize::try_from(i(a, 2)), usize::try_from(i(a, 3))) else { return Ext::Bool(false) };
         let [Ext::Str(target), Ext::Bytes(bytes), ..] = a else { bad("String y Bytes") };
-        let Some(part) = bytes.get(range).and_then(|b| std::str::from_utf8(b).ok()) else { return Ext::Bool(false) };
+        let Some(part) = bytes.get(from..to).and_then(|b| std::str::from_utf8(b).ok()) else { return Ext::Bool(false) };
         Rc::make_mut(target).push_str(part);
         Ext::Bool(true)
     };

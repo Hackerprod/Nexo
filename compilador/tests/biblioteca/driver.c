@@ -47,21 +47,30 @@ static void show(const V *v) {
     case 'r': printf("r%d", v->r.id != 0); break;
     }
 }
-static V kept[8];
+static V kept[1];
+static void (*leave)(nx_res);
 
 #define S(n) (&a[n].s)
 #define CASE(name) else if (strcmp(op, #name) == 0)
 #define INT(e) do { r.k = 'i'; r.i = (e); } while (0)
 #define BOOL(e) do { r.k = 'b'; r.i = (e); } while (0)
 #define STR(e) do { r.k = 's'; r.s = (e); } while (0)
+/* Lo abierto antes se suelta, y esto queda en su sitio. */
+#define RES(e, how) do { nx_res made = (e); if (leave) leave(kept[0].r); leave = how; kept[0].r = made; r.k = 'r'; r.r = made; } while (0)
 #define STRS(e) do { r.k = 'S'; r.ss = (e); } while (0)
 #define BYTES(e) do { r.k = 'B'; r.bs = (e); } while (0)
 #define FLT(e) do { r.k = 'f'; r.f = (e); } while (0)
 
 static int nx_program(void) {
-    nx_strs args = nx_cli_args();
-    if (args.n) {
-        for (int64_t i = 0; i < args.n; i++) nx_console_write(&args.p[i], true);
+    nx_u8s arg = {0};
+    if (nx_cli_arg(0, &arg)) {
+        for (int64_t i = 0; nx_cli_arg(i, &arg); i++) {
+            nx_str text = {0};
+            nx_text_add_bytes(&text, &arg, 0, arg.n);
+            nx_console_write(&text, true);
+            nx_str_drop(&text);
+        }
+        nx_free(arg.p);
         for (;;) {
             nx_str line = nx_str_lit("");
             int64_t code = nx_console_read_line(&line);
@@ -71,7 +80,6 @@ static int nx_program(void) {
             nx_str_drop(&line);
             if (code == NX_END) break;
         }
-        nx_strs_drop(&args);
         return 0;
     }
     size_t cap = 1 << 22;
@@ -94,34 +102,30 @@ static int nx_program(void) {
         CASE(f64_of_bits) FLT(nx_f64_of_bits((uint64_t)a[0].i));
         CASE(text_append) nx_text_append(S(0), S(1));
         CASE(text_to_bytes) BYTES(nx_text_to_bytes(S(0)));
-        CASE(text_of_bytes) INT(nx_text_of_bytes(&a[0].bs, S(1)));
         CASE(math_sqrt) FLT(nx_math_sqrt(a[0].f));
+        CASE(text_add_bytes) BOOL(nx_text_add_bytes(S(0), &a[1].bs, a[2].i, a[3].i));
+        CASE(fs_kind) INT(nx_fs_kind(&a[0].bs, &a[1].i));
+        CASE(fs_make_dir) INT(nx_fs_make_dir(&a[0].bs));
+        CASE(fs_remove) INT(nx_fs_remove(&a[0].bs));
+        CASE(fs_remove_dir) INT(nx_fs_remove_dir(&a[0].bs));
+        CASE(fs_move) INT(nx_fs_move(&a[0].bs, &a[1].bs));
+        CASE(fs_lock) BOOL(nx_fs_lock(&a[0].bs, a[1].i != 0));
+        CASE(file_open) RES(nx_file_open(&a[0].bs, a[1].i, &a[2].i), nx_drop_RawFile);
+        CASE(file_read) INT(nx_file_read(&a[0].r, a[1].i, &a[2].bs));
+        CASE(file_write) INT(nx_file_write(&a[0].r, &a[1].bs, a[2].i));
+        CASE(file_write_text) INT(nx_file_write_text(&a[0].r, S(1), a[2].i));
+        CASE(dir_open) RES(nx_dir_open(&a[0].bs, &a[1].i), nx_drop_RawDir);
+        CASE(dir_next) INT(nx_dir_next(&a[0].r, &a[1].bs));
+        CASE(cli_arg) BOOL(nx_cli_arg(a[0].i, &a[1].bs));
         CASE(app_note) INT(nx_app_note(S(0), a[1].i));
         CASE(app_last) INT(nx_app_last());
         CASE(app_detail) STR(nx_app_detail());
         CASE(system_windows) BOOL(nx_system_windows());
-        CASE(fs_read_text) INT(nx_fs_read_text(S(0), S(1)));
-        CASE(fs_read_bytes) INT(nx_fs_read_bytes(S(0), &a[1].bs));
-        CASE(fs_write_bytes) INT(nx_fs_write_bytes(S(0), &a[1].bs, a[2].i != 0));
-        CASE(fs_write_text) INT(nx_fs_write_text(S(0), S(1), a[2].i != 0));
-        CASE(fs_exists) BOOL(nx_fs_exists(S(0)));
-        CASE(fs_is_dir) BOOL(nx_fs_is_dir(S(0)));
-        CASE(fs_size) INT(nx_fs_size(S(0), &a[1].i));
-        CASE(fs_list_dir) INT(nx_fs_list_dir(S(0), &a[1].ss));
-        CASE(fs_create_dir) INT(nx_fs_create_dir(S(0)));
-        CASE(fs_delete) INT(nx_fs_delete(S(0)));
-        CASE(fs_delete_dir) INT(nx_fs_delete_dir(S(0)));
-        CASE(fs_rename) INT(nx_fs_rename(S(0), S(1)));
-        CASE(file_open) INT(nx_file_open(S(0), a[1].i, &a[2].r));
-        CASE(file_read_line) INT(nx_file_read_line(&a[0].r, S(1)));
-        CASE(file_write) INT(nx_file_write(&a[0].r, S(1), a[2].i != 0));
-        CASE(file_close) INT(nx_file_close(&a[0].r));
         else { printf("desconocida %s\n", op); return 2; }
         show(&r);
         for (int i = 0; i < n; i++) {
             printf(" ");
             show(&a[i]);
-            if (a[i].k == 'r') kept[0].r = a[i].r;
             nx_str_drop(&a[i].s);
             nx_strs_drop(&a[i].ss);
             nx_i64s_drop(&a[i].is); nx_free(a[i].bs.p);
@@ -132,5 +136,6 @@ static int nx_program(void) {
         nx_i64s_drop(&r.is); nx_free(r.bs.p);
     }
     free(line);
+    if (leave) leave(kept[0].r);
     return 0;
 }

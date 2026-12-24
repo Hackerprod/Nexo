@@ -50,8 +50,10 @@ motores, y lo escrito en Nexo con lo que hace la biblioteca de Rust.
 
 Cada función externa se implementa en `src/rt.rs` (intérprete) y en `rt/nx_std.h` como `nx_text_byte_len` (nativo).
 Las que quedan, y por qué, están en CONTRATO.md, «Lo que la biblioteca no hace en Nexo»; una prueba mira que no falte ninguna.
-Una ruta que no es Unicode viaja entre ellas como un `String` con marcas, un NUL y lo que no se pudo leer: las ponen `rt::marked` y
-`nx_mark_name`, y las leen `Shown`, `RawBytes` y las demás de `std/prelude.n`. Solo lo ven `std/fs.n`, que lo guarda en `Path`, y `std/cli.n`.
+Las de archivos son una llamada al sistema cada una (`file_read` lee un trozo, `dir_next` da un nombre), y todo lo demás está en
+`std/fs.n`: juntar los trozos, mirar el UTF-8, ordenar y crear las carpetas de en medio. Reciben y dan las rutas en bytes. Dentro de la
+biblioteca, una ruta que no es Unicode es un `String` con marcas, un NUL y lo que no se pudo leer: las pone `RawOf` y las leen `Shown`,
+`RawBytes` y las demás de `std/prelude.n`. Solo lo ven `std/fs.n`, que lo guarda en `Path`, y `std/cli.n`.
 El texto de cada código de error está en `Explain`, también en el preámbulo. Lo que escribe un programa cuyo `Main` devuelve un código
 sale de `ReportOf`, que va siempre en el programa (`Program::report`) y lo llaman los dos motores.
 

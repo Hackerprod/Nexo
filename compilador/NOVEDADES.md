@@ -28,6 +28,8 @@
   ahora exactamente lo mismo en Linux, en Windows, en `nexo run` y en un ejecutable. Antes cada sistema ponía las suyas, así que en
   uno de cada 500 resultados cambia la última cifra. En un ejecutable tardan lo mismo que las de C, y con gcc `Exp` pasa de 3 a 6
   milmillonésimas de segundo; en `nexo run`, de 10 a 70 millonésimas.
+- **`std.fs`, también en Nexo.** Leer hasta el final, mirar que el texto sea UTF-8, ordenar una carpeta, crear las de en medio o borrar uno de
+  solo lectura en Windows se hacía en Rust y en C. Fuera queda una llamada al sistema por función. Los errores y sus textos son los mismos.
 - Lo que la biblioteca no hace en Nexo está contado en CONTRATO.md, función por función y con su motivo.
 - Leer una lista constante de números o textos no reserva memoria ni la crea cada vez.
 
