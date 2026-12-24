@@ -88,7 +88,7 @@ pub fn ListDir(path: view String) -> Result<Array<String>, I64> {
     let code = RawListDir(Checked(path), edit names);
     if code != 0 { return Err(code); }
     for name in names {
-        if not IsPlain(name) { return Err(Note(name, -9211)); }
+        if not IsPlain(name) { return Err(Note(Shown(name, false), -9211)); }
     }
     return Ok(names);
 }

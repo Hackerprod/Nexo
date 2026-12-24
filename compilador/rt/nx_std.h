@@ -271,7 +271,7 @@ static inline nx_str nx_path_of(const nx_u8s *bytes) {
 static inline int64_t nx_note(const nx_str *detail, int64_t failed) {
     if (failed) {
         nx_str_drop(&nx_last.detail);
-        nx_last.detail = detail->n && memchr(detail->p, 0, (size_t)detail->n) ? nx_path_text(detail, false) : nx_str_copy(detail);
+        nx_last.detail = nx_str_copy(detail);
         nx_last.code = failed;
     }
     return failed;
@@ -1201,19 +1201,26 @@ static inline int64_t nx_do_rename(const nx_str *from, const nx_str *to) {
     return failed;
 }
 
-/* Las públicas anotan qué ruta falló. */
-static inline int64_t nx_fs_read_text(const nx_str *s, nx_str *out) { return nx_note(s, nx_do_read_text(s, out)); }
-static inline int64_t nx_fs_write_text(const nx_str *s, const nx_str *text, bool append) { return nx_note(s, nx_do_write(s, text->p, text->n, append)); }
-static inline int64_t nx_fs_read_bytes(const nx_str *s, nx_u8s *out) { return nx_note(s, nx_do_read_bytes(s, out)); }
-static inline int64_t nx_fs_write_bytes(const nx_str *s, const nx_u8s *bytes, bool append) { return nx_note(s, nx_do_write(s, bytes->n ? (const char *)bytes->p : "", bytes->n, append)); }
-static inline int64_t nx_fs_size(const nx_str *s, int64_t *out) { return nx_note(s, nx_do_size(s, out)); }
-static inline int64_t nx_fs_list_dir(const nx_str *s, nx_strs *out) { return nx_note(s, nx_do_list_dir(s, out)); }
-static inline int64_t nx_fs_create_dir(const nx_str *s) { return nx_note(s, nx_do_create_dir(s)); }
-static inline int64_t nx_fs_delete(const nx_str *s) { return nx_note(s, nx_do_delete(s)); }
-static inline int64_t nx_fs_delete_dir(const nx_str *s) { return nx_note(s, nx_do_delete_dir(s)); }
+/* Las públicas anotan qué ruta falló, sin marcas. */
+static inline int64_t nx_note_path(const nx_str *s, int64_t failed) {
+    if (!failed || nx_path_plain(s)) return nx_note(s, failed);
+    nx_str shown = nx_path_text(s, false);
+    nx_note(&shown, failed);
+    nx_str_drop(&shown);
+    return failed;
+}
+static inline int64_t nx_fs_read_text(const nx_str *s, nx_str *out) { return nx_note_path(s, nx_do_read_text(s, out)); }
+static inline int64_t nx_fs_write_text(const nx_str *s, const nx_str *text, bool append) { return nx_note_path(s, nx_do_write(s, text->p, text->n, append)); }
+static inline int64_t nx_fs_read_bytes(const nx_str *s, nx_u8s *out) { return nx_note_path(s, nx_do_read_bytes(s, out)); }
+static inline int64_t nx_fs_write_bytes(const nx_str *s, const nx_u8s *bytes, bool append) { return nx_note_path(s, nx_do_write(s, bytes->n ? (const char *)bytes->p : "", bytes->n, append)); }
+static inline int64_t nx_fs_size(const nx_str *s, int64_t *out) { return nx_note_path(s, nx_do_size(s, out)); }
+static inline int64_t nx_fs_list_dir(const nx_str *s, nx_strs *out) { return nx_note_path(s, nx_do_list_dir(s, out)); }
+static inline int64_t nx_fs_create_dir(const nx_str *s) { return nx_note_path(s, nx_do_create_dir(s)); }
+static inline int64_t nx_fs_delete(const nx_str *s) { return nx_note_path(s, nx_do_delete(s)); }
+static inline int64_t nx_fs_delete_dir(const nx_str *s) { return nx_note_path(s, nx_do_delete_dir(s)); }
 static inline int64_t nx_fs_rename(const nx_str *from, const nx_str *to) {
     int64_t failed = nx_do_rename(from, to);
-    return nx_note(failed == NX_EXISTS ? to : from, failed);
+    return nx_note_path(failed == NX_EXISTS ? to : from, failed);
 }
 
 /* Archivo abierto: el número del recurso es el puntero a NxFile. */
@@ -1236,7 +1243,7 @@ static inline int64_t nx_file_close(nx_res *r) {
 static inline void nx_drop_File(nx_res r) { (void)nx_file_close(&r); }
 static inline int64_t nx_file_open(const nx_str *path, int64_t mode, nx_res *out) {
     NxHandle h;
-    int64_t failed = nx_note(path, nx_open(path, mode, &h));
+    int64_t failed = nx_note_path(path, nx_open(path, mode, &h));
     if (failed) return failed;
     NxFile *f = (NxFile *)nx_alloc(sizeof *f);
     f->h = h;

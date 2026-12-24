@@ -287,11 +287,11 @@ externs! {
     "time_ticks" => |_, h| Ext::Int(h.started.elapsed().as_nanos() as i64);
     // Archivos. Cada una abre y cierra dentro de la llamada.
     "fs_read_text" => |a, h| { let r = read_text(s(a, 0)).map(|t| string(&t)); h.noted(a, 0, r, 1) };
-    "fs_write_text" => |a, h| h.note(s(a, 0), code_of(write_text(s(a, 0), s(a, 1), b(a, 2))));
+    "fs_write_text" => |a, h| h.note_path(s(a, 0), code_of(write_text(s(a, 0), s(a, 1), b(a, 2))));
     "fs_read_bytes" => |a, h| { let r = read_bytes(s(a, 0)).map(Ext::Bytes); h.noted(a, 0, r, 1) };
     "fs_write_bytes" => |a, h| {
         let Ext::Bytes(bytes) = &a[1] else { bad("Bytes") };
-        h.note(s(a, 0), code_of(write_bytes(s(a, 0), bytes, b(a, 2))))
+        h.note_path(s(a, 0), code_of(write_bytes(s(a, 0), bytes, b(a, 2))))
     };
     "fs_exists" => |a, _| Ext::Bool(exists(s(a, 0)));
     "fs_is_dir" => |a, _| Ext::Bool(is_dir(s(a, 0)));
@@ -300,17 +300,17 @@ externs! {
         let r = list_dir(s(a, 0)).map(|names| strings(names.iter().map(String::as_str)));
         h.noted(a, 0, r, 1)
     };
-    "fs_create_dir" => |a, h| h.note(s(a, 0), code_of(create_dir(s(a, 0))));
-    "fs_delete" => |a, h| h.note(s(a, 0), code_of(delete(s(a, 0))));
-    "fs_delete_dir" => |a, h| h.note(s(a, 0), code_of(delete_dir(s(a, 0))));
+    "fs_create_dir" => |a, h| h.note_path(s(a, 0), code_of(create_dir(s(a, 0))));
+    "fs_delete" => |a, h| h.note_path(s(a, 0), code_of(delete(s(a, 0))));
+    "fs_delete_dir" => |a, h| h.note_path(s(a, 0), code_of(delete_dir(s(a, 0))));
     "fs_rename" => |a, h| {
         let failed = code_of(rename(s(a, 0), s(a, 1)));
-        h.note(s(a, if failed == code::EXISTS { 1 } else { 0 }), failed)
+        h.note_path(s(a, if failed == code::EXISTS { 1 } else { 0 }), failed)
     };
     // Archivo abierto: modo 0 leer, 1 escribir, 2 añadir.
     "file_open" => |a, h| match h.open(s(a, 0), i(a, 1)) {
         Ok(id) => { a[2] = Ext::Res(id, 0); Ext::Int(0) }
-        Err(failure) => h.note(s(a, 0), failure),
+        Err(failure) => h.note_path(s(a, 0), failure),
     };
     "file_read_line" => |a, h| match h.file_read_line(res(a, 0)) {
         Ok(None) => Ext::Int(code::END),
@@ -837,13 +837,15 @@ impl Host {
 
     fn note(&mut self, detail: &str, failed: i64) -> Ext {
         if failed != 0 {
-            self.last = (failed, if detail.contains('\0') { shown(detail, false) } else { detail.to_owned() });
+            self.last = (failed, detail.to_owned());
         }
         Ext::Int(failed)
     }
+    /// Lo mismo con una ruta: sus marcas no son para leer.
+    fn note_path(&mut self, path: &str, failed: i64) -> Ext { if path.contains('\0') { self.note(&shown(path, false), failed) } else { self.note(path, failed) } }
     fn noted(&mut self, a: &mut [Ext], path: usize, result: Result<Ext, i64>, out: usize) -> Ext {
         match result {
-            Err(failed) => self.note(s(a, path), failed),
+            Err(failed) => self.note_path(s(a, path), failed),
             value => put(a, out, value),
         }
     }
