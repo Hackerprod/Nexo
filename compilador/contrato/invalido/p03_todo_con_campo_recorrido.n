@@ -1,0 +1,5 @@
+// P03. Con un campo prestado para cambiarlo, los demás se leen, pero el valor entero no.
+//! NX-E1105 `c`
+struct Caja { paso: I64; xs: Array<I64>; }
+fn Suma(c: view Caja) -> I64 { return c.xs[0]; }
+fn Main() { var c = Caja(5, [1]); for edit x in c.xs { x += c.paso + Suma(c); } }

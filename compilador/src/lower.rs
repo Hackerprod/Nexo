@@ -1003,7 +1003,7 @@ impl<'c> Lower<'c> {
     fn can_read(&self, p: &Place, s: Span) -> Out<()> {
         self.intact(p, s)?;
         match self.active().find(|b| b.excl && overlap(&b.place, p)) {
-            Some(b) => Err(self.how_to_free(b, self.diag(s, "NX-E1105", format!("`{}` no se puede usar aquí: {}", self.lname(p.base), b.why)))),
+            Some(b) => Err(self.how_to_free(b, self.diag(s, "NX-E1105", format!("`{}` no se puede usar aquí: {}", self.pname(p), b.why)))),
             None => Ok(()),
         }
     }
@@ -1022,6 +1022,12 @@ impl<'c> Lower<'c> {
             }
             None => Ok(()),
         }
+    }
+    /// `self.estado`: el nombre de la variable y su campo, si el sitio está en uno.
+    fn pname(&self, p: &Place) -> String {
+        let name = self.lname(p.base);
+        let (Some(Proj::Field(i)), Ty::Adt(a, _)) = (p.proj.first(), self.c.types.get(self.locals[p.base as usize].ty)) else { return name };
+        match &self.c.adts[*a].decl.body { AdtBody::Struct(fs) => format!("{name}.{}", fs[*i as usize].name.name), _ => name }
     }
     fn lname(&self, l: L) -> String { self.locals[l as usize].name.clone().unwrap_or_else(|| "este valor".into()) }
     fn can_edit(&mut self, p: &Place, s: Span) -> Out<()> {
@@ -1065,17 +1071,19 @@ impl<'c> Lower<'c> {
     }
 
     /// Nombre, campo o índice. `snapshot`: congela los índices porque luego pueden cambiar.
-    fn place_expr(&mut self, e: &Expr, snapshot: bool) -> Out<Val> {
+    fn place_expr(&mut self, e: &Expr, snapshot: bool) -> Out<Val> { self.place_at(e, snapshot, true) }
+    /// Con `whole`, tiene que poder leerse entero. Sin eso es el camino hacia un campo, y basta con que se pueda leer ese campo.
+    fn place_at(&mut self, e: &Expr, snapshot: bool, whole: bool) -> Out<Val> {
         match &e.kind {
             ExprKind::Name(n) if let Some(v) = self.var(n).cloned() => {
                 let p = Place::local(v.local);
                 self.names.push((v.local, e.span));
-                self.can_read(&p, e.span)?;
+                if whole { self.can_read(&p, e.span)?; } else { self.intact(&p, e.span)?; }
                 Ok(Val { ty: v.ty, k: VK::Place(p), temp: false })
             }
             ExprKind::Field(b, n) => {
                 if let Some(it) = self.path_item(e)? { return self.item_value(it, &[], e, None); }
-                let v = self.place_expr(b, snapshot)?;
+                let v = self.place_at(b, snapshot, false)?;
                 if v.ty == NEVER { return Ok(v); }
                 let Ty::Adt(a, args) = self.c.types.get(v.ty).clone() else {
                     return self.no_field(v.ty, n);
@@ -1091,6 +1099,7 @@ impl<'c> Lower<'c> {
                 let temp = v.temp;
                 let mut p = self.place(v);
                 p.proj.push(Proj::Field(i as u32));
+                if whole { self.can_read(&p, e.span)?; }
                 Ok(Val { ty, k: VK::Place(p), temp })
             }
             ExprKind::Index(b, i) => {

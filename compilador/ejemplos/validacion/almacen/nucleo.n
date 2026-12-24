@@ -1,0 +1,192 @@
+// Las existencias de un almacén: qué se puede apartar, vender y devolver. No sabe de HTTP, ni de esperas, ni de dónde se
+// guardan los datos: eso lo elige quien lo usa, con un `Tabla`.
+use std.json;
+use std.map;
+use std.persistent.PersistentMap;
+
+// ---------- Dónde se guarda ----------
+
+pub trait Tabla<V> {
+    fn Leer(self: view, clave: view I64) -> Option<V>;
+    fn Poner(self: edit, clave: view I64, valor: move V);
+    fn Quitar(self: edit, clave: view I64) -> Option<V>;
+    fn Claves(self: view) -> Array<I64>;
+}
+
+/// Un mapa normal: lo más rápido si solo hay una versión. Copiarlo lo copia entero.
+pub struct EnMapa<V> {
+    valores: Map<I64, V>;
+}
+
+pub fn Mapa<V>() -> EnMapa<V> {
+    return EnMapa(map.New<I64, V>());
+}
+
+impl<V: Copy> Tabla<V> for EnMapa<V> {
+    fn Leer(self: view, clave: view I64) -> Option<V> {
+        return self.valores.Get(clave);
+    }
+    fn Poner(self: edit, clave: view I64, valor: move V) {
+        edit self.valores.Set(clave, move valor);
+    }
+    fn Quitar(self: edit, clave: view I64) -> Option<V> {
+        return edit self.valores.Remove(clave);
+    }
+    fn Claves(self: view) -> Array<I64> {
+        return self.valores.Keys();
+    }
+}
+
+/// Un mapa persistente: copiarlo es un paso, y la copia no cambia aunque el original siga.
+pub struct EnVersiones<V: Copy> {
+    valores: PersistentMap<I64, V>;
+}
+
+pub fn Versiones<V: Copy>() -> EnVersiones<V> {
+    return EnVersiones(PersistentMap<I64, V>.New());
+}
+
+impl<V: Copy> Tabla<V> for EnVersiones<V> {
+    fn Leer(self: view, clave: view I64) -> Option<V> {
+        return self.valores.Get(clave);
+    }
+    fn Poner(self: edit, clave: view I64, valor: move V) {
+        edit self.valores.Set(clave, move valor);
+    }
+    fn Quitar(self: edit, clave: view I64) -> Option<V> {
+        return edit self.valores.Remove(clave);
+    }
+    fn Claves(self: view) -> Array<I64> {
+        return self.valores.Keys();
+    }
+}
+
+// ---------- Las reglas ----------
+
+@derive(Format, PartialEq, JsonEncode, JsonDecode)
+pub struct Articulo {
+    pub Id: I64;
+    pub Nombre: String;
+    pub Libres: I64;
+    pub Apartadas: I64;
+    pub Vendidas: I64;
+}
+
+/// Unidades apartadas mientras se decide si se venden.
+@derive(Format, PartialEq)
+pub struct Reserva {
+    pub Articulo: I64;
+    pub Unidades: I64;
+}
+
+@derive(Format, PartialEq)
+pub enum Fallo {
+    NoExiste(I64),
+    SinExistencias(I64),
+    UnidadesNoValidas(I64)
+}
+
+pub struct Almacen<A: Tabla<Articulo>, R: Tabla<Reserva>> {
+    articulos: A;
+    reservas: R;
+    siguiente: I64;
+}
+
+pub fn Nuevo<A: Tabla<Articulo>, R: Tabla<Reserva>>(articulos: move A, reservas: move R) -> Almacen<A, R> {
+    return Almacen(move articulos, move reservas, 1);
+}
+
+extend Almacen<A, R> {
+    pub fn Traer(self: edit, id: view I64, nombre: view String, unidades: view I64) {
+        edit self.articulos.Poner(id, Articulo(id, nombre, unidades, 0, 0));
+    }
+
+    pub fn Ver(self: view, id: view I64) -> Result<Articulo, Fallo> {
+        return self.articulos.Leer(id).OrErr(Fallo.NoExiste(id));
+    }
+
+    /// Los artículos, por su número.
+    pub fn Articulos(self: view) -> Array<I64> {
+        var claves = self.articulos.Claves();
+        edit claves.Sort();
+        return claves;
+    }
+
+    /// Aparta unidades y da el número de la reserva. Nadie más puede contar con ellas hasta que se venda o se suelte.
+    pub fn Apartar(self: edit, id: view I64, unidades: view I64) -> Result<I64, Fallo> {
+        if unidades < 1 or unidades > 1000 {
+            return Err(Fallo.UnidadesNoValidas(unidades));
+        }
+        var a = self.Ver(id)?;
+        if a.Libres < unidades {
+            return Err(Fallo.SinExistencias(a.Libres));
+        }
+        a.Libres -= unidades;
+        a.Apartadas += unidades;
+        edit self.articulos.Poner(id, a);
+        let numero = self.siguiente;
+        self.siguiente += 1;
+        edit self.reservas.Poner(numero, Reserva(id, unidades));
+        return Ok(numero);
+    }
+
+    pub fn Vender(self: edit, reserva: view I64) -> Result<Articulo, Fallo> {
+        return edit self.Cerrar(reserva, true);
+    }
+
+    pub fn Soltar(self: edit, reserva: view I64) -> Result<Articulo, Fallo> {
+        return edit self.Cerrar(reserva, false);
+    }
+
+    fn Cerrar(self: edit, reserva: view I64, vendida: view Bool) -> Result<Articulo, Fallo> {
+        let r = (edit self.reservas.Quitar(reserva)).OrErr(Fallo.NoExiste(reserva))?;
+        var a = self.Ver(r.Articulo)?;
+        a.Apartadas -= r.Unidades;
+        if vendida {
+            a.Vendidas += r.Unidades;
+        } else {
+            a.Libres += r.Unidades;
+        }
+        edit self.articulos.Poner(a.Id, a);
+        return Ok(a);
+    }
+
+    pub fn EnCurso(self: view) -> I64 {
+        return self.reservas.Claves().Len();
+    }
+}
+
+pub fn Explicar(f: view Fallo) -> String {
+    return match f {
+        Fallo.NoExiste(n) => {
+            value: "no existe el {n}";
+        },
+        Fallo.SinExistencias(quedan) => {
+            value: "no hay tantas: quedan {quedan}";
+        },
+        Fallo.UnidadesNoValidas(n) => {
+            value: "no se pueden pedir {n}: de 1 a 1000";
+        }
+    };
+}
+
+// ---------- Pruebas ----------
+
+fn Repasar<A: Tabla<Articulo>, R: Tabla<Reserva>>(almacen: move Almacen<A, R>) {
+    var a = move almacen;
+    edit a.Traer(7, "sierra", 5);
+    AssertEq(edit a.Apartar(7, 3), Ok(1));
+    AssertEq(edit a.Apartar(7, 3), Err(Fallo.SinExistencias(2)));
+    AssertEq(edit a.Apartar(7, 2), Ok(2));
+    AssertEq(edit a.Vender(1), Ok(Articulo(7, "sierra", 0, 2, 3)));
+    AssertEq(edit a.Soltar(2), Ok(Articulo(7, "sierra", 2, 0, 3)));
+    AssertEq(edit a.Soltar(2), Err(Fallo.NoExiste(2)));
+    AssertEq(edit a.Apartar(8, 1), Err(Fallo.NoExiste(8)));
+    AssertEq(edit a.Apartar(7, 0), Err(Fallo.UnidadesNoValidas(0)));
+    AssertEq(a.EnCurso(), 0);
+}
+
+fn TestLasReglasNoDependenDeDondeSeGuarda() {
+    Repasar(Nuevo(Mapa<Articulo>(), Mapa<Reserva>()));
+    Repasar(Nuevo(Versiones<Articulo>(), Versiones<Reserva>()));
+}
