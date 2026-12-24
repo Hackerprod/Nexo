@@ -270,6 +270,18 @@ fn every_error_at_once() {
 fn help_says_how() {
     let cases: &[(&str, &str)] = &[
         ("fn Main(){Print(\"a { b\");}", "`{{`"),
+        ("use std.persistent.PersistentList; fn Main(){var a=PersistentList.FromArray([1]);a[0]=2;}", "`edit x.Set(i, valor)`"),
+        ("use std.persistent.PersistentList; fn Main(){var a=PersistentList.FromArray([1]);for x in a{}}", "`x.Items()`"),
+        ("use std.persistent.PersistentList; fn Main(){var a=PersistentList.FromArray([1]);Push(edit a,1);}", "`edit x.Push(…)`"),
+        ("use std.persistent.PersistentMap; fn Main(){var m=PersistentMap<String,I64>.New();for e in m{}}", "`x.Entries()`"),
+        ("use std.persistent.PersistentMap; fn Main(){var m=PersistentMap<String,I64>.New();Print(m[\"a\"]);}", "`x.Get(i)`"),
+        ("use std.persistent.PersistentMap; fn Main(){var m=PersistentMap<String,I64>.New();Print(Len(m));}", "`x.Len()`"),
+        ("use std.persistent.History; fn Main(){let h=History<I64>(maxVersions:3);}", "`History.New(maxVersions)`"),
+        ("use std.shared.Shared; fn Main(){var a=Shared([1]);Print(a[0]);}", "`x.Value`"),
+        ("use std.shared.Shared; fn Main(){var a=Shared([1]);for x in a{}}", "`x.Value`"),
+        ("use std.shared.Shared; fn Main(){var a=Shared([1]);Print(Len(a));}", "`x.Value`"),
+        ("use std.shared.Shared; fn Main(){var a=Shared([1]);Push(edit a,1);}", "PrepareUnique"),
+        ("use std.shared.Shared; fn F(x:view Array<I64>){} fn Main(){let a=Shared([1]);F(a);}", "`x.Value`"),
         ("fn Main(){Print(\"font: {b: 1}\");}", "`{{`"),
         ("fn Main(){Print(\"{}\");}", "`{{}}`"),
         ("fn Main(){Print(\"\"\"a\"\"\");}", "text.Join"),

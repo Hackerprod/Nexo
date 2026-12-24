@@ -913,6 +913,47 @@ casa
 `Get` da una copia; `View(id, fn(n: view T) { … })` y `Edit(id, fn(n: edit T) { … })` lo miran o lo cambian en su sitio, y
 dicen si estaba. `EditTwo` cambia dos distintos a la vez. `Ids()` da los vivos.
 
+**Copiar una escena.** Una `Arena` no se copia con `=`, porque sus `Id` valdrían en las dos. `Clone` hace otra con `Id` propios
+y pasa cada nodo copiado a la función que rehace sus enlaces:
+
+```nexo
+use std.arena;
+use std.arena.{Arena, Id, IdMap};
+
+struct Pieza {
+    nombre: String;
+    padre: Option<Id<Pieza>>;
+    hijos: Array<Id<Pieza>>;
+}
+
+fn Enlazar(p: edit Pieza, ids: view IdMap<Pieza>) {
+    ids.Relink(edit p.padre);
+    ids.RelinkAll(edit p.hijos);
+}
+
+fn Main() {
+    var a = arena.New<Pieza>();
+    let casa = edit a.Insert(Pieza("casa", None, []));
+    let mesa = edit a.Insert(Pieza("mesa", Some(casa), []));
+    let ids = a.NewIds();
+    let b = a.CloneAs(ids, Enlazar);
+    Print("{b.Len()} {b.Has(mesa)}");
+    match ids.Of(mesa) {
+        Some(copia) => {
+            Print("{b.Has(copia)} {a.Has(copia)}");
+        },
+        None => {}
+    }
+}
+```
+```salida
+2 false
+true false
+```
+
+`a.Clone(Enlazar)` basta si no hace falta saber qué nodo de la copia es cuál. Un enlace a un nodo borrado se queda en `None`, o
+sale de la lista. Los nodos tienen que poder copiarse.
+
 ## Muchas versiones de lo mismo
 
 Para deshacer, comparar con lo de antes o probar un cambio sin perder el original: `History` guarda las versiones, y

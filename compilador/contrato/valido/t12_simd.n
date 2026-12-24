@@ -1,0 +1,65 @@
+// T12. El compilador puede juntar varios elementos por instrucción, pero el resultado es el de uno en uno: con todos los
+// largos y restos, empezando en cualquier sitio, con ceros con signo, infinitos y NaN, y con el mismo fallo al desbordar.
+//> 0 diferencias en 2210 recorridos
+//> [-inf, inf, NaN, -0.0, 0.0, 1e-45] NaN
+//> hasta 5: [101, 102, 103, 104, 105]
+//~ fallo: desbordamiento al sumar en t12_simd.n:63:36
+//x 101
+use std.table.{Aos, Soa, Table, TableLayout, UniqueTableView}
+struct P { x: F32; v: F32; n: I32; m: I64; b: U8 }
+fn Hacer(i: view I64) -> P {
+    let raros = [0.0, -0.0, 1.0 / 0.0, -1.0 / 0.0, 0.0 / 0.0, 0.1, 16777216.0, 300000000000000000000000000000000000000.0];
+    return P(F32(raros[i % 8]), F32(raros[(i / 8 + i) % 8]) , I32(i * 77777 - 1000000), i * i - 50, U8(i * 37 % 256));
+}
+// Columnas, con el resto que quede.
+fn Mover<L: TableLayout>(ps: edit UniqueTableView<P, L>) {
+    for edit p in ps { p.x = p.x * 1.5 + p.v; }
+    for edit p in ps { p.b = p.b.WrappingAdd(200); }
+    for edit p in ps { p.n += 3; p.m = p.m * 3 - 1; }
+}
+// Lo mismo sin que se pueda juntar nada: una llamada y un salto por elemento.
+fn Uno(p: view P) -> P {
+    if p.m == -1234567 { Fail("no pasa"); }
+    return P(p.x * 1.5 + p.v, p.v, p.n + 3, p.m * 3 - 1, p.b.WrappingAdd(200));
+}
+// Iguales también los que `==` no distingue o no iguala.
+fn Bits(a: view F32, b: view F32) -> Bool { return "{a}" == "{b}"; }
+fn Igual(a: view P, b: view P) -> Bool { return Bits(a.x, b.x) and Bits(a.v, b.v) and a.n == b.n and a.m == b.m and a.b == b.b; }
+fn Suma(xs: view Array<F32>, desde: view I64) -> F32 { var s: F32 = 0.0; for i in desde..<Len(xs) { s += xs[i]; } return s; }
+fn SumaUno(xs: view Array<F32>, desde: view I64) -> F32 { var s: F32 = 0.0; var i = desde; while i < Len(xs) { if i < 0 { Print("no"); } s += xs[i]; i += 1; } return s; }
+fn Main() {
+    var mal = 0;
+    var hechos = 0;
+    for n in 0..<65 {
+        var soa = Table<P, layout: Soa>.FromValues([]);
+        var aos = Table<P, layout: Aos>.FromValues([]);
+        for i in 0..<n { edit soa.Push(Hacer(i)); edit aos.Push(Hacer(i)); }
+        with soa.PrepareUnique() as v { Mover(edit v); }
+        with aos.PrepareUnique() as v { Mover(edit v); }
+        for i in 0..<n {
+            let uno = Uno(Hacer(i));
+            if not Igual(soa.Row(i), uno) or not Igual(aos.Row(i), uno) { mal += 1; }
+        }
+        hechos += 2;
+    }
+    // Sumar decimales en otro orden daría otro resultado: aquí tiene que ser el mismo.
+    var xs: Array<F32> = [];
+    for i in 0..<64 { Push(edit xs, F32(I64(i) * 7919 % 1000) / 7.0); }
+    for r in 0..<2 { for desde in 0..<65 { for paso in 0..<16 {
+        if desde + paso <= 64 and not Bits(Suma(xs, desde), SumaUno(xs, desde)) { mal += 1; }
+        hechos += 1;
+    } } }
+    Print("{mal} diferencias en {hechos} recorridos");
+    let menor = 1.0 / 700000000000000000000000000000000000000000000.0;
+    var raros: Array<F32> = [F32(-1.0 / 0.0), F32(1.0 / 0.0), F32(0.0 / 0.0), -0.0, 0.0, F32(menor)];
+    for i in 0..<Len(raros) { raros[i] = raros[i] * 1.0; }
+    Print("{raros} {Suma(raros, 0)}");
+    // El desbordamiento para en el mismo elemento, con lo anterior ya hecho.
+    var ns: Array<I32> = [];
+    for i in 0..<40 { Push(edit ns, if i == 37 then 2147483600 else I32(i)); }
+    var antes: Array<I32> = [];
+    for i in 0..<5 { Push(edit antes, ns[i] + 101); }
+    Print("hasta 5: {antes}");
+    for i in 0..<Len(ns) { ns[i] = ns[i] + 100; }
+    Print("no llega");
+}

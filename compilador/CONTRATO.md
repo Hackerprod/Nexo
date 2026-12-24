@@ -138,6 +138,7 @@ Lo que el roadmap pide a esta fase y ya se ha hecho. Lo que falta está detrás.
 |---|---|---|---|
 | EX03 | El programa oficial completo, por filas y por columnas, sin cambiar el algoritmo | CUMPLE | `ex03_por_columnas` `ex03_por_filas` |
 | T12 | Las dos disposiciones dan lo mismo: vacías, filas enteras, campos sueltos, salidas a medias y filas que no son struct | CUMPLE | `t12_tabla_vacia` `t12_fila_fuera` `t12_fila_entera` `t12_filas_y_salidas` `t12_tipos_en_filas` |
+| T12 | SIMD admitido: juntar elementos no cambia ningún resultado, con vacías, restos, valores especiales y desbordamientos | CUMPLE | `t12_simd` |
 | T12 | Las filas solo se cambian teniendo la tabla entera, y los errores lo explican | CUMPLE | `t12_cambiar_sin_vista` `t12_cambiar_por_row` `t12_prestar_row_con_edit` `t12_crecer_al_recorrer` `t12_disposiciones_distintas` `t12_indexar_tabla` `t12_disposicion_inventada` `t12_tabla_de_recursos` |
 | T11 | Una vista exclusiva: nadie más mira la tabla, y la vista no sale de su bloque | CUMPLE | `t11_copia_independiente` `t11_leer_durante_la_vista` `t11_dos_vistas` `t11_crecer_durante_la_vista` `t11_vista_que_escapa` `t11_entregar_la_vista` `t11_closure_que_guarda_la_vista` `t11_vista_de_let` `t11_vista_sin_with` `t11_with_de_otra_cosa` |
 | T04 y T11 | Preparar la vista y cambiar por ella no reserva; crecer sí, y `no_alloc` lo rechaza | CUMPLE | `t11_vista_sin_reserva` `t04_tabla_que_crece_sin_reservar` |
@@ -146,9 +147,10 @@ Lo que el roadmap pide a esta fase y ya se ha hecho. Lo que falta está detrás.
 | T10 | Nada de una región sale de ella: directo, en un campo, un error, una closure, un `value:`, un generador u otra región | CUMPLE | `t10_escape_directo` `t10_escape_a_region_ajena` `t10_escape_en_campo` `t10_escape_en_error` `t10_escape_en_closure` `t10_closure_que_presta` `t10_escape_en_valor` `t10_generador_con_region` `t10_mezclar_regiones` `t10_guardar_la_region` `t10_soltar_la_region` `t10_lista_que_no_es_array` `t10_dos_veces_la_misma` `t10_region_inventada` |
 | T10 y P05 | `no_alloc` cuenta las regiones y `no_heap_alloc` no | CUMPLE | `t10_region_sin_monton` `t10_no_alloc_en_region` `t10_abrir_sin_reservar` |
 | T03 | Arenas: un identificador viejo o de otra arena no llega a ningún nodo, tampoco al agotar las generaciones | CUMPLE | `t03_arena` `t03_generaciones_agotadas` `t03_fabricar_identificador` `t03_identificador_de_otro_tipo` `t03_copiar_arena` `t03_cambiar_dentro_de_edit` |
+| T03 | Clonar una escena: otros identificadores, enlaces rehechos y la correspondencia entre unos y otros | CUMPLE | `t03_clonar_escena` `t03_clonar_con_otra_correspondencia` `t03_clonar_recursos` |
 | D09 y T01 | `Shared`: un valor compartido por varias copias que se separa al cambiarlo, siempre a la vista | CUMPLE | `d09_compartir` `d09_cambiar_lo_compartido` `d09_sacar_lo_compartido` `d09_compartir_recurso` `d09_compartir_sin_abrir` |
 | T04 y T11 | Preparar algo compartido puede copiar y `no_alloc` lo rechaza; la alternativa sin reserva da la vista o dice que no | CUMPLE | `t04_preparar_en_no_alloc` `t11_editar_si_es_unico` `t11_copiar_durante_la_vista` |
-| D09 y T13 | Lista y mapa persistentes, e historial con deshacer, rehacer, ramas y límite de versiones | CUMPLE | `d09_lista_y_mapa_persistentes` `t13_historial` `t13_versiones_al_azar` `t13_historial_de_recursos` |
+| D09 y T13 | Lista y mapa persistentes, e historial con deshacer, rehacer, ramas y límite de versiones | CUMPLE | `d09_lista_y_mapa_persistentes` `t13_historial` `t13_versiones_al_azar` `t13_historial_de_recursos` `t13_fuera_de_rango` |
 | D08 | `dyn Trait` y `dyn (A and B)`: valores y funciones de tipos distintos juntos, sin copiar al prestar y cerrando cada uno lo suyo | CUMPLE | `d08_dyn_capacidades` `d08_dyn_cierre` `d08_dyn_combinado` `d08_dyn_en_genericos` `d08_dyn_funciones` `d08_dyn_iterador` `d08_dyn_lista` `d08_dyn_prestado` `d08_dyn_recursivo` `d08_dyn_resultado` `d08_dyn_trait_generico` |
 | D08 | Un `dyn` se pide, no aparece solo, y de él se ve lo que promete el trait y nada más | CUMPLE | `d08_dyn_ampliar` `d08_dyn_campo` `d08_dyn_edit_concreto` `d08_dyn_falta_dyn` `d08_dyn_igualdad` `d08_dyn_mostrar` `d08_dyn_sin_conformidad` `d08_dyn_sin_decirlo` `d08_dyn_volver` |
 | D08 | A un `dyn` solo va un trait que se puede usar sin saber el tipo; si no, se dice qué método lo impide | CUMPLE | `d08_dyn_metodo_generico` `d08_dyn_otro_self` `d08_dyn_devuelve_self` `d08_dyn_sin_valor` `d08_dyn_asociado_libre` `d08_dyn_asociado_no_vale` `d08_dyn_comparar` |
@@ -159,12 +161,11 @@ Rayos X de costes (P06 y T14): `nexo check --costs` dice dónde puede reservar c
 certeza. `tests/costes.rs` ejecuta los programas del repositorio contando las reservas y comprueba, instrucción a
 instrucción, que no hay ninguna donde se dijo que no, que la hay donde se dijo que siempre y que no pasan del máximo dicho.
 
-Lo que falta de F3, por lo que más aporta:
+De F3 falta una cosa: cambiar el nombre de un campo al derivar JSON y dejarlo fuera. El contrato lo pide y no dice cómo se
+escribe; mientras tanto, `nexo check --expand` da el código para cambiarlo a mano.
 
-1. En la derivación, cambiar el nombre de un campo y dejarlo fuera. El contrato lo pide y no dice cómo se escribe; mientras
-   tanto, `nexo check --expand` da el código para cambiarlo a mano.
-2. Clonar una escena entera de una arena a otra, con sus enlaces corregidos.
-3. SIMD escrito a mano. En `Soa` el compilador de C ya junta varias filas por instrucción cuando puede.
+El SIMD lo pone el compilador de C, que en `Soa` junta varias filas por instrucción cuando el resultado es el mismo. No hay
+instrucciones escritas a mano: el contrato pide que se admita, no una forma de escribirlo.
 
 De D09, un `Array` tiene siempre un solo dueño: copiarlo lo copia, y cambiarlo nunca reserva por sorpresa. Quien quiere
 compartir lo dice con `Shared`, que lleva la cuenta sin atómicos porque aún no hay tareas.
@@ -173,7 +174,7 @@ compartir lo dice con `Shared`, que lleva la cuenta sin atómicos porque aún no
 
 | Qué | Por qué |
 |---|---|
-| Vistas prestadas (`from`, `retains`) | F3 |
+| `from`, `result_from` y `retains` en una firma | Dicen de dónde viene un resultado que lleva un préstamo dentro. Hoy ninguno sale de una función: un préstamo se da con `view` o `edit`, a una closure o en un `with … as`, y devolverlo es un error (NX-E1104). Harán falta con `async`, en F5 |
 | `async` y tareas | F5 |
 | Rutas que no son texto UTF-8 (D10) | Falta. Hoy una ruta es un `String`, y un nombre de archivo que no lo es da un error |
 | `add_proven` (D07) | No existe. Si se añade, tendrá que exigir una prueba, no una afirmación |

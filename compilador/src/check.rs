@@ -2062,6 +2062,15 @@ impl Checker {
             _ => None,
         }
     }
+    /// Las funciones que crean un `a` y se ven desde `m`: `Tipo.New(…)`.
+    pub fn makers(&self, m: usize, a: usize) -> Vec<String> {
+        let mut out: Vec<String> = self.methods.iter().filter(|x| x.tr.is_none() && !self.later(m, x.module) && matches!(self.types.get(x.ty), Ty::Adt(b, _) if *b == a)).flat_map(|x| x.fns.iter().map(move |f| (x.module, f)))
+            .filter(|(k, (_, f))| { let f = &self.fns[**f]; (f.decl.public || self.sees(m, *k)) && matches!(self.types.get(f.sig.ret), Ty::Adt(b, _) if *b == a) && f.decl.params.first().is_none_or(|p| p.name.name != "self") })
+            .map(|(_, (n, f))| format!("`{}.{n}({})`", self.adts[a].decl.name.name, self.fns[*f].decl.params.iter().map(|p| p.name.name.as_str()).collect::<Vec<_>>().join(", "))).collect();
+        out.sort();
+        out.dedup();
+        out
+    }
     pub fn static_method(&self, from: usize, a: usize, n: &str) -> Option<(usize, u32, T)> {
         newest(self.methods.iter().filter(|m| !self.later(from, m.module)).filter_map(|m| match self.types.get(m.ty) {
             Ty::Adt(b, _) if *b == a => m.fns.get(n).filter(|f| self.fns[**f].decl.params.first().is_none_or(|p| p.name.name != "self")).map(|f| (m.module, (*f, m.owner, m.ty))),

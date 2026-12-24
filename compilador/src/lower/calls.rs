@@ -165,7 +165,10 @@ impl Lower<'_> {
         let params: Vec<P> = match &d.body {
             AdtBody::Struct(fs) => {
                 if let Some(f) = fs.iter().find(|f| !f.public) && !self.c.sees(self.module, m) {
-                    return self.err(e.span, "NX-E1308", format!("`{}` no se puede construir desde aquí: su campo `{}` es privado", d.name.name, f.name.name));
+                    let e = self.diag(e.span, "NX-E1308", format!("`{}` no se puede construir desde aquí: su campo `{}` es privado", d.name.name, f.name.name));
+                    let mut makers = self.c.makers(self.module, a);
+                    makers.truncate(3);
+                    return Err(if makers.is_empty() { e } else { e.help(format!("créalo con {}", makers.join(" o "))) });
                 }
                 fs.iter().zip(parts).map(|(f, t)| (f.name.name.clone(), Mode::Move, t)).collect()
             }
@@ -290,7 +293,7 @@ impl Lower<'_> {
                 if self.regional(v.ty).is_some() { v = self.list_in(v); }
                 if !matches!(self.c.types.get(v.ty), Ty::Array(_)) {
                     let d = self.diag(args[0].value.span, "NX-E0102", format!("`Len` cuenta los elementos de un Array y hay `{}`", self.n(v.ty)));
-                    return Err(if self.is_table(v.ty) || self.is_view(v.ty) { d.help("las filas de una tabla: `tabla.Len()`") } else if v.ty == STRING { d.help("el tamaño de un texto: `t.ByteLen()` en bytes o `t.ScalarLen()` en caracteres") } else { d });
+                    return Err(if self.is_table(v.ty) || self.is_view(v.ty) { d.help("las filas de una tabla: `tabla.Len()`") } else if v.ty == STRING { d.help("el tamaño de un texto: `t.ByteLen()` en bytes o `t.ScalarLen()` en caracteres") } else { self.instead(d, v.ty, &[("Len", "su tamaño es `x.Len()`")]) });
                 }
                 let p = self.place(v);
                 let l = self.tmp(I64);
@@ -320,7 +323,11 @@ impl Lower<'_> {
                     Some(l) => { let mut p = p; p.proj.push(Proj::Field(0)); (p, l) }
                     None => (p, t),
                 };
-                let Ty::Array(el) = *self.c.types.get(t) else { return self.err(args[0].value.span, "NX-E0102", format!("`{n}` actúa sobre un Array y hay `{}`", self.n(t))); };
+                let Ty::Array(el) = *self.c.types.get(t) else {
+                    let d = self.diag(args[0].value.span, "NX-E0102", format!("`{n}` actúa sobre un Array y hay `{}`", self.n(t)));
+                    let help = format!("aquí se escribe `edit x.{n}(…)`");
+                    return Err(if self.is_shared(t) { d.help("está compartido: cámbialo dentro de `with x.PrepareUnique() as v { … }`") } else { self.instead(d, t, &[(n, &help)]) });
+                };
                 let r = match n {
                     "Push" => {
                         let v = self.expr(&args[1].value, Some(el))?;
