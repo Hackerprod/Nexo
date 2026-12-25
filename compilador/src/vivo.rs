@@ -67,6 +67,7 @@ pub fn save(path: &str, p: &Program, o: &Options) {
 /// El ejecutable en marcha.
 struct Live { session: Session, options: Options, dir: PathBuf, made: usize, json: bool, heard: Receiver<String> }
 impl Sink for Live {
+    const PAST: bool = false;
     fn put(&mut self, next: &Next, again: &dyn Fn() -> bool) -> Result<usize, Not> {
         let json = self.json;
         let Some((code, part)) = self.session.change(&next.unit.program, &next.unit.past, next.plan.as_ref(), &|name, why| kept(json, name, why))? else { return Ok(0) };
@@ -116,7 +117,7 @@ pub fn help(dir: &str) -> u8 {
             Ok(p) if p.files.iter().filter(|f| !f.0.starts_with("std/")).cloned().collect::<Vec<_>>() == files => Arc::new(p),
             _ => { eprintln!("recarga: el proyecto no es ya el de este ejecutable; constrúyelo otra vez"); return 2 }
         };
-        let live = Live { session: Session::new(p.clone()), options, dir, made: 0, json, heard };
+        let live = Live { session: Session::new(&p), options, dir, made: 0, json, heard };
         Watcher { sink: live, json, base: Err(p) }.run(&move || crate::check::compile_fresh(&again));
         0
     };

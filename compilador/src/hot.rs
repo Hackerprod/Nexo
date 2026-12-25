@@ -75,6 +75,8 @@ pub fn kept(json: bool, name: &str, why: &str) -> String {
 }
 /// Quien pone en marcha cada cambio. `Err`: no se puede sin reiniciar, y por qué.
 pub trait Sink {
+    /// ¿Le hace falta el código de las funciones que ya no están en el programa, y el texto con el que se escribieron? Un ejecutable ya lo lleva.
+    const PAST: bool = true;
     /// Da cuántos valores ha convertido. `again`: ya hay otro cambio, y este no hace falta.
     fn put(&mut self, next: &Next, again: &dyn Fn() -> bool) -> Result<usize, Not>;
 }
@@ -195,7 +197,7 @@ impl<S: Sink> Watcher<S> {
             let all: Vec<_> = refusals.iter().map(|r| format!("{{\"cause\":{},\"name\":{},\"message\":{}}}", quote(r.cause), quote(&r.name), quote(&r.text))).collect();
             return self.say("restart", &text, &[("code", quote("NX-E1701")), ("cause", quote(first.cause)), ("changed_fields", list(&fields)), ("changes", format!("[{}]", all.join(",")))]);
         }
-        let next = merge(base, new);
+        let next = merge(base, new, S::PAST);
         let count = match self.sink.put(&next, again) {
             Ok(n) => n,
             Err(Not::Again) => return,
@@ -376,7 +378,7 @@ fn keys(p: &Program) -> Vec<String> {
 }
 
 /// Las partes de un tipo que son otros tipos.
-pub(crate) fn parts(d: &mut TyDef, f: &mut dyn FnMut(&mut T)) {
+pub fn parts(d: &mut TyDef, f: &mut dyn FnMut(&mut T)) {
     match d {
         TyDef::List(t) | TyDef::Array(t, _) | TyDef::Slice(t) | TyDef::Future(t) | TyDef::Common(t) | TyDef::Held(t) | TyDef::Regional(t) | TyDef::Raw(t) | TyDef::Shared(t) | TyDef::Gen { item: t, .. } => f(t),
         TyDef::Struct { fields, .. } => for x in fields { f(&mut x.1); },
@@ -505,7 +507,7 @@ fn written(files: &[(String, String)], name: &str) -> String {
 
 /// Une el programa nuevo al que está en marcha. Lo que no cambia conserva su número; una función cambiada recibe otro, y la de antes se queda en
 /// el suyo con el código que tenía, para quien esté a medias.
-pub fn merge(old: &Unit, mut new: Program) -> Next {
+pub fn merge(old: &Unit, mut new: Program, past_code: bool) -> Next {
     let sources = new.files.clone();
     let (op, nk) = (&*old.program, keys(&new));
     let nn = type_names(&new, &nk);
@@ -610,6 +612,10 @@ pub fn merge(old: &Unit, mut new: Program) -> Next {
     // Las que ya no están no se confunden con otra que llegue con su nombre.
     let live: HashSet<F> = fun.iter().map(|x| x.0).collect();
     for (i, k) in keys.iter_mut().enumerate() { if !live.contains(&(i as F)) { k.clear(); } }
+    if !past_code {
+        for (_, g) in funcs.iter_mut().enumerate().filter(|x| !live.contains(&(x.0 as F))) { (g.code, g.locs) = (vec![Inst::Jump(0)], vec![Default::default()]); }
+        for (i, x) in files.iter_mut().enumerate() { if !home.contains(&(i as u32)) { x.1 = String::new(); } }
+    }
     names.sort();
     names.dedup();
     // Una closure cambia a quien la crea.

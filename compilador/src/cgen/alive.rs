@@ -21,28 +21,29 @@ struct Point { part: usize, slot: usize, h: i64, rows: Vec<Row>, cross: Option<F
 pub(super) struct Points { all: Vec<Point>, cares: Vec<(usize, usize)>, /** Los tipos de ahora que son otros. */ fresh: HashSet<T>, /** Los que apuntan a algo. */ deep: Vec<bool> }
 
 /// Dónde está cada local en el marco de una función `async`, y si lo que hay es dónde está en el de otra.
-fn offsets(p: &Program, copies: &Copies, f: F) -> Vec<(u64, bool)> {
-    let func = &p.funcs[f as usize];
+fn offsets(p: &Part, f: F) -> Vec<(u64, bool)> {
+    let func = &p.funcs[&f];
     let mut at = 36u64;
     func.locals.iter().enumerate().map(|(l, d)| {
-        let alias = copies.get(&f).is_some_and(|c| c.into.is_some() || c.from.iter().any(|x| x.1 as usize == l));
-        let (size, align) = if alias || d.is_ref { (8, 8) } else { layout(&p.types, d.ty) };
+        let alias = p.copies.get(&f).is_some_and(|c| c.into.is_some() || c.from.iter().any(|x| x.1 as usize == l));
+        let (size, align) = if alias || d.is_ref { (8, 8) } else { layout(&p.defs, p.def(d.ty)) };
         at = at.next_multiple_of(align) + size;
         (at - size, alias)
     }).collect()
 }
 /// En qué instrucciones puede tener cada local una parte que ya se ha movido a otro sitio.
-fn torn(p: &Program, f: &Func, who: &dyn Fn(T) -> bool) -> Vec<HashSet<L>> {
+fn torn(p: &Part, f: &Func, who: &dyn Fn(T) -> bool) -> Vec<HashSet<L>> {
+    let drops = |l: L| needs_drop(&p.defs, p.def(f.locals[l as usize].ty));
     let part = |q: &Place| !q.proj.is_empty() && !f.locals[q.base as usize].is_ref && who(f.locals[q.base as usize].ty) && q.proj.iter().all(|x| matches!(x, Proj::Field(_) | Proj::Payload(..)));
     let mut at = vec![HashSet::new(); f.code.len() + 1];
-    if !f.code.iter().any(|i| matches!(i, Inst::Take(_, q) if part(q) && p.needs_drop(f.locals[i.dst().unwrap() as usize].ty))) { return at; }
+    if !f.code.iter().any(|i| matches!(i, Inst::Take(_, q) if part(q) && drops(i.dst().unwrap()))) { return at; }
     loop {
         let mut again = false;
         for (i, x) in f.code.iter().enumerate() {
             let mut s = at[i].clone();
             if let Some(d) = x.dst() { s.remove(&d); }
             if let Inst::Store(q, _) | Inst::Drop(q) = x && q.proj.is_empty() { s.remove(&q.base); }
-            if let Inst::Take(d, q) = x { if part(q) && p.needs_drop(f.locals[*d as usize].ty) { s.insert(q.base); } else if q.proj.is_empty() { if s.remove(&q.base) { s.insert(*d); } } }
+            if let Inst::Take(d, q) = x { if part(q) && drops(*d) { s.insert(q.base); } else if q.proj.is_empty() { if s.remove(&q.base) { s.insert(*d); } } }
             let to: [Option<usize>; 2] = match x { Inst::Jump(t) => [Some(*t as usize), None], Inst::Br(_, a, b) => [Some(*a as usize), Some(*b as usize)], Inst::Ret(_) | Inst::Fault(_) => [None, None], _ => [Some(i + 1), None] };
             for t in to.into_iter().flatten() { for l in &s { again |= at[t].insert(*l); } }
         }
@@ -68,10 +69,10 @@ pub(super) fn points(parts: &[Part], change: &Change, p: &Program, past: &BTreeM
     // Una por cada función en la que se sigue, con todos los sitios por los que se puede entrar.
     let mut made: BTreeMap<F, F> = BTreeMap::new();
     for (n, part) in parts.iter().enumerate() {
-        let limit = part.types as T;
+        let limit = part.limit;
         let moved = |t: T| t < limit && moved(t);
-        for (k, f) in part.plan.slots.iter().enumerate().filter(|(_, f)| part.own.contains(f)) {
-            let func = &part.program.funcs[*f as usize];
+        for (k, f) in &part.slots {
+            let (k, func) = (*k, &*part.funcs[f]);
             let uses = func.locals.iter().any(|l| moved(l.ty));
             let cares = |l: L| { let d = &func.locals[l as usize]; d.is_ref || moved(d.ty) || d.ty < limit && out.deep[d.ty as usize] };
             if !uses && !(0..func.locals.len() as L).any(cares) { continue; }
@@ -80,14 +81,14 @@ pub(super) fn points(parts: &[Part], change: &Change, p: &Program, past: &BTreeM
             let mut places: Vec<(i64, usize, At, Vec<(L, u32, i32)>)> = vec![];
             let ends = loops(func);
             let role = |r: Role| match r { Role::Value => 0, Role::Drop => DROP, Role::Held => IDLE, Role::Into => INTO };
-            if let Some(heads) = part.plan.heads(*f) {
+            if let Some(heads) = part.heads.get(f) {
                 let need = needed(func, &heads.keys().copied().collect::<Vec<_>>());
                 for (h, given) in heads {
                     let end = ends.iter().find(|l| l.0 == *h).expect("un bucle").1;
                     places.push((*h as i64, end, At::Here, given.iter().enumerate().map(|(i, l)| (*l, if need[h].0.contains(l) { 0 } else if need[h].1.contains(l) { DROP } else { 0 }, i as i32)).collect()));
                 }
             }
-            if let Some(calls) = part.plan.calls(*f) {
+            if let Some(calls) = part.calls.get(f) {
                 for (i, given) in calls {
                     let mut z = -1;
                     let mut rows: Vec<(L, u32, i32)> = given.iter().map(|(l, r, _)| { if *r != Role::Into { z += 1; } (*l, role(*r), if *r == Role::Into { -1 } else { z }) }).collect();
@@ -109,13 +110,13 @@ pub(super) fn points(parts: &[Part], change: &Change, p: &Program, past: &BTreeM
                 places.push((-1, 0, At::Start, (0..func.params).map(|l| (l, 0, -1)).chain((t.result >= func.params).then_some((t.result, DROP, -1))).collect()));
                 places.push((DONE, 0, At::Start, vec![(t.result, 0, 0)]));
             }
-            let off = if framed { offsets(&part.program, &part.copies, *f) } else { vec![] };
+            let off = if framed { offsets(part, *f) } else { vec![] };
             let to = last(part.origin(*f));
             let mut today = func.clone();
             for x in &mut today.code { x.renumber(&|t| t, &|g| last(part.origin(g))); }
             let gone = p.funcs[to as usize].locals.iter().any(|l| moved(l.ty) && now(l.ty) != l.ty);
             let same = uses && !gone && change.aligned(&today, &p.funcs[to as usize]);
-            let halves = torn(&part.program, func, &|t| moved(t));
+            let halves = torn(part, func, &|t| moved(t));
             let temps = gathered(func);
             if uses { out.cares.push((n, k)); }
             for (h, pc, at, mut given) in places {
@@ -167,7 +168,7 @@ pub(super) fn points(parts: &[Part], change: &Change, p: &Program, past: &BTreeM
                     if !d.is_ref && halves[pc].contains(&l) { flags |= TORN; }
                     let mut o = 0;
                     if framed { o = off[l as usize].0; if off[l as usize].1 { flags |= ALIAS; } }
-                    if point.cross.is_some() && !done && to < 0 && !d.is_ref && flags & (IDLE | INTO) == 0 && closes(&part.program.types, d.ty) { point.calm.push((point.rows.len(), d.ty, d.name.clone().map_or_else(|| "tiene a medias algo que hay que cerrar".to_owned(), |n| format!("la función nueva no tiene `{n}`, y hay que cerrarlo")))); }
+                    if point.cross.is_some() && !done && to < 0 && !d.is_ref && flags & (IDLE | INTO) == 0 && closes(&part.defs, part.def(d.ty)) { point.calm.push((point.rows.len(), d.ty, d.name.clone().map_or_else(|| "tiene a medias algo que hay que cerrar".to_owned(), |n| format!("la función nueva no tiene `{n}`, y hay que cerrarlo")))); }
                     point.rows.push(Row { t: d.ty, flags, z, l, to, off: o });
                 }
                 if point.rows.is_empty() && !uses { continue; }

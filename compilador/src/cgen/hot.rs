@@ -30,7 +30,7 @@ fn acts(p: &Program, f: &Func, i: &Inst, does: &[bool]) -> bool {
         Inst::Yield(_) => f.task.is_some(),
         Inst::CallExt(_, n, _) => ["console_", "fs_", "file_", "dir_", "cli_", "time_", "mock_", "net_", "process_", "env_", "app_", "task_"].iter().any(|x| n.starts_with(x)),
         Inst::Call(_, g, _) => does[*g as usize],
-        Inst::Next(_, q) => gen_of(p, f, q).is_none_or(|g| does[g as usize]),
+        Inst::Next(_, q) => gen_of(&p.types, f.locals[q.base as usize].ty, q).is_none_or(|g| does[g as usize]),
         _ => false,
     }
 }
@@ -44,17 +44,16 @@ fn lasts(p: &Program, f: &Func, i: &Inst, long: &[bool]) -> bool {
         Inst::Poll(..) => true,
         Inst::CallExt(_, n, _) => waits(n),
         Inst::Call(_, g, _) => long[*g as usize],
-        Inst::Next(_, q) => gen_of(p, f, q).is_none_or(|g| long[g as usize]),
+        Inst::Next(_, q) => gen_of(&p.types, f.locals[q.base as usize].ty, q).is_none_or(|g| long[g as usize]),
         // C puede llamar a una closure de aquí.
         Inst::CallC(_, k, _) => p.foreign[*k as usize].params.iter().any(|(_, t)| matches!(p.types[*t as usize], TyDef::Closure { func, .. } if long[func as usize])),
         _ => false,
     }
 }
 /// De qué función es el generador de `q`, si se ve.
-fn gen_of(p: &Program, f: &Func, q: &Place) -> Option<F> {
-    let mut t = f.locals[q.base as usize].ty;
-    for x in &q.proj { t = match (x, &p.types[t as usize]) { (Proj::Field(i), TyDef::Struct { fields, .. }) => fields[*i as usize].1, (Proj::Payload(v, i), TyDef::Enum { variants, .. }) => variants[*v as usize].1[*i as usize], _ => return None }; }
-    if let TyDef::Gen { func, .. } = p.types[t as usize] { Some(func) } else { None }
+fn gen_of(types: &[TyDef], mut t: T, q: &Place) -> Option<F> {
+    for x in &q.proj { t = match (x, &types[t as usize]) { (Proj::Field(i), TyDef::Struct { fields, .. }) => fields[*i as usize].1, (Proj::Payload(v, i), TyDef::Enum { variants, .. }) => variants[*v as usize].1[*i as usize], _ => return None }; }
+    if let TyDef::Gen { func, .. } = types[t as usize] { Some(func) } else { None }
 }
 
 impl Plan {
@@ -93,8 +92,6 @@ impl Plan {
         }
         Plan { slots, at, heads, calls, long }
     }
-    pub(super) fn heads(&self, f: F) -> Option<&HashMap<usize, Vec<L>>> { self.heads.get(&f) }
-    pub(super) fn calls(&self, f: F) -> Option<&BTreeMap<usize, Given>> { self.calls.get(&f) }
     pub(super) fn slot(&self, f: F) -> usize { self.at[&f] }
     /// ¿Puede tardar una llamada a `f`?
     pub fn long(&self, f: F) -> bool { self.long[f as usize] }
@@ -346,28 +343,65 @@ fn runs(p: &Program, plan: &Plan, has: &dyn Fn(F) -> bool) -> String {
 /// Lo que declara el sitio de `f`.
 pub(super) fn slot(p: &Program, f: F, how: &str) -> String { format!("{how}nx_hot_slot NX_SLOT({});\n", Gen::new(p).fname(f)) }
 
-/// Una parte del programa en marcha: el ejecutable o lo que trajo un cambio. Sus funciones son las del programa que había entonces, y detrás, las que
-/// se escribieron para seguir en un bucle.
-pub struct Part { pub(super) program: Arc<Program>, pub(super) plan: Arc<Plan>, /** De esas de detrás: de cuál son copia. */ of: HashMap<F, F>, /** Las que de verdad lleva. */ pub(super) own: HashSet<F>, pub(super) copies: Copies, /** Cuántos tipos son del programa; los de detrás, de esas copias. */ pub(super) types: usize }
+/// Una parte del programa en marcha: el ejecutable o lo que trajo un cambio. De cada una se guarda solo lo que lleva, porque un programa que se está
+/// escribiendo cambia cientos de veces. Sus funciones y sus tipos tienen el número del programa que había entonces, y detrás van las funciones que se
+/// escribieron para seguir en un bucle, con sus tipos.
+pub struct Part {
+    /** Con las que llaman, aunque no hayan hecho falta: el valor de una constante, por ejemplo, ya está puesto. */ pub(super) funcs: BTreeMap<F, Arc<Func>>,
+    /** Las que lleva y tienen sitio, y cuál. */ pub(super) slots: Vec<(usize, F)>, pub(super) heads: HashMap<F, HashMap<usize, Vec<L>>>, pub(super) calls: HashMap<F, BTreeMap<usize, Given>>,
+    /** De las de detrás: de cuál son copia. */ of: HashMap<F, F>, pub(super) copies: Copies,
+    /** Cuántos tipos son del programa; los de detrás, de esas copias. */ pub(super) limit: T, /** Los que usan sus funciones, con otro número: el que dice `small`. */ pub(super) defs: Vec<TyDef>, small: HashMap<T, T>,
+}
+/// Lo mismo, salvo en qué línea está escrito.
+fn like(a: &Func, b: &Func) -> bool {
+    (a.params, a.ret, a.generator, a.task) == (b.params, b.ret, b.generator, b.task) && a.code == b.code
+        && a.locals.len() == b.locals.len() && a.locals.iter().zip(&b.locals).all(|(x, y)| (x.ty, x.is_ref, &x.name) == (y.ty, y.is_ref, &y.name))
+}
 impl Part {
+    /// `has`: si la lleva. Las que ya están en otra de `before` no se guardan dos veces.
+    fn new(all: &Program, limit: usize, plan: &Plan, before: &[Part], has: &dyn Fn(F) -> bool, of: HashMap<F, F>, copies: &Copies) -> Part {
+        let mut funcs: BTreeMap<F, Arc<Func>> = BTreeMap::new();
+        let mut todo: Vec<F> = (0..all.funcs.len() as F).filter(|f| has(*f)).collect();
+        while let Some(i) = todo.pop() {
+            if funcs.contains_key(&i) { continue; }
+            let f = &all.funcs[i as usize];
+            todo.extend(f.code.iter().filter_map(|x| if let Inst::Call(_, g, _) | Inst::Static(_, g) = x { Some(*g) } else { None }));
+            let known = before.iter().rev().find_map(|p| p.funcs.get(&i)).filter(|g| like(g, f)).cloned();
+            funcs.insert(i, known.unwrap_or_else(|| { let mut f = f.clone(); f.locs = vec![]; f.into() }));
+        }
+        let (mut defs, mut small, mut todo): (Vec<TyDef>, HashMap<T, T>, Vec<T>) = Default::default();
+        let mut put = |t: T, todo: &mut Vec<T>| *small.entry(t).or_insert_with(|| { todo.push(t); todo.len() as T - 1 });
+        for f in funcs.values() { for l in &f.locals { put(l.ty, &mut todo); } }
+        while let Some(t) = todo.get(defs.len()).copied() {
+            let mut d = all.types[t as usize].clone();
+            crate::hot::parts(&mut d, &mut |x| *x = put(*x, &mut todo));
+            defs.push(d);
+        }
+        Part {
+            slots: plan.slots.iter().copied().enumerate().filter(|x| has(x.1)).collect(),
+            heads: plan.heads.iter().filter(|x| has(*x.0)).map(|(f, h)| (*f, h.clone())).collect(), calls: plan.calls.iter().filter(|x| has(*x.0)).map(|(f, c)| (*f, c.clone())).collect(),
+            copies: copies.iter().filter(|x| has(*x.0)).map(|(f, c)| (*f, c.clone())).collect(), of, limit: limit as T, defs, small, funcs,
+        }
+    }
     pub(super) fn origin(&self, f: F) -> F { self.of.get(&f).copied().unwrap_or(f) }
+    /// El número en `defs` de un tipo de los locales de sus funciones.
+    pub(super) fn def(&self, t: T) -> T { self.small[&t] }
     /// Las funciones que ya no son lo que hacen: porque han cambiado, o porque llaman a una así que no tiene sitio donde mirarlo.
-    fn stale(&self, past: &BTreeMap<F, F>) -> Vec<bool> {
-        let p = &*self.program;
-        let mut old: Vec<bool> = (0..p.funcs.len()).map(|f| past.contains_key(&self.origin(f as F))).collect();
-        let looks = |g: F| self.plan.at.contains_key(&g);
+    fn stale(&self, past: &BTreeMap<F, F>) -> HashSet<F> {
+        let mut old: HashSet<F> = self.funcs.keys().copied().filter(|f| past.contains_key(&self.origin(*f))).collect();
+        let looks: HashSet<F> = self.slots.iter().map(|x| x.1).collect();
         loop {
             let mut again = false;
-            for (i, f) in p.funcs.iter().enumerate() {
-                if old[i] { continue; }
+            for (i, f) in &self.funcs {
+                if old.contains(i) { continue; }
                 let bad = |x: &Inst| match x {
-                    Inst::Call(_, g, _) => old[*g as usize] && !looks(*g),
-                    Inst::Static(_, g) => old[*g as usize],
-                    Inst::MakeGen(l, _) => matches!(p.types[f.locals[*l as usize].ty as usize], TyDef::Gen { func, .. } if old[func as usize]),
-                    Inst::Next(_, q) => gen_of(p, f, q).is_some_and(|g| old[g as usize]),
+                    Inst::Call(_, g, _) => old.contains(g) && !looks.contains(g),
+                    Inst::Static(_, g) => old.contains(g),
+                    Inst::MakeGen(l, _) => matches!(self.defs[self.def(f.locals[*l as usize].ty) as usize], TyDef::Gen { func, .. } if old.contains(&func)),
+                    Inst::Next(_, q) => gen_of(&self.defs, self.def(f.locals[q.base as usize].ty), q).is_some_and(|g| old.contains(&g)),
                     _ => false,
                 };
-                if f.code.iter().any(bad) { old[i] = true; again = true; }
+                if f.code.iter().any(bad) { old.insert(*i); again = true; }
             }
             if !again { return old; }
         }
@@ -411,9 +445,9 @@ pub(super) fn copy(all: &mut Program, f: F, at: Option<usize>) -> F {
 
 impl Session {
     /// El programa de un ejecutable, que se construyó con el mismo.
-    pub fn new(p: Arc<Program>) -> Session {
-        let pieces = pieces(&p, Start::Main, &[], false, None);
-        Session { externs: pieces.externs.iter().cloned().collect(), symbols: symbols(&p).into_keys().collect(), threads: !pieces.threads().is_empty(), parts: vec![Part { plan: Plan::new(&p).into(), own: (0..p.funcs.len() as F).collect(), types: p.types.len(), program: p, of: HashMap::new(), copies: HashMap::new() }] }
+    pub fn new(p: &Program) -> Session {
+        let pieces = pieces(p, Start::Main, &[], false, None);
+        Session { externs: pieces.externs.iter().cloned().collect(), symbols: symbols(p).into_keys().collect(), threads: !pieces.threads().is_empty(), parts: vec![Part::new(p, p.types.len(), &Plan::new(p), &[], &|_| true, HashMap::new(), &HashMap::new())] }
     }
     /// Ya está cargada.
     pub fn loaded(&mut self, part: Part) { self.parts.push(part); }
@@ -430,11 +464,11 @@ impl Session {
         let mut seen: HashMap<(F, usize, Vec<(usize, L)>), F> = HashMap::new();
         for (n, part) in self.parts.iter().enumerate() {
             let old = part.stale(past);
-            for (k, f) in part.plan.slots.iter().enumerate().filter(|(_, f)| old[**f as usize] && part.own.contains(f)) {
-                let (func, to) = (&part.program.funcs[*f as usize], last(part.origin(*f)));
+            for (k, f) in part.slots.iter().filter(|x| old.contains(&x.1)) {
+                let (func, to) = (&part.funcs[f], last(part.origin(*f)));
                 let mut ways = vec![];
                 // Una que tiene valores de los que cambian no sigue así: pasa con ellos, o no pasa nada.
-                let moved = |t: T| types.is_some_and(|c| (t as usize) < part.types && c.touched.get(t as usize) == Some(&true));
+                let moved = |t: T| types.is_some_and(|c| t < part.limit && c.touched.get(t as usize) == Some(&true));
                 let whole = func.locals.iter().any(|l| moved(l.ty));
                 // Muchos cambios dejan muchas versiones en marcha, y casi todas siguen en el mismo sitio y con lo mismo.
                 let mut make = |at: usize, pairs: Vec<(usize, L)>| { if let Some(g) = seen.get(&(to, at, pairs.clone())) { return *g; } let g = copy(&mut all, to, Some(at)); of.insert(g, to); if let Some(c) = all.funcs[g as usize].task.and_then(|t| t.closer) { of.insert(c, c); } seen.insert((to, at, pairs.clone()), g); copies.insert(g, Copy { from: pairs, into: None, apart: false }); g };
@@ -443,9 +477,9 @@ impl Session {
                     let pairs = (0..func.params).chain([b.result]).enumerate().collect();
                     ways.push((-1, given, Ok(make(0, pairs))));
                 }
-                if !whole && let Some(heads) = part.plan.heads.get(f) {
+                if !whole && let Some(heads) = part.heads.get(f) {
                     let sure = sure(func, &heads.keys().copied().collect::<Vec<_>>());
-                    let mut today = func.clone();
+                    let mut today = Func::clone(func);
                     // A quién llama, visto desde hoy: así se sabe si lo de antes del bucle es lo mismo.
                     for x in &mut today.code { x.renumber(&|t| t, &|g| last(part.origin(g))); }
                     let found = entries(&today, &p.funcs[to as usize]);
@@ -459,7 +493,7 @@ impl Session {
                         ways.push((*h as i64, given.clone(), way));
                     }
                 }
-                links.push(Link { part: n, slot: k, old: func, to, ways });
+                links.push(Link { part: n, slot: *k, old: &**func, to, ways });
             }
         }
         let points = types.map(|c| super::alive::points(&self.parts, c, p, past, &mut all, &mut copies, &mut of));
@@ -568,9 +602,9 @@ impl Session {
         out += &pieces.files.replace("nx_files[]", "nx_names[]");
         let take: String = lent.iter().map(|(i, k)| format!("*(void**)&nxh_{}=h->ext[{k}];", &externs[*i][3..])).chain(outside.iter().map(|(name, k)| format!("*(void**)&{name}=h->ext[{k}];"))).collect();
         let _ = writeln!(out, "static const nx_hot_gen nx_gen={{nx_names,{{nx_hot_all,nx_hot_mine}},nx_links,{},{}}};\nNX_EXPORT const nx_hot_gen* nx_hot_begin(const nx_hot_host* h){{nx_host=h;nx_files=nx_names;{take}return &nx_gen;}}", links.len(), if points.is_some() { "na_change" } else { "0" });
-        let own = need.iter().filter_map(|id| if let Id::Func(i) = id && *i < all.funcs.len() { Some(*i as F) } else { None }).collect();
-        drop(split);
-        Ok(Some((out, Part { types: p.types.len(), program: Arc::new(all), plan, of, own, copies })))
+        let has: Vec<bool> = (0..all.funcs.len()).map(|i| need.contains(&Id::Func(i))).collect();
+        let part = Part::new(&all, p.types.len(), &plan, &self.parts, &|f| has[f as usize], of, &copies);
+        Ok(Some((out, part)))
     }
 }
 
