@@ -187,6 +187,48 @@ fn build_units(units: &[String], options: &Options) -> Result<(), String> {
     match all(true) { Ok(m) => { let f = files(&m); finish(&compiler, folder, &f, options, &code) } Err(text) => Err(rejected(&compiler, folder.keep().join("parte*.c"), &text)) }
 }
 
+/// Las opciones de lo que se cambia en marcha: el ejecutable y sus bibliotecas comparten la memoria de C.
+fn hot_flags(c: &Compiler) -> Vec<&'static str> {
+    let o = Options { debug: true, ..Default::default() };
+    let mut v: Vec<_> = flags(c.style, &o).into_iter().map(|f| if f == "/MT" { "/MD" } else { f }).collect();
+    if c.style == Style::Gnu { v.push(if cfg!(windows) { "-fms-runtime-lib=dll" } else { "-fPIC" }); }
+    v
+}
+fn hot_run(compiler: &Compiler, mut command: Command, code: &Path) -> Result<(), String> {
+    let out = command.output().map_err(|e| format!("no puedo ejecutar {}: {e}", compiler.program.display()))?;
+    if out.status.success() { Ok(()) } else { Err(rejected(compiler, code.into(), &String::from_utf8_lossy(&[out.stdout, out.stderr].concat()))) }
+}
+/// El ejecutable de `cgen/hot.rs`, en `dir/programa`.
+pub fn hot_host(units: &[String; 2], dir: &Path, options: &Options) -> Result<(), String> {
+    let compiler = find(options.cc.as_deref()).ok_or(NO_COMPILER)?;
+    let files = [dir.join("programa0.c"), dir.join("programa1.c")];
+    for (f, u) in files.iter().zip(units) { std::fs::write(f, u).map_err(|e| format!("no puedo escribir {}: {e}", f.display()))?; }
+    let made = dir.join("programa").with_extension(std::env::consts::EXE_EXTENSION);
+    let mut c = compiler.command(dir);
+    c.args(hot_flags(&compiler)).args(&files);
+    match compiler.style {
+        Style::Gnu => { c.arg("-o").arg(&made).args(if cfg!(windows) { &["-lws2_32", "-Wl,-implib:programa.lib"][..] } else { &["-rdynamic", "-pthread", "-ldl", "-lm"] }); }
+        Style::Msvc => { c.arg("/MP").arg(format!("/Fe{}", made.display())).args(["/link", "/IMPLIB:programa.lib"]); }
+    }
+    c.args(&options.extra);
+    hot_run(&compiler, c, &files[1])
+}
+/// La biblioteca de un cambio. Da dónde está.
+pub fn hot_library(code: &str, dir: &Path, name: &str, options: &Options) -> Result<PathBuf, String> {
+    let compiler = find(options.cc.as_deref()).ok_or(NO_COMPILER)?;
+    let source = dir.join(format!("{name}.c"));
+    std::fs::write(&source, code).map_err(|e| format!("no puedo escribir {}: {e}", source.display()))?;
+    let made = dir.join(format!("{name}.{}", std::env::consts::DLL_EXTENSION));
+    let mut c = compiler.command(dir);
+    c.args(hot_flags(&compiler));
+    match compiler.style {
+        Style::Gnu => { c.arg("-shared").arg(&source).arg("-o").arg(&made).args(if cfg!(windows) { &["programa.lib"][..] } else { &[] }); }
+        Style::Msvc => { c.arg("/LD").arg(&source).arg(format!("/Fe{}", made.display())).args(["/link", "programa.lib"]); }
+    }
+    hot_run(&compiler, c, &source)?;
+    Ok(made)
+}
+
 fn rejected(compiler: &Compiler, code: PathBuf, text: &str) -> String {
     format!("el compilador de C ({}) rechazó el código generado; es un error de Nexo. El código está en {}\n{text}", compiler.program.display(), code.display())
 }

@@ -57,38 +57,89 @@ impl Hot {
         let e = s.next.take()?;
         (s.done, s.why) = (e.id, None);
         self.ready.store(false, Relaxed);
-        self.say("applied", &format!("recarga hecha: {}", e.names.join(", ")), &[("functions", list(&e.names))]);
+        self.applied(&e);
         Some(e)
     }
+    fn applied(&self, e: &Edit) { self.say("applied", &format!("recarga hecha: {}", e.names.join(", ")), &[("functions", list(&e.names))]); }
     fn say(&self, status: &str, text: &str, more: &[(&str, String)]) {
         if !self.json { eprintln!("{text}"); return; }
         let more: String = more.iter().map(|(k, v)| format!(",{}:{v}", quote(k))).collect();
         eprintln!("{{\"reload\":{},\"message\":{}{more}}}", quote(status), quote(text));
     }
 }
+/// Por qué no entra un cambio mientras esa función esté en marcha.
+pub fn waits(g: &Func, entries: &Entries) -> String {
+    let name = crate::interp::short_name(&g.name);
+    let name = if name.starts_with("closure#") { "una closure".to_owned() } else { format!("`{name}`") };
+    match entries.values().find_map(|x| x.as_ref().err()) {
+        Some(why) => format!("{name} está en marcha, y {why}"),
+        None if entries.is_empty() => format!("{name} está en marcha y tiene que acabar"),
+        None => format!("{name} está en marcha, y no ha llegado al final de una vuelta de su bucle"),
+    }
+}
+pub fn stopped(g: &Func) -> String { format!("hay una llamada a `{}` a medias, parada en un `await` o en un `yield`", crate::interp::short_name(&g.name)) }
+
+/// Un ejecutable en marcha que carga cada cambio como una biblioteca. Hablan por dos archivos de una carpeta temporal.
+pub struct Native { dir: crate::toolchain::Workspace, options: crate::toolchain::Options, read: usize }
+impl Native {
+    /// Construye el ejecutable de un programa ya preparado (`prepare`).
+    pub fn new(p: &Program, options: crate::toolchain::Options) -> Result<Self, String> {
+        let dir = crate::toolchain::Workspace::new()?;
+        crate::toolchain::hot_host(&crate::cgen::hot::host(p)?, dir.path(), &options)?;
+        std::fs::write(dir.path().join("dice"), "").map_err(|e| e.to_string())?;
+        Ok(Native { dir, options, read: 0 })
+    }
+    /// La orden que lo ejecuta.
+    pub fn command(&self) -> std::process::Command {
+        let d = self.dir.path();
+        let mut c = std::process::Command::new(d.join("programa").with_extension(std::env::consts::EXE_EXTENSION));
+        c.env("NEXO_HOT_IN", d.join("cambio")).env("NEXO_HOT_OUT", d.join("dice"));
+        c
+    }
+    pub fn folder(&self) -> PathBuf { self.dir.path().into() }
+    fn send(&mut self, base: &Program, e: &Edit, on: u64) -> Result<(), String> {
+        let code = crate::cgen::hot::library(&e.program, &crate::cgen::hot::Change { old: base, changed: &e.changed }, e.id, on)?;
+        let made = crate::toolchain::hot_library(&code, self.dir.path(), &format!("cambio{}", e.id), &self.options)?;
+        self.write(&made.to_string_lossy());
+        Ok(())
+    }
+    fn write(&mut self, line: &str) { let _ = std::fs::write(self.dir.path().join("cambio"), format!("{line}\n")); }
+    /// Las líneas nuevas: qué, con qué cambio, en qué función y por qué.
+    fn heard(&mut self) -> Vec<(char, u64, F, String)> {
+        let all = std::fs::read(self.dir.path().join("dice")).unwrap_or_default();
+        let new = &all[self.read.min(all.len())..];
+        let end = new.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+        self.read += end;
+        String::from_utf8_lossy(&new[..end]).lines().filter_map(|l| { let mut w = l.splitn(4, ' '); Some((w.next()?.chars().next()?, w.next()?.parse().ok()?, w.next()?.parse().ok()?, w.next().unwrap_or("").to_owned())) }).collect()
+    }
+}
 fn list(names: &[String]) -> String { format!("[{}]", names.iter().map(|n| quote(n)).collect::<Vec<_>>().join(",")) }
 
 /// Pone en marcha el hilo que mira los archivos de `p`. `load` vuelve a compilar.
-pub fn watch(p: &Program, json: bool, load: impl Fn() -> Result<Program, crate::check::Rejected> + Send + 'static) -> Arc<Hot> {
+pub fn watch(p: &Program, json: bool, native: Option<Native>, load: impl Fn() -> Result<Program, crate::check::Rejected> + Send + 'static) -> Arc<Hot> {
     let hot = Arc::new(Hot { ready: AtomicBool::new(false), state: Mutex::default(), json });
     let (h, base) = (hot.clone(), p.clone());
-    std::thread::Builder::new().stack_size(1 << 30).spawn(move || Watcher { hot: h, base, sent: None, last: 0 }.run(&load)).expect("no se pudo crear el hilo de la recarga");
+    std::thread::Builder::new().stack_size(1 << 30).spawn(move || Watcher { hot: h, files: base.files.clone(), base, sent: None, last: 0, native, done: 0 }.run(&load)).expect("no se pudo crear el hilo de la recarga");
     hot
 }
 
-struct Watcher { hot: Arc<Hot>, /** Lo que está en marcha. */ base: Program, sent: Option<(u64, Program)>, last: u64 }
+type Files = Vec<(String, String)>;
+struct Watcher { hot: Arc<Hot>, /** Lo que está en marcha, y sus archivos: los del programa unido llevan además los de antes. */ base: Program, files: Files, sent: Option<(u64, Program, Files)>, last: u64, native: Option<Native>, /** El número del cambio que está puesto. */ done: u64 }
 impl Watcher {
     fn run(mut self, load: &dyn Fn() -> Result<Program, crate::check::Rejected>) {
         let mut seen: BTreeMap<PathBuf, u64> = self.base.files.iter().filter(|f| ours(&f.0)).map(|(n, t)| (n.into(), print(t.as_bytes()))).collect();
         loop {
             std::thread::sleep(Duration::from_millis(60));
+            let mut late = self.listen();
             self.remind();
             let read = |seen: &BTreeMap<PathBuf, u64>| -> Option<BTreeMap<PathBuf, u64>> { seen.keys().map(|p| Some((p.clone(), print(without_mark(&std::fs::read(p).ok()?))))).collect() };
             let Some(now) = read(&seen) else { continue };
-            if now == seen { continue; }
+            if now == seen && !late { continue; }
             // Un editor puede escribir en varias veces, y un cambio, tocar varios archivos.
             std::thread::sleep(Duration::from_millis(40));
             if read(&seen).as_ref() != Some(&now) { continue; }
+            late |= self.listen();
+            let _ = late;
             seen = now;
             let new = load();
             if let Ok(p) = &new { seen = p.files.iter().filter(|f| ours(&f.0)).map(|(n, t)| (n.into(), print(t.as_bytes()))).collect(); }
@@ -97,11 +148,13 @@ impl Watcher {
     }
     /// Lo que ya está puesto pasa a ser la base; lo que aún no lo está se retira, porque hay algo más nuevo.
     fn settle(&mut self) {
+        self.listen();
         let mut s = self.hot.state();
+        if s.next.is_some() && let Some(n) = &mut self.native { n.write(&format!("- {}", self.last)); }
         s.next = None;
         self.hot.ready.store(false, Relaxed);
         (s.why, s.told) = (None, false);
-        if let Some((id, p)) = self.sent.take() && s.done == id { self.base = p; }
+        if let Some((id, p, files)) = self.sent.take() && s.done == id { (self.base, self.files) = (p, files); }
     }
     fn offer(&mut self, new: Result<Program, crate::check::Rejected>) {
         self.settle();
@@ -113,7 +166,7 @@ impl Watcher {
             }
         };
         if !new.foreign.is_empty() { return self.hot.say("restart", "recarga: usa una librería de C; reinicia el programa", &[]); }
-        let refusals = refusals(&self.base.files, &new.files);
+        let refusals = refusals(&self.files, &new.files);
         if let Some(first) = refusals.first() {
             let mut fields: Vec<_> = refusals.iter().map(|r| r.field.to_owned()).collect();
             fields.sort();
@@ -123,12 +176,43 @@ impl Watcher {
             let all: Vec<_> = refusals.iter().map(|r| format!("{{\"cause\":{},\"name\":{},\"message\":{}}}", quote(r.cause), quote(&r.name), quote(&r.text))).collect();
             return self.hot.say("restart", &text, &[("code", quote("NX-E1701")), ("cause", quote(first.cause)), ("changed_fields", list(&fields)), ("changes", format!("[{}]", all.join(",")))]);
         }
+        let files = new.files.clone();
         let (program, changed, names) = merge(&self.base, new);
-        if names.is_empty() { self.base = program; return self.hot.say("unchanged", "recarga: nada que cambiar en lo que se ejecuta", &[]); }
+        if names.is_empty() { if self.native.is_none() { (self.base, self.files) = (program, files); } return self.hot.say("unchanged", "recarga: nada que cambiar en lo que se ejecuta", &[]); }
         self.last += 1;
-        self.sent = Some((self.last, program.clone()));
-        self.hot.state().next = Some(Edit { id: self.last, program: Box::new(program), changed, names, since: Instant::now() });
+        self.sent = Some((self.last, program.clone(), files));
+        let edit = Edit { id: self.last, program: Box::new(program), changed, names, since: Instant::now() };
+        if let Some(n) = &mut self.native {
+            if let Err(e) = n.send(&self.base, &edit, self.done) { self.sent = None; return self.hot.say("failed", &format!("recarga: {e}"), &[]); }
+            self.hot.state().next = Some(Edit { since: Instant::now(), ..edit });
+            return;
+        }
+        self.hot.state().next = Some(edit);
         self.hot.ready.store(true, Release);
+    }
+    /// Lo que ha dicho el ejecutable. `true`: el último cambio se hizo sobre algo que ya no está puesto, y hay que repetirlo.
+    fn listen(&mut self) -> bool {
+        let Some(n) = &mut self.native else { return false };
+        let mut late = false;
+        for (what, id, f, text) in n.heard() {
+            let mut s = self.hot.state();
+            match what {
+                'a' => {
+                    self.done = id;
+                    if s.next.as_ref().is_some_and(|e| e.id == id) { let e = s.next.take().unwrap(); (s.done, s.why) = (id, None); self.hot.applied(&e); }
+                    if let Some((i, p, files)) = self.sent.take_if(|x| x.0 == id) { s.done = i; (self.base, self.files) = (p, files); }
+                }
+                's' => late |= id == self.last,
+                'e' => { s.next = None; self.hot.say("failed", &format!("recarga: no se pudo cargar el cambio: {text}"), &[]); }
+                _ => if let Some(e) = s.next.as_ref().filter(|e| e.id == id && e.changed.contains_key(&f)) {
+                    let g = &self.base.funcs[f as usize];
+                    let why = if what == 'w' { format!("`{}` está en marcha, y {text}", crate::interp::short_name(&g.name)) }
+                        else if g.generator.is_some() && e.changed[&f].values().all(Result::is_ok) { stopped(g) } else { waits(g, &e.changed[&f]) };
+                    s.why = Some((why, what == 'w'));
+                },
+            }
+        }
+        late
     }
     /// Dice una vez que un cambio sigue esperando, y a qué.
     fn remind(&mut self) {
@@ -382,13 +466,13 @@ pub fn merge(old: &Program, mut new: Program) -> (Program, HashMap<F, Entries>, 
     let mut fresh = vec![];
     let ty: Vec<T> = nc.iter().enumerate().map(|(i, c)| *first.entry(*c).or_insert_with(|| { fresh.push(i); (types.len() + fresh.len() - 1) as T })).collect();
     // Funciones: el mismo nombre y la misma forma.
-    let shape = |p: &Program, f: &Func, ty: &dyn Fn(T) -> T| (f.params, ty(f.ret), f.generator.map(ty), f.task.is_some(), f.locals[..f.params as usize].iter().map(|l| (ty(l.ty), l.is_ref)).collect::<Vec<_>>(), p.threads);
+    let shape = |f: &Func, ty: &dyn Fn(T) -> T| (f.params, ty(f.ret), f.generator.map(ty), f.task.is_some(), f.locals[..f.params as usize].iter().map(|l| (ty(l.ty), l.is_ref)).collect::<Vec<_>>());
     // El primero de su clase, que es al que van los del programa nuevo.
     let same = |t: T| first[&oc[t as usize]];
     let mut at: HashMap<_, std::collections::VecDeque<F>> = HashMap::new();
-    for (i, f) in old.funcs.iter().enumerate() { at.entry((ok[i].as_str(), shape(old, f, &same))).or_default().push_back(i as F); }
+    for (i, f) in old.funcs.iter().enumerate() { at.entry((ok[i].as_str(), shape(f, &same))).or_default().push_back(i as F); }
     let mut count = old.funcs.len();
-    let fun: Vec<F> = new.funcs.iter().enumerate().map(|(i, f)| at.get_mut(&(nk[i].as_str(), shape(&new, f, &|t| ty[t as usize]))).and_then(|q| q.pop_front()).unwrap_or_else(|| { count += 1; count as F - 1 })).collect();
+    let fun: Vec<F> = new.funcs.iter().enumerate().map(|(i, f)| at.get_mut(&(nk[i].as_str(), shape(f, &|t| ty[t as usize]))).and_then(|q| q.pop_front()).unwrap_or_else(|| { count += 1; count as F - 1 })).collect();
     let (t, f) = (|x: T| ty[x as usize], |x: F| fun[x as usize]);
     for i in fresh {
         let mut d = new.types[i].clone();
@@ -424,19 +508,51 @@ pub fn merge(old: &Program, mut new: Program) -> (Program, HashMap<F, Entries>, 
     // Quien mira una lista constante la tiene prestada mientras está en marcha.
     let users: Vec<F> = funcs.iter().enumerate().filter(|(i, g)| !changed.contains_key(&(*i as F)) && *i < old.funcs.len() && g.as_ref().is_some_and(|g| g.code.iter().any(|x| matches!(x, Inst::Static(_, c) if changed.contains_key(c))))).map(|(i, _)| i as F).collect();
     for u in users { let e = align(&old.funcs[u as usize], funcs[u as usize].as_mut().unwrap(), &types, &same); changed.insert(u, e); }
-    // Las que ya no están pueden seguir en una closure o en un generador.
-    let mut files = std::mem::take(&mut new.files);
+    // Cada archivo conserva su número: está dentro de lo ya compilado. Las funciones que ya no están pueden seguir en una closure o en
+    // un generador, y se quedan con el texto en que se escribieron.
+    let mut files = old.files.clone();
+    let home: Vec<u32> = new.files.iter().map(|(n, t)| {
+        let i = files.iter().position(|f| f.0 == *n).unwrap_or_else(|| { files.push((n.clone(), String::new())); files.len() - 1 });
+        files[i].1.clone_from(t);
+        i as u32
+    }).collect();
     let mut moved: HashMap<u32, u32> = HashMap::new();
-    let funcs = funcs.into_iter().enumerate().map(|(i, g)| g.unwrap_or_else(|| {
-        let mut g = old.funcs[i].clone();
-        for l in &mut g.locs { l.file = *moved.entry(l.file).or_insert_with(|| { files.push(old.files[l.file as usize].clone()); files.len() as u32 - 1 }); }
-        g
-    })).collect();
+    let funcs = funcs.into_iter().enumerate().map(|(i, g)| match g {
+        Some(mut g) => { for l in &mut g.locs { l.file = home[l.file as usize]; } g }
+        None => {
+            let mut g = old.funcs[i].clone();
+            for l in &mut g.locs {
+                if files[l.file as usize].1 == old.files[l.file as usize].1 { continue; }
+                l.file = *moved.entry(l.file).or_insert_with(|| { files.push(old.files[l.file as usize].clone()); files.len() as u32 - 1 });
+            }
+            g
+        }
+    }).collect();
     names.sort();
     names.dedup();
     // Una constante pequeña no cambia ninguna función propia si nadie la usa; una closure cambia a quien la crea.
     if names.len() > 1 { names.retain(|n| n != "una closure"); }
     (Program { types, funcs, main: f(new.main), report: f(new.report), foreign: vec![], links: new.links, files, threads: false }, changed, names)
+}
+
+/// Si soltar un valor de este tipo puede hacer algo más que devolver memoria.
+pub fn closes(types: &[TyDef], t: T) -> bool {
+    fn go(types: &[TyDef], t: T, seen: &mut HashSet<T>) -> bool {
+        if !seen.insert(t) { return false; }
+        match &types[t as usize] {
+            TyDef::Resource(_) | TyDef::Gen { .. } | TyDef::Future(_) | TyDef::Held(_) | TyDef::Region | TyDef::Handle { .. } | TyDef::Struct { close: true, .. } | TyDef::Enum { close: true, .. } => true,
+            // Lo que otra closure o una vista mira no es suyo.
+            TyDef::Closure { caps, .. } => caps.iter().any(|c| c.1 == CapMode::Own && go(types, c.2, seen)),
+            TyDef::Slice(_) => false,
+            d => { let mut any = false; parts(&mut d.clone(), &mut |t| any |= go(types, *t, seen)); any }
+        }
+    }
+    go(types, t, &mut HashSet::new())
+}
+/// Un programa que se va a cambiar en marcha: en un hilo, y con el marco de cada llamada `async` aparte, porque puede crecer.
+pub fn prepare(p: &mut Program) {
+    p.threads = false;
+    for f in &mut p.funcs { for i in &mut f.code { if let Inst::MakeFuture(.., k) = i { *k = None; } } }
 }
 
 // ---- Pasar de un bucle al mismo bucle ----

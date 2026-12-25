@@ -107,7 +107,7 @@ impl Homes {
 
 impl Tasks {
     pub fn on(home: i64, homes: Arc<Homes>, start: Instant) -> Self {
-        Self { slots: vec![], free: vec![], levels: vec![], quits: VecDeque::new(), start, home, homes, shaker: None, last: (0, String::new()), exit: (1, false) }
+        Self { solo: false, slots: vec![], free: vec![], levels: vec![], quits: VecDeque::new(), start, home, homes, shaker: None, last: (0, String::new()), exit: (1, false) }
     }
     /// El mismo reparto, visto desde el hilo `home`.
     pub fn child(&self, home: i64) -> Self { Self::on(home, self.homes.clone(), self.start) }

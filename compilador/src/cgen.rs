@@ -937,7 +937,7 @@ impl<'p> Gen<'p> {
             for (i, ins) in func.code.iter().enumerate() {
                 if live[i] && matches!(ins, Inst::Yield(_)) { let _ = write!(out, "case {}:goto Y{i};", i + 1); }
             }
-            out.push_str("default:return 0;}\n");
+            out.push_str(if func.generator.is_some() { "default:return 0;}\n" } else { "default:NX_UNREACHABLE();}\n" });
         }
         let mut skip = 0;
         for (i, ins) in func.code.iter().enumerate() {

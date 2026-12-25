@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering::{Relaxed, Re
 use crate::ir::*;
 use crate::raw::Block;
 use crate::tasks::Failure;
-use crate::hot::{Edit, Entry, Hot, SPARE};
+use crate::hot::{self, Edit, Entry, Hot, SPARE};
 use crate::rt::{self, Ext, Host};
 use crate::share::{self, Rc};
 
@@ -992,25 +992,25 @@ impl<'p, 'h> Machine<'p, 'h> {
     /// no se ha hecho o el destino de un salto.
     #[cold]
     #[inline(never)]
-    fn reload(&mut self, hot: &Hot, f: &mut Frame, pc: usize, stack: &[Frame]) -> bool {
+    fn reload(&mut self, state: &Hot, f: &mut Frame, pc: usize, stack: &[Frame]) -> bool {
         // Lo que lo impide sigue ahí debajo.
         if self.blocked.is_some_and(|d| stack.len() > d) { return false; }
         let mut entry = None;
         let mut blocked = None;
-        let edit = hot.take(|e| {
+        let edit = state.take(|e| {
             if let Some(d) = stack.iter().position(|s| e.changed.contains_key(&s.func)) {
                 blocked = Some(d);
-                return Err((self.waits(e, stack[d].func), false));
+                return Err((hot::waits(&self.p.funcs[stack[d].func as usize], &e.changed[&stack[d].func]), false));
             }
             if let Some(entries) = e.changed.get(&f.func) {
                 match entries.get(&pc).filter(|_| matches!(self.p.funcs[f.func as usize].code[f.pc - 1], Inst::Jump(_))) {
                     Some(Ok(x)) => { self.crosses(e, f, x).map_err(|w| (format!("`{}` está en marcha, y {w}", short_name(&self.p.funcs[f.func as usize].name)), true))?; entry = Some(x.clone()); }
-                    _ => return Err((self.waits(e, f.func), false)),
+                    _ => return Err((hot::waits(&self.p.funcs[f.func as usize], &e.changed[&f.func]), false)),
                 }
             }
             let own = if f.gen_.is_null() { None } else { Some(f.func) };
             LIVE.with_borrow(|live| e.changed.keys().find(|g| live.get(g).copied().unwrap_or(0) > u32::from(own == Some(**g))).map_or(Ok(()), |g| {
-                Err((format!("hay una llamada a `{}` a medias, parada en un `await` o en un `yield`", short_name(&self.p.funcs[*g as usize].name)), false))
+                Err((hot::stopped(&self.p.funcs[*g as usize]), false))
             }))
         });
         self.blocked = blocked;
@@ -1020,17 +1020,6 @@ impl<'p, 'h> Machine<'p, 'h> {
         self.install(e);
         true
     }
-    /// Por qué no cabe mientras esa función esté en marcha.
-    fn waits(&self, e: &Edit, g: F) -> String {
-        let name = short_name(&self.p.funcs[g as usize].name);
-        let name = if name.starts_with("closure#") { "una closure".to_owned() } else { format!("`{name}`") };
-        let entries = &e.changed[&g];
-        match entries.values().find_map(|x| x.as_ref().err()) {
-            Some(why) => format!("{name} está en marcha, y {why}"),
-            None if entries.is_empty() => format!("{name} está en marcha y tiene que acabar"),
-            None => format!("{name} está en marcha, y no ha llegado al final de una vuelta de su bucle"),
-        }
-    }
     /// ¿Se puede pasar por aquí? Un valor que la función nueva no conoce no tendría quien lo soltase.
     fn crosses(&self, e: &Edit, f: &Frame, x: &Entry) -> Result<(), String> {
         let (old, new) = (&self.p.funcs[f.func as usize], &e.program.funcs[f.func as usize]);
@@ -1038,7 +1027,7 @@ impl<'p, 'h> Machine<'p, 'h> {
         let at = |l: usize| unsafe { &*f.locals.add(l) };
         if let Some(m) = x.must.iter().find(|m| matches!(at(m.0 as usize), V::Nil)) { return Err(format!("el bucle usa `{}`, que se crea antes de entrar en él", m.1)); }
         for (l, d) in old.locals.iter().enumerate() {
-            if d.is_ref || !self.drops[d.ty as usize] || x.keep.contains(&(l as L)) || self.empty(d.ty, at(l)) || !self.closes(d.ty, &mut vec![]) { continue; }
+            if d.is_ref || !self.drops[d.ty as usize] || x.keep.contains(&(l as L)) || self.empty(d.ty, at(l)) || !crate::hot::closes(&self.p.types, d.ty) { continue; }
             return Err(match &d.name { Some(n) => format!("la función nueva no tiene `{n}`, y hay que cerrarlo"), None => "el bucle tiene a medias algo que hay que cerrar".into() });
         }
         let range = f.locals as usize..unsafe { f.locals.add(old.locals.len()) } as usize;
@@ -1057,19 +1046,6 @@ impl<'p, 'h> Machine<'p, 'h> {
             (V::Nil, _) => true,
             (V::G(all), TyDef::Struct { close: false, .. } | TyDef::Closure { .. }) => all.iter().enumerate().all(|(i, v)| matches!(v, V::P(_)) || !self.drops[self.field(t, 0, i) as usize] || self.empty(self.field(t, 0, i), v)),
             (V::E(k, all), TyDef::Enum { close: false, .. }) => all.iter().enumerate().all(|(i, v)| !self.drops[self.field(t, *k, i) as usize] || self.empty(self.field(t, *k, i), v)),
-            _ => false,
-        }
-    }
-    /// Si soltar un valor de este tipo puede hacer algo más que devolver memoria.
-    fn closes(&self, t: T, seen: &mut Vec<T>) -> bool {
-        if seen.contains(&t) { return false; }
-        seen.push(t);
-        match self.def(t) {
-            TyDef::Resource(_) | TyDef::Gen { .. } | TyDef::Future(_) | TyDef::Held(_) | TyDef::Region | TyDef::Handle { .. } | TyDef::Struct { close: true, .. } | TyDef::Enum { close: true, .. } => true,
-            TyDef::List(e) | TyDef::Array(e, _) | TyDef::Raw(e) | TyDef::Shared(e) | TyDef::Common(e) | TyDef::Regional(e) => self.closes(*e, seen),
-            TyDef::Struct { fields, .. } => fields.iter().any(|f| self.closes(f.1, seen)),
-            TyDef::Enum { variants, .. } => variants.iter().flat_map(|v| &v.1).any(|t| self.closes(*t, seen)),
-            TyDef::Closure { caps, .. } => caps.iter().any(|c| c.1 == CapMode::Own && self.closes(c.2, seen)),
             _ => false,
         }
     }

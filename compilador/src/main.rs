@@ -7,6 +7,7 @@ Nexo
 
   nexo run programa.n [argumentos…]     ejecuta el programa
         --hot          va delante del programa: cuando cambias el código, lo cambia sin pararlo
+        --native       con --hot, en un ejecutable en vez de en el intérprete
         --json         con --hot, dice en JSON, una línea por aviso, qué pasa con cada cambio
   nexo check programa.n [--json]        solo busca errores
         --costs        dice además dónde puede reservar memoria cada función, y qué contratos cumple
@@ -334,8 +335,10 @@ fn order() -> u8 {
         "help" | "--help" | "-h" => { print!("{HELP}"); 0 }
         "run" => {
             // Las opciones van delante del programa: detrás, son suyas.
-            let n = args[1..].iter().take_while(|a| matches!(a.as_str(), "--hot" | "--json")).count();
+            let n = args[1..].iter().take_while(|a| matches!(a.as_str(), "--hot" | "--json" | "--native")).count();
             let (hot, json) = (args[1..=n].iter().any(|a| a == "--hot"), args[1..=n].iter().any(|a| a == "--json"));
+            let native = args[1..=n].iter().any(|a| a == "--native");
+            if native && !hot { eprintln!("`--native` va con `--hot`; para un ejecutable normal, `nexo build`"); return 2; }
             if json && !hot { eprintln!("`--json` va con `--hot`: dice en JSON qué pasa con cada cambio"); return 2; }
             let path = match program(args.get(1 + n).map(String::as_str), "run [--hot] programa.n", false) { Ok(p) => p.0, Err(c) => return c };
             // `nexo run a.n -- --help`: el `--` separa lo de `nexo` de lo del programa.
@@ -345,13 +348,22 @@ fn order() -> u8 {
             if hot && !p.foreign.is_empty() { eprintln!("error: `--hot` no vale con librerías de C: `nexo run` compila el programa"); return 2; }
             if hot {
                 // En un hilo solo: es uno de los repartos que permite `executor: migrable`.
-                p.threads = false;
+                nexo::hot::prepare(&mut p);
                 let again = move || {
                     let src = std::fs::read(&path).ok().and_then(|b| String::from_utf8(b).ok()).ok_or_else(|| (vec![(path.clone(), String::new())], vec![*diag::Diag::new(0, 0, 0, "NX-E0001", "no se puede leer, o no es texto UTF-8")]))?;
                     package::settled(Path::new(&path))?;
-                    check::compile(&path, &src, true)
+                    check::compile(&path, &src, true).map(|mut p| { nexo::hot::prepare(&mut p); p })
                 };
-                let hot = nexo::hot::watch(&p, json, again);
+                if native {
+                    let n = match nexo::hot::Native::new(&p, toolchain::Options::default()) { Ok(n) => n, Err(e) => { eprintln!("error: {e}"); return 2; } };
+                    let mut child = match n.command().args(more).spawn() { Ok(c) => c, Err(e) => { eprintln!("error: no puedo ejecutar el programa: {e}"); return 2; } };
+                    let folder = n.folder();
+                    let _hot = nexo::hot::watch(&p, json, Some(n), again);
+                    let code = child.wait().map_or(2, |s| s.code().unwrap_or_else(|| { eprintln!("error: el programa se cerró de golpe ({s})"); 2 }));
+                    let _ = std::fs::remove_dir_all(folder);
+                    return code as u8;
+                }
+                let hot = nexo::hot::watch(&p, json, None, again);
                 return interp::run_hot(&p, &mut rt::Host::system(more.to_vec()), hot) as u8;
             }
             if !p.foreign.is_empty() {
