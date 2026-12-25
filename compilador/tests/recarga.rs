@@ -21,7 +21,8 @@ both! { a_body_changes_and_the_state_stays an_endless_loop_takes_the_change what
 fn start(dir: &std::path::Path) -> Command {
     let nexo = env!("CARGO_BIN_EXE_nexo");
     if !NATIVE.get() { let mut c = Command::new(nexo); c.args(["run", "--json", "p.n"]).current_dir(dir); return c; }
-    let o = Command::new(nexo).args(["build", "p.n", "-o", "p.exe"]).current_dir(dir).env("NEXO_CACHE", dir.join("cache")).output().unwrap();
+    // `NEXO_UNIT`: sin optimizar y por partes, como un programa grande.
+    let o = Command::new(nexo).args(["build", "p.n", "-o", "p.exe"]).args(std::env::var_os("NEXO_UNIT").map(|_| "--debug")).current_dir(dir).env("NEXO_CACHE", dir.join("cache")).output().unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     let mut c = Command::new(dir.join("p.exe"));
     c.current_dir(dir).env("NEXO_CACHE", dir.join("cache")).env("NEXO_RELOAD", "json");
@@ -397,6 +398,88 @@ fn Main() { task.Run(All()); }
     p.send("a");
     for want in ["dentro b", "cierra puerta 2", "fuera a"] { if want.starts_with('d') { p.send("b"); } assert_eq!(p.out.recv_timeout(LONG).unwrap(), want); }
     p.end();
+}
+
+/// Un cambio usa por primera vez funciones de la biblioteca de C que el ejecutable no lleva: van con el cambio, si no guardan nada entre llamadas.
+#[test]
+fn an_executable_gets_new_library_functions() {
+    NATIVE.set(true);
+    let mut p = Live::start("funciones", &COUNTER.replace("use std.console;", "use std.console;\nuse std.fs;\nuse std.math;\nuse std.task;"));
+    assert_eq!(p.ask("a"), "hola 1 1 1");
+    std::fs::write(p.dir.join("dato.txt"), "leído").unwrap();
+    p.applied("n = Step(n);", "n = Step(n); match fs.ReadText(\"dato.txt\") { Ok(t) => { Print(\"{t} {math.Sqrt(2.25)} {line.ToUpper()}\"); }, Err(e) => { Print(\"error {e}\"); } }");
+    assert_eq!(p.ask("ñu"), "leído 1.5 ÑU");
+    p.out.recv_timeout(LONG).unwrap();
+    // El reparto de tareas sí guarda.
+    let n = p.edit("n + 1;", "n + 1; }\nasync fn Wait() { await task.Sleep(1); }\nfn Other() { task.Run(Wait());");
+    assert!(n.contains("\"applied\""), "{n}");
+    let n = p.edit("edit seen.Push(line);", "edit seen.Push(line); Other();");
+    assert!(n.contains("\"restart\"") && n.contains("task_"), "{n}");
+    assert_eq!(p.ask("b"), "leído 1.5 B");
+    p.out.recv_timeout(LONG).unwrap();
+    p.end();
+}
+
+/// En otro equipo, o sin lo que dejó `nexo build`, un ejecutable no mira nada.
+#[test]
+fn an_executable_alone_never_changes() {
+    NATIVE.set(true);
+    let mut p = Live::start("solo", COUNTER);
+    assert_eq!(p.ask("a"), "hola 1 1 1");
+    let (dir, src) = (p.dir.clone(), p.src.clone());
+    let mut c = start(&dir);
+    std::fs::remove_dir_all(dir.join("cache/vivo")).unwrap();
+    let mut child = c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let (mut input, out, notes) = (child.stdin.take().unwrap(), lines(child.stdout.take().unwrap()), lines(child.stderr.take().unwrap()));
+    writeln!(input, "a").unwrap();
+    assert_eq!(out.recv_timeout(LONG).unwrap(), "hola 1 1 1");
+    std::fs::write(dir.join("p.n"), src.replace("hola", "adiós")).unwrap();
+    std::thread::sleep(Duration::from_millis(600));
+    writeln!(input, "a").unwrap();
+    assert_eq!(out.recv_timeout(LONG).unwrap(), "hola 2 2 1");
+    drop(input);
+    assert!(child.wait().unwrap().success());
+    assert_eq!(notes.iter().count(), 0);
+    p.input = None;
+    p.child.wait().unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Sin cambiar nada, un ejecutable que se puede recargar hace lo mismo que `nexo run`, con los programas del repositorio que tienen escrita su salida.
+#[test]
+fn every_program_runs_the_same() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut all: Vec<PathBuf> = ["ejemplos", "tests/programas"].iter().flat_map(|d| std::fs::read_dir(root.join(d)).unwrap().flatten().map(|e| e.path())).filter(|p| p.extension().is_some_and(|e| e == "n") && p.with_extension("out").exists()).collect();
+    all.sort();
+    assert!(all.len() > 30);
+    let (next, bad) = (std::sync::atomic::AtomicUsize::new(0), std::sync::Mutex::new(vec![]));
+    std::thread::scope(|s| for _ in 0..4 { s.spawn(|| loop {
+        let Some(p) = all.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) else { return };
+        let side = |e: &str| std::fs::read(p.with_extension(e)).unwrap_or_default();
+        let args: Vec<String> = String::from_utf8(side("args")).unwrap().lines().map(|a| a.replace("{dir}", &p.parent().unwrap().to_string_lossy())).collect();
+        let run = |native: bool| {
+            let dir = std::env::temp_dir().join(format!("nexo-igual-{}-{}-{native}", std::process::id(), p.file_stem().unwrap().to_string_lossy()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let nexo = env!("CARGO_BIN_EXE_nexo");
+            let mut c = if native {
+                let o = Command::new(nexo).arg("build").arg(p).arg("-o").arg(dir.join("p.exe")).env("NEXO_CACHE", dir.join("cache")).output().unwrap();
+                if !o.status.success() { return (None, String::new(), String::from_utf8_lossy(&o.stderr).into_owned()); }
+                let mut c = Command::new(dir.join("p.exe"));
+                c.env("NEXO_CACHE", dir.join("cache"));
+                c
+            } else { let mut c = Command::new(nexo); c.arg("run").arg(p); c };
+            if p.with_extension("env.json").exists() { c.env("NEXO_MOCK_ENV", p.with_extension("env.json")); }
+            let mut c = c.args(&args).current_dir(&dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+            let _ = c.stdin.take().unwrap().write_all(&side("in"));
+            let o = c.wait_with_output().unwrap();
+            let _ = std::fs::remove_dir_all(&dir);
+            (o.status.code(), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
+        };
+        let (a, b) = (run(false), run(true));
+        if a != b { bad.lock().unwrap().push(format!("{}: {:.600?}\n{:.600?}", p.display(), a, b)); }
+    }); });
+    let bad = bad.into_inner().unwrap();
+    assert!(bad.is_empty(), "{}", bad.join("\n\n"));
 }
 
 /// `--no-hot`: no mira los archivos.

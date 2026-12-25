@@ -90,24 +90,69 @@ fn sure(f: &Func, heads: &[usize]) -> HashMap<usize, HashSet<L>> {
     heads.iter().map(|h| (*h, at[*h].as_ref().map_or(HashSet::new(), |s| (0..f.locals.len()).filter(|l| s[l / 64] >> (l % 64) & 1 == 1 && f.locals[*l].name.is_some()).map(|l| l as L).collect()))).collect()
 }
 
-/// Los locales a los que puede quedar apuntando algo: se da dónde están. De los demás se da una copia, y así pueden seguir en registros.
-fn held(p: &Program, f: &Func) -> HashSet<L> {
-    let mut out = HashSet::new();
-    let borrows = |t: T| lent::borrows(p, t, &mut HashSet::new());
-    for i in &f.code {
-        match i {
-            Inst::Ref(_, q) | Inst::Peek(_, q) | Inst::Slice(_, q, ..) => { out.insert(q.base); }
-            Inst::Call(d, g, args) => {
-                let open = borrows(f.locals[*d as usize].ty) || f.locals[*d as usize].is_ref || p.funcs[*g as usize].locals[..p.funcs[*g as usize].params as usize].iter().any(|l| borrows(l.ty));
-                for a in args { if let Arg::Ref(q) = a && open { out.insert(q.base); } }
-            }
-            Inst::MakeClosure(_, args) | Inst::MakeGen(_, args) | Inst::MakeFuture(_, _, args, _) | Inst::CallExt(_, _, args) | Inst::CallC(_, _, args) => for a in args { if let Arg::Ref(q) = a { out.insert(q.base); } },
-            Inst::Wrap(_, _, q) => { out.insert(q.base); }
-            Inst::Gather(_, all) => out.extend(all.iter().map(|q| q.base)),
-            _ => {}
-        }
+/// ¿Puede un valor de este tipo apuntar a un local? Lo de una región apunta a su memoria, que está aparte.
+fn points(p: &Program, t: T, seen: &mut HashSet<T>) -> bool {
+    if !seen.insert(t) { return false; }
+    match &p.types[t as usize] {
+        TyDef::Slice(_) | TyDef::Gen { .. } | TyDef::Future(_) | TyDef::Held(_) => true,
+        TyDef::Closure { caps, .. } => caps.iter().any(|c| c.1 == CapMode::Ref || points(p, c.2, seen)),
+        TyDef::List(e) | TyDef::Array(e, _) | TyDef::Raw(e) | TyDef::Shared(e) | TyDef::Common(e) | TyDef::Regional(e) => points(p, *e, seen),
+        TyDef::Struct { fields, .. } => fields.iter().any(|f| points(p, f.1, seen)),
+        TyDef::Enum { variants, .. } => variants.iter().flat_map(|v| &v.1).any(|t| points(p, *t, seen)),
+        _ => false,
     }
-    out
+}
+/// Los locales de `f` a los que puede apuntar lo que guarda cada local. Lo que está en la memoria de una lista no es de un local: no se mueve.
+fn roots(p: &Program, f: &Func) -> Vec<BTreeSet<L>> {
+    let mut out: Vec<BTreeSet<L>> = vec![BTreeSet::new(); f.locals.len()];
+    let borrows = |t: T| points(p, t, &mut HashSet::new());
+    // Dónde está un lugar: en un local, o en lo que apunta uno.
+    let at = |out: &[BTreeSet<L>], q: &Place| -> BTreeSet<L> {
+        let mut t = f.locals[q.base as usize].ty;
+        for x in &q.proj {
+            t = match (x, &p.types[t as usize]) {
+                (Proj::Field(i), TyDef::Struct { fields, .. }) => fields[*i as usize].1,
+                (Proj::Payload(v, i), TyDef::Enum { variants, .. }) => variants[*v as usize].1[*i as usize],
+                (Proj::Index(_) | Proj::At(_), TyDef::Array(e, _)) => *e,
+                (Proj::Index(_) | Proj::At(_), TyDef::List(_) | TyDef::Raw(_)) | (_, TyDef::Shared(_) | TyDef::Regional(_)) => return BTreeSet::new(),
+                (Proj::Index(_) | Proj::At(_), TyDef::Slice(_)) => return out[q.base as usize].clone(),
+                // Lo demás mira lo de otro: puede ser cualquiera de los que conoce.
+                _ => return out[q.base as usize].iter().copied().chain((!f.locals[q.base as usize].is_ref).then_some(q.base)).collect(),
+            };
+        }
+        if f.locals[q.base as usize].is_ref { out[q.base as usize].clone() } else { BTreeSet::from([q.base]) }
+    };
+    loop {
+        let mut again = false;
+        for i in &f.code {
+            let mut more: BTreeSet<L> = BTreeSet::new();
+            let take = |more: &mut BTreeSet<L>, out: &[BTreeSet<L>], o: &Opnd| if let Opnd::Local(l) = o { more.extend(&out[*l as usize]); };
+            let mut into: Vec<L> = i.dst().into_iter().collect();
+            match i {
+                Inst::Ref(_, q) | Inst::Peek(_, q) | Inst::Wrap(_, _, q) | Inst::Lock(_, q) => more.extend(at(&out, q).into_iter().chain(out[q.base as usize].iter().copied())),
+                Inst::Slice(_, q, ..) => { more.extend(&out[q.base as usize]); let mut whole = q.clone(); whole.proj.push(Proj::At(Opnd::Const(Const::Int(0)))); more.extend(at(&out, &whole)); }
+                Inst::Gather(_, all) => for q in all { more.extend(at(&out, q).into_iter().chain(out[q.base as usize].iter().copied())); },
+                Inst::Copy(_, q) | Inst::Take(_, q) => more.extend(&out[q.base as usize]),
+                Inst::Store(q, o) | Inst::Push(q, o) => { take(&mut more, &out, o); into.push(q.base); }
+                Inst::Extend(q, x) => { more.extend(&out[x.base as usize]); into.push(q.base); }
+                Inst::MakeStruct(_, v) | Inst::MakeEnum(_, _, v) | Inst::MakeList(_, v) => for o in v { take(&mut more, &out, o); },
+                Inst::Raw(_, _, q, v) => { for o in v { take(&mut more, &out, o); } if let Some(q) = q { more.extend(&out[q.base as usize]); into.push(q.base); } }
+                Inst::MakeClosure(d, args) | Inst::MakeGen(d, args) | Inst::MakeFuture(d, _, args, _) | Inst::Call(d, _, args) | Inst::CallExt(d, _, args) | Inst::CallC(d, _, args) => {
+                    let made = !matches!(i, Inst::Call(..) | Inst::CallExt(..) | Inst::CallC(..));
+                    // Una llamada puede dejar lo que recibe en lo que da, o en lo que se le presta, si es de un tipo que guarda lo de otro.
+                    let mut keep = vec![];
+                    if made || borrows(f.locals[*d as usize].ty) || f.locals[*d as usize].is_ref { keep.push(*d); }
+                    for a in args { if let Arg::Ref(q) = a && borrows(f.locals[q.base as usize].ty) { keep.push(q.base); } }
+                    if keep.is_empty() { continue; }
+                    for a in args { match a { Arg::Val(o) => take(&mut more, &out, o), Arg::Ref(q) => more.extend(at(&out, q).into_iter().chain(out[q.base as usize].iter().copied())) } }
+                    into = keep;
+                }
+                _ => {}
+            }
+            for d in into { for l in &more { again |= out[d as usize].insert(*l); } }
+        }
+        if !again { return out; }
+    }
 }
 
 impl Gen<'_> {
@@ -129,7 +174,8 @@ impl Gen<'_> {
         let Some(plan) = self.hot.clone() else { return };
         let Some(list) = plan.heads.get(&self.func).and_then(|h| h.get(&i)) else { return };
         let (k, func) = (format!("NX_SLOT({})", self.fname(self.func)), &self.p.funcs[self.func as usize]);
-        let held = if self.framed { HashSet::new() } else { held(self.p, func) };
+        // De un local al que apunta algo que sigue se da dónde está. De los demás, una copia, y así pueden ir en registros.
+        let held: BTreeSet<L> = if self.framed { BTreeSet::new() } else { let all = self.roots.get_or_insert_with(|| roots(self.p, func)); list.iter().flat_map(|l| all[*l as usize].iter().copied()).collect() };
         let (mut copies, mut at) = (String::new(), String::new());
         for l in list {
             let d = &func.locals[*l as usize];

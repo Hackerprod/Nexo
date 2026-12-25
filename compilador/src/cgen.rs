@@ -262,6 +262,8 @@ struct Gen<'p> {
     /// Dónde se mira si hay código nuevo (`hot.rs`), y las funciones que siguen con locales de otra.
     hot: Option<std::sync::Arc<hot::Plan>>,
     copies: Option<&'p HashMap<F, Vec<(usize, L)>>>,
+    /// A qué locales puede apuntar cada uno de la función en curso, si ha hecho falta.
+    roots: Option<Vec<BTreeSet<L>>>,
 }
 
 fn mangle(text: &str) -> String {
@@ -328,7 +330,7 @@ impl<'p> Gen<'p> {
         let mut g = Self {
             p, names: vec![], wanted: HashSet::new(), pending: vec![], externs: BTreeSet::new(),
             strings: vec![], string_ids: HashMap::new(), tables: HashSet::new(), lines: vec![], library: crate::stdlib::library(p), from: "nx_caller",
-            o: String::new(), func: 0, framed: false, postponed: vec![], lent: HashSet::new(), quick: false, near: vec![], copied: None, waiting: vec![], marks: &[], hot: None, copies: None,
+            o: String::new(), func: 0, framed: false, postponed: vec![], lent: HashSet::new(), quick: false, near: vec![], copied: None, waiting: vec![], marks: &[], hot: None, copies: None, roots: None,
         };
         let mut used = HashSet::new();
         for t in 0..p.types.len() {
@@ -914,6 +916,7 @@ impl<'p> Gen<'p> {
         let func = &self.p.funcs[f as usize];
         let direct = if self.quick && self.marks.is_empty() { fast::direct(self.p, func) } else { None };
         self.func = f;
+        self.roots = None;
         self.framed = func.generator.is_some();
         self.o.clear();
         // Desde cuántos sitios se salta a cada instrucción.
