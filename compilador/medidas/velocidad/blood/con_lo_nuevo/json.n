@@ -1,0 +1,53 @@
+use std.json;
+use std.fs;
+use std.cli;
+use std.text;
+use std.app;
+use std.math;
+
+struct Stats {
+    objs: U64; arrs: U64; keys: U64; strs: U64; nums: U64;
+    trues: U64; falses: U64; nulls: U64; key_bytes: U64; str_bytes: U64;
+    key_hash: U64; str_hash: U64; num_bits: U64;
+}
+fn Hash(s: view String) -> U64 {
+    var h: U64 = 14695981039346656037;
+    for i in 0..<s.ByteLen() { h = h.BitXor(U64(s.ByteAt(i))).WrappingMul(1099511628211); }
+    return h;
+}
+fn Hex(n: view U64) -> String {
+    let digits = "0123456789abcdef";
+    var s = "";
+    for i in 0..<16 {
+        let digit = I64(n.ShiftRight((15-i)*4).BitAnd(15));
+        edit s.Append(digits.SliceBytes(digit,digit+1).Or(""));
+    }
+    return s;
+}
+fn Walk(v: view json.Json, st: edit Stats) {
+    match v {
+        json.Json.Null => { st.nulls += 1; },
+        json.Json.Bool(b) => { if b { st.trues += 1; } else { st.falses += 1; } },
+        json.Json.Int(x) => { st.nums += 1; st.num_bits = st.num_bits.WrappingAdd(math.Bits(F64(x))); },
+        json.Json.Float(x) => { st.nums += 1; st.num_bits = st.num_bits.WrappingAdd(math.Bits(x)); },
+        json.Json.Text(s) => { st.strs += 1; st.str_bytes += U64(s.ByteLen()); st.str_hash = st.str_hash.WrappingAdd(Hash(s)); },
+        json.Json.List(xs) => { st.arrs += 1; for i in 0..<Len(xs) { Walk(xs[i], edit st); } },
+        json.Json.Object(xs) => { st.objs += 1; for i in 0..<Len(xs) {
+            st.keys += 1; st.key_bytes += U64(xs[i].Key.ByteLen()); st.key_hash = st.key_hash.WrappingAdd(Hash(xs[i].Key));
+            Walk(xs[i].Value, edit st);
+        } },
+    }
+}
+fn Main() -> Result<(), app.Error> {
+    let args = cli.Args();
+    let data = fs.ReadText(args[1])?;
+    var iters: I64 = 0;
+    for b in args[2].ToBytes() { iters = iters*10 + I64(b)-48; }
+    var st = Stats(0,0,0,0,0,0,0,0,0,0,0,0,0);
+    for i in 0..<iters {
+        let doc = json.Parse(data)?;
+        Walk(doc, edit st);
+    }
+    Print("iters={iters} objs={st.objs} arrs={st.arrs} keys={st.keys} strs={st.strs} nums={st.nums} trues={st.trues} falses={st.falses} nulls={st.nulls} key_bytes={st.key_bytes} str_bytes={st.str_bytes} key_hash={Hex(st.key_hash)} str_hash={Hex(st.str_hash)} num_bits_sum={Hex(st.num_bits)}");
+    return Ok(());
+}

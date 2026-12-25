@@ -1,0 +1,20 @@
+use std.json;
+use std.fs;
+use std.cli;
+use std.app;
+fn Main() -> Result<(), app.Error> {
+    let args = cli.Args();
+    let data = fs.ReadText(args[2])?;
+    let doc = json.Parse(data)?;
+    match doc {
+        json.Json.List(rows) => {
+            for i in 0..<Len(rows) {
+                if rows[i].Get("status").AsInt().Or(0) >= 500 {
+                    Print(rows[i].Get("id").AsInt().Or(0));
+                }
+            }
+        },
+        _ => { return Err(app.Fail("expected array")); },
+    }
+    return Ok(());
+}

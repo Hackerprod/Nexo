@@ -1,0 +1,53 @@
+use std.cli;
+use std.parse;
+use std.app;
+use std.fs;
+use std.console;
+fn Main() -> Result<(), app.Error> {
+    let args=cli.Args();
+    var n:I64=4000;
+    if Len(args)>0 { n=parse.I64(args[0])?; }
+    if n<1 { return Err(app.Fail("invalid n")); }
+    let h="P4\n{n} {n}\n";
+    var out: List<U8> = h.ToBytes();
+    edit out.Reserve(Len(out)+((n+7)/8)*n);
+    let inv_n=2.0/F64(n);
+    let tail_shift=8-(n%8);
+    for y in 0..<n {
+        let ci=F64(y)*inv_n-1.0;
+        var byte_acc: I64=0;
+        var bit_num: I64=0;
+        for x in 0..<n {
+            let cr=F64(x)*inv_n-1.5;
+            var zr:F64=0.0;
+            var zi:F64=0.0;
+            var tr:F64=0.0;
+            var ti:F64=0.0;
+            var i:I64=0;
+            while i<50 and tr+ti<=4.0 {
+                zi=2.0*zr*zi+ci;
+                zr=tr-ti+cr;
+                tr=zr*zr;
+                ti=zi*zi;
+                i+=1;
+            }
+            byte_acc=byte_acc*2;
+            if tr+ti<=4.0 { byte_acc+=1; }
+            bit_num+=1;
+            if bit_num==8 {
+                edit out.Push(U8(byte_acc));
+                byte_acc=0;
+                bit_num=0;
+            } else {
+                if x==n-1 {
+                    for j in 0..<tail_shift { byte_acc*=2; }
+                    edit out.Push(U8(byte_acc));
+                    byte_acc=0;
+                    bit_num=0;
+                }
+            }
+        }
+    }
+    fs.WriteBytes("/dev/stdout",out)?;
+    return Ok(());
+}

@@ -1,0 +1,47 @@
+use std.cli;
+use std.parse;
+use std.app;
+use std.core;
+use std.math;
+use std.text;
+fn EvalA(i: view I64, j: view I64) -> F64 with no_alloc {
+    let s = i+j;
+    let denom = s*(s+1)/2+i+1;
+    return 1.0/F64(denom);
+}
+fn EvalAUse(n: view I64, u: view List<F64>, au: edit List<F64>) with no_alloc {
+    for i in 0..<n {
+        var sum: F64 = 0.0;
+        for j in 0..<n { sum += EvalA(i,j)*u[j]; }
+        au[i]=sum;
+    }
+}
+fn EvalAtUse(n: view I64, u: view List<F64>, atu: edit List<F64>) with no_alloc {
+    for i in 0..<n {
+        var sum: F64 = 0.0;
+        for j in 0..<n { sum += EvalA(j,i)*u[j]; }
+        atu[i]=sum;
+    }
+}
+fn EvalAta(n: view I64, u: view List<F64>, atau: edit List<F64>, tmp: edit List<F64>) with no_alloc {
+    EvalAUse(n,u,edit tmp);
+    EvalAtUse(n,tmp,edit atau);
+}
+fn Main() -> Result<(), app.Error> {
+    let args=cli.Args();
+    var n: I64=2500;
+    if Len(args)>0 { n=parse.I64(args[0])?; }
+    if n<1 or n>1000000000 { return Err(app.Fail("invalid n")); }
+    var u: List<F64>=core.FillList(1.0,n);
+    var v: List<F64>=core.FillList(0.0,n);
+    var tmp: List<F64>=core.FillList(0.0,n);
+    for i in 0..<10 {
+        EvalAta(n,u,edit v,edit tmp);
+        EvalAta(n,v,edit u,edit tmp);
+    }
+    var vbv:F64=0.0;
+    var vv:F64=0.0;
+    for i in 0..<n { let vi=v[i]; vbv+=u[i]*vi; vv+=vi*vi; }
+    Print(text.Fixed(math.Sqrt(vbv/vv),9));
+    return Ok(());
+}

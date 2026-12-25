@@ -1,0 +1,92 @@
+use std.fs;
+use std.cli;
+const fnv: U64 = comptime 1099511628211;
+const offset: U64 = comptime 14695981039346656037;
+fn Mix(h: view U64, v: view U64) -> U64 { return h.BitXor(v).WrappingMul(fnv); }
+fn Lower(b: view U8) -> U8 { return if b >= 65 and b <= 90 then b + 32 else b; }
+fn Part(h: view U64, a: view Bytes, lo: view I64, hi: view I64, lower: view Bool) -> U64 {
+    var r = Mix(h,U64(hi-lo));
+    for i in lo..<hi { r = Mix(r,U64(if lower then Lower(a[i]) else a[i])); }
+    return r;
+}
+fn Hex(x: view U64) -> String {
+    let digits = "0123456789abcdef";
+    var out = "";
+    var i = 16;
+    while i > 0 { i -= 1; let n = x.ShiftRight(i*4).BitAnd(15).WrappingI64(); out = out.Concat(digits.SliceBytes(n,n+1).Or("")); }
+    return out;
+}
+fn Main() -> Result<(), I64> {
+    let args = cli.Args();
+    let txt = fs.ReadText(args.Get(0).Or(""))?;
+    let a = txt.ToBytes();
+    let n = a.Len();
+    var i = 0;
+    var count: U64 = 0;
+    var sc = offset; var us = offset; var pw = offset; var ho = offset;
+    var po = offset; var pa = offset; var qu = offset; var fr = offset;
+    while i < n {
+        let at = i;
+        while i < n and a[i] != 10 { i += 1; }
+        let end = if i > at and a[i-1] == 13 then i-1 else i;
+        i += 1;
+        if at == end { continue; }
+        var p = at;
+        while p < end and a[p] != 58 { p += 1; }
+        if p == at or p+2 >= end or a[p+1] != 47 or a[p+2] != 47 { return Err(2); }
+        let scheme = txt.SliceBytes(at,p)?.ToLower();
+        sc = Part(sc,a,at,p,true);
+        p += 3;
+        var authend = p;
+        while authend < end and a[authend] != 47 and a[authend] != 63 and a[authend] != 35 { authend += 1; }
+        var ui = p;
+        while ui < authend and a[ui] != 64 { ui += 1; }
+        if ui < authend {
+            var colon = p;
+            while colon < ui and a[colon] != 58 { colon += 1; }
+            us = Part(us,a,p,colon,false);
+            pw = Part(pw,a,if colon < ui then colon+1 else ui,ui,false);
+            p = ui+1;
+        } else { us = Mix(us,0); pw = Mix(pw,0); }
+        var hostend = p;
+        if hostend < authend and a[hostend] == 91 {
+            while hostend < authend and a[hostend] != 93 { hostend += 1; }
+            if hostend == authend { return Err(2); }
+            hostend += 1;
+        }
+        while hostend < authend and a[hostend] != 58 { hostend += 1; }
+        if hostend == p { return Err(2); }
+        ho = Part(ho,a,p,hostend,true);
+        if hostend == authend { po = Mix(po,0); }
+        else {
+            var port: U64 = 0; var j = hostend+1;
+            if j == authend { return Err(2); }
+            while j < authend {
+                if a[j] < 48 or a[j] > 57 { return Err(2); }
+                port = port * 10 + U64(a[j]-48);
+                if port > 65535 { return Err(2); }
+                j += 1;
+            }
+            if ((scheme == "http" or scheme == "ws") and port == 80) or ((scheme == "https" or scheme == "wss") and port == 443) or (scheme == "ftp" and port == 21) { po = Mix(po,0); }
+            else {
+                var j = hostend+1;
+                while j+1 < authend and a[j] == 48 { j += 1; }
+                po = Part(po,a,j,authend,false);
+            }
+        }
+        p = authend;
+        while p < end and a[p] != 63 and a[p] != 35 { p += 1; }
+        if p == authend and (scheme == "http" or scheme == "https") { pa = Mix(Mix(pa,1),47); }
+        else { pa = Part(pa,a,authend,p,false); }
+        if p < end and a[p] == 63 {
+            let q = p+1; p = q;
+            while p < end and a[p] != 35 { p += 1; }
+            qu = Part(qu,a,q,p,false);
+        } else { qu = Mix(qu,0); }
+        if p < end and a[p] == 35 { fr = Part(fr,a,p+1,end,false); } else { fr = Mix(fr,0); }
+        count += 1;
+    }
+    let h = Mix(Mix(Mix(Mix(Mix(Mix(Mix(Mix(Mix(offset,count),sc),us),pw),ho),po),pa),qu),fr);
+    Print("count={count} hash={Hex(h)} scheme={Hex(sc)} user={Hex(us)} pass={Hex(pw)} host={Hex(ho)} port={Hex(po)} path={Hex(pa)} query={Hex(qu)} frag={Hex(fr)}");
+    return Ok(());
+}

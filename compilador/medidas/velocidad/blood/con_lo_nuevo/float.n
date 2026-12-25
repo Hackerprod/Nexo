@@ -1,0 +1,40 @@
+use std.fs;
+use std.cli;
+use std.parse;
+use std.math;
+use std.text;
+fn Hex(x: view U64) -> String {
+    let digits = "0123456789abcdef";
+    var out = "";
+    var i = 16;
+    while i > 0 {
+        i -= 1;
+        let n = x.ShiftRight(i * 4).BitAnd(15).WrappingI64();
+        out = out.Concat(digits.SliceBytes(n,n+1).Or(""));
+    }
+    return out;
+}
+fn Main() -> Result<(), I64> {
+    let args = cli.Args();
+    let data = fs.ReadText(args.Get(0).Or(""))?;
+    var at = 0;
+    var count: U64 = 0;
+    var xs: U64 = 0;
+    var ws: U64 = 0;
+    let end = data.ByteLen();
+    while at < end {
+        var nl = at;
+        while nl < end and data.ByteAt(nl) != 10 { nl += 1; }
+        let hi = if nl > at and data.ByteAt(nl-1) == 13 then nl-1 else nl;
+        if hi > at {
+            let value = text.NumberAt(data, at)?.Value;
+            let b = math.Bits(value);
+            xs = xs.BitXor(b);
+            ws = ws.WrappingAdd(b);
+            count = count + 1;
+        }
+        at = nl + 1;
+    }
+    Print("count={count} xor={Hex(xs)} sum={Hex(ws)}");
+    return Ok(());
+}

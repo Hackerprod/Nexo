@@ -1,0 +1,128 @@
+use std.cli;
+use std.parse;
+use std.app;
+use std.math;
+use std.text;
+const PI: F64 = comptime 3.141592653589793;
+const SOLAR_MASS: F64 = comptime 4.0 * PI * PI;
+const DAYS_PER_YEAR: F64=comptime 365.24;
+struct System {
+    x: Array<F64,length: 5>;
+    y: Array<F64,length: 5>;
+    z: Array<F64,length: 5>;
+    vx: Array<F64,length: 5>;
+    vy: Array<F64,length: 5>;
+    vz: Array<F64,length: 5>;
+    mass: Array<F64,length: 5>;
+}
+fn Init() -> System {
+return System(
+x: [0.0,
+            4.84143144246472090,
+            8.34336671824457987,
+            12.8943695621391310,
+            15.3796971148509165],
+y: [0.0,
+            -1.16032004402742839,
+            4.12479856412430479,
+            -15.1111514016986312,
+            -25.9193146099879641],
+z: [0.0,
+            -0.103622044471123109,
+            -0.403523417114321381,
+            -0.223307578892655734,
+            0.179258772950371181],
+vx: [0.0,
+            0.00166007664274403694 * DAYS_PER_YEAR,
+            -0.00276742510726862411 * DAYS_PER_YEAR,
+            0.00296460137564761618 * DAYS_PER_YEAR,
+            0.00268067772490389322 * DAYS_PER_YEAR],
+vy: [0.0,
+            0.00769901118419740425 * DAYS_PER_YEAR,
+            0.00499852801234917238 * DAYS_PER_YEAR,
+            0.00237847173959480950 * DAYS_PER_YEAR,
+            0.00162824170038242295 * DAYS_PER_YEAR],
+vz: [0.0,
+            -0.0000690460016972063023 * DAYS_PER_YEAR,
+            0.0000230417297573763929 * DAYS_PER_YEAR,
+            -0.0000296589568540237556 * DAYS_PER_YEAR,
+            -0.0000951592254519715870 * DAYS_PER_YEAR],
+mass: [SOLAR_MASS,
+            0.000954791938424326609 * SOLAR_MASS,
+            0.000285885980666130812 * SOLAR_MASS,
+            0.0000436624404335156298 * SOLAR_MASS,
+            0.0000515138902046611451 * SOLAR_MASS]
+);
+}
+fn Offset(s: edit System) {
+    var px:F64=0.0;
+    var py:F64=0.0;
+    var pz:F64=0.0;
+    for i in 0..<5 {
+        px+=s.vx[i]*s.mass[i];
+        py+=s.vy[i]*s.mass[i];
+        pz+=s.vz[i]*s.mass[i];
+    }
+    s.vx[0]=-px/SOLAR_MASS;
+    s.vy[0]=-py/SOLAR_MASS;
+    s.vz[0]=-pz/SOLAR_MASS;
+}
+fn Energy(s: view System) -> F64 {
+    var e:F64=0.0;
+    for i in 0..<5 {
+        e+=0.5*s.mass[i]*(s.vx[i]*s.vx[i]+s.vy[i]*s.vy[i]+s.vz[i]*s.vz[i]);
+        for j in (i+1)..<5 {
+            let dx=s.x[i]-s.x[j];
+            let dy=s.y[i]-s.y[j];
+            let dz=s.z[i]-s.z[j];
+            let dist=math.Sqrt(dx*dx+dy*dy+dz*dz);
+            e-=(s.mass[i]*s.mass[j])/dist;
+        }
+    }
+    return e;
+}
+fn Advance(s: edit System,n:view I64,dt:view F64) {
+    var x=s.x;
+    var y=s.y;
+    var z=s.z;
+    var vx=s.vx;
+    var vy=s.vy;
+    var vz=s.vz;
+    let mass=s.mass;
+    for step in 0..<n {
+        for i in 0..<5 {
+            let xi=x[i]; let yi=y[i]; let zi=z[i]; let mi=mass[i];
+            for j in (i+1)..<5 {
+                let dx=xi-x[j]; let dy=yi-y[j]; let dz=zi-z[j];
+                let dsquared=dx*dx+dy*dy+dz*dz;
+                let distance=math.Sqrt(dsquared);
+                let mag=dt/(dsquared*distance);
+                let mjm=mass[j]*mag;
+                let mim=mi*mag;
+                vx[i]-=dx*mjm;
+                vy[i]-=dy*mjm;
+                vz[i]-=dz*mjm;
+                vx[j]+=dx*mim;
+                vy[j]+=dy*mim;
+                vz[j]+=dz*mim;
+            }
+        }
+        for i in 0..<5 {
+            x[i]+=dt*vx[i]; y[i]+=dt*vy[i]; z[i]+=dt*vz[i];
+        }
+    }
+    s.x=x; s.y=y; s.z=z; s.vx=vx; s.vy=vy; s.vz=vz;
+}
+fn Main() -> Result<(), app.Error> {
+    let args=cli.Args(); var n:I64=5000000;
+    if Len(args)>0 { n=parse.I64(args[0])?; }
+    if n<0 {return Err(app.Fail("invalid n"));}
+    var s=Init();
+    Offset(edit s);
+    let e0=Energy(s);
+    Advance(edit s,n,0.01);
+    let e1=Energy(s);
+    Print(text.Fixed(e0,9));
+    Print(text.Fixed(e1,9));
+    return Ok(());
+}
