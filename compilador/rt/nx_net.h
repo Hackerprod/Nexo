@@ -541,7 +541,7 @@ static void nx_net_doze(nx_i64 ms) {
 #endif
 #ifdef NX_THREADS
     struct nx_home *me = nx_homes + nx_tk.home;
-    bool shared = nx_tk.far;
+    bool shared = nx_tk.split;
     if (shared) {
         if (nx_shaker == NX_NO_SOCKET) nx_net_shaker();
         nx_gate_close();

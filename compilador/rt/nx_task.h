@@ -15,7 +15,7 @@ typedef struct {
   nx_i64 fd, due, watcher, alarm; nx_level* level; nx_future* work;
   struct nx_far* away; nx_bool sent; /* `far` es de windows.h. Con varios hilos: la hace otro (`sent`), o es de otro */
 } nx_task;
-static NX_LOCAL struct { nx_task* slots; nx_i64 n, c; nx_i64s spare; nx_level *top, *base; nx_i64 home; nx_bool far; nx_i64s quits; void (*doze)(nx_i64 ms); void (*leave)(void); } nx_tk; /* `quits`: paradas por otro hilo sin haber acabado; solo falta soltar lo que tienen. `far`: reparte entre hilos, o es uno de ellos */
+static NX_LOCAL struct { nx_task* slots; nx_i64 n, c; nx_i64s spare; nx_level *top, *base; nx_i64 home; nx_bool split; nx_i64s quits; void (*doze)(nx_i64 ms); void (*leave)(void); } nx_tk; /* `quits`: paradas por otro hilo sin haber acabado; solo falta soltar lo que tienen. `split`: reparte entre hilos, o es uno de ellos */
 /* Un número de tarea: su edad, de quién es (0, el hilo del programa) y su sitio. */
 #define NX_HOME_OF(id) ((id) >> 24 & 0xFF)
 #define NX_PLACE_OF(id) (((id) & 0xFFFFFF) - 1)
@@ -36,7 +36,7 @@ static void nx_task_open(void) { nx_level* v = (nx_level*)nx_zalloc(sizeof *v); 
 static void nx_task_close(void) {
   nx_level* v = nx_tk.top;
 #ifdef NX_THREADS
-  if (!v->outer && !nx_tk.home && nx_tk.far) nx_far_retire();
+  if (!v->outer && !nx_tk.home && nx_tk.split) nx_far_retire();
 #endif
   nx_tk.top = v->outer; nx_free(v->line); nx_free(v->alarms); nx_free(v->watched); nx_free(v);
 }
@@ -221,7 +221,7 @@ static void nx_far_say(const char* text, size_t n) {
 /* Lo que han mandado a este hilo. */
 static void nx_far_read(void) {
   struct nx_home* me = nx_homes + nx_tk.home; nx_post* p; nx_task* t;
-  if (!nx_tk.far) return;
+  if (!nx_tk.split) return;
   /* De uno en uno: atender este puede hacer falta esperar al siguiente. */
   for (;;) {
     nx_far* f;
@@ -267,7 +267,7 @@ static void nx_far_finish(nx_task* t) {
 /* Espera un recado, `ms` como mucho; -1 es sin máximo. Falso: no hay más que hacer aquí. */
 static nx_bool nx_far_wait(nx_i64 ms) {
   struct nx_home* me = nx_homes + nx_tk.home; nx_bool go = 1;
-  if (!nx_tk.far) { if (ms < 0) return 0; nx_task_nap(ms); return 1; }
+  if (!nx_tk.split) { if (ms < 0) return 0; nx_task_nap(ms); return 1; }
   if (me->leave) return 0;
   nx_gate_close();
   if (ms >= 0) {
@@ -303,7 +303,7 @@ static void nx_far_work(nx_i64 home) {
 #ifdef NX_PYTHON
   nx_stack_from = nx_sp() - NX_STACK_BYTES; nx_stack_to = nx_sp() + 65536; nx_py_say_for = nx_far_say;
 #endif
-  nx_tk.home = home; nx_tk.far = 1; nx_task_open();
+  nx_tk.home = home; nx_tk.split = 1; nx_task_open();
   b->run(b); b->drop(b);
   nx_task_close(); nx_out_flush();
   nx_free(nx_tk.slots); nx_free(nx_tk.spare.p); nx_free(nx_tk.quits.p); nx_str_drop(&nx_last.detail);
@@ -327,9 +327,9 @@ static nx_bool nx_task_short(void) {
     if (nx_home_most < 2) nx_home_most = 2; /* con uno solo también se mezclan, y así se prueba lo mismo */
     if (nx_home_most > NX_HOMES - 1) nx_home_most = NX_HOMES - 1;
   }
-  if (!nx_home_n) { nx_bell_make(&nx_homes[0].bell); NX_ADD(&nx_home_n, 1); nx_tk.far = 1; }
+  if (!nx_home_n) { nx_bell_make(&nx_homes[0].bell); NX_ADD(&nx_home_n, 1); nx_tk.split = 1; }
   /* En un módulo de Python puede estar repartiendo otra llamada, de otro hilo suyo: esta se hace entera en el que la pide. */
-  if (nx_home_n > nx_home_most || !nx_tk.far) yes = 0;
+  if (nx_home_n > nx_home_most || !nx_tk.split) yes = 0;
   for (i = 1; yes && i < nx_home_n; i++) if (NX_READ(&nx_homes[i].load) == 0) yes = 0;
   nx_gate_open();
   return yes;
@@ -352,7 +352,7 @@ static void nx_task_hire(nx_i64 id) {
 static void nx_task_send(nx_i64 id) {
   nx_task* t = nx_task_slot(id); nx_i64 i, to = 0; nx_far* f; nx_future* w;
   nx_gate_close();
-  for (i = 1; nx_tk.far && i < nx_home_n; i++) if (i != nx_tk.home && (!to || NX_READ(&nx_homes[i].load) < NX_READ(&nx_homes[to].load))) to = i;
+  for (i = 1; nx_tk.split && i < nx_home_n; i++) if (i != nx_tk.home && (!to || NX_READ(&nx_homes[i].load) < NX_READ(&nx_homes[to].load))) to = i;
   if (to) NX_ADD(&nx_homes[to].load, 1);
   nx_gate_open();
   if (!to) { nx_task_wake(id); return; }
@@ -386,7 +386,7 @@ static void nx_far_retire(void) {
     while (nx_homes[i].first) { nx_post* p = nx_homes[i].first; nx_homes[i].first = p->next; nx_free(p); } /* avisos a tareas que ya acabaron */
   }
   nx_far_read();
-  nx_gate_close(); NX_ADD(&nx_home_n, -nx_home_n); nx_home_idle = 0; nx_gate_open(); nx_tk.far = 0;
+  nx_gate_close(); NX_ADD(&nx_home_n, -nx_home_n); nx_home_idle = 0; nx_gate_open(); nx_tk.split = 0;
   nx_free(nx_tk.slots); nx_free(nx_tk.spare.p); nx_tk.slots = 0; nx_tk.n = nx_tk.c = 0; memset(&nx_tk.spare, 0, sizeof nx_tk.spare); nx_free(nx_tk.quits.p); memset(&nx_tk.quits, 0, sizeof nx_tk.quits);
   if (nx_tk.leave) nx_tk.leave();
 }
