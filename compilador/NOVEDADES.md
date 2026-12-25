@@ -27,7 +27,7 @@
 
 - **Los bucles `for i in a..<b` ya no comprueban en cada vuelta lo que se puede comprobar una vez**: los índices que avanzan con `i`, y los
   desbordes cuando los números son pequeños. Un programa que se sale o se desborda falla igual que antes, en la misma vuelta y con el mismo
-  mensaje. Un filtro de imagen tarda la tercera parte, y la distancia entre dos textos, la mitad.
+  mensaje. Un filtro de imagen tarda la mitad.
 - Un bucle que añade a una lista en cada vuelta pide el sitio de una vez.
 - Una cadena de funciones `async` que se esperan unas a otras tarda la tercera parte.
 - Un texto de hasta 23 bytes va dentro del propio valor: crearlo, copiarlo y soltarlo no reserva memoria. Pasar un entero a texto, tampoco.
