@@ -666,7 +666,7 @@ impl Look<'_> {
     /// Lo que no se analiza se copia igual, quitándole solo las comprobaciones de los lugares que nombra.
     fn relax(&mut self, s: &State, ins: &Inst) -> Option<Inst> {
         let mut out = ins.clone();
-        let mut fix = |q: &mut Place, me: &mut Self| -> Option<()> { *q = me.spot(s, q)?.0; Some(()) };
+        let fix = |q: &mut Place, me: &mut Self| -> Option<()> { *q = me.spot(s, q)?.0; Some(()) };
         match &mut out {
             Inst::Call(_, _, a) => for a in a { if let Arg::Ref(q) = a { fix(q, self)?; } },
             Inst::Eq(_, a, b) | Inst::Cmp(_, a, b) => { fix(a, self)?; fix(b, self)?; }
