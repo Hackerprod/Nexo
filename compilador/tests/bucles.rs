@@ -171,6 +171,75 @@ fn build(file: &Path, how: &str, out: &Path) {
     assert!(o.status.success(), "{}: {}", file.display(), String::from_utf8_lossy(&o.stderr));
 }
 
+/// Cada función falla en la vuelta que se le diga: la primera, una de en medio o la última. Antes escribe lo que le toca.
+const FAILS: &str = "use std.cli;
+use std.parse;
+struct Punto { x: U32; y: I64; }
+fn Escribe(a: view List<I64>, n: view I64) { var s = 0; for i in 0..<n { Print(\"vuelta {i}\"); s += a[i]; } Print(s); }
+fn Suma(b: view List<U32>, n: view I64) -> U32 { var s: U32 = 0; for i in 0..<n { s += b[i]; } return s; }
+fn Capa(b: view List<U32>, d: edit List<U32>, n: view I64) { for i in 1..<n - 1 { d[i] = b[i - 1] + 2 * b[i] + b[i + 1]; } }
+fn Sitio(b: edit List<U32>, n: view I64) { for i in 0..<n { b[i] = b[i] * 3 + 1; } }
+fn Resta(b: view List<U32>, d: edit List<U32>, n: view I64) { for i in 0..<n { d[i] = 100 - b[i]; } }
+fn Corto(b: view List<U32>, n: view I64) -> List<U8> { var o: List<U8> = []; for i in 0..<n { edit o.Push(U8(b[i])); } return o; }
+fn Fila(b: view List<U32>, n: view I64, w: view I64) -> U64 { var s: U64 = 0; for y in 0..<w { for x in 0..<n { s += U64(b[y * n + x]); } } return s; }
+fn Campo(p: edit List<Punto>, n: view I64) { for i in 0..<n { p[i].x += 7; p[i].y = I64(p[i].x) * 2; } }
+fn Main() {
+    let args = cli.Args();
+    let which = parse.I64(args[0]).Or(0);
+    let n = parse.I64(args[1]).Or(0);
+    let at = parse.I64(args[2]).Or(0);
+    var a: List<I64> = [];
+    var b: List<U32> = [];
+    var d: List<U32> = [];
+    var p: List<Punto> = [];
+    let short = which == 0 or which == 6;
+    let many = if short then at else n;
+    for i in 0..<many * (if which == 6 then 3 else 1) {
+        let v: U32 = if not short and i == at then 4294967295 else U32(i % 50);
+        edit a.Push(i);
+        edit b.Push(v);
+        edit d.Push(0);
+        edit p.Push(Punto(v, 0));
+    }
+    Print(\"empieza\");
+    if which == 0 { Escribe(a, n); }
+    if which == 1 { Print(Suma(b, n)); }
+    if which == 2 { Capa(b, edit d, n); }
+    if which == 3 { Sitio(edit b, n); }
+    if which == 4 { Resta(b, edit d, n); }
+    if which == 5 { Print(Len(Corto(b, n))); }
+    if which == 6 { Print(Fila(b, n, 3)); }
+    if which == 7 { Campo(edit p, n); }
+    Print(\"acaba\");
+}
+";
+
+#[test]
+fn it_fails_in_its_turn() {
+    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("fallos-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("fallos.n");
+    std::fs::write(&file, FAILS).unwrap();
+    let ways = ["0", "1", "5", ""];
+    let exe = |how: &str| dir.join(format!("f{how}{}", std::env::consts::EXE_SUFFIX));
+    for how in ways { build(&file, how, &exe(how)); }
+    let why = ["fuera de rango", "desbordamiento al sumar", "desbordamiento", "desbordamiento al multiplicar", "desbordamiento al restar", "no cabe en U8", "fuera de rango", "desbordamiento al sumar"];
+    for (f, why) in why.iter().enumerate() {
+        for n in [1i64, 3, 20, 600] {
+            for at in [0, 1, n / 2, n - 1, n] {
+                if at > n { continue; }
+                let args = [f.to_string(), n.to_string(), at.to_string()];
+                let want = run(nexo().arg("run").arg(&file).args(&args), usize::MAX);
+                // Sin nada malo dentro del bucle, acaba. Con una o dos vueltas, `Suma` y `Capa` no llegan a desbordarse.
+                if at == n { assert!(want.2, "{args:?}: {}", want.1); } else if ![1, 2].contains(&f) || n > 2 { assert!(!want.2 && want.1.contains(why) && !want.0.contains("acaba"), "{args:?}: {want:?}"); }
+                if f == 0 && at < n { assert_eq!(want.0.lines().count() as i64, at + 2, "{args:?}: antes del fallo se escribe todo lo anterior"); }
+                for how in ways { let got = run(Command::new(exe(how)).args(&args), usize::MAX); assert!(got == want, "{args:?}, tandas `{how}`:\n{want:?}\n{got:?}"); }
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn quick_loops_change_nothing() {
     let (first, count, data) = (number("NEXO_SEMILLA", 1), number("NEXO_FUZZ", 8), number("NEXO_DATOS", 40));

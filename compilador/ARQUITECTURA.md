@@ -85,6 +85,12 @@ de la biblioteca de C de Linux.
   la copia, así que ninguna promesa depende de esto.
 - **`if c then a else b`** con los dos valores ya hechos se escribe `c ? a : b` (`cgen.rs`, `choice`), para que el compilador de C no ponga un
   salto imposible de acertar. `Sort` cuenta con ello.
+- **Un bucle que cuenta se escribe dos veces** en un ejecutable optimizado (`cgen/fast.rs`): delante, una copia sin las comprobaciones que ya
+  se sabe que se cumplen, y detrás, el bucle de siempre. Los índices que avanzan en línea recta se miran una vez, en la primera vuelta y en
+  la última. Para los desbordes se hacen 256 vueltas sin parar, juntando los bits de lo que se lee, y se mira al final si algo pudo salirse.
+  Ante la duda se deja todo como estaba y sigue el bucle de siempre: **solo él falla**, y por eso el mensaje, la vuelta y lo escrito antes son
+  los mismos. Si el bucle añade a una lista en cada vuelta, pide todo el sitio al empezar. `tests/bucles.rs` compara con programas al azar el
+  intérprete, el ejecutable sin copias (`NEXO_BUCLES=0` al construir) y el que las lleva, también con tandas de una vuelta (`NEXO_BUCLES=1`).
 - **Atajos de `nexo run`.** `src/interp/quick.rs` hace en Rust las funciones de texto más usadas del preámbulo, porque interpretarlas letra a
   letra cuesta cien veces más. Mandan las de Nexo, que son las del ejecutable. Un atajo que no sabe contestar deja que se interprete. Quien
   cambie una de esas funciones cambia su atajo; `tests/biblioteca.rs` y `tests/comparar.rs` comparan los dos motores.

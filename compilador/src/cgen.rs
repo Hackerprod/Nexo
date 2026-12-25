@@ -887,7 +887,6 @@ impl<'p> Gen<'p> {
     fn function(&mut self, f: F, out: &mut String) {
         let func = &self.p.funcs[f as usize];
         let direct = if self.quick && self.marks.is_empty() { fast::direct(self.p, func) } else { None };
-        let func = direct.as_ref().unwrap_or(func);
         self.func = f;
         self.framed = func.generator.is_some();
         self.o.clear();
@@ -933,7 +932,7 @@ impl<'p> Gen<'p> {
         let mut skip = 0;
         for (i, ins) in func.code.iter().enumerate() {
             if !live[i] || i < skip { continue; }
-            self.quick_loop(func, &live, &targets, i);
+            self.quick_loop(direct.as_ref().unwrap_or(func), &live, &targets, i);
             if targets[i] > 0 { let _ = writeln!(self.o, "B{i}:;"); }
             self.o.push(' ');
             let loc = func.locs.get(i).copied().unwrap_or_default();

@@ -13,6 +13,8 @@
 - **Llamar a una función `async` y esperarla ya no reserva memoria.** Su marco va dentro del de quien la espera, y `with no_alloc` y
   `create(no_alloc)` se pueden prometer. Sigue reservando si el trabajo se devuelve, se guarda dentro de otra cosa, se lanza con `Spawn`, viene
   de un `dyn`, se llama a sí mismo o su marco pasa de 64 KB; si se había prometido que no, el error dice cuál es.
+- **`edit xs.Reserve(n)` guarda sitio de una vez para `n` elementos más**, y `core.FillList(valor, n)` y `core.MakeList(n, f)` crean una lista
+  ya llena, como `FillArray` y `MakeArray` con un `Array`.
 - En una función genérica, `await x.Leer()` cuenta lo que promete el trait de `x`. Antes no se podía prometer nada.
 
 **Arreglado**
@@ -23,6 +25,10 @@
 
 **Más rápido, con el mismo programa**
 
+- **Los bucles `for i in a..<b` ya no comprueban en cada vuelta lo que se puede comprobar una vez**: los índices que avanzan con `i`, y los
+  desbordes cuando los números son pequeños. Un programa que se sale o se desborda falla igual que antes, en la misma vuelta y con el mismo
+  mensaje. Un filtro de imagen tarda la tercera parte, y la distancia entre dos textos, la mitad.
+- Un bucle que añade a una lista en cada vuelta pide el sitio de una vez.
 - Una cadena de funciones `async` que se esperan unas a otras tarda la tercera parte.
 - Un texto de hasta 23 bytes va dentro del propio valor: crearlo, copiarlo y soltarlo no reserva memoria. Pasar un entero a texto, tampoco.
 - `Map` guarda la clave junto a su valor y parte de su hash en la tabla, y el hash va de ocho en ocho bytes en vez de uno en uno. `HashOf`

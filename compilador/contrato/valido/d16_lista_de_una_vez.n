@@ -1,0 +1,24 @@
+//> [0, 0, 0] [] [0, 1, 4, 9]
+//> [1, 2, 3] [1, 2, 3]
+//> [hola, hola]
+//> 100000 704982704
+use std.core;
+fn Main() {
+    let ceros: List<I64> = core.FillList(0, 3);
+    let nada: List<I64> = core.FillList(0, -2);
+    let cuadrados = core.MakeList(4, fn(i: view I64) -> I64 { return i * i; });
+    Print("{ceros} {nada} {cuadrados}");
+    var xs = [1, 2];
+    edit xs.Reserve(1000);
+    edit xs.Reserve(-5);
+    edit xs.Push(3);
+    let ys = xs;
+    Print("{xs} {ys}");
+    let textos: List<String> = core.FillList("hola", 2);
+    Print(textos);
+    var suma: U32 = 0;
+    var todos: List<U32> = [];
+    for i in 0..<100000 { edit todos.Push(U32(i)); }
+    for x in todos { suma = suma.WrappingAdd(x); }
+    Print("{Len(todos)} {suma}");
+}
