@@ -1,9 +1,9 @@
-//! Recarga en caliente (`nexo run --hot`): un programa que lee órdenes, cambios en su archivo mientras está en marcha, y
+//! Recarga en caliente: un programa que lee órdenes, cambios en su archivo mientras está en marcha, y
 //! lo que contesta antes y después.
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 struct Live { child: Child, input: Option<ChildStdin>, out: Receiver<String>, notes: Receiver<String>, dir: PathBuf, src: String, status: String }
@@ -12,13 +12,13 @@ fn lines(from: impl std::io::Read + Send + 'static) -> Receiver<String> {
     std::thread::spawn(move || for l in BufReader::new(from).lines() { if tx.send(l.unwrap()).is_err() { break; } });
     rx
 }
-const LONG: Duration = Duration::from_secs(20);
+const LONG: Duration = Duration::from_secs(60);
 impl Live {
     fn start(name: &str, src: &str) -> Live {
         let dir = std::env::temp_dir().join(format!("nexo-recarga-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("p.n"), src).unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_nexo")).args(["run", "--hot", "--json", "p.n"]).current_dir(&dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_nexo")).args(["run", "--json", "p.n"]).current_dir(&dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         let (input, out, notes) = (child.stdin.take(), lines(child.stdout.take().unwrap()), lines(child.stderr.take().unwrap()));
         Live { child, input, out, notes, dir, src: src.into(), status: String::new() }
     }
@@ -28,26 +28,26 @@ impl Live {
         self.send(line);
         self.out.recv_timeout(LONG).unwrap_or_else(|_| panic!("no contesta a {line}: {:?}", self.notes.try_iter().collect::<Vec<_>>()))
     }
-    /// Cambia el archivo y espera a que diga qué pasa, dando vueltas con `line`. Da el aviso.
-    fn edit(&mut self, from: &str, to: &str, line: &str) -> String {
+    /// Cambia el archivo y espera a que diga qué pasa. Da el aviso.
+    fn edit(&mut self, from: &str, to: &str) -> String {
         assert!(self.src.contains(from), "no está: {from}");
         self.src = self.src.replace(from, to);
         std::fs::write(self.dir.join("p.n"), &self.src).unwrap();
-        let end = Instant::now() + LONG;
-        loop {
-            match self.notes.recv_timeout(Duration::from_millis(100)) {
-                Ok(n) => { self.status = n; return self.status.clone(); }
-                Err(RecvTimeoutError::Timeout) => { assert!(Instant::now() < end, "sin aviso: {to}"); if !line.is_empty() { self.ask(line); } }
-                Err(e) => panic!("{e}"),
-            }
-        }
+        self.status = self.notes.recv_timeout(LONG).unwrap_or_else(|_| panic!("sin aviso: {to}"));
+        self.status.clone()
     }
-    fn applied(&mut self, from: &str, to: &str) { let n = self.edit(from, to, "nada"); assert!(n.starts_with("{\"reload\":\"applied\""), "{n}"); }
+    /// El cambio entra, sin que el programa tenga que hacer nada. La vuelta del bucle en la que está acaba con lo de antes.
+    fn applied(&mut self, from: &str, to: &str) { let n = self.edit(from, to); assert!(n.starts_with("{\"reload\":\"applied\""), "{n}"); self.ask("nada"); }
+    /// Entra, pero una función que está en marcha no puede cambiar hasta que acabe.
+    fn kept(&mut self, from: &str, to: &str, why: &str) {
+        self.applied(from, to);
+        let n = self.notes.recv_timeout(LONG).unwrap();
+        assert!(n.starts_with("{\"reload\":\"kept\"") && n.contains(why), "{n}");
+    }
     fn refused(&mut self, from: &str, to: &str, cause: &str) {
-        let n = self.edit(from, to, "nada");
+        let n = self.edit(from, to);
         assert!(n.starts_with("{\"reload\":\"restart\"") && n.contains(&format!("\"cause\":\"{cause}\"")) && n.contains("NX-E1701"), "{n}");
     }
-    fn waits(&mut self, from: &str, to: &str, why: &str) { let n = self.edit(from, to, "nada"); assert!(n.starts_with("{\"reload\":\"waiting\"") && n.contains(why), "{n}"); }
     /// Cierra la entrada y da lo último que escribe.
     fn end(mut self) -> Vec<String> {
         self.input = None;
@@ -87,7 +87,10 @@ fn Main() {
 fn a_body_changes_and_the_state_stays() {
     let mut p = Live::start("cuerpo", COUNTER);
     assert_eq!(p.ask("a"), "hola 1 1 1");
-    p.applied("n + 1;", "n + 100;");
+    // Ni siquiera acaba la vuelta: la siguiente llamada ya es a la nueva.
+    let n = p.edit("n + 1;", "n + 100;");
+    assert!(n.contains("\"applied\""), "{n}");
+    assert_eq!(p.ask("a"), "hola 101 2 1");
     let now = p.ask("a");
     let next = p.ask("a");
     let read = |s: &str| s.split(' ').nth(1).unwrap().parse::<i64>().unwrap();
@@ -107,14 +110,14 @@ fn an_endless_loop_takes_the_change() {
     p.applied("comptime [1, 2, 3]", "comptime [7]");
     assert!(p.ask("a").ends_with(" 7"));
     // Variables nuevas dentro del bucle, y otra función nueva.
-    p.edit("Print(\"{greeting}", "let more = Twice(n); let text = \"<{more}>\"; for s in seen { if s == \"zz\" { Print(\"nunca\"); } } Print(\"{text}{greeting}", "nada");
+    p.edit("Print(\"{greeting}", "let more = Twice(n); let text = \"<{more}>\"; for s in seen { if s == \"zz\" { Print(\"nunca\"); } } Print(\"{text}{greeting}");
     p.waits_not("fn Main", "fn Twice(n: view I64) -> I64 { return n * 2; }\nfn Main");
     let s = p.ask("a");
     let n: i64 = s[s.find(' ').unwrap() + 1..].split(' ').next().unwrap().parse().unwrap();
     assert!(s.starts_with(&format!("<{}>adiós {n} ", n * 2)), "{s}");
     // Una variable de antes del bucle que no existía cuando se entró en él.
     p.applied("var n = 0;", "var n = 0; let extra = \"e\";");
-    p.waits("Print(\"{text}", "Print(\"{extra}{text}", "`extra`");
+    p.kept("Print(\"{text}", "Print(\"{extra}{text}", "`extra`");
     assert!(p.ask("a").starts_with('<'));
     p.applied("Print(\"{extra}{text}", "Print(\"[]{text}");
     assert!(p.ask("a").starts_with("[]<"));
@@ -142,11 +145,11 @@ fn what_does_not_fit_leaves_the_old_program() {
     p.src = COUNTER.into();
     p.refused("fn Main", "trait Named { fn Name(self: view) -> String; }\nfn Main", "trait_reload_unsupported");
     p.src = COUNTER.into();
-    let n = p.edit("n + 1;", "n + \"a\";", "nada");
+    let n = p.edit("n + 1;", "n + \"a\";");
     assert!(n.contains("\"invalid\"") && n.contains("NX-E0102"), "{n}");
     p.src = COUNTER.into();
     // Un contrato que deja de cumplirse no compila.
-    let n = p.edit("n + 1;", "\"{n}\".Len();", "nada");
+    let n = p.edit("n + 1;", "\"{n}\".Len();");
     assert!(n.contains("\"invalid\""), "{n}");
     assert!(p.ask("a").starts_with("hola "));
     p.src = COUNTER.into();
@@ -197,9 +200,12 @@ fn tasks_go_on_with_the_new_code() {
     p.applied("return n; }\nasync", "return n + 1000; }\nasync");
     let n: i64 = p.ask("x")[1..].split(' ').next().unwrap().parse().unwrap();
     assert!(n > 1000);
-    // Esta duerme siempre: el cambio espera, y lo dice.
-    p.waits("Sleep(1000000)", "Sleep(2000000)", "`Bell`");
-    assert!(p.edit("Sleep(2000000)", "Sleep(1000000)", "nada").contains("\"unchanged\""));
+    // Esta duerme siempre: cambiará cuando despierte, y no estorba a los demás cambios.
+    p.applied("Sleep(1000000)", "Sleep(2000000)");
+    p.applied("\"b{n}\"", "\"c{n}\"");
+    assert!(p.ask("x").starts_with('c'));
+    // Un comentario no cambia nada de lo que se ejecuta.
+    assert!(p.edit("fn Main", "// nada\nfn Main").contains("\"unchanged\""));
     assert_eq!(p.end(), ["fin true"]);
 }
 
@@ -245,12 +251,12 @@ fn loans_and_open_resources_cross_a_change() {
     p.applied("s[0] = s[0] + 1;", "let old = s[0]; s[0] = old + 1;");
     assert!(p.ask("x").contains(", "));
     // Sin esa variable nadie cerraría el puerto.
-    p.edit("{door.Port() == port}", "true", "nada");
-    p.waits("    let door = net.Listen(\"127.0.0.1:0\")?;\n    let port = door.Port();\n", "", "`door`");
+    p.edit("{door.Port() == port}", "true");
+    p.kept("    let door = net.Listen(\"127.0.0.1:0\")?;\n    let port = door.Port();\n", "", "`door`");
     assert_eq!(p.end(), ["fin true true"]);
 }
 
-/// Con `--hot` lo que puede repartirse entre hilos va en uno, y cambia igual.
+/// Cada hilo pasa al programa nuevo por su cuenta.
 #[test]
 fn a_program_with_several_threads_changes_too() {
     let mut p = Live::start("hilos", r#"use std.console;
@@ -277,5 +283,143 @@ fn Main() {
     assert_eq!(p.ask("x"), sum(7));
     p.applied("i % 7", "i % 5");
     assert_eq!(p.ask("x"), sum(5));
+    p.end();
+}
+
+/// Varios hilos con tareas que no acaban, mientras el código cambia muchas veces: cada una sigue en la función nueva con lo que llevaba.
+#[test]
+fn endless_tasks_on_several_threads_take_every_change() {
+    let mut p = Live::start("servidor", r#"use std.console;
+use std.task;
+struct Seen { mark: I64; turns: I64; }
+fn Mark() -> I64 { return 0; }
+fn Note(all: view task.Mutex<List<Seen>>, me: view I64, mark: view I64, turns: view I64) {
+    with all.Lock() as l { l[me].mark = mark; l[me].turns = turns; }
+}
+async fn Worker(all: move task.Mutex<List<Seen>>, me: move I64) {
+    var turns = 0;
+    while true {
+        turns = turns + 1;
+        Note(all, me, Mark() * 10 + 0, turns);
+        await task.Sleep(1);
+    }
+}
+async fn Reader(all: move task.Mutex<List<Seen>>) {
+    while true { match console.ReadLine() {
+        Ok(Some(line)) => { var text = ""; var least = 1000000; with all.Lock() as l { for s in l { text = "{text} {s.mark}"; if s.turns < least { least = s.turns; } } } Print("{least}{text}"); }
+        _ => { return; }
+    } }
+}
+async fn All() {
+    var start: List<Seen> = [];
+    for i in 0..<6 { edit start.Push(Seen(0, 0)); }
+    let all = task.NewMutex(move start);
+    region r(capacity: 0, executor: migrable) {
+        var hands: List<TaskHandle<()>> = [];
+        for i in 0..<6 { edit hands.Push(r.Spawn(Worker(all, i))); }
+        await Reader(all);
+        for h in hands { r.RequestCancel(h); }
+    }
+}
+fn Main() { task.Run(All()); }
+"#);
+    p.ask("x");
+    let mut turns = 0;
+    for n in 1..=12 {
+        let (from, to) = if n % 2 == 1 { (format!("return {}; }}\nfn Note", n - 1), format!("return {}; }}\nfn Note", n + 1)) } else { (format!("* 10 + {}", n - 2), format!("* 10 + {n}")) };
+        p.applied(&from, &to);
+        let want = format!(" {}", (n + n % 2) * 10 + n - n % 2).repeat(6);
+        let end = Instant::now() + LONG;
+        loop {
+            let s = p.ask("x");
+            let (least, marks) = s.split_at(s.find(' ').unwrap());
+            if marks == want { let least: i64 = least.parse().unwrap(); assert!(least >= turns); turns = least; break; }
+            assert!(Instant::now() < end, "{s} en vez de {want}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+    assert!(turns > 12);
+    p.end();
+}
+
+/// `--no-hot`: no mira los archivos.
+#[test]
+fn it_can_be_turned_off() {
+    let dir = std::env::temp_dir().join(format!("nexo-recarga-no-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("p.n"), COUNTER).unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_nexo")).args(["run", "--no-hot", "p.n"]).current_dir(&dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    let (mut input, out) = (child.stdin.take().unwrap(), lines(child.stdout.take().unwrap()));
+    writeln!(input, "a").unwrap();
+    assert_eq!(out.recv_timeout(LONG).unwrap(), "hola 1 1 1");
+    std::fs::write(dir.join("p.n"), COUNTER.replace("hola", "adiós")).unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    writeln!(input, "a").unwrap();
+    assert_eq!(out.recv_timeout(LONG).unwrap(), "hola 2 2 1");
+    drop(input);
+    assert!(child.wait().unwrap().success());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// D17 R46: después de cada cambio al azar, el programa en marcha hace lo mismo que uno recién abierto con el código nuevo. La orden `r` pone
+/// las variables como al principio, y así los dos parten del mismo estado.
+#[test]
+fn random_changes_match_a_clean_start() {
+    let more: u64 = std::env::var("NEXO_SEMILLA").map_or(0, |s| s.parse().unwrap());
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64 ^ more.wrapping_mul(0x2545_F491_4F6C_DD1D);
+    let mut dice = |n: usize| { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; (seed % n as u64) as usize };
+    // Trozos del cuerpo del bucle: con textos, listas, closures, otro bucle, un `match` y llamadas.
+    let pool = [
+        "n = Step(n, line.ScalarLen());", "text = \"{text}{line}\".Keep(12);", "edit list.Push(n % 10);", "for x in list { n = n + x; }",
+        "let part = list[0..<list.Len() / 2]; n = n + part.Len();", "let own = \"<{text}>\"; text = own.Replace(\"a\", \"bb\").Keep(9);",
+        "let by = n; let add = fn [view by](x: view I64) -> I64 { return x + by; }; n = add(3) % 1000;", "match line.IndexOf(\"a\") { Some(i) => { n = n + i; }, None => { text = line; } }",
+        "var k = 0; while k < 3 { k = k + 1; edit list.Push(k * n % 7); }", "if list.Len() > 20 { list = [n % 5]; }", "for name in names { text = \"{name}{text}\".Keep(10); }",
+        "for i in Count(3) { n = n + i; }",
+    ];
+    let steps = ["n + by", "n * 3 % 1009 + by", "n - by * 2", "if n > 50 then n / 2 else n + 7"];
+    let keeps = ["self.PadEnd(1).Words()[0]", "self.ToUpper()"];
+    let program = |dice: &mut dyn FnMut(usize) -> usize| {
+        let body: String = (0..2 + dice(5)).map(|_| format!("                {{ {} }}\n", pool[dice(pool.len())])).collect();
+        format!(r#"use std.console;
+const names: List<String> = comptime ["{}", "o"];
+fn Step(n: view I64, by: view I64) -> I64 {{ return {}; }}
+gen fn Count(top: view I64) -> I64 {{ var i = {}; while i < top {{ i = i + 1; yield i; }} }}
+extend String {{ fn Keep(self: view, most: view I64) -> String {{ if self.ScalarLen() <= most {{ return self; }} let kept = {}; return "{{kept.ByteLen()}}"; }} }}
+fn Main() {{
+    var n = 0;
+    var text = "";
+    var list: List<I64> = [];
+    while true {{
+        match console.ReadLine() {{
+            Ok(Some(line)) => {{
+                if line == "r" {{ n = 1; text = "ñ"; list = [4, 5]; }} else {{
+{body}                }}
+                Print("{{n}} {{text}} {{list}}");
+            }},
+            _ => {{ break; }}
+        }}
+    }}
+}}
+"#, ["ana", "eva", "un nombre bastante más largo"][dice(3)], steps[dice(steps.len())], dice(2), keeps[dice(keeps.len())])
+    };
+    let mut p = Live::start("azar", &program(&mut dice));
+    p.ask("r");
+    let mut entered = 0;
+    for _ in 0..12 {
+        let next = program(&mut dice);
+        if next == p.src { continue; }
+        let old = p.src.clone();
+        let said = p.edit(&old, &next);
+        assert!(said.contains("\"applied\""), "{said}\n--- antes\n{old}\n--- después\n{next}");
+        p.ask("banana");
+        entered += 1;
+        let mut clean = Live::start("limpio", &next);
+        for line in ["r", "hola", "casa azul", "x", "", "banana", "zz"] {
+            let (a, b) = (p.ask(line), clean.ask(line));
+            assert_eq!(a, b, "con {line}\n--- antes\n{old}\n--- después\n{next}");
+        }
+        clean.end();
+    }
+    assert!(entered > 8);
     p.end();
 }

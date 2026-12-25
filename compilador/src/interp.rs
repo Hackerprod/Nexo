@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering::{Relaxed, Re
 use crate::ir::*;
 use crate::raw::Block;
 use crate::tasks::Failure;
-use crate::hot::{Edit, Entry, Hot, SPARE};
+use crate::hot::{Hot, Version};
 use crate::rt::{self, Ext, Host};
 use crate::share::{self, Rc};
 
@@ -81,13 +81,7 @@ impl Room {
 impl Book { fn left(&self) -> u64 { self.cap.saturating_sub(self.used.load(Relaxed)) } }
 
 /// `busy`: su código está en marcha, así que sus locales no casan con `pc`.
-pub(crate) struct GenFrame { func: F, pc: usize, done: bool, busy: bool, locals: Box<[V]>, _live: Option<Live> }
-
-thread_local! { /** Cuántos generadores vivos hay de cada función. Solo se cuentan si se puede recargar, y entonces todo va en un hilo. */ static LIVE: std::cell::RefCell<HashMap<F, u32>> = std::cell::RefCell::default(); }
-/// Un generador vivo de esta función.
-struct Live(F);
-impl Live { fn new(f: F) -> Self { LIVE.with_borrow_mut(|m| *m.entry(f).or_default() += 1); Live(f) } }
-impl Drop for Live { fn drop(&mut self) { let _ = LIVE.try_with(|m| if let Some(n) = m.borrow_mut().get_mut(&self.0) { *n -= 1; }); } }
+pub(crate) struct GenFrame { func: F, pc: usize, done: bool, busy: bool, locals: Box<[V]>, /** Los locales de antes de cada cambio: los de ahora son otro nombre de algunos. */ before: Vec<Box<[V]>> }
 
 struct Frame { func: F, pc: usize, locals: *mut V, dest: *mut V, gen_: *mut GenFrame, chunk: usize, top: usize }
 
@@ -144,13 +138,13 @@ struct Machine<'p, 'h> {
     quick: Vec<Option<quick::Quick>>,
     shared: Arc<Shared>,
     hot: Option<Arc<Hot>>,
-    /// Hasta que la pila no baje de aquí no cabe el cambio que espera: ahí está lo que lo impide.
-    blocked: Option<usize>,
-    /// El programa que había antes, por si algo de la instrucción en curso lo mira todavía.
-    past: Option<Box<Program>>,
-    now: Option<*mut Program>,
-    /// Las listas constantes de antes: puede quedar una vista de ellas.
-    gone: Vec<Box<V>>,
+    /// Cuántos cambios conoce este hilo, y qué funciones ya no son la última.
+    turn: u64,
+    old: Vec<bool>,
+    /// Los bucles de los que no se puede salir hacia la función de ahora, y las vueltas que han dado así.
+    stuck: HashMap<(F, usize), u32>,
+    /// El programa que ejecuta este hilo y el que había antes, por si algo de la instrucción en curso lo mira todavía.
+    held: [Option<Arc<Version>>; 2],
 }
 
 /// Valor ya calculado.
@@ -190,13 +184,15 @@ fn said(p: &Program, f: &Failure) -> String {
 }
 
 /// Lo que hace un hilo que no es el del programa: `work`, el reparto que le toca.
-fn work(p: &Program, mut host: Host, mut work: V, limits: Limits, shared: Arc<Shared>) {
+fn work(p: &Program, mut host: Host, mut work: V, limits: Limits, shared: Arc<Shared>, hot: Option<Arc<Hot>>) {
     let mut m = Machine::new(p, &mut host, limits, shared);
+    m.follow(hot);
     m.host.tasks.open();
     let V::Gen(g) = &mut work else { unreachable!("trabajo de un hilo") };
     let (mut result, mut at, mut stack) = (V::Nil, Loc::default(), vec![]);
     let f = Frame { func: g.func, pc: g.pc, locals: g.locals.as_mut_ptr(), dest: &mut result, gen_: &mut **g, chunk: 0, top: 0 };
     if let Err(e) = m.go(f, &mut at, &mut stack) {
+        let p = m.p;
         let f = Failure { msg: e.msg, at: blamed(p, at, &stack) };
         // Lo que queda a medias puede apuntarse entre sí: no se recorre.
         std::mem::forget((std::mem::take(&mut m.chunks), std::mem::take(&mut m.fixed), work));
@@ -217,13 +213,12 @@ fn work(p: &Program, mut host: Host, mut work: V, limits: Limits, shared: Arc<Sh
 
 /// Ejecuta el programa y devuelve su código de salida.
 pub fn run(p: &Program, host: &mut Host) -> i32 { start(p, host, None) }
-/// Como `run`, y cambia el programa cuando lo dice `hot`.
-pub fn run_hot(p: &Program, host: &mut Host, hot: Arc<Hot>) -> i32 { start(p, host, Some(hot)) }
+/// Ejecuta el programa de `hot`, y sus cambios según llegan.
+pub fn run_hot(host: &mut Host, hot: Arc<Hot>) -> i32 { let first = hot.now(); start(&first.program, host, Some(hot)) }
 fn start(p: &Program, host: &mut Host, hot: Option<Arc<Hot>>) -> i32 {
     let alone = host.system;
     let mut m = Machine::new(p, host, Limits { fuel: u64::MAX, frames: MAX_FRAMES, alone }, Arc::default());
-    m.host.tasks.solo = hot.is_some();
-    m.hot = hot;
+    m.follow(hot);
     let (mut result, mut at) = (V::Nil, Loc::default());
     let mut stack = vec![];
     let outcome = m.execute(p.main, &mut result, &mut at, &mut stack);
@@ -357,7 +352,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             resources: p.types.iter().any(|t| matches!(t, TyDef::Resource(_))),
             halt: p.threads.then(|| host.tasks.homes().clone()),
             host, limits, fuel: limits.fuel, frames: limits.frames, shared,
-            strings: HashMap::new(), fixed: HashMap::new(), chunks: vec![], chunk: 0, top: 0, paused: None, sink: Box::new(V::Nil), hot: None, blocked: None, past: None, now: None, gone: vec![],
+            strings: HashMap::new(), fixed: HashMap::new(), chunks: vec![], chunk: 0, top: 0, paused: None, sink: Box::new(V::Nil), hot: None, turn: 0, old: vec![], stuck: Default::default(), held: [None, None],
             quick: if limits.frames == MAX_FRAMES { quick::find(p) } else { vec![] },
         }
     }
@@ -377,11 +372,11 @@ impl<'p, 'h> Machine<'p, 'h> {
         // SAFETY: quien ejecuta el programa espera a sus hilos antes de devolver el control: al acabar el último `task.Run`
         // (`Tasks::retire`) o al fallar (`Tasks::abandon`). El programa sigue ahí hasta entonces.
         let p: &'static Program = unsafe { std::mem::transmute::<&Program, &'static Program>(self.p) };
-        let (mut host, limits, shared) = (self.host.child(0), self.limits, self.shared.clone());
+        let (mut host, limits, shared, hot) = (self.host.child(0), self.limits, self.shared.clone(), self.hot.clone());
         self.host.tasks.hire(id, |home, job| {
             host.tasks.home = home;
-            let all = Moved((host, job, shared));
-            std::thread::Builder::new().stack_size(STACK).spawn(move || { let (host, job, shared) = all.open(); work(p, host, job, limits, shared) })
+            let all = Moved((host, job, shared, hot));
+            std::thread::Builder::new().stack_size(STACK).spawn(move || { let (host, job, shared, hot) = all.open(); work(p, host, job, limits, shared, hot) })
         });
     }
     /// Las partes de un valor con su tipo. Lo que una closure presta es de otro.
@@ -520,12 +515,16 @@ impl<'p, 'h> Machine<'p, 'h> {
     fn go(&mut self, mut f: Frame, at: &mut Loc, stack: &mut Vec<Frame>) -> R<()> {
         let mut func = &self.p.funcs[f.func as usize];
         let limited = self.fuel != u64::MAX;
-        let (homes, hot) = (self.halt.clone(), self.hot.clone());
+        let (mut homes, hot) = (self.halt.clone(), self.hot.clone());
         let bell = homes.is_some() || hot.is_some();
         // Donde un bucle o una llamada pasa siempre.
         macro_rules! watch { ($pc:expr) => { if bell {
             if let Some(h) = &homes && h.halted().load(Relaxed) { return fail("otro hilo ha fallado"); }
-            if let Some(h) = &hot && h.ready.load(Relaxed) && self.reload(h, &mut f, $pc, stack) { func = &self.p.funcs[f.func as usize]; continue; }
+            if let Some(h) = &hot && h.turn() != self.turn {
+                self.renew(h, f.func, $pc, stack);
+                (homes, f.pc, func) = (self.halt.clone(), $pc, &self.p.funcs[f.func as usize]);
+                continue;
+            }
         } } }
         // SAFETY (en todo el bucle): `f.locals` apunta a los locales vivos de esta llamada,
         // que no se mueven mientras exista, y la IR garantiza que las referencias apuntan
@@ -743,15 +742,15 @@ impl<'p, 'h> Machine<'p, 'h> {
                 Inst::MakeGen(d, args) => {
                     let TyDef::Gen { func: body, .. } = self.def(ty(d)) else { unreachable!("MakeGen") };
                     let target = &self.p.funcs[*body as usize];
-                    let mut locals = self.room_for(target);
+                    let mut locals: Box<[V]> = target.locals.iter().map(|_| V::Nil).collect();
                     for (i, a) in args.iter().enumerate() { locals[i] = self.arg(&f, func, a, target.locals[i].ty)?; }
-                    set!(d, V::Gen(Box::new(GenFrame { func: *body, pc: 0, done: false, busy: false, locals, _live: self.hot.is_some().then(|| Live::new(*body)) })))
+                    set!(d, V::Gen(Box::new(GenFrame { func: *body, pc: 0, done: false, busy: false, locals, before: vec![] })))
                 }
                 Inst::MakeFuture(d, body, args, _) => {
                     let target = &self.p.funcs[*body as usize];
-                    let mut locals = self.room_for(target);
+                    let mut locals: Box<[V]> = target.locals.iter().map(|_| V::Nil).collect();
                     for (i, a) in args.iter().enumerate() { locals[i] = self.arg(&f, func, a, target.locals[i].ty)?; }
-                    set!(d, V::Gen(Box::new(GenFrame { func: *body, pc: 0, done: false, busy: false, locals, _live: self.hot.is_some().then(|| Live::new(*body)) })))
+                    set!(d, V::Gen(Box::new(GenFrame { func: *body, pc: 0, done: false, busy: false, locals, before: vec![] })))
                 }
                 Inst::Poll(d, p) => {
                     let (place, _) = self.place(&f, func, p)?;
@@ -767,7 +766,7 @@ impl<'p, 'h> Machine<'p, 'h> {
                     let (place, _) = self.place(&f, func, p)?;
                     let V::Gen(mut g) = (unsafe { std::mem::replace(&mut *place, V::Nil) }) else { unreachable!("futuro vacío") };
                     let at = self.p.funcs[g.func as usize].task.expect("futuro").result as usize;
-                    let v = std::mem::replace(&mut g.locals[at], V::Nil);
+                    let v = std::mem::replace(unsafe { &mut *deref(&mut g.locals[at]) }, V::Nil);
                     set!(d, if let TyDef::Unit = self.def(ty(d)) { V::I(0) } else { v })
                 }
                 Inst::Keep(id, o) => {
@@ -795,7 +794,8 @@ impl<'p, 'h> Machine<'p, 'h> {
                         if turns > 100 { std::thread::yield_now(); } else { std::hint::spin_loop(); }
                     }
                     let v = V::C(x.clone());
-                    set!(d, v)
+                    set!(d, v);
+                    watch!(f.pc);
                 }
                 Inst::Last(d, p) => {
                     let (place, _) = self.place(&f, func, p)?;
@@ -880,7 +880,9 @@ impl<'p, 'h> Machine<'p, 'h> {
                         unsafe { *place = v }
                     }
                     let v = self.from_ext(ty(d), r);
-                    set!(d, v)
+                    set!(d, v);
+                    // Lo que llega de otro hilo puede ser de un programa más nuevo.
+                    watch!(f.pc);
                 }
                 Inst::Next(d, p) => {
                     let (place, _) = self.place(&f, func, p)?;
@@ -946,7 +948,12 @@ impl<'p, 'h> Machine<'p, 'h> {
                         v => { let mut s = String::new(); self.format(t, v, &mut s); let _ = self.host.print(&s, true); }
                     }
                 }
-                Inst::Jump(to) => { if limited { self.burn(1)?; } watch!(*to as usize); f.pc = *to as usize }
+                Inst::Jump(to) => {
+                    if limited { self.burn(1)?; }
+                    watch!(pc);
+                    f.pc = *to as usize;
+                    if !self.old.is_empty() && f.pc <= pc && self.old[f.func as usize] && self.cross(&mut f) { func = &self.p.funcs[f.func as usize]; }
+                }
                 Inst::Br(c, yes, no) => {
                     let c = match c { Opnd::Local(x) => int(unsafe { &*l(x) }) != 0, Opnd::Const(c) => matches!(c, Const::Bool(true)) };
                     f.pc = if c { *yes } else { *no } as usize;
@@ -985,71 +992,100 @@ impl<'p, 'h> Machine<'p, 'h> {
         }
     }
 
-    /// El marco de un generador. Si se puede recargar, con sitio para las variables que añada un cambio.
-    fn room_for(&self, f: &Func) -> Box<[V]> { (0..f.locals.len() + if self.hot.is_some() { SPARE } else { 0 }).map(|_| V::Nil).collect() }
-
-    /// Pone en marcha el programa nuevo si cabe ahora, y dice si lo ha hecho. `pc` es por donde va a seguir `f`: una llamada que aún
-    /// no se ha hecho o el destino de un salto.
+    /// Este hilo va a seguir los cambios de `hot`, desde el programa que hay ahora.
+    fn follow(&mut self, hot: Option<Arc<Hot>>) {
+        let Some(h) = &hot else { return };
+        let turn = h.turn();
+        self.take_on(h.now(), turn);
+        self.hot = hot;
+    }
+    /// Todo a la vez. Los valores no cambian: cada tipo y cada función siguen teniendo su número.
+    fn take_on(&mut self, v: Arc<Version>, turn: u64) {
+        // SAFETY: `held` lo tiene mientras se use, y una vez más.
+        self.p = unsafe { &*Arc::as_ptr(&v.program) };
+        self.turn = turn;
+        // Van por la dirección del texto, que es la del programa de antes.
+        self.strings.clear();
+        self.drops = (0..self.p.types.len()).map(|t| self.p.needs_drop(t as T)).collect();
+        self.resources = self.p.types.iter().any(|t| matches!(t, TyDef::Resource(_)));
+        self.quick = quick::find(self.p);
+        if self.p.threads && self.halt.is_none() { share::many(); self.halt = Some(self.host.tasks.homes().clone()); }
+        self.old = if v.past.is_empty() { vec![] } else { (0..self.p.funcs.len()).map(|f| v.past.contains_key(&(f as F))).collect() };
+        self.stuck.clear();
+        self.held = [Some(v), self.held[0].take()];
+    }
+    /// Pasa al programa nuevo. `f` y `pc`: por dónde va este hilo.
     #[cold]
     #[inline(never)]
-    fn reload(&mut self, hot: &Hot, f: &mut Frame, pc: usize, stack: &[Frame]) -> bool {
-        // Lo que lo impide sigue ahí debajo.
-        if self.blocked.is_some_and(|d| stack.len() > d) { return false; }
-        let mut entry = None;
-        let mut blocked = None;
-        let edit = hot.take(|e| {
-            if let Some(d) = stack.iter().position(|s| e.changed.contains_key(&s.func)) {
-                blocked = Some(d);
-                return Err((self.waits(e, stack[d].func), false));
-            }
-            if let Some(entries) = e.changed.get(&f.func) {
-                match entries.get(&pc).filter(|_| matches!(self.p.funcs[f.func as usize].code[f.pc - 1], Inst::Jump(_))) {
-                    Some(Ok(x)) => { self.crosses(e, f, x).map_err(|w| (format!("`{}` está en marcha, y {w}", short_name(&self.p.funcs[f.func as usize].name)), true))?; entry = Some(x.clone()); }
-                    _ => return Err((self.waits(e, f.func), false)),
-                }
-            }
-            let own = if f.gen_.is_null() { None } else { Some(f.func) };
-            LIVE.with_borrow(|live| e.changed.keys().find(|g| live.get(g).copied().unwrap_or(0) > u32::from(own == Some(**g))).map_or(Ok(()), |g| {
-                Err((format!("hay una llamada a `{}` a medias, parada en un `await` o en un `yield`", short_name(&self.p.funcs[*g as usize].name)), false))
-            }))
-        });
-        self.blocked = blocked;
-        let Some(e) = edit else { return false };
-        f.pc = pc;
-        if let Some(x) = entry { f.pc = x.to; self.cross(&e, f, &x); }
-        self.install(e);
-        true
-    }
-    /// Por qué no cabe mientras esa función esté en marcha.
-    fn waits(&self, e: &Edit, g: F) -> String {
-        let name = short_name(&self.p.funcs[g as usize].name);
-        let name = if name.starts_with("closure#") { "una closure".to_owned() } else { format!("`{name}`") };
-        let entries = &e.changed[&g];
-        match entries.values().find_map(|x| x.as_ref().err()) {
-            Some(why) => format!("{name} está en marcha, y {why}"),
-            None if entries.is_empty() => format!("{name} está en marcha y tiene que acabar"),
-            None => format!("{name} está en marcha, y no ha llegado al final de una vuelta de su bucle"),
+    fn renew(&mut self, hot: &Hot, f: F, pc: usize, stack: &[Frame]) {
+        let turn = hot.turn();
+        let (v, before) = (hot.now(), std::mem::take(&mut self.old));
+        // Lo que está a medias fuera de un bucle acaba con su código. Los bucles lo intentan en su próxima vuelta.
+        for (g, pc) in stack.iter().map(|s| (s.func, s.pc)).chain([(f, pc)]) {
+            // Lo que llama un bucle acaba antes que él.
+            if crate::hot::looping(&v.program.funcs[g as usize], pc) { break; }
+            if v.past.contains_key(&g) && before.get(g as usize) != Some(&true) { hot.keeps(&v, g, if g == v.program.main { "no está en un bucle, y nadie la va a llamar otra vez" } else { "no está en un bucle" }); }
         }
+        self.take_on(v, turn);
     }
-    /// ¿Se puede pasar por aquí? Un valor que la función nueva no conoce no tendría quien lo soltase.
-    fn crosses(&self, e: &Edit, f: &Frame, x: &Entry) -> Result<(), String> {
-        let (old, new) = (&self.p.funcs[f.func as usize], &e.program.funcs[f.func as usize]);
+    /// Al empezar una vuelta de un bucle de una función que ya tiene otra: sigue en el mismo sitio de la nueva, si puede.
+    #[cold]
+    #[inline(never)]
+    fn cross(&mut self, f: &mut Frame) -> bool {
+        let here = (f.func, f.pc);
+        if let Some(n) = self.stuck.get_mut(&here) {
+            *n = n.saturating_add(1);
+            // Un generador casi siempre acaba enseguida, y el siguiente ya es de los nuevos.
+            if *n == 100 && self.p.funcs[f.func as usize].generator.is_some() && let (Some(h), Some(v)) = (&self.hot, &self.held[0]) { h.keeps(v, f.func, "un generador a medias acaba como empezó"); }
+            return false;
+        }
+        let (v, hot) = (self.held[0].clone().expect("hay cambios"), self.hot.clone().expect("hay cambios"));
+        let func = &self.p.funcs[f.func as usize];
+        if func.generator.is_some() && func.task.is_none() {
+            self.stuck.insert(here, 0);
+            return false;
+        }
+        let entries = v.entries(f.func);
         // SAFETY: son los locales de la llamada en marcha.
-        let at = |l: usize| unsafe { &*f.locals.add(l) };
-        if let Some(m) = x.must.iter().find(|m| matches!(at(m.0 as usize), V::Nil)) { return Err(format!("el bucle usa `{}`, que se crea antes de entrar en él", m.1)); }
-        for (l, d) in old.locals.iter().enumerate() {
-            if d.is_ref || !self.drops[d.ty as usize] || x.keep.contains(&(l as L)) || self.empty(d.ty, at(l)) || !self.closes(d.ty, &mut vec![]) { continue; }
-            return Err(match &d.name { Some(n) => format!("la función nueva no tiene `{n}`, y hay que cerrarlo"), None => "el bucle tiene a medias algo que hay que cerrar".into() });
-        }
-        let range = f.locals as usize..unsafe { f.locals.add(old.locals.len()) } as usize;
-        let moved = |l: usize| x.moves.iter().any(|m| m.0 as usize == l || m.1 as usize == l);
-        fn points(v: &V, bad: &dyn Fn(*mut V) -> bool) -> bool { match v { V::P(p) => bad(*p), V::G(all) | V::E(_, all) => all.iter().any(|v| points(v, bad)), _ => false } }
-        let bad = |p: *mut V| range.contains(&(p as usize)) && { let l = (p as usize - range.start) / size_of::<V>(); moved(l) || !x.keep.contains(&(l as L)) && (old.locals[l].name.is_none() || old.locals[l].name != new.locals[l].name) };
-        for l in &x.keep { if points(at(*l as usize), &bad) { return Err("el bucle mira una variable que ha cambiado".into()); } }
-        let need = new.locals.len();
-        // SAFETY: un generador que está en marcha sigue en su sitio.
-        let fits = if f.gen_.is_null() { self.base(f) + need <= self.chunks[self.chunk].len() } else { need <= unsafe { (&(*f.gen_).locals).len() } };
-        if fits { Ok(()) } else { Err("tiene demasiadas variables nuevas".into()) }
+        let at = |l: L| unsafe { &*deref(f.locals.add(l as usize)) };
+        let fits = entries.get(&f.pc).ok_or_else(|| "no se sabe por dónde seguir".to_owned()).and_then(|x| x.as_ref().map_err(Clone::clone)).and_then(|x| {
+            if let Some(m) = x.must.iter().find(|m| matches!(at(m.0), V::Nil)) { return Err(format!("el bucle usa `{}`, que se crea antes de entrar en él", m.1)); }
+            // Lo que la función nueva no conoce no tendría quien lo cerrase.
+            for (l, d) in func.locals.iter().enumerate() {
+                let l = l as L;
+                if d.is_ref || !self.drops[d.ty as usize] || x.pairs.iter().any(|p| p.0 == l) || self.empty(d.ty, at(l)) || !crate::hot::closes(&self.p.types, d.ty) { continue; }
+                return Err(match &d.name { Some(n) => format!("la función nueva no tiene `{n}`, y hay que cerrarlo"), None => "el bucle tiene a medias algo que hay que cerrar".into() });
+            }
+            Ok(x)
+        });
+        let x = match fits { Ok(x) => x, Err(why) => {
+            self.stuck.insert(here, 0);
+            if !crate::hot::later(func, &entries, f.pc) { hot.keeps(&v, f.func, &why); }
+            return false;
+        } };
+        let to = v.past[&f.func];
+        let new = &self.p.funcs[to as usize];
+        // Los locales de antes se quedan donde están, porque puede haber referencias a ellos; los nuevos son otro nombre de los que siguen.
+        let fresh: Vec<V> = {
+            let mut all: Vec<V> = new.locals.iter().map(|_| V::Nil).collect();
+            // SAFETY: como arriba.
+            for (a, b) in &x.pairs { all[*b as usize] = unsafe { let from = f.locals.add(*a as usize); if new.locals[*b as usize].is_ref { clone_ref(&*from) } else { V::P(deref(from)) } }; }
+            all
+        };
+        f.locals = if f.gen_.is_null() {
+            let next = self.frame(to, f.dest);
+            for (i, v) in fresh.into_iter().enumerate() { unsafe { *next.locals.add(i) = v } }
+            next.locals
+        } else {
+            // SAFETY: un generador que está en marcha sigue en su sitio.
+            let g = unsafe { &mut *f.gen_ };
+            g.func = to;
+            let old = std::mem::replace(&mut g.locals, fresh.into());
+            g.before.push(old);
+            g.locals.as_mut_ptr()
+        };
+        (f.func, f.pc) = (to, x.to);
+        true
     }
     /// ¿No queda nada que soltar? Un valor sin limpieza propia puede tener ya vacías todas sus partes.
     fn empty(&self, t: T, v: &V) -> bool {
@@ -1059,45 +1095,6 @@ impl<'p, 'h> Machine<'p, 'h> {
             (V::E(k, all), TyDef::Enum { close: false, .. }) => all.iter().enumerate().all(|(i, v)| !self.drops[self.field(t, *k, i) as usize] || self.empty(self.field(t, *k, i), v)),
             _ => false,
         }
-    }
-    /// Si soltar un valor de este tipo puede hacer algo más que devolver memoria.
-    fn closes(&self, t: T, seen: &mut Vec<T>) -> bool {
-        if seen.contains(&t) { return false; }
-        seen.push(t);
-        match self.def(t) {
-            TyDef::Resource(_) | TyDef::Gen { .. } | TyDef::Future(_) | TyDef::Held(_) | TyDef::Region | TyDef::Handle { .. } | TyDef::Struct { close: true, .. } | TyDef::Enum { close: true, .. } => true,
-            TyDef::List(e) | TyDef::Array(e, _) | TyDef::Raw(e) | TyDef::Shared(e) | TyDef::Common(e) | TyDef::Regional(e) => self.closes(*e, seen),
-            TyDef::Struct { fields, .. } => fields.iter().any(|f| self.closes(f.1, seen)),
-            TyDef::Enum { variants, .. } => variants.iter().flat_map(|v| &v.1).any(|t| self.closes(*t, seen)),
-            TyDef::Closure { caps, .. } => caps.iter().any(|c| c.1 == CapMode::Own && self.closes(c.2, seen)),
-            _ => false,
-        }
-    }
-    fn base(&self, f: &Frame) -> usize { (f.locals as usize - self.chunks[self.chunk].as_ptr() as usize) / size_of::<V>() }
-    fn cross(&mut self, e: &Edit, f: &mut Frame, x: &Entry) {
-        let (old, new) = (self.p.funcs[f.func as usize].locals.len(), e.program.funcs[f.func as usize].locals.len());
-        // SAFETY: `crosses` ha comprobado que caben y que nadie mira los que se mueven.
-        unsafe {
-            let taken: Vec<V> = x.moves.iter().map(|m| std::mem::take(&mut *f.locals.add(m.0 as usize))).collect();
-            // Lo que ya nadie va a mirar. No hay nada que cerrar: solo es memoria.
-            for l in 0..old { if !x.keep.contains(&(l as L)) { *f.locals.add(l) = V::Nil; } }
-            for (m, v) in x.moves.iter().zip(taken) { *f.locals.add(m.1 as usize) = v; }
-            for l in old..new { *f.locals.add(l) = V::Nil; }
-        }
-        if f.gen_.is_null() { self.top = self.base(f) + new; }
-    }
-    /// Todo a la vez. Los valores no cambian: cada tipo y cada función siguen teniendo su número.
-    fn install(&mut self, e: Edit) {
-        for g in e.changed.keys() { if let Some(v) = self.fixed.remove(g) { self.gone.push(v); } }
-        // Van por la dirección del texto, que es la del programa viejo.
-        self.strings.clear();
-        let new = Box::into_raw(e.program);
-        // SAFETY: vive hasta que se cambie otra vez, y entonces pasa a `past` hasta la siguiente.
-        self.p = unsafe { &*new };
-        self.drops = (0..self.p.types.len()).map(|t| self.p.needs_drop(t as T)).collect();
-        self.resources = self.p.types.iter().any(|t| matches!(t, TyDef::Resource(_)));
-        self.quick = quick::find(self.p);
-        self.past = self.now.replace(new).map(|p| unsafe { Box::from_raw(p) });
     }
 
     fn opnd_type(&self, func: &Func, o: &Opnd) -> T {
@@ -1160,7 +1157,7 @@ impl<'p, 'h> Machine<'p, 'h> {
                 (Proj::Field(i), TyDef::Closure { caps, .. }) => (child(v, *i), caps[*i as usize].2),
                 (Proj::Field(i), TyDef::Gen { func, .. }) => {
                     let V::Gen(g) = v else { unreachable!("generador") };
-                    (&mut g.locals[*i as usize] as *mut V, self.p.funcs[*func as usize].locals[*i as usize].ty)
+                    (unsafe { deref(&mut g.locals[*i as usize]) }, self.p.funcs[*func as usize].locals[*i as usize].ty)
                 }
                 (Proj::Payload(_, i), TyDef::Enum { variants, .. }) => {
                     let Proj::Payload(tag, _) = step else { unreachable!() };
@@ -1489,6 +1486,8 @@ pub fn short_name(name: &str) -> &str {
     let head = name.split('<').next().unwrap_or(name);
     head.rsplit('.').next().unwrap_or(head)
 }
+/// Una referencia puede no tener valor todavía.
+fn clone_ref(v: &V) -> V { match v { V::P(p) => V::P(*p), _ => V::Nil } }
 /// Sigue una referencia. SAFETY: `at` apunta a un valor vivo.
 #[inline(always)]
 unsafe fn deref(at: *mut V) -> *mut V { if let V::P(to) = unsafe { &*at } { *to } else { at } }

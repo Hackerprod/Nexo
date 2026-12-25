@@ -41,8 +41,6 @@ struct Level {
 }
 
 pub struct Tasks {
-    /// Todo en este hilo, aunque el programa pueda repartir.
-    pub solo: bool,
     slots: Vec<Slot>,
     free: Vec<usize>,
     levels: Vec<Level>,
@@ -107,7 +105,7 @@ impl Homes {
 
 impl Tasks {
     pub fn on(home: i64, homes: Arc<Homes>, start: Instant) -> Self {
-        Self { solo: false, slots: vec![], free: vec![], levels: vec![], quits: VecDeque::new(), start, home, homes, shaker: None, last: (0, String::new()), exit: (1, false) }
+        Self { slots: vec![], free: vec![], levels: vec![], quits: VecDeque::new(), start, home, homes, shaker: None, last: (0, String::new()), exit: (1, false) }
     }
     /// El mismo reparto, visto desde el hilo `home`.
     pub fn child(&self, home: i64) -> Self { Self::on(home, self.homes.clone(), self.start) }
@@ -292,7 +290,6 @@ impl Tasks {
 
     /// ¿Conviene otro hilo? Sí, si todos los que hay tienen trabajo y quedan procesadores.
     pub fn short(&mut self) -> bool {
-        if self.solo { return false; }
         let mut s = self.homes.lock();
         // Con un solo procesador también se mezclan, y así se prueba lo mismo.
         if s.most == 0 { s.most = std::thread::available_parallelism().map_or(1, usize::from).clamp(2, HOMES - 1); }

@@ -1,64 +1,64 @@
-//! Recarga en caliente: cambiar el código de un programa sin pararlo (F0-D17 §7, niveles H1 y H1b).
+//! Recarga en caliente: el código de un programa cambia sin pararlo (F0-D17 §7, niveles H1 y H1b). Es una propiedad del lenguaje: está
+//! puesta siempre, y solo cuesta algo cuando hay un cambio.
 //!
-//! Un hilo mira los archivos. Cuando cambian, compila el programa entero, dice si el cambio cabe en el que está en
-//! marcha (`refusals`) y une la IR nueva a la vieja (`merge`): cada tipo y cada función conservan su número y lo nuevo
-//! va al final. Por eso los valores vivos, que solo saben de números, siguen valiendo sin tocarlos.
+//! Un hilo mira los archivos. Cuando cambian, compila el programa entero, dice si el cambio cabe en el que está en marcha (`refusals`) y une
+//! la IR nueva a la vieja (`merge`). Cada tipo y cada función conservan su número, así que los valores vivos siguen valiendo sin tocarlos. Una
+//! función cambiada recibe un número nuevo y la de antes se queda en el suyo: quien esté a medias la acaba, y quien llame, llama a la nueva.
 //!
-//! Lo que ejecuta el programa mira `Hot::ready` donde un bucle o una llamada pasa siempre, y cambia el programa entero
-//! de una vez cuando ninguna función cambiada está a medias. La única excepción es la que está al principio de una
-//! vuelta de un bucle: sigue en el mismo bucle de la nueva, con sus variables (`Entry`).
+//! Cada hilo del programa mira `Hot::turn` en cada llamada y en cada vuelta de un bucle, y si ha cambiado pasa al programa nuevo. Al empezar
+//! la vuelta de un bucle de una función que ya tiene otra, sigue en el mismo bucle de la nueva, con sus variables (`Entry`).
 use crate::ast::{self, Decl};
 use crate::diag::quote;
 use crate::ir::*;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
-use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering::*};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
-
-/// Sitios de más en el marco de un generador, para las variables que añada un cambio.
-pub const SPARE: usize = 64;
+use std::sync::atomic::{AtomicU64, Ordering::*};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant, SystemTime};
 
 /// Cómo se pasa del principio de una vuelta de un bucle al mismo sitio de la función nueva.
 #[derive(Clone, Debug)]
 pub struct Entry {
     pub to: usize,
-    /// De qué local viejo sale cada uno que no está en su sitio.
-    pub moves: Vec<(L, L)>,
-    /// Los que pueden tener un valor al llegar. Otro local que lo tenga impide pasar.
-    pub keep: HashSet<L>,
-    /// Los que el bucle nuevo lee y el viejo no: tienen que tener valor. No lo tienen si la función ya venía de otro cambio.
+    /// Los locales que siguen: el viejo y el nuevo, que pasa a ser otro nombre del mismo sitio.
+    pub pairs: Vec<(L, L)>,
+    /// Los viejos que el bucle nuevo lee y el viejo no: tienen que tener valor. No lo tienen si la función ya venía de otro cambio.
     pub must: Vec<(L, String)>,
 }
-/// Una función cambiada: por cada principio de bucle de la vieja, por dónde sigue en la nueva o por qué no puede.
+/// Por cada principio de bucle de una función, por dónde sigue en la nueva o por qué no puede.
 pub type Entries = HashMap<usize, Result<Entry, String>>;
 
-pub struct Edit {
-    pub id: u64,
-    pub program: Box<Program>,
-    pub changed: HashMap<F, Entries>,
-    /// Lo que se enseña: las funciones y constantes cambiadas o nuevas.
-    pub names: Vec<String>,
-    pub since: Instant,
+/// El programa tal como queda tras un cambio.
+pub struct Version {
+    pub program: Arc<Program>,
+    /// Las funciones que ya no son la última: cuál es ahora.
+    pub past: BTreeMap<F, F>,
+    /// Se calculan cuando un bucle los necesita.
+    entries: Mutex<HashMap<F, Arc<Entries>>>,
 }
-
-#[derive(Default)]
-struct State { next: Option<Edit>, /** El último cambio puesto en marcha. */ done: u64, /** Por qué no entra todavía, y si se sabe porque ha llegado a donde podía entrar. */ why: Option<(String, bool)>, told: bool }
-pub struct Hot { pub ready: AtomicBool, state: Mutex<State>, json: bool }
+impl Version {
+    fn new(program: Arc<Program>, past: BTreeMap<F, F>) -> Arc<Self> { Arc::new(Version { program, past, entries: Mutex::default() }) }
+    /// Por dónde sale `old` de cada uno de sus bucles hacia la función que hay ahora.
+    pub fn entries(&self, old: F) -> Arc<Entries> {
+        let mut all = lock(&self.entries);
+        all.entry(old).or_insert_with(|| Arc::new(entries(&self.program.funcs[old as usize], &self.program.funcs[self.past[&old] as usize]))).clone()
+    }
+}
+pub struct Hot { turn: AtomicU64, now: Mutex<Arc<Version>>, /** De qué funciones se ha dicho ya que siguen con lo de antes, y ante cuál. */ told: Mutex<HashSet<(F, F)>>, json: bool }
+fn lock<X>(m: &Mutex<X>) -> MutexGuard<'_, X> { m.lock().unwrap_or_else(std::sync::PoisonError::into_inner) }
 
 impl Hot {
-    fn state(&self) -> std::sync::MutexGuard<'_, State> { self.state.lock().unwrap_or_else(std::sync::PoisonError::into_inner) }
-    /// El cambio que espera, si `fits` dice que cabe ahora. Si no, `fits` cuenta por qué.
-    pub fn take(&self, fits: impl FnOnce(&Edit) -> Result<(), (String, bool)>) -> Option<Edit> {
-        let mut s = self.state();
-        let Some(e) = &s.next else { self.ready.store(false, Relaxed); return None };
-        if let Err(why) = fits(e) { if why.1 || !s.why.as_ref().is_some_and(|w| w.1) { s.why = Some(why); } return None; }
-        let e = s.next.take()?;
-        (s.done, s.why) = (e.id, None);
-        self.ready.store(false, Relaxed);
-        self.say("applied", &format!("recarga hecha: {}", e.names.join(", ")), &[("functions", list(&e.names))]);
-        Some(e)
+    /// Cuántos cambios van.
+    #[inline(always)]
+    pub fn turn(&self) -> u64 { self.turn.load(Relaxed) }
+    pub fn now(&self) -> Arc<Version> { lock(&self.now).clone() }
+    fn put(&self, v: Arc<Version>) { *lock(&self.now) = v; self.turn.fetch_add(1, SeqCst); }
+    /// La función `f`, que está en marcha, sigue con su código de antes. Se dice una vez.
+    pub fn keeps(&self, v: &Version, f: F, why: &str) {
+        if !lock(&self.told).insert((f, v.past[&f])) { return; }
+        let name = crate::interp::short_name(&v.program.funcs[f as usize].name);
+        let name = if name.starts_with("closure#") { "una closure" } else { name };
+        self.say("kept", &format!("recarga: `{name}` está en marcha y sigue con su código de antes hasta que acabe: {why}"), &[("function", quote(name)), ("reason", quote(why))]);
     }
     fn say(&self, status: &str, text: &str, more: &[(&str, String)]) {
         if !self.json { eprintln!("{text}"); return; }
@@ -66,46 +66,61 @@ impl Hot {
         eprintln!("{{\"reload\":{},\"message\":{}{more}}}", quote(status), quote(text));
     }
 }
+/// ¿Rodea a este bucle otro del que sí se puede salir? Entonces cambiará en su próxima vuelta.
+pub fn later(f: &Func, entries: &Entries, head: usize) -> bool { loops(f).iter().any(|l| l.0 < head && head <= l.1 && entries.get(&l.0).is_some_and(Result::is_ok)) }
+/// ¿Pasa por aquí un bucle de `f`? Entonces, si cambia, podrá seguir en la nueva.
+pub fn looping(f: &Func, pc: usize) -> bool { loops(f).iter().any(|l| (l.0..=l.1).contains(&pc)) }
 fn list(names: &[String]) -> String { format!("[{}]", names.iter().map(|n| quote(n)).collect::<Vec<_>>().join(",")) }
 
 /// Pone en marcha el hilo que mira los archivos de `p`. `load` vuelve a compilar.
-pub fn watch(p: &Program, json: bool, load: impl Fn() -> Result<Program, crate::check::Rejected> + Send + 'static) -> Arc<Hot> {
-    let hot = Arc::new(Hot { ready: AtomicBool::new(false), state: Mutex::default(), json });
-    let (h, base) = (hot.clone(), p.clone());
-    std::thread::Builder::new().stack_size(1 << 30).spawn(move || Watcher { hot: h, files: base.files.clone(), base, sent: None, last: 0 }.run(&load)).expect("no se pudo crear el hilo de la recarga");
+pub fn watch(p: Program, json: bool, load: impl Fn() -> Result<Program, crate::check::Rejected> + Send + 'static) -> Arc<Hot> {
+    let p = Arc::new(p);
+    let hot = Arc::new(Hot { turn: AtomicU64::new(0), now: Mutex::new(Version::new(p.clone(), BTreeMap::new())), told: Mutex::default(), json });
+    // Sin hilo no hay recarga, y el programa va igual.
+    let h = hot.clone();
+    let _ = std::thread::Builder::new().stack_size(1 << 30).spawn(move || Watcher { hot: h, base: Err(p) }.run(&load));
     hot
 }
 
-type Files = Vec<(String, String)>;
-struct Watcher { hot: Arc<Hot>, /** Lo que está en marcha, y sus archivos: los del programa unido llevan además los de antes. */ base: Program, files: Files, sent: Option<(u64, Program, Files)>, last: u64 }
+struct Watcher { hot: Arc<Hot>, /** Lo que está en marcha; hasta el primer cambio, sin preparar. */ base: Result<Unit, Arc<Program>> }
+/// Cómo está un archivo, sin leerlo.
+type Mark = Option<(SystemTime, u64)>;
+fn mark(name: &str) -> Mark { let m = std::fs::metadata(name).ok()?; Some((m.modified().ok()?, m.len())) }
 impl Watcher {
     fn run(mut self, load: &dyn Fn() -> Result<Program, crate::check::Rejected>) {
-        let mut seen: BTreeMap<PathBuf, u64> = self.base.files.iter().filter(|f| ours(&f.0)).map(|(n, t)| (n.into(), print(t.as_bytes()))).collect();
+        let p = match &self.base { Err(p) => p.clone(), Ok(u) => u.program.clone() };
+        let marks = |files: &[(String, String)]| -> BTreeMap<String, Mark> { files.iter().filter(|f| ours(&f.0)).map(|f| (f.0.clone(), mark(&f.0))).collect() };
+        // El texto con el que está hecho lo último que se compiló, y cómo estaba cada archivo.
+        let mut texts: BTreeMap<String, u64> = p.files.iter().filter(|f| ours(&f.0)).map(|(n, t)| (n.clone(), print(t.as_bytes()))).collect();
+        // Si cambió entre leerlo y llegar aquí, se verá en la primera vuelta.
+        let mut seen: BTreeMap<String, Mark> = texts.keys().map(|n| (n.clone(), None)).collect();
+        drop(p);
+        let mut rest = Duration::ZERO;
         loop {
-            std::thread::sleep(Duration::from_millis(60));
-            self.remind();
-            let read = |seen: &BTreeMap<PathBuf, u64>| -> Option<BTreeMap<PathBuf, u64>> { seen.keys().map(|p| Some((p.clone(), print(without_mark(&std::fs::read(p).ok()?))))).collect() };
-            let Some(now) = read(&seen) else { continue };
+            std::thread::sleep(rest);
+            let start = Instant::now();
+            let now: BTreeMap<String, Mark> = seen.keys().map(|n| (n.clone(), mark(n))).collect();
+            // Con miles de archivos, mirarlos no pasa de una parte pequeña del tiempo.
+            rest = Duration::from_millis(60).max(start.elapsed() * 50);
             if now == seen { continue; }
-            // Un editor puede escribir en varias veces, y un cambio, tocar varios archivos.
-            std::thread::sleep(Duration::from_millis(40));
-            if read(&seen).as_ref() != Some(&now) { continue; }
+            // Un editor puede escribir en varias veces, y un cambio, tocar varios archivos. Uno que falta está a punto de volver.
+            std::thread::sleep(Duration::from_millis(30));
+            if now.iter().any(|(n, m)| m.is_none() || mark(n) != *m) { rest = Duration::from_millis(10); continue; }
+            let read: Option<BTreeMap<String, u64>> = now.keys().map(|n| Some((n.clone(), print(without_mark(&std::fs::read(n).ok()?))))).collect();
+            let Some(read) = read else { continue };
             seen = now;
+            if read == texts { continue; }
+            texts = read;
             let new = load();
-            if let Ok(p) = &new { seen = p.files.iter().filter(|f| ours(&f.0)).map(|(n, t)| (n.into(), print(t.as_bytes()))).collect(); }
+            if let Ok(p) = &new {
+                texts = p.files.iter().filter(|f| ours(&f.0)).map(|(n, t)| (n.clone(), print(t.as_bytes()))).collect();
+                let before = std::mem::take(&mut seen);
+                seen = marks(&p.files).into_iter().map(|(n, m)| { let m = before.get(&n).copied().unwrap_or(m); (n, m) }).collect();
+            }
             self.offer(new);
         }
     }
-    /// Lo que ya está puesto pasa a ser la base; lo que aún no lo está se retira, porque hay algo más nuevo.
-    fn settle(&mut self) {
-        let mut s = self.hot.state();
-        s.next = None;
-        self.hot.ready.store(false, Relaxed);
-        (s.why, s.told) = (None, false);
-        if let Some((id, p, files)) = self.sent.take() && s.done == id { (self.base, self.files) = (p, files); }
-    }
     fn offer(&mut self, new: Result<Program, crate::check::Rejected>) {
-        self.settle();
         let new = match new {
             Ok(p) => p,
             Err((files, errors)) => {
@@ -113,8 +128,10 @@ impl Watcher {
                 return self.hot.say("invalid", "recarga: el programa nuevo tiene errores; sigue en marcha el anterior", &[("errors", crate::diag::json_list(&files, &errors))]);
             }
         };
-        if !new.foreign.is_empty() { return self.hot.say("restart", "recarga: usa una librería de C; reinicia el programa", &[]); }
-        let refusals = refusals(&self.files, &new.files);
+        if !new.foreign.is_empty() { return self.hot.say("restart", "recarga: ahora usa una librería de C; reinicia el programa", &[]); }
+        if let Err(p) = &self.base { self.base = Ok(Unit::new(p.clone())); }
+        let Ok(base) = &self.base else { unreachable!("recién preparada") };
+        let refusals = refusals(&base.files, &new.files);
         if let Some(first) = refusals.first() {
             let mut fields: Vec<_> = refusals.iter().map(|r| r.field.to_owned()).collect();
             fields.sort();
@@ -124,24 +141,12 @@ impl Watcher {
             let all: Vec<_> = refusals.iter().map(|r| format!("{{\"cause\":{},\"name\":{},\"message\":{}}}", quote(r.cause), quote(&r.name), quote(&r.text))).collect();
             return self.hot.say("restart", &text, &[("code", quote("NX-E1701")), ("cause", quote(first.cause)), ("changed_fields", list(&fields)), ("changes", format!("[{}]", all.join(",")))]);
         }
-        let files = new.files.clone();
-        let (program, changed, names) = merge(&self.base, new);
-        if names.is_empty() { (self.base, self.files) = (program, files); return self.hot.say("unchanged", "recarga: nada que cambiar en lo que se ejecuta", &[]); }
-        self.last += 1;
-        self.sent = Some((self.last, program.clone(), files));
-        self.hot.state().next = Some(Edit { id: self.last, program: Box::new(program), changed, names, since: Instant::now() });
-        self.hot.ready.store(true, Release);
-    }
-    /// Dice una vez que un cambio sigue esperando, y a qué.
-    fn remind(&mut self) {
-        let mut s = self.hot.state();
-        let Some(e) = &s.next else { return };
-        if s.told || e.since.elapsed() < Duration::from_millis(600) { return; }
-        let names = list(&e.names);
-        let why = s.why.clone().map(|w| w.0).unwrap_or_else(|| "el programa está esperando fuera de Nexo: a que alguien escriba, a la red o al reloj".into());
-        s.told = true;
-        drop(s);
-        self.hot.say("waiting", &format!("recarga en espera: {why}. Entrará en cuanto pueda; si no puede, reinicia"), &[("reason", quote(&why)), ("functions", names)]);
+        let (next, names, changed) = merge(base, new);
+        let version = Version::new(next.program.clone(), next.past.clone());
+        self.base = Ok(next);
+        self.hot.put(version);
+        if !changed { return self.hot.say("unchanged", "recarga: nada que cambiar en lo que se ejecuta", &[]); }
+        self.hot.say("applied", &format!("recarga hecha: {}", names.join(", ")), &[("functions", list(&names))]);
     }
 }
 fn ours(name: &str) -> bool { !name.starts_with("std/") }
@@ -373,74 +378,118 @@ impl Inst {
     }
 }
 
-/// El programa nuevo con los números del viejo, qué funciones cambian y cómo se llama lo que cambia.
-pub fn merge(old: &Program, mut new: Program) -> (Program, HashMap<F, Entries>, Vec<String>) {
-    let (ok, nk) = (keys(old), keys(&new));
-    let [oc, nc] = classes([(old, &ok), (&new, &nk)]);
-    // Tipos.
-    let mut first: HashMap<u64, T> = HashMap::new();
-    for (i, c) in oc.iter().enumerate() { first.entry(*c).or_insert(i as T); }
-    let mut types = old.types.clone();
-    let mut fresh = vec![];
-    let ty: Vec<T> = nc.iter().enumerate().map(|(i, c)| *first.entry(*c).or_insert_with(|| { fresh.push(i); (types.len() + fresh.len() - 1) as T })).collect();
-    // Funciones: el mismo nombre y la misma forma.
-    let shape = |f: &Func, ty: &dyn Fn(T) -> T| (f.params, ty(f.ret), f.generator.map(ty), f.task.is_some(), f.locals[..f.params as usize].iter().map(|l| (ty(l.ty), l.is_ref)).collect::<Vec<_>>());
-    // El primero de su clase, que es al que van los del programa nuevo.
-    let same = |t: T| first[&oc[t as usize]];
-    let mut at: HashMap<_, std::collections::VecDeque<F>> = HashMap::new();
-    for (i, f) in old.funcs.iter().enumerate() { at.entry((ok[i].as_str(), shape(f, &same))).or_default().push_back(i as F); }
-    let mut count = old.funcs.len();
-    let fun: Vec<F> = new.funcs.iter().enumerate().map(|(i, f)| at.get_mut(&(nk[i].as_str(), shape(f, &|t| ty[t as usize]))).and_then(|q| q.pop_front()).unwrap_or_else(|| { count += 1; count as F - 1 })).collect();
-    let (t, f) = (|x: T| ty[x as usize], |x: F| fun[x as usize]);
+/// Un programa en marcha tal como lo ve quien prepara los cambios.
+pub struct Unit {
+    pub program: Arc<Program>,
+    /// El nombre estable de cada función; vacío, si ya hay otra en su lugar.
+    keys: Vec<String>,
+    /// Las que ya no son la última: cuál es ahora.
+    pub past: BTreeMap<F, F>,
+    files: Files,
+}
+impl Unit {
+    pub fn new(program: Arc<Program>) -> Self { Unit { keys: keys(&program), past: BTreeMap::new(), files: program.files.clone(), program } }
+}
+type Files = Vec<(String, String)>;
+
+/// Une el programa nuevo al que está en marcha. Lo que no cambia conserva su número; una función cambiada recibe otro, y la de antes se queda en
+/// el suyo con el código que tenía, para quien esté a medias. Da también cómo se llama lo que cambia.
+pub fn merge(old: &Unit, mut new: Program) -> (Unit, Vec<String>, bool) {
+    let sources = new.files.clone();
+    let (op, nk) = (&*old.program, keys(&new));
+    // Un generador vivo es de la función que lo creó. Si esa cambia, su tipo es otro, y cambia quien lo tenga.
+    let mut split: HashSet<usize> = HashSet::new();
+    let (ty, fresh, fun, changed) = loop {
+        let mut tk = nk.clone();
+        for i in &split { tk[*i].push_str(" (otra)"); }
+        let [oc, nc] = classes([(op, &old.keys), (&new, &tk)]);
+        let mut first: HashMap<u64, T> = HashMap::new();
+        for (i, c) in oc.iter().enumerate() { first.entry(*c).or_insert(i as T); }
+        let mut fresh = vec![];
+        let ty: Vec<T> = nc.iter().enumerate().map(|(i, c)| *first.entry(*c).or_insert_with(|| { fresh.push(i); (op.types.len() + fresh.len() - 1) as T })).collect();
+        let same = |t: T| first[&oc[t as usize]];
+        // Funciones: el mismo nombre y la misma forma.
+        let shape = |f: &Func, ty: &dyn Fn(T) -> T| (f.params, ty(f.ret), f.generator.map(ty), f.task.is_some(), f.locals[..f.params as usize].iter().map(|l| (ty(l.ty), l.is_ref)).collect::<Vec<_>>());
+        let mut at: HashMap<_, std::collections::VecDeque<F>> = HashMap::new();
+        for (i, f) in op.funcs.iter().enumerate() { if !old.keys[i].is_empty() { at.entry((old.keys[i].as_str(), shape(f, &same))).or_default().push_back(i as F); } }
+        let fun: Vec<Option<F>> = new.funcs.iter().enumerate().map(|(i, f)| at.get_mut(&(nk[i].as_str(), shape(f, &|t| ty[t as usize])))?.pop_front()).collect();
+        let (t, f) = (|x: T| ty[x as usize], |x: F| fun[x as usize].unwrap_or(F::MAX));
+        let changed: HashSet<usize> = new.funcs.iter().enumerate().filter(|(i, g)| fun[*i].is_some_and(|j| {
+            let o = &op.funcs[j as usize];
+            o.code.len() != g.code.len() || o.locals.len() != g.locals.len() || o.task.map(|k| k.result) != g.task.map(|k| k.result)
+                || !o.locals.iter().zip(&g.locals).all(|(a, b)| same(a.ty) == t(b.ty) && a.is_ref == b.is_ref)
+                || !o.code.iter().zip(&g.code).all(|(a, b)| { let (mut a, mut b) = (a.clone(), b.clone()); a.renumber(&same, &|x| x); b.renumber(&t, &f); a == b })
+        })).map(|(i, _)| i).collect();
+        let more: Vec<usize> = changed.iter().copied().filter(|i| new.funcs[*i].generator.is_some() && new.funcs[*i].task.is_none() && !split.contains(i)).collect();
+        if more.is_empty() { break (ty, fresh, fun, changed); }
+        split.extend(more);
+    };
+    let mut count = op.funcs.len() as F;
+    let fun: Vec<(F, Option<F>)> = fun.into_iter().enumerate().map(|(i, j)| match j { Some(j) if !changed.contains(&i) => (j, None), j => { count += 1; (count - 1, j) } }).collect();
+    let (t, f) = (|x: T| ty[x as usize], |x: F| fun[x as usize].0);
+
+    let mut types = op.types.clone();
     for i in fresh {
         let mut d = new.types[i].clone();
         parts(&mut d, &mut |x| *x = t(*x));
-        if let TyDef::Closure { func, .. } | TyDef::Gen { func, .. } = &mut d { *func = f(*func); }
         types.push(d);
     }
-    let shown = |g: &Func, p: &Program| -> Option<String> {
-        let ours = g.locs.first().is_some_and(|l| ours(&p.files[l.file as usize].0));
-        ours.then(|| if g.name.starts_with("closure#") { "una closure".into() } else { g.name.clone() })
-    };
-    let mut funcs: Vec<Option<Func>> = vec![None; count];
-    let (mut changed, mut names) = (HashMap::new(), vec![]);
+    // A quién llama una closure, lo dice su tipo.
+    for (i, d) in new.types.iter().enumerate() { if let TyDef::Closure { func, .. } | TyDef::Gen { func, .. } = d && let TyDef::Closure { func: g, .. } | TyDef::Gen { func: g, .. } = &mut types[t(i as T) as usize] { *g = f(*func); } }
+    // Cada archivo conserva su número: está dentro de lo ya compilado.
+    let mut files = op.files.clone();
+    let home: Vec<u32> = new.files.iter().map(|(n, x)| {
+        let i = files.iter().rposition(|f| f.0 == *n).unwrap_or_else(|| { files.push((n.clone(), x.clone())); files.len() - 1 });
+        if files[i].1 != *x { files.push((n.clone(), x.clone())); files.len() as u32 - 1 } else { i as u32 }
+    }).collect();
+    let (mut funcs, mut keys, mut past, mut names) = (op.funcs.clone(), old.keys.clone(), old.past.clone(), vec![]);
+    funcs.resize(count as usize, Func { name: String::new(), params: 0, ret: 0, locals: vec![], code: vec![], locs: vec![], generator: None, task: None });
+    keys.resize(count as usize, String::new());
     for (i, mut g) in std::mem::take(&mut new.funcs).into_iter().enumerate() {
         for x in &mut g.code { x.renumber(&t, &f); }
         for l in &mut g.locals { l.ty = t(l.ty); }
         (g.ret, g.generator) = (t(g.ret), g.generator.map(t));
         if let Some(k) = &mut g.task { k.closer = k.closer.map(f); }
-        let to = fun[i];
-        match old.funcs.get(to as usize) {
-            None => names.extend(shown(&g, &new)),
-            Some(o) => {
-                let equal = o.code == g.code && o.task == g.task && o.locals.len() == g.locals.len() && o.locals.iter().zip(&g.locals).all(|(a, b)| same(a.ty) == b.ty && a.is_ref == b.is_ref);
-                if !equal {
-                    let entries = align(o, &mut g, &types, &same);
-                    names.extend(shown(&g, &new));
-                    changed.insert(to, entries);
-                }
-            }
+        let (to, was) = fun[i];
+        if to as usize >= op.funcs.len() && let Some(l) = g.locs.first() && ours(&new.files[l.file as usize].0) { names.push(if g.name.starts_with("closure#") { "una closure".into() } else { g.name.clone() }); }
+        for l in &mut g.locs { l.file = home[l.file as usize]; }
+        if let Some(j) = was {
+            for v in past.values_mut() { if *v == j { *v = to; } }
+            past.insert(j, to);
+            keys[j as usize].clear();
         }
-        funcs[to as usize] = Some(g);
+        keys[to as usize].clone_from(&nk[i]);
+        funcs[to as usize] = g;
     }
-    // Quien mira una lista constante la tiene prestada mientras está en marcha.
-    let users: Vec<F> = funcs.iter().enumerate().filter(|(i, g)| !changed.contains_key(&(*i as F)) && *i < old.funcs.len() && g.as_ref().is_some_and(|g| g.code.iter().any(|x| matches!(x, Inst::Static(_, c) if changed.contains_key(c))))).map(|(i, _)| i as F).collect();
-    for u in users { let e = align(&old.funcs[u as usize], funcs[u as usize].as_mut().unwrap(), &types, &same); changed.insert(u, e); }
-    // Las que ya no están pueden seguir en una closure o en un generador.
-    let mut files = std::mem::take(&mut new.files);
-    let mut moved: HashMap<u32, u32> = HashMap::new();
-    let funcs = funcs.into_iter().enumerate().map(|(i, g)| g.unwrap_or_else(|| {
-        let mut g = old.funcs[i].clone();
-        for l in &mut g.locs { l.file = *moved.entry(l.file).or_insert_with(|| { files.push(old.files[l.file as usize].clone()); files.len() as u32 - 1 }); }
-        g
-    })).collect();
+    // Las de antes que siguen a medias llaman a las de ahora.
+    let last = |g: F| past.get(&g).copied().unwrap_or(g);
+    for j in past.keys() { for x in &mut funcs[*j as usize].code { x.renumber(&|x| x, &last); } }
+    // Las que ya no están no se confunden con otra que llegue con su nombre.
+    let live: HashSet<F> = fun.iter().map(|x| x.0).collect();
+    for (i, k) in keys.iter_mut().enumerate() { if !live.contains(&(i as F)) { k.clear(); } }
     names.sort();
     names.dedup();
-    // Una constante pequeña no cambia ninguna función propia si nadie la usa; una closure cambia a quien la crea.
+    // Una closure cambia a quien la crea.
     if names.len() > 1 { names.retain(|n| n != "una closure"); }
-    (Program { types, funcs, main: f(new.main), report: f(new.report), foreign: vec![], links: new.links, files, threads: false }, changed, names)
+    let program = Program { types, funcs, main: f(new.main), report: f(new.report), foreign: new.foreign, links: new.links, files, threads: new.threads };
+    let changed = !names.is_empty() || program.funcs.len() > op.funcs.len();
+    (Unit { program: Arc::new(program), keys, past, files: sources }, names, changed)
 }
 
+/// Si soltar un valor de este tipo puede hacer algo más que devolver memoria.
+pub fn closes(types: &[TyDef], t: T) -> bool {
+    fn go(types: &[TyDef], t: T, seen: &mut HashSet<T>) -> bool {
+        if !seen.insert(t) { return false; }
+        match &types[t as usize] {
+            TyDef::Resource(_) | TyDef::Gen { .. } | TyDef::Future(_) | TyDef::Held(_) | TyDef::Region | TyDef::Handle { .. } | TyDef::Struct { close: true, .. } | TyDef::Enum { close: true, .. } => true,
+            // Lo que otra closure o una vista mira no es suyo.
+            TyDef::Closure { caps, .. } => caps.iter().any(|c| c.1 == CapMode::Own && go(types, c.2, seen)),
+            TyDef::Slice(_) => false,
+            d => { let mut any = false; parts(&mut d.clone(), &mut |t| any |= go(types, *t, seen)); any }
+        }
+    }
+    go(types, t, &mut HashSet::new())
+}
 // ---- Pasar de un bucle al mismo bucle ----
 
 /// Los principios de bucle, con el camino hasta cada uno: su orden entre los que tienen el mismo alrededor.
@@ -488,33 +537,25 @@ fn needed(f: &Func, heads: &[usize]) -> HashMap<usize, (HashSet<L>, HashSet<L>)>
     }).collect()
 }
 
-/// Da a los locales de la función nueva los números de la vieja, y dice cómo se pasa de una a otra en cada bucle.
-fn align(old: &Func, new: &mut Func, types: &[TyDef], same: &dyn Fn(T) -> T) -> Entries {
-    let kind = |f: &Func, l: usize| { let x = &f.locals[l]; (same_or(types, x.ty, same, f as *const Func == old as *const Func), x.is_ref) };
-    let mut to: Vec<Option<L>> = vec![None; new.locals.len()];
-    let mut used = vec![false; old.locals.len()];
-    for l in 0..new.params as usize { to[l] = Some(l as L); used[l] = true; }
-    if let (Some(a), Some(b)) = (&old.task, &new.task) { to[b.result as usize] = Some(a.result); used[a.result as usize] = true; }
+/// Un código con los locales numerados por orden de aparición: igual en dos funciones si hacen lo mismo con otros números.
+fn plain(f: &Func, to: usize) -> Vec<(Inst, Vec<(T, bool)>)> {
+    let seen: std::cell::RefCell<(HashMap<L, L>, Vec<(T, bool)>)> = Default::default();
+    f.code[..to].iter().map(|x| {
+        let mut x = x.clone();
+        x.relocal(&|l| { let mut s = seen.borrow_mut(); let n = s.0.len() as L; if let Some(k) = s.0.get(&l) { return *k; } s.0.insert(l, n); let d = &f.locals[l as usize]; s.1.push((d.ty, d.is_ref)); n });
+        (x, std::mem::take(&mut seen.borrow_mut().1))
+    }).collect()
+}
+
+/// Cómo se pasa de `old` a `new`, dos versiones de la misma función en el mismo programa, desde cada principio de bucle.
+pub fn entries(old: &Func, new: &Func) -> Entries {
+    let kind = |f: &Func, l: L| { let x = &f.locals[l as usize]; (x.ty, x.is_ref) };
+    let mut pair: HashMap<L, L> = (0..new.params).map(|l| (l, l)).collect();
+    if let (Some(a), Some(b)) = (&old.task, &new.task) { pair.insert(b.result, a.result); }
     // Las variables, por su nombre. Si hay varias con el mismo, solo si son las mismas.
-    let mut by: HashMap<&str, [Vec<usize>; 2]> = HashMap::new();
-    for (k, f) in [old, &*new].into_iter().enumerate() { for (i, l) in f.locals.iter().enumerate().skip(new.params as usize) { if let Some(n) = &l.name { by.entry(n).or_default()[k].push(i); } } }
-    for [a, b] in by.values() {
-        if a.len() != b.len() { continue; }
-        for (x, y) in a.iter().zip(b) { if kind(old, *x) == kind(new, *y) && !used[*x] && to[*y].is_none() { to[*y] = Some(*x as L); used[*x] = true; } }
-    }
-    let known: Vec<bool> = to.iter().map(Option::is_some).collect();
-    // Los demás, en el primer sitio sin nombre que sirva, y si no, al final.
-    let mut free: HashMap<(T, bool), std::collections::VecDeque<L>> = HashMap::new();
-    for (i, l) in old.locals.iter().enumerate() { if !used[i] && l.name.is_none() { free.entry(kind(old, i)).or_default().push_back(i as L); } }
-    let mut size = old.locals.len();
-    let to: Vec<L> = to.into_iter().enumerate().map(|(i, x)| x.or_else(|| free.get_mut(&kind(new, i))?.pop_front()).unwrap_or_else(|| { size += 1; size as L - 1 })).collect();
-    let mut locals = old.locals.clone();
-    locals.resize(size, Local { ty: 0, is_ref: false, name: None });
-    for (i, l) in new.locals.iter().enumerate() { locals[to[i] as usize] = l.clone(); }
-    for x in &mut new.code { x.relocal(&|l| to[l as usize]); }
-    if let Some(k) = &mut new.task { k.result = to[k.result as usize]; }
-    let named: HashSet<L> = known.iter().zip(&to).filter(|(k, _)| **k).map(|(_, l)| *l).collect();
-    new.locals = locals;
+    let mut by: HashMap<&str, [Vec<L>; 2]> = HashMap::new();
+    for (k, f) in [old, new].into_iter().enumerate() { for (i, l) in f.locals.iter().enumerate().skip(new.params as usize) { if let Some(n) = &l.name { by.entry(n).or_default()[k].push(i as L); } } }
+    for [a, b] in by.values() { if a.len() == b.len() { for (x, y) in a.iter().zip(b) { if kind(old, *x) == kind(new, *y) { pair.insert(*y, *x); } } } }
 
     let (a, b) = (loops(old), loops(new));
     let heads = |v: &[(usize, usize, Vec<usize>)]| v.iter().map(|l| l.0).collect::<Vec<_>>();
@@ -524,25 +565,30 @@ fn align(old: &Func, new: &mut Func, types: &[TyDef], same: &dyn Fn(T) -> T) -> 
         for k in 1..=path.len() { if brothers(&a, &path[..k]) != brothers(&b, &path[..k]) { return Err("tiene más bucles o menos que antes, y no se sabe en cuál seguir".to_owned()); } }
         let to = b.iter().find(|l| l.2 == *path).expect("mismo camino").0;
         let ((reads, dropped), (wants, drops)) = (&ol[h], &nl[&to]);
-        let loose = |f: &Func, s: &HashSet<L>, named: &dyn Fn(L) -> bool| { let mut v: Vec<L> = s.iter().copied().filter(|l| !named(*l) && f.locals[*l as usize].name.is_none()).collect(); v.sort(); v };
-        let is = |l: L| named.contains(&l);
-        let mut must = vec![];
-        for l in wants {
-            if is(*l) { if !reads.contains(l) { must.push((*l, name(new, *l).to_owned())); }
-                if !reads.contains(l) && !(old.code.get(..*h) == new.code.get(..to)) { return Err(format!("ahora el bucle usa `{}`, que antes no usaba, y también ha cambiado lo de antes del bucle", name(new, *l))); } }
-            else if new.locals[*l as usize].name.is_some() { return Err(format!("el bucle usa `{}`, que se crea antes de entrar en él", name(new, *l))); }
+        let (mut pairs, mut must) = (vec![], vec![]);
+        let mut wanted: Vec<L> = wants.iter().copied().collect();
+        wanted.sort();
+        for l in &wanted {
+            let Some(o) = pair.get(l) else { if new.locals[*l as usize].name.is_some() { return Err(format!("el bucle usa `{}`, que se crea antes de entrar en él", name(new, *l))); } continue };
+            if !reads.contains(o) {
+                if plain(old, *h) != plain(new, to) { return Err(format!("ahora el bucle usa `{}`, que antes no usaba, y también ha cambiado lo de antes del bucle", name(new, *l))); }
+                must.push((*o, name(new, *l).to_owned()));
+            }
+            pairs.push((*o, *l));
         }
-        let (from, into) = (loose(old, reads, &is), loose(new, wants, &is));
-        if from.len() != into.len() || from.iter().zip(&into).any(|(x, y)| kind(old, *x as usize) != kind(new, *y as usize)) { return Err("lo que recorre el bucle ha cambiado".to_owned()); }
+        // Lo que no tiene nombre: lo que el bucle recorre, en el mismo orden.
+        let loose = |f: &Func, s: &mut dyn Iterator<Item = L>, known: &dyn Fn(L) -> bool| { let mut v: Vec<L> = s.filter(|l| !known(*l) && f.locals[*l as usize].name.is_none()).collect(); v.sort(); v };
+        let taken: HashSet<L> = pair.values().copied().collect();
+        let (is_old, is_new) = (|l: L| taken.contains(&l), |l: L| pair.contains_key(&l));
+        let (from, into) = (loose(old, &mut reads.iter().copied(), &is_old), loose(new, &mut wants.iter().copied(), &is_new));
+        if from.len() != into.len() || from.iter().zip(&into).any(|(x, y)| kind(old, *x) != kind(new, *y)) { return Err("lo que recorre el bucle ha cambiado".to_owned()); }
+        pairs.extend(from.into_iter().zip(into));
         // Los que solo se sueltan después: los que no tengan pareja estarán vacíos, o se mira al pasar.
-        let (more, mut left) = (loose(old, &dropped.difference(reads).copied().collect(), &is), loose(new, &drops.difference(wants).copied().collect(), &is));
-        let (mut from, mut into) = (from, into);
-        for l in more { if let Some(k) = left.iter().position(|x| kind(old, l as usize) == kind(new, *x as usize)) { from.push(l); into.push(left.remove(k)); } }
-        let mut keep: HashSet<L> = wants.iter().chain(drops).copied().filter(|l| is(*l)).collect();
-        keep.extend(&from);
-        let moves = from.into_iter().zip(into).filter(|(x, y)| x != y).collect();
-        Ok(Entry { to, moves, keep, must })
+        for l in drops.difference(wants) { if let Some(o) = pair.get(l) { pairs.push((*o, *l)); } }
+        let (more, mut left) = (loose(old, &mut dropped.difference(reads).copied(), &is_old), loose(new, &mut drops.difference(wants).copied(), &is_new));
+        for l in more { if let Some(k) = left.iter().position(|x| kind(old, l) == kind(new, *x)) { pairs.push((l, left.remove(k))); } }
+        if let (Some(a), Some(b)) = (&old.task, &new.task) && !pairs.contains(&(a.result, b.result)) { pairs.push((a.result, b.result)); }
+        Ok(Entry { to, pairs, must })
     })())).collect()
 }
 fn name(f: &Func, l: L) -> &str { f.locals[l as usize].name.as_deref().unwrap_or("…") }
-fn same_or(_: &[TyDef], t: T, same: &dyn Fn(T) -> T, old: bool) -> T { if old { same(t) } else { t } }

@@ -6,8 +6,9 @@ const HELP: &str = "\
 Nexo
 
   nexo run programa.n [argumentos…]     ejecuta el programa
-        --hot          va delante del programa: cuando cambias el código, lo cambia sin pararlo
-        --json         con --hot, dice en JSON, una línea por aviso, qué pasa con cada cambio
+                                        si cambias el código mientras corre, lo cambia sin pararlo
+        --json         va delante del programa: dice en JSON, una línea por aviso, qué pasa con cada cambio
+        --no-hot       va delante del programa: no mira si cambia el código
   nexo check programa.n [--json]        solo busca errores
         --costs        dice además dónde puede reservar memoria cada función, y qué contratos cumple
         --expand       enseña el código que escribe cada `@derive`
@@ -334,32 +335,28 @@ fn order() -> u8 {
         "help" | "--help" | "-h" => { print!("{HELP}"); 0 }
         "run" => {
             // Las opciones van delante del programa: detrás, son suyas.
-            let n = args[1..].iter().take_while(|a| matches!(a.as_str(), "--hot" | "--json")).count();
-            let (hot, json) = (args[1..=n].iter().any(|a| a == "--hot"), args[1..=n].iter().any(|a| a == "--json"));
-            if json && !hot { eprintln!("`--json` va con `--hot`: dice en JSON qué pasa con cada cambio"); return 2; }
-            let path = match program(args.get(1 + n).map(String::as_str), "run [--hot] programa.n", false) { Ok(p) => p.0, Err(c) => return c };
+            let n = args[1..].iter().take_while(|a| matches!(a.as_str(), "--no-hot" | "--json")).count();
+            let has = |o: &str| args[1..=n].iter().any(|a| a == o);
+            let (hot, json) = (!has("--no-hot"), has("--json"));
+            if json && !hot { eprintln!("`--json` dice en JSON qué pasa con cada cambio del código, y con `--no-hot` no los hay"); return 2; }
+            let path = match program(args.get(1 + n).map(String::as_str), "run programa.n", false) { Ok(p) => p.0, Err(c) => return c };
             // `nexo run a.n -- --help`: el `--` separa lo de `nexo` de lo del programa.
             let more = exact.get(2 + n..).unwrap_or(&[]);
             let more = if more.first().is_some_and(|a| a == "--") { &more[1..] } else { more };
-            let mut p = match load(&path, false, true) { Ok(p) => p, Err(c) => return c };
-            if hot && !p.foreign.is_empty() { eprintln!("error: `--hot` no vale con librerías de C: `nexo run` compila el programa"); return 2; }
-            if hot {
-                // En un hilo solo: es uno de los repartos que permite `executor: migrable`.
-                p.threads = false;
-                let again = move || {
-                    let src = std::fs::read(&path).ok().and_then(|b| String::from_utf8(b).ok()).ok_or_else(|| (vec![(path.clone(), String::new())], vec![*diag::Diag::new(0, 0, 0, "NX-E0001", "no se puede leer, o no es texto UTF-8")]))?;
-                    package::settled(Path::new(&path))?;
-                    check::compile(&path, &src, true)
-                };
-                let hot = nexo::hot::watch(&p, json, again);
-                return interp::run_hot(&p, &mut rt::Host::system(more.to_vec()), hot) as u8;
-            }
+            let p = match load(&path, false, true) { Ok(p) => p, Err(c) => return c };
             if !p.foreign.is_empty() {
                 // El intérprete no llega a las librerías de C: se compila y se ejecuta.
                 let o = toolchain::Options { debug: true, links: p.links.clone(), ..Default::default() };
                 return match toolchain::run(&p, o, more) { Ok(c) => c as u8, Err(e) => { eprintln!("error: {e}"); 2 } };
             }
-            interp::run(&p, &mut rt::Host::system(more.to_vec())) as u8
+            let mut host = rt::Host::system(more.to_vec());
+            if !hot { return interp::run(&p, &mut host) as u8; }
+            let again = move || {
+                let src = std::fs::read(&path).ok().and_then(|b| String::from_utf8(b).ok()).ok_or_else(|| (vec![(path.clone(), String::new())], vec![*diag::Diag::new(0, 0, 0, "NX-E0001", "no se puede leer, o no es texto UTF-8")]))?;
+                package::settled(Path::new(&path))?;
+                check::compile(&path, &src, true)
+            };
+            interp::run_hot(&mut host, nexo::hot::watch(p, json, again)) as u8
         }
         "check" => {
             let (mut json, mut costs, mut expand, mut only, mut path) = (false, false, false, None, None);
