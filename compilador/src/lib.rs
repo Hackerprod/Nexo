@@ -17,6 +17,7 @@ pub mod fmt;
 pub mod foreign;
 mod frames;
 mod hooks;
+pub mod hot;
 pub mod interp;
 pub mod ir;
 pub mod lex;
