@@ -98,7 +98,7 @@ fn clean(f: &Func, l: L) -> bool {
     !f.code.iter().any(|ins| match ins {
         Inst::Ref(_, q) | Inst::Peek(_, q) | Inst::Wrap(_, _, q) | Inst::Raw(_, _, Some(q), _) => own(q),
         Inst::Gather(_, v) | Inst::Scatter(v, _) => v.iter().any(own),
-        Inst::Call(_, _, a) | Inst::CallExt(_, _, a) | Inst::CallC(_, _, a) | Inst::MakeClosure(_, a) | Inst::MakeGen(_, a) | Inst::MakeFuture(_, _, a) => a.iter().any(|a| matches!(a, Arg::Ref(q) if own(q))),
+        Inst::Call(_, _, a) | Inst::CallExt(_, _, a) | Inst::CallC(_, _, a) | Inst::MakeClosure(_, a) | Inst::MakeGen(_, a) | Inst::MakeFuture(_, _, a, _) => a.iter().any(|a| matches!(a, Arg::Ref(q) if own(q))),
         _ => false,
     })
 }
@@ -701,10 +701,8 @@ impl Gen<'_> {
     /// Escribe la copia rápida del bucle que empieza en `head`, si merece la pena. Quien llama escribe después la de siempre.
     pub fn quick_loop(&mut self, func: &Func, live: &[bool], targets: &[u32], head: usize) {
         if !self.quick || self.framed || !self.marks.is_empty() { return; }
-        let dbg = std::env::var("NXD").is_ok_and(|x| func.name.contains(&x));
         let Some(w) = counted(self.p, func, live, head) else { return };
-        let Some(plan) = plan(self.p, func, &w) else { if dbg { eprintln!("{} {head}: sin plan", func.name); for k in head..=w.latch { eprintln!("   {k} {:?}", func.code[k]); } } return };
-        if dbg { eprintln!("{} {head}: {} {:?} sure {:?}", func.name, if plan.late.is_some() { "tandas" } else { "indices" }, plan.needs, plan.late.as_ref().map(|l| &l.sure)); }
+        let Some(plan) = plan(self.p, func, &w) else { return };
         let id = head;
         let mut o = String::new();
         let (i, end) = (self.var(w.i), self.val(&w.end, crate::types::I64).text);

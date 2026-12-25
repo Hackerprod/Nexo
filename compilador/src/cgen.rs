@@ -103,7 +103,8 @@ fn write(program: &Program, start: Start, online: bool, marks: &[Vec<Mark>]) -> 
     let _t = crate::times::part("escribir C");
     let python = if let Start::Python(m) = start { Some(m) } else { None };
     let p = pieces(program, start, marks, std::env::var("NEXO_BUCLES").as_deref() != Ok("0"));
-    let mut out = p.files.clone();
+    // Con `-O2`, gcc solo hace de varios en varios los bucles donde sabe cuántas vueltas hay; clang y Visual C++ los hacen siempre.
+    let mut out = String::from("#if defined(__GNUC__)&&!defined(__clang__)&&defined(__OPTIMIZE__)\n#pragma GCC optimize(\"tree-vectorize\",\"vect-cost-model=dynamic\")\n#endif\n") + &p.files;
     if let Ok(n) = std::env::var("NEXO_BUCLES") && n != "0" && n.parse::<u8>().is_ok() { let _ = writeln!(out, "#define NX_TURNS {n}\n#define NX_FEW(n) 1"); }
     if !marks.is_empty() { out.push_str("#define NX_AUDIT\n"); }
     out.push_str(p.threads());
