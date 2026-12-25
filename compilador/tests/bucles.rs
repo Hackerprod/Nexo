@@ -124,10 +124,13 @@ impl Gen {
         self.temps.clear();
         for t in KINDS { if self.r.chance(50) || *t == "I64" { let v = self.r.below(3); self.line(format!("var s{t}: {t} = {v};")); self.temps.push((format!("s{t}"), t, true)); } }
         self.noisy = self.r.chance(35);
-        let (from, to) = (*self.r.pick(&["0", "0", "1", "2", "3", "k"]), *self.r.pick(&["n", "n", "n", "n - 1", "n - 2", "n + 1", "Len(b)", "12", "40"]));
+        let (from, to) = (*self.r.pick(&["0", "0", "1", "2", "3", "k"]), *self.r.pick(&["n", "n", "n", "n - 1", "n - 2", "n + 1", "Len(b)", "12", "40", "4", "7"]));
         let nested = self.r.chance(30);
+        // De los de pocas vueltas, algunos empiezan donde dice el de fuera. Y listas que solo reciben ceros.
+        let from = if nested && self.r.chance(30) { "j + 1" } else { from };
+        if self.r.chance(20) { let (list, from) = (*self.r.pick(&["p", "q"]), self.r.below(3)); self.line(format!("for z in {from}..<{to} {{ edit {list}.Push(0); }}")); }
         self.turns.clear();
-        if nested { self.line("for j in 0..<3 {"); self.tab += 1; self.turns.push("j".into()); }
+        if nested { let to = *self.r.pick(&["3", "3", "5"]); self.line(format!("for j in 0..<{to} {{")); self.tab += 1; self.turns.push("j".into()); }
         self.fuel = 9;
         self.turns.push("i".into());
         let many = self.r.below(4) + 1;
