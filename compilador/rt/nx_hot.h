@@ -133,24 +133,42 @@ static void nx_hot_put(const nx_hot_gen* g) {
   nx_hot_fence();
   for (i = 0; i < g->n; i++) nx_hot_parts[g->links[i].part].slots[g->links[i].slot]->to = g->links[i].to;
 }
+/* El código de un cambio se queda para siempre, porque algo a medias puede volver a él; pero lo normal es que nadie vuelva. Sus páginas, que son las
+   del archivo, se sueltan cuando ya han llegado otros dos: si hacen falta, el sistema las trae otra vez. Las que se escriben no se tocan. */
+#ifdef __linux__
+#include <link.h>
+#include <sys/mman.h>
+static int nx_hot_cool(struct dl_phdr_info* d, size_t n, void* at) {
+  uintptr_t x = (uintptr_t)at, page = (uintptr_t)sysconf(_SC_PAGESIZE); int i, in = 0; (void)n;
+  for (i = 0; i < d->dlpi_phnum; i++) if (d->dlpi_phdr[i].p_type == PT_LOAD && x - (d->dlpi_addr + d->dlpi_phdr[i].p_vaddr) < d->dlpi_phdr[i].p_memsz) in = 1;
+  for (i = 0; in && i < d->dlpi_phnum; i++) if (d->dlpi_phdr[i].p_type == PT_LOAD && !(d->dlpi_phdr[i].p_flags & PF_W)) {
+    uintptr_t a = (d->dlpi_addr + d->dlpi_phdr[i].p_vaddr) / page * page, b = (d->dlpi_addr + d->dlpi_phdr[i].p_vaddr + d->dlpi_phdr[i].p_filesz + page - 1) / page * page;
+    madvise((void*)a, b - a, MADV_DONTNEED);
+  }
+  return in;
+}
+static void nx_hot_cold(void* now) { static void* last[2]; if (last[1]) dl_iterate_phdr(nx_hot_cool, last[1]); last[1] = last[0]; last[0] = now; }
+#else
+static void nx_hot_cold(void* now) { (void)now; }
+#endif
 /* Carga una biblioteca y pone lo suyo en su sitio. Da lo que se contesta a `nexo`: `a` y cuántos valores ha convertido, `e` y el fallo, `y` y por qué
    todavía no, o `n` y qué valor no se puede convertir. Se puede volver a intentar con la misma. */
 static const char* nx_hot_load(const char* path) {
-  static char bad[512]; static nx_hot_host me; 
-  const nx_hot_gen* (*start)(const nx_hot_host*); const nx_hot_gen* g; int i;
+  static char bad[1024]; static nx_hot_host me; 
+  const nx_hot_gen* (*start)(const nx_hot_host*); const nx_hot_gen* g; int i; void* lib;
   if (nx_hot_n == NX_HOT_PARTS) return "e van demasiados cambios";
 #ifdef _WIN32
   { WCHAR w[NX_HOT_PATH]; HMODULE m;
     if (!MultiByteToWideChar(CP_UTF8, 0, path, -1, w, NX_HOT_PATH) || !(m = LoadLibraryW(w))) { snprintf(bad, sizeof bad, "e error %lu", GetLastError()); return bad; }
-    start = (const nx_hot_gen* (*)(const nx_hot_host*))(void*)GetProcAddress(m, "nx_hot_begin"); }
+    lib = m; start = (const nx_hot_gen* (*)(const nx_hot_host*))(void*)GetProcAddress(m, "nx_hot_begin"); }
 #else
-  { void* m = dlopen(path, RTLD_NOW | RTLD_LOCAL); if (!m) { snprintf(bad, sizeof bad, "e %s", dlerror()); return bad; }
-    start = (const nx_hot_gen* (*)(const nx_hot_host*))dlsym(m, "nx_hot_begin"); }
+  lib = dlopen(path, RTLD_NOW | RTLD_LOCAL); if (!lib) { snprintf(bad, sizeof bad, "e %s", dlerror()); return bad; }
+  start = (const nx_hot_gen* (*)(const nx_hot_host*))dlsym(lib, "nx_hot_begin");
 #endif
   if (!start) return "e no es un cambio de Nexo";
   if (!me.at) { me = nx_hot_lend; me.out = stdout; me.err = stderr; me.bad = nx_hot_bad; }
   g = start(&me);
-  if (!g->alive) { nx_hot_put(g); return "a 0"; }
+  if (!g->alive) { nx_hot_put(g); nx_hot_cold((void*)start); return "a 0"; }
   { const char* said = "y está ocupado en algo de fuera que no acaba, como leer un archivo, o en una cuenta larga"; void* (**was)(int, void**, void*, nx_hot_slot*); nx_i64 n = 0, k; int t;
     for (i = 0; i < nx_hot_n; i++) for (k = 0; nx_hot_parts[i].slots[k]; k++) n++;
     was = (void* (**)(int, void**, void*, nx_hot_slot*))malloc((size_t)(n + 1) * sizeof *was); if (!was) return "e no queda memoria";
@@ -162,7 +180,15 @@ static const char* nx_hot_load(const char* path) {
     for (n = i = 0; i < nx_hot_n; i++) for (k = 0; nx_hot_parts[i].slots[k]; k++) nx_hot_parts[i].slots[k]->way = was[n++];
     if (*said == 'a') nx_hot_put(g);
     nx_hot_fence(); nx_hot_stop = nx_hot_ends ? 2 : 0; free(was);
-    return said;
+    if (said != bad) { snprintf(bad, sizeof bad, "%s", said); }
+    if (*bad == 'a') nx_hot_cold((void*)start);
+    /* No ha cambiado nada: nadie tiene nada suyo. */
+#ifdef _WIN32
+    else FreeLibrary((HMODULE)lib);
+#else
+    else dlclose(lib);
+#endif
+    return bad;
   }
 }
 
