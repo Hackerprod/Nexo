@@ -338,6 +338,11 @@ poco después de F2; H2 al cerrar el backend nativo de desarrollo; H3 solo con A
 nexo y es nativa del idioma, no mediante parámetros de lanzamiento, quizas se pueda desactivar al compilador pero es una propiedad
 nativa de nexo». Por tanto viene puesta en todo programa, sin pedirla ni cambiar su código; lo que se puede pedir, al compilar, es quitarla.
 
+**H3 aprobado por el propietario (2026-12-25, UTC).** «Apruebo H3. Implementa reload.Upgrade<T> para las migraciones explícitas, primero en el
+intérprete y después en los ejecutables nativos. No introduzcas indirección generalizada ni penalizaciones permanentes de rendimiento o memoria. La
+migración debe ser transaccional: si falla, conservar íntegros el estado y código anteriores, sin cerrar recursos prematuramente. Respeta los préstamos, la
+concurrencia y no_alloc. Valida con pruebas independientes y benchmarks antes de cerrar H3. Que siga siendo una capacidad nativa, activada por defecto».
+
 **Decisión del propietario (2026-10-25).** Nexo debe tener recarga en caliente NATIVA de primera
 clase, no solo en el intérprete. Consecuencias registradas:
 - La regla 3 se enmienda: los marcos de llamada ya activos terminan con el código anterior, SALVO los

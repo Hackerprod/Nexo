@@ -1,7 +1,8 @@
 # Recarga en caliente, nivel H3: cambiar un tipo con valores vivos
 
-Propuesta. **Sin aprobar y sin código.** Es el documento que pide D17 R42 antes de H3. H1, H1b y H2 ya están (`compilador/CONTRATO.md`, «Recarga en
-caliente»): cambian código y nunca datos. Hoy, tocar un campo de un `struct` o una variante de un `enum` pide reiniciar.
+**Aprobada por el propietario el 25 de diciembre de 2026 (UTC)**: primero en el intérprete y después en los ejecutables, sin indirección generalizada ni coste fijo, y
+transaccional. Lo que hay hecho y en qué se aparta está en `compilador/CONTRATO.md`, «Recarga en caliente». Es el documento que pide D17 R42 antes de H3. H1, H1b y H2
+cambian código y nunca datos.
 
 ## Qué se podría hacer
 

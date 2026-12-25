@@ -2549,7 +2549,8 @@ recarga hecha: Atender
 ```
 
 **Se cambia en marcha** el cuerpo de una función, un método o una closure, y el valor de una constante. También se añaden funciones, tipos,
-constantes y archivos.
+constantes y archivos. Con `nexo run`, también lo que lleva dentro un `struct` o un `enum`, con los valores que ya hay: está en «Cambiar un tipo con el
+programa en marcha».
 
 **Pide reiniciar** (`NX-E1701`), y sigue en marcha el programa de antes:
 
@@ -2559,8 +2560,9 @@ constantes y archivos.
 | Un alias (`type A = …`) | `alias_reload_unsupported` |
 | Quitar una función, un tipo o una constante | `declaration_removed` |
 | La firma de una función o el tipo de una constante | `signature_changed` |
-| Un `with`, un `from(…)`, `pub`, o los nombres de un tipo | `contracts_changed` |
-| Los tipos de los campos o de las variantes | `frame_layout_changed` |
+| Un `with`, un `from(…)`, `pub`, o los atributos o parámetros de un tipo | `contracts_changed` |
+| Lo que lleva un tipo, si hay un valor vivo que no se puede convertir | `frame_layout_changed` |
+| Lo mismo, si su `Upgrade` dio `Err` o falló | `upgrade_failed` |
 
 Si el programa nuevo no compila, salen sus errores y sigue el anterior.
 
@@ -2572,7 +2574,8 @@ Si el programa nuevo no compila, salen sus errores y sigue el anterior.
 - **Lo que no está en un bucle, y un `gen` empezado**, acaban con el código de antes.
 
 **Para un programa que lo lee**, `nexo run --json programa.n` escribe en la salida de errores una línea por aviso, `{"reload": …}`:
-`applied` (con `functions`), `kept` (una función en marcha sigue con lo de antes: `function` y `reason`), `restart` (con `cause`, `changed_fields` y
+`applied` (con `functions`, y `converted` si cambió un tipo), `waiting` (un cambio de tipo espera a que acabe algo: `types` y `reason`; al entrar sale
+`applied`), `kept` (una función en marcha sigue con lo de antes: `function` y `reason`), `restart` (con `cause`, `changed_fields` y
 `changes`), `invalid` (con `errors`, como los de `check --json`) o `unchanged`. Después de `applied`, la siguiente llamada ya es a la función nueva.
 
 **Un ejecutable** hace lo mismo, con esto suyo:
@@ -2588,6 +2591,62 @@ ejecutable lo busca al empezar. En cualquier otro equipo no lo encuentra y corre
 nadie. Quien pueda escribir en tu código o en esa caché puede cambiar el programa en marcha; en un servidor donde eso importe, constrúyelo sin recarga.
 
 **Para quitarla**: `nexo build --no-hot programa.n`, y `nexo run --no-hot programa.n` si no quieres que mire los archivos. Un módulo de Python no la lleva.
+
+### Cambiar un tipo con el programa en marcha
+
+Con `nexo run`. Se convierten todos los valores vivos de ese tipo, estén donde estén, y entonces entra el código nuevo. O no se toca ninguno.
+
+**Solo, sin escribir nada:** cambiar el orden de los campos o de las variantes, quitar un campo (si hay que cerrarlo, se cierra), añadir una variante, y
+quitar una que no lleve ningún valor. Y cualquier cambio, si en ese momento no hay valores de ese tipo.
+
+**Con una función:** un campo nuevo, u otro tipo en uno que ya estaba. El tipo de antes se deja escrito con otro nombre, igual que era, y se dice cómo se pasa:
+
+```nexo
+use std.reload;
+
+struct UsuarioV1 {
+    nombre: String;
+    visitas: I64;
+}
+
+struct Usuario {
+    nombre: String;
+    visitas: I64;
+    activo: Bool;
+}
+
+impl reload.Upgrade<UsuarioV1> for Usuario {
+    fn Upgrade(old: view UsuarioV1) -> Result<Usuario, String> with no_block, no_suspend, no_io {
+        return Ok(Usuario(old.nombre, old.visitas, old.visitas > 0));
+    }
+}
+
+fn Main() {
+    match Usuario.Upgrade(UsuarioV1("Ana", 3)) {
+        Ok(u) => {
+            Print("{u.nombre} {u.activo}");
+        },
+        Err(e) => {
+            Print(e);
+        }
+    }
+}
+```
+
+```salida
+Ana true
+```
+
+Si falta la función, el aviso trae escrito lo que hay que poner. Si lleva dentro otro tipo que también cambia, el de antes va con el de antes: `ds: List<DireccionV1>`, y
+se convierte llamando a su `Direccion.Upgrade(d)?`. Cuando el cambio ha entrado, los `V1` y sus `impl` se pueden borrar.
+
+- **Si una conversión da `Err` o falla**, no cambia ninguna, no se cierra nada y el programa sigue como estaba. El aviso dice el motivo.
+- **Si algo está usando por dentro un valor que se hace de nuevo**, o una función en marcha no puede seguir en la nueva, el cambio espera, y el programa sigue
+  mientras con lo de antes. Un `edit` al valor entero no estorba.
+- **Piden reiniciar:** un tipo con algo que cerrar que necesite `Upgrade`, porque habría dos; uno que sea la clave de un `Map`; y uno en una región o en un bloque de
+  `std.mem`.
+
+En un ejecutable, cambiar un tipo todavía pide reiniciar.
 
 ## Dar forma al código
 

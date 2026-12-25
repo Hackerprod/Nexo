@@ -8,6 +8,9 @@
   estaban, también dentro de un bucle que no acaba y con varios hilos. Viene de serie en `nexo run` y en los ejecutables de `nexo build`, donde se
   construyeron; `--no-hot` lo quita. Lo que no cabe en un programa en marcha se dice, con su causa, y sigue el anterior. Con `--json`, un aviso por
   línea. Está en la guía, en «Cambiar un programa sin pararlo».
+- **Cambiar un tipo sin perder los datos.** Con `nexo run`, si cambia lo que lleva un `struct` o un `enum`, los valores vivos se convierten: solos, o con
+  `impl reload.Upgrade<UsuarioV1> for Usuario` si hay que decir cómo. Todos o ninguno: si una conversión falla, el programa sigue como estaba. Módulo
+  nuevo: `std.reload`.
 - **Una vista para cambiar, en una variable.** `var s: Slice<T> = edit xs[a..<b];` da un trozo de la lista con el que se leen y se cambian sus
   elementos, sin copiar ni reservar. Vale para listas, campos, `Array`, bloques de `std.mem` y otra vista. Mientras existe, nadie más usa la
   lista: el compilador rechaza leerla, cambiarla, hacerla crecer, soltarla o hacer otra vista, y que `s` dure más que ella. No se duplica:

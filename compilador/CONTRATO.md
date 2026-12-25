@@ -568,8 +568,8 @@ A 24 de diciembre, con la 0.8. Lo que el propietario ha descartado o aplazado se
 
 **D17, el compilador en Nexo.** No se ha empezado: el compilador es Rust y los ejecutables salen por C.
 
-- Recarga en caliente (§7): H1, H1b y H2 están; lo que se aparta, en «Recarga en caliente». De H3, cambiar tipos con datos vivos, solo está el
-  diseño, sin aprobar: `docs/proposals/recarga-h3-datos-vivos.md`.
+- Recarga en caliente (§7): H1, H1b y H2 están; lo que se aparta, en «Recarga en caliente». H3, cambiar tipos con datos vivos, está en
+  `nexo run`; en los ejecutables, sin hacer. El diseño, aprobado: `docs/proposals/recarga-h3-datos-vivos.md`.
 - El compilador escrito en Nexo y la retirada de Rust (§§3 a 5).
 - El generador de código propio, sin LLVM ni C (§6).
 
@@ -605,6 +605,15 @@ D17 §7 (R42 a R47) en `nexo run` y en los ejecutables. Las causas, los campos y
     quién los firma.
   - `create(no_alloc)`, los marcos dentro de otros y los hilos siguen igual: un cambio reserva lo suyo aparte.
 - **`nexo run` de un programa con librerías de C** lo compila, y se recarga como un ejecutable.
+- **Cambiar un tipo con valores vivos** (H3), en `nexo run`. Aprobado por el propietario el 25 de diciembre de 2026 (UTC), con estas condiciones: sin
+  indirección ni coste fijo, transaccional, sin cerrar nada antes de tiempo, y respetando préstamos, concurrencia y `no_alloc`.
+  - Lo hace el hilo que mira los archivos, con los del programa parados en una llamada, una vuelta de bucle o algo que espera. Primero comprueba y calcula
+    aparte; solo si todo va bien cambia los valores y pasa cada función a la nueva. `Upgrade` se ejecuta con el valor de antes prestado para leer.
+  - Un tipo es el mismo si se llama igual en el mismo módulo. Sin valores vivos suyos, cualquier cambio cabe.
+  - Una función en marcha que lo usa sigue donde estaba: en el mismo bucle, en la misma llamada, o en la misma instrucción si solo han cambiado los tipos. Si no
+    se puede, o alguien mira dentro de un valor que se hace de nuevo, el cambio espera (`waiting`), en vez de pedir reiniciar como decía el diseño.
+  - Un préstamo a un campo que solo cambia de sitio lo sigue.
+  - Una tabla de `hash` escrita en el programa, y no con `Map`, no se rehace: quien la escribe tiene que contarlo en su `Upgrade`.
 - **Las piezas en Rust.** D17 las pide en Nexo; irán con el compilador.
 
 Lo que cuesta sin cambiar nada, medido en Linux: en `nexo run`, entre 0 y 4 % en los programas de cálculo de `ejemplos/`, y nada en lo que tarda en
