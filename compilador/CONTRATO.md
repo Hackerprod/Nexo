@@ -326,12 +326,12 @@ Una `List` se copia al dárselo a una tarea, o se presta, o se entrega con `move
 
 Donde esto se aparta de D12:
 
-- Una función `async` admite parámetros `edit`, y D12 §9, que se presenta como regla inicial, no deja pasar por un `await` ningún préstamo
-  para cambiar. **Es una enmienda propuesta, sin aprobar por el propietario.** Lo que pide esa regla es que nadie más pueda tocar lo prestado
-  mientras el trabajo está parado, y eso se comprueba: el préstamo es del trabajo, no del cuerpo que lo lanza, y hasta que acaba o se suelta
-  no se puede leer, cambiar, mover ni prestar otra vez lo que tiene. Si es una tarea, tampoco después de esperarla: hasta el final de la
-  región, que no se deja sin que todas hayan soltado lo suyo, en el hilo que sea. Lo prestado tampoco se mueve de sitio, porque el marco de
-  quien lanza se queda donde empezó. Cumplirla a la letra sería pasar cada conexión con `move` y recibirla de vuelta en cada lectura, en
+- Una función `async` admite parámetros `edit`. La regla inicial de D12 §9 no dejaba pasar por un `await` ningún préstamo para cambiar, y
+  **el propietario la enmendó el 24 de diciembre** para este caso. Lo que pide esa regla es que nadie más pueda tocar lo prestado mientras
+  el trabajo está parado, y eso se comprueba: el préstamo es del trabajo, no del cuerpo que lo lanza, y hasta que acaba o se suelta no se
+  puede leer, cambiar, mover ni prestar otra vez lo que tiene. Si es una tarea, tampoco después de esperarla: hasta el final de la región,
+  que no se deja sin que todas hayan soltado lo suyo, en el hilo que sea. Lo prestado tampoco se mueve de sitio, porque el marco de quien
+  lanza se queda donde empezó. Cumplirla a la letra sería pasar cada conexión con `move` y recibirla de vuelta en cada lectura, en
   `std.net`, `std.http` y cualquier método `async` que cambie lo suyo. Lo que abre el propio cuerpo sí se rechaza, como dice D12.
 - `Drop` y soltar un `TaskHandle` se cumplen sin esperar: la tarea acaba en su siguiente turno o al salir de la región.
 
