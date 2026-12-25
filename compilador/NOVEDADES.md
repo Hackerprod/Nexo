@@ -19,6 +19,7 @@
 
 - Dos tareas de `executor: migrable` que llenaban a la vez dos listas de una misma `region(capacity: …)` se pisaban los datos.
 - Después de prestar dos variables con `edit` a dos tareas de una región, la segunda seguía sin poder usarse al acabar la región.
+- `nexo repl` se cerraba al escribir una función `async` con una región sin haber puesto antes `use std.task`.
 
 **Más rápido, con el mismo programa**
 
