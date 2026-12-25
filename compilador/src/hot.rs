@@ -28,6 +28,8 @@ pub struct Entry {
     pub moves: Vec<(L, L)>,
     /// Los que pueden tener un valor al llegar. Otro local que lo tenga impide pasar.
     pub keep: HashSet<L>,
+    /// Los que el bucle nuevo lee y el viejo no: tienen que tener valor. No lo tienen si la función ya venía de otro cambio.
+    pub must: Vec<(L, String)>,
 }
 /// Una función cambiada: por cada principio de bucle de la vieja, por dónde sigue en la nueva o por qué no puede.
 pub type Entries = HashMap<usize, Result<Entry, String>>;
@@ -519,19 +521,25 @@ fn align(old: &Func, new: &mut Func, types: &[TyDef], same: &dyn Fn(T) -> T) -> 
     a.iter().map(|(h, _, path)| (*h, (|| {
         for k in 1..=path.len() { if brothers(&a, &path[..k]) != brothers(&b, &path[..k]) { return Err("tiene más bucles o menos que antes, y no se sabe en cuál seguir".to_owned()); } }
         let to = b.iter().find(|l| l.2 == *path).expect("mismo camino").0;
-        let ((reads, _), (wants, drops)) = (&ol[h], &nl[&to]);
+        let ((reads, dropped), (wants, drops)) = (&ol[h], &nl[&to]);
         let loose = |f: &Func, s: &HashSet<L>, named: &dyn Fn(L) -> bool| { let mut v: Vec<L> = s.iter().copied().filter(|l| !named(*l) && f.locals[*l as usize].name.is_none()).collect(); v.sort(); v };
         let is = |l: L| named.contains(&l);
+        let mut must = vec![];
         for l in wants {
-            if is(*l) { if !reads.contains(l) && !(old.code.get(..*h) == new.code.get(..to)) { return Err(format!("ahora el bucle usa `{}`, que antes no usaba, y también ha cambiado lo de antes del bucle", name(new, *l))); } }
+            if is(*l) { if !reads.contains(l) { must.push((*l, name(new, *l).to_owned())); }
+                if !reads.contains(l) && !(old.code.get(..*h) == new.code.get(..to)) { return Err(format!("ahora el bucle usa `{}`, que antes no usaba, y también ha cambiado lo de antes del bucle", name(new, *l))); } }
             else if new.locals[*l as usize].name.is_some() { return Err(format!("el bucle usa `{}`, que se crea antes de entrar en él", name(new, *l))); }
         }
         let (from, into) = (loose(old, reads, &is), loose(new, wants, &is));
         if from.len() != into.len() || from.iter().zip(&into).any(|(x, y)| kind(old, *x as usize) != kind(new, *y as usize)) { return Err("lo que recorre el bucle ha cambiado".to_owned()); }
+        // Los que solo se sueltan después: los que no tengan pareja estarán vacíos, o se mira al pasar.
+        let (more, mut left) = (loose(old, &dropped.difference(reads).copied().collect(), &is), loose(new, &drops.difference(wants).copied().collect(), &is));
+        let (mut from, mut into) = (from, into);
+        for l in more { if let Some(k) = left.iter().position(|x| kind(old, l as usize) == kind(new, *x as usize)) { from.push(l); into.push(left.remove(k)); } }
         let mut keep: HashSet<L> = wants.iter().chain(drops).copied().filter(|l| is(*l)).collect();
         keep.extend(&from);
         let moves = from.into_iter().zip(into).filter(|(x, y)| x != y).collect();
-        Ok(Entry { to, moves, keep })
+        Ok(Entry { to, moves, keep, must })
     })())).collect()
 }
 fn name(f: &Func, l: L) -> &str { f.locals[l as usize].name.as_deref().unwrap_or("…") }

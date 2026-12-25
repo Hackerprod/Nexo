@@ -1,0 +1,252 @@
+//! Recarga en caliente (`nexo run --hot`): un programa que lee órdenes, cambios en su archivo mientras está en marcha, y
+//! lo que contesta antes y después.
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::time::{Duration, Instant};
+
+struct Live { child: Child, input: Option<ChildStdin>, out: Receiver<String>, notes: Receiver<String>, dir: PathBuf, src: String, status: String }
+fn lines(from: impl std::io::Read + Send + 'static) -> Receiver<String> {
+    let (tx, rx) = channel();
+    std::thread::spawn(move || for l in BufReader::new(from).lines() { if tx.send(l.unwrap()).is_err() { break; } });
+    rx
+}
+const LONG: Duration = Duration::from_secs(20);
+impl Live {
+    fn start(name: &str, src: &str) -> Live {
+        let dir = std::env::temp_dir().join(format!("nexo-recarga-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("p.n"), src).unwrap();
+        let mut child = Command::new(env!("CARGO_BIN_EXE_nexo")).args(["run", "--hot", "--json", "p.n"]).current_dir(&dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let (input, out, notes) = (child.stdin.take(), lines(child.stdout.take().unwrap()), lines(child.stderr.take().unwrap()));
+        Live { child, input, out, notes, dir, src: src.into(), status: String::new() }
+    }
+    fn send(&mut self, line: &str) { writeln!(self.input.as_mut().unwrap(), "{line}").unwrap(); }
+    /// Manda una línea y da lo que contesta.
+    fn ask(&mut self, line: &str) -> String {
+        self.send(line);
+        self.out.recv_timeout(LONG).unwrap_or_else(|_| panic!("no contesta a {line}: {:?}", self.notes.try_iter().collect::<Vec<_>>()))
+    }
+    /// Cambia el archivo y espera a que diga qué pasa, dando vueltas con `line`. Da el aviso.
+    fn edit(&mut self, from: &str, to: &str, line: &str) -> String {
+        assert!(self.src.contains(from), "no está: {from}");
+        self.src = self.src.replace(from, to);
+        std::fs::write(self.dir.join("p.n"), &self.src).unwrap();
+        let end = Instant::now() + LONG;
+        loop {
+            match self.notes.recv_timeout(Duration::from_millis(100)) {
+                Ok(n) => { self.status = n; return self.status.clone(); }
+                Err(RecvTimeoutError::Timeout) => { assert!(Instant::now() < end, "sin aviso: {to}"); if !line.is_empty() { self.ask(line); } }
+                Err(e) => panic!("{e}"),
+            }
+        }
+    }
+    fn applied(&mut self, from: &str, to: &str) { let n = self.edit(from, to, "nada"); assert!(n.starts_with("{\"reload\":\"applied\""), "{n}"); }
+    fn refused(&mut self, from: &str, to: &str, cause: &str) {
+        let n = self.edit(from, to, "nada");
+        assert!(n.starts_with("{\"reload\":\"restart\"") && n.contains(&format!("\"cause\":\"{cause}\"")) && n.contains("NX-E1701"), "{n}");
+    }
+    fn waits(&mut self, from: &str, to: &str, why: &str) { let n = self.edit(from, to, "nada"); assert!(n.starts_with("{\"reload\":\"waiting\"") && n.contains(why), "{n}"); }
+    /// Cierra la entrada y da lo último que escribe.
+    fn end(mut self) -> Vec<String> {
+        self.input = None;
+        let code = self.child.wait().unwrap();
+        let rest: Vec<String> = self.out.iter().collect();
+        let notes: Vec<_> = self.notes.iter().collect();
+        assert!(code.success(), "{code:?} {rest:?} {notes:?}");
+        std::fs::remove_dir_all(&self.dir).unwrap();
+        rest
+    }
+}
+
+const COUNTER: &str = r#"use std.console;
+const greeting: String = comptime "hola";
+const steps: List<I64> = comptime [1, 2, 3];
+struct Point { x: I64; y: I64; }
+fn Step(n: view I64) -> I64 with no_io, no_block, no_suspend, no_alloc { return n + 1; }
+fn Main() {
+    var n = 0;
+    var seen: List<String> = [];
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => {
+                n = Step(n);
+                edit seen.Push(line);
+                Print("{greeting} {n} {seen.Len()} {steps[0]}");
+            }
+            _ => { break; }
+        }
+    }
+    Print("fin {n} {seen.Len()}");
+}
+"#;
+
+/// H1: el cuerpo de una función que no está en marcha, con el estado como estaba.
+#[test]
+fn a_body_changes_and_the_state_stays() {
+    let mut p = Live::start("cuerpo", COUNTER);
+    assert_eq!(p.ask("a"), "hola 1 1 1");
+    p.applied("n + 1;", "n + 100;");
+    let now = p.ask("a");
+    let next = p.ask("a");
+    let read = |s: &str| s.split(' ').nth(1).unwrap().parse::<i64>().unwrap();
+    assert_eq!(read(&next) - read(&now), 100);
+    assert!(p.status.contains("\"functions\":[\"Step\"]"), "{}", p.status);
+    let last = p.end();
+    assert!(last[0].starts_with("fin "), "{last:?}");
+}
+
+/// H1b: el bucle de `Main` no acaba nunca, y aun así cambia, con sus variables.
+#[test]
+fn an_endless_loop_takes_the_change() {
+    let mut p = Live::start("bucle", COUNTER);
+    p.ask("a");
+    p.applied("\"hola\"", "\"adiós\"");
+    assert!(p.ask("a").starts_with("adiós "));
+    p.applied("comptime [1, 2, 3]", "comptime [7]");
+    assert!(p.ask("a").ends_with(" 7"));
+    // Variables nuevas dentro del bucle, y otra función nueva.
+    p.edit("Print(\"{greeting}", "let more = Twice(n); let text = \"<{more}>\"; for s in seen { if s == \"zz\" { Print(\"nunca\"); } } Print(\"{text}{greeting}", "nada");
+    p.waits_not("fn Main", "fn Twice(n: view I64) -> I64 { return n * 2; }\nfn Main");
+    let s = p.ask("a");
+    let n: i64 = s[s.find(' ').unwrap() + 1..].split(' ').next().unwrap().parse().unwrap();
+    assert!(s.starts_with(&format!("<{}>adiós {n} ", n * 2)), "{s}");
+    // Una variable de antes del bucle que no existía cuando se entró en él.
+    p.applied("var n = 0;", "var n = 0; let extra = \"e\";");
+    p.waits("Print(\"{text}", "Print(\"{extra}{text}", "`extra`");
+    assert!(p.ask("a").starts_with('<'));
+    p.applied("Print(\"{extra}{text}", "Print(\"[]{text}");
+    assert!(p.ask("a").starts_with("[]<"));
+    p.end();
+}
+impl Live {
+    /// Con el cambio anterior el programa no compilaba: este lo arregla.
+    fn waits_not(&mut self, from: &str, to: &str) { assert!(self.status.contains("\"invalid\""), "{}", self.status); self.applied(from, to); }
+}
+
+#[test]
+fn what_does_not_fit_leaves_the_old_program() {
+    let mut p = Live::start("rechazos", COUNTER);
+    p.ask("a");
+    p.refused("fn Step(n: view I64)", "fn Step(n: view I64, by: view I64 = 1)", "signature_changed");
+    assert!(p.status.contains("\"changed_fields\":[\"signature\"]"), "{}", p.status);
+    p.src = COUNTER.into();
+    p.refused("no_suspend, no_alloc", "no_suspend", "contracts_changed");
+    p.src = COUNTER.into();
+    p.refused("y: I64;", "y: I64; z: I64;", "frame_layout_changed");
+    p.src = COUNTER.into();
+    p.refused("struct Point { x: I64; y: I64; }", "", "declaration_removed");
+    p.src = COUNTER.into();
+    p.refused("greeting: String = comptime \"hola\"", "greeting: I64 = comptime 5", "signature_changed");
+    p.src = COUNTER.into();
+    p.refused("fn Main", "trait Named { fn Name(self: view) -> String; }\nfn Main", "trait_reload_unsupported");
+    p.src = COUNTER.into();
+    let n = p.edit("n + 1;", "n + \"a\";", "nada");
+    assert!(n.contains("\"invalid\"") && n.contains("NX-E0102"), "{n}");
+    p.src = COUNTER.into();
+    // Un contrato que deja de cumplirse no compila.
+    let n = p.edit("n + 1;", "\"{n}\".Len();", "nada");
+    assert!(n.contains("\"invalid\""), "{n}");
+    assert!(p.ask("a").starts_with("hola "));
+    p.src = COUNTER.into();
+    p.applied("n + 1;", "n + 2;");
+    p.end();
+}
+
+const TASKS: &str = r#"use std.console;
+use std.task;
+use std.fs;
+
+fn Tag(n: view I64) -> String { return "a{n}"; }
+gen fn Count(top: view I64) -> I64 { var i = 0; while i < top { i = i + 1; yield i; } }
+async fn Bell() { while true { await task.Sleep(1000000); } }
+async fn Slow(n: move I64) -> I64 { await task.Sleep(1); return n; }
+async fn Serve() {
+    var turns = 0;
+    let held = "guardado";
+    while true {
+        turns = turns + 1;
+        let r = await Slow(turns);
+        match console.ReadLine() {
+            Ok(Some(line)) => { Print("{Tag(r)} {held} {line}"); }
+            _ => { break; }
+        }
+    }
+    Print("fin {turns > 0}");
+}
+async fn Both() {
+    region r(capacity: 4096, executor: local) {
+        let bell = task.Spawn(Bell(), in: r);
+        await Serve();
+        bell.Cancel();
+    }
+}
+fn Main() { task.Run(Both()); }
+"#;
+
+/// Una tarea que no acaba: la función a la que llama, la tarea misma en su bucle, y otra que siempre está a medias.
+#[test]
+fn tasks_go_on_with_the_new_code() {
+    let mut p = Live::start("tareas", TASKS);
+    assert_eq!(p.ask("x"), "a1 guardado x");
+    p.applied("\"a{n}\"", "\"b{n}\"");
+    assert!(p.ask("x").starts_with('b'));
+    p.applied("{held} {line}\"", "{held}, {line}\"");
+    assert!(p.ask("x").ends_with(" guardado, x"));
+    p.applied("return n; }\nasync", "return n + 1000; }\nasync");
+    let n: i64 = p.ask("x")[1..].split(' ').next().unwrap().parse().unwrap();
+    assert!(n > 1000);
+    // Esta duerme siempre: el cambio espera, y lo dice.
+    p.waits("Sleep(1000000)", "Sleep(2000000)", "`Bell`");
+    p.applied("Sleep(2000000)", "Sleep(1000000)");
+    assert_eq!(p.end(), ["fin true"]);
+}
+
+const LOANS: &str = r#"use std.console;
+use std.fs;
+struct Log { text: String; n: I64; }
+fn Shown(l: view Log) -> String { return "{l.text}{l.n}"; }
+fn Double(x: view I64) -> I64 { return x * 2; }
+gen fn Upto(top: view I64) -> I64 { var i = 0; while i < top { i = i + 1; yield i; } }
+fn Apply(f: view (view I64) -> I64, x: view I64) -> I64 { return f(x); }
+fn Loop(log: edit Log, items: edit List<I64>) -> I64 {
+    var s: Slice<I64> = edit items[0..<2];
+    var file = fs.Create("salida.txt") else { return 0; };
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => {
+                log.n = log.n + 1;
+                s[0] = s[0] + 1;
+                let _ = edit file.Write("{line}\n");
+                Print("{Shown(log)} {s[0]} {Double(s[1])}");
+            }
+            _ => { break; }
+        }
+    }
+    return s[0];
+}
+fn Main() {
+    var log = Log("n", 0);
+    var items = [10, 20, 30];
+    let r = Loop(edit log, edit items);
+    Print("fin {r - 10 == log.n} {items[0] == r}");
+}
+"#;
+
+/// Dentro de un bucle con una vista que cambia una lista, un parámetro `edit` y un archivo abierto.
+#[test]
+fn loans_and_open_files_cross_a_change() {
+    let mut p = Live::start("prestamos", LOANS);
+    assert_eq!(p.ask("x"), "n1 11 40");
+    p.applied("x * 2", "x * 3");
+    assert!(p.ask("x").ends_with(" 60"));
+    p.applied("{Shown(log)} {s[0]}", "{Shown(log)}, {s[0]}");
+    p.applied("s[0] = s[0] + 1;", "let old = s[0]; s[0] = old + 1;");
+    assert!(p.ask("x").contains(", "));
+    // Sin esa variable nadie cerraría el archivo.
+    let dir = p.dir.clone();
+    p.waits("    var file = fs.Create(\"salida.txt\") else { return 0; };\n", "", "`file`");
+    let _ = dir;
+    assert_eq!(p.end(), ["fin true true"]);
+}

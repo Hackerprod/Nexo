@@ -1035,19 +1035,42 @@ impl<'p, 'h> Machine<'p, 'h> {
         let (old, new) = (&self.p.funcs[f.func as usize], &e.program.funcs[f.func as usize]);
         // SAFETY: son los locales de la llamada en marcha.
         let at = |l: usize| unsafe { &*f.locals.add(l) };
+        if let Some(m) = x.must.iter().find(|m| matches!(at(m.0 as usize), V::Nil)) { return Err(format!("el bucle usa `{}`, que se crea antes de entrar en él", m.1)); }
         for (l, d) in old.locals.iter().enumerate() {
-            if d.is_ref || !self.drops[d.ty as usize] || x.keep.contains(&(l as L)) || matches!(at(l), V::Nil) { continue; }
-            return Err(match &d.name { Some(n) => format!("la función nueva no tiene `{n}`, que ahora tiene un valor"), None => "el bucle tiene un valor a medias".into() });
+            if d.is_ref || !self.drops[d.ty as usize] || x.keep.contains(&(l as L)) || self.empty(d.ty, at(l)) || !self.closes(d.ty, &mut vec![]) { continue; }
+            return Err(match &d.name { Some(n) => format!("la función nueva no tiene `{n}`, y hay que cerrarlo"), None => "el bucle tiene a medias algo que hay que cerrar".into() });
         }
         let range = f.locals as usize..unsafe { f.locals.add(old.locals.len()) } as usize;
         let moved = |l: usize| x.moves.iter().any(|m| m.0 as usize == l || m.1 as usize == l);
         fn points(v: &V, bad: &dyn Fn(*mut V) -> bool) -> bool { match v { V::P(p) => bad(*p), V::G(all) | V::E(_, all) => all.iter().any(|v| points(v, bad)), _ => false } }
-        let bad = |p: *mut V| range.contains(&(p as usize)) && { let l = (p as usize - range.start) / size_of::<V>(); moved(l) || old.locals[l].name.as_ref() != new.locals[l].name.as_ref() };
+        let bad = |p: *mut V| range.contains(&(p as usize)) && { let l = (p as usize - range.start) / size_of::<V>(); moved(l) || !x.keep.contains(&(l as L)) && (old.locals[l].name.is_none() || old.locals[l].name != new.locals[l].name) };
         for l in &x.keep { if points(at(*l as usize), &bad) { return Err("el bucle mira una variable que ha cambiado".into()); } }
         let need = new.locals.len();
         // SAFETY: un generador que está en marcha sigue en su sitio.
         let fits = if f.gen_.is_null() { self.base(f) + need <= self.chunks[self.chunk].len() } else { need <= unsafe { (&(*f.gen_).locals).len() } };
         if fits { Ok(()) } else { Err("tiene demasiadas variables nuevas".into()) }
+    }
+    /// ¿No queda nada que soltar? Un valor sin limpieza propia puede tener ya vacías todas sus partes.
+    fn empty(&self, t: T, v: &V) -> bool {
+        match (v, self.def(t)) {
+            (V::Nil, _) => true,
+            (V::G(all), TyDef::Struct { close: false, .. } | TyDef::Closure { .. }) => all.iter().enumerate().all(|(i, v)| matches!(v, V::P(_)) || !self.drops[self.field(t, 0, i) as usize] || self.empty(self.field(t, 0, i), v)),
+            (V::E(k, all), TyDef::Enum { close: false, .. }) => all.iter().enumerate().all(|(i, v)| !self.drops[self.field(t, *k, i) as usize] || self.empty(self.field(t, *k, i), v)),
+            _ => false,
+        }
+    }
+    /// Si soltar un valor de este tipo puede hacer algo más que devolver memoria.
+    fn closes(&self, t: T, seen: &mut Vec<T>) -> bool {
+        if seen.contains(&t) { return false; }
+        seen.push(t);
+        match self.def(t) {
+            TyDef::Resource(_) | TyDef::Gen { .. } | TyDef::Future(_) | TyDef::Held(_) | TyDef::Region | TyDef::Handle { .. } | TyDef::Struct { close: true, .. } | TyDef::Enum { close: true, .. } => true,
+            TyDef::List(e) | TyDef::Array(e, _) | TyDef::Raw(e) | TyDef::Shared(e) | TyDef::Common(e) | TyDef::Regional(e) => self.closes(*e, seen),
+            TyDef::Struct { fields, .. } => fields.iter().any(|f| self.closes(f.1, seen)),
+            TyDef::Enum { variants, .. } => variants.iter().flat_map(|v| &v.1).any(|t| self.closes(*t, seen)),
+            TyDef::Closure { caps, .. } => caps.iter().any(|c| c.1 == CapMode::Own && self.closes(c.2, seen)),
+            _ => false,
+        }
     }
     fn base(&self, f: &Frame) -> usize { (f.locals as usize - self.chunks[self.chunk].as_ptr() as usize) / size_of::<V>() }
     fn cross(&mut self, e: &Edit, f: &mut Frame, x: &Entry) {
@@ -1055,6 +1078,8 @@ impl<'p, 'h> Machine<'p, 'h> {
         // SAFETY: `crosses` ha comprobado que caben y que nadie mira los que se mueven.
         unsafe {
             let taken: Vec<V> = x.moves.iter().map(|m| std::mem::take(&mut *f.locals.add(m.0 as usize))).collect();
+            // Lo que ya nadie va a mirar. No hay nada que cerrar: solo es memoria.
+            for l in 0..old { if !x.keep.contains(&(l as L)) { *f.locals.add(l) = V::Nil; } }
             for (m, v) in x.moves.iter().zip(taken) { *f.locals.add(m.1 as usize) = v; }
             for l in old..new { *f.locals.add(l) = V::Nil; }
         }
