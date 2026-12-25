@@ -72,11 +72,12 @@ fn list(names: &[String]) -> String { format!("[{}]", names.iter().map(|n| quote
 pub fn watch(p: &Program, json: bool, load: impl Fn() -> Result<Program, crate::check::Rejected> + Send + 'static) -> Arc<Hot> {
     let hot = Arc::new(Hot { ready: AtomicBool::new(false), state: Mutex::default(), json });
     let (h, base) = (hot.clone(), p.clone());
-    std::thread::Builder::new().stack_size(1 << 30).spawn(move || Watcher { hot: h, base, sent: None, last: 0 }.run(&load)).expect("no se pudo crear el hilo de la recarga");
+    std::thread::Builder::new().stack_size(1 << 30).spawn(move || Watcher { hot: h, files: base.files.clone(), base, sent: None, last: 0 }.run(&load)).expect("no se pudo crear el hilo de la recarga");
     hot
 }
 
-struct Watcher { hot: Arc<Hot>, /** Lo que está en marcha. */ base: Program, sent: Option<(u64, Program)>, last: u64 }
+type Files = Vec<(String, String)>;
+struct Watcher { hot: Arc<Hot>, /** Lo que está en marcha, y sus archivos: los del programa unido llevan además los de antes. */ base: Program, files: Files, sent: Option<(u64, Program, Files)>, last: u64 }
 impl Watcher {
     fn run(mut self, load: &dyn Fn() -> Result<Program, crate::check::Rejected>) {
         let mut seen: BTreeMap<PathBuf, u64> = self.base.files.iter().filter(|f| ours(&f.0)).map(|(n, t)| (n.into(), print(t.as_bytes()))).collect();
@@ -101,7 +102,7 @@ impl Watcher {
         s.next = None;
         self.hot.ready.store(false, Relaxed);
         (s.why, s.told) = (None, false);
-        if let Some((id, p)) = self.sent.take() && s.done == id { self.base = p; }
+        if let Some((id, p, files)) = self.sent.take() && s.done == id { (self.base, self.files) = (p, files); }
     }
     fn offer(&mut self, new: Result<Program, crate::check::Rejected>) {
         self.settle();
@@ -113,7 +114,7 @@ impl Watcher {
             }
         };
         if !new.foreign.is_empty() { return self.hot.say("restart", "recarga: usa una librería de C; reinicia el programa", &[]); }
-        let refusals = refusals(&self.base.files, &new.files);
+        let refusals = refusals(&self.files, &new.files);
         if let Some(first) = refusals.first() {
             let mut fields: Vec<_> = refusals.iter().map(|r| r.field.to_owned()).collect();
             fields.sort();
@@ -123,10 +124,11 @@ impl Watcher {
             let all: Vec<_> = refusals.iter().map(|r| format!("{{\"cause\":{},\"name\":{},\"message\":{}}}", quote(r.cause), quote(&r.name), quote(&r.text))).collect();
             return self.hot.say("restart", &text, &[("code", quote("NX-E1701")), ("cause", quote(first.cause)), ("changed_fields", list(&fields)), ("changes", format!("[{}]", all.join(",")))]);
         }
+        let files = new.files.clone();
         let (program, changed, names) = merge(&self.base, new);
-        if names.is_empty() { self.base = program; return self.hot.say("unchanged", "recarga: nada que cambiar en lo que se ejecuta", &[]); }
+        if names.is_empty() { (self.base, self.files) = (program, files); return self.hot.say("unchanged", "recarga: nada que cambiar en lo que se ejecuta", &[]); }
         self.last += 1;
-        self.sent = Some((self.last, program.clone()));
+        self.sent = Some((self.last, program.clone(), files));
         self.hot.state().next = Some(Edit { id: self.last, program: Box::new(program), changed, names, since: Instant::now() });
         self.hot.ready.store(true, Release);
     }
