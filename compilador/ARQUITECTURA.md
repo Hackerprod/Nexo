@@ -21,6 +21,7 @@ fuente .n -> lex -> parse (AST) -> check + lower (nombres, tipos, monomorfizaci�
 | `src/raw.rs`, `storage.rs`, `lower/raw.rs`, `cgen/raw.rs`, `rt/nx_raw.h`, `std/mem.n`, `std/alloc.n`, `std/atomic.n` | Bloques de memoria sin iniciar, asignadores y enteros atómicos | lenguaje |
 | `src/split.rs`, `std/table.n` | Tablas por columnas | lenguaje |
 | `src/hot.rs`, `interp.rs` (`renew`, `cross`) | Recarga en caliente: qué cabe, unir la IR nueva a la vieja y pasar a ella | lenguaje |
+| `src/vivo.rs`, `src/cgen/hot.rs`, `rt/nx_hot.h` | La recarga de un ejecutable: lo que deja `nexo build` y el `nexo` que prepara cada cambio; dónde se puede cambiar de código, y la biblioteca con lo que cambia; quien la carga, dentro del ejecutable | nativo |
 | `src/interp/quick.rs` | Atajos de `nexo run` para las funciones de texto de la biblioteca | nativo |
 | `src/fmt.rs`, `naming.rs`, `rename.rs`, `contracts.rs` | `nexo fmt`, la convención de nombres, `--fix-names` y `--add-contracts` | herramientas |
 | `src/cost.rs` | `nexo check --costs`: dónde reserva cada función y con qué certeza | lenguaje |

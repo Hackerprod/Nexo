@@ -27,6 +27,7 @@ Nexo
         --timeout S, --memory MB, --net, --json
   nexo build programa.n [-o salida]     crea un ejecutable
         --debug        sin optimizar y con símbolos
+        --no-hot       un ejecutable que no se puede cambiar en marcha
         --cc RUTA      compilador de C que se usará
         -L CARPETA     otra carpeta donde buscar librerías de C
         --emit-c       escribe el C generado en vez de compilarlo

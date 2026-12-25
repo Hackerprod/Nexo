@@ -568,8 +568,8 @@ A 24 de diciembre, con la 0.8. Lo que el propietario ha descartado o aplazado se
 
 **D17, el compilador en Nexo.** No se ha empezado: el compilador es Rust y los ejecutables salen por C.
 
-- Recarga en caliente (§7): H1 y H1b están, en `nexo run`; lo que se aparta, en «Recarga en caliente». H2, en un ejecutable: sin hacer.
-  H3 pide antes su propio documento.
+- Recarga en caliente (§7): H1, H1b y H2 están; lo que se aparta, en «Recarga en caliente». De H3, cambiar tipos con datos vivos, solo está el
+  diseño, sin aprobar: `docs/proposals/recarga-h3-datos-vivos.md`.
 - El compilador escrito en Nexo y la retirada de Rust (§§3 a 5).
 - El generador de código propio, sin LLVM ni C (§6).
 
@@ -578,7 +578,7 @@ A 24 de diciembre, con la 0.8. Lo que el propietario ha descartado o aplazado se
 **Directiva del propietario (25 de diciembre de 2026, UTC):** la recarga es una propiedad de Nexo y no algo que se enciende al lanzar el programa.
 Viene puesta; quitarla es lo que se pide, y al compilador. Está en `F0_ACUERDOS.md` §9.8.
 
-D17 §7 (R42 a R47) en `nexo run`. Las causas, los campos y su orden son los de R47. Se aparta en esto:
+D17 §7 (R42 a R47) en `nexo run` y en los ejecutables. Las causas, los campos y su orden son los de R47. Se aparta en esto:
 
 - **Los métodos se recargan** (R47 los rechaza con `method_reload_unsupported`). Allí no tenían un nombre fijo entre dos ediciones; aquí sí.
 - **Los efectos que una función acaba teniendo no cuentan; los que promete, sí** (R43). Añadir un `Print` a una función sin `with` cambia sus
@@ -594,10 +594,21 @@ D17 §7 (R42 a R47) en `nexo run`. Las causas, los campos y su orden son los de 
 - **Un `gen` empezado acaba con su código.** Uno que no acaba nunca no cambia.
 - **Una closure que ya existe** toma el cuerpo nuevo si la función que la crea sigue creando las mismas, en el mismo orden y con las mismas
   capturas. Si no, sigue con el que tenía.
-- **Un programa con librerías de C no se recarga**: `nexo run` lo compila, y H2 no está.
+- **Un ejecutable** (H2). D17 lo pensaba con LLVM y un cargador propio. Hoy sale por C, así que un cambio es una biblioteca que carga el sistema:
+  - Al empezar una función o una vuelta de bucle mira si hay otra versión, y solo donde el programa ya espera, escribe o lee: un cálculo no lleva nada
+    y sigue siendo del compilador de C. Por eso un bucle que solo calcula acaba con su código.
+  - El cambio lleva todo el código que necesita y usa el estado del programa. Lo cargado no se suelta hasta el final.
+  - Una función sin efectos puede ir copiada en quien la llama: cambia con la siguiente vuelta o llamada de esa, y no antes, como en `nexo run`.
+  - Lo que necesite una parte del runtime o de una librería de C que el ejecutable no lleve pide reiniciar.
+  - Lo prepara `nexo`, no el programa, que solo carga lo que ese `nexo` le da. Lo encuentra por la carpeta que dejó `nexo build` en la caché, que tiene
+    que ser de quien lo ejecuta y de nadie más. Sin ella no hay recarga, ni hilo, ni puerto. Entregar cambios a otro equipo no está, y pediría decidir
+    quién los firma.
+  - `create(no_alloc)`, los marcos dentro de otros y los hilos siguen igual: un cambio reserva lo suyo aparte.
+- **`nexo run` de un programa con librerías de C** lo compila, y se recarga como un ejecutable.
 - **Las piezas en Rust.** D17 las pide en Nexo; irán con el compilador.
 
-Lo que cuesta sin cambiar nada, medido en Linux: entre 0 y 4 % en los programas de cálculo de `ejemplos/`, y nada en lo que tarda en arrancar.
+Lo que cuesta sin cambiar nada, medido en Linux: en `nexo run`, entre 0 y 4 % en los programas de cálculo de `ejemplos/`, y nada en lo que tarda en
+arrancar. En un ejecutable, entre nada y un 3 %, con la misma memoria y 13 KB más de archivo como poco (`medidas/velocidad.md`).
 
 ## Decisiones
 

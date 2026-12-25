@@ -102,6 +102,31 @@ PC del propietario, con Visual C++:
 `tests/velocidad.rs` corre en la batería con un archivo de 300.000 líneas y falla si Nexo pasa de un tope frente a Rust, en tiempo o en
 memoria. Los topes dejan sitio al ruido de una máquina ocupada; con la 0.8.0 fallarían claves, listas, palabras y envíos copiando las claves.
 
+## Lo que cuesta poder recargar
+
+Un ejecutable se puede cambiar en marcha sin pedirlo. Los mismos programas, hechos con `--no-hot` y sin él, en Linux, sin cambiar nada mientras corren:
+
+| Programa | Con `--no-hot` | De serie |
+|---|---|---|
+| envíos, copiando las claves | 0,541 s, 86 MB | 0,524 s, 86 MB |
+| envíos, con vistas | 0,380 s, 79 MB | 0,399 s, 79 MB |
+| palabras | 0,434 s, 71 MB | 0,447 s, 72 MB |
+| claves | 0,853 s, 80 MB | 0,862 s, 80 MB |
+| listas | 0,681 s, 48 MB | 0,667 s, 48 MB |
+| MATMUL | 0,096 s, 8 MB | 0,096 s, 9 MB |
+| STENCIL | 0,080 s, 54 MB | 0,078 s, 54 MB |
+| LEV | 0,166 s, 6 MB | 0,167 s, 6 MB |
+| BFS | 0,123 s, 20 MB | 0,130 s, 20 MB |
+| RADIX | 0,085 s, 25 MB | 0,086 s, 25 MB |
+| KMP | 0,167 s, 26 MB | 0,161 s, 26 MB |
+| MAP | 0,221 s, 49 MB | 0,207 s, 49 MB |
+| CRC32 | 0,183 s, 34 MB | 0,186 s, 34 MB |
+| RLE | 0,050 s, 34 MB | 0,052 s, 34 MB |
+| cuerpos | 0,174 s, 6 MB | 0,177 s, 6 MB |
+
+Las diferencias son las de repetir la medida: con treinta pares seguidos, envíos con vistas sale entre 1,5 y 2,4 % más lento, y palabras entre 0 y 4 %. El archivo
+crece 13 KB en un programa mínimo y 33 en envíos, y se tarda lo mismo en construirlo.
+
 ## `nexo run`
 
 Veinte mil llamadas con palabras cortas, o una con un texto de veinte mil palabras, en milisegundos:

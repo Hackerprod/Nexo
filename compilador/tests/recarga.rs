@@ -427,24 +427,22 @@ fn an_executable_gets_new_library_functions() {
 #[test]
 fn an_executable_alone_never_changes() {
     NATIVE.set(true);
-    let mut p = Live::start("solo", COUNTER);
-    assert_eq!(p.ask("a"), "hola 1 1 1");
-    let (dir, src) = (p.dir.clone(), p.src.clone());
+    let dir = std::env::temp_dir().join(format!("nexo-recarga-solo-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("p.n"), COUNTER).unwrap();
     let mut c = start(&dir);
     std::fs::remove_dir_all(dir.join("cache/vivo")).unwrap();
     let mut child = c.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
     let (mut input, out, notes) = (child.stdin.take().unwrap(), lines(child.stdout.take().unwrap()), lines(child.stderr.take().unwrap()));
     writeln!(input, "a").unwrap();
     assert_eq!(out.recv_timeout(LONG).unwrap(), "hola 1 1 1");
-    std::fs::write(dir.join("p.n"), src.replace("hola", "adiós")).unwrap();
+    std::fs::write(dir.join("p.n"), COUNTER.replace("hola", "adiós")).unwrap();
     std::thread::sleep(Duration::from_millis(600));
     writeln!(input, "a").unwrap();
     assert_eq!(out.recv_timeout(LONG).unwrap(), "hola 2 2 1");
     drop(input);
     assert!(child.wait().unwrap().success());
     assert_eq!(notes.iter().count(), 0);
-    p.input = None;
-    p.child.wait().unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

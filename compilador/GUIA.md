@@ -2539,8 +2539,8 @@ Los ejemplos de esta guía se comprueban así.
 
 ## Cambiar un programa sin pararlo
 
-Con `nexo run`, si guardas un cambio mientras el programa corre, el cambio entra sin reiniciar: las variables, las conexiones y las tareas siguen como
-estaban. No hay que pedirlo ni preparar nada en el código.
+Si guardas un cambio mientras el programa corre, el cambio entra sin reiniciar: las variables, las conexiones y las tareas siguen como estaban. Vale para
+`nexo run` y para un ejecutable de `nexo build`. No hay que pedirlo ni preparar nada en el código.
 
 ```text
 $ nexo run servidor.n
@@ -2575,7 +2575,19 @@ Si el programa nuevo no compila, salen sus errores y sigue el anterior.
 `applied` (con `functions`), `kept` (una función en marcha sigue con lo de antes: `function` y `reason`), `restart` (con `cause`, `changed_fields` y
 `changes`), `invalid` (con `errors`, como los de `check --json`) o `unchanged`. Después de `applied`, la siguiente llamada ya es a la función nueva.
 
-`nexo run --no-hot programa.n` no mira los archivos. Un programa que usa librerías de C todavía no se recarga.
+**Un ejecutable** hace lo mismo, con esto suyo:
+
+- Empieza siempre con el código con que se construyó, y toma los cambios que se guarden mientras corre. Para que se queden, constrúyelo otra vez.
+- Una función corta puede ir copiada dentro de quien la llama: cambia cuando quien la llama empieza otra vuelta o se la vuelve a llamar.
+- No lleva las partes de Nexo ni de C que no usa. Si el cambio pide una, como la red o los hilos en un programa que no los tenía, pide reiniciar: hay que
+  construirlo otra vez.
+- Los avisos salen igual; en JSON, con la variable de entorno `NEXO_RELOAD=json`.
+
+**Solo se recarga donde se construyó**, con el mismo usuario y mientras estén el código y `nexo`: `nexo build` deja en su caché con qué se hizo, y el
+ejecutable lo busca al empezar. En cualquier otro equipo no lo encuentra y corre como uno normal: no mira archivos, no abre puertos y no acepta código de
+nadie. Quien pueda escribir en tu código o en esa caché puede cambiar el programa en marcha; en un servidor donde eso importe, constrúyelo sin recarga.
+
+**Para quitarla**: `nexo build --no-hot programa.n`, y `nexo run --no-hot programa.n` si no quieres que mire los archivos. Un módulo de Python no la lleva.
 
 ## Dar forma al código
 
