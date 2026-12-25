@@ -247,8 +247,7 @@ pub(super) fn tables(g: &mut Gen, funcs: &mut Vec<Function>, points: &Points, ch
                 let shares = ts.moved(x) && ts.change.shares(x);
                 if shares { flags |= DROP; }
                 if closes(&ts.p.types, x) { flags |= LATE; }
-                let y = if shares { ts.now(x) } else { x };
-                let body = format!("{{{}}}\n", g.drop(y, &format!("(*({}*)p)", g.c(y))));
+                let body = format!("{{{}}}\n", g.drop(x, &format!("(*({}*)p)", g.c(x))));
                 let name = named(funcs, &action, body);
                 drop = drops.iter().position(|d| *d == name).unwrap_or_else(|| { drops.push(name); drops.len() - 1 }) as i64;
             }
@@ -314,6 +313,7 @@ pub(super) fn tables(g: &mut Gen, funcs: &mut Vec<Function>, points: &Points, ch
             if g.droppable(t) { let b = format!("{{{}}}\n", g.drop(t, &format!("(*({old}*)p)"))); drop = named(funcs, &action, b); }
             if g.droppable(n) { let b = format!("{{{}}}\n", g.drop(n, &format!("(*({new}*)p)"))); undo = named(funcs, &action, b); }
         }
+        if moved && n != t && matches!(p.types[t as usize], TyDef::Shared(_) | TyDef::Common(_)) { let b = format!("{{{}}}\n", g.drop(n, &format!("(*({new}*)p)"))); undo = named(funcs, &action, b); }
         let name = p.names.get(t as usize).map_or("", |n| crate::morph::short(n));
         types.push(format!("{{{kind},{},{},{},{elem},sizeof({old}),sizeof({new}),{count},{off},{noff},{from},{many},{up},{drop},{undo},{},{},{}}}", u8::from(moved), u8::from(ts.deep.get(t as usize) == Some(&true)), u8::from(vivo), u8::from(matches!(how, Some(How::Fields(..)))), c_string(name), bad.map_or("0".into(), |b| c_string(&b))));
     }

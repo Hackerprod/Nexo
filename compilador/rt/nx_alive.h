@@ -168,6 +168,29 @@ static void na_slots(int t, char* p) {
   }
 }
 static NX_NORETURN void na_never(const na_type* d, const char* why) { char b[860]; snprintf(b, sizeof b, "%s\t0\t%s", d->name, why); na_stop('n', b, ""); }
+static void na_turn(int t, char* p, char* to, nx_i64 size);
+/* De algo que sobra, lo que comparte con otros y también cambia: pasa como los demás, para que la cuenta siga bien, y se suelta lo nuevo. */
+static void na_strip(int t, char* p) {
+  const na_type* d = t < 0 ? 0 : na_types + t; int i; nx_i64 k;
+  if (!d || !d->touched) return;
+  switch (d->kind) {
+  case NA_LIST: { nx_u8s* l = (nx_u8s*)p; for (k = 0; k < l->n; k++) na_strip(d->elem, (char*)l->p + k * na_types[d->elem].size); break; }
+  case NA_ARRAY: for (k = 0; k < d->n; k++) na_strip(d->elem, p + k * na_types[d->elem].size); break;
+  case NA_STRUCT: case NA_CLOSURE: case NA_ENUM: {
+    int from = d->from, n = d->parts;
+    if (d->kind == NA_ENUM) { nx_i64 g = na_tag(d, p); if (g >= d->parts) return; from = na_variants[d->from + g].from; n = na_variants[d->from + g].n; }
+    for (i = from; i < from + n; i++) if (!(na_parts[i].flags & NA_REF)) na_strip(na_parts[i].t, p + na_parts[i].off);
+    break; }
+  case NA_SHARED: case NA_COMMON: {
+    char *s = *(char**)(void*)p, *c; na_range* r;
+    if (!s) return;
+    if (d->undo) { c = (char*)na_new(sizeof(void*)); na_turn(t, p, c, sizeof(void*)); na_end_with(d->undo, c, &na.ends, 1); r = NA_PUSH(na.zero, na_range); r->p = p; r->n = sizeof(void*); }
+    /* En lo nuevo no hay ninguno así: todos los que lo tienen sobran. */
+    else if (!na_get(&na.seen, s + 1)) { na_put(&na.seen, s + 1, s); na_strip(d->elem, s + d->off); }
+    break; }
+  default: break;
+  }
+}
 /* El valor de `p` como lo quiere lo nuevo, en `to`, que está a cero. El de antes no se toca. */
 static void na_turn(int t, char* p, char* to, nx_i64 size) {
   const na_type* d = t < 0 ? 0 : na_types + t; int i; nx_i64 k;
@@ -208,13 +231,13 @@ static void na_turn(int t, char* p, char* to, nx_i64 size) {
       if (x->flags & NA_REF) { void** r = (void**)(void*)(to + x->to); *r = *(void**)(void*)(p + x->off); if (*r) na_loan_at(r, x->t, 1, 0); }
       else if (x->to >= 0) na_turn(x->t, p + x->off, to + x->to, x->size);
       else {
-        /* Sobra. Lo que comparte con otros sí pasa, para que la cuenta siga bien. */
+        /* Sobra. */
         char* q = p + x->off; na_range* r;
         if (na_wanted(q, x->size)) { r = NA_PUSH(na.dead, na_range); r->p = q; r->n = x->size; }
         if (na.want.n) na_inner(x->t, q);
-        if (x->flags & NA_DROP) { const na_type* e = na_types + x->t; q = (char*)na_new(e->nsize); na_turn(x->t, p + x->off, q, x->size); }
-        else if (x->drop >= 0) { char* c = (char*)na_new(x->size); memcpy(c, q, (size_t)x->size); q = c; }
-        if (x->drop >= 0) na_end_with(na_drops[x->drop], q, x->flags & NA_LATE ? &na.late : &na.ends, 1);
+        if (x->flags & NA_DROP) na_strip(x->t, q);
+        if (x->flags & NA_LATE) { char* c = (char*)na_new(x->size); memcpy(c, q, (size_t)x->size); na_end_with(na_drops[x->drop], c, &na.late, 1); }
+        else if (x->drop >= 0) na_end_with(na_drops[x->drop], q, &na.ends, 0);
       }
     }
     return; }
