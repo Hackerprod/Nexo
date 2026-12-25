@@ -152,6 +152,8 @@ struct Look<'p> {
     needs: Vec<Need>,
     lists: Vec<Place2>,
     grown: Vec<Grown>,
+    /// A estas también se añade solo a veces: no se sabe cuánto van a crecer.
+    odd: Vec<Place>,
     /// Lo que se mira ahora pasa en todas las vueltas.
     always: bool,
     code: Vec<(usize, Inst)>,
@@ -192,7 +194,7 @@ fn look(p: &Program, f: &Func, w: &Counted, late: bool) -> Option<Plan> {
     let mut set = HashSet::new();
     for k in body.clone().filter(|k| inside[*k]) { if let Some(d) = f.code[k].dst() { set.insert(d); } }
     if late && !(body.clone().filter(|k| inside[*k]).all(|k| simple(p, f, &inside, k))) { return None; }
-    let mut l = Look { p, f, w, late, set, inside, leaves: vec![], ids: HashMap::new(), drift: HashMap::new(), each: HashSet::new(), sure: BTreeSet::new(), again: true, needs: vec![], lists: vec![], grown: vec![], always: true, code: vec![], alias: HashMap::new(), spots: vec![], stores: vec![], loads: BTreeSet::new(), seen: vec![], useful: false, entry: HashSet::new() };
+    let mut l = Look { p, f, w, late, set, inside, leaves: vec![], ids: HashMap::new(), drift: HashMap::new(), each: HashSet::new(), sure: BTreeSet::new(), again: true, needs: vec![], lists: vec![], grown: vec![], odd: vec![], always: true, code: vec![], alias: HashMap::new(), spots: vec![], stores: vec![], loads: BTreeSet::new(), seen: vec![], useful: false, entry: HashSet::new() };
     let mut turns = 0;
     while l.again {
         turns += 1;
@@ -359,7 +361,8 @@ impl Look<'_> {
         let range = self.w.head + 2..self.w.latch;
         let t = self.place_type(q);
         let TyDef::List(item) = self.p.types[t as usize] else { return false };
-        if !self.always || self.p.needs_drop(item) || self.set.contains(&q.base) || q.proj.iter().any(|x| !matches!(x, Proj::Field(_))) || !matches!(self.p.types[self.ty(q.base) as usize], TyDef::List(_) | TyDef::Struct { .. }) { return false; }
+        if !self.always && !self.odd.contains(q) { self.odd.push(q.clone()); self.again = true; }
+        if self.odd.contains(q) || self.p.needs_drop(item) || self.set.contains(&q.base) || q.proj.iter().any(|x| !matches!(x, Proj::Field(_))) || !matches!(self.p.types[self.ty(q.base) as usize], TyDef::List(_) | TyDef::Struct { .. }) { return false; }
         let mut key = Place2 { base: q.base, steps: vec![] };
         for x in &q.proj { if let Proj::Field(i) = x { key.steps.push(Step::Field(*i)); } }
         // Se sale solo fallando, y quien falla no la mira.

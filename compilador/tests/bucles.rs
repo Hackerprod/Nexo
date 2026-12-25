@@ -191,6 +191,7 @@ fn Resta(b: view List<U32>, d: edit List<U32>, n: view I64) { for i in 0..<n { d
 fn Corto(b: view List<U32>, n: view I64) -> List<U8> { var o: List<U8> = []; for i in 0..<n { edit o.Push(U8(b[i])); } return o; }
 fn Fila(b: view List<U32>, n: view I64, w: view I64) -> U64 { var s: U64 = 0; for y in 0..<w { for x in 0..<n { s += U64(b[y * n + x]); } } return s; }
 fn Campo(p: edit List<Punto>, n: view I64) { for i in 0..<n { p[i].x += 7; p[i].y = I64(p[i].x) * 2; } }
+fn Pares(b: view List<U32>, n: view I64) -> List<U32> { var o: List<U32> = []; for i in 0..<n { if i % 2 == 0 { edit o.Push(7); } edit o.Push(b[i] + 1); if i % 3 == 0 { edit o.Push(9); } } return o; }
 fn Main() {
     let args = cli.Args();
     let which = parse.I64(args[0]).Or(0);
@@ -218,6 +219,7 @@ fn Main() {
     if which == 5 { Print(Len(Corto(b, n))); }
     if which == 6 { Print(Fila(b, n, 3)); }
     if which == 7 { Campo(edit p, n); }
+    if which == 8 { Print(Pares(b, n)); }
     Print(\"acaba\");
 }
 ";
@@ -231,7 +233,7 @@ fn it_fails_in_its_turn() {
     let ways = ["0", "1", "5", ""];
     let exe = |how: &str| dir.join(format!("f{how}{}", std::env::consts::EXE_SUFFIX));
     for how in ways { build(&file, how, &exe(how)); }
-    let why = ["fuera de rango", "desbordamiento al sumar", "desbordamiento", "desbordamiento al multiplicar", "desbordamiento al restar", "no cabe en U8", "fuera de rango", "desbordamiento al sumar"];
+    let why = ["fuera de rango", "desbordamiento al sumar", "desbordamiento", "desbordamiento al multiplicar", "desbordamiento al restar", "no cabe en U8", "fuera de rango", "desbordamiento al sumar", "desbordamiento al sumar"];
     for (f, why) in why.iter().enumerate() {
         for n in [1i64, 3, 20, 600] {
             for at in [0, 1, n / 2, n - 1, n] {
