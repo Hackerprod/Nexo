@@ -15,6 +15,8 @@ use std::rc::Rc;
 
 /// Más grande, la copia no compensa lo que se tarda en compilarla.
 const BIGGEST: usize = 160;
+/// Hasta cuántas instrucciones, contando todas las vueltas, tiene un bucle que se escribe vuelta a vuelta.
+const WHOLE: usize = 640;
 
 /// Una cuenta con enteros de 64 bits donde `i` no se multiplica por sí misma: entre dos vueltas va siempre hacia el mismo lado.
 #[derive(Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -90,6 +92,36 @@ pub fn counted(p: &Program, f: &Func, live: &[bool], head: usize) -> Option<Coun
     }
     if let Opnd::Local(e) = end && (f.locals[*e as usize].is_ref || !clean(f, *e)) { return None; }
     clean(f, *i).then(|| Counted { head, latch, i: *i, end: end.clone() })
+}
+
+/// Los bucles de pocas vueltas, sabidas, que solo hacen cuentas: de cada uno, dónde empieza y dónde vuelve. Clang los escribe
+/// vuelta a vuelta, aunque lleven otros dentro, y entonces sobran las cuentas de los índices y puede hacer varias operaciones a la vez.
+pub fn few(f: &Func, live: &[bool]) -> BTreeMap<usize, usize> {
+    let mut found: BTreeMap<usize, (usize, usize)> = BTreeMap::new();
+    let back: Vec<_> = f.code.iter().enumerate().filter_map(|(k, ins)| match ins { Inst::Jump(to) if live[k] && *to as usize <= k => Some((*to as usize, k)), _ => None }).collect();
+    // Los de dentro vuelven antes que los que los llevan.
+    'next: for &(head, latch) in &back {
+        let (Inst::Bin(c, Bin::Lt, Opnd::Local(i), Opnd::Const(Const::Int(end @ 1..=8)), _), Some(Inst::Br(Opnd::Local(b), yes, _))) = (&f.code[head], f.code.get(head + 1)) else { continue };
+        if b != c || *yes as usize != head + 2 || back.iter().filter(|x| x.0 == head).count() > 1 { continue; }
+        if !matches!(&f.code[latch - 1], Inst::Bin(d, Bin::Add | Bin::WrapAdd, Opnd::Local(a), Opnd::Const(Const::Int(1)), _) if d == i && a == i) { continue; }
+        // Si empieza donde dice el de fuera, da la mitad de vueltas.
+        let fixed = matches!(&f.code[..head].iter().rev().find(|x| x.dst() == Some(*i)), Some(Inst::Const(..)));
+        let turns = if fixed { *end as usize } else { (*end as usize).div_ceil(2) };
+        let (mut size, mut k) = (0, head);
+        while k < latch {
+            if k > head && let Some((to, all)) = found.get(&k) { size += all; k = to + 1; continue; }
+            match &f.code[k] {
+                _ if !live[k] => {}
+                Inst::Const(..) | Inst::Copy(..) | Inst::Store(..) | Inst::Bin(..) | Inst::Un(..) | Inst::Cast(..) | Inst::Trunc(..) | Inst::Len(..) | Inst::Br(..) => size += 1,
+                Inst::Jump(to) if *to as usize > k => {}
+                Inst::CallExt(_, name, _) if name.starts_with("math_") => size += 4,
+                _ => continue 'next,
+            }
+            k += 1;
+        }
+        if size * turns <= WHOLE { found.insert(head, (latch, size * turns)); }
+    }
+    found.into_iter().map(|(head, (latch, _))| (head, latch)).collect()
 }
 
 /// ¿Nadie tiene su dirección?
@@ -702,6 +734,11 @@ impl Look<'_> {
 
 // ---------- Escribirla ----------
 
+/// Se guarda con todos los bits a cero.
+fn zero(c: &Const) -> bool {
+    match c { Const::Int(n) => *n == 0, Const::Float(x) => x.to_bits() == 0, Const::Bool(b) => !b, _ => false }
+}
+
 impl Gen<'_> {
     /// Escribe la copia rápida del bucle que empieza en `head`, si merece la pena. Quien llama escribe después la de siempre.
     pub fn quick_loop(&mut self, func: &Func, live: &[bool], targets: &[u32], head: usize) {
@@ -733,6 +770,13 @@ impl Gen<'_> {
         }
         // El sitio para añadir. Cuántos hay se apunta al empezar cada tanda y al terminar.
         let (mut count, mut grown) = (String::new(), vec![]);
+        // Añadir ceros y nada más: se piden ya a cero, que de mucha memoria es no tocarla.
+        if let [g] = &plan.grown[..] && plan.late.is_none() && plan.code.iter().all(|(_, x)| matches!(x, Inst::Push(q, Opnd::Const(c)) if *q == g.place && zero(c))) {
+            let (text, _) = self.steady_place(&mut e, &g.list);
+            let _ = write!(e.o, "const nx_u64 zr=(nx_u64)ze-(nx_u64)za+1;if(zr>NX_AHEAD/({k}*sizeof({c}))||!nx_array_zeros((void**)&{text}.p,&{text}.c,&{text}.n,(nx_i64)zr*{k},sizeof({c})))goto zS{id};{i}={end};}}\nzS{id}:;\n", k = g.each, c = self.c(g.item));
+            self.o += &o;
+            return;
+        }
         for (n, g) in plan.grown.iter().enumerate() {
             let (text, _) = self.steady_place(&mut e, &g.list);
             let (c, k) = (self.c(g.item).to_owned(), g.each);
@@ -782,7 +826,8 @@ impl Gen<'_> {
             let bad = watches.iter().map(|x| format!("({}>>{})!=0", x.name(), x.shift())).chain(["zx".into()]).collect::<Vec<_>>().join("||");
             let _ = write!(close, " if(NX_UNLIKELY({bad})){{\nzU{id}:;{undo}{i}=zb;{}goto zS{id};}}}}\n", late.locals.iter().map(|l| format!("{}=zl{l};", self.var(*l))).collect::<String>());
         }
-        let _ = write!(o, "\nzF{id}:;\n if(!({i}<{stop}))goto zG{id};\n");
+        let (open, back) = if plan.late.is_none() && self.few.contains_key(&head) { (" NX_WHOLE for(;;){", "}".into()) } else { ("", format!("goto zF{id};")) };
+        let _ = write!(o, "\n{open}zF{id}:;\n if(!({i}<{stop}))goto zG{id};\n");
         let empty = HashMap::new();
         let after = plan.late.as_ref().map_or(&empty, |l| &l.after);
         let sure = plan.late.as_ref().map(|l| &l.sure);
@@ -814,7 +859,7 @@ impl Gen<'_> {
         let made = std::mem::replace(&mut self.o, before.0);
         self.postponed = before.1;
         // La última instrucción, sumar uno a `i`, es a donde salta un `continue`.
-        let _ = write!(o, "{made}B{}_{id}:;\n {end_turn}{i}={i}+1;\n goto zF{id};\nzG{id}:;\n{close}{count} }}\nzS{id}:;\n", w.latch - 1);
+        let _ = write!(o, "{made}B{}_{id}:;\n {end_turn}{i}={i}+1;\n {back}\nzG{id}:;\n{close}{count} }}\nzS{id}:;\n", w.latch - 1);
         self.o += &o;
     }
 

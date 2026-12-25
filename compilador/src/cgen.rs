@@ -4,7 +4,7 @@
 //! de C, cada local una variable y cada instrucción unas pocas sentencias; optimizar es
 //! trabajo del compilador de C. Mover un valor vacía su origen, así que soltarlo después
 //! no hace nada y no hacen falta banderas.
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fmt::Write;
 
 use crate::cost::Mark;
@@ -271,6 +271,8 @@ struct Gen<'p> {
     quick: bool,
     near: Vec<(fast::Place2, String)>,
     copied: Option<fast::Copied>,
+    /// Los bucles de pocas vueltas de la función (`fast::few`).
+    few: BTreeMap<usize, usize>,
     waiting: Vec<(L, String, String)>,
     marks: &'p [Vec<Mark>],
     /// Dónde se mira si hay código nuevo (`hot.rs`), y las funciones que siguen con locales de otra.
@@ -344,7 +346,7 @@ impl<'p> Gen<'p> {
         let mut g = Self {
             p, names: vec![], wanted: HashSet::new(), pending: vec![], externs: BTreeSet::new(),
             strings: vec![], string_ids: HashMap::new(), tables: HashSet::new(), lines: vec![], library: crate::stdlib::library(p), from: "nx_caller",
-            o: String::new(), func: 0, framed: false, postponed: vec![], lent: HashSet::new(), steady: vec![], texts: BTreeSet::new(), quick: false, near: vec![], copied: None, waiting: vec![], marks: &[], hot: None, copies: None, roots: None,
+            o: String::new(), func: 0, framed: false, postponed: vec![], lent: HashSet::new(), steady: vec![], texts: BTreeSet::new(), few: BTreeMap::new(), quick: false, near: vec![], copied: None, waiting: vec![], marks: &[], hot: None, copies: None, roots: None,
         };
         let mut used = HashSet::new();
         for t in 0..p.types.len() {
@@ -996,11 +998,15 @@ impl<'p> Gen<'p> {
             out.push_str("default:return 0;}\n");
         }
         for l in &self.texts { let _ = writeln!(out, " const char* const t{l}=nx_str_p(l{l});const nx_i64 m{l}=nx_str_n(l{l});"); }
+        self.few = if self.quick && self.marks.is_empty() && !self.framed { fast::few(direct.as_ref().unwrap_or(func), &live) } else { BTreeMap::new() };
+        let (few, ends) = (self.few.clone(), self.few.values().copied().collect::<BTreeSet<_>>());
         let mut skip = 0;
         for (i, ins) in func.code.iter().enumerate() {
             if !live[i] || i < skip { continue; }
             self.quick_loop(direct.as_ref().unwrap_or(func), &live, &targets, i);
+            if few.contains_key(&i) { self.o.push_str(" NX_WHOLE for(;;){"); }
             if targets[i] > 0 { let _ = writeln!(self.o, "B{i}:;"); self.turn(i); }
+            if ends.contains(&i) { self.o.push_str(" }\n"); continue; }
             self.o.push(' ');
             let loc = func.locs.get(i).copied().unwrap_or_default();
             if let Some((d, c, yes, no, end)) = choice(self.p, func, &live, &targets, i) {

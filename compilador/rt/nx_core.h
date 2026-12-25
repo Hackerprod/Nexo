@@ -156,6 +156,12 @@ typedef char nx_hot_obuf[65536];
 #define NX_FEW(n) (n)
 #endif
 #define NX_APART __restrict
+/* Un bucle de pocas vueltas, que clang escribe vuelta a vuelta. A gcc y a Visual C++ no se les puede pedir de un `for(;;)`. */
+#if defined(__clang__)
+#define NX_WHOLE _Pragma("clang loop unroll(full)")
+#else
+#define NX_WHOLE
+#endif
 typedef int64_t nx_i64;
 typedef uint64_t nx_u64;
 typedef uint8_t nx_bool;
@@ -711,6 +717,16 @@ static nx_bool nx_array_ahead(void** p, nx_i64* c, nx_i64 n, nx_i64 extra, size_
   if (n > INT64_MAX / 4 || (nx_u64)to > (nx_u64)PTRDIFF_MAX / each) return 0;
   q = nx_get_more(*p, (size_t)to * each); NX_COUNT(); if (!q) return 0;
   *p = q; *c = to; return 1;
+}
+
+/* Añade `extra` elementos con todos los bits a cero. Una lista sin estrenar los pide así: de mucha memoria, el sistema la da ya a cero. */
+static nx_bool nx_array_zeros(void** p, nx_i64* c, nx_i64* n, nx_i64 extra, size_t each) {
+  if (!*c && extra > 0 && (nx_u64)extra <= (nx_u64)PTRDIFF_MAX / each) {
+    void* q = nx_get_zero((size_t)extra * each); NX_COUNT(); if (!q) return 0;
+    *p = q; *c = *n = extra; return 1;
+  }
+  if (extra > *c - *n && !nx_array_ahead(p, c, *n, extra, each)) return 0;
+  memset((char*)*p + (size_t)*n * each, 0, (size_t)extra * each); *n += extra; return 1;
 }
 
 /* ---- Regiones: un bloque de tamaño fijo que se reparte hacia delante ---- */

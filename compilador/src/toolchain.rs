@@ -118,7 +118,7 @@ fn flags(style: Style, o: &Options) -> Vec<&'static str> {
     match style {
         Style::Gnu => {
             let mut v = vec!["-std=gnu11", "-w", "-fno-strict-aliasing", "-ffp-contract=off"];
-            v.extend(if o.debug { ["-O0", "-g"] } else { ["-O2", "-DNDEBUG"] });
+            v.extend(if o.debug { ["-O0", "-g"] } else { ["-O3", "-DNDEBUG"] });
             v
         }
         Style::Msvc => {
