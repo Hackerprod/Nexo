@@ -21,7 +21,7 @@ pub(super) type Given = Vec<(L, Role, bool)>;
 
 /// Dónde se mira en cada función: su sitio y, por cada principio de bucle, los locales que se dan a la nueva. `calls`: en cada llamada que puede
 /// tardar, los que hay mientras (H3).
-pub struct Plan { pub slots: Vec<F>, at: HashMap<F, usize>, heads: HashMap<F, HashMap<usize, Vec<L>>>, calls: HashMap<F, BTreeMap<usize, Given>>, long: Vec<bool> }
+pub struct Plan { pub slots: Vec<F>, at: HashMap<F, usize>, heads: HashMap<F, HashMap<usize, Vec<L>>>, calls: HashMap<F, BTreeMap<usize, Given>>, long: Vec<bool>, /** En las que miran, qué instrucciones leen, escriben o esperan. */ does: HashMap<F, HashSet<usize>> }
 
 /// ¿Lee, escribe o espera?
 fn acts(p: &Program, f: &Func, i: &Inst, does: &[bool]) -> bool {
@@ -90,8 +90,10 @@ impl Plan {
             let list: Vec<usize> = (0..f.code.len()).filter(|k| live[*k] && lasts(p, f, &f.code[*k], &long)).collect();
             if !list.is_empty() { calls.insert(i as F, if at.contains_key(&(i as F)) { during(p, f, &list) } else { list.into_iter().map(|k| (k, vec![])).collect() }); }
         }
-        Plan { slots, at, heads, calls, long }
+        let does = heads.keys().map(|f| { let g = &p.funcs[*f as usize]; (*f, (0..g.code.len()).filter(|k| acts(p, g, &g.code[*k], &does)).collect()) }).collect();
+        Plan { slots, at, heads, calls, long, does }
     }
+    pub(super) fn does(&self, f: F, i: usize) -> bool { self.does.get(&f).is_some_and(|d| d.contains(&i)) }
     pub(super) fn slot(&self, f: F) -> usize { self.at[&f] }
     /// ¿Puede tardar una llamada a `f`?
     pub fn long(&self, f: F) -> bool { self.long[f as usize] }
@@ -269,7 +271,9 @@ impl Gen<'_> {
             Some(c) => { let r = self.p.funcs[self.func as usize].ret; let o = if c.apart { format!("z[{}]", self.p.funcs[self.func as usize].locals.len()) } else { "o".into() }; format!("{{*({}*){o}={v};return;}}", self.c(r)) }
         }
     }
+    pub(super) fn turns(&self, f: F) -> bool { self.hot.as_ref().is_some_and(|h| h.heads.contains_key(&f)) }
     /// Al empezar una vuelta: si ya hay otra función, se sigue en ella con los locales de esta. Si se está cambiando algo, se espera.
+    /// Solo después de haber leído, escrito o esperado (`nx_did`): así un bucle que casi siempre calcula sigue siendo del compilador de C.
     pub(super) fn turn(&mut self, i: usize) {
         let Some(plan) = self.hot.clone() else { return };
         let Some(list) = plan.heads.get(&self.func).and_then(|h| h.get(&i)) else { return };
@@ -278,7 +282,7 @@ impl Gen<'_> {
         let held: BTreeSet<L> = if self.framed { list.iter().copied().collect() } else { let all = self.roots.get_or_insert_with(|| roots(self.p, func)); list.iter().flat_map(|l| all[*l as usize].iter().copied()).collect() };
         let (copies, at, back) = self.hand(&list.iter().map(|l| (*l, held.contains(l))).collect::<Vec<_>>());
         let follow = if self.framed { format!("if({k}.way({i},z,s,&{k}))return s->head.run(s);") } else { format!("void* g={k}.way({i},z,0,&{k});if(g){}{back}", self.go_on("g")) };
-        let _ = writeln!(self.o, " if(NX_UNLIKELY({k}.way!=0)){{{copies}void* z[]={{{at}0}};{follow}}}");
+        let _ = writeln!(self.o, " if(nx_did){{nx_did=0;if(NX_UNLIKELY({k}.way!=0)){{{copies}void* z[]={{{at}0}};{follow}}}}}");
     }
     /// Una llamada que puede tardar, `text`: mientras dura, está apuntado qué hay aquí, y al volver se mira si ha cambiado (H3).
     pub(super) fn during(&self, i: usize, text: String) -> String {

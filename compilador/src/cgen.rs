@@ -941,6 +941,7 @@ impl<'p> Gen<'p> {
         // A una copia se entra por en medio.
         for i in whole.into_iter().flatten() { targets[*i] += 1; }
         if func.task.is_some() { let _ = writeln!(out, " G{f}* s=(G{f}*)z;"); }
+        if self.turns(f) { out.push_str(" nx_bool nx_did=1;\n"); }
         self.from = if func.locs.first().is_some_and(|l| self.inside(*l)) { out.push_str(" const nx_u64 nx_from=nx_caller;\n"); "nx_from" } else { "nx_caller" };
         if let Some(into) = whole && !self.framed {
             out.push_str(" z=(void**)z[0];");
@@ -993,6 +994,7 @@ impl<'p> Gen<'p> {
             // Una función que se rellena después (una constante) ya no es la que se midió.
             let mark = self.marks.get(f as usize).filter(|m| m.len() == func.code.len()).map_or(Mark::Any, |m| m[i]);
             if mark != Mark::Any { self.o += "{nx_u64 z=nx_allocs;"; }
+            if self.hot.as_ref().is_some_and(|h| h.does(f, i)) { self.o += "nx_did=1;"; }
             self.inst(i, ins, loc);
             let (bad, what) = match mark {
                 Mark::Any => (String::new(), ""),
