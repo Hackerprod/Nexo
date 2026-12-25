@@ -360,6 +360,14 @@ pub type Rejected = (Vec<(String, String)>, Vec<Diag>);
 pub fn compile(path: &str, src: &str, need_main: bool) -> Result<ir::Program, Rejected> {
     build(path, src, if need_main { Want::Main } else { Want::Check }, Open::default()).map(|t| t.program)
 }
+/// Como `compile`, leyendo también la raíz.
+pub fn compile_fresh(path: &str) -> Result<ir::Program, Rejected> {
+    let src = std::fs::read(path).ok().and_then(|b| String::from_utf8(b).ok()).ok_or_else(|| (vec![(path.to_owned(), String::new())], vec![*crate::diag::Diag::new(0, 0, 0, "NX-E0001", "no se puede leer, o no es texto UTF-8")]))?;
+    crate::package::settled(std::path::Path::new(path))?;
+    compile(path, &src, true)
+}
+/// Como `compile`, con los textos de `open` en vez de los del disco.
+pub fn compile_from(path: &str, src: &str, open: Open) -> Result<ir::Program, Rejected> { build(path, src, Want::Main, open).map(|t| t.program) }
 /// Como `compile`, con los textos de `open` en vez de los del disco. A `look` le
 /// da el programa ya comprobado y a qué se refiere cada nombre.
 pub fn compile_noted<X>(path: &str, src: &str, need_main: bool, open: Open, look: impl FnOnce(&Checker) -> X) -> Result<(ir::Program, X), Rejected> {

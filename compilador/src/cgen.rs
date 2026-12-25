@@ -13,6 +13,7 @@ use crate::ir::*;
 
 mod fast;
 mod foreign;
+pub mod hot;
 mod lent;
 mod python;
 mod raw;
@@ -22,17 +23,20 @@ const CORE: &str = concat!(include_str!("../rt/nx_core.h"), include_str!("../rt/
 const STD: &str = concat!(include_str!("../rt/nx_std.h"), include_str!("../rt/nx_task.h"), include_str!("../rt/nx_tls.h"), include_str!("../rt/nx_net.h"));
 
 /// Código C completo del programa.
-pub fn generate(program: &Program) -> String { write(program, Start::Main, true, &[]) }
+pub fn generate(program: &Program) -> String { write(program, Start::Main, true, &[], None) }
+
+/// Lo mismo, para un ejecutable que se puede cambiar en marcha. `id`: con qué nombre se encuentra lo que hace falta para eso.
+pub fn generate_hot(program: &Program, id: &str) -> String { write(program, Start::Main, true, &[], Some(id)) }
 
 /// Código C de un módulo de Python.
-pub fn generate_python(program: &Program, module: &crate::python::Module) -> String { write(program, Start::Python(module), true, &[]) }
+pub fn generate_python(program: &Program, module: &crate::python::Module) -> String { write(program, Start::Python(module), true, &[], None) }
 
 /// Lo mismo, y al ejecutarse comprueba en cada instrucción lo que `cost.rs` dice de ella: si una
 /// no cumple, el programa acaba con código 99.
-pub fn generate_audited(program: &Program, marks: &[Vec<Mark>]) -> String { write(program, Start::Main, true, marks) }
+pub fn generate_audited(program: &Program, marks: &[Vec<Mark>]) -> String { write(program, Start::Main, true, marks, None) }
 
 /// Un ejecutable con varias entradas: la variable `NEXO_TEST` dice cuál. Sin `online` no abre conexiones.
-pub fn generate_tests(program: &Program, entries: &[F], online: bool) -> String { write(program, Start::Tests(entries), online, &[]) }
+pub fn generate_tests(program: &Program, entries: &[F], online: bool) -> String { write(program, Start::Tests(entries), online, &[], None) }
 
 /// Por dónde se entra en el código generado.
 enum Start<'a> { Main, Tests(&'a [F]), Python(&'a crate::python::Module) }
@@ -65,22 +69,12 @@ impl Pieces {
     fn define(&mut self, name: String, text: String) { self.types.insert(name, self.type_list.len()); self.type_list.push(text); }
 }
 
-fn pieces(program: &Program, start: Start, marks: &[Vec<Mark>], quick: bool) -> Pieces {
+fn pieces<'p>(program: &'p Program, start: Start, marks: &'p [Vec<Mark>], quick: bool, hot: Option<std::sync::Arc<hot::Plan>>) -> Pieces {
     let mut g = Gen::new(program);
     g.quick = quick;
     g.marks = marks;
-    let mut funcs = vec![];
-    for f in 0..program.funcs.len() {
-        let (name, signature) = (g.fname(f as F), g.signature(f as F));
-        let mut body = String::new();
-        g.function(f as F, &mut body);
-        funcs.push(Function { name, signature, body });
-    }
-    // Quien suelta el marco de una función `async`.
-    for (f, func) in program.funcs.iter().enumerate() {
-        let Some(t) = func.task else { continue };
-        funcs.push(Function { name: format!("e{f}"), signature: format!("void e{f}(void* z)"), body: format!("{{G{f}* s=(G{f}*)z;{}(&s);}}\n", g.fname(t.closer.expect("quien lo suelta"))) });
-    }
+    g.hot = hot;
+    let funcs = g.functions();
     let entry = match start {
         Start::Main => g.entry(program.main),
         Start::Python(m) => g.python(m),
@@ -89,22 +83,17 @@ fn pieces(program: &Program, start: Start, marks: &[Vec<Mark>], quick: bool) -> 
             format!("const char* n=getenv(\"NEXO_TEST\");switch(n?atoi(n):-1){{{cases}}}return 2;")
         }
     };
-    let foreign = g.foreign_code(&mut funcs);
-    let helpers = g.helper_code();
-    let mut files = String::from("static const char* const nx_files[]={");
-    for (name, _) in &program.files { let _ = write!(files, "{},", c_string(name)); }
-    files.push_str("0};\n");
-    let mut out = Pieces { files, forwards: vec![], types: HashMap::new(), type_list: vec![], checks: String::new(), strings: std::mem::take(&mut g.strings), foreign, helpers, funcs, externs: std::mem::take(&mut g.externs), entry };
-    g.type_code(&mut out);
-    out
+    g.finish(funcs, entry)
 }
 
-fn write(program: &Program, start: Start, online: bool, marks: &[Vec<Mark>]) -> String {
+fn write(program: &Program, start: Start, online: bool, marks: &[Vec<Mark>], hot: Option<&str>) -> String {
     let _t = crate::times::part("escribir C");
     let python = if let Start::Python(m) = start { Some(m) } else { None };
-    let p = pieces(program, start, marks, std::env::var("NEXO_BUCLES").as_deref() != Ok("0"));
+    let plan = hot.map(|_| std::sync::Arc::new(hot::Plan::new(program)));
+    let p = pieces(program, start, marks, std::env::var("NEXO_BUCLES").as_deref() != Ok("0"), plan.clone());
     // Con `-O2`, gcc solo hace de varios en varios los bucles donde sabe cuántas vueltas hay; clang y Visual C++ los hacen siempre.
     let mut out = String::from("#if defined(__GNUC__)&&!defined(__clang__)&&defined(__OPTIMIZE__)\n#pragma GCC optimize(\"tree-vectorize\",\"vect-cost-model=dynamic\")\n#endif\n") + &p.files;
+    if hot.is_some() { out = out.replacen("nx_files[]", "nx_files0[]", 1) + hot::BEFORE + "static const char* const* nx_files=nx_files0;\n"; }
     if let Ok(n) = std::env::var("NEXO_BUCLES") && n != "0" && n.parse::<u8>().is_ok() { let _ = writeln!(out, "#define NX_TURNS {n}\n#define NX_FEW(n) 1"); }
     if !marks.is_empty() { out.push_str("#define NX_AUDIT\n"); }
     out.push_str(p.threads());
@@ -112,6 +101,7 @@ fn write(program: &Program, start: Start, online: bool, marks: &[Vec<Mark>]) -> 
     out.push_str(CORE);
     if python.is_some() { out.push_str(python::RUNTIME); }
     out.push_str("static NX_LOCAL nx_u64 nx_caller;\n");
+    if let Some(plan) = &plan { for f in &plan.slots { out += &hot::slot(program, *f, "static "); } }
     for name in &p.externs { let _ = writeln!(out, "#define NX_USE_{}", name.trim_start_matches("nx_")); }
     if !online { out.push_str("#define NX_OFFLINE\n"); }
     for (_, f) in &p.forwards { out.push_str(f); }
@@ -121,7 +111,8 @@ fn write(program: &Program, start: Start, online: bool, marks: &[Vec<Mark>]) -> 
     for f in p.helpers.iter().chain(&p.funcs) { let _ = writeln!(out, "static {};", f.signature); }
     for (_, f) in p.foreign.iter().chain(&p.strings) { out.push_str(f); }
     for f in p.helpers.iter().chain(&p.funcs) { let _ = write!(out, "static {}{}", f.signature, f.body); }
-    if python.is_some() { out.push_str(&p.entry); } else { let _ = writeln!(out, "static int nx_program(void){{{}}}", p.entry); }
+    if let (Some(plan), Some(id)) = (&plan, hot) { out += &hot::table(program, plan, id, "static "); out += &hot::host(&p.externs); }
+    if python.is_some() { out.push_str(&p.entry); } else { let _ = writeln!(out, "static int nx_program(void){{{}{}}}", if hot.is_some() { hot::START } else { "" }, p.entry); }
     out
 }
 
@@ -268,6 +259,9 @@ struct Gen<'p> {
     copied: Option<fast::Copied>,
     waiting: Vec<(L, String, String)>,
     marks: &'p [Vec<Mark>],
+    /// Dónde se mira si hay código nuevo (`hot.rs`), y las funciones que siguen con locales de otra.
+    hot: Option<std::sync::Arc<hot::Plan>>,
+    copies: Option<&'p HashMap<F, Vec<(usize, L)>>>,
 }
 
 fn mangle(text: &str) -> String {
@@ -334,7 +328,7 @@ impl<'p> Gen<'p> {
         let mut g = Self {
             p, names: vec![], wanted: HashSet::new(), pending: vec![], externs: BTreeSet::new(),
             strings: vec![], string_ids: HashMap::new(), tables: HashSet::new(), lines: vec![], library: crate::stdlib::library(p), from: "nx_caller",
-            o: String::new(), func: 0, framed: false, postponed: vec![], lent: HashSet::new(), quick: false, near: vec![], copied: None, waiting: vec![], marks: &[],
+            o: String::new(), func: 0, framed: false, postponed: vec![], lent: HashSet::new(), quick: false, near: vec![], copied: None, waiting: vec![], marks: &[], hot: None, copies: None,
         };
         let mut used = HashSet::new();
         for t in 0..p.types.len() {
@@ -642,7 +636,10 @@ impl<'p> Gen<'p> {
             TyDef::Gen { func, .. } => {
                 let mut body = format!("G{func}* s=*a;if(!s)return;");
                 for (i, local) in self.p.funcs[*func as usize].locals.iter().enumerate().rev() {
-                    if !local.is_ref { body += &self.drop(local.ty, &format!("s->l{i}")); }
+                    if local.is_ref { continue; }
+                    // Quien lo tenía lo encontrará vacío.
+                    if self.lent_from(*func, i as L) { body += &self.drop(local.ty, &format!("(*s->l{i})")); body += &self.clear(local.ty, &format!("(*s->l{i})")); continue; }
+                    body += &self.drop(local.ty, &format!("s->l{i}"));
                 }
                 body + if self.p.funcs[*func as usize].task.is_some() { "if(!s->head.kept)nx_free(s);" } else { "nx_free(s);" }
             }
@@ -780,7 +777,7 @@ impl<'p> Gen<'p> {
         for i in &f.code { if let Inst::MakeFuture(_, g, _, Some(_)) = i { self.frame(*g as usize, done, to); } }
         let mut out = format!("struct G{i}{{{}int at;", if f.task.is_some() { "nx_future head;" } else { "" });
         for (l, local) in f.locals.iter().enumerate() {
-            let _ = write!(out, "{}{} l{l};", self.c(local.ty), if local.is_ref { "*" } else { "" });
+            let _ = write!(out, "{}{}{} l{l};", self.c(local.ty), if local.is_ref { "*" } else { "" }, if self.lent_from(i as F, l as L) { "*" } else { "" });
         }
         for l in gathered(f) { let _ = write!(out, "{} b{l};", self.c(f.locals[l as usize].ty)); }
         to.define(format!("G{i}"), out + &cells(f) + "};\n");
@@ -844,6 +841,7 @@ impl<'p> Gen<'p> {
         if let Some(item) = func.generator {
             return format!("nx_bool {}(G{f}* s,{}* out)", self.fname(f), self.c(item));
         }
+        if self.copies.is_some_and(|c| c.contains_key(&f)) { return format!("{} {}(void** z)", self.c(func.ret), self.fname(f)); }
         let params: Vec<_> = func.locals[..func.params as usize].iter().enumerate()
             .map(|(i, l)| format!("{}{} l{i}", self.c(l.ty), if l.is_ref { "*" } else { "" })).collect();
         let params = if params.is_empty() { "void".into() } else { params.join(",") };
@@ -884,6 +882,34 @@ impl<'p> Gen<'p> {
 
     // ---- Funciones ----
 
+    /// Todas, y detrás, quien suelta el marco de cada función `async`.
+    fn functions(&mut self) -> Vec<Function> {
+        let mut funcs = vec![];
+        for f in 0..self.p.funcs.len() {
+            let (name, signature) = (self.fname(f as F), self.signature(f as F));
+            let mut body = String::new();
+            self.function(f as F, &mut body);
+            funcs.push(Function { name, signature, body });
+        }
+        for (f, func) in self.p.funcs.iter().enumerate() {
+            let Some(t) = func.task else { continue };
+            funcs.push(Function { name: format!("e{f}"), signature: format!("void e{f}(void* z)"), body: format!("{{G{f}* s=(G{f}*)z;{}(&s);}}\n", self.fname(t.closer.expect("quien lo suelta"))) });
+        }
+        funcs
+    }
+    fn finish(&mut self, mut funcs: Vec<Function>, entry: String) -> Pieces {
+        let foreign = self.foreign_code(&mut funcs);
+        let helpers = self.helper_code();
+        let mut files = String::from("static const char* const nx_files[]={");
+        for (name, _) in &self.p.files { let _ = write!(files, "{},", c_string(name)); }
+        files.push_str("0};\n");
+        let mut out = Pieces { files, forwards: vec![], types: HashMap::new(), type_list: vec![], checks: String::new(), strings: std::mem::take(&mut self.strings), foreign, helpers, funcs, externs: std::mem::take(&mut self.externs), entry };
+        self.type_code(&mut out);
+        out
+    }
+    /// ¿Es de otra función este local? Entonces aquí solo está dónde.
+    fn lent_from(&self, f: F, l: L) -> bool { self.copies.and_then(|c| c.get(&f)).is_some_and(|all| all.iter().any(|x| x.1 == l)) }
+
     fn function(&mut self, f: F, out: &mut String) {
         let func = &self.p.funcs[f as usize];
         let direct = if self.quick && self.marks.is_empty() { fast::direct(self.p, func) } else { None };
@@ -911,6 +937,7 @@ impl<'p> Gen<'p> {
         if !self.framed {
             let unset = unset(func, &live);
             for (i, l) in func.locals.iter().enumerate().skip(func.params as usize) {
+                if let Some(k) = self.copies.and_then(|c| c.get(&f)).and_then(|all| all.iter().find(|x| x.1 as usize == i)) { let c = self.c(l.ty); let r = if l.is_ref { "*" } else { "" }; let _ = write!(out, " {c}*{r} l{i}=({c}*{r})z[{}];", k.0); continue; }
                 let zero = if unset[i] && !l.is_ref && self.droppable(l.ty) { "={0}" } else { "" };
                 let _ = write!(out, " {}{} l{i}{zero};", self.c(l.ty), if l.is_ref { "*" } else { "" });
             }
@@ -918,6 +945,8 @@ impl<'p> Gen<'p> {
             out.push_str(&cells(func));
             out.push('\n');
         }
+        let enter = self.enter(f);
+        out.push_str(&enter);
         if calls {
             let at = self.at(func.locs.first().copied().unwrap_or_default());
             let _ = writeln!(out, " if(NX_UNLIKELY(nx_sp()<nx_stack_limit))nx_fail({at},\"se agotó la pila de llamadas\");");
@@ -933,7 +962,7 @@ impl<'p> Gen<'p> {
         for (i, ins) in func.code.iter().enumerate() {
             if !live[i] || i < skip { continue; }
             self.quick_loop(direct.as_ref().unwrap_or(func), &live, &targets, i);
-            if targets[i] > 0 { let _ = writeln!(self.o, "B{i}:;"); }
+            if targets[i] > 0 { let _ = writeln!(self.o, "B{i}:;"); self.turn(i); }
             self.o.push(' ');
             let loc = func.locs.get(i).copied().unwrap_or_default();
             if let Some((d, c, yes, no, end)) = choice(self.p, func, &live, &targets, i) {
@@ -963,7 +992,10 @@ impl<'p> Gen<'p> {
     }
 
     fn local(&self, l: L) -> &'p Local { &self.p.funcs[self.func as usize].locals[l as usize] }
-    fn var(&self, l: L) -> String { if self.framed { format!("s->l{l}") } else { format!("l{l}") } }
+    fn var(&self, l: L) -> String {
+        let at = if self.framed { format!("s->l{l}") } else { format!("l{l}") };
+        if self.lent_from(self.func, l) { format!("(*{at})") } else { at }
+    }
     /// Lugar que nombra un local, siguiendo su puntero si es una referencia.
     fn base(&self, l: L) -> String { if self.local(l).is_ref { format!("(*{})", self.var(l)) } else { self.var(l) } }
 
@@ -1004,7 +1036,7 @@ impl<'p> Gen<'p> {
                     text = if *mode == CapMode::Ref { format!("(*{text}.c{i})") } else { format!("{text}.c{i}") };
                     t = *ty;
                 }
-                (Proj::Field(i), TyDef::Gen { func, .. }) => { text = format!("{text}->l{i}"); t = self.p.funcs[*func as usize].locals[*i as usize].ty; }
+                (Proj::Field(i), TyDef::Gen { func, .. }) => { text = if self.lent_from(*func, *i) { format!("(*{text}->l{i})") } else { format!("{text}->l{i}") }; t = self.p.funcs[*func as usize].locals[*i as usize].ty; }
                 (Proj::Payload(v, i), TyDef::Enum { variants, .. }) => { let _ = write!(text, ".u.v{v}.f{i}"); t = variants[*v as usize].1[*i as usize]; }
                 (Proj::Field(0), TyDef::Regional(a)) => { text += ".f0"; t = *a; }
                 (Proj::Field(0), TyDef::Shared(e) | TyDef::Held(e) | TyDef::Common(e)) => { text += "->v"; t = *e; }

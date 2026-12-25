@@ -56,16 +56,23 @@ impl Hot {
     /// La función `f`, que está en marcha, sigue con su código de antes. Se dice una vez.
     pub fn keeps(&self, v: &Version, f: F, why: &str) {
         if !lock(&self.told).insert((f, v.past[&f])) { return; }
-        let name = crate::interp::short_name(&v.program.funcs[f as usize].name);
-        let name = if name.starts_with("closure#") { "una closure" } else { name };
-        self.say("kept", &format!("recarga: `{name}` está en marcha y sigue con su código de antes hasta que acabe: {why}"), &[("function", quote(name)), ("reason", quote(why))]);
-    }
-    fn say(&self, status: &str, text: &str, more: &[(&str, String)]) {
-        if !self.json { eprintln!("{text}"); return; }
-        let more: String = more.iter().map(|(k, v)| format!(",{}:{v}", quote(k))).collect();
-        eprintln!("{{\"reload\":{},\"message\":{}{more}}}", quote(status), quote(text));
+        eprintln!("{}", kept(self.json, crate::interp::short_name(&v.program.funcs[f as usize].name), why));
     }
 }
+/// Un aviso: una frase, o una línea de JSON.
+fn note(json: bool, status: &str, text: &str, more: &[(&str, String)]) -> String {
+    if !json { return text.into(); }
+    let more: String = more.iter().map(|(k, v)| format!(",{}:{v}", quote(k))).collect();
+    format!("{{\"reload\":{},\"message\":{}{more}}}", quote(status), quote(text))
+}
+/// Una función en marcha sigue como estaba.
+pub fn kept(json: bool, name: &str, why: &str) -> String {
+    let name = if name.starts_with("closure#") { "una closure" } else { name };
+    note(json, "kept", &format!("recarga: `{name}` está en marcha y sigue con su código de antes hasta que acabe: {why}"), &[("function", quote(name)), ("reason", quote(why))])
+}
+/// Quien pone en marcha cada cambio. `Err`: no se puede sin reiniciar, y por qué.
+pub trait Sink { fn put(&mut self, next: &Unit) -> Result<(), String>; }
+impl Sink for Arc<Hot> { fn put(&mut self, next: &Unit) -> Result<(), String> { Hot::put(self, Version::new(next.program.clone(), next.past.clone())); Ok(()) } }
 /// ¿Rodea a este bucle otro del que sí se puede salir? Entonces cambiará en su próxima vuelta.
 pub fn later(f: &Func, entries: &Entries, head: usize) -> bool { loops(f).iter().any(|l| l.0 < head && head <= l.1 && entries.get(&l.0).is_some_and(Result::is_ok)) }
 /// ¿Pasa por aquí un bucle de `f`? Entonces, si cambia, podrá seguir en la nueva.
@@ -78,16 +85,18 @@ pub fn watch(p: Program, json: bool, load: impl Fn() -> Result<Program, crate::c
     let hot = Arc::new(Hot { turn: AtomicU64::new(0), now: Mutex::new(Version::new(p.clone(), BTreeMap::new())), told: Mutex::default(), json });
     // Sin hilo no hay recarga, y el programa va igual.
     let h = hot.clone();
-    let _ = std::thread::Builder::new().stack_size(1 << 30).spawn(move || Watcher { hot: h, base: Err(p) }.run(&load));
+    let _ = std::thread::Builder::new().stack_size(1 << 30).spawn(move || Watcher { sink: h, json, base: Err(p) }.run(&load));
     hot
 }
 
-struct Watcher { hot: Arc<Hot>, /** Lo que está en marcha; hasta el primer cambio, sin preparar. */ base: Result<Unit, Arc<Program>> }
+/// Mira los archivos de `base` y pone en marcha cada cambio.
+pub struct Watcher<S: Sink> { pub sink: S, pub json: bool, /** Lo que está en marcha; hasta el primer cambio, sin preparar. */ pub base: Result<Unit, Arc<Program>> }
 /// Cómo está un archivo, sin leerlo.
 type Mark = Option<(SystemTime, u64)>;
 fn mark(name: &str) -> Mark { let m = std::fs::metadata(name).ok()?; Some((m.modified().ok()?, m.len())) }
-impl Watcher {
-    fn run(mut self, load: &dyn Fn() -> Result<Program, crate::check::Rejected>) {
+impl<S: Sink> Watcher<S> {
+    fn say(&self, status: &str, text: &str, more: &[(&str, String)]) { eprintln!("{}", note(self.json, status, text, more)); }
+    pub fn run(mut self, load: &dyn Fn() -> Result<Program, crate::check::Rejected>) {
         let p = match &self.base { Err(p) => p.clone(), Ok(u) => u.program.clone() };
         let marks = |files: &[(String, String)]| -> BTreeMap<String, Mark> { files.iter().filter(|f| ours(&f.0)).map(|f| (f.0.clone(), mark(&f.0))).collect() };
         // El texto con el que está hecho lo último que se compiló, y cómo estaba cada archivo.
@@ -124,11 +133,11 @@ impl Watcher {
         let new = match new {
             Ok(p) => p,
             Err((files, errors)) => {
-                if !self.hot.json { for d in &errors { eprintln!("{}", crate::diag::render(&files, d)); } }
-                return self.hot.say("invalid", "recarga: el programa nuevo tiene errores; sigue en marcha el anterior", &[("errors", crate::diag::json_list(&files, &errors))]);
+                if !self.json { for d in &errors { eprintln!("{}", crate::diag::render(&files, d)); } }
+                return self.say("invalid", "recarga: el programa nuevo tiene errores; sigue en marcha el anterior", &[("errors", crate::diag::json_list(&files, &errors))]);
             }
         };
-        if !new.foreign.is_empty() { return self.hot.say("restart", "recarga: ahora usa una librería de C; reinicia el programa", &[]); }
+        if !new.foreign.is_empty() { return self.say("restart", "recarga: ahora usa una librería de C; reinicia el programa", &[]); }
         if let Err(p) = &self.base { self.base = Ok(Unit::new(p.clone())); }
         let Ok(base) = &self.base else { unreachable!("recién preparada") };
         let refusals = refusals(&base.files, &new.files);
@@ -139,14 +148,13 @@ impl Watcher {
             let mut text = String::from("error[NX-E1701]: este cambio pide reiniciar; sigue en marcha el programa anterior");
             for r in &refusals { text += &format!("\n  {}: {}", r.name, r.text); }
             let all: Vec<_> = refusals.iter().map(|r| format!("{{\"cause\":{},\"name\":{},\"message\":{}}}", quote(r.cause), quote(&r.name), quote(&r.text))).collect();
-            return self.hot.say("restart", &text, &[("code", quote("NX-E1701")), ("cause", quote(first.cause)), ("changed_fields", list(&fields)), ("changes", format!("[{}]", all.join(",")))]);
+            return self.say("restart", &text, &[("code", quote("NX-E1701")), ("cause", quote(first.cause)), ("changed_fields", list(&fields)), ("changes", format!("[{}]", all.join(",")))]);
         }
         let (next, names, changed) = merge(base, new);
-        let version = Version::new(next.program.clone(), next.past.clone());
+        if let Err(why) = self.sink.put(&next) { return self.say("restart", &format!("recarga: {why}; reinicia el programa"), &[("reason", quote(&why))]); }
         self.base = Ok(next);
-        self.hot.put(version);
-        if !changed { return self.hot.say("unchanged", "recarga: nada que cambiar en lo que se ejecuta", &[]); }
-        self.hot.say("applied", &format!("recarga hecha: {}", names.join(", ")), &[("functions", list(&names))]);
+        if !changed { return self.say("unchanged", "recarga: nada que cambiar en lo que se ejecuta", &[]); }
+        self.say("applied", &format!("recarga hecha: {}", names.join(", ")), &[("functions", list(&names))]);
     }
 }
 fn ours(name: &str) -> bool { !name.starts_with("std/") }
@@ -342,7 +350,7 @@ fn classes(progs: [(&Program, &[String]); 2]) -> [Vec<u64>; 2] {
 }
 
 impl Inst {
-    fn renumber(&mut self, t: &dyn Fn(T) -> T, f: &dyn Fn(F) -> F) {
+    pub(crate) fn renumber(&mut self, t: &dyn Fn(T) -> T, f: &dyn Fn(F) -> F) {
         match self {
             Inst::Bin(.., x) | Inst::Un(.., x) | Inst::Cast(.., x) | Inst::Trunc(.., x) => *x = t(*x),
             Inst::Call(_, g, _) | Inst::MakeFuture(_, g, ..) | Inst::Static(_, g) | Inst::Runs(Some(g), _) => *g = f(*g),
@@ -494,7 +502,7 @@ pub fn closes(types: &[TyDef], t: T) -> bool {
 // ---- Pasar de un bucle al mismo bucle ----
 
 /// Los principios de bucle, con el camino hasta cada uno: su orden entre los que tienen el mismo alrededor.
-fn loops(f: &Func) -> Vec<(usize, usize, Vec<usize>)> {
+pub(crate) fn loops(f: &Func) -> Vec<(usize, usize, Vec<usize>)> {
     let mut ends: BTreeMap<usize, usize> = BTreeMap::new();
     for (i, x) in f.code.iter().enumerate() { if let Inst::Jump(t) = x && *t as usize <= i { ends.insert(*t as usize, i); } }
     let mut out: Vec<(usize, usize, Vec<usize>)> = vec![];
@@ -511,7 +519,7 @@ fn loops(f: &Func) -> Vec<(usize, usize, Vec<usize>)> {
 }
 
 /// Qué locales se leen, desde cada principio de bucle, antes de escribirse; y cuáles solo se sueltan.
-fn needed(f: &Func, heads: &[usize]) -> HashMap<usize, (HashSet<L>, HashSet<L>)> {
+pub(crate) fn needed(f: &Func, heads: &[usize]) -> HashMap<usize, (HashSet<L>, HashSet<L>)> {
     let n = f.locals.len();
     // En dos juegos de bits: leer y soltar.
     let words = n.div_ceil(64) * 2;

@@ -13,6 +13,8 @@ const MOST: u64 = 1 << 30;
 pub struct Cache(Option<PathBuf>);
 
 impl Cache {
+    /// La carpeta.
+    pub fn folder(&self) -> Option<&Path> { self.0.as_deref() }
     pub fn open(chosen: Option<PathBuf>) -> Cache {
         let var = |n: &str| std::env::var_os(n).filter(|v| !v.is_empty()).map(PathBuf::from);
         let dir = match chosen.or_else(|| var("NEXO_CACHE")) {

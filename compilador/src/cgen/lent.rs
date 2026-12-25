@@ -65,7 +65,7 @@ fn reaches_a_call(p: &Program, f: &Func, targets: &[u32], from: usize, l: L, par
 }
 
 /// ¿Un valor de este tipo puede llevar dentro algo de otro?
-fn borrows(p: &Program, t: T, seen: &mut HashSet<T>) -> bool {
+pub fn borrows(p: &Program, t: T, seen: &mut HashSet<T>) -> bool {
     if !seen.insert(t) { return false; }
     let mut any = |ts: &mut dyn Iterator<Item = T>| { for t in ts { if borrows(p, t, seen) { return true; } } false };
     match &p.types[t as usize] {

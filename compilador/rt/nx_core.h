@@ -37,6 +37,65 @@
 #include <string.h>
 #include <math.h>
 #include <float.h>
+#ifdef NX_HOT /* recarga en caliente: rt/nx_hot.h */
+/* Un sitio del código por el que se pasa a la función nueva: dónde está, y cómo se sigue en ella desde un bucle. */
+typedef struct { void* volatile to; void* (*volatile way)(int h, void** z, void* s); } nx_hot_slot;
+/* Lo que el programa presta a lo que se carga: su estado, sus funciones de la biblioteca de C y su salida. */
+typedef struct nx_hot_host {
+  void* (*at)(int); void* const* ext; void (*keeps)(const char* why);
+  FILE *out, *err; size_t (*write)(const void*, size_t, size_t, FILE*); int (*flush)(FILE*); int (*bad)(FILE*); int (*puts)(const char*, FILE*); int (*print)(FILE*, const char*, ...); void (*quit)(int);
+  void* (*get)(size_t); void* (*zero)(size_t, size_t); void* (*more)(void*, size_t); void (*give)(void*);
+} nx_hot_host;
+/* Lo que trae una biblioteca: en qué sitios de qué parte (0: el ejecutable) se pasa a qué. */
+typedef struct { int part, slot; void* to; void* (*way)(int, void**, void*); } nx_hot_link;
+#define NX_SLOT(f) NX_SLOT_(f)
+#define NX_SLOT_(f) f##_h
+typedef struct { const char* const* files; nx_hot_slot* const* slots; const nx_hot_link* links; int n; } nx_hot_gen;
+#endif
+#ifdef NX_GUEST /* una biblioteca cargada: el estado es el del programa */
+#define NX_OWN(...)
+static const nx_hot_host* nx_host;
+#undef stdout
+#undef stderr
+#undef ferror
+#define stdout (nx_host->out)
+#define stderr (nx_host->err)
+#define fwrite(p, a, n, f) nx_host->write(p, a, n, f)
+#define fflush(f) nx_host->flush(f)
+#define ferror(f) nx_host->bad(f)
+#define fputs(s, f) nx_host->puts(s, f)
+#define fprintf nx_host->print
+#define exit(n) nx_host->quit(n)
+#ifdef _WIN32 /* cada parte lleva su propia biblioteca de C */
+#define malloc(n) nx_host->get(n)
+#define calloc(a, n) nx_host->zero(a, n)
+#define realloc(p, n) nx_host->more(p, n)
+#define free(p) nx_host->give(p)
+#endif
+#define NX_OF(i, T) (*(T*)nx_host->at(i))
+#define nx_gate NX_OF(0, nx_mutex)
+#define nx_self NX_OF(1, char)
+#define nx_argc NX_OF(2, int)
+#define nx_argv NX_OF(3, char**)
+#define nx_obuf NX_OF(4, nx_hot_obuf)
+#define nx_olen NX_OF(5, size_t)
+#define nx_no_out NX_OF(6, nx_bool)
+#define nx_tty NX_OF(7, nx_bool)
+#define nx_here NX_OF(8, nx_u64)
+#define nx_opened NX_OF(9, nx_live*)
+#define nx_open_n NX_OF(10, size_t)
+#define nx_open_c NX_OF(11, size_t)
+#define nx_stack_limit NX_OF(12, char*)
+#define nx_keeps NX_OF(13, nx_kept*)
+#define nx_raw_spare NX_OF(14, nx_raw_entry*)
+#define nx_last NX_OF(15, nx_note_s)
+#define nx_exit NX_OF(16, nx_exit_s)
+#define nx_mock_count NX_OF(17, int64_t)
+#define nx_asked NX_OF(18, volatile sig_atomic_t)
+typedef char nx_hot_obuf[65536];
+#else
+#define NX_OWN(...) __VA_ARGS__
+#endif
 #if defined(_MSC_VER) && !defined(__clang__)
 #include <intrin.h>
 #define NX_CL
@@ -127,10 +186,10 @@ static void nx_mutex_make(nx_mutex* m) { pthread_mutexattr_t a; pthread_mutexatt
 #define NX_SWAP_IF(p, old, new) __sync_bool_compare_and_swap((p), (old), (new))
 #define NX_RELEASE(p) __atomic_store_n((p), 0, __ATOMIC_RELEASE)
 #endif
-NX_STATE nx_mutex nx_gate;
+NX_OWN(NX_STATE nx_mutex nx_gate;)
 #define nx_gate_close() nx_mutex_lock(&nx_gate)
 #define nx_gate_open() nx_mutex_unlock(&nx_gate)
-NX_STATE NX_LOCAL char nx_self; /* su dirección dice qué hilo es */
+NX_OWN(NX_STATE NX_LOCAL char nx_self;) /* su dirección dice qué hilo es */
 #define NX_SELF() ((nx_i64)(intptr_t)&nx_self)
 #else
 #define NX_LOCAL
@@ -142,13 +201,13 @@ NX_STATE NX_LOCAL char nx_self; /* su dirección dice qué hilo es */
 #define NX_SELF() ((nx_i64)0)
 #endif
 
-NX_STATE int nx_argc;
-NX_STATE char** nx_argv;
+NX_OWN(NX_STATE int nx_argc;)
+NX_OWN(NX_STATE char** nx_argv;)
 
 /* ---- Salida con búfer ---- */
-NX_STATE NX_LOCAL char nx_obuf[65536];
-NX_STATE NX_LOCAL size_t nx_olen;
-NX_STATE nx_bool nx_no_out; /* se abrió sin salida, como un programa de ventanas: lo que escribe no va a ningún sitio */
+NX_OWN(NX_STATE NX_LOCAL char nx_obuf[65536];)
+NX_OWN(NX_STATE NX_LOCAL size_t nx_olen;)
+NX_OWN(NX_STATE nx_bool nx_no_out;) /* se abrió sin salida, como un programa de ventanas: lo que escribe no va a ningún sitio */
 static nx_bool nx_out_failed(void) { return ferror(stdout) && !nx_no_out; }
 static void nx_write_all(FILE* f, const char* p, size_t n) { if (n) fwrite(p, 1, n, f); }
 #ifdef NX_PYTHON /* en un módulo de Python la salida es `sys.stdout`: nx_python.h */
@@ -173,7 +232,7 @@ static void nx_out_bytes(const char* p, nx_i64 len) {
   if (n) memcpy(nx_obuf + nx_olen, p, n);
   nx_olen += n;
 }
-NX_STATE nx_bool nx_tty; /* hay una persona mirando: cada línea se ve al momento */
+NX_OWN(NX_STATE nx_bool nx_tty;) /* hay una persona mirando: cada línea se ve al momento */
 static void nx_out_end(void) {
   nx_out_bytes("\n", 1);
   if (nx_tty) nx_out_flush();
@@ -185,10 +244,10 @@ static void nx_err_bytes(const char* p, nx_i64 n) { nx_out_flush(); nx_write_all
 
 /* ---- Fallos: terminan el proceso con código 101 ----
    Una posición empaqueta archivo (16 bits), línea (28) y columna (20). */
-NX_STATE NX_LOCAL nx_u64 nx_here; /* posición de la última llamada a la biblioteca */
+NX_OWN(NX_STATE NX_LOCAL nx_u64 nx_here;) /* posición de la última llamada a la biblioteca */
 /* Recursos abiertos, para cerrarlos si el programa falla: del último al primero. */
 typedef struct { nx_res r; void (*drop)(nx_res); nx_i64 of; } nx_live;
-NX_STATE nx_live* nx_opened; NX_STATE size_t nx_open_n, nx_open_c;
+NX_OWN(NX_STATE nx_live* nx_opened; NX_STATE size_t nx_open_n, nx_open_c;)
 static void nx_track(nx_res r, void (*drop)(nx_res)) {
   nx_gate_close();
   if (nx_open_n == nx_open_c) { size_t c = nx_open_c ? nx_open_c * 2 : 16; nx_live* p = (nx_live*)realloc(nx_opened, c * sizeof *p); if (!p) { nx_gate_open(); drop(r); return; } nx_opened = p; nx_open_c = c; }
@@ -246,7 +305,7 @@ static NX_NORETURN NX_COLD void nx_fail_index(nx_u64 at, nx_i64 i, nx_bool big, 
 /* ---- Memoria ---- */
 /* Las pruebas cuentan cada reserva para comprobar lo que dice `nexo check --costs`. */
 #ifdef NX_AUDIT
-NX_STATE NX_LOCAL nx_u64 nx_allocs;
+NX_OWN(NX_STATE NX_LOCAL nx_u64 nx_allocs;)
 #define NX_COUNT() (nx_allocs++)
 static NX_NORETURN NX_COLD void nx_audit(nx_u64 at, const char* what, nx_u64 n) {
   fprintf(stderr, "auditoría: %s y ha hecho %llu reservas en %s:%u:%u\n", what, (unsigned long long)n, nx_files[at >> 48], (unsigned)(at >> 20 & 0xFFFFFFF), (unsigned)(at & 0xFFFFF)); fflush(stderr); _Exit(99);
@@ -611,14 +670,14 @@ static NX_NORETURN NX_COLD void nx_fail_cast_f(nx_u64 at, double v, nx_bool sing
 /* ---- Arranque: el programa corre en un hilo con pila grande y límite conocido ---- */
 #define NX_STACK_BYTES ((size_t)256 << 20)
 #define NX_STACK_MARGIN ((size_t)8 << 20)
-NX_STATE NX_LOCAL char* nx_stack_limit;
+NX_OWN(NX_STATE NX_LOCAL char* nx_stack_limit;)
 #ifndef NX_PYTHON
 #define NX_MY_STACK() ((size_t)(nx_sp() - (nx_stack_limit - NX_STACK_MARGIN)) < NX_STACK_BYTES)
-#ifndef NX_UNIT
+#if !defined(NX_UNIT) && !defined(NX_GUEST)
 static int nx_program(void);
 #endif
 #else
-NX_STATE NX_LOCAL char *nx_stack_from, *nx_stack_to;
+NX_OWN(NX_STATE NX_LOCAL char *nx_stack_from, *nx_stack_to;)
 #define NX_MY_STACK() (nx_sp() >= nx_stack_from && nx_sp() < nx_stack_to)
 #endif
 
@@ -631,7 +690,7 @@ NX_STATE NX_LOCAL char *nx_stack_from, *nx_stack_to;
 #endif
 /* Closures que C se ha guardado; se liberan cuando se cierra su dueño. */
 typedef struct nx_kept { struct nx_kept* next; void* owner; void* env; void (*drop)(void*); } nx_kept;
-NX_STATE nx_kept* nx_keeps;
+NX_OWN(NX_STATE nx_kept* nx_keeps;)
 NX_INLINE void nx_c_keep(void* owner, void* env, void (*drop)(void*)) {
   nx_kept* k = (nx_kept*)nx_alloc(sizeof *k);
   k->next = nx_keeps; k->owner = owner; k->env = env; k->drop = drop; nx_keeps = k;
@@ -664,8 +723,8 @@ static NX_COLD nx_str nx_c_string(const char* p) {
   }
   return nx_sb_done(&b);
 }
-#if !defined(NX_PYTHON) && !defined(NX_UNIT)
-NX_STATE int nx_status;
+#if !defined(NX_PYTHON) && !defined(NX_UNIT) && !defined(NX_GUEST)
+NX_OWN(NX_STATE int nx_status;)
 /* Un programa que va bien pero no pudo escribir su salida no acaba bien: quien la guardó en un disco lleno tiene un trozo. */
 static int nx_finish(int status) {
   nx_out_flush();

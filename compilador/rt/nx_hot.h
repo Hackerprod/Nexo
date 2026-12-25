@@ -1,0 +1,216 @@
+/* Recarga en caliente de un ejecutable (F0-D17 §7, H2). Va detrás de todo lo demás, solo en el principal. Lo que se carga lo prepara
+   `nexo` (src/vivo.rs) con lo que escribe src/cgen/hot.rs.
+   Sin la carpeta que dejó `nexo build` en este equipo, y de este usuario, aquí no pasa nada: ni un hilo, ni se mira otra vez. */
+static void* nx_hot_at(int i) {
+  switch (i) {
+#ifdef NX_THREADS
+    case 0: return &nx_gate; case 1: return &nx_self;
+#endif
+    case 2: return &nx_argc; case 3: return &nx_argv; case 4: return nx_obuf; case 5: return &nx_olen; case 6: return &nx_no_out; case 7: return &nx_tty;
+    case 8: return &nx_here; case 9: return &nx_opened; case 10: return &nx_open_n; case 11: return &nx_open_c; case 12: return &nx_stack_limit; case 13: return &nx_keeps;
+    case 14: return &nx_raw_spare; case 15: return &nx_last; case 16: return &nx_exit; case 17: return &nx_mock_count;
+#ifdef NX_USE_app_interrupt
+    case 18: return (void*)&nx_asked;
+#endif
+    case 19: return &nx_caller;
+    default: return 0;
+  }
+}
+#define NX_HOT_PARTS 4096
+static nx_hot_slot* const* nx_hot_parts[NX_HOT_PARTS]; static int nx_hot_n;
+/* Una función sigue como estaba. Se dice una vez por cambio; se vuelve a intentar en cada vuelta. */
+static void nx_hot_keeps(const char* why) {
+  static const char* said[256]; static int n; int i;
+  nx_gate_close();
+  for (i = 0; i < n; i++) if (said[i] == why) break;
+  if (i == n && n < 256) { said[n++] = why; fprintf(stderr, "%s\n", why); fflush(stderr); }
+  nx_gate_open();
+}
+static const nx_hot_host nx_hot_me = {nx_hot_at, nx_hot_ext, nx_hot_keeps, 0, 0, fwrite, fflush, 0, fputs, fprintf, exit, malloc, calloc, realloc, free};
+static int nx_hot_bad(FILE* f) { return ferror(f); }
+
+#ifdef _WIN32
+typedef HANDLE nx_hot_pipe; typedef WCHAR nx_hot_char;
+#else
+#include <dlfcn.h>
+#include <signal.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+typedef int nx_hot_pipe; typedef char nx_hot_char;
+#endif
+#define NX_HOT_PATH 2048
+/* Carga una biblioteca y pone lo suyo en su sitio. Da el texto del fallo. */
+static const char* nx_hot_load(const char* path) {
+  static char bad[512]; static nx_hot_host me;
+  const nx_hot_gen* (*start)(const nx_hot_host*); const nx_hot_gen* g; int i;
+  if (nx_hot_n == NX_HOT_PARTS) return "van demasiados cambios";
+#ifdef _WIN32
+  { WCHAR w[NX_HOT_PATH]; HMODULE m;
+    if (!MultiByteToWideChar(CP_UTF8, 0, path, -1, w, NX_HOT_PATH) || !(m = LoadLibraryW(w))) { snprintf(bad, sizeof bad, "error %lu", GetLastError()); return bad; }
+    start = (const nx_hot_gen* (*)(const nx_hot_host*))(void*)GetProcAddress(m, "nx_hot_begin"); }
+#else
+  { void* m = dlopen(path, RTLD_NOW | RTLD_LOCAL); if (!m) { snprintf(bad, sizeof bad, "%s", dlerror()); return bad; }
+    start = (const nx_hot_gen* (*)(const nx_hot_host*))dlsym(m, "nx_hot_begin"); }
+#endif
+  if (!start) return "no es un cambio de Nexo";
+  if (!me.at) { me = nx_hot_me; me.out = stdout; me.err = stderr; me.bad = nx_hot_bad; }
+  g = start(&me);
+  nx_hot_parts[nx_hot_n++] = g->slots;
+  nx_files = g->files;
+  for (i = 0; i < g->n; i++) nx_hot_parts[g->links[i].part][g->links[i].slot]->way = g->links[i].way;
+#if defined(__GNUC__)
+  __sync_synchronize();
+#else
+  MemoryBarrier();
+#endif
+  for (i = 0; i < g->n; i++) nx_hot_parts[g->links[i].part][g->links[i].slot]->to = g->links[i].to;
+  return 0;
+}
+
+/* ---- Los archivos del programa, y `nexo` ---- */
+#ifdef _WIN32
+static nx_i64 nx_hot_mark(const WCHAR* path) {
+  WIN32_FILE_ATTRIBUTE_DATA d; if (!GetFileAttributesExW(path, GetFileExInfoStandard, &d)) return -1;
+  return (nx_i64)(((nx_u64)d.ftLastWriteTime.dwHighDateTime << 32 | d.ftLastWriteTime.dwLowDateTime) * 31 + d.nFileSizeLow);
+}
+static void nx_hot_rest(void) { Sleep(80); }
+static nx_i64 nx_hot_take(nx_hot_pipe p, char* b, size_t n) { DWORD got; return ReadFile(p, b, (DWORD)n, &got, NULL) && got ? (nx_i64)got : 0; }
+static void nx_hot_give(nx_hot_pipe p, const char* b) { DWORD put; WriteFile(p, b, (DWORD)strlen(b), &put, NULL); }
+static void nx_hot_shut(nx_hot_pipe p) { CloseHandle(p); }
+static int nx_hot_call(const WCHAR* nexo, const WCHAR* dir, nx_hot_pipe* in, nx_hot_pipe* out) {
+  static WCHAR line[NX_HOT_PATH * 2 + 64];
+  SECURITY_ATTRIBUTES s = {sizeof s, NULL, TRUE}; HANDLE a, b, c, d, err = GetStdHandle(STD_ERROR_HANDLE), all[3]; PROCESS_INFORMATION p; STARTUPINFOEXW si; SIZE_T room = 0; BOOL ok; int n = 2;
+  if (!CreatePipe(&a, &b, &s, 0)) return 0;
+  if (!CreatePipe(&c, &d, &s, 0)) { CloseHandle(a); CloseHandle(b); return 0; }
+  SetHandleInformation(b, HANDLE_FLAG_INHERIT, 0); SetHandleInformation(c, HANDLE_FLAG_INHERIT, 0);
+  if (err && err != INVALID_HANDLE_VALUE && !DuplicateHandle(GetCurrentProcess(), err, GetCurrentProcess(), &err, 0, TRUE, DUPLICATE_SAME_ACCESS)) err = NULL;
+  all[0] = a; all[1] = d; if (err && err != INVALID_HANDLE_VALUE) all[n++] = err;
+  memset(&si, 0, sizeof si); si.StartupInfo.cb = sizeof si; si.StartupInfo.dwFlags = STARTF_USESTDHANDLES; si.StartupInfo.hStdInput = a; si.StartupInfo.hStdOutput = d; si.StartupInfo.hStdError = err;
+  /* solo estos tres: los puertos y archivos del programa no son suyos */
+  InitializeProcThreadAttributeList(NULL, 1, 0, &room); si.lpAttributeList = (LPPROC_THREAD_ATTRIBUTE_LIST)malloc(room);
+  ok = si.lpAttributeList && InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &room) && UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, all, (SIZE_T)n * sizeof *all, NULL, NULL);
+  _snwprintf(line, sizeof line / sizeof *line, L"\"%ls\" recarga \"%ls\"", nexo, dir);
+  ok = ok && CreateProcessW(nexo, line, NULL, NULL, TRUE, EXTENDED_STARTUPINFO_PRESENT, NULL, NULL, &si.StartupInfo, &p);
+  free(si.lpAttributeList); CloseHandle(a); CloseHandle(d); if (n == 3) CloseHandle(err);
+  if (!ok) { CloseHandle(b); CloseHandle(c); return 0; }
+  CloseHandle(p.hThread); CloseHandle(p.hProcess); *in = b; *out = c; return 1;
+}
+#else
+static nx_i64 nx_hot_mark(const char* path) {
+  struct stat d; if (stat(path, &d)) return -1;
+#ifdef __APPLE__
+  return (nx_i64)(((nx_u64)d.st_mtimespec.tv_sec * 1000000000u + (nx_u64)d.st_mtimespec.tv_nsec) * 31 + (nx_u64)d.st_size);
+#else
+  return (nx_i64)(((nx_u64)d.st_mtim.tv_sec * 1000000000u + (nx_u64)d.st_mtim.tv_nsec) * 31 + (nx_u64)d.st_size);
+#endif
+}
+static void nx_hot_rest(void) { usleep(80000); }
+static nx_i64 nx_hot_take(nx_hot_pipe p, char* b, size_t n) { ssize_t got; do got = read(p, b, n); while (got < 0 && errno == EINTR); return got > 0 ? got : 0; }
+static void nx_hot_give(nx_hot_pipe p, const char* b) { ssize_t put = write(p, b, strlen(b)); (void)put; }
+static void nx_hot_shut(nx_hot_pipe p) { close(p); }
+static int nx_hot_pid;
+static int nx_hot_call(const char* nexo, const char* dir, nx_hot_pipe* in, nx_hot_pipe* out) {
+  int a[2], b[2], i; pid_t p; long most = sysconf(_SC_OPEN_MAX); const char* args[4];
+  args[0] = nexo; args[1] = "recarga"; args[2] = dir; args[3] = 0;
+  if (most < 0 || most > 65536) most = 65536;
+  if (pipe(a)) return 0;
+  if (pipe(b)) { close(a[0]); close(a[1]); return 0; }
+  fcntl(a[1], F_SETFD, FD_CLOEXEC); fcntl(b[0], F_SETFD, FD_CLOEXEC);
+  if ((p = fork()) < 0) { close(a[0]); close(a[1]); close(b[0]); close(b[1]); return 0; }
+  if (!p) {
+    sigset_t none; sigemptyset(&none); sigprocmask(SIG_SETMASK, &none, 0);
+    dup2(a[0], 0); dup2(b[1], 1);
+    for (i = 3; i < most; i++) close(i); /* los puertos y archivos del programa no son suyos */
+    execv(nexo, (char* const*)args); _exit(127);
+  }
+  close(a[0]); close(b[1]); *in = a[1]; *out = b[0]; nx_hot_pid = p; return 1;
+}
+#endif
+static nx_hot_char nx_hot_dir[NX_HOT_PATH], *nx_hot_names; static nx_i64* nx_hot_marks; static int nx_hot_files;
+/* Los avisos de `nexo`, una línea cada uno: la ruta de una biblioteca. Se le contesta `a`, o `e` y el fallo. */
+static void nx_hot_talk(nx_hot_pipe in, nx_hot_pipe out) {
+  static char b[NX_HOT_PATH * 2]; size_t n = 0; nx_i64 got;
+  while (n < sizeof b - 1 && (got = nx_hot_take(out, b + n, sizeof b - 1 - n)) > 0) {
+    char* end; n += (size_t)got; b[n] = 0;
+    while ((end = strchr(b, '\n')) != 0) {
+      const char* bad; *end++ = 0; bad = nx_hot_load(b);
+      if (bad) { char say[600]; snprintf(say, sizeof say, "e %s\n", bad); nx_hot_give(in, say); } else nx_hot_give(in, "a\n");
+      n -= (size_t)(end - b); memmove(b, end, n + 1);
+    }
+  }
+}
+static void nx_hot_look(void) {
+  /* la carpeta, y detrás la ruta de `nexo` y las de los archivos, como están en `archivos` */
+  for (;;) {
+    const nx_hot_char *at, *nexo = nx_hot_names; int i, some = 0; nx_hot_pipe in, out;
+    nx_hot_rest();
+#ifdef _WIN32
+    for (at = nexo + wcslen(nexo) + 1, i = 0; i < nx_hot_files; i++, at += wcslen(at) + 1)
+#else
+    for (at = nexo + strlen(nexo) + 1, i = 0; i < nx_hot_files; i++, at += strlen(at) + 1)
+#endif
+    { nx_i64 m = nx_hot_mark(at); if (m != nx_hot_marks[i] && m != -1) { nx_hot_marks[i] = m; some = 1; } }
+    if (!some || !nx_hot_call(nexo, nx_hot_dir, &in, &out)) continue;
+    nx_hot_talk(in, out); nx_hot_shut(in); nx_hot_shut(out);
+#ifndef _WIN32
+    waitpid(nx_hot_pid, 0, 0);
+#endif
+    if (nx_hot_n > 1) return; /* `nexo` se fue después de cambiar algo: otro no sabría qué hay puesto */
+  }
+}
+#ifdef _WIN32
+static DWORD WINAPI nx_hot_thread(LPVOID x) { (void)x; nx_hot_look(); return 0; }
+#else
+static void* nx_hot_thread(void* x) { sigset_t all; (void)x; sigfillset(&all); pthread_sigmask(SIG_BLOCK, &all, 0); nx_hot_look(); return 0; }
+#endif
+/* Busca lo que dejó `nexo build` al hacer este ejecutable: `<caché>/vivo/<id>/archivos`. */
+static void nx_hot_start(void) {
+  const char* id = nx_hot_id;
+  char* text; size_t n, i; FILE* f;
+#ifdef _WIN32
+  WCHAR base[NX_HOT_PATH], file[NX_HOT_PATH + 16]; int k;
+  nx_hot_parts[nx_hot_n++] = nx_hot_all;
+  if ((n = GetEnvironmentVariableW(L"NEXO_CACHE", base, NX_HOT_PATH - 128)) != 0) { if (n >= NX_HOT_PATH - 128) return; _snwprintf(nx_hot_dir, NX_HOT_PATH, L"%ls\\vivo\\%hs", base, id); }
+  else { n = GetEnvironmentVariableW(L"LOCALAPPDATA", base, NX_HOT_PATH - 128); if (!n || n >= NX_HOT_PATH - 128) return; _snwprintf(nx_hot_dir, NX_HOT_PATH, L"%ls\\nexo\\cache\\vivo\\%hs", base, id); }
+  _snwprintf(file, NX_HOT_PATH + 16, L"%ls\\archivos", nx_hot_dir);
+  if (!(f = _wfopen(file, L"rb"))) return;
+#else
+  char file[NX_HOT_PATH + 16]; struct stat d; const char* v = getenv("NEXO_CACHE");
+  nx_hot_parts[nx_hot_n++] = nx_hot_all;
+  if (getuid() != geteuid() || getgid() != getegid()) return;
+  if (v && *v) snprintf(nx_hot_dir, NX_HOT_PATH, "%s/vivo/%s", v, id);
+#ifdef __APPLE__
+  else if ((v = getenv("HOME")) && *v) snprintf(nx_hot_dir, NX_HOT_PATH, "%s/Library/Caches/nexo/vivo/%s", v, id);
+#else
+  else if ((v = getenv("XDG_CACHE_HOME")) && *v) snprintf(nx_hot_dir, NX_HOT_PATH, "%s/nexo/vivo/%s", v, id);
+  else if ((v = getenv("HOME")) && *v) snprintf(nx_hot_dir, NX_HOT_PATH, "%s/.cache/nexo/vivo/%s", v, id);
+#endif
+  else return;
+  /* de quien lo ejecuta, y que nadie más pueda escribir en ella */
+  if (stat(nx_hot_dir, &d) || !S_ISDIR(d.st_mode) || d.st_uid != getuid() || (d.st_mode & 022)) return;
+  snprintf(file, sizeof file, "%s/archivos", nx_hot_dir);
+  if (!(f = fopen(file, "rb"))) return;
+#endif
+  fseek(f, 0, SEEK_END); n = (size_t)ftell(f); fseek(f, 0, SEEK_SET);
+  text = (char*)malloc(n + 1); if (!text || fread(text, 1, n, f) != n || !n || text[n - 1] != '\n') { free(text); fclose(f); return; }
+  fclose(f); text[n] = 0;
+  for (i = 0; i < n; i++) if (text[i] == '\n') { text[i] = 0; nx_hot_files++; }
+  nx_hot_files--; /* la primera línea es `nexo` */
+#ifdef _WIN32
+  k = MultiByteToWideChar(CP_UTF8, 0, text, (int)n, NULL, 0); nx_hot_names = (WCHAR*)malloc(((size_t)k + 1) * sizeof(WCHAR));
+  if (!nx_hot_names) return;
+  MultiByteToWideChar(CP_UTF8, 0, text, (int)n, nx_hot_names, k); nx_hot_names[k] = 0; free(text);
+#else
+  nx_hot_names = text;
+#endif
+  nx_hot_marks = (nx_i64*)malloc(((size_t)nx_hot_files + 1) * sizeof(nx_i64)); if (!nx_hot_marks) return;
+  { const nx_hot_char* at = nx_hot_names; int j;
+#ifdef _WIN32
+    for (at += wcslen(at) + 1, j = 0; j < nx_hot_files; j++, at += wcslen(at) + 1) nx_hot_marks[j] = nx_hot_mark(at);
+    CloseHandle(CreateThread(NULL, 0, nx_hot_thread, NULL, 0, NULL));
+#else
+    for (at += strlen(at) + 1, j = 0; j < nx_hot_files; j++, at += strlen(at) + 1) nx_hot_marks[j] = nx_hot_mark(at);
+    { pthread_t t; if (!pthread_create(&t, 0, nx_hot_thread, 0)) pthread_detach(t); }
+#endif
+  }
+}

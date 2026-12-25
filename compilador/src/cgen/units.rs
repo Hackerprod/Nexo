@@ -12,35 +12,30 @@ use super::*;
 
 /// Lo que se escribe por separado, con los nombres que declara.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-enum Id { Forward(usize), Type(usize), Text(usize), Foreign(usize), Helper(usize), Func(usize), Extern(usize) }
+pub(super) enum Id { Forward(usize), Type(usize), Text(usize), Foreign(usize), Helper(usize), Func(usize), Extern(usize) }
 
-struct Split<'a> {
-    pieces: &'a Pieces,
+pub(super) struct Split<'a> {
+    pub pieces: &'a Pieces,
     /// Nombre escrito por `cgen.rs` -> qué es.
-    names: HashMap<&'a str, Id>,
+    pub names: HashMap<&'a str, Id>,
     /// Cómo se llama aquí cada función.
-    stable: Vec<String>,
-    externs: Vec<String>,
+    pub stable: Vec<String>,
+    pub externs: Vec<String>,
+    /// Dónde se mira si hay código nuevo (`hot.rs`).
+    pub hot: Option<&'a hot::Plan>,
 }
 
 /// Todos los `.c`, el principal delante. `None`: es pequeño y va mejor en uno.
-pub fn units(p: &Program, limit: usize) -> Option<Vec<String>> {
+pub fn units(p: &Program, limit: usize, hot: Option<&str>) -> Option<Vec<String>> {
     let _t = crate::times::part("escribir C");
-    let pieces = pieces(p, Start::Main, &[], false);
+    let plan = hot.map(|_| std::sync::Arc::new(hot::Plan::new(p)));
+    let pieces = pieces(p, Start::Main, &[], false, plan.clone());
     let size: Vec<usize> = pieces.funcs.iter().map(|f| f.body.len()).collect();
     let total: usize = size.iter().sum();
     if total < 2 * limit { return None; }
     let mut homes = homes(p);
     let mut stable = stable_names(p, &homes);
-    let mut names: HashMap<&str, Id> = HashMap::new();
-    for (i, (name, _)) in pieces.forwards.iter().enumerate() { for n in name { names.insert(n, Id::Forward(i)); } }
-    for (i, (name, _)) in pieces.strings.iter().enumerate() { names.insert(name, Id::Text(i)); }
-    for (i, h) in pieces.helpers.iter().enumerate() { names.insert(&h.name, Id::Helper(i)); }
-    for (i, (name, _)) in pieces.foreign.iter().enumerate() { names.insert(name, Id::Foreign(i)); }
-    for (i, f) in pieces.funcs.iter().enumerate() { names.insert(&f.name, Id::Func(i)); }
-    let mut externs = vec![];
-    for n in &pieces.externs { externs.push(declaration(n)?); }
-    for (i, n) in pieces.externs.iter().enumerate() { names.insert(n, Id::Extern(i)); }
+    let (names, externs) = known(&pieces)?;
     // Lo que C llama para llegar a una closure, y lo que suelta un marco, van con su función.
     let mut used = HashSet::new();
     for f in &pieces.funcs[p.funcs.len()..] {
@@ -51,7 +46,7 @@ pub fn units(p: &Program, limit: usize) -> Option<Vec<String>> {
         while !used.insert(name.clone()) { name.push('_'); }
         stable.push(name);
     }
-    let split = Split { pieces: &pieces, names, stable, externs };
+    let split = Split { pieces: &pieces, names, stable, externs, hot: plan.as_deref() };
 
     // A qué unidad va cada función. No depende del tamaño de los demás archivos mientras el programa no
     // llegue al doble: si dependiera, un cambio en uno los movería a todos.
@@ -74,7 +69,29 @@ pub fn units(p: &Program, limit: usize) -> Option<Vec<String>> {
         let text = if i == 0 { split.main() } else { split.part(&parts[i - 1]) };
         out.lock().unwrap()[i] = text;
     }); });
-    Some(out.into_inner().unwrap())
+    let mut out = out.into_inner().unwrap();
+    // Aparte, porque el nombre cambia con cada letra del programa.
+    if let (Some(plan), Some(id)) = (&plan, hot) {
+        let list: String = plan.slots.iter().map(|f| hot::slot(p, *f, "extern ")).collect();
+        let mut w = Writer { split: &split, out: format!("#define NX_UNIT\n{}{}\n{}", hot::BEFORE, split.files(true), CORE), names: HashMap::new(), lent: HashSet::new() };
+        w.line(&(list + &hot::table(p, plan, id, "")), "");
+        out.push(w.out);
+    }
+    Some(out)
+}
+
+/// Qué es cada nombre, y cómo se declara cada función de la biblioteca de C.
+pub(super) fn known(pieces: &Pieces) -> Option<(HashMap<&str, Id>, Vec<String>)> {
+    let mut names: HashMap<&str, Id> = HashMap::new();
+    for (i, (name, _)) in pieces.forwards.iter().enumerate() { for n in name { names.insert(n, Id::Forward(i)); } }
+    for (i, (name, _)) in pieces.strings.iter().enumerate() { names.insert(name, Id::Text(i)); }
+    for (i, h) in pieces.helpers.iter().enumerate() { names.insert(&h.name, Id::Helper(i)); }
+    for (i, (name, _)) in pieces.foreign.iter().enumerate() { names.insert(name, Id::Foreign(i)); }
+    for (i, f) in pieces.funcs.iter().enumerate() { names.insert(&f.name, Id::Func(i)); }
+    let mut externs = vec![];
+    for n in &pieces.externs { externs.push(declaration(n)?); }
+    for (i, n) in pieces.externs.iter().enumerate() { names.insert(n, Id::Extern(i)); }
+    Some((names, externs))
 }
 
 pub fn threads() -> usize { std::thread::available_parallelism().map_or(2, usize::from) }
@@ -123,7 +140,7 @@ fn stable_names(p: &Program, homes: &[u32]) -> Vec<String> {
 }
 
 /// Cómo declara la biblioteca de C una de sus funciones, sin `static`.
-fn declaration(name: &str) -> Option<String> {
+pub(super) fn declaration(name: &str) -> Option<String> {
     let call = format!("{name}(");
     STD.lines().find_map(|l| {
         let l = l.strip_prefix("static ")?;
@@ -151,7 +168,7 @@ impl Split<'_> {
                 Id::Type(_) | Id::Extern(_) => {}
             }
         }
-        let mut w = Writer { split: self, out: String::new(), names: HashMap::new() };
+        let mut w = Writer { split: self, out: String::new(), names: HashMap::new(), lent: HashSet::new() };
         for id in &need {
             match id {
                 Id::Forward(i) => w.line(&self.pieces.forwards[*i].1, ""),
@@ -164,15 +181,26 @@ impl Split<'_> {
             }
         }
         for id in &need { if let Id::Helper(i) = id { let h = &self.pieces.helpers[*i]; w.line(&format!("static {}", h.signature), ""); w.line(&h.body, ""); } }
-        for f in own.iter().copied().collect::<BTreeSet<_>>() { let f = &self.pieces.funcs[f]; w.line(&f.signature, ""); w.line(&f.body, ""); }
+        for f in own.iter().copied().collect::<BTreeSet<_>>() {
+            if self.hot.is_some_and(|h| h.looks(f as F)) { w.line(&format!("nx_hot_slot NX_SLOT({});", self.pieces.funcs[f].name), ""); }
+            let f = &self.pieces.funcs[f]; w.line(&f.signature, ""); w.line(&f.body, ""); }
         w.line(extra, "");
         w.out
     }
+    /// Cómo se ve la lista de archivos.
+    fn files(&self, there: bool) -> String {
+        match (self.hot.is_some(), there) {
+            (true, true) => "extern const char* const* nx_files;".into(),
+            (true, false) => format!("{}const char* const* nx_files=nx_files0;\n", self.pieces.files.replacen("nx_files[]", "nx_files0[]", 1)),
+            (false, true) => "extern const char* const nx_files[];".into(),
+            (false, false) => self.pieces.files.replacen("static ", "", 1),
+        }
+    }
     fn part(&self, funcs: &[usize]) -> String {
-        format!("#define NX_UNIT\n{}extern const char* const nx_files[];\n#include <stdbool.h>\n{CORE}extern NX_LOCAL nx_u64 nx_caller;\n{}", self.pieces.threads(), self.emit(funcs, ""))
+        format!("#define NX_UNIT\n{}{}{}\n#include <stdbool.h>\n{CORE}extern NX_LOCAL nx_u64 nx_caller;\n{}", if self.hot.is_some() { hot::BEFORE } else { "" }, self.pieces.threads(), self.files(true), self.emit(funcs, ""))
     }
     fn main(&self) -> String {
-        let mut out = format!("#define NX_UNITS\n{}{}{CORE}NX_LOCAL nx_u64 nx_caller;\n", self.pieces.threads(), self.pieces.files.replacen("static ", "", 1));
+        let mut out = format!("#define NX_UNITS\n{}{}{}{CORE}NX_LOCAL nx_u64 nx_caller;\n", if self.hot.is_some() { hot::BEFORE } else { "" }, self.pieces.threads(), self.files(false));
         for n in &self.pieces.externs { let _ = writeln!(out, "#define NX_USE_{}", n.trim_start_matches("nx_")); }
         // Lo que llaman las demás deja de ser solo de esta.
         for l in STD.split_inclusive('\n') {
@@ -180,14 +208,15 @@ impl Split<'_> {
             let l = if shared { let l = &l["static ".len()..]; l.strip_prefix("inline ").unwrap_or(l) } else { l };
             out.push_str(l);
         }
-        out + &self.emit(&[], &format!("{}static int nx_program(void){{{}}}", self.pieces.checks, self.pieces.entry))
+        if self.hot.is_some() { out += "extern nx_hot_slot* const nx_hot_all[];extern const char nx_hot_id[];\n"; out += &hot::host(&self.pieces.externs); }
+        out + &self.emit(&[], &format!("{}static int nx_program(void){{{}{}}}", self.pieces.checks, if self.hot.is_some() { hot::START } else { "" }, self.pieces.entry))
     }
 }
 
 /// Escribe trozos de C cambiando los nombres del programa por los de esta unidad.
-struct Writer<'a> { split: &'a Split<'a>, out: String, names: HashMap<String, usize> }
+pub(super) struct Writer<'a> { pub split: &'a Split<'a>, pub out: String, pub names: HashMap<String, usize>, /** De la biblioteca de C, las que presta el ejecutable (`hot.rs`). */ pub lent: HashSet<usize> }
 impl Writer<'_> {
-    fn line(&mut self, text: &str, end: &str) {
+    pub fn line(&mut self, text: &str, end: &str) {
         let mut from = 0;
         words(text, |w, at| {
             let Some(id) = self.split.names.get(w) else { return };
@@ -195,6 +224,7 @@ impl Writer<'_> {
             from = at + w.len();
             match id {
                 Id::Func(i) => self.out.push_str(&self.split.stable[*i]),
+                Id::Extern(i) if self.lent.contains(i) => { self.out.push_str("nxh_"); self.out.push_str(&w[3..]); }
                 Id::Extern(_) | Id::Foreign(_) => self.out.push_str(w),
                 _ => { let next = self.names.len(); let n = *self.names.entry(w.to_owned()).or_insert(next); let _ = write!(self.out, "nu_{n}"); }
             }
@@ -206,7 +236,7 @@ impl Writer<'_> {
 }
 
 /// Cada palabra de un texto en C que pueda ser un nombre nuestro, y dónde empieza. Lo que va entre comillas no cuenta.
-fn words<'t>(text: &'t str, mut each: impl FnMut(&'t str, usize)) {
+pub(super) fn words<'t>(text: &'t str, mut each: impl FnMut(&'t str, usize)) {
     let b = text.as_bytes();
     let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
     let mut i = 0;

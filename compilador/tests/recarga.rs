@@ -12,13 +12,27 @@ fn lines(from: impl std::io::Read + Send + 'static) -> Receiver<String> {
     std::thread::spawn(move || for l in BufReader::new(from).lines() { if tx.send(l.unwrap()).is_err() { break; } });
     rx
 }
-const LONG: Duration = Duration::from_secs(60);
+const LONG: Duration = Duration::from_secs(20);
+// Cada caso va dos veces: con `nexo run` y en un ejecutable.
+thread_local! { static NATIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
+macro_rules! both { ($($name:ident)*) => { mod native { $(#[test] fn $name() { super::NATIVE.set(true); super::$name(); })* } } }
+both! { a_body_changes_and_the_state_stays an_endless_loop_takes_the_change what_does_not_fit_leaves_the_old_program tasks_go_on_with_the_new_code loans_and_open_resources_cross_a_change a_program_with_several_threads_changes_too endless_tasks_on_several_threads_take_every_change a_changed_task_is_dropped_as_it_was random_changes_match_a_clean_start }
+/// Cómo se ejecuta `p.n` en esa carpeta.
+fn start(dir: &std::path::Path) -> Command {
+    let nexo = env!("CARGO_BIN_EXE_nexo");
+    if !NATIVE.get() { let mut c = Command::new(nexo); c.args(["run", "--json", "p.n"]).current_dir(dir); return c; }
+    let o = Command::new(nexo).args(["build", "p.n", "-o", "p.exe"]).current_dir(dir).env("NEXO_CACHE", dir.join("cache")).output().unwrap();
+    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    let mut c = Command::new(dir.join("p.exe"));
+    c.current_dir(dir).env("NEXO_CACHE", dir.join("cache")).env("NEXO_RELOAD", "json");
+    c
+}
 impl Live {
     fn start(name: &str, src: &str) -> Live {
-        let dir = std::env::temp_dir().join(format!("nexo-recarga-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("nexo-recarga-{name}-{}-{}", NATIVE.get(), std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("p.n"), src).unwrap();
-        let mut child = Command::new(env!("CARGO_BIN_EXE_nexo")).args(["run", "--json", "p.n"]).current_dir(&dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+        let mut child = start(&dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         let (input, out, notes) = (child.stdin.take(), lines(child.stdout.take().unwrap()), lines(child.stderr.take().unwrap()));
         Live { child, input, out, notes, dir, src: src.into(), status: String::new() }
     }
@@ -90,7 +104,8 @@ fn a_body_changes_and_the_state_stays() {
     // Ni siquiera acaba la vuelta: la siguiente llamada ya es a la nueva.
     let n = p.edit("n + 1;", "n + 100;");
     assert!(n.contains("\"applied\""), "{n}");
-    assert_eq!(p.ask("a"), "hola 101 2 1");
+    // En un ejecutable, `Step` solo calcula y va dentro de la vuelta: cambia con ella.
+    assert_eq!(p.ask("a"), if NATIVE.get() { "hola 2 2 1" } else { "hola 101 2 1" });
     let now = p.ask("a");
     let next = p.ask("a");
     let read = |s: &str| s.split(' ').nth(1).unwrap().parse::<i64>().unwrap();

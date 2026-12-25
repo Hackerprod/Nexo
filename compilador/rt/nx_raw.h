@@ -178,7 +178,7 @@ NX_ATOM(U64, nx_u64)
    Uno que se deja aparte pasa a una ficha, que no se mueve ni se devuelve nunca: al quedar libre se vuelve a usar con otra
    edad, y así quien guarde un número viejo se entera. `open`: cuántos lo miran, o -1 si alguien lo cambia. */
 typedef struct nx_raw_entry { void* p; nx_i64 n, c, age, open; struct nx_raw_entry* next; } nx_raw_entry;
-NX_STATE nx_raw_entry* nx_raw_spare;
+NX_OWN(NX_STATE nx_raw_entry* nx_raw_spare;)
 #define NX_ENTRY(i) ((nx_raw_entry*)(intptr_t)(i))
 #ifdef NX_ATOMIC
 #define NX_RAW_GATE(x) nx_gate_close(); x nx_gate_open();

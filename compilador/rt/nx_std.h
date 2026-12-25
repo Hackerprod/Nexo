@@ -109,7 +109,7 @@ static inline bool nx_utf8_valid(const char *p, int64_t n) {
 
 /* Último fallo con su ruta o mensaje, por si Main lo devuelve. */
 typedef struct { int64_t code; nx_str detail; } nx_note_s;
-static NX_LOCAL nx_note_s nx_last;
+NX_OWN(static NX_LOCAL nx_note_s nx_last;)
 
 static inline int64_t nx_note(const nx_str *detail, int64_t failed) {
     if (failed) {
@@ -129,12 +129,12 @@ static inline bool nx_system_windows(void) { return false; }
 static inline int64_t nx_app_note(const nx_str *message, int64_t code) { return nx_note(message, code); }
 /* `cli.Exit`: el código de salida y si el mensaje va a la salida normal. */
 typedef struct { int64_t status; bool out; } nx_exit_s;
-static NX_LOCAL nx_exit_s nx_exit = {1, false};
+NX_OWN(static NX_LOCAL nx_exit_s nx_exit = {1, false};)
 /* Ctrl+C y la señal de terminar. 1: desde ahora avisa; 0: vuelve a cerrar el programa; 2: ¿lo han pedido?
  * La segunda vez cierra sin esperar. */
 #ifdef NX_USE_app_interrupt
 #include <signal.h>
-static volatile sig_atomic_t nx_asked;
+NX_OWN(static volatile sig_atomic_t nx_asked;)
 #ifdef _WIN32
 static BOOL WINAPI nx_asked_now(DWORD which) { (void)which; if (nx_asked) return FALSE; nx_asked = 1; return TRUE; }
 #else
@@ -697,7 +697,7 @@ static inline nx_res nx_dir_open(const nx_u8s *s, int64_t *code) {
 static inline int64_t nx_dir_next(const nx_res *r, nx_u8s *out) { return r->id ? nx_os_entry((NxDir *)(intptr_t)r->id, out) : NX_CLOSED; }
 
 /* ---- Recursos simulados: solo dejan constancia en la salida de errores ---- */
-static int64_t nx_mock_count;
+NX_OWN(static int64_t nx_mock_count;)
 static inline void nx_mock_event(const char *what, const nx_res *r) {
     char b[96];
     int n = snprintf(b, sizeof b, "mock-resource:%s:%lld:%lld\n", what, (long long)r->id - 1, (long long)r->tag);

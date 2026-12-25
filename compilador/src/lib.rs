@@ -47,3 +47,4 @@ pub mod times;
 pub mod toml;
 pub mod toolchain;
 pub mod types;
+pub mod vivo;

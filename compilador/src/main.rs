@@ -1,4 +1,4 @@
-use nexo::{cgen, check, contracts, cost, derive, diag, docs, fmt, interp, ir, migrate, naming, package, python, rename, repl, rt, testing, times, toolchain};
+use nexo::{cgen, check, contracts, cost, derive, diag, docs, fmt, interp, ir, migrate, naming, package, python, rename, repl, rt, testing, times, toolchain, vivo};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -351,11 +351,7 @@ fn order() -> u8 {
             }
             let mut host = rt::Host::system(more.to_vec());
             if !hot { return interp::run(&p, &mut host) as u8; }
-            let again = move || {
-                let src = std::fs::read(&path).ok().and_then(|b| String::from_utf8(b).ok()).ok_or_else(|| (vec![(path.clone(), String::new())], vec![*diag::Diag::new(0, 0, 0, "NX-E0001", "no se puede leer, o no es texto UTF-8")]))?;
-                package::settled(Path::new(&path))?;
-                check::compile(&path, &src, true)
-            };
+            let again = move || check::compile_fresh(&path);
             interp::run_hot(&mut host, nexo::hot::watch(p, json, again)) as u8
         }
         "check" => {
@@ -422,7 +418,7 @@ fn order() -> u8 {
             0
         }
         "build" => {
-            let (mut path, mut o, mut emit, mut json) = (None, toolchain::Options::default(), false, false);
+            let (mut path, mut o, mut emit, mut json, mut hot) = (None, toolchain::Options::default(), false, false, true);
             let mut it = args[1..].iter();
             while let Some(a) = it.next() {
                 match a.as_str() {
@@ -431,6 +427,7 @@ fn order() -> u8 {
                     "-L" => match it.next() { Some(x) => o.folders.push(x.into()), None => { eprintln!("falta la carpeta después de -L"); return 2; } },
                     "--debug" => o.debug = true,
                     "--emit-c" => emit = true,
+                    "--no-hot" => hot = false,
                     "--times" => times::start(),
                     "--python" => o.shared = true,
                     "--json" => json = true,
@@ -452,8 +449,11 @@ fn order() -> u8 {
                 let name = match project { Some((dir, name)) => dir.join(name), None => PathBuf::from(&path).with_extension("") };
                 o.output = name.with_extension(std::env::consts::EXE_EXTENSION);
             }
-            match toolchain::build_program(&p, &o) { Ok(()) => 0, Err(e) => { eprintln!("error: {e}"); 2 } }
+            if hot && p.foreign.is_empty() { o.hot = Some(vivo::id(&path, &p, &o)); }
+            match toolchain::build_program(&p, &o) { Ok(()) => { vivo::save(&path, &p, &o); 0 } Err(e) => { eprintln!("error: {e}"); 2 } }
         }
+        // La llama un ejecutable en marcha cuando cambia su código (rt/nx_hot.h).
+        "recarga" => vivo::help(args.get(1).map_or("", String::as_str)),
         x if x.ends_with(".n") => { eprintln!("uso: nexo run {x}"); 2 }
         x => { eprintln!("orden desconocida: {x}\n\n{HELP}"); 2 }
     }

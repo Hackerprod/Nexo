@@ -31,6 +31,8 @@ pub struct Options {
     pub cache: Option<PathBuf>,
     /// Una librería que carga otro programa, en vez de un ejecutable.
     pub shared: bool,
+    /// El ejecutable se puede cambiar en marcha: con qué nombre busca lo que dejó `vivo::save`.
+    pub hot: Option<String>,
 }
 
 /// Lo que se le pasa al compilador por cada librería.
@@ -105,9 +107,9 @@ const UNIT: usize = 400_000;
 /// Optimizado va siempre en un solo `.c`, para que el compilador de C pueda meter unas funciones en otras.
 pub fn build_program(p: &Program, options: &Options) -> Result<(), String> {
     let limit = options.unit.or_else(|| std::env::var("NEXO_UNIT").ok()?.parse().ok()).unwrap_or(UNIT);
-    match if options.debug && !options.shared { crate::cgen::units::units(p, limit) } else { None } {
+    match if options.debug && !options.shared { crate::cgen::units::units(p, limit, options.hot.as_deref()) } else { None } {
         Some(units) => build_units(&units, options),
-        None => build(&crate::cgen::generate(p), options),
+        None => build(&match &options.hot { Some(id) => crate::cgen::generate_hot(p, id), None => crate::cgen::generate(p) }, options),
     }
 }
 
@@ -233,7 +235,7 @@ fn finish(compiler: &Compiler, folder: Workspace, sources: &[PathBuf], options: 
                 for f in &folders { command.arg(format!("-Wl,-rpath,{}", f.display())); }
                 if !folders.is_empty() && cfg!(target_os = "linux") { command.arg("-Wl,-rpath,$ORIGIN"); }
             }
-            command.args(if cfg!(windows) { &["-lws2_32"][..] } else { &["-pthread", "-lm"] });
+            command.args(if cfg!(windows) { &["-lws2_32"][..] } else { if cfg!(target_os = "linux") { &["-pthread", "-lm", "-ldl"][..] } else { &["-pthread", "-lm"] } });
         }
         Style::Msvc => {
             if options.shared { command.arg("/LD"); }
