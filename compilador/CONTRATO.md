@@ -568,8 +568,8 @@ A 24 de diciembre, con la 0.8. Lo que el propietario ha descartado o aplazado se
 
 **D17, el compilador en Nexo.** No se ha empezado: el compilador es Rust y los ejecutables salen por C.
 
-- Recarga en caliente (§7): H1, H1b y H2 están; lo que se aparta, en «Recarga en caliente». H3, cambiar tipos con datos vivos, está en
-  `nexo run`; en los ejecutables, sin hacer. El diseño, aprobado: `docs/proposals/recarga-h3-datos-vivos.md`.
+- Recarga en caliente (§7): está, con sus tres niveles; lo que se aparta, en «Recarga en caliente». El diseño de H3, cambiar tipos con datos
+  vivos, aprobado: `docs/proposals/recarga-h3-datos-vivos.md`.
 - El compilador escrito en Nexo y la retirada de Rust (§§3 a 5).
 - El generador de código propio, sin LLVM ni C (§6).
 
@@ -597,7 +597,8 @@ D17 §7 (R42 a R47) en `nexo run` y en los ejecutables. Las causas, los campos y
 - **Un ejecutable** (H2). D17 lo pensaba con LLVM y un cargador propio. Hoy sale por C, así que un cambio es una biblioteca que carga el sistema:
   - Al empezar una función o una vuelta de bucle mira si hay otra versión, y solo donde el programa ya espera, escribe o lee: un cálculo no lleva nada
     y sigue siendo del compilador de C. Por eso un bucle que solo calcula acaba con su código.
-  - El cambio lleva todo el código que necesita y usa el estado del programa. Lo cargado no se suelta hasta el final.
+  - El cambio lleva todo el código que necesita y usa el estado del programa. Lo cargado no se quita hasta el final, porque algo a medias
+    puede volver a ello; las páginas de código que nadie usa se devuelven al sistema en Linux. Son unos 25 KB por cambio en un servidor pequeño.
   - Una función sin efectos puede ir copiada en quien la llama: cambia con la siguiente vuelta o llamada de esa, y no antes, como en `nexo run`.
   - Lo que necesite una parte del runtime o de una librería de C que el ejecutable no lleve pide reiniciar.
   - Lo prepara `nexo`, no el programa, que solo carga lo que ese `nexo` le da. Lo encuentra por la carpeta que dejó `nexo build` en la caché, que tiene
@@ -605,7 +606,7 @@ D17 §7 (R42 a R47) en `nexo run` y en los ejecutables. Las causas, los campos y
     quién los firma.
   - `create(no_alloc)`, los marcos dentro de otros y los hilos siguen igual: un cambio reserva lo suyo aparte.
 - **`nexo run` de un programa con librerías de C** lo compila, y se recarga como un ejecutable.
-- **Cambiar un tipo con valores vivos** (H3), en `nexo run`. Aprobado por el propietario el 25 de diciembre de 2026 (UTC), con estas condiciones: sin
+- **Cambiar un tipo con valores vivos** (H3), en `nexo run` y en los ejecutables. Aprobado por el propietario el 25 de diciembre de 2026 (UTC), con estas condiciones: sin
   indirección ni coste fijo, transaccional, sin cerrar nada antes de tiempo, y respetando préstamos, concurrencia y `no_alloc`.
   - Lo hace el hilo que mira los archivos, con los del programa parados en una llamada, una vuelta de bucle o algo que espera. Primero comprueba y calcula
     aparte; solo si todo va bien cambia los valores y pasa cada función a la nueva. `Upgrade` se ejecuta con el valor de antes prestado para leer.
@@ -613,6 +614,13 @@ D17 §7 (R42 a R47) en `nexo run` y en los ejecutables. Las causas, los campos y
   - Una función en marcha que lo usa sigue donde estaba: en el mismo bucle, en la misma llamada, o en la misma instrucción si solo han cambiado los tipos. Si no
     se puede, o alguien mira dentro de un valor que se hace de nuevo, el cambio espera (`waiting`), en vez de pedir reiniciar como decía el diseño.
   - Un préstamo a un campo que solo cambia de sitio lo sigue.
+  - En un ejecutable un tipo más grande no cabe en el sitio del de antes, y los marcos no se mueven. Los valores que cambian pasan a un sitio nuevo, y la
+    función sigue en una copia de la nueva, escrita para ese cambio, que los usa desde ahí hasta que acaba la llamada. Así vale también para lo que
+    `Main` tiene en una variable y presta con `edit`, que el diseño daba por imposible. Lo que no cambia de tipo se queda donde está.
+  - Lo que hace falta para eso va en la biblioteca del cambio. En el programa, quien llama a algo que puede tardar apunta en la pila qué tiene a medias.
+  - En un ejecutable no se convierte lo que está en una región, en un bloque de `std.mem` o en un `gen` empezado, porque su sitio está contado, ni lo que
+    esté usando una función de C o una espera de fuera. Mientras lo haya, el cambio espera. También si la cuenta de un valor compartido no cuadra
+    con los que se han visto.
   - Una tabla de `hash` escrita en el programa, y no con `Map`, no se rehace: quien la escribe tiene que contarlo en su `Upgrade`.
 - **Las piezas en Rust.** D17 las pide en Nexo; irán con el compilador.
 

@@ -1,5 +1,5 @@
 //! Cambiar un tipo con valores vivos (F0-D17 §7, H3): qué tipos cambian de un programa al siguiente, cómo se convierte un valor de cada uno, y
-//! dónde sigue cada función que los usa. Aquí no se toca ningún valor: eso lo hacen `interp/alive.rs` y `rt/nx_hot.h`.
+//! dónde sigue cada función que los usa. Aquí no se toca ningún valor: eso lo hacen `interp/alive.rs` y `rt/nx_alive.h`.
 //!
 //! Un tipo se reconoce por su nombre entero. Lo que lleva dentro uno que cambia (una lista suya, una función con una variable suya) cambia con él: es
 //! lo `touched`. Lo demás conserva su número y no se entera.

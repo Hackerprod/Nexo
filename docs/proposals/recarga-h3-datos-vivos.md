@@ -62,6 +62,9 @@ Mientras dura, el programa está parado. Cuesta recorrer todo lo que tiene: con 
 
 ## Intérprete y ejecutable
 
+**Hecho el 25 de diciembre.** Al final cabe más de lo que se decía aquí: también lo que `Main` presta con `edit`, sin punteros de más ni coste fijo. Cómo, en
+`compilador/CONTRATO.md`, «Recarga en caliente».
+
 En el intérprete cada valor ocupa un sitio igual de grande, sea cual sea su tipo, y se puede cambiar donde está. En un ejecutable un tipo más grande no
 cabe en su sitio: ni en la variable de una función que sigue en marcha ni dentro de otro `struct`. Como la recarga viene puesta en todo ejecutable, no
 puede costar nada mientras no se usa. Hay dos salidas:

@@ -1,5 +1,5 @@
 /* Cambiar los valores vivos de un ejecutable cuando cambia su tipo (F0-D17 §7, H3). Va en la biblioteca del cambio, no en el ejecutable: a quien no
-   cambia nada no le cuesta nada. Las tablas las escribe src/cgen/hot.rs; lo mismo, para `nexo run`, está en src/interp/alive.rs.
+   cambia nada no le cuesta nada. Las tablas las escribe src/cgen/alive.rs; lo mismo, para `nexo run`, está en src/interp/alive.rs.
 
    Con todos los hilos parados, primero se mira y se construye aparte: cada valor de un tipo que cambia, donde vaya a estar; `Upgrade` da los que lo
    piden. Si algo no va, se tira lo construido y el programa sigue como estaba. Lo segundo ya no puede fallar: lo que apuntaba a los valores viejos pasa a

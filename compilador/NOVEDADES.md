@@ -8,7 +8,7 @@
   estaban, también dentro de un bucle que no acaba y con varios hilos. Viene de serie en `nexo run` y en los ejecutables de `nexo build`, donde se
   construyeron; `--no-hot` lo quita. Lo que no cabe en un programa en marcha se dice, con su causa, y sigue el anterior. Con `--json`, un aviso por
   línea. Está en la guía, en «Cambiar un programa sin pararlo».
-- **Cambiar un tipo sin perder los datos.** Con `nexo run`, si cambia lo que lleva un `struct` o un `enum`, los valores vivos se convierten: solos, o con
+- **Cambiar un tipo sin perder los datos.** En `nexo run` y en un ejecutable, si cambia lo que lleva un `struct` o un `enum`, los valores vivos se convierten: solos, o con
   `impl reload.Upgrade<UsuarioV1> for Usuario` si hay que decir cómo. Todos o ninguno: si una conversión falla, el programa sigue como estaba. Módulo
   nuevo: `std.reload`.
 - **Una vista para cambiar, en una variable.** `var s: Slice<T> = edit xs[a..<b];` da un trozo de la lista con el que se leen y se cambian sus
@@ -29,6 +29,8 @@
 - Dos tareas de `executor: migrable` que llenaban a la vez dos listas de una misma `region(capacity: …)` se pisaban los datos.
 - Después de prestar dos variables con `edit` a dos tareas de una región, la segunda seguía sin poder usarse al acabar la región.
 - `nexo build --debug` de un programa grande fallaba si repartía tareas entre hilos y se compilaba con gcc, o si usaba una librería de C.
+- Cada cambio en marcha de un ejecutable dejaba 1,5 MB más en el `nexo` que los prepara. Tras cien cambios se queda en 28 MB en vez de 172, y un servidor
+  pequeño, en 5 en vez de 11.
 - `nexo repl` se cerraba al escribir una función `async` con una región sin haber puesto antes `use std.task`.
 
 **Más rápido, con el mismo programa**

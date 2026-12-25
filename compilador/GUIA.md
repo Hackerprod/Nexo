@@ -2594,7 +2594,7 @@ nadie. Quien pueda escribir en tu código o en esa caché puede cambiar el progr
 
 ### Cambiar un tipo con el programa en marcha
 
-Con `nexo run`. Se convierten todos los valores vivos de ese tipo, estén donde estén, y entonces entra el código nuevo. O no se toca ninguno.
+En `nexo run` y en los ejecutables. Se convierten todos los valores vivos de ese tipo, estén donde estén, y entonces entra el código nuevo. O no se toca ninguno.
 
 **Solo, sin escribir nada:** cambiar el orden de los campos o de las variantes, quitar un campo (si hay que cerrarlo, se cierra), añadir una variante, y
 quitar una que no lleve ningún valor. Y cualquier cambio, si en ese momento no hay valores de ese tipo.
@@ -2646,7 +2646,8 @@ se convierte llamando a su `Direccion.Upgrade(d)?`. Cuando el cambio ha entrado,
 - **Piden reiniciar:** un tipo con algo que cerrar que necesite `Upgrade`, porque habría dos; uno que sea la clave de un `Map`; y uno en una región o en un bloque de
   `std.mem`.
 
-En un ejecutable, cambiar un tipo todavía pide reiniciar.
+En un ejecutable el cambio espera en algún caso más que en `nexo run`: si hay un `gen` empezado, si un valor de ese tipo está en una región o en un bloque de `std.mem`, o si
+una función está en mitad de una cuenta larga o de algo de fuera que no acaba. Entra en cuanto deja de pasar, y el aviso dice a qué espera.
 
 ## Dar forma al código
 
