@@ -1,9 +1,8 @@
 //! Recarga en caliente: un programa que lee órdenes, cambios en su archivo mientras está en marcha, y
 //! lo que contesta antes y después.
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{Receiver, channel};
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 #[macro_use]
