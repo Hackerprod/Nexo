@@ -177,7 +177,7 @@ fn emit(p: &Program, split: &Split, funcs: &[F], id: u64, base: u64, changed: &[
     for f in funcs { let _ = write!(out, "{{{f},(void*){},{}}},", name(Id::Func(*f as usize)), run(*f).map_or("0".into(), |r| format!("(void*){}", name(r)))); }
     let list: String = changed.iter().map(|f| format!("{f},")).collect();
     let _ = writeln!(out, "{{0,0,0}}}};static const int nx_list[]={{{list}0}};\n{}", split.pieces.files.replace("nx_files[]", "nx_names[]"));
-    let _ = writeln!(out, "NX_EXPORT const nx_hot_gen nx_gen={{{id},{base},{},{},nx_fns,nx_list,nx_names,{}}};", funcs.len(), changed.len(), name(split.names["fcross"]));
+    let _ = writeln!(out, "NX_EXPORT const nx_hot_gen {}={{{id},{base},{},{},nx_fns,nx_list,nx_names,{}}};", if id == 0 { "nx_gen_first" } else { "nx_gen" }, funcs.len(), changed.len(), name(split.names["fcross"]));
     out
 }
 fn split<'a>(p: &Program, pieces: &'a Pieces, id: u64) -> Result<Split<'a>, String> {
@@ -224,7 +224,7 @@ impl Entry<'_> {
                 _ => {}
             }
         }
-        let mut w = Writer { split: s, out: String::from("extern const nx_hot_gen nx_gen;\n"), names: HashMap::new(), table: 0 };
+        let mut w = Writer { split: s, out: String::from("extern const nx_hot_gen nx_gen_first;\n"), names: HashMap::new(), table: 0 };
         for id in &need {
             match id {
                 Id::Forward(i) => w.line(&s.pieces.forwards[*i].1, ""),
@@ -237,7 +237,7 @@ impl Entry<'_> {
         }
         for id in &need { if let Id::Helper(i) = id { let h = &s.pieces.helpers[*i]; w.table = 0; w.line(&format!("static {}", h.signature), ""); w.table = n; w.line(&h.body, ""); } }
         w.table = n;
-        w.line(&format!("static int nx_program(void){{nx_hot_start(&nx_gen);{}}}", s.pieces.entry), "");
+        w.line(&format!("static int nx_program(void){{nx_hot_start(&nx_gen_first);{}}}", s.pieces.entry), "");
         w.out
     }
 }

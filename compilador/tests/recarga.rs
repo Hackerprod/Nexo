@@ -283,3 +283,33 @@ fn Main() {
     assert_eq!(p.ask("x"), sum(5));
     p.end();
 }
+
+/// Sin cambiar nada, `--hot --native` hace lo mismo que `nexo run` con los programas del repositorio que tienen escrita su salida.
+#[test]
+fn every_program_runs_the_same() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut all: Vec<PathBuf> = ["ejemplos", "tests/programas"].iter().flat_map(|d| std::fs::read_dir(root.join(d)).unwrap().flatten().map(|e| e.path())).filter(|p| p.extension().is_some_and(|e| e == "n") && p.with_extension("out").exists()).collect();
+    all.sort();
+    assert!(all.len() > 30);
+    let (next, bad) = (std::sync::atomic::AtomicUsize::new(0), std::sync::Mutex::new(vec![]));
+    std::thread::scope(|s| for _ in 0..4 { s.spawn(|| loop {
+        let Some(p) = all.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) else { return };
+        let side = |e: &str| std::fs::read(p.with_extension(e)).unwrap_or_default();
+        let args: Vec<String> = String::from_utf8(side("args")).unwrap().lines().map(|a| a.replace("{dir}", &p.parent().unwrap().to_string_lossy())).collect();
+        let run = |how: &[&str], name: &str| {
+            let dir = std::env::temp_dir().join(format!("nexo-igual-{}-{}-{name}", std::process::id(), p.file_stem().unwrap().to_string_lossy()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let mut c = Command::new(env!("CARGO_BIN_EXE_nexo"));
+            if p.with_extension("env.json").exists() { c.env("NEXO_MOCK_ENV", p.with_extension("env.json")); }
+            let mut c = c.arg("run").args(how).arg(p).args(&args).current_dir(&dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+            let _ = c.stdin.take().unwrap().write_all(&side("in"));
+            let o = c.wait_with_output().unwrap();
+            let _ = std::fs::remove_dir_all(&dir);
+            (o.status.code(), String::from_utf8_lossy(&o.stdout).into_owned(), String::from_utf8_lossy(&o.stderr).into_owned())
+        };
+        let (a, b, c) = (run(&[], "a"), run(&["--hot", "--native"], "b"), run(&["--hot"], "c"));
+        for x in [b, c] { if x != a { bad.lock().unwrap().push(format!("{}: {:.600?}\n{:.600?}", p.display(), a, x)); } }
+    }); });
+    let bad = bad.into_inner().unwrap();
+    assert!(bad.is_empty(), "{}", bad.join("\n\n"));
+}
