@@ -122,6 +122,7 @@ typedef char nx_hot_obuf[65536];
 #define NX_CL
 #define NX_SYMBOL(s)
 #define NX_NORETURN __declspec(noreturn)
+#define NX_APARTE __declspec(noinline)
 #define NX_COLD __declspec(noinline)
 #define NX_INLINE static __forceinline
 #define NX_UNLIKELY(x) (x)
@@ -134,6 +135,7 @@ typedef char nx_hot_obuf[65536];
 #define NX_SYMBOL(s) __asm__(s)
 #endif
 #define NX_NORETURN __attribute__((noreturn))
+#define NX_APARTE __attribute__((noinline,unused)) /* se pide memoria en muchos sitios: repetido en cada uno, el ejecutable crece y no gana nada */
 #define NX_COLD __attribute__((noinline,cold,unused))
 #define NX_INLINE static inline __attribute__((always_inline,unused))
 #define NX_UNLIKELY(x) __builtin_expect(!!(x),0)
@@ -513,7 +515,7 @@ NX_INLINE void* nx_get(size_t n) {
   if (NX_UNLIKELY(!s || !s->free)) return nx_heap.more(n);
   p = s->free; s->free = *(void**)p; s->used++; return p;
 }
-static void nx_free(void* p) {
+static NX_APARTE void nx_free(void* p) {
   nx_slab* s;
   if (!NX_OURS(p)) { free(p); return; }
   s = NX_SLAB_OF(p); *(void**)p = s->free; s->free = p;
@@ -535,9 +537,9 @@ static void* nx_get_more(void* old, size_t n) {
 #define nx_get_more(p, n) realloc((p), (n) ? (n) : 1)
 static void nx_free(void* p) { free(p); }
 #endif
-static void* nx_alloc(size_t n) { void* p = nx_get(n); NX_COUNT(); if (!p) nx_oom(); return p; }
-static void* nx_zalloc(size_t n) { void* p = nx_get_zero(n); NX_COUNT(); if (!p) nx_oom(); return p; }
-static void* nx_realloc(void* q, size_t n) { void* p = nx_get_more(q, n); NX_COUNT(); if (!p) nx_oom(); return p; }
+static NX_APARTE void* nx_alloc(size_t n) { void* p = nx_get(n); NX_COUNT(); if (!p) nx_oom(); return p; }
+static NX_APARTE void* nx_zalloc(size_t n) { void* p = nx_get_zero(n); NX_COUNT(); if (!p) nx_oom(); return p; }
+static NX_APARTE void* nx_realloc(void* q, size_t n) { void* p = nx_get_more(q, n); NX_COUNT(); if (!p) nx_oom(); return p; }
 static size_t nx_bytes(nx_i64 n, size_t each) {
   if (n < 0 || (nx_u64)n > (nx_u64)PTRDIFF_MAX / each) nx_oom();
   return (size_t)n * each;

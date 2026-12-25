@@ -44,6 +44,10 @@ pub fn generate_tests(program: &Program, entries: &[F], online: bool) -> String 
 enum Start<'a> { Main, Tests(&'a [F]), Python(&'a crate::python::Module) }
 
 /// Una función de C: su nombre, cómo se declara y lo que va detrás de la declaración.
+/// Una función corta, que conviene meter en quien la llama: con las comprobaciones de cada suma, el compilador de C la ve más grande de lo que es.
+fn small(i: F, f: &Func) -> bool { f.code.len() <= SMALL && f.generator.is_none() && !f.code.iter().any(|x| matches!(x, Inst::Call(_, g, _) if *g == i)) }
+const SMALL: usize = 40;
+
 struct Function { name: String, signature: String, body: String }
 
 /// Todo lo que sale de un programa, por trozos.
@@ -110,9 +114,14 @@ fn write(program: &Program, start: Start, online: bool, marks: &[Vec<Mark>], hot
     for t in &p.type_list { out.push_str(t); }
     out.push_str(&p.checks);
     out.push_str(STD);
-    for f in p.helpers.iter().chain(&p.funcs) { let _ = writeln!(out, "static {};", f.signature); }
+    let small: Vec<bool> = program.funcs.iter().enumerate().map(|(i, f)| small(i as F, f)).collect();
+    // Las funciones del programa van primero, en su orden.
+    let word = |i: usize| if small.get(i) == Some(&true) { "static inline" } else { "static" };
+    for f in &p.helpers { let _ = writeln!(out, "static {};", f.signature); }
+    for (i, f) in p.funcs.iter().enumerate() { let _ = writeln!(out, "{} {};", word(i), f.signature); }
     for (_, f) in p.foreign.iter().chain(&p.strings) { out.push_str(f); }
-    for f in p.helpers.iter().chain(&p.funcs) { let _ = write!(out, "static {}{}", f.signature, f.body); }
+    for f in &p.helpers { let _ = write!(out, "static {}{}", f.signature, f.body); }
+    for (i, f) in p.funcs.iter().enumerate() { let _ = write!(out, "{} {}{}", word(i), f.signature, f.body); }
     if let (Some(plan), Some(id)) = (&plan, hot) { out += &hot::table(program, plan, id, "static "); out += &hot::host(program, &p.externs); }
     if python.is_some() { out.push_str(&p.entry); } else { let _ = writeln!(out, "static int nx_program(void){{{}{}}}", if hot.is_some() { hot::START } else { "" }, p.entry); }
     out
