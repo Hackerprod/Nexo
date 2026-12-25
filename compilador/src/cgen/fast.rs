@@ -187,6 +187,8 @@ fn look(p: &Program, f: &Func, w: &Counted, late: bool) -> Option<Plan> {
     for k in body.clone().rev() {
         inside[k] = match &f.code[k] { Inst::Jump(t) => inside[*t as usize], Inst::Br(_, a, b) => inside[*a as usize] || inside[*b as usize], Inst::Ret(_) | Inst::Fault(_) => false, _ => inside[k + 1] };
     }
+    // Una llamada pesa más que lo que se ahorraría, y escrita en dos sitios el compilador de C deja de meterla dentro del bucle.
+    if body.clone().any(|k| inside[k] && matches!(f.code[k], Inst::Call(..) | Inst::CallC(..))) { return None; }
     let mut set = HashSet::new();
     for k in body.clone().filter(|k| inside[*k]) { if let Some(d) = f.code[k].dst() { set.insert(d); } }
     if late && !(body.clone().filter(|k| inside[*k]).all(|k| simple(p, f, &inside, k))) { return None; }
