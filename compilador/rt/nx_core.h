@@ -75,8 +75,8 @@ typedef void* nx_ptr; /* de una librería de C; 0 = vacío */
 /* Recurso: número (0 = vacío) y etiqueta. Su destructor es nx_drop_<tipo>(nx_res). */
 typedef struct { nx_i64 id, tag; } nx_res;
 /* Una llamada `async` sin acabar: el principio de su marco. `run` la avanza y dice si se paró; `out` es
-   donde deja el resultado; `drop` suelta lo que tenga y el marco. */
-typedef struct nx_future { nx_bool (*run)(void*); void (*drop)(void*); void* out; } nx_future;
+   donde deja el resultado; `drop` suelta lo que tenga y el marco. `kept`: el marco está dentro de quien la llamó, y no se libera. */
+typedef struct nx_future { nx_bool (*run)(void*); void (*drop)(void*); void* out; nx_bool kept; } nx_future;
 #define NX_VACIO 255 /* etiqueta de un enum cuyo contenido ya se movió: soltarlo no hace nada */
 
 /* ---- Varios hilos: solo en los programas con `executor: migrable` ----
@@ -128,6 +128,8 @@ NX_STATE NX_LOCAL char nx_self; /* su dirección dice qué hilo es */
 #else
 #define NX_LOCAL
 #define NX_ADD(p, n) (*(p) += (n))
+#define NX_READ(p) (*(p))
+#define NX_SWAP_IF(p, old, new) (*(p) = (new), 1)
 #define nx_gate_close() ((void)0)
 #define nx_gate_open() ((void)0)
 #define NX_SELF() ((nx_i64)0)
@@ -417,25 +419,30 @@ static nx_region nx_region_open(nx_u64 at, nx_i64 cap) {
   r = (nx_region)nx_alloc(NX_REGION_HEAD + nx_bytes(cap, 1)); r->cap = (nx_u64)cap; r->used = 0; return r;
 }
 static void nx_region_close(nx_region r) { nx_free(r); }
-static nx_u64 nx_region_left(nx_region r) { return r->used < r->cap ? r->cap - r->used : 0; }
+static nx_u64 nx_region_left(nx_region r) { nx_u64 used = (nx_u64)NX_READ(&r->used); return used < r->cap ? r->cap - used : 0; }
 /* Sitio para `extra` elementos más. Amplía donde está si es lo último repartido; si no, se
-   muda, y el hueco viejo se queda sin usar hasta que la región acabe. */
+   muda, y el hueco viejo se queda sin usar hasta que la región acabe. Dos hilos pueden pedir a
+   la vez, cada uno para su lista: `used` solo crece, y si otro se adelanta se vuelve a mirar. */
 static nx_bool nx_region_room(nx_region r, void** p, nx_i64* c, nx_i64 n, nx_i64 extra, size_t each) {
-  nx_u64 old, at, want[2]; nx_bool last; int i;
+  nx_u64 old, used, at, want[2]; nx_bool last; int i;
   if (*c - n >= extra) return 1;
   if (extra > INT64_MAX - n) return 0;
   old = NX_REGION_ALIGN((nx_u64)*c * each);
-  last = old && (char*)*p + old == (char*)r + NX_REGION_HEAD + r->used;
-  at = last ? r->used - old : r->used;
   want[1] = (nx_u64)(n + extra);
   want[0] = want[1] < 4 ? 4 : want[1];
   if (want[0] < (nx_u64)*c * 2) want[0] = (nx_u64)*c * 2;
-  for (i = 0; i < 2; i++) if (at <= r->cap && want[i] <= (r->cap - at) / each) {
-    char* to = (char*)r + NX_REGION_HEAD + at;
-    if (!last && n) memcpy(to, *p, (size_t)n * each);
-    *p = to; *c = (nx_i64)want[i]; r->used = at + NX_REGION_ALIGN(want[i] * each); return 1;
+  for (;;) {
+    used = (nx_u64)NX_READ(&r->used);
+    last = old && (char*)*p + old == (char*)r + NX_REGION_HEAD + used;
+    at = last ? used - old : used;
+    for (i = 0; i < 2 && !(at <= r->cap && want[i] <= (r->cap - at) / each); i++) {}
+    if (i == 2) return 0;
+    if (NX_SWAP_IF(&r->used, used, at + NX_REGION_ALIGN(want[i] * each))) {
+      char* to = (char*)r + NX_REGION_HEAD + at;
+      if (!last && n) memcpy(to, *p, (size_t)n * each);
+      *p = to; *c = (nx_i64)want[i]; return 1;
+    }
   }
-  return 0;
 }
 static NX_NORETURN NX_COLD void nx_fail_region(nx_u64 at, nx_region r) {
   char b[96]; snprintf(b, sizeof b, "la región está llena: quedan %llu bytes libres", (unsigned long long)nx_region_left(r)); nx_fail(at, b);

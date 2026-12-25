@@ -301,8 +301,9 @@ pub enum Inst {
     MakeList(L, Vec<Opnd>),
     MakeClosure(L, Vec<Arg>),
     MakeGen(L, Vec<Arg>),
-    /// Marco de una función `async` con sus parámetros. No ejecuta nada.
-    MakeFuture(L, F, Vec<Arg>),
+    /// Marco de una función `async` con sus parámetros. No ejecuta nada. El último dato, que pone `frames.rs`: en qué hueco de quien
+    /// la llama va, o que se reserva.
+    MakeFuture(L, F, Vec<Arg>, Option<u32>),
     /// Avanza un futuro hasta que se pare o acabe. El destino, Bool, dice si se paró.
     Poll(L, Place),
     /// Saca el resultado de un futuro que acabó y libera su marco.
@@ -503,7 +504,7 @@ impl Inst {
             Store(_, o) | Cast(_, o, _) | Trunc(_, o, _) | Ret(o) | Yield(o) | Fault(o) | Push(_, o) | OpenRegion(_, o) | Room(_, _, o) | Fetch(_, o) => o.visit(f),
             Keep(a, b) | Slice(_, _, a, b) => { a.visit(f); b.visit(f); }
             Raw(_, _, _, v) | MakeStruct(_, v) | MakeEnum(_, _, v) | MakeList(_, v) => for o in v { o.visit(f); },
-            MakeClosure(_, a) | MakeGen(_, a) | MakeFuture(_, _, a) | Call(_, _, a) | CallExt(_, _, a) | CallC(_, _, a) => for a in a { if let Arg::Val(o) = a { o.visit(f); } },
+            MakeClosure(_, a) | MakeGen(_, a) | MakeFuture(_, _, a, _) | Call(_, _, a) | CallExt(_, _, a) | CallC(_, _, a) => for a in a { if let Arg::Val(o) = a { o.visit(f); } },
             _ => {}
         }
     }
@@ -522,7 +523,7 @@ impl Inst {
             Eq(_, a, b) | Cmp(_, a, b) | Extend(a, b) => { a.visit(f); b.visit(f); }
             Gather(_, v) | Concat(_, v) => for p in v { p.visit(f); },
             MakeStruct(_, v) | MakeEnum(_, _, v) | MakeList(_, v) => for o in v { o.visit(f); },
-            MakeClosure(_, a) | MakeGen(_, a) | MakeFuture(_, _, a) | Call(_, _, a) | CallExt(_, _, a) | CallC(_, _, a) => args(a, f),
+            MakeClosure(_, a) | MakeGen(_, a) | MakeFuture(_, _, a, _) | Call(_, _, a) | CallExt(_, _, a) | CallC(_, _, a) => args(a, f),
             Slice(_, p, a, b) => { p.visit(f); a.visit(f); b.visit(f); }
             Push(p, o) | Room(_, p, o) => { p.visit(f); o.visit(f); }
             Scatter(v, l) => { for p in v { f(p, true); p.indexes(f); } f(&Place::local(*l), false); }

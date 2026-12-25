@@ -1,0 +1,5 @@
+// D12 §5. Un marco no cabe dentro de sí mismo: una función `async` que se llama reserva.
+//! NX-E0412 `no_alloc`
+use std.task
+async fn Cuenta(n: move I64) -> I64 with no_alloc { if n == 0 { return 0; } return 1 + await Cuenta(n - 1); }
+fn Main() { Print(task.Run(Cuenta(3))); }

@@ -219,7 +219,7 @@ impl Split<'_> {
             Left(l, p) => { let p = self.place(&p); Left(l, p) }
             MakeClosure(l, a) => { let a = self.args(a); MakeClosure(l, a) }
             MakeGen(l, a) => { let a = self.args(a); MakeGen(l, a) }
-            MakeFuture(l, f, a) => { let a = self.args(a); MakeFuture(l, f, a) }
+            MakeFuture(l, f, a, c) => { let a = self.args(a); MakeFuture(l, f, a, c) }
             Call(l, f, a) => { let a = self.args(a); Call(l, f, a) }
             CallExt(l, n, a) => { let a = self.args(a); CallExt(l, n, a) }
             CallC(l, n, a) => { let a = self.args(a); CallC(l, n, a) }

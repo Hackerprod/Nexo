@@ -1,0 +1,7 @@
+// D12 §5. De un `dyn` no se sabe cuánto mide el marco de su trabajo: prepararlo reserva, prometa lo que prometa el trait.
+//! NX-E0412 `no_alloc`
+use std.task
+trait Fuente { async fn Dame(self: view) -> I64 with no_alloc; }
+impl Fuente for I64 { async fn Dame(self: view) -> I64 with no_alloc { return self; } }
+async fn Usa(f: view dyn Fuente) -> I64 with no_alloc { return await f.Dame(); }
+fn Main() { Print(task.Run(Usa(1))); }

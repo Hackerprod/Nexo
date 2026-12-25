@@ -110,6 +110,8 @@ pub enum Node {
     /// `Checker::needs`. Al acabar de comprobar las definiciones pasa a ser `Made`.
     Needs(usize),
     Bits(u8),
+    /// Un método de un trait, sin saber de qué tipo: lo que no promete.
+    Asked(usize),
 }
 /// Lo que hace un cuerpo genérico, sin saber sus tipos.
 #[derive(Default, Clone, Debug)]
@@ -168,7 +170,7 @@ pub fn effects_of(c: &mut Checker, locals: &[Local], i: &Inst, to: &mut Vec<Node
         // Avanzar un generador ejecuta su cuerpo.
         Inst::Next(_, p) => { let t = c.place_ty(locals, p); if let Ty::Gen(g, _) = *c.types.get(t) { to.push(Node::Made(g)); } SUSPEND }
         Inst::Yield(_) => SUSPEND,
-        Inst::MakeFuture(..) => ALLOC,
+        Inst::MakeFuture(_, _, _, cell) => if cell.is_some() { 0 } else { ALLOC },
         Inst::Runs(f, waits) => { if let Some(f) = f { to.push(Node::Made(*f)); } (if f.is_some() { 0 } else { ANY }) | if *waits { SUSPEND } else { 0 } }
         Inst::Lock(..) => BLOCK,
         Inst::Drop(p) if let Some(f) = left_open(c, locals, p) => { to.push(Node::Made(f)); 0 }
@@ -199,7 +201,7 @@ pub fn outside(c: &Checker, n: &str, ret: T) -> u8 {
 pub fn left_open(c: &mut Checker, locals: &[Local], p: &Place) -> Option<crate::ir::F> {
     let ([Proj::Field(i)], Ty::Gen(f, _)) = (p.proj.as_slice(), c.types.get(locals[p.base as usize].ty)) else { return None };
     let func = c.funcs[*f as usize].as_ref()?;
-    let mut made = func.code.iter().filter_map(|x| match x { Inst::MakeFuture(l, g, _) if *l == *i => Some(*g), _ if x.dst() == Some(*i) => Some(crate::ir::F::MAX), _ => None });
+    let mut made = func.code.iter().filter_map(|x| match x { Inst::MakeFuture(l, g, ..) if *l == *i => Some(*g), _ if x.dst() == Some(*i) => Some(crate::ir::F::MAX), _ => None });
     let g = made.next()?;
     if made.any(|x| x != g) { return None; }
     c.funcs.get(g as usize)?.as_ref()?.task?.closer
@@ -253,6 +255,7 @@ pub fn doomed(c: &mut Checker, f: &Func) -> Vec<bool> {
 pub fn own_effects(c: &mut Checker, f: &Func, draft: &mut Draft) {
     let mut f = f.clone();
     crate::hooks::prune(c, &mut f);
+    crate::frames::draft(c, &mut f);
     let dead = doomed(c, &f);
     for (k, i) in f.code.iter().enumerate() {
         if dead[k] { continue; }
@@ -313,6 +316,7 @@ impl Effects<'_> {
     fn node(&self, n: Node) -> u8 {
         match n {
             Node::Bits(b) => b,
+            Node::Asked(f) => !mask(self.c.fns[f].decl.with.as_ref()) & ALL,
             Node::Made(f) => self.all.get(f as usize).copied().unwrap_or(0),
             Node::Closure(i) if (self.c.closures[i].func as usize) < self.all.len() => self.all[self.c.closures[i].func as usize],
             Node::Fn(f) if !self.drafts.contains_key(&n) => self.c.instances.get(&(f, vec![])).map_or(0, |i| self.all[*i as usize]),
@@ -325,6 +329,7 @@ impl Effects<'_> {
             Node::Made(f) => self.c.funcs[f as usize].as_ref().map_or(String::new(), |f| quote(&f.name)),
             Node::Fn(f) => format!("`{}{}`", self.c.fns[f].prefix, self.c.fns[f].decl.name.name),
             Node::Closure(_) => "una closure".into(),
+            Node::Asked(f) => format!("`{}.{}`", self.c.traits[self.c.trait_of(f).unwrap()].name, self.c.fns[f].decl.name.name),
             Node::Bits(_) | Node::Needs(_) => "lo que recibe".into(),
         }
     }
@@ -341,6 +346,7 @@ impl Effects<'_> {
         while let Some((n, path)) = queue.pop_front() {
             if !seen.insert(n) { continue; }
             let link = |x: &str| if path.is_empty() { x.to_owned() } else { format!("{path}, que {x}") };
+            if let Node::Asked(_) = n { return format!("espera a {}, y ese trait no lo promete: escríbelo en su firma con `with`", self.name(n)); }
             if let Some(f) = concrete(n) {
                 if let Some((_, why)) = self.c.dispatched(f) { return link(why); }
                 if self.own[f as usize] & b != 0 {
@@ -348,6 +354,9 @@ impl Effects<'_> {
                     let (file, text) = &self.c.files[at.file as usize];
                     let place = if at.end > 0 && !file.starts_with("std/") { format!(" en {file}:{}", crate::diag::position(text, at.start).0) } else { String::new() };
                     let unshares = b == ALLOC && self.c.funcs[f as usize].as_ref().is_some_and(|f| f.code.iter().zip(&f.locs).any(|(i, l)| *l == at && matches!(i, Inst::Unique(_))));
+                    // El marco de un trabajo que no se queda donde se prepara: `frames.rs`.
+                    let frame = self.c.funcs[f as usize].as_ref().filter(|_| b == ALLOC).and_then(|f| f.code.iter().zip(&f.locs).find_map(|(i, l)| if let (Inst::MakeFuture(_, g, _, None), true) = (i, *l == at) { Some(*g) } else { None }));
+                    if let Some(g) = frame { return link(&format!("{FRAMES} {}{place}", self.name(Node::Made(g)))); }
                     return link(&format!("{}{place}", if unshares { UNSHARES } else { does(b) }));
                 }
                 for g in &self.calls[f as usize] { if self.all[*g as usize] & b != 0 {
@@ -486,6 +495,7 @@ pub fn reserves(c: &mut Checker, start: F) -> Vec<Site> {
     out
 }
 
+pub const FRAMES: &str = "reserva el marco de";
 pub const UNSHARES: &str = "abre con `PrepareUnique` algo compartido, que copia si lo tiene alguien más";
 
 pub fn check_effects(c: &mut Checker) -> Vec<Diag> {
@@ -509,7 +519,7 @@ pub fn check_effects(c: &mut Checker) -> Vec<Diag> {
             At::With(m, w) => for n in &w.items {
                 let Some(b) = EACH.into_iter().find(|b| bad & bit(&n.name) & b != 0) else { continue };
                 let code = if n.name == "no_heap_alloc" { "NX-E0416" } else { code(b) };
-                out.push(*c.diag(*m, n.span, code, format!("se promete `{}` y {}", n.name, fx.why(p.who, b))).help(if fx.why(p.who, b).contains(UNSHARES) { "usa `TryEdit`, que lo cambia solo si nadie más lo tiene y si no lo dice".into() } else { format!("quita `{}`, o evita esa parte", n.name) }));
+                out.push(*c.diag(*m, n.span, code, format!("se promete `{}` y {}", n.name, fx.why(p.who, b))).help(if fx.why(p.who, b).contains(FRAMES) { "prepararlo no reserva si se espera o se suelta en la misma función; sí si se devuelve, se guarda dentro de otra cosa, se llama a sí mismo o pasa de 64 KB".into() } else if fx.why(p.who, b).contains(UNSHARES) { "usa `TryEdit`, que lo cambia solo si nadie más lo tiene y si no lo dice".into() } else { format!("quita `{}`, o evita esa parte", n.name) }));
             },
             At::Span(file, s) => out.push(*Diag::new(*file, s.start, s.end, code(first), format!("aquí se exige `{}` y {}", word(first), fx.why(p.who, first))).help(format!("evita esa parte, o quita `{}` de donde se exige", word(first)))),
             At::Op(file, s, op) => out.push(*Diag::new(*file, s.start, s.end, code(first), format!("aquí se exige `{op}({})`, y {} esta función {}", word(first), match *op { "create" => "crear", "copy" => "copiar", _ => "soltar" }, fx.why(p.who, first))).help(match *op {

@@ -1,0 +1,6 @@
+// D12 §5. Devolver un trabajo sí reserva: su marco sale de donde se preparó.
+//! NX-E0412 `no_alloc`
+use std.task
+async fn Hoja() -> I64 { return 1; }
+fn Devuelve() -> Future<I64> with no_alloc { return Hoja(); }
+fn Main() { Print(task.Run(Devuelve())); }

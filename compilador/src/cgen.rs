@@ -124,6 +124,13 @@ fn write(program: &Program, start: Start, online: bool, marks: &[Vec<Mark>]) -> 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Helper { Copy, Drop, Eq, Cmp, Hash, Format }
 
+/// Los huecos para los marcos de las funciones `async` que se quedan en quien las llama.
+fn cells(f: &Func) -> String {
+    let mut all: std::collections::BTreeMap<u32, BTreeSet<F>> = Default::default();
+    for i in &f.code { if let Inst::MakeFuture(_, g, _, Some(k)) = i { all.entry(*k).or_default().insert(*g); } }
+    all.iter().map(|(k, gs)| format!("union{{{}}}u{k};", gs.iter().map(|g| format!("G{g} g{g};")).collect::<String>())).collect()
+}
+
 /// Instrucciones a las que se puede llegar. El resto no se traduce: tras un
 /// `return` puede quedar código cuyos tipos ya no significan nada.
 fn live(code: &[Inst]) -> Vec<bool> {
@@ -629,7 +636,7 @@ impl<'p> Gen<'p> {
                 for (i, local) in self.p.funcs[*func as usize].locals.iter().enumerate().rev() {
                     if !local.is_ref { body += &self.drop(local.ty, &format!("s->l{i}")); }
                 }
-                body + "nx_free(s);"
+                body + if self.p.funcs[*func as usize].task.is_some() { "if(!s->head.kept)nx_free(s);" } else { "nx_free(s);" }
             }
             other => unreachable!("liberación de {other:?}"),
         }
@@ -755,16 +762,20 @@ impl<'p> Gen<'p> {
         for t in &self.p.types {
             if let TyDef::Regional(a) = t && let TyDef::List(e) = self.def(*a) { let _ = writeln!(to.checks, "NX_SAME_SIZE(sizeof({}),{});", self.c(*e), layout(&self.p.types, *e).0); }
         }
-        for (i, f) in self.p.funcs.iter().enumerate() {
-            if f.generator.is_some() {
-                let mut out = format!("struct G{i}{{{}int at;", if f.task.is_some() { "nx_future head;" } else { "" });
-                for (l, local) in f.locals.iter().enumerate() {
-                    let _ = write!(out, "{}{} l{l};", self.c(local.ty), if local.is_ref { "*" } else { "" });
-                }
-                for l in gathered(f) { let _ = write!(out, "{} b{l};", self.c(f.locals[l as usize].ty)); }
-                to.define(format!("G{i}"), out + "};\n");
-            }
+        let mut done = vec![false; self.p.funcs.len()];
+        for i in 0..self.p.funcs.len() { self.frame(i, &mut done, to); }
+    }
+    /// Define el marco de una función después de los que lleva dentro.
+    fn frame(&self, i: usize, done: &mut [bool], to: &mut Pieces) {
+        let f = &self.p.funcs[i];
+        if f.generator.is_none() || std::mem::replace(&mut done[i], true) { return; }
+        for i in &f.code { if let Inst::MakeFuture(_, g, _, Some(_)) = i { self.frame(*g as usize, done, to); } }
+        let mut out = format!("struct G{i}{{{}int at;", if f.task.is_some() { "nx_future head;" } else { "" });
+        for (l, local) in f.locals.iter().enumerate() {
+            let _ = write!(out, "{}{} l{l};", self.c(local.ty), if local.is_ref { "*" } else { "" });
         }
+        for l in gathered(f) { let _ = write!(out, "{} b{l};", self.c(f.locals[l as usize].ty)); }
+        to.define(format!("G{i}"), out + &cells(f) + "};\n");
     }
     /// Define un tipo después de los que contiene por valor.
     fn define(&self, t: T, done: &mut [bool], to: &mut Pieces) {
@@ -895,6 +906,7 @@ impl<'p> Gen<'p> {
                 let _ = write!(out, " {}{} l{i}{zero};", self.c(l.ty), if l.is_ref { "*" } else { "" });
             }
             for l in gathered(func) { let _ = write!(out, " {} b{l};", self.c(func.locals[l as usize].ty)); }
+            out.push_str(&cells(func));
             out.push('\n');
         }
         if calls {
@@ -1248,20 +1260,28 @@ impl<'p> Gen<'p> {
                 let from = if ["net_", "task_"].iter().any(|x| name.starts_with(x)) { format!("nx_here={at};") } else { String::new() };
                 format!("{from}{call}{after}")
             }
-            Inst::MakeFuture(l, f, args) => {
+            Inst::MakeFuture(l, f, args, cell) => {
                 let (d, _) = dest(self, l);
                 let func = &self.p.funcs[*f as usize];
                 let types: Vec<_> = func.locals.iter().map(|l| l.ty).collect();
                 let (list, after) = self.args(args, &types, at);
                 let set: String = list.iter().enumerate().map(|(i, a)| format!("g->l{i}={a};")).collect();
-                format!("{{G{f}* g=(G{f}*)nx_zalloc(sizeof(G{f}));g->head.run={};g->head.drop=e{f};g->head.out=&g->l{};{set}{after}{d}=&g->head;}}", self.fname(*f), func.task.expect("async").result)
+                // Los huecos los prepara quien los usa.
+                let first = func.code.iter().filter_map(|i| if let Inst::MakeFuture(.., k) = i { *k } else { None }).min();
+                let size = first.map_or(format!("sizeof(G{f})"), |k| format!("offsetof(G{f},u{k})"));
+                let new = match cell {
+                    Some(k) => format!("&{}u{k}.g{f};memset(g,0,{});g->head.kept=1", if self.framed { "s->" } else { "" }, size),
+                    None if first.is_some() => format!("(G{f}*)nx_alloc(sizeof(G{f}));memset(g,0,{size})"),
+                    None => format!("(G{f}*)nx_zalloc(sizeof(G{f}))"),
+                };
+                format!("{{G{f}* g={new};g->head.run={};g->head.drop=e{f};g->head.out=&g->l{};{set}{after}{d}=&g->head;}}", self.fname(*f), func.task.expect("async").result)
             }
             Inst::Poll(l, p) => { let (d, _) = dest(self, l); let (p, _) = self.place(p, at); format!("{d}={p}->run({p});") }
             Inst::Finish(l, p) => {
                 let (d, t) = dest(self, l);
                 let (p, _) = self.place(p, at);
                 let take = if matches!(self.def(t), TyDef::Unit) { format!("{d}=0;") } else { format!("{d}=*({}*){p}->out;", self.c(t)) };
-                format!("{take}nx_free({p});{p}=0;")
+                format!("{take}if(!{p}->kept)nx_free({p});{p}=0;")
             }
             Inst::Keep(id, o) => {
                 self.externs.extend(["nx_task_new".into(), "nx_task_keep".into()]);

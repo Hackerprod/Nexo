@@ -15,6 +15,7 @@ pub mod docs;
 pub mod diag;
 pub mod fmt;
 pub mod foreign;
+mod frames;
 mod hooks;
 pub mod interp;
 pub mod ir;

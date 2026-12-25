@@ -582,6 +582,10 @@ impl Checker {
         if self.errors.is_empty() { self.check_dyn_size(); }
         self.promise_traits();
         self.erase_regions();
+        if self.errors.is_empty() && self.funcs.iter().flatten().any(|f| f.task.is_some()) {
+            let types = self.lower_types();
+            crate::frames::settle(self, &types);
+        }
         Ok(())
     }
     /// Por qué una función no se puede ejecutar como prueba, si es así.

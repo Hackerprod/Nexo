@@ -8,7 +8,7 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::fmt::Write;
 use std::sync::{Arc, Mutex};
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering::{Relaxed, Release, SeqCst}, fence};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering::{Relaxed, Release, SeqCst}, fence};
 
 use crate::ir::*;
 use crate::raw::Block;
@@ -58,25 +58,26 @@ pub(crate) enum V {
 
 /// Las cuentas de una región. Los valores viven aparte, pero lo que cabe es lo mismo que en un
 /// ejecutable: mismos tamaños y mismo reparto (`nx_region_room` en `nx_core.h`).
-pub(crate) struct Book { cap: u64, used: Cell<u64> }
+pub(crate) struct Book { cap: u64, used: AtomicU64 }
 pub(crate) struct Room { book: Rc<Book>, at: u64, room: i64 }
 impl Room {
     fn find(&mut self, len: i64, extra: i64, each: u64) -> bool {
         if self.room - len >= extra { return true; }
         let Some(least) = len.checked_add(extra) else { return false };
         let old = (self.room as u64 * each).next_multiple_of(16);
-        let last = old > 0 && self.at + old == self.book.used.get();
-        let at = if last { self.at } else { self.book.used.get() };
-        for want in [least.max(4).max(self.room.saturating_mul(2)), least] {
-            let Some(bytes) = (want as u64).checked_mul(each).filter(|b| at <= self.book.cap && *b <= self.book.cap - at) else { continue };
+        // Dos hilos pueden pedir a la vez, cada uno para su lista: si otro se adelanta, se vuelve a mirar.
+        loop {
+            let used = self.book.used.load(Relaxed);
+            let at = if old > 0 && self.at + old == used { self.at } else { used };
+            let fits = [least.max(4).max(self.room.saturating_mul(2)), least].into_iter().find_map(|want| Some((want, (want as u64).checked_mul(each).filter(|b| at <= self.book.cap && *b <= self.book.cap - at)?)));
+            let Some((want, bytes)) = fits else { return false };
+            if self.book.used.compare_exchange(used, at + bytes.next_multiple_of(16), Relaxed, Relaxed).is_err() { continue; }
             (self.at, self.room) = (at, want);
-            self.book.used.set(at + bytes.next_multiple_of(16));
             return true;
         }
-        false
     }
 }
-impl Book { fn left(&self) -> u64 { self.cap.saturating_sub(self.used.get()) } }
+impl Book { fn left(&self) -> u64 { self.cap.saturating_sub(self.used.load(Relaxed)) } }
 
 /// `busy`: su código está en marcha, así que sus locales no casan con `pc`.
 pub(crate) struct GenFrame { func: F, pc: usize, done: bool, busy: bool, locals: Box<[V]> }
@@ -551,7 +552,7 @@ impl<'p, 'h> Machine<'p, 'h> {
                     let t = self.opnd_type(func, o);
                     let cap = int(&self.val(&f, func, o, t));
                     if cap < 0 { return fail(format!("una región no puede tener {cap} bytes")); }
-                    set!(d, V::Q(Rc::new(Book { cap: cap as u64, used: Cell::new(0) })))
+                    set!(d, V::Q(Rc::new(Book { cap: cap as u64, used: AtomicU64::new(0) })))
                 }
                 Inst::MakeRegional(d, p) => {
                     let V::Q(book) = at!(p) else { unreachable!("región") };
@@ -719,7 +720,7 @@ impl<'p, 'h> Machine<'p, 'h> {
                     for (i, a) in args.iter().enumerate() { locals[i] = self.arg(&f, func, a, target.locals[i].ty)?; }
                     set!(d, V::Gen(Box::new(GenFrame { func: *body, pc: 0, done: false, busy: false, locals })))
                 }
-                Inst::MakeFuture(d, body, args) => {
+                Inst::MakeFuture(d, body, args, _) => {
                     let target = &self.p.funcs[*body as usize];
                     let mut locals: Box<[V]> = target.locals.iter().map(|_| V::Nil).collect();
                     for (i, a) in args.iter().enumerate() { locals[i] = self.arg(&f, func, a, target.locals[i].ty)?; }

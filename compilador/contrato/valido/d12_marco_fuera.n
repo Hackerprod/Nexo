@@ -1,0 +1,30 @@
+// D12 §5. Quien se lleva un trabajo a un sitio que no sabe cuánto mide paga su marco: hace lo mismo, pero reserva.
+//> 55
+//> 3
+//> 7
+//> 9
+//> 4
+//> 5
+use std.task
+
+struct Caja { f: Future<I64>; }
+async fn Hoja(n: move I64) -> I64 with no_alloc { await task.Yield(); return n + 1; }
+fn Devuelve(n: move I64) -> Future<I64> { return Hoja(n); }
+async fn Fib(n: move I64) -> I64 { if n < 2 { return n; } return await Fib(n - 1) + await Fib(n - 2); }
+async fn Par(n: move I64) -> I64 { if n == 0 { return 0; } return await Impar(n - 1); }
+async fn Impar(n: move I64) -> I64 { if n == 0 { return 1; } return await Par(n - 1); }
+async fn Todo() {
+    Print(await Fib(10));
+    Print(await Devuelve(2));
+    let c = Caja(Hoja(6));
+    Print(await move c.f);
+    // Cambia de trabajo con el anterior aún vivo: el hueco de una vuelta no sirve para la siguiente.
+    var f = Hoja(0);
+    for i in 0..<9 { let otro = Hoja(i); f = move otro; }
+    Print(await move f);
+    var fs: List<Future<I64>> = [];
+    for i in 0..<4 { edit fs.Push(Hoja(i)); }
+    Print(fs.Len());
+    Print(await Par(5) + 4);
+}
+fn Main() { task.Run(Todo()); }

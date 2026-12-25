@@ -1,0 +1,10 @@
+// D12 §5. Si el trabajo de una vuelta sigue vivo en la siguiente, no pueden compartir sitio, y hay que reservarlo.
+//! NX-E0412 `no_alloc`
+use std.task
+async fn Hoja(n: move I64) -> I64 { return n; }
+async fn Ultima() -> I64 with no_alloc {
+    var f = Hoja(0);
+    for i in 0..<3 { let otro = Hoja(i); f = move otro; }
+    return await move f;
+}
+fn Main() { Print(task.Run(Ultima())); }

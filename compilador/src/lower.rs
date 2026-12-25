@@ -202,7 +202,7 @@ fn promise(c: &mut Checker, w: &With, who: Node, late: Option<F>, module: usize)
     for (op, items) in &w.ops {
         let w = With { items: items.clone(), ops: vec![], span: w.span };
         match op.name.as_str() {
-            "create" => c.promises.push(Promise { who: Node::Bits(crate::own::ALLOC), mask: crate::own::mask(Some(&w)), at: At::With(module, w) }),
+            // Preparar una función `async` no hace nada, ni reserva: `frames.rs`.
             "cancel" | "drop" => if let Some(id) = late { c.late.entry(id).or_default().push((w, module)); },
             _ => {}
         }
@@ -423,7 +423,7 @@ impl<'c> Lower<'c> {
     }
     /// Emite una llamada, y apunta qué hace con lo que tienen prestado sus argumentos.
     fn emit_call(&mut self, i: Inst, modes: Vec<Mode>, flow: Flow) -> usize {
-        let regions = if let Inst::MakeFuture(_, _, a) = &i { self.regions_of(a) } else { vec![] };
+        let regions = if let Inst::MakeFuture(_, _, a, _) = &i { self.regions_of(a) } else { vec![] };
         let at = self.emit(i);
         self.facts.sent.insert(at, Sent { modes, flow, regions });
         at
@@ -2004,7 +2004,7 @@ impl<'c> Lower<'c> {
         }
         let r = w.tmp(ret);
         let ext = w.c.external(f, targs);
-        let i = match ext { Some(x) => x.call(r, args), None => { let g = w.c.instance(f, targs.to_vec()); if is_async { w.c.closures[id].makes = Some((g, if w.env.open { Node::Fn(f) } else { Node::Made(g) }, params.iter().map(|p| p.1).collect())); Inst::MakeFuture(r, g, args) } else { Inst::Call(r, g, args) } } };
+        let i = match ext { Some(x) => x.call(r, args), None => { let g = w.c.instance(f, targs.to_vec()); if is_async { w.c.closures[id].makes = Some((g, if w.env.open { Node::Fn(f) } else { Node::Made(g) }, params.iter().map(|p| p.1).collect())); Inst::MakeFuture(r, g, args, None) } else { Inst::Call(r, g, args) } } };
         w.emit(i);
         w.emit(Inst::Ret(Opnd::Local(r)));
         let (locals, code, locs) = (w.locals, w.code, w.locs);
@@ -2536,7 +2536,7 @@ impl<'c> Lower<'c> {
             let n = format!("llama a `{}.{}`, y ese trait no lo promete: escríbelo en su firma con `with`", self.c.traits[tr].name, d.name.name);
             let bits = !crate::own::mask(d.with.as_ref());
             let l = self.owned_tmp(ret);
-            if d.is_async { let g = if self.env.open { 0 } else { self.c.dispatch(ts[0], crate::dynamic::What::Work(tr, d.name.name.clone())) }; self.futures.insert(l, (g, Node::Bits(bits & crate::own::ALL))); } else { self.draft.unknown(bits, s, n); }
+            if d.is_async { let g = if self.env.open { 0 } else { self.c.dispatch(ts[0], crate::dynamic::What::Work(tr, d.name.name.clone())) }; self.futures.insert(l, (g, Node::Asked(f))); } else { self.draft.unknown(bits, s, n); }
             self.emit_call(Inst::Call(l, g, out), modes, flow);
             return Ok(self.val(ret, l));
         }
@@ -2547,7 +2547,7 @@ impl<'c> Lower<'c> {
             // Preparar el trabajo no lo hace: cuenta donde se espere o se lance.
             if !d.is_async { self.draft.calls.push((node, s)); }
         }
-        if d.body.is_none() && let Some(tr) = self.c.trait_of(f) {
+        if d.body.is_none() && !d.is_async && let Some(tr) = self.c.trait_of(f) {
             // Lo que cumple el lenguaje: aritmética de números y generadores.
             let l = self.owned_tmp(ret);
             let num = self.c.types.is_num(ts[0]);
@@ -2572,7 +2572,7 @@ impl<'c> Lower<'c> {
             return Ok(self.val(gt, l));
         }
         let l = self.owned_tmp(ret);
-        if d.is_async { if d.body.is_some() { self.futures.insert(l, (id, node)); let ts = sig.params.iter().filter_map(|p| self.c.subst(p.ty, o, &sol)).collect(); self.carries.insert(l, ts); } self.emit_call(Inst::MakeFuture(l, id, out), modes, flow); return Ok(self.val(ret, l)); }
+        if d.is_async { if d.body.is_some() { self.futures.insert(l, (id, node)); let ts = sig.params.iter().filter_map(|p| self.c.subst(p.ty, o, &sol)).collect(); self.carries.insert(l, ts); } else { self.futures.insert(l, (0, Node::Asked(f))); } self.emit_call(Inst::MakeFuture(l, id, out, None), modes, flow); return Ok(self.val(ret, l)); }
         self.emit_call(Inst::Call(l, id, out), modes, flow);
         Ok(self.val(ret, l))
     }
