@@ -153,6 +153,7 @@ fn text_externals_match() {
         for name in ["text_byte_len", "text_to_bytes"] { calls.push((name, vec![s(text)])); }
         for at in -1..=text.len() as i64 + 1 {
             calls.push(("text_byte_at", vec![s(text), Ext::Int(at)]));
+            calls.push(("text_word_at", vec![s(text), Ext::Int(at)]));
             calls.push(("text_slice", vec![s(text), Ext::Int(1), Ext::Int(at)]));
             calls.push(("text_slice", vec![s(text), Ext::Int(at), Ext::Int(text.len() as i64)]));
             for byte in [0, 10, 97, 195, 300, -1] { calls.push(("text_find_byte", vec![s(text), Ext::Int(byte), Ext::Int(at)])); }
@@ -161,6 +162,10 @@ fn text_externals_match() {
         calls.push(("text_room", vec![s(text), Ext::Int(n as i64 * 100 - 5)]));
         // Entero, y sin su primer byte: a menudo ya no es UTF-8.
         for from in [0, 1] { calls.push(("text_add_bytes", vec![s("ya "), Ext::Bytes(text.bytes().skip(from).collect())])); }
+    }
+    for (n, x) in [0, 1, 2, 3, 255, 256, 1 << 31, 1 << 32, 0x0123_4567_89AB_CDEF, i64::MAX, i64::MIN, -1, -2].into_iter().enumerate() {
+        for name in ["u64_leading", "u64_trailing"] { calls.push((name, vec![Ext::Int(x)])); }
+        for y in [0, 1, x, -1, i64::MIN, 0x7654_3210 << n] { calls.push(("u64_high", vec![Ext::Int(x), Ext::Int(y)])); }
     }
     for x in [0.0, -0.0, 0.1, -2.5, 5e-324, f64::MAX, f64::INFINITY] {
         calls.push(("f64_bits", vec![Ext::Float(x)]));

@@ -22,8 +22,8 @@
 // 1 si deja un nombre en `out`, 0 al final. También da `.` y `..`.
 @extern("dir_next") fn RawNext(dir: view RawDir, out: edit Bytes) -> I64;
 
-// Lo que se lee de una vez, como mucho, al leer un texto.
-const piece: I64 = comptime 1048576;
+// Lo que se lee de una vez, como mucho, al leer un texto: cabe en la memoria rápida del procesador, donde se comprueba y se copia.
+const piece: I64 = comptime 65536;
 
 // Un texto con un carácter nulo no es ninguna ruta: vacío, el sistema dice que no vale.
 fn Checked(path: view String) -> String {

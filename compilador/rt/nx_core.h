@@ -444,6 +444,15 @@ NX_INLINE nx_str nx_str_short(const char* p, nx_i64 n) { /* n <= NX_SHORT */
   w.w[2] |= (nx_u64)(128 | n) << 56;
   memcpy(&r, &w, sizeof r); return r;
 }
+/* Lo mismo cuando se pueden leer 24 bytes desde `p`: se leen todos y se borran los que sobran, sin mirar cuántos son. Cuántos son cambia de un
+   trozo a otro, y no se puede acertar. */
+NX_INLINE nx_str nx_str_short_in(const char* p, nx_i64 n) {
+  static const uint8_t keep[48] = {255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255,255};
+  nx_str r; nx_str_words w; const uint8_t* m = keep + 24 - n;
+  w.w[0] = nx_load8(p) & nx_load8(m); w.w[1] = nx_load8(p + 8) & nx_load8(m + 8);
+  w.w[2] = (nx_load8(p + 16) & nx_load8(m + 16)) | (nx_u64)(128 | n) << 56;
+  memcpy(&r, &w, sizeof r); return r;
+}
 static nx_strbuf* nx_strbuf_new(nx_i64 cap) {
   nx_strbuf* b = (nx_strbuf*)nx_alloc(offsetof(nx_strbuf, data) + nx_bytes(cap, 1));
   b->rc = 1; b->used = 0; b->cap = cap; return b;
@@ -460,7 +469,7 @@ NX_INLINE void nx_str_drop(nx_str* s) { if ((intptr_t)s->b > 0 && NX_LEAVE(s->b-
 /* Un trozo corto se copia: así no retiene el texto del que sale, ni hay que contar que lo mira. */
 NX_INLINE nx_str nx_str_slice(const nx_str* s, nx_i64 from, nx_i64 len) {
   nx_str r;
-  if (len <= NX_SHORT) return nx_str_short(nx_str_p(s) + from, len);
+  if (len <= NX_SHORT) return from <= nx_str_n(s) - 24 ? nx_str_short_in(nx_str_p(s) + from, len) : nx_str_short(nx_str_p(s) + from, len);
   r.p = s->p + from; r.n = len; r.b = s->b; if (r.b) NX_HOLD(r.b->rc); return r;
 }
 static char* nx_str_cz(const nx_str* s) { nx_i64 n = nx_str_n(s); char* z = (char*)nx_alloc((size_t)n + 1); memcpy(z, nx_str_p(s), (size_t)n); z[n] = 0; return z; }

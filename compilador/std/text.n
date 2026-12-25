@@ -100,60 +100,139 @@ pub fn FromBytes(bytes: view List<I64>) -> Result<String, I64> with no_block, no
 
 // Lo mismo que `parse.F64`.
 pub fn ToF64(s: view String) -> Result<F64, I64> with no_block, no_suspend, no_io {
-    let sign = if ByteAt(s, 0) == 45 then 1 else 0;
-    // Hasta 19 cifras caben en `digits`; de las demás solo cuenta cuántas son y si alguna no es cero.
-    var digits: U64 = 0;
-    var used = 0;
-    var exponent = 0;
-    var more = false;
-    var at = sign;
-    var point = -1;
-    var byte = ByteAt(s, at);
-    while (byte >= 48 and byte <= 57) or (byte == 46 and point < 0 and at > sign) {
-        if byte == 46 {
-            point = at;
-        } else {
-            if used < 19 {
-                digits = digits.WrappingMul(10).WrappingAdd((byte - 48).WrappingU64());
-                if digits > 0 { used += 1; }
-                if point >= 0 { exponent -= 1; }
-            } else {
-                more = more or byte > 48;
-                if point < 0 { exponent += 1; }
-            }
-        }
-        at += 1;
-        byte = ByteAt(s, at);
+    let d = DecimalAt(s, 0);
+    if d.end != s.ByteLen() { return Err(-9101); }
+    let x = ValueOf(s, 0, d);
+    if BitsOf(x) == infinite { return Err(-9102); }
+    return Ok(if d.negative then -x else x);
+}
+
+// Un número que hay en medio de un texto: para quien lee un formato propio sin cortarlo antes.
+@derive(Format)
+pub struct Number {
+    pub Value: F64;
+    // Si no lleva decimales ni exponente y cabe en un I64.
+    pub Int: Option<I64>;
+    // El byte que le sigue.
+    pub End: I64;
+}
+// El número que empieza en el byte `at`, escrito como `-12`, `12.5` o `1.5e3`: `text.NumberAt("x=12.5;", 2)`. Llega hasta donde
+// deja de ser un número. Err(-9101) si ahí no hay uno o está a medias, como `5.`, y Err(-9102) si no cabe en un F64.
+pub fn NumberAt(s: view String, at: view I64) -> Result<Number, I64> with no_block, no_suspend, no_io {
+    let d = DecimalAt(s, at);
+    if d.end < 0 { return Err(-9101); }
+    if d.whole and not d.more and d.digits <= 9223372036854775807 {
+        let n = d.digits.WrappingI64();
+        let int = if d.negative then -n else n;
+        return Ok(Number(if d.negative then -F64(n) else F64(n), Some(int), d.end));
     }
-    if at == sign or at == point + 1 { return Err(-9101); }
+    let x = ValueOf(s, at, d);
+    if BitsOf(x) == infinite { return Err(-9102); }
+    let lowest = d.whole and d.negative and not d.more and d.digits == 9223372036854775808;
+    return Ok(Number(if d.negative then -x else x, if lowest then Some(-9223372036854775808) else None, d.end));
+}
+
+// Lo escrito: `digits * 10^exponent`, y dónde acaba, o -1 si no es un número. `more`: detrás de `digits` hay más cifras y alguna
+// no es cero. `whole`: sin punto ni exponente.
+struct Decimal { digits: U64; exponent: I64; end: I64; more: Bool; negative: Bool; whole: Bool; }
+
+fn DecimalAt(s: view String, from: view I64) -> Decimal {
+    let negative = ByteAt(s, from) == 45;
+    let start = if negative then from + 1 else from;
+    var digits: U64 = 0;
+    var at = start;
+    var word = WordAt(s, at);
+    var run = DigitRun(word);
+    while run == 8 {
+        digits = digits.WrappingMul(100000000).WrappingAdd(EightDigits(word));
+        at += 8;
+        word = WordAt(s, at);
+        run = DigitRun(word);
+    }
+    digits = digits.WrappingMul(tens[run]).WrappingAdd(FewDigits(word, run));
+    at += run;
+    var count = at - start;
+    if count == 0 { return NoDecimal(); }
+    var exponent = 0;
+    var whole = true;
+    if ByteAt(s, at) == 46 {
+        at += 1;
+        let point = at;
+        word = WordAt(s, at);
+        run = DigitRun(word);
+        while run == 8 {
+            digits = digits.WrappingMul(100000000).WrappingAdd(EightDigits(word));
+            at += 8;
+            word = WordAt(s, at);
+            run = DigitRun(word);
+        }
+        digits = digits.WrappingMul(tens[run]).WrappingAdd(FewDigits(word, run));
+        at += run;
+        if at == point { return NoDecimal(); }
+        whole = false;
+        exponent = point - at;
+        count -= exponent;
+    }
+    var more = false;
+    if count > 19 {
+        // No caben todas, salvo que las primeras sean ceros.
+        let first = FirstDigits(s, start, at);
+        digits = first.digits;
+        exponent = first.exponent;
+        more = first.more;
+    }
+    let byte = ByteAt(s, at);
     if byte == 101 or byte == 69 {
+        whole = false;
         at += 1;
         let minus = ByteAt(s, at) == 45;
         if minus or ByteAt(s, at) == 43 { at += 1; }
         let first = at;
         var written = 0;
-        byte = ByteAt(s, at);
-        while byte >= 48 and byte <= 57 {
-            if written < 10000000000000000 { written = written * 10 + byte - 48; }
+        var digit = ByteAt(s, at).WrappingSub(48).WrappingU64();
+        while digit <= 9 {
+            if written < 10000000000000000 { written = written * 10 + digit.WrappingI64(); }
             at += 1;
-            byte = ByteAt(s, at);
+            digit = ByteAt(s, at).WrappingSub(48).WrappingU64();
         }
-        if at == first { return Err(-9101); }
+        if at == first { return NoDecimal(); }
         exponent += if minus then -written else written;
     }
-    if at < s.ByteLen() { return Err(-9101); }
-    var x = 0.0;
-    if digits > 0 and exponent >= -342 {
-        if exponent > 308 { return Err(-9102); }
-        if not more and digits <= 9007199254740992 and exponent >= -22 and exponent <= 22 {
-            // Los dos números son exactos, así que la división o el producto ya dan el más cercano.
-            x = if exponent < 0 then F64(digits) / exactPowers[-exponent] else F64(digits) * exactPowers[exponent];
+    return Decimal(digits, exponent, at, more, negative, whole);
+}
+fn NoDecimal() -> Decimal { return Decimal(0, 0, -1, false, false, false); }
+
+// Las primeras 19 cifras que cuentan de las que hay de `start` a `end`, con un punto o sin él.
+fn FirstDigits(s: view String, start: view I64, end: view I64) -> Decimal {
+    var digits: U64 = 0;
+    var used = 0;
+    var exponent = 0;
+    var more = false;
+    var point = false;
+    for at in start..<end {
+        let byte = ByteAt(s, at);
+        if byte == 46 { point = true; continue; }
+        if used < 19 {
+            digits = digits.WrappingMul(10).WrappingAdd((byte - 48).WrappingU64());
+            if digits > 0 { used += 1; }
+            if point { exponent -= 1; }
         } else {
-            x = Nearest(s, digits, exponent, more);
-            if BitsOf(x) == infinite { return Err(-9102); }
+            more = more or byte > 48;
+            if not point { exponent += 1; }
         }
     }
-    return Ok(if sign == 1 then -x else x);
+    return Decimal(digits, exponent, end, more, false, false);
+}
+
+// El decimal más cercano a lo que hay escrito en `from`, sin el signo. Infinito si no cabe.
+fn ValueOf(s: view String, from: view I64, d: view Decimal) -> F64 {
+    if d.digits == 0 or d.exponent < -342 { return 0.0; }
+    if not d.more and d.digits <= 9007199254740992 and d.exponent >= -22 and d.exponent <= 22 {
+        // Los dos números son exactos, así que la división o el producto ya dan el más cercano.
+        return if d.exponent < 0 then F64(d.digits) / exactPowers[-d.exponent] else F64(d.digits) * exactPowers[d.exponent];
+    }
+    if d.exponent > 308 { return OfBits(infinite); }
+    return Nearest(s, from, d);
 }
 
 // Un número de 128 bits.
@@ -165,25 +244,15 @@ fn TimesWide(a: view U64, b: view Wide) -> Wide {
     let low = top.Low.WrappingAdd(Times(a, b.Low).High);
     return Wide(if low < top.Low then top.High.WrappingAdd(1) else top.High, low);
 }
-fn LeadingZeros(x: view U64) -> I64 {
-    var n = 0;
-    var rest = x;
-    if rest < 4294967296 { n += 32; rest = rest.ShiftLeft(32); }
-    if rest < 281474976710656 { n += 16; rest = rest.ShiftLeft(16); }
-    if rest < 72057594037927936 { n += 8; rest = rest.ShiftLeft(8); }
-    if rest < 1152921504606846976 { n += 4; rest = rest.ShiftLeft(4); }
-    if rest < 4611686018427387904 { n += 2; rest = rest.ShiftLeft(2); }
-    return if rest < 9223372036854775808 then n + 1 else n;
-}
-
-// El decimal más cercano a `digits * 10^exponent`, con `exponent` de -342 a 308. Con `more` hay cifras detrás de `digits`.
+// El decimal más cercano a `digits * 10^exponent`, con `exponent` de -342 a 308.
 // Se multiplica con 128 bits, que casi siempre bastan; si queda justo en medio de dos, se decide con todas las cifras.
-fn Nearest(s: view String, digits: view U64, exponent: view I64, more: view Bool) -> F64 {
+fn Nearest(s: view String, from: view I64, d: view Decimal) -> F64 {
+    let exponent = d.exponent;
     let step = (exponent + 364) / 28;
-    let zeros = LeadingZeros(digits);
+    let zeros = LeadingZeros(d.digits);
     var power = TimesWide(smallPowers[(exponent + 364) % 28], Wide(bigPowers[step * 2], bigPowers[step * 2 + 1]));
     if power.High < 9223372036854775808 { power = Twice(power); }
-    var product = TimesWide(digits.ShiftLeft(zeros), power);
+    var product = TimesWide(d.digits.ShiftLeft(zeros), power);
     // El bit más alto vale 2^top.
     var top = 63 - zeros + Shifted(exponent * 217706, 16);
     if product.High < 9223372036854775808 { product = Twice(product); } else { top += 1; }
@@ -191,15 +260,17 @@ fn Nearest(s: view String, digits: view U64, exponent: view I64, more: view Bool
     // De los 64 bits de arriba se quedan 53, o menos si el número es de los más pequeños.
     let small = top < -1022;
     let drop = if small then 11 - 1022 - top else 11;
-    if drop > 64 { return 0.0; }
+    // Por debajo de la mitad del más pequeño es cero. Justo debajo, lo que falta puede hacer que pase de ella.
+    if drop > 65 { return 0.0; }
+    if drop == 65 { return OfBits(if AboveHalf(Cut(s, from, d.end), 0, -1075) then 1 else 0); }
     let whole = if drop == 64 then U64(0) else product.High.ShiftRight(drop);
     let half = U64(1).ShiftLeft(drop - 1);
     let rest = if drop == 64 then product.High else product.High.BitAnd(half.WrappingMul(2) - 1);
     // El producto nunca se pasa: le faltan menos de 16 unidades de la parte baja o, si había más cifras, una de la última.
     var up = rest >= half;
     let gap = half.WrappingSub(rest);
-    let near = if up then gap == 0 and product.Low == 0 else if more then gap <= U64(1).ShiftLeft(zeros + 1) + 1 else gap == 1 and product.Low >= 18446744073709551600;
-    if near { up = AboveHalf(s, whole, if small then -1075 else top - 53); }
+    let near = if up then gap == 0 and product.Low == 0 else if d.more then gap <= U64(1).ShiftLeft(zeros + 1) + 1 else gap == 1 and product.Low >= 18446744073709551600;
+    if near { up = AboveHalf(Cut(s, from, d.end), whole, if small then -1075 else top - 53); }
     let bits = if small then whole else U64(top + 1022).ShiftLeft(52).WrappingAdd(whole);
     return OfBits(if up then bits + 1 else bits);
 }
@@ -294,13 +365,6 @@ fn ExactPowers() -> List<F64> {
     return out;
 }
 const exactPowers: List<F64> = comptime ExactPowers();
-// Lo mismo hasta 10^17, como enteros.
-fn Tens() -> List<U64> {
-    var out: List<U64> = [1];
-    for i in 0..<17 { Push(edit out, out[i] * 10); }
-    return out;
-}
-const tens: List<U64> = comptime Tens();
 // Los 128 bits de arriba de 10^-364, 10^-336… hasta 10^308, de dos en dos, y los 64 de 1, 10… hasta 10^27, que son todos.
 const bigPowers: List<U64> = comptime [
     16262394054163123565, 9374414189585624097, 16420821625123739831, 18238200953240460069, 16580792590934885855,

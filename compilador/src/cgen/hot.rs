@@ -271,6 +271,8 @@ impl Gen<'_> {
             Some(c) => { let r = self.p.funcs[self.func as usize].ret; let o = if c.apart { format!("z[{}]", self.p.funcs[self.func as usize].locals.len()) } else { "o".into() }; format!("{{*({}*){o}={v};return;}}", self.c(r)) }
         }
     }
+    /// ¿Puede parar a mitad de `f` para seguir en otra?
+    pub(super) fn stops(&self, f: F) -> bool { self.hot.as_ref().is_some_and(|h| h.heads.contains_key(&f) || h.calls.contains_key(&f)) }
     pub(super) fn turns(&self, f: F) -> bool { self.hot.as_ref().is_some_and(|h| h.heads.contains_key(&f)) }
     /// Al empezar una vuelta: si ya hay otra función, se sigue en ella con los locales de esta. Si se está cambiando algo, se espera.
     /// Solo después de haber leído, escrito o esperado (`nx_did`): así un bucle que casi siempre calcula sigue siendo del compilador de C.

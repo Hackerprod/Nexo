@@ -16,6 +16,7 @@ mod foreign;
 mod alive;
 pub mod hot;
 mod lent;
+mod texts;
 mod python;
 mod raw;
 pub mod units;
@@ -254,6 +255,9 @@ struct Gen<'p> {
     postponed: Vec<Option<usize>>,
     /// Listas que solo apuntan a los elementos de otra (`lent.rs`).
     lent: HashSet<L>,
+    /// Los textos que no cambian (`texts.rs`): en cada función, y los de la que se escribe.
+    steady: Vec<Vec<bool>>,
+    texts: BTreeSet<L>,
     /// Si los bucles que cuentan llevan delante su copia rápida (`fast.rs`), y la que se escribe ahora: sus listas a mano y sus etiquetas.
     quick: bool,
     near: Vec<(fast::Place2, String)>,
@@ -331,7 +335,7 @@ impl<'p> Gen<'p> {
         let mut g = Self {
             p, names: vec![], wanted: HashSet::new(), pending: vec![], externs: BTreeSet::new(),
             strings: vec![], string_ids: HashMap::new(), tables: HashSet::new(), lines: vec![], library: crate::stdlib::library(p), from: "nx_caller",
-            o: String::new(), func: 0, framed: false, postponed: vec![], lent: HashSet::new(), quick: false, near: vec![], copied: None, waiting: vec![], marks: &[], hot: None, copies: None, roots: None,
+            o: String::new(), func: 0, framed: false, postponed: vec![], lent: HashSet::new(), steady: vec![], texts: BTreeSet::new(), quick: false, near: vec![], copied: None, waiting: vec![], marks: &[], hot: None, copies: None, roots: None,
         };
         let mut used = HashSet::new();
         for t in 0..p.types.len() {
@@ -936,6 +940,12 @@ impl<'p> Gen<'p> {
         self.postponed = if self.framed { vec![None; func.code.len()] } else { postponed(self.p, func, &targets) };
         // Al comprobar los costes, cada copia que se cuenta tiene que hacerse.
         self.lent = if self.marks.is_empty() { lent::lent(self.p, func, &targets, &|g| self.hot.as_ref().is_some_and(|h| h.long(g))) } else { HashSet::new() };
+        self.texts.clear();
+        if self.quick && self.marks.is_empty() && !self.framed && !self.copies.is_some_and(|c| c.contains_key(&f)) && !self.stops(f) {
+            if self.steady.is_empty() { self.steady = texts::steady(self.p); }
+            let used = |l: L| func.code.iter().zip(&live).any(|(ins, live)| *live && matches!(ins, Inst::CallExt(_, name, args) if texts::direct(name).is_some() && args.first() == Some(&Arg::Ref(Place::local(l)))));
+            self.texts = (0..func.params).filter(|l| self.steady[f as usize][*l as usize] && used(*l)).collect();
+        }
         out.push_str("{\n");
         let whole = self.copies.and_then(|c| c.get(&f)).and_then(|c| c.into.as_ref());
         // A una copia se entra por en medio.
@@ -976,6 +986,7 @@ impl<'p> Gen<'p> {
             for i in whole.into_iter().flatten() { let _ = write!(out, "case {}:goto B{i};", -2 - *i as i64); }
             out.push_str("default:return 0;}\n");
         }
+        for l in &self.texts { let _ = writeln!(out, " const char* const t{l}=nx_str_p(l{l});const nx_i64 m{l}=nx_str_n(l{l});"); }
         let mut skip = 0;
         for (i, ins) in func.code.iter().enumerate() {
             if !live[i] || i < skip { continue; }
@@ -1315,6 +1326,11 @@ impl<'p> Gen<'p> {
             Inst::CallExt(l, name, args) => {
                 let (d, t) = dest(self, l);
                 self.externs.insert(format!("nx_{name}"));
+                if let Some(Arg::Ref(q)) = args.first() && q.proj.is_empty() && self.texts.contains(&q.base) && let Some(to) = texts::direct(name) {
+                    let (rest, _) = self.args(&args[1..], &[], at);
+                    if rest.is_empty() { return self.o.push_str(&format!("{d}=m{};", q.base)); }
+                    return self.o.push_str(&format!("{d}={to}(t{0},m{0},{1});", q.base, rest.join(",")));
+                }
                 if name.starts_with("task_") { self.externs.insert("nx_task_new".into()); }
                 let (list, after) = self.args(args, &[], at);
                 let call = format!("nx_{name}({});", list.join(","));

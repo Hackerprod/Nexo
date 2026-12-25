@@ -94,8 +94,9 @@ static inline int nx_utf8_step(const unsigned char *p, int64_t left) {
 static inline bool nx_utf8_valid(const char *p, int64_t n) {
     int64_t at = 0;
     while (at < n) {
-        /* Lo normal es que casi todo sea ASCII: de ocho en ocho. */
-        uint64_t eight;
+        /* Lo normal es que casi todo sea ASCII: de 32 en 32, y luego de ocho en ocho. */
+        uint64_t eight, all[4];
+        while (at + 32 <= n && (memcpy(all, p + at, 32), !((all[0] | all[1] | all[2] | all[3]) & 0x8080808080808080u))) at += 32;
         while (at + 8 <= n && (memcpy(&eight, p + at, 8), !(eight & 0x8080808080808080u))) at += 8;
         if (at == n) break;
         int step = nx_utf8_step((const unsigned char *)p + at, n - at);
@@ -168,15 +169,21 @@ static inline bool nx_boundary(const nx_str *s, int64_t at) {
     return at == 0 || at == n || (at > 0 && at < n && (nx_str_p(s)[at] & 0xC0) != 0x80);
 }
 static inline int64_t nx_text_byte_len(const nx_str *s) { return nx_str_n(s); }
-static inline int64_t nx_text_byte_at(const nx_str *s, int64_t at) {
-    return (uint64_t)at < (uint64_t)nx_str_n(s) ? (unsigned char)nx_str_p(s)[at] : -1;
+NX_INLINE int64_t nx_byte_at(const char *p, int64_t n, int64_t at) { return (uint64_t)at < (uint64_t)n ? (unsigned char)p[at] : -1; }
+static inline int64_t nx_text_byte_at(const nx_str *s, int64_t at) { return nx_byte_at(nx_str_p(s), nx_str_n(s), at); }
+/* Ocho bytes seguidos como un número, con el primero abajo. Los que caen fuera son ceros. */
+NX_INLINE uint64_t nx_word_at(const char *p, int64_t n, int64_t at) {
+    uint64_t v = 0;
+    if (at >= 0 && at <= n - 8) return nx_load8(p + at);
+    if (at >= 0 && at < n) memcpy(&v, p + at, (size_t)(n - at));
+    return v;
 }
-static inline int64_t nx_text_find_byte(const nx_str *s, int64_t byte, int64_t from) {
-    const char *p = nx_str_p(s);
-    int64_t n = nx_str_n(s);
+static inline uint64_t nx_text_word_at(const nx_str *s, int64_t at) { return nx_word_at(nx_str_p(s), nx_str_n(s), at); }
+NX_INLINE int64_t nx_find_byte(const char *p, int64_t n, int64_t byte, int64_t from) {
     const char *hit = byte >= 0 && byte < 256 && from >= 0 && from < n ? (const char *)memchr(p + from, (int)byte, (size_t)(n - from)) : NULL;
     return hit ? hit - p : -1;
 }
+static inline int64_t nx_text_find_byte(const nx_str *s, int64_t byte, int64_t from) { return nx_find_byte(nx_str_p(s), nx_str_n(s), byte, from); }
 static inline nx_str nx_text_slice(const nx_str *s, int64_t start, int64_t end) {
     if (start == 0 && end == nx_str_n(s)) return nx_str_copy(s);
     if (start < 0 || end < start || !nx_boundary(s, start) || !nx_boundary(s, end)) return nx_str_lit("");
@@ -243,6 +250,16 @@ static inline bool nx_text_add_bytes(nx_str *out, nx_part bytes) {
 
 static inline uint64_t nx_f64_bits(double x) { uint64_t bits; memcpy(&bits, &x, 8); return bits; }
 static inline double nx_f64_of_bits(uint64_t bits) { double x; memcpy(&x, &bits, 8); return x; }
+/* Los 64 bits de arriba de un producto, y cuántos ceros tiene un número por arriba y por abajo: 64 si es cero. */
+#if defined(_MSC_VER) && !defined(__clang__)
+static inline uint64_t nx_u64_high(uint64_t a, uint64_t b) { return __umulh(a, b); }
+static inline int64_t nx_u64_leading(uint64_t x) { unsigned long i; return _BitScanReverse64(&i, x) ? 63 - (int64_t)i : 64; }
+static inline int64_t nx_u64_trailing(uint64_t x) { unsigned long i; return _BitScanForward64(&i, x) ? (int64_t)i : 64; }
+#else
+static inline uint64_t nx_u64_high(uint64_t a, uint64_t b) { return (uint64_t)((unsigned __int128)a * b >> 64); }
+static inline int64_t nx_u64_leading(uint64_t x) { return x ? __builtin_clzll(x) : 64; }
+static inline int64_t nx_u64_trailing(uint64_t x) { return x ? __builtin_ctzll(x) : 64; }
+#endif
 static inline double nx_math_sqrt(double x) { return sqrt(x); }
 
 /* ---- Sistema: lo único que cambia entre Windows y el resto ---- */

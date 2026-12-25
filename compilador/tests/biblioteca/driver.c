@@ -98,6 +98,10 @@ static int nx_program(void) {
         if (0) {}
         CASE(text_byte_len) INT(nx_text_byte_len(S(0)));
         CASE(text_byte_at) INT(nx_text_byte_at(S(0), a[1].i));
+        CASE(text_word_at) INT((int64_t)nx_text_word_at(S(0), a[1].i));
+        CASE(u64_high) INT((int64_t)nx_u64_high((uint64_t)a[0].i, (uint64_t)a[1].i));
+        CASE(u64_leading) INT(nx_u64_leading((uint64_t)a[0].i));
+        CASE(u64_trailing) INT(nx_u64_trailing((uint64_t)a[0].i));
         CASE(text_slice) STR(nx_text_slice(S(0), a[1].i, a[2].i));
         CASE(text_find_byte) INT(nx_text_find_byte(S(0), a[1].i, a[2].i));
         CASE(text_room) nx_text_room(S(0), a[1].i);

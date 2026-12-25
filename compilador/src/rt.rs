@@ -93,6 +93,14 @@ externs! {
         let at = usize::try_from(i(a, 1)).ok();
         Ext::Int(at.and_then(|at| s(a, 0).as_bytes().get(at)).map_or(-1, |b| i64::from(*b)))
     };
+    // Ocho bytes como un número, con el primero abajo. Los que caen fuera son ceros.
+    "text_word_at" => |a, _| {
+        let mut word = [0; 8];
+        let rest = usize::try_from(i(a, 1)).ok().and_then(|at| s(a, 0).as_bytes().get(at..)).unwrap_or(&[]);
+        let n = rest.len().min(8);
+        word[..n].copy_from_slice(&rest[..n]);
+        Ext::Int(i64::from_le_bytes(word))
+    };
     "text_find_byte" => |a, _| {
         let from = usize::try_from(i(a, 2)).unwrap_or(usize::MAX);
         let hit = s(a, 0).as_bytes().get(from..).and_then(|rest| rest.iter().position(|b| i64::from(*b) == i(a, 1)));
@@ -124,6 +132,9 @@ externs! {
     // Números.
     "f64_bits" => |a, _| Ext::Int(f(a, 0).to_bits() as i64);
     "f64_of_bits" => |a, _| Ext::Float(f64::from_bits(i(a, 0) as u64));
+    "u64_high" => |a, _| Ext::Int((u128::from(i(a, 0) as u64) * u128::from(i(a, 1) as u64) >> 64) as i64);
+    "u64_leading" => |a, _| Ext::Int(i64::from((i(a, 0) as u64).leading_zeros()));
+    "u64_trailing" => |a, _| Ext::Int(i64::from((i(a, 0) as u64).trailing_zeros()));
     "math_sqrt" => |a, _| Ext::Float(f(a, 0).sqrt());
     // Errores.
     "app_last" => |_, h| Ext::Int(h.tasks.last.0);

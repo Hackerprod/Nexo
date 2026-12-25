@@ -34,6 +34,10 @@ fn Whole(size: view U64, up: view Bool) -> F64 {
     return OfBits(if up and whole < size then whole + one.ShiftLeft(below) else whole);
 }
 
+// Los 64 bits con que se guarda un decimal, y la vuelta: para calcular una suma de control o escribirlo en un formato binario.
+pub fn Bits(x: view F64) -> U64 with no_alloc, no_block, no_suspend, no_io { return BitsOf(x); }
+pub fn FromBits(bits: view U64) -> F64 with no_alloc, no_block, no_suspend, no_io { return OfBits(bits); }
+
 @extern("math_sqrt") pub fn Sqrt(x: view F64) -> F64 with no_alloc, no_block, no_suspend, no_io;
 
 pub fn Exp(x: view F64) -> F64 with no_alloc, no_block, no_suspend, no_io { return Raise(x, 0.0); }

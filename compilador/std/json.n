@@ -581,11 +581,11 @@ pub fn EncodePretty<T: JsonEncode>(value: view T) -> Result<String, I64> with un
 // Lee un documento completo. Falla con -9401 si está mal escrito; `app.Report` dice dónde.
 // Un número sin decimales que cabe en I64 es Int; los demás, Float.
 pub fn Parse(text: view String) -> Result<Json, I64> with no_block, no_suspend {
-    var p = Parser(text, text.ByteLen(), 0);
-    let value = edit p.Value(0)?;
-    edit p.Space();
-    if p.at < p.size {
-        return Err(p.Fail("sobra texto"));
+    var at = 0;
+    let value = ReadValue(text, edit at, 0)?;
+    SkipSpace(text, edit at);
+    if at < text.ByteLen() {
+        return Err(FailAt(text, at, "sobra texto"));
     }
     return Ok(move value);
 }
@@ -771,301 +771,316 @@ fn Quote(text: view String, out: edit String) {
     edit out.Append("\"");
     var start = 0;
     let size = text.ByteLen();
-    for i in 0..<size {
-        let b = ByteAt(text, i);
-        if b < 32 or b == 34 or b == 92 {
-            edit out.Append(Cut(text, start, i));
+    while true {
+        // Lo que se escribe tal cual va de una vez.
+        let at = PlainEnd(text, start);
+        edit out.Append(Cut(text, start, at));
+        if at == size { break; }
+        let b = ByteAt(text, at);
+        start = at + 1;
+        edit out.Append("\\");
+        if b == 34 {
+            edit out.Append("\"");
+        } else if b == 92 {
             edit out.Append("\\");
-            start = i + 1;
-            if b == 34 {
-                edit out.Append("\"");
-            } else if b == 92 {
-                edit out.Append("\\");
-            } else if b == 10 {
-                edit out.Append("n");
-            } else if b == 13 {
-                edit out.Append("r");
-            } else if b == 9 {
-                edit out.Append("t");
-            } else {
-                let digits = "0123456789abcdef";
-                edit out.Append("u00");
-                edit out.Append(Cut(digits, b / 16, b / 16 + 1));
-                edit out.Append(Cut(digits, b % 16, b % 16 + 1));
-            }
+        } else if b == 10 {
+            edit out.Append("n");
+        } else if b == 13 {
+            edit out.Append("r");
+        } else if b == 9 {
+            edit out.Append("t");
+        } else {
+            edit out.Append("u00");
+            let digits = "0123456789abcdef";
+            edit out.Append(Cut(digits, b / 16, b / 16 + 1));
+            edit out.Append(Cut(digits, b % 16, b % 16 + 1));
         }
     }
-    edit out.Append(Cut(text, start, size));
     edit out.Append("\"");
 }
 
-struct Parser {
-    text: String;
-    size: I64;
-    at: I64;
+// Dónde está, desde `from`, el primer byte que en JSON no va tal cual dentro de un texto: unas comillas, una barra o uno por debajo
+// del espacio. Si no hay, el final.
+fn PlainEnd(text: view String, from: view I64) -> I64 {
+    var at = from;
+    while true {
+        let word = WordAt(text, at);
+        // Restar uno a un byte solo le enciende el bit alto, si no lo tenía, cuando es cero. Detrás del final todo son ceros.
+        let control = word.WrappingSub(eachByte.WrappingMul(32)).BitAnd(word.BitNot());
+        let q = word.BitXor(eachByte.WrappingMul(34));
+        let b = word.BitXor(eachByte.WrappingMul(92));
+        let quote = q.WrappingSub(eachByte).BitAnd(q.BitNot());
+        let bar = b.WrappingSub(eachByte).BitAnd(b.BitNot());
+        let hit = control.BitOr(quote).BitOr(bar).BitAnd(eachTop);
+        if hit != 0 { return at + TrailingZeros(hit) / 8; }
+        at += 8;
+    }
 }
 
-extend Parser {
-    fn Peek(self: view) -> I64 {
-        return ByteAt(self.text, self.at);
-    }
+// ---- Leer ----
+//
+// Cada función lee desde `at` y lo deja detrás de lo que ha leído, o donde está el fallo.
 
-    fn Fail(self: view, what: view String) -> I64 {
-        let before = Cut(self.text, 0, self.at);
-        let line = Len(before.Split("\n"));
-        let column = before.ScalarLen() - Cut(before, 0, before.LastIndexOf("\n").Or(-1) + 1).ScalarLen() + 1;
-        return Note("línea {line}, columna {column}: {what}", -9401);
-    }
+fn FailAt(source: view String, at: view I64, what: view String) -> I64 {
+    let before = Cut(source, 0, at);
+    let line = Len(before.Split("\n"));
+    let column = before.ScalarLen() - Cut(before, 0, before.LastIndexOf("\n").Or(-1) + 1).ScalarLen() + 1;
+    return Note("línea {line}, columna {column}: {what}", -9401);
+}
 
-    fn Space(self: edit) {
-        while true {
-            let b = self.Peek();
-            if b != 32 and b != 10 and b != 13 and b != 9 {
-                return;
-            }
-            self.at += 1;
-        }
+fn SkipSpace(source: view String, at: edit I64) {
+    var i = at;
+    while true {
+        let b = ByteAt(source, i);
+        if b > 32 or (b != 32 and b != 10 and b != 13 and b != 9) { break; }
+        i += 1;
+        // La sangría, de ocho en ocho.
+        while WordAt(source, i) == eachByte.WrappingMul(32) { i += 8; }
     }
+    at = i;
+}
 
-    fn Word(self: edit, word: view String, value: view Json) -> Result<Json, I64> {
-        let end = self.at + word.ByteLen();
-        if end > self.size or Cut(self.text, self.at, end) != word {
-            return Err(self.Fail("valor desconocido"));
-        }
-        self.at = end;
-        return Ok(value);
+fn ReadWord(source: view String, at: edit I64, word: view String, value: view Json) -> Result<Json, I64> {
+    if Cut(source, at, at + word.ByteLen()) != word {
+        return Err(FailAt(source, at, "valor desconocido"));
     }
+    at += word.ByteLen();
+    return Ok(value);
+}
 
-    fn Value(self: edit, depth: view I64) -> Result<Json, I64> {
-        edit self.Space();
-        let b = self.Peek();
-        if b == 34 {
-            return Ok(Json.Text(edit self.Text()?));
-        }
-        if b == 45 or b >= 48 and b <= 57 {
-            return edit self.Number();
-        }
-        if b == 123 or b == 91 {
-            if depth >= MaxDepth {
-                return Err(-9403);
-            }
-            self.at += 1;
-            if b == 91 {
-                return edit self.List(depth + 1);
-            }
-            return edit self.Object(depth + 1);
-        }
-        if b == 116 {
-            return edit self.Word("true", Json.Bool(true));
-        }
-        if b == 102 {
-            return edit self.Word("false", Json.Bool(false));
-        }
-        if b == 110 {
-            return edit self.Word("null", Json.Null);
-        }
-        return Err(self.Fail(if b < 0 then "falta un valor" else "se esperaba un valor"));
+fn ReadValue(source: view String, at: edit I64, depth: view I64) -> Result<Json, I64> {
+    if ByteAt(source, at) <= 32 { SkipSpace(source, edit at); }
+    let b = ByteAt(source, at);
+    if b == 34 {
+        return Ok(Json.Text(ReadText(source, edit at)?));
     }
+    if b == 45 or b >= 48 and b <= 57 {
+        return ReadNumber(source, edit at);
+    }
+    if b == 123 or b == 91 {
+        if depth >= MaxDepth {
+            return Err(-9403);
+        }
+        at += 1;
+        if b == 91 {
+            return ReadList(source, edit at, depth + 1);
+        }
+        return ReadObject(source, edit at, depth + 1);
+    }
+    if b == 116 {
+        return ReadWord(source, edit at, "true", Json.Bool(true));
+    }
+    if b == 102 {
+        return ReadWord(source, edit at, "false", Json.Bool(false));
+    }
+    if b == 110 {
+        return ReadWord(source, edit at, "null", Json.Null);
+    }
+    return Err(FailAt(source, at, if b < 0 then "falta un valor" else "se esperaba un valor"));
+}
 
-    fn List(self: edit, depth: view I64) -> Result<Json, I64> {
-        var items: List<Json> = [];
-        edit self.Space();
-        if self.Peek() == 93 {
-            self.at += 1;
+fn ReadList(source: view String, at: edit I64, depth: view I64) -> Result<Json, I64> {
+    var items: List<Json> = [];
+    if ByteAt(source, at) <= 32 { SkipSpace(source, edit at); }
+    if ByteAt(source, at) == 93 {
+        at += 1;
+        return Ok(Json.List(move items));
+    }
+    while true {
+        Push(edit items, ReadValue(source, edit at, depth)?);
+        if ByteAt(source, at) <= 32 { SkipSpace(source, edit at); }
+        let b = ByteAt(source, at);
+        if b != 44 and b != 93 {
+            return Err(FailAt(source, at, "se esperaba `,` o `]`"));
+        }
+        at += 1;
+        if b == 93 {
             return Ok(Json.List(move items));
         }
-        while true {
-            Push(edit items, edit self.Value(depth)?);
-            edit self.Space();
-            let b = self.Peek();
-            if b != 44 and b != 93 {
-                return Err(self.Fail("se esperaba `,` o `]`"));
-            }
-            self.at += 1;
-            if b == 93 {
-                return Ok(Json.List(move items));
-            }
-        }
     }
+}
 
-    fn Object(self: edit, depth: view I64) -> Result<Json, I64> {
-        var fields: List<Entry<String, Json>> = [];
-        edit self.Space();
-        if self.Peek() == 125 {
-            self.at += 1;
+fn ReadObject(source: view String, at: edit I64, depth: view I64) -> Result<Json, I64> {
+    var fields: List<Entry<String, Json>> = [];
+    if ByteAt(source, at) <= 32 { SkipSpace(source, edit at); }
+    if ByteAt(source, at) == 125 {
+        at += 1;
+        return Ok(Json.Object(move fields));
+    }
+    while true {
+        if ByteAt(source, at) <= 32 { SkipSpace(source, edit at); }
+        if ByteAt(source, at) != 34 {
+            return Err(FailAt(source, at, "se esperaba el nombre de un campo entre comillas"));
+        }
+        let name = ReadText(source, edit at)?;
+        if ByteAt(source, at) <= 32 { SkipSpace(source, edit at); }
+        if ByteAt(source, at) != 58 {
+            return Err(FailAt(source, at, "se esperaba `:`"));
+        }
+        at += 1;
+        Push(edit fields, Entry(move name, ReadValue(source, edit at, depth)?));
+        if ByteAt(source, at) <= 32 { SkipSpace(source, edit at); }
+        let b = ByteAt(source, at);
+        if b != 44 and b != 125 {
+            return Err(FailAt(source, at, "se esperaba `,` o `}}`"));
+        }
+        at += 1;
+        if b == 125 {
             return Ok(Json.Object(move fields));
         }
-        while true {
-            edit self.Space();
-            if self.Peek() != 34 {
-                return Err(self.Fail("se esperaba el nombre de un campo entre comillas"));
-            }
-            let name = edit self.Text()?;
-            edit self.Space();
-            if self.Peek() != 58 {
-                return Err(self.Fail("se esperaba `:`"));
-            }
-            self.at += 1;
-            Push(edit fields, Entry(move name, edit self.Value(depth)?));
-            edit self.Space();
-            let b = self.Peek();
-            if b != 44 and b != 125 {
-                return Err(self.Fail("se esperaba `,` o `}}`"));
-            }
-            self.at += 1;
-            if b == 125 {
-                return Ok(Json.Object(move fields));
-            }
-        }
     }
+}
 
-    fn Digits(self: edit) -> Result<(), I64> {
-        let start = self.at;
-        while self.Peek() >= 48 and self.Peek() <= 57 {
-            self.at += 1;
-        }
-        if self.at == start {
-            return Err(self.Fail("se esperaba una cifra"));
-        }
-        return Ok(());
-    }
+fn IsDigit(byte: view I64) -> Bool { return byte >= 48 and byte <= 57; }
 
-    fn Number(self: edit) -> Result<Json, I64> {
-        let start = self.at;
-        if self.Peek() == 45 {
-            self.at += 1;
-        }
-        let first = self.at;
-        edit self.Digits()?;
-        if ByteAt(self.text, first) == 48 and self.at > first + 1 {
-            return Err(self.Fail("un número no empieza por 0"));
-        }
-        var whole = true;
-        if self.Peek() == 46 {
-            whole = false;
-            self.at += 1;
-            edit self.Digits()?;
-        }
-        if self.Peek() == 101 or self.Peek() == 69 {
-            whole = false;
-            self.at += 1;
-            if self.Peek() == 43 or self.Peek() == 45 {
-                self.at += 1;
-            }
-            edit self.Digits()?;
-        }
-        let digits = Cut(self.text, start, self.at);
-        if whole {
-            match ReadI64(digits) { Ok(n) => { return Ok(Json.Int(n)); }, Err(_) => { } }
-        }
-        match text.ToF64(digits) {
-            Ok(x) => { return Ok(Json.Float(x)); },
-            Err(_) => { return Err(self.Fail("el número es demasiado grande")); }
+fn ReadNumber(source: view String, at: edit I64) -> Result<Json, I64> {
+    let first = if ByteAt(source, at) == 45 then at + 1 else at;
+    if ByteAt(source, first) != 48 or not IsDigit(ByteAt(source, first + 1)) {
+        match text.NumberAt(source, at) {
+            Ok(n) => {
+                at = n.End;
+                match n.Int { Some(int) => { return Ok(Json.Int(int)); }, None => { return Ok(Json.Float(n.Value)); } }
+            },
+            Err(_) => { }
         }
     }
+    // Está mal: aquí solo se busca dónde.
+    at = first;
+    SkipDigits(source, edit at)?;
+    if ByteAt(source, first) == 48 and at > first + 1 {
+        return Err(FailAt(source, at, "un número no empieza por 0"));
+    }
+    if ByteAt(source, at) == 46 {
+        at += 1;
+        SkipDigits(source, edit at)?;
+    }
+    if ByteAt(source, at) == 101 or ByteAt(source, at) == 69 {
+        at += 1;
+        if ByteAt(source, at) == 43 or ByteAt(source, at) == 45 {
+            at += 1;
+        }
+        SkipDigits(source, edit at)?;
+    }
+    return Err(FailAt(source, at, "el número es demasiado grande"));
+}
 
-    fn Text(self: edit) -> Result<String, I64> {
-        self.at += 1;
-        var out = "";
-        var start = self.at;
-        while true {
-            let b = self.Peek();
-            if b < 32 {
-                return Err(self.Fail(if b < 0 then "falta cerrar las comillas" else "carácter de control dentro del texto"));
-            }
-            if b != 34 and b != 92 {
-                self.at += 1;
-                continue;
-            }
-            edit out.Append(Cut(self.text, start, self.at));
-            self.at += 1;
-            if b == 34 {
-                return Ok(move out);
-            }
-            edit self.Escape(edit out)?;
-            start = self.at;
-        }
+fn SkipDigits(source: view String, at: edit I64) -> Result<(), I64> {
+    if not IsDigit(ByteAt(source, at)) {
+        return Err(FailAt(source, at, "se esperaba una cifra"));
     }
+    while IsDigit(ByteAt(source, at)) {
+        at += 1;
+    }
+    return Ok(());
+}
 
-    fn Escape(self: edit, out: edit String) -> Result<(), I64> {
-        let b = self.Peek();
-        self.at += 1;
-        match b {
-            34 => {
-                edit out.Append("\"");
-            },
-            92 => {
-                edit out.Append("\\");
-            },
-            47 => {
-                edit out.Append("/");
-            },
-            110 => {
-                edit out.Append("\n");
-            },
-            114 => {
-                edit out.Append("\r");
-            },
-            116 => {
-                edit out.Append("\t");
-            },
-            98 => {
-                return edit self.Scalar(8, edit out);
-            },
-            102 => {
-                return edit self.Scalar(12, edit out);
-            },
-            117 => {
-                let high = edit self.Hex()?;
-                if high < 55296 or high > 56319 {
-                    return edit self.Scalar(high, edit out);
-                }
-                // Los caracteres fuera del plano básico van en dos mitades.
-                if self.Peek() != 92 or ByteAt(self.text, self.at + 1) != 117 {
-                    return Err(self.Fail("falta la otra mitad del carácter"));
-                }
-                self.at += 2;
-                let low = edit self.Hex()?;
-                if low < 56320 or low > 57343 {
-                    return Err(self.Fail("falta la otra mitad del carácter"));
-                }
-                return edit self.Scalar(65536 + (high - 55296) * 1024 + low - 56320, edit out);
-            },
-            _ => {
-                self.at -= 1;
-                return Err(self.Fail("escape desconocido"));
-            }
-        }
-        return Ok(());
+fn ReadText(source: view String, at: edit I64) -> Result<String, I64> {
+    var start = at + 1;
+    var end = PlainEnd(source, start);
+    if ByteAt(source, end) == 34 {
+        // Lo normal: sin nada que traducir, es un trozo del documento.
+        at = end + 1;
+        return Ok(Cut(source, start, end));
     }
+    var out = "";
+    while true {
+        at = end;
+        let b = ByteAt(source, end);
+        if b < 32 {
+            return Err(FailAt(source, at, if b < 0 then "falta cerrar las comillas" else "carácter de control dentro del texto"));
+        }
+        edit out.Append(Cut(source, start, end));
+        at += 1;
+        if b == 34 {
+            return Ok(move out);
+        }
+        ReadEscape(source, edit at, edit out)?;
+        start = at;
+        end = PlainEnd(source, start);
+    }
+}
 
-    fn Scalar(self: view, code: view I64, out: edit String) -> Result<(), I64> {
-        match text.FromScalars([code]) {
-            Ok(c) => { edit out.Append(c); return Ok(()); },
-            Err(_) => { return Err(self.Fail("carácter no válido")); }
+fn ReadEscape(source: view String, at: edit I64, out: edit String) -> Result<(), I64> {
+    let b = ByteAt(source, at);
+    at += 1;
+    match b {
+        34 => {
+            edit out.Append("\"");
+        },
+        92 => {
+            edit out.Append("\\");
+        },
+        47 => {
+            edit out.Append("/");
+        },
+        110 => {
+            edit out.Append("\n");
+        },
+        114 => {
+            edit out.Append("\r");
+        },
+        116 => {
+            edit out.Append("\t");
+        },
+        98 => {
+            return AddScalar(source, at, 8, edit out);
+        },
+        102 => {
+            return AddScalar(source, at, 12, edit out);
+        },
+        117 => {
+            let high = ReadHex(source, edit at)?;
+            if high < 55296 or high > 56319 {
+                return AddScalar(source, at, high, edit out);
+            }
+            // Los caracteres fuera del plano básico van en dos mitades.
+            if ByteAt(source, at) != 92 or ByteAt(source, at + 1) != 117 {
+                return Err(FailAt(source, at, "falta la otra mitad del carácter"));
+            }
+            at += 2;
+            let low = ReadHex(source, edit at)?;
+            if low < 56320 or low > 57343 {
+                return Err(FailAt(source, at, "falta la otra mitad del carácter"));
+            }
+            return AddScalar(source, at, 65536 + (high - 55296) * 1024 + low - 56320, edit out);
+        },
+        _ => {
+            at -= 1;
+            return Err(FailAt(source, at, "escape desconocido"));
         }
     }
+    return Ok(());
+}
 
-    fn Hex(self: edit) -> Result<I64, I64> {
-        var n = 0;
-        for _ in 0..<4 {
-            let b = self.Peek();
-            var digit = -1;
-            if b >= 48 and b <= 57 {
-                digit = b - 48;
-            }
-            if b >= 97 and b <= 102 {
-                digit = b - 87;
-            }
-            if b >= 65 and b <= 70 {
-                digit = b - 55;
-            }
-            if digit < 0 {
-                return Err(self.Fail("se esperaban cuatro cifras hexadecimales"));
-            }
-            n = n * 16 + digit;
-            self.at += 1;
-        }
-        return Ok(n);
+fn AddScalar(source: view String, at: view I64, code: view I64, out: edit String) -> Result<(), I64> {
+    if code >= 55296 and code <= 57343 {
+        return Err(FailAt(source, at, "carácter no válido"));
     }
+    var bytes: Bytes = [];
+    PushScalar(edit bytes, code);
+    Drop(AddBytes(edit out, bytes));
+    return Ok(());
+}
+
+fn ReadHex(source: view String, at: edit I64) -> Result<I64, I64> {
+    var n = 0;
+    for _ in 0..<4 {
+        let b = ByteAt(source, at);
+        var digit = -1;
+        if b >= 48 and b <= 57 {
+            digit = b - 48;
+        }
+        if b >= 97 and b <= 102 {
+            digit = b - 87;
+        }
+        if b >= 65 and b <= 70 {
+            digit = b - 55;
+        }
+        if digit < 0 {
+            return Err(FailAt(source, at, "se esperaban cuatro cifras hexadecimales"));
+        }
+        n = n * 16 + digit;
+        at += 1;
+    }
+    return Ok(n);
 }
