@@ -25,6 +25,15 @@ const PAIRS: &[Pair] = &[
     Pair { name: "palabras", nexo: "medidas/velocidad/palabras.n", other: "palabras", time: [1.6, 1.9], memory: 3.5 },
     Pair { name: "claves", nexo: "medidas/velocidad/claves.n", other: "claves", time: [1.9, 1.9], memory: 1.5 },
     Pair { name: "listas", nexo: "medidas/velocidad/listas.n", other: "listas", time: [1.9, 2.6], memory: 1.7 },
+    Pair { name: "MATMUL", nexo: "medidas/velocidad/bateria/g1/MATMUL/main.n", other: "bateria/g1/MATMUL/main", time: [1.5, 1.9], memory: 1.7 },
+    Pair { name: "STENCIL", nexo: "medidas/velocidad/bateria/g1/STENCIL/main.n", other: "bateria/g1/STENCIL/main", time: [1.8, 1.9], memory: 1.7 },
+    Pair { name: "LEV", nexo: "medidas/velocidad/bateria/g1/LEV/main.n", other: "bateria/g1/LEV/main", time: [1.5, 1.9], memory: 1.7 },
+    Pair { name: "BFS", nexo: "medidas/velocidad/bateria/g2/bfs/main.n", other: "bateria/g2/bfs/main", time: [1.8, 1.9], memory: 1.7 },
+    Pair { name: "RADIX", nexo: "medidas/velocidad/bateria/g2/radix/main.n", other: "bateria/g2/radix/main", time: [1.8, 1.9], memory: 1.7 },
+    Pair { name: "KMP", nexo: "medidas/velocidad/bateria/g2/kmp/main.n", other: "bateria/g2/kmp/main", time: [1.5, 1.9], memory: 1.7 },
+    Pair { name: "MAP", nexo: "medidas/velocidad/bateria/g3/MAP/main.n", other: "bateria/g3/MAP/main", time: [1.8, 1.9], memory: 1.7 },
+    Pair { name: "CRC32", nexo: "medidas/velocidad/bateria/g3/CRC32/main.n", other: "bateria/g3/CRC32/main", time: [1.5, 1.9], memory: 1.7 },
+    Pair { name: "RLE", nexo: "medidas/velocidad/bateria/g3/RLE/main.n", other: "bateria/g3/RLE/main", time: [1.5, 1.9], memory: 1.7 },
     Pair { name: "cuerpos", nexo: "medidas/velocidad/cuerpos.n", other: "cuerpos", time: [1.8, 2.2], memory: 2.0 },
 ];
 
@@ -109,7 +118,7 @@ struct Built { name: &'static str, args: Vec<String>, exes: Vec<(&'static str, P
 /// Compila el par: Nexo, Rust y, si se pide y lo hay, C++.
 fn make(p: &Pair, dir: &Path, data: &str, all: bool) -> Built {
     let source = |end: &str| root().join("medidas/velocidad").join(format!("{}.{end}", p.other));
-    let exe = |who: &str| dir.join(format!("{}-{who}.exe", p.other));
+    let exe = |who: &str| dir.join(format!("{}-{who}.exe", p.other.replace('/', "-")));
     let nexo = |which: &str, to: PathBuf| build(Command::new(which).arg("build").arg(root().join(p.nexo)).arg("-o").arg(to));
     nexo(NEXO, exe("nexo"));
     build(Command::new(std::env::var("RUSTC").unwrap_or("rustc".into())).args(["--edition", "2021", "-C", "opt-level=3", "-A", "warnings"]).arg(source("rs")).arg("-o").arg(exe("rust")));
@@ -130,7 +139,7 @@ fn make(p: &Pair, dir: &Path, data: &str, all: bool) -> Built {
             Err(_) => println!("Sin C++: no está `{cc}`"),
         }
     }
-    let args = if p.other.starts_with("envios") { vec![data.to_string()] } else { vec![] };
+    let args = if p.other.starts_with("envios") { vec![data.to_string()] } else if p.other.starts_with("bateria") { input(p.name, dir) } else { vec![] };
     Built { name: p.name, args, exes }
 }
 
@@ -176,6 +185,42 @@ fn shipments(path: &Path, lines: usize) {
         out.write_all(line.as_bytes()).unwrap();
     }
     out.flush().unwrap();
+}
+
+/// El archivo de cada programa de la batería (`medidas/velocidad/bateria`), siempre el mismo, y lo que hay que decirle.
+fn input(name: &str, dir: &Path) -> Vec<String> {
+    const NAMES: [&str; 9] = ["MATMUL", "STENCIL", "LEV", "RADIX", "BFS", "KMP", "MAP", "CRC32", "RLE"];
+    let path = dir.join(format!("{name}.bin"));
+    // Según sale, como el de envíos.
+    let mut out = std::io::BufWriter::new(std::fs::File::create(&path).unwrap());
+    let mut x: u32 = 0x31415926 ^ (NAMES.iter().position(|n| *n == name).unwrap() as u32 + 1);
+    let mut r = || { x ^= x << 13; x ^= x >> 17; x ^= x << 5; x };
+    let mut put = |b: &[u8]| out.write_all(b).unwrap();
+    let mut more = vec![path.to_str().unwrap().to_owned()];
+    let mut say = |s: &str| more.extend(s.split(' ').map(str::to_owned));
+    match name {
+        "MATMUL" => { say("512"); for _ in 0..2 * 512 * 512 { put(&[r() as u8 & 15]); } }
+        "STENCIL" => { say("2048 2048"); for _ in 0..2048 * 2048 { put(&[r() as u8]); } }
+        "LEV" => { say("10000 10000"); for _ in 0..20000 { put(&[b"ACGT"[r() as usize & 3]]); } }
+        "RADIX" => for i in 0..3_000_000 { let v = r(); put(&(if i % 16 > 0 { v & 0xfffff } else { v }).to_le_bytes()); },
+        "BFS" => for i in 0..300_000u32 { for j in 0..8 { put(&(if j > 0 { r() % 300_000 } else { (i + 1) % 300_000 }).to_le_bytes()); } },
+        "KMP" => {
+            let (n, word) = (24usize << 20, b"abababacababaca");
+            let other = dir.join("KMP.pat");
+            std::fs::write(&other, word).unwrap();
+            say(other.to_str().unwrap());
+            // La palabra buscada está cada 4096 letras desde la 17.
+            for i in 0..n { let v = 97 + (r() % 3) as u8; let at = i.wrapping_sub(17) % 4096; put(&[if i >= 17 && at < word.len() && i - at < n - word.len() + 1 { word[at] } else { v }]); }
+        }
+        "MAP" => for _ in 0..1_500_000 { let (a, b) = (r() % 350_000, r() % 1000); put(format!("{a:012x} {b:03}").as_bytes()); },
+        "CRC32" => for _ in 0..32usize << 20 { put(&[r() as u8]); },
+        _ => {
+            let mut left = 16usize << 20;
+            while left > 0 { let v = r(); let run = if v & 4 > 0 { v % 512 } else { v % 4 } + 1; let c = r() as u8; for _ in 0..(run as usize).min(left) { put(&[c]); left -= 1; } }
+        }
+    }
+    out.flush().unwrap();
+    more
 }
 
 fn least(costs: &[Cost]) -> Cost {

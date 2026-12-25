@@ -1,0 +1,38 @@
+mod shared;
+use std.app;
+use std.cli;
+use std.core;
+fn Pass(src: view Slice<U32>, dst: edit Slice<U32>, buckets: edit Array<I64,length:256>, shift: view I64) with no_alloc, no_io {
+    for edit b in buckets { b = 0; }
+    for v in src { buckets[I64(v.ShiftRight(shift).BitAnd(255))] += 1; }
+    var offset = 0;
+    for edit b in buckets {
+        let count = b;
+        b = offset;
+        offset += count;
+    }
+    for v in src {
+        let k = I64(v.ShiftRight(shift).BitAnd(255));
+        dst[buckets[k]] = v;
+        buckets[k] += 1;
+    }
+}
+fn Main() -> Result<(), app.Error> {
+    let args = cli.Args();
+    var a = shared.Words(args[0])?;
+    var b: List<U32> = [];
+    for i in 0..<Len(a) { edit b.Push(0); }
+    var buckets: Array<I64,length:256> = core.FillArray(0);
+    Pass(a, edit b, edit buckets, 0);
+    Pass(b, edit a, edit buckets, 8);
+    Pass(a, edit b, edit buckets, 16);
+    Pass(b, edit a, edit buckets, 24);
+    var stats = shared.NewStats();
+    let verify = args.Get(1).Or("") == "--verify";
+    for v in a {
+        edit stats.Add(U64(v));
+        if verify { Print(v); }
+    }
+    if not verify { stats.Report(4); }
+    return Ok(());
+}

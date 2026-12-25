@@ -1,0 +1,29 @@
+use std.app;
+use std.fs;
+pub fn Words(path: view String) -> Result<List<U32>, app.Error> with no_suspend {
+    let b = fs.ReadBytes(path)?;
+    if Len(b) % 4 != 0 { return Err(app.Fail("word alignment")); }
+    var a: List<U32> = [];
+    for i in 0..<Len(b)/4 {
+        let j = i*4;
+        let v = U32(b[j]).BitOr(U32(b[j+1]).ShiftLeft(8)).BitOr(U32(b[j+2]).ShiftLeft(16)).BitOr(U32(b[j+3]).ShiftLeft(24));
+        edit a.Push(v);
+    }
+    return Ok(move a);
+}
+pub struct Stats {
+    h: U64;
+    n: I64;
+    s: U64;
+}
+pub fn NewStats() -> Stats with no_alloc,no_io,no_block,no_suspend { return Stats(14695981039346656037,0,0); }
+extend Stats {
+    pub fn Add(self: edit, v: view U64) with no_alloc, no_io {
+        self.h = self.h.BitXor(v).WrappingMul(1099511628211);
+        self.s += v;
+        self.n += 1;
+    }
+    pub fn Report(self: view, id: view I64) with no_block,no_suspend {
+        Print("case={id} n={self.n} sum={self.s} digest={self.h}");
+    }
+}

@@ -1,0 +1,47 @@
+use std.app;
+use std.cli;
+use std.fs;
+use std.parse;
+
+fn Dot(a: view Slice<F64>, b: view Slice<F64>) -> F64 with no_alloc {
+    var v: F64 = 0.0;
+    for k in 0..<Len(a) { v += a[k] * b[k]; }
+    return v;
+}
+fn Product(a: view List<F64>, bt: view List<F64>, c: edit List<U64>, n: view I64) with no_alloc {
+    for i in 0..<n {
+        let ar: Slice<F64> = a[i*n..<i*n+n];
+        for j in 0..<n {
+            let br: Slice<F64> = bt[j*n..<j*n+n];
+            c[i*n+j] = U64(Dot(ar, br));
+        }
+    }
+}
+fn Main() -> Result<(), app.Error> {
+    let args = cli.Args();
+    let n = parse.I64(args[1])?;
+    let nn = n*n;
+    let raw = fs.ReadBytes(args[0])?;
+    if n < 1 or Len(raw) != 2*nn { return Err(app.Fail("invalid size")); }
+    var a: List<F64> = [];
+    var bt: List<F64> = [];
+    var c: List<U64> = [];
+    for i in 0..<nn {
+        edit a.Push(F64(raw[i]));
+        edit bt.Push(0.0);
+        edit c.Push(0);
+    }
+    for i in 0..<n {
+        for j in 0..<n { bt[j*n+i] = F64(raw[nn+i*n+j]); }
+    }
+    Product(a, bt, edit c, n);
+    var sum: U64 = 0;
+    var h: U64 = 14695981039346656037;
+    for v in c {
+        sum += v;
+        h = h.BitXor(v).WrappingMul(1099511628211);
+    }
+    Print("case=MATMUL n={Len(c)} sum={sum} digest={h}");
+    if Len(args) > 2 and args[2] == "--verify" { for v in c { Print(v); } }
+    return Ok(());
+}

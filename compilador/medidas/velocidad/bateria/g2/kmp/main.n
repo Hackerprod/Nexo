@@ -1,0 +1,36 @@
+mod shared;
+use std.app;
+use std.cli;
+use std.fs;
+fn Prefix(p: view Slice<U8>, pre: edit Slice<I64>) with no_alloc,no_io {
+    var j = 0;
+    for i in 1..<Len(p) {
+        while j != 0 and p[i] != p[j] { j=pre[j-1]; }
+        if p[i] == p[j] { j+=1; }
+        pre[i] = j;
+    }
+}
+fn Main() -> Result<(),app.Error> {
+    let args = cli.Args();
+    let a = fs.ReadBytes(args[0])?;
+    let p = fs.ReadBytes(args[1])?;
+    if Len(p) == 0 { return Err(app.Fail("empty pattern")); }
+    var pre: List<I64> = [];
+    for i in 0..<Len(p) { edit pre.Push(0); }
+    Prefix(p,edit pre);
+    var stats = shared.NewStats();
+    let verify = args.Get(2).Or("") == "--verify";
+    var j = 0;
+    for i in 0..<Len(a) {
+        let v = a[i];
+        while j != 0 and v != p[j] { j=pre[j-1]; }
+        if v == p[j] { j+=1; }
+        if j == Len(p) {
+            edit stats.Add(U64(i+1-j));
+            if verify { Print(i+1-j); }
+            j=pre[j-1];
+        }
+    }
+    if not verify { stats.Report(6); }
+    return Ok(());
+}

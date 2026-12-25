@@ -1,0 +1,64 @@
+use std.cli;
+use std.fs;
+use std.core;
+struct Summary { n: I64; sum: I64; h: U64; }
+fn Add(s: edit Summary, v: view U64) with no_alloc {
+    s.n += 1;
+    s.sum += I64(v);
+    s.h = s.h.BitXor(v).WrappingMul(1099511628211);
+}
+fn Emit(s: edit Summary, v: view U64, verify: view Bool) {
+    Add(edit s, v);
+    if verify { Print(v); }
+}
+fn Encode(data: view Slice<U8>, enc: edit Slice<U8>) -> I64 with no_alloc {
+    let n = Len(data);
+    var e = 0;
+    var i = 0;
+    while i < n {
+        let v = data[i];
+        var k = 1;
+        while k<255 and i+k<n and data[i+k]==v { k += 1; }
+        enc[e] = U8(k);
+        enc[e+1] = v;
+        e += 2;
+        i += k;
+    }
+    return e;
+}
+fn Decode(enc: view Slice<U8>, dec: edit Slice<U8>) -> I64 with no_alloc {
+    var i = 0;
+    var d = 0;
+    while i < Len(enc) {
+        let k = I64(enc[i]);
+        if k == 0 or k > Len(dec)-d { return -1; }
+        let v = enc[i+1];
+        for edit b in edit dec[d..<d+k] { b = v; }
+        d += k;
+        i += 2;
+    }
+    return d;
+}
+fn Main() -> Result<(), I64> {
+    let args = cli.Args();
+    let data = fs.ReadBytes(args[0])?;
+    let n = Len(data);
+    var enc: Bytes = [];
+    var dec: Bytes = [];
+    for _ in 0..<2*n { edit enc.Push(0); }
+    for _ in 0..<n { edit dec.Push(0); }
+    let e = Encode(data[0..<n],edit enc[0..<Len(enc)]);
+    let d = Decode(enc[0..<e],edit dec[0..<n]);
+    if d != n or data != dec { return Err(cli.Exit(3,"roundtrip failed")); }
+    let verify = Len(args)>1 and args[1]=="--verify";
+    var s = Summary(0,0,14695981039346656037);
+    if verify {
+        for b in enc[0..<e] { Print(U64(b)); }
+        for b in dec { Print(U64(b)); }
+    } else {
+        for b in enc[0..<e] { Add(edit s,U64(b)); }
+        for b in dec { Add(edit s,U64(b)); }
+        Print("case=RLE n={s.n} sum={s.sum} digest={s.h}");
+    }
+    return Ok(());
+}

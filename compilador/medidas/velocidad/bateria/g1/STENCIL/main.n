@@ -1,0 +1,54 @@
+use std.app;
+use std.cli;
+use std.fs;
+use std.parse;
+
+fn Pass(src: view List<U32>, dst: edit List<U32>, tmp: edit List<U32>, w: view I64, h: view I64) with no_alloc {
+    if w >= 3 {
+        for y in 0..<h {
+            let s: Slice<U32> = src[y*w..<y*w+w];
+            var t: Slice<U32> = edit tmp[y*w..<y*w+w];
+            for x in 1..<w-1 { t[x] = s[x-1]+2*s[x]+s[x+1]; }
+        }
+    }
+    for y in 0..<h {
+        let s: Slice<U32> = src[y*w..<y*w+w];
+        var d: Slice<U32> = edit dst[y*w..<y*w+w];
+        if y == 0 or y+1 == h or w < 3 {
+            for x in 0..<w { d[x] = s[x]; }
+        } else {
+            d[0] = s[0];
+            d[w-1] = s[w-1];
+            let a: Slice<U32> = tmp[(y-1)*w..<y*w];
+            let b: Slice<U32> = tmp[y*w..<(y+1)*w];
+            let c: Slice<U32> = tmp[(y+1)*w..<(y+2)*w];
+            for x in 1..<w-1 { d[x] = (a[x]+2*b[x]+c[x])/16; }
+        }
+    }
+}
+fn Main() -> Result<(), app.Error> {
+    let args = cli.Args();
+    let w = parse.I64(args[1])?;
+    let h = parse.I64(args[2])?;
+    let n = w*h;
+    let raw = fs.ReadBytes(args[0])?;
+    if w < 1 or h < 1 or Len(raw) != n { return Err(app.Fail("invalid size")); }
+    var a: List<U32> = [];
+    var b: List<U32> = [];
+    var tmp: List<U32> = [];
+    for x in raw {
+        edit a.Push(U32(x));
+        edit b.Push(0);
+        edit tmp.Push(0);
+    }
+    for i in 0..<6 {
+        Pass(a, edit b, edit tmp, w, h);
+        Pass(b, edit a, edit tmp, w, h);
+    }
+    var sum: U64 = 0;
+    var digest: U64 = 14695981039346656037;
+    for v in a { sum += U64(v); digest = digest.BitXor(U64(v)).WrappingMul(1099511628211); }
+    Print("case=STENCIL n={Len(a)} sum={sum} digest={digest}");
+    if Len(args) > 3 and args[3] == "--verify" { for v in a { Print(v); } }
+    return Ok(());
+}

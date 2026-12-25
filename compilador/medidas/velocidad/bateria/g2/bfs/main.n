@@ -1,0 +1,44 @@
+mod shared;
+use std.app;
+use std.cli;
+fn Traverse(a: view Slice<U32>, q: edit Slice<U32>, d: edit Slice<I64>, root: view I64) with no_alloc,no_io {
+    for edit x in d { x = -1; }
+    var h = 0;
+    var t = 1;
+    q[0] = U32(root);
+    d[root] = 0;
+    while h < t {
+        let v = I64(q[h]);
+        h += 1;
+        let nd = d[v] + 1;
+        for j in v*8..<v*8+8 {
+            let w = I64(a[j]);
+            if d[w] == -1 {
+                d[w] = nd;
+                q[t] = U32(w);
+                t += 1;
+            }
+        }
+    }
+}
+fn Main() -> Result<(),app.Error> {
+    let args = cli.Args();
+    let a = shared.Words(args[0])?;
+    if Len(a) == 0 or Len(a)%8 != 0 { return Err(app.Fail("graph size")); }
+    let n = Len(a)/8;
+    for w in a { if I64(w)>=n { return Err(app.Fail("invalid edge")); } }
+    var q: List<U32> = [];
+    var d: List<I64> = [];
+    for i in 0..<n { edit q.Push(0); edit d.Push(-1); }
+    var stats = shared.NewStats();
+    let verify = args.Get(1).Or("") == "--verify";
+    for r in 0..<8 {
+        Traverse(a, edit q, edit d, (r*7919)%n);
+        for x in d {
+            edit stats.Add(U64(x+1));
+            if verify { Print(x+1); }
+        }
+    }
+    if not verify { stats.Report(5); }
+    return Ok(());
+}

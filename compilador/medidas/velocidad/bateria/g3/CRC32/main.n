@@ -1,0 +1,43 @@
+use std.cli;
+use std.fs;
+use std.core;
+struct Summary { n: I64; sum: I64; h: U64; }
+fn Add(s: edit Summary, v: view U64) with no_alloc {
+    s.n += 1;
+    s.sum += I64(v);
+    s.h = s.h.BitXor(v).WrappingMul(1099511628211);
+}
+fn Emit(s: edit Summary, v: view U64, verify: view Bool) {
+    Add(edit s, v);
+    if verify { Print(v); }
+}
+fn CRC(data: view Slice<U8>, t: view Array<U32,length: 256>) -> U32 with no_alloc {
+    var s: U32 = 4294967295;
+    for b in data {
+        s = s.ShiftRight(8).BitXor(t[I64(s.BitXor(U32(b)).BitAnd(255))]);
+    }
+    return s.BitXor(4294967295);
+}
+fn Main() -> Result<(), I64> {
+    let args = cli.Args();
+    let data = fs.ReadBytes(args[0])?;
+    var t: Array<U32,length:256> = core.FillArray(0);
+    for i in 0..<256 {
+        var x = U32(i);
+        for _ in 0..<8 {
+            x = x.ShiftRight(1).BitXor(if x.BitAnd(1)!=0 then 3988292384 else 0);
+        }
+        t[i] = x;
+    }
+    let verify = Len(args)>1 and args[1]=="--verify";
+    var s = Summary(0,0,14695981039346656037);
+    var i = 0;
+    while i < Len(data) {
+        let end = if i+4096<Len(data) then i+4096 else Len(data);
+        Emit(edit s,U64(CRC(data[i..<end],t)),verify);
+        i = end;
+    }
+    Emit(edit s,U64(CRC(data[0..<Len(data)],t)),verify);
+    if not verify { Print("case=CRC32 n={s.n} sum={s.sum} digest={s.h}"); }
+    return Ok(());
+}

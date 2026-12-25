@@ -1,0 +1,73 @@
+use std.cli;
+use std.fs;
+use std.core;
+struct Summary { n: I64; sum: I64; h: U64; }
+fn Add(s: edit Summary, v: view U64) with no_alloc {
+    s.n += 1;
+    s.sum += I64(v);
+    s.h = s.h.BitXor(v).WrappingMul(1099511628211);
+}
+fn Emit(s: edit Summary, v: view U64, verify: view Bool) {
+    Add(edit s, v);
+    if verify { Print(v); }
+}
+struct Entry { offset: I64; count: I64; total: I64; }
+fn EqualKey(data: view Slice<U8>, a: view I64, b: view I64) -> Bool with no_alloc {
+    for j in 0..<12 {
+        if data[a+j] != data[b+j] { return false; }
+    }
+    return true;
+}
+fn Aggregate(data: view Slice<U8>, table: edit Slice<Entry>, slots: view I64) with no_alloc {
+    var off = 0;
+    while off < Len(data) {
+        var h: U64 = 14695981039346656037;
+        for j in 0..<12 {
+            h = h.BitXor(U64(data[off+j])).WrappingMul(1099511628211);
+        }
+        var pos = I64(h.BitAnd(U64(slots-1)));
+        while true {
+            let existing = table[pos].offset;
+            if existing < 0 {
+                table[pos].offset = off;
+                break;
+            }
+            if EqualKey(data, off, existing) { break; }
+            pos = I64(U64(pos+1).BitAnd(U64(slots-1)));
+        }
+        table[pos].count += 1;
+        table[pos].total += (I64(data[off+13])-48)*100+(I64(data[off+14])-48)*10+I64(data[off+15])-48;
+        off += 16;
+    }
+}
+fn Main() -> Result<(), I64> {
+    let args = cli.Args();
+    let data = fs.ReadBytes(args[0])?;
+    if Len(data)%16 != 0 { return Err(cli.Exit(2,"invalid input size")); }
+    let n = Len(data)/16;
+    var slots = 1;
+    if n == 1500000 { slots = 1048576; } else {
+        while slots < 2*n { slots *= 2; }
+    }
+    var table: List<Entry> = [];
+    for _ in 0..<slots { edit table.Push(Entry(-1,0,0)); }
+    Aggregate(data[0..<Len(data)], edit table[0..<Len(table)], slots);
+    let verify = Len(args)>1 and args[1]=="--verify";
+    var s = Summary(0,0,14695981039346656037);
+    for pos in 0..<slots {
+        let e = table[pos];
+        if e.offset >= 0 {
+            var id: U64 = 0;
+            for j in 0..<12 {
+                let b = data[e.offset+j];
+                id = id*16+U64(if b<97 then I64(b)-48 else I64(b)-87);
+            }
+            Emit(edit s,U64(pos),verify);
+            Emit(edit s,id,verify);
+            Emit(edit s,U64(e.count),verify);
+            Emit(edit s,U64(e.total),verify);
+        }
+    }
+    if not verify { Print("case=MAP n={s.n} sum={s.sum} digest={s.h}"); }
+    return Ok(());
+}

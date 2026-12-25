@@ -1,0 +1,44 @@
+use std.app;
+use std.cli;
+use std.fs;
+use std.parse;
+
+fn Row(prev: view Slice<U32>, cur: edit Slice<U32>, a: view U8, seq: view Slice<U8>, i: view I64) with no_alloc {
+    cur[0] = U32(i);
+    var left = cur[0];
+    for j in 1..<Len(cur) {
+        let del = prev[j] + 1;
+        let ins = left + 1;
+        let sub = prev[j-1] + (if a == seq[j-1] then U32(0) else U32(1));
+        var v = if del < ins then del else ins;
+        if sub < v { v = sub; }
+        cur[j] = v;
+        left = v;
+    }
+}
+fn Main() -> Result<(), app.Error> {
+    let args = cli.Args();
+    let n = parse.I64(args[1])?;
+    let m = parse.I64(args[2])?;
+    let raw = fs.ReadBytes(args[0])?;
+    if n < 0 or m < 0 or Len(raw) != n+m { return Err(app.Fail("invalid size")); }
+    var a: List<U32> = [];
+    var b: List<U32> = [];
+    for j in 0..<m+1 { edit a.Push(U32(j)); edit b.Push(0); }
+    let seq: Slice<U8> = raw[n..<n+m];
+    for i in 1..<n+1 {
+        if i % 2 == 1 {
+            Row(a[0..<m+1], edit b[0..<m+1], raw[i-1], seq, i);
+        } else {
+            Row(b[0..<m+1], edit a[0..<m+1], raw[i-1], seq, i);
+        }
+    }
+    // A non-owning view selects the active row without copying.
+    let out: Slice<U32> = if n%2 == 0 then a[0..<m+1] else b[0..<m+1];
+    var sum: U64 = 0;
+    var digest: U64 = 14695981039346656037;
+    for v in out { sum += U64(v); digest = digest.BitXor(U64(v)).WrappingMul(1099511628211); }
+    Print("case=LEV n={Len(out)} sum={sum} digest={digest}");
+    if Len(args) > 3 and args[3] == "--verify" { for v in out { Print(v); } }
+    return Ok(());
+}
