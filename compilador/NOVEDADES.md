@@ -9,6 +9,9 @@
   lista: el compilador rechaza leerla, cambiarla, hacerla crecer, soltarla o hacer otra vista, y que `s` dure más que ella. No se duplica:
   copiada, guardada o devuelta, solo lee. Está en la guía, en «Tamaño fijo y vistas», y los casos dudosos en `CONTRATO.md`.
 
+- **`executor: migrable` usa varios hilos también con `nexo run`, `nexo test` y en los módulos de Python.** Antes solo lo hacía un
+  ejecutable. No hay que cambiar nada: el mismo cálculo tarda la mitad con cuatro procesadores.
+
 **Más rápido, con el mismo programa**
 
 - Un texto de hasta 23 bytes va dentro del propio valor: crearlo, copiarlo y soltarlo no reserva memoria. Pasar un entero a texto, tampoco.

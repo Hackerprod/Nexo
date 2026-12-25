@@ -297,7 +297,10 @@ reparto está escrito en Nexo, en `std/task.n`.
   leer a la vez es seguro, y cambiar es de uno solo hasta el final de la región.
 - Quien trabaja en otro hilo ejecuta `Labor`, de `std/task.n`, que es el mismo bucle que `Run`. Un hilo que mira conexiones se
   despierta con un UDP que se escribe a sí mismo: es lo único que `poll` mira igual en Linux y en Windows.
-- El intérprete hace esas regiones en el mismo hilo: sus valores llevan cuentas sin atómicos.
+- **En el intérprete** es lo mismo, con `Homes` (`src/tasks.rs`) y un `Machine` por hilo sobre un `Shared` común. `share::Rc` cuenta con
+  atómicos solo desde que empieza un programa que reparte, y lo que el programa abre (`rt::World`) va detrás de un cerrojo por cosa.
+- **En un módulo de Python** los otros hilos no tocan Python: lo que imprimen y su fallo van en un recado a quien llamó (`nx_far_say`),
+  que es quien tiene el cerrojo de Python.
 - **HTTP:** una tarea recibe conexiones y hasta `maxConnections` las atienden, y se hacen según hacen falta. La función del
   usuario la llama siempre la primera: por eso puede capturar con `edit`. Al cerrar se cancelan las que no piden nada, se espera a
   las demás `graceMs` y la región hace el resto.
