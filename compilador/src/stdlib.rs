@@ -20,6 +20,7 @@ pub const MODULES: &[(&str, &str)] = &[
     ("parse", include_str!("../std/parse.n")),
     ("persistent", include_str!("../std/persistent.n")),
     ("random", include_str!("../std/random.n")),
+    ("reload", include_str!("../std/reload.n")),
     ("shared", include_str!("../std/shared.n")),
     ("table", include_str!("../std/table.n")),
     ("task", include_str!("../std/task.n")),

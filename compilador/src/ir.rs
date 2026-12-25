@@ -410,6 +410,10 @@ pub struct Program {
     pub files: Vec<(String, String)>,
     /// Reparte tareas entre varios hilos.
     pub threads: bool,
+    /// El nombre entero de cada tipo declarado, con su módulo; vacío en los demás. Con él se sabe cuál es en otra versión del programa.
+    pub names: Vec<String>,
+    /// Los `reload.Upgrade`: de qué tipo, a cuál y la función.
+    pub upgrades: Vec<(T, T, F)>,
 }
 
 /// Función de C ya con tipos concretos.

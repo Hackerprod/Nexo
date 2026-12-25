@@ -274,6 +274,8 @@ pub struct Checker {
     pub special: Special,
     /// Alguna región reparte sus tareas entre hilos: avisar a una puede ser mandarle un recado.
     pub threads: bool,
+    /// Los `reload.Upgrade` del programa: de qué tipo, a cuál y su función.
+    pub upgrades: Vec<(T, T, F)>,
     /// Lo que han escrito los `@derive`.
     pub derived: Vec<crate::derive::Expansion>,
     /// Ya se repartieron las tablas en columnas: los campos de una son esos.
@@ -434,7 +436,7 @@ impl Checker {
         files: vec![], modules: vec![], types: Types::new(), owners: vec![], fns: vec![], adts: vec![], traits: vec![],
         consts: vec![], defaults: HashMap::new(), aliases: vec![], methods: vec![], closures: vec![], funcs: vec![], instances: HashMap::new(),
         queue: VecDeque::new(), errors: vec![], option: 0, result: 0, alias_stack: vec![], promises: vec![], drafts: HashMap::new(), foreign: vec![], links: vec![],
-        lang: Lang::default(), active: vec![], chosen: HashMap::new(), spoken: HashMap::new(), needs: vec![], operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), dyns: Default::default(), looks: vec![], entry: None, special: Special::default(), threads: false, derived: vec![], physical: false, regions: vec![], index: Index::default(), weights: HashMap::new(), lends: HashMap::new(), fresh: None, region_here: None, late: HashMap::new(), tasks: false, tests: vec![], not_tests: vec![], fixtures: vec![], wanting: vec![], open: Open::default(), notes: None, old: None, example: false, packages: vec![], python: None, gaps: vec![],
+        lang: Lang::default(), active: vec![], chosen: HashMap::new(), spoken: HashMap::new(), needs: vec![], operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), dyns: Default::default(), looks: vec![], entry: None, special: Special::default(), threads: false, upgrades: vec![], derived: vec![], physical: false, regions: vec![], index: Index::default(), weights: HashMap::new(), lends: HashMap::new(), fresh: None, region_here: None, late: HashMap::new(), tasks: false, tests: vec![], not_tests: vec![], fixtures: vec![], wanting: vec![], open: Open::default(), notes: None, old: None, example: false, packages: vec![], python: None, gaps: vec![],
     } }
     /// Toda la biblioteca, sin ningún programa.
     pub fn library() -> Self {
@@ -465,9 +467,10 @@ impl Checker {
         let Some((Item::Fn(report), _)) = self.modules[PRELUDE].items.get("ReportOf").copied() else { unreachable!("falta ReportOf en el preámbulo") };
         let report = self.instances[&(report, vec![])];
         let types = self.lower_types();
+        let names = types.iter().enumerate().map(|(i, d)| if matches!(d, TyDef::Struct { .. } | TyDef::Enum { .. } | TyDef::Handle { .. }) { self.full_name(i as T) } else { String::new() }).collect();
         let c = self;
         let list: Vec<_> = c.consts.iter().filter_map(|k| Some(crate::constants::Pending { func: k.func?, name: k.name.clone(), file: c.modules[k.module].file, at: k.at, value: k.value.span })).collect();
-        let mut p = ir::Program { types, funcs: c.funcs.into_iter().map(Option::unwrap).collect(), main: main.unwrap_or(0), report, foreign: c.foreign, links: c.links, files: c.files, threads: c.threads };
+        let mut p = ir::Program { types, funcs: c.funcs.into_iter().map(Option::unwrap).collect(), main: main.unwrap_or(0), report, foreign: c.foreign, links: c.links, files: c.files, threads: c.threads, names, upgrades: c.upgrades };
         let bad = crate::constants::evaluate(&mut p, &list);
         if !bad.is_empty() { return Err((p.files, bad)); }
         Ok(p)
@@ -562,6 +565,7 @@ impl Checker {
     pub fn finish(&mut self, want: Want) -> R<()> {
         let _t = part("rematar funciones");
         self.drain()?;
+        if self.errors.is_empty() { self.find_upgrades()?; }
         for (h, t, at) in std::mem::take(&mut self.looks) {
             if let Some(f) = self.hook(h, t) { self.promises.push(Promise { who: Node::Made(f), mask: u8::MAX, at: At::Guard(at) }); }
         }
@@ -2458,6 +2462,39 @@ impl Checker {
             Ty::Val(k, v) => if *k == BOOL { (*v != 0).to_string() } else { v.to_string() },
             Ty::Dyn(b) => self.dyn_name(b),
         }
+    }
+
+    /// El nombre de un tipo con sus módulos: no hay dos iguales. Una closure, por su función.
+    fn full_name(&self, t: T) -> String {
+        match self.types.get(t) {
+            _ if self.types.is_huge(t) => format!("enorme#{t}"),
+            Ty::Adt(a, args) => {
+                let a = &self.adts[*a];
+                let args = if args.is_empty() { String::new() } else { format!("<{}>", args.iter().map(|x| self.full_name(*x)).collect::<Vec<_>>().join(", ")) };
+                format!("{}.{}{args}", self.modules[a.module].name, a.decl.name.name)
+            }
+            Ty::List(e) => format!("List<{}>", self.full_name(*e)),
+            Ty::Closure(c) => format!("closure#{}", self.closures[*c].func),
+            Ty::Gen(f, _) => format!("gen#{f}"),
+            Ty::Future(e, _) => format!("Future<{}>", self.full_name(*e)),
+            _ => self.tname(t),
+        }
+    }
+    /// Una instancia de cada `reload.Upgrade` para los tipos que usa el programa.
+    fn find_upgrades(&mut self) -> R<()> {
+        let Some(tr) = self.std_module("reload").and_then(|m| match self.modules[m].items.get("Upgrade") { Some((Item::Trait(t), _)) => Some(*t), _ => None }) else { return Ok(()) };
+        let all: Vec<_> = self.methods.iter().filter_map(|m| { let (x, a) = m.tr.as_ref()?; (*x == tr).then(|| Some((m.ty, *a.first()?, m.owner, *m.fns.get("Upgrade")?)))? }).collect();
+        for (to, from, o, f) in all {
+            let n = self.owners[o as usize].names.len();
+            for t in if n == 0 { vec![to] } else { (0..self.types.list.len() as T).filter(|t| !self.types.has_param(*t)).collect() } {
+                let mut sol = vec![None; n];
+                if !self.types.unify(to, t, o, &mut sol) || !self.bounds_ok(o, &mut sol) { continue; }
+                let (Some(from), Some(args)) = (self.subst(from, o, &sol), sol.into_iter().collect::<Option<Vec<_>>>()) else { continue };
+                let f = self.instance(f, args);
+                self.upgrades.push((from, t, f));
+            }
+        }
+        self.drain()
     }
 
     fn lower_types(&mut self) -> Vec<TyDef> {

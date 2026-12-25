@@ -17,6 +17,8 @@ use crate::hot::{Hot, Version};
 use crate::rt::{self, Ext, Host};
 use crate::share::{self, Rc};
 
+mod alive;
+pub(crate) use alive::{Gate, No, change};
 mod quick;
 
 /// La consola pidió parar lo que se está ejecutando.
@@ -145,6 +147,10 @@ struct Machine<'p, 'h> {
     stuck: HashMap<(F, usize), u32>,
     /// El programa que ejecuta este hilo y el que había antes, por si algo de la instrucción en curso lo mira todavía.
     held: [Option<Arc<Version>>; 2],
+    /// Su sitio entre los hilos que se pueden parar para cambiar valores.
+    seat: usize,
+    /// Los locales de llamadas que siguieron en otra función sin ser la última: se quedan donde están.
+    aside: Vec<Box<[V]>>,
 }
 
 /// Valor ya calculado.
@@ -186,7 +192,7 @@ fn said(p: &Program, f: &Failure) -> String {
 /// Lo que hace un hilo que no es el del programa: `work`, el reparto que le toca.
 fn work(p: &Program, mut host: Host, mut work: V, limits: Limits, shared: Arc<Shared>, hot: Option<Arc<Hot>>) {
     let mut m = Machine::new(p, &mut host, limits, shared);
-    m.follow(hot);
+    m.follow(hot, true);
     m.host.tasks.open();
     let V::Gen(g) = &mut work else { unreachable!("trabajo de un hilo") };
     let (mut result, mut at, mut stack) = (V::Nil, Loc::default(), vec![]);
@@ -218,7 +224,7 @@ pub fn run_hot(host: &mut Host, hot: Arc<Hot>) -> i32 { let first = hot.now(); s
 fn start(p: &Program, host: &mut Host, hot: Option<Arc<Hot>>) -> i32 {
     let alone = host.system;
     let mut m = Machine::new(p, host, Limits { fuel: u64::MAX, frames: MAX_FRAMES, alone }, Arc::default());
-    m.follow(hot);
+    m.follow(hot, false);
     let (mut result, mut at) = (V::Nil, Loc::default());
     let mut stack = vec![];
     let outcome = m.execute(p.main, &mut result, &mut at, &mut stack);
@@ -343,6 +349,9 @@ fn gaps(v: &V, path: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
     }
 }
 
+impl Drop for Machine<'_, '_> {
+    fn drop(&mut self) { if let Some(h) = self.hot.take() { self.host.tasks.gate = None; h.gate.leave(self.seat); } }
+}
 impl<'p, 'h> Machine<'p, 'h> {
     fn new(p: &'p Program, host: &'h mut Host, limits: Limits, shared: Arc<Shared>) -> Self {
         if p.threads { share::many(); }
@@ -352,7 +361,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             resources: p.types.iter().any(|t| matches!(t, TyDef::Resource(_))),
             halt: p.threads.then(|| host.tasks.homes().clone()),
             host, limits, fuel: limits.fuel, frames: limits.frames, shared,
-            strings: HashMap::new(), fixed: HashMap::new(), chunks: vec![], chunk: 0, top: 0, paused: None, sink: Box::new(V::Nil), hot: None, turn: 0, old: vec![], stuck: Default::default(), held: [None, None],
+            strings: HashMap::new(), fixed: HashMap::new(), chunks: vec![], chunk: 0, top: 0, paused: None, sink: Box::new(V::Nil), hot: None, turn: 0, old: vec![], stuck: Default::default(), held: [None, None], seat: 0, aside: vec![],
             quick: if limits.frames == MAX_FRAMES { quick::find(p) } else { vec![] },
         }
     }
@@ -373,11 +382,15 @@ impl<'p, 'h> Machine<'p, 'h> {
         // (`Tasks::retire`) o al fallar (`Tasks::abandon`). El programa sigue ahí hasta entonces.
         let p: &'static Program = unsafe { std::mem::transmute::<&Program, &'static Program>(self.p) };
         let (mut host, limits, shared, hot) = (self.host.child(0), self.limits, self.shared.clone(), self.hot.clone());
+        if let Some(h) = &hot { h.gate.coming(); }
+        let gate = hot.clone();
+        let mut made = false;
         self.host.tasks.hire(id, |home, job| {
             host.tasks.home = home;
             let all = Moved((host, job, shared, hot));
-            std::thread::Builder::new().stack_size(STACK).spawn(move || { let (host, job, shared, hot) = all.open(); work(p, host, job, limits, shared, hot) })
+            std::thread::Builder::new().stack_size(STACK).spawn(move || { let (host, job, shared, hot) = all.open(); work(p, host, job, limits, shared, hot) }).inspect(|_| made = true)
         });
+        if !made && let Some(h) = gate { h.gate.gone(); }
     }
     /// Las partes de un valor con su tipo. Lo que una closure presta es de otro.
     fn parts(&self, t: T, v: &mut V, f: &mut dyn FnMut(T, &mut V)) {
@@ -521,8 +534,10 @@ impl<'p, 'h> Machine<'p, 'h> {
         macro_rules! watch { ($pc:expr) => { if bell {
             if let Some(h) = &homes && h.halted().load(Relaxed) { return fail("otro hilo ha fallado"); }
             if let Some(h) = &hot && h.turn() != self.turn {
-                self.renew(h, f.func, $pc, stack);
-                (homes, f.pc, func) = (self.halt.clone(), $pc, &self.p.funcs[f.func as usize]);
+                let here = $pc != f.pc;
+                f.pc = $pc;
+                self.renew(h, &mut f, here, stack);
+                (homes, func) = (self.halt.clone(), &self.p.funcs[f.func as usize]);
                 continue;
             }
         } } }
@@ -874,7 +889,16 @@ impl<'p, 'h> Machine<'p, 'h> {
                     }
                     if name == "task_hire" && let Ext::Int(id) = list[0] { self.hire(id); }
                     let call = rt::lookup(name).unwrap_or_else(|| panic!("falta la externa {name}"));
-                    let r = call(&mut list, self.host);
+                    let r = match &hot {
+                        Some(h) if alive::shows(name) => {
+                            self.show(h, &mut f, stack, &mut back, false);
+                            if alive::waits(name) { h.gate.rest(self.seat); }
+                            let r = call(&mut list, self.host);
+                            if alive::waits(name) { h.gate.back(self.seat); }
+                            r
+                        }
+                        _ => call(&mut list, self.host),
+                    };
                     for (i, place, t) in back {
                         let v = self.from_ext(t, std::mem::replace(&mut list[i], Ext::Unit));
                         unsafe { *place = v }
@@ -993,8 +1017,10 @@ impl<'p, 'h> Machine<'p, 'h> {
     }
 
     /// Este hilo va a seguir los cambios de `hot`, desde el programa que hay ahora.
-    fn follow(&mut self, hot: Option<Arc<Hot>>) {
+    fn follow(&mut self, hot: Option<Arc<Hot>>, came: bool) {
         let Some(h) = &hot else { return };
+        self.sit(h, came);
+        self.host.tasks.gate = Some((h.clone(), self.seat));
         let turn = h.turn();
         self.take_on(h.now(), turn);
         self.hot = hot;
@@ -1017,9 +1043,18 @@ impl<'p, 'h> Machine<'p, 'h> {
     /// Pasa al programa nuevo. `f` y `pc`: por dónde va este hilo.
     #[cold]
     #[inline(never)]
-    fn renew(&mut self, hot: &Hot, f: F, pc: usize, stack: &[Frame]) {
+    fn renew(&mut self, hot: &Hot, top: &mut Frame, here: bool, stack: &mut Vec<Frame>) {
+        // Se van a cambiar valores: se espera aquí. Puede volver en otra función.
+        if hot.gate.stopping() {
+            self.show(hot, top, stack, std::ptr::null_mut(), here);
+            hot.gate.rest(self.seat);
+            hot.gate.back(self.seat);
+        }
         let turn = hot.turn();
-        let (v, before) = (hot.now(), std::mem::take(&mut self.old));
+        let v = hot.now();
+        if self.held[0].as_ref().is_some_and(|x| Arc::ptr_eq(x, &v)) { self.turn = turn; return; }
+        let (f, pc) = (top.func, top.pc);
+        let before = std::mem::take(&mut self.old);
         // Lo que está a medias fuera de un bucle acaba con su código. Los bucles lo intentan en su próxima vuelta.
         for (g, pc) in stack.iter().map(|s| (s.func, s.pc)).chain([(f, pc)]) {
             // Lo que llama un bucle acaba antes que él.
@@ -1027,6 +1062,7 @@ impl<'p, 'h> Machine<'p, 'h> {
             if v.past.contains_key(&g) && before.get(g as usize) != Some(&true) { hot.keeps(&v, g, if g == v.program.main { "no está en un bucle, y nadie la va a llamar otra vez" } else { "no está en un bucle" }); }
         }
         self.take_on(v, turn);
+        self.clean(hot);
     }
     /// Al empezar una vuelta de un bucle de una función que ya tiene otra: sigue en el mismo sitio de la nueva, si puede.
     #[cold]

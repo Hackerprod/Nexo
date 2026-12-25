@@ -10,6 +10,7 @@
 use crate::ast::{self, Decl};
 use crate::diag::quote;
 use crate::ir::*;
+use crate::morph::{At, Changed, Plan};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering::*};
@@ -44,7 +45,7 @@ impl Version {
         all.entry(old).or_insert_with(|| Arc::new(entries(&self.program.funcs[old as usize], &self.program.funcs[self.past[&old] as usize]))).clone()
     }
 }
-pub struct Hot { turn: AtomicU64, now: Mutex<Arc<Version>>, /** De qué funciones se ha dicho ya que siguen con lo de antes, y ante cuál. */ told: Mutex<HashSet<(F, F)>>, json: bool }
+pub struct Hot { /** Para a todos los hilos (`interp/alive.rs`). */ pub(crate) gate: crate::interp::Gate, turn: AtomicU64, now: Mutex<Arc<Version>>, /** De qué funciones se ha dicho ya que siguen con lo de antes, y ante cuál. */ told: Mutex<HashSet<(F, F)>>, json: bool }
 fn lock<X>(m: &Mutex<X>) -> MutexGuard<'_, X> { m.lock().unwrap_or_else(std::sync::PoisonError::into_inner) }
 
 impl Hot {
@@ -52,7 +53,9 @@ impl Hot {
     #[inline(always)]
     pub fn turn(&self) -> u64 { self.turn.load(Relaxed) }
     pub fn now(&self) -> Arc<Version> { lock(&self.now).clone() }
-    fn put(&self, v: Arc<Version>) { *lock(&self.now) = v; self.turn.fetch_add(1, SeqCst); }
+    fn put(&self, v: Arc<Version>) { *lock(&self.now) = v; self.nudge(); }
+    /// Que cada hilo mire qué hay.
+    pub(crate) fn nudge(&self) { self.turn.fetch_add(1, SeqCst); }
     /// La función `f`, que está en marcha, sigue con su código de antes. Se dice una vez.
     pub fn keeps(&self, v: &Version, f: F, why: &str) {
         if !lock(&self.told).insert((f, v.past[&f])) { return; }
@@ -71,8 +74,50 @@ pub fn kept(json: bool, name: &str, why: &str) -> String {
     note(json, "kept", &format!("recarga: `{name}` está en marcha y sigue con su código de antes hasta que acabe: {why}"), &[("function", quote(name)), ("reason", quote(why))])
 }
 /// Quien pone en marcha cada cambio. `Err`: no se puede sin reiniciar, y por qué.
-pub trait Sink { fn put(&mut self, next: &Unit) -> Result<(), String>; }
-impl Sink for Arc<Hot> { fn put(&mut self, next: &Unit) -> Result<(), String> { if !next.program.foreign.is_empty() { return Err("ahora usa una librería de C".into()); } Hot::put(self, Version::new(next.program.clone(), next.past.clone())); Ok(()) } }
+pub trait Sink {
+    /// Da cuántos valores ha convertido. `again`: ya hay otro cambio, y este no hace falta.
+    fn put(&mut self, next: &Next, again: &dyn Fn() -> bool) -> Result<usize, Not>;
+}
+/// Por qué no se ha puesto en marcha un cambio.
+pub enum Not {
+    /// Pide reiniciar.
+    Restart(String),
+    /// Hay un valor vivo que no se puede convertir: de qué tipo, si es que falló su `Upgrade`, y qué pasa.
+    Value(String, bool, String),
+    /// Ha llegado otro antes.
+    Again,
+}
+impl From<String> for Not { fn from(s: String) -> Self { Not::Restart(s) } }
+impl Sink for Arc<Hot> {
+    fn put(&mut self, next: &Next, again: &dyn Fn() -> bool) -> Result<usize, Not> {
+        if !next.unit.program.foreign.is_empty() { return Err(Not::Restart("ahora usa una librería de C".into())); }
+        let version = Version::new(next.unit.program.clone(), next.unit.past.clone());
+        let Some(plan) = &next.plan else { Hot::put(self, version); return Ok(0) };
+        let mut wait = Waiting::new(self.json, &plan.names);
+        loop {
+            let v = version.clone();
+            match crate::interp::change(self, plan, &mut || Hot::put(self, v.clone())) {
+                Ok(n) => return Ok(n),
+                Err(crate::interp::No::Never(name, up, why)) => return Err(Not::Value(name, up, why)),
+                Err(crate::interp::No::Yet(why)) => if !wait.more(&why, again) { return Err(Not::Again); },
+            }
+        }
+    }
+}
+/// Un cambio que no puede entrar todavía. Se intenta cada vez más despacio, y se dice una vez por motivo.
+pub struct Waiting { json: bool, names: Vec<String>, start: Instant, rest: Duration, told: HashSet<String> }
+impl Waiting {
+    pub fn new(json: bool, names: &[String]) -> Self { Waiting { json, names: names.to_vec(), start: Instant::now(), rest: Duration::from_millis(5), told: HashSet::new() } }
+    /// Espera un poco. `false`: ya hay otro cambio.
+    pub fn more(&mut self, why: &str, again: &dyn Fn() -> bool) -> bool {
+        if self.start.elapsed() > Duration::from_millis(700) && self.told.insert(why.to_owned()) {
+            eprintln!("{}", note(self.json, "waiting", &format!("recarga: el cambio de `{}` espera, y sigue en marcha el programa anterior: {why}", self.names.join("`, `")), &[("types", list(&self.names)), ("reason", quote(why))]));
+        }
+        std::thread::sleep(self.rest);
+        self.rest = (self.rest * 3 / 2).min(Duration::from_millis(500));
+        !again()
+    }
+}
 /// ¿Rodea a este bucle otro del que sí se puede salir? Entonces cambiará en su próxima vuelta.
 pub fn later(f: &Func, entries: &Entries, head: usize) -> bool { loops(f).iter().any(|l| l.0 < head && head <= l.1 && entries.get(&l.0).is_some_and(Result::is_ok)) }
 /// ¿Pasa por aquí un bucle de `f`? Entonces, si cambia, podrá seguir en la nueva.
@@ -82,7 +127,7 @@ fn list(names: &[String]) -> String { format!("[{}]", names.iter().map(|n| quote
 /// Pone en marcha el hilo que mira los archivos de `p`. `load` vuelve a compilar.
 pub fn watch(p: Program, json: bool, load: impl Fn() -> Result<Program, crate::check::Rejected> + Send + 'static) -> Arc<Hot> {
     let p = Arc::new(p);
-    let hot = Arc::new(Hot { turn: AtomicU64::new(0), now: Mutex::new(Version::new(p.clone(), BTreeMap::new())), told: Mutex::default(), json });
+    let hot = Arc::new(Hot { gate: Default::default(), turn: AtomicU64::new(0), now: Mutex::new(Version::new(p.clone(), BTreeMap::new())), told: Mutex::default(), json });
     // Sin hilo no hay recarga, y el programa va igual.
     let h = hot.clone();
     let _ = std::thread::Builder::new().stack_size(1 << 30).spawn(move || Watcher { sink: h, json, base: Err(p) }.run(&load));
@@ -126,10 +171,11 @@ impl<S: Sink> Watcher<S> {
                 let before = std::mem::take(&mut seen);
                 seen = marks(&p.files).into_iter().map(|(n, m)| { let m = before.get(&n).copied().unwrap_or(m); (n, m) }).collect();
             }
-            self.offer(new);
+            let now = seen.clone();
+            self.offer(new, &|| now.iter().any(|(n, m)| mark(n) != *m));
         }
     }
-    fn offer(&mut self, new: Result<Program, crate::check::Rejected>) {
+    fn offer(&mut self, new: Result<Program, crate::check::Rejected>, again: &dyn Fn() -> bool) {
         let new = match new {
             Ok(p) => p,
             Err((files, errors)) => {
@@ -149,9 +195,23 @@ impl<S: Sink> Watcher<S> {
             let all: Vec<_> = refusals.iter().map(|r| format!("{{\"cause\":{},\"name\":{},\"message\":{}}}", quote(r.cause), quote(&r.name), quote(&r.text))).collect();
             return self.say("restart", &text, &[("code", quote("NX-E1701")), ("cause", quote(first.cause)), ("changed_fields", list(&fields)), ("changes", format!("[{}]", all.join(",")))]);
         }
-        let (next, names, changed) = merge(base, new);
-        if let Err(why) = self.sink.put(&next) { return self.say("restart", &format!("recarga: {why}; reinicia el programa"), &[("reason", quote(&why))]); }
-        self.base = Ok(next);
+        let next = merge(base, new);
+        let count = match self.sink.put(&next, again) {
+            Ok(n) => n,
+            Err(Not::Again) => return,
+            Err(Not::Restart(why)) => return self.say("restart", &format!("recarga: {why}; reinicia el programa"), &[("reason", quote(&why))]),
+            Err(Not::Value(name, up, why)) => {
+                let cause = if up { "upgrade_failed" } else { "frame_layout_changed" };
+                let text = format!("error[NX-E1701]: este cambio pide reiniciar; sigue en marcha el programa anterior\n  {name}: {}{why}", if up { "" } else { "hay valores vivos, y no se pueden pasar solos: " });
+                return self.say("restart", &text, &[("code", quote("NX-E1701")), ("cause", quote(cause)), ("changed_fields", list(&["frame_layout".into()])), ("changes", format!("[{{\"cause\":{},\"name\":{},\"message\":{}}}]", quote(cause), quote(&name), quote(&why)))]);
+            }
+        };
+        let (names, changed, types) = (next.names, next.changed, next.plan.is_some());
+        self.base = Ok(next.unit);
+        if types {
+            let how = match count { 0 => "no había valores que convertir".to_owned(), 1 => "1 valor convertido".into(), n => format!("{n} valores convertidos") };
+            return self.say("applied", &format!("recarga hecha: {} ({how})", names.join(", ")), &[("functions", list(&names)), ("converted", count.to_string())]);
+        }
         if !changed { return self.say("unchanged", "recarga: nada que cambiar en lo que se ejecuta", &[]); }
         self.say("applied", &format!("recarga hecha: {}", names.join(", ")), &[("functions", list(&names))]);
     }
@@ -167,9 +227,10 @@ fn without_mark(b: &[u8]) -> &[u8] { b.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(b
 pub struct Refusal { pub cause: &'static str, pub field: &'static str, pub name: String, pub text: String }
 
 #[derive(PartialEq, Clone, Copy)]
-enum Kind { Fn, Type, Const, Alias, Trait }
+enum Kind { Fn, Type, Const, Alias, Trait, /** Un `impl reload.Upgrade`: solo sirve para el cambio. */ Upgrade }
 /// Lo que una declaración enseña a las demás, en partes: qué se dice si cambia cada una.
-struct Face { kind: Kind, parts: [String; 4] }
+struct Face { kind: Kind, parts: [String; 4], /** De qué tipo pasa. */ from: String }
+impl Face { fn new(kind: Kind, parts: [String; 4]) -> Self { Face { kind, parts, from: String::new() } } }
 
 /// El árbol en texto, sin dónde está cada cosa.
 fn bare(x: &dyn std::fmt::Debug) -> String {
@@ -189,7 +250,7 @@ fn function(f: &ast::FnDecl) -> Face {
     let origins = bare(&f.origins);
     let public = f.public.to_string();
     (f.with, f.origins, f.public) = (None, Default::default(), false);
-    Face { kind: Kind::Fn, parts: [bare(&f), promises, origins, public] }
+    Face::new(Kind::Fn, [bare(&f), promises, origins, public])
 }
 fn faces(files: &[(String, String)]) -> BTreeMap<(String, String), Face> {
     let mut out = BTreeMap::new();
@@ -201,23 +262,24 @@ fn faces(files: &[(String, String)]) -> BTreeMap<(String, String), Face> {
             match d {
                 Decl::Fn(f) => add(f.name.name.clone(), function(f)),
                 Decl::Adt(a) => {
-                    let types = match &a.body {
-                        ast::AdtBody::Struct(f) => bare(&f.iter().map(|f| &f.ty).collect::<Vec<_>>()),
-                        ast::AdtBody::Enum(v) => bare(&v.iter().map(|v| &v.payload).collect::<Vec<_>>()),
-                        ast::AdtBody::Handle(_) => String::new(),
-                    };
-                    add(a.name.name.clone(), Face { kind: Kind::Type, parts: [types, bare(d), String::new(), String::new()] });
+                    // Lo que lleva se puede cambiar (`morph.rs`); lo que promete, no.
+                    let mut a = a.clone();
+                    match &mut a.body { ast::AdtBody::Struct(f) => f.clear(), ast::AdtBody::Enum(v) => v.clear(), ast::AdtBody::Handle(_) => {} }
+                    add(a.name.name.clone(), Face::new(Kind::Type, [String::new(), bare(&a), String::new(), String::new()]));
                 }
-                Decl::Const { name, public, ty, .. } => add(name.name.clone(), Face { kind: Kind::Const, parts: [bare(ty), String::new(), String::new(), public.to_string()] }),
-                Decl::Alias { name, .. } => add(name.name.clone(), Face { kind: Kind::Alias, parts: whole() }),
+                Decl::Const { name, public, ty, .. } => add(name.name.clone(), Face::new(Kind::Const, [bare(ty), String::new(), String::new(), public.to_string()])),
+                Decl::Alias { name, .. } => add(name.name.clone(), Face::new(Kind::Alias, whole())),
                 Decl::Trait { name, .. } => {
                     let mut d = d.clone();
                     if let Decl::Trait { methods, .. } = &mut d { for m in methods { if let Some(b) = &mut m.body { *b = ast::Block::default(); } } }
-                    add(name.name.clone(), Face { kind: Kind::Trait, parts: [bare(&d), String::new(), String::new(), String::new()] });
+                    add(name.name.clone(), Face::new(Kind::Trait, [bare(&d), String::new(), String::new(), String::new()]));
                 }
                 Decl::Impl { tr, ty, methods, .. } => {
                     let of = |t: &ast::Type| text.get(t.span.start as usize..t.span.end as usize).unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ");
-                    for m in methods { add(format!("{}.{} ({})", of(ty), m.name.name, of(tr)), function(m)); }
+                    let tr = of(tr);
+                    let name = |s: &str| { let s = &s[..s.find('<').unwrap_or(s.len())]; s.rsplit('.').next().unwrap_or(s).trim().to_owned() };
+                    let from = tr.split_once('<').filter(|x| name(x.0) == "Upgrade").map(|x| name(x.1.trim_end_matches('>')));
+                    for m in methods { let mut f = function(m); if let Some(from) = &from { (f.kind, f.from) = (Kind::Upgrade, from.clone()); } add(format!("{}.{} ({tr})", of(ty), m.name.name), f); }
                 }
                 Decl::Extend { ty, methods } => {
                     let of = text.get(ty.span.start as usize..ty.span.end as usize).unwrap_or("").split_whitespace().collect::<Vec<_>>().join(" ");
@@ -233,17 +295,20 @@ fn faces(files: &[(String, String)]) -> BTreeMap<(String, String), Face> {
 /// Por qué el programa nuevo no cabe en el que está en marcha, lo más grave primero.
 pub fn refusals(old: &[(String, String)], new: &[(String, String)]) -> Vec<Refusal> {
     let (old, new) = (faces(old), faces(new));
+    // Los tipos de antes que solo se conservan para un `Upgrade` se pueden quitar.
+    let spent: HashSet<String> = old.values().filter(|f| f.kind == Kind::Upgrade).map(|f| f.from.clone()).collect();
     let mut out = vec![];
     let mut add = |cause, field, name: &str, text: &str| out.push(Refusal { cause, field, name: name.into(), text: text.into() });
     for (at, o) in &old {
         let name = &at.1;
         let n = new.get(at).filter(|n| n.kind == o.kind);
         match (o.kind, n) {
+            (Kind::Upgrade, _) => {}
+            (Kind::Type, None) if spent.contains(name) => {}
             (Kind::Trait, n) if n.is_none_or(|n| n.parts != o.parts) => add("trait_reload_unsupported", if n.is_some() { "signature" } else { "removed" }, name, "es un trait, y sus requisitos no se cambian en marcha"),
             (Kind::Alias, n) if n.is_none_or(|n| n.parts != o.parts) => add("alias_reload_unsupported", if n.is_some() { "signature" } else { "removed" }, name, "es otro nombre de un tipo, y no se cambia en marcha"),
             (_, None) => add("declaration_removed", "removed", name, "ya no está, y el programa en marcha puede estar usándola"),
-            (Kind::Type, Some(n)) if n.parts[0] != o.parts[0] => add("frame_layout_changed", "frame_layout", name, "tiene otros datos dentro, y puede haber valores vivos con los de antes"),
-            (Kind::Type, Some(n)) if n.parts != o.parts => add("contracts_changed", "public_interface", name, "han cambiado sus nombres o sus atributos"),
+            (Kind::Type, Some(n)) if n.parts != o.parts => add("contracts_changed", "public_interface", name, "han cambiado sus atributos, sus parámetros o si es público"),
             (Kind::Fn | Kind::Const, Some(n)) => {
                 if n.parts[0] != o.parts[0] { add("signature_changed", "signature", name, if o.kind == Kind::Const { "tiene otro tipo" } else { "tiene otra firma" }); }
                 if n.parts[1] != o.parts[1] { add("contracts_changed", "contracts", name, "promete otra cosa en su `with`"); }
@@ -311,7 +376,7 @@ fn keys(p: &Program) -> Vec<String> {
 }
 
 /// Las partes de un tipo que son otros tipos.
-fn parts(d: &mut TyDef, f: &mut dyn FnMut(&mut T)) {
+pub(crate) fn parts(d: &mut TyDef, f: &mut dyn FnMut(&mut T)) {
     match d {
         TyDef::List(t) | TyDef::Array(t, _) | TyDef::Slice(t) | TyDef::Future(t) | TyDef::Common(t) | TyDef::Held(t) | TyDef::Regional(t) | TyDef::Raw(t) | TyDef::Shared(t) | TyDef::Gen { item: t, .. } => f(t),
         TyDef::Struct { fields, .. } => for x in fields { f(&mut x.1); },
@@ -320,11 +385,27 @@ fn parts(d: &mut TyDef, f: &mut dyn FnMut(&mut T)) {
         _ => {}
     }
 }
-/// La clase de cada tipo de los dos programas: la misma si son el mismo tipo, también si se nombran a sí mismos.
-fn classes(progs: [(&Program, &[String]); 2]) -> [Vec<u64>; 2] {
+/// Los nombres de los tipos de `p`, con las closures por su nombre estable.
+fn type_names(p: &Program, keys: &[String]) -> Vec<String> {
+    p.names.iter().map(|n| {
+        let (mut out, mut rest) = (String::new(), n.as_str());
+        while let Some(at) = rest.find('#') {
+            let end = at + 1 + rest[at + 1..].bytes().take_while(u8::is_ascii_digit).count();
+            out.push_str(&rest[..at]);
+            if let Ok(i) = rest[at + 1..end].parse::<usize>() && !out.ends_with("enorme") { out += &keys[i]; } else { out += &rest[at..end]; }
+            rest = &rest[end..];
+        }
+        out + rest
+    }).collect()
+}
+/// La clase de cada tipo de los dos programas: la misma si son el mismo tipo, también si se nombran a sí mismos. Con `loose`, un tipo declarado es
+/// el mismo si se llama igual, lleve lo que lleve.
+fn classes(progs: [(&Program, &[String], &[String]); 2], loose: bool) -> [Vec<u64>; 2] {
     let hash = |x: &dyn Fn(&mut std::hash::DefaultHasher)| { let mut h = std::hash::DefaultHasher::new(); x(&mut h); h.finish() };
     // Primero, cada uno sin mirar sus partes.
-    let mut now = progs.map(|(p, keys)| p.types.iter().map(|d| {
+    let named = |d: &TyDef| loose && matches!(d, TyDef::Struct { .. } | TyDef::Enum { .. } | TyDef::Handle { .. });
+    let mut now = progs.map(|(p, keys, names)| p.types.iter().zip(names).map(|(d, full)| {
+        if named(d) { return hash(&|h| { full.hash(h); "nombre".hash(h); }); }
         let mut d = d.clone();
         parts(&mut d, &mut |t| *t = 0);
         let func = if let TyDef::Closure { func, .. } | TyDef::Gen { func, .. } = &mut d { keys[std::mem::take(func) as usize].as_str() } else { "" };
@@ -335,12 +416,12 @@ fn classes(progs: [(&Program, &[String]); 2]) -> [Vec<u64>; 2] {
             *name = out + rest;
             name.clone()
         } else { String::new() };
-        hash(&|h| { d.hash(h); func.hash(h); name.hash(h); })
+        hash(&|h| { d.hash(h); func.hash(h); name.hash(h); full.hash(h); })
     }).collect::<Vec<u64>>());
     let count = |c: &[Vec<u64>; 2]| c.iter().flatten().collect::<HashSet<_>>().len();
     let mut n = count(&now);
     loop {
-        let next = [0, 1].map(|k| progs[k].0.types.iter().enumerate().map(|(i, d)| hash(&|h| { now[k][i].hash(h); parts(&mut d.clone(), &mut |t| now[k][*t as usize].hash(h)); })).collect::<Vec<u64>>());
+        let next = [0, 1].map(|k| progs[k].0.types.iter().enumerate().map(|(i, d)| if named(d) { now[k][i] } else { hash(&|h| { now[k][i].hash(h); parts(&mut d.clone(), &mut |t| now[k][*t as usize].hash(h)); }) }).collect::<Vec<u64>>());
         let m = count(&next);
         now = next;
         if m == n { return now; }
@@ -390,46 +471,91 @@ pub struct Unit {
     pub program: Arc<Program>,
     /// El nombre estable de cada función; vacío, si ya hay otra en su lugar.
     keys: Vec<String>,
+    /// El de cada tipo declarado.
+    names: Vec<String>,
+    /// Los tipos que ya son otros: nadie tiene un valor suyo.
+    stale: HashSet<T>,
     /// Las que ya no son la última: cuál es ahora.
     pub past: BTreeMap<F, F>,
     files: Files,
 }
 impl Unit {
-    pub fn new(program: Arc<Program>) -> Self { Unit { keys: keys(&program), past: BTreeMap::new(), files: program.files.clone(), program } }
+    pub fn new(program: Arc<Program>) -> Self { let keys = keys(&program); Unit { names: type_names(&program, &keys), keys, stale: HashSet::new(), past: BTreeMap::new(), files: program.files.clone(), program } }
 }
 type Files = Vec<(String, String)>;
+/// Lo que hay que hacer para pasar de un programa al siguiente.
+pub struct Next { pub unit: Unit, /** Cómo se llama lo que cambia. */ pub names: Vec<String>, pub changed: bool, /** Si cambian tipos: cómo se convierten sus valores. */ pub plan: Option<Arc<Plan>> }
+
+/// El de antes, como hay que dejarlo escrito.
+fn written(files: &[(String, String)], name: &str) -> String {
+    for (_, text) in files.iter().filter(|f| ours(&f.0)) {
+        let Ok(decls) = crate::lex::lex(0, text).and_then(|t| crate::parse::parse(0, t)) else { continue };
+        for d in &decls {
+            let Decl::Adt(a) = d else { continue };
+            if a.name.name != name { continue; }
+            let after = &text[a.name.span.end as usize..];
+            let mut deep = 0;
+            let end = after.char_indices().find(|(_, c)| { deep += match c { '{' => 1, '}' => -1, _ => 0 }; *c == '}' && deep == 0 }).map_or(after.len(), |x| x.0 + 1);
+            let kind = if matches!(a.body, ast::AdtBody::Enum(_)) { "enum" } else { "struct" };
+            return format!("{kind} {name}V1{}", after[..end].split_whitespace().collect::<Vec<_>>().join(" ").replacen('{', " {", 1).replace("  {", " {"));
+        }
+    }
+    String::new()
+}
 
 /// Une el programa nuevo al que está en marcha. Lo que no cambia conserva su número; una función cambiada recibe otro, y la de antes se queda en
-/// el suyo con el código que tenía, para quien esté a medias. Da también cómo se llama lo que cambia.
-pub fn merge(old: &Unit, mut new: Program) -> (Unit, Vec<String>, bool) {
+/// el suyo con el código que tenía, para quien esté a medias.
+pub fn merge(old: &Unit, mut new: Program) -> Next {
     let sources = new.files.clone();
     let (op, nk) = (&*old.program, keys(&new));
+    let nn = type_names(&new, &nk);
+    // Qué tipos llevan ahora otra cosa, aunque se llamen igual, y cuáles los llevan dentro.
+    let [ol, nl] = classes([(op, &old.keys, &old.names), (&new, &nk, &nn)], true);
+    let by: HashMap<u64, usize> = nl.iter().enumerate().rev().map(|(i, c)| (*c, i)).collect();
+    let bodies: Vec<T> = op.types.iter().enumerate().filter(|(o, d)| {
+        let Some(n) = by.get(&ol[*o]) else { return false };
+        let like = |x: &T, y: &T| ol[*x as usize] == nl[*y as usize];
+        !old.stale.contains(&(*o as T)) && match (d, &new.types[*n]) {
+            (TyDef::Struct { fields: a, close: c, .. }, TyDef::Struct { fields: b, close: d, .. }) => c != d || a.len() != b.len() || a.iter().zip(b).any(|(x, y)| x.0 != y.0 || !like(&x.1, &y.1)),
+            (TyDef::Enum { variants: a, close: c, .. }, TyDef::Enum { variants: b, close: d, .. }) => c != d || a.len() != b.len() || a.iter().zip(b).any(|(x, y)| x.0 != y.0 || x.1.len() != y.1.len() || x.1.iter().zip(&y.1).any(|(x, y)| !like(x, y))),
+            (TyDef::Struct { .. }, TyDef::Enum { .. }) | (TyDef::Enum { .. }, TyDef::Struct { .. }) => true,
+            _ => false,
+        }
+    }).map(|x| x.0 as T).collect();
+    let touched = if bodies.is_empty() { vec![] } else { crate::morph::spread(op, bodies.iter().copied().collect()) };
     // Un marco vivo es de la función que lo creó. Si esa cambia, su tipo es otro, y cambia quien lo nombre: quien recorre un generador, y
     // quien suelta una llamada `async` a medias.
     let mut split: HashSet<usize> = HashSet::new();
-    let (ty, fresh, fun, changed) = loop {
+    let (ty, fresh, fun, changed, really, now) = loop {
         let mut tk = nk.clone();
         for i in &split { tk[*i].push_str(" (otra)"); }
-        let [oc, nc] = classes([(op, &old.keys), (&new, &tk)]);
+        let [oc, nc] = classes([(op, &old.keys, &old.names), (&new, &tk, &nn)], false);
         let mut first: HashMap<u64, T> = HashMap::new();
         for (i, c) in oc.iter().enumerate() { first.entry(*c).or_insert(i as T); }
         let mut fresh = vec![];
         let ty: Vec<T> = nc.iter().enumerate().map(|(i, c)| *first.entry(*c).or_insert_with(|| { fresh.push(i); (op.types.len() + fresh.len() - 1) as T })).collect();
         let same = |t: T| first[&oc[t as usize]];
+        // El número que tendrá cada tipo de antes: el suyo, o el del que se llama igual.
+        let now: Vec<T> = (0..op.types.len() as T).map(|t| if touched.get(t as usize) == Some(&true) && !old.stale.contains(&t) { by.get(&ol[t as usize]).map_or(same(t), |n| ty[*n]) } else { same(t) }).collect();
         // Funciones: el mismo nombre y la misma forma.
         let shape = |f: &Func, ty: &dyn Fn(T) -> T| (f.params, ty(f.ret), f.generator.map(ty), f.task.is_some(), f.locals[..f.params as usize].iter().map(|l| (ty(l.ty), l.is_ref)).collect::<Vec<_>>());
         let mut at: HashMap<_, std::collections::VecDeque<F>> = HashMap::new();
-        for (i, f) in op.funcs.iter().enumerate() { if !old.keys[i].is_empty() { at.entry((old.keys[i].as_str(), shape(f, &same))).or_default().push_back(i as F); } }
+        for (i, f) in op.funcs.iter().enumerate() { if !old.keys[i].is_empty() { at.entry((old.keys[i].as_str(), shape(f, &|t| now[t as usize]))).or_default().push_back(i as F); } }
         let fun: Vec<Option<F>> = new.funcs.iter().enumerate().map(|(i, f)| at.get_mut(&(nk[i].as_str(), shape(f, &|t| ty[t as usize])))?.pop_front()).collect();
         let (t, f) = (|x: T| ty[x as usize], |x: F| fun[x as usize].unwrap_or(F::MAX));
-        let changed: HashSet<usize> = new.funcs.iter().enumerate().filter(|(i, g)| fun[*i].is_some_and(|j| {
+        // Las que no son iguales, y si es solo porque un tipo suyo es otro.
+        let differs = |i: usize, g: &Func, same: &dyn Fn(T) -> T| fun[i].is_some_and(|j| {
             let o = &op.funcs[j as usize];
             o.code.len() != g.code.len() || o.locals.len() != g.locals.len() || o.task.map(|k| k.result) != g.task.map(|k| k.result)
                 || !o.locals.iter().zip(&g.locals).all(|(a, b)| same(a.ty) == t(b.ty) && a.is_ref == b.is_ref)
-                || !o.code.iter().zip(&g.code).all(|(a, b)| { if let (Inst::CallC(_, i, _), Inst::CallC(_, k, _)) = (a, b) && op.foreign[*i as usize].symbol != new.foreign[*k as usize].symbol { return false; } let (mut a, mut b) = (a.clone(), b.clone()); a.renumber(&same, &|x| x); b.renumber(&t, &f); a == b })
-        })).map(|(i, _)| i).collect();
+                || !o.code.iter().zip(&g.code).all(|(a, b)| { if let (Inst::CallC(_, i, _), Inst::CallC(_, k, _)) = (a, b) && op.foreign[*i as usize].symbol != new.foreign[*k as usize].symbol { return false; } let (mut a, mut b) = (a.clone(), b.clone()); a.renumber(same, &|x| x); b.renumber(&t, &f); a == b })
+        });
+        let changed: HashSet<usize> = new.funcs.iter().enumerate().filter(|(i, g)| differs(*i, g, &same)).map(|(i, _)| i).collect();
         let more: Vec<usize> = changed.iter().copied().filter(|i| new.funcs[*i].generator.is_some() && !split.contains(i)).collect();
-        if more.is_empty() { break (ty, fresh, fun, changed); }
+        if more.is_empty() {
+            let really: HashSet<usize> = if touched.is_empty() { changed.clone() } else { changed.iter().copied().filter(|i| differs(*i, &new.funcs[*i], &|t| now[t as usize])).collect() };
+            break (ty, fresh, fun, changed, really, now);
+        }
         split.extend(more);
     };
     let mut count = op.funcs.len() as F;
@@ -443,8 +569,10 @@ pub fn merge(old: &Unit, mut new: Program) -> (Unit, Vec<String>, bool) {
         foreign.iter().position(|y| *y == x).unwrap_or_else(|| { foreign.push(x); foreign.len() - 1 }) as u32
     }).collect();
 
-    let mut types = op.types.clone();
+    let (mut types, mut type_names, mut full) = (op.types.clone(), old.names.clone(), op.names.clone());
     for i in fresh {
+        type_names.push(nn[i].clone());
+        full.push(new.names[i].clone());
         let mut d = new.types[i].clone();
         parts(&mut d, &mut |x| *x = t(*x));
         types.push(d);
@@ -466,7 +594,7 @@ pub fn merge(old: &Unit, mut new: Program) -> (Unit, Vec<String>, bool) {
         (g.ret, g.generator) = (t(g.ret), g.generator.map(t));
         if let Some(k) = &mut g.task { k.closer = k.closer.map(f); }
         let (to, was) = fun[i];
-        if to as usize >= op.funcs.len() && let Some(l) = g.locs.first() && ours(&new.files[l.file as usize].0) { names.push(if g.name.starts_with("closure#") { "una closure".into() } else { g.name.clone() }); }
+        if to as usize >= op.funcs.len() && (was.is_none() || really.contains(&i)) && let Some(l) = g.locs.first() && ours(&new.files[l.file as usize].0) { names.push(if g.name.starts_with("closure#") { "una closure".into() } else { g.name.clone() }); }
         for l in &mut g.locs { l.file = home[l.file as usize]; }
         if let Some(j) = was {
             for v in past.values_mut() { if *v == j { *v = to; } }
@@ -486,9 +614,19 @@ pub fn merge(old: &Unit, mut new: Program) -> (Unit, Vec<String>, bool) {
     names.dedup();
     // Una closure cambia a quien la crea.
     if names.len() > 1 { names.retain(|n| n != "una closure"); }
-    let program = Program { types, funcs, main: f(new.main), report: f(new.report), foreign, links: new.links, files, threads: new.threads };
+    let program = Program { types, funcs, main: f(new.main), report: f(new.report), foreign, links: new.links, files, threads: new.threads, names: full, upgrades: new.upgrades.iter().map(|(a, b, g)| (t(*a), t(*b), f(*g))).collect() };
     let changed = !names.is_empty() || program.funcs.len() > op.funcs.len();
-    (Unit { program: Arc::new(program), keys, past, files: sources }, names, changed)
+    let program = Arc::new(program);
+    // Un tipo al que se vuelve deja de estar gastado.
+    let used: HashSet<T> = ty.iter().copied().collect();
+    let mut stale: HashSet<T> = old.stale.iter().copied().filter(|t| !used.contains(t)).collect();
+    let plan = (!bodies.is_empty()).then(|| {
+        stale.extend((0..op.types.len() as T).filter(|t| touched[*t as usize] && now[*t as usize] != *t && !used.contains(t)));
+        let all: Vec<_> = bodies.iter().map(|b| { let name = crate::morph::short(&op.names[*b as usize]).to_owned(); Changed { old: *b, before: written(&old.files, &name), name } }).collect();
+        Arc::new(Plan::new(old.program.clone(), program.clone(), past.clone(), now, touched, &all))
+    });
+    if let Some(p) = &plan { names.splice(0..0, p.names.iter().cloned()); }
+    Next { unit: Unit { program, keys, names: type_names, stale, past, files: sources }, names, changed, plan }
 }
 
 /// Si soltar un valor de este tipo puede hacer algo más que devolver memoria.
@@ -553,57 +691,109 @@ pub(crate) fn needed(f: &Func, heads: &[usize]) -> HashMap<usize, (HashSet<L>, H
 }
 
 /// Un código con los locales numerados por orden de aparición: igual en dos funciones si hacen lo mismo con otros números.
-fn plain(f: &Func, to: usize) -> Vec<(Inst, Vec<(T, bool)>)> {
+fn plain(f: &Func, to: usize, now: &dyn Fn(T) -> T) -> Vec<(Inst, Vec<(T, bool)>)> {
     let seen: std::cell::RefCell<(HashMap<L, L>, Vec<(T, bool)>)> = Default::default();
     f.code[..to].iter().map(|x| {
         let mut x = x.clone();
-        x.relocal(&|l| { let mut s = seen.borrow_mut(); let n = s.0.len() as L; if let Some(k) = s.0.get(&l) { return *k; } s.0.insert(l, n); let d = &f.locals[l as usize]; s.1.push((d.ty, d.is_ref)); n });
+        x.relocal(&|l| { let mut s = seen.borrow_mut(); let n = s.0.len() as L; if let Some(k) = s.0.get(&l) { return *k; } s.0.insert(l, n); let d = &f.locals[l as usize]; s.1.push((now(d.ty), d.is_ref)); n });
+        x.renumber(now, &|f| f);
         (x, std::mem::take(&mut seen.borrow_mut().1))
     }).collect()
 }
 
-/// Cómo se pasa de `old` a `new`, dos versiones de la misma función en el mismo programa, desde cada principio de bucle.
-pub fn entries(old: &Func, new: &Func) -> Entries {
-    let kind = |f: &Func, l: L| { let x = &f.locals[l as usize]; (x.ty, x.is_ref) };
-    let mut pair: HashMap<L, L> = (0..new.params).map(|l| (l, l)).collect();
-    if let (Some(a), Some(b)) = (&old.task, &new.task) { pair.insert(b.result, a.result); }
-    // Las variables, por su nombre. Si hay varias con el mismo, solo si son las mismas.
-    let mut by: HashMap<&str, [Vec<L>; 2]> = HashMap::new();
-    for (k, f) in [old, new].into_iter().enumerate() { for (i, l) in f.locals.iter().enumerate().skip(new.params as usize) { if let Some(n) = &l.name { by.entry(n).or_default()[k].push(i as L); } } }
-    for [a, b] in by.values() { if a.len() == b.len() { for (x, y) in a.iter().zip(b) { if kind(old, *x) == kind(new, *y) { pair.insert(*y, *x); } } } }
-
-    let (a, b) = (loops(old), loops(new));
-    let heads = |v: &[(usize, usize, Vec<usize>)]| v.iter().map(|l| l.0).collect::<Vec<_>>();
-    let (ol, nl) = (needed(old, &heads(&a)), needed(new, &heads(&b)));
-    let brothers = |v: &[(usize, usize, Vec<usize>)], path: &[usize]| v.iter().filter(|l| l.2.len() == path.len() && l.2[..path.len() - 1] == path[..path.len() - 1]).count();
-    a.iter().map(|(h, _, path)| (*h, (|| {
-        for k in 1..=path.len() { if brothers(&a, &path[..k]) != brothers(&b, &path[..k]) { return Err("tiene más bucles o menos que antes, y no se sabe en cuál seguir".to_owned()); } }
-        let to = b.iter().find(|l| l.2 == *path).expect("mismo camino").0;
-        let ((reads, dropped), (wants, drops)) = (&ol[h], &nl[&to]);
+/// Dos versiones de una función en el mismo programa. `now`: el número que tiene ahora cada tipo de la vieja.
+struct Link<'a> { old: &'a Func, new: &'a Func, now: &'a dyn Fn(T) -> T, pair: HashMap<L, L>, a: Loops, b: Loops }
+type Loops = Vec<(usize, usize, Vec<usize>)>;
+impl<'a> Link<'a> {
+    fn new(old: &'a Func, new: &'a Func, now: &'a dyn Fn(T) -> T) -> Self {
+        let mut x = Link { old, new, now, pair: (0..new.params).map(|l| (l, l)).collect(), a: loops(old), b: loops(new) };
+        if let (Some(a), Some(b)) = (&old.task, &new.task) { x.pair.insert(b.result, a.result); }
+        // Las variables, por su nombre. Si hay varias con el mismo, solo si son las mismas.
+        let mut by: HashMap<&str, [Vec<L>; 2]> = HashMap::new();
+        for (k, f) in [old, new].into_iter().enumerate() { for (i, l) in f.locals.iter().enumerate().skip(new.params as usize) { if let Some(n) = &l.name { by.entry(n).or_default()[k].push(i as L); } } }
+        for [a, b] in by.values() { if a.len() == b.len() { for (o, n) in a.iter().zip(b) { if x.kin(*o, *n) { x.pair.insert(*n, *o); } } } }
+        x
+    }
+    /// ¿Vale el local de antes para este de ahora?
+    fn kin(&self, o: L, n: L) -> bool { let (o, n) = (&self.old.locals[o as usize], &self.new.locals[n as usize]); (self.now)(o.ty) == n.ty && o.is_ref == n.is_ref }
+    /// ¿Hay los mismos bucles por ese camino?
+    fn around(&self, path: &[usize]) -> Result<(), String> {
+        let brothers = |v: &Loops, path: &[usize]| v.iter().filter(|l| l.2.len() == path.len() && l.2[..path.len() - 1] == path[..path.len() - 1]).count();
+        for k in 1..=path.len() { if brothers(&self.a, &path[..k]) != brothers(&self.b, &path[..k]) { return Err("tiene más bucles o menos que antes, y no se sabe en cuál seguir".to_owned()); } }
+        Ok(())
+    }
+    /// De un punto al otro. `ol` y `nl`: lo que se lee y lo que se suelta desde cada uno. `into`: donde va a quedar un resultado que está al llegar.
+    fn join(&self, h: usize, to: usize, ol: &Needs, nl: &Needs, into: Option<(L, L)>) -> Result<Entry, String> {
+        let (old, new) = (self.old, self.new);
+        let ((reads, dropped), (wants, drops)) = (ol, nl);
+        let mut pair = self.pair.clone();
+        if let Some((o, n)) = into { pair.retain(|_, x| *x != o); pair.insert(n, o); }
+        let pair = &pair;
         let (mut pairs, mut must) = (vec![], vec![]);
         let mut wanted: Vec<L> = wants.iter().copied().collect();
         wanted.sort();
         for l in &wanted {
-            let Some(o) = pair.get(l) else { if new.locals[*l as usize].name.is_some() { return Err(format!("el bucle usa `{}`, que se crea antes de entrar en él", name(new, *l))); } continue };
-            if !reads.contains(o) {
-                if plain(old, *h) != plain(new, to) { return Err(format!("ahora el bucle usa `{}`, que antes no usaba, y también ha cambiado lo de antes del bucle", name(new, *l))); }
+            let Some(o) = pair.get(l) else { if new.locals[*l as usize].name.is_some() { return Err(format!("usa `{}`, que se crea antes de donde está", name(new, *l))); } continue };
+            if !reads.contains(o) && into.is_none_or(|x| x.0 != *o) {
+                if self.plain(false, h) != self.plain(true, to) { return Err(format!("ahora usa `{}`, que antes no usaba, y también ha cambiado lo de antes", name(new, *l))); }
                 must.push((*o, name(new, *l).to_owned()));
             }
             pairs.push((*o, *l));
         }
-        // Lo que no tiene nombre: lo que el bucle recorre, en el mismo orden.
+        // Lo que no tiene nombre, como lo que un bucle recorre: en el mismo orden.
         let loose = |f: &Func, s: &mut dyn Iterator<Item = L>, known: &dyn Fn(L) -> bool| { let mut v: Vec<L> = s.filter(|l| !known(*l) && f.locals[*l as usize].name.is_none()).collect(); v.sort(); v };
         let taken: HashSet<L> = pair.values().copied().collect();
         let (is_old, is_new) = (|l: L| taken.contains(&l), |l: L| pair.contains_key(&l));
-        let (from, into) = (loose(old, &mut reads.iter().copied(), &is_old), loose(new, &mut wants.iter().copied(), &is_new));
-        if from.len() != into.len() || from.iter().zip(&into).any(|(x, y)| kind(old, *x) != kind(new, *y)) { return Err("lo que recorre el bucle ha cambiado".to_owned()); }
-        pairs.extend(from.into_iter().zip(into));
+        let (from, into_) = (loose(old, &mut reads.iter().copied(), &is_old), loose(new, &mut wants.iter().copied(), &is_new));
+        if from.len() != into_.len() || from.iter().zip(&into_).any(|(x, y)| !self.kin(*x, *y)) { return Err("lo que tiene a medias ha cambiado".to_owned()); }
+        pairs.extend(from.into_iter().zip(into_));
         // Los que solo se sueltan después: los que no tengan pareja estarán vacíos, o se mira al pasar.
         for l in drops.difference(wants) { if let Some(o) = pair.get(l) { pairs.push((*o, *l)); } }
         let (more, mut left) = (loose(old, &mut dropped.difference(reads).copied(), &is_old), loose(new, &mut drops.difference(wants).copied(), &is_new));
-        for l in more { if let Some(k) = left.iter().position(|x| kind(old, l) == kind(new, *x)) { pairs.push((l, left.remove(k))); } }
+        for l in more { if let Some(k) = left.iter().position(|x| self.kin(l, *x)) { pairs.push((l, left.remove(k))); } }
         if let (Some(a), Some(b)) = (&old.task, &new.task) && !pairs.contains(&(a.result, b.result)) { pairs.push((a.result, b.result)); }
+        if let Some(x) = into && !pairs.contains(&x) { pairs.push(x); }
         Ok(Entry { to, pairs, must })
-    })())).collect()
+    }
+    fn plain(&self, new: bool, to: usize) -> Vec<(Inst, Vec<(T, bool)>)> { if new { plain(self.new, to, &|t| t) } else { plain(self.old, to, self.now) } }
+}
+type Needs = (HashSet<L>, HashSet<L>);
+
+/// Cómo se pasa de `old` a `new`, dos versiones de la misma función en el mismo programa, desde cada principio de bucle.
+pub fn entries(old: &Func, new: &Func) -> Entries {
+    let k = Link::new(old, new, &|t| t);
+    let heads = |v: &Loops| v.iter().map(|l| l.0).collect::<Vec<_>>();
+    let (ol, nl) = (needed(old, &heads(&k.a)), needed(new, &heads(&k.b)));
+    k.a.iter().map(|(h, _, path)| (*h, k.around(path).and_then(|()| {
+        let to = k.b.iter().find(|l| l.2 == *path).expect("mismo camino").0;
+        k.join(*h, to, &ol[h], &nl[&to], None)
+    }))).collect()
+}
+/// Lo mismo desde donde está parada: `pc`, según `at`.
+pub fn link_at(old: &Func, new: &Func, now: &dyn Fn(T) -> T, pc: usize, at: At) -> Result<Entry, String> {
+    let k = Link::new(old, new, now);
+    let go = |h: usize, to: usize, into| k.join(h, to, &needed(old, &[h])[&h], &needed(new, &[to])[&to], into);
+    if at == At::Start { return go(0, 0, None); }
+    let here = if at == At::After { pc - 1 } else { pc };
+    if let Inst::Jump(h) = &old.code[here] && at == At::Here && *h as usize <= here {
+        let path = &k.a.iter().find(|l| l.0 == *h as usize).expect("bucle").2;
+        k.around(path)?;
+        return go(*h as usize, k.b.iter().find(|l| l.2 == *path).expect("mismo camino").0, None);
+    }
+    // La misma llamada: a lo mismo, en el mismo bucle y en el mismo orden.
+    #[derive(PartialEq)]
+    enum Step<'x> { Call(F), Ext(&'x str), C(u32), Yield, Next, Poll }
+    fn step(x: &Inst) -> Option<Step<'_>> { Some(match x { Inst::Call(_, f, _) => Step::Call(*f), Inst::CallExt(_, n, _) => Step::Ext(n), Inst::CallC(_, n, _) => Step::C(*n), Inst::Yield(_) => Step::Yield, Inst::Next(..) => Step::Next, Inst::Poll(..) => Step::Poll, _ => return None }) }
+    let inside = |v: &Loops, pc: usize| v.iter().filter(|l| l.0 <= pc && pc <= l.1).max_by_key(|l| l.2.len()).map(|l| l.2.clone()).unwrap_or_default();
+    let what = step(&old.code[here]).ok_or("está en mitad de algo que no se puede seguir en la nueva")?;
+    let path = inside(&k.a, here);
+    k.around(&path)?;
+    let all = |f: &Func, v: &Loops| f.code.iter().enumerate().filter(|(i, x)| step(x).as_ref() == Some(&what) && inside(v, *i) == path).map(|x| x.0).collect::<Vec<_>>();
+    let (a, b) = (all(old, &k.a), all(new, &k.b));
+    if a.len() != b.len() { return Err("no se sabe por qué llamada va: ahora hay más, o menos, de las iguales a esa".into()); }
+    let to = b[a.iter().position(|i| *i == here).expect("está en la lista")];
+    if at == At::Here { return go(here, to, None); }
+    let into = match (old.code[here].dst(), new.code[to].dst()) { (Some(o), Some(n)) if k.kin(o, n) => Some((o, n)), (None, None) => None, _ => return Err("lo que da la llamada en la que está ahora es otra cosa".into()) };
+    go(here + 1, to + 1, into)
 }
 fn name(f: &Func, l: L) -> &str { f.locals[l as usize].name.as_deref().unwrap_or("…") }

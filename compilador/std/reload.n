@@ -1,0 +1,19 @@
+// Cambiar un tipo con el programa en marcha, sin perder los valores que ya tiene.
+
+// Cómo pasa un valor de antes, `Old`, a ser uno de ahora. Solo hace falta si el cambio no se puede hacer solo: un campo nuevo, u otro
+// tipo en uno que ya estaba. El tipo de antes se deja escrito con otro nombre, igual que era:
+//
+//     struct UsuarioV1 { nombre: String; visitas: I64; }
+//     struct Usuario { nombre: String; visitas: I64; activo: Bool; }
+//
+//     impl reload.Upgrade<UsuarioV1> for Usuario {
+//         fn Upgrade(old: view UsuarioV1) -> Result<Usuario, String> with no_block, no_suspend, no_io {
+//             return Ok(Usuario(old.nombre, old.visitas, old.visitas > 0));
+//         }
+//     }
+//
+// Al guardar el cambio se convierten todos los valores vivos, y entonces entra el código nuevo. Si uno da `Err` o falla, no cambia ninguno y
+// el programa sigue como estaba. Después, `UsuarioV1` y su `impl` se pueden borrar.
+pub trait Upgrade<Old> {
+    fn Upgrade(old: view Old) -> Result<Self, String> with no_block, no_suspend, no_io;
+}

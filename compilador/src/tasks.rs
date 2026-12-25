@@ -54,6 +54,8 @@ pub struct Tasks {
     /// El último fallo con su ruta o mensaje, y cómo pidió salir. Es de este hilo, y viaja con el resultado de cada tarea.
     pub last: (i64, String),
     pub exit: (i64, bool),
+    /// Quien puede parar a este hilo mientras espera, y qué sitio tiene (`interp/alive.rs`).
+    pub(crate) gate: Option<(Arc<crate::hot::Hot>, usize)>,
 }
 impl Default for Tasks { fn default() -> Self { Self::on(0, Arc::default(), Instant::now()) } }
 
@@ -105,7 +107,21 @@ impl Homes {
 
 impl Tasks {
     pub fn on(home: i64, homes: Arc<Homes>, start: Instant) -> Self {
-        Self { slots: vec![], free: vec![], levels: vec![], quits: VecDeque::new(), start, home, homes, shaker: None, last: (0, String::new()), exit: (1, false) }
+        Self { slots: vec![], free: vec![], levels: vec![], quits: VecDeque::new(), start, home, homes, shaker: None, last: (0, String::new()), exit: (1, false), gate: None }
+    }
+    /// Hace algo que espera, y que no toca nada del reparto.
+    fn aside<X>(&self, wait: impl FnOnce() -> X) -> X {
+        let Some((hot, seat)) = &self.gate else { return wait() };
+        hot.gate.rest(*seat);
+        let r = wait();
+        hot.gate.back(*seat);
+        r
+    }
+    /// Los trabajos que hay aquí, y los que van de camino a este hilo.
+    pub(crate) fn works(&mut self, f: &mut dyn FnMut(*mut V)) {
+        for s in &mut self.slots { if let Some(v) = &mut s.work { f(v); } }
+        if self.homes.n.load(SeqCst) == 0 { return; }
+        for p in &mut self.homes.lock().homes[self.home as usize].posts { if let Post::Do(_, v) | Post::Done(_, Some(v), ..) = p { f(v); } }
     }
     /// El mismo reparto, visto desde el hilo `home`.
     pub fn child(&self, home: i64) -> Self { Self::on(home, self.homes.clone(), self.start) }
@@ -208,7 +224,7 @@ impl Tasks {
             let h = &mut self.homes.lock().homes[self.home as usize];
             if h.posts.is_empty() && !self.homes.halt.load(SeqCst) { h.polling = Some(x.clone()); } else { wait = Some(Duration::ZERO); }
         }
-        let ready = crate::net::poll(&all, wait);
+        let ready = self.aside(|| crate::net::poll(&all, wait));
         if let Some(x) = &shaker {
             self.homes.lock().homes[self.home as usize].polling = None;
             while x.recv(&mut [0; 64]).is_ok() {}
@@ -265,14 +281,14 @@ impl Tasks {
     }
     /// Espera un recado, ese tiempo como mucho. `false`: no hay más que hacer aquí.
     fn wait(&mut self, most: Option<Duration>) -> bool {
-        if self.homes.n.load(SeqCst) == 0 { let Some(w) = most else { return false }; std::thread::sleep(w); return true; }
+        if self.homes.n.load(SeqCst) == 0 { let Some(w) = most else { return false }; self.aside(|| std::thread::sleep(w)); return true; }
         let me = self.home as usize;
         let mut s = self.homes.lock();
         let bell = s.homes[me].bell.clone();
         let again = |s| bell.wait(s).unwrap_or_else(std::sync::PoisonError::into_inner);
         if s.homes[me].leave || self.homes.halt.load(SeqCst) { return false; }
         if let Some(w) = most {
-            if s.homes[me].posts.is_empty() { drop(bell.wait_timeout(s, w.min(Duration::from_secs(60)))); }
+            if s.homes[me].posts.is_empty() { self.aside(|| drop(bell.wait_timeout(s, w.min(Duration::from_secs(60))))); }
             return true;
         }
         while s.homes[me].posts.is_empty() {
@@ -282,7 +298,9 @@ impl Tasks {
                 s.idle += 1;
                 if s.idle == s.homes.len() { s.stuck = true; s.homes[0].bell.notify_all(); continue; }
             }
-            s = again(s);
+            // Al despertar, el cerrojo se suelta antes de mirar si hay que esperar: quien cambia los valores lo necesita.
+            self.aside(|| drop(again(s)));
+            s = self.homes.lock();
         }
         if std::mem::replace(&mut s.homes[me].idle, false) { s.idle -= 1; }
         true
