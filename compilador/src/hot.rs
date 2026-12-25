@@ -178,7 +178,7 @@ impl Watcher {
         }
         let files = new.files.clone();
         let (program, changed, names) = merge(&self.base, new);
-        if names.is_empty() { if self.native.is_none() { (self.base, self.files) = (program, files); } return self.hot.say("unchanged", "recarga: nada que cambiar en lo que se ejecuta", &[]); }
+        if names.is_empty() && changed.is_empty() { if self.native.is_none() { (self.base, self.files) = (program, files); } return self.hot.say("unchanged", "recarga: nada que cambiar en lo que se ejecuta", &[]); }
         self.last += 1;
         self.sent = Some((self.last, program.clone(), files));
         let edit = Edit { id: self.last, program: Box::new(program), changed, names, since: Instant::now() };
