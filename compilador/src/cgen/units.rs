@@ -209,7 +209,7 @@ impl Split<'_> {
             let l = if shared { let l = &l["static ".len()..]; l.strip_prefix("inline ").unwrap_or(l) } else { l };
             out.push_str(l);
         }
-        if self.hot.is_some() { out += "extern nx_hot_slot* const nx_hot_all[];extern const char nx_hot_id[];\n"; out += &hot::host(self.program, &self.pieces.externs); }
+        if self.hot.is_some() { out += "extern nx_hot_slot* const nx_hot_all[];extern const nx_hot_run nx_hot_mine[];extern const char nx_hot_id[];\n"; out += &hot::host(self.program, &self.pieces.externs); }
         out + &self.emit(&[], &format!("{}static int nx_program(void){{{}{}}}", self.pieces.checks, if self.hot.is_some() { hot::START } else { "" }, self.pieces.entry))
     }
 }

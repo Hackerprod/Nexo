@@ -7,13 +7,14 @@
 use super::*;
 
 /// Los locales de `f` que se prestan en vez de copiarse.
-pub fn lent(p: &Program, f: &Func, targets: &[u32]) -> HashSet<L> {
+/// `lasts`: una llamada que puede tardar, y entonces cada uno tiene que tener lo suyo, por si mientras se cambia el programa.
+pub fn lent(p: &Program, f: &Func, targets: &[u32], lasts: &dyn Fn(F) -> bool) -> HashSet<L> {
     let mut found = HashSet::new();
     if f.generator.is_some() { return found; }
     for (i, ins) in f.code.iter().enumerate() {
         let Inst::Extend(to, part) = ins else { continue };
         if !to.proj.is_empty() || !part.proj.is_empty() || to.base < f.params || !matches!(p.types[f.locals[to.base as usize].ty as usize], TyDef::List(_)) { continue; }
-        if reaches_a_call(p, f, targets, i, to.base, part.base) && only_there(f, to.base) { found.insert(to.base); }
+        if reaches_a_call(p, f, targets, i, to.base, part.base, lasts) && only_there(f, to.base) { found.insert(to.base); }
     }
     found
 }
@@ -35,7 +36,7 @@ fn only_there(f: &Func, l: L) -> bool {
     made == 1 && filled == 1 && seen == 1 && !other
 }
 
-fn reaches_a_call(p: &Program, f: &Func, targets: &[u32], from: usize, l: L, part: L) -> bool {
+fn reaches_a_call(p: &Program, f: &Func, targets: &[u32], from: usize, l: L, part: L, lasts: &dyn Fn(F) -> bool) -> bool {
     // De dónde es el trozo: lo último que se hizo antes con `part`.
     let Some(Inst::Slice(_, source, ..)) = f.code[..from].iter().rev().find(|x| x.dst() == Some(part)) else { return false };
     let own = |l: L| !f.locals[l as usize].is_ref;
@@ -45,12 +46,12 @@ fn reaches_a_call(p: &Program, f: &Func, targets: &[u32], from: usize, l: L, par
         match ins {
             Inst::Const(d, _) | Inst::Copy(d, _) | Inst::Bin(d, ..) | Inst::Un(d, ..) | Inst::Cast(d, ..) | Inst::Trunc(d, ..) | Inst::Len(d, _) if plain(*d) => {}
             Inst::Ref(..) => {}
-            Inst::Call(d, _, args) => {
+            Inst::Call(d, g, args) => {
                 // Un local propio que no es el del trozo está en otra memoria, si el del trozo no es a su vez una vista.
                 // Lo que llega por un parámetro no mira locales de aquí.
                 let known = source.base < f.params || (own(source.base) && !borrows(p, f.locals[source.base as usize].ty, &mut HashSet::new()));
                 let apart = |q: &Place| own(q.base) && q.base != source.base && known;
-                return args.contains(&Arg::Ref(Place::local(l)))
+                return !lasts(*g) && args.contains(&Arg::Ref(Place::local(l)))
                     && !borrows(p, f.locals[*d as usize].ty, &mut HashSet::new())
                     && args.iter().all(|a| match a {
                         Arg::Val(Opnd::Const(_)) => true,

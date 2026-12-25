@@ -233,12 +233,16 @@ impl Plan {
         let mut all = self.ways.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         all.entry((f, pc, at)).or_insert_with(|| Arc::new(self.look(f, pc, at))).clone()
     }
+    /// ¿Van paso a paso igual, con los mismos locales?
+    pub fn aligned(&self, old: &Func, new: &Func) -> bool {
+        let kind = |a: &Local, b: &Local| self.now[a.ty as usize] == b.ty && a.is_ref == b.is_ref;
+        old.locals.len() == new.locals.len() && old.code.len() == new.code.len() && old.locals.iter().zip(&new.locals).all(|(a, b)| kind(a, b)) && old.code.iter().zip(&new.code).all(|(a, b)| same_step(a, b))
+    }
     fn look(&self, f: F, pc: usize, at: At) -> Result<Way, String> {
         let Some(to) = self.past.get(&f) else { return Err("ya no está en el programa nuevo, o es otra".into()) };
         // El código de antes, llamando ya a lo de ahora.
         let (old, new) = (&self.new.funcs[f as usize], &self.new.funcs[*to as usize]);
-        let kind = |a: &Local, b: &Local| self.now[a.ty as usize] == b.ty && a.is_ref == b.is_ref;
-        if old.locals.len() == new.locals.len() && old.code.len() == new.code.len() && old.locals.iter().zip(&new.locals).all(|(a, b)| kind(a, b)) && old.code.iter().zip(&new.code).all(|(a, b)| same_step(a, b)) { return Ok(Way::Same); }
+        if self.aligned(old, new) { return Ok(Way::Same); }
         link_at(old, new, &|t| self.now[t as usize], pc, at).map(Way::To)
     }
 }

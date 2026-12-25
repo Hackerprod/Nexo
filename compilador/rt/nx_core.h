@@ -39,18 +39,33 @@
 #include <float.h>
 #ifdef NX_HOT /* recarga en caliente: rt/nx_hot.h */
 /* Un sitio del código por el que se pasa a la función nueva: dónde está, y cómo se sigue en ella desde un bucle. */
-typedef struct { void* volatile to; void* (*volatile way)(int h, void** z, void* s); } nx_hot_slot;
+typedef struct nx_hot_slot { void* volatile to; void* (*volatile way)(int h, void** z, void* s, struct nx_hot_slot* k); } nx_hot_slot;
+/* Una llamada que puede tardar, mientras dura: de qué sitio y en qué punto, y dónde están los locales de quien la hace (H3). Si al volver hay `go`, se
+   sigue ahí; con NX_HOT_BACK, solo ha cambiado a dónde apuntan. `now`: los de la que sigue. `out`: dónde espera ella el resultado. */
+typedef struct nx_hot_call { struct nx_hot_call* prev; nx_hot_slot* k; void** z; void* go; void** now; void* out; int h; } nx_hot_call;
+#define NX_HOT_BACK ((void*)(intptr_t)1)
+#define NX_HOT_IN(q, slot, at, list) (q).prev = nx_hot_calls; (q).k = (slot); (q).h = (at); (q).z = (list); (q).go = 0; nx_hot_calls = &(q)
+#define NX_HOT_OUT(q) nx_hot_calls = (q).prev
+/* Un hilo del programa. `still`: está esperando a algo de fuera, o a que se acabe de cambiar un tipo, y no toca nada. */
+typedef struct nx_hot_seat { struct nx_hot_seat* next; volatile int still; int h; nx_hot_call** calls; nx_hot_slot* k; void **z, *s, *go, *tasks; } nx_hot_seat;
 /* Lo que el programa presta a lo que se carga: su estado, sus funciones de la biblioteca de C y su salida. */
 typedef struct nx_hot_host {
   void* (*at)(int); void* const* ext; void (*keeps)(const char* why);
   FILE *out, *err; size_t (*write)(const void*, size_t, size_t, FILE*); int (*flush)(FILE*); int (*bad)(FILE*); int (*puts)(const char*, FILE*); int (*print)(FILE*, const char*, ...); void (*quit)(int);
   void* (*get)(size_t); void* (*zero)(size_t, size_t); void* (*more)(void*, size_t); void (*give)(void*);
+  void* (*wrap)(void* z, void* in, void* out); void (*hold)(void);
 } nx_hot_host;
 /* Lo que trae una biblioteca: en qué sitios de qué parte (0: el ejecutable) se pasa a qué. */
-typedef struct { int part, slot; void* to; void* (*way)(int, void**, void*); } nx_hot_link;
+typedef struct { int part, slot; void* to; void* (*way)(int, void**, void*, nx_hot_slot*); } nx_hot_link;
+/* De quién es un marco: las funciones `async` de una parte, por su sitio. */
+typedef struct { int slot; void *run, *drop; } nx_hot_run;
 #define NX_SLOT(f) NX_SLOT_(f)
 #define NX_SLOT_(f) f##_h
-typedef struct { const char* const* files; nx_hot_slot* const* slots; const nx_hot_link* links; int n; } nx_hot_gen;
+typedef struct { nx_hot_slot* const* slots; const nx_hot_run* runs; } nx_hot_part;
+/* Con todos los hilos parados: lo que hay en marcha. `tasks` da los trabajos de todas las tareas. */
+typedef struct { nx_hot_seat* seats; const nx_hot_part* parts; int n; void (*tasks)(void (*each)(void*)); void* (*shell)(void*); void (*later)(void (*)(void)); } nx_hot_live;
+/* `alive`: pone los valores vivos como los quiere lo nuevo. Da lo que se contesta a `nexo`, y si empieza por `a`, ya está hecho. */
+typedef struct { const char* const* files; nx_hot_part part; const nx_hot_link* links; int n; const char* (*alive)(const nx_hot_live*); } nx_hot_gen;
 #endif
 #ifdef NX_GUEST /* una biblioteca cargada: el estado es el del programa */
 #define NX_OWN(...)
@@ -92,6 +107,10 @@ static const nx_hot_host* nx_host;
 #define nx_exit NX_OF(16, nx_exit_s)
 #define nx_mock_count NX_OF(17, int64_t)
 #define nx_asked NX_OF(18, volatile sig_atomic_t)
+#define nx_hot_calls NX_OF(20, nx_hot_call*)
+#define nx_hot_me NX_OF(21, nx_hot_seat)
+#define nx_hot_stop NX_OF(22, volatile int)
+#define nx_hot_hold() nx_host->hold()
 typedef char nx_hot_obuf[65536];
 #else
 #define NX_OWN(...) __VA_ARGS__
@@ -201,6 +220,44 @@ NX_OWN(NX_STATE NX_LOCAL char nx_self;) /* su dirección dice qué hilo es */
 #define NX_SELF() ((nx_i64)0)
 #endif
 
+/* Recarga: mientras se espera a algo de fuera, se puede cambiar un tipo; al volver, si se está haciendo, se espera a que acabe. */
+#ifdef NX_HOT
+#if defined(_MSC_VER) && !defined(__clang__)
+#define nx_hot_fence() _mm_mfence()
+#else
+#define nx_hot_fence() __sync_synchronize()
+#endif
+NX_OWN(NX_STATE NX_LOCAL nx_hot_call* nx_hot_calls;)
+NX_OWN(NX_STATE NX_LOCAL nx_hot_seat nx_hot_me;)
+NX_OWN(NX_STATE volatile int nx_hot_stop;)
+#ifndef NX_GUEST
+NX_STATE void nx_hot_hold(void);
+#ifndef NX_UNIT
+/* Los hilos del programa. `coming`: los que se están creando, que ya cuentan. `tasks`: el reparto de cada uno. */
+static struct { nx_hot_seat* first; nx_i64 coming; } nx_hot_room;
+static void nx_hot_sit(void* tasks) {
+  nx_hot_seat* me = &nx_hot_me;
+  me->still = 1; me->calls = &nx_hot_calls; me->tasks = tasks;
+  nx_gate_close(); me->next = nx_hot_room.first; nx_hot_room.first = me; nx_gate_open();
+}
+static void nx_hot_leave(void) {
+  nx_hot_seat** at; nx_gate_close();
+  for (at = &nx_hot_room.first; *at; at = &(*at)->next) if (*at == &nx_hot_me) { *at = nx_hot_me.next; break; }
+  nx_gate_open();
+}
+#define nx_hot_came(n) NX_ADD(&nx_hot_room.coming, (n))
+#endif
+#endif
+#define nx_hot_rest() (nx_hot_me.still = 1)
+#define nx_hot_back() do { nx_hot_me.still = 0; nx_hot_fence(); if (NX_UNLIKELY(nx_hot_stop)) nx_hot_hold(); } while (0)
+#else
+#define nx_hot_rest() ((void)0)
+#define nx_hot_back() ((void)0)
+#define nx_hot_sit(tasks) ((void)0)
+#define nx_hot_leave() ((void)0)
+#define nx_hot_came(n) ((void)0)
+#endif
+
 NX_OWN(NX_STATE int nx_argc;)
 NX_OWN(NX_STATE char** nx_argv;)
 
@@ -272,7 +329,13 @@ static void nx_close_all(void) {
 #else
 static void nx_close_all(void) { while (nx_open_n) { nx_live o = nx_opened[--nx_open_n]; o.drop(o.r); } }
 #endif
+#ifdef NX_ALIVE /* mientras se convierte un valor, un fallo no acaba el programa: rt/nx_alive.h */
+static void (*nx_catch)(nx_u64 at, const char* msg);
+#else
+#define nx_catch ((void (*)(nx_u64, const char*))0)
+#endif
 static NX_NORETURN NX_COLD void nx_fail(nx_u64 at, const char* msg) {
+  if (nx_catch) nx_catch(at, msg);
   nx_out_flush(); nx_close_all();
   fprintf(stderr, "fallo: %s en %s:%u:%u\n", msg, nx_files[at >> 48], (unsigned)(at >> 20 & 0xFFFFFFF), (unsigned)(at & 0xFFFFF));
   fflush(stderr); nx_quit(); abort();
@@ -294,7 +357,7 @@ NX_INLINE void nx_lock(nx_busy* b, nx_u64 at) { if (NX_UNLIKELY(*b)) nx_fail(at,
 NX_INLINE void nx_unlock(nx_busy* b) { *b = 0; }
 #endif
 static NX_NORETURN NX_COLD void nx_panic(const char* msg) { nx_fail(nx_here, msg); }
-static NX_NORETURN NX_COLD void nx_oom(void) { nx_out_flush(); nx_close_all(); fputs("fallo: no queda memoria\n", stderr); fflush(stderr); nx_quit(); abort(); }
+static NX_NORETURN NX_COLD void nx_oom(void) { if (nx_catch) nx_catch(nx_here, "no queda memoria"); nx_out_flush(); nx_close_all(); fputs("fallo: no queda memoria\n", stderr); fflush(stderr); nx_quit(); abort(); }
 static NX_NORETURN NX_COLD void nx_fail_index(nx_u64 at, nx_i64 i, nx_bool big, nx_i64 n) {
   char b[128];
   if (big) snprintf(b, sizeof b, "índice %llu fuera de rango (longitud %lld)", (unsigned long long)i, (long long)n);

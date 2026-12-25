@@ -18,7 +18,7 @@ use crate::rt::{self, Ext, Host};
 use crate::share::{self, Rc};
 
 mod alive;
-pub(crate) use alive::{Gate, No, change};
+pub(crate) use alive::{Gate, No, change, shows};
 mod quick;
 
 /// La consola pidió parar lo que se está ejecutando.

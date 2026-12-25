@@ -68,7 +68,7 @@ impl Machine<'_, '_> {
 }
 /// Las externas que pueden esperar mucho. Las de tareas se paran ellas mismas, porque al volver tocan lo suyo.
 pub(super) fn waits(name: &str) -> bool { matches!(name, "console_read_line" | "net_find" | "net_open" | "net_accept" | "net_wait" | "net_any" | "net_receive" | "net_send" | "net_send_text" | "net_agree") }
-pub(super) fn shows(name: &str) -> bool { waits(name) || matches!(name, "task_next" | "task_settle") }
+pub(crate) fn shows(name: &str) -> bool { waits(name) || matches!(name, "task_next" | "task_settle") }
 
 /// Por qué no ha entrado un cambio.
 pub(crate) enum No {

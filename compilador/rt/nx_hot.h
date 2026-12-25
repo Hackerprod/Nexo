@@ -12,12 +12,93 @@ static void* nx_hot_at(int i) {
 #ifdef NX_USE_app_interrupt
     case 18: return (void*)&nx_asked;
 #endif
-    case 19: return &nx_caller;
+    case 19: return &nx_caller; case 20: return &nx_hot_calls; case 21: return &nx_hot_me; case 22: return (void*)&nx_hot_stop;
     default: return 0;
   }
 }
 #define NX_HOT_PARTS 4096
-static nx_hot_slot* const* nx_hot_parts[NX_HOT_PARTS]; static int nx_hot_n;
+static nx_hot_part nx_hot_parts[NX_HOT_PARTS]; static int nx_hot_n;
+
+/* ---- Parar a todos los hilos para cambiar un tipo (H3) ----
+   Cada uno se para solo: al empezar una vuelta de un bucle de los que se miran, porque entonces todos los sitios llevan a `nx_hot_park`, o mientras
+   espera a algo de fuera. Lo que hay en marcha está en la lista de llamadas de cada hilo. */
+static void (*volatile nx_hot_last)(void);
+static void nx_hot_nap(int us) {
+#ifdef _WIN32
+  Sleep((DWORD)((us + 999) / 1000));
+#else
+  usleep((useconds_t)us);
+#endif
+}
+NX_STATE void nx_hot_hold(void) {
+  void (*last)(void);
+  do { nx_hot_me.still = 1; while (nx_hot_stop) nx_hot_nap(50); nx_hot_me.still = 0; nx_hot_fence(); } while (nx_hot_stop);
+  if (!nx_hot_last) return;
+  nx_gate_close(); last = nx_hot_last; nx_hot_last = 0; nx_gate_open();
+  if (last) last(); /* lo que sobra de los valores de antes, que lo cierra el programa */
+}
+static void* nx_hot_park(int h, void** z, void* s, nx_hot_slot* k) {
+  void* go; nx_hot_seat* me = &nx_hot_me; nx_hot_call q;
+  NX_HOT_IN(q, k, h, s ? (void**)s : z);
+  me->k = k; me->z = z; me->s = s; me->h = h;
+  nx_hot_hold();
+  me->k = 0; go = q.go; NX_HOT_OUT(q);
+  if (go == NX_HOT_BACK) go = 0;
+  return go || !k->way || k->way == nx_hot_park ? go : k->way(h, z, s, k);
+}
+#ifdef NX_USE_task_new
+#define NX_HOT_DEAL (&nx_tk)
+#else
+#define NX_HOT_DEAL 0
+#endif
+static nx_bool nx_hot_quiet(void) {
+  nx_hot_seat* s; nx_bool yes = NX_READ(&nx_hot_room.coming) == 0;
+  nx_gate_close(); for (s = nx_hot_room.first; s; s = s->next) if (!s->still) yes = 0;
+  nx_gate_open(); return yes;
+}
+static void nx_hot_tasks(void (*each)(void*)) {
+#ifdef NX_USE_task_new
+  nx_hot_seat* s; nx_i64 i;
+  for (s = nx_hot_room.first; s; s = s->next) { nx_deal* d = (nx_deal*)s->tasks; for (i = 0; i < d->n; i++) if (d->slots[i].state && d->slots[i].work) each(d->slots[i].work); }
+#ifdef NX_THREADS
+  for (i = 0; i < NX_HOMES; i++) { nx_post* p; for (p = nx_homes[i].first; p; p = p->next) if (p->work) each(p->work); }
+#endif
+#else
+  (void)each;
+#endif
+}
+
+/* Una llamada `async` a medias que sigue en otra función: su marco se queda donde está, porque alguien lo tiene, y lleva a uno nuevo. `cell`: el
+   resultado ya no cabe donde lo dejaba la de antes, y está ahí. */
+typedef struct nx_hot_shell { nx_future* in; void *out, *cell; void (*drop)(void*); nx_future* of; struct nx_hot_shell* next; } nx_hot_shell;
+static nx_hot_shell* nx_hot_done; /* las que acabaron con el resultado aparte: `out` ya no dice cuáles son */
+static nx_hot_shell* nx_hot_find(nx_future* v, nx_bool take) {
+  nx_hot_shell **at, *w; nx_gate_close();
+  for (at = &nx_hot_done; (w = *at) != 0; at = &w->next) if (w->of == v) { if (take) *at = w->next; break; }
+  nx_gate_open(); return w;
+}
+static nx_bool nx_hot_over(void* z) { (void)z; return 0; }
+static nx_bool nx_hot_run_in(void* z) {
+  nx_future* v = (nx_future*)z; nx_hot_shell* w = (nx_hot_shell*)v->out;
+  if (w->in->run(w->in)) return 1;
+  v->run = nx_hot_over;
+  if (w->cell) { v->out = w->cell; w->of = v; nx_gate_close(); w->next = nx_hot_done; nx_hot_done = w; nx_gate_open(); return 0; }
+  v->out = w->out; v->drop = w->drop; nx_free(w->in); nx_free(w); return 0;
+}
+static void nx_hot_drop_in(void* z) {
+  nx_future* v = (nx_future*)z; nx_hot_shell* w = v->run == nx_hot_over ? nx_hot_find(v, 1) : (nx_hot_shell*)v->out; void (*drop)(void*) = w->drop;
+  v->out = w->out; w->in->drop(w->in); nx_free(w); drop(v);
+}
+static void* nx_hot_wrap(void* z, void* in, void* cell) {
+  nx_future* v = (nx_future*)z; nx_hot_shell* w = (nx_hot_shell*)nx_zalloc(sizeof *w);
+  w->in = (nx_future*)in; w->out = v->out; w->cell = cell; w->drop = v->drop; v->out = w; v->run = nx_hot_run_in; v->drop = nx_hot_drop_in; return z;
+}
+static void* nx_hot_inside(void* z) {
+  nx_future* v = (nx_future*)z; nx_hot_shell* w = 0;
+  if (v->run == nx_hot_run_in) w = (nx_hot_shell*)v->out; else if (v->run == nx_hot_over && v->drop == nx_hot_drop_in) w = nx_hot_find(v, 0);
+  return w ? w->in : 0;
+}
+static void nx_hot_later(void (*f)(void)) { nx_hot_last = f; }
 /* Una función sigue como estaba. Se dice una vez por cambio; se vuelve a intentar en cada vuelta. */
 static void nx_hot_keeps(const char* why) {
   static const char* said[256]; static int n; int i;
@@ -26,7 +107,7 @@ static void nx_hot_keeps(const char* why) {
   if (i == n && n < 256) { said[n++] = why; fprintf(stderr, "%s\n", why); fflush(stderr); }
   nx_gate_open();
 }
-static const nx_hot_host nx_hot_me = {nx_hot_at, nx_hot_ext, nx_hot_keeps, 0, 0, fwrite, fflush, 0, fputs, fprintf, exit, malloc, calloc, realloc, free};
+static const nx_hot_host nx_hot_lend = {nx_hot_at, nx_hot_ext, nx_hot_keeps, 0, 0, fwrite, fflush, 0, fputs, fprintf, exit, malloc, calloc, realloc, free, nx_hot_wrap, nx_hot_hold};
 static int nx_hot_bad(FILE* f) { return ferror(f); }
 
 #ifdef _WIN32
@@ -39,32 +120,45 @@ typedef HANDLE nx_hot_pipe; typedef WCHAR nx_hot_char;
 typedef int nx_hot_pipe; typedef char nx_hot_char;
 #endif
 #define NX_HOT_PATH 2048
-/* Carga una biblioteca y pone lo suyo en su sitio. Da el texto del fallo. */
+static void nx_hot_put(const nx_hot_gen* g) {
+  int i;
+  nx_hot_parts[nx_hot_n++] = g->part;
+  nx_files = g->files;
+  for (i = 0; i < g->n; i++) nx_hot_parts[g->links[i].part].slots[g->links[i].slot]->way = g->links[i].way;
+  nx_hot_fence();
+  for (i = 0; i < g->n; i++) nx_hot_parts[g->links[i].part].slots[g->links[i].slot]->to = g->links[i].to;
+}
+/* Carga una biblioteca y pone lo suyo en su sitio. Da lo que se contesta a `nexo`: `a` y cuántos valores ha convertido, `e` y el fallo, `y` y por qué
+   todavía no, o `n` y qué valor no se puede convertir. Se puede volver a intentar con la misma. */
 static const char* nx_hot_load(const char* path) {
-  static char bad[512]; static nx_hot_host me;
+  static char bad[512]; static nx_hot_host me; 
   const nx_hot_gen* (*start)(const nx_hot_host*); const nx_hot_gen* g; int i;
-  if (nx_hot_n == NX_HOT_PARTS) return "van demasiados cambios";
+  if (nx_hot_n == NX_HOT_PARTS) return "e van demasiados cambios";
 #ifdef _WIN32
   { WCHAR w[NX_HOT_PATH]; HMODULE m;
-    if (!MultiByteToWideChar(CP_UTF8, 0, path, -1, w, NX_HOT_PATH) || !(m = LoadLibraryW(w))) { snprintf(bad, sizeof bad, "error %lu", GetLastError()); return bad; }
+    if (!MultiByteToWideChar(CP_UTF8, 0, path, -1, w, NX_HOT_PATH) || !(m = LoadLibraryW(w))) { snprintf(bad, sizeof bad, "e error %lu", GetLastError()); return bad; }
     start = (const nx_hot_gen* (*)(const nx_hot_host*))(void*)GetProcAddress(m, "nx_hot_begin"); }
 #else
-  { void* m = dlopen(path, RTLD_NOW | RTLD_LOCAL); if (!m) { snprintf(bad, sizeof bad, "%s", dlerror()); return bad; }
+  { void* m = dlopen(path, RTLD_NOW | RTLD_LOCAL); if (!m) { snprintf(bad, sizeof bad, "e %s", dlerror()); return bad; }
     start = (const nx_hot_gen* (*)(const nx_hot_host*))dlsym(m, "nx_hot_begin"); }
 #endif
-  if (!start) return "no es un cambio de Nexo";
-  if (!me.at) { me = nx_hot_me; me.out = stdout; me.err = stderr; me.bad = nx_hot_bad; }
+  if (!start) return "e no es un cambio de Nexo";
+  if (!me.at) { me = nx_hot_lend; me.out = stdout; me.err = stderr; me.bad = nx_hot_bad; }
   g = start(&me);
-  nx_hot_parts[nx_hot_n++] = g->slots;
-  nx_files = g->files;
-  for (i = 0; i < g->n; i++) nx_hot_parts[g->links[i].part][g->links[i].slot]->way = g->links[i].way;
-#if defined(__GNUC__)
-  __sync_synchronize();
-#else
-  MemoryBarrier();
-#endif
-  for (i = 0; i < g->n; i++) nx_hot_parts[g->links[i].part][g->links[i].slot]->to = g->links[i].to;
-  return 0;
+  if (!g->alive) { nx_hot_put(g); return "a 0"; }
+  { const char* said = "y está ocupado en algo de fuera que no acaba, como leer un archivo, o en una cuenta larga"; void* (**was)(int, void**, void*, nx_hot_slot*); nx_i64 n = 0, k; int t;
+    for (i = 0; i < nx_hot_n; i++) for (k = 0; nx_hot_parts[i].slots[k]; k++) n++;
+    was = (void* (**)(int, void**, void*, nx_hot_slot*))malloc((size_t)(n + 1) * sizeof *was); if (!was) return "e no queda memoria";
+    nx_hot_stop = 1; nx_hot_fence();
+    for (n = i = 0; i < nx_hot_n; i++) for (k = 0; nx_hot_parts[i].slots[k]; k++) { was[n++] = nx_hot_parts[i].slots[k]->way; nx_hot_parts[i].slots[k]->way = nx_hot_park; }
+    nx_hot_fence();
+    for (t = 0; t < 150 && !nx_hot_quiet(); t++) nx_hot_nap(200);
+    if (t < 150) { nx_hot_live all; all.seats = nx_hot_room.first; all.parts = nx_hot_parts; all.n = nx_hot_n; all.tasks = nx_hot_tasks; all.shell = nx_hot_inside; all.later = nx_hot_later; said = g->alive(&all); }
+    for (n = i = 0; i < nx_hot_n; i++) for (k = 0; nx_hot_parts[i].slots[k]; k++) nx_hot_parts[i].slots[k]->way = was[n++];
+    if (*said == 'a') nx_hot_put(g);
+    nx_hot_fence(); nx_hot_stop = 0; free(was);
+    return said;
+  }
 }
 
 /* ---- Los archivos del programa, y `nexo` ---- */
@@ -134,7 +228,7 @@ static void nx_hot_talk(nx_hot_pipe in, nx_hot_pipe out) {
     char* end; n += (size_t)got; b[n] = 0;
     while ((end = strchr(b, '\n')) != 0) {
       const char* bad; *end++ = 0; bad = nx_hot_load(b);
-      if (bad) { char say[600]; snprintf(say, sizeof say, "e %s\n", bad); nx_hot_give(in, say); } else nx_hot_give(in, "a\n");
+      nx_hot_give(in, bad); nx_hot_give(in, "\n");
       n -= (size_t)(end - b); memmove(b, end, n + 1);
     }
   }
@@ -169,14 +263,14 @@ static void nx_hot_start(void) {
   char* text; size_t n, i; FILE* f;
 #ifdef _WIN32
   WCHAR base[NX_HOT_PATH], file[NX_HOT_PATH + 16]; int k;
-  nx_hot_parts[nx_hot_n++] = nx_hot_all;
+  nx_hot_parts[nx_hot_n].runs = nx_hot_mine; nx_hot_parts[nx_hot_n++].slots = nx_hot_all;
   if ((n = GetEnvironmentVariableW(L"NEXO_CACHE", base, NX_HOT_PATH - 128)) != 0) { if (n >= NX_HOT_PATH - 128) return; _snwprintf(nx_hot_dir, NX_HOT_PATH, L"%ls\\vivo\\%hs", base, id); }
   else { n = GetEnvironmentVariableW(L"LOCALAPPDATA", base, NX_HOT_PATH - 128); if (!n || n >= NX_HOT_PATH - 128) return; _snwprintf(nx_hot_dir, NX_HOT_PATH, L"%ls\\nexo\\cache\\vivo\\%hs", base, id); }
   _snwprintf(file, NX_HOT_PATH + 16, L"%ls\\archivos", nx_hot_dir);
   if (!(f = _wfopen(file, L"rb"))) return;
 #else
   char file[NX_HOT_PATH + 16]; struct stat d; const char* v = getenv("NEXO_CACHE");
-  nx_hot_parts[nx_hot_n++] = nx_hot_all;
+  nx_hot_parts[nx_hot_n].runs = nx_hot_mine; nx_hot_parts[nx_hot_n++].slots = nx_hot_all;
   if (getuid() != geteuid() || getgid() != getegid()) return;
   if (v && *v) snprintf(nx_hot_dir, NX_HOT_PATH, "%s/vivo/%s", v, id);
 #ifdef __APPLE__
@@ -207,10 +301,10 @@ static void nx_hot_start(void) {
   { const nx_hot_char* at = nx_hot_names; int j;
 #ifdef _WIN32
     for (at += wcslen(at) + 1, j = 0; j < nx_hot_files; j++, at += wcslen(at) + 1) nx_hot_marks[j] = nx_hot_mark(at);
-    CloseHandle(CreateThread(NULL, 0, nx_hot_thread, NULL, 0, NULL));
+    nx_hot_sit(NX_HOT_DEAL); CloseHandle(CreateThread(NULL, 0, nx_hot_thread, NULL, 0, NULL));
 #else
     for (at += strlen(at) + 1, j = 0; j < nx_hot_files; j++, at += strlen(at) + 1) nx_hot_marks[j] = nx_hot_mark(at);
-    { pthread_t t; if (!pthread_create(&t, 0, nx_hot_thread, 0)) pthread_detach(t); }
+    nx_hot_sit(NX_HOT_DEAL); { pthread_t t; if (!pthread_create(&t, 0, nx_hot_thread, 0)) pthread_detach(t); }
 #endif
   }
 }

@@ -13,6 +13,7 @@ use crate::ir::*;
 
 mod fast;
 mod foreign;
+mod alive;
 pub mod hot;
 mod lent;
 mod python;
@@ -261,7 +262,7 @@ struct Gen<'p> {
     marks: &'p [Vec<Mark>],
     /// Dónde se mira si hay código nuevo (`hot.rs`), y las funciones que siguen con locales de otra.
     hot: Option<std::sync::Arc<hot::Plan>>,
-    copies: Option<&'p HashMap<F, Vec<(usize, L)>>>,
+    copies: Option<&'p hot::Copies>,
     /// A qué locales puede apuntar cada uno de la función en curso, si ha hecho falta.
     roots: Option<Vec<BTreeSet<L>>>,
 }
@@ -782,6 +783,7 @@ impl<'p> Gen<'p> {
             let _ = write!(out, "{}{}{} l{l};", self.c(local.ty), if local.is_ref { "*" } else { "" }, if self.lent_from(i as F, l as L) { "*" } else { "" });
         }
         for l in gathered(f) { let _ = write!(out, "{} b{l};", self.c(f.locals[l as usize].ty)); }
+        if self.copies.and_then(|c| c.get(&(i as F))).is_some_and(|c| c.into.is_some()) { for (l, d) in f.locals.iter().enumerate() { let _ = write!(out, "{}{} y{l};", self.c(d.ty), if d.is_ref { "*" } else { "" }); } }
         to.define(format!("G{i}"), out + &cells(f) + "};\n");
     }
     /// Define un tipo después de los que contiene por valor.
@@ -843,7 +845,7 @@ impl<'p> Gen<'p> {
         if let Some(item) = func.generator {
             return format!("nx_bool {}(G{f}* s,{}* out)", self.fname(f), self.c(item));
         }
-        if self.copies.is_some_and(|c| c.contains_key(&f)) { return format!("{} {}(void** z)", self.c(func.ret), self.fname(f)); }
+        if self.copies.is_some_and(|c| c.contains_key(&f)) { return format!("void {}(void** z,void* o)", self.fname(f)); }
         let params: Vec<_> = func.locals[..func.params as usize].iter().enumerate()
             .map(|(i, l)| format!("{}{} l{i}", self.c(l.ty), if l.is_ref { "*" } else { "" })).collect();
         let params = if params.is_empty() { "void".into() } else { params.join(",") };
@@ -910,7 +912,7 @@ impl<'p> Gen<'p> {
         out
     }
     /// ¿Es de otra función este local? Entonces aquí solo está dónde.
-    fn lent_from(&self, f: F, l: L) -> bool { self.copies.and_then(|c| c.get(&f)).is_some_and(|all| all.iter().any(|x| x.1 == l)) }
+    fn lent_from(&self, f: F, l: L) -> bool { self.copies.and_then(|c| c.get(&f)).is_some_and(|c| c.into.is_some() || c.from.iter().any(|x| x.1 == l)) }
 
     fn function(&mut self, f: F, out: &mut String) {
         let func = &self.p.funcs[f as usize];
@@ -933,14 +935,25 @@ impl<'p> Gen<'p> {
         }
         self.postponed = if self.framed { vec![None; func.code.len()] } else { postponed(self.p, func, &targets) };
         // Al comprobar los costes, cada copia que se cuenta tiene que hacerse.
-        self.lent = if self.marks.is_empty() { lent::lent(self.p, func, &targets) } else { HashSet::new() };
+        self.lent = if self.marks.is_empty() { lent::lent(self.p, func, &targets, &|g| self.hot.as_ref().is_some_and(|h| h.long(g))) } else { HashSet::new() };
         out.push_str("{\n");
+        let whole = self.copies.and_then(|c| c.get(&f)).and_then(|c| c.into.as_ref());
+        // A una copia se entra por en medio.
+        for i in whole.into_iter().flatten() { targets[*i] += 1; }
         if func.task.is_some() { let _ = writeln!(out, " G{f}* s=(G{f}*)z;"); }
         self.from = if func.locs.first().is_some_and(|l| self.inside(*l)) { out.push_str(" const nx_u64 nx_from=nx_caller;\n"); "nx_from" } else { "nx_caller" };
-        if !self.framed {
+        if let Some(into) = whole && !self.framed {
+            out.push_str(" z=(void**)z[0];");
+            for (i, l) in func.locals.iter().enumerate() { let c = format!("{}{}", self.c(l.ty), if l.is_ref { "*" } else { "" }); let _ = write!(out, " {c} y{i}={{0}};{c}* l{i}=z[{i}]?({c}*)z[{i}]:&y{i};"); }
+            for l in gathered(func) { let _ = write!(out, " {} b{l};", self.c(func.locals[l as usize].ty)); }
+            out.push_str(&cells(func));
+            let _ = write!(out, "switch((int)(intptr_t)z[{}]){{", func.locals.len() + 1);
+            for i in into { let _ = write!(out, "case {i}:goto B{i};"); }
+            out.push_str("default:break;}\n");
+        } else if !self.framed {
             let unset = unset(func, &live);
             for (i, l) in func.locals.iter().enumerate().skip(func.params as usize) {
-                if let Some(k) = self.copies.and_then(|c| c.get(&f)).and_then(|all| all.iter().find(|x| x.1 as usize == i)) { let c = self.c(l.ty); let r = if l.is_ref { "*" } else { "" }; let _ = write!(out, " {c}*{r} l{i}=({c}*{r})z[{}];", k.0); continue; }
+                if let Some(k) = self.copies.and_then(|c| c.get(&f)).and_then(|c| c.from.iter().find(|x| x.1 as usize == i)) { let c = self.c(l.ty); let r = if l.is_ref { "*" } else { "" }; let _ = write!(out, " {c}*{r} l{i}=({c}*{r})z[{}];", k.0); continue; }
                 let zero = if unset[i] && !l.is_ref && self.droppable(l.ty) { "={0}" } else { "" };
                 let _ = write!(out, " {}{} l{i}{zero};", self.c(l.ty), if l.is_ref { "*" } else { "" });
             }
@@ -959,6 +972,7 @@ impl<'p> Gen<'p> {
             for (i, ins) in func.code.iter().enumerate() {
                 if live[i] && matches!(ins, Inst::Yield(_)) { let _ = write!(out, "case {}:goto Y{i};", i + 1); }
             }
+            for i in whole.into_iter().flatten() { let _ = write!(out, "case {}:goto B{i};", -2 - *i as i64); }
             out.push_str("default:return 0;}\n");
         }
         let mut skip = 0;
@@ -1407,7 +1421,7 @@ impl<'p> Gen<'p> {
                 else { format!("if({c})goto {to};goto {other};") }
             }
             Inst::Ret(_) if self.framed => "s->at=-1;return 0;".into(),
-            Inst::Ret(o) => { let t = self.p.funcs[self.func as usize].ret; format!("return {};", self.val(o, t).text) }
+            Inst::Ret(o) => { let t = self.p.funcs[self.func as usize].ret; let v = self.val(o, t).text; self.leave(&v) }
             Inst::Yield(_) if self.p.funcs[self.func as usize].task.is_some() => format!("s->at={};return 1;Y{index}:;", index + 1),
             Inst::Yield(o) => {
                 let t = self.p.funcs[self.func as usize].generator.unwrap_or(0);
@@ -1419,7 +1433,7 @@ impl<'p> Gen<'p> {
                 format!("{{nx_str m={};nx_fail_str({at},&m);}}", self.val(o, t).text)
             }
         };
-        self.o += &text;
+        self.o += &if self.hot.is_some() { self.during(index, text) } else { text };
     }
 
     /// Expresión: ¿caben `n` elementos más en la lista regional `p`?

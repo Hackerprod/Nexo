@@ -7,13 +7,21 @@
 //! Un cambio es una biblioteca con las funciones que hacen falta para sustituir a las de todos los sitios que han quedado viejos, y con todo
 //! lo que esas funciones llaman: Nexo no tiene variables globales, así que tener dos copias de una función no se nota. Una función vieja sin
 //! sitio propio (solo calcula) hace viejas a las que la llaman. El estado de la biblioteca de C es el del ejecutable (`NX_OF`).
-use super::units::{Id, Split, Writer, known, words};
+use super::units::{Id, Split, Writer, known as declared, words};
 use super::*;
 use crate::hot::{closes, entries, loops, needed};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
-/// Dónde se mira en cada función: su sitio y, por cada principio de bucle, los locales que se dan a la nueva.
-pub struct Plan { pub slots: Vec<F>, at: HashMap<F, usize>, heads: HashMap<F, HashMap<usize, Vec<L>>> }
+/// Qué es, en un sitio donde una función espera a otra, cada local del que se da cuenta.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(super) enum Role { /** Se usa después. */ Value, /** Solo se suelta después. */ Drop, /** No se usa, pero alguien lo mira. */ Held, /** Donde quedará lo que da la llamada. */ Into }
+/// `true`: se da dónde está, y no una copia.
+pub(super) type Given = Vec<(L, Role, bool)>;
+
+/// Dónde se mira en cada función: su sitio y, por cada principio de bucle, los locales que se dan a la nueva. `calls`: en cada llamada que puede
+/// tardar, los que hay mientras (H3).
+pub struct Plan { pub slots: Vec<F>, at: HashMap<F, usize>, heads: HashMap<F, HashMap<usize, Vec<L>>>, calls: HashMap<F, BTreeMap<usize, Given>>, long: Vec<bool> }
 
 /// ¿Lee, escribe o espera?
 fn acts(p: &Program, f: &Func, i: &Inst, does: &[bool]) -> bool {
@@ -23,6 +31,22 @@ fn acts(p: &Program, f: &Func, i: &Inst, does: &[bool]) -> bool {
         Inst::CallExt(_, n, _) => ["console_", "fs_", "file_", "dir_", "cli_", "time_", "mock_", "net_", "process_", "env_", "app_", "task_"].iter().any(|x| n.starts_with(x)),
         Inst::Call(_, g, _) => does[*g as usize],
         Inst::Next(_, q) => gen_of(p, f, q).is_none_or(|g| does[g as usize]),
+        _ => false,
+    }
+}
+/// El número de un sitio donde se está haciendo la instrucción `i`. El de un principio de bucle es el suyo.
+pub(super) fn after(i: usize) -> i64 { -(i as i64 + 2) }
+/// ¿Puede quedarse esperando ahí a algo de fuera? Mientras, el programa se puede cambiar.
+pub(super) fn waits(name: &str) -> bool { crate::interp::shows(name) }
+/// ¿Puede pasar ahí mucho tiempo, o empezar una vuelta de un bucle de los que se miran?
+fn lasts(p: &Program, f: &Func, i: &Inst, long: &[bool]) -> bool {
+    match i {
+        Inst::Poll(..) => true,
+        Inst::CallExt(_, n, _) => waits(n),
+        Inst::Call(_, g, _) => long[*g as usize],
+        Inst::Next(_, q) => gen_of(p, f, q).is_none_or(|g| long[g as usize]),
+        // C puede llamar a una closure de aquí.
+        Inst::CallC(_, k, _) => p.foreign[*k as usize].params.iter().any(|(_, t)| matches!(p.types[*t as usize], TyDef::Closure { func, .. } if long[func as usize])),
         _ => false,
     }
 }
@@ -44,7 +68,7 @@ impl Plan {
             for (i, f) in p.funcs.iter().enumerate() { if !does[i] && f.code.iter().any(|x| acts(p, f, x, &does)) { does[i] = true; again = true; } }
             if !again { break; }
         }
-        let (mut slots, mut at, mut heads) = (vec![], HashMap::new(), HashMap::new());
+        let (mut slots, mut at, mut heads): (Vec<F>, HashMap<F, usize>, HashMap<F, HashMap<usize, Vec<L>>>) = Default::default();
         for (i, f) in p.funcs.iter().enumerate() {
             // Un generador acaba con el código con el que empezó.
             if f.generator.is_some() && f.task.is_none() || !(does[i] || f.task.is_some()) { continue; }
@@ -54,8 +78,55 @@ impl Plan {
             let list: Vec<usize> = loops(f).into_iter().filter(|(a, b, _)| live[*a] && (*a..=*b).any(|k| live[k] && acts(p, f, &f.code[k], &does))).map(|l| l.0).collect();
             if !list.is_empty() { heads.insert(i as F, given(p, f, &list)); }
         }
-        Plan { slots, at, heads }
+        let mut long: Vec<bool> = (0..p.funcs.len() as F).map(|f| heads.contains_key(&f)).collect();
+        loop {
+            let mut again = false;
+            for (i, f) in p.funcs.iter().enumerate() { if !long[i] && f.code.iter().any(|x| lasts(p, f, x, &long)) { long[i] = true; again = true; } }
+            if !again { break; }
+        }
+        let mut calls = HashMap::new();
+        for (i, f) in p.funcs.iter().enumerate() {
+            if !long[i] { continue; }
+            let live = live(&f.code);
+            let list: Vec<usize> = (0..f.code.len()).filter(|k| live[*k] && lasts(p, f, &f.code[*k], &long)).collect();
+            if !list.is_empty() { calls.insert(i as F, if at.contains_key(&(i as F)) { during(p, f, &list) } else { list.into_iter().map(|k| (k, vec![])).collect() }); }
+        }
+        Plan { slots, at, heads, calls, long }
     }
+    pub(super) fn heads(&self, f: F) -> Option<&HashMap<usize, Vec<L>>> { self.heads.get(&f) }
+    pub(super) fn calls(&self, f: F) -> Option<&BTreeMap<usize, Given>> { self.calls.get(&f) }
+    pub(super) fn slot(&self, f: F) -> usize { self.at[&f] }
+    /// ¿Puede tardar una llamada a `f`?
+    pub fn long(&self, f: F) -> bool { self.long[f as usize] }
+}
+/// Lo que hay mientras se hacen esas llamadas: lo que se usa detrás, lo que alguien mira, y dónde quedará el resultado.
+fn during(p: &Program, f: &Func, list: &[usize]) -> BTreeMap<usize, Given> {
+    let after: Vec<usize> = list.iter().map(|i| i + 1).collect();
+    let (need, sure, all) = (needed(f, &after), known(f, list), if f.generator.is_none() { roots(p, f) } else { vec![] });
+    list.iter().map(|i| {
+        let x = &f.code[*i];
+        let (reads, drops) = &need[&(i + 1)];
+        let into = x.dst().filter(|d| reads.contains(d) || drops.contains(d) || !matches!(p.types[f.locals[*d as usize].ty as usize], TyDef::Unit | TyDef::Bool | TyDef::Int(_)));
+        let args: &[Arg] = match x { Inst::Call(_, _, a) | Inst::CallExt(_, _, a) | Inst::CallC(_, _, a) => a, _ => &[] };
+        // Lo que se entrega ya es de la otra.
+        let gone: Vec<L> = args.iter().filter_map(|a| if let Arg::Val(Opnd::Local(l)) = a && p.needs_drop(f.locals[*l as usize].ty) && !f.locals[*l as usize].is_ref { Some(*l) } else { None }).collect();
+        let mut out: BTreeMap<L, Role> = BTreeMap::new();
+        let mut seen: BTreeSet<L> = BTreeSet::new();
+        for l in reads { out.insert(*l, Role::Value); }
+        for l in drops { out.entry(*l).or_insert(Role::Drop); }
+        if let Some(t) = &f.task { out.insert(t.result, Role::Value); }
+        if f.generator.is_none() {
+            let mut held: BTreeSet<L> = out.keys().filter(|l| Some(**l) != x.dst()).flat_map(|l| all[*l as usize].iter().copied()).collect();
+            for a in args { match a { Arg::Val(Opnd::Local(l)) => held.extend(&all[*l as usize]), Arg::Ref(q) => { held.extend(&all[q.base as usize]); if !f.locals[q.base as usize].is_ref { held.insert(q.base); } } _ => {} } }
+            for l in &held { if sure[i].contains(l) { out.entry(*l).or_insert(Role::Held); } }
+            seen = held;
+        }
+        for l in gone.into_iter().chain(x.dst()) { out.remove(&l); }
+        if let Some(d) = into { out.insert(d, Role::Into); }
+        // De los demás se da una copia, y así pueden ir en registros. Lo que se ha dado a C, donde está.
+        let there = |l: L| { let t = f.locals[l as usize].ty; seen.contains(&l) || !f.locals[l as usize].is_ref && (layout(&p.types, t).0 > 64 || p.foreign.iter().any(|x| x.params.iter().any(|q| q.1 == t && matches!(p.types[t as usize], TyDef::Closure { .. })))) };
+        (*i, out.into_iter().map(|(l, r)| (l, r, there(l))).collect())
+    }).collect()
 }
 /// Lo que se da en cada principio de bucle: lo que el bucle o lo que va detrás necesita, y las variables con nombre que seguro que ya tienen valor.
 fn given(p: &Program, f: &Func, heads: &[usize]) -> HashMap<usize, Vec<L>> {
@@ -69,6 +140,12 @@ fn given(p: &Program, f: &Func, heads: &[usize]) -> HashMap<usize, Vec<L>> {
 }
 /// Los locales con nombre que tienen valor en cada principio de bucle, se llegue por donde se llegue.
 fn sure(f: &Func, heads: &[usize]) -> HashMap<usize, HashSet<L>> {
+    let mut all = known(f, heads);
+    for v in all.values_mut() { v.retain(|l| f.locals[*l as usize].name.is_some()); }
+    all
+}
+/// Los que seguro que tienen valor en esos sitios.
+pub(super) fn known(f: &Func, heads: &[usize]) -> HashMap<usize, HashSet<L>> {
     let (n, m) = (f.code.len(), f.locals.len().div_ceil(64));
     let mut at: Vec<Option<Vec<u64>>> = vec![None; n + 1];
     let mut first = vec![0u64; m];
@@ -89,7 +166,7 @@ fn sure(f: &Func, heads: &[usize]) -> HashMap<usize, HashSet<L>> {
             }
         }
     }
-    heads.iter().map(|h| (*h, at[*h].as_ref().map_or(HashSet::new(), |s| (0..f.locals.len()).filter(|l| s[l / 64] >> (l % 64) & 1 == 1 && f.locals[*l].name.is_some()).map(|l| l as L).collect()))).collect()
+    heads.iter().map(|h| (*h, at[*h].as_ref().map_or(HashSet::new(), |s| (0..f.locals.len()).filter(|l| s[l / 64] >> (l % 64) & 1 == 1).map(|l| l as L).collect()))).collect()
 }
 
 /// ¿Puede un valor de este tipo apuntar a un local? Lo de una región apunta a su memoria, que está aparte.
@@ -158,39 +235,69 @@ fn roots(p: &Program, f: &Func) -> Vec<BTreeSet<L>> {
 }
 
 impl Gen<'_> {
-    /// Al entrar en `f`: si ya hay otra, se llama a esa.
+    /// Al entrar en `f`: si ya hay otra, se llama a esa. En una copia no: a esa se entra una vez, para seguir.
     pub(super) fn enter(&self, f: F) -> String {
-        if !self.hot.as_ref().is_some_and(|h| h.at.contains_key(&f)) { return String::new(); }
+        if !self.hot.as_ref().is_some_and(|h| h.at.contains_key(&f)) || self.copies.is_some_and(|c| c.contains_key(&f)) { return String::new(); }
         let k = format!("NX_SLOT({})", self.fname(f));
         let func = &self.p.funcs[f as usize];
         if let Some(t) = &func.task {
             let list: String = (0..func.params).chain([t.result]).map(|l| format!("(void*)&{},", self.var(l))).collect();
-            return format!(" if(NX_UNLIKELY({k}.to!=0)&&!s->at){{void* z0[]={{{list}0}};if({k}.way(-1,z0,s))return s->head.run(s);}}\n");
+            return format!(" if(NX_UNLIKELY({k}.to!=0)&&!s->at){{void* z0[]={{{list}0}};if({k}.way(-1,z0,s,&{k}))return s->head.run(s);}}\n");
         }
         let params = &func.locals[..func.params as usize];
         let types: Vec<String> = params.iter().map(|l| format!("{}{}", self.c(l.ty), if l.is_ref { "*" } else { "" })).collect();
         format!(" if(NX_UNLIKELY({k}.to!=0))return (({}(*)({})){k}.to)({});\n", self.c(func.ret), if types.is_empty() { "void".into() } else { types.join(",") }, (0..params.len()).map(|i| format!("l{i}")).collect::<Vec<_>>().join(","))
     }
-    /// Al empezar una vuelta: si ya hay otra función, se sigue en ella con los locales de esta.
+    /// Los locales de `list` para otra función: las copias, y dónde está cada uno. Y cómo se recogen después los que pueden apuntar a algo que
+    /// mientras ha cambiado de sitio.
+    fn hand(&self, list: &[(L, bool)]) -> (String, String, String) {
+        let func = &self.p.funcs[self.func as usize];
+        let (mut copies, mut at, mut back) = (String::new(), String::new(), String::new());
+        for (l, there) in list {
+            let (d, v) = (&func.locals[*l as usize], self.var(*l));
+            if *there { let _ = write!(at, "(void*)&{v},"); continue; }
+            let _ = write!(copies, "{}{} c{l}={v};", self.c(d.ty), if d.is_ref { "*" } else { "" });
+            let _ = write!(at, "(void*)&c{l},");
+            if d.is_ref || points(self.p, d.ty, &mut HashSet::new()) { let _ = write!(back, "{v}=c{l};"); }
+        }
+        (copies, at, back)
+    }
+    /// Sigue en `g` con lo que hay en `z`, y da lo que dé ella.
+    fn go_on(&self, g: &str) -> String { format!("{{{} y={{0}};((void(*)(void**,void*)){g})(z,&y);{}}}", self.c(self.p.funcs[self.func as usize].ret), self.leave("y")) }
+    /// Sale de la función con ese valor.
+    pub(super) fn leave(&self, v: &str) -> String {
+        match self.copies.and_then(|c| c.get(&self.func)) {
+            None => format!("return {v};"),
+            // La que sigue por otra deja el resultado donde le dicen. Si es de un tipo que ha cambiado, no es donde lo esperaba la otra.
+            Some(c) => { let r = self.p.funcs[self.func as usize].ret; let o = if c.apart { format!("z[{}]", self.p.funcs[self.func as usize].locals.len()) } else { "o".into() }; format!("{{*({}*){o}={v};return;}}", self.c(r)) }
+        }
+    }
+    /// Al empezar una vuelta: si ya hay otra función, se sigue en ella con los locales de esta. Si se está cambiando algo, se espera.
     pub(super) fn turn(&mut self, i: usize) {
         let Some(plan) = self.hot.clone() else { return };
         let Some(list) = plan.heads.get(&self.func).and_then(|h| h.get(&i)) else { return };
         let (k, func) = (format!("NX_SLOT({})", self.fname(self.func)), &self.p.funcs[self.func as usize]);
         // De un local al que apunta algo que sigue se da dónde está. De los demás, una copia, y así pueden ir en registros.
-        let held: BTreeSet<L> = if self.framed { BTreeSet::new() } else { let all = self.roots.get_or_insert_with(|| roots(self.p, func)); list.iter().flat_map(|l| all[*l as usize].iter().copied()).collect() };
-        let (mut copies, mut at) = (String::new(), String::new());
-        for l in list {
-            let d = &func.locals[*l as usize];
-            if self.framed || held.contains(l) { let _ = write!(at, "(void*)&{},", self.var(*l)); } else {
-                let _ = write!(copies, "{}{} c{l}={};", self.c(d.ty), if d.is_ref { "*" } else { "" }, self.var(*l));
-                let _ = write!(at, "(void*)&c{l},");
-            }
-        }
-        let follow = if self.framed { format!("if({k}.way({i},z,s))return s->head.run(s);") } else { format!("{}(*g)(void**)=({}(*)(void**)){k}.way({i},z,0);if(g)return g(z);", self.c(func.ret), self.c(func.ret)) };
-        let _ = writeln!(self.o, " if(NX_UNLIKELY({k}.to!=0)){{{copies}void* z[]={{{at}0}};{follow}}}");
+        let held: BTreeSet<L> = if self.framed { list.iter().copied().collect() } else { let all = self.roots.get_or_insert_with(|| roots(self.p, func)); list.iter().flat_map(|l| all[*l as usize].iter().copied()).collect() };
+        let (copies, at, back) = self.hand(&list.iter().map(|l| (*l, held.contains(l))).collect::<Vec<_>>());
+        let follow = if self.framed { format!("if({k}.way({i},z,s,&{k}))return s->head.run(s);") } else { format!("void* g={k}.way({i},z,0,&{k});if(g){}{back}", self.go_on("g")) };
+        let _ = writeln!(self.o, " if(NX_UNLIKELY({k}.way!=0)){{{copies}void* z[]={{{at}0}};{follow}}}");
+    }
+    /// Una llamada que puede tardar, `text`: mientras dura, está apuntado qué hay aquí, y al volver se mira si ha cambiado (H3).
+    pub(super) fn during(&self, i: usize, text: String) -> String {
+        let Some(list) = self.hot.as_ref().and_then(|h| h.calls.get(&self.func)).and_then(|c| c.get(&i)) else { return text };
+        let func = &self.p.funcs[self.func as usize];
+        // Un generador no se puede cambiar a medias, pero hay que saber que está ahí.
+        if func.generator.is_some() && func.task.is_none() { return format!("{{nx_hot_call q;NX_HOT_IN(q,0,0,0);{text}NX_HOT_OUT(q);}}"); }
+        let k = format!("&NX_SLOT({})", self.fname(self.func));
+        if self.framed { return format!("{{nx_hot_call q;NX_HOT_IN(q,{k},{},(void**)s);{text}NX_HOT_OUT(q);if(NX_UNLIKELY(q.go!=0))return s->head.run(s);}}", after(i)); }
+        let into = list.iter().find(|x| x.1 == Role::Into).map(|x| x.0);
+        let (copies, at, back) = self.hand(&list.iter().filter(|x| x.1 != Role::Into).map(|x| (x.0, x.2)).collect::<Vec<_>>());
+        let keep = into.map_or(String::new(), |d| format!("if(q.out)*({}{}*)q.out={};", self.c(func.locals[d as usize].ty), if func.locals[d as usize].is_ref { "*" } else { "" }, self.var(d)));
+        format!("{{{copies}void* z[]={{{at}0}};nx_hot_call q;NX_HOT_IN(q,{k},{},z);{text}NX_HOT_OUT(q);if(NX_UNLIKELY(q.go!=0)){{if(q.go!=NX_HOT_BACK){{{keep}{}}}{back}}}}}", after(i), self.go_on("q.go"))
     }
     /// ¿No queda en `e` nada que cerrar? Lo demás se puede soltar siempre.
-    fn calm(&self, t: T, e: &str) -> String {
+    pub(super) fn calm(&self, t: T, e: &str) -> String {
         let all = |v: Vec<String>| { let v: Vec<String> = v.into_iter().filter(|x| x != "1").collect(); if v.is_empty() { "1".to_owned() } else { format!("({})", v.join("&&")) } };
         if !closes(&self.p.types, t) { return "1".into(); }
         match self.def(t) {
@@ -209,24 +316,7 @@ impl Gen<'_> {
 const RUNTIME: &str = include_str!("../../rt/nx_hot.h");
 /// Lo que va delante de una biblioteca que se carga.
 const GUEST: &str = "#define NX_HOT\n#define NX_GUEST\n#ifdef _WIN32\n#define NX_EXPORT __declspec(dllexport)\n#else\n#define NX_EXPORT __attribute__((visibility(\"default\")))\n#endif\n#include <stdbool.h>\n";
-/// Una llamada `async` a medias que sigue en otra función: su marco se queda donde está, porque alguien lo tiene, y lleva a uno nuevo.
-const SHELL: &str = r#"#define nx_caller NX_OF(19, nx_u64)
-typedef struct { nx_future* in; void* out; void (*drop)(void*); } nx_hot_shell;
-static nx_bool nx_hot_over(void* z) { (void)z; return 0; }
-static nx_bool nx_hot_run(void* z) {
-  nx_future* v = (nx_future*)z; nx_hot_shell* w = (nx_hot_shell*)v->out;
-  if (w->in->run(w->in)) return 1;
-  v->out = w->out; v->drop = w->drop; v->run = nx_hot_over; nx_free(w->in); nx_free(w); return 0;
-}
-static void nx_hot_drop(void* z) {
-  nx_future* v = (nx_future*)z; nx_hot_shell* w = (nx_hot_shell*)v->out; void (*drop)(void*) = w->drop;
-  v->out = w->out; w->in->drop(w->in); nx_free(w); drop(v);
-}
-static void* nx_hot_wrap(void* z, nx_future* in) {
-  nx_future* v = (nx_future*)z; nx_hot_shell* w = (nx_hot_shell*)nx_alloc(sizeof *w);
-  w->in = in; w->out = v->out; w->drop = v->drop; v->out = w; v->run = nx_hot_run; v->drop = nx_hot_drop; return z;
-}
-"#;
+const CALLER: &str = "#define nx_caller NX_OF(19, nx_u64)\n";
 
 /// Lo que lleva un ejecutable que se puede cambiar: delante de la biblioteca de C, detrás de ella, y al empezar el programa.
 pub(super) const BEFORE: &str = "#define NX_HOT\n";
@@ -236,23 +326,31 @@ pub(super) fn host(p: &Program, externs: &BTreeSet<String>) -> String {
     format!("static void* const nx_hot_ext[]={{{list}0}};\n{RUNTIME}")
 }
 /// Las funciones de librerías de C, por su nombre de verdad, y una de las formas de nombrarlas.
-fn symbols(p: &Program) -> std::collections::BTreeMap<String, String> { Gen::new(p).symbols().into_iter().map(|(name, symbol)| (symbol, name)).collect() }
+fn symbols(p: &Program) -> BTreeMap<String, String> { Gen::new(p).symbols().into_iter().map(|(name, symbol)| (symbol, name)).collect() }
 /// La lista de los sitios, y con qué nombre se encuentra lo que hace falta para cambiarlo.
 pub(super) fn table(p: &Program, plan: &Plan, id: &str, how: &str) -> String {
     let g = Gen::new(p);
     let list: String = plan.slots.iter().map(|f| format!("&NX_SLOT({}),", g.fname(*f))).collect();
-    format!("{how}nx_hot_slot* const nx_hot_all[]={{{list}0}};\n{how}const char nx_hot_id[]=\"{id}\";\n")
+    let runs = runs(p, plan, &|_| true);
+    // Si las funciones están en otro archivo, aquí solo se nombran.
+    let names: String = if how.is_empty() { plan.slots.iter().filter_map(|f| p.funcs[*f as usize].task.map(|_| format!("nx_bool {}(void*);void e{f}(void*);\n", g.fname(*f)))).collect() } else { String::new() };
+    format!("{names}{how}nx_hot_slot* const nx_hot_all[]={{{list}0}};\n{how}const nx_hot_run nx_hot_mine[]={{{runs}{{0,0,0}}}};\n{how}const char nx_hot_id[]=\"{id}\";\n")
+}
+/// De quién es cada marco.
+fn runs(p: &Program, plan: &Plan, has: &dyn Fn(F) -> bool) -> String {
+    let g = Gen::new(p);
+    plan.slots.iter().enumerate().filter(|(_, f)| p.funcs[**f as usize].task.is_some() && has(**f)).map(|(i, f)| format!("{{{i},(void*){},(void*)e{f}}},", g.fname(*f))).collect()
 }
 /// Lo que declara el sitio de `f`.
 pub(super) fn slot(p: &Program, f: F, how: &str) -> String { format!("{how}nx_hot_slot NX_SLOT({});\n", Gen::new(p).fname(f)) }
 
 /// Una parte del programa en marcha: el ejecutable o lo que trajo un cambio. Sus funciones son las del programa que había entonces, y detrás, las que
 /// se escribieron para seguir en un bucle.
-pub struct Part { program: Arc<Program>, plan: Arc<Plan>, /** De esas de detrás: de cuál son copia. */ of: HashMap<F, F>, /** Las que de verdad lleva. */ own: HashSet<F> }
+pub struct Part { pub(super) program: Arc<Program>, pub(super) plan: Arc<Plan>, /** De esas de detrás: de cuál son copia. */ of: HashMap<F, F>, /** Las que de verdad lleva. */ pub(super) own: HashSet<F>, pub(super) copies: Copies, /** Cuántos tipos son del programa; los de detrás, de esas copias. */ pub(super) types: usize }
 impl Part {
-    fn origin(&self, f: F) -> F { self.of.get(&f).copied().unwrap_or(f) }
+    pub(super) fn origin(&self, f: F) -> F { self.of.get(&f).copied().unwrap_or(f) }
     /// Las funciones que ya no son lo que hacen: porque han cambiado, o porque llaman a una así que no tiene sitio donde mirarlo.
-    fn stale(&self, past: &std::collections::BTreeMap<F, F>) -> Vec<bool> {
+    fn stale(&self, past: &BTreeMap<F, F>) -> Vec<bool> {
         let p = &*self.program;
         let mut old: Vec<bool> = (0..p.funcs.len()).map(|f| past.contains_key(&self.origin(f as F))).collect();
         let looks = |g: F| self.plan.at.contains_key(&g);
@@ -277,18 +375,22 @@ impl Part {
 pub struct Session { parts: Vec<Part>, /** Las funciones de la biblioteca de C que lleva el ejecutable. */ externs: Vec<String>, /** Y las de otras librerías de C, detrás. */ symbols: Vec<String>, threads: bool }
 
 /// Una copia de una función que empieza en uno de sus bucles, con los locales que son de otra y dónde vienen.
-type Copies = HashMap<F, Vec<(usize, L)>>;
+#[derive(Clone, Debug, Default)]
+pub struct Copy { /** Cuáles vienen de fuera, y en qué sitio. */ pub from: Vec<(usize, L)>, /** Si vienen todos, cada uno en el suyo, por dónde se puede entrar (H3). */ pub into: Option<Vec<usize>>, /** El resultado es de un tipo que ha cambiado. */ pub apart: bool }
+pub(super) type Copies = HashMap<F, Copy>;
 /// Un paso: a qué copia, o por qué no se puede.
 type Way = Result<F, String>;
 
-/// Escribe en `all` una copia de `f` que empieza en `at`, con su propio marco si es `async`.
-fn copy(all: &mut Program, f: F, at: usize) -> F {
+/// Escribe en `all` una copia de `f` que empieza en `at`, con su propio marco si es `async`. `None`: se podrá entrar por varios sitios.
+pub(super) fn copy(all: &mut Program, f: F, at: Option<usize>) -> F {
     let g = all.funcs.len() as F;
     let mut new = all.funcs[f as usize].clone();
     new.name += " (sigue)";
-    for x in &mut new.code { match x { Inst::Jump(t) => *t += 1, Inst::Br(_, a, b) => { *a += 1; *b += 1; } _ => {} } }
-    new.code.insert(0, Inst::Jump(at as u32 + 1));
-    new.locs.insert(0, new.locs.get(at).copied().unwrap_or_default());
+    if let Some(at) = at {
+        for x in &mut new.code { match x { Inst::Jump(t) => *t += 1, Inst::Br(_, a, b) => { *a += 1; *b += 1; } _ => {} } }
+        new.code.insert(0, Inst::Jump(at as u32 + 1));
+        new.locs.insert(0, new.locs.get(at).copied().unwrap_or_default());
+    }
     if new.task.is_none() { new.params = 0; }
     let closer = new.task.and_then(|t| t.closer);
     if let Some(t) = &mut new.task { t.closer = closer.map(|_| g + 1); }
@@ -309,13 +411,14 @@ impl Session {
     /// El programa de un ejecutable, que se construyó con el mismo.
     pub fn new(p: Arc<Program>) -> Session {
         let pieces = pieces(&p, Start::Main, &[], false, None);
-        Session { externs: pieces.externs.iter().cloned().collect(), symbols: symbols(&p).into_keys().collect(), threads: !pieces.threads().is_empty(), parts: vec![Part { plan: Plan::new(&p).into(), own: (0..p.funcs.len() as F).collect(), program: p, of: HashMap::new() }] }
+        Session { externs: pieces.externs.iter().cloned().collect(), symbols: symbols(&p).into_keys().collect(), threads: !pieces.threads().is_empty(), parts: vec![Part { plan: Plan::new(&p).into(), own: (0..p.funcs.len() as F).collect(), types: p.types.len(), program: p, of: HashMap::new(), copies: HashMap::new() }] }
     }
     /// Ya está cargada.
     pub fn loaded(&mut self, part: Part) { self.parts.push(part); }
     /// La biblioteca que pone en marcha `p`. `past`: cuál es ahora cada función que ya no es la última. `say`: el aviso de que una función sigue con lo
     /// de antes, y por qué. `None`: en lo que hay en marcha no cambia nada.
-    pub fn change(&self, p: &Program, past: &std::collections::BTreeMap<F, F>, say: &dyn Fn(&str, &str) -> String) -> Result<Option<(String, Part)>, String> {
+    /// `types`: los que cambian, y qué se hace con sus valores.
+    pub fn change(&self, p: &Program, past: &BTreeMap<F, F>, types: Option<&Arc<crate::morph::Plan>>, say: &dyn Fn(&str, &str) -> String) -> Result<Option<(String, Part)>, String> {
         let last = |f: F| past.get(&f).copied().unwrap_or(f);
         let mut all = p.clone();
         let (mut copies, mut of): (Copies, HashMap<F, F>) = Default::default();
@@ -328,14 +431,17 @@ impl Session {
             for (k, f) in part.plan.slots.iter().enumerate().filter(|(_, f)| old[**f as usize] && part.own.contains(f)) {
                 let (func, to) = (&part.program.funcs[*f as usize], last(part.origin(*f)));
                 let mut ways = vec![];
+                // Una que tiene valores de los que cambian no sigue así: pasa con ellos, o no pasa nada.
+                let moved = |t: T| types.is_some_and(|c| (t as usize) < part.types && c.touched.get(t as usize) == Some(&true));
+                let whole = func.locals.iter().any(|l| moved(l.ty));
                 // Muchos cambios dejan muchas versiones en marcha, y casi todas siguen en el mismo sitio y con lo mismo.
-                let mut make = |at: usize, pairs: Vec<(usize, L)>| { if let Some(g) = seen.get(&(to, at, pairs.clone())) { return *g; } let g = copy(&mut all, to, at); of.insert(g, to); if let Some(c) = all.funcs[g as usize].task.and_then(|t| t.closer) { of.insert(c, c); } seen.insert((to, at, pairs.clone()), g); copies.insert(g, pairs); g };
-                if let (Some(a), Some(b)) = (&func.task, &p.funcs[to as usize].task) {
+                let mut make = |at: usize, pairs: Vec<(usize, L)>| { if let Some(g) = seen.get(&(to, at, pairs.clone())) { return *g; } let g = copy(&mut all, to, Some(at)); of.insert(g, to); if let Some(c) = all.funcs[g as usize].task.and_then(|t| t.closer) { of.insert(c, c); } seen.insert((to, at, pairs.clone()), g); copies.insert(g, Copy { from: pairs, into: None, apart: false }); g };
+                if let (Some(a), Some(b)) = (&func.task, &p.funcs[to as usize].task) && !func.locals[..func.params as usize].iter().chain([&func.locals[a.result as usize]]).any(|l| moved(l.ty)) {
                     let given: Vec<L> = (0..func.params).chain([a.result]).collect();
                     let pairs = (0..func.params).chain([b.result]).enumerate().collect();
                     ways.push((-1, given, Ok(make(0, pairs))));
                 }
-                if let Some(heads) = part.plan.heads.get(f) {
+                if !whole && let Some(heads) = part.plan.heads.get(f) {
                     let sure = sure(func, &heads.keys().copied().collect::<Vec<_>>());
                     let mut today = func.clone();
                     // A quién llama, visto desde hoy: así se sabe si lo de antes del bucle es lo mismo.
@@ -354,7 +460,8 @@ impl Session {
                 links.push(Link { part: n, slot: k, old: func, to, ways });
             }
         }
-        if links.is_empty() { return Ok(None); }
+        let points = types.map(|c| super::alive::points(&self.parts, c, p, past, &mut all, &mut copies, &mut of));
+        if links.is_empty() && points.is_none() { return Ok(None); }
 
         let plan = Arc::new(Plan::new(&all));
         let mut g = Gen::new(&all);
@@ -366,13 +473,13 @@ impl Session {
         let (mut ways, mut notes): (HashMap<String, String>, Vec<String>) = Default::default();
         let mut list = String::new();
         for link in &links {
-            let mut o = String::from("{switch(h){");
+            let mut o = String::from("{(void)z;(void)s;(void)k;switch(h){");
             let short = short_name(&link.old.name).trim_end_matches(" (sigue)").to_owned();
             for (h, given, way) in &link.ways {
                 let _ = write!(o, "case {h}:{{");
                 let mut stop = |when: &str, why: &str| { let text = say(&short, why); let k = notes.iter().position(|n| *n == text).unwrap_or_else(|| { notes.push(text); notes.len() - 1 }); format!("if({when}){{nx_host->keeps(nx_note{k});return 0;}}") };
                 let to = match way { Ok(to) => *to, Err(why) => { let _ = write!(o, "{}}}", stop("1", why)); continue; } };
-                let pairs = &copies[&to];
+                let pairs = &copies[&to].from;
                 for (i, l) in given.iter().enumerate() {
                     let d = &link.old.locals[*l as usize];
                     if d.is_ref || !g.droppable(d.ty) || pairs.iter().any(|q| q.0 == i) { continue; }
@@ -382,17 +489,18 @@ impl Session {
                 let func = &all.funcs[to as usize];
                 if func.task.is_some() {
                     let set: String = pairs.iter().map(|(i, l)| { let d = &func.locals[*l as usize]; format!("g->l{l}=({}*{})z[{i}];", g.c(d.ty), if d.is_ref { "*" } else { "" }) }).collect();
-                    let _ = write!(o, "G{to}* g=(G{to}*)nx_zalloc(sizeof(G{to}));{set}g->head.run={};g->head.drop=e{to};return nx_hot_wrap(s,&g->head);}}", g.fname(to));
+                    let _ = write!(o, "G{to}* g=(G{to}*)nx_zalloc(sizeof(G{to}));{set}g->head.run={};g->head.drop=e{to};return nx_host->wrap(s,&g->head,0);}}", g.fname(to));
                 } else { let _ = write!(o, "return (void*){};}}", g.fname(to)); }
             }
             o += "default:return 0;}}\n";
-            let name = ways.entry(o).or_insert_with_key(|o| { let name = format!("nw{}", funcs.len() - from); funcs.push(Function { signature: format!("void* {name}(int h,void** z,void* s)"), name: name.clone(), body: o.clone() }); name });
+            let name = ways.entry(o).or_insert_with_key(|o| { let name = format!("nw{}", funcs.len() - from); funcs.push(Function { signature: format!("void* {name}(int h,void** z,void* s,nx_hot_slot* k)"), name: name.clone(), body: o.clone() }); name });
             let _ = write!(list, "{{{},{},(void*){},{name}}},", link.part, link.slot, g.fname(link.to));
         }
+        let tables = points.as_ref().map_or(String::new(), |x| super::alive::tables(&mut g, &mut funcs, x, types.unwrap(), &plan));
         let to = funcs.len();
         let pieces = g.finish(funcs, String::new());
         if !self.threads && !pieces.threads().is_empty() { return Err("ahora reparte tareas entre hilos, y el ejecutable se hizo sin eso".into()); }
-        let (names, externs) = known(&pieces).ok_or("falta una función de la biblioteca de C")?;
+        let (names, externs) = declared(&pieces).ok_or("falta una función de la biblioteca de C")?;
         let split = Split { stable: pieces.funcs.iter().map(|f| f.name.clone()).collect(), names, externs, pieces: &pieces, hot: None, program: &all };
 
         // Lo que hace falta: los pasos, las nuevas de cada sitio y todo lo que llaman.
@@ -400,6 +508,7 @@ impl Session {
         let mut todo: Vec<Id> = need.iter().copied().collect();
         let ask = |text: &str, need: &mut BTreeSet<Id>, todo: &mut Vec<Id>| words(text, |w, _| if let Some(id) = split.names.get(w) && need.insert(*id) { todo.push(*id); });
         ask(&list, &mut need, &mut todo);
+        ask(&tables, &mut need, &mut todo);
         while let Some(id) = todo.pop() {
             match id {
                 Id::Forward(i) => if let Some(t) = pieces.forwards[i].0.iter().find_map(|n| pieces.types.get(n)) { need.insert(Id::Type(*t)); ask(&pieces.type_list[*t], &mut need, &mut todo); },
@@ -412,7 +521,7 @@ impl Session {
         }
         let externs: Vec<String> = pieces.externs.iter().cloned().collect();
         let (mut lent, mut own): (Vec<(usize, usize)>, Vec<usize>) = (vec![], vec![]);
-        for id in &need { if let Id::Extern(i) = id { match self.externs.iter().position(|n| *n == externs[*i]) { Some(k) => lent.push((*i, k)), None => own.push(*i) } } }
+        for id in &need { if let Id::Extern(i) = id { match self.externs.iter().position(|n| *n == externs[*i]).filter(|_| points.is_none() || keeps_state(&externs[*i])) { Some(k) => lent.push((*i, k)), None => own.push(*i) } } }
         for i in &own { if keeps_state(&externs[*i]) { return Err(format!("ahora usa `{}` de la biblioteca, que este ejecutable no lleva", externs[*i].trim_start_matches("nx_"))); } }
 
         // Las de otras librerías de C, que ya están en el programa.
@@ -423,7 +532,8 @@ impl Session {
             outside.push((name, self.externs.len() + self.symbols.iter().position(|s| s == symbol).ok_or_else(|| format!("ahora llama a `{symbol}` de una librería de C, que este ejecutable no lleva"))?));
         } }
 
-        let mut out = format!("{GUEST}{}static const char* const* nx_files;\n{CORE}{SHELL}", pieces.threads());
+        // Con valores que convertir, un fallo no puede ir a parar al programa: lo que se puede, va aquí.
+        let mut out = format!("{GUEST}{}{}static const char* const* nx_files;\n{CORE}{CALLER}", if points.is_some() { "#define NX_ALIVE\n" } else { "" }, pieces.threads());
         if !own.is_empty() {
             for i in &own { let _ = writeln!(out, "#define NX_USE_{}", externs[*i].trim_start_matches("nx_")); }
             out.push_str(STD);
@@ -444,17 +554,21 @@ impl Session {
         // El sitio de una que no va aquí no se usa.
         let all_slots: String = plan.slots.iter().map(|f| if need.contains(&Id::Func(*f as usize)) { format!("&NX_SLOT({}),", pieces.funcs[*f as usize].name) } else { "0,".into() }).collect();
         w.line(&format!("static nx_hot_slot* const nx_hot_all[]={{{all_slots}0}};"), "");
+        w.line(&format!("static const nx_hot_run nx_hot_mine[]={{{}{{0,0,0}}}};", runs(&all, &plan, &|f| need.contains(&Id::Func(f as usize)))), "");
+        if points.is_some() { w.out += super::alive::before(); }
         for (k, n) in notes.iter().enumerate() { let _ = writeln!(w.out, "static const char nx_note{k}[]={};", c_string(n)); }
         for id in &need { if let Id::Helper(i) = id { let h = &pieces.helpers[*i]; w.line(&format!("static {}", h.signature), ""); w.line(&h.body, ""); } }
         for id in &need { if let Id::Func(i) = id { let f = &pieces.funcs[*i]; w.line(&format!("static {}", f.signature), ""); w.line(&f.body, ""); } }
-        w.line(&format!("static const nx_hot_link nx_links[]={{{list}}};"), "");
+        w.line(&format!("static const nx_hot_link nx_links[]={{{list}{{0,0,0,0}}}};"), "");
+        w.line(&tables, "");
         let mut out = w.out;
+        if points.is_some() { out += super::alive::behind(); }
         out += &pieces.files.replace("nx_files[]", "nx_names[]");
         let take: String = lent.iter().map(|(i, k)| format!("*(void**)&nxh_{}=h->ext[{k}];", &externs[*i][3..])).chain(outside.iter().map(|(name, k)| format!("*(void**)&{name}=h->ext[{k}];"))).collect();
-        let _ = writeln!(out, "static const nx_hot_gen nx_gen={{nx_names,nx_hot_all,nx_links,{}}};\nNX_EXPORT const nx_hot_gen* nx_hot_begin(const nx_hot_host* h){{nx_host=h;nx_files=nx_names;{take}return &nx_gen;}}", links.len());
+        let _ = writeln!(out, "static const nx_hot_gen nx_gen={{nx_names,{{nx_hot_all,nx_hot_mine}},nx_links,{},{}}};\nNX_EXPORT const nx_hot_gen* nx_hot_begin(const nx_hot_host* h){{nx_host=h;nx_files=nx_names;{take}return &nx_gen;}}", links.len(), if points.is_some() { "na_change" } else { "0" });
         let own = need.iter().filter_map(|id| if let Id::Func(i) = id && *i < all.funcs.len() { Some(*i as F) } else { None }).collect();
         drop(split);
-        Ok(Some((out, Part { program: Arc::new(all), plan, of, own })))
+        Ok(Some((out, Part { types: p.types.len(), program: Arc::new(all), plan, of, own, copies })))
     }
 }
 

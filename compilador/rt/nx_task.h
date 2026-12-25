@@ -15,7 +15,8 @@ typedef struct {
   nx_i64 fd, due, watcher, alarm; nx_level* level; nx_future* work;
   struct nx_far* away; nx_bool sent; /* `far` es de windows.h. Con varios hilos: la hace otro (`sent`), o es de otro */
 } nx_task;
-static NX_LOCAL struct { nx_task* slots; nx_i64 n, c; nx_i64s spare; nx_level *top, *base; nx_i64 home; nx_bool split; nx_i64s quits; void (*doze)(nx_i64 ms); void (*leave)(void); } nx_tk; /* `quits`: paradas por otro hilo sin haber acabado; solo falta soltar lo que tienen. `split`: reparte entre hilos, o es uno de ellos */
+typedef struct { nx_task* slots; nx_i64 n, c; nx_i64s spare; nx_level *top, *base; nx_i64 home; nx_bool split; nx_i64s quits; void (*doze)(nx_i64 ms); void (*leave)(void); } nx_deal;
+static NX_LOCAL nx_deal nx_tk; /* `quits`: paradas por otro hilo sin haber acabado; solo falta soltar lo que tienen. `split`: reparte entre hilos, o es uno de ellos */
 /* Un número de tarea: su edad, de quién es (0, el hilo del programa) y su sitio. */
 #define NX_HOME_OF(id) ((id) >> 24 & 0xFF)
 #define NX_PLACE_OF(id) (((id) & 0xFFFFFF) - 1)
@@ -136,11 +137,13 @@ static void nx_task_look(nx_i64 fd, uint8_t how, nx_i64 due) {
 }
 #endif
 static void nx_task_nap(nx_i64 ms) {
+  nx_hot_rest();
 #ifdef _WIN32
   Sleep(ms > 1000000 ? 1000000 : (DWORD)ms);
 #else
   struct timespec t; t.tv_sec = (time_t)(ms / 1000); t.tv_nsec = (long)(ms % 1000) * 1000000; nanosleep(&t, 0);
 #endif
+  nx_hot_back();
 }
 static nx_i64 nx_task_next(void) {
   nx_level* v = nx_tk.top;
@@ -162,7 +165,7 @@ static nx_i64 nx_task_next(void) {
 #endif
     if (v->an && (w = v->alarms[0].at - nx_task_clock()) < 0) w = 0;
     if (w) nx_out_flush(); /* lo escrito se ve antes de esperar */
-    if (v->wn) nx_tk.doze(w);
+    if (v->wn) { nx_hot_rest(); nx_tk.doze(w); nx_hot_back(); }
 #ifdef NX_THREADS
     else if (!nx_far_wait(w)) return 0;
 #else
@@ -269,6 +272,7 @@ static nx_bool nx_far_wait(nx_i64 ms) {
   struct nx_home* me = nx_homes + nx_tk.home; nx_bool go = 1;
   if (!nx_tk.split) { if (ms < 0) return 0; nx_task_nap(ms); return 1; }
   if (me->leave) return 0;
+  nx_hot_rest();
   nx_gate_close();
   if (ms >= 0) {
     if (ms > 60000) ms = 60000;
@@ -295,6 +299,7 @@ static nx_bool nx_far_wait(nx_i64 ms) {
   }
   if (me->idle) { me->idle = 0; nx_home_idle--; }
   nx_gate_open();
+  nx_hot_back();
   return go;
 }
 static void nx_far_work(nx_i64 home) {
@@ -304,8 +309,9 @@ static void nx_far_work(nx_i64 home) {
   nx_stack_from = nx_sp() - NX_STACK_BYTES; nx_stack_to = nx_sp() + 65536; nx_py_say_for = nx_far_say;
 #endif
   nx_tk.home = home; nx_tk.split = 1; nx_task_open();
+  nx_hot_sit(&nx_tk); nx_hot_came(-1); nx_hot_back();
   b->run(b); b->drop(b);
-  nx_task_close(); nx_out_flush();
+  nx_task_close(); nx_out_flush(); nx_hot_leave();
   nx_free(nx_tk.slots); nx_free(nx_tk.spare.p); nx_free(nx_tk.quits.p); nx_str_drop(&nx_last.detail);
   if (nx_tk.leave) nx_tk.leave();
 }
@@ -338,13 +344,14 @@ static void nx_task_hire(nx_i64 id) {
   nx_task* t = nx_task_slot(id); nx_future* b = t->work; struct nx_home* h; nx_i64 n; nx_bool bad;
   t->work = 0; nx_task_free(id);
   nx_gate_close();
+  nx_hot_came(1);
   n = nx_home_n; h = nx_homes + n; memset(h, 0, sizeof *h); nx_bell_make(&h->bell); h->boss = b;
 #ifdef _WIN32
   h->hand = CreateThread(NULL, NX_STACK_BYTES, nx_far_start, (LPVOID)(intptr_t)n, STACK_SIZE_PARAM_IS_A_RESERVATION, NULL); bad = !h->hand;
 #else
   { pthread_attr_t a; bad = pthread_attr_init(&a) || pthread_attr_setstacksize(&a, NX_STACK_BYTES) || pthread_create(&h->hand, &a, nx_far_start, (void*)(intptr_t)n); }
 #endif
-  if (bad) nx_home_most = n - 1; else NX_ADD(&nx_home_n, 1); /* el sistema no da más: con los que hay */
+  if (bad) { nx_home_most = n - 1; nx_hot_came(-1); } else NX_ADD(&nx_home_n, 1); /* el sistema no da más: con los que hay */
   nx_gate_open();
   if (bad) b->drop(b);
 }

@@ -7,7 +7,7 @@
 //! programa se cierra la entrada, y acaba también esto.
 use crate::cache::Cache;
 use crate::cgen::hot::Session;
-use crate::hot::{Next, Not, Sink, Watcher, kept};
+use crate::hot::{Next, Not, Sink, Waiting, Watcher, kept};
 use crate::ir::Program;
 use crate::toolchain::{self, Options, Workspace};
 use std::io::{BufRead, Write};
@@ -67,19 +67,25 @@ pub fn save(path: &str, p: &Program, o: &Options) {
 /// El ejecutable en marcha.
 struct Live { session: Session, options: Options, dir: PathBuf, made: usize, json: bool, heard: Receiver<String> }
 impl Sink for Live {
-    fn put(&mut self, next: &Next, _: &dyn Fn() -> bool) -> Result<usize, Not> {
+    fn put(&mut self, next: &Next, again: &dyn Fn() -> bool) -> Result<usize, Not> {
         let json = self.json;
-        if next.plan.is_some() { return Err(Not::Restart("en un ejecutable todavía no se pueden convertir los valores de un tipo que cambia".into())); }
-        let Some((code, part)) = self.session.change(&next.unit.program, &next.unit.past, &|name, why| kept(json, name, why))? else { return Ok(0) };
+        let Some((code, part)) = self.session.change(&next.unit.program, &next.unit.past, next.plan.as_ref(), &|name, why| kept(json, name, why))? else { return Ok(0) };
         self.made += 1;
         let output = self.dir.join(format!("cambio{}", self.made)).with_extension(std::env::consts::DLL_EXTENSION);
         toolchain::build(&code, &Options { output: output.clone(), shared: true, ..self.options.clone() })?;
-        println!("{}", output.display());
-        let _ = std::io::stdout().flush();
-        let said = self.heard.recv().map_err(|_| "el programa ha acabado".to_owned())?;
-        if let Some(why) = said.strip_prefix("e ") { return Err(Not::Restart(format!("no se pudo cargar el cambio: {why}"))); }
-        self.session.loaded(part);
-        Ok(0)
+        let mut wait = Waiting::new(json, next.plan.as_ref().map_or(&[], |p| &p.names));
+        loop {
+            println!("{}", output.display());
+            let _ = std::io::stdout().flush();
+            let said = self.heard.recv().map_err(|_| "el programa ha acabado".to_owned())?;
+            let (how, more) = said.split_at_checked(2).unwrap_or((&said, ""));
+            match how.trim() {
+                "a" => { self.session.loaded(part); return Ok(more.trim().parse().unwrap_or(0)); }
+                "y" => if !wait.more(more, again) { return Err(Not::Again); },
+                "n" => { let mut x = more.splitn(3, '\t'); let mut one = || x.next().unwrap_or("").to_owned(); let (name, up) = (one(), one() == "1"); return Err(Not::Value(name, up, one())); }
+                _ => return Err(Not::Restart(format!("no se pudo cargar el cambio: {more}"))),
+            }
+        }
     }
 }
 
