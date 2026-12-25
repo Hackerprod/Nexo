@@ -625,7 +625,7 @@ D17 §7 (R42 a R47) en `nexo run` y en los ejecutables. Las causas, los campos y
 - **Las piezas en Rust.** D17 las pide en Nexo; irán con el compilador.
 
 Lo que cuesta sin cambiar nada, medido en Linux: en `nexo run`, entre 0 y 4 % en los programas de cálculo de `ejemplos/`, y nada en lo que tarda en
-arrancar. En un ejecutable, entre nada y un 3 %, con la misma memoria y 13 KB más de archivo como poco (`medidas/velocidad.md`).
+arrancar. En un ejecutable, entre nada y un 5 %, con la misma memoria y 13 KB más de archivo como poco (`medidas/velocidad.md`).
 
 ## Decisiones
 

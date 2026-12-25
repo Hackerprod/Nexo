@@ -108,24 +108,45 @@ Un ejecutable se puede cambiar en marcha sin pedirlo. Los mismos programas, hech
 
 | Programa | Con `--no-hot` | De serie |
 |---|---|---|
-| envíos, copiando las claves | 0,541 s, 86 MB | 0,524 s, 86 MB |
-| envíos, con vistas | 0,380 s, 79 MB | 0,399 s, 79 MB |
-| palabras | 0,434 s, 71 MB | 0,447 s, 72 MB |
-| claves | 0,853 s, 80 MB | 0,862 s, 80 MB |
-| listas | 0,681 s, 48 MB | 0,667 s, 48 MB |
-| MATMUL | 0,096 s, 8 MB | 0,096 s, 9 MB |
-| STENCIL | 0,080 s, 54 MB | 0,078 s, 54 MB |
-| LEV | 0,166 s, 6 MB | 0,167 s, 6 MB |
-| BFS | 0,123 s, 20 MB | 0,130 s, 20 MB |
-| RADIX | 0,085 s, 25 MB | 0,086 s, 25 MB |
-| KMP | 0,167 s, 26 MB | 0,161 s, 26 MB |
-| MAP | 0,221 s, 49 MB | 0,207 s, 49 MB |
-| CRC32 | 0,183 s, 34 MB | 0,186 s, 34 MB |
-| RLE | 0,050 s, 34 MB | 0,052 s, 34 MB |
-| cuerpos | 0,174 s, 6 MB | 0,177 s, 6 MB |
+| envíos, copiando las claves | 0,483 s, 86 MB | 0,486 s, 86 MB |
+| envíos, con vistas | 0,317 s, 79 MB | 0,321 s, 79 MB |
+| palabras | 0,376 s, 71 MB | 0,392 s, 72 MB |
+| claves | 0,735 s, 80 MB | 0,753 s, 80 MB |
+| listas | 0,649 s, 48 MB | 0,646 s, 48 MB |
+| MATMUL | 0,098 s, 8 MB | 0,095 s, 9 MB |
+| STENCIL | 0,075 s, 54 MB | 0,074 s, 54 MB |
+| LEV | 0,166 s, 6 MB | 0,166 s, 6 MB |
+| BFS | 0,099 s, 20 MB | 0,102 s, 20 MB |
+| RADIX | 0,065 s, 25 MB | 0,066 s, 25 MB |
+| KMP | 0,159 s, 26 MB | 0,169 s, 26 MB |
+| MAP | 0,187 s, 49 MB | 0,176 s, 49 MB |
+| CRC32 | 0,180 s, 34 MB | 0,180 s, 34 MB |
+| RLE | 0,047 s, 34 MB | 0,049 s, 34 MB |
+| cuerpos | 0,172 s, 6 MB | 0,174 s, 6 MB |
 
-Las diferencias son las de repetir la medida: con treinta pares seguidos, envíos con vistas sale entre 1,5 y 2,4 % más lento, y palabras entre 0 y 4 %. El archivo
-crece 13 KB en un programa mínimo y 33 en envíos, y se tarda lo mismo en construirlo.
+Casi todas las diferencias son las de repetir la medida. Con treinta pares seguidos o más, BFS sale un 2 % más lento, y palabras, entre un 2 y un 5 %. El archivo
+crece 13 KB en un programa mínimo, y arrancar cuesta 0,3 ms más.
+
+Un bucle que a veces escribe mira si hay cambios solo después de hacerlo. Antes miraba en cada vuelta, y en uno como el de BFS, que recorre un millón de
+números y casi nunca escribe, eso costaba un 10 %.
+
+**Al cambiar algo.** Con un millón de `struct` vivos en una lista, cada uno con un texto, el programa se para esto para cambiarles el tipo:
+
+| Cambio | En un ejecutable | En `nexo run` |
+|---|---|---|
+| Otro orden de los campos | 32 ms | 1,2 s |
+| Un campo más, con `Upgrade` | 48 ms | 0,7 s |
+
+Mientras se construye el cambio, que tarda unos 0,7 s, el programa sigue. En la conversión llega a tener los dos juegos de valores: 63 y 116 MB, en vez de 32.
+
+**Memoria tras cien cambios** en un servidor pequeño con conexiones abiertas, antes y después de guardar de cada cambio solo lo que lleva:
+
+| | Antes | Ahora |
+|---|---|---|
+| Linux, `nexo` que prepara los cambios | 172 MB | 28 MB |
+| Linux, el servidor | 10,7 MB | 5,3 MB |
+| PC, `nexo` que prepara los cambios | 187 MB | 33 MB |
+| PC, el servidor | 21,7 MB | 9,7 MB |
 
 ## `nexo run`
 

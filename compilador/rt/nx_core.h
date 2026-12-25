@@ -235,7 +235,8 @@ NX_OWN(NX_STATE volatile int nx_hot_stop;) /* 1: parad todos; 2: hay algo que ce
 NX_STATE void nx_hot_hold(void);
 #ifndef NX_UNIT
 /* Los hilos del programa. `coming`: los que se están creando, que ya cuentan. `tasks`: el reparto de cada uno. */
-static struct { nx_hot_seat* first; nx_i64 coming; } nx_hot_room;
+typedef struct { nx_hot_seat* first; nx_i64 coming; } nx_hot_seats;
+NX_STATE nx_hot_seats nx_hot_room;
 static void nx_hot_sit(void* tasks) {
   nx_hot_seat* me = &nx_hot_me;
   me->still = 1; me->calls = &nx_hot_calls; me->tasks = tasks;
