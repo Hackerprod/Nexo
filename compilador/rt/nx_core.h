@@ -111,6 +111,7 @@ static const nx_hot_host* nx_host;
 #define nx_hot_calls NX_OF(20, nx_hot_call*)
 #define nx_hot_me NX_OF(21, nx_hot_seat)
 #define nx_hot_stop NX_OF(22, volatile int)
+#define nx_heap NX_OF(23, struct nx_heap_s)
 #define nx_hot_hold() nx_host->hold()
 typedef char nx_hot_obuf[65536];
 #else
@@ -382,10 +383,161 @@ static NX_NORETURN NX_COLD void nx_audit(nx_u64 at, const char* what, nx_u64 n) 
 #else
 #define NX_COUNT() ((void)0)
 #endif
-static void* nx_alloc(size_t n) { void* p = malloc(n ? n : 1); NX_COUNT(); if (!p) nx_oom(); return p; }
-static void* nx_zalloc(size_t n) { void* p = calloc(1, n ? n : 1); NX_COUNT(); if (!p) nx_oom(); return p; }
-static void* nx_realloc(void* q, size_t n) { void* p = realloc(q, n ? n : 1); NX_COUNT(); if (!p) nx_oom(); return p; }
+/* Lo pequeño, casi todo lo que pide un programa, se reparte aquí: tacos de 64 KB con sitios de un solo tamaño, y los que se sueltan son los primeros
+   que se vuelven a dar. Pedir y soltar son unas pocas instrucciones, y un sitio no lleva cabecera, así que cabe más en la memoria rápida. Los tacos
+   salen de un tramo de direcciones que se aparta una vez: por la dirección se sabe si algo es de aquí y en qué taco está.
+   Un taco vacío sirve para cualquier tamaño, y si sobran muchos se devuelve su memoria al sistema. Si no se puede apartar el tramo, o se acaba, se
+   pide a la biblioteca de C, como lo grande. También con varios hilos, en un módulo de Python y cuando se vigila la memoria. */
+#if defined(__SANITIZE_ADDRESS__)
+#define NX_PLAIN
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#define NX_PLAIN
+#endif
+#endif
+#if !defined(NX_PLAIN) && (defined(NX_THREADS) || defined(NX_PYTHON) || UINTPTR_MAX < UINT64_MAX)
+#define NX_PLAIN
+#endif
+#ifndef NX_PLAIN
+#define NX_SLAB ((size_t)65536)
+#define NX_SLAB_HEAD ((size_t)64)
+#define NX_SLAB_SPAN ((size_t)1 << 36)
+#define NX_SMALL_MOST ((size_t)1024)
+/* `made`: hasta dónde se han preparado sus sitios. `cold`: vacío, y su memoria, menos la primera página, devuelta. */
+typedef struct nx_slab { struct nx_slab *next, *prev; void* free; uint32_t used, made, most, size; nx_bool full, cold; } nx_slab;
+typedef struct nx_heap_s {
+  void* (*more)(size_t n); void (*less)(nx_slab* s);
+  uintptr_t base; size_t top, ready; nx_bool tried;
+  nx_slab* idle; size_t warm, live;
+  nx_slab* open[NX_SMALL_MOST / 16 + 1]; /* los que tienen sitio, por tamaño */
+} nx_heap_s;
+#ifndef NX_GUEST
+#ifndef NX_UNIT
+#ifndef _WIN32
+#include <sys/mman.h>
+#endif
+static nx_bool nx_heap_ready(void* p, size_t n) {
+#ifdef _WIN32
+  return VirtualAlloc(p, n, MEM_COMMIT, PAGE_READWRITE) != 0;
+#else
+  return mprotect(p, n, PROT_READ | PROT_WRITE) == 0;
+#endif
+}
+static void nx_heap_return(void* p, size_t n) {
+#ifdef _WIN32
+  VirtualFree(p, n, MEM_DECOMMIT);
+#else
+  madvise(p, n, MADV_DONTNEED);
+#endif
+}
+static void* nx_slab_more(size_t n);
+static void nx_slab_less(nx_slab* s);
+#define NX_NOWHERE ((uintptr_t)0 - NX_SLAB_SPAN) /* sin tramo: ninguna dirección es de aquí, y nulo tampoco */
+NX_STATE nx_heap_s nx_heap = { nx_slab_more, nx_slab_less, NX_NOWHERE, 0, 0, 0, 0, 0, 0, {0} };
+static void nx_heap_open(void) {
+  char* p; nx_heap.tried = 1;
+#ifdef _WIN32
+  p = (char*)VirtualAlloc(0, NX_SLAB_SPAN, MEM_RESERVE, PAGE_NOACCESS); /* ya va de 64 en 64 KB */
+  if (!p) return;
+#else
+  p = (char*)mmap(0, NX_SLAB_SPAN + NX_SLAB, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+  if (p == (char*)MAP_FAILED) return;
+  p += (NX_SLAB - ((uintptr_t)p & (NX_SLAB - 1))) & (NX_SLAB - 1);
+#endif
+  nx_heap.base = (uintptr_t)p;
+}
+/* Un taco vacío, o ninguno. */
+static nx_slab* nx_slab_take(void) {
+  nx_slab* s = nx_heap.idle;
+  if (s) {
+#ifdef _WIN32
+    if (s->cold && !nx_heap_ready((char*)s + 4096, NX_SLAB - 4096)) return 0;
+#endif
+    nx_heap.idle = s->next; if (!s->cold) nx_heap.warm--;
+    return s;
+  }
+  if (!nx_heap.tried) nx_heap_open();
+  if (nx_heap.base == NX_NOWHERE) return 0;
+  if (nx_heap.top == nx_heap.ready) {
+    size_t n = nx_heap.ready / 8 / NX_SLAB * NX_SLAB; if (n < ((size_t)1 << 20)) n = (size_t)1 << 20;
+    if (n > NX_SLAB_SPAN - nx_heap.ready) n = NX_SLAB_SPAN - nx_heap.ready;
+    if (!n || !nx_heap_ready((char*)nx_heap.base + nx_heap.ready, n)) return 0;
+    nx_heap.ready += n;
+  }
+  s = (nx_slab*)(nx_heap.base + nx_heap.top); nx_heap.top += NX_SLAB; return s;
+}
+/* No quedaba nada soltado en el primero de su tamaño. */
+static void* nx_slab_more(size_t n) {
+  size_t k = (n + 15) >> 4; nx_slab* s; char* p; uint32_t i, to;
+  while ((s = nx_heap.open[k]) != 0 && !s->free && s->made == s->most) {
+    nx_heap.open[k] = s->next; if (s->next) s->next->prev = 0;
+    s->next = 0; s->full = 1;
+  }
+  if (!s) {
+    s = nx_slab_take(); if (!s) return malloc(n);
+    memset(s, 0, sizeof *s); s->size = (uint32_t)(k * 16); s->most = (uint32_t)((NX_SLAB - NX_SLAB_HEAD) / s->size);
+    nx_heap.open[k] = s; nx_heap.live++;
+  }
+  if (!s->free) { /* se preparan de página en página: lo que no se usa no se toca */
+    to = s->made + 4096 / s->size + 1; if (to > s->most) to = s->most;
+    p = (char*)s + NX_SLAB_HEAD + (size_t)s->made * s->size; s->free = p;
+    for (i = s->made + 1; i < to; i++) { *(void**)p = p + s->size; p += s->size; }
+    *(void**)p = 0; s->made = to;
+  }
+  p = (char*)s->free; s->free = *(void**)p; s->used++; return p;
+}
+/* Estaba lleno y ya no, o se ha quedado vacío. */
+static void nx_slab_less(nx_slab* s) {
+  nx_slab** head = &nx_heap.open[s->size / 16];
+  if (s->full) { s->full = 0; s->prev = 0; s->next = *head; if (s->next) s->next->prev = s; *head = s; }
+  if (s->used || (*head == s && !s->next)) return; /* el último de su tamaño se queda: lo normal es que se vuelva a pedir */
+  if (s->prev) s->prev->next = s->next; else *head = s->next;
+  if (s->next) s->next->prev = s->prev;
+  nx_heap.live--;
+  s->cold = nx_heap.warm > 256 + nx_heap.live;
+  if (!s->cold) { s->next = nx_heap.idle; nx_heap.idle = s; nx_heap.warm++; return; }
+  nx_heap_return((char*)s + 4096, NX_SLAB - 4096);
+  /* Los que tienen su memoria se dan antes. */
+  s->next = nx_heap.idle->next; nx_heap.idle->next = s;
+}
+#else
+extern nx_heap_s nx_heap;
+#endif
+#endif
+#define NX_OURS(p) ((uintptr_t)(p) - nx_heap.base < NX_SLAB_SPAN)
+#define NX_SLAB_OF(p) ((nx_slab*)((uintptr_t)(p) & ~(uintptr_t)(NX_SLAB - 1)))
+NX_INLINE void* nx_get(size_t n) {
+  nx_slab* s; void* p;
+  if (n > NX_SMALL_MOST) return malloc(n);
+  n += !n; s = nx_heap.open[(n + 15) >> 4];
+  if (NX_UNLIKELY(!s || !s->free)) return nx_heap.more(n);
+  p = s->free; s->free = *(void**)p; s->used++; return p;
+}
+static void nx_free(void* p) {
+  nx_slab* s;
+  if (!NX_OURS(p)) { free(p); return; }
+  s = NX_SLAB_OF(p); *(void**)p = s->free; s->free = p;
+  if (NX_UNLIKELY(!--s->used | s->full)) nx_heap.less(s);
+}
+static void* nx_get_zero(size_t n) { void* p; if (n > NX_SMALL_MOST) return calloc(1, n); p = nx_get(n); if (p) memset(p, 0, n); return p; }
+/* Como `realloc`. Encoger no muda. */
+static void* nx_get_more(void* old, size_t n) {
+  size_t had; void* p;
+  if (!old) return nx_get(n);
+  if (!NX_OURS(old)) return realloc(old, n ? n : 1);
+  had = NX_SLAB_OF(old)->size; if (n <= had) return old;
+  p = nx_get(n); if (!p) return 0;
+  memcpy(p, old, had); nx_free(old); return p;
+}
+#else
+#define nx_get(n) malloc((n) ? (n) : 1)
+#define nx_get_zero(n) calloc(1, (n) ? (n) : 1)
+#define nx_get_more(p, n) realloc((p), (n) ? (n) : 1)
 static void nx_free(void* p) { free(p); }
+#endif
+static void* nx_alloc(size_t n) { void* p = nx_get(n); NX_COUNT(); if (!p) nx_oom(); return p; }
+static void* nx_zalloc(size_t n) { void* p = nx_get_zero(n); NX_COUNT(); if (!p) nx_oom(); return p; }
+static void* nx_realloc(void* q, size_t n) { void* p = nx_get_more(q, n); NX_COUNT(); if (!p) nx_oom(); return p; }
 static size_t nx_bytes(nx_i64 n, size_t each) {
   if (n < 0 || (nx_u64)n > (nx_u64)PTRDIFF_MAX / each) nx_oom();
   return (size_t)n * each;
@@ -555,7 +707,7 @@ static void* nx_array_room(void* p, nx_i64* c, nx_i64 n, nx_i64 extra, size_t ea
 static nx_bool nx_array_ahead(void** p, nx_i64* c, nx_i64 n, nx_i64 extra, size_t each) {
   nx_i64 to = n + extra > *c * 2 ? n + extra : *c * 2; void* q;
   if (n > INT64_MAX / 4 || (nx_u64)to > (nx_u64)PTRDIFF_MAX / each) return 0;
-  q = realloc(*p, (size_t)to * each); NX_COUNT(); if (!q) return 0;
+  q = nx_get_more(*p, (size_t)to * each); NX_COUNT(); if (!q) return 0;
   *p = q; *c = to; return 1;
 }
 
