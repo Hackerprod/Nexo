@@ -176,10 +176,10 @@ async fn Serve() {
     Print("fin {turns > 0}");
 }
 async fn Both() {
-    region r(capacity: 4096, executor: local) {
-        let bell = task.Spawn(Bell(), in: r);
+    region r(capacity: 0) {
+        let bell = r.Spawn(Bell());
         await Serve();
-        bell.Cancel();
+        r.RequestCancel(bell);
     }
 }
 fn Main() { task.Run(Both()); }
@@ -199,54 +199,53 @@ fn tasks_go_on_with_the_new_code() {
     assert!(n > 1000);
     // Esta duerme siempre: el cambio espera, y lo dice.
     p.waits("Sleep(1000000)", "Sleep(2000000)", "`Bell`");
-    p.applied("Sleep(2000000)", "Sleep(1000000)");
+    assert!(p.edit("Sleep(2000000)", "Sleep(1000000)", "nada").contains("\"unchanged\""));
     assert_eq!(p.end(), ["fin true"]);
 }
 
 const LOANS: &str = r#"use std.console;
-use std.fs;
+use std.net;
 struct Log { text: String; n: I64; }
 fn Shown(l: view Log) -> String { return "{l.text}{l.n}"; }
 fn Double(x: view I64) -> I64 { return x * 2; }
 gen fn Upto(top: view I64) -> I64 { var i = 0; while i < top { i = i + 1; yield i; } }
-fn Apply(f: view (view I64) -> I64, x: view I64) -> I64 { return f(x); }
-fn Loop(log: edit Log, items: edit List<I64>) -> I64 {
+fn Loop(log: edit Log, items: edit List<I64>) -> Result<I64, I64> {
     var s: Slice<I64> = edit items[0..<2];
-    var file = fs.Create("salida.txt") else { return 0; };
+    let door = net.Listen("127.0.0.1:0")?;
+    let port = door.Port();
     while true {
         match console.ReadLine() {
             Ok(Some(line)) => {
                 log.n = log.n + 1;
                 s[0] = s[0] + 1;
-                let _ = edit file.Write("{line}\n");
-                Print("{Shown(log)} {s[0]} {Double(s[1])}");
+                Print("{Shown(log)} {s[0]} {Double(s[1])} {door.Port() == port}");
             }
             _ => { break; }
         }
     }
-    return s[0];
+    return Ok(s[0]);
 }
-fn Main() {
+fn Main() -> Result<(), I64> {
     var log = Log("n", 0);
     var items = [10, 20, 30];
-    let r = Loop(edit log, edit items);
+    let r = Loop(edit log, edit items)?;
     Print("fin {r - 10 == log.n} {items[0] == r}");
+    return Ok(());
 }
 "#;
 
-/// Dentro de un bucle con una vista que cambia una lista, un parámetro `edit` y un archivo abierto.
+/// Dentro de un bucle con una vista que cambia una lista, un parámetro `edit` y un puerto abierto.
 #[test]
-fn loans_and_open_files_cross_a_change() {
+fn loans_and_open_resources_cross_a_change() {
     let mut p = Live::start("prestamos", LOANS);
-    assert_eq!(p.ask("x"), "n1 11 40");
+    assert_eq!(p.ask("x"), "n1 11 40 true");
     p.applied("x * 2", "x * 3");
-    assert!(p.ask("x").ends_with(" 60"));
+    assert!(p.ask("x").ends_with(" 60 true"));
     p.applied("{Shown(log)} {s[0]}", "{Shown(log)}, {s[0]}");
     p.applied("s[0] = s[0] + 1;", "let old = s[0]; s[0] = old + 1;");
     assert!(p.ask("x").contains(", "));
-    // Sin esa variable nadie cerraría el archivo.
-    let dir = p.dir.clone();
-    p.waits("    var file = fs.Create(\"salida.txt\") else { return 0; };\n", "", "`file`");
-    let _ = dir;
+    // Sin esa variable nadie cerraría el puerto.
+    p.edit("{door.Port() == port}", "true", "nada");
+    p.waits("    let door = net.Listen(\"127.0.0.1:0\")?;\n    let port = door.Port();\n", "", "`door`");
     assert_eq!(p.end(), ["fin true true"]);
 }
