@@ -34,6 +34,14 @@ extend Azar {
         if how == 2 and r == 0 { return low + edit self.Below(3); }
         if how == 3 { return edit self.Below(if high < 70000 then high else 70000); }
         if how == 4 and r < 3 { return high / 2 + edit self.Below(3); }
+        // Al lado de una potencia de dos, que es donde se decide si algo cabe.
+        if how >= 7 and r < (how - 6) * 6 {
+            var v = 1;
+            for _ in 0..<edit self.Below(63) { if v <= high / 2 { v *= 2; } }
+            v = v - 1 + edit self.Below(3);
+            if v > high { v = high; }
+            return if low < 0 and r % 2 == 0 then 0 - v else v;
+        }
         return edit self.Below(if high < 60 then high else 60);
     }
 }
@@ -142,7 +150,7 @@ impl Gen {
         for (l, t) in LISTS {
             let (low, high): (i64, i64) = match *t { "I64" => (-(1 << 62) * 2, i64::MAX), "U32" => (0, u32::MAX.into()), "I32" => (i32::MIN.into(), i32::MAX.into()), "U8" => (0, 255), "U64" => (0, i64::MAX), _ => (-32768, 32767) };
             let low = if low == i64::MIN { "0 - 9223372036854775807".into() } else { low.to_string() };
-            g.line(format!("let how{l} = edit r.Below(9);"));
+            g.line(format!("let how{l} = edit r.Below(11);"));
             if *l == "m" { g.line("var m: Array<U32, length: 48> = core.FillArray(0);"); g.line(format!("for i in 0..<48 {{ m[i] = U32(edit r.Value(how{l}, {low}, {high})); }}")); continue; }
             g.line(format!("var {l}: List<{t}> = [];"));
             g.line(format!("for _ in 0..<n + (edit r.Below(8)) / 2 * 2 {{ edit {l}.Push({}(edit r.Value(how{l}, {low}, {high}))); }}", if *t == "I64" { "" } else { t }));
