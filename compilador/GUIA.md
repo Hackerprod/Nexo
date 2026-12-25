@@ -2646,8 +2646,8 @@ se convierte llamando a su `Direccion.Upgrade(d)?`. Cuando el cambio ha entrado,
 - **Piden reiniciar:** un tipo con algo que cerrar que necesite `Upgrade`, porque habría dos; uno que sea la clave de un `Map`; y uno en una región o en un bloque de
   `std.mem`.
 
-En un ejecutable el cambio espera en algún caso más que en `nexo run`: si hay un `gen` empezado, si un valor de ese tipo está en una región o en un bloque de `std.mem`, o si
-una función está en mitad de una cuenta larga o de algo de fuera que no acaba. Entra en cuanto deja de pasar, y el aviso dice a qué espera.
+En un ejecutable hay dos diferencias. Con un valor de ese tipo en una región o en un bloque de `std.mem`, en vez de pedir reiniciar, espera a que ya no lo haya. Y espera también si
+hay un `gen` empezado, o una función en mitad de una cuenta larga o de algo de fuera que no acaba. El aviso dice a qué espera; si eso no va a acabar nunca, reinicia el programa.
 
 ## Dar forma al código
 
