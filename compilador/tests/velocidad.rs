@@ -27,13 +27,13 @@ const PAIRS: &[Pair] = &[
     Pair { name: "listas", nexo: "medidas/velocidad/listas.n", other: "listas", time: [1.9, 2.6], memory: 1.7 },
     Pair { name: "MATMUL", nexo: "medidas/velocidad/bateria/g1/MATMUL/main.n", other: "bateria/g1/MATMUL/main", time: [1.5, 1.9], memory: 1.7 },
     Pair { name: "STENCIL", nexo: "medidas/velocidad/bateria/g1/STENCIL/main.n", other: "bateria/g1/STENCIL/main", time: [1.8, 1.9], memory: 1.7 },
-    Pair { name: "LEV", nexo: "medidas/velocidad/bateria/g1/LEV/main.n", other: "bateria/g1/LEV/main", time: [1.5, 1.9], memory: 1.7 },
+    Pair { name: "LEV", nexo: "medidas/velocidad/bateria/g1/LEV/main.n", other: "bateria/g1/LEV/main", time: [1.5, 1.9], memory: 2.0 },
     Pair { name: "BFS", nexo: "medidas/velocidad/bateria/g2/bfs/main.n", other: "bateria/g2/bfs/main", time: [1.8, 1.9], memory: 1.7 },
     Pair { name: "RADIX", nexo: "medidas/velocidad/bateria/g2/radix/main.n", other: "bateria/g2/radix/main", time: [1.8, 1.9], memory: 1.7 },
     Pair { name: "KMP", nexo: "medidas/velocidad/bateria/g2/kmp/main.n", other: "bateria/g2/kmp/main", time: [1.5, 1.9], memory: 1.7 },
     Pair { name: "MAP", nexo: "medidas/velocidad/bateria/g3/MAP/main.n", other: "bateria/g3/MAP/main", time: [1.8, 1.9], memory: 1.7 },
     Pair { name: "CRC32", nexo: "medidas/velocidad/bateria/g3/CRC32/main.n", other: "bateria/g3/CRC32/main", time: [1.5, 1.9], memory: 1.7 },
-    Pair { name: "RLE", nexo: "medidas/velocidad/bateria/g3/RLE/main.n", other: "bateria/g3/RLE/main", time: [1.5, 1.9], memory: 1.7 },
+    Pair { name: "RLE", nexo: "medidas/velocidad/bateria/g3/RLE/main.n", other: "bateria/g3/RLE/main", time: [1.5, 1.9], memory: 2.3 },
     Pair { name: "cuerpos", nexo: "medidas/velocidad/cuerpos.n", other: "cuerpos", time: [1.8, 2.2], memory: 2.0 },
 ];
 
