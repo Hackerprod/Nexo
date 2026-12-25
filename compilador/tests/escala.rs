@@ -54,7 +54,8 @@ impl Project {
     }
     fn result(&self) -> (Option<i32>, String) { said(Command::new(self.exe()).current_dir(&self.dir)) }
     /// Los objetos guardados.
-    fn cached(&self) -> Vec<PathBuf> { std::fs::read_dir(self.dir.join("cache")).map(|d| d.flatten().map(|e| e.path()).collect()).unwrap_or_default() }
+    /// Lo ya compilado. Al lado está `vivo`, de la recarga.
+    fn cached(&self) -> Vec<PathBuf> { std::fs::read_dir(self.dir.join("cache")).map(|d| d.flatten().map(|e| e.path()).filter(|p| p.is_file()).collect()).unwrap_or_default() }
 }
 
 fn said(c: &mut Command) -> (Option<i32>, String) {
