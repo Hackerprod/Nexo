@@ -582,7 +582,8 @@ pub fn EncodePretty<T: JsonEncode>(value: view T) -> Result<String, I64> with un
 // Un número sin decimales que cabe en I64 es Int; los demás, Float.
 pub fn Parse(text: view String) -> Result<Json, I64> with no_block, no_suspend {
     var at = 0;
-    let value = ReadValue(text, edit at, 0)?;
+    var value = Json.Null;
+    ReadValue(text, edit at, 0, edit value)?;
     SkipSpace(text, edit at);
     if at < text.ByteLen() {
         return Err(FailAt(text, at, "sobra texto"));
@@ -819,7 +820,8 @@ fn PlainEnd(text: view String, from: view I64) -> I64 {
 
 // ---- Leer ----
 //
-// Cada función lee desde `at` y lo deja detrás de lo que ha leído, o donde está el fallo.
+// Cada función lee desde `at` y lo deja detrás de lo que ha leído, o donde está el fallo. El valor se escribe directamente en su
+// sitio, `to`: darlo como resultado sería copiarlo dos veces en cada nivel.
 
 fn FailAt(source: view String, at: view I64, what: view String) -> I64 {
     let before = Cut(source, 0, at);
@@ -840,22 +842,23 @@ fn SkipSpace(source: view String, at: edit I64) {
     at = i;
 }
 
-fn ReadWord(source: view String, at: edit I64, word: view String, value: view Json) -> Result<Json, I64> {
+fn ReadWord(source: view String, at: edit I64, word: view String) -> Result<(), I64> {
     if Cut(source, at, at + word.ByteLen()) != word {
         return Err(FailAt(source, at, "valor desconocido"));
     }
     at += word.ByteLen();
-    return Ok(value);
+    return Ok(());
 }
 
-fn ReadValue(source: view String, at: edit I64, depth: view I64) -> Result<Json, I64> {
+fn ReadValue(source: view String, at: edit I64, depth: view I64, to: edit Json) -> Result<(), I64> {
     if ByteAt(source, at) <= 32 { SkipSpace(source, edit at); }
     let b = ByteAt(source, at);
     if b == 34 {
-        return Ok(Json.Text(ReadText(source, edit at)?));
+        to = Json.Text(ReadText(source, edit at)?);
+        return Ok(());
     }
     if b == 45 or b >= 48 and b <= 57 {
-        return ReadNumber(source, edit at);
+        return ReadNumber(source, edit at, edit to);
     }
     if b == 123 or b == 91 {
         if depth >= MaxDepth {
@@ -863,31 +866,35 @@ fn ReadValue(source: view String, at: edit I64, depth: view I64) -> Result<Json,
         }
         at += 1;
         if b == 91 {
-            return ReadList(source, edit at, depth + 1);
+            return ReadList(source, edit at, depth + 1, edit to);
         }
-        return ReadObject(source, edit at, depth + 1);
+        return ReadObject(source, edit at, depth + 1, edit to);
     }
     if b == 116 {
-        return ReadWord(source, edit at, "true", Json.Bool(true));
+        to = Json.Bool(true);
+        return ReadWord(source, edit at, "true");
     }
     if b == 102 {
-        return ReadWord(source, edit at, "false", Json.Bool(false));
+        to = Json.Bool(false);
+        return ReadWord(source, edit at, "false");
     }
     if b == 110 {
-        return ReadWord(source, edit at, "null", Json.Null);
+        return ReadWord(source, edit at, "null");
     }
     return Err(FailAt(source, at, if b < 0 then "falta un valor" else "se esperaba un valor"));
 }
 
-fn ReadList(source: view String, at: edit I64, depth: view I64) -> Result<Json, I64> {
+fn ReadList(source: view String, at: edit I64, depth: view I64, to: edit Json) -> Result<(), I64> {
     var items: List<Json> = [];
     if ByteAt(source, at) <= 32 { SkipSpace(source, edit at); }
     if ByteAt(source, at) == 93 {
         at += 1;
-        return Ok(Json.List(move items));
+        to = Json.List(move items);
+        return Ok(());
     }
     while true {
-        Push(edit items, ReadValue(source, edit at, depth)?);
+        Push(edit items, Json.Null);
+        ReadValue(source, edit at, depth, edit items[Len(items) - 1])?;
         if ByteAt(source, at) <= 32 { SkipSpace(source, edit at); }
         let b = ByteAt(source, at);
         if b != 44 and b != 93 {
@@ -895,30 +902,32 @@ fn ReadList(source: view String, at: edit I64, depth: view I64) -> Result<Json, 
         }
         at += 1;
         if b == 93 {
-            return Ok(Json.List(move items));
+            to = Json.List(move items);
+            return Ok(());
         }
     }
 }
 
-fn ReadObject(source: view String, at: edit I64, depth: view I64) -> Result<Json, I64> {
+fn ReadObject(source: view String, at: edit I64, depth: view I64, to: edit Json) -> Result<(), I64> {
     var fields: List<Entry<String, Json>> = [];
     if ByteAt(source, at) <= 32 { SkipSpace(source, edit at); }
     if ByteAt(source, at) == 125 {
         at += 1;
-        return Ok(Json.Object(move fields));
+        to = Json.Object(move fields);
+        return Ok(());
     }
     while true {
         if ByteAt(source, at) <= 32 { SkipSpace(source, edit at); }
         if ByteAt(source, at) != 34 {
             return Err(FailAt(source, at, "se esperaba el nombre de un campo entre comillas"));
         }
-        let name = ReadText(source, edit at)?;
+        Push(edit fields, Entry(ReadText(source, edit at)?, Json.Null));
         if ByteAt(source, at) <= 32 { SkipSpace(source, edit at); }
         if ByteAt(source, at) != 58 {
             return Err(FailAt(source, at, "se esperaba `:`"));
         }
         at += 1;
-        Push(edit fields, Entry(move name, ReadValue(source, edit at, depth)?));
+        ReadValue(source, edit at, depth, edit fields[Len(fields) - 1].Value)?;
         if ByteAt(source, at) <= 32 { SkipSpace(source, edit at); }
         let b = ByteAt(source, at);
         if b != 44 and b != 125 {
@@ -926,20 +935,22 @@ fn ReadObject(source: view String, at: edit I64, depth: view I64) -> Result<Json
         }
         at += 1;
         if b == 125 {
-            return Ok(Json.Object(move fields));
+            to = Json.Object(move fields);
+            return Ok(());
         }
     }
 }
 
 fn IsDigit(byte: view I64) -> Bool { return byte >= 48 and byte <= 57; }
 
-fn ReadNumber(source: view String, at: edit I64) -> Result<Json, I64> {
+fn ReadNumber(source: view String, at: edit I64, to: edit Json) -> Result<(), I64> {
     let first = if ByteAt(source, at) == 45 then at + 1 else at;
     if ByteAt(source, first) != 48 or not IsDigit(ByteAt(source, first + 1)) {
         match text.NumberAt(source, at) {
             Ok(n) => {
                 at = n.End;
-                match n.Int { Some(int) => { return Ok(Json.Int(int)); }, None => { return Ok(Json.Float(n.Value)); } }
+                match n.Int { Some(int) => { to = Json.Int(int); }, None => { to = Json.Float(n.Value); } }
+                return Ok(());
             },
             Err(_) => { }
         }
