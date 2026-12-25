@@ -1,0 +1,47 @@
+// Bloques pequeños de todos los tamaños, que crecen, se sueltan en otro orden y pasan de los pequeños a los grandes (rt/nx_core.h).
+struct Nodo { valor: I64; izquierda: List<Nodo>; derecha: List<Nodo>; }
+
+fn Arbol(n: view I64, v: view I64) -> Nodo {
+    if n == 0 { return Nodo(valor: v, izquierda: [], derecha: []); }
+    return Nodo(valor: v, izquierda: [Arbol(n - 1, v * 2)], derecha: [Arbol(n - 1, v * 2 + 1)]);
+}
+fn Suma(n: view Nodo) -> I64 {
+    var s = n.valor;
+    for x in n.izquierda { s += Suma(x); }
+    for x in n.derecha { s += Suma(x); }
+    return s;
+}
+fn Texto(n: view I64) -> String {
+    var t = "";
+    while t.ByteLen() < n { t = t.Concat("{t.ByteLen() % 10}"); }
+    return t;
+}
+fn Main() {
+    var guardados: List<Nodo> = [];
+    for k in 0..<12 { edit guardados.Push(Arbol(k, k)); }
+    var total = 0;
+    for n in guardados { total += Suma(n); }
+    Print(total);
+    guardados = [];
+    // Listas de cada tamaño, unas dentro de otras, soltando una de cada tres a mitad.
+    var listas: List<List<U8>> = [];
+    for n in 0..<1400 {
+        var x: List<U8> = [];
+        for i in 0..<n { edit x.Push(U8((i * 7 + n) % 251)); }
+        edit listas.Push(x);
+        if n % 3 == 0 { listas[n / 2] = []; }
+    }
+    var suma = 0;
+    var cuantos = 0;
+    for x in listas { for b in x { suma += I64(b); } cuantos += x.Len(); }
+    Print("{cuantos} {suma}");
+    for n in 0..<listas.Len() { while listas[n].Len() < 1100 and n % 5 == 0 { edit listas[n].Push(1); } }
+    suma = 0;
+    for x in listas { for b in x { suma += I64(b); } }
+    Print(suma);
+    var textos: List<String> = [];
+    for n in [0, 1, 22, 23, 24, 25, 100, 1000, 1005, 1023, 1024, 1025, 3000] { edit textos.Push(Texto(n)); }
+    var largo = 0;
+    for t in textos { largo += t.ByteLen(); let otro = t.Replace("5", "cinco"); largo += otro.ByteLen(); }
+    Print(largo);
+}

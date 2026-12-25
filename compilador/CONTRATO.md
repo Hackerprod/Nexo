@@ -363,13 +363,13 @@ revocado.
 
 [F0 §9.3](../docs/F0_ACUERDOS.md) pide bibliotecas íntegramente en Nexo, y [D16](../docs/adr/F0-D16-capas-y-bibliotecas.md) (R03, M10 y M11) deja fuera
 solo las hojas del procesador y las llamadas al sistema. La 0.7 tenía 127 funciones externas distintas, en 158 declaraciones. Quedan
-116, en 129. Se fueron 70: las de texto, leer y escribir números, `std.math` menos la raíz, los textos de los errores, las rutas y
-las de archivos y red que hacían varias cosas. Entraron 31 más pequeñas para hacerlas, y las 27 de `std.mem`. Cada una que queda está aquí con su motivo, y
+120, en 133. Se fueron 70: las de texto, leer y escribir números, `std.math` menos la raíz, los textos de los errores, las rutas y
+las de archivos y red que hacían varias cosas. Entraron 35 más pequeñas para hacerlas, y las 27 de `std.mem`. Cada una que queda está aquí con su motivo, y
 `cargo test --test biblioteca` falla si falta o sobra alguna.
 
 | Clase | Cuántas | Qué son |
 |---|---|---|
-| Memoria | 50 | Tocan por dentro un valor o una tarea. No hacen cuentas |
+| Memoria | 54 | Tocan por dentro un valor o una tarea. No hacen cuentas |
 | Estado | 8 | Guardan algo que dura más que quien lo apunta |
 | Sistema | 35 | Una llamada al sistema, y se quedan |
 | Se puede partir | 20 | Lo que falta: leer líneas de la consola y el planificador de tareas, que con los atómicos de `std.mem` ya puede ser Nexo |
@@ -430,6 +430,10 @@ pide algo mantenido y auditado que no existe.
 | `text_room` | prelude | Memoria | Amplía ese sitio |
 | `text_slice` | prelude | Memoria | Un trozo que comparte la memoria del texto, sin copiarla |
 | `text_to_bytes` | prelude | Memoria | Copia de un texto a una lista |
+| `text_word_at` | prelude | Memoria | Lee ocho bytes del texto de una vez: con ella se buscan y se leen números y JSON en Nexo |
+| `u64_high` | prelude | Memoria | La mitad alta de un producto de 64 bits por 64: una instrucción del procesador |
+| `u64_leading` | prelude | Memoria | Cuántos ceros tiene delante: una instrucción del procesador |
+| `u64_trailing` | prelude | Memoria | Cuántos tiene detrás: una instrucción del procesador |
 | `app_detail` | prelude | Estado | Lee su mensaje |
 | `app_exit` | cli | Estado | Apunta el código con que acaba el programa |
 | `app_exit_status` | cli | Estado | Lo lee |

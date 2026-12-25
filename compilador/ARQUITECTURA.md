@@ -48,9 +48,10 @@ extend String {
 }
 ```
 
-El texto se hace todo en `std/prelude.n` con cinco piezas de fuera: leer un byte (`ByteAt`), un trozo que comparte memoria
-(`Cut`), buscar un byte (`FindByte`, que en C es `memchr`), añadir (`Append`) y dejar sitio (`Room`). Leer y escribir decimales está en
-`std/text.n`, con sus tablas de potencias. Lo privado del preámbulo lo ven los demás módulos de la biblioteca y no los programas.
+El texto se hace todo en `std/prelude.n` con seis piezas de fuera: leer un byte (`ByteAt`) o los ocho que hay desde un sitio (`WordAt`), un
+trozo que comparte memoria (`Cut`), buscar un byte (`FindByte`, que en C es `memchr`), añadir (`Append`) y dejar sitio (`Room`). Leer y escribir
+decimales está en `std/text.n`, con sus tablas de potencias. Donde se lee mucho seguido (cifras, JSON, espacios) se va con `WordAt` de ocho en
+ocho bytes: `eachByte`, `eachTop`, `DigitRun` y `EightDigits`, en el preámbulo, son las cuentas que miran los ocho a la vez. Lo privado del preámbulo lo ven los demás módulos de la biblioteca y no los programas.
 **Antes de añadir una externa, comprueba que no se puede hacer con las que hay.** `tests/biblioteca.rs` compara cada una en los dos
 motores, y lo escrito en Nexo con lo que hace la biblioteca de Rust.
 
@@ -95,6 +96,19 @@ de la biblioteca de C de Linux.
   Ante la duda se deja todo como estaba y sigue el bucle de siempre: **solo él falla**, y por eso el mensaje, la vuelta y lo escrito antes son
   los mismos. Si el bucle añade a una lista en cada vuelta, pide todo el sitio al empezar. `tests/bucles.rs` compara con programas al azar el
   intérprete, el ejecutable sin copias (`NEXO_BUCLES=0` al construir) y el que las lleva, también con tandas de una vuelta (`NEXO_BUCLES=1`).
+  Un bucle que solo añade ceros pide la memoria ya a cero (`nx_array_zeros`): de mucha, el sistema la da así, y no se toca.
+- **Un bucle de pocas vueltas que solo hace cuentas** (`fast::few`: hasta ocho vueltas sabidas al compilar y 640 instrucciones en total,
+  contando los que lleve dentro) va con `NX_WHOLE`, y clang lo escribe vuelta a vuelta. Los índices quedan en números, sobran sus
+  comprobaciones y puede hacer dos operaciones a la vez. Solo no lo hace: para él, uno dentro de otro es demasiado grande.
+- **Una función pequeña** (`small`, hasta 40 instrucciones y sin llamarse a sí misma) sale como `static inline`. Al compilador de C le parece más
+  grande de lo que es, porque cada suma lleva su comprobación, y sin el aviso la deja como llamada y no hace varias vueltas a la vez.
+- **Un texto que nadie cambia** mientras dura la función (`cgen/texts.rs`) se mira una vez al entrar: dónde empieza y cuánto ocupa, que si es
+  corto va dentro del valor. `ByteAt` y `WordAt` leen de ahí. Se sabe siguiendo a quién se le pasa cada parámetro; ante la duda, se mira siempre.
+- **Memoria pequeña.** Lo que ocupa hasta 1024 bytes sale de trozos de 64 KB, uno por tamaño (`nx_get` y `nx_free`, en `nx_core.h`), y lo
+  demás, de `malloc`. Pedir y soltar son tres o cuatro instrucciones. De quién es un puntero se sabe por su dirección: todos los trozos están en
+  un mismo tramo de 64 GB, que se reserva sin ocuparlo. Los que quedan vacíos se vuelven a usar, y si sobran muchos su memoria vuelve al sistema.
+  No es para varios hilos: con `executor: migrable`, en un módulo de Python, en 32 bits, con `NX_PLAIN` (que es como se usa con
+  AddressSanitizer) y si no se puede reservar el tramo, todo va con `malloc`. Una versión que entra en marcha usa los trozos de la primera.
 - **Atajos de `nexo run`.** `src/interp/quick.rs` hace en Rust las funciones de texto más usadas del preámbulo, porque interpretarlas letra a
   letra cuesta cien veces más. Mandan las de Nexo, que son las del ejecutable. Un atajo que no sabe contestar deja que se interprete. Quien
   cambie una de esas funciones cambia su atajo; `tests/biblioteca.rs` y `tests/comparar.rs` comparan los dos motores.

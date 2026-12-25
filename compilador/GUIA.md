@@ -109,6 +109,32 @@ Hay tres maneras de contar, y solo coinciden en un texto sin acentos ni emojis:
 
 `Graphemes()` hace una lista: pídela una vez y guárdala, no dentro de un bucle.
 
+**Leer un formato propio.** Para recorrer un texto letra a letra no lo pases a una lista ni cortes trozos: `t.ByteAt(i)` da un byte sin copiar nada,
+y `text.NumberAt(t, i)`, el número que empieza ahí y dónde acaba (`End`). `Int` es `Some` si es un entero.
+
+```nexo
+use std.text;
+
+fn Main() -> Result<(), I64> {
+    let linea = "x=12.5;y=-3;";
+    var i = 0;
+    while i < linea.ByteLen() {
+        if linea.ByteAt(i) == 61 {
+            let n = text.NumberAt(linea, i + 1)?;
+            Print("{n.Value} {n.Int}");
+            i = n.End;
+        } else {
+            i += 1;
+        }
+    }
+    return Ok(());
+}
+```
+```salida
+12.5 None
+-3.0 Some(-3)
+```
+
 **Datos que no son texto.** `Bytes` es una lista de números de 0 a 255, `List<U8>`, con todo lo de una lista: `datos[i]`,
 `datos[0..<4]`, `for`, `Push`, `==`. `fs.ReadBytes` y `fs.WriteBytes` leen y escriben un archivo cualquiera. De bytes a texto
 se pasa con `ToText()`, que da un error si no son UTF-8.

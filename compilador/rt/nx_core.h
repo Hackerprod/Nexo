@@ -538,9 +538,9 @@ static void* nx_get_more(void* old, size_t n) {
   memcpy(p, old, had); nx_free(old); return p;
 }
 #else
-#define nx_get(n) malloc((n) ? (n) : 1)
-#define nx_get_zero(n) calloc(1, (n) ? (n) : 1)
-#define nx_get_more(p, n) realloc((p), (n) ? (n) : 1)
+#define nx_get(n) malloc((n) != 0 ? (n) : 1)
+#define nx_get_zero(n) calloc(1, (n) != 0 ? (n) : 1)
+#define nx_get_more(p, n) realloc((p), (n) != 0 ? (n) : 1)
 static void nx_free(void* p) { free(p); }
 #endif
 static NX_APARTE void* nx_alloc(size_t n) { void* p = nx_get(n); NX_COUNT(); if (!p) nx_oom(); return p; }

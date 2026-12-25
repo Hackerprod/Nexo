@@ -347,7 +347,7 @@ fn help_says_how() {
         ("struct C<X>{x:X;} impl Iterator for C<X>{} fn Main(){}", "impl<X>"),
         ("use std.map.Map; fn Main(){}", "no hace falta `use`"),
         ("use std.math; fn Main(){Print(math.sqrt(1.0));}", "`Sqrt`"),
-        ("use std.math; fn Main(){Print(math.Tangente(1.0));}", "Atan2, Ceil"),
+        ("use std.math; fn Main(){Print(math.Tangente(1.0));}", "Atan2, Bits, Ceil"),
         ("fn Main(){Print(\"a\".Chars());}", "Graphemes"),
         ("fn Main(){Print(\"a\".ToUper());}", "`ToUpper`"),
         ("struct S{uno:I64;dos:I64;} fn Main(){Print(S(1,2).tres);}", "tiene: uno, dos"),

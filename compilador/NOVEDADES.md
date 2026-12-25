@@ -22,10 +22,14 @@
   de un `dyn`, se llama a sí mismo o su marco pasa de 64 KB; si se había prometido que no, el error dice cuál es.
 - **`edit xs.Reserve(n)` guarda sitio de una vez para `n` elementos más**, y `core.FillList(valor, n)` y `core.MakeList(n, f)` crean una lista
   ya llena, como `FillArray` y `MakeArray` con un `Array`.
+- **Leer un texto sin copiarlo ni cortarlo.** `t.ByteAt(i)` da un byte, `text.NumberAt(t, i)` lee el número que empieza ahí y dice dónde acaba, y
+  `math.Bits(x)` y `math.FromBits(n)` pasan un decimal a sus 64 bits y al revés.
 - En una función genérica, `await x.Leer()` cuenta lo que promete el trait de `x`. Antes no se podía prometer nada.
 
 **Arreglado**
 
+- `parse.F64` y JSON leían como 0 un número con muchas cifras algo mayor que la mitad del más pequeño que existe,
+  `2.4703282292062327208…e-324`. Todo decimal se lee ahora como el más cercano.
 - Dos tareas de `executor: migrable` que llenaban a la vez dos listas de una misma `region(capacity: …)` se pisaban los datos.
 - Después de prestar dos variables con `edit` a dos tareas de una región, la segunda seguía sin poder usarse al acabar la región.
 - `nexo build --debug` de un programa grande fallaba si repartía tareas entre hilos y se compilaba con gcc, o si usaba una librería de C.
@@ -39,6 +43,12 @@
   desbordes cuando los números son pequeños. Un programa que se sale o se desborda falla igual que antes, en la misma vuelta y con el mismo
   mensaje. Un filtro de imagen tarda la mitad.
 - Un bucle que añade a una lista en cada vuelta pide el sitio de una vez.
+- Leer un JSON tarda la mitad, y leer un número escrito, la tercera parte: van de ocho en ocho bytes y sin copiar cada trozo antes.
+- Pedir y soltar memoria en trozos pequeños cuesta mucho menos: un programa que hace y deshace árboles tarda menos de la mitad.
+- Los bucles de pocas vueltas, como los de un vector de tres o una matriz de cuatro por cuatro, se escriben vuelta a vuelta, y las funciones pequeñas
+  se meten en quien las llama. Con números decimales se nota entre un tercio y cuatro veces.
+- `nexo build` pide a gcc y a clang `-O3` en vez de `-O2`. Compilar cuesta lo mismo y un ejecutable ocupa un 15 % más. Sigue valiendo para cualquier
+  procesador de 64 bits.
 - Una cadena de funciones `async` que se esperan unas a otras tarda la tercera parte.
 - Un texto de hasta 23 bytes va dentro del propio valor: crearlo, copiarlo y soltarlo no reserva memoria. Pasar un entero a texto, tampoco.
 - `Map` guarda la clave junto a su valor y parte de su hash en la tabla, y el hash va de ocho en ocho bytes en vez de uno en uno. `HashOf`

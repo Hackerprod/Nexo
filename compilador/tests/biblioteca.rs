@@ -339,10 +339,59 @@ fn numbers_do_what_they_say() {
         read(&sum(&middle, &exact));
         read(&(sum(&middle, &exact) + "1"));
     }
+    // Lo mismo entre los más pequeños, donde quedan pocos bits o ninguno.
+    let least = format!("{:.1100}", 5e-324);
+    for k in (0..24).chain([1 << 20, (1 << 51) - 1, (1 << 52) - 2, (1 << 52) - 1, 1 << 52]) {
+        let middle = sum(&format!("{:.1100}", f64::from_bits(k)), &halved(&least));
+        for text in [middle.clone(), middle.clone() + "1", format!("{middle}{}1", "0".repeat(60)), middle[..middle.len() - 1].to_owned() + "4999999999999999999999999"] { read(&text); }
+        for n in [17, 19, 20, 40, 700] { let cut = middle.trim_start_matches(['0', '.']); let zeros = middle.len() - cut.len() - 1; if n < cut.len() { read(&format!("{}.{}e-{zeros}", &cut[..1], &cut[1..n])); } }
+    }
     for (i, x) in floats.iter().enumerate() {
         for d in [-1, 0, 1, 2, 17, i as i64 % 25] { cases.push((format!("fijo {x:e} {d}"), format!("{:.*}", d.clamp(0, 17) as usize, x))); }
     }
     agrees(&cases);
+}
+
+/// Un número en medio de un texto, suelto y dentro de un JSON: el mismo que lee Rust, y dónde acaba.
+#[test]
+fn numbers_are_read_in_place() {
+    let mut seed = 29u64;
+    let mut next = || { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); seed ^ seed >> 29 };
+    let mut texts: Vec<String> = ["0", "-0", "7", "-12", "12345678", "123456789", "1234567890123456", "12345678901234567", "9223372036854775807", "-9223372036854775808", "9223372036854775808",
+        "18446744073709551616", "0.5", "-0.0", "1e5", "1E-7", "12345678.12345678", "0.000000000000000000001", "123456789012345678901234567890.123456789e-30", "5e-324"].map(str::to_owned).to_vec();
+    for _ in 0..300 {
+        texts.push(format!("{:e}", f64::from_bits(next())).replace("NaN", "1").replace("inf", "2"));
+        texts.push(format!("{}.{:0width$}", next() >> (next() % 64), next() >> (next() % 64), width = (next() % 24) as usize));
+        texts.push((next() as i64 >> (next() % 64)).to_string());
+    }
+    let mut cases = vec![];
+    for (i, t) in texts.iter().enumerate() {
+        let x: f64 = t.parse().unwrap();
+        // JSON no deja un cero delante, y Nexo escribe en él un entero como entero.
+        let int = t.parse::<i64>().ok();
+        let zero = t.trim_start_matches('-').len() > 1 && t.trim_start_matches('-').starts_with('0') && !t.contains("0.");
+        assert!(!zero);
+        let shape = |n: Option<i64>| n.map_or("None".into(), |n| format!("Some({n})"));
+        let inside = if let Some(n) = int { n.to_string() } else if x == x.trunc() && x.abs() < 1e16 { format!("{x:.1}") } else { shown(x) };
+        for after in ["", ";", ",5", " ", "x", "-1", "abcdefghijk"] {
+            if i > 40 && after.len() == 1 { continue; }
+            cases.push((format!("numero {}", hex(&format!("{t}{after}"))), format!("{} true {} {} [true,{inside}]", x.to_bits(), shape(int), t.len())));
+        }
+    }
+    for t in ["", "-", "x1", ".5", "5.", "5.x", "1e", "1e+", "-e", "+1", " 1"] { cases.push((format!("numero {}", hex(t)), "e-9101".into())); }
+    cases.push((format!("numero {}", hex("1e999;")), "e-9102".into()));
+    agrees(&cases);
+}
+
+/// La mitad de un decimal escrito, exacta.
+fn halved(a: &str) -> String {
+    let mut rest = 0;
+    a.chars().chain(['0']).map(|c| {
+        if c == '.' { return c; }
+        let n = rest * 10 + c.to_digit(10).unwrap();
+        rest = n % 2;
+        char::from_digit(n / 2, 10).unwrap()
+    }).collect()
 }
 /// Dos decimales escritos con las mismas cifras detrás del punto.
 fn sum(a: &str, b: &str) -> String {

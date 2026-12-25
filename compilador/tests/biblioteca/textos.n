@@ -3,6 +3,7 @@ use std.app;
 use std.cli;
 use std.console;
 use std.fs;
+use std.json;
 use std.math;
 use std.parse;
 use std.text;
@@ -175,6 +176,25 @@ fn Main() -> Result<(), I64> {
                     Print(Dado(parse.I64(DeHex(p[1]).ToText()?)));
                 } else if orden == "decimal" {
                     Print(Dado(parse.F64(DeHex(p[1]).ToText()?)));
+                    // El mismo en medio de un texto, y en un JSON.
+                } else if orden == "numero" {
+                    let t = DeHex(p[1]).ToText()?;
+                    match text.NumberAt("cabecera de más de ocho bytes {t}", 31) {
+                        Ok(n) => {
+                            let otro = match json.Parse("[true, {t.SliceBytes(0, n.End - 31)?} ]") {
+                                Ok(v) => {
+                                    value: "{v}";
+                                },
+                                Err(e) => {
+                                    value: "no";
+                                }
+                            };
+                            Print("{math.Bits(n.Value)} {math.FromBits(math.Bits(n.Value)) == n.Value} {n.Int} {n.End - 31} {otro}");
+                        },
+                        Err(e) => {
+                            Print("e{e}");
+                        }
+                    }
                 } else if p.Len() == 3 and calculos.Contains(orden) {
                     Print(Calcular(orden, Numero(p[1]), Numero(p[2])));
                 } else if orden == "error" {
