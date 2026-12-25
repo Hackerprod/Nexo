@@ -568,14 +568,14 @@ A 24 de diciembre, con la 0.8. Lo que el propietario ha descartado o aplazado se
 
 **D17, el compilador en Nexo.** No se ha empezado: el compilador es Rust y los ejecutables salen por C.
 
-- Recarga en caliente (§7): H1 y H1b están, en `nexo run --hot`; lo que se aparta, en «Recarga en caliente». H2, en un ejecutable: sin hacer.
-  H3 pide antes su propio documento.
+- Recarga en caliente (§7): H1, H1b y H2 están, en `nexo run --hot` y con `--native`; lo que se aparta, en «Recarga en caliente». H3 está propuesto y sin
+  aprobar, en `docs/proposals/recarga-h3-datos-vivos.md`.
 - El compilador escrito en Nexo y la retirada de Rust (§§3 a 5).
 - El generador de código propio, sin LLVM ni C (§6).
 
 ## Recarga en caliente
 
-D17 §7 (R42 a R47) en `nexo run --hot`. Las causas, los campos y su orden son los de R47. Se aparta en esto:
+D17 §7 (R42 a R47) en `nexo run --hot`, y en un ejecutable con `--native`. Las causas, los campos y su orden son los de R47. Se aparta en esto:
 
 - **Los métodos se recargan** (R47 los rechaza con `method_reload_unsupported`). Allí no tenían un nombre fijo entre dos ediciones; aquí sí.
 - **Los efectos que una función acaba teniendo no cuentan; los que promete, sí** (R43). Añadir un `Print` a una función sin `with` cambia sus
@@ -588,7 +588,13 @@ D17 §7 (R42 a R47) en `nexo run --hot`. Las causas, los campos y su orden son l
 - **Una closure que ya existe** toma el cuerpo nuevo si la función que la crea sigue creando las mismas, en el mismo orden y con las mismas
   capturas. Si no, sigue con el que tenía.
 - **Un hilo** con `--hot`, también para `executor: migrable`: es uno de los repartos que permite.
-- **Las piezas en Rust.** D17 las pide en Nexo; irán con el compilador.
+- **Las piezas en Rust y en C.** D17 las pide en Nexo; irán con el compilador.
+- **El cargador es el del sistema** (H2, R45): `dlopen` y `LoadLibraryW` con una biblioteca por cambio, compilada por el compilador de C. R45 pide en
+  Linux un cargador propio, copia sellada y manifiesto firmado; protegen de código ajeno, y aquí quien compila y quien carga es la misma orden, en una
+  carpeta temporal suya.
+- **Una biblioteca cargada no se descarga** hasta que acaba el programa (R45 lo permite sin referencias): un texto constante suyo puede seguir en un valor.
+- **Cómo pasa un bucle en C.** Con `--native` los locales de cada función van en un marco con sitio de más, y cada uno conserva su lugar de un
+  cambio a otro. La función nueva sigue sobre el mismo marco, así que lo que apunta a él sigue valiendo.
 
 ## Decisiones
 

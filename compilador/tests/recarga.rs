@@ -16,7 +16,7 @@ const LONG: Duration = Duration::from_secs(60);
 // Cada caso va dos veces: en el intérprete y en un ejecutable.
 thread_local! { static NATIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
 macro_rules! both { ($($name:ident)*) => { mod native { $(#[test] fn $name() { super::NATIVE.set(true); super::$name(); })* } } }
-both! { a_body_changes_and_the_state_stays an_endless_loop_takes_the_change what_does_not_fit_leaves_the_old_program tasks_go_on_with_the_new_code loans_and_open_resources_cross_a_change a_program_with_several_threads_changes_too }
+both! { a_body_changes_and_the_state_stays an_endless_loop_takes_the_change what_does_not_fit_leaves_the_old_program tasks_go_on_with_the_new_code loans_and_open_resources_cross_a_change a_program_with_several_threads_changes_too random_changes_match_a_clean_start }
 impl Live {
     fn start(name: &str, src: &str) -> Live {
         let dir = std::env::temp_dir().join(format!("nexo-recarga-{name}-{}-{}", NATIVE.get(), std::process::id()));
@@ -312,4 +312,65 @@ fn every_program_runs_the_same() {
     }); });
     let bad = bad.into_inner().unwrap();
     assert!(bad.is_empty(), "{}", bad.join("\n\n"));
+}
+
+/// D17 R46: después de cada cambio al azar, el programa en marcha hace lo mismo que uno recién abierto con el código nuevo. La orden `r` pone
+/// las variables como al principio, y así los dos parten del mismo estado.
+#[test]
+fn random_changes_match_a_clean_start() {
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64 ^ u64::from(NATIVE.get());
+    let mut dice = |n: usize| { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; (seed % n as u64) as usize };
+    // Trozos del cuerpo del bucle: con textos, listas, closures, otro bucle, un `match` y llamadas.
+    let pool = [
+        "n = Step(n, line.ScalarLen());", "text = \"{text}{line}\".Keep(12);", "edit list.Push(n % 10);", "for x in list { n = n + x; }",
+        "let part = list[0..<list.Len() / 2]; n = n + part.Len();", "let own = \"<{text}>\"; text = own.Replace(\"a\", \"bb\").Keep(9);",
+        "let add = fn [view n](x: view I64) -> I64 { return x + n; }; n = add(3) % 1000;", "match line.IndexOf(\"a\") { Some(i) => { n = n + i; }, None => { text = line; } }",
+        "var k = 0; while k < 3 { k = k + 1; edit list.Push(k * n % 7); }", "if list.Len() > 20 { list = [n % 5]; }", "for name in names { text = \"{name}{text}\".Keep(10); }",
+        "for i in Count(3) { n = n + i; }",
+    ];
+    let steps = ["n + by", "n * 3 % 1009 + by", "n - by * 2", "if n > 50 then n / 2 else n + 7"];
+    let keeps = ["self.PadEnd(1, \"-\").Words()[0]", "self.ToUpper()"];
+    let mut program = |dice: &mut dyn FnMut(usize) -> usize| {
+        let body: String = (0..2 + dice(5)).map(|_| format!("                {{ {} }}\n", pool[dice(pool.len())])).collect();
+        format!(r#"use std.console;
+const names: List<String> = comptime ["{}", "o"];
+fn Step(n: view I64, by: view I64) -> I64 {{ return {}; }}
+gen fn Count(top: view I64) -> I64 {{ var i = {}; while i < top {{ i = i + 1; yield i; }} }}
+extend String {{ fn Keep(self: view, most: view I64) -> String {{ if self.ScalarLen() <= most {{ return self; }} let kept = {}; return "{{kept.ByteLen()}}"; }} }}
+fn Main() {{
+    var n = 0;
+    var text = "";
+    var list: List<I64> = [];
+    while true {{
+        match console.ReadLine() {{
+            Ok(Some(line)) => {{
+                if line == "r" {{ n = 1; text = "ñ"; list = [4, 5]; }} else {{
+{body}                }}
+                Print("{{n}} {{text}} {{list}}");
+            }},
+            _ => {{ break; }}
+        }}
+    }}
+}}
+"#, ["ana", "eva", "un nombre bastante más largo"][dice(3)], steps[dice(steps.len())], dice(2), keeps[dice(keeps.len())])
+    };
+    let mut p = Live::start("azar", &program(&mut dice));
+    p.ask("r");
+    let mut entered = 0;
+    for _ in 0..12 {
+        let next = program(&mut dice);
+        if next == p.src { continue; }
+        let old = p.src.clone();
+        let said = p.edit(&old, &next, "banana");
+        assert!(said.contains("\"applied\""), "{said}\n--- antes\n{old}\n--- después\n{next}");
+        entered += 1;
+        let mut clean = Live::start("limpio", &next);
+        for line in ["r", "hola", "casa azul", "x", "", "banana", "zz"] {
+            let (a, b) = (p.ask(line), clean.ask(line));
+            assert_eq!(a, b, "con {line}\n--- antes\n{old}\n--- después\n{next}");
+        }
+        clean.end();
+    }
+    assert!(entered > 8);
+    p.end();
 }

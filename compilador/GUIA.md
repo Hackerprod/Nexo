@@ -2548,6 +2548,10 @@ Atendiendo en http://127.0.0.1:8080
 recarga hecha: Atender
 ```
 
+`nexo run --hot --native programa.n` hace lo mismo en un ejecutable: compila el programa sin optimizar y, por cada cambio, solo las funciones
+cambiadas. Un cambio entra en unos 0,3 s, contra 0,1 s en el intérprete, y a cambio lo que calcula va más deprisa. Es para desarrollar; para
+publicar, `nexo build`, que no lleva nada de esto.
+
 **Se cambia en marcha** el cuerpo de una función, un método o una closure, y el valor de una constante. También se añaden funciones, tipos,
 constantes y archivos.
 
@@ -2571,7 +2575,7 @@ un `await` o en un `yield`. El aviso dice cuál es, y el cambio entra cuando esa
 
 **Para un programa que lo lee**, `nexo run --hot --json programa.n` escribe en la salida de errores una línea por aviso, `{"reload": …}`:
 `applied` (con `functions`), `waiting` (con `reason`), `restart` (con `cause`, `changed_fields` y `changes`), `invalid` (con `errors`, como los
-de `check --json`) o `unchanged`.
+de `check --json`), `unchanged` o, con `--native`, `failed` si no se pudo compilar o cargar el C.
 
 Con `--hot` las tareas de `executor: migrable` van en un solo hilo. No vale con librerías de C.
 

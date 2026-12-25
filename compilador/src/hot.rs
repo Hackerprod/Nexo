@@ -93,7 +93,7 @@ impl Native {
     pub fn command(&self) -> std::process::Command {
         let d = self.dir.path();
         let mut c = std::process::Command::new(d.join("programa").with_extension(std::env::consts::EXE_EXTENSION));
-        c.env("NEXO_HOT_IN", d.join("cambio")).env("NEXO_HOT_OUT", d.join("dice"));
+        c.env("NEXO_HOT_IN", d.join("cambio")).env("NEXO_HOT_OUT", d.join("dice")).env("NEXO_HOT_PID", std::process::id().to_string());
         c
     }
     pub fn folder(&self) -> PathBuf { self.dir.path().into() }

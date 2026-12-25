@@ -98,12 +98,19 @@ static const nx_hot_gen* nx_hot_load(const char* path) {
 /* Mira si `nexo` ha dejado otra biblioteca: su ruta es lo que dice el archivo. Las cargadas no se descargan: puede quedar un texto suyo. */
 static void nx_hot_look(void) {
   static char seen[4096], now[4096];
+  const char* pid = getenv("NEXO_HOT_PID");
+#ifdef _WIN32
+  HANDLE owner = pid ? OpenProcess(SYNCHRONIZE, FALSE, (DWORD)atol(pid)) : NULL;
+#endif
   for (;;) {
     FILE* i; size_t n = 0;
+    /* Si a `nexo` lo cierran de golpe, esto no se queda solo. */
 #ifdef _WIN32
     Sleep(20);
+    if (owner && WaitForSingleObject(owner, 0) == WAIT_OBJECT_0) _Exit(2);
 #else
     usleep(20000);
+    if (pid && getppid() != atol(pid)) _Exit(2);
 #endif
     if ((i = nx_hot_file(nx_hot_in, "rb")) != 0) { n = fread(now, 1, sizeof now - 1, i); fclose(i); }
     now[n] = 0;
