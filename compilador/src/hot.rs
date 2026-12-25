@@ -10,7 +10,7 @@
 use crate::ast::{self, Decl};
 use crate::diag::quote;
 use crate::ir::*;
-use crate::morph::{At, Changed, Plan};
+use crate::morph::{At, Plan};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicU64, Ordering::*};
@@ -486,7 +486,7 @@ type Files = Vec<(String, String)>;
 /// Lo que hay que hacer para pasar de un programa al siguiente.
 pub struct Next { pub unit: Unit, /** Cómo se llama lo que cambia. */ pub names: Vec<String>, pub changed: bool, /** Si cambian tipos: cómo se convierten sus valores. */ pub plan: Option<Arc<Plan>> }
 
-/// El de antes, como hay que dejarlo escrito.
+/// Cómo está escrito un tipo del programa, en una línea.
 fn written(files: &[(String, String)], name: &str) -> String {
     for (_, text) in files.iter().filter(|f| ours(&f.0)) {
         let Ok(decls) = crate::lex::lex(0, text).and_then(|t| crate::parse::parse(0, t)) else { continue };
@@ -497,7 +497,7 @@ fn written(files: &[(String, String)], name: &str) -> String {
             let mut deep = 0;
             let end = after.char_indices().find(|(_, c)| { deep += match c { '{' => 1, '}' => -1, _ => 0 }; *c == '}' && deep == 0 }).map_or(after.len(), |x| x.0 + 1);
             let kind = if matches!(a.body, ast::AdtBody::Enum(_)) { "enum" } else { "struct" };
-            return format!("{kind} {name}V1{}", after[..end].split_whitespace().collect::<Vec<_>>().join(" ").replacen('{', " {", 1).replace("  {", " {"));
+            return format!("{kind} {name}{}", after[..end].split_whitespace().collect::<Vec<_>>().join(" ").replacen('{', " {", 1).replace("  {", " {"));
         }
     }
     String::new()
@@ -622,8 +622,10 @@ pub fn merge(old: &Unit, mut new: Program) -> Next {
     let mut stale: HashSet<T> = old.stale.iter().copied().filter(|t| !used.contains(t)).collect();
     let plan = (!bodies.is_empty()).then(|| {
         stale.extend((0..op.types.len() as T).filter(|t| touched[*t as usize] && now[*t as usize] != *t && !used.contains(t)));
-        let all: Vec<_> = bodies.iter().map(|b| { let name = crate::morph::short(&op.names[*b as usize]).to_owned(); Changed { old: *b, before: written(&old.files, &name), name } }).collect();
-        Arc::new(Plan::new(old.program.clone(), program.clone(), past.clone(), now, touched, &all))
+        let mut names: Vec<_> = bodies.iter().map(|b| crate::morph::short(&op.names[*b as usize]).to_owned()).collect();
+        names.sort();
+        names.dedup();
+        Arc::new(Plan::new(old.program.clone(), program.clone(), past.clone(), now, touched, names, &|n| written(&old.files, n)))
     });
     if let Some(p) = &plan { names.splice(0..0, p.names.iter().cloned()); }
     Next { unit: Unit { program, keys, names: type_names, stale, past, files: sources }, names, changed, plan }

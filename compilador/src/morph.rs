@@ -52,9 +52,6 @@ pub struct Plan {
     alive: Mutex<HashMap<(F, usize), Arc<Alive>>>,
 }
 
-/// Un tipo con otro cuerpo.
-pub struct Changed { pub old: T, pub name: String, /** El de antes, escrito con el nombre que se propone. */ pub before: String }
-
 pub fn short(name: &str) -> &str { let end = name.find('<').unwrap_or(name.len()); name[..end].rsplit('.').next().unwrap_or(name) }
 
 /// Los tipos que llevan dentro alguno de `seeds`.
@@ -74,20 +71,17 @@ pub fn spread(p: &Program, seeds: HashSet<T>) -> Vec<bool> {
 }
 
 impl Plan {
-    pub fn new(old: Arc<Program>, new: Arc<Program>, past: BTreeMap<F, F>, now: Vec<T>, touched: Vec<bool>, changed: &[Changed]) -> Self {
-        let mut plan = Plan { old, new, past, now, touched, how: HashMap::new(), names: changed.iter().map(|c| c.name.clone()).collect(), ways: Mutex::default(), alive: Mutex::default() };
-        plan.names.sort();
-        plan.names.dedup();
-        let bodies: HashSet<T> = changed.iter().map(|c| c.old).collect();
+    pub fn new(old: Arc<Program>, new: Arc<Program>, past: BTreeMap<F, F>, now: Vec<T>, touched: Vec<bool>, names: Vec<String>, written: &dyn Fn(&str) -> String) -> Self {
+        let mut plan = Plan { old, new, past, now, touched, how: HashMap::new(), names, ways: Mutex::default(), alive: Mutex::default() };
         let mut how = HashMap::new();
         for t in 0..plan.old.types.len() as T {
             if !plan.touched[t as usize] || !matches!(plan.old.types[t as usize], TyDef::Struct { .. } | TyDef::Enum { .. }) || plan.now[t as usize] == t { continue; }
-            how.insert(t, plan.find(t, changed.iter().find(|c| c.old == t), &bodies));
+            how.insert(t, plan.find(t, written));
         }
         plan.how = how;
         plan
     }
-    fn find(&self, t: T, c: Option<&Changed>, bodies: &HashSet<T>) -> How {
+    fn find(&self, t: T, written: &dyn Fn(&str) -> String) -> How {
         let to = self.now[t as usize];
         // La clave de un `Map` está donde dice su hash.
         if let TyDef::Struct { name, fields, .. } = &self.old.types[t as usize] && name == "Pair" && self.old.names[t as usize].starts_with("std.") && self.touched[fields[0].1 as usize] {
@@ -104,10 +98,8 @@ impl Plan {
                     Ok(from) if from.len() == a.len() && from.iter().enumerate().all(|(i, k)| i == *k) => return How::Same,
                     Ok(from) => {
                         let gone: Vec<usize> = (0..a.len()).filter(|i| !from.contains(i)).collect();
-                        match gone.iter().find(|i| self.own_close(a[**i].1)) {
-                            Some(i) => Err(format!("sobra `{}`, y se cierra con código de su tipo", a[*i].0)),
-                            None => Ok(How::Fields(from, gone)),
-                        }
+                        let bad = gone.iter().find_map(|i| { let (n, t) = &a[*i]; if self.own_close(*t) { Some(format!("sobra `{n}`, y se cierra con código de su tipo")) } else if self.touched[*t as usize] && closes(&self.old.types, *t) { Some(format!("sobra `{n}`, que hay que cerrar, y su tipo también cambia: hazlo en dos veces")) } else { None } });
+                        match bad { Some(e) => Err(e), None => Ok(How::Fields(from, gone)) }
                     }
                     Err(e) => Err(e),
                 }
@@ -126,7 +118,7 @@ impl Plan {
         // Lo que alguien ha escrito a propósito manda.
         let mut unlike = None;
         for (from, _, f) in self.new.upgrades.iter().filter(|u| u.1 == to) {
-            match self.alike(t, *from, bodies, &mut HashSet::new()) {
+            match self.alike(t, *from, &mut HashSet::new()) {
                 Ok(()) => return match self.fit(t, to) { Ok(()) => How::Upgrade(*f), Err(e) => How::No(e) },
                 Err(e) => unlike = Some(format!("`{}` no es igual al `{}` que está en marcha: {e}", short(&self.new.names[*from as usize]), short(&self.old.names[t as usize]))),
             }
@@ -134,21 +126,43 @@ impl Plan {
         let why = match auto { Ok(h) => return h, Err(e) => unlike.unwrap_or(e) };
         // Con una variante de menos, los valores de las demás sí pasan.
         if let (TyDef::Enum { variants: a, .. }, TyDef::Enum { variants: b, .. }) = (&self.old.types[t as usize], &self.new.types[to as usize]) {
-            let ask = self.ask(t, c);
+            let ask = self.ask(t, written);
             return How::Tags(a.iter().map(|(n, x)| match b.iter().position(|v| v.0 == *n) {
                 Some(k) if x.len() == b[k].1.len() && x.iter().zip(&b[k].1).all(|(x, y)| self.now[*x as usize] == *y) => Ok(k as u32),
                 Some(_) => Err(format!("la variante `{n}` lleva otra cosa{ask}")),
                 None => Err(format!("la variante `{n}` ya no está{ask}")),
             }).collect());
         }
-        How::No(format!("{why}{}", self.ask(t, c)))
+        How::No(format!("{why}{}", self.ask(t, written)))
     }
-    /// Lo que hay que escribir para que se pueda.
-    fn ask(&self, t: T, c: Option<&Changed>) -> String {
-        let n = short(&self.old.names[t as usize]);
-        let Some(c) = c else { return String::new() };
-        format!(". Di cómo se pasa del de antes al de ahora, con `use std.reload`:\n    {}\n    impl reload.Upgrade<{n}V1> for {n} {{\n        fn Upgrade(old: view {n}V1) -> Result<{n}, String> with no_block, no_suspend, no_io {{ return Ok({n}(…)); }}\n    }}", c.before)
+    /// Lo que hay que escribir para que se pueda. `written`: cómo estaba escrito un tipo.
+    fn ask(&self, t: T, written: &dyn Fn(&str) -> String) -> String {
+        // También los que lleva dentro y cambian, con el nombre de antes.
+        let (mut all, mut left, mut seen) = (vec![], vec![t], HashSet::new());
+        while let Some(t) = left.pop() {
+            if !self.touched[t as usize] || !seen.insert(t) { continue; }
+            let d = &self.old.types[t as usize];
+            let name = short(&self.old.names[t as usize]).to_owned();
+            if matches!(d, TyDef::Struct { .. } | TyDef::Enum { .. }) && !self.old.names[t as usize].starts_with("std.") && !all.contains(&name) { all.push(name); }
+            parts(&mut d.clone(), &mut |x| left.push(*x));
+        }
+        let Some(n) = all.first().cloned() else { return String::new() };
+        let old = |text: &str| {
+            let (mut out, mut word) = (String::new(), String::new());
+            for c in text.chars().chain(['\n']) {
+                if c.is_alphanumeric() || c == '_' { word.push(c); continue; }
+                out += &word;
+                if all.contains(&word) { out += "V1"; }
+                word.clear();
+                out.push(c);
+            }
+            out.trim_end().to_owned()
+        };
+        let before: String = all.iter().map(|n| format!("    {}\n", old(&written(n)))).collect();
+        format!(". Di cómo se pasa del de antes al de ahora, con `use std.reload`:\n{before}    impl reload.Upgrade<{n}V1> for {n} {{\n        fn Upgrade(old: view {n}V1) -> Result<{n}, String> with no_block, no_suspend, no_io {{ return Ok({n}(…)); }}\n    }}")
     }
+    /// ¿Tiene dentro algo que puede tener otro a la vez?
+    pub fn shares(&self, t: T) -> bool { self.inside(&self.old, t, &|d| matches!(d, TyDef::Shared(_) | TyDef::Common(_))) }
     /// ¿Lo cierra código de su tipo, o una tarea a medias?
     fn own_close(&self, t: T) -> bool { self.inside(&self.old, t, &|d| matches!(d, TyDef::Struct { close: true, .. } | TyDef::Enum { close: true, .. } | TyDef::Gen { .. } | TyDef::Future(_) | TyDef::Handle { .. })) }
     /// ¿Lleva dentro un tipo así?
@@ -178,32 +192,32 @@ impl Plan {
         Ok(())
     }
     /// ¿Es `n`, del programa nuevo, igual que `o`, el que está en marcha? El nombre puede ser otro si `o` cambia.
-    fn alike(&self, o: T, n: T, bodies: &HashSet<T>, seen: &mut HashSet<(T, T)>) -> Result<(), String> {
+    fn alike(&self, o: T, n: T, seen: &mut HashSet<(T, T)>) -> Result<(), String> {
         if !self.touched[o as usize] { return if self.now[o as usize] == n { Ok(()) } else { Err("lleva otro tipo".into()) }; }
         if !seen.insert((o, n)) { return Ok(()); }
         match (&self.old.types[o as usize], &self.new.types[n as usize]) {
             (TyDef::Struct { name: a, fields: x, close: c }, TyDef::Struct { name: b, fields: y, close: d }) => {
-                if a != b && !bodies.contains(&o) { return Err(format!("lleva `{b}` en vez de `{a}`")); }
+                if a != b && self.old.names[o as usize].starts_with("std.") { return Err(format!("lleva `{b}` en vez de `{a}`")); }
                 if c != d { return Err("uno se cierra solo y el otro no".into()); }
                 for (i, f) in x.iter().enumerate() {
                     let Some(g) = y.get(i) else { return Err(format!("le falta `{}`", f.0)) };
                     if f.0 != g.0 { return Err(format!("donde tiene `{}` va `{}`", g.0, f.0)); }
-                    self.alike(f.1, g.1, bodies, seen).map_err(|e| format!("en `{}`, {e}", f.0))?;
+                    self.alike(f.1, g.1, seen).map_err(|e| format!("en `{}`, {e}", f.0))?;
                 }
                 if y.len() > x.len() { return Err(format!("le sobra `{}`", y[x.len()].0)); }
                 Ok(())
             }
             (TyDef::Enum { name: a, variants: x, close: c }, TyDef::Enum { name: b, variants: y, close: d }) => {
-                if a != b && !bodies.contains(&o) { return Err(format!("lleva `{b}` en vez de `{a}`")); }
+                if a != b && self.old.names[o as usize].starts_with("std.") { return Err(format!("lleva `{b}` en vez de `{a}`")); }
                 if c != d || x.len() != y.len() { return Err("no tiene las mismas variantes".into()); }
                 for (f, g) in x.iter().zip(y) {
                     if f.0 != g.0 || f.1.len() != g.1.len() { return Err(format!("donde tiene `{}` va `{}`", g.0, f.0)); }
-                    for (a, b) in f.1.iter().zip(&g.1) { self.alike(*a, *b, bodies, seen).map_err(|e| format!("en `{}`, {e}", f.0))?; }
+                    for (a, b) in f.1.iter().zip(&g.1) { self.alike(*a, *b, seen).map_err(|e| format!("en `{}`, {e}", f.0))?; }
                 }
                 Ok(())
             }
-            (TyDef::List(a), TyDef::List(b)) | (TyDef::Shared(a), TyDef::Shared(b)) | (TyDef::Common(a), TyDef::Common(b)) => self.alike(*a, *b, bodies, seen),
-            (TyDef::Array(a, m), TyDef::Array(b, n)) if m == n => self.alike(*a, *b, bodies, seen),
+            (TyDef::List(a), TyDef::List(b)) | (TyDef::Shared(a), TyDef::Shared(b)) | (TyDef::Common(a), TyDef::Common(b)) => self.alike(*a, *b, seen),
+            (TyDef::Array(a, m), TyDef::Array(b, n)) if m == n => self.alike(*a, *b, seen),
             _ => Err("lleva otro tipo".into()),
         }
     }

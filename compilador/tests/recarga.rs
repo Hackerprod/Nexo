@@ -6,77 +6,11 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
-struct Live { child: Child, input: Option<ChildStdin>, out: Receiver<String>, notes: Receiver<String>, dir: PathBuf, src: String, status: String }
-fn lines(from: impl std::io::Read + Send + 'static) -> Receiver<String> {
-    let (tx, rx) = channel();
-    std::thread::spawn(move || for l in BufReader::new(from).lines() { if tx.send(l.unwrap()).is_err() { break; } });
-    rx
-}
-const LONG: Duration = Duration::from_secs(20);
-// Cada caso va dos veces: con `nexo run` y en un ejecutable.
-thread_local! { static NATIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) }; }
-macro_rules! both { ($($name:ident)*) => { mod native { $(#[test] fn $name() { super::NATIVE.set(true); super::$name(); })* } } }
+#[macro_use]
+#[path = "recarga/live.rs"]
+mod live;
+use live::*;
 both! { a_body_changes_and_the_state_stays an_endless_loop_takes_the_change what_does_not_fit_leaves_the_old_program tasks_go_on_with_the_new_code loans_and_open_resources_cross_a_change a_program_with_several_threads_changes_too endless_tasks_on_several_threads_take_every_change a_changed_task_is_dropped_as_it_was random_changes_match_a_clean_start }
-/// Cómo se ejecuta `p.n` en esa carpeta.
-fn start(dir: &std::path::Path) -> Command {
-    let nexo = env!("CARGO_BIN_EXE_nexo");
-    if !NATIVE.get() { let mut c = Command::new(nexo); c.args(["run", "--json", "p.n"]).current_dir(dir).env("NEXO_CACHE", dir.join("cache")); return c; }
-    // `NEXO_UNIT`: sin optimizar y por partes, como un programa grande.
-    let o = Command::new(nexo).args(["build", "p.n", "-o", "p.exe"]).args(std::env::var_os("NEXO_UNIT").map(|_| "--debug")).current_dir(dir).env("NEXO_CACHE", dir.join("cache")).output().unwrap();
-    assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
-    let mut c = Command::new(dir.join("p.exe"));
-    c.current_dir(dir).env("NEXO_CACHE", dir.join("cache")).env("NEXO_RELOAD", "json");
-    c
-}
-impl Live {
-    fn start(name: &str, src: &str) -> Live { Live::with(name, src, &[]) }
-    fn line(&mut self) -> String { self.out.recv_timeout(LONG).unwrap_or_else(|_| panic!("no escribe: {:?}", self.notes.try_iter().collect::<Vec<_>>())) }
-    fn with(name: &str, src: &str, more: &[(&str, &str)]) -> Live {
-        let dir = std::env::temp_dir().join(format!("nexo-recarga-{name}-{}-{}", NATIVE.get(), std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        for (n, t) in more { std::fs::write(dir.join(n), t).unwrap(); }
-        std::fs::write(dir.join("p.n"), src).unwrap();
-        let mut child = start(&dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
-        let (input, out, notes) = (child.stdin.take(), lines(child.stdout.take().unwrap()), lines(child.stderr.take().unwrap()));
-        Live { child, input, out, notes, dir, src: src.into(), status: String::new() }
-    }
-    fn send(&mut self, line: &str) { writeln!(self.input.as_mut().unwrap(), "{line}").unwrap(); }
-    /// Manda una línea y da lo que contesta.
-    fn ask(&mut self, line: &str) -> String {
-        self.send(line);
-        self.out.recv_timeout(LONG).unwrap_or_else(|_| panic!("no contesta a {line}: {:?}", self.notes.try_iter().collect::<Vec<_>>()))
-    }
-    /// Cambia el archivo y espera a que diga qué pasa. Da el aviso.
-    fn edit(&mut self, from: &str, to: &str) -> String {
-        assert!(self.src.contains(from), "no está: {from}");
-        self.src = self.src.replace(from, to);
-        std::fs::write(self.dir.join("p.n"), &self.src).unwrap();
-        self.status = self.notes.recv_timeout(LONG).unwrap_or_else(|_| panic!("sin aviso: {to}"));
-        self.status.clone()
-    }
-    /// El cambio entra, sin que el programa tenga que hacer nada. La vuelta del bucle en la que está acaba con lo de antes.
-    fn applied(&mut self, from: &str, to: &str) { let n = self.edit(from, to); assert!(n.starts_with("{\"reload\":\"applied\""), "{n}"); self.ask("nada"); }
-    /// Entra, pero una función que está en marcha no puede cambiar hasta que acabe.
-    fn kept(&mut self, from: &str, to: &str, why: &str) {
-        self.applied(from, to);
-        let n = self.notes.recv_timeout(LONG).unwrap();
-        assert!(n.starts_with("{\"reload\":\"kept\"") && n.contains(why), "{n}");
-    }
-    fn refused(&mut self, from: &str, to: &str, cause: &str) {
-        let n = self.edit(from, to);
-        assert!(n.starts_with("{\"reload\":\"restart\"") && n.contains(&format!("\"cause\":\"{cause}\"")) && n.contains("NX-E1701"), "{n}");
-    }
-    /// Cierra la entrada y da lo último que escribe.
-    fn end(mut self) -> Vec<String> {
-        self.input = None;
-        let code = self.child.wait().unwrap();
-        let rest: Vec<String> = self.out.iter().collect();
-        let notes: Vec<_> = self.notes.iter().collect();
-        assert!(code.success(), "{code:?} {rest:?} {notes:?}");
-        std::fs::remove_dir_all(&self.dir).unwrap();
-        rest
-    }
-}
 
 const COUNTER: &str = r#"use std.console;
 const greeting: String = comptime "hola";
@@ -156,8 +90,9 @@ fn what_does_not_fit_leaves_the_old_program() {
     p.src = COUNTER.into();
     p.refused("no_suspend, no_alloc", "no_suspend", "contracts_changed");
     p.src = COUNTER.into();
-    p.refused("y: I64;", "y: I64; z: I64;", "frame_layout_changed");
-    p.src = COUNTER.into();
+    // Nadie tiene uno: cabe.
+    assert!(p.edit("y: I64;", "y: I64; z: I64;").contains("\"unchanged\""));
+    p.edit("y: I64; z: I64;", "y: I64;");
     p.refused("struct Point { x: I64; y: I64; }", "", "declaration_removed");
     p.src = COUNTER.into();
     p.refused("greeting: String = comptime \"hola\"", "greeting: I64 = comptime 5", "signature_changed");

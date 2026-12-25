@@ -63,7 +63,7 @@ impl Machine<'_, '_> {
     /// Lo que dejó un cambio y ya no es de nadie.
     pub(super) fn clean(&mut self, hot: &Hot) {
         let all = std::mem::take(&mut *hot.gate.trash());
-        for (t, v) in all { self.drop(v.open(), t); }
+        for (t, v) in all { if crate::hot::closes(&self.p.types, t) { self.drop(v.open(), t); } }
     }
 }
 /// Las externas que pueden esperar mucho. Las de tareas se paran ellas mismas, porque al volver tocan lo suyo.
@@ -134,7 +134,9 @@ impl<'a> Walk<'a> {
                 Some(How::No(why)) => return Err(No::Never(self.name(t), false, why.clone())),
                 Some(How::Upgrade(f)) => self.ups.push((at, t, *f)),
                 how => {
-                    for (v, f) in items.iter_mut().zip(fields) { unsafe { self.value(f.1, v)? } }
+                    // Lo que sobra se queda como estaba, salvo que también lo tenga otro.
+                    let gone: &[usize] = if let Some(How::Fields(_, gone)) = how { gone } else { &[] };
+                    for (i, (v, f)) in items.iter_mut().zip(fields).enumerate() { if !gone.contains(&i) || self.plan.shares(f.1) { unsafe { self.value(f.1, v)? } } }
                     if let Some(How::Fields(from, gone)) = how { self.stirred.push(at); self.jobs.push(Job::Fields(at, from.clone(), gone.iter().map(|i| (*i, fields[*i].1)).collect())); }
                 }
             },
@@ -207,6 +209,17 @@ impl<'a> Walk<'a> {
         if let Some(w) = self.way(x.func, x.pc, at)? { unsafe { self.fits(x.func, &w, locals)? } self.frames.push((g, w)); }
         unsafe { self.locals(x.func, x.pc, at, locals) }
     }
+    /// Como `Machine::empty`: ¿ya no queda dentro nada que soltar?
+    fn vacant(&self, t: T, v: &V) -> bool {
+        let part = |t: T, v: &V| !needs_drop(&self.plan.old.types, t) || self.vacant(t, v);
+        match (v, self.def(t)) {
+            (V::Nil, _) => true,
+            (V::G(all), TyDef::Struct { close: false, fields, .. }) => all.iter().zip(fields).all(|(v, f)| part(f.1, v)),
+            (V::G(all), TyDef::Closure { caps, .. }) => all.iter().zip(caps).all(|(v, c)| matches!(v, V::P(_)) || part(c.2, v)),
+            (V::E(k, all), TyDef::Enum { close: false, variants, .. }) => all.iter().zip(&variants[*k as usize].1).all(|(v, t)| part(*t, v)),
+            _ => false,
+        }
+    }
     /// ¿Tiene ya valor lo que la nueva va a leer, y sabe cerrar lo que hay abierto?
     unsafe fn fits(&self, f: F, w: &Way, locals: *mut V) -> W<()> {
         let Way::To(x) = w else { return Ok(()) };
@@ -215,7 +228,7 @@ impl<'a> Walk<'a> {
         if let Some(m) = x.must.iter().find(|m| matches!(at(m.0), V::Nil)) { return yet(format!("`{}` usa ahora `{}`, que se crea antes de donde está", short_name(&func.name), m.1)); }
         for (l, d) in func.locals.iter().enumerate() {
             let l = l as L;
-            if d.is_ref || x.pairs.iter().any(|p| p.0 == l) || matches!(at(l), V::Nil) || !crate::hot::closes(&self.plan.old.types, d.ty) { continue; }
+            if d.is_ref || x.pairs.iter().any(|p| p.0 == l) || self.vacant(d.ty, at(l)) || !crate::hot::closes(&self.plan.old.types, d.ty) { continue; }
             return yet(format!("`{}` tiene a medias algo que hay que cerrar, y la nueva no lo conoce", short_name(&func.name)));
         }
         Ok(())
@@ -294,6 +307,7 @@ unsafe fn convert(hot: &Hot, plan: &Plan, seats: &mut Seats, enter: &mut dyn FnM
     // Nadie puede estar mirando dentro de lo que se va a hacer de nuevo.
     let mut busy = vec![];
     for (at, ..) in &w.ups { inner(unsafe { &**at }, &mut busy); }
+    for j in &w.jobs { if let Job::Fields(at, _, gone) = j && let V::G(items) = unsafe { &**at } { for g in gone { inner(&items[g.0], &mut busy); } } }
     busy.sort_unstable();
     let within = |list: &[(usize, usize)], p: usize| { let i = list.partition_point(|r| r.0 <= p); i > 0 && p < list[i - 1].0 + list[i - 1].1 };
     if w.loans.iter().map(|l| l.1).chain(places.iter().map(|b| unsafe { (**b).1 })).any(|p| within(&busy, p as usize)) { return yet("algo a medias está mirando dentro de uno de sus valores"); }
@@ -305,6 +319,8 @@ unsafe fn convert(hot: &Hot, plan: &Plan, seats: &mut Seats, enter: &mut dyn FnM
     // Los valores nuevos, aparte.
     let ups = std::mem::take(&mut w.ups);
     let count = ups.len() + w.jobs.len();
+    // Van antes que lo demás: uno de estos puede estar dentro de uno que cambia de orden, y entonces se mueve.
+    let mut jobs = vec![];
     if !ups.is_empty() {
         let mut host = Host::with_streams(Box::new(std::io::empty()), Box::new(std::io::sink()), Box::new(std::io::sink()), vec![]);
         let p = &*plan.new;
@@ -319,7 +335,7 @@ unsafe fn convert(hot: &Hot, plan: &Plan, seats: &mut Seats, enter: &mut dyn FnM
                 return Err(No::Never(w.name(t), true, format!("no se pudo convertir un valor: {text}")));
             }
             match result {
-                V::E(0, mut items) => w.jobs.push(Job::Put(at, std::mem::take(&mut items[0]), t)),
+                V::E(0, mut items) => jobs.push(Job::Put(at, std::mem::take(&mut items[0]), t)),
                 V::E(_, items) => return Err(No::Never(w.name(t), true, format!("no se pudo convertir un valor: {}", text(&items[0])))),
                 _ => unreachable!("resultado de `Upgrade`"),
             }
@@ -329,7 +345,7 @@ unsafe fn convert(hot: &Hot, plan: &Plan, seats: &mut Seats, enter: &mut dyn FnM
     // Desde aquí nada falla.
     let mut trash = vec![];
     let mut moved: HashMap<usize, *mut V> = HashMap::new();
-    for j in w.jobs { match j {
+    for j in jobs.into_iter().chain(w.jobs) { match j {
         Job::Put(at, v, t) => trash.push((t, Moved(std::mem::replace(unsafe { &mut *at }, v)))),
         Job::Tag(at, k) => if let V::E(tag, _) = unsafe { &mut *at } { *tag = k; },
         Job::Fields(at, from, gone) => {
