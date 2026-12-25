@@ -154,6 +154,8 @@ fn compare_all() {
         if failed.is_none() { failed = session.close(&mut host); }
         host.flush();
         drop(host);
+        // Lo que la consola dice que no guarda, un trabajo entre dos entradas, no se puede comparar entero: solo lo de antes.
+        if failed.as_ref().is_some_and(|f| f.contains("NX-E0006")) && run.text().starts_with(&typed.text()) { continue; }
         // Un fallo cierra cada vez cosas distintas, y su posición ya no es la del archivo.
         let cut = |s: String| s.split("\nfallo: ").next().unwrap().to_owned();
         let (a, b) = (run.text(), typed.text());

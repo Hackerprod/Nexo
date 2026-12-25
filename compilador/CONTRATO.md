@@ -556,6 +556,9 @@ A 24 de diciembre, con la 0.8. Lo que el propietario ha descartado o aplazado se
   añadir, copiar y quitar. `Map`, `Option` y `Result` ya están en Nexo.
 - Los operadores de los números los hace el compilador, sin pasar por un trait escrito en Nexo (M09a).
 - Quedan 20 funciones externas que se pueden partir: leer líneas de la consola y el planificador de tareas.
+  El planificador se queda fuera por ahora, medido: su cola y sus turnos, escritos en Nexo, cuestan 9 ns por turno en un ejecutable, de los 21 que
+  cuesta hoy uno entero; pero en `nexo run` cada turno pasaría de 0,9 a unos 3 µs. Y necesita algo que Nexo no tiene: un estado propio de cada
+  hilo al que lleguen `Spawn` y `Sleep` sin recibirlo. Los hilos, los cerrojos y la espera de la red seguirían fuera igual.
 - `Shared`, `Mutex`, las regiones y las tablas por columnas usan piezas del compilador, y no la capa baja (M13a, M14).
 - El inventario de lo que se da por bueno sin comprobar (R15) es la tabla de arriba, escrita a mano y solo de la biblioteca. D16 pide que salga
   de la IR y que cuente también los módulos de confianza de un programa.
