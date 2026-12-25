@@ -2005,7 +2005,8 @@ fn Main() {
 - Repartir cuesta unas millonésimas de segundo por tarea: que cada una tenga bastante trabajo.
 - No pueden ir a otro hilo lo que da una librería de C, un `dyn`, un `Future` recibido ni las tareas de otra región. El
   compilador lo dice, con NX-E1109. Si tus funciones llaman a C, esa librería tiene que admitir varios hilos.
-- `nexo run` lo hace todo en uno. Para ir más rápido, `nexo build`.
+- `nexo run`, `nexo test` y un módulo de Python reparten igual que un ejecutable. En Python, lo que imprime o falla en otro hilo sale por
+  quien llamó.
 
 ## Memoria a mano
 

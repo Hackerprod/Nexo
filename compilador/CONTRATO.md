@@ -346,7 +346,6 @@ El error de coordinación sembrado se repite veinte de veinte. Tiempos, memoria 
 Lo que falta de F5:
 
 - El cliente HTTP abre una conexión por petición; no las reutiliza.
-- En el intérprete y en un módulo de Python, `executor: migrable` se hace en el mismo hilo.
 
 Lo cifrado se ha probado además entre los dos motores y con OpenSSL y curl al otro lado, con TLS 1.2 y 1.3 y con cambio de claves a
 mitad, y con AddressSanitizer. TLS 1.1 se rechaza. §6.7 pide un proveedor mantenido y sin criptografía propia: es el del
