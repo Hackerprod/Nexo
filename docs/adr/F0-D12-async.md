@@ -383,6 +383,22 @@ que necesita mutar temporalmente obtiene la guarda después de reanudar y la
 libera antes de suspender. Un propietario mutable sin aliases puede permanecer
 en el estado; no es lo mismo que una guarda mutable activa.
 
+**Enmienda del propietario (2026-12-24).** La regla inicial del párrafo anterior
+se afloja en un solo caso: un parámetro `edit` de una función `async` puede
+seguir prestado a través de sus `await`. El préstamo es del trabajo que lo recibe,
+no del cuerpo que lo prepara, y el compilador comprueba que es exclusivo:
+
+- hasta que el trabajo acaba, se cancela o se suelta, nadie más puede leer,
+  cambiar, mover ni prestar de nuevo lo que tiene;
+- si se lanza como tarea, lo prestado es suyo hasta el final de la región,
+  aunque ya se haya esperado, y en el hilo que sea;
+- la región no se deja sin que todas sus tareas hayan soltado lo suyo.
+
+Lo que abre el propio cuerpo se sigue cerrando antes de un `await` o un `yield`:
+una vista para cambiar, un `with`, un `Mutex` o una closure con `edit` (A10 y A11
+no cambian). Motivo: sin este caso, un método `async` que cambia lo suyo tendría
+que recibir su objeto con `move` y devolverlo en cada llamada.
+
 Un préstamo a un local del frame puede sobrevivir solo si su procedencia sigue
 válida y la representación no lo invalida al mover el estado. No se aceptan
 referencias físicas autocontenidas a campos móviles: el primer modelo usa

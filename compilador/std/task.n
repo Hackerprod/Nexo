@@ -44,11 +44,12 @@ pub struct Group { ids: List<I64>; }
 @extern("task_end") fn RawEnd(id: view I64, state: view I64);
 @extern("task_stop") fn RawStop(id: view I64);
 @extern("task_stopped") fn RawStopped(id: view I64) -> Bool;
-// Con varios hilos: ¿hace falta otro?, darle su trabajo, mandar una tarea, y esperar a que la deje quien la hace.
+// Con varios hilos: ¿hace falta otro?, darle su trabajo y mandar una tarea. `RawSettle` espera a que la deje quien la hace; si
+// mientras tanto hay que soltar otra que ya está parada, da cuál.
 @extern("task_short") fn RawShort() -> Bool;
 @extern("task_hire") fn RawHire(id: view I64);
 @extern("task_send") fn RawSend(id: view I64);
-@extern("task_settle") fn RawSettle(id: view I64);
+@extern("task_settle") fn RawSettle(id: view I64) -> I64;
 // La que avanza ahora espera a que `id` acabe.
 @extern("task_watch") fn RawWatch(id: view I64);
 @extern("task_wake") fn RawWake(id: view I64);
@@ -150,6 +151,19 @@ impl<T, R: memory.Region> Resource for TaskHandle<T, R> {
     fn Close(self: edit) { if self.id != 0 { RawStop(self.id); } }
 }
 
+// Espera a que otro hilo deje esta tarea. Él puede estar esperando a que este deje una suya, así que mientras se atienden.
+fn Settle(id: view I64) {
+    while true {
+        let other = RawSettle(id);
+        if other == 0 { return; }
+        let work = RawFetch<()>(other);
+        let before = RawEnter(other);
+        Drop(work);
+        RawEnter(before);
+        RawEnd(other, 3);
+    }
+}
+
 // Al salir de una región: primero se pide a todas que acaben y luego se suelta lo que tenía cada una,
 // de la última a la primera.
 impl Resource for Group {
@@ -159,14 +173,14 @@ impl Resource for Group {
         while Len(self.ids) > 0 {
             match Pop(edit self.ids) {
                 None => {},
-                Some(id) => { RawSettle(id); Drop(RawFetch<()>(id)); RawFree(id); }
+                Some(id) => { Settle(id); Drop(RawFetch<()>(id)); RawFree(id); }
             }
         }
     }
 }
 
 // Deja pasar a las demás durante ese tiempo.
-pub async fn Sleep(millis: view I64) with {create(no_block, no_suspend, no_io), resume(no_block, no_io), cancel(no_alloc, no_block, no_io), drop(no_alloc, no_block, no_suspend, no_io)} {
+pub async fn Sleep(millis: view I64) with {create(no_alloc, no_block, no_suspend, no_io), resume(no_block, no_io), cancel(no_alloc, no_block, no_io), drop(no_alloc, no_block, no_suspend, no_io)} {
     let now = RawClock();
     let end = if millis > 9000000000000 then { value: now + 9000000000000; } else { value: now + millis; };
     while RawClock() < end {
@@ -176,13 +190,13 @@ pub async fn Sleep(millis: view I64) with {create(no_block, no_suspend, no_io), 
 }
 
 // Deja pasar a las demás una vez. En un cálculo largo, también es donde se nota si han pedido acabar.
-pub async fn Yield() with {create(no_block, no_suspend, no_io), resume(no_block, no_io), cancel(no_alloc, no_block, no_io), drop(no_alloc, no_block, no_suspend, no_io)} {
+pub async fn Yield() with {create(no_alloc, no_block, no_suspend, no_io), resume(no_block, no_io), cancel(no_alloc, no_block, no_io), drop(no_alloc, no_block, no_suspend, no_io)} {
     RawWake(RawCurrent());
     RawPause();
 }
 
 // Espera a todas y da cómo acabó cada una, en su orden.
-pub async fn All<T, R: memory.Region>(handles: move List<TaskHandle<T, R>>) -> List<TaskOutcome<T>> with {create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
+pub async fn All<T, R: memory.Region>(handles: move List<TaskHandle<T, R>>) -> List<TaskOutcome<T>> with {create(no_alloc, no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
     var left = move handles;
     var out: List<TaskOutcome<T>> = [];
     for i in 0..<Len(left) { Push(edit out, await Join(Replace(edit left[i], TaskHandle(id: 0)))); }
@@ -190,7 +204,7 @@ pub async fn All<T, R: memory.Region>(handles: move List<TaskHandle<T, R>>) -> L
 }
 
 // `work`, si acaba en ese tiempo; si no, se cancela y sale `None`.
-pub async fn Timeout<T>(work: move Future<T>, millis: view I64) -> Option<T> with {create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
+pub async fn Timeout<T>(work: move Future<T>, millis: view I64) -> Option<T> with {create(no_alloc, no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
     region r(capacity: 0) {
         let h = r.Spawn(move work);
         let end = RawClock() + millis;
@@ -258,7 +272,7 @@ fn Take<T>(lane: edit Lane<T>) -> Option<T> {
 
 extend Channel<T> {
     // Err(-9801) si está cerrado: entonces nadie recibirá el valor.
-    pub async fn Send(self: view, value: move T) -> Result<(), I64> with {create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
+    pub async fn Send(self: view, value: move T) -> Result<(), I64> with {create(no_alloc, no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
         var pending = Some(move value);
         while true {
             with self.lane.Lock() as l {
@@ -281,7 +295,7 @@ extend Channel<T> {
         return None;
     }
     // `None` si está cerrado y ya no queda nada.
-    pub async fn Receive(self: view) -> Option<T> with {create(no_block, no_suspend, no_io), resume(no_io), cancel(unrestricted), drop(no_suspend)} {
+    pub async fn Receive(self: view) -> Option<T> with {create(no_alloc, no_block, no_suspend, no_io), resume(no_io), cancel(unrestricted), drop(no_suspend)} {
         while true {
             with self.lane.Lock() as l {
                 if l.count > 0 or l.closed { return Take(edit l); }
@@ -320,7 +334,7 @@ extend Channel<T> {
 //
 // Atiende los mensajes de uno en uno, en orden. Al cerrarse el canal, acaba y da el estado. Para que
 // responda, el mensaje lleva un canal donde dejar la respuesta.
-pub async fn Actor<S, M, F: Call(edit S, move M) -> () with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(state: move S, inbox: move Channel<M>, action: move F) -> S result_from(state) with {create(no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
+pub async fn Actor<S, M, F: Call(edit S, move M) -> () with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(state: move S, inbox: move Channel<M>, action: move F) -> S result_from(state) with {create(no_alloc, no_block, no_suspend, no_io), resume(unrestricted), cancel(unrestricted), drop(no_suspend)} {
     var s = move state;
     while true {
         match await inbox.Receive() {

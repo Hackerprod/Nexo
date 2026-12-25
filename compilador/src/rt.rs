@@ -3,10 +3,12 @@
 //! comprueba. Una externa que puede fallar devuelve un código (0 = bien) y deja el
 //! valor en un parámetro `edit`.
 use crate::net;
+use crate::share::Rc;
 use std::fs;
 use std::ffi::{OsStr, OsString};
 use std::io::{self, Read as _, BufRead, BufReader, BufWriter, IsTerminal, Write};
-use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicI64, Ordering::Relaxed};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 /// Valor que cruza entre el intérprete y una externa.
@@ -124,13 +126,13 @@ externs! {
     "f64_of_bits" => |a, _| Ext::Float(f64::from_bits(i(a, 0) as u64));
     "math_sqrt" => |a, _| Ext::Float(f(a, 0).sqrt());
     // Errores.
-    "app_last" => |_, h| Ext::Int(h.last.0);
-    "app_detail" => |_, h| string(&h.last.1);
+    "app_last" => |_, h| Ext::Int(h.tasks.last.0);
+    "app_detail" => |_, h| string(&h.tasks.last.1);
     "system_windows" => |_, _| Ext::Bool(cfg!(windows));
     "app_note" => |a, h| h.note(s(a, 0), i(a, 1));
     // Ctrl+C y la señal de terminar. 1: desde ahora avisa; 0: vuelve a cerrar el programa; 2: ¿lo han pedido?
     "app_interrupt" => |a, _| Ext::Bool(interrupt(i(a, 0)));
-    "app_exit" => |a, h| { h.exit = (i(a, 1), b(a, 2)); h.note(s(a, 0), code::EXIT) };
+    "app_exit" => |a, h| { h.tasks.exit = (i(a, 1), b(a, 2)); h.note(s(a, 0), code::EXIT) };
     "app_exit_status" => |a, h| Ext::Int(h.status(i(a, 0)));
     // Consola, argumentos y reloj.
     "console_write" => |a, h| status(h.print(s(a, 0), b(a, 1)));
@@ -141,7 +143,7 @@ externs! {
         Err(failure) => Ext::Int(failure),
     };
     "cli_arg" => |a, h| {
-        let Some(arg) = usize::try_from(i(a, 0)).ok().and_then(|at| h.args.get(at)) else { return Ext::Bool(false) };
+        let Some(arg) = usize::try_from(i(a, 0)).ok().and_then(|at| h.world.args.get(at)) else { return Ext::Bool(false) };
         a[1] = Ext::Bytes(arg.as_encoded_bytes().to_vec());
         Ext::Bool(true)
     };
@@ -150,13 +152,13 @@ externs! {
         Ext::Int(SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64))
     };
     // Un número distinto para cada arena.
-    "arena_tag" => |_, h| { h.arenas += 1; Ext::Int(h.arenas) };
+    "arena_tag" => |_, h| Ext::Int(h.world.arenas.fetch_add(1, Relaxed) + 1);
     // El reparto de tareas: `std/task.n`.
     "task_open" => |_, h| { h.tasks.open(); Ext::Unit };
     "task_close" => |_, h| { h.tasks.close(); Ext::Unit };
     "task_new" => |_, h| Ext::Int(h.tasks.new_task());
     "task_free" => |a, h| { h.tasks.free(i(a, 0)); Ext::Unit };
-    "task_next" => |_, h| { let mut tasks = std::mem::take(&mut h.tasks); let id = tasks.next(|| { h.flush(); }); h.tasks = tasks; Ext::Int(id) };
+    "task_next" => |_, h| { let world = h.world.clone(); Ext::Int(h.tasks.next(|| { world.flush(); })) };
     "task_enter" => |a, h| Ext::Int(h.tasks.enter(i(a, 0)));
     "task_current" => |_, h| Ext::Int(h.tasks.current());
     "task_state" => |a, h| Ext::Int(h.tasks.state(i(a, 0)));
@@ -166,14 +168,14 @@ externs! {
     "task_stopping" => |_, h| { let id = h.tasks.current(); Ext::Bool(h.tasks.stopped(id)) };
     "task_watch" => |a, h| { h.tasks.watch(i(a, 0)); Ext::Unit };
     "task_wake" => |a, h| { h.tasks.wake(i(a, 0)); Ext::Unit };
-    // Un solo hilo: `executor: migrable` se hace aquí mismo.
-    "task_short" => |_, _| Ext::Bool(false);
+    "task_short" => |_, h| Ext::Bool(h.tasks.short());
+    // Crear un hilo es cosa del intérprete, que es quien lo ejecuta: `Machine::hire`.
     "task_hire" => |_, _| Ext::Unit;
-    "task_send" => |a, h| { h.tasks.wake(i(a, 0)); Ext::Unit };
-    "task_settle" => |_, _| Ext::Unit;
+    "task_send" => |a, h| { h.tasks.send(i(a, 0)); Ext::Unit };
+    "task_settle" => |a, h| { let world = h.world.clone(); Ext::Int(h.tasks.settle(i(a, 0), || { world.flush(); })) };
     "task_alarm" => |a, h| { h.tasks.alarm(i(a, 0)); Ext::Unit };
     "task_clock" => |_, h| Ext::Int(h.tasks.clock());
-    "time_ticks" => |_, h| Ext::Int(h.started.elapsed().as_nanos() as i64);
+    "time_ticks" => |_, h| Ext::Int(h.world.started.elapsed().as_nanos() as i64);
     // Archivos. Cada una abre y cierra dentro de la llamada.
     "fs_kind" => |a, _| Ext::Int(match path(a, 0).and_then(|p| fs::metadata(p).map_err(|e| failure(&e))) {
         Ok(data) => { a[1] = Ext::Int(data.len() as i64); if data.is_dir() { 2 } else { 1 } }
@@ -191,13 +193,14 @@ externs! {
         if mode == 0 { options.read(true); } else { options.create(true).write(mode == 1).truncate(mode == 1).append(mode == 2); }
         let r = path(a, 0).and_then(|p| options.open(p).map_err(|e| failure(&e)));
         a[2] = Ext::Int(r.as_ref().err().copied().unwrap_or(0));
-        Ext::Res(r.map_or(0, |f| h.keep(Open::File(f))), 0)
+        Ext::Res(r.map_or(0, |f| h.world.open.add(Open::File(f))), 0)
     };
     "file_read" => |a, h| {
         let mut bytes = vec![];
         if bytes.try_reserve_exact(i(a, 1).max(1) as usize).is_err() { h.out_of_memory(); }
         bytes.resize(i(a, 1).max(1) as usize, 0);
-        let Some(Open::File(f)) = h.opened(res(a, 0)) else { return Ext::Int(code::CLOSED) };
+        let Some(open) = h.world.open.get(res(a, 0)) else { return Ext::Int(code::CLOSED) };
+        let Open::File(f) = &mut *hold(&open) else { return Ext::Int(code::CLOSED) };
         match again(|| f.read(&mut bytes)) {
             Ok(got) => { bytes.truncate(got); a[2] = Ext::Bytes(bytes); Ext::Int(got as i64) }
             Err(e) => Ext::Int(failure(&e)),
@@ -208,10 +211,11 @@ externs! {
     "dir_open" => |a, h| {
         let r = path(a, 0).and_then(|p| fs::read_dir(p).map_err(|e| failure(&e)));
         a[1] = Ext::Int(r.as_ref().err().copied().unwrap_or(0));
-        Ext::Res(r.map_or(0, |d| h.keep(Open::Dir(d))), 0)
+        Ext::Res(r.map_or(0, |d| h.world.open.add(Open::Dir(d))), 0)
     };
     "dir_next" => |a, h| {
-        let Some(Open::Dir(d)) = h.opened(res(a, 0)) else { return Ext::Int(code::CLOSED) };
+        let Some(open) = h.world.open.get(res(a, 0)) else { return Ext::Int(code::CLOSED) };
+        let Open::Dir(d) = &mut *hold(&open) else { return Ext::Int(code::CLOSED) };
         match d.next() {
             Some(Ok(entry)) => { a[1] = Ext::Bytes(entry.file_name().as_encoded_bytes().to_vec()); Ext::Int(1) }
             Some(Err(e)) => Ext::Int(failure(&e)),
@@ -224,17 +228,17 @@ externs! {
     "net_open" => |a, h| { let r = h.net().and_then(|()| net::open(s(a, 0), i(a, 1), i(a, 2))); h.socket(a, 3, r) };
     "net_opened" => |_, _| Ext::Int(0);
     "net_accept" => |a, h| {
-        let r = h.sockets.get(res(a, 0)).ok_or(code::OTHER_NET).and_then(|l| l.accept());
+        let r = h.world.with(a, |l| l.accept());
         let r = r.map(|(socket, from)| { a[1] = string(&from); socket });
         h.socket(a, 2, r)
     };
-    "net_port" => |a, h| Ext::Int(h.sockets.get(res(a, 0)).map_or(0, |x| x.port()));
+    "net_port" => |a, h| Ext::Int(h.world.with(a, |x| Ok(x.port())).unwrap_or(0));
     "net_wait" => |a, h| {
         h.flush();
-        let Some(raw) = h.sockets.get(res(a, 0)).map(|x| x.raw(b(a, 1))) else { return Ext::Int(code::OTHER_NET) };
+        let Ok(raw) = h.world.with(a, |x| Ok(x.raw(b(a, 1)))) else { return Ext::Int(code::OTHER_NET) };
         Ext::Int(if net::poll(&[raw], Some(millis(i(a, 2))))[0] { 0 } else { code::LATER })
     };
-    "net_handle" => |a, h| Ext::Int(h.sockets.get(res(a, 0)).map_or(-1, |x| x.raw(false).0 as i64));
+    "net_handle" => |a, h| Ext::Int(h.world.with(a, |x| Ok(x.raw(false).0 as i64)).unwrap_or(-1));
     "net_any" => |a, h| {
         h.flush();
         let Ext::Ints(list) = &a[0] else { bad("List<I64>") };
@@ -243,33 +247,33 @@ externs! {
         Ext::Int(ready.iter().position(|x| *x).map_or(code::LATER, |x| x as i64))
     };
     "net_watch" => |a, h| {
-        match h.sockets.get(res(a, 0)).map(|x| x.raw(b(a, 1))) {
-            Some((raw, write)) => h.tasks.look(raw, write, (i(a, 2) >= 0).then(|| Instant::now() + millis(i(a, 2)))),
-            None => { let id = h.tasks.current(); h.tasks.wake(id); }
+        match h.world.with(a, |x| Ok(x.raw(b(a, 1)))) {
+            Ok((raw, write)) => h.tasks.look(raw, write, (i(a, 2) >= 0).then(|| Instant::now() + millis(i(a, 2)))),
+            Err(_) => { let id = h.tasks.current(); h.tasks.wake(id); }
         }
         Ext::Unit
     };
     "net_receive" => |a, h| {
         let Ext::Bytes(mut out) = std::mem::replace(&mut a[2], Ext::Unit) else { bad("Bytes") };
         out.truncate(usize::try_from(i(a, 1)).unwrap_or(0));
-        let r = h.stream(a).and_then(|c| c.receive(&mut out));
+        let r = h.world.stream(a, |c| c.receive(&mut out));
         a[2] = Ext::Bytes(out);
         Ext::Int(r.unwrap_or_else(|e| e))
     };
     "net_send" => |a, h| {
         let Ext::Bytes(bytes) = &a[1] else { bad("Bytes") };
-        Ext::Int(h.stream(a).and_then(|c| c.send(bytes, 0)).unwrap_or_else(|e| e))
+        Ext::Int(h.world.stream(a, |c| c.send(bytes, 0)).unwrap_or_else(|e| e))
     };
-    "net_send_text" => |a, h| Ext::Int(h.stream(a).and_then(|c| c.send(s(a, 1).as_bytes(), i(a, 2))).unwrap_or_else(|e| e));
-    "net_shut_write" => |a, h| status(h.stream(a).and_then(|c| c.shut_write()));
+    "net_send_text" => |a, h| Ext::Int(h.world.stream(a, |c| c.send(s(a, 1).as_bytes(), i(a, 2))).unwrap_or_else(|e| e));
+    "net_shut_write" => |a, h| status(h.world.stream(a, |c| c.shut_write()));
     "net_secure" => |a, h| {
         let Ext::Bytes(roots) = &a[2] else { bad("Bytes") };
-        status(h.stream(a).and_then(|c| c.secure(s(a, 1), b(a, 3).then_some(roots))))
+        status(h.world.stream(a, |c| c.secure(s(a, 1), b(a, 3).then_some(roots))))
     };
-    "net_agree" => |a, h| status(h.stream(a).and_then(|c| c.agree()));
+    "net_agree" => |a, h| status(h.world.stream(a, |c| c.agree()));
     "net_identity" => |a, h| {
         let (Ext::Bytes(certificates), Ext::Bytes(key)) = (&a[1], &a[2]) else { bad("Bytes") };
-        status(h.sockets.get(res(a, 0)).ok_or(code::OTHER_NET).and_then(|l| l.identify(certificates, key)))
+        status(h.world.with(a, |l| l.identify(certificates, key)))
     };
     // Carpeta de la prueba en curso, o nada fuera de `nexo test`.
     "test_dir" => |_, _| string(&std::env::var("NEXO_TEST_DIR").unwrap_or_default());
@@ -285,7 +289,7 @@ externs! {
         string(&std::env::var("NEXO_MOCK_ENV").ok().and_then(|path| fs::read_to_string(path).ok()).unwrap_or_default())
     };
     "mock_next" => |a, h| {
-        let queue = &mut h.mock_used[i(a, 0) as usize];
+        let queue = &mut hold(&h.world.mocks).used[i(a, 0) as usize];
         *queue += 1;
         Ext::Int(*queue - 1)
     };
@@ -296,10 +300,10 @@ externs! {
 /// Suelta un recurso. Cerrar uno vacío o ya cerrado no hace nada.
 pub fn drop_resource(kind: &str, id: i64, tag: i64, host: &mut Host) {
     match kind {
-        "RawFile" | "RawDir" => host.close(id),
-        "RawSocket" => host.sockets.close(id),
+        "RawFile" | "RawDir" => host.world.open.close(id),
+        "RawSocket" => host.world.sockets.close(id),
         _ => {
-            host.mocks_open.retain(|m| m.0 != id);
+            hold(&host.world.mocks).open.retain(|m| m.0 != id);
             host.mock_event("close", id, tag);
         }
     }
@@ -379,146 +383,150 @@ fn lock(path: &OsStr, lock: bool) -> io::Result<bool> {
 /// Un argumento del sistema como texto.
 pub fn lossy(arg: &OsStr) -> String { arg.to_string_lossy().into_owned() }
 
-/// Consola, argumentos y archivos abiertos del programa que se ejecuta.
+/// Cierra `x` para los demás hilos. Uno que falló con él cerrado no lo deja a medias: aquí nada falla por el camino.
+fn hold<X>(x: &Mutex<X>) -> MutexGuard<'_, X> { x.lock().unwrap_or_else(PoisonError::into_inner) }
+
+/// Lo que un hilo del programa sabe del exterior: su reparto de tareas y, compartido con los demás, el mundo.
 pub struct Host {
-    input: Box<dyn BufRead>,
-    output: Box<dyn Write>,
-    errors: Box<dyn Write>,
-    /// Hay una persona mirando: cada escritura se ve al momento.
-    interactive: bool,
-    at_start: bool,
-    args: Vec<OsString>,
-    open: Vec<Option<Open>>,
-    sockets: Sockets,
-    mocks: i64,
-    mocks_open: Vec<(i64, i64)>,
-    /// Respuestas ya usadas de cada cola simulada.
-    mock_used: [i64; 4],
-    started: Instant,
-    arenas: i64,
-    /// Último fallo con su ruta o mensaje, por si `Main` lo devuelve.
-    last: (i64, String),
-    /// El código de salida y si el mensaje va a la salida normal, de `app_exit`.
-    exit: (i64, bool),
+    world: Arc<World>,
+    /// Es la consola de este proceso, y no la de una prueba.
+    pub system: bool,
     /// Se puede usar la red.
     pub online: bool,
-    tasks: crate::tasks::Tasks,
+    pub tasks: crate::tasks::Tasks,
 }
+
+/// Consola, argumentos y archivos abiertos del programa que se ejecuta. Lo usan todos sus hilos, cada cosa con su cerrojo.
+struct World {
+    input: Mutex<Input>,
+    output: Mutex<Output>,
+    /// Hay una persona mirando: cada escritura se ve al momento.
+    interactive: bool,
+    args: Vec<OsString>,
+    open: Table<Open>,
+    sockets: Table<net::Socket>,
+    mocks: Mutex<Mocks>,
+    started: Instant,
+    arenas: AtomicI64,
+}
+struct Input { from: Box<dyn BufRead + Send>, at_start: bool }
+struct Output { normal: Box<dyn Write + Send>, errors: Box<dyn Write + Send> }
+/// Recursos simulados. `used`: respuestas ya usadas de cada cola.
+#[derive(Default)]
+struct Mocks { count: i64, open: Vec<(i64, i64)>, used: [i64; 4] }
 
 enum Open { File(fs::File), Dir(fs::ReadDir) }
 
-/// Conexiones abiertas; el número del recurso es su posición más uno.
-#[derive(Default)]
-struct Sockets(Vec<Option<net::Socket>>);
-
-impl Sockets {
-    fn add(&mut self, socket: net::Socket) -> i64 {
-        let slot = self.0.iter().position(Option::is_none).unwrap_or(self.0.len());
-        if slot == self.0.len() { self.0.push(None); }
-        self.0[slot] = Some(socket);
+/// Cosas abiertas; el número del recurso es su posición más uno. Cada una tiene su cerrojo, así que usar una no para a las demás.
+struct Table<X>(Mutex<Vec<Option<Arc<Mutex<X>>>>>);
+impl<X> Table<X> {
+    fn add(&self, x: X) -> i64 {
+        let mut all = hold(&self.0);
+        let slot = all.iter().position(Option::is_none).unwrap_or(all.len());
+        if slot == all.len() { all.push(None); }
+        all[slot] = Some(Arc::new(Mutex::new(x)));
         slot as i64 + 1
     }
-    fn get(&mut self, id: i64) -> Option<&mut net::Socket> {
-        self.0.get_mut(usize::try_from(id).ok()?.checked_sub(1)?)?.as_mut()
+    fn get(&self, id: i64) -> Option<Arc<Mutex<X>>> { hold(&self.0).get(usize::try_from(id).ok()?.checked_sub(1)?)?.clone() }
+    fn close(&self, id: i64) {
+        let gone = usize::try_from(id).ok().and_then(|id| id.checked_sub(1)).and_then(|i| hold(&self.0).get_mut(i).and_then(Option::take));
+        drop(gone);
     }
-    fn close(&mut self, id: i64) {
-        if let Some(slot) = usize::try_from(id).ok().and_then(|id| id.checked_sub(1)).and_then(|i| self.0.get_mut(i)) { *slot = None; }
+    fn clear(&self) { let all = std::mem::take(&mut *hold(&self.0)); drop(all); }
+    fn len(&self) -> i64 { hold(&self.0).len() as i64 }
+}
+
+impl World {
+    fn print(&self, text: &str, line: bool) -> Result<(), i64> {
+        let out = &mut hold(&self.output).normal;
+        let mut write = || {
+            out.write_all(text.as_bytes())?;
+            if line { out.write_all(b"\n")?; }
+            if self.interactive { out.flush()?; }
+            io::Result::Ok(())
+        };
+        write().map_err(|_| code::CONSOLE_WRITE)
+    }
+    fn print_error(&self, text: &str) -> Result<(), i64> {
+        let mut out = hold(&self.output);
+        // Aunque la salida ya no admita nada, el error se intenta decir.
+        let before = out.normal.flush();
+        out.errors.write_all(format!("{text}\n").as_bytes()).and(before).map_err(|_| code::CONSOLE_WRITE)
+    }
+    fn flush(&self) -> bool { hold(&self.output).normal.flush().is_ok() }
+    /// Usa la conexión, o el puerto, del primer argumento.
+    fn with<T>(&self, a: &[Ext], what: impl FnOnce(&mut net::Socket) -> Result<T, i64>) -> Result<T, i64> {
+        let x = self.sockets.get(res(a, 0)).ok_or(code::OTHER_NET)?;
+        what(&mut hold(&x))
+    }
+    fn stream<T>(&self, a: &[Ext], what: impl FnOnce(&mut net::Stream) -> Result<T, i64>) -> Result<T, i64> {
+        self.with(a, |x| what(x.stream().ok_or(code::OTHER_NET)?))
     }
 }
 
 impl Host {
     /// La consola de este proceso.
     pub fn system(args: Vec<OsString>) -> Self {
-        let interactive = io::stdout().is_terminal();
         let output = Box::new(BufWriter::with_capacity(1 << 16, io::stdout()));
         let input = Box::new(BufReader::new(io::stdin()));
-        Self { interactive, ..Self::with_streams(input, output, Box::new(io::stderr()), args) }
+        Self { system: true, ..Self::new(input, output, Box::new(io::stderr()), args, io::stdout().is_terminal()) }
     }
-
-    pub fn with_streams(
-        input: Box<dyn BufRead>,
-        output: Box<dyn Write>,
-        errors: Box<dyn Write>,
-        args: Vec<OsString>,
-    ) -> Self {
-        Self {
-            input,
-            output,
-            errors,
-            interactive: false,
-            at_start: true,
+    pub fn with_streams(input: Box<dyn BufRead + Send>, output: Box<dyn Write + Send>, errors: Box<dyn Write + Send>, args: Vec<OsString>) -> Self {
+        Self::new(input, output, errors, args, false)
+    }
+    fn new(from: Box<dyn BufRead + Send>, normal: Box<dyn Write + Send>, errors: Box<dyn Write + Send>, args: Vec<OsString>, interactive: bool) -> Self {
+        let world = World {
+            input: Mutex::new(Input { from, at_start: true }),
+            output: Mutex::new(Output { normal, errors }),
+            interactive,
             args,
-            open: Vec::new(),
-            sockets: Sockets::default(),
-            mocks: 0,
-            mocks_open: Vec::new(),
-            mock_used: [0; 4],
+            open: Table(Mutex::default()),
+            sockets: Table(Mutex::default()),
+            mocks: Mutex::default(),
             started: Instant::now(),
-            tasks: Default::default(),
-            arenas: 0,
-            last: (0, String::new()),
-            exit: (1, false),
-            online: true,
-        }
-    }
-
-    pub fn print(&mut self, text: &str, line: bool) -> Result<(), i64> {
-        let mut write = || {
-            self.output.write_all(text.as_bytes())?;
-            if line {
-                self.output.write_all(b"\n")?;
-            }
-            if self.interactive {
-                self.output.flush()?;
-            }
-            io::Result::Ok(())
+            arenas: AtomicI64::new(0),
         };
-        write().map_err(|_| code::CONSOLE_WRITE)
+        Self { world: Arc::new(world), system: false, online: true, tasks: Default::default() }
     }
+    /// El mismo mundo, para el hilo `home` del programa.
+    pub fn child(&self, home: i64) -> Self { Self { world: self.world.clone(), system: self.system, online: self.online, tasks: self.tasks.child(home) } }
 
+    pub fn print(&mut self, text: &str, line: bool) -> Result<(), i64> { self.world.print(text, line) }
     /// Escribe una línea en la salida de errores, después de la salida pendiente.
-    pub fn print_error(&mut self, text: &str) -> Result<(), i64> {
-        // Aunque la salida ya no admita nada, el error se intenta decir.
-        let before = self.output.flush();
-        self.errors.write_all(format!("{text}\n").as_bytes()).and(before).map_err(|_| code::CONSOLE_WRITE)
-    }
+    pub fn print_error(&mut self, text: &str) -> Result<(), i64> { self.world.print_error(text) }
 
     fn net(&self) -> Result<(), i64> { if self.online { Ok(()) } else { Err(code::NO_NET) } }
 
     /// Guarda lo abierto y deja el código en `a[at]`.
     fn socket(&mut self, a: &mut [Ext], at: usize, made: Result<net::Socket, i64>) -> Ext {
         a[at] = Ext::Int(made.as_ref().err().copied().unwrap_or(0));
-        Ext::Res(made.map_or(0, |x| self.sockets.add(x)), 0)
-    }
-    fn stream(&mut self, a: &[Ext]) -> Result<&mut net::Stream, i64> {
-        self.sockets.get(res(a, 0)).and_then(net::Socket::stream).ok_or(code::OTHER_NET)
+        Ext::Res(made.map_or(0, |x| self.world.sockets.add(x)), 0)
     }
 
     fn mock_open(&mut self, tag: i64) -> Ext {
-        self.mocks += 1;
-        self.mock_event("open", self.mocks, tag);
-        self.mocks_open.push((self.mocks, tag));
-        Ext::Res(self.mocks, tag)
+        let id = { let mut m = hold(&self.world.mocks); m.count += 1; let id = m.count; m.open.push((id, tag)); id };
+        self.mock_event("open", id, tag);
+        Ext::Res(id, tag)
     }
 
     /// El programa falló: cierra lo que quedó abierto, del último al primero.
     pub fn close_all(&mut self) {
-        while let Some((id, tag)) = self.mocks_open.pop() { self.mock_event("close", id, tag); }
-        self.open.clear();
-        self.sockets = Sockets::default();
+        while let Some((id, tag)) = { let m = hold(&self.world.mocks).open.pop(); m } { self.mock_event("close", id, tag); }
+        self.world.open.clear();
+        self.world.sockets.clear();
     }
 
     /// Falló una entrada de la consola: cierra lo abierto que ninguna variable tiene.
     pub fn close_except(&mut self, keep: &[(&str, i64)]) {
         let kept = |kind: &str, id: i64| keep.contains(&(kind, id));
-        for i in (0..self.mocks_open.len()).rev() {
-            let (id, tag) = self.mocks_open[i];
+        let open = hold(&self.world.mocks).open.clone();
+        for (id, tag) in open.into_iter().rev() {
             if kept("MockResource", id) || kept("MockBlockingResource", id) { continue; }
-            self.mocks_open.remove(i);
+            hold(&self.world.mocks).open.retain(|m| m.0 != id);
             self.mock_event("close", id, tag);
         }
-        for id in (1..=self.open.len() as i64).rev() { if !kept("RawFile", id) && !kept("RawDir", id) { self.close(id); } }
-        for id in (1..=self.sockets.0.len() as i64).rev() { if !kept("RawSocket", id) { self.sockets.close(id); } }
+        for id in (1..=self.world.open.len()).rev() { if !kept("RawFile", id) && !kept("RawDir", id) { self.world.open.close(id); } }
+        for id in (1..=self.world.sockets.len()).rev() { if !kept("RawSocket", id) { self.world.sockets.close(id); } }
     }
 
     fn mock_event(&mut self, what: &str, id: i64, tag: i64) {
@@ -526,59 +534,48 @@ impl Host {
     }
 
     pub fn read_line(&mut self) -> Result<Option<String>, i64> {
-        self.output.flush().map_err(|_| code::CONSOLE_WRITE)?;
-        next_line(&mut self.input, &mut self.at_start, code::CONSOLE_READ)
+        let mut input = hold(&self.world.input);
+        if !self.world.flush() { return Err(code::CONSOLE_WRITE); }
+        let Input { from, at_start } = &mut *input;
+        next_line(from, at_start, code::CONSOLE_READ)
     }
 
     fn note(&mut self, detail: &str, failed: i64) -> Ext {
-        if failed != 0 {
-            self.last = (failed, detail.to_owned());
-        }
+        if failed != 0 { self.tasks.last = (failed, detail.to_owned()); }
         Ext::Int(failed)
     }
 
     /// Si `failed` es el error de `cli.Exit` y no otro anterior con el mismo código.
-    pub fn exits(&self, failed: i64) -> bool { failed == code::EXIT && self.last.0 == failed }
+    pub fn exits(&self, failed: i64) -> bool { failed == code::EXIT && self.tasks.last.0 == failed }
 
     /// El código con que acaba el programa si `Main` devuelve `Err(failed)`.
-    pub fn status(&self, failed: i64) -> i64 { if self.exits(failed) { self.exit.0 } else { 1 } }
+    pub fn status(&self, failed: i64) -> i64 { if self.exits(failed) { self.tasks.exit.0 } else { 1 } }
 
     /// `Main` devolvió `Err(failed)`: si es de `cli.Exit`, escribe su mensaje tal cual y da su código.
     pub fn finish(&mut self, failed: i64) -> Option<i32> {
         if !self.exits(failed) { return None; }
-        let text = std::mem::take(&mut self.last.1);
+        let text = std::mem::take(&mut self.tasks.last.1);
         if !text.is_empty() {
-            let _ = if self.exit.1 { self.print(&text, true) } else { self.print_error(&text) };
+            let _ = if self.tasks.exit.1 { self.print(&text, true) } else { self.print_error(&text) };
         }
-        Some(self.exit.0 as i32)
+        Some(self.tasks.exit.0 as i32)
     }
 
-    /// Muestra lo pendiente. `false` si no se pudo escribir.
     /// Como en el ejecutable: el programa acaba aquí.
     fn out_of_memory(&mut self) -> ! {
-        self.flush();
-        let _ = self.errors.write_all("fallo: no queda memoria\n".as_bytes());
-        let _ = self.errors.flush();
+        let mut out = hold(&self.world.output);
+        let _ = out.normal.flush();
+        let _ = out.errors.write_all("fallo: no queda memoria\n".as_bytes());
+        let _ = out.errors.flush();
         std::process::exit(101)
     }
-    pub fn flush(&mut self) -> bool {
-        self.output.flush().is_ok()
-    }
+    /// Muestra lo pendiente. `false` si no se pudo escribir.
+    pub fn flush(&mut self) -> bool { self.world.flush() }
 
-    /// Guarda algo abierto y da su número: su sitio más uno.
-    fn keep(&mut self, what: Open) -> i64 {
-        let slot = self.open.iter().position(Option::is_none).unwrap_or(self.open.len());
-        if slot == self.open.len() { self.open.push(None); }
-        self.open[slot] = Some(what);
-        slot as i64 + 1
-    }
-    fn opened(&mut self, id: i64) -> Option<&mut Open> { self.open.get_mut(usize::try_from(id).ok()?.checked_sub(1)?)?.as_mut() }
-    fn close(&mut self, id: i64) {
-        if let Some(slot) = usize::try_from(id).ok().and_then(|id| id.checked_sub(1)).and_then(|at| self.open.get_mut(at)) { *slot = None; }
-    }
     /// Escribe desde `from` lo que el sistema admita de una vez: cuántos bytes, o el fallo.
     fn put(&mut self, id: i64, bytes: &[u8], from: i64) -> Ext {
-        let Some(Open::File(f)) = self.opened(id) else { return Ext::Int(code::CLOSED) };
+        let Some(open) = self.world.open.get(id) else { return Ext::Int(code::CLOSED) };
+        let Open::File(f) = &mut *hold(&open) else { return Ext::Int(code::CLOSED) };
         let Some(rest) = usize::try_from(from).ok().and_then(|from| bytes.get(from..)).filter(|r| !r.is_empty()) else { return Ext::Int(0) };
         Ext::Int(match again(|| f.write(rest)) { Ok(0) => code::DISK_FULL, Ok(put) => put as i64, Err(e) => failure(&e) })
     }

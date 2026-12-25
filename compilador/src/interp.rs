@@ -7,12 +7,14 @@ use std::cell::{Cell, UnsafeCell};
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::fmt::Write;
-use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering::{Relaxed, Release, SeqCst}, fence};
 
 use crate::ir::*;
 use crate::raw::Block;
+use crate::tasks::Failure;
 use crate::rt::{self, Ext, Host};
+use crate::share::{self, Rc};
 
 mod quick;
 
@@ -22,9 +24,11 @@ pub static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 /// Llamadas anidadas antes de dar la pila por agotada.
 const MAX_FRAMES: usize = 1_000_000;
 const CHUNK: usize = 1 << 14;
+/// La pila de cada hilo de más, como en un ejecutable.
+const STACK: usize = 256 << 20;
 
 #[derive(Default)]
-enum V {
+pub(crate) enum V {
     /// Vacío: sin iniciar, movido o soltado.
     #[default]
     Nil,
@@ -54,28 +58,29 @@ enum V {
 
 /// Las cuentas de una región. Los valores viven aparte, pero lo que cabe es lo mismo que en un
 /// ejecutable: mismos tamaños y mismo reparto (`nx_region_room` en `nx_core.h`).
-struct Book { cap: u64, used: Cell<u64> }
-struct Room { book: Rc<Book>, at: u64, room: i64 }
+pub(crate) struct Book { cap: u64, used: AtomicU64 }
+pub(crate) struct Room { book: Rc<Book>, at: u64, room: i64 }
 impl Room {
     fn find(&mut self, len: i64, extra: i64, each: u64) -> bool {
         if self.room - len >= extra { return true; }
         let Some(least) = len.checked_add(extra) else { return false };
         let old = (self.room as u64 * each).next_multiple_of(16);
-        let last = old > 0 && self.at + old == self.book.used.get();
-        let at = if last { self.at } else { self.book.used.get() };
-        for want in [least.max(4).max(self.room.saturating_mul(2)), least] {
-            let Some(bytes) = (want as u64).checked_mul(each).filter(|b| at <= self.book.cap && *b <= self.book.cap - at) else { continue };
+        // Dos hilos pueden pedir a la vez, cada uno para su lista: si otro se adelanta, se vuelve a mirar.
+        loop {
+            let used = self.book.used.load(Relaxed);
+            let at = if old > 0 && self.at + old == used { self.at } else { used };
+            let fits = [least.max(4).max(self.room.saturating_mul(2)), least].into_iter().find_map(|want| Some((want, (want as u64).checked_mul(each).filter(|b| at <= self.book.cap && *b <= self.book.cap - at)?)));
+            let Some((want, bytes)) = fits else { return false };
+            if self.book.used.compare_exchange(used, at + bytes.next_multiple_of(16), Relaxed, Relaxed).is_err() { continue; }
             (self.at, self.room) = (at, want);
-            self.book.used.set(at + bytes.next_multiple_of(16));
             return true;
         }
-        false
     }
 }
-impl Book { fn left(&self) -> u64 { self.cap.saturating_sub(self.used.get()) } }
+impl Book { fn left(&self) -> u64 { self.cap.saturating_sub(self.used.load(Relaxed)) } }
 
 /// `busy`: su código está en marcha, así que sus locales no casan con `pc`.
-struct GenFrame { func: F, pc: usize, done: bool, busy: bool, locals: Box<[V]> }
+pub(crate) struct GenFrame { func: F, pc: usize, done: bool, busy: bool, locals: Box<[V]> }
 
 struct Frame { func: F, pc: usize, locals: *mut V, dest: *mut V, gen_: *mut GenFrame, chunk: usize, top: usize }
 
@@ -83,6 +88,28 @@ struct Frame { func: F, pc: usize, locals: *mut V, dest: *mut V, gen_: *mut GenF
 struct Fail { msg: String, /** Se acabó el trabajo permitido, no es culpa del programa. */ limit: bool }
 type R<X> = Result<X, Box<Fail>>;
 fn fail<X>(msg: impl Into<String>) -> R<X> { Err(Box::new(Fail { msg: msg.into(), limit: false })) }
+
+/// Hasta dónde puede llegar una ejecución.
+#[derive(Clone, Copy)]
+struct Limits {
+    /// Trabajo que queda: saltos, llamadas y memoria movida. Sin límite al ejecutar.
+    fuel: u64,
+    frames: usize,
+    /// El proceso es de este programa: si falla, acaba.
+    alone: bool,
+}
+/// Lo que comparten los hilos de un programa. Lo que hay en `kept` lo puede estar mirando otro cuando acaba el hilo que lo hizo.
+#[derive(Default)]
+struct Shared {
+    /// Los bloques que nadie tiene.
+    loose: Mutex<crate::raw::Loose<V>>,
+    kept: Mutex<Vec<HashMap<F, Box<V>>>>,
+}
+/// Un trabajo que cambia de hilo.
+struct Moved<X>(X);
+// SAFETY: quien lo manda deja de usarlo. Qué valores pueden ir a otro hilo lo decide `Lower::can_leave`, y sus cuentas son atómicas.
+unsafe impl<X> Send for Moved<X> {}
+impl<X> Moved<X> { fn open(self) -> X { self.0 } }
 
 struct Machine<'p, 'h> {
     p: &'p Program,
@@ -97,19 +124,18 @@ struct Machine<'p, 'h> {
     chunks: Vec<Box<[V]>>,
     chunk: usize,
     top: usize,
-    /// Trabajo que queda: saltos, llamadas y memoria movida. Sin límite al ejecutar.
     fuel: u64,
     frames: usize,
+    limits: Limits,
+    /// Con varios hilos: si alguno ha fallado, los demás lo dejan.
+    halt: Option<Arc<crate::tasks::Homes>>,
     /// La sesión de consola se paró en un `Yield`: el tipo de lo que entregó.
     paused: Option<T>,
-    /// El trabajo de cada tarea que no está avanzando.
-    tasks: HashMap<i64, V>,
     /// Donde va el resultado de lo que no da nada.
     sink: Box<V>,
     /// Las funciones de la biblioteca que aquí tienen un atajo (`quick.rs`).
     quick: Vec<Option<quick::Quick>>,
-    /// Los bloques que nadie tiene.
-    loose: std::cell::RefCell<crate::raw::Loose<V>>,
+    shared: Arc<Shared>,
 }
 
 /// Valor ya calculado.
@@ -124,12 +150,7 @@ const CONST_PARTS: usize = 200_000;
 /// Llama a `f`, sin parámetros ni efectos, con un límite de trabajo.
 pub fn evaluate(p: &Program, f: F) -> Result<Lit, Failed> {
     let mut host = Host::with_streams(Box::new(std::io::empty()), Box::new(std::io::sink()), Box::new(std::io::sink()), vec![]);
-    let mut m = Machine {
-        p,
-        drops: (0..p.types.len()).map(|t| p.needs_drop(t as T)).collect(),
-        resources: false,
-        host: &mut host, strings: HashMap::new(), fixed: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: CONST_FUEL, frames: CONST_FRAMES, paused: None, tasks: HashMap::new(), sink: Box::new(V::Nil), quick: vec![], loose: Default::default(),
-    };
+    let mut m = Machine::new(p, &mut host, Limits { fuel: CONST_FUEL, frames: CONST_FRAMES, alone: false }, Arc::default());
     let (mut result, mut at) = (V::Nil, Loc::default());
     let r = m.execute(f, &mut result, &mut at, &mut vec![]);
     if r.is_err() { std::mem::forget(std::mem::take(&mut m.chunks)); }
@@ -147,24 +168,52 @@ fn blamed(p: &Program, at: Loc, stack: &[Frame]) -> Loc {
     callers.copied().find(|l| !inside(l)).unwrap_or(at)
 }
 
+fn said(p: &Program, f: &Failure) -> String {
+    let (name, text) = &p.files[f.at.file as usize];
+    let (line, column, _) = crate::diag::position(text, f.at.start);
+    format!("fallo: {} en {name}:{line}:{column}", f.msg)
+}
+
+/// Lo que hace un hilo que no es el del programa: `work`, el reparto que le toca.
+fn work(p: &Program, mut host: Host, mut work: V, limits: Limits, shared: Arc<Shared>) {
+    let mut m = Machine::new(p, &mut host, limits, shared);
+    m.host.tasks.open();
+    let V::Gen(g) = &mut work else { unreachable!("trabajo de un hilo") };
+    let (mut result, mut at, mut stack) = (V::Nil, Loc::default(), vec![]);
+    let f = Frame { func: g.func, pc: g.pc, locals: g.locals.as_mut_ptr(), dest: &mut result, gen_: &mut **g, chunk: 0, top: 0 };
+    if let Err(e) = m.go(f, &mut at, &mut stack) {
+        let f = Failure { msg: e.msg, at: blamed(p, at, &stack) };
+        // Lo que queda a medias puede apuntarse entre sí: no se recorre.
+        std::mem::forget((std::mem::take(&mut m.chunks), std::mem::take(&mut m.fixed), work));
+        let text = said(p, &f);
+        let homes = m.host.tasks.homes().clone();
+        if homes.fail(f) && limits.alone {
+            m.host.close_all();
+            let _ = m.host.print_error(&text);
+            std::process::exit(101);
+        }
+        m.host.tasks.leave();
+        return;
+    }
+    m.host.tasks.close();
+    let fixed = std::mem::take(&mut m.fixed);
+    m.shared.kept.lock().unwrap().push(fixed);
+}
+
 /// Ejecuta el programa y devuelve su código de salida.
 pub fn run(p: &Program, host: &mut Host) -> i32 {
-    let mut m = Machine {
-        p,
-        drops: (0..p.types.len()).map(|t| p.needs_drop(t as T)).collect(),
-        resources: p.types.iter().any(|t| matches!(t, TyDef::Resource(_))),
-        host, strings: HashMap::new(), fixed: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: u64::MAX, frames: MAX_FRAMES, paused: None, tasks: HashMap::new(), sink: Box::new(V::Nil), quick: quick::find(p), loose: Default::default(),
-    };
+    let alone = host.system;
+    let mut m = Machine::new(p, host, Limits { fuel: u64::MAX, frames: MAX_FRAMES, alone }, Arc::default());
     let (mut result, mut at) = (V::Nil, Loc::default());
     let mut stack = vec![];
     let outcome = m.execute(p.main, &mut result, &mut at, &mut stack);
-    if outcome.is_err() { at = blamed(p, at, &stack); }
     let code = match outcome {
         Err(error) => {
-            let (name, text) = &p.files[at.file as usize];
-            let (line, column, _) = crate::diag::position(text, at.start);
+            let f = m.failed(*error, blamed(p, at, &stack));
             m.host.close_all();
-            let _ = m.host.print_error(&format!("fallo: {} en {name}:{line}:{column}", error.msg));
+            let _ = m.host.print_error(&said(p, &f));
+            // Los demás hilos siguen con lo suyo, y nadie los va a esperar.
+            if m.halt.is_some() && alone { m.host.flush(); std::process::exit(101); }
             101
         }
         Ok(()) => match (&result, &p.types[p.funcs[p.main as usize].ret as usize]) {
@@ -223,12 +272,7 @@ pub enum Outcome {
 pub fn resume(p: &Program, host: &mut Host, slots: &mut Slots, vars: &[L], keep: usize, pc: usize, risky: &dyn Fn(T) -> bool) -> Outcome {
     slots.grow(vars.len());
     let main = &p.funcs[p.main as usize];
-    let mut m = Machine {
-        p,
-        drops: (0..p.types.len()).map(|t| p.needs_drop(t as T)).collect(),
-        resources: p.types.iter().any(|t| matches!(t, TyDef::Resource(_))),
-        host, strings: HashMap::new(), fixed: HashMap::new(), chunks: vec![], chunk: 0, top: 0, fuel: u64::MAX - 1, frames: MAX_FRAMES, paused: None, tasks: HashMap::new(), sink: Box::new(V::Nil), quick: quick::find(p), loose: Default::default(),
-    };
+    let mut m = Machine::new(p, host, Limits { fuel: u64::MAX - 1, frames: MAX_FRAMES, alone: false }, Arc::default());
     for (l, slot) in vars.iter().zip(&slots.0) {
         let t = main.locals[*l as usize].ty;
         // Cada programa numera sus funciones a su manera: un generador vivo sigue con la suya.
@@ -242,8 +286,9 @@ pub fn resume(p: &Program, host: &mut Host, slots: &mut Slots, vars: &[L], keep:
     // Lo que ya faltaba, entero o por campos, porque se movió antes.
     let gone: Vec<Vec<Vec<usize>>> = slots.0.iter().map(|s| { let mut out = vec![]; gaps(unsafe { &**s }, &mut vec![], &mut out); out }).collect();
     let mut stack = vec![];
-    let r = m.go(f, &mut at, &mut stack);
-    if r.is_err() { at = blamed(p, at, &stack); }
+    let r = m.go(f, &mut at, &mut stack).map_err(|e| { let f = m.failed(*e, blamed(p, at, &stack)); at = f.at; f });
+    // Si la entrada acaba con un `?` dentro de un trabajo, no queda nadie que lo siga.
+    if m.paused.is_some() { m.host.tasks.abandon(); }
     // Una vista de una lista constante puede seguir en una variable.
     std::mem::forget(std::mem::take(&mut m.fixed));
     let error = match (&r, m.paused) {
@@ -268,7 +313,7 @@ pub fn resume(p: &Program, host: &mut Host, slots: &mut Slots, vars: &[L], keep:
     m.host.close_except(&open);
     slots.shrink(keep);
     match (r, error) {
-        (Err(e), _) => Outcome::Fault { text: e.msg, at, lost },
+        (Err(f), _) => Outcome::Fault { text: f.msg, at, lost },
         (_, text) => Outcome::Error { text: text.unwrap_or_default(), lost },
     }
 }
@@ -282,7 +327,42 @@ fn gaps(v: &V, path: &mut Vec<usize>, out: &mut Vec<Vec<usize>>) {
     }
 }
 
-impl<'p> Machine<'p, '_> {
+impl<'p, 'h> Machine<'p, 'h> {
+    fn new(p: &'p Program, host: &'h mut Host, limits: Limits, shared: Arc<Shared>) -> Self {
+        if p.threads { share::many(); }
+        Machine {
+            p,
+            drops: (0..p.types.len()).map(|t| p.needs_drop(t as T)).collect(),
+            resources: p.types.iter().any(|t| matches!(t, TyDef::Resource(_))),
+            halt: p.threads.then(|| host.tasks.homes().clone()),
+            host, limits, fuel: limits.fuel, frames: limits.frames, shared,
+            strings: HashMap::new(), fixed: HashMap::new(), chunks: vec![], chunk: 0, top: 0, paused: None, sink: Box::new(V::Nil),
+            quick: if limits.frames == MAX_FRAMES { quick::find(p) } else { vec![] },
+        }
+    }
+    /// El programa ha fallado aquí; o antes en otro hilo, y entonces vale lo de allí.
+    fn failed(&mut self, e: Fail, at: Loc) -> Failure {
+        let here = Failure { msg: e.msg, at };
+        let Some(homes) = &self.halt else { return here };
+        if self.limits.alone {
+            // Quien falla el primero lo dice y acaba con el proceso.
+            if !homes.fail(Failure { msg: String::new(), at }) { loop { std::thread::park(); } }
+            return here;
+        }
+        self.host.tasks.abandon().unwrap_or(here)
+    }
+    /// Otro hilo para este programa.
+    fn hire(&mut self, id: i64) {
+        // SAFETY: quien ejecuta el programa espera a sus hilos antes de devolver el control: al acabar el último `task.Run`
+        // (`Tasks::retire`) o al fallar (`Tasks::abandon`). El programa sigue ahí hasta entonces.
+        let p: &'static Program = unsafe { std::mem::transmute::<&Program, &'static Program>(self.p) };
+        let (mut host, limits, shared) = (self.host.child(0), self.limits, self.shared.clone());
+        self.host.tasks.hire(id, |home, job| {
+            host.tasks.home = home;
+            let all = Moved((host, job, shared));
+            std::thread::Builder::new().stack_size(STACK).spawn(move || { let (host, job, shared) = all.open(); work(p, host, job, limits, shared) })
+        });
+    }
     /// Las partes de un valor con su tipo. Lo que una closure presta es de otro.
     fn parts(&self, t: T, v: &mut V, f: &mut dyn FnMut(T, &mut V)) {
         match (v, self.def(t)) {
@@ -419,6 +499,9 @@ impl<'p> Machine<'p, '_> {
     fn go(&mut self, mut f: Frame, at: &mut Loc, stack: &mut Vec<Frame>) -> R<()> {
         let mut func = &self.p.funcs[f.func as usize];
         let limited = self.fuel != u64::MAX;
+        let homes = self.halt.clone();
+        // Donde un bucle o una llamada pasa siempre.
+        macro_rules! watch { () => { if let Some(h) = &homes && h.halted().load(Relaxed) { return fail("otro hilo ha fallado"); } } }
         // SAFETY (en todo el bucle): `f.locals` apunta a los locales vivos de esta llamada,
         // que no se mueven mientras exista, y la IR garantiza que las referencias apuntan
         // a lugares vivos y que ningún destino coincide con un lugar leído a la vez.
@@ -469,7 +552,7 @@ impl<'p> Machine<'p, '_> {
                     let t = self.opnd_type(func, o);
                     let cap = int(&self.val(&f, func, o, t));
                     if cap < 0 { return fail(format!("una región no puede tener {cap} bytes")); }
-                    set!(d, V::Q(Rc::new(Book { cap: cap as u64, used: Cell::new(0) })))
+                    set!(d, V::Q(Rc::new(Book { cap: cap as u64, used: AtomicU64::new(0) })))
                 }
                 Inst::MakeRegional(d, p) => {
                     let V::Q(book) = at!(p) else { unreachable!("región") };
@@ -492,20 +575,28 @@ impl<'p> Machine<'p, '_> {
                         set!(d, V::I(match op { RawOp::Size => size, RawOp::Align => align, RawOp::Offset(i) => offset(&self.p.types, t, *i), _ => unreachable!() } as i64));
                         continue;
                     }
+                    if *op == RawOp::Fence { fence(SeqCst); }
                     let Some(p) = p else { set!(d, if *op == RawOp::Empty { V::M(Box::default()) } else { V::I(0) }); continue };
                     let (place, t) = self.place(&f, func, p)?;
                     if let TyDef::Int(_) = self.def(t) {
                         let mut arg = |i: usize| self.val(&f, func, &v[i], t);
-                        let old = int(unsafe { &*place });
-                        let new = match op {
-                            RawOp::AtomLoad => None,
-                            RawOp::AtomStore => Some(arg(0)),
-                            RawOp::AtomCas => (int(&arg(0)) == old).then(|| arg(1)),
-                            RawOp::AtomAdd | RawOp::AtomSub => { let x = arg(0); Some(self.binary(if *op == RawOp::AtomAdd { Bin::Add } else { Bin::Sub }, V::I(old), x, t)?) }
+                        let (x, y) = (if v.is_empty() { V::I(0) } else { arg(0) }, if v.len() > 1 { arg(1) } else { V::I(0) });
+                        let atom = atom(unsafe { &mut *place });
+                        let old = match op {
+                            RawOp::AtomLoad => atom.load(SeqCst),
+                            RawOp::AtomStore => { atom.store(int(&x), SeqCst); 0 }
+                            RawOp::AtomCas => atom.compare_exchange(int(&x), int(&y), SeqCst, SeqCst).unwrap_or_else(|now| now),
+                            RawOp::AtomAdd | RawOp::AtomSub => {
+                                let by = if *op == RawOp::AtomAdd { Bin::Add } else { Bin::Sub };
+                                let mut old = atom.load(SeqCst);
+                                loop {
+                                    let new = int(&self.binary(by, V::I(old), clone(&x), t)?);
+                                    match atom.compare_exchange_weak(old, new, SeqCst, SeqCst) { Ok(_) => break old, Err(now) => old = now }
+                                }
+                            }
                             _ => unreachable!("atómico"),
                         };
-                        if let Some(x) = new { unsafe { *place = x } }
-                        set!(d, V::I(if *op == RawOp::AtomStore { 0 } else { old }));
+                        set!(d, V::I(old));
                         continue;
                     }
                     let TyDef::Raw(e) = self.def(t) else { unreachable!("bloque") };
@@ -630,7 +721,7 @@ impl<'p> Machine<'p, '_> {
                     for (i, a) in args.iter().enumerate() { locals[i] = self.arg(&f, func, a, target.locals[i].ty)?; }
                     set!(d, V::Gen(Box::new(GenFrame { func: *body, pc: 0, done: false, busy: false, locals })))
                 }
-                Inst::MakeFuture(d, body, args) => {
+                Inst::MakeFuture(d, body, args, _) => {
                     let target = &self.p.funcs[*body as usize];
                     let mut locals: Box<[V]> = target.locals.iter().map(|_| V::Nil).collect();
                     for (i, a) in args.iter().enumerate() { locals[i] = self.arg(&f, func, a, target.locals[i].ty)?; }
@@ -657,19 +748,26 @@ impl<'p> Machine<'p, '_> {
                     let id = int(&self.val(&f, func, id, 0));
                     let t = self.opnd_type(func, o);
                     let v = self.val(&f, func, o, t);
-                    self.tasks.insert(id, v);
+                    self.host.tasks.keep(id, v);
                 }
                 Inst::Fetch(d, id) => {
                     let id = int(&self.val(&f, func, id, 0));
-                    let v = self.tasks.remove(&id).unwrap_or(V::Nil);
+                    let v = self.host.tasks.fetch(id).unwrap_or(V::Nil);
                     set!(d, v)
                 }
                 Inst::Runs(..) => {}
                 Inst::Lock(d, p) => {
                     let V::C(x) = at!(p) else { unreachable!("Lock") };
                     let V::G(parts) = (unsafe { &mut *x.get() }) else { unreachable!("Lock") };
-                    if int(&parts[1]) != 0 { return fail("este `Mutex` ya está abierto aquí"); }
-                    parts[1] = V::I(1);
+                    let (door, me) = (atom(&mut parts[1]), self.host.tasks.home() + 1);
+                    let mut turns = 0;
+                    // Con varios hilos puede tenerlo otro: es un momento, porque nadie espera con uno abierto.
+                    while let Err(who) = door.compare_exchange(0, me, SeqCst, SeqCst) {
+                        if who == me { return fail("este `Mutex` ya está abierto aquí"); }
+                        watch!();
+                        turns += 1;
+                        if turns > 100 { std::thread::yield_now(); } else { std::hint::spin_loop(); }
+                    }
                     let v = V::C(x.clone());
                     set!(d, v)
                 }
@@ -700,6 +798,7 @@ impl<'p> Machine<'p, '_> {
                         if let Some(v) = unsafe { quick::call(q, a.as_ref(), b.as_ref(), c.as_ref()) } { set!(d, v); continue; }
                     }
                     if limited { self.burn(1)?; }
+                    watch!();
                     if stack.len() >= self.frames {
                         *at = self.p.funcs[*callee as usize].locs.first().copied().unwrap_or_default();
                         return self.too_deep();
@@ -747,6 +846,7 @@ impl<'p> Machine<'p, '_> {
                         };
                         self.burn(1 + n / 16)?;
                     }
+                    if name == "task_hire" && let Ext::Int(id) = list[0] { self.hire(id); }
                     let call = rt::lookup(name).unwrap_or_else(|| panic!("falta la externa {name}"));
                     let r = call(&mut list, self.host);
                     for (i, place, t) in back {
@@ -820,7 +920,7 @@ impl<'p> Machine<'p, '_> {
                         v => { let mut s = String::new(); self.format(t, v, &mut s); let _ = self.host.print(&s, true); }
                     }
                 }
-                Inst::Jump(to) => { if limited { self.burn(1)?; } f.pc = *to as usize }
+                Inst::Jump(to) => { if limited { self.burn(1)?; } watch!(); f.pc = *to as usize }
                 Inst::Br(c, yes, no) => {
                     let c = match c { Opnd::Local(x) => int(unsafe { &*l(x) }) != 0, Opnd::Const(c) => matches!(c, Const::Bool(true)) };
                     f.pc = if c { *yes } else { *no } as usize;
@@ -959,6 +1059,7 @@ impl<'p> Machine<'p, '_> {
         Ok((at, t))
     }
 
+    fn loose(&self) -> std::sync::MutexGuard<'_, crate::raw::Loose<V>> { self.shared.loose.lock().unwrap_or_else(std::sync::PoisonError::into_inner) }
     /// Una operación con un bloque. `true`: el bloque ya no existe.
     fn raw(&self, op: RawOp, b: &mut Block<V>, ops: Vec<V>, e: T) -> R<(V, bool)> {
         let mut ops = ops.into_iter();
@@ -976,11 +1077,11 @@ impl<'p> Machine<'p, '_> {
             RawOp::Span => { let (a, z) = (n(), n()); if let Err(m) = b.span(a, z) { return fail(m); } V::I(0) }
             RawOp::Source => V::I(b.source),
             RawOp::Mark => { let k = n(); if b.cap > 0 { b.source = k; } V::I(0) }
-            RawOp::Disown => V::I(self.loose.borrow_mut().add(b)),
-            RawOp::Age => V::I(self.loose.borrow().age(n())),
-            RawOp::Adopt => { let (i, age) = (n(), n()); if let Err(m) = self.loose.borrow_mut().adopt(b, i, age) { return fail(m); } V::I(0) }
-            RawOp::Lend(edit) => { let (i, age) = (n(), n()); if let Err(m) = self.loose.borrow_mut().lend(b, i, age, edit) { return fail(m); } V::I(0) }
-            RawOp::Return(edit) => { let i = n(); self.loose.borrow_mut().back(b, i, edit); V::I(0) }
+            RawOp::Disown => V::I(self.loose().add(b)),
+            RawOp::Age => V::I(self.loose().age(n())),
+            RawOp::Adopt => { let (i, age) = (n(), n()); if let Err(m) = self.loose().adopt(b, i, age) { return fail(m); } V::I(0) }
+            RawOp::Lend(edit) => { let (i, age) = (n(), n()); if let Err(m) = self.loose().lend(b, i, age, edit) { return fail(m); } V::I(0) }
+            RawOp::Return(edit) => { let i = n(); self.loose().back(b, i, edit); V::I(0) }
             _ => unreachable!("sin bloque"),
         }, false))
     }
@@ -1187,7 +1288,7 @@ impl<'p> Machine<'p, '_> {
             (V::A(items), TyDef::List(e) | TyDef::Array(e, _)) => for v in items.into_iter().rev() { self.drop(v, *e); },
             (V::M(mut b), TyDef::Raw(e)) => for v in b.each().rev() { self.drop(std::mem::take(v), *e); },
             (V::C(x), TyDef::Common(e)) => if let Some(x) = Rc::into_inner(x) && let V::G(parts) = x.into_inner() { for v in parts.into_iter().take(1) { self.drop(v, *e); } },
-            (V::C(x), TyDef::Held(_)) => if let V::G(parts) = unsafe { &mut *x.get() } { parts[1] = V::I(0); },
+            (V::C(x), TyDef::Held(_)) => if let V::G(parts) = unsafe { &mut *x.get() } { atom(&mut parts[1]).store(0, Release); },
             (V::C(x), TyDef::Shared(e)) => if let Some(x) = Rc::into_inner(x) { self.drop(x.into_inner(), *e); },
             (V::G(items), TyDef::Regional(a)) => if let Some(v) = items.into_iter().next() { self.drop(v, *a); },
             (V::G(items), TyDef::Struct { .. } | TyDef::Closure { .. }) => {
@@ -1278,6 +1379,12 @@ fn shared(x: &UnsafeCell<V>) -> &V { unsafe { &*x.get() } }
 #[inline(always)]
 fn int(v: &V) -> i64 { match v { V::I(x) => *x, _ => unreachable!("entero") } }
 fn text(v: &V) -> &str { match v { V::S(s) => s, _ => unreachable!("texto") } }
+/// Un entero que pueden tocar varios hilos.
+fn atom(v: &mut V) -> &AtomicI64 {
+    let V::I(x) = v else { unreachable!("atómico") };
+    // SAFETY: es un entero alineado, y mientras se comparte solo se toca así.
+    unsafe { AtomicI64::from_ptr(x) }
+}
 fn truth(b: bool) -> V { V::I(i64::from(b)) }
 /// Las operaciones que dan la vuelta, y las que dicen si haría falta.
 fn modular(op: Bin, k: IntKind, a: i64, b: i64) -> Option<V> {

@@ -3,7 +3,7 @@
 //! da `None` y se interpreta la función. `tests/biblioteca.rs` y `tests/comparar.rs` comprueban que los dos motores dicen lo mismo.
 use super::V;
 use crate::ir::Program;
-use std::rc::Rc;
+use crate::share::Rc;
 
 #[derive(Clone, Copy)]
 pub enum Quick { ScalarLen, IsAt, Find, FindLast, StartsWith, EndsWith, Replace, Upper, Lower, Trim, TrimStart, TrimEnd, Words, Split, Lines, ReadI64 }

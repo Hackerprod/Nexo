@@ -4,7 +4,7 @@ use nexo::rt::{self, Ext, Host};
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::rc::Rc;
+use nexo::share::Rc;
 use std::sync::OnceLock;
 
 fn hex(text: &str) -> String {
@@ -508,11 +508,11 @@ fn console_matches() {
     input.extend("ñ".repeat(70_000).as_bytes());
     input.extend(b"\nsin salto final");
     let args = ["eco", "año 🙂", "", "con \"comillas\" y \\"];
-    let shown = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
-    struct Shared(Rc<std::cell::RefCell<Vec<u8>>>);
+    let shown = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    struct Shared(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
     impl Write for Shared {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            self.0.borrow_mut().write(bytes)
+            self.0.lock().unwrap().write(bytes)
         }
         fn flush(&mut self) -> std::io::Result<()> {
             Ok(())
@@ -539,7 +539,7 @@ fn console_matches() {
             break;
         }
     }
-    assert_eq!(native(&args, &input), String::from_utf8(shown.borrow().clone()).unwrap());
+    assert_eq!(native(&args, &input), String::from_utf8(shown.lock().unwrap().clone()).unwrap());
 }
 
 /// `std.math`: los mismos bits en todas partes, y a un paso como mucho de la biblioteca del sistema.

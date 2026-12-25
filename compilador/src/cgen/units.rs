@@ -98,7 +98,7 @@ fn homes(p: &Program) -> Vec<u32> {
     while let Some(f) = todo.pop_front() {
         let made = |l: L| match p.types[p.funcs[f].locals[l as usize].ty as usize] { TyDef::Gen { func, .. } | TyDef::Closure { func, .. } => Some(func), _ => None };
         for i in &p.funcs[f].code {
-            let to = match i { Inst::Call(_, g, _) | Inst::MakeFuture(_, g, _) => Some(*g), Inst::MakeGen(l, _) | Inst::MakeClosure(l, _) => made(*l), _ => None };
+            let to = match i { Inst::Call(_, g, _) | Inst::MakeFuture(_, g, ..) => Some(*g), Inst::MakeGen(l, _) | Inst::MakeClosure(l, _) => made(*l), _ => None };
             if let Some(g) = to && homes[g as usize].is_none() { homes[g as usize] = homes[f]; todo.push_back(g as usize); }
         }
     }

@@ -342,6 +342,8 @@ pub struct TyEnv<'a> { pub module: usize, pub names: &'a [(String, T)] }
 
 /// Lo de `std.task` que se ve sin importarlo. Con solo nombrarlo se carga.
 const TASK_NAMES: &[&str] = &["TaskHandle", "TaskOutcome"];
+/// ¿Usa tareas? Entonces lleva `std.task`, lo importe o no.
+fn names_tasks(toks: &[crate::lex::Token]) -> bool { toks.iter().any(|t| match &t.tok { crate::lex::Tok::Kw(k) => *k == "async", crate::lex::Tok::Name(n) => TASK_NAMES.contains(&n.as_str()), _ => false }) }
 pub const PRELUDE: usize = 0;
 /// El archivo principal.
 pub const ROOT: usize = 1;
@@ -457,7 +459,7 @@ impl Checker {
         let types = self.lower_types();
         let c = self;
         let list: Vec<_> = c.consts.iter().filter_map(|k| Some(crate::constants::Pending { func: k.func?, name: k.name.clone(), file: c.modules[k.module].file, at: k.at, value: k.value.span })).collect();
-        let mut p = ir::Program { types, funcs: c.funcs.into_iter().map(Option::unwrap).collect(), main: main.unwrap_or(0), report, foreign: c.foreign, links: c.links, files: c.files };
+        let mut p = ir::Program { types, funcs: c.funcs.into_iter().map(Option::unwrap).collect(), main: main.unwrap_or(0), report, foreign: c.foreign, links: c.links, files: c.files, threads: c.threads };
         let bad = crate::constants::evaluate(&mut p, &list);
         if !bad.is_empty() { return Err((p.files, bad)); }
         Ok(p)
@@ -582,6 +584,10 @@ impl Checker {
         if self.errors.is_empty() { self.check_dyn_size(); }
         self.promise_traits();
         self.erase_regions();
+        if self.errors.is_empty() && self.funcs.iter().flatten().any(|f| f.task.is_some()) {
+            let types = self.lower_types();
+            crate::frames::settle(self, &types);
+        }
         Ok(())
     }
     /// Por qué una función no se puede ejecutar como prueba, si es así.
@@ -758,7 +764,7 @@ impl Checker {
         // Los errores de escritura salen todos, los de todos los módulos.
         match crate::lex::lex_all(file, src) {
             Ok(toks) => {
-                self.tasks |= toks.iter().any(|t| match &t.tok { crate::lex::Tok::Kw(k) => *k == "async", crate::lex::Tok::Name(n) => TASK_NAMES.contains(&n.as_str()), _ => false });
+                self.tasks |= names_tasks(&toks);
                 let (ds, bad, gaps) = crate::parse::parse_all(file, toks); self.errors.extend(bad); self.gaps.extend(gaps.into_iter().map(|g| (id, g))); decls.extend(ds.into_iter().map(|d| (id, d))); }
             Err(bad) => self.errors.extend(bad),
         }
@@ -773,7 +779,9 @@ impl Checker {
         let src = src.strip_prefix('\u{feff}').unwrap_or(src);
         self.files[file as usize].1 = src.to_owned();
         if src.len() > u32::MAX as usize / 2 { return Err(Diag::new(file, 0, 0, "NX-E0003", "entrada demasiado grande")); }
-        let e = crate::parse::parse_entry(file, crate::lex::lex(file, src)?)?;
+        let toks = crate::lex::lex(file, src)?;
+        self.tasks |= names_tasks(&toks);
+        let e = crate::parse::parse_entry(file, toks)?;
         self.modules[id].wrote = e.decls.iter().filter_map(|d| d.name().map(str::to_owned)).collect();
         Ok((id, e))
     }

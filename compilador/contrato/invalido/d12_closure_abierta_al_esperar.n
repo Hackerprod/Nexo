@@ -1,0 +1,5 @@
+// D12 A10. Una closure que cambia una variable de fuera no sigue abierta en un `await`.
+//! NX-E1204 `await task.Yield()`
+use std.task
+async fn A() { var n = 0; let sube = fn [edit n]() { n += 1; }; await task.Yield(); edit sube(); Print(n); }
+fn Main() { task.Run(A()); }

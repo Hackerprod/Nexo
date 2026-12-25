@@ -966,10 +966,13 @@ lista, el error señala esa función. Con `pub` delante, el contrato de `F` ser�
 `drop` soltarlo sin empezar.
 
 ```
-pub async fn Esperar(ms: view I64) with {create(no_io), resume(no_io), cancel(unrestricted), drop(unrestricted)} {
+pub async fn Esperar(ms: view I64) with {create(no_alloc), resume(no_io), cancel(unrestricted), drop(unrestricted)} {
     await task.Sleep(ms);
 }
 ```
+
+Prepararla no reserva memoria si se espera o se suelta en la misma función. Sí reserva quien la devuelve, la guarda dentro de otra cosa o la
+lanza con `Spawn`, y una que se llama a sí misma.
 
 ### Dónde reserva memoria cada función
 
@@ -1859,7 +1862,8 @@ que quedan se cancelan y se cierra lo suyo antes que lo de fuera: ninguna tarea 
 500)` da `Some(resultado)`, o lo cancela y da `None`.
 
 **Prestar.** Varias tareas pueden leer una variable declarada antes de la región; si una la recibe con `edit`, nadie más la
-toca hasta que la región acabe. Lo que tienen que cambiar varias va en un `Mutex`. Copiarlo da otra puerta al mismo valor:
+toca hasta que la región acabe, aunque ya se haya esperado esa tarea. Lo que tienen que cambiar varias va en un `Mutex`.
+Copiarlo da otra puerta al mismo valor:
 
 ```nexo
 use std.task;
@@ -2005,7 +2009,8 @@ fn Main() {
 - Repartir cuesta unas millonésimas de segundo por tarea: que cada una tenga bastante trabajo.
 - No pueden ir a otro hilo lo que da una librería de C, un `dyn`, un `Future` recibido ni las tareas de otra región. El
   compilador lo dice, con NX-E1109. Si tus funciones llaman a C, esa librería tiene que admitir varios hilos.
-- `nexo run` lo hace todo en uno. Para ir más rápido, `nexo build`.
+- `nexo run`, `nexo test` y un módulo de Python reparten igual que un ejecutable. En Python, lo que imprime o falla en otro hilo sale por
+  quien llamó.
 
 ## Memoria a mano
 

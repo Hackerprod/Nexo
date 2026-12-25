@@ -91,7 +91,7 @@ mod system {
     use super::*;
     use std::ffi::{c_char, c_int, c_long, c_uint, c_ulong};
     use std::ptr::null_mut;
-    use std::rc::Rc;
+    use std::sync::Arc;
 
     functions! { OpenSsl;
         TLS_client_method() -> P;
@@ -177,7 +177,7 @@ mod system {
 
     /// El certificado de un puerto y su clave. Lo comparten sus conexiones.
     #[derive(Clone)]
-    pub struct Keys(Rc<Context>);
+    pub struct Keys(Arc<Context>);
     impl Keys {
         pub fn new(certificates: &[u8], key: &[u8]) -> Result<Self, i64> {
             let f = &ssl()?.f;
@@ -185,7 +185,7 @@ mod system {
             // SAFETY: cada puntero lo da OpenSSL y se suelta una vez.
             unsafe {
                 (f.ERR_clear_error)();
-                let made = Self(Rc::new(Context(context(f, true))));
+                let made = Self(Arc::new(Context(context(f, true))));
                 let ctx = made.0.0;
                 for (i, der) in all.iter().enumerate() {
                     let x = (f.d2i_X509)(null_mut(), &mut der.as_ptr(), der.len() as c_long);

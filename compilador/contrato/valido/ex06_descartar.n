@@ -1,0 +1,33 @@
+// D15, EX06, copiado tal cual: un trabajo que no llega a empezar se suelta sin reservar nada, tampoco al prepararlo.
+
+pub async fn Trabajo() -> Result<I64, I64>
+    with {
+        create(no_alloc, no_block, no_suspend, no_io),
+        resume(no_alloc, no_block, no_suspend, no_io),
+        cancel(no_alloc, no_block, no_suspend, no_io),
+        drop(no_alloc, no_block, no_suspend, no_io)
+    } {
+    return Ok(7)
+}
+
+async fn Padre() -> Result<I64, I64> {
+    region grupo(capacity: 0, executor: local) {
+        let h = grupo.Spawn(Trabajo())
+        let outcome = await move h
+        return match move outcome {
+            Completed(move r) => { value: move r; },
+            Cancelled => { value: Err(9); }
+        }
+    }
+}
+
+fn Descartar(pendiente: move Future<Result<I64, I64>>) {
+    Drop(pendiente)
+    return
+}
+
+fn Main() -> Result<(), I64> {
+    let pendiente = Padre()
+    Descartar(move pendiente)
+    return Ok(())
+}

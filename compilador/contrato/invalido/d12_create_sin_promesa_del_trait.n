@@ -1,0 +1,7 @@
+// D12 §5. En una genérica cuenta lo que promete el trait de su trabajo `async`.
+//! NX-E0412 `no_alloc`
+use std.task
+trait Fuente { async fn Dame(self: view) -> I64; }
+impl Fuente for I64 { async fn Dame(self: view) -> I64 { return self; } }
+async fn Usa<F: Fuente>(f: view F) -> I64 with no_alloc { return await f.Dame(); }
+fn Main() { Print(task.Run(Usa(1))); }

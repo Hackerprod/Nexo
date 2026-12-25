@@ -237,7 +237,7 @@ impl Lower<'_> {
         }
         args.extend(given);
         let r = w.tmp(ret);
-        w.emit(Inst::MakeFuture(r, job, args));
+        w.emit(Inst::MakeFuture(r, job, args, None));
         w.emit(Inst::Ret(Opnd::Local(r)));
         let f = Func { name: format!("closure#{id}"), params: params.len() as u32 + 1, ret, locals: w.locals, code: w.code, locs: w.locs, generator: None, task: None };
         if self.env.open { let mut d = Draft::default(); crate::own::own_effects(self.c, &f, &mut d); self.c.drafts.insert(Node::Closure(id), d); }

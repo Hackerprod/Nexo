@@ -488,9 +488,10 @@ impl Pass<'_> {
     /// `l` se queda además con esto. `through`: también lo que `l` puede cambiar.
     fn gain(&mut self, s: &mut State, l: L, more: &Set, pc: usize, through: bool) {
         if more.is_empty() { return; }
-        let (mut todo, mut seen) = (vec![l], HashSet::new());
+        let (root, mut todo, mut seen) = (l, vec![l], HashSet::new());
         while let Some(l) = todo.pop() {
-            if !seen.insert(l) { continue; }
+            // En una lista de números no cabe nada prestado, la cambie quien la cambie.
+            if !seen.insert(l) || l != root && !self.holds[l as usize] { continue; }
             if through { todo.extend(self.of(s, l).iter().filter_map(|k| match &self.loans[*k as usize] { Loan { what: What::Place(b, _), excl: true, .. } => Some(*b), _ => None })); }
             for k in more {
                 // A sí mismo no se tiene prestado.
@@ -581,7 +582,7 @@ impl Pass<'_> {
                 if path.is_empty() { s.remove(&b); }
                 self.set(s, *l, v);
             }
-            Call(l, _, a) | CallExt(l, _, a) | CallC(l, _, a) | MakeFuture(l, _, a) | MakeGen(l, a) => {
+            Call(l, _, a) | CallExt(l, _, a) | CallC(l, _, a) | MakeFuture(l, _, a, _) | MakeGen(l, a) => {
                 let mut all = Set::new();
                 for o in sent.flow.from.iter().flatten() { if let Some(a) = a.get(o.who as usize) { all.extend(self.taken(s, a, mode(o.who as usize), o.deep)); } }
                 let t = self.ty(*l);
@@ -648,7 +649,7 @@ impl Pass<'_> {
                 }
                 return;
             }
-            Call(_, _, a) | CallExt(_, _, a) | CallC(_, _, a) | MakeFuture(_, _, a) | MakeClosure(_, a) | MakeGen(_, a) => for (k, a) in a.iter().enumerate() {
+            Call(_, _, a) | CallExt(_, _, a) | CallC(_, _, a) | MakeFuture(_, _, a, _) | MakeClosure(_, a) | MakeGen(_, a) => for (k, a) in a.iter().enumerate() {
                 match a { Arg::Ref(p) => list.push((p.clone(), sent.and_then(|s| s.modes.get(k)) == Some(&Mode::Edit))), Arg::Val(Opnd::Local(l)) => list.push((Place::local(*l), false)), Arg::Val(_) => {} }
             },
             _ => {
@@ -798,7 +799,7 @@ impl Pass<'_> {
 fn add(v: &mut Vec<Origin>, o: Origin) {
     match v.iter_mut().find(|x| x.who == o.who) { Some(x) => x.deep |= o.deep, None => v.push(o) }
 }
-fn args_of(i: &Inst) -> &[Arg] { match i { Inst::Call(_, _, a) | Inst::CallExt(_, _, a) | Inst::CallC(_, _, a) | Inst::MakeFuture(_, _, a) | Inst::MakeGen(_, a) | Inst::MakeClosure(_, a) => a, _ => &[] } }
+fn args_of(i: &Inst) -> &[Arg] { match i { Inst::Call(_, _, a) | Inst::CallExt(_, _, a) | Inst::CallC(_, _, a) | Inst::MakeFuture(_, _, a, _) | Inst::MakeGen(_, a) | Inst::MakeClosure(_, a) => a, _ => &[] } }
 /// Dónde empieza cada trozo de código sin saltos.
 fn leaders(code: &[Inst]) -> BTreeSet<u32> {
     let mut out = BTreeSet::from([0]);

@@ -69,6 +69,19 @@ fn a_fault_says_who_called() {
     }
 }
 
+/// `executor: migrable` reparte también aquí: lo que escriben los hilos sale entero, y si uno falla se dice quién llamó.
+#[test]
+fn work_is_shared_between_threads() {
+    let dir = folder("python_hilos", "tests/python");
+    assert_eq!(nexo(&dir, &["build", "--python", "hilos.n"]).0, 0);
+    for (v, python) in pythons() {
+        let (code, out, error) = run(&dir, &python, &["hilos.py"]);
+        assert!(code == 0 && out == "todo bien\n", "Python {v}: {code}\n{out}\n{error}");
+        let (code, _, error) = run(&dir, &python, &["hilos.py", "falla"]);
+        assert!(code == 101 && error.starts_with("fallo: división por cero en hilos.n:") && error.contains("hilos.Falla()"), "Python {v}: {code}\n{error}");
+    }
+}
+
 #[test]
 fn the_example_runs() {
     let dir = folder("python_ejemplo", "ejemplos/python");

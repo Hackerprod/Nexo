@@ -1,0 +1,60 @@
+// D12 §5 y A37. Preparar una función `async` no reserva: su marco va dentro de quien la espera, la suelta o la cambia de variable.
+//> 13
+//> 26
+//> 109
+//> 6
+//> 1
+//> cierra 5
+//> 12
+//> 5
+//> 40
+use std.task
+
+trait Fuente { async fn Dame(self: edit) -> I64 with {create(no_alloc), resume(no_alloc), cancel(no_alloc), drop(no_alloc)}; }
+struct Uno { n: I64; }
+impl Fuente for Uno {
+    async fn Dame(self: edit) -> I64 with {create(no_alloc), resume(no_alloc), cancel(no_alloc), drop(no_alloc)} { self.n += 1; await task.Yield(); return self.n; }
+}
+struct Aviso { n: I64; }
+impl Resource for Aviso { fn Close(self: edit) { Print("cierra {self.n}"); } }
+
+async fn Hoja(n: move I64) -> I64 with no_alloc { await task.Yield(); return n + 1; }
+async fn Dos(n: move I64) -> I64 with no_alloc {
+    let f = Hoja(n);
+    let g = Hoja(n + 10);
+    let a = await move g;
+    return a + await move f;
+}
+// Uno por vuelta: comparten hueco.
+async fn Suma(n: move I64) -> I64 with no_alloc {
+    var t = 0;
+    for i in 0..<n { t += await Dos(i); }
+    return t;
+}
+async fn Elige(alto: view Bool) -> I64 with no_alloc {
+    if alto { let f = Hoja(5); return await move f; }
+    let otro = Hoja(0);
+    return await move otro;
+}
+async fn Generica<F: Fuente>(f: edit F) -> I64 with no_alloc { return await edit f.Dame() + await edit f.Dame(); }
+// Lo recibe y lo suelta: tampoco se lo lleva a ningún sitio.
+fn Descarta(f: move Future<I64>) { Drop(f); }
+async fn ConAviso(a: move Aviso) -> I64 with {create(no_alloc), resume(unrestricted), cancel(unrestricted), drop(unrestricted)} { await task.Yield(); return a.n; }
+async fn Todo() {
+    Print(await Dos(0) + 1);
+    Print(await Suma(2));
+    Print(await Dos(48) + 1);
+    Print(await Elige(true));
+    Print(await Elige(false));
+    let suelto = ConAviso(Aviso(5));
+    Drop(suelto);
+    Descarta(Hoja(1));
+    var u = Uno(5);
+    Print(await Generica(edit u) - 1);
+}
+fn Main() {
+    task.Run(Todo());
+    let sin_usar = Hoja(3);
+    Print(5);
+    Print(task.Run(Dos(14)));
+}

@@ -1,0 +1,71 @@
+// D12 §9. Un parámetro `edit` de una función `async` sigue prestado en sus `await`: quien lo presta está parado o no puede tocarlo
+// hasta que el trabajo acaba, se cancela o se suelta. Lo que se llegó a cambiar se ve después, una vez.
+//> [1, 2, 3]
+//> [1, 2, 3, 1, 2, 3]
+//> None [0, 1]
+//> Some(3) [0, 1, 0, 1, 2]
+//> []
+//> [0]
+//> 5 3 [0, 1, 2]
+//> 0 5000 5000
+use std.task
+
+struct Dato { a: List<I64>; b: List<I64>; n: I64; }
+
+async fn Pon(xs: edit List<I64>) { for i in 1..=3 { edit xs.Push(i); await task.Yield(); } }
+async fn Lento(xs: edit List<I64>, veces: view I64) -> I64 {
+    for i in 0..<veces { edit xs.Push(i); if i == 1 { await task.Sleep(if veces > 3 then 60000 else 1); } }
+    return veces;
+}
+async fn Suma(n: edit I64, veces: view I64) { for i in 0..<veces { n += 1; if i % 100 == 0 { await task.Yield(); } } }
+async fn Primero(xs: edit List<I64>, seguir: move task.Channel<I64>) { edit xs.Push(0); let ok = await seguir.Send(1); await task.Sleep(60000); edit xs.Push(9); }
+async fn Todo() {
+    var xs: List<I64> = [];
+    await Pon(edit xs);
+    Print(xs);
+    // Preparado, y hecho después de esperar a otra cosa: `xs` es suya todo ese tiempo.
+    let f = Pon(edit xs);
+    await task.Yield();
+    await move f;
+    Print(xs);
+    // Cancelado a medias por tiempo.
+    var ys: List<I64> = [];
+    let corto = await task.Timeout(Lento(edit ys, 9), 20);
+    Print("{corto} {ys}");
+    let largo = await task.Timeout(Lento(edit ys, 3), 5000);
+    Print("{largo} {ys}");
+    // Soltado sin empezar.
+    var zs: List<I64> = [];
+    let g = Pon(edit zs);
+    Drop(move g);
+    Print(zs);
+    // Una tarea cancelada: al salir de la región vuelve a ser de quien lo prestó.
+    region r(capacity: 0) {
+        let c = task.NewChannel<I64>(1);
+        let t = r.Spawn(Primero(edit zs, c));
+        let listo = await c.Receive();
+        r.RequestCancel(t);
+    }
+    Print(zs);
+    // Partes distintas de lo mismo, a la vez.
+    var d = Dato(a: [], b: [], n: 0);
+    region r(capacity: 0) { let x = r.Spawn(Lento(edit d.a, 3)); let y = r.Spawn(Suma(edit d.n, 5)); }
+    region r(capacity: 0) {
+        let x = r.Spawn(Lento(edit d.a, 3));
+        let y = r.Spawn(Suma(edit d.n, 5));
+        await move x;
+        await move y;
+    }
+    Print("{d.n} {d.a.Len()} {d.a}");
+    // Y entre hilos.
+    var e = Dato(a: [], b: [], n: 0);
+    var m = 0;
+    region r(capacity: 0, executor: migrable) {
+        let x = r.Spawn(Suma(edit e.n, 5000));
+        let y = r.Spawn(Suma(edit m, 5000));
+        await move x;
+        await move y;
+    }
+    Print("{e.a.Len()} {e.n} {m}");
+}
+fn Main() { task.Run(Todo()); }

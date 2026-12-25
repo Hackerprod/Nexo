@@ -1,0 +1,54 @@
+// T18 y D12 §9. Tareas de varios hilos que cambian lo de quien las lanza, canceladas a medias: al salir de la región todas lo han soltado,
+// y quien lo prestó lo cambia y lo lee sin que nadie más ande por ahí.
+//> 0
+//> true
+use std.task
+
+struct Hoja { suma: I64; pasos: List<I64>; textos: Map<String, I64>; }
+struct Abierto { cuenta: task.Mutex<I64>; }
+fn Abrir(c: view task.Mutex<I64>) -> Abierto { with c.Lock() as n { n += 1; } return Abierto(c); }
+impl Resource for Abierto { fn Close(self: edit) { with self.cuenta.Lock() as n { n -= 1; } } }
+
+// En cada parada, `suma` es la de `pasos` y hay tantos textos como pasos distintos.
+async fn Cambia(h: edit Hoja, cuenta: move task.Mutex<I64>, veces: view I64) -> I64 {
+    let a = Abrir(cuenta);
+    for i in 0..<veces {
+        edit h.pasos.Push(i);
+        h.suma += i;
+        edit h.textos.Set("paso con un nombre largo {i % 50}", i);
+        if i % 7 == 0 { await task.Yield(); }
+    }
+    return veces;
+}
+fn Bien(h: view Hoja) -> Bool {
+    var t = 0;
+    for x in h.pasos { t += x; }
+    return t == h.suma and h.textos.Len() == (if h.pasos.Len() < 50 then h.pasos.Len() else 50);
+}
+async fn Ronda(k: move I64, cuenta: move task.Mutex<I64>) -> Bool {
+    var a = Hoja(0, [], NewMap());
+    var b = Hoja(0, [], NewMap());
+    var c = Hoja(0, [], NewMap());
+    region r(capacity: 0, executor: migrable) {
+        let ta = r.Spawn(Cambia(edit a, cuenta, 400));
+        let tb = r.Spawn(Cambia(edit b, cuenta, 400));
+        let tc = r.Spawn(Cambia(edit c, cuenta, 400));
+        if k % 3 == 0 { r.RequestCancel(tb); } else if k % 3 == 1 { await move tc; } else { await move ta; r.RequestCancel(tc); }
+        // Las que quedan se cancelan al salir.
+    }
+    edit a.pasos.Push(5); a.suma += 5;
+    edit a.textos.Set("paso con un nombre largo {a.pasos.Len() - 1}", 0);
+    edit b.pasos.Push(1); b.suma += 1;
+    edit b.textos.Set("paso con un nombre largo {b.pasos.Len() - 1}", 0);
+    return (a.pasos.Len() > 50 or Bien(a)) and (b.pasos.Len() > 50 or Bien(b)) and Bien(c);
+}
+async fn Todo() {
+    let cuenta = task.NewMutex(0);
+    var mal = 0;
+    for k in 0..<150 { if not await Ronda(k, cuenta) { mal += 1; } }
+    Print(mal);
+    var abiertos = 0;
+    with cuenta.Lock() as n { abiertos = n; }
+    Print(abiertos == 0);
+}
+fn Main() { task.Run(Todo()); }

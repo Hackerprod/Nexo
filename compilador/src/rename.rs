@@ -684,14 +684,14 @@ mod tests {
     /// Lo que escribe un programa y cómo acaba.
     fn output(p: &ir::Program) -> (Vec<u8>, i32) {
         #[derive(Clone, Default)]
-        struct Sink(Rc<std::cell::RefCell<Vec<u8>>>);
+        struct Sink(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
         impl std::io::Write for Sink {
-            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> { self.0.borrow_mut().extend_from_slice(b); Ok(b.len()) }
+            fn write(&mut self, b: &[u8]) -> std::io::Result<usize> { self.0.lock().unwrap().extend_from_slice(b); Ok(b.len()) }
             fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
         }
         let out = Sink::default();
         let code = crate::interp::run(p, &mut crate::rt::Host::with_streams(Box::new(std::io::empty()), Box::new(out.clone()), Box::new(Sink::default()), vec![]));
-        (out.0.take(), code)
+        (std::mem::take(&mut *out.0.lock().unwrap()), code)
     }
 
     /// Nombres al azar que chocan, tapan o no molestan: lo que se da por bueno escribe lo mismo.

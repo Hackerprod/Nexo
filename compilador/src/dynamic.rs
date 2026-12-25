@@ -296,7 +296,7 @@ impl Checker {
             };
             let me = if crate::lower::by_ref(&s.types, mode, v) { Arg::Ref(p) } else { let x = b.local(v); b.emit(if s.types.scalar(v) { Inst::Copy(x, p) } else { Inst::Take(x, p) }); Arg::Val(num(x)) };
             let args = std::iter::once(me).chain(rest.iter().cloned()).collect();
-            b.emit(if is_async && !nested { Inst::MakeFuture(l, g, args) } else { Inst::Call(l, g, args) });
+            b.emit(if is_async && !nested { Inst::MakeFuture(l, g, args, None) } else { Inst::Call(l, g, args) });
             b.ret(num(l));
         });
         b

@@ -63,7 +63,7 @@ pub fn cause(c: &mut Checker, locals: &[Local], i: &Inst, e: u8) -> Option<Cause
             is("unshare", "copia lo compartido si lo tiene alguien más", "copiar lo compartido si lo tiene alguien más", Estimated, flat.then_some(1))
         }
         Inst::MakeGen(..) => is("new_generator", "crea un generador", "crear un generador", Verified, Some(1)),
-        Inst::MakeFuture(..) => is("new_future", "guarda una llamada `async` para hacerla después", "guardar una llamada `async` para hacerla después", Verified, Some(1)),
+        Inst::MakeFuture(_, _, _, None) => is("new_future", "guarda una llamada `async` para hacerla después", "guardar una llamada `async` para hacerla después", Verified, Some(1)),
         Inst::Copy(l, _) => {
             // Copiar una lista de valores sueltos es un solo bloque.
             let flat = matches!(c.types.get(locals[*l as usize].ty).clone(), Ty::List(x) if !own::deep(c, x));

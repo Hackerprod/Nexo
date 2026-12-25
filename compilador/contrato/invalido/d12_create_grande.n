@@ -1,0 +1,7 @@
+// D12 §5. Un marco de más de 64 KB no se mete en otro ni en la pila: se reserva.
+//! NX-E0412 `no_alloc`
+use std.core
+use std.task
+async fn Grande() -> I64 { let xs: Array<I64, length: 10000> = core.MakeArray(fn(i: view) { return i; }); await task.Yield(); return xs[7]; }
+async fn Usa() -> I64 with no_alloc { return await Grande(); }
+fn Main() { Print(task.Run(Usa())); }

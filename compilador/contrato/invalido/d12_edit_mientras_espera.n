@@ -1,0 +1,6 @@
+// D12 §9. Lo que un trabajo tiene con `edit` no se toca mientras el trabajo exista, aunque todavía no haya empezado.
+//! NX-E1105 `xs`
+use std.task
+async fn Pon(xs: edit List<I64>) { await task.Yield(); edit xs.Push(1); }
+async fn A() { var xs: List<I64> = []; let f = Pon(edit xs); edit xs.Push(2); await move f; }
+fn Main() { task.Run(A()); }

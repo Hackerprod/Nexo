@@ -1,0 +1,45 @@
+// T18. Las listas de una misma región crecen a la vez desde varios hilos: cada una en su sitio, sin pisar a las demás, y después
+// se leen todas. Si se acaba el sitio, se dice en la que lo pide.
+//> 0
+//> [20000, 20000, 20000, 20000]
+//> true
+use std.memory
+use std.task
+
+async fn Llena<R: memory.Region>(xs: edit memory.RegionList<I64, R>, de: view I64, n: view I64) -> I64 {
+    for i in 0..<n { if (edit xs.TryPush(de + i)).IsErr() { return i; } }
+    return n;
+}
+fn Mal<R: memory.Region>(xs: view memory.RegionList<I64, R>, de: view I64) -> I64 {
+    var mal = 0;
+    for i in 0..<xs.Len() { if xs[i] != de + i { mal += 1; } }
+    return mal;
+}
+async fn Todo() {
+    region datos(capacity: 8000000) {
+        var a = memory.NewList<I64>(datos);
+        var b = memory.NewList<I64>(datos);
+        var c = memory.NewList<I64>(datos);
+        var d = memory.NewList<I64>(datos);
+        region r(capacity: 0, executor: migrable) {
+            let ta = r.Spawn(Llena(edit a, 0, 20000));
+            let tb = r.Spawn(Llena(edit b, 1000000, 20000));
+            let tc = r.Spawn(Llena(edit c, 2000000, 20000));
+            let td = r.Spawn(Llena(edit d, 3000000, 20000));
+            for x in await task.All([move ta, move tb, move tc, move td]) { match x { Completed(n) => {}, Cancelled => { Print("cancelada"); } } }
+        }
+        Print(Mal(a, 0) + Mal(b, 1000000) + Mal(c, 2000000) + Mal(d, 3000000));
+        Print([a.Len(), b.Len(), c.Len(), d.Len()]);
+    }
+    region justa(capacity: 100000) {
+        var a = memory.NewList<I64>(justa);
+        var b = memory.NewList<I64>(justa);
+        region r(capacity: 0, executor: migrable) {
+            let ta = r.Spawn(Llena(edit a, 0, 20000));
+            let tb = r.Spawn(Llena(edit b, 1000000, 20000));
+            for x in await task.All([move ta, move tb]) { }
+        }
+        Print(a.Len() < 20000 and b.Len() < 20000 and Mal(a, 0) + Mal(b, 1000000) == 0);
+    }
+}
+fn Main() { task.Run(Todo()); }

@@ -1,0 +1,9 @@
+// T06 y T18. Lo prestado a una tarea es suyo hasta el final de la región, no hasta que se espera por ella.
+//! NX-E1105 `xs`
+use std.task
+async fn Pon(xs: edit List<I64>) { edit xs.Push(1); }
+async fn A() {
+    var xs: List<I64> = [];
+    region r(capacity: 0, executor: migrable) { let a = r.Spawn(Pon(edit xs)); await move a; Print(xs); }
+}
+fn Main() { task.Run(A()); }
