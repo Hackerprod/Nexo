@@ -724,14 +724,14 @@ impl Gen<'_> {
             names.push((list.clone(), format!("zp{n}"), c, size, alone));
         }
         for (_, a, _, n, _) in names.iter().filter(|x| x.4) {
-            for (_, b, _, m, _) in names.iter().filter(|x| x.1 != *a) { let _ = write!(e.o, "if((char*){a}<(char*)({b}+{m})&&(char*){b}<(char*)({a}+{n}))goto S{id};"); }
+            for (_, b, _, m, _) in names.iter().filter(|x| x.1 != *a) { let _ = write!(e.o, "if((char*){a}<(char*)({b}+{m})&&(char*){b}<(char*)({a}+{n}))goto zS{id};"); }
         }
         // El sitio para añadir. Cuántos hay se apunta al empezar cada tanda y al terminar.
         let (mut count, mut grown) = (String::new(), vec![]);
         for (n, g) in plan.grown.iter().enumerate() {
             let (text, _) = self.steady_place(&mut e, &g.list);
             let (c, k) = (self.c(g.item).to_owned(), g.each);
-            let _ = write!(e.o, "{{const nx_u64 zr=(nx_u64)ze-(nx_u64)za+1;if(zr>NX_AHEAD/({k}*sizeof({c})))goto S{id};if((nx_i64)zr*{k}>{text}.c-{text}.n&&!nx_array_ahead((void**)&{text}.p,&{text}.c,{text}.n,(nx_i64)zr*{k},sizeof({c})))goto S{id};}}");
+            let _ = write!(e.o, "{{const nx_u64 zr=(nx_u64)ze-(nx_u64)za+1;if(zr>NX_AHEAD/({k}*sizeof({c})))goto zS{id};if((nx_i64)zr*{k}>{text}.c-{text}.n&&!nx_array_ahead((void**)&{text}.p,&{text}.c,{text}.n,(nx_i64)zr*{k},sizeof({c})))goto zS{id};}}");
             grown.push((g.place.clone(), format!("zg{n}[({i}-za)*{k}+"), 0));
             let _ = write!(count, "{text}.n=zn{n}+({i}-za)*{k};");
         }
@@ -755,7 +755,7 @@ impl Gen<'_> {
             watches.extend(late.top.iter().map(|x| x.1));
             for (l, _) in &late.start { let _ = write!(o, "nx_u64 zs{l}=0;"); }
             let _ = write!(o, "\n while({i}<{end}){{{count}const nx_i64 zb={i},zu={end}-{i}>NX_TURNS?{i}+NX_TURNS:{end};nx_bool zx=0;");
-            for (l, watch) in &late.start { let x = self.var(*l); let _ = write!(o, "{}if(zs{l}>>{})goto S{id};", watch.join(&format!("zs{l}"), &x).replace("|=", "="), watch.shift()); }
+            for (l, watch) in &late.start { let x = self.var(*l); let _ = write!(o, "{}if(zs{l}>>{})goto zS{id};", watch.join(&format!("zs{l}"), &x).replace("|=", "="), watch.shift()); }
             for x in &watches { let _ = write!(o, "{} {}=0;", x.c(), x.name()); }
             // Lo que vale al empezar cada vuelta es lo que valía al empezar la tanda y lo que deja cada una: mirarlo ahí, y no arriba, deja que el
             // compilador de C cambie de orden las cuentas que lo usan.
@@ -775,9 +775,9 @@ impl Gen<'_> {
                 let _ = write!(undo, "memcpy({name}+({at}),zk{n},(size_t)(zu-zb)*sizeof({c}));");
             }
             let bad = watches.iter().map(|x| format!("({}>>{})!=0", x.name(), x.shift())).chain(["zx".into()]).collect::<Vec<_>>().join("||");
-            let _ = write!(close, " if(NX_UNLIKELY({bad})){{\nU{id}:;{undo}{i}=zb;{}goto S{id};}}}}\n", late.locals.iter().map(|l| format!("{}=zl{l};", self.var(*l))).collect::<String>());
+            let _ = write!(close, " if(NX_UNLIKELY({bad})){{\nzU{id}:;{undo}{i}=zb;{}goto zS{id};}}}}\n", late.locals.iter().map(|l| format!("{}=zl{l};", self.var(*l))).collect::<String>());
         }
-        let _ = write!(o, "\nF{id}:;\n if(!({i}<{stop}))goto G{id};\n");
+        let _ = write!(o, "\nzF{id}:;\n if(!({i}<{stop}))goto zG{id};\n");
         let empty = HashMap::new();
         let after = plan.late.as_ref().map_or(&empty, |l| &l.after);
         let sure = plan.late.as_ref().map(|l| &l.sure);
@@ -809,7 +809,7 @@ impl Gen<'_> {
         let made = std::mem::replace(&mut self.o, before.0);
         self.postponed = before.1;
         // La última instrucción, sumar uno a `i`, es a donde salta un `continue`.
-        let _ = write!(o, "{made}B{}_{id}:;\n {end_turn}{i}={i}+1;\n goto F{id};\nG{id}:;\n{close}{count} }}\nS{id}:;\n", w.latch - 1);
+        let _ = write!(o, "{made}B{}_{id}:;\n {end_turn}{i}={i}+1;\n goto zF{id};\nzG{id}:;\n{close}{count} }}\nzS{id}:;\n", w.latch - 1);
         self.o += &o;
     }
 
@@ -862,7 +862,7 @@ impl Gen<'_> {
         let (a, b) = (self.ends(e, a, last), self.ends(e, b, last));
         let made = format!("zt{}", e.n);
         e.n += 1;
-        let _ = write!(e.o, "nx_i64 {made};if(nx_{name}_I64({a},{b},&{made}))goto S{};", e.id);
+        let _ = write!(e.o, "nx_i64 {made};if(nx_{name}_I64({a},{b},&{made}))goto zS{};", e.id);
         e.seen.insert(key, made.clone());
         made
     }
@@ -875,13 +875,13 @@ impl Gen<'_> {
                 Need::Between(_, lo, hi) => {
                     let x = self.ends(e, &line, last);
                     let (min, max) = IntKind::I64.range();
-                    if *lo > min { let _ = write!(e.o, "if({x}<{})goto S{id};", int_literal(IntKind::I64, *lo)); }
-                    if *hi < max { let _ = write!(e.o, "if({x}>{})goto S{id};", int_literal(IntKind::I64, *hi)); }
+                    if *lo > min { let _ = write!(e.o, "if({x}<{})goto zS{id};", int_literal(IntKind::I64, *lo)); }
+                    if *hi < max { let _ = write!(e.o, "if({x}>{})goto zS{id};", int_literal(IntKind::I64, *hi)); }
                 }
                 Need::Inside(_, list) => {
                     let x = self.ends(e, &line, last);
                     let (text, _) = self.steady_place(e, list);
-                    let _ = write!(e.o, "if((nx_u64){x}>=(nx_u64){text}.n)goto S{id};");
+                    let _ = write!(e.o, "if((nx_u64){x}>=(nx_u64){text}.n)goto zS{id};");
                 }
             }
         }
@@ -926,7 +926,7 @@ pub struct Copied { from: usize, to: usize, id: usize, bail: bool, kept: Vec<boo
 impl Copied {
     pub fn label(&self, to: u32) -> String {
         let k = to as usize;
-        if (self.from..self.to).contains(&k) && self.kept[k] || k == self.to { format!("B{k}_{}", self.id) } else if self.bail { format!("U{}", self.id) } else { format!("B{k}") }
+        if (self.from..self.to).contains(&k) && self.kept[k] || k == self.to { format!("B{k}_{}", self.id) } else if self.bail { format!("zU{}", self.id) } else { format!("B{k}") }
     }
     /// ¿La instrucción siguiente de verdad es esa?
     pub fn next(&self, index: usize, to: u32) -> bool { to as usize == index + 1 && (to as usize == self.to || self.kept[to as usize]) }

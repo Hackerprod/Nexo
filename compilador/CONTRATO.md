@@ -363,13 +363,13 @@ revocado.
 
 [F0 §9.3](../docs/F0_ACUERDOS.md) pide bibliotecas íntegramente en Nexo, y [D16](../docs/adr/F0-D16-capas-y-bibliotecas.md) (R03, M10 y M11) deja fuera
 solo las hojas del procesador y las llamadas al sistema. La 0.7 tenía 127 funciones externas distintas, en 158 declaraciones. Quedan
-115, en 128. Se fueron 70: las de texto, leer y escribir números, `std.math` menos la raíz, los textos de los errores, las rutas y
+116, en 129. Se fueron 70: las de texto, leer y escribir números, `std.math` menos la raíz, los textos de los errores, las rutas y
 las de archivos y red que hacían varias cosas. Entraron 31 más pequeñas para hacerlas, y las 27 de `std.mem`. Cada una que queda está aquí con su motivo, y
 `cargo test --test biblioteca` falla si falta o sobra alguna.
 
 | Clase | Cuántas | Qué son |
 |---|---|---|
-| Memoria | 49 | Tocan por dentro un valor o una tarea. No hacen cuentas |
+| Memoria | 50 | Tocan por dentro un valor o una tarea. No hacen cuentas |
 | Estado | 8 | Guardan algo que dura más que quien lo apunta |
 | Sistema | 35 | Una llamada al sistema, y se quedan |
 | Se puede partir | 20 | Lo que falta: leer líneas de la consola y el planificador de tareas, que con los atómicos de `std.mem` ya puede ser Nexo |
@@ -390,6 +390,7 @@ pide algo mantenido y auditado que no existe.
 | `f64_bits` | prelude | Memoria | Los bits de un decimal: hoja `ScalarBits` de D16 |
 | `f64_of_bits` | prelude | Memoria | La vuelta |
 | `list_append` | prelude | Memoria | Copia de una vez al final de una lista lo que mira una vista, con el sitio justo |
+| `list_room` | prelude | Memoria | Guarda sitio de una vez para lo que se vaya a añadir a una lista |
 | `math_sqrt` | math | Memoria | Una instrucción del procesador: hoja `FloatOp` de D16. Las demás de `std.math` ya son Nexo |
 | `mem_adopt` | mem | Memoria | Toma el bloque de una entrada |
 | `mem_age` | mem | Memoria | La edad de esa entrada, para notar un nombre caducado |

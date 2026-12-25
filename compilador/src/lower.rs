@@ -2501,7 +2501,8 @@ impl<'c> Lower<'c> {
             // Lo que toca una región lo hace la propia IR.
             let i = match (d.external.as_deref().unwrap(), out.as_slice()) {
                 ("region_array", [IArg::Ref(r)]) => Some(Inst::MakeRegional(0, r.clone())),
-                ("region_room" | "list_room", [IArg::Ref(xs), IArg::Val(n)]) => Some(Inst::Room(0, xs.clone(), n.clone())),
+                ("region_room", [IArg::Ref(xs), IArg::Val(n)]) => Some(Inst::Room(0, xs.clone(), n.clone())),
+                ("list_room", [IArg::Ref(xs), IArg::Val(n)]) => Some(Inst::Room(0, xs.clone(), n.clone())),
                 ("region_left", [IArg::Ref(r)]) => Some(Inst::Left(0, r.clone())),
                 ("list_append", [IArg::Ref(xs), IArg::Val(Opnd::Local(part))]) => { self.facts.passing.insert(*part); self.emit(Inst::Extend(xs.clone(), Place::local(*part))); return Ok(self.cval(UNIT, Const::Unit)); }
                 ("shared_alone", [IArg::Ref(x)]) => Some(Inst::Alone(0, x.clone())),
