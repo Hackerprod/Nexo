@@ -334,6 +334,10 @@ componentes son funciones del estado, se recargan sin perder el estado.
 **Fases propuestas** (sin aprobar): H0 en F2 (ya planificado); H1 en el intérprete de desarrollo
 poco después de F2; H2 al cerrar el backend nativo de desarrollo; H3 solo con ADR propio.
 
+**Directiva del propietario (2026-12-25, UTC).** «Recuerda que la recarga en caliente es una de las promesas mas importantes de
+nexo y es nativa del idioma, no mediante parámetros de lanzamiento, quizas se pueda desactivar al compilador pero es una propiedad
+nativa de nexo». Por tanto viene puesta en todo programa, sin pedirla ni cambiar su código; lo que se puede pedir, al compilar, es quitarla.
+
 **Decisión del propietario (2026-10-25).** Nexo debe tener recarga en caliente NATIVA de primera
 clase, no solo en el intérprete. Consecuencias registradas:
 - La regla 3 se enmienda: los marcos de llamada ya activos terminan con el código anterior, SALVO los

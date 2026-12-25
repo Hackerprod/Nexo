@@ -2539,11 +2539,11 @@ Los ejemplos de esta guía se comprueban así.
 
 ## Cambiar un programa sin pararlo
 
-`nexo run --hot programa.n` ejecuta el programa y mira sus archivos. Cuando guardas un cambio, lo compila y lo pone en marcha sin reiniciar: las
-variables, las conexiones y las tareas siguen como estaban. `--hot` va delante del programa; detrás sería un argumento suyo.
+Con `nexo run`, si guardas un cambio mientras el programa corre, el cambio entra sin reiniciar: las variables, las conexiones y las tareas siguen como
+estaban. No hay que pedirlo ni preparar nada en el código.
 
 ```text
-$ nexo run --hot servidor.n
+$ nexo run servidor.n
 Atendiendo en http://127.0.0.1:8080
 recarga hecha: Atender
 ```
@@ -2564,16 +2564,18 @@ constantes y archivos.
 
 Si el programa nuevo no compila, salen sus errores y sigue el anterior.
 
-**Cuándo entra.** Todo a la vez, en cuanto ninguna función cambiada está a medias. Una que está en un bucle que no acaba, como el de un
-servidor, cambia al empezar la vuelta siguiente, con sus variables. Lo de antes del bucle no se repite: si el bucle nuevo usa una variable que
-se crea antes de entrar en él y no estaba, el cambio espera. También espera si una llamada a una función `async` o `gen` cambiada está parada en
-un `await` o en un `yield`. El aviso dice cuál es, y el cambio entra cuando esa llamada acaba. Un cambio más nuevo sustituye al que espera.
+**Cuándo se nota.** El cambio entra al momento, todo a la vez, y desde entonces quien llama a una función llama a la nueva. Lo que está a medias:
 
-**Para un programa que lo lee**, `nexo run --hot --json programa.n` escribe en la salida de errores una línea por aviso, `{"reload": …}`:
-`applied` (con `functions`), `waiting` (con `reason`), `restart` (con `cause`, `changed_fields` y `changes`), `invalid` (con `errors`, como los
-de `check --json`) o `unchanged`.
+- **Un bucle**, como el de un servidor o el de una tarea que no acaba: termina la vuelta con el código de antes y empieza la siguiente con el
+  nuevo, con sus variables. Lo de antes del bucle no se repite. Si no se puede seguir en el bucle nuevo, porque usa una variable que se crea antes
+  de entrar en él y no estaba, o porque ahora hay más bucles o menos a su lado, esa función sigue con su código hasta que acabe, y un aviso lo dice.
+- **Lo que no está en un bucle, y un `gen` empezado**, acaban con el código de antes.
 
-Con `--hot` las tareas de `executor: migrable` van en un solo hilo. No vale con librerías de C.
+**Para un programa que lo lee**, `nexo run --json programa.n` escribe en la salida de errores una línea por aviso, `{"reload": …}`:
+`applied` (con `functions`), `kept` (una función en marcha sigue con lo de antes: `function` y `reason`), `restart` (con `cause`, `changed_fields` y
+`changes`), `invalid` (con `errors`, como los de `check --json`) o `unchanged`. Después de `applied`, la siguiente llamada ya es a la función nueva.
+
+`nexo run --no-hot programa.n` no mira los archivos. Un programa que usa librerías de C todavía no se recarga.
 
 ## Dar forma al código
 

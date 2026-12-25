@@ -568,27 +568,36 @@ A 24 de diciembre, con la 0.8. Lo que el propietario ha descartado o aplazado se
 
 **D17, el compilador en Nexo.** No se ha empezado: el compilador es Rust y los ejecutables salen por C.
 
-- Recarga en caliente (§7): H1 y H1b están, en `nexo run --hot`; lo que se aparta, en «Recarga en caliente». H2, en un ejecutable: sin hacer.
+- Recarga en caliente (§7): H1 y H1b están, en `nexo run`; lo que se aparta, en «Recarga en caliente». H2, en un ejecutable: sin hacer.
   H3 pide antes su propio documento.
 - El compilador escrito en Nexo y la retirada de Rust (§§3 a 5).
 - El generador de código propio, sin LLVM ni C (§6).
 
 ## Recarga en caliente
 
-D17 §7 (R42 a R47) en `nexo run --hot`. Las causas, los campos y su orden son los de R47. Se aparta en esto:
+**Directiva del propietario (25 de diciembre de 2026, UTC):** la recarga es una propiedad de Nexo y no algo que se enciende al lanzar el programa.
+Viene puesta; quitarla es lo que se pide, y al compilador. Está en `F0_ACUERDOS.md` §9.8.
+
+D17 §7 (R42 a R47) en `nexo run`. Las causas, los campos y su orden son los de R47. Se aparta en esto:
 
 - **Los métodos se recargan** (R47 los rechaza con `method_reload_unsupported`). Allí no tenían un nombre fijo entre dos ediciones; aquí sí.
 - **Los efectos que una función acaba teniendo no cuentan; los que promete, sí** (R43). Añadir un `Print` a una función sin `with` cambia sus
   efectos, y es el cambio más corriente. No se pierde nada: se compila el programa entero, y si alguien prometía otra cosa no compila.
-- **No hay un millón de pasos de espera** (R44). El cambio espera lo que haga falta, el programa sigue, y a los 0,6 s se dice qué lo impide. Por lo
-  mismo no salen `unsafe_boundary`, `live_dependency` ni `quiescence_budget_exhausted`: son motivos de espera, escritos.
+- **No se espera a que nada esté quieto** (R44). El cambio entra al momento: lo que está a medias acaba con su código, que se conserva, y toda llamada
+  posterior es a lo nuevo. Por eso no hay un millón de pasos ni salen `unsafe_boundary`, `live_dependency` o `quiescence_budget_exhausted`.
+- **Con varios hilos, cada uno pasa al programa nuevo en su siguiente llamada o vuelta de bucle**, y siempre antes de tocar algo que le llegue de otro
+  que ya haya pasado. En cada hilo el cambio es de una vez.
 - **Un bucle que no acaba** (H1b, regla 3 de §9.8): la función pasa al mismo bucle de la nueva al empezar una vuelta. Es el mismo si está en el
-  mismo orden entre sus hermanos y hay los mismos. Cada variable que lee tiene que tener ya un valor de su tipo; ninguna que haya que cerrar puede quedarse sin
-  dueño; y nada puede mirar una variable que cambia de sitio. Si algo no se sabe, espera. El estado es el que hay: lo de antes del bucle no se repite.
+  mismo orden entre sus hermanos y hay los mismos. Cada variable que lee tiene que tener ya un valor de su tipo, y ninguna que haya que cerrar puede
+  quedarse sin dueño. Las variables no se mueven: las nuevas son otro nombre de las de antes, y lo que las tenía prestadas sigue valiendo. Si algo
+  no se sabe, la función sigue como estaba y se dice. El estado es el que hay: lo de antes del bucle no se repite.
+- **Un `gen` empezado acaba con su código.** Uno que no acaba nunca no cambia.
 - **Una closure que ya existe** toma el cuerpo nuevo si la función que la crea sigue creando las mismas, en el mismo orden y con las mismas
   capturas. Si no, sigue con el que tenía.
-- **Un hilo** con `--hot`, también para `executor: migrable`: es uno de los repartos que permite.
+- **Un programa con librerías de C no se recarga**: `nexo run` lo compila, y H2 no está.
 - **Las piezas en Rust.** D17 las pide en Nexo; irán con el compilador.
+
+Lo que cuesta sin cambiar nada, medido en Linux: entre 0 y 4 % en los programas de cálculo de `ejemplos/`, y nada en lo que tarda en arrancar.
 
 ## Decisiones
 

@@ -4,9 +4,10 @@
 
 **Nuevo**
 
-- **Cambiar un programa sin pararlo.** `nexo run --hot programa.n` pone en marcha cada cambio que guardas, con las variables, las conexiones y las
-  tareas como estaban, también dentro de un bucle que no acaba. Lo que no cabe en un programa en marcha se dice, con su causa, y sigue el
-  anterior. Con `--json`, un aviso por línea. Está en la guía, en «Cambiar un programa sin pararlo».
+- **Cambiar un programa sin pararlo.** Si guardas un cambio mientras corre `nexo run`, entra sin reiniciar, con las variables, las conexiones y las
+  tareas como estaban, también dentro de un bucle que no acaba y con varios hilos. Viene de serie; `--no-hot` lo quita. Lo que no cabe en un
+  programa en marcha se dice, con su causa, y sigue el anterior. Con `--json`, un aviso por línea. Está en la guía, en «Cambiar un programa sin
+  pararlo».
 - **Una vista para cambiar, en una variable.** `var s: Slice<T> = edit xs[a..<b];` da un trozo de la lista con el que se leen y se cambian sus
   elementos, sin copiar ni reservar. Vale para listas, campos, `Array`, bloques de `std.mem` y otra vista. Mientras existe, nadie más usa la
   lista: el compilador rechaza leerla, cambiarla, hacerla crecer, soltarla o hacer otra vista, y que `s` dure más que ella. No se duplica:
