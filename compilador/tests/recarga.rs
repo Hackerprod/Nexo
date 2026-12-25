@@ -20,7 +20,7 @@ both! { a_body_changes_and_the_state_stays an_endless_loop_takes_the_change what
 /// Cómo se ejecuta `p.n` en esa carpeta.
 fn start(dir: &std::path::Path) -> Command {
     let nexo = env!("CARGO_BIN_EXE_nexo");
-    if !NATIVE.get() { let mut c = Command::new(nexo); c.args(["run", "--json", "p.n"]).current_dir(dir); return c; }
+    if !NATIVE.get() { let mut c = Command::new(nexo); c.args(["run", "--json", "p.n"]).current_dir(dir).env("NEXO_CACHE", dir.join("cache")); return c; }
     // `NEXO_UNIT`: sin optimizar y por partes, como un programa grande.
     let o = Command::new(nexo).args(["build", "p.n", "-o", "p.exe"]).args(std::env::var_os("NEXO_UNIT").map(|_| "--debug")).current_dir(dir).env("NEXO_CACHE", dir.join("cache")).output().unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
@@ -29,9 +29,12 @@ fn start(dir: &std::path::Path) -> Command {
     c
 }
 impl Live {
-    fn start(name: &str, src: &str) -> Live {
+    fn start(name: &str, src: &str) -> Live { Live::with(name, src, &[]) }
+    fn line(&mut self) -> String { self.out.recv_timeout(LONG).unwrap_or_else(|_| panic!("no escribe: {:?}", self.notes.try_iter().collect::<Vec<_>>())) }
+    fn with(name: &str, src: &str, more: &[(&str, &str)]) -> Live {
         let dir = std::env::temp_dir().join(format!("nexo-recarga-{name}-{}-{}", NATIVE.get(), std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
+        for (n, t) in more { std::fs::write(dir.join(n), t).unwrap(); }
         std::fs::write(dir.join("p.n"), src).unwrap();
         let mut child = start(&dir).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
         let (input, out, notes) = (child.stdin.take(), lines(child.stdout.take().unwrap()), lines(child.stderr.take().unwrap()));
@@ -443,6 +446,46 @@ fn an_executable_alone_never_changes() {
     p.input = None;
     p.child.wait().unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// Con una librería de C, que tiene su propio estado: sigue siendo una sola, y también cambia la closure a la que llama.
+#[test]
+fn a_c_library_stays_while_the_code_changes() {
+    let main = r#"use std.console;
+@link("cuenta.c") unsafe mod lib;
+fn Main() {
+    let extra = 5;
+    lib.Avisa(fn [copy extra](x: view I32) { Print("aviso {x} {extra}"); });
+    while true {
+        match console.ReadLine() {
+            Ok(Some(line)) => { lib.Llama(); Print("n {lib.Suma(1)} {line}"); }
+            _ => { break; }
+        }
+    }
+}
+"#;
+    let lib = "@extern(\"suma\") pub fn Suma(x: view I32) -> I32 with unrestricted;\n@extern(\"llama\") pub fn Llama() with unrestricted;\n@extern(\"avisa\") pub fn Avisa<F: CallMut(view I32) -> () with { create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted) }>(f: move F) with unrestricted;\n";
+    let c = "static int n; static void (*f)(int, void*); static void* u;\nint suma(int x) { return n += x; }\nint resta(int x) { return n -= x; }\nvoid avisa(void (*g)(int, void*), void* v) { f = g; u = v; }\nvoid llama(void) { if (f) f(n, u); }\n";
+    for native in [false, true] {
+        NATIVE.set(native);
+        let mut p = Live::with("libreria", main, &[("lib.n", lib), ("cuenta.c", c)]);
+        p.send("a");
+        assert_eq!([p.line(), p.line()], ["aviso 0 5", "n 1 a"]);
+        assert!(p.edit("\"n {", "\"m {").contains("\"applied\""));
+        p.send("b");
+        assert_eq!([p.line(), p.line()], ["aviso 1 5", "n 2 b"]);
+        p.send("c");
+        assert_eq!([p.line(), p.line()], ["aviso 2 5", "m 3 c"]);
+        assert!(p.edit("\"aviso {x}", "\"dice {x + 1}").contains("\"applied\""));
+        p.send("d");
+        assert_eq!([p.line(), p.line()], ["dice 4 5", "m 4 d"]);
+        std::fs::write(p.dir.join("lib.n"), format!("{lib}@extern(\"resta\") pub fn Resta(x: view I32) -> I32 with unrestricted;\n")).unwrap();
+        let n = p.edit("lib.Suma(1)", "lib.Resta(1)");
+        assert!(n.contains("\"restart\"") && n.contains("resta"), "{n}");
+        p.send("e");
+        assert_eq!([p.line(), p.line()], ["dice 5 5", "m 5 e"]);
+        p.end();
+    }
 }
 
 /// Sin cambiar nada, un ejecutable que se puede recargar hace lo mismo que `nexo run`, con los programas del repositorio que tienen escrita su salida.

@@ -23,6 +23,7 @@ pub(super) struct Split<'a> {
     pub externs: Vec<String>,
     /// Dónde se mira si hay código nuevo (`hot.rs`).
     pub hot: Option<&'a hot::Plan>,
+    pub program: &'a Program,
 }
 
 /// Todos los `.c`, el principal delante. `None`: es pequeño y va mejor en uno.
@@ -46,7 +47,7 @@ pub fn units(p: &Program, limit: usize, hot: Option<&str>) -> Option<Vec<String>
         while !used.insert(name.clone()) { name.push('_'); }
         stable.push(name);
     }
-    let split = Split { pieces: &pieces, names, stable, externs, hot: plan.as_deref() };
+    let split = Split { pieces: &pieces, names, stable, externs, hot: plan.as_deref(), program: p };
 
     // A qué unidad va cada función. No depende del tamaño de los demás archivos mientras el programa no
     // llegue al doble: si dependiera, un cambio en uno los movería a todos.
@@ -208,7 +209,7 @@ impl Split<'_> {
             let l = if shared { let l = &l["static ".len()..]; l.strip_prefix("inline ").unwrap_or(l) } else { l };
             out.push_str(l);
         }
-        if self.hot.is_some() { out += "extern nx_hot_slot* const nx_hot_all[];extern const char nx_hot_id[];\n"; out += &hot::host(&self.pieces.externs); }
+        if self.hot.is_some() { out += "extern nx_hot_slot* const nx_hot_all[];extern const char nx_hot_id[];\n"; out += &hot::host(self.program, &self.pieces.externs); }
         out + &self.emit(&[], &format!("{}static int nx_program(void){{{}{}}}", self.pieces.checks, if self.hot.is_some() { hot::START } else { "" }, self.pieces.entry))
     }
 }

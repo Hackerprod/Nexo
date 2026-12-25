@@ -111,7 +111,7 @@ fn write(program: &Program, start: Start, online: bool, marks: &[Vec<Mark>], hot
     for f in p.helpers.iter().chain(&p.funcs) { let _ = writeln!(out, "static {};", f.signature); }
     for (_, f) in p.foreign.iter().chain(&p.strings) { out.push_str(f); }
     for f in p.helpers.iter().chain(&p.funcs) { let _ = write!(out, "static {}{}", f.signature, f.body); }
-    if let (Some(plan), Some(id)) = (&plan, hot) { out += &hot::table(program, plan, id, "static "); out += &hot::host(&p.externs); }
+    if let (Some(plan), Some(id)) = (&plan, hot) { out += &hot::table(program, plan, id, "static "); out += &hot::host(program, &p.externs); }
     if python.is_some() { out.push_str(&p.entry); } else { let _ = writeln!(out, "static int nx_program(void){{{}{}}}", if hot.is_some() { hot::START } else { "" }, p.entry); }
     out
 }

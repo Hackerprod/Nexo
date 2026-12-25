@@ -346,8 +346,9 @@ fn order() -> u8 {
             let p = match load(&path, false, true) { Ok(p) => p, Err(c) => return c };
             if !p.foreign.is_empty() {
                 // El intérprete no llega a las librerías de C: se compila y se ejecuta.
-                let o = toolchain::Options { debug: true, links: p.links.clone(), ..Default::default() };
-                return match toolchain::run(&p, o, more) { Ok(c) => c as u8, Err(e) => { eprintln!("error: {e}"); 2 } };
+                let mut o = toolchain::Options { debug: true, links: p.links.clone(), ..Default::default() };
+                if hot { o.hot = Some(vivo::id(&path, &p, &o)); vivo::save(&path, &p, &o); }
+                return match toolchain::run(&p, o, more, json) { Ok(c) => c as u8, Err(e) => { eprintln!("error: {e}"); 2 } };
             }
             let mut host = rt::Host::system(more.to_vec());
             if !hot { return interp::run(&p, &mut host) as u8; }
@@ -449,7 +450,7 @@ fn order() -> u8 {
                 let name = match project { Some((dir, name)) => dir.join(name), None => PathBuf::from(&path).with_extension("") };
                 o.output = name.with_extension(std::env::consts::EXE_EXTENSION);
             }
-            if hot && p.foreign.is_empty() { o.hot = Some(vivo::id(&path, &p, &o)); }
+            if hot { o.hot = Some(vivo::id(&path, &p, &o)); }
             match toolchain::build_program(&p, &o) { Ok(()) => { vivo::save(&path, &p, &o); 0 } Err(e) => { eprintln!("error: {e}"); 2 } }
         }
         // La llama un ejecutable en marcha cuando cambia su código (rt/nx_hot.h).

@@ -28,6 +28,16 @@ impl Gen<'_> {
         }
     }
 
+    /// Las funciones de C que nombra el código, con su nombre de verdad.
+    pub(super) fn symbols(&self) -> Vec<(String, String)> {
+        let mut out = vec![];
+        for (i, f) in self.p.foreign.iter().enumerate() {
+            out.push((format!("nxc_{i}"), f.symbol.clone()));
+            if let Some(free) = &f.free { out.push((format!("nxf_{i}"), free.clone())); }
+        }
+        for (t, ty) in self.p.types.iter().enumerate() { if let TyDef::Handle { close: Some(close), .. } = ty { out.push((format!("nxd_{t}"), close.clone())); } }
+        out
+    }
     /// Declaraciones de C que usa el programa. Las funciones que llaman a sus closures van con las suyas.
     pub(super) fn foreign_code(&mut self, funcs: &mut Vec<Function>) -> Vec<(String, String)> {
         let mut out = vec![];

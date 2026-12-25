@@ -72,7 +72,7 @@ pub fn kept(json: bool, name: &str, why: &str) -> String {
 }
 /// Quien pone en marcha cada cambio. `Err`: no se puede sin reiniciar, y por qué.
 pub trait Sink { fn put(&mut self, next: &Unit) -> Result<(), String>; }
-impl Sink for Arc<Hot> { fn put(&mut self, next: &Unit) -> Result<(), String> { Hot::put(self, Version::new(next.program.clone(), next.past.clone())); Ok(()) } }
+impl Sink for Arc<Hot> { fn put(&mut self, next: &Unit) -> Result<(), String> { if !next.program.foreign.is_empty() { return Err("ahora usa una librería de C".into()); } Hot::put(self, Version::new(next.program.clone(), next.past.clone())); Ok(()) } }
 /// ¿Rodea a este bucle otro del que sí se puede salir? Entonces cambiará en su próxima vuelta.
 pub fn later(f: &Func, entries: &Entries, head: usize) -> bool { loops(f).iter().any(|l| l.0 < head && head <= l.1 && entries.get(&l.0).is_some_and(Result::is_ok)) }
 /// ¿Pasa por aquí un bucle de `f`? Entonces, si cambia, podrá seguir en la nueva.
@@ -137,7 +137,6 @@ impl<S: Sink> Watcher<S> {
                 return self.say("invalid", "recarga: el programa nuevo tiene errores; sigue en marcha el anterior", &[("errors", crate::diag::json_list(&files, &errors))]);
             }
         };
-        if !new.foreign.is_empty() { return self.say("restart", "recarga: ahora usa una librería de C; reinicia el programa", &[]); }
         if let Err(p) = &self.base { self.base = Ok(Unit::new(p.clone())); }
         let Ok(base) = &self.base else { unreachable!("recién preparada") };
         let refusals = refusals(&base.files, &new.files);
@@ -427,7 +426,7 @@ pub fn merge(old: &Unit, mut new: Program) -> (Unit, Vec<String>, bool) {
             let o = &op.funcs[j as usize];
             o.code.len() != g.code.len() || o.locals.len() != g.locals.len() || o.task.map(|k| k.result) != g.task.map(|k| k.result)
                 || !o.locals.iter().zip(&g.locals).all(|(a, b)| same(a.ty) == t(b.ty) && a.is_ref == b.is_ref)
-                || !o.code.iter().zip(&g.code).all(|(a, b)| { let (mut a, mut b) = (a.clone(), b.clone()); a.renumber(&same, &|x| x); b.renumber(&t, &f); a == b })
+                || !o.code.iter().zip(&g.code).all(|(a, b)| { if let (Inst::CallC(_, i, _), Inst::CallC(_, k, _)) = (a, b) && op.foreign[*i as usize].symbol != new.foreign[*k as usize].symbol { return false; } let (mut a, mut b) = (a.clone(), b.clone()); a.renumber(&same, &|x| x); b.renumber(&t, &f); a == b })
         })).map(|(i, _)| i).collect();
         let more: Vec<usize> = changed.iter().copied().filter(|i| new.funcs[*i].generator.is_some() && !split.contains(i)).collect();
         if more.is_empty() { break (ty, fresh, fun, changed); }
@@ -436,6 +435,13 @@ pub fn merge(old: &Unit, mut new: Program) -> (Unit, Vec<String>, bool) {
     let mut count = op.funcs.len() as F;
     let fun: Vec<(F, Option<F>)> = fun.into_iter().enumerate().map(|(i, j)| match j { Some(j) if !changed.contains(&i) => (j, None), j => { count += 1; (count - 1, j) } }).collect();
     let (t, f) = (|x: T| ty[x as usize], |x: F| fun[x as usize].0);
+    // Las funciones de C conservan también su número: lo de antes las sigue llamando.
+    let mut foreign = op.foreign.clone();
+    let outside: Vec<u32> = std::mem::take(&mut new.foreign).into_iter().map(|mut x| {
+        x.ret = t(x.ret);
+        for q in &mut x.params { q.1 = t(q.1); }
+        foreign.iter().position(|y| *y == x).unwrap_or_else(|| { foreign.push(x); foreign.len() - 1 }) as u32
+    }).collect();
 
     let mut types = op.types.clone();
     for i in fresh {
@@ -455,7 +461,7 @@ pub fn merge(old: &Unit, mut new: Program) -> (Unit, Vec<String>, bool) {
     funcs.resize(count as usize, Func { name: String::new(), params: 0, ret: 0, locals: vec![], code: vec![], locs: vec![], generator: None, task: None });
     keys.resize(count as usize, String::new());
     for (i, mut g) in std::mem::take(&mut new.funcs).into_iter().enumerate() {
-        for x in &mut g.code { x.renumber(&t, &f); }
+        for x in &mut g.code { x.renumber(&t, &f); if let Inst::CallC(_, k, _) = x { *k = outside[*k as usize]; } }
         for l in &mut g.locals { l.ty = t(l.ty); }
         (g.ret, g.generator) = (t(g.ret), g.generator.map(t));
         if let Some(k) = &mut g.task { k.closer = k.closer.map(f); }
@@ -480,7 +486,7 @@ pub fn merge(old: &Unit, mut new: Program) -> (Unit, Vec<String>, bool) {
     names.dedup();
     // Una closure cambia a quien la crea.
     if names.len() > 1 { names.retain(|n| n != "una closure"); }
-    let program = Program { types, funcs, main: f(new.main), report: f(new.report), foreign: new.foreign, links: new.links, files, threads: new.threads };
+    let program = Program { types, funcs, main: f(new.main), report: f(new.report), foreign, links: new.links, files, threads: new.threads };
     let changed = !names.is_empty() || program.funcs.len() > op.funcs.len();
     (Unit { program: Arc::new(program), keys, past, files: sources }, names, changed)
 }

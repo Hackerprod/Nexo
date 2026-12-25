@@ -37,6 +37,8 @@ impl Plan {
     pub fn looks(&self, f: F) -> bool { self.at.contains_key(&f) }
     pub fn new(p: &Program) -> Plan {
         let mut does = vec![false; p.funcs.len()];
+        // A lo que llama C se entra por aquí o no se entra.
+        for (_, t) in p.foreign.iter().flat_map(|f| &f.params) { if let TyDef::Closure { func, .. } = p.types[*t as usize] { does[func as usize] = true; } }
         loop {
             let mut again = false;
             for (i, f) in p.funcs.iter().enumerate() { if !does[i] && f.code.iter().any(|x| acts(p, f, x, &does)) { does[i] = true; again = true; } }
@@ -229,10 +231,12 @@ static void* nx_hot_wrap(void* z, nx_future* in) {
 /// Lo que lleva un ejecutable que se puede cambiar: delante de la biblioteca de C, detrás de ella, y al empezar el programa.
 pub(super) const BEFORE: &str = "#define NX_HOT\n";
 pub(super) const START: &str = "nx_hot_start();";
-pub(super) fn host(externs: &BTreeSet<String>) -> String {
-    let list: String = externs.iter().map(|n| format!("(void*){n},")).collect();
+pub(super) fn host(p: &Program, externs: &BTreeSet<String>) -> String {
+    let list: String = externs.iter().map(|n| format!("(void*){n},")).chain(symbols(p).into_iter().map(|s| format!("(void*){},", s.1))).collect();
     format!("static void* const nx_hot_ext[]={{{list}0}};\n{RUNTIME}")
 }
+/// Las funciones de librerías de C, por su nombre de verdad, y una de las formas de nombrarlas.
+fn symbols(p: &Program) -> std::collections::BTreeMap<String, String> { Gen::new(p).symbols().into_iter().map(|(name, symbol)| (symbol, name)).collect() }
 /// La lista de los sitios, y con qué nombre se encuentra lo que hace falta para cambiarlo.
 pub(super) fn table(p: &Program, plan: &Plan, id: &str, how: &str) -> String {
     let g = Gen::new(p);
@@ -270,7 +274,7 @@ impl Part {
     }
 }
 /// Lo que hace falta para escribir el siguiente cambio.
-pub struct Session { parts: Vec<Part>, /** Las funciones de la biblioteca de C que lleva el ejecutable. */ externs: Vec<String>, threads: bool }
+pub struct Session { parts: Vec<Part>, /** Las funciones de la biblioteca de C que lleva el ejecutable. */ externs: Vec<String>, /** Y las de otras librerías de C, detrás. */ symbols: Vec<String>, threads: bool }
 
 /// Una copia de una función que empieza en uno de sus bucles, con los locales que son de otra y dónde vienen.
 type Copies = HashMap<F, Vec<(usize, L)>>;
@@ -305,7 +309,7 @@ impl Session {
     /// El programa de un ejecutable, que se construyó con el mismo.
     pub fn new(p: Arc<Program>) -> Session {
         let pieces = pieces(&p, Start::Main, &[], false, None);
-        Session { externs: pieces.externs.iter().cloned().collect(), threads: !pieces.threads().is_empty(), parts: vec![Part { plan: Plan::new(&p).into(), own: (0..p.funcs.len() as F).collect(), program: p, of: HashMap::new() }] }
+        Session { externs: pieces.externs.iter().cloned().collect(), symbols: symbols(&p).into_keys().collect(), threads: !pieces.threads().is_empty(), parts: vec![Part { plan: Plan::new(&p).into(), own: (0..p.funcs.len() as F).collect(), program: p, of: HashMap::new() }] }
     }
     /// Ya está cargada.
     pub fn loaded(&mut self, part: Part) { self.parts.push(part); }
@@ -389,7 +393,7 @@ impl Session {
         let pieces = g.finish(funcs, String::new());
         if !self.threads && !pieces.threads().is_empty() { return Err("ahora reparte tareas entre hilos, y el ejecutable se hizo sin eso".into()); }
         let (names, externs) = known(&pieces).ok_or("falta una función de la biblioteca de C")?;
-        let split = Split { stable: pieces.funcs.iter().map(|f| f.name.clone()).collect(), names, externs, pieces: &pieces, hot: None };
+        let split = Split { stable: pieces.funcs.iter().map(|f| f.name.clone()).collect(), names, externs, pieces: &pieces, hot: None, program: &all };
 
         // Lo que hace falta: los pasos, las nuevas de cada sitio y todo lo que llaman.
         let mut need: BTreeSet<Id> = (from..to).map(Id::Func).collect();
@@ -411,6 +415,14 @@ impl Session {
         for id in &need { if let Id::Extern(i) = id { match self.externs.iter().position(|n| *n == externs[*i]) { Some(k) => lent.push((*i, k)), None => own.push(*i) } } }
         for i in &own { if keeps_state(&externs[*i]) { return Err(format!("ahora usa `{}` de la biblioteca, que este ejecutable no lleva", externs[*i].trim_start_matches("nx_"))); } }
 
+        // Las de otras librerías de C, que ya están en el programa.
+        let names: HashMap<String, String> = Gen::new(&all).symbols().into_iter().collect();
+        let mut outside: Vec<(&str, usize)> = vec![];
+        for id in &need { if let Id::Foreign(i) = id {
+            let (name, symbol) = (&pieces.foreign[*i].0, &names[&pieces.foreign[*i].0]);
+            outside.push((name, self.externs.len() + self.symbols.iter().position(|s| s == symbol).ok_or_else(|| format!("ahora llama a `{symbol}` de una librería de C, que este ejecutable no lleva"))?));
+        } }
+
         let mut out = format!("{GUEST}{}static const char* const* nx_files;\n{CORE}{SHELL}", pieces.threads());
         if !own.is_empty() {
             for i in &own { let _ = writeln!(out, "#define NX_USE_{}", externs[*i].trim_start_matches("nx_")); }
@@ -422,7 +434,7 @@ impl Session {
                 Id::Forward(i) => w.line(&pieces.forwards[*i].1, ""),
                 Id::Type(i) => w.line(&pieces.type_list[*i], ""),
                 Id::Text(i) => w.line(&pieces.strings[*i].1, ""),
-                Id::Foreign(i) => w.line(&pieces.foreign[*i].1, ""),
+                Id::Foreign(i) => { let (name, text) = &pieces.foreign[*i]; let text = text.lines().next().unwrap_or("").trim_start_matches("extern "); w.line(&format!("static {}", text[..text.rfind(" NX_SYMBOL(").unwrap_or(text.len())].replacen(&format!(" {name}("), &format!(" (*{name})("), 1)), ";"); }
                 Id::Helper(i) => w.line(&format!("static {}", pieces.helpers[*i].signature), ";"),
                 Id::Func(i) => w.line(&format!("static {}", pieces.funcs[*i].signature), ";"),
                 Id::Extern(i) => if lent.iter().any(|x| x.0 == *i) { let d = split.externs[*i].replacen(&externs[*i], &format!("(*nxh_{})", &externs[*i][3..]), 1); w.line(&format!("static {d}"), ";"); },
@@ -438,7 +450,7 @@ impl Session {
         w.line(&format!("static const nx_hot_link nx_links[]={{{list}}};"), "");
         let mut out = w.out;
         out += &pieces.files.replace("nx_files[]", "nx_names[]");
-        let take: String = lent.iter().map(|(i, k)| format!("*(void**)&nxh_{}=h->ext[{k}];", &externs[*i][3..])).collect();
+        let take: String = lent.iter().map(|(i, k)| format!("*(void**)&nxh_{}=h->ext[{k}];", &externs[*i][3..])).chain(outside.iter().map(|(name, k)| format!("*(void**)&{name}=h->ext[{k}];"))).collect();
         let _ = writeln!(out, "static const nx_hot_gen nx_gen={{nx_names,nx_hot_all,nx_links,{}}};\nNX_EXPORT const nx_hot_gen* nx_hot_begin(const nx_hot_host* h){{nx_host=h;nx_files=nx_names;{take}return &nx_gen;}}", links.len());
         let own = need.iter().filter_map(|id| if let Id::Func(i) = id && *i < all.funcs.len() { Some(*i as F) } else { None }).collect();
         drop(split);
