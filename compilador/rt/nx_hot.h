@@ -148,6 +148,15 @@ static int nx_hot_cool(struct dl_phdr_info* d, size_t n, void* at) {
   return in;
 }
 static void nx_hot_cold(void* now) { static void* last[2]; if (last[1]) dl_iterate_phdr(nx_hot_cool, last[1]); last[1] = last[0]; last[0] = now; }
+#elif defined(_WIN32)
+/* Soltar lo que no está sujeto es la forma de sacarlo de la memoria del proceso. No se pierde nada de lo escrito. */
+static void nx_hot_cold(void* now) {
+  static char* last[2]; MEMORY_BASIC_INFORMATION m, b; char* at;
+  if (last[1] && VirtualQuery(last[1], &b, sizeof b))
+    for (at = (char*)b.AllocationBase; VirtualQuery(at, &m, sizeof m) && m.AllocationBase == b.AllocationBase; at = (char*)m.BaseAddress + m.RegionSize)
+      if (m.State == MEM_COMMIT && (m.Protect == PAGE_EXECUTE_READ || m.Protect == PAGE_READONLY)) VirtualUnlock(m.BaseAddress, m.RegionSize);
+  last[1] = last[0]; last[0] = (char*)now;
+}
 #else
 static void nx_hot_cold(void* now) { (void)now; }
 #endif
