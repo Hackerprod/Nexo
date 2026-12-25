@@ -28,6 +28,7 @@
 
 - Dos tareas de `executor: migrable` que llenaban a la vez dos listas de una misma `region(capacity: …)` se pisaban los datos.
 - Después de prestar dos variables con `edit` a dos tareas de una región, la segunda seguía sin poder usarse al acabar la región.
+- `nexo build --debug` de un programa grande fallaba si repartía tareas entre hilos y se compilaba con gcc, o si usaba una librería de C.
 - `nexo repl` se cerraba al escribir una función `async` con una región sin haber puesto antes `use std.task`.
 
 **Más rápido, con el mismo programa**

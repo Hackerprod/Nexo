@@ -538,3 +538,22 @@ fn Main() {{
     assert!(entered > 8);
     p.end();
 }
+
+/// Un programa grande, por partes, que reparte tareas entre hilos y usa una librería de C: todas las partes ven igual lo que es de cada
+/// hilo, y la que lleva la lista de la recarga declara lo de C. gcc y clang no se quejan de lo mismo, así que se prueba con los dos.
+#[test]
+fn a_program_in_parts_builds_with_threads_and_c() {
+    let dir = std::env::temp_dir().join(format!("nexo-recarga-partes-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("p.n"), "use std.task;\n@link(\"seis.c\") unsafe mod lib;\nasync fn Work() { Print(\"hola {lib.Seis()}\"); }\nasync fn All() { region r(capacity: 0, executor: migrable) { let h = r.Spawn(Work()); await move h; } }\nfn Main() { task.Run(All()); }\n").unwrap();
+    std::fs::write(dir.join("lib.n"), "@extern(\"seis\") pub fn Seis() -> I32 with unrestricted;\n").unwrap();
+    std::fs::write(dir.join("seis.c"), "int seis(void) { return 6; }\n").unwrap();
+    for cc in ["gcc", "clang"] {
+        if Command::new(cc).arg("--version").output().is_err() { continue; }
+        let o = Command::new(env!("CARGO_BIN_EXE_nexo")).args(["build", "p.n", "--debug", "--cc", cc, "-o", "p.exe"]).current_dir(&dir).env("NEXO_UNIT", "800").env("NEXO_CACHE", dir.join(cc)).output().unwrap();
+        assert!(o.status.success(), "{cc}: {}", String::from_utf8_lossy(&o.stderr));
+        let o = Command::new(dir.join("p.exe")).current_dir(&dir).env("NEXO_CACHE", dir.join(cc)).output().unwrap();
+        assert!(o.status.success() && o.stdout == b"hola 6\n", "{cc}: {o:?}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}

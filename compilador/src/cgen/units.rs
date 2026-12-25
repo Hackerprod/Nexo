@@ -74,7 +74,7 @@ pub fn units(p: &Program, limit: usize, hot: Option<&str>) -> Option<Vec<String>
     // Aparte, porque el nombre cambia con cada letra del programa.
     if let (Some(plan), Some(id)) = (&plan, hot) {
         let list: String = plan.slots.iter().map(|f| hot::slot(p, *f, "extern ")).collect();
-        let mut w = Writer { split: &split, out: format!("#define NX_UNIT\n{}{}\n{}", hot::BEFORE, split.files(true), CORE), names: HashMap::new(), lent: HashSet::new() };
+        let mut w = Writer { split: &split, out: format!("#define NX_UNIT\n{}{}{}\n{}", hot::BEFORE, pieces.threads(), split.files(true), CORE), names: HashMap::new(), lent: HashSet::new() };
         w.line(&(list + &hot::table(p, plan, id, "")), "");
         out.push(w.out);
     }
@@ -209,8 +209,10 @@ impl Split<'_> {
             let l = if shared { let l = &l["static ".len()..]; l.strip_prefix("inline ").unwrap_or(l) } else { l };
             out.push_str(l);
         }
-        if self.hot.is_some() { out += "extern nx_hot_slot* const nx_hot_all[];extern const nx_hot_run nx_hot_mine[];extern const char nx_hot_id[];\n"; out += &hot::host(self.program, &self.pieces.externs); }
-        out + &self.emit(&[], &format!("{}static int nx_program(void){{{}{}}}", self.pieces.checks, if self.hot.is_some() { hot::START } else { "" }, self.pieces.entry))
+        if self.hot.is_some() { out += "extern nx_hot_slot* const nx_hot_all[];extern const nx_hot_run nx_hot_mine[];extern const char nx_hot_id[];\n"; }
+        // Con lo demás, para que antes vaya declarado lo que nombra de las librerías de C.
+        let host = if self.hot.is_some() { hot::host(self.program, &self.pieces.externs) } else { String::new() };
+        out + &self.emit(&[], &format!("{host}{}static int nx_program(void){{{}{}}}", self.pieces.checks, if self.hot.is_some() { hot::START } else { "" }, self.pieces.entry))
     }
 }
 
