@@ -48,7 +48,7 @@ pub fn cause(c: &mut Checker, locals: &[Local], i: &Inst, e: u8) -> Option<Cause
         Inst::Format(_, p) => { let t = c.place_ty(locals, p); let small = c.types.scalar(t); is("format", "pasa un valor a texto", "pasar un valor a texto", if small { Estimated } else { Verified }, small.then_some(1)) }
         Inst::OpenRegion(..) => is("open_region", "abre una región", "abrir una región", Verified, Some(1)),
         Inst::Raw(..) => is("block", "pide un bloque de memoria", "pedir un bloque de memoria", Estimated, Some(1)),
-        Inst::Push(..) => is("grow_list", "amplía una lista", "ampliar una lista", Estimated, Some(1)),
+        Inst::Push(..) | Inst::Room(..) => is("grow_list", "amplía una lista", "ampliar una lista", Estimated, Some(1)),
         Inst::Extend(p, _) => {
             // Si copiar un elemento no reserva, es ampliar una vez.
             let t = c.place_ty(locals, p);

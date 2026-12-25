@@ -67,6 +67,13 @@
 #else
 #define NX_EITHER(x) (x)
 #endif
+/* Los bucles de src/cgen/fast.rs: cuántas vueltas se hacen antes de mirar si algo se salió, y desde cuántas merece la pena. Las pruebas los
+   ponen muy pequeños, para pasar por todos los casos. */
+#ifndef NX_TURNS
+#define NX_TURNS 256
+#define NX_FEW(n) (n)
+#endif
+#define NX_APART __restrict
 typedef int64_t nx_i64;
 typedef uint64_t nx_u64;
 typedef uint8_t nx_bool;
@@ -396,6 +403,15 @@ static NX_COLD void* nx_array_grow(void* p, nx_i64* c, size_t each) {
 static void* nx_array_room(void* p, nx_i64* c, nx_i64 n, nx_i64 extra, size_t each) {
   if (n > INT64_MAX / 4 || extra > INT64_MAX / 4) nx_oom();
   *c = n + extra > *c * 2 ? n + extra : *c * 2; return nx_realloc(p, nx_bytes(*c, each));
+}
+/* Lo mismo antes de un bucle que va a añadir `extra`. Si no se puede, la lista queda como estaba y el bucle la hará crecer poco a poco:
+   puede que falle por otra cosa mucho antes de necesitar tanto. Tampoco se piden de golpe más de NX_AHEAD bytes. */
+#define NX_AHEAD ((nx_u64)1 << 30)
+static nx_bool nx_array_ahead(void** p, nx_i64* c, nx_i64 n, nx_i64 extra, size_t each) {
+  nx_i64 to = n + extra > *c * 2 ? n + extra : *c * 2; void* q;
+  if (n > INT64_MAX / 4 || (nx_u64)to > (nx_u64)PTRDIFF_MAX / each) return 0;
+  q = realloc(*p, (size_t)to * each); NX_COUNT(); if (!q) return 0;
+  *p = q; *c = to; return 1;
 }
 
 /* ---- Regiones: un bloque de tamaño fijo que se reparte hacia delante ---- */

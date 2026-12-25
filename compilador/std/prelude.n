@@ -576,6 +576,7 @@ extend Slice<U8> {
 }
 
 // Copia de una vez lo que mira `items` al final de `to`.
+@extern("list_room") fn ListRoom<T>(to: edit List<T>, count: view I64) -> Bool;
 @extern("list_append") fn AddAll<T: Copy>(to: edit List<T>, items: view Slice<T>) retains(items, in: to);
 
 extend List<T> {
@@ -585,6 +586,9 @@ extend List<T> {
     pub fn Pop(self: edit) -> Option<T> from(self) with no_alloc, no_block, no_suspend, no_io { return Pop(edit self); }
     // Añade al final una copia de cada elemento de `items`, de una vez: `edit xs.Append(ys)`, `edit xs.Append(ys[2..<5])`.
     pub fn Append(self: edit, items: view Slice<T>) retains(items, in: self) with no_block, no_suspend, no_io where T: Copy { AddAll(edit self, items); }
+
+    // Guarda sitio de una vez para `count` elementos más. No cambia lo que hay ni cuántos son: solo ahorra pedirlo poco a poco.
+    pub fn Reserve(self: edit, count: view I64) with no_block, no_suspend, no_io { Drop(ListRoom(edit self, count)); }
 
     // Copia del elemento, o None si no existe.
     pub fn Get(self: view, index: view I64) -> Option<T> from(self) with no_block, no_suspend, no_io where T: Copy {

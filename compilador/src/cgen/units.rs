@@ -26,7 +26,7 @@ struct Split<'a> {
 /// Todos los `.c`, el principal delante. `None`: es pequeño y va mejor en uno.
 pub fn units(p: &Program, limit: usize) -> Option<Vec<String>> {
     let _t = crate::times::part("escribir C");
-    let pieces = pieces(p, Start::Main, &[]);
+    let pieces = pieces(p, Start::Main, &[], false);
     let size: Vec<usize> = pieces.funcs.iter().map(|f| f.body.len()).collect();
     let total: usize = size.iter().sum();
     if total < 2 * limit { return None; }

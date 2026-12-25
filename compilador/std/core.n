@@ -29,6 +29,20 @@ pub fn MakeArray<T, length: I64, F: CallMut(view I64) -> T with {create(unrestri
     for i in 0..<length { out[i] = edit make(i); }
     return out;
 }
+// Una lista con el mismo valor `count` veces: `var ceros: List<I64> = core.FillList(0, n);`. Con `count` negativo, vacía.
+pub fn FillList<T: Copy>(value: view T, count: view I64) -> List<T> from(value) with no_block, no_suspend, no_io {
+    var out: List<T> = [];
+    edit out.Reserve(count);
+    for _ in 0..<count { edit out.Push(value); }
+    return out;
+}
+// Una lista con lo que dé `make` para cada posición, desde 0.
+pub fn MakeList<T, F: CallMut(view I64) -> T with {create(unrestricted), copy(unrestricted), call(unrestricted), drop(unrestricted)}>(count: view I64, make: move F) -> List<T> with unrestricted {
+    var out: List<T> = [];
+    edit out.Reserve(count);
+    for i in 0..<count { edit out.Push(edit make(i)); }
+    return out;
+}
 // Una copia de esos elementos, o None si no son justo los que caben: `let a: Option<Array<I64, length: 3>> = core.CopyArray(xs);`.
 pub fn CopyArray<T: Copy, length: I64>(items: view Slice<T>) -> Option<Array<T, length>> from(items) with no_block, no_suspend, no_io {
     if Len(items) != length { return None; }

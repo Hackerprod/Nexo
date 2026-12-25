@@ -11,6 +11,7 @@ use crate::cost::Mark;
 use crate::interp::short_name;
 use crate::ir::*;
 
+mod fast;
 mod foreign;
 mod lent;
 mod python;
@@ -64,8 +65,9 @@ impl Pieces {
     fn define(&mut self, name: String, text: String) { self.types.insert(name, self.type_list.len()); self.type_list.push(text); }
 }
 
-fn pieces(program: &Program, start: Start, marks: &[Vec<Mark>]) -> Pieces {
+fn pieces(program: &Program, start: Start, marks: &[Vec<Mark>], quick: bool) -> Pieces {
     let mut g = Gen::new(program);
+    g.quick = quick;
     g.marks = marks;
     let mut funcs = vec![];
     for f in 0..program.funcs.len() {
@@ -100,8 +102,9 @@ fn pieces(program: &Program, start: Start, marks: &[Vec<Mark>]) -> Pieces {
 fn write(program: &Program, start: Start, online: bool, marks: &[Vec<Mark>]) -> String {
     let _t = crate::times::part("escribir C");
     let python = if let Start::Python(m) = start { Some(m) } else { None };
-    let p = pieces(program, start, marks);
+    let p = pieces(program, start, marks, std::env::var("NEXO_BUCLES").as_deref() != Ok("0"));
     let mut out = p.files.clone();
+    if let Ok(n) = std::env::var("NEXO_BUCLES") && n != "0" && n.parse::<u8>().is_ok() { let _ = writeln!(out, "#define NX_TURNS {n}\n#define NX_FEW(n) 1"); }
     if !marks.is_empty() { out.push_str("#define NX_AUDIT\n"); }
     if python.is_none() { out.push_str(p.threads()); }
     if let Some(m) = python { let _ = writeln!(out, "#define NX_PYTHON\n#define NX_PY_NAME \"{}\"", m.name); }
@@ -251,6 +254,10 @@ struct Gen<'p> {
     postponed: Vec<Option<usize>>,
     /// Listas que solo apuntan a los elementos de otra (`lent.rs`).
     lent: HashSet<L>,
+    /// Si los bucles que cuentan llevan delante su copia rápida (`fast.rs`), y la que se escribe ahora: sus listas a mano y sus etiquetas.
+    quick: bool,
+    near: Vec<(fast::Place2, String)>,
+    copied: Option<fast::Copied>,
     waiting: Vec<(L, String, String)>,
     marks: &'p [Vec<Mark>],
 }
@@ -319,7 +326,7 @@ impl<'p> Gen<'p> {
         let mut g = Self {
             p, names: vec![], wanted: HashSet::new(), pending: vec![], externs: BTreeSet::new(),
             strings: vec![], string_ids: HashMap::new(), tables: HashSet::new(), lines: vec![], library: crate::stdlib::library(p), from: "nx_caller",
-            o: String::new(), func: 0, framed: false, postponed: vec![], lent: HashSet::new(), waiting: vec![], marks: &[],
+            o: String::new(), func: 0, framed: false, postponed: vec![], lent: HashSet::new(), quick: false, near: vec![], copied: None, waiting: vec![], marks: &[],
         };
         let mut used = HashSet::new();
         for t in 0..p.types.len() {
@@ -867,6 +874,8 @@ impl<'p> Gen<'p> {
 
     fn function(&mut self, f: F, out: &mut String) {
         let func = &self.p.funcs[f as usize];
+        let direct = if self.quick && self.marks.is_empty() { fast::direct(self.p, func) } else { None };
+        let func = direct.as_ref().unwrap_or(func);
         self.func = f;
         self.framed = func.generator.is_some();
         self.o.clear();
@@ -911,6 +920,7 @@ impl<'p> Gen<'p> {
         let mut skip = 0;
         for (i, ins) in func.code.iter().enumerate() {
             if !live[i] || i < skip { continue; }
+            self.quick_loop(func, &live, &targets, i);
             if targets[i] > 0 { let _ = writeln!(self.o, "B{i}:;"); }
             self.o.push(' ');
             let loc = func.locs.get(i).copied().unwrap_or_default();
@@ -969,10 +979,12 @@ impl<'p> Gen<'p> {
     fn emptied(&self, v: &Val) -> String {
         v.moved.map_or(String::new(), |l| self.clear(self.local(l).ty, &self.var(l)))
     }
+    fn label(&self, to: u32) -> String { self.copied.as_ref().map_or_else(|| format!("B{to}"), |c| c.label(to)) }
+    fn follows(&self, index: usize, to: u32) -> bool { self.copied.as_ref().map_or(to as usize == index + 1, |c| c.next(index, to)) }
     /// Escribe las comprobaciones de límites y devuelve el lugar y su tipo.
     fn place(&mut self, p: &Place, at: &str) -> (String, T) {
         let (mut text, mut t) = (self.base(p.base), self.local(p.base).ty);
-        for step in &p.proj {
+        for (k, step) in p.proj.iter().enumerate() {
             match (step, self.def(t)) {
                 (Proj::Field(i), TyDef::Struct { fields, .. }) => { let _ = write!(text, ".f{i}"); t = fields[*i as usize].1; }
                 (Proj::Field(i), TyDef::Closure { caps, .. }) => {
@@ -998,7 +1010,7 @@ impl<'p> Gen<'p> {
                         let _ = write!(self.o, "if(NX_UNLIKELY({sum}(nx_u64)({index})>=(nx_u64){len})){fail}");
                         self.waiting.retain(|w| *o != Opnd::Local(w.0));
                     }
-                    let _ = write!(text, ".{items}[{index}]");
+                    if let Some(from) = if self.near.is_empty() { None } else { self.at_hand(p.base, &p.proj[..k]) } { text = format!("{from}[{index}]"); } else { let _ = write!(text, ".{items}[{index}]"); }
                     t = *e;
                 }
                 (step, ty) => unreachable!("proyección {step:?} de {ty:?}"),
@@ -1331,12 +1343,13 @@ impl<'p> Gen<'p> {
                     _ => self.format(t, &p, "NX_LINE") + "nx_out_end();",
                 }
             }
-            Inst::Jump(to) => if *to as usize == index + 1 { String::new() } else { format!("goto B{to};") },
+            Inst::Jump(to) => if self.follows(index, *to) { String::new() } else { format!("goto {};", self.label(*to)) },
             Inst::Br(c, yes, no) => {
                 let c = match c { Opnd::Local(l) => self.base(*l), Opnd::Const(Const::Bool(b)) => u8::from(*b).to_string(), Opnd::Const(c) => unreachable!("condición {c:?}") };
-                if *no as usize == index + 1 { format!("if({c})goto B{yes};") }
-                else if *yes as usize == index + 1 { format!("if(!{c})goto B{no};") }
-                else { format!("if({c})goto B{yes};goto B{no};") }
+                let (to, other) = (self.label(*yes), self.label(*no));
+                if self.follows(index, *no) { format!("if({c})goto {to};") }
+                else if self.follows(index, *yes) { format!("if(!{c})goto {other};") }
+                else { format!("if({c})goto {to};goto {other};") }
             }
             Inst::Ret(_) if self.framed => "s->at=-1;return 0;".into(),
             Inst::Ret(o) => { let t = self.p.funcs[self.func as usize].ret; format!("return {};", self.val(o, t).text) }
@@ -1356,6 +1369,8 @@ impl<'p> Gen<'p> {
 
     /// Expresión: ¿caben `n` elementos más en la lista regional `p`?
     fn room(&self, t: T, p: &str, n: &str) -> String {
+        // Una lista normal siempre encuentra sitio, o se acaba la memoria.
+        if let TyDef::List(e) = self.def(t) { let c = self.c(*e); return format!("({n}>{p}.c-{p}.n?({p}.p=({c}*)nx_array_room({p}.p,&{p}.c,{p}.n,{n},sizeof({c})),1):1)"); }
         let TyDef::Regional(a) = self.def(t) else { unreachable!("región") };
         let TyDef::List(e) = self.def(*a) else { unreachable!("región") };
         format!("nx_region_room({p}.r,(void**)&{p}.f0.p,&{p}.f0.c,{p}.f0.n,{n},sizeof({}))", self.c(*e))
@@ -1403,9 +1418,12 @@ impl<'p> Gen<'p> {
         match op {
             // C calcula en `int` lo que es más corto que él: el tipo recorta lo que sobra.
             Bin::And | Bin::Or | Bin::Xor | Bin::Shl | Bin::Shr => format!("{d}=({c})({x}{sign}{y});"),
-            Bin::WrapAdd => format!("(void)nx_add_{n}({x},{y},&{d});"),
-            Bin::WrapSub => format!("(void)nx_sub_{n}({x},{y},&{d});"),
-            Bin::WrapMul => format!("(void)nx_mul_{n}({x},{y},&{d});"),
+            // Sin signo la vuelta es la que se quiere; con signo, C no la promete. Escrito así, y no con la función que mira si se sale,
+            // el compilador de C reconoce antes de qué cuenta se trata.
+            Bin::WrapAdd | Bin::WrapSub | Bin::WrapMul => {
+                let wide = if k.bits() == 64 { "nx_u64" } else { "uint32_t" };
+                format!("{d}=({c})(({wide})({x}){}({wide})({y}));", match op { Bin::WrapAdd => "+", Bin::WrapSub => "-", _ => "*" })
+            }
             Bin::OverAdd => format!("{{{c} r;{d}=nx_add_{n}({x},{y},&r);}}"),
             Bin::OverSub => format!("{{{c} r;{d}=nx_sub_{n}({x},{y},&r);}}"),
             Bin::OverMul => format!("{{{c} r;{d}=nx_mul_{n}({x},{y},&r);}}"),

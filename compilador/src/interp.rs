@@ -480,7 +480,8 @@ impl<'p> Machine<'p, '_> {
                     let (place, t) = self.place(&f, func, p)?;
                     let nt = self.opnd_type(func, n);
                     let n = int(&self.val(&f, func, n, nt));
-                    let v = truth(self.room(unsafe { &mut *place }, t, n));
+                    // En una lista normal guardar sitio no cambia nada que se vea.
+                    let v = truth(matches!(self.def(t), TyDef::List(_)) || self.room(unsafe { &mut *place }, t, n));
                     set!(d, v)
                 }
                 Inst::Raw(d, op, p, v) => {
