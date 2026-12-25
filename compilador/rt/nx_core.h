@@ -2,7 +2,12 @@
    Compila en gcc, clang y MSVC (/std:c11). Todo es `static` con prefijo nx_. */
 /* Un programa grande va en varios `.c` (src/cgen/units.rs). El estado de este archivo es de todos: lo tiene el
    principal, y a los demás se lo presta. Toda variable que no sea constante lleva NX_STATE. */
-#if defined(NX_UNIT)
+#ifndef NX_EXPORT
+#define NX_EXPORT
+#endif
+#if defined(NX_STATE)
+/* lo dice src/cgen/hot.rs */
+#elif defined(NX_UNIT)
 #define NX_STATE extern
 #elif defined(NX_UNITS)
 #define NX_STATE
@@ -81,9 +86,12 @@ typedef uint8_t nx_unit;
 typedef void* nx_ptr; /* de una librería de C; 0 = vacío */
 /* Recurso: número (0 = vacío) y etiqueta. Su destructor es nx_drop_<tipo>(nx_res). */
 typedef struct { nx_i64 id, tag; } nx_res;
+#ifndef NX_HOT_FIELD
+#define NX_HOT_FIELD
+#endif
 /* Una llamada `async` sin acabar: el principio de su marco. `run` la avanza y dice si se paró; `out` es
    donde deja el resultado; `drop` suelta lo que tenga y el marco. `kept`: el marco está dentro de quien la llamó, y no se libera. */
-typedef struct nx_future { nx_bool (*run)(void*); void (*drop)(void*); void* out; nx_bool kept; } nx_future;
+typedef struct nx_future { nx_bool (*run)(void*); void (*drop)(void*); void* out; nx_bool kept; NX_HOT_FIELD } nx_future;
 #define NX_VACIO 255 /* etiqueta de un enum cuyo contenido ya se movió: soltarlo no hace nada */
 
 /* ---- Varios hilos: solo en los programas con `executor: migrable` ----

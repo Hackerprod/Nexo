@@ -12,15 +12,29 @@ use super::*;
 
 /// Lo que se escribe por separado, con los nombres que declara.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-enum Id { Forward(usize), Type(usize), Text(usize), Foreign(usize), Helper(usize), Func(usize), Extern(usize) }
+pub(super) enum Id { Forward(usize), Type(usize), Text(usize), Foreign(usize), Helper(usize), Func(usize), Extern(usize) }
 
-struct Split<'a> {
-    pieces: &'a Pieces,
+pub(super) struct Split<'a> {
+    pub(super) pieces: &'a Pieces,
     /// Nombre escrito por `cgen.rs` -> qué es.
-    names: HashMap<&'a str, Id>,
+    pub(super) names: HashMap<&'a str, Id>,
     /// Cómo se llama aquí cada función.
-    stable: Vec<String>,
-    externs: Vec<String>,
+    pub(super) stable: Vec<String>,
+    pub(super) externs: Vec<String>,
+}
+
+/// Qué es cada nombre escrito por `cgen.rs`, y cómo se declara lo que se usa de la biblioteca de C.
+pub(super) fn known(pieces: &Pieces) -> Option<(HashMap<&str, Id>, Vec<String>)> {
+    let mut names: HashMap<&str, Id> = HashMap::new();
+    for (i, (name, _)) in pieces.forwards.iter().enumerate() { for n in name { names.insert(n, Id::Forward(i)); } }
+    for (i, (name, _)) in pieces.strings.iter().enumerate() { names.insert(name, Id::Text(i)); }
+    for (i, h) in pieces.helpers.iter().enumerate() { names.insert(&h.name, Id::Helper(i)); }
+    for (i, (name, _)) in pieces.foreign.iter().enumerate() { names.insert(name, Id::Foreign(i)); }
+    for (i, f) in pieces.funcs.iter().enumerate() { names.insert(&f.name, Id::Func(i)); }
+    let mut externs = vec![];
+    for n in &pieces.externs { externs.push(declaration(n)?); }
+    for (i, n) in pieces.externs.iter().enumerate() { names.insert(n, Id::Extern(i)); }
+    Some((names, externs))
 }
 
 /// Todos los `.c`, el principal delante. `None`: es pequeño y va mejor en uno.
@@ -32,15 +46,7 @@ pub fn units(p: &Program, limit: usize) -> Option<Vec<String>> {
     if total < 2 * limit { return None; }
     let mut homes = homes(p);
     let mut stable = stable_names(p, &homes);
-    let mut names: HashMap<&str, Id> = HashMap::new();
-    for (i, (name, _)) in pieces.forwards.iter().enumerate() { for n in name { names.insert(n, Id::Forward(i)); } }
-    for (i, (name, _)) in pieces.strings.iter().enumerate() { names.insert(name, Id::Text(i)); }
-    for (i, h) in pieces.helpers.iter().enumerate() { names.insert(&h.name, Id::Helper(i)); }
-    for (i, (name, _)) in pieces.foreign.iter().enumerate() { names.insert(name, Id::Foreign(i)); }
-    for (i, f) in pieces.funcs.iter().enumerate() { names.insert(&f.name, Id::Func(i)); }
-    let mut externs = vec![];
-    for n in &pieces.externs { externs.push(declaration(n)?); }
-    for (i, n) in pieces.externs.iter().enumerate() { names.insert(n, Id::Extern(i)); }
+    let (names, externs) = known(&pieces)?;
     // Lo que C llama para llegar a una closure, y lo que suelta un marco, van con su función.
     let mut used = HashSet::new();
     for f in &pieces.funcs[p.funcs.len()..] {
@@ -123,7 +129,7 @@ fn stable_names(p: &Program, homes: &[u32]) -> Vec<String> {
 }
 
 /// Cómo declara la biblioteca de C una de sus funciones, sin `static`.
-fn declaration(name: &str) -> Option<String> {
+pub(super) fn declaration(name: &str) -> Option<String> {
     let call = format!("{name}(");
     STD.lines().find_map(|l| {
         let l = l.strip_prefix("static ")?;
@@ -151,7 +157,7 @@ impl Split<'_> {
                 Id::Type(_) | Id::Extern(_) => {}
             }
         }
-        let mut w = Writer { split: self, out: String::new(), names: HashMap::new() };
+        let mut w = Writer { split: self, out: String::new(), names: HashMap::new(), table: 0 };
         for id in &need {
             match id {
                 Id::Forward(i) => w.line(&self.pieces.forwards[*i].1, ""),
@@ -185,15 +191,16 @@ impl Split<'_> {
 }
 
 /// Escribe trozos de C cambiando los nombres del programa por los de esta unidad.
-struct Writer<'a> { split: &'a Split<'a>, out: String, names: HashMap<String, usize> }
+pub(super) struct Writer<'a> { pub(super) split: &'a Split<'a>, pub(super) out: String, pub(super) names: HashMap<String, usize>, /** Las funciones por debajo de este número se llaman por la tabla (`hot.rs`). */ pub(super) table: usize }
 impl Writer<'_> {
-    fn line(&mut self, text: &str, end: &str) {
+    pub(super) fn line(&mut self, text: &str, end: &str) {
         let mut from = 0;
         words(text, |w, at| {
             let Some(id) = self.split.names.get(w) else { return };
             self.out.push_str(&text[from..at]);
             from = at + w.len();
             match id {
+                Id::Func(i) if *i < self.table => { let _ = write!(self.out, "((nT{i})nx_hot[{i}])"); }
                 Id::Func(i) => self.out.push_str(&self.split.stable[*i]),
                 Id::Extern(_) | Id::Foreign(_) => self.out.push_str(w),
                 _ => { let next = self.names.len(); let n = *self.names.entry(w.to_owned()).or_insert(next); let _ = write!(self.out, "nu_{n}"); }
@@ -206,7 +213,7 @@ impl Writer<'_> {
 }
 
 /// Cada palabra de un texto en C que pueda ser un nombre nuestro, y dónde empieza. Lo que va entre comillas no cuenta.
-fn words<'t>(text: &'t str, mut each: impl FnMut(&'t str, usize)) {
+pub(super) fn words<'t>(text: &'t str, mut each: impl FnMut(&'t str, usize)) {
     let b = text.as_bytes();
     let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
     let mut i = 0;

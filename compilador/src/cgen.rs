@@ -13,6 +13,7 @@ use crate::ir::*;
 
 mod fast;
 mod foreign;
+pub mod hot;
 mod lent;
 mod python;
 mod raw;
@@ -65,8 +66,10 @@ impl Pieces {
     fn define(&mut self, name: String, text: String) { self.types.insert(name, self.type_list.len()); self.type_list.push(text); }
 }
 
-fn pieces(program: &Program, start: Start, marks: &[Vec<Mark>], quick: bool) -> Pieces {
+fn pieces(program: &Program, start: Start, marks: &[Vec<Mark>], quick: bool) -> Pieces { pieces_of(program, start, marks, quick, None) }
+fn pieces_of(program: &Program, start: Start, marks: &[Vec<Mark>], quick: bool, edit: Option<Option<hot::Change>>) -> Pieces {
     let mut g = Gen::new(program);
+    g.hot = edit.is_some();
     g.quick = quick;
     g.marks = marks;
     let mut funcs = vec![];
@@ -76,6 +79,7 @@ fn pieces(program: &Program, start: Start, marks: &[Vec<Mark>], quick: bool) -> 
         g.function(f as F, &mut body);
         funcs.push(Function { name, signature, body });
     }
+    if g.hot { g.runs(&mut funcs); }
     // Quien suelta el marco de una función `async`.
     for (f, func) in program.funcs.iter().enumerate() {
         let Some(t) = func.task else { continue };
@@ -89,6 +93,7 @@ fn pieces(program: &Program, start: Start, marks: &[Vec<Mark>], quick: bool) -> 
             format!("const char* n=getenv(\"NEXO_TEST\");switch(n?atoi(n):-1){{{cases}}}return 2;")
         }
     };
+    if let Some(e) = &edit { funcs.push(g.cross(e.as_ref())); }
     let foreign = g.foreign_code(&mut funcs);
     let helpers = g.helper_code();
     let mut files = String::from("static const char* const nx_files[]={");
@@ -257,6 +262,8 @@ struct Gen<'p> {
     o: String,
     func: F,
     framed: bool,
+    /// Para recargarlo en marcha: todas las funciones tienen su marco (`hot.rs`).
+    hot: bool,
     /// Las sumas que se comprueban al usar su índice (`postponed`), y las que esperan: el local, cuándo ha podido
     /// salirse sin que lo note el límite de la lista, y la comprobación.
     postponed: Vec<Option<usize>>,
@@ -334,7 +341,7 @@ impl<'p> Gen<'p> {
         let mut g = Self {
             p, names: vec![], wanted: HashSet::new(), pending: vec![], externs: BTreeSet::new(),
             strings: vec![], string_ids: HashMap::new(), tables: HashSet::new(), lines: vec![], library: crate::stdlib::library(p), from: "nx_caller",
-            o: String::new(), func: 0, framed: false, postponed: vec![], lent: HashSet::new(), quick: false, near: vec![], copied: None, waiting: vec![], marks: &[],
+            o: String::new(), func: 0, framed: false, hot: false, postponed: vec![], lent: HashSet::new(), quick: false, near: vec![], copied: None, waiting: vec![], marks: &[],
         };
         let mut used = HashSet::new();
         for t in 0..p.types.len() {
@@ -644,6 +651,7 @@ impl<'p> Gen<'p> {
                 for (i, local) in self.p.funcs[*func as usize].locals.iter().enumerate().rev() {
                     if !local.is_ref { body += &self.drop(local.ty, &format!("s->l{i}")); }
                 }
+                if self.hot { let _ = write!(body, "nx_hot_live[{func}]--;"); }
                 body + if self.p.funcs[*func as usize].task.is_some() { "if(!s->head.kept)nx_free(s);" } else { "nx_free(s);" }
             }
             other => unreachable!("liberación de {other:?}"),
@@ -760,7 +768,7 @@ impl<'p> Gen<'p> {
             }
         }
         for (i, f) in self.p.funcs.iter().enumerate() {
-            if f.generator.is_some() { to.forwards.push((vec![format!("G{i}")], format!("typedef struct G{i} G{i};\n"))); }
+            if self.hot || f.generator.is_some() { to.forwards.push((vec![format!("G{i}")], format!("typedef struct G{i} G{i};\n"))); }
         }
         let mut done = vec![false; self.p.types.len()];
         for t in 0..self.p.types.len() { self.define(t as T, &mut done, to); }
@@ -776,9 +784,9 @@ impl<'p> Gen<'p> {
     /// Define el marco de una función después de los que lleva dentro.
     fn frame(&self, i: usize, done: &mut [bool], to: &mut Pieces) {
         let f = &self.p.funcs[i];
-        if f.generator.is_none() || std::mem::replace(&mut done[i], true) { return; }
+        if !self.hot && f.generator.is_none() || std::mem::replace(&mut done[i], true) { return; }
         for i in &f.code { if let Inst::MakeFuture(_, g, _, Some(_)) = i { self.frame(*g as usize, done, to); } }
-        let mut out = format!("struct G{i}{{{}int at;", if f.task.is_some() { "nx_future head;" } else { "" });
+        let mut out = format!("struct G{i}{{{}int at;{}", if f.task.is_some() { "nx_future head;" } else { "" }, if self.hot { "int came;size_t room;" } else { "" });
         for (l, local) in f.locals.iter().enumerate() {
             let _ = write!(out, "{}{} l{l};", self.c(local.ty), if local.is_ref { "*" } else { "" });
         }
@@ -888,7 +896,7 @@ impl<'p> Gen<'p> {
         let func = &self.p.funcs[f as usize];
         let direct = if self.quick && self.marks.is_empty() { fast::direct(self.p, func) } else { None };
         self.func = f;
-        self.framed = func.generator.is_some();
+        self.framed = self.hot || func.generator.is_some();
         self.o.clear();
         // Desde cuántos sitios se salta a cada instrucción.
         let mut targets = vec![0u32; func.code.len() + 1];
@@ -904,8 +912,9 @@ impl<'p> Gen<'p> {
         }
         self.postponed = if self.framed { vec![None; func.code.len()] } else { postponed(self.p, func, &targets) };
         // Al comprobar los costes, cada copia que se cuenta tiene que hacerse.
-        self.lent = if self.marks.is_empty() { lent::lent(self.p, func, &targets) } else { HashSet::new() };
+        self.lent = if self.marks.is_empty() && !self.hot { lent::lent(self.p, func, &targets) } else { HashSet::new() };
         out.push_str("{\n");
+        if self.hot && func.generator.is_none() { out.push_str(" (void)at;"); }
         if func.task.is_some() { let _ = writeln!(out, " G{f}* s=(G{f}*)z;"); }
         self.from = if func.locs.first().is_some_and(|l| self.inside(*l)) { out.push_str(" const nx_u64 nx_from=nx_caller;\n"); "nx_from" } else { "nx_caller" };
         if !self.framed {
@@ -923,7 +932,8 @@ impl<'p> Gen<'p> {
             let _ = writeln!(out, " if(NX_UNLIKELY(nx_sp()<nx_stack_limit))nx_fail({at},\"se agotó la pila de llamadas\");");
         }
         if self.framed {
-            out.push_str(" switch(s->at){case 0:break;");
+            let _ = write!(out, " switch({}){{case 0:break;", if func.generator.is_some() { "s->at" } else { "at" });
+            if self.hot { for h in hot::heads(func, &live) { let _ = write!(out, "case {}:goto B{h};", hot::state(h)); } }
             for (i, ins) in func.code.iter().enumerate() {
                 if live[i] && matches!(ins, Inst::Yield(_)) { let _ = write!(out, "case {}:goto Y{i};", i + 1); }
             }
@@ -1241,7 +1251,7 @@ impl<'p> Gen<'p> {
                 let TyDef::Gen { func, .. } = self.def(t) else { unreachable!("MakeGen") };
                 let types: Vec<_> = self.p.funcs[*func as usize].locals.iter().map(|l| l.ty).collect();
                 let (list, after) = self.args(args, &types, at);
-                format!("{d}=(G{func}*)nx_zalloc(sizeof(G{func}));")
+                (if self.hot { format!("{d}=(G{func}*)nx_zalloc(sizeof(G{func})+NX_HOT_SPARE);{d}->room=sizeof(G{func})+NX_HOT_SPARE;nx_hot_live[{func}]++;") } else { format!("{d}=(G{func}*)nx_zalloc(sizeof(G{func}));") })
                     + &list.iter().enumerate().map(|(i, a)| format!("{d}->l{i}={a};")).collect::<String>() + &after
             }
             Inst::Live(l, p) => {
@@ -1259,7 +1269,8 @@ impl<'p> Gen<'p> {
                 let types: Vec<_> = self.p.funcs[*f as usize].locals.iter().map(|l| l.ty).collect();
                 let (list, after) = self.args(args, &types, at);
                 let from = if self.p.funcs[*f as usize].locs.first().is_some_and(|l| self.inside(*l)) { format!("nx_caller={at};") } else { String::new() };
-                format!("{from}{d}={}({});{after}", self.fname(*f), list.join(","))
+                let look = if self.hot { "if(NX_UNLIKELY(nx_hot_ready))nx_hot_try();" } else { "" };
+                format!("{look}{from}{d}={}({});{after}", self.fname(*f), list.join(","))
             }
             Inst::CallExt(l, name, args) => {
                 let (d, t) = dest(self, l);
@@ -1282,6 +1293,7 @@ impl<'p> Gen<'p> {
                 let first = func.code.iter().filter_map(|i| if let Inst::MakeFuture(.., k) = i { *k } else { None }).min();
                 let size = first.map_or(format!("sizeof(G{f})"), |k| format!("offsetof(G{f},u{k})"));
                 let new = match cell {
+                    _ if self.hot => format!("(G{f}*)nx_zalloc(sizeof(G{f})+NX_HOT_SPARE);g->room=sizeof(G{f})+NX_HOT_SPARE;g->head.f={f};nx_hot_live[{f}]++"),
                     Some(k) => format!("&{}u{k}.g{f};memset(g,0,{});g->head.kept=1", if self.framed { "s->" } else { "" }, size),
                     None if first.is_some() => format!("(G{f}*)nx_alloc(sizeof(G{f}));memset(g,0,{size})"),
                     None => format!("(G{f}*)nx_zalloc(sizeof(G{f}))"),
@@ -1293,7 +1305,8 @@ impl<'p> Gen<'p> {
                 let (d, t) = dest(self, l);
                 let (p, _) = self.place(p, at);
                 let take = if matches!(self.def(t), TyDef::Unit) { format!("{d}=0;") } else { format!("{d}=*({}*){p}->out;", self.c(t)) };
-                format!("{take}if(!{p}->kept)nx_free({p});{p}=0;")
+                let count = if self.hot { format!("nx_hot_live[{p}->f]--;") } else { String::new() };
+                format!("{take}{count}if(!{p}->kept)nx_free({p});{p}=0;")
             }
             Inst::Keep(id, o) => {
                 self.externs.extend(["nx_task_new".into(), "nx_task_keep".into()]);
@@ -1363,6 +1376,7 @@ impl<'p> Gen<'p> {
                     _ => self.format(t, &p, "NX_LINE") + "nx_out_end();",
                 }
             }
+            Inst::Jump(to) if self.hot && *to as usize <= index => { let next = self.go_on(self.func); format!("if(NX_UNLIKELY(nx_hot_ready)){{int z_=nx_hot_loop({},{to},s);if(z_){{{next}}}}}goto {};", self.func, self.label(*to)) }
             Inst::Jump(to) => if self.follows(index, *to) { String::new() } else { format!("goto {};", self.label(*to)) },
             Inst::Br(c, yes, no) => {
                 let c = match c { Opnd::Local(l) => self.base(*l), Opnd::Const(Const::Bool(b)) => u8::from(*b).to_string(), Opnd::Const(c) => unreachable!("condición {c:?}") };
@@ -1371,7 +1385,7 @@ impl<'p> Gen<'p> {
                 else if self.follows(index, *yes) { format!("if(!{c})goto {other};") }
                 else { format!("if({c})goto {to};goto {other};") }
             }
-            Inst::Ret(_) if self.framed => "s->at=-1;return 0;".into(),
+            Inst::Ret(_) if self.p.funcs[self.func as usize].generator.is_some() => "s->at=-1;return 0;".into(),
             Inst::Ret(o) => { let t = self.p.funcs[self.func as usize].ret; format!("return {};", self.val(o, t).text) }
             Inst::Yield(_) if self.p.funcs[self.func as usize].task.is_some() => format!("s->at={};return 1;Y{index}:;", index + 1),
             Inst::Yield(o) => {

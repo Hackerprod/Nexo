@@ -41,6 +41,8 @@ struct Level {
 }
 
 pub struct Tasks {
+    /// Todo en este hilo, aunque el programa pueda repartir.
+    pub solo: bool,
     slots: Vec<Slot>,
     free: Vec<usize>,
     levels: Vec<Level>,
@@ -290,6 +292,7 @@ impl Tasks {
 
     /// ¿Conviene otro hilo? Sí, si todos los que hay tienen trabajo y quedan procesadores.
     pub fn short(&mut self) -> bool {
+        if self.solo { return false; }
         let mut s = self.homes.lock();
         // Con un solo procesador también se mezclan, y así se prueba lo mismo.
         if s.most == 0 { s.most = std::thread::available_parallelism().map_or(1, usize::from).clamp(2, HOMES - 1); }
