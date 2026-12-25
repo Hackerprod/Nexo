@@ -163,6 +163,8 @@ Asignar copia el valor: `copia` no cambia aunque `numeros` se vacíe. `0..<3` va
 
 - `edit` vale para una llamada. Si detrás viene otra, va entre paréntesis: `(edit xs.Pop()).Or(0)`.
 - Lo que se pasa con `edit` no puede ir otra vez en la misma llamada: guarda antes una copia, `let id = arbol.raiz;`.
+- Si ya sabes cuántos elementos vas a añadir, `edit xs.Reserve(n)` pide el sitio de una vez. `core.FillList(0, n)` da una lista con `n` ceros y
+  `core.MakeList(n, f)`, con lo que dé `f` para cada posición.
 - `Swap(edit xs, i, j)` cambia dos elementos de sitio y `Replace(edit x, nuevo)` deja uno nuevo y te da el que había.
 - Copiar cuesta lo que ocupa el valor. Recibir con `view` no copia nada; `let rama = arbol.hijos[0];` copia la rama entera.
 
@@ -2619,7 +2621,7 @@ Sin `with` en una función `pub`, o en una función recibida, un programa no com
 | `std.console` | `Println`, `Print`, `PrintError`, `ReadLine`, `Ask` |
 | `std.cli` | Argumentos y opciones declarados, con su ayuda: `New`, `Parse`, `ParseFrom`, `Exit`, `Status`; sueltos, `Args`, `Paths` y `Get` |
 | `std.fs` | `ReadText`, `ReadLines`, `WriteText`, `WriteLines`, `AppendText`, `ReadBytes`, `WriteBytes`, `AppendBytes`, `Exists`, `IsDir`, `Size`, `ListDir`, `CreateDir`, `Delete`, `DeleteDir`, `Rename`; y lo mismo con `Path`, para las rutas que no son texto |
-| `std.core` | De `I64` a otro entero, con error si no cabe: `U8`, `U32`, `I32`…; y `FillArray`, `MakeArray` y `CopyArray` |
+| `std.core` | De `I64` a otro entero, con error si no cabe: `U8`, `U32`, `I32`…; y `FillArray`, `MakeArray`, `CopyArray`, `FillList` y `MakeList` |
 | `std.parse` | De texto a número: `I64`, `F64` |
 | `std.text` | `Join`, `Fixed`, `FromI64`, `FromF64`, `FromScalars`, `FromBytes` |
 | `std.map` | `New`, para crear un `Map` |

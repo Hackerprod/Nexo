@@ -31,6 +31,47 @@ mismo programa en los tres lenguajes, y los tres escriben lo mismo, letra a letr
 | listas | 0,738 s, 58 MB | 0,360 s, 58 MB | 0,209 s, 59 MB | 0,391 s, 62 MB | 1,72 | 0,92 |
 | cuerpos | 0,174 s, 8 MB | 0,185 s, 8 MB | 0,112 s, 9 MB | 0,146 s, 9 MB | 1,65 | 1,27 |
 
+## La batería de nueve programas
+
+25 de diciembre de 2026. Nueve programas clásicos que escribió otro agente, sin tocar, en `medidas/velocidad/bateria`, con los mismos datos
+en los tres lenguajes. Aquí «antes» es c6f10f87, justo antes de que el compilador escribiera la copia rápida de los bucles
+(`src/cgen/fast.rs`, explicada en `ARQUITECTURA.md`). Solo cambia el compilador: el programa es el mismo.
+
+Linux, con clang 18:
+
+| Programa | Nexo antes | Nexo | Rust | C++ | Nexo / Rust | Nexo / C++ |
+|---|---|---|---|---|---|---|
+| MATMUL | 0,101 s, 9 MB | 0,102 s, 8 MB | 0,101 s, 9 MB | 0,099 s, 10 MB | 1,00 | 1,03 |
+| STENCIL | 0,230 s, 55 MB | 0,089 s, 54 MB | 0,080 s, 54 MB | 0,088 s, 55 MB | 1,12 | 1,01 |
+| LEV | 0,179 s, 6 MB | 0,171 s, 6 MB | 0,158 s, 6 MB | 0,130 s, 6 MB | 1,09 | 1,32 |
+| BFS | 0,155 s, 21 MB | 0,121 s, 20 MB | 0,106 s, 20 MB | 0,106 s, 21 MB | 1,14 | 1,15 |
+| RADIX | 0,099 s, 33 MB | 0,081 s, 25 MB | 0,067 s, 25 MB | 0,082 s, 26 MB | 1,20 | 0,98 |
+| KMP | 0,151 s, 26 MB | 0,164 s, 26 MB | 0,146 s, 26 MB | 0,159 s, 27 MB | 1,12 | 1,03 |
+| MAP | 0,254 s, 50 MB | 0,213 s, 49 MB | 0,157 s, 49 MB | 0,169 s, 50 MB | 1,36 | 1,26 |
+| CRC32 | 0,183 s, 34 MB | 0,183 s, 34 MB | 0,181 s, 34 MB | 0,190 s, 35 MB | 1,01 | 0,96 |
+| RLE | 0,092 s, 67 MB | 0,050 s, 34 MB | 0,068 s, 34 MB | 0,079 s, 67 MB | 0,72 | 0,63 |
+
+PC del propietario, con Visual C++:
+
+| Programa | Nexo antes | Nexo | Rust | C++ | Nexo / Rust | Nexo / C++ |
+|---|---|---|---|---|---|---|
+| MATMUL | 0,061 s, 13 MB | 0,064 s, 13 MB | 0,051 s, 10 MB | 0,051 s, 10 MB | 1,24 | 1,24 |
+| STENCIL | 0,121 s, 60 MB | 0,067 s, 58 MB | 0,044 s, 56 MB | 0,054 s, 55 MB | 1,53 | 1,25 |
+| LEV | 0,134 s, 7 MB | 0,132 s, 7 MB | 0,101 s, 4 MB | 0,120 s, 4 MB | 1,31 | 1,10 |
+| BFS | 0,069 s, 32 MB | 0,064 s, 24 MB | 0,050 s, 22 MB | 0,058 s, 22 MB | 1,30 | 1,11 |
+| RADIX | 0,045 s, 35 MB | 0,037 s, 29 MB | 0,031 s, 27 MB | 0,038 s, 26 MB | 1,20 | 0,96 |
+| KMP | 0,119 s, 31 MB | 0,127 s, 31 MB | 0,103 s, 28 MB | 0,111 s, 27 MB | 1,24 | 1,15 |
+| MAP | 0,139 s, 55 MB | 0,104 s, 53 MB | 0,062 s, 51 MB | 0,073 s, 50 MB | 1,67 | 1,42 |
+| CRC32 | 0,108 s, 39 MB | 0,107 s, 39 MB | 0,118 s, 36 MB | 0,120 s, 35 MB | 0,91 | 0,90 |
+| RLE | 0,083 s, 70 MB | 0,055 s, 70 MB | 0,041 s, 36 MB | 0,047 s, 67 MB | 1,33 | 1,18 |
+
+- Ninguno pasa de 1,5 veces lo de C++ con el compilador del mismo equipo. Frente a Rust, en el PC pasan **MAP** (1,67) y, por poco, **STENCIL**
+  (1,53): Rust usa LLVM y Nexo pasa por Visual C++. A C++ con Visual C++ le pasa parte de lo mismo.
+- En MAP y en BFS queda la comprobación de los índices que salen de los datos (`tabla[pos]`, `d[w]`). No se puede hacer antes, y se deja.
+- Con gcc en vez de clang, en Linux, BFS y MAP quedan cerca de 1,3 veces C++, y LEV en 1,2.
+- En RLE, C++ y Nexo en el PC escriben los ceros; Rust y clang piden la memoria ya a cero, y por eso ocupan la mitad.
+- Envíos, palabras, claves, listas y cuerpos salen igual o algo mejor que en las tablas de arriba.
+
 ## Qué se compara
 
 - **Envíos** lee un millón de líneas y saca un informe en JSON. En «copiando las claves», cada guía ya vista se guarda como un texto propio. El
