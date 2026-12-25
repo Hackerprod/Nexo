@@ -397,7 +397,8 @@ type Files = Vec<(String, String)>;
 pub fn merge(old: &Unit, mut new: Program) -> (Unit, Vec<String>, bool) {
     let sources = new.files.clone();
     let (op, nk) = (&*old.program, keys(&new));
-    // Un generador vivo es de la función que lo creó. Si esa cambia, su tipo es otro, y cambia quien lo tenga.
+    // Un marco vivo es de la función que lo creó. Si esa cambia, su tipo es otro, y cambia quien lo nombre: quien recorre un generador, y
+    // quien suelta una llamada `async` a medias.
     let mut split: HashSet<usize> = HashSet::new();
     let (ty, fresh, fun, changed) = loop {
         let mut tk = nk.clone();
@@ -420,7 +421,7 @@ pub fn merge(old: &Unit, mut new: Program) -> (Unit, Vec<String>, bool) {
                 || !o.locals.iter().zip(&g.locals).all(|(a, b)| same(a.ty) == t(b.ty) && a.is_ref == b.is_ref)
                 || !o.code.iter().zip(&g.code).all(|(a, b)| { let (mut a, mut b) = (a.clone(), b.clone()); a.renumber(&same, &|x| x); b.renumber(&t, &f); a == b })
         })).map(|(i, _)| i).collect();
-        let more: Vec<usize> = changed.iter().copied().filter(|i| new.funcs[*i].generator.is_some() && new.funcs[*i].task.is_none() && !split.contains(i)).collect();
+        let more: Vec<usize> = changed.iter().copied().filter(|i| new.funcs[*i].generator.is_some() && !split.contains(i)).collect();
         if more.is_empty() { break (ty, fresh, fun, changed); }
         split.extend(more);
     };

@@ -342,6 +342,48 @@ fn Main() { task.Run(All()); }
     p.end();
 }
 
+/// Una llamada parada en un `await` cuya función ha cambiado, con otras variables: al cancelarla se suelta lo que tenía, y se cierra una vez.
+#[test]
+fn a_changed_task_is_dropped_as_it_was() {
+    let mut p = Live::start("cancelar", r#"use std.console;
+use std.task;
+struct Door { name: String; }
+impl Resource for Door { fn Close(self: edit) { Print("cierra {self.name}"); } }
+async fn Held(n: move I64) {
+    let first = "uno {n}";
+    let door = Door("puerta {n}");
+    await task.Sleep(1000000);
+    Print("{first} {door.name}");
+}
+async fn All() {
+    var turn = 0;
+    Print("listo");
+    while true {
+        match console.ReadLine() { Ok(Some(line)) => {
+            turn = turn + 1;
+            region r(capacity: 0) {
+                let h = r.Spawn(Held(turn));
+                await task.Sleep(1);
+                match console.ReadLine() { Ok(Some(x)) => { Print("dentro {x}"); }, _ => {} }
+                r.RequestCancel(h);
+            }
+            Print("fuera {line}");
+        }, _ => { break; } }
+    }
+}
+fn Main() { task.Run(All()); }
+"#);
+    assert_eq!(p.ask("a"), "listo");
+    let n = p.edit("let first = \"uno {n}\";\n    let door", "let list = [n, n]; let more = 1.5; let door");
+    assert!(n.contains("\"invalid\""), "{n}");
+    let n = p.edit("Print(\"{first} {door.name}\")", "Print(\"{list} {more} {door.name}\")");
+    assert!(n.contains("\"applied\""), "{n}");
+    for want in ["dentro b", "cierra puerta 1", "fuera a"] { if want.starts_with('d') { p.send("b"); } assert_eq!(p.out.recv_timeout(LONG).unwrap(), want); }
+    p.send("a");
+    for want in ["dentro b", "cierra puerta 2", "fuera a"] { if want.starts_with('d') { p.send("b"); } assert_eq!(p.out.recv_timeout(LONG).unwrap(), want); }
+    p.end();
+}
+
 /// `--no-hot`: no mira los archivos.
 #[test]
 fn it_can_be_turned_off() {
