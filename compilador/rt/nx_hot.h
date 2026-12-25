@@ -129,9 +129,9 @@ static void nx_hot_put(const nx_hot_gen* g) {
   int i;
   nx_hot_parts[nx_hot_n++] = g->part;
   nx_files = g->files;
-  for (i = 0; i < g->n; i++) nx_hot_parts[g->links[i].part].slots[g->links[i].slot]->way = g->links[i].way;
+  for (i = 0; i < g->n; i++) nx_hot_parts[g->links[i].part].slots[g->links[i].slot]->way = (void* (*)(int, void**, void*, nx_hot_slot*))g->ends[g->links[i].way];
   nx_hot_fence();
-  for (i = 0; i < g->n; i++) nx_hot_parts[g->links[i].part].slots[g->links[i].slot]->to = g->links[i].to;
+  for (i = 0; i < g->n; i++) nx_hot_parts[g->links[i].part].slots[g->links[i].slot]->to = g->ends[g->links[i].to];
 }
 /* El código de un cambio se queda para siempre, porque algo a medias puede volver a él; pero lo normal es que nadie vuelva. Sus páginas, que son las
    del archivo, se sueltan cuando ya han llegado otros dos: si hacen falta, el sistema las trae otra vez. Las que se escriben no se tocan. */

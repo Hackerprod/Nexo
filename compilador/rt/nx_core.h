@@ -56,7 +56,8 @@ typedef struct nx_hot_host {
   void* (*wrap)(void* z, void* in, void* out); void (*hold)(void);
 } nx_hot_host;
 /* Lo que trae una biblioteca: en qué sitios de qué parte (0: el ejecutable) se pasa a qué. */
-typedef struct { int part, slot; void* to; void* (*way)(int, void**, void*, nx_hot_slot*); } nx_hot_link;
+/* Hay uno por cada sitio de cada cambio de antes: `to` y `way` dicen cuál de `ends`, que son pocos. */
+typedef struct { int part, slot, to, way; } nx_hot_link;
 /* De quién es un marco: las funciones `async` de una parte, por su sitio. */
 typedef struct { int slot; void *run, *drop; } nx_hot_run;
 #define NX_SLOT(f) NX_SLOT_(f)
@@ -65,7 +66,7 @@ typedef struct { nx_hot_slot* const* slots; const nx_hot_run* runs; } nx_hot_par
 /* Con todos los hilos parados: lo que hay en marcha. `tasks` da los trabajos de todas las tareas. */
 typedef struct { nx_hot_seat* seats; const nx_hot_part* parts; int n; void (*tasks)(void (*each)(void*)); void* (*shell)(void*); void (*later)(void (*)(void)); } nx_hot_live;
 /* `alive`: pone los valores vivos como los quiere lo nuevo. Da lo que se contesta a `nexo`, y si empieza por `a`, ya está hecho. */
-typedef struct { const char* const* files; nx_hot_part part; const nx_hot_link* links; int n; const char* (*alive)(const nx_hot_live*); } nx_hot_gen;
+typedef struct { const char* const* files; nx_hot_part part; const nx_hot_link* links; void* const* ends; int n; const char* (*alive)(const nx_hot_live*); } nx_hot_gen;
 #endif
 #ifdef NX_GUEST /* una biblioteca cargada: el estado es el del programa */
 #define NX_OWN(...)

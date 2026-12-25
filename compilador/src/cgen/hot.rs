@@ -499,7 +499,11 @@ impl Session {
         let points = types.map(|c| super::alive::points(&self.parts, c, p, past, &mut all, &mut copies, &mut of));
         if links.is_empty() && points.is_none() { return Ok(None); }
 
-        let plan = Arc::new(Plan::new(&all));
+        // Las que ya son otras no van.
+        let mut plan = Plan::new(&all);
+        plan.slots.retain(|f| !past.contains_key(f));
+        plan.at = plan.slots.iter().enumerate().map(|(i, f)| (*f, i)).collect();
+        let plan = Arc::new(plan);
         let mut g = Gen::new(&all);
         g.copies = Some(&copies);
         g.hot = Some(plan.clone());
@@ -507,7 +511,7 @@ impl Session {
         let from = funcs.len();
         // Cada paso y cada aviso, una vez.
         let (mut ways, mut notes): (HashMap<String, String>, Vec<String>) = Default::default();
-        let mut list = String::new();
+        let (mut list, mut ends): (String, Vec<String>) = Default::default();
         for link in &links {
             let mut o = String::from("{(void)z;(void)s;(void)k;switch(h){");
             let short = short_name(&link.old.name).trim_end_matches(" (sigue)").to_owned();
@@ -530,8 +534,10 @@ impl Session {
             }
             o += "default:return 0;}}\n";
             let name = ways.entry(o).or_insert_with_key(|o| { let name = format!("nw{}", funcs.len() - from); funcs.push(Function { signature: format!("void* {name}(int h,void** z,void* s,nx_hot_slot* k)"), name: name.clone(), body: o.clone() }); name });
-            let _ = write!(list, "{{{},{},(void*){},{name}}},", link.part, link.slot, g.fname(link.to));
+            let mut end = |x: String| ends.iter().position(|e| *e == x).unwrap_or_else(|| { ends.push(x); ends.len() - 1 });
+            let _ = write!(list, "{{{},{},{},{}}},", link.part, link.slot, end(format!("(void*){}", g.fname(link.to))), end(format!("(void*){name}")));
         }
+        let ends = ends.join(",");
         let tables = points.as_ref().map_or(String::new(), |x| super::alive::tables(&mut g, &mut funcs, x, types.unwrap(), &plan));
         let to = funcs.len();
         let pieces = g.finish(funcs, String::new());
@@ -543,7 +549,7 @@ impl Session {
         let mut need: BTreeSet<Id> = (from..to).map(Id::Func).collect();
         let mut todo: Vec<Id> = need.iter().copied().collect();
         let ask = |text: &str, need: &mut BTreeSet<Id>, todo: &mut Vec<Id>| words(text, |w, _| if let Some(id) = split.names.get(w) && need.insert(*id) { todo.push(*id); });
-        ask(&list, &mut need, &mut todo);
+        ask(&ends, &mut need, &mut todo);
         ask(&tables, &mut need, &mut todo);
         while let Some(id) = todo.pop() {
             match id {
@@ -596,12 +602,13 @@ impl Session {
         for id in &need { if let Id::Helper(i) = id { let h = &pieces.helpers[*i]; w.line(&format!("static {}", h.signature), ""); w.line(&h.body, ""); } }
         for id in &need { if let Id::Func(i) = id { let f = &pieces.funcs[*i]; w.line(&format!("static {}", f.signature), ""); w.line(&f.body, ""); } }
         w.line(&format!("static const nx_hot_link nx_links[]={{{list}{{0,0,0,0}}}};"), "");
+        w.line(&format!("static void* const nx_ends[]={{{ends}{}0}};", if ends.is_empty() { "" } else { "," }), "");
         w.line(&tables, "");
         let mut out = w.out;
         if points.is_some() { out += super::alive::behind(); }
         out += &pieces.files.replace("nx_files[]", "nx_names[]");
         let take: String = lent.iter().map(|(i, k)| format!("*(void**)&nxh_{}=h->ext[{k}];", &externs[*i][3..])).chain(outside.iter().map(|(name, k)| format!("*(void**)&{name}=h->ext[{k}];"))).collect();
-        let _ = writeln!(out, "static const nx_hot_gen nx_gen={{nx_names,{{nx_hot_all,nx_hot_mine}},nx_links,{},{}}};\nNX_EXPORT const nx_hot_gen* nx_hot_begin(const nx_hot_host* h){{nx_host=h;nx_files=nx_names;{take}return &nx_gen;}}", links.len(), if points.is_some() { "na_change" } else { "0" });
+        let _ = writeln!(out, "static const nx_hot_gen nx_gen={{nx_names,{{nx_hot_all,nx_hot_mine}},nx_links,nx_ends,{},{}}};\nNX_EXPORT const nx_hot_gen* nx_hot_begin(const nx_hot_host* h){{nx_host=h;nx_files=nx_names;{take}return &nx_gen;}}", links.len(), if points.is_some() { "na_change" } else { "0" });
         let has: Vec<bool> = (0..all.funcs.len()).map(|i| need.contains(&Id::Func(i))).collect();
         let part = Part::new(&all, p.types.len(), &plan, &self.parts, &|f| has[f as usize], of, &copies);
         Ok(Some((out, part)))
