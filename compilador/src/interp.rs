@@ -222,6 +222,7 @@ pub fn run_hot(p: &Program, host: &mut Host, hot: Arc<Hot>) -> i32 { start(p, ho
 fn start(p: &Program, host: &mut Host, hot: Option<Arc<Hot>>) -> i32 {
     let alone = host.system;
     let mut m = Machine::new(p, host, Limits { fuel: u64::MAX, frames: MAX_FRAMES, alone }, Arc::default());
+    m.host.tasks.solo = hot.is_some();
     m.hot = hot;
     let (mut result, mut at) = (V::Nil, Loc::default());
     let mut stack = vec![];

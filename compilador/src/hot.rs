@@ -382,13 +382,13 @@ pub fn merge(old: &Program, mut new: Program) -> (Program, HashMap<F, Entries>, 
     let mut fresh = vec![];
     let ty: Vec<T> = nc.iter().enumerate().map(|(i, c)| *first.entry(*c).or_insert_with(|| { fresh.push(i); (types.len() + fresh.len() - 1) as T })).collect();
     // Funciones: el mismo nombre y la misma forma.
-    let shape = |p: &Program, f: &Func, ty: &dyn Fn(T) -> T| (f.params, ty(f.ret), f.generator.map(ty), f.task.is_some(), f.locals[..f.params as usize].iter().map(|l| (ty(l.ty), l.is_ref)).collect::<Vec<_>>(), p.threads);
+    let shape = |f: &Func, ty: &dyn Fn(T) -> T| (f.params, ty(f.ret), f.generator.map(ty), f.task.is_some(), f.locals[..f.params as usize].iter().map(|l| (ty(l.ty), l.is_ref)).collect::<Vec<_>>());
     // El primero de su clase, que es al que van los del programa nuevo.
     let same = |t: T| first[&oc[t as usize]];
     let mut at: HashMap<_, std::collections::VecDeque<F>> = HashMap::new();
-    for (i, f) in old.funcs.iter().enumerate() { at.entry((ok[i].as_str(), shape(old, f, &same))).or_default().push_back(i as F); }
+    for (i, f) in old.funcs.iter().enumerate() { at.entry((ok[i].as_str(), shape(f, &same))).or_default().push_back(i as F); }
     let mut count = old.funcs.len();
-    let fun: Vec<F> = new.funcs.iter().enumerate().map(|(i, f)| at.get_mut(&(nk[i].as_str(), shape(&new, f, &|t| ty[t as usize]))).and_then(|q| q.pop_front()).unwrap_or_else(|| { count += 1; count as F - 1 })).collect();
+    let fun: Vec<F> = new.funcs.iter().enumerate().map(|(i, f)| at.get_mut(&(nk[i].as_str(), shape(f, &|t| ty[t as usize]))).and_then(|q| q.pop_front()).unwrap_or_else(|| { count += 1; count as F - 1 })).collect();
     let (t, f) = (|x: T| ty[x as usize], |x: F| fun[x as usize]);
     for i in fresh {
         let mut d = new.types[i].clone();

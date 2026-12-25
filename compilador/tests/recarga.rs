@@ -249,3 +249,33 @@ fn loans_and_open_resources_cross_a_change() {
     p.waits("    let door = net.Listen(\"127.0.0.1:0\")?;\n    let port = door.Port();\n", "", "`door`");
     assert_eq!(p.end(), ["fin true true"]);
 }
+
+/// Con `--hot` lo que puede repartirse entre hilos va en uno, y cambia igual.
+#[test]
+fn a_program_with_several_threads_changes_too() {
+    let mut p = Live::start("hilos", r#"use std.console;
+use std.task;
+async fn Part(from: move I64) -> I64 {
+    var sum = 0;
+    for i in from..<from + 2000 { sum = sum + i % 7; }
+    return sum;
+}
+async fn All() -> I64 {
+    var sum = 0;
+    region r(capacity: 0, executor: migrable) {
+        var hands: List<TaskHandle<I64>> = [];
+        for i in 0..<8 { edit hands.Push(r.Spawn(Part(i * 2000))); }
+        for x in await task.All(move hands) { match x { Completed(n) => { sum = sum + n; }, Cancelled => {} } }
+    }
+    return sum;
+}
+fn Main() {
+    while true { match console.ReadLine() { Ok(Some(line)) => { Print("{task.Run(All())}"); }, _ => { return; } } }
+}
+"#);
+    let sum = |by: i64| (0..16000).map(|i| i % by).sum::<i64>().to_string();
+    assert_eq!(p.ask("x"), sum(7));
+    p.applied("i % 7", "i % 5");
+    assert_eq!(p.ask("x"), sum(5));
+    p.end();
+}
