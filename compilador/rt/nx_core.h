@@ -229,7 +229,7 @@ NX_OWN(NX_STATE NX_LOCAL char nx_self;) /* su dirección dice qué hilo es */
 #endif
 NX_OWN(NX_STATE NX_LOCAL nx_hot_call* nx_hot_calls;)
 NX_OWN(NX_STATE NX_LOCAL nx_hot_seat nx_hot_me;)
-NX_OWN(NX_STATE volatile int nx_hot_stop;)
+NX_OWN(NX_STATE volatile int nx_hot_stop;) /* 1: parad todos; 2: hay algo que cerrar */
 #ifndef NX_GUEST
 NX_STATE void nx_hot_hold(void);
 #ifndef NX_UNIT
@@ -247,6 +247,10 @@ static void nx_hot_leave(void) {
 }
 #define nx_hot_came(n) NX_ADD(&nx_hot_room.coming, (n))
 #endif
+#else
+#define nx_hot_sit(tasks) ((void)0)
+#define nx_hot_leave() ((void)0)
+#define nx_hot_came(n) ((void)0)
 #endif
 #define nx_hot_rest() (nx_hot_me.still = 1)
 #define nx_hot_back() do { nx_hot_me.still = 0; nx_hot_fence(); if (NX_UNLIKELY(nx_hot_stop)) nx_hot_hold(); } while (0)

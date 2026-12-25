@@ -330,14 +330,14 @@ static const char* na_change(const nx_hot_live* live) {
   na_index(live);
   /* Las llamadas de cada hilo, de fuera adentro. */
   for (t = live->seats; t; t = t->next) {
-    nx_hot_call* q; size_t from = na.frames.n, n = 0, k;
+    nx_hot_call* q; void** now; size_t from = na.frames.n, n = 0, k;
     for (q = *t->calls; q; q = q->prev) {
       const na_known* w; na_frame x; memset(&x, 0, sizeof x);
       if (!q->k) na_yet("está en marcha un generador, que acaba como empezó");
       w = na_who(na_slots_by, na_slot_n, q->k); if (!w) na_yet("está en marcha algo que no se conoce");
-      x.q = q; x.f = 0;
+      x.q = q; x.f = 0; now = q->go && q->go != NX_HOT_BACK ? q->now : 0;
       { size_t j; nx_bool frame = 0; const nx_hot_run* r = live->parts[w->part].runs; for (j = 0; r[j].run; j++) if (r[j].slot == w->slot) { frame = 1; break; }
-        if (frame) { x.s = q->now ? (void*)q->now : (void*)q->z; na_put(&na.busy, x.s, x.s); } else { x.z = q->z; x.now = q->now; } }
+        if (frame) { x.s = now ? (void*)now : (void*)q->z; na_put(&na.busy, x.s, x.s); } else { x.z = q->z; x.now = now; } }
       x.at = na_find(w->part, w->slot, q->h);
       *NA_PUSH(na.frames, na_frame) = x; n++;
     }
@@ -394,7 +394,7 @@ static const char* na_change(const nx_hot_live* live) {
   for (i = 0; i < na.loans.n; i++) *NA_AT(na.loans, na_loan, i)->slot = *NA_AT(na.stack, void*, i);
   for (i = 0; i < na.frames.n; i++) {
     const na_frame f = *NA_AT(na.frames, na_frame, i); const na_cross* c = f.at && f.at->cross >= 0 ? na_crosses + f.at->cross : 0; void** z = (void**)*NA_AT(na.targets, void*, 2 * i); void* cell = *NA_AT(na.targets, void*, 2 * i + 1);
-    if (!c) { if (f.q && !f.q->go && !f.s) f.q->go = NX_HOT_BACK; continue; }
+    if (!c) { if (f.q && !f.s && !f.now) f.q->go = NX_HOT_BACK; continue; }
     if (f.s) {
       nx_future* v = f.q ? (nx_future*)f.s : f.at->h == NA_DONE ? f.f : (nx_future*)f.s;
       void* g = c->make(z, f.at->entry, v, cell);

@@ -287,6 +287,8 @@ impl Gen<'_> {
     pub(super) fn during(&self, i: usize, text: String) -> String {
         let Some(list) = self.hot.as_ref().and_then(|h| h.calls.get(&self.func)).and_then(|c| c.get(&i)) else { return text };
         let func = &self.p.funcs[self.func as usize];
+        // Las de tareas avisan ellas de que esperan, porque al volver tocan lo suyo.
+        let text = if matches!(&func.code[i], Inst::CallExt(_, n, _) if !n.starts_with("task_")) { format!("nx_hot_rest();{text}nx_hot_back();") } else { text };
         // Un generador no se puede cambiar a medias, pero hay que saber que está ahí.
         if func.generator.is_some() && func.task.is_none() { return format!("{{nx_hot_call q;NX_HOT_IN(q,0,0,0);{text}NX_HOT_OUT(q);}}"); }
         let k = format!("&NX_SLOT({})", self.fname(self.func));
@@ -535,7 +537,7 @@ impl Session {
         // Con valores que convertir, un fallo no puede ir a parar al programa: lo que se puede, va aquí.
         let mut out = format!("{GUEST}{}{}static const char* const* nx_files;\n{CORE}{CALLER}", if points.is_some() { "#define NX_ALIVE\n" } else { "" }, pieces.threads());
         if !own.is_empty() {
-            for i in &own { let _ = writeln!(out, "#define NX_USE_{}", externs[*i].trim_start_matches("nx_")); }
+            for e in &externs { let _ = writeln!(out, "#define NX_USE_{}", e.trim_start_matches("nx_")); }
             out.push_str(STD);
         }
         let mut w = Writer { split: &split, out, names: HashMap::new(), lent: lent.iter().map(|x| x.0).collect() };
@@ -552,9 +554,9 @@ impl Session {
         }
         for f in &plan.slots { if need.contains(&Id::Func(*f as usize)) { w.line(&format!("static nx_hot_slot NX_SLOT({});", pieces.funcs[*f as usize].name), ""); } }
         // El sitio de una que no va aquí no se usa.
-        let all_slots: String = plan.slots.iter().map(|f| if need.contains(&Id::Func(*f as usize)) { format!("&NX_SLOT({}),", pieces.funcs[*f as usize].name) } else { "0,".into() }).collect();
-        w.line(&format!("static nx_hot_slot* const nx_hot_all[]={{{all_slots}0}};"), "");
-        w.line(&format!("static const nx_hot_run nx_hot_mine[]={{{}{{0,0,0}}}};", runs(&all, &plan, &|f| need.contains(&Id::Func(f as usize)))), "");
+        let all_slots: String = plan.slots.iter().map(|f| if need.contains(&Id::Func(*f as usize)) { format!("&NX_SLOT({}),", pieces.funcs[*f as usize].name) } else { "&nx_hot_none,".into() }).collect();
+        w.line(&format!("static nx_hot_slot nx_hot_none;static nx_hot_slot* const nx_hot_all[]={{{all_slots}0}};"), "");
+        w.line(&format!("static const nx_hot_run nx_hot_mine[]={{{}{{0,0,0}}}};", runs(&all, &plan, &|f| need.contains(&Id::Func(f as usize)) && split.names.get(format!("e{f}").as_str()).is_some_and(|e| need.contains(e)))), "");
         if points.is_some() { w.out += super::alive::before(); }
         for (k, n) in notes.iter().enumerate() { let _ = writeln!(w.out, "static const char nx_note{k}[]={};", c_string(n)); }
         for id in &need { if let Id::Helper(i) = id { let h = &pieces.helpers[*i]; w.line(&format!("static {}", h.signature), ""); w.line(&h.body, ""); } }

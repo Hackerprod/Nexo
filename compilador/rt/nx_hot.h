@@ -22,7 +22,8 @@ static nx_hot_part nx_hot_parts[NX_HOT_PARTS]; static int nx_hot_n;
 /* ---- Parar a todos los hilos para cambiar un tipo (H3) ----
    Cada uno se para solo: al empezar una vuelta de un bucle de los que se miran, porque entonces todos los sitios llevan a `nx_hot_park`, o mientras
    espera a algo de fuera. Lo que hay en marcha está en la lista de llamadas de cada hilo. */
-static void (*volatile nx_hot_last)(void);
+typedef struct nx_hot_end { struct nx_hot_end* next; void (*run)(void); } nx_hot_end;
+static nx_hot_end* nx_hot_ends; /* solo se toca con todos parados, o quien va a hacerlo */
 static void nx_hot_nap(int us) {
 #ifdef _WIN32
   Sleep((DWORD)((us + 999) / 1000));
@@ -30,12 +31,16 @@ static void nx_hot_nap(int us) {
   usleep((useconds_t)us);
 #endif
 }
+#if defined(_MSC_VER) && !defined(__clang__)
+#define NX_HOT_SWAP(p, old, new) _InterlockedCompareExchange((volatile long*)(p), (new), (old))
+#else
+#define NX_HOT_SWAP(p, old, new) __sync_val_compare_and_swap((p), (old), (new))
+#endif
 NX_STATE void nx_hot_hold(void) {
-  void (*last)(void);
-  do { nx_hot_me.still = 1; while (nx_hot_stop) nx_hot_nap(50); nx_hot_me.still = 0; nx_hot_fence(); } while (nx_hot_stop);
-  if (!nx_hot_last) return;
-  nx_gate_close(); last = nx_hot_last; nx_hot_last = 0; nx_gate_open();
-  if (last) last(); /* lo que sobra de los valores de antes, que lo cierra el programa */
+  nx_hot_end *all, *e;
+  do { nx_hot_me.still = 1; while (nx_hot_stop == 1) nx_hot_nap(50); nx_hot_me.still = 0; nx_hot_fence(); } while (nx_hot_stop == 1);
+  nx_gate_close(); all = nx_hot_ends; nx_hot_ends = 0; NX_HOT_SWAP(&nx_hot_stop, 2, 0); nx_gate_open();
+  while ((e = all) != 0) { all = e->next; e->run(); nx_free(e); } /* lo que sobra de los valores de antes, que lo cierra el programa */
 }
 static void* nx_hot_park(int h, void** z, void* s, nx_hot_slot* k) {
   void* go; nx_hot_seat* me = &nx_hot_me; nx_hot_call q;
@@ -98,7 +103,7 @@ static void* nx_hot_inside(void* z) {
   if (v->run == nx_hot_run_in) w = (nx_hot_shell*)v->out; else if (v->run == nx_hot_over && v->drop == nx_hot_drop_in) w = nx_hot_find(v, 0);
   return w ? w->in : 0;
 }
-static void nx_hot_later(void (*f)(void)) { nx_hot_last = f; }
+static void nx_hot_later(void (*f)(void)) { nx_hot_end **at = &nx_hot_ends, *e = (nx_hot_end*)nx_zalloc(sizeof *e); while (*at) at = &(*at)->next; e->run = f; *at = e; }
 /* Una función sigue como estaba. Se dice una vez por cambio; se vuelve a intentar en cada vuelta. */
 static void nx_hot_keeps(const char* why) {
   static const char* said[256]; static int n; int i;
@@ -156,7 +161,7 @@ static const char* nx_hot_load(const char* path) {
     if (t < 150) { nx_hot_live all; all.seats = nx_hot_room.first; all.parts = nx_hot_parts; all.n = nx_hot_n; all.tasks = nx_hot_tasks; all.shell = nx_hot_inside; all.later = nx_hot_later; said = g->alive(&all); }
     for (n = i = 0; i < nx_hot_n; i++) for (k = 0; nx_hot_parts[i].slots[k]; k++) nx_hot_parts[i].slots[k]->way = was[n++];
     if (*said == 'a') nx_hot_put(g);
-    nx_hot_fence(); nx_hot_stop = 0; free(was);
+    nx_hot_fence(); nx_hot_stop = nx_hot_ends ? 2 : 0; free(was);
     return said;
   }
 }
@@ -167,11 +172,11 @@ static nx_i64 nx_hot_mark(const WCHAR* path) {
   WIN32_FILE_ATTRIBUTE_DATA d; if (!GetFileAttributesExW(path, GetFileExInfoStandard, &d)) return -1;
   return (nx_i64)(((nx_u64)d.ftLastWriteTime.dwHighDateTime << 32 | d.ftLastWriteTime.dwLowDateTime) * 31 + d.nFileSizeLow);
 }
-static void nx_hot_rest(void) { Sleep(80); }
+static void nx_hot_pause(void) { Sleep(80); }
 static nx_i64 nx_hot_take(nx_hot_pipe p, char* b, size_t n) { DWORD got; return ReadFile(p, b, (DWORD)n, &got, NULL) && got ? (nx_i64)got : 0; }
 static void nx_hot_give(nx_hot_pipe p, const char* b) { DWORD put; WriteFile(p, b, (DWORD)strlen(b), &put, NULL); }
 static void nx_hot_shut(nx_hot_pipe p) { CloseHandle(p); }
-static int nx_hot_call(const WCHAR* nexo, const WCHAR* dir, nx_hot_pipe* in, nx_hot_pipe* out) {
+static int nx_hot_spawn(const WCHAR* nexo, const WCHAR* dir, nx_hot_pipe* in, nx_hot_pipe* out) {
   static WCHAR line[NX_HOT_PATH * 2 + 64];
   SECURITY_ATTRIBUTES s = {sizeof s, NULL, TRUE}; HANDLE a, b, c, d, err = GetStdHandle(STD_ERROR_HANDLE), all[3]; PROCESS_INFORMATION p; STARTUPINFOEXW si; SIZE_T room = 0; BOOL ok; int n = 2;
   if (!CreatePipe(&a, &b, &s, 0)) return 0;
@@ -198,12 +203,12 @@ static nx_i64 nx_hot_mark(const char* path) {
   return (nx_i64)(((nx_u64)d.st_mtim.tv_sec * 1000000000u + (nx_u64)d.st_mtim.tv_nsec) * 31 + (nx_u64)d.st_size);
 #endif
 }
-static void nx_hot_rest(void) { usleep(80000); }
+static void nx_hot_pause(void) { usleep(80000); }
 static nx_i64 nx_hot_take(nx_hot_pipe p, char* b, size_t n) { ssize_t got; do got = read(p, b, n); while (got < 0 && errno == EINTR); return got > 0 ? got : 0; }
 static void nx_hot_give(nx_hot_pipe p, const char* b) { ssize_t put = write(p, b, strlen(b)); (void)put; }
 static void nx_hot_shut(nx_hot_pipe p) { close(p); }
 static int nx_hot_pid;
-static int nx_hot_call(const char* nexo, const char* dir, nx_hot_pipe* in, nx_hot_pipe* out) {
+static int nx_hot_spawn(const char* nexo, const char* dir, nx_hot_pipe* in, nx_hot_pipe* out) {
   int a[2], b[2], i; pid_t p; long most = sysconf(_SC_OPEN_MAX); const char* args[4];
   args[0] = nexo; args[1] = "recarga"; args[2] = dir; args[3] = 0;
   if (most < 0 || most > 65536) most = 65536;
@@ -237,14 +242,14 @@ static void nx_hot_look(void) {
   /* la carpeta, y detrás la ruta de `nexo` y las de los archivos, como están en `archivos` */
   for (;;) {
     const nx_hot_char *at, *nexo = nx_hot_names; int i, some = 0; nx_hot_pipe in, out;
-    nx_hot_rest();
+    nx_hot_pause();
 #ifdef _WIN32
     for (at = nexo + wcslen(nexo) + 1, i = 0; i < nx_hot_files; i++, at += wcslen(at) + 1)
 #else
     for (at = nexo + strlen(nexo) + 1, i = 0; i < nx_hot_files; i++, at += strlen(at) + 1)
 #endif
     { nx_i64 m = nx_hot_mark(at); if (m != nx_hot_marks[i] && m != -1) { nx_hot_marks[i] = m; some = 1; } }
-    if (!some || !nx_hot_call(nexo, nx_hot_dir, &in, &out)) continue;
+    if (!some || !nx_hot_spawn(nexo, nx_hot_dir, &in, &out)) continue;
     nx_hot_talk(in, out); nx_hot_shut(in); nx_hot_shut(out);
 #ifndef _WIN32
     waitpid(nx_hot_pid, 0, 0);

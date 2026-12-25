@@ -5,6 +5,8 @@ use std::time::Duration;
 mod live;
 use live::*;
 
+both! { values_are_converted_wherever_they_are simple_changes_need_nothing a_failed_upgrade_changes_nothing a_new_field_is_not_guessed versions_follow_each_other loans_are_respected resources_close_once_and_in_time keys_and_raw_memory_ask_for_a_restart tasks_keep_their_values nested_and_generic_types random_types_match_a_clean_start }
+
 /// Un programa con un bucle que lee órdenes: `decls` fuera, `before` antes del bucle y `turn` en cada vuelta, con la orden en `line`.
 fn program(decls: &str, before: &str, turn: &str) -> String {
     format!("use std.console;\nuse std.reload;\nuse std.shared.Shared;\nuse std.task;\n{decls}\nfn Main() {{\n    {before}\n    while true {{\n        match console.ReadLine() {{\n            Ok(Some(line)) => {{ {turn} }}\n            _ => {{ break; }}\n        }}\n    }}\n    Print(\"fin\");\n}}\n")

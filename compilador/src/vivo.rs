@@ -72,6 +72,7 @@ impl Sink for Live {
         let Some((code, part)) = self.session.change(&next.unit.program, &next.unit.past, next.plan.as_ref(), &|name, why| kept(json, name, why))? else { return Ok(0) };
         self.made += 1;
         let output = self.dir.join(format!("cambio{}", self.made)).with_extension(std::env::consts::DLL_EXTENSION);
+        if let Some(dir) = std::env::var_os("NEXO_GUARDAR") { let _ = std::fs::write(Path::new(&dir).join(format!("cambio{}.c", self.made)), &code); }
         toolchain::build(&code, &Options { output: output.clone(), shared: true, ..self.options.clone() })?;
         let mut wait = Waiting::new(json, next.plan.as_ref().map_or(&[], |p| &p.names));
         loop {
