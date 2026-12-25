@@ -121,19 +121,19 @@ pub struct Number {
 pub fn NumberAt(s: view String, at: view I64) -> Result<Number, I64> with no_block, no_suspend, no_io {
     let d = DecimalAt(s, at);
     if d.end < 0 { return Err(-9101); }
-    if d.whole and not d.more and d.digits <= 9223372036854775807 {
+    if d.whole and d.digits <= 9223372036854775807 {
         let n = d.digits.WrappingI64();
         let int = if d.negative then -n else n;
         return Ok(Number(if d.negative then -F64(n) else F64(n), Some(int), d.end));
     }
     let x = ValueOf(s, at, d);
     if BitsOf(x) == infinite { return Err(-9102); }
-    let lowest = d.whole and d.negative and not d.more and d.digits == 9223372036854775808;
+    let lowest = d.whole and d.negative and d.digits == 9223372036854775808;
     return Ok(Number(if d.negative then -x else x, if lowest then Some(-9223372036854775808) else None, d.end));
 }
 
 // Lo escrito: `digits * 10^exponent`, y dónde acaba, o -1 si no es un número. `more`: detrás de `digits` hay más cifras y alguna
-// no es cero. `whole`: sin punto ni exponente.
+// no es cero. `whole`: sin punto ni exponente, y `digits` las tiene todas.
 struct Decimal { digits: U64; exponent: I64; end: I64; more: Bool; negative: Bool; whole: Bool; }
 
 fn DecimalAt(s: view String, from: view I64) -> Decimal {
@@ -180,6 +180,7 @@ fn DecimalAt(s: view String, from: view I64) -> Decimal {
         digits = first.digits;
         exponent = first.exponent;
         more = first.more;
+        whole = whole and not more and exponent == 0;
     }
     let byte = ByteAt(s, at);
     if byte == 101 or byte == 69 {
