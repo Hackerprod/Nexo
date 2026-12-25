@@ -2537,6 +2537,44 @@ escribir justo eso; si no tiene `Main`, solo se comprueba que compile. Detrás d
 
 Los ejemplos de esta guía se comprueban así.
 
+## Cambiar un programa sin pararlo
+
+`nexo run --hot programa.n` ejecuta el programa y mira sus archivos. Cuando guardas un cambio, lo compila y lo pone en marcha sin reiniciar: las
+variables, las conexiones y las tareas siguen como estaban. `--hot` va delante del programa; detrás sería un argumento suyo.
+
+```text
+$ nexo run --hot servidor.n
+Atendiendo en http://127.0.0.1:8080
+recarga hecha: Atender
+```
+
+**Se cambia en marcha** el cuerpo de una función, un método o una closure, y el valor de una constante. También se añaden funciones, tipos,
+constantes y archivos.
+
+**Pide reiniciar** (`NX-E1701`), y sigue en marcha el programa de antes:
+
+| Cambio | `cause` |
+|---|---|
+| Un trait: sus requisitos, uno nuevo o uno menos | `trait_reload_unsupported` |
+| Un alias (`type A = …`) | `alias_reload_unsupported` |
+| Quitar una función, un tipo o una constante | `declaration_removed` |
+| La firma de una función o el tipo de una constante | `signature_changed` |
+| Un `with`, un `from(…)`, `pub`, o los nombres de un tipo | `contracts_changed` |
+| Los tipos de los campos o de las variantes | `frame_layout_changed` |
+
+Si el programa nuevo no compila, salen sus errores y sigue el anterior.
+
+**Cuándo entra.** Todo a la vez, en cuanto ninguna función cambiada está a medias. Una que está en un bucle que no acaba, como el de un
+servidor, cambia al empezar la vuelta siguiente, con sus variables. Lo de antes del bucle no se repite: si el bucle nuevo usa una variable que
+se crea antes de entrar en él y no estaba, el cambio espera. También espera si una llamada a una función `async` o `gen` cambiada está parada en
+un `await` o en un `yield`. El aviso dice cuál es, y el cambio entra cuando esa llamada acaba. Un cambio más nuevo sustituye al que espera.
+
+**Para un programa que lo lee**, `nexo run --hot --json programa.n` escribe en la salida de errores una línea por aviso, `{"reload": …}`:
+`applied` (con `functions`), `waiting` (con `reason`), `restart` (con `cause`, `changed_fields` y `changes`), `invalid` (con `errors`, como los
+de `check --json`) o `unchanged`.
+
+Con `--hot` las tareas de `executor: migrable` van en un solo hilo. No vale con librerías de C.
+
 ## Dar forma al código
 
 `nexo fmt` escribe todos los programas igual: sangría de cuatro espacios, una sentencia por línea y `;` donde

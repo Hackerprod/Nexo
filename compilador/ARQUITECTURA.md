@@ -20,6 +20,7 @@ fuente .n -> lex -> parse (AST) -> check + lower (nombres, tipos, monomorfizaci�
 | `std/shared.n`, `std/persistent.n` | `Shared` y lo que se construye con él. En la IR, `TyDef::Shared`, `Unique` y `Alone` | lenguaje |
 | `src/raw.rs`, `storage.rs`, `lower/raw.rs`, `cgen/raw.rs`, `rt/nx_raw.h`, `std/mem.n`, `std/alloc.n`, `std/atomic.n` | Bloques de memoria sin iniciar, asignadores y enteros atómicos | lenguaje |
 | `src/split.rs`, `std/table.n` | Tablas por columnas | lenguaje |
+| `src/hot.rs`, `interp.rs` (`reload`) | Recarga en caliente: qué cabe, unir la IR nueva a la vieja y ponerla en marcha | lenguaje |
 | `src/interp/quick.rs` | Atajos de `nexo run` para las funciones de texto de la biblioteca | nativo |
 | `src/fmt.rs`, `naming.rs`, `rename.rs`, `contracts.rs` | `nexo fmt`, la convención de nombres, `--fix-names` y `--add-contracts` | herramientas |
 | `src/cost.rs` | `nexo check --costs`: dónde reserva cada función y con qué certeza | lenguaje |
