@@ -1,0 +1,6 @@
+// D12 §9. Dos trabajos no tienen lo mismo con `edit` a la vez, aunque se esperen uno detrás de otro.
+//! NX-E1105 `xs`
+use std.task
+async fn Pon(xs: edit List<I64>) { await task.Yield(); edit xs.Push(1); }
+async fn A() { var xs: List<I64> = []; let f = Pon(edit xs); let g = Pon(edit xs); await move f; await move g; }
+fn Main() { task.Run(A()); }

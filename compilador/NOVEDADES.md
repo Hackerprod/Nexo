@@ -8,12 +8,21 @@
   elementos, sin copiar ni reservar. Vale para listas, campos, `Array`, bloques de `std.mem` y otra vista. Mientras existe, nadie más usa la
   lista: el compilador rechaza leerla, cambiarla, hacerla crecer, soltarla o hacer otra vista, y que `s` dure más que ella. No se duplica:
   copiada, guardada o devuelta, solo lee. Está en la guía, en «Tamaño fijo y vistas», y los casos dudosos en `CONTRATO.md`.
-
 - **`executor: migrable` usa varios hilos también con `nexo run`, `nexo test` y en los módulos de Python.** Antes solo lo hacía un
   ejecutable. No hay que cambiar nada: el mismo cálculo tarda la mitad con cuatro procesadores.
+- **Llamar a una función `async` y esperarla ya no reserva memoria.** Su marco va dentro del de quien la espera, y `with no_alloc` y
+  `create(no_alloc)` se pueden prometer. Sigue reservando si el trabajo se devuelve, se guarda dentro de otra cosa, se lanza con `Spawn`, viene
+  de un `dyn`, se llama a sí mismo o su marco pasa de 64 KB; si se había prometido que no, el error dice cuál es.
+- En una función genérica, `await x.Leer()` cuenta lo que promete el trait de `x`. Antes no se podía prometer nada.
+
+**Arreglado**
+
+- Dos tareas de `executor: migrable` que llenaban a la vez dos listas de una misma `region(capacity: …)` se pisaban los datos.
+- Después de prestar dos variables con `edit` a dos tareas de una región, la segunda seguía sin poder usarse al acabar la región.
 
 **Más rápido, con el mismo programa**
 
+- Una cadena de funciones `async` que se esperan unas a otras tarda la tercera parte.
 - Un texto de hasta 23 bytes va dentro del propio valor: crearlo, copiarlo y soltarlo no reserva memoria. Pasar un entero a texto, tampoco.
 - `Map` guarda la clave junto a su valor y parte de su hash en la tabla, y el hash va de ocho en ocho bytes en vez de uno en uno. `HashOf`
   da otros números que antes.

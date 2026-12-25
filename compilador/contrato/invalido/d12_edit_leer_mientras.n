@@ -1,0 +1,6 @@
+// D12 §9. Ni para leerlo, después de esperar a otra cosa.
+//! NX-E1105 `xs`
+use std.task
+async fn Pon(xs: edit List<I64>) { await task.Yield(); edit xs.Push(1); }
+async fn A() { var xs: List<I64> = []; let f = Pon(edit xs); await task.Yield(); Print(xs); await move f; }
+fn Main() { task.Run(A()); }

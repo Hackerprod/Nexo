@@ -264,7 +264,11 @@ reparto está escrito en Nexo, en `std/task.n`.
 
 - **Función `async`:** una `Func` con `task: Some(Task)`. `MakeFuture` crea su marco sin empezarlo; `Poll` lo avanza hasta que
   se para o acaba, y `Finish` saca el resultado, que vive en un local del marco. `Ty::Future(T, presta)` es un puntero sin tipo a un
-  marco cualquiera: en C, los tres primeros campos son `run`, `drop` y dónde está el resultado.
+  marco cualquiera: en C, los primeros campos son `run`, `drop`, dónde está el resultado y si el marco es de otro (`kept`).
+- **Dónde vive el marco** (`src/frames.rs`): si el trabajo se espera, se suelta o cambia de variable en la misma función, en un hueco del
+  marco de esa función o de su pila, y prepararlo no reserva. Lo dice el último dato de `MakeFuture`, `Some(hueco)`, y lo leen los contratos,
+  los costes y el C. Dos trabajos que no viven a la vez comparten hueco. Va aparte, con `malloc`, el que sale de ahí, el que se llama a sí
+  mismo, el de un `dyn` y el que pasa de 64 KB. Al intérprete le da igual dónde esté.
 - **Closure `async`:** son dos funciones. `Lower::job` hace la del trabajo, una `async` cuyos primeros parámetros son las capturas;
   `Lower::starts`, la de la closure, que solo las pasa con `MakeFuture`. `ClosureInfo::makes` dice cuál es la primera, y así se sabe
   qué hace al esperarla.
@@ -292,6 +296,8 @@ reparto está escrito en Nexo, en `std/task.n`.
   recibe el marco con el resultado dentro. Entre hilos solo hay recados: hazla, párala, despierta, está hecha. Al salir de
   la región se espera a que suelten las que quedan (`task_settle`), y mientras se siguen atendiendo recados: si dos hilos se
   esperan el uno al otro, los dos avanzan.
+- **Listas de una región:** la región reparte su bloque con una suma atómica (`nx_region_room`, `Room::find`), porque dos tareas pueden llenar
+  a la vez dos listas suyas.
 - **Contar sin mezclar:** en esos programas todas las cuentas son atómicas (`NX_ATOMIC`), y en los demás, ninguna. No hay que
   convertir nada al publicarlo ni saber quién lo comparte. Por lo mismo, el préstamo a una tarea de otro hilo es el de siempre:
   leer a la vez es seguro, y cambiar es de uno solo hasta el final de la región.

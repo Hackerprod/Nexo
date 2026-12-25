@@ -285,6 +285,8 @@ Tareas, canales, actores, servidor y reparto entre hilos.
 | D12 | Un trabajo no dura más que lo que usa, tampoco escondido en un error | CUMPLE | `d12_futuro_que_escapa` `d12_futuro_que_escapa_en_error` `d12_futuro_de_temporal` |
 | D12 | Un trabajo se devuelve, se guarda y da algo prestado, y no dura más que lo que usa | CUMPLE | `d12_devolver_trabajo_de_otro` `d12_devolver_trabajo_local` `d12_devolver_trabajo_sin_from` `d12_esperar_con_uno_abierto` `d12_from_devolver_trabajo` `d12_from_incompleto` `d12_publica_sin_result_from` `d12_result_from` `d12_resultado_escapa` `d12_tarea_usa_lo_del_bloque` `d12_trabajo_escapa_en_option` `d12_trabajo_guarda` `d12_trabajos_guardados` |
 | D12 y P05 | Contrato por operación: `create`, `resume`, `cancel` y `drop`, y `no_suspend` | CUMPLE | `d12_contrato_async` `d12_await_sin_suspender` `d12_lanzar_sin_suspender` `d12_falta_resume` `d12_impl_suspendsafe` |
+| D12 §5, A37 y EX06 | Preparar una función `async` no reserva: su marco va dentro de quien la espera o la suelta. Reserva quien se lo lleva a otro sitio, y `create(no_alloc)` o `no_alloc` lo rechazan | CUMPLE | `ex06_descartar` `d12_create_no_alloc` `d12_marco_fuera` `d12_create_devuelve` `d12_create_se_guarda` `d12_create_recursiva` `d12_create_en_bucle` `d12_create_grande` `d12_create_dyn` `d12_create_sin_promesa_del_trait` |
+| D12 §9 y A10 | Lo que un cuerpo abre para cambiarlo (una vista, un `with`, un `Mutex`, una closure con `edit`) se cierra antes de un `await`. Lo que un trabajo recibe con `edit` es solo suyo hasta que acaba, se cancela o se suelta, y si es una tarea, hasta el final de su región | CUMPLE | `d12_edit_entre_esperas` `d12_edit_mientras_espera` `d12_edit_leer_mientras` `d12_edit_dos_trabajos` `d12_closure_abierta_al_esperar` `t18_edit_a_dos_hilos` `t18_edit_tras_esperar_la_tarea` |
 | D12 y T10 | Las tareas de una región avanzan por turnos y se reúnen al salir, por cualquier camino; ninguna escapa | CUMPLE | `d12_tareas_a_la_vez` `d12_salir_cancela` `d12_soltar_tarea` `t10_tarea_que_escapa` `t10_tarea_de_temporal` `t10_tarea_de_lo_que_acaba_antes` |
 | D12 y T08 | Cancelar se atiende al parar, cierra una vez y en orden inverso, y no se confunde con un error | CUMPLE | `d12_cancelar` `d12_tiempo_limite` `d12_cancelar_en_otra_region` `d12_pregunta_sobre_tarea` |
 | T16 | Cancelar en cada parada posible, una por una, y cuatro mil tareas con canales y cancelaciones al azar: todo se cierra una vez y las cuentas cuadran | CUMPLE | `t16_cancelar_en_cada_parada` |
@@ -293,6 +295,7 @@ Tareas, canales, actores, servidor y reparto entre hilos.
 | D09 y T18 | Datos publicados entre hilos: grafos con partes compartidas, versiones y textos que varios leen, copian, cambian y sueltan a la vez | CUMPLE | `t18_publicar` `d09_compartir_en_generador` |
 | T13 | Quien lee una versión ve un estado entero mientras otros hilos escriben, y las versiones viejas no cambian | CUMPLE | `t13_instantaneas_entre_hilos` |
 | T06 y T18 | Canales, `Mutex`, cancelación y regiones anidadas entre hilos; si nadie puede seguir o algo falla en otro hilo, se dice | CUMPLE | `t18_entre_hilos` `t18_texto_a_la_vez` `t18_nadie_despierta` `t18_fallo_en_otro_hilo` `t18_red_y_calculo` |
+| T18 y D12 §9 | Tareas de varios hilos cambian lo que les prestan, también canceladas a medias, y listas distintas de una misma región crecen a la vez sin pisarse | CUMPLE | `t18_edit_y_cancelar` `t18_listas_de_una_region` |
 | D09 y T18 | A otro hilo no va lo que es de este: librerías de C, tareas, un `Future` o un `dyn` que no se sabe qué lleva; tampoco dentro de otro valor | CUMPLE | `t18_libreria_de_c_a_otro_hilo` `t18_tarea_de_otra_region` `t18_futuro_a_otro_hilo` `t18_dyn_a_otro_hilo` `t18_generico_a_otro_hilo` `t18_capturar_para_otro_hilo` |
 | F5 y T24 | Un registro que usan muchas tareas, en uno o en varios hilos: ninguna línea se pierde sin contarla ni se mezcla | CUMPLE | `t18_registro` |
 | F5 | Canales con sitio limitado: esperar si están llenos, cerrar y cancelar a quien espera | CUMPLE | `d12_canal` `d12_canal_y_cancelacion` |
@@ -323,10 +326,13 @@ Una `List` se copia al dárselo a una tarea, o se presta, o se entrega con `move
 
 Donde esto se aparta de D12:
 
-- Una función `async` admite parámetros `edit`. La regla inicial de D12 §9 no deja pasar ningún préstamo para cambiar por un
-  `await`. Aquí es seguro: quien espera está parado y, si se lanza como tarea, nadie más toca la variable hasta el final de la
-  región. Lo demás de esa regla se cumple: ni closures con `edit`, ni `with`, ni `Mutex` abiertos.
-- `create(no_alloc)` no se cumple nunca (A37): preparar una función `async` reserva siempre su marco. El resto del contrato, sí.
+- Una función `async` admite parámetros `edit`, y D12 §9, que se presenta como regla inicial, no deja pasar por un `await` ningún préstamo
+  para cambiar. **Es una enmienda propuesta, sin aprobar por el propietario.** Lo que pide esa regla es que nadie más pueda tocar lo prestado
+  mientras el trabajo está parado, y eso se comprueba: el préstamo es del trabajo, no del cuerpo que lo lanza, y hasta que acaba o se suelta
+  no se puede leer, cambiar, mover ni prestar otra vez lo que tiene. Si es una tarea, tampoco después de esperarla: hasta el final de la
+  región, que no se deja sin que todas hayan soltado lo suyo, en el hilo que sea. Lo prestado tampoco se mueve de sitio, porque el marco de
+  quien lanza se queda donde empezó. Cumplirla a la letra sería pasar cada conexión con `move` y recibirla de vuelta en cada lectura, en
+  `std.net`, `std.http` y cualquier método `async` que cambie lo suyo. Lo que abre el propio cuerpo sí se rechaza, como dice D12.
 - `Drop` y soltar un `TaskHandle` se cumplen sin esperar: la tarea acaba en su siguiente turno o al salir de la región.
 
 ### Las tres aplicaciones con que se cierra F5 (§7.3)
@@ -531,16 +537,15 @@ porque duran lo que quieran; y recibir como `Future<T>` a secas un trabajo que p
 - **Copiarla o entregarla** con `move` da una que solo lee. No hay forma de tener dos con las que cambiar.
 - **Mira siempre lo mismo**: no se le asigna otra, ni con `Replace`. Si no, una que solo lee acabaría cambiando.
 - **Entre `await` y `yield`** no sigue abierta, como un `with` o una closure con `edit` (D12 §9). Un parámetro `edit` de una `async` sí,
-  porque la tarea que lo presta no se mueve.
+  porque el préstamo es del trabajo que lo recibe, y nadie más llega a lo prestado hasta que ese trabajo acaba (arriba, en F5).
 - Lleva el tipo escrito y un rango. Sin tipo, `xs[a..<b]` es una lista nueva, y `edit xs` a secas sería otro nombre para la lista.
 
 ## Lo que falta de D15, D16 y D17
 
 A 24 de diciembre, con la 0.8. Lo que el propietario ha descartado o aplazado se dice.
 
-**D15, la sintaxis.** De los programas de EX01 a EX07, copiados tal cual, se aceptan todos menos EX06. De la forma completa (§3.5) faltan:
+**D15, la sintaxis.** De los programas de EX01 a EX07, copiados tal cual, se aceptan todos. De la forma completa (§3.5) faltan:
 
-- `create(no_alloc)` en una función `async`, que es lo que pide EX06: se escribe, y no se cumple nunca (A37, arriba en F5).
 - Nombres en los datos de una variante, `A(x: I64)` y `Some(v: 1)`, que añade D16 R09.
 - `(Future<T> with { … })`, el contrato de un trabajo que se recibe sin saber cuál es.
 - Un patrón de varios valores, `(a, b)`. D15 deja las tuplas de valores para otro documento, y sin ellas no sirve.
