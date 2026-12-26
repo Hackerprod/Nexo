@@ -196,11 +196,12 @@ impl Lower<'_> {
             AdtBody::Handle(_) => return self.err(e.span, "NX-E1601", format!("`{}` es un puntero de C: solo lo crea una función de C", d.name.name)),
             AdtBody::Enum(vs) => {
                 if parts.is_empty() { return self.err(e.span, "NX-E0111", format!("`{}` no lleva datos: escríbela sin paréntesis", vs[v].name.name)); }
-                if let Some(l) = args.iter().find_map(|a| a.label.as_ref()) { return self.err(l.span, "NX-E0111", "los datos de una variante no llevan nombre"); }
-                parts.into_iter().map(|t| (String::new(), Mode::Move, t)).collect()
+                let names = &vs[v].labels;
+                if names.is_empty() && let Some(l) = args.iter().find_map(|a| a.label.as_ref()) { return self.err(l.span, "NX-E0111", format!("los datos de `{}` no tienen nombre", vs[v].name.name)).help2("dalos en su orden; o ponles nombre donde se declara la variante, a todos"); }
+                parts.into_iter().enumerate().map(|(i, t)| (names.get(i).map_or(String::new(), |n| n.name.clone()), Mode::Move, t)).collect()
             }
         };
-        for l in args.iter().filter_map(|a| a.label.as_ref()) { if let Some(i) = params.iter().position(|p| p.0 == l.name) { self.c.note(self.file, l.span, Named::Field(a, i)); } }
+        for l in args.iter().filter_map(|a| a.label.as_ref()) { if let Some(i) = params.iter().position(|p| p.0 == l.name) { self.c.note(self.file, l.span, if self.c.adts[a].is_enum() { Named::Data(a, v, i) } else { Named::Field(a, i) }); } }
         let mark = self.borrows.len();
         let building = std::mem::replace(&mut self.building, true);
         let out = self.args_gen(&params, &[], self.module, o, &mut sol, args, e.span);

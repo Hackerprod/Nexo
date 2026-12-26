@@ -2541,7 +2541,7 @@ impl Checker {
                     match &d.body {
                         AdtBody::Struct(fs) => TyDef::Struct { name, fields: fs.iter().map(|f| f.name.name.clone()).zip(self.parts(a, &args, 0)).collect(), close: self.closes(i as T) },
                         AdtBody::Handle(close) => TyDef::Handle { name, close: close.clone() },
-                        AdtBody::Enum(vs) => TyDef::Enum { name, variants: vs.iter().enumerate().map(|(v, x)| (x.name.name.clone(), self.parts(a, &args, v))).collect(), close: self.closes(i as T) },
+                        AdtBody::Enum(vs) => TyDef::Enum { name, variants: vs.iter().enumerate().map(|(v, x)| (x.name.name.clone(), self.parts(a, &args, v))).collect(), labels: if vs.iter().all(|x| x.labels.is_empty()) { vec![] } else { vs.iter().map(|x| x.labels.iter().map(|n| n.name.clone()).collect()).collect() }, close: self.closes(i as T) },
                     }
                 }
                 Ty::Closure(c) => {
@@ -2554,7 +2554,7 @@ impl Checker {
                     let vs = self.variants(i as T);
                     // Un enum sin variantes no existe, y puede que nadie cree uno.
                     let variants = if vs.is_empty() { vec![("nada".into(), vec![])] } else { vs.iter().map(|v| (self.tname(*v), vec![*v])).collect() };
-                    TyDef::Enum { name: self.tname(i as T), variants, close: false }
+                    TyDef::Enum { name: self.tname(i as T), variants, labels: vec![], close: false }
                 }
             });
             i += 1;

@@ -463,23 +463,28 @@ impl P {
                     }
                     let name = self.ident("una variante o `}`")?;
                     if vs.iter().any(|f| f.name.name == name.name) { return self.dup(&name, "variante"); }
-                    let mut payload = vec![];
+                    let (mut payload, mut labels): (Vec<Type>, Vec<Ident>) = (vec![], vec![]);
                     if self.is("(") {
                         self.need_as("(", Mark::Attach)?;
                         loop {
-                            // `Num(valor: F64)`: se avisa y se sigue con el tipo.
-                            if let (Tok::Name(n), Tok::Sym(":")) = (&self.toks[self.i].tok, &self.toks[self.i + 1].tok) {
-                                let d = Diag::new(self.file, self.toks[self.i].start, self.toks[self.i + 1].end, "NX-E0002", format!("los datos de una variante no llevan nombre: sobra `{n}:`"))
-                                    .help(format!("escribe solo los tipos, `{}(I64, String)`; si necesitas nombres, mete un struct dentro", name.name));
-                                self.bad.push(*d);
-                                self.i += 2;
+                            let label = if matches!(self.t(), Tok::Name(_)) && self.ahead(1).tok == Tok::Sym(":") { let n = self.ident("")?; self.bump(); Some(n) } else { None };
+                            if let Some(n) = &label && labels.iter().any(|x| x.name == n.name) { return self.dup(n, "dato"); }
+                            if matches!(self.t(), Tok::Name(n) if matches!(n.as_str(), "view" | "edit" | "move")) && matches!(self.ahead(1).tok, Tok::Name(_)) {
+                                return self.err_here("una variante guarda sus propios datos: no llevan `view`, `edit` ni `move`");
                             }
-                            payload.push(self.kept_ty()?);
+                            let ty = self.kept_ty()?;
+                            // Todos o ninguno: se señala el que no lleva, o el primero que lleva si antes había uno sin nombre.
+                            let at = match &label { Some(n) if labels.len() < payload.len() => Some(n.span), None if !labels.is_empty() => Some(ty.span), _ => None };
+                            if let Some(s) = at && !self.bad.iter().any(|d| d.code == "NX-E1603" && d.start >= name.span.start) {
+                                self.bad.push(*Diag::new(self.file, s.start, s.end, "NX-E1603", format!("los datos de `{}` llevan nombre todos o ninguno", name.name)).help(format!("por ejemplo `{0}(ancho: I64, alto: I64)`, o `{0}(I64, I64)`", name.name)));
+                            }
+                            labels.extend(label);
+                            payload.push(ty);
                             if !self.eat(",") { break; }
                         }
                         self.need(")")?;
                     }
-                    vs.push(Variant { name, payload });
+                    vs.push(Variant { name, payload, labels });
                     self.trailing("}");
                     if !self.eat(",") { break; }
                 }
@@ -1290,7 +1295,14 @@ impl P {
                 if self.is("(") {
                     self.need_as("(", Mark::Attach)?;
                     let mut args = vec![];
-                    loop { args.push(self.pattern()?); if !self.eat(",") { break; } }
+                    loop {
+                        if let (Tok::Name(n), Tok::Sym(":")) = (self.t(), &self.ahead(1).tok) {
+                            let m = format!("en un patrón los datos van por su sitio: sobra `{n}:`");
+                            return self.err_here(m).map_err(|d| d.help("ponlos en el orden en que los declara la variante; `_` para el que no haga falta"));
+                        }
+                        args.push(self.pattern()?);
+                        if !self.eat(",") { break; }
+                    }
                     self.need(")")?;
                     PatKind::Ctor(p, args)
                 } else if p.len() == 1 { PatKind::Bind(Mode::View, p.pop().unwrap()) } else { PatKind::Ctor(p, vec![]) }

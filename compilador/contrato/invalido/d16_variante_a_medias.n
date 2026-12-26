@@ -1,0 +1,4 @@
+// D16 R09. O todos los datos de una variante llevan nombre o ninguno.
+//! NX-E1603 `I64`
+enum A { V(a: Bool, I64) }
+fn Main() { }

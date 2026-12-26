@@ -1,0 +1,4 @@
+// D16 R09. Si empieza sin nombres, el que sobra es el primer nombre.
+//! NX-E1603 `b`
+enum A { V(I64, b: Bool) }
+fn Main() { }

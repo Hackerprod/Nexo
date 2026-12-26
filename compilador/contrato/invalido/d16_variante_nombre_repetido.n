@@ -1,0 +1,4 @@
+// D16 R09. Dos datos de una variante no se llaman igual.
+//! NX-E0104 `c`
+enum A { V(c: I64, c: Bool) }
+fn Main() { }

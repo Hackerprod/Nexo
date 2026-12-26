@@ -115,7 +115,7 @@ impl Field {
     pub fn in_json(&self) -> Option<&str> { self.json.as_ref().map_or(Some(&self.name.name), |j| j.name.as_ref().map(|n| n.name.as_str())) }
 }
 #[derive(Clone, Debug)]
-pub struct Variant { pub name: Ident, pub payload: Vec<Type> }
+pub struct Variant { pub name: Ident, pub payload: Vec<Type>, /** Cómo se llama cada dato: todos, o ninguno. */ pub labels: Vec<Ident> }
 
 #[derive(Clone, Debug)]
 pub enum AdtBody {

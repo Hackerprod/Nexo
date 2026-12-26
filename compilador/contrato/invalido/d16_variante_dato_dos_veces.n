@@ -1,0 +1,5 @@
+// D16 R09. Cada dato se da una vez.
+//! NX-E0111 `n`
+enum A { V(n: I64, m: Bool) }
+fn F() -> A { return A.V(1, n: 2); }
+fn Main() { }

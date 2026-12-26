@@ -1,0 +1,4 @@
+// D16 R09. El dato de `Some`, `Ok` y `Err` se llama `v`.
+//! NX-E0111 `x`
+fn F() -> Option<I64> { return Some(x: 1); }
+fn Main() { }

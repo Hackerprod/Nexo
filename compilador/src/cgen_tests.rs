@@ -6,7 +6,7 @@ use std::process::Command;
 fn every_instruction_compiles_and_runs() {
 
  let types=vec![TyDef::Unit,TyDef::Bool,TyDef::Int(IntKind::I64),TyDef::F64,TyDef::String,TyDef::List(2),
-  TyDef::Enum{name:"Option<I64>".into(),variants:vec![("None".into(),vec![]),("Some".into(),vec![2])],close:false},
+  TyDef::Enum{name:"Option<I64>".into(),variants:vec![("None".into(),vec![]),("Some".into(),vec![2])],labels:vec![],close:false},
   TyDef::Gen{func:1,item:2},TyDef::Struct{name:"m.Punto".into(),fields:vec![("x".into(),2),("s".into(),4),("h".into(),9)],close:false},TyDef::List(8),
   TyDef::Closure{func:2,caps:vec![("a".into(),CapMode::Ref,5),("k".into(),CapMode::Own,4)]},TyDef::Int(IntKind::I8),TyDef::Int(IntKind::U64),TyDef::F32];
  let l=|t|Local{ty:t,is_ref:false,name:None}; let r=|t|Local{ty:t,is_ref:true,name:None};
@@ -87,7 +87,7 @@ fn random_program(seed:u64)->Program{
    0=>TyDef::List(a),
    3=>TyDef::Array(b,u64::from(i/4)*2+1),
    1=>TyDef::Struct{name:format!("m.S{i}<x>"),fields:vec![("a".into(),a),("b".into(),b)],close:false},
-   _=>TyDef::Enum{name:format!("E{i}"),variants:vec![("Nada".into(),vec![]),("Uno".into(),vec![a]),("Dos".into(),vec![b,c])],close:false},
+   _=>TyDef::Enum{name:format!("E{i}"),variants:vec![("Nada".into(),vec![]),("Uno".into(),vec![a]),("Dos".into(),vec![b,c])],labels:vec![],close:false},
   });
  }
  let mut g=Builder{r,types,locals:vec![],code:vec![]};

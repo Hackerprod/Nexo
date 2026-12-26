@@ -216,6 +216,11 @@ impl Walk<'_> {
                 let AdtBody::Struct(fs) = &a.decl.body else { return None };
                 self.x.in_module(a.module, fs[i].name.span)
             }
+            Named::Data(a, v, i) => {
+                let a = &self.x.c.adts[a];
+                let AdtBody::Enum(vs) = &a.decl.body else { return None };
+                self.x.in_module(a.module, vs[v].labels[i].span)
+            }
         })
     }
     /// Un nombre que el comprobador resolvió.
@@ -236,7 +241,7 @@ impl Walk<'_> {
                 if let Some(x) = &a.storage { self.ty(&x.element); for n in x.copy.iter().chain(&x.drop) { self.use_(n); } }
                 match &a.body {
                     AdtBody::Struct(fs) => for f in fs { self.declare(&f.name); self.ty(&f.ty); },
-                    AdtBody::Enum(vs) => for v in vs { self.declare(&v.name); for t in &v.payload { self.ty(t); } },
+                    AdtBody::Enum(vs) => for v in vs { self.declare(&v.name); for n in &v.labels { self.declare(n); } for t in &v.payload { self.ty(t); } },
                     AdtBody::Handle(_) => {}
                 }
             }
@@ -655,7 +660,7 @@ fn attempt(seen: &[(String, Seen)], all: &BTreeMap<&PathBuf, &str>, names: &Name
 pub(crate) fn same(a: &ir::Program, b: &ir::Program) -> bool {
     let ty = |t: &TyDef| match t.clone() {
         TyDef::Struct { fields, close, .. } => TyDef::Struct { name: String::new(), fields: fields.into_iter().map(|f| (String::new(), f.1)).collect(), close },
-        TyDef::Enum { variants, close, .. } => TyDef::Enum { name: String::new(), variants: variants.into_iter().map(|v| (String::new(), v.1)).collect(), close },
+        TyDef::Enum { variants, close, .. } => TyDef::Enum { name: String::new(), variants: variants.into_iter().map(|v| (String::new(), v.1)).collect(), labels: vec![], close },
         TyDef::Closure { func, caps } => TyDef::Closure { func, caps: caps.into_iter().map(|c| (String::new(), c.1, c.2)).collect() },
         TyDef::Handle { close, .. } => TyDef::Handle { name: String::new(), close },
         t => t,

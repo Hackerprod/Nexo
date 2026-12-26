@@ -54,6 +54,13 @@ pub struct Plan {
 
 pub fn short(name: &str) -> &str { let end = name.find('<').unwrap_or(name.len()); name[..end].rsplit('.').next().unwrap_or(name) }
 
+/// Los datos de una variante que cambian de nombre o de orden: pasarlos por su sitio los confundiría. Ponerles nombre, o quitárselo, no cambia nada.
+fn renamed(from: Option<&Vec<String>>, to: Option<&Vec<String>>) -> Option<String> {
+    let (from, to) = (from?, to?);
+    if from.is_empty() || to.is_empty() { return None; }
+    from.iter().zip(to).find(|(a, b)| a != b).map(|(a, b)| format!("donde iba `{a}` va `{b}`"))
+}
+
 /// Los tipos que llevan dentro alguno de `seeds`.
 pub fn spread(p: &Program, seeds: HashSet<T>) -> Vec<bool> {
     let mut on: Vec<bool> = (0..p.types.len()).map(|t| seeds.contains(&(t as T))).collect();
@@ -104,10 +111,11 @@ impl Plan {
                     Err(e) => Err(e),
                 }
             }
-            (TyDef::Enum { variants: a, .. }, TyDef::Enum { variants: b, .. }) => {
-                let tags: Vec<Result<u32, String>> = a.iter().map(|(n, x)| {
+            (TyDef::Enum { variants: a, labels: from, .. }, TyDef::Enum { variants: b, labels: to, .. }) => {
+                let tags: Vec<Result<u32, String>> = a.iter().enumerate().map(|(i, (n, x))| {
                     let Some(k) = b.iter().position(|v| v.0 == *n) else { return Err(format!("la variante `{n}` ya no está")) };
                     if x.len() != b[k].1.len() || x.iter().zip(&b[k].1).any(|(x, y)| self.now[*x as usize] != *y) { return Err(format!("la variante `{n}` lleva otra cosa")); }
+                    if let Some(e) = renamed(from.get(i), to.get(k)) { return Err(format!("en la variante `{n}`, {e}")); }
                     Ok(k as u32)
                 }).collect();
                 if tags.iter().enumerate().all(|(i, k)| *k == Ok(i as u32)) { return How::Same; }
@@ -125,9 +133,10 @@ impl Plan {
         }
         let why = match auto { Ok(h) => return h, Err(e) => unlike.unwrap_or(e) };
         // Con una variante de menos, los valores de las demás sí pasan.
-        if let (TyDef::Enum { variants: a, .. }, TyDef::Enum { variants: b, .. }) = (&self.old.types[t as usize], &self.new.types[to as usize]) {
+        if let (TyDef::Enum { variants: a, labels: from, .. }, TyDef::Enum { variants: b, labels: to, .. }) = (&self.old.types[t as usize], &self.new.types[to as usize]) {
             let ask = self.ask(t, written);
-            return How::Tags(a.iter().map(|(n, x)| match b.iter().position(|v| v.0 == *n) {
+            return How::Tags(a.iter().enumerate().map(|(i, (n, x))| match b.iter().position(|v| v.0 == *n) {
+                Some(k) if let Some(e) = renamed(from.get(i), to.get(k)) => Err(format!("en la variante `{n}`, {e}{ask}")),
                 Some(k) if x.len() == b[k].1.len() && x.iter().zip(&b[k].1).all(|(x, y)| self.now[*x as usize] == *y) => Ok(k as u32),
                 Some(_) => Err(format!("la variante `{n}` lleva otra cosa{ask}")),
                 None => Err(format!("la variante `{n}` ya no está{ask}")),
@@ -207,11 +216,12 @@ impl Plan {
                 if y.len() > x.len() { return Err(format!("le sobra `{}`", y[x.len()].0)); }
                 Ok(())
             }
-            (TyDef::Enum { name: a, variants: x, close: c }, TyDef::Enum { name: b, variants: y, close: d }) => {
+            (TyDef::Enum { name: a, variants: x, labels: from, close: c }, TyDef::Enum { name: b, variants: y, labels: to, close: d }) => {
                 if a != b && self.old.names[o as usize].starts_with("std.") { return Err(format!("lleva `{b}` en vez de `{a}`")); }
                 if c != d || x.len() != y.len() { return Err("no tiene las mismas variantes".into()); }
-                for (f, g) in x.iter().zip(y) {
+                for (i, (f, g)) in x.iter().zip(y).enumerate() {
                     if f.0 != g.0 || f.1.len() != g.1.len() { return Err(format!("donde tiene `{}` va `{}`", g.0, f.0)); }
+                    if let Some(e) = renamed(to.get(i), from.get(i)) { return Err(format!("en `{}`, {e}", f.0)); }
                     for (a, b) in f.1.iter().zip(&g.1) { self.alike(*a, *b, seen).map_err(|e| format!("en `{}`, {e}", f.0))?; }
                 }
                 Ok(())

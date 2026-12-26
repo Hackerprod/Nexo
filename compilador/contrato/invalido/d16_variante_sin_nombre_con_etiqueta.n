@@ -1,0 +1,5 @@
+// D16 R09. Donde los datos no tienen nombre no hay etiqueta que poner.
+//! NX-E0111 `n`
+enum A { V(I64) }
+fn F() -> A { return A.V(n: 1); }
+fn Main() { }

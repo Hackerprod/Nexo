@@ -1,0 +1,5 @@
+// D16 R09. En un patrón los datos van por su sitio.
+//! NX-E0002 `n`
+enum A { V(n: I64) }
+fn F(a: view A) -> I64 { return match a { A.V(n: x) => { value: x; } }; }
+fn Main() { }

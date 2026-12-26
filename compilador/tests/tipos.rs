@@ -8,7 +8,7 @@ mod vueltas;
 use live::*;
 use vueltas::*;
 
-both! { many_versions_with_threads many_versions_alone lines_arrive_while_values_change values_are_converted_wherever_they_are simple_changes_need_nothing a_failed_upgrade_changes_nothing a_new_field_is_not_guessed versions_follow_each_other loans_are_respected resources_close_once_and_in_time keys_and_raw_memory_ask_for_a_restart tasks_keep_their_values nested_and_generic_types random_types_match_a_clean_start }
+both! { many_versions_with_threads many_versions_alone lines_arrive_while_values_change values_are_converted_wherever_they_are simple_changes_need_nothing names_in_a_variant_are_part_of_it a_failed_upgrade_changes_nothing a_new_field_is_not_guessed versions_follow_each_other loans_are_respected resources_close_once_and_in_time keys_and_raw_memory_ask_for_a_restart tasks_keep_their_values nested_and_generic_types random_types_match_a_clean_start }
 
 /// Un programa con un bucle que lee órdenes: `decls` fuera, `before` antes del bucle y `turn` en cada vuelta, con la orden en `line`.
 fn program(decls: &str, before: &str, turn: &str) -> String {
@@ -112,6 +112,24 @@ fn simple_changes_need_nothing() {
     // Los que siguen en su sitio no se tocan.
     p.converts(&[("Rojo, Verde(I64), Azul", "Gris, Verde(I64), Azul, Rojo"), ("match c { ", "match c { Color.Gris => { value: \"gris\"; }, ")], 1);
     assert_eq!(p.ask("a"), "5 3 q rojo verde5 azul");
+    p.end();
+}
+
+/// Los nombres de los datos de una variante: ponerlos o quitarlos no cambia ningún valor; con otros nombres, o en otro orden, hay que decir cuál es cuál.
+#[test]
+fn names_in_a_variant_are_part_of_it() {
+    let mut p = Live::start("nombres", &program(
+        "enum F { Punto, Caja(I64, I64) }\nfn Dice(f: view F) -> String { return match f { F.Punto => { value: \"punto\"; }, F.Caja(a, b) => { value: \"{a}x{b}\"; } }; }",
+        "let fs: List<F> = [F.Punto, F.Caja(2, 3)];", "Print(\"{Dice(fs[0])} {Dice(fs[1])} {line}\");"));
+    assert_eq!(p.ask("a"), "punto 2x3 a");
+    p.converts(&[("Caja(I64, I64)", "Caja(ancho: I64, alto: I64)"), ("F.Caja(2, 3)", "F.Caja(alto: 3, ancho: 2)")], 0);
+    assert_eq!(p.ask("b"), "punto 2x3 b");
+    p.stays(&[("ancho: I64, alto: I64", "alto: I64, ancho: I64")], "frame_layout_changed", "en la variante `Caja`, donde iba `ancho` va `alto`");
+    p.stays(&[("alto: I64", "largo: I64"), ("alto: 3", "largo: 3")], "frame_layout_changed", "en la variante `Caja`, donde iba `alto` va `largo`");
+    assert_eq!(p.ask("c"), "punto 2x3 c");
+    let up = format!("enum FV1 {{ Punto, Caja(ancho: I64, alto: I64) }}\nenum F {{ Punto, Caja(alto: I64, ancho: I64) }}\nimpl reload.Upgrade<FV1> for F {{ fn Upgrade(old: view FV1) -> Result<F, String> {UP} {{ return Ok(match old {{ FV1.Punto => {{ value: F.Punto; }}, FV1.Caja(a, b) => {{ value: F.Caja(ancho: a, alto: b); }} }}); }} }}");
+    p.converts(&[("enum F { Punto, Caja(ancho: I64, alto: I64) }", &up)], 2);
+    assert_eq!(p.ask("d"), "punto 3x2 d");
     p.end();
 }
 

@@ -298,7 +298,7 @@ fn shape(p: &ir::Program, t: T) -> String {
             TyDef::Struct { name, fields, close } => { seen.push(t); let _ = write!(o, "{name}{close}("); for f in fields { let _ = write!(o, "{}:", f.0); go(p, f.1, seen, o); } o.push(')'); }
             // Sus tipos solo crecen, y cada uno conserva su número.
             TyDef::Enum { name, .. } if name.starts_with("dyn ") => { let _ = write!(o, "{name}"); }
-            TyDef::Enum { name, variants, close } => { seen.push(t); let _ = write!(o, "{name}{close}<"); for v in variants { let _ = write!(o, "{}:", v.0); for t in &v.1 { go(p, *t, seen, o); } } o.push('>'); }
+            TyDef::Enum { name, variants, close, .. } => { seen.push(t); let _ = write!(o, "{name}{close}<"); for v in variants { let _ = write!(o, "{}:", v.0); for t in &v.1 { go(p, *t, seen, o); } } o.push('>'); }
             TyDef::Closure { caps, .. } => { seen.push(t); o.push_str("fn("); for c in caps { let _ = write!(o, "{:?}", c.1); go(p, c.2, seen, o); } o.push(')'); }
             TyDef::Gen { func, .. } => {
                 seen.push(t);

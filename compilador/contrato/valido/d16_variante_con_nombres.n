@@ -1,0 +1,78 @@
+// D16 R09. Los datos de una variante pueden llevar nombre: se dan en su orden o con etiquetas, y se evalúan como se escriben.
+//> alto
+//> ancho
+//> Forma.Caja(3, 2)
+//> 6.0
+//> true
+//> 12.0
+//> Some(1)
+//> Err(mal)
+//> Ok(3)
+//> Ok({"Caja":[3,2]})
+//> Ok(Forma.Caja(5, 6))
+//> 2
+@derive(Format, PartialEq, JsonEncode, JsonDecode)
+enum Forma {
+    Punto,
+    Circulo(radio: F64),
+    Caja(ancho: I64, alto: I64),
+    Par(I64, I64)
+}
+
+use std.json;
+use std.shared;
+
+enum Arbol<T> {
+    Hoja(valor: T),
+    Rama(izquierda: shared.Shared<Arbol<T>>, derecha: shared.Shared<Arbol<T>>)
+}
+
+fn Dice(n: view String, x: view I64) -> I64 {
+    Print(n);
+    return x;
+}
+
+fn Area(f: view Forma) -> F64 {
+    return match f {
+        Forma.Punto => {
+            value: 0.0;
+        },
+        Forma.Circulo(r) => {
+            value: 3.0 * r * r;
+        },
+        Forma.Caja(w, h) => {
+            value: F64(w * h);
+        },
+        Forma.Par(a, b) => {
+            value: F64(a + b);
+        }
+    };
+}
+
+fn Main() {
+    let a = Forma.Caja(alto: Dice("alto", 2), ancho: Dice("ancho", 3));
+    Print(a);
+    Print(Area(a));
+    Print(Forma.Caja(3, alto: 2) == a);
+    Print(Area(Forma.Circulo(radio: 2.0)));
+    let o = Some(v: 1);
+    Print(o);
+    let r: Result<I64, String> = Err(v: "mal");
+    Print(r);
+    let s: Result<I64, String> = Ok(v: 3);
+    Print(s);
+    Print(json.Encode(a));
+    Print(json.Decode<Forma>("{{\"Caja\": [5, 6]}}"));
+    let t = Arbol.Rama(derecha: shared.Shared(Arbol.Hoja(valor: 1)), izquierda: shared.Shared(Arbol.Hoja(2)));
+    match t {
+        Arbol.Rama(i, d) => {
+            match i.Value {
+                Arbol.Hoja(x) => {
+                    Print(x);
+                },
+                _ => {}
+            }
+        },
+        _ => {}
+    }
+}

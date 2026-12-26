@@ -12,6 +12,8 @@ pub enum Named {
     Item(Item),
     /// Tipo y campo.
     Field(usize, usize),
+    /// Tipo, variante y dato.
+    Data(usize, usize, usize),
 }
 
 /// De estos últimos solo se guarda el archivo y el principio.

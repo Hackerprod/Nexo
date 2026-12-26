@@ -77,8 +77,9 @@ pub enum TyDef {
     Slice(T),
     /// `close`: tiene limpieza propia, así que hay que saber si ya se entregó.
     Struct { name: String, fields: Vec<(String, T)>, close: bool },
-    /// `Option` es {None, Some(T)} y `Result` es {Ok(T), Err(E)}: sin trato especial.
-    Enum { name: String, variants: Vec<(String, Vec<T>)>, close: bool },
+    /// `Option` es {None, Some(v: T)} y `Result` es {Ok(v: T), Err(v: E)}: sin trato especial.
+    /// `labels`: cómo se llaman los datos de cada variante, si alguna los nombra.
+    Enum { name: String, variants: Vec<(String, Vec<T>)>, labels: Vec<Vec<String>>, close: bool },
     /// Entorno de una closure: `Field(i)` es la captura i. Si es `CapMode::Ref`, la captura
     /// guarda un puntero y `Field(i)` designa directamente el lugar apuntado. La función
     /// recibe el entorno como primer parámetro (`is_ref`) y se llama con `Call` normal.

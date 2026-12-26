@@ -61,7 +61,7 @@ impl Check {
                 self.generics(&a.generics);
                 match &a.body {
                     AdtBody::Struct(fs) => for f in fs { self.either(&f.name, f.public); },
-                    AdtBody::Enum(vs) => for v in vs { self.name(&v.name, Pascal); },
+                    AdtBody::Enum(vs) => for v in vs { self.name(&v.name, Pascal); for n in &v.labels { self.name(n, Camel); } },
                     AdtBody::Handle(_) => {}
                 }
             }

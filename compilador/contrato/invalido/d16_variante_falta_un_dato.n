@@ -1,0 +1,5 @@
+// D16 R09. No falta ninguno.
+//! NX-E0111 `m`
+enum A { V(n: I64, m: Bool) }
+fn F() -> A { return A.V(n: 1); }
+fn Main() { }

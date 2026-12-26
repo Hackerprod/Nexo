@@ -2,7 +2,7 @@
 //> 6
 //> 12
 //> 3
-//> 15
+//> 16
 use std.task
 
 type Callado = (Future<I64> with {create(unrestricted), resume(no_io, no_block), cancel(no_io, no_block), drop(no_io, no_block)});

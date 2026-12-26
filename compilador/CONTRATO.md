@@ -233,6 +233,7 @@ siempre, también en un ejecutable optimizado, si el sitio existe y si tiene val
 | D16 C05 | Un bloque con varios dueños: lo miran varios a la vez, lo cambia uno solo, y usarlo cuando ya no está para el programa | CUMPLE | `d16_varios_duenos` `d16_fallo_dos_duenos` `d16_fallo_cambiar_lo_mirado` `d16_adoptar_sin_unsafe` `d16_bloque_a_otro_hilo` |
 | D16 C07 | Enteros atómicos de 32 y 64 bits, sueltos o en un bloque: entre varios hilos no se pierde ningún cambio, y desbordarse para el programa | CUMPLE | `d16_atomicos` `d16_fallo_atomico_desborda` `d16_atomico_de_texto` `d16_mutex_constante` |
 | D16 R06 | Una lista que crece escrita solo en Nexo, también de recursos | CUMPLE | `d16_lista_propia` |
+| D16 R09 | Los datos de una variante pueden llevar nombre, todos o ninguno: se dan por su sitio o con etiquetas. El de `Some`, `Ok` y `Err` es `v`. En un patrón van por su sitio | CUMPLE | `d16_variante_con_nombres` `d16_variante_a_medias` `d16_variante_nombre_tarde` `d16_variante_nombre_repetido` `d16_variante_sin_nombre_con_etiqueta` `d16_variante_etiqueta_desconocida` `d16_variante_dato_dos_veces` `d16_variante_falta_un_dato` `d16_variante_patron_con_nombre` `d16_some_con_otra_etiqueta` |
 | D16 R09 y R12 | `@storage`: una colección propia dice cómo se copia y se suelta. Solo en un `unsafe mod`, y solo con elementos de un tipo y números | CUMPLE | `d16_copia_propia` `d16_storage_sin_unsafe` `d16_storage_a_medias` `d16_storage_en_enum` `d16_storage_con_otra_cosa` `d16_storage_y_resource` `d16_storage_constante` `d16_storage_copia_presta` `d16_storage_copia_que_mira` |
 | D16 R12 y R14 | Se copia si se copia lo que guarda, también dentro de otros tipos, en un `dyn`, en una closure y entre hilos; una copia puede compartir la memoria hasta que alguien la cambia | CUMPLE | `d16_copia_entre_hilos` `d16_copiar_coleccion_de_recursos` |
 | D16 R13 y P05 | Las funciones que copian y sueltan tienen justo su firma y no hacen nada que no se vea; lo que reserva una copia se cuenta donde se copia | CUMPLE | `d16_storage_firma` `d16_storage_pide_de_mas` `d16_storage_copia_que_escribe` `d16_storage_soltar_que_escribe` `d16_storage_se_copia_a_si_mismo` `d16_storage_en_no_alloc` |
@@ -574,7 +575,6 @@ A 26 de diciembre, con la 0.9. Lo que el propietario ha descartado o aplazado se
 
 **D15, la sintaxis.** De los programas de EX01 a EX07, copiados tal cual, se aceptan todos. De la forma completa (§3.5) faltan:
 
-- Nombres en los datos de una variante, `A(x: I64)` y `Some(v: 1)`, que añade D16 R09.
 - Un patrón de varios valores, `(a, b)`. D15 deja las tuplas de valores para otro documento, y sin ellas no sirve.
 
 **D16, las dos capas.**

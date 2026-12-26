@@ -523,7 +523,7 @@ pub fn merge(old: &Unit, mut new: Program, past_code: bool) -> Next {
         let like = |x: &T, y: &T| ol[*x as usize] == nl[*y as usize];
         !old.stale.contains(&(*o as T)) && match (d, &new.types[*n]) {
             (TyDef::Struct { fields: a, close: c, .. }, TyDef::Struct { fields: b, close: d, .. }) => c != d || a.len() != b.len() || a.iter().zip(b).any(|(x, y)| x.0 != y.0 || !like(&x.1, &y.1)),
-            (TyDef::Enum { variants: a, close: c, .. }, TyDef::Enum { variants: b, close: d, .. }) => c != d || a.len() != b.len() || a.iter().zip(b).any(|(x, y)| x.0 != y.0 || x.1.len() != y.1.len() || x.1.iter().zip(&y.1).any(|(x, y)| !like(x, y))),
+            (TyDef::Enum { variants: a, labels: e, close: c, .. }, TyDef::Enum { variants: b, labels: g, close: d, .. }) => c != d || e != g || a.len() != b.len() || a.iter().zip(b).any(|(x, y)| x.0 != y.0 || x.1.len() != y.1.len() || x.1.iter().zip(&y.1).any(|(x, y)| !like(x, y))),
             (TyDef::Struct { .. }, TyDef::Enum { .. }) | (TyDef::Enum { .. }, TyDef::Struct { .. }) => true,
             _ => false,
         }
