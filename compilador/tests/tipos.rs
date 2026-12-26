@@ -3,9 +3,12 @@ use std::time::Duration;
 #[macro_use]
 #[path = "recarga/live.rs"]
 mod live;
+#[path = "recarga/vueltas.rs"]
+mod vueltas;
 use live::*;
+use vueltas::*;
 
-both! { lines_arrive_while_values_change values_are_converted_wherever_they_are simple_changes_need_nothing a_failed_upgrade_changes_nothing a_new_field_is_not_guessed versions_follow_each_other loans_are_respected resources_close_once_and_in_time keys_and_raw_memory_ask_for_a_restart tasks_keep_their_values nested_and_generic_types random_types_match_a_clean_start }
+both! { many_versions_with_threads many_versions_alone lines_arrive_while_values_change values_are_converted_wherever_they_are simple_changes_need_nothing a_failed_upgrade_changes_nothing a_new_field_is_not_guessed versions_follow_each_other loans_are_respected resources_close_once_and_in_time keys_and_raw_memory_ask_for_a_restart tasks_keep_their_values nested_and_generic_types random_types_match_a_clean_start }
 
 /// Un programa con un bucle que lee órdenes: `decls` fuera, `before` antes del bucle y `turn` en cada vuelta, con la orden en `line`.
 fn program(decls: &str, before: &str, turn: &str) -> String {
@@ -34,6 +37,12 @@ impl Live {
     }
 }
 const UP: &str = "with no_block, no_suspend, no_io";
+
+/// Seis cambios seguidos, cada uno sobre lo que dejó el anterior, sin parar de hacer cosas.
+#[test]
+fn many_versions_with_threads() { assert_eq!(turns("versiones-hilos", SHARED, 6), ["fin"]); }
+#[test]
+fn many_versions_alone() { assert_eq!(turns("versiones-solo", ALONE, 6), ["fin"]); }
 
 /// Dentro de listas, opciones, mapas, `Shared`, closures y otros tipos.
 #[test]

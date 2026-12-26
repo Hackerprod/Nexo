@@ -141,8 +141,7 @@ pub(super) fn points(parts: &[Part], change: &Change, p: &Program, past: &BTreeM
                             pairs = p2;
                             let g = *made.entry(to).or_insert_with(|| {
                                 let g = copy(all, to, None);
-                                of.insert(g, to);
-                                if let Some(c) = all.funcs[g as usize].task.and_then(|t| t.closer) { of.insert(c, c); }
+                                whose(all, g, to, of);
                                 copies.insert(g, Copy { from: vec![], into: Some(vec![]), apart: out.fresh.contains(&p.funcs[to as usize].ret) });
                                 g
                             });

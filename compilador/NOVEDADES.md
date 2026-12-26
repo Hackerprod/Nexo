@@ -40,6 +40,7 @@
 - Con `nexo run`, un cambio que llegaba mientras un hilo esperaba a que otro soltase un `Mutex` podía parar el programa con «este `Mutex` ya está abierto aquí».
 - Un ejecutable podía estropear su memoria si le llegaba una línea por la consola en el momento justo en que se convertían los valores de un tipo cambiado.
   Y si le habían llegado varias juntas, las que aún no había pedido se perdían con ese cambio.
+- Un ejecutable con tareas entre hilos dejaba de recibir cambios después de cambiar un tipo tres veces, y seguía con lo último que tenía.
 - Guardar un archivo despacio, cuando el editor primero lo vacía y luego lo escribe, ya no avisa de un programa con errores.
 - En Linux, un ejecutable con una librería `.so` hecha sin decirle su nombre solo la encontraba donde estaba al construirlo. Ahora también a su lado.
 - Un ejecutable perdía un cambio si en ese momento el sistema no le dejaba lanzar `nexo`. Ahora lo vuelve a intentar.

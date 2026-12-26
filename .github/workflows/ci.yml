@@ -48,7 +48,7 @@ jobs:
           maquina = {"linux-arm": "ubuntu-24.04-arm", "mac-arm": "macos-15", "mac-arm-26": "macos-26", "linux": "ubuntu-24.04", "windows": "windows-2025"}
           # Lo que más tarda, repartido.
           grupos = ["contrato cli paquetes documentacion guia tablas", "fuzz nexo nexo_orden red librerias_c biblioteca aplicaciones", "costes comparar escala errores formato derivacion",
-                    "consola bucles pruebas python compatibilidad", "recarga tipos"]
+                    "consola bucles pruebas python compatibilidad", "recarga tipos", "carreras"]
           solo = os.environ["PRUEBAS"].split()
           if solo: grupos = [g for g in (" ".join(t for t in g.split() if t in solo) for g in grupos) if g]
           equipos = [{"equipo": e, "maquina": maquina[e]} for e in os.environ["EQUIPOS"].split()]

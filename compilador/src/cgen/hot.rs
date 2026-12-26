@@ -447,6 +447,13 @@ pub(super) fn copy(all: &mut Program, f: F, at: Option<usize>) -> F {
     }
     g
 }
+/// Apunta que `g` es copia de `f`, y que lo que suelta su marco es copia de lo que suelta el de `f`: un marco es igual al otro. Con su propio número
+/// se confundiría con la función del programa siguiente que lo tenga.
+pub(super) fn whose(all: &Program, g: F, f: F, of: &mut HashMap<F, F>) {
+    of.insert(g, f);
+    let closer = |x: F| all.funcs[x as usize].task.and_then(|t| t.closer);
+    if let (Some(c), Some(d)) = (closer(g), closer(f)) { of.insert(c, d); }
+}
 
 impl Session {
     /// El programa de un ejecutable, que se construyó con el mismo.
@@ -476,7 +483,7 @@ impl Session {
                 let moved = |t: T| types.is_some_and(|c| t < part.limit && c.touched.get(t as usize) == Some(&true));
                 let whole = func.locals.iter().any(|l| moved(l.ty));
                 // Muchos cambios dejan muchas versiones en marcha, y casi todas siguen en el mismo sitio y con lo mismo.
-                let mut make = |at: usize, pairs: Vec<(usize, L)>| { if let Some(g) = seen.get(&(to, at, pairs.clone())) { return *g; } let g = copy(&mut all, to, Some(at)); of.insert(g, to); if let Some(c) = all.funcs[g as usize].task.and_then(|t| t.closer) { of.insert(c, c); } seen.insert((to, at, pairs.clone()), g); copies.insert(g, Copy { from: pairs, into: None, apart: false }); g };
+                let mut make = |at: usize, pairs: Vec<(usize, L)>| { if let Some(g) = seen.get(&(to, at, pairs.clone())) { return *g; } let g = copy(&mut all, to, Some(at)); whose(&all, g, to, &mut of); seen.insert((to, at, pairs.clone()), g); copies.insert(g, Copy { from: pairs, into: None, apart: false }); g };
                 if let (Some(a), Some(b)) = (&func.task, &p.funcs[to as usize].task) && !func.locals[..func.params as usize].iter().chain([&func.locals[a.result as usize]]).any(|l| moved(l.ty)) {
                     let given: Vec<L> = (0..func.params).chain([a.result]).collect();
                     let pairs = (0..func.params).chain([b.result]).enumerate().collect();
