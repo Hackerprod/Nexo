@@ -1707,7 +1707,8 @@ fn Main() -> Result<(), I64> {
 - `trust` está en todas las funciones que piden. `tls.Trust.Only` deja de confiar en las demás autoridades.
 - Un certificado de pruebas: `openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj /CN=localhost -addext
   "subjectAltName=DNS:localhost" -keyout clave.pem -out cert.pem`. Quien llame confía en él con el propio `cert.pem`.
-- El cifrado lo pone el sistema: Windows ya lo trae, y en Linux hace falta OpenSSL 3 o 1.1, que casi siempre está. Es siempre TLS 1.2 o
+- El cifrado lo pone el sistema: Windows ya lo trae, y en Linux hace falta OpenSSL 3 o 1.1, que casi siempre está. macOS no trae uno que
+  se pueda usar: `brew install openssl@3`. Es siempre TLS 1.2 o
   1.3. Un programa que no lo usa no lo necesita, tampoco para construirse.
 - En `std.net`, `edit c.Secure("ejemplo.org")?` cifra una conexión ya abierta, y `edit puerto.Secure(identidad)?`, todas las
   que lleguen. Después se lee y se escribe igual. Si cortan sin despedirse, leer es un error y no un final.
@@ -2521,8 +2522,7 @@ se puede ejecutar, porque lleva parámetros que no se pueden preparar o devuelve
   se borra igual.
 - Una prueba también puede ser `async fn TestPedidos()`, y esperar y lanzar tareas. Si todas se quedan esperando, falla y lo
   dice. Su tiempo y su memoria máximos son los de todas.
-- Los programas con librerías de C se compilan antes, y una librería de C no tiene cerrada la red. En macOS no se
-  vigila la memoria.
+- Los programas con librerías de C se compilan antes, y una librería de C no tiene cerrada la red.
 
 ```nexo
 use std.app;

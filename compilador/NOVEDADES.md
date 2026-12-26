@@ -24,6 +24,8 @@
   ya llena, como `FillArray` y `MakeArray` con un `Array`.
 - **Leer un texto sin copiarlo ni cortarlo.** `t.ByteAt(i)` da un byte, `text.NumberAt(t, i)` lee el número que empieza ahí y dice dónde acaba, y
   `math.Bits(x)` y `math.FromBits(n)` pasan un decimal a sus 64 bits y al revés.
+- **Linux y macOS en ARM.** Todas las pruebas se pasan ya también en máquinas ARM de verdad con los dos sistemas. En macOS, para HTTPS hace falta
+  `brew install openssl@3`, y el nombre de un archivo es siempre UTF-8: uno que no lo sea da el error de ruta que no vale.
 - En una función genérica, `await x.Leer()` cuenta lo que promete el trait de `x`. Antes no se podía prometer nada.
 
 **Arreglado**
@@ -36,6 +38,10 @@
 - Cada cambio en marcha de un ejecutable dejaba 1,5 MB más en el `nexo` que los prepara. Tras cien cambios se queda en 28 MB en vez de 172, y un servidor
   pequeño, en 5 en vez de 11.
 - Con `nexo run`, un cambio que llegaba mientras un hilo esperaba a que otro soltase un `Mutex` podía parar el programa con «este `Mutex` ya está abierto aquí».
+- Un ejecutable podía estropear su memoria si le llegaba una línea por la consola en el momento justo en que se convertían los valores de un tipo cambiado.
+  Y si le habían llegado varias juntas, las que aún no había pedido se perdían con ese cambio.
+- Guardar un archivo despacio, cuando el editor primero lo vacía y luego lo escribe, ya no avisa de un programa con errores.
+- En Linux, un ejecutable con una librería `.so` hecha sin decirle su nombre solo la encontraba donde estaba al construirlo. Ahora también a su lado.
 - Un ejecutable perdía un cambio si en ese momento el sistema no le dejaba lanzar `nexo`. Ahora lo vuelve a intentar.
 - `nexo repl` se cerraba al escribir una función `async` con una región sin haber puesto antes `use std.task`.
 

@@ -346,7 +346,7 @@ reparto está escrito en Nexo, en `std/task.n`.
 
 `std/tls.n` lee PEM y DER; `src/tls.rs` y `rt/nx_tls.h` hablan con el proveedor del sistema. Se decidió:
 
-- **OpenSSL en Linux y Schannel en Windows**, buscados al ejecutar (`dlopen`, `LoadLibrary`) la primera vez que se cifra algo.
+- **OpenSSL en Linux y en macOS (el de Homebrew) y Schannel en Windows**, buscados al ejecutar (`dlopen`, `LoadLibrary`) la primera vez que se cifra algo.
   Así construir no pide cabeceras ni librerías, nada cambia en `toolchain.rs`, y quien no lo usa no lo carga. El C solo va en el
   ejecutable si el programa puede llegar a `net_secure` o `net_identity`: uno que solo sirve sin cifrar no lo lleva, y uno que
   pide páginas sí, porque la dirección no se conoce hasta ejecutar.

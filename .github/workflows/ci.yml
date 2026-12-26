@@ -15,6 +15,9 @@ on:
       pruebas:
         description: solo estas (nombres de compilador/tests, y `nexo` para las de src); vacío, todas
         default: ""
+      vueltas:
+        description: cuántas veces, desde la segunda con otra semilla para lo que va al azar
+        default: "1"
       velocidad:
         description: medir también la velocidad (si o no)
         default: "no"
@@ -23,7 +26,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}-${{ inputs.parte }}-${{ inputs.equipos }}-${{ inputs.pruebas }}
+  group: ci-${{ github.ref }}-${{ inputs.parte }}-${{ inputs.equipos }}-${{ inputs.pruebas }}-${{ inputs.vueltas }}-${{ inputs.velocidad }}
   cancel-in-progress: true
 
 jobs:
@@ -125,18 +128,22 @@ jobs:
       - name: Pruebas
         env:
           PRUEBAS: ${{ matrix.pruebas }}
+          VUELTAS: ${{ inputs.vueltas }}
           RUST_BACKTRACE: "1"
         run: |
           mal=
+          for v in $(seq "$VUELTAS"); do
+          [ "$v" = 1 ] || export NEXO_SEMILLA=$((v * 7919))
           for t in $PRUEBAS; do
             echo "::group::$t"; s=$SECONDS
             if "$PWD/target/listo/$t" 2>&1; then r=bien; else r=MAL; mal="$mal $t"; fi
             echo "::endgroup::"; echo "$t: $r, $((SECONDS - s)) s"
           done
+          done
           [ -z "$mal" ] || { echo "han fallado:$mal"; exit 1; }
 
   velocidad:
-    needs: [plan, probar]
+    needs: [plan, compilar]
     if: ${{ !cancelled() && inputs.velocidad == 'si' && needs.plan.result == 'success' }}
     name: velocidad (${{ matrix.equipo }})
     runs-on: ${{ matrix.maquina }}
@@ -152,7 +159,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install 1.99.1 --profile minimal
-      - run: cargo test --release --locked --test velocidad -- --nocapture
+      - run: cargo test --release --locked --test velocidad --no-run
+      - name: Frente a Rust, con los topes de siempre
+        run: cargo test --release --locked --test velocidad -- --nocapture
+      - name: La medida entera, también con C++
+        if: always()
+        env:
+          CXX: ${{ matrix.equipo == 'windows' && 'cl' || matrix.equipo == 'mac-arm' && 'clang++' || 'g++' }}
+        run: cargo test --release --locked --test velocidad -- --ignored --nocapture
 
   anterior:
     if: inputs.parte != 'compilador'

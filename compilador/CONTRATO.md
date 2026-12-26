@@ -499,7 +499,7 @@ pide algo mantenido y auditado que no existe.
 | `task_watch` | task | Se puede partir | El planificador, igual que `task_open` |
 | `net_agree` | net | Cifrado | Igual |
 | `net_identity` | net | Cifrado | Igual. Leer los archivos de certificados ya es Nexo |
-| `net_secure` | net | Cifrado | Schannel en Windows y OpenSSL en Linux |
+| `net_secure` | net | Cifrado | Schannel en Windows y OpenSSL en Linux y macOS |
 
 ## Lo que no se mide aquí
 
