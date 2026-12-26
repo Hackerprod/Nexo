@@ -451,6 +451,9 @@ pub fn explain(c: &mut Checker, who: Node) -> Vec<(u8, String)> {
     EACH.into_iter().filter(|b| fx.node(who) & b != 0).map(|b| (b, fx.why(who, b))).collect()
 }
 
+/// Los efectos de cada una.
+pub fn done_by(c: &mut Checker, all: &[Node]) -> Vec<u8> { let fx = measure(c); all.iter().map(|n| fx.node(*n)).collect() }
+
 /// Lo que cumple hoy cada función, por su módulo y el principio de su nombre, como se escribe detrás de `with`.
 pub fn kept(c: &mut Checker) -> HashMap<(usize, u32), String> {
     let fx = measure(c);

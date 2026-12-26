@@ -24,6 +24,8 @@ pub struct Module {
     uses: Vec<(bool, UseItem)>,
     /// `unsafe mod`: puede declarar funciones de C.
     pub foreign: bool,
+    /// Dónde se dice que lo es, y con qué librerías.
+    pub said: Option<(u32, Span, Vec<String>)>,
     /// Una entrada de la consola. Su `parent` es la anterior, y ve todo lo suyo.
     pub cell: bool,
     /// Los nombres que declara esa entrada.
@@ -250,6 +252,8 @@ pub struct Checker {
     pub promises: Vec<Promise>,
     /// Lo que hace cada función genérica según su definición, y cada closure escrita en una.
     pub drafts: HashMap<Node, Draft>,
+    /// Para `nexo check --trust`: a qué funciones de fuera de Nexo llama cada una, y la que se está mirando.
+    pub trust: Option<crate::trust::Asked>,
     pub foreign: Vec<ir::Foreign>,
     links: Vec<ir::Link>,
     pub lang: Lang,
@@ -435,16 +439,21 @@ impl Checker {
     pub fn new() -> Self { Self {
         files: vec![], modules: vec![], types: Types::new(), owners: vec![], fns: vec![], adts: vec![], traits: vec![],
         consts: vec![], defaults: HashMap::new(), aliases: vec![], methods: vec![], closures: vec![], funcs: vec![], instances: HashMap::new(),
-        queue: VecDeque::new(), errors: vec![], option: 0, result: 0, alias_stack: vec![], promises: vec![], drafts: HashMap::new(), foreign: vec![], links: vec![],
+        queue: VecDeque::new(), errors: vec![], option: 0, result: 0, alias_stack: vec![], promises: vec![], drafts: HashMap::new(), trust: None, foreign: vec![], links: vec![],
         lang: Lang::default(), active: vec![], chosen: HashMap::new(), spoken: HashMap::new(), needs: vec![], operands: HashMap::new(), goals: vec![], broken: HashSet::new(), hooks: Default::default(), dyns: Default::default(), looks: vec![], entry: None, special: Special::default(), threads: false, upgrades: vec![], derived: vec![], physical: false, regions: vec![], index: Index::default(), weights: HashMap::new(), lends: HashMap::new(), fresh: None, region_here: None, late: HashMap::new(), tasks: false, tests: vec![], not_tests: vec![], fixtures: vec![], wanting: vec![], open: Open::default(), notes: None, old: None, example: false, packages: vec![], python: None, gaps: vec![],
     } }
     /// Toda la biblioteca, sin ningún programa.
     pub fn library() -> Self {
         let mut c = Self::new();
-        let mut decls = vec![];
-        for (n, _) in crate::stdlib::MODULES { c.load_std(n, &mut decls).unwrap(); }
+        let decls = c.load_library().unwrap();
         c.define(decls).unwrap();
         c
+    }
+    /// Carga la biblioteca entera y nada más.
+    pub fn load_library(&mut self) -> R<Vec<(usize, Decl)>> {
+        let mut decls = vec![];
+        for (n, _) in crate::stdlib::MODULES { self.load_std(n, &mut decls)?; }
+        Ok(decls)
     }
     /// El programa ya comprobado, o sus errores.
     pub fn program(mut self, r: R<()>) -> Result<ir::Program, Rejected> {
@@ -569,7 +578,7 @@ impl Checker {
         for (h, t, at) in std::mem::take(&mut self.looks) {
             if let Some(f) = self.hook(h, t) { self.promises.push(Promise { who: Node::Made(f), mask: u8::MAX, at: At::Guard(at) }); }
         }
-        if want == Want::Main && self.errors.is_empty() && let Some(m) = self.main_fn() { self.entry = self.wrap_main(m); }
+        if (want == Want::Main || self.trust.is_some()) && self.errors.is_empty() && let Some(m) = self.main_fn() { self.entry = self.wrap_main(m); }
         if self.errors.is_empty() { self.check_specs(); }
         if self.errors.is_empty() { self.export_errors(); }
         if want == Want::Tests && self.errors.is_empty() { self.find_tests(); }
@@ -771,7 +780,7 @@ impl Checker {
         let file = self.files.len() as u32;
         self.files.push((path.to_owned(), src.to_owned()));
         let id = self.modules.len();
-        self.modules.push(Module { name, parent, file, items: HashMap::new(), uses: vec![], foreign: false, cell: false, wrote: vec![], deps: vec![], home: None });
+        self.modules.push(Module { name, parent, file, items: HashMap::new(), uses: vec![], foreign: false, said: None, cell: false, wrote: vec![], deps: vec![], home: None });
         if src.len() > u32::MAX as usize / 2 { return Err(Diag::new(file, 0, 0, "NX-E0003", "archivo demasiado grande")); }
         // Los errores de escritura salen todos, los de todos los módulos.
         match crate::lex::lex_all(file, src) {
@@ -817,6 +826,7 @@ impl Checker {
             let full = format!("{}.{}", self.modules[m].name, name.name);
             let child = self.new_module(full, Some(m), &file.to_string_lossy(), &src, decls)?;
             self.modules[child].foreign = foreign;
+            if foreign { self.modules[child].said = Some((self.modules[m].file, name.span, links.clone())); }
             self.note(self.modules[m].file, name.span, Named::Item(Item::Module(child)));
             for name in links {
                 let link = ir::Link { name, dir: p.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(std::path::Path::new(".")).into() };

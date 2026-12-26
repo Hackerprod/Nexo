@@ -166,6 +166,7 @@ pub struct Lower<'c> {
 type Out<X> = R<X>;
 
 pub fn lower_fn(c: &mut Checker, f: usize, args: &[T], id: F) -> R<Func> {
+    if let Some(x) = &mut c.trust { x.here = Some(f); }
     let (d, module, sig) = (c.fns[f].decl.clone(), c.fns[f].module, c.fns[f].sig.clone());
     let owner = c.fns[f].owner;
     let full: Vec<_> = args.iter().map(|a| Some(*a)).collect();
@@ -223,6 +224,7 @@ pub fn is_literal(e: &Expr) -> bool {
 }
 /// Baja la función que calcula una constante, o comprueba su literal.
 pub fn lower_const(c: &mut Checker, k: usize) -> R<()> {
+    if let Some(x) = &mut c.trust { x.here = None; }
     let (value, m, t, name) = { let k = &c.consts[k]; (k.value.clone(), k.module, k.decl_ty, k.name.clone()) };
     let func = c.consts[k].func;
     let mut l = Lower::new(c, m, Rc::default());
@@ -2004,6 +2006,7 @@ impl<'c> Lower<'c> {
             args.push(if r { IArg::Ref(Place::local(l)) } else { IArg::Val(Opnd::Local(l)) });
         }
         let r = w.tmp(ret);
+        if let Some(x) = &mut w.c.trust { x.note(f); }
         let ext = w.c.external(f, targs);
         let i = match ext { Some(x) => x.call(r, args), None => { let g = w.c.instance(f, targs.to_vec()); if is_async { w.c.closures[id].makes = Some((g, if w.env.open { Node::Fn(f) } else { Node::Made(g) }, params.iter().map(|p| p.1).collect())); Inst::MakeFuture(r, g, args, None) } else { Inst::Call(r, g, args) } } };
         w.emit(i);
@@ -2445,6 +2448,7 @@ impl<'c> Lower<'c> {
     fn call_fn(&mut self, f: usize, spoken: usize, mut sol: Vec<Option<T>>, recv: Option<(IArg, Option<(Place, bool)>)>, args: &[Arg], e: &Expr, want: Option<T>) -> Out<Val> {
         let (sig, o, d) = (self.c.fns[f].sig.clone(), self.c.fns[f].owner, self.c.fns[f].decl.clone());
         self.confided(f, e.span)?;
+        if let Some(x) = &mut self.c.trust { x.note(f); }
         if d.external.as_deref() == Some("mem_offset") {
             self.wanted_field = args.first().and_then(|a| match &a.value.kind { ExprKind::Str(ps) => match ps.as_slice() { [StrPart::Text(t)] => Some((t.clone(), Span { start: a.value.span.start + 1, end: a.value.span.end - 1 })), _ => None }, _ => None });
         }

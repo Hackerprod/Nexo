@@ -311,7 +311,7 @@ fn help_says_how() {
         ("fn Main(){let f=fn(x: view I64)=>x;}", "se escribe con llaves"),
         ("fn Main(){let f=fn(x){};}", "`fn(x: view I64)"),
         ("fn F(x:I64){} fn Main(){}", "`x: view Tipo`"),
-        ("enum E{A(n:I64)} fn Main(){}", "solo los tipos"),
+        ("enum E{A(n:I64,I64)} fn Main(){}", "por ejemplo `A("),
         ("struct P<T>{a:T;} extend<T> P<T>{} fn Main(){}", "`extend Pila<T>"),
         ("fn F<P:CallMut() with{call(unrestricted)}>(p:edit P){} fn Main(){F(edit fn(){});}", "`var f = fn"),
         ("fn F<P:CallMut() with{call(unrestricted)}>(p:edit P){} fn Main(){F(fn(){});}", "`var f = fn"),

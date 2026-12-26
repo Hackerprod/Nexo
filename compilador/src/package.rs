@@ -367,7 +367,7 @@ pub fn drift(dir: &Path) -> Result<News, Rejected> {
 
 /// La huella de un paquete: su manifiesto, sus módulos y sus archivos de C. No depende de los saltos
 /// de línea, que Git cambia de un sistema a otro.
-fn checksum(p: &Package) -> String {
+pub fn checksum(p: &Package) -> String {
     let mut files: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     let mut put = |path: &Path| {
         let Ok(b) = std::fs::read(path) else { return None };
